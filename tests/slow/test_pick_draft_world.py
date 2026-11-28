@@ -206,6 +206,7 @@ class PickDraftWorldTest(SlowTestCase):
 
         from Script.Config import game_config
         from Script.Core import constant
+        from Script.Design import handle_premise
         from Script.Modules.tk_ui import player_pick
         from Script.System.Cooking_System import cooking
         from Script.UI.Panel import food_bag_panel
@@ -240,7 +241,7 @@ class PickDraftWorldTest(SlowTestCase):
                 cooking, "judge_accept_special_seasoning_food", refuse
             ),
             mock.patch.object(
-                food_bag_panel.handle_premise,
+                handle_premise,
                 "handle_instruct_judge_high_obscenity",
                 return_value=False,
             ),
@@ -264,6 +265,7 @@ class PickDraftWorldTest(SlowTestCase):
 
         from Script.Config import game_config
         from Script.Core import constant
+        from Script.Design import handle_premise
         from Script.Modules.tk_ui import player_pick
         from Script.System.Cooking_System import cooking
         from Script.UI.Panel import food_bag_panel
@@ -297,7 +299,7 @@ class PickDraftWorldTest(SlowTestCase):
                 return_value=False,
             ),
             mock.patch.object(
-                food_bag_panel.handle_premise,
+                handle_premise,
                 "handle_instruct_judge_high_obscenity",
                 return_value=False,
             ),
