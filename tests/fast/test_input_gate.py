@@ -1,4 +1,4 @@
-"""`InputGate` 输入门控单元测试：验证右键预排跳过、聚焦判定、不可跳过暂停处理及各类请求的提交应答规则。"""
+"""`InputGate` 输入门控单元测试，验证跳过暂停开关、聚焦判定、不可跳过暂停处理及各类请求的应答规则。"""
 
 from Script.Frontend.Tk.gate import InputGate
 from Script.Protocol import (
@@ -6,8 +6,10 @@ from Script.Protocol import (
     Continue,
     InputText,
     Pause,
+    SkipPauses,
     SubmitChoice,
     SubmitText,
+    SyncPanel,
 )
 from tests.fast.base import FastTestCase
 
@@ -24,10 +26,10 @@ TEXT = InputText("s", 4, EPOCH, 10, 8)
 
 
 class InputGateTest(FastTestCase):
-    """验证 `InputGate` 在跳过预排、输入框聚焦与应答构造场景下行为正确的测试类。"""
+    """验证 `InputGate` 在跳过开关状态转换、输入框聚焦与应答构造场景下行为正确的测试类。"""
 
     def test_right_click_before_arming_skips_the_pending_pause(self) -> None:
-        """断言就绪前右键会在 `arm()` 时对挂起的可跳过暂停返回跳过应答，接受后清除预排并不跳过下一次暂停。"""
+        """断言暂停就绪前右键后，门控返回跳过应答，接受该应答后仍保持跳过开关开启并跳过下一次可跳过暂停。"""
         gate = InputGate(EPOCH)
         self.assertIsNone(gate.offer(PAUSE))
         gate.right_click()
@@ -36,8 +38,41 @@ class InputGateTest(FastTestCase):
         self.assertFalse(gate.armed)
         assert answer is not None
         gate.accepted(answer)
+        self.assertTrue(gate.skip_requested)
+        self.assertEqual(gate.offer(PAUSE), answer)
+
+    def test_stream_skip_events_set_skip_in_order(self) -> None:
+        """断言门控按顺序应用 `SkipPauses` 事件，开启时跳过暂停，右键后收到关闭事件时关闭开关并等待暂停。"""
+        gate = InputGate(EPOCH)
+        gate.observe(SkipPauses("s", 5, True))
+        self.assertTrue(gate.skip_requested)
+        self.assertEqual(
+            gate.offer(PAUSE), Continue(EPOCH, 7, skip_pauses=True)
+        )
+        gate.rejected()
+        gate.right_click()
+        gate.observe(SkipPauses("s", 6, False))
         self.assertFalse(gate.skip_requested)
         self.assertIsNone(gate.offer(PAUSE))
+
+    def test_sync_panel_turns_skip_off(self) -> None:
+        """断言右键开启跳过后，门控收到 `SyncPanel` 事件会关闭跳过开关并对随后的暂停返回 `None`。"""
+        gate = InputGate(EPOCH)
+        gate.right_click()
+        gate.observe(SyncPanel("s", 5, 1, "pick"))
+        self.assertFalse(gate.skip_requested)
+        self.assertIsNone(gate.offer(PAUSE))
+
+    def test_choice_or_text_arrival_turns_skip_off(self) -> None:
+        """断言跳过开关开启时，门控收到 `Choose` 或 `InputText` 请求会关闭开关并使后续暂停返回 `None`。"""
+        for request in (CHOOSE, TEXT):
+            with self.subTest(type(request).__name__):
+                gate = InputGate(EPOCH)
+                gate.observe(SkipPauses("s", 5, True))
+                self.assertIsNone(gate.offer(request))
+                self.assertFalse(gate.skip_requested)
+                gate.rejected()
+                self.assertIsNone(gate.offer(PAUSE))
 
     def test_right_click_during_choice_or_text_queues_no_skip(self) -> None:
         """断言在 `Choose` 或 `InputText` 请求期间右键不会预排跳过，且 `continue_pause` 返回 `None`。"""
