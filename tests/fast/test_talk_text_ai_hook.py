@@ -339,8 +339,12 @@ class TkTextAiCallbackTest(FastTestCase):
     """Tk 端 use_text_ai 回调的参数转发与延迟导入行为测试。"""
 
     def test_use_text_ai_forwards_to_judge_use_text_ai(self) -> None:
-        """验证 use_text_ai 将参数与 chat_ai_panel.OUTPUT 转发给 judge_use_text_ai。"""
+        """验证 use_text_ai 转发参数与新的 DrawOutput 实例给 judge_use_text_ai，不读取 OUTPUT。"""
         target = "Script.Design.handle_chat_ai.judge_use_text_ai"
+        stale = object()
+        self.enterContext(
+            mock.patch.object(chat_ai_panel, "OUTPUT", stale, create=True)
+        )
         for translator in (False, True):
             with self.subTest(translator=translator):
                 with mock.patch(target, return_value="新文") as judge:
@@ -348,12 +352,12 @@ class TkTextAiCallbackTest(FastTestCase):
                         TARGET, BLANK, "原文", translator=translator
                     )
                 self.assertEqual(ret, "新文")
-                judge.assert_called_once_with(
-                    TARGET,
-                    BLANK,
-                    "原文",
-                    chat_ai_panel.OUTPUT,
-                    translator=translator,
+                args = judge.call_args.args
+                self.assertEqual(args[:3], (TARGET, BLANK, "原文"))
+                self.assertIsInstance(args[3], chat_ai_panel.DrawOutput)
+                self.assertIsNot(args[3], stale)
+                self.assertEqual(
+                    judge.call_args.kwargs, {"translator": translator}
                 )
 
     def test_startup_registers_text_ai_lazily(self) -> None:

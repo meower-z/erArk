@@ -21,7 +21,7 @@ from Script.Protocol import (
     default_first_option,
 )
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import chat_ai_service, working
 from Script.Modules.save_load import index
 from Script.Modules.tk_ui import orders
 from Script.Settle import past_day_settle, sleep_settle
@@ -160,8 +160,8 @@ class ProgressShownBeforeWork(FastTestCase):
                 0,
                 "",
                 "",
-                chat_ai_panel.OUTPUT,
-                settle=chat_ai_panel.settle_direct_instruct,
+                chat_ai_panel.DrawOutput(),
+                settle=chat_ai_service.choose,
             ),
         )
         self.assertIn("正在调用test-model", shown)
