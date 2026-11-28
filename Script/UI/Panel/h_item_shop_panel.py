@@ -5,9 +5,10 @@ from Script.Core import text_handle, get_text, flow_handle, py_cmd, constant
 from Script.Config import game_config, normal_config
 from Script.UI.Moudle import panel, draw, view
 from Script.UI.Panel import see_item_info_panel
-from Script.Modules.domains import achievement, facility, warehouse, modes
+from Script.Modules.domains import facility, warehouse
 from Script.Modules.domains import inventory, chara_profile
 from Script.Modules.domains import identity
+from Script.Modules.gameplay_resolution import item_shop_service
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -317,21 +318,15 @@ class BuyItemByItemNameDraw:
         line = draw.LineDraw("-", window_width)
         line.draw()
         item_config = game_config.config_item[self.text]
-        now_price = item_config.price * number
-        if warehouse.amount(4) >= now_price or modes.debug():
-            inventory.add_item(
-                self.character_data.cid, self.text, number, max=99
-            )
-            warehouse.add(4, -now_price)
+        purchase = item_shop_service.buy(self.text, number)
+        if purchase.outcome is item_shop_service.BuyOutcome.BOUGHT:
             now_text = _("{0}花费了{1}粉红凭证，购买了{2}个{3}").format(
                 chara_profile.nick_name(self.character_data.cid),
-                now_price,
+                purchase.price,
                 number,
                 item_config.name,
             )
-            # 结算成就
-            achievement.append("buy_item_count_list", self.text)
-        elif inventory.items(self.character_data.cid)[self.text] == 99:
+        elif purchase.outcome is item_shop_service.BuyOutcome.AT_CAP:
             now_text = _("已达到最高堆叠上限")
         else:
             now_text = _("你没有足够的粉色凭证")
@@ -341,5 +336,4 @@ class BuyItemByItemNameDraw:
         now_draw.draw()
         line_feed.draw()
         line_feed.draw()
-        # 结算成就
-        achievement_panel.achievement_flow(_("购买道具"))
+        achievement_panel.draw_achievement_notice(list(purchase.achievements))

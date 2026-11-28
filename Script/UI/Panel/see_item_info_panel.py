@@ -22,6 +22,8 @@ from Script.Modules.domains import (
 )
 from Script.Modules.domains import warehouse
 from Script.Modules.domains import identity
+from Script.Modules.gameplay_resolution import item_use_service
+from Script.Modules.gameplay_resolution.item_use_service import DrugEffect
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -39,106 +41,58 @@ def use_drug(item_id: int) -> None:
     Keyword arguments:
     item_id -- 道具id
     """
-    from Script.System.Sex_System import drunk_sex_common
-
-    pl_character_data = identity.of(0)
-    # 根据道具id获取道具效果
-    item_data = game_config.config_item[item_id]
-    effect_add = item_data.effect
-    item_tag = item_data.tag
-    # 如果是对NPC使用的药剂，提示玩家通过赠送礼物系统使用
-    if item_tag == "npc_use":
-        now_draw = draw.WaitDraw()
-        now_draw.text = _("\n{0}需要通过【赠送礼物】功能对NPC使用\n\n").format(
-            item_data.name
-        )
-        now_draw.width = window_width
-        now_draw.draw()
-        return
-    # 道具数量减少1
-    inventory.add_item(0, item_id, -1)
-    # 药剂效果
-    # 理智恢复剂
-    if item_id <= 3:
-        needs.add(
-            pl_character_data.cid,
-            "sanity",
-            effect_add,
-            max=needs.of(pl_character_data.cid)["sanity_max"],
-        )
-        now_draw_text = _(
-            "\n{0}使用了{1}，理智值增加{2}，现在为{3}/{4}\n\n"
-        ).format(
-            pl_character_data.name,
-            item_data.name,
-            effect_add,
-            num.shown(needs.of(pl_character_data.cid)["sanity"]),
-            needs.of(pl_character_data.cid)["sanity_max"],
-        )
-    # 精力恢复剂
-    elif item_id == 11:
-        semen_max = h_meters.of(0)["semen_max"]
-        semen_add = int(semen_max * (effect_add / 100))
-        h_meters.add(0, "semen", semen_add, max=semen_max)
-        now_draw_text = _(
-            "\n{0}使用了{1}，精液量增加了{2}，现在为{3}/{4}\n\n"
-        ).format(
-            pl_character_data.name,
-            item_data.name,
-            effect_add,
-            num.shown(h_meters.of(0)["semen"]),
-            semen_max,
-        )
-    # 解酒药
-    elif item_id == 12:
-        drunk_level, _drunk_name = drunk_sex_common.get_drunk_level(0)
-        # 如果没有醉酒则不需使用
-        if drunk_level == 0:
-            now_draw_text = _("\n{0}当前没有醉酒，不需要使用\n\n").format(
-                pl_character_data.name, item_data.name
+    pl_name = identity.of(0).name
+    item_name = game_config.config_item[item_id].name
+    used = item_use_service.use_drug(item_id)
+    match used.effect:
+        case DrugEffect.GIFT_ONLY:
+            now_draw = draw.WaitDraw()
+            now_draw.text = _(
+                "\n{0}需要通过【赠送礼物】功能对NPC使用\n\n"
+            ).format(item_name)
+            now_draw.width = window_width
+            now_draw.draw()
+            return
+        case DrugEffect.SANITY:
+            now_draw_text = _(
+                "\n{0}使用了{1}，理智值增加{2}，现在为{3}/{4}\n\n"
+            ).format(
+                pl_name,
+                item_name,
+                used.amount,
+                num.shown(needs.of(0)["sanity"]),
+                needs.of(0)["sanity_max"],
             )
-            inventory.add_item(0, item_id, 1)
-        else:
-            # 药的效果随醉酒程度递减
-            now_drunk_value = needs.of(pl_character_data.cid)["drunk"]
-            effect_add = int(effect_add * (1 - (now_drunk_value / 100) * 0.7))
-            needs.add(pl_character_data.cid, "drunk", -effect_add, min=0)
+        case DrugEffect.SEMEN:
+            now_draw_text = _(
+                "\n{0}使用了{1}，精液量增加了{2}，现在为{3}/{4}\n\n"
+            ).format(
+                pl_name,
+                item_name,
+                used.amount,
+                num.shown(h_meters.of(0)["semen"]),
+                h_meters.of(0)["semen_max"],
+            )
+        case DrugEffect.NOT_DRUNK:
+            now_draw_text = _("\n{0}当前没有醉酒，不需要使用\n\n").format(
+                pl_name, item_name
+            )
+        case DrugEffect.SOBERED:
             now_draw_text = _(
                 "\n{0}使用了{1}，醉酒值减少了{2}，现在为{3}\n\n"
             ).format(
-                pl_character_data.name,
-                item_data.name,
-                effect_add,
-                num.shown(needs.of(pl_character_data.cid)["drunk"]),
+                pl_name, item_name, used.amount, num.shown(needs.of(0)["drunk"])
             )
-    # 阴茎增大
-    elif item_id == 16:
-        player_ability.set(
-            0, jj_size=min(player_ability.get(0, "jj_size") + 1, 3)
-        )
-        size_name = game_config.config_jj_tem[
-            player_ability.get(0, "jj_size")
-        ].name
-        now_draw_text = _(
-            "{0}的阴茎尺寸增加了，现在是{1}\n".format(
-                pl_character_data.name, size_name
-            )
-        )
-    # 阴茎缩小（17 号）
-    else:
-        player_ability.set(
-            0, jj_size=max(player_ability.get(0, "jj_size") - 1, 0)
-        )
-        size_name = game_config.config_jj_tem[
-            player_ability.get(0, "jj_size")
-        ].name
-        now_draw_text = _(
-            "{0}的阴茎尺寸减小了，现在是{1}\n".format(
-                pl_character_data.name, size_name
-            )
-        )
-
-    # 绘制使用道具信息
+        case DrugEffect.GREW:
+            size_name = game_config.config_jj_tem[
+                player_ability.get(0, "jj_size")
+            ].name
+            now_draw_text = _(f"{pl_name}的阴茎尺寸增加了，现在是{size_name}\n")
+        case DrugEffect.SHRANK:
+            size_name = game_config.config_jj_tem[
+                player_ability.get(0, "jj_size")
+            ].name
+            now_draw_text = _(f"{pl_name}的阴茎尺寸减小了，现在是{size_name}\n")
     line_draw = draw.LineDraw("-", window_width)
     line_draw.draw()
     now_draw = draw.WaitDraw()
@@ -408,34 +362,24 @@ class ItemNameDraw:
 
         pl_character_data = identity.of(0)
         item_data = game_config.config_item[self.item_id]
-        item_tag = item_data.tag
 
         now_draw = draw.WaitDraw()
         now_draw.text = _("\n{0}使用了{1}\n\n").format(
             pl_character_data.name, item_data.name
         )
-
-        # 无法直接使用的道具
-        if item_tag == "SP_use":
+        if not item_use_service.can_use_directly(self.item_id):
             now_draw.text = _("\n该道具无法直接使用\n\n")
             now_draw.width = window_width
             now_draw.draw()
             return
-
-        # 道具数量减少1
-        inventory.add_item(0, self.item_id, -1)
-        # 根据道具id获取道具效果
-        # sanity_point_add = game_config.config_item[self.text].effect
-        # 消耗品效果
-        # 改名卡
-        if self.item_id == 161:
+        new_name = None
+        if self.item_id == item_use_service.RENAME_CARD:
             new_name = input_name_panel.input_name_func(
                 _(
                     "你能回忆起自己的名字吗？（默认称呼为博士，此处仅输入姓名即可）"
                 )
             )
-            identity.update(0, name=new_name)
-        # 绘制使用道具信息
+        item_use_service.use_consumable(self.item_id, new_name)
         now_draw.width = window_width
         now_draw.draw()
 
