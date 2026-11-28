@@ -1,6 +1,7 @@
 """
 通信协议消息与异常定义模块。
 包含游戏逻辑侧发出的渲染指令与后端事件、前端返回的响应、重连快照、
+注意力投影（AttentionProjection、Attention、RequestKind）、
 前端初始化配置以及取消异常 SessionCancelled。
 """
 
@@ -10,6 +11,8 @@ from typing import Literal
 type ClearTarget = Literal["screen", "input", "buttons"]
 type PanelMode = Literal["pre_game", "pick", "settle"]
 type ExitReason = Literal["normal", "error", "cancelled"]
+type Attention = Literal["flowing", "awaiting_backend", "closed"]
+type RequestKind = Literal["choose", "text", "wait"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,6 +243,26 @@ class AttachmentSnapshot:
     projection: tuple[RenderChunk | Clear | SyncPanel, ...]
     pending_request: UiRequest | None
     skip_pauses: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class AttentionProjection:
+    """
+    前端对外公开的注意力投影，描述玩家下一步在等待什么，供观察者直接读取。
+    version 在其他任一字段变化时加 1；attention 为 "flowing"（无就绪请求）、
+    "awaiting_backend"（请求就绪）或终态 "closed"（会话结束）；request_kind
+    仅在 awaiting_backend 时为 "choose"、"text" 或 "wait"，否则为 None；seq
+    累计已接受确认次数（含应答、继续与右键预排跳过）；actions 为就绪请求
+    提供的输入：Choose 为全部有效编号（含纯键盘命令与滚出屏外的按钮），文本
+    为 ("text",)，暂停为 ("continue",)，其余为 ()；可见按钮坐标见 probe.json
+    的 buttons 键。
+    """
+
+    version: int
+    attention: Attention
+    request_kind: RequestKind | None
+    seq: int
+    actions: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)

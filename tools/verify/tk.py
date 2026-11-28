@@ -161,6 +161,17 @@ def shot(state, label):
     return path
 
 
+def is_closed(probe: dict[str, Any]) -> bool:
+    """
+    判断探针内容是否表明游戏窗口已关闭
+    参数：
+        probe (dict): 探针内容
+    返回：
+        bool: `attention` 存在且其 `attention` 为 `"closed"` 时为 True，缺失或为 null 时为 False
+    """
+    return (probe.get("attention") or {}).get("attention") == "closed"
+
+
 def awaits_input(probe: dict[str, Any]) -> bool:
     """
     判断探针内容是否表明游戏正在等输入
@@ -172,9 +183,8 @@ def awaits_input(probe: dict[str, Any]) -> bool:
     awaiting = probe["awaiting"]
     if awaiting in ("wait", "text"):
         return True
-    # askfor_all 在自身内运行所选按钮的回调（如读档）。
-    # 回调运行中、回调里没有正在进行的等待时，awaiting 是该按钮所在面板的列表。
-    # 因此列表里的返回值没有一个是可见按钮时，不算游戏在等输入。
+    # flowing 期间 awaiting 为 null；列表表示已就绪的 Choose，其编号可能包含
+    # 纯键盘命令或滚出屏外的按钮，因此仍要求至少有一个编号对应当前可见按钮。
     return isinstance(awaiting, list) and any(
         key in probe["buttons"] for key in awaiting
     )
@@ -183,14 +193,15 @@ def awaits_input(probe: dict[str, Any]) -> bool:
 def wait_for_probe_change(state, before, input_sent=True):
     """
     动作后每 POLL_INTERVAL_S 秒读一次探针，下列任一条件成立时返回：
-    - 探针内容（awaiting 与 buttons）与动作前不同过，当前内容已从 ts 不同的两份探针里连续读到，
-      并且 input_sent 为 False 或当前内容通过 awaits_input
+    - 探针表明游戏窗口已关闭（is_closed），此时立即返回
+    - 探针内容（awaiting 与 buttons）与动作前不同过，当前内容已从 ts 不同的两份
+      探针里连续读到，并且 input_sent 为 False 或当前内容通过 awaits_input
     - 超过 CHANGE_LIMIT_S 秒仍没读到与动作前不同的内容
     - 超过 SETTLE_LIMIT_S 秒
     参数：
         state (dict): 实例状态
         before (dict): 动作前的探针内容
-        input_sent (bool): 为 True 时第一个条件还要求当前内容通过 awaits_input
+        input_sent (bool): 为 True 时第二个条件还要求当前内容通过 awaits_input
     """
     start = time.monotonic()
     changed = False
@@ -199,6 +210,8 @@ def wait_for_probe_change(state, before, input_sent=True):
     first_seen: dict[str, Any] | None = None
     while True:
         now = read_probe(state)
+        if is_closed(now):
+            return
         view = (now["awaiting"], now["buttons"])
         changed = changed or view != (before["awaiting"], before["buttons"])
         if first_seen is None or view != (
@@ -222,14 +235,16 @@ def wait_for_probe_change(state, before, input_sent=True):
 
 def describe_keys(probe):
     """
-    把等待列表与可见按钮写成两行说明
+    把等待列表与可见按钮写成两行说明；探针表明游戏已关闭时首行报告关闭状态
     参数：
         probe (dict): 探针内容
     返回：
         str: 说明文字
     """
     awaiting = probe["awaiting"]
-    if awaiting == "wait":
+    if is_closed(probe):
+        head = "awaiting: 已关闭（游戏窗口已关闭，不再接受输入）"
+    elif awaiting == "wait":
         head = "awaiting: 等待提示（用 advance 推进）"
     elif awaiting == "text":
         head = "awaiting: 自由文本输入（用 type 输入任意文字）"
@@ -247,37 +262,45 @@ def describe_keys(probe):
 
 def act(state, description, label, before, input_sent=True):
     """
-    动作之后的统一收尾：等重绘、截帧、记日志、打印帧与按键
+    动作之后的统一收尾：等重绘、截帧、记日志、打印帧与按键；等待后若探针表明游戏已关闭
+    （窗口已销毁），则不截帧，actions.log 第三列记为 closed，并打印未截帧与关闭态按键行
     参数：
         state (dict): 实例状态
         description (str): 写进 actions.log 的动作描述
         label (str): 帧文件名标签
         before (dict): 动作前的探针内容
-        input_sent (bool): 传给 wait_for_probe_change。scroll 传 False，因为滚动可能把按钮全部移出画面
+        input_sent (bool): 传给 wait_for_probe_change；scroll 传 False（滚动可能移出全部按钮）
     """
     wait_for_probe_change(state, before, input_sent)
-    frame = shot(state, label)
+    after = read_probe(state)
+    frame = None if is_closed(after) else shot(state, label)
     # 描述里的换行、制表符等控制字符按 JSON 字符串内部的写法写成转义（如 \n、\t）。
     # 这样每个动作在 actions.log 里正好是一行三列。
     escaped = json.dumps(description, ensure_ascii=False)[1:-1]
+    column = "closed" if frame is None else frame.name
     with open(Path(state["out"]) / "actions.log", "a", encoding="utf-8") as f:
-        f.write(f"{time.strftime('%H:%M:%S')}\t{escaped}\t{frame.name}\n")
-    print(f"frame: {frame}")
-    print(describe_keys(read_probe(state)))
+        f.write(f"{time.strftime('%H:%M:%S')}\t{escaped}\t{column}\n")
+    print("frame: 无（游戏窗口已关闭）" if frame is None else f"frame: {frame}")
+    print(describe_keys(after))
 
 
 def doctor(state):
     """
-    检查实例是否值得操作，逐项打印 ok 或 FAIL
+    检查实例是否值得操作，逐项打印 ok 或 FAIL；若探针表明游戏已关闭，则直接打印一条
+    FAIL 并返回 False，不再检查窗口
     参数：
         state (dict): 实例状态
     返回：
         bool: 全部通过时为 True
     """
+    probe = read_probe(state)
+    if is_closed(probe):
+        print("FAIL 游戏窗口已关闭（probe.json 的 attention 为 closed）")
+        return False
     geometry = xdo(state, "getwindowgeometry", state["window"])
     size = geometry.split("Geometry:")[-1].strip()
     width = int(size.split("x")[0]) if "x" in size else 0
-    age = time.time() - read_probe(state)["ts"]
+    age = time.time() - probe["ts"]
     unit_dir = limited_run.scope_dir(state["unit"])
     # 文件缓存在到上限前会被回收，所以只看回收不了的部分，与启动时的余量检查同一口径；读不到时判 FAIL
     try:
@@ -344,6 +367,10 @@ def main():
         sys.exit(0 if doctor(state) else 1)
     if args.action == "keys":
         print(describe_keys(probe))
+    elif is_closed(probe):
+        sys.exit(
+            f"游戏窗口已关闭，无法执行 {args.action}。\n{describe_keys(probe)}"
+        )
     elif args.action == "shot":
         act(state, f"shot {args.label}", args.label, probe)
     elif args.action == "type":

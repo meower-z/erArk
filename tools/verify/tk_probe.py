@@ -2,17 +2,19 @@
 """
 Tk 取证启动器与只读探针。不要直接运行，由 tk_game.py 调用。
 
-固定随机种子，记录游戏当前等待的输入，然后运行当前目录（erArk checkout 根目录）的 game.py。
-每 300ms 把下列内容原子地写到 ERARK_PROBE_JSON：
-  buttons   可见按钮 {返回值: [x, y]}，取按钮首字符的中心，换算成游戏窗口内坐标
-  awaiting  游戏当前等待的输入：askfor_all 与 askfor_int 的选项列表、
-            askfor_wait 时为 "wait"、askfor_str 时为 "text"、
-            当前没有记录到等待输入时为 null（包括首次等待之前和两次等待之间）
-  input     输入框中心的窗口内坐标
-  ts        写入时间
-探针只读取控件位置和等待列表，不改动任何游戏状态；同一种子下，有探针与没有探针的运行仍可对照。
+固定随机种子后运行当前目录 game.py。窗口打开时每 300ms 原子写入
+ERARK_PROBE_JSON；TkFrontend.run 返回（主循环结束）且前端注意力为
+"closed" 时不读任何 Tk 控件补写一次终态快照（awaiting 与 input 为 null，
+buttons 为 {}）：
+  buttons    可见按钮 {返回值: [x, y]}，取首字符中心换算为窗口内坐标
+  awaiting   由 TkFrontend.attention 派生：选项编号列表、"wait"、"text" 或 null
+  attention  注意力投影字典（version、attention、request_kind、seq、actions）
+  input      输入框中心的窗口内坐标（关闭后为 null）
+  ts         写入时间
+探针仅读控件位置与公开投影，不改游戏状态；同种子有无探针可对照。
 """
 
+import dataclasses
 import importlib.abc
 import importlib.util
 import json
@@ -28,77 +30,31 @@ from typing import Any
 
 import numpy
 
-PROBE_JSON = os.environ["ERARK_PROBE_JSON"]
-SEED = int(os.environ["ERARK_SEED"])
-
-_awaiting = None
 _dump_failed = False
 _frontend: Any = None
 
 
-def _recorded(original, awaiting_of):
+def awaiting(attention):
     """
-    给一个 askfor 函数套一层只读记录：等待期间 _awaiting 为 awaiting_of 算出的值，返回后恢复调用前的值
+    将前端发布的注意力投影映射为 `probe.json` 中的 `awaiting` 值
+
     参数：
-        original (function): 原 askfor 函数
-        awaiting_of (function): 由调用参数算出等待内容的函数，参数与原函数相同
-    返回：
-        function: 包装后的函数
+    attention (AttentionProjection) -- 前端当前的注意力投影
+
+    返回值类型：list[str] | str | None -- 选项编号列表、"wait"、"text" 或 None
     """
-
-    def wrapper(*args, **kwargs):
-        """
-        记录等待内容后调用原函数
-        返回：
-            原函数的返回值
-        """
-        global _awaiting
-        previous = _awaiting
-        _awaiting = awaiting_of(*args, **kwargs)
-        try:
-            return original(*args, **kwargs)
-        finally:
-            _awaiting = previous
-
-    return wrapper
-
-
-def _record_awaiting(flow_handle):
-    """
-    给 flow_handle 的 askfor_all、askfor_int、askfor_wait、askfor_str 套上等待记录
-    参数：
-        flow_handle (module): Script.Core.flow_handle
-    """
-
-    def listed(values):
-        """
-        等待内容为可接受的返回值列表
-        参数：
-            values (list): 本次等待接受的返回值
-        返回：
-            list: 字符串化的返回值
-        """
-        return [str(item) for item in values]
-
-    # 两个 lambda 的参数名照抄原函数（askfor_all 的 input_list、askfor_int 的 list），按关键字传参时也能取到列表
-    flow_handle.askfor_all = _recorded(
-        flow_handle.askfor_all,
-        lambda input_list, *args, **kwargs: listed(input_list),
-    )
-    flow_handle.askfor_int = _recorded(
-        flow_handle.askfor_int, lambda list, *args, **kwargs: listed(list)
-    )
-    flow_handle.askfor_wait = _recorded(
-        flow_handle.askfor_wait, lambda *args, **kwargs: "wait"
-    )
-    flow_handle.askfor_str = _recorded(
-        flow_handle.askfor_str, lambda *args, **kwargs: "text"
-    )
+    if attention.attention != "awaiting_backend":
+        return None
+    if attention.request_kind == "choose":
+        return list(attention.actions)
+    return attention.request_kind
 
 
 def _record_frontend(app):
     """
-    包装 `TkFrontend.run`，在前端启动时把实例保存到 `_frontend`
+    包装 `TkFrontend.run`：启动时把实例存入 `_frontend`，运行结束（含关闭后
+    异常退出）且前端注意力为 `"closed"` 时补写关闭快照；关闭其他 `InputGate`
+    不触发写出
 
     参数：
     app (module) -- 刚加载的 `Script.Frontend.Tk.app` 模块
@@ -109,7 +65,8 @@ def _record_frontend(app):
 
     def run(self):
         """
-        将当前 `TkFrontend` 实例记入 `_frontend` 后调用原 `run` 方法
+        将当前 `TkFrontend` 实例记入 `_frontend` 后调用原 `run`，并在 `finally`
+        中于前端注意力为 `"closed"` 时经 `_dump(None)` 补写终态快照
 
         参数：
         self (TkFrontend) -- 当前 Tk 前端实例
@@ -118,7 +75,11 @@ def _record_frontend(app):
         """
         global _frontend
         _frontend = self
-        return real_run(self)
+        try:
+            return real_run(self)
+        finally:
+            if self.attention.attention == "closed":
+                _dump(None)
 
     app.TkFrontend.run = run
 
@@ -175,55 +136,76 @@ class _ModuleHook(importlib.abc.MetaPathFinder):
 
 def _dump(root):
     """
-    写一次 probe.json，并安排 300ms 后再写；首次失败时把堆栈打到 stderr
+    按前端注意力投影写一次 probe.json：未关闭时经 `_widgets(root)` 读控件并
+    安排 300ms 后续写；关闭后不碰控件，将 buttons/input 写为 `{}`/null 且停止
+    续排，此时 `root` 可为 None。首次失败时将堆栈打到 stderr
     参数：
-        root (tkinter.Misc): Tk 根窗口
+        root (tkinter.Misc | None): Tk 根窗口；已关闭时可为 None
     """
     global _dump_failed
+    attention = _frontend.attention
+    closed = attention.attention == "closed"
     try:
-        tb = _frontend.window.textbox
-        ox, oy = (
-            tb.winfo_rootx() - root.winfo_rootx(),
-            tb.winfo_rooty() - root.winfo_rooty(),
-        )
-        buttons = {}
-        for cmd_number, tag in list(_frontend.renderer.cmd_tag_map.items()):
-            rng = tb.tag_ranges(tag)
-            if not rng:
-                continue
-            # 首字符必在该按钮 tag 内，点它一定触发；范围尾端在换行时会跑到很靠右
-            bbox = tb.bbox(rng[0])
-            if not bbox:
-                continue
-            x, y, w, h = bbox
-            buttons[str(cmd_number)] = [
-                ox + x + max(w // 2, 4),
-                oy + y + h // 2,
-            ]
-        box = _frontend.window.inputbox
-        entry = [
-            box.winfo_rootx() - root.winfo_rootx() + box.winfo_width() // 2,
-            box.winfo_rooty() - root.winfo_rooty() + box.winfo_height() // 2,
-        ]
-        tmp = PROBE_JSON + ".tmp"
+        buttons, entry = {}, None
+        if not closed:
+            buttons, entry = _widgets(root)
+        path = os.environ["ERARK_PROBE_JSON"]
+        tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(
                 {
                     "ts": time.time(),
                     "buttons": buttons,
-                    "awaiting": _awaiting,
+                    "awaiting": awaiting(attention),
+                    "attention": dataclasses.asdict(attention),
                     "input": entry,
                 },
                 f,
                 ensure_ascii=False,
             )
-        os.replace(tmp, PROBE_JSON)
+        os.replace(tmp, path)
     except Exception:
         if not _dump_failed:
             _dump_failed = True
             print("tk_probe: 写 probe.json 失败", file=sys.stderr)
             traceback.print_exc()
-    root.after(300, lambda: _dump(root))
+    if not closed:
+        root.after(300, lambda: _dump(root))
+
+
+def _widgets(root):
+    """
+    读取可见命令按钮的窗口内坐标（各按钮首字符中心）与输入框中心坐标
+    参数：
+        root (tkinter.Misc): Tk 根窗口
+    返回：
+        tuple[dict[str, list[int]], list[int]]: `(buttons, entry)` 二元组
+    """
+    tb = _frontend.window.textbox
+    ox, oy = (
+        tb.winfo_rootx() - root.winfo_rootx(),
+        tb.winfo_rooty() - root.winfo_rooty(),
+    )
+    buttons = {}
+    for cmd_number, tag in list(_frontend.renderer.cmd_tag_map.items()):
+        rng = tb.tag_ranges(tag)
+        if not rng:
+            continue
+        # 首字符必在该按钮 tag 内，点它一定触发；范围尾端在换行时会跑到很靠右
+        bbox = tb.bbox(rng[0])
+        if not bbox:
+            continue
+        x, y, w, h = bbox
+        buttons[str(cmd_number)] = [
+            ox + x + max(w // 2, 4),
+            oy + y + h // 2,
+        ]
+    box = _frontend.window.inputbox
+    entry = [
+        box.winfo_rootx() - root.winfo_rootx() + box.winfo_width() // 2,
+        box.winfo_rooty() - root.winfo_rooty() + box.winfo_height() // 2,
+    ]
+    return buttons, entry
 
 
 _real_mainloop = tkinter.Misc.mainloop
@@ -241,12 +223,13 @@ def _mainloop(self, *args, **kwargs):
     return _real_mainloop(self, *args, **kwargs)
 
 
-sys.meta_path.insert(
-    0, _ModuleHook("Script.Core.flow_handle", _record_awaiting)
-)
-sys.meta_path.insert(0, _ModuleHook("Script.Frontend.Tk.app", _record_frontend))
-tkinter.Misc.mainloop = _mainloop
-random.seed(SEED)
-numpy.random.seed(SEED)
-sys.path.insert(0, str(Path.cwd()))
-runpy.run_path("game.py", run_name="__main__")
+if __name__ == "__main__":
+    seed = int(os.environ["ERARK_SEED"])
+    sys.meta_path.insert(
+        0, _ModuleHook("Script.Frontend.Tk.app", _record_frontend)
+    )
+    tkinter.Misc.mainloop = _mainloop
+    random.seed(seed)
+    numpy.random.seed(seed)
+    sys.path.insert(0, str(Path.cwd()))
+    runpy.run_path("game.py", run_name="__main__")

@@ -6,6 +6,8 @@
 
 from Script.Protocol.messages import (
     AttachmentSnapshot,
+    Attention,
+    AttentionProjection,
     BackendEvent,
     BgColorOp,
     ButtonOp,
@@ -26,6 +28,7 @@ from Script.Protocol.messages import (
     Pause,
     RenderChunk,
     RenderOp,
+    RequestKind,
     SessionCancelled,
     SkipPauses,
     StyleDefOp,
@@ -48,6 +51,8 @@ from Script.Protocol.threaded import ThreadedUiPort
 
 __all__ = [
     "AttachmentSnapshot",
+    "Attention",
+    "AttentionProjection",
     "BackendEvent",
     "BgColorOp",
     "ButtonOp",
@@ -68,6 +73,7 @@ __all__ = [
     "Pause",
     "RenderChunk",
     "RenderOp",
+    "RequestKind",
     "Responder",
     "ScriptedUiPort",
     "SessionCancelled",
