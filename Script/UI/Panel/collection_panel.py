@@ -4,7 +4,7 @@ from types import FunctionType
 from Script.Core import get_text, flow_handle, constant
 from Script.UI.Moudle import draw, panel, view
 from Script.Config import game_config, normal_config
-from Script.Modules.domains import player_collection, roster, warehouse, modes
+from Script.Modules.domains import player_collection
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import collection_service
 
@@ -36,8 +36,6 @@ class Collection_Panel:
 
     def draw(self) -> None:
         """绘制对象"""
-
-        collection_service.refresh_all_bonus()
 
         title_text = _("收藏品")
         collection_type_list = [_("信物"), _("内裤"), _("袜子")]
@@ -142,71 +140,27 @@ class Collection_Panel:
             collection_draw = draw.NormalDraw()
 
             collection_text = ""
+            chara_list, count = collection_service.collected(self.now_panel)
             if self.now_panel == _("信物"):
-                # 统计当前信物收集数
-                self.token_count = 0
-                token_chara_list = []
-                tokens = player_collection.get("token_list")
-                for npc_id in roster.active():
-                    if npc_id == 0:
-                        continue
-                    if tokens.get(npc_id):
-                        token_chara_list.append(npc_id)
-                        self.token_count += 1
-                # 更新当前面板，并清空其他面板
-                handle_token_panel.text_list = token_chara_list
+                handle_token_panel.text_list = chara_list
                 handle_token_panel.update()
                 handle_pan_panel.text_list = []
                 handle_socks_panel.text_list = []
-                collection_text += _("\n当前共{0}个\n").format(self.token_count)
+                collection_text += _("\n当前共{0}个\n").format(count)
 
             elif self.now_panel == _("内裤"):
-
-                # 统计当前内裤收集数
-                self.pan_count = 0
-                pan_chara_list = []
-                first_panties = player_collection.get("first_panties")
-                npc_panties = player_collection.get("npc_panties")
-
-                for npc_id in roster.active():
-                    if npc_id == 0:
-                        continue
-                    # 如果有收集到该角色的处子胖次或其他普通胖次
-                    first_p = first_panties.get(npc_id, "")
-                    normal_p = npc_panties.get(npc_id, [])
-                    if first_p != "" or normal_p:
-                        pan_chara_list.append(npc_id)
-                        if first_p != "":
-                            self.pan_count += 1
-                        self.pan_count += len(normal_p)
-
-                # 更新当前面板，并清空其他面板
-                handle_pan_panel.text_list = pan_chara_list
+                handle_pan_panel.text_list = chara_list
                 handle_pan_panel.update()
                 handle_token_panel.text_list = []
                 handle_socks_panel.text_list = []
-                collection_text += _("\n当前共{0}条\n").format(self.pan_count)
+                collection_text += _("\n当前共{0}条\n").format(count)
 
             elif self.now_panel == _("袜子"):
-
-                # 统计当前袜子收集数
-                self.sock_count = 0
-                socks_chara_list = []
-                npc_socks = player_collection.get("npc_socks")
-
-                for npc_id in roster.active():
-                    if npc_id == 0:
-                        continue
-                    socks_list = npc_socks.get(npc_id, [])
-                    if socks_list:
-                        socks_chara_list.append(npc_id)
-                        self.sock_count += len(socks_list)
-                # 更新当前面板，并清空其他面板
-                handle_socks_panel.text_list = socks_chara_list
+                handle_socks_panel.text_list = chara_list
                 handle_socks_panel.update()
                 handle_token_panel.text_list = []
                 handle_pan_panel.text_list = []
-                collection_text += _("\n当前共{0}双\n").format(self.sock_count)
+                collection_text += _("\n当前共{0}双\n").format(count)
 
             collection_draw.text = collection_text
             collection_draw.width = self.width
@@ -247,40 +201,8 @@ class Collection_Panel:
         Keyword arguments:
         bonus_id -- 奖励编号
         """
-        bonus_data = game_config.config_collection_bonus_data[bonus_id]
-        originium_prime_flag = False
-        token_flag = False
-
-        # 比对相应的收集物数量，判断是否解锁成功
-        if bonus_data.type == _("信物"):
-            if self.token_count >= bonus_data.count or modes.debug():
-                player_collection.set_bonus(bonus_id, True)
-                originium_prime_flag = True
-                token_flag = True
-        elif bonus_data.type == _("内裤"):
-            if self.pan_count >= bonus_data.count or modes.debug():
-                player_collection.set_bonus(bonus_id, True)
-                if bonus_id == 101:
-                    originium_prime_flag = True
-        elif bonus_data.type == _("袜子"):
-            if self.sock_count >= bonus_data.count or modes.debug():
-                player_collection.set_bonus(bonus_id, True)
-                if bonus_id == 201:
-                    originium_prime_flag = True
-
-        # 获得至纯源石
-        if originium_prime_flag:
-            warehouse.add(3, bonus_data.effect_1)
-        # 解锁信物装备上限
-        if token_flag:
-            eqip = player_collection.get("eqip_token")
-            player_collection.set_eqip_token(
-                max(eqip[0], bonus_data.effect_2), eqip[1]
-            )
-
-        # 输出提示信息
         info_draw = draw.NormalDraw()
-        if originium_prime_flag:
+        if collection_service.claim_bonus(bonus_id):
             info_draw.text = _("\n  解锁成功\n")
         else:
             info_draw.text = _("\n  未满足条件，解锁失败\n")

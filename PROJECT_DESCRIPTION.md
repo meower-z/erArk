@@ -667,7 +667,7 @@ Script/
 | 属性查看 | `UI/Panel/see_character_info_panel.py`, `UI/Panel/see_character_info_scene.py`, `Modules/gameplay_resolution/character_info_service.py`, `Modules/gameplay_resolution/player_ability_service.py` | 多页角色面板 |
 | 服装/脱衣/换装 | `Design/clothing.py`, `UI/Panel/cloth_panel.py` | `Clothing*.csv` |
 | 衣柜检查 | `UI/Panel/check_locker_panel.py`, `Modules/gameplay_resolution/locker_service.py` | 衣柜查看、偷取与射精编辑 |
-| 收藏品 | `UI/Panel/collection_panel.py` | `Collection_bouns.csv` |
+| 收藏品 | `UI/Panel/collection_panel.py`, `Modules/gameplay_resolution/collection_service.py` | `Collection_bouns.csv` |
 | 成就/蚀刻章 | `UI/Panel/achievement_panel.py`, `Modules/domains/achievement.py` | `Achievement.csv` |
 | 身体信息 | `UI/Panel/body_info_panel.py`, `dirty_panel.py` | `BodyPart.csv` |
 | 性行为履历 | `System/First_Record_System/*`, `UI/Panel/first_record_panel.py`, `Modules/gameplay_resolution/first_record_text.py`, `Modules/gameplay_resolution/first_record_service.py`, `Modules/domains/first_record.py` | `FirstRecordSpecial.csv` |
@@ -689,8 +689,8 @@ Script/
 | 食物商店 | `UI/Panel/food_shop_panel.py`, `Modules/domains/kitchen.py` | `Restaurant.csv` |
 | 食物背包/进食 | `UI/Panel/food_bag_panel.py` | 饮用类独立、尿意结算 |
 | 烹饪题库 | `data/csv/cook_question/*.csv` | 140 张题目表 -> `Cook_Question.json` |
-| 道具背包 | `UI/Panel/see_item_info_panel.py` | `Item.csv` |
-| 成人用品商店 | `UI/Panel/h_item_shop_panel.py` | H 道具 |
+| 道具背包 | `UI/Panel/see_item_info_panel.py`, `Modules/gameplay_resolution/item_use_service.py` | `Item.csv` |
+| 成人用品商店 | `UI/Panel/h_item_shop_panel.py`, `Modules/gameplay_resolution/item_shop_service.py` | H 道具 |
 | 礼物 | `UI/Panel/gift_panel.py`, `Modules/gameplay_resolution/gift_service.py` | `Gift_Items.csv` |
 | 香薰疗愈 | `UI/Panel/aromatherapy_panel.py` | `Aromatherapy_Recipes.csv` |
 | 泡咖啡（加料） | 面板 ID `MAKE_COFFEE_ADD=60` | 咖啡与特殊调料 |
