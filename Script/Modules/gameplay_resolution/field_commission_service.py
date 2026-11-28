@@ -13,7 +13,7 @@ from types import FunctionType
 
 from Script.Config import game_config
 from Script.Core import get_text
-from Script.Design import game_time
+from Script.Design import game_time, second_behavior, talk
 from Script.Modules.domains import commission, facility, flags, identity
 from Script.Modules.domains import location, modes, roster
 from Script.Modules.gameplay_resolution import roster_lifecycle_service
@@ -347,29 +347,29 @@ def default_lead(lead: int, team: list[int]) -> int:
     return lead
 
 
-def lead_first(team: list[int], lead: int) -> None:
-    """
-    原地将队长角色移至派遣队伍列表的首位。
-    Keyword arguments:
-    team -- list[int]，原地调整顺序的派遣角色列表
-    lead -- int，队长角色编号
-    """
-    team.remove(lead)
-    team.insert(0, lead)
-
-
 def dispatch(
-    commission_id: int, team: list[int], chosen: Mapping[int, int]
+    commission_id: int, team: list[int], chosen: Mapping[int, int], lead: int
 ) -> Dispatch:
     """
-    执行派遣写入：扣需求、离队、占载具并登记进行中委托。
+    执行外勤委托派遣，按顺序处理队长出发触发与各项派遣写入。
+    当 lead 非 0 时，函数先在写入前原地将 lead 移至 team 首位，
+    授予 start_field_commission_as_leader 并调用必显口上检查。
+    随后扣除委托需求、设置外勤标记并使队员离队、占用载具并登记进行中委托。
     Keyword arguments:
     commission_id -- int，委托编号
-    team -- list[int]，派遣角色编号列表
+    team -- list[int]，派遣角色编号列表，有队长时原地将队长移至首位
     chosen -- Mapping[int, int]，载具编号到选定数量的映射
+    lead -- int，队长角色编号，0 表示无队长
     Return arguments:
     Dispatch -- 包含预计耗时天数与返回时刻的派遣结果
     """
+    if lead:
+        team.remove(lead)
+        team.insert(0, lead)
+        second_behavior.character_get_second_behavior(
+            lead, "start_field_commission_as_leader"
+        )
+        talk.must_show_talk_check(lead)
     days = game_config.config_commission[commission_id].time
     plain_return = game_time.get_sub_date(day=days)
     get_commission_demand_and_reward(commission_id, team, False, True)

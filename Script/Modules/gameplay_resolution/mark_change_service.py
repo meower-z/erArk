@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from types import FunctionType
 
 from Script.Config import game_config
-from Script.Core import get_text
+from Script.Core import game_type, get_text
 from Script.Design import handle_premise, second_behavior
 from Script.Modules.domains import abilities, facility, modes
 
@@ -205,7 +205,8 @@ def mark_up_offer(cid: int, ability_id: int) -> MarkUpOffer:
 
 def mark_up(cid: int, ability_id: int, need_juel: int) -> str:
     """
-    扣除升级宝珠、提升刻印 1 级并授予对应二段行为。
+    扣除升级宝珠、提升刻印 1 级，并授予与结算对应二段行为。
+    授予后函数立即触发该二段行为的展示与单次效果结算，并将其状态值归零。
     Keyword arguments:
     cid -- int，角色编号
     ability_id -- int，刻印对应的能力编号
@@ -220,6 +221,9 @@ def mark_up(cid: int, ability_id: int, need_juel: int) -> str:
     abilities.juel(cid)[data.need_juel_type] -= need_juel
     abilities.ability(cid)[ability_id] += 1
     second_behavior.character_get_second_behavior(cid, data.second_behavior)
+    second_behavior.second_behavior_effect(
+        cid, game_type.CharacterStatusChange(), [data.second_behavior]
+    )
     return data.second_behavior
 
 
