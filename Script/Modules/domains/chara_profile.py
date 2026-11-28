@@ -3,6 +3,7 @@
 ====================================================
 本模块存他人对角色的称呼、角色对玩家的称呼、角色的个人设置与口上作者的 int 变量。
 每项一个角色键，KEYS 列出全部角色键。DROPPED 列出读档时从旧存档角色对象上直接删掉的属性。
+另提供 NICK_NAMES、cycle_setting 与 set_nick_name 轮换设置并维护称呼。
 """
 
 from typing import Any
@@ -43,6 +44,8 @@ KEYS: tuple[CharaKey[Any], ...] = (
     author_flag,
 )
 """ 本模块的角色键 """
+NICK_NAMES: dict[int, CharaKey[str]] = {3: nick_name_to_pl, 4: nick_name}
+""" 称呼设置编号到称呼键的映射：3 为角色对玩家称呼，4 为玩家对角色称呼。 """
 
 
 def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
@@ -54,3 +57,42 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
     loaded_dict -- 存档缓存的属性表
     """
     chara_key.adopt(loaded_dict, KEYS, DROPPED)
+
+
+def cycle_setting(cid: int, setting_id: int, option_len: int) -> bool:
+    """
+    将角色指定个人设置项推进一档，当前档位不小于 option_len - 1 时回到 0。
+    设置表中缺少 setting_id 时视为当前档位 0。
+    对 NICK_NAMES 中的称呼设置（3 或 4），新档位非 1 时清空称呼并返回 False，
+    新档位为 1 时返回 True 提示调用方询问称呼。
+    不在 NICK_NAMES 中的设置项均返回 False，且不改动称呼键。
+    Keyword arguments:
+    cid -- int，目标角色编号
+    setting_id -- int，个人设置项编号
+    option_len -- int，该设置项的选项总数
+    Return arguments:
+    bool -- 称呼设置切到档位 1 需询问称呼时返回 True，否则返回 False
+    """
+    with chara_setting.editing(cid) as setting:
+        level = setting.get(setting_id, 0)
+        setting[setting_id] = level + 1 if level < option_len - 1 else 0
+        named = setting[setting_id] == 1
+    if setting_id not in NICK_NAMES:
+        return False
+    if not named:
+        NICK_NAMES[setting_id].set(cid, "")
+    return named
+
+
+def set_nick_name(cid: int, setting_id: int, name: str) -> None:
+    """
+    按称呼设置编号（3 或 4）为角色写入对应的专属称呼键。
+    setting_id 为 3 时写入 nick_name_to_pl，为 4 时写入 nick_name。
+    Keyword arguments:
+    cid -- int，目标角色编号
+    setting_id -- int，称呼设置编号（NICK_NAMES 中的键：3 或 4）
+    name -- str，要写入的称呼文本
+    Return arguments:
+    None -- 无返回值
+    """
+    NICK_NAMES[setting_id].set(cid, name)
