@@ -11,9 +11,8 @@ from Script.UI.Panel import (
     talent_up_panel,
     character_info_head,
 )
-from Script.Core import get_text, game_type, py_cmd, flow_handle, constant
+from Script.Core import get_text, py_cmd, flow_handle, constant
 from Script.Config import game_config
-from Script.Design import second_behavior
 from Script.Modules.domains import abilities
 from Script.Modules.gameplay_resolution import ability_up_service as svc
 from Script.Modules.gameplay_resolution import mark_change_service as marks
@@ -207,10 +206,7 @@ class Characterabi_show_Text:
 
     def mark_up(self, ability_id: int, need_juel: int) -> None:
         """升级刻印"""
-        behavior_id = marks.mark_up(self.character_id, ability_id, need_juel)
-        second_behavior.second_behavior_effect(
-            self.character_id, game_type.CharacterStatusChange(), [behavior_id]
-        )
+        marks.mark_up(self.character_id, ability_id, need_juel)
 
     def mark_down(self, ability_id: int) -> None:
         """降级刻印"""

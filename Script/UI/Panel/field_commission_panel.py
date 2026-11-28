@@ -8,7 +8,7 @@ from types import FunctionType
 from Script.Core import get_text, flow_handle, constant
 from Script.UI.Moudle import draw, panel, view
 from Script.Config import game_config, normal_config
-from Script.Design import game_time, attr_calculation, talk
+from Script.Design import game_time, attr_calculation
 from Script.UI.Panel import commission_squad_panel
 from Script.System.Field_Commission_System.field_commission_function import (
     get_commission_demand_and_reward,
@@ -401,21 +401,14 @@ class CommissionDraw:
 
     def send_commision(self, commision_id: int) -> None:
         """校验人数、播报队长出发口上、执行派遣写入并显示返回提示。"""
-        from Script.Design import second_behavior
-
         data = game_config.config_commission[commision_id]
         if len(self.send_npc_list) < data.people:
             return
-        if self.lead_chara_id:
-            field_commission_service.lead_first(
-                self.send_npc_list, self.lead_chara_id
-            )
-            second_behavior.character_get_second_behavior(
-                self.lead_chara_id, "start_field_commission_as_leader"
-            )
-            talk.must_show_talk_check(self.lead_chara_id)
         report = field_commission_service.dispatch(
-            commision_id, self.send_npc_list, self.send_vehicle_dict
+            commision_id,
+            self.send_npc_list,
+            self.send_vehicle_dict,
+            self.lead_chara_id,
         )
         names = "".join(
             f"{identity.of(cid).name} " for cid in self.send_npc_list
