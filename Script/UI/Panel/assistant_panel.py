@@ -1,6 +1,7 @@
 """
 助理选择与助理服务调整界面面板。
-本模块负责界面绘制、玩家输入交互以及早安与晚安服务预定时间设置，并将助理业务规则委托给 assistant_service。
+本模块负责界面绘制以及含早安、晚安预定时间在内的玩家输入交互。
+助理业务与预定时间校验写入规则均委托给 assistant_service。
 """
 
 from types import FunctionType
@@ -353,23 +354,8 @@ class Assistant_Panel:
                 user_input = int(input_text)
             except BaseException:
                 continue
-            if morning_flag:
-                if user_input <= 0:
-                    user_input = 0
-                elif user_input > 9:
-                    user_input = 9
-                action_info.set_plan_time(0, "plan_to_wake_time", 0, user_input)
+            if assistant_service.set_plan_hour(morning_flag, user_input):
                 break
-            else:
-                if user_input <= 18:
-                    user_input = 18
-                elif user_input > 0:
-                    if user_input > 23:
-                        user_input = 23
-                    action_info.set_plan_time(
-                        0, "plan_to_sleep_time", 0, user_input
-                    )
-                    break
 
     def change_minute(self, morning_flag: bool = True) -> None:
         """更改分钟"""
@@ -379,17 +365,5 @@ class Assistant_Panel:
                 user_input = int(input_text)
             except BaseException:
                 continue
-            if user_input < 0:
-                continue
-            elif user_input >= 0:
-                if user_input > 59:
-                    user_input = 59
-                if morning_flag:
-                    action_info.set_plan_time(
-                        0, "plan_to_wake_time", 1, user_input
-                    )
-                else:
-                    action_info.set_plan_time(
-                        0, "plan_to_sleep_time", 1, user_input
-                    )
+            if assistant_service.set_plan_minute(morning_flag, user_input):
                 break

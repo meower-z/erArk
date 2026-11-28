@@ -5,14 +5,9 @@ from Script.Core import get_text, flow_handle, constant, py_cmd
 from Script.Design import map_handle, handle_premise
 from Script.UI.Moudle import draw, panel, view
 from Script.Config import game_config, normal_config
-from Script.Modules.domains import (
-    activity,
-    chara_profile,
-    flags,
-    roster,
-    visitor,
-)
+from Script.Modules.domains import activity, chara_profile, roster, visitor
 from Script.Modules.domains import identity, modes
+from Script.Modules.gameplay_resolution import follow_service
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -241,10 +236,7 @@ class All_Npc_Position_Panel:
 
     def call_all(self) -> None:
         """一键全跟随"""
-        for npc_id in roster.active():
-            if npc_id != 0:
-                character_data = identity.of(npc_id)
-                flags.set(character_data.cid, is_follow=1)
+        follow_service.follow_all()
 
     def move_type_change(self, new_type: int) -> None:
         """移动类型切换"""
@@ -377,22 +369,19 @@ class MoveSonPanel:
         now_draw = draw.NormalDraw()
         # 召集干员的情况
         if self.move_type != 2:
-            if not handle_premise.handle_normal_24567(character_id):
+            if not follow_service.summon(character_id, self.move_type):
                 now_draw.text = _("***{0}状态异常，无法召集***\n").format(
                     character_data.name
                 )
             elif self.move_type == 0:
-                flags.set(character_id, is_follow=3)
                 now_draw.text = character_data.name + _(
                     "收到了博士的信息，接下来会前往博士办公室\n"
                 )
             elif self.move_type == 1:
-                flags.set(character_id, is_follow=4)
                 now_draw.text = character_data.name + _(
                     "收到了博士的信息，询问了博士的位置之后开始移动\n"
                 )
             elif self.move_type == 3:
-                flags.set(character_id, is_follow=1)
                 now_draw.text = character_data.name + _(
                     "收到了博士的信息，开始智能跟随\n"
                 )

@@ -1,8 +1,9 @@
 """
 助理服务
 ========
-本模块提供无界面依赖的助理业务规则，涵盖候选筛选、任免替换、每周轮换、读档跟随状态修补与服务档位切换。
-本模块通过 ui_hooks 发送分隔线与提示文本。
+本模块提供无界面依赖的助理业务规则，涵盖候选筛选、任免变更、每周轮换、
+读档跟随状态修补、服务档位切换以及早安与晚安预定时间设置。
+需要输出提示的入口通过 ui_hooks 发送分隔线与提示文本，时间设置函数仅返回布尔值。
 本模块不直接导入界面、结算或输入输出模块。
 """
 
@@ -13,7 +14,8 @@ from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import attr_calculation, handle_premise, map_handle
 from Script.Design import second_behavior
-from Script.Modules.domains import chara_life, flags, identity, modes
+from Script.Modules.domains import action_info, chara_life, flags, identity
+from Script.Modules.domains import modes
 from Script.Modules.domains import relations, roster, visitor, work
 from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Modules.save_load import reset
@@ -244,3 +246,47 @@ def _settle_service_behaviors(
             chara_life.dormitory.set(assistant_id, room)
         elif chara_life.dormitory(assistant_id) == room:
             dormitory_common.restore_character_dormitory(assistant_id)
+
+
+def set_plan_hour(morning: bool, hour: int) -> bool:
+    """
+    校验并写入玩家（角色 0）早安或晚安预定时间的小时位，不调用 ui_hooks。
+    morning 为 True 时，函数将 hour 截断至 0 到 9 并写入
+    plan_to_wake_time[0]，返回 True。
+    morning 为 False 且 hour 小于等于 18 时，函数不写入状态并返回 False。
+    morning 为 False 且 hour 大于 18 时，函数将 min(hour, 23) 写入
+    plan_to_sleep_time[0] 并返回 True。
+    Keyword arguments:
+    morning -- bool，True 为早安时间，False 为晚安时间
+    hour -- int，24 小时制小时输入值
+    Return arguments:
+    bool -- 接受并写入返回 True，晚安小时不大于 18 被拒绝返回 False
+    """
+    if morning:
+        action_info.set_plan_time(
+            0, "plan_to_wake_time", 0, min(max(hour, 0), 9)
+        )
+        return True
+    if hour <= 18:
+        return False
+    action_info.set_plan_time(0, "plan_to_sleep_time", 0, min(hour, 23))
+    return True
+
+
+def set_plan_minute(morning: bool, minute: int) -> bool:
+    """
+    校验并写入玩家（角色 0）早安或晚安预定时间的分钟位，不调用 ui_hooks。
+    minute 小于 0 时，函数不写入状态并返回 False。
+    minute 大于等于 0 时，函数将 min(minute, 59) 写入对应时间字段的分钟位
+    （早安写 plan_to_wake_time[1]，晚安写 plan_to_sleep_time[1]），返回 True。
+    Keyword arguments:
+    morning -- bool，True 为早安时间，False 为晚安时间
+    minute -- int，分钟输入值
+    Return arguments:
+    bool -- 接受并写入返回 True，minute 为负被拒绝返回 False
+    """
+    if minute < 0:
+        return False
+    name = "plan_to_wake_time" if morning else "plan_to_sleep_time"
+    action_info.set_plan_time(0, name, 1, min(minute, 59))
+    return True

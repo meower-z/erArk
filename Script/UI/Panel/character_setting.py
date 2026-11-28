@@ -157,41 +157,12 @@ class CharacterSetting:
         """修改设置"""
         from Script.UI.Panel import input_name_panel
 
-        character_data = identity.of(self.character_id)
-        with chara_profile.chara_setting.editing(
-            character_data.cid
-        ) as chara_setting:
-            chara_setting.setdefault(cid, 0)
-        if (
-            chara_profile.chara_setting(character_data.cid)[cid]
-            < option_len - 1
-        ):
-            chara_profile.chara_setting.set_item(
-                character_data.cid,
-                cid,
-                chara_profile.chara_setting(character_data.cid)[cid] + 1,
-            )
-        else:
-            chara_profile.chara_setting.set_item(character_data.cid, cid, 0)
-        # 修改角色对玩家的称呼
+        if not chara_profile.cycle_setting(self.character_id, cid, option_len):
+            return
         if cid == 3:
-            if chara_profile.chara_setting(character_data.cid)[cid] == 1:
-                chara_profile.nick_name_to_pl.set(
-                    character_data.cid,
-                    input_name_panel.input_name_func(
-                        _("请输入该角色对玩家的专属称呼")
-                    ),
-                )
-            else:
-                chara_profile.nick_name_to_pl.set(character_data.cid, "")
-        # 修改玩家对角色的称呼
-        if cid == 4:
-            if chara_profile.chara_setting(character_data.cid)[cid] == 1:
-                chara_profile.nick_name.set(
-                    character_data.cid,
-                    input_name_panel.input_name_func(
-                        _("请输入玩家对该角色的专属称呼")
-                    ),
-                )
-            else:
-                chara_profile.nick_name.set(character_data.cid, "")
+            ask_text = _("请输入该角色对玩家的专属称呼")
+        else:
+            ask_text = _("请输入玩家对该角色的专属称呼")
+        chara_profile.set_nick_name(
+            self.character_id, cid, input_name_panel.input_name_func(ask_text)
+        )
