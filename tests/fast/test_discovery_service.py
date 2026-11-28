@@ -190,7 +190,7 @@ class PanelImportBoundaryTest(FastTestCase):
             (
                 "import Script.UI.Panel.hidden_sex_panel",
                 "from ...UI.Panel import sex_be_discovered_panel",
-                "from Script.UI.Panel import handle, exhibitionism_sex_panel",
+                "from Script.UI.Panel import handle, condom_panel",
                 "def f():",
                 "    from Script.UI.Panel.see_panel import x",
                 "from . import panel_starters",
@@ -201,7 +201,7 @@ class PanelImportBoundaryTest(FastTestCase):
             [
                 "Script.UI.Panel.hidden_sex_panel",
                 "Script.UI.Panel.sex_be_discovered_panel",
-                "Script.UI.Panel.exhibitionism_sex_panel",
+                "Script.UI.Panel.condom_panel",
                 "Script.UI.Panel.see_panel",
                 "Script.UI.Panel.see_panel.x",
             ],

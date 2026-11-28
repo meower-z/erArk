@@ -21,7 +21,6 @@ from Script.Modules.domains import activity, flags, h_state
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import hidden_sex_service, working
 from Script.Settle import Second_effect
-from Script.UI.Panel import exhibitionism_sex_panel
 from Script.UI.Panel import hidden_sex_panel
 from tests import chara_abilities
 from tests.chara_activity import aim, behave
@@ -45,11 +44,8 @@ CALLER_PATHS = (
     "Script/Settle/Second_effect.py",
 )
 """ 需要校验导入边界的两处后端调用方相对路径元组。 """
-PANELS = (
-    "Script.UI.Panel.hidden_sex_panel",
-    "Script.UI.Panel.exhibitionism_sex_panel",
-)
-""" 两处性行为面板的模块全名元组，供导入检查自检引用。 """
+PANELS = ("Script.UI.Panel.hidden_sex_panel",)
+""" 导入边界检查针对的隐奸面板模块名元组。 """
 MOVED = """handle_hidden_sex_flow get_hidden_level get_hidden_sex_targets
 get_nearby_conscious_unfallen_characters settle_hidden_value_by_action
 check_hidden_sex_discovery settle_discovered update_exhibiionism_sex_mode
@@ -442,12 +438,11 @@ class BoundaryTest(FastTestCase):
         )
 
     def test_each_function_has_one_home(self) -> None:
-        """验证八个结算函数位于隐奸结算服务且不存在于两处面板模块。"""
+        """验证八个结算函数均位于 hidden_sex_service 且不存在于 hidden_sex_panel。"""
         for name in MOVED:
             with self.subTest(name=name):
                 self.assertTrue(callable(getattr(hidden_sex_service, name)))
                 self.assertFalse(hasattr(hidden_sex_panel, name))
-                self.assertFalse(hasattr(exhibitionism_sex_panel, name))
 
     def test_runs_with_panels_blocked(self) -> None:
         """验证拦截面板模块导入的子进程中隐奸结算服务可正常执行并产出预期结果。"""

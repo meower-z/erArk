@@ -2,27 +2,29 @@
 群交、隐奸与露出面板交互测试
 ============================
 SexSystemUiFreeTest 在无界面子进程中验证 Script.System.Sex_System 各模块无需界面即可导入。
-GroupSexTemplatePanelTest 依托 PanelCase 验证 group_sex_panel 模板编辑面板的开关、返回清理与重置按钮。
-HiddenSexModePanelTest 验证 hidden_sex_panel 模式选择面板的选项过滤、发起行为与邀请失败状态。
-ExhibitionismSexModePanelTest 验证 exhibitionism_sex_panel 模式选择面板的发起行为与邀请失败状态。
+GroupSexTemplatePanelTest 依托 PanelCase 验证 group_sex_panel 模板编辑面板的
+开关、返回清理与重置按钮。
+HiddenSexModePromptTest 验证隐奸模式提示经 Tk 渲染器交互时的选项过滤、发起行为与邀请失败状态。
+ExhibitionismSexModePromptTest 验证露出模式提示经 Tk 渲染器交互时的发起行为与邀请失败状态。
+SexModeRendererTest 验证 choose_sex_mode 在两类模式提示标识下的登记与绘制顺序。
 """
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from unittest import mock
 
-from Script.Core import constant
+from Script.Core import constant, flow_handle
 from Script.Design import instuct_judege
 from Script.Modules.domains import flags, h_state, modes
 from Script.Modules.gameplay_resolution import (
     group_sex_editor_service as editor,
 )
+from Script.Modules.gameplay_resolution import modal_hooks, sex_mode_service
+from Script.Modules.tk_ui import choice_prompts, instruct_callbacks
 from Script.Modules.tk_ui import player_pick
-from Script.UI.Panel import (
-    exhibitionism_sex_panel,
-    group_sex_panel,
-    hidden_sex_panel,
-)
+from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
+from Script.UI.Moudle import draw
+from Script.UI.Panel import group_sex_panel
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.fast.test_bondage_and_discovered_panels import (
@@ -158,20 +160,50 @@ class GroupSexTemplatePanelTest(PanelCase):
         self.assertEqual(template_a()["anal"], [-1, -1])
 
 
+HIDDEN_LABELS = (
+    "[1]不隐藏：双方身体均暴露在外，仅靠视线遮挡来避免被发现，容易被察觉",
+    "[2]干员隐藏：博士不隐藏，干员藏起来不让别人看见，隐蔽程度中等",
+    "[3]博士隐藏：干员不隐藏，博士藏起来不让别人看见，隐蔽程度中等",
+    "[4]双方隐藏：博士和干员都藏起来不让别人看见，很难被察觉",
+)
+""" 隐奸模式 1 至 4 的完整选项显示文本元组。 """
+
+
 class ModePanelCase(PanelCase):
-    """在 PanelCase 基础上提供单次选定模式并提取所抛 player_pick.Chosen 行动数据的测试基类。"""
+    """模式选择提示与 Tk 渲染器交互测试基类，收集灰显文本并封装选指令与结算调用。"""
+
+    def setUp(self) -> None:
+        """初始化面板测试环境，并打桩 NormalDraw.draw 以收集 deep_gray 样式文本。"""
+        super().setUp()
+        self.grays: list[str] = []
+        """ 记录绘制时样式为 deep_gray 的文本列表。 """
+        self.enterContext(
+            mock.patch.object(
+                draw.NormalDraw, "draw", autospec=True, side_effect=self.gray
+            )
+        )
+
+    def gray(self, shown: draw.NormalDraw) -> None:
+        """
+        在 NormalDraw 绘制调用中收集样式为 deep_gray 的文本。
+        Keyword arguments:
+        shown -- draw.NormalDraw，被调用 draw 方法的普通文本绘制对象
+        Return arguments:
+        None -- 无返回值
+        """
+        if shown.style == "deep_gray":
+            self.grays.append(shown.text)
 
     def picked(
-        self, show: Callable[[], None], answer: str
+        self, show: Callable[[], object], answer: str
     ) -> Mapping[str, object]:
         """
-        以单项预设应答在 kernel_data.writing() 内运行 show，断言抛出 player_pick.Chosen 且应答被消费。
-        返回该异常 action.action_data 映射。
+        预设单次点击应答并在写入事务中调用 show，捕获 Chosen 异常并返回动作数据字典。
         Keyword arguments:
-        show -- Callable[[], None]，打开并绘制模式选择面板的可调用对象
-        answer -- str，触发模式选择的预设按钮返回值
+        show -- Callable[[], object]，触发模式选择的无参可调用对象
+        answer -- str，传给点击桩的按钮返回键
         Return arguments:
-        Mapping[str, object] -- 所抛 player_pick.Chosen 异常中的 action_data 映射
+        Mapping[str, object] -- Chosen 异常携带的 action_data 映射
         """
         self.clicks.answers = [answer]
         with kernel_data.writing(), self.assertRaises(
@@ -183,48 +215,49 @@ class ModePanelCase(PanelCase):
         assert isinstance(data, Mapping)
         return data
 
+    def shown(self, show: Callable[[], bool], answer: str) -> bool:
+        """
+        预设单次点击应答并在写入事务中调用 show，断言应答耗尽后返回其布尔结果。
+        Keyword arguments:
+        show -- Callable[[], bool]，触发模式选择并返回布尔值的可调用对象
+        answer -- str，传给点击桩的按钮返回键
+        Return arguments:
+        bool -- show 返回的邀请失败标志
+        """
+        self.clicks.answers = [answer]
+        failed = kernel_data.written(show)
+        self.assertEqual(self.clicks.answers, [])
+        return failed
 
-class HiddenSexModePanelTest(ModePanelCase):
-    """隐奸模式选择面板（Select_Hidden_Sex_Mode_Panel）的选项过滤、发起与邀请失败测试。"""
+
+class HiddenSexModePromptTest(ModePanelCase):
+    """隐奸模式提示经 Tk 渲染器交互的按钮列表、灰显过滤与邀请失败测试。"""
 
     def test_mode_button_picks_ask_hidden_sex(self) -> None:
-        """
-        开启 debug 模式后打开 Select_Hidden_Sex_Mode_Panel 并应答 "4"。
-        断言可选返回值列表为 ["1", "2", "3", "4", "返回"]，且所选行动的 behavior_id 为 ASK_HIDDEN_SEX。
-        """
+        """验证调试模式下展示四个隐奸按钮与返回键，点选 4 选定 ASK_HIDDEN_SEX。"""
         kernel_data.put(modes.set_debug, True)
-        panel = hidden_sex_panel.Select_Hidden_Sex_Mode_Panel(WIDTH)
-        data = self.picked(panel.draw, "4")
+        data = self.picked(lambda: sex_mode_service.ask_hidden(False), "4")
         self.assertEqual(self.clicks.offers, [["1", "2", "3", "4", "返回"]])
+        self.assertEqual(self.clicks.pages, [[*HIDDEN_LABELS, "[返回]"]])
         self.assertEqual(data["behavior_id"], constant.Behavior.ASK_HIDDEN_SEX)
 
     def test_third_person_leaves_only_open_mode(self) -> None:
-        """
-        在未开启 debug 模式且场景含三名清醒角色时，打开 Select_Hidden_Sex_Mode_Panel 并应答「返回」。
-        断言可选返回值列表为 ["1", "返回"]。
-        """
-        panel = hidden_sex_panel.Select_Hidden_Sex_Mode_Panel(WIDTH)
-        self.run_panel(panel.draw, "返回")
+        """验证有清醒第三者时仅提供模式 1 与返回键，模式 2 至 4 以灰显文本绘制。"""
+        back = self.shown(lambda: sex_mode_service.ask_hidden(False), "返回")
+        self.assertFalse(back)
         self.assertEqual(self.clicks.offers, [["1", "返回"]])
+        self.assertEqual(self.grays, list(HIDDEN_LABELS[1:]))
 
     def test_failed_invite_from_discovery(self) -> None:
-        """
-        开启 debug 模式并以 sex_be_discovered_flag=True 构造隐奸面板，先断言 panel.invite_failed 为 False。
-        将 calculation_instuct_judege 替换为 JUDGE_FAILS 后经 run_panel 应答 "4"。
-        断言 panel.invite_failed 为 True，角色 0 与 PARTNER 的 hidden_sex_mode 均为 0，且面板退回 IN_SCENE。
-        """
+        """验证被发现路径邀请失败时返回 True，且双方 hidden_sex_mode 保持 0。"""
         kernel_data.put(modes.set_debug, True)
-        panel = hidden_sex_panel.Select_Hidden_Sex_Mode_Panel(
-            WIDTH, sex_be_discovered_flag=True
-        )
-        self.assertFalse(panel.invite_failed)
         with mock.patch.object(
             instuct_judege,
             "calculation_instuct_judege",
             return_value=JUDGE_FAILS,
         ):
-            self.run_panel(panel.draw, "4")
-        self.assertTrue(panel.invite_failed)
+            failed = self.shown(lambda: sex_mode_service.ask_hidden(True), "4")
+        self.assertTrue(failed)
         self.assertEqual(
             (
                 flags.get(0, "hidden_sex_mode"),
@@ -234,42 +267,32 @@ class HiddenSexModePanelTest(ModePanelCase):
         )
 
 
-class ExhibitionismSexModePanelTest(ModePanelCase):
-    """露出模式选择面板（Select_Exhibitionism_Sex_Mode_Panel）的发起与邀请失败测试。"""
+class ExhibitionismSexModePromptTest(ModePanelCase):
+    """露出模式提示经 Tk 渲染器交互的发起行为与邀请失败测试。"""
 
     def test_mode_button_picks_ask_exhibitionism_sex(self) -> None:
-        """
-        开启 debug 模式后打开 Select_Exhibitionism_Sex_Mode_Panel 并应答 "3"。
-        断言可选返回值列表为 ["1", "2", "3", "4", "返回"]，且所选行动的 behavior_id 为 ASK_EXHIBITIONISM_SEX。
-        """
+        """验证调试模式下展示四个露出按钮与返回键，点选 3 选定 ASK_EXHIBITIONISM_SEX。"""
         kernel_data.put(modes.set_debug, True)
-        panel = exhibitionism_sex_panel.Select_Exhibitionism_Sex_Mode_Panel(
-            WIDTH
+        data = self.picked(
+            lambda: sex_mode_service.ask_exhibitionism(False), "3"
         )
-        data = self.picked(panel.draw, "3")
         self.assertEqual(self.clicks.offers, [["1", "2", "3", "4", "返回"]])
         self.assertEqual(
             data["behavior_id"], constant.Behavior.ASK_EXHIBITIONISM_SEX
         )
 
     def test_failed_invite_from_discovery(self) -> None:
-        """
-        开启 debug 模式并以 sex_be_discovered_flag=True 构造露出面板，先断言 panel.invite_failed 为 False。
-        将 calculation_instuct_judege 替换为 JUDGE_FAILS 后经 run_panel 应答 "3"。
-        断言 panel.invite_failed 为 True，角色 0 与 PARTNER 的 exhibitionism_sex_mode 均为 0，且面板退回 IN_SCENE。
-        """
+        """验证被发现路径邀请失败时返回 True，且双方 exhibitionism_sex_mode 保持 0。"""
         kernel_data.put(modes.set_debug, True)
-        panel = exhibitionism_sex_panel.Select_Exhibitionism_Sex_Mode_Panel(
-            WIDTH, sex_be_discovered_flag=True
-        )
-        self.assertFalse(panel.invite_failed)
         with mock.patch.object(
             instuct_judege,
             "calculation_instuct_judege",
             return_value=JUDGE_FAILS,
         ):
-            self.run_panel(panel.draw, "3")
-        self.assertTrue(panel.invite_failed)
+            failed = self.shown(
+                lambda: sex_mode_service.ask_exhibitionism(True), "3"
+            )
+        self.assertTrue(failed)
         self.assertEqual(
             (
                 flags.get(0, "exhibitionism_sex_mode"),
@@ -277,3 +300,74 @@ class ExhibitionismSexModePanelTest(ModePanelCase):
             ),
             (0, 0),
         )
+
+
+class SexModeRendererTest(FastTestCase):
+    """instruct_callbacks.choose_sex_mode 渲染器登记与绘制顺序测试。"""
+
+    def test_draw_sequence(self) -> None:
+        """验证两类提示均由 choose_sex_mode 渲染，核对标题、正文、按钮、灰显与换行顺序。"""
+        drawn: list[tuple[object, ...]] = []
+        offers: list[list[str]] = []
+
+        def record(shown: draw.NormalDraw) -> None:
+            """按按钮、标题与普通文本分类记录一次绘制调用的字段到外层列表。"""
+            if isinstance(shown, draw.CenterButton):
+                drawn.append(("button", shown.text, shown.return_text))
+            elif isinstance(shown, draw.TitleLineDraw):
+                drawn.append(("title", shown.title))
+            else:
+                drawn.append(("text", shown.text, shown.style))
+
+        def answer(return_list: list[str], *args: object) -> str:
+            """记录 askfor_all 收到的返回键列表副本并返回末项作为模拟选择。"""
+            offers.append(list(return_list))
+            return return_list[-1]
+
+        for shown in (
+            draw.NormalDraw,
+            draw.TitleLineDraw,
+            draw.LeftButton,
+            draw.CenterButton,
+        ):
+            self.enterContext(
+                mock.patch.object(
+                    shown, "draw", autospec=True, side_effect=record
+                )
+            )
+        self.enterContext(mock.patch.object(flow_handle, "askfor_all", answer))
+        options = (
+            ChoiceOption("1", "[1]甲"),
+            ChoiceOption("2", "[2]乙", "blocked"),
+            ChoiceOption("back", "返回"),
+        )
+        normal = draw.NormalDraw.style
+        for prompt_id in (
+            sex_mode_service.HIDDEN_PROMPT_ID,
+            sex_mode_service.EXHIBITIONISM_PROMPT_ID,
+        ):
+            with self.subTest(prompt_id=prompt_id):
+                drawn.clear()
+                self.assertIs(
+                    choice_prompts.RENDERERS[prompt_id],
+                    instruct_callbacks.choose_sex_mode,
+                )
+                prompt = ChoicePrompt(prompt_id, options, "正文", "标题")
+                self.assertEqual(
+                    modal_hooks.ask(prompt).selected_option_id, "back"
+                )
+                self.assertEqual(
+                    drawn,
+                    [
+                        ("title", "标题"),
+                        ("text", "正文", normal),
+                        ("button", "[1]甲", "1"),
+                        ("text", "\n", normal),
+                        ("text", "[2]乙", "deep_gray"),
+                        ("text", "\n", normal),
+                        ("text", "\n", normal),
+                        ("text", "\n", normal),
+                        ("button", "[返回]", "返回"),
+                    ],
+                )
+        self.assertEqual(offers, [["1", "返回"]] * 2)

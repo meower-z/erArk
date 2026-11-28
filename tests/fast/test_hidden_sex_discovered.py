@@ -3,25 +3,23 @@ H中被发现选择结算测试
 =====================
 DiscoveredUiFreeTest 在无界面子进程中验证未登记报错、支开分支与界面模块隔离。
 DiscoveredFlowTest 验证情境文本、目标重选、打断反应与五类选项分支的进程内结算。
-DiscoveredTkTest 验证 Tk 选项渲染顺序与模式邀请面板打开回调。
+DiscoveredTkTest 验证「H中被发现」选项的 Tk 渲染器登记与绘制顺序。
 """
 
 from unittest import mock
 
-from Script.Config import normal_config
 from Script.Core import constant, flow_handle
-from Script.Design import instuct_judege
+from Script.Design import instuct_judege, update
 from Script.Modules.domains import action_info, activity, flags, h_state
 from Script.Modules.domains import modes
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import modal_hooks, plan_queue
 from Script.Modules.gameplay_resolution import ui_hooks
-from Script.Modules.tk_ui import callbacks
+from Script.Modules.tk_ui import callbacks, choice_prompts
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult
 from Script.UI.Moudle import draw, view
-from Script.UI.Panel import exhibitionism_sex_panel, hidden_sex_panel
 from tests import chara_abilities as ca, kernel_data
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
@@ -61,7 +59,7 @@ for cid in (0, 1, 2):
     place(cid, DEFAULT_SCENE)
 aim(0, 1)
 core.reset_state(kernel_data.reprojected(core.state()))
-notices, asked, answers = [], [], ["1", "2"]
+notices, asked, answers = [], [], ["1", "2", "back"]
 
 
 @ui_hooks.on_notice
@@ -84,15 +82,16 @@ with working.based_on(core.state()):
     modal_hooks.on_choice(answer)
     found.resolve(2, False)
     payload["planned"] = [i["behavior_id"] for i in plan_queue.planned(2)]
-    try:
-        found.resolve(2, False)
-    except RuntimeError as error:
-        payload["uninvited"] = str(error)
+    found.resolve(2, False)
+    payload["back"] = [
+        flags.get(0, "hidden_sex_mode"),
+        [i["behavior_id"] for i in plan_queue.planned(2)],
+    ]
     payload["seen"] = flags.get(2, "see_pl_h")
 payload["notices"] = notices
 payload["asked"] = asked
 """
-""" 在无界面子进程中验证未登记报错、222 号素质支开与模块隔离的测试脚本。 """
+""" 在无界面子进程中验证未登记报错、222 号素质支开、模式菜单返回与模块隔离的脚本。 """
 
 
 def planned() -> dict[int, list[str]]:
@@ -112,13 +111,7 @@ class DiscoveredUiFreeTest(FastTestCase):
     """无界面子进程中 hidden_sex_discovered.resolve 的报错、支开结算与模块隔离测试。"""
 
     def test_resolve_without_ui(self) -> None:
-        """
-        在启动基础配置的无界面子进程中运行 CHILD_RUN。
-        验证未登记选择处理器与未登记邀请处理器时分别抛出预期 RuntimeError。
-        验证登记返回 "1" 与 "2" 的处理器后，两次提示标题均为 "H中被发现" 且选项为 "1" 至 "5"，
-        支开分支排入 SEE_H_BUT_DECEIVED、写入 see_pl_h 并发出 222 号素质提示文本，
-        且子进程未尝试导入也未载入受拦截模块。
-        """
+        """运行 CHILD_RUN，验证未登记报错、支开分支、隐奸模式返回与零界面导入。"""
         from tests.ui_free_subprocess import run_ui_free
 
         child = run_ui_free(CHILD_RUN, boot=True)
@@ -126,16 +119,15 @@ class DiscoveredUiFreeTest(FastTestCase):
             child.payload["unasked"], "no choice handler for sex_be_discovered"
         )
         self.assertEqual(child.payload["planned"], [B.SEE_H_BUT_DECEIVED])
-        self.assertEqual(
-            child.payload["uninvited"], "no invite handler for hidden"
-        )
+        self.assertEqual(child.payload["back"], [0, [B.SEE_H_BUT_DECEIVED]])
         self.assertEqual(
             child.payload["notices"],
             ["c2还不懂这是什么意义，被你随口糊弄走了\n"],
         )
         self.assertEqual(
             child.payload["asked"],
-            [["H中被发现", ["1", "2", "3", "4", "5"]]] * 2,
+            [["H中被发现", ["1", "2", "3", "4", "5"]]] * 2
+            + [["选择隐奸模式", ["1", "2", "3", "4", "back"]]],
         )
         self.assertTrue(child.payload["seen"])
         self.assertEqual((child.attempted, child.loaded), ([], []))
@@ -145,11 +137,7 @@ class DiscoveredFlowTest(FastTestCase):
     """hidden_sex_discovered.resolve 的情境文本、重选目标、打断标记与五类分支进程内测试。"""
 
     def setUp(self) -> None:
-        """
-        初始化含博士、对象、发现者与旁人的测试世界，设置对象处于H状态与发现者初始标记。
-        注册计划队列清理并初始化记录字段，将选择提示、模式邀请、成就判定、指令判定与通知回调
-        替换为测试桩。
-        """
+        """初始化四名角色与队列清理，打桩提示、结算阶段、成就、判定与通知回调。"""
         super().setUp()
         self.addCleanup(plan_queue.forget)
         self.world.chara(0, "博士")
@@ -164,12 +152,10 @@ class DiscoveredFlowTest(FastTestCase):
         """ 测试桩按顺序记录的 ChoicePrompt 列表。 """
         self.answer = "5"
         """ 打桩选择处理器返回给 resolve 的选项标识，默认 "5"。 """
-        self.invites: list[str] = []
-        """ 测试桩按顺序记录的模式邀请类型列表。 """
-        self.invite_failed = False
-        """ 打桩模式邀请回调返回的失败标志，默认 False。 """
-        self.invite_mode = 0
-        """ 邀请成功时由测试桩写入主角 hidden_sex_mode 的模式值，默认 0。 """
+        self.mode_prompts: list[str] = []
+        """ 测试桩按顺序记录的模式选择提示标识列表。 """
+        self.mode_answer = "1"
+        """ 打桩选择处理器对模式选择提示返回的选项标识，默认 "1"。 """
         self.unlocked: list[int] = []
         """ 测试桩按顺序记录的已触发成就编号列表。 """
         self.notices: list[str] = []
@@ -179,7 +165,7 @@ class DiscoveredFlowTest(FastTestCase):
         unlock = "get_achievement_judge_by_value"
         for owner, name, value in (
             (modal_hooks, "_ask", self.ask),
-            (hidden_sex_discovered, "_invite", self.invite),
+            (update, "in_resolution", lambda: True),
             (
                 achievement_service,
                 unlock,
@@ -196,31 +182,22 @@ class DiscoveredFlowTest(FastTestCase):
 
     def ask(self, prompt: ChoicePrompt) -> ChoiceResult:
         """
-        记录收到的 ChoicePrompt，断言提问前四项状态写入均已完成，并返回指向 self.answer 的 ChoiceResult。
+        按提示标识分流应答：模式提示记录标识并返回 self.mode_answer，
+        发现提示记录后断言四项写入并返回 self.answer。
         Keyword arguments:
-        prompt -- ChoicePrompt，resolve 发起的选项提示
+        prompt -- ChoicePrompt，resolve 或模式服务发起的选项提示
         Return arguments:
-        ChoiceResult -- 选中 self.answer 的选择结果
+        ChoiceResult -- 指向对应预设选项标识的选择结果
         """
+        if prompt.prompt_id != hidden_sex_discovered.DISCOVERED_PROMPT_ID:
+            self.mode_prompts.append(prompt.prompt_id)
+            return ChoiceResult(prompt.prompt_id, self.mode_answer)
         self.prompts.append(prompt)
         self.assertTrue(flags.get(FINDER, "see_pl_h"))
         self.assertFalse(flags.get(FINDER, "npc_masturebate_for_player"))
         self.assertEqual(activity.target(FINDER), 0)
         self.assertEqual(activity.behavior(0).h_interrupt_chara_name, "发现者")
         return ChoiceResult(prompt.prompt_id, self.answer)
-
-    def invite(self, mode: hidden_sex_discovered.InviteMode) -> bool:
-        """
-        记录邀请模式，在未失败且 self.invite_mode 非零时写入主角 hidden_sex_mode，再返回失败标志。
-        Keyword arguments:
-        mode -- hidden_sex_discovered.InviteMode，请求的模式邀请类型
-        Return arguments:
-        bool -- self.invite_failed 的当前取值
-        """
-        self.invites.append(mode)
-        if not self.invite_failed and self.invite_mode:
-            flags.set(0, hidden_sex_mode=self.invite_mode)
-        return self.invite_failed
 
     def judge(
         self, cid: int, target: int, name: str, **kwargs: bool
@@ -322,28 +299,56 @@ class DiscoveredFlowTest(FastTestCase):
         )
 
     def test_hidden_switch(self) -> None:
-        """验证转为隐奸分支在模式 1 触发 914 号成就、模式 2 不触发成就及邀请失败时结束H的表现。"""
-        self.invite_mode = 1
-        self.assertEqual(self.run_flow("2"), {})
-        self.assertEqual((self.invites, self.unlocked), (["hidden"], [914]))
+        """验证选 "2" 时模式 1 触发 914 成就、模式 2 不触发，邀请失败则发通知并结束H。"""
+        found = {0: [B.OTHER_SEX_BE_FOUND_TO_HIDDEN_SEX]}
+        self.passed = {"隐奸"}
+        self.assertEqual(self.run_flow("2"), found)
+        self.assertEqual(
+            (self.mode_prompts, self.unlocked), (["hidden_sex_mode"], [914])
+        )
         kernel_data.put(flags.set, 0, hidden_sex_mode=0)
-        self.invite_mode = 2
-        self.assertEqual((self.run_flow("2"), self.unlocked), ({}, [914]))
+        kernel_data.put(modes.set_debug, True)
+        self.mode_answer = "2"
+        self.assertEqual((self.run_flow("2"), self.unlocked), (found, [914]))
         kernel_data.put(flags.set, 0, hidden_sex_mode=0)
-        self.invite_failed = True
+        self.passed = set()
         self.assertEqual((self.run_flow("2"), self.unlocked), (ENDED, [914]))
+        self.assertEqual(self.notices, ["\n邀请隐奸失败\n", "\n结束H模式\n"])
 
     def test_exhibitionism_switch(self) -> None:
-        """验证非露出模式下选 "3" 触发露出邀请，成功时解锁 934 号成就，失败时结束H。"""
-        self.assertEqual(self.run_flow("3"), {})
+        """验证非露出下选 "3" 通过时排入转露出并触发 934 成就，失败则发通知并结束H。"""
+        self.passed = {"露出"}
+        self.mode_answer = "3"
         self.assertEqual(
-            (self.invites, self.unlocked), (["exhibitionism"], [934])
+            self.run_flow("3"), {0: [B.OTHER_SEX_BE_FOUND_TO_EXHIBITIONISM_SEX]}
         )
-        self.invite_failed = True
+        self.assertEqual(
+            (self.mode_prompts, self.unlocked),
+            (["exhibitionism_sex_mode"], [934]),
+        )
+        kernel_data.put(flags.set, 0, exhibitionism_sex_mode=0)
+        self.passed = set()
         self.assertEqual((self.run_flow("3"), self.unlocked), (ENDED, [934]))
+        self.assertEqual(self.notices, ["\n邀请露出失败\n", "\n结束H模式\n"])
+
+    def test_back_from_mode_prompt_keeps_h(self) -> None:
+        """验证模式提示返回不结束H且不写模式标志，露出路径仍触发 934 成就。"""
+        self.mode_answer = "back"
+        self.assertEqual((self.run_flow("2"), self.run_flow("3")), ({}, {}))
+        self.assertEqual(
+            (self.mode_prompts, self.unlocked),
+            (["hidden_sex_mode", "exhibitionism_sex_mode"], [934]),
+        )
+        self.assertEqual(
+            (
+                flags.get(0, "hidden_sex_mode"),
+                flags.get(0, "exhibitionism_sex_mode"),
+            ),
+            (0, 0),
+        )
 
     def test_exhibitionism_keeps_going(self) -> None:
-        """验证已处于露出模式时选 "3" 不调用邀请回调，并按露出与 H模式判定结果分别排入无视、离开或结束H。"""
+        """验证已处于露出模式时选 "3" 不弹出模式提示，并按判定排入无视、离开或结束H。"""
         kernel_data.put(flags.set, 0, exhibitionism_sex_mode=1)
         for passed, reaction in (
             ({"露出", "H模式"}, {FINDER: [B.SEE_H_BUT_IGNORE]}),
@@ -353,7 +358,7 @@ class DiscoveredFlowTest(FastTestCase):
             with self.subTest(passed=passed):
                 self.passed = passed
                 self.assertEqual(self.run_flow("3"), reaction)
-                self.assertEqual(self.invites, [])
+                self.assertEqual(self.mode_prompts, [])
 
     def test_group_invite(self) -> None:
         """验证非群交状态下选 "4" 通过判定时排入转群交行动并触发 905 号成就，发现者疲惫时结束H。"""
@@ -384,10 +389,10 @@ class DiscoveredFlowTest(FastTestCase):
 
 
 class DiscoveredTkTest(FastTestCase):
-    """callbacks 中「H中被发现」选项渲染器与模式邀请打开回调的测试。"""
+    """callbacks.draw_discovered_choice 渲染器登记与绘制顺序测试。"""
 
     def test_choice_draws(self) -> None:
-        """验证经 modal_hooks.ask 调用 Tk 渲染器时的绘制顺序、提供给 askfor_all 的返回键列表与返回值。"""
+        """验证 draw_discovered_choice 已登记，核对绘制顺序、可选返回键与返回值。"""
         drawn: list[tuple[object, ...]] = []
         offers: list[list[str]] = []
 
@@ -431,6 +436,10 @@ class DiscoveredTkTest(FastTestCase):
             text="正文",
             title="标题",
         )
+        self.assertIs(
+            choice_prompts.RENDERERS[prompt.prompt_id],
+            callbacks.draw_discovered_choice,
+        )
         self.assertEqual(modal_hooks.ask(prompt).selected_option_id, "5")
         self.assertEqual(
             drawn,
@@ -445,54 +454,3 @@ class DiscoveredTkTest(FastTestCase):
             ],
         )
         self.assertEqual(offers, [["1", "5"]])
-
-    def test_invite_opens_mode_panel(self) -> None:
-        """
-        验证 draw_discovered_invite 按模式以配置文本宽度和被发现标志打开对应模式面板，
-        并返回其 invite_failed。
-        """
-        opened: list[tuple[str, int, bool]] = []
-
-        def show(panel: hidden_sex_panel.Select_Hidden_Sex_Mode_Panel) -> None:
-            """
-            记录模式选择面板的类名、宽度与被发现标志，并仅对隐奸模式面板将 invite_failed 设为 True。
-            Keyword arguments:
-            panel -- hidden_sex_panel.Select_Hidden_Sex_Mode_Panel，被调用 draw 的模式选择面板实例
-            Return arguments:
-            None -- 无返回值
-            """
-            opened.append(
-                (
-                    type(panel).__name__,
-                    panel.width,
-                    panel.sex_be_discovered_flag,
-                )
-            )
-            panel.invite_failed = isinstance(
-                panel, hidden_sex_panel.Select_Hidden_Sex_Mode_Panel
-            )
-
-        for panel in (
-            hidden_sex_panel.Select_Hidden_Sex_Mode_Panel,
-            exhibitionism_sex_panel.Select_Exhibitionism_Sex_Mode_Panel,
-        ):
-            self.enterContext(
-                mock.patch.object(
-                    panel, "draw", autospec=True, side_effect=show
-                )
-            )
-        width = normal_config.config_normal.text_width
-        self.assertEqual(
-            [
-                callbacks.draw_discovered_invite("hidden"),
-                callbacks.draw_discovered_invite("exhibitionism"),
-            ],
-            [True, False],
-        )
-        self.assertEqual(
-            opened,
-            [
-                ("Select_Hidden_Sex_Mode_Panel", width, True),
-                ("Select_Exhibitionism_Sex_Mode_Panel", width, True),
-            ],
-        )
