@@ -2,8 +2,9 @@
 tk_ui 的指令界面回调
 ====================
 本模块导入时仅经 instruct_hooks.on_prompts 登记 select_condom 槽位。
-本模块导入时经 choice_prompts.renderer 登记 ask_close_door、ask_sex_class_ability、
-confirm_poor_music、ask_official_option 与 choose_sex_position 五个选项渲染函数。
+本模块导入时经 choice_prompts.renderer 登记六个选项渲染函数：ask_close_door、
+ask_sex_class_ability、confirm_poor_music、ask_official_option、choose_sex_position，
+以及同时对应隐奸与露出模式提示标识的 choose_sex_mode。
 select_condom 在调用时导入 condom_panel。
 """
 
@@ -11,7 +12,7 @@ from types import FunctionType
 
 from Script.Config import normal_config
 from Script.Core import constant, flow_handle, get_text, py_cmd, text_handle
-from Script.Modules.gameplay_resolution import instruct_hooks
+from Script.Modules.gameplay_resolution import instruct_hooks, sex_mode_service
 from Script.Modules.tk_ui import choice_prompts, player_pick
 from Script.Protocol.modal_prompts import ChoicePrompt
 from Script.UI.Moudle import draw, panel, view
@@ -198,6 +199,53 @@ def choose_sex_position(prompt: ChoicePrompt) -> str:
     answer = flow_handle.askfor_all(list(option_ids))
     view.now_panel_id = constant.Panel.IN_SCENE
     return option_ids[answer]
+
+
+@choice_prompts.renderer(sex_mode_service.HIDDEN_PROMPT_ID)
+@choice_prompts.renderer(sex_mode_service.EXHIBITIONISM_PROMPT_ID)
+def choose_sex_mode(prompt: ChoicePrompt) -> str:
+    """
+    绘制隐奸或露出模式选择界面并读取玩家选择。
+    依次以 width 绘制 prompt.title 标题栏与 prompt.text 正文，再按顺序绘制 prompt.options。
+    选项为 sex_mode_service.BACK 时先绘两次换行，再绘显示为 f"[{option.label}]"、
+    返回键为 option.label 的 CenterButton，其后不追加换行。
+    其余 "open" 项绘返回键为 option_id 的 LeftButton，非 "open" 项以 deep_gray 样式绘
+    NormalDraw 文本，每项末尾绘一次换行。
+    最后经 flow_handle.askfor_all 读取选择并返回对应的 option_id。
+    Keyword arguments:
+    prompt -- ChoicePrompt，隐奸或露出模式选项提示
+    Return arguments:
+    str -- 玩家所选选项的 option_id
+    """
+    line_feed = draw.NormalDraw()
+    line_feed.text = "\n"
+    line_feed.width = 1
+    draw.TitleLineDraw(prompt.title, width).draw()
+    info_draw = draw.NormalDraw()
+    info_draw.text = prompt.text
+    info_draw.draw()
+    option_ids = {}
+    for option in prompt.options:
+        if option.option_id == sex_mode_service.BACK:
+            line_feed.draw()
+            line_feed.draw()
+            back_draw = draw.CenterButton(
+                f"[{option.label}]", option.label, width
+            )
+            back_draw.draw()
+            option_ids[back_draw.return_text] = option.option_id
+            continue
+        if option.availability == "open":
+            button_draw = draw.LeftButton(option.label, option.option_id, width)
+            button_draw.draw()
+            option_ids[button_draw.return_text] = option.option_id
+        else:
+            text_draw = draw.NormalDraw()
+            text_draw.text = option.label
+            text_draw.style = "deep_gray"
+            text_draw.draw()
+        line_feed.draw()
+    return option_ids[flow_handle.askfor_all(list(option_ids))]
 
 
 def select_condom(mode: str) -> dict[str, object] | None:

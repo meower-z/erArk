@@ -1,13 +1,10 @@
 """
 H中被发现选择结算（hidden_sex_discovered）
 ==========================================
-本模块提供「H中被发现」选择结算入口 resolve、模式邀请登记函数 on_invite，
-以及提示标识 DISCOVERED_PROMPT_ID 与回调类型别名 InviteMode、Invite。
+本模块提供「H中被发现」选择结算入口 resolve 与提示标识 DISCOVERED_PROMPT_ID。
+选项 "2" 与 "3" 的模式选择分别委托给 sex_mode_service.ask_hidden 与 ask_exhibitionism。
 本模块不导入界面模块，仅在结束H分支调用时按需导入 handle_instruct。
 """
-
-from collections.abc import Callable
-from typing import Literal
 
 from Script.Config import game_config
 from Script.Core import constant, get_text
@@ -17,6 +14,7 @@ from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import instruct_plan_service
 from Script.Modules.gameplay_resolution import modal_hooks, plan_queue
+from Script.Modules.gameplay_resolution import sex_mode_service
 from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 
@@ -24,39 +22,6 @@ _ = get_text._
 """ 文本翻译函数，指向 get_text._。 """
 DISCOVERED_PROMPT_ID = "sex_be_discovered"
 """ 「H中被发现」选择使用的 ChoicePrompt 标识（"sex_be_discovered"）。 """
-type InviteMode = Literal["hidden", "exhibitionism"]
-""" 模式邀请回调接收的目标模式字面量类型别名（"hidden" 或 "exhibitionism"）。 """
-type Invite = Callable[[InviteMode], bool]
-""" 模式邀请回调函数类型别名，接收 InviteMode 并在邀请失败时返回 True。 """
-
-
-def _unregistered(mode: InviteMode) -> bool:
-    """
-    未登记模式邀请回调时的默认槽位函数，直接抛出 RuntimeError。
-    Keyword arguments:
-    mode -- InviteMode，请求的模式邀请类型（"hidden" 或 "exhibitionism"）
-    Return arguments:
-    bool -- 不正常返回，直接抛出 RuntimeError
-    """
-    raise RuntimeError(f"no invite handler for {mode}")
-
-
-_invite: Invite = _unregistered
-""" 当前生效的模式邀请回调槽位，默认为 _unregistered。 """
-
-
-def on_invite(fn: Invite) -> Invite:
-    """
-    登记模式邀请回调槽位的处理函数，可作为装饰器使用。
-    每次调用均会覆盖当前槽位中的处理函数。
-    Keyword arguments:
-    fn -- Invite，处理模式邀请并在邀请失败时返回 True 的回调函数
-    Return arguments:
-    Invite -- 原样返回传入的 fn
-    """
-    global _invite
-    _invite = fn
-    return fn
 
 
 def resolve(discoverer_id: int, from_hidden_sex_flag: bool) -> None:
@@ -203,16 +168,16 @@ def _talk_away(discoverer_id: int, target_id: int) -> None:
 def _switch_to_hidden_sex(discoverer_id: int, target_id: int) -> None:
     """
     结算选项 "2"（转为隐奸）。
-    调用 _invite("hidden")，未登记邀请回调时抛出 RuntimeError。
-    邀请返回失败（True）时转入 _end_current_h。
-    否则若主角的 hidden_sex_mode 为 1，则触发 914 号成就判定。
+    调用 sex_mode_service.ask_hidden(discovered=True) 发起隐奸模式选择与邀请判定。
+    返回 True（邀请失败）时转入 _end_current_h。
+    否则若角色 0 的 hidden_sex_mode 为 1，则触发 914 号成就判定。
     Keyword arguments:
     discoverer_id -- int，发现者的角色编号
     target_id -- int，当前H对象的角色编号
     Return arguments:
     None -- 无返回值
     """
-    if _invite("hidden"):
+    if sex_mode_service.ask_hidden(discovered=True):
         _end_current_h(discoverer_id, target_id)
     elif flags.get(0, "hidden_sex_mode") == 1:
         achievement_service.get_achievement_judge_by_value(914, 1)
@@ -221,8 +186,8 @@ def _switch_to_hidden_sex(discoverer_id: int, target_id: int) -> None:
 def _continue_exhibitionism_sex(discoverer_id: int, target_id: int) -> None:
     """
     结算选项 "3"（转为露出或无视对方继续）。
-    未处于露出模式时调用 _invite("exhibitionism")，未登记时抛出 RuntimeError。
-    邀请失败时转入 _end_current_h，否则触发 934 号成就判定。
+    未处于露出模式时调用 sex_mode_service.ask_exhibitionism(discovered=True)。
+    邀请失败（返回 True）时转入 _end_current_h，否则触发 934 号成就判定。
     已处于露出模式时依次判定 _("露出") 与 _("H模式")，分别排入 SEE_H_BUT_IGNORE 或
     SEE_H_AND_LEAVE，均未通过时转入 _end_current_h。
     Keyword arguments:
@@ -232,7 +197,7 @@ def _continue_exhibitionism_sex(discoverer_id: int, target_id: int) -> None:
     None -- 无返回值
     """
     if not handle_premise.handle_exhibitionism_sex_mode_ge_1(0):
-        if _invite("exhibitionism"):
+        if sex_mode_service.ask_exhibitionism(discovered=True):
             _end_current_h(discoverer_id, target_id)
         else:
             achievement_service.get_achievement_judge_by_value(934, 1)

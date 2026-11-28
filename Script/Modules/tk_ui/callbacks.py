@@ -8,7 +8,6 @@ load_order 导入本模块时完成以下登记，本模块不登记内核钩子
 - ui_hooks：提示、数值变化、图片、分隔线、清理按钮、富文本口上、逐行等待文本、面板切换、
   隐奸非H开关查询、文本AI处理与主角寻路首段选定。
 - choice_prompts：确认提示、忍耐提问、H中被发现选择、普通子事件与多层嵌套子事件的选项渲染。
-- hidden_sex_discovered：隐奸与露出模式选择面板邀请。
 - settle_hooks：行为结算文本。
 """
 
@@ -389,34 +388,6 @@ def draw_discovered_choice(prompt: ChoicePrompt) -> str:
     return flow_handle.askfor_all(
         [option.option_id for option in prompt.options]
     )
-
-
-@hidden_sex_discovered.on_invite
-def draw_discovered_invite(mode: hidden_sex_discovered.InviteMode) -> bool:
-    """
-    按 mode 在调用时导入并绘制隐奸或露出模式选择面板，传入配置文本宽度与被发现标志。
-    返回对应面板的 invite_failed 属性。
-    Keyword arguments:
-    mode -- hidden_sex_discovered.InviteMode，"hidden" 打开隐奸面板，其余打开露出面板
-    Return arguments:
-    bool -- 面板记录的邀请是否失败标志
-    """
-    width = normal_config.config_normal.text_width
-    if mode == "hidden":
-        from Script.UI.Panel import hidden_sex_panel
-
-        hidden = hidden_sex_panel.Select_Hidden_Sex_Mode_Panel(
-            width, sex_be_discovered_flag=True
-        )
-        hidden.draw()
-        return hidden.invite_failed
-    from Script.UI.Panel import exhibitionism_sex_panel
-
-    shown = exhibitionism_sex_panel.Select_Exhibitionism_Sex_Mode_Panel(
-        width, sex_be_discovered_flag=True
-    )
-    shown.draw()
-    return shown.invite_failed
 
 
 @settle_hooks.on_settle_text

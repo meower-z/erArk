@@ -47,6 +47,8 @@ from Script.UI.Panel import (
 from Script.UI.Panel import diary_panel, play_gomoku_panel
 from Script.Config import normal_config
 from Script.Modules.domains import activity
+from Script.Modules.gameplay_resolution import sex_mode_service
+from Script.UI.Moudle import view
 
 width = normal_config.config_normal.text_width
 """ 屏幕宽度 """
@@ -489,23 +491,15 @@ def mixology_flow() -> None:
 @handle_panel.add_panel(constant.Panel.ASK_HIDDEN_SEX)
 def ask_hidden_sex_flow() -> None:
     """邀请隐奸面板"""
-    from Script.UI.Panel.hidden_sex_panel import (
-        Select_Hidden_Sex_Mode_Panel,
-    )
-
-    now_panel = Select_Hidden_Sex_Mode_Panel(width)
-    now_panel.draw()
+    sex_mode_service.ask_hidden(discovered=False)
+    view.now_panel_id = constant.Panel.IN_SCENE
 
 
 @handle_panel.add_panel(constant.Panel.ASK_EXHIBITIONISM_SEX)
 def ask_exhibitionism_sex_flow() -> None:
     """邀请露出面板"""
-    from Script.UI.Panel.exhibitionism_sex_panel import (
-        Select_Exhibitionism_Sex_Mode_Panel,
-    )
-
-    now_panel = Select_Exhibitionism_Sex_Mode_Panel(width)
-    now_panel.draw()
+    sex_mode_service.ask_exhibitionism(discovered=False)
+    view.now_panel_id = constant.Panel.IN_SCENE
 
 
 @handle_panel.add_panel(constant.Panel.BONDAGE)
