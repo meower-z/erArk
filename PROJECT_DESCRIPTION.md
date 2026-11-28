@@ -796,7 +796,7 @@ Script/
 ## 22. AI 文本生成
 
 - 核心：`Script/Design/handle_chat_ai.py`（1030 行）
-- 入口：`judge_use_text_ai(character_id, behavior_id, original_text, output, translator=False, settle=None)`，未开启或条件不满足时原样返回。直接对话界面与 Tk 输出位于 `Script/UI/Panel/chat_ai_panel.py`
+- 入口：`judge_use_text_ai(character_id, behavior_id, original_text, output, translator=False, settle=None)`，未开启或条件不满足时原样返回。直接对话界面与 Tk 输出位于 `Script/UI/Panel/chat_ai_panel.py`。直接对话的效果列表由 `Script/Modules/gameplay_resolution/chat_ai_service.py` 构造并写入行动参数，结算时经 `Script/Modules/gameplay_resolution/behavior_effects.py` 读取。
 - 支持 OpenAI 兼容接口（含 DeepSeek）与 Google Gemini
 - 系统提示词：`data/ui_text/text_ai_system_promote.csv`
 - 发送数据配置：`data/csv/Ai_Chat_Send_Data.csv`（25 条）；AI 设置：`data/csv/Ai_Chat_Setting.csv`
