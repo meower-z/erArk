@@ -6,6 +6,7 @@
 """
 
 import random
+from enum import Enum
 from types import FunctionType
 
 from Script.Config import game_config
@@ -16,6 +17,19 @@ from Script.Modules.gameplay_resolution import ui_hooks
 
 _: FunctionType = get_text._
 """ 翻译api """
+BORROW_LIMIT = 3
+""" 单名角色同时借阅的书籍上限（3 本）。 """
+
+
+class Borrow(Enum):
+    """toggle_borrow 的执行结果枚举。"""
+
+    RETURNED = "returned"
+    """ 角色已持有该书并完成归还。 """
+    BORROWED = "borrowed"
+    """ 角色成功借出该书。 """
+    FULL = "full"
+    """ 角色已借数量达到上限，未写入任何状态。 """
 
 
 def check_return_book(character_id: int) -> int:
@@ -217,6 +231,36 @@ def update_return_history_record(character_id: int, book_id: int) -> None:
                 record["total_read_count"] = estimated_reads
             break
     chara_life.borrow_book_history.set(character_id, history)
+
+
+def toggle_borrow(character_id: int, book_cid: int) -> Borrow:
+    """
+    为角色切换指定书籍的借还状态，不调用 ui_hooks。
+    若借阅表中该书持有人为 character_id，函数将持有人设为 library.FREE，
+    从已借书籍集合移除该书并调用 update_return_history_record，
+    最后返回 Borrow.RETURNED。
+    否则若角色已借书籍数不少于 BORROW_LIMIT，函数不写入状态并返回 Borrow.FULL。
+    其余情形下，函数将持有人设为 character_id 并将 book_cid 加入已借集合，
+    调用 add_borrow_history_record 后返回 Borrow.BORROWED。
+    Keyword arguments:
+    character_id -- int，角色编号
+    book_cid -- int，书籍配置编号
+    Return arguments:
+    Borrow -- 本次借还操作的结果枚举值
+    """
+    if library.holders()[book_cid] == character_id:
+        library.set_holder(book_cid, library.FREE)
+        with chara_life.borrow_book_id_set.editing(character_id) as books:
+            books.discard(book_cid)
+        update_return_history_record(character_id, book_cid)
+        return Borrow.RETURNED
+    if len(chara_life.borrow_book_id_set(character_id)) >= BORROW_LIMIT:
+        return Borrow.FULL
+    library.set_holder(book_cid, character_id)
+    with chara_life.borrow_book_id_set.editing(character_id) as books:
+        books.add(book_cid)
+    add_borrow_history_record(character_id, book_cid)
+    return Borrow.BORROWED
 
 
 def update_read_count_in_history(character_id: int, book_id: int) -> None:

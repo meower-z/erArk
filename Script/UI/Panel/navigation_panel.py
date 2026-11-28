@@ -6,8 +6,8 @@ from Script.Core import constant, flow_handle, game_type
 from Script.Core import get_text, py_cmd, text_handle, value_handle
 from Script.Design import map_handle, attr_text, game_time
 from Script.Config import game_config, normal_config
-from Script.Modules.domains import location, modes
-from Script.Modules.domains import warehouse
+from Script.Modules.domains import location
+from Script.Modules.gameplay_resolution import navigation_service
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -32,18 +32,13 @@ class Base_function_class:
         sp_flag -- 0为正常，1为无法抵达非临近地点，2为移动中
         """
         scene_path[0] = _(scene_path[0])
-        # 距离
-        distance = scene_path[1]
-        need_time = 7 + distance * 3
         if sp_flag == 0:
-            # 当前燃料
-            now_fuel = warehouse.amount(15)
-            need_fuel = 1000 * distance
-            if now_fuel < need_fuel and not modes.debug():
+            trip = navigation_service.plan_trip(scene_path[1])
+            if not trip.allowed:
                 now_draw = draw.WaitDraw()
                 now_draw.text = _(
                     "\n\n移动至{0}需要消耗{1}燃料，当前有{2}单位燃料，燃料不足，无法移动\n"
-                ).format(scene_path[0], need_fuel, now_fuel)
+                ).format(scene_path[0], trip.fuel, trip.stock)
                 now_draw.width = window_width
                 now_draw.draw()
             else:
@@ -55,7 +50,9 @@ class Base_function_class:
                         askfor_list,
                         _(
                             "\n移动至{0}需要消耗{1}燃料，当前有{2}单位燃料，需要{3}天移动到目的地，确定要移动吗\n"
-                        ).format(scene_path[0], need_fuel, now_fuel, need_time),
+                        ).format(
+                            scene_path[0], trip.fuel, trip.stock, trip.days
+                        ),
                         0,
                     )
                     askfor_panel.draw()
@@ -64,7 +61,7 @@ class Base_function_class:
                     yrn = flow_handle.askfor_all(ask_list)
                     py_cmd.clr_cmd()
                     if yrn == "0":
-                        self.move_to_scene(scene_path[0], need_fuel, need_time)
+                        self.move_to_scene(scene_path[0], trip)
                         break
                     elif yrn == "1":
                         break
@@ -85,30 +82,21 @@ class Base_function_class:
             now_draw.draw()
 
     def move_to_scene(
-        self, scene_name: str, need_fuel: int, need_time: int
+        self, scene_name: str, trip: navigation_service.Trip
     ) -> None:
         """
-        移动至指定场景
+        清空命令、绘制换行并开启跳过停顿，
+        随后调用 navigation_service.depart 发起基地移动。
         Keyword arguments:
-        scene_name -- 目标国家名字
-        need_fuel -- 移动所需燃料
-        need_time -- 移动所需时间
+        scene_name -- str，目标国家名称
+        trip -- navigation_service.Trip，由 plan_trip 算出的航程规划
+        Return arguments:
+        None -- 无返回值
         """
         py_cmd.clr_cmd()
         line_feed.draw()
         flow_handle.set_skip_pauses(True)
-        for birthplace_id in game_config.config_birthplace:
-            birthplace_data = game_config.config_birthplace[birthplace_id]
-            if birthplace_data.name == scene_name:
-                arrive_time = game_time.get_sub_date(
-                    day=need_time, old_date=game_time.now()
-                )
-                # debug模式下直接抵达
-                if modes.debug():
-                    arrive_time = game_time.now()
-                location.set_move(birthplace_id, arrive_time)
-                warehouse.add(15, -need_fuel)
-                break
+        navigation_service.depart(scene_name, trip)
 
 
 class Navigation_Panel(Base_function_class):

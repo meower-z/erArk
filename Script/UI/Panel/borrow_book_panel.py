@@ -323,30 +323,16 @@ class Borrow_Book_Panel:
 
     def borrow(self, book_cid: int) -> None:
         """
-        借阅书籍
+        调用 library_service.toggle_borrow 为玩家（角色 0）借出或归还指定书籍。
+        当结果为 Borrow.FULL 时，以 WaitDraw 绘制已达借书上限提示。
         Keyword arguments:
-        book_cid -- 书籍编号
+        book_cid -- int，书籍配置编号
+        Return arguments:
+        None -- 无返回值
         """
 
-        # 当前借书数量限制信息
-        borrow_count = len(chara_life.borrow_book_id_set(0))
-
-        # 如果已借该书，则还书
-        if library.holders()[book_cid] == 0:
-            library.set_holder(book_cid, library.FREE)
-            with chara_life.borrow_book_id_set.editing(0) as borrow_book_id_set:
-                borrow_book_id_set.discard(book_cid)
-            # 更新还书历史记录
-            library_service.update_return_history_record(0, book_cid)
-        # 未借该书，且借书数量不到上限，则借书
-        elif borrow_count < 3:
-            library.set_holder(book_cid, 0)
-            with chara_life.borrow_book_id_set.editing(0) as borrow_book_id_set:
-                borrow_book_id_set.add(book_cid)
-            # 添加借书历史记录
-            library_service.add_borrow_history_record(0, book_cid)
-        # 未借该书，且借书数量已达上限，则输出错误信息
-        else:
+        result = library_service.toggle_borrow(0, book_cid)
+        if result is library_service.Borrow.FULL:
             borrow_limit_draw = draw.WaitDraw()
             borrow_limit_text = _("\n已达到最大借书上限，无法继续借阅\n")
             borrow_limit_draw.text = borrow_limit_text
