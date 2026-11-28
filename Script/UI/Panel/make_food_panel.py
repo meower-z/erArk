@@ -408,50 +408,6 @@ class Make_food_Panel:
         view.makefood_sort_type = 0
         view.makefood_sort_order = 0
 
-    def open_sort_panel(self) -> None:
-        """
-        打开排序设置面板
-        """
-        sort_type_options = [
-            (0, _("无")),
-            (1, _("按难度")),
-            (2, _("按时间")),
-            (3, _("按类型")),
-        ]
-        width = int(self.width / 10)
-        while 1:
-            py_cmd.clr_cmd()
-            return_list: list[str] = []
-            draw.TitleLineDraw(_("排序设置"), self.width).draw()
-            draw_text(_("○排序维度：\n"))
-            option_row(
-                return_list,
-                sort_type_options,
-                {view.makefood_sort_type},
-                MARKED,
-                "sort",
-                width,
-                self.set_sort_type,
-            )
-            line_feed.draw()
-            line_feed.draw()
-            draw_text(_("○排序顺序：\n"))
-            option_row(
-                return_list,
-                service.sort_order_labels(),
-                {view.makefood_sort_order},
-                MARKED,
-                "order",
-                width,
-                self.set_sort_order,
-            )
-            line_feed.draw()
-            line_feed.draw()
-            back = add_button(return_list, _("[返回]"), _("返回"), self.width)
-            line_feed.draw()
-            if flow_handle.askfor_all(return_list) == back:
-                break
-
     def set_sort_type(self, sort_type: int) -> None:
         """设置排序维度"""
         view.makefood_sort_type = sort_type
