@@ -129,6 +129,26 @@ def _repairs_registered(
     return new
 
 
+def _sync_base(
+    new: core.GameState, why: Mapping[str, core.JSON]
+) -> core.GameState:
+    """读档时补开招募线与生产线并按需补入香薰疗愈次数（daily_base_service.sync_on_load）"""
+    from Script.Modules.gameplay_resolution import daily_base_service
+
+    daily_base_service.sync_on_load()
+    return new
+
+
+def _work_rosters(
+    new: core.GameState, why: Mapping[str, core.JSON]
+) -> core.GameState:
+    """读档时修复外交官、撤销失效主负责人并同步名册与产线工人（basement.rebuild_work_rosters）"""
+    from Script.Design import basement
+
+    basement.rebuild_work_rosters()
+    return new
+
+
 def _reconcile_roster_data(
     new: core.GameState, why: Mapping[str, core.JSON]
 ) -> core.GameState:
@@ -160,6 +180,8 @@ STEPS: tuple[ResetStep, ...] = (
     ),
     ResetStep("repair_installed", frozenset({"load"}), _repair_installed),
     ResetStep("repairs", frozenset({"load"}), _repairs_registered),
+    ResetStep("sync_base", frozenset({"load"}), _sync_base),
+    ResetStep("work_rosters", frozenset({"load"}), _work_rosters),
     ResetStep(
         "reconcile_roster_data",
         frozenset({"load", "new_round", "new_game"}),

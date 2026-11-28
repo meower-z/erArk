@@ -46,7 +46,6 @@ python -u tests/education/test_semester.py                       # 单跑一个�
 - `behavior.start_time` 默认是公元 1 年，`get_class_period` 读的就是它——改游戏时间一律用 `set_time()`，它会同步全部角色。
 - 实行值计算会读 `assistant_services[8]`，fixture 要 `get_assistant_services_zero()`。
 - `TitleLineDraw / LittleTitleLineDraw` 的文字在 `title` 属性上，不在 `text`。
-- 容器 `Education_Manage_Panel.draw()` 每轮会调 `basement.get_base_updata()`，最小 fixture 要把它钉死。
 - 好感链的实际数值受信物 / 难度 / 连续指令影响，断言「走了好感结算」要打桩 `common_default.base_chara_favorability_and_trust_common_settle` 记录调用。
 - 真实存档里总有几个没事可做的干员在「空闲 1 分钟」里一分钟一分钟地挪，45 分钟一轮要挪 45 步，护栏上限要 ≥ 60 才不会把它误判成卡死。
 - 二段效果注册表是 `constant.settle_second_behavior_effect_data[效果id](角色id, change_data)`，与一段的四参数签名不同。

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import FunctionType
 from Script.Core import constant, flow_handle, get_text
-from Script.Design import attr_calculation, basement
+from Script.Design import attr_calculation
 from Script.UI.Moudle import draw, panel, view
 from Script.Config import game_config, normal_config
 from typing import TYPE_CHECKING
@@ -168,8 +168,6 @@ class Manage_Assembly_Line_Panel:
         from Script.UI.Panel import manage_basement_panel
 
         while 1:
-            # 刷新一下
-            basement.update_work_people()
             title = draw.TitleLineDraw(_("生产工人管理"), self.width)
             title.draw()
             return_list = []

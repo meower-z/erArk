@@ -2,7 +2,7 @@
 基地的岗位名册：全局键 base.work 与 base.warden
 ==============================================
 base.work 是 {岗位id的字符串: [角色id, ...]}，只有有人的岗位，岗位id按数值排序。
-每个名单按刷新（basement.update_work_people）遍历在编干员（npc_id_got）时遇到的顺序排列。
+每个名单按刷新（basement.rebuild_work_rosters）遍历在编干员（npc_id_got）时遇到的顺序排列。
 base.warden 是监狱长的角色id，0 为没有。两个键都整值替换，新值与旧值相同时不写。
 在岗人数与招聘专员名单由名册算出，不存。
 """

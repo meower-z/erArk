@@ -8,6 +8,7 @@ import random
 from types import FunctionType
 from Script.Core import game_path_config, get_text
 from Script.Design import (
+    basement,
     character_handle,
     child_stage_gate,
     game_time,
@@ -22,8 +23,7 @@ from Script.Config import game_config
 from Script.Modules.domains import activity, dirty, h_state, hypnosis
 from Script.Modules.gameplay_resolution import pregnancy_hooks, working
 from Script.Modules.domains import abilities, chara_life, growth, npc_template
-from Script.Modules.domains import pregnancy, relations, roster, work
-from Script.Modules.domains import identity
+from Script.Modules.domains import identity, pregnancy, relations, roster, work
 
 game_path = game_path_config.game_path
 _: FunctionType = get_text._
@@ -745,17 +745,16 @@ def check_grow_to_loli(character_id: int) -> None:
             talent[102] = 0
             talent[103] = 1
             from Script.Design import handle_npc_ai
-            from Script.System.Education_System import (
-                education_constant,
-                growth_event_handle,
-                schedule_template_handle,
-            )
+            from Script.System.Education_System import education_constant
+            from Script.System.Education_System import growth_event_handle
+            from Script.System.Education_System import schedule_template_handle
 
             # 成为学员即上线，并转为学生岗（取教育系统的常量，不写死 152）
             character_handle.get_new_character(character_id)
             chara_life.work_type.set(
                 character_id, education_constant.STUDENT_WORK_TYPE
             )
+            basement.update_work_people()
             # 幼女期入队、还没处理的幼女桶事件清掉，否则会顶着「学员期」的抬头弹出
             growth_event_handle.drop_stale_stage_event(character_id)
             # 换完素质、置了学生岗之后刷当天娱乐，再按日程模板改写（顺序与跨天结算相同）
@@ -1078,12 +1077,12 @@ def get_suspected_abnormal_daughter_list() -> list:
 
 def remove_abnormal_daughter(character_id: int) -> bool:
     """
-    把一名疑似误入本存档的女儿从在编名册与身份表里移除，用 working.forget 丢掉她停放的数据，
-    并清掉别处对她的引用。只移除 judge_suspected_abnormal_daughter 判定为真的角色
+    对 judge_suspected_abnormal_daughter 判定为真的女儿，移除其名册、身份、停放数据与模板。
+    同时清掉他处引用与公务事件队列项，并调用 basement.update_work_people 重算岗位名册。
     Keyword arguments:
-    character_id -- 要移除的角色id
+    character_id -- int，要移除的角色编号
     Return arguments:
-    bool -- 移除了时为真
+    bool -- 判定为真并完成移除时返回 True，否则返回 False
     """
     from Script.System.Official_Event_System import official_event_handle
 
@@ -1105,4 +1104,5 @@ def remove_abnormal_daughter(character_id: int) -> bool:
             activity.set_target(other_data.cid, other_data.cid)
     # 清掉公务事件队列里指向她的项（clean 会丢弃主体已不在角色表里的项）
     official_event_handle.clean_official_event_queue()
+    basement.update_work_people()
     return True

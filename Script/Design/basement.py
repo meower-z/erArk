@@ -18,40 +18,16 @@ _: FunctionType = get_text._
 
 def get_base_updata() -> None:
     """
-    先调用 facility.open_by_level 按各设施的当前等级开放够条件的待开放设施。随后按设施当前等级开放招募线与生产线。
-    它还按疗养庭院的等级重置计数 tallies.AROMATHERAPY
+    依次调用 facility.open_by_level、daily_base_service.open_lines_by_level
+    与 daily_base_service.settle_aromatherapy_sessions，按设施等级同步设施、各线与香薰疗愈次数。
+    Return arguments:
+    None -- 无返回值
     """
-    facility.open_by_level()
-    for all_cid in game_config.config_facility:
-        level = facility.level(all_cid)
-        facility_name = game_config.config_facility[all_cid].name
+    from Script.Modules.gameplay_resolution import daily_base_service
 
-        # 按等级开放招募线：1 级 1 条，3 到 5 级每级多 1 条
-        if facility_name == _("文职部"):
-            recruit.open_lines(
-                [i for i, need in enumerate((0, 3, 4, 5)) if level >= need]
-            )
-        elif facility_name == _("制造加工区"):
-            # 按等级开放流水线：1 级 1 条，2 到 5 级每级多 1 条
-            production.open_lines(
-                "assembly",
-                [i for i, need in enumerate((0, 2, 3, 4, 5)) if level >= need],
-            )
-        elif facility_name == _("疗养庭院"):
-            production.open_lines("green_house", [0])
-            # 香薰治疗室
-            # 刷新香薰疗愈次数
-            if level >= 5:
-                tallies.set(tallies.AROMATHERAPY, 3)
-            elif level == 4:
-                tallies.set(tallies.AROMATHERAPY, 2)
-            elif level <= 3:
-                tallies.set(tallies.AROMATHERAPY, 1)
-        elif facility_name == _("药田"):
-            production.open_lines(
-                "herb_garden",
-                [i for i, need in enumerate((0, 3, 4, 5)) if level >= need],
-            )
+    facility.open_by_level()
+    daily_base_service.open_lines_by_level()
+    daily_base_service.settle_aromatherapy_sessions()
 
 
 def calc_facility_efficiency(facility_cid: int = -1) -> float:
@@ -255,26 +231,29 @@ def update_base_resouce_newday() -> None:
     prison_service.settle_prisoners()
 
 
-def update_work_people() -> None:
+def rebuild_work_rosters() -> None:
     """
-    刷新各干员的职位和当前正在工作的干员
+    先修复在编干员中无驻在国标记的外交官，在外交表内则补回标记，否则转岗位 132（邀请专员）。
+    再撤销无效主交易员、非岗位 71 的主招聘专员与岗位不符的生产线主负责人。
+    随后按在编干员（不含玩家）顺序重建 base.work（无岗位归 0），同步各生产线工人名单。
+    不改动在编名册、监狱长、医生名单与检修目标。供读档步骤与 update_work_people 调用。
+    Return arguments:
+    None -- 无返回值
     """
-    from Script.System.Medical_System import medical_constant, medical_service
-
-    # 各岗位的干员名单，按遍历在编干员的顺序重建
-    rosters: dict[int, list[int]] = {}
-    warden_id = work.warden()
-    # 重置各岗位当前人员名单，后续按在编角色重建
-    line_workers: dict[str, list[int]] = {kind: [] for kind in production.KINDS}
-
-    clinic_doctors = []
-    hospital_doctors = []
-    clinic_power_total = 0.0
-    hospital_power_total = 0.0
-    clinic_work_id = medical_constant.MedicalDoctorProfession.CLINICIAN.value
-    hospital_work_id = (
-        medical_constant.MedicalDoctorProfession.HOSPITALIST.value
-    )
+    # 外交官丢失了驻在国信息时的数据修复
+    for chara_id in roster.active() - {0}:
+        if (
+            chara_life.work_type(chara_id) == 131
+            and flags.get(chara_id, "in_diplomatic_visit") == 0
+        ):
+            for country_id, post in diplomacy.table().items():
+                # 仍在外交官名册上的，补回驻在国信息
+                if post["diplomat"] == chara_id:
+                    flags.set(chara_id, in_diplomatic_visit=country_id)
+                    break
+            else:
+                # 名册上没有的，视为旧版本的外交官数据，改为新的邀请专员
+                chara_life.work_type.set(chara_id, 132)
 
     # 检查各资源类型主交易员有效性
     economy.drop_invalid_traders()
@@ -291,29 +270,42 @@ def update_work_people() -> None:
     for kind in production.KINDS:
         production.release_mains(kind)
 
-    # 遍历在编干员，把每人加进所在岗位的名单（无岗位的进岗位 0）
+    # 按遍历在编干员（不含玩家）的顺序重建各岗位名单，无岗位的进岗位 0
+    rosters: dict[int, list[int]] = {}
+    for chara_id in roster.active():
+        if chara_id:
+            work_type = chara_life.work_type(chara_id)
+            rosters.setdefault(work_type, []).append(chara_id)
+    work.set_rosters(rosters)
+    # 生产工人与种植员的名单取对应岗位的名册
+    for kind, kind_work in production.KINDS.items():
+        production.set_workers(kind, rosters.get(kind_work, ()))
+
+
+def update_work_people() -> None:
+    """
+    先调用 rebuild_work_rosters 修复外交官数据、清理失效主负责人并重建名册与产线工人。
+    再从在编名册去掉玩家，随后遍历在编干员清空非检修工程师的检修目标与非铁匠的维修装备。
+    同时在有在编监狱长时更新监狱长，并汇总排序后的门诊与住院医生名单及医疗能力总和。
+    Return arguments:
+    None -- 无返回值
+    """
+    from Script.System.Medical_System import medical_constant, medical_service
+
+    rebuild_work_rosters()
+    warden_id = work.warden()
+    clinic_doctors = []
+    hospital_doctors = []
+    clinic_power_total = 0.0
+    hospital_power_total = 0.0
+    clinic_work_id = medical_constant.MedicalDoctorProfession.CLINICIAN.value
+    hospital_work_id = (
+        medical_constant.MedicalDoctorProfession.HOSPITALIST.value
+    )
+
     roster.discard(0)
     for chara_id in roster.active():
-        character_data = identity.of(chara_id)
         work_type = chara_life.work_type(chara_id)
-
-        rosters.setdefault(work_type, []).append(chara_id)
-        if work_type:
-            # 外交官丢失了驻在国信息时的数据修复
-            if (
-                work_type == 131
-                and flags.get(character_data.cid, "in_diplomatic_visit") == 0
-            ):
-                for country_id, post in diplomacy.table().items():
-                    # 仍在外交官名册上的，补回驻在国信息
-                    if post["diplomat"] == chara_id:
-                        flags.set(
-                            character_data.cid, in_diplomatic_visit=country_id
-                        )
-                        break
-                else:
-                    # 名册上没有的，视为旧版本的外交官数据，改为新的邀请专员
-                    chara_life.work_type.set(chara_id, 132)
 
         if work_type == clinic_work_id:
             clinic_doctors.append(chara_id)
@@ -340,19 +332,11 @@ def update_work_people() -> None:
         if work_type != 22:
             maintenance.drop_repair(chara_id)
 
-        # 生产工人与种植员按遍历顺序排进对应生产线的工人名单
-        for kind, kind_work in production.KINDS.items():
-            if work_type == kind_work:
-                line_workers[kind].append(chara_id)
-
         # 如果是监狱长，则更新监狱长id
         if work_type == 191:
             warden_id = chara_id
 
-    work.set_rosters(rosters)
     work.set_warden(warden_id)
-    for kind, cids in line_workers.items():
-        production.set_workers(kind, cids)
     clinic_doctors.sort()
     hospital_doctors.sort()
     medical_service.update_doctor_assignments(

@@ -9,7 +9,7 @@ update_nation_data 经 reset.repair 登记为读档时的国家矿石病感染�
 from dataclasses import dataclass
 
 from Script.Config import game_config
-from Script.Design import attr_calculation, game_time, handle_ability
+from Script.Design import attr_calculation, basement, game_time, handle_ability
 from Script.Design import handle_premise, second_behavior, talk
 from Script.Modules.domains import abilities, chara_life, country, diplomacy
 from Script.Modules.domains import facility, flags, identity, location
@@ -317,9 +317,11 @@ def candidates(nation_id: int) -> Candidates:
 def assign_diplomat(character_id: int, nation_id: int) -> Appointment | None:
     """
     任免势力所属国家的外交官。
-    存在在任外交官时，先解除其职位与驻在国标记，按需召回在编，再写入解除二段行为并执行对话检查。
-    传入 0 或原在任外交官编号时仅解除并返回 None。
-    否则写入新任命、二段行为并执行对话检查，目标国非罗德岛所在国时将其置为离线。
+    存在在任外交官时，先解除其职位与驻在国标记，按需经 chara_on_line 召回，再写二段行为并检查对话。
+    传入 0 或原外交官编号时仅解除原任并返回 None，
+    若召回未触发重算则在返回前调用 basement.update_work_people。
+    否则写入新任命、二段行为并检查对话，驻外时经 chara_off_line 置为离线。
+    若离线未触发重算则调用 basement.update_work_people，最后返回新任命摘要。
     Keyword arguments:
     character_id -- int，待任命的角色编号，为 0 或等于原在任外交官编号时仅解除原任
     nation_id -- int，势力编号
@@ -329,11 +331,13 @@ def assign_diplomat(character_id: int, nation_id: int) -> Appointment | None:
     country_id = _country_of(nation_id)
     local = location.country() == country_id
     old_id = diplomacy.of(country_id)["diplomat"]
+    rejoined = False
     if old_id:
         chara_life.work_type.set(old_id, 0)
         flags.set(old_id, in_diplomatic_visit=0)
         diplomacy.set_post(country_id, diplomat=0)
         if not handle_premise.handle_normal_7(old_id):
+            rejoined = not roster.has(old_id)
             roster_lifecycle_service.chara_on_line(old_id, game_time.now())
         second_behavior.character_get_second_behavior(
             old_id,
@@ -345,6 +349,8 @@ def assign_diplomat(character_id: int, nation_id: int) -> Appointment | None:
         )
         talk.must_show_talk_check(old_id)
     if not character_id or character_id == old_id:
+        if not rejoined:
+            basement.update_work_people()
         return None
     chara_life.work_type.set(character_id, DIPLOMAT_WORK)
     diplomacy.set_post(country_id, diplomat=character_id)
@@ -358,8 +364,11 @@ def assign_diplomat(character_id: int, nation_id: int) -> Appointment | None:
         ),
     )
     talk.must_show_talk_check(character_id)
+    leaves = not local and roster.has(character_id)
     if not local:
         roster_lifecycle_service.chara_off_line(character_id)
+    if not leaves:
+        basement.update_work_people()
     return Appointment(
         identity.of(character_id).name,
         game_config.config_birthplace[country_id].name,

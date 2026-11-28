@@ -12,7 +12,7 @@ from types import FunctionType
 
 from Script.Config import game_config
 from Script.Core import get_text
-from Script.Design import character_handle, game_time, instuct_judege
+from Script.Design import basement, character_handle, game_time, instuct_judege
 from Script.Modules.domains import activity, chara_life, facility, flags
 from Script.Modules.domains import identity, location, relations, roster
 from Script.Modules.domains import visitor
@@ -160,7 +160,9 @@ def settle_visitor_arrivals(visitor_id: int = 0) -> int:
 def visitor_leave(character_id: int) -> None:
     """
     处理指定访客离开罗德岛的状态清理。
-    将角色 vistor 标志设为 2，从访客列表与在编名册移除，并将位置重置为 ["0", "0"]。
+    将角色 vistor 标志设为 2 并从访客列表移除。
+    若角色在当前在编名册中，将其移除并调用 basement.update_work_people 重算岗位名册。
+    最后将角色位置重置为 ["0", "0"]。
     Keyword arguments:
     character_id -- int，离开访客的角色编号
     Return arguments:
@@ -171,7 +173,9 @@ def visitor_leave(character_id: int) -> None:
 
     visitor.leave(character_id)
 
-    roster.discard(character_id)
+    if roster.has(character_id):
+        roster.discard(character_id)
+        basement.update_work_people()
 
     activity.set_position(character_id, ["0", "0"])
 

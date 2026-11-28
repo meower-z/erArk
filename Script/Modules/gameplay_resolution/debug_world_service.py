@@ -181,9 +181,10 @@ def edit_global(
 ) -> bool:
     """
     按项键修改全局状态，键 6 及其他键或子值均不改动。
+    键 1 传入 [id, 0] 时从在编名册移除角色并调用 basement.update_work_people 重算岗位名册。
     Keyword arguments:
     key -- int，0 日期、1 名册、3/4/5 仓库、7 派对、8 招募进度、9 待招
-    entry -- Any，0 传年月日 0-2，1 传 [id, 0] 从名册移除，7/8 逗号对
+    entry -- Any，0 传年月日 0-2，1 传 [id, 0] 移除或 [id, 1] 加入，7/8 逗号对
     value -- int，日期分量、仓库物品数量或待确认招募集合单值
     new_character -- Callable[[int], object]，键 1 传 [id, 1] 时调用
     Return arguments:
@@ -203,6 +204,7 @@ def edit_global(
             return False
         if entry[1] == 0:
             roster.discard(entry[0])
+            basement.update_work_people()
         elif entry[1] == 1:
             new_character(entry[0])
     elif key in _RESOURCES:

@@ -36,8 +36,6 @@ class Building_Panel:
     def draw(self) -> None:
         """绘制对象"""
 
-        basement.get_base_updata()
-
         title_text = _("基建系统")
         building_type_list = [_("区块总览"), _("单独设施")]
 

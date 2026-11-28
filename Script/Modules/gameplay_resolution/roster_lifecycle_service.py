@@ -10,7 +10,7 @@ import datetime
 
 from Script.Config import game_config
 from Script.Core import constant
-from Script.Design import attr_calculation
+from Script.Design import attr_calculation, basement
 from Script.Modules.domains import activity, dirty, flags, h_state, needs
 from Script.Modules.domains import relations, roster, status
 from Script.Modules.gameplay_resolution import plan_queue
@@ -33,14 +33,17 @@ def clear_assistant(character_id: int) -> None:
 
 def chara_off_line(character_id: int) -> None:
     """
-    使角色离线并归零离线相关状态：重置行动与事件数据，调用 clear_assistant 清零助理数据，
-    调用 dirty.reset 与 h_state.reset 重置污浊和 H 状态，将配置类型为 0 的角色状态全部归零，
-    清除 is_follow 跟随标记，若角色在当前在编名册中则移出，并将位置设为 ["0", "0"] 以离开地图。
+    使角色离线并归零离线相关状态，同时将位置设为 ["0", "0"] 以离开地图。
+    依次重置行动与事件数据，经 clear_assistant 清零助理数据，
+    并经 dirty.reset 与 h_state.reset 重置污浊和 H 状态。
+    将配置类型为 0 的角色状态归零，清除 is_follow 跟随标记，
     其余特殊状态标记（如 imprisonment、escaping）保持不变。
+    若角色在当前在编名册中，则将其从名册移除，
+    并调用 basement.update_work_people 重算岗位名册。
     Keyword arguments:
-    character_id -- 角色id
+    character_id -- int，角色编号
     Return arguments:
-    无
+    None -- 无返回值
     """
     activity.set_behavior(character_id)
     activity.set_event(character_id)
@@ -53,23 +56,26 @@ def chara_off_line(character_id: int) -> None:
     flags.set(character_id, is_follow=0)
     if roster.has(character_id):
         roster.remove(character_id)
+        basement.update_work_people()
     activity.set_position(character_id, ["0", "0"])
 
 
 def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
     """
-    使角色上线并重置在编基础状态：将 hit、mana 设为各自上限，hunger、tired、urine、sleep 归零；
-    重置全部特殊状态标记后始终恢复 in_diplomatic_visit，若重置前 imprisonment 为真则一并恢复。
-    in_diplomatic_visit 需跨上线保留，否则外交官随罗德岛抵达驻在国回岛后会丢失驻在国信息。
-    随后将交互目标设为自身，向当前行动合并空闲行为（SHARE_BLANKLY、自 now_time 起 0 分钟，
-    与内核加入角色时赋予的空闲行为一致），保留移动目标等其余行动字段；
-    状态设为 STATUS_ARDER，并经 plan_queue 排入打断，使已在内核中的角色打断当前行动；
-    若角色尚未在当前在编名册中则加入。
+    使角色上线并重置在编基础状态。
+    将 hit 与 mana 设为上限，将 hunger、tired、urine、sleep 归零。
+    重置特殊状态标记后保留 in_diplomatic_visit（供回岛外交官保留驻在国信息），
+    若重置前 imprisonment 为真则一并恢复。
+    将交互目标设为自身，向当前行动合并自 now_time 起 0 分钟的空闲行为
+    （SHARE_BLANKLY），保留移动目标等其余行动字段，状态设为 STATUS_ARDER，
+    并经 plan_queue 排入打断。
+    若角色尚未在当前在编名册中，则将其加入名册，
+    并调用 basement.update_work_people 重算岗位名册。
     Keyword arguments:
-    character_id -- 角色id
-    now_time -- 当前游戏时间
+    character_id -- int，角色编号
+    now_time -- datetime.datetime，当前游戏时间
     Return arguments:
-    无
+    None -- 无返回值
     """
     needs.set(character_id, hit=needs.of(character_id)["hit_max"])
     needs.set(character_id, mana=needs.of(character_id)["mana_max"])
@@ -91,3 +97,4 @@ def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
     plan_queue.interrupt(character_id)
     if not roster.has(character_id):
         roster.add(character_id)
+        basement.update_work_people()
