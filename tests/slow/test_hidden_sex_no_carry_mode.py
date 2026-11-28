@@ -1,9 +1,10 @@
 # -*- coding: UTF-8 -*-
 """
-选择隐奸模式的面板不列出携带模式
-================================
-开新游戏后打开 debug 模式（列出的模式都可以选），打开选择隐奸模式的面板，按「返回」退出：
-从邀请隐奸打开、从被发现面板打开两种情况下，面板都列出 [1]~[4] 四个模式按钮，按钮与文字里都没有携带模式。
+隐奸模式选择菜单不列出携带模式
+==============================
+开新游戏后打开 debug 模式，使列出的模式均可选，再分别按邀请隐奸与被发现两种路径调用
+sex_mode_service.ask_hidden 并按「返回」退出。
+两种路径下界面均列出 [1] 至 [4] 四个模式按钮，按钮与界面文字均不含携带模式。
 """
 
 from typing import TYPE_CHECKING
@@ -15,8 +16,6 @@ from tests.slow.base import SlowTestCase
 if TYPE_CHECKING:
     from typing import Any
 
-PANEL_WIDTH = 100
-""" 面板的绘制宽度 """
 MODE_BUTTON_LIST = ("[1]不隐藏", "[2]干员隐藏", "[3]博士隐藏", "[4]双方隐藏")
 """ 面板列出的四个模式按钮的开头 """
 CARRY_MODE_TEXT = "携带"
@@ -28,14 +27,14 @@ class HiddenSexNoCarryModeTest(SlowTestCase):
 
     def mode_panel_buttons(self, sex_be_discovered_flag: bool) -> tuple:
         """
-        打开选择隐奸模式的面板，记下它画出的按钮与文字，按「返回」退出
+        调用 sex_mode_service.ask_hidden 展示隐奸模式菜单，记录按钮与界面文字并按「返回」退出。
         Keyword arguments:
-        sex_be_discovered_flag -- 是否从被发现面板打开
+        sex_be_discovered_flag -- bool，是否按被发现路径发起隐奸模式选择
         Return arguments:
-        tuple -- (按钮文字的列表, 面板画出的文字)
+        tuple -- 按钮文字列表与界面输出全文组成的二元组
         """
         from Script.Core import io_init
-        from Script.UI.Panel import hidden_sex_panel
+        from Script.Modules.gameplay_resolution import sex_mode_service
 
         player_input = self.world.player
         player_input.screen.clear()
@@ -59,9 +58,7 @@ class HiddenSexNoCarryModeTest(SlowTestCase):
         with mock.patch.object(
             io_init, "io_print_cmd", side_effect=record_print_cmd
         ):
-            hidden_sex_panel.Select_Hidden_Sex_Mode_Panel(
-                PANEL_WIDTH, sex_be_discovered_flag=sex_be_discovered_flag
-            ).draw()
+            sex_mode_service.ask_hidden(sex_be_discovered_flag)
         player_input.check_done()
         return button_text_list, "".join(player_input.screen)
 

@@ -2,12 +2,12 @@
 """
 旁人目睹H时转为露出：邀请结果排进博士计划队列，不在发现结算内嵌套结算
 =====================================================================
-博士和对方（干员1）在H中，发现者（干员2）在场。博士点下「等待」（5 分钟），等待开始时（结算途中）
-给发现者排上发现行动。测试将 modal_hooks._ask 换为直接选「转为露出」的替身，
-露出模式面板替身直接选无人室内露出，并包装 hidden_sex_discovered.resolve 记录返回时博士行为。
-结算途中另起结算即抛 RuntimeError。状态结算换成只记录的替身：
-- 邀请成功：博士做完等待后开始转为露出。
-- 邀请失败：博士眼下行为不变，发现者打断，博士做完等待后被打断结束H，「结束H模式」只显示一次。
+博士和对方（干员 1）在H中，发现者（干员 2）在场。
+博士点下「等待」（5 分钟），等待开始时给发现者排上发现行动。
+测试将 modal_hooks._ask 换为统一返回 "3" 的替身，并包装 hidden_sex_discovered.resolve
+记录返回时博士行为。
+状态结算换为只记录的替身，验证邀请成功时等完开始转为露出，邀请失败时等待后被打断结束H且
+「结束H模式」只显示一次。
 """
 
 from unittest import mock
@@ -18,7 +18,6 @@ from Script.Kernel import core
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import hidden_sex_service, modal_hooks
 from Script.Protocol.modal_prompts import ChoicePrompt, ChoiceResult
-from Script.UI.Panel import exhibitionism_sex_panel
 from Script.System.Instruct_System import handle_instruct
 from tests.fast.base import FastTestCase
 from tests.world import play
@@ -94,24 +93,8 @@ class DiscoveryExhibitionismPlansTest(FastTestCase):
             after_panel.append(activity.behavior(player.cid).behavior_id)
 
         def choose_exhibitionism(prompt: ChoicePrompt) -> ChoiceResult:
-            """
-            返回选项标识为 "3" 的 ChoiceResult，模拟选择转为露出。
-            Keyword arguments:
-            prompt -- ChoicePrompt，本次收到的选项提示
-            Return arguments:
-            ChoiceResult -- 选中 "3" 的选择结果
-            """
+            """对发现选择与露出模式两类提示均返回选项 "3" 的选择处理器替身。"""
             return ChoiceResult(prompt.prompt_id, "3")
-
-        def pick_mode(
-            panel: exhibitionism_sex_panel.Select_Exhibitionism_Sex_Mode_Panel,
-        ) -> None:
-            """
-            露出模式面板的替身：选无人室内露出
-            Keyword arguments:
-            panel -- 面板
-            """
-            panel.select_this_mode(1)
 
         with (
             mock.patch.object(
@@ -124,11 +107,6 @@ class DiscoveryExhibitionismPlansTest(FastTestCase):
             ),
             mock.patch.object(hidden_sex_discovered, "resolve", resolve),
             mock.patch.object(modal_hooks, "_ask", choose_exhibitionism),
-            mock.patch.object(
-                exhibitionism_sex_panel.Select_Exhibitionism_Sex_Mode_Panel,
-                "draw",
-                pick_mode,
-            ),
         ):
             play(
                 lambda: handle_instruct.handle_instruct(constant.Instruct.WAIT)
