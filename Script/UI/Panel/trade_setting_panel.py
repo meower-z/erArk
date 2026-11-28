@@ -37,11 +37,9 @@ def manage_traders(width: int) -> None:
     Return arguments:
     None -- 无返回值
     """
-    from Script.Design import basement
     from Script.UI.Panel import manage_basement_panel
 
     while True:
-        basement.update_work_people()
         draw.TitleLineDraw(_("交易员管理"), width).draw()
         keys: list[str] = []
         roster = svc.roster()
@@ -90,11 +88,9 @@ def assign_main_trader(res_type: str) -> None:
     Return arguments:
     None -- 无返回值
     """
-    from Script.Design import basement
     from Script.UI.Panel import common_select_NPC
     from Script.UI.Moudle import panel
 
-    basement.update_work_people()
     current_main = economy.main_trader(res_type)
 
     def _make(chara_id: int) -> None:

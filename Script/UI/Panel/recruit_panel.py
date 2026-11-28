@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from types import FunctionType
 from Script.Core import constant, flow_handle, get_text
-from Script.Design import attr_calculation, basement
+from Script.Design import attr_calculation
 from Script.UI.Moudle import draw, panel, view
 from Script.Config import game_config, normal_config
 from Script.Modules.domains import facility, identity, recruit, work
@@ -74,7 +74,6 @@ class Recruit_Panel:
 
     def draw(self) -> None:
         """绘制对象"""
-        basement.get_base_updata()
         title_draw = draw.TitleLineDraw(_("招募"), self.width)
         now_level = facility.level(7)
         line_count = len(recruit.lines())
@@ -215,7 +214,6 @@ class Recruit_Panel:
         header += (_("臀部"),)
 
         while 1:
-            basement.update_work_people()
             draw.TitleLineDraw(_("招聘专员管理"), self.width).draw()
             return_list = []
             hr_count = len(work.roster(work.HR_WORK))

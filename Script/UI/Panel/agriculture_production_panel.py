@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from types import FunctionType
 from Script.Core import get_text, flow_handle, constant
-from Script.Design import basement
 from Script.UI.Moudle import draw, panel, view
 from Script.Config import game_config, normal_config
 from typing import TYPE_CHECKING
@@ -48,7 +47,6 @@ class Agriculture_Production_Panel:
         title_draw = draw.TitleLineDraw(title_text, self.width)
 
         while 1:
-            basement.get_base_updata()
             return_list = []
             title_draw.draw()
 
@@ -184,7 +182,6 @@ class Agriculture_Production_Panel:
         from Script.UI.Panel import manage_basement_panel
 
         while 1:
-            basement.update_work_people()
             title = draw.TitleLineDraw(_("种植员管理"), self.width)
             title.draw()
             return_list = []

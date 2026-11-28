@@ -9,7 +9,7 @@ update_nation_data 经 reset.repair 登记为读档时的国家矿石病感染�
 from dataclasses import dataclass
 
 from Script.Config import game_config
-from Script.Design import attr_calculation, game_time, handle_ability
+from Script.Design import attr_calculation, basement, game_time, handle_ability
 from Script.Design import handle_premise, second_behavior, talk
 from Script.Modules.domains import abilities, chara_life, country, diplomacy
 from Script.Modules.domains import facility, flags, identity, location
@@ -317,9 +317,12 @@ def candidates(nation_id: int) -> Candidates:
 def assign_diplomat(character_id: int, nation_id: int) -> Appointment | None:
     """
     任免势力所属国家的外交官。
-    存在在任外交官时，先解除其职位与驻在国标记，按需召回在编，再写入解除二段行为并执行对话检查。
-    传入 0 或原在任外交官编号时仅解除并返回 None。
-    否则写入新任命、二段行为并执行对话检查，目标国非罗德岛所在国时将其置为离线。
+    存在在任外交官时，先解除其职位与驻在国标记，按需召回在编，
+    再写入解除二段行为并执行对话检查。
+    传入 0 或原在任外交官编号时，经 basement.update_work_people 重算岗位名册，
+    随后返回 None。
+    否则写入新任命、二段行为并执行对话检查，目标国非罗德岛所在国时将其置为离线，
+    并在返回前经 basement.update_work_people 重算岗位名册。
     Keyword arguments:
     character_id -- int，待任命的角色编号，为 0 或等于原在任外交官编号时仅解除原任
     nation_id -- int，势力编号
@@ -345,6 +348,7 @@ def assign_diplomat(character_id: int, nation_id: int) -> Appointment | None:
         )
         talk.must_show_talk_check(old_id)
     if not character_id or character_id == old_id:
+        basement.update_work_people()
         return None
     chara_life.work_type.set(character_id, DIPLOMAT_WORK)
     diplomacy.set_post(country_id, diplomat=character_id)
@@ -360,6 +364,7 @@ def assign_diplomat(character_id: int, nation_id: int) -> Appointment | None:
     talk.must_show_talk_check(character_id)
     if not local:
         roster_lifecycle_service.chara_off_line(character_id)
+    basement.update_work_people()
     return Appointment(
         identity.of(character_id).name,
         game_config.config_birthplace[country_id].name,

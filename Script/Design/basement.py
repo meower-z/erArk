@@ -18,40 +18,16 @@ _: FunctionType = get_text._
 
 def get_base_updata() -> None:
     """
-    先调用 facility.open_by_level 按各设施的当前等级开放够条件的待开放设施。随后按设施当前等级开放招募线与生产线。
-    它还按疗养庭院的等级重置计数 tallies.AROMATHERAPY
+    依次调用 facility.open_by_level、daily_base_service.open_lines_by_level
+    与 daily_base_service.settle_aromatherapy_sessions，按设施等级同步设施、各线与香薰疗愈次数。
+    Return arguments:
+    None -- 无返回值
     """
-    facility.open_by_level()
-    for all_cid in game_config.config_facility:
-        level = facility.level(all_cid)
-        facility_name = game_config.config_facility[all_cid].name
+    from Script.Modules.gameplay_resolution import daily_base_service
 
-        # 按等级开放招募线：1 级 1 条，3 到 5 级每级多 1 条
-        if facility_name == _("文职部"):
-            recruit.open_lines(
-                [i for i, need in enumerate((0, 3, 4, 5)) if level >= need]
-            )
-        elif facility_name == _("制造加工区"):
-            # 按等级开放流水线：1 级 1 条，2 到 5 级每级多 1 条
-            production.open_lines(
-                "assembly",
-                [i for i, need in enumerate((0, 2, 3, 4, 5)) if level >= need],
-            )
-        elif facility_name == _("疗养庭院"):
-            production.open_lines("green_house", [0])
-            # 香薰治疗室
-            # 刷新香薰疗愈次数
-            if level >= 5:
-                tallies.set(tallies.AROMATHERAPY, 3)
-            elif level == 4:
-                tallies.set(tallies.AROMATHERAPY, 2)
-            elif level <= 3:
-                tallies.set(tallies.AROMATHERAPY, 1)
-        elif facility_name == _("药田"):
-            production.open_lines(
-                "herb_garden",
-                [i for i, need in enumerate((0, 3, 4, 5)) if level >= need],
-            )
+    facility.open_by_level()
+    daily_base_service.open_lines_by_level()
+    daily_base_service.settle_aromatherapy_sessions()
 
 
 def calc_facility_efficiency(facility_cid: int = -1) -> float:

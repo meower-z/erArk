@@ -744,18 +744,18 @@ def check_grow_to_loli(character_id: int) -> None:
             talk.must_show_talk_check(character_id)
             talent[102] = 0
             talent[103] = 1
+            from Script.Design import basement
             from Script.Design import handle_npc_ai
-            from Script.System.Education_System import (
-                education_constant,
-                growth_event_handle,
-                schedule_template_handle,
-            )
+            from Script.System.Education_System import education_constant
+            from Script.System.Education_System import growth_event_handle
+            from Script.System.Education_System import schedule_template_handle
 
             # 成为学员即上线，并转为学生岗（取教育系统的常量，不写死 152）
             character_handle.get_new_character(character_id)
             chara_life.work_type.set(
                 character_id, education_constant.STUDENT_WORK_TYPE
             )
+            basement.update_work_people()
             # 幼女期入队、还没处理的幼女桶事件清掉，否则会顶着「学员期」的抬头弹出
             growth_event_handle.drop_stale_stage_event(character_id)
             # 换完素质、置了学生岗之后刷当天娱乐，再按日程模板改写（顺序与跨天结算相同）

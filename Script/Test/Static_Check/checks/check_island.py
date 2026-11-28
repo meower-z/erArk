@@ -372,9 +372,9 @@ def check_island_09_work_set_recompute() -> list[CheckFailure]:
     返回值:
         List[CheckFailure]: 失败记录列表
     功能:
-        校验按当前在编名单逐人重算的岗位集合应与岗位名册一致。只能是告警，有两个合法漂移源：外交任免直接改
-        work.work_type却不调update_work_people()；离线角色留在名册里而重算式扫不到他。报告时按sp_flag把
-        "离线残留"与"面板漏刷新"分类
+        校验按当前在编名单逐人重算的岗位集合是否与岗位名册一致。
+        存在多出或缺失的角色编号时生成带 [warning] 前缀的告警记录，
+        并在明细中列出对应角色的编号、姓名、work_type 与 sp_flag 摘要。
     """
     cd = identity.table()
     failures = []

@@ -8,7 +8,7 @@ from typing import Protocol
 
 from Script.Core import constant, flow_handle, get_text
 from Script.Config import normal_config
-from Script.Design import game_time, basement
+from Script.Design import game_time
 from Script.Modules.gameplay_resolution import class_schedule_service as svc
 from Script.Modules.gameplay_resolution.class_schedule_service import (
     get_teacher_absent_mark as get_teacher_absent_mark,
@@ -70,7 +70,6 @@ class Education_Manage_Panel:
         title_draw = draw.TitleLineDraw(_("教育管理系统"), self.width)
 
         while 1:
-            basement.get_base_updata()
             return_list: list[str] = []
             tab_return_map: dict[str, str] = {}
             title_draw.draw()

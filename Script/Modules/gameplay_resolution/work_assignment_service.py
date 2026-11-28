@@ -1,7 +1,7 @@
 """
 岗位指派服务（work_assignment_service）
 =======================================
-提供岗位分组刷新、干员可指派岗位判定与岗位变更写入逻辑。
+提供岗位分组汇总、干员可指派岗位判定与岗位变更写入逻辑。
 本模块不导入 Script.UI 与 Script.Settle。
 """
 
@@ -81,12 +81,11 @@ def _assignable(chara_id: int) -> bool:
 
 def refresh_groups() -> list[WorkGroup]:
     """
-    先刷新各岗位名册，再按工作类型分组返回可排班干员列表。
-    调用 basement.update_work_people() 同步名册后汇总各岗位成员。
+    按各在编可排班干员当前的工作类型分组，返回岗位分组展示列表。
+    本函数直接读取角色工作类型汇总成员，不写入任何游戏状态。
     Return arguments:
     list[WorkGroup] -- 按工作配置顺序排列的岗位分组列表
     """
-    basement.update_work_people()
     members: dict[int, list[int]] = {
         cid: [] for cid in game_config.config_work_type
     }

@@ -66,11 +66,11 @@ def unassigned_manager_names() -> list[str]:
 
 def manager_candidates() -> list[tuple[int, str, str]]:
     """
-    先刷新各岗位名册，再返回宿舍管理员岗位的候选干员展示条目。
+    读取已保存的宿舍管理员岗位名册，返回按 adv 升序排列的候选干员展示条目。
+    本函数只读，不写入任何游戏状态。
     Return arguments:
     list[tuple[int, str, str]] -- (角色编号, 姓名, 带 adv 的标签)
     """
-    basement.update_work_people()
     rows = []
     for chara_id in _pool():
         data = identity.of(chara_id)
