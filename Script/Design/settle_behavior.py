@@ -15,7 +15,7 @@ from Script.Config import game_config, normal_config
 from Script.System.First_Record_System import first_record_handle
 from Script.Modules.gameplay_resolution import hypnosis_service
 from Script.Modules.gameplay_resolution import instruct_plan_service
-from Script.Modules.gameplay_resolution import settle_hooks
+from Script.Modules.gameplay_resolution import behavior_effects, settle_hooks
 from Script.Modules.domains import abilities, action_info, activity
 from Script.Modules.domains import chara_profile, flags, h_meters, hypnosis
 from Script.Modules.domains import modes, needs, relations, roster, status, work
@@ -625,7 +625,7 @@ def handle_instruct_data(
             talk.handle_talk(character_id)
         else:
             activity.update_event(character_id, skip_instruct_talk=False)
-        for effect_id in game_config.config_behavior_effect_data[behavior_id]:
+        for effect_id in behavior_effects.of(character_id, behavior_id):
             # 综合数值结算判定
             # 如果effect_id是str类型，则说明是综合数值结算
             if isinstance(effect_id, str) and "CVE" in effect_id:

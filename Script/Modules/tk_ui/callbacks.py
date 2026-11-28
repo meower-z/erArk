@@ -307,12 +307,12 @@ def use_text_ai(
     translator: bool,
 ) -> str:
     """
-    将参数与 chat_ai_panel.OUTPUT 转发给 handle_chat_ai.judge_use_text_ai。
+    每次调用构造 chat_ai_panel.DrawOutput，并与参数转发给 handle_chat_ai.judge_use_text_ai。
     在调用时按需导入两模块，避免启动时加载两个客户端库或在配置就绪前读取文本宽度。
     Keyword arguments:
     character_id -- int，角色编号
     behavior_id -- str，行为编号
-    original_text -- str，待处理的原始文本
+    original_text -- str，待处理的文本
     translator -- bool，为真时以翻译模式处理，为假时以生成模式处理
     Return arguments:
     str -- judge_use_text_ai 返回的最终文本
@@ -324,7 +324,7 @@ def use_text_ai(
         character_id,
         behavior_id,
         original_text,
-        chat_ai_panel.OUTPUT,
+        chat_ai_panel.DrawOutput(),
         translator=translator,
     )
 

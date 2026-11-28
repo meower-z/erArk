@@ -24,6 +24,7 @@ from Script.Kernel import core
 from Script.Modules.domains import action_info, activity, chara_key, flags
 from Script.Modules.gameplay_resolution import (
     actions,
+    behavior_effects,
     intent,
     plan_queue,
     ui_hooks,
@@ -211,7 +212,8 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
 
 def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
     """
-    一个行动的开始：重放选择时的写入并排上打断，begin，本种类的开始代码，结算
+    一个行动的开始：重放选择时的写入并排上打断，begin，本种类的开始代码，结算。
+    结算步骤在 behavior_effects.carrying 上下文中运行，使结算可读取行动携带的效果列表。
     Keyword arguments:
     act -- 开始的行动，action_data 是 Intent
     extra -- 本种类自己的开始代码，没有时为 None
@@ -231,7 +233,8 @@ def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
     begin(who, act, chosen)
     if extra is not None:
         extra(who, chosen)
-    character_behavior.settle_start(who, act.duration)
+    with behavior_effects.carrying(who, chosen):
+        character_behavior.settle_start(who, act.duration)
     return ()
 
 
