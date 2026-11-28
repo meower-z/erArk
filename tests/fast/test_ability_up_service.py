@@ -3,15 +3,17 @@
 import json
 import subprocess
 import sys
+from unittest import mock
 
 from Script.Config import game_config
+from Script.Core import constant
 from Script.Design import attr_calculation
 from Script.Kernel import core
 from Script.Modules.domains import abilities, achievement, activity
 from Script.Modules.domains import facility, flags, identity, modes
 from Script.Modules.gameplay_resolution import ability_up_service as svc
 from Script.Modules.gameplay_resolution import mark_change_service as marks
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import ui_hooks, working
 from tests.fast.base import FastTestCase
 from tests.fast.test_backend_ui_boundary_guard import ROOT
 
@@ -41,6 +43,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     normal_config.init_normal_config()
     game_config.init()
     map_config.init_map_data()
+from Script.Core import constant
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, facility, flags
 from Script.Modules.domains import identity, warehouse
@@ -49,9 +52,12 @@ from Script.Modules.gameplay_resolution import mark_change_service as marks
 from Script.Modules.gameplay_resolution import working
 import datetime
 from types import MappingProxyType
-from Script.Design import game_time
+from Script.Design import attr_calculation, game_time
+normal_config.system_setting = attr_calculation.get_system_setting_zero()
 start = game_time.minutes(datetime.datetime(2020, 5, 3)) + 9 * 60
 core.reset_state(core.GameState(start, MappingProxyType({}), MappingProxyType({})))
+effects = []
+constant.settle_second_behavior_effect_data[266] = lambda cid, _c: effects.append(cid)
 def scenario(npc_scene):
     out = {}
     with working.based_on(core.state()):
@@ -63,7 +69,7 @@ def scenario(npc_scene):
                     (abilities.experience, game_config.config_experience)):
                 for type_id in ids:
                     table(cid)[type_id] = 0
-        activity.set_position(0, ["a", "b"])
+        activity.set_position(0, ["宿舍", "1区", "101"])
         activity.set_position(1, npc_scene)
         flags.set(1, imprisonment=1)
         facility.set_level(19, 5)
@@ -75,6 +81,8 @@ def scenario(npc_scene):
         out["up"] = [offer.need_juel, offer.enough]
         out["behavior"] = marks.mark_up(1, 13, offer.need_juel)
         out["second"] = activity.second_behavior(1, out["behavior"])
+        out["effects"] = effects[:]
+        effects.clear()
         abilities.ability(1)[18] = 1
         abilities.juel(1)[17] = 12000
         down = marks.mark_down_offer(1, 18)
@@ -91,11 +99,11 @@ def scenario(npc_scene):
             abilities.ability(1)[40], abilities.juel(1)[13],
             abilities.juel(1)[17], abilities.juel(1)[9]]
     return out
-default = scenario(["a", "b"])
+default = scenario(["宿舍", "1区", "101"])
 normal_config.config_normal.language = "en_US"
 normal_config.ai_setting.ai_chat_translator_setting = 2
 normal_config.ai_setting.ai_chat_setting[1] = 1
-switched = scenario(["a", "c"])
+switched = scenario(["0", "0"])
 print(json.dumps({"default": default, "switched": switched,
     "attempted": attempted,
     "loaded": sorted(name for name in sys.modules
@@ -303,7 +311,7 @@ class MarkWriteTest(AbilityUpCase):
     """刻印升降级报价文案、写入操作与宝珠数量输入校验测试。"""
 
     def test_mark_up_offer_and_write(self) -> None:
-        """验证刻印升级报价内容及 mark_up 扣珠、升级与授予二段行为。"""
+        """验证刻印升级报价内容及 mark_up 扣珠、升级与返回行为标识。"""
         abilities.juel(NPC)[13] = 9999
         self.assertFalse(marks.mark_up_offer(NPC, 13).enough)
         abilities.juel(NPC)[13] = 12000
@@ -319,7 +327,6 @@ class MarkWriteTest(AbilityUpCase):
         self.assertEqual(behavior, "happy_mark_1")
         self.assertEqual(abilities.juel(NPC)[13], 2000)
         self.assertEqual(abilities.ability(NPC)[13], 1)
-        self.assertEqual(activity.second_behavior(NPC, behavior), 1)
 
     def test_mark_down_offer_states_discount(self) -> None:
         """验证关押状态下刻印降级报价包含折扣说明并折减所需总值。"""
@@ -362,6 +369,55 @@ class MarkWriteTest(AbilityUpCase):
                 self.assertEqual(marks.juel_count(NPC, 15, text), count)
 
 
+class MarkTriggerTest(AbilityUpCase):
+    """刻印升级后二段行为提示展示与单次效果结算测试。"""
+
+    def setUp(self) -> None:
+        """挂载提示钩子与效果 266 记录器，并为测试干员准备 10000 快乐珠。"""
+        super().setUp()
+        self.notices: list[str] = []
+        """ 捕获到的 ui_hooks 提示文本列表。 """
+        self.effects: list[int] = []
+        """ 触发效果 266 时记录的角色编号列表。 """
+        self.enterContext(
+            mock.patch.object(ui_hooks, "_notices", [self.notice])
+        )
+        self.enterContext(
+            mock.patch.dict(
+                constant.settle_second_behavior_effect_data,
+                {266: lambda cid, _change: self.effects.append(cid)},
+            )
+        )
+        abilities.juel(NPC)[13] = 10000
+
+    def notice(self, text: str, **_facts: object) -> None:
+        """
+        将 ui_hooks 传入的提示文本追加到 notices 列表。
+        Keyword arguments:
+        text -- str，提示文本内容
+        **_facts -- object，忽略的附加提示参数
+        Return arguments:
+        None -- 无返回值
+        """
+        self.notices.append(text)
+
+    def test_mark_up_settles_behaviour_beside_and_away(self) -> None:
+        """验证同地与异地升级刻印均展示提示、触发一次效果 266 并清零行为值。"""
+        for place in (None, ["0", "0"]):
+            with self.subTest(place=place):
+                if place:
+                    activity.set_position(NPC, place)
+                abilities.ability(NPC)[13] = 0
+                self.notices.clear()
+                self.effects.clear()
+                marks.mark_up(NPC, 13, 0)
+                self.assertEqual(self.notices, ["\n阿米娅获得了快乐刻印1\n\n"])
+                self.assertEqual(self.effects, [NPC])
+                self.assertEqual(
+                    activity.second_behavior(NPC, "happy_mark_1"), 0
+                )
+
+
 class BackendIsolationTest(FastTestCase):
     """两服务模块的无界面与无结算导入边界独立子进程测试。"""
 
@@ -383,7 +439,7 @@ class BackendIsolationTest(FastTestCase):
         run = out["default"]
         self.assertEqual(run["up"], [10000, True])
         self.assertEqual(run["behavior"], "happy_mark_1")
-        self.assertEqual(run["second"], 1)
+        self.assertEqual((run["second"], run["effects"]), (0, [1]))
         self.assertEqual(run["down"], [10000, [[10, 2.0], [15, 3.0], [17, 1]]])
         self.assertEqual(run["count"], 12000)
         self.assertEqual(run["needs"], [True, [[9, 100]]])

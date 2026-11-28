@@ -14,7 +14,7 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Design import game_time
 from Script.Modules.domains import chara_life, chara_profile, commission
-from Script.Modules.domains import facility, flags, location, modes
+from Script.Modules.domains import activity, facility, flags, location, modes
 from Script.Modules.domains import relations, roster, wardrobe, warehouse
 from Script.Modules.gameplay_resolution import (
     commission_roster_service as team_view,
@@ -22,6 +22,7 @@ from Script.Modules.gameplay_resolution import (
 from Script.Modules.gameplay_resolution import (
     field_commission_service as service,
 )
+from Script.Modules.gameplay_resolution import ui_hooks
 from tests import chara_abilities, kernel_data
 from tests.fast.base import FastTestCase
 from tests.kernel_data import put
@@ -73,24 +74,26 @@ for vid, speed, capacity, special in (
 """ 向委托与载具配置表注入合成测试条目的共享脚本片段。 """
 UI_FREE_RUN = FIXTURES + """
 import datetime
-from Script.Config import map_config
-from Script.Design import game_time
+from Script.Config import map_config, normal_config
+from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
-from Script.Modules.domains import abilities, chara_profile, commission, facility
+from Script.Modules.domains import abilities, activity, chara_profile, commission, facility
 from Script.Modules.domains import flags
 from Script.Modules.domains import identity, location, modes, relations, roster
 from Script.Modules.domains import wardrobe, warehouse
 from Script.Modules.gameplay_resolution import commission_roster_service as view
 from Script.Modules.gameplay_resolution import field_commission_service as fc
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import ui_hooks, working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
 map_config.init_map_data()
+normal_config.system_setting = attr_calculation.get_system_setting_zero()
 kernel_data.reset_clock(start_time(), {})
 for cid in (0, 1, 2, 3):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{cid}", adv=cid))
     chara_abilities.zero_tables(cid)
+    kernel_data.put(wardrobe.put, cid, attr_calculation.get_cloth_zero())
     place(cid, DEFAULT_SCENE)
     if cid:
         kernel_data.put(roster.add, cid)
@@ -145,13 +148,14 @@ with working.based_on(core.state()):
     rows.append([picked, listed, view.page_of(list(range(45)), 9)[:2]])
     rows.append([view.skill_value(1, SKILL, True), view.equipment_label(2), view.skill_value(2, SKILL, True)])
     rows.append([view.skill_columns()[0][1] == SKILL, view.can_dispatch(1)])
-    fc.lead_first(team, 1)
-    near = fc.dispatch(9101, team, chosen)
-    far = fc.dispatch(9202, [3], {})
+    talks = []; ui_hooks.on_rich_talk(lambda text, **_s: talks.append(text))
+    near = fc.dispatch(9101, team, chosen, 1)
+    far = fc.dispatch(9202, [3], {}, 0)
     gone = [flags.get(c, "field_commission") for c in (1, 2, 3)]
     rows.append([near.days, far.days, warehouse.amount(RES), gone])
     rows.append([sorted(roster.active()), commission.vehicles()[91]])
     rows.append(list(commission.ongoing()[9101].team))
+    rows.append([len(talks), activity.second_behavior(1, "start_field_commission_as_leader")])
 payload["rows"] = rows
 """
 """ 在无界面子进程中依次调用两项服务全部入口的测试脚本。 """
@@ -280,7 +284,7 @@ class SquadTest(CommissionCase):
         self.assertEqual(chosen, {})
 
     def test_members_and_leader(self) -> None:
-        """验证人员切换、人数上限、队长交接与队长前置排序。"""
+        """验证人员切换、人数上限、队长交接与默认队长。"""
         team: list[int] = []
         lead = service.toggle_member(team, 0, 2, 9101)
         lead = service.toggle_member(team, lead, 1, 9101)
@@ -295,9 +299,6 @@ class SquadTest(CommissionCase):
         self.assertEqual(service.default_lead(0, [3, 1]), 3)
         self.assertEqual(service.default_lead(2, [3, 1]), 2)
         self.assertEqual(service.default_lead(0, []), 0)
-        team = [3, 1, 2]
-        service.lead_first(team, 2)
-        self.assertEqual(team, [2, 3, 1])
 
     def test_readiness(self) -> None:
         """验证人数、运载量与额外需求三项就绪标志的综合判定。"""
@@ -320,8 +321,8 @@ class SquadTest(CommissionCase):
         put(commission.add_vehicle, 94, 1, 0)
         start = game_time.now()
         with kernel_data.writing():
-            near = service.dispatch(9101, [2, 1], {91: 1, 94: 0})
-            far = service.dispatch(9202, [3], {})
+            near = service.dispatch(9101, [2, 1], {91: 1, 94: 0}, 0)
+            far = service.dispatch(9202, [3], {}, 0)
         self.assertEqual((near.days, far.days), (2.2, 3))
         self.assertEqual(
             near.returns_at - start, datetime.timedelta(minutes=3149)
@@ -339,6 +340,27 @@ class SquadTest(CommissionCase):
         self.assertEqual(list(going[9101].team), [2, 1])
         self.assertEqual(list(going[9101].vehicles), [91])
         self.assertEqual(list(going[9202].vehicles), [])
+
+    def test_leader_goes_first_and_speaks_before_leaving(self) -> None:
+        """验证队长排首位、离队前播报一次口上并清零行为值，无队长不播报。"""
+        talks: list[tuple[bool, int, list[int]]] = []
+
+        def heard(text: str, **_style: object) -> None:
+            """记录口上是否含“甲”、角色 1 外勤标记及当前在编名册。"""
+            gone = flags.get(1, "field_commission")
+            talks.append(("甲" in text, gone, sorted(roster.active())))
+
+        self.enterContext(mock.patch.object(ui_hooks, "_rich_talks", [heard]))
+        put(warehouse.set, RES, 5)
+        team = [2, 1]
+        with kernel_data.writing():
+            service.dispatch(9101, team, {}, 1)
+            service.dispatch(9202, [3], {}, 0)
+        self.assertEqual(talks, [(True, 0, [1, 2, 3])])
+        self.assertEqual(team, [1, 2])
+        self.assertEqual(list(commission.ongoing()[9101].team), [1, 2])
+        leader_talk = "start_field_commission_as_leader"
+        self.assertEqual(activity.second_behavior(1, leader_talk), 0)
 
 
 class TeamViewTest(CommissionCase):
@@ -475,3 +497,4 @@ class UiFreeRunTest(FastTestCase):
                 self.assertEqual(rows[10], [2.2, 3, 4, [9101, 9101, 9202]])
                 self.assertEqual(rows[11], [[], [2, 2]])
                 self.assertEqual(rows[12], [1, 2])
+                self.assertEqual(rows[13], [1, 0])
