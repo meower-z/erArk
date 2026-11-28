@@ -225,6 +225,18 @@ class BaseTalliesStateTest(FastTestCase):
             {old: fridge.table(k) for old, k in fridge.PICKLED.items()}, tables
         )
 
+    def test_old_save_keeps_spent_aromatherapy(self) -> None:
+        """疗养庭院 4 级、版本 12 存档的香薰疗愈属性为 0，读档并运行 sync_on_load 后仍为 0"""
+        facility.set_level(COURTYARD, 4)
+        aroma = next(
+            o for o, n in tallies.PICKLED.items() if n == tallies.AROMATHERAPY
+        )
+        island = LegacyObject()
+        vars(island).update({aroma: 0})
+        self.install({"rhodes_island": island})
+        daily_base_service.sync_on_load()
+        self.assertEqual(tallies.get(tallies.AROMATHERAPY), 0)
+
     def test_old_save_counts_missing_and_wrong_types(self) -> None:
         """
         罗德岛对象没有这八个属性：按版本 12 读，三个读档函数共交回 8 条，按版本 13 读交回 0 条。
