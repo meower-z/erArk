@@ -1,15 +1,20 @@
-"""`InputGate` 输入门控单元测试，验证跳过暂停开关、聚焦判定、不可跳过暂停处理及各类请求的应答规则。"""
+"""`InputGate` 输入门控单元测试，验证跳过暂停开关、聚焦判定、不可跳过暂停处理、各类请求的应答规则及注意力投影发布。"""
+
+import dataclasses
 
 from Script.Frontend.Tk.gate import InputGate
 from Script.Protocol import (
+    AttentionProjection,
     Choose,
     Continue,
     InputText,
     Pause,
+    RequestKind,
     SkipPauses,
     SubmitChoice,
     SubmitText,
     SyncPanel,
+    UiRequest,
 )
 from tests.fast.base import FastTestCase
 
@@ -109,10 +114,11 @@ class InputGateTest(FastTestCase):
         self.assertFalse(gate.skip_requested)
 
     def test_submit_answers_by_request_kind(self) -> None:
-        """断言未就绪时提交返回 `None`，就绪后按 `Pause`、`Choose`、`InputText` 规则返回应答或拒绝并解除就绪。"""
+        """断言未就绪时提交返回 `None`，就绪后按 `Pause`、`Choose`、`InputText` 规则返回应答或拒绝且保持就绪。"""
         cases = [
             (PAUSE, "", Continue(EPOCH, 7)),
             (PAUSE, "x", None),
+            (CHOOSE, "", None),
             (CHOOSE, "2", SubmitChoice(EPOCH, 9, "2", "button")),
             (TEXT, "", None),
             (TEXT, "123456789", None),
@@ -125,4 +131,117 @@ class InputGateTest(FastTestCase):
                 self.assertIsNone(gate.submit(text, "button"))
                 gate.arm()
                 self.assertEqual(gate.submit(text, "button"), expected)
-                self.assertFalse(gate.armed)
+                self.assertTrue(gate.armed)
+
+
+FLOWING = AttentionProjection(0, "flowing", None, 0, ())
+"""门控初始化时的默认 flowing 注意力投影样本。"""
+
+
+class InputGateAttentionTest(FastTestCase):
+    """验证 `InputGate` 在就绪、提交、接受、拒绝、右键跳过、跳过开关变化与关闭场景下发布注意力投影的测试类。"""
+
+    def test_arming_publishes_the_request_kind_and_actions(self) -> None:
+        """断言仅在门控就绪后发布对应请求类型与可见动作，登记请求尚未就绪时维持 flowing。"""
+        expected: dict[UiRequest, tuple[RequestKind, tuple[str, ...]]] = {
+            CHOOSE: ("choose", ("1", "2")),
+            TEXT: ("text", ("text",)),
+            PAUSE: ("wait", ("continue",)),
+        }
+        for request, (kind, actions) in expected.items():
+            with self.subTest(kind):
+                gate = InputGate(EPOCH)
+                self.assertEqual(gate.attention, FLOWING)
+                gate.offer(request)
+                self.assertEqual(gate.attention, FLOWING)
+                gate.arm()
+                self.assertEqual(
+                    gate.attention,
+                    AttentionProjection(
+                        1, "awaiting_backend", kind, 0, actions
+                    ),
+                )
+
+    def test_only_an_accepted_answer_advances_seq(self) -> None:
+        """断言无效输入与构造应答不改动投影，仅接受应答递增 seq，被拒绝时回到 flowing 且不递增 seq。"""
+        gate = InputGate(EPOCH)
+        gate.offer(CHOOSE)
+        gate.arm()
+        awaiting = gate.attention
+        self.assertIsNone(gate.submit("", "keyboard"))
+        answer = gate.submit("2", "keyboard")
+        self.assertIs(gate.attention, awaiting)
+        assert answer is not None
+        gate.accepted(answer)
+        self.assertEqual(
+            gate.attention, AttentionProjection(2, "flowing", None, 1, ())
+        )
+        gate.offer(TEXT)
+        gate.arm()
+        gate.rejected()
+        self.assertEqual(
+            gate.attention, AttentionProjection(4, "flowing", None, 1, ())
+        )
+
+    def test_queued_skip_confirms_without_awaiting(self) -> None:
+        """断言命中右键预排跳过时直接确认并递增 seq，期间不经过 awaiting_backend 状态。"""
+        gate = InputGate(EPOCH)
+        gate.right_click()
+        answer = gate.offer(PAUSE)
+        self.assertEqual(gate.attention, FLOWING)
+        assert answer is not None
+        gate.accepted(answer)
+        self.assertEqual(
+            gate.attention, AttentionProjection(1, "flowing", None, 1, ())
+        )
+
+    def test_skip_switch_changes_leave_the_projection(self) -> None:
+        """断言 flowing 或等待暂停时，流事件开关跳过、面板同步与右键只改跳过开关，不替换投影也不递增 seq。"""
+        for arm in (False, True):
+            with self.subTest(armed=arm):
+                gate = InputGate(EPOCH)
+                if arm:
+                    gate.offer(PAUSE)
+                    gate.arm()
+                before = gate.attention
+                for event in (
+                    SkipPauses("s", 5, True),
+                    SkipPauses("s", 6, False),
+                    SyncPanel("s", 7, 1, "pick"),
+                ):
+                    gate.observe(event)
+                    self.assertIs(gate.attention, before)
+                gate.right_click()
+                self.assertIs(gate.attention, before)
+                self.assertTrue(gate.skip_requested)
+                self.assertEqual(gate.armed, arm)
+
+    def test_closed_is_final(self) -> None:
+        """断言关闭后依次调用 offer、arm、disarm、右键、跳过开关与面板同步事件、accepted、
+        rejected、submit 与 continue_pause 均不改变终态 closed 投影，其中 offer、arm、
+        submit 与 continue_pause 返回 None，且投影所有字段均不可修改。"""
+        gate = InputGate(EPOCH)
+        gate.offer(CHOOSE)
+        gate.arm()
+        gate.close()
+        closed = gate.attention
+        self.assertEqual(closed, AttentionProjection(2, "closed", None, 0, ()))
+        gate.close()
+        self.assertIsNone(gate.offer(PAUSE))
+        self.assertIsNone(gate.arm())
+        gate.disarm()
+        gate.right_click()
+        for event in (
+            SkipPauses("s", 5, True),
+            SkipPauses("s", 6, False),
+            SyncPanel("s", 7, 1, "pick"),
+        ):
+            gate.observe(event)
+        gate.accepted(Continue(EPOCH, 7))
+        gate.rejected()
+        self.assertIs(gate.attention, closed)
+        self.assertIsNone(gate.submit("", "keyboard"))
+        self.assertIsNone(gate.continue_pause(True))
+        for field in dataclasses.fields(closed):
+            with self.assertRaises(dataclasses.FrozenInstanceError):
+                setattr(closed, field.name, None)
