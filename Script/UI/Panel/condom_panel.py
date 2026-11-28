@@ -4,10 +4,9 @@ from types import FunctionType
 
 from Script.Core import get_text, flow_handle
 from Script.Config import game_config, normal_config
-from Script.Design import handle_premise
 from Script.UI.Moudle import draw
 from Script.System.Item_System import condom_handle
-from Script.Modules.domains import activity, wardrobe
+from Script.Modules.domains import activity
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -218,37 +217,9 @@ class Condom_Select_Panel:
             info_draw.width = self.width
             info_draw.draw()
 
-            part_list = []
-            # 挂装饰模式：仅头发 + 已穿着的服装部位
-            if self.mode == "hang":
-                part_list.append((0, 0))
-            # 挤出模式：全部可及身体部位（口腔/子宫/胃部走饮用，兽类部位需对应素质）
-            else:
-                for part_cid in game_config.config_body_part:
-                    if part_cid in {2, 7, 15}:
-                        continue
-                    if (
-                        part_cid == 12
-                        and handle_premise.handle_target_have_no_tail(0)
-                    ):
-                        continue
-                    if (
-                        part_cid == 13
-                        and handle_premise.handle_target_have_no_horn(0)
-                    ):
-                        continue
-                    if (
-                        part_cid == 14
-                        and handle_premise.handle_target_have_no_eras(0)
-                    ):
-                        continue
-                    part_list.append((0, part_cid))
-            # 已穿着的服装部位
-            for clothing_type in game_config.config_clothing_type:
-                if len(
-                    wardrobe.of(target_character_id).cloth_wear[clothing_type]
-                ):
-                    part_list.append((1, clothing_type))
+            part_list = condom_handle.target_parts(
+                self.mode, target_character_id
+            )
 
             # 每行绘制5个居中按钮，每个按钮宽度为行宽的五分之一
             for part_index in range(len(part_list)):

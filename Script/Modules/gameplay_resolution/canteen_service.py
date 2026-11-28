@@ -1,19 +1,58 @@
 """
-食堂上架服务（canteen_service）
-===============================
-提供将玩家背包中的正常调味食物放入食堂取餐区的逻辑。
-本模块不直接导入界面模块，供指令处理入口调用。
+食堂与进食服务（canteen_service）
+=================================
+提供将玩家背包中的正常调味食物放入食堂取餐区，以及进食与饮用阻断判定的逻辑。
+本模块不直接导入界面模块，供指令处理入口与食物背包面板调用。
 提示文本通过 ui_hooks.emit_notice 发出。
 """
 
+from dataclasses import dataclass
 from types import FunctionType
+from typing import Literal
 
 from Script.Core import get_text
-from Script.Modules.domains import identity, inventory, kitchen
+from Script.Design import handle_premise
+from Script.Modules.domains import activity, identity, inventory, kitchen
 from Script.Modules.gameplay_resolution import ui_hooks
 
 _: FunctionType = get_text._
 """ 翻译api """
+EatKind = Literal["eat", "drink"]
+""" 进食查询类别字面量，取 "eat"（食用）或 "drink"（饮用）。 """
+BlockReason = Literal["full", "not_thirsty", "unconscious", "no_target"]
+""" 进食阻断码字面量，取 "full"、"not_thirsty"、"unconscious" 或 "no_target"。 """
+
+
+@dataclass(frozen=True, slots=True)
+class EatBlock:
+    """进食阻断结果，记录受阻角色编号 who 与阻断码 reason。"""
+
+    who: int
+    """ 受阻角色编号，无交互目标时为 0（玩家），有目标时为交互对象编号。 """
+    reason: BlockReason
+    """ 无法进食或饮用的阻断码。 """
+
+
+def eat_block(kind: EatKind | None, special: bool) -> EatBlock | None:
+    """
+    判定角色 0 或其当前交互目标能否进食或饮用，并在受阻时返回阻断结果。
+    函数依次检查特殊调味无目标、不饿、不渴与普通食物下的目标意识状态。
+    Keyword arguments:
+    kind -- EatKind | None，进食类别（"eat"、"drink" 或 None）
+    special -- bool，是否为特殊调味食物
+    Return arguments:
+    EatBlock | None -- 受阻时返回对应的 EatBlock，允许进食或饮用时返回 None
+    """
+    who = activity.target(0)
+    if special and who == 0:
+        return EatBlock(0, "no_target")
+    if kind == "eat" and handle_premise.handle_hunger_le_79(who):
+        return EatBlock(who, "full")
+    if kind == "drink" and not handle_premise.handle_urinate_le_49(who):
+        return EatBlock(who, "not_thirsty")
+    if who != 0 and not special and not handle_premise.handle_t_normal_6(0):
+        return EatBlock(who, "unconscious")
+    return None
 
 
 def put_selfmade_food_in() -> None:

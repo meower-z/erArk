@@ -1,13 +1,14 @@
 """
 做饭面板服务（make_food_service）
 =================================
-提供制作食物面板的筛选排序、分页、调味显示、品质预测与确认计算。
+提供制作食物面板的筛选排序、分页、调味显示、品质预测、确认计算与烹饪答题评分。
 本模块不导入 Script.UI 与 Script.Settle。
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import FunctionType
+from typing import Literal
 
 from Script.Config import game_config, normal_config
 from Script.Core import constant, get_text
@@ -27,6 +28,8 @@ LEISURE_ZONE = 5
 """ 生活娱乐区设施编号（5），其设施效率用于换算制作耗时。 """
 ButtonRow = tuple[str, str, int, int, int]
 """ 菜谱按钮行元组类型，依次含菜谱编号、菜名、调味、模式与入口类型。 """
+Grade = Literal["right", "worst", "other"]
+""" 烹饪答题评分档位字面量，取 "right"、"worst" 或 "other"。 """
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,3 +396,27 @@ def cook_behavior(add_coffee: bool) -> tuple[str, int]:
     if add_coffee:
         return behavior.MAKE_COFFEE_ADD, status.STATUS_MAKE_COFFEE_ADD
     return behavior.MAKE_FOOD, status.STATUS_MAKE_FOOD
+
+
+def score_answer(
+    question: Mapping[str, str], chosen: str, quality: int, cap: int
+) -> tuple[Grade, int]:
+    """
+    按单道烹饪题的答案判定评分档位并计算新食物品质。
+    命中 correct_answer 时返回 "right" 且品质加 1，结果不超过 cap。
+    未命中正解但命中 wrong_answer_3 时返回 "worst" 且品质减 1，结果不低于 0。
+    其余选项返回 "other" 并保持品质不变。
+    题目缺少对应键时按空串参与比较。
+    Keyword arguments:
+    question -- Mapping[str, str]，单道烹饪题目字典
+    chosen -- str，玩家选中的选项文本
+    quality -- int，当前食物品质
+    cap -- int，品质上限
+    Return arguments:
+    tuple[Grade, int] -- 评分档位与更新后的食物品质
+    """
+    if chosen == question.get("correct_answer", ""):
+        return "right", min(quality + 1, cap)
+    if chosen == question.get("wrong_answer_3", ""):
+        return "worst", max(quality - 1, 0)
+    return "other", quality

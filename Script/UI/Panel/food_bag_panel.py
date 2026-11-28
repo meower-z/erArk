@@ -6,10 +6,11 @@ from types import FunctionType
 from uuid import UUID
 from Script.Core import get_text, constant, flow_handle
 from Script.UI.Moudle import panel, draw, view
-from Script.Design import attr_calculation, handle_premise
+from Script.Design import attr_calculation
+from Script.Modules.gameplay_resolution import canteen_service
 from Script.Modules.tk_ui import player_pick
 from Script.Config import normal_config, game_config
-from Script.Modules.domains import activity, inventory, identity
+from Script.Modules.domains import inventory, identity
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -19,6 +20,48 @@ line_feed = draw.NormalDraw()
 """ 换行绘制对象 """
 line_feed.text = "\n"
 line_feed.width = 1
+
+
+def eat_kind(panel_name: str) -> canteen_service.EatKind | None:
+    """
+    将食物背包页签名称映射为进食查询类别。
+    参数等于 _("食用") 时返回 "eat"，等于 _("饮用") 或 _("酒类") 时返回 "drink"，其余返回 None。
+    Keyword arguments:
+    panel_name -- str，当前页签显示名称
+    Return arguments:
+    canteen_service.EatKind | None -- 对应的进食查询类别或 None
+    """
+    if panel_name == _("食用"):
+        return "eat"
+    if panel_name in {_("饮用"), _("酒类")}:
+        return "drink"
+    return None
+
+
+def block_text(kind: canteen_service.EatKind | None, special: bool) -> str:
+    """
+    查询进食阻断状态并返回对应的界面提示文本。
+    函数调用 canteen_service.eat_block，无阻断时返回空串。
+    受阻时按阻断码、进食类别与受阻角色名称格式化翻译文本。
+    Keyword arguments:
+    kind -- canteen_service.EatKind | None，进食类别
+    special -- bool，是否为特殊调味食物
+    Return arguments:
+    str -- 拼接在分组标题后的提示文本，可进食时为空串
+    """
+    block = canteen_service.eat_block(kind, special)
+    if block is None:
+        return ""
+    if block.reason == "no_target":
+        return _("  当前没有目标，无法食用特殊调味食物。\n\n")
+    name = identity.of(block.who).name
+    if block.reason == "full":
+        return _("  {0}现在不饿，无法吃东西。\n\n").format(name)
+    if block.reason == "not_thirsty":
+        return _("  {0}现在不渴，无法喝东西。\n\n").format(name)
+    if kind == "eat":
+        return _("  {0}现在意识不清醒，无法吃东西。\n\n").format(name)
+    return _("  {0}现在意识不清醒，无法喝东西。\n\n").format(name)
 
 
 class FoodBagPanel:
@@ -55,7 +98,6 @@ class FoodBagPanel:
             [], FoodGroupDraw, 10, 1, self.width, True, False, 2
         )
         while 1:
-            character_data: identity.Identity = identity.of(0)
             if view.now_panel_id != constant.Panel.FOOD_BAG:
                 break
 
@@ -104,51 +146,13 @@ class FoodBagPanel:
             now_draw.draw()
             line_feed.draw()
 
-            character_data = identity.of(0)
-            target_character_data: identity.Identity = identity.of(
-                activity.target(character_data.cid)
-            )
-
+            kind = eat_kind(self.now_panel)
             now_draw = draw.NormalDraw()
             now_draw.text = _("○正常调味食物（共 {0} 种，{1} 个）\n").format(
                 len(id_list_normal), sum(len(v) for v in group_normal.values())
             )
-            if self.now_panel == _("食用"):
-                if handle_premise.handle_have_no_target(
-                    0
-                ) and handle_premise.handle_hunger_le_79(0):
-                    now_draw.text += _(
-                        "  {0}现在不饿，无法吃东西。\n\n"
-                    ).format(character_data.name)
-                elif handle_premise.handle_have_target(0):
-                    if handle_premise.handle_hunger_le_79(
-                        activity.target(character_data.cid)
-                    ):
-                        now_draw.text += _(
-                            "  {0}现在不饿，无法吃东西。\n\n"
-                        ).format(target_character_data.name)
-                    elif not handle_premise.handle_t_normal_6(0):
-                        now_draw.text += _(
-                            "  {0}现在意识不清醒，无法吃东西。\n\n"
-                        ).format(target_character_data.name)
-            elif self.now_panel in {_("饮用"), _("酒类")}:
-                if handle_premise.handle_have_no_target(
-                    0
-                ) and not handle_premise.handle_urinate_le_49(0):
-                    now_draw.text += _(
-                        "  {0}现在不渴，无法喝东西。\n\n"
-                    ).format(character_data.name)
-                elif handle_premise.handle_have_target(0):
-                    if not handle_premise.handle_urinate_le_49(
-                        activity.target(character_data.cid)
-                    ):
-                        now_draw.text += _(
-                            "  {0}现在不渴，无法喝东西。\n\n"
-                        ).format(target_character_data.name)
-                    elif not handle_premise.handle_t_normal_6(0):
-                        now_draw.text += _(
-                            "  {0}现在意识不清醒，无法喝东西。\n\n"
-                        ).format(target_character_data.name)
+            if kind is not None:
+                now_draw.text += block_text(kind, False)
 
             now_draw.draw()
             self.handle_panel_normal.draw()
@@ -159,28 +163,7 @@ class FoodBagPanel:
                 len(id_list_special),
                 sum(len(v) for v in group_special.values()),
             )
-            if handle_premise.handle_have_no_target(0):
-                now_draw.text += _("  当前没有目标，无法食用特殊调味食物。\n\n")
-            elif (
-                self.now_panel == _("食用")
-                and handle_premise.handle_have_target(0)
-                and handle_premise.handle_hunger_le_79(
-                    activity.target(character_data.cid)
-                )
-            ):
-                now_draw.text += _("  {0}现在不饿，无法吃东西。\n\n").format(
-                    target_character_data.name
-                )
-            elif (
-                self.now_panel in {_("饮用"), _("酒类")}
-                and handle_premise.handle_have_target(0)
-                and not handle_premise.handle_urinate_le_49(
-                    activity.target(character_data.cid)
-                )
-            ):
-                now_draw.text += _("  {0}现在不渴，无法喝东西。\n\n").format(
-                    target_character_data.name
-                )
+            now_draw.text += block_text(kind, True)
             now_draw.draw()
             self.handle_panel_special.draw()
 
@@ -289,15 +272,12 @@ class FoodGroupDraw:
         """ 特殊调味类型 """
 
         # 获取食物名称和介绍，并按食谱类型决定按食用还是饮用判断能否点击
-        now_panel = ""
+        kind: canteen_service.EatKind | None = None
         if recipe_id != -1 and recipe_id in game_config.config_recipes:
             food_recipe = game_config.config_recipes[recipe_id]
             self.food_name = food_recipe.name
             self.food_introduce = food_recipe.introduce
-            if food_recipe.type in {0, 1, 5}:
-                now_panel = _("食用")
-            else:
-                now_panel = _("饮用")
+            kind = "eat" if food_recipe.type in {0, 1, 5} else "drink"
 
         # 特殊调味名称
         seasoning_str = ""
@@ -340,45 +320,9 @@ class FoodGroupDraw:
 
         button_text = f"  {self.food_name}{seasoning_str} {recipe_difficulty_str} {quality_text} x{count}"
 
-        # 判断是否可以点击（与原食用条件保持一致）
-        draw_button_flag = True
-        if special_seasoning == 0:
-            if handle_premise.handle_have_no_target(0):
-                if now_panel == _(
-                    "食用"
-                ) and handle_premise.handle_hunger_le_79(0):
-                    draw_button_flag = False
-                elif now_panel == _(
-                    "饮用"
-                ) and not handle_premise.handle_urinate_le_49(0):
-                    draw_button_flag = False
-            elif handle_premise.handle_have_target(0):
-                if now_panel == _(
-                    "食用"
-                ) and handle_premise.handle_hunger_le_79(activity.target(0)):
-                    draw_button_flag = False
-                elif now_panel == _(
-                    "饮用"
-                ) and not handle_premise.handle_urinate_le_49(
-                    activity.target(0)
-                ):
-                    draw_button_flag = False
-                elif not handle_premise.handle_t_normal_6(0):
-                    draw_button_flag = False
-        else:
-            if handle_premise.handle_have_no_target(0):
-                draw_button_flag = False
-            elif handle_premise.handle_have_target(0):
-                if now_panel == _(
-                    "食用"
-                ) and handle_premise.handle_hunger_le_79(activity.target(0)):
-                    draw_button_flag = False
-                elif now_panel == _(
-                    "饮用"
-                ) and not handle_premise.handle_urinate_le_49(
-                    activity.target(0)
-                ):
-                    draw_button_flag = False
+        draw_button_flag = (
+            canteen_service.eat_block(kind, special_seasoning != 0) is None
+        )
 
         name_draw: draw.LeftButton | draw.LeftDraw
         if draw_button_flag:
