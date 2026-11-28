@@ -125,17 +125,25 @@ class Diary_Panel:
         time = f"_{game_time.now().year}_{game_time.now().month}_{game_time.now().day}"
         diray_file_name = pl_name + time + ".txt"
         diray_file_path = os.path.join(diary_files_path, diray_file_name)
-        # 开始写入
-        with open(diray_file_path, "w", encoding="utf-8") as f:
-            f.write(self.time_text)
-            f.write("\n\n")
-            f.write(history.daily())
-            f.write("\n\n")
-            f.write(self.all_insert_text)
-        # 清空缓存
-        history.clear_daily()
+
+        def write(daily_text: str) -> None:
+            """
+            以 UTF-8 覆写日记文件，依次写入日期文本、每日记录与插入文本。
+            三段内容之间各以两个换行符分隔。
+            Keyword arguments:
+            daily_text -- str，当前的每日指令输入记录文本
+            Return arguments:
+            None -- 无返回值
+            """
+            with open(diray_file_path, "w", encoding="utf-8") as f:
+                f.write(self.time_text)
+                f.write("\n\n")
+                f.write(daily_text)
+                f.write("\n\n")
+                f.write(self.all_insert_text)
+
+        history.take_daily(write)
         self.all_insert_text = ""
-        # 输出提示信息
         now_draw = draw.WaitDraw()
         now_draw.text = _("\n日记已保存至{0}\n").format(diray_file_path)
         now_draw.draw()

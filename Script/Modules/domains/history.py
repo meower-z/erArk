@@ -8,7 +8,7 @@ log.inputs 是玩家最近的原始输入字符串元组，旧的在前，至多
 没有某一项时为空。写入整值替换一个键，值没变时不写。
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
 
 from Script.Kernel import core
@@ -167,6 +167,19 @@ def add_daily(text: str) -> None:
 def clear_daily() -> None:
     """清空每日记录"""
     _put_log(recent(), "")
+
+
+def take_daily(write: Callable[[str], object]) -> None:
+    """
+    先将当前每日指令记录文本传入 write，待 write 正常返回后再清空每日记录。
+    若 write 抛出异常，异常直接向上传播，每日记录保持不变。
+    Keyword arguments:
+    write -- Callable[[str], object]，接收每日指令记录文本的写入回调
+    Return arguments:
+    None -- 无返回值
+    """
+    write(daily())
+    clear_daily()
 
 
 def inputs(game: core.GameState | None = None) -> list[str]:
