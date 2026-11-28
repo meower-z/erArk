@@ -6,6 +6,7 @@ from Script.Design import attr_calculation
 from Script.System.Cooking_System import cooking
 from Script.UI.Moudle import draw
 from Script.Config import normal_config, game_config
+from Script.Modules.gameplay_resolution import make_food_service
 from Script.Modules.tk_ui import player_pick
 
 _: FunctionType = get_text._
@@ -20,12 +21,13 @@ def run_cook_question_flow(
     """
     精细模式烹饪答题流程
     依次回答 备料/烹饪/调味/装盘 四个阶段各一题，每阶段从该食物题库随机抽题，选项随机排列。
-    若选择了特殊调味，则对应阶段（调味或装盘）会改从对应的特殊阶段题库抽题。
-    答对每题食物品质+1（封顶绝珍），答错品质不变。
+    若选择了特殊调味，则对应阶段（调味或装盘）从对应的特殊阶段题库抽题。
+    每题由 make_food_service.score_answer 判定档位并更新品质。
+    答对时品质加 1（封顶绝珍），选中最错答案时减 1（下限 0），其余选项保持不变。
     Keyword arguments:
-    food_id -- 食物（菜谱）id
-    base_quality -- 基础品质值
-    special_seasoning -- 当前调味cid，用于判定是否替换对应阶段的问题池
+    food_id -- int，食物（菜谱）编号
+    base_quality -- int，基础品质值
+    special_seasoning -- int，当前调味编号，用于判定是否替换对应阶段的问题池
     Return arguments:
     int -- 答题后的最终品质值
     """
@@ -75,8 +77,6 @@ def run_cook_question_flow(
         question_data = player_pick.ui_random.choice(stage_questions)
         question_text = question_data.get("question", "")
         correct_answer = question_data.get("correct_answer", "")
-        # 最错误的答案为3号错误答案
-        max_wrong_answer = question_data.get("wrong_answer_3", "")
         # 收集选项（正确答案+错误答案，去除空值）
         options = [correct_answer]
         for key in ("wrong_answer_1", "wrong_answer_2", "wrong_answer_3"):
@@ -117,26 +117,20 @@ def run_cook_question_flow(
         yrn = flow_handle.askfor_all(return_list)
         chosen_answer = option_return_map.get(yrn, "")
 
-        # 判定正误并绘制结果提示
+        grade, quality = make_food_service.score_answer(
+            question_data, chosen_answer, quality, max_quality
+        )
         _level, quality_name = attr_calculation.get_food_quality(quality)
         result_draw = draw.WaitDraw()
         result_draw.width = window_width
-        if chosen_answer == correct_answer:
-            quality = min(quality + 1, max_quality)
-            _new_level, new_quality_name = attr_calculation.get_food_quality(
-                quality
-            )
+        if grade == "right":
             result_draw.text = _(
                 "处理方式完全正确！食物品质+1，当前品质：{0}\n"
-            ).format(new_quality_name)
-        elif chosen_answer == max_wrong_answer:
-            quality = max(quality - 1, 0)
-            _new_level, new_quality_name = attr_calculation.get_food_quality(
-                quality
-            )
+            ).format(quality_name)
+        elif grade == "worst":
             result_draw.text = _(
                 "处理方式完全错误，正确方式是「{0}」。品质降低，当前品质：{1}\n"
-            ).format(correct_answer, new_quality_name)
+            ).format(correct_answer, quality_name)
         else:
             result_draw.text = _(
                 "处理方式不够好，正确方式是「{0}」。品质不变，当前品质：{1}\n"

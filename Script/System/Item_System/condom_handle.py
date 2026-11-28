@@ -1,7 +1,15 @@
-"""避孕套的存量池与装饰：存量池的增减与清空、装饰的挂上与取回，以及饮用与挤出的结算"""
+"""
+避孕套的存量池与装饰：存量池增减清空、装饰挂取、挂装饰与挤出的可选部位查询，以及饮用与挤出结算
+"""
 
-from Script.Modules.domains import dirty, flags, h_meters, h_state
-from Script.Modules.domains import player_collection
+from Script.Config import game_config
+from Script.Modules.domains import abilities, dirty, flags, h_meters, h_state
+from Script.Modules.domains import player_collection, wardrobe
+
+DRINK_PARTS = frozenset({2, 7, 15})
+""" 挤出模式中跳过的身体部位编号集合，含口腔（2）、子宫（7）与胃部（15）。 """
+TRAIT_PARTS = {12: 113, 13: 112, 14: 111}
+""" 挤出模式需对应素质才开放的身体部位编号到素质编号映射（兽尾 12、兽角 13、兽耳 14）。 """
 
 
 def get_used_condoms() -> list[int]:
@@ -337,3 +345,36 @@ def remove_cloth_decoration(
                 continue
             if part_cid_list is None or part_cid in part_cid_list:
                 del decoration_dict[location_key]
+
+
+def target_parts(mode: str, target_id: int) -> list[tuple[int, int]]:
+    """
+    列出指定模式下交互对象可选的身体部位与已穿着服装部位。
+    mode 为 "hang" 时身体部分只含头发 (0, 0)。
+    其余模式按身体部位配置排除 DRINK_PARTS，并按目标素质过滤 TRAIT_PARTS。
+    结果随后追加目标当前穿着的服装部位。
+    Keyword arguments:
+    mode -- str，操作模式，如 "hang"（挂装饰）或 "squeeze"（挤出）
+    target_id -- int，交互对象角色编号
+    Return arguments:
+    list[tuple[int, int]] -- 可选的 (部位类型, 部位编号) 列表，类型 0 为身体，1 为服装
+    """
+    if mode == "hang":
+        parts = [(0, 0)]
+    else:
+        parts = [
+            (0, part_cid)
+            for part_cid in game_config.config_body_part
+            if part_cid not in DRINK_PARTS
+            and (
+                part_cid not in TRAIT_PARTS
+                or abilities.talent(target_id)[TRAIT_PARTS[part_cid]]
+            )
+        ]
+    cloth_wear = wardrobe.of(target_id).cloth_wear
+    parts += [
+        (1, clothing_type)
+        for clothing_type in game_config.config_clothing_type
+        if len(cloth_wear[clothing_type])
+    ]
+    return parts

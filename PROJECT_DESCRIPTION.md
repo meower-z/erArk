@@ -687,8 +687,8 @@ Script/
 | 烹饪/食谱 | `System/Cooking_System/cooking.py` | `Recipes.csv`, `Seasoning.csv` |
 | 制作食物 | `UI/Panel/make_food_panel.py`, `UI/Panel/make_food_confirm_panel.py`, `Modules/gameplay_resolution/make_food_service.py` | 批量制作 |
 | 食物商店 | `UI/Panel/food_shop_panel.py`, `Modules/domains/kitchen.py` | `Restaurant.csv` |
-| 食物背包/进食 | `UI/Panel/food_bag_panel.py` | 饮用类独立、尿意结算 |
-| 烹饪题库 | `data/csv/cook_question/*.csv` | 140 张题目表 -> `Cook_Question.json` |
+| 食物背包/进食 | `UI/Panel/food_bag_panel.py`, `Modules/gameplay_resolution/canteen_service.py` | 饮用类独立、尿意结算 |
+| 烹饪题库 | `data/csv/cook_question/*.csv`, `UI/Panel/cook_question_panel.py`, `Modules/gameplay_resolution/make_food_service.py` | 140 张题目表 -> `Cook_Question.json` |
 | 道具背包 | `UI/Panel/see_item_info_panel.py`, `Modules/gameplay_resolution/item_use_service.py` | `Item.csv` |
 | 成人用品商店 | `UI/Panel/h_item_shop_panel.py`, `Modules/gameplay_resolution/item_shop_service.py` | H 道具 |
 | 礼物 | `UI/Panel/gift_panel.py`, `Modules/gameplay_resolution/gift_service.py` | `Gift_Items.csv` |
