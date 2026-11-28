@@ -13,6 +13,7 @@ from Script.Frontend.Tk.render import Renderer
 from Script.Frontend.Tk.tooltip import Tooltip
 from Script.Frontend.Tk.window import Window
 from Script.Protocol import (
+    AttentionProjection,
     BackendEvent,
     Cancel,
     Clear,
@@ -60,9 +61,8 @@ class TkFrontend:
         self._attachment = port.attach(auth_token)
         self._epoch = self._attachment.controller_epoch
         self.gate = InputGate(self._epoch)
-        """管理当前挂起请求、输入就绪门控与跳过暂停开关的 `InputGate` 实例。"""
+        """管理挂起请求、输入就绪门控与跳过暂停开关并持有当前注意力投影的 `InputGate` 实例。"""
         self._arm_id: str | None = None
-        self._closed = False
         self.window.on_close(self.close)
 
     def run(self) -> None:
@@ -94,6 +94,21 @@ class TkFrontend:
         root.after(1, self._pump)
         root.mainloop()
 
+    @property
+    def attention(self) -> AttentionProjection:
+        """
+        只读属性，返回门控当前发布的注意力投影，供外部驱动与测试安全读取
+
+        参数：无
+
+        返回值类型：AttentionProjection -- 当前不可变注意力投影实例
+        """
+        return self.gate.attention
+
+    @property
+    def _closed(self) -> bool:
+        return self.gate.attention.attention == "closed"
+
     def close(self) -> None:
         """
         提交窗口关闭取消应答、隐藏提示浮窗并销毁 Tk 根窗口，重复调用无效果
@@ -104,7 +119,7 @@ class TkFrontend:
         """
         if self._closed:
             return
-        self._closed = True
+        self.gate.close()
         self._port.submit(Cancel(self._epoch, "window closed"))
         self._tooltip.hide()
         self.window.root.destroy()
@@ -132,6 +147,8 @@ class TkFrontend:
             self._answer(response)
 
     def _press(self, command_id: str) -> None:
+        if not self.gate.armed:
+            return
         self.window.order.set(command_id)
         self.submit_input("button")
 
@@ -183,7 +200,7 @@ class TkFrontend:
             case SyncPanel() | SkipPauses():
                 self.gate.observe(event)
             case Exit():
-                self._closed = True
+                self.gate.close()
                 self._tooltip.hide()
                 self.window.root.destroy()
             case _:
@@ -244,12 +261,12 @@ class TkFrontend:
         return True
 
     def _left_click(self, event: Event) -> None:
-        if not self.gate.armed:
+        if not self.gate.armed or self.renderer.hits_button(
+            event.x_root, event.y_root
+        ):
             return
         self.window.focus_input()
-        if self._continue_pause(False):
-            return
-        if not self.renderer.hits_button(event.x_root, event.y_root):
+        if not self._continue_pause(False):
             self.submit_input()
 
     def _right_click(self, event: Event) -> None:

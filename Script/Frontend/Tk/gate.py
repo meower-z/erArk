@@ -1,12 +1,16 @@
-"""不依赖 Tk 的纯状态输入门控模块，管理挂起请求、输入就绪门控与跳过暂停开关并生成协议应答。"""
+"""不依赖 Tk 的纯状态输入门控模块，管理挂起请求、输入就绪门控与跳过暂停开关，发布注意力投影并生成协议应答。"""
 
+from dataclasses import replace
 from typing import Literal
 
 from Script.Protocol import (
+    Attention,
+    AttentionProjection,
     Choose,
     Continue,
     InputText,
     Pause,
+    RequestKind,
     SkipPauses,
     SubmitChoice,
     SubmitText,
@@ -17,7 +21,7 @@ from Script.Protocol import (
 
 
 class InputGate:
-    """管理单个控制器代次下的挂起请求、就绪门控与跳过暂停开关，并将键鼠提交转换为 `UiResponse`。"""
+    """管理单个控制器代次下的挂起请求、就绪门控与跳过暂停开关，发布注意力投影并将键鼠提交转换为 `UiResponse`。"""
 
     def __init__(self, epoch: int) -> None:
         """
@@ -36,10 +40,13 @@ class InputGate:
         """输入门控当前是否已就绪并允许提交玩家操作。"""
         self.skip_requested = False
         """前端当前的跳过暂停开关，指示是否处于跳过可跳过暂停的状态。"""
+        self.attention = AttentionProjection(0, "flowing", None, 0, ())
+        """当前对外发布的注意力投影，每次状态变化时替换为新实例而不原地修改。"""
 
     def offer(self, request: UiRequest) -> Continue | None:
         """
-        登记新的后端输入请求并解除就绪状态。请求不是 `Pause` 时，本方法关闭跳过开关。
+        登记新的后端输入请求并解除就绪状态，门控已关闭时直接忽略并返回 `None`。
+        请求不是 `Pause` 时，本方法关闭跳过开关。
         跳过开关开启且请求为可跳过暂停时，本方法直接返回带跳过标记的 `Continue`。
 
         参数：
@@ -47,10 +54,13 @@ class InputGate:
 
         返回值类型：Continue | None -- 命中跳过条件时返回带跳过标记的 `Continue`，否则返回 `None`
         """
+        if self.attention.attention == "closed":
+            return None
         self.request = request
         self.armed = False
         if not isinstance(request, Pause):
             self.skip_requested = False
+        self._refresh()
         return self._queued_skip()
 
     def arm(self) -> Continue | None:
@@ -64,6 +74,7 @@ class InputGate:
         """
         answer = self._queued_skip()
         self.armed = answer is None and self.request is not None
+        self._refresh()
         return answer
 
     def disarm(self) -> None:
@@ -75,6 +86,7 @@ class InputGate:
         返回值类型：None
         """
         self.armed = False
+        self._refresh()
 
     def wants_focus(self) -> bool:
         """
@@ -90,7 +102,8 @@ class InputGate:
         self, text: str, origin: Literal["keyboard", "button"]
     ) -> UiResponse | None:
         """
-        在门控已就绪时解除就绪并按当前请求类型构造应答，文本不符合要求或未就绪时返回 `None`
+        在门控已就绪时按当前请求类型构造应答，不解除就绪状态（保持就绪直至 `accepted` 或 `rejected`）；
+        未就绪、`Choose` 收到空文本或文本不符合要求时返回 `None`
 
         参数：
         text (str) -- 提交的输入文本
@@ -100,11 +113,10 @@ class InputGate:
         """
         if not self.armed:
             return None
-        self.armed = False
         match self.request:
             case Pause() as request if text == "":
                 return Continue(self.epoch, request.request_id)
-            case Choose() as request:
+            case Choose() as request if text != "":
                 return SubmitChoice(
                     self.epoch, request.request_id, text, origin
                 )
@@ -114,7 +126,7 @@ class InputGate:
 
     def continue_pause(self, skip_pauses: bool) -> Continue | None:
         """
-        在门控已就绪且当前请求为 `Pause` 时解除就绪并返回 `Continue` 应答
+        在门控已就绪且当前请求为 `Pause` 时构造并返回 `Continue` 应答，不解除就绪状态
 
         参数：
         skip_pauses (bool) -- 是否在应答中请求开启跳过暂停模式
@@ -124,7 +136,6 @@ class InputGate:
         request = self.request
         if not self.armed or not isinstance(request, Pause):
             return None
-        self.armed = False
         return Continue(self.epoch, request.request_id, skip_pauses=skip_pauses)
 
     def right_click(self) -> None:
@@ -152,7 +163,8 @@ class InputGate:
 
     def accepted(self, response: UiResponse) -> None:
         """
-        应答被端口接受后清空挂起请求并解除就绪状态，保持跳过开关当前值不变。
+        应答被端口接受后清空挂起请求并解除就绪状态，计入一次确认（`seq` 加一）并重新发布投影。
+        本方法保持跳过开关当前值不变。
 
         参数：
         response (UiResponse) -- 已被端口接受的应答对象，本方法不读取该参数
@@ -161,6 +173,7 @@ class InputGate:
         """
         self.request = None
         self.armed = False
+        self._refresh(confirmed=1)
 
     def rejected(self) -> None:
         """
@@ -172,6 +185,50 @@ class InputGate:
         """
         self.request = None
         self.armed = False
+        self._refresh()
+
+    def close(self) -> None:
+        """
+        丢弃挂起请求、解除输入就绪并发布终态 `closed` 注意力投影，此后投影不再变化
+
+        参数：无
+
+        返回值类型：None
+        """
+        self.request = None
+        self.armed = False
+        self._publish("closed", None, (), self.attention.seq)
+
+    def _publish(
+        self,
+        attention: Attention,
+        kind: RequestKind | None,
+        actions: tuple[str, ...],
+        seq: int,
+    ) -> None:
+        now = self.attention
+        view = replace(
+            now,
+            attention=attention,
+            request_kind=kind,
+            seq=seq,
+            actions=actions,
+        )
+        if now.attention != "closed" and view != now:
+            self.attention = replace(view, version=now.version + 1)
+
+    def _refresh(self, confirmed: int = 0) -> None:
+        self._publish(*self._view(), self.attention.seq + confirmed)
+
+    def _view(self) -> tuple[Attention, RequestKind | None, tuple[str, ...]]:
+        match self.request:
+            case Choose() as request if self.armed:
+                return "awaiting_backend", "choose", request.valid_ids
+            case InputText() if self.armed:
+                return "awaiting_backend", "text", ("text",)
+            case Pause() if self.armed:
+                return "awaiting_backend", "wait", ("continue",)
+        return "flowing", None, ()
 
     def _queued_skip(self) -> Continue | None:
         request = self.request
