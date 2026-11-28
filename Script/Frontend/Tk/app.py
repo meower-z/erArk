@@ -60,14 +60,15 @@ class TkFrontend:
         self._attachment = port.attach(auth_token)
         self._epoch = self._attachment.controller_epoch
         self.gate = InputGate(self._epoch)
-        """管理当前挂起请求、输入就绪门控与右键跳过预排的 `InputGate` 实例。"""
+        """管理当前挂起请求、输入就绪门控与跳过暂停开关的 `InputGate` 实例。"""
         self._arm_id: str | None = None
         self._closed = False
         self.window.on_close(self.close)
 
     def run(self) -> None:
         """
-        执行常用字符预热、绑定键鼠事件、回放附着投影与挂起请求并启动事件泵与 Tk 主循环
+        执行常用字符预热并绑定键鼠事件，回放附着投影后再按附着快照恢复跳过开关，
+        随后分发挂起请求并启动事件泵与 Tk 主循环。
 
         参数：无
 
@@ -87,6 +88,7 @@ class TkFrontend:
         root.bind("<Down>", self._newer)
         for event in self._attachment.projection:
             self._dispatch(event)
+        self.gate.skip_requested = self._attachment.skip_pauses
         if self._attachment.pending_request is not None:
             self._dispatch(self._attachment.pending_request)
         root.after(1, self._pump)
@@ -179,7 +181,7 @@ class TkFrontend:
                 self._disarm()
                 self.window.order.set("")
             case SyncPanel() | SkipPauses():
-                pass
+                self.gate.observe(event)
             case Exit():
                 self._closed = True
                 self._tooltip.hide()
