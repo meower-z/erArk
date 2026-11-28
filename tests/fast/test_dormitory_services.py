@@ -290,6 +290,7 @@ class ManagerServiceTest(DormitoryCase):
         """ 第一层与第二层舍管房的地图系统路径列表。 """
         for cid in (1, 2, 3):
             put(chara_life.work_type.set, cid, managers.MANAGER_WORK)
+        kernel_data.written(basement.update_work_people)
         self.live(甲=0, 乙=1, 丙=2)
 
     def test_appoint_moves_in_and_hands_over(self) -> None:

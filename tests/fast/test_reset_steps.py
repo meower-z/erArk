@@ -2,8 +2,9 @@
 """
 Reset 的步骤：save_load.reset 的输入钩子按 why["cause"] 依次运行步骤
 ====================================================================
-- 读档：装存档、换精确值、投影角色、修补、重定玩家交互对象、回到场景面板；
-  新周目：建新周目、投影角色、回到场景面板；新游戏：投影角色。
+- 读档：装存档、换精确值、投影角色、修补、补开线与补香薰疗愈次数、
+  重算岗位名册、重定玩家交互对象、回到场景面板。
+- 新周目：建新周目、投影角色、回到场景面板。新游戏：投影角色。
 - 启动、改时钟与其他原因不运行任何步骤，换入的 GameState 原样交给内核。
 """
 
@@ -12,10 +13,10 @@ from types import MappingProxyType, SimpleNamespace
 from unittest import mock
 
 from Script.Core import constant, save_handle
-from Script.Design import character_behavior
+from Script.Design import basement, character_behavior
 from Script.Kernel import core
 from Script.Modules import load_order
-from Script.Modules.gameplay_resolution import actions
+from Script.Modules.gameplay_resolution import actions, daily_base_service
 from Script.Modules.save_load import reset
 from tests.fast.base import FastTestCase
 from Script.UI.Moudle import view
@@ -41,6 +42,8 @@ class ResetStepsTest(FastTestCase):
             (save_handle, "exact_stats"),
             (save_handle, "repair_installed"),
             (actions, "project"),
+            (daily_base_service, "sync_on_load"),
+            (basement, "rebuild_work_rosters"),
             (character_behavior, "settle_player_target"),
         ):
             self.enterContext(mock.patch.object(module, name, record(name)))
@@ -77,6 +80,8 @@ class ResetStepsTest(FastTestCase):
                     "exact_stats",
                     "project",
                     "repair_installed",
+                    "sync_on_load",
+                    "rebuild_work_rosters",
                     "settle_player_target",
                 ],
             ),

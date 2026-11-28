@@ -12,6 +12,7 @@ from unittest import mock
 
 from Script.Config import game_config
 from Script.Design import game_time, map_handle
+from Script.Kernel import core
 from Script.Modules.domains import body_manage, chara_life
 from Script.Modules.domains import chara_profile, commission, facility, flags
 from Script.Modules.domains import maintenance, prison, recruit, relations
@@ -25,6 +26,7 @@ from Script.Modules.gameplay_resolution import (
 from Script.Modules.gameplay_resolution import (
     work_assignment_service as assignment,
 )
+from Script.Modules.gameplay_resolution import working
 from tests import chara_abilities, kernel_data
 from tests.fast.base import FastTestCase
 from tests.kernel_data import put
@@ -337,14 +339,14 @@ class WorkAssignmentTest(BasementCase):
     """验证 work_assignment_service 分组、选项判定与岗位写入。"""
 
     def test_groups_skip_visitors_and_prisoners(self) -> None:
-        """验证 refresh_groups 刷新名册并跳过访客与被监禁干员。"""
+        """验证 refresh_groups 不写状态，按工作类型分组并跳过访客与被监禁干员。"""
         put(chara_life.work_type.set, 1, SMITH)
         put(chara_life.work_type.set, 2, SMITH)
         chara_abilities.ability(1)[48] = 3
         put(visitor.arrive, 3, game_time.now())
-        with kernel_data.writing():
+        with working.based_on(core.state()) as buffer:
             groups = {g.work_id: g for g in assignment.refresh_groups()}
-        self.assertEqual(work.roster(SMITH), (1, 2))
+            self.assertEqual(buffer.effects(), ())
         put(flags.set, 2, imprisonment=1)
         with kernel_data.writing():
             again = {g.work_id: g for g in assignment.refresh_groups()}

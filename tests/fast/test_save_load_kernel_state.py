@@ -32,7 +32,7 @@ from Script.Modules import load_order
 from Script.Modules.domains import abilities, body_manage, country, facility
 from Script.Modules.domains import inventory, medical, physical_exam
 from Script.Modules.domains import player_collection, playthrough, pregnancy
-from Script.Modules.domains import roster, status, wardrobe, warehouse
+from Script.Modules.domains import roster, status, tallies, wardrobe, warehouse
 from Script.Modules.domains import chara_key, chara_profile, identity, relations
 from Script.Design import attr_calculation
 from Script.Modules.gameplay_resolution import actions
@@ -178,8 +178,9 @@ class KernelStateTest(FastTestCase):
         存档时难度 1 为 3、系统设置 1 号为 0。之后把难度改成 1、系统设置改成 1，再读档。
         难度回到 3，系统设置还是 1、还是同一个对象。
         内核的 GameState 除去全局键（roster.offstage、医疗部的三个键、体检设置、
-        待开放设施开放情况）和角色数据里的 abilities 四个键、玩家收藏品键，
-        以及角色的状态值、道具、身体管理和服装之外，与存档时相同。这几项存档里没有，是读档修补补上的。
+        待开放设施开放情况、基地计数表）和角色数据里的 abilities 四个键、玩家收藏品键，
+        以及角色的状态值、道具、身体管理和服装之外，与存档时相同。
+        这几项存档里没有，是读档步骤补上的。本存档未记香薰疗愈次数，读档时补入。
         身份表（identity.characters）在最前保留存档时的角色顺序与内容，末尾追加读档补上的模板角色
         """
         self.world.chara(0, "博士")
@@ -212,6 +213,7 @@ class KernelStateTest(FastTestCase):
             medical.WARD,
             physical_exam.SETTING,
             facility.OPEN,
+            tallies.KEY,
         ):
             data.pop(key, None)
         tables = abilities.PICKLED.values()
