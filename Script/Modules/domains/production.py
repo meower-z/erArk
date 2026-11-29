@@ -12,8 +12,7 @@ from typing import Any, TypedDict, cast
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import working
-from Script.Modules.domains import chara_life
-from Script.Modules.domains import identity
+from Script.Modules.domains import work
 
 KEY = "base.production"
 """ 生产线在全局数据里的键 """
@@ -158,19 +157,15 @@ def change_product(kind: str, line_id: int, product: int) -> None:
 
 def release_mains(kind: str) -> None:
     """
-    职位不是这类生产线职位的主负责人设为 0（空缺）。不在身份表（identity.characters）里的主负责人保留
+    将指定种类生产线中状态为 work.LeadState.GONE 的主负责人设为 0（空缺）。
+    处于 ON_DUTY 或 AWAY 的主负责人留任，数据有变化时写入当前缓冲区。
     Keyword arguments:
     kind -- KINDS 里的种类
     """
-    characters = identity.table()
     current = lines(kind)
     for line_id, line in current.items():
         main = line["main"]
-        if (
-            main
-            and main in characters
-            and chara_life.work_type(main) != KINDS[kind]
-        ):
+        if main and work.lead_state(main, KINDS[kind]) is work.LeadState.GONE:
             current[line_id] = {**line, "main": 0}
     _put_lines(kind, current)
 

@@ -1,16 +1,20 @@
 """
 基地的岗位名册：全局键 base.work 与 base.warden
-==============================================
+===============================================
 base.work 是 {岗位id的字符串: [角色id, ...]}，只有有人的岗位，岗位id按数值排序。
 每个名单按刷新（basement.update_work_people）遍历在编干员（npc_id_got）时遇到的顺序排列。
 base.warden 是监狱长的角色id，0 为没有。两个键都整值替换，新值与旧值相同时不写。
 在岗人数与招聘专员名单由名册算出，不存。
+lead_state 按身份、岗位、在编状态与可返舰离舰标记将主负责人判为在岗、暂离或离任三种 LeadState。
 """
 
+import enum
 from collections.abc import Collection, Mapping
 from typing import cast
 
 from Script.Kernel import core
+from Script.Modules.domains import chara_life, flags, identity, location
+from Script.Modules.domains import roster as crew
 from Script.Modules.gameplay_resolution import working
 
 KEY = "base.work"
@@ -22,6 +26,48 @@ HR_WORK = 71
 
 working.register(KEY, {})
 working.register(WARDEN, 0)
+
+
+class LeadState(enum.Enum):
+    """主负责人在指定岗位上的在岗状态枚举"""
+
+    ON_DUTY = "on_duty"
+    """ 角色存在、岗位匹配且处于在编名册中 """
+    AWAY = "away"
+    """ 角色存在、岗位匹配、不在在编名册但带有可返舰离舰标记 """
+    GONE = "gone"
+    """ 编号类型非 int、角色不存在、岗位不匹配，或不在在编名册且无可返舰离舰标记 """
+
+
+def lead_state(cid: int, work_id: int) -> LeadState:
+    """
+    判定角色在指定岗位的主负责人状态，不写入状态。
+    cid 类型非 int（含 bool 与字符串）、角色不存在或岗位非 work_id 时返回 GONE。
+    在编名册内返回 ON_DUTY。
+    不在编且带有 field_commission、be_bagged、escaping 之一，或 in_diplomatic_visit 非 0 且
+    异于当前国时返回 AWAY。其余情况返回 GONE。
+    Keyword arguments:
+    cid -- 角色id
+    work_id -- 岗位id
+    Return arguments:
+    LeadState -- 主负责人状态（ON_DUTY、AWAY 或 GONE）
+    """
+    if (
+        type(cid) is not int
+        or not identity.exists(cid)
+        or chara_life.work_type(cid) != work_id
+    ):
+        return LeadState.GONE
+    if crew.has(cid):
+        return LeadState.ON_DUTY
+    if (
+        flags.get(cid, "field_commission")
+        or flags.get(cid, "be_bagged")
+        or flags.get(cid, "escaping")
+        or flags.get(cid, "in_diplomatic_visit") not in (0, location.country())
+    ):
+        return LeadState.AWAY
+    return LeadState.GONE
 
 
 def rosters(game: core.GameState | None = None) -> dict[int, tuple[int, ...]]:

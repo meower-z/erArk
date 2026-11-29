@@ -1188,9 +1188,9 @@ def check_recruit_line_main_hr_validity_and_uniqueness() -> list[CheckFailure]:
     """
     参数: 无
     返回值: List[CheckFailure]: 失败记录列表
-    功能: 每条线的主招聘专员是0(空缺)或一名工作类型71且在招聘专员名单work.roster(71)内的角色；
-    同一人不能同时主理两条线。不含cid in npc_id_got —— 派遣外勤不改work_type，把主专员派出去是常规操作，
-    加在线子句必然长期误报
+    功能: 校验每条招募线的非零主专员存在于 character_data、岗位为 71，且
+    work.lead_state(cid, work.HR_WORK) 不为 GONE，同一人不得同时主理两条招募线。
+    ON_DUTY 与 AWAY 均合法，不要求主专员位于 work.roster(71) 或 npc_id_got 中。
     """
     cd = identity.table()
     warn = _sev(False)
@@ -1215,11 +1215,11 @@ def check_recruit_line_main_hr_validity_and_uniqueness() -> list[CheckFailure]:
         if c is None:
             problems.append("不存在于character_data")
         else:
-            if cid not in work.roster(work.HR_WORK):
-                problems.append("不在招聘专员名单work.roster(71)中")
             work_type = chara_life.work_type(c.cid)
             if work_type != 71:
                 problems.append(f"work.work_type={work_type}不是71")
+            elif work.lead_state(cid, work.HR_WORK) is work.LeadState.GONE:
+                problems.append("不在npc_id_got且无可返舰离舰标记")
         if problems:
             failures.append(
                 make_failure(

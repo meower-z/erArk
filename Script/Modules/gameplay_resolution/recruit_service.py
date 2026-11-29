@@ -166,9 +166,10 @@ def find_recruitable_npc() -> list[int]:
 
 def update_recruit() -> None:
     """
-    结算进度满 100 的招募线，清零进度后按策略 0 至 8 筛选候选，提示经 ui_hooks.emit_notice 发出。
-    有候选时随机抽一名加入待确认，命中受邀访客则清空邀请，发出等待确认、配置文本宽度的 gold_enrod 提示。
-    无候选时发出等待确认、配置文本宽度的 warning 样式失败提示，并将该线策略设为 11。
+    结算进度满 100 的招募线，清零进度后经 line_lead 取有效主专员并调用 line_candidates 筛选候选。
+    有候选时随机抽一名加入待确认，命中受邀访客则清空邀请，并发出 gold_enrod 提示。
+    无候选时发出 warning 样式失败提示，并将该线策略设为 11。
+    提示均经 ui_hooks.emit_notice 发出，等待确认且使用配置文本宽度。
     Return arguments:
     None -- 无返回值
     """
@@ -180,79 +181,11 @@ def update_recruit() -> None:
 
             recruitment_strategy = line["strategy"]
 
-            recruitable_npc_id_list = find_recruitable_npc()
-            wait_id_list = []
-            line_main_chara_id = line["main"]
-            line_main_chara_data = identity.of(line_main_chara_id)
-            for chara_id in recruitable_npc_id_list:
-                if (
-                    chara_id == 0
-                    and recruitment_strategy != 0
-                    and recruitment_strategy != 1
-                ):
-                    break
-
-                if recruitment_strategy == 0:
-                    character_data = identity.of(chara_id)
-                    if (
-                        relations.birthplace(character_data.cid)
-                        != location.country()
-                    ):
-                        continue
-                    wait_id_list.append(chara_id)
-                elif recruitment_strategy == 1:
-                    wait_id_list.append(chara_id)
-                elif recruitment_strategy == 2:
-                    character_data = identity.of(chara_id)
-                    if relations.nation(character_data.cid) != relations.nation(
-                        line_main_chara_id
-                    ):
-                        continue
-                    wait_id_list.append(chara_id)
-                elif recruitment_strategy == 3:
-                    character_data = identity.of(chara_id)
-                    if relations.birthplace(
-                        character_data.cid
-                    ) != relations.birthplace(line_main_chara_id):
-                        continue
-                    wait_id_list.append(chara_id)
-                elif recruitment_strategy == 4:
-                    character_data = identity.of(chara_id)
-                    if (
-                        character_data.profession
-                        != line_main_chara_data.profession
-                    ):
-                        continue
-                    wait_id_list.append(chara_id)
-                elif recruitment_strategy == 5:
-                    character_data = identity.of(chara_id)
-                    if character_data.race != line_main_chara_data.race:
-                        continue
-                    wait_id_list.append(chara_id)
-                elif recruitment_strategy == 6:
-                    talent = abilities.talent(chara_id)
-                    line_main_chara_age_talent = handle_talent.have_age_talent(
-                        line_main_chara_id
-                    )
-                    if talent[line_main_chara_age_talent] != 1:
-                        continue
-                    wait_id_list.append(chara_id)
-                elif recruitment_strategy == 7:
-                    talent = abilities.talent(chara_id)
-                    line_main_chara_bust_talent = (
-                        handle_talent.have_chest_talent(line_main_chara_id)
-                    )
-                    if talent[line_main_chara_bust_talent] != 1:
-                        continue
-                    wait_id_list.append(chara_id)
-                elif recruitment_strategy == 8:
-                    talent = abilities.talent(chara_id)
-                    line_main_chara_hip_talent = handle_talent.have_hip_talent(
-                        line_main_chara_id
-                    )
-                    if talent[line_main_chara_hip_talent] != 1:
-                        continue
-                    wait_id_list.append(chara_id)
+            wait_id_list = line_candidates(
+                recruitment_strategy,
+                line_lead(recruit_line_id),
+                find_recruitable_npc(),
+            )
             if len(wait_id_list):
                 choice_id = random.choice(wait_id_list)
                 recruit.set_pending(recruit.pending() | {choice_id})
@@ -285,7 +218,9 @@ def calculate_recruit_line_efficiency(line_id: int) -> tuple[str, float]:
     """
     计算指定招募线的效率加成数值与明细文本，不写入游戏状态。
     招募线不存在、策略未知或策略为 11 时返回对应说明文本与 0.0。
-    其余情况汇总主专员加成（空缺取 1.0）与非主专员人事岗位五分之一加成，乘以策略系数与设施 7 效率。
+    主专员在 work.HR_WORK 岗位上的 work.lead_state 为 ON_DUTY 时计入其话术加成，否则按空缺取基础 1.0。
+    另汇总 work.roster(work.HR_WORK) 中非零、存在且非任一线主专员的五分之一话术加成，
+    再乘以策略系数与设施 7 效率。
     Keyword arguments:
     line_id -- int，招募线编号
     Return arguments:
@@ -307,35 +242,27 @@ def calculate_recruit_line_efficiency(line_id: int) -> tuple[str, float]:
     facility_effect = basement.calc_facility_efficiency(7)
 
     line_main_id = lines[line_id]["main"]
-    main_name = (
-        identity.of(line_main_id).name
-        if identity.exists(line_main_id)
-        else _("空缺")
-    )
     main_ids = {line["main"] for line in lines.values()}
-    total_bonus = 0.0
-    sub_bonus = 0.0
-    hr_parts_str = "["
-    for chara_id in work.roster(work.HR_WORK):
-        if not identity.exists(chara_id):
-            continue
-        if chara_id == 0:
-            continue
-        base_effect = 2 * handle_ability.get_ability_adjust(
-            abilities.ability(chara_id).get(40, 0)
+    lead = work.lead_state(line_main_id, work.HR_WORK)
+    if lead is work.LeadState.ON_DUTY:
+        level = abilities.ability(line_main_id).get(40, 0)
+        total_bonus = 2 * handle_ability.get_ability_adjust(level)
+        hr_parts_str = "[" + _("主:{0}(话术lv{1}:{2}%)").format(
+            identity.of(line_main_id).name, level, round(total_bonus, 1)
         )
-        if chara_id == line_main_id:
-            total_bonus += base_effect
-            hr_parts_str += _("主:{0}(话术lv{1}:{2}%)").format(
-                main_name,
-                abilities.ability(chara_id).get(40, 0),
-                round(base_effect, 1),
-            )
-        elif chara_id not in main_ids:
-            sub_bonus += base_effect / 5
-    if hr_parts_str == "[":
-        hr_parts_str += _("主:空缺(基础1.0%)")
+    else:
         total_bonus = 1.0
+        hr_parts_str = "[" + _("主:空缺(基础1.0%)")
+    sub_bonus = 0.0
+    for chara_id in work.roster(work.HR_WORK):
+        if chara_id and identity.exists(chara_id) and chara_id not in main_ids:
+            sub_bonus += (
+                2
+                * handle_ability.get_ability_adjust(
+                    abilities.ability(chara_id).get(40, 0)
+                )
+                / 5
+            )
     total_bonus += sub_bonus
     hr_parts_str += _("，副:{0}%]").format(round(sub_bonus, 1))
 
@@ -357,6 +284,22 @@ def calculate_recruit_line_efficiency(line_id: int) -> tuple[str, float]:
         hr_parts_str, strategy_str, facility_effect_str, round(total_bonus, 1)
     )
     return detail_str, total_bonus
+
+
+def line_lead(line_id: int) -> int:
+    """
+    只读返回招募线 line_id 的有效主专员角色编号。
+    主专员在 work.HR_WORK 岗位上的 work.lead_state 为 GONE 时返回 0（空缺），
+    处于 ON_DUTY 或 AWAY 时返回原编号。
+    Keyword arguments:
+    line_id -- int，招募线编号
+    Return arguments:
+    int -- 有效主专员角色编号，空缺或离任时为 0
+    """
+    main = recruit.lines()[line_id]["main"]
+    if work.lead_state(main, work.HR_WORK) is work.LeadState.GONE:
+        return 0
+    return main
 
 
 def line_candidates(
@@ -383,10 +326,15 @@ def line_candidates(
 
 def strategy_options(line_id: int) -> list[StrategyOption]:
     """
-    只读返回招募线 line_id 在当前设施 7 等级下可选的 list[StrategyOption]，按策略配置顺序排列。
-    文案含两位编号、名称、调整系数与说明，策略 0 追加所在国出生地名，策略 2 至 8 在有主专员时追加其对应特征名。
+    只读返回招募线 line_id 在当前设施 7 等级下可选的策略项列表，按策略配置顺序排列。
+    文案含两位编号、名称、调整系数与说明，策略 0 追加所在国出生地名，
+    策略 2 至 8 经 line_lead 取有效主专员，非 0 时追加其对应特征名。
+    Keyword arguments:
+    line_id -- int，招募线编号
+    Return arguments:
+    list[StrategyOption] -- 当前设施 7 等级下可选的策略项列表
     """
-    main_id = recruit.lines()[line_id]["main"]
+    main_id = line_lead(line_id)
     level = facility.level(7)
     options = []
     for cid, data in game_config.config_recruitment_strategy.items():

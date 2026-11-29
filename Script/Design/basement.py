@@ -241,15 +241,12 @@ def update_work_people() -> None:
     # 检查各资源类型主交易员有效性
     economy.drop_invalid_traders()
 
-    # 已经不是招聘专员的，撤销主招聘专员
     recruit_lines = recruit.lines()
     for line in recruit_lines.values():
-        main_id = line["main"]
-        if main_id and identity.exists(main_id):
-            if chara_life.work_type(main_id) != 71:
-                line["main"] = 0
+        state = work.lead_state(line["main"], work.HR_WORK)
+        if line["main"] and state is work.LeadState.GONE:
+            line["main"] = 0
     recruit.put_lines(recruit_lines)
-    # 撤下职位与生产线不对应的主负责人
     for kind in production.KINDS:
         production.release_mains(kind)
 
