@@ -2,14 +2,15 @@
 身体管理服务测试
 ================
 验证身体管理条件判定、硬性前置与冲突校验、管理行过滤与调试模式放开。
-验证管理表补齐、开关切换与性爱练习生职业联动、批量取消及无界面子进程隔离。
+验证读档管理表补齐、开关切换与性爱练习生职业联动、批量取消及无界面子进程隔离。
 """
 
 from Script.Config import game_config
+from Script.Core import old_chara_to_new
 from Script.Design import attr_calculation
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, body_manage, chara_life
-from Script.Modules.domains import hypnosis, inventory, modes
+from Script.Modules.domains import hypnosis, identity, inventory, modes
 from Script.Modules.domains import player_collection, work
 from Script.Modules.gameplay_resolution import body_manage_service as svc
 from Script.Modules.gameplay_resolution import working
@@ -40,10 +41,7 @@ with working.based_on(core.state()):
         inventory.replace_items(cid, attr_calculation.get_item_zero({}))
     roster.add(1)
     activity.set_target(0, 1)
-    body_manage.replace(1, {})
-    svc.ensure_table(1)
-    body_manage.replace(1, {3: 1})
-    svc.ensure_table(1)
+    body_manage.replace(1, {**attr_calculation.get_body_manage_zero(), 3: 1})
     payload["filled"] = len(body_manage.of(1))
     ids = list(game_config.config_body_manage_requirement)
     payload["low"] = [svc.requirement(i, 1) for i in ids]
@@ -73,7 +71,7 @@ class ManageCase(FastTestCase):
     """身体管理服务测试的公共基类。"""
 
     def setUp(self) -> None:
-        """创建主角与测试干员、设定查看目标、开启状态写缓冲并初始化管理表。"""
+        """创建主角与干员、设定查看目标、开启状态写缓冲并初始化空道具栏。"""
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(NPC, "干员")
@@ -81,7 +79,6 @@ class ManageCase(FastTestCase):
         self.enterContext(working.based_on(core.state()))
         for cid in (0, NPC):
             inventory.replace_items(cid, attr_calculation.get_item_zero({}))
-        svc.ensure_table(NPC)
 
     def rows(self, done: set[str]) -> dict[int, svc.ManageRow]:
         """
@@ -210,14 +207,14 @@ class ManageRowsTest(ManageCase):
 
 
 class TableTest(ManageCase):
-    """身体管理表补齐、受管名单查询与批量取消测试。"""
+    """读档身体管理表补齐、受管名单查询与批量取消测试。"""
 
     def test_missing_orders_are_added_as_off(self) -> None:
-        """验证 ensure_table 保留已有开关值并将缺失的管理项编号补写为 0。"""
+        """验证读档更新配置数据时保留已有管理项开关并将缺项补为 0。"""
         ids = set(game_config.config_body_manage_requirement)
         self.assertEqual(dict(body_manage.of(NPC)), dict.fromkeys(ids, 0))
         body_manage.replace(NPC, {CORSET: 1})
-        svc.ensure_table(NPC)
+        old_chara_to_new.update_character_config_data(identity.of(NPC), NPC)
         expected = {**dict.fromkeys(ids, 0), CORSET: 1}
         self.assertEqual(dict(body_manage.of(NPC)), expected)
 
@@ -225,7 +222,6 @@ class TableTest(ManageCase):
         """验证 cancel_all 将管理表清零并使干员从 managed_npcs 结果中消失。"""
         self.world.chara(2, "干员乙")
         inventory.replace_items(2, attr_calculation.get_item_zero({}))
-        svc.ensure_table(2)
         self.assertEqual(svc.managed_npcs(), [])
         body_manage.set(2, CORSET, 1)
         self.assertEqual(svc.managed_npcs(), [2])
