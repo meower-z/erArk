@@ -1,14 +1,13 @@
-"""Tk 主窗口创建与控件装配模块，负责根窗口、本地字体、缩放设置、文本框、滚动条与指令输入框。"""
+"""Tk 主窗口创建与控件装配模块，负责根窗口、字体与缩放、文本框、滚动条、输入框及视口模式管理。"""
 
 import sys
-import time
 from collections.abc import Callable
 from tkinter import (
-    END,
     VERTICAL,
     E,
     Entry,
     Event,
+    Label,
     N,
     PhotoImage,
     S,
@@ -19,14 +18,19 @@ from tkinter import (
     font,
     ttk,
 )
+from typing import Literal
 
 from Script.Config import game_config
-from Script.Core import game_type, perf_hook, text_handle
+from Script.Core import game_type, get_text, text_handle
 from Script.Frontend.Tk import fonts, screen
 from Script.Protocol import FrontendInitConfig
 
 CURSOR_TEXT = "~$"
 """指令输入框左侧显示的命令提示符文本。"""
+SCROLL_TAG = "PlayerScroll"
+"""插在文本框默认类标签之后的绑定标签名，用于在滚轮滚动或中键拖动滚动后更新视口模式。"""
+
+type ViewMode = Literal["follow", "browsing"]
 
 
 def _enable_dpi_awareness() -> None:
@@ -54,7 +58,7 @@ def _order_font(normal: game_type.NormalConfig, font_size: int) -> dict:
 
 
 class Window:
-    """封装 Tk 根窗口、输出文本框、指令输入框及批量滚底控制的主窗口类。"""
+    """封装 Tk 根窗口、文本框、滚动条、指令输入框以及视口跟随与浏览状态的主窗口类。"""
 
     def __init__(self, normal: game_type.NormalConfig) -> None:
         """
@@ -103,8 +107,12 @@ class Window:
         self.normal_font = font.Font(
             family=order_style["font"], size=self.config.font_size
         )
-        self._defer_see_end = False
-        self._see_end_pending = False
+        self.view: ViewMode = "follow"
+        """当前视口模式，"follow" 跟随最新输出，"browsing" 保持玩家手动滚动后的位置。"""
+        self.on_follow: Callable[[], None] = lambda: None
+        """视口模式切换至 "follow" 并隐藏回底标签后调用的无参回调，默认为空操作。"""
+        self.root.bind("<Prior>", lambda event: self._page(-1))
+        self.root.bind("<Next>", lambda event: self._page(1))
 
     def _textbox(
         self, frame: ttk.Frame, normal: game_type.NormalConfig
@@ -123,11 +131,26 @@ class Window:
             spacing3=1,
         )
         textbox.grid(column=0, row=0, sticky=(N, W, E, S))
-        scrollbar = ttk.Scrollbar(frame, orient=VERTICAL, command=textbox.yview)
-        textbox.configure(yscrollcommand=scrollbar.set)
-        scrollbar.grid(column=1, row=0, sticky=(N, E, S), rowspan=2)
+
+        def drag(*args: str) -> None:
+            textbox.yview(*args)
+            self.player_scrolled()
+
+        self.scrollbar = ttk.Scrollbar(frame, orient=VERTICAL, command=drag)
+        """与输出文本框联动的纵向滚动条控件，操作滚动条后会同步更新视口模式。"""
+        textbox.configure(yscrollcommand=self.scrollbar.set)
+        self.scrollbar.grid(column=1, row=0, sticky=(N, E, S), rowspan=2)
         textbox.configure(takefocus=0)
         textbox.bind("<FocusIn>", self._return_focus)
+        tags = textbox.bindtags()
+        textbox.bindtags((*tags[:2], SCROLL_TAG, *tags[2:]))
+        for sequence in (
+            "<MouseWheel>",
+            "<Button-4>",
+            "<Button-5>",
+            "<B2-Motion>",
+        ):
+            textbox.bind_class(SCROLL_TAG, sequence, self.player_scrolled)
         return textbox
 
     def _inputbox(
@@ -140,6 +163,7 @@ class Window:
             bd=0,
         )
         holder.grid(column=0, row=1, sticky=(W, E, S))
+        holder.columnconfigure(1, weight=1)
         cursor = Text(
             holder,
             width=text_handle.get_text_index(CURSOR_TEXT),
@@ -151,6 +175,7 @@ class Window:
         cursor.grid(column=0, row=0, sticky=(W, E, S))
         cursor.insert("end", CURSOR_TEXT)
         cursor.config(foreground=style["foreground"])
+        entry_font = font.Font(family=style["font"], size=style["font_size"])
         inputbox = Entry(
             holder,
             borderwidth=0,
@@ -161,10 +186,22 @@ class Window:
             foreground=style["foreground"],
             selectbackground=style["selectbackground"],
             textvariable=self.order,
-            font=font.Font(family=style["font"], size=style["font_size"]),
+            font=entry_font,
             width=normal.inputbox_width,
         )
-        inputbox.grid(column=1, row=0, sticky=(N, E, S))
+        inputbox.grid(column=1, row=0, sticky=(N, W, E, S))
+        self.badge = Label(
+            holder,
+            text=get_text._("↓最新"),
+            foreground=style["background"],
+            background=style["foreground"],
+            font=entry_font,
+            bd=0,
+            padx=4,
+            pady=0,
+            cursor="hand2",
+        )
+        """浏览模式时显示在输入行右侧、展示 get_text._("↓最新") 且在输入框列先收缩时保持请求宽度的回底标签。"""
         return inputbox
 
     def _return_focus(self, event: Event | None = None) -> None:
@@ -206,43 +243,61 @@ class Window:
         self.textbox.config(insertbackground=color)
         self.textbox.configure(background=color, selectbackground=color)
 
-    def defer_see_end(self) -> None:
+    def follow(self) -> None:
         """
-        开启延迟滚底模式，使后续 `see_end` 调用只做标记而不立即滚动
+        将视口模式切回 "follow" 并立即将文本框滚至底部最新行
 
         参数：无
 
         返回值类型：None
         """
-        self._defer_see_end = True
+        self.set_view("follow")
+        self.apply_viewport()
 
-    def flush_see_end(self) -> None:
+    def player_scrolled(self, event: Event | None = None) -> None:
         """
-        关闭延迟滚底模式并在期间存在待滚底标记时执行一次滚底
+        在玩家滚动后读取文本框底部比例，触底时设为 "follow"，否则设为 "browsing"
+
+        参数：
+        event (Event | None) -- Tk 滚轮事件对象，滚动条或翻页键调用时为 None
+
+        返回值类型：None
+        """
+        self.set_view(
+            "follow" if self.textbox.yview()[1] >= 1.0 else "browsing"
+        )
+
+    def apply_viewport(self) -> None:
+        """
+        在当前视口模式为 "follow" 时将文本框滚动至最底部，浏览模式下不移动视口
 
         参数：无
 
         返回值类型：None
         """
-        self._defer_see_end = False
-        if self._see_end_pending:
-            self._see_end_pending = False
-            self.see_end()
+        if self.view == "follow":
+            self.textbox.yview_moveto(1.0)
 
-    def see_end(self) -> None:
+    def _page(self, pages: int) -> None:
+        self.textbox.yview_scroll(pages, "pages")
+        self.player_scrolled()
+
+    def set_view(self, view: ViewMode) -> None:
         """
-        将文本框滚动到底部，延迟模式下仅记录标记，启用性能埋点时记录滚动耗时
+        切换视口模式，并在输入行右侧显示或隐藏回底提示标签。
+        目标模式与当前相同时直接返回。
+        切换至 "follow" 且隐藏标签后会调用 on_follow 回调。
 
-        参数：无
+        参数：
+        view (ViewMode) -- 目标视口模式，"follow" 或 "browsing"
 
         返回值类型：None
         """
-        if self._defer_see_end:
-            self._see_end_pending = True
+        if view == self.view:
             return
-        if perf_hook.enabled:
-            start = time.perf_counter()
-            self.textbox.see(END)
-            perf_hook.hook_time("gui.see_end", time.perf_counter() - start)
-            return
-        self.textbox.see(END)
+        self.view = view
+        if view == "browsing":
+            self.badge.grid(column=2, row=0, sticky=(N, S))
+        else:
+            self.badge.grid_remove()
+            self.on_follow()

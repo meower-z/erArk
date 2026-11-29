@@ -9588,3 +9588,7 @@ msgstr ""
 
 msgid "语言已修改为{0}，重启游戏后生效"
 msgstr ""
+
+#: .\Script\Frontend\Tk\window.py
+msgid "↓最新"
+msgstr "↓Latest"
