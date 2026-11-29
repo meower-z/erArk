@@ -93,7 +93,7 @@ class ThreadedUiPort(PortCore, SessionPort):
         self, controller_epoch: int, max_events: int = 64
     ) -> list[BackendEvent]:
         with self._cond:
-            if not self._controls(controller_epoch):
+            if not self.controls(controller_epoch):
                 return []
             count = min(max_events, len(self._out))
             events = [self._out.popleft() for _ in range(count)]
@@ -107,12 +107,12 @@ class ThreadedUiPort(PortCore, SessionPort):
     ) -> BackendEvent | None:
         with self._cond:
             self._cond.wait_for(
-                lambda: not self._controls(controller_epoch)
+                lambda: not self.controls(controller_epoch)
                 or bool(self._out)
                 or self._phase is Phase.CLOSED,
                 timeout,
             )
-            if not self._controls(controller_epoch) or not self._out:
+            if not self.controls(controller_epoch) or not self._out:
                 return None
             event = self._out.popleft()
             self._cond.notify_all()
@@ -121,15 +121,17 @@ class ThreadedUiPort(PortCore, SessionPort):
     @override
     def pending_exit(self, controller_epoch: int) -> Exit | None:
         with self._cond:
-            return self._exit if self._controls(controller_epoch) else None
+            return self._exit if self.controls(controller_epoch) else None
 
     @override
     def submit(self, response: UiResponse) -> bool:
         with self._cond:
             return self._accept(response)
 
-    def _controls(self, controller_epoch: int) -> bool:
-        return self._attached and controller_epoch == self._epoch
+    @override
+    def controls(self, controller_epoch: int) -> bool:
+        with self._cond:
+            return self._attached and controller_epoch == self._epoch
 
     @override
     def _deliver(self, event: BackendEvent) -> None:
