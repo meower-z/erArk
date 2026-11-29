@@ -9,8 +9,7 @@
 from unittest import mock
 
 from Script.Core import constant, flow_handle
-from Script.Design import basement
-from Script.Modules.domains import chara_life, dormitory
+from Script.Modules.domains import chara_life, dormitory, facility
 from Script.Modules.gameplay_resolution import (
     dormitory_manager_service as managers,
 )
@@ -35,7 +34,7 @@ class ManageDormitoryPanelTest(FastTestCase):
             self.world.chara(cid, name)
             put(chara_life.work_type.set, cid, managers.MANAGER_WORK)
         kernel_data.set_facility_level(4, 3)
-        kernel_data.written(basement.get_base_updata)
+        kernel_data.written(facility.open_by_level)
         put(dormitory.set_manager, 2, 2)
         self.seen: list[list[str]] = []
         """ 记录 _back 每次收到的按钮返回值列表副本。 """

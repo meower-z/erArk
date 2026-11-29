@@ -72,7 +72,7 @@ class FacilityStateTest(FastTestCase):
         self.assertTrue(rooms, "宿舍区 2 级开放房间")
         self.assertFalse(any(facility.is_open(cid) for cid in rooms))
         facility.set_level(DORMITORY, 2)
-        basement.get_base_updata()
+        facility.open_by_level()
         self.assertTrue(all(facility.is_open(cid) for cid in rooms))
         self.assertEqual(
             facility.people_max(),

@@ -2,9 +2,12 @@
 """
 交易服务与基地每日结算测试
 ==========================
-- 交易服务（trade_service）：资源类型去重、交易员倍率与上下限、供需与价格约束、交易截断、自动交易返回值及每日供需波动。
-- 基地每日结算（daily_base_service）：香薰疗愈次数随疗养庭院等级刷新，以及定期体检抽选与周期清空。
-- 基地跨日提示（basement.update_base_resouce_newday）：有自动交易成交时绘制一条贸易部结算提示，无成交时不绘制。
+- 交易服务（trade_service）：资源类型去重、交易员倍率与上下限、供需与价格约束、
+  交易截断、自动交易返回值及每日供需波动。
+- 基地每日结算（facility.refill_aromatherapy、daily_base_service）：
+  香薰疗愈次数按疗养庭院等级刷新，以及定期体检抽选与周期清空。
+- 基地跨日提示（basement.update_base_resouce_newday）：
+  有自动交易成交时绘制一条贸易部结算提示，无成交时不绘制。
 """
 
 from unittest import mock
@@ -230,7 +233,7 @@ class TradeServiceTest(FastTestCase):
 
 
 class DailyBaseServiceTest(FastTestCase):
-    """基地每日结算服务（daily_base_service）的香薰次数与定期体检结算测试"""
+    """香薰疗愈次数刷新（facility.refill_aromatherapy）与定期体检结算（daily_base_service）测试"""
 
     def setUp(self) -> None:
         """创建博士与三名测试干员并打开基于当前状态的工作集上下文"""
@@ -241,10 +244,10 @@ class DailyBaseServiceTest(FastTestCase):
         self.enterContext(working.based_on(core.state()))
 
     def test_aromatherapy_sessions_follow_courtyard_level(self) -> None:
-        """验证疗养庭院 0、3、4、5 级下香薰疗愈次数分别刷新为 1、1、2、3 次"""
+        """验证疗养庭院 0、3、4、5 级下 facility.refill_aromatherapy 分别将香薰疗愈次数设为 1、1、2、3"""
         for level, sessions in ((0, 1), (3, 1), (4, 2), (5, 3)):
             facility.set_level(COURTYARD, level)
-            daily_base_service.settle_aromatherapy_sessions()
+            facility.refill_aromatherapy()
             self.assertEqual(tallies.get(tallies.AROMATHERAPY), sessions)
 
     def exam_day(self, periodic: int, extra: int) -> None:

@@ -12,7 +12,7 @@ from Script.Core import get_text
 from Script.Design import basement
 from Script.Kernel import core
 from Script.Modules.domains import fridge, power_supply, tallies, warehouse
-from Script.Modules.domains import official
+from Script.Modules.domains import facility, official
 from Script.Modules.gameplay_resolution import agriculture_service
 from Script.Modules.gameplay_resolution import assembly_service
 from Script.Modules.gameplay_resolution import daily_base_service
@@ -37,7 +37,7 @@ NEW_DAY_STEPS = (
     (agriculture_service, "settle_agriculture_line"),
     (assembly_service, "settle_assembly_line"),
     (visitor_service, "settle_visitor_arrivals_and_departures"),
-    (daily_base_service, "settle_aromatherapy_sessions"),
+    (facility, "refill_aromatherapy"),
     (daily_base_service, "settle_health_check"),
     (cooking, "init_food_shop_data"),
     (prison_service, "settle_prisoners"),

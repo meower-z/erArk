@@ -9,9 +9,9 @@
 import os
 from unittest import mock
 
-from Script.Design import basement, map_handle
+from Script.Design import map_handle
 from Script.Modules.domains import activity, chara_life, dormitory, flags
-from Script.Modules.domains import inventory, roster, work
+from Script.Modules.domains import facility, inventory, roster, work
 from Script.Modules.gameplay_resolution import (
     dormitory_manager_service as managers,
 )
@@ -280,7 +280,7 @@ class ManagerServiceTest(DormitoryCase):
         """将宿舍区升至 3 级并预置管理员岗位干员与舍管房路径。"""
         super().setUp()
         kernel_data.set_facility_level(4, 3)
-        kernel_data.written(basement.get_base_updata)
+        kernel_data.written(facility.open_by_level)
         self.office = [
             map_handle.get_map_system_path_str_for_list(
                 ["宿舍", f"{n}区", "舍管房"]
