@@ -142,7 +142,7 @@ class Recruit_Panel:
         button_draw.draw()
         line_feed.draw()
         candidates = recruit_service.line_candidates(
-            strategy_id, line["main"], ids
+            strategy_id, recruit_service.line_lead(line_id), ids
         )
         draw_text(_("    当前策略剩余可招募干员数："))
         draw_text(str(len(candidates)), "standard" if candidates else "red")

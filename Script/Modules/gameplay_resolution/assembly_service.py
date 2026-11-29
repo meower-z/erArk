@@ -13,6 +13,7 @@ from Script.Core import get_text
 from Script.Design import basement, game_time, handle_ability
 from Script.Modules.domains import abilities, achievement, identity
 from Script.Modules.domains import maintenance, medical, production, warehouse
+from Script.Modules.domains import work
 from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
 
 _: FunctionType = get_text._
@@ -41,7 +42,8 @@ def calculate_assembly_line_efficiency(line_id: int) -> tuple[str, float]:
     total = base
     sub_bonus = 0.0
     worker_str = "["
-    if identity.exists(line_main_id) and line_main_id != 0:
+    lead = work.lead_state(line_main_id, production.KINDS["assembly"])
+    if lead is work.LeadState.ON_DUTY:
         char_data: identity.Identity = identity.of(line_main_id)
         main_bonus = 10 * handle_ability.get_ability_adjust(ability[48])
         total += main_bonus

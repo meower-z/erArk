@@ -12,7 +12,7 @@ from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import basement, game_time, handle_ability
 from Script.Modules.domains import abilities, achievement, identity
-from Script.Modules.domains import maintenance, production, warehouse
+from Script.Modules.domains import maintenance, production, warehouse, work
 from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
 
 _: FunctionType = get_text._
@@ -31,7 +31,8 @@ def calculate_agriculture_line_efficiency(
         detail_str: str 描述字符串\n
         total_bonus: float 效率倍率，例如 1.25 表示125%\n
     说明:\n
-        主种植员提供100%个人加成，副种植员提供20%个人加成，总加成乘以设施效率\n
+        主种植员处于 work.LeadState.ON_DUTY 时提供 100% 个人加成，否则按空缺不计主加成。\n
+        副种植员提供 20% 个人加成，总加成乘以设施效率。\n
     """
     facility_effect = basement.calc_facility_efficiency(16)
     if agriculture_type == 0:
@@ -49,7 +50,8 @@ def calculate_agriculture_line_efficiency(
     total_bonus = 0.0
     sub_bonus = 0.0
     parts_str = "["
-    if identity.exists(main_id) and main_id != 0:
+    lead = work.lead_state(main_id, production.KINDS[kind])
+    if lead is work.LeadState.ON_DUTY:
         c = identity.of(main_id)
         base_effect = 10 * handle_ability.get_ability_adjust(
             abilities.ability(main_id).get(47, 0)

@@ -21,8 +21,6 @@ from Script.Core import game_type
 from Script.Kernel import core
 from Script.Modules.domains import roster, work
 from Script.Modules.gameplay_resolution import working
-from Script.Modules.domains import chara_life
-from Script.Modules.domains import identity
 from Script.Config import game_config
 
 INCOME = "base.income_today"
@@ -372,18 +370,13 @@ def set_main_trader(res_type: str, chara_id: int) -> None:
 
 def drop_invalid_traders() -> None:
     """
-    把无效的主交易员设为 0（空缺）。
-    主交易员不是 int、不在身份表（identity.characters）里或职位不是 TRADER_WORK 时无效。
-    表有变化时才写进当前缓冲区
+    把无效的主交易员设为 0（空缺），表有变化时写入当前缓冲区。
+    主交易员在 TRADER_WORK 岗位上的 work.lead_state 为 GONE 时设为 0（含类型非 int 的槽位值）。
+    处于 ON_DUTY 或 AWAY 的主交易员留任。
     """
-    characters = identity.table()
     table = main_traders()
     for res_type, main_id in table.items():
-        if (
-            not isinstance(main_id, int)
-            or main_id not in characters
-            or chara_life.work_type(main_id) != TRADER_WORK
-        ):
+        if work.lead_state(main_id, TRADER_WORK) is work.LeadState.GONE:
             table[res_type] = 0
     _put_traders(table)
 

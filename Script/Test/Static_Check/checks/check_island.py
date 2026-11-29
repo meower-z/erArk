@@ -593,9 +593,9 @@ def check_island_15_line_main_operator() -> list[CheckFailure]:
         List[CheckFailure]: 失败记录列表
     功能:
         校验流水线(岗位121)、药田(161)、温室(162)、招募线(71)的主负责人与各资源类型主交易员(111)有效。
-        四类线的主负责人必须是0或一名岗位与该线一致的存在角色，且在对应岗位人员列表中。同类线内一人不得主理两条。
-        前三类的线与人员列表从 base.production 读。base.main_traders 里的主交易员必须是0或一名职位为111的存在角色。
-        不要求主负责人在npc_id_got：主管、种植员与招聘专员都能被派外勤，岗位与槽位都保留
+        四类线的非零主负责人须为 int 且 work.lead_state 不为 GONE，同类线内一人不得主理两条。
+        base.main_traders 的非零主交易员须满足 work.lead_state 不为 GONE。
+        可返舰离舰状态（AWAY）合法，不要求主负责人位于派生工人列表或 npc_id_got 中。
     """
     cd = identity.table()
     failures = []
@@ -616,12 +616,7 @@ def check_island_15_line_main_operator() -> list[CheckFailure]:
         illegal = [
             (line_id, m)
             for line_id, m in mains
-            if not (
-                type(m) is int
-                and m in cd
-                and chara_life.work_type(m) == wid
-                and m in main_list.get(wid, [])
-            )
+            if work.lead_state(m, wid) is work.LeadState.GONE
         ]
         if dup or illegal:
             dup_lines = sorted(line_id for line_id, m in mains if m in dup)
@@ -645,8 +640,7 @@ def check_island_15_line_main_operator() -> list[CheckFailure]:
     illegal_traders = [
         (rtype, m)
         for rtype, m in economy.main_traders().items()
-        if m
-        and not (m in cd and chara_life.work_type(m) == economy.TRADER_WORK)
+        if m and work.lead_state(m, economy.TRADER_WORK) is work.LeadState.GONE
     ]
     if illegal_traders:
         detail = [
