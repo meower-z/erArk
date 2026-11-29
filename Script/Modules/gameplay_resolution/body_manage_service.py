@@ -1,7 +1,8 @@
 """
 身体管理服务（body_manage_service）
 ===================================
-提供身体管理条件判定、管理表补齐、项目行构造、开关切换与职业联动、受管干员查询及批量取消。
+提供身体管理条件判定、项目行构造、开关切换与职业联动、
+受管干员查询及批量取消。
 本模块不导入 Script.UI 与 Script.Settle。
 """
 
@@ -216,24 +217,6 @@ def requirement(manage_id: int, cid: int) -> tuple[bool, str]:
         text += note
         met = False
     return met, text
-
-
-def ensure_table(cid: int) -> None:
-    """
-    确保角色的身体管理状态表包含配置中的全部项目编号，空表初始化为全 0，缺项时补写为 0。
-    Keyword arguments:
-    cid -- int，目标角色编号
-    Return arguments:
-    None -- 无返回值
-    """
-    if not len(body_manage.of(cid)):
-        body_manage.replace(cid, attr_calculation.get_body_manage_zero())
-    elif len(body_manage.of(cid)) != len(
-        game_config.config_body_manage_requirement
-    ):
-        for manage_id in game_config.config_body_manage_requirement:
-            if manage_id not in body_manage.of(cid):
-                body_manage.set(cid, manage_id, 0)
 
 
 def manage_rows(cid: int, done: Collection[str]) -> list[ManageRow]:

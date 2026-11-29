@@ -1,7 +1,8 @@
 """
 体检服务（physical_exam_service）
 =================================
-提供身体检查项目列表、检查次数上限、检查与报告记录、体检结束结算、体检日程配置与候选名单管理。
+提供身体检查项目列表、检查次数上限、检查与报告记录、检查判定条件、
+体检结束结算、体检日程配置与候选名单管理。
 本模块不导入 Script.UI 与 Script.Settle。
 """
 
@@ -205,6 +206,20 @@ def record_check(examined_id: int, behavior_id: str) -> list[int]:
     ):
         achieved += achievement_service.settle_by_type(_("身体检查"), 1046)
     return achieved
+
+
+def check_judge(behavior_id: str) -> str:
+    """
+    按行为配置标签返回身体检查指令对应的判定条件。
+    标签含「测试」时返回本地化的「初级骚扰」，否则返回空字符串。
+    Keyword arguments:
+    behavior_id -- str，检查行为编号
+    Return arguments:
+    str -- 判定条件名称，无需判定时为空字符串
+    """
+    if "测试" in game_config.config_behavior[behavior_id].tag:
+        return _("初级骚扰")
+    return ""
 
 
 def finish_exam(examined_id: int, done: Collection[str]) -> None:

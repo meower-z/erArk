@@ -191,18 +191,14 @@ class Physical_Check_And_Manage_Panel:
         draw.LineDraw("-", window_width).draw()
         line_feed.draw()
         achievement_panel.draw_achievement_notice(achieved)
-        if "测试" in game_config.config_behavior[behavior_id].tag:
-            handle_instruct.chara_handle_instruct_common_settle(
-                behavior_id, judge=_("初级骚扰"), force_taget_wait=True
-            )
-        else:
-            handle_instruct.chara_handle_instruct_common_settle(
-                behavior_id, force_taget_wait=True
-            )
+        handle_instruct.chara_handle_instruct_common_settle(
+            behavior_id,
+            judge=svc.check_judge(behavior_id),
+            force_taget_wait=True,
+        )
 
     def manage_target_physical(self, target_character_id: int) -> None:
-        """确保目标管理表完整后绘制身体管理项目列表并处理选择。"""
-        manage.ensure_table(target_character_id)
+        """绘制目标身体管理项目列表并处理选择，打开页面时不写入游戏状态。"""
         name = identity.of(target_character_id).name
         while True:
             return_list: list[str] = []
