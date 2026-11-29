@@ -137,3 +137,16 @@ class PendingExitTest(FastTestCase):
         self.assertEqual(port.pending_exit(epoch), FINISHED)
         epoch = port.attach(TOKEN).controller_epoch
         self.assertEqual(port.drain(epoch), [FINISHED])
+
+    def test_controls_tracks_the_current_controller(self) -> None:
+        """验证未接入时 controls 返回 False，接入后对当前代次返回 True，新控制器接管或当前代次断连后均返回 False。"""
+        port = ThreadedUiPort(TOKEN)
+        self.assertFalse(port.controls(0))
+        first = port.attach(TOKEN).controller_epoch
+        self.assertTrue(port.controls(first))
+        second = port.attach(TOKEN).controller_epoch
+        self.assertEqual(
+            (port.controls(first), port.controls(second)), (False, True)
+        )
+        port.detach(second)
+        self.assertFalse(port.controls(second))

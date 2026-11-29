@@ -15,23 +15,28 @@ from types import SimpleNamespace as NS
 from Script.Config import normal_config
 from Script.Frontend.Tk import app, warmup
 from Script.Frontend.Tk.gate import InputGate
+from Script.Frontend.Tk.paging import Pager
+from Script.Frontend.Tk.surface import TextSurface
 from Script.Protocol import AttachmentSnapshot, Pause, SkipPauses, SyncPanel
 warmup.warm_up = lambda *args: None
 normal_config.config_normal.font = "font"
 def frontend(attachment=None):
     front = app.TkFrontend.__new__(app.TkFrontend)
-    front.gate, front._arm_id = InputGate(1), None
-    front.sent = []
+    front.gate, front.sent = InputGate(1), []
     front._port = NS(submit=lambda response: front.sent.append(response) or True)
     front._attachment, front.init_config = attachment, NS(font_size=12)
-    noop = lambda *args: None
+    noop = lambda *args, **kw: None
     root = NS(after_idle=noop, after_cancel=noop, after=noop, bind=noop, mainloop=noop)
-    front.window = NS(root=root, view="follow", apply_viewport=noop, scrollbar=None, badge=None)
+    text = NS(mark_set=noop, mark_gravity=noop, compare=lambda *a: False, bind=noop, cget=lambda k: "0")
+    text.winfo_width = text.winfo_height = lambda: 1
+    text.yview_moveto, text.tk = noop, NS(call=noop)
+    cue = NS(cget=lambda k: "", configure=noop)
+    front.window = NS(root=root, view="follow", textbox=text, scrollbar=None, badge=None)
+    front.window.set_view = front.window.show_cue = front.window.focus_input = noop
+    front.pager = Pager(front.gate, TextSurface(front.window, None, None, front._armed), front._port.submit)
     return front
 def run(front, *events):
-    for event in events:
-        front._dispatch(event)
-    front._dispatch(Pause("s", 9, 1, 1))
+    front.pager.receive([*events, Pause("s", 9, 1, 1)])
     print(front.gate.skip_requested, front.sent)
 front = frontend()
 front.gate.right_click()
@@ -47,9 +52,7 @@ print(front.gate.skip_requested)
 for on_button in (True, False):
     front = frontend()
     front.renderer = NS(hits_button=lambda x, y: on_button)
-    front.window.focus_input = lambda: None
-    front._dispatch(Pause("s", 9, 1, 1))
-    front.gate.arm()
+    front.pager.receive([Pause("s", 9, 1, 1)])
     front._left_click(NS(x_root=0, y_root=0, widget="entry"))
     print(front.sent)
 """

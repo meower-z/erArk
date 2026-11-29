@@ -13,14 +13,24 @@ from Script.Frontend.Tk.app import TkFrontend
 from Script.Frontend.Tk.gate import InputGate
 from Script.Config import normal_config
 from Script.Frontend.Tk.history import InputHistory
+from Script.Frontend.Tk.paging import Pager
 from Script.Frontend.Tk.render import Renderer
+from Script.Frontend.Tk.surface import TextSurface
 from Script.Frontend.Tk.window import Window
 from Script.Protocol import *
 class Text:
-    def __init__(s): s.bottom, s.moves = 1.0, 0
+    def __init__(s): s.bottom, s.moves, s.unread = 1.0, 0, False
+    def mark_set(s, mark, index): s.unread = False
+    def mark_gravity(s, mark, side): pass
+    def compare(s, a, op, b): return s.unread
+    tk = NS(call=lambda *args: 0)
     def yview(s): return (s.bottom - 0.2, s.bottom)
     def yview_moveto(s, fraction): s.moves, s.bottom = s.moves + 1, fraction
     def yview_scroll(s, n, what): s.bottom = min(1.0, round(s.bottom + 0.3 * n, 2))
+class Cue:
+    text = ""
+    def cget(s, key): return s.text
+    def configure(s, text): s.text = text
 class Badge:
     shown = False
     def grid(s, **kw): s.shown = True
@@ -35,20 +45,24 @@ class Rig:
         s.focused, s.trims = [], []
         w = s.window = Window.__new__(Window)
         w.textbox, w.badge, w.view, w.scrollbar, w.order = s.text, Badge(), "follow", object(), Var()
+        w.cue, w.cue_text = Cue(), "cue"
         w.focus_input = lambda: s.focused.append(1)
         w.on_follow = lambda: s.trims.append(1)
         w.root = NS(after_idle=lambda f: f(), after_cancel=lambda i: None, after=lambda *a: None, destroy=lambda: None)
         f = s.front = TkFrontend.__new__(TkFrontend)
-        f.window, f.gate, f._arm_id, f._epoch, f._tooltip = w, InputGate(1), None, 1, NS(hide=lambda: None)
+        f.window, f.gate, f._epoch, f._tooltip = w, InputGate(1), 1, NS(hide=lambda: None)
         f.history = InputHistory()
         f._port = NS(submit=lambda r: s.sent.append(r) or True, drain=s.drain)
+        f._port.pending_exit, f._port.controls = (lambda e: None), (lambda e: True)
         f.renderer = NS(render=s.grow, clear_screen=s.clear, hits_button=lambda x, y: s.on_button)
+        f.pager = Pager(f.gate, TextSurface(w, f.renderer, f._tooltip, f._armed), f._port.submit)
+        w.on_scroll = f.pager.scroll
         if request is not None:
             s.arrive(request)
     def drain(s, epoch, limit):
         events, s.queue = s.queue, []
         return events
-    def grow(s, op): s.text.bottom = min(s.text.bottom, 0.5)
+    def grow(s, op): s.text.bottom, s.text.unread = min(s.text.bottom, 0.5), True
     def clear(s): s.text.bottom = 1.0
     def arrive(s, *events):
         s.queue.extend(events)
@@ -101,7 +115,8 @@ before = rig.browse()
 rig.arrive(chunk)
 check("browsing output", rig, KEPT, before=before)
 rig.arrive(SkipPauses("s", 3, True), SkipPauses("s", 4, False))
-check("browsing skip events", rig, KEPT, before=before)
+check("browsing skip events", rig, KEPT, seq=before.seq + 1, attention="flowing")
+before = rig.front.attention
 rig.enter("abc")
 check("browsing answer while flowing", rig, KEPT, before=before)
 print("ok" if rig.window.order.get() == "abc" else "BAD", "entry kept")
@@ -118,6 +133,8 @@ rig = Rig()
 before = rig.browse()
 rig.arrive(choose)
 check("browsing request", rig, KEPT, attention="awaiting_backend", version=before.version + 1)
+rig = Rig()
+rig.browse()
 rig.arrive(SkipPauses("s", 3, True), pause)
 check("browsing auto skip", rig, KEPT, [Continue(1, 1, skip_pauses=True)], attention="flowing")
 for request, act, sent in (

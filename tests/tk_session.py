@@ -18,7 +18,8 @@ from unittest import mock
 if TYPE_CHECKING:
     from Script.Protocol import ThreadedUiPort
 
-_TOKEN = "tk-viewport"
+TOKEN = "tk-viewport"
+"""真实 Tk 测试会话附着 `ThreadedUiPort` 时使用的会话鉴权令牌。"""
 _SETTLE_S = 5.0
 _QUIET_S = 0.3
 
@@ -28,12 +29,12 @@ type _Call = Callable[["ThreadedUiPort"], object]
 
 
 class _Session:
-    def __init__(self) -> None:
+    def __init__(self, port: "ThreadedUiPort | None" = None) -> None:
         from Script.Frontend.Tk.app import TkFrontend
         from Script.Protocol import ThreadedUiPort
 
-        self.port = ThreadedUiPort(_TOKEN)
-        self.front = TkFrontend(self.port, _TOKEN)
+        self.port = port or ThreadedUiPort(TOKEN)
+        self.front = TkFrontend(self.port, TOKEN)
         self.window = self.front.window
         self.text = self.window.textbox
         self.root = self.window.root
@@ -100,7 +101,15 @@ class _Session:
         self.settle(lambda: time.monotonic() > deadline, "quiet period")
         return self._answers.empty()
 
-    def write(self, count: int, prefix: str) -> None:
+    def write(self, count: int, prefix: str, read: bool = False) -> None:
+        """
+        向端口写入指定行数的编号文本并等待末行显示，开启 `read` 时自动继续翻页并确认末页。
+        参数：
+        count (int) -- 要写入的行数
+        prefix (str) -- 每行前缀文本
+        read (bool) -- 为 True 时推进中途分页停顿并在末行显示后确认当前页
+        返回值类型：None
+        """
         from Script.Protocol import TextOp
 
         def emit(port: "ThreadedUiPort") -> None:
@@ -110,7 +119,16 @@ class _Session:
 
         self.call(emit)
         last = f"{prefix} {count - 1}"
-        self.settle(lambda: last in self.text.get("1.0", "end"), last)
+        self.settle(lambda: self._shown(last, read), last)
+        if read:
+            self.front.pager.proceed()
+
+    def _shown(self, last: str, read: bool) -> bool:
+        if last in self.text.get("1.0", "end"):
+            return True
+        if read and self.front.attention.attention == "hold_page":
+            self.front.pager.proceed()
+        return False
 
     def ask(self, call: _Call) -> None:
         self.backend(call)
