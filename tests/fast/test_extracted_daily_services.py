@@ -18,7 +18,7 @@ from Script.Design import basement
 from Script.Kernel import core
 from Script.Modules.domains import action_info, economy, facility
 from Script.Modules.domains import physical_exam, tallies, warehouse
-from Script.Modules.domains import work
+from Script.Modules.domains import chara_life
 from Script.Modules.gameplay_resolution import agriculture_service
 from Script.Modules.gameplay_resolution import assembly_service
 from Script.Modules.gameplay_resolution import daily_base_service
@@ -68,14 +68,15 @@ class TradeServiceTest(FastTestCase):
 
     def hire_traders(self, main_talk: int, sub_talk: int) -> None:
         """
-        将角色 1 与 2 设为交易员，任命角色 1 为当前测试资源类型的主交易员并设置两人的话术等级。
+        将角色 1 与 2 的岗位设为交易员，任命角色 1 为当前测试资源类型的主交易员并设置两人的话术等级。
         Keyword arguments:
         main_talk -- int，主交易员的话术能力等级
         sub_talk -- int，副交易员的话术能力等级
         Return arguments:
-        None -- 直接写入岗位名册、主交易员与能力状态
+        None -- 写入角色岗位、主交易员与话术能力
         """
-        work.set_rosters({economy.TRADER_WORK: [1, 2]})
+        for cid in (1, 2):
+            chara_life.work_type.set(cid, economy.TRADER_WORK)
         economy.set_main_trader(self.data.type, 1)
         ca.ability(1)[TALK] = main_talk
         ca.ability(2)[TALK] = sub_talk

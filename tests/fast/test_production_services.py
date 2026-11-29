@@ -70,7 +70,7 @@ class ProductionCase(FastTestCase):
 
     def staff(self, kind: str, levels: dict[int, int], skill: int) -> None:
         """
-        按等级映射创建干员、设置其工作类型与技能等级，并写入指定产线的工人名单。
+        按等级映射创建在编干员，并将各自岗位与指定技能等级写入状态。
         Keyword arguments:
         kind -- str，产线类型键名（herb_garden、green_house 或 assembly）
         levels -- dict[int, int]，角色编号到技能等级的映射
@@ -84,7 +84,6 @@ class ProductionCase(FastTestCase):
                 chara_life.work_type.set, cid, production.KINDS[kind]
             )
             ca.ability(cid)[skill] = level
-        production.set_workers(kind, list(levels))
 
 
 class NoticeCase(ProductionCase):

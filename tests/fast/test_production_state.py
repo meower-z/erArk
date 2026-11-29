@@ -2,15 +2,15 @@
 """
 基地生产线的状态（base.production）
 ===================================
-- 设施升级开放生产线：制造加工区 3 级有 3 条流水线，药田 4 级有 3 条线。0 号流水线仍生产配方 1，新线不生产。
-- 任命主负责人：不在工人名单里的角色不任命。同一角色任命到另一条线时从原来的线撤下。再选同一角色时撤下。
-- 换生产：不生产的线随时能换。正在生产的线只在这个小时结算过时能换。
-- 刷新岗位：职位变了的主负责人撤下，也不在工人名单里。在编且职位没变的主负责人留任。
-- 流水线结算：按小时数与效率生产，每个产品扣 10 个原料，记下结算的小时。
-- 读档：罗德岛对象带着旧的生产线属性时，值写进 GameState，属性从对象上删掉。元组照列表读，短列表补 0，
-  列表形式的主负责人取其中的id。之后换id时，主负责人与工人名单跟着换。对象上没有这些属性时 GameState 不变。
-  类型不符的属性也删掉，这一项取默认值。production.adopt_old_save 交回旧存档缺了或类型不符的属性个数。
-- 自检：合法时 ISLAND-13 与 ISLAND-15 都不报。配方id不在配置里时 ISLAND-13 报，主负责人离队时 ISLAND-15 报。
+- 设施升级开放生产线：制造加工区 3 级有 3 条流水线，药田 4 级有 3 条线。
+  0 号流水线生产配方 1，新线不生产。
+- 任命主负责人：非工人不任命，跨线任命时撤下原线，再选同一角色时撤下。
+- 换生产：空闲线随时可换，生产中的线仅在本小时已结算时可换。
+- 刷新岗位：改岗的主负责人撤下且离开工人名单，在编且未改岗者留任。
+- 流水线结算：按小时数与效率产出，每件扣 10 原料并记下结算小时。
+- 读档：旧存档的生产线属性写进 base.production 并删去全部旧生产线与工人名单属性，换id同步主负责人，
+  无旧属性时状态不变，adopt_old_save 返回缺项与类型不符的个数。
+- 自检：合法时 ISLAND-13 与 ISLAND-15 均不报，非法配方或主负责人离队时分别报错。
 """
 
 from types import SimpleNamespace
@@ -43,17 +43,16 @@ class ProductionStateTest(FastTestCase):
 
     def workers(self, kind: str, *cids: int) -> None:
         """
-        造几名干员，职位设为这类生产线的职位，再用这些角色换掉这类的工人名单
+        创建在编干员，并将各自岗位设为指定生产线类型对应的职位
         Keyword arguments:
         kind -- KINDS 里的种类
-        cids -- 角色id，按名单的顺序
+        cids -- 要创建的干员角色id
         """
         for cid in cids:
             self.world.chara(cid, f"干员{cid}")
             kernel_data.put(
                 chara_life.work_type.set, cid, production.KINDS[kind]
             )
-        production.set_workers(kind, cids)
 
     def flagged(self, check_id: str) -> bool:
         """
@@ -134,8 +133,9 @@ class ProductionStateTest(FastTestCase):
 
     def test_old_island_moves_into_state(self) -> None:
         """
-        旧存档的生产线与工人名单写进 GameState，属性从对象上删掉。六个属性都在且类型相符，交回 0。
-        元组照列表读，短列表补 0，列表形式的主负责人取其中的id。换id后主负责人与工人名单是新id
+        旧存档的生产线表写进 GameState，罗德岛对象上的旧生产线与工人名单属性一并删去。
+        六个属性齐全且类型相符时返回 0，工人名单不导入，元组照列表读、短列表补 0，
+        列表形式的主负责人取其中的角色id，换id后主负责人同步更新为新id
         """
         island = SimpleNamespace(
             assembly_line={0: [3, [5], 0.0, 0, 7], 1: (2, 0, 0.0, 0, 9)},
@@ -155,7 +155,7 @@ class ProductionStateTest(FastTestCase):
                 1: {"product": 2, "main": 0, "hour": 9},
             },
         )
-        self.assertEqual(production.workers("assembly"), [5, 6])
+        self.assertEqual(production.workers("assembly"), [])
         self.assertEqual(
             production.lines("herb_garden"),
             {0: {"product": 11, "main": 6, "hour": 0}},
@@ -164,7 +164,6 @@ class ProductionStateTest(FastTestCase):
         self.assertEqual(vars(island), {"effectiveness": 100})
         production.remap({5: 50, 6: 60})
         self.assertEqual(production.lines("assembly")[0]["main"], 50)
-        self.assertEqual(production.workers("assembly"), [50, 60])
         self.assertEqual(production.lines("herb_garden")[0]["main"], 60)
 
     def test_current_island_leaves_state(self) -> None:
@@ -177,7 +176,7 @@ class ProductionStateTest(FastTestCase):
         self.assertEqual(working.get(None, production.KEY), before)
 
     def test_wrong_type_reads_default(self) -> None:
-        """旧存档只带一个集合形式的工人名单时交回 6。流水线的工人名单取默认的空表，属性从对象上删掉"""
+        """旧存档仅带集合类型的工人名单属性时返回 6，该属性从对象上删去，且读出的流水线工人名单为空"""
         island = SimpleNamespace(production_worker_ids={5})
         missing = production.adopt_old_save({"rhodes_island": island}, 0)
         self.assertEqual(missing, 6)
