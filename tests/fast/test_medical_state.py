@@ -10,7 +10,7 @@
 - 内核：写进 GameState 的值里已冻结的映射原样沿用。
 - 读档。罗德岛对象带着医疗部属性（旧存档）时，值写进 GameState，这些属性与旧病人计数从对象上删掉。
   对象上没有医疗部属性（当前存档）时 GameState 不变。旧存档里的病人对象解开成属性包。
-- 角色换 id 时，医生名单与分科配置里的旧 id 换成新 id。
+- 角色换 id 时，医生分科配置里的旧 id 换成新 id。
 """
 
 import datetime
@@ -277,18 +277,11 @@ class MedicalStateTest(FastTestCase):
         self.assertEqual(vars(loaded), {"patient_id": 4, "stay_days": 2})
 
     def test_remap_doctors(self) -> None:
-        """角色换 id 时，门诊、住院医生名单与分科配置里的旧 id 换成新 id，没换的不变"""
+        """角色换 id 时，医生分科配置里的旧 id 换成新 id，没换的不变"""
         with medical.editing() as m:
-            m.clinic_doctor_ids = [1, 2]
-            m.hospital_doctor_ids = [3]
             m.doctor_specializations = {"hospital": {"呼吸": [3, 2]}}
         medical.remap_doctors({1: 5, 3: 6})
-        view = medical.state()
         self.assertEqual(
-            (
-                view.clinic_doctor_ids,
-                view.hospital_doctor_ids,
-                view.doctor_specializations,
-            ),
-            ([5, 2], [6], {"hospital": {"呼吸": [6, 2]}}),
+            medical.state().doctor_specializations,
+            {"hospital": {"呼吸": [6, 2]}},
         )
