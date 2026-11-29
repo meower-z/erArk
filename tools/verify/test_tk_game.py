@@ -286,6 +286,29 @@ class TkDoctor(unittest.TestCase):
         self.assertIn("读不到", line)
 
 
+MAIN_KEYS = ["阿米娅", "日常", "1", "1001"]
+"""样本中主场景等待输入的选项键列表。"""
+
+
+def attention(version: int, seq: int, actions: list[str]) -> dict[str, Any]:
+    """
+    构造探针样本中的已就绪选择态注意力投影字典
+    参数：
+        version (int): 注意力投影版本号
+        seq (int): 前端已接受的应答计数
+        actions (list[str]): 当前等待输入的选项键列表
+    返回：
+        dict[str, Any]: 注意力投影字典
+    """
+    return {
+        "version": version,
+        "attention": "awaiting_backend",
+        "request_kind": "choose",
+        "seq": seq,
+        "actions": actions,
+    }
+
+
 class TkCapture(unittest.TestCase):
     """tk.py 动作后何时截帧：换掉 load_state、xdo、time、read_probe 与 shot 后运行 tk.main"""
 
@@ -297,7 +320,7 @@ class TkCapture(unittest.TestCase):
     LOADING = {"awaiting": ["0", "1", "2"], "buttons": {}}
     DRAWING = {"awaiting": None, "buttons": {"阿米娅": [300, 100]}}
     MAIN = {
-        "awaiting": ["阿米娅", "日常", "1", "1001"],
+        "awaiting": MAIN_KEYS,
         "buttons": {
             "阿米娅": [300, 100],
             "日常": [180, 780],
@@ -362,19 +385,37 @@ class TkCapture(unittest.TestCase):
         return captured[0]
 
     def test_slow_load(self) -> None:
-        """确认读档后 5.1 秒主场景才出现时，截到的是主场景，不是读档途中的状态"""
-        at, probe = self.capture(
-            [
-                (0.0, self.CONFIRM),
-                (0.6, self.LOADING),
-                (4.8, self.DRAWING),
-                (5.1, self.MAIN),
-            ],
-            "type",
-            "0",
-        )
-        self.assertEqual(probe["awaiting"], self.MAIN["awaiting"])
-        self.assertGreaterEqual(at, 5.1)
+        """
+        断言确认读档后 5.1 秒才出现主场景时，
+        无论带注意力投影还是无该字段的旧探针格式，
+        均在 5.1 秒及之后且 6 秒前截到主场景，
+        从而排除拖到 20 秒上限才结束的等待。
+        """
+        flowing = {
+            "version": 2,
+            "attention": "flowing",
+            "request_kind": None,
+            "seq": 2,
+            "actions": [],
+        }
+        projected = [
+            (0.0, {**self.CONFIRM, "attention": attention(1, 1, ["0", "1"])}),
+            (0.6, {"awaiting": None, "buttons": {}, "attention": flowing}),
+            (4.8, {**self.DRAWING, "attention": flowing}),
+            (5.1, {**self.MAIN, "attention": attention(3, 2, MAIN_KEYS)}),
+        ]
+        legacy = [
+            (0.0, self.CONFIRM),
+            (0.6, self.LOADING),
+            (4.8, self.DRAWING),
+            (5.1, self.MAIN),
+        ]
+        for name, timeline in (("attention", projected), ("legacy", legacy)):
+            with self.subTest(name):
+                at, probe = self.capture(timeline, "type", "0")
+                self.assertEqual(probe["awaiting"], self.MAIN["awaiting"])
+                self.assertGreaterEqual(at, 5.1)
+                self.assertLess(at, 6.0)
 
     def test_screen_unchanged(self) -> None:
         """探针内容一直与动作前相同时，tk.py type 在 5 秒内截帧"""
