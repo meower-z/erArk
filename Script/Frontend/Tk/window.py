@@ -111,6 +111,8 @@ class Window:
         """当前视口模式，"follow" 跟随最新输出，"browsing" 保持玩家手动滚动后的位置。"""
         self.on_follow: Callable[[], None] = lambda: None
         """视口模式切换至 "follow" 并隐藏回底标签后调用的无参回调，默认为空操作。"""
+        self.ready: Callable[[], bool] = lambda: True
+        """返回文本区是否可显示的无参回调，默认恒为 True。"""
         self.root.bind("<Prior>", lambda event: self._page(-1))
         self.root.bind("<Next>", lambda event: self._page(1))
 
@@ -245,7 +247,8 @@ class Window:
 
     def follow(self) -> None:
         """
-        将视口模式切回 "follow" 并立即将文本框滚至底部最新行
+        立即将视口模式设为 "follow"。
+        文本区可显示时将文本框滚至底部，文本区不可显示时不移动视口。
 
         参数：无
 
@@ -256,26 +259,28 @@ class Window:
 
     def player_scrolled(self, event: Event | None = None) -> None:
         """
-        在玩家滚动后读取文本框底部比例，触底时设为 "follow"，否则设为 "browsing"
+        在文本区可显示且玩家滚动后读取文本框底部比例，触底时设为 "follow"，否则设为 "browsing"。
+        文本区不可显示时不修改视口模式。
 
         参数：
-        event (Event | None) -- Tk 滚轮事件对象，滚动条或翻页键调用时为 None
+        event (Event | None) -- Tk 滚动事件对象，滚动条或翻页键调用时为 None
 
         返回值类型：None
         """
-        self.set_view(
-            "follow" if self.textbox.yview()[1] >= 1.0 else "browsing"
-        )
+        if self.ready():
+            self.set_view(
+                "follow" if self.textbox.yview()[1] >= 1.0 else "browsing"
+            )
 
     def apply_viewport(self) -> None:
         """
-        在当前视口模式为 "follow" 时将文本框滚动至最底部，浏览模式下不移动视口
+        在视口模式为 "follow" 且文本区可显示时将文本框滚至底部，其余情况不移动视口。
 
         参数：无
 
         返回值类型：None
         """
-        if self.view == "follow":
+        if self.view == "follow" and self.ready():
             self.textbox.yview_moveto(1.0)
 
     def _page(self, pages: int) -> None:

@@ -25,7 +25,8 @@ class InputGate:
 
     def __init__(self, epoch: int) -> None:
         """
-        按控制器代次初始化输入门控，初始状态下无挂起请求、未就绪且跳过暂停开关关闭。
+        按控制器代次初始化输入门控，初始无挂起请求、未就绪、跳过开关关闭且文本区不可显示。
+        初始注意力投影处于 "not_ready" 状态，版本与确认序号均为 0。
 
         参数：
         epoch (int) -- 当前附着连接的控制器代次编号
@@ -40,7 +41,9 @@ class InputGate:
         """输入门控当前是否已就绪并允许提交玩家操作。"""
         self.skip_requested = False
         """前端当前的跳过暂停开关，指示是否处于跳过可跳过暂停的状态。"""
-        self.attention = AttentionProjection(0, "flowing", None, 0, ())
+        self.ready = False
+        """文本区是否可显示，未关闭且为 False 时投影为 "not_ready"，`close` 也设为 False 且终态为 "closed"。"""
+        self.attention = AttentionProjection(0, "not_ready", None, 0, ())
         """当前对外发布的注意力投影，每次状态变化时替换为新实例而不原地修改。"""
 
     def offer(self, request: UiRequest) -> Continue | None:
@@ -65,27 +68,32 @@ class InputGate:
 
     def arm(self) -> Continue | None:
         """
-        尝试开启输入就绪门控。跳过开关开启且挂起请求为可跳过暂停时，
-        直接返回带跳过标记的 `Continue` 而不置为就绪。其余情况下，存在挂起请求时将门控置为就绪。
+        尝试开启输入就绪门控。
+        文本区不可显示时，本方法保持未就绪并返回 `None`。
+        文本区可显示、跳过开关开启且挂起请求为可跳过暂停时，返回带跳过标记的 `Continue` 而不置为就绪。
+        其余文本区可显示且存在挂起请求的情况下，本方法将门控置为就绪。
 
         参数：无
 
-        返回值类型：Continue | None -- 命中跳过条件时返回带跳过标记的 `Continue`，否则返回 `None`
+        返回值类型：Continue | None -- 文本区可显示且命中跳过条件时返回带跳过标记的 `Continue`，否则返回 `None`
         """
-        answer = self._queued_skip()
-        self.armed = answer is None and self.request is not None
+        answer = self._queued_skip() if self.ready else None
+        self.armed = self.ready and answer is None and self.request is not None
         self._refresh()
         return answer
 
-    def disarm(self) -> None:
+    def set_ready(self, ready: bool) -> None:
         """
-        关闭输入就绪门控
+        更新文本区是否可显示的状态并刷新注意力投影。
+        设为 `False` 时同时解除输入就绪状态，并保留当前挂起请求。
 
-        参数：无
+        参数：
+        ready (bool) -- 文本区是否可显示（文本区已映射且宽高均大于 1 像素时为 True）
 
         返回值类型：None
         """
-        self.armed = False
+        self.ready = ready
+        self.armed = self.armed and ready
         self._refresh()
 
     def wants_focus(self) -> bool:
@@ -197,6 +205,7 @@ class InputGate:
         """
         self.request = None
         self.armed = False
+        self.ready = False
         self._publish("closed", None, (), self.attention.seq)
 
     def _publish(
@@ -221,6 +230,8 @@ class InputGate:
         self._publish(*self._view(), self.attention.seq + confirmed)
 
     def _view(self) -> tuple[Attention, RequestKind | None, tuple[str, ...]]:
+        if not self.ready:
+            return "not_ready", None, ()
         match self.request:
             case Choose() as request if self.armed:
                 return "awaiting_backend", "choose", request.valid_ids
