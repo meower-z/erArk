@@ -137,7 +137,7 @@
   "Script/UI/Flow/normal_flow.py": 5,
   "Script/UI/Flow/title_flow.py": 1,
   "Script/UI/Moudle/draw.py": 50,
-  "Script/UI/Panel/achievement_panel.py": 23,
+  "Script/UI/Panel/achievement_panel.py": 14,
   "Script/UI/Panel/agriculture_production_panel.py": 16,
   "Script/UI/Panel/all_npc_position_panel.py": 42,
   "Script/UI/Panel/aromatherapy_panel.py": 1,

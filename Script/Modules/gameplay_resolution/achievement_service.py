@@ -2,6 +2,8 @@
 成就结算服务（achievement_service）
 ===================================
 提供按数值判定成就、按类型结算成就、拼装成就获得提示文本，以及经 ui_hooks 发出新达成提示的入口。
+另提供 refresh_all 补全已拥有道具的购买记录，并在外勤计数偏低时按已完成外勤数抬升。
+refresh_all 随后按配置表顺序全量结算非隐藏的已实装成就。
 本模块不直接导入界面模块。
 成就面板与各业务结算入口调用本模块。
 """
@@ -12,6 +14,7 @@ from typing import Any
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Modules.domains import achievement, chara_life, commission, needs
+from Script.Modules.domains import inventory
 from Script.Modules.domains import playthrough, prison, relations, warehouse
 from Script.Modules.gameplay_resolution import achievement_h_rules
 from Script.Modules.gameplay_resolution import achievement_rules
@@ -80,6 +83,34 @@ def get_achievement_judge_by_value(
         settle_and_notify(achievement_data.type, achievement_id)
         return True
     return False
+
+
+def refresh_all() -> list[int]:
+    """
+    刷新两项成就前置计数，并全量结算非隐藏的已实装成就。
+    函数遍历玩家（角色 0）在 inventory.items(0) 中记录的全部道具编号且不检查持有数量，
+    将 buy_item_count_list 缺失的编号依次追加。
+    当 field_commission_count 小于已完成外勤数 len(commission.finished()) 时，
+    函数将其抬升至该数量，不降低既有值。
+    随后函数按 config_achievement 表顺序遍历条目，跳过 todo 为 1 或 special 为真的项，
+    对其余项按其 type 字段依次调用 settle_by_type。
+    本函数不绘制界面提示。
+    Keyword arguments:
+    无
+    Return arguments:
+    list[int] -- 按达成顺序排列的本次新达成成就编号列表
+    """
+    for item_id in inventory.items(0):
+        if item_id not in achievement.get("buy_item_count_list"):
+            achievement.append("buy_item_count_list", item_id)
+    finished = len(commission.finished())
+    if achievement.get("field_commission_count") < finished:
+        achievement.put("field_commission_count", finished)
+    new_ids: list[int] = []
+    for data in game_config.config_achievement.values():
+        if data.todo != 1 and not data.special:
+            new_ids.extend(settle_by_type(data.type))
+    return new_ids
 
 
 def settle_by_type(achievement_type: str, achievement_id: int = 0) -> list[int]:

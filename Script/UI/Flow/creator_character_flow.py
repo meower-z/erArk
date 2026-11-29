@@ -86,7 +86,7 @@ def first_bonus_and_setting_updata() -> None:
 def game_start() -> None:
     """初始化游戏数据"""
     from Script.System.Cooking_System import cooking
-    from Script.UI.Panel import achievement_panel
+    from Script.Modules.gameplay_resolution import achievement_service
     from Script.System.Medical_System import medical_service
     from Script.System.Dormitory_System import common as dormitory_common
 
@@ -102,7 +102,7 @@ def game_start() -> None:
     medical_service.init_medical_department_data(reset_runtime=True)
     vehicle_service.update_basement_vehicle_data()
     visitor.set_last_arrival(game_time.now())
-    achievement_panel.achievement_flow(_("周目"))
+    achievement_service.settle_and_notify(_("周目"))
 
 
 def confirm_game_info_panel() -> None:
