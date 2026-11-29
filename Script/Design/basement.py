@@ -5,8 +5,8 @@ from types import FunctionType
 from Script.Core import get_text, constant
 from Script.Config import game_config, normal_config
 from Script.Design import handle_premise, map_handle
-from Script.Modules.domains import flags, maintenance, physical_exam, production
-from Script.Modules.domains import chara_life, diplomacy, inventory
+from Script.Modules.domains import maintenance, physical_exam, production
+from Script.Modules.domains import chara_life, inventory
 from Script.Modules.domains import economy, facility, official, power, warehouse
 from Script.Modules.domains import fridge, recruit, roster, tallies, work
 from Script.Modules.domains import identity
@@ -186,7 +186,7 @@ def update_base_resouce_newday() -> None:
     from Script.System.Medical_System import medical_service
     from Script.System.Cooking_System import cooking
 
-    # 按当前在编角色重建岗位人员数据，供后续岗位结算使用
+    # 清理离任的主负责人、角色维护绑定并同步监狱长，供后续日结使用
     update_work_people()
     # 结算公务工作
     settle_office_work()
@@ -219,13 +219,12 @@ def update_base_resouce_newday() -> None:
 
 def update_work_people() -> None:
     """
-    刷新各干员的职位和当前正在工作的干员
+    清理离任的主负责人任命与角色维护绑定，并同步监狱长。
+    依次清理离任的主交易员、招募线主专员与三类生产线主负责人，从在编名册中去掉 0 号玩家，
+    按角色id升序遍历在编干员以清空非检修工程师（21）的检修目标与非铁匠（22）的维修装备，
+    并将监狱长更新为编号最大的在编监狱长岗位（191）干员（无此类干员时保持不变）。
     """
-    # 各岗位的干员名单，按遍历在编干员的顺序重建
-    rosters: dict[int, list[int]] = {}
     warden_id = work.warden()
-    # 重置各岗位当前人员名单，后续按在编角色重建
-    line_workers: dict[str, list[int]] = {kind: [] for kind in production.KINDS}
 
     # 检查各资源类型主交易员有效性
     economy.drop_invalid_traders()
@@ -239,29 +238,9 @@ def update_work_people() -> None:
     for kind in production.KINDS:
         production.release_mains(kind)
 
-    # 遍历在编干员，把每人加进所在岗位的名单（无岗位的进岗位 0）
     roster.discard(0)
-    for chara_id in roster.active():
-        character_data = identity.of(chara_id)
+    for chara_id in roster.active_sorted():
         work_type = chara_life.work_type(chara_id)
-
-        rosters.setdefault(work_type, []).append(chara_id)
-        if work_type:
-            # 外交官丢失了驻在国信息时的数据修复
-            if (
-                work_type == 131
-                and flags.get(character_data.cid, "in_diplomatic_visit") == 0
-            ):
-                for country_id, post in diplomacy.table().items():
-                    # 仍在外交官名册上的，补回驻在国信息
-                    if post["diplomat"] == chara_id:
-                        flags.set(
-                            character_data.cid, in_diplomatic_visit=country_id
-                        )
-                        break
-                else:
-                    # 名册上没有的，视为旧版本的外交官数据，改为新的邀请专员
-                    chara_life.work_type.set(chara_id, 132)
 
         # 如果不是检修工程师，则清空该角色的检修目标
         if work_type != 21:
@@ -271,19 +250,11 @@ def update_work_people() -> None:
         if work_type != 22:
             maintenance.drop_repair(chara_id)
 
-        # 生产工人与种植员按遍历顺序排进对应生产线的工人名单
-        for kind, kind_work in production.KINDS.items():
-            if work_type == kind_work:
-                line_workers[kind].append(chara_id)
-
         # 如果是监狱长，则更新监狱长id
         if work_type == 191:
             warden_id = chara_id
 
-    work.set_rosters(rosters)
     work.set_warden(warden_id)
-    for kind, cids in line_workers.items():
-        production.set_workers(kind, cids)
 
 
 def library_reader_count() -> int:

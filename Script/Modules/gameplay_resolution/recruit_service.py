@@ -296,10 +296,7 @@ def line_lead(line_id: int) -> int:
     Return arguments:
     int -- 有效主专员角色编号，空缺或离任时为 0
     """
-    main = recruit.lines()[line_id]["main"]
-    if work.lead_state(main, work.HR_WORK) is work.LeadState.GONE:
-        return 0
-    return main
+    return work.effective_lead(recruit.lines()[line_id]["main"], work.HR_WORK)
 
 
 def line_candidates(

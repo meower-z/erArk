@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from types import FunctionType
 from Script.Core import constant, flow_handle, get_text
-from Script.Design import attr_calculation, basement
+from Script.Design import attr_calculation
 from Script.UI.Moudle import draw, panel, view
 from Script.Config import game_config, normal_config
 from Script.Modules.domains import facility, identity, recruit, work
@@ -107,7 +107,7 @@ class Recruit_Panel:
                 int(self.width / 3),
                 cmd_func=self.select_npc_position,
             )
-            if any(line["main"] == 0 for line in recruit.lines().values()):
+            if not all(map(recruit_service.line_lead, recruit.lines())):
                 button_draw.normal_style = "gold_enrod"
             return_list.append(button_draw.return_text)
             button_draw.draw()
@@ -214,7 +214,6 @@ class Recruit_Panel:
         header += (_("臀部"),)
 
         while 1:
-            basement.update_work_people()
             draw.TitleLineDraw(_("招聘专员管理"), self.width).draw()
             return_list = []
             hr_count = len(work.roster(work.HR_WORK))
@@ -235,16 +234,15 @@ class Recruit_Panel:
             div = draw.LineDraw("-", self.width)
             div.draw()
 
-            for line_id, line in recruit.lines().items():
+            for line_id in recruit.lines():
                 role = _("主召聘专员({0}号)").format(line_id + 1)
-                cells = recruit_service.hr_cells(line["main"], True)
+                main_id = recruit_service.line_lead(line_id)
+                cells = recruit_service.hr_cells(main_id, True)
                 btn = draw.LeftButton(
                     hr_row_text((role, *cells)),
                     f"任命_{line_id+1}",
                     self.width,
-                    normal_style=(
-                        "gold_enrod" if line["main"] == 0 else "standard"
-                    ),
+                    normal_style="gold_enrod" if main_id == 0 else "standard",
                     cmd_func=lambda idx=line_id: self._appoint_main_hr(idx),
                 )
                 btn.draw()
@@ -315,7 +313,7 @@ class Recruit_Panel:
                 "请选择一名招聘专员担任第{0}号招募线主招聘专员:\n"
             ).format(line_id + 1)
             now_draw_panel.text_list = [
-                [npc_id, _make, [recruit.lines()[line_id]["main"]]]
+                [npc_id, _make, [recruit_service.line_lead(line_id)]]
                 for npc_id in work.roster(work.HR_WORK)
                 if npc_id != 0
             ]

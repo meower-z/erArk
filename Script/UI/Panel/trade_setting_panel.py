@@ -37,11 +37,9 @@ def manage_traders(width: int) -> None:
     Return arguments:
     None -- 无返回值
     """
-    from Script.Design import basement
     from Script.UI.Panel import manage_basement_panel
 
     while True:
-        basement.update_work_people()
         draw.TitleLineDraw(_("交易员管理"), width).draw()
         keys: list[str] = []
         roster = svc.roster()
@@ -90,12 +88,10 @@ def assign_main_trader(res_type: str) -> None:
     Return arguments:
     None -- 无返回值
     """
-    from Script.Design import basement
     from Script.UI.Panel import common_select_NPC
     from Script.UI.Moudle import panel
 
-    basement.update_work_people()
-    current_main = economy.main_trader(res_type)
+    current_main = economy.lead_trader(res_type)
 
     def _make(chara_id: int) -> None:
         """切换指定资源类型主交易员的选人按钮回调。"""
@@ -131,7 +127,7 @@ def assign_main_trader(res_type: str) -> None:
         )
         if flow_handle.askfor_all(return_list) == _("返回"):
             break
-        current_main = economy.main_trader(res_type)
+        current_main = economy.lead_trader(res_type)
 
 
 def auto_trade_setting(width: int, res_id: int) -> None:
@@ -148,7 +144,7 @@ def auto_trade_setting(width: int, res_id: int) -> None:
         title = _("自动交易设置 - {0}").format(data.name)
         draw.TitleLineDraw(title, width).draw()
         keys: list[str] = []
-        if not economy.main_trader(data.type):
+        if not economy.lead_trader(data.type):
             draw_text(_("当前资源类型尚未任命主交易员，无法配置自动交易。\n"))
             if draw_back(keys, width):
                 break

@@ -1,16 +1,16 @@
 # -*- coding: UTF-8 -*-
 """
 静态检查系统 - 基建/宿舍/岗位/资源/娱乐经营域检查
-覆盖 ISLAND-01…ISLAND-33，校验罗德岛基建域数据（GameState 中相关全局键）与派生结构（岗位集合与列表、
-设施等级与开放表、资源仓储、生产/农业/招募/交易线、宿舍管理员、图书借阅、派对排期、动力区、外勤委托、
-监狱、访客与外交官映射等）的内部一致性。
+覆盖 ISLAND-01…ISLAND-33，校验罗德岛基建域数据（GameState 中相关全局键，含设施等级与开放表、
+资源仓储、生产/农业/招募/交易线、宿舍管理员、图书借阅、派对排期、动力区、外勤委托、监狱、访客与
+外交官映射等）的内部一致性。
 
 全域前提（详见需求文档"约定与全域前提"一节，各检查函数按需复用）：
-- 离线判定只能读 sp_flag.field_commission / escaping / be_bagged / in_diplomatic_visit 这几个来源标记，
-  绝不能用"是否在 roster.active() 里"或"position == ['0','0']"判断角色是否离线在场——外勤、越狱、被绑架、
-  外派外交官都会把角色移出名单但保留其岗位/槽位数据。
-- 派生表（岗位集合/列表等）只由玩家打开对应面板时触发重算，没有任何每日/每回合结算刷新点，因此"派生表与
-  实时名单逐人相等"类断言天然可能长期漂移，此类条目统一为 warning 级。
+- 离线判定只能读 sp_flag.field_commission / escaping / be_bagged / in_diplomatic_visit，
+  绝不能用"是否在 roster.active() 里"或"position == ['0','0']"判断角色是否离线在场。
+  外勤、越狱、被绑架、外派外交官都会使角色脱离在编名册但保留其岗位/槽位数据。
+- 岗位名册（work.rosters）与生产线工人名单（production.workers）均按在编名册与角色岗位实时派生，
+  不落盘。
 - 本文件所有检查函数只读 cache 与内核领域模块，不做任何写入。访问角色字段时用
   getattr/.get 加默认值，避免老存档缺字段时检查函数自身抛出未被期望的异常掩盖真实问题。
 """
@@ -304,8 +304,9 @@ def check_island_07_work_type_valid() -> list[CheckFailure]:
     返回值:
         List[CheckFailure]: 失败记录列表
     功能:
-        校验每个在编非玩家干员的work.work_type存在于WorkType.csv。非法值在下一次刷新时会进岗位名册；
-        cid in cd的守卫交给ISLAND-01，这里再判一次只是防止本条自身抛异常
+        校验每个在编非玩家干员的 work.work_type 存在于 WorkType.csv。岗位名册按在编干员与岗位
+        实时派生，非法值会直接进入派生名册。cid in cd 的守卫交给 ISLAND-01，这里再判一次防止本条
+        自身抛异常
     """
     cd = identity.table()
     valid_work_types = set(game_config.config_work_type)
@@ -324,180 +325,6 @@ def check_island_07_work_type_valid() -> list[CheckFailure]:
                     [cid],
                 )
             )
-    return failures
-
-
-@register_check("ISLAND-08", "岗位名册的岗位合法、成员合法且与所在岗位自洽")
-def check_island_08_work_rosters_self_consistent() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验岗位名册（work.rosters）的每个岗位id都在岗位配置里；名册里的每个id必须是存在的角色，且其work.work_type
-        必须等于所在岗位。绝不能加roster.has(cid)——外勤/关押/外派会把人移出名单而名册保留他，
-        是主线玩法下的必现误报
-    """
-    cd = identity.table()
-    rosters = work.rosters()
-    key_diff_extra = sorted(set(rosters) - set(game_config.config_work_type))
-    violations: list[tuple[Any, Any, str, int | None]] = []
-    for wid, ids in rosters.items():
-        for cid in ids:
-            if cid not in cd:
-                violations.append((wid, cid, "不存在", None))
-            elif chara_life.work_type(cid) != wid:
-                violations.append(
-                    (wid, cid, cd[cid].name, chara_life.work_type(cid))
-                )
-    if key_diff_extra or violations:
-        return [
-            make_failure(
-                "ISLAND-08",
-                "岗位名册的岗位合法、成员合法且与所在岗位自洽",
-                f"多余的work_id={key_diff_extra}，"
-                f"违规(work_id,cid,name,实际work_type)={violations}",
-                [v[1] for v in violations],
-            )
-        ]
-    return []
-
-
-@register_check("ISLAND-09", "岗位集合与在编名单的逐人重算一致")
-def check_island_09_work_set_recompute() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验按当前在编名单逐人重算的岗位集合应与岗位名册一致。只能是告警，有两个合法漂移源：外交任免直接改
-        work.work_type却不调update_work_people()；离线角色留在名册里而重算式扫不到他。报告时按sp_flag把
-        "离线残留"与"面板漏刷新"分类
-    """
-    cd = identity.table()
-    failures = []
-    for wid in game_config.config_work_type:
-        cached_set = set(work.roster(wid))
-        recompute_set = {
-            cid
-            for cid in roster.active()
-            if cid != 0 and cid in cd and chara_life.work_type(cid) == wid
-        }
-        extra = cached_set - recompute_set
-        missing = recompute_set - cached_set
-        if not extra and not missing:
-            continue
-        detail = [
-            (
-                f"cid={cid},name={_chara_name(cd, cid)},"
-                f"work_type={chara_life.work_type(cid) if cid in cd else None},"
-                f"{_sp_flag_brief(cd.get(cid))}"
-            )
-            for cid in sorted(extra | missing)
-        ]
-        failures.append(
-            make_failure(
-                "ISLAND-09",
-                "岗位集合与在编名单的逐人重算一致",
-                f"[warning] 岗位work_id={wid}：多出的cid={sorted(extra)}，缺失的cid={sorted(missing)}，明细={detail}",
-                sorted(extra | missing),
-            )
-        )
-    return failures
-
-
-# 三个岗位派生列表与对应的岗位id，ISLAND-11/ISLAND-12共用
-_WORK_LIST_FIELDS = (
-    ("production_worker_ids", 121),
-    ("herb_garden_operator_ids", 161),
-    ("green_house_operator_ids", 162),
-)
-
-
-def _work_list(field: str) -> list[int]:
-    """ISLAND-11/12 的岗位人员列表，即 production.PICKLED_WORKERS[field] 这一类生产线的工人名单"""
-    return production.workers(production.PICKLED_WORKERS[field])
-
-
-@register_check("ISLAND-11", "岗位人员列表引用合法、无重复、不漏在岗者")
-def check_island_11_work_lists_superset() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验三个岗位派生列表引用合法、无重复、不漏在岗者。列表成员必须是存在的角色，且岗位与列表对应。
-        每个列表必须包含对应岗位名册的全部成员，漏人是真bug。三个列表都只断言超集，不报多出的成员。
-        多出来的是离线残留，合法可达，交给ISLAND-12
-    """
-    cd = identity.table()
-    failures = []
-    for field, wid in _WORK_LIST_FIELDS:
-        lst = _work_list(field)
-        dup = [cid for cid, cnt in Counter(lst).items() if cnt > 1]
-        mismatched = [
-            (
-                cid,
-                _chara_name(cd, cid),
-                chara_life.work_type(cid) if cid in cd else None,
-            )
-            for cid in lst
-            if cid not in cd or chara_life.work_type(cid) != wid
-        ]
-        expected = set(work.roster(wid))
-        missing = expected - set(lst)
-        if dup or mismatched or missing:
-            detail = [
-                f"cid={cid},{_sp_flag_brief(cd.get(cid))}"
-                for cid in sorted(set(dup) | missing)
-            ]
-            failures.append(
-                make_failure(
-                    "ISLAND-11",
-                    "岗位人员列表引用合法、无重复、不漏在岗者",
-                    f"列表{field}(work_id={wid})：重复cid={dup}，岗位不匹配(cid,name,work_type)={mismatched}，"
-                    f"漏人(缺失的cid)={sorted(missing)}，明细={detail}",
-                    sorted(set(dup) | missing),
-                )
-            )
-    return failures
-
-
-@register_check("ISLAND-12", "岗位人员列表的离线残留漂移")
-def check_island_12_work_lists_stale_members() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        [warning] 校验三个增量维护的岗位列表应与对应岗位名册严格相等。出现多余成员说明列表在两次刷新之间
-        滞后于成员实际状态。日结时update_work_people()会整体重置并按在编角色重建这些列表，本条覆盖的是
-        两次重建之间可能出现的瞬态漂移
-    """
-    cd = identity.table()
-    failures = []
-    for field, wid in _WORK_LIST_FIELDS:
-        lst = _work_list(field)
-        expected = set(work.roster(wid))
-        stale = set(lst) - expected
-        if not stale:
-            continue
-        detail = [
-            f"cid={cid},name={_chara_name(cd, cid)},{_sp_flag_brief(cd.get(cid))}"
-            for cid in sorted(stale)
-        ]
-        failures.append(
-            make_failure(
-                "ISLAND-12",
-                "岗位人员列表的离线残留漂移",
-                f"[warning] 列表{field}(work_id={wid})存在离线残留cid={sorted(stale)}，明细={detail}",
-                sorted(stale),
-            )
-        )
     return failures
 
 

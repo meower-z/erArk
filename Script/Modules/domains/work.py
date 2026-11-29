@@ -1,30 +1,35 @@
 """
-基地的岗位名册：全局键 base.work 与 base.warden
-===============================================
-base.work 是 {岗位id的字符串: [角色id, ...]}，只有有人的岗位，岗位id按数值排序。
-每个名单按刷新（basement.update_work_people）遍历在编干员（npc_id_got）时遇到的顺序排列。
-base.warden 是监狱长的角色id，0 为没有。两个键都整值替换，新值与旧值相同时不写。
-在岗人数与招聘专员名单由名册算出，不存。
-lead_state 按身份、岗位、在编状态与可返舰离舰标记将主负责人判为在岗、暂离或离任三种 LeadState。
+基地的岗位名册与监狱长：全局键 base.warden
+==========================================
+岗位名册不存进全局键，每次读取时按在编干员（roster.active_sorted）与各自岗位
+（chara_life.work_type）实时算出，跳过 0 号玩家，岗位id与角色id均按升序排列。
+全局键 base.warden 存监狱长的角色id，0 表示空缺，写入时整值替换，新值与旧值相同时不写。
+在岗人数由派生名册算出，不存。
+lead_state 按身份、岗位、在编状态与可返舰离舰标记将主负责人判为 ON_DUTY、AWAY 或 GONE。
+effective_lead 将 GONE 折算为 0。
+repair_legacy_diplomats 挂在读档修复步骤上，修正旧存档中缺失驻外标记的外交官。
 """
 
 import enum
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from typing import cast
 
 from Script.Kernel import core
-from Script.Modules.domains import chara_life, flags, identity, location
+from Script.Modules.domains import chara_life, diplomacy, flags, identity
+from Script.Modules.domains import location
 from Script.Modules.domains import roster as crew
 from Script.Modules.gameplay_resolution import working
+from Script.Modules.save_load import reset
 
-KEY = "base.work"
-""" 岗位名册在全局数据里的键 """
 WARDEN = "base.warden"
 """ 监狱长在全局数据里的键 """
 HR_WORK = 71
 """ 招聘专员的岗位id """
+DIPLOMAT_WORK = 131
+""" 外交官的岗位id """
+ENVOY_WORK = 132
+""" 邀请专员的岗位id """
 
-working.register(KEY, {})
 working.register(WARDEN, 0)
 
 
@@ -72,53 +77,56 @@ def lead_state(cid: int, work_id: int) -> LeadState:
 
 def rosters(game: core.GameState | None = None) -> dict[int, tuple[int, ...]]:
     """
-    全部有人的岗位名册
+    按在编干员与各自岗位实时算出全部有人的岗位名册，跳过 0 号玩家
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 岗位id到按刷新顺序排列的角色id
+    dict -- 岗位id（升序）到角色id元组（升序）的映射
     """
-    stored = cast(Mapping[str, tuple[int, ...]], working.get(None, KEY, game))
-    return {int(work_id): tuple(ids) for work_id, ids in stored.items()}
+    table: dict[int, list[int]] = {}
+    for cid in crew.active_sorted(game):
+        if cid:
+            table.setdefault(chara_life.work_type(cid, game), []).append(cid)
+    return {work_id: tuple(table[work_id]) for work_id in sorted(table)}
 
 
 def roster(work_id: int, game: core.GameState | None = None) -> tuple[int, ...]:
     """
-    一个岗位的名册
+    扫描在编干员实时算出单个岗位的名册，跳过 0 号玩家
     Keyword arguments:
     work_id -- 岗位id
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    tuple -- 按刷新顺序排列的角色id，没有人时为空
+    tuple -- 按角色id升序排列的角色id元组，无人时为空元组
     """
-    stored = cast(Mapping[str, tuple[int, ...]], working.get(None, KEY, game))
-    return tuple(stored.get(str(work_id), ()))
+    return tuple(
+        cid
+        for cid in crew.active_sorted(game)
+        if cid and chara_life.work_type(cid, game) == work_id
+    )
 
 
 def people_now(game: core.GameState | None = None) -> int:
     """
-    在岗人数，即岗位 0（无岗位）以外各名册的人数之和
+    统计在岗人数，即岗位 0（无岗位）以外各派生名册的人数之和
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    int -- 人数
+    int -- 在岗人数
     """
     return sum(len(ids) for work_id, ids in rosters(game).items() if work_id)
 
 
-def set_rosters(new: Mapping[int, Collection[int]]) -> None:
+def effective_lead(cid: int, work_id: int) -> int:
     """
-    整值替换岗位名册，写进当前缓冲区。没有人的岗位不记，新值与旧值相同时不写
+    返回指定岗位上主负责人的有效角色id，lead_state 为 GONE 时折算为 0
     Keyword arguments:
-    new -- 岗位id到角色id，名单保持给出的顺序
+    cid -- 主负责人的角色id
+    work_id -- 岗位id
+    Return arguments:
+    int -- 有效角色id，空缺或离任时为 0，在岗与暂离保持原值
     """
-    table = {
-        str(work_id): tuple(new[work_id])
-        for work_id in sorted(new)
-        if new[work_id]
-    }
-    if working.get(None, KEY) != table:
-        working.put(None, KEY, table)
+    return 0 if lead_state(cid, work_id) is LeadState.GONE else cid
 
 
 def warden(game: core.GameState | None = None) -> int:
@@ -144,32 +152,33 @@ def set_warden(cid: int) -> None:
 
 def remap(old_to_new: Mapping[int, int]) -> None:
     """
-    角色换id时，把名册与监狱长里的旧id换成新id。名单顺序不变，两个旧id换成同一个新id时只留前一个
+    角色换id时，将监狱长里的旧id换成新id
     Keyword arguments:
-    old_to_new -- 旧id到新id，表里没有的id不变
+    old_to_new -- 旧id到新id的映射，表里没有的id不变
     """
-    set_rosters(
-        {
-            work_id: dict.fromkeys(old_to_new.get(cid, cid) for cid in ids)
-            for work_id, ids in rosters().items()
-        }
-    )
     if warden():
         set_warden(old_to_new.get(warden(), warden()))
 
 
-def drop(cids: Collection[int]) -> int:
+@reset.repair
+def repair_legacy_diplomats() -> None:
     """
-    把 cids 里的角色从各岗位名册里去掉
-    Keyword arguments:
-    cids -- 角色id
-    Return arguments:
-    int -- 去掉的人次
+    读档修复函数：遍历除 0 号玩家外的全部角色，处理岗位为外交官（131）且驻外标记
+    in_diplomatic_visit 为 0 的旧存档数据。
+    角色位于外交名册的非零国家槽位时补写对应国家的驻外标记，位于 0 号国家槽位时保持不变，
+    不在外交名册中时将岗位设为邀请专员（132）。无匹配角色时不写入状态
     """
-    current = rosters()
-    kept = {
-        work_id: [cid for cid in ids if cid not in cids]
-        for work_id, ids in current.items()
-    }
-    set_rosters(kept)
-    return sum(len(current[w]) - len(kept[w]) for w in current)
+    posts = diplomacy.table()
+    for cid in identity.ids():
+        if (
+            not cid
+            or chara_life.work_type(cid) != DIPLOMAT_WORK
+            or flags.get(cid, "in_diplomatic_visit")
+        ):
+            continue
+        found = (c for c, p in posts.items() if p["diplomat"] == cid)
+        country = next(found, None)
+        if country is None:
+            chara_life.work_type.set(cid, ENVOY_WORK)
+        elif country:
+            flags.set(cid, in_diplomatic_visit=country)

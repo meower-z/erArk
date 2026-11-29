@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from types import FunctionType
 from Script.Core import constant, flow_handle, get_text
-from Script.Design import attr_calculation, basement
+from Script.Design import attr_calculation
 from Script.UI.Moudle import draw, panel, view
 from Script.Config import game_config, normal_config
 from typing import TYPE_CHECKING
 from Script.Modules.domains import facility, production, warehouse
-from Script.Modules.domains import abilities, identity
+from Script.Modules.domains import abilities, identity, work
 from Script.Modules.gameplay_resolution import assembly_service
 
 if TYPE_CHECKING:
@@ -168,8 +168,6 @@ class Manage_Assembly_Line_Panel:
         from Script.UI.Panel import manage_basement_panel
 
         while 1:
-            # 刷新一下
-            basement.update_work_people()
             title = draw.TitleLineDraw(_("生产工人管理"), self.width)
             title.draw()
             return_list = []
@@ -198,7 +196,9 @@ class Manage_Assembly_Line_Panel:
 
             # 各生产线主生产工人显示与任命按钮
             for line_id, line in production.lines("assembly").items():
-                main_id = line["main"]
+                main_id = work.effective_lead(
+                    line["main"], production.KINDS["assembly"]
+                )
                 main_chara_data = identity.of(main_id)
                 name = main_chara_data.name if main_id != 0 else _("(空缺)")
                 abi_lv = abilities.ability(main_id).get(48, 0)
@@ -289,7 +289,10 @@ class Manage_Assembly_Line_Panel:
             ).format(line_id + 1)
             final_list = []
             # 遍历生产工人列表
-            main = production.lines("assembly")[line_id]["main"]
+            main = work.effective_lead(
+                production.lines("assembly")[line_id]["main"],
+                production.KINDS["assembly"],
+            )
             for npc_id in production.workers("assembly"):
                 if npc_id == 0:
                     continue

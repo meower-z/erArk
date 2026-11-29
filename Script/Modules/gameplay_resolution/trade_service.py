@@ -77,7 +77,7 @@ def calculate_trade_multiplier(
 
     res_type = _get_resource_type_key(resouce_id)
     trade_ids = economy.trade_operator_ids()
-    main_id = economy.main_trader(res_type)
+    main_id = economy.lead_trader(res_type)
     main_bonus = 0.0
     sub_bonus = 0.0
     if main_id in trade_ids and main_id > 0:
@@ -197,11 +197,11 @@ def auto_trade_resources() -> list[str]:
     按各资源的自动交易设置依次执行自动卖出与自动买入，返回成交明细文本列表。
     本函数不执行任何界面绘制。
     没有在岗交易员时直接返回空列表。
-    存在在岗交易员时，逐类处理已任命主交易员且类别不为「无」和「货币」的资源。
+    存在在岗交易员时，逐类处理有效主交易员（economy.lead_trader）非零且类别不为「无」和「货币」的资源。
     Keyword arguments:
     无
     Return arguments:
-    list[str] -- 本次触发成交的自动交易明细行列表，无成交时返回空列表
+    list[str] -- 成交明细文本列表，无成交时为空列表
     """
 
     if not economy.trade_operator_ids():
@@ -211,7 +211,7 @@ def auto_trade_resources() -> list[str]:
     for res_type in get_trade_resource_types():
         if res_type in {"无", "货币"}:
             continue
-        if not economy.main_trader(res_type):
+        if not economy.lead_trader(res_type):
             continue
 
         for resouce_id, resouce_data in game_config.config_resouce.items():

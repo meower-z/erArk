@@ -404,7 +404,7 @@ def migrate_old_save_data(loaded_dict: dict[str, Any]) -> int:
     # 关押区囚犯名册
     prison.remap(old_to_new_id)
 
-    # 岗位名册与监狱长
+    # 监狱长
     work.set_warden(normalize_single_character_id(work.warden(), 0))
     work.remap(old_to_new_id)
 
@@ -1733,7 +1733,6 @@ def _take_young_child_off_line(
             loaded_dict["npc_id_got"].remove(character_id)
             count += 1
     count += roster.drop_active(young_child_id_set)
-    count += work.drop(young_child_id_set)
     for character_id in young_child_id_set:
         character = identity.of(character_id)
         if activity.position(character_id) != ["0", "0"]:
