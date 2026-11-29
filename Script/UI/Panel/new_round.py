@@ -1,6 +1,6 @@
 """多周目点数结算面板：负责界面绘制、玩家交互、重置入口与唤醒报告展示。"""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from types import FunctionType
 from Script.Core import flow_handle, get_text
 from Script.UI.Moudle import draw, panel
@@ -8,7 +8,7 @@ from Script.UI.Panel import see_character_info_panel
 from Script.Config import normal_config, game_config
 from Script.Kernel import core
 from Script.Modules.save_load import kernel_state
-from Script.Modules.domains import abilities, identity, playthrough, roster
+from Script.Modules.domains import abilities, identity, playthrough
 from Script.Modules.gameplay_resolution import new_round_inherit_service
 from Script.Modules.gameplay_resolution import new_round_service as svc
 
@@ -21,8 +21,6 @@ line_feed_draw = draw.NormalDraw()
 line_feed_draw.text = "\n"
 line = draw.LineDraw("=", width)
 """ 标题线绘制对象 """
-awakening: tuple[str, tuple[int, ...]] = ("", ())
-""" setup 暂存的新周目唤醒数据：(继承报告文本, 新达成成就 ID 元组)，供 start_new_round 换态后绘制。 """
 
 
 class New_Round_Handle:
@@ -311,17 +309,12 @@ class New_Round_Handle:
 
     def start_new_round(self) -> None:
         """播放送别对话、触发新周目重置并在换态后展示唤醒报告。"""
-        from Script.Design import talk, second_behavior
-
         if self.farewell_npc_id:
-            second_behavior.character_get_second_behavior(
-                self.farewell_npc_id, "new_round_farewell"
-            )
             line_draw = draw.LineDraw("-", self.width)
             line_draw.draw()
             line_feed_draw.draw()
             line_feed_draw.draw()
-            talk.must_show_talk_check(self.farewell_npc_id)
+            svc.farewell(self.farewell_npc_id)
             line_feed_draw.draw()
             line_feed_draw.draw()
             line_feed_draw.draw()
@@ -335,9 +328,9 @@ class New_Round_Handle:
             if core.state() is not before:
                 from Script.UI.Panel import achievement_panel
 
-                report, achieved = awakening
+                woke = new_round_inherit_service.awakening()
                 info_draw = draw.NormalDraw()
-                info_draw.text = report + "\n\n\n\n\n\n\n\n\n"
+                info_draw.text = woke.report + "\n\n\n\n\n\n\n\n\n"
                 info_draw.draw()
                 while 1:
                     return_list = []
@@ -348,45 +341,7 @@ class New_Round_Handle:
                     button_draw.draw()
                     if flow_handle.askfor_all(return_list) in return_list:
                         break
-                achievement_panel.draw_achievement_notice(list(achieved))
-
-
-def setup(inherit: Mapping[str, core.JSON]) -> None:
-    """执行新周目状态重建与游戏数据重置，并暂存唤醒报告数据。"""
-    global awakening
-    report, world_setting = new_round_inherit_service.rebuild(inherit)
-    reset_report, achieved = _reset_game_data(world_setting)
-    awakening = (report + reset_report, tuple(achieved))
-
-
-def _reset_game_data(world_setting: dict[int, int]) -> tuple[str, list[int]]:
-    """重置医疗与初始设定、推进周目、结算周目成就并开放宿舍。"""
-    from Script.UI.Flow import creator_character_flow
-    from Script.System.Medical_System import medical_service
-    from Script.Modules.gameplay_resolution import achievement_service
-
-    info_draw_text = "\n"
-    info_draw_text += _("开始重置游戏数据\n")
-    new_game_round = playthrough.game_round() + 1
-    new_npc_id_got = roster.active()
-    kept = {
-        table: playthrough.settings(table)
-        for table in (playthrough.DIFFICULTY, playthrough.BIRTH_TYPE)
-    }
-    medical_service.init_medical_department_data()
-    playthrough.reset_difficulty_and_birth()
-    info_draw_text += _("游戏数据重置完毕\n")
-    creator_character_flow.first_bonus_and_setting_updata()
-    playthrough.set_settings(playthrough.WORLD, world_setting)
-    for table, values in kept.items():
-        playthrough.set_settings(table, values)
-    playthrough.set_game_round(new_game_round)
-    roster.set_active(new_npc_id_got)
-    achieved = achievement_service.settle_by_type(_("周目"))
-    creator_character_flow.game_start()
-    new_round_inherit_service.open_dormitories(new_npc_id_got)
-    info_draw_text += _("继承数据覆盖完毕\n")
-    return info_draw_text, achieved
+                achievement_panel.draw_achievement_notice(list(woke.achieved))
 
 
 class CharacterabiText:
