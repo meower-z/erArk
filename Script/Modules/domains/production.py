@@ -1,8 +1,9 @@
 """
 基地生产线的全局键 base.production
-==================================
-值是 {种类: {"lines": {线id的字符串: Line}, "workers": [角色id]}}，种类见 KINDS。
-没有这个键时读 DEFAULT：0 号流水线生产配方 1，药田与温室的 0 号线不生产，三类都没有工人。
+====================================
+值是 {种类: {"lines": {线id的字符串: Line}}}，种类见 KINDS。
+各生产线的工人名单不存进这个键，由 workers 按 work.roster 即时派生。
+没有这个键时读 DEFAULT：0 号流水线生产配方 1，药田与温室的 0 号线不生产。
 写入整值替换这个键。新值与旧值相同时不写。
 """
 
@@ -34,9 +35,9 @@ class Line(TypedDict):
 IDLE: Line = {"product": 0, "main": 0, "hour": 0}
 """ 新开放的生产线：不生产，主负责人空缺，上次结算记作 0 时 """
 DEFAULT: Mapping[str, Mapping[str, object]] = {
-    "assembly": {"lines": {"0": {**IDLE, "product": 1}}, "workers": ()},
-    "herb_garden": {"lines": {"0": IDLE}, "workers": ()},
-    "green_house": {"lines": {"0": IDLE}, "workers": ()},
+    "assembly": {"lines": {"0": {**IDLE, "product": 1}}},
+    "herb_garden": {"lines": {"0": IDLE}},
+    "green_house": {"lines": {"0": IDLE}},
 }
 """ 没有 base.production 时读到的值 """
 
@@ -69,14 +70,14 @@ def lines(kind: str, game: core.GameState | None = None) -> dict[int, Line]:
 
 def workers(kind: str, game: core.GameState | None = None) -> list[int]:
     """
-    一类生产线的工人名单：流水线的是生产工人，药田与温室的是种植员
+    一类生产线的工人名单，按对应岗位由 work.roster 即时派生
     Keyword arguments:
     kind -- KINDS 里的种类
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    list -- 角色id，按名单的顺序
+    list -- 按角色id升序排列的角色id列表
     """
-    return list(cast(Iterable[int], _table(game)[kind]["workers"]))
+    return list(work.roster(KINDS[kind], game))
 
 
 def _put_lines(kind: str, new: Mapping[int, Line]) -> None:
@@ -108,16 +109,6 @@ def open_lines(kind: str, line_ids: Iterable[int]) -> None:
     for line_id in line_ids:
         current.setdefault(line_id, {**IDLE})
     _put_lines(kind, current)
-
-
-def set_workers(kind: str, cids: Iterable[int]) -> None:
-    """
-    换掉一类生产线的工人名单
-    Keyword arguments:
-    kind -- KINDS 里的种类
-    cids -- 角色id，按名单的顺序
-    """
-    _put_kind(kind, workers=tuple(cids))
 
 
 def appoint(kind: str, line_id: int, chara_id: int) -> None:
@@ -172,9 +163,9 @@ def release_mains(kind: str) -> None:
 
 def remap(old_to_new: Mapping[int, int]) -> None:
     """
-    角色换id时，把三类生产线的主负责人与工人名单里的旧id换成新id
+    角色换id时，把三类生产线的主负责人里的旧id换成新id
     Keyword arguments:
-    old_to_new -- 旧id到新id，表里没有的id不变
+    old_to_new -- 旧id到新id的映射，表里没有的id不变
     """
     for kind in KINDS:
         current = lines(kind)
@@ -183,7 +174,6 @@ def remap(old_to_new: Mapping[int, int]) -> None:
                 main = old_to_new.get(line["main"], line["main"])
                 current[line_id] = {**line, "main": main}
         _put_lines(kind, current)
-        set_workers(kind, (old_to_new.get(c, c) for c in workers(kind)))
 
 
 PICKLED_LINES = {
@@ -197,7 +187,7 @@ PICKLED_WORKERS = {
     "herb_garden_operator_ids": "herb_garden",
     "green_house_operator_ids": "green_house",
 }
-""" 版本 8 之前的存档里，罗德岛对象上的工人名单属性名到种类 """
+""" 版本 8 之前旧存档里罗德岛对象上的工人名单属性名到种类，读档时仅校验计数并删除 """
 PICKLED_TYPES = {
     **dict.fromkeys(PICKLED_LINES, dict),
     **dict.fromkeys(PICKLED_WORKERS, list),
@@ -243,14 +233,15 @@ def _pickled_line(raw: object) -> Line:
 
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     """
-    读档时调用。从罗德岛对象上删掉 PICKLED_TYPES 里的属性，把其中类型相符的值写进当前缓冲区。
-    对象带着其中任何一个属性时，三类生产线整表写进 base.production。
-    缺了或类型不符的生产线表与工人名单取 DEFAULT 里的值。对象上没有这些属性时什么也不写
+    读档时调用。从罗德岛对象上删掉 PICKLED_TYPES 里的属性，把其中类型相符的
+    PICKLED_LINES 生产线表写进当前缓冲区，PICKLED_WORKERS 属性仅做类型计数并删除。
+    对象带着其中任何一个属性时，三类生产线整表写进 base.production，缺了或类型不符的
+    生产线表取 DEFAULT 里的值。对象上没有这些属性时什么也不写
     Keyword arguments:
     loaded_dict -- 存档缓存的属性表
     version -- 存档的版本，旧存档为 0
     Return arguments:
-    int -- 版本 8 之前的存档里缺了或类型不符的属性个数，计法同 save_handle.update_dict_with_default。版本 8 的存档为 0
+    int -- 版本 8 之前的存档里缺了或类型不符的属性个数，版本 8 及以上的存档为 0
     """
     attrs = vars(loaded_dict["rhodes_island"])
     found = {name: attrs.pop(name) for name in PICKLED_TYPES if name in attrs}
@@ -260,9 +251,6 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
         if name in kept:
             raw = kept[name].items()
             table[kind]["lines"] = {str(i): _pickled_line(v) for i, v in raw}
-    for name, kind in PICKLED_WORKERS.items():
-        if name in kept:
-            table[kind]["workers"] = tuple(kept[name])
     if found:
         working.put(None, KEY, cast(core.JSON, table))
     return len(PICKLED_TYPES) - len(kept) if version < 8 else 0

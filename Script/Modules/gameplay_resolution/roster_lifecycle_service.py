@@ -14,6 +14,7 @@ from Script.Design import attr_calculation
 from Script.Modules.domains import activity, dirty, flags, h_state, needs
 from Script.Modules.domains import relations, roster, status
 from Script.Modules.gameplay_resolution import plan_queue
+from Script.System.Medical_System import medical_service
 
 
 def clear_assistant(character_id: int) -> None:
@@ -35,7 +36,8 @@ def chara_off_line(character_id: int) -> None:
     """
     使角色离线并归零离线相关状态：重置行动与事件数据，调用 clear_assistant 清零助理数据，
     调用 dirty.reset 与 h_state.reset 重置污浊和 H 状态，将配置类型为 0 的角色状态全部归零，
-    清除 is_follow 跟随标记，若角色在当前在编名册中则移出，并将位置设为 ["0", "0"] 以离开地图。
+    清除 is_follow 跟随标记，若角色在当前在编名册中则移除，并将位置设为 ["0", "0"] 以离开地图，
+    最后调用 medical_service.sync_doctors 同步医生名单、医疗能力、分科与床位上限。
     其余特殊状态标记（如 imprisonment、escaping）保持不变。
     Keyword arguments:
     character_id -- 角色id
@@ -54,17 +56,19 @@ def chara_off_line(character_id: int) -> None:
     if roster.has(character_id):
         roster.remove(character_id)
     activity.set_position(character_id, ["0", "0"])
+    medical_service.sync_doctors()
 
 
 def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
     """
-    使角色上线并重置在编基础状态：将 hit、mana 设为各自上限，hunger、tired、urine、sleep 归零；
+    使角色上线并重置在编基础状态：将 hit、mana 设为各自上限，hunger、tired、urine、sleep 归零。
     重置全部特殊状态标记后始终恢复 in_diplomatic_visit，若重置前 imprisonment 为真则一并恢复。
     in_diplomatic_visit 需跨上线保留，否则外交官随罗德岛抵达驻在国回岛后会丢失驻在国信息。
     随后将交互目标设为自身，向当前行动合并空闲行为（SHARE_BLANKLY、自 now_time 起 0 分钟，
-    与内核加入角色时赋予的空闲行为一致），保留移动目标等其余行动字段；
-    状态设为 STATUS_ARDER，并经 plan_queue 排入打断，使已在内核中的角色打断当前行动；
-    若角色尚未在当前在编名册中则加入。
+    与内核加入角色时赋予的空闲行为一致），保留移动目标等其余行动字段。
+    状态设为 STATUS_ARDER，并经 plan_queue 排入打断，使已在内核中的角色打断当前行动。
+    若角色尚未在当前在编名册中则加入，最后调用 medical_service.sync_doctors 同步医生名单、
+    医疗能力、分科与床位上限。
     Keyword arguments:
     character_id -- 角色id
     now_time -- 当前游戏时间
@@ -91,3 +95,4 @@ def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
     plan_queue.interrupt(character_id)
     if not roster.has(character_id):
         roster.add(character_id)
+    medical_service.sync_doctors()

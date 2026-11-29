@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from types import FunctionType
 from Script.Core import get_text, flow_handle, constant
-from Script.Design import basement
+
 from Script.UI.Moudle import draw, panel, view
 from Script.Config import game_config, normal_config
 from typing import TYPE_CHECKING
 from Script.Modules.domains import facility, production, warehouse
-from Script.Modules.domains import abilities, identity
+from Script.Modules.domains import abilities, identity, work
 from Script.Modules.gameplay_resolution import agriculture_service
 
 if TYPE_CHECKING:
@@ -183,7 +183,6 @@ class Agriculture_Production_Panel:
         from Script.UI.Panel import manage_basement_panel
 
         while 1:
-            basement.update_work_people()
             title = draw.TitleLineDraw(_("种植员管理"), self.width)
             title.draw()
             return_list = []
@@ -214,7 +213,7 @@ class Agriculture_Production_Panel:
 
             # 药田各线任命
             for line_id, line in production.lines("herb_garden").items():
-                main_id = line["main"]
+                main_id = work.effective_lead(line["main"], 161)
                 name = (
                     identity.of(main_id).name
                     if main_id != 0 and identity.exists(main_id)
@@ -277,7 +276,7 @@ class Agriculture_Production_Panel:
             # 温室（仅开放后显示）
             if facility.is_open(71, False):
                 for line_id, line in production.lines("green_house").items():
-                    main_id = line["main"]
+                    main_id = work.effective_lead(line["main"], 162)
                     name = (
                         identity.of(main_id).name
                         if main_id != 0 and identity.exists(main_id)

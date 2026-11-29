@@ -1234,65 +1234,6 @@ def check_recruit_line_main_hr_validity_and_uniqueness() -> list[CheckFailure]:
     return failures
 
 
-@register_check("ROSTER-24", "招聘专员列表无重复、成员岗位正确、在编71全部在内")
-def check_hr_operator_list_integrity() -> list[CheckFailure]:
-    """
-    参数: 无
-    返回值: List[CheckFailure]: 失败记录列表
-    功能: 招聘专员名单work.roster(71)是招募效率计算用的名单。可断言的是：无重复、成员都是存在的非玩家角色且
-    工作类型仍为71、所有在编的71号岗位都已收录。不做集合相等 —— 名册只在刷新时按npc_id_got重建，下线（移出npc_id_got）的
-    成员留在名册里直到下一次刷新，只保留"在编71 ⊆ 列表"这一个方向
-    """
-    cd = identity.table()
-    warn = _sev(False)
-    failures: list[CheckFailure] = []
-    hr = work.roster(work.HR_WORK)
-    dup = {cid for cid in hr if hr.count(cid) > 1}
-    if dup:
-        failures.append(
-            make_failure(
-                "ROSTER-24",
-                "招聘专员列表无重复、成员岗位正确、在编71全部在内",
-                f"{warn}work.roster(71)中存在重复id: {sorted(dup)}，完整列表={hr}",
-                sorted(dup),
-            )
-        )
-    for cid in set(hr):
-        problems = []
-        c = cd.get(cid)
-        if cid == 0 or c is None:
-            problems.append("为0号玩家或不存在于character_data")
-        elif (work_type := chara_life.work_type(c.cid)) != 71:
-            problems.append(f"work.work_type={work_type}不是71")
-        if problems:
-            failures.append(
-                make_failure(
-                    "ROSTER-24",
-                    "招聘专员列表无重复、成员岗位正确、在编71全部在内",
-                    f"{warn}work.roster(71)成员cid={cid} {'; '.join(problems)}；name={getattr(c, 'name', '?')!r}",
-                    [cid],
-                )
-            )
-    work71 = {
-        cid
-        for cid in roster.active()
-        if cid != 0 and cid in cd and chara_life.work_type(cid) == 71
-    }
-    for cid in work71 - set(hr):
-        c = cd[cid]
-        failures.append(
-            make_failure(
-                "ROSTER-24",
-                "招聘专员列表无重复、成员岗位正确、在编71全部在内",
-                f"{warn}在编71号岗位角色cid={cid} name={c.name!r} 未被收录进work.roster(71)；"
-                f"field_commission={flags.get(c.cid, 'field_commission')}，"
-                f"in_diplomatic_visit={flags.get(c.cid, 'in_diplomatic_visit')}",
-                [cid],
-            )
-        )
-    return failures
-
-
 @register_check("ROSTER-25", "进行中委托记录结构合法、人员全局唯一")
 def check_ongoing_commission_shape_and_member_uniqueness() -> (
     list[CheckFailure]

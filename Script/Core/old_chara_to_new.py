@@ -1733,7 +1733,6 @@ def _take_young_child_off_line(
             loaded_dict["npc_id_got"].remove(character_id)
             count += 1
     count += roster.drop_active(young_child_id_set)
-    count += work.drop(young_child_id_set)
     for character_id in young_child_id_set:
         character = identity.of(character_id)
         if activity.position(character_id) != ["0", "0"]:

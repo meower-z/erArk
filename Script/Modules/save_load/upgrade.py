@@ -3,11 +3,11 @@ save_load 的存档升级
 ====================
 CURRENT 是本游戏写出的 save.json 的版本。STEPS[n] 把版本 n 的 JSON 对象升到版本 n + 1。
 STEPS 从版本 1 开始。版本 0 的存档头里没有标记，kernel_state.read 读它时不跑 STEPS。
-STEPS[2] 是 fill_v2_needs。STEPS[1] 与 STEPS[3] 到 STEPS[27] 是 _identity，原样交回存档 JSON 对象。
-这几步前后 JSON 对象的结构相同。存档版本仍在这几步上各升 1。CURRENT 较低的游戏版本因此拒读较新的存档。
-读旧存档时处理文件 "1" 解开后对象的常量与函数在 adopt_legacy 里，另有一些在各领域模块的 adopt 函数里。
-本模块导入 adopt_legacy 的公开名字，并把它们列在 __all__ 里。
-调用方经 upgrade 取用这些名字，例如 upgrade.adopt_power。
+STEPS[2] 是 fill_v2_needs，STEPS[28] 是 drop_v28_rosters。STEPS[1] 与 STEPS[3] 到
+STEPS[27] 是 _identity，原样交回存档 JSON 对象。这几步前后 JSON 对象的结构相同，
+存档版本仍在这几步上各升 1，CURRENT 较低的游戏版本因此拒读较新的存档。
+读旧存档时处理文件 "1" 解开后对象的常量与函数在 adopt_legacy 里，另有一些在各领域模块的
+adopt 函数里。本模块导入 adopt_legacy 的公开名字并列在 __all__ 里，调用方经 upgrade 取用。
 本模块不登记行动、事件或规则，也不在 LOAD_ORDER 里。
 """
 
@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 from Script.Core.num import Num
-from Script.Modules.domains import needs
+from Script.Modules.domains import needs, production
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load.adopt_legacy import (
     ISLAND_UI_FIELDS,
@@ -71,11 +71,14 @@ __all__ = [
     "copy_v0_needs",
     "drop_ui_fields",
     "fill_v0_defaults",
+    "drop_v28_rosters",
     "fill_v2_needs",
 ]
 
-CURRENT = 28
+CURRENT = 29
 """ 本游戏写出的 save.json 的版本号 """
+ROSTERS = "base.work"
+""" 版本 28 及之前旧存档中的岗位名册全局键名 """
 
 
 def _identity(data: dict[str, Any]) -> dict[str, Any]:
@@ -110,6 +113,22 @@ def fill_v2_needs(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def drop_v28_rosters(data: dict[str, Any]) -> dict[str, Any]:
+    """
+    版本 28 升 29：从存档 JSON 的全局数据中去掉 ROSTERS 键，
+    并去掉 base.production 各产线下的 workers 项
+    Keyword arguments:
+    data -- 版本 28 的 JSON 对象，原地修改
+    Return arguments:
+    dict -- 版本 29 的 JSON 对象
+    """
+    tables = data["data"]
+    tables.pop(ROSTERS, None)
+    for part in tables.get(production.KEY, {}).values():
+        part.pop("workers", None)
+    return data
+
+
 STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _identity,
     2: fill_v2_needs,
@@ -138,5 +157,6 @@ STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     25: _identity,
     26: _identity,
     27: _identity,
+    28: drop_v28_rosters,
 }
 """ 版本 n 到 n + 1 的升级步骤。版本 0 升 1 不是 JSON 步骤，见模块说明 """

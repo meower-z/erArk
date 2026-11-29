@@ -81,12 +81,11 @@ def _assignable(chara_id: int) -> bool:
 
 def refresh_groups() -> list[WorkGroup]:
     """
-    先刷新各岗位名册，再按工作类型分组返回可排班干员列表。
-    调用 basement.update_work_people() 同步名册后汇总各岗位成员。
+    按工作配置顺序只读汇总各岗位的可排班干员分组列表。
+    过滤掉玩家、访客及不可排班状态的干员，不写入状态。
     Return arguments:
     list[WorkGroup] -- 按工作配置顺序排列的岗位分组列表
     """
-    basement.update_work_people()
     members: dict[int, list[int]] = {
         cid: [] for cid in game_config.config_work_type
     }
@@ -183,7 +182,8 @@ def work_options(chara_id: int) -> list[WorkOption]:
 
 def assign_work(chara_id: int, work_id: int) -> None:
     """
-    为干员指派新岗位，处理练习生清理、监狱长交接与宿舍变更并刷新名册。
+    为干员指派新岗位，处理练习生清理、监狱长交接与宿舍变更，并调用
+    basement.update_work_people() 结算岗位衍生状态。
     Keyword arguments:
     chara_id -- int，角色编号
     work_id -- int，目标工作类型编号

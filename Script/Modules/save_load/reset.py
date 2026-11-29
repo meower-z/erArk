@@ -149,6 +149,16 @@ def _reconcile_roster_data(
     return working.reconcile(new)
 
 
+def _sync_doctors(
+    new: core.GameState, why: Mapping[str, core.JSON]
+) -> core.GameState:
+    """读档时调用 medical_service.sync_doctors 同步医生名单、医疗能力、分科结构与床位上限"""
+    from Script.System.Medical_System import medical_service
+
+    medical_service.sync_doctors()
+    return new
+
+
 def _settle_player_target(
     new: core.GameState, why: Mapping[str, core.JSON]
 ) -> core.GameState:
@@ -176,6 +186,7 @@ STEPS: tuple[ResetStep, ...] = (
         frozenset({"load", "new_round", "new_game"}),
         _reconcile_roster_data,
     ),
+    ResetStep("sync_doctors", frozenset({"load"}), _sync_doctors),
     ResetStep(
         "settle_player_target", frozenset({"load"}), _settle_player_target
     ),

@@ -300,38 +300,6 @@ def repair_clothing_tem_list() -> list[dict]:
     return records
 
 
-@register_repair("ISLAND-09", "岗位集合按在编名单重算")
-def repair_work_npc_set() -> list[dict]:
-    """
-    返回值:
-        List[dict]: 修复记录列表
-    功能:
-        与ISLAND-09同语义：岗位名册（work.rosters）可由角色work.work_type逐人重算，
-        调用游戏自身的维护函数basement.update_work_people()整体重算（源数据即真相），留痕各岗位名册的前后差异
-    """
-    from Script.Design import basement
-
-    old_sets = {wid: set(ids) for wid, ids in work.rosters().items()}
-    # 唯一例外：游戏既有维护函数内部读取全局cache；此处只调用它重算岗位名册，不改造该函数本身
-    basement.update_work_people()
-    records = []
-    new_sets = {wid: set(ids) for wid, ids in work.rosters().items()}
-    for wid in set(old_sets) | set(new_sets):
-        old_s = old_sets.get(wid, set())
-        new_s = new_sets.get(wid, set())
-        if old_s != new_s:
-            records.append(
-                _record(
-                    "ISLAND-09",
-                    "罗德岛岗位名册",
-                    f"work.roster({wid})",
-                    sorted(old_s),
-                    sorted(new_s),
-                )
-            )
-    return records
-
-
 @register_repair("ISLAND-28", "主供能调控员非法槽位清空")
 def repair_main_power_operator_slots() -> list[dict]:
     """

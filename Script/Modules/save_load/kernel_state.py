@@ -230,7 +230,7 @@ def _upgraded(
 ) -> tuple[core.GameState, int]:
     """
     校验 lowest <= version <= upgrade.CURRENT（越界时抛 SaveRefused），
-    沿 upgrade.STEPS 升到当前版本并解码为 GameState；解码失败时抛 SaveRefused
+    沿 upgrade.STEPS 升到当前版本并解码为 GameState，升级或解码失败时抛 SaveRefused
     Keyword arguments:
     save_id -- 存档id
     data -- 带整型 version 的 JSON 对象
@@ -245,10 +245,10 @@ def _upgraded(
         )
     if version < lowest:
         raise index.SaveRefused(f"存档 {save_id} 的版本 {version} 无效")
-    while version < upgrade.CURRENT:
-        data = upgrade.STEPS[version](data)
-        version += 1
     try:
+        while version < upgrade.CURRENT:
+            data = upgrade.STEPS[version](data)
+            version += 1
         return decode(data, tagged=True), version
     except (KeyError, TypeError, AttributeError):
         raise index.SaveRefused(f"存档 {save_id} 的状态损坏") from None

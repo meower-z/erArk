@@ -10,7 +10,7 @@ country、modes、bookmarks、achievement、history、plan、entertainment、tal
 education、maintenance、physical_exam、flags、action_info、player_ability、player_collection、roster、
 npc_template、growth、status、inventory、wardrobe、body_manage、h_meters、h_state、dirty、hypnosis、
 first_record、relations、chara_life、chara_profile、activity、identity 与 scene_state 排在最内，不挂钩子。
-它们登记 working 的键：medical、power、facility、official、plan、education 与 roster 各三个，needs、work、
+它们登记 working 的键：medical、power、facility、official、plan、education 与 roster 各三个，needs、
 warehouse、commission、recruit、library、playthrough、entertainment、prison、inventory、h_meters 与
 first_record 各两个，abilities、modes、history 与 chara_profile 各四个，economy 与 physical_exam 各七个，
 maintenance 五个，relations 与 activity 各十个，chara_life 十三个，其余各一个。relations、chara_life 与

@@ -99,7 +99,7 @@ class Medical:
     bed_modules: int
     """已使用的住院病房基建模块数量"""
     bed_limit: int
-    """ 住院床位上限。医疗部初始化、日结、新收费系数生效与产出病房模块时按 _calculate_medical_bed_limit 重算 """
+    """ 住院床位上限，于 sync_doctors、医疗日结、收费系数生效与产出病房模块时重算 """
     accumulator: dict[int, float]
     """药物扣除累计器，资源id:累计小数"""
     surgery_records: list[dict[str, Any]]

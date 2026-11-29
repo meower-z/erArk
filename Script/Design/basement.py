@@ -5,8 +5,8 @@ from types import FunctionType
 from Script.Core import get_text, constant
 from Script.Config import game_config, normal_config
 from Script.Design import handle_premise, map_handle
-from Script.Modules.domains import flags, maintenance, physical_exam, production
-from Script.Modules.domains import abilities, chara_life, diplomacy, inventory
+from Script.Modules.domains import maintenance, physical_exam, production
+from Script.Modules.domains import chara_life, inventory
 from Script.Modules.domains import economy, facility, official, power, warehouse
 from Script.Modules.domains import fridge, recruit, roster, tallies, work
 from Script.Modules.domains import identity
@@ -219,24 +219,14 @@ def update_base_resouce_newday() -> None:
 
 def update_work_people() -> None:
     """
-    刷新各干员的职位和当前正在工作的干员
+    结算基地岗位衍生状态：释放状态为 GONE 的主交易员、招募线与生产线主负责人，
+    从在编名册去掉 0 号玩家，按角色id升序遍历在编干员以清空非检修工程师（21）的检修目标
+    与非铁匠（22）的维修装备记录、将监狱长更新为最后一名在编的 191 岗位干员（无人任职时
+    保持不变），并调用 medical_service.sync_doctors 同步医生名单、能力、分科与床位上限
     """
-    from Script.System.Medical_System import medical_constant, medical_service
+    from Script.System.Medical_System import medical_service
 
-    # 各岗位的干员名单，按遍历在编干员的顺序重建
-    rosters: dict[int, list[int]] = {}
     warden_id = work.warden()
-    # 重置各岗位当前人员名单，后续按在编角色重建
-    line_workers: dict[str, list[int]] = {kind: [] for kind in production.KINDS}
-
-    clinic_doctors = []
-    hospital_doctors = []
-    clinic_power_total = 0.0
-    hospital_power_total = 0.0
-    clinic_work_id = medical_constant.MedicalDoctorProfession.CLINICIAN.value
-    hospital_work_id = (
-        medical_constant.MedicalDoctorProfession.HOSPITALIST.value
-    )
 
     # 检查各资源类型主交易员有效性
     economy.drop_invalid_traders()
@@ -250,46 +240,10 @@ def update_work_people() -> None:
     for kind in production.KINDS:
         production.release_mains(kind)
 
-    # 遍历在编干员，把每人加进所在岗位的名单（无岗位的进岗位 0）
+    # 去掉 0 号玩家后遍历在编干员，清理检修与维修记录并确定监狱长
     roster.discard(0)
-    for chara_id in roster.active():
-        character_data = identity.of(chara_id)
+    for chara_id in roster.active_sorted():
         work_type = chara_life.work_type(chara_id)
-
-        rosters.setdefault(work_type, []).append(chara_id)
-        if work_type:
-            # 外交官丢失了驻在国信息时的数据修复
-            if (
-                work_type == 131
-                and flags.get(character_data.cid, "in_diplomatic_visit") == 0
-            ):
-                for country_id, post in diplomacy.table().items():
-                    # 仍在外交官名册上的，补回驻在国信息
-                    if post["diplomat"] == chara_id:
-                        flags.set(
-                            character_data.cid, in_diplomatic_visit=country_id
-                        )
-                        break
-                else:
-                    # 名册上没有的，视为旧版本的外交官数据，改为新的邀请专员
-                    chara_life.work_type.set(chara_id, 132)
-
-        if work_type == clinic_work_id:
-            clinic_doctors.append(chara_id)
-            clinic_power_total += float(
-                abilities.ability(chara_id).get(
-                    medical_constant.MEDICAL_ABILITY_ID, 0
-                )
-                or 0
-            )
-        elif work_type == hospital_work_id:
-            hospital_doctors.append(chara_id)
-            hospital_power_total += float(
-                abilities.ability(chara_id).get(
-                    medical_constant.MEDICAL_ABILITY_ID, 0
-                )
-                or 0
-            )
 
         # 如果不是检修工程师，则清空该角色的检修目标
         if work_type != 21:
@@ -299,27 +253,12 @@ def update_work_people() -> None:
         if work_type != 22:
             maintenance.drop_repair(chara_id)
 
-        # 生产工人与种植员按遍历顺序排进对应生产线的工人名单
-        for kind, kind_work in production.KINDS.items():
-            if work_type == kind_work:
-                line_workers[kind].append(chara_id)
-
         # 如果是监狱长，则更新监狱长id
         if work_type == 191:
             warden_id = chara_id
 
-    work.set_rosters(rosters)
     work.set_warden(warden_id)
-    for kind, cids in line_workers.items():
-        production.set_workers(kind, cids)
-    clinic_doctors.sort()
-    hospital_doctors.sort()
-    medical_service.update_doctor_assignments(
-        clinic_doctors=clinic_doctors,
-        hospital_doctors=hospital_doctors,
-        clinic_power=clinic_power_total,
-        hospital_power=hospital_power_total,
-    )
+    medical_service.sync_doctors()
 
 
 def library_reader_count() -> int:

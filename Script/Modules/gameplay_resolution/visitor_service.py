@@ -18,6 +18,7 @@ from Script.Modules.domains import identity, location, relations, roster
 from Script.Modules.domains import visitor
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import recruit_service, ui_hooks
+from Script.System.Medical_System import medical_service
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -160,7 +161,8 @@ def settle_visitor_arrivals(visitor_id: int = 0) -> int:
 def visitor_leave(character_id: int) -> None:
     """
     处理指定访客离开罗德岛的状态清理。
-    将角色 vistor 标志设为 2，从访客列表与在编名册移除，并将位置重置为 ["0", "0"]。
+    将角色 vistor 标志设为 2，从访客列表与在编名册移除，将位置重置为 ["0", "0"]，
+    并调用 medical_service.sync_doctors 同步医生名单、医疗能力、分科与床位上限。
     Keyword arguments:
     character_id -- int，离开访客的角色编号
     Return arguments:
@@ -174,6 +176,7 @@ def visitor_leave(character_id: int) -> None:
     roster.discard(character_id)
 
     activity.set_position(character_id, ["0", "0"])
+    medical_service.sync_doctors()
 
 
 def settle_visitor_arrivals_and_departures() -> None:
