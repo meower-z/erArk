@@ -190,40 +190,89 @@ def awaits_input(probe: dict[str, Any]) -> bool:
     )
 
 
-def wait_for_probe_change(state, before, input_sent=True):
+def view(probe: dict[str, Any]) -> tuple:
     """
-    动作后每 POLL_INTERVAL_S 秒读一次探针，下列任一条件成立时返回：
-    - 探针表明游戏窗口已关闭（is_closed），此时立即返回
-    - 探针内容（awaiting 与 buttons）与动作前不同过，当前内容已从 ts 不同的两份
-      探针里连续读到，并且 input_sent 为 False 或当前内容通过 awaits_input
-    - 超过 CHANGE_LIMIT_S 秒仍没读到与动作前不同的内容
-    - 超过 SETTLE_LIMIT_S 秒
+    提取探针中反映界面与注意力变化的部分
+    参数：
+        probe (dict): 探针内容
+    返回：
+        tuple: `(awaiting, buttons, version)`，
+            其中 `version` 来自 `attention` 投影，每次注意力变化递增 1
+    """
+    return (
+        probe["awaiting"],
+        probe["buttons"],
+        (probe.get("attention") or {}).get("version"),
+    )
+
+
+def answered(before: dict[str, Any], now: dict[str, Any]) -> bool:
+    """
+    判断游戏是否已接收动作后的输入并再次等待输入
+    参数：
+        before (dict): 动作前的探针内容
+        now (dict): 当前探针内容
+    返回：
+        bool: 双方 attention.seq 均为整数时，要求 now 的 seq 大于 before
+            （前端已接受的应答数增长）且 now 通过 awaits_input；
+            任一方缺少整数 attention.seq 时（旧版探针），退化为
+            view(now) 与 view(before) 不同且 now 通过 awaits_input
+    """
+    old, new = ((p.get("attention") or {}).get("seq") for p in (before, now))
+    if not (isinstance(old, int) and isinstance(new, int)):
+        return view(now) != view(before) and awaits_input(now)
+    return new > old and awaits_input(now)
+
+
+def prompted(before: dict[str, Any], now: dict[str, Any]) -> bool:
+    """
+    判断当前探针是否处于等待输入状态，供不发送输入的 shot 动作使用
+    参数：
+        before (dict): 动作前的探针内容（不使用）
+        now (dict): 当前探针内容
+    返回：
+        bool: now 通过 awaits_input 时为 True
+    """
+    return awaits_input(now)
+
+
+def scrolled(before: dict[str, Any], now: dict[str, Any]) -> bool:
+    """
+    判断探针视图是否相对动作前发生变化，供可能移出全部按钮的 scroll 使用
+    参数：
+        before (dict): 动作前的探针内容
+        now (dict): 当前探针内容
+    返回：
+        bool: view(now) 与 view(before) 不同时为 True
+    """
+    return view(now) != view(before)
+
+
+def wait_for_probe_change(state, before, until=answered):
+    """
+    动作后每隔 POLL_INTERVAL_S 轮询探针，满足任一条件即返回：
+    探针显示窗口已关闭（is_closed，立即返回）；两次不同 ts 写出同一 view
+    且 until(before, now) 为真；超过 CHANGE_LIMIT_S 秒仍从未读到与
+    before 不同的 view（一旦读到过不同 view，此后仅由 SETTLE_LIMIT_S
+    结束等待）；或达到 SETTLE_LIMIT_S 上限。结合前端已就绪请求与应答计数
+    seq，可区分"未受理"与"新页外观相同"（如空存档翻页），
+    并避免读档途中误截旧确认页
     参数：
         state (dict): 实例状态
         before (dict): 动作前的探针内容
-        input_sent (bool): 为 True 时第二个条件还要求当前内容通过 awaits_input
+        until (Callable): 稳定判据，默认 answered
     """
     start = time.monotonic()
     changed = False
-    # 读到当前内容的第一份探针，内容一变就换成新读到的那份。
-    # 之后读到的探针 ts 与它不同，说明探针又写出了一次相同的内容。
     first_seen: dict[str, Any] | None = None
     while True:
         now = read_probe(state)
         if is_closed(now):
             return
-        view = (now["awaiting"], now["buttons"])
-        changed = changed or view != (before["awaiting"], before["buttons"])
-        if first_seen is None or view != (
-            first_seen["awaiting"],
-            first_seen["buttons"],
-        ):
+        changed = changed or view(now) != view(before)
+        if first_seen is None or view(now) != view(first_seen):
             first_seen = now
-        elif (
-            changed
-            and now["ts"] != first_seen["ts"]
-            and (not input_sent or awaits_input(now))
-        ):
+        elif now["ts"] != first_seen["ts"] and until(before, now):
             return
         elapsed = time.monotonic() - start
         if elapsed > SETTLE_LIMIT_S or (
@@ -260,18 +309,21 @@ def describe_keys(probe):
     return f"{head}\nvisible ({len(visible)}): {' '.join(visible)}"
 
 
-def act(state, description, label, before, input_sent=True):
+def act(state, description, label, before, until=answered):
     """
-    动作之后的统一收尾：等重绘、截帧、记日志、打印帧与按键；等待后若探针表明游戏已关闭
-    （窗口已销毁），则不截帧，actions.log 第三列记为 closed，并打印未截帧与关闭态按键行
+    动作之后的统一收尾：等重绘、截帧、记日志、打印帧与按键；
+    等待后若探针表明游戏已关闭（窗口已销毁），则不截帧，
+    actions.log 第三列记为 closed，并打印未截帧与关闭态按键行
     参数：
         state (dict): 实例状态
         description (str): 写进 actions.log 的动作描述
         label (str): 帧文件名标签
         before (dict): 动作前的探针内容
-        input_sent (bool): 传给 wait_for_probe_change；scroll 传 False（滚动可能移出全部按钮）
+        until (Callable): 传给 wait_for_probe_change 的结束条件；
+            type、click 与 advance 用 answered，shot 用 prompted，
+            scroll 用 scrolled
     """
-    wait_for_probe_change(state, before, input_sent)
+    wait_for_probe_change(state, before, until)
     after = read_probe(state)
     frame = None if is_closed(after) else shot(state, label)
     # 描述里的换行、制表符等控制字符按 JSON 字符串内部的写法写成转义（如 \n、\t）。
@@ -372,7 +424,7 @@ def main():
             f"游戏窗口已关闭，无法执行 {args.action}。\n{describe_keys(probe)}"
         )
     elif args.action == "shot":
-        act(state, f"shot {args.label}", args.label, probe)
+        act(state, f"shot {args.label}", args.label, probe, prompted)
     elif args.action == "type":
         awaiting = probe["awaiting"]
         if awaiting != "text" and (
@@ -409,7 +461,7 @@ def main():
             f"scroll {args.direction} {args.notches}",
             f"scroll-{args.direction}",
             probe,
-            input_sent=False,
+            scrolled,
         )
     elif args.action == "advance":
         # 等待提示时，点中日志里按钮的左键不会结束等待。输入框在日志区外，上面没有按钮。

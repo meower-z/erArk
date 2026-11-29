@@ -2,9 +2,10 @@
 """
 Tk 取证启动器与只读探针。不要直接运行，由 tk_game.py 调用。
 
-固定随机种子后运行当前目录 game.py。窗口打开时每 300ms 原子写入
-ERARK_PROBE_JSON；TkFrontend.run 返回（主循环结束）且前端注意力为
-"closed" 时不读任何 Tk 控件补写一次终态快照（awaiting 与 input 为 null，
+固定随机种子（含 player_pick.ui_random）后运行当前目录 game.py。
+窗口打开时每 300ms 原子写入 ERARK_PROBE_JSON；
+TkFrontend.run 返回（主循环结束）且前端注意力为 "closed" 时
+不读任何 Tk 控件补写一次终态快照（awaiting 与 input 为 null，
 buttons 为 {}）：
   buttons    可见按钮 {返回值: [x, y]}，取首字符中心换算为窗口内坐标
   awaiting   由 TkFrontend.attention 派生：选项编号列表、"wait"、"text" 或 null
@@ -223,13 +224,39 @@ def _mainloop(self, *args, **kwargs):
     return _real_mainloop(self, *args, **kwargs)
 
 
-if __name__ == "__main__":
-    seed = int(os.environ["ERARK_SEED"])
-    sys.meta_path.insert(
-        0, _ModuleHook("Script.Frontend.Tk.app", _record_frontend)
-    )
-    tkinter.Misc.mainloop = _mainloop
+def _on_load(name, record):
+    """
+    在模块加载完成后调用一次回调：若已在 sys.modules 中则立即调用，
+    否则向 sys.meta_path 首位插入一次性 _ModuleHook 等待加载完成
+    参数：
+        name (str): 目标模块全名
+        record (Callable): 模块加载完成后执行的回调
+    """
+    module = sys.modules.get(name)
+    if module is None:
+        sys.meta_path.insert(0, _ModuleHook(name, record))
+    else:
+        record(module)
+
+
+def seed_all(seed):
+    """
+    统一设定 random、numpy.random 与 player_pick.ui_random 的随机种子，
+    使同种子启动在借书、烹饪答题、公务事件选项、地图提示和五子棋等界面
+    呈现一致内容；ui_random 在模块加载完成或已加载时立即设种
+    参数：
+        seed (int): 随机种子
+    """
     random.seed(seed)
     numpy.random.seed(seed)
+    _on_load(
+        "Script.Modules.tk_ui.player_pick", lambda m: m.ui_random.seed(seed)
+    )
+
+
+if __name__ == "__main__":
+    _on_load("Script.Frontend.Tk.app", _record_frontend)
+    tkinter.Misc.mainloop = _mainloop
+    seed_all(int(os.environ["ERARK_SEED"]))
     sys.path.insert(0, str(Path.cwd()))
     runpy.run_path("game.py", run_name="__main__")
