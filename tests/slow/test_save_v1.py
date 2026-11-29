@@ -3,14 +3,13 @@
 新游戏存进当前版本，再读再存
 ============================
 开新游戏（SlowTestCase.setUp），存档目录换成临时目录。
-- 等待 60 分钟。在动力系统管理面板里把一个区块的供电策略调高一档，再加一台 L1 蓄电池。
-  在基建面板里把访客区升到 2 级，再存进新存档。save.json 里有 Fraction 的标签、base.power、
-  base.facility_level、base.food_shelves、base.work 与 base.tallies。
-  读回这个存档，内核状态的 JSON 与存档前相同。
-- 存档之后接着玩 60 分钟，与读回存档后接着玩 60 分钟（随机数同样重设）比较。内核状态、花名册顺序、
-  全部角色的生理需求、开始的行动序列与随机数状态都相同。
-- 读回后再存一次，save.json（除 head 外）与上一次相同。再读一次，内核状态与存档前相同。
-- save.json 截断，以及旧槽位的文件 "2" 截断或换成另一次存档的标记时，读档抛 SaveRefused，错误里有存档id。
+- 等待 60 分钟，调高一个区块供电策略并加一台 L1 蓄电池，把访客区升到 2 级后存档。
+  save.json 含 Fraction 标签、base.power、base.facility_level、base.food_shelves 与
+  base.tallies，不含 base.work。读回后内核状态的 JSON 与存档前相同。
+- 存档后接着玩 60 分钟与读回后接着玩 60 分钟（随机数同重设）比较，内核状态、花名册顺序、
+  全部角色生理需求、开始行动序列与随机数状态均相同。
+- 读回后再存一次，save.json（除 head 外）与上一次相同，再读内核状态不变。
+- save.json 截断，以及旧槽位文件 "2" 截断或换成另一次存档标记时，读档抛 SaveRefused 且含存档id。
 """
 
 import hashlib
@@ -171,8 +170,9 @@ class SaveV1Test(SlowTestCase):
         self.assertIn(power.PLANT, first_file["data"], "文件 2 里有动力设施")
         self.assertIn(facility.LEVEL, first_file["data"], "文件 2 里有设施等级")
         self.assertIn(economy.SHELVES, first_file["data"], "文件 2 里有货架")
-        work = game("Script.Modules.domains.work")
-        self.assertIn(work.KEY, first_file["data"], "文件 2 里有岗位名册")
+        self.assertNotIn(
+            "base.work", first_file["data"], "文件 2 里不含岗位名册"
+        )
         tallies = game("Script.Modules.domains.tallies")
         self.assertIn(tallies.KEY, first_file["data"], "文件 2 里有每日计数")
 

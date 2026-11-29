@@ -4,7 +4,8 @@
 """
 
 from Script.Kernel import core
-from Script.Modules.domains import economy, location, warehouse, work
+from Script.Modules.domains import chara_life, economy, location, roster
+from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import resource_exchange_service as svc
 from Script.Modules.gameplay_resolution import trade_service, working
 from tests import chara_abilities as ca
@@ -24,7 +25,8 @@ MONEY = 1
 BACKEND_RUN = """
 from Script.Config import normal_config
 from Script.Kernel import core
-from Script.Modules.domains import economy, identity, warehouse, work
+from Script.Modules.domains import chara_life, economy, identity, roster
+from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import resource_exchange_service as svc
 from Script.Modules.gameplay_resolution import working
 from tests import chara_abilities, kernel_data
@@ -38,7 +40,9 @@ def scenario():
     with working.based_on(core.state()):
         warehouse.start({})
         warehouse.set_extra_modules(5)
-        work.set_rosters({economy.TRADER_WORK: [1, 2, 9]})
+        for cid in (1, 2, 9):
+            roster.add(cid)
+            chara_life.work_type.set(cid, economy.TRADER_WORK)
         chara_abilities.ability(2)[40] = 7
         warehouse.set(1, 10 ** 7)
         warehouse.set(11, 40)
@@ -68,6 +72,17 @@ payload["switched"] = scenario()
 """ 在拦截界面与结算模块的子进程中调用服务公开接口的测试脚本。 """
 
 
+def traders(*cids: int) -> None:
+    """
+    将给定角色编号加入在编名册并设岗位为资源交易员（111）。
+    Keyword arguments:
+    cids -- int，要设为交易员的角色编号
+    """
+    for cid in cids:
+        roster.add(cid)
+        chara_life.work_type.set(cid, economy.TRADER_WORK)
+
+
 class ExchangeCase(FastTestCase):
     """资源交易服务测试基类，准备测试角色、仓储扩展模块与临时写缓冲。"""
 
@@ -82,7 +97,7 @@ class ExchangeCase(FastTestCase):
 
     def hire(self) -> None:
         """配置 1、2 号干员为交易员，任命 1 号为材料主交易员并设话术。"""
-        work.set_rosters({economy.TRADER_WORK: [1, 2]})
+        traders(1, 2)
         economy.set_main_trader("材料", 1)
         ca.ability(1)[40] = 10
         ca.ability(2)[40] = 20
@@ -138,7 +153,7 @@ class QuoteTest(ExchangeCase):
         self.assertEqual((empty.main_id, empty.main_name), (0, None))
         self.assertEqual((empty.main_bonus, empty.sub_names), (0.0, ()))
         self.hire()
-        work.set_rosters({economy.TRADER_WORK: [1, 2, 9]})
+        traders(1, 2, 9)
         quote = svc.quote(PLAIN, 0)
         self.assertEqual((quote.main_id, quote.main_name), (1, "主交易员"))
         self.assertEqual(quote.sub_names, ("副交易员",))
@@ -232,7 +247,7 @@ class RosterTest(ExchangeCase):
     def test_rows_and_other_traders(self) -> None:
         """验证名册跳过无与货币、标出空缺与副交易员话术并跳过缺失角色。"""
         self.hire()
-        work.set_rosters({economy.TRADER_WORK: [1, 2, 9]})
+        traders(1, 2, 9)
         roster = svc.roster()
         rows = dict(roster.rows)
         self.assertEqual(roster.count, 3)
@@ -245,7 +260,7 @@ class RosterTest(ExchangeCase):
 
     def test_main_trader_toggles_and_clears(self) -> None:
         """验证主交易员忽略非交易员、支持任命撤销清空，候选排除角色 0。"""
-        work.set_rosters({economy.TRADER_WORK: [1]})
+        traders(1)
         svc.toggle_main_trader("药剂", 2)
         self.assertEqual(economy.main_trader("药剂"), 0)
         svc.toggle_main_trader("药剂", 1)
@@ -255,7 +270,7 @@ class RosterTest(ExchangeCase):
         economy.set_main_trader("香水", 1)
         svc.clear_main_trader("香水")
         self.assertEqual(economy.main_trader("香水"), 0)
-        work.set_rosters({economy.TRADER_WORK: [0, 1]})
+        traders(0, 1)
         self.assertEqual(svc.candidates(), [1])
 
 

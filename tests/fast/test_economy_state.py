@@ -10,8 +10,8 @@
   地摊小贩进 3 份零食或饮料，品质 1 到 8。
   拿走的食物带着货架上的 uid、食谱、品质与食谱名，没有制作者。货架上不再有它，再拿时为 None。
   货架上食谱与食物的先后经过 kernel_state 的编码与解码不变。
-- 交易员：名单是职位为交易员的干员，按已招募干员集合的遍历顺序排列。
-  刷新岗位后，不是交易员的主交易员与不存在的角色改为空缺。
+- 交易员：名单是职位为交易员的在编干员，按角色id升序排列。
+  刷新岗位后，不是交易员的主交易员与不存在的角色置为空缺。
 - 读档：罗德岛对象带着旧经济属性时，值写进 GameState，属性从对象上删掉。之后角色换id，主交易员跟着换。
   对象上没有这些属性时什么也不写。
 - 自检 ISLAND-15（主交易员）、ISLAND-24（自动交易设置）与 ISLAND-32（已开放商店）对合法值不报，对违规值报。
@@ -23,7 +23,7 @@ import uuid
 from Script.Config import game_config
 from Script.Design import basement
 from Script.Kernel import core
-from Script.Modules.domains import economy, roster, warehouse, work
+from Script.Modules.domains import economy, roster, warehouse
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.System.Cooking_System import cooking
@@ -190,11 +190,12 @@ class EconomyStateTest(FastTestCase):
         )
 
     def test_trader_order_follows_recruits(self) -> None:
-        """已招募干员是 1 到 39 与 1050，其中 3 与 1050 是交易员：交易员名单按已招募干员集合的遍历顺序排列"""
-        roster.set_active({*range(1, 40), 1050})
-        work.set_rosters({economy.TRADER_WORK: [1050, 3]})
-        expected = [cid for cid in roster.active() if cid in (3, 1050)]
-        self.assertEqual(economy.trade_operator_ids(), expected)
+        """在编干员 {3, 1050} 均为交易员，集合遍历顺序为 [1050, 3]，交易员名单按角色id升序返回 [3, 1050]"""
+        roster.set_active({3, 1050})
+        for cid in (1050, 3):
+            chara_life.work_type.set(cid, economy.TRADER_WORK)
+        self.assertEqual(list(roster.active()), [1050, 3])
+        self.assertEqual(economy.trade_operator_ids(), [3, 1050])
 
     def old_island(self) -> LegacyObject:
         """

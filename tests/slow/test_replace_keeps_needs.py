@@ -40,8 +40,6 @@ NEEDS = {
 """ 旧角色的十四项数值。版本 1 的存档用例里，其中十项是旧角色对象的属性，GS1_NEEDS 的四项写进 body.needs """
 GS1_NEEDS = ("tired", "hunger", "urine", "milk")
 """ 版本 1 旧存档里已在 GameState（文件 "2"）里的四项 """
-OTHER = 99999
-""" 名册里不参与替换的另一个角色id """
 
 
 def game(name: str) -> ModuleType:
@@ -128,17 +126,16 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
             mains = power.plant()["main_operators"]
         self.assertEqual(mains, (0, self.new, 0, 0))
 
-    def test_roster_and_warden_follow_id(self) -> None:
-        """旧角色在招聘专员名册里、也是监狱长时，角色替换后名册里的位置与监狱长都是新id"""
+    def test_warden_follows_id(self) -> None:
+        """监狱长是旧角色时，角色替换后监狱长是新id"""
         core = game("Script.Kernel.core")
         work = game("Script.Modules.domains.work")
         working = game("Script.Modules.gameplay_resolution.working")
         with working.based_on(core.state()):
-            work.set_rosters({work.HR_WORK: [OTHER, self.old]})
             work.set_warden(self.old)
             self.replace()
-            got = (work.roster(work.HR_WORK), work.warden())
-        self.assertEqual(got, ((OTHER, self.new), self.new))
+            got = work.warden()
+        self.assertEqual(got, self.new)
 
     def test_old_save_copies_attributes(self) -> None:
         """旧存档：旧角色对象上的属性抄到新角色对象上"""

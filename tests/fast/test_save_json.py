@@ -2,13 +2,14 @@
 """
 单文件存档测试（save.json）
 ===========================
-- 存档只写出 save.json，版本为当前版本且含存档头；先对临时文件 fsync 再经 os.replace 替换，
+- 存档只写出 save.json，版本为当前版本且含存档头。先对临时文件 fsync 再经 os.replace 替换，
   写入出错时保留原 save.json 不变。
 - 覆盖写入旧槽位后，删除该槽位的文件 "0"、"1" 与 "2"。
-- index.slots 列出 save.json 槽位及同时含 "0" 和 "1" 的旧槽位；
+- index.slots 列出 save.json 槽位及同时含 "0" 和 "1" 的旧槽位。
   index.head 读取两种槽位并给出 GameTime 与 datetime。
 - 非 UTF-8 JSON、非对象、缺整型 version 或 dict 类型 head、版本高于当前版本或低于 28、
-  存档头时间缺失或无效的 save.json 均抛 SaveRefused 且消息含槽位名。
+  版本 28 升级数据损坏、缺 characters 或存档头时间缺失与无效的 save.json 均抛 SaveRefused
+  且消息含槽位名。
 - 同一存档按 save.json 与按版本 27 旧槽位读回，得到的内核状态相同。
 - 读取版本 0 或版本 27 的旧槽位不修改其任何文件，也不写出 save.json。
 """
@@ -25,7 +26,7 @@ from unittest import mock
 from Script.Core import save_handle
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.domains import country, playthrough, roster
+from Script.Modules.domains import country, playthrough, production, roster
 from Script.Modules.save_load import index, kernel_state, upgrade
 from tests import chara_projection, kernel_data, legacy_save
 from tests.fast.base import FastTestCase
@@ -80,11 +81,11 @@ class SaveJsonTest(FastTestCase):
             json.dump(data, f, ensure_ascii=False)
 
     def test_save_writes_only_save_json(self) -> None:
-        """槽位只含 save.json，版本为 28 且等于 upgrade.CURRENT，存档头含游戏时间与存档时间"""
+        """槽位只含 save.json，版本为 29 且等于 upgrade.CURRENT，存档头含游戏时间与存档时间"""
         save_handle.establish_save(SLOT)
         self.assertEqual(os.listdir(index.path(SLOT)), [index.SAVE_FILE])
         data = index.document(SLOT)
-        self.assertEqual((data["version"], upgrade.CURRENT), (28, 28))
+        self.assertEqual((data["version"], upgrade.CURRENT), (29, 29))
         self.assertNotIn(kernel_state.TOKEN, data)
         head = index.head(SLOT)
         self.assertEqual(
@@ -166,6 +167,10 @@ class SaveJsonTest(FastTestCase):
             "no head": lambda d: d.pop("head"),
             "head list": lambda d: d.update(head=[]),
             "no characters": lambda d: d.pop("characters"),
+            "v28 no data": lambda d: (d.update(version=28), d.pop("data")),
+            "v28 bad lines": lambda d: d.update(
+                version=28, data={**d["data"], production.KEY: {"assembly": 5}}
+            ),
         }
         for name, change in cases.items():
             with self.subTest(name):

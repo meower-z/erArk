@@ -163,12 +163,9 @@ class TestOldSaveAgeAndBodyType(SlowTestCase):
             scene_of(mother.cid),
             "存档前102的孩子在母亲所在的场景里",
         )
-        # 学生岗在职业名单里，分到宿舍床位（旧规则下长成102时上线所做的）
+        # 分到宿舍床位（旧规则下长成 102 时上线所做的）
         from Script.System.Dormitory_System import common as dormitory_common
 
-        work = importlib.import_module("Script.Modules.domains.work")
-        students = [*work.roster(152), id_dict["d102"]]
-        kd.written(work.set_rosters, {**work.rosters(), 152: students})
         kd.written(
             dormitory_common.new_character_get_dormitory, id_dict["d102"]
         )

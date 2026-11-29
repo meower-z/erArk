@@ -49,7 +49,8 @@ with contextlib.redirect_stdout(io.StringIO()):
     character_config.init_character_tem_data()
 from Script.Core import get_text
 from Script.Kernel import core
-from Script.Modules.domains import abilities, facility, identity, recruit, work
+from Script.Modules.domains import abilities, chara_life, facility, identity
+from Script.Modules.domains import recruit, roster, work
 from Script.Modules.gameplay_resolution import recruit_service as svc, working
 core.reset_state(core.GameState(0, MappingProxyType({}), MappingProxyType({})))
 out = {}
@@ -60,7 +61,9 @@ with working.based_on(core.state()):
             abilities.talent(cid)[talent_id] = 0
     abilities.ability(5)[40] = 2
     abilities.ability(7)[40] = 4
-    work.set_rosters({work.HR_WORK: (5, 7)})
+    for cid in (5, 7):
+        roster.add(cid)
+        chara_life.work_type.set(cid, work.HR_WORK)
     facility.set_level(7, 3)
     recruit.open_lines([0, 1])
     svc.appoint_main_hr(0, 5)
@@ -112,6 +115,11 @@ class RecruitCase(FastTestCase):
         self.places = sorted(game_config.config_birthplace)[:2]
         self.jobs = sorted(game_config.config_profession)[:2]
         self.races = sorted(game_config.config_race)[:2]
+
+    def staff(self, *cids: int) -> None:
+        """将 cids 中角色的工作类型设为招募专员（work.HR_WORK）。"""
+        for cid in cids:
+            chara_life.work_type.set(cid, work.HR_WORK)
 
     def traits(self, cid: int, pick: int) -> None:
         """按 pick 为角色 cid 设置四项基础特征、清零素质 121，并启用对应年龄、胸部与臀部素质。"""
@@ -264,7 +272,7 @@ class HrTest(RecruitCase):
     def test_sub_staff_skip_mains_by_speech_level(self) -> None:
         """断言 sub_hr_ids 排除主专员，按话术等级降序排列并在同级时保持名册顺序。"""
         first, second, main, third = self.ids
-        work.set_rosters({work.HR_WORK: (first, second, main, third)})
+        self.staff(first, second, main, third)
         for cid, level in zip(self.ids, (1, 5, 3, 5), strict=True):
             abilities.ability(cid)[40] = level
         recruit.open_lines([0])
@@ -274,7 +282,7 @@ class HrTest(RecruitCase):
     def test_appoint_only_staff_and_toggle(self) -> None:
         """断言 appoint_main_hr 忽略非人事名册角色，并支持任命、换线与重复点击撤销。"""
         staff, outsider = self.ids[:2]
-        work.set_rosters({work.HR_WORK: (staff,)})
+        self.staff(staff)
         recruit.open_lines([0, 1])
 
         def mains() -> list[int]:
