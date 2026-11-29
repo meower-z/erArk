@@ -155,7 +155,8 @@ class OverviewTest(BasementCase):
 
     def test_staff_text_counts_rosters_teams_and_prisoners(self) -> None:
         """验证 staff_text 正确统计岗位人数、外勤干员数与囚犯数。"""
-        put(work.set_rosters, {21: [1, 2], 22: [3]})
+        for cid, job in ((1, 21), (2, 21), (3, 22)):
+            put(chara_life.work_type.set, cid, job)
         self.assertEqual(
             overview.staff_text("工程部"), "  检修工程师 — 2  铁匠 — 1"
         )
@@ -178,7 +179,8 @@ class OverviewTest(BasementCase):
 
     def test_roster_names_or_none(self) -> None:
         """验证部门详情列出岗位在岗姓名、读者数及空岗位的暂无文案。"""
-        put(work.set_rosters, {101: [1, 3]})
+        for cid in (1, 3):
+            put(chara_life.work_type.set, cid, 101)
         text = overview.department_text("图书馆")
         self.assertIn("当前正在工作的图书馆管理员： 甲 丙", text)
         self.assertIn("当前读者人数：0 人", text)
@@ -337,7 +339,7 @@ class WorkAssignmentTest(BasementCase):
     """验证 work_assignment_service 分组、选项判定与岗位写入。"""
 
     def test_groups_skip_visitors_and_prisoners(self) -> None:
-        """验证 refresh_groups 刷新名册并跳过访客与被监禁干员。"""
+        """验证 refresh_groups 只读汇总可排班干员分组，并跳过访客与被监禁干员。"""
         put(chara_life.work_type.set, 1, SMITH)
         put(chara_life.work_type.set, 2, SMITH)
         chara_abilities.ability(1)[48] = 3

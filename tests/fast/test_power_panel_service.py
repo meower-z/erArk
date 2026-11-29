@@ -16,7 +16,7 @@ from Script.Core import flow_handle
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, location, power, power_supply
-from Script.Modules.domains import warehouse, work
+from Script.Modules.domains import chara_life, roster, warehouse
 from Script.Modules.gameplay_resolution import power_panel_service as svc
 from Script.Modules.gameplay_resolution import working
 from Script.UI.Moudle import draw
@@ -51,8 +51,8 @@ with contextlib.redirect_stdout(io.StringIO()):
     game_config.init()
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.domains import facility, identity, location, power
-from Script.Modules.domains import warehouse, work
+from Script.Modules.domains import chara_life, facility, identity, location
+from Script.Modules.domains import power, roster, warehouse, work
 from Script.Modules.gameplay_resolution import power_panel_service as svc
 from Script.Modules.gameplay_resolution import working
 start = game_time.minutes(datetime.datetime(2020, 5, 3))
@@ -63,7 +63,9 @@ with working.based_on(core.state()):
     identity.put(identity.Identity(0, name="player"))
     identity.put(identity.Identity(7, name="op"))
     facility.set_level(1, 3)
-    work.set_rosters({power.OPERATOR_WORK: (0, 7)})
+    for cid in (0, 7):
+        roster.add(cid)
+        chara_life.work_type.set(cid, power.OPERATOR_WORK)
     power.set_plant(aux_reactors=3, clean=(0, 0, 0), batteries=(0, 0, 0),
                     main_operators=(7, 0, 0, 0))
     warehouse.add(svc.FUEL, 1)
@@ -116,8 +118,10 @@ class PowerPanelCase(FastTestCase):
         kernel_data.set_facility_level(1, value)
 
     def roster(self, *ids: int) -> None:
-        """将供能调控员岗位（工作类型 11）名单设为角色编号 ids。"""
-        work.set_rosters({power.OPERATOR_WORK: ids})
+        """将 ids 中的角色加入在编名册，并将各自岗位设为供能调控员（工作类型 11）。"""
+        for cid in ids:
+            roster.add(cid)
+            chara_life.work_type.set(cid, power.OPERATOR_WORK)
 
 
 class ZoneTest(PowerPanelCase):
@@ -171,25 +175,22 @@ class OperatorTest(PowerPanelCase):
         )
 
     def test_assistants_skip_main_operators(self) -> None:
-        """验证 assistants 排除主调控员并在四槽全满时将玩家显示为 (未知)。"""
+        """验证 assistants 排除主调控员与 0 号玩家，四槽全满时同样只返回其余在编调控员。"""
         self.roster(2, 0, 1)
         abilities.ability(0)[48] = 1
         abilities.ability(2)[48] = 5
         for mains, expected in (
             ((1, 0, 0, 0), [svc.Operator(2, "乙", 5)]),
-            (
-                (1, 1, 1, 1),
-                [svc.Operator(2, "乙", 5), svc.Operator(0, "(未知)", 1)],
-            ),
+            ((1, 1, 1, 1), [svc.Operator(2, "乙", 5)]),
         ):
             with self.subTest(mains=mains):
                 power.set_plant(main_operators=mains)
                 self.assertEqual(svc.assistants(), expected)
 
     def test_candidates_leave_out_player(self) -> None:
-        """验证 candidates 按名册顺序返回候选干员并排除玩家编号 0。"""
+        """验证 candidates 按角色编号升序返回供能调控员候选列表，并排除 0 号玩家。"""
         self.roster(2, 0, 1)
-        self.assertEqual(svc.candidates(), [2, 1])
+        self.assertEqual(svc.candidates(), [1, 2])
 
     def test_name_falls_back_to_id(self) -> None:
         """验证 chara_name 对玩家返回空串、已知角色返回姓名、缺失角色回退干员编号。"""
