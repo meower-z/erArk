@@ -59,7 +59,7 @@ from tests.world import MinimalWorld
 world = MinimalWorld.load()
 from Script.Modules.domains import achievement, playthrough
 from Script.Modules.gameplay_resolution import achievement_service
-from Script.UI.Flow import creator_character_flow
+from Script.Modules.gameplay_resolution import new_game_service
 from Script.UI.Moudle import draw
 from tests import kernel_data
 shown = []
@@ -67,8 +67,8 @@ draw.WaitDraw.draw = lambda self: shown.append([self.style, self.text])
 world.chara(0, "博士")
 with kernel_data.writing():
     playthrough.set_game_round(1)
-    creator_character_flow.first_bonus_and_setting_updata()
-    creator_character_flow.game_start()
+    new_game_service.first_bonus_and_setting_updata()
+    new_game_service.game_start()
     done = [achievement.done(1), achievement.done(2)]
 want = [["gold_enrod", achievement_service.unlocked_text(1)]]
 out = {"done": done, "gold": [s for s in shown if s[0] == "gold_enrod"]}
@@ -186,7 +186,7 @@ class VehicleBuyTest(NoticeCase):
 
 
 class GameStartTest(FastTestCase):
-    """新游戏初始化入口（creator_character_flow.game_start）周目成就结算的单元测试。"""
+    """新游戏初始化入口（new_game_service.game_start）周目成就结算的单元测试。"""
 
     def test_game_start_unlocks_round_achievement(self) -> None:
         """验证子进程执行第 1 周目 game_start 解锁成就 1、不解锁成就 2 并绘制金色提示。"""

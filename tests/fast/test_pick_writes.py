@@ -9,9 +9,7 @@
 - 指令判定失败换成失败行为时，开始门丢弃选择期间的写入与打断。
 """
 
-import sys
 from collections.abc import Mapping
-from types import SimpleNamespace
 from unittest import mock
 
 from Script.Kernel import core
@@ -21,6 +19,7 @@ from Script.Modules.gameplay_resolution import (
     actions,
     edits,
     intent,
+    new_round_inherit_service,
     plan_queue,
     working,
 )
@@ -151,19 +150,18 @@ class ResetInPickTest(PickCase):
     """玩家选择块内启动新周目的测试"""
 
     def setUp(self) -> None:
-        """用计数且可配置失败的替身替换 new_round 面板，并加载内核模块"""
+        """用计数且可配置失败的替身替换新周目后端 build，并加载内核模块"""
         super().setUp()
         self.broken = False
         self.setups = 0
 
-        def setup(inherit: object) -> None:
+        def build(inherit: object) -> None:
             self.setups += 1
             if self.broken:
-                raise RuntimeError("setup")
+                raise RuntimeError("build")
 
-        panel = SimpleNamespace(setup=setup)
         self.enterContext(
-            mock.patch.dict(sys.modules, {"Script.UI.Panel.new_round": panel})
+            mock.patch.object(new_round_inherit_service, "build", build)
         )
         core.load(load_order.LOAD_ORDER)
         self.before = core.state()

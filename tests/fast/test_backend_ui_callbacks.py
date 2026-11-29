@@ -12,6 +12,7 @@ from Script.Design import attr_calculation
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import playthrough
+from Script.Modules.gameplay_resolution import new_round_inherit_service
 from Script.Modules.save_load import reset
 from Script.UI.Moudle import draw
 from tests import kernel_data
@@ -87,16 +88,40 @@ class BackendUiCallbacksTest(FastTestCase):
             self.assertEqual(seen, [self.text])
             self.assertEqual(self.drawn, [])
 
+    def test_frontend_registers_only_panel(self) -> None:
+        """验证加载游戏模块后 reset 前端步骤注册表仅包含 panel"""
+        self.assertEqual(set(reset._frontend), {"panel"})
+
     def test_frontend_step_missing_raises(self) -> None:
-        """验证未登记前端步骤时，new_round 原因的 Reset 会抛出含 new_round 的 RuntimeError"""
+        """验证新周目 Reset 缺 panel 登记时在 build 前报 RuntimeError 且不改变内核状态"""
+        before = core.state()
         empty = core.GameState(
-            core.state().clock, MappingProxyType({}), MappingProxyType({})
+            before.clock, MappingProxyType({}), MappingProxyType({})
         )
+        build = mock.MagicMock()
         with (
+            mock.patch.object(new_round_inherit_service, "build", build),
             mock.patch.object(reset, "_frontend", {}),
-            self.assertRaisesRegex(RuntimeError, "new_round"),
+            self.assertRaisesRegex(RuntimeError, "panel"),
         ):
             core.reset_state(empty, {"cause": "new_round", "inherit": {}})
+        build.assert_not_called()
+        self.assertIs(core.state(), before)
+
+    def test_new_round_rejects_non_mapping_inherit(self) -> None:
+        """验证新周目 inherit 非映射时在 build 前报 TypeError 且不改变内核状态"""
+        before = core.state()
+        empty = core.GameState(
+            before.clock, MappingProxyType({}), MappingProxyType({})
+        )
+        build = mock.MagicMock()
+        with (
+            mock.patch.object(new_round_inherit_service, "build", build),
+            self.assertRaises(TypeError),
+        ):
+            core.reset_state(empty, {"cause": "new_round", "inherit": (1,)})
+        build.assert_not_called()
+        self.assertIs(core.state(), before)
 
     def test_missing_panel_stops_load_before_install(self) -> None:
         """验证读档 Reset 缺 panel 登记时在 install_save 前报 RuntimeError 且不改变内核状态"""
@@ -107,7 +132,7 @@ class BackendUiCallbacksTest(FastTestCase):
         install = mock.MagicMock()
         with (
             mock.patch.object(save_handle, "install_save", install),
-            mock.patch.object(reset, "_frontend", {"new_round": mock.Mock()}),
+            mock.patch.object(reset, "_frontend", {}),
             self.assertRaisesRegex(RuntimeError, "panel"),
         ):
             core.reset_state(empty, {"cause": "load", "save": "1"})

@@ -7,8 +7,7 @@ Reset 的步骤：save_load.reset 的输入钩子按 why["cause"] 依次运行�
 - 启动、改时钟与其他原因不运行任何步骤，换入的 GameState 原样交给内核。
 """
 
-import sys
-from types import MappingProxyType, SimpleNamespace
+from types import MappingProxyType
 from unittest import mock
 
 from Script.Core import constant, save_handle
@@ -16,6 +15,7 @@ from Script.Design import character_behavior
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.gameplay_resolution import actions
+from Script.Modules.gameplay_resolution import new_round_inherit_service
 from Script.Modules.save_load import reset
 from tests.fast.base import FastTestCase
 from Script.UI.Moudle import view
@@ -25,7 +25,7 @@ class ResetStepsTest(FastTestCase):
     """每种原因运行的步骤与顺序"""
 
     def setUp(self) -> None:
-        """步骤的目标换成记下调用的替身（新周目面板不在快速层导入），载入游戏的模块"""
+        """将含新周目后端 build 在内的各步骤目标替换为记录调用的替身，并载入游戏模块"""
         super().setUp()
         self.calls: list[str] = []
 
@@ -42,12 +42,9 @@ class ResetStepsTest(FastTestCase):
             (save_handle, "repair_installed"),
             (actions, "project"),
             (character_behavior, "settle_player_target"),
+            (new_round_inherit_service, "build"),
         ):
             self.enterContext(mock.patch.object(module, name, record(name)))
-        panel = SimpleNamespace(setup=record("setup"))
-        self.enterContext(
-            mock.patch.dict(sys.modules, {"Script.UI.Panel.new_round": panel})
-        )
         core.load(load_order.LOAD_ORDER)
 
     def run_cause(self, why: core.Data) -> list[str]:
@@ -82,7 +79,7 @@ class ResetStepsTest(FastTestCase):
             ),
             (
                 {"cause": "new_round", "inherit": {}},
-                ["setup", "project"],
+                ["build", "project"],
             ),
             ({"cause": "new_game"}, ["project"]),
             ({"cause": "boot"}, []),
