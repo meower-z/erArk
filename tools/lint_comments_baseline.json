@@ -165,7 +165,7 @@
   "Script/UI/Panel/mod_panel.py": 16,
   "Script/UI/Panel/navigation_panel.py": 26,
   "Script/UI/Panel/read_book_panel.py": 3,
-  "Script/UI/Panel/see_instruct_panel.py": 40,
+  "Script/UI/Panel/see_instruct_panel.py": 30,
   "Script/UI/Panel/see_item_info_panel.py": 17,
   "Script/UI/Panel/see_save_info_panel.py": 15,
   "Script/UI/Panel/sleep_panel.py": 17,
