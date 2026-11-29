@@ -6,7 +6,7 @@ from Script.Core import get_text, constant
 from Script.Config import game_config, normal_config
 from Script.Design import handle_premise, map_handle
 from Script.Modules.domains import flags, maintenance, physical_exam, production
-from Script.Modules.domains import abilities, chara_life, diplomacy, inventory
+from Script.Modules.domains import chara_life, diplomacy, inventory
 from Script.Modules.domains import economy, facility, official, power, warehouse
 from Script.Modules.domains import fridge, recruit, roster, tallies, work
 from Script.Modules.domains import identity
@@ -221,22 +221,11 @@ def update_work_people() -> None:
     """
     刷新各干员的职位和当前正在工作的干员
     """
-    from Script.System.Medical_System import medical_constant, medical_service
-
     # 各岗位的干员名单，按遍历在编干员的顺序重建
     rosters: dict[int, list[int]] = {}
     warden_id = work.warden()
     # 重置各岗位当前人员名单，后续按在编角色重建
     line_workers: dict[str, list[int]] = {kind: [] for kind in production.KINDS}
-
-    clinic_doctors = []
-    hospital_doctors = []
-    clinic_power_total = 0.0
-    hospital_power_total = 0.0
-    clinic_work_id = medical_constant.MedicalDoctorProfession.CLINICIAN.value
-    hospital_work_id = (
-        medical_constant.MedicalDoctorProfession.HOSPITALIST.value
-    )
 
     # 检查各资源类型主交易员有效性
     economy.drop_invalid_traders()
@@ -274,23 +263,6 @@ def update_work_people() -> None:
                     # 名册上没有的，视为旧版本的外交官数据，改为新的邀请专员
                     chara_life.work_type.set(chara_id, 132)
 
-        if work_type == clinic_work_id:
-            clinic_doctors.append(chara_id)
-            clinic_power_total += float(
-                abilities.ability(chara_id).get(
-                    medical_constant.MEDICAL_ABILITY_ID, 0
-                )
-                or 0
-            )
-        elif work_type == hospital_work_id:
-            hospital_doctors.append(chara_id)
-            hospital_power_total += float(
-                abilities.ability(chara_id).get(
-                    medical_constant.MEDICAL_ABILITY_ID, 0
-                )
-                or 0
-            )
-
         # 如果不是检修工程师，则清空该角色的检修目标
         if work_type != 21:
             maintenance.drop_place(chara_id)
@@ -312,14 +284,6 @@ def update_work_people() -> None:
     work.set_warden(warden_id)
     for kind, cids in line_workers.items():
         production.set_workers(kind, cids)
-    clinic_doctors.sort()
-    hospital_doctors.sort()
-    medical_service.update_doctor_assignments(
-        clinic_doctors=clinic_doctors,
-        hospital_doctors=hospital_doctors,
-        clinic_power=clinic_power_total,
-        hospital_power=hospital_power_total,
-    )
 
 
 def library_reader_count() -> int:

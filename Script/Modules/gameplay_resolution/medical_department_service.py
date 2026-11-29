@@ -10,7 +10,8 @@ from types import FunctionType
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Modules.domains import identity, medical, medical_patient
-from Script.System.Medical_System import medical_constant, medical_service
+from Script.System.Medical_System import medical_constant, medical_core
+from Script.System.Medical_System import medical_service
 
 _: FunctionType = get_text._
 """ 翻译函数 """
@@ -101,16 +102,18 @@ def overview_text() -> str:
     beds = len(medical_service.get_patient_table(hospitalized=True))
     price_ratio = medical_service.get_medical_price_ratio()
     priority = medical_service.get_patient_priority_mode()
+    clinic = medical_constant.SPECIALIZATION_ROLE_CLINIC
+    hospital = medical_constant.SPECIALIZATION_ROLE_HOSPITAL
     text = _("收费系数：{0:.2f} 倍 | 接诊优先策略：{1}\n").format(
         price_ratio, medical_constant.translate_priority(priority)
     )
     text += _(
         "门诊医生：{0} 人（医疗能力总和 {1}） | 住院医生：{2} 人（医疗能力总和 {3}）\n"
     ).format(
-        len(state.clinic_doctor_ids),
-        int(state.clinic_doctor_power or 0),
-        len(state.hospital_doctor_ids),
-        int(state.hospital_doctor_power or 0),
+        len(medical_core.on_duty_doctors(clinic)),
+        medical_core.doctor_power(clinic),
+        len(medical_core.on_duty_doctors(hospital)),
+        medical_core.doctor_power(hospital),
     )
     text += _(
         "门诊排队 {0} 人 | 等待用药 {1} 人 | 住院 {2}/{3} 张床位 | 今日收入 {4} 龙门币\n"
@@ -118,7 +121,7 @@ def overview_text() -> str:
         waiting,
         medication,
         beds,
-        int(state.bed_limit),
+        medical_core.shown_bed_limit(),
         int(state.income_today),
     )
     return text

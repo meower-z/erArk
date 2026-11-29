@@ -1,8 +1,9 @@
 # -*- coding: UTF-8 -*-
-"""医疗系统核心通用工具模块
+"""
+医疗系统核心通用工具模块
 
 集中存放医疗系统中多个子模块共用的基础辅助函数，
-例如缓存对象查找、病人定位、床位与等级计算等。
+包括在岗医生与能力查询、床位计算、病人定位及收费倍率解析等。
 """
 
 from __future__ import annotations
@@ -21,8 +22,7 @@ from Script.Modules.domains import (
     warehouse,
 )
 from Script.System.Medical_System import medical_constant
-from Script.Modules.domains import abilities, country
-from Script.Modules.domains import identity
+from Script.Modules.domains import abilities, chara_life, country, roster
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 
 
@@ -205,47 +205,71 @@ def _calculate_patient_refresh_count(
     return max(int(math.floor(refresh_value)), 0)
 
 
-def _calculate_medical_bed_limit() -> int:
-    """计算当前医疗部床位上限（基础值 + 兜底当前在院人数）。
+ROLE_WORK = {
+    medical_constant.SPECIALIZATION_ROLE_CLINIC: medical_constant.MedicalDoctorProfession.CLINICIAN.value,
+    medical_constant.SPECIALIZATION_ROLE_HOSPITAL: medical_constant.MedicalDoctorProfession.HOSPITALIST.value,
+}
+""" 医生岗位键到对应岗位编号（门诊 61、住院 62）的映射。 """
+BEDS_PER_MODULE = 3
+""" 每个已使用住院病房扩展模块提供的额外床位数（3）。 """
 
-    返回:
-        int: 计算后的床位上限，至少等于当前在院人数。
+
+def on_duty_doctors(role_key: str) -> tuple[int, ...]:
     """
-
-    # 根据设施等级查找当前医院等级配置。
-    level_config = _pick_hospital_level_config(_get_medical_facility_level())
-    base_limit = int(level_config.bed_limit) if level_config else 0
-    # 每使用一个模块则提供2个额外床位。
-    module_count = int(medical.state().bed_modules or 0) * 3
-    # 医生数量提供额外床位加成。
-    hospital_bonus = (
-        len(medical.state().hospital_doctor_ids or [])
-        * medical_constant.HOSPITAL_DOCTOR_BED_BONUS
-    )
-    total_limit = base_limit + module_count + hospital_bonus
-    # 确保床位不低于现有住院人数。
-    current_occupancy = len(medical.state().hospitalized)
-    return max(total_limit, current_occupancy)
-
-
-def _calculate_doctor_power(doctor_ids: list[int] | None) -> float:
-    """计算医生列表的医疗能力总和，用于缓存字段刷新。
+    返回指定岗位当前在舰且在岗的非玩家医生编号元组，按角色编号升序排列。
 
     参数:
-        doctor_ids (Optional[list[int]]): 医生编号列表，允许为 None 或空列表。
+        role_key (str): 医生岗位键（门诊或住院），未知键值返回空元组。
     返回:
-        float: 医疗能力等级的加总结果。
+        tuple[int, ...]: 在岗医生角色编号升序元组。
     """
+    work_id = ROLE_WORK.get(role_key)
+    return tuple(
+        cid
+        for cid in roster.active_sorted()
+        if cid and chara_life.work_type(cid) == work_id
+    )
 
-    # 没有医生编号时直接返回零。
-    if not doctor_ids:
-        return 0.0
-    total_power = 0.0
-    for doctor_id in doctor_ids:
-        if not identity.exists(doctor_id):
-            continue
-        total_power += float(medical_level(doctor_id) or 0)
-    return total_power
+
+def doctor_power(role_key: str) -> int:
+    """
+    计算指定岗位在岗医生的医疗能力等级总和。
+
+    参数:
+        role_key (str): 医生岗位键（门诊或住院）。
+    返回:
+        int: 该岗位在岗医生的医疗能力等级之和。
+    """
+    return sum(medical_level(cid) for cid in on_duty_doctors(role_key))
+
+
+def bed_capacity() -> int:
+    """
+    计算当前实际配员床位容量，用于新病人收治上限判定。
+
+    由医院等级基础床位、已用病房模块加成与在岗住院医生加成相加得到。
+
+    返回:
+        int: 当前实际可收治的床位容量。
+    """
+    level_config = _pick_hospital_level_config(_get_medical_facility_level())
+    base_limit = int(level_config.bed_limit) if level_config else 0
+    hospital = on_duty_doctors(medical_constant.SPECIALIZATION_ROLE_HOSPITAL)
+    return (
+        base_limit
+        + int(medical.state().bed_modules or 0) * BEDS_PER_MODULE
+        + len(hospital) * medical_constant.HOSPITAL_DOCTOR_BED_BONUS
+    )
+
+
+def shown_bed_limit() -> int:
+    """
+    计算界面展示用的住院床位上限，不低于当前在院人数。
+
+    返回:
+        int: 实际配员床位容量与当前住院人数中的较大值。
+    """
+    return max(bed_capacity(), len(medical.state().hospitalized))
 
 
 def medical_level(cid: int) -> int:
@@ -288,18 +312,6 @@ def _ensure_runtime_dict() -> None:
         )
     )
     medical.state().recent_reports = list(medical.state().recent_reports or [])
-    medical.state().clinic_doctor_ids = list(
-        medical.state().clinic_doctor_ids or []
-    )
-    medical.state().hospital_doctor_ids = list(
-        medical.state().hospital_doctor_ids or []
-    )
-    medical.state().clinic_doctor_power = float(
-        medical.state().clinic_doctor_power or 0.0
-    )
-    medical.state().hospital_doctor_power = float(
-        medical.state().hospital_doctor_power or 0.0
-    )
     # 处理接诊优先策略，保证值转换为合法枚举。
     priority_value = medical.state().priority_mode
     try:

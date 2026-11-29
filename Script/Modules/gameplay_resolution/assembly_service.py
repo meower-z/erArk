@@ -171,11 +171,8 @@ def settle_assembly_line(
         )
     achievement_service.settle_and_notify(_("生产"))
     if hospital_bed_modules > 0:
-        from Script.System.Medical_System import medical_core
-
         with medical.editing() as m:
             m.bed_modules += hospital_bed_modules
-            m.bed_limit = medical_core._calculate_medical_bed_limit()
         hospital_bed_modules_text = _(
             "○由于生产了{0}个住院病房扩展模块，罗德岛住院部床位数量提升了{1}个！\n"
         ).format(hospital_bed_modules, hospital_bed_modules * 3)

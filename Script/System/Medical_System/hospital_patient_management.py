@@ -40,8 +40,7 @@ def try_hospitalize(
         return False
 
     # 检查床位是否已满。
-    bed_limit = int(medical.state().bed_limit or 0)
-    if bed_limit > 0 and len(medical.state().hospitalized) >= bed_limit:
+    if len(medical.state().hospitalized) >= medical_core.bed_capacity():
         return False
 
     # 病情不要求住院时记录原因并返回。
