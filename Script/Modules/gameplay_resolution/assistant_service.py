@@ -2,12 +2,14 @@
 助理服务
 ========
 本模块提供无界面依赖的助理业务规则，涵盖候选筛选、任免变更、每周轮换、
-读档跟随状态修补、服务档位切换以及早安与晚安预定时间设置。
-需要输出提示的入口通过 ui_hooks 发送分隔线与提示文本，时间设置函数仅返回布尔值。
+读档跟随状态修补、服务档位切换、早安与晚安预定时间设置及距起床分钟数计算。
+需要提示的入口通过 ui_hooks 发送分隔线与文本，时间设置与查询不输出提示。
 本模块不直接导入界面、结算或输入输出模块。
 """
 
+import datetime
 import random
+from collections.abc import Sequence
 from types import FunctionType
 
 from Script.Config import game_config
@@ -290,3 +292,21 @@ def set_plan_minute(morning: bool, minute: int) -> bool:
     name = "plan_to_wake_time" if morning else "plan_to_sleep_time"
     action_info.set_plan_time(0, name, 1, min(minute, 59))
     return True
+
+
+def minutes_to_wake(
+    start_time: datetime.datetime, wake_time: Sequence[int]
+) -> int:
+    """
+    计算从起始时刻的时分到下一次预定起床时分的分钟数。
+    本函数为纯函数，不读取也不写入任何游戏状态。
+    两者时分相同时返回 0，预定起床时分早于起始时分时按 24 小时跨日回绕。
+    Keyword arguments:
+    start_time -- datetime.datetime，起始时刻，仅取其小时与分钟
+    wake_time -- Sequence[int]，预定起床时分序列，依次为小时与分钟
+    Return arguments:
+    int -- 距下一次预定起床时分的分钟数，范围为 0 至 1439
+    """
+    wake = wake_time[0] * 60 + wake_time[1]
+    now = start_time.hour * 60 + start_time.minute
+    return (wake - now) % (24 * 60)

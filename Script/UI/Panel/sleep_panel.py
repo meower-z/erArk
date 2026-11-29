@@ -1,6 +1,7 @@
-"""选择睡眠时间的面板与睡到玩家起床时间的计算"""
+"""
+选择睡眠时间的界面面板。
+"""
 
-import datetime
 from fractions import Fraction
 from types import FunctionType
 from Script.UI.Moudle import draw, view
@@ -9,7 +10,6 @@ from Script.Core import get_text, flow_handle, constant
 from Script.Config import normal_config
 from Script.Design import (
     map_handle,
-    game_time,
     handle_premise,
 )
 from Script.Modules.tk_ui import player_pick
@@ -22,6 +22,7 @@ from Script.Modules.domains import (
     relations,
 )
 from Script.Modules.domains import identity
+from Script.Modules.gameplay_resolution import assistant_service
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -32,29 +33,6 @@ line_feed.text = "\n"
 line_feed.width = 1
 window_width = normal_config.config_normal.text_width
 """ 屏幕宽度 """
-
-
-def judge_time_to_pl_awake(start_time: datetime.datetime) -> int:
-    """计算睡到玩家起床的时间"""
-    plan_to_wake_time = action_info.get(0, "plan_to_wake_time")
-    wake_time_hour, wake_time_minute = (
-        plan_to_wake_time[0],
-        plan_to_wake_time[1],
-    )
-    # 12点后则为明天，否则为今天
-    if start_time.hour > 12:
-        judge_wake_up_time = game_time.get_sub_date(day=1, old_date=start_time)
-    else:
-        judge_wake_up_time = start_time
-    # 替换时间和分钟
-    judge_wake_up_time = judge_wake_up_time.replace(
-        hour=wake_time_hour, minute=wake_time_minute
-    )
-    # 计算时间差
-    min_to_moring_service_min = int(
-        (judge_wake_up_time - start_time).seconds / 60
-    )
-    return min_to_moring_service_min
 
 
 class Sleep_Panel:
@@ -327,8 +305,9 @@ class Sleep_Panel:
     def get_time_to_morning_service(self) -> None:
         """计算睡到早安服务的时间"""
         # 计算时间差
-        self.min_to_moring_service_min = judge_time_to_pl_awake(
-            activity.behavior(self.pl_character_data.cid).start_time
+        self.min_to_moring_service_min = assistant_service.minutes_to_wake(
+            activity.behavior(self.pl_character_data.cid).start_time,
+            action_info.get(0, "plan_to_wake_time"),
         )
         self.min_to_moring_service_hour = int(
             self.min_to_moring_service_min / 60
