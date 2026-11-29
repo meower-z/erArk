@@ -15,16 +15,19 @@ from types import SimpleNamespace as NS
 from Script.Config import normal_config
 from Script.Frontend.Tk import app, warmup
 from Script.Frontend.Tk.gate import InputGate
+from Script.Frontend.Tk.presenter import Presenter
 from Script.Protocol import AttachmentSnapshot, Pause, SkipPauses, SyncPanel
 warmup.warm_up = lambda *args: None
 normal_config.config_normal.font = "font"
 def frontend(attachment=None):
     front = app.TkFrontend.__new__(app.TkFrontend)
-    front.gate, front._arm_id = InputGate(1), None
+    front.gate, front._arm_id, front._epoch = InputGate(1), None, 1
+    front.gate.set_ready(True)
+    front.presenter = Presenter(front.gate, front._dispatch)
     front.sent = []
-    front._port = NS(submit=lambda response: front.sent.append(response) or True)
-    front._attachment, front.init_config = attachment, NS(font_size=12)
     noop = lambda *args: None
+    front._port = NS(submit=lambda response: front.sent.append(response) or True, pending_exit=noop)
+    front._attachment, front.init_config = attachment, NS(font_size=12)
     root = NS(after_idle=noop, after_cancel=noop, after=noop, bind=noop, mainloop=noop)
     front.window = NS(root=root, view="follow", apply_viewport=noop, scrollbar=None, badge=None)
     return front

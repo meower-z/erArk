@@ -28,11 +28,11 @@ type _Call = Callable[["ThreadedUiPort"], object]
 
 
 class _Session:
-    def __init__(self) -> None:
+    def __init__(self, port: "ThreadedUiPort | None" = None) -> None:
         from Script.Frontend.Tk.app import TkFrontend
         from Script.Protocol import ThreadedUiPort
 
-        self.port = ThreadedUiPort(_TOKEN)
+        self.port = port or ThreadedUiPort(_TOKEN)
         self.front = TkFrontend(self.port, _TOKEN)
         self.window = self.front.window
         self.text = self.window.textbox
@@ -43,11 +43,14 @@ class _Session:
         self._worker = threading.Thread(target=self._serve, daemon=True)
 
     def __enter__(self) -> "_Session":
+        self.start()
+        self.settle(self.root.winfo_ismapped, "window mapped")
+        return self
+
+    def start(self) -> None:
         self._worker.start()
         with mock.patch.object(self.root, "mainloop"):
             self.front.run()
-        self.settle(self.root.winfo_ismapped, "window mapped")
-        return self
 
     def __exit__(self, *exc: object) -> None:
         self.front.close()

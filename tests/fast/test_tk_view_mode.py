@@ -13,6 +13,7 @@ from Script.Frontend.Tk.app import TkFrontend
 from Script.Frontend.Tk.gate import InputGate
 from Script.Config import normal_config
 from Script.Frontend.Tk.history import InputHistory
+from Script.Frontend.Tk.presenter import Presenter
 from Script.Frontend.Tk.render import Renderer
 from Script.Frontend.Tk.window import Window
 from Script.Protocol import *
@@ -41,7 +42,9 @@ class Rig:
         f = s.front = TkFrontend.__new__(TkFrontend)
         f.window, f.gate, f._arm_id, f._epoch, f._tooltip = w, InputGate(1), None, 1, NS(hide=lambda: None)
         f.history = InputHistory()
-        f._port = NS(submit=lambda r: s.sent.append(r) or True, drain=s.drain)
+        f._port = NS(submit=lambda r: s.sent.append(r) or True, drain=s.drain, pending_exit=lambda e: None)
+        f.presenter, w.ready = Presenter(f.gate, f._dispatch), lambda: f.gate.ready
+        f.gate.set_ready(True)
         f.renderer = NS(render=s.grow, clear_screen=s.clear, hits_button=lambda x, y: s.on_button)
         if request is not None:
             s.arrive(request)
@@ -118,8 +121,12 @@ rig = Rig()
 before = rig.browse()
 rig.arrive(choose)
 check("browsing request", rig, KEPT, attention="awaiting_backend", version=before.version + 1)
+armed = rig.front.attention
 rig.arrive(SkipPauses("s", 3, True), pause)
-check("browsing auto skip", rig, KEPT, [Continue(1, 1, skip_pauses=True)], attention="flowing")
+check("browsing events wait behind request", rig, KEPT, before=armed)
+rig.enter("1")
+released = [SubmitChoice(1, 1, "1"), Continue(1, 1, skip_pauses=True)]
+check("answer releases waiting events", rig, FOLLOWED, released, attention="flowing")
 for request, act, sent in (
     (choose, lambda r: r.enter("1"), [SubmitChoice(1, 1, "1")]),
     (choose, lambda r: r.front._press("2"), [SubmitChoice(1, 1, "2", "button")]),
@@ -189,10 +196,10 @@ class TkViewModeTest(FastTestCase):
 
     def test_view_mode_follows_player_scroll_and_confirmations(self) -> None:
         """
-        断言子进程中的 44 项视口模式与旧行裁剪检查全部通过。
-        前 39 项覆盖跟随滚底、滚动与翻页切态、浏览态保持位置、点击与空回车回底不作答、
-        待答点按回底聚焦输入框、切回跟随触发 on_follow、应答或右键与清屏回跟随、
-        滚动条点击不继续暂停及浏览态关闭进入 closed 终态。
+        断言子进程中的 45 项视口模式与旧行裁剪检查全部通过。
+        前 40 项覆盖跟随滚底、滚动与翻页切态、浏览态保持位置、请求后事件等待应答释放、
+        点击与空回车回底不作答、待答点按回底聚焦输入框、切回跟随触发 on_follow、
+        应答或右键与清屏回跟随、滚动条点击不继续暂停及浏览态关闭进入 closed 终态。
         最后五项验证 Renderer.trim 在跟随超限、浏览未超限、浏览视口上方裁剪与硬上限裁剪下的剩余行数。
         """
         result = subprocess.run(
@@ -211,4 +218,4 @@ class TkViewModeTest(FastTestCase):
             if line.startswith(("ok ", "BAD "))
         ]
         self.assertEqual([c for c in checks if c.startswith("BAD ")], [])
-        self.assertEqual(len(checks), 44, result.stdout)
+        self.assertEqual(len(checks), 45, result.stdout)
