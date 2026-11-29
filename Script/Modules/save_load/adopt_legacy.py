@@ -6,7 +6,6 @@ save_load 的旧存档导入
 
 from typing import Any
 
-from Script.Config import game_config
 from Script.Core import game_type, num
 from Script.Modules.domains import (
     economy,
@@ -250,31 +249,22 @@ V5_WORK = (
     "hr_operator_ids_list",
     "current_warden_id",
 )
-""" 版本 6 之前的存档里罗德岛对象上的岗位名册与监狱长属性名 """
+""" 版本 6 之前旧存档里罗德岛对象上的岗位名册与监狱长属性名 """
 
 
 def adopt_work(loaded_dict: dict[str, Any]) -> None:
     """
-    罗德岛对象带着 V5_WORK 里的属性（版本 6 之前的存档）时，把岗位名册与监狱长写进当前缓冲区，再从对象上删掉这些属性。
-    名册只写有人且岗位id在配置里的岗位，名单按刷新时的顺序：在编干员（npc_id_got）里的按它的遍历顺序在前，
-    不在编的按原集合的顺序在后。在岗人数与招聘专员名单由名册算出，不写。对象上没有这些属性时什么也不写
+    罗德岛对象带有 V5_WORK 里的属性（版本 6 之前的旧存档）时，删掉这些属性，
+    并将 current_warden_id（缺省为 0）写进全局键 base.warden。
+    岗位名册按在编干员与各自岗位实时算出，不从这组属性导入。对象上没有这些属性时什么也不写
     Keyword arguments:
     loaded_dict -- 存档缓存的属性表
     """
     island = loaded_dict.get("rhodes_island")
     attrs = vars(island) if island is not None else {}
     found = {name: attrs.pop(name) for name in V5_WORK if name in attrs}
-    if not found:
-        return
-    rank = {cid: i for i, cid in enumerate(loaded_dict.get("npc_id_got", ()))}
-    work.set_rosters(
-        {
-            work_id: sorted(ids, key=lambda cid: rank.get(cid, len(rank)))
-            for work_id, ids in found.get("all_work_npc_set", {}).items()
-            if work_id in game_config.config_work_type
-        }
-    )
-    work.set_warden(found.get("current_warden_id", 0))
+    if found:
+        work.set_warden(found.get("current_warden_id", 0))
 
 
 def drop_ui_fields(loaded_dict: dict[str, Any]) -> dict[str, Any]:

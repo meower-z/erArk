@@ -19,7 +19,7 @@ from uuid import UUID
 
 from Script.Core import game_type
 from Script.Kernel import core
-from Script.Modules.domains import roster, work
+from Script.Modules.domains import work
 from Script.Modules.gameplay_resolution import working
 from Script.Config import game_config
 
@@ -353,6 +353,17 @@ def main_trader(res_type: str) -> int:
     return main_traders().get(res_type, 0)
 
 
+def lead_trader(res_type: str) -> int:
+    """
+    返回指定资源类型的有效主交易员，经 work.effective_lead 将 TRADER_WORK 岗位上的 GONE 折算为 0
+    Keyword arguments:
+    res_type -- 资源类型
+    Return arguments:
+    int -- 有效主交易员的角色id，空缺或离任时为 0，在岗与暂离保持原值
+    """
+    return work.effective_lead(main_trader(res_type), TRADER_WORK)
+
+
 def _put_traders(table: Mapping[str, int]) -> None:
     if table != main_traders():
         working.put(None, TRADERS, cast(core.JSON, dict(table)))
@@ -393,15 +404,11 @@ def remap_traders(old_to_new: Mapping[int, int]) -> None:
 
 def trade_operator_ids() -> list[int]:
     """
-    交易员名单：岗位名册 work.roster(TRADER_WORK) 里的角色。
-    按已招募干员 roster.active() 此刻的遍历顺序排列
+    返回在编交易员名单，由 work.roster(TRADER_WORK) 实时算出并按角色id升序排列
     Return arguments:
-    list -- 角色id，已不在 roster.active() 里的交易员按名册的顺序排在最后
+    list -- 按角色id升序排列的交易员角色id列表
     """
-    traders = work.roster(TRADER_WORK)
-    active = roster.active()
-    ordered = [cid for cid in active if cid in traders]
-    return ordered + [cid for cid in traders if cid not in active]
+    return list(work.roster(TRADER_WORK))
 
 
 def auto_trade(rid: int) -> dict[str, bool | int]:

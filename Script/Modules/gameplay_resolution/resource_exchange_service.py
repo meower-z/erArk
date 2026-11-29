@@ -134,7 +134,7 @@ def quote(resource_id: int, quantity: int) -> Quote:
         confirm = stock >= -quantity and _sellable(resource_id)
     else:
         confirm = False
-    main_id = economy.main_trader(data.type)
+    main_id = economy.lead_trader(data.type)
     sub_names = tuple(
         identity.of(cid).name
         for cid in economy.trade_operator_ids()
@@ -280,7 +280,7 @@ def roster() -> Roster:
     for res_type in trade_service.get_trade_resource_types():
         if res_type in {_("无"), _("货币")}:
             continue
-        main_id = economy.main_trader(res_type)
+        main_id = economy.lead_trader(res_type)
         if main_id:
             mains.add(main_id)
         name = identity.of(main_id).name if main_id > 0 else _("空缺")

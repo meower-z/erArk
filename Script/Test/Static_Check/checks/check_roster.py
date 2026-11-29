@@ -1,12 +1,14 @@
 # -*- coding: UTF-8 -*-
 """
 静态检查系统 - 监禁调教/访客/招募名册/外勤委托相关检查
-本模块实现 ROSTER 组的32条不变式（ROSTER-01..ROSTER-30、ROSTER-32、ROSTER-33），覆盖在编名册、场景成员关系、监禁与逃跑、
-监狱长、访客、邀请、招募、外勤委托、载具、外交官、助理、装袋等子系统的状态自洽性。
+本模块实现 ROSTER 组的 31 条不变式（ROSTER-01..ROSTER-23、ROSTER-25..ROSTER-30、ROSTER-32、
+ROSTER-33），覆盖在编名册、场景成员关系、监禁与逃跑、监狱长、访客、邀请、招募、外勤委托、
+载具、外交官、助理、装袋等子系统的状态自洽性。
 
 设计基准: Linux(os.sep == "/")。全部涉及路径拼接的比较一律通过 os.sep.join 或场景标签集合完成，
-不写死"\\"分隔符(详见各检查函数内注释)。全部离线判定一律用来源flag(field_commission/escaping/be_bagged)，
-不使用 position == ["0","0"] 作为离线判据 —— 该坐标是真实场景"罗德岛出口"，在线角色途经该处合法。
+不写死"\\"分隔符(详见各检查函数内注释)。全部离线判定一律用来源标记
+(field_commission/escaping/be_bagged)，不使用 position == ["0","0"] 作为离线判据 ——
+该坐标是真实场景"罗德岛出口"，在线角色途经该处合法。
 全部访客排除一律写 vistor != 1，vistor == 2(前访客)是合法的招募/邀请目标，不得写成 vistor == 0。
 """
 
@@ -1231,65 +1233,6 @@ def check_recruit_line_main_hr_validity_and_uniqueness() -> list[CheckFailure]:
                     [cid],
                 )
             )
-    return failures
-
-
-@register_check("ROSTER-24", "招聘专员列表无重复、成员岗位正确、在编71全部在内")
-def check_hr_operator_list_integrity() -> list[CheckFailure]:
-    """
-    参数: 无
-    返回值: List[CheckFailure]: 失败记录列表
-    功能: 招聘专员名单work.roster(71)是招募效率计算用的名单。可断言的是：无重复、成员都是存在的非玩家角色且
-    工作类型仍为71、所有在编的71号岗位都已收录。不做集合相等 —— 名册只在刷新时按npc_id_got重建，下线（移出npc_id_got）的
-    成员留在名册里直到下一次刷新，只保留"在编71 ⊆ 列表"这一个方向
-    """
-    cd = identity.table()
-    warn = _sev(False)
-    failures: list[CheckFailure] = []
-    hr = work.roster(work.HR_WORK)
-    dup = {cid for cid in hr if hr.count(cid) > 1}
-    if dup:
-        failures.append(
-            make_failure(
-                "ROSTER-24",
-                "招聘专员列表无重复、成员岗位正确、在编71全部在内",
-                f"{warn}work.roster(71)中存在重复id: {sorted(dup)}，完整列表={hr}",
-                sorted(dup),
-            )
-        )
-    for cid in set(hr):
-        problems = []
-        c = cd.get(cid)
-        if cid == 0 or c is None:
-            problems.append("为0号玩家或不存在于character_data")
-        elif (work_type := chara_life.work_type(c.cid)) != 71:
-            problems.append(f"work.work_type={work_type}不是71")
-        if problems:
-            failures.append(
-                make_failure(
-                    "ROSTER-24",
-                    "招聘专员列表无重复、成员岗位正确、在编71全部在内",
-                    f"{warn}work.roster(71)成员cid={cid} {'; '.join(problems)}；name={getattr(c, 'name', '?')!r}",
-                    [cid],
-                )
-            )
-    work71 = {
-        cid
-        for cid in roster.active()
-        if cid != 0 and cid in cd and chara_life.work_type(cid) == 71
-    }
-    for cid in work71 - set(hr):
-        c = cd[cid]
-        failures.append(
-            make_failure(
-                "ROSTER-24",
-                "招聘专员列表无重复、成员岗位正确、在编71全部在内",
-                f"{warn}在编71号岗位角色cid={cid} name={c.name!r} 未被收录进work.roster(71)；"
-                f"field_commission={flags.get(c.cid, 'field_commission')}，"
-                f"in_diplomatic_visit={flags.get(c.cid, 'in_diplomatic_visit')}",
-                [cid],
-            )
-        )
     return failures
 
 

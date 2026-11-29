@@ -3,8 +3,9 @@ save_load 的存档升级
 ====================
 CURRENT 是本游戏写出 save.json 的版本。STEPS[n] 将版本 n 的 JSON 升到 n + 1。
 STEPS 从版本 1 开始，版本 0 的存档头无标记，kernel_state.read 不跑 STEPS。
-STEPS[2] 为 fill_v2_needs，STEPS[28] 为 drop_v28_medical_staffing，STEPS[1] 与 STEPS[3]
-到 STEPS[27] 为 _identity（原样返回但仍升版本号，令低版本游戏拒读新档）。
+STEPS[2] 为 fill_v2_needs，STEPS[28] 为 drop_v28_medical_staffing，
+STEPS[29] 为 drop_v29_rosters，STEPS[1] 与 STEPS[3] 到 STEPS[27] 为 _identity
+（原样返回但仍升版本号，令低版本游戏拒读新档）。
 旧存档文件 "1" 的处理函数位于 adopt_legacy 及各领域 adopt 函数。
 本模块经 __all__ 导出 adopt_legacy 公开名供外部按 upgrade.xxx 调用。
 本模块不登记行动、事件或规则，也不在 LOAD_ORDER 里。
@@ -14,7 +15,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 from Script.Core.num import Num
-from Script.Modules.domains import medical, needs
+from Script.Modules.domains import medical, needs, production
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load.adopt_legacy import (
     ISLAND_UI_FIELDS,
@@ -70,11 +71,12 @@ __all__ = [
     "copy_v0_needs",
     "drop_ui_fields",
     "drop_v28_medical_staffing",
+    "drop_v29_rosters",
     "fill_v0_defaults",
     "fill_v2_needs",
 ]
 
-CURRENT = 29
+CURRENT = 30
 """ 本游戏写出的 save.json 的版本号 """
 
 
@@ -138,6 +140,32 @@ def drop_v28_medical_staffing(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+V29_ROSTERS = "base.work"
+""" 版本 29 的存档里在升至版本 30 时删去的岗位名册全局键 """
+
+
+def drop_v29_rosters(data: dict[str, Any]) -> dict[str, Any]:
+    """
+    版本 29 升 30：当存档的 data 字段为字典时，删去 V29_ROSTERS（base.work）键，
+    并在 base.production 为字典时从其每个字典子项里删去 workers 键。
+    若 data 不是字典，原样返回存档
+    Keyword arguments:
+    data -- 版本 29 的 JSON 对象，删键时原地修改
+    Return arguments:
+    dict -- 版本 30 的 JSON 对象
+    """
+    state = data.get("data")
+    if not isinstance(state, dict):
+        return data
+    state.pop(V29_ROSTERS, None)
+    stored = state.get(production.KEY)
+    if isinstance(stored, dict):
+        for part in stored.values():
+            if isinstance(part, dict):
+                part.pop("workers", None)
+    return data
+
+
 STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _identity,
     2: fill_v2_needs,
@@ -167,5 +195,6 @@ STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     26: _identity,
     27: _identity,
     28: drop_v28_medical_staffing,
+    29: drop_v29_rosters,
 }
 """ 版本 n 到 n + 1 的升级步骤。版本 0 升 1 不是 JSON 步骤，见模块说明 """

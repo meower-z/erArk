@@ -66,11 +66,10 @@ def unassigned_manager_names() -> list[str]:
 
 def manager_candidates() -> list[tuple[int, str, str]]:
     """
-    先刷新各岗位名册，再返回宿舍管理员岗位的候选干员展示条目。
+    返回宿舍管理员岗位的候选干员展示条目，按 adv 升序排列，不写入状态。
     Return arguments:
     list[tuple[int, str, str]] -- (角色编号, 姓名, 带 adv 的标签)
     """
-    basement.update_work_people()
     rows = []
     for chara_id in _pool():
         data = identity.of(chara_id)
@@ -142,7 +141,8 @@ def _move_out(chara_id: int) -> None:
 
 def appoint(layer: int, chara_id: int) -> Notice:
     """
-    任命干员为指定层管理员，处理跨层卸任、收钥匙、搬房与刷新名册。
+    任命干员为指定层管理员，处理跨层卸任、收钥匙与搬房，并调用
+    basement.update_work_people() 清理离任负责人与维护绑定并同步监狱长。
     Keyword arguments:
     layer -- int，目标宿舍楼层号
     chara_id -- int，被任命干员的角色编号
@@ -172,7 +172,7 @@ def appoint(layer: int, chara_id: int) -> Notice:
 
 def dismiss(layer: int) -> Notice:
     """
-    撤换指定层管理员，迁出管理员房间、刷新名册并在持钥匙时收回。
+    撤换指定层管理员，迁出管理员房间并在玩家持有该层钥匙时收回。
     Keyword arguments:
     layer -- int，目标宿舍楼层号
     Return arguments:
@@ -183,7 +183,6 @@ def dismiss(layer: int) -> Notice:
         return Notice((), _("\n○该层当前没有已任命管理员\n"))
     dormitory.set_manager(layer, 0)
     _move_out(manager_id)
-    basement.update_work_people()
     line = _take_key(layer, manager_id)
     lines = () if line is None else (line,)
     return Notice(lines, _("\n○已撤换 {0}层宿舍管理员\n").format(layer))
@@ -191,7 +190,7 @@ def dismiss(layer: int) -> Notice:
 
 def reset_unassigned_managers() -> int:
     """
-    将未分配楼层的在编宿舍管理员重置为无岗位，有变更时刷新名册。
+    将未分配楼层的在编宿舍管理员重置为无岗位。
     Return arguments:
     int -- 被重置为无岗位的干员人数
     """
@@ -205,6 +204,4 @@ def reset_unassigned_managers() -> int:
         if chara_life.work_type(data.cid) == MANAGER_WORK:
             chara_life.work_type.set(data.cid, 0)
             count += 1
-    if count:
-        basement.update_work_people()
     return count
