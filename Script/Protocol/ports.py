@@ -230,6 +230,20 @@ class SessionPort(Protocol):
         返回值：BackendEvent | None -- 取出的下一条事件，失去控制权、超时或已关闭且队空时为 None
         """
 
+    def controls(self, controller_epoch: int) -> bool:
+        """
+        非阻塞地查询调用方是否仍是当前在线的会话控制器。
+        本方法不消费待读事件队列，不应答或唤醒等待中的游戏工作线程，也不抛出 SessionCancelled。
+        仅在会话当前有控制器在线且 controller_epoch 等于当前代次时返回 True，未接入或代次不匹配时返回 False。
+        会话经由 finish、Cancel 或 close 结束不改变本方法的判定结果。
+        在当前控制器调用 detach 或新控制器调用 attach 接管前，本方法对当前代次仍返回 True。
+
+        参数：
+        controller_epoch (int) -- 调用方持有的控制器代次编号
+
+        返回值：bool -- 调用方为当前在线控制器时返回 True，否则返回 False
+        """
+
     def pending_exit(self, controller_epoch: int) -> Exit | None:
         """
         非阻塞地查询当前会话是否已产生退出事件，不消费待读队列中的事件且不抛出 SessionCancelled。
