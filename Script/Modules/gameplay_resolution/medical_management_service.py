@@ -11,9 +11,10 @@ from types import FunctionType
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import attr_calculation, handle_ability
-from Script.Modules.domains import abilities, facility, identity, medical
+from Script.Modules.domains import facility, identity
 from Script.Modules.gameplay_resolution import medical_department_service
-from Script.System.Medical_System import medical_constant, medical_service
+from Script.System.Medical_System import medical_constant, medical_core
+from Script.System.Medical_System import medical_service
 
 _: FunctionType = get_text._
 """ 翻译函数 """
@@ -71,13 +72,10 @@ def estimate_remaining_hours() -> float:
         base_hours = float(severity.base_hours)
         remaining += max(base_hours - float(patient.diagnose_progress), 0.0)
     speed = 0.0
-    for doctor_id in medical.state().clinic_doctor_ids:
-        character = identity.get(doctor_id)
-        if character is None:
-            continue
-        level = abilities.ability(character.cid).get(
-            medical_constant.MEDICAL_ABILITY_ID, 0
-        )
+    for doctor_id in medical_core.on_duty_doctors(
+        medical_constant.SPECIALIZATION_ROLE_CLINIC
+    ):
+        level = medical_core.medical_level(doctor_id)
         speed += max(
             float(handle_ability.get_ability_adjust(level)), MIN_DOCTOR_SPEED
         )
@@ -92,22 +90,19 @@ def doctor_text() -> str:
     Return arguments:
     str -- 医生管理页顶部四行状态文本
     """
-    state = medical.state()
-    clinic = medical_service.list_role_doctors(
-        medical_constant.SPECIALIZATION_ROLE_CLINIC
-    )
-    hospital = medical_service.list_role_doctors(
-        medical_constant.SPECIALIZATION_ROLE_HOSPITAL
-    )
+    clinic = medical_constant.SPECIALIZATION_ROLE_CLINIC
+    hospital = medical_constant.SPECIALIZATION_ROLE_HOSPITAL
     beds = len(medical_service.get_patient_table(hospitalized=True))
     text = _("门诊医生：{0} 人 | 医疗能力总和 {1}\n").format(
-        len(clinic), int(state.clinic_doctor_power or 0)
+        len(medical_core.on_duty_doctors(clinic)),
+        medical_core.doctor_power(clinic),
     )
     text += _("住院医生：{0} 人 | 医疗能力总和 {1}\n").format(
-        len(hospital), int(state.hospital_doctor_power or 0)
+        len(medical_core.on_duty_doctors(hospital)),
+        medical_core.doctor_power(hospital),
     )
     text += _("床位上限 {0} 张，当前占用 {1} 张\n").format(
-        int(state.bed_limit), beds
+        medical_core.shown_bed_limit(), beds
     )
     text += _("按当前排班预计完成全部门诊耗时约 {0:.2f} 小时\n").format(
         estimate_remaining_hours()
@@ -149,7 +144,6 @@ def role_name(role_key: str) -> str:
     return medical_constant.ROLE_DISPLAY_NAME.get(role_key, role_key)
 
 
-@medical_service.edits
 def specialty_rows(role_key: str) -> list[SpecialtyRow]:
     """
     汇总指定岗位各分科的医生人数、平均倍率与成员列表并构造展示行。
@@ -200,7 +194,6 @@ def specialty_heading(role_key: str) -> str:
     return _("{0}科室情况：\n").format(role_name(role_key))
 
 
-@medical_service.edits
 def assign_target(role_key: str, category_key: str) -> AssignTarget:
     """
     查询指定岗位与分科的显示名称及已分配医生编号并构造分配目标。

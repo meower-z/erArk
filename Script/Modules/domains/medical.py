@@ -3,7 +3,7 @@
 ===========================================================================
 base.medical_clinic 是今日门诊病人表，base.medical_ward 是住院病人表，都是 {病人id的字符串: 病人}，按表里的顺序存。
 病人的存法见 domains.medical_patient。
-base.medical 存其余的医疗部数据（收费系数、收入、计数、日志、医生名单与分科、玩家诊疗记录等），键名见 SMALL。
+base.medical 存其余的医疗部数据（收费系数、收入、计数、日志、医生分科选择、玩家诊疗记录等），键名见 SMALL。
 日志与手术记录里的时间（time）存成内核时钟的分钟数。没有这些键时读 SMALL 的默认值与空表。
 三个键都整值替换（working.put）。
 写医疗部数据的代码在 editing() 里运行：块里 state() 都给同一个 Medical，离开最外层的块时把变了的键写进当前缓冲区。
@@ -29,7 +29,6 @@ SMALL: Mapping[str, core.JSON] = {
     "price_ratio": 0.0,
     "new_price_ratio": 0.0,
     "bed_modules": 0,
-    "bed_limit": 0,
     "accumulator": {},
     "surgery_records": (),
     "income_today": 0,
@@ -37,10 +36,6 @@ SMALL: Mapping[str, core.JSON] = {
     "weekly_weighted_treatment": 0,
     "daily_counters": None,
     "recent_reports": (),
-    "clinic_doctor_ids": (),
-    "clinic_doctor_power": 0.0,
-    "hospital_doctor_ids": (),
-    "hospital_doctor_power": 0.0,
     "priority_mode": "",
     "player_patient_id": 0,
     "examined_patient_ids": (),
@@ -53,7 +48,6 @@ OLD_NAMES = {
     "medical_price_ratio": "price_ratio",
     "new_medical_price_ratio": "new_price_ratio",
     "used_hospital_bed_modules": "bed_modules",
-    "medical_bed_limit": "bed_limit",
     "medical_inventory_accumulator": "accumulator",
     "medical_surgery_records": "surgery_records",
     "medical_income_today": "income_today",
@@ -61,10 +55,6 @@ OLD_NAMES = {
     "medical_weekly_weighted_treatment": "weekly_weighted_treatment",
     "medical_daily_counters": "daily_counters",
     "medical_recent_reports": "recent_reports",
-    "medical_clinic_doctor_ids": "clinic_doctor_ids",
-    "medical_clinic_doctor_power": "clinic_doctor_power",
-    "medical_hospital_doctor_ids": "hospital_doctor_ids",
-    "medical_hospital_doctor_power": "hospital_doctor_power",
     "medical_patient_priority_mode": "priority_mode",
     "medical_player_current_patient_id": "player_patient_id",
     "player_examined_patient_ids": "examined_patient_ids",
@@ -78,8 +68,13 @@ DEAD_FIELDS = (
     "patient_cured",
     "patient_max",
     "patient_cured_all",
+    "medical_bed_limit",
+    "medical_clinic_doctor_ids",
+    "medical_clinic_doctor_power",
+    "medical_hospital_doctor_ids",
+    "medical_hospital_doctor_power",
 )
-""" 版本 9 之前的存档里，罗德岛对象上没有代码读的旧病人计数，读档时删掉 """
+""" 旧存档罗德岛对象上不导入的旧病人计数与医疗配员、床位属性，读档时删掉 """
 working.register(KEY, cast(core.JSON, SMALL))
 working.register(CLINIC, {})
 working.register(WARD, {})
@@ -98,8 +93,6 @@ class Medical:
     """下次日结算时生效的收费系数，0 表示未调整"""
     bed_modules: int
     """已使用的住院病房基建模块数量"""
-    bed_limit: int
-    """ 住院床位上限。医疗部初始化、日结、新收费系数生效与产出病房模块时按 _calculate_medical_bed_limit 重算 """
     accumulator: dict[int, float]
     """药物扣除累计器，资源id:累计小数"""
     surgery_records: list[dict[str, Any]]
@@ -114,14 +107,6 @@ class Medical:
     """医疗系统当日统计数据"""
     recent_reports: list[dict[str, Any]]
     """医疗系统近期经营日志"""
-    clinic_doctor_ids: list[int]
-    """当前分配为门诊医生的干员id列表"""
-    clinic_doctor_power: float
-    """门诊医生医疗能力总和"""
-    hospital_doctor_ids: list[int]
-    """当前分配为住院医生的干员id列表"""
-    hospital_doctor_power: float
-    """住院医生医疗能力总和"""
     priority_mode: str
     """病人接诊优先策略"""
     player_patient_id: int
@@ -287,20 +272,26 @@ def _write(medical: Medical) -> None:
 
 def remap_doctors(old_to_new: Mapping[int, int]) -> None:
     """
-    角色换id时，把门诊、住院医生名单与分科配置里的旧id换成新id
+    角色换 id 时，把医生分科配置里的旧 id 换成新 id
     Keyword arguments:
-    old_to_new -- 旧id到新id，表里没有的id不变
+    old_to_new -- 旧 id 到新 id，表里没有的 id 不变
     """
     with editing() as m:
-        m.clinic_doctor_ids = [
-            old_to_new.get(i, i) for i in m.clinic_doctor_ids
-        ]
-        m.hospital_doctor_ids = [
-            old_to_new.get(i, i) for i in m.hospital_doctor_ids
-        ]
         for systems in m.doctor_specializations.values():
             for system, ids in systems.items():
                 systems[system] = [old_to_new.get(i, i) for i in ids]
+
+
+def forget_doctor(cid: int) -> None:
+    """
+    从各岗位的医生分科配置中移除指定角色 id。配置中未列出该 id 时不写入状态
+    Keyword arguments:
+    cid -- 要移除的角色 id
+    """
+    with editing() as m:
+        for systems in m.doctor_specializations.values():
+            for system, ids in systems.items():
+                systems[system] = [i for i in ids if i != cid]
 
 
 def adopt_island(loaded_dict: dict[str, Any]) -> None:

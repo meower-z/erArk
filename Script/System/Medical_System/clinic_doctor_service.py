@@ -20,6 +20,7 @@ from Script.System.Medical_System import (
 )
 from Script.System.Medical_System import clinic_patient_management
 from Script.Modules.domains import medical, medical_patient, visitor, identity
+from Script.Modules.domains import work
 from Script.Modules.domains import chara_life
 
 _: FunctionType = get_text._
@@ -64,89 +65,25 @@ def get_specialization_categories() -> list[dict[str, Any]]:
     return [dict(item) for item in _get_specialization_categories()]
 
 
-def _get_role_doctor_ids(role_key: str) -> list[int]:
-    """根据角色类型返回对应医生 ID 列表。
-
-    参数:
-        role_key (str): 角色键，区分门诊与住院医生。
-    返回:
-        List[int]: 当前角色下的医生编号集合。
-    """
-    # 根据不同角色类型返回对应的医生编号集合。
-    if role_key == medical_constant.SPECIALIZATION_ROLE_CLINIC:
-        return list(medical.state().clinic_doctor_ids or [])
-    if role_key == medical_constant.SPECIALIZATION_ROLE_HOSPITAL:
-        return list(medical.state().hospital_doctor_ids or [])
-    return []
-
-
-def _ensure_specialization_structure() -> None:
-    """对基地内的医生分科数据结构进行规范化。
-
-    返回:
-        None: 若结构缺失或异常将被重建，确保后续访问安全。
-    """
-
-    # 读取所有合法的分科分类键。
-    categories = _get_specialization_categories()
-    category_keys = [item["key"] for item in categories]
-    raw_spec = medical.state().doctor_specializations
-
-    # 遍历门诊与住院两个角色，将当前医生列表映射到各分类。
-    normalized: dict[str, dict[str, list[int]]] = {}
-    for role_key in medical_constant.SPECIALIZATION_ROLES:
-        # 过滤出当前角色拥有的医生编号。
-        doctor_ids = set(int(value) for value in _get_role_doctor_ids(role_key))
-        role_bucket = raw_spec.get(role_key)
-        assigned_tracker: dict[int, str] = {}
-        # 记录旧结构中已经登记的分科结果，便于沿用。
-        if isinstance(role_bucket, dict):
-            for category_key, doctor_list in role_bucket.items():
-                if category_key not in category_keys:
-                    continue
-                for doctor_id in doctor_list or []:
-                    if (
-                        doctor_id in doctor_ids
-                        and doctor_id not in assigned_tracker
-                    ):
-                        assigned_tracker[int(doctor_id)] = category_key
-
-        # 初始化每个分类的容器并按默认规则填充。
-        cleaned: dict[str, list[int]] = {key: [] for key in category_keys}
-        for doctor_id in doctor_ids:
-            category_key = assigned_tracker.get(
-                doctor_id, medical_constant.SPECIALIZATION_GENERAL_KEY
-            )
-            cleaned.setdefault(category_key, []).append(int(doctor_id))
-
-        # 去重并排序医生编号，保证序列稳定。
-        for category_key in cleaned:
-            cleaned[category_key] = sorted(
-                {int(value) for value in cleaned[category_key]}
-            )
-
-        normalized[role_key] = cleaned
-
-    medical.state().doctor_specializations = normalized
-
-
 def _resolve_doctor_specialization(
     role_key: str,
     doctor_id: int,
 ) -> str:
-    """计算指定医生在给定角色下的分科键。
+    """
+    读取指定医生在给定岗位下的已保存分科键，不写入状态。
+
+    按保存顺序返回首个包含该医生编号且属于已知分科的键值，未命中时返回全科键。
 
     参数:
-        role_key (str): 门诊或住院角色键。
-        doctor_id (int): 医生角色 ID。
+        role_key (str): 门诊或住院岗位键。
+        doctor_id (int): 医生角色编号。
     返回:
-        str: 匹配到的分科键，默认为全科。
+        str: 匹配到的分科键，未命中时返回全科键。
     """
-    # 确保分科结构初始化后再读取。
-    _ensure_specialization_structure()
-    role_bucket = medical.state().doctor_specializations.get(role_key, {})
-    for category_key, doctor_list in role_bucket.items():
-        if doctor_id in doctor_list:
+    keys = {item["key"] for item in _get_specialization_categories()}
+    bucket = medical.state().doctor_specializations.get(role_key, {})
+    for category_key, doctor_list in bucket.items():
+        if category_key in keys and doctor_id in doctor_list:
             return category_key
     return medical_constant.SPECIALIZATION_GENERAL_KEY
 
@@ -265,24 +202,25 @@ def assign_doctor_specialization(
     doctor_id: int,
     category_key: str,
 ) -> dict[str, Any]:
-    """为指定医生设置分科信息。
+    """
+    为指定岗位上当前在岗的医生设置分科，并重建该岗位的分科配置。
+
+    目标医生须处于该岗位在岗列表，未知分科键回退至全科。重建时丢弃状态为 GONE 的
+    条目，保留在岗与可返舰离舰（AWAY）医生的已选分科。
 
     参数:
-        role_key (str): 医生角色键。
-        doctor_id (int): 目标医生编号。
-        category_key (str): 欲分配的分科键。
+        role_key (str): 门诊或住院岗位键。
+        doctor_id (int): 目标医生角色编号。
+        category_key (str): 目标分科键。
     返回:
-        Dict[str, Any]: 包含成功标记、角色、分科信息等内容的返回字典。
+        dict[str, Any]: 含 success 标记及岗位、分科名称或失败原因的结果字典。
     """
     if role_key not in medical_constant.SPECIALIZATION_ROLES:
         return {"success": False, "reason": "invalid_role"}
 
-    # 仅允许修改已登记在该角色下的医生。
-    doctor_ids = _get_role_doctor_ids(role_key)
-    if doctor_id not in doctor_ids:
+    if doctor_id not in medical_core.on_duty_doctors(role_key):
         return {"success": False, "reason": "doctor_not_in_role"}
 
-    # 校验分科键，未找到时回退至全科。
     categories = _get_specialization_categories()
     category_keys = [item["key"] for item in categories]
     resolved_category = (
@@ -291,23 +229,24 @@ def assign_doctor_specialization(
         else medical_constant.SPECIALIZATION_GENERAL_KEY
     )
 
-    # 重新构建分科结构并将目标医生移动到指定分类。
-    _ensure_specialization_structure()
-    role_bucket = medical.state().doctor_specializations.setdefault(
-        role_key, {}
-    )
-    for key in category_keys:
-        current_list = role_bucket.setdefault(key, [])
-        if doctor_id in current_list:
-            current_list.remove(doctor_id)
-    target_list = role_bucket.setdefault(resolved_category, [])
-    target_list.append(doctor_id)
-    role_bucket[resolved_category] = sorted(
-        {int(value) for value in target_list}
-    )
-
-    # 完成后再次规范化，确保结构一致。
-    _ensure_specialization_structure()
+    work_id = medical_core.ROLE_WORK[role_key]
+    old_bucket = medical.state().doctor_specializations.get(role_key, {})
+    placed = {
+        cid: _resolve_doctor_specialization(role_key, cid)
+        for ids in old_bucket.values()
+        for cid in ids
+        if work.lead_state(cid, work_id) is not work.LeadState.GONE
+    }
+    placed[doctor_id] = resolved_category
+    bucket = {
+        key: sorted(
+            cid for cid, placed_key in placed.items() if placed_key == key
+        )
+        for key in category_keys
+    }
+    specializations = dict(medical.state().doctor_specializations)
+    specializations[role_key] = bucket
+    medical.state().doctor_specializations = specializations
 
     # 返回带有分科名称的结果字典供 UI 反馈。
     category_name = next(
@@ -330,14 +269,15 @@ def assign_doctor_specialization(
 def list_role_doctors(
     role_key: str,
 ) -> list[int]:
-    """获取指定角色下的医生 ID 列表。
+    """
+    返回指定岗位当前在岗的医生编号列表，按角色编号升序排列。
 
     参数:
-        role_key (str): 门诊或住院角色键。
+        role_key (str): 门诊或住院岗位键。
     返回:
-        List[int]: 已登记的医生编号列表。
+        list[int]: 当前在岗医生角色编号升序列表。
     """
-    return _get_role_doctor_ids(role_key)
+    return list(medical_core.on_duty_doctors(role_key))
 
 
 def get_doctor_specialization_overview(
@@ -354,16 +294,19 @@ def get_doctor_specialization_overview(
     if role_key not in medical_constant.SPECIALIZATION_ROLES:
         return []
 
-    # 准备好分科结构以便遍历。
-    _ensure_specialization_structure()
     categories = _get_specialization_categories()
-    role_bucket = medical.state().doctor_specializations.get(role_key, {})
+    placed = {
+        cid: _resolve_doctor_specialization(role_key, cid)
+        for cid in medical_core.on_duty_doctors(role_key)
+    }
     character_table = identity.table()
 
     overview: list[dict[str, Any]] = []
     for category in categories:
         # 从结构中取出该分类下的医生列表。
-        doctor_ids = list(role_bucket.get(category["key"], []) or [])
+        doctor_ids = [
+            cid for cid, key in placed.items() if key == category["key"]
+        ]
         doctor_details: list[dict[str, Any]] = []
         total_level = 0
         total_adjust = 0.0
@@ -539,62 +482,6 @@ def prepare_doctor_medical_behavior(
             doctor_character, require_surgery=True
         )
     return None
-
-
-def update_doctor_assignments(
-    clinic_doctors: list[int] | None = None,
-    hospital_doctors: list[int] | None = None,
-    *,
-    clinic_power: float | None = None,
-    hospital_power: float | None = None,
-) -> None:
-    """同步医生名单与能力值，床位刷新需另行调用。
-
-    参数:
-        clinic_doctors (Optional[List[int]]): 门诊医生 ID 列表，None 表示沿用现值。
-        hospital_doctors (Optional[List[int]]): 住院医生 ID 列表。
-        clinic_power (Optional[float]): 门诊医生医疗能力总和，可由外部预计算传入。
-        hospital_power (Optional[float]): 住院医生医疗能力总和。
-    返回:
-        None: 直接写入医疗域状态，无返回值。
-    """
-
-    # 若传入新的门诊医生列表，则刷新缓存并计算能力值。
-    if clinic_doctors is not None:
-        medical.state().clinic_doctor_ids = list(clinic_doctors)
-        resolved_power = (
-            clinic_power
-            if clinic_power is not None
-            else medical_core._calculate_doctor_power(clinic_doctors)
-        )
-        medical.state().clinic_doctor_power = float(resolved_power)
-    else:
-        medical.state().clinic_doctor_ids = list(
-            medical.state().clinic_doctor_ids or []
-        )
-        medical.state().clinic_doctor_power = float(
-            medical.state().clinic_doctor_power or 0.0
-        )
-
-    # 同理处理住院医生的名单与能力缓存。
-    if hospital_doctors is not None:
-        medical.state().hospital_doctor_ids = list(hospital_doctors)
-        resolved_power = (
-            hospital_power
-            if hospital_power is not None
-            else medical_core._calculate_doctor_power(hospital_doctors)
-        )
-        medical.state().hospital_doctor_power = float(resolved_power)
-    else:
-        medical.state().hospital_doctor_ids = list(
-            medical.state().hospital_doctor_ids or []
-        )
-        medical.state().hospital_doctor_power = float(
-            medical.state().hospital_doctor_power or 0.0
-        )
-
-    # 仅保持分科结构有效性，床位上限在外部统一刷新。
-    _ensure_specialization_structure()
 
 
 def _is_medical_doctor_candidate(

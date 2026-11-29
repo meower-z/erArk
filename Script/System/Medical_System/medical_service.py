@@ -49,9 +49,6 @@ acquire_patient_for_doctor = edits(
 prepare_doctor_medical_behavior = (
     clinic_doctor_service.prepare_doctor_medical_behavior
 )
-update_doctor_assignments = edits(
-    clinic_doctor_service.update_doctor_assignments
-)
 
 conduct_ward_round = edits(hospital_doctor_service.conduct_ward_round)
 get_surgery_candidate_patient_ids = (
@@ -138,10 +135,6 @@ def init_medical_department_data(
         medical.state().income_total = 0
         medical.state().daily_counters = medical_constant.MedicalDailyCounters()
         medical.state().recent_reports = []
-        medical.state().clinic_doctor_ids = []
-        medical.state().clinic_doctor_power = 0.0
-        medical.state().hospital_doctor_ids = []
-        medical.state().hospital_doctor_power = 0.0
         medical.state().priority_mode = (
             medical_constant.MedicalPatientPriority.NORMAL.value
         )
@@ -154,17 +147,11 @@ def init_medical_department_data(
             medical.state().player_patient_id or 0
         )
 
-    # 门诊医生的专业结构需要在复用前确保初始化。
-    clinic_doctor_service._ensure_specialization_structure()
-
     # 没有收费系数时写入默认值，防止后续计算出现零值。
     if not medical.state().price_ratio or medical.state().price_ratio <= 0:
         medical.state().price_ratio = (
             medical_core._resolve_default_price_ratio()
         )
-
-    # 依据当前配置重新计算床位上限并同步旧计数器。
-    medical.state().bed_limit = medical_core._calculate_medical_bed_limit()
 
     # 若没有留存的病人数据则刷新今日病人列表。
     patient_table = medical.state().today
@@ -347,7 +334,6 @@ def settle_medical_department(
 
     # 结算完成后刷新病人列表，使用更新后的收费系数。
     refresh_medical_patients()
-    medical.state().bed_limit = medical_core._calculate_medical_bed_limit()
 
     return {
         "success": True,

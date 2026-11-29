@@ -12,7 +12,7 @@ from Script.Config import config_def, game_config
 from Script.Core import get_text
 from Script.Design import attr_calculation, basement, handle_premise, map_handle
 from Script.Modules.domains import abilities, body_manage, chara_life, facility
-from Script.Modules.domains import identity, roster, visitor, work
+from Script.Modules.domains import identity, medical, roster, visitor, work
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -184,6 +184,7 @@ def work_options(chara_id: int) -> list[WorkOption]:
 def assign_work(chara_id: int, work_id: int) -> None:
     """
     为干员指派新岗位，处理练习生清理、监狱长交接与宿舍变更并刷新名册。
+    目标岗位与当前岗位不同时，先清除该干员已保存的医疗分科选择。
     Keyword arguments:
     chara_id -- int，角色编号
     work_id -- int，目标工作类型编号
@@ -192,6 +193,8 @@ def assign_work(chara_id: int, work_id: int) -> None:
     """
     from Script.System.Dormitory_System import common as dormitory_common
 
+    if chara_life.work_type(chara_id) != work_id:
+        medical.forget_doctor(chara_id)
     if chara_life.work_type(chara_id) == TRAINEE:
         body_manage.clear(chara_id, TRAINING_IDS)
     if handle_premise.handle_work_is_warden(chara_id):
