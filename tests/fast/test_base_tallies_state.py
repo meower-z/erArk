@@ -8,7 +8,7 @@
 - 计数 aromatherapy 在日结与刷新基地时按疗养庭院的等级给出，4 级为 2，5 级为 3。
 - 冰箱：按种类加存量，表按第一次存进的先后排列。拿走一名角色的存量。换 id 时旧 id 换成新 id。删掉给出的角色。
 - 干员人数上限与仓库容量由当前的设施等级与扩展模块数算出。等级或模块数变了，上限跟着变。
-- 床位上限只在重算时变。加了住院医生后床位上限不变，新收费系数生效时的重算才算上医生的加成。
+- 床位上限读取时按在岗住院医生实时算出，增设医生或医生退出名册后上限立即变化。
 - 读档：版本 12 的罗德岛对象带着这些属性时，值写进 GameState，属性从对象上删掉。
   版本 13 之前的存档缺一个属性计 1 条跨版本更新，版本 13 的不计。派对排期或冰箱的表不是 dict 时计 1 条，按默认值读。
 """
@@ -25,10 +25,10 @@ from Script.Modules.domains import (
     facility,
     fridge,
 )
-from Script.Modules.domains import medical, tallies, warehouse
+from Script.Modules.domains import chara_life, roster, tallies, warehouse
 from Script.Modules.gameplay_resolution import working
-from Script.System.Medical_System import clinic_patient_management
-from Script.System.Medical_System import medical_constant, medical_service
+from Script.System.Medical_System import medical_constant, medical_core
+from Script.System.Medical_System import medical_service
 from Script.UI.Moudle import draw
 from Script.UI.Panel import manage_library
 from tests.chara_activity import aim
@@ -159,18 +159,20 @@ class BaseTalliesStateTest(FastTestCase):
         warehouse.set_extra_modules(2)
         self.assertEqual(warehouse.capacity(), effect_of(storage, 2) + 400)
 
-    def test_bed_limit_waits_for_recompute(self) -> None:
-        """医疗部初始化后加两名住院医生，再定下新收费系数，床位上限不变。新收费系数生效时重算，床位上限多两名医生的加成"""
+    def test_bed_limit_follows_hospital_doctors(self) -> None:
+        """
+        医疗部初始化后为两名干员设住院医生岗位，展示床位上限立即增加两名医生的加成。
+        其中一名退出名册后立即回落为一名加成。
+        """
         medical_service.init_medical_department_data()
-        start = medical.state().bed_limit
-        with medical.editing() as m:
-            m.hospital_doctor_ids = [1, 2]
-            m.new_price_ratio = 1.5
-        self.assertEqual(medical.state().bed_limit, start)
-        with medical.editing():
-            clinic_patient_management.apply_new_medical_price_ratio()
-        bonus = 2 * medical_constant.HOSPITAL_DOCTOR_BED_BONUS
-        self.assertEqual(medical.state().bed_limit, start + bonus)
+        start = medical_core.shown_bed_limit()
+        hospitalist = medical_constant.MedicalDoctorProfession.HOSPITALIST.value
+        for cid in (1, 2):
+            chara_life.work_type.set(cid, hospitalist)
+        bonus = medical_constant.HOSPITAL_DOCTOR_BED_BONUS
+        self.assertEqual(medical_core.shown_bed_limit(), start + 2 * bonus)
+        roster.discard(2)
+        self.assertEqual(medical_core.shown_bed_limit(), start + bonus)
 
     def install(self, saved: dict[str, object]) -> None:
         """

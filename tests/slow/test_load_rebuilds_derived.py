@@ -24,7 +24,7 @@ LIMITS = (
     "people_max",
     "medical_bed_limit",
 )
-""" 三个上限的名字。仓库容量与干员人数上限读时算出，床位上限读档时重算 """
+""" 三个上限的名字。仓库容量、干员人数上限与床位上限均在读取时算出 """
 
 
 def game(name: str) -> Any:
@@ -78,12 +78,12 @@ class LoadRebuildsDerivedTest(SlowTestCase):
         dict -- 字段名: 值
         """
         facility = game("Script.Modules.domains.facility")
-        medical = game("Script.Modules.domains.medical")
+        medical_core = game("Script.System.Medical_System.medical_core")
         warehouse = game("Script.Modules.domains.warehouse")
         out: dict[str, object] = {
             "warehouse_capacity": warehouse.capacity(),
             "people_max": facility.people_max(),
-            "medical_bed_limit": medical.state().bed_limit,
+            "medical_bed_limit": medical_core.shown_bed_limit(),
         }
         npc_template = game("Script.Modules.domains.npc_template")
         out["npc_tem_data"] = [

@@ -12,7 +12,8 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Design import handle_ability
 from Script.Kernel import core
-from Script.Modules.domains import abilities, facility, medical, medical_patient
+from Script.Modules.domains import abilities, chara_life, facility, medical
+from Script.Modules.domains import medical_patient
 from Script.Modules.gameplay_resolution import (
     medical_department_service as dept,
 )
@@ -35,7 +36,7 @@ GENERAL = mc.SPECIALIZATION_GENERAL_KEY
 """ 全科分科键值的简写常量。 """
 UI_FREE_RUN = """
 from Script.Kernel import core
-from Script.Modules.domains import facility, identity, medical, medical_patient
+from Script.Modules.domains import chara_life, facility, identity, medical, medical_patient, roster
 from Script.Modules.gameplay_resolution import medical_department_service as dept
 from Script.Modules.gameplay_resolution import medical_management_service as mgmt
 from Script.Modules.gameplay_resolution import working
@@ -52,13 +53,14 @@ with working.based_on(core.state()):
         m.today, m.hospitalized, m.accumulator, m.surgery_records = {}, {}, {}, []
     texts = [dept.recent_reports_text(), dept.overview_cache_text(), dept.pending_text(),
         dept.surgery_text(), dept.surgery_record_text(), mgmt.doctor_text()]
+    roster.set_active({1, 2})
+    chara_life.work_type.set(1, 61)
+    chara_life.work_type.set(2, 62)
     with medical.editing() as m:
         m.today = {1: medical_patient.MedicalPatient(patient_id=1, severity_level=1, state=S.REFRESHED,
             need_resources={7: 1.0})}
         m.hospitalized = {2: medical_patient.MedicalPatient(patient_id=2, severity_level=2, state=S.HOSPITALIZED,
             need_surgery=True, need_resources={7: 2.0})}
-        m.clinic_doctor_ids = [1, 9]
-        m.hospital_doctor_ids = [2]
         m.accumulator = {7: 0.5}
         m.surgery_records = [{"doctor_id": 2, "patient_id": 2, "status": "ok"}]
         m.daily_counters = mc.MedicalDailyCounters.from_mapping({"medicine_consumed": {7: 1.0, 3: 0.0}})
@@ -118,11 +120,16 @@ class MedicalCase(FastTestCase):
             accumulator={},
             surgery_records=[],
             recent_reports=[],
-            clinic_doctor_ids=[],
-            hospital_doctor_ids=[],
             new_price_ratio=0.0,
             price_ratio=1.0,
         )
+
+    @staticmethod
+    def hire(staff: dict[int, tuple[int, int]]) -> None:
+        """按 staff（角色编号到 (岗位编号, 医疗能力等级) 的映射）批量设置医生岗位与医疗能力。"""
+        for cid, (job, level) in staff.items():
+            chara_life.work_type.set(cid, job)
+            abilities.ability(cid)[mc.MEDICAL_ABILITY_ID] = level
 
     @staticmethod
     def edit(**fields: object) -> None:
@@ -146,15 +153,12 @@ class ReportTextTest(MedicalCase):
                 6: patient(6, S.WAITING_MEDICATION),
             },
             hospitalized={5: patient(5, S.HOSPITALIZED)},
-            bed_limit=4,
+            bed_modules=1,
             income_today=120,
             price_ratio=1.5,
             priority_mode=mc.MedicalPatientPriority.FOCUS_CRITICAL.value,
-            clinic_doctor_ids=[1, 2],
-            clinic_doctor_power=7.6,
-            hospital_doctor_ids=[3],
-            hospital_doctor_power=2.0,
         )
+        self.hire({1: (61, 4), 2: (61, 3), 3: (62, 2)})
         critical = mc.translate_priority(
             mc.MedicalPatientPriority.FOCUS_CRITICAL
         )
@@ -163,7 +167,7 @@ class ReportTextTest(MedicalCase):
             [
                 f"收费系数：1.50 倍 | 接诊优先策略：{critical}",
                 "门诊医生：2 人（医疗能力总和 7） | 住院医生：1 人（医疗能力总和 2）",
-                "门诊排队 2 人 | 等待用药 2 人 | 住院 1/4 张床位 | 今日收入 120 龙门币",
+                "门诊排队 2 人 | 等待用药 2 人 | 住院 1/5 张床位 | 今日收入 120 龙门币",
             ],
         )
 
@@ -340,9 +344,7 @@ class ManagementTest(MedicalCase):
         self.assertAlmostEqual(
             mgmt.estimate_remaining_hours(), remaining / 0.25
         )
-        abilities.ability(1)[mc.MEDICAL_ABILITY_ID] = 4
-        abilities.ability(2)[mc.MEDICAL_ABILITY_ID] = 0
-        self.edit(clinic_doctor_ids=[1, 2, 77])
+        self.hire({1: (61, 4), 2: (61, 0)})
         speed = handle_ability.get_ability_adjust(4)
         speed += handle_ability.get_ability_adjust(0)
         self.assertAlmostEqual(
@@ -357,20 +359,14 @@ class ManagementTest(MedicalCase):
 
     def test_doctor_text_counts_roles_and_beds(self) -> None:
         """验证医生管理文本的医生人数、能力、床位、耗时及优先策略行。"""
-        self.edit(
-            clinic_doctor_ids=[1, 2],
-            clinic_doctor_power=3.9,
-            hospital_doctor_ids=[3],
-            hospital_doctor_power=1.0,
-            bed_limit=6,
-            hospitalized={4: patient(4, S.HOSPITALIZED)},
-        )
+        self.hire({1: (61, 2), 2: (61, 1), 3: (62, 1)})
+        self.edit(bed_modules=1, hospitalized={4: patient(4, S.HOSPITALIZED)})
         self.assertEqual(
             lines(mgmt.doctor_text()),
             [
                 "门诊医生：2 人 | 医疗能力总和 3",
                 "住院医生：1 人 | 医疗能力总和 1",
-                "床位上限 6 张，当前占用 1 张",
+                "床位上限 5 张，当前占用 1 张",
                 "按当前排班预计完成全部门诊耗时约 0.00 小时",
             ],
         )
@@ -389,8 +385,7 @@ class ManagementTest(MedicalCase):
 
     def test_specialty_rows_and_assignment(self) -> None:
         """验证分科展示行、分配目标、成功与失败反馈及未知科室回退。"""
-        abilities.ability(1)[mc.MEDICAL_ABILITY_ID] = 2
-        self.edit(clinic_doctor_ids=[1, 2], hospital_doctor_ids=[3])
+        self.hire({1: (61, 2), 2: (61, 0), 3: (62, 0)})
         categories = medical_service.get_specialization_categories()
         other = categories[1]
         self.assertEqual(

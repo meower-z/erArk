@@ -253,6 +253,7 @@ class AssemblyServiceTest(NoticeCase):
         production.set_line("assembly", 1, product=STORE_FORMULA, hour=23)
         made = self.hour + 1
         warehouse.set_all({SHELL: 2000, PILL: 100, CHIP: 100})
+        beds = medical_core.bed_capacity()
         un_normal, text = assembly_service.settle_assembly_line(newdayflag=True)
         self.assertFalse(un_normal)
         shown = self.shown()
@@ -273,10 +274,7 @@ class AssemblyServiceTest(NoticeCase):
         self.assertEqual(warehouse.amount(BED_MODULE), made)
         self.assertEqual(warehouse.amount(STORE_MODULE), made)
         self.assertEqual(medical.state().bed_modules, made)
-        self.assertEqual(
-            medical.state().bed_limit,
-            medical_core._calculate_medical_bed_limit(),
-        )
+        self.assertEqual(medical_core.bed_capacity(), beds + 3 * made)
         self.assertEqual(warehouse.extra_modules(), made)
         self.assertEqual(achievement.get("production_count"), 2 * made)
         self.settled.assert_called_once_with(_("生产"))

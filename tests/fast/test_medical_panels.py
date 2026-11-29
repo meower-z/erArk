@@ -179,7 +179,7 @@ class DepartmentPanelTest(MedicalCase):
         配置两名门诊医生后进入「医生管理」页，依次触发「医生增减」「优先重症」并将甲医生分配至第二个门诊分科。
         断言增减回调参数、排序与选人按钮列表变化，且接诊优先级为 FOCUS_CRITICAL、该分科医生列表为 [1]。
         """
-        self.edit(clinic_doctor_ids=[1, 2])
+        self.hire({1: (61, 0), 2: (61, 0)})
         category = medical_service.get_specialization_categories()[1]
         row = CLINIC + "分配到" + category["name"]
         seen = self.run_panel(
