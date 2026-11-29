@@ -5,12 +5,12 @@
 - 设施升级开放生产线：制造加工区 3 级有 3 条流水线，药田 4 级有 3 条线。0 号流水线仍生产配方 1，新线不生产。
 - 任命主负责人：不在工人名单里的角色不任命。同一角色任命到另一条线时从原来的线撤下。再选同一角色时撤下。
 - 换生产：不生产的线随时能换。正在生产的线只在这个小时结算过时能换。
-- 刷新岗位：职位变了的主负责人撤下，也不在工人名单里。职位没变的主负责人留任。
+- 刷新岗位：职位变了的主负责人撤下，也不在工人名单里。在编且职位没变的主负责人留任。
 - 流水线结算：按小时数与效率生产，每个产品扣 10 个原料，记下结算的小时。
 - 读档：罗德岛对象带着旧的生产线属性时，值写进 GameState，属性从对象上删掉。元组照列表读，短列表补 0，
   列表形式的主负责人取其中的id。之后换id时，主负责人与工人名单跟着换。对象上没有这些属性时 GameState 不变。
   类型不符的属性也删掉，这一项取默认值。production.adopt_old_save 交回旧存档缺了或类型不符的属性个数。
-- 自检：合法时 ISLAND-13 与 ISLAND-15 都不报。配方id不在配置里时 ISLAND-13 报，主负责人不在工人名单里时 ISLAND-15 报。
+- 自检：合法时 ISLAND-13 与 ISLAND-15 都不报。配方id不在配置里时 ISLAND-13 报，主负责人离队时 ISLAND-15 报。
 """
 
 from types import SimpleNamespace
@@ -104,7 +104,7 @@ class ProductionStateTest(FastTestCase):
         self.assertEqual(production.lines("herb_garden")[0]["product"], 0)
 
     def test_work_refresh(self) -> None:
-        """刷新岗位后，职位变了的主负责人撤下，也不在工人名单里。职位没变的主负责人留任"""
+        """刷新岗位后，职位变了的主负责人撤下，也不在工人名单里。在编且职位没变的主负责人留任"""
         self.workers("assembly", 3, 1)
         self.workers("green_house", 2)
         production.appoint("assembly", 0, 3)
@@ -185,7 +185,10 @@ class ProductionStateTest(FastTestCase):
         self.assertEqual(vars(island), {})
 
     def test_checks(self) -> None:
-        """合法时两项都不报。ISLAND-13 在配方id不在配置里时报。ISLAND-15 在主负责人不在工人名单里时报"""
+        """
+        合法时两项都不报。ISLAND-13 在配方id不在配置里时报。
+        ISLAND-15 在主负责人不在在编名册且无离舰标记时报。
+        """
         kernel_data.set_facility_level(WORKSHOP, 1)
         self.workers("assembly", 1)
         production.appoint("assembly", 0, 1)
@@ -194,5 +197,5 @@ class ProductionStateTest(FastTestCase):
         missing = max(game_config.config_productformula) + 1
         production.set_line("assembly", 0, product=missing)
         self.assertTrue(self.flagged("ISLAND-13"))
-        production.set_workers("assembly", [])
+        roster.discard(1)
         self.assertTrue(self.flagged("ISLAND-15"))

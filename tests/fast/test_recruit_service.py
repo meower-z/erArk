@@ -13,7 +13,8 @@ from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import attr_calculation, handle_ability
 from Script.Kernel import core
-from Script.Modules.domains import abilities, identity, location, npc_template
+from Script.Modules.domains import abilities, chara_life, identity, location
+from Script.Modules.domains import npc_template
 from Script.Modules.domains import recruit, relations, work
 from Script.Modules.gameplay_resolution import recruit_service as svc
 from Script.Modules.gameplay_resolution import working
@@ -206,6 +207,7 @@ class StrategyOptionsTest(RecruitCase):
         self.assertEqual(vacant[0], heads[0] + suffix.format(country))
         self.assertEqual(vacant[1], heads[1])
         self.assertEqual(vacant[2], heads[2])
+        chara_life.work_type.set(main, work.HR_WORK)
         recruit.appoint(0, main)
         named = {o.cid: o.text for o in svc.strategy_options(0)}
         names = {
