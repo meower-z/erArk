@@ -4,11 +4,11 @@ Tk 取证启动器与只读探针。不要直接运行，由 tk_game.py 调用�
 
 固定随机种子（含 player_pick.ui_random）后运行当前目录 game.py。
 窗口打开时每 300ms 原子写入 ERARK_PROBE_JSON；
-TkFrontend.run 返回（主循环结束）且前端注意力为 "closed" 时
+TkFrontend.run 返回且前端注意力为 "closed" 时
 不读任何 Tk 控件补写一次终态快照（awaiting 与 input 为 null，
 buttons 为 {}）：
   buttons    可见按钮 {返回值: [x, y]}，取首字符中心换算为窗口内坐标
-  awaiting   由 TkFrontend.attention 派生：选项编号列表、"wait"、"text" 或 null
+  awaiting   由 TkFrontend.attention 派生：选项编号列表、"wait"（含 hold_page）、"text" 或 null
   attention  注意力投影字典（version、attention、request_kind、seq、actions）
   input      输入框中心的窗口内坐标（关闭后为 null）
   ts         写入时间
@@ -37,13 +37,16 @@ _frontend: Any = None
 
 def awaiting(attention):
     """
-    将前端发布的注意力投影映射为 `probe.json` 中的 `awaiting` 值
+    将前端发布的注意力投影映射为 `probe.json` 中的 `awaiting` 值，
+    `hold_page` 与等待暂停均映射为 `"wait"`。
 
     参数：
     attention (AttentionProjection) -- 前端当前的注意力投影
 
     返回值类型：list[str] | str | None -- 选项编号列表、"wait"、"text" 或 None
     """
+    if attention.attention == "hold_page":
+        return "wait"
     if attention.attention != "awaiting_backend":
         return None
     if attention.request_kind == "choose":

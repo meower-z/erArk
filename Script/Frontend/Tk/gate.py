@@ -1,4 +1,7 @@
-"""不依赖 Tk 的纯状态输入门控模块，管理挂起请求、输入就绪门控与跳过暂停开关，发布注意力投影并生成协议应答。"""
+"""
+不依赖 Tk 的纯状态输入门控模块，管理挂起请求、分页停顿、输入就绪与跳过暂停开关，
+发布注意力投影并生成协议应答。
+"""
 
 from dataclasses import replace
 from typing import Literal
@@ -21,7 +24,10 @@ from Script.Protocol import (
 
 
 class InputGate:
-    """管理单个控制器代次下的挂起请求、就绪门控与跳过暂停开关，发布注意力投影并将键鼠提交转换为 `UiResponse`。"""
+    """
+    管理单个控制器代次下的挂起请求、分页停顿、输入就绪与跳过暂停开关，
+    发布注意力投影并将键鼠提交转换为 `UiResponse`。
+    """
 
     def __init__(self, epoch: int) -> None:
         """
@@ -40,8 +46,13 @@ class InputGate:
         """输入门控当前是否已就绪并允许提交玩家操作。"""
         self.skip_requested = False
         """前端当前的跳过暂停开关，指示是否处于跳过可跳过暂停的状态。"""
+        self.holding = False
+        """前端当前是否处于分页停顿状态，为 True 时等待玩家继续输出。"""
         self.attention = AttentionProjection(0, "flowing", None, 0, ())
         """当前对外发布的注意力投影，每次状态变化时替换为新实例而不原地修改。"""
+        self.deferred = False
+        """是否延迟发布注意力投影，为 True 时状态变更仅在调用 `publish` 后统一发布。"""
+        self._seq = 0
 
     def offer(self, request: UiRequest) -> Continue | None:
         """
@@ -161,9 +172,43 @@ class InputGate:
         """
         self.skip_requested = isinstance(event, SkipPauses) and event.enabled
 
+    def hold(self, holding: bool) -> None:
+        """
+        设置分页停顿状态并触发投影刷新。
+
+        参数：
+        holding (bool) -- 为 True 时标记当前处于分页停顿，否则解除停顿
+
+        返回值类型：None
+        """
+        self.holding = holding
+        self._refresh()
+
+    def confirm(self) -> None:
+        """
+        将确认计数 `seq` 加一并触发投影刷新。
+
+        参数：无
+
+        返回值类型：None
+        """
+        self._refresh(confirmed=1)
+
+    def withdraw(self) -> UiRequest | None:
+        """
+        收回当前挂起请求并解除输入就绪状态，刷新投影后返回被收回的请求。
+
+        参数：无
+
+        返回值类型：UiRequest | None -- 被收回的挂起输入请求，无挂起请求时为 None
+        """
+        request, self.request, self.armed = self.request, None, False
+        self._refresh()
+        return request
+
     def accepted(self, response: UiResponse) -> None:
         """
-        应答被端口接受后清空挂起请求并解除就绪状态，计入一次确认（`seq` 加一）并重新发布投影。
+        应答被端口接受后清空挂起请求并解除就绪状态，将 `seq` 加一并刷新投影。
         本方法保持跳过开关当前值不变。
 
         参数：
@@ -197,7 +242,8 @@ class InputGate:
         """
         self.request = None
         self.armed = False
-        self._publish("closed", None, (), self.attention.seq)
+        self.holding = False
+        self._publish("closed", None, (), self._seq)
 
     def _publish(
         self,
@@ -217,8 +263,20 @@ class InputGate:
         if now.attention != "closed" and view != now:
             self.attention = replace(view, version=now.version + 1)
 
+    def publish(self) -> None:
+        """
+        根据当前门控状态生成注意力投影并在内容变化且未关闭时发布。
+
+        参数：无
+
+        返回值类型：None
+        """
+        self._publish(*self._view(), self._seq)
+
     def _refresh(self, confirmed: int = 0) -> None:
-        self._publish(*self._view(), self.attention.seq + confirmed)
+        self._seq += confirmed
+        if not self.deferred:
+            self.publish()
 
     def _view(self) -> tuple[Attention, RequestKind | None, tuple[str, ...]]:
         match self.request:
@@ -228,6 +286,8 @@ class InputGate:
                 return "awaiting_backend", "text", ("text",)
             case Pause() if self.armed:
                 return "awaiting_backend", "wait", ("continue",)
+        if self.holding:
+            return "hold_page", None, ("continue",)
         return "flowing", None, ()
 
     def _queued_skip(self) -> Continue | None:

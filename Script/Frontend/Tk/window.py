@@ -18,19 +18,17 @@ from tkinter import (
     font,
     ttk,
 )
-from typing import Literal
 
 from Script.Config import game_config
 from Script.Core import game_type, get_text, text_handle
 from Script.Frontend.Tk import fonts, screen
+from Script.Frontend.Tk.paging import ViewMode
 from Script.Protocol import FrontendInitConfig
 
 CURSOR_TEXT = "~$"
 """指令输入框左侧显示的命令提示符文本。"""
 SCROLL_TAG = "PlayerScroll"
 """插在文本框默认类标签之后的绑定标签名，用于在滚轮滚动或中键拖动滚动后更新视口模式。"""
-
-type ViewMode = Literal["follow", "browsing"]
 
 
 def _enable_dpi_awareness() -> None:
@@ -111,6 +109,10 @@ class Window:
         """当前视口模式，"follow" 跟随最新输出，"browsing" 保持玩家手动滚动后的位置。"""
         self.on_follow: Callable[[], None] = lambda: None
         """视口模式切换至 "follow" 并隐藏回底标签后调用的无参回调，默认为空操作。"""
+        self.on_scroll: Callable[[bool], None] = lambda at_bottom: None
+        """玩家滚动结束后接收文本框是否触底布尔值的回调函数，默认为空操作。"""
+        self.measuring = False
+        """当前是否处于临时排版测量中，为 True 时忽略文本框发往滚动条的进度更新。"""
         self.root.bind("<Prior>", lambda event: self._page(-1))
         self.root.bind("<Next>", lambda event: self._page(1))
 
@@ -138,7 +140,7 @@ class Window:
 
         self.scrollbar = ttk.Scrollbar(frame, orient=VERTICAL, command=drag)
         """与输出文本框联动的纵向滚动条控件，操作滚动条后会同步更新视口模式。"""
-        textbox.configure(yscrollcommand=self.scrollbar.set)
+        textbox.configure(yscrollcommand=self._scrolled)
         self.scrollbar.grid(column=1, row=0, sticky=(N, E, S), rowspan=2)
         textbox.configure(takefocus=0)
         textbox.bind("<FocusIn>", self._return_focus)
@@ -202,7 +204,27 @@ class Window:
             cursor="hand2",
         )
         """浏览模式时显示在输入行右侧、展示 get_text._("↓最新") 且在输入框列先收缩时保持请求宽度的回底标签。"""
+        self.cue = Label(
+            holder,
+            text=get_text._("▼继续"),
+            foreground=style["foreground"],
+            background=style["background"],
+            font=entry_font,
+            bd=0,
+            padx=4,
+            pady=0,
+        )
+        """位于输入行第 3 列、固定保留本地化文案所需最小宽度的继续阅读提示标签。"""
+        self.cue_text = str(self.cue.cget("text"))
+        """初始化时缓存的本地化继续阅读提示文案（`get_text._("▼继续")`）。"""
+        self.cue.grid(column=3, row=0, sticky=(N, S))
+        holder.columnconfigure(3, minsize=self.cue.winfo_reqwidth())
+        self.cue.configure(text="")
         return inputbox
+
+    def _scrolled(self, first: float, last: float) -> None:
+        if not self.measuring:
+            self.scrollbar.set(first, last)
 
     def _return_focus(self, event: Event | None = None) -> None:
         self.inputbox.focus_set()
@@ -243,40 +265,29 @@ class Window:
         self.textbox.config(insertbackground=color)
         self.textbox.configure(background=color, selectbackground=color)
 
-    def follow(self) -> None:
-        """
-        将视口模式切回 "follow" 并立即将文本框滚至底部最新行
-
-        参数：无
-
-        返回值类型：None
-        """
-        self.set_view("follow")
-        self.apply_viewport()
-
     def player_scrolled(self, event: Event | None = None) -> None:
         """
-        在玩家滚动后读取文本框底部比例，触底时设为 "follow"，否则设为 "browsing"
+        读取文本框底部比例是否达到 1.0，并将结果交由 `on_scroll` 回调处理。
 
         参数：
         event (Event | None) -- Tk 滚轮事件对象，滚动条或翻页键调用时为 None
 
         返回值类型：None
         """
-        self.set_view(
-            "follow" if self.textbox.yview()[1] >= 1.0 else "browsing"
-        )
+        self.on_scroll(self.textbox.yview()[1] >= 1.0)
 
-    def apply_viewport(self) -> None:
+    def show_cue(self, shown: bool) -> None:
         """
-        在当前视口模式为 "follow" 时将文本框滚动至最底部，浏览模式下不移动视口
+        按给定开关显示或清空输入行右侧的继续阅读提示文案，文案未变时跳过重配。
 
-        参数：无
+        参数：
+        shown (bool) -- 为 True 时显示 `cue_text`，为 False 时清空标签文本
 
         返回值类型：None
         """
-        if self.view == "follow":
-            self.textbox.yview_moveto(1.0)
+        text = self.cue_text if shown else ""
+        if self.cue.cget("text") != text:
+            self.cue.configure(text=text)
 
     def _page(self, pages: int) -> None:
         self.textbox.yview_scroll(pages, "pages")

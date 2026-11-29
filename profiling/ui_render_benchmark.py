@@ -284,21 +284,37 @@ def main() -> None:
     session = BenchmarkSession(
         frontend, frontend.window.root, port, state, args.timeout_per_screen
     )
-    arm = frontend._do_arm
+    ready = frontend._report
 
-    def arm_and_answer() -> None:
+    def report_and_answer() -> None:
         """
-        先执行前端输入就绪回调完成本屏耗时统计，再立即提交空输入以驱动下一屏重绘并重置单屏超时定时器
+        先执行前端耗时上报回调 `TkFrontend._report`，随后提交输入框内容并重置单屏超时定时器。
 
         参数：无
 
         返回值类型：None
         """
-        arm()
+        ready()
         frontend.submit_input()
         session.restart_deadline()
 
-    frontend._do_arm = arm_and_answer
+    frontend._report = report_and_answer
+    present = frontend.pager.present
+
+    def present_and_continue() -> None:
+        """
+        先执行分页展示回调 `Pager.present` 刷新界面与注意力投影。
+        若当前注意力处于 `"hold_page"` 分页停顿，则在下次空闲回调调度 `Pager.proceed` 继续翻页。
+
+        参数：无
+
+        返回值类型：None
+        """
+        present()
+        if frontend.attention.attention == "hold_page":
+            frontend.window.root.after_idle(frontend.pager.proceed)
+
+    frontend.pager.present = present_and_continue
     if not args.prewarm:
         warmup.warm_up = lambda *_, **__: None
     session.serve(draw, report)

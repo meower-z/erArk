@@ -9,22 +9,16 @@ from Script.Core import perf_hook
 from Script.Frontend.Tk import image_cache, warmup
 from Script.Frontend.Tk.gate import InputGate
 from Script.Frontend.Tk.history import InputHistory
+from Script.Frontend.Tk.paging import Pager
 from Script.Frontend.Tk.render import Renderer
+from Script.Frontend.Tk.surface import TextSurface
 from Script.Frontend.Tk.tooltip import Tooltip
 from Script.Frontend.Tk.window import Window
 from Script.Protocol import (
     AttentionProjection,
-    BackendEvent,
     Cancel,
-    Clear,
-    Exit,
     FrontendInitConfig,
-    RenderChunk,
     SessionPort,
-    SkipPauses,
-    SyncPanel,
-    UiRequest,
-    UiResponse,
 )
 
 DRAIN_BATCH = 256
@@ -63,13 +57,18 @@ class TkFrontend:
         self._epoch = self._attachment.controller_epoch
         self.gate = InputGate(self._epoch)
         """管理挂起请求、输入就绪门控与跳过暂停开关并持有当前注意力投影的 `InputGate` 实例。"""
-        self._arm_id: str | None = None
+        surface = TextSurface(
+            self.window, self.renderer, self._tooltip, self._armed
+        )
+        self.pager = Pager(self.gate, surface, self._port.submit)
+        """驱动自动分页、事件排队、视口模式与输入门控联动的核心 `Pager` 实例。"""
+        self.window.on_scroll = self.pager.scroll
         self.window.on_close(self.close)
 
     def run(self) -> None:
         """
-        执行常用字符预热并绑定键鼠事件，回放附着投影并按附着快照恢复跳过开关。
-        随后分发挂起请求、应用一次视口位置，并启动事件泵与 Tk 主循环。
+        预热常用字符并绑定键鼠与文本框尺寸变化事件，经分页器回放附着快照并同步初始尺寸。
+        随后启动事件泵并进入 Tk 主循环。
 
         参数：无
 
@@ -87,12 +86,10 @@ class TkFrontend:
         root.bind("<KP_Enter>", self._enter)
         root.bind("<Up>", self._older)
         root.bind("<Down>", self._newer)
-        for event in self._attachment.projection:
-            self._dispatch(event)
-        self.gate.skip_requested = self._attachment.skip_pauses
-        if self._attachment.pending_request is not None:
-            self._dispatch(self._attachment.pending_request)
-        self.window.apply_viewport()
+        textbox = self.window.textbox
+        textbox.bind("<Configure>", self._resized, add="+")
+        self.pager.attach(self._attachment)
+        self._resized()
         root.after(1, self._pump)
         root.mainloop()
 
@@ -107,10 +104,6 @@ class TkFrontend:
         """
         return self.gate.attention
 
-    @property
-    def _closed(self) -> bool:
-        return self.gate.attention.attention == "closed"
-
     def close(self) -> None:
         """
         提交窗口关闭取消应答、隐藏提示浮窗并销毁 Tk 根窗口，重复调用无效果
@@ -119,22 +112,19 @@ class TkFrontend:
 
         返回值类型：None
         """
-        if self._closed:
+        if self.pager.closed:
             return
-        self.gate.close()
         self._port.submit(Cancel(self._epoch, "window closed"))
-        self._tooltip.hide()
-        self.window.root.destroy()
+        self.pager.close()
 
     def submit_input(
         self, origin: Literal["keyboard", "button"] = "keyboard"
     ) -> None:
         """
-        在输入就绪时读取输入框文本、记入历史并向门控构造应答，随后清空输入框。
-        构造出应答时提交给端口并将视口切回跟随底部，否则重新安排输入就绪。
+        在输入就绪时读取输入框文本、记入输入历史并清空输入框，随后交由分页器构造并提交应答。
 
         参数：
-        origin (Literal["keyboard", "button"]) -- 触发来源，键盘回车为 "keyboard"，点击按钮为 "button"
+        origin (Literal["keyboard", "button"]) -- 触发来源，键盘为 "keyboard"，按钮为 "button"
 
         返回值类型：None
         """
@@ -142,13 +132,8 @@ class TkFrontend:
             return
         text = self.window.order.get()
         self.history.remember(text)
-        response = self.gate.submit(text, origin)
         self.window.order.set("")
-        if response is None:
-            self._arm_later()
-        else:
-            self._answer(response)
-            self.window.follow()
+        self.pager.answer(text, origin)
 
     def _press(self, command_id: str) -> None:
         if not self.gate.armed:
@@ -156,90 +141,47 @@ class TkFrontend:
         self.window.order.set(command_id)
         self.submit_input("button")
 
-    def _answer(self, response: UiResponse) -> None:
-        if self._port.submit(response):
-            self.gate.accepted(response)
-        else:
-            self.gate.rejected()
-
     def _pump(self) -> None:
-        if self._closed:
-            return
+        pager = self.pager
         perf = perf_hook.enabled
         start = time.perf_counter() if perf else 0.0
         count = 0
-        wrote = False
-        while not self._closed:
-            events = self._port.drain(self._epoch, DRAIN_BATCH)
+        while not pager.closed:
+            port, epoch = self._port, self._epoch
+            if port.pending_exit(epoch) or not port.controls(epoch):
+                port.detach(epoch)
+                pager.close()
+                break
+            room = min(DRAIN_BATCH, pager.room())
+            events = port.drain(epoch, room) if room else []
             if not events:
                 break
             count += len(events)
-            wrote = wrote or any(
-                isinstance(e, RenderChunk | Clear) for e in events
-            )
-            for event in events:
-                self._dispatch(event)
-        if wrote and not self._closed:
-            self.window.apply_viewport()
+            pager.receive(events)
         if perf and count:
             perf_hook.hook_time("gui.drain_batch", time.perf_counter() - start)
             perf_hook.hook_count("gui.msg_total", count)
-        if not self._closed:
+        if not pager.closed:
             self.window.root.after(1, self._pump)
 
-    def _dispatch(self, event: BackendEvent) -> None:
-        match event:
-            case RenderChunk():
-                self._disarm()
-                for op in event.ops:
-                    self.renderer.render(op)
-            case Clear(target="screen"):
-                self._disarm()
-                self.renderer.clear_screen()
-                self.window.set_view("follow")
-            case Clear(target="buttons"):
-                self._disarm()
-                self.renderer.clear_buttons(None)
-            case Clear():
-                self._disarm()
-                self.window.order.set("")
-            case SyncPanel() | SkipPauses():
-                self.gate.observe(event)
-            case Exit():
-                self.gate.close()
-                self._tooltip.hide()
-                self.window.root.destroy()
-            case _:
-                self._on_request(event)
+    def _resized(self, event: Event | None = None) -> None:
+        textbox = self.window.textbox
+        inset = sum(
+            int(str(textbox.cget(name)))
+            for name in ("bd", "highlightthickness", "pady")
+        )
+        width, height = textbox.winfo_width(), textbox.winfo_height()
+        if event is not None:
+            width, height = event.width, event.height
+        self.pager.resize(width, height - 2 * inset)
 
-    def _on_request(self, request: UiRequest) -> None:
-        answer = self.gate.offer(request)
-        if answer is None:
-            self._arm_later()
-        else:
-            self._answer(answer)
-
-    def _arm_later(self) -> None:
-        if self._arm_id is not None:
-            self.window.root.after_cancel(self._arm_id)
-        self._arm_id = self.window.root.after_idle(self._do_arm)
-
-    def _disarm(self) -> None:
-        self.gate.disarm()
-        if self._arm_id is not None:
-            self.window.root.after_cancel(self._arm_id)
-            self._arm_id = None
-
-    def _do_arm(self) -> None:
-        self._arm_id = None
-        answer = self.gate.arm()
-        if answer is not None:
-            self._answer(answer)
-            return
-        if self.gate.wants_focus():
+    def _armed(self, focus: bool) -> None:
+        if focus:
             self.window.focus_input()
-        if not perf_hook.enabled:
-            return
+        if perf_hook.enabled:
+            self.window.root.after_idle(self._report)
+
+    def _report(self) -> None:
         now = time.perf_counter()
         extra = {}
         enqueued = perf_hook.get_mark("flow.enqueue_done")
@@ -259,13 +201,6 @@ class TkFrontend:
         perf_hook.flush_screen_report(extra)
         perf_hook.clear_mark("flow.screen_first_msg")
 
-    def _continue_pause(self, skip_pauses: bool) -> bool:
-        answer = self.gate.continue_pause(skip_pauses)
-        if answer is None:
-            return False
-        self._answer(answer)
-        return True
-
     def _left_click(self, event: Event) -> None:
         window = self.window
         if event.widget is window.scrollbar:
@@ -274,33 +209,19 @@ class TkFrontend:
             event.x_root, event.y_root
         ):
             return
-        if window.view == "browsing":
-            window.follow()
-            if self.gate.armed:
-                window.focus_input()
-            return
-        if not self.gate.armed:
-            return
-        window.focus_input()
-        if not self._continue_pause(False):
+        if self.gate.armed:
+            window.focus_input()
+        if not self.pager.proceed():
             self.submit_input()
 
     def _right_click(self, event: Event) -> None:
         on_button = self.renderer.hits_button(event.x_root, event.y_root)
-        self.window.follow()
-        self.gate.right_click()
-        if not self.gate.armed:
-            return
-        if self._continue_pause(True):
-            return
-        if not on_button:
+        if not self.pager.skip() and not on_button:
             self.submit_input()
 
     def _enter(self, event: Event | None = None) -> None:
-        if self.window.view == "browsing" and not self.window.order.get():
-            self.window.follow()
-            return
-        self.submit_input()
+        if self.window.order.get() or not self.pager.proceed():
+            self.submit_input()
 
     def _older(self, event: Event | None = None) -> None:
         text = self.history.older(self.window.order.get())

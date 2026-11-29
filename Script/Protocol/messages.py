@@ -11,7 +11,7 @@ from typing import Literal
 type ClearTarget = Literal["screen", "input", "buttons"]
 type PanelMode = Literal["pre_game", "pick", "settle"]
 type ExitReason = Literal["normal", "error", "cancelled"]
-type Attention = Literal["flowing", "awaiting_backend", "closed"]
+type Attention = Literal["flowing", "hold_page", "awaiting_backend", "closed"]
 type RequestKind = Literal["choose", "text", "wait"]
 
 
@@ -249,13 +249,15 @@ class AttachmentSnapshot:
 class AttentionProjection:
     """
     前端对外公开的注意力投影，描述玩家下一步在等待什么，供观察者直接读取。
-    version 在其他任一字段变化时加 1；attention 为 "flowing"（无就绪请求）、
-    "awaiting_backend"（请求就绪）或终态 "closed"（会话结束）；request_kind
-    仅在 awaiting_backend 时为 "choose"、"text" 或 "wait"，否则为 None；seq
-    累计已接受确认次数（含应答、继续与右键预排跳过）；actions 为就绪请求
-    提供的输入：Choose 为全部有效编号（含纯键盘命令与滚出屏外的按钮），文本
-    为 ("text",)，暂停为 ("continue",)，其余为 ()；可见按钮坐标见 probe.json
-    的 buttons 键。
+    version 在其他任一字段变化时加 1。
+    attention 为 "flowing"（无就绪请求且未分页停顿）、"hold_page"（分页停顿等待继续）、
+    "awaiting_backend"（后端请求就绪）或终态 "closed"（会话结束）。
+    request_kind 仅在 awaiting_backend 时为 "choose"、"text" 或 "wait"，否则为 None。
+    seq 累计已接受确认次数，包含请求应答、分页继续与跳过确认未读输出。
+    actions 列出当前可执行输入：Choose 为全部有效编号（含纯键盘命令与滚出屏外的按钮），
+    InputText 为 ("text",)，
+    Pause 与 hold_page 均为 ("continue",)，其余为 ()。
+    可见按钮坐标见 probe.json 的 buttons 键。
     """
 
     version: int

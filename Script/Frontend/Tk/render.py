@@ -92,6 +92,30 @@ class Renderer:
         if "\n" in label:
             self.trim()
 
+    def sketch(self, ops: tuple[RenderOp, ...]) -> None:
+        """
+        仅按样式标签向文本框临时写入文本、按钮文案与图片，不注册按钮或提示标签且不裁剪旧行。
+
+        参数：
+        ops (tuple[RenderOp, ...]) -- 待临时绘制的协议渲染操作元组
+
+        返回值类型：None
+        """
+        textbox = self._textbox
+        for op in ops:
+            match op:
+                case TextOp():
+                    textbox.insert("end", op.text, _tags(op.style))
+                case ButtonOp():
+                    textbox.insert("end", op.label, _tags(op.normal_style))
+                case ImageButtonOp() if op.asset_id in image_cache.image_data:
+                    self._image(op.asset_id)
+                case ImageOp():
+                    self._image(op.asset_id)
+                case ImageBatchOp():
+                    for asset_id in op.asset_ids:
+                        self._image(asset_id)
+
     def clear_screen(self) -> None:
         """
         清除全部按钮绑定、删除文本框所有内容并清理失效的悬停提示标签

@@ -124,6 +124,11 @@ class ThreadedUiPort(PortCore, SessionPort):
             return self._exit if self._controls(controller_epoch) else None
 
     @override
+    def controls(self, controller_epoch: int) -> bool:
+        with self._cond:
+            return self._controls(controller_epoch)
+
+    @override
     def submit(self, response: UiResponse) -> bool:
         with self._cond:
             return self._accept(response)
