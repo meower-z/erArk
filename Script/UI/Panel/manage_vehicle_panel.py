@@ -5,6 +5,7 @@ from types import FunctionType
 from Script.Core import get_text, flow_handle, constant
 from Script.UI.Moudle import draw, view
 from Script.Config import game_config, normal_config
+from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import vehicle_service
 
 _: FunctionType = get_text._
@@ -259,7 +260,9 @@ class Manage_Vehicle_Panel:
             info_draw.text = _("\n资金不足，无法购买\n")
             info_draw.style = "red"
         info_draw.draw()
-        achievement_panel.achievement_flow(_("载具"))
+        achievement_panel.draw_achievement_notice(
+            achievement_service.settle_by_type(_("载具"))
+        )
 
     def sell_vehicle(self, vehicle_id: int) -> None:
         """

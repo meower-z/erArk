@@ -1,4 +1,6 @@
-"""成就面板显示、成就获得提示绘制与成就结算入口 achievement_flow"""
+"""
+成就面板显示、成就获得提示绘制与 [刷新蚀刻章] 刷新按钮处理
+"""
 
 from __future__ import annotations
 
@@ -7,7 +9,7 @@ from Script.Core import get_text, flow_handle
 from Script.Core import constant
 from Script.UI.Moudle import draw, panel, view
 from Script.Config import game_config, normal_config
-from Script.Modules.domains import achievement, commission, inventory
+from Script.Modules.domains import achievement
 from Script.Modules.gameplay_resolution import achievement_service
 
 _: FunctionType = get_text._
@@ -18,13 +20,6 @@ line_feed.text = "\n"
 line_feed.width = 1
 window_width: int = normal_config.config_normal.text_width
 """ 窗体宽度 """
-
-
-def achievement_flow(achievement_type: str, achievement_id: int = 0) -> None:
-    """按 achievement_type 结算成就（achievement_id 非 0 时强制结算该项），并绘制新达成成就的获得提示。"""
-    draw_achievement_notice(
-        achievement_service.settle_by_type(achievement_type, achievement_id)
-    )
 
 
 def draw_achievement_notice(achievement_id_list: list[int]) -> None:
@@ -138,31 +133,15 @@ class Achievement_Panel:
 
     def update_achievement(self) -> None:
         """
-        更新成就列表
-        功能：重新加载成就数据并刷新面板
+        响应 [刷新蚀刻章] 按钮点击，刷新成就并绘制新达成提示。
+        方法调用 achievement_service.refresh_all 刷新计数并全量结算成就，
+        再将返回的新达成编号列表交给 draw_achievement_notice 绘制提示。
+        Keyword arguments:
+        无
+        Return arguments:
+        None -- 无返回值
         """
-        # 如果某道具已拥有，则添加到购买过的道具列表中
-        for item_id in inventory.items(0):
-            if item_id not in achievement.get("buy_item_count_list"):
-                achievement.append("buy_item_count_list", item_id)
-        # 如果外勤数小于已完成的外勤统计数，则等于外勤统计数量
-        if achievement.get("field_commission_count") < len(
-            commission.finished()
-        ):
-            achievement.put(
-                "field_commission_count", len(commission.finished())
-            )
-        # 刷新所有成就
-        for achievement_id in game_config.config_achievement:
-            achievement_data = game_config.config_achievement[achievement_id]
-            # 跳过未实装的成就
-            if achievement_data.todo == 1:
-                continue
-            # 跳过隐藏成就
-            if achievement_data.special:
-                continue
-            # 结算该成就
-            achievement_flow(achievement_data.type)
+        draw_achievement_notice(achievement_service.refresh_all())
 
 
 class Achievement_Draw:
