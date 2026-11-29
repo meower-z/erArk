@@ -571,7 +571,7 @@ Script/
   - `add_instruct` 支持从 `InstructConfig.csv` 读参数（类型/名称/前提集/行为ID等），装饰器参数优先
 - ID 常量：`Script/System/Instruct_System/Instruct.py`
 - 配置：`data/csv/InstructConfig.csv`（423 条）
-- 显示与过滤：`Script/UI/Panel/instruct_filter_panel.py`、`Script/UI/Panel/see_instruct_panel.py`
+- 显示与过滤：`Script/UI/Panel/instruct_filter_panel.py`、`Script/UI/Panel/see_instruct_panel.py`、`Script/Modules/gameplay_resolution/instruct_filter.py`（`available_types`）
 - 实行判定：`Script/Design/instuct_judege.py`；`InstructJudge.csv` 定义实行值判定
 - 调度：`handle_instruct()` 在玩家的交互对象处于幼年阶段时跳过 H 类指令（`child_stage_gate.blocks_instruct`）。对 `constant.instruct_premise_data` 里有的其余指令，它调用 `constant.handle_instruct_data` 里对应的函数
 - 执行后行为写入 `character_data.behavior.behavior_id`，由主行为循环结算
@@ -943,7 +943,7 @@ GitHub Actions `.github/workflows/python-app.yml`（push/PR 到 master，windows
 | --- | --- |
 | 游戏启动失败/初始化 | `game.py`, `Script/Core/game_init.py`, `Script/Config/*` |
 | 配置字段/枚举缺失 | `Script/Config/config_def.py`, `data/data.json`, `buildconfig.py` |
-| 指令不显示/不能点 | `Script/System/Instruct_System/handle_instruct.py`, `instruct_filter_panel.py`, `handle_premise` |
+| 指令不显示/不能点 | `Script/System/Instruct_System/handle_instruct.py`, `Script/Modules/gameplay_resolution/instruct_filter.py`, `instruct_filter_panel.py`, `handle_premise` |
 | 行为不结算/数值错误 | `Script/Design/settle_behavior.py`, `Script/Settle/default.py`, `Second_effect.py`, `Behavior_Effect.csv` |
 | NPC 行为异常 | `Script/Design/handle_npc_ai.py`, `StateMachine/default.py`, `data/target/default` |
 | 口上不触发/选错 | `Script/Design/talk.py`, `Character_Talk.json`, `Talk_Common.json` |

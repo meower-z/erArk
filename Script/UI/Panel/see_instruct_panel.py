@@ -63,45 +63,7 @@ class SeeInstructPanel:
         self.return_list: list[str] = []
         """ 监听的按钮列表 """
 
-        # 初始化指令类型过滤
-        if normal_config.system_setting.instruct_type_filter == {}:
-            normal_config.system_setting.instruct_type_filter[0] = True
-            normal_config.system_setting.instruct_type_filter[1] = True
-            normal_config.system_setting.instruct_type_filter[2] = True
-            normal_config.system_setting.instruct_type_filter[3] = True
-            normal_config.system_setting.instruct_type_filter[4] = True
-        for instruct_type in game_config.config_instruct_type:
-            if (
-                instruct_type
-                not in normal_config.system_setting.instruct_type_filter
-            ):
-                normal_config.system_setting.instruct_type_filter[
-                    instruct_type
-                ] = False
-        normal_config.system_setting.instruct_type_filter[6] = True
-
-        # 初始化性爱子类类型过滤
-        for instruct_type in game_config.config_instruct_sex_type:
-            if (
-                instruct_type
-                not in normal_config.system_setting.instruct_sex_type_filter
-            ):
-                if instruct_type == 0:
-                    normal_config.system_setting.instruct_sex_type_filter[
-                        instruct_type
-                    ] = True
-                else:
-                    normal_config.system_setting.instruct_sex_type_filter[
-                        instruct_type
-                    ] = False
-
-        # 初始化命令过滤
-        if normal_config.system_setting.instruct_index_filter == {}:
-            for now_type in normal_config.system_setting.instruct_type_filter:
-                for instruct in constant.instruct_type_data[now_type]:
-                    normal_config.system_setting.instruct_index_filter[
-                        instruct
-                    ] = True
+        instruct_filter.fill_filter_defaults()
 
     def draw(self) -> None:
         """绘制操作菜单面板"""
@@ -172,49 +134,11 @@ class SeeInstructPanel:
         line_feed.draw()
         line = draw.LineDraw("~..", self.width)
         line.draw()
-        now_instruct_list = []
-        now_premise_data: dict[str, float] = {}
-        # 遍历指令过滤
-        for now_type in normal_config.system_setting.instruct_type_filter:
-            # 玩家关闭了该类，或交互对象临盆、产后、处于幼年阶段而隐藏该类时，跳过该类
-            if not handle_premise.instruct_type_shown(now_type):
-                continue
-            # 不在H模式中则过滤H指令
-            if (
-                handle_premise.handle_now_show_non_h_instruct(0)
-                and now_type == constant.InstructType.SEX
-            ):
-                continue
-            # 男隐或双隐中对非H角色无法使用指令
-            if handle_premise.handle_hidden_sex_mode_3_or_4(
-                0
-            ) and handle_premise.handle_target_not_in_hidden_sex_mode(0):
-                continue
-            # 需要是注册过的指令类型，或者是系统指令
-            if (
-                now_type in constant.instruct_type_data
-                or now_type == constant.InstructType.SYSTEM
-            ):
-                for instruct in constant.instruct_type_data[now_type]:
-                    # 隐奸中且显示非H时，跳过not_h的前提
-                    if handle_premise.handle_show_non_h_in_hidden_sex(0):
-                        filter_judge, now_premise_data = (
-                            instruct_filter.judge_single_instruct_filter(
-                                instruct,
-                                now_premise_data,
-                                now_type,
-                                skip_not_h_judge=True,
-                            )
-                        )
-                    # 检测指令是否通过过滤
-                    else:
-                        filter_judge, now_premise_data = (
-                            instruct_filter.judge_single_instruct_filter(
-                                instruct, now_premise_data, now_type
-                            )
-                        )
-                    if filter_judge:
-                        now_instruct_list.append(instruct)
+        now_instruct_list = [
+            instruct
+            for instructs in instruct_filter.available_types().values()
+            for instruct in instructs
+        ]
         # 按照数字 cid 排序，而不是字符串 instruct_id
         now_instruct_list.sort(
             key=lambda x: constant.instruct_id_to_cid.get(x, 999)
