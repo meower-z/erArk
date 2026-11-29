@@ -26,7 +26,7 @@ def frontend(attachment=None):
     front._attachment, front.init_config = attachment, NS(font_size=12)
     noop = lambda *args: None
     root = NS(after_idle=noop, after_cancel=noop, after=noop, bind=noop, mainloop=noop)
-    front.window = NS(root=root)
+    front.window = NS(root=root, view="follow", apply_viewport=noop, scrollbar=None, badge=None)
     return front
 def run(front, *events):
     for event in events:
@@ -50,7 +50,7 @@ for on_button in (True, False):
     front.window.focus_input = lambda: None
     front._dispatch(Pause("s", 9, 1, 1))
     front.gate.arm()
-    front._left_click(NS(x_root=0, y_root=0))
+    front._left_click(NS(x_root=0, y_root=0, widget="entry"))
     print(front.sent)
 """
 """
