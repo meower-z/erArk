@@ -54,6 +54,7 @@ class TkFrontend:
         )
         self.renderer = Renderer(self.window, self._tooltip, self._press)
         """负责将协议渲染操作写入文本框的渲染器实例。"""
+        self.window.on_follow = self.renderer.trim
         self.history = InputHistory()
         """前端输入框使用的本地输入历史管理器。"""
         image_cache.set_font_scaling(self.window.normal_font.measure("A") / 11)
@@ -67,8 +68,8 @@ class TkFrontend:
 
     def run(self) -> None:
         """
-        执行常用字符预热并绑定键鼠事件，回放附着投影后再按附着快照恢复跳过开关，
-        随后分发挂起请求并启动事件泵与 Tk 主循环。
+        执行常用字符预热并绑定键鼠事件，回放附着投影并按附着快照恢复跳过开关。
+        随后分发挂起请求、应用一次视口位置，并启动事件泵与 Tk 主循环。
 
         参数：无
 
@@ -91,6 +92,7 @@ class TkFrontend:
         self.gate.skip_requested = self._attachment.skip_pauses
         if self._attachment.pending_request is not None:
             self._dispatch(self._attachment.pending_request)
+        self.window.apply_viewport()
         root.after(1, self._pump)
         root.mainloop()
 
@@ -128,7 +130,8 @@ class TkFrontend:
         self, origin: Literal["keyboard", "button"] = "keyboard"
     ) -> None:
         """
-        在输入已就绪时读取输入框文本、记入前端历史并按当前请求类型向端口提交应答，随后清空输入框
+        在输入就绪时读取输入框文本、记入历史并向门控构造应答，随后清空输入框。
+        构造出应答时提交给端口并将视口切回跟随底部，否则重新安排输入就绪。
 
         参数：
         origin (Literal["keyboard", "button"]) -- 触发来源，键盘回车为 "keyboard"，点击按钮为 "button"
@@ -145,6 +148,7 @@ class TkFrontend:
             self._arm_later()
         else:
             self._answer(response)
+            self.window.follow()
 
     def _press(self, command_id: str) -> None:
         if not self.gate.armed:
@@ -164,18 +168,19 @@ class TkFrontend:
         perf = perf_hook.enabled
         start = time.perf_counter() if perf else 0.0
         count = 0
-        self.window.defer_see_end()
-        try:
-            while not self._closed:
-                events = self._port.drain(self._epoch, DRAIN_BATCH)
-                if not events:
-                    break
-                count += len(events)
-                for event in events:
-                    self._dispatch(event)
-        finally:
-            if not self._closed:
-                self.window.flush_see_end()
+        wrote = False
+        while not self._closed:
+            events = self._port.drain(self._epoch, DRAIN_BATCH)
+            if not events:
+                break
+            count += len(events)
+            wrote = wrote or any(
+                isinstance(e, RenderChunk | Clear) for e in events
+            )
+            for event in events:
+                self._dispatch(event)
+        if wrote and not self._closed:
+            self.window.apply_viewport()
         if perf and count:
             perf_hook.hook_time("gui.drain_batch", time.perf_counter() - start)
             perf_hook.hook_count("gui.msg_total", count)
@@ -191,6 +196,7 @@ class TkFrontend:
             case Clear(target="screen"):
                 self._disarm()
                 self.renderer.clear_screen()
+                self.window.set_view("follow")
             case Clear(target="buttons"):
                 self._disarm()
                 self.renderer.clear_buttons(None)
@@ -261,24 +267,39 @@ class TkFrontend:
         return True
 
     def _left_click(self, event: Event) -> None:
-        if not self.gate.armed or self.renderer.hits_button(
+        window = self.window
+        if event.widget is window.scrollbar:
+            return
+        if event.widget is not window.badge and self.renderer.hits_button(
             event.x_root, event.y_root
         ):
             return
-        self.window.focus_input()
+        if window.view == "browsing":
+            window.follow()
+            if self.gate.armed:
+                window.focus_input()
+            return
+        if not self.gate.armed:
+            return
+        window.focus_input()
         if not self._continue_pause(False):
             self.submit_input()
 
     def _right_click(self, event: Event) -> None:
+        on_button = self.renderer.hits_button(event.x_root, event.y_root)
+        self.window.follow()
         self.gate.right_click()
         if not self.gate.armed:
             return
         if self._continue_pause(True):
             return
-        if not self.renderer.hits_button(event.x_root, event.y_root):
+        if not on_button:
             self.submit_input()
 
     def _enter(self, event: Event | None = None) -> None:
+        if self.window.view == "browsing" and not self.window.order.get():
+            self.window.follow()
+            return
         self.submit_input()
 
     def _older(self, event: Event | None = None) -> None:

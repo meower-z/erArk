@@ -52,7 +52,7 @@ class Renderer:
 
     def render(self, op: RenderOp) -> None:
         """
-        执行单条协议渲染操作，当 `TextOp` 文本或 `ButtonOp` 标签包含换行符时检查并裁剪超出上限的旧行
+        执行单条协议渲染操作，在文本或按钮输出包含换行符时调用 trim 检查行数上限。
 
         参数：
         op (RenderOp) -- 协议渲染操作对象
@@ -90,7 +90,7 @@ class Renderer:
         if perf:
             _timed(key, start)
         if "\n" in label:
-            self._trim()
+            self.trim()
 
     def clear_screen(self) -> None:
         """
@@ -176,7 +176,6 @@ class Renderer:
                 perf_hook.hook_count("gui.tooltip_tag_created")
         if not text and tooltip:
             self._tooltip.hide()
-        self._window.see_end()
 
     def _bind_tooltip(self, tag_name: str, tooltip: str) -> None:
         textbox = self._textbox
@@ -262,7 +261,6 @@ class Renderer:
 
         self._bind_command(tag_name, op.command_id, op.tooltip, hover)
         textbox.insert("end", op.label, (tag_name, *normal_tags))
-        self._window.see_end()
 
     def _print_image_button(self, op: ImageButtonOp) -> None:
         if op.asset_id not in image_cache.image_data:
@@ -273,7 +271,6 @@ class Renderer:
         index = textbox.index("end -1c")
         textbox.image_create(index, image=image_cache.image_data[op.asset_id])
         textbox.tag_add(tag_name, index, f"{index} + 1 char")
-        self._window.see_end()
 
     def _image(self, asset_id: str) -> None:
         self._textbox.image_create(
@@ -297,14 +294,36 @@ class Renderer:
             font=(op.font, op.size, *modifiers),
         )
 
-    def _trim(self) -> None:
+    def trim(self) -> None:
+        """
+        按当前视口模式与 text_hight 裁剪文本框旧行，实际删除后清理失效的悬停提示标签。
+        "follow" 模式下，总行数超过 10 * text_hight 时删去最早旧行，保留最新 5 * text_hight + 2 行。
+        "browsing" 模式下，总行数不超过 40 * text_hight 时不删除。
+        在 40 * text_hight 与 80 * text_hight 之间（含上限）时，仅删除首条可见行之上的旧行，
+        最多删至剩余 30 * text_hight + 2 行。
+        超过 80 * text_hight 时强制删至最新 30 * text_hight + 2 行，即使会删及可见行。
+
+        参数：无
+
+        返回值类型：None
+        """
         perf = perf_hook.enabled
         start = time.perf_counter() if perf else 0.0
         limit = normal_config.config_normal.text_hight
-        if int(self._textbox.index("end-1c").split(".")[0]) > limit * 10:
+        lines = int(self._textbox.index("end-1c").split(".")[0])
+        last = 0
+        if self._window.view == "follow":
+            if lines > limit * 10:
+                last = lines - limit * 5 - 2
+        elif lines > limit * 80:
+            last = lines - limit * 30 - 2
+        elif lines > limit * 40:
+            top = int(self._textbox.index("@0,0").split(".")[0])
+            last = min(lines - limit * 30 - 2, top - 1)
+        if last > 0:
             if perf:
                 perf_hook.hook_count("gui.line_trim_delete")
-            self._textbox.delete("1.0", f"{limit * 5}.0")
+            self._textbox.delete("1.0", f"{last + 1}.0")
             self._tooltip.drop_stale_tags()
         if perf:
             _timed("gui.line_trim_scan", start)

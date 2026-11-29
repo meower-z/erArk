@@ -12846,3 +12846,7 @@ msgstr "\n조건을 충족했습니다. 지금 이 소질을 획득하시겠습�
 #: .\Script\UI\Panel\talent_up_panel.py:279
 msgid "选择成功\n"
 msgstr "선택 완료\n"
+
+#: .\Script\Frontend\Tk\window.py
+msgid "↓最新"
+msgstr "↓최신"
