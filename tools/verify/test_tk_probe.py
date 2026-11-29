@@ -9,9 +9,14 @@ tk_probe.py 单元测试：验证 `probe.json` 随注意力投影输出的
     python3 -m unittest tools.verify.test_tk_probe
 """
 
+import ast
+import importlib.util
 import json
 import os
 import pathlib
+import random
+import subprocess
+import sys
 import tempfile
 import unittest
 from collections.abc import Callable
@@ -22,6 +27,9 @@ from unittest import mock
 from Script.Frontend.Tk.gate import InputGate
 from Script.Protocol import AttentionProjection
 from tools.verify import tk_probe
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+"""仓库根目录路径。"""
 
 
 def widget(x: int, y: int, width: int = 0, height: int = 0) -> SimpleNamespace:
@@ -201,6 +209,110 @@ class TkProbeClosedSnapshot(unittest.TestCase):
         self.assertEqual(gate.attention.attention, "closed")
         app.TkFrontend().run()
         self.assertFalse(path.exists())
+
+
+def members(path: pathlib.Path, name: str) -> set[str]:
+    """
+    不导入源文件（Tk 应用模块会连带导入受保护模块），
+    通过 AST 解析指定类的方法名及类内所有 `self.<attr>` 赋值属性名
+    参数：
+        path (pathlib.Path): 待解析的 Python 源文件路径
+        name (str): 目标类名
+    返回：
+        set[str]: 类方法名与 `self` 赋值属性名的集合
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    node = next(
+        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name
+    )
+    found = {
+        n.name
+        for n in node.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    for n in ast.walk(node):
+        if isinstance(n, ast.Assign):
+            targets = n.targets
+        elif isinstance(n, ast.AnnAssign):
+            targets = [n.target]
+        else:
+            continue
+        found |= {
+            t.attr
+            for t in targets
+            if isinstance(t, ast.Attribute)
+            and isinstance(t.value, ast.Name)
+            and t.value.id == "self"
+        }
+    return found
+
+
+class TkProbeFrontendPaths(unittest.TestCase):
+    """静态检查 Tk 前端仍保留 tk_probe 读取的全部模块路径与成员名"""
+
+    READS = {
+        ("app.py", "TkFrontend"): {"run", "attention", "window", "renderer"},
+        ("window.py", "Window"): {"textbox", "inputbox"},
+        ("render.py", "Renderer"): {"cmd_tag_map"},
+    }
+    """探针读取的 Tk 前端 `(源文件, 类名)` 到所需方法与属性名集合的映射。"""
+
+    def test_frontend_keeps_every_path_the_probe_reads(self) -> None:
+        """
+        断言钩子目标模块 `Script.Frontend.Tk.app` 存在，
+        且前端各源文件类仍包含 `READS` 所列的全部成员名。
+        """
+        folder = ROOT / "Script" / "Frontend" / "Tk"
+        self.assertIsNotNone(importlib.util.find_spec("Script.Frontend.Tk.app"))
+        for (file, name), reads in self.READS.items():
+            with self.subTest(name):
+                self.assertLessEqual(reads, members(folder / file, name))
+
+
+class TkProbeSeed(unittest.TestCase):
+    """通过子进程验证 tk_probe.seed_all 对 player_pick.ui_random 的设种效果"""
+
+    SEED = 20260719
+    """tk_game.py 默认使用的随机种子。"""
+
+    def draws(self, steps: str) -> list[float]:
+        """
+        在子 Python 进程中执行给定语句，返回三次 `ui_random.random()` 抽样值
+        参数：steps (str) 导入并调用设种函数的代码片段
+        返回：list[float] 三次随机浮点结果列表
+        """
+        code = (
+            f"import json, sys\nsys.path.insert(0, {str(ROOT)!r})\n"
+            f"from tools.verify import tk_probe\n{steps}\n"
+            "print(json.dumps([player_pick.ui_random.random() for _ in range(3)]))"
+        )
+        child = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=120,
+        )
+        self.assertEqual(child.returncode, 0, child.stderr)
+        return json.loads(child.stdout.splitlines()[-1])
+
+    def test_seed_all_seeds_ui_random(self) -> None:
+        """
+        断言先设种再导入与先导入再设种两种顺序下，
+        `ui_random` 的前三次抽样均与 `random.Random(SEED)` 一致。
+        """
+        expected = random.Random(self.SEED)
+        expected_draws = [expected.random() for _ in range(3)]
+        load = "from Script.Modules.tk_ui import player_pick"
+        seed = f"tk_probe.seed_all({self.SEED})"
+        for name, steps in (
+            ("seed then import", f"{seed}\n{load}"),
+            ("import then seed", f"{load}\n{seed}"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.draws(steps), expected_draws)
 
 
 if __name__ == "__main__":
