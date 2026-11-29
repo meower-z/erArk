@@ -4,6 +4,7 @@ from types import FunctionType
 from Script.Core import get_text, flow_handle, constant
 from Script.UI.Moudle import draw, view
 from Script.Modules.domains import economy, facility, power_supply, warehouse
+from Script.Modules.gameplay_resolution import building_service
 from Script.Config import game_config, normal_config
 
 _: FunctionType = get_text._
@@ -182,7 +183,8 @@ class Building_Panel:
             # 如果等级不是5级则显示具体信息
             info_draw = draw.NormalDraw()
             facility_data_now = game_config.config_facility_effect[facility_cid]
-            if facility_data_now.level != 5:
+            blocked = building_service.blockers(facility_cid)
+            if building_service.Blocker.MAX_LEVEL not in blocked:
                 facility_data_next = game_config.config_facility_effect[
                     facility_cid + 1
                 ]
@@ -220,28 +222,21 @@ class Building_Panel:
                 resouce_draw.width = self.width
                 resouce_draw.draw()
 
-                # 判定是否可以升级
-                level_up_flag = True
+                reasons = {
+                    building_service.Blocker.NO_MONEY: _(
+                        "\n  升级所需龙门币不足"
+                    ),
+                    building_service.Blocker.NEEDS_CENTER: _(
+                        "\n  升级需要更高的控制中枢等级"
+                    ),
+                }
                 up_info_draw = draw.NormalDraw()
                 up_info_draw.text = _("当前无法升级：")
-                # 龙门币
-                if warehouse.amount(1) >= facility_data_next.money_use:
-                    pass
-                else:
-                    up_info_draw.text += _("\n  升级所需龙门币不足")
-                    level_up_flag = False
-                # 控制中枢等级
-                if (
-                    facility_cid <= 9
-                    or facility_data_next.level <= facility.level(0) + 1
-                ):
-                    pass
-                else:
-                    up_info_draw.text += _("\n  升级需要更高的控制中枢等级")
-                    level_up_flag = False
+                for blocker in blocked:
+                    up_info_draw.text += reasons[blocker]
                 up_info_draw.width = self.width
 
-                if level_up_flag:
+                if not blocked:
                     now_draw = draw.CenterButton(
                         _("【升级】"),
                         _("\n【升级】"),
@@ -289,11 +284,7 @@ class Building_Panel:
                 trade_draw.width = self.width
                 trade_draw.draw()
                 line_feed.draw()
-                # 增加要修建的设施
-                if (
-                    facility_cid <= 114
-                    and len(economy.shops_open()) < facility_data_now.effect
-                ):
+                if building_service.can_build_shop():
                     button_draw = draw.CenterButton(
                         _("【修建】"),
                         _("\n【修建】"),
@@ -315,39 +306,33 @@ class Building_Panel:
 
     def level_up(self, facility_cid: int) -> None:
         """
-        扣除升级费用、调用 facility.raise_level 将对应设施升 1 级，并显示升级完成提示
+        调用 building_service.level_up 执行设施升级，成功时绘制升级完成提示并等待确认。
+        升级被阻断时直接返回，不绘制提示。
         Keyword arguments:
-        facility_cid -- 当前等级对应的设施效果编号
+        facility_cid -- int，当前等级对应的设施效果编号
+        Return arguments:
+        None -- 无返回值，成功时输出升级提示
         """
-        for all_cid in game_config.config_facility:
-            facility_data = game_config.config_facility[all_cid]
-            facility_data_next = game_config.config_facility_effect[
-                facility_cid + 1
-            ]
-            facility_data_now = game_config.config_facility_effect[facility_cid]
-
-            # 寻找和当前设施名一样的
-            if facility_data.name == facility_data_now.name:
-                warehouse.add(1, -facility_data_next.money_use)
-                facility.raise_level(all_cid, facility.level(all_cid) + 1)
-
-                # 输出提示信息
-                line = draw.LineDraw("-", self.width)
-                line.draw()
-                info_draw = draw.WaitDraw()
-                info_draw.text = _("\n{0}提升到{1}级了！\n").format(
-                    facility_data_now.name,
-                    str(facility.level(all_cid)),
-                )
-                info_draw.width = self.width
-                info_draw.draw()
-                break
+        done = building_service.level_up(facility_cid)
+        if done.blockers:
+            return
+        line = draw.LineDraw("-", self.width)
+        line.draw()
+        info_draw = draw.WaitDraw()
+        info_draw.text = _("\n{0}提升到{1}级了！\n").format(
+            done.name, str(done.level)
+        )
+        info_draw.width = self.width
+        info_draw.draw()
 
     def build_trade_sub_panel(self, facility_cid: int) -> None:
         """
-        列出贸易区里还能修建的子设施，选中一个后进入修建确认
+        读取 building_service.buildable_shops() 列出贸易区当前可修建的子设施按钮，
+        每 6 个按钮换行，选中后进入 sure_build_trade 修建确认界面。
         Keyword arguments:
-        facility_cid -- 贸易区当前的设施效果编号，决定能否列出娱乐设施与酒店
+        facility_cid -- int，贸易区当前的设施效果编号，仅用于拼接按钮前缀文本
+        Return arguments:
+        None -- 无返回值，等待玩家选择子设施或返回
         """
         while 1:
             return_list = []
@@ -355,35 +340,20 @@ class Building_Panel:
             line.draw()
 
             draw_count = 0
-            for facility_open_cid in range(150, 170):
-                if facility_open_cid in game_config.config_facility_open:
-                    open_data = game_config.config_facility_open[
-                        facility_open_cid
-                    ]
-                    # 跳过已经开放的设施
-                    if facility.is_open(facility_open_cid) == 1:
-                        continue
-                    elif open_data.name in economy.shops_open():
-                        continue
-                    # 跳过与当前可修建的类型不符的设施
-                    if facility_cid < 114 and open_data.info == _("酒店"):
-                        continue
-                    if facility_cid < 113 and open_data.info == _("娱乐设施"):
-                        continue
-                    # 绘制按钮
-                    draw_text = f"[{facility_cid}]{open_data.name}"
-                    now_draw = draw.LeftButton(
-                        draw_text,
-                        f"\n{open_data.name}",
-                        int(self.width / 6),
-                        cmd_func=self.sure_build_trade,
-                        args=(facility_open_cid),
-                    )
-                    now_draw.draw()
-                    return_list.append(now_draw.return_text)
-                    draw_count += 1
-                    if draw_count % 6 == 0:
-                        line_feed.draw()
+            for facility_open_cid in building_service.buildable_shops():
+                open_data = game_config.config_facility_open[facility_open_cid]
+                now_draw = draw.LeftButton(
+                    f"[{facility_cid}]{open_data.name}",
+                    f"\n{open_data.name}",
+                    int(self.width / 6),
+                    cmd_func=self.sure_build_trade,
+                    args=(facility_open_cid,),
+                )
+                now_draw.draw()
+                return_list.append(now_draw.return_text)
+                draw_count += 1
+                if draw_count % 6 == 0:
+                    line_feed.draw()
 
             line_feed.draw()
             back_draw = draw.CenterButton(_("[返回]"), _("返回"), window_width)
@@ -433,18 +403,19 @@ class Building_Panel:
 
     def build_trade(self, facility_open_cid: int) -> None:
         """
-        修建贸易区的一个子设施，并把它的名字加进已开放的商店名（base.shops_open）
+        调用 building_service.build_trade 修建指定贸易区子设施，成功时绘制完成提示并等待确认。
+        修建未执行时直接返回，不绘制提示。
         Keyword arguments:
-        facility_open_cid -- 设施开放配置（config_facility_open）的id
+        facility_open_cid -- int，子设施在 config_facility_open 中的开放编号
+        Return arguments:
+        None -- 无返回值，成功时输出修建完成提示
         """
-        open_data = game_config.config_facility_open[facility_open_cid]
-        facility.set_open(facility_open_cid, True)
-        economy.open_shop(open_data.name)
-
-        # 输出提示信息
+        done = building_service.build_trade(facility_open_cid)
+        if not done.built:
+            return
         line = draw.LineDraw("-", self.width)
         line.draw()
         info_draw = draw.WaitDraw()
-        info_draw.text = _("\n{0}修建完成！\n").format(open_data.name)
+        info_draw.text = _("\n{0}修建完成！\n").format(done.name)
         info_draw.width = self.width
         info_draw.draw()
