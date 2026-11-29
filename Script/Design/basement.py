@@ -1,4 +1,4 @@
-"""罗德岛基地的数据刷新与结算：设施数值与效率、每日资源、工作干员、母乳与精液转化、公务、粉红凭证、待办事项与设施损坏"""
+"""罗德岛基地的刷新与结算：设施效率、每日资源、工作干员、母乳与精液、公务、粉红凭证、待办与损坏"""
 
 import random
 from types import FunctionType
@@ -14,44 +14,6 @@ from Script.Modules.gameplay_resolution import ui_hooks
 
 _: FunctionType = get_text._
 """ 翻译api """
-
-
-def get_base_updata() -> None:
-    """
-    先调用 facility.open_by_level 按各设施的当前等级开放够条件的待开放设施。随后按设施当前等级开放招募线与生产线。
-    它还按疗养庭院的等级重置计数 tallies.AROMATHERAPY
-    """
-    facility.open_by_level()
-    for all_cid in game_config.config_facility:
-        level = facility.level(all_cid)
-        facility_name = game_config.config_facility[all_cid].name
-
-        # 按等级开放招募线：1 级 1 条，3 到 5 级每级多 1 条
-        if facility_name == _("文职部"):
-            recruit.open_lines(
-                [i for i, need in enumerate((0, 3, 4, 5)) if level >= need]
-            )
-        elif facility_name == _("制造加工区"):
-            # 按等级开放流水线：1 级 1 条，2 到 5 级每级多 1 条
-            production.open_lines(
-                "assembly",
-                [i for i, need in enumerate((0, 2, 3, 4, 5)) if level >= need],
-            )
-        elif facility_name == _("疗养庭院"):
-            production.open_lines("green_house", [0])
-            # 香薰治疗室
-            # 刷新香薰疗愈次数
-            if level >= 5:
-                tallies.set(tallies.AROMATHERAPY, 3)
-            elif level == 4:
-                tallies.set(tallies.AROMATHERAPY, 2)
-            elif level <= 3:
-                tallies.set(tallies.AROMATHERAPY, 1)
-        elif facility_name == _("药田"):
-            production.open_lines(
-                "herb_garden",
-                [i for i, need in enumerate((0, 3, 4, 5)) if level >= need],
-            )
 
 
 def calc_facility_efficiency(facility_cid: int = -1) -> float:
@@ -245,7 +207,7 @@ def update_base_resouce_newday() -> None:
             "\n" + _("○贸易部结算：\n") + "\n".join(trade_lines) + "\n",
             wait=True,
         )
-    daily_base_service.settle_aromatherapy_sessions()
+    facility.refill_aromatherapy()
     # 结算粉红凭证
     settle_pink_certificate()
     daily_base_service.settle_health_check()

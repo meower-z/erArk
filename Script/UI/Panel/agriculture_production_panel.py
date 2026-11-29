@@ -48,7 +48,6 @@ class Agriculture_Production_Panel:
         title_draw = draw.TitleLineDraw(title_text, self.width)
 
         while 1:
-            basement.get_base_updata()
             return_list = []
             title_draw.draw()
 

@@ -48,8 +48,6 @@ for i in range(11):
         born_days=100,
     )
 adult_student = make_character(301, "成年学生", 152)
-# 容器每轮都会按设施等级刷新房间开放状态，最小 fixture 没有完整的罗德岛数据，钉死它
-class_schedule_panel.basement.get_base_updata = lambda *a, **k: None
 E = education_constant
 W = 190
 

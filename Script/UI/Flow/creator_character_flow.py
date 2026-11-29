@@ -5,10 +5,9 @@
 
 import random
 from types import FunctionType
-from Script.Core import get_text, constant
-from Script.Core import flow_handle, py_cmd, io_init
+from Script.Core import get_text, constant, flow_handle, py_cmd, io_init
 from Script.Design import handle_panel, character, character_handle
-from Script.Design import attr_calculation, basement, game_time
+from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, country, physical_exam, modes
 from Script.Modules.domains import player_ability, playthrough, prison, roster
@@ -20,7 +19,7 @@ from Script.UI.Panel import input_name_panel as name_input
 from Script.Config import normal_config, game_config
 from Script.Modules.domains.playthrough import FIRST_BONUS, WORLD
 from Script.Modules.domains import chara_key, chara_profile, relations
-from Script.Modules.domains import identity
+from Script.Modules.domains import facility, identity
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -97,7 +96,8 @@ def game_start() -> None:
     cooking.init_food_shop_data(new_day_flag=True)
     playthrough.reset_difficulty_and_birth()
     country.fill()
-    basement.get_base_updata()
+    facility.open_by_level()
+    facility.refill_aromatherapy()
     character_handle.init_character_entertainment()  # 需要设施开放的属性，所以放在设施后面
     medical_service.init_medical_department_data(reset_runtime=True)
     vehicle_service.update_basement_vehicle_data()

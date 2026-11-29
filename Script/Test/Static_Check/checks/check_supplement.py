@@ -36,7 +36,7 @@ def _all_current_effect_cids() -> list[int]:
     返回值:
         List[int]: 全部设施在其当前等级下对应的效果cid列表，单个设施数据缺失时静默跳过该设施
     功能:
-        对应basement.get_base_updata()中"遍历全设施清单，按当前等级取效果cid"的只读复刻，
+        对应facility.open_by_level()中"遍历全设施清单，按当前等级取效果cid"的只读复刻，
         供SUPP-03的开放覆盖判定复用，一次性计算避免对每个待开放项重复全表扫描
     """
     result = []
@@ -124,7 +124,7 @@ def check_facility_open_monotonic_coverage() -> list[CheckFailure]:
         返回值:
             bool: 是否被全设施当前效果cid集合覆盖
         功能:
-            basement.get_base_updata()中判定式的只读复刻：effect_cid==zone_cid，或同十位且effect_cid个位数>=zone_cid个位数
+            facility.open_by_level()中判定式的只读复刻：effect_cid==zone_cid，或同十位且effect_cid个位数>=zone_cid个位数
         """
         return any(
             effect_cid == zone_cid
@@ -149,7 +149,7 @@ def check_facility_open_monotonic_coverage() -> list[CheckFailure]:
                         f"[warning] 待开放项open_cid={open_cid}({getattr(room, 'name', '')})要求的zone_cid={zone_cid}已"
                         f"被当前设施等级效果覆盖，"
                         f"但facility_open.get({open_cid})={facility_open.get(open_cid, False)}，"
-                        f"疑似开放派生表未刷新或get_base_updata()漏项"
+                        f"疑似开放派生表未刷新或facility.open_by_level()漏项"
                     ),
                     [],
                 )

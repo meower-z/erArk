@@ -1,35 +1,14 @@
 """
 基地每日结算服务（daily_base_service）
 ======================================
-提供香薰疗愈次数刷新与定期体检抽选等基地每日结算逻辑。
+提供定期体检抽选与周期清空的基地每日结算逻辑。
 不直接导入界面模块，供基地每日结算入口调用。
 """
 
 import random
 
 from Script.Design import game_time, handle_premise
-from Script.Modules.domains import action_info, facility, identity
-from Script.Modules.domains import physical_exam, roster, tallies
-
-
-def settle_aromatherapy_sessions() -> None:
-    """
-    按设施 16（疗养庭院）的等级刷新当日可用的香薰疗愈次数。
-    等级达到 5 级时设为 3 次，4 级时设为 2 次，3 级及以下设为 1 次。
-    Keyword arguments:
-    无
-    Return arguments:
-    None -- 直接写入每日计数中的香薰疗愈次数
-    """
-
-    level = facility.level(16)
-
-    if level >= 5:
-        tallies.set(tallies.AROMATHERAPY, 3)
-    elif level == 4:
-        tallies.set(tallies.AROMATHERAPY, 2)
-    elif level <= 3:
-        tallies.set(tallies.AROMATHERAPY, 1)
+from Script.Modules.domains import action_info, identity, physical_exam, roster
 
 
 def settle_health_check() -> None:
