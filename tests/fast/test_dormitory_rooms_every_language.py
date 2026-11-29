@@ -44,7 +44,7 @@ from Script.Core import get_text
 
 game_config.init()
 map_config.init_map_data()
-from Script.Design import attr_calculation, basement, game_time
+from Script.Design import attr_calculation, game_time
 from Script.System.Dormitory_System import common
 
 from types import MappingProxyType
@@ -61,13 +61,13 @@ core.reset_state(
 )
 normal_config.system_setting = attr_calculation.get_system_setting_zero()
 from tests import kernel_data
-from Script.Modules.domains import playthrough
+from Script.Modules.domains import facility, playthrough
 kernel_data.written(playthrough.reset_difficulty_and_birth)
-kernel_data.written(basement.get_base_updata)
+kernel_data.written(facility.open_by_level)
 levels = {}
 for level in range(1, 6):
   kernel_data.set_facility_level(4, level)
-  kernel_data.written(basement.get_base_updata)
+  kernel_data.written(facility.open_by_level)
   levels[level] = {
       layer: [
           [room_path, common.get_layer_by_dormitory_path(room_path)]

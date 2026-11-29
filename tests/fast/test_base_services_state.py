@@ -26,6 +26,7 @@ from Script.Kernel import core
 from Script.Modules.domains import (
     diplomacy,
     dormitory,
+    facility,
     library,
     npc_template,
     official,
@@ -72,7 +73,7 @@ class BaseServicesStateTest(FastTestCase):
     def test_lines_open_by_level(self) -> None:
         """文职部 4 级时有 0、1、2 号招募线，各项为 0"""
         kernel_data.set_facility_level(CIVIL, 4)
-        basement.get_base_updata()
+        facility.open_by_level()
         self.assertEqual(recruit.lines(), dict.fromkeys(range(3), recruit.IDLE))
 
     def test_full_line_recruits(self) -> None:

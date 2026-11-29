@@ -26,7 +26,7 @@ from Script.Modules.domains import (
     fridge,
 )
 from Script.Modules.domains import medical, tallies, warehouse
-from Script.Modules.gameplay_resolution import daily_base_service, working
+from Script.Modules.gameplay_resolution import working
 from Script.System.Medical_System import clinic_patient_management
 from Script.System.Medical_System import medical_constant, medical_service
 from Script.UI.Moudle import draw
@@ -116,15 +116,14 @@ class BaseTalliesStateTest(FastTestCase):
         self.assertEqual(tallies.get(tallies.FALLEN), 0)
 
     def test_aromatherapy_follows_courtyard_level(self) -> None:
-        """疗养庭院 4 级时日结的刷新给 2 次，用掉 1 次剩 1 次。升到 5 级后刷新基地，为 3 次"""
+        """疗养庭院 4 级时调用 refill_aromatherapy 得 2 次，用掉 1 次剩 1 次，升到 5 级后增加 1 次为 2 次"""
         facility.set_level(COURTYARD, 4)
-        daily_base_service.settle_aromatherapy_sessions()
+        facility.refill_aromatherapy()
         self.assertEqual(tallies.get(tallies.AROMATHERAPY), 2)
         tallies.add(tallies.AROMATHERAPY, -1)
         self.assertEqual(tallies.get(tallies.AROMATHERAPY), 1)
-        facility.set_level(COURTYARD, 5)
-        basement.get_base_updata()
-        self.assertEqual(tallies.get(tallies.AROMATHERAPY), 3)
+        facility.raise_level(COURTYARD, 5)
+        self.assertEqual(tallies.get(tallies.AROMATHERAPY), 2)
 
     def test_fridge_tables(self) -> None:
         """

@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from Script.Config import game_config
 from Script.Design import basement, game_time
 from Script.Kernel import core
-from Script.Modules.domains import production, roster, warehouse
+from Script.Modules.domains import facility, production, roster, warehouse
 from Script.Modules.gameplay_resolution import assembly_service, working
 from Script.Modules.save_load import upgrade
 from Script.Test.Static_Check.check_registry import get_all_checks
@@ -70,7 +70,7 @@ class ProductionStateTest(FastTestCase):
         """制造加工区 3 级时有 0、1、2 号流水线，0 号仍生产配方 1，新线不生产。药田 4 级时有 0、1、2 号线"""
         kernel_data.set_facility_level(WORKSHOP, 3)
         kernel_data.set_facility_level(HERB_GARDEN, 4)
-        basement.get_base_updata()
+        facility.open_by_level()
         lines = production.lines("assembly")
         self.assertEqual(list(lines), [0, 1, 2])
         self.assertEqual(
@@ -81,7 +81,7 @@ class ProductionStateTest(FastTestCase):
     def test_appoint(self) -> None:
         """不在工人名单里的角色不任命。同一角色任命到另一条线时从原线撤下。再选同一角色时撤下"""
         kernel_data.set_facility_level(WORKSHOP, 2)
-        basement.get_base_updata()
+        facility.open_by_level()
         self.workers("assembly", 1)
         self.world.chara(2, "干员2")
         production.appoint("assembly", 0, 2)
