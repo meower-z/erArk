@@ -1,25 +1,24 @@
 """
-开始新游戏时的角色创建流程：性别、阴茎、初始干员、奖励点数、世界设定等面板，
-以及开始游戏时的数据初始化
+开始新游戏时的角色创建流程，提供性别、阴茎、初始干员、奖励点数与世界设定等面板。
+开局设定重置与世界数据初始化经 new_game_service 调用。
 """
 
 import random
 from types import FunctionType
 from Script.Core import get_text, constant, flow_handle, py_cmd, io_init
 from Script.Design import handle_panel, character, character_handle
-from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
-from Script.Modules.domains import abilities, country, physical_exam, modes
-from Script.Modules.domains import player_ability, playthrough, prison, roster
-from Script.Modules.domains import npc_template, visitor, warehouse, work
-from Script.Modules.gameplay_resolution import vehicle_service, working
+from Script.Modules.domains import abilities, modes
+from Script.Modules.domains import player_ability, playthrough, roster
+from Script.Modules.domains import npc_template, warehouse, work
+from Script.Modules.gameplay_resolution import new_game_service, working
 from Script.Modules.save_load import kernel_state
 from Script.UI.Moudle import panel, draw, view
 from Script.UI.Panel import input_name_panel as name_input
 from Script.Config import normal_config, game_config
 from Script.Modules.domains.playthrough import FIRST_BONUS, WORLD
 from Script.Modules.domains import chara_key, chara_profile, relations
-from Script.Modules.domains import facility, identity
+from Script.Modules.domains import identity
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -51,11 +50,11 @@ def creator_character_panel() -> None:
                 character.init_attr(0)
                 # game_start 还会再重置医疗部，这里先初始化一次以保持开局流程中的随机数与病人编号消耗
                 medical_service.init_medical_department_data()
-                first_bonus_and_setting_updata()
+                new_game_service.first_bonus_and_setting_updata()
                 character_handle.first_NPC_work()
                 io_init.init_style()  # 刷新NPC的文本字体颜色
                 if confirm_character_attr_panel():
-                    game_start()
+                    new_game_service.game_start()
                     break
             identity.put(identity.Identity(0))
             abilities.clear(0)
@@ -63,46 +62,6 @@ def creator_character_panel() -> None:
         view.now_panel_id = constant.Panel.IN_SCENE
         effects = buffer.effects()
     kernel_state.new_game(clock, effects)
-
-
-def first_bonus_and_setting_updata() -> None:
-    """刷新初始奖励和设定"""
-    for cid in game_config.config_first_bonus:
-        playthrough.set_setting(FIRST_BONUS, cid, False)
-    for cid in game_config.config_world_setting:
-        playthrough.set_setting(WORLD, cid, 0)
-    playthrough.reset_difficulty_and_birth()
-    # 初始资源
-    warehouse.start({1: 20000, 11: 20, 15: 1000, 21: 10})
-    # 体检设置
-    physical_exam.set_settings(
-        attr_calculation.get_physical_exam_setting_zero()
-    )
-    # 调教设置
-    prison.reset_settings()
-
-
-def game_start() -> None:
-    """初始化游戏数据"""
-    from Script.System.Cooking_System import cooking
-    from Script.Modules.gameplay_resolution import achievement_service
-    from Script.System.Medical_System import medical_service
-    from Script.System.Dormitory_System import common as dormitory_common
-
-    dormitory_common.init_character_dormitory()
-    character_handle.init_character_position()
-    character_handle.init_character_facility_open()
-    character_handle.handle_character_setting()
-    cooking.init_food_shop_data(new_day_flag=True)
-    playthrough.reset_difficulty_and_birth()
-    country.fill()
-    facility.open_by_level()
-    facility.refill_aromatherapy()
-    character_handle.init_character_entertainment()  # 需要设施开放的属性，所以放在设施后面
-    medical_service.init_medical_department_data(reset_runtime=True)
-    vehicle_service.update_basement_vehicle_data()
-    visitor.set_last_arrival(game_time.now())
-    achievement_service.settle_and_notify(_("周目"))
 
 
 def confirm_game_info_panel() -> None:

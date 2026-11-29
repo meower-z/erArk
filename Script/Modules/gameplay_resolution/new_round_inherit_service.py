@@ -1,13 +1,14 @@
 """
 多周目继承与重建服务（new_round_inherit_service）
 =================================================
-本模块在新周目空状态上执行全局数据恢复、角色重建与宿舍开放。
-本模块公开函数 inherit_player、inherit_npcs、rebuild 与
-open_dormitories。
+本模块在新周目空状态上执行全局数据恢复、角色重建、数据重置与宿舍开放。
+本模块公开数据类 Awakening，以及函数 inherit_player、inherit_npcs、
+rebuild、open_dormitories、build 与 awakening。
 本模块不执行界面绘制，也不导入 Script.UI、Script.Settle 或 Tk 模块。
 """
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from types import FunctionType
 from typing import cast
 
@@ -26,6 +27,20 @@ from Script.Modules.gameplay_resolution.new_round_service import rate
 
 _: FunctionType = get_text._
 """ 翻译api """
+
+
+@dataclass(frozen=True)
+class Awakening:
+    """新周目重建完成后暂存的唤醒数据容器。"""
+
+    report: str
+    """ 继承重建与重置阶段拼接而成的唤醒报告文本。 """
+    achieved: tuple[int, ...]
+    """ 重置阶段新达成的周目成就编号元组。 """
+
+
+_awakening = Awakening("", ())
+""" 模块级暂存的最近一次新周目唤醒数据。 """
 
 
 def _int(value: core.JSON) -> int:
@@ -212,3 +227,58 @@ def open_dormitories(chara_ids: Iterable[int]) -> None:
             open_cid = game_config.config_facility_open_name_to_cid[scene]
             if not facility.is_open(open_cid):
                 facility.set_open(open_cid, True)
+
+
+def build(inherit: Mapping[str, core.JSON]) -> None:
+    """
+    执行新周目继承重建与游戏数据重置，并暂存唤醒数据。
+    本函数由 save_load.reset 的 new_round 步骤在换态期间调用。
+    Keyword arguments:
+    inherit -- Mapping[str, core.JSON]，多周目继承快照字典
+    Return arguments:
+    None -- 无返回值
+    """
+    global _awakening
+    report, world_setting = rebuild(inherit)
+    reset_report, achieved = _reset_game_data(world_setting)
+    _awakening = Awakening(report + reset_report, tuple(achieved))
+
+
+def awakening() -> Awakening:
+    """
+    返回最近一次新周目重置暂存的唤醒数据，不清空模块内的暂存值。
+    多周目面板在确认换态成功后读取该数据，用于绘制唤醒报告与周目成就提示。
+    Return arguments:
+    Awakening -- 最近一次新周目重置生成的唤醒数据对象
+    """
+    return _awakening
+
+
+def _reset_game_data(world_setting: dict[int, int]) -> tuple[str, list[int]]:
+    """重置医疗与初始设定、推进周目、结算周目成就并开放宿舍。"""
+    from Script.System.Medical_System import medical_service
+    from Script.Modules.gameplay_resolution import achievement_service
+    from Script.Modules.gameplay_resolution import new_game_service
+
+    info_draw_text = "\n"
+    info_draw_text += _("开始重置游戏数据\n")
+    new_game_round = playthrough.game_round() + 1
+    new_npc_id_got = roster.active()
+    kept = {
+        table: playthrough.settings(table)
+        for table in (playthrough.DIFFICULTY, playthrough.BIRTH_TYPE)
+    }
+    medical_service.init_medical_department_data()
+    playthrough.reset_difficulty_and_birth()
+    info_draw_text += _("游戏数据重置完毕\n")
+    new_game_service.first_bonus_and_setting_updata()
+    playthrough.set_settings(playthrough.WORLD, world_setting)
+    for table, values in kept.items():
+        playthrough.set_settings(table, values)
+    playthrough.set_game_round(new_game_round)
+    roster.set_active(new_npc_id_got)
+    achieved = achievement_service.settle_by_type(_("周目"))
+    new_game_service.game_start()
+    open_dormitories(new_npc_id_got)
+    info_draw_text += _("继承数据覆盖完毕\n")
+    return info_draw_text, achieved

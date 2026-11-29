@@ -3,7 +3,7 @@ Tk 界面向后端登记的回调函数
 ===========================
 load_order 导入本模块时完成以下登记，本模块不登记内核钩子：
 - playthrough：设定表补齐提示。
-- save_load.reset：new_round 与 panel 界面实现。
+- save_load.reset：panel 界面实现。
 - save_load.style_hooks：文本样式初始化（io_init.init_style）。
 - ui_hooks：提示、数值变化、图片、分隔线、清理按钮、富文本口上、逐行等待文本、面板切换、
   隐奸非H开关查询、文本AI处理与主角寻路首段选定。
@@ -47,20 +47,6 @@ def draw_filled(text: str) -> None:
     now_draw.style = "gold_enrod"
     now_draw.text = text
     now_draw.draw()
-
-
-@reset.frontend("new_round")
-def build_new_round(
-    new: core.GameState, why: Mapping[str, core.JSON]
-) -> core.GameState:
-    """按继承选择建新周目的缓存"""
-    from Script.UI.Panel import new_round
-
-    inherit = why["inherit"]
-    if not isinstance(inherit, Mapping):
-        raise TypeError(f"inherit {inherit!r} is not a mapping")
-    new_round.setup(inherit)
-    return new
 
 
 @reset.frontend("panel")

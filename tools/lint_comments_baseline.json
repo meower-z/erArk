@@ -133,7 +133,7 @@
   "Script/Test/Static_Check/repair.py": 4,
   "Script/Test/Static_Check/snapshot.py": 11,
   "Script/UI/Flow/__init__.py": 1,
-  "Script/UI/Flow/creator_character_flow.py": 70,
+  "Script/UI/Flow/creator_character_flow.py": 66,
   "Script/UI/Flow/normal_flow.py": 5,
   "Script/UI/Flow/title_flow.py": 1,
   "Script/UI/Moudle/draw.py": 50,

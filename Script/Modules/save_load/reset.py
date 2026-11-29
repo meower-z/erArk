@@ -7,7 +7,7 @@ save_load 的 Reset 步骤
 每一步只在 why["cause"] 属于它的 causes 时运行，经 working 缓冲区写游戏状态，
 返回交给下一步的 GameState。
 读档时另跑一次各模块用 repair 登记的旧存档修补（面板打开时只读，旧存档的修补放在这里）。
-new_round 与 panel 两步须由界面经 frontend 登记，否则在任何步骤运行前报 RuntimeError。
+panel 步骤须由界面经 frontend 登记，否则在任何步骤运行前报 RuntimeError。
 本模块排在 LOAD_ORDER 的最后，它的输入钩子最先运行。本模块不登记行动、事件或规则。
 """
 
@@ -101,6 +101,19 @@ def _exact_stats(
     return new
 
 
+def _new_round(
+    new: core.GameState, why: Mapping[str, core.JSON]
+) -> core.GameState:
+    """校验 inherit 映射并调用 new_round_inherit_service.build 重建新周目"""
+    from Script.Modules.gameplay_resolution import new_round_inherit_service
+
+    inherit = why["inherit"]
+    if not isinstance(inherit, Mapping):
+        raise TypeError(f"inherit {inherit!r} is not a mapping")
+    new_round_inherit_service.build(inherit)
+    return new
+
+
 def _project(
     new: core.GameState, why: Mapping[str, core.JSON]
 ) -> core.GameState:
@@ -149,9 +162,7 @@ def _settle_player_target(
 STEPS: tuple[ResetStep, ...] = (
     ResetStep("install_save", frozenset({"load"}), _install_save),
     ResetStep("exact_stats", frozenset({"load"}), _exact_stats),
-    ResetStep(
-        "new_round", frozenset({"new_round"}), _FrontendStep("new_round")
-    ),
+    ResetStep("new_round", frozenset({"new_round"}), _new_round),
     ResetStep(
         "project", frozenset({"load", "new_round", "new_game"}), _project
     ),

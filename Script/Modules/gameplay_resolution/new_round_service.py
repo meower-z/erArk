@@ -1,13 +1,13 @@
 """
 多周目结算规则与查询服务（new_round_service）
 =============================================
-本模块提供周目点数汇总、继承消耗计算、继承选项快照与预览查询。
+本模块提供周目点数汇总、继承消耗计算、继承选项快照、预览查询与送别对话触发。
 本模块公开常量 KEYS、ARTS_COST、GROWTH、DEBUG_BONUS、
 PLAYER_HIDDEN_TYPES、HIDDEN_ABILITY 与 HIDDEN_EXPERIENCE。
 本模块公开数据类 Fallen 与 Points。
 本模块公开函数 points、rate、step、maxima、cost、growth_preview、
-choices、ability_groups 与 experience_texts。
-本模块不执行界面绘制，也不导入 Script.UI、Script.Settle 或 Tk 模块。
+choices、ability_groups、experience_texts 与 farewell。
+本模块不执行界面绘制。导入本模块时不加载 Script.UI、Script.Settle 或 Tk 模块。
 """
 
 from collections.abc import Sequence
@@ -288,3 +288,19 @@ def experience_texts(cid: int, now_rate: int) -> list[str]:
             inherited = int(value * now_rate / 100)
             texts.append(f" {data.name}:{value}(→{inherited})")
     return texts
+
+
+def farewell(chara_id: int) -> None:
+    """
+    为指定角色挂上 new_round_farewell 二次行为标记，并触发必显送别对话与标记清理。
+    Keyword arguments:
+    chara_id -- int，送别角色编号
+    Return arguments:
+    None -- 无返回值
+    """
+    from Script.Design import second_behavior, talk
+
+    second_behavior.character_get_second_behavior(
+        chara_id, "new_round_farewell"
+    )
+    talk.must_show_talk_check(chara_id)
