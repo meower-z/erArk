@@ -2,7 +2,6 @@
 
 from types import FunctionType
 from Script.Core import get_text, flow_handle, constant
-from Script.Design import basement
 from Script.UI.Moudle import draw, view
 from Script.Modules.domains import economy, facility, power_supply, warehouse
 from Script.Config import game_config, normal_config
@@ -35,8 +34,6 @@ class Building_Panel:
 
     def draw(self) -> None:
         """绘制对象"""
-
-        basement.get_base_updata()
 
         title_text = _("基建系统")
         building_type_list = [_("区块总览"), _("单独设施")]
@@ -318,9 +315,9 @@ class Building_Panel:
 
     def level_up(self, facility_cid: int) -> None:
         """
-        显示建筑升级的详细信息
+        扣除升级费用、调用 facility.raise_level 将对应设施升 1 级，并显示升级完成提示
         Keyword arguments:
-        facility_cid -- 建筑效果编号
+        facility_cid -- 当前等级对应的设施效果编号
         """
         for all_cid in game_config.config_facility:
             facility_data = game_config.config_facility[all_cid]
@@ -332,8 +329,7 @@ class Building_Panel:
             # 寻找和当前设施名一样的
             if facility_data.name == facility_data_now.name:
                 warehouse.add(1, -facility_data_next.money_use)
-                facility.set_level(all_cid, facility.level(all_cid) + 1)
-                basement.get_base_updata()
+                facility.raise_level(all_cid, facility.level(all_cid) + 1)
 
                 # 输出提示信息
                 line = draw.LineDraw("-", self.width)
@@ -444,7 +440,6 @@ class Building_Panel:
         open_data = game_config.config_facility_open[facility_open_cid]
         facility.set_open(facility_open_cid, True)
         economy.open_shop(open_data.name)
-        basement.get_base_updata()
 
         # 输出提示信息
         line = draw.LineDraw("-", self.width)

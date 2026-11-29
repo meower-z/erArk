@@ -1,14 +1,15 @@
 """
 基地计数的全局键 base.tallies
 =============================
-值是 {计数名: 数}，计数名见 NAMES。没有这个键或其中一项时，那一项读 0。
-favorability 是上次日结之后记下的好感度上升总量。character_handle.add_favorability 在当前角色是玩家，
-或当前角色的交互对象是玩家时记下它。日结时它按百分之一折成粉红凭证，随后清零。
-semen 是上次日结之后记下的精液量（ml）。日结时它加进仓库的资源 12，随后清零。
-aromatherapy 是剩下的调香次数。日结与刷新基地时，它按疗养庭院的等级重置。
-fallen_certificates 是陷落角色提供、还没入库的粉红凭证。每周一次的日结先加上它，同一次日结把它入库后清零。
-这个键归本模块的规则 apply 所有。代码用 add 或 set 记一次操作，规则按顺序把操作套到当前值上。
-加 0 与换成相同的值时不记操作。
+值是 {计数名: 数}，计数名见 NAMES，缺失项读 0。
+favorability 为上次日结后的好感度增量，由 character_handle.add_favorability 在涉及玩家时记下，
+日结按百分之一折成粉红凭证并清零。
+semen 为上次日结后的精液量（ml），日结入仓库资源 12 并清零。
+aromatherapy 为当日剩余香薰疗愈次数，日结与新游戏按疗养庭院定额重置，
+疗养庭院升级加定额差，读档仅在未记录时补填定额。
+fallen_certificates 为陷落角色未入库的粉红凭证，每周日结累加、入库后清零。
+本键归规则 apply 所有，经 add 或 set 记操作。
+add 加 0 与 set 同值不记操作，adopt_old_save 会将旧存档存在的各项直接记为 set 操作。
 """
 
 from collections.abc import Mapping
@@ -111,9 +112,20 @@ def set(name: str, value: int) -> None:
         working.change(None, KEY, "set", {name: value})
 
 
+def recorded(name: str) -> bool:
+    """
+    当前缓冲区的计数表里是否已记录这一项，值为 0 也视为已记录
+    Keyword arguments:
+    name -- 计数名
+    Return arguments:
+    bool -- 已记录时为 True
+    """
+    return name in cast(Mapping[str, int], working.get(None, KEY))
+
+
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     """
-    读档时调用。从罗德岛对象上删掉 PICKLED 里的属性，把与当前值不同的值写进当前缓冲区
+    读档时调用。从罗德岛对象上删掉 PICKLED 里存在的属性，并把其值（含 0）直接记为 set 操作写进当前缓冲区
     Keyword arguments:
     loaded_dict -- 存档缓存的属性表
     version -- 存档的版本，旧存档为 0
@@ -124,7 +136,7 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     count = 0
     for old, name in PICKLED.items():
         if old in attrs:
-            set(name, attrs.pop(old))
+            working.change(None, KEY, "set", {name: attrs.pop(old)})
         elif version < 13:
             count += 1
     return count

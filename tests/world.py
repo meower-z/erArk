@@ -312,13 +312,13 @@ class MinimalWorld:
             game_config.init()
             character_config.init_character_tem_data()
             map_config.init_map_data()
-        from Script.Design import basement
-        from Script.Modules.domains import playthrough
+        from Script.Modules.domains import facility, playthrough
 
         kernel_data.reset_clock(start_time(), {})
         kernel_data.written(playthrough.reset_difficulty_and_birth)
         kernel_data.reset_medical()
-        kernel_data.written(basement.get_base_updata)
+        kernel_data.written(facility.open_by_level)
+        kernel_data.written(facility.refill_aromatherapy)
         for clothing_type, cloth_ids in STANDARD_OUTFIT.items():
             for cloth_id in cloth_ids:
                 if (
@@ -331,7 +331,7 @@ class MinimalWorld:
 
     def _snapshot(self) -> None:
         """
-        记下基线：GameState 的全局数据（_boot 里 get_base_updata 开放的房间在其中）与每个场景的属性深拷贝
+        记下基线：GameState 的全局数据（_boot 里 facility.open_by_level 开放的房间在其中）与每个场景的属性深拷贝
         Keyword arguments:
         无
         Return arguments:

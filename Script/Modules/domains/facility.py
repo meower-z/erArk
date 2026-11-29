@@ -1,14 +1,12 @@
 """
 基地设施的全局键 base.facility_level、base.facility_open 与 base.effectiveness
 ==============================================================================
-base.facility_level 是 {设施id的字符串: 等级}，设施见 Facility.csv。
-base.facility_open 是 {待开放设施id的字符串: 是否已开放}，待开放设施见 Facility_open.csv。
-base.effectiveness 是基地效率，单位为百分数。
-某个键不在全局数据里时，读到新基地的值：每个设施 1 级，每个待开放设施未开放，效率 100。
-写入整值替换一个键。对外的设施id 是 int，存进键里时换成字符串。
-干员人数上限不存，people_max 读时取宿舍区当前等级的效果值。
-基建面板里的升级先记进玩家选择的缓冲区，离开面板时随一个 0 分钟的 Edit 生效。
-open_by_level 经 reset.repair 登记为读档修补。每次读档时它按各设施当前等级开放够条件的待开放设施。
+LEVEL 存 {设施id字符串: 等级}（Facility.csv），OPEN 存 {待开放设施id字符串: 是否开放}
+（Facility_open.csv），EFFECTIVENESS 存基地效率（百分数）。键缺失时读 1 级、未开放、100。
+写入整值替换键，设施id 对外为 int、入键转字符串。people_max 读宿舍区当前效果值。
+疗养庭院（16）香薰定额：5 级及以上 3 次，4 级 2 次，其余 1 次。
+open_by_level 与 fill_aromatherapy 经 reset.repair 登记为读档修补：前者按等级开放
+待开放设施及 LINE_LEVELS 招募线与生产线，后者在香薰计数未记录时补填定额。
 """
 
 from collections.abc import Mapping
@@ -17,6 +15,7 @@ from typing import cast
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Kernel import core
+from Script.Modules.domains import production, recruit, tallies
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import reset
 
@@ -28,6 +27,15 @@ EFFECTIVENESS = "base.effectiveness"
 """ 基地效率的全局键 """
 START_EFFECTIVENESS = 100
 """ 新基地的效率，也是没有 base.effectiveness 时读到的值 """
+COURTYARD = 16
+""" 疗养庭院的设施id """
+LINE_LEVELS: tuple[tuple[int, str, tuple[int, ...]], ...] = (
+    (7, "recruit", (0, 3, 4, 5)),
+    (12, "assembly", (0, 2, 3, 4, 5)),
+    (COURTYARD, "green_house", (0,)),
+    (41, "herb_garden", (0, 3, 4, 5)),
+)
+""" 开线规则表：(设施id, 线种类, 第 i 条线开放所需等级)，recruit 为招募线，其余为 production 种类 """
 
 working.register(LEVEL, None)
 working.register(OPEN, None)
@@ -133,9 +141,11 @@ def set_open(cid: int, value: bool = True) -> None:
 @reset.repair
 def open_by_level() -> None:
     """
-    按各设施当前等级对应的效果id 开放够条件的待开放设施，写进当前缓冲区。对于 Facility_open.csv 的每一项，
-    若其 zone_cid // 10 等于某设施当前效果id // 10 且该效果id % 10 不小于 zone_cid % 10，则将其设为已开放。
-    该函数经 reset.repair 登记，会在每次读档时运行
+    按各设施当前等级开放够条件的待开放设施与各线，写进当前缓冲区。
+    对 Facility_open.csv 的每一项，若其 zone_cid // 10 等于某设施当前效果id // 10
+    且该效果id % 10 不小于 zone_cid % 10，则设为已开放。
+    随后按 LINE_LEVELS 开放尚缺的招募线与生产线。各项已开放时不写。
+    该函数经 reset.repair 登记，在每次读档时运行
     """
     for cid, data in game_config.config_facility.items():
         levels = game_config.config_facility_effect_data[data.name]
@@ -144,6 +154,54 @@ def open_by_level() -> None:
             zone = room.zone_cid
             if zone // 10 == effect_cid // 10 and effect_cid % 10 >= zone % 10:
                 set_open(open_cid, True)
+    for cid, kind, needs in LINE_LEVELS:
+        line_ids = [i for i, need in enumerate(needs) if level(cid) >= need]
+        if kind == "recruit":
+            recruit.open_lines(line_ids)
+        else:
+            production.open_lines(kind, line_ids)
+
+
+def aromatherapy_sessions(game: core.GameState | None = None) -> int:
+    """
+    疗养庭院当前等级对应的每日香薰疗愈定额：5 级及以上 3 次，4 级 2 次，其余 1 次
+    Keyword arguments:
+    game -- 给出时读这个状态，没有时读当前缓冲区
+    Return arguments:
+    int -- 每日香薰疗愈定额
+    """
+    now = level(COURTYARD, game=game)
+    return 3 if now >= 5 else 2 if now == 4 else 1
+
+
+def refill_aromatherapy() -> None:
+    """把当前缓冲区的计数 tallies.AROMATHERAPY 设为当前定额 aromatherapy_sessions()"""
+    tallies.set(tallies.AROMATHERAPY, aromatherapy_sessions())
+
+
+@reset.repair
+def fill_aromatherapy() -> None:
+    """
+    当前缓冲区的计数表未记录 tallies.AROMATHERAPY 时，调用 refill_aromatherapy 补填。
+    该项已记录（含 0）时不写。经 reset.repair 登记，在每次读档时运行
+    """
+    if not tallies.recorded(tallies.AROMATHERAPY):
+        refill_aromatherapy()
+
+
+def raise_level(cid: int, value: int) -> None:
+    """
+    把设施等级设为 value 并调用 open_by_level，
+    再把前后 aromatherapy_sessions() 之差加到 tallies.AROMATHERAPY。
+    差值为 0 时不写计数，仅疗养庭院定额变化时写入差值
+    Keyword arguments:
+    cid -- 设施id
+    value -- 目标等级
+    """
+    before = aromatherapy_sessions()
+    set_level(cid, value)
+    open_by_level()
+    tallies.add(tallies.AROMATHERAPY, aromatherapy_sessions() - before)
 
 
 def effectiveness(game: core.GameState | None = None) -> int | float:

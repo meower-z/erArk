@@ -74,7 +74,6 @@ class Recruit_Panel:
 
     def draw(self) -> None:
         """绘制对象"""
-        basement.get_base_updata()
         title_draw = draw.TitleLineDraw(_("招募"), self.width)
         now_level = facility.level(7)
         line_count = len(recruit.lines())

@@ -13,7 +13,7 @@ from typing import Any, Literal, cast
 
 from Script.Config import game_config
 from Script.Core import get_text, num
-from Script.Design import basement, clothing, game_time, map_handle
+from Script.Design import clothing, game_time, map_handle
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, chara_life
 from Script.Modules.domains import entertainment, facility, flags, h_meters
@@ -254,12 +254,11 @@ def _reset_positions() -> None:
 
 
 def _open_facilities() -> None:
-    """将所有设施升至 5 级、全部开放并刷新基地数据。"""
+    """通过 facility.raise_level 将所有设施升至 5 级，并开放全部待开放设施。"""
     for all_cid in facility.levels():
-        facility.set_level(all_cid, 5)
-        for cid in facility.opens():
-            facility.set_open(cid, True)
-        basement.get_base_updata()
+        facility.raise_level(all_cid, 5)
+    for cid in facility.opens():
+        facility.set_open(cid, True)
 
 
 def _recruit_adv(adv_id: int) -> str:
