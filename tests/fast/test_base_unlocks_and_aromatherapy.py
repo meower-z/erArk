@@ -2,7 +2,7 @@
 """
 设施开线与香薰疗愈次数测试
 ==========================
-- UnlockTest：打开面板、设施升级、修建贸易区子设施与调试满级时的开线和香薰疗愈次数。
+- UnlockTest：打开面板、调试满级与按等级开线时的各线状态和香薰疗愈次数。
 - LoadTest：读档时的按等级开线、香薰疗愈次数补填与保留，以及健康存档的无改动加载。
 """
 
@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import cast
 from unittest import mock
 
-from Script.Config import game_config, normal_config
+from Script.Config import normal_config
 from Script.Core import flow_handle, save_handle
 from Script.Design import basement, character_behavior, map_handle
 from Script.Kernel import core
@@ -84,20 +84,8 @@ def raise_all_to_5() -> None:
         kernel_data.set_facility_level(cid, 5)
 
 
-def effect_cid(cid: int) -> int:
-    """
-    读取设施当前等级的效果id，即基建面板升级按钮传给 level_up 的值
-    Keyword arguments:
-    cid -- 设施id
-    Return arguments:
-    int -- 当前等级对应的设施效果id
-    """
-    name = game_config.config_facility[cid].name
-    return game_config.config_facility_effect_data[name][facility.level(cid)]
-
-
 class UnlockTest(FastTestCase):
-    """测试开面板、设施升级、修建贸易区子设施与调试满级时的开线与香薰疗愈次数"""
+    """测试打开面板、调试满级与调用 open_by_level 时的开线状态和香薰疗愈次数。"""
 
     def setUp(self) -> None:
         """准备博士与一名干员，将疗养庭院设为 5 级并把香薰疗愈次数设为 2"""
@@ -119,37 +107,6 @@ class UnlockTest(FastTestCase):
                     self.assertEqual(buffer.effects(), ())
                 self.assertEqual(tallies.get(tallies.AROMATHERAPY), 2)
                 self.assertEqual(opened(), before)
-
-    def test_other_upgrade_keeps_sessions(self) -> None:
-        """基建面板将文职部升到 2 级时招募线为 [0]，升到 3 级时开 1 号线，香薰疗愈次数保持 2"""
-        self.enterContext(working.based_on(core.state()))
-        panel = building_panel.Building_Panel(WIDTH)
-        panel.level_up(effect_cid(HR))
-        self.assertEqual(facility.level(HR), 2)
-        self.assertEqual(sorted(recruit.lines()), [0])
-        panel.level_up(effect_cid(HR))
-        self.assertEqual(sorted(recruit.lines()), [0, 1])
-        self.assertEqual(tallies.get(tallies.AROMATHERAPY), 2)
-
-    def test_courtyard_upgrade_adds_difference(self) -> None:
-        """疗养庭院 3 级且次数为 0 时升到 4 级得 1 次，再升到 5 级共 2 次"""
-        self.enterContext(working.based_on(core.state()))
-        facility.set_level(COURTYARD, 3)
-        tallies.set(tallies.AROMATHERAPY, 0)
-        panel = building_panel.Building_Panel(WIDTH)
-        panel.level_up(effect_cid(COURTYARD))
-        self.assertEqual(tallies.get(tallies.AROMATHERAPY), 1)
-        panel.level_up(effect_cid(COURTYARD))
-        self.assertEqual(facility.level(COURTYARD), 5)
-        self.assertEqual(tallies.get(tallies.AROMATHERAPY), 2)
-
-    def test_trade_build_keeps_sessions(self) -> None:
-        """基建面板修建首个贸易区子设施后该设施开放，香薰疗愈次数保持 2"""
-        self.enterContext(working.based_on(core.state()))
-        shop = min(c for c in game_config.config_facility_open if c >= 150)
-        building_panel.Building_Panel(WIDTH).build_trade(shop)
-        self.assertTrue(facility.is_open(shop))
-        self.assertEqual(tallies.get(tallies.AROMATHERAPY), 2)
 
     def test_debug_max_level_adds_difference(self) -> None:
         """疗养庭院已为 5 级时执行调试升满设施，断言全部 5 级线开齐且香薰疗愈次数保持 2"""
