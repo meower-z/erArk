@@ -37,11 +37,12 @@ class Rig:
         w.textbox, w.badge, w.view, w.scrollbar, w.order = s.text, Badge(), "follow", object(), Var()
         w.focus_input = lambda: s.focused.append(1)
         w.on_follow = lambda: s.trims.append(1)
-        w.root = NS(after_idle=lambda f: f(), after_cancel=lambda i: None, after=lambda *a: None, destroy=lambda: None)
+        w.root = NS(after_idle=lambda f, *a: f(*a), after=lambda *a: None, destroy=lambda: None)
         f = s.front = TkFrontend.__new__(TkFrontend)
-        f.window, f.gate, f._arm_id, f._epoch, f._tooltip = w, InputGate(1), None, 1, NS(hide=lambda: None)
+        f.window, f.gate, f._epoch, f._tooltip = w, InputGate(1), 1, NS(hide=lambda: None)
         f.history = InputHistory()
         f._port = NS(submit=lambda r: s.sent.append(r) or True, drain=s.drain)
+        f._port.controls, f._port.detach = lambda e: True, lambda e: None
         f.renderer = NS(render=s.grow, clear_screen=s.clear, hits_button=lambda x, y: s.on_button)
         if request is not None:
             s.arrive(request)
