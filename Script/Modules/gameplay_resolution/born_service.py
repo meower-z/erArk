@@ -91,13 +91,13 @@ def _pick_doctor(mother_name: str) -> int:
 
 def _show(text: str) -> None:
     """
-    经 ui_hooks.emit_notice 按文本宽度输出等待确认的正文，随后追加一条换行提示。
+    经 ui_hooks.emit_notice 按文本宽度输出正文，随后追加一条换行提示。
     Keyword arguments:
     text -- str，要输出的正文文本
     Return arguments:
     None -- 无返回值
     """
-    ui_hooks.emit_notice(text, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(text, use_text_width=True)
     ui_hooks.emit_notice("\n")
 
 
@@ -404,7 +404,7 @@ def resolve_born(mother_id: int, egg_ids: tuple[int, ...] = ()) -> None:
     依次移入住院区、选定医生、输出分隔线、触发二段行为与对话、展示等待文本并发起等待提示。
     确认后展示诞生文本，经 _name_children 完成取名建角、胎教转写、按需汇总与胎教清零。
     破壳分支执行 _settle_hatch，胎生分支先触发产后二段行为与对话再执行 _settle_birth。
-    最后输出结果提示与两次等待换行，并结算生育成就（玩家女儿追加 707）。
+    最后输出结果提示与两次换行，并结算生育成就（玩家女儿追加 707）。
     Keyword arguments:
     mother_id -- int，母亲的角色编号
     egg_ids -- tuple[int, ...]，本次孵化的卵编号元组，空元组表示胎生生产
@@ -447,9 +447,9 @@ def resolve_born(mother_id: int, egg_ids: tuple[int, ...] = ()) -> None:
         second_behavior.character_get_second_behavior(mother_id, "postpartum")
         talk.must_show_talk_check(mother_id)
         draw_text = _settle_birth(mother_id)
-    ui_hooks.emit_notice(draw_text, wait=True, use_text_width=True)
-    ui_hooks.emit_notice("\n", wait=True)
-    ui_hooks.emit_notice("\n", wait=True)
+    ui_hooks.emit_notice(draw_text, use_text_width=True)
+    ui_hooks.emit_notice("\n")
+    ui_hooks.emit_notice("\n")
     achievement_service.settle_and_notify(_("生育"))
     if handle_premise.handle_self_is_player_daughter(mother_id):
         achievement_service.settle_and_notify(_("生育"), 707)

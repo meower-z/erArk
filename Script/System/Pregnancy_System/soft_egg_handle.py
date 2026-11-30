@@ -174,7 +174,7 @@ def lay_soft_egg(character_id: int) -> int:
         "\n请在{0}小时内尽量多地把精液射在这团卵块上，精液需要穿过凝胶层才能与卵粒结合，精液越多，受精的概率与受精卵粒的数量就越高\n"
     ).format(pregnancy_constant.SOFT_EGG_FERTILIZATION_DELAY_HOUR)
     draw_text += "\n※※※※※※※※※\n"
-    ui_hooks.emit_notice(draw_text, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(draw_text, use_text_width=True)
     return egg_id
 
 
@@ -363,4 +363,4 @@ def check_soft_eggs_fertilization() -> None:
                 "\n{1}ml精液没能穿透{0}的凝胶层与卵粒结合，没有一颗卵粒受精，整团卵块失去了活性\n"
             ).format(egg_name, int(semen_total))
         draw_text += "\n※※※※※※※※※\n"
-        ui_hooks.emit_notice(draw_text, wait=True, use_text_width=True)
+        ui_hooks.emit_notice(draw_text, use_text_width=True)

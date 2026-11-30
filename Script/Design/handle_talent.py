@@ -101,7 +101,6 @@ def gain_talent(
                 _("\n{0}获得了【{1}】\n").format(
                     character_data.name, talent_name
                 ),
-                wait=True,
             )
     # print(f"debug {character_data.name}的睡觉结算素质结束，judge = {judge}")
 
@@ -257,7 +256,6 @@ def npc_gain_hypnosis_talent(character_id: int) -> None:
                 _("\n○{0}的催眠深度达到{1}%，获得了[{2}]\n").format(
                     character_data.name, now_data.hypnosis_degree, talent_name
                 ),
-                wait=True,
             )
             break
     achievement_service.settle_and_notify(_("催眠"))
@@ -296,7 +294,7 @@ def npc_gain_and_lost_cumflation(character_id: int) -> None:
     if now_draw_text != "" and activity.position(
         character_id
     ) == activity.position(0):
-        ui_hooks.emit_notice(now_draw_text, wait=True)
+        ui_hooks.emit_notice(now_draw_text)
 
 
 def npc_gain_semen_drinking_climax_talent(character_id: int) -> None:
@@ -319,7 +317,7 @@ def npc_gain_semen_drinking_climax_talent(character_id: int) -> None:
             "\n{0}因为经常性地在绝顶的同时被口内射精，因此以后尝到精液的味道就会条件反射性地绝顶了\n"
         ).format(character_data.name)
         now_draw_text += _("{0}获得了[饮精绝顶]\n").format(character_data.name)
-        ui_hooks.emit_notice(now_draw_text, wait=True)
+        ui_hooks.emit_notice(now_draw_text)
 
 
 def npc_b_talent_change_for_lactation_flag(character_id: int) -> None:
@@ -429,7 +427,6 @@ def settle_favorite_sex_position(character_id: int) -> int:
             _("\n○{0}因为经常使用{1}体位，获得了【{2}】\n").format(
                 character_data.name, sex_position_name, talent_name
             ),
-            wait=True,
         )
     return favorite_position_id
 
@@ -454,7 +451,7 @@ def chara_settle_drink_talent(character_id: int) -> None:
         ).format(character_data.name)
         now_draw_text += _("{0}失去了[酒量差]\n").format(character_data.name)
         now_draw_text += _("{0}获得了[酒量差]\n").format(character_data.name)
-        ui_hooks.emit_notice(now_draw_text, wait=True)
+        ui_hooks.emit_notice(now_draw_text)
     if (
         handle_premise.handle_self_have_bad_alcohol_tolerance(character_id)
         and experience[94] >= 100
@@ -464,7 +461,7 @@ def chara_settle_drink_talent(character_id: int) -> None:
             "\n{0}因为经常饮酒（饮酒经验>=100），因此对酒精的耐受力提高了\n"
         ).format(character_data.name)
         now_draw_text += _("{0}失去了[酒量差]\n").format(character_data.name)
-        ui_hooks.emit_notice(now_draw_text, wait=True)
+        ui_hooks.emit_notice(now_draw_text)
     if (
         not handle_premise.handle_self_have_good_alcohol_tolerance(character_id)
         and experience[94] >= 300
@@ -474,4 +471,4 @@ def chara_settle_drink_talent(character_id: int) -> None:
             "\n{0}因为长期性地饮酒（饮酒经验>=300），因此对酒精的耐受力大大提高了\n"
         ).format(character_data.name)
         now_draw_text += _("{0}获得了[好酒量]\n").format(character_data.name)
-        ui_hooks.emit_notice(now_draw_text, wait=True)
+        ui_hooks.emit_notice(now_draw_text)
