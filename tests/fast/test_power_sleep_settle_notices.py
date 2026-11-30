@@ -160,8 +160,8 @@ class PowerSleepNoticeTest(FastTestCase):
             ],
         )
 
-    def test_power_report_waits_with_settled_text(self) -> None:
-        """验证三组日结算数据下 settle_power_system 发出等待型动力结算报告并返回缺口比例与文本。"""
+    def test_power_report_with_settled_text(self) -> None:
+        """验证三组日结算数据下 settle_power_system 发出不等待的动力结算报告并返回缺口比例与文本。"""
         returned: list[object] = []
         for day, text in POWER_REPORTS:
             with (
@@ -170,7 +170,7 @@ class PowerSleepNoticeTest(FastTestCase):
             ):
                 self.expect(
                     lambda: returned.append(power_settle.settle_power_system()),
-                    [Notice(text, True, None, True)],
+                    [Notice(text, False, None, True)],
                 )
                 self.assertEqual(returned.pop(), (day["shortage_ratio"], text))
 
@@ -188,7 +188,7 @@ class PowerSleepNoticeTest(FastTestCase):
         self.assertEqual(returned, [(0.0, text)])
 
     def test_human_power_notice_by_climax(self) -> None:
-        """验证 store_power_by_human_power 按绝顶分支发出等待提示，并在 draw_flag 为 False 时静默。"""
+        """验证 store_power_by_human_power 按绝顶分支发出不等待的提示，并在 draw_flag 为 False 时静默。"""
         tail = "性爱发电装置产生了 12.3 单位电量\n"
         self.enterContext(
             mock.patch.object(power_supply, "human_power", return_value=POWER)
@@ -204,7 +204,7 @@ class PowerSleepNoticeTest(FastTestCase):
                     functools.partial(
                         power_settle.store_power_by_human_power, degree, cid
                     ),
-                    [Notice(head + tail, True, None, True)],
+                    [Notice(head + tail, False, None, True)],
                 )
         with self.subTest(draw_flag=False):
             self.expect(
@@ -224,8 +224,8 @@ class PowerSleepNoticeTest(FastTestCase):
             ],
         )
 
-    def test_autosave_tip_waits_before_saving(self) -> None:
-        """验证 update_save 发出含最小编号小贴士的等待型自动存档提示，并以 "auto" 调用一次存档函数。"""
+    def test_autosave_tip_before_saving(self) -> None:
+        """验证 update_save 发出含最小编号小贴士且不等待的自动存档提示，并以 "auto" 调用一次存档函数。"""
         tip_id = min(game_config.config_tip_data)
         tip = game_config.config_tip_data[tip_id].info
         self.enterContext(
@@ -239,7 +239,7 @@ class PowerSleepNoticeTest(FastTestCase):
                 Notice(
                     "\n全部结算完毕，开始自动保存\n"
                     f"\n请博士在保存时阅读今日的小贴士：\n\n  {tip}\n\n\n",
-                    True,
+                    False,
                     None,
                     True,
                 )
@@ -248,7 +248,7 @@ class PowerSleepNoticeTest(FastTestCase):
         self.save.assert_called_once_with("auto")
 
     def test_sanity_growth_notice(self) -> None:
-        """验证 sanity_point_grow 在理智消耗为 49 时静默，在消耗为 520 时上限增 10 并发出等待提示。"""
+        """验证 sanity_point_grow 在理智消耗为 49 时静默，在消耗为 520 时上限增 10 并发出不等待的提示。"""
         for cost, notices, sanity_max in (
             (49, [], 1000),
             (
@@ -256,7 +256,7 @@ class PowerSleepNoticeTest(FastTestCase):
                 [
                     Notice(
                         "\n在刻苦的锻炼下，博士理智最大值成长了10点\n",
-                        True,
+                        False,
                         None,
                         True,
                     )

@@ -10,6 +10,7 @@
 import json
 from collections.abc import Mapping
 from typing import cast
+from unittest import mock
 
 from Script.Config import game_config
 from Script.Core import constant
@@ -20,6 +21,7 @@ from Script.Modules.gameplay_resolution import (
     intent,
     player_starters,
     start_gate,
+    ui_hooks,
 )
 from Script.Modules.tk_ui import player_pick
 from Script.System.Instruct_System import handle_instruct
@@ -79,15 +81,23 @@ class FailedJudgeMinutesTest(FastTestCase):
             gated.action_id, intent.KIND_PREFIX + player_starters.KIND
         )
         data = json.loads(json.dumps(gated.action_data))
-        self.world.wait_texts.clear()
-        handle_instruct.start_instruct(0, cast(intent.Intent, data))
+        shown: list[tuple[str, bool]] = []
+        with mock.patch.object(
+            ui_hooks,
+            "_notices",
+            [
+                *ui_hooks._notices,
+                lambda text, *, wait, **_: shown.append((text, wait)),
+            ],
+        ):
+            handle_instruct.start_instruct(0, cast(intent.Intent, data))
         self.assertEqual(
             (
                 data["behavior_id"],
-                any("进入H模式失败" in t for t in self.world.wait_texts),
+                [wait for text, wait in shown if "进入H模式失败" in text],
                 h_state.get(0, "h_in_love_hotel"),
                 h_state.get(NPC, "h_in_love_hotel"),
             ),
-            (constant.Behavior.DO_H_FAIL, True, False, False),
+            (constant.Behavior.DO_H_FAIL, [False], False, False),
             "（开始的行为，提示了失败，玩家记下爱情旅馆，对方记下爱情旅馆）",
         )

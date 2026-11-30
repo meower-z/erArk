@@ -117,21 +117,21 @@ class MedicalReportNoticeTest(FastTestCase):
             reports, width=normal_config.config_normal.text_width, **kwargs
         )
 
-    def assert_waited(self, text: str) -> None:
+    def assert_shown(self, text: str) -> None:
         """
-        断言 ui_hooks 仅记录一条按配置文本宽度排版且 style 为 None 的等待型提示。
-        同时断言 Tk 回调仅按配置文本宽度绘出一个默认样式且文本相同的 WaitDraw。
+        断言 ui_hooks 仅记录一条按配置文本宽度排版、style 为 None 且 wait 为 False 的提示。
+        同时断言 Tk 回调仅按配置文本宽度绘出一个默认样式且文本相同的 NormalDraw。
         Keyword arguments:
         text -- str，预期的提示文本
         Return arguments:
         None -- 无返回值
         """
-        self.assertEqual(self.notices, [(text, True, None, True)])
+        self.assertEqual(self.notices, [(text, False, None, True)])
         self.assertEqual(
             self.drawn,
             [
                 (
-                    "WaitDraw",
+                    "NormalDraw",
                     normal_config.config_normal.text_width,
                     draw.NormalDraw.style,
                     text,
@@ -142,7 +142,7 @@ class MedicalReportNoticeTest(FastTestCase):
     def test_empty_reports(self) -> None:
         """
         空日志列表下，render_medical_reports 返回默认空日志提示或以换行结尾的 empty_message。
-        该函数在 draw_flag 为 False 时不发提示也不绘制，在 draw_flag 为 True 时发出一条等待型提示。
+        该函数在 draw_flag 为 False 时不发提示也不绘制，在 draw_flag 为 True 时发出一条不等待的提示。
         """
         for message, text in (
             (None, EMPTY),
@@ -159,7 +159,7 @@ class MedicalReportNoticeTest(FastTestCase):
                     self.render([], draw_flag=True, empty_message=message),
                     text,
                 )
-                self.assert_waited(text)
+                self.assert_shown(text)
 
     def test_report_text(self) -> None:
         """
@@ -187,13 +187,14 @@ class MedicalReportNoticeTest(FastTestCase):
         )
         self.assertEqual((self.notices, self.drawn), ([], []))
 
-    def test_draw_flag_emits_wait_notice(self) -> None:
-        """draw_flag 为 True 时，render_medical_reports 发出一条与返回文本相同的等待型提示。"""
+    def test_draw_flag_emits_notice(self) -> None:
+        """draw_flag 为 True 时，render_medical_reports 发出一条与返回文本相同且不等待的提示。"""
         text = self.render([FIRST], draw_flag=True, day_past_flag=True)
-        self.assert_waited(text)
+        self.assert_shown(text)
 
     def test_settlement_emits_report(self) -> None:
-        """打桩成就结算后，settle_medical_department 在 draw_flag 为 True 时发出等待型结算提示。
+        """
+        打桩成就结算后，settle_medical_department 在 draw_flag 为 True 时发出不等待的结算提示。
         其返回文本以结算标题行和收入行开头，且与派发及绘制文本一致。
         """
         self.enterContext(
@@ -205,7 +206,7 @@ class MedicalReportNoticeTest(FastTestCase):
             self.drawn.clear()
             result = medical_service.settle_medical_department(draw_flag=True)
         self.assertTrue(result["text"].startswith("\n○医疗部结算\n - 收入："))
-        self.assert_waited(result["text"])
+        self.assert_shown(result["text"])
 
     def test_finance_panel_uses_own_width(self) -> None:
         """

@@ -18,6 +18,7 @@ from Script.Design import character_behavior, handle_npc_ai
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import hidden_sex_service, modal_hooks
+from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Protocol.modal_prompts import ChoicePrompt, ChoiceResult
 from Script.System.Instruct_System import handle_instruct
 from tests.fast.base import FastTestCase
@@ -43,6 +44,7 @@ class DiscoveryPlansReactionsTest(FastTestCase):
         player_starts: list[tuple[str, int]] = []
         settled: list[tuple[int, str, int]] = []
         opened: list[int] = []
+        shown: list[tuple[str, bool]] = []
 
         def loop() -> None:
             """
@@ -111,6 +113,14 @@ class DiscoveryPlansReactionsTest(FastTestCase):
             ),
             mock.patch.object(hidden_sex_discovered, "resolve", resolve),
             mock.patch.object(modal_hooks, "_ask", choose_end_h),
+            mock.patch.object(
+                ui_hooks,
+                "_notices",
+                [
+                    *ui_hooks._notices,
+                    lambda text, *, wait, **_: shown.append((text, wait)),
+                ],
+            ),
         ):
             play(
                 lambda: handle_instruct.handle_instruct(constant.Instruct.WAIT)
@@ -134,5 +144,5 @@ class DiscoveryPlansReactionsTest(FastTestCase):
             ],
             "博士做完等待后被打断，结束H",
         )
-        end_texts = [t for t in self.world.wait_texts if "结束H模式" in t]
-        self.assertEqual(len(end_texts), 1, "「结束H模式」只显示一次")
+        ends = [wait for text, wait in shown if "结束H模式" in text]
+        self.assertEqual(ends, [False], "「结束H模式」只显示一次")
