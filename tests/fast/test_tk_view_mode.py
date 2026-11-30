@@ -13,7 +13,9 @@ from Script.Frontend.Tk.app import TkFrontend
 from Script.Frontend.Tk.gate import InputGate
 from Script.Config import normal_config
 from Script.Frontend.Tk.history import InputHistory
+from Script.Frontend.Tk.pager import Pager
 from Script.Frontend.Tk.render import Renderer
+from Script.Frontend.Tk.surface import TextSurface
 from Script.Frontend.Tk.window import Window
 from Script.Protocol import *
 class Text:
@@ -21,6 +23,15 @@ class Text:
     def yview(s): return (s.bottom - 0.2, s.bottom)
     def yview_moveto(s, fraction): s.moves, s.bottom = s.moves + 1, fraction
     def yview_scroll(s, n, what): s.bottom = min(1.0, round(s.bottom + 0.3 * n, 2))
+    def mark_set(s, *a): pass
+    def mark_gravity(s, *a): pass
+    def winfo_viewable(s): return 0
+    def compare(s, *a): return True
+    def get(s, *a): return ""
+    def dump(s, *a, **k): return []
+class Cue:
+    text = ""
+    def configure(s, text): s.text = text
 class Badge:
     shown = False
     def grid(s, **kw): s.shown = True
@@ -35,6 +46,7 @@ class Rig:
         s.focused, s.trims = [], []
         w = s.window = Window.__new__(Window)
         w.textbox, w.badge, w.view, w.scrollbar, w.order = s.text, Badge(), "follow", object(), Var()
+        w.top, w.cue, w._cue_text = None, Cue(), "cue"
         w.focus_input = lambda: s.focused.append(1)
         w.on_follow = lambda: s.trims.append(1)
         w.root = NS(after_idle=lambda f, *a: f(*a), after=lambda *a: None, destroy=lambda: None)
@@ -44,6 +56,7 @@ class Rig:
         f._port = NS(submit=lambda r: s.sent.append(r) or True, drain=s.drain)
         f._port.controls, f._port.detach = lambda e: True, lambda e: None
         f.renderer = NS(render=s.grow, clear_screen=s.clear, hits_button=lambda x, y: s.on_button)
+        f.pager = Pager(f.gate, TextSurface(w, f.renderer, f._settled), f._port, f._teardown)
         if request is not None:
             s.arrive(request)
     def drain(s, epoch, limit):
@@ -55,7 +68,7 @@ class Rig:
         s.queue.extend(events)
         s.front._pump()
     def scroll(s, bottom):
-        s.text.bottom = bottom
+        s.text.bottom, s.text.moves = bottom, 0
         s.window.player_scrolled()
     def browse(s):
         s.scroll(0.6)
@@ -86,17 +99,18 @@ for request in (None, pause):
     rig = Rig(request)
     before = rig.front.attention
     rig.scroll(1.0)
-    check("follow scroll back", rig, ("follow", False, 0), before=before)
+    check("follow scroll back", rig, FOLLOWED, before=before)
     rig.scroll(0.6)
     check("follow scroll away", rig, KEPT, before=before)
     rig.scroll(0.8)
     check("browsing scroll away", rig, KEPT, before=before)
     rig.scroll(1.0)
-    check("browsing scroll back", rig, ("follow", False, 0), before=before)
+    check("browsing scroll back", rig, FOLLOWED, before=before)
+    rig.text.moves = 0
     rig.window._page(-1)
     check("page up", rig, KEPT, before=before)
     rig.window._page(1)
-    check("page down", rig, ("follow", False, 0), before=before)
+    check("page down", rig, FOLLOWED, before=before)
 rig = Rig()
 before = rig.browse()
 rig.arrive(chunk)
@@ -119,6 +133,8 @@ rig = Rig()
 before = rig.browse()
 rig.arrive(choose)
 check("browsing request", rig, KEPT, attention="awaiting_backend", version=before.version + 1)
+rig = Rig()
+rig.browse()
 rig.arrive(SkipPauses("s", 3, True), pause)
 check("browsing auto skip", rig, KEPT, [Continue(1, 1, skip_pauses=True)], attention="flowing")
 for request, act, sent in (
@@ -164,20 +180,37 @@ rig.browse()
 rig.focused.clear()
 rig.click()
 print("ok" if len(rig.focused) == 1 and rig.sent == [] else "BAD", "focus on click back", rig.focused, rig.sent)
+rig = Rig()
+rig.window.top = 0
+rig.scroll(1.0)
+check("pinned page scrolled to the bottom", rig, KEPT)
+rig.scroll(0.6)
+check("pinned page scrolled away", rig, KEPT)
+rig.click()
+check("pinned page click back", rig, ("follow", False, 1))
+rig.window.show_cue(True)
+shown = rig.window.cue.text
+rig.window.show_cue(False)
+print("ok" if (shown, rig.window.cue.text) == ("cue", "") else "BAD", "cue text", shown)
 class Lines:
-    def __init__(s, n, top): s.n, s.top = n, top
-    def index(s, i): return f"{s.top if i == '@0,0' else s.n}.0"
+    def __init__(s, n, top, unread=None): s.n, s.top, s.unread = n, top, unread
+    def index(s, i):
+        line = {"@0,0": s.top, "unread": s.unread}.get(i) or s.n
+        return f"{line}.0"
     def delete(s, first, last): s.n -= int(last.split(".")[0]) - 1
 normal_config.config_normal.text_hight = 10
-for view, lines, top, left in (
-    ("follow", 150, 100, 52),
-    ("browsing", 400, 100, 400),
-    ("browsing", 500, 300, 302),
-    ("browsing", 500, 50, 451),
-    ("browsing", 900, 50, 302),
+for view, lines, top, unread, left in (
+    ("follow", 150, 100, None, 52),
+    ("browsing", 400, 100, None, 400),
+    ("browsing", 500, 300, None, 302),
+    ("browsing", 500, 50, None, 451),
+    ("browsing", 900, 50, None, 302),
+    ("follow", 150, 100, 60, 91),
+    ("browsing", 500, 300, 100, 401),
+    ("browsing", 900, 800, 400, 501),
 ):
     renderer = Renderer.__new__(Renderer)
-    renderer._textbox, renderer._window = Lines(lines, top), NS(view=view)
+    renderer._textbox, renderer._window = Lines(lines, top, unread), NS(view=view)
     renderer._tooltip = NS(drop_stale_tags=lambda: None)
     renderer.trim()
     print("ok" if renderer._textbox.n == left else "BAD", "trim", view, lines, top, renderer._textbox.n)
@@ -190,11 +223,12 @@ class TkViewModeTest(FastTestCase):
 
     def test_view_mode_follows_player_scroll_and_confirmations(self) -> None:
         """
-        断言子进程中的 44 项视口模式与旧行裁剪检查全部通过。
-        前 39 项覆盖跟随滚底、滚动与翻页切态、浏览态保持位置、点击与空回车回底不作答、
+        断言子进程中的 51 项视口模式、翻页锚点提示与旧行裁剪检查全部通过。
+        前 39 项覆盖跟随滚底、滚动与翻页切态及回底重设跟随锚点、浏览态保持位置、点击与空回车回底不作答、
         待答点按回底聚焦输入框、切回跟随触发 on_follow、应答或右键与清屏回跟随、
         滚动条点击不继续暂停及浏览态关闭进入 closed 终态。
-        最后五项验证 Renderer.trim 在跟随超限、浏览未超限、浏览视口上方裁剪与硬上限裁剪下的剩余行数。
+        中间 4 项验证固定页偏移时滚底仍保持浏览态、点击回跟随以及翻页提示文本显隐。
+        最后 8 项验证 Renderer.trim 在跟随、浏览与硬上限裁剪下的剩余行数，以及始终保留未读标记所在行。
         """
         result = subprocess.run(
             [sys.executable, "-c", CHILD],
@@ -212,4 +246,4 @@ class TkViewModeTest(FastTestCase):
             if line.startswith(("ok ", "BAD "))
         ]
         self.assertEqual([c for c in checks if c.startswith("BAD ")], [])
-        self.assertEqual(len(checks), 44, result.stdout)
+        self.assertEqual(len(checks), 51, result.stdout)

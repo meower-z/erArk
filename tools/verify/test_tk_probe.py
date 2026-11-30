@@ -80,8 +80,8 @@ class TkProbeAttention(unittest.TestCase):
 
     def test_awaiting_follows_the_published_request(self) -> None:
         """
-        覆盖选择、文本、等待、flowing 与 closed 投影：非关闭态核对控件坐标与
-        续排，closed 态核对 buttons 为 {}、input 为 None 且不再续排
+        覆盖选择、文本、等待、`hold_page`、flowing 与 closed 投影，断言 `hold_page` 映射为 `"wait"`。
+        非关闭态核对控件坐标与续排，closed 态核对 buttons 为 `{}`、input 为 None 且停止续排。
         """
         cases = [
             (
@@ -100,6 +100,10 @@ class TkProbeAttention(unittest.TestCase):
                 AttentionProjection(
                     5, "awaiting_backend", "wait", 1, ("continue",)
                 ),
+                "wait",
+            ),
+            (
+                AttentionProjection(8, "hold_page", None, 1, ("continue",)),
                 "wait",
             ),
             (AttentionProjection(6, "flowing", None, 2, ()), None),

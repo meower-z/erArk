@@ -1,6 +1,6 @@
 """
 `InputGate` 输入门控单元测试。
-验证重绘等待阶段与代次编号门控、跳过暂停开关、聚焦判定、请求应答规则及注意力投影发布。
+验证翻页停顿、重绘等待与代次编号门控、跳过暂停开关、聚焦判定、请求应答规则及注意力投影发布。
 """
 
 import dataclasses
@@ -78,39 +78,35 @@ class SettlingFenceTest(FastTestCase):
                 self.assertIsNone(gate.fence)
                 self.assertFalse(gate.settled(gen))
 
-    def test_new_output_restarts_the_fence(self) -> None:
-        """
-        断言 `Streaming` 阶段调用 `repaint` 不改变状态，等待或就绪阶段调用 `repaint` 会递增重绘编号。
-        就绪后遇到新输出会退回 `flowing` 并停用旧编号，待新编号的重绘信号到达后再次就绪。
-        """
+    def test_page_hold_waits_for_its_own_repaint(self) -> None:
+        """断言 `hold` 经匹配重绘后发布 `hold_page` 投影、拒绝提交并支持右键开启跳过，且可覆盖挂起请求。"""
         gate = InputGate(EPOCH)
-        before = gate.attention
-        gate.repaint()
-        self.assertIsNone(gate.fence)
-        self.assertIs(gate.attention, before)
-        gate.offer(PAUSE)
-        first = gate.fence
-        gate.repaint()
-        second = gate.fence
-        assert first is not None and second is not None
-        self.assertGreater(second, first)
-        self.assertFalse(gate.settled(first))
-        self.assertIsNone(gate.continue_pause())
-        self.assertTrue(gate.settled(second))
-        awaiting = gate.attention
-        gate.repaint()
-        third = gate.fence
-        assert third is not None
-        self.assertEqual(
-            gate.attention, dataclasses.replace(FLOWING, version=2)
-        )
-        self.assertIsNone(gate.continue_pause())
-        self.assertFalse(gate.settled(second))
-        self.assertTrue(gate.settled(third))
+        gate.hold()
+        gen = gate.fence
+        assert gen is not None
+        self.assertTrue(gate.holding)
+        self.assertIsNone(gate.request)
+        self.assertEqual(gate.attention, FLOWING)
+        self.assertFalse(gate.settled(gen - 1))
+        self.assertTrue(gate.settled(gen))
         self.assertEqual(
             gate.attention,
-            dataclasses.replace(awaiting, version=awaiting.version + 2),
+            AttentionProjection(1, "hold_page", None, 0, ("continue",)),
         )
+        self.assertIsNone(gate.submit("", "keyboard"))
+        self.assertIsNone(gate.continue_pause())
+        self.assertFalse(gate.wants_focus())
+        self.assertIsNone(gate.right_click())
+        self.assertTrue(gate.skip_requested)
+        gate.accepted()
+        self.assertEqual(
+            gate.attention, AttentionProjection(2, "flowing", None, 1, ())
+        )
+        gate.offer(PAUSE)
+        self.assertEqual(gate.request, PAUSE)
+        gate.hold()
+        self.assertIsNone(gate.request)
+        self.assertGreater(gate.fence or 0, gen)
 
     def test_leaving_the_wait_retires_its_fence(self) -> None:
         """
@@ -348,12 +344,7 @@ class InputGateAttentionTest(FastTestCase):
         self.assertTrue(gate.skip_requested)
 
     def test_closed_is_final(self) -> None:
-        """
-        断言关闭后调用 `close`、`offer`、`repaint`、`settled`、`right_click`、`observe`、
-        `accepted`、`rejected`、`submit` 与 `continue_pause` 均不改变终态 `closed` 投影。
-        其中 `offer`、`fence`、`right_click`、`submit` 与 `continue_pause` 返回 `None`，
-        `settled` 返回 `False`，且投影各字段均不可修改。
-        """
+        """断言关闭后调用门控各状态与提交方法均不改变 `closed` 投影，且投影字段不可修改。"""
         gate = armed(CHOOSE)
         gate.close()
         closed = gate.attention
@@ -363,7 +354,8 @@ class InputGateAttentionTest(FastTestCase):
         gate.rejected()
         self.assertIsNone(gate.offer(PAUSE))
         self.assertIsNone(gate.fence)
-        gate.repaint()
+        gate.hold()
+        self.assertIsNone(gate.fence)
         self.assertFalse(gate.settled(1))
         self.assertIsNone(gate.right_click())
         for event in (
