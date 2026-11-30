@@ -12850,3 +12850,7 @@ msgstr "선택 완료\n"
 #: .\Script\Frontend\Tk\window.py
 msgid "↓最新"
 msgstr "↓최신"
+
+#: .\Script\Frontend\Tk\window.py
+msgid "▼继续"
+msgstr "▼계속"

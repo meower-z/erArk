@@ -37,13 +37,16 @@ _frontend: Any = None
 
 def awaiting(attention):
     """
-    将前端发布的注意力投影映射为 `probe.json` 中的 `awaiting` 值
+    将前端发布的注意力投影映射为 `probe.json` 中的 `awaiting` 值。
+    `hold_page` 映射为 `"wait"`，`awaiting_backend` 按请求类型返回选项列表或类型名，其余返回 `None`。
 
     参数：
     attention (AttentionProjection) -- 前端当前的注意力投影
 
     返回值类型：list[str] | str | None -- 选项编号列表、"wait"、"text" 或 None
     """
+    if attention.attention == "hold_page":
+        return "wait"
     if attention.attention != "awaiting_backend":
         return None
     if attention.request_kind == "choose":
