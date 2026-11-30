@@ -174,7 +174,7 @@ Script/
 │   ├── py_cmd.py           # 命令/面板 ID 辅助
 │   ├── old_chara_to_new.py # 旧角色数据迁移
 │   └── perf_hook.py        # 性能埋点
-├── Frontend/Tk/            # Tk 图形前端包（窗口、渲染、字体、缓存、历史、门控与事件循环）
+├── Frontend/Tk/            # Tk 图形前端包（窗口、渲染、字体、缓存、历史、自动分页与事件循环）
 ├── Protocol/               # 游戏逻辑与前端之间的通信协议与端口实现
 ├── Design/                 # 游戏设计逻辑（最大层）
 │   ├── character_behavior.py # 核心行为循环
@@ -750,7 +750,7 @@ Script/
 
 - `Script/Core/io_init.py`：`era_print()`、`clear_screen()` 与输入请求等接口，经由 `Script/Protocol` 端口发送渲染操作与接收玩家应答
 - `Script/Core/flow_handle.py`：`askfor_all`、`askfor_str`、`askfor_int`、`askfor_wait` 与命令处理
-- `Script/Frontend/Tk/`：Tk 图形前端包，负责主窗口（`window.py`）、渲染（`render.py`）、输入门控（`gate.py`）、事件循环（`app.py`）和图片按需缓存（`image_cache.py`）
+- `Script/Frontend/Tk/`：Tk 图形前端包，负责主窗口（`window.py`）、渲染（`render.py`）、自动分页与输入调度（`page_model.py`、`pager.py`、`surface.py`）、事件循环（`app.py`）和图片按需缓存（`image_cache.py`）
 - 启动时由 `Script/Frontend/Tk/warmup.py` 的 `warm_up()` 执行常用字符度量预热，`perf_monitor=1` 时启用性能埋点
 
 ### 19.3 面板注册与切换

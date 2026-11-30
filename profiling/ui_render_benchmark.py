@@ -276,6 +276,26 @@ def main() -> None:
         log(f"会话汇总 JSON: {summary_path}")
         log("基准完成。")
 
+    settled = TkFrontend._settled
+
+    def settle_and_answer(self: TkFrontend, gen: int) -> None:
+        """
+        包装 TkFrontend._settled：先执行原就绪处理，分页停顿时续页，否则提交空输入并重置单屏超时
+
+        参数：
+        self (TkFrontend) -- 当前基准运行中的 Tk 前端实例
+        gen (int) -- 绘制就绪回调携带的代次编号
+
+        返回值类型：None
+        """
+        settled(self, gen)
+        if self.attention.attention == "hold_page":
+            self.pager.proceed()
+        else:
+            self.submit_input()
+        session.restart_deadline()
+
+    TkFrontend._settled = settle_and_answer
     token = secrets.token_hex(16)
     port = ThreadedUiPort(token)
     frontend = TkFrontend(port, token)
@@ -284,21 +304,6 @@ def main() -> None:
     session = BenchmarkSession(
         frontend, frontend.window.root, port, state, args.timeout_per_screen
     )
-    arm = frontend._do_arm
-
-    def arm_and_answer() -> None:
-        """
-        先执行前端输入就绪回调完成本屏耗时统计，再立即提交空输入以驱动下一屏重绘并重置单屏超时定时器
-
-        参数：无
-
-        返回值类型：None
-        """
-        arm()
-        frontend.submit_input()
-        session.restart_deadline()
-
-    frontend._do_arm = arm_and_answer
     if not args.prewarm:
         warmup.warm_up = lambda *_, **__: None
     session.serve(draw, report)

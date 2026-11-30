@@ -37,13 +37,15 @@ _frontend: Any = None
 
 def awaiting(attention):
     """
-    将前端发布的注意力投影映射为 `probe.json` 中的 `awaiting` 值
+    将前端发布的注意力投影映射为 `probe.json` 中的 `awaiting` 值，其中 `"hold_page"` 映射为 `"wait"`
 
     参数：
     attention (AttentionProjection) -- 前端当前的注意力投影
 
     返回值类型：list[str] | str | None -- 选项编号列表、"wait"、"text" 或 None
     """
+    if attention.attention == "hold_page":
+        return "wait"
     if attention.attention != "awaiting_backend":
         return None
     if attention.request_kind == "choose":
@@ -53,9 +55,7 @@ def awaiting(attention):
 
 def _record_frontend(app):
     """
-    包装 `TkFrontend.run`：启动时把实例存入 `_frontend`，运行结束（含关闭后
-    异常退出）且前端注意力为 `"closed"` 时补写关闭快照；关闭其他 `InputGate`
-    不触发写出
+    包装 `TkFrontend.run`：启动时把实例存入 `_frontend`，运行结束且前端注意力为 `"closed"` 时补写关闭快照
 
     参数：
     app (module) -- 刚加载的 `Script.Frontend.Tk.app` 模块

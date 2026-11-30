@@ -6,7 +6,7 @@
     为 TK 绘制模式的性能剖析提供统一的计时/计数收集点。
     flow 线程（游戏逻辑/排版入队）与 GUI 线程（Tk 渲染）分别以
     "flow." / "gui." 前缀的 key 写入数据，在每屏渲染完成
-    （GUI 侧输入上膛 _do_arm）时由 flush_screen_report() 落一行 JSONL。
+    （GUI 侧绘制完成且游戏请求就绪，即 TkFrontend._settled）时由 flush_screen_report() 落一行 JSONL。
 
 设计约束：
     - 模块级开关 enabled 默认 False，所有钩子函数第一行判断开关，
@@ -163,7 +163,7 @@ def flush_screen_report(extra: dict | None = None) -> None:
     功能描述：把自上次 flush 以来累计的计时/计数落一行 JSONL 到
               profiling_output/ui_perf_<启动时间>.jsonl，随后清零屏内数据；
               同时把屏内数据并入会话级累计（供基准脚本最终汇总）。
-              一般由 GUI 线程在输入上膛（_do_arm）时调用，即"一屏"的边界。
+              一般由 GUI 线程在绘制完成且游戏请求就绪时（TkFrontend._settled）调用，即"一屏"的边界。
     """
     global _screen_index
     if not enabled:

@@ -2,7 +2,7 @@
 
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from tkinter import END, Event
 
 from Script.Config import normal_config
@@ -21,6 +21,9 @@ from Script.Protocol import (
     StyleDefOp,
     TextOp,
 )
+
+UNREAD = "unread"
+"""Tk 文本框中用于标记首处未读内容位置的文本标记名。"""
 
 
 def _timed(key: str, start: float) -> None:
@@ -91,6 +94,30 @@ class Renderer:
             _timed(key, start)
         if "\n" in label:
             self.trim()
+
+    def sketch(self, ops: Sequence[RenderOp]) -> None:
+        """
+        仅按样式与缓存图片在文本框末尾试绘渲染操作序列，用于像素量测，不绑定按钮、提示或触发裁剪
+
+        参数：
+        ops (Sequence[RenderOp]) -- 待试绘的协议渲染操作序列
+
+        返回值类型：None
+        """
+        textbox = self._textbox
+        for op in ops:
+            match op:
+                case TextOp():
+                    textbox.insert("end", op.text, _tags(op.style))
+                case ButtonOp():
+                    textbox.insert("end", op.label, _tags(op.normal_style))
+                case ImageOp():
+                    self._image(op.asset_id)
+                case ImageBatchOp():
+                    for asset_id in op.asset_ids:
+                        self._image(asset_id)
+                case ImageButtonOp() if op.asset_id in image_cache.image_data:
+                    self._image(op.asset_id)
 
     def clear_screen(self) -> None:
         """
@@ -296,12 +323,9 @@ class Renderer:
 
     def trim(self) -> None:
         """
-        按当前视口模式与 text_hight 裁剪文本框旧行，实际删除后清理失效的悬停提示标签。
-        "follow" 模式下，总行数超过 10 * text_hight 时删去最早旧行，保留最新 5 * text_hight + 2 行。
-        "browsing" 模式下，总行数不超过 40 * text_hight 时不删除。
-        在 40 * text_hight 与 80 * text_hight 之间（含上限）时，仅删除首条可见行之上的旧行，
-        最多删至剩余 30 * text_hight + 2 行。
-        超过 80 * text_hight 时强制删至最新 30 * text_hight + 2 行，即使会删及可见行。
+        按当前视口模式与 `text_hight` 阈值裁剪文本框旧行并清理过期提示标签。
+        跟随态超过 10 倍缩至 5 倍加 2 行，浏览态超过 40 倍缩至 30 倍加 2 行并在 80 倍硬上限内保留首可见行。
+        任何情况下均不删除 `UNREAD` 标记所在行及其后内容。
 
         参数：无
 
@@ -309,24 +333,28 @@ class Renderer:
         """
         perf = perf_hook.enabled
         start = time.perf_counter() if perf else 0.0
+        textbox = self._textbox
         limit = normal_config.config_normal.text_hight
-        lines = int(self._textbox.index("end-1c").split(".")[0])
-        last = 0
-        if self._window.view == "follow":
-            if lines > limit * 10:
-                last = lines - limit * 5 - 2
-        elif lines > limit * 80:
-            last = lines - limit * 30 - 2
-        elif lines > limit * 40:
-            top = int(self._textbox.index("@0,0").split(".")[0])
-            last = min(lines - limit * 30 - 2, top - 1)
+        lines = _line(textbox.index("end-1c"))
+        keep = _line(textbox.index(UNREAD))
+        if self._window.view == "browsing":
+            cap, target = limit * 40, limit * 30 + 2
+            if lines <= limit * 80:
+                keep = min(keep, _line(textbox.index("@0,0")))
+        else:
+            cap, target = limit * 10, limit * 5 + 2
+        last = min(lines - target, keep - 1) if lines > cap else 0
         if last > 0:
             if perf:
                 perf_hook.hook_count("gui.line_trim_delete")
-            self._textbox.delete("1.0", f"{last + 1}.0")
+            textbox.delete("1.0", f"{last + 1}.0")
             self._tooltip.drop_stale_tags()
         if perf:
             _timed("gui.line_trim_scan", start)
+
+
+def _line(index: str) -> int:
+    return int(index.split(".")[0])
 
 
 def _tags(style: tuple[str, ...]) -> tuple[str, ...]:

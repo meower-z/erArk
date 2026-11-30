@@ -111,6 +111,8 @@ class Window:
         """当前视口模式，"follow" 跟随最新输出，"browsing" 保持玩家手动滚动后的位置。"""
         self.on_follow: Callable[[], None] = lambda: None
         """视口模式切换至 "follow" 并隐藏回底标签后调用的无参回调，默认为空操作。"""
+        self.on_scroll: Callable[[ViewMode], None] = self.set_view
+        """玩家通过滚轮、翻页键、中键拖动或滚动条改变位置后调用的视口模式回调，默认为 set_view。"""
         self.root.bind("<Prior>", lambda event: self._page(-1))
         self.root.bind("<Next>", lambda event: self._page(1))
 
@@ -202,6 +204,22 @@ class Window:
             cursor="hand2",
         )
         """浏览模式时显示在输入行右侧、展示 get_text._("↓最新") 且在输入框列先收缩时保持请求宽度的回底标签。"""
+        self._cue_text = get_text._("▼继续")
+        self.cue = Label(
+            holder,
+            text="",
+            width=-(
+                -entry_font.measure(self._cue_text) // entry_font.measure("0")
+            ),
+            foreground=style["foreground"],
+            background=style["background"],
+            font=entry_font,
+            bd=0,
+            padx=4,
+            pady=0,
+        )
+        """常驻于输入行第 3 列、按本地化提示文本固定宽度并在分页停顿时展示 `get_text._("▼继续")` 的续页提示标签。"""
+        self.cue.grid(column=3, row=0, sticky=(N, S))
         return inputbox
 
     def _return_focus(self, event: Event | None = None) -> None:
@@ -243,40 +261,28 @@ class Window:
         self.textbox.config(insertbackground=color)
         self.textbox.configure(background=color, selectbackground=color)
 
-    def follow(self) -> None:
-        """
-        将视口模式切回 "follow" 并立即将文本框滚至底部最新行
-
-        参数：无
-
-        返回值类型：None
-        """
-        self.set_view("follow")
-        self.apply_viewport()
-
     def player_scrolled(self, event: Event | None = None) -> None:
         """
-        在玩家滚动后读取文本框底部比例，触底时设为 "follow"，否则设为 "browsing"
+        在玩家滚动后读取文本框底部比例，触底时向 on_scroll 传入 "follow"，否则传入 "browsing"
 
         参数：
-        event (Event | None) -- Tk 滚轮事件对象，滚动条或翻页键调用时为 None
+        event (Event | None) -- Tk 滚轮或拖动事件对象，由滚动条或翻页键调用时为 None
 
         返回值类型：None
         """
-        self.set_view(
-            "follow" if self.textbox.yview()[1] >= 1.0 else "browsing"
-        )
+        bottom = self.textbox.yview()[1] >= 1.0
+        self.on_scroll("follow" if bottom else "browsing")
 
-    def apply_viewport(self) -> None:
+    def show_cue(self, shown: bool) -> None:
         """
-        在当前视口模式为 "follow" 时将文本框滚动至最底部，浏览模式下不移动视口
+        控制输入行右侧续页提示标签是否显示本地化提示文本，不改变标签占用的布局宽度
 
-        参数：无
+        参数：
+        shown (bool) -- 为 True 时显示续页提示文本，为 False 时清空文本
 
         返回值类型：None
         """
-        if self.view == "follow":
-            self.textbox.yview_moveto(1.0)
+        self.cue.configure(text=self._cue_text if shown else "")
 
     def _page(self, pages: int) -> None:
         self.textbox.yview_scroll(pages, "pages")
