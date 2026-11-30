@@ -3,7 +3,7 @@
 ==================
 - 招募服务（recruit_service）：覆盖招募条件、入职与满员拒绝、候选筛选、结算、效率与修复。
 - 访客服务（visitor_service）：覆盖客房排序与空房、抵达与无房、邀请、离开、去留与将离查询。
-- Tk 回调（tk_ui.callbacks）：保留启动登记回调，验证招募入职的 WaitDraw 提示与成就通知。
+- Tk 回调（tk_ui.callbacks）：保留启动登记回调，验证招募入职的 NormalDraw 提示与成就通知且不触发 WaitDraw。
 - 模块边界：验证两个面板文件不绑定 MOVED 中的服务函数名。
 """
 
@@ -145,20 +145,20 @@ class RecruitServiceTest(ServiceCase):
     """招募服务（recruit_service）各函数的行为与提示测试。"""
 
     def test_can_recruit_needs_pending_and_room(self) -> None:
-        """断言无待确认返回 False、有待确认返回 True、宿舍上限为 0 返回 False 并发出满员金色等待提示。"""
+        """断言无待确认返回 False、有待确认返回 True、宿舍上限为 0 返回 False 并发出满员不等待金色提示。"""
         self.assertFalse(recruit_service.can_recruit())
         recruit.set_pending({self.candidate(1)})
         self.assertTrue(recruit_service.can_recruit())
         with mock.patch.object(facility, "people_max", return_value=0):
             self.assertFalse(recruit_service.can_recruit())
         self.assertEqual(
-            self.notices, [(full_text(), True, "gold_enrod", True)]
+            self.notices, [(full_text(), False, "gold_enrod", True)]
         )
 
     def test_recruit_new_chara_hires_pending(self) -> None:
         """
         断言有待确认时返回 True、角色入编、待确认清空，
-        依次发出招募成功提示与成就 101 金色等待提示，并以招募类型调用成就结算。
+        依次发出不等待的招募成功提示与成就 101 金色提示，并以招募类型调用成就结算。
         """
         cid = self.candidate(1)
         recruit.set_pending({cid})
@@ -169,8 +169,8 @@ class RecruitServiceTest(ServiceCase):
         self.assertEqual(
             self.notices,
             [
-                (hired_text("角色1"), True, "gold_enrod", True),
-                (unlocked_text(RECRUIT_ID), True, "gold_enrod", False),
+                (hired_text("角色1"), False, "gold_enrod", True),
+                (unlocked_text(RECRUIT_ID), False, "gold_enrod", False),
             ],
         )
         self.settle.assert_called_once_with(_("招募"), 0)
@@ -184,7 +184,7 @@ class RecruitServiceTest(ServiceCase):
         self.assertEqual(recruit.pending(), {cid})
         self.assertFalse(roster.has(cid))
         self.assertEqual(
-            self.notices, [(full_text(), True, "gold_enrod", True)]
+            self.notices, [(full_text(), False, "gold_enrod", True)]
         )
         self.settle.assert_not_called()
 
@@ -211,7 +211,7 @@ class RecruitServiceTest(ServiceCase):
         text = _("\n\n   ※ 招募到了新的干员，请前往博士办公室确认 ※\n\n") + _(
             "   ※ 招募到的新干员是正在邀请的访客，已自动停止邀请 ※\n\n"
         )
-        self.assertEqual(self.notices, [(text, True, "gold_enrod", True)])
+        self.assertEqual(self.notices, [(text, False, "gold_enrod", True)])
 
     def test_update_recruit_stops_line_without_candidates(self) -> None:
         """断言无候选时满进度线策略设为 11 且进度清零、待确认保持为空并发出 warning 样式失败提示。"""
@@ -223,7 +223,7 @@ class RecruitServiceTest(ServiceCase):
         text = _(
             "\n\n   ※ 当前招募策略无可招募npc，招募失败，已自动停止招募，请调整招募策略 ※\n\n"
         )
-        self.assertEqual(self.notices, [(text, True, "warning", True)])
+        self.assertEqual(self.notices, [(text, False, "warning", True)])
 
     def test_line_efficiency(self) -> None:
         """断言缺失线与策略 11 返回对应说明与 0.0，空缺主专员线效率等于策略 1 系数乘以设施 7 效率。"""
@@ -292,7 +292,7 @@ class VisitorServiceTest(ServiceCase):
         self.assertFalse(visitor_service.get_empty_guest_room_id())
 
     def test_settle_visitor_arrivals_takes_given_visitor(self) -> None:
-        """断言接待指定访客返回 1、角色成为访客，依次发出抵达提示与成就 111 金色等待提示，并以访客类型调用成就结算。"""
+        """断言接待指定访客返回 1、角色成为访客，依次发出不等待的抵达与成就 111 金色提示，并以访客类型调用成就结算。"""
         cid = self.candidate(1)
         self.settle.return_value = [VISITOR_ID]
         self.assertEqual(visitor_service.settle_visitor_arrivals(cid), 1)
@@ -300,8 +300,8 @@ class VisitorServiceTest(ServiceCase):
         self.assertEqual(
             self.notices,
             [
-                (arrived_text("角色1"), True, "gold_enrod", True),
-                (unlocked_text(VISITOR_ID), True, "gold_enrod", False),
+                (arrived_text("角色1"), False, "gold_enrod", True),
+                (unlocked_text(VISITOR_ID), False, "gold_enrod", False),
             ],
         )
         self.settle.assert_called_once_with(_("访客"), 0)
@@ -313,7 +313,7 @@ class VisitorServiceTest(ServiceCase):
         self.assertEqual(visitor_service.settle_visitor_arrivals(cid), 0)
         self.assertFalse(visitor.is_visitor(cid))
         text = _("\n ●由于没有空闲的客房，罗德岛没有接待到一名新抵达的访客\n")
-        self.assertEqual(self.notices, [(text, True, "gold_enrod", True)])
+        self.assertEqual(self.notices, [(text, False, "gold_enrod", True)])
         self.settle.assert_not_called()
 
     def test_update_invite_visitor(self) -> None:
@@ -339,7 +339,10 @@ class VisitorServiceTest(ServiceCase):
         self.assertEqual(activity.position(cid), ["0", "0"])
 
     def test_judge_visitor_if_leave(self) -> None:
-        """断言固定随机数下高概率访客转正在编、低概率访客离队、两者非访客且标志为 2 并各自发出对应提示。"""
+        """
+        断言固定随机数下高概率访客转正在编、低概率访客离队、两者非访客且标志为 2，
+        并各自以不等待、gold_enrod 样式与配置文本宽度发出对应提示。
+        """
         stay, leave = self.ids[1], self.ids[2]
         self.leaving(stay, -1)
         self.leaving(leave, -1)
@@ -357,6 +360,10 @@ class VisitorServiceTest(ServiceCase):
         self.assertFalse(roster.has(leave))
         texts = [text for text, *_options in self.notices]
         self.assertEqual(len(texts), 2)
+        self.assertEqual(
+            [options for _text, *options in self.notices],
+            [[False, "gold_enrod", True]] * 2,
+        )
         self.assertIn(
             _("\n ○【{0}】决定放弃离开，留在罗德岛成为一名正式干员\n").format(
                 "角色1"
@@ -383,12 +390,12 @@ class VisitorServiceTest(ServiceCase):
 
 
 class TkCallbackTest(FastTestCase):
-    """验证启动阶段登记的 Tk 回调以 WaitDraw 绘制招募入职提示与新达成成就提示。"""
+    """验证启动阶段登记的 Tk 回调以 NormalDraw 绘制招募入职提示与新达成成就提示，且不触发 WaitDraw。"""
 
     def test_tk_draws_notices_and_achievements(self) -> None:
         """
-        断言保留启动登记回调运行招募入职时，WaitDraw 依次以配置文本宽度绘出金色入职提示，
-        再以宽度 0 绘出成就 101 金色提示。
+        断言保留启动登记回调运行招募入职时，NormalDraw 依次以配置文本宽度绘出金色入职提示，
+        再以宽度 0 绘出成就 101 金色提示，且不触发 WaitDraw。
         """
         kernel_data.written(warehouse.start, {})
         self.world.chara(0, "博士")
@@ -401,6 +408,9 @@ class TkCallbackTest(FastTestCase):
         self.enterContext(working.based_on(core.state()))
         roster.discard(cid)
         recruit.set_pending({cid})
+        drawn = self.enterContext(
+            mock.patch.object(draw.NormalDraw, "draw", autospec=True)
+        )
         waited = self.enterContext(
             mock.patch.object(draw.WaitDraw, "draw", autospec=True)
         )
@@ -414,13 +424,14 @@ class TkCallbackTest(FastTestCase):
         self.assertEqual(
             [
                 (now.width, now.style, now.text)
-                for (now,), _kw in waited.call_args_list
+                for (now,), _kw in drawn.call_args_list
             ],
             [
                 (width, "gold_enrod", hired_text("新干员")),
                 (0, "gold_enrod", unlocked_text(RECRUIT_ID)),
             ],
         )
+        waited.assert_not_called()
 
 
 class BoundaryTest(FastTestCase):

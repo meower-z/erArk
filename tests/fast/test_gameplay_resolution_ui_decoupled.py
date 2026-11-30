@@ -32,11 +32,11 @@ def unlocked_notice(achievement_id: int) -> tuple[str, bool, str, bool]:
     Keyword arguments:
     achievement_id -- int，成就编号
     Return arguments:
-    tuple[str, bool, str, bool] -- 依次为成就获得提示文本、wait（True）、style（"gold_enrod"）与 use_text_width（False）
+    tuple[str, bool, str, bool] -- 依次为成就提示文本、wait（False）、style（"gold_enrod"）与 use_text_width（False）
     """
     return (
         achievement_service.unlocked_text(achievement_id),
-        True,
+        False,
         "gold_enrod",
         False,
     )
@@ -161,7 +161,7 @@ class AchievementServiceTest(FastTestCase):
         self.assertEqual(self.notices, [])
 
     def test_settle_and_notify_only_reports_new_ids(self) -> None:
-        """验证 settle_and_notify 仅在存在新达成成就编号时经 ui_hooks 发出金色等待提示，重复或无新达成时不发出提示"""
+        """验证 settle_and_notify 仅在存在新达成成就编号时经 ui_hooks 发出不等待金色提示，重复或无新达成时不发提示"""
         kind = game_config.config_achievement[POWER_ID].type
         settle = achievement_service.settle_and_notify
         self.assertEqual(settle(kind, POWER_ID), [POWER_ID])
@@ -170,7 +170,7 @@ class AchievementServiceTest(FastTestCase):
         self.assertEqual(self.notices, [unlocked_notice(POWER_ID)])
 
     def test_each_new_id_gets_one_notice(self) -> None:
-        """验证一次 settle_and_notify 同时达成多个成就时返回全部编号，并按顺序逐条发出对应的金色等待提示"""
+        """验证一次 settle_and_notify 同时达成多个成就时返回全部编号，并按顺序逐条发出对应的不等待金色提示"""
         count = max(
             game_config.config_achievement[cid].value for cid in AROMA_IDS
         )
@@ -239,39 +239,48 @@ class TkUiCallbacksTest(FastTestCase):
     def test_new_achievement_draws_one_notice(self) -> None:
         """
         验证同一成就连续调用两次 settle_and_notify 时仅绘制一次宽度为 0、gold_enrod 样式
-        且文本为 unlocked_text 的 WaitDraw，不触发 NormalDraw
+        且文本为 unlocked_text 的 NormalDraw，不触发 WaitDraw
         """
         kind = game_config.config_achievement[POWER_ID].type
         achievement_service.settle_and_notify(kind, POWER_ID)
         achievement_service.settle_and_notify(kind, POWER_ID)
         self.assertEqual(
-            self.shown(self.wait),
+            self.shown(self.normal),
             [
                 (
-                    "WaitDraw",
+                    "NormalDraw",
                     0,
                     "gold_enrod",
                     achievement_service.unlocked_text(POWER_ID),
                 )
             ],
         )
-        self.normal.assert_not_called()
+        self.wait.assert_not_called()
 
     def test_panel_notice_draws_like_the_service(self) -> None:
         """
-        验证 settle_and_notify 与 achievement_panel.draw_achievement_notice
-        对相同成就列表绘出一致的 WaitDraw 记录且不触发 NormalDraw
+        验证 settle_and_notify 绘出 NormalDraw 而 achievement_panel.draw_achievement_notice 绘出 WaitDraw，
+        两者对相同成就列表绘出的宽度、样式与文本一致
         """
         ids = [POWER_ID, AROMA_IDS[0]]
         for achievement_id in ids:
             kind = game_config.config_achievement[achievement_id].type
             achievement_service.settle_and_notify(kind, achievement_id)
-        backend = self.shown(self.wait)
-        self.wait.reset_mock()
+        self.wait.assert_not_called()
+        backend = self.shown(self.normal)
+        self.normal.reset_mock()
         achievement_panel.draw_achievement_notice(ids)
-        self.assertEqual(self.shown(self.wait), backend)
+        self.normal.assert_not_called()
+        panel = self.shown(self.wait)
+        self.assertEqual(
+            [name for name, *_drawn in backend + panel],
+            ["NormalDraw"] * len(ids) + ["WaitDraw"] * len(ids),
+        )
+        self.assertEqual(
+            [drawn for _name, *drawn in backend],
+            [drawn for _name, *drawn in panel],
+        )
         self.assertEqual(
             [text for _name, _w, _style, text in backend],
             [achievement_service.unlocked_text(cid) for cid in ids],
         )
-        self.normal.assert_not_called()

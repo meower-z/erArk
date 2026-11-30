@@ -3,8 +3,8 @@
 ============================
 - 通过语法树检查 Script 下除 Script/UI/ 与 Script/Modules/tk_ui/callbacks.py 外的源码
   不导入成就面板（achievement_panel）。
-- 验证医疗部结算、干员催眠素质检查与人力发电三处调用经 achievement_service.settle_and_notify 结算并绘制金色提示。
-- 在子进程中运行模式 A 单元测试模板，验证 settle_and_notify 触发的成就提示写入记录列表 wait_texts。
+- 验证医疗部结算、干员催眠素质检查与人力发电三处经 achievement_service.settle_and_notify 结算并发出不暂停成就提示。
+- 在子进程中运行模式 A 单元测试模板，验证 settle_and_notify 触发的成就提示记入 notice_texts 且不进入 wait_texts。
 """
 
 import ast
@@ -25,7 +25,6 @@ from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import achievement_service, working
 from Script.Settle import power_settle
 from Script.System.Medical_System import medical_service
-from Script.UI.Moudle import draw
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.world import ROOT
@@ -45,9 +44,9 @@ OPERATOR = 1
 TEMPLATE_ID = 821
 """ 测试模式 A 模板所用的能源类成就编号（Achievement.csv 编号 821） """
 TEMPLATES = (
-    ("tools/verify/headless_unit_template.py", "# ==== 1. ", "wait_texts"),
+    ("tools/verify/headless_unit_template.py", "# ==== 1. ", "notice_texts"),
 )
-""" 待测模式 A 模板清单，每项为 (模板路径, 截断标记, WaitDraw 记录列表名) """
+""" 待测模式 A 模板清单，每项为 (模板路径, 截断标记, 提示文本记录列表名) """
 TEMPLATE_PROBE = """
 import json
 import sys
@@ -63,12 +62,14 @@ probe = (
     "with kernel_data.writing():\\n"
     f"    _new = _service.settle_and_notify(_data.type, {achievement_id})\\n"
     f"_drawn = [text for text in {recorder} if _data.name in text]\\n"
-    "print(json.dumps({\\"new\\": _new, \\"drawn\\": len(_drawn)}))\\n"
+    "_paused = [text for text in world.wait_texts if _data.name in text]\\n"
+    "print(json.dumps({\\"new\\": _new, \\"drawn\\": len(_drawn),"
+    " \\"paused\\": len(_paused)}))\\n"
 )
 prefix = source[: source.index(marker)]
 exec(compile(prefix + probe, path, "exec"), {"__name__": "__main__", "json": json})
 """
-""" 子进程探针脚本，截取模板初始化段并运行 settle_and_notify 后以 JSON 输出新达成编号与绘制条数 """
+""" 子进程探针脚本，截取模板初始化段并运行 settle_and_notify 后以 JSON 输出新达成编号、提示条数与暂停条数 """
 
 
 def panel_imports(source: str | bytes, path: str) -> list[int]:
@@ -155,10 +156,10 @@ class PanelImportBoundaryTest(FastTestCase):
 
 
 class CallerNotifiesTest(FastTestCase):
-    """验证三处后端调用经 achievement_service.settle_and_notify 结算并绘制金色提示"""
+    """验证三处后端调用经 achievement_service.settle_and_notify 结算并发出不暂停的成就提示"""
 
     def setUp(self) -> None:
-        """创建玩家角色，包装 achievement_service.settle_and_notify 并打桩 WaitDraw.draw"""
+        """创建玩家角色并包装 achievement_service.settle_and_notify 以记录调用参数"""
         super().setUp()
         self.world.chara(0, "博士")
         self.settle = self.enterContext(
@@ -168,27 +169,29 @@ class CallerNotifiesTest(FastTestCase):
                 wraps=achievement_service.settle_and_notify,
             )
         )
-        self.waited = self.enterContext(
-            mock.patch.object(draw.WaitDraw, "draw", autospec=True)
-        )
 
-    def notices(self) -> list[str]:
-        """返回 WaitDraw.draw 收到的 gold_enrod 样式提示文本列表"""
+    def notices(self) -> list[tuple[str, bool]]:
+        """返回 self.world.notice_texts 中命中成就解锁文本的 (文本, 是否也在 wait_texts 中) 元组列表"""
+        unlocked = {
+            achievement_service.unlocked_text(cid)
+            for cid in game_config.config_achievement
+        }
         return [
-            now.text
-            for (now,), _kwargs in self.waited.call_args_list
-            if now.style == "gold_enrod"
+            (text, text in self.world.wait_texts)
+            for text in self.world.notice_texts
+            if text in unlocked
         ]
 
     def assert_notice(self, achievement_id: int) -> None:
-        """断言指定成就已达成且仅绘制了一条包含该成就名称的金色提示"""
-        name = game_config.config_achievement[achievement_id].name
+        """断言指定成就已达成且 notices() 仅含该成就的一条不暂停解锁提示"""
         self.assertTrue(achievement.done(achievement_id))
-        self.assertEqual(len(self.notices()), 1)
-        self.assertIn(name, self.notices()[0])
+        self.assertEqual(
+            self.notices(),
+            [(achievement_service.unlocked_text(achievement_id), False)],
+        )
 
     def test_medical_day_settles_money_type(self) -> None:
-        """验证医疗部结算按龙门币类型调用 settle_and_notify，达成成就 201 并绘制金色提示"""
+        """验证医疗部结算按龙门币类型调用 settle_and_notify，达成成就 201 并发出不暂停成就提示"""
         need = game_config.config_achievement[MONEY_ID].value
         with kernel_data.writing():
             medical_service.init_medical_department_data()
@@ -200,7 +203,7 @@ class CallerNotifiesTest(FastTestCase):
         self.assert_notice(MONEY_ID)
 
     def test_hypnosis_talent_check_settles_hypnosis_type(self) -> None:
-        """验证干员催眠素质检查按催眠类型调用 settle_and_notify，达成成就 621 并绘制金色提示"""
+        """验证干员催眠素质检查按催眠类型调用 settle_and_notify，达成成就 621 并发出不暂停成就提示"""
         self.world.chara(OPERATOR)
         with kernel_data.writing():
             hypnosis.set(OPERATOR, hypnosis_degree=1)
@@ -211,7 +214,7 @@ class CallerNotifiesTest(FastTestCase):
         self.assert_notice(HYPNOSIS_ID)
 
     def test_human_power_forces_its_achievement_at_threshold(self) -> None:
-        """验证人力发电在阈值减 1 时不调用 settle_and_notify，达到阈值时强制结算成就 827 并绘制金色提示"""
+        """验证人力发电在阈值减 1 时不调用 settle_and_notify，达到阈值时强制结算成就 827 并发出不暂停成就提示"""
         data = game_config.config_achievement[HUMAN_POWER_ID]
         self.enterContext(working.based_on(core.state()))
         with mock.patch.object(
@@ -239,9 +242,9 @@ def template_notice(
     Keyword arguments:
     path -- str，模式 A 模板文件的仓库相对路径
     marker -- str，截取模板源码时用于定位截断点的标记文本
-    recorder -- str，模板中记录 WaitDraw 文本的列表变量名
+    recorder -- str，模板中记录提示文本的列表变量名
     Return arguments:
-    dict[str, int | list[int]] -- 含新达成编号列表 new 与命中提示条数 drawn 的字典
+    dict[str, int | list[int]] -- 含新达成编号列表 new、命中提示条数 drawn 与暂停条数 paused 的字典
     """
     result = subprocess.run(
         [
@@ -270,10 +273,10 @@ class UnitTemplateNoticeTest(FastTestCase):
     """验证模式 A 单元测试模板会记录 settle_and_notify 触发的成就提示"""
 
     def test_unit_templates_record_achievement_notice(self) -> None:
-        """断言 TEMPLATES 中的模板执行 settle_and_notify 后达成成就 821 且记录一条提示"""
+        """断言 TEMPLATES 中的模板执行 settle_and_notify 后达成成就 821，记录一条提示且暂停条数为 0"""
         for path, marker, recorder in TEMPLATES:
             with self.subTest(path=path):
                 self.assertEqual(
                     template_notice(path, marker, recorder),
-                    {"new": [TEMPLATE_ID], "drawn": 1},
+                    {"new": [TEMPLATE_ID], "drawn": 1, "paused": 0},
                 )

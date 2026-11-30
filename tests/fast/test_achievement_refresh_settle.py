@@ -4,7 +4,7 @@
 - NoticeCase：提供玩家初始化、工作集上下文与金色 WaitDraw 提示收集的测试基类。
 - RefreshAllTest：覆盖 refresh_all 计数补全、不降计数、按表序单次返回及面板按钮绘制。
 - VehicleBuyTest：覆盖载具首次购买、重复购买及资金不足时的载具成就结算。
-- GameStartTest：在子进程中验证新游戏初始化解锁周目成就 1 并绘制金色提示。
+- GameStartTest：在子进程中验证新游戏初始化解锁周目成就 1 并发出不暂停的成就提示。
 - UiFreeRefreshTest：验证无界面子进程调用载具结算与全量刷新时不加载界面模块。
 """
 
@@ -57,22 +57,21 @@ START_RUN = """
 import json, sys
 from tests.world import MinimalWorld
 world = MinimalWorld.load()
+from Script.Config import game_config
 from Script.Modules.domains import achievement, playthrough
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import new_game_service
-from Script.UI.Moudle import draw
 from tests import kernel_data
-shown = []
-draw.WaitDraw.draw = lambda self: shown.append([self.style, self.text])
 world.chara(0, "博士")
 with kernel_data.writing():
     playthrough.set_game_round(1)
     new_game_service.first_bonus_and_setting_updata()
     new_game_service.game_start()
     done = [achievement.done(1), achievement.done(2)]
-want = [["gold_enrod", achievement_service.unlocked_text(1)]]
-out = {"done": done, "gold": [s for s in shown if s[0] == "gold_enrod"]}
-out["want"] = want
+unlocked = {achievement_service.unlocked_text(cid) for cid in game_config.config_achievement}
+shown = [[t, t in world.wait_texts] for t in world.notice_texts if t in unlocked]
+out = {"done": done, "gold": shown}
+out["want"] = [[achievement_service.unlocked_text(1), False]]
 sys.__stdout__.write(json.dumps(out, ensure_ascii=True) + "\\n")
 """
 """ 在子进程中加载测试世界并执行第 1 周目新游戏初始化的脚本源码。 """
@@ -189,7 +188,7 @@ class GameStartTest(FastTestCase):
     """新游戏初始化入口（new_game_service.game_start）周目成就结算的单元测试。"""
 
     def test_game_start_unlocks_round_achievement(self) -> None:
-        """验证子进程执行第 1 周目 game_start 解锁成就 1、不解锁成就 2 并绘制金色提示。"""
+        """验证子进程执行第 1 周目 game_start 解锁成就 1、不解锁成就 2，并发出不暂停的成就 1 提示。"""
         child = subprocess.run(
             [sys.executable, "-c", START_RUN],
             cwd=ROOT,

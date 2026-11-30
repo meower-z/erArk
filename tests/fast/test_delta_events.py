@@ -326,13 +326,13 @@ class SettlementParityTest(DrawCase):
         self, text: str, entries: tuple[DeltaEntry, ...], source: str
     ) -> None:
         """
-        断言恰好绘制一条文本宽度的 standard WaitDraw，且回调收到相同文本与变化项。
+        断言恰好绘制一条文本宽度的 standard 样式 NormalDraw。同时断言回调以 wait=False 收到相同文本与相同变化项。
         断言通过后清空绘制与变化记录。
         """
         self.assertEqual(
-            self.drawn, [("WaitDraw", self.width, "standard", text)]
+            self.drawn, [("NormalDraw", self.width, "standard", text)]
         )
-        self.assertEqual(self.deltas, [(entries, source, text, True, True)])
+        self.assertEqual(self.deltas, [(entries, source, text, False, True)])
         self.drawn.clear()
         self.deltas.clear()
 

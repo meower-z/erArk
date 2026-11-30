@@ -179,28 +179,26 @@ play = act
 """ 同 act：玩家做 fn 里的操作，游戏推进到玩家下一次要选行动 """
 
 
-def _mute_ui() -> list:
+def _mute_ui() -> tuple[list[str], list[str]]:
     """
-    屏蔽 draw 模块中绘制类的 draw 方法，并记录 WaitDraw 绘制的文本。
+    屏蔽 draw 模块中绘制类的 draw 方法，并将 WaitDraw 绘制的非空文本记入 wait_texts。
+    经 ui_hooks.on_notice 登记回调，将每次 emit_notice 的文本按调用顺序记入 notice_texts。
     Keyword arguments:
     无
     Return arguments:
-    list[str] -- WaitDraw 绘制过的文本列表，按绘制顺序追加
+    tuple[list[str], list[str]] -- 依次返回 wait_texts 与 notice_texts：
+      wait_texts 为 WaitDraw 绘制过的非空文本列表，按绘制顺序追加
+      notice_texts 为 ui_hooks.emit_notice 传入的文本列表，按调用顺序追加
     """
+    from Script.Modules.gameplay_resolution import ui_hooks
     from Script.UI.Moudle import draw
 
-    wait_texts = []
+    wait_texts, notice_texts = [], []
 
     def record_wait_draw(
         self: draw.WaitDraw, *args: object, **kwargs: object
     ) -> None:
-        """
-        记录型 WaitDraw 桩：把绘制文本收进 wait_texts
-        Keyword arguments:
-        self -- 绘制对象
-        Return arguments:
-        无
-        """
+        """记录型 WaitDraw 桩：将实例的非空 text 转为字符串并追加到 wait_texts。"""
         if getattr(self, "text", None):
             wait_texts.append(str(self.text))
 
@@ -210,7 +208,8 @@ def _mute_ui() -> list:
             with contextlib.suppress(AttributeError, TypeError):
                 cls.draw = lambda self, *args, **kwargs: None
     setattr(draw.WaitDraw, "draw", record_wait_draw)
-    return wait_texts
+    ui_hooks.on_notice(lambda text, **_: notice_texts.append(text))
+    return wait_texts, notice_texts
 
 
 def quiet_port() -> ScriptedUiPort:
@@ -255,8 +254,8 @@ class MinimalWorld:
         无
         """
         self._boot()
-        self.wait_texts = _mute_ui()
-        """ WaitDraw 绘制过的文本，每次复原清空 """
+        self.wait_texts, self.notice_texts = _mute_ui()
+        """ wait_texts 记 WaitDraw 文本，notice_texts 记 emit_notice 文本，每次 reset() 清空 """
         self._snapshot()
         self.reset()
 
@@ -373,6 +372,7 @@ class MinimalWorld:
             scene.__dict__.update(baseline)
             scene.scene_tag = list(baseline["scene_tag"])
         self.wait_texts.clear()
+        self.notice_texts.clear()
         _fresh_config()
         outside_cache.fresh()
         from Script.Kernel import core

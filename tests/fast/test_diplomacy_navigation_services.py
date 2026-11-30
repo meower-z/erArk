@@ -2,7 +2,7 @@
 势力外交与导航抵达结算服务测试
 ==============================
 - 覆盖 diplomacy_service 的外交方针与感染率周结算及 navigation_service 的抵达判定与导航成就。
-- 覆盖经快速层世界登记 Tk 回调后的 WaitDraw 绘制与每日结算的导入边界。
+- 覆盖经快速层世界登记 Tk 回调后的 NormalDraw 绘制与每日结算的导入边界。
 """
 
 import ast
@@ -219,7 +219,7 @@ class JudgeDiplomaticPolicyTest(NoticeCase):
                         difficulty,
                     )
                 self.assertEqual(
-                    self.deltas, [(reputation_notice(total), True, True)]
+                    self.deltas, [(reputation_notice(total), False, True)]
                 )
 
     def test_vacant_post_or_unset_policy_is_skipped(self) -> None:
@@ -244,7 +244,7 @@ class JudgeDiplomaticPolicyTest(NoticeCase):
             )
         self.assertEqual(after, before)
         uniform.assert_not_called()
-        self.assertEqual(self.deltas, [(reputation_notice(0), True, True)])
+        self.assertEqual(self.deltas, [(reputation_notice(0), False, True)])
 
 
 class SettleInfectionRateTest(NoticeCase):
@@ -278,7 +278,7 @@ class SettleInfectionRateTest(NoticeCase):
                 round(now_change, 2),
             )
         )
-        return (text, True, True)
+        return (text, False, True)
 
     def test_first_week_updates_rates_and_reports_no_data(self) -> None:
         """验证首周结算更新大地图各国感染率与病人系数、跳过杜林与拉特兰感染率、清零治疗量并报暂无数据"""
@@ -373,10 +373,10 @@ class JudgeArriveTest(NoticeCase):
         self.assertEqual(
             self.notices,
             [
-                (arrived, True, "gold_enrod", True),
+                (arrived, False, "gold_enrod", True),
                 (
                     achievement_service.unlocked_text(NAVIGATION_FIRST),
-                    True,
+                    False,
                     "gold_enrod",
                     False,
                 ),
@@ -396,24 +396,25 @@ class TkNoticeTest(FastTestCase):
     """经快速层世界登记的 Tk 回调绘制三个结算函数提示的测试"""
 
     def setUp(self) -> None:
-        """创建玩家角色、打开工作集上下文、补齐国家数据并记录 WaitDraw 绘制"""
+        """创建玩家角色、打开工作集上下文、补齐国家数据并记录 NormalDraw 与 WaitDraw 绘制"""
         super().setUp()
         self.world.chara(0, "博士")
         self.enterContext(working.based_on(core.state()))
         country.fill()
-        self.drawn: list[tuple[float, str, str]] = []
-        self.enterContext(
-            mock.patch.object(
-                draw.WaitDraw, "draw", autospec=True, side_effect=self.keep
+        self.drawn: list[tuple[str, float, str, str]] = []
+        for cls in (draw.NormalDraw, draw.WaitDraw):
+            self.enterContext(
+                mock.patch.object(
+                    cls, "draw", autospec=True, side_effect=self.keep
+                )
             )
-        )
 
-    def keep(self, now: draw.WaitDraw) -> None:
-        """将 WaitDraw 绘制对象的宽度、样式与文本追加到 self.drawn"""
-        self.drawn.append((now.width, now.style, now.text))
+    def keep(self, now: draw.NormalDraw) -> None:
+        """将绘制对象的类名、宽度、样式与文本追加到 self.drawn"""
+        self.drawn.append((type(now).__name__, now.width, now.style, now.text))
 
-    def test_notices_draw_as_wait_draws_at_text_width(self) -> None:
-        """验证三个结算提示均以配置文本宽度绘制为 WaitDraw，抵达用 gold_enrod，其余用 standard"""
+    def test_notices_draw_as_normal_draws_at_text_width(self) -> None:
+        """验证三个结算提示均以配置文本宽度绘制为 NormalDraw，抵达用 gold_enrod，其余用 standard"""
         width = normal_config.config_normal.text_width
         diplomacy_service.judge_diplomatic_policy()
         diplomacy_service.settle_all_country_infection_rate()
@@ -423,12 +424,16 @@ class TkNoticeTest(FastTestCase):
             game_config.config_birthplace[AEGIR].name
         )
         self.assertEqual(
-            [(w, style) for w, style, _text in self.drawn[:3]],
-            [(width, "standard"), (width, "standard"), (width, "gold_enrod")],
+            [(name, w, style) for name, w, style, _text in self.drawn[:3]],
+            [
+                ("NormalDraw", width, "standard"),
+                ("NormalDraw", width, "standard"),
+                ("NormalDraw", width, "gold_enrod"),
+            ],
         )
-        self.assertEqual(self.drawn[0][2], reputation_notice(0))
-        self.assertIn(get_text._("暂无数据\n"), self.drawn[1][2])
-        self.assertEqual(self.drawn[2][2], arrived)
+        self.assertEqual(self.drawn[0][3], reputation_notice(0))
+        self.assertIn(get_text._("暂无数据\n"), self.drawn[1][3])
+        self.assertEqual(self.drawn[2][3], arrived)
 
 
 class SettleImportBoundaryTest(FastTestCase):

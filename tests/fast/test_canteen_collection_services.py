@@ -137,7 +137,7 @@ class CollapseCollectionTest(NoticeCase):
     def test_temp_items_join_the_collection(self) -> None:
         """
         验证临时内裤与袜子跳过角色 0 和缺失编号后进入永久收藏、清空临时表、
-        按序发出六条提示（末条为成就 221 的金色等待提示）并调用收藏服装成就结算
+        按序发出六条不等待提示（末条为成就 221 的金色提示）并调用收藏服装成就结算
         """
         panty, sock, missing = clothing_ids()
         player_collection.update(
@@ -167,7 +167,7 @@ class CollapseCollectionTest(NoticeCase):
         self.assertEqual(
             self.notices,
             [
-                (get_text._("\n开始摆放藏品\n"), True, None, True),
+                (get_text._("\n开始摆放藏品\n"), False, None, True),
                 ("", False, None, True),
                 ("", False, None, True),
                 (
@@ -177,10 +177,10 @@ class CollapseCollectionTest(NoticeCase):
                     None,
                     True,
                 ),
-                (get_text._("\n摆放藏品结束\n"), True, None, True),
+                (get_text._("\n摆放藏品结束\n"), False, None, True),
                 (
                     achievement_service.unlocked_text(CLOTHING_ACHIEVEMENT),
-                    True,
+                    False,
                     "gold_enrod",
                     False,
                 ),
@@ -194,9 +194,9 @@ class CollapseCollectionTest(NoticeCase):
         self.assertEqual(
             self.notices,
             [
-                (get_text._("\n开始摆放藏品\n"), True, None, True),
+                (get_text._("\n开始摆放藏品\n"), False, None, True),
                 ("", False, None, True),
-                (get_text._("\n摆放藏品结束\n"), True, None, True),
+                (get_text._("\n摆放藏品结束\n"), False, None, True),
             ],
         )
 
@@ -231,8 +231,8 @@ class CollapseCollectionTkTest(FastTestCase):
 
     def test_notices_draw_like_the_panel_did(self) -> None:
         """
-        验证收起一条临时内裤后依次绘制等待开始、空文本、汇总、等待结束四条标准样式文本
-        以及一条 gold_enrod 样式等待成就提示
+        验证收起一条临时内裤后以 NormalDraw 依次绘制开始、空文本、汇总、结束四条标准样式文本，
+        以及一条 gold_enrod 样式成就提示
         """
         panty, _sock, _missing = clothing_ids()
         player_collection.update(npc_panties_tem={OPERATOR: [panty]})
@@ -245,15 +245,25 @@ class CollapseCollectionTkTest(FastTestCase):
         self.assertEqual(
             self.shown[:4],
             [
-                ("WaitDraw", width, "standard", get_text._("\n开始摆放藏品\n")),
+                (
+                    "NormalDraw",
+                    width,
+                    "standard",
+                    get_text._("\n开始摆放藏品\n"),
+                ),
                 ("NormalDraw", width, "standard", ""),
                 ("NormalDraw", width, "standard", added),
-                ("WaitDraw", width, "standard", get_text._("\n摆放藏品结束\n")),
+                (
+                    "NormalDraw",
+                    width,
+                    "standard",
+                    get_text._("\n摆放藏品结束\n"),
+                ),
             ],
         )
         self.assertEqual(
             [(cls, style) for cls, _w, style, _t in self.shown[4:]],
-            [("WaitDraw", "gold_enrod")],
+            [("NormalDraw", "gold_enrod")],
         )
 
 
