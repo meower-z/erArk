@@ -451,7 +451,6 @@ def pl_get_chara_pan(character_id: int) -> None:
                 _("\n获得了{0}的{1}，可在藏品馆里纳入收藏\n").format(
                     character_data.name, TPanName
                 ),
-                wait=False,
                 use_text_width=True,
             )
 
@@ -489,7 +488,6 @@ def pl_get_chara_socks(character_id: int) -> None:
                 _("\n获得了{0}的{1}，可在藏品馆里纳入收藏\n").format(
                     character_data.name, TSocName
                 ),
-                wait=False,
                 use_text_width=True,
             )
 

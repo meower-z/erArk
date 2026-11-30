@@ -200,7 +200,7 @@ def recover_from_unconscious_h(character_id: int, info_text: str = "") -> None:
         if handle_premise.handle_group_sex_mode_on(character_id):
             name_text += _("等人")
         info_text = _("\n{0}从无意识状态中恢复过来\n").format(name_text)
-    ui_hooks.emit_notice(info_text, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(info_text, use_text_width=True)
 
     # 睡眠中，则对方获得睡奸醒来状态
     if handle_premise.handle_action_sleep(activity.target(character_id)):
@@ -488,7 +488,7 @@ def wake_by_noise(character_id: int, target_character_id: int) -> None:
     info_text = _("\n{0}被{1}的动静吵醒了\n").format(
         target_data.name, now_character_data.name
     )
-    ui_hooks.emit_notice(info_text, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(info_text, use_text_width=True)
     plan_queue.interrupt(target_character_id)
 
 

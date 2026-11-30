@@ -127,14 +127,26 @@ def build_event_text(
 
 def show_event_text(event_text: EventText) -> None:
     """
-    在事件文本非空时经 ui_hooks.emit_line_wait_text 输出正文与样式，空文本时不触发回调。
+    在事件文本非空时整理换行，并经 ui_hooks.emit_notice 按事件样式与配置文本宽度发出一条不等待确认的提示。
+    文本含反斜杠加 n 时将其全部转为真实换行并在末尾补一个换行。
+    不含反斜杠加 n 时按行拆分并为每行补一个换行。空文本时不触发回调。
     Keyword arguments:
     event_text -- EventText，待显示的事件文本对象
     Return arguments:
     None -- 无返回值
     """
-    if event_text.text:
-        ui_hooks.emit_line_wait_text(event_text.text, event_text.style)
+    text = event_text.text
+    if text:
+        lines = (
+            text.replace(r"\n", "\n").split("\n")
+            if r"\n" in text
+            else text.splitlines()
+        )
+        ui_hooks.emit_notice(
+            "".join(f"{line}\n" for line in lines),
+            style=event_text.style,
+            use_text_width=True,
+        )
 
 
 def handle_event(

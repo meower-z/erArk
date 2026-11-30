@@ -692,7 +692,7 @@ def judge_scene_accessible(
                             break
 
                 ui_hooks.emit_divider("-")
-                ui_hooks.emit_notice(info_text, wait=True, use_text_width=True)
+                ui_hooks.emit_notice(info_text, use_text_width=True)
 
             return "wait_open"
 
@@ -742,7 +742,6 @@ def judge_scene_accessible(
                     _(
                         "\n  ●目标移动房间——{0}，当前门是锁着的，需要钥匙或其他方法进入\n"
                     ).format(now_scene_data.scene_name),
-                    wait=True,
                     use_text_width=True,
                 )
             return "door_lock"

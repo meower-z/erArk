@@ -874,7 +874,7 @@ def mark_effect(
 
     if len(now_draw_text) > 0:
         now_draw_text += "\n"
-    ui_hooks.emit_notice(now_draw_text, wait=True)
+    ui_hooks.emit_notice(now_draw_text)
 
 
 def item_effect(character_id: int) -> None:
