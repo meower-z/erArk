@@ -657,7 +657,6 @@ def break_arts() -> "core.Effects":
 
     ui_hooks.emit_notice(
         _("\n理智值不足，开启的源石技艺已全部中断\n"),
-        wait=True,
         style="red",
         use_text_width=True,
     )

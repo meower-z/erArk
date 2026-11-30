@@ -340,7 +340,7 @@ def render_medical_reports(
         reports (List[Dict[str, Any]]): 需要渲染的日志条目列表。
         width (int | None): 接受但不读取的可选参数。需要自定义宽度的调用方应传
             draw_flag=False 并自行绘制返回文本。
-        draw_flag (bool): 为 True 时经 ui_hooks.emit_notice 按配置文本宽度发出一条等待型提示，
+        draw_flag (bool): 为 True 时经 ui_hooks.emit_notice 按配置文本宽度发出一条不等待确认的提示，
             为 False 时仅返回文本。
         day_past_flag (bool): 判断是否为每日结算日志。
         empty_message (Optional[str]): 日志为空时的提示文本。
@@ -353,7 +353,7 @@ def render_medical_reports(
         fallback = empty_message or _("\n暂无医疗经营日志记录。\n")
         text = fallback if fallback.endswith("\n") else fallback + "\n"
         if draw_flag:
-            ui_hooks.emit_notice(text, wait=True, use_text_width=True)
+            ui_hooks.emit_notice(text, use_text_width=True)
         return text
 
     # 逐条格式化日志并使用分隔线拼接，保持展示一致
@@ -364,7 +364,7 @@ def render_medical_reports(
     text = "\n" + "\n--------------------\n".join(sections) + "\n"
 
     if draw_flag:
-        ui_hooks.emit_notice(text, wait=True, use_text_width=True)
+        ui_hooks.emit_notice(text, use_text_width=True)
 
     return text
 

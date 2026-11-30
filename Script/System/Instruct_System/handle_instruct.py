@@ -675,7 +675,7 @@ def handle_hypnosis_all() -> None:
         draw_text = _(
             "\n当前理智值不足，至少需要{0}点理智值，无法进行集体催眠\n"
         ).format(sanity_point_cost)
-        ui_hooks.emit_notice(draw_text, wait=True)
+        ui_hooks.emit_notice(draw_text)
         return
     door: dict[str, object] = {}
     if scene_state.close_flag(now_scene_str) == 0:
@@ -1251,7 +1251,7 @@ def _give_token(who: int, chosen: intent.Intent) -> None:
             text = _("\n告白失败，需要[恋慕]、信赖≥200%、且满足实行值\n")
         else:
             text = _("\n戴上项圈失败，需要[驯服]、信赖≥200%、且满足实行值\n")
-        ui_hooks.emit_notice(text, wait=True, use_text_width=True)
+        ui_hooks.emit_notice(text, use_text_width=True)
         return
     abilities.talent(target_id)[old] = 0
     abilities.talent(target_id)[new] = 1
@@ -1264,7 +1264,7 @@ def _give_token(who: int, chosen: intent.Intent) -> None:
         target_data.name, target_data.token_text
     )
     text += _("\n可以在[角色属性]-[角色设置]修改对彼此的称呼了\n")
-    ui_hooks.emit_notice(text, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(text, use_text_width=True)
 
 
 @add_instruct(constant.Instruct.DRINK_ALCOHOL)
@@ -1341,9 +1341,7 @@ def _start_do_h(who: int, chosen: intent.Intent) -> None:
     flags.set(target_data.cid, is_follow=0)
     action_info.set(target_data.cid, "last_conscious_h_time", game_time.now())
     now_draw_text += _("进入H模式\n\n")
-    ui_hooks.emit_notice(
-        now_draw_text, wait=True, style="gold_enrod", use_text_width=True
-    )
+    ui_hooks.emit_notice(now_draw_text, style="gold_enrod", use_text_width=True)
 
 
 @start_part(constant.Behavior.DO_H_FAIL)
@@ -1356,7 +1354,6 @@ def _start_do_h_fail(who: int, chosen: intent.Intent) -> None:
     """
     ui_hooks.emit_notice(
         _("\n进入H模式失败\n\n"),
-        wait=True,
         style="warning",
         use_text_width=True,
     )
@@ -1414,9 +1411,7 @@ def handle_sleep_obscenity() -> None:
         if door:
             _close_door(0, bool(door[CLOSE_DOOR]))
     flags.set(target_data.cid, unconscious_h=1)
-    ui_hooks.emit_notice(
-        _("\n进入睡眠猥亵模式\n"), wait=True, use_text_width=True
-    )
+    ui_hooks.emit_notice(_("\n进入睡眠猥亵模式\n"), use_text_width=True)
     # 虽然在无意识奸中会刷新该数值，但是为了防止仅睡奸猥亵不H，在这里也初始化一下
     achievement.put("sleep_sex_record", {1: 0, 2: 0, 3: 0})
 
@@ -1428,9 +1423,7 @@ def handle_stop_sleep_obscenity() -> None:
 
     target_data = identity.of(activity.target(0))
     flags.set(target_data.cid, unconscious_h=0)
-    ui_hooks.emit_notice(
-        _("\n退出睡眠猥亵模式\n"), wait=True, use_text_width=True
-    )
+    ui_hooks.emit_notice(_("\n退出睡眠猥亵模式\n"), use_text_width=True)
     default.handle_door_close_reset(
         0, 1, game_type.CharacterStatusChange(), datetime.datetime(1, 1, 1)
     )
@@ -1495,7 +1488,7 @@ def _start_unconscious_h(who: int, chosen: intent.Intent) -> None:
         text = _("\n进入催眠奸模式\n")
     else:
         text = _("\n进入无意识奸模式\n")
-    ui_hooks.emit_notice(text, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(text, use_text_width=True)
 
 
 @add_instruct(constant.Instruct.SLEEP_H)
@@ -1530,7 +1523,7 @@ def _start_ask_hidden_sex_fail(who: int, chosen: intent.Intent) -> None:
     who -- 角色id
     chosen -- 行动的意图
     """
-    ui_hooks.emit_notice(_("\n邀请隐奸失败\n"), wait=True)
+    ui_hooks.emit_notice(_("\n邀请隐奸失败\n"))
 
 
 @start_part(constant.Behavior.ASK_EXHIBITIONISM_SEX_FAIL)
@@ -1541,7 +1534,7 @@ def _start_ask_exhibitionism_sex_fail(who: int, chosen: intent.Intent) -> None:
     who -- 角色id
     chosen -- 行动的意图
     """
-    ui_hooks.emit_notice(_("\n邀请露出失败\n"), wait=True)
+    ui_hooks.emit_notice(_("\n邀请露出失败\n"))
 
 
 @add_instruct(constant.Instruct.ASK_GROUP_SEX)
@@ -1582,7 +1575,7 @@ def _start_ask_group_sex(who: int, chosen: intent.Intent) -> None:
     """
     from Script.Modules.gameplay_resolution import plan_queue
 
-    ui_hooks.emit_notice(_("\n进入群交模式\n"), wait=True, use_text_width=True)
+    ui_hooks.emit_notice(_("\n进入群交模式\n"), use_text_width=True)
     for chara_id in _group_members(who):
         plan_queue.plan_next(
             chara_id,
@@ -1605,7 +1598,7 @@ def _start_ask_group_sex_fail(who: int, chosen: intent.Intent) -> None:
     text = _("\n进入群交模式失败\n")
     for chara_id in action_info.get(who, "ask_group_sex_refuse_chara_id_list"):
         text += _("{0}拒绝了群交\n").format(identity.of(chara_id).name)
-    ui_hooks.emit_notice(text, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(text, use_text_width=True)
     for chara_id in _group_members(who):
         plan_queue.plan_next(
             chara_id,
@@ -1706,11 +1699,11 @@ def _h_end_follow(target_character_id: int) -> None:
 
 def _draw_end_text(text: str) -> None:
     """
-    绘制结束H的提示并等玩家确认
+    绘制结束H的提示，不等待玩家确认
     Keyword arguments:
     text -- 提示文本
     """
-    ui_hooks.emit_notice(text, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(text, use_text_width=True)
 
 
 def _planned_end(
@@ -1871,7 +1864,7 @@ def handle_start_sex_class() -> None:
     student_list = sex_class_handle.get_scene_student_list()
     if not student_list:
         ui_hooks.emit_notice(
-            _("\n这里没有可以上课的学生。\n"), wait=True, use_text_width=True
+            _("\n这里没有可以上课的学生。\n"), use_text_width=True
         )
         return
     # 选主修科目：预约的那节课已经定好了（提前几分钟开讲的也算，Plan 26 §3.5），当场开课则现选一门
@@ -2304,7 +2297,7 @@ def handle_cure_patient() -> int | None:
     """处理诊疗病人指令：有待诊病人时返回 Panel.CURE_PATIENT，否则经 ui_hooks.emit_notice 提示并返回 None。"""
     if not handle_premise.handle_patient_wait(0):
         ui_hooks.emit_notice(
-            _("\n当前没有需要诊疗的病人\n"), wait=True, use_text_width=True
+            _("\n当前没有需要诊疗的病人\n"), use_text_width=True
         )
         return None
     return constant.Panel.CURE_PATIENT

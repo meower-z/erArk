@@ -177,7 +177,7 @@ def update_save() -> None:
     draw_text += _("\n请博士在保存时阅读今日的小贴士：\n\n  {0}\n\n\n").format(
         info_text
     )
-    ui_hooks.emit_notice(draw_text, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(draw_text, use_text_width=True)
     save_handle.establish_save("auto")
 
 
@@ -204,7 +204,6 @@ def sanity_point_grow() -> None:
             _("\n在刻苦的锻炼下，博士理智最大值成长了{0}点\n").format(
                 grow_value
             ),
-            wait=True,
             use_text_width=True,
         )
 

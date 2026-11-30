@@ -8311,7 +8311,7 @@ def handle_give_gift_add_adjust(
         draw_text = _("\n  {0}的反发刻印从1级降为了0\n\n").format(
             target_data.name
         )
-        ui_hooks.emit_notice(draw_text, wait=True, style="gold_enrod")
+        ui_hooks.emit_notice(draw_text, style="gold_enrod")
     # 药物礼物
     elif gift_data.type == 11:
         # 这是药物ID，执行药物使用逻辑
