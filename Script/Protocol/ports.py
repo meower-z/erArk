@@ -14,6 +14,7 @@ from Script.Protocol.messages import (
     Continue,
     Exit,
     ExitReason,
+    NarrativeOp,
     PanelMode,
     RenderOp,
     SubmitChoice,
@@ -32,6 +33,7 @@ class UiPort(Protocol):
     def emit_op(self, op: RenderOp) -> None:
         """
         缓冲一条渲染指令，达到分块条数或字节阈值时刷出为 RenderChunk。
+        若缓冲中已有其他输出函数写入的指令，本方法先按原类型将其刷出以保持顺序。
         若触发刷出且传输队列满，在有控制器接入时阻塞至队列空出、控制器断连或会话关闭。
         会话非开放态或在等待投递期间关闭时抛出 SessionCancelled。
 
@@ -41,9 +43,39 @@ class UiPort(Protocol):
         返回值：None
         """
 
+    def emit_narrative(self, op: NarrativeOp) -> None:
+        """
+        缓冲一条叙事渲染指令，发布时产出 NarrativeChunk。
+        若缓冲中已有其他输出函数写入的指令，本方法先按原类型将其刷出以保持顺序。
+        达到分块条数或字节阈值时刷出，拆分出的每个批次均保持 NarrativeChunk 类型。
+        op 不属于 NarrativeOp 时本方法立即抛出 TypeError，不缓冲该指令且不刷出已有缓冲。
+        若触发刷出且传输队列满，在有控制器接入时阻塞至队列空出、控制器断连或会话关闭。
+        会话非开放态或在等待投递期间关闭时抛出 SessionCancelled。
+
+        参数：
+        op (NarrativeOp) -- 待发送的叙事渲染指令
+
+        返回值：None
+        """
+
+    def emit_panel(self, op: RenderOp) -> None:
+        """
+        缓冲一条交互面板渲染指令，发布时产出 PanelChunk。
+        若缓冲中已有其他输出函数写入的指令，本方法先按原类型将其刷出以保持顺序。
+        达到分块条数或字节阈值时刷出，拆分出的每个批次均保持 PanelChunk 类型。
+        若触发刷出且传输队列满，在有控制器接入时阻塞至队列空出、控制器断连或会话关闭。
+        会话非开放态或在等待投递期间关闭时抛出 SessionCancelled。
+
+        参数：
+        op (RenderOp) -- 待发送的面板渲染指令
+
+        返回值：None
+        """
+
     def flush(self) -> None:
         """
-        将已缓冲的渲染指令立即发布为一条 `RenderChunk`，不触发暂停或输入请求，无缓冲时不发事件
+        将已缓冲的渲染指令立即发布为一条批次事件，不触发暂停或输入请求，无缓冲时不发事件。
+        事件类型与写入该缓冲的输出函数对应，分别为 `RenderChunk`、`NarrativeChunk` 或 `PanelChunk`。
 
         参数：无
 
