@@ -87,20 +87,18 @@ class DeltaEntry:
 @dataclass(frozen=True, slots=True)
 class DeltaEvent:
     """
-    不可变数值变化事件，包含元数据 meta、变化项元组 entries 与三个可选显示字段。
-    pause 表示是否在文本后等待确认。
+    不可变数值变化事件，包含元数据 meta、变化项元组 entries 与两个可选显示字段。
     use_text_width 表示是否按文本宽度排版。
     summary_text 为整段显示文本，为 None 时由适配器按变化项生成文本。
     """
 
     meta: EventMeta
     entries: tuple[DeltaEntry, ...]
-    pause: bool = False
     use_text_width: bool = False
     summary_text: str | None = None
 
     def __post_init__(self) -> None:
-        """校验 meta、非空 entries、两个布尔开关与 summary_text，不满足时抛出 ValueError。"""
+        """校验 meta、非空 entries、use_text_width 与 summary_text，不满足时抛出 ValueError。"""
         _require(
             isinstance(self.meta, EventMeta),
             f"meta {self.meta!r} is not an EventMeta",
@@ -110,9 +108,6 @@ class DeltaEvent:
             and self.entries != ()
             and all(isinstance(e, DeltaEntry) for e in self.entries),
             f"entries {self.entries!r} is not a non-empty tuple of DeltaEntry",
-        )
-        _require(
-            isinstance(self.pause, bool), f"pause {self.pause!r} is not a bool"
         )
         _require(
             isinstance(self.use_text_width, bool),

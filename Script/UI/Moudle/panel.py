@@ -310,26 +310,6 @@ class LeftDrawTextListPanel:
             io_init.era_print("\n")
 
 
-class LeftDrawTextListWaitPanel(LeftDrawTextListPanel):
-    """绘制一个左对齐列表并等待玩家任意键"""
-
-    def draw(self) -> None:
-        """绘制面板"""
-        for now_list in self.draw_list:
-            for value in now_list:
-                value.draw()
-            io_init.era_print("\n")
-        flow_handle.askfor_wait()
-
-    def __len__(self) -> int:
-        """获取面板的内容宽度"""
-        index = 0
-        for now_list in self.draw_list:
-            for value in now_list:
-                index += len(value)
-        return index
-
-
 class DrawTextListPanel:
     """绘制一个对象列表"""
 

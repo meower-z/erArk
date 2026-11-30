@@ -22,14 +22,13 @@ def get_rich_text_draw_panel(now_text: str) -> panel.LeftDrawTextListPanel:
 
 
 def get_rich_text_draw_list(
-    now_text: str, base_style: str = "standard", wait_flag: bool = False
+    now_text: str, base_style: str = "standard"
 ) -> list:
     """
     将带富文本标签的字符串切分并合并为绘制对象列表。
     Keyword arguments:
     now_text -- 带富文本标签的字符串
     base_style -- 无富文本样式时的默认样式，默认为 "standard"
-    wait_flag -- 遇到换行时是否使用等待绘制对象，默认为 False
     Return arguments:
     list -- 合并连续同样式片段后的绘制对象列表
     """
@@ -48,9 +47,7 @@ def get_rich_text_draw_list(
     new_x_list = remove_rich_cache(now_text)
     while len(new_x_list) > 0:
         if new_x_list[0] == "\n":
-            lf_draw = (
-                draw.LineFeedWaitDraw() if wait_flag else draw.NormalDraw()
-            )
+            lf_draw = draw.NormalDraw()
             lf_draw.text = "\n"
             lf_draw.style = now_style_list[0]
             rich_text_draw_list.append(lf_draw)
@@ -72,13 +69,6 @@ def get_rich_text_draw_list(
             now_rich_draw.text += new_x_list[0]
             now_style_list = now_style_list[1:]
             new_x_list = new_x_list[1:]
-
-        if wait_flag and "\n" in now_rich_draw.text:
-            tmp_text = now_rich_draw.text
-            tmp_style = now_rich_draw.style
-            now_rich_draw = draw.LineFeedWaitDraw()
-            now_rich_draw.text = tmp_text
-            now_rich_draw.style = tmp_style
 
         rich_text_draw_list.append(now_rich_draw)
     return rich_text_draw_list

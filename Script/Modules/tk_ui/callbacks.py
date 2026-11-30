@@ -5,11 +5,11 @@ load_order 导入本模块时完成以下登记，本模块不登记内核钩子
 - playthrough：设定表补齐提示。
 - save_load.reset：panel 界面实现。
 - save_load.style_hooks：文本样式初始化（io_init.init_style）。
-- ui_hooks：提示、数值变化、图片、分隔线、清理按钮、富文本口上、逐行等待文本、面板切换、
+- ui_hooks：提示、数值变化、图片、分隔线、清理按钮、富文本口上、面板切换、
   隐奸非H开关查询、文本AI处理与主角寻路首段选定。
 - choice_prompts：确认提示、忍耐提问、H中被发现选择、普通子事件与多层嵌套子事件的选项渲染。
 - settle_hooks：行为结算文本。
-补齐提示、提示、数值变化、图片、分隔线、口上、逐行等待与结算回调均在 io_init.channel("narrative") 作用域内绘制。
+补齐提示、提示、数值变化、图片、分隔线、口上与结算回调均在 io_init.channel("narrative") 作用域内绘制。
 """
 
 from collections.abc import Mapping
@@ -65,7 +65,6 @@ def back_to_scene(
 def draw_notice(
     text: str,
     *,
-    wait: bool,
     style: str | None,
     use_text_width: bool,
     **facts: Unpack[EventFacts],
@@ -74,7 +73,6 @@ def draw_notice(
     将提示文本包装为单段落 NarrativeEvent 并交由 STREAM 绘制。
     Keyword arguments:
     text -- str，要绘制的提示文本
-    wait -- bool，为真时使用 WaitDraw 等待玩家确认，否则使用 NormalDraw
     style -- str | None，文本样式名，为 None 时保留绘制类默认样式
     use_text_width -- bool，为真时将绘制宽度设为 normal_config.config_normal.text_width
     facts -- EventFacts，可选事件事实关键字参数，传给 STREAM.meta 写入事件元数据
@@ -85,7 +83,6 @@ def draw_notice(
         NarrativeEvent(
             STREAM.meta("ui_hooks.notice", **facts),
             (TextBlock("paragraph", (TextSpan(text),)),),
-            pause=wait,
             style=style,
             use_text_width=use_text_width,
         )
@@ -98,7 +95,6 @@ def draw_delta(
     *,
     source: str,
     summary_text: str | None,
-    wait: bool,
     use_text_width: bool,
     **facts: Unpack[EventFacts],
 ) -> None:
@@ -108,7 +104,6 @@ def draw_delta(
     entries -- tuple[DeltaEntry, ...]，数值变化项元组
     source -- str，事件来源标识
     summary_text -- str | None，整段显示文本，为 None 时由适配器按变化项生成
-    wait -- bool，为真时使用 WaitDraw 等待玩家确认，否则使用 NormalDraw
     use_text_width -- bool，为真时将绘制宽度设为 normal_config.config_normal.text_width
     facts -- EventFacts，可选事件事实关键字参数，传给 STREAM.meta 写入事件元数据
     Return arguments:
@@ -118,7 +113,6 @@ def draw_delta(
         DeltaEvent(
             STREAM.meta(source, **facts),
             entries,
-            pause=wait,
             use_text_width=use_text_width,
             summary_text=summary_text,
         )
@@ -189,21 +183,13 @@ def pick_route_leg(
 
 @ui_hooks.on_rich_talk
 @io_init.channel("narrative")
-def draw_rich_talk(
-    text: str,
-    *,
-    base_style: str = "standard",
-    wait_flag: bool = True,
-    trailing_wait: bool = False,
-) -> None:
+def draw_rich_talk(text: str, *, base_style: str = "standard") -> None:
     """
     在 io_init.channel("narrative") 叙事输出作用域内绘制富文本口上。
-    依次绘制空白换行、按配置文本宽度逐项绘制富文本口上片段，并在需要时追加换行等待。
+    先绘制一次空白换行，再按配置文本宽度逐项绘制富文本口上片段。
     Keyword arguments:
     text -- str，要绘制的富文本口上文本
     base_style -- str，无行内标签时的基础样式名，默认为 "standard"
-    wait_flag -- bool，为真时在换行处等待玩家确认，默认为 True
-    trailing_wait -- bool，为真时在末尾绘制一次带等待的 " \\n"，默认为 False
     Return arguments:
     None -- 无返回值
     """
@@ -211,33 +197,10 @@ def draw_rich_talk(
     line_feed_draw.text = "\n"
     line_feed_draw.draw()
     for rich_draw in rich_text_draw.get_rich_text_draw_list(
-        text, base_style=base_style, wait_flag=wait_flag
+        text, base_style=base_style
     ):
         rich_draw.width = normal_config.config_normal.text_width
         rich_draw.draw()
-    if trailing_wait:
-        wait_draw = draw.LineFeedWaitDraw()
-        wait_draw.text = " \n"
-        wait_draw.draw()
-
-
-@ui_hooks.on_line_wait_text
-@io_init.channel("narrative")
-def draw_line_wait_text(text: str, style: str) -> None:
-    """
-    在 io_init.channel("narrative") 叙事输出作用域内，
-    按配置文本宽度使用 draw.LineFeedWaitDraw 以指定样式逐行绘制文本并在每段后等待确认。
-    Keyword arguments:
-    text -- str，要绘制的文本
-    style -- str，文本样式名
-    Return arguments:
-    None -- 无返回值
-    """
-    now_draw = draw.LineFeedWaitDraw()
-    now_draw.width = normal_config.config_normal.text_width
-    now_draw.text = text
-    now_draw.style = style
-    now_draw.draw()
 
 
 @ui_hooks.on_panel_switch
@@ -265,7 +228,7 @@ def show_non_h_in_hidden_sex() -> bool:
 @choice_prompts.renderer(ui_hooks.CONFIRM_PROMPT_ID)
 def draw_confirm(prompt: ChoicePrompt) -> str:
     """
-    依次使用 WaitDraw 绘制 prompt.text、两次换行、prompt.options 对应的居中按钮及一次换行。
+    依次使用 NormalDraw 绘制 prompt.text 与两次换行，再绘制 prompt.options 对应的居中按钮及一次换行。
     每个按钮显示 "[{option.label}]"，响应文本为 option.label，宽度为 int(normal_config.config_normal.text_width / 2)。
     绘制完成后调用 flow_handle.askfor_all 等待玩家选择，并返回选中按钮对应的 option_id。
     Keyword arguments:
@@ -276,7 +239,7 @@ def draw_confirm(prompt: ChoicePrompt) -> str:
     line_feed = draw.NormalDraw()
     line_feed.text = "\n"
     line_feed.width = 1
-    ask_draw = draw.WaitDraw()
+    ask_draw = draw.NormalDraw()
     ask_draw.text = prompt.text
     ask_draw.draw()
     line_feed.draw()

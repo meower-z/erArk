@@ -85,7 +85,7 @@ def ask_sex_class_ability(prompt: ChoicePrompt) -> str:
 @choice_prompts.renderer(instruct_hooks.POOR_MUSIC_PROMPT_ID)
 def confirm_poor_music(prompt: ChoicePrompt) -> str:
     """
-    以模块 width 用 draw.WaitDraw 绘制 prompt.text，再按 prompt.options 顺序绘制居中按钮。
+    以模块 width 用 draw.NormalDraw 绘制 prompt.text，再按 prompt.options 顺序绘制居中按钮。
     每个 CenterButton 使用 f"[{option.label}]" 作为显示文本、int(width / 3) 作为宽度，
     并使用 "cancel" 与 "confirm" 各自对应的带前导换行译文作为响应文本。
     绘制完成后调用 flow_handle.askfor_all 读取选择，并返回对应选项的 option_id。
@@ -94,7 +94,7 @@ def confirm_poor_music(prompt: ChoicePrompt) -> str:
     Return arguments:
     str -- 玩家所选选项的 option_id
     """
-    now_draw = draw.WaitDraw()
+    now_draw = draw.NormalDraw()
     now_draw.width = width
     now_draw.text = prompt.text
     now_draw.draw()

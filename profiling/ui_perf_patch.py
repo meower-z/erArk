@@ -103,7 +103,6 @@ def apply_flow_draw_patches() -> None:
     # 基础文本绘制类（O(n²) 宽度测量的嫌疑点）
     _wrap_draw_method(draw.NormalDraw, "flow.draw.NormalDraw")
     _wrap_draw_method(draw.WaitDraw, "flow.draw.WaitDraw")
-    _wrap_draw_method(draw.LineFeedWaitDraw, "flow.draw.LineFeedWaitDraw")
     _wrap_draw_method(draw.CenterDraw, "flow.draw.CenterDraw")
     _wrap_draw_method(draw.RightDraw, "flow.draw.RightDraw")
     if hasattr(draw, "LeftDraw"):

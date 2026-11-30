@@ -155,19 +155,18 @@ class TextBlock:
 @dataclass(frozen=True, slots=True)
 class NarrativeEvent:
     """
-    不可变叙事事件，包含元数据 meta、文本块元组 blocks 与三个可选显示字段。
-    pause 表示是否在最后一段非空文本后等待确认。style 指定段落默认样式名。
+    不可变叙事事件，包含元数据 meta、文本块元组 blocks 与两个可选显示字段。
+    style 指定段落默认样式名。
     use_text_width 表示是否按文本宽度排版。
     """
 
     meta: EventMeta
     blocks: tuple[TextBlock, ...]
-    pause: bool = False
     style: str | None = None
     use_text_width: bool = False
 
     def __post_init__(self) -> None:
-        """校验 meta、非空 blocks、style、布尔开关与暂停末块非 divider，否则抛出 ValueError。"""
+        """校验 meta、非空 blocks、style 与 use_text_width，不满足时抛出 ValueError。"""
         _require(
             isinstance(self.meta, EventMeta),
             f"meta {self.meta!r} is not an EventMeta",
@@ -177,13 +176,6 @@ class NarrativeEvent:
             and self.blocks != ()
             and all(isinstance(b, TextBlock) for b in self.blocks),
             f"blocks {self.blocks!r} is not a non-empty tuple of TextBlock",
-        )
-        _require(
-            isinstance(self.pause, bool), f"pause {self.pause!r} is not a bool"
-        )
-        _require(
-            not self.pause or self.blocks[-1].kind != "divider",
-            "a pausing event ends with text",
         )
         _require(
             self.style is None or isinstance(self.style, str),
