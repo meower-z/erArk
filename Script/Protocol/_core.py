@@ -7,7 +7,7 @@ import dataclasses
 import enum
 import threading
 from abc import abstractmethod
-from typing import override
+from typing import get_args, override
 
 from Script.Protocol.messages import (
     BackendEvent,
@@ -19,6 +19,9 @@ from Script.Protocol.messages import (
     Exit,
     ExitReason,
     InputText,
+    NarrativeChunk,
+    NarrativeOp,
+    PanelChunk,
     PanelMode,
     Pause,
     RenderChunk,
@@ -38,6 +41,8 @@ MAX_CHUNK_OPS = 256
 MAX_CHUNK_BYTES = 32 * 1024
 
 type Answer = Continue | SubmitChoice | SubmitText
+
+_NARRATIVE_OPS = get_args(NarrativeOp.__value__)
 
 
 def _payload_bytes(value: object) -> int:
@@ -94,6 +99,7 @@ class PortCore(UiPort):
         self._answer: Answer | None = None
         self._skip = False
         self._ops: list[RenderOp] = []
+        self._carrier: type[RenderChunk] = RenderChunk
         self._ops_bytes = 0
         self._exit: Exit | None = None
         self._projection = Projection(session_id)
@@ -112,8 +118,24 @@ class PortCore(UiPort):
 
     @override
     def emit_op(self, op: RenderOp) -> None:
+        self._buffer(RenderChunk, op)
+
+    @override
+    def emit_narrative(self, op: NarrativeOp) -> None:
+        if not isinstance(op, _NARRATIVE_OPS):
+            raise TypeError(f"narrative output cannot carry {op!r}")
+        self._buffer(NarrativeChunk, op)
+
+    @override
+    def emit_panel(self, op: RenderOp) -> None:
+        self._buffer(PanelChunk, op)
+
+    def _buffer(self, carrier: type[RenderChunk], op: RenderOp) -> None:
         with self._cond:
             self._require_open()
+            if carrier is not self._carrier:
+                self._flush()
+                self._carrier = carrier
             self._ops.append(op)
             self._ops_bytes += op_bytes(op)
             if (
@@ -295,7 +317,7 @@ class PortCore(UiPort):
         ops = tuple(self._ops)
         self._ops.clear()
         self._ops_bytes = 0
-        return RenderChunk(self._session_id, self._next_seq(), ops)
+        return self._carrier(self._session_id, self._next_seq(), ops)
 
     def _publish(self, event: BackendEvent) -> None:
         self._projection.record(event)

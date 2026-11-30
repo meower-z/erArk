@@ -107,6 +107,27 @@ class RenderChunk:
     ops: tuple[RenderOp, ...]
 
 
+type NarrativeOp = TextOp | ImageOp | ImageBatchOp | StyleDefOp | BgColorOp
+
+
+@dataclass(frozen=True, slots=True)
+class NarrativeChunk(RenderChunk):
+    """
+    作为 RenderChunk 子类的叙事渲染批次事件，携带游戏逻辑发出的剧情、对话与结算等叙事指令元组。
+    ops 类型为 tuple[NarrativeOp, ...]，不包含 ButtonOp、ImageButtonOp 与 ClearButtonsOp。
+    """
+
+    ops: tuple[NarrativeOp, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PanelChunk(RenderChunk):
+    """
+    作为 RenderChunk 子类的面板渲染批次事件，携带游戏逻辑发出的交互面板与菜单指令元组。
+    ops 继承自 RenderChunk，类型为 tuple[RenderOp, ...]，可容纳任意 RenderOp 指令。
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class Clear:
     """游戏逻辑发出的区域清理事件，按 target 指定清空屏幕、输入框或按钮区。"""

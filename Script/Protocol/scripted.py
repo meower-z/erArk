@@ -15,6 +15,7 @@ from Script.Protocol.messages import (
     ExitReason,
     InputText,
     Pause,
+    RenderChunk,
     RenderOp,
     SubmitChoice,
     SubmitText,
@@ -104,7 +105,7 @@ class ScriptedUiPort(PortCore):
     实例初始化后即处于已接入状态且代次为 1。
     未传 listener 时，端口把后端事件按序记入 events 列表。
     传入 listener 时，端口把后端事件直接交给 listener，不写入 events。
-    此时 emit_op 仅在缓冲仍有未刷出操作时立即刷出。
+    此时 emit_op、emit_narrative 与 emit_panel 均在缓冲仍有未刷出操作时按对应类型立即刷出。
     finish 与 close 均先退出开放阶段，再把 Exit 事件交给 listener 或记入 events。
     收到输入请求时，端口同步调用应答器并校验响应。
     响应被拒时端口抛出 ValueError。
@@ -136,8 +137,8 @@ class ScriptedUiPort(PortCore):
         self.events: list[BackendEvent] = []
 
     @override
-    def emit_op(self, op: RenderOp) -> None:
-        super().emit_op(op)
+    def _buffer(self, carrier: type[RenderChunk], op: RenderOp) -> None:
+        super()._buffer(carrier, op)
         if self._listener is not None and self._ops:
             self.flush()
 
