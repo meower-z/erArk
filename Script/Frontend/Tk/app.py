@@ -63,7 +63,6 @@ class TkFrontend:
         self._epoch = self._attachment.controller_epoch
         self.gate = InputGate(self._epoch)
         """管理挂起请求、输入就绪门控与跳过暂停开关并持有当前注意力投影的 `InputGate` 实例。"""
-        self._arm_id: str | None = None
         self.window.on_close(self.close)
 
     def run(self) -> None:
@@ -113,57 +112,66 @@ class TkFrontend:
 
     def close(self) -> None:
         """
-        提交窗口关闭取消应答、隐藏提示浮窗并销毁 Tk 根窗口，重复调用无效果
+        在窗口尚未关闭时提交窗口关闭取消应答，随后经统一关闭流程断开端口并销毁窗口。
+        重复调用本方法不产生任何效果。
 
         参数：无
 
         返回值类型：None
         """
-        if self._closed:
-            return
-        self.gate.close()
-        self._port.submit(Cancel(self._epoch, "window closed"))
-        self._tooltip.hide()
-        self.window.root.destroy()
+        if not self._closed:
+            self._port.submit(Cancel(self._epoch, "window closed"))
+        self._shutdown()
 
     def submit_input(
         self, origin: Literal["keyboard", "button"] = "keyboard"
     ) -> None:
         """
-        在输入就绪时读取输入框文本、记入历史并向门控构造应答，随后清空输入框。
-        构造出应答时提交给端口并将视口切回跟随底部，否则重新安排输入就绪。
+        读取输入框文本并向门控构造与提交应答。
+        仅当端口接受应答后，才将文本记入输入历史、清空输入框并将视口切回跟随底部。
+        未构造出应答或应答被端口拒绝时，保留输入框文本与输入历史。
 
         参数：
-        origin (Literal["keyboard", "button"]) -- 触发来源，键盘回车为 "keyboard"，点击按钮为 "button"
+        origin (Literal["keyboard", "button"]) -- 触发来源，键盘回车为 "keyboard"，按钮为 "button"
 
         返回值类型：None
         """
-        if not self.gate.armed:
-            return
-        text = self.window.order.get()
-        self.history.remember(text)
-        response = self.gate.submit(text, origin)
-        self.window.order.set("")
-        if response is None:
-            self._arm_later()
-        else:
-            self._answer(response)
-            self.window.follow()
+        self._submit(self.window.order.get(), origin)
 
     def _press(self, command_id: str) -> None:
-        if not self.gate.armed:
-            return
-        self.window.order.set(command_id)
-        self.submit_input("button")
+        self._submit(command_id, "button")
 
-    def _answer(self, response: UiResponse) -> None:
+    def _submit(self, text: str, origin: Literal["keyboard", "button"]) -> None:
+        response = self.gate.submit(text, origin)
+        if response is None or not self._answer(response):
+            return
+        self.history.remember(text)
+        self.window.order.set("")
+        self.window.follow()
+
+    def _answer(self, response: UiResponse) -> bool:
         if self._port.submit(response):
-            self.gate.accepted(response)
-        else:
+            self.gate.accepted()
+            return True
+        if self._port.controls(self._epoch):
             self.gate.rejected()
+        else:
+            self._shutdown()
+        return False
+
+    def _shutdown(self) -> None:
+        if self._closed:
+            return
+        self.gate.close()
+        self._port.detach(self._epoch)
+        self._tooltip.hide()
+        self.window.root.destroy()
 
     def _pump(self) -> None:
         if self._closed:
+            return
+        if not self._port.controls(self._epoch):
+            self._shutdown()
             return
         perf = perf_hook.enabled
         start = time.perf_counter() if perf else 0.0
@@ -190,52 +198,47 @@ class TkFrontend:
     def _dispatch(self, event: BackendEvent) -> None:
         match event:
             case RenderChunk():
-                self._disarm()
                 for op in event.ops:
                     self.renderer.render(op)
+                self._repaint()
             case Clear(target="screen"):
-                self._disarm()
                 self.renderer.clear_screen()
                 self.window.set_view("follow")
+                self._repaint()
             case Clear(target="buttons"):
-                self._disarm()
                 self.renderer.clear_buttons(None)
+                self._repaint()
             case Clear():
-                self._disarm()
                 self.window.order.set("")
+                self._repaint()
             case SyncPanel() | SkipPauses():
                 self.gate.observe(event)
             case Exit():
-                self.gate.close()
-                self._tooltip.hide()
-                self.window.root.destroy()
+                self._shutdown()
             case _:
                 self._on_request(event)
 
     def _on_request(self, request: UiRequest) -> None:
         answer = self.gate.offer(request)
         if answer is None:
-            self._arm_later()
+            self._settle_later()
         else:
             self._answer(answer)
 
-    def _arm_later(self) -> None:
-        if self._arm_id is not None:
-            self.window.root.after_cancel(self._arm_id)
-        self._arm_id = self.window.root.after_idle(self._do_arm)
+    def _repaint(self) -> None:
+        self.gate.repaint()
+        self._settle_later()
 
-    def _disarm(self) -> None:
-        self.gate.disarm()
-        if self._arm_id is not None:
-            self.window.root.after_cancel(self._arm_id)
-            self._arm_id = None
+    def _settle_later(self) -> None:
+        gen = self.gate.fence
+        if gen is not None:
+            self.window.root.after_idle(self._settled, gen)
+
+    def _settled(self, gen: int) -> None:
+        if self.gate.settled(gen):
+            self._do_arm()
 
     def _do_arm(self) -> None:
-        self._arm_id = None
-        answer = self.gate.arm()
-        if answer is not None:
-            self._answer(answer)
-            return
         if self.gate.wants_focus():
             self.window.focus_input()
         if not perf_hook.enabled:
@@ -259,13 +262,6 @@ class TkFrontend:
         perf_hook.flush_screen_report(extra)
         perf_hook.clear_mark("flow.screen_first_msg")
 
-    def _continue_pause(self, skip_pauses: bool) -> bool:
-        answer = self.gate.continue_pause(skip_pauses)
-        if answer is None:
-            return False
-        self._answer(answer)
-        return True
-
     def _left_click(self, event: Event) -> None:
         window = self.window
         if event.widget is window.scrollbar:
@@ -282,19 +278,15 @@ class TkFrontend:
         if not self.gate.armed:
             return
         window.focus_input()
-        if not self._continue_pause(False):
-            self.submit_input()
+        answer = self.gate.continue_pause()
+        if answer is not None:
+            self._answer(answer)
 
     def _right_click(self, event: Event) -> None:
-        on_button = self.renderer.hits_button(event.x_root, event.y_root)
         self.window.follow()
-        self.gate.right_click()
-        if not self.gate.armed:
-            return
-        if self._continue_pause(True):
-            return
-        if not on_button:
-            self.submit_input()
+        answer = self.gate.right_click()
+        if answer is not None:
+            self._answer(answer)
 
     def _enter(self, event: Event | None = None) -> None:
         if self.window.view == "browsing" and not self.window.order.get():
