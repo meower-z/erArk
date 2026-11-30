@@ -73,30 +73,35 @@ class HoldPageTest(FastTestCase):
     def test_continue_turns_to_the_next_page(self) -> None:
         """断言多次继续依次翻过剩余叙事页并在面板前停顿一次后接入选择请求。"""
         rig = holding().send(story(10, "more"), panel(2), CHOOSE)
-        self.assertTrue(rig.pager.proceed())
-        self.assertEqual(rig.surface.unread()[0], "line 10\n")
-        self.assertEqual(rig.gate.attention.seq, 1)
-        self.assertTrue(rig.gate.holding)
-        rig.settle()
-        rig.pager.proceed()
-        self.assertTrue(rig.gate.holding)
-        rig.settle()
+        pages = []
+        for _ in range(3):
+            self.assertTrue(rig.pager.proceed())
+            self.assertTrue(rig.gate.holding)
+            pages.append(rig.surface.unread())
+            rig.settle()
+        self.assertEqual(pages[0][0], "line 8\n")
+        self.assertEqual([len(page) for page in pages], [8, 8, 1])
         rig.pager.proceed()
         self.assertEqual(rig.gate.phase, Settling(rig.surface.gens[-1], CHOOSE))
-        self.assertEqual((rig.port.sent, rig.gate.attention.seq), ([], 3))
+        self.assertEqual((rig.port.sent, rig.gate.attention.seq), ([], 4))
 
-    def test_continue_steps_an_oversized_unit_by_the_page_height(self) -> None:
-        """断言单条超高内容每次继续按页高步进，窗口不可见时直接确认并推进队列。"""
+    def test_continue_steps_an_oversized_unit_by_the_page_budget(self) -> None:
+        """断言超高内容按页面填充预算步进至余量不超页后停在下一行前，窗口不可见时直接推进队列。"""
         rig = tall()
         self.assertEqual(rig.surface.top, 0)
         rig.pager.proceed()
         self.assertEqual(
-            (rig.surface.top, rig.gate.phase), (100, Settling(2, HoldPage()))
+            (rig.surface.top, rig.gate.phase), (85, Settling(2, HoldPage()))
         )
         rig.settle()
         rig.pager.proceed()
-        self.assertEqual(rig.surface.top, None)
-        self.assertEqual(rig.surface.shown()[-1], "next 1\n")
+        self.assertEqual(
+            (rig.surface.top, rig.gate.phase), (None, Settling(3, HoldPage()))
+        )
+        self.assertEqual(rig.surface.shown()[-1], "<tall>beside\n")
+        rig.settle()
+        rig.pager.proceed()
+        self.assertEqual(rig.surface.unread(), ["next 0\n", "next 1\n"])
         self.assertIsInstance(rig.gate.phase, Streaming)
         hidden = tall()
         hidden.surface.h = None

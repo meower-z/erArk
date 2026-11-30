@@ -159,9 +159,9 @@ class SettlingTest(FastTestCase):
         self.assertEqual(rig.surface.top, 0)
         rig.settle()
         self.assertEqual(rig.gate.attention.attention, "hold_page")
-        for top in (100, 200):
+        for top in (85, None):
             rig.pager.proceed()
-            self.assertEqual(rig.surface.top, top if top < 200 else None)
+            self.assertEqual(rig.surface.top, top)
             rig.settle()
         self.assertEqual(rig.gate.phase, Armed(PAUSE))
         self.assertEqual(rig.port.sent, [])

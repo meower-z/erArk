@@ -9,6 +9,7 @@ from Script.Protocol import (
     AttentionProjection,
     BgColorOp,
     Continue,
+    ImageBatchOp,
     ImageOp,
     NarrativeChunk,
     SkipPauses,
@@ -58,11 +59,21 @@ class StreamingTest(FastTestCase):
         self.assertIsInstance(hidden.gate.phase, Streaming)
         self.assertEqual(len(hidden.surface.unread()), 30)
 
+    def test_page_budget_keeps_a_floor_within_the_page(self) -> None:
+        """断言 `page_budget` 对样本页高返回预期预算，且在 1 至 2000 像素内不小于 1 且不超过页高。"""
+        from Script.Frontend.Tk.paging import page_budget
+
+        self.assertEqual(
+            [page_budget(h) for h in (1, 2, 100, 650, 920)],
+            [1, 1, 85, 552, 782],
+        )
+        self.assertTrue(all(1 <= page_budget(h) <= h for h in range(1, 2001)))
+
     def test_line_that_overflows_waits_at_the_queue_head(self) -> None:
-        """断言将导致超页的下一行留在队头等待并使门控进入翻页停顿等待重绘。"""
+        """断言将超出页面填充预算的下一行留在队头等待，并使门控进入翻页停顿等待重绘。"""
         rig = Rig().send(story(15))
-        self.assertEqual(rig.surface.shown()[-1], "line 9\n")
-        self.assertEqual(rig.queued(), 5)
+        self.assertEqual(rig.surface.shown()[-1], "line 7\n")
+        self.assertEqual((rig.surface.span(), rig.queued()), (80, 7))
         self.assertEqual(rig.gate.phase, Settling(1, HoldPage()))
         self.assertEqual(rig.gate.attention, FLOWING)
         self.assertEqual(rig.surface.top, None)
@@ -79,6 +90,21 @@ class StreamingTest(FastTestCase):
         blank = Rig().send(narrative(TextOp("\n", ("huge",))), story(2))
         self.assertIsInstance(blank.gate.phase, Streaming)
         self.assertEqual(blank.surface.unread(), ["line 0\n", "line 1\n"])
+
+    def test_unit_past_the_budget_within_the_page_holds_once(self) -> None:
+        """断言高于页面填充预算但未超页的单元接请求时直接进入重绘，接后续剧情时先翻页停顿一次。"""
+        wide = narrative(ImageBatchOp(("a", "b", "c")))
+        for request in (PAUSE, CHOOSE):
+            rig = Rig().send(wide, request)
+            self.assertEqual(rig.gate.phase, Settling(1, request))
+            self.assertEqual((rig.surface.span(), rig.surface.top), (90, None))
+        rig = Rig().send(wide, story(2))
+        self.assertEqual(rig.gate.phase, Settling(1, HoldPage()))
+        self.assertEqual(rig.surface.unread(), ["<a><b><c>"])
+        self.assertEqual(rig.surface.top, None)
+        rig.settle()
+        rig.pager.proceed()
+        self.assertEqual(rig.surface.unread(), ["line 0\n", "line 1\n"])
 
     def test_panel_after_unread_story_holds_once(self) -> None:
         """断言未读剧情之后的面板先停顿一次，继续后整块绘制而不触发分页。"""
