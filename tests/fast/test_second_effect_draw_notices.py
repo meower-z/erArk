@@ -78,14 +78,14 @@ class SecondEffectNoticeTest(NoticeCase):
     def setUp(self) -> None:
         """初始化提示记录列表，并将 ui_hooks._notices 替换为记录回调 self.note。"""
         super().setUp()
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.enterContext(mock.patch.object(ui_hooks, "_notices", [self.note]))
 
     def note(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """记录一次 ui_hooks 提示回调收到的文本与显示参数元组。"""
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def test_milking_machine_moves_milk_and_notifies(self) -> None:
         """
@@ -100,9 +100,7 @@ class SecondEffectNoticeTest(NoticeCase):
             self.assertEqual(player_collection.get("milk_total"), {CHARA: 20})
             self.assertEqual(needs.of(CHARA)["milk"], 30)
             self.assertEqual(activity.behavior(CHARA).milk_ml, 23)
-            self.assertEqual(
-                self.notices, [(text(MILKED, 20), False, None, True)]
-            )
+            self.assertEqual(self.notices, [(text(MILKED, 20), None, True)])
 
     def test_urine_collector_moves_urine_and_notifies(self) -> None:
         """
@@ -118,9 +116,7 @@ class SecondEffectNoticeTest(NoticeCase):
             self.assertEqual(player_collection.get("urine_total"), {CHARA: 20})
             self.assertEqual(needs.of(CHARA)["urine"], 30)
             self.assertEqual(activity.behavior(CHARA).urine_ml, 23)
-            self.assertEqual(
-                self.notices, [(text(COLLECTED, 20), False, None, True)]
-            )
+            self.assertEqual(self.notices, [(text(COLLECTED, 20), None, True)])
 
     def test_b_orgasm_ejects_milk_and_notifies(self) -> None:
         """验证 handle_b_orgasm_to_milk 在身体道具 4 开关两分支下更新 milk、milk_ml 与入库记录，并发出对应提示。"""
@@ -135,9 +131,7 @@ class SecondEffectNoticeTest(NoticeCase):
                 stored = {CHARA: 60} if kept else {}
                 self.assertEqual(fridge.table(fridge.MILK), stored)
                 self.assertEqual(player_collection.get("milk_total"), stored)
-                self.assertEqual(
-                    self.notices, [(text(msgid, 60), False, None, True)]
-                )
+                self.assertEqual(self.notices, [(text(msgid, 60), None, True)])
 
     def test_u_orgasm_ejects_urine_and_notifies(self) -> None:
         """验证 handle_u_orgasm_to_pee 在身体道具 5 开关两分支下更新 urine 与入库记录，并发出对应提示。"""
@@ -151,9 +145,7 @@ class SecondEffectNoticeTest(NoticeCase):
                 stored = {CHARA: 52} if kept else {}
                 self.assertEqual(fridge.table(fridge.URINE), stored)
                 self.assertEqual(player_collection.get("urine_total"), stored)
-                self.assertEqual(
-                    self.notices, [(text(msgid, 52), False, None, True)]
-                )
+                self.assertEqual(self.notices, [(text(msgid, 52), None, True)])
 
     def test_extra_orgasm_settles_pain_terror_and_notifies(self) -> None:
         """验证 handle_extra_orgasm 提升状态 17 与状态 18、清零 extra_orgasm_count，并发出对应提示。"""
@@ -164,9 +156,7 @@ class SecondEffectNoticeTest(NoticeCase):
             self.assertGreater(status.of(CHARA)[17], before[0])
             self.assertGreater(status.of(CHARA)[18], before[1])
             self.assertEqual(h_state.get(CHARA, "extra_orgasm_count"), 0)
-            self.assertEqual(
-                self.notices, [(text(EXTRA, 2), False, None, True)]
-            )
+            self.assertEqual(self.notices, [(text(EXTRA, 2), None, True)])
 
     def test_nothing_to_settle_emits_no_notice(self) -> None:
         """验证五个二段结算函数在 milk、urine 与 extra_orgasm_count 均为 0 时不发出提示。"""

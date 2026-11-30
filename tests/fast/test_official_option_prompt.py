@@ -153,11 +153,11 @@ class OfficialOptionPromptTest(FastTestCase):
                 ]
             ],
         )
-        width = {"wait": False, "use_text_width": True}
+        width = {"use_text_width": True}
         self.assertEqual(
             child.payload["shown"],
             [
-                ["\n", {"wait": False, "style": None, "use_text_width": False}],
+                ["\n", {"style": None, "use_text_width": False}],
                 [title + "\n", {**width, "style": "sontitle"}],
                 ["\n  正文\n\n", {**width, "style": None}],
                 [

@@ -26,17 +26,16 @@ AROMA_IDS = (1061, 1062)
 """ 测试用的调香类成就编号元组（1061 与 1062） """
 
 
-def unlocked_notice(achievement_id: int) -> tuple[str, bool, str, bool]:
+def unlocked_notice(achievement_id: int) -> tuple[str, str, bool]:
     """
-    构造指定成就编号对应的预期 ui_hooks 提示参数四元组。
+    构造指定成就编号对应的预期 ui_hooks 提示参数三元组。
     Keyword arguments:
     achievement_id -- int，成就编号
     Return arguments:
-    tuple[str, bool, str, bool] -- 依次为成就提示文本、wait（False）、style（"gold_enrod"）与 use_text_width（False）
+    tuple[str, str, bool] -- 依次为成就提示文本、style（"gold_enrod"）与 use_text_width（False）
     """
     return (
         achievement_service.unlocked_text(achievement_id),
-        False,
         "gold_enrod",
         False,
     )
@@ -61,7 +60,7 @@ class UiHooksTest(FastTestCase):
 
     def test_without_handlers_nothing_happens(self) -> None:
         """验证未登记回调时发出提示与切换面板不触发绘制且不改变当前面板"""
-        ui_hooks.emit_notice("text", wait=True, use_text_width=True)
+        ui_hooks.emit_notice("text", use_text_width=True)
         ui_hooks.switch_panel(constant.Panel.SEE_MAP)
         self.drawn.assert_not_called()
         self.waited.assert_not_called()
@@ -74,20 +73,13 @@ class UiHooksTest(FastTestCase):
         self.assertIs(ui_hooks.on_notice(notice), notice)
         self.assertIs(ui_hooks.on_panel_switch(switch), switch)
         ui_hooks.emit_notice("plain")
-        ui_hooks.emit_notice("styled", wait=True, style="gold_enrod")
+        ui_hooks.emit_notice("styled", style="gold_enrod")
         ui_hooks.switch_panel(constant.Panel.SEE_MAP)
         self.assertEqual(
             notice.call_args_list,
             [
-                mock.call(
-                    "plain", wait=False, style=None, use_text_width=False
-                ),
-                mock.call(
-                    "styled",
-                    wait=True,
-                    style="gold_enrod",
-                    use_text_width=False,
-                ),
+                mock.call("plain", style=None, use_text_width=False),
+                mock.call("styled", style="gold_enrod", use_text_width=False),
             ],
         )
         switch.assert_called_once_with(constant.Panel.SEE_MAP)
@@ -104,23 +96,22 @@ class AchievementServiceTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.enterContext(working.based_on(core.state()))
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.enterContext(mock.patch.object(ui_hooks, "_notices", [self.note]))
 
     def note(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
-        记录一次提示回调收到的参数四元组。
+        记录一次提示回调收到的参数三元组。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待玩家确认
         style -- str | None，文本样式名
         use_text_width -- bool，是否按配置文本宽度排版
         Return arguments:
-        None -- 无返回值，将四元组追加到 self.notices
+        None -- 无返回值，将三元组追加到 self.notices
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def test_unlocked_text_shows_name_and_description(self) -> None:
         """验证 unlocked_text 返回的成就获得提示文本按固定格式包含配置中的名称与说明"""
@@ -214,21 +205,20 @@ class TkUiCallbacksTest(FastTestCase):
         ]
 
     def test_notice_draws_like_the_backend_sites(self) -> None:
-        """验证 emit_notice 的三类参数组合分别对应 WaitDraw 按配置宽度、WaitDraw 自定义样式与 NormalDraw 默认样式绘制"""
+        """验证 emit_notice 的三类参数组合均以 NormalDraw 按对应宽度与样式绘制且不触发 WaitDraw"""
         width = normal_config.config_normal.text_width
-        ui_hooks.emit_notice("tired", wait=True, use_text_width=True)
-        ui_hooks.emit_notice("say", wait=True, style="gold_enrod")
+        ui_hooks.emit_notice("tired", use_text_width=True)
+        ui_hooks.emit_notice("say", style="gold_enrod")
         ui_hooks.emit_notice("short")
         self.assertEqual(
-            self.shown(self.wait),
+            self.shown(self.normal),
             [
-                ("WaitDraw", width, "standard", "tired"),
-                ("WaitDraw", 0, "gold_enrod", "say"),
+                ("NormalDraw", width, "standard", "tired"),
+                ("NormalDraw", 0, "gold_enrod", "say"),
+                ("NormalDraw", 0, "standard", "short"),
             ],
         )
-        self.assertEqual(
-            self.shown(self.normal), [("NormalDraw", 0, "standard", "short")]
-        )
+        self.wait.assert_not_called()
 
     def test_panel_switch_sets_current_panel(self) -> None:
         """验证 switch_panel 将当前面板依次更新为地图面板与场景主面板"""

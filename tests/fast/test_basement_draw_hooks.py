@@ -47,8 +47,8 @@ NEW_DAY_STEPS = (
 使 update_base_resouce_newday 仅执行贸易部结算分支。
 """
 
-type Notice = tuple[str, bool, str | None, bool]
-"""一条提示的参数元组类型，依次为 text、wait、style 与 use_text_width。"""
+type Notice = tuple[str, str | None, bool]
+"""一条提示的参数元组类型，依次为 text、style 与 use_text_width。"""
 
 _ = get_text._
 
@@ -79,19 +79,18 @@ class BasementNoticeTest(FastTestCase):
             )
 
     def record(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
         记录一条经 ui_hooks.emit_notice 派发的提示参数。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待玩家确认
         style -- str | None，文本样式名，为 None 时使用默认样式
         use_text_width -- bool，是否按配置文本宽度排版
         Return arguments:
         None -- 无返回值
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def keep(self, now: draw.NormalDraw) -> None:
         """
@@ -116,12 +115,12 @@ class BasementNoticeTest(FastTestCase):
             self.drawn,
             [
                 (
-                    "WaitDraw" if wait else "NormalDraw",
+                    "NormalDraw",
                     width if use_text_width else 0,
                     style or draw.NormalDraw.style,
                     text,
                 )
-                for text, wait, style, use_text_width in expected
+                for text, style, use_text_width in expected
             ],
         )
         self.assertEqual(self.notices, list(expected))
@@ -144,7 +143,6 @@ class BasementNoticeTest(FastTestCase):
         self.assert_notice(
             (
                 "\n" + _("○贸易部结算：\n") + "  · 甲\n  · 乙\n",
-                False,
                 None,
                 False,
             )
@@ -160,19 +158,18 @@ class BasementNoticeTest(FastTestCase):
         fridge.add(fridge.MILK, 0, 30)
         basement.settle_milk()
         convert = _("\n今日共有{0}ml母乳未使用，已全部转化为【鲜母乳】\n")
-        self.assert_notice((convert.format(30), False, None, True))
+        self.assert_notice((convert.format(30), None, True))
         self.drawn.clear()
         self.notices.clear()
         fridge.add(fridge.MILK, 0, capacity)
         basement.settle_milk()
         self.assertEqual(warehouse.amount(31), capacity)
         self.assert_notice(
-            (convert.format(capacity), False, None, True),
+            (convert.format(capacity), None, True),
             (
                 _("\n由于仓库容量不足，【鲜母乳】已达上限数量{0}\n").format(
                     capacity
                 ),
-                False,
                 None,
                 True,
             ),
@@ -188,7 +185,7 @@ class BasementNoticeTest(FastTestCase):
         convert = _("\n今日共射出{0}ml精液，已全部转化为【矿石病药材】\n")
         tallies.set(tallies.SEMEN, 40)
         basement.settle_semen()
-        self.assert_notice((convert.format(40), False, None, True))
+        self.assert_notice((convert.format(40), None, True))
         self.drawn.clear()
         self.notices.clear()
         warehouse.set(12, capacity)
@@ -196,12 +193,11 @@ class BasementNoticeTest(FastTestCase):
         basement.settle_semen()
         self.assertEqual(warehouse.amount(12), capacity)
         self.assert_notice(
-            (convert.format(40), False, None, True),
+            (convert.format(40), None, True),
             (
                 _("\n由于仓库容量不足，【矿石病药材】已达上限数量{0}\n").format(
                     capacity
                 ),
-                False,
                 None,
                 True,
             ),
@@ -224,7 +220,6 @@ class BasementNoticeTest(FastTestCase):
                 _("\n今日剩余待处理公务量为{0:.1f}，").format(10**6)
                 + _("且各区块设施运行基本正常，")
                 + _("因此今日罗德岛的各设施的总效率为{0}%\n").format(50),
-                False,
                 None,
                 True,
             )
@@ -246,9 +241,7 @@ class BasementNoticeTest(FastTestCase):
                 tallies.set(tallies.FAVORABILITY, 250)
                 tallies.set(tallies.FALLEN, fallen)
                 basement.settle_pink_certificate()
-                self.assert_notice(
-                    (head.format(250, 2) + tail, False, None, True)
-                )
+                self.assert_notice((head.format(250, 2) + tail, None, True))
 
     def test_todo_notice(self) -> None:
         """
@@ -283,7 +276,6 @@ class BasementNoticeTest(FastTestCase):
         self.assert_notice(
             (
                 "\n" + _("  当前供电不足，可能影响基地正常运转\n"),
-                False,
                 "gold_enrod",
                 True,
             )

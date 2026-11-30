@@ -137,25 +137,24 @@ class NoticeCase(PrisonCase):
     def setUp(self) -> None:
         """初始化提示记录列表并将 ui_hooks._notices 替换为内存记录回调。"""
         super().setUp()
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.enterContext(
             mock.patch.object(ui_hooks, "_notices", [self.notice])
         )
 
     def notice(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
         记录一次提示回调的文本与显示选项。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待确认
         style -- str | None，文本样式名
         use_text_width -- bool，是否按配置文本宽度排版
         Return arguments:
         None -- 无返回值
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def assert_escaped(self, cid: int, combat: int) -> None:
         """
@@ -181,14 +180,14 @@ class EscapeSuccessTest(NoticeCase):
     """直接调用 prison_service.escape_success 的测试用例。"""
 
     def test_escape_takes_prisoner_offline_and_opens_hunt(self) -> None:
-        """验证逃脱成功会使囚犯离线、保留囚禁标志、生成追捕委托并发出等待确认警告提示。"""
+        """验证逃脱成功会使囚犯离线、保留囚禁标志、生成追捕委托并发出警告样式提示。"""
         self.lock_up(PRISONER, 40)
         ca.ability(PRISONER)[42] = 3
         self.assertTrue(roster.has(PRISONER), "前提：囚犯在当前干员列表中")
         prison_service.escape_success(PRISONER)
         self.assert_escaped(PRISONER, 3)
         self.assertEqual(
-            self.notices, [(success_text("囚犯甲"), False, "warning", True)]
+            self.notices, [(success_text("囚犯甲"), "warning", True)]
         )
 
 
@@ -203,7 +202,7 @@ class EscapeFailTest(NoticeCase):
         self.assertTrue(prison.is_prisoner(PRISONER))
         self.assertFalse(flags.get(PRISONER, "escaping"))
         self.assertEqual(
-            self.notices, [(fail_text("囚犯甲"), False, "gold_enrod", True)]
+            self.notices, [(fail_text("囚犯甲"), "gold_enrod", True)]
         )
 
 
@@ -217,7 +216,7 @@ class SettlePrisonersTest(NoticeCase):
         prison_service.settle_prisoners()
         self.assert_escaped(PRISONER, 2)
         self.assertEqual(
-            self.notices, [(success_text("囚犯甲"), False, "warning", True)]
+            self.notices, [(success_text("囚犯甲"), "warning", True)]
         )
 
     def test_guarded_prisoner_below_threshold_fails(self) -> None:
@@ -229,7 +228,7 @@ class SettlePrisonersTest(NoticeCase):
         self.assertTrue(prison.is_prisoner(PRISONER))
         self.commission.assert_not_called()
         self.assertEqual(
-            self.notices, [(fail_text("囚犯甲"), False, "gold_enrod", True)]
+            self.notices, [(fail_text("囚犯甲"), "gold_enrod", True)]
         )
 
     def test_zero_probability_leaves_prisoner_alone(self) -> None:

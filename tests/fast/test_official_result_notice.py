@@ -47,7 +47,7 @@ class OfficialResultNoticeTest(FastTestCase):
     def test_one_notice_without_ui(self) -> None:
         """
         在无界面子进程中登记提示回调，以选项一、选项二、不存在的选项序号与缺失 uid 调用 show_official_result。
-        验证仅对带结果提示的选项一发出一条不等待确认的提示，参数为 wait=False、style=None 与 use_text_width=True。
+        验证仅对带结果提示的选项一发出一条不等待确认的提示，参数为 style=None 与 use_text_width=True。
         验证子进程中不存在角色时文本中的口上代码原样保留。
         验证子进程未尝试导入也未载入受拦截模块。
         """
@@ -57,7 +57,7 @@ class OfficialResultNoticeTest(FastTestCase):
             [
                 [
                     "\n  你选择了「选项一」\n  结果：{Name}向{TargetName}低头\n",
-                    {"wait": False, "style": None, "use_text_width": True},
+                    {"style": None, "use_text_width": True},
                 ]
             ],
         )

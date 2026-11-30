@@ -70,7 +70,7 @@ class OutputChannelWiringTest(FastTestCase):
 
     def setUp(self) -> None:
         """
-        调用父类准备方法，将 NormalDraw、WaitDraw、LineFeedWaitDraw 与 LineDraw 的 draw 替换为 _text。
+        调用父类准备方法，将 NormalDraw、WaitDraw 与 LineDraw 的 draw 替换为 _text。
         将 ImageDraw 与 CenterButton 的 draw 分别替换为 _image 与 _button。
         隔离 constant.panel_data，并创建由 self.answers 按序应答的 ScriptedUiPort。
         将 io_init._port 临时替换为该测试端口。
@@ -79,7 +79,6 @@ class OutputChannelWiringTest(FastTestCase):
         for cls in (
             draw.NormalDraw,
             draw.WaitDraw,
-            draw.LineFeedWaitDraw,
             draw.LineDraw,
         ):
             self.enterContext(mock.patch.object(cls, "draw", _text))
@@ -122,12 +121,11 @@ class OutputChannelWiringTest(FastTestCase):
 
     def test_settlement_output_plays_on_narrative_channel(self) -> None:
         """
-        验证提示文本、等待对话文本、结算文本与普通文本均落入 NarrativeChunk。
+        验证提示文本、结算文本与普通文本均落入 NarrativeChunk。
         验证分隔线、图片与背景色各自实际出现在 NarrativeChunk 中。
         验证随后调用 ui_hooks.clear_buttons() 单独产出一条仅含 ClearButtonsOp(None) 的 PanelChunk。
         """
         ui_hooks.emit_notice("notice line")
-        ui_hooks.emit_line_wait_text("dialogue line")
         settle_hooks.emit_settle_text("settle line")
         io_init.era_print("story line")
         ui_hooks.emit_divider("=")
@@ -142,7 +140,7 @@ class OutputChannelWiringTest(FastTestCase):
             all(type(chunk) is NarrativeChunk for chunk in chunks[:-1])
         )
         channels = self._channels()
-        for line in ("notice line", "dialogue line", "settle line"):
+        for line in ("notice line", "settle line"):
             self.assertEqual(channels[line], "NarrativeChunk")
         self.assertEqual(channels["story line"], "NarrativeChunk")
         for key in ("=", "portrait", "#000"):
@@ -150,7 +148,7 @@ class OutputChannelWiringTest(FastTestCase):
 
     def test_narrative_inside_panel_goes_to_narrative_channel(self) -> None:
         """
-        验证面板内发出的提示、数值变化、分隔线、图片、富文本口上、逐行等待、结算、
+        验证面板内发出的提示、数值变化、分隔线、图片、富文本口上、结算、
         补齐提示与文本AI对话均落入 NarrativeChunk。
         验证叙事钩子抛出 BaseException 子类 Interrupt 后，外层面板继续绘制的标题与按钮仍留在 PanelChunk。
         验证面板运行前后的普通文本均落入 NarrativeChunk。
@@ -164,8 +162,7 @@ class OutputChannelWiringTest(FastTestCase):
             )
             ui_hooks.emit_divider("~")
             ui_hooks.emit_image("scene picture")
-            ui_hooks.emit_rich_talk("talk line", wait_flag=False)
-            ui_hooks.emit_line_wait_text("wait line")
+            ui_hooks.emit_rich_talk("talk line")
             settle_hooks.emit_settle_text("settle in panel")
             callbacks.draw_filled("filled notice")
             chat_ai_panel.DrawOutput().show("ai line")
@@ -185,7 +182,6 @@ class OutputChannelWiringTest(FastTestCase):
             "~",
             "scene picture",
             "talk line",
-            "wait line",
             "settle in panel",
             "filled notice",
             "ai line",

@@ -145,7 +145,7 @@ class EvaluateHypnosisCompletionTest(FastTestCase):
     def setUp(self) -> None:
         """将 ui_hooks 提示回调替换为记录函数、打桩催眠素质检测并读取催眠类型 2 所需深度"""
         super().setUp()
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.enterContext(
             mock.patch.object(ui_hooks, "_notices", [self.record])
         )
@@ -155,19 +155,18 @@ class EvaluateHypnosisCompletionTest(FastTestCase):
         self.need = game_config.config_hypnosis_type[AIR].hypnosis_degree
 
     def record(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
         记录经 ui_hooks.emit_notice 传入的提示参数。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待玩家确认
         style -- str | None，文本样式名
         use_text_width -- bool，是否按配置文本宽度排版
         Return arguments:
         None -- 无返回值
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def start(self, position: list[str], degree: float) -> None:
         """
@@ -187,7 +186,7 @@ class EvaluateHypnosisCompletionTest(FastTestCase):
     def test_air_hypnosis_needs_a_lockable_room(self) -> None:
         """验证催眠类型 2 在不可锁门场景返回 0、发出不等待确认的「不能锁门」提示、不写入状态并调用素质检测"""
         self.start(UNLOCKABLE[0], self.need)
-        refused = (get_text._(REFUSED), False, None, False)
+        refused = (get_text._(REFUSED), None, False)
         for position in UNLOCKABLE:
             activity.set_position(0, position)
             self.assertNotEqual(self.world.scene(position).close_type, 1)
@@ -207,7 +206,7 @@ class EvaluateHypnosisCompletionTest(FastTestCase):
         evaluate = hypnosis_service.evaluate_hypnosis_completion
         self.assertEqual(evaluate(TARGET), 1)
         self.assertEqual(evaluate(TARGET), 1)
-        locked = (get_text._(LOCKED), False, None, False)
+        locked = (get_text._(LOCKED), None, False)
         self.assertEqual(self.notices, [locked])
         self.assertEqual(scene_state.close_flag(os.sep.join(LOCKABLE)), 1)
         self.assertEqual(
@@ -221,9 +220,7 @@ class EvaluateHypnosisCompletionTest(FastTestCase):
         self.assertEqual(
             hypnosis_service.evaluate_hypnosis_completion(TARGET), 0
         )
-        self.assertEqual(
-            self.notices, [(low_text(self.need), False, None, False)]
-        )
+        self.assertEqual(self.notices, [(low_text(self.need), None, False)])
         self.assertEqual(flags.get(TARGET, "unconscious_h"), 0)
         self.assertEqual(scene_state.close_flag(os.sep.join(LOCKABLE)), 0)
 

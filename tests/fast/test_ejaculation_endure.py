@@ -35,7 +35,7 @@ class EndureCase(FastTestCase):
         self.enterContext(working.based_on(core.state()))
         self.prompts: list[ChoicePrompt] = []
         self.answer = "endure"
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.dividers: list[str] = []
         self.enterContext(mock.patch.object(modal_hooks, "_ask", self.ask))
         self.enterContext(
@@ -58,19 +58,18 @@ class EndureCase(FastTestCase):
         return ChoiceResult(prompt.prompt_id, self.answer)
 
     def notice(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
         将一次经 ui_hooks.emit_notice 派发的提示参数元组追加到 self.notices。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待玩家确认
         style -- str | None，文本样式名
         use_text_width -- bool，是否按配置文本宽度排版
         Return arguments:
         None -- 无返回值
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def setting(self, value: int | None) -> None:
         """
@@ -121,7 +120,7 @@ class EndureCase(FastTestCase):
         self.assertEqual(h_state.get(0, "endure_not_shot_count"), count + 1)
         self.assertEqual(h_meters.of(0)["eja"], 0)
         text = _("\n{0}忍住了射精\n").format("博士")
-        self.assertEqual(self.notices, [(text, False, None, True)])
+        self.assertEqual(self.notices, [(text, None, True)])
         self.assertEqual(self.dividers, ["-"])
 
     def assert_untouched(self, count: int) -> None:

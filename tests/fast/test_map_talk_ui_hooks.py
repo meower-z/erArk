@@ -11,6 +11,7 @@
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from typing import Any
 from unittest import mock
 
@@ -66,19 +67,19 @@ from Script.Design import map_handle, talk
 from Script.Modules.gameplay_resolution import ui_hooks
 dividers, talks = [], []
 ui_hooks.on_divider(dividers.append)
-ui_hooks.on_rich_talk(lambda t, **kw: talks.append([t, kw["base_style"], kw["wait_flag"], kw["trailing_wait"]]))
+ui_hooks.on_rich_talk(lambda t, **kw: talks.append([t, kw]))
 ui_hooks.emit_divider("=")
-ui_hooks.emit_rich_talk("口上", trailing_wait=True)
+ui_hooks.emit_rich_talk("口上")
 print(json.dumps({"dividers": dividers, "talks": talks, "loaded": sorted(n for n in sys.modules if is_blocked(n))}))
 """
 """ 子进程脚本：屏蔽界面、callbacks 与 Tk 模块后导入三模块，验证回调派发且零误加载。 """
 
 type Drawn = tuple[str, object, object, object]
 """ 一次绘制的记录元组类型，依次为绘制类名、文本、宽度与样式名。 """
-type Notice = tuple[str, bool, str | None, bool]
-""" 一条提示回调的参数元组类型，依次为文本、是否等待确认、样式名与是否按配置文本宽度排版。 """
-type RichCall = tuple[str, str, bool, bool]
-""" 一次富文本口上回调的参数元组类型，依次为文本、基础样式、行尾等待标记与结尾追加等待标记。 """
+type Notice = tuple[str, str | None, bool]
+""" 一条提示回调的参数元组类型，依次为文本、样式名与是否按配置文本宽度排版。 """
+type RichCall = tuple[str, str]
+""" 一次富文本口上回调的参数元组类型，依次为文本与基础样式。 """
 
 _ = get_text._
 
@@ -98,15 +99,13 @@ def run_json(script: str) -> dict[str, Any]:
     return json.loads(result.stdout.splitlines()[-1])
 
 
-def expected_rich(
-    text: str, base_style: str = "standard", wait_flag: bool = True
-) -> list[Drawn]:
+def expected_rich(text: str, base_style: str = "standard") -> list[Drawn]:
     """按当前配置文本宽度构造富文本绘制对象的预期记录列表。"""
     width = normal_config.config_normal.text_width
     return [
         (type(item).__name__, item.text, width, item.style)
         for item in rich_text_draw.get_rich_text_draw_list(
-            text, base_style=base_style, wait_flag=wait_flag
+            text, base_style=base_style
         )
     ]
 
@@ -142,10 +141,10 @@ class DrawCase(FastTestCase):
         )
 
     def record_notice(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """记录单次提示回调的参数元组。"""
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
 
 class DividerAndRichTalkHookTest(FastTestCase):
@@ -186,28 +185,32 @@ class DividerAndRichTalkHookTest(FastTestCase):
         self.assertIs(ui_hooks.on_rich_talk(calls.first), calls.first)
         self.assertIs(ui_hooks.on_rich_talk(calls.second), calls.second)
         ui_hooks.emit_rich_talk("甲")
-        ui_hooks.emit_rich_talk(
-            "乙", base_style="测试干员", wait_flag=False, trailing_wait=True
-        )
-        kw1 = {
-            "base_style": "standard",
-            "wait_flag": True,
-            "trailing_wait": False,
-        }
-        kw2 = {
-            "base_style": "测试干员",
-            "wait_flag": False,
-            "trailing_wait": True,
-        }
+        ui_hooks.emit_rich_talk("乙", base_style="测试干员")
         self.assertEqual(
             calls.mock_calls,
             [
-                mock.call.first("甲", **kw1),
-                mock.call.second("甲", **kw1),
-                mock.call.first("乙", **kw2),
-                mock.call.second("乙", **kw2),
+                mock.call.first("甲", base_style="standard"),
+                mock.call.second("甲", base_style="standard"),
+                mock.call.first("乙", base_style="测试干员"),
+                mock.call.second("乙", base_style="测试干员"),
             ],
         )
+
+    def test_rich_talk_rejects_pause_options(self) -> None:
+        """验证 emit_rich_talk 拒绝 wait_flag 与 trailing_wait 参数，且 ui_hooks 不含逐行等待回调接口。"""
+        calls = mock.Mock()
+        ui_hooks.on_rich_talk(calls)
+        emit: Callable[..., None] = ui_hooks.emit_rich_talk
+        for option in ("wait_flag", "trailing_wait"):
+            for value in (True, False):
+                with (
+                    self.subTest(option=option, value=value),
+                    self.assertRaises(TypeError),
+                ):
+                    emit("甲", **{option: value})
+        calls.assert_not_called()
+        for name in ("emit_line_wait_text", "on_line_wait_text"):
+            self.assertFalse(hasattr(ui_hooks, name), name)
 
 
 class TkMapTalkCallbacksTest(DrawCase):
@@ -234,32 +237,21 @@ class TkMapTalkCallbacksTest(DrawCase):
             ],
         )
 
-    def test_draw_rich_talk_sequence_and_trailing_wait(self) -> None:
-        """验证 draw_rich_talk 先绘零宽换行、再按配置宽度逐项绘制富文本，并按需追加尾等待。"""
-        sample = "甲<color:red>乙</color>\n"
-        cases = (
-            ("standard", True, False),
-            ("standard", True, True),
-            ("gold_enrod", False, False),
-        )
-        for style, wait_flag, trailing_wait in cases:
-            with self.subTest(
-                style=style, wait_flag=wait_flag, trailing_wait=trailing_wait
-            ):
+    def test_draw_rich_talk_sequence(self) -> None:
+        """验证 draw_rich_talk 先绘零宽换行、再按配置宽度逐项以 NormalDraw 绘制富文本。"""
+        sample = "甲<color:red>乙</color>\n第二行\n"
+        for style in ("standard", "gold_enrod"):
+            with self.subTest(style=style):
                 self.drawn.clear()
-                callbacks.draw_rich_talk(
-                    sample,
-                    base_style=style,
-                    wait_flag=wait_flag,
-                    trailing_wait=trailing_wait,
-                )
+                callbacks.draw_rich_talk(sample, base_style=style)
                 expected: list[Drawn] = [
                     ("NormalDraw", "\n", 0, "standard"),
-                    *expected_rich(sample, style, wait_flag),
+                    *expected_rich(sample, style),
                 ]
-                if trailing_wait:
-                    expected.append(("LineFeedWaitDraw", " \n", 0, "standard"))
                 self.assertEqual(self.drawn, expected)
+                self.assertEqual(
+                    {kind for kind, *_rest in self.drawn}, {"NormalDraw"}
+                )
 
 
 class MapAccessibleHookTest(DrawCase):
@@ -317,7 +309,7 @@ class MapAccessibleHookTest(DrawCase):
                 ret = map_handle.judge_scene_accessible(key, 0, True)
                 self.assertEqual(
                     (ret, self.dividers, self.notices, self.drawn),
-                    ("wait_open", ["-"], [(msg, False, None, True)], []),
+                    ("wait_open", ["-"], [(msg, None, True)], []),
                 )
             self.dividers.clear()
             self.notices.clear()
@@ -336,7 +328,7 @@ class MapAccessibleHookTest(DrawCase):
         ret = map_handle.judge_scene_accessible(dorm_str, 0, True)
         self.assertEqual(
             (ret, self.dividers, self.notices, self.drawn),
-            ("door_lock", ["-"], [(expected, False, None, True)], []),
+            ("door_lock", ["-"], [(expected, None, True)], []),
         )
         self.dividers.clear()
         self.notices.clear()
@@ -383,24 +375,19 @@ class TalkHookTest(DrawCase):
         text: str,
         *,
         base_style: str,
-        wait_flag: bool,
-        trailing_wait: bool,
     ) -> None:
         """记录单次富文本口上回调的参数元组。"""
-        self.rich_calls.append((text, base_style, wait_flag, trailing_wait))
+        self.rich_calls.append((text, base_style))
 
     def test_handle_talk_draw_normal_and_jump_without_wait(self) -> None:
-        """
-        验证普通与含 <jump> 的地文口上经 emit_rich_talk 派发时，
-        wait_flag 与 trailing_wait 均为 False 且移除 <jump> 标记。
-        """
+        """验证普通与含 <jump> 的地文口上均经 emit_rich_talk 以 standard 样式派发并剥离 <jump> 标记。"""
         for text in ("普通地文", "<jump>快进地文"):
             talk.handle_talk_draw(0, text, "", common_behavior_id=BLANK)
         self.assertEqual(
             self.rich_calls,
             [
-                ("普通地文", "standard", False, False),
-                ("快进地文", "standard", False, False),
+                ("普通地文", "standard"),
+                ("快进地文", "standard"),
             ],
         )
         self.assertEqual(self.drawn, [])
@@ -422,7 +409,7 @@ class TalkHookTest(DrawCase):
                 identity.update(TARGET, text_color=colors[2])
                 talk.handle_talk_draw(0, label, "test_style")
         self.assertEqual(
-            [style for _t, style, _w, _tr in self.rich_calls],
+            [style for _t, style in self.rich_calls],
             ["归属干员", "博士", "测试干员", "standard"],
         )
         self.assertEqual(self.drawn, [])
@@ -441,7 +428,7 @@ class TalkHookTest(DrawCase):
             self.drawn,
             [
                 ("NormalDraw", "\n", 0, "standard"),
-                *expected_rich(body, "standard", False),
+                *expected_rich(body, "standard"),
             ],
         )
 
@@ -463,7 +450,7 @@ class TalkHookTest(DrawCase):
                 self.notices.clear()
                 ret = talk.second_behavior_info_text(chara_id, behavior_id)
                 self.assertTrue(ret.endswith("\n\n"), ret)
-                self.assertEqual(self.notices, [(ret, False, style, False)])
+                self.assertEqual(self.notices, [(ret, style, False)])
         self.notices.clear()
         self.assertEqual(
             talk.second_behavior_info_text(TARGET, "unknown_behavior"), ""
@@ -484,7 +471,7 @@ class ImportBoundaryTest(FastTestCase):
         """验证独立子进程屏蔽界面、callbacks 与 Tk 模块后可导入三模块并派发回调且零误加载。"""
         expected = {
             "dividers": ["="],
-            "talks": [["口上", "standard", True, True]],
+            "talks": [["口上", {"base_style": "standard"}]],
             "loaded": [],
         }
         self.assertEqual(run_json(BLOCKED_RUN), expected)

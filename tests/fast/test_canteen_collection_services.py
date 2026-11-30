@@ -71,23 +71,22 @@ class NoticeCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(OPERATOR, "干员1")
         self.enterContext(working.based_on(core.state()))
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.enterContext(mock.patch.object(ui_hooks, "_notices", [self.note]))
 
     def note(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
         记录一次提示回调收到的参数元组。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待玩家确认
         style -- str | None，文本样式名
         use_text_width -- bool，是否按配置的文本宽度排版
         Return arguments:
-        None -- 无返回值，将四元组追加到 self.notices
+        None -- 无返回值，将三元组追加到 self.notices
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
 
 class CanteenServiceTest(NoticeCase):
@@ -111,9 +110,9 @@ class CanteenServiceTest(NoticeCase):
         self.assertEqual(
             self.notices,
             [
-                (start.format(identity.of(0).name), False, None, True),
-                (stocked.format("米饭"), False, None, True),
-                (stocked.format("汤"), False, None, True),
+                (start.format(identity.of(0).name), None, True),
+                (stocked.format("米饭"), None, True),
+                (stocked.format("汤"), None, True),
             ],
         )
 
@@ -127,7 +126,7 @@ class CanteenServiceTest(NoticeCase):
         none_text = get_text._("{0}身上没有正常调味的食物\n")
         self.assertEqual(
             self.notices,
-            [(none_text.format(identity.of(0).name), False, None, True)],
+            [(none_text.format(identity.of(0).name), None, True)],
         )
 
 
@@ -167,20 +166,18 @@ class CollapseCollectionTest(NoticeCase):
         self.assertEqual(
             self.notices,
             [
-                (get_text._("\n开始摆放藏品\n"), False, None, True),
-                ("", False, None, True),
-                ("", False, None, True),
+                (get_text._("\n开始摆放藏品\n"), None, True),
+                ("", None, True),
+                ("", None, True),
                 (
                     added.format(name, panty_name)
                     + added.format(name, sock_name),
-                    False,
                     None,
                     True,
                 ),
-                (get_text._("\n摆放藏品结束\n"), False, None, True),
+                (get_text._("\n摆放藏品结束\n"), None, True),
                 (
                     achievement_service.unlocked_text(CLOTHING_ACHIEVEMENT),
-                    False,
                     "gold_enrod",
                     False,
                 ),
@@ -194,9 +191,9 @@ class CollapseCollectionTest(NoticeCase):
         self.assertEqual(
             self.notices,
             [
-                (get_text._("\n开始摆放藏品\n"), False, None, True),
-                ("", False, None, True),
-                (get_text._("\n摆放藏品结束\n"), False, None, True),
+                (get_text._("\n开始摆放藏品\n"), None, True),
+                ("", None, True),
+                (get_text._("\n摆放藏品结束\n"), None, True),
             ],
         )
 

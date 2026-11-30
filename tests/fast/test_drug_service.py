@@ -82,7 +82,7 @@ class DrugCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(TARGET, NAME)
         self.enterContext(working.based_on(core.state()))
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.enterContext(
             mock.patch.object(
                 ui_hooks, "_notices", [*ui_hooks._notices, self.record]
@@ -97,19 +97,18 @@ class DrugCase(FastTestCase):
             )
 
     def record(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
         记录一条经 ui_hooks.emit_notice 派发的提示参数。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待玩家确认
         style -- str | None，文本样式名，为 None 时使用默认样式
         use_text_width -- bool，是否按配置文本宽度排版
         Return arguments:
         None -- 无返回值
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def keep(self, now: draw.NormalDraw) -> None:
         """
@@ -135,7 +134,7 @@ class DrugCase(FastTestCase):
         drug_service.handle_drug_use_effect(TARGET, drug_id)
         text = "\n  " + body
         self.assertEqual(self.drawn, [("NormalDraw", 0, "gold_enrod", text)])
-        self.assertEqual(self.notices, [(text, False, "gold_enrod", False)])
+        self.assertEqual(self.notices, [(text, "gold_enrod", False)])
 
 
 class BodyPartDrugTest(DrugCase):
@@ -410,10 +409,9 @@ class GiftSettlementTest(DrugCase):
         self.assertEqual(
             self.notices,
             [
-                (text, False, "gold_enrod", False),
+                (text, "gold_enrod", False),
                 (
                     achievement_service.unlocked_text(GIFT_ACHIEVEMENT),
-                    False,
                     "gold_enrod",
                     False,
                 ),

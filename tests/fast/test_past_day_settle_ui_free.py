@@ -99,14 +99,14 @@ payload["monday"] = new_day(0, 0, [])
 
 def notice(text: str, style: str | None = None) -> list[object]:
     """
-    构造一条预期的提示记录项，固定 wait 为 False 且 use_text_width 为 True。
+    构造一条预期的提示记录项，固定 use_text_width 为 True。
     Keyword arguments:
     text -- str，预期的提示文本
     style -- str | None，预期的文本样式名，默认为 None
     Return arguments:
-    list[object] -- 形如 [text, {"wait": False, "style": style, "use_text_width": True}] 的记录项
+    list[object] -- 形如 [text, {"style": style, "use_text_width": True}] 的记录项
     """
-    return [text, {"wait": False, "style": style, "use_text_width": True}]
+    return [text, {"style": style, "use_text_width": True}]
 
 
 START = notice("\n已过24点，开始结算各种数据\n\n")

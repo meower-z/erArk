@@ -126,13 +126,12 @@ class EventStreamHookTest(FastTestCase):
     def test_notice_carries_facts_without_changing_the_drawing(self) -> None:
         """
         验证 emit_notice 不传、全传或仅传 actors 事实时均产出携带对应元数据的 NarrativeEvent。
-        同时验证三种调用均绘制相同的单条文本宽度 WaitDraw。
+        同时验证三种调用均绘制相同的单条文本宽度 NormalDraw。
         """
-        ui_hooks.emit_notice("提示\n", wait=True, use_text_width=True)
+        ui_hooks.emit_notice("提示\n", use_text_width=True)
         plain, plain_drawn = self.take()
         ui_hooks.emit_notice(
             "提示\n",
-            wait=True,
             use_text_width=True,
             actors=(0, 7),
             location=PLACE,
@@ -140,9 +139,7 @@ class EventStreamHookTest(FastTestCase):
             category="test",
         )
         tagged, tagged_drawn = self.take()
-        ui_hooks.emit_notice(
-            "提示\n", wait=True, use_text_width=True, actors=(7,)
-        )
+        ui_hooks.emit_notice("提示\n", use_text_width=True, actors=(7,))
         partial, partial_drawn = self.take()
         self.assertEqual(
             [type(event) for event in plain + tagged + partial],
@@ -155,7 +152,7 @@ class EventStreamHookTest(FastTestCase):
             {e.meta.source for e in plain + tagged + partial},
             {"ui_hooks.notice"},
         )
-        expected = [("WaitDraw", self.width, "standard", "提示\n")]
+        expected = [("NormalDraw", self.width, "standard", "提示\n")]
         self.assertEqual(plain_drawn, expected)
         self.assertEqual(tagged_drawn, expected)
         self.assertEqual(partial_drawn, expected)
@@ -163,15 +160,14 @@ class EventStreamHookTest(FastTestCase):
     def test_delta_carries_facts_without_changing_the_drawing(self) -> None:
         """
         验证 emit_delta 不传或传入全部事实时均产出携带对应元数据的 DeltaEvent。
-        同时验证两种调用均绘制相同的单条 WaitDraw。
+        同时验证两种调用均绘制相同的单条 NormalDraw。
         """
         entries = (DeltaEntry("干员甲", "好感", 5, 1, 6),)
-        ui_hooks.emit_delta(entries, source="test.delta", wait=True)
+        ui_hooks.emit_delta(entries, source="test.delta")
         plain, plain_drawn = self.take()
         ui_hooks.emit_delta(
             entries,
             source="test.delta",
-            wait=True,
             actors=(0, 7),
             location=PLACE,
             involves_player=True,
@@ -186,7 +182,7 @@ class EventStreamHookTest(FastTestCase):
         self.assertEqual(
             {e.meta.source for e in plain + tagged}, {"test.delta"}
         )
-        expected = [("WaitDraw", 0, "standard", "干员甲 好感：+5（1 → 6）\n")]
+        expected = [("NormalDraw", 0, "standard", "干员甲 好感：+5（1 → 6）\n")]
         self.assertEqual(plain_drawn, expected)
         self.assertEqual(tagged_drawn, expected)
 

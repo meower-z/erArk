@@ -61,7 +61,7 @@ class BookCase(FastTestCase):
         self.enterContext(
             mock.patch.dict(game_config.config_book_excerpt_list, EXCERPTS)
         )
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.drawn: list[Drawn] = []
         self.direct: list[Drawn] = []
         self.inside = False
@@ -78,14 +78,14 @@ class BookCase(FastTestCase):
         )
 
     def relay(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """记录收到的提示参数，置位回调标记并转发给 Tk 回调 callbacks.draw_notice。"""
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
         self.inside = True
         try:
             callbacks.draw_notice(
-                text, wait=wait, style=style, use_text_width=use_text_width
+                text, style=style, use_text_width=use_text_width
             )
         finally:
             self.inside = False
@@ -133,7 +133,7 @@ class FragmentTest(BookCase):
                 text = framed(rng.choice(EXCERPTS[book_id]))
                 random.seed(SEED)
                 library_service.draw_book_fragment(book_id)
-                self.assertEqual(self.notices, [(text, False, None, False)])
+                self.assertEqual(self.notices, [(text, None, False)])
                 self.assertEqual(
                     self.drawn, [("NormalDraw", 0, "standard", text)]
                 )
@@ -165,7 +165,7 @@ class TalkCallerTest(BookCase):
     def test_player_reading_shows_excerpt(self) -> None:
         """验证玩家执行 READ_BOOK 行为时经口上流程发出单条带边框摘录提示。"""
         self.talk(0, constant.Behavior.READ_BOOK)
-        self.assertEqual(self.notices, [(framed("独段"), False, None, False)])
+        self.assertEqual(self.notices, [(framed("独段"), None, False)])
 
     def test_other_cases_show_no_excerpt(self) -> None:
         """验证非玩家读书或玩家执行 SHARE_BLANKLY 行为时不发出摘录提示。"""

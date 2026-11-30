@@ -94,14 +94,14 @@ class EggNoticeTest(EggCase):
 
     def assert_notice(self, text: str) -> None:
         """
-        断言提示回调仅以 wait=False、style=None、use_text_width=True 收到一次 text。
+        断言提示回调仅以 style=None、use_text_width=True 收到一次 text。
         Keyword arguments:
         text -- str，预期的提示文本
         Return arguments:
         None -- 无返回值
         """
         self.notices.assert_called_once_with(
-            text, wait=False, style=None, use_text_width=True
+            text, style=None, use_text_width=True
         )
 
     def test_nurse_identify_keeps_fertilized_eggs(self) -> None:

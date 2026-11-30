@@ -63,8 +63,8 @@ SETTLE = "diplomacy_service.settle_all_country_infection_rate"
 
 type Drawn = tuple[str, float, str, str]
 """ 一次绘制的类名、宽度、样式名与文本。 """
-type Delta = tuple[tuple[DeltaEntry, ...], str, str | None, bool, bool]
-""" 一次 emit_delta 收到的变化项、来源、摘要文本、等待与宽度开关。 """
+type Delta = tuple[tuple[DeltaEntry, ...], str, str | None, bool]
+""" 一次 emit_delta 收到的变化项、来源、摘要文本与宽度开关。 """
 
 
 def build(
@@ -124,14 +124,11 @@ class DrawCase(FastTestCase):
         *,
         source: str,
         summary_text: str | None,
-        wait: bool,
         use_text_width: bool,
         **facts: object,
     ) -> None:
-        """记录一次数值变化回调收到的变化项、来源、摘要文本、等待与宽度开关，忽略 facts。"""
-        self.deltas.append(
-            (entries, source, summary_text, wait, use_text_width)
-        )
+        """记录一次数值变化回调收到的变化项、来源、摘要文本与宽度开关，忽略 facts。"""
+        self.deltas.append((entries, source, summary_text, use_text_width))
 
     def keep(self, now: draw.NormalDraw | draw.LineDraw) -> None:
         """记录一次绘制调用的类名、宽度、样式名与文本内容。"""
@@ -182,10 +179,13 @@ class DeltaProtocolTest(FastTestCase):
                 build(DeltaEntry, "甲", "声望", 1, unit=bad)
 
     def test_event_shapes(self) -> None:
-        """验证 DeltaEvent 的元数据、变化项元组、布尔开关与摘要文本校验。"""
+        """验证 DeltaEvent 的元数据、变化项元组、宽度开关与摘要文本校验，并拒绝 pause 参数。"""
         self.assertEqual(
             DeltaEvent(META, (ENTRY,), summary_text="\n").summary_text, "\n"
         )
+        for pause in (True, False):
+            with self.subTest(pause=pause), self.assertRaises(TypeError):
+                build(DeltaEvent, META, (ENTRY,), pause=pause)
         cases: list[tuple[tuple[object, ...], dict[str, object]]] = [
             ((None, (ENTRY,)), {}),
             ((META, ()), {}),
@@ -193,7 +193,6 @@ class DeltaProtocolTest(FastTestCase):
             ((META, (ENTRY, "甲")), {}),
             ((META, (ENTRY,)), {"summary_text": ""}),
             ((META, (ENTRY,)), {"summary_text": 1}),
-            ((META, (ENTRY,)), {"pause": 1}),
             ((META, (ENTRY,)), {"use_text_width": 1}),
         ]
         for args, kwargs in cases:
@@ -213,21 +212,21 @@ class DeltaAdapterTest(DrawCase):
         summary: str | None,
         text: str,
     ) -> None:
-        """遍历 pause 与 use_text_width 组合绘制 DeltaEvent，断言每次单条记录相符且无样式定义。"""
-        for pause, use_text_width in itertools.product((False, True), repeat=2):
-            with self.subTest(pause=pause, use_text_width=use_text_width):
+        """遍历 use_text_width 开关绘制 DeltaEvent，断言每次仅绘出一条 NormalDraw 且无样式定义。"""
+        for use_text_width in (False, True):
+            with self.subTest(use_text_width=use_text_width):
                 self.drawn.clear()
                 event = DeltaEvent(
                     META,
                     entries,
-                    pause=pause,
                     use_text_width=use_text_width,
                     summary_text=summary,
                 )
                 STREAM.render(event)
-                kind = "WaitDraw" if pause else "NormalDraw"
                 width = self.width if use_text_width else 0
-                self.assertEqual(self.drawn, [(kind, width, "standard", text)])
+                self.assertEqual(
+                    self.drawn, [("NormalDraw", width, "standard", text)]
+                )
         self.assertEqual(self.styles, {})
 
     def test_summary_text_draws_one_object(self) -> None:
@@ -261,7 +260,7 @@ class DeltaHookTest(DrawCase):
         """验证未登记回调时 emit_delta 不绘制，登记后转发显式与默认参数。验证 on_delta 返回原回调。"""
         self.enterContext(mock.patch.object(ui_hooks, "_deltas", []))
         entries = (ENTRY, DeltaEntry("乙", "感染率", 0.5, unit="%"))
-        ui_hooks.emit_delta(entries, source="t", summary_text="x", wait=True)
+        ui_hooks.emit_delta(entries, source="t", summary_text="x")
         self.assertEqual(self.drawn, [])
         record = self.record
         self.assertIs(ui_hooks.on_delta(record), record)
@@ -269,41 +268,37 @@ class DeltaHookTest(DrawCase):
             entries,
             source="s",
             summary_text="t",
-            wait=True,
             use_text_width=True,
         )
         ui_hooks.emit_delta(entries, source="d")
         self.assertEqual(
             self.deltas,
-            [
-                (entries, "s", "t", True, True),
-                (entries, "d", None, False, False),
-            ],
+            [(entries, "s", "t", True), (entries, "d", None, False)],
         )
         self.assertEqual(self.drawn, [])
 
     def test_tk_callback_draws_like_notice(self) -> None:
-        """验证经已登记的 Tk 回调，emit_delta 与 emit_notice 对相同文本绘制相同对象。"""
+        """验证经已登记的 Tk 回调，emit_delta 与 emit_notice 对相同文本绘制相同对象且拒绝 wait 参数。"""
         self.assertIn(callbacks.draw_delta, ui_hooks._deltas)
         text = "\n本周变化：1\n"
-        for wait, use_text_width in itertools.product((False, True), repeat=2):
-            with self.subTest(wait=wait, use_text_width=use_text_width):
+        for use_text_width in (False, True):
+            with self.subTest(use_text_width=use_text_width):
                 self.drawn.clear()
-                ui_hooks.emit_notice(
-                    text, wait=wait, use_text_width=use_text_width
-                )
+                ui_hooks.emit_notice(text, use_text_width=use_text_width)
                 notice = list(self.drawn)
                 self.drawn.clear()
                 ui_hooks.emit_delta(
                     (ENTRY,),
                     source="t",
                     summary_text=text,
-                    wait=wait,
                     use_text_width=use_text_width,
                 )
                 self.assertEqual(len(notice), 1)
                 self.assertEqual(self.drawn, notice)
         self.assertEqual(self.styles, {})
+        for wait in (True, False):
+            with self.subTest(wait=wait), self.assertRaises(TypeError):
+                build(ui_hooks.emit_delta, (ENTRY,), source="t", wait=wait)
 
 
 class SettlementParityTest(DrawCase):
@@ -326,13 +321,13 @@ class SettlementParityTest(DrawCase):
         self, text: str, entries: tuple[DeltaEntry, ...], source: str
     ) -> None:
         """
-        断言恰好绘制一条文本宽度的 standard 样式 NormalDraw。同时断言回调以 wait=False 收到相同文本与相同变化项。
+        断言恰好绘制一条文本宽度的 standard 样式 NormalDraw。同时断言回调收到相同文本、来源与变化项。
         断言通过后清空绘制与变化记录。
         """
         self.assertEqual(
             self.drawn, [("NormalDraw", self.width, "standard", text)]
         )
-        self.assertEqual(self.deltas, [(entries, source, text, False, True)])
+        self.assertEqual(self.deltas, [(entries, source, text, True)])
         self.drawn.clear()
         self.deltas.clear()
 
