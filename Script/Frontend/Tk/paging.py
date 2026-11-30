@@ -1,6 +1,7 @@
 """
-Tk 前端叙事分页的数据单元、队列上限与端口协议模块。
-本模块将叙事操作按换行切分为行单元，并定义分页器依赖的画布与应答端口协议。
+Tk 前端叙事分页的数据单元、队列上限、页面填充预算与端口协议模块。
+本模块提供叙事行单元切分函数与页面填充预算计算函数。
+本模块同时定义分页器依赖的画布与应答端口协议。
 """
 
 from collections.abc import Iterable, Sequence
@@ -25,6 +26,9 @@ from Script.Protocol import (
 
 QUEUE_LIMIT = 1024
 """分页器输出队列允许缓存的最大事件条数。"""
+
+PAGE_FILL_PERCENT = 85
+"""单页叙事填充上限占文本框可见高度的百分比，用于计算页面填充预算。"""
 
 type Shown = TextOp | ImageOp | ImageBatchOp
 
@@ -92,6 +96,20 @@ def units(ops: Iterable[NarrativeOp]) -> list[Item]:
                 items.append(op)
     cut()
     return items
+
+
+def page_budget(height: int) -> int:
+    """
+    按可见页高计算单页填充预算像素，结果不小于 1 像素。
+    分页器用该预算限制普通页绘制高度，并在未读内容超页时按该步长推进页偏移。
+    判断未读内容是否超出可见底边与是否固定视口时使用完整页高，使完全可见的内容在输入请求前不触发翻页停顿。
+
+    参数：
+    height (int) -- 文本框当前可见区域的垂直像素高度
+
+    返回值类型：int -- 单页填充预算像素值，取 `height * PAGE_FILL_PERCENT // 100` 与 1 中的较大值
+    """
+    return max(1, height * PAGE_FILL_PERCENT // 100)
 
 
 class Surface(Protocol):
