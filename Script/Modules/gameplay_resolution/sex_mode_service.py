@@ -198,9 +198,9 @@ def settle_instruct(behavior_id: str, then: str = "", judge: str = "") -> None:
 
 def _invite_refused(target_id: int, judge: str, text: str) -> bool:
     """
-    对目标角色执行一次邀请判定，失败时发出等待通知。
+    对目标角色执行一次邀请判定，失败时发出不等待确认的通知。
     通过 calculation_instuct_judege 判定时返回 False。
-    未通过时调用 ui_hooks.emit_notice(text, wait=True) 并返回 True。
+    未通过时调用 ui_hooks.emit_notice(text) 并返回 True。
     Keyword arguments:
     target_id -- int，受邀对象的角色编号
     judge -- str，传给指令判定的判定名称
@@ -210,7 +210,7 @@ def _invite_refused(target_id: int, judge: str, text: str) -> bool:
     """
     if instuct_judege.calculation_instuct_judege(0, target_id, judge)[0]:
         return False
-    ui_hooks.emit_notice(text, wait=True)
+    ui_hooks.emit_notice(text)
     return True
 
 

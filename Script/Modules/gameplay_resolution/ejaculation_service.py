@@ -396,7 +396,7 @@ def ejaculation_flow(
     part_type -- int，部位类型，0 为身体，1 为穿着服装，2 为浴场衣柜，3 为宿舍衣柜
     target_character_id -- int，目标角色编号，默认为 0（为 0 时取当前交互对象）
     draw_flag -- bool，为真时经 ui_hooks 的提示与分隔线接口输出换行、分隔线、换行、
-    按文本宽度排版的 semen 样式等待射精文本与两次换行，默认为 True
+    按文本宽度排版的 semen 样式射精文本（不等待确认）与两次换行，默认为 True
     soft_egg_id -- int，射在体外无壳卵上时的卵编号，默认为 -1（不射在卵上），
     未戴避孕套且非负时精液全部加到该卵并跳过部位污浊、精液流动、受精概率与射精部位记录
     Return arguments:
@@ -481,9 +481,7 @@ def ejaculation_flow(
         ui_hooks.emit_notice("\n")
         ui_hooks.emit_divider()
         ui_hooks.emit_notice("\n")
-        ui_hooks.emit_notice(
-            now_text, wait=True, style="semen", use_text_width=True
-        )
+        ui_hooks.emit_notice(now_text, style="semen", use_text_width=True)
         ui_hooks.emit_notice("\n")
         ui_hooks.emit_notice("\n")
 

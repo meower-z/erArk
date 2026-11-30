@@ -2418,7 +2418,6 @@ def character_pee(character_id: int) -> choice.Plan:
             _(
                 "尿意达到了极限的{0}实在无法继续憋下去，被迫当场尿了出来\n"
             ).format(character_data.name),
-            wait=True,
         )
     return plan
 
@@ -2574,7 +2573,7 @@ def character_help_buy_food(character_id: int) -> choice.Plan:
 
     # 如果和玩家位于同一地点，则输出提示信息
     if activity.position(character_id) == activity.position(0):
-        plan.draw(_("{0}打算去买饭\n").format(character_data.name), wait=False)
+        plan.draw(_("{0}打算去买饭\n").format(character_data.name))
     return plan
 
 
@@ -2595,7 +2594,7 @@ def character_help_make_food(character_id: int) -> choice.Plan:
 
     # 如果和玩家位于同一地点，则输出提示信息
     if activity.position(character_id) == activity.position(0):
-        plan.draw(_("{0}打算去做饭\n").format(character_data.name), wait=False)
+        plan.draw(_("{0}打算去做饭\n").format(character_data.name))
     return plan
 
 
@@ -2847,7 +2846,7 @@ def character_wear_to_locker(character_id: int) -> choice.Plan:
     plan.set("state", constant.CharacterStatus.STATUS_WEAR_TO_LOCKER)
     plan.set("behavior.duration", 10)
     if activity.position(character_id) == activity.position(0):
-        plan.draw(_("{0}脱成全裸了\n").format(character_data.name), wait=False)
+        plan.draw(_("{0}脱成全裸了\n").format(character_data.name))
     return plan
 
 
@@ -2865,7 +2864,7 @@ def character_locker_to_wear(character_id: int) -> choice.Plan:
     plan.set("state", constant.CharacterStatus.STATUS_LOCKER_TO_WEAR)
     plan.set("behavior.duration", 10)
     if activity.position(character_id) == activity.position(0):
-        plan.draw(_("{0}穿上了衣服\n").format(character_data.name), wait=False)
+        plan.draw(_("{0}穿上了衣服\n").format(character_data.name))
     # 如果有浴场或游泳娱乐flag则置0
     if plan.get("sp_flag.bathhouse_entertainment"):
         plan.set("sp_flag.bathhouse_entertainment", 0)
@@ -2919,9 +2918,7 @@ def character_get_shower_cloth_and_clean_locker(
     plan.set("state", constant.CharacterStatus.STATUS_PUT_SHOWER_CLOTH)
     plan.set("behavior.duration", 10)
     if activity.position(character_id) == activity.position(0):
-        plan.draw(
-            _("{0}换上了浴帽和浴巾\n").format(character_data.name), wait=False
-        )
+        plan.draw(_("{0}换上了浴帽和浴巾\n").format(character_data.name))
     return plan
 
 
@@ -3779,7 +3776,6 @@ def character_morning_salutation_1(character_id: int) -> choice.Plan:
         plan.set("sp_flag.morning_salutation", 2)
     plan.draw(
         _("\n{0}来进行早安问候了\n").format(character_data.name),
-        wait=True,
         style="gold_enrod",
     )
     return plan
@@ -3806,7 +3802,6 @@ def character_morning_salutation_2(character_id: int) -> choice.Plan:
         plan.set("sp_flag.morning_salutation", 2)
     plan.draw(
         _("\n{0}来进行早安问候了\n").format(character_data.name),
-        wait=True,
         style="gold_enrod",
     )
     return plan
@@ -3833,7 +3828,6 @@ def character_morning_salutation_3(character_id: int) -> choice.Plan:
         plan.set("sp_flag.morning_salutation", 2)
     plan.draw(
         _("\n{0}来进行早安问候了\n").format(character_data.name),
-        wait=True,
         style="gold_enrod",
     )
     return plan
@@ -3862,7 +3856,6 @@ def character_night_salutation_1(character_id: int) -> choice.Plan:
         plan.set("sp_flag.morning_salutation", 2)
     plan.draw(
         _("\n{0}来进行晚安问候了\n").format(character_data.name),
-        wait=True,
         style="gold_enrod",
     )
     return plan
@@ -3890,7 +3883,6 @@ def character_night_salutation_2(character_id: int) -> choice.Plan:
     plan.set("sp_flag.morning_salutation", 2)
     plan.draw(
         _("\n{0}来进行晚安问候了\n").format(character_data.name),
-        wait=True,
         style="gold_enrod",
     )
     return plan
@@ -3918,7 +3910,6 @@ def character_night_salutation_3(character_id: int) -> choice.Plan:
     plan.set("sp_flag.morning_salutation", 2)
     plan.draw(
         _("\n{0}来进行晚安问候了\n").format(character_data.name),
-        wait=True,
         style="gold_enrod",
     )
     return plan

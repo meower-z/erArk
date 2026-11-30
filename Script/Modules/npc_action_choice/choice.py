@@ -81,19 +81,14 @@ class Plan:
             raise ValueError(f"Plan.set 不能写 {path!r}")
         self._shadow[path] = value
 
-    def draw(
-        self, text: str, wait: bool = False, style: str | None = None
-    ) -> None:
+    def draw(self, text: str, style: str | None = None) -> None:
         """
         记下行动开始时显示的一段文字
         Keyword arguments:
         text -- 文字
-        wait -- 是否等玩家确认（WaitDraw），记在参数 say_wait
         style -- 文字样式，None 为默认，记在参数 say_style
         """
         self.intent["say"] = text
-        if wait:
-            self.arg("say_wait", True)
         if style is not None:
             self.arg("say_style", style)
 

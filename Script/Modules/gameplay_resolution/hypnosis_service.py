@@ -127,8 +127,9 @@ def evaluate_hypnosis_completion(character_id: int) -> int:
     判断并结算目标角色的催眠完成状态。
     先执行目标催眠素质获取检测，再将目标催眠深度与当前催眠类型所需深度比较。
     深度不足时经 ui_hooks.emit_notice 发出不等待确认的深度不足提示并返回 0。
-    深度达标且类型为 2 时，场景 close_type 不为 1 会发出等待确认的「不能锁门」提示并返回 0。
-    类型为 2 且场景可锁门时，未锁门则写入关门标志并发出等待确认的「已锁门」提示，随后记录 air_hypnosis_position。
+    深度达标且类型为 2 时，场景 close_type 不为 1 会发出不等待确认的「不能锁门」提示并返回 0。
+    类型为 2 且场景可锁门时，未锁门则写入关门标志并发出不等待确认的「已锁门」提示，
+    随后记录 air_hypnosis_position。
     类型为 1 或 2 完成时会清空催眠行为模式并将 unconscious_h 设为类型编号加 3。
     完成判定通过时返回 1。
     Keyword arguments:
@@ -149,16 +150,14 @@ def evaluate_hypnosis_completion(character_id: int) -> int:
             now_scene_data = constant.scene_data[now_scene_str]
             if now_scene_data.close_type != 1:
                 ui_hooks.emit_notice(
-                    _("\n当前地点不能锁门，无法进行空气催眠\n"), wait=True
+                    _("\n当前地点不能锁门，无法进行空气催眠\n")
                 )
                 return 0
             elif scene_state.close_flag(now_scene_str) == 0:
                 scene_state.set_close_flag(
                     now_scene_str, now_scene_data.close_type
                 )
-                ui_hooks.emit_notice(
-                    _("\n为了防止有人打扰，将门锁上了\n"), wait=True
-                )
+                ui_hooks.emit_notice(_("\n为了防止有人打扰，将门锁上了\n"))
             player_ability.set(0, air_hypnosis_position=activity.position(0))
         if now_hypnosis_type == 1 or now_hypnosis_type == 2:
             hypnosis_state.clear_hypnosis_behavior_mode(character_id)
@@ -172,7 +171,7 @@ def evaluate_hypnosis_completion(character_id: int) -> int:
             hypnosis_degree_need,
             game_config.config_hypnosis_type[now_hypnosis_type].name,
         )
-        ui_hooks.emit_notice(draw_text, wait=False)
+        ui_hooks.emit_notice(draw_text)
         return 0
 
 

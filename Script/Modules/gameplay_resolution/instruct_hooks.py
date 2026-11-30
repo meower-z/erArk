@@ -188,7 +188,7 @@ def show_official_result(
 ) -> None:
     """
     调用 official_prompt.result_text 构造公务事件选项的结算结果文本。
-    文本非 None 时，以 wait=True 与 use_text_width=True 经 ui_hooks.emit_notice 发出提示。
+    文本非 None 时，以不等待确认与 use_text_width=True 经 ui_hooks.emit_notice 发出提示。
     文本为 None 时不发出提示。
     未在 ui_hooks 登记提示回调时，ui_hooks.emit_notice 不执行操作。
     Keyword arguments:
@@ -203,7 +203,7 @@ def show_official_result(
         uid, character_id, partner_id, option_index
     )
     if text is not None:
-        ui_hooks.emit_notice(text, wait=True, use_text_width=True)
+        ui_hooks.emit_notice(text, use_text_width=True)
 
 
 def choose_sex_position(sex_type: int, change_position: bool) -> None:

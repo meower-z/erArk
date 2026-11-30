@@ -156,7 +156,8 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
     并保留原移动来源与最终目标。
     同时写入状态，仅在意图指定 target 时更新交互对象。
     随后写入 fields 并在含 move 时执行移动。
-    意图含 say 时经 ui_hooks.emit_notice 发出提示，其中 say_wait 为真时等待确认、say_style 为字符串时用作样式。
+    意图含 say 时经 ui_hooks.emit_notice 发出不等待确认的提示，
+    args 中的 say_style 为字符串时用作样式，say_wait 键会被忽略。
     角色为玩家时经 ui_hooks.switch_panel 切换面板，args 的 open_map 为真时切到地图面板，否则切到场景主面板。
     Keyword arguments:
     who -- int，角色 id
@@ -198,9 +199,7 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
         args = chosen.get("args", {})
         style = args.get("say_style")
         ui_hooks.emit_notice(
-            say,
-            wait=bool(args.get("say_wait")),
-            style=style if isinstance(style, str) else None,
+            say, style=style if isinstance(style, str) else None
         )
     if who == 0:
         ui_hooks.switch_panel(

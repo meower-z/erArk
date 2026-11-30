@@ -162,9 +162,7 @@ def settle_assembly_line(
                 now_text += "\n"
                 return_text += now_text
                 if draw_flag:
-                    ui_hooks.emit_notice(
-                        now_text, wait=True, use_text_width=True
-                    )
+                    ui_hooks.emit_notice(now_text, use_text_width=True)
 
         production.set_line(
             "assembly", assembly_line_id, hour=game_time.now().hour
@@ -178,9 +176,7 @@ def settle_assembly_line(
         ).format(hospital_bed_modules, hospital_bed_modules * 3)
         return_text += hospital_bed_modules_text
         if draw_flag:
-            ui_hooks.emit_notice(
-                hospital_bed_modules_text, wait=True, use_text_width=True
-            )
+            ui_hooks.emit_notice(hospital_bed_modules_text, use_text_width=True)
 
     if extra_warehouse_modules > 0:
         warehouse.set_extra_modules(
@@ -192,7 +188,7 @@ def settle_assembly_line(
         return_text += extra_warehouse_modules_text
         if draw_flag:
             ui_hooks.emit_notice(
-                extra_warehouse_modules_text, wait=True, use_text_width=True
+                extra_warehouse_modules_text, use_text_width=True
             )
 
     return un_normal, return_text
