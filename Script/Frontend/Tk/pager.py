@@ -19,6 +19,7 @@ from Script.Frontend.Tk.paging import (
     Panel,
     Responder,
     Surface,
+    page_budget,
     units,
 )
 from Script.Protocol import (
@@ -265,7 +266,7 @@ class Pager:
         height = self._surface.height()
         self.gate.accepted()
         if height is not None and self._unconfirmed() > height:
-            self._offset += height
+            self._offset += page_budget(height)
             if self._unconfirmed() > height:
                 self._hold()
                 return
@@ -352,9 +353,8 @@ class Pager:
         if height is not None:
             if not surface.visible():
                 self._confirm()
-            elif (
-                self._unconfirmed() > 0
-                and surface.measure(item.ops) - self._offset > height
+            elif self._unconfirmed() > 0 and (
+                surface.measure(item.ops) - self._offset > page_budget(height)
             ):
                 self._hold()
                 return False
