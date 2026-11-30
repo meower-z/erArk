@@ -2,7 +2,7 @@
 外勤委托与角色行为提示出口测试
 ==============================
 - 外勤委托提示：验证新载具奖励提示与委托完成汇总提示经 ui_hooks 发出并由 Tk 回调绘制。
-- 结算后的停顿：验证角色状态结算后的停顿提示按玩家身份与干员停顿设置经 ui_hooks 发出并绘制。
+- 角色状态结算：验证 judge_character_status 仅在结算文本非空时派发结算文本，且不经 ui_hooks 发出提示。
 """
 
 import datetime
@@ -29,9 +29,9 @@ COMMISSION = 2
 REWARD_RESOURCE = 11
 """ 2 号测试委托所发放奖励的资源编号（11）。 """
 NPC = 1
-""" 停顿测试使用的非玩家角色编号（1）。 """
+""" 角色状态结算测试使用的非玩家角色编号（1）。 """
 PAUSE_SETTING = 19
-""" 控制干员显示文本与结算数据时是否停顿的绘制设置索引（19）。 """
+""" 停用的结算停顿绘制设置编号（19）。旧设置中可能仍存有该键。 """
 
 type Notice = tuple[str, bool, str | None, bool]
 """ 一条提示的参数元组类型，依次为文本、是否等待确认、样式名与是否按文本宽度排版。 """
@@ -135,7 +135,7 @@ class CommissionNoticeTest(NoticeCase):
         text = _("\n获得了一辆新的载具：{0}\n").format(
             game_config.config_vehicle[NEW_VEHICLE].name
         )
-        self.assert_notices((text, True, "gold_enrod", True))
+        self.assert_notices((text, False, "gold_enrod", True))
         self.assertEqual(commission.vehicles()[NEW_VEHICLE][0], 1)
 
     def test_finish_summary_notice(self) -> None:
@@ -152,12 +152,12 @@ class CommissionNoticeTest(NoticeCase):
             game_config.config_commission[COMMISSION].name,
             f"{game_config.config_resouce[REWARD_RESOURCE].name}:10 ",
         )
-        self.assert_notices((text, True, "gold_enrod", True))
+        self.assert_notices((text, False, "gold_enrod", True))
         self.assertIn(COMMISSION, commission.finished())
 
 
-class BehaviorPauseTest(NoticeCase):
-    """验证 judge_character_status 结算后的停顿提示在玩家、干员与空结算下的行为。"""
+class BehaviorSettleTest(NoticeCase):
+    """验证 judge_character_status 在玩家、干员与空结算下的结算文本派发与无提示行为。"""
 
     def setUp(self) -> None:
         """创建非玩家角色并记录结算文本回调输出。同时打桩事件处理返回 None 与行为结算返回预设文本。"""
@@ -197,22 +197,16 @@ class BehaviorPauseTest(NoticeCase):
                 character_behavior.judge_character_status(character_id), 1
             )
 
-    def test_player_always_pauses(self) -> None:
-        """验证绘制设置 19 关闭时，玩家结算仍派发一次结算文本并发出一次停顿提示。"""
-        self.settle(0, 0)
-        self.assertEqual(self.drawn_texts, ["数值变化"])
-        self.assert_notices(("\n", True, None, True))
-
-    def test_npc_pause_follows_setting(self) -> None:
-        """验证非玩家角色在绘制设置 19 关闭时无停顿、开启时停顿一次。两次结算均派发结算文本。"""
-        self.settle(NPC, 0)
+    def test_settlement_emits_no_notice(self) -> None:
+        """验证玩家与非玩家角色在 draw_setting 存有停用键 19（值为 0 或 1）时均派发结算文本，且不发出提示。"""
+        cases = ((0, 0), (0, 1), (NPC, 0), (NPC, 1))
+        for character_id, pause in cases:
+            self.settle(character_id, pause)
+        self.assertEqual(self.drawn_texts, ["数值变化"] * len(cases))
         self.assert_notices()
-        self.settle(NPC, 1)
-        self.assertEqual(self.drawn_texts, ["数值变化"] * 2)
-        self.assert_notices(("\n", True, None, True))
 
-    def test_empty_settlement_skips_pause(self) -> None:
-        """验证结算文本为空字符串时，即使玩家开启绘制设置 19 也不派发文本且不发出停顿提示。"""
+    def test_empty_settlement_skips_text(self) -> None:
+        """验证结算文本为空字符串且 draw_setting 存有停用键 19（值为 1）时，玩家结算不派发文本也不发出提示。"""
         self.settle_text = ""
         self.settle(0, 1)
         self.assertEqual(self.drawn_texts, [])

@@ -211,7 +211,7 @@ class DoorNoticeTest(HookCase):
         self.assertEqual(self.walk(), "open")
         text = _("\n  ●你拿出了该楼层的复制钥匙，悄悄打开了门\n\n")
         self.assert_notices(
-            lock_notice(), (text, True, None, False), dividers=("-",)
+            lock_notice(), (text, False, None, False), dividers=("-",)
         )
         self.assertEqual(scene_state.close_flag(path_str(DORM)), 0)
 
@@ -221,7 +221,7 @@ class DoorNoticeTest(HookCase):
         self.assertEqual(self.walk(), "open")
         text = _("\n  ●你拿出了一次性万能钥匙，悄悄打开了门\n\n")
         self.assert_notices(
-            lock_notice(), (text, True, None, False), dividers=("-",)
+            lock_notice(), (text, False, None, False), dividers=("-",)
         )
         self.assertEqual(inventory.items(0)[MASTER_KEY], 0)
         self.assertEqual(scene_state.close_flag(path_str(DORM)), 0)
@@ -325,13 +325,13 @@ def lock_notice() -> Notice:
     """
     构造玩家走向锁着的 102 号宿舍门前时，进门判定经 ui_hooks 发出的门锁提醒参数元组。
     Return arguments:
-    Notice -- 按配置文本宽度排版的等待型门锁提醒参数元组
+    Notice -- 按配置文本宽度排版且不等待确认的门锁提醒参数元组
     """
     name = constant.scene_data[path_str(DORM)].scene_name
     text = _(
         "\n  ●目标移动房间——{0}，当前门是锁着的，需要钥匙或其他方法进入\n"
     ).format(name)
-    return (text, True, None, True)
+    return (text, False, None, True)
 
 
 def path_str(path: list[str]) -> str:

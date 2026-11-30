@@ -8,6 +8,7 @@
 - settings.json 来回：写出的设置（含玩家的面板选择）在新进程（全局对象还没建）里装回来时完全一样；
   还没有这个文件时，第一次装取 normal_config 上此刻的设置。
 - 读档交来存档里的面板选择：settings.json 里还没有面板选择时收下一次，之后读别的存档不改；文件里已有时不收。
+- 停用的 19 号绘制项不出现在界面与默认设置中。旧设置文件与旧存档中的该值仍能载入保留。
 - 调试面板改时钟只调用一次 reset_state：时钟、ticked 换成新时刻；往后跳过 0 点时 settled_day 不变（新的一天还要结算），
   往前跳时 settled_day 是新时刻的那一天。
 """
@@ -24,11 +25,14 @@ from Script.Core import game_type
 from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import actions, debug_world_service
+from Script.Modules.gameplay_resolution import system_setting_service
 from Script.Modules.save_load import settings
 from tests.fast.base import FastTestCase
 
 START = game_time.to_game_time(datetime.datetime(2020, 12, 22, 10, 0))
 """ 起始游戏时间 """
+RETIRED_DRAW = 19
+""" 停用的结算停顿绘制设置编号（19），可能仍存于旧设置文件与旧存档 """
 
 
 def empty_game(clock: int = 0) -> core.GameState:
@@ -213,6 +217,62 @@ class SettingsFileRoundTrip(SettingsTestCase):
         settings.install()
         self.assertIsNot(normal_config.system_setting, from_save)
         self.assertEqual(vars(normal_config.system_setting), vars(from_save))
+
+
+class RetiredPauseSetting(SettingsTestCase):
+    """停用的结算停顿绘制设置与旧数据兼容"""
+
+    def test_not_offered(self) -> None:
+        """绘制设置界面列表不含 19 号并包含 18 与 20 号。默认绘制设置字典也不含 19 号"""
+        shown = [
+            row.cid
+            for row in system_setting_service.option_rows(
+                system_setting_service.Kind.DRAW
+            )
+        ]
+        self.assertNotIn(RETIRED_DRAW, shown)
+        self.assertIn(RETIRED_DRAW - 1, shown)
+        self.assertIn(RETIRED_DRAW + 1, shown)
+        self.assertNotIn(
+            RETIRED_DRAW,
+            attr_calculation.get_system_setting_zero().draw_setting,
+        )
+
+    def test_old_file_value_loads(self) -> None:
+        """存有 19 号与改过 18、20 号的 settings.json 在新进程原样载入。生成绘制行后再写盘文本不变"""
+        settings.install()
+        draw = normal_config.system_setting.draw_setting
+        neighbours = {
+            RETIRED_DRAW - 1: draw[RETIRED_DRAW - 1] + 5,
+            RETIRED_DRAW + 1: draw[RETIRED_DRAW + 1] + 1,
+        }
+        draw.update(neighbours)
+        draw[RETIRED_DRAW] = 1
+        settings.save()
+        with open(self.path, encoding="utf-8") as setting_file:
+            written = setting_file.read()
+        self.fresh_process()
+        settings.install()
+        draw = normal_config.system_setting.draw_setting
+        self.assertEqual({cid: draw[cid] for cid in neighbours}, neighbours)
+        self.assertEqual(draw[RETIRED_DRAW], 1)
+        system_setting_service.option_rows(system_setting_service.Kind.DRAW)
+        settings._saved = None
+        settings.save()
+        with open(self.path, encoding="utf-8") as setting_file:
+            self.assertEqual(setting_file.read(), written)
+
+    def test_old_save_value_adopted(self) -> None:
+        """尚无 settings.json 时收下含 draw_setting[19]=1 的旧存档后，全局 draw_setting 为默认项加该项"""
+        settings.install()
+        default = dict(normal_config.system_setting.draw_setting)
+        from_save = attr_calculation.get_system_setting_zero()
+        from_save.draw_setting[RETIRED_DRAW] = 1
+        settings.adopt(from_save, {})
+        self.assertEqual(
+            normal_config.system_setting.draw_setting,
+            {**default, RETIRED_DRAW: 1},
+        )
 
 
 class DebugClockEdit(SettingsTestCase):

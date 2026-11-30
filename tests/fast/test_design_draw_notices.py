@@ -155,7 +155,7 @@ class DesignNoticeTest(FastTestCase):
     def test_mark_notice(self) -> None:
         """
         验证类型 0 状态的累计计数达到 20 时，mark_effect 将能力 13（快乐刻印）升至 2 级
-        并发出一条等待确认的结算提示。
+        并发出一条不等待确认的结算提示。
         """
         happy = next(
             sid
@@ -167,19 +167,22 @@ class DesignNoticeTest(FastTestCase):
         second_behavior.mark_effect(TARGET, game_type.CharacterStatusChange())
         self.assertEqual(abilities.ability(TARGET)[13], 2)
         text = _("在快乐刻印的影响下，{0}的欲望提升至3级\n").format(NAME)
-        self.assert_notice((text + "\n", True, None, False))
+        self.assert_notice((text + "\n", False, None, False))
 
     def test_recover_notice(self) -> None:
-        """验证交互对象的 unconscious_h 为 1 时，recover_from_unconscious_h 按文本宽度发出一条等待确认的恢复提示。"""
+        """
+        验证交互对象的 unconscious_h 为 1 时，
+        recover_from_unconscious_h 按文本宽度发出一条不等待确认的恢复提示。
+        """
         activity.set_target(0, TARGET)
         flags.set(TARGET, unconscious_h=1)
         handle_npc_ai_in_h.recover_from_unconscious_h(0)
         text = _("\n{0}从无意识状态中恢复过来\n").format(NAME)
-        self.assert_notice((text, True, None, True))
+        self.assert_notice((text, False, None, True))
 
     def test_noise_wake_notice(self) -> None:
-        """验证目标角色的 unconscious_h 为 2 时，wake_by_noise 按文本宽度发出一条等待确认的唤醒提示。"""
+        """验证目标角色的 unconscious_h 为 2 时，wake_by_noise 按文本宽度发出一条不等待确认的唤醒提示。"""
         flags.set(TARGET, unconscious_h=2)
         handle_npc_ai_in_h.wake_by_noise(0, TARGET)
         text = _("\n{0}被{1}的动静吵醒了\n").format(NAME, PLAYER)
-        self.assert_notice((text, True, None, True))
+        self.assert_notice((text, False, None, True))

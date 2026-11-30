@@ -129,7 +129,7 @@ class BasementNoticeTest(FastTestCase):
     def test_trade_notice_keeps_default_width(self) -> None:
         """
         打桩其余每日结算步骤后，贸易波动返回空列表时 update_base_resouce_newday 不发出提示。
-        贸易波动返回两条记录时，函数发出一条默认宽度的等待型贸易部结算提示。
+        贸易波动返回两条记录时，函数按默认宽度发出一条不等待确认的贸易部结算提示。
         """
         for module, attr in NEW_DAY_STEPS:
             self.enterContext(mock.patch.object(module, attr))
@@ -144,7 +144,7 @@ class BasementNoticeTest(FastTestCase):
         self.assert_notice(
             (
                 "\n" + _("○贸易部结算：\n") + "  · 甲\n  · 乙\n",
-                True,
+                False,
                 None,
                 False,
             )
@@ -152,27 +152,27 @@ class BasementNoticeTest(FastTestCase):
 
     def test_milk_notices(self) -> None:
         """
-        冰箱存入 30ml 母乳时，settle_milk 按文本宽度发出一条等待型转化提示。
+        冰箱存入 30ml 母乳时，settle_milk 按文本宽度发出一条不等待确认的转化提示。
         再存入等同仓库容量的母乳时，settle_milk 将鲜母乳库存截断至上限，
-        并按文本宽度依次发出转化与超限两条等待型提示。
+        并按文本宽度依次发出转化与超限两条不等待确认的提示。
         """
         capacity = warehouse.capacity()
         fridge.add(fridge.MILK, 0, 30)
         basement.settle_milk()
         convert = _("\n今日共有{0}ml母乳未使用，已全部转化为【鲜母乳】\n")
-        self.assert_notice((convert.format(30), True, None, True))
+        self.assert_notice((convert.format(30), False, None, True))
         self.drawn.clear()
         self.notices.clear()
         fridge.add(fridge.MILK, 0, capacity)
         basement.settle_milk()
         self.assertEqual(warehouse.amount(31), capacity)
         self.assert_notice(
-            (convert.format(capacity), True, None, True),
+            (convert.format(capacity), False, None, True),
             (
                 _("\n由于仓库容量不足，【鲜母乳】已达上限数量{0}\n").format(
                     capacity
                 ),
-                True,
+                False,
                 None,
                 True,
             ),
@@ -180,15 +180,15 @@ class BasementNoticeTest(FastTestCase):
 
     def test_semen_notices(self) -> None:
         """
-        当日精液计数为 40ml 时，settle_semen 按文本宽度发出一条等待型转化提示。
+        当日精液计数为 40ml 时，settle_semen 按文本宽度发出一条不等待确认的转化提示。
         矿石病药材库存已达上限后再结算 40ml 时，settle_semen 将该库存截断至上限，
-        并按文本宽度依次发出转化与超限两条等待型提示。
+        并按文本宽度依次发出转化与超限两条不等待确认的提示。
         """
         capacity = warehouse.capacity()
         convert = _("\n今日共射出{0}ml精液，已全部转化为【矿石病药材】\n")
         tallies.set(tallies.SEMEN, 40)
         basement.settle_semen()
-        self.assert_notice((convert.format(40), True, None, True))
+        self.assert_notice((convert.format(40), False, None, True))
         self.drawn.clear()
         self.notices.clear()
         warehouse.set(12, capacity)
@@ -196,12 +196,12 @@ class BasementNoticeTest(FastTestCase):
         basement.settle_semen()
         self.assertEqual(warehouse.amount(12), capacity)
         self.assert_notice(
-            (convert.format(40), True, None, True),
+            (convert.format(40), False, None, True),
             (
                 _("\n由于仓库容量不足，【矿石病药材】已达上限数量{0}\n").format(
                     capacity
                 ),
-                True,
+                False,
                 None,
                 True,
             ),
@@ -210,7 +210,7 @@ class BasementNoticeTest(FastTestCase):
     def test_office_work_notice(self) -> None:
         """
         打桩动力结算返回 (0.0, "") 且待处理公务量为 10**6 时，
-        settle_office_work 按文本宽度发出一条包含 1000000.0 与 50% 的等待型公务结算提示。
+        settle_office_work 按文本宽度发出一条不等待确认的公务结算提示，正文包含 1000000.0 与 50%。
         """
         self.enterContext(
             mock.patch.object(
@@ -224,7 +224,7 @@ class BasementNoticeTest(FastTestCase):
                 _("\n今日剩余待处理公务量为{0:.1f}，").format(10**6)
                 + _("且各区块设施运行基本正常，")
                 + _("因此今日罗德岛的各设施的总效率为{0}%\n").format(50),
-                True,
+                False,
                 None,
                 True,
             )
@@ -233,7 +233,7 @@ class BasementNoticeTest(FastTestCase):
     def test_pink_certificate_notice(self) -> None:
         """
         总好感度为 250 且陷落凭证分别为 0 与 30 时，
-        settle_pink_certificate 按文本宽度发出等待型提示，且仅在陷落凭证为 30 时附带陷落行。
+        settle_pink_certificate 按文本宽度发出不等待确认的提示，且仅在陷落凭证为 30 时附带陷落行。
         """
         head = _("\n今日全角色总好感度上升为：{0}，折合为 {1} 粉红凭证\n")
         for fallen, tail in (
@@ -247,13 +247,13 @@ class BasementNoticeTest(FastTestCase):
                 tallies.set(tallies.FALLEN, fallen)
                 basement.settle_pink_certificate()
                 self.assert_notice(
-                    (head.format(250, 2) + tail, True, None, True)
+                    (head.format(250, 2) + tail, False, None, True)
                 )
 
     def test_todo_notice(self) -> None:
         """
         打桩供电为 0.0、耗电为 10.0 且其余待办项为空时，待办开关为 0 则 draw_todo 不发出提示。
-        待办开关设为 1 时，draw_todo 按文本宽度发出一条 gold_enrod 样式的等待型供电不足提示。
+        待办开关设为 1 时，draw_todo 按文本宽度发出一条 gold_enrod 样式、不等待确认的供电不足提示。
         """
         for name, value in (
             ("power_generation", 0.0),
@@ -283,7 +283,7 @@ class BasementNoticeTest(FastTestCase):
         self.assert_notice(
             (
                 "\n" + _("  当前供电不足，可能影响基地正常运转\n"),
-                True,
+                False,
                 "gold_enrod",
                 True,
             )
