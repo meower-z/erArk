@@ -159,9 +159,11 @@ class EventStreamAdapter:
         self._seq += 1
         return meta
 
+    @io_init.channel("narrative")
     def render(self, event: NarrativeEvent | SceneBreak | DeltaEvent) -> None:
         """
-        在绘制前后各调用一次 io_init.flush，经 LineDraw、NormalDraw 或 WaitDraw 输出单条事件。
+        在 io_init.channel("narrative") 叙事输出作用域内输出单条事件。
+        在绘制前后各调用一次 io_init.flush，经 LineDraw、NormalDraw 或 WaitDraw 完成绘制。
         绘制前的刷出结束前置缓冲输出。
         绘制后的刷出将本条事件送达协议端口。
         数值变化事件先转为不指定样式的单段落叙事事件。

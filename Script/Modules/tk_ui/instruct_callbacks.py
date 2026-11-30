@@ -11,7 +11,14 @@ select_condom 在调用时导入 condom_panel。
 from types import FunctionType
 
 from Script.Config import normal_config
-from Script.Core import constant, flow_handle, get_text, py_cmd, text_handle
+from Script.Core import (
+    constant,
+    flow_handle,
+    get_text,
+    io_init,
+    py_cmd,
+    text_handle,
+)
 from Script.Modules.gameplay_resolution import instruct_hooks, sex_mode_service
 from Script.Modules.tk_ui import choice_prompts, player_pick
 from Script.Protocol.modal_prompts import ChoicePrompt
@@ -250,7 +257,8 @@ def choose_sex_mode(prompt: ChoicePrompt) -> str:
 
 def select_condom(mode: str) -> dict[str, object] | None:
     """
-    在调用时导入 condom_panel，并以当前文本宽度和 mode 调用 Condom_Select_Panel.draw。
+    在调用时导入 condom_panel，并在 io_init.channel("panel") 作用域内运行避孕套选择面板。
+    本函数以当前文本宽度与 mode 构造 Condom_Select_Panel 并调用其 draw 方法。
     Keyword arguments:
     mode -- str，避孕套面板操作类型，可选 hang、take_back、drink 或 squeeze
     Return arguments:
@@ -258,7 +266,8 @@ def select_condom(mode: str) -> dict[str, object] | None:
     """
     from Script.UI.Panel import condom_panel
 
-    return condom_panel.Condom_Select_Panel(width, mode).draw()
+    with io_init.channel("panel"):
+        return condom_panel.Condom_Select_Panel(width, mode).draw()
 
 
 instruct_hooks.on_prompts(select_condom)
