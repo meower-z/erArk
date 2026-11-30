@@ -21,7 +21,7 @@ _: FunctionType = get_text._
 def handle_drug_use_effect(character_id: int, drug_id: int) -> None:
     """
     按药物编号对目标角色结算药物使用效果。
-    结算结果以 gold_enrod 样式经 ui_hooks.emit_notice 发出并等待确认。
+    结算结果以 gold_enrod 样式经 ui_hooks.emit_notice 发出，不等待确认。
     Keyword arguments:
     character_id -- int，目标角色编号
     drug_id -- int，药物编号
@@ -192,4 +192,4 @@ def handle_drug_use_effect(character_id: int, drug_id: int) -> None:
         text += _("{0}失去了【成长停滞】，她会继续正常成长\n").format(
             character_data.name
         )
-    ui_hooks.emit_notice(text, wait=True, style="gold_enrod")
+    ui_hooks.emit_notice(text, style="gold_enrod")

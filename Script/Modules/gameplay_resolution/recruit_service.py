@@ -67,7 +67,7 @@ def repair_recruit_lines() -> None:
 def can_recruit() -> bool:
     """
     检查当前是否可以接收待确认干员，不写入游戏状态。
-    宿舍已满时经 ui_hooks.emit_notice 以等待确认、gold_enrod 样式与配置文本宽度发出宿舍不足提示。
+    宿舍已满时经 ui_hooks.emit_notice 以 gold_enrod 样式与配置文本宽度发出宿舍不足提示，不等待确认。
     宿舍有空位时按待确认集合是否非空返回布尔值。
     Return arguments:
     bool -- 宿舍有空位且存在待确认干员时返回 True，否则返回 False
@@ -75,7 +75,6 @@ def can_recruit() -> bool:
     if roster.count() >= facility.people_max():
         ui_hooks.emit_notice(
             _("\n\n   ※ 空余宿舍不足，无法招募 ※\n\n"),
-            wait=True,
             style="gold_enrod",
             use_text_width=True,
         )
@@ -86,7 +85,7 @@ def can_recruit() -> bool:
 def recruit_new_chara() -> bool:
     """
     接收一名待确认干员加入罗德岛。
-    宿舍已满时经 ui_hooks.emit_notice 以等待确认、gold_enrod 样式与配置文本宽度发出宿舍不足提示。
+    宿舍已满时经 ui_hooks.emit_notice 以 gold_enrod 样式与配置文本宽度发出宿舍不足提示，不等待确认。
     有待确认干员时任意弹出一名建档入编，发出同类样式招募成功提示，再结算招募类型成就。
     Return arguments:
     bool -- 成功接收干员返回 True，宿舍已满或无待确认返回 False（无待确认时不发提示）
@@ -98,7 +97,7 @@ def recruit_new_chara() -> bool:
     if roster.count() >= facility.people_max():
         notice_text += _("\n\n   ※ 空余宿舍不足，无法招募 ※\n\n")
         ui_hooks.emit_notice(
-            notice_text, wait=True, style="gold_enrod", use_text_width=True
+            notice_text, style="gold_enrod", use_text_width=True
         )
         return False
 
@@ -111,7 +110,7 @@ def recruit_new_chara() -> bool:
             character_data.name
         )
         ui_hooks.emit_notice(
-            notice_text, wait=True, style="gold_enrod", use_text_width=True
+            notice_text, style="gold_enrod", use_text_width=True
         )
         achievement_service.settle_and_notify(_("招募"))
         return True
@@ -169,7 +168,7 @@ def update_recruit() -> None:
     结算进度满 100 的招募线，清零进度后经 line_lead 取有效主专员并调用 line_candidates 筛选候选。
     有候选时随机抽一名加入待确认，命中受邀访客则清空邀请，并发出 gold_enrod 提示。
     无候选时发出 warning 样式失败提示，并将该线策略设为 11。
-    提示均经 ui_hooks.emit_notice 发出，等待确认且使用配置文本宽度。
+    上述提示均经 ui_hooks.emit_notice 按配置文本宽度发出，不等待确认。
     Return arguments:
     None -- 无返回值
     """
@@ -200,7 +199,6 @@ def update_recruit() -> None:
                     visitor.set_invite(0)
                 ui_hooks.emit_notice(
                     notice_text,
-                    wait=True,
                     style="gold_enrod",
                     use_text_width=True,
                 )
@@ -209,7 +207,7 @@ def update_recruit() -> None:
                     "\n\n   ※ 当前招募策略无可招募npc，招募失败，已自动停止招募，请调整招募策略 ※\n\n"
                 )
                 ui_hooks.emit_notice(
-                    notice_text, wait=True, style="warning", use_text_width=True
+                    notice_text, style="warning", use_text_width=True
                 )
                 recruit.set_line(recruit_line_id, strategy=11)
 

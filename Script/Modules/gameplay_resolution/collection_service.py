@@ -25,14 +25,14 @@ def collapse_collection() -> None:
     收起临时服装收藏品并写入永久收藏。
     函数依次处理 npc_panties_tem 与 npc_socks_tem，跳过角色 0 与不在服装模板表中的编号，
     将有效服装名称追加到对应的永久收藏字典并清空该临时字典。
-    函数通过 ui_hooks.emit_notice 按文本宽度发出等待确认的开始与结束提示、每条新增藏品的空提示以及不等待确认的汇总提示。
+    函数通过 ui_hooks.emit_notice 按文本宽度发出开始、每条新增藏品的空文本、汇总与结束提示，均不等待确认。
     末尾调用 achievement_service.settle_and_notify 结算收藏服装类型成就。
     Keyword arguments:
     无
     Return arguments:
     None -- 无返回值，直接更新玩家收藏品并触发成就结算
     """
-    ui_hooks.emit_notice(_("\n开始摆放藏品\n"), wait=True, use_text_width=True)
+    ui_hooks.emit_notice(_("\n开始摆放藏品\n"), use_text_width=True)
     now_draw_text = ""
 
     panties_tem = player_collection.get("npc_panties_tem")
@@ -49,7 +49,7 @@ def collapse_collection() -> None:
                 now_draw_text += _("增加了藏品：{0}的{1}\n").format(
                     identity.of(npc_id).name, pan_name
                 )
-                ui_hooks.emit_notice("", wait=False, use_text_width=True)
+                ui_hooks.emit_notice("", use_text_width=True)
         player_collection.update(npc_panties=npc_panties, npc_panties_tem={})
 
     socks_tem = player_collection.get("npc_socks_tem")
@@ -66,11 +66,11 @@ def collapse_collection() -> None:
                 now_draw_text += _("增加了藏品：{0}的{1}\n").format(
                     identity.of(npc_id).name, socks_name
                 )
-                ui_hooks.emit_notice("", wait=False, use_text_width=True)
+                ui_hooks.emit_notice("", use_text_width=True)
         player_collection.update(npc_socks=npc_socks, npc_socks_tem={})
 
-    ui_hooks.emit_notice(now_draw_text, wait=False, use_text_width=True)
-    ui_hooks.emit_notice(_("\n摆放藏品结束\n"), wait=True, use_text_width=True)
+    ui_hooks.emit_notice(now_draw_text, use_text_width=True)
+    ui_hooks.emit_notice(_("\n摆放藏品结束\n"), use_text_width=True)
 
     achievement_service.settle_and_notify(_("收藏服装"))
 

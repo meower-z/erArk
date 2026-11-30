@@ -47,7 +47,7 @@ def settle_and_notify(
     """
     调用 settle_by_type 结算指定类型的成就。
     对返回列表中的每个新达成成就编号，按顺序经 ui_hooks.emit_notice 发出由 unlocked_text 生成的提示
-    （wait=True、style="gold_enrod"）。
+    （不等待确认、style="gold_enrod"）。
     无新达成成就时不发出提示。
     Keyword arguments:
     achievement_type -- str，成就类型名
@@ -57,9 +57,7 @@ def settle_and_notify(
     """
     new_ids = settle_by_type(achievement_type, achievement_id)
     for new_id in new_ids:
-        ui_hooks.emit_notice(
-            unlocked_text(new_id), wait=True, style="gold_enrod"
-        )
+        ui_hooks.emit_notice(unlocked_text(new_id), style="gold_enrod")
     return new_ids
 
 

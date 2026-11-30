@@ -117,7 +117,7 @@ def visitor_to_operator(character_id: int) -> None:
 
 def settle_visitor_arrivals(visitor_id: int = 0) -> int:
     """
-    结算一名新访客抵达罗德岛，经 ui_hooks.emit_notice 发等待确认、gold_enrod 与配置文本宽度提示。
+    结算一名新访客抵达罗德岛，经 ui_hooks.emit_notice 以 gold_enrod 样式与配置文本宽度发出不等待提示。
     客房已满时发出无空房提示并返回 0，visitor_id 为 0 且当前所在地无候选时直接返回 0。
     有可接待访客时为其建档，发出抵达提示并结算访客类型成就，然后返回 1。
     Keyword arguments:
@@ -131,7 +131,7 @@ def settle_visitor_arrivals(visitor_id: int = 0) -> int:
             "\n ●由于没有空闲的客房，罗德岛没有接待到一名新抵达的访客\n"
         )
         ui_hooks.emit_notice(
-            notice_text, wait=True, style="gold_enrod", use_text_width=True
+            notice_text, style="gold_enrod", use_text_width=True
         )
         return 0
     else:
@@ -151,7 +151,7 @@ def settle_visitor_arrivals(visitor_id: int = 0) -> int:
             identity.of(visitor_id).name
         )
         ui_hooks.emit_notice(
-            notice_text, wait=True, style="gold_enrod", use_text_width=True
+            notice_text, style="gold_enrod", use_text_width=True
         )
         achievement_service.settle_and_notify(_("访客"))
         return 1
@@ -206,7 +206,7 @@ def judge_visitor_if_leave(visitor_id: int) -> None:
     """
     判定指定访客停留期满后留下转正或离开罗德岛。
     按“访客留下”指令判定概率与随机抽签执行 visitor_to_operator 或 visitor_leave。
-    状态更新后经 ui_hooks.emit_notice 以等待确认、gold_enrod 样式与配置文本宽度发出含意愿与结果的提示。
+    状态更新后经 ui_hooks.emit_notice 以 gold_enrod 样式与配置文本宽度发出含意愿与结果的提示，不等待确认。
     Keyword arguments:
     visitor_id -- int，待判定的访客角色编号
     Return arguments:
@@ -230,7 +230,7 @@ def judge_visitor_if_leave(visitor_id: int) -> None:
             "\n ○【{0}】决定放弃离开，留在罗德岛成为一名正式干员\n"
         ).format(character_data.name)
         ui_hooks.emit_notice(
-            notice_text, wait=True, style="gold_enrod", use_text_width=True
+            notice_text, style="gold_enrod", use_text_width=True
         )
     else:
         visitor_leave(visitor_id)
@@ -238,7 +238,7 @@ def judge_visitor_if_leave(visitor_id: int) -> None:
             character_data.name
         )
         ui_hooks.emit_notice(
-            notice_text, wait=True, style="gold_enrod", use_text_width=True
+            notice_text, style="gold_enrod", use_text_width=True
         )
 
 
