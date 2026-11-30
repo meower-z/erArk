@@ -81,7 +81,7 @@ def put_selfmade_food_in() -> None:
         info_draw_text = _("{0}身上没有正常调味的食物\n").format(
             character_data.name
         )
-    ui_hooks.emit_notice(info_draw_text, wait=False, use_text_width=True)
+    ui_hooks.emit_notice(info_draw_text, use_text_width=True)
 
     for uid in id_list_normal:
         food_data = inventory.foods(0)[uid]
@@ -90,6 +90,5 @@ def put_selfmade_food_in() -> None:
         kitchen.stock(recipes_id, inventory.take_food(0, uid))
         ui_hooks.emit_notice(
             _("{0}已放入食堂\n").format(food_name),
-            wait=False,
             use_text_width=True,
         )

@@ -32,7 +32,7 @@ def judge_diplomatic_policy() -> None:
     方针 1 与 4 调整对应国家的感染率，在随机因子为正时降低、为负时升高。
     方针 2、3 与 5 调整主势力与附属势力的声望，在随机因子为正时提高、为负时降低。
     最后函数经 ui_hooks.emit_delta 发出一条全势力声望变化项与提示文本。
-    该调用启用等待确认与文本宽度排版。
+    该调用按配置文本宽度排版，不等待确认。
     Keyword arguments:
     无
     Return arguments:
@@ -128,7 +128,6 @@ def judge_diplomatic_policy() -> None:
         entries,
         source="diplomacy_service.judge_diplomatic_policy",
         summary_text=info_text,
-        wait=True,
         use_text_width=True,
     )
 
@@ -141,7 +140,7 @@ def settle_all_country_infection_rate() -> None:
     对其余大地图国家，函数将感染率更新并夹在 0 至 99.99，将病人系数夹在 0.1 至 3.0。
     结算完成后，函数将每周治疗加权量清零，并对比更新上周感染率总和。
     最后函数经 ui_hooks.emit_delta 发出统计报告文本与两条变化项。
-    该调用启用等待确认与文本宽度排版。
+    该调用按配置文本宽度排版，不等待确认。
     首条变化项记录各国平均变化，仅在无上周总和时变化量为 None。
     存在上周总和时，首条变化项取舍入后的平均变化（无变动时为 0.0）。
     次条变化项记录当前所在国家的存盘感染率变化，变化量取存盘前后值的舍入差值。
@@ -220,6 +219,5 @@ def settle_all_country_infection_rate() -> None:
         entries,
         source="diplomacy_service.settle_all_country_infection_rate",
         summary_text=info_text,
-        wait=True,
         use_text_width=True,
     )
