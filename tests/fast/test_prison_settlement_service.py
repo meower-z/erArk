@@ -3,7 +3,7 @@
 ==============================
 - 逃脱结果处理（escape_success、escape_fail）：覆盖状态标志、移出名册、离线、追捕委托、概率清零与提示参数。
 - 每日结算入口（settle_prisoners）：覆盖无监狱长逃脱、有监狱长失败与零概率跳过分支。
-- Tk 提示回调（tk_ui.callbacks）：保留启动登记回调，验证 WaitDraw 与 NormalDraw 的样式、宽度与文本。
+- Tk 提示回调（tk_ui.callbacks）：保留启动登记回调，验证两类逃脱提示均以 NormalDraw 绘制及样式、宽度与文本。
 - 模块边界：验证 basement.py 导入 prison_service，且面板文件不绑定三个结算函数。
 """
 
@@ -188,7 +188,7 @@ class EscapeSuccessTest(NoticeCase):
         prison_service.escape_success(PRISONER)
         self.assert_escaped(PRISONER, 3)
         self.assertEqual(
-            self.notices, [(success_text("囚犯甲"), True, "warning", True)]
+            self.notices, [(success_text("囚犯甲"), False, "warning", True)]
         )
 
 
@@ -217,7 +217,7 @@ class SettlePrisonersTest(NoticeCase):
         prison_service.settle_prisoners()
         self.assert_escaped(PRISONER, 2)
         self.assertEqual(
-            self.notices, [(success_text("囚犯甲"), True, "warning", True)]
+            self.notices, [(success_text("囚犯甲"), False, "warning", True)]
         )
 
     def test_guarded_prisoner_below_threshold_fails(self) -> None:
@@ -251,15 +251,16 @@ class TkPrisonNoticeTest(PrisonCase):
 
     def test_tk_draws_success_and_fail_notices(self) -> None:
         """
-        保留启动阶段登记的提示回调并打桩 WaitDraw.draw 与 NormalDraw.draw，
-        验证两类逃脱提示的绘制类、宽度、样式与文本。
+        保留启动阶段登记的提示回调并打桩 NormalDraw.draw 与 WaitDraw.draw，
+        验证两类逃脱提示均以 NormalDraw 按对应宽度、样式与文本绘制。
         """
-        waited = self.enterContext(
-            mock.patch.object(draw.WaitDraw, "draw", autospec=True)
-        )
-        drawn = self.enterContext(
-            mock.patch.object(draw.NormalDraw, "draw", autospec=True)
-        )
+        drawn: list[draw.NormalDraw] = []
+        for cls in (draw.NormalDraw, draw.WaitDraw):
+            self.enterContext(
+                mock.patch.object(
+                    cls, "draw", autospec=True, side_effect=drawn.append
+                )
+            )
         self.lock_up(PRISONER, 31)
         self.lock_up(OTHER, 0)
         prison_service.settle_prisoners()
@@ -267,16 +268,12 @@ class TkPrisonNoticeTest(PrisonCase):
         self.assertEqual(
             [
                 (type(now).__name__, now.width, now.style, now.text)
-                for (now,), _kw in waited.call_args_list
+                for now in drawn
             ],
-            [("WaitDraw", width, "warning", success_text("囚犯甲"))],
-        )
-        self.assertEqual(
             [
-                (type(now).__name__, now.width, now.style, now.text)
-                for (now,), _kw in drawn.call_args_list
+                ("NormalDraw", width, "warning", success_text("囚犯甲")),
+                ("NormalDraw", width, "gold_enrod", fail_text("囚犯乙")),
             ],
-            [("NormalDraw", width, "gold_enrod", fail_text("囚犯乙"))],
         )
 
 

@@ -370,7 +370,7 @@ class TkBannerTest(FastTestCase):
         self.drawn.append((type(now).__name__, now.text, now.width, now.style))
 
     def test_banner_draws_six_steps(self) -> None:
-        """验证射精流程触发 Tk 回调后按序输出换行、分隔线、换行、semen 样式 WaitDraw 与两次换行。"""
+        """验证射精流程触发 Tk 回调后按序输出换行、分隔线、换行、semen 样式 NormalDraw 与两次换行。"""
         ejaculation_service.ejaculation_flow(MOUTH, 0, TARGET)
         width = normal_config.config_normal.text_width
         text = get_text._("在{0}的{1}{2}").format(
@@ -385,7 +385,7 @@ class TkBannerTest(FastTestCase):
                 feed,
                 ("LineDraw", "-", width, draw.LineDraw("-", width).style),
                 feed,
-                ("WaitDraw", text, width, "semen"),
+                ("NormalDraw", text, width, "semen"),
                 feed,
                 feed,
             ],

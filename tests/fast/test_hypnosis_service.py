@@ -185,9 +185,9 @@ class EvaluateHypnosisCompletionTest(FastTestCase):
         hypnosis.set(TARGET, hypnosis_degree=degree)
 
     def test_air_hypnosis_needs_a_lockable_room(self) -> None:
-        """验证催眠类型 2 在不可锁门场景返回 0、发出等待确认的「不能锁门」提示、不写入状态并调用素质检测"""
+        """验证催眠类型 2 在不可锁门场景返回 0、发出不等待确认的「不能锁门」提示、不写入状态并调用素质检测"""
         self.start(UNLOCKABLE[0], self.need)
-        refused = (get_text._(REFUSED), True, None, False)
+        refused = (get_text._(REFUSED), False, None, False)
         for position in UNLOCKABLE:
             activity.set_position(0, position)
             self.assertNotEqual(self.world.scene(position).close_type, 1)
@@ -207,7 +207,7 @@ class EvaluateHypnosisCompletionTest(FastTestCase):
         evaluate = hypnosis_service.evaluate_hypnosis_completion
         self.assertEqual(evaluate(TARGET), 1)
         self.assertEqual(evaluate(TARGET), 1)
-        locked = (get_text._(LOCKED), True, None, False)
+        locked = (get_text._(LOCKED), False, None, False)
         self.assertEqual(self.notices, [locked])
         self.assertEqual(scene_state.close_flag(os.sep.join(LOCKABLE)), 1)
         self.assertEqual(
@@ -257,7 +257,7 @@ class TkNoticeTest(FastTestCase):
         self.drawn.append((type(now).__name__, now.width, now.style, now.text))
 
     def test_notices_draw_like_fresh_draw_objects(self) -> None:
-        """验证深度不足、不可锁门与首次锁门三个分支依次绘制 NormalDraw、WaitDraw 与 WaitDraw，且宽度、样式与文本一致"""
+        """验证深度不足、不可锁门与首次锁门三个分支均以 NormalDraw 绘制，且宽度、样式与文本一致"""
         need = game_config.config_hypnosis_type[AIR].hypnosis_degree
         self.world.chara(0, "博士", UNLOCKABLE[0])
         self.world.chara(TARGET, "测试干员", UNLOCKABLE[0])
@@ -270,13 +270,13 @@ class TkNoticeTest(FastTestCase):
         evaluate(TARGET)
         activity.set_position(0, LOCKABLE)
         evaluate(TARGET)
-        wait, normal = draw.WaitDraw(), draw.NormalDraw()
+        normal = draw.NormalDraw()
         self.assertEqual(
             self.drawn,
             [
                 ("NormalDraw", normal.width, normal.style, low_text(need)),
-                ("WaitDraw", wait.width, wait.style, get_text._(REFUSED)),
-                ("WaitDraw", wait.width, wait.style, get_text._(LOCKED)),
+                ("NormalDraw", normal.width, normal.style, get_text._(REFUSED)),
+                ("NormalDraw", normal.width, normal.style, get_text._(LOCKED)),
             ],
         )
 

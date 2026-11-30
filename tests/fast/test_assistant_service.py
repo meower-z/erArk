@@ -184,15 +184,15 @@ class AssistantCase(FastTestCase):
         """
         return ("LineDraw", "-", self.width, "standard")
 
-    def wait(self, text: str) -> Drawn:
+    def notice(self, text: str) -> Drawn:
         """
-        返回按当前配置文本宽度与标准样式绘制等待提示的预期记录。
+        返回按当前配置文本宽度与标准样式绘制普通提示的预期记录。
         Keyword arguments:
         text -- str，预期的提示文本
         Return arguments:
-        Drawn -- WaitDraw 对应的四元组记录
+        Drawn -- NormalDraw 对应的四元组记录
         """
-        return ("WaitDraw", text, self.width, "standard")
+        return ("NormalDraw", text, self.width, "standard")
 
     def offline(self, cid: int) -> None:
         """
@@ -267,7 +267,7 @@ class ReplaceTest(AssistantCase):
         self.assertEqual(self.services(1)[2], 1)
         self.assertEqual(activity.second_behavior(1, "chosen_as_assistant"), 1)
         self.assertEqual(
-            self.drawn, [self.line(), self.wait(appointed("干员甲"))]
+            self.drawn, [self.line(), self.notice(appointed("干员甲"))]
         )
 
     def test_choosing_current_assistant_dismisses_her(self) -> None:
@@ -282,7 +282,7 @@ class ReplaceTest(AssistantCase):
         self.assertEqual(activity.second_behavior(1, "chosen_as_assistant"), 0)
         self.assertEqual(activity.second_behavior(1, "not_as_assistant"), 1)
         self.assertEqual(
-            self.drawn, [self.line(), self.wait(dismissed("干员甲"))]
+            self.drawn, [self.line(), self.notice(dismissed("干员甲"))]
         )
 
     def test_offline_character_is_not_appointed(self) -> None:
@@ -294,7 +294,7 @@ class ReplaceTest(AssistantCase):
         self.assertEqual(relations.assistant_character_id(0), 1)
         self.assertEqual(flags.get(2, "is_follow"), 0)
         refused = _("\n{0}的状态异常，无法任命为助理干员\n").format("干员乙")
-        self.assertEqual(self.drawn, [self.line(), self.wait(refused)])
+        self.assertEqual(self.drawn, [self.line(), self.notice(refused)])
 
     def test_replace_moves_old_assistant_out_of_cohabitation(self) -> None:
         """验证替换同居中的在任助理会将其迁回登记宿舍、清零其跟随与服务，并合并绘制任命与卸任提示。"""
@@ -314,7 +314,7 @@ class ReplaceTest(AssistantCase):
             self.drawn,
             [
                 self.line(),
-                self.wait(appointed("干员丙") + dismissed("干员甲")),
+                self.notice(appointed("干员丙") + dismissed("干员甲")),
             ],
         )
 
@@ -331,7 +331,11 @@ class ReplaceTest(AssistantCase):
         )
         self.assertEqual(
             self.drawn,
-            [self.wait(lottery), self.line(), self.wait(appointed("干员乙"))],
+            [
+                self.notice(lottery),
+                self.line(),
+                self.notice(appointed("干员乙")),
+            ],
         )
 
 
@@ -356,7 +360,7 @@ class CycleServiceTest(AssistantCase):
         )
 
     def test_locked_option_shows_reason_and_resets(self) -> None:
-        """验证未满足解锁条件时以 WaitDraw 默认宽度绘制失败原因、将服务档位归零且不设置开启二段行为。"""
+        """验证未满足解锁条件时以 NormalDraw 默认宽度绘制失败原因、将服务档位归零且不设置开启二段行为。"""
         relations.assistant_services.set_item(1, 3, 0)
         assistant_service.cycle_service(3)
         option = game_config.config_assistant_services_option[3][0][1]
@@ -366,7 +370,7 @@ class CycleServiceTest(AssistantCase):
         self.assertEqual(self.services(1)[3], 0)
         self.assertEqual(
             self.drawn,
-            [("WaitDraw", text, draw.WaitDraw().width, "standard")],
+            [("NormalDraw", text, draw.NormalDraw().width, "standard")],
         )
         self.assertEqual(activity.second_behavior(1, "support_service_on"), 0)
 

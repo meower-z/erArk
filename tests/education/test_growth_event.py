@@ -1364,7 +1364,7 @@ set_time(period_time(0))
 clear_schedules()
 
 section(
-    "Plan 32 §8.2（追加调整）：公务事件的后果不写在选项上，玩家选定、结算之后单独用一个 WaitDraw 显示"
+    "Plan 32 §8.2（追加调整）：公务事件的后果不写在选项上，玩家选定、结算之后单独用一条 NormalDraw 显示"
 )
 kernel_data.put(official.set_queue, [])
 set_time(period_time(0))
@@ -1435,35 +1435,33 @@ check(
     and len({one[0] for one in _od_pick_list}) > 1,
     _od_pick_list[:8],
 )
-_od_wait: list[str] = []
-""" 本段记下的 WaitDraw 文本 """
-_orig_wait_draw = _draw_module.WaitDraw.draw
+_od_shown: list[str] = []
+""" 本段记下的 NormalDraw 文本 """
+_orig_normal_draw = _draw_module.NormalDraw.draw
 setattr(
-    _draw_module.WaitDraw,
-    "draw",
-    lambda self, *args, **kwargs: _od_wait.append(self.text),
+    _draw_module.NormalDraw, "draw", lambda s, *a, **k: _od_shown.append(s.text)
 )
 try:
     instruct_hooks.show_official_result(_od_uid, 201, 0, 2)
     instruct_hooks.show_official_result(_od_uid, 201, 0, 9)
 finally:
-    setattr(_draw_module.WaitDraw, "draw", _orig_wait_draw)
+    setattr(_draw_module.NormalDraw, "draw", _orig_normal_draw)
 check(
     (
-        "instruct_hooks.show_official_result：传入第 2 个选项序号时画一个包含选项文本与后果提示的 WaitDraw，"
+        "instruct_hooks.show_official_result：传入第 2 个选项序号时画一条包含选项文本与后果提示的 NormalDraw，"
         "传入对不上的序号时不绘制"
     ),
-    len(_od_wait) == 1
-    and _od_text[1] in _od_wait[0]
-    and _od_tip[1] in _od_wait[0],
-    _od_wait,
+    len(_od_shown) == 1
+    and _od_text[1] in _od_shown[0]
+    and _od_tip[1] in _od_shown[0],
+    _od_shown,
 )
 # 处理公务的真实流程：出队 → 决断（askfor_all 桩默认选第一个可选项）→ 结算 → 单独显示后果
 kernel_data.put(official.set_queue, [])
 child_growth(201).event_history.pop(_od_uid, None)
 push_event(_od_uid, 201)
 _od_seq: list[tuple[str, Any]] = []
-""" 结算与 WaitDraw 的先后：("settle", 选项序号) / ("wait", 文本) """
+""" 结算与 NormalDraw 的先后：("settle", 选项序号) / ("show", 文本) """
 _orig_settle_option = official_event_handle.settle_official_event_option
 
 
@@ -1471,7 +1469,7 @@ def od_settle_spy(
     uid: str, character_id: int, partner_id: int, option_index: int
 ) -> None:
     """
-    记下结算发生的时刻（与 WaitDraw 比先后），再照常结算
+    记下结算发生的时刻（与 NormalDraw 比先后），再照常结算
     Keyword arguments:
     uid -- 事件uid
     character_id -- 主体角色id
@@ -1486,9 +1484,10 @@ def od_settle_spy(
 
 official_event_handle.settle_official_event_option = od_settle_spy
 setattr(
-    _draw_module.WaitDraw,
+    _draw_module.NormalDraw,
     "draw",
-    lambda self, *args, **kwargs: _od_seq.append(("wait", self.text)),
+    lambda self, *a, **k: any(t in self.text for t in _od_tip)
+    and _od_seq.append(("show", self.text)),
 )
 try:
     with kernel_data.writing():
@@ -1496,7 +1495,7 @@ try:
             handle_instruct.settle_official_option(_od_chosen)
 finally:
     official_event_handle.settle_official_event_option = _orig_settle_option
-    setattr(_draw_module.WaitDraw, "draw", _orig_wait_draw)
+    setattr(_draw_module.NormalDraw, "draw", _orig_normal_draw)
 # 选项顺序随机之后，桩选中的「画面上第一个」不再固定是原序号 1，改为按实际结算到的那一项来对照
 _od_choice = _od_seq[0][1] if _od_seq and _od_seq[0][0] == "settle" else 0
 _od_choice_tip = {
@@ -1507,9 +1506,9 @@ check(
     (
         "§8.2 处理公务（choose_official_option 选定、settle_official_option 结算）："
         "选了画面上的第一个选项 → 先结算、记进履历，"
-        "再弹一个写着它的后果的 WaitDraw；队列清空"
+        "再经 NormalDraw 显示写着该选项后果的提示，且队列清空"
     ),
-    [one[0] for one in _od_seq] == ["settle", "wait"]
+    [one[0] for one in _od_seq] == ["settle", "show"]
     and _od_choice in (1, 2, 3, 4)
     and _od_choice_tip
     and _od_choice_tip in _od_seq[1][1]

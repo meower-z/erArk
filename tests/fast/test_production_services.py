@@ -4,7 +4,7 @@
 ============================
 - 农业生产结算服务（agriculture_service）：药田与温室的效率计算、结算结果、提示选项与关闭绘制时的行为。
 - 流水线生产结算服务（assembly_service）：流水线效率计算、原料不足与满仓异常，以及跨日生产扩展模块后的床位与仓容更新。
-- Tk 提示回调（tk_ui.callbacks）：以配置文本宽度通过 WaitDraw 绘制农业与流水线结算提示。
+- Tk 提示回调（tk_ui.callbacks）：以配置文本宽度通过 NormalDraw 绘制农业与流水线结算提示。
 """
 
 from unittest import mock
@@ -114,12 +114,12 @@ class NoticeCase(ProductionCase):
 
     def shown(self) -> list[str]:
         """
-        断言已记录至少一条提示且均使用 wait=True、style=None 与 use_text_width=True，并返回提示文本列表。
+        断言已记录至少一条提示且均使用 wait=False、style=None 与 use_text_width=True，并返回提示文本列表。
         Return arguments:
         list[str] -- 按记录顺序排列的提示文本列表
         """
         options = {notice[1:] for notice in self.notices}
-        self.assertEqual(options, {(True, None, True)})
+        self.assertEqual(options, {(False, None, True)})
         return [notice[0] for notice in self.notices]
 
 
@@ -285,11 +285,15 @@ class TkProductionNoticeTest(ProductionCase):
     def test_tk_draws_each_notice_at_text_width(self) -> None:
         """
         验证沿用启动阶段登记的提示回调且不替换提示回调列表时，
-        农业与流水线两条结算提示均按配置文本宽度与默认样式通过 WaitDraw 绘制。
+        农业与流水线两条结算提示均按配置文本宽度与默认样式通过 NormalDraw 绘制且不触发 WaitDraw。
         """
-        waited = self.enterContext(
-            mock.patch.object(draw.WaitDraw, "draw", autospec=True)
-        )
+        drawn: list[draw.NormalDraw] = []
+        for cls in (draw.NormalDraw, draw.WaitDraw):
+            self.enterContext(
+                mock.patch.object(
+                    cls, "draw", autospec=True, side_effect=drawn.append
+                )
+            )
         production.set_line("herb_garden", 0, product=HERB)
         production.set_line("assembly", 0, hour=self.hour - 1)
         warehouse.set(HERB, 100)
@@ -300,10 +304,10 @@ class TkProductionNoticeTest(ProductionCase):
         self.assertEqual(
             [
                 (type(now).__name__, now.width, now.style, now.text)
-                for (now,), _kw in waited.call_args_list
+                for now in drawn
             ],
             [
-                ("WaitDraw", width, "standard", farm.removeprefix(header)),
-                ("WaitDraw", width, "standard", plant.removeprefix("\n")),
+                ("NormalDraw", width, "standard", farm.removeprefix(header)),
+                ("NormalDraw", width, "standard", plant.removeprefix("\n")),
             ],
         )
