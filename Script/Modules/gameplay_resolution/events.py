@@ -377,11 +377,11 @@ def h_left_behind(who: str) -> core.Effects:
 
 def _draw(text: str) -> None:
     """
-    经 ui_hooks.emit_notice 发出需要玩家确认并按配置文本宽度排版的提示文本。
+    经 ui_hooks.emit_notice 发出不等待确认并按配置文本宽度排版的提示文本。
     实际绘制由已登记的界面回调完成。
     Keyword arguments:
     text -- str，提示文本
     Return arguments:
     None -- 无返回值
     """
-    ui_hooks.emit_notice(text, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(text, use_text_width=True)

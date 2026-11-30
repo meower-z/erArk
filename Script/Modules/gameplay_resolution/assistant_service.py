@@ -61,7 +61,7 @@ def get_assistant_candidates() -> list[int]:
 def select_random_assistant() -> None:
     """
     从 get_assistant_candidates 返回的候选列表中随机抽取一名角色。
-    函数通过 ui_hooks.emit_notice 发送本周抽签提示（等待确认并按文本宽度排版）。
+    函数通过 ui_hooks.emit_notice 发送本周抽签提示（不等待确认并按文本宽度排版）。
     提示发出后，函数调用 assistant_replace 完成助理替换。
     Return arguments:
     None -- 无返回值
@@ -71,7 +71,6 @@ def select_random_assistant() -> None:
         _("\n○本周抽签选中了{0}作为{1}的助理\n").format(
             identity.of(assistant_id).name, identity.of(0).name
         ),
-        wait=True,
         use_text_width=True,
     )
     assistant_replace(assistant_id)
@@ -138,7 +137,7 @@ def assistant_replace(new_assistant_id: int) -> None:
         info_text += _(
             "\n\n{0}不再是助理干员了，已清零助理服务相关的设置\n\n"
         ).format(old_assistant_data.name)
-    ui_hooks.emit_notice(info_text, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(info_text, use_text_width=True)
 
 
 @reset.repair
@@ -194,7 +193,6 @@ def cycle_service(service_cid: int) -> None:
                 _("\n  ○更改失败，[{0}]{1}\n").format(
                     options[level + 1], reason
                 ),
-                wait=True,
             )
             relations.assistant_services.set_item(assistant_id, service_cid, 0)
             return

@@ -139,9 +139,7 @@ def settle_agriculture_line(draw_flag: bool = True) -> tuple[bool, str]:
                 now_text += "\n"
                 return_text += now_text
                 if draw_flag:
-                    ui_hooks.emit_notice(
-                        now_text, wait=True, use_text_width=True
-                    )
+                    ui_hooks.emit_notice(now_text, use_text_width=True)
 
         production.set_line(
             "herb_garden", agriculture_line_id, hour=game_time.now().hour
@@ -182,9 +180,7 @@ def settle_agriculture_line(draw_flag: bool = True) -> tuple[bool, str]:
                 now_text += "\n"
                 return_text += now_text
                 if draw_flag:
-                    ui_hooks.emit_notice(
-                        now_text, wait=True, use_text_width=True
-                    )
+                    ui_hooks.emit_notice(now_text, use_text_width=True)
 
         production.set_line(
             "green_house", agriculture_line_id, hour=game_time.now().hour

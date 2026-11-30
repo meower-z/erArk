@@ -213,7 +213,7 @@ def start_make_food(who: int, chosen: intent.Intent) -> None:
 def start_talent_up(who: int, chosen: intent.Intent) -> None:
     """手动获得素质：提示选择成功，以手动获得类型结算该素质"""
     args = _args(chosen)
-    ui_hooks.emit_notice(_("选择成功\n"), wait=True)
+    ui_hooks.emit_notice(_("选择成功\n"))
     handle_talent.gain_talent(
         int(cast(int, args["character_id"])),
         1,

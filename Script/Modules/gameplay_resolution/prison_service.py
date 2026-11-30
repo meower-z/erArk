@@ -125,7 +125,7 @@ def settle_prisoners() -> None:
 def escape_success(character_id: int) -> None:
     """
     处理指定囚犯的逃脱成功结果。
-    经 ui_hooks.emit_notice 以等待确认、warning 样式与配置文本宽度发出逃脱成功提示。
+    经 ui_hooks.emit_notice 以不等待确认、warning 样式与配置文本宽度发出逃脱成功提示。
     开启角色 escaping 标志，调用 prison.release 移出囚犯名册，使角色离线并生成追捕逃犯外勤委托。
     Keyword arguments:
     character_id -- int，角色编号
@@ -138,9 +138,7 @@ def escape_success(character_id: int) -> None:
     escape_text = _("\n囚犯{0}逃脱成功，请尽快派遣外勤干员进行追捕！\n").format(
         character_data.name
     )
-    ui_hooks.emit_notice(
-        escape_text, wait=True, style="warning", use_text_width=True
-    )
+    ui_hooks.emit_notice(escape_text, style="warning", use_text_width=True)
     flags.set(character_id, escaping=True)
     prison.release(character_id)
     roster_lifecycle_service.chara_off_line(character_id)
@@ -150,7 +148,8 @@ def escape_success(character_id: int) -> None:
 def escape_fail(character_id: int) -> None:
     """
     处理指定囚犯的逃脱失败结果。
-    经 ui_hooks.emit_notice 以非等待确认、gold_enrod 样式与配置文本宽度发出逃脱失败提示，并将该囚犯的逃脱概率清零。
+    经 ui_hooks.emit_notice 以不等待确认、gold_enrod 样式与配置文本宽度发出逃脱失败提示，
+    并将该囚犯的逃脱概率清零。
     Keyword arguments:
     character_id -- int，角色编号
     Return arguments:
@@ -160,9 +159,7 @@ def escape_fail(character_id: int) -> None:
     escape_text = _("囚犯{0}逃脱失败，监狱长已经加强了对其的监视！\n").format(
         character_data.name
     )
-    ui_hooks.emit_notice(
-        escape_text, wait=False, style="gold_enrod", use_text_width=True
-    )
+    ui_hooks.emit_notice(escape_text, style="gold_enrod", use_text_width=True)
     prison.set_escape_probability(character_id, 0)
 
 
