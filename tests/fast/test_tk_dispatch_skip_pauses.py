@@ -20,12 +20,11 @@ warmup.warm_up = lambda *args: None
 normal_config.config_normal.font = "font"
 def frontend(attachment=None):
     front = app.TkFrontend.__new__(app.TkFrontend)
-    front.gate, front._arm_id = InputGate(1), None
-    front.sent = []
+    front.gate, front.sent, front.idle = InputGate(1), [], []
     front._port = NS(submit=lambda response: front.sent.append(response) or True)
     front._attachment, front.init_config = attachment, NS(font_size=12)
     noop = lambda *args: None
-    root = NS(after_idle=noop, after_cancel=noop, after=noop, bind=noop, mainloop=noop)
+    root = NS(after_idle=lambda f, *a: front.idle.append((f, a)), after=noop, bind=noop, mainloop=noop)
     front.window = NS(root=root, view="follow", apply_viewport=noop, scrollbar=None, badge=None)
     return front
 def run(front, *events):
@@ -49,7 +48,7 @@ for on_button in (True, False):
     front.renderer = NS(hits_button=lambda x, y: on_button)
     front.window.focus_input = lambda: None
     front._dispatch(Pause("s", 9, 1, 1))
-    front.gate.arm()
+    [f(*a) for f, a in front.idle]
     front._left_click(NS(x_root=0, y_root=0, widget="entry"))
     print(front.sent)
 """

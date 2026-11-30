@@ -205,7 +205,7 @@ class TkSkipOwnerTest(SlowTestCase):
         self.settle(lambda: self.frontend.gate.armed, "选项请求已就绪")
         self.assertFalse(self.frontend.gate.skip_requested)
         self.frontend.window.order.set("1")
-        self.click(1)
+        self.frontend.window.inputbox.event_generate("<Return>")
         self.assertEqual(self.answer(), SubmitChoice(1, 1, "1"))
         self.backend(lambda port: port.input_text(8))
         self.settle(lambda: self.frontend.gate.armed, "文本请求已就绪")
@@ -213,7 +213,7 @@ class TkSkipOwnerTest(SlowTestCase):
         self.assertFalse(self.frontend.gate.skip_requested)
         self.assertTrue(self.results.empty())
         self.frontend.window.order.set("abc")
-        self.click(1)
+        self.frontend.window.inputbox.event_generate("<Return>")
         self.assertEqual(self.answer(), SubmitText(1, 2, "abc"))
         self.assertFalse(self.frontend.gate.skip_requested)
 
