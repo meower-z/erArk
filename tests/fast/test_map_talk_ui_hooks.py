@@ -287,7 +287,7 @@ class MapAccessibleHookTest(DrawCase):
         return dorm_str, text
 
     def test_wait_open_emits_divider_and_notice_for_player(self) -> None:
-        """验证设施未开放时玩家进门返回 wait_open，并发出分隔线与按配置宽度排版的等待提示。"""
+        """验证设施未开放时玩家进门返回 wait_open，并发出分隔线与按配置宽度排版、不等待确认的提示。"""
         build_scene, forge_scene = game_type.Scene(), game_type.Scene()
         build_scene.scene_name, forge_scene.scene_name = "龙门食坊", "铁匠铺"
         self.world.chara(EXTRA, "铁匠干员", adv=163)
@@ -317,7 +317,7 @@ class MapAccessibleHookTest(DrawCase):
                 ret = map_handle.judge_scene_accessible(key, 0, True)
                 self.assertEqual(
                     (ret, self.dividers, self.notices, self.drawn),
-                    ("wait_open", ["-"], [(msg, True, None, True)], []),
+                    ("wait_open", ["-"], [(msg, False, None, True)], []),
                 )
             self.dividers.clear()
             self.notices.clear()
@@ -331,12 +331,12 @@ class MapAccessibleHookTest(DrawCase):
             )
 
     def test_door_lock_respects_draw_flag_and_actor(self) -> None:
-        """验证锁门房间在玩家且 draw_flag 为真时派发分隔线与等待提示，否则静默返回 door_lock。"""
+        """验证锁门房间在玩家且 draw_flag 为真时派发分隔线与不等待确认的提示，否则静默返回 door_lock。"""
         dorm_str, expected = self.lock_dorm()
         ret = map_handle.judge_scene_accessible(dorm_str, 0, True)
         self.assertEqual(
             (ret, self.dividers, self.notices, self.drawn),
-            ("door_lock", ["-"], [(expected, True, None, True)], []),
+            ("door_lock", ["-"], [(expected, False, None, True)], []),
         )
         self.dividers.clear()
         self.notices.clear()
@@ -347,8 +347,8 @@ class MapAccessibleHookTest(DrawCase):
             (self.dividers, self.notices, self.drawn), ([], [], [])
         )
 
-    def test_door_lock_with_tk_callbacks_draws_line_and_wait(self) -> None:
-        """验证经 Tk 回调派发锁门提醒时，按配置文本宽度依次绘制 LineDraw 与 WaitDraw。"""
+    def test_door_lock_with_tk_callbacks_draws_line_and_text(self) -> None:
+        """验证经 Tk 回调派发锁门提醒时，按配置文本宽度依次绘制 LineDraw 与 NormalDraw。"""
         dorm_str, expected = self.lock_dorm()
         w = normal_config.config_normal.text_width
         ui_hooks._dividers[:] = [callbacks.draw_divider]
@@ -359,7 +359,7 @@ class MapAccessibleHookTest(DrawCase):
             self.drawn,
             [
                 ("LineDraw", "-", w, "standard"),
-                ("WaitDraw", expected, w, "standard"),
+                ("NormalDraw", expected, w, "standard"),
             ],
         )
 
@@ -389,15 +389,18 @@ class TalkHookTest(DrawCase):
         """记录单次富文本口上回调的参数元组。"""
         self.rich_calls.append((text, base_style, wait_flag, trailing_wait))
 
-    def test_handle_talk_draw_normal_and_jump_trailing_wait(self) -> None:
-        """验证地文口上经 emit_rich_talk 派发，含 <jump> 时 trailing_wait 为 True，否则为 False。"""
+    def test_handle_talk_draw_normal_and_jump_without_wait(self) -> None:
+        """
+        验证普通与含 <jump> 的地文口上经 emit_rich_talk 派发时，
+        wait_flag 与 trailing_wait 均为 False 且移除 <jump> 标记。
+        """
         for text in ("普通地文", "<jump>快进地文"):
             talk.handle_talk_draw(0, text, "", common_behavior_id=BLANK)
         self.assertEqual(
             self.rich_calls,
             [
-                ("普通地文", "standard", True, False),
-                ("快进地文", "standard", True, True),
+                ("普通地文", "standard", False, False),
+                ("快进地文", "standard", False, False),
             ],
         )
         self.assertEqual(self.drawn, [])
@@ -427,7 +430,10 @@ class TalkHookTest(DrawCase):
     def test_handle_talk_draw_with_tk_callback_draws_rich_sequence(
         self,
     ) -> None:
-        """验证经 Tk 富文本口上回调派发带标签与 <jump> 的口上时绘制序列完整一致。"""
+        """
+        验证经 Tk 富文本口上回调派发带标签与 <jump> 的口上时，
+        按不等待确认序列绘制且末尾无额外等待换行。
+        """
         ui_hooks._rich_talks[:] = [callbacks.draw_rich_talk]
         body = "甲<color:red>乙</color>"
         talk.handle_talk_draw(0, f"<jump>{body}", "", common_behavior_id=BLANK)
@@ -435,13 +441,12 @@ class TalkHookTest(DrawCase):
             self.drawn,
             [
                 ("NormalDraw", "\n", 0, "standard"),
-                *expected_rich(body, "standard", True),
-                ("LineFeedWaitDraw", " \n", 0, "standard"),
+                *expected_rich(body, "standard", False),
             ],
         )
 
     def test_second_behavior_info_text_styles_and_return(self) -> None:
-        """验证 second_behavior_info_text 按二段行为种类选择样式并经零宽等待提示派发且保留返回值。"""
+        """验证 second_behavior_info_text 按二段行为种类选择样式，经零宽不等待确认提示派发并保留返回值。"""
         cases = (
             (0, "p_orgasm_normal", "semen"),
             (TARGET, "v_orgasm_strong", "gold_enrod"),
@@ -458,7 +463,7 @@ class TalkHookTest(DrawCase):
                 self.notices.clear()
                 ret = talk.second_behavior_info_text(chara_id, behavior_id)
                 self.assertTrue(ret.endswith("\n\n"), ret)
-                self.assertEqual(self.notices, [(ret, True, style, False)])
+                self.assertEqual(self.notices, [(ret, False, style, False)])
         self.notices.clear()
         self.assertEqual(
             talk.second_behavior_info_text(TARGET, "unknown_behavior"), ""
@@ -466,10 +471,10 @@ class TalkHookTest(DrawCase):
         self.assertEqual((self.notices, self.drawn), ([], []))
 
     def test_second_behavior_info_text_with_tk_callback(self) -> None:
-        """验证经 Tk 提示回调派发恐怖刻印横幅时绘出零宽 crimson 样式 WaitDraw。"""
+        """验证经 Tk 提示回调派发恐怖刻印横幅时绘出零宽 crimson 样式 NormalDraw。"""
         ui_hooks._notices[:] = [callbacks.draw_notice]
         ret = talk.second_behavior_info_text(TARGET, "terror_mark_1")
-        self.assertEqual(self.drawn, [("WaitDraw", ret, 0, "crimson")])
+        self.assertEqual(self.drawn, [("NormalDraw", ret, 0, "crimson")])
 
 
 class ImportBoundaryTest(FastTestCase):

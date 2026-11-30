@@ -54,9 +54,9 @@ nested.premise = {{"CVP_A1_Son|7_E_3": 1}}
 shown, options, settled = [], [], []
 
 
-@ui_hooks.on_line_wait_text
-def keep_line(text, style):
-    shown.append([text, style])
+@ui_hooks.on_notice
+def keep_line(text, *, wait, style, use_text_width):
+    shown.append([text, wait, style, use_text_width])
 
 
 @modal_hooks.on_choice
@@ -124,13 +124,15 @@ class SettleBehaviorUiFreeTest(FastTestCase):
         """断言子进程未加载也未尝试导入任何受拦截模块。"""
         self.assertEqual((self.child.loaded, self.child.attempted), ([], []))
 
-    def test_son_event_text_goes_to_line_wait_hook(self) -> None:
+    def test_son_event_text_goes_to_notice_hook(self) -> None:
         """
-        断言子事件文本以 standard 样式经逐行等待回调输出。断言结算记录依次为主事件空编号与 SON。
-        断言 son_event_id 为空字符串。断言 handle_settle_behavior 返回 None。
+        断言子事件文本以 standard 样式、文本宽度且不等待确认的方式经提示回调输出。
+        断言结算记录依次为主事件空编号与 SON。断言 son_event_id 为空字符串。
+        断言 handle_settle_behavior 返回 None。
         """
         self.assertEqual(
-            self.payload["son_shown"], [["\n子事件正文", "standard"]]
+            self.payload["son_shown"],
+            [["\n子事件正文\n", False, "standard", True]],
         )
         self.assertEqual(self.payload["son_settled"], ["", SON])
         self.assertEqual(self.payload["son_cleared"], "")

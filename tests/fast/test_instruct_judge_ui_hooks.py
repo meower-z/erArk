@@ -246,17 +246,25 @@ class CalculationNoticeTest(DrawCase):
             text.endswith(_("+debug模式(+99999)") + f" = {judge}\n"), text
         )
 
-    def test_both_notices_wait(self) -> None:
-        """验证首次获得亲吻合意时写入合意素质、先后派发计算文本与合意获得文本两条等待提示，且不触发直接绘制。"""
+    def test_both_notices(self) -> None:
+        """
+        验证首次获得亲吻合意时写入合意素质、先后派发计算文本与合意获得文本两条不等待确认的提示，
+        且不触发直接绘制。
+        """
         result = instuct_judege.calculation_instuct_judege(0, TARGET, _("亲吻"))
         self.assertEqual(result[0], 1)
         self.assertEqual(abilities.talent(TARGET)[11], 1)
         self.assertEqual(len(self.notices), 2)
         self.assert_calculation(self.notices[0][0], result[1])
-        self.assertEqual(self.notices[0][1:], (True, None, False))
+        self.assertEqual(self.notices[0][1:], (False, None, False))
         self.assertEqual(
             self.notices[1],
-            (_("\n 获得了{0}的【亲吻合意】\n").format(NAME), True, None, False),
+            (
+                _("\n 获得了{0}的【亲吻合意】\n").format(NAME),
+                False,
+                None,
+                False,
+            ),
         )
         self.assertEqual(self.drawn, [])
 
@@ -283,14 +291,15 @@ class CalculationNoticeTest(DrawCase):
         self.assertEqual(result[0], 1)
         self.assertEqual(self.notices, [])
 
-    def test_tk_notices_draw_wait_text(self) -> None:
+    def test_tk_notices_draw_normal_text(self) -> None:
         """
-        验证经 callbacks.draw_notice 派发时，计算文本与合意获得文本各绘制为一个宽度为 0、样式为 standard 的 WaitDraw。
+        验证经 callbacks.draw_notice 派发时，
+        计算文本与合意获得文本各绘制为一个宽度为 0、样式为 standard 的 NormalDraw。
         """
         ui_hooks._notices[:] = [callbacks.draw_notice]
         instuct_judege.calculation_instuct_judege(0, TARGET, _("亲吻"))
         self.assertEqual(
-            [name for name, *_rest in self.drawn], ["WaitDraw", "WaitDraw"]
+            [name for name, *_rest in self.drawn], ["NormalDraw", "NormalDraw"]
         )
         self.assertEqual(
             [rest for _name, _text, *rest in self.drawn],

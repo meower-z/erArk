@@ -316,11 +316,12 @@ class NewDayTradeNoticeTest(FastTestCase):
 
     def notices(self, lines: list[str]) -> list[str]:
         """
-        运行每日基地结算并打桩访客抵达与离开结算，断言囚犯结算桩被调用一次，收集贸易部结算的 WaitDraw 文本。
+        运行每日基地结算并打桩访客抵达与离开结算，断言囚犯结算桩被调用一次，
+        收集贸易部结算的 NormalDraw 文本。
         Keyword arguments:
         lines -- list[str]，模拟 daily_supply_demand_fluctuation 返回的成交明细行列表
         Return arguments:
-        list[str] -- 所有包含「○贸易部结算：」抬头的 WaitDraw 绘制文本列表
+        list[str] -- 所有包含「○贸易部结算：」抬头的 NormalDraw 绘制文本列表
         """
         with (
             mock.patch.object(agriculture_service, "settle_agriculture_line"),
@@ -334,7 +335,7 @@ class NewDayTradeNoticeTest(FastTestCase):
             mock.patch.object(
                 visitor_service, "settle_visitor_arrivals_and_departures"
             ),
-            mock.patch.object(draw.WaitDraw, "draw", autospec=True) as drawn,
+            mock.patch.object(draw.NormalDraw, "draw", autospec=True) as drawn,
         ):
             basement.update_base_resouce_newday()
         settled.assert_called_once_with()
