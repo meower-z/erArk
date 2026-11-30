@@ -247,20 +247,22 @@ class OfficialEventPanelTest(FastTestCase):
 
     def test_settle_applies_effect_and_shows_tip(self) -> None:
         """
-        结算测试乙选项 1，验证罗德岛资源 1 增至 100、履历记选项 1，且 wait_texts 含乙选项一与乙提示一的结果提示。
-        清空 wait_texts 后结算选项 3，验证资源 1 增至 107、履历记选项 3 且 wait_texts 保持为空。
+        结算测试乙选项 1，验证罗德岛资源 1 增至 100、履历记选项 1，
+        self.texts 含乙选项一与乙提示一的结果提示且 wait_texts 为空。
+        清空 self.texts 后结算选项 3，验证资源 1 增至 107、履历记选项 3，
+        self.texts 不含该结果提示且 wait_texts 保持为空。
         """
+        tip = ("\n  你选择了「乙选项一」\n  结果：乙提示一\n", "standard")
         self.settle(1)
         self.assertEqual(ri_value.get_ri_value("R|1"), 100)
         self.assertEqual(official.history()["测试乙"]["choice"], 1)
-        self.assertEqual(
-            self.world.wait_texts,
-            ["\n  你选择了「乙选项一」\n  结果：乙提示一\n"],
-        )
-        self.world.wait_texts.clear()
+        self.assertIn(tip, self.texts)
+        self.assertEqual(self.world.wait_texts, [])
+        self.texts.clear()
         self.settle(3)
         self.assertEqual(ri_value.get_ri_value("R|1"), 107)
         self.assertEqual(official.history()["测试乙"]["choice"], 3)
+        self.assertNotIn(tip, self.texts)
         self.assertEqual(self.world.wait_texts, [])
 
     def test_event_title(self) -> None:

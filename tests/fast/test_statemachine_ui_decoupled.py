@@ -1,26 +1,27 @@
 """
 StateMachine 移动提示界面解耦测试
 =================================
-- 提示发出（MoveIntentNoticeTest）：玩家与 NPC 同处出发地点且提示开启时，
-  general_movement_module 通过 ui_hooks 发出一条默认选项的移动提示。
-- 抑制条件（MoveIntentNoticeTest）：关闭 show_info_flag、将绘制设置项 8 设为 0 或将玩家移至其他地点时，
-  general_movement_module 不触发提示回调。
-- 无回调运行（MoveIntentNoticeTest）：未登记提示回调时，general_movement_module 正常完成寻路且不调用 NormalDraw.draw。
-- Tk 回调绘制（TkMoveIntentTest）：经 core.load(load_order.LOAD_ORDER) 加载模块后，
-  Tk 提示回调以 NormalDraw 与 standard 样式绘制移动提示文本。
+- 提示发出（MoveIntentNoticeTest）：玩家与 NPC 同处出发地且开启提示时，
+  general_movement_module 经 ui_hooks 发出一条默认选项的移动提示。
+- 抑制条件（MoveIntentNoticeTest）：关闭 show_info_flag、绘制设置项 8 为 0 或玩家移至他处时，不触发提示回调。
+- 无回调运行（MoveIntentNoticeTest）：未登记回调时正常寻路且不调用 NormalDraw.draw。
+- Tk 回调绘制（TkMoveIntentTest）：经 core.load 加载后，Tk 回调以 NormalDraw 与 standard 样式绘制移动提示。
+- 计划文本（QueuedSayNoticeTest）：队列行动经 starts.begin 开始时以 wait=False 发出早安问候提示并忽略 say_wait。
 """
 
 from unittest import mock
 
 from Script.Config import normal_config
 from Script.Core import constant, get_text
-from Script.Design import map_handle
+from Script.Design import handle_state_machine, map_handle
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import activity
+from Script.Modules.gameplay_resolution import intent, plan_queue, starts
 from Script.Modules.gameplay_resolution import ui_hooks, working
 from Script.StateMachine import default
 from Script.UI.Moudle import draw
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 START = ["宿舍", "1区", "101"]
@@ -141,4 +142,65 @@ class TkMoveIntentTest(MoveIntentCase):
                 for (now,), _kwargs in drawn.call_args_list
             ],
             [("NormalDraw", "standard", self.expected)],
+        )
+
+
+class QueuedSayNoticeTest(FastTestCase):
+    """验证计划队列中的行动经 starts.begin 开始时通过 ui_hooks 发出不等待确认的提示文本。"""
+
+    def setUp(self) -> None:
+        """准备同处 START 的玩家与 NPC，并将 ui_hooks 已登记的提示回调列表替换为记录用模拟对象。"""
+        super().setUp()
+        self.world.chara(0, "博士", position=START)
+        self.npc = self.world.chara(1, "干员1", position=START)
+        self.notices = mock.Mock()
+        self.enterContext(
+            mock.patch.object(ui_hooks, "_notices", [self.notices])
+        )
+
+    def begin_head(self) -> None:
+        """
+        取出测试 NPC 计划队列队首意图并经 starts.begin 开始该行动，随后断言队列已清空。
+        Return arguments:
+        None -- 无返回值
+        """
+        head = plan_queue.planned(self.npc.cid)[0]
+        act = intent.behavior_action(self.npc.cid, head)
+        kernel_data.put(starts.begin, self.npc.cid, act, head)
+        self.assertEqual(plan_queue.planned(self.npc.cid), [])
+
+    def test_salutation_say_starts_without_wait(self) -> None:
+        """
+        验证 character_morning_salutation_1 排入计划队列并经 starts.begin 开始时，
+        以 wait=False、gold_enrod 样式与默认宽度发出一次早安问候提示。
+        """
+        plan = default.character_morning_salutation_1(self.npc.cid)
+        kernel_data.written(handle_state_machine.queue_plan, plan)
+        self.begin_head()
+        self.notices.assert_called_once_with(
+            get_text._("\n{0}来进行早安问候了\n").format(self.npc.name),
+            wait=False,
+            style="gold_enrod",
+            use_text_width=False,
+        )
+
+    def test_legacy_say_wait_arg_is_ignored(self) -> None:
+        """
+        验证 args 含 say_wait 为真与 say_style 为 gold_enrod 的队列意图经 starts.begin 开始时，
+        忽略 say_wait 并以 wait=False、gold_enrod 样式与默认宽度发出一次提示。
+        """
+        kernel_data.written(
+            plan_queue.plan_next,
+            self.npc.cid,
+            constant.Behavior.SHARE_BLANKLY,
+            5,
+            args={"say_wait": True, "say_style": "gold_enrod"},
+            say="旧存档的提示\n",
+        )
+        self.begin_head()
+        self.notices.assert_called_once_with(
+            "旧存档的提示\n",
+            wait=False,
+            style="gold_enrod",
+            use_text_width=False,
         )

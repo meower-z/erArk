@@ -71,20 +71,23 @@ class EventsTiredChainTest(SlowTestCase):
         from Script.UI.Moudle import draw
 
         patcher = mock.patch.object(
-            draw.WaitDraw, "draw", autospec=True, side_effect=draw.WaitDraw.draw
+            draw.NormalDraw,
+            "draw",
+            autospec=True,
+            side_effect=draw.NormalDraw.draw,
         )
-        self.wait_draw = patcher.start()
+        self.normal_draw = patcher.start()
         self.addCleanup(patcher.stop)
 
     def drawn(self) -> list[str]:
         """
-        从 setUp 起 WaitDraw 画过的文本，按画的顺序
+        从 setUp 起 NormalDraw 画过的文本，按画的顺序
         Keyword arguments:
         无
         Return arguments:
         list[str] -- 文本
         """
-        return [str(c.args[0].text) for c in self.wait_draw.call_args_list]
+        return [str(c.args[0].text) for c in self.normal_draw.call_args_list]
 
     def test_h_end_then_follow_stop(self) -> None:
         """
