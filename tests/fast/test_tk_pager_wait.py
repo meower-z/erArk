@@ -108,6 +108,18 @@ class BackendWaitTest(FastTestCase):
         self.assertTrue(shown.pager.proceed())
         self.assertEqual(shown.port.sent, [Continue(1, 7)])
 
+    def test_reopen_with_one_page_of_unread_answers_at_once(self) -> None:
+        """断言隐藏期间积压超预算但未超整页的剧情与暂停在重现后保持就绪，单次继续直接提交应答。"""
+        rig = Rig(h=None).send(story(9), PAUSE)
+        rig.settle()
+        rig.surface.h = 100
+        rig.pager.tick()
+        self.assertEqual(
+            (rig.gate.phase, rig.surface.top), (Armed(PAUSE), None)
+        )
+        self.assertTrue(rig.pager.proceed())
+        self.assertEqual(rig.port.sent, [Continue(1, 7)])
+
     def test_answer_by_request_kind(self) -> None:
         """断言 `Choose`、`InputText` 与 `Pause` 按各自校验规则提交应答并处理拒绝与失控。"""
         rig = armed(CHOOSE).send(story(2, "after"))

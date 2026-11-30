@@ -84,13 +84,25 @@ def page(s: _Session) -> int:
     return s.text.winfo_height() - 2 * edge(s)
 
 
-def page_lines(s: _Session) -> int:
-    """通过试插单行估算当前可见页可容纳的普通文本行数。"""
+def budget(s: _Session) -> int:
+    """计算文本框当前可见区域对应的页面填充预算像素高度。"""
+    from Script.Frontend.Tk.paging import page_budget
+
+    return page_budget(page(s))
+
+
+def line_height(s: _Session) -> int:
+    """通过试插并删除探测行测量当前文本框单行普通文本的垂直像素高度。"""
     end = s.text.index("end-1c")
     s.text.insert("end", "probe\n")
-    line = pixels(s, end, "end-1c")
+    height = pixels(s, end, "end-1c")
     s.text.delete(end, "end-1c")
-    return page(s) // (line or 1)
+    return height
+
+
+def page_lines(s: _Session) -> int:
+    """通过试插单行估算当前可见页可容纳的普通文本行数。"""
+    return page(s) // (line_height(s) or 1)
 
 
 def top(s: _Session) -> int:
