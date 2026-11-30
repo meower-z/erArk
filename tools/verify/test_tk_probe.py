@@ -24,7 +24,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
-from Script.Frontend.Tk.gate import InputGate
+from Script.Frontend.Tk.pager import Pager
 from Script.Protocol import AttentionProjection
 from tools.verify import tk_probe
 
@@ -80,8 +80,8 @@ class TkProbeAttention(unittest.TestCase):
 
     def test_awaiting_follows_the_published_request(self) -> None:
         """
-        覆盖选择、文本、等待、flowing 与 closed 投影：非关闭态核对控件坐标与
-        续排，closed 态核对 buttons 为 {}、input 为 None 且不再续排
+        验证选择、文本、等待、分页停顿、flowing 与 closed 投影下的探针输出。
+        断言非关闭态核对控件坐标与续排，closed 态 buttons 为 {}、input 为 None 且停止续排。
         """
         cases = [
             (
@@ -100,6 +100,10 @@ class TkProbeAttention(unittest.TestCase):
                 AttentionProjection(
                     5, "awaiting_backend", "wait", 1, ("continue",)
                 ),
+                "wait",
+            ),
+            (
+                AttentionProjection(6, "hold_page", None, 2, ("continue",)),
                 "wait",
             ),
             (AttentionProjection(6, "flowing", None, 2, ()), None),
@@ -137,10 +141,8 @@ class TkProbeClosedSnapshot(unittest.TestCase):
 
     def record(self, finish: Callable[[Any], None]) -> tuple[pathlib.Path, Any]:
         """
-        构造替身应用模块（含调用 finish 的前端类与 InputGate 子类），将 ERARK_PROBE_JSON
-        指向临时文件并执行 tk_probe._record_frontend
-        参数：finish (Callable[[Any], None]) 替身前端 run 内执行的回调
-        返回：tuple[pathlib.Path, Any] `(probe.json 临时路径, 包装后的替身应用模块)`
+        构造含替身前端类的应用模块，将 ERARK_PROBE_JSON 指向临时文件并应用
+        `tk_probe._record_frontend` 包装。
         """
         tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(tmpdir.cleanup)
@@ -158,9 +160,7 @@ class TkProbeClosedSnapshot(unittest.TestCase):
             def run(self) -> None:
                 finish(self)
 
-        app = SimpleNamespace(
-            TkFrontend=Frontend, InputGate=type("Gate", (InputGate,), {})
-        )
+        app = SimpleNamespace(TkFrontend=Frontend)
         tk_probe._record_frontend(app)
         return path, app
 
@@ -202,11 +202,11 @@ class TkProbeClosedSnapshot(unittest.TestCase):
                 )
 
     def test_no_snapshot_without_a_closed_frontend(self) -> None:
-        """断言关闭无关 InputGate 或前端仍开启时结束 run，均不会写出 probe.json。"""
+        """断言关闭无关 `Pager` 实例或在前端未关闭时结束 `run`，均不写出 probe.json。"""
         path, app = self.record(lambda frontend: None)
-        gate = app.InputGate(1)
-        gate.close()
-        self.assertEqual(gate.attention.attention, "closed")
+        pager = Pager(mock.Mock(), mock.Mock(), 1)
+        pager.close()
+        self.assertEqual(pager.attention.attention, "closed")
         app.TkFrontend().run()
         self.assertFalse(path.exists())
 

@@ -259,6 +259,7 @@ def _requests(session: _Session) -> None:
     from Script.Protocol import ButtonOp, TextOp
 
     port = session.port
+    session.go.acquire()
     port.emit_op(TextOp("flowing\n"))
     port.emit_op(ButtonOp("[1]one", "1"))
     port.flush()
@@ -279,6 +280,8 @@ def _request_drive(
 ) -> _Drive:
     from Script.Protocol import Continue
 
+    yield session.window.textbox.winfo_ismapped
+    session.go.release()
     yield session.shows("1")
     yield _SETTLE_S
     after = session.attention

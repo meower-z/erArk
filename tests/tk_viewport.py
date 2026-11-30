@@ -28,12 +28,14 @@ _BADGE = {
 def _flowing(s: _Session) -> None:
     from Script.Protocol import Continue, SubmitChoice
 
-    entry, start = s.window.inputbox, s.front.attention
+    entry = s.window.inputbox
+    s.write(_LINES, "flow", read=True)
+    start = s.front.attention
 
     def same() -> bool:
         return s.front.attention is start
 
-    s.write(_LINES, "flow")
+    s.write(5, "fit")
     s.expect(("flowing/follow", "output"), s.following() and same())
     end = s.text.index("end-1c")
     s.text.insert("end", "measure\n" * 40)
@@ -57,7 +59,7 @@ def _flowing(s: _Session) -> None:
     s.expect(("flowing/browsing", "output"), s.browsing(top) and same())
     for on, name in ((True, "skip on"), (False, "skip off")):
         s.call(lambda port, on=on: port.set_skip_pauses(on))
-        s.settle(lambda on=on: s.front.gate.skip_requested == on, name)
+        s.settle(lambda on=on: s.front.pager.skip == on, name)
         s.expect(("flowing/browsing", name), s.browsing(top) and same())
     s.key("Return", "abc")
     kept = s.window.order.get() == "abc"
@@ -78,7 +80,7 @@ def _flowing(s: _Session) -> None:
         s.expect(("flowing/browsing", "continue"), followed)
     s.wheel(-2)
     s.click(entry, 3)
-    skip = s.front.gate.skip_requested
+    skip = s.front.pager.skip
     s.expect(("flowing/browsing", "player skip"), skip and s.following())
     s.wheel(-2)
     top = s.top()
@@ -97,7 +99,7 @@ def _flowing(s: _Session) -> None:
     skipped = s.call(lambda port: port.pause()) == Continue(1, 2, True)
     s.expect(("flowing/browsing", "request"), skipped and s.browsing(top))
     s.call(lambda port: port.clear("screen"))
-    s.write(_LINES, "new")
+    s.write(_LINES, "new", read=True)
     s.expect(("flowing/browsing", "clear"), s.following())
 
 
@@ -111,7 +113,7 @@ def _awaiting(s: _Session) -> None:
     )
 
     entry, aw, fo = s.window.inputbox, "awaiting/browsing", "awaiting/follow"
-    s.write(_LINES, "wait")
+    s.write(_LINES, "wait", read=True)
     s.ask(lambda port: port.pause())
     before = s.front.attention
 
@@ -166,7 +168,7 @@ def _awaiting(s: _Session) -> None:
     before = s.front.attention
     s.wheel(-1)
     s.click(entry, 3)
-    off = not s.front.gate.skip_requested
+    off = not s.front.pager.skip
     s.expect((aw, "player skip"), off and s.unanswered() and s.following())
     s.key("Return", "2")
     s.expect((fo, "answer"), s.answer() == SubmitChoice(1, 5, "2"))
@@ -177,6 +179,7 @@ def _scrollback(s: _Session) -> None:
 
     limit = 20
     with mock.patch.object(normal_config.config_normal, "text_hight", limit):
+        s.call(lambda port: port.set_skip_pauses(True))
         s.write(150, "old")
         s.middle_drag(100)
         s.expect(("flowing/follow", "scroll away"), s.browsing())
@@ -202,7 +205,7 @@ def _scrollback(s: _Session) -> None:
 
 def _narrow(s: _Session) -> None:
     entry, badge = s.window.inputbox, s.window.badge
-    s.write(_LINES, "narrow")
+    s.write(_LINES, "narrow", read=True)
     s.root.attributes("-zoomed", False)
     s.root.geometry("640x480")
     s.settle(lambda: s.root.winfo_width() == 640, "window narrowed")
@@ -227,7 +230,7 @@ def _focus(s: _Session) -> None:
 
     entry = s.window.inputbox
     prompt = entry.master.grid_slaves(row=0, column=0)[0]
-    s.write(_LINES, "focus")
+    s.write(_LINES, "focus", read=True)
     s.ask(lambda port: port.choose(("1", "2")))
     before = s.front.attention
     for widget in (prompt, entry.master):
@@ -246,7 +249,7 @@ def _focus(s: _Session) -> None:
 
 
 def _badge(s: _Session, language: str) -> None:
-    s.write(_LINES, "badge")
+    s.write(_LINES, "badge", read=True)
     height, bottom = (
         s.text.winfo_height(),
         s.text.winfo_rooty() + s.text.winfo_height(),
@@ -269,7 +272,7 @@ def _language(language: str) -> None:
 def _exit(s: _Session, awaiting: bool, closer: str) -> None:
     from Script.Protocol import SessionCancelled
 
-    s.write(_LINES, "exit")
+    s.write(_LINES, "exit", read=True)
     if awaiting:
         s.ask(lambda port: port.choose(("1",)))
     s.wheel(-2)

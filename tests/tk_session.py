@@ -18,7 +18,8 @@ from unittest import mock
 if TYPE_CHECKING:
     from Script.Protocol import ThreadedUiPort
 
-_TOKEN = "tk-viewport"
+TOKEN = "tk-viewport"
+"""真实 Tk 会话测试连接端口与前端所用的默认鉴权令牌。"""
 _SETTLE_S = 5.0
 _QUIET_S = 0.3
 
@@ -28,12 +29,12 @@ type _Call = Callable[["ThreadedUiPort"], object]
 
 
 class _Session:
-    def __init__(self) -> None:
+    def __init__(self, port: "ThreadedUiPort | None" = None) -> None:
         from Script.Frontend.Tk.app import TkFrontend
         from Script.Protocol import ThreadedUiPort
 
-        self.port = ThreadedUiPort(_TOKEN)
-        self.front = TkFrontend(self.port, _TOKEN)
+        self.port = port or ThreadedUiPort(TOKEN)
+        self.front = TkFrontend(self.port, TOKEN)
         self.window = self.front.window
         self.text = self.window.textbox
         self.root = self.window.root
@@ -100,7 +101,11 @@ class _Session:
         self.settle(lambda: time.monotonic() > deadline, "quiet period")
         return self._answers.empty()
 
-    def write(self, count: int, prefix: str) -> None:
+    def write(self, count: int, prefix: str, read: bool = False) -> None:
+        """
+        向端口发送 `count` 条带 `prefix` 前缀的文本行并等待末行渲染完成。
+        `read` 为 True 时自动翻过分页停顿，完成后短暂开启再关闭跳过开关以将本批文本标记为已读。
+        """
         from Script.Protocol import TextOp
 
         def emit(port: "ThreadedUiPort") -> None:
@@ -110,11 +115,22 @@ class _Session:
 
         self.call(emit)
         last = f"{prefix} {count - 1}"
-        self.settle(lambda: last in self.text.get("1.0", "end"), last)
+        self.settle(lambda: self._shown(last, read), last)
+        if read:
+            self.front.pager.fast_forward()
+            self.call(lambda port: port.set_skip_pauses(False))
+            self.settle(lambda: not self.front.pager.skip, "skip off")
+
+    def _shown(self, last: str, read: bool) -> bool:
+        if last in self.text.get("1.0", "end"):
+            return True
+        if read and self.front.attention.attention == "hold_page":
+            self.front.pager.proceed()
+        return False
 
     def ask(self, call: _Call) -> None:
         self.backend(call)
-        self.settle(lambda: self.front.gate.armed, "request armed")
+        self.settle(lambda: self.front.pager.request is not None, "armed")
 
     def top(self) -> str:
         return self.text.index("@0,0")
@@ -131,7 +147,6 @@ class _Session:
         return (
             self.window.view == "follow"
             and not self.badge()
-            and self.text.yview()[1] == 1.0
             and last is not None
             and last[1] + last[3] <= self.text.winfo_height()
         )

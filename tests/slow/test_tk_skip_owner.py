@@ -153,20 +153,20 @@ class TkSkipOwnerTest(SlowTestCase):
 
         self.start()
         self.click(3)
-        self.assertTrue(self.frontend.gate.skip_requested)
+        self.assertTrue(self.frontend.pager.skip)
         self.backend(lambda port: port.pause())
         self.assertEqual(self.answer(), Continue(1, 1, skip_pauses=True))
         self.backend(lambda port: port.pause())
         self.assertEqual(self.answer(), Continue(1, 0, skip_pauses=True))
-        self.assertTrue(self.frontend.gate.skip_requested)
+        self.assertTrue(self.frontend.pager.skip)
 
     def test_stream_skip_on_turns_skip_on(self) -> None:
         """验证后端调用 set_skip_pauses(True) 后前端跳过开关随之开启"""
         self.start()
-        self.assertFalse(self.frontend.gate.skip_requested)
+        self.assertFalse(self.frontend.pager.skip)
         self.backend(lambda port: port.set_skip_pauses(True))
         self.assertIsNone(self.answer())
-        self.settle(lambda: self.frontend.gate.skip_requested, "跳过开关已开启")
+        self.settle(lambda: self.frontend.pager.skip, "跳过开关已开启")
 
     def test_stream_skip_off_cancels_player_skip(self) -> None:
         """验证右键后后端关闭跳过时前端同步关闭开关，随后的暂停等待左键确认"""
@@ -174,13 +174,15 @@ class TkSkipOwnerTest(SlowTestCase):
 
         self.start()
         self.click(3)
-        self.assertTrue(self.frontend.gate.skip_requested)
+        self.assertTrue(self.frontend.pager.skip)
         self.backend(
             lambda port: (port.set_skip_pauses(False), port.pause())[1]
         )
-        self.settle(lambda: self.frontend.gate.armed, "暂停请求已就绪")
+        self.settle(
+            lambda: self.frontend.pager.request is not None, "暂停请求已就绪"
+        )
         self.assertTrue(self.results.empty())
-        self.assertFalse(self.frontend.gate.skip_requested)
+        self.assertFalse(self.frontend.pager.skip)
         self.click(1)
         self.assertEqual(self.answer(), Continue(1, 1))
 
@@ -190,10 +192,12 @@ class TkSkipOwnerTest(SlowTestCase):
 
         self.start()
         self.backend(lambda port: port.pause())
-        self.settle(lambda: self.frontend.gate.armed, "暂停请求已就绪")
+        self.settle(
+            lambda: self.frontend.pager.request is not None, "暂停请求已就绪"
+        )
         self.click(3)
         self.assertEqual(self.answer(), Continue(1, 1, skip_pauses=True))
-        self.assertTrue(self.frontend.gate.skip_requested)
+        self.assertTrue(self.frontend.pager.skip)
 
     def test_choice_and_text_keep_skip_off(self) -> None:
         """验证选项请求到来会清除右键跳过，文本输入期间右键不开启跳过也不触发应答"""
@@ -202,20 +206,24 @@ class TkSkipOwnerTest(SlowTestCase):
         self.start()
         self.click(3)
         self.backend(lambda port: port.choose(("1",)))
-        self.settle(lambda: self.frontend.gate.armed, "选项请求已就绪")
-        self.assertFalse(self.frontend.gate.skip_requested)
+        self.settle(
+            lambda: self.frontend.pager.request is not None, "选项请求已就绪"
+        )
+        self.assertFalse(self.frontend.pager.skip)
         self.frontend.window.order.set("1")
         self.click(1)
         self.assertEqual(self.answer(), SubmitChoice(1, 1, "1"))
         self.backend(lambda port: port.input_text(8))
-        self.settle(lambda: self.frontend.gate.armed, "文本请求已就绪")
+        self.settle(
+            lambda: self.frontend.pager.request is not None, "文本请求已就绪"
+        )
         self.click(3)
-        self.assertFalse(self.frontend.gate.skip_requested)
+        self.assertFalse(self.frontend.pager.skip)
         self.assertTrue(self.results.empty())
         self.frontend.window.order.set("abc")
         self.click(1)
         self.assertEqual(self.answer(), SubmitText(1, 2, "abc"))
-        self.assertFalse(self.frontend.gate.skip_requested)
+        self.assertFalse(self.frontend.pager.skip)
 
     def test_attach_restores_skip_and_sync_panel_clears_it(self) -> None:
         """验证附着回放含面板同步的投影后仍按快照恢复跳过开关，实时面板同步再将其关闭"""
@@ -227,9 +235,7 @@ class TkSkipOwnerTest(SlowTestCase):
             port.set_skip_pauses(True)
 
         self.start(before_attach)
-        self.assertTrue(self.frontend.gate.skip_requested)
+        self.assertTrue(self.frontend.pager.skip)
         self.backend(lambda port: port.sync_panel(1, "pick"))
         self.assertIsNone(self.answer())
-        self.settle(
-            lambda: not self.frontend.gate.skip_requested, "跳过开关已关闭"
-        )
+        self.settle(lambda: not self.frontend.pager.skip, "跳过开关已关闭")
