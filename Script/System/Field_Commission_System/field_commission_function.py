@@ -90,7 +90,6 @@ def get_commission_demand_and_reward(
                 _("\n获得了一辆新的载具：{0}\n").format(
                     game_config.config_vehicle[51].name
                 ),
-                wait=True,
                 style="gold_enrod",
                 use_text_width=True,
             )
@@ -498,9 +497,7 @@ def judge_field_commission_finish() -> None:
 
     # 绘制完成委托
     if len(draw_text):
-        ui_hooks.emit_notice(
-            draw_text, wait=True, style="gold_enrod", use_text_width=True
-        )
+        ui_hooks.emit_notice(draw_text, style="gold_enrod", use_text_width=True)
 
 
 def settle_recruit_new_chara(commision_id: int) -> str:

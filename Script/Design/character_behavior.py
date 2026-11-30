@@ -19,10 +19,10 @@ from Script.Design import (
 )
 from Script.Kernel import core
 from Script.Modules.domains import h_state, scene_state
-from Script.Modules.gameplay_resolution import hidden_sex_service, ui_hooks
+from Script.Modules.gameplay_resolution import hidden_sex_service
 from Script.Modules.gameplay_resolution import settle_hooks
 from Script.Modules.save_load import autosave
-from Script.Config import game_config, normal_config
+from Script.Config import game_config
 from Script.Settle import sleep_settle, realtime_settle
 from Script.Modules.domains import (
     achievement,
@@ -242,9 +242,6 @@ def judge_character_status(character_id: int) -> int:
         settle_hooks.emit_settle_text(first_settle_text)
         if second_settle_text is not None:
             settle_hooks.emit_settle_text(second_settle_text)
-        # 暂停一次让玩家看输出信息，非玩家角色是否暂停由 draw_setting[19] 决定
-        if character_id == 0 or normal_config.system_setting.draw_setting[19]:
-            ui_hooks.emit_notice("\n", wait=True, use_text_width=True)
 
     return 1
 

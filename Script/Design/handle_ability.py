@@ -136,7 +136,6 @@ def gain_ability(character_id: int) -> None:
                 _("{0}的{1}提升到{2}级\n").format(
                     character_data.name, ability_name, str(ability_level + 1)
                 ),
-                wait=False,
             )
 
             # 孩子升级时记一笔待炫耀（Plan 22 §3.15 延迟炫耀）
@@ -305,7 +304,7 @@ def extra_ability_check(
             judge = 0
     # 绘制额外条件信息
     if draw_flag:
-        ui_hooks.emit_notice(info_text, wait=False)
+        ui_hooks.emit_notice(info_text)
     return judge
 
 

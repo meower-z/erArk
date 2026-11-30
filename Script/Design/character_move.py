@@ -261,7 +261,6 @@ def character_move(
             ):
                 ui_hooks.emit_notice(
                     _("\n  ●你拿出了该楼层的复制钥匙，悄悄打开了门\n\n"),
-                    wait=True,
                 )
                 scene_state.set_close_flag(target_scene_str, 0)
                 access_type = "open"
@@ -272,7 +271,6 @@ def character_move(
             ) and inventory.items(character_id)[152] >= 1:
                 ui_hooks.emit_notice(
                     _("\n  ●你拿出了一次性万能钥匙，悄悄打开了门\n\n"),
-                    wait=True,
                 )
                 inventory.add_item(character_id, 152, -1)
                 scene_state.set_close_flag(target_scene_str, 0)

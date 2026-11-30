@@ -542,7 +542,7 @@ def calculation_instuct_judege(
         # 正常直接判定，并输出文本
         if judge_data_type != "V":
             calculation_text += " = " + str(judge) + "\n"
-            ui_hooks.emit_notice(calculation_text, wait=True)
+            ui_hooks.emit_notice(calculation_text)
 
         # 合意获得的结算，大前提是1.5倍实行值、有意识、非监禁
         if (
@@ -606,7 +606,7 @@ def calculation_instuct_judege(
                     target_data.name
                 )
             if len(draw_text):
-                ui_hooks.emit_notice(draw_text, wait=True)
+                ui_hooks.emit_notice(draw_text)
 
     # 返回判定结果
     return [final_judge, judge, judge_rate]

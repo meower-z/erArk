@@ -450,8 +450,6 @@ def handle_talk_draw(
         )
         if not_draw_flag:
             return
-        # 特殊符号检测
-        __, special_code = special_code_judge(talk_text)
         # 检测并绘制图片
         talk_text = talk_image.draw_image_in_talk(talk_text)
         # 获取最终输出文本
@@ -514,8 +512,7 @@ def handle_talk_draw(
         ui_hooks.emit_rich_talk(
             now_talk_text,
             base_style=final_color,
-            wait_flag=True,
-            trailing_wait=special_code[0],
+            wait_flag=False,
         )
 
 
@@ -692,7 +689,7 @@ def second_behavior_info_text(
         info_text += "\n"
         if style == "standard":
             style = "gold_enrod"
-        ui_hooks.emit_notice(info_text, wait=True, style=style)
+        ui_hooks.emit_notice(info_text, style=style)
 
     return info_text
 

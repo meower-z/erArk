@@ -205,7 +205,6 @@ def update_base_resouce_newday() -> None:
     if trade_lines := trade_service.daily_supply_demand_fluctuation():
         ui_hooks.emit_notice(
             "\n" + _("○贸易部结算：\n") + "\n".join(trade_lines) + "\n",
-            wait=True,
         )
     facility.refill_aromatherapy()
     # 结算粉红凭证
@@ -302,7 +301,6 @@ def settle_milk() -> None:
             _("\n今日共有{0}ml母乳未使用，已全部转化为【鲜母乳】\n").format(
                 all_milk
             ),
-            wait=True,
             use_text_width=True,
         )
 
@@ -313,7 +311,6 @@ def settle_milk() -> None:
             _("\n由于仓库容量不足，【鲜母乳】已达上限数量{0}\n").format(
                 warehouse.capacity()
             ),
-            wait=True,
             use_text_width=True,
         )
 
@@ -333,7 +330,6 @@ def settle_semen() -> None:
             _("\n今日共射出{0}ml精液，已全部转化为【矿石病药材】\n").format(
                 today_semen
             ),
-            wait=True,
             use_text_width=True,
         )
 
@@ -344,7 +340,6 @@ def settle_semen() -> None:
             _("\n由于仓库容量不足，【矿石病药材】已达上限数量{0}\n").format(
                 warehouse.capacity()
             ),
-            wait=True,
             use_text_width=True,
         )
 
@@ -400,7 +395,7 @@ def settle_office_work() -> None:
     now_draw_text += _("因此今日罗德岛的各设施的总效率为{0}%\n").format(
         facility.effectiveness()
     )
-    ui_hooks.emit_notice(now_draw_text, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(now_draw_text, use_text_width=True)
 
 
 def settle_pink_certificate() -> None:
@@ -422,7 +417,7 @@ def settle_pink_certificate() -> None:
     )
     if fallen:
         notice += _("本周全陷落角色提供的粉红凭证为：{0}\n").format(fallen)
-    ui_hooks.emit_notice(notice, wait=True, use_text_width=True)
+    ui_hooks.emit_notice(notice, use_text_width=True)
     # 清零计数
     tallies.set(tallies.FAVORABILITY, 0)
     tallies.set(tallies.FALLEN, 0)
@@ -478,7 +473,6 @@ def draw_todo() -> None:
     if draw_text:
         ui_hooks.emit_notice(
             "\n" + draw_text,
-            wait=True,
             style="gold_enrod",
             use_text_width=True,
         )
