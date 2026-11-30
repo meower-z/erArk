@@ -511,7 +511,7 @@ def npc_identify_eggs_settle(
             ).format(character_data.name, fertilized_count)
         draw_text += _("\n受精卵将一直放在育儿室中照料孵化\n")
         draw_text += "\n※※※※※※※※※\n"
-        ui_hooks.emit_notice(draw_text, wait=True, use_text_width=True)
+        ui_hooks.emit_notice(draw_text, use_text_width=True)
 
 
 def check_egg_born(character_id: int) -> None:
@@ -562,7 +562,7 @@ def take_eggs_from_chara(target_character_id: int) -> int:
         draw_text = _("\n从{0}处拿走了{1}枚未鉴定的卵\n").format(
             target_data.name, take_count
         )
-        ui_hooks.emit_notice(draw_text, wait=True, use_text_width=True)
+        ui_hooks.emit_notice(draw_text, use_text_width=True)
     return take_count
 
 
@@ -605,7 +605,7 @@ def identify_held_eggs_settle() -> None:
         )
         draw_text += _("\n受精卵将一直放在育儿室中进行孵化\n")
         draw_text += "\n※※※※※※※※※\n"
-        ui_hooks.emit_notice(draw_text, wait=True, use_text_width=True)
+        ui_hooks.emit_notice(draw_text, use_text_width=True)
 
 
 def replace_entertainment_for_eggs(character_id: int) -> None:
