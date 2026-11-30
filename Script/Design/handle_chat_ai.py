@@ -57,7 +57,7 @@ class ChatAiOutput(Protocol):
 
     def line_break(self) -> None:
         """
-        在流式文本末尾输出一次等待玩家确认的换行。
+        在流式文本末尾输出一次换行。
         Return arguments:
         None -- 无返回值
         """
@@ -963,7 +963,7 @@ def process_stream_response(
     output: ChatAiOutput,
 ) -> str:
     """
-    遍历流式响应并通过 output 逐段显示文本，结束时输出等待换行并返回完整原文。
+    遍历流式响应并通过 output 逐段显示文本，结束时输出换行并返回完整原文。
     运行 mypy 的环境未安装两个客户端库，因此 stream 与片段参数标注为 Any。
     Keyword arguments:
     stream -- Iterable[Any]，流式响应对象迭代器

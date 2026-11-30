@@ -212,7 +212,6 @@ GitHub Actions 工作流（`.github/workflows/python-app.yml`，push/PR 到 mast
    - `Button`：交互式按钮元素
    - `FullDraw`：不截断地绘制文本
    - `WaitDraw`：绘制文本并等待玩家输入
-   - `LineFeedWaitDraw`：在每个换行处等待
 
 2. **IO 操作**（`Script/Core/io_init.py`）：
    - 通过已配置的 `Script/Protocol` 端口发出渲染操作与清屏事件

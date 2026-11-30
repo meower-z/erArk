@@ -8,7 +8,6 @@ summary_text 非 None 时用作段落文本，为 None 时按变化项逐行生�
 派生样式采用配置字号，并合并基础样式与角色的加粗、下划线和斜体标记。
 其前景色依次取自 color、角色取色样式或块基础样式。
 非末块文本结尾无换行符时补一段换行，使后续块从新行开始。
-pause 为真时，适配器在最后一段非空文本使用 WaitDraw，各段均为空时在末段使用 WaitDraw。
 """
 
 from typing import Unpack
@@ -163,12 +162,11 @@ class EventStreamAdapter:
     def render(self, event: NarrativeEvent | SceneBreak | DeltaEvent) -> None:
         """
         在 io_init.channel("narrative") 叙事输出作用域内输出单条事件。
-        在绘制前后各调用一次 io_init.flush，经 LineDraw、NormalDraw 或 WaitDraw 完成绘制。
+        在绘制前后各调用一次 io_init.flush，经 LineDraw 或 NormalDraw 完成绘制。
         绘制前的刷出结束前置缓冲输出。
         绘制后的刷出将本条事件送达协议端口。
         数值变化事件先转为不指定样式的单段落叙事事件。
         非末块结尾无换行时补一次换行。
-        pause 为真时，最后一段非空文本使用 WaitDraw，各段全空时由末段使用 WaitDraw。
         Keyword arguments:
         event -- NarrativeEvent | SceneBreak | DeltaEvent，待绘制的事件
         Return arguments:
@@ -188,29 +186,18 @@ class EventStreamAdapter:
             event = NarrativeEvent(
                 event.meta,
                 (TextBlock("paragraph", (TextSpan(text),)),),
-                pause=event.pause,
                 use_text_width=event.use_text_width,
             )
         width = normal_config.config_normal.text_width
         if isinstance(event, SceneBreak):
             draw.LineDraw(event.char, width).draw()
             return
-        items = _layout(event)
-        texts = [i for i, item in enumerate(items) if isinstance(item, tuple)]
-        filled = [
-            i
-            for i, item in enumerate(items)
-            if isinstance(item, tuple) and item[0]
-        ]
-        wait_at = (filled or texts)[-1] if event.pause else -1
-        for index, item in enumerate(items):
+        for item in _layout(event):
             if isinstance(item, str):
                 draw.LineDraw(item, width).draw()
                 continue
             text, style = item
-            now_draw = (
-                draw.WaitDraw() if index == wait_at else draw.NormalDraw()
-            )
+            now_draw = draw.NormalDraw()
             if event.use_text_width:
                 now_draw.width = width
             now_draw.text = text

@@ -221,7 +221,6 @@ The game uses Tkinter for GUI rendering:
    - `Button`: Interactive button elements
    - `FullDraw`: Draw text without truncation
    - `WaitDraw`: Draw text and wait for player input
-   - `LineFeedWaitDraw`: Wait on each line break
 
 2. **IO Operations** (`Script/Core/io_init.py`):
    - Emits `Script/Protocol` render operations and clear events through the configured `UiPort`

@@ -509,11 +509,7 @@ def handle_talk_draw(
                     character_id, now_behavior_id, now_talk_text
                 )
 
-        ui_hooks.emit_rich_talk(
-            now_talk_text,
-            base_style=final_color,
-            wait_flag=False,
-        )
+        ui_hooks.emit_rich_talk(now_talk_text, base_style=final_color)
 
 
 def must_show_talk_check(character_id: int) -> None:

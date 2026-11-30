@@ -133,61 +133,6 @@ class WaitDraw(NormalDraw):
             flow_handle.askfor_wait()
 
 
-class LineFeedWaitDraw(NormalDraw):
-    """
-    每次换行时等待玩家键盘或鼠标输入
-
-    输入参数：无
-    输出参数：无
-    功能描述：将 self.text 按 \n 分段，每段超出宽度时自动换行，且每行输出后等待玩家操作。
-    """
-
-    def draw(self) -> None:
-        """
-        每次换行时等待玩家键盘或鼠标输入，超出宽度自动换行
-        输入参数：无
-        输出参数：无
-        功能描述：将 self.text 按 \n 分段，每段超出宽度时自动换行，且每行输出后等待玩家操作。
-        """
-        # 按 \n 分割文本
-        text_list = self.text.split(r"\n")
-        # 如果只有一行，尝试用 splitlines() 再分割一次
-        if len(text_list) == 1:
-            text_list = self.text.splitlines()
-        # 检查每个元素是否还包含换行符，如果有则继续拆分
-        i = 0
-        while i < len(text_list):
-            # 如果当前元素中还有换行符，则继续拆分
-            if "\n" in text_list[i]:
-                # 用 \n 拆分当前元素
-                sub_lines = text_list[i].split("\n")
-                # 用拆分后的内容替换原位置，并将后续内容后移
-                text_list = text_list[:i] + sub_lines + text_list[i + 1 :]
-                # 不递增 i，继续检查新插入的内容
-            else:
-                i += 1
-        for text in text_list:
-            remain = text
-            while remain:
-                now_text = ""
-                # 逐字符累加，直到达到最大宽度
-                for _i, ch in enumerate(remain):
-                    if text_handle.get_text_index(now_text + ch) > self.width:
-                        break
-                    now_text += ch
-                if not now_text:
-                    # 防止死循环，强制输出一个字符
-                    now_text = remain[0]
-                io_init.era_print(now_text, self.style, tooltip=self.tooltip)
-                remain = remain[len(now_text) :]
-                # 如果还有剩余内容，先输出一个换行符
-                if remain:
-                    io_init.era_print("\n")
-                # 等待玩家操作
-                flow_handle.askfor_wait()
-            io_init.era_print("\n")
-
-
 class ImageDraw:
     """
     图片绘制

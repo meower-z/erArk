@@ -1,12 +1,12 @@
 """
 玩法结算界面回调（ui_hooks）
 ============================
-本模块提供十一类回调的登记与调用入口，另提供经 modal_hooks 派发的确认提问入口 emit_confirm。
-十一类回调用于输出提示文本、数值变化、图片、分隔线、富文本口上与逐行等待文本，
+本模块提供十类回调的登记与调用入口，另提供经 modal_hooks 派发的确认提问入口 emit_confirm。
+十类回调用于输出提示文本、数值变化、图片、分隔线与富文本口上，
 以及清理按钮、切换面板、查询隐奸中显示非H指令开关、调用文本AI处理与主角寻路首段选定。
 本模块不直接导入界面、Tk 或输入输出模块。
 未登记回调时，emit_notice、emit_delta、emit_image、emit_divider、clear_buttons、
-emit_rich_talk、emit_line_wait_text、switch_panel 与 choose_route_leg 不执行操作。
+emit_rich_talk、switch_panel 与 choose_route_leg 不执行操作。
 未登记回调时，hidden_sex_show_non_h 返回 False。
 未登记回调时，apply_text_ai 原样返回传入文本。
 未在 modal_hooks 登记选择处理函数时，emit_confirm 抛出 RuntimeError。
@@ -36,16 +36,12 @@ class RichTalk(Protocol):
         text: str,
         *,
         base_style: str,
-        wait_flag: bool,
-        trailing_wait: bool,
     ) -> None:
         """
         接收一段含富文本标签的口上文本及其显示选项并完成输出。
         Keyword arguments:
         text -- str，要输出的富文本口上文本
         base_style -- str，无行内标签时的基础样式名
-        wait_flag -- bool，为真时在换行处等待玩家确认
-        trailing_wait -- bool，为真时在末尾追加一次换行并等待玩家确认
         Return arguments:
         None -- 无返回值
         """
@@ -94,10 +90,6 @@ _button_clears: list[ButtonClear] = []
 """ 按登记顺序保存的按钮清理回调列表。 """
 _rich_talks: list[RichTalk] = []
 """ 按登记顺序保存的富文本口上回调列表。 """
-type LineWaitText = Callable[[str, str], None]
-""" 逐行等待文本回调函数类型，接收文本与样式名。 """
-_line_wait_texts: list[LineWaitText] = []
-""" 按登记顺序保存的逐行等待文本回调列表。 """
 _panel_switches: list[PanelSwitch] = []
 """ 按登记顺序保存的面板切换回调列表。 """
 type ToggleQuery = Callable[[], bool]
@@ -129,7 +121,6 @@ def on_notice(fn: Notice) -> Notice:
 def emit_notice(
     text: str,
     *,
-    wait: bool = False,
     style: str | None = None,
     use_text_width: bool = False,
     **facts: Unpack[EventFacts],
@@ -138,7 +129,6 @@ def emit_notice(
     按登记顺序调用已登记的提示文本回调，未登记时不执行操作。
     Keyword arguments:
     text -- str，要输出的提示文本
-    wait -- bool，为真时等待玩家确认，默认为 False
     style -- str | None，文本样式名，默认为 None
     use_text_width -- bool，为真时按配置的文本宽度排版，默认为 False
     facts -- EventFacts，可选事件事实关键字参数，将调用方传入的键值原样转发给已登记回调
@@ -146,7 +136,7 @@ def emit_notice(
     None -- 无返回值
     """
     for fn in _notices:
-        fn(text, wait=wait, style=style, use_text_width=use_text_width, **facts)
+        fn(text, style=style, use_text_width=use_text_width, **facts)
 
 
 def on_delta(fn: Delta) -> Delta:
@@ -166,7 +156,6 @@ def emit_delta(
     *,
     source: str,
     summary_text: str | None = None,
-    wait: bool = False,
     use_text_width: bool = False,
     **facts: Unpack[EventFacts],
 ) -> None:
@@ -176,7 +165,6 @@ def emit_delta(
     entries -- tuple[DeltaEntry, ...]，数值变化项元组
     source -- str，事件来源标识
     summary_text -- str | None，整段显示文本，默认为 None
-    wait -- bool，为真时等待玩家确认，默认为 False
     use_text_width -- bool，为真时按配置的文本宽度排版，默认为 False
     facts -- EventFacts，可选事件事实关键字参数，将调用方传入的键值原样转发给已登记回调
     Return arguments:
@@ -187,7 +175,6 @@ def emit_delta(
             entries,
             source=source,
             summary_text=summary_text,
-            wait=wait,
             use_text_width=use_text_width,
             **facts,
         )
@@ -338,55 +325,17 @@ def on_rich_talk(fn: RichTalk) -> RichTalk:
     return fn
 
 
-def emit_rich_talk(
-    text: str,
-    *,
-    base_style: str = "standard",
-    wait_flag: bool = True,
-    trailing_wait: bool = False,
-) -> None:
+def emit_rich_talk(text: str, *, base_style: str = "standard") -> None:
     """
     按登记顺序调用已登记的富文本口上回调，未登记时不执行操作。
     Keyword arguments:
     text -- str，要输出的富文本口上文本
     base_style -- str，无行内标签时的基础样式名，默认为 "standard"
-    wait_flag -- bool，为真时在换行处等待玩家确认，默认为 True
-    trailing_wait -- bool，为真时在末尾追加一次换行并等待玩家确认，默认为 False
     Return arguments:
     None -- 无返回值
     """
     for fn in _rich_talks:
-        fn(
-            text,
-            base_style=base_style,
-            wait_flag=wait_flag,
-            trailing_wait=trailing_wait,
-        )
-
-
-def on_line_wait_text(fn: LineWaitText) -> LineWaitText:
-    """
-    登记一个逐行等待文本回调，可作为装饰器使用。
-    Keyword arguments:
-    fn -- LineWaitText，要登记的逐行等待文本回调函数
-    Return arguments:
-    LineWaitText -- 原样返回传入的 fn
-    """
-    _line_wait_texts.append(fn)
-    return fn
-
-
-def emit_line_wait_text(text: str, style: str = "standard") -> None:
-    """
-    按登记顺序调用已登记的逐行等待文本回调，未登记时不执行操作。
-    Keyword arguments:
-    text -- str，要输出的文本
-    style -- str，文本样式名，默认为 "standard"
-    Return arguments:
-    None -- 无返回值
-    """
-    for fn in _line_wait_texts:
-        fn(text, style)
+        fn(text, base_style=base_style)
 
 
 def on_text_ai(fn: TextAi) -> TextAi:

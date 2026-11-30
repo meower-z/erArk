@@ -309,7 +309,6 @@ class Notice(Protocol):
         self,
         text: str,
         *,
-        wait: bool,
         style: str | None,
         use_text_width: bool,
         **facts: Unpack[EventFacts],
@@ -318,7 +317,6 @@ class Notice(Protocol):
         接收一条提示文本及其显示选项并完成输出。
         Keyword arguments:
         text -- str，要输出的提示文本
-        wait -- bool，为真时等待玩家确认
         style -- str | None，文本样式名，为 None 时使用默认样式
         use_text_width -- bool，为真时按配置的文本宽度排版
         facts -- EventFacts，可选的事件事实关键字参数（actors、location、involves_player、category）
@@ -336,7 +334,6 @@ class Delta(Protocol):
         *,
         source: str,
         summary_text: str | None,
-        wait: bool,
         use_text_width: bool,
         **facts: Unpack[EventFacts],
     ) -> None:
@@ -346,7 +343,6 @@ class Delta(Protocol):
         entries -- tuple[DeltaEntry, ...]，数值变化项元组
         source -- str，事件来源标识
         summary_text -- str | None，整段显示文本，无摘要文本时为 None
-        wait -- bool，为真时等待玩家确认
         use_text_width -- bool，为真时按配置的文本宽度排版
         facts -- EventFacts，可选的事件事实关键字参数（actors、location、involves_player、category）
         Return arguments:

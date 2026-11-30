@@ -47,13 +47,13 @@ class DrawOutput:
     @io_init.channel("narrative")
     def line_break(self) -> None:
         """
-        在 io_init.channel("narrative") 叙事输出作用域内使用 LineFeedWaitDraw 绘制 " \n"，等待玩家确认后换行。
+        在 io_init.channel("narrative") 叙事输出作用域内使用 NormalDraw 绘制 " \n" 换行。
         Return arguments:
         None -- 无返回值
         """
-        wait_draw = draw.LineFeedWaitDraw()
-        wait_draw.text = " \n"
-        wait_draw.draw()
+        line_draw = draw.NormalDraw()
+        line_draw.text = " \n"
+        line_draw.draw()
 
     def flush(self) -> None:
         """
