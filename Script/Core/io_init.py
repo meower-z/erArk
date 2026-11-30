@@ -3,8 +3,9 @@
 
 import secrets
 import sys
-from collections.abc import Iterable, Iterator
-from typing import NoReturn
+from collections.abc import Generator, Iterable, Iterator
+from contextlib import contextmanager
+from typing import Literal, NoReturn
 
 from Script.Config import game_config, normal_config
 from Script.Core import perf_hook
@@ -17,7 +18,7 @@ from Script.Protocol import (
     ImageBatchOp,
     ImageButtonOp,
     ImageOp,
-    RenderOp,
+    NarrativeOp,
     SessionCancelled,
     StyleDefOp,
     TextOp,
@@ -28,6 +29,9 @@ from Script.Protocol import (
 TEXT_LIMIT = sys.maxsize
 """调用 `ask_text` 时传给端口的文本长度上限，取 `sys.maxsize` 表示不限制输入长度。"""
 _port: UiPort = ThreadedUiPort(secrets.token_hex(16))
+type Channel = Literal["narrative", "panel"]
+_channel: Channel = "narrative"
+"""当前经 `_emit` 发送的非按钮渲染操作所走的输出通道名，取值为 "narrative" 或 "panel"，默认为 "narrative"。"""
 
 
 def configure(port: UiPort) -> None:
@@ -70,9 +74,20 @@ def _count(kind: str = "") -> None:
         perf_hook.hook_count(kind)
 
 
-def _emit(op: RenderOp, kind: str = "") -> None:
+@contextmanager
+def channel(name: Channel) -> Generator[None]:
+    """将块内非按钮输出切至通道 name。正常退出或抛出任意异常时恢复原通道。支持嵌套。本函数也可作装饰器使用。"""
+    global _channel
+    outer, _channel = _channel, name
+    try:
+        yield
+    finally:
+        _channel = outer
+
+
+def _emit(op: NarrativeOp, kind: str = "") -> None:
     _count(kind)
-    _port.emit_op(op)
+    (_port.emit_panel if _channel == "panel" else _port.emit_narrative)(op)
 
 
 def _style(style: str | tuple[str, ...]) -> tuple[str, ...]:
@@ -312,7 +327,8 @@ def io_print_cmd(
         _style(on_style),
         tooltip or "",
     )
-    _emit(op, "flow.msg_cmd")
+    _count("flow.msg_cmd")
+    _port.emit_panel(op)
 
 
 def io_print_image_cmd(
@@ -328,7 +344,8 @@ def io_print_image_cmd(
 
     返回值类型：None
     """
-    _emit(ImageButtonOp(cmd_str, str(cmd_number), tooltip or ""))
+    _count()
+    _port.emit_panel(ImageButtonOp(cmd_str, str(cmd_number), tooltip or ""))
 
 
 def io_clear_cmd(*cmd_numbers: int | str) -> None:
@@ -341,7 +358,8 @@ def io_clear_cmd(*cmd_numbers: int | str) -> None:
     返回值类型：None
     """
     ids = tuple(str(number) for number in cmd_numbers) if cmd_numbers else None
-    _emit(ClearButtonsOp(ids))
+    _count()
+    _port.emit_panel(ClearButtonsOp(ids))
 
 
 def style_def(

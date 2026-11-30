@@ -28,9 +28,10 @@ window_width: int = normal_config.config_normal.text_width
 class DrawOutput:
     """ChatAiOutput 的 Tk 绘制与刷新实现。"""
 
+    @io_init.channel("narrative")
     def show(self, text: str, *, full_width: bool = False) -> None:
         """
-        使用 NormalDraw 绘制一段文本。
+        在 io_init.channel("narrative") 叙事输出作用域内使用 NormalDraw 绘制一段文本。
         Keyword arguments:
         text -- str，要显示的文本
         full_width -- bool，为真时将绘制宽度设为 window_width，默认为 False
@@ -43,9 +44,10 @@ class DrawOutput:
             now_draw.width = window_width
         now_draw.draw()
 
+    @io_init.channel("narrative")
     def line_break(self) -> None:
         """
-        使用 LineFeedWaitDraw 绘制 " \n"，等待玩家确认后换行。
+        在 io_init.channel("narrative") 叙事输出作用域内使用 LineFeedWaitDraw 绘制 " \n"，等待玩家确认后换行。
         Return arguments:
         None -- 无返回值
         """
@@ -75,6 +77,8 @@ class DrawOutput:
 def direct_chat_with_ai() -> str:
     """
     绘制与AI进行直接对话界面，接收玩家输入的动作文本并调用文本AI。
+    界面本身留在当前面板输出作用域内。
+    界面中的 AI 回复文本在 io_init.channel("narrative") 叙事输出作用域内绘制。
     模型调用完成后由 chat_ai_service.choose 选择玩家动作且不返回。
     提前返回或功能未开启时等待点击返回按钮并返回回复文本。
     Return arguments:
@@ -117,7 +121,8 @@ def direct_chat_with_ai() -> str:
                 reply_draw = draw.NormalDraw()
                 reply_draw.text = _("\nAI回复：\n") + reply_text + _("\n")
                 reply_draw.width = window_width
-                reply_draw.draw()
+                with io_init.channel("narrative"):
+                    reply_draw.draw()
         line_feed.draw()
         line_feed.draw()
         back_draw = draw.CenterButton(_("[返回]"), _("返回"), window_width)

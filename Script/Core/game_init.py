@@ -106,15 +106,16 @@ def init(main_flow: Callable[[], object]) -> None:
             )
             save_handle.establish_save("99")
             # 输出选择面板
-            ask_list: list[str] = []
-            askfor_panel = panel.OneMessageAndSingleColumnButton()
-            askfor_list = [(_("回到标题画面")), (_("退出游戏"))]
-            askfor_panel.set(askfor_list, (error_text), 0)
-            askfor_panel.draw()
-            askfor_panel_return_list = askfor_panel.get_return_list()
-            ask_list.extend(askfor_panel_return_list.keys())
-            yrn = flow_handle.askfor_all(ask_list)
-            py_cmd.clr_cmd()
+            with io_init.channel("panel"):
+                ask_list: list[str] = []
+                askfor_panel = panel.OneMessageAndSingleColumnButton()
+                askfor_list = [(_("回到标题画面")), (_("退出游戏"))]
+                askfor_panel.set(askfor_list, (error_text), 0)
+                askfor_panel.draw()
+                askfor_panel_return_list = askfor_panel.get_return_list()
+                ask_list.extend(askfor_panel_return_list.keys())
+                yrn = flow_handle.askfor_all(ask_list)
+                py_cmd.clr_cmd()
             # 回到标题画面
             if yrn == "0":
                 io_init.clear_screen()

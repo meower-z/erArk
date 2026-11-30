@@ -9,6 +9,7 @@ load_order 导入本模块时完成以下登记，本模块不登记内核钩子
   隐奸非H开关查询、文本AI处理与主角寻路首段选定。
 - choice_prompts：确认提示、忍耐提问、H中被发现选择、普通子事件与多层嵌套子事件的选项渲染。
 - settle_hooks：行为结算文本。
+补齐提示、提示、数值变化、图片、分隔线、口上、逐行等待与结算回调均在 io_init.channel("narrative") 作用域内绘制。
 """
 
 from collections.abc import Mapping
@@ -37,9 +38,10 @@ from Script.UI.Moudle import draw, rich_text_draw, view
 
 
 @playthrough.on_filled
+@io_init.channel("narrative")
 def draw_filled(text: str) -> None:
     """
-    以金色（gold_enrod 样式）绘制设定表补齐提示文本
+    在 io_init.channel("narrative") 叙事输出作用域内以金色（gold_enrod 样式）绘制设定表补齐提示文本。
     Keyword arguments:
     text -- 要绘制的提示文本
     """
@@ -124,9 +126,10 @@ def draw_delta(
 
 
 @ui_hooks.on_image
+@io_init.channel("narrative")
 def draw_image(img_name: str) -> None:
     """
-    使用 draw.ImageDraw 绘制指定图片。
+    在 io_init.channel("narrative") 叙事输出作用域内使用 draw.ImageDraw 绘制指定图片。
     Keyword arguments:
     img_name -- str，要绘制的图片名
     Return arguments:
@@ -185,6 +188,7 @@ def pick_route_leg(
 
 
 @ui_hooks.on_rich_talk
+@io_init.channel("narrative")
 def draw_rich_talk(
     text: str,
     *,
@@ -193,6 +197,7 @@ def draw_rich_talk(
     trailing_wait: bool = False,
 ) -> None:
     """
+    在 io_init.channel("narrative") 叙事输出作用域内绘制富文本口上。
     依次绘制空白换行、按配置文本宽度逐项绘制富文本口上片段，并在需要时追加换行等待。
     Keyword arguments:
     text -- str，要绘制的富文本口上文本
@@ -217,8 +222,10 @@ def draw_rich_talk(
 
 
 @ui_hooks.on_line_wait_text
+@io_init.channel("narrative")
 def draw_line_wait_text(text: str, style: str) -> None:
     """
+    在 io_init.channel("narrative") 叙事输出作用域内，
     按配置文本宽度使用 draw.LineFeedWaitDraw 以指定样式逐行绘制文本并在每段后等待确认。
     Keyword arguments:
     text -- str，要绘制的文本
@@ -377,8 +384,10 @@ def draw_discovered_choice(prompt: ChoicePrompt) -> str:
 
 
 @settle_hooks.on_settle_text
+@io_init.channel("narrative")
 def draw_settle_text(text: str) -> None:
     """
+    在 io_init.channel("narrative") 叙事输出作用域内，
     经 rich_text_draw.get_rich_text_draw_panel 构造富文本面板并调用其 draw 方法绘制行为结算文本。
     Keyword arguments:
     text -- str，要绘制的行为结算文本

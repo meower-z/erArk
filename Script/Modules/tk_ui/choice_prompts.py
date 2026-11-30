@@ -3,12 +3,14 @@ Tk 模态选项提示渲染分发（choice_prompts）
 =========================================
 本模块维护按 prompt_id 索引的 Tk 渲染函数表 RENDERERS。
 导入本模块时，ask_choice 会登记到 modal_hooks，并按 prompt.prompt_id 查找对应渲染函数。
+ask_choice 在 io_init.channel("panel") 面板输出作用域内调用对应渲染函数。
 未登记对应 prompt_id 时，ask_choice 抛出 KeyError，不提供默认兜底渲染。
 本模块不登记内核钩子。
 """
 
 from collections.abc import Callable
 
+from Script.Core import io_init
 from Script.Modules.gameplay_resolution import modal_hooks
 from Script.Protocol.modal_prompts import ChoicePrompt, ChoiceResult
 
@@ -44,7 +46,7 @@ def renderer(prompt_id: str) -> Callable[[Renderer], Renderer]:
 @modal_hooks.on_choice
 def ask_choice(prompt: ChoicePrompt) -> ChoiceResult:
     """
-    按 prompt.prompt_id 从 RENDERERS 查找并调用对应渲染函数。
+    按 prompt.prompt_id 从 RENDERERS 查找对应渲染函数，并在 io_init.channel("panel") 作用域内调用。
     将渲染函数返回的选项标识包装为 ChoiceResult 返回。
     未登记对应 prompt_id 时抛出 KeyError。
     Keyword arguments:
@@ -52,4 +54,6 @@ def ask_choice(prompt: ChoicePrompt) -> ChoiceResult:
     Return arguments:
     ChoiceResult -- 包含 prompt.prompt_id 与所选 option_id 的选择结果
     """
-    return ChoiceResult(prompt.prompt_id, RENDERERS[prompt.prompt_id](prompt))
+    with io_init.channel("panel"):
+        option_id = RENDERERS[prompt.prompt_id](prompt)
+    return ChoiceResult(prompt.prompt_id, option_id)

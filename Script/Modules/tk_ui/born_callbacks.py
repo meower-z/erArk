@@ -8,7 +8,7 @@ load_order 导入本模块时经 choice_prompts.renderer 登记 draw_wait_choice
 """
 
 from Script.Config import normal_config
-from Script.Core import flow_handle
+from Script.Core import flow_handle, io_init
 from Script.Modules.gameplay_resolution import born_service, pregnancy_hooks
 from Script.Modules.tk_ui import choice_prompts
 from Script.Protocol.modal_prompts import ChoicePrompt
@@ -39,7 +39,8 @@ def ask_child_name(
     ask_text: str, validate: pregnancy_hooks.NameValidator
 ) -> str:
     """
-    按需导入 input_name_panel 并调用 input_name_func，使用传入校验函数循环询问新生儿名称。
+    按需导入 input_name_panel，在 io_init.channel("panel") 作用域内调用 input_name_func。
+    调用时传入校验函数 validate，循环询问新生儿名称直至校验通过。
     Keyword arguments:
     ask_text -- str，向玩家展示的取名询问文本
     validate -- pregnancy_hooks.NameValidator，校验输入名称的函数，通过时返回 None
@@ -48,4 +49,5 @@ def ask_child_name(
     """
     from Script.UI.Panel import input_name_panel
 
-    return input_name_panel.input_name_func(ask_text, validator=validate)
+    with io_init.channel("panel"):
+        return input_name_panel.input_name_func(ask_text, validator=validate)

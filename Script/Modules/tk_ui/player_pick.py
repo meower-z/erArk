@@ -12,11 +12,11 @@ tk_ui 的玩家选择
 """
 
 import random
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any, NoReturn, cast
 
-from Script.Core import constant, py_cmd
+from Script.Core import constant, io_init, py_cmd
 from Script.Design import handle_panel
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import (
@@ -179,18 +179,23 @@ def drafting(origin: str) -> Iterator[None]:
 
 
 @handle_panel.on_panel_run
-def panel_draft(panel: int) -> AbstractContextManager[None]:
+@contextmanager
+def panel_draft(panel: int) -> Generator[None]:
     """
     为 handle_panel 提供面板运行上下文。该函数在本模块导入时经 handle_panel.on_panel_run 登记。
-    当 panel 属于 UNDRAFTED 时返回 nullcontext()，否则返回 drafting(f"panel {panel}")。
+    本函数为每个已登记面板开启 io_init.channel("panel") 面板输出作用域。
+    当 panel 属于 UNDRAFTED 时直接让出执行权，否则在作用域内进入 drafting(f"panel {panel}")。
     Keyword arguments:
     panel -- int，面板 id
     Return arguments:
-    AbstractContextManager[None] -- 面板运行所用的上下文管理器
+    Generator[None] -- 面板运行所用的生成器上下文管理器
     """
-    if panel in UNDRAFTED:
-        return nullcontext()
-    return drafting(f"panel {panel}")
+    with io_init.channel("panel"):
+        if panel in UNDRAFTED:
+            yield
+        else:
+            with drafting(f"panel {panel}"):
+                yield
 
 
 def commit_edit(name: str, args: Mapping[str, core.JSON]) -> NoReturn:
