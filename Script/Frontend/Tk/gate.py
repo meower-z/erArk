@@ -1,6 +1,6 @@
-"""不依赖 Tk 的纯状态输入门控模块，管理挂起请求、输入就绪门控与跳过暂停开关，发布注意力投影并生成协议应答。"""
+"""不依赖 Tk 的纯状态输入门控模块，以四个阶段管理请求重绘等待、输入就绪、跳过暂停开关与注意力投影。"""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from Script.Protocol import (
@@ -20,12 +20,47 @@ from Script.Protocol import (
 )
 
 
+@dataclass(frozen=True)
+class Streaming:
+    """表示当前没有挂起输入请求的流式阶段。"""
+
+
+@dataclass(frozen=True)
+class Settling:
+    """表示请求已到达但窗口尚未完成重绘的等待重绘阶段。"""
+
+    gen: int
+    """本次进入等待重绘阶段时分配的递增重绘代次编号。"""
+    request: UiRequest
+    """正在等待窗口重绘完成的后端输入请求。"""
+
+
+@dataclass(frozen=True)
+class Armed:
+    """表示请求已完成重绘并可接收玩家应答的输入就绪阶段。"""
+
+    request: UiRequest
+    """当前已就绪并等待玩家作答的后端输入请求。"""
+
+
+@dataclass(frozen=True)
+class Closed:
+    """表示门控已关闭的终态阶段。"""
+
+
+type Phase = Streaming | Settling | Armed | Closed
+
+
 class InputGate:
-    """管理单个控制器代次下的挂起请求、就绪门控与跳过暂停开关，发布注意力投影并将键鼠提交转换为 `UiResponse`。"""
+    """
+    管理单个控制器代次下的门控阶段、重绘代次编号与跳过暂停开关。
+    本类维护注意力投影，并将键鼠操作转换为 `UiResponse`。
+    """
 
     def __init__(self, epoch: int) -> None:
         """
-        按控制器代次初始化输入门控，初始状态下无挂起请求、未就绪且跳过暂停开关关闭。
+        按控制器代次初始化输入门控。
+        初始阶段为 `Streaming`，跳过暂停开关关闭，初始投影为 `flowing`。
 
         参数：
         epoch (int) -- 当前附着连接的控制器代次编号
@@ -34,86 +69,122 @@ class InputGate:
         """
         self.epoch = epoch
         """当前门控绑定的控制器代次编号。"""
-        self.request: UiRequest | None = None
-        """当前等待应答的后端输入请求，空闲时为 `None`。"""
-        self.armed = False
-        """输入门控当前是否已就绪并允许提交玩家操作。"""
+        self.phase: Phase = Streaming()
+        """门控当前所处的阶段对象。"""
         self.skip_requested = False
         """前端当前的跳过暂停开关，指示是否处于跳过可跳过暂停的状态。"""
         self.attention = AttentionProjection(0, "flowing", None, 0, ())
         """当前对外发布的注意力投影，每次状态变化时替换为新实例而不原地修改。"""
+        self._gen = 0
+
+    @property
+    def armed(self) -> bool:
+        """
+        只读属性，判断门控当前是否处于 `Armed` 就绪阶段。
+
+        参数：无
+
+        返回值类型：bool -- 处于 `Armed` 阶段时返回 True，否则返回 False
+        """
+        return isinstance(self.phase, Armed)
+
+    @property
+    def fence(self) -> int | None:
+        """
+        只读属性，返回当前 `Settling` 阶段的重绘代次编号。
+        门控处于其他阶段时返回 `None`。
+
+        参数：无
+
+        返回值类型：int | None -- 处于 `Settling` 阶段时返回重绘代次编号，否则返回 None
+        """
+        match self.phase:
+            case Settling(gen=gen):
+                return gen
+        return None
 
     def offer(self, request: UiRequest) -> Continue | None:
         """
-        登记新的后端输入请求并解除就绪状态，门控已关闭时直接忽略并返回 `None`。
-        请求不是 `Pause` 时，本方法关闭跳过开关。
-        跳过开关开启且请求为可跳过暂停时，本方法直接返回带跳过标记的 `Continue`。
+        登记新的后端输入请求并进入带新编号的 `Settling` 阶段。
+        门控处于 `Closed` 阶段时直接返回 `None` 且不改变状态。
+        请求不是 `Pause` 时关闭跳过开关。
+        跳过开关开启且请求为可跳过暂停时，本方法返回带跳过标记的 `Continue`。
 
         参数：
         request (UiRequest) -- 后端发来的新输入请求
 
-        返回值类型：Continue | None -- 命中跳过条件时返回带跳过标记的 `Continue`，否则返回 `None`
+        返回值类型：Continue | None -- 命中跳过条件时返回带跳过标记的 `Continue`，否则返回 None
         """
-        if self.attention.attention == "closed":
+        if isinstance(self.phase, Closed):
             return None
-        self.request = request
-        self.armed = False
         if not isinstance(request, Pause):
             self.skip_requested = False
-        self._refresh()
-        return self._queued_skip()
+        self._settle(request)
+        return self._queued_skip(request)
 
-    def arm(self) -> Continue | None:
+    def repaint(self) -> None:
         """
-        尝试开启输入就绪门控。跳过开关开启且挂起请求为可跳过暂停时，
-        直接返回带跳过标记的 `Continue` 而不置为就绪。其余情况下，存在挂起请求时将门控置为就绪。
-
-        参数：无
-
-        返回值类型：Continue | None -- 命中跳过条件时返回带跳过标记的 `Continue`，否则返回 `None`
-        """
-        answer = self._queued_skip()
-        self.armed = answer is None and self.request is not None
-        self._refresh()
-        return answer
-
-    def disarm(self) -> None:
-        """
-        关闭输入就绪门控
+        在窗口收到新输出后重新进入 `Settling` 阶段并递增重绘代次编号。
+        若门控处于 `Armed` 阶段，投影会同步切回 `flowing`。
+        门控处于 `Streaming` 或 `Closed` 阶段时本方法不改变状态。
 
         参数：无
 
         返回值类型：None
         """
-        self.armed = False
-        self._refresh()
+        match self.phase:
+            case Settling(request=request) | Armed(request=request):
+                self._settle(request)
+
+    def settled(self, gen: int) -> bool:
+        """
+        处理窗口重绘完成信号。
+        当门控处于 `Settling` 且 `gen` 与当前编号一致时，切入 `Armed`、刷新投影并返回 `True`。
+        编号过期或门控不在 `Settling` 阶段时返回 `False` 且不改变状态。
+
+        参数：
+        gen (int) -- 重绘完成信号携带的重绘代次编号
+
+        返回值类型：bool -- 编号匹配并切入 `Armed` 时返回 True，否则返回 False
+        """
+        match self.phase:
+            case Settling(gen=live, request=request) if live == gen:
+                self.phase = Armed(request)
+                self._refresh()
+                return True
+        return False
 
     def wants_focus(self) -> bool:
         """
-        判断当前挂起请求是否需要把焦点切到输入框，请求为 `Choose` 或 `InputText` 时为 `True`
+        判断当前门控是否需要把焦点切到输入框。
+        仅在处于 `Armed` 阶段且请求为 `Choose` 或 `InputText` 时返回 `True`。
 
         参数：无
 
         返回值类型：bool -- 需要聚焦输入框时返回 True，否则返回 False
         """
-        return isinstance(self.request, (Choose, InputText))
+        match self.phase:
+            case Armed(request=Choose() | InputText()):
+                return True
+        return False
 
     def submit(
         self, text: str, origin: Literal["keyboard", "button"]
     ) -> UiResponse | None:
         """
-        在门控已就绪时按当前请求类型构造应答，不解除就绪状态（保持就绪直至 `accepted` 或 `rejected`）；
-        未就绪、`Choose` 收到空文本或文本不符合要求时返回 `None`
+        在 `Armed` 阶段按当前请求类型构造协议应答，本方法不改变门控阶段。
+        `Pause` 接受空文本。`Choose` 接受非空文本。`InputText` 按空串允许位与最大长度校验文本。
+        门控不在 `Armed` 阶段或文本不满足条件时返回 `None`。
 
         参数：
         text (str) -- 提交的输入文本
         origin (Literal["keyboard", "button"]) -- 触发来源，键盘为 "keyboard"，按钮为 "button"
 
-        返回值类型：UiResponse | None -- 合法时返回对应 `Continue`、`SubmitChoice` 或 `SubmitText`，否则返回 None
+        返回值类型：UiResponse | None -- 合法时返回 `Continue`、`SubmitChoice` 或 `SubmitText`，否则返回 None
         """
-        if not self.armed:
+        if not isinstance(self.phase, Armed):
             return None
-        match self.request:
+        match self.phase.request:
             case Pause() as request if text == "":
                 return Continue(self.epoch, request.request_id)
             case Choose() as request if text != "":
@@ -124,30 +195,44 @@ class InputGate:
                 return SubmitText(self.epoch, request.request_id, text)
         return None
 
-    def continue_pause(self, skip_pauses: bool) -> Continue | None:
+    def continue_pause(self) -> Continue | None:
         """
-        在门控已就绪且当前请求为 `Pause` 时构造并返回 `Continue` 应答，不解除就绪状态
-
-        参数：
-        skip_pauses (bool) -- 是否在应答中请求开启跳过暂停模式
-
-        返回值类型：Continue | None -- 处于就绪暂停状态时返回 `Continue`，否则返回 None
-        """
-        request = self.request
-        if not self.armed or not isinstance(request, Pause):
-            return None
-        return Continue(self.epoch, request.request_id, skip_pauses=skip_pauses)
-
-    def right_click(self) -> None:
-        """
-        记录玩家右键触发的跳过请求。仅在无挂起请求或当前请求为 `Pause` 时将跳过开关置为 `True`。
+        在处于 `Armed` 阶段且请求为 `Pause` 时构造并返回 `Continue` 应答。
+        本方法不改变门控阶段，其他阶段或请求类型下返回 `None`。
 
         参数：无
 
-        返回值类型：None
+        返回值类型：Continue | None -- 处于就绪的 `Pause` 阶段时返回 `Continue`，否则返回 None
         """
-        if self.request is None or isinstance(self.request, Pause):
-            self.skip_requested = True
+        match self.phase:
+            case Armed(request=Pause() as request):
+                return Continue(self.epoch, request.request_id)
+        return None
+
+    def right_click(self) -> Continue | None:
+        """
+        处理玩家右键跳过操作。
+        在 `Streaming` 阶段开启跳过开关并返回 `None`。
+        在 `Armed` 阶段的 `Pause` 请求下开启开关并返回带跳过标记的 `Continue`。
+        在 `Settling` 阶段的 `Pause` 请求下开启开关，仅在请求可跳过时返回该 `Continue`。
+        其余情况返回 `None` 且不修改状态。
+
+        参数：无
+
+        返回值类型：Continue | None -- 需要立即继续暂停时返回带跳过标记的 `Continue`，否则返回 None
+        """
+        match self.phase:
+            case Streaming():
+                self.skip_requested = True
+            case Armed(request=Pause() as request):
+                self.skip_requested = True
+                return Continue(
+                    self.epoch, request.request_id, skip_pauses=True
+                )
+            case Settling(request=Pause() as request):
+                self.skip_requested = True
+                return self._queued_skip(request)
+        return None
 
     def observe(self, event: SkipPauses | SyncPanel) -> None:
         """
@@ -161,43 +246,48 @@ class InputGate:
         """
         self.skip_requested = isinstance(event, SkipPauses) and event.enabled
 
-    def accepted(self, response: UiResponse) -> None:
+    def accepted(self) -> None:
         """
-        应答被端口接受后清空挂起请求并解除就绪状态，计入一次确认（`seq` 加一）并重新发布投影。
-        本方法保持跳过开关当前值不变。
+        在应答被端口接受后切回 `Streaming` 阶段，并将确认序号 `seq` 加一后刷新投影。
+        门控处于 `Closed` 阶段时本方法不执行操作，且本方法不修改跳过开关。
 
-        参数：
-        response (UiResponse) -- 已被端口接受的应答对象，本方法不读取该参数
+        参数：无
 
         返回值类型：None
         """
-        self.request = None
-        self.armed = False
-        self._refresh(confirmed=1)
+        if not isinstance(self.phase, Closed):
+            self.phase = Streaming()
+            self._refresh(confirmed=1)
 
     def rejected(self) -> None:
         """
-        应答被端口拒绝时丢弃过期的挂起请求并解除就绪状态
+        在应答被端口拒绝后切回 `Streaming` 阶段并刷新投影，确认序号 `seq` 保持不变。
+        门控处于 `Closed` 阶段时本方法不执行操作。
 
         参数：无
 
         返回值类型：None
         """
-        self.request = None
-        self.armed = False
-        self._refresh()
+        if not isinstance(self.phase, Closed):
+            self.phase = Streaming()
+            self._refresh()
 
     def close(self) -> None:
         """
-        丢弃挂起请求、解除输入就绪并发布终态 `closed` 注意力投影，此后投影不再变化
+        将门控切入终态 `Closed` 阶段并发布 `closed` 注意力投影。
+        门控已关闭时重复调用不改变投影版本或状态。
 
         参数：无
 
         返回值类型：None
         """
-        self.request = None
-        self.armed = False
+        self.phase = Closed()
         self._publish("closed", None, (), self.attention.seq)
+
+    def _settle(self, request: UiRequest) -> None:
+        self._gen += 1
+        self.phase = Settling(self._gen, request)
+        self._refresh()
 
     def _publish(
         self,
@@ -221,17 +311,16 @@ class InputGate:
         self._publish(*self._view(), self.attention.seq + confirmed)
 
     def _view(self) -> tuple[Attention, RequestKind | None, tuple[str, ...]]:
-        match self.request:
-            case Choose() as request if self.armed:
+        match self.phase:
+            case Armed(request=Choose() as request):
                 return "awaiting_backend", "choose", request.valid_ids
-            case InputText() if self.armed:
+            case Armed(request=InputText()):
                 return "awaiting_backend", "text", ("text",)
-            case Pause() if self.armed:
+            case Armed(request=Pause()):
                 return "awaiting_backend", "wait", ("continue",)
         return "flowing", None, ()
 
-    def _queued_skip(self) -> Continue | None:
-        request = self.request
+    def _queued_skip(self, request: UiRequest) -> Continue | None:
         if (
             self.skip_requested
             and isinstance(request, Pause)
