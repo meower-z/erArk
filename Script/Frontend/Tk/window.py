@@ -29,6 +29,8 @@ CURSOR_TEXT = "~$"
 """指令输入框左侧显示的命令提示符文本。"""
 SCROLL_TAG = "PlayerScroll"
 """插在文本框默认类标签之后的绑定标签名，用于在滚轮滚动或中键拖动滚动后更新视口模式。"""
+UNREAD = "unread"
+"""文本框内标记未读叙事起点的 Tk 文本标记名称。"""
 
 type ViewMode = Literal["follow", "browsing"]
 
@@ -111,6 +113,8 @@ class Window:
         """当前视口模式，"follow" 跟随最新输出，"browsing" 保持玩家手动滚动后的位置。"""
         self.on_follow: Callable[[], None] = lambda: None
         """视口模式切换至 "follow" 并隐藏回底标签后调用的无参回调，默认为空操作。"""
+        self.top: int | None = None
+        """固定在视口顶部的未读页偏移像素，为 None 时跟随模式将最后一行实际内容贴齐底部。"""
         self.root.bind("<Prior>", lambda event: self._page(-1))
         self.root.bind("<Next>", lambda event: self._page(1))
 
@@ -202,6 +206,22 @@ class Window:
             cursor="hand2",
         )
         """浏览模式时显示在输入行右侧、展示 get_text._("↓最新") 且在输入框列先收缩时保持请求宽度的回底标签。"""
+        self._cue_text = get_text._("▼继续")
+        self.cue = Label(
+            holder,
+            text="",
+            width=-(
+                -entry_font.measure(self._cue_text) // entry_font.measure("0")
+            ),
+            foreground=style["foreground"],
+            background=style["background"],
+            font=entry_font,
+            bd=0,
+            padx=4,
+            pady=0,
+        )
+        """位于输入行最右侧、采用固定宽度显示翻页继续提示的标签控件。"""
+        self.cue.grid(column=3, row=0, sticky=(N, S))
         return inputbox
 
     def _return_focus(self, event: Event | None = None) -> None:
@@ -256,27 +276,90 @@ class Window:
 
     def player_scrolled(self, event: Event | None = None) -> None:
         """
-        在玩家滚动后读取文本框底部比例，触底时设为 "follow"，否则设为 "browsing"
+        在玩家滚动后更新视口模式。
+        滚动到底部且未固定页偏移时调用 `follow` 将模式设为 `"follow"` 并重新应用跟随锚点。
+        其余情况将视口模式设为 `"browsing"`。
 
         参数：
-        event (Event | None) -- Tk 滚轮事件对象，滚动条或翻页键调用时为 None
+        event (Event | None) -- Tk 滚轮或拖动事件对象，滚动条或翻页键调用时为 None
 
         返回值类型：None
         """
-        self.set_view(
-            "follow" if self.textbox.yview()[1] >= 1.0 else "browsing"
-        )
+        if self.textbox.yview()[1] >= 1.0 and self.top is None:
+            self.follow()
+        else:
+            self.set_view("browsing")
 
     def apply_viewport(self) -> None:
         """
-        在当前视口模式为 "follow" 时将文本框滚动至最底部，浏览模式下不移动视口
+        仅在 `"follow"` 模式下更新文本框视口位置，浏览模式下直接返回。
+        更新时先滚至最底部，若文本框不可见或内部高度非正即停止。
+        设置 `top` 时将未读标记 `unread` 向下偏移 `top` 像素后的位置对齐视口顶部。
+        未设置 `top` 且文本以换行结尾时向上回滚末尾空行高度，使最后一行实际内容贴齐底部。
 
         参数：无
 
         返回值类型：None
         """
-        if self.view == "follow":
-            self.textbox.yview_moveto(1.0)
+        if self.view != "follow":
+            return
+        text = self.textbox
+        text.yview_moveto(1.0)
+        if not text.winfo_viewable() or self.inner() <= 0:
+            return
+        if self.top is not None:
+            text.yview_moveto(0)
+            top = self.pixels("1.0", UNREAD) + self.top
+            text.yview_scroll(top, "pixels")
+        elif self.end() == "end-1c":
+            text.yview_scroll(-self.pixels("end-1c", "end"), "pixels")
+
+    def show_cue(self, shown: bool) -> None:
+        """
+        在输入行右侧的提示标签中显示或清空翻页继续提示文本。
+
+        参数：
+        shown (bool) -- 为 True 时显示翻页提示，为 False 时清空标签文本
+
+        返回值类型：None
+        """
+        self.cue.configure(text=self._cue_text if shown else "")
+
+    def inner(self) -> int:
+        """
+        计算文本框扣除上下边框、焦点高亮边与纵向内边距后的内部像素高度。
+
+        参数：无
+
+        返回值类型：int -- 文本框内部可见区域的垂直像素高度
+        """
+        text = self.textbox
+        edges = ("borderwidth", "highlightthickness", "pady")
+        return text.winfo_height() - 2 * sum(int(text.cget(k)) for k in edges)
+
+    def end(self) -> str:
+        """
+        返回用于像素统计的有效末尾索引，跳过文本框末尾换行后附带的空行。
+
+        参数：无
+
+        返回值类型：str -- 末尾字符为换行符时返回 `"end-1c"`，否则返回 `"end"`
+        """
+        return "end-1c" if self.textbox.get("end-2c") == "\n" else "end"
+
+    def pixels(self, first: str, last: str) -> int:
+        """
+        调用 Tk `count -update -ypixels` 测量文本框内两个索引之间的垂直像素距离。
+
+        参数：
+        first (str) -- 起始文本索引或标记名
+        last (str) -- 结束文本索引或标记名
+
+        返回值类型：int -- 两处位置之间的垂直像素差值
+        """
+        text = self.textbox
+        value = text.tk.call(text, "count", "-update", "-ypixels", first, last)
+        return int(value[0] if isinstance(value, tuple) else value or 0)
 
     def _page(self, pages: int) -> None:
         self.textbox.yview_scroll(pages, "pages")

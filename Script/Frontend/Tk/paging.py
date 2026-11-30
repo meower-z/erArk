@@ -1,0 +1,230 @@
+"""
+Tk 前端叙事分页的数据单元、队列上限与端口协议模块。
+本模块将叙事操作按换行切分为行单元，并定义分页器依赖的画布与应答端口协议。
+"""
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
+from typing import Protocol
+
+from Script.Protocol import (
+    BgColorOp,
+    Clear,
+    ClearTarget,
+    ImageBatchOp,
+    ImageOp,
+    NarrativeOp,
+    RenderOp,
+    SkipPauses,
+    StyleDefOp,
+    SyncPanel,
+    TextOp,
+    UiRequest,
+    UiResponse,
+)
+
+QUEUE_LIMIT = 1024
+"""分页器输出队列允许缓存的最大事件条数。"""
+
+type Shown = TextOp | ImageOp | ImageBatchOp
+
+
+@dataclass(frozen=True)
+class Line:
+    """表示单条叙事渲染行单元，包含同一行内的文本与图片操作。"""
+
+    ops: tuple[Shown, ...]
+    """组成该叙事行的文本与图片渲染操作元组。"""
+
+
+@dataclass(frozen=True)
+class Panel:
+    """表示需要整体一次绘制的交互面板或普通渲染块单元。"""
+
+    ops: tuple[RenderOp, ...]
+    """该面板单元包含的全部协议渲染操作元组。"""
+
+
+type Item = (
+    Line
+    | StyleDefOp
+    | BgColorOp
+    | Panel
+    | Clear
+    | SkipPauses
+    | SyncPanel
+    | UiRequest
+)
+
+
+def units(ops: Iterable[NarrativeOp]) -> list[Item]:
+    """
+    将叙事块中的操作序列切分为分页队列项。
+    文本操作按换行符拆分为独立的 `Line` 单元，图片操作并入当前所在行。
+    `StyleDefOp` 与 `BgColorOp` 会先结束当前行，再作为独立队列项保留原序。
+
+    参数：
+    ops (Iterable[NarrativeOp]) -- 叙事块内的渲染操作序列
+
+    返回值类型：list[Item] -- 按顺序切分后的分页队列项列表
+    """
+    items: list[Item] = []
+    run: list[Shown] = []
+
+    def cut() -> None:
+        if run:
+            items.append(Line(tuple(run)))
+            run.clear()
+
+    for op in ops:
+        match op:
+            case TextOp():
+                *lines, rest = op.text.split("\n")
+                for line in lines:
+                    run.append(replace(op, text=f"{line}\n"))
+                    cut()
+                if rest:
+                    run.append(replace(op, text=rest))
+            case ImageOp() | ImageBatchOp():
+                run.append(op)
+            case StyleDefOp() | BgColorOp():
+                cut()
+                items.append(op)
+    cut()
+    return items
+
+
+class Surface(Protocol):
+    """分页器访问显示画布的协议，封装页高测量、渲染、未读标记与视口更新。"""
+
+    def height(self) -> int | None:
+        """
+        返回当前可见区域的像素高度，窗口不可见或高度尚未就绪时返回 None。
+
+        参数：无
+
+        返回值类型：int | None -- 可见区域像素高度，不可见时返回 None
+        """
+        ...
+
+    def span(self) -> int:
+        """
+        返回未读标记到内容末尾的垂直像素高度。
+
+        参数：无
+
+        返回值类型：int -- 未读内容的像素高度
+        """
+        ...
+
+    def visible(self) -> bool:
+        """
+        判断未读范围内是否存在非空白文本或图片。
+
+        参数：无
+
+        返回值类型：bool -- 存在可见未读内容时返回 True，否则返回 False
+        """
+        ...
+
+    def measure(self, ops: Sequence[Shown]) -> int:
+        """
+        在不改变当前内容的前提下测量追加渲染操作后的未读总像素高度。
+
+        参数：
+        ops (Sequence[Shown]) -- 待测量的单行文本与图片操作序列
+
+        返回值类型：int -- 假设追加后的未读区域像素高度
+        """
+        ...
+
+    def draw(self, ops: Sequence[RenderOp]) -> None:
+        """
+        将渲染操作顺序绘制到画布。
+
+        参数：
+        ops (Sequence[RenderOp]) -- 要绘制的协议渲染操作序列
+
+        返回值类型：None
+        """
+        ...
+
+    def clear(self, target: ClearTarget) -> None:
+        """
+        按指定清除目标清空画布屏幕、按钮或输入框。
+
+        参数：
+        target (ClearTarget) -- 清除目标，可为 "screen"、"buttons" 或 "input"
+
+        返回值类型：None
+        """
+        ...
+
+    def confirm(self) -> None:
+        """
+        将未读标记移动到当前内容末尾，确认现有内容已读。
+
+        参数：无
+
+        返回值类型：None
+        """
+        ...
+
+    def trim(self) -> None:
+        """
+        按视口规则裁剪画布中超出上限的旧内容。
+
+        参数：无
+
+        返回值类型：None
+        """
+        ...
+
+    def show(self, top: int | None, cue: bool) -> None:
+        """
+        按给定的页偏移与翻页提示开关更新视口位置与提示状态。
+
+        参数：
+        top (int | None) -- 固定在视口顶部的未读页偏移像素，为 None 时滚至内容末尾
+        cue (bool) -- 是否显示翻页继续提示
+
+        返回值类型：None
+        """
+        ...
+
+    def settle(self, gen: int) -> None:
+        """
+        安排在下一次界面重绘完成后以指定代次编号回调分页器。
+
+        参数：
+        gen (int) -- 本次等待重绘对应的代次编号
+
+        返回值类型：None
+        """
+        ...
+
+
+class Responder(Protocol):
+    """分页器向会话提交玩家应答与查询控制权的端口协议。"""
+
+    def submit(self, response: UiResponse) -> bool:
+        """
+        向会话端口提交玩家应答并返回是否被接受。
+
+        参数：
+        response (UiResponse) -- 要提交的协议应答对象
+
+        返回值类型：bool -- 应答被接受时返回 True，被拒绝时返回 False
+        """
+        ...
+
+    def controls(self, controller_epoch: int) -> bool:
+        """
+        判断指定控制器代次是否仍拥有会话控制权。
+
+        参数：
+        controller_epoch (int) -- 当前前端持有的控制器代次编号
+
+        返回值类型：bool -- 仍持有控制权时返回 True，否则返回 False
+        """
+        ...

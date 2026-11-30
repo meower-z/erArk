@@ -1,4 +1,4 @@
-"""不依赖 Tk 的纯状态输入门控模块，以四个阶段管理请求重绘等待、输入就绪、跳过暂停开关与注意力投影。"""
+"""不依赖 Tk 的纯状态输入门控模块，管理翻页停顿、请求重绘等待、输入就绪、跳过暂停开关与注意力投影。"""
 
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -26,21 +26,29 @@ class Streaming:
 
 
 @dataclass(frozen=True)
+class HoldPage:
+    """表示叙事分页产生的翻页停顿等待标记，等待玩家确认后继续显示后续内容。"""
+
+
+type Wait = UiRequest | HoldPage
+
+
+@dataclass(frozen=True)
 class Settling:
-    """表示请求已到达但窗口尚未完成重绘的等待重绘阶段。"""
+    """表示后端输入请求或翻页停顿已登记但窗口尚未完成重绘的等待重绘阶段。"""
 
     gen: int
     """本次进入等待重绘阶段时分配的递增重绘代次编号。"""
-    request: UiRequest
-    """正在等待窗口重绘完成的后端输入请求。"""
+    wait: Wait
+    """正在等待窗口重绘完成的后端输入请求或翻页停顿标记。"""
 
 
 @dataclass(frozen=True)
 class Armed:
-    """表示请求已完成重绘并可接收玩家应答的输入就绪阶段。"""
+    """表示后端输入请求或翻页停顿已完成重绘并可接收玩家操作的输入就绪阶段。"""
 
-    request: UiRequest
-    """当前已就绪并等待玩家作答的后端输入请求。"""
+    wait: Wait
+    """当前已就绪并等待玩家确认的后端输入请求或翻页停顿标记。"""
 
 
 @dataclass(frozen=True)
@@ -122,19 +130,48 @@ class InputGate:
         self._settle(request)
         return self._queued_skip(request)
 
-    def repaint(self) -> None:
+    def hold(self) -> None:
         """
-        在窗口收到新输出后重新进入 `Settling` 阶段并递增重绘代次编号。
-        若门控处于 `Armed` 阶段，投影会同步切回 `flowing`。
-        门控处于 `Streaming` 或 `Closed` 阶段时本方法不改变状态。
+        登记一次翻页停顿，分配新的重绘代次编号并进入 `Settling` 阶段。
+        若门控已处于 `Closed` 阶段，则本方法不改变状态。
 
         参数：无
 
         返回值类型：None
         """
+        if not isinstance(self.phase, Closed):
+            self._settle(HoldPage())
+
+    @property
+    def holding(self) -> bool:
+        """
+        只读属性，判断门控当前等待项是否为翻页停顿标记 `HoldPage`。
+
+        参数：无
+
+        返回值类型：bool -- 处于等待重绘或就绪的翻页停顿阶段时返回 True，否则返回 False
+        """
         match self.phase:
-            case Settling(request=request) | Armed(request=request):
-                self._settle(request)
+            case Settling(wait=HoldPage()) | Armed(wait=HoldPage()):
+                return True
+        return False
+
+    @property
+    def request(self) -> UiRequest | None:
+        """
+        只读属性，返回当前挂起的后端输入请求。
+        处于 `Streaming`、`Closed` 或翻页停顿阶段时返回 `None`。
+
+        参数：无
+
+        返回值类型：UiRequest | None -- 挂起的 `Pause`、`Choose` 或 `InputText` 请求，否则返回 None
+        """
+        match self.phase:
+            case Settling(wait=Pause() | Choose() | InputText() as request):
+                return request
+            case Armed(wait=Pause() | Choose() | InputText() as request):
+                return request
+        return None
 
     def settled(self, gen: int) -> bool:
         """
@@ -148,8 +185,8 @@ class InputGate:
         返回值类型：bool -- 编号匹配并切入 `Armed` 时返回 True，否则返回 False
         """
         match self.phase:
-            case Settling(gen=live, request=request) if live == gen:
-                self.phase = Armed(request)
+            case Settling(gen=live, wait=wait) if live == gen:
+                self.phase = Armed(wait)
                 self._refresh()
                 return True
         return False
@@ -164,7 +201,7 @@ class InputGate:
         返回值类型：bool -- 需要聚焦输入框时返回 True，否则返回 False
         """
         match self.phase:
-            case Armed(request=Choose() | InputText()):
+            case Armed(wait=Choose() | InputText()):
                 return True
         return False
 
@@ -184,7 +221,7 @@ class InputGate:
         """
         if not isinstance(self.phase, Armed):
             return None
-        match self.phase.request:
+        match self.phase.wait:
             case Pause() as request if text == "":
                 return Continue(self.epoch, request.request_id)
             case Choose() as request if text != "":
@@ -205,31 +242,33 @@ class InputGate:
         返回值类型：Continue | None -- 处于就绪的 `Pause` 阶段时返回 `Continue`，否则返回 None
         """
         match self.phase:
-            case Armed(request=Pause() as request):
+            case Armed(wait=Pause() as request):
                 return Continue(self.epoch, request.request_id)
         return None
 
     def right_click(self) -> Continue | None:
         """
         处理玩家右键跳过操作。
-        在 `Streaming` 阶段开启跳过开关并返回 `None`。
+        在 `Streaming` 与翻页停顿阶段开启跳过开关并返回 `None`。
         在 `Armed` 阶段的 `Pause` 请求下开启开关并返回带跳过标记的 `Continue`。
         在 `Settling` 阶段的 `Pause` 请求下开启开关，仅在请求可跳过时返回该 `Continue`。
         其余情况返回 `None` 且不修改状态。
 
         参数：无
 
-        返回值类型：Continue | None -- 需要立即继续暂停时返回带跳过标记的 `Continue`，否则返回 None
+        返回值类型：Continue | None -- 需立即继续暂停时返回带跳过标记的 `Continue`，否则返回 None
         """
         match self.phase:
-            case Streaming():
+            case (
+                Streaming() | Settling(wait=HoldPage()) | Armed(wait=HoldPage())
+            ):
                 self.skip_requested = True
-            case Armed(request=Pause() as request):
+            case Armed(wait=Pause() as request):
                 self.skip_requested = True
                 return Continue(
                     self.epoch, request.request_id, skip_pauses=True
                 )
-            case Settling(request=Pause() as request):
+            case Settling(wait=Pause() as request):
                 self.skip_requested = True
                 return self._queued_skip(request)
         return None
@@ -284,9 +323,9 @@ class InputGate:
         self.phase = Closed()
         self._publish("closed", None, (), self.attention.seq)
 
-    def _settle(self, request: UiRequest) -> None:
+    def _settle(self, wait: Wait) -> None:
         self._gen += 1
-        self.phase = Settling(self._gen, request)
+        self.phase = Settling(self._gen, wait)
         self._refresh()
 
     def _publish(
@@ -312,11 +351,13 @@ class InputGate:
 
     def _view(self) -> tuple[Attention, RequestKind | None, tuple[str, ...]]:
         match self.phase:
-            case Armed(request=Choose() as request):
+            case Armed(wait=HoldPage()):
+                return "hold_page", None, ("continue",)
+            case Armed(wait=Choose() as request):
                 return "awaiting_backend", "choose", request.valid_ids
-            case Armed(request=InputText()):
+            case Armed(wait=InputText()):
                 return "awaiting_backend", "text", ("text",)
-            case Armed(request=Pause()):
+            case Armed(wait=Pause()):
                 return "awaiting_backend", "wait", ("continue",)
         return "flowing", None, ()
 
