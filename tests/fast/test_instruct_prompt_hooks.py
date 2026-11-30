@@ -196,7 +196,7 @@ class InstructPromptCallbacksTest(FastTestCase):
 
     def test_poor_music_confirm_buttons(self) -> None:
         """
-        验证音乐能力确认先等待显示提示，再画三分之一宽的取消与确定按钮。
+        验证音乐能力确认以 NormalDraw 显示提示且不触发等待，再画三分之一宽的取消与确定按钮。
         选确定时返回 True，选取消时返回 False。
         """
         prompt = _(
@@ -206,10 +206,12 @@ class InstructPromptCallbacksTest(FastTestCase):
             with self.subTest(pick=pick):
                 self.buttons.clear()
                 self.offered.clear()
+                self.texts.clear()
                 self.world.wait_texts.clear()
                 self.reply = lambda options, n=pick: options[n]
                 self.assertIs(instruct_hooks.confirm_poor_music(), expected)
-                self.assertEqual(self.world.wait_texts, [prompt])
+                self.assertEqual(self.texts, [prompt])
+                self.assertEqual(self.world.wait_texts, [])
                 self.assertEqual(
                     self.buttons,
                     [

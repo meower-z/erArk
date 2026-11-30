@@ -92,34 +92,33 @@ class NoticeCase(ProductionCase):
     def setUp(self) -> None:
         """在基类初始化后将 ui_hooks 提示回调列表替换为本用例的提示记录器。"""
         super().setUp()
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.enterContext(
             mock.patch.object(ui_hooks, "_notices", [self.notice])
         )
 
     def notice(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
         记录单条结算提示文本及其显示选项。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待玩家确认
         style -- str | None，文本样式名
         use_text_width -- bool，是否按配置文本宽度排版
         Return arguments:
         None -- 无返回值
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def shown(self) -> list[str]:
         """
-        断言已记录至少一条提示且均使用 wait=False、style=None 与 use_text_width=True，并返回提示文本列表。
+        断言已记录至少一条提示且均使用 style=None 与 use_text_width=True，并返回提示文本列表。
         Return arguments:
         list[str] -- 按记录顺序排列的提示文本列表
         """
         options = {notice[1:] for notice in self.notices}
-        self.assertEqual(options, {(False, None, True)})
+        self.assertEqual(options, {(None, True)})
         return [notice[0] for notice in self.notices]
 
 

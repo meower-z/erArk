@@ -96,11 +96,9 @@ class BornFlowCase(FastTestCase):
         return f"宝{len(self.asks) - 1}"
 
     def notice(self, text: str, **options: object) -> None:
-        """记录提示正文与 wait、use_text_width 选项标记。"""
+        """记录提示正文与 use_text_width 选项标记。"""
         self.notices.append(text)
-        self.events.append(
-            ("notice", options["wait"], options["use_text_width"])
-        )
+        self.events.append(("notice", options["use_text_width"]))
 
     def doctor(self, cid: int, name: str) -> None:
         """在测试世界中创建指定编号与名称且职业为 3（医疗）的角色。"""
@@ -143,8 +141,8 @@ class LiveBirthTest(BornFlowCase):
         """验证单胎生产的事件顺序、等待选项、取名询问、住院区移动与产后状态写入。"""
         self.pregnant(1)
         born_service.resolve_born(MOTHER)
-        paragraph = ("notice", False, True)
-        feed = ("notice", False, False)
+        paragraph = ("notice", True)
+        feed = ("notice", False)
         self.assertEqual(
             self.events,
             [("-",), paragraph, feed, ("ask", born_service.WAIT_PROMPT_ID)]

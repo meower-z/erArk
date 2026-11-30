@@ -55,8 +55,8 @@ notices = []
 
 
 @ui_hooks.on_notice
-def keep(text, *, wait, style, use_text_width):
-    notices.append([text, wait, style, use_text_width])
+def keep(text, *, style, use_text_width):
+    notices.append([text, style, use_text_width])
 
 
 def run(name, effect, cid=0):
@@ -120,7 +120,7 @@ class SettleDefaultUiFreeTest(FastTestCase):
         预期提示。同时断言角色 1 的天赋 402 为 1。
         """
         text = get_text._("\n{0}获得了【被博士持有把柄】\n").format("c1")
-        self.assertEqual(self.payload["weakness"], [[text, False, None, True]])
+        self.assertEqual(self.payload["weakness"], [[text, None, True]])
         self.assertEqual(self.payload["weakness_talent"], 1)
 
     def test_exercise_alone_reports_gain_then_blank_line(self) -> None:
@@ -135,7 +135,7 @@ class SettleDefaultUiFreeTest(FastTestCase):
         )
         self.assertEqual(
             self.payload["exercise_alone"],
-            [[text, False, None, True], ["\n", False, None, False]],
+            [[text, None, True], ["\n", None, False]],
         )
 
     def test_invite_without_target_prompts_player(self) -> None:
@@ -145,7 +145,7 @@ class SettleDefaultUiFreeTest(FastTestCase):
         """
         text = get_text._("\n请先使用邀请系统选择邀请的对象，再进行邀请\n")
         self.assertEqual(
-            self.payload["invite_without_target"], [[text, False, None, True]]
+            self.payload["invite_without_target"], [[text, None, True]]
         )
 
     def test_apology_gift_waits_in_gold(self) -> None:
@@ -158,8 +158,8 @@ class SettleDefaultUiFreeTest(FastTestCase):
         self.assertEqual(
             self.payload["apology_gift"],
             [
-                [text, False, "gold_enrod", False],
-                [unlocked_text(GIFT_ACHIEVEMENT), False, "gold_enrod", False],
+                [text, "gold_enrod", False],
+                [unlocked_text(GIFT_ACHIEVEMENT), "gold_enrod", False],
             ],
         )
 
@@ -179,8 +179,8 @@ class SettleDefaultUiFreeTest(FastTestCase):
         self.assertEqual(
             self.payload["read"],
             [
-                [text + "。\n", False, "gold_enrod", False],
-                [unlocked_text(READ_ACHIEVEMENT), False, "gold_enrod", False],
+                [text + "。\n", "gold_enrod", False],
+                [unlocked_text(READ_ACHIEVEMENT), "gold_enrod", False],
             ],
         )
 
@@ -190,9 +190,7 @@ class SettleDefaultUiFreeTest(FastTestCase):
         角色 1 的 unconscious_h 归零。
         """
         text = get_text._("\n{0}的理智耗尽，催眠结束\n\n").format("c0")
-        self.assertEqual(
-            self.payload["sanity_out"][-1], [text, False, None, False]
-        )
+        self.assertEqual(self.payload["sanity_out"][-1], [text, None, False])
         self.assertEqual(self.payload["unconscious_h"], 0)
 
     def test_active_h_on_plans_h(self) -> None:

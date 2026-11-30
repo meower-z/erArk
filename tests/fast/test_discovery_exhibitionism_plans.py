@@ -53,7 +53,7 @@ class DiscoveryExhibitionismPlansTest(FastTestCase):
         player_starts: list[tuple[str, int]] = []
         settled: list[tuple[int, str, int]] = []
         after_panel: list[str] = []
-        self.shown: list[tuple[str, bool]] = []
+        self.shown: list[str] = []
 
         def loop() -> None:
             """博士行动开始时结算的替身：记下博士开始的行为；第一次时给发现者排上发现"""
@@ -114,7 +114,7 @@ class DiscoveryExhibitionismPlansTest(FastTestCase):
                 "_notices",
                 [
                     *ui_hooks._notices,
-                    lambda text, *, wait, **_: self.shown.append((text, wait)),
+                    lambda text, **_: self.shown.append(text),
                 ],
             ),
         ):
@@ -160,5 +160,5 @@ class DiscoveryExhibitionismPlansTest(FastTestCase):
             ],
             "博士做完等待后被打断，结束H",
         )
-        ends = [wait for text, wait in self.shown if "结束H模式" in text]
-        self.assertEqual(ends, [False], "「结束H模式」只显示一次")
+        ends = [text for text in self.shown if "结束H模式" in text]
+        self.assertEqual(len(ends), 1, "「结束H模式」只显示一次")

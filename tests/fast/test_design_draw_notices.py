@@ -30,8 +30,8 @@ OBEDIENCE = 31
 SOCKS = 1002
 """ 测试使用的袜子服装模板编号（1002）。 """
 
-type Notice = tuple[str, bool, str | None, bool]
-""" 一条提示的参数元组类型，依次为文本、是否等待确认、样式名与是否按文本宽度排版。 """
+type Notice = tuple[str, str | None, bool]
+""" 一条提示的参数元组类型，依次为文本、样式名与是否按文本宽度排版。 """
 
 _ = get_text._
 
@@ -63,19 +63,18 @@ class DesignNoticeTest(FastTestCase):
             )
 
     def record(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
         记录一条经 ui_hooks.emit_notice 派发的提示参数。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待玩家确认
         style -- str | None，文本样式名，为 None 时使用默认样式
         use_text_width -- bool，是否按配置文本宽度排版
         Return arguments:
         None -- 无返回值
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def keep(self, now: draw.NormalDraw) -> None:
         """
@@ -100,12 +99,12 @@ class DesignNoticeTest(FastTestCase):
             self.drawn,
             [
                 (
-                    "WaitDraw" if wait else "NormalDraw",
+                    "NormalDraw",
                     width if use_text_width else 0,
                     style or draw.NormalDraw.style,
                     text,
                 )
-                for text, wait, style, use_text_width in expected
+                for text, style, use_text_width in expected
             ],
         )
         self.assertEqual(self.notices, list(expected))
@@ -117,7 +116,7 @@ class DesignNoticeTest(FastTestCase):
         text = _("\n获得了{0}的{1}，可在藏品馆里纳入收藏\n").format(
             NAME, game_config.config_clothing_tem[cloth].name
         )
-        self.assert_notice((text, False, None, True))
+        self.assert_notice((text, None, True))
 
     def test_socks_notice(self) -> None:
         """验证 pl_get_chara_socks 获取目标袜子时，按文本宽度发出一条不等待确认的获得提示。"""
@@ -126,7 +125,7 @@ class DesignNoticeTest(FastTestCase):
         text = _("\n获得了{0}的{1}，可在藏品馆里纳入收藏\n").format(
             NAME, game_config.config_clothing_tem[SOCKS].name
         )
-        self.assert_notice((text, False, None, True))
+        self.assert_notice((text, None, True))
 
     def test_ability_upgrade_notice(self) -> None:
         """验证目标拥有亲密 0 级所需宝珠时，gain_ability 将该能力升至 1 级并发出一条不等待确认的提示。"""
@@ -138,7 +137,7 @@ class DesignNoticeTest(FastTestCase):
         text = _("{0}的{1}提升到{2}级\n").format(
             NAME, game_config.config_ability[INTIMACY].name, "1"
         )
-        self.assert_notice((text, False, None, False))
+        self.assert_notice((text, None, False))
 
     def test_extra_condition_notice(self) -> None:
         """验证目标顺从达到 3 级且缺少屈服刻印时，extra_ability_check 返回 0 并发出一条不等待确认的额外条件提示。"""
@@ -150,7 +149,7 @@ class DesignNoticeTest(FastTestCase):
             + _("  屈服刻印等级大于等于{0}级\n").format(1)
             + _("  当前屈服刻印等级为{0}级\n").format(0)
         )
-        self.assert_notice((text, False, None, False))
+        self.assert_notice((text, None, False))
 
     def test_mark_notice(self) -> None:
         """
@@ -167,7 +166,7 @@ class DesignNoticeTest(FastTestCase):
         second_behavior.mark_effect(TARGET, game_type.CharacterStatusChange())
         self.assertEqual(abilities.ability(TARGET)[13], 2)
         text = _("在快乐刻印的影响下，{0}的欲望提升至3级\n").format(NAME)
-        self.assert_notice((text + "\n", False, None, False))
+        self.assert_notice((text + "\n", None, False))
 
     def test_recover_notice(self) -> None:
         """
@@ -178,11 +177,11 @@ class DesignNoticeTest(FastTestCase):
         flags.set(TARGET, unconscious_h=1)
         handle_npc_ai_in_h.recover_from_unconscious_h(0)
         text = _("\n{0}从无意识状态中恢复过来\n").format(NAME)
-        self.assert_notice((text, False, None, True))
+        self.assert_notice((text, None, True))
 
     def test_noise_wake_notice(self) -> None:
         """验证目标角色的 unconscious_h 为 2 时，wake_by_noise 按文本宽度发出一条不等待确认的唤醒提示。"""
         flags.set(TARGET, unconscious_h=2)
         handle_npc_ai_in_h.wake_by_noise(0, TARGET)
         text = _("\n{0}被{1}的动静吵醒了\n").format(NAME, PLAYER)
-        self.assert_notice((text, False, None, True))
+        self.assert_notice((text, None, True))

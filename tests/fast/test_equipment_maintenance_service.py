@@ -78,7 +78,7 @@ class EquipmentCase(FastTestCase):
         self.enterContext(
             mock.patch.object(random, "uniform", return_value=1.0)
         )
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.drawn: list[Drawn] = []
         self.direct: list[Drawn] = []
         self.inside = False
@@ -97,10 +97,10 @@ class EquipmentCase(FastTestCase):
                 )
 
     def note(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
-        """记录一条提示文本及 wait、style、use_text_width 三个选项。"""
-        self.notices.append((text, wait, style, use_text_width))
+        """记录一条提示文本及 style、use_text_width 两个选项。"""
+        self.notices.append((text, style, use_text_width))
 
     def relay(
         self, hooks: list[Callable[..., None]], record: Callable[..., None]
@@ -141,7 +141,7 @@ class EquipmentCase(FastTestCase):
 
     def assert_notice(self, text: str) -> None:
         """核对发出单条默认选项提示、回调绘出零宽默认样式 NormalDraw 且无直接绘制。"""
-        self.assertEqual(self.notices, [(text, False, None, False)])
+        self.assertEqual(self.notices, [(text, None, False)])
         self.assertEqual(
             self.drawn, [("NormalDraw", 0, draw.NormalDraw.style, text)]
         )
@@ -154,7 +154,7 @@ class EquipmentCase(FastTestCase):
         text += _("      （{description}）\n\n\n").format(
             description=data.description
         )
-        self.assertEqual(self.notices, [(text, False, "gold_enrod", False)])
+        self.assertEqual(self.notices, [(text, "gold_enrod", False)])
         self.assertEqual(self.drawn, [("NormalDraw", 0, "gold_enrod", text)])
         self.assertEqual(self.direct, [])
 

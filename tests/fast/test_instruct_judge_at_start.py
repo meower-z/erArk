@@ -228,13 +228,13 @@ class InstructJudgeAtStartTest(FastTestCase):
         picked = cast(Mapping[str, core.JSON], act.action_data)
         staged = {"who": None, "key": "base.power_strategy", "old": None}
         act = replace(act, action_data={**picked, "effects": (staged,)})
-        shown: list[tuple[str, bool]] = []
+        shown: list[str] = []
         with mock.patch.object(
             ui_hooks,
             "_notices",
             [
                 *ui_hooks._notices,
-                lambda text, *, wait, **_: shown.append((text, wait)),
+                lambda text, **_: shown.append(text),
             ],
         ):
             gated = self.start(act)
@@ -255,7 +255,7 @@ class InstructJudgeAtStartTest(FastTestCase):
         self.assertNotIn("effects", data, "失败的行为不带选择时的写入")
         name = identity.of(refused[0]).name
         self.assertEqual(
-            [wait for text, wait in shown if f"{name}拒绝了群交" in text],
-            [False],
+            len([text for text in shown if f"{name}拒绝了群交" in text]),
+            1,
             "提示了拒绝的人",
         )

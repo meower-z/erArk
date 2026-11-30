@@ -154,14 +154,14 @@ class RichTextDrawBuilderTest(FastTestCase):
         rich_text_draw = _load_rich_text_draw()
         self.assertEqual(rich_text_draw.get_rich_text_draw_list(""), [])
         single = rich_text_draw.get_rich_text_draw_list(
-            "\n", base_style="green", wait_flag=True
+            "\n", base_style="green"
         )
         self.assertEqual(len(single), 1)
         self.assertIs(type(single[0]), draw.NormalDraw)
         self.assertEqual((single[0].text, single[0].style), ("\n", "green"))
 
-    def test_draw_list_merges_styles_and_respects_wait_flag(self) -> None:
-        """验证连续同样式合并、换行单独拆分以及 wait_flag 切换换行绘制类。"""
+    def test_draw_list_merges_styles_and_splits_line_breaks(self) -> None:
+        """验证连续同样式合并、换行单独拆分为 NormalDraw，并拒绝 wait_flag 参数。"""
         rich_text_draw = _load_rich_text_draw()
         plain = rich_text_draw.get_rich_text_draw_list(
             "hello", base_style="green"
@@ -175,7 +175,7 @@ class RichTextDrawBuilderTest(FastTestCase):
         )
         sample = "<green>hi</green><bold>yo</bold>\n<semen>end</semen>"
         normal_items = rich_text_draw.get_rich_text_draw_list(
-            sample, base_style="standard", wait_flag=False
+            sample, base_style="standard"
         )
         self.assertEqual(
             [(type(item), item.text, item.style) for item in normal_items],
@@ -187,19 +187,8 @@ class RichTextDrawBuilderTest(FastTestCase):
                 (draw.NormalDraw, "\n", "standard"),
             ],
         )
-        wait_items = rich_text_draw.get_rich_text_draw_list(
-            sample, base_style="standard", wait_flag=True
-        )
-        self.assertEqual(
-            [(type(item), item.text, item.style) for item in wait_items],
-            [
-                (draw.NormalDraw, "hi", "green"),
-                (draw.NormalDraw, "yo", "standard_bold"),
-                (draw.LineFeedWaitDraw, "\n", "standard"),
-                (draw.NormalDraw, "end", "semen"),
-                (draw.LineFeedWaitDraw, "\n", "standard"),
-            ],
-        )
+        with self.assertRaises(TypeError):
+            rich_text_draw.get_rich_text_draw_list(sample, wait_flag=True)
 
     def test_draw_panel_empty_and_nonempty(self) -> None:
         """验证 get_rich_text_draw_panel 构造 LeftDrawTextListPanel 的列表内容与宽度累加。"""

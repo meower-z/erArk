@@ -41,10 +41,9 @@ TAKE_CLOTHES = (
 
 
 class Notice(NamedTuple):
-    """一条预期提示的文本与显示参数记录，依次对应 ui_hooks.emit_notice 的 text、wait、style 与 use_text_width。"""
+    """一条预期提示的文本与显示参数记录，依次对应 ui_hooks.emit_notice 的 text、style 与 use_text_width。"""
 
     text: str
-    wait: bool
     style: str | None
     use_text_width: bool
 
@@ -88,7 +87,6 @@ class SettleNoticeTest(FastTestCase):
             [
                 mock.call(
                     n.text,
-                    wait=n.wait,
                     style=n.style,
                     use_text_width=n.use_text_width,
                 )
@@ -110,7 +108,7 @@ class SettleNoticeTest(FastTestCase):
     def test_enema_end_reports_expelled_semen(self) -> None:
         """
         验证目标 a_clean 为 3 且角色 0 的部位 8 精液量为 100 时，
-        handle_target_enema_end 发出一条 90ml 排出提示（wait=False、style=None、use_text_width=True）。
+        handle_target_enema_end 发出一条 90ml 排出提示（style=None、use_text_width=True）。
         """
         dirty.set(TARGET, a_clean=3)
         with dirty.editing(0) as d:
@@ -120,12 +118,12 @@ class SettleNoticeTest(FastTestCase):
         )
         self.expect(
             lambda: self.settle(item_effect.handle_target_enema_end, 0),
-            [Notice(text, False, None, True)],
+            [Notice(text, None, True)],
         )
 
     def test_hotel_checkout_notice(self) -> None:
         """
-        验证酒店房型编号为 1 且退房时间已过 1 小时时，judge_pl_real_time_data 发出一条自动退房提示（wait=False、
+        验证酒店房型编号为 1 且退房时间已过 1 小时时，judge_pl_real_time_data 发出一条自动退房提示（
         style=None、use_text_width=False）。
         """
         entertainment.set_hotel_room(1)
@@ -137,13 +135,13 @@ class SettleNoticeTest(FastTestCase):
         )
         self.expect(
             realtime_settle.judge_pl_real_time_data,
-            [Notice(text, False, None, False)],
+            [Notice(text, None, False)],
         )
 
     def test_sex_class_reminders(self) -> None:
         """
         验证 sex_class_handle.check_and_send_notify 返回两条提醒文本且行为编号为空串时，
-        settle_sex_class_notify 按序发出两条提示（wait=False、style=None、use_text_width=True）。
+        settle_sex_class_notify 按序发出两条提示（style=None、use_text_width=True）。
         """
         texts = ["提醒一\n", "提醒二\n"]
         self.enterContext(
@@ -156,20 +154,18 @@ class SettleNoticeTest(FastTestCase):
             lambda: realtime_settle.settle_sex_class_notify(
                 identity.of(0), "", now, now - datetime.timedelta(minutes=5)
             ),
-            [Notice(text, False, None, True) for text in texts],
+            [Notice(text, None, True) for text in texts],
         )
 
     def test_sanity_out_breaks_arts(self) -> None:
-        """验证 break_arts 发出一条源石技艺中断提示（wait=False、style="red"、use_text_width=True）。"""
+        """验证 break_arts 发出一条源石技艺中断提示（style="red"、use_text_width=True）。"""
         text = get_text._("\n理智值不足，开启的源石技艺已全部中断\n")
-        self.expect(
-            realtime_settle.break_arts, [Notice(text, False, "red", True)]
-        )
+        self.expect(realtime_settle.break_arts, [Notice(text, "red", True)])
 
     def test_taking_clothes_shows_only_the_item(self) -> None:
         """
         验证目标穿戴对应最小模板服装时，TAKE_CLOTHES 中的四个结算函数各仅发出一条获得服装提示
-        （wait=False、style=None、use_text_width=True）。
+        （style=None、use_text_width=True）。
         """
         for effect, kind in TAKE_CLOTHES:
             with self.subTest(effect=effect.__name__):
@@ -183,13 +179,13 @@ class SettleNoticeTest(FastTestCase):
                 )
                 self.expect(
                     functools.partial(self.settle, effect, 0),
-                    [Notice(text, False, None, True)],
+                    [Notice(text, None, True)],
                 )
 
     def test_cloth_back_notice(self) -> None:
         """
         验证目标 cloth_off[PANTIES] 含内裤且 unconscious_h 分别为 0 与 1 时，
-        handle_self_cloth_back 各发出一条对应分支的穿回提示（wait=False、style=None、use_text_width=True）。
+        handle_self_cloth_back 各发出一条对应分支的穿回提示（style=None、use_text_width=True）。
         """
         for unconscious, template in (
             (0, "\n{0}穿回了脱下的衣服\n"),
@@ -205,7 +201,7 @@ class SettleNoticeTest(FastTestCase):
                     lambda: self.settle(
                         default_cloth.handle_self_cloth_back, TARGET
                     ),
-                    [Notice(text, False, None, True)],
+                    [Notice(text, None, True)],
                 )
 
 
@@ -248,7 +244,7 @@ class TkSettleNoticeTest(SettleNoticeTest):
             drawn,
             [
                 (
-                    "WaitDraw" if n.wait else "NormalDraw",
+                    "NormalDraw",
                     n.text,
                     width if n.use_text_width else 0,
                     n.style or draw.NormalDraw.style,

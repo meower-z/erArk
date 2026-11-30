@@ -55,8 +55,8 @@ shown, options, settled = [], [], []
 
 
 @ui_hooks.on_notice
-def keep_line(text, *, wait, style, use_text_width):
-    shown.append([text, wait, style, use_text_width])
+def keep_line(text, *, style, use_text_width):
+    shown.append([text, style, use_text_width])
 
 
 @modal_hooks.on_choice
@@ -132,7 +132,7 @@ class SettleBehaviorUiFreeTest(FastTestCase):
         """
         self.assertEqual(
             self.payload["son_shown"],
-            [["\n子事件正文\n", False, "standard", True]],
+            [["\n子事件正文\n", "standard", True]],
         )
         self.assertEqual(self.payload["son_settled"], ["", SON])
         self.assertEqual(self.payload["son_cleared"], "")

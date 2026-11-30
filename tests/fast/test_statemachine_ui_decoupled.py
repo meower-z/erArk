@@ -6,7 +6,7 @@ StateMachine 移动提示界面解耦测试
 - 抑制条件（MoveIntentNoticeTest）：关闭 show_info_flag、绘制设置项 8 为 0 或玩家移至他处时，不触发提示回调。
 - 无回调运行（MoveIntentNoticeTest）：未登记回调时正常寻路且不调用 NormalDraw.draw。
 - Tk 回调绘制（TkMoveIntentTest）：经 core.load 加载后，Tk 回调以 NormalDraw 与 standard 样式绘制移动提示。
-- 计划文本（QueuedSayNoticeTest）：队列行动经 starts.begin 开始时以 wait=False 发出早安问候提示并忽略 say_wait。
+- 计划文本（QueuedSayNoticeTest）：队列行动经 starts.begin 开始时发出早安问候提示并忽略 say_wait。
 """
 
 from unittest import mock
@@ -100,7 +100,7 @@ class MoveIntentNoticeTest(MoveIntentCase):
         """验证玩家与 NPC 同处出发地点且提示开启时，回调收到一次带默认显示参数的预期提示文本。"""
         self.move()
         self.notices.assert_called_once_with(
-            self.expected, wait=False, style=None, use_text_width=False
+            self.expected, style=None, use_text_width=False
         )
 
     def test_no_notice_when_apart_hidden_or_quiet(self) -> None:
@@ -172,14 +172,13 @@ class QueuedSayNoticeTest(FastTestCase):
     def test_salutation_say_starts_without_wait(self) -> None:
         """
         验证 character_morning_salutation_1 排入计划队列并经 starts.begin 开始时，
-        以 wait=False、gold_enrod 样式与默认宽度发出一次早安问候提示。
+        以 gold_enrod 样式与默认宽度发出一次早安问候提示。
         """
         plan = default.character_morning_salutation_1(self.npc.cid)
         kernel_data.written(handle_state_machine.queue_plan, plan)
         self.begin_head()
         self.notices.assert_called_once_with(
             get_text._("\n{0}来进行早安问候了\n").format(self.npc.name),
-            wait=False,
             style="gold_enrod",
             use_text_width=False,
         )
@@ -187,7 +186,7 @@ class QueuedSayNoticeTest(FastTestCase):
     def test_legacy_say_wait_arg_is_ignored(self) -> None:
         """
         验证 args 含 say_wait 为真与 say_style 为 gold_enrod 的队列意图经 starts.begin 开始时，
-        忽略 say_wait 并以 wait=False、gold_enrod 样式与默认宽度发出一次提示。
+        忽略 say_wait 并以 gold_enrod 样式与默认宽度发出一次提示。
         """
         kernel_data.written(
             plan_queue.plan_next,
@@ -200,7 +199,6 @@ class QueuedSayNoticeTest(FastTestCase):
         self.begin_head()
         self.notices.assert_called_once_with(
             "旧存档的提示\n",
-            wait=False,
             style="gold_enrod",
             use_text_width=False,
         )

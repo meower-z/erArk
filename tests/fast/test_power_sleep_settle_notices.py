@@ -28,10 +28,9 @@ POWER = 12.34
 
 
 class Notice(NamedTuple):
-    """一条预期提示的参数记录，依次对应 ui_hooks.emit_notice 的 text、wait、style 与 use_text_width。"""
+    """一条预期提示的参数记录，依次对应 ui_hooks.emit_notice 的 text、style 与 use_text_width。"""
 
     text: str
-    wait: bool
     style: str | None
     use_text_width: bool
 
@@ -152,7 +151,6 @@ class PowerSleepNoticeTest(FastTestCase):
             [
                 mock.call(
                     n.text,
-                    wait=n.wait,
                     style=n.style,
                     use_text_width=n.use_text_width,
                 )
@@ -170,7 +168,7 @@ class PowerSleepNoticeTest(FastTestCase):
             ):
                 self.expect(
                     lambda: returned.append(power_settle.settle_power_system()),
-                    [Notice(text, False, None, True)],
+                    [Notice(text, None, True)],
                 )
                 self.assertEqual(returned.pop(), (day["shortage_ratio"], text))
 
@@ -204,7 +202,7 @@ class PowerSleepNoticeTest(FastTestCase):
                     functools.partial(
                         power_settle.store_power_by_human_power, degree, cid
                     ),
-                    [Notice(head + tail, False, None, True)],
+                    [Notice(head + tail, None, True)],
                 )
         with self.subTest(draw_flag=False):
             self.expect(
@@ -219,8 +217,8 @@ class PowerSleepNoticeTest(FastTestCase):
         self.expect(
             sleep_settle.update_sleep,
             [
-                Notice("\n博士入睡，开始结算各种数据\n", False, None, True),
-                Notice("\n", False, None, False),
+                Notice("\n博士入睡，开始结算各种数据\n", None, True),
+                Notice("\n", None, False),
             ],
         )
 
@@ -239,7 +237,6 @@ class PowerSleepNoticeTest(FastTestCase):
                 Notice(
                     "\n全部结算完毕，开始自动保存\n"
                     f"\n请博士在保存时阅读今日的小贴士：\n\n  {tip}\n\n\n",
-                    False,
                     None,
                     True,
                 )
@@ -256,7 +253,6 @@ class PowerSleepNoticeTest(FastTestCase):
                 [
                     Notice(
                         "\n在刻苦的锻炼下，博士理智最大值成长了10点\n",
-                        False,
                         None,
                         True,
                     )
@@ -275,7 +271,7 @@ class PowerSleepNoticeTest(FastTestCase):
         line = "\n在充足的睡眠下，今日未消耗的 100ml 精液转化为了 50ml 次日额外精液"
         for extra, duration, notices in (
             (0, 300, []),
-            (0, 480, [Notice(line + "\n", False, None, True)]),
+            (0, 480, [Notice(line + "\n", None, True)]),
             (
                 380,
                 480,
@@ -283,7 +279,6 @@ class PowerSleepNoticeTest(FastTestCase):
                     Notice(
                         line
                         + "，额外精液量已达上限，并获得了为期一天的[浓厚精液]\n",
-                        False,
                         None,
                         True,
                     )
@@ -334,7 +329,7 @@ class TkPowerSleepNoticeTest(PowerSleepNoticeTest):
             drawn,
             [
                 (
-                    "WaitDraw" if n.wait else "NormalDraw",
+                    "NormalDraw",
                     n.text,
                     width if n.use_text_width else 0,
                     n.style or draw.NormalDraw.style,

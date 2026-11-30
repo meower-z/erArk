@@ -49,8 +49,8 @@ BODY = (
 )
 """各项统计、药品消耗与队列计数均为零时，日志条目在收入行之后的固定正文。"""
 
-type Notice = tuple[str, bool, str | None, bool]
-"""一条提示的参数元组类型，依次为 text、wait、style 与 use_text_width。"""
+type Notice = tuple[str, str | None, bool]
+"""一条提示的参数元组类型，依次为 text、style 与 use_text_width。"""
 
 
 class MedicalReportNoticeTest(FastTestCase):
@@ -78,19 +78,18 @@ class MedicalReportNoticeTest(FastTestCase):
             )
 
     def record(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
         记录一条经 ui_hooks.emit_notice 派发的提示参数。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待玩家确认
         style -- str | None，文本样式名，为 None 时使用默认样式
         use_text_width -- bool，是否按配置文本宽度排版
         Return arguments:
         None -- 无返回值
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def keep(self, now: draw.NormalDraw) -> None:
         """
@@ -119,14 +118,14 @@ class MedicalReportNoticeTest(FastTestCase):
 
     def assert_shown(self, text: str) -> None:
         """
-        断言 ui_hooks 仅记录一条按配置文本宽度排版、style 为 None 且 wait 为 False 的提示。
+        断言 ui_hooks 仅记录一条按配置文本宽度排版且 style 为 None 的提示。
         同时断言 Tk 回调仅按配置文本宽度绘出一个默认样式且文本相同的 NormalDraw。
         Keyword arguments:
         text -- str，预期的提示文本
         Return arguments:
         None -- 无返回值
         """
-        self.assertEqual(self.notices, [(text, False, None, True)])
+        self.assertEqual(self.notices, [(text, None, True)])
         self.assertEqual(
             self.drawn,
             [

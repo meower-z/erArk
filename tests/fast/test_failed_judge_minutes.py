@@ -81,23 +81,23 @@ class FailedJudgeMinutesTest(FastTestCase):
             gated.action_id, intent.KIND_PREFIX + player_starters.KIND
         )
         data = json.loads(json.dumps(gated.action_data))
-        shown: list[tuple[str, bool]] = []
+        shown: list[str] = []
         with mock.patch.object(
             ui_hooks,
             "_notices",
             [
                 *ui_hooks._notices,
-                lambda text, *, wait, **_: shown.append((text, wait)),
+                lambda text, **_: shown.append(text),
             ],
         ):
             handle_instruct.start_instruct(0, cast(intent.Intent, data))
         self.assertEqual(
             (
                 data["behavior_id"],
-                [wait for text, wait in shown if "进入H模式失败" in text],
+                len([text for text in shown if "进入H模式失败" in text]),
                 h_state.get(0, "h_in_love_hotel"),
                 h_state.get(NPC, "h_in_love_hotel"),
             ),
-            (constant.Behavior.DO_H_FAIL, [False], False, False),
+            (constant.Behavior.DO_H_FAIL, 1, False, False),
             "（开始的行为，提示了失败，玩家记下爱情旅馆，对方记下爱情旅馆）",
         )

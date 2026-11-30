@@ -224,23 +224,22 @@ class EdgeNoticeTest(DrawCase):
     def setUp(self) -> None:
         """将 ui_hooks._notices 暂时替换为只含 self.record 的列表。"""
         super().setUp()
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.enterContext(
             mock.patch.object(ui_hooks, "_notices", [self.record])
         )
 
     def record(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
         将一次经 ui_hooks.emit_notice 派发的提示参数元组追加到 self.notices。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待玩家确认
         style -- str | None，文本样式名
         use_text_width -- bool，是否按配置文本宽度排版
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def judge(self, level: int, roll: float = 0.5) -> bool:
         """
@@ -260,7 +259,7 @@ class EdgeNoticeTest(DrawCase):
         """验证技巧余量大于 2 时判定成功，并派发一条不等待、默认样式与宽度的成功提示。"""
         self.assertIs(self.judge(2), True)
         text = "\n" + _("成功寸止了{0}的绝顶\n").format(NAME)
-        self.assertEqual(self.notices, [(text, False, None, False)])
+        self.assertEqual(self.notices, [(text, None, False)])
         self.assertEqual(self.drawn, [])
 
     def test_near_limit_notice(self) -> None:
@@ -269,7 +268,7 @@ class EdgeNoticeTest(DrawCase):
         text = "\n" + _(
             "成功寸止了{0}的绝顶，但差不多也到了能控制住的极限了，还是尽快释放出来比较好\n"
         ).format(NAME)
-        self.assertEqual(self.notices, [(text, False, None, False)])
+        self.assertEqual(self.notices, [(text, None, False)])
 
     def test_fail_and_over_limit_notices(self) -> None:
         """验证技巧不足时随机数低于失败率则判定失败，否则判定成功，两种结果各派发对应提示。"""

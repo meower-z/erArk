@@ -118,7 +118,7 @@ class ServiceCase(FastTestCase):
         for index, cid in enumerate(self.ids):
             self.world.chara(cid, f"角色{index}")
         self.enterContext(working.based_on(core.state()))
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.enterContext(
             mock.patch.object(ui_hooks, "_notices", [self.notice])
         )
@@ -129,10 +129,10 @@ class ServiceCase(FastTestCase):
         )
 
     def notice(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """将一次提示回调收到的文本与显示参数元组追加到记录列表。"""
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def candidate(self, index: int) -> int:
         """将指定下标的测试角色从在编名册移除并返回其角色编号。"""
@@ -151,9 +151,7 @@ class RecruitServiceTest(ServiceCase):
         self.assertTrue(recruit_service.can_recruit())
         with mock.patch.object(facility, "people_max", return_value=0):
             self.assertFalse(recruit_service.can_recruit())
-        self.assertEqual(
-            self.notices, [(full_text(), False, "gold_enrod", True)]
-        )
+        self.assertEqual(self.notices, [(full_text(), "gold_enrod", True)])
 
     def test_recruit_new_chara_hires_pending(self) -> None:
         """
@@ -169,8 +167,8 @@ class RecruitServiceTest(ServiceCase):
         self.assertEqual(
             self.notices,
             [
-                (hired_text("角色1"), False, "gold_enrod", True),
-                (unlocked_text(RECRUIT_ID), False, "gold_enrod", False),
+                (hired_text("角色1"), "gold_enrod", True),
+                (unlocked_text(RECRUIT_ID), "gold_enrod", False),
             ],
         )
         self.settle.assert_called_once_with(_("招募"), 0)
@@ -183,9 +181,7 @@ class RecruitServiceTest(ServiceCase):
             self.assertFalse(recruit_service.recruit_new_chara())
         self.assertEqual(recruit.pending(), {cid})
         self.assertFalse(roster.has(cid))
-        self.assertEqual(
-            self.notices, [(full_text(), False, "gold_enrod", True)]
-        )
+        self.assertEqual(self.notices, [(full_text(), "gold_enrod", True)])
         self.settle.assert_not_called()
 
     def test_find_recruitable_npc_skips_taken_characters(self) -> None:
@@ -211,7 +207,7 @@ class RecruitServiceTest(ServiceCase):
         text = _("\n\n   ※ 招募到了新的干员，请前往博士办公室确认 ※\n\n") + _(
             "   ※ 招募到的新干员是正在邀请的访客，已自动停止邀请 ※\n\n"
         )
-        self.assertEqual(self.notices, [(text, False, "gold_enrod", True)])
+        self.assertEqual(self.notices, [(text, "gold_enrod", True)])
 
     def test_update_recruit_stops_line_without_candidates(self) -> None:
         """断言无候选时满进度线策略设为 11 且进度清零、待确认保持为空并发出 warning 样式失败提示。"""
@@ -223,7 +219,7 @@ class RecruitServiceTest(ServiceCase):
         text = _(
             "\n\n   ※ 当前招募策略无可招募npc，招募失败，已自动停止招募，请调整招募策略 ※\n\n"
         )
-        self.assertEqual(self.notices, [(text, False, "warning", True)])
+        self.assertEqual(self.notices, [(text, "warning", True)])
 
     def test_line_efficiency(self) -> None:
         """断言缺失线与策略 11 返回对应说明与 0.0，空缺主专员线效率等于策略 1 系数乘以设施 7 效率。"""
@@ -300,8 +296,8 @@ class VisitorServiceTest(ServiceCase):
         self.assertEqual(
             self.notices,
             [
-                (arrived_text("角色1"), False, "gold_enrod", True),
-                (unlocked_text(VISITOR_ID), False, "gold_enrod", False),
+                (arrived_text("角色1"), "gold_enrod", True),
+                (unlocked_text(VISITOR_ID), "gold_enrod", False),
             ],
         )
         self.settle.assert_called_once_with(_("访客"), 0)
@@ -313,7 +309,7 @@ class VisitorServiceTest(ServiceCase):
         self.assertEqual(visitor_service.settle_visitor_arrivals(cid), 0)
         self.assertFalse(visitor.is_visitor(cid))
         text = _("\n ●由于没有空闲的客房，罗德岛没有接待到一名新抵达的访客\n")
-        self.assertEqual(self.notices, [(text, False, "gold_enrod", True)])
+        self.assertEqual(self.notices, [(text, "gold_enrod", True)])
         self.settle.assert_not_called()
 
     def test_update_invite_visitor(self) -> None:
@@ -362,7 +358,7 @@ class VisitorServiceTest(ServiceCase):
         self.assertEqual(len(texts), 2)
         self.assertEqual(
             [options for _text, *options in self.notices],
-            [[False, "gold_enrod", True]] * 2,
+            [["gold_enrod", True]] * 2,
         )
         self.assertIn(
             _("\n ○【{0}】决定放弃离开，留在罗德岛成为一名正式干员\n").format(

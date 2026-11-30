@@ -44,7 +44,7 @@ class DiscoveryPlansReactionsTest(FastTestCase):
         player_starts: list[tuple[str, int]] = []
         settled: list[tuple[int, str, int]] = []
         opened: list[int] = []
-        shown: list[tuple[str, bool]] = []
+        shown: list[str] = []
 
         def loop() -> None:
             """
@@ -118,7 +118,7 @@ class DiscoveryPlansReactionsTest(FastTestCase):
                 "_notices",
                 [
                     *ui_hooks._notices,
-                    lambda text, *, wait, **_: shown.append((text, wait)),
+                    lambda text, **_: shown.append(text),
                 ],
             ),
         ):
@@ -144,5 +144,5 @@ class DiscoveryPlansReactionsTest(FastTestCase):
             ],
             "博士做完等待后被打断，结束H",
         )
-        ends = [wait for text, wait in shown if "结束H模式" in text]
-        self.assertEqual(ends, [False], "「结束H模式」只显示一次")
+        ends = [text for text in shown if "结束H模式" in text]
+        self.assertEqual(len(ends), 1, "「结束H模式」只显示一次")

@@ -39,8 +39,8 @@ SLOT = "move_save_ui_hooks"
 
 type Drawn = tuple[str, float, str, str]
 """ 一次绘制或直接输出的记录元组类型，依次为来源名、宽度、样式名与文本。 """
-type Notice = tuple[str, bool, str | None, bool]
-""" 一条提示的参数元组类型，依次为文本、是否等待确认、样式名与是否按文本宽度排版。 """
+type Notice = tuple[str, str | None, bool]
+""" 一条提示的参数元组类型，依次为文本、样式名与是否按文本宽度排版。 """
 
 _ = get_text._
 
@@ -82,16 +82,15 @@ class HookCase(FastTestCase):
         )
 
     def forward(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """记录提示参数，再于回调标记开启期间依次调用测试前已登记的提示回调。"""
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
         self.inside = True
         try:
             for fn in self.hooks:
                 fn(
                     text,
-                    wait=wait,
                     style=style,
                     use_text_width=use_text_width,
                 )
@@ -153,12 +152,12 @@ class HookCase(FastTestCase):
                 *[("LineDraw", width, "standard", char) for char in dividers],
                 *[
                     (
-                        "WaitDraw" if wait else "NormalDraw",
+                        "NormalDraw",
                         width if use_text_width else 0,
                         style or draw.NormalDraw.style,
                         text,
                     )
-                    for text, wait, style, use_text_width in expected
+                    for text, style, use_text_width in expected
                 ],
             ],
         )
@@ -210,9 +209,7 @@ class DoorNoticeTest(HookCase):
         kernel_data.put(inventory.set_item, 0, COPY_KEY, 1)
         self.assertEqual(self.walk(), "open")
         text = _("\n  ●你拿出了该楼层的复制钥匙，悄悄打开了门\n\n")
-        self.assert_notices(
-            lock_notice(), (text, False, None, False), dividers=("-",)
-        )
+        self.assert_notices(lock_notice(), (text, None, False), dividers=("-",))
         self.assertEqual(scene_state.close_flag(path_str(DORM)), 0)
 
     def test_master_key_is_spent(self) -> None:
@@ -220,9 +217,7 @@ class DoorNoticeTest(HookCase):
         kernel_data.put(inventory.set_item, 0, MASTER_KEY, 1)
         self.assertEqual(self.walk(), "open")
         text = _("\n  ●你拿出了一次性万能钥匙，悄悄打开了门\n\n")
-        self.assert_notices(
-            lock_notice(), (text, False, None, False), dividers=("-",)
-        )
+        self.assert_notices(lock_notice(), (text, None, False), dividers=("-",))
         self.assertEqual(inventory.items(0)[MASTER_KEY], 0)
         self.assertEqual(scene_state.close_flag(path_str(DORM)), 0)
 
@@ -246,7 +241,7 @@ class PrivateMoveNoticeTest(HookCase):
         text = _("因为等待时间过长，所以{0}不再继续跟随\n").format(
             identity.of(1).name
         )
-        self.assert_notices((text, False, None, False))
+        self.assert_notices((text, None, False))
         self.assertEqual(flags.get(1, "is_follow"), 0)
 
     def test_unknown_outcome_is_silent(self) -> None:
@@ -271,8 +266,8 @@ class LoadNoticeTest(HookCase):
         head, tail = _("\n检测完毕，共有{0}条数据完成了更新\n").split("{0}")
         finish = self.notices[-1][0]
         self.assertRegex(finish, f"^{re.escape(head)}[0-9]+{re.escape(tail)}$")
-        self.assertEqual(self.notices[0], (start, False, None, False))
-        self.assertEqual(self.notices[-1], (finish, False, None, False))
+        self.assertEqual(self.notices[0], (start, None, False))
+        self.assertEqual(self.notices[-1], (finish, None, False))
         self.assertEqual(self.drawn[0], ("NormalDraw", 0, "standard", start))
         self.assertEqual(self.drawn[-1], ("NormalDraw", 0, "standard", finish))
 
@@ -284,7 +279,7 @@ class LoadNoticeTest(HookCase):
         }
         count = kernel_data.written(save_handle.update_map, loaded)
         self.assertEqual(count, len(constant.scene_data) + 1)
-        self.assert_notices((_("\n游戏地图已更新\n"), False, None, False))
+        self.assert_notices((_("\n游戏地图已更新\n"), None, False))
 
     def test_character_in_removed_room_moves_back(self) -> None:
         """验证角色位于地图外房间时 update_map 将其移回区块入口并发出金色角色移回提示。"""
@@ -295,7 +290,7 @@ class LoadNoticeTest(HookCase):
         text = _(
             "\n有{0}名角色所在的房间已不存在（地图改建），已将她们移动到所属区块的入口\n"
         ).format(1)
-        self.assert_notices((text, False, "gold_enrod", False))
+        self.assert_notices((text, "gold_enrod", False))
         self.assertEqual(activity.position(1), [GONE[0], "0"])
 
     def test_missing_settings_are_reported(self) -> None:
@@ -308,13 +303,11 @@ class LoadNoticeTest(HookCase):
         self.assert_notices(
             (
                 _("\n角色口上选择设置已更新，如有需要请手动修改\n"),
-                False,
                 "gold_enrod",
                 False,
             ),
             (
                 _("\n体检设置已更新，如有需要请手动修改\n"),
-                False,
                 "gold_enrod",
                 False,
             ),
@@ -331,7 +324,7 @@ def lock_notice() -> Notice:
     text = _(
         "\n  ●目标移动房间——{0}，当前门是锁着的，需要钥匙或其他方法进入\n"
     ).format(name)
-    return (text, False, None, True)
+    return (text, None, True)
 
 
 def path_str(path: list[str]) -> str:

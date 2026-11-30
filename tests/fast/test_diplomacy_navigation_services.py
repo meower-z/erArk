@@ -130,16 +130,16 @@ class NoticeCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(DIPLOMAT, "外交官")
         self.world.chara(ENVOY, "驻外干员")
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.enterContext(mock.patch.object(ui_hooks, "_notices", [self.note]))
-        self.deltas: list[tuple[str | None, bool, bool]] = []
+        self.deltas: list[tuple[str | None, bool]] = []
         self.enterContext(mock.patch.object(ui_hooks, "_deltas", [self.delta]))
 
     def note(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
-        """将提示回调收到的四元组参数追加到 self.notices"""
-        self.notices.append((text, wait, style, use_text_width))
+        """将提示回调收到的三元组参数追加到 self.notices"""
+        self.notices.append((text, style, use_text_width))
 
     def delta(
         self,
@@ -147,11 +147,10 @@ class NoticeCase(FastTestCase):
         *,
         source: str,
         summary_text: str | None,
-        wait: bool,
         use_text_width: bool,
     ) -> None:
-        """将数值变化回调收到的摘要文本、等待与宽度开关追加到 self.deltas"""
-        self.deltas.append((summary_text, wait, use_text_width))
+        """将数值变化回调收到的摘要文本与宽度开关追加到 self.deltas"""
+        self.deltas.append((summary_text, use_text_width))
 
 
 def reputation_notice(total: float) -> str:
@@ -219,7 +218,7 @@ class JudgeDiplomaticPolicyTest(NoticeCase):
                         difficulty,
                     )
                 self.assertEqual(
-                    self.deltas, [(reputation_notice(total), False, True)]
+                    self.deltas, [(reputation_notice(total), True)]
                 )
 
     def test_vacant_post_or_unset_policy_is_skipped(self) -> None:
@@ -244,7 +243,7 @@ class JudgeDiplomaticPolicyTest(NoticeCase):
             )
         self.assertEqual(after, before)
         uniform.assert_not_called()
-        self.assertEqual(self.deltas, [(reputation_notice(0), False, True)])
+        self.assertEqual(self.deltas, [(reputation_notice(0), True)])
 
 
 class SettleInfectionRateTest(NoticeCase):
@@ -264,8 +263,8 @@ class SettleInfectionRateTest(NoticeCase):
             if data.inmap and cid != LATERAN
         ]
 
-    def report(self, average: str, now_change: float) -> tuple[str, bool, bool]:
-        """按平均总变化与所在国变化拼出感染率统计报告的摘要文本、等待与宽度开关三元组"""
+    def report(self, average: str, now_change: float) -> tuple[str, bool]:
+        """按平均总变化与所在国变化拼出感染率统计报告的摘要文本与宽度开关二元组"""
         text = (
             "\n"
             + get_text._("○源石病感染率统计报告：")
@@ -278,7 +277,7 @@ class SettleInfectionRateTest(NoticeCase):
                 round(now_change, 2),
             )
         )
-        return (text, False, True)
+        return (text, True)
 
     def test_first_week_updates_rates_and_reports_no_data(self) -> None:
         """验证首周结算更新大地图各国感染率与病人系数、跳过杜林与拉特兰感染率、清零治疗量并报暂无数据"""
@@ -373,10 +372,9 @@ class JudgeArriveTest(NoticeCase):
         self.assertEqual(
             self.notices,
             [
-                (arrived, False, "gold_enrod", True),
+                (arrived, "gold_enrod", True),
                 (
                     achievement_service.unlocked_text(NAVIGATION_FIRST),
-                    False,
                     "gold_enrod",
                     False,
                 ),

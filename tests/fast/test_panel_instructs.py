@@ -171,22 +171,20 @@ class CurePatientInstructTest(DiagnoseCase):
     def setUp(self) -> None:
         """
         调用父类准备，将 view.now_panel_id 临时设为 Panel.IN_SCENE，
-        并在 ui_hooks._notices 末尾追加回调，将提示的 (text, wait) 记入 self.notices。
+        并在 ui_hooks._notices 末尾追加回调，将提示文本记入 self.notices。
         """
         super().setUp()
         self.enterContext(
             mock.patch.object(view, "now_panel_id", constant.Panel.IN_SCENE)
         )
-        self.notices: list[tuple[str, bool]] = []
+        self.notices: list[str] = []
         self.enterContext(
             mock.patch.object(
                 ui_hooks,
                 "_notices",
                 [
                     *ui_hooks._notices,
-                    lambda text, *, wait, **_: self.notices.append(
-                        (text, wait)
-                    ),
+                    lambda text, **_: self.notices.append(text),
                 ],
             )
         )
@@ -204,4 +202,4 @@ class CurePatientInstructTest(DiagnoseCase):
         medical.state().today = {}
         open_from_menu(constant.Instruct.CURE_PATIENT)
         self.assertEqual(view.now_panel_id, constant.Panel.IN_SCENE)
-        self.assertEqual(self.notices, [(NO_PATIENT, False)])
+        self.assertEqual(self.notices, [NO_PATIENT])

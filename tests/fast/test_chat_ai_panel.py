@@ -2,7 +2,7 @@
 文本生成AI界面面板测试
 ======================
 验证直接对话面板收集输入并以携带效果列表的方式选中 AI_CHAT_INSTRUCT，且不修改配置表。
-验证 DrawOutput 实例按预期调用 NormalDraw 与 LineFeedWaitDraw 绘制文本。
+验证 DrawOutput 实例按预期调用 NormalDraw 绘制文本且不触发等待。
 """
 
 import copy
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from Script.Config import game_config, normal_config
-from Script.Core import constant
+from Script.Core import constant, flow_handle
 from Script.Design import handle_chat_ai
 from Script.Modules.gameplay_resolution import behavior_effects
 from Script.Modules.tk_ui import player_pick
@@ -78,14 +78,14 @@ class DirectChatPanelTest(FastTestCase):
         )
 
     def test_output_draws(self) -> None:
-        """验证 DrawOutput.show 与 line_break 按预期宽度和文本调用绘制对象。"""
+        """验证 DrawOutput.show 与 line_break 均以预期宽度和文本调用 NormalDraw 且不调用 askfor_wait。"""
         drawn: list[tuple[str, str, float]] = []
 
         def record(drawer: draw.NormalDraw) -> None:
             drawn.append((type(drawer).__name__, drawer.text, drawer.width))
 
-        for cls in (draw.NormalDraw, draw.LineFeedWaitDraw):
-            self.enterContext(mock.patch.object(cls, "draw", record))
+        self.enterContext(mock.patch.object(draw.NormalDraw, "draw", record))
+        waits = self.enterContext(mock.patch.object(flow_handle, "askfor_wait"))
         output = chat_ai_panel.DrawOutput()
         output.show("a")
         output.show("b", full_width=True)
@@ -95,6 +95,7 @@ class DirectChatPanelTest(FastTestCase):
             [
                 ("NormalDraw", "a", 0),
                 ("NormalDraw", "b", chat_ai_panel.window_width),
-                ("LineFeedWaitDraw", " \n", 0),
+                ("NormalDraw", " \n", 0),
             ],
         )
+        waits.assert_not_called()

@@ -33,8 +33,8 @@ NPC = 1
 PAUSE_SETTING = 19
 """ 停用的结算停顿绘制设置编号（19）。旧设置中可能仍存有该键。 """
 
-type Notice = tuple[str, bool, str | None, bool]
-""" 一条提示的参数元组类型，依次为文本、是否等待确认、样式名与是否按文本宽度排版。 """
+type Notice = tuple[str, str | None, bool]
+""" 一条提示的参数元组类型，依次为文本、样式名与是否按文本宽度排版。 """
 
 _ = get_text._
 
@@ -62,19 +62,18 @@ class NoticeCase(FastTestCase):
             )
 
     def record(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
         记录一条经 ui_hooks.emit_notice 派发的提示参数。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待玩家确认
         style -- str | None，文本样式名，为 None 时使用默认样式
         use_text_width -- bool，是否按配置文本宽度排版
         Return arguments:
         None -- 无返回值
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def keep(self, now: draw.NormalDraw) -> None:
         """
@@ -99,12 +98,12 @@ class NoticeCase(FastTestCase):
             self.drawn,
             [
                 (
-                    "WaitDraw" if wait else "NormalDraw",
+                    "NormalDraw",
                     width if use_text_width else 0,
                     style or draw.NormalDraw.style,
                     text,
                 )
-                for text, wait, style, use_text_width in expected
+                for text, style, use_text_width in expected
             ],
         )
         self.assertEqual(self.notices, list(expected))
@@ -135,7 +134,7 @@ class CommissionNoticeTest(NoticeCase):
         text = _("\n获得了一辆新的载具：{0}\n").format(
             game_config.config_vehicle[NEW_VEHICLE].name
         )
-        self.assert_notices((text, False, "gold_enrod", True))
+        self.assert_notices((text, "gold_enrod", True))
         self.assertEqual(commission.vehicles()[NEW_VEHICLE][0], 1)
 
     def test_finish_summary_notice(self) -> None:
@@ -152,7 +151,7 @@ class CommissionNoticeTest(NoticeCase):
             game_config.config_commission[COMMISSION].name,
             f"{game_config.config_resouce[REWARD_RESOURCE].name}:10 ",
         )
-        self.assert_notices((text, False, "gold_enrod", True))
+        self.assert_notices((text, "gold_enrod", True))
         self.assertIn(COMMISSION, commission.finished())
 
 

@@ -2,7 +2,7 @@
 叙事事件协议与 Tk 绘制适配器测试
 ================================
 - 协议校验（ProtocolTest）：覆盖五个数据类的字段校验与分隔线字符正显示宽度检查。
-- 绘制适配（AdapterTest）：验证提示回调、元数据计数、块间换行、修饰样式派生、暂停与分隔线。
+- 绘制适配（AdapterTest）：验证提示回调、元数据计数、块间换行、修饰样式派生与分隔线。
 - 导入边界（ProtocolBoundaryTest）：验证 narrative_events.py 仅导入 Python 标准库模块。
 """
 
@@ -153,18 +153,19 @@ class ProtocolTest(FastTestCase):
         self.assertEqual(zero, [])
 
     def test_event_shapes(self) -> None:
-        """验证 NarrativeEvent 与 SceneBreak 的字段类型约束及暂停事件末块不能为分隔线。"""
+        """验证 NarrativeEvent 与 SceneBreak 的字段约束，确认末块允许分隔线且拒绝 pause 参数。"""
         text = paragraph(TextSpan("a"))
         line = TextBlock("divider")
-        self.assertTrue(NarrativeEvent(META, (line, text), pause=True).pause)
+        self.assertEqual(NarrativeEvent(META, (text, line)).blocks[-1], line)
+        for pause in (True, False):
+            with self.subTest(pause=pause), self.assertRaises(TypeError):
+                build(NarrativeEvent, META, (text,), pause=pause)
         cases: list[tuple[tuple[object, ...], dict[str, object]]] = [
             ((None, (text,)), {}),
             ((META, ()), {}),
             ((META, [text]), {}),
-            ((META, (text,)), {"pause": 1}),
             ((META, (text,)), {"style": 1}),
             ((META, (text,)), {"use_text_width": 1}),
-            ((META, (text, line)), {"pause": True}),
         ]
         for args, kwargs in cases:
             with self.subTest(args=args, kwargs=kwargs), self.assertRaises(
@@ -234,25 +235,20 @@ class AdapterTest(FastTestCase):
         self.assertTrue(op.font)
 
     def test_notice_draws_one_object_per_call(self) -> None:
-        """验证 ui_hooks.emit_notice 每次绘制单个 WaitDraw 或 NormalDraw 且不发送样式定义。"""
-        for wait, style, use_text_width in itertools.product(
-            (False, True), (None, "gold_enrod", "warning"), (False, True)
+        """验证 ui_hooks.emit_notice 每次绘制单个 NormalDraw 且不发送样式定义。"""
+        for style, use_text_width in itertools.product(
+            (None, "gold_enrod", "warning"), (False, True)
         ):
-            with self.subTest(
-                wait=wait, style=style, use_text_width=use_text_width
-            ):
+            with self.subTest(style=style, use_text_width=use_text_width):
                 self.drawn.clear()
                 ui_hooks.emit_notice(
-                    "提示\n",
-                    wait=wait,
-                    style=style,
-                    use_text_width=use_text_width,
+                    "提示\n", style=style, use_text_width=use_text_width
                 )
                 self.assertEqual(
                     self.drawn,
                     [
                         (
-                            "WaitDraw" if wait else "NormalDraw",
+                            "NormalDraw",
                             self.width if use_text_width else 0,
                             style or "standard",
                             "提示\n",
@@ -262,6 +258,13 @@ class AdapterTest(FastTestCase):
         ui_hooks.emit_notice("")
         self.assertEqual(self.drawn[-1], ("NormalDraw", 0, "standard", ""))
         self.assertEqual(self.styles, {})
+
+    def test_notice_rejects_a_pause_option(self) -> None:
+        """验证 ui_hooks.emit_notice 拒绝 wait 参数且不产生绘制。"""
+        for wait in (True, False):
+            with self.subTest(wait=wait), self.assertRaises(TypeError):
+                build(ui_hooks.emit_notice, "提示\n", wait=wait)
+        self.assertEqual(self.drawn, [])
 
     def test_meta_counts_up_from_zero_on_the_kernel_clock(self) -> None:
         """验证 meta 从 0 起递增序号并读取内核当前时钟与传入来源标识。"""
@@ -315,15 +318,12 @@ class AdapterTest(FastTestCase):
         )
         self.assertEqual(len(set(tags.values())), 6)
 
-    def test_paragraph_roles_build_on_event_style_and_pause_on_last_piece(
-        self,
-    ) -> None:
-        """验证段落行内角色叠加在事件样式上、两段间自动补换行，且暂停仅作用于最后一段非空文本。"""
+    def test_paragraph_roles_build_on_event_style(self) -> None:
+        """验证段落行内角色叠加在事件样式上、两段间自动补换行，且各片段均以 NormalDraw 绘制。"""
         spans = (TextSpan("金"), TextSpan("粗", "strong"))
         event = NarrativeEvent(
             META,
             (paragraph(*spans), paragraph(TextSpan("尾\n"))),
-            pause=True,
             style="gold_enrod",
         )
         STREAM.render(event)
@@ -333,7 +333,7 @@ class AdapterTest(FastTestCase):
                 ("NormalDraw", 0, "金"),
                 ("NormalDraw", 0, "粗"),
                 ("NormalDraw", 0, "\n"),
-                ("WaitDraw", 0, "尾\n"),
+                ("NormalDraw", 0, "尾\n"),
             ],
         )
         self.assertEqual(
@@ -377,14 +377,14 @@ class AdapterTest(FastTestCase):
             ["First", "\n", "Second\n", "Title", "\n", "Last"],
         )
 
-    def test_pause_waits_after_the_last_visible_text(self) -> None:
-        """验证暂停事件在末段非空文本用 WaitDraw，全空提示仍绘制单个 WaitDraw。"""
+    def test_empty_pieces_draw_without_waiting(self) -> None:
+        """验证空文本片段与空提示均以 NormalDraw 绘制。"""
         spans = (TextSpan("看"), TextSpan(""))
-        STREAM.render(NarrativeEvent(META, (paragraph(*spans),), pause=True))
-        ui_hooks.emit_notice("", wait=True)
+        STREAM.render(NarrativeEvent(META, (paragraph(*spans),)))
+        ui_hooks.emit_notice("")
         self.assertEqual(
             [(kind, text) for kind, _width, _style, text in self.drawn],
-            [("WaitDraw", "看"), ("NormalDraw", ""), ("WaitDraw", "")],
+            [("NormalDraw", "看"), ("NormalDraw", ""), ("NormalDraw", "")],
         )
 
     def test_role_on_a_modifier_style_keeps_its_base_look(self) -> None:

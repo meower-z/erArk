@@ -175,7 +175,7 @@ class TkConfirmTest(DrawCase):
         """
         half = int(normal_config.config_normal.text_width / 2)
         return [
-            ("WaitDraw", self.text, 0, "standard"),
+            ("NormalDraw", self.text, 0, "standard"),
             ("NormalDraw", "\n", 1, "standard"),
             ("NormalDraw", "\n", 1, "standard"),
             ("CenterButton", _("[确定]"), half, _("确定")),
@@ -216,23 +216,22 @@ class CalculationNoticeTest(DrawCase):
     def setUp(self) -> None:
         """将 ui_hooks._notices 暂时替换为只含 self.record 的列表，用于记录派发出的提示参数。"""
         super().setUp()
-        self.notices: list[tuple[str, bool, str | None, bool]] = []
+        self.notices: list[tuple[str, str | None, bool]] = []
         self.enterContext(
             mock.patch.object(ui_hooks, "_notices", [self.record])
         )
 
     def record(
-        self, text: str, *, wait: bool, style: str | None, use_text_width: bool
+        self, text: str, *, style: str | None, use_text_width: bool
     ) -> None:
         """
         将一次经 ui_hooks.emit_notice 派发的提示参数元组追加到 self.notices。
         Keyword arguments:
         text -- str，提示文本
-        wait -- bool，是否等待玩家确认
         style -- str | None，文本样式名
         use_text_width -- bool，是否按配置文本宽度排版
         """
-        self.notices.append((text, wait, style, use_text_width))
+        self.notices.append((text, style, use_text_width))
 
     def assert_calculation(self, text: str, judge: float) -> None:
         """
@@ -256,12 +255,11 @@ class CalculationNoticeTest(DrawCase):
         self.assertEqual(abilities.talent(TARGET)[11], 1)
         self.assertEqual(len(self.notices), 2)
         self.assert_calculation(self.notices[0][0], result[1])
-        self.assertEqual(self.notices[0][1:], (False, None, False))
+        self.assertEqual(self.notices[0][1:], (None, False))
         self.assertEqual(
             self.notices[1],
             (
                 _("\n 获得了{0}的【亲吻合意】\n").format(NAME),
-                False,
                 None,
                 False,
             ),
