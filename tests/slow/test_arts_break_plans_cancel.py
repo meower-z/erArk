@@ -42,11 +42,11 @@ class ArtsBreakPlansCancelTest(SlowTestCase):
         from Script.UI.Moudle import draw
 
         shown: list[str] = []
-        original = draw.WaitDraw.draw
+        original = draw.NormalDraw.draw
 
-        def record(self: draw.WaitDraw) -> None:
+        def record(self: draw.NormalDraw) -> None:
             """
-            画出 WaitDraw 时记下技艺中断的提示，再照常画
+            画出 NormalDraw 时记下技艺中断的提示，再照常画
             Keyword arguments:
             self -- 绘制对象
             """
@@ -54,7 +54,7 @@ class ArtsBreakPlansCancelTest(SlowTestCase):
                 shown.append(str(self.text))
             original(self)
 
-        patcher = mock.patch.object(draw.WaitDraw, "draw", record)
+        patcher = mock.patch.object(draw.NormalDraw, "draw", record)
         patcher.start()
         self.addCleanup(patcher.stop)
         return shown

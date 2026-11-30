@@ -8,6 +8,7 @@
 """
 
 import datetime
+import functools
 from collections.abc import Callable
 from typing import NamedTuple
 from unittest import mock
@@ -28,13 +29,15 @@ TARGET = 1
 """ 测试使用的目标角色编号（1）。 """
 PANTIES = 9
 """ 测试使用的内裤服装类型编号（9）。 """
-BLANK_WAITS = (
-    default_cloth.handle_get_t_pan,
-    default_cloth.handle_get_t_sock,
-    default_cloth.handle_get_scene_t_pan,
-    default_cloth.handle_get_scene_t_socks,
+SOCKS = 10
+""" 测试使用的袜子服装类型编号（10）。 """
+TAKE_CLOTHES = (
+    (default_cloth.handle_get_t_pan, PANTIES),
+    (default_cloth.handle_get_t_sock, SOCKS),
+    (default_cloth.handle_get_scene_t_pan, PANTIES),
+    (default_cloth.handle_get_scene_t_socks, SOCKS),
 )
-""" 获取内裤或袜子后发出空行等待提示的四个结算函数元组。 """
+""" 获取内裤或袜子的四个结算函数与对应服装类型编号组成的元组。 """
 
 
 class Notice(NamedTuple):
@@ -52,18 +55,21 @@ class SettleNoticeTest(FastTestCase):
     def setUp(self) -> None:
         """
         创建玩家角色与全裸目标角色、打开工作集上下文、将玩家交互对象设为 TARGET，
-        并选取最小的内裤服装模板编号存入 self.panties。
+        并按 PANTIES 与 SOCKS 分别选取最小服装模板编号存入 self.templates。
         """
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "测试干员", naked=True)
         self.enterContext(working.based_on(core.state()))
         activity.set_target(0, TARGET)
-        self.panties = min(
-            cid
-            for cid, tem in game_config.config_clothing_tem.items()
-            if tem.clothing_type == PANTIES
-        )
+        self.templates = {
+            kind: min(
+                cid
+                for cid, tem in game_config.config_clothing_tem.items()
+                if tem.clothing_type == kind
+            )
+            for kind in (PANTIES, SOCKS)
+        }
 
     def expect(self, run: Callable[[], object], notices: list[Notice]) -> None:
         """
@@ -154,26 +160,36 @@ class SettleNoticeTest(FastTestCase):
         )
 
     def test_sanity_out_breaks_arts(self) -> None:
-        """验证 break_arts 发出一条源石技艺中断提示（wait=True、style="red"、use_text_width=True）。"""
+        """验证 break_arts 发出一条源石技艺中断提示（wait=False、style="red"、use_text_width=True）。"""
         text = get_text._("\n理智值不足，开启的源石技艺已全部中断\n")
         self.expect(
-            realtime_settle.break_arts, [Notice(text, True, "red", True)]
+            realtime_settle.break_arts, [Notice(text, False, "red", True)]
         )
 
-    def test_taking_clothes_waits_on_blank_line(self) -> None:
+    def test_taking_clothes_shows_only_the_item(self) -> None:
         """
-        验证依次调用 BLANK_WAITS 中的四个结算函数后，各发出一条换行符等待提示（wait=True、style=None、
-        use_text_width=True）。
+        验证目标穿戴对应最小模板服装时，TAKE_CLOTHES 中的四个结算函数各仅发出一条获得服装提示
+        （wait=False、style=None、use_text_width=True）。
         """
-        self.expect(
-            lambda: [self.settle(effect, 0) for effect in BLANK_WAITS],
-            [Notice("\n", True, None, True)] * len(BLANK_WAITS),
-        )
+        for effect, kind in TAKE_CLOTHES:
+            with self.subTest(effect=effect.__name__):
+                template = self.templates[kind]
+                wardrobe.set_part(TARGET, "cloth_wear", kind, [template])
+                text = get_text._(
+                    "\n获得了{0}的{1}，可在藏品馆里纳入收藏\n"
+                ).format(
+                    identity.of(TARGET).name,
+                    game_config.config_clothing_tem[template].name,
+                )
+                self.expect(
+                    functools.partial(self.settle, effect, 0),
+                    [Notice(text, False, None, True)],
+                )
 
     def test_cloth_back_notice(self) -> None:
         """
         验证目标 cloth_off[PANTIES] 含内裤且 unconscious_h 分别为 0 与 1 时，
-        handle_self_cloth_back 各发出一条对应分支的穿回提示（wait=True、style=None、use_text_width=True）。
+        handle_self_cloth_back 各发出一条对应分支的穿回提示（wait=False、style=None、use_text_width=True）。
         """
         for unconscious, template in (
             (0, "\n{0}穿回了脱下的衣服\n"),
@@ -182,14 +198,14 @@ class SettleNoticeTest(FastTestCase):
             with self.subTest(unconscious_h=unconscious):
                 flags.set(TARGET, unconscious_h=unconscious)
                 cloth = wardrobe.clone_mutable_snapshot(TARGET)
-                cloth.cloth_off[PANTIES] = [self.panties]
+                cloth.cloth_off[PANTIES] = [self.templates[PANTIES]]
                 wardrobe.put(TARGET, cloth)
                 text = get_text._(template).format(identity.of(TARGET).name)
                 self.expect(
                     lambda: self.settle(
                         default_cloth.handle_self_cloth_back, TARGET
                     ),
-                    [Notice(text, True, None, True)],
+                    [Notice(text, False, None, True)],
                 )
 
 

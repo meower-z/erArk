@@ -152,13 +152,13 @@ class SettleDefaultUiFreeTest(FastTestCase):
         """
         断言传入类型为 2 的礼物时，handle_give_gift_add_adjust 依次发出两则提示。
         第一则为预期礼物提示，第二则为成就 1031 的获得提示。
-        礼物提示等待确认。成就 1031 提示不等待确认。两则均用 gold_enrod 样式且不启用文本宽度。
+        两则提示的样式均为 gold_enrod。两则均不启用文本宽度。两则均不等待确认。
         """
         text = get_text._("\n  {0}的反发刻印从1级降为了0\n\n").format("c1")
         self.assertEqual(
             self.payload["apology_gift"],
             [
-                [text, True, "gold_enrod", False],
+                [text, False, "gold_enrod", False],
                 [unlocked_text(GIFT_ACHIEVEMENT), False, "gold_enrod", False],
             ],
         )

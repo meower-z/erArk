@@ -12,6 +12,7 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import constant, get_text
 from Script.Modules.domains import medical
+from Script.Modules.gameplay_resolution import ui_hooks
 from Script.System.Instruct_System import handle_instruct
 from Script.System.Medical_System import medical_constant as mc
 from Script.UI.Moudle import view
@@ -168,23 +169,39 @@ class CurePatientInstructTest(DiagnoseCase):
     """CURE_PATIENT 指令经操作菜单执行时打开诊疗面板或提示无病人的测试。"""
 
     def setUp(self) -> None:
-        """调用父类准备，并将 view.now_panel_id 临时设为 Panel.IN_SCENE。"""
+        """
+        调用父类准备，将 view.now_panel_id 临时设为 Panel.IN_SCENE，
+        并在 ui_hooks._notices 末尾追加回调，将提示的 (text, wait) 记入 self.notices。
+        """
         super().setUp()
         self.enterContext(
             mock.patch.object(view, "now_panel_id", constant.Panel.IN_SCENE)
         )
+        self.notices: list[tuple[str, bool]] = []
+        self.enterContext(
+            mock.patch.object(
+                ui_hooks,
+                "_notices",
+                [
+                    *ui_hooks._notices,
+                    lambda text, *, wait, **_: self.notices.append(
+                        (text, wait)
+                    ),
+                ],
+            )
+        )
 
     def test_waiting_patient_opens_cure_panel(self) -> None:
-        """验证当日有待诊病人时，经菜单执行 CURE_PATIENT 切换至 Panel.CURE_PATIENT 且不产生等待提示。"""
+        """验证当日有待诊病人时，经菜单执行 CURE_PATIENT 切换至 Panel.CURE_PATIENT 且不发出提示。"""
         sick = patient([], state=mc.MedicalPatientState.REFRESHED)
         medical.state().today = {sick.patient_id: sick}
         open_from_menu(constant.Instruct.CURE_PATIENT)
         self.assertEqual(view.now_panel_id, constant.Panel.CURE_PATIENT)
-        self.assertEqual(self.world.wait_texts, [])
+        self.assertEqual(self.notices, [])
 
     def test_no_patient_notices_and_stays(self) -> None:
-        """验证当日无病人时，经菜单执行 CURE_PATIENT 保持 Panel.IN_SCENE 并发出 NO_PATIENT 等待提示。"""
+        """验证当日无病人时，经菜单执行 CURE_PATIENT 保持 Panel.IN_SCENE 并发出不等待的 NO_PATIENT 提示。"""
         medical.state().today = {}
         open_from_menu(constant.Instruct.CURE_PATIENT)
         self.assertEqual(view.now_panel_id, constant.Panel.IN_SCENE)
-        self.assertEqual(self.world.wait_texts, [NO_PATIENT])
+        self.assertEqual(self.notices, [(NO_PATIENT, False)])

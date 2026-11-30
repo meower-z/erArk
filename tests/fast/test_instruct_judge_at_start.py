@@ -24,6 +24,7 @@ from Script.Modules.gameplay_resolution import (
     intent,
     player_starters,
     start_gate,
+    ui_hooks,
 )
 from Script.Modules.npc_action_choice import choice
 from Script.Modules.tk_ui import player_pick
@@ -227,8 +228,16 @@ class InstructJudgeAtStartTest(FastTestCase):
         picked = cast(Mapping[str, core.JSON], act.action_data)
         staged = {"who": None, "key": "base.power_strategy", "old": None}
         act = replace(act, action_data={**picked, "effects": (staged,)})
-        self.world.wait_texts.clear()
-        gated = self.start(act)
+        shown: list[tuple[str, bool]] = []
+        with mock.patch.object(
+            ui_hooks,
+            "_notices",
+            [
+                *ui_hooks._notices,
+                lambda text, *, wait, **_: shown.append((text, wait)),
+            ],
+        ):
+            gated = self.start(act)
         data = gated.action_data
         assert isinstance(data, Mapping)
         refused = action_info.get(
@@ -245,7 +254,8 @@ class InstructJudgeAtStartTest(FastTestCase):
         )
         self.assertNotIn("effects", data, "失败的行为不带选择时的写入")
         name = identity.of(refused[0]).name
-        self.assertTrue(
-            any(f"{name}拒绝了群交" in t for t in self.world.wait_texts),
+        self.assertEqual(
+            [wait for text, wait in shown if f"{name}拒绝了群交" in text],
+            [False],
             "提示了拒绝的人",
         )

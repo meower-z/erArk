@@ -58,7 +58,7 @@ class NoNestedResolutionTest(SlowTestCase):
         self.settled: list[tuple[int, str]] = []
         """ 结算过的 (角色id, 行为id) """
         self.texts: list[str] = []
-        """ 等待确认的文字 """
+        """ 经 NormalDraw 绘制的文字 """
         self.depth = 0
         """ 结算途中还没返回的被测函数的个数 """
 
@@ -102,7 +102,7 @@ class NoNestedResolutionTest(SlowTestCase):
     @contextlib.contextmanager
     def watching(self) -> Iterator[None]:
         """
-        换上包好的三个函数，并记下等待确认的文字
+        换上包好的三个函数，并记下经 NormalDraw 绘制的文字
         Keyword arguments:
         无
         Return arguments:
@@ -113,9 +113,9 @@ class NoNestedResolutionTest(SlowTestCase):
         from Script.System.Instruct_System import handle_instruct
         from Script.UI.Moudle import draw
 
-        real_wait_draw = draw.WaitDraw.draw
+        real_draw = draw.NormalDraw.draw
 
-        def record_wait_draw(drawn: draw.WaitDraw) -> None:
+        def record_draw(drawn: draw.NormalDraw) -> None:
             """
             记下文字后照常绘制
             Keyword arguments:
@@ -124,7 +124,7 @@ class NoNestedResolutionTest(SlowTestCase):
             无
             """
             self.texts.append(str(drawn.text))
-            real_wait_draw(drawn)
+            real_draw(drawn)
 
         with (
             mock.patch.object(
@@ -148,7 +148,7 @@ class NoNestedResolutionTest(SlowTestCase):
                     handle_instruct.chara_handle_instruct_common_settle,
                 ),
             ),
-            mock.patch.object(draw.WaitDraw, "draw", record_wait_draw),
+            mock.patch.object(draw.NormalDraw, "draw", record_draw),
         ):
             yield
 
