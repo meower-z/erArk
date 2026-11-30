@@ -75,7 +75,9 @@ sys.path.insert(0, os.getcwd())  # 当前目录即被测 checkout 的根目录
 from tests.world import MinimalWorld
 
 world = MinimalWorld.load()
-wait_texts = world.wait_texts  # WaitDraw 文本，断言「某段提示是否画出」时读它
+# 断言后端提示已发出时读 notice_texts。断言暂停的 WaitDraw 文本时读 wait_texts
+notice_texts = world.notice_texts
+wait_texts = world.wait_texts
 
 import Script.Settle.all_effects
 from Script.Config import game_config

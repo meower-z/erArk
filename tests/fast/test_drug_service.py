@@ -2,7 +2,7 @@
 药物使用效果服务测试
 ====================
 - 身体部位与未知药物：验证 21~28 号药物委派给 body_part_talent_update，以及未知编号 99 发出空正文提示。
-- 素质开关药物：验证 33/34、37/38 与 40/41 号药物切换对应素质并发出等待提示。
+- 素质开关药物：验证 33/34、37/38 与 40/41 号药物切换对应素质并发出不等待提示。
 - 妊娠、孵化与成长加速：验证 35、36 与 39 号药物的天数累加、无效果分支、选择编号重置与季节日期格式。
 - 送礼结算调用：验证 handle_give_gift_add_adjust 扣除 33 号药物道具、调用药物服务并生效。
 - 面板边界：验证 gift_panel 模块不含 handle_drug_use_effect 属性。
@@ -123,7 +123,7 @@ class DrugCase(FastTestCase):
 
     def use(self, drug_id: int, body: str) -> None:
         """
-        对目标角色调用 handle_drug_use_effect，并核对单条 WaitDraw 绘制结果与提示记录。
+        对目标角色调用 handle_drug_use_effect，并核对单条 NormalDraw 绘制结果与不等待提示记录。
         Keyword arguments:
         drug_id -- int，要测试的药物编号
         body -- str，不含前缀换行与空格的预期提示正文
@@ -134,8 +134,8 @@ class DrugCase(FastTestCase):
         self.drawn.clear()
         drug_service.handle_drug_use_effect(TARGET, drug_id)
         text = "\n  " + body
-        self.assertEqual(self.drawn, [("WaitDraw", 0, "gold_enrod", text)])
-        self.assertEqual(self.notices, [(text, True, "gold_enrod", False)])
+        self.assertEqual(self.drawn, [("NormalDraw", 0, "gold_enrod", text)])
+        self.assertEqual(self.notices, [(text, False, "gold_enrod", False)])
 
 
 class BodyPartDrugTest(DrugCase):
@@ -156,7 +156,7 @@ class BodyPartDrugTest(DrugCase):
                 )
 
     def test_unknown_drug_emits_blank_notice(self) -> None:
-        """验证未知药物编号 99 发出正文为空字符串的等待提示。"""
+        """验证未知药物编号 99 发出正文为空字符串的不等待提示。"""
         self.use(99, "")
 
 
@@ -390,7 +390,7 @@ class GiftSettlementTest(DrugCase):
     def test_drug_gift_calls_service(self) -> None:
         """
         验证送礼结算扣除 33 号道具、调用 handle_drug_use_effect 并开启素质 27。
-        同时验证依次发出药物金色等待提示与成就 1031 金色等待提示。
+        同时验证依次发出不等待的药物金色提示与成就 1031 金色提示。
         """
         activity.set_target(0, TARGET)
         activity.update_behavior(0, gift_id=GIFT_DRUG)
@@ -410,10 +410,10 @@ class GiftSettlementTest(DrugCase):
         self.assertEqual(
             self.notices,
             [
-                (text, True, "gold_enrod", False),
+                (text, False, "gold_enrod", False),
                 (
                     achievement_service.unlocked_text(GIFT_ACHIEVEMENT),
-                    True,
+                    False,
                     "gold_enrod",
                     False,
                 ),

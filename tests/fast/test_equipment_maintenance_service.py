@@ -148,14 +148,14 @@ class EquipmentCase(FastTestCase):
         self.assertEqual(self.direct, [])
 
     def assert_badge(self, achievement_id: int) -> None:
-        """核对提示回调收到指定成就的金色等待提示、回调绘出同文本的零宽 gold_enrod 样式 WaitDraw 且无直接绘制。"""
+        """核对提示回调收到指定成就的不等待金色提示、回调绘出同文本零宽 gold_enrod 样式 NormalDraw 且无直接绘制。"""
         data = game_config.config_achievement[achievement_id]
         text = _("\n\n   ○ 获得蚀刻章：{name} ○\n").format(name=data.name)
         text += _("      （{description}）\n\n\n").format(
             description=data.description
         )
-        self.assertEqual(self.notices, [(text, True, "gold_enrod", False)])
-        self.assertEqual(self.drawn, [("WaitDraw", 0, "gold_enrod", text)])
+        self.assertEqual(self.notices, [(text, False, "gold_enrod", False)])
+        self.assertEqual(self.drawn, [("NormalDraw", 0, "gold_enrod", text)])
         self.assertEqual(self.direct, [])
 
 
