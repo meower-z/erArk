@@ -128,12 +128,14 @@ class _Session:
 
     def following(self) -> bool:
         last = self.text.dlineinfo("end-2c")
+        keys = ("borderwidth", "highlightthickness", "pady")
+        edge = sum(int(self.text.cget(key)) for key in keys)
+        bottom = self.text.winfo_height() - edge
         return (
             self.window.view == "follow"
             and not self.badge()
-            and self.text.yview()[1] == 1.0
             and last is not None
-            and last[1] + last[3] <= self.text.winfo_height()
+            and (last[1] + last[3] == bottom or self.text.yview() == (0.0, 1.0))
         )
 
     def browsing(self, top: str | None = None) -> bool:

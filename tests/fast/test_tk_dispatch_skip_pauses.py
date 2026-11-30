@@ -15,6 +15,8 @@ from types import SimpleNamespace as NS
 from Script.Config import normal_config
 from Script.Frontend.Tk import app, warmup
 from Script.Frontend.Tk.gate import InputGate
+from Script.Frontend.Tk.pager import Pager
+from Script.Frontend.Tk.surface import TextSurface
 from Script.Protocol import AttachmentSnapshot, Pause, SkipPauses, SyncPanel
 warmup.warm_up = lambda *args: None
 normal_config.config_normal.font = "font"
@@ -25,12 +27,15 @@ def frontend(attachment=None):
     front._attachment, front.init_config = attachment, NS(font_size=12)
     noop = lambda *args: None
     root = NS(after_idle=lambda f, *a: front.idle.append((f, a)), after=noop, bind=noop, mainloop=noop)
+    text = NS(mark_set=noop, mark_gravity=noop, winfo_viewable=lambda: 0, compare=lambda *a: True)
+    text.get, text.dump = lambda *a: "", lambda *a, **k: []
     front.window = NS(root=root, view="follow", apply_viewport=noop, scrollbar=None, badge=None)
+    front.window.textbox, front.window.show_cue = text, noop
+    surface = TextSurface(front.window, NS(render=noop, trim=noop), front._settled)
+    front.pager = Pager(front.gate, surface, front._port, noop)
     return front
 def run(front, *events):
-    for event in events:
-        front._dispatch(event)
-    front._dispatch(Pause("s", 9, 1, 1))
+    front.pager.receive((*events, Pause("s", 9, 1, 1)))
     print(front.gate.skip_requested, front.sent)
 front = frontend()
 front.gate.right_click()
@@ -47,7 +52,7 @@ for on_button in (True, False):
     front = frontend()
     front.renderer = NS(hits_button=lambda x, y: on_button)
     front.window.focus_input = lambda: None
-    front._dispatch(Pause("s", 9, 1, 1))
+    front.pager.receive((Pause("s", 9, 1, 1),))
     [f(*a) for f, a in front.idle]
     front._left_click(NS(x_root=0, y_root=0, widget="entry"))
     print(front.sent)

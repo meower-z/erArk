@@ -15,6 +15,8 @@ from types import SimpleNamespace as NS
 from Script.Frontend.Tk.app import TkFrontend
 from Script.Frontend.Tk.gate import InputGate
 from Script.Frontend.Tk.history import InputHistory
+from Script.Frontend.Tk.pager import Pager
+from Script.Frontend.Tk.surface import TextSurface
 from Script.Frontend.Tk.window import Window
 from Script.Protocol import *
 class Var:
@@ -23,17 +25,20 @@ class Var:
     def set(s, value): s.value = value
 class Rig:
     def __init__(s, request=None, armed=True):
-        s.sent, s.queue, s.idle, s.focused, s.detached = [], [], [], [], []
+        s.sent, s.queue, s.idle, s.focused, s.detached, s.drawn = [], [], [], [], [], []
         s.accept, s.owner, s.destroyed = True, True, 0
         w = s.window = Window.__new__(Window)
         w.view, w.scrollbar, w.badge, w.order = "follow", object(), object(), Var()
-        w.textbox = NS(yview_moveto=lambda f: None)
+        w.top, w.cue, w._cue_text = None, NS(configure=lambda **k: None), ""
+        w.textbox = NS(yview_moveto=lambda f: None, mark_set=lambda *a: None, mark_gravity=lambda *a: None,
+                       winfo_viewable=lambda: 0, compare=lambda *a: True, get=lambda *a: "", dump=lambda *a, **k: [])
         w.focus_input = lambda: s.focused.append(1)
         w.root = NS(after_idle=lambda f, *a: s.idle.append((f, a)), after=lambda *a: None, destroy=s.destroy)
         f = s.front = TkFrontend.__new__(TkFrontend)
         f.window, f.gate, f._epoch, f._tooltip, f.history = w, InputGate(1), 1, NS(hide=lambda: None), InputHistory()
         f._port = NS(submit=s.submit, drain=s.drain, controls=lambda e: s.owner, detach=s.detached.append)
-        f.renderer = NS(render=lambda op: None, clear_screen=lambda: None, hits_button=lambda x, y: False)
+        f.renderer = NS(render=s.drawn.append, clear_screen=lambda: None, hits_button=lambda x, y: False)
+        f.pager = Pager(f.gate, TextSurface(w, f.renderer, f._settled), f._port, f._teardown)
         if request is not None:
             s.arrive(request)
             if armed:
@@ -80,22 +85,17 @@ for request, act, sent in (
     check("input after repaint answered", rig.sent == sent, rig)
 rig = Rig(pause, armed=False)
 rig.arrive(chunk)
+flowing = rig.front.attention.attention == "flowing"
+check("output while settling waits in queue", rig.sent == [] and rig.drawn == [] and flowing, rig)
 rig.fire(0)
 rig.click()
-check("stale repaint ignored", rig.sent == [] and rig.front.attention.attention == "flowing", rig)
-rig.settle()
-rig.click()
-check("fresh repaint arms", rig.sent == [Continue(1, 1)], rig)
+check("settling repaint arms past queued output", rig.sent == [Continue(1, 1)] and rig.drawn == list(chunk.ops), rig)
 rig = Rig(pause)
 before = rig.front.attention
 rig.arrive(chunk)
-now = rig.front.attention
+check("output while armed waits in queue", rig.drawn == [] and rig.front.attention is before, rig)
 rig.click()
-refenced = now.attention == "flowing" and now.version == before.version + 1
-check("output while armed refences", rig.sent == [] and refenced, rig)
-rig.settle()
-rig.click()
-check("output while armed rearms", rig.sent == [Continue(1, 1)], rig)
+check("answer then draws queued output", rig.sent == [Continue(1, 1)] and rig.drawn == list(chunk.ops), rig)
 rig = Rig(pause, armed=False)
 rig.right_click()
 skipped = rig.front.attention
@@ -162,7 +162,7 @@ class TkSettlingAndShutdownTest(FastTestCase):
     def test_settling_shutdown_and_draft_rules(self) -> None:
         """
         断言子进程中的 30 项检查全部通过。
-        前 14 项覆盖重绘前丢弃输入、重绘后应答、新输出重置旧编号、就绪后输出退回 `flowing` 与等待期右键跳过。
+        前 14 项覆盖重绘前丢弃输入、重绘后应答、等待与就绪期新输出入队后按序绘制及等待期右键跳过。
         中间 9 项覆盖窗口关闭、后端退出与控制权被接管时的统一关闭，以及控制权仍在时应答被拒的保窗留字。
         最后 7 项验证点击阅读区、无效回车、合法提交与命令按钮下的输入框文本和历史记录规则。
         """
