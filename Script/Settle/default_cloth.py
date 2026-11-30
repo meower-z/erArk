@@ -226,8 +226,6 @@ def handle_get_t_pan(
     if not add_time:
         return
     clothing.pl_get_chara_pan(activity.target(character_id))
-    # 绘制一个空白的等待信息
-    ui_hooks.emit_notice("\n", wait=True, use_text_width=True)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -250,8 +248,6 @@ def handle_get_t_sock(
     if not add_time:
         return
     clothing.pl_get_chara_socks(activity.target(character_id))
-    # 绘制一个空白的等待信息
-    ui_hooks.emit_notice("\n", wait=True, use_text_width=True)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -281,8 +277,6 @@ def handle_get_scene_t_pan(
         # 遍历非玩家的角色
         if chara_id > 0:
             clothing.pl_get_chara_pan(chara_id)
-    # 绘制一个空白的等待信息
-    ui_hooks.emit_notice("\n", wait=True, use_text_width=True)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -312,8 +306,6 @@ def handle_get_scene_t_socks(
         # 遍历非玩家的角色
         if chara_id > 0:
             clothing.pl_get_chara_socks(chara_id)
-    # 绘制一个空白的等待信息
-    ui_hooks.emit_notice("\n", wait=True, use_text_width=True)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -352,7 +344,7 @@ def handle_self_cloth_back(
             )
         else:
             text = _("\n{0}穿回了脱下的衣服\n").format(character_data.name)
-        ui_hooks.emit_notice(text, wait=True, use_text_width=True)
+        ui_hooks.emit_notice(text, use_text_width=True)
 
 
 @settle_behavior.add_settle_behavior_effect(

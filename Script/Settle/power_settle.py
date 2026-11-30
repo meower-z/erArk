@@ -68,7 +68,7 @@ def settle_power_system(draw_flag: bool = True) -> tuple[float, str]:
             day["overflow"],
         )
     if draw_flag:
-        ui_hooks.emit_notice(text, wait=True, use_text_width=True)
+        ui_hooks.emit_notice(text, use_text_width=True)
     generated = int(day["generated"])
     achievement_service.get_achievement_judge_by_value(821, generated)
     achievement_service.get_achievement_judge_by_value(822, generated)
@@ -110,7 +110,7 @@ def store_power_by_human_power(
         draw_text += _("性爱发电装置产生了 {0:.1f} 单位电量\n").format(
             per_degree
         )
-        ui_hooks.emit_notice(draw_text, wait=True, use_text_width=True)
+        ui_hooks.emit_notice(draw_text, use_text_width=True)
     if not achievement.done(827):
         achievement_data = game_config.config_achievement[827]
         if per_degree >= achievement_data.value:
