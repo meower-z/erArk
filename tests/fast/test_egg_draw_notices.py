@@ -2,7 +2,7 @@
 卵与无壳卵提示文本测试
 ======================
 - 提示发出（EggNoticeTest）：验证 egg_handle 与 soft_egg_handle 的五个结算函数经 ui_hooks 发出提示并更新卵数据。
-- Tk 回调绘制（TkEggNoticeTest）：验证小世界已登记的 Tk 提示回调以 WaitDraw 与配置文本宽度绘制提示。
+- Tk 回调绘制（TkEggNoticeTest）：验证小世界已登记的 Tk 提示回调以 NormalDraw 与配置文本宽度绘制提示。
 """
 
 import datetime
@@ -94,14 +94,14 @@ class EggNoticeTest(EggCase):
 
     def assert_notice(self, text: str) -> None:
         """
-        断言提示回调仅以 wait=True、style=None、use_text_width=True 收到一次 text。
+        断言提示回调仅以 wait=False、style=None、use_text_width=True 收到一次 text。
         Keyword arguments:
         text -- str，预期的提示文本
         Return arguments:
         None -- 无返回值
         """
         self.notices.assert_called_once_with(
-            text, wait=True, style=None, use_text_width=True
+            text, wait=False, style=None, use_text_width=True
         )
 
     def test_nurse_identify_keeps_fertilized_eggs(self) -> None:
@@ -203,37 +203,38 @@ class EggNoticeTest(EggCase):
 
 
 class TkEggNoticeTest(EggCase):
-    """验证小世界已登记的 Tk 提示回调以 WaitDraw 绘制卵提示的行为。"""
+    """验证小世界已登记的 Tk 提示回调以 NormalDraw 绘制卵提示的行为。"""
 
     def setUp(self) -> None:
-        """拦截 WaitDraw.draw 并用 self.drawn 记录被绘制对象的类名、文本与宽度。"""
+        """拦截 NormalDraw.draw 与 WaitDraw.draw，并用 self.drawn 记录被绘制对象的类名、文本与宽度。"""
         super().setUp()
         self.drawn: list[tuple[str, str, float]] = []
-        self.enterContext(
-            mock.patch.object(
-                draw.WaitDraw, "draw", autospec=True, side_effect=self.keep
+        for cls in (draw.NormalDraw, draw.WaitDraw):
+            self.enterContext(
+                mock.patch.object(
+                    cls, "draw", autospec=True, side_effect=self.keep
+                )
             )
-        )
 
-    def keep(self, now: draw.WaitDraw) -> None:
+    def keep(self, now: draw.NormalDraw) -> None:
         """
         记录被拦截绘制对象的类名、文本与宽度到 self.drawn。
         Keyword arguments:
-        now -- draw.WaitDraw，被调用 draw 的绘制对象
+        now -- draw.NormalDraw，被调用 draw 的绘制对象
         Return arguments:
         None -- 无返回值
         """
         self.drawn.append((type(now).__name__, now.text, now.width))
 
-    def test_take_eggs_draws_wait_text(self) -> None:
-        """验证 take_eggs_from_chara 经 Tk 回调以 WaitDraw 与配置文本宽度绘制一次拿走提示。"""
+    def test_take_eggs_draws_plain_text(self) -> None:
+        """验证 take_eggs_from_chara 经 Tk 回调以 NormalDraw 与配置文本宽度绘制一次拿走提示。"""
         self.lay(True)
         egg_handle.take_eggs_from_chara(MOTHER)
         self.assertEqual(
             self.drawn,
             [
                 (
-                    "WaitDraw",
+                    "NormalDraw",
                     _("\n从{0}处拿走了{1}枚未鉴定的卵\n").format(
                         self.mother.name, 1
                     ),
@@ -242,8 +243,8 @@ class TkEggNoticeTest(EggCase):
             ],
         )
 
-    def test_failed_soft_egg_draws_wait_text(self) -> None:
-        """验证精液量为 0 的体外卵结算时，Tk 回调以 WaitDraw 与配置文本宽度绘制一次未受精提示。"""
+    def test_failed_soft_egg_draws_plain_text(self) -> None:
+        """验证精液量为 0 的体外卵结算时，Tk 回调以 NormalDraw 与配置文本宽度绘制一次未受精提示。"""
         egg_id = self.soft_egg(0.0)
         name = soft_egg_handle.get_soft_egg_name(egg_id)
         soft_egg_handle.check_soft_eggs_fertilization()
@@ -257,5 +258,5 @@ class TkEggNoticeTest(EggCase):
         )
         self.assertEqual(
             self.drawn,
-            [("WaitDraw", text, normal_config.config_normal.text_width)],
+            [("NormalDraw", text, normal_config.config_normal.text_width)],
         )

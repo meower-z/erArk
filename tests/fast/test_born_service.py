@@ -143,14 +143,13 @@ class LiveBirthTest(BornFlowCase):
         """验证单胎生产的事件顺序、等待选项、取名询问、住院区移动与产后状态写入。"""
         self.pregnant(1)
         born_service.resolve_born(MOTHER)
-        paragraph = ("notice", True, True)
+        paragraph = ("notice", False, True)
         feed = ("notice", False, False)
-        pause = ("notice", True, False)
         self.assertEqual(
             self.events,
             [("-",), paragraph, feed, ("ask", born_service.WAIT_PROMPT_ID)]
             + [paragraph, feed, ("name",), paragraph, feed]
-            + [paragraph, pause, pause, (_("生育"),)],
+            + [paragraph, feed, feed, (_("生育"),)],
         )
         self.assertEqual(
             [(o.option_id, o.label) for o in self.prompts[0].options],
