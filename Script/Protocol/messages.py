@@ -1,7 +1,7 @@
 """
 通信协议消息与异常定义模块。
-包含游戏逻辑侧发出的渲染指令与后端事件、前端返回的响应、重连快照、
-注意力投影（AttentionProjection、Attention、RequestKind）、
+包含游戏逻辑发出的渲染指令与后端事件、前端应答、重连快照、
+注意力投影（AttentionProjection、Attention、RequestKind）、叙事语义种类 NarrativeKind、
 前端初始化配置以及取消异常 SessionCancelled。
 """
 
@@ -13,6 +13,7 @@ type PanelMode = Literal["pre_game", "pick", "settle"]
 type ExitReason = Literal["normal", "error", "cancelled"]
 type Attention = Literal["flowing", "hold_page", "awaiting_backend", "closed"]
 type RequestKind = Literal["choose", "text", "wait"]
+type NarrativeKind = Literal["beat", "cue", "milestone", "summary", "receipt"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,11 +114,15 @@ type NarrativeOp = TextOp | ImageOp | ImageBatchOp | StyleDefOp | BgColorOp
 @dataclass(frozen=True, slots=True)
 class NarrativeChunk(RenderChunk):
     """
-    作为 RenderChunk 子类的叙事渲染批次事件，携带游戏逻辑发出的剧情、对话与结算等叙事指令元组。
-    ops 类型为 tuple[NarrativeOp, ...]，不包含 ButtonOp、ImageButtonOp 与 ClearButtonsOp。
+    作为 RenderChunk 子类的叙事渲染批次事件，携带剧情、对话与结算等叙事指令元组。
+    ops 类型为 tuple[NarrativeOp, ...]，不含 ButtonOp、ImageButtonOp 与 ClearButtonsOp。
+    kind 为 None 时表示未分块的流式叙事，相邻批次可属于同一段落。
+    kind 为 NarrativeKind 时表示一个完整语义块：beat 为独立剧情节拍，cue 为绑定紧随 beat 的前导提示，
+    milestone 为关键状态突变，summary 为数值结算或日报流水，receipt 为菜单操作回执。
     """
 
     ops: tuple[NarrativeOp, ...]
+    kind: NarrativeKind | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -20,6 +20,7 @@ from Script.Protocol.messages import (
     ExitReason,
     InputText,
     NarrativeChunk,
+    NarrativeKind,
     NarrativeOp,
     PanelChunk,
     PanelMode,
@@ -43,6 +44,7 @@ MAX_CHUNK_BYTES = 32 * 1024
 type Answer = Continue | SubmitChoice | SubmitText
 
 _NARRATIVE_OPS = get_args(NarrativeOp.__value__)
+_NARRATIVE_KINDS = get_args(NarrativeKind.__value__)
 
 
 def _payload_bytes(value: object) -> int:
@@ -125,6 +127,23 @@ class PortCore(UiPort):
         if not isinstance(op, _NARRATIVE_OPS):
             raise TypeError(f"narrative output cannot carry {op!r}")
         self._buffer(NarrativeChunk, op)
+
+    @override
+    def emit_block(
+        self, kind: NarrativeKind, ops: tuple[NarrativeOp, ...]
+    ) -> None:
+        if kind not in _NARRATIVE_KINDS:
+            raise ValueError(f"unknown narrative kind {kind!r}")
+        for op in ops:
+            if not isinstance(op, _NARRATIVE_OPS):
+                raise TypeError(f"narrative output cannot carry {op!r}")
+        with self._cond:
+            self._require_open()
+            self._flush()
+            if ops:
+                seq = self._next_seq()
+                chunk = NarrativeChunk(self._session_id, seq, tuple(ops), kind)
+                self._publish(chunk)
 
     @override
     def emit_panel(self, op: RenderOp) -> None:

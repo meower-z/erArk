@@ -14,6 +14,7 @@ from Script.Protocol.messages import (
     Continue,
     Exit,
     ExitReason,
+    NarrativeKind,
     NarrativeOp,
     PanelMode,
     RenderOp,
@@ -54,6 +55,22 @@ class UiPort(Protocol):
 
         参数：
         op (NarrativeOp) -- 待发送的叙事渲染指令
+
+        返回值：None
+        """
+
+    def emit_block(
+        self, kind: NarrativeKind, ops: tuple[NarrativeOp, ...]
+    ) -> None:
+        """
+        先按原载体刷出已有缓冲，再将 ops 整块发布为携带语义种类 kind 的 NarrativeChunk。
+        整块不受条数与字节阈值拆分；ops 为空时只刷出缓冲而不发布新块。
+        kind 非法抛 ValueError，ops 含非 NarrativeOp 抛 TypeError，均不触动缓冲。
+        队列满且有控制器时阻塞等待；会话关闭时抛 SessionCancelled。
+
+        参数：
+        kind (NarrativeKind) -- 语义块种类
+        ops (tuple[NarrativeOp, ...]) -- 构成该语义块的叙事指令元组
 
         返回值：None
         """
