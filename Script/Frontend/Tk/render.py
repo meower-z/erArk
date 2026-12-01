@@ -17,6 +17,7 @@ from Script.Protocol import (
     ImageBatchOp,
     ImageButtonOp,
     ImageOp,
+    NarrativeOp,
     RenderOp,
     StyleDefOp,
     TextOp,
@@ -92,24 +93,34 @@ class Renderer:
         if "\n" in label:
             self.trim()
 
-    def sketch(self, ops: Sequence[TextOp | ImageOp | ImageBatchOp]) -> None:
+    def sketch(self, ops: Sequence[NarrativeOp]) -> tuple[str, ...]:
         """
-        将文本与图片操作直接插入文本框末尾以供高度测量，不绑定悬停提示也不触发旧行裁剪。
+        将叙事操作试绘到文本框末尾以供高度测量，不触发旧行裁剪也不改写全局样式标签。
+        块内 `StyleDefOp` 仅绑定到临时标签并随返回值交由调用方清理。
 
         参数：
-        ops (Sequence[TextOp | ImageOp | ImageBatchOp]) -- 待试绘的文本与图片渲染操作序列
+        ops (Sequence[NarrativeOp]) -- 待试绘的叙事渲染操作序列
 
-        返回值类型：None
+        返回值类型：tuple[str, ...] -- 本次试绘创建的临时样式标签名元组
         """
+        overrides: dict[str, str] = {}
+        temp: list[str] = []
         for op in ops:
             match op:
+                case StyleDefOp():
+                    tag = f"__tk_sketch_{len(temp)}__"
+                    self._configure_style(tag, op)
+                    overrides[op.name.replace(" ", "")] = tag
+                    temp.append(tag)
                 case TextOp():
-                    self._textbox.insert("end", op.text, _tags(op.style))
+                    tags = tuple(overrides.get(t, t) for t in _tags(op.style))
+                    self._textbox.insert("end", op.text, tags)
                 case ImageOp():
                     self._image(op.asset_id)
                 case ImageBatchOp():
                     for asset_id in op.asset_ids:
                         self._image(asset_id)
+        return tuple(temp)
 
     def clear_screen(self) -> None:
         """
@@ -297,6 +308,9 @@ class Renderer:
         )
 
     def _style(self, op: StyleDefOp) -> None:
+        self._configure_style(op.name.replace(" ", ""), op)
+
+    def _configure_style(self, tag: str, op: StyleDefOp) -> None:
         modifiers = [
             name
             for name, enabled in (
@@ -307,7 +321,7 @@ class Renderer:
             if enabled
         ]
         self._textbox.tag_configure(
-            op.name.replace(" ", ""),
+            tag,
             foreground=op.fg,
             background=op.bg,
             font=(op.font, op.size, *modifiers),

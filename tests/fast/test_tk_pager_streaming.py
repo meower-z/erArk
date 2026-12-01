@@ -69,14 +69,19 @@ class StreamingTest(FastTestCase):
         )
         self.assertTrue(all(1 <= page_budget(h) <= h for h in range(1, 2001)))
 
-    def test_line_that_overflows_waits_at_the_queue_head(self) -> None:
-        """断言将超出页面填充预算的下一行留在队头等待，并使门控进入翻页停顿等待重绘。"""
-        rig = Rig().send(story(15))
+    def test_paragraph_that_overflows_waits_whole_at_the_queue_head(
+        self,
+    ) -> None:
+        """断言超出页面填充预算的下一段整段留在队头等待，同一批内无空行的多行整段绘制后再按超页规则停顿。"""
+        rig = Rig().send(story(8)).send(story(7, "more"))
         self.assertEqual(rig.surface.shown()[-1], "line 7\n")
-        self.assertEqual((rig.surface.span(), rig.queued()), (80, 7))
+        self.assertEqual((rig.surface.span(), rig.queued()), (80, 1))
         self.assertEqual(rig.gate.phase, Settling(1, HoldPage()))
         self.assertEqual(rig.gate.attention, FLOWING)
         self.assertEqual(rig.surface.top, None)
+        whole = Rig().send(story(15))
+        self.assertEqual(len(whole.surface.unread()), 15)
+        self.assertEqual((whole.gate.holding, whole.surface.top), (True, 0))
 
     def test_oversized_unit_or_style_growth_holds_after_commit(self) -> None:
         """断言单条超页内容与样式放大超页在绘制后停顿，且超大空白行不触发停顿。"""
@@ -98,13 +103,13 @@ class StreamingTest(FastTestCase):
             rig = Rig().send(wide, request)
             self.assertEqual(rig.gate.phase, Settling(1, request))
             self.assertEqual((rig.surface.span(), rig.surface.top), (90, None))
-        rig = Rig().send(wide, story(2))
+        rig = Rig().send(story(9)).send(story(2, "after"))
         self.assertEqual(rig.gate.phase, Settling(1, HoldPage()))
-        self.assertEqual(rig.surface.unread(), ["<a><b><c>"])
+        self.assertEqual(len(rig.surface.unread()), 9)
         self.assertEqual(rig.surface.top, None)
         rig.settle()
         rig.pager.proceed()
-        self.assertEqual(rig.surface.unread(), ["line 0\n", "line 1\n"])
+        self.assertEqual(rig.surface.unread(), ["after 0\n", "after 1\n"])
 
     def test_panel_after_unread_story_holds_once(self) -> None:
         """断言未读剧情之后的面板先停顿一次，继续后整块绘制而不触发分页。"""
@@ -130,7 +135,7 @@ class StreamingTest(FastTestCase):
         ):
             self.assertIsInstance(rig.gate.phase, Streaming)
             self.assertEqual((rig.surface.unread(), rig.surface.gens), ([], []))
-            self.assertIn("header", rig.surface.shown()[-1])
+            self.assertIn("header\n", rig.surface.shown())
 
     def test_clear_screen_holds_once_over_unread_story(self) -> None:
         """断言未读剧情后的清屏先停顿一次，而面板后的清屏直接执行不停顿。"""

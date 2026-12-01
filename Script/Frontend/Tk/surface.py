@@ -6,11 +6,16 @@ from Script.Frontend.Tk.render import Renderer
 from Script.Frontend.Tk.window import UNREAD, Window
 from Script.Protocol import (
     ClearTarget,
-    ImageBatchOp,
-    ImageOp,
+    NarrativeKind,
+    NarrativeOp,
     RenderOp,
-    TextOp,
 )
+
+MILESTONE = "__tk_pager_milestone__"
+"""用于高亮 milestone 语义块范围的内部 Tk 文本标签名，避免与协议样式名冲突。"""
+MILESTONE_BACKGROUND = "#3a2c08"
+"""milestone 语义块背景色，仅调整底色不影响行高。"""
+_START = "drawn"
 
 
 class TextSurface:
@@ -55,16 +60,15 @@ class TextSurface:
 
     def span(self) -> int:
         """
-        计算未读标记到文本有效末尾之间的垂直像素跨度。
-        若未读标记已在末尾或之后，则返回 0。
+        计算未读标记到最后一行可见内容末尾之间的垂直像素跨度，不计末尾空白行。
+        未读范围内没有非空白文字或图片时返回 0。
 
         参数：无
 
         返回值类型：int -- 未读内容的垂直像素高度
         """
-        if self._text.compare(UNREAD, ">=", "end-1c"):
-            return 0
-        return self._window.pixels(UNREAD, self._window.end())
+        last = self._window.end(UNREAD)
+        return 0 if last is None else self._window.pixels(UNREAD, last)
 
     def visible(self) -> bool:
         """
@@ -74,44 +78,55 @@ class TextSurface:
 
         返回值类型：bool -- 存在可见文本或图片时返回 True，否则返回 False
         """
-        text = self._text
-        if text.compare(UNREAD, ">=", "end-1c"):
-            return False
-        if text.get(UNREAD, "end-1c").strip():
-            return True
-        return bool(text.dump(UNREAD, "end-1c", image=True))
+        return self._window.end(UNREAD) is not None
 
-    def measure(self, ops: Sequence[TextOp | ImageOp | ImageBatchOp]) -> int:
+    def measure(self, ops: Sequence[NarrativeOp]) -> int:
         """
-        临时关闭滚动条回调并将候选操作试绘到末尾，测量包含该行后的未读总像素高度后再删除试绘内容。
+        临时关闭滚动条回调并试绘候选叙事操作，测量未读总像素高度后删除试绘内容与临时样式标签。
 
         参数：
-        ops (Sequence[TextOp | ImageOp | ImageBatchOp]) -- 待测量的单行文本与图片操作序列
+        ops (Sequence[NarrativeOp]) -- 待测量的叙事渲染操作序列
 
-        返回值类型：int -- 追加该行后的未读区域总像素高度
+        返回值类型：int -- 追加该单元后的未读区域总像素高度
         """
         text = self._text
         start = text.index("end-1c")
         scroll = text.cget("yscrollcommand")
         text.configure(yscrollcommand="")
+        temp: tuple[str, ...] = ()
         try:
-            self._renderer.sketch(ops)
+            temp = self._renderer.sketch(ops)
             return self.span()
         finally:
             text.delete(start, "end-1c")
+            if temp:
+                text.tag_delete(*temp)
             text.configure(yscrollcommand=scroll)
 
-    def draw(self, ops: Sequence[RenderOp]) -> None:
+    def draw(
+        self, ops: Sequence[RenderOp], kind: NarrativeKind | None = None
+    ) -> None:
         """
-        顺序渲染协议操作并清除视口展示缓存，使下一次 `show` 重新应用视口位置。
+        按顺序渲染协议操作并清除视口展示缓存，使下一次 `show` 重新定位视口。
+        kind 为 "milestone" 时为本次绘制范围添加置顶高亮背景标签。
 
         参数：
-        ops (Sequence[RenderOp]) -- 要绘制的协议渲染操作序列
+        ops (Sequence[RenderOp]) -- 待绘制的协议渲染操作序列
+        kind (NarrativeKind | None) -- 语义块种类，面板与未分块叙事为 None
 
         返回值类型：None
         """
+        text = self._text
+        marked = kind == "milestone"
+        if marked:
+            text.mark_set(_START, "end-1c")
+            text.mark_gravity(_START, "left")
         for op in ops:
             self._renderer.render(op)
+        if marked:
+            text.tag_configure(MILESTONE, background=MILESTONE_BACKGROUND)
+            text.tag_add(MILESTONE, _START, "end-1c")
+            text.tag_raise(MILESTONE)
         self._shown = None
 
     def clear(self, target: ClearTarget) -> None:

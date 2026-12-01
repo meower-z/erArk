@@ -1,12 +1,11 @@
 """
-Tk 前端叙事分页的数据单元、队列上限、页面填充预算与端口协议模块。
-本模块提供叙事行单元切分函数与页面填充预算计算函数。
-本模块同时定义分页器依赖的画布与应答端口协议。
+Tk 前端叙事分页模块，定义分页单元、队列上限、0.85 溢出预算、语义停顿规则与画布/应答协议。
 """
 
+from collections import deque
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
-from typing import Protocol
+from typing import Protocol, get_args
 
 from Script.Protocol import (
     BgColorOp,
@@ -14,6 +13,8 @@ from Script.Protocol import (
     ClearTarget,
     ImageBatchOp,
     ImageOp,
+    NarrativeChunk,
+    NarrativeKind,
     NarrativeOp,
     RenderOp,
     SkipPauses,
@@ -27,18 +28,54 @@ from Script.Protocol import (
 QUEUE_LIMIT = 1024
 """分页器输出队列允许缓存的最大事件条数。"""
 
+QUEUE_OPS_LIMIT = 4096
+"""分页器输出队列内未绘制叙事操作的最大缓存条数，用于背压。"""
+
 PAGE_FILL_PERCENT = 85
 """单页叙事填充上限占文本框可见高度的百分比，用于计算页面填充预算。"""
 
+SUMMARY_FILL_PERCENT = 40
+"""连续 summary 语义块合并停顿所采用的最小合理未读高度比例。"""
+
 type Shown = TextOp | ImageOp | ImageBatchOp
 
+_ANY: frozenset[NarrativeKind | None] = frozenset(
+    (None, *get_args(NarrativeKind.__value__))
+)
+_JOINS: dict[NarrativeKind | None, frozenset[NarrativeKind | None]] = {
+    None: _ANY,
+    "receipt": _ANY,
+    "beat": frozenset(),
+    "cue": frozenset(),
+    "milestone": frozenset({"milestone"}),
+    "summary": frozenset({"summary"}),
+}
 
-@dataclass(frozen=True)
-class Line:
-    """表示单条叙事渲染行单元，包含同一行内的文本与图片操作。"""
 
-    ops: tuple[Shown, ...]
-    """组成该叙事行的文本与图片渲染操作元组。"""
+@dataclass(slots=True)
+class Unit:
+    """
+    整体测量、整体绘制的叙事分页单元。
+    kind 为 None 时是未分块叙事中按空行切出的段落，open 表示末行尚未换行且含可见内容，后续批次可续接。
+    kind 非 None 时是一个完整语义块，ops 可含样式与背景指令。
+    """
+
+    kind: NarrativeKind | None
+    """语义块种类，未分块段落为 None。"""
+    ops: list[NarrativeOp]
+    """组成该单元的叙事渲染操作列表，入队后可原地续接。"""
+    open: bool = False
+    """未分块段落末行是否仍未换行且含可见内容。"""
+
+
+@dataclass(slots=True)
+class Blank:
+    """未分块叙事中连续的空白行单元，绘制时从不触发停顿。"""
+
+    ops: list[NarrativeOp]
+    """组成这些空白行的文本操作列表，入队后可原地续接。"""
+    pending: bool = False
+    """是否仅含尚未换行的空白前缀，后续遇到可见行时并入该段落。"""
 
 
 @dataclass(frozen=True)
@@ -50,7 +87,8 @@ class Panel:
 
 
 type Item = (
-    Line
+    Unit
+    | Blank
     | StyleDefOp
     | BgColorOp
     | Panel
@@ -61,41 +99,117 @@ type Item = (
 )
 
 
-def units(ops: Iterable[NarrativeOp]) -> list[Item]:
+def units(ops: Iterable[NarrativeOp], open_line: bool = False) -> list[Item]:
     """
-    将叙事块中的操作序列切分为分页队列项。
-    文本操作按换行符拆分为独立的 `Line` 单元，图片操作并入当前所在行。
-    `StyleDefOp` 与 `BgColorOp` 会先结束当前行，再作为独立队列项保留原序。
+    将未分块叙事操作按空行切分为段落 `Unit` 与空白单元 `Blank`。
+    含非空白文字或图片的行视为可见行，连续可见行归入同一段落，连续空白行归入同一空白单元。
+    `StyleDefOp` 与 `BgColorOp` 会先结束当前单元，再作为独立项按原序入列。
 
     参数：
-    ops (Iterable[NarrativeOp]) -- 叙事块内的渲染操作序列
+    ops (Iterable[NarrativeOp]) -- 待切分的叙事指令序列
+    open_line (bool) -- 首行是否续接前一段落尚未换行的可见行
 
-    返回值类型：list[Item] -- 按顺序切分后的分页队列项列表
+    返回值类型：list[Item] -- 按顺序生成的分页队列项列表
     """
     items: list[Item] = []
-    run: list[Shown] = []
+    run: list[NarrativeOp] = []
+    line: list[NarrativeOp] = []
+    blank = False
+    seen = open_line
 
-    def cut() -> None:
+    def cut(open: bool = False) -> None:
+        nonlocal run
         if run:
-            items.append(Line(tuple(run)))
-            run.clear()
+            items.append(Blank(run) if blank else Unit(None, run, open))
+            run = []
+
+    def take(empty: bool) -> None:
+        nonlocal blank, line
+        if run and blank != empty:
+            cut()
+        blank = empty
+        run.extend(line)
+        line = []
+
+    def finish(pending_ok: bool) -> None:
+        nonlocal line
+        if not line:
+            cut()
+            return
+        if seen:
+            take(False)
+            cut(True)
+            return
+        cut()
+        items.append(Blank(line, pending=pending_ok))
+        line = []
 
     for op in ops:
         match op:
             case TextOp():
-                *lines, rest = op.text.split("\n")
-                for line in lines:
-                    run.append(replace(op, text=f"{line}\n"))
-                    cut()
+                *done, rest = op.text.split("\n")
+                for part in done:
+                    line.append(replace(op, text=f"{part}\n"))
+                    take(not (seen or part.strip()))
+                    seen = False
                 if rest:
-                    run.append(replace(op, text=rest))
+                    line.append(replace(op, text=rest))
+                    seen = seen or bool(rest.strip())
             case ImageOp() | ImageBatchOp():
-                run.append(op)
+                line.append(op)
+                seen = True
             case StyleDefOp() | BgColorOp():
-                cut()
+                finish(False)
                 items.append(op)
-    cut()
+    finish(True)
     return items
+
+
+def admit(queue: deque[Item], chunk: NarrativeChunk) -> int:
+    """
+    将新到达的叙事批次按 O(n) 复杂度接入分页队尾，返回新增的单元操作数。
+    未分块批次按空行切段，并将首段、空白前缀或空白行原地续接到队尾同类未绘制单元；
+    带语义种类的批次整块成单元，并将队尾未绘制的 cue 与紧随的 cue 或 beat 合成同一节拍。
+
+    参数：
+    queue (deque[Item]) -- 分页器待消费队列
+    chunk (NarrativeChunk) -- 新到达的叙事批次
+
+    返回值类型：int -- 本次新增计入队列 `Unit` 与 `Blank` 的操作条数
+    """
+    tail = queue[-1] if queue else None
+    kind = chunk.kind
+    if kind is not None:
+        if isinstance(tail, Unit) and binds(tail.kind, kind):
+            tail.ops.extend(chunk.ops)
+            tail.kind = kind
+        else:
+            queue.append(Unit(kind, list(chunk.ops)))
+        return len(chunk.ops)
+    items = units(chunk.ops, isinstance(tail, Unit) and tail.open)
+    added = sum(len(i.ops) for i in items if isinstance(i, Unit | Blank))
+    if not items:
+        return 0
+    if isinstance(tail, Blank) and tail.pending:
+        match items[0]:
+            case Unit(kind=None) as head:
+                queue.pop()
+                head.ops[:0] = tail.ops
+                tail = queue[-1] if queue else None
+            case Blank() as head:
+                tail.ops.extend(head.ops)
+                tail.pending = head.pending
+                del items[0]
+    match tail, items[0] if items else None:
+        case Unit(kind=None), Unit(kind=None) as head:
+            tail.ops.extend(head.ops)
+            tail.open = head.open
+            del items[0]
+        case Blank(pending=False), Blank(pending=False) as head:
+            tail.ops.extend(head.ops)
+            del items[0]
+    queue.extend(items)
+    return added
 
 
 def page_budget(height: int) -> int:
@@ -110,6 +224,46 @@ def page_budget(height: int) -> int:
     返回值类型：int -- 单页填充预算像素值，取 `height * PAGE_FILL_PERCENT // 100` 与 1 中的较大值
     """
     return max(1, height * PAGE_FILL_PERCENT // 100)
+
+
+def binds(first: NarrativeKind | None, then: NarrativeKind) -> bool:
+    """
+    判断尚未绘制的语义块能否与紧随的语义块合成一个不可拆散的节拍。
+    一个或多个连续 cue 与紧随的 beat 合成一个节拍。
+
+    参数：
+    first (NarrativeKind | None) -- 队尾尚未绘制的单元种类
+    then (NarrativeKind) -- 新到达语义块的种类
+
+    返回值类型：bool -- 可合成时返回 True
+    """
+    return first == "cue" and then in ("cue", "beat")
+
+
+def pauses(
+    last: NarrativeKind | None,
+    kind: NarrativeKind | None,
+    unread: int,
+    height: int,
+) -> bool:
+    """
+    判断上一个已绘制单元与下一个单元之间是否触发语义停顿。
+    beat 与独立 cue 后总停顿，milestone 仅与紧邻 milestone 合并，
+    summary 仅与紧邻 summary 合并且未读高度达到 `SUMMARY_FILL_PERCENT` 后停顿，
+    未分块流式内容与 receipt 后不主动停顿。
+
+    参数：
+    last (NarrativeKind | None) -- 本轮未读区间内最后绘制的单元种类
+    kind (NarrativeKind | None) -- 下一个待绘制单元的种类
+    unread (int) -- 当前未读像素高度
+    height (int) -- 文本框当前可见像素高度
+
+    返回值类型：bool -- 需在下一个单元前停顿时返回 True
+    """
+    if kind not in _JOINS[last]:
+        return True
+    floor = max(1, height * SUMMARY_FILL_PERCENT // 100)
+    return last == "summary" and unread >= floor
 
 
 class Surface(Protocol):
@@ -127,7 +281,7 @@ class Surface(Protocol):
 
     def span(self) -> int:
         """
-        返回未读标记到内容末尾的垂直像素高度。
+        返回未读标记到最后一行可见内容末尾的垂直像素高度，不计末尾的空白行。
 
         参数：无
 
@@ -145,23 +299,26 @@ class Surface(Protocol):
         """
         ...
 
-    def measure(self, ops: Sequence[Shown]) -> int:
+    def measure(self, ops: Sequence[NarrativeOp]) -> int:
         """
-        在不改变当前内容的前提下测量追加渲染操作后的未读总像素高度。
+        在不改变当前内容与全局样式的前提下测量追加叙事操作后的未读总像素高度。
 
         参数：
-        ops (Sequence[Shown]) -- 待测量的单行文本与图片操作序列
+        ops (Sequence[NarrativeOp]) -- 待测量的叙事渲染操作序列
 
         返回值类型：int -- 假设追加后的未读区域像素高度
         """
         ...
 
-    def draw(self, ops: Sequence[RenderOp]) -> None:
+    def draw(
+        self, ops: Sequence[RenderOp], kind: NarrativeKind | None = None
+    ) -> None:
         """
-        将渲染操作顺序绘制到画布。
+        将渲染操作顺序绘制到画布，并按叙事语义块种类给予对应的视觉区分。
 
         参数：
         ops (Sequence[RenderOp]) -- 要绘制的协议渲染操作序列
+        kind (NarrativeKind | None) -- 这些操作所属的语义块种类，面板与未分块叙事为 None
 
         返回值类型：None
         """

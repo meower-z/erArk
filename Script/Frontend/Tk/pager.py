@@ -1,4 +1,4 @@
-"""不依赖 Tk 的叙事分页器模块，协调输出队列、翻页停顿、后端输入请求与视口锚点。"""
+"""不依赖 Tk 的叙事分页器模块，协调输出队列、语义停顿与翻页停顿、后端输入请求与视口锚点。"""
 
 from collections import deque
 from collections.abc import Callable, Iterable
@@ -14,13 +14,16 @@ from Script.Frontend.Tk.gate import (
 )
 from Script.Frontend.Tk.paging import (
     QUEUE_LIMIT,
+    QUEUE_OPS_LIMIT,
+    Blank,
     Item,
-    Line,
     Panel,
     Responder,
     Surface,
+    Unit,
+    admit,
     page_budget,
-    units,
+    pauses,
 )
 from Script.Protocol import (
     AttachmentSnapshot,
@@ -30,6 +33,7 @@ from Script.Protocol import (
     Continue,
     Exit,
     NarrativeChunk,
+    NarrativeKind,
     Pause,
     RenderChunk,
     SkipPauses,
@@ -67,8 +71,10 @@ class Pager:
         self._port = port
         self._on_close = on_close
         self._queue: deque[Item] = deque()
+        self._queued_ops = 0
         self._offset = 0
         self._hidden = False
+        self._last: NarrativeKind | None = None
 
     @property
     def closed(self) -> bool:
@@ -83,13 +89,19 @@ class Pager:
 
     def room(self) -> int:
         """
-        返回输出队列当前还能容纳的事件条数，供事件泵控制每次拉取上限。
+        返回输出队列当前还能容纳的事件条数，同时受队列项数与未绘制操作数上限约束。
 
         参数：无
 
-        返回值类型：int -- `QUEUE_LIMIT` 减去当前队列长度后的剩余空位
+        返回值类型：int -- 队列项数与未绘制操作数剩余空位的较小值，不小于 0
         """
-        return QUEUE_LIMIT - len(self._queue)
+        return max(
+            0,
+            min(
+                QUEUE_LIMIT - len(self._queue),
+                QUEUE_OPS_LIMIT - self._queued_ops,
+            ),
+        )
 
     def attach(self, snapshot: AttachmentSnapshot) -> None:
         """
@@ -106,6 +118,8 @@ class Pager:
         surface = self._surface
         for event in snapshot.projection:
             match event:
+                case NarrativeChunk():
+                    surface.draw(event.ops, event.kind)
                 case RenderChunk():
                     surface.draw(event.ops)
                 case Clear():
@@ -122,6 +136,7 @@ class Pager:
     def receive(self, events: Iterable[BackendEvent]) -> None:
         """
         接收后端事件流并按顺序入队，在门控处于流式阶段时推进消费与分页判断。
+        未分块叙事按空行切成段落并续接队尾未绘制的段落，cue 语义块与紧随的 beat 在队尾合成一个节拍。
         遇到 `Exit` 事件时立即关闭分页器并忽略后续事件，已关闭时丢弃全部输入。
 
         参数：
@@ -137,7 +152,7 @@ class Pager:
                     self.close()
                     return
                 case NarrativeChunk():
-                    self._queue.extend(units(event.ops))
+                    self._queued_ops += admit(self._queue, event)
                 case RenderChunk():
                     self._queue.append(Panel(event.ops))
                 case _:
@@ -223,6 +238,7 @@ class Pager:
             return
         self.gate.close()
         self._queue.clear()
+        self._queued_ops = 0
         self._hidden = False
         self._on_close()
 
@@ -316,8 +332,12 @@ class Pager:
     def _consume(self, item: Item) -> bool:
         surface = self._surface
         match item:
-            case Line():
-                return self._line(item)
+            case Unit(kind="cue") if len(self._queue) == 1:
+                return False
+            case Unit():
+                return self._unit(item)
+            case Blank():
+                self._blank(item)
             case StyleDefOp():
                 self._queue.popleft()
                 surface.draw((item,))
@@ -347,23 +367,44 @@ class Pager:
                 return self._request(item)
         return True
 
-    def _line(self, item: Line) -> bool:
+    def _unit(self, unit: Unit) -> bool:
         surface = self._surface
-        height = self._surface.height()
+        height = surface.height()
         if height is not None:
             if not surface.visible():
                 self._confirm()
-            elif self._unconfirmed() > 0 and (
-                surface.measure(item.ops) - self._offset > page_budget(height)
-            ):
+            elif self._waits(unit, height):
                 self._hold()
                 return False
-        self._queue.popleft()
-        surface.draw(item.ops)
+        self._pop()
+        surface.draw(unit.ops, unit.kind)
+        self._last = unit.kind
         if self.gate.skip_requested or not surface.visible():
             self._confirm()
             return True
         return not self._overflow()
+
+    def _waits(self, unit: Unit, height: int) -> bool:
+        before = self._surface.span()
+        unread = before - self._offset
+        if unread <= 0:
+            return False
+        if pauses(self._last, unit.kind, unread, height):
+            return True
+        after = self._surface.measure(unit.ops)
+        return after > before and after - self._offset > page_budget(height)
+
+    def _blank(self, blank: Blank) -> None:
+        self._pop()
+        self._surface.draw(blank.ops)
+        if self.gate.skip_requested or not self._surface.visible():
+            self._confirm()
+
+    def _pop(self) -> Item:
+        item = self._queue.popleft()
+        if isinstance(item, Unit | Blank):
+            self._queued_ops -= len(item.ops)
+        return item
 
     def _request(self, request: UiRequest) -> bool:
         gate = self.gate

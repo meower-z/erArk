@@ -3,7 +3,7 @@
 真实 Tk 窗口下叙事分页、大面板与未读保护测试
 ============================================
 载入游戏后，复用 `tests.tk_session._Session` 在真实 Tk 窗口与 `ThreadedUiPort` 上驱动会话。
-八项用例覆盖多页剧情接大面板、连续面板、超高行与大图步进、隐藏恢复分页、超预算未超页单元、高空白行、清屏与裁剪保护。
+八项用例覆盖多段剧情接大面板、连续面板、超高行与大图步进、隐藏恢复分页、超预算未超页单元、高空白行、清屏与裁剪保护。
 是否有可用显示由 `setUp` 中的临时 Tk 窗口判断，没有可用显示时跳过测试。
 """
 
@@ -24,6 +24,7 @@ from tests.tk_paging import (
     narrate,
     page,
     page_lines,
+    paragraphs,
     shows,
     step_through,
     top,
@@ -59,21 +60,22 @@ class TkNarrativePagingTest(SlowTestCase):
             self.skipTest(f"没有可用的显示，无法创建 Tk 窗口：{error}")
 
     def test_story_then_large_panel_holds_once_before_the_panel(self) -> None:
-        """验证多页剧情按页面填充预算分页并在 600 按钮菜单前停顿一次，随后整块绘制菜单并可点选。"""
+        """验证多段剧情按段落填至页面填充预算分页并在 600 按钮菜单前停顿一次，随后整块绘制菜单并可点选。"""
         from Script.Protocol import SubmitChoice
 
         with _Session() as s:
-            count = 2 * page_lines(s) + 5
             row, fill = line_height(s), budget(s)
-            menu(s, 600, *lines(count))
+            fit = (fill // row + 1) // 4
+            count = 2 * fit + 1
+            menu(s, 600, *paragraphs(count, 3, "line"))
             holds, spans = [], []
             while wait_for(s, "hold_page", "awaiting_backend") == "hold_page":
-                last = shows(s, f"line {count - 1}\n")
+                last = shows(s, f"line {count - 1}.2\n")
                 holds.append((len(s.front.renderer.cmd_tag_map), last))
                 spans.append(end(s) - unread_top(s))
                 turn(s)
             self.assertEqual(holds, [(0, False), (0, False), (0, True)])
-            self.assertTrue(all(fill - row < n <= fill for n in spans[:2]))
+            self.assertTrue(all(fill - 4 * row < n <= fill for n in spans[:2]))
             self.assertLessEqual(spans[2], fill)
             self.assertEqual(len(s.front.renderer.cmd_tag_map), 600)
             self.assertEqual(s.front.attention.seq, 3)
@@ -180,7 +182,7 @@ class TkNarrativePagingTest(SlowTestCase):
             self.assertTrue(budget(s) < span <= page(s))
             s.click(s.window.inputbox)
             self.assertEqual(s.answer(), Continue(1, 1))
-            narrate(s, *wide, *lines(2, "after"))
+            narrate(s, *wide, TextOp("\n"), *lines(2, "after"))
             wait_for(s, "hold_page")
             self.assertFalse(shows(s, "after 0\n"))
             turn(s)
@@ -247,7 +249,7 @@ class TkNarrativePagingTest(SlowTestCase):
             self.assertLessEqual(s.lines(), cap + cap // 10)
             s.call(lambda port: port.set_skip_pauses(False))
             s.settle(lambda: not s.front.gate.skip_requested, "skip off")
-            narrate(s, *lines(3 * page_lines(s), "held"))
+            narrate(s, *paragraphs(page_lines(s), 2, "held"))
             wait_for(s, "hold_page")
             s.wheel(-5)
             first = s.text.get("unread", "unread lineend")
@@ -256,8 +258,9 @@ class TkNarrativePagingTest(SlowTestCase):
             self.assertEqual(attention(s), "hold_page")
             s.click(s.window.badge)
             self.assertEqual(top(s) + page(s), end(s))
+            drawn = s.text.get("1.0", "end").count("held ")
             turn(s)
-            self.assertTrue(shows(s, f"held {page_lines(s)}\n"))
+            self.assertGreater(s.text.get("1.0", "end").count("held "), drawn)
         self.assertTrue(s.closed())
 
 

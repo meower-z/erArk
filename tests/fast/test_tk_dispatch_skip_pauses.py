@@ -28,8 +28,7 @@ def frontend(attachment=None):
     noop = lambda *args: None
     root = NS(after_idle=lambda f, *a: front.idle.append((f, a)), after=noop, bind=noop, mainloop=noop)
     text = NS(mark_set=noop, mark_gravity=noop, winfo_viewable=lambda: 0, compare=lambda *a: True)
-    text.get, text.dump = lambda *a: "", lambda *a, **k: []
-    front.window = NS(root=root, view="follow", apply_viewport=noop, scrollbar=None, badge=None)
+    front.window = NS(root=root, view="follow", apply_viewport=noop, end=noop, scrollbar=None, badge=None)
     front.window.textbox, front.window.show_cue = text, noop
     surface = TextSurface(front.window, NS(render=noop, trim=noop), front._settled)
     front.pager = Pager(front.gate, surface, front._port, noop)

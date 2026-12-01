@@ -17,6 +17,7 @@ from tests.fast.pager_rig import (
     LOCKED,
     PAUSE,
     Rig,
+    block,
     clear,
     held,
     panel,
@@ -51,8 +52,8 @@ class SettlingTest(FastTestCase):
             self.assertEqual(rig.gate.attention, FLOWING)
 
     def test_narrative_waits_in_the_queue(self) -> None:
-        """断言等待重绘期间到达的叙事块留在队列中等待。"""
-        self.assert_queued(story(1, "late"))
+        """断言等待重绘期间到达的语义块留在队列中等待。"""
+        self.assert_queued(block("beat", 1))
 
     def test_panel_waits_in_the_queue(self) -> None:
         """断言等待重绘期间到达的面板块留在队列中等待。"""
@@ -172,7 +173,7 @@ class SettlingTest(FastTestCase):
         """断言等待重绘阶段常规等待与刚好填满页的停顿均不固定页偏移或显示提示。"""
         for rig in fenced():
             self.assertEqual((rig.surface.top, rig.surface.cue), (None, False))
-        tall = Rig().send(story(3), story(30, "tall"))
+        tall = Rig().send(story(3)).send(story(30, "tall"))
         self.assertTrue(tall.gate.holding)
         self.assertEqual(tall.surface.top, None)
 

@@ -17,6 +17,8 @@ from tests.fast.pager_rig import (
     CHOOSE,
     PAUSE,
     Rig,
+    blank,
+    block,
     clear,
     holding,
     narrative,
@@ -30,9 +32,8 @@ HOLD = AttentionProjection(1, "hold_page", None, 0, ("continue",))
 
 def tall() -> Rig:
     """构造包含超高图片与后续文本并已就绪进入翻页停顿的测试夹具。"""
-    rig = Rig().send(
-        narrative(ImageOp("tall"), TextOp("beside\n")), story(2, "next")
-    )
+    rig = Rig().send(narrative(ImageOp("tall"), TextOp("beside\n")))
+    rig.send(story(2, "next"))
     rig.settle()
     return rig
 
@@ -51,8 +52,8 @@ class HoldPageTest(FastTestCase):
         self.assertEqual((rig.gate.attention, rig.surface.cue), (HOLD, True))
 
     def test_narrative_waits_behind_the_page(self) -> None:
-        """断言翻页停顿就绪期间到达的叙事块排在队列中等待。"""
-        self.assert_queued(story(1, "late"))
+        """断言翻页停顿就绪期间到达的语义块排在队列中等待。"""
+        self.assert_queued(block("beat", 1))
 
     def test_panel_waits_behind_the_page(self) -> None:
         """断言翻页停顿就绪期间到达的面板块排在队列中等待。"""
@@ -71,19 +72,19 @@ class HoldPageTest(FastTestCase):
         self.assert_queued(SkipPauses("s", 5, True))
 
     def test_continue_turns_to_the_next_page(self) -> None:
-        """断言多次继续依次翻过剩余叙事页并在面板前停顿一次后接入选择请求。"""
-        rig = holding().send(story(10, "more"), panel(2), CHOOSE)
+        """断言多次继续按段落依次翻过剩余叙事页，并在面板前停顿一次后接入选择请求。"""
+        rig = holding().send(blank(), story(5, "late"), panel(2), CHOOSE)
         pages = []
-        for _ in range(3):
+        for _ in range(2):
             self.assertTrue(rig.pager.proceed())
             self.assertTrue(rig.gate.holding)
             pages.append(rig.surface.unread())
             rig.settle()
-        self.assertEqual(pages[0][0], "line 8\n")
-        self.assertEqual([len(page) for page in pages], [8, 8, 1])
+        self.assertEqual(pages[0], [f"more {n}\n" for n in range(7)] + ["\n"])
+        self.assertEqual(pages[1], [f"late {n}\n" for n in range(5)])
         rig.pager.proceed()
         self.assertEqual(rig.gate.phase, Settling(rig.surface.gens[-1], CHOOSE))
-        self.assertEqual((rig.port.sent, rig.gate.attention.seq), ([], 4))
+        self.assertEqual((rig.port.sent, rig.gate.attention.seq), ([], 3))
 
     def test_continue_steps_an_oversized_unit_by_the_page_budget(self) -> None:
         """断言超高内容按页面填充预算步进至余量不超页后停在下一行前，窗口不可见时直接推进队列。"""

@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING
 from tests.tk_session import _Session
 
 if TYPE_CHECKING:
-    from Script.Protocol import NarrativeOp, TextOp, ThreadedUiPort
+    from Script.Protocol import (
+        NarrativeKind,
+        NarrativeOp,
+        TextOp,
+        ThreadedUiPort,
+    )
 
 
 def narrate(s: _Session, *ops: "NarrativeOp", then: str = "") -> None:
@@ -18,6 +23,21 @@ def narrate(s: _Session, *ops: "NarrativeOp", then: str = "") -> None:
         for op in ops:
             port.emit_narrative(op)
         port.flush()
+        return getattr(port, then)() if then else None
+
+    s.backend(run)
+
+
+def blocks(
+    s: _Session,
+    *parts: tuple["NarrativeKind", tuple["NarrativeOp", ...]],
+    then: str = "",
+) -> None:
+    """在后台线程向会话端口依次发送语义块，并可选执行后续端口方法。"""
+
+    def run(port: "ThreadedUiPort") -> object:
+        for kind, ops in parts:
+            port.emit_block(kind, ops)
         return getattr(port, then)() if then else None
 
     s.backend(run)
@@ -42,6 +62,18 @@ def lines(count: int, word: str = "line") -> tuple["TextOp", ...]:
     from Script.Protocol import TextOp
 
     return tuple(TextOp(f"{word} {n}\n") for n in range(count))
+
+
+def paragraphs(count: int, size: int, word: str) -> tuple["TextOp", ...]:
+    """生成 count 段、每段 size 行且段间隔一个空行的编号 `TextOp` 元组。"""
+    from Script.Protocol import TextOp
+
+    ops: list[TextOp] = []
+    for p in range(count):
+        ops.extend(TextOp(f"{word} {p}.{n}\n") for n in range(size))
+        if p < count - 1:
+            ops.append(TextOp("\n"))
+    return tuple(ops)
 
 
 def attention(s: _Session) -> str:
@@ -119,9 +151,9 @@ def unread_top(s: _Session) -> int:
 
 
 def end(s: _Session) -> int:
-    """计算文档起点到有效内容末尾的垂直像素高度。"""
-    last = "end-1c" if s.text.get("end-2c") == "\n" else "end"
-    return pixels(s, "1.0", last)
+    """计算文档起点到最后一行可见内容末尾的垂直像素高度，不计末尾空白行。"""
+    last = s.window.end()
+    return 0 if last is None else pixels(s, "1.0", last)
 
 
 def step_through(s: _Session) -> list[int]:

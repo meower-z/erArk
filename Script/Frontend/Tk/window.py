@@ -292,14 +292,10 @@ class Window:
 
     def apply_viewport(self) -> None:
         """
-        仅在 `"follow"` 模式下更新文本框视口位置，浏览模式下直接返回。
-        更新时先滚至最底部，若文本框不可见或内部高度非正即停止。
-        设置 `top` 时将未读标记 `unread` 向下偏移 `top` 像素后的位置对齐视口顶部。
-        未设置 `top` 且文本以换行结尾时向上回滚末尾空行高度，使最后一行实际内容贴齐底部。
-
-        参数：无
-
-        返回值类型：None
+        在 `"follow"` 模式下刷新文本框视口，浏览模式直接返回。
+        先滚至底部，文本框不可见或内部高度非正时停止；设置 `top` 时按 `unread` 偏移对齐顶部，
+        未设置 `top` 时扣回末尾空白行高度，使最后一行可见内容贴齐底边。
+        参数：无；返回值类型：None
         """
         if self.view != "follow":
             return
@@ -311,8 +307,8 @@ class Window:
             text.yview_moveto(0)
             top = self.pixels("1.0", UNREAD) + self.top
             text.yview_scroll(top, "pixels")
-        elif self.end() == "end-1c":
-            text.yview_scroll(-self.pixels("end-1c", "end"), "pixels")
+        elif (last := self.end()) is not None:
+            text.yview_scroll(-self.pixels(last, "end"), "pixels")
 
     def show_cue(self, shown: bool) -> None:
         """
@@ -337,15 +333,29 @@ class Window:
         edges = ("borderwidth", "highlightthickness", "pady")
         return text.winfo_height() - 2 * sum(int(text.cget(k)) for k in edges)
 
-    def end(self) -> str:
+    def end(self, start: str = "1.0") -> str | None:
         """
-        返回用于像素统计的有效末尾索引，跳过文本框末尾换行后附带的空行。
-
-        参数：无
-
-        返回值类型：str -- 末尾字符为换行符时返回 `"end-1c"`，否则返回 `"end"`
+        返回 start 之后最后一行可见内容的行尾下一索引，忽略末尾空白行。
+        末行有非空白文字时直接返回，否则仅在末尾空白段内反查文字与图片。
+        参数：start (str) -- 起点索引或标记名，默认 "1.0"
+        返回值类型：str | None -- 有效末尾索引，无可见内容时返回 None
         """
-        return "end-1c" if self.textbox.get("end-2c") == "\n" else "end"
+        text = self.textbox
+        if text.compare(start, ">=", "end-1c"):
+            return None
+        head = text.index("end-2c linestart")
+        tail = text.get(
+            start if text.compare(head, "<", start) else head, "end-1c"
+        )
+        if tail.strip():
+            return "end-1c" if tail.endswith("\n") else "end"
+        found = text.search(
+            r"\S", "end-1c", stopindex=start, backwards=True, regexp=True
+        )
+        for *_, image in text.dump(found or start, "end-1c", image=True)[-1:]:
+            if not found or text.compare(image, ">", found):
+                found = image
+        return f"{found} lineend + 1c" if found else None
 
     def pixels(self, first: str, last: str) -> int:
         """

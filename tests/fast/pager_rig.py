@@ -1,7 +1,7 @@
 """叙事分页器快速单元测试的公共夹具模块，提供像素替身画布、替身端口与事件构造辅助。"""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from Script.Frontend.Tk.gate import InputGate
 from Script.Frontend.Tk.pager import Pager
@@ -17,6 +17,7 @@ from Script.Protocol import (
     ImageOp,
     InputText,
     NarrativeChunk,
+    NarrativeKind,
     NarrativeOp,
     PanelChunk,
     Pause,
@@ -46,47 +47,42 @@ TEXT = InputText("s", 93, EPOCH, 10, 8)
 
 @dataclass
 class Row:
-    """记录替身画布中单次绘制行的标签、像素高度与可见性。"""
+    """记录替身画布中一条逻辑行的标签、像素高度、可见性、是否未换行与所属语义块种类。"""
 
     label: str
-    """该绘制行拼接后的可读文本标签。"""
+    """该行拼接后的可读文本标签。"""
     px: int
-    """该绘制行占用的垂直像素高度。"""
+    """该行占用的垂直像素高度。"""
     visible: bool
-    """该绘制行是否包含非空白可见内容。"""
+    """该行是否包含非空白可见内容。"""
+    open: bool = True
+    """该行是否尚未以换行结束。"""
+    texted: bool = False
+    """该行是否已计入一行文字高度。"""
+    kind: str | None = None
+    """绘制该行时传入的语义块种类。"""
 
 
 def _px(op: RenderOp) -> int:
     match op:
-        case TextOp(text=text, style=style):
-            lines = text.count("\n") + (not text.endswith("\n"))
-            return lines * LINE_PX * (50 if "huge" in style else 1)
         case ImageOp(asset_id=asset):
             return TALL_PX if asset == "tall" else 3 * LINE_PX
         case ImageBatchOp(asset_ids=assets):
             return sum(_px(ImageOp(asset)) for asset in assets)
-        case ButtonOp() | ImageButtonOp():
-            return LINE_PX
     return 0
-
-
-def _visible(op: RenderOp) -> bool:
-    match op:
-        case TextOp(text=text):
-            return bool(text.strip())
-        case StyleDefOp():
-            return False
-    return _px(op) > 0
 
 
 @dataclass
 class FakeSurface:
-    """不依赖 Tk 的内存画布替身，按固定像素模型模拟测量、未读标记与视口状态。"""
+    """
+    不依赖 Tk 的内存画布替身，按逻辑行模拟测量、未读标记与视口状态。
+    文字行高 10 像素，续接未换行行的文字不增加高度，图片按固定高度累加，未读高度不计末尾空白行。
+    """
 
     h: int | None = PAGE_PX
     """当前模拟的可见页高像素，为 None 时表示窗口不可见。"""
     rows: list[Row] = field(default_factory=list)
-    """画布上按顺序记录的已绘制行列表。"""
+    """画布上按顺序记录的逻辑行列表。"""
     p: int = 0
     """指向首个未读行下标的未读标记位置。"""
     log: list[str] = field(default_factory=list)
@@ -97,34 +93,99 @@ class FakeSurface:
     """最近一次 `show` 传入的翻页提示显示状态。"""
     gens: list[int] = field(default_factory=list)
     """历次调用 `settle` 记录的重绘代次编号列表。"""
+    measures: int = 0
+    """累计调用 `measure` 的次数。"""
+    styles: dict[str, int] = field(default_factory=dict)
+    """已定义样式名到行高像素的映射。"""
 
     def height(self) -> int | None:
         """返回当前模拟的可见页高像素或 None。"""
         return self.h
 
     def span(self) -> int:
-        """返回未读标记 `p` 之后各绘制行的像素高度之和。"""
-        return sum(row.px for row in self.rows[self.p :])
+        """返回未读标记之后到最后一条可见行为止的像素高度之和。"""
+        rows = self.rows[self.p :]
+        while rows and not rows[-1].visible:
+            rows = rows[:-1]
+        return sum(row.px for row in rows)
 
     def visible(self) -> bool:
-        """判断未读标记 `p` 之后是否存在可见绘制行。"""
+        """判断未读标记 `p` 之后是否存在可见行。"""
         return any(row.visible for row in self.rows[self.p :])
 
-    def measure(self, ops: Sequence[TextOp | ImageOp | ImageBatchOp]) -> int:
-        """返回当前未读像素高度与候选操作高度之和。"""
-        return self.span() + sum(_px(op) for op in ops)
+    def measure(self, ops: Sequence[NarrativeOp]) -> int:
+        """试绘候选操作后返回未读像素高度，并恢复原有行与样式表。"""
+        self.measures += 1
+        saved = [replace(row) for row in self.rows]
+        saved_styles = dict(self.styles)
+        self._put(ops, None, sketching=True)
+        try:
+            return self.span()
+        finally:
+            self.rows = saved
+            self.styles = saved_styles
 
-    def draw(self, ops: Sequence[RenderOp]) -> None:
-        """模拟渲染操作、更新样式缩放后的行高并记录绘制日志。"""
+    def draw(self, ops: Sequence[RenderOp], kind: str | None = None) -> None:
+        """模拟渲染操作、按样式缩放行高并记录绘制日志。"""
+        self._put(ops, kind)
+        self.log.append(f"draw {''.join(_label(op) for op in ops)}")
+
+    def _row(self, kind: str | None) -> Row:
+        rows = self.rows
+        if not (rows and rows[-1].open and len(rows) > self.p):
+            rows.append(Row("", 0, False))
+        row = rows[-1]
+        row.kind = kind or row.kind
+        return row
+
+    def _put(
+        self,
+        ops: Sequence[RenderOp],
+        kind: str | None,
+        sketching: bool = False,
+    ) -> None:
         for op in ops:
-            if isinstance(op, StyleDefOp):
-                for row in self.rows:
-                    row.px = row.px * op.size // LINE_PX
-        label = "".join(_label(op) for op in ops)
-        px = sum(_px(op) for op in ops)
-        if px or any(_visible(op) for op in ops):
-            self.rows.append(Row(label, px, any(_visible(op) for op in ops)))
-        self.log.append(f"draw {label}")
+            match op:
+                case StyleDefOp(name=name, size=size):
+                    self.styles[name] = size
+                    if not sketching and name == "standard":
+                        for row in self.rows:
+                            row.px = row.px * size // LINE_PX
+                case TextOp(text=text, style=style):
+                    px = max(
+                        (
+                            self.styles.get(
+                                s, LINE_PX * 50 if s == "huge" else LINE_PX
+                            )
+                            for s in style
+                        ),
+                        default=LINE_PX,
+                    )
+                    self._text(text, px, kind)
+                case ButtonOp(label=text):
+                    self._text(text, LINE_PX, kind)
+                case ImageOp() | ImageBatchOp() | ImageButtonOp():
+                    row = self._row(kind)
+                    row.px += (
+                        _px(op)
+                        if not isinstance(op, ImageButtonOp)
+                        else LINE_PX
+                    )
+                    row.label += _label(op)
+                    row.visible = True
+
+    def _text(self, text: str, size: int, kind: str | None) -> None:
+        *done, rest = text.split("\n")
+        for part in [*(f"{line}\n" for line in done), rest]:
+            if not part:
+                continue
+            row = self._row(kind)
+            if not row.texted:
+                row.px += size
+                row.texted = True
+            row.label += part
+            row.visible = row.visible or bool(part.strip())
+            row.open = not part.endswith("\n")
 
     def clear(self, target: ClearTarget) -> None:
         """按目标模拟清屏并记录清除日志。"""
@@ -149,12 +210,16 @@ class FakeSurface:
         self.gens.append(gen)
 
     def shown(self) -> list[str]:
-        """返回画布上全部已绘制行的标签列表。"""
+        """返回画布上全部逻辑行的标签列表。"""
         return [row.label for row in self.rows]
 
     def unread(self) -> list[str]:
         """返回未读标记之后的未读行标签列表。"""
         return [row.label for row in self.rows[self.p :]]
+
+    def marked(self, kind: str) -> list[str]:
+        """返回绘制时带有指定语义块种类的行标签列表。"""
+        return [row.label for row in self.rows if row.kind == kind]
 
 
 def _label(op: RenderOp) -> str:
@@ -244,6 +309,17 @@ def narrative(
     return NarrativeChunk("s", 1, ops)
 
 
+def block(kind: NarrativeKind, count: int, word: str = "") -> NarrativeChunk:
+    """构造包含指定行数编号文本、种类为 kind 的语义块样本，行文字默认取种类名。"""
+    ops = tuple(TextOp(f"{word or kind} {n}\n") for n in range(count))
+    return NarrativeChunk("s", 1, ops, kind)
+
+
+def blank(count: int = 1) -> NarrativeChunk:
+    """构造只含指定数量空白行的未分块叙事样本。"""
+    return NarrativeChunk("s", 1, (TextOp("\n" * count),))
+
+
 def panel(count: int, first: int = 0) -> PanelChunk:
     """构造包含标题行与指定数量命令按钮的 `PanelChunk` 样本。"""
     ops = (TextOp("header\n"),) + tuple(
@@ -265,8 +341,8 @@ def grow(size: int) -> StyleDefOp:
 
 
 def held() -> Rig:
-    """构造处于翻页停顿等待重绘阶段的测试夹具。"""
-    return Rig().send(story(15))
+    """构造已绘制 8 行剧情、第二段 7 行剧情留在队头并处于翻页停顿等待重绘阶段的测试夹具。"""
+    return Rig().send(story(8)).send(story(7, "more"))
 
 
 def holding() -> Rig:
