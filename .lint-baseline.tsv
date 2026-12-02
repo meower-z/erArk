@@ -159,7 +159,6 @@ tests/fast/test_base_tallies_state.py	BaseTalliesStateTest.test_old_save_counts_
 tests/fast/test_bridge_interrupts.py	BridgeInterruptsTest._noise	pyrefly:deprecated	count=1
 tests/fast/test_bridge_interrupts.py	BridgeInterruptsTest.test_group_members_only_end_their_own_action	pyrefly:bad-index	count=1
 tests/fast/test_bridge_interrupts.py	BridgeInterruptsTest.test_interrupt_of_a_removed_character_is_dropped	pyrefly:bad-index	count=1
-tests/fast/test_child_stage_talk_not_sexual.py	<module>	module-lines	lines=570
 tests/fast/test_kernel_core.py	<module>	module-lines	lines=573
 tests/fast/test_kernel_roster.py	PickTest.test_action_data_must_be_json	pyrefly:bad-argument-type	count=1
 tests/fast/test_load_same_for_any_listing_order.py	listing_order	pyrefly:deprecated	count=1
@@ -185,6 +184,7 @@ tests/snapshot.py	same	B905	count=1
 tests/snapshot_states.py	days_passed	pyrefly:deprecated	count=1
 tests/snapshot_states.py	run	pyrefly:bad-argument-type	count=1
 tests/snapshot_states.py	run	pyrefly:bad-unpacking	count=1
+tests/static/test_child_stage_talk_not_sexual.py	<module>	module-lines	lines=570
 tests/world.py	<module>	module-lines	lines=752
 tests/world.py	_mute_ui	pyrefly:missing-attribute	count=1
 tools/arknights_story_downloader.py	<module>	module-lines	lines=551

@@ -22,7 +22,7 @@ from Script.Modules.tk_ui import callbacks
 from Script.Settle import common_default, orgasm_settle
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 
 TARGET = 1
 """ 测试使用的目标角色编号（1）。 """

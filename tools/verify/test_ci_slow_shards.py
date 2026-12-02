@@ -226,8 +226,14 @@ class DailyTestsWorkflow(unittest.TestCase):
         )
 
     def test_suite_jobs_share_one_condition(self) -> None:
-        """检查四个套件作业的 if 条件均等于 SUITE_CONDITION 且不含 draft。"""
-        for name in ("typecheck", "fast-and-verify", "slow", "education"):
+        """检查五个套件作业的 if 条件均等于 SUITE_CONDITION 且不含 draft。"""
+        for name in (
+            "typecheck",
+            "static",
+            "fast-and-verify",
+            "slow",
+            "education",
+        ):
             with self.subTest(job=name):
                 condition = self.jobs[name]["if"]
                 self.assertEqual(condition, SUITE_CONDITION)
@@ -251,11 +257,11 @@ class DailyTestsWorkflow(unittest.TestCase):
         self.assertIn("inputs.test_path != ''", condition)
 
     def test_summary_job_waits_for_every_test_job(self) -> None:
-        """检查汇总作业 tests 依赖四个测试作业并带 always() 条件。"""
+        """检查汇总作业 tests 依赖五个测试作业并带 always() 条件。"""
         summary = self.jobs["tests"]
         self.assertEqual(
             summary["needs"],
-            ["fast-and-verify", "slow", "education", "targeted"],
+            ["static", "fast-and-verify", "slow", "education", "targeted"],
         )
         self.assertIn("always()", summary["if"])
 

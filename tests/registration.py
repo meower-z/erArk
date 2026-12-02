@@ -1,11 +1,12 @@
 # -*- coding: UTF-8 -*-
 """
-测试登记检查的两层部分
+测试登记检查的各层部分
 ======================
 像 unittest discover 那样导入一层的测试模块，再按导入后实际存在的类与函数列出不合登记规则的测试。
-tests/fast/test_registration.py 用它检查快速层；慢速层由同一文件在子进程里以 python -m tests.registration 检查，
-因为 tests/slow/__init__.py 不许在载入了 tests.fast 的进程里导入。
-本模块顶部只导入标准库与 tests.world；以 python -m 运行时再导入 tests.slow.base。
+tests/fast/test_registration.py 用它检查快速层；慢速层与静态层由同一文件在子进程里以
+python -m tests.registration slow 与 python -m tests.registration static 检查，
+因为 tests/slow/__init__.py 与 tests/static/__init__.py 不许在载入了 tests.fast 的进程里导入。
+本模块顶部只导入标准库与 tests.world；以 python -m 运行时再导入该层的基类。
 """
 
 from fnmatch import fnmatchcase
@@ -25,6 +26,8 @@ FAST_LAYER = "tests/fast/"
 """ 快速层的目录 """
 SLOW_LAYER = "tests/slow/"
 """ 慢速层的目录 """
+STATIC_LAYER = "tests/static/"
+""" 静态层的目录 """
 
 
 class RecordingLoader(unittest.TestLoader):
@@ -251,7 +254,7 @@ def module_problems(
             )
     if getattr(module, "load_tests", None) is not None:
         problems.append(
-            f"{path} load_tests：它决定 unittest 收集哪些测试，本检查按模块里的类查，两层里不用它"
+            f"{path} load_tests：它决定 unittest 收集哪些测试，本检查按模块里的类查，各层里不用它"
         )
     return problems
 
@@ -313,8 +316,25 @@ def layer_problems(layer: str, base: type) -> list:
     return problems
 
 
-if __name__ == "__main__":
-    # python -m tests.registration：检查慢速层，把问题列表以 JSON 写到标准输出的最后一行
-    from tests.slow.base import SlowTestCase
+def main(layer: str) -> None:
+    """
+    python -m tests.registration slow|static 的入口：检查该层，把问题列表以 JSON 写到标准输出的最后一行
+    Keyword arguments:
+    layer -- slow 或 static
+    Return arguments:
+    无
+    """
+    if layer == "static":
+        from tests.static.base import StaticTestCase
 
-    print(json.dumps(layer_problems(SLOW_LAYER, SlowTestCase)))
+        print(json.dumps(layer_problems(STATIC_LAYER, StaticTestCase)))
+    elif layer == "slow":
+        from tests.slow.base import SlowTestCase
+
+        print(json.dumps(layer_problems(SLOW_LAYER, SlowTestCase)))
+    else:
+        raise SystemExit(f"未知的层 {layer!r}：写 slow 或 static")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

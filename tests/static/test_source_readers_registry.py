@@ -10,7 +10,8 @@ import ast
 from pathlib import Path
 import tomllib
 
-from tests.fast.base import FastTestCase
+from tests.static import sources
+from tests.static.base import StaticTestCase
 from tests.world import ROOT
 
 REGISTRY = Path(ROOT) / "tests" / "source_readers.toml"
@@ -61,14 +62,12 @@ def unresolved() -> list[str]:
             path = Path(ROOT) / row["file"]
             if not path.is_file():
                 problems.append(f"{label}: file missing")
-            elif not defines(
-                ast.parse(path.read_text(encoding="utf-8")), row["symbol"]
-            ):
+            elif not defines(sources.tree(row["file"]), row["symbol"]):
                 problems.append(f"{label}: symbol missing")
     return problems
 
 
-class SourceReadersRegistryTest(FastTestCase):
+class SourceReadersRegistryTest(StaticTestCase):
     """源码读取者清单的文件与符号校验测试"""
 
     def test_rows_resolve(self) -> None:

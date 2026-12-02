@@ -25,7 +25,7 @@ from Script.UI.Panel import hidden_sex_panel
 from tests import chara_abilities
 from tests.chara_activity import aim, behave
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT, banned_imports
+from tests.ui_boundary import ROOT, banned_imports
 
 PARTNER = 1
 """ 测试使用的隐奸或露出对象角色编号（1）。 """

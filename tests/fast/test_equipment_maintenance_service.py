@@ -26,7 +26,7 @@ from Script.Modules.gameplay_resolution import working
 from Script.Settle import default as settle_default
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 
 SMITH = 1
 """ 测试铁匠的角色编号（1）。 """

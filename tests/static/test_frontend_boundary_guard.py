@@ -6,7 +6,8 @@
 import ast
 from pathlib import Path
 
-from tests.fast.base import FastTestCase
+from tests.static import sources
+from tests.static.base import StaticTestCase
 from tests.world import ROOT
 
 FRONTEND = Path("Script/Frontend/Tk")
@@ -82,17 +83,18 @@ def violations() -> list[str]:
         relative = path.relative_to(root)
         if relative.is_relative_to(FRONTEND):
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8-sig"), str(relative))
         package = ".".join(relative.parent.parts)
         found.extend(
             f"{relative.as_posix()}: {name}"
-            for name in imported_names(tree, package)
+            for name in imported_names(
+                sources.import_tree(relative.as_posix()), package
+            )
             if banned(name)
         )
     return found
 
 
-class FrontendBoundaryGuardTest(FastTestCase):
+class FrontendBoundaryGuardTest(StaticTestCase):
     """验证游戏后端代码不导入任何 Tk 相关模块，且守卫匹配规则能检出每类禁用导入。"""
 
     def test_backend_imports_no_tk_module(self) -> None:

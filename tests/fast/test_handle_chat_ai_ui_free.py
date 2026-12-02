@@ -9,7 +9,7 @@
 from typing import Any, cast
 
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 from tests.fast.test_ejaculation_services import imports_in
 from tests.ui_free_subprocess import run_ui_free
 

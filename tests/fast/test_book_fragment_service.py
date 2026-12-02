@@ -24,7 +24,7 @@ from Script.Modules.tk_ui import callbacks
 from Script.UI import Panel
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 
 ONE = 9001
 """ 仅含一条摘录的测试书籍编号（9001）。 """

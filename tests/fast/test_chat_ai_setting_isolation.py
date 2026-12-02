@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 
 OPENAI = "OPENAI_API_KEY"
 """ OpenAI API密钥键名常量。 """

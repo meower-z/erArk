@@ -11,7 +11,8 @@
 import ast
 import pathlib
 
-from tests.fast.base import FastTestCase
+from tests.static import sources
+from tests.static.base import StaticTestCase
 from tests.world import ROOT
 
 PLAIN = frozenset(
@@ -175,18 +176,18 @@ def raw_reads(root: ast.expr) -> list[ast.expr]:
     return found
 
 
-def hits_in(source: str, rel: str) -> list[str]:
+def hits_in(tree: ast.Module, rel: str) -> list[str]:
     """
     一份源码里的问题
     Keyword arguments:
-    source -- 源码
+    tree -- 源码的语法树
     rel -- 显示用的文件名
     Return arguments:
     list -- 每处一行：文件、行号与读取的代码
     """
     found = {
         (node.lineno, ast.unparse(node))
-        for root in text_roots(ast.parse(source))
+        for root in text_roots(tree)
         for node in raw_reads(root)
     }
     return [f"{rel}:{line} {code}" for line, code in sorted(found)]
@@ -201,11 +202,11 @@ def scanned() -> list[str]:
     out = []
     for path in sorted((pathlib.Path(ROOT) / "Script").rglob("*.py")):
         rel = path.relative_to(ROOT).as_posix()
-        out += hits_in(path.read_text(encoding="utf-8-sig"), rel)
+        out += hits_in(sources.tree(rel), rel)
     return out
 
 
-class StatDisplayTest(FastTestCase):
+class StatDisplayTest(StaticTestCase):
     """连续数值变成文字前经过 shown()"""
 
     def test_no_raw_stat_text(self) -> None:
@@ -246,7 +247,7 @@ class StatDisplayTest(FastTestCase):
             ]
         )
         self.assertEqual(
-            hits_in(source, "x.py"),
+            hits_in(ast.parse(source), "x.py"),
             [
                 "x.py:1 c.hit_point",
                 "x.py:2 c.status_data[3]",

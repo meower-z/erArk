@@ -24,7 +24,7 @@ from Script.Modules.gameplay_resolution import ui_hooks, working
 from Script.Modules.tk_ui import callbacks
 from Script.UI.Moudle import draw, rich_text_draw
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 
 TARGET = 1
 """ 测试使用的目标角色编号（1）。 """
