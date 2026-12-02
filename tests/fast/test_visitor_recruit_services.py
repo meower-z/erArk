@@ -18,13 +18,13 @@ from Script.Core import get_text
 from Script.Design import basement, game_time, instuct_judege
 from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, diplomacy, facility
-from Script.Modules.domains import flags, npc_template, recruit, roster, visitor
+from Script.Modules.domains import flags, recruit, roster, visitor
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
 from Script.Modules.gameplay_resolution import recruit_service, visitor_service
 from Script.Modules.gameplay_resolution import working
 from Script.UI.Moudle import draw
-from tests import kernel_data
+from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 
 _ = get_text._
@@ -106,15 +106,14 @@ class ServiceCase(FastTestCase):
     """招募与访客服务测试基类，准备测试角色、工作集缓冲区及提示与成就记录桩。"""
 
     def setUp(self) -> None:
-        """创建博士与五名非女儿测试角色，开启工作集缓冲区，替换 ui_hooks._notices 并打桩成就结算函数。"""
+        """模板表换成五个合成模板，创建博士与这五名测试角色，开启工作集缓冲区，替换 ui_hooks._notices 并打桩成就结算函数。"""
         super().setUp()
         kernel_data.written(warehouse.start, {})
         self.world.chara(0, "博士")
-        self.ids = sorted(
-            cid
-            for cid, tem in npc_template.table().items()
-            if cid and tem.Mother_id == 0 and tem.AdvNpc < 9000
-        )[:5]
+        self.ids = [npc_templates.STAND_IN + index for index in range(5)]
+        self.enterContext(
+            npc_templates.only(*map(npc_templates.template, self.ids))
+        )
         for index, cid in enumerate(self.ids):
             self.world.chara(cid, f"角色{index}")
         self.enterContext(working.based_on(core.state()))
@@ -395,11 +394,8 @@ class TkCallbackTest(FastTestCase):
         """
         kernel_data.written(warehouse.start, {})
         self.world.chara(0, "博士")
-        cid = min(
-            cid
-            for cid, tem in npc_template.table().items()
-            if cid and tem.Mother_id == 0 and tem.AdvNpc < 9000
-        )
+        cid = npc_templates.STAND_IN
+        self.enterContext(npc_templates.only(npc_templates.template(cid)))
         self.world.chara(cid, "新干员")
         self.enterContext(working.based_on(core.state()))
         roster.discard(cid)

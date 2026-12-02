@@ -22,6 +22,7 @@ from Script.Modules.gameplay_resolution import debug_chara_view as view_svc
 from Script.Modules.gameplay_resolution import debug_world_service as world
 from Script.Modules.gameplay_resolution import talk_test_service as talk_test
 from Script.Modules.gameplay_resolution import working
+from tests import npc_templates
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
 
@@ -186,7 +187,8 @@ class WorldEditTest(DebugCase):
     """验证 debug_world_service 的全局与玩家调试修改及索引解析。"""
 
     def test_global_edits(self) -> None:
-        """验证全局变量页资源、待确认招募、派对、进度与名册修改。"""
+        """验证全局变量页资源、待确认招募、派对、进度与名册修改；全干员列表按模板表列出，模板表换成测试干员的合成模板。"""
+        self.enterContext(npc_templates.only(npc_templates.template(NPC)))
         added: list[int] = []
         for key, value in ((3, 11), (4, 22), (5, 44), (9, 7)):
             self.assertTrue(world.edit_global(key, None, value, added.append))

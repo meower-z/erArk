@@ -7,7 +7,7 @@ from Script.Core import constant
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, h_meters
 from Script.Modules.domains import hypnosis, identity, modes, needs
-from Script.Modules.domains import npc_template, player_collection
+from Script.Modules.domains import player_collection
 from Script.Modules.domains import playthrough, relations, roster
 from Script.Modules.gameplay_resolution import new_round_inherit_service
 from Script.Modules.gameplay_resolution import new_round_service as svc
@@ -99,18 +99,17 @@ TABLES = {
 
 
 class NewRoundCase(FastTestCase):
-    """多周目服务测试基类，准备博士与三名非初始模板干员。"""
+    """多周目服务测试基类，模板表换成三个合成模板，准备博士与这三名干员。"""
 
     def setUp(self) -> None:
-        """初始化测试角色并为前两名干员授予陷落天赋。"""
+        """模板表换成三个合成模板（重建给每个模板建一遍角色），初始化测试角色并为前两名干员授予陷落天赋。"""
         super().setUp()
+        advs = range(npc_templates.STAND_IN, npc_templates.STAND_IN + 3)
+        self.enterContext(
+            npc_templates.only(*map(npc_templates.template, advs))
+        )
         self.world.chara(0, "博士")
-        first = constant.first_NPC_adv_set
-        self.a, self.b, self.c = [
-            cid
-            for cid, tem in sorted(npc_template.table().items())
-            if cid and tem.AdvNpc not in first
-        ][:3]
+        self.a, self.b, self.c = advs
         for cid in (self.a, self.b, self.c):
             self.world.chara(cid, f"干员{cid}")
         with kernel_data.writing():
@@ -230,14 +229,6 @@ class ChoicesTest(NewRoundCase):
 
 class RebuildTest(NewRoundCase):
     """新周目状态重建与异常快照校验测试。"""
-
-    def setUp(self) -> None:
-        """模板表换成三个合成模板后再准备博士与三名干员：重建给每个模板建一遍角色。"""
-        advs = range(npc_templates.STAND_IN, npc_templates.STAND_IN + 3)
-        self.enterContext(
-            npc_templates.only(*map(npc_templates.template, advs))
-        )
-        super().setUp()
 
     def rebuild(self, levels: tuple[int, ...]) -> tuple[str, dict[int, int]]:
         """写入旧周目测试数据并重置状态后执行重建。"""

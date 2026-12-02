@@ -27,6 +27,7 @@ from Script.Kernel import core
 from Script.Modules.gameplay_resolution import actions, debug_world_service
 from Script.Modules.gameplay_resolution import system_setting_service
 from Script.Modules.save_load import settings
+from tests import npc_templates
 from tests.fast.base import FastTestCase
 
 START = game_time.to_game_time(datetime.datetime(2020, 12, 22, 10, 0))
@@ -51,7 +52,8 @@ class SettingsTestCase(FastTestCase):
     """设置文件在临时目录，全局对象每个测试重新建，内核只载入设置插件"""
 
     def setUp(self) -> None:
-        """复原小世界，换上临时的 settings.json"""
+        """模板表先换成一个合成模板（复原小世界时口上版本按模板表建），再复原小世界，换上临时的 settings.json"""
+        self.enterContext(npc_templates.only(npc_templates.template()))
         super().setUp()
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.path = os.path.join(folder, "settings.json")

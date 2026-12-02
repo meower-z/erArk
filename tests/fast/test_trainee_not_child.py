@@ -17,7 +17,7 @@ from Script.Modules.gameplay_resolution import working
 from Script.UI.Panel import gift_panel
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
-from tests import chara_abilities as ca, kernel_data
+from tests import chara_abilities as ca, kernel_data, talk_rows
 from Script.Modules.domains import relations
 
 CHILD = 102
@@ -32,6 +32,8 @@ GROWTH_RESUME_DRUG = 41
 """ 成长继续药 """
 HUNGRY_POINT = 230
 """ 饥饿值：满值 240 的 80% 以上 """
+CHILD_CHAT_PREMISE = "sys_0&t_hunger_ge_80&t_child_or_loli_1"
+""" 只给饥饿幼女的通用聊天口上的前提，与 data/talk/daily/chat/chat.csv 里这类口上的前提相同 """
 PANEL_WIDTH = 100
 """ 礼物面板的绘制宽度 """
 
@@ -95,7 +97,12 @@ class TraineeNotChildTest(FastTestCase):
         }
 
     def test_child_chat_talk_only_for_child(self) -> None:
-        """挂着 t_child_or_loli_1 的聊天口上：女儿是幼女时整条前提成立，是学员时不成立"""
+        """挂着 t_child_or_loli_1 的聊天口上（口上表换成一句这样的合成口上）：女儿是幼女时整条前提成立，是学员时不成立"""
+        self.enterContext(
+            talk_rows.only(
+                talk_rows.row("chat", "肚子饿了", premise=CHILD_CHAT_PREMISE)
+            )
+        )
         self.set_stage(CHILD)
         self.assertTrue(
             self.child_chat_talk(), "女儿是幼女时，这类口上的整条前提成立"

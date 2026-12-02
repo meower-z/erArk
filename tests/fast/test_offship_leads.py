@@ -20,7 +20,7 @@ from Script.Design import basement, game_time
 from Script.Kernel import core
 from Script.Modules.domains import chara_life, economy, flags, identity
 from Script.Modules.domains import location, production, recruit, roster
-from Script.Modules.domains import facility, npc_template, visitor
+from Script.Modules.domains import facility, visitor
 from Script.Modules.gameplay_resolution import agriculture_service
 from Script.Modules.gameplay_resolution import assembly_service, recruit_service
 from Script.Modules.gameplay_resolution import roster_lifecycle_service
@@ -30,7 +30,7 @@ from Script.Modules.gameplay_resolution import working
 from Script.Test.Static_Check.check_registry import get_all_checks
 from Script.UI.Panel import recruit_panel
 from tests import chara_abilities as ca
-from tests import kernel_data
+from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 
 ASSEMBLY_LEAD = 1
@@ -112,15 +112,12 @@ class OffshipLeadTest(FastTestCase):
 
     def candidate(self) -> int:
         """
-        创建一名不在编的可招募测试角色，并断言其位于可招募名单中
+        模板表换成一个合成模板，按它创建一名不在编的可招募测试角色，并断言其位于可招募名单中
         Return arguments:
         int -- 新建可招募角色的编号
         """
-        free = min(
-            cid
-            for cid, tem in npc_template.table().items()
-            if cid not in STAFF and tem.Mother_id == 0 and tem.AdvNpc < 9000
-        )
+        free = npc_templates.STAND_IN
+        self.enterContext(npc_templates.only(npc_templates.template(free)))
         self.world.chara(free, "候选")
         roster.discard(free)
         self.assertIn(
