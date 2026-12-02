@@ -28,7 +28,7 @@ UI_FREE_RUN = """
 import contextlib, io
 from Script.Config import map_config
 with contextlib.redirect_stdout(io.StringIO()):
-    map_config.init_map_data()
+    map_config.init_map_data(edges=False)
 from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, first_record, identity
@@ -100,6 +100,22 @@ with working.based_on(core.state()):
     payload["candidates"] = svc.exam_candidates()
 """
 """ 在无界面子进程中执行体检服务与体检报告各主要入口的测试脚本。 """
+
+
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_resouce,
+    game_config.load_experience,
+    game_config.load_item,
+    game_config.load_race,
+    game_config.load_birthplace,
+    game_config.load_sex_tem,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_physical_exam_setting,
+    game_config.load_achievement,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
 
 
 class ExamCase(FastTestCase):
@@ -409,7 +425,7 @@ class UiFreeRunTest(FastTestCase):
         """
         cls.error = ""
         try:
-            cls.child = run_ui_free(UI_FREE_RUN, boot=True)
+            cls.child = run_ui_free(UI_FREE_RUN, boot=TABLES)
         except RuntimeError as error:
             cls.error = str(error)
             cls.child = ChildRun({}, [], [])

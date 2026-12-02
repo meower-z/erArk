@@ -6,6 +6,7 @@
 用例验证运行期间未触碰受拦截模块，并核对两天结算的提示记录、访客入编与食物数量。
 """
 
+from Script.Config import game_config
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import BLOCKED, ChildRun, run_ui_free
 
@@ -26,7 +27,7 @@ from Script.System.Education_System import semester_handle
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 events = []
 ui_hooks.on_notice(lambda text, **options: events.append([text, options]))
 opened = game_config.config_facility_open
@@ -108,6 +109,39 @@ START = notice("\n已过24点，开始结算各种数据\n\n")
 """update_new_day 开头预期发出的跨天开始提示记录项。"""
 
 
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_behavior_effect_data,
+    game_config.load_entertainment,
+    game_config.load_facility,
+    game_config.load_facility_effect,
+    game_config.load_facility_open,
+    game_config.load_resouce,
+    game_config.load_experience,
+    game_config.load_medical_body_system,
+    game_config.load_medical_severity,
+    game_config.load_medical_complication,
+    game_config.load_medical_hospital_level,
+    game_config.load_juel,
+    game_config.load_race,
+    game_config.load_birthplace,
+    game_config.load_nation,
+    game_config.load_restaurant,
+    game_config.load_recipes,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_official_event,
+    game_config.load_product_formula,
+    game_config.load_physical_exam_setting,
+    game_config.load_assistant_services,
+    game_config.load_achievement,
+    game_config.load_supply_strategy,
+    game_config.load_power_generation,
+    game_config.load_power_storage,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
+
+
 class PastDaySettleUiFreeTest(FastTestCase):
     """验证 past_day_settle.update_new_day 在无界面子进程中完成周日与周一结算的测试类。"""
 
@@ -117,7 +151,7 @@ class PastDaySettleUiFreeTest(FastTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         """
-        调用父类类级准备，并以 boot=True 与 blocked=BLOCKED - {"Script.Settle"} 调用 run_ui_free 执行 NEW_DAYS。
+        调用父类类级准备，并以 boot=TABLES 与 blocked=BLOCKED - {"Script.Settle"} 调用 run_ui_free 执行 NEW_DAYS。
         运行结果存入 cls.child。
         子进程非零退出时由 run_ui_free 抛出 RuntimeError。
         Return arguments:
@@ -125,7 +159,7 @@ class PastDaySettleUiFreeTest(FastTestCase):
         """
         super().setUpClass()
         cls.child = run_ui_free(
-            NEW_DAYS, boot=True, blocked=BLOCKED - {"Script.Settle"}
+            NEW_DAYS, boot=TABLES, blocked=BLOCKED - {"Script.Settle"}
         )
 
     def test_touches_no_blocked_module(self) -> None:

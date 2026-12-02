@@ -14,6 +14,7 @@ import datetime
 import types
 from unittest import mock
 
+from Script.Config import game_config
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, identity, needs, pregnancy
@@ -35,7 +36,8 @@ SOFT_EGG_RACE = 11
 """ 测试使用的无壳卵生种族编号（11）。 """
 UI_FREE_RUN = """
 import datetime
-from Script.Config import map_config, normal_config
+from types import SimpleNamespace
+from Script.Config import game_config, map_config, normal_config
 from Script.Design import attr_calculation, game_time, talk
 from Script.Modules.domains import abilities, activity, identity, pregnancy
 from Script.Modules.domains import relations, roster, warehouse
@@ -46,8 +48,17 @@ from Script.System.Pregnancy_System import pregnancy_handle
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 normal_config.system_setting = attr_calculation.get_system_setting_zero()
+for bid, premises in (
+    ("born", {"high_1", "CVP_A1_T|104_G_0"}),
+    ("postpartum", {"high_1", "CVP_A1_T|104_G_0"}),
+    ("soft_egg_born", {"high_1"}),
+):
+    game_config.config_talk[bid] = SimpleNamespace(
+        behavior_id=bid, adv_id=0, context="{Name}\\\\n" + bid)
+    game_config.config_talk_data_by_chara_adv[bid] = {0: {1: [bid]}}
+    game_config.config_talk_premise_data[bid] = premises
 real_check = talk.must_show_talk_check
 shown = []
 def check(cid):
@@ -95,6 +106,29 @@ payload["shown"] = shown
 payload["asked"] = asked
 """
 """ 在无界面子进程中验证未登记报错、真实必显对话检查、生产与无壳卵孵化及隔离的脚本源码。 """
+
+
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_behavior_effect_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_tem,
+    game_config.load_clothing_type,
+    game_config.load_resouce,
+    game_config.load_experience,
+    game_config.load_first_record_special,
+    game_config.load_item,
+    game_config.load_juel,
+    game_config.load_race,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_chara_setting,
+    game_config.load_system_setting,
+    game_config.load_assistant_services,
+    game_config.load_body_manage_requirement,
+    game_config.load_achievement,
+}
+""" 子进程载入的配置表：子进程读到的表及依赖的表；口上只用片段里的三条合成口上，不载入口上表。 """
 
 
 class BornCase(FastTestCase):
@@ -313,7 +347,7 @@ class UiFreeTest(FastTestCase):
         验证无界面子进程中未登记报错、胎生与无壳卵孵化结果及零界面模块加载。
         同时验证真实 talk.must_show_talk_check 依次消费必显队列并清零对应二段行为。
         """
-        child = run_ui_free(UI_FREE_RUN, boot=True)
+        child = run_ui_free(UI_FREE_RUN, boot=TABLES)
         self.assertEqual(
             child.payload,
             {

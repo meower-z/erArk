@@ -15,7 +15,7 @@ SCENARIO = """
 import contextlib, io
 from Script.Config import map_config
 with contextlib.redirect_stdout(io.StringIO()):
-    map_config.init_map_data()
+    map_config.init_map_data(edges=False)
 from Script.Core import constant
 from Script.Design import attr_calculation, game_time, map_handle
 from Script.Kernel import core
@@ -109,6 +109,14 @@ with working.based_on(core.state()):
 """ 在无界面子进程中构造测试数据并调用怀孕总览服务各公开入口的脚本。 """
 
 
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_talent_type_data,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
+
+
 class PregnancyOverviewServiceTest(FastTestCase):
     """怀孕总览服务的规则、文案与无界面导入隔离测试。"""
 
@@ -118,7 +126,7 @@ class PregnancyOverviewServiceTest(FastTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         """启动无界面子进程执行测试场景并保存运行结果与受限导入记录。"""
-        cls.child = run_ui_free(SCENARIO, boot=True)
+        cls.child = run_ui_free(SCENARIO, boot=TABLES)
         cls.out = cls.child.payload
 
     def test_ui_free(self) -> None:

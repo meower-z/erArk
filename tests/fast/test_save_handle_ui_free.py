@@ -52,7 +52,7 @@ if payload["error"] is None:
 
     for tem in (npc_templates.template(TextColor="#5a9bd5"), npc_templates.template(4212)):
         character_config.character_tem_list[tem.AdvNpc] = tem
-    map_config.init_map_data()
+    map_config.init_map_data(edges=False)
     kernel_data.reset_clock(start_time(), {})
     calls = []
     ui_hooks.on_notice(lambda text, **options: calls.append(text.strip()))
@@ -98,6 +98,39 @@ MARKS = frozenset({"styles", DETECT, OLD_IDS, REPLACE, REPLACED, COLOR})
 """ LoadUiFreeTest.marks 保留的样式变更与五条预期提示标记集合。 """
 
 
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_book_data,
+    game_config.load_book_type,
+    game_config.load_character_state_data,
+    game_config.load_clothing_tem,
+    game_config.load_clothing_type,
+    game_config.load_entertainment,
+    game_config.load_facility,
+    game_config.load_facility_open,
+    game_config.load_resouce,
+    game_config.load_experience,
+    game_config.load_font_data,
+    game_config.load_medical_body_system,
+    game_config.load_medical_severity,
+    game_config.load_medical_complication,
+    game_config.load_medical_hospital_level,
+    game_config.load_item,
+    game_config.load_juel,
+    game_config.load_race,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_chara_setting,
+    game_config.load_system_setting,
+    game_config.load_ai_chat_setting,
+    game_config.load_physical_exam_setting,
+    game_config.load_assistant_services,
+    game_config.load_confinement_training_setting,
+    game_config.load_body_manage_requirement,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
+
+
 class LoadUiFreeTest(FastTestCase):
     """无界面子进程中的 save_handle.install_save 隔离与回调顺序测试。"""
 
@@ -108,13 +141,13 @@ class LoadUiFreeTest(FastTestCase):
     def setUpClass(cls) -> None:
         """
         调用父类类级准备并经 run_ui_free 执行 LOADS，将结果保存到 cls.child。
-        子进程以 boot=True 启动，并采用 BLOCKED - {"Script.Settle"} 作为拦截集合。
+        子进程以 boot=TABLES 启动，并采用 BLOCKED - {"Script.Settle"} 作为拦截集合。
         Return arguments:
         None -- 无返回值
         """
         super().setUpClass()
         cls.child = run_ui_free(
-            LOADS, boot=True, blocked=BLOCKED - {"Script.Settle"}
+            LOADS, boot=TABLES, blocked=BLOCKED - {"Script.Settle"}
         )
 
     def marks(self, case: str) -> list[str]:

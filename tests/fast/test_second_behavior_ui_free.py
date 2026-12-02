@@ -12,6 +12,7 @@ import importlib
 import inspect
 import re
 
+from Script.Config import game_config
 from Script.Core import constant, constant_effect
 from Script.Core.constant.SecondBehavior import SecondBehavior
 from Script.Modules.gameplay_resolution import orgasm_ids
@@ -99,6 +100,18 @@ with working.based_on(core.state()):
 """在无界面子进程中初始化角色 0 与 1、执行二段行为登记与结算并将结果写入 payload 的代码片段。"""
 
 
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_behavior_effect_data,
+    game_config.load_experience,
+    game_config.load_first_record_special,
+    game_config.load_juel,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+}
+""" 子进程载入的配置表：子进程读到的表及依赖的表；片段里的必显行为没有口上，不载入口上表。 """
+
+
 class OrgasmIdsTest(FastTestCase):
     """部位绝顶行为标识解析与部位状态映射测试。"""
 
@@ -159,7 +172,7 @@ class SecondBehaviorUiFreeTest(FastTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         """通过 run_ui_free 启动轻量后端并执行 BLOCKED_RUN，将子进程结果保存为本测试类共享数据。"""
-        cls.child = run_ui_free(BLOCKED_RUN, boot=True)
+        cls.child = run_ui_free(BLOCKED_RUN, boot=TABLES)
         cls.out = cls.child.payload
 
     def test_no_ui_or_settle_loaded(self) -> None:

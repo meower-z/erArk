@@ -8,6 +8,7 @@
 from typing import cast
 from unittest import mock
 
+from Script.Config import game_config
 from Script.Core import constant
 from Script.Modules.domains import activity, npc_template
 from Script.Modules.gameplay_resolution import new_round_service as svc
@@ -18,8 +19,10 @@ from tests.ui_free_subprocess import run_ui_free
 
 CHILD_RUN = """
 from Script.Config import character_config, game_config, map_config
-character_config.init_character_tem_data()
-map_config.init_map_data()
+from tests import npc_templates
+tem = npc_templates.template()
+character_config.character_tem_list[tem.AdvNpc] = tem
+map_config.init_map_data(edges=False)
 from Script.Core import get_text
 from Script.Kernel import core
 from Script.Modules.domains import identity, npc_template, playthrough
@@ -64,12 +67,51 @@ payload["fallen"] = fallen
 """ 在无界面子进程中构造旧周目状态并执行 kernel_state.new_round 的脚本源码。 """
 
 
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_tem,
+    game_config.load_clothing_type,
+    game_config.load_entertainment,
+    game_config.load_collection_bonus_data,
+    game_config.load_facility,
+    game_config.load_facility_effect,
+    game_config.load_facility_open,
+    game_config.load_resouce,
+    game_config.load_experience,
+    game_config.load_medical_body_system,
+    game_config.load_medical_severity,
+    game_config.load_medical_complication,
+    game_config.load_medical_hospital_level,
+    game_config.load_item,
+    game_config.load_juel,
+    game_config.load_race,
+    game_config.load_birthplace,
+    game_config.load_nation,
+    game_config.load_restaurant,
+    game_config.load_recipes,
+    game_config.load_talent_type_data,
+    game_config.load_first_bonus,
+    game_config.load_chara_setting,
+    game_config.load_system_setting,
+    game_config.load_physical_exam_setting,
+    game_config.load_assistant_services,
+    game_config.load_confinement_training_setting,
+    game_config.load_body_manage_requirement,
+    game_config.load_world_setting,
+    game_config.load_new_round_inherit,
+    game_config.load_vehicle,
+    game_config.load_achievement,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
+
+
 class NewRoundResetUiFreeTest(FastTestCase):
     """新周目重置在无界面子进程中独立运行的隔离测试。"""
 
     def test_new_round_reset_runs_without_ui(self) -> None:
         """验证无界面子进程执行新周目重置时不加载禁用模块，且周目、报告、成就、设定与名册均正确。"""
-        child = run_ui_free(CHILD_RUN, boot=True)
+        child = run_ui_free(CHILD_RUN, boot=TABLES)
         self.assertEqual((child.loaded, child.attempted), ([], []))
         payload = child.payload
         self.assertEqual(payload["round"], 2)

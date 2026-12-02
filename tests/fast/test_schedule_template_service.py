@@ -69,6 +69,15 @@ def width(text: str) -> int:
     )
 
 
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_entertainment,
+    game_config.load_facility_open,
+    game_config.load_talent_type_data,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
+
+
 class TemplateCase(FastTestCase):
     """初始化含主角与七名孩子角色的工作缓冲测试基类。"""
 
@@ -249,7 +258,7 @@ class UiFreeRunTest(FastTestCase):
         """启动隔离子进程执行全部公开服务入口并缓存结果。"""
         super().setUpClass()
         try:
-            cls.child = run_ui_free(UI_FREE_RUN, boot=True)
+            cls.child = run_ui_free(UI_FREE_RUN, boot=TABLES)
         except RuntimeError as error:
             cls.error = str(error)
             cls.child = ChildRun({}, [], [])
