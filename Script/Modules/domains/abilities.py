@@ -7,7 +7,14 @@
 读版本 16 之前的存档时，adopt_old_save 把角色对象上的四张表搬进这四个键。
 """
 
-from collections.abc import Iterator, Mapping, MutableMapping
+from collections.abc import (
+    ItemsView,
+    Iterator,
+    KeysView,
+    Mapping,
+    MutableMapping,
+    ValuesView,
+)
 from types import MappingProxyType
 from typing import Any, cast
 
@@ -113,12 +120,19 @@ class Table(MutableMapping[int, int]):
         working.change(self._who, self._key, "drop", (str(tid),))
 
     def __iter__(self) -> Iterator[int]:
-        """依次给出此刻表里的编号"""
-        return iter([int(tid) for tid in self._raw()])
+        """惰性依次给出此刻表里的编号，不复制整张表"""
+        return map(int, self._raw())
 
     def __len__(self) -> int:
         """此刻表里的项数"""
         return len(self._raw())
+
+    def __contains__(self, tid: object) -> bool:
+        """表里有编号为 tid 的项时为 True"""
+        return (
+            type(tid) is int
+            or (isinstance(tid, int) and not isinstance(tid, bool))
+        ) and str(tid) in self._raw()
 
     def __repr__(self) -> str:
         """角色id、键名与此刻表里的内容"""
@@ -132,17 +146,17 @@ class Table(MutableMapping[int, int]):
         """
         return {int(tid): value for tid, value in self._raw().items()}
 
-    def keys(self) -> Any:
-        """此刻的编号，取自副本，之后的写入不改变它"""
-        return self.copy().keys()
+    def keys(self) -> KeysView[int]:
+        """表里编号的惰性视图，遍历时不复制整张表"""
+        return _KeysView(self)
 
-    def items(self) -> Any:
-        """此刻的 (编号, 数值)，取自副本，之后的写入不改变它"""
-        return self.copy().items()
+    def items(self) -> ItemsView[int, int]:
+        """表里 (编号, 数值) 的惰性视图，遍历时不复制整张表"""
+        return _ItemsView(self)
 
-    def values(self) -> Any:
-        """此刻的数值，取自副本，之后的写入不改变它"""
-        return self.copy().values()
+    def values(self) -> ValuesView[int]:
+        """表里数值的惰性视图，遍历时不复制整张表"""
+        return _ValuesView(self)
 
     def merge(self, values: Mapping[int, int]) -> None:
         """
@@ -161,6 +175,81 @@ class Table(MutableMapping[int, int]):
         """
         table = {str(tid): value for tid, value in values.items()}
         working.change(self._who, self._key, "replace", table)
+
+
+class _KeysView(KeysView[int]):
+    """Table.keys 的惰性只读视图，直接映射底层冻结映射的键而不经过 Python 生成器"""
+
+    __slots__ = ("_table",)
+
+    def __init__(self, table: Table) -> None:
+        """
+        指向 table 的键视图
+        Keyword arguments:
+        table -- 所属的能力、经验、宝珠或素质表
+        """
+        super().__init__(table)
+        self._table = table
+
+    def __iter__(self) -> Iterator[int]:
+        """惰性依次给出此刻表里的编号"""
+        return map(int, self._table._raw())
+
+
+class _ItemsView(ItemsView[int, int]):
+    """Table.items 的惰性只读视图，直接遍历底层冻结映射而不复制整张表"""
+
+    __slots__ = ("_table",)
+
+    def __init__(self, table: Table) -> None:
+        """
+        指向 table 的键值对视图
+        Keyword arguments:
+        table -- 所属的能力、经验、宝珠或素质表
+        """
+        super().__init__(table)
+        self._table = table
+
+    def __contains__(self, item: object) -> bool:
+        """item 为表里存在的 (int 编号, 数值) 时为 True"""
+        if not isinstance(item, tuple) or len(item) != 2:
+            return False
+        tid, value = item
+        if type(tid) is not int and (
+            not isinstance(tid, int) or isinstance(tid, bool)
+        ):
+            return False
+        raw = self._table._raw()
+        key = str(tid)
+        return key in raw and raw[key] == value
+
+    def __iter__(self) -> Iterator[tuple[int, int]]:
+        """惰性依次给出此刻表里的 (编号, 数值)"""
+        raw = self._table._raw()
+        return zip(map(int, raw), raw.values(), strict=True)
+
+
+class _ValuesView(ValuesView[int]):
+    """Table.values 的惰性只读视图，直接遍历底层冻结映射的值而不复制整张表"""
+
+    __slots__ = ("_table",)
+
+    def __init__(self, table: Table) -> None:
+        """
+        指向 table 的值视图
+        Keyword arguments:
+        table -- 所属的能力、经验、宝珠或素质表
+        """
+        super().__init__(table)
+        self._table = table
+
+    def __contains__(self, value: object) -> bool:
+        """value 在此刻表的值里时为 True"""
+        return value in self._table._raw().values()
+
+    def __iter__(self) -> Iterator[int]:
+        """惰性依次给出此刻表里的数值"""
+        return iter(self._table._raw().values())
 
 
 def ability(cid: int, game: core.GameState | None = None) -> Table:
