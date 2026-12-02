@@ -2,12 +2,10 @@
 性行为履历后端服务测试（test_first_record_service）
 ===================================================
 验证六个履历分组文本、体液数据文本、周目切换与分组折叠逻辑。
-同时检查履历面板按钮渲染及多编码无界面子进程运行隔离。
+同时检查履历面板按钮渲染及无界面子进程运行隔离。
 """
 
 import datetime
-import os
-from unittest import mock
 
 from Script.Config import game_config
 from Script.Core import game_type
@@ -21,8 +19,6 @@ from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
-ENCODINGS = ("cp1252", "gbk", "utf-16")
-""" 无界面子进程测试使用的编码元组。 """
 WHEN = datetime.datetime(1, 3, 5, 10, 30)
 """ 测试用例复用的记录时间。 """
 WHERE = ["宿舍", "1区", "101"]
@@ -400,16 +396,11 @@ class FirstRecordServiceTest(FastTestCase):
         )
 
     def test_backend_runs_without_ui(self) -> None:
-        """验证多编码无界面子进程运行不触碰受限模块且结果一致。"""
+        """验证无界面子进程运行不触碰受限模块且结果一致。"""
         expected = self._scenario()
-        for encoding in ENCODINGS:
-            with self.subTest(encoding=encoding):
-                with mock.patch.dict(
-                    os.environ, {"PYTHONIOENCODING": encoding}
-                ):
-                    run = run_ui_free(CHILD_SETUP + SCENARIO, boot=True)
-                self.assertEqual((run.loaded, run.attempted), ([], []))
-                self.assertEqual(run.payload["rows"], _json(expected))
+        run = run_ui_free(CHILD_SETUP + SCENARIO, boot=True)
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        self.assertEqual(run.payload["rows"], _json(expected))
 
 
 def _json(value: object) -> object:

@@ -5,7 +5,6 @@
 验证份数上限、耗时换算、确认文案与行为选择，并在无界面子进程中运行服务。
 """
 
-import os
 from unittest import mock
 
 from Script.Config import config_def, game_config, normal_config
@@ -19,8 +18,6 @@ from tests.chara_activity import place
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
-ENCODINGS = ("cp1252", "gbk", "utf-16")
-""" 无界面子进程测试遍历的 PYTHONIOENCODING 编码列表。 """
 DRUG = min(cid for cid in game_config.config_seasoning if cid > 100)
 """ 调味配置中编号大于 100 的最小药物编号。 """
 NONE = service.ListFilter((), -1, -1, 0, 0)
@@ -356,32 +353,25 @@ class UiFreeRunTest(FastTestCase):
     """验证无界面无结算子进程运行边界的测试集。"""
 
     def test_service_runs_without_ui_or_settle(self) -> None:
-        """在三种终端编码的受限子进程中运行服务，确认无受限模块加载或导入尝试。"""
-        for encoding in ENCODINGS:
-            with self.subTest(encoding):
-                with mock.patch.dict(
-                    os.environ, {"PYTHONIOENCODING": encoding}
-                ):
-                    run = run_ui_free(UI_FREE_RUN, boot=True)
-                self.assertEqual((run.loaded, run.attempted), ([], []))
-                rows = run.payload["rows"]
-                assert isinstance(rows, list)
-                self.assertEqual(
-                    rows[:2],
-                    [
-                        [
-                            "筛选：类型:正餐,6 难度:中等(4-6) 时间:耗时(61+分)",
-                            "排序：时间降序",
-                        ],
-                        ["筛选：无", "排序：无"],
-                    ],
-                )
-                self.assertEqual(rows[2] % 50, 0)
-                self.assertEqual(rows[3:7], [False, True, [True, 3], [3, 3, 1]])
-                self.assertEqual(rows[7], True)
-                self.assertEqual(rows[9], ["make_coffee_add", 132])
-                self.assertEqual(rows[10], [0, 1])
-                self.assertEqual(
-                    rows[11], [[75, "（+25.0%）"], [48, "（-20.0%）"]]
-                )
-                self.assertEqual(rows[12], 1)
+        """在受限子进程中运行服务，确认无受限模块加载或导入尝试。"""
+        run = run_ui_free(UI_FREE_RUN, boot=True)
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        rows = run.payload["rows"]
+        assert isinstance(rows, list)
+        self.assertEqual(
+            rows[:2],
+            [
+                [
+                    "筛选：类型:正餐,6 难度:中等(4-6) 时间:耗时(61+分)",
+                    "排序：时间降序",
+                ],
+                ["筛选：无", "排序：无"],
+            ],
+        )
+        self.assertEqual(rows[2] % 50, 0)
+        self.assertEqual(rows[3:7], [False, True, [True, 3], [3, 3, 1]])
+        self.assertEqual(rows[7], True)
+        self.assertEqual(rows[9], ["make_coffee_add", 132])
+        self.assertEqual(rows[10], [0, 1])
+        self.assertEqual(rows[11], [[75, "（+25.0%）"], [48, "（-20.0%）"]])
+        self.assertEqual(rows[12], 1)

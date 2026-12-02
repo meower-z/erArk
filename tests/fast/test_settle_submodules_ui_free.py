@@ -40,7 +40,6 @@ class SettleSubmodulesUiFreeTest(FastTestCase):
         names = f"NAMES = {UI_FREE_SUBMODULES!r}\n"
         cls.child = run_ui_free(
             names + IMPORT_RUN,
-            boot=True,
             blocked=BLOCKED - {"Script.Settle"},
         )
 

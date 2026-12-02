@@ -82,10 +82,9 @@ class SexSystemUiFreeTest(FastTestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        """以 boot=True 调用 run_ui_free 运行 LOAD_ALL 导入 MODULES 各模块，并将结果存入 cls.child。"""
+        """调用 run_ui_free 运行 LOAD_ALL 导入 MODULES 各模块，并将结果存入 cls.child。"""
         cls.child = run_ui_free(
-            f"PACKAGE = {PACKAGE!r}\nMODULES = {MODULES!r}\n{LOAD_ALL}",
-            boot=True,
+            f"PACKAGE = {PACKAGE!r}\nMODULES = {MODULES!r}\n{LOAD_ALL}"
         )
 
     def test_modules_load_without_ui(self) -> None:

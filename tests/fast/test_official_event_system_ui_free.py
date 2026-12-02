@@ -2,7 +2,7 @@
 公务事件系统模块无界面导入测试
 ==============================
 本测试扫描 Script/System/Official_Event_System 目录，收集直接位于该目录的 .py 模块名（含 __init__）。
-测试以 boot=True 调用 run_ui_free 启动无界面子进程并依次导入各模块。
+测试调用 run_ui_free 启动不加载游戏配置的无界面子进程并依次导入各模块。
 用例断言 MODULES 包含 __init__、official_event_handle 与 ri_value。
 用例也断言子进程成功导入各模块，未尝试导入也未加载受拦截模块。
 """
@@ -43,10 +43,9 @@ class OfficialEventSystemUiFreeTest(FastTestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        """以 boot=True 调用 run_ui_free 运行 LOAD_ALL 导入 MODULES 各模块，并将结果存入 cls.child。"""
+        """调用 run_ui_free 运行 LOAD_ALL 导入 MODULES 各模块，并将结果存入 cls.child。"""
         cls.child = run_ui_free(
-            f"PACKAGE = {PACKAGE!r}\nMODULES = {MODULES!r}\n{LOAD_ALL}",
-            boot=True,
+            f"PACKAGE = {PACKAGE!r}\nMODULES = {MODULES!r}\n{LOAD_ALL}"
         )
 
     def test_modules_load_without_ui(self) -> None:

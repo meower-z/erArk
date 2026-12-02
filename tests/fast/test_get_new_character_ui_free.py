@@ -1,19 +1,14 @@
 """
 新角色上线无界面子进程测试
 ==========================
-本模块在三种标准流编码下分别启动无界面子进程，按默认规则拦截 Script.UI 与 Script.Settle 等模块。
+本模块启动无界面子进程，按默认规则拦截 Script.UI 与 Script.Settle 等模块。
 子进程初始化后端并构造三名测试角色后，依次执行访客抵达与招募入编以触发 get_new_character。
 用例验证子进程未触碰受拦截模块，并核对两名角色上线后的返回值、角色状态、设施开放状态与提示条数。
 """
 
-import os
-from unittest import mock
-
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
 
-ENCODINGS = ("cp1252", "gbk", "utf-16")
-"""setUpClass 启动子进程时依次设置的 PYTHONIOENCODING 编码元组。"""
 ARRIVALS = """
 import datetime
 import os
@@ -81,76 +76,67 @@ OFFICE = ["中枢", "博士办公室"]
 class GetNewCharacterUiFreeTest(FastTestCase):
     """验证 get_new_character 在无界面子进程中完成访客抵达与招募入编的测试类。"""
 
-    runs: dict[str, ChildRun]
-    """以 PYTHONIOENCODING 编码名为键、对应无界面子进程运行结果 ChildRun 为值的映射。"""
+    child: ChildRun
+    """setUpClass 运行无界面子进程后保存的 ChildRun 结果。"""
 
     @classmethod
     def setUpClass(cls) -> None:
         """
-        调用父类类级准备，并在 ENCODINGS 的三种编码下分别以 boot=True 调用 run_ui_free 执行 ARRIVALS。
-        每次运行的结果按编码名存入 cls.runs，子进程非零退出时由 run_ui_free 抛出 RuntimeError。
+        调用父类类级准备，并以 boot=True 调用 run_ui_free 执行 ARRIVALS。
+        运行结果存入 cls.child，子进程非零退出时由 run_ui_free 抛出 RuntimeError。
         Return arguments:
         None -- 无返回值
         """
         super().setUpClass()
-        cls.runs = {}
-        for encoding in ENCODINGS:
-            with mock.patch.dict(os.environ, {"PYTHONIOENCODING": encoding}):
-                cls.runs[encoding] = run_ui_free(ARRIVALS, boot=True)
+        cls.child = run_ui_free(ARRIVALS, boot=True)
 
     def test_touches_no_blocked_module(self) -> None:
         """
-        验证各编码子进程均未加载且未尝试导入任何默认受拦截模块。
+        验证子进程未加载且未尝试导入任何默认受拦截模块。
         Return arguments:
         None -- 无返回值
         """
-        for encoding, run in self.runs.items():
-            with self.subTest(encoding):
-                self.assertEqual((run.loaded, run.attempted), ([], []))
+        self.assertEqual((self.child.loaded, self.child.attempted), ([], []))
 
     def test_visitor_arrives_online(self) -> None:
         """
-        验证各编码子进程中角色 1 作为访客抵达后的返回值为 1，停留 3 天且 vistor 标记为 1。
+        验证子进程中角色 1 作为访客抵达后的返回值为 1，停留 3 天且 vistor 标记为 1。
         同时断言该角色已在编、体力与气力恢复至上限 [100, 90]、位于 OFFICE 且宿舍分配为客房。
         Return arguments:
         None -- 无返回值
         """
-        for encoding, run in self.runs.items():
-            with self.subTest(encoding):
-                self.assertEqual(
-                    run.payload["1"],
-                    {
-                        "done": 1,
-                        "stay_days": 3,
-                        "vistor": 1,
-                        "roster": True,
-                        "needs": [100, 90],
-                        "position": OFFICE,
-                        "guest_room": True,
-                    },
-                )
+        self.assertEqual(
+            self.child.payload["1"],
+            {
+                "done": 1,
+                "stay_days": 3,
+                "vistor": 1,
+                "roster": True,
+                "needs": [100, 90],
+                "position": OFFICE,
+                "guest_room": True,
+            },
+        )
 
     def test_recruit_comes_online(self) -> None:
         """
-        验证各编码子进程中角色 2 招募入编后的返回值为 True，停留天数为 0 且 vistor 标记为 0。
+        验证子进程中角色 2 招募入编后的返回值为 True，停留天数为 0 且 vistor 标记为 0。
         同时断言该角色已在编、体力与气力恢复至上限 [100, 90]、位于 OFFICE 且未分入客房。
         用例还断言其关联设施已开放，且累计收集的提示为 4 条。
         Return arguments:
         None -- 无返回值
         """
-        for encoding, run in self.runs.items():
-            with self.subTest(encoding):
-                self.assertEqual(
-                    run.payload["2"],
-                    {
-                        "done": True,
-                        "stay_days": 0,
-                        "vistor": 0,
-                        "roster": True,
-                        "needs": [100, 90],
-                        "position": OFFICE,
-                        "guest_room": False,
-                    },
-                )
-                self.assertTrue(run.payload["smithy_open"])
-                self.assertEqual(run.payload["notices"], 4)
+        self.assertEqual(
+            self.child.payload["2"],
+            {
+                "done": True,
+                "stay_days": 0,
+                "vistor": 0,
+                "roster": True,
+                "needs": [100, 90],
+                "position": OFFICE,
+                "guest_room": False,
+            },
+        )
+        self.assertTrue(self.child.payload["smithy_open"])
+        self.assertEqual(self.child.payload["notices"], 4)

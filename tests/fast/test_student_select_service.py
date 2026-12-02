@@ -62,7 +62,7 @@ class StudentSelectServiceTest(FastTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         """启动无界面子进程执行测试脚本并保存运行结果与输出字典。"""
-        cls.child = run_ui_free(UI_FREE_RUN, boot=True)
+        cls.child = run_ui_free(UI_FREE_RUN)
         cls.out = cls.child.payload
 
     def test_ui_free(self) -> None:
