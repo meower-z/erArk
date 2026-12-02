@@ -2,7 +2,8 @@
 
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from tkinter import END, Event
 
 from Script.Config import normal_config
@@ -17,10 +18,14 @@ from Script.Protocol import (
     ImageBatchOp,
     ImageButtonOp,
     ImageOp,
+    NarrativeOp,
     RenderOp,
     StyleDefOp,
     TextOp,
 )
+
+SKETCH_TAG = "sketch style"
+"""试绘测量时临时样式标签名的前缀，含空格因而不会与去掉空格后的协议样式名相同。"""
 
 
 def _timed(key: str, start: float) -> None:
@@ -79,7 +84,7 @@ class Renderer:
                     self._image(asset_id)
                 key, label = "gui.image_create", ""
             case StyleDefOp():
-                self._style(op)
+                self._style(op, op.name.replace(" ", ""))
                 return
             case BgColorOp():
                 self._window.set_background(op.color)
@@ -92,24 +97,45 @@ class Renderer:
         if "\n" in label:
             self.trim()
 
-    def sketch(self, ops: Sequence[TextOp | ImageOp | ImageBatchOp]) -> None:
+    @contextmanager
+    def sketch(self, ops: Sequence[NarrativeOp]) -> Generator[None]:
         """
-        将文本与图片操作直接插入文本框末尾以供高度测量，不绑定悬停提示也不触发旧行裁剪。
+        在上下文内把操作试绘到文本框末尾以供高度测量，退出时删除试绘内容与临时样式标签。
+        每个样式名的最后一次定义写入一个临时标签，作用于本次试绘中该样式的全部文本，不改动全局样式。
 
         参数：
-        ops (Sequence[TextOp | ImageOp | ImageBatchOp]) -- 待试绘的文本与图片渲染操作序列
+        ops (Sequence[NarrativeOp]) -- 待试绘的叙事渲染操作序列
 
-        返回值类型：None
+        返回值类型：Generator[None] -- 试绘内容存在期间的上下文
         """
-        for op in ops:
-            match op:
-                case TextOp():
-                    self._textbox.insert("end", op.text, _tags(op.style))
-                case ImageOp():
-                    self._image(op.asset_id)
-                case ImageBatchOp():
-                    for asset_id in op.asset_ids:
-                        self._image(asset_id)
+        textbox = self._textbox
+        start = textbox.index("end-1c")
+        defs = {
+            op.name.replace(" ", ""): op
+            for op in ops
+            if isinstance(op, StyleDefOp)
+        }
+        styles = {name: f"{SKETCH_TAG} {n}" for n, name in enumerate(defs)}
+        try:
+            for name, op in defs.items():
+                self._style(op, styles[name])
+                if name in textbox.tag_names():
+                    textbox.tag_raise(styles[name], name)
+            for op in ops:
+                match op:
+                    case TextOp():
+                        tags = tuple(styles.get(t, t) for t in _tags(op.style))
+                        textbox.insert("end", op.text, tags)
+                    case ImageOp():
+                        self._image(op.asset_id)
+                    case ImageBatchOp():
+                        for asset_id in op.asset_ids:
+                            self._image(asset_id)
+            yield
+        finally:
+            textbox.delete(start, "end-1c")
+            if styles:
+                textbox.tag_delete(*styles.values())
 
     def clear_screen(self) -> None:
         """
@@ -296,7 +322,7 @@ class Renderer:
             "end", image=image_cache.image_data[asset_id]
         )
 
-    def _style(self, op: StyleDefOp) -> None:
+    def _style(self, op: StyleDefOp, tag: str) -> None:
         modifiers = [
             name
             for name, enabled in (
@@ -307,7 +333,7 @@ class Renderer:
             if enabled
         ]
         self._textbox.tag_configure(
-            op.name.replace(" ", ""),
+            tag,
             foreground=op.fg,
             background=op.bg,
             font=(op.font, op.size, *modifiers),

@@ -1,6 +1,7 @@
 """基于 Tk 文本框实现 `Surface` 协议的画布适配器模块，桥接分页器与主窗口及渲染器。"""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 
 from Script.Frontend.Tk.render import Renderer
 from Script.Frontend.Tk.window import UNREAD, Window
@@ -8,6 +9,7 @@ from Script.Protocol import (
     ClearTarget,
     ImageBatchOp,
     ImageOp,
+    NarrativeOp,
     RenderOp,
     TextOp,
 )
@@ -81,6 +83,30 @@ class TextSurface:
             return True
         return bool(text.dump(UNREAD, "end-1c", image=True))
 
+    def body(self) -> int:
+        """
+        计算未读标记到最后一行可见内容之间的垂直像素跨度，不计末尾空白行。
+        最后一行含可见文本或图片时直接返回 `span()`，否则自末尾向上逐行跳过空白行。
+
+        参数：无
+
+        返回值类型：int -- 不含末尾空白行的未读内容像素高度
+        """
+        text = self._text
+        if text.compare(UNREAD, ">=", "end-1c"):
+            return 0
+        first = _row(text.index(UNREAD))
+        last = _row(text.index("end-1c"))
+        for row in range(last, first - 1, -1):
+            start = UNREAD if row == first else f"{row}.0"
+            if text.get(start, f"{row}.end").strip() or text.dump(
+                start, f"{row}.end", image=True
+            ):
+                if row == last:
+                    return self.span()
+                return self._window.pixels(UNREAD, f"{row + 1}.0")
+        return 0
+
     def measure(self, ops: Sequence[TextOp | ImageOp | ImageBatchOp]) -> int:
         """
         临时关闭滚动条回调并将候选操作试绘到末尾，测量包含该行后的未读总像素高度后再删除试绘内容。
@@ -90,15 +116,30 @@ class TextSurface:
 
         返回值类型：int -- 追加该行后的未读区域总像素高度
         """
+        with self._sketch(ops):
+            return self.span()
+
+    def fit(self, ops: Sequence[NarrativeOp]) -> int:
+        """
+        临时关闭滚动条回调并将整块操作连同块内样式定义试绘到末尾，测量不计末尾空白行的未读高度后删除试绘内容。
+
+        参数：
+        ops (Sequence[NarrativeOp]) -- 待测量的节拍块叙事操作序列
+
+        返回值类型：int -- 追加该块后不含末尾空白行的未读区域像素高度
+        """
+        with self._sketch(ops):
+            return self.body()
+
+    @contextmanager
+    def _sketch(self, ops: Sequence[NarrativeOp]) -> Generator[None]:
         text = self._text
-        start = text.index("end-1c")
         scroll = text.cget("yscrollcommand")
         text.configure(yscrollcommand="")
         try:
-            self._renderer.sketch(ops)
-            return self.span()
+            with self._renderer.sketch(ops):
+                yield
         finally:
-            text.delete(start, "end-1c")
             text.configure(yscrollcommand=scroll)
 
     def draw(self, ops: Sequence[RenderOp]) -> None:
@@ -183,3 +224,7 @@ class TextSurface:
         返回值类型：None
         """
         self._window.root.after_idle(self._settled, gen)
+
+
+def _row(index: str) -> int:
+    return int(index.split(".")[0])

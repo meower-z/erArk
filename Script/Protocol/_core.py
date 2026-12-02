@@ -7,6 +7,7 @@ import dataclasses
 import enum
 import threading
 from abc import abstractmethod
+from collections.abc import Sequence
 from typing import get_args, override
 
 from Script.Protocol.messages import (
@@ -21,6 +22,7 @@ from Script.Protocol.messages import (
     InputText,
     NarrativeChunk,
     NarrativeOp,
+    NarrativePacket,
     PanelChunk,
     PanelMode,
     Pause,
@@ -28,8 +30,10 @@ from Script.Protocol.messages import (
     RenderOp,
     SessionCancelled,
     SkipPauses,
+    StoryPacket,
     SubmitChoice,
     SubmitText,
+    SummaryPacket,
     SyncPanel,
     UiRequest,
     UiResponse,
@@ -122,9 +126,35 @@ class PortCore(UiPort):
 
     @override
     def emit_narrative(self, op: NarrativeOp) -> None:
-        if not isinstance(op, _NARRATIVE_OPS):
-            raise TypeError(f"narrative output cannot carry {op!r}")
+        _narrative((op,))
         self._buffer(NarrativeChunk, op)
+
+    @override
+    def emit_story(
+        self,
+        *,
+        notice: Sequence[NarrativeOp] = (),
+        story: Sequence[NarrativeOp] = (),
+    ) -> None:
+        packet = StoryPacket(
+            self._session_id, 0, _narrative(notice), _narrative(story)
+        )
+        if not (packet.notice or packet.story):
+            raise ValueError("story packet carries neither notice nor story")
+        self._publish_packet(packet)
+
+    @override
+    def emit_summary(self, ops: Sequence[NarrativeOp]) -> None:
+        packet = SummaryPacket(self._session_id, 0, _narrative(ops))
+        if not packet.ops:
+            raise ValueError("summary packet carries no ops")
+        self._publish_packet(packet)
+
+    def _publish_packet(self, packet: NarrativePacket) -> None:
+        with self._cond:
+            self._require_open()
+            self._flush()
+            self._publish(dataclasses.replace(packet, seq=self._next_seq()))
 
     @override
     def emit_panel(self, op: RenderOp) -> None:
@@ -330,6 +360,14 @@ class PortCore(UiPort):
     def _next_request_id(self) -> int:
         self._request_id += 1
         return self._request_id
+
+
+def _narrative(ops: Sequence[NarrativeOp]) -> tuple[NarrativeOp, ...]:
+    packed = tuple(ops)
+    for op in packed:
+        if not isinstance(op, _NARRATIVE_OPS):
+            raise TypeError(f"narrative output cannot carry {op!r}")
+    return packed
 
 
 def _text_fits(request: InputText, response: SubmitText) -> bool:
