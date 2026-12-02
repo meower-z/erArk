@@ -8,8 +8,6 @@
 import ast
 import contextlib
 import io
-import subprocess
-import sys
 from importlib.util import resolve_name
 from pathlib import PurePosixPath
 from unittest import mock
@@ -26,6 +24,7 @@ from tests import chara_abilities
 from tests.chara_activity import aim, behave
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT, banned_imports
+from tests.ui_free_subprocess import run_ui_free
 
 PARTNER = 1
 """ 测试使用的隐奸或露出对象角色编号（1）。 """
@@ -59,25 +58,22 @@ EXPOSED_ORGASMS = (
 )
 """ Second_effect 中四项隐奸高潮暴露效果函数及预期被发现度增量。 """
 BLOCKED_RUN = """
-import importlib.abc, sys
-PANELS = ("Script.UI.Panel",)
-def blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in PANELS)
-class Block(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if blocked(fullname):
-            raise ImportError(fullname)
-sys.meta_path.insert(0, Block())
-from tests.fast.base import FastTestCase
-from tests import kernel_data
-from tests.chara_activity import aim
-from Script.Modules.domains import flags, h_state
+from Script.Config import map_config
+from Script.Modules.domains import flags, h_state, identity, roster
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import hidden_sex_service as service
-case = FastTestCase()
-case.setUp()
+from tests import chara_abilities, chara_data, kernel_data
+from tests.chara_activity import aim, place
+from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
+map_config.init_map_data(edges=False)
+kernel_data.reset_clock(start_time(), {})
 for cid in (0, 1, 2):
-    case.world.chara(cid, str(cid))
+    kernel_data.put(identity.put, identity.Identity(cid, name=str(cid), sex=1))
+    chara_abilities.zero_tables(cid)
+    place(cid, DEFAULT_SCENE)
+    chara_data.seed(cid, STANDARD_OUTFIT)
+    if cid:
+        kernel_data.put(roster.add, cid)
 aim(0, 1)
 seen = []
 hidden_sex_discovered.resolve = lambda cid, flag: seen.append((cid, flag))
@@ -90,10 +86,24 @@ with kernel_data.writing():
     service.settle_discovered(0)
     service.update_exhibiionism_sex_mode()
     mode = flags.get(0, "exhibitionism_sex_mode")
-print(service.get_hidden_level(70)[0], degree, seen, mode)
-print(sorted(name for name in sys.modules if blocked(name)))
+payload["run"] = [service.get_hidden_level(70)[0], degree, seen, mode]
 """
 """ 在拦截面板导入的子进程中运行隐奸结算服务各项函数的测试脚本。 """
+PANEL_PACKAGE = frozenset({"Script.UI.Panel"})
+""" 子进程拦截的面板包 """
+CHILD_TABLES = {
+    game_config.load_abiity_lv_adjust,
+    game_config.load_ability_type_data,
+    game_config.load_behavior,
+    game_config.load_body_manage_requirement,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_experience,
+    game_config.load_hidden_level,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+}
+""" 子进程载入的配置表：片段读到的表 """
 
 
 def imported_modules(source: str | bytes, path: str) -> set[str]:
@@ -446,15 +456,6 @@ class BoundaryTest(FastTestCase):
 
     def test_runs_with_panels_blocked(self) -> None:
         """验证拦截面板模块导入的子进程中隐奸结算服务可正常执行并产出预期结果。"""
-        result = subprocess.run(
-            [sys.executable, "-c", BLOCKED_RUN],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        self.assertEqual(
-            result.stdout.splitlines()[-2:], ["2 60 [(2, True)] 3", "[]"]
-        )
+        run = run_ui_free(BLOCKED_RUN, boot=CHILD_TABLES, blocked=PANEL_PACKAGE)
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        self.assertEqual(run.payload["run"], [2, 60, [[2, True]], 3])

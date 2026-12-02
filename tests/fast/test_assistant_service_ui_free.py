@@ -4,6 +4,7 @@
 验证默认配置与 en_US 语言并开启文本 AI 两种配置下，助理服务五个公开函数在拦截 Script.UI 与 Script.Settle 的子进程中独立运行。
 """
 
+from Script.Config import game_config
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -21,13 +22,15 @@ normal_config.init_normal_config = read_config_en_us
 """ 无界面子进程启动前的配置前置片段映射，键为配置名，值为在 boot_backend 之前改写配置读取的代码。 """
 SERVICE_RUN = """
 from tests.ui_free_subprocess import boot_backend
-boot_backend()
+boot_backend(TABLES)
 from Script.Config import map_config, normal_config
 if normal_config.config_normal.language != "zh_CN":
     normal_config.ai_setting.ai_chat_setting = {key: 1 for key in range(1, 11)}
     normal_config.ai_setting.ai_chat_translator_setting = 2
-map_config.init_map_data()
 from Script.Core import get_text
+language, get_text.now_language = get_text.now_language, "zh_CN"
+map_config.init_map_data(edges=False)
+get_text.now_language = language
 from Script.Design import attr_calculation, map_handle
 from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, flags, identity, modes
@@ -78,36 +81,64 @@ with working.based_on(core.state()):
     svc.repair_follow_flag()
     payload["repaired"] = flags.get(3, "is_follow")
 """
-""" 在无界面子进程中初始化后端与角色 0 至 4，依次执行助理服务五个公开函数并将结果写入 payload 的代码片段。 """
+"""
+在无界面子进程中载入 TABLES 列出的配置表后初始化角色 0 至 4，依次执行助理服务五个公开函数并将结果写入 payload 的代码片段。
+地图按 zh_CN 读入 data 下已有的地图预处理文件：按 en_US 载入会重建地图并改写这些文件。
+"""
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_assistant_services,
+    game_config.load_behavior,
+    game_config.load_behavior_effect_data,
+    game_config.load_experience,
+    game_config.load_facility,
+    game_config.load_facility_effect,
+    game_config.load_facility_open,
+    game_config.load_font_data,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+}
+""" 子进程载入的配置表：两种配置下片段读到的表。配置前置片段须在载入前运行，片段因此按名字表 TABLES 自己载入 """
+
+
+EXPECTED = {
+    "repair": True,
+    "candidates": [1, 2, 3],
+    "appointed": 1,
+    "rejected": 0,
+    "debug": 1,
+    "levels": [False, 1, 1, 1],
+    "cohabit": [True, True],
+    "food": [0, 1, 0, 0],
+    "refused": 1,
+    "replaced": [2, True],
+    "dismissed": 0,
+    "lottery": True,
+    "repaired": 0,
+}
+""" 两种配置下 SERVICE_RUN 都应记下的结果（不含 setting） """
 
 
 class UiFreeRunTest(FastTestCase):
-    """助理服务在屏蔽界面与结算模块的子进程中运行的边界测试。"""
+    """助理服务在屏蔽界面与结算模块的子进程中运行的边界测试；每种配置一个子进程、一个测试。"""
+
+    def assert_runs(self, name: str, setting: list[object]) -> None:
+        """
+        以 SETTINGS[name] 为配置前置片段运行 SERVICE_RUN，验证语言与文本 AI 设置、结果等于 EXPECTED，且未加载也未尝试导入任何受拦截模块。
+        Keyword arguments:
+        name -- str，SETTINGS 中的配置名
+        setting -- list[object]，子进程应记下的 [当前语言, 文本 AI 翻译设置]
+        """
+        tables = sorted(table.__name__ for table in CHILD_TABLES)
+        run = run_ui_free(f"TABLES = {tables!r}\n{SETTINGS[name]}{SERVICE_RUN}")
+        self.assertEqual(run.payload.pop("setting"), setting)
+        self.assertEqual(run.payload, EXPECTED)
+        self.assertEqual((run.loaded, run.attempted), ([], []))
 
     def test_service_runs_without_ui_or_settle(self) -> None:
-        """
-        验证默认配置与 en_US 语言并开启文本 AI 两种配置下，SERVICE_RUN 在子进程中产出相同的预期结果。
-        同时验证两种配置下子进程均未加载也未尝试导入任何受拦截模块。
-        """
-        expected = {
-            "repair": True,
-            "candidates": [1, 2, 3],
-            "appointed": 1,
-            "rejected": 0,
-            "debug": 1,
-            "levels": [False, 1, 1, 1],
-            "cohabit": [True, True],
-            "food": [0, 1, 0, 0],
-            "refused": 1,
-            "replaced": [2, True],
-            "dismissed": 0,
-            "lottery": True,
-            "repaired": 0,
-        }
-        settings = {"default": ["zh_CN", 0], "en_US_ai_on": ["en_US", 2]}
-        for name, prelude in SETTINGS.items():
-            with self.subTest(name):
-                run = run_ui_free(prelude + SERVICE_RUN)
-                self.assertEqual(run.payload.pop("setting"), settings[name])
-                self.assertEqual(run.payload, expected)
-                self.assertEqual((run.loaded, run.attempted), ([], []))
+        """验证默认配置下 SERVICE_RUN 在子进程中产出预期结果且无受拦截导入。"""
+        self.assert_runs("default", ["zh_CN", 0])
+
+    def test_service_runs_in_english_with_text_ai(self) -> None:
+        """验证 en_US 语言并开启文本 AI 时 SERVICE_RUN 产出与默认配置相同的结果且无受拦截导入。"""
+        self.assert_runs("en_US_ai_on", ["en_US", 2])

@@ -6,11 +6,7 @@
 
 from collections.abc import Callable
 import importlib
-import json
-from pathlib import Path
-import subprocess
-import sys
-from typing import Any
+from typing import Any, cast
 from unittest import mock
 
 from Script.Config import game_config
@@ -26,6 +22,7 @@ from Script.Modules.gameplay_resolution import roster_lifecycle_service as svc
 from Script.System.Field_Commission_System import field_commission_function
 from tests import kernel_data
 from tests.fast.base import FastTestCase
+from tests.ui_free_subprocess import run_ui_free
 
 ASSISTANT, PRISONER, DIPLOMAT, ENVOY = 1, 2, 3, 4
 """ 四个测试用干员角色编号：助理、囚犯、离任外交官与到任外交官。 """
@@ -64,37 +61,39 @@ ON_LINE = {
     "target": ASSISTANT,
 }
 """ 角色上线后各观测字段的预期快照。 """
-BLOCKED_RUN = """
-import importlib.abc, json, sys
-BLOCKED = {roots!r}
-def is_blocked(name):
-    return any(
-        name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if is_blocked(fullname):
-            raise ImportError(fullname)
-sys.meta_path.insert(0, Blocker())
-{body}
-print(json.dumps([{result}, sorted(n for n in sys.modules if is_blocked(n))]))
-"""
-""" 在独立子进程拦截指定模块前缀并输出结果与命中列表的脚本模板。 """
-BLOCKED = tuple(
+BLOCKED = frozenset(
     "Script.UI Script.Settle Script.System.Instruct_System.handle_instruct"
     " Script.Core.flow_handle Script.Core.io_init Script.Core.game_init"
     " Script.Frontend Script.Modules.tk_ui tkinter _tkinter PIL.ImageTk".split()
 )
-""" 子进程导入与运行测试共用的界面、结算包、流程初始化、前端与 Tk 拦截模块前缀元组。 """
-UI_FREE_BOOT = """
+""" 子进程导入与运行测试共用的界面、结算包、流程初始化、前端与 Tk 拦截模块前缀集合。 """
+UI_FREE_RUN = """
+from Script.Config import map_config
 from tests import kernel_data, world
+map_config.init_map_data(edges=False)
 loaded = world.MinimalWorld.__new__(world.MinimalWorld)
-loaded._boot(); loaded._snapshot()
 loaded.reset = lambda: (
-    kernel_data.reset_clock(world.start_time(), loaded._data), world.seed_everything())
+    kernel_data.reset_clock(world.start_time(), {}), world.seed_everything())
 world.MinimalWorld._loaded = loaded
 from tests.fast import test_roster_lifecycle_service as case
+payload["result"] = [case.run_lifecycle(), case.run_callers()]
 """
-""" 跳过界面绘制静默的无界面测试世界初始化脚本，用于运行期全量拦截子进程。 """
+""" 运行期全量拦截子进程的脚本：放好只有地图与开局时钟、不经 MinimalWorld 载入的测试世界，再导入本模块执行生命周期与越狱抵达两条路径。 """
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_achievement,
+    game_config.load_assistant_services,
+    game_config.load_birthplace,
+    game_config.load_body_manage_requirement,
+    game_config.load_body_part,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_resouce,
+    game_config.load_talent_type_data,
+}
+""" 运行期子进程载入的配置表：两条路径读到的表 """
 SERVICES = "roster_lifecycle_service, navigation_service, prison_service"
 """ 导入隔离测试加载的三个无界面后端服务名列表。 """
 
@@ -193,31 +192,17 @@ def run_callers() -> dict[str, Any]:
 class FreshProcessTest(FastTestCase):
     """独立子进程模块隔离与无结算包运行测试类。"""
 
-    def run_blocked(self, roots: tuple, body: str, result: str) -> Any:
-        """在子进程以指定拦截前缀执行 BLOCKED_RUN 脚本，并解析标准输出末行 JSON。"""
-        script = BLOCKED_RUN.format(roots=roots, body=body, result=result)
-        done = subprocess.run(
-            [sys.executable, "-c", script],
-            cwd=Path(__file__).resolve().parents[2],
-            capture_output=True,
-            check=False,
-            text=True,
-            timeout=300,
-        )
-        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
-        return json.loads(done.stdout.splitlines()[-1])
-
     def test_imports_load_no_ui_or_settle(self) -> None:
-        """在子进程按 BLOCKED 拦截导入三项无界面服务，断言导入成功且无拦截模块加载。"""
+        """在子进程按 BLOCKED 拦截导入三项无界面服务，断言导入成功且无拦截模块加载或尝试导入。"""
         body = f"from Script.Modules.gameplay_resolution import {SERVICES}"
-        self.assertEqual(self.run_blocked(BLOCKED, body, "0"), [0, []])
+        run = run_ui_free(body, blocked=BLOCKED)
+        self.assertEqual((run.loaded, run.attempted), ([], []))
 
     def test_lifecycle_and_callers_run_without_settle(self) -> None:
         """在全量拦截 BLOCKED 的无界面子进程中执行生命周期与越狱抵达路径，校验字段与打断且无拦截加载。"""
-        result = "[case.run_lifecycle(), case.run_callers()]"
-        report, loaded = self.run_blocked(BLOCKED, UI_FREE_BOOT, result)
-        self.assertEqual(loaded, [])
-        lifecycle, callers = report
+        run = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES, blocked=BLOCKED)
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        lifecycle, callers = cast(list[Any], run.payload["result"])
         off, on = lifecycle["off"], lifecycle["on"]
         self.assertEqual({key: off[key] for key in OFF_LINE}, OFF_LINE)
         self.assertEqual({key: on[key] for key in ON_LINE}, ON_LINE)

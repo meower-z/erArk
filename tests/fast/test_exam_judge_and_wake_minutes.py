@@ -8,6 +8,7 @@ assistant_service.minutes_to_wake 的跨日与边界分钟计算，
 
 import datetime
 
+from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import game_time
 from Script.Modules.gameplay_resolution import assistant_service
@@ -18,8 +19,6 @@ from tests.ui_free_subprocess import run_ui_free
 _ = get_text._
 
 UI_FREE_RUN = """
-from tests.ui_free_subprocess import boot_backend
-boot_backend()
 import datetime
 from Script.Modules.gameplay_resolution import assistant_service
 from Script.Modules.gameplay_resolution import physical_exam_service
@@ -31,6 +30,8 @@ start = datetime.datetime(2024, 3, 10, 23, 30)
 payload["wake"] = assistant_service.minutes_to_wake(start, (6, 0))
 """
 """在无界面子进程中调用 check_judge 与 minutes_to_wake 的测试脚本。"""
+CHILD_TABLES = {game_config.load_behavior}
+""" 子进程载入的配置表：check_judge 读的行为表 """
 
 
 def at(month: int, day: int, hour: int, minute: int) -> datetime.datetime:
@@ -101,7 +102,7 @@ class UiFreeTest(FastTestCase):
 
     def test_rules_run_without_ui(self) -> None:
         """验证两项规则在阻断界面导入的子进程中无受限导入且返回正确结果。"""
-        child = run_ui_free(UI_FREE_RUN)
+        child = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES)
         self.assertEqual(child.attempted, [])
         self.assertEqual(child.loaded, [])
         self.assertEqual(child.payload["judge"], ["", _("初级骚扰")])

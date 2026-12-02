@@ -9,6 +9,7 @@
 
 from unittest import mock
 
+from Script.Config import game_config
 from Script.Core import flow_handle
 from Script.Kernel import core
 from Script.Modules.domains import action_info, chara_profile, flags, roster
@@ -29,10 +30,8 @@ SLEEP = "plan_to_sleep_time"
 SEEDED = {WAKE: [7, 45], SLEEP: [21, 35]}
 """ 用于预置玩家非默认早晚安预定时间的映射（早安 7:45、晚安 21:35）。 """
 RULES_RUN = """
-from tests.ui_free_subprocess import boot_backend
-boot_backend()
 from Script.Config import map_config
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 from Script.Kernel import core
 from Script.Modules.domains import action_info, chara_profile, flags, identity
 from Script.Modules.domains import relations, roster
@@ -75,6 +74,17 @@ with working.based_on(core.state()):
     payload["cleared"] = chara_profile.nick_name_to_pl(1)
 """
 """ 无界面子进程执行的测试代码片段，依次调用跟随、预定时间与角色设置规则。 """
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_assistant_services,
+    game_config.load_body_manage_requirement,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+}
+""" 子进程载入的配置表：片段读到的表 """
 
 
 class RulesCase(FastTestCase):
@@ -264,7 +274,7 @@ class UiFreeRunTest(FastTestCase):
 
     def test_rules_run_without_ui_or_settle(self) -> None:
         """校验无界面子进程运行 RULES_RUN 结果正确且无受禁导入。"""
-        child = run_ui_free(RULES_RUN)
+        child = run_ui_free(RULES_RUN, boot=CHILD_TABLES)
         self.assertEqual(
             child.payload,
             {

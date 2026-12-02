@@ -10,8 +10,6 @@
 
 import datetime
 import json
-import subprocess
-import sys
 from typing import Any
 from unittest import mock
 
@@ -25,7 +23,7 @@ from Script.Settle import default as settle_default
 from Script.System.Instruct_System import handle_instruct
 from Script.UI.Panel import group_sex_panel
 from tests.fast.base import FastTestCase
-from tests.ui_boundary import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 MOVED = (
     "group_sex_settle",
@@ -366,29 +364,24 @@ class CallerTest(TemplateCase):
 
 
 BLOCKED_RUN = """
-import importlib.abc, json, sys
-
-BLOCKED = ("Script.UI.Panel",)
-
-class Block(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if any(fullname == b or fullname.startswith(b + ".") for b in BLOCKED):
-            raise ImportError(fullname)
-        return None
-
-sys.meta_path.insert(0, Block())
-from tests import kernel_data
-from tests.fast import WORLD
+from Script.Config import map_config
 from Script.Core import constant
 from Script.Kernel import core
-from Script.Modules.domains import modes, warehouse
+from Script.Modules.domains import identity, modes, roster
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.gameplay_resolution import group_sex_service as s
-
-WORLD.reset()
-kernel_data.written(warehouse.start, {})
+from tests import chara_abilities, chara_data, kernel_data
+from tests.chara_activity import place
+from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
+map_config.init_map_data(edges=False)
+kernel_data.reset_clock(start_time(), {})
 for cid in range(4):
-    WORLD.chara(cid, str(cid))
+    kernel_data.put(identity.put, identity.Identity(cid, name=str(cid), sex=1))
+    chara_abilities.zero_tables(cid)
+    place(cid, DEFAULT_SCENE)
+    chara_data.seed(cid, STANDARD_OUTFIT)
+    if cid:
+        kernel_data.put(roster.add, cid)
 with working.based_on(core.state()):
     modes.set_group_sex(True)
     s.group_sex_settle(0, 1, "kiss_h")
@@ -401,10 +394,25 @@ with working.based_on(core.state()):
     out.append(sorted(s.count_group_sex_character_list()))
     constant.behavior_id_to_instruct_id["kiss_h"] = "I_kiss_h"
     out.append(s.get_status_id_list_from_group_sex_body_part("mouth"))
-out.append(sorted(m for m in sys.modules if m.startswith(BLOCKED)))
-print(json.dumps(out))
+payload["out"] = out
 """
-"""在子进程中屏蔽界面面板与群交面板后导入并运行群交模板服务的验证脚本源码。"""
+"""在屏蔽 Script.UI.Panel 的子进程中导入并运行群交模板服务的验证脚本源码。"""
+PANEL_PACKAGE = frozenset({"Script.UI.Panel"})
+""" 子进程拦截的面板包 """
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_behavior,
+    game_config.load_body_item,
+    game_config.load_body_manage_requirement,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_experience,
+    game_config.load_instruct_config,
+    game_config.load_item,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+}
+""" 子进程载入的配置表：片段读到的表 """
 
 
 class ImportBoundaryTest(FastTestCase):
@@ -412,17 +420,10 @@ class ImportBoundaryTest(FastTestCase):
 
     def test_service_runs_with_panels_blocked(self) -> None:
         """验证屏蔽 Script.UI.Panel 与 group_sex_panel 的子进程可运行全部六个服务函数且不加载被屏蔽模块。"""
-        result = subprocess.run(
-            [sys.executable, "-c", BLOCKED_RUN],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        run = run_ui_free(BLOCKED_RUN, boot=CHILD_TABLES, blocked=PANEL_PACKAGE)
+        self.assertEqual((run.loaded, run.attempted), ([], []))
         self.assertEqual(
-            json.loads(result.stdout.splitlines()[-1]),
+            run.payload["out"],
             [
                 ["handjob", "kiss_h"],
                 [[[1], "kiss_h"], [[2, 3], "handjob"]],
@@ -431,6 +432,5 @@ class ImportBoundaryTest(FastTestCase):
                 True,
                 [1, 3],
                 ["kiss_h"],
-                [],
             ],
         )

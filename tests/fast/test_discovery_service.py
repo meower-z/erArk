@@ -4,11 +4,10 @@
 验证发现行动的排队、开始时调用 hidden_sex_discovered.resolve，以及拦截面板导入时的运行。
 """
 
-import subprocess
-import sys
 from collections.abc import Callable, Mapping
 from unittest import mock
 
+from Script.Config import game_config
 from Script.Core import constant
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
@@ -16,41 +15,52 @@ from Script.Modules.gameplay_resolution import hidden_sex_service, intent
 from Script.Modules.gameplay_resolution import npc_starters, plan_queue
 from tests import kernel_data
 from tests.fast.base import FastTestCase
-from tests.ui_boundary import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 FINDER = 2
 """ 发现者的测试角色编号。 """
 SEEN = intent.Intent(behavior_id=constant.Behavior.SHARE_BLANKLY, minutes=1)
 """ 传给开始函数的占位行动意图，被测函数不读取其字段。 """
 BLOCKED_RUN = """
-import importlib.abc, sys
-PANELS = ("Script.UI.Panel",)
-def blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in PANELS)
-class Block(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if blocked(fullname):
-            raise ImportError(fullname)
-sys.meta_path.insert(0, Block())
-from tests.fast.base import FastTestCase
-from tests import kernel_data
+from Script.Config import map_config
 from Script.Kernel import core
+from Script.Modules.domains import identity, roster
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import hidden_sex_service as service
 from Script.Modules.gameplay_resolution import intent, npc_starters, plan_queue
-case = FastTestCase()
-case.setUp()
+from tests import chara_abilities, chara_data, kernel_data
+from tests.chara_activity import place
+from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
+map_config.init_map_data(edges=False)
+kernel_data.reset_clock(start_time(), {})
 for cid in (0, 2):
-    case.world.chara(cid, str(cid))
+    kernel_data.put(identity.put, identity.Identity(cid, name=str(cid), sex=1))
+    chara_abilities.zero_tables(cid)
+    place(cid, DEFAULT_SCENE)
+    chara_data.seed(cid, STANDARD_OUTFIT)
+    if cid:
+        kernel_data.put(roster.add, cid)
 seen = []
 hidden_sex_discovered.resolve = lambda cid, flag: seen.append((cid, flag))
 kernel_data.written(npc_starters.see_h, 2, intent.Intent(behavior_id="wait", minutes=1))
 act = plan_queue.queue_head("2").value
 service.start_discovery(2, intent.Intent(**act.action_data))
-print(act.action_id, act.action_id in core._actions, seen)
-print(sorted(name for name in sys.modules if blocked(name)))
+payload["started"] = [act.action_id, act.action_id in core._actions, seen]
 """
 """ 在拦截面板模块导入的子进程中运行目睹H排队与发现行动开始的测试脚本。 """
+PANEL_PACKAGE = frozenset({"Script.UI.Panel"})
+""" 子进程拦截的面板包 """
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_body_manage_requirement,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_experience,
+    game_config.load_font_data,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+}
+""" 子进程载入的配置表：片段读到的表 """
 
 
 class PlanDiscoveryTest(FastTestCase):
@@ -125,16 +135,9 @@ class StartDiscoveryTest(FastTestCase):
         验证在拦截面板导入的子进程中，目睹H能排入并开始发现行动、调用发现选择结算，
         且不载入被拦截的面板模块。
         """
-        result = subprocess.run(
-            [sys.executable, "-c", BLOCKED_RUN],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        run = run_ui_free(BLOCKED_RUN, boot=CHILD_TABLES, blocked=PANEL_PACKAGE)
+        self.assertEqual((run.loaded, run.attempted), ([], []))
         self.assertEqual(
-            result.stdout.splitlines()[-2:],
-            ["gameplay_resolution.Discovery True [(2, False)]", "[]"],
+            run.payload["started"],
+            ["gameplay_resolution.Discovery", True, [[2, False]]],
         )
