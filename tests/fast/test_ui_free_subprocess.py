@@ -7,6 +7,7 @@
 import os
 from unittest import mock
 
+from Script.Config import game_config
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ROOT, run_ui_free
 
@@ -19,6 +20,13 @@ payload["behaviors"] = len(game_config.config_behavior_must_settle_cid_list) > 0
 payload["characters"] = len(core.state().characters)
 """
 """后端启动后检查必结行为配置非空且内核角色数为 0 的子进程代码片段。"""
+TABLE_BOOT_RUN = """
+from Script.Config import game_config
+payload["talents"] = len(game_config.config_talent) > 0
+payload["behaviors"] = len(game_config.config_behavior_must_settle_cid_list)
+payload["talk"] = len(game_config.config_talk)
+"""
+"""只载入天赋表启动后，检查天赋表非空、必结行为表与口上表为空的子进程代码片段。"""
 CHINESE_RUN = """
 import os
 import sys
@@ -78,6 +86,16 @@ class UiFreeSubprocessTest(FastTestCase):
         self.assertEqual((run.loaded, run.attempted), ([], []))
         self.assertEqual(run.payload, {"behaviors": True, "characters": 0})
         self.assertEqual(data_files(), before)
+
+    def test_table_boot_loads_only_named_tables(self) -> None:
+        """验证 boot 给出载入函数集合时子进程只载入这些配置表，不读口上，且无受限导入。"""
+        run = run_ui_free(
+            TABLE_BOOT_RUN, boot={game_config.load_talent_type_data}
+        )
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        self.assertEqual(
+            run.payload, {"talents": True, "behaviors": 0, "talk": 0}
+        )
 
     def test_chinese_payload_survives_child_stdio_encodings(self) -> None:
         """验证在 cp1252、gbk 与 utf-16 编码下，中文结果不受文件描述符 1 输出干扰并准确回传。"""

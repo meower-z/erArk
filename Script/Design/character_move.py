@@ -1,6 +1,7 @@
 """角色移动：主角寻路、通用角色移动控制、撤销移动计划与移动到私密房间的结算"""
 
 from dataclasses import dataclass
+from Script.Config import map_config
 from Script.Core import constant, get_text
 from Script.Design import map_handle, update
 from Script.Modules.domains import action_info, activity, flags, inventory, plan
@@ -233,14 +234,13 @@ def character_move(
     # target_scene_data = constant.scene_data[target_scene_str]
     # if character_data.name == "阿米娅":
     #     print(f"debug 阿米娅，now_position_str = {now_position_str},target_scene_str = {target_scene_str}")
+    edges = map_config.scene_path_edge()
     if (
-        now_position_str not in map_handle.scene_path_edge
-        or target_scene_str not in map_handle.scene_path_edge[now_position_str]
+        now_position_str not in edges
+        or target_scene_str not in edges[now_position_str]
     ):
         return "null", [], [], 0
-    now_path_data = map_handle.scene_path_edge[now_position_str][
-        target_scene_str
-    ]
+    now_path_data = edges[now_position_str][target_scene_str]
     access_type = "open"
     # 如果已经到门前了，则判断目标场景是否可进入，不可进入则输出原因
     if now_path_data[0] == target_scene:

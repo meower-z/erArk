@@ -11,9 +11,6 @@ from Script.Modules.gameplay_resolution import ui_hooks
 
 scene_path_edge_path = os.path.join("data", "ScenePath")
 """ 寻路路径配置文件路径 """
-# 值是 [本次移动到的位置, 移动耗时] 两项列表，两项类型不同，故不写元素类型
-scene_path_edge: dict[str, dict[str, list]] = {}
-""" 寻路路径 """
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -475,10 +472,9 @@ def judge_follow_player_into_scene(
     return False
 
 
-def init_scene_edge_path_data() -> None:
-    """初始化全部地图寻路数据"""
-    global scene_path_edge
-    scene_path_edge = {}
+def init_scene_edge_path_data() -> dict[str, dict[str, list]]:
+    """算出全部场景间的寻路路径，写入 ScenePath 并返回"""
+    scene_path_edge: dict[str, dict[str, list]] = {}
     for now_position_str in constant.scene_data:
         scene_path_edge[now_position_str] = {}
         # 忽略大地图
@@ -523,6 +519,7 @@ def init_scene_edge_path_data() -> None:
             ]
     with open(scene_path_edge_path, "w", encoding="utf-8") as path_edge_file:
         json.dump(scene_path_edge, path_edge_file)
+    return scene_path_edge
 
 
 def difference_map_move(

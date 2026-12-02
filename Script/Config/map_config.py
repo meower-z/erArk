@@ -24,11 +24,23 @@ all_place_data_path = os.path.join("data", "PlaceData")
 """ 预处理的所有地点数据路径 """
 all_map_data_path = os.path.join("data", "MapData")
 """ 预处理的所有地图数据路径 """
+_scene_path_edge: dict[str, dict[str, list]] | None = None
+""" 寻路路径：起点 -> 终点 -> [本次移动到的位置, 移动耗时]，两项类型不同故不写元素类型；None 表示还没读入 """
 
 
-def init_map_data() -> None:
+def scene_path_edge() -> dict[str, dict[str, list]]:
+    """取寻路路径，还没读入时先从 ScenePath 读入"""
+    global _scene_path_edge
+    if _scene_path_edge is None:
+        _scene_path_edge = json_handle.load_json(scene_path_edge_path)
+    return _scene_path_edge
+
+
+def init_map_data(edges: bool = True) -> None:
     """载入地图和场景数据：场景名与地图名经过翻译，三个 pickle 预处理文件在数据之后记着写出它们时的游戏语言；
-    四个预处理文件齐全且三个记的都是当前语言时读入它们，否则由 data/map 重建并写出"""
+    四个预处理文件齐全且三个记的都是当前语言时读入它们，否则由 data/map 重建并写出。
+    edges 为 False 时不读寻路路径 ScenePath，留到第一次调用 scene_path_edge 时再读"""
+    global _scene_path_edge
     pickle_paths: tuple[str, str, str] = (
         all_scene_data_path,
         all_map_data_path,
@@ -51,7 +63,9 @@ def init_map_data() -> None:
         constant.scene_data = loaded[all_scene_data_path]
         constant.map_data = loaded[all_map_data_path]
         constant.place_data = loaded[all_place_data_path]
-        map_handle.scene_path_edge = json_handle.load_json(scene_path_edge_path)
+        _scene_path_edge = None
+        if edges:
+            scene_path_edge()
     else:
         load_dir_now(map_data_path)
         built: tuple[
@@ -63,7 +77,7 @@ def init_map_data() -> None:
             with open(path, "wb") as built_file:
                 pickle.dump(built_data, built_file)
                 pickle.dump(get_text.now_language, built_file)
-        map_handle.init_scene_edge_path_data()
+        _scene_path_edge = map_handle.init_scene_edge_path_data()
 
 
 def load_dir_now(data_path: str) -> None:

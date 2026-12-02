@@ -37,14 +37,13 @@ normal_config.init_normal_config()
 normal_config.config_normal.language = sys.argv[2]
 from Script.Config import map_config
 from Script.Core import constant
-from Script.Design import map_handle
 
 map_config.init_map_data()
 print(json.dumps({
     "scene_names": {k: v.scene_name for k, v in constant.scene_data.items()},
     "map_names": {k: v.map_name for k, v in constant.map_data.items()},
     "place_and_path_sha256": hashlib.sha256(json.dumps(
-        [constant.place_data, map_handle.scene_path_edge], sort_keys=True
+        [constant.place_data, map_config.scene_path_edge()], sort_keys=True
     ).encode()).hexdigest(),
 }))
 """

@@ -9,7 +9,7 @@ npc_action_choice 选出的行动：状态机交回的计划
 
 from typing import Any, cast
 
-from Script.Config import normal_config
+from Script.Config import map_config, normal_config
 from Script.Core import constant, get_text
 from Script.Design import character_move, map_handle
 from Script.Kernel import core
@@ -201,7 +201,7 @@ def route_minutes(character_id: int, target_scene: list) -> int:
     scene_str = map_handle.get_map_system_path_str_for_list(scene)
     if (
         normal_config.config_normal.language != "zh_CN"
-        and scene_str not in map_handle.scene_path_edge
+        and scene_str not in map_config.scene_path_edge()
     ):
         scene = [
             (

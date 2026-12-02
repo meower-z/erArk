@@ -1,6 +1,7 @@
 """游戏配置数据的存放与载入：从 data.json 等 json 文件读取各类配置，整理成按 cid 及各种分类索引的字典"""
 
 import os
+from collections.abc import Callable, Collection
 from Script.Config import config_def
 from Script.Core import json_handle, get_text, game_type
 
@@ -335,10 +336,6 @@ config_event_status_data_by_chara_adv: dict[str, dict] = {}
 各个状态下事件列表
 状态id:角色adv:事件id列表
 """
-config_event_target: dict[str, game_type.Target] = {}
-""" 目标配置数据 """
-config_event_effect_target_data: dict[int, set] = {}
-""" 能达成效果的目标集合 """
 config_sleep_level: dict[int, config_def.Sleep_Level] = {}
 """ 睡眠等级数据 """
 config_drunk_level: dict[int, config_def.Drunk_Level] = {}
@@ -498,31 +495,23 @@ config_instruct_by_id: dict[str, int] = {}
 
 
 def load_data_json() -> None:
-    """载入data.json、character.json与ui_text.json内配置数据"""
-    global config_data, character_data, ui_text_data, character_talk_data
-    global character_event_data, talk_common_data, cook_question_data, official_event_data
+    """载入data.json、character.json与ui_text.json内配置数据；口上、事件、题库与公务事件的 json 由各自的载入函数读入"""
+    global config_data, character_data, ui_text_data
     config_data = json_handle.load_json(data_path)
     character_data = json_handle.load_json(character_path)
     ui_text_data = json_handle.load_json(ui_text_path)
-    character_talk_data = json_handle.load_json(character_talk_path)
-    character_event_data = json_handle.load_json(character_event_path)
-    talk_common_data = json_handle.load_json(talk_common_path)
-    # 兼容旧构建产物：若独立题库文件缺失，则按空题库处理
-    if os.path.exists(cook_question_path):
-        cook_question_data = json_handle.load_json(cook_question_path)
-    else:
-        cook_question_data = {}
-    # 兼容旧构建产物：若养成事件文件缺失，则按空事件表处理（Plan 22 三期）
-    if os.path.exists(official_event_path):
-        official_event_data = json_handle.load_json(official_event_path)
-    else:
-        official_event_data = {}
+
+
+def load_optional_json(path: str) -> dict[str, dict]:
+    """读入 path 处的 json，文件不存在时返回空字典：旧构建产物没有题库与公务事件文件"""
+    if not os.path.exists(path):
+        return {}
+    return json_handle.load_json(path)
 
 
 def reload_talk_data() -> None:
     """重新载入口上配置数据"""
-    global character_talk_data, character_event_data
-    character_talk_data = json_handle.load_json(character_talk_path)
+    global character_event_data
     character_event_data = json_handle.load_json(character_event_path)
     load_talk()
 
@@ -1556,6 +1545,8 @@ def load_sun_time() -> None:
 
 def load_talk() -> None:
     """载入口上配置"""
+    global character_talk_data
+    character_talk_data = json_handle.load_json(character_talk_path)
     now_data = character_talk_data["Talk"]
     translate_data(now_data)
     for tem_data in now_data["data"]:
@@ -1586,6 +1577,8 @@ def load_talk() -> None:
 
 def load_talk_common() -> None:
     """载入通用文本配置"""
+    global talk_common_data
+    talk_common_data = json_handle.load_json(talk_common_path)
     now_data = talk_common_data["Talk_Common"]
     translate_data(now_data)
     for tem_data in now_data["data"]:
@@ -1692,6 +1685,8 @@ def load_week_day() -> None:
 
 def load_event() -> None:
     """载入事件配置"""
+    global character_event_data
+    character_event_data = json_handle.load_json(character_event_path)
     now_data = character_event_data["Event"]
     # translate_data(now_data)
     for tem_data in now_data["data"]:
@@ -1709,19 +1704,6 @@ def load_event() -> None:
         config_event_status_data_by_chara_adv[now_tem.behavior_id][
             int(now_tem.adv_id)
         ].append(now_tem.uid)
-
-
-def load_event_target() -> None:
-    """载入事件目标配置"""
-    now_data = character_event_data["Event_Target"]
-    translate_data(now_data)
-    for tem_data in now_data["data"]:
-        now_tem = game_type.Target()
-        now_tem.__dict__ = tem_data
-        config_event_target[now_tem.uid] = now_tem
-        for effect in now_tem.effect:
-            config_event_effect_target_data.setdefault(effect, set())
-            config_event_effect_target_data[effect].add(now_tem.uid)
 
 
 def load_sleep_level() -> None:
@@ -1776,6 +1758,8 @@ def load_food_quality() -> None:
 
 def load_cook_question() -> None:
     """载入烹饪问题库数据（按 食物id -> 烹饪阶段 -> 问题列表 建索引）"""
+    global cook_question_data
+    cook_question_data = load_optional_json(cook_question_path)
     # 若尚未生成任何题库csv，则该表不存在，直接返回
     if "Cook_Question" not in cook_question_data:
         return
@@ -1793,6 +1777,8 @@ def load_cook_question() -> None:
 
 def load_official_event() -> None:
     """载入公务事件数据（Plan 23，按 部门 与 (部门, 子桶键) 两级建索引）"""
+    global official_event_data
+    official_event_data = load_optional_json(official_event_path)
     # 若尚未生成事件表，则该表不存在，直接返回
     if "Official_Event" not in official_event_data:
         return
@@ -2424,130 +2410,141 @@ def load_instruct_config() -> None:
         config_instruct_by_id[now_tem.instruct_id] = now_tem.cid
 
 
-def init() -> None:
-    """初始化游戏配置数据"""
+Loader = Callable[[], None]
+""" 一张配置表的载入函数 """
+LOADERS: tuple[Loader, ...] = (
+    load_ability_type,
+    load_ability_type_data,
+    load_ability_up_data,
+    load_bar_data,
+    load_behavior_effect_data,
+    load_book_data,
+    load_book_type,
+    load_book_excerpt,
+    load_board_game,
+    load_character_state_data,
+    load_character_state_type_data,
+    load_character_state_level,
+    load_pleasure_relations,
+    load_clothing_tem,
+    load_clothing_type,
+    load_clothing_use_type,
+    load_work_type,
+    load_entertainment,
+    load_reproduction_period,
+    load_body_part,
+    load_collection_bonus_data,
+    load_facility,
+    load_facility_effect,
+    load_facility_open,
+    load_resouce,
+    load_experience,
+    load_experience_relations,
+    load_experience_types,
+    load_first_record_special,
+    load_font_data,
+    load_instruct_type,
+    load_instruct_sex_type,
+    load_medical_body_system,
+    load_medical_severity,
+    load_medical_complication,
+    load_medical_hospital_level,
+    load_instruct_judge_data,
+    load_item,
+    load_juel,
+    load_moon,
+    load_move_menu_type,
+    load_organ_data,
+    load_profession,
+    load_race,
+    load_birthplace,
+    load_nation,
+    load_diplomatic_policy,
+    load_restaurant,
+    load_city,
+    load_recipes,
+    load_season,
+    load_sex_tem,
+    load_jj_tem,
+    load_tip,
+    load_tip_chara,
+    load_solar_period,
+    load_behavior,
+    load_sun_time,
+    load_talk,
+    load_talk_common,
+    load_talent_type,
+    load_talent_type_data,
+    load_talent_gain_data,
+    load_mark_up_data,
+    load_mark_down_data,
+    load_target,
+    load_target_type,
+    load_target_effect,
+    load_week_day,
+    load_event,
+    load_sleep_level,
+    load_drunk_level,
+    load_alcohol_level,
+    load_hidden_level,
+    load_food_quality,
+    load_cook_question,
+    load_official_event,
+    load_favorability_level,
+    load_trust_level,
+    load_seasoning,
+    load_product_formula,
+    load_aromatherapy_recipes,
+    load_prts,
+    load_first_bonus,
+    load_chara_setting,
+    load_system_setting,
+    load_ai_chat_setting,
+    load_ai_chat_send_data,
+    load_physical_exam_setting,
+    load_assistant_services,
+    load_confinement_training_setting,
+    load_body_manage_requirement,
+    load_visitor_stay_attitude,
+    load_recruitment_strategy,
+    load_world_setting,
+    load_hypnosis_type,
+    load_hypnosis_sub_type,
+    load_hypnosis_talent_of_npc,
+    load_hypnosis_talent_of_player,
+    load_talent_of_arts,
+    load_roleplay,
+    load_new_round_inherit,
+    load_commission,
+    load_vehicle,
+    load_reputation_level,
+    load_bondage,
+    load_body_item,
+    load_gift_items,
+    load_equipment_condition,
+    load_equipment_damage_rate,
+    load_equipment_maintain_setting,
+    load_achievement,
+    load_supply_strategy,
+    load_power_generation,
+    load_power_storage,
+    load_semen_shoot_amount,
+    load_abiity_lv_adjust,
+    load_sex_position,
+    load_instruct_config,
+)
+""" init 依次运行的配置表载入函数；load_medical_complication 依赖先运行 load_medical_body_system """
+
+
+def init(tables: Collection[Loader] | None = None) -> None:
+    """初始化游戏配置数据：读入 data.json 等小文件，再按 LOADERS 的顺序运行载入函数；
+    tables 给出时只运行其中的载入函数，不选口上与事件的载入函数就不读口上与事件的 json"""
+    unknown = set(tables or ()) - set(LOADERS)
+    if unknown:
+        raise ValueError(f"不是 LOADERS 里的载入函数: {unknown}")
     load_data_json()
     translate_ui_text()
-    load_ability_type()
-    load_ability_type_data()
-    # load_ability_up_type()
-    load_ability_up_data()
-    load_bar_data()
-    load_behavior_effect_data()
-    load_book_data()
-    load_book_type()
-    load_book_excerpt()
-    load_board_game()
-    load_character_state_data()
-    load_character_state_type_data()
-    load_character_state_level()
-    load_pleasure_relations()
-    # load_clothing_suit()
-    load_clothing_tem()
-    load_clothing_type()
-    load_clothing_use_type()
-    load_work_type()
-    load_entertainment()
-    load_reproduction_period()
-    load_body_part()
-    load_collection_bonus_data()
-    load_facility()
-    load_facility_effect()
-    load_facility_open()
-    load_resouce()
-    load_experience()
-    load_experience_relations()
-    load_experience_types()
-    load_first_record_special()
-    load_font_data()
-    load_instruct_type()
-    load_instruct_sex_type()
-    load_medical_body_system()
-    load_medical_severity()
-    load_medical_complication()
-    load_medical_hospital_level()
-    load_instruct_judge_data()
-    load_item()
-    load_juel()
-    load_moon()
-    load_move_menu_type()
-    load_organ_data()
-    load_profession()
-    load_race()
-    load_birthplace()
-    load_nation()
-    load_diplomatic_policy()
-    load_restaurant()
-    load_city()
-    load_recipes()
-    load_season()
-    load_sex_tem()
-    load_jj_tem()
-    load_tip()
-    load_tip_chara()
-    load_solar_period()
-    load_behavior()
-    load_sun_time()
-    load_talk()
-    load_talk_common()
-    load_talent_type()
-    load_talent_type_data()
-    load_talent_gain_data()
-    load_mark_up_data()
-    load_mark_down_data()
-    load_target()
-    load_target_type()
-    load_target_effect()
-    load_week_day()
-    load_event()
-    # load_event_target()
-    load_sleep_level()
-    load_drunk_level()
-    load_alcohol_level()
-    load_hidden_level()
-    load_food_quality()
-    load_cook_question()
-    load_official_event()
-    load_favorability_level()
-    load_trust_level()
-    load_seasoning()
-    load_product_formula()
-    load_aromatherapy_recipes()
-    load_prts()
-    load_first_bonus()
-    load_chara_setting()
-    load_system_setting()
-    load_ai_chat_setting()
-    load_ai_chat_send_data()
-    load_physical_exam_setting()
-    load_assistant_services()
-    load_confinement_training_setting()
-    load_body_manage_requirement()
-    load_visitor_stay_attitude()
-    load_recruitment_strategy()
-    load_world_setting()
-    load_hypnosis_type()
-    load_hypnosis_sub_type()
-    load_hypnosis_talent_of_npc()
-    load_hypnosis_talent_of_player()
-    load_talent_of_arts()
-    load_roleplay()
-    load_new_round_inherit()
-    load_commission()
-    load_vehicle()
-    load_reputation_level()
-    load_bondage()
-    load_body_item()
-    load_gift_items()
-    load_equipment_condition()
-    load_equipment_damage_rate()
-    load_equipment_maintain_setting()
-    load_achievement()
-    load_supply_strategy()
-    load_power_generation()
-    load_power_storage()
-    load_semen_shoot_amount()
-    load_abiity_lv_adjust()
-    load_sex_position()
-    load_instruct_config()
+    for loader in LOADERS:
+        if tables is None or loader in tables:
+            loader()
     print("游戏配置数据初始化完成")
