@@ -65,7 +65,7 @@ jobs:
       - name: Fast suite
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         timeout-minutes: 15
-        run: python -m pytest tests/fast -p no:cacheprovider -rfEs --junitxml=test-reports/fast.xml
+        run: python -m pytest tests/fast -p no:cacheprovider -rfEs --durations=0 --durations-min=0.5 --junitxml=test-reports/fast.xml
 
       - name: tools/verify unit tests
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
