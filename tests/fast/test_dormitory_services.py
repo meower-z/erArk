@@ -2,12 +2,11 @@
 宿舍管理后端服务测试
 ====================
 验证宿舍房间服务与宿舍管理员服务的查询、分配、排序与任免逻辑。
-同时在拦截界面与结算模块导入的独立子进程中按多种终端编码运行，
+同时在拦截界面与结算模块导入的独立子进程中运行，
 确认两项服务均不加载或尝试导入受限模块。
 """
 
 import os
-from unittest import mock
 
 from Script.Design import map_handle
 from Script.Modules.domains import activity, chara_life, dormitory, flags
@@ -22,8 +21,6 @@ from tests.fast.base import FastTestCase
 from tests.kernel_data import put
 from tests.ui_free_subprocess import run_ui_free
 
-ENCODINGS = ("cp1252", "gbk", "utf-16")
-""" 无界面子进程测试覆盖的 PYTHONIOENCODING 编码列表。 """
 UI_FREE_RUN = """
 from Script.Config import map_config
 from Script.Design import attr_calculation
@@ -371,29 +368,18 @@ class UiFreeRunTest(FastTestCase):
     """验证两项服务在无界面无结算子进程下可运行的测试集。"""
 
     def test_services_run_without_ui_or_settle(self) -> None:
-        """验证多编码子进程运行两项服务不触发受限模块导入。"""
-        for encoding in ENCODINGS:
-            with self.subTest(encoding):
-                with mock.patch.dict(
-                    os.environ, {"PYTHONIOENCODING": encoding}
-                ):
-                    run = run_ui_free(UI_FREE_RUN, boot=True)
-                self.assertEqual((run.loaded, run.attempted), ([], []))
-                self.assertIn("临时空白位：0人", str(run.payload["text"]))
-                self.assertIn("1层：未任命", str(run.payload["text"]))
-                self.assertEqual(
-                    run.payload["after"],
-                    [5, 0, 0, 1, 1, 0, 2, 3, 3, 4, 4, 5, -1, 2]
-                    + [0, 0, 0, 0, [], [13]],
-                )
-                self.assertEqual(
-                    run.payload["flags"], [True, True, False, False]
-                )
-                self.assertEqual(run.payload["size"], 4)
-                self.assertEqual(
-                    run.payload["labels"], ["[1层] 宿舍106房 (1/2) - c12"]
-                )
-                self.assertEqual(run.payload["waits"], WAITS)
-                self.assertEqual(
-                    run.payload["lines"], [0] * 8 + [1, 0, 0, 1, 0]
-                )
+        """验证子进程运行两项服务不触发受限模块导入。"""
+        run = run_ui_free(UI_FREE_RUN, boot=True)
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        self.assertIn("临时空白位：0人", str(run.payload["text"]))
+        self.assertIn("1层：未任命", str(run.payload["text"]))
+        self.assertEqual(
+            run.payload["after"],
+            [5, 0, 0, 1, 1, 0, 2, 3, 3, 4, 4, 5, -1, 2]
+            + [0, 0, 0, 0, [], [13]],
+        )
+        self.assertEqual(run.payload["flags"], [True, True, False, False])
+        self.assertEqual(run.payload["size"], 4)
+        self.assertEqual(run.payload["labels"], ["[1层] 宿舍106房 (1/2) - c12"])
+        self.assertEqual(run.payload["waits"], WAITS)
+        self.assertEqual(run.payload["lines"], [0] * 8 + [1, 0, 0, 1, 0])

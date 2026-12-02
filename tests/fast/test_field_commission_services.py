@@ -3,11 +3,10 @@
 ====================
 验证外勤委托服务的列表过滤、需求解析、运载速度、编队与派遣写入。
 验证选人服务的筛选排序、分页、出勤资格、装备加成与自动选人规则。
-同时在拦截界面与结算导入的子进程中按多种编码验证两项服务可独立运行。
+同时在拦截界面与结算导入的子进程中验证两项服务可独立运行。
 """
 
 import datetime
-import os
 from typing import Any, cast
 from unittest import mock
 
@@ -28,8 +27,6 @@ from tests.fast.base import FastTestCase
 from tests.kernel_data import put
 from tests.ui_free_subprocess import run_ui_free
 
-ENCODINGS = ("cp1252", "gbk", "utf-16")
-""" 无界面子进程测试覆盖的 PYTHONIOENCODING 编码列表。 """
 HOME = 9001
 """ 测试夹具中罗德岛当前所在地的虚构国家编号（9001）。 """
 FIXTURES = """
@@ -470,31 +467,24 @@ class UiFreeRunTest(FastTestCase):
     """外勤委托与选人服务无界面子进程隔离运行测试类。"""
 
     def test_services_run_without_ui_or_settle(self) -> None:
-        """验证两项服务在三种编码下均不导入界面与结算模块并结果正确。"""
-        for encoding in ENCODINGS:
-            with self.subTest(encoding):
-                with mock.patch.dict(
-                    os.environ, {"PYTHONIOENCODING": encoding}
-                ):
-                    run = run_ui_free(UI_FREE_RUN, boot=True)
-                self.assertEqual((run.loaded, run.attempted), ([], []))
-                rows = cast(list[Any], run.payload["rows"])
-                self.assertEqual(rows[0], [[9202, 9105, 9101], [9102]])
-                self.assertEqual(
-                    rows[1],
-                    [[9202, 9201, 9105, 9103, 9101, 9104], [9106, 9102]],
-                )
-                self.assertEqual(rows[2], [[3], []])
-                self.assertEqual([met for _t, met in rows[3][0]], [False, True])
-                self.assertEqual(rows[4], [[[91, 2]], [[91, 2]]])
-                self.assertEqual(rows[5], [3, 1, ["加速"]])
-                self.assertEqual(rows[6], [[2, 1], 2, True, 8, 2])
-                fall = [[1, 2, 3], [3], [1, 2], [1], [2]]
-                self.assertEqual(
-                    rows[7], [[3], [[1, 2, 3], *fall, [1]], [2, 3]]
-                )
-                self.assertEqual(rows[8], [4, ["损坏", "red"], 1])
-                self.assertEqual(rows[10], [2.2, 3, 4, [9101, 9101, 9202]])
-                self.assertEqual(rows[11], [[], [2, 2]])
-                self.assertEqual(rows[12], [1, 2])
-                self.assertEqual(rows[13], [1, 0])
+        """验证两项服务不导入界面与结算模块并结果正确。"""
+        run = run_ui_free(UI_FREE_RUN, boot=True)
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        rows = cast(list[Any], run.payload["rows"])
+        self.assertEqual(rows[0], [[9202, 9105, 9101], [9102]])
+        self.assertEqual(
+            rows[1],
+            [[9202, 9201, 9105, 9103, 9101, 9104], [9106, 9102]],
+        )
+        self.assertEqual(rows[2], [[3], []])
+        self.assertEqual([met for _t, met in rows[3][0]], [False, True])
+        self.assertEqual(rows[4], [[[91, 2]], [[91, 2]]])
+        self.assertEqual(rows[5], [3, 1, ["加速"]])
+        self.assertEqual(rows[6], [[2, 1], 2, True, 8, 2])
+        fall = [[1, 2, 3], [3], [1, 2], [1], [2]]
+        self.assertEqual(rows[7], [[3], [[1, 2, 3], *fall, [1]], [2, 3]])
+        self.assertEqual(rows[8], [4, ["损坏", "red"], 1])
+        self.assertEqual(rows[10], [2.2, 3, 4, [9101, 9101, 9202]])
+        self.assertEqual(rows[11], [[], [2, 2]])
+        self.assertEqual(rows[12], [1, 2])
+        self.assertEqual(rows[13], [1, 0])

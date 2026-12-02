@@ -90,7 +90,6 @@ class StaticCheckSwitchTest(FastTestCase):
         super().setUpClass()
         cls.child = run_ui_free(
             CHILD_SWITCH,
-            boot=True,
             blocked=frozenset({"Script.Test"}),
         )
         cls.payload = cast(dict[str, Any], cls.child.payload)

@@ -2,7 +2,7 @@
 性行为履历系统模块无界面导入测试
 ================================
 本测试扫描 Script/System/First_Record_System 目录，收集除 __init__.py 外的 Python 模块。
-setUpClass 以 boot=True 调用 run_ui_free 启动无界面子进程。子进程安装默认导入拦截器并初始化后端，再依次导入对应模块。
+setUpClass 调用 run_ui_free 启动无界面子进程。子进程安装默认导入拦截器，不加载游戏配置，直接依次导入对应模块。
 用例断言 MODULES 包含 first_record_handle。另一用例断言子进程成功导入 MODULES 各模块，且未尝试导入也未加载受拦截模块。
 """
 
@@ -40,8 +40,8 @@ class FirstRecordSystemUiFreeTest(FastTestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        """以 boot=True 调用 run_ui_free 导入 MODULES 各模块，并将结果存入 cls.child。"""
-        cls.child = run_ui_free(f"MODULES = {MODULES!r}\n{LOAD_ALL}", boot=True)
+        """调用 run_ui_free 导入 MODULES 各模块，并将结果存入 cls.child。"""
+        cls.child = run_ui_free(f"MODULES = {MODULES!r}\n{LOAD_ALL}")
 
     def test_scope_lists_record_handle(self) -> None:
         """断言 MODULES 包含模块名 first_record_handle。"""

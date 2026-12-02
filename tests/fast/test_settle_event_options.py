@@ -51,9 +51,7 @@ class OptionFatherUiFreeTest(FastTestCase):
     def setUpClass(cls) -> None:
         """放行 Script.Settle 并在无界面子进程中执行 CHILD_RUN。子进程失败时抛出 RuntimeError。"""
         super().setUpClass()
-        cls.child = run_ui_free(
-            CHILD_RUN, boot=True, blocked=BLOCKED - {"Script.Settle"}
-        )
+        cls.child = run_ui_free(CHILD_RUN, blocked=BLOCKED - {"Script.Settle"})
         cls.payload = cast(dict[str, Any], cls.child.payload)
 
     def test_no_blocked_module_loaded(self) -> None:

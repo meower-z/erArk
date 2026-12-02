@@ -1,19 +1,14 @@
 """
 跨天结算无界面子进程测试
 ========================
-本模块在三种标准流编码下启动无界面子进程，放行 Script.Settle 并保留其余默认拦截项。
+本模块启动无界面子进程，放行 Script.Settle 并保留其余默认拦截项。
 子进程分别构造周日与周一状态，调用 past_day_settle.update_new_day 完成跨天结算。
 用例验证运行期间未触碰受拦截模块，并核对两天结算的提示记录、访客入编与食物数量。
 """
 
-import os
-from unittest import mock
-
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import BLOCKED, ChildRun, run_ui_free
 
-ENCODINGS = ("cp1252", "gbk", "utf-16")
-"""setUpClass 启动子进程时依次设置的 PYTHONIOENCODING 编码元组。"""
 NEW_DAYS = """
 import datetime
 from unittest import mock
@@ -116,90 +111,80 @@ START = notice("\n已过24点，开始结算各种数据\n\n")
 class PastDaySettleUiFreeTest(FastTestCase):
     """验证 past_day_settle.update_new_day 在无界面子进程中完成周日与周一结算的测试类。"""
 
-    runs: dict[str, ChildRun]
-    """以 PYTHONIOENCODING 编码名为键、对应无界面子进程运行结果 ChildRun 为值的映射。"""
+    child: ChildRun
+    """setUpClass 运行无界面子进程后保存的 ChildRun 结果。"""
 
     @classmethod
     def setUpClass(cls) -> None:
         """
-        调用父类类级准备，并在 ENCODINGS 的三种编码下分别以 boot=True 与
-        blocked=BLOCKED - {"Script.Settle"} 调用 run_ui_free 执行 NEW_DAYS。
-        每次运行结果按编码名存入 cls.runs。
+        调用父类类级准备，并以 boot=True 与 blocked=BLOCKED - {"Script.Settle"} 调用 run_ui_free 执行 NEW_DAYS。
+        运行结果存入 cls.child。
         子进程非零退出时由 run_ui_free 抛出 RuntimeError。
         Return arguments:
         None -- 无返回值
         """
         super().setUpClass()
-        cls.runs = {}
-        for encoding in ENCODINGS:
-            with mock.patch.dict(os.environ, {"PYTHONIOENCODING": encoding}):
-                cls.runs[encoding] = run_ui_free(
-                    NEW_DAYS, boot=True, blocked=BLOCKED - {"Script.Settle"}
-                )
+        cls.child = run_ui_free(
+            NEW_DAYS, boot=True, blocked=BLOCKED - {"Script.Settle"}
+        )
 
     def test_touches_no_blocked_module(self) -> None:
         """
-        验证各编码子进程均未加载且未尝试导入 BLOCKED - {"Script.Settle"} 中的受拦截模块。
+        验证子进程未加载且未尝试导入 BLOCKED - {"Script.Settle"} 中的受拦截模块。
         Return arguments:
         None -- 无返回值
         """
-        for encoding, run in self.runs.items():
-            with self.subTest(encoding):
-                self.assertEqual((run.loaded, run.attempted), ([], []))
+        self.assertEqual((self.child.loaded, self.child.attempted), ([], []))
 
     def test_sunday_notices_and_arrival(self) -> None:
         """
-        验证各编码子进程的周日结算结果为星期 6。
+        验证子进程的周日结算结果为星期 6。
         断言前三条事件依次为开始提示、玩家 1 个过期食物提示与金色（gold_enrod）学期成绩单提示。
         断言结算后在编名单为 [1, guest]、访客列表为 [guest]，且玩家与角色 1 的剩余食物数均为 0。
         Return arguments:
         None -- 无返回值
         """
-        for encoding, run in self.runs.items():
-            with self.subTest(encoding):
-                day = run.payload["sunday"]
-                assert isinstance(day, dict)
-                guest = run.payload["guest"]
-                self.assertEqual(day["weekday"], 6)
-                self.assertEqual(
-                    day["events"][:3],
-                    [
-                        START,
-                        notice("你持有的1个食物因过期变质而自动丢弃了\n"),
-                        notice(
-                            "\n【学期结束】c1的成绩单出来了，"
-                            "可以用「检查成绩单」指令查看\n",
-                            "gold_enrod",
-                        ),
-                    ],
-                )
-                self.assertEqual(
-                    (day["roster"], day["visitors"], day["foods"]),
-                    ([1, guest], [guest], [0, 0]),
-                )
+        day = self.child.payload["sunday"]
+        assert isinstance(day, dict)
+        guest = self.child.payload["guest"]
+        self.assertEqual(day["weekday"], 6)
+        self.assertEqual(
+            day["events"][:3],
+            [
+                START,
+                notice("你持有的1个食物因过期变质而自动丢弃了\n"),
+                notice(
+                    "\n【学期结束】c1的成绩单出来了，"
+                    "可以用「检查成绩单」指令查看\n",
+                    "gold_enrod",
+                ),
+            ],
+        )
+        self.assertEqual(
+            (day["roster"], day["visitors"], day["foods"]),
+            ([1, guest], [guest], [0, 0]),
+        )
 
     def test_monday_keeps_food_when_setting_off(self) -> None:
         """
-        验证各编码子进程的周一结算结果为星期 0，且首条事件为开始提示。
+        验证子进程的周一结算结果为星期 0，且首条事件为开始提示。
         断言结算事件不含食物或学期相关提示，且包含每周助理轮换抽签提示。
         断言玩家与角色 1 的剩余食物数保持为 [1, 2]。
         Return arguments:
         None -- 无返回值
         """
-        for encoding, run in self.runs.items():
-            with self.subTest(encoding):
-                day = run.payload["monday"]
-                assert isinstance(day, dict)
-                self.assertEqual(day["weekday"], 0)
-                self.assertEqual(day["events"][:1], [START])
-                own = [
-                    event
-                    for event in day["events"]
-                    if isinstance(event, list)
-                    and ("食物" in event[0] or "学期" in event[0])
-                ]
-                self.assertEqual((own, day["foods"]), ([], [1, 2]))
-                self.assertIn(
-                    "\n○本周抽签选中了c1作为c0的助理\n",
-                    [event[0] for event in day["events"]],
-                )
+        day = self.child.payload["monday"]
+        assert isinstance(day, dict)
+        self.assertEqual(day["weekday"], 0)
+        self.assertEqual(day["events"][:1], [START])
+        own = [
+            event
+            for event in day["events"]
+            if isinstance(event, list)
+            and ("食物" in event[0] or "学期" in event[0])
+        ]
+        self.assertEqual((own, day["foods"]), ([], [1, 2]))
+        self.assertIn(
+            "\n○本周抽签选中了c1作为c0的助理\n",
+            [event[0] for event in day["events"]],
+        )

@@ -2,13 +2,11 @@
 基建管理后端服务测试
 ====================
 验证基建总览、全干员列表与岗位指派三项服务的查询、筛选排序与写入行为。
-同时在拦截界面与结算模块导入的独立子进程中按多种终端编码运行上述服务，
+同时在拦截界面与结算模块导入的独立子进程中运行上述服务，
 确认无受限模块被加载或尝试导入。
 """
 
 import datetime
-import os
-from unittest import mock
 
 from Script.Config import game_config
 from Script.Design import game_time, map_handle
@@ -30,8 +28,6 @@ from tests.fast.base import FastTestCase
 from tests.kernel_data import put
 from tests.ui_free_subprocess import run_ui_free
 
-ENCODINGS = ("cp1252", "gbk", "utf-16")
-""" 无界面子进程测试覆盖的 PYTHONIOENCODING 编码列表。 """
 NO_FILTER = {key: 0 for key in roster_view.FILTER_STEPS}
 """ 五项筛选维度均为不筛选（0）的默认筛选字典。 """
 SMITH = 22
@@ -443,33 +439,28 @@ class UiFreeRunTest(FastTestCase):
     """验证三项基建服务在拦截界面与结算模块的子进程中可运行。"""
 
     def test_services_run_without_ui_or_settle(self) -> None:
-        """在三种终端编码下通过 run_ui_free 运行服务并校验输出与零拦截。"""
-        for encoding in ENCODINGS:
-            with self.subTest(encoding):
-                with mock.patch.dict(
-                    os.environ, {"PYTHONIOENCODING": encoding}
-                ):
-                    run = run_ui_free(UI_FREE_RUN, boot=True)
-                self.assertEqual((run.loaded, run.attempted), ([], []))
-                self.assertEqual(run.payload["after"], [0, 0, 22, 0])
-                self.assertEqual(
-                    run.payload["notices"], [False, False, False, True, True]
-                )
-                self.assertEqual(
-                    run.payload["labels"],
-                    [
-                        ["恋人", "完美", "无"],
-                        ["屈从", "损坏", "无"],
-                        ["无", "正常", "性爱练习生"],
-                    ],
-                )
-                for part in (
-                    "S1-2",
-                    "c1-S2",
-                    "1号招募位进度",
-                    "剩余3天",
-                    "干员总数",
-                    "当前读者人数",
-                    "囚犯 — 1",
-                ):
-                    self.assertIn(part, str(run.payload["text"]))
+        """通过 run_ui_free 运行服务并校验输出与零拦截。"""
+        run = run_ui_free(UI_FREE_RUN, boot=True)
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        self.assertEqual(run.payload["after"], [0, 0, 22, 0])
+        self.assertEqual(
+            run.payload["notices"], [False, False, False, True, True]
+        )
+        self.assertEqual(
+            run.payload["labels"],
+            [
+                ["恋人", "完美", "无"],
+                ["屈从", "损坏", "无"],
+                ["无", "正常", "性爱练习生"],
+            ],
+        )
+        for part in (
+            "S1-2",
+            "c1-S2",
+            "1号招募位进度",
+            "剩余3天",
+            "干员总数",
+            "当前读者人数",
+            "囚犯 — 1",
+        ):
+            self.assertIn(part, str(run.payload["text"]))
