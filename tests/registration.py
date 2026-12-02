@@ -3,10 +3,10 @@
 测试登记检查的各层部分
 ======================
 像 unittest discover 那样导入一层的测试模块，再按导入后实际存在的类与函数列出不合登记规则的测试。
-tests/fast/test_registration.py 用它检查快速层；慢速层与静态层由同一文件在子进程里以
-python -m tests.registration slow 与 python -m tests.registration static 检查，
-因为 tests/slow/__init__.py 与 tests/static/__init__.py 不许在载入了 tests.fast 的进程里导入。
-本模块顶部只导入标准库与 tests.world；以 python -m 运行时再导入该层的基类。
+tests/static/test_registration.py 用它在本进程检查静态层；快速层不导入，按 tests/static/source_modules.py
+从源码造出的模块用同一套规则检查；慢速层的 __init__.py 不许在静态层的进程里导入，
+由本模块在子进程里以 python -m tests.registration 检查。
+本模块顶部只导入标准库与 tests.world；以 python -m 运行时再导入慢速层的基类。
 """
 
 from fnmatch import fnmatchcase
@@ -259,6 +259,56 @@ def module_problems(
     return problems
 
 
+def import_problem(name: str, reason: str) -> str:
+    """
+    导入出错的测试模块的问题
+    Keyword arguments:
+    name -- 模块全名
+    reason -- 出错原因，如异常的最后一行
+    Return arguments:
+    str -- 问题
+    """
+    return f"模块 {name} 导入出错（{reason}）：修好导入，其中的测试才查得到"
+
+
+def undiscovered(paths: list, loaded: set, failed: set) -> list:
+    """
+    discover 没有载入的测试文件的问题（如所在目录缺 __init__.py）：其中的测试查不到
+    Keyword arguments:
+    paths -- 层里全部 test_*.py，相对仓库根目录、用 / 分隔
+    loaded -- 载入了的文件，写法同 paths
+    failed -- 导入出错的模块全名，已另报问题
+    Return arguments:
+    list[str] -- 问题
+    """
+    return [
+        f"{path}：unittest discover 没有载入它，所在目录要有 __init__.py"
+        for path in paths
+        if path not in loaded and path[:-3].replace("/", ".") not in failed
+    ]
+
+
+def modules_problems(
+    modules: list, base: type, loader: unittest.TestLoader
+) -> list:
+    """
+    查一层载入的全部测试模块，列出不合登记规则的测试
+    Keyword arguments:
+    modules -- 这一层载入的测试模块
+    base -- 该层的基类
+    loader -- 用来收集测试的加载器
+    Return arguments:
+    list[str] -- 问题，每条写明文件、类或函数与改法
+    """
+    layer_cases = [
+        cls for module in modules for cls in collected_cases(module, loader)
+    ]
+    problems = []
+    for module in modules:
+        problems += module_problems(module, base, loader, layer_cases)
+    return problems
+
+
 def layer_problems(layer: str, base: type) -> list:
     """
     像 unittest discover 那样导入一层的测试模块，列出不合登记规则的测试
@@ -268,7 +318,7 @@ def layer_problems(layer: str, base: type) -> list:
     Return arguments:
     list[str] -- 问题，每条写明文件、类或函数与改法
     功能描述:
-        导入出错的模块、discover 没有载入的 test_*.py（如所在目录缺 __init__.py）也算问题：其中的测试查不到。
+        导入出错的模块、discover 没有载入的 test_*.py 也算问题：其中的测试查不到。
     """
     loader = RecordingLoader()
     saved_path = sys.path[:]
@@ -284,57 +334,40 @@ def layer_problems(layer: str, base: type) -> list:
         lines = error.strip().splitlines()
         name = lines[0].rsplit(" ", 1)[-1]
         failed.add(name)
-        problems.append(
-            f"模块 {name} 导入出错（{lines[-1]}）：修好导入，其中的测试才查得到"
-        )
+        problems.append(import_problem(name, lines[-1]))
     loaded = {
-        os.path.realpath(module_file)
+        os.path.relpath(
+            os.path.realpath(module_file), os.path.realpath(ROOT)
+        ).replace(os.sep, "/")
         for module in loader.modules
         if (module_file := getattr(module, "__file__", None))
     }
+    paths = []
     for folder, dirs, files in os.walk(os.path.join(ROOT, layer)):
-        dirs[:] = [name for name in dirs if name != "__pycache__"]
-        for name in sorted(files):
-            path = os.path.relpath(os.path.join(folder, name), ROOT).replace(
+        dirs[:] = sorted(name for name in dirs if name != "__pycache__")
+        paths += [
+            os.path.relpath(os.path.join(folder, name), ROOT).replace(
                 os.sep, "/"
             )
-            if (
-                is_test_file(path)
-                and os.path.realpath(os.path.join(ROOT, path)) not in loaded
-                and path[:-3].replace("/", ".") not in failed
-            ):
-                problems.append(
-                    f"{path}：unittest discover 没有载入它，所在目录要有 __init__.py"
-                )
-    layer_cases = [
-        cls
-        for module in loader.modules
-        for cls in collected_cases(module, loader)
-    ]
-    for module in loader.modules:
-        problems += module_problems(module, base, loader, layer_cases)
-    return problems
+            for name in sorted(files)
+            if is_test_file(name)
+        ]
+    problems += undiscovered(paths, loaded, failed)
+    return problems + modules_problems(loader.modules, base, loader)
 
 
-def main(layer: str) -> None:
+def main() -> None:
     """
-    python -m tests.registration slow|static 的入口：检查该层，把问题列表以 JSON 写到标准输出的最后一行
+    python -m tests.registration 的入口：检查慢速层，把问题列表以 JSON 写到标准输出的最后一行
     Keyword arguments:
-    layer -- slow 或 static
+    无
     Return arguments:
     无
     """
-    if layer == "static":
-        from tests.static.base import StaticTestCase
+    from tests.slow.base import SlowTestCase
 
-        print(json.dumps(layer_problems(STATIC_LAYER, StaticTestCase)))
-    elif layer == "slow":
-        from tests.slow.base import SlowTestCase
-
-        print(json.dumps(layer_problems(SLOW_LAYER, SlowTestCase)))
-    else:
-        raise SystemExit(f"未知的层 {layer!r}：写 slow 或 static")
+    print(json.dumps(layer_problems(SLOW_LAYER, SlowTestCase)))
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    main()

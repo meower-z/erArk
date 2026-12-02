@@ -38,7 +38,7 @@ Tests live under `tests/`. Install `tests/requirements.txt` and run them from th
 - `pytest tests/slow --forked`: the slow layer. `--forked` runs each test in its own process; test classes inherit `tests.slow.base.SlowTestCase`, whose `setUp` boots the game (`FullWorld` in `tests/world.py`) and starts a new game. On systems without `os.fork` (Windows) the whole layer is skipped.
 - The child-raising suite in `tests/education/` is a set of standalone scripts on its own `_bootstrap.py`. The slow-layer test `tests/slow/test_education_suite.py` runs each script in its own process: `pytest tests/slow --forked -k EducationSuiteTest -rP` (`-rP` also prints the output of passing scripts). One script also runs alone: `python -u tests/education/test_<name>.py`.
 
-New tests go into one of the three layers. `tests/fast/test_registration.py` fails on any `test_*.py` outside them that its `NOT_IN_LAYERS` does not list.
+New tests go into one of the three layers. `tests/static/test_registration.py` fails on any `test_*.py` outside them that its `NOT_IN_LAYERS` does not list.
 
 ## High-Level Architecture
 
