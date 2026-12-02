@@ -12,9 +12,10 @@ from fractions import Fraction
 from types import MappingProxyType, ModuleType
 from typing import Any, Literal, NoReturn, cast
 
+from Script.Kernel.hooks import HookTable, IndexedHooks
+
 type _Scalar = None | bool | int | float | Fraction | str
 type JSON = _Scalar | tuple[JSON, ...] | Mapping[str, JSON]
-type Hooks = dict[tuple[str, str], list[Callable[..., Any]]]
 
 
 @dataclass(frozen=True)
@@ -113,7 +114,6 @@ type Phase = Literal["idle", "pick", "settle"]
 class _RunContext:
     state: GameState
     boundary: GameState
-    plugins: tuple[str, ...] = ()
     phase: Phase = "idle"
     dead: list[tuple[object, ...]] = field(default_factory=list)
     sub: int = 0
@@ -142,27 +142,30 @@ CYCLE_LIMIT = 2000
 _EMPTY = GameState(0, MappingProxyType({}), MappingProxyType({}))
 _context = _RunContext(_EMPTY, _EMPTY)
 _bodies: dict[str, Callable[..., Any]] = {}
-_inputs: Hooks = {}
-_outputs: Hooks = {}
+_hooks = HookTable()
+_dispatch = _hooks.dispatch
 _hook_only: set[str] = set()
 _actions: set[str] = set()
 
 
 def _send(name: str, args: tuple[object, ...]) -> object:
-    entered: list[str] = []
-    for module in reversed(_context.plugins):
-        for hook in reversed(_inputs.get((name, module), [])):
-            args = hook(*args)
-            if isinstance(args, Intercept):
-                return _outputs_of(entered, name, args.value)
-        entered.append(module)
-    return _outputs_of(entered, name, _bodies[name](*args))
+    chain = _dispatch.get(name)
+    if chain is None:
+        return _tracked(_bodies[name](*args))
+    inputs, outputs = chain
+    for order, hook in inputs:
+        args = hook(*args)
+        if isinstance(args, Intercept):
+            return _outputs_of(outputs, args.value, order)
+    return _outputs_of(outputs, _bodies[name](*args), -1)
 
 
-def _outputs_of(entered: list[str], name: str, result: object) -> object:
+def _outputs_of(
+    outputs: IndexedHooks, result: object, after_order: int
+) -> object:
     result = _tracked(result)
-    for module in reversed(entered):
-        for hook in _outputs.get((name, module), []):
+    for order, hook in outputs:
+        if order > after_order:
             result = _tracked(hook(result))
     return result
 
@@ -312,7 +315,7 @@ def input_hook[*Ts, R](
     Return arguments:
     Callable -- 装饰器
     """
-    return lambda fn: _hook(_inputs, target.name, fn)
+    return lambda fn: _hooks.add_input(target.name, fn)
 
 
 def output_hook[*Ts, R](
@@ -327,12 +330,7 @@ def output_hook[*Ts, R](
     Return arguments:
     Callable -- 装饰器
     """
-    return lambda fn: _hook(_outputs, target.name, fn)
-
-
-def _hook[F: Callable[..., Any]](hooks: Hooks, name: str, fn: F) -> F:
-    hooks.setdefault((name, fn.__module__), []).append(fn)
-    return fn
+    return lambda fn: _hooks.add_output(target.name, fn)
 
 
 def state() -> GameState:
@@ -914,7 +912,7 @@ def load(load_order: Sequence[ModuleType]) -> None:
     """
     if _context.phase != "idle":
         raise RuntimeError("load() inside a step")
-    _context.plugins = (__name__, *(m.__name__ for m in load_order))
+    _hooks.load((__name__, *(m.__name__ for m in load_order)))
 
 
 @hook_only("kernel.StepFailed")
