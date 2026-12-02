@@ -10,10 +10,9 @@
 import json
 from collections.abc import Mapping
 from typing import cast
-from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import constant
+from Script.Core import constant, get_text
 from Script.Design import update
 from Script.Kernel import core
 from Script.Modules.domains import h_state
@@ -21,9 +20,9 @@ from Script.Modules.gameplay_resolution import (
     intent,
     player_starters,
     start_gate,
-    ui_hooks,
 )
 from Script.Modules.tk_ui import player_pick
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Instruct_System import handle_instruct
 from tests import kernel_data
 from tests.chara_activity import aim
@@ -34,6 +33,8 @@ LOADED_FIRST = (update, handle_instruct)
 handle_instruct 登记指令处理函数 """
 NPC = 1
 """ 玩家的交互对象 """
+_ = get_text._
+""" 文本翻译函数，指向 get_text._。 """
 
 
 class FailedJudgeMinutesTest(FastTestCase):
@@ -81,20 +82,12 @@ class FailedJudgeMinutesTest(FastTestCase):
             gated.action_id, intent.KIND_PREFIX + player_starters.KIND
         )
         data = json.loads(json.dumps(gated.action_data))
-        shown: list[str] = []
-        with mock.patch.object(
-            ui_hooks,
-            "_notices",
-            [
-                *ui_hooks._notices,
-                lambda text, **_: shown.append(text),
-            ],
-        ):
-            handle_instruct.start_instruct(0, cast(intent.Intent, data))
+        handle_instruct.start_instruct(0, cast(intent.Intent, data))
+        failed = Text(_("\n进入H模式失败\n\n"), "warning", use_text_width=True)
         self.assertEqual(
             (
                 data["behavior_id"],
-                len([text for text in shown if "进入H模式失败" in text]),
+                self.world.stories.count(StoryPayload(notice=(failed,))),
                 h_state.get(0, "h_in_love_hotel"),
                 h_state.get(NPC, "h_in_love_hotel"),
             ),

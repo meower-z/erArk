@@ -3,7 +3,7 @@
 ======================
 - ConfirmHookTest：测试 emit_confirm 未登记处理函数时的异常、提示构造与返回值映射。
 - TkConfirmTest：测试经 Tk 确认渲染函数绘制提问的顺序与玩家选择结果。
-- CalculationNoticeTest：测试实行值计算文本与合意获得文本的提示派发。
+- CalculationNoticeTest：测试实行值计算文本发成数值包、合意获得文本发成纯提示剧情包。
 - AskJudgeTest：测试 ask_judge 经 emit_confirm 派发确认提问与早返回。
 - ImportBoundaryTest：测试在无界面子进程中导入 modal_hooks 与 ui_hooks 并派发确认提问。
 """
@@ -19,12 +19,13 @@ from Script.Design import instuct_judege
 from Script.Kernel import core
 from Script.Modules.domains import abilities, modes
 from Script.Modules.gameplay_resolution import modal_hooks, ui_hooks, working
-from Script.Modules.tk_ui import callbacks
 from Script.Protocol.modal_prompts import (
     ChoiceOption,
     ChoicePrompt,
     ChoiceResult,
 )
+from Script.Protocol.narrative_payloads import StoryPayload, SummaryPayload
+from Script.Protocol.narrative_payloads import Text
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT
@@ -211,101 +212,59 @@ class TkConfirmTest(DrawCase):
 
 
 class CalculationNoticeTest(DrawCase):
-    """calculation_instuct_judege 的实行值计算文本与合意获得文本提示派发测试。"""
+    """calculation_instuct_judege 的实行值计算数值包与合意获得剧情包测试。"""
 
-    def setUp(self) -> None:
-        """将 ui_hooks._notices 暂时替换为只含 self.record 的列表，用于记录派发出的提示参数。"""
-        super().setUp()
-        self.notices: list[tuple[str, str | None, bool]] = []
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.record])
-        )
-
-    def record(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
+    def assert_calculation(self, judge: float) -> None:
         """
-        将一次经 ui_hooks.emit_notice 派发的提示参数元组追加到 self.notices。
+        断言只发出一个数值包，其唯一片段以基础实行值需求开头，并以 debug 修正与总实行值结尾。
         Keyword arguments:
-        text -- str，提示文本
-        style -- str | None，文本样式名
-        use_text_width -- bool，是否按配置文本宽度排版
-        """
-        self.notices.append((text, style, use_text_width))
-
-    def assert_calculation(self, text: str, judge: float) -> None:
-        """
-        断言派发的计算文本以基础实行值需求开头，并以 debug 修正与总实行值结尾。
-        Keyword arguments:
-        text -- str，派发的计算文本
         judge -- float，calculation_instuct_judege 返回的总实行值
         """
-        self.assertTrue(text.startswith(_("需要基础实行值至少为")), text)
+        (summary,) = self.world.summaries
+        (text,) = [p.text for p in summary.pieces if isinstance(p, Text)]
+        self.assertEqual(summary, SummaryPayload((Text(text),)))
+        self.assertTrue(text.startswith(_("需要基础实行值至少为")))
         self.assertTrue(
-            text.endswith(_("+debug模式(+99999)") + f" = {judge}\n"), text
+            text.endswith(_("+debug模式(+99999)") + f" = {judge}\n")
         )
 
     def test_both_notices(self) -> None:
         """
-        验证首次获得亲吻合意时写入合意素质、先后派发计算文本与合意获得文本两条不等待确认的提示，
+        验证首次获得亲吻合意时写入合意素质，计算文本发成一个数值包、合意获得文本发成一个纯提示剧情包，
         且不触发直接绘制。
         """
         result = instuct_judege.calculation_instuct_judege(0, TARGET, _("亲吻"))
         self.assertEqual(result[0], 1)
         self.assertEqual(abilities.talent(TARGET)[11], 1)
-        self.assertEqual(len(self.notices), 2)
-        self.assert_calculation(self.notices[0][0], result[1])
-        self.assertEqual(self.notices[0][1:], (None, False))
+        self.assert_calculation(result[1])
+        text = _("\n 获得了{0}的【亲吻合意】\n").format(NAME)
         self.assertEqual(
-            self.notices[1],
-            (
-                _("\n 获得了{0}的【亲吻合意】\n").format(NAME),
-                None,
-                False,
-            ),
+            self.world.stories, [StoryPayload(notice=(Text(text),))]
         )
         self.assertEqual(self.drawn, [])
 
     def test_no_agreement_text_when_owned(self) -> None:
-        """验证目标角色已有亲吻合意时只派发一条计算文本提示。"""
+        """验证目标角色已有亲吻合意时只发出计算文本数值包，不发剧情包。"""
         abilities.talent(TARGET)[11] = 1
         result = instuct_judege.calculation_instuct_judege(0, TARGET, _("亲吻"))
-        self.assertEqual(len(self.notices), 1)
-        self.assert_calculation(self.notices[0][0], result[1])
+        self.assert_calculation(result[1])
+        self.assertEqual(self.world.stories, [])
 
     def test_not_draw_flag_is_silent(self) -> None:
-        """验证 not_draw_flag 为真时不派发提示，也不写入合意素质。"""
+        """验证 not_draw_flag 为真时不发出任何叙事包，也不写入合意素质。"""
         instuct_judege.calculation_instuct_judege(
             0, TARGET, _("亲吻"), not_draw_flag=True
         )
-        self.assertEqual(self.notices, [])
+        self.assertEqual((self.world.stories, self.world.summaries), ([], []))
         self.assertEqual(abilities.talent(TARGET)[11], 0)
 
     def test_visitor_type_is_silent(self) -> None:
-        """验证访客类判定（need_type 为 V）通过时不派发提示。"""
+        """验证访客类判定（need_type 为 V）通过时不发出任何叙事包。"""
         result = instuct_judege.calculation_instuct_judege(
             0, TARGET, _("访客留下")
         )
         self.assertEqual(result[0], 1)
-        self.assertEqual(self.notices, [])
-
-    def test_tk_notices_draw_normal_text(self) -> None:
-        """
-        验证经 callbacks.draw_notice 派发时，
-        计算文本与合意获得文本各绘制为一个宽度为 0、样式为 standard 的 NormalDraw。
-        """
-        ui_hooks._notices[:] = [callbacks.draw_notice]
-        instuct_judege.calculation_instuct_judege(0, TARGET, _("亲吻"))
-        self.assertEqual(
-            [name for name, *_rest in self.drawn], ["NormalDraw", "NormalDraw"]
-        )
-        self.assertEqual(
-            [rest for _name, _text, *rest in self.drawn],
-            [[0, "standard"], [0, "standard"]],
-        )
-        self.assertEqual(
-            self.drawn[1][1], _("\n 获得了{0}的【亲吻合意】\n").format(NAME)
-        )
+        self.assertEqual((self.world.stories, self.world.summaries), ([], []))
 
 
 class AskJudgeTest(DrawCase):

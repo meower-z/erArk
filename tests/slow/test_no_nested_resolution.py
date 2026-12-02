@@ -109,7 +109,9 @@ class NoNestedResolutionTest(SlowTestCase):
         无
         """
         from Script.Design import character_behavior
+        from Script.Modules.gameplay_resolution import narrative_hooks
         from Script.Modules.tk_ui import player_pick
+        from Script.Protocol.narrative_payloads import StoryPayload, Text
         from Script.System.Instruct_System import handle_instruct
         from Script.UI.Moudle import draw
 
@@ -125,6 +127,18 @@ class NoNestedResolutionTest(SlowTestCase):
             """
             self.texts.append(str(drawn.text))
             real_draw(drawn)
+
+        def record_story(payload: StoryPayload) -> None:
+            """
+            记下剧情载荷中的纯文本片段
+            Keyword arguments:
+            payload -- 剧情载荷
+            Return arguments:
+            无
+            """
+            for piece in (*payload.notice, *payload.story):
+                if isinstance(piece, Text):
+                    self.texts.append(piece.text)
 
         with (
             mock.patch.object(
@@ -149,6 +163,11 @@ class NoNestedResolutionTest(SlowTestCase):
                 ),
             ),
             mock.patch.object(draw.NormalDraw, "draw", record_draw),
+            mock.patch.object(
+                narrative_hooks,
+                "_stories",
+                [record_story, *narrative_hooks._stories],
+            ),
         ):
             yield
 

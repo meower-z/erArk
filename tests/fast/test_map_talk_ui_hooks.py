@@ -3,7 +3,7 @@
 ======================
 - DividerAndRichTalkHookTest：分隔线与富文本口上回调的登记、派发顺序、默认参数与未登记静默。
 - TkMapTalkCallbacksTest：正常启动流程登记 Tk 回调以及分隔线与富文本口上绘制序列。
-- MapAccessibleHookTest：judge_scene_accessible 经分隔线与提示回调派发未开放与锁门提醒。
+- MapAccessibleHookTest：judge_scene_accessible 把分隔线与未开放或锁门提醒装进一个纯提示剧情包发出。
 - TalkHookTest：handle_talk_draw 把二段行为提示与口上装入同一剧情载荷，Tk 桥接整包发布。
 - ImportBoundaryTest：屏蔽界面模块时在独立子进程中加载 map_handle、talk 与 ui_hooks 并派发回调。
 """
@@ -25,7 +25,7 @@ from Script.Modules.gameplay_resolution import working
 from Script.Modules.tk_ui import callbacks, narrative_callbacks
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
-from Script.Protocol.narrative_payloads import Piece, RichText
+from Script.Protocol.narrative_payloads import Divider, Piece, RichText
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.UI.Moudle import draw, rich_text_draw
 from tests.fast.base import FastTestCase
@@ -81,8 +81,6 @@ print(json.dumps({"dividers": dividers, "talks": talks, "loaded": sorted(n for n
 
 type Drawn = tuple[str, object, object, object]
 """ 一次绘制的记录元组类型，依次为绘制类名、文本、宽度与样式名。 """
-type Notice = tuple[str, str | None, bool]
-""" 一条提示回调的参数元组类型，依次为文本、样式名与是否按配置文本宽度排版。 """
 
 _ = get_text._
 
@@ -132,7 +130,6 @@ class DrawCase(FastTestCase):
         self.world.chara(TARGET, "测试干员")
         self.enterContext(working.based_on(core.state()))
         self.drawn: list[Drawn] = []
-        self.notices: list[Notice] = []
         for cls in vars(draw).values():
             if isinstance(cls, type) and hasattr(cls, "draw"):
                 self.enterContext(
@@ -151,12 +148,6 @@ class DrawCase(FastTestCase):
                 getattr(now, "style", None),
             )
         )
-
-    def record_notice(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """记录单次提示回调的参数元组。"""
-        self.notices.append((text, style, use_text_width))
 
 
 class DividerAndRichTalkHookTest(FastTestCase):
@@ -267,18 +258,18 @@ class TkMapTalkCallbacksTest(DrawCase):
 
 
 class MapAccessibleHookTest(DrawCase):
-    """map_handle.judge_scene_accessible 经分隔线与提示回调派发未开放与锁门提醒的测试。"""
+    """map_handle.judge_scene_accessible 把分隔线与未开放或锁门提醒装进一个纯提示剧情包发出的测试。"""
 
-    def setUp(self) -> None:
-        """接管 ui_hooks 的分隔线与提示回调列表，将派发参数分别记入 self.dividers 与 self.notices。"""
-        super().setUp()
-        self.dividers: list[str] = []
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_dividers", [self.dividers.append])
-        )
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.record_notice])
-        )
+    def card(self, text: str) -> StoryPayload:
+        """
+        构造分隔线后接按文本宽度折行提醒的纯提示剧情包。
+        Keyword arguments:
+        text -- str，提醒文本
+        Return arguments:
+        StoryPayload -- 提示段依次为分隔线与提醒的剧情包
+        """
+        notice = (Divider(), Text(text, use_text_width=True))
+        return StoryPayload(notice=notice)
 
     def lock_dorm(self) -> tuple[str, str]:
         """锁定 102 号宿舍并返回其场景路径键与预期锁门提示文本。"""
@@ -291,7 +282,7 @@ class MapAccessibleHookTest(DrawCase):
         return dorm_str, text
 
     def test_wait_open_emits_divider_and_notice_for_player(self) -> None:
-        """验证设施未开放时玩家进门返回 wait_open，并发出分隔线与按配置宽度排版、不等待确认的提示。"""
+        """验证设施未开放时玩家进门返回 wait_open，并只发出一个装着分隔线与按文本宽度折行提醒的剧情包。"""
         build_scene, forge_scene = game_type.Scene(), game_type.Scene()
         build_scene.scene_name, forge_scene.scene_name = "龙门食坊", "铁匠铺"
         self.world.chara(EXTRA, "铁匠干员", adv=163)
@@ -316,56 +307,33 @@ class MapAccessibleHookTest(DrawCase):
                 ("测试/龙门食坊", build_msg),
                 ("测试/铁匠铺", forge_msg),
             ):
-                self.dividers.clear()
-                self.notices.clear()
+                self.world.stories.clear()
                 ret = map_handle.judge_scene_accessible(key, 0, True)
                 self.assertEqual(
-                    (ret, self.dividers, self.notices, self.drawn),
-                    ("wait_open", ["-"], [(msg, None, True)], []),
+                    (ret, self.world.stories, self.drawn),
+                    ("wait_open", [self.card(msg)], []),
                 )
-            self.dividers.clear()
-            self.notices.clear()
+            self.world.stories.clear()
             for actor, flag in ((0, False), (TARGET, True)):
                 ret = map_handle.judge_scene_accessible(
                     "测试/龙门食坊", actor, flag
                 )
                 self.assertEqual(ret, "wait_open")
-            self.assertEqual(
-                (self.dividers, self.notices, self.drawn), ([], [], [])
-            )
+            self.assertEqual((self.world.stories, self.drawn), ([], []))
 
     def test_door_lock_respects_draw_flag_and_actor(self) -> None:
-        """验证锁门房间在玩家且 draw_flag 为真时派发分隔线与不等待确认的提示，否则静默返回 door_lock。"""
+        """验证锁门房间在玩家且 draw_flag 为真时发出一个装着分隔线与锁门提醒的剧情包，否则静默返回 door_lock。"""
         dorm_str, expected = self.lock_dorm()
         ret = map_handle.judge_scene_accessible(dorm_str, 0, True)
         self.assertEqual(
-            (ret, self.dividers, self.notices, self.drawn),
-            ("door_lock", ["-"], [(expected, None, True)], []),
+            (ret, self.world.stories, self.drawn),
+            ("door_lock", [self.card(expected)], []),
         )
-        self.dividers.clear()
-        self.notices.clear()
+        self.world.stories.clear()
         for actor, flag in ((0, False), (TARGET, True)):
             ret = map_handle.judge_scene_accessible(dorm_str, actor, flag)
             self.assertEqual(ret, "door_lock")
-        self.assertEqual(
-            (self.dividers, self.notices, self.drawn), ([], [], [])
-        )
-
-    def test_door_lock_with_tk_callbacks_draws_line_and_text(self) -> None:
-        """验证经 Tk 回调派发锁门提醒时，按配置文本宽度依次绘制 LineDraw 与 NormalDraw。"""
-        dorm_str, expected = self.lock_dorm()
-        w = normal_config.config_normal.text_width
-        ui_hooks._dividers[:] = [callbacks.draw_divider]
-        ui_hooks._notices[:] = [callbacks.draw_notice]
-        ret = map_handle.judge_scene_accessible(dorm_str, 0, True)
-        self.assertEqual(ret, "door_lock")
-        self.assertEqual(
-            self.drawn,
-            [
-                ("LineDraw", "-", w, "standard"),
-                ("NormalDraw", expected, w, "standard"),
-            ],
-        )
+        self.assertEqual((self.world.stories, self.drawn), ([], []))
 
 
 class TalkHookTest(DrawCase):

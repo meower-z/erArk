@@ -1,10 +1,7 @@
 """
-结算提示经 ui_hooks 发出的测试
+结算提示发成结构化剧情包的测试
 ==============================
-- 提示发出（SettleNoticeTest）：验证 item_effect 与 default_cloth 在三类结算场景中经 ui_hooks
-  发出预期文本与显示参数。
-- Tk 回调绘制（TkSettleNoticeTest）：沿用测试环境已登记的 Tk 提示回调，验证这三类结算场景以预期绘制类、文本、
-  宽度与样式调用 NormalDraw.draw 或 WaitDraw.draw。
+- 提示发出（SettleNoticeTest）：验证 item_effect 与 default_cloth 在三类结算场景中按预期文本与显示参数发出单段纯提示剧情包，不经 ui_hooks 发出提示。
 """
 
 import functools
@@ -12,15 +9,15 @@ from collections.abc import Callable
 from typing import NamedTuple
 from unittest import mock
 
-from Script.Config import game_config, normal_config
+from Script.Config import game_config
 from Script.Core import game_type, get_text
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import activity, dirty
 from Script.Modules.domains import flags, identity, wardrobe
 from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default_cloth, item_effect
-from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
 
 TARGET = 1
@@ -39,7 +36,7 @@ TAKE_CLOTHES = (
 
 
 class Notice(NamedTuple):
-    """一条预期提示的文本与显示参数记录，依次对应 ui_hooks.emit_notice 的 text、style 与 use_text_width。"""
+    """一条预期提示的文本与显示参数记录，依次对应 Text 的 text、style 与 use_text_width。"""
 
     text: str
     style: str | None
@@ -47,7 +44,7 @@ class Notice(NamedTuple):
 
 
 class SettleNoticeTest(FastTestCase):
-    """验证三个结算模块经 ui_hooks 发出提示参数的单元测试。"""
+    """验证 item_effect 与 default_cloth 发出单段纯提示剧情包的单元测试。"""
 
     def setUp(self) -> None:
         """
@@ -68,26 +65,26 @@ class SettleNoticeTest(FastTestCase):
             for kind in (PANTIES, SOCKS)
         }
 
-    def expect(self, run: Callable[[], object], notices: list[Notice]) -> None:
+    def expect_story(
+        self, run: Callable[[], object], notices: list[Notice]
+    ) -> None:
         """
-        将 ui_hooks._notices 临时替换为单个模拟回调并执行 run，断言回调按顺序收到与 notices 一致的调用参数。
+        执行 run，断言按顺序发出与 notices 一一对应的单段纯提示剧情包，且不经 ui_hooks 发出提示。
         Keyword arguments:
         run -- Callable[[], object]，触发结算提示的无参可调用对象
-        notices -- list[Notice]，预期按顺序收到的提示参数列表
+        notices -- list[Notice]，预期按顺序发出的提示参数列表
         Return arguments:
         None -- 无返回值
         """
+        self.world.stories.clear()
         handler = mock.Mock()
         with mock.patch.object(ui_hooks, "_notices", [handler]):
             run()
+        handler.assert_not_called()
         self.assertEqual(
-            handler.call_args_list,
+            self.world.stories,
             [
-                mock.call(
-                    n.text,
-                    style=n.style,
-                    use_text_width=n.use_text_width,
-                )
+                StoryPayload(notice=(Text(n.text, n.style, n.use_text_width),))
                 for n in notices
             ],
         )
@@ -106,7 +103,7 @@ class SettleNoticeTest(FastTestCase):
     def test_enema_end_reports_expelled_semen(self) -> None:
         """
         验证目标 a_clean 为 3 且角色 0 的部位 8 精液量为 100 时，
-        handle_target_enema_end 发出一条 90ml 排出提示（style=None、use_text_width=True）。
+        handle_target_enema_end 发出一个 90ml 排出提示剧情包（style=None、use_text_width=True）。
         """
         dirty.set(TARGET, a_clean=3)
         with dirty.editing(0) as d:
@@ -114,14 +111,14 @@ class SettleNoticeTest(FastTestCase):
         text = get_text._("{0}的后穴喷出了{1}ml的精液\n").format(
             identity.of(TARGET).name, 90
         )
-        self.expect(
+        self.expect_story(
             lambda: self.settle(item_effect.handle_target_enema_end, 0),
             [Notice(text, None, True)],
         )
 
     def test_taking_clothes_shows_only_the_item(self) -> None:
         """
-        验证目标穿戴对应最小模板服装时，TAKE_CLOTHES 中的四个结算函数各仅发出一条获得服装提示
+        验证目标穿戴对应最小模板服装时，TAKE_CLOTHES 中的四个结算函数各仅发出一个获得服装提示剧情包
         （style=None、use_text_width=True）。
         """
         for effect, kind in TAKE_CLOTHES:
@@ -134,7 +131,7 @@ class SettleNoticeTest(FastTestCase):
                     identity.of(TARGET).name,
                     game_config.config_clothing_tem[template].name,
                 )
-                self.expect(
+                self.expect_story(
                     functools.partial(self.settle, effect, 0),
                     [Notice(text, None, True)],
                 )
@@ -142,7 +139,7 @@ class SettleNoticeTest(FastTestCase):
     def test_cloth_back_notice(self) -> None:
         """
         验证目标 cloth_off[PANTIES] 含内裤且 unconscious_h 分别为 0 与 1 时，
-        handle_self_cloth_back 各发出一条对应分支的穿回提示（style=None、use_text_width=True）。
+        handle_self_cloth_back 各发出一个对应分支的穿回提示剧情包（style=None、use_text_width=True）。
         """
         for unconscious, template in (
             (0, "\n{0}穿回了脱下的衣服\n"),
@@ -154,58 +151,9 @@ class SettleNoticeTest(FastTestCase):
                 cloth.cloth_off[PANTIES] = [self.templates[PANTIES]]
                 wardrobe.put(TARGET, cloth)
                 text = get_text._(template).format(identity.of(TARGET).name)
-                self.expect(
+                self.expect_story(
                     lambda: self.settle(
                         default_cloth.handle_self_cloth_back, TARGET
                     ),
                     [Notice(text, None, True)],
                 )
-
-
-class TkSettleNoticeTest(SettleNoticeTest):
-    """沿用小世界已登记的 Tk 提示回调重跑 SettleNoticeTest 用例，验证各结算提示的绘制类、文本、宽度与样式。"""
-
-    def expect(self, run: Callable[[], object], notices: list[Notice]) -> None:
-        """
-        保留已登记的 Tk 提示回调并拦截 NormalDraw.draw 与 WaitDraw.draw，执行 run 后断言记录到的绘制类名、文本、
-        宽度与样式与 notices 对应。
-        Keyword arguments:
-        run -- Callable[[], object]，触发结算提示的无参可调用对象
-        notices -- list[Notice]，预期按顺序绘制的提示参数列表
-        Return arguments:
-        None -- 无返回值
-        """
-        drawn: list[tuple[str, str, float, str]] = []
-
-        def keep(now: draw.NormalDraw) -> None:
-            """
-            记录被拦截绘制对象的类名、文本、宽度与样式。
-            Keyword arguments:
-            now -- draw.NormalDraw，被调用 draw 的绘制对象
-            Return arguments:
-            None -- 无返回值
-            """
-            drawn.append((type(now).__name__, now.text, now.width, now.style))
-
-        with (
-            mock.patch.object(
-                draw.NormalDraw, "draw", autospec=True, side_effect=keep
-            ),
-            mock.patch.object(
-                draw.WaitDraw, "draw", autospec=True, side_effect=keep
-            ),
-        ):
-            run()
-        width = normal_config.config_normal.text_width
-        self.assertEqual(
-            drawn,
-            [
-                (
-                    "NormalDraw",
-                    n.text,
-                    width if n.use_text_width else 0,
-                    n.style or draw.NormalDraw.style,
-                )
-                for n in notices
-            ],
-        )

@@ -3,7 +3,7 @@
 ==========================
 SexModeUiFreeTest 在无界面子进程中验证模式提示构造、选指令与结算路径及模块隔离。
 SexModePromptTest 验证不同场景人数、旁人意识、室内外与调试模式下两类提示的选项可用状态。
-SexModeStartTest 验证隐奸与露出启动写入、被发现邀请判定、失败通知与返回无写入。
+SexModeStartTest 验证隐奸与露出启动写入、被发现邀请判定、失败提示剧情包与返回无写入。
 """
 
 from collections.abc import Mapping
@@ -14,9 +14,10 @@ from Script.Core import constant
 from Script.Design import instuct_judege, update
 from Script.Modules.domains import achievement, flags, modes
 from Script.Modules.gameplay_resolution import modal_hooks, player_reactions
-from Script.Modules.gameplay_resolution import sex_mode_service, ui_hooks
+from Script.Modules.gameplay_resolution import sex_mode_service
 from Script.Modules.tk_ui import player_pick
 from Script.Protocol.modal_prompts import ChoicePrompt, ChoiceResult
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from tests import kernel_data
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
@@ -45,7 +46,8 @@ from Script.Design import instuct_judege, update
 from Script.Kernel import core
 from Script.Modules.domains import flags, identity, modes
 from Script.Modules.gameplay_resolution import modal_hooks, pick_hooks
-from Script.Modules.gameplay_resolution import player_reactions, ui_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks, player_reactions
+from Script.Modules.gameplay_resolution import working
 from Script.Modules.gameplay_resolution import sex_mode_service as service
 from Script.Protocol.modal_prompts import ChoiceResult
 from tests import chara_abilities, chara_data, kernel_data
@@ -77,7 +79,7 @@ def back():
 
 
 pick_hooks.on_pick(choose, back, lambda origin: nullcontext())
-ui_hooks.on_notice(lambda text, **kwargs: notices.append(text))
+narrative_hooks.on_story(lambda story: notices.append(repr(story)))
 modal_hooks.on_choice(
     lambda prompt: ChoiceResult(prompt.prompt_id, answers.pop(0))
 )
@@ -107,6 +109,17 @@ with working.based_on(core.state()):
 payload["notices"] = notices
 """
 """ 在无界面子进程中验证模式提示构造、选指令、结算邀请、返回与模块隔离的测试脚本。 """
+
+
+def notice(text: str) -> StoryPayload:
+    """
+    构造默认样式、不折行的单段纯提示剧情包。
+    Keyword arguments:
+    text -- str，提示文本
+    Return arguments:
+    StoryPayload -- 只含该段提示的剧情包
+    """
+    return StoryPayload(notice=(Text(text),))
 
 
 def availability(prompt: ChoicePrompt) -> dict[str, str]:
@@ -165,7 +178,9 @@ class SexModeUiFreeTest(FastTestCase):
             child.payload["planned"],
             [B.OTHER_SEX_BE_FOUND_TO_EXHIBITIONISM_SEX],
         )
-        self.assertEqual(child.payload["notices"], ["\n邀请露出失败\n"])
+        self.assertEqual(
+            child.payload["notices"], [repr(notice("\n邀请露出失败\n"))]
+        )
         self.assertEqual((child.attempted, child.loaded), ([], []))
 
 
@@ -240,8 +255,6 @@ class SexModeStartTest(FastTestCase):
         self.world.chara(THIRD, "旁人")
         aim(0, PARTNER)
         kernel_data.put(modes.set_debug, True)
-        self.notices: list[str] = []
-        """ 测试桩按顺序记录的通知文本列表。 """
         self.judged: list[str] = []
         """ 测试桩按顺序记录的指令判定名称列表。 """
         self.passes = True
@@ -251,11 +264,6 @@ class SexModeStartTest(FastTestCase):
         self.records: dict[str, object] = {}
         """ 测试桩捕获的成就记录键与内容映射。 """
         for owner, name, value in (
-            (
-                ui_hooks,
-                "_notices",
-                [lambda text, **_: self.notices.append(text)],
-            ),
             (instuct_judege, "calculation_instuct_judege", self.judge),
             (instuct_judege, "ask_judge", lambda *args, **kwargs: True),
             (modal_hooks, "_ask", self.ask),
@@ -345,7 +353,7 @@ class SexModeStartTest(FastTestCase):
         self.assertEqual(self.judged, [])
 
     def test_discovered_invite_rolls_once(self) -> None:
-        """验证被发现路径邀请失败仅发通知不写入，通过时写入状态并排入转换行为。"""
+        """验证被发现路径邀请失败仅发提示剧情包不写入，通过时写入状态并排入转换行为。"""
         self.enterContext(
             mock.patch.object(update, "in_resolution", return_value=True)
         )
@@ -356,7 +364,10 @@ class SexModeStartTest(FastTestCase):
             sex_mode_service.ask_exhibitionism, True
         )
         self.assertEqual((failed, failed_too), (True, True))
-        self.assertEqual(self.notices, ["\n邀请隐奸失败\n", "\n邀请露出失败\n"])
+        self.assertEqual(
+            self.world.stories,
+            [notice("\n邀请隐奸失败\n"), notice("\n邀请露出失败\n")],
+        )
         self.assertEqual(self.judged, ["隐奸", "露出"])
         self.assertEqual(
             (

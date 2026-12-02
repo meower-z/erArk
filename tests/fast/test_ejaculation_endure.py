@@ -3,7 +3,7 @@
 ==========================
 - EndureDecisionTest：emit_endure_panel 在各系统设置 11 分支、几率档位、掷骰阈值与未登记处理函数时的
   判定、状态写入与结果输出。
-- TkEndureChoiceTest：draw_endure_choice 经 choice_prompts 与 ui_hooks 完成忍耐选择及结果绘制的顺序与参数。
+- TkEndureChoiceTest：draw_endure_choice 经 choice_prompts 完成忍耐选择的绘制顺序与参数，忍住时另发结果剧情包。
 """
 
 from unittest import mock
@@ -13,10 +13,11 @@ from Script.Core import flow_handle, get_text
 from Script.Kernel import core
 from Script.Modules.domains import abilities, h_meters, h_state
 from Script.Modules.gameplay_resolution import ejaculation_service, modal_hooks
-from Script.Modules.gameplay_resolution import ui_hooks, working
-from Script.Modules.tk_ui import callbacks, choice_prompts
+from Script.Modules.gameplay_resolution import working
+from Script.Modules.tk_ui import choice_prompts
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult
+from Script.Protocol.narrative_payloads import Divider, StoryPayload, Text
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
 
@@ -25,25 +26,27 @@ ASK_TEXT = "要射精了，是否要忍住射精，忍耐次数越多则射精�
 """ 忍耐射精询问的未翻译正文模板字符串。 """
 
 
+def endured_story() -> StoryPayload:
+    """
+    构造博士忍住射精时的纯提示剧情包：按文本宽度折行的忍耐提示后接分隔线。
+    Return arguments:
+    StoryPayload -- 忍耐提示与分隔线同在提示段的剧情包
+    """
+    text = _("\n{0}忍住了射精\n").format("博士")
+    return StoryPayload(notice=(Text(text, use_text_width=True), Divider()))
+
+
 class EndureCase(FastTestCase):
-    """初始化玩家角色并替身化 modal_hooks 与 ui_hooks 回调的忍耐测试基类。"""
+    """初始化玩家角色并替身化 modal_hooks 选择处理函数的忍耐测试基类。"""
 
     def setUp(self) -> None:
-        """创建玩家角色并打开工作集，替身化 modal_hooks._ask 与 ui_hooks 提示及分隔线回调，并将系统设置 11 设为 2。"""
+        """创建玩家角色并打开工作集，替身化 modal_hooks._ask，并将系统设置 11 设为 2。"""
         super().setUp()
         self.world.chara(0, "博士")
         self.enterContext(working.based_on(core.state()))
         self.prompts: list[ChoicePrompt] = []
         self.answer = "endure"
-        self.notices: list[tuple[str, str | None, bool]] = []
-        self.dividers: list[str] = []
         self.enterContext(mock.patch.object(modal_hooks, "_ask", self.ask))
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.notice])
-        )
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_dividers", [self.dividers.append])
-        )
         self.setting(2)
 
     def ask(self, prompt: ChoicePrompt) -> ChoiceResult:
@@ -56,20 +59,6 @@ class EndureCase(FastTestCase):
         """
         self.prompts.append(prompt)
         return ChoiceResult(prompt.prompt_id, self.answer)
-
-    def notice(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """
-        将一次经 ui_hooks.emit_notice 派发的提示参数元组追加到 self.notices。
-        Keyword arguments:
-        text -- str，提示文本
-        style -- str | None，文本样式名
-        use_text_width -- bool，是否按配置文本宽度排版
-        Return arguments:
-        None -- 无返回值
-        """
-        self.notices.append((text, style, use_text_width))
 
     def setting(self, value: int | None) -> None:
         """
@@ -111,7 +100,7 @@ class EndureCase(FastTestCase):
 
     def assert_endured(self, count: int) -> None:
         """
-        断言忍耐次数加 1、射精槽清零，且记录到一次按文本宽度排版的忍耐提示与一条 "-" 分隔线。
+        断言忍耐次数加 1、射精槽清零，且只发出一个装着忍耐提示与分隔线的纯提示剧情包。
         Keyword arguments:
         count -- int，调用 emit_endure_panel 前的已忍耐次数
         Return arguments:
@@ -119,13 +108,11 @@ class EndureCase(FastTestCase):
         """
         self.assertEqual(h_state.get(0, "endure_not_shot_count"), count + 1)
         self.assertEqual(h_meters.of(0)["eja"], 0)
-        text = _("\n{0}忍住了射精\n").format("博士")
-        self.assertEqual(self.notices, [(text, None, True)])
-        self.assertEqual(self.dividers, ["-"])
+        self.assertEqual(self.world.stories, [endured_story()])
 
     def assert_untouched(self, count: int) -> None:
         """
-        断言忍耐次数与射精槽均保持不变，且未发出提示与分隔线。
+        断言忍耐次数与射精槽均保持不变，且未发出剧情包。
         Keyword arguments:
         count -- int，期望保持不变的已忍耐次数
         Return arguments:
@@ -133,7 +120,7 @@ class EndureCase(FastTestCase):
         """
         self.assertEqual(h_state.get(0, "endure_not_shot_count"), count)
         self.assertEqual(h_meters.of(0)["eja"], 1000)
-        self.assertEqual((self.notices, self.dividers), ([], []))
+        self.assertEqual(self.world.stories, [])
 
 
 class EndureDecisionTest(EndureCase):
@@ -185,8 +172,7 @@ class EndureDecisionTest(EndureCase):
         self.setting(1)
         self.assertIs(self.endure(5, 7, 50), True)
         self.assert_endured(7)
-        self.notices.clear()
-        self.dividers.clear()
+        self.world.stories.clear()
         self.assertIs(self.endure(5, 7, 51), False)
         self.assert_untouched(7)
         self.assertEqual(self.prompts, [])
@@ -233,12 +219,12 @@ class EndureDecisionTest(EndureCase):
 
 
 class TkEndureChoiceTest(EndureCase):
-    """经 choice_prompts 与 callbacks 完成忍耐选择及结果绘制的 Tk 路径测试。"""
+    """经 choice_prompts 完成忍耐选择绘制、忍住时另发结果剧情包的 Tk 路径测试。"""
 
     def setUp(self) -> None:
         """
         拦截 NormalDraw、LineDraw 与 CenterButton 的 draw 方法及 flow_handle.askfor_all，
-        并接入真实 Tk 渲染与输出回调。
+        并接入真实 Tk 选项渲染。
         """
         super().setUp()
         self.drawn: list[tuple[object, ...]] = []
@@ -255,12 +241,6 @@ class TkEndureChoiceTest(EndureCase):
         )
         self.enterContext(
             mock.patch.object(modal_hooks, "_ask", choice_prompts.ask_choice)
-        )
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [callbacks.draw_notice])
-        )
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_dividers", [callbacks.draw_divider])
         )
 
     def keep(self, now: object) -> None:
@@ -332,27 +312,15 @@ class TkEndureChoiceTest(EndureCase):
         ]
 
     def test_release_draws_choice_only(self) -> None:
-        """验证玩家在 Tk 路径选「射出」时返回 False、提供「忍住」与「射出」候选，且只绘制七步询问界面。"""
+        """验证玩家在 Tk 路径选「射出」时返回 False、提供「忍住」与「射出」候选，只绘制七步询问界面且不发剧情包。"""
         self.assertIs(self.endure(0, 0, 1), False)
         self.assertEqual(self.drawn, self.expected(0, "必定忍住"))
         self.assertEqual(self.offered, [[_("忍住"), _("射出")]])
+        self.assertEqual(self.world.stories, [])
 
     def test_endure_draws_result_after_choice(self) -> None:
-        """验证玩家在 Tk 路径选「忍住」并成功时返回 True，在七步询问界面后追加按文本宽度排版的忍耐提示与同宽分隔线。"""
+        """验证玩家在 Tk 路径选「忍住」并成功时返回 True，只绘制七步询问界面，忍耐结果作为一个纯提示剧情包发出。"""
         self.picked = _("忍住")
         self.assertIs(self.endure(0, 0, 1), True)
-        width = normal_config.config_normal.text_width
-        self.assertEqual(
-            self.drawn,
-            self.expected(0, "必定忍住")
-            + [
-                (
-                    "NormalDraw",
-                    _("\n{0}忍住了射精\n").format("博士"),
-                    None,
-                    width,
-                    "standard",
-                ),
-                ("LineDraw", "-", None, width, "standard"),
-            ],
-        )
+        self.assertEqual(self.drawn, self.expected(0, "必定忍住"))
+        self.assertEqual(self.world.stories, [endured_story()])

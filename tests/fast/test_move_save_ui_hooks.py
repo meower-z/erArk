@@ -2,7 +2,7 @@
 角色移动与读档界面回调测试
 ==========================
 - 寻路面板：验证 see_map_panel.pick_route 在可走时选定首段，在已抵达或遇锁时更新 view.now_panel_id。
-- 开门与私密房间：验证开门提示与私密房间结算提示经 ui_hooks 发出并由 Tk 回调绘制。
+- 开门与私密房间：验证门锁提醒、开门提示与私密房间结算提示作为纯提示剧情包发出，且不直接绘制。
 - 读档提示：验证读档检测与地图更新提示各自、设置补全提示合并作为纯提示故事载荷发出，且不经 ui_hooks。
 """
 
@@ -17,7 +17,7 @@ from Script.Modules.domains import inventory, physical_exam, scene_state
 from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.Modules.tk_ui import player_pick
-from Script.Protocol.narrative_payloads import Text
+from Script.Protocol.narrative_payloads import Divider, StoryPayload, Text
 from Script.UI.Moudle import draw, view
 from Script.UI.Panel import see_map_panel
 from tests import kernel_data, npc_templates
@@ -163,6 +163,18 @@ class HookCase(FastTestCase):
             ],
         )
 
+    def assert_stories(self, *expected: StoryPayload) -> None:
+        """
+        核对按顺序发出的剧情包，且没有经 ui_hooks 的提示与分隔线、直接输出或绘制。
+        Keyword arguments:
+        expected -- StoryPayload，按顺序预期的剧情包
+        Return arguments:
+        None -- 无返回值
+        """
+        self.assertEqual(self.world.stories, list(expected))
+        self.assertEqual((self.notices, self.dividers), ([], []))
+        self.assertEqual((self.direct, self.drawn), ([], []))
+
 
 class RoutePanelTest(HookCase):
     """see_map_panel.pick_route 选定首段移动与更新当前面板的测试。"""
@@ -190,7 +202,7 @@ class RoutePanelTest(HookCase):
 
 
 class DoorNoticeTest(HookCase):
-    """玩家用钥匙开宿舍门发出开门提示的测试。"""
+    """玩家用钥匙开宿舍门发出开门提示剧情包的测试。"""
 
     def setUp(self) -> None:
         """执行基类初始化并将 102 号宿舍的门锁标记设为 1。"""
@@ -206,34 +218,34 @@ class DoorNoticeTest(HookCase):
         return kernel_data.written(character_move.character_move, 0, DORM)[0]
 
     def test_copy_key_opens_door(self) -> None:
-        """验证持 1 层复制钥匙时返回 open、经回调发出门锁提醒与开门提示并解锁房门。"""
+        """验证持 1 层复制钥匙时返回 open、先后发出门锁提醒与开门提示两个剧情包并解锁房门。"""
         kernel_data.put(inventory.set_item, 0, COPY_KEY, 1)
         self.assertEqual(self.walk(), "open")
         text = _("\n  ●你拿出了该楼层的复制钥匙，悄悄打开了门\n\n")
-        self.assert_notices(lock_notice(), (text, None, False), dividers=("-",))
+        self.assert_stories(lock_notice(), StoryPayload(notice=(Text(text),)))
         self.assertEqual(scene_state.close_flag(path_str(DORM)), 0)
 
     def test_master_key_is_spent(self) -> None:
-        """验证持一次性万能钥匙时返回 open、经回调发出门锁提醒与开门提示、消耗钥匙并解锁。"""
+        """验证持一次性万能钥匙时返回 open、先后发出门锁提醒与开门提示两个剧情包、消耗钥匙并解锁。"""
         kernel_data.put(inventory.set_item, 0, MASTER_KEY, 1)
         self.assertEqual(self.walk(), "open")
         text = _("\n  ●你拿出了一次性万能钥匙，悄悄打开了门\n\n")
-        self.assert_notices(lock_notice(), (text, None, False), dividers=("-",))
+        self.assert_stories(lock_notice(), StoryPayload(notice=(Text(text),)))
         self.assertEqual(inventory.items(0)[MASTER_KEY], 0)
         self.assertEqual(scene_state.close_flag(path_str(DORM)), 0)
 
     def test_no_key_leaves_door_locked(self) -> None:
-        """验证无钥匙时返回 door_lock、经回调仅发出门锁分隔线与提醒且门锁标记为 1。"""
+        """验证无钥匙时返回 door_lock、仅发出门锁提醒剧情包且门锁标记为 1。"""
         self.assertEqual(self.walk(), "door_lock")
-        self.assert_notices(lock_notice(), dividers=("-",))
+        self.assert_stories(lock_notice())
         self.assertEqual(scene_state.close_flag(path_str(DORM)), 1)
 
 
 class PrivateMoveNoticeTest(HookCase):
-    """私密房间前移动结算发出提示的测试。"""
+    """私密房间前移动结算发出提示剧情包的测试。"""
 
     def test_stop_follow_notice(self) -> None:
-        """验证 stop_follow 结算清除角色跟随标记，并发出默认样式的非等待型取消跟随提示。"""
+        """验证 stop_follow 结算清除角色跟随标记，并发出默认样式、不折行的取消跟随提示剧情包。"""
         self.world.chara(1, "干员", position=CORRIDOR)
         kernel_data.put(flags.set, 1, is_follow=1)
         kernel_data.written(
@@ -242,14 +254,14 @@ class PrivateMoveNoticeTest(HookCase):
         text = _("因为等待时间过长，所以{0}不再继续跟随\n").format(
             identity.of(1).name
         )
-        self.assert_notices((text, None, False))
+        self.assert_stories(StoryPayload(notice=(Text(text),)))
         self.assertEqual(flags.get(1, "is_follow"), 0)
 
     def test_unknown_outcome_is_silent(self) -> None:
-        """验证传入空结果字符串时 settle_private_move 不发回调提示且无直接绘制。"""
+        """验证传入空结果字符串时 settle_private_move 不发剧情包且无直接绘制。"""
         self.world.chara(1, "干员", position=CORRIDOR)
         kernel_data.written(character_move.settle_private_move, 1, "")
-        self.assert_notices()
+        self.assert_stories()
 
 
 class LoadNoticeTest(HookCase):
@@ -341,17 +353,17 @@ class LoadNoticeTest(HookCase):
         )
 
 
-def lock_notice() -> Notice:
+def lock_notice() -> StoryPayload:
     """
-    构造玩家走向锁着的 102 号宿舍门前时，进门判定经 ui_hooks 发出的门锁提醒参数元组。
+    构造玩家走向锁着的 102 号宿舍门前时，进门判定发出的门锁提醒剧情包。
     Return arguments:
-    Notice -- 按配置文本宽度排版且不等待确认的门锁提醒参数元组
+    StoryPayload -- 提示段依次为分隔线与按文本宽度折行门锁提醒的剧情包
     """
     name = constant.scene_data[path_str(DORM)].scene_name
     text = _(
         "\n  ●目标移动房间——{0}，当前门是锁着的，需要钥匙或其他方法进入\n"
     ).format(name)
-    return (text, None, True)
+    return StoryPayload(notice=(Divider(), Text(text, use_text_width=True)))
 
 
 def path_str(path: list[str]) -> str:
