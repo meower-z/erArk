@@ -6,9 +6,6 @@
 """
 
 import datetime
-import json
-import subprocess
-import sys
 
 from Script.Config import game_config
 from Script.Kernel import core
@@ -18,29 +15,10 @@ from Script.Modules.gameplay_resolution import working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import manage_library
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 BACKEND_RUN = """
-import importlib.abc, sys
-BLOCKED = ("Script.UI", "Script.Settle",
-    "Script.System.Instruct_System.handle_instruct", "Script.Core.flow_handle",
-    "Script.Core.io_init", "Script.Frontend", "Script.Modules.tk_ui",
-    "tkinter", "_tkinter", "PIL.ImageTk")
-attempted = []
-def is_blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if is_blocked(fullname):
-            attempted.append(fullname)
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-import contextlib, io, json
-from Script.Config import normal_config, game_config
-with contextlib.redirect_stdout(io.StringIO()):
-    normal_config.init_normal_config()
-    game_config.init()
+from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.domains import chara_life, entertainment, identity, library
 from Script.Modules.gameplay_resolution import library_panel_service as svc
@@ -72,12 +50,9 @@ with working.based_on(core.state()):
         "option": svc.recommend_option(11).picked,
         "rows": len(svc.party_rows()),
     }
-out["attempted"] = sorted(set(attempted))
-out["loaded"] = sorted(n for n in sys.modules
-    if n.startswith(("Script.UI", "Script.Settle")) or is_blocked(n))
-print(json.dumps(out))
+payload.update(out)
 """
-""" 在拦截界面、结算、流程与窗口模块的子进程中调用 library_panel_service 并输出结果的脚本。 """
+""" 在拦截界面、结算、流程与窗口模块的子进程中调用 library_panel_service 并把结果写入 payload 的脚本。 """
 
 NOW = datetime.datetime(2020, 12, 22, 10, 0)
 """ 借阅历史格式化测试使用的固定基准时间常量。 """
@@ -299,20 +274,17 @@ class BackendIsolationTest(FastTestCase):
 
     def test_fresh_backend_process_loads_no_ui_or_settle(self) -> None:
         """在屏蔽界面、结算、流程与窗口模块的独立子进程中调用服务接口，验证结果正确且无受限导入。"""
-        result = subprocess.run(
-            [sys.executable, "-c", BACKEND_RUN],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
+        run = run_ui_free(
+            BACKEND_RUN,
+            boot={
+                game_config.load_book_data,
+                game_config.load_book_type,
+                game_config.load_entertainment,
+                game_config.load_week_day,
+            },
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        line = result.stdout.splitlines()[-1]
-        self.assertTrue(line.isascii())
-        out = json.loads(line)
-        self.assertEqual(out["attempted"], [])
-        self.assertEqual(out["loaded"], [])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out = run.payload
         self.assertEqual(out["lent"], [1])
         self.assertEqual(out["urged"], [100, [101, 101], True])
         self.assertEqual(out["recommended"], [11, 12, 13])

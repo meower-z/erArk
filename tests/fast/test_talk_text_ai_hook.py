@@ -25,6 +25,7 @@ from Script.Modules.tk_ui import callbacks
 from Script.UI.Panel import chat_ai_panel
 from tests.fast.base import FastTestCase
 from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import BLOCKED, run_ui_free
 
 TARGET = 1
 """测试使用的目标角色编号（1）。"""
@@ -55,26 +56,9 @@ print(json.dumps(out))
 """
 """子进程脚本：执行启动加载流程，检查文本AI回调登记状态及 handle_chat_ai 的按需导入时机。"""
 BACKEND_RUN = """
-import importlib.abc, sys
-BLOCKED = ("Script.UI", "Script.Settle", "Script.Design.handle_chat_ai",
-    "Script.Core.flow_handle", "Script.Core.io_init", "Script.Frontend",
-    "Script.Modules.tk_ui", "tkinter", "_tkinter", "PIL")
-attempted = []
-def is_blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if is_blocked(fullname):
-            attempted.append(fullname)
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-import contextlib, io, json
+import contextlib, io
 from types import SimpleNamespace
 from Script.Config import normal_config, game_config
-with contextlib.redirect_stdout(io.StringIO()):
-    normal_config.init_normal_config()
-    game_config.init()
 from Script.Core import constant, game_type
 from Script.Design import attr_calculation, map_handle, talk
 from Script.Kernel import core
@@ -123,9 +107,7 @@ with working.based_on(core.state()):
     out["hooked"] = talks
     out["calls"] = calls
     out["must_show"] = activity.must_show(0)
-out["attempted"] = sorted(set(attempted))
-out["loaded"] = sorted(n for n in sys.modules if is_blocked(n))
-print(json.dumps(out))
+payload.update(out)
 """
 """子进程脚本：屏蔽界面、结算、Tk 与 handle_chat_ai 后开启翻译与生成设置，验证对话绘制无受限导入并经由回调处理。"""
 
@@ -383,8 +365,17 @@ class BackendIsolationTest(FastTestCase):
         验证屏蔽界面、结算、handle_chat_ai 与 Tk 后，开启翻译和生成设置运行对话绘制不触发受限导入，
         未登记时原文透传，登记后输出回调结果。
         """
-        out = run_json(BACKEND_RUN)
-        self.assertEqual((out["attempted"], out["loaded"]), ([], []))
+        run = run_ui_free(
+            BACKEND_RUN,
+            boot={
+                game_config.load_behavior,
+                game_config.load_behavior_effect_data,
+                game_config.load_clothing_type,
+            },
+            blocked=BLOCKED | {"Script.Design.handle_chat_ai", "PIL"},
+        )
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out = run.payload
         self.assertEqual(out["plain"], ["kou", "di", "must", "gen"])
         self.assertEqual(out["hooked"], ["KOU", "DI", "MUST", "GEN"])
         self.assertEqual(

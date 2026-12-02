@@ -5,10 +5,6 @@
 包含独立子进程隔离测试，验证势力外交服务在不导入界面与结算模块、开启翻译与文本生成设置时可正常运行。
 """
 
-import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +18,7 @@ from Script.Modules.gameplay_resolution import nation_diplomacy_service as svc
 from Script.Modules.gameplay_resolution import working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
+from tests.ui_free_subprocess import BLOCKED, run_ui_free
 
 ROOT = Path(__file__).resolve().parents[2]
 """仓库根目录路径。"""
@@ -42,36 +39,16 @@ AIDE = 2
 STRANGER = 3
 """出身地与所属势力都不是哥伦比亚的测试干员编号。"""
 UI_FREE_RUN = """
-import contextlib, importlib.abc, io, json, sys
 from types import MappingProxyType
-BLOCKED = (
-    "Script.UI",
-    "Script.Settle",
-    "Script.Design.handle_chat_ai",
-    "Script.System.Instruct_System.handle_instruct",
-    "Script.Core.flow_handle",
-    "Script.Core.io_init",
-    "Script.Modules.tk_ui",
-    "tkinter",
-    "_tkinter",
-    "Script.Frontend",
-    "PIL",
-)
-attempted = []
-def blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if blocked(fullname):
-            attempted.append(fullname)
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-from Script.Config import game_config, map_config, normal_config
-with contextlib.redirect_stdout(io.StringIO()):
-    normal_config.init_normal_config()
-    game_config.init()
-    map_config.init_map_data()
+from Script.Config import config_def, game_config, map_config, normal_config
+map_config.init_map_data(edges=False)
+relieved = config_def.Talk()
+relieved.__dict__ = {"cid": "relieved", "behavior_id": "relieved_of_diplomat_out",
+    "adv_id": 0, "premise": "high_1", "context": "{Name}", "version": 1}
+game_config.config_talk["relieved"] = relieved
+game_config.config_talk_data_by_chara_adv["relieved_of_diplomat_out"] = {
+    0: {1: ["relieved"]}}
+game_config.config_talk_premise_data["relieved"] = {"high_1"}
 normal_config.config_normal.language = "en_US"
 normal_config.ai_setting.ai_chat_translator_setting = 2
 normal_config.ai_setting.ai_chat_setting[1] = 1
@@ -130,16 +107,9 @@ with working.based_on(core.state()):
         country.set_infection_rate(cid, 0)
     svc.update_nation_data()
     out["repaired"] = country.infection_rate(4)
-modules = sorted(sys.modules)
-out["ui"] = [n for n in modules if n == "Script.UI" or n.startswith("Script.UI.")]
-out["settle"] = [
-    n for n in modules if n == "Script.Settle" or n.startswith("Script.Settle.")
-]
-out["blocked"] = [n for n in modules if blocked(n)]
-out["attempted"] = attempted
-print(json.dumps(out))
+payload.update(out)
 """
-"""子进程隔离脚本，用于拦截界面、结算、指令处理与 Tk 相关模块并运行势力外交服务全部入口。"""
+"""在拦截界面、结算、指令处理、handle_chat_ai 与 Tk 相关模块的子进程中运行势力外交服务全部入口的脚本；先放一条解除外交官任命的口上，供翻译与文本生成回调使用。"""
 
 
 class DiplomacyCase(FastTestCase):
@@ -378,22 +348,32 @@ class UiFreeRunTest(FastTestCase):
     """势力外交服务在无界面、无结算隔离环境中的独立运行测试。"""
 
     def test_service_runs_without_ui_or_settle(self) -> None:
-        """在 cp1252 隔离子进程跑通服务全部入口，确认翻译与文本生成回调触发且无受拦导入。"""
-        result = subprocess.run(
-            [sys.executable, "-c", UI_FREE_RUN],
-            cwd=ROOT,
-            env={**os.environ, "PYTHONIOENCODING": "cp1252"},
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
+        """在隔离子进程跑通服务全部入口，确认翻译与文本生成回调触发且无受拦导入。"""
+        run = run_ui_free(
+            UI_FREE_RUN,
+            boot={
+                game_config.load_abiity_lv_adjust,
+                game_config.load_ability_type_data,
+                game_config.load_assistant_services,
+                game_config.load_behavior,
+                game_config.load_behavior_effect_data,
+                game_config.load_birthplace,
+                game_config.load_body_part,
+                game_config.load_character_state_data,
+                game_config.load_clothing_type,
+                game_config.load_diplomatic_policy,
+                game_config.load_experience,
+                game_config.load_facility,
+                game_config.load_nation,
+                game_config.load_reputation_level,
+                game_config.load_resouce,
+                game_config.load_system_setting,
+                game_config.load_talent_type_data,
+            },
+            blocked=BLOCKED | {"Script.Design.handle_chat_ai", "PIL"},
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        out: dict[str, Any] = json.loads(result.stdout.splitlines()[-1])
-        self.assertEqual(out["ui"], [])
-        self.assertEqual(out["settle"], [])
-        self.assertEqual(out["blocked"], [])
-        self.assertEqual(out["attempted"], [])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out: dict[str, Any] = run.payload
         self.assertIn(MAIN, out["countries"])
         self.assertIn(OTHER, out["others"])
         self.assertEqual(out["specialties"], 2)

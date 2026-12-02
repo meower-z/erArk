@@ -4,10 +4,6 @@
 覆盖机库状态与文本、载具列表筛选与排序、分页与循环翻页、交易判定与买卖写入、写缓冲外只读查询，以及屏蔽界面与结算模块的独立子进程运行。
 """
 
-import json
-import subprocess
-import sys
-
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Kernel import core
@@ -16,7 +12,7 @@ from Script.Modules.gameplay_resolution import vehicle_service as svc
 from Script.Modules.gameplay_resolution import working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 _ = get_text._
 """ 翻译api """
@@ -25,30 +21,6 @@ BASIC_BY_PRICE_DESC = [6, 7, 10, 9, 2, 3, 8, 4, 5, 1]
 """ 常规载具按价格降序且同价按编号升序排列的预期编号顺序。 """
 
 ISOLATED_RUN = """
-import importlib.abc, sys
-BLOCKED = (
-    "Script.UI",
-    "Script.Settle",
-    "Script.System.Instruct_System.handle_instruct",
-    "Script.Core.flow_handle",
-    "tkinter",
-    "_tkinter",
-    "PIL.ImageTk",
-)
-def blocked(name):
-    return any(name == b or name.startswith(b + ".") for b in BLOCKED)
-class Block(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if blocked(fullname):
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Block())
-import contextlib, io, json
-from Script.Config import normal_config
-normal_config.init_normal_config()
-from Script.Config import game_config
-with contextlib.redirect_stdout(io.StringIO()):
-    game_config.init()
 from Script.Kernel import core
 from Script.Modules.domains import commission, facility, warehouse
 from Script.Modules.gameplay_resolution import vehicle_service as svc
@@ -71,14 +43,9 @@ with working.based_on(core.state()):
         "sold": sold,
         "after": [commission.vehicles()[1][0], warehouse.amount(1)],
     }
-out["loaded"] = sorted(
-    name
-    for name in sys.modules
-    if blocked(name) or name.startswith(("Script.UI", "Script.Settle"))
-)
-print(json.dumps(out))
+payload.update(out)
 """
-""" 在屏蔽界面、结算、指令处理与窗口模块的独立子进程中导入并调用载具服务买卖与查询接口，输出 JSON 结果的脚本。 """
+""" 在屏蔽界面、结算、指令处理与窗口模块的独立子进程中导入并调用载具服务买卖与查询接口，把结果写入 payload 的脚本。 """
 
 
 class VehicleServiceCase(FastTestCase):
@@ -264,17 +231,18 @@ class IsolatedImportTest(VehicleServiceCase):
 
     def test_service_runs_without_ui_or_settle_modules(self) -> None:
         """验证在屏蔽界面、结算、指令处理与窗口模块的子进程中调用载具服务买卖与查询接口后不加载受限模块且返回预期结果。"""
-        done = subprocess.run(
-            [sys.executable, "-c", ISOLATED_RUN],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
+        run = run_ui_free(
+            ISOLATED_RUN,
+            boot={
+                game_config.load_facility,
+                game_config.load_facility_effect,
+                game_config.load_resouce,
+                game_config.load_vehicle,
+            },
         )
-        self.assertEqual(done.returncode, 0, done.stderr)
-        out = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out = run.payload
         price = game_config.config_vehicle[1].price
-        self.assertEqual(out["loaded"], [])
         self.assertEqual(out["bought"], [True, False])
         self.assertEqual(out["status"], [3, self.limit(3), 1, 200000 - price])
         self.assertEqual(out["first"], [1, 1])

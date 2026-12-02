@@ -6,9 +6,7 @@
 """
 
 import datetime
-import json
-import subprocess
-import sys
+from typing import Any
 from unittest import mock
 
 from Script.Config import game_config, normal_config
@@ -28,28 +26,11 @@ from Script.System.Education_System import education_constant as edu
 from Script.UI.Panel import character_info_head as panel
 from tests.chara_activity import behave
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 BACKEND_RUN = """
-import importlib.abc, sys
-BLOCKED = ("Script.UI", "Script.Settle",
-    "Script.System.Instruct_System.handle_instruct", "Script.Core.flow_handle",
-    "Script.Modules.tk_ui", "tkinter", "_tkinter", "PIL.ImageTk")
-def is_blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if is_blocked(fullname):
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-import contextlib, datetime, io, json
-from Script.Config import normal_config
-with contextlib.redirect_stdout(io.StringIO()):
-    normal_config.init_normal_config()
-from Script.Config import game_config
-with contextlib.redirect_stdout(io.StringIO()):
-    game_config.init()
+import contextlib, datetime, io
+from Script.Config import game_config, normal_config
 from Script.Core import constant
 from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
@@ -112,11 +93,9 @@ with contextlib.redirect_stdout(io.StringIO()), working.based_on(core.state()):
         out["courses"].append(class_tip_service.get_course_text({
             "course_type": course_type, "ability_id": 1,
             "classroom": "R", "target": target}))
-out["loaded"] = sorted(n for n in sys.modules
-    if n.startswith(("Script.UI", "Script.Settle")) or is_blocked(n))
-print(json.dumps(out))
+payload.update(out)
 """
-""" 在拦截界面、结算与窗口模块的子进程中调用三个头部服务的公开函数并输出结果与已加载受限模块列表的脚本。 """
+""" 在拦截界面、结算与窗口模块的子进程中调用三个头部服务的公开函数并把结果写入 payload 的脚本。 """
 
 
 class HeadCase(FastTestCase):
@@ -432,17 +411,27 @@ class BackendIsolationTest(FastTestCase):
 
     def test_fresh_backend_process_loads_no_ui_or_settle(self) -> None:
         """在拦截界面、结算与窗口模块的子进程中按三档绘制设置运行三个头部服务接口，验证输出正确且未加载受限模块。"""
-        result = subprocess.run(
-            [sys.executable, "-c", BACKEND_RUN],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
+        run = run_ui_free(
+            BACKEND_RUN,
+            boot={
+                game_config.load_ability_type_data,
+                game_config.load_body_item,
+                game_config.load_character_state_data,
+                game_config.load_drunk_level,
+                game_config.load_entertainment,
+                game_config.load_favorability_level,
+                game_config.load_hypnosis_sub_type,
+                game_config.load_hypnosis_type,
+                game_config.load_item,
+                game_config.load_roleplay,
+                game_config.load_sleep_level,
+                game_config.load_talent_type_data,
+                game_config.load_trust_level,
+                game_config.load_work_type,
+            },
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        out = json.loads(result.stdout.splitlines()[-1])
-        self.assertEqual(out["loaded"], [])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out: dict[str, Any] = run.payload
         roles = sorted(game_config.config_roleplay)[:2]
         hypnosis_text = (
             f" <催眠(50%):{game_config.config_hypnosis_type[1].name}(木头人)(扮演"
