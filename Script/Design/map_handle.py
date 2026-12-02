@@ -1,16 +1,13 @@
 """地图与场景：地图数据与场景路径的查询、寻路、场景内角色的查询与角色移动"""
 
+import functools
 import os
-import json
 from Script.Core import game_type, get_text, constant
 from Script.Config import game_config
 from types import FunctionType
 from Script.Modules.domains import activity, chara_life, facility, flags
 from Script.Modules.domains import relations, identity, scene_state
 from Script.Modules.gameplay_resolution import ui_hooks
-
-scene_path_edge_path = os.path.join("data", "ScenePath")
-""" 寻路路径配置文件路径 """
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -472,54 +469,42 @@ def judge_follow_player_into_scene(
     return False
 
 
-def init_scene_edge_path_data() -> dict[str, dict[str, list]]:
-    """算出全部场景间的寻路路径，写入 ScenePath 并返回"""
-    scene_path_edge: dict[str, dict[str, list]] = {}
-    for now_position_str in constant.scene_data:
-        scene_path_edge[now_position_str] = {}
-        # 忽略大地图
-        if "泰拉" in now_position_str or _("泰拉") in now_position_str:
-            continue
-        for target_scene_str in constant.scene_data:
-            if target_scene_str == now_position_str:
-                continue
-            # 忽略大地图
-            if "泰拉" in target_scene_str or _("泰拉") in target_scene_str:
-                continue
-            now_position = get_map_system_path_for_str(now_position_str)
-            target_scene = get_map_system_path_for_str(target_scene_str)
-            scene_hierarchy = judge_scene_affiliation(
-                now_position, target_scene
-            )
-            if scene_hierarchy == "common":
-                map_path = get_common_map_for_scene_path(
-                    now_position, target_scene
-                )
-                now_map_scene_id = get_map_scene_id_for_scene_path(
-                    map_path, now_position
-                )
-                target_map_scene_id = get_map_scene_id_for_scene_path(
-                    map_path, target_scene
-                )
-                _move_type, _path, now_move_target, now_move_time = (
-                    identical_map_move(
-                        now_position,
-                        map_path,
-                        now_map_scene_id,
-                        target_map_scene_id,
-                    )
-                )
-            else:
-                _move_type, _path, now_move_target, now_move_time = (
-                    difference_map_move(now_position, target_scene)
-                )
-            scene_path_edge[now_position_str][target_scene_str] = [
-                now_move_target,
-                now_move_time,
-            ]
-    with open(scene_path_edge_path, "w", encoding="utf-8") as path_edge_file:
-        json.dump(scene_path_edge, path_edge_file)
-    return scene_path_edge
+@functools.cache
+def route_step(
+    now_scene_str: str, target_scene_str: str
+) -> tuple[list, int] | None:
+    """
+    寻路一步：从当前场景前往目标场景时，本段移动到的位置与用时；按场景对缓存，
+    map_config.init_map_data 载入地图时清空缓存
+    Keyword arguments:
+    now_scene_str -- 当前场景路径
+    target_scene_str -- 目标场景路径
+    Return arguments:
+    tuple -- 本段移动到的位置、用时
+    None -- 两者相同、有一个不是场景，或有一个在大地图泰拉
+    """
+    scene_pair = (now_scene_str, target_scene_str)
+    if (
+        now_scene_str == target_scene_str
+        or not all(scene in constant.scene_data for scene in scene_pair)
+        or any("泰拉" in scene or _("泰拉") in scene for scene in scene_pair)
+    ):
+        return None
+    now_position = get_map_system_path_for_str(now_scene_str)
+    target_scene = get_map_system_path_for_str(target_scene_str)
+    if judge_scene_affiliation(now_position, target_scene) == "common":
+        map_path = get_common_map_for_scene_path(now_position, target_scene)
+        _move_type, _path, move_target, move_time = identical_map_move(
+            now_position,
+            map_path,
+            get_map_scene_id_for_scene_path(map_path, now_position),
+            get_map_scene_id_for_scene_path(map_path, target_scene),
+        )
+    else:
+        _move_type, _path, move_target, move_time = difference_map_move(
+            now_position, target_scene
+        )
+    return move_target, move_time
 
 
 def difference_map_move(

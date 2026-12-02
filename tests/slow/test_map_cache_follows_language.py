@@ -3,7 +3,7 @@
 地图预处理文件跟随游戏语言
 ==========================
 map_config.init_map_data 在 data/ 下写出地图预处理文件
-（SceneData、MapData、PlaceData、ScenePath），之后启动时读入它们。
+（SceneData、MapData、PlaceData），之后启动时读入它们。
 场景名与地图名经过翻译，玩家在系统设置里换语言后重启，载入的名字要是新语言的。
 测试在临时目录里摆出 data/map 与 data/po（链到仓库），每种语言各开一个子进程载入地图，
 因为翻译函数在 get_text 首次导入时按 config.ini 的语言选定。
@@ -42,12 +42,12 @@ map_config.init_map_data()
 print(json.dumps({
     "scene_names": {k: v.scene_name for k, v in constant.scene_data.items()},
     "map_names": {k: v.map_name for k, v in constant.map_data.items()},
-    "place_and_path_sha256": hashlib.sha256(json.dumps(
-        [constant.place_data, map_config.scene_path_edge()], sort_keys=True
-    ).encode()).hexdigest(),
+    "place_sha256": hashlib.sha256(
+        json.dumps(constant.place_data, sort_keys=True).encode()
+    ).hexdigest(),
 }))
 """
-""" 子进程：以 argv[2] 为游戏语言在当前目录载入地图，打印场景名、地图名，以及地点标签与寻路数据的摘要 """
+""" 子进程：以 argv[2] 为游戏语言在当前目录载入地图，打印场景名、地图名，以及地点标签的摘要 """
 
 
 def make_data_dir(root: str) -> None:
@@ -72,7 +72,7 @@ def load_map(root: str, language: str) -> dict[str, Any]:
     root -- 工作目录，内有 data/
     language -- 游戏语言
     Return arguments:
-    dict -- 场景名、地图名，以及地点标签与寻路数据的摘要
+    dict -- 场景名、地图名，以及地点标签的摘要
     """
     result = subprocess.run(
         [sys.executable, "-c", LOAD_MAP, ROOT, language],

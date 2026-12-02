@@ -7,7 +7,7 @@ import os
 import random
 from types import FunctionType
 from typing import TYPE_CHECKING
-from Script.Config import game_config, map_config, normal_config
+from Script.Config import game_config, normal_config
 from Script.Design import (
     handle_state_machine,
     character_move,
@@ -79,7 +79,7 @@ def _movement_leg(character_id: int, target_scene: list) -> tuple[list, int]:
     target_scene_str = map_handle.get_map_system_path_str_for_list(target_scene)
     # 非中文语言环境下特殊处理
     if normal_config.config_normal.language != "zh_CN":
-        if target_scene_str not in map_config.scene_path_edge():
+        if target_scene_str not in constant.scene_data:
             for i in range(len(target_scene)):
                 if target_scene[i] == _("中枢") or target_scene[i] == _(
                     "控制中枢"

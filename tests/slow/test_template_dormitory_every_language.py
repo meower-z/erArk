@@ -20,7 +20,7 @@ from tests.world import ROOT
 LANGUAGES = ("zh_CN", "en_US", "ko_KR")
 """ 受测的三种游戏语言代码 """
 
-MAP_CACHE_FILES = ("SceneData", "MapData", "PlaceData", "ScenePath")
+MAP_CACHE_FILES = ("SceneData", "MapData", "PlaceData")
 """ 地图预处理文件名：子进程会重建它们，所以工作目录的 data/ 不链接它们 """
 
 ASSIGN_DORMITORY = """

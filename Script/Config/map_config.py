@@ -16,31 +16,18 @@ from Script.Design import map_handle
 
 map_data_path = os.path.join("data", "map")
 """ 地图配置数据路径 """
-scene_path_edge_path = os.path.join("data", "ScenePath")
-""" 寻路路径配置文件路径 """
 all_scene_data_path = os.path.join("data", "SceneData")
 """ 预处理的所有场景数据路径 """
 all_place_data_path = os.path.join("data", "PlaceData")
 """ 预处理的所有地点数据路径 """
 all_map_data_path = os.path.join("data", "MapData")
 """ 预处理的所有地图数据路径 """
-_scene_path_edge: dict[str, dict[str, list]] | None = None
-""" 寻路路径：起点 -> 终点 -> [本次移动到的位置, 移动耗时]，两项类型不同故不写元素类型；None 表示还没读入 """
-
-
-def scene_path_edge() -> dict[str, dict[str, list]]:
-    """取寻路路径，还没读入时先从 ScenePath 读入"""
-    global _scene_path_edge
-    if _scene_path_edge is None:
-        _scene_path_edge = json_handle.load_json(scene_path_edge_path)
-    return _scene_path_edge
 
 
 def init_map_data(edges: bool = True) -> None:
     """载入地图和场景数据：场景名与地图名经过翻译，三个 pickle 预处理文件在数据之后记着写出它们时的游戏语言；
-    四个预处理文件齐全且三个记的都是当前语言时读入它们，否则由 data/map 重建并写出。
-    edges 为 False 时不读寻路路径 ScenePath，留到第一次调用 scene_path_edge 时再读"""
-    global _scene_path_edge
+    三个文件齐全且记的都是当前语言时读入它们，否则由 data/map 重建并写出。
+    寻路路径由 map_handle.route_step 按需算出，这里清空它的缓存；edges 不起作用，留给仍传它的调用方"""
     pickle_paths: tuple[str, str, str] = (
         all_scene_data_path,
         all_map_data_path,
@@ -48,9 +35,7 @@ def init_map_data(edges: bool = True) -> None:
     )
     # pickle.load 返回 Any：三个文件分别存场景、地图、地点标签三种数据
     loaded: dict[str, Any] = {}
-    if all(
-        os.path.exists(path) for path in (*pickle_paths, scene_path_edge_path)
-    ):
+    if all(os.path.exists(path) for path in pickle_paths):
         for path in pickle_paths:
             with open(path, "rb") as now_file:
                 data: Any = pickle.load(now_file)
@@ -59,13 +44,11 @@ def init_map_data(edges: bool = True) -> None:
                     and pickle.load(now_file) == get_text.now_language
                 ):
                     loaded[path] = data
+    map_handle.route_step.cache_clear()
     if len(loaded) == len(pickle_paths):
         constant.scene_data = loaded[all_scene_data_path]
         constant.map_data = loaded[all_map_data_path]
         constant.place_data = loaded[all_place_data_path]
-        _scene_path_edge = None
-        if edges:
-            scene_path_edge()
     else:
         load_dir_now(map_data_path)
         built: tuple[
@@ -77,7 +60,6 @@ def init_map_data(edges: bool = True) -> None:
             with open(path, "wb") as built_file:
                 pickle.dump(built_data, built_file)
                 pickle.dump(get_text.now_language, built_file)
-        _scene_path_edge = map_handle.init_scene_edge_path_data()
 
 
 def load_dir_now(data_path: str) -> None:

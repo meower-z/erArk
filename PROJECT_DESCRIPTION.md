@@ -280,7 +280,6 @@ Script/
 | `data/Cook_Question.json` | `data/csv/cook_question/*.csv` |
 | `Script/Config/config_def.py` | 每张配置 CSV 自动生成一个带字段注释的数据类 |
 | `data/SceneData`, `data/MapData`, `data/PlaceData` | 地图预处理 pickle |
-| `data/ScenePath` | 场景寻路路径边 JSON |
 | `data/po/zh_CN/LC_MESSAGES/erArk_*.po` | 构建时同步生成的原文 PO 模板 |
 
 ### 6.3 CSV 通用格式
@@ -342,7 +341,7 @@ Script/
 - 层级：大地图 `Map.json`（含 `PathEdge` 相邻关系与 `Map` AA 文本）→ 场景 `Scene.json`（`SceneName`、`In_Door`、`Exposed`、`Close_Type`、`Room_Area`、`SceneTag`、`Scene_Img` 等）
 - 23 个顶层区域：中枢、书、仓储、关押、制造加工、动力、医疗、卫、大浴场、宿舍（1-9 区，269 文件）、工程、教、文职、机库、泰拉、生娱、甲板、疗养庭院、科研、训练、访客、贸易等
 - 场景标签 `SceneTag` 被索引进 `constant.place_data`
-- 预处理后生成 pickle（`SceneData/MapData/PlaceData`）与 `ScenePath`
+- 预处理后生成 pickle（`SceneData/MapData/PlaceData`）；场景间寻路由 `map_handle.route_step` 按需算出并缓存在内存
 
 ---
 
@@ -928,7 +927,7 @@ GitHub Actions `.github/workflows/python-app.yml`（push/PR 到 master，windows
 1. **增量构建陷阱**：`game.py` 自动构建会跳过已有口上 JSON；口上 CSV 改动后若发现不生效，请跑 `python buildconfig.py` 全量重建。
 2. **config_def.py 边界**：`auto_build_config` 不重写它；新 CSV 列必须全量构建才会出现在 Python 类中。
 3. **生成 JSON 被 gitignore**：`data/*.json` 不入库；clone 后首次运行构建。
-4. **地图预处理**：`data/MapData/SceneData/PlaceData/ScenePath` 是生成 pickle/JSON；地图改了需要删除或重建这些缓存（`map_config` 仅在文件不存在时解析原始地图目录）。
+4. **地图预处理**：`data/MapData/SceneData/PlaceData` 是生成 pickle；地图改了需要删除或重建这些缓存（`map_config` 仅在文件不存在时解析原始地图目录）。
 5. **口上/事件前提串**：ID 必须与 `constant_promise.Premise` 一致，否则会被静默忽略或报错。
 6. **行为 ID 字符串化**：旧代码/旧存档用整数，新代码用字符串；跨版本兼容逻辑在存档读取中处理。
 7. **Tk 仅在 Windows 官方支持**。
