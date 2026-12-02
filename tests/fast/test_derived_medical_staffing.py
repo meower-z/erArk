@@ -37,7 +37,7 @@ from Script.Modules.save_load import index
 from Script.System.Medical_System import medical_constant as mc
 from Script.System.Medical_System import medical_service
 from tests import chara_abilities as ca
-from tests import kernel_data
+from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 
 CLINIC = mc.SPECIALIZATION_ROLE_CLINIC
@@ -260,8 +260,9 @@ class LegacyMedicalSaveTest(StaffCase):
     """版本 28 存档升级与损坏存档拒绝测试"""
 
     def setUp(self) -> None:
-        """将存档目录切至临时目录并准备好四名在岗医生、博士名册与国家数据"""
+        """将存档目录切至临时目录并准备好四名在岗医生、博士名册与国家数据，模板表只留一个合成模板"""
         super().setUp()
+        self.enterContext(npc_templates.only(npc_templates.template()))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
         self.enterContext(mock.patch.object(core, "_events", []))

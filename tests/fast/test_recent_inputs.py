@@ -28,7 +28,7 @@ from Script.Modules.save_load import index, kernel_state
 from Script.Modules.tk_ui import orders
 from Script.Protocol import ScriptedUiPort, script
 from Script.UI.Moudle import draw
-from tests import kernel_data
+from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import KernelTestCase, Toy, flag, game
 
@@ -193,6 +193,7 @@ class RecentInputsTest(FastTestCase):
 
     def test_load_takes_the_saved_inputs(self) -> None:
         """读档后 log.inputs 恢复为存档时的输入（含暂存输入），读档前输入不保留。input_cache.input_cache 保持不变"""
+        self.enterContext(npc_templates.only(npc_templates.template()))
         kernel_data.put(history.add_inputs, ["1"])
         orders.accept("save")
         save_handle.establish_save(SLOT)

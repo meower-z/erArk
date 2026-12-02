@@ -11,15 +11,16 @@
 存档都写在临时目录里（index.SAVE_DIR 换成它）。
 """
 
+import os
 import tempfile
 from unittest import mock
 
 from Script.Config import normal_config
 from Script.Core import constant, game_type, save_handle
 from Script.Modules.domains import country, roster
-from Script.Modules.save_load import index
+from Script.Modules.save_load import index, settings
 from Script.UI.Moudle import view
-from tests import kernel_data, legacy_save
+from tests import kernel_data, legacy_save, npc_templates
 from tests.fast.base import FastTestCase
 
 FIRST = "ui_state_first"
@@ -45,7 +46,8 @@ class UiStateOutsideSaveTest(FastTestCase):
     """界面状态与面板选择不随存档"""
 
     def setUp(self) -> None:
-        """复原小世界，存档写进临时目录，有玩家角色"""
+        """复原小世界，存档写进临时目录，有玩家角色，模板表只留一个合成模板"""
+        self.enterContext(npc_templates.only(npc_templates.template()))
         super().setUp()
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
@@ -109,6 +111,7 @@ class UiStateOutsideSaveTest(FastTestCase):
         ):
             legacy_save.to_legacy(FIRST, older)
         view.makefood_sort_type = 1
+        self.assertFalse(os.path.exists(settings.path))
         save_handle.input_load_save(FIRST)
         setting = normal_config.system_setting
         self.assertEqual(
@@ -126,7 +129,8 @@ class HiddenSexToggleOffAfterLoadTest(FastTestCase):
     """读档关掉隐奸中显示非H指令的开关，只看这个开关"""
 
     def setUp(self) -> None:
-        """复原小世界，存档写进临时目录；只建存档与读档要用的玩家角色（存档头写他的名字）与国家数据"""
+        """复原小世界，存档写进临时目录；只建存档与读档要用的玩家角色（存档头写他的名字）与国家数据，模板表只留一个合成模板"""
+        self.enterContext(npc_templates.only(npc_templates.template()))
         super().setUp()
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))

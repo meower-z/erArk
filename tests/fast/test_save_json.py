@@ -27,7 +27,7 @@ from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import country, playthrough, roster
 from Script.Modules.save_load import index, kernel_state, upgrade
-from tests import chara_projection, kernel_data, legacy_save
+from tests import chara_projection, kernel_data, legacy_save, npc_templates
 from tests.fast.base import FastTestCase
 
 SLOT = "save_json_test"
@@ -56,8 +56,9 @@ class SaveJsonTest(FastTestCase):
     """save.json 槽位的写出、列举、拒绝与读档测试"""
 
     def setUp(self) -> None:
-        """存档目录换到临时目录，准备玩家、名册、国家与本周目设定"""
+        """存档目录换到临时目录，准备玩家、名册、国家与本周目设定，模板表只留一个合成模板"""
         super().setUp()
+        self.enterContext(npc_templates.only(npc_templates.template()))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
         self.enterContext(mock.patch.object(core, "_events", []))

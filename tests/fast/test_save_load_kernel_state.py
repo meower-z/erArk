@@ -24,7 +24,7 @@ from types import MappingProxyType, ModuleType
 from typing import Any
 from unittest import mock
 
-from Script.Config import character_config, game_config, normal_config
+from Script.Config import game_config, normal_config
 from Script.Core import game_type, save_handle
 from Script.Design import character_handle
 from Script.Kernel import core
@@ -39,7 +39,7 @@ from Script.Modules.gameplay_resolution import actions
 from Script.Modules.save_load import index, kernel_state, upgrade
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.System.Pregnancy_System import pregnancy_constant
-from tests import chara_projection, kernel_data, legacy_save
+from tests import chara_projection, kernel_data, legacy_save, npc_templates
 from tests.fast.base import FastTestCase
 
 SAVE_ID = "kernel_state_test"
@@ -112,8 +112,9 @@ class KernelStateTest(FastTestCase):
     """存档里的内核状态：写、读、读档"""
 
     def setUp(self) -> None:
-        """复原小世界，存档写进临时目录，换上空的事件表"""
+        """复原小世界，存档写进临时目录，换上空的事件表，模板表只留一个合成模板"""
         super().setUp()
+        self.enterContext(npc_templates.only(npc_templates.template()))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
         self.enterContext(mock.patch.object(core, "_events", []))
@@ -357,12 +358,14 @@ class KernelStateTest(FastTestCase):
         self,
     ) -> None:
         """极旧存档的无壳卵生开关仅在 all_system_setting 且关闭时，完整读档不清空正常孕程"""
-        soft_cid, soft_tem = next(
-            (cid, tem)
-            for cid, tem in character_config.character_tem_list.items()
-            if getattr(game_config.config_race.get(tem.Race), "birth_type", 1)
-            == 12
+        soft_race = next(
+            cid
+            for cid, race in game_config.config_race.items()
+            if getattr(race, "birth_type", 1) == 12
         )
+        soft_tem = npc_templates.template(Race=soft_race)
+        soft_cid = soft_tem.AdvNpc
+        self.enterContext(npc_templates.only(soft_tem))
         self.world.chara(0, "博士")
         kernel_data.put(
             character_handle.init_character,

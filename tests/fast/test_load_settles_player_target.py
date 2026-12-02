@@ -20,7 +20,7 @@ from Script.Modules.save_load import index
 from Script.Test.Static_Check.checks.check_observable import (
     check_observable_05,
 )
-from tests import kernel_data, legacy_save
+from tests import kernel_data, legacy_save, npc_templates
 from tests.fast.base import FastTestCase
 from tests.world import DEFAULT_SCENE
 
@@ -36,9 +36,10 @@ class LoadSettlesPlayerTargetTest(FastTestCase):
     def setUp(self) -> None:
         """
         复原测试世界，将存档目录指向临时目录并置空事件表。
-        创建玩家 0，将其写入在编名册并填充国家数据。
+        创建玩家 0，将其写入在编名册并填充国家数据，模板表只留一个合成模板。
         """
         super().setUp()
+        self.enterContext(npc_templates.only(npc_templates.template()))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
         self.enterContext(mock.patch.object(core, "_events", []))

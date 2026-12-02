@@ -21,7 +21,7 @@ from Script.Modules.domains import country, fridge, warehouse
 from Script.Modules.gameplay_resolution import working
 from Script.Test.Static_Check.check_registry import get_all_checks
 from Script.UI.Moudle import draw
-from tests import kernel_data
+from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 
@@ -72,6 +72,7 @@ class WarehouseTest(FastTestCase):
         读档后库存按存档里的先后，缺的资源补在最后、记为 0，扩展模块数为 2。
         把模块数改回 0 再算设施上限，仓库容量少 400
         """
+        self.enterContext(npc_templates.only(npc_templates.template()))
         old = {rid: index_ + 1 for index_, rid in enumerate(self.ids[:-1])}
         old = dict(reversed(old.items()))
         island = LegacyObject()

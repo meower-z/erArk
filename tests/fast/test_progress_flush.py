@@ -28,7 +28,7 @@ from Script.Settle import past_day_settle, sleep_settle
 from Script.System.Education_System import sex_class_handle
 from Script.UI.Moudle import draw
 from Script.UI.Panel import chat_ai_panel, debug_panel, play_gomoku_panel
-from tests import legacy_save
+from tests import legacy_save, npc_templates
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
 
@@ -199,6 +199,7 @@ class ProgressShownBeforeWork(FastTestCase):
         提示与各自迁移提示。用例将 draw.LeftDraw.draw 替换为 emit_text，在临时目录经 legacy_save.write_cache 写出槽
         位缓存文件，用 working.based_on 隔离写入，并在每项子用例前清空 self.port.events。
         """
+        self.enterContext(npc_templates.only(npc_templates.template()))
         self.enterContext(mock.patch.object(draw.LeftDraw, "draw", emit_text))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
