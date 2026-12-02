@@ -1,11 +1,11 @@
 """
 在编名册、禁用名单与已用干员姓名：全局键 roster.active、roster.forbidden 与 roster.names
 =====================================================================================
-roster.active 存按角色 id 升序排列的在编干员元组。
+roster.active 存按角色 id 升序排列的在编干员元组（不含 0 号玩家）。
 roster.forbidden 存按角色 id 升序排列的禁用角色元组，新周目沿用。
 roster.names 存按字典序排列的已用干员姓名元组，新周目沿用。
 三个键缺省时均读空元组，写入整值替换对应键，值未变时不写。
-101（婴儿）与 102（幼女）阶段的角色禁止进入在编名册，由 require_eligible 统一把关。
+0 号玩家及 101（婴儿）、102（幼女）阶段角色禁止进入在编名册，由 require_eligible 统一把关。
 """
 
 from collections.abc import Collection, Iterable, Mapping
@@ -42,33 +42,32 @@ def require_eligible(
     cid: int, characters: Mapping[int, Any] | None = None
 ) -> ActiveNpcId:
     """
-    校验角色是否允许进入在编名册与内核角色表，101/102 阶段角色或非法 id 报 ValueError
+    校验干员是否允许进入在编名册与内核角色表，玩家 0、101/102 阶段角色或非法 id 报 ValueError
     Keyword arguments:
     cid -- 角色 id
     characters -- 给出时按这份角色表检查 101/102 阶段（读档未覆盖缓存时使用），缺省查当前缓存
     Return arguments:
-    ActiveNpcId -- 通过校验的角色 id
+    ActiveNpcId -- 通过校验的干员 id
     """
-    if type(cid) is not int or cid < 0:
+    if type(cid) is not int or cid <= 0:
         raise ValueError(f"非法的名册角色 id：{cid!r}")
-    if cid != 0:
-        from Script.Design import child_stage_gate
+    from Script.Design import child_stage_gate
 
-        if characters is not None:
-            chara = characters.get(cid)
-            if chara is not None:
-                from Script.Modules.domains import abilities
+    if characters is not None:
+        chara = characters.get(cid)
+        if chara is not None:
+            from Script.Modules.domains import abilities
 
-                talent: Any = getattr(chara, "talent", None)
-                if not isinstance(talent, Mapping):
-                    talent = abilities.talent(cid)
-                if any(
-                    talent.get(tid, 0)
-                    for tid in child_stage_gate.CHILD_STAGE_TALENTS
-                ):
-                    raise ValueError(f"101/102 阶段角色 {cid} 不能进入在编名册")
-        elif child_stage_gate.is_child_stage(cid):
-            raise ValueError(f"101/102 阶段角色 {cid} 不能进入在编名册")
+            talent: Any = getattr(chara, "talent", None)
+            if not isinstance(talent, Mapping):
+                talent = abilities.talent(cid)
+            if any(
+                talent.get(tid, 0)
+                for tid in child_stage_gate.CHILD_STAGE_TALENTS
+            ):
+                raise ValueError(f"101/102 阶段角色 {cid} 不能进入在编名册")
+    elif child_stage_gate.is_child_stage(cid):
+        raise ValueError(f"101/102 阶段角色 {cid} 不能进入在编名册")
     return ActiveNpcId(cid)
 
 
@@ -300,7 +299,7 @@ def remap(
     characters: Mapping[int, Any] | None = None,
 ) -> None:
     """
-    角色换号时重映射在编名单与禁用名单里的角色 id
+    角色换号时重映射在编名单与禁用名单里的角色 id，若旧存档残留 0 号玩家则顺带剔除
     Keyword arguments:
     old_to_new -- 旧 id 到新 id 的映射
     characters -- 给出时按这份角色表检查 101/102 阶段
@@ -310,7 +309,11 @@ def remap(
     cur_active = active_sorted()
     if any(cid in old_to_new for cid in cur_active):
         set_active(
-            (old_to_new.get(cid, cid) for cid in cur_active),
+            (
+                old_to_new.get(cid, cid)
+                for cid in cur_active
+                if cid != 0 or cid in old_to_new
+            ),
             characters=characters,
         )
     cur_forbidden = cast(tuple[int, ...], working.get(None, FORBIDDEN))
@@ -320,7 +323,8 @@ def remap(
 
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     """
-    读档时调用。从旧缓存字典里删掉 PICKLED_TYPES 中的三项属性，类型相符的值写进当前缓冲区。
+    读档时调用。从旧缓存字典里删掉 PICKLED_TYPES 中的三项属性，类型相符的值写进当前缓冲区，
+    并清理旧存档在编名册中残留的 0 号玩家 id。
     Keyword arguments:
     loaded_dict -- 存档缓存的属性表
     version -- 存档版本，旧存档为 0
@@ -340,9 +344,15 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     if "npc_id_got" in kept:
         chars = loaded_dict.get("character_data")
         set_active(
-            kept["npc_id_got"],
+            (
+                cid
+                for cid in kept["npc_id_got"]
+                if cid != 0 or type(cid) is not int
+            ),
             characters=chars if isinstance(chars, Mapping) else None,
         )
+    else:
+        discard(0)
     if "forbidden_npc_id" in kept:
         set_forbidden(kept["forbidden_npc_id"])
     if "npc_name_data" in kept:

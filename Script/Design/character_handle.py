@@ -217,8 +217,7 @@ def born_new_character(mother_id: int, child_name: str) -> int:
 
 def init_character_position() -> None:
     """初始化角色位置"""
-    roster.add(0)
-    for character_id in roster.active():
+    for character_id in (0, *roster.active_sorted()):
         character_position = activity.position(character_id)
         character_dormitory = chara_life.dormitory(character_id)
         character_dormitory_str = map_handle.get_map_system_path_for_str(
@@ -234,7 +233,6 @@ def init_character_position() -> None:
 
 def init_character_entertainment() -> None:
     """初始化角色娱乐"""
-    roster.add(0)
     for character_id in roster.active():
         handle_npc_ai.get_chara_entertainment(character_id)
 
@@ -245,9 +243,6 @@ def init_character_facility_open() -> None:
         if game_config.config_facility_open[open_cid].NPC_id == 0:
             continue
         for character_id in roster.active():
-            # 跳过玩家id
-            if character_id == 0:
-                continue
             if (
                 game_config.config_facility_open[open_cid].NPC_id
                 == identity.of(character_id).adv

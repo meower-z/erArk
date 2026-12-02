@@ -260,7 +260,7 @@ class LegacyMedicalSaveTest(StaffCase):
     """版本 28 存档升级与损坏存档拒绝测试"""
 
     def setUp(self) -> None:
-        """将存档目录切至临时目录并准备好四名在岗医生、博士名册与国家数据，模板表只留一个合成模板"""
+        """将存档目录切至临时目录并准备好四名在岗医生与国家数据，模板表只留一个合成模板"""
         super().setUp()
         self.enterContext(npc_templates.only(npc_templates.template()))
         folder = self.enterContext(tempfile.TemporaryDirectory())
@@ -268,7 +268,6 @@ class LegacyMedicalSaveTest(StaffCase):
         self.enterContext(mock.patch.object(core, "_events", []))
         with kernel_data.writing():
             self.staff_up()
-            roster.add(0)
             country.fill()
 
     def write_v28(self, change: Any) -> None:

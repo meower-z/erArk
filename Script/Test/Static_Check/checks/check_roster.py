@@ -144,28 +144,24 @@ def check_roster_id_self_consistency() -> list[CheckFailure]:
     return failures
 
 
-@register_check("ROSTER-02", "玩家id不应长期留在NPC名册里")
+@register_check("ROSTER-02", "玩家id不应出现在NPC名册里")
 def check_player_id_not_lingering_in_roster() -> list[CheckFailure]:
     """
     参数: 无
     返回值: List[CheckFailure]: 失败记录列表
-    功能: npc_id_got语义上是NPC集合，但init_character_position/init_character_entertainment会对玩家本体add(0)，
-    discard(0)只在基建/宿舍面板(玩家触发)里执行，回合主循环从不调用。新游戏/多周目开局第一回合必然命中，
-    cache没有暴露"该discard调用是否已跑过"的持久标记，这里用game_round<=1作为"很可能是开局首回合、面板尚未打开过"
-    的保守豁免，避免每局开头都刷一条假警报；游戏时间推进后(game_round>1)仍命中才报出
+    功能: roster.active()语义上是纯NPC集合，0号玩家不得进入在编名册；
+    任意回合命中均报错误（debug模式下由_sev降级为warning）
     """
-    warn = _sev(True)
+    warn = _sev(False)
     failures: list[CheckFailure] = []
     if not roster.has(0):
-        return failures
-    if playthrough.game_round() <= 1:
         return failures
     failures.append(
         make_failure(
             "ROSTER-02",
-            "玩家id不应长期留在NPC名册里",
-            f"{warn}玩家id=0仍留在npc_id_got中(len={roster.count()})，game_time={game_time.now()}，game_round={playthrough.game_round()}；"
-            f"若非开局首回合，说明discard(0)调用点(基建/宿舍面板)未生效或该id被重新add",
+            "玩家id不应出现在NPC名册里",
+            f"{warn}玩家id=0出现在roster.active()中(len={roster.count()})，game_time={game_time.now()}，game_round={playthrough.game_round()}；"
+            f"该id绕过了roster边界校验或来自未清理的旧存档",
             [0],
         )
     )

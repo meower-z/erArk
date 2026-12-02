@@ -75,12 +75,13 @@ payload["switched"] = scenario()
 
 def traders(*cids: int) -> None:
     """
-    将给定角色编号加入在编名册，并把各自岗位设为资源交易员（111）。
+    将给定非玩家角色编号加入在编名册，并把各自岗位设为资源交易员（111）。
     Keyword arguments:
     cids -- int，要设为交易员的角色编号
     """
     for cid in cids:
-        roster.add(cid)
+        if cid:
+            roster.add(cid)
         chara_life.work_type.set(cid, economy.TRADER_WORK)
 
 

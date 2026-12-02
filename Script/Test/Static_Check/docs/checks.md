@@ -328,7 +328,7 @@ H 状态、群交模式、逆推、隐奸。
 | 编号 | 名称 | 说明 |
 |---|---|---|
 | ROSTER-01 | 在编名册id自洽 | roster.active()中每个id都存在于identity.table()，且角色自身cid与名册键一致，这是后续全部名册检查的地基 |
-| ROSTER-02 | 玩家id不应长期留在NPC名册里 | npc_id_got语义上是NPC集合，但init_character_position/init_character_entertainment会对玩家本体add(0)， discard(0)只在基建/宿舍面板(玩家触发)里执行，回合主循环从不调用 |
+| ROSTER-02 | 玩家id不应出现在NPC名册里 | roster.active()语义上是纯NPC集合，0号玩家不得进入在编名册，任意回合命中均报错误 |
 | ROSTER-03 | 在编干员与场景名册双向一致 | 在编NPC恰好出现在其position对应的那一个场景里，离线角色从所有场景消失，场景里不得有幽灵id |
 | ROSTER-04 | 离线来源flag必须对应真正的离线态 | 装袋/外勤经handle_chara_off_line、越狱经roster_lifecycle_service.chara_off_line，均"置来源flag→同一离线" |
 | ROSTER-05 | 监禁flag的来源分区完整 | 带imprisonment的角色当且仅当是在册囚犯或逃跑中的前囚犯(escape_success故意保留imprisonment)； 囚犯与逃犯两个集合互斥 |

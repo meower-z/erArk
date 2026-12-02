@@ -77,7 +77,9 @@ class BridgeInterruptsTest(FastTestCase):
             **core.state().data,
             time_hooks.TICKED: ticked,
             time_hooks.SETTLED_DAY: game_time.day(CLOCK),
-            roster.ACTIVE: tuple(sorted(int(who) for who in roster_ids)),
+            roster.ACTIVE: tuple(
+                sorted(int(who) for who in roster_ids if int(who) != 0)
+            ),
         }
         core.reset_state(
             working.reconcile(

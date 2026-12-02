@@ -13,10 +13,17 @@ from types import MappingProxyType
 from unittest import mock
 
 from Script.Core import game_type
-from Script.Design import character_handle, child_stage_gate, game_time
+from Script.Design import (
+    character_handle,
+    child_stage_gate,
+    game_time,
+    map_handle,
+)
 from Script.Kernel import core
 from Script.Modules.domains import (
     abilities,
+    activity,
+    chara_life,
     playthrough,
     pregnancy,
     roster,
@@ -89,7 +96,7 @@ class RosterStateTest(FastTestCase):
         self.assertIn(roster.NAMES, playthrough.CARRIED_KEYS)
 
     def test_stage_101_and_102_cannot_enter_roster_or_game_state(self) -> None:
-        """101 与 102 阶段的角色在类型入口、名单写入、状态投影与加入效果处均被拒绝"""
+        """玩家 0 与 101/102 阶段角色在类型入口、名单写入、状态投影与加入效果处均被拒绝"""
         self.world.chara(9101, "幼童甲")
         abilities.talent(9101)[101] = 1
         self.world.chara(9102, "幼童乙")
@@ -97,11 +104,10 @@ class RosterStateTest(FastTestCase):
         self.world.chara(9103, "学员丙")
         abilities.talent(9103)[103] = 1
 
-        self.assertEqual(roster.require_eligible(0), 0)
         self.assertEqual(roster.require_eligible(1), 1)
         self.assertEqual(roster.require_eligible(9103), 9103)
 
-        for bad_cid in (9101, 9102, -1):
+        for bad_cid in (0, 9101, 9102, -1):
             with self.assertRaises(ValueError):
                 roster.require_eligible(bad_cid)
             with self.assertRaises(ValueError):
@@ -110,10 +116,9 @@ class RosterStateTest(FastTestCase):
                 roster.set_active([1, bad_cid])
 
         roster.set_active([1])
-        with self.assertRaises(ValueError):
-            roster.remap({1: 9101})
-        with self.assertRaises(ValueError):
-            roster.remap({1: 9102})
+        for bad_target in (0, 9101, 9102):
+            with self.assertRaises(ValueError):
+                roster.remap({1: bad_target})
 
         idle = core.Action("9101", core.idle.name, None, 0, 1)
         bad_state = core.GameState(
@@ -149,9 +154,9 @@ class RosterStateTest(FastTestCase):
             self.assertGreaterEqual(len(ok_effects), 2)
 
     def test_adopt_old_save_v0_wrong_type_and_current(self) -> None:
-        """旧存档三项名册集合导入内核状态并删掉，缺项与类型不符计数，当前版本不变"""
+        """旧存档三项名册集合导入并剔除 0 号玩家，缺项与类型不符计数，当前版本清理残留 0 且干净态不变"""
         loaded = {
-            "npc_id_got": {1, 2},
+            "npc_id_got": {0, 1, 2},
             "forbidden_npc_id": {2},
             "npc_name_data": {"干员甲"},
             "keep": 1,
@@ -172,6 +177,15 @@ class RosterStateTest(FastTestCase):
         self.assertEqual(
             tuple(working.get(None, k) for k in roster.KEYS), before
         )
+
+        working.put(None, roster.ACTIVE, (0, 1, 2))
+        self.assertEqual(roster.adopt_old_save({}, upgrade.CURRENT), 0)
+        self.assertEqual(roster.active_sorted(), (1, 2))
+
+        self.world.chara(3, "干员丙")
+        working.put(None, roster.ACTIVE, (0, 1, 2))
+        roster.remap({2: 3})
+        self.assertEqual(roster.active_sorted(), (1, 3))
 
         # 读档按 loaded["character_data"] 检查 101/102 边界，不受当前状态里同号角色阶段干扰
         self.world.chara(9200, "旧缓存幼童")
@@ -201,6 +215,30 @@ class RosterStateTest(FastTestCase):
                 },
                 0,
             )
+
+    def test_init_and_roster_02_keep_player_out_of_roster(self) -> None:
+        """开局初始化位置与娱乐不把玩家 0 加入名册，仍迁移玩家位置，ROSTER-02 首回合无豁免即报错误"""
+        from Script.Test.Static_Check.checks import check_roster
+
+        room = ["中枢", "博士房间"]
+        chara_life.dormitory.set(
+            0, map_handle.get_map_system_path_str_for_list(room)
+        )
+        character_handle.init_character_position()
+        character_handle.init_character_entertainment()
+        self.assertEqual(activity.position(0), room)
+        self.assertFalse(roster.has(0))
+        self.assertEqual(roster.active_sorted(), (1, 2))
+        self.assertEqual(
+            check_roster.check_player_id_not_lingering_in_roster(), []
+        )
+
+        playthrough.set_game_round(1)
+        working.put(None, roster.ACTIVE, (0, 1, 2))
+        failures = check_roster.check_player_id_not_lingering_in_roster()
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0].check_id, "ROSTER-02")
+        self.assertFalse(failures[0].message.startswith("[warning] "))
 
 
 class PregnancyStateTest(FastTestCase):

@@ -171,14 +171,13 @@ class CandidatesTest(AssistantCase):
     """助理候选列表筛选规则测试。"""
 
     def test_candidates_skip_player_offline_warden_and_visitor(self) -> None:
-        """验证在编名单包含玩家 0 时，候选列表按编号升序返回，并跳过玩家 0、离线角色、监狱长与访客。"""
-        roster.add(0)
+        """验证候选列表按编号升序返回，并跳过玩家 0、离线角色、监狱长与访客。"""
         self.world.chara(4, "访客")
         self.world.chara(5, "婴儿")
         self.offline(5)
         work.set_warden(2)
         visitor.arrive(4, game_time.now() + datetime.timedelta(days=1))
-        self.assertIn(0, roster.active())
+        self.assertNotIn(0, roster.active())
         self.assertEqual(assistant_service.get_assistant_candidates(), [1, 3])
 
 

@@ -91,13 +91,12 @@ class IdentitySaveTest(FastTestCase):
     """身份表随存档保存与读回"""
 
     def setUp(self) -> None:
-        """将存档目录切到临时目录，建立 0 号玩家并只在在编名单里登记玩家，模板表只留一个合成模板"""
+        """将存档目录切到临时目录并建立 0 号玩家，模板表只留一个合成模板"""
         super().setUp()
         self.enterContext(npc_templates.only(npc_templates.template()))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
         self.world.chara(0, "博士")
-        kernel_data.put(roster.set_active, {0})
 
     def test_save_and_load_keep_table(self) -> None:
         """

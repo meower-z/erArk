@@ -47,7 +47,8 @@ with working.based_on(core.state()):
         relations.favorability.set(cid, {0: 0})
         chara_abilities.zero_tables(cid)
         chara_data.seed(cid, {5: [501], 6: [651], 9: [951], 11: [1101]})
-        roster.add(cid)
+        if cid:
+            roster.add(cid)
     chara_abilities.talent(2)[101] = 1
     aim(2, 2)
     follow_service.follow_all()
@@ -117,9 +118,8 @@ class FollowTest(RulesCase):
     """follow_service 全员跟随与单人召集规则测试。"""
 
     def test_follow_all_skips_player(self) -> None:
-        """校验玩家 0 在编时，follow_all 跳过玩家 0 并将三名干员的 is_follow 设为 1。"""
-        roster.add(0)
-        self.assertIn(0, roster.active())
+        """校验 follow_all 跳过玩家 0 并将三名干员的 is_follow 设为 1。"""
+        self.assertNotIn(0, roster.active())
         flags.set(1, is_follow=3)
         flags.set(3, is_follow=4)
         follow_service.follow_all()

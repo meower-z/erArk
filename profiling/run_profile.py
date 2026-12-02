@@ -279,9 +279,6 @@ def new_game_minimal_init() -> None:
         if adv in base_adv_set:
             roster.add(cid)
 
-    # 确保玩家自身加入集合
-    roster.add(0)
-
     # 4. 初始化 NPC 工作 / 宿舍 / 位置 / 设施 / 娱乐 等
     # 在正式逻辑中 first_NPC_work 依赖已选择 NPC
     try:
