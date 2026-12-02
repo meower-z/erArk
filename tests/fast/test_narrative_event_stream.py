@@ -7,6 +7,7 @@
 """
 
 import ast
+import inspect
 import itertools
 import os
 import sys
@@ -140,16 +141,22 @@ class ProtocolTest(FastTestCase):
                 build(TextBlock, *case)
 
     def test_every_accepted_divider_char_has_display_width(self) -> None:
-        """验证协议接受的全部非代理单字符在 get_text_index 下均具有正显示宽度。"""
+        """
+        验证协议接受的全部非代理单字符在 get_text_index 下均具有正显示宽度。
+        按逆否命题检查：先求出全部宽度不为正的字符，再确认协议逐个拒绝它们。
+        宽度绕过 LRU 缓存直接计算，因为一百多万个不同字符只会让缓存逐个未命中。
+        """
+        width = inspect.unwrap(text_handle.get_text_index)
+        codes = itertools.chain(range(0xD800), range(0xE000, 0x110000))
+        blank = [char for char in map(chr, codes) if width(char) <= 0]
+        self.assertIn("\u0301", blank)
         zero = []
-        for code in itertools.chain(range(0xD800), range(0xE000, 0x110000)):
-            char = chr(code)
+        for char in blank:
             try:
                 SceneBreak(META, char)
             except ValueError:
                 continue
-            if text_handle.get_text_index(char) <= 0:
-                zero.append(hex(code))
+            zero.append(hex(ord(char)))
         self.assertEqual(zero, [])
 
     def test_event_shapes(self) -> None:
