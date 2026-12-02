@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""fast_report.py 对快速测试层的测量：载入并计时、在本进程里记下变异测试的测试执行到的行、汇总变异缓存。"""
+"""fast_report.py 对快速测试层的测量：用 pytest 量覆盖率并按阈值判定、载入并计时、在本进程里记下变异测试的测试执行到的行、汇总变异缓存。"""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 from typing import Any
@@ -15,6 +16,65 @@ from lint import config
 from lint import core
 from lint.rules import mutation_engine
 from lint.rules import mutation_rule
+from lint.rules import unit_tests
+
+FAST_DIR = "tests/fast"
+PYTEST_FAST = ("-m", "pytest", FAST_DIR, "-p", "no:cacheprovider", "-q")
+
+
+def check_coverage(ctx: core.Context, rc: config.RuleConfig) -> core.Outcome:
+    """在 checkout 根目录用 coverage 跑 python -m pytest tests/fast，再按 tests-coverage 的阈值判定。
+
+    pytest 与 CI 的快速层用同一个 rootdir 和设置，所以量到的是 CI 跑的那套测试。
+    结果写进缓存目录的 coverage.json。判定与 lint 引擎的 tests-coverage 规则相同：
+    总覆盖率低于 abs_min 是错误，低于 abs_warn 是警告；再查未提交改动里的行（inc_min、inc_warn）。
+
+    Args:
+      ctx: 被查 checkout 的 lint Context。
+      rc: tests-coverage 的设置，用它的 rcfile、source、omit 和阈值。
+
+    Returns:
+      覆盖率的错误与警告。
+
+    Raises:
+      RuntimeError: 快速层没有通过。
+    """
+    cov = [sys.executable, "-m", "coverage"]
+    env = dict(os.environ, COVERAGE_FILE=str(ctx.cache_dir / ".coverage"))
+    rcfile = [f"--rcfile={rc.get('rcfile')}"] * bool(rc.get("rcfile"))
+    flags = list(rcfile)
+    for key in ("source", "omit"):
+        flags += [f"--{key}={','.join(rc.strs(key))}"] * bool(rc.strs(key))
+    run = subprocess.run(
+        [*cov, "run", *flags, *PYTEST_FAST],
+        cwd=ctx.root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if run.returncode != 0:
+        out = (run.stdout + run.stderr).strip()[-4000:]
+        raise RuntimeError(f"pytest {FAST_DIR} failed:\n{out}")
+    out_json = ctx.cache_dir / "coverage.json"
+    subprocess.run(
+        [*cov, "json", *rcfile, "-o", str(out_json), "-q"],
+        cwd=ctx.root,
+        env=env,
+        check=True,
+    )
+    data = json.loads(out_json.read_text("utf-8"))
+    pct = float(data.get("totals", {}).get("percent_covered", 0.0))
+    abs_warn = rc.num("abs_warn", 90.0)
+    msg = f"Absolute coverage: {pct:.1f}% (keep >= {abs_warn:.0f}%)"
+    if pct < rc.num("abs_min", 75.0):
+        return core.split_two_tier([msg], [], rc.severity)
+    warnings = [msg] if pct < abs_warn else []
+    diff = unit_tests.git_diff_py_lines(ctx, rc.strs("diff_exclude"))
+    errs, warns = unit_tests.incremental_coverage(
+        rc, data.get("files", {}), diff
+    )
+    return core.split_two_tier(errs, warnings + warns, rc.severity)
 
 
 def test_rels(ctx: core.Context, rc: config.RuleConfig) -> list[str]:

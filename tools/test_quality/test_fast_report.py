@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-fast_report.py 的测试：设置取自 pyproject.toml、缓存目录、变异测试的统计、只出报告的退出码；
+fast_report.py 的测试：设置取自 pyproject.toml、缓存目录、覆盖率用 pytest 跑快速层、变异测试的统计、只出报告的退出码；
 不启动游戏
 
-要能导入 lint 引擎的 lint 包，用法：
-    PYTHONPATH=<含 lint 的目录> python3 tools/test_quality/test_fast_report.py
+要能导入 lint 引擎的 lint 包，python 要装 tests/requirements.txt，用法：
+    PYTHONPATH=<含 lint 的目录> python tools/test_quality/test_fast_report.py
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -37,7 +38,6 @@ class ConfigTest(unittest.TestCase):
         """覆盖率与变异测试只看 tests/fast 和 Script，不看 tests/slow。"""
         cfg = fast_report.build_config(REPO, pathlib.Path("/c/era-lint/x"))
         rules = cfg["rules"]
-        self.assertEqual(rules["tests-coverage"]["start_dir"], "tests/fast")
         self.assertEqual(rules["tests-coverage"]["source"], ["Script"])
         self.assertEqual(rules["tests-coverage"].get("omit", []), [])
         self.assertEqual(
@@ -76,6 +76,101 @@ class ConfigTest(unittest.TestCase):
         cfg = fast_report.build_config(REPO, one)
         ctx = core.Context(pathlib.Path("/w/a"), cfg)
         self.assertEqual(ctx.cache_dir, one)
+
+
+class CoverageTest(unittest.TestCase):
+    """覆盖率那一步用 pytest 跑 tests/fast，与 CI 的快速层相同，阈值的判定与 lint 引擎的规则相同。"""
+
+    def coverage_step(
+        self, checkout: pathlib.Path, **settings: object
+    ) -> tuple[fast_report.FastRun, fast_report.Step]:
+        """在 checkout 上只跑覆盖率那一步，settings 覆盖 tests-coverage 的设置。
+
+        Returns:
+          这次运行和它的覆盖率那一步。
+        """
+        cache_dir = pathlib.Path(tempfile.mkdtemp(dir=checkout.parent))
+        run = fast_report.FastRun(checkout, cache_dir, cache_dir / "r.md")
+        run.rcs["tests-coverage"].values.update(settings)
+        run.step("tests-coverage", run.coverage)
+        return run, run.steps[0]
+
+    def executed_lines(
+        self, checkout: pathlib.Path, **settings: object
+    ) -> dict[str, list[int]]:
+        """在 checkout 上量覆盖率。
+
+        Returns:
+          coverage.json 记下的每个文件执行到的行，键是相对 checkout 的路径。
+        """
+        run, step = self.coverage_step(checkout, **settings)
+        self.assertEqual(step.crash, "")
+        path = run.ctx.cache_dir / "coverage.json"
+        data = json.loads(path.read_text("utf-8"))
+        return {rel: v["executed_lines"] for rel, v in data["files"].items()}
+
+    def test_counts_tests_only_pytest_collects(self) -> None:
+        """pytest 收集、unittest discover 不收集的模块级测试函数也算进覆盖率。"""
+        checkout = make_checkout(
+            self, "from Script import m\ndef test_f():\n  assert m.f(1) == 2\n"
+        )
+        lines = self.executed_lines(checkout)
+        self.assertIn(2, lines["Script/m.py"])
+
+    def test_omit_excludes_files(self) -> None:
+        """设置里 omit 列出的文件不算进覆盖率。"""
+        checkout = make_checkout(
+            self,
+            "from Script import m, n\ndef test_f():\n  assert m.f(1) == 2\n",
+        )
+        (checkout / "Script/n.py").write_text("def g():\n  return 1\n")
+        self.assertIn("Script/n.py", self.executed_lines(checkout))
+        lines = self.executed_lines(checkout, omit=["Script/n.py"])
+        self.assertEqual(sorted(lines), ["Script/__init__.py", "Script/m.py"])
+
+    def test_rcfile_applies_to_report(self) -> None:
+        """设置里 rcfile 的 [report] 段也用在写 coverage.json 的那一步。"""
+        checkout = make_checkout(
+            self,
+            "from Script import m, n\ndef test_f():\n  assert m.f(1) == 2\n",
+        )
+        (checkout / "Script/n.py").write_text("def g():\n  return 1\n")
+        (checkout / "cov.ini").write_text("[report]\nomit = Script/n.py\n")
+        lines = self.executed_lines(checkout, rcfile="cov.ini")
+        self.assertEqual(sorted(lines), ["Script/__init__.py", "Script/m.py"])
+
+    def test_failing_fast_layer_crashes_the_step(self) -> None:
+        """快速层没有通过时这一步崩溃，崩溃信息里有 pytest 的输出。"""
+        checkout = make_checkout(self, "def test_f():\n  assert 1 == 2\n")
+        _, step = self.coverage_step(checkout)
+        self.assertIn("1 failed", step.crash)
+
+    def test_below_abs_min_is_an_error(self) -> None:
+        """总覆盖率低于 abs_min 时，报告与摘要里有一个错误。"""
+        checkout = make_checkout(
+            self, "from Script import m\ndef test_f():\n  pass\n"
+        )
+        run, step = self.coverage_step(checkout)
+        msg = "Absolute coverage: 50.0% (keep >= 90%)"
+        self.assertEqual(step.outcome, core.Outcome([msg], []))
+        self.assertIn("[1 errors, 0 warnings]", fast_report._headline(step))
+        self.assertIn(f"- error: {msg}", run.report.read_text("utf-8"))
+
+    def test_below_abs_warn_and_uncovered_change_are_warnings(self) -> None:
+        """总覆盖率低于 abs_warn、未提交改动的行没测到时，各有一个警告。"""
+        checkout = make_checkout(
+            self, "from Script import m\ndef test_f():\n  assert m.f(1) == 2\n"
+        )
+        with open(checkout / "Script/m.py", "a", encoding="utf-8") as f:
+            f.write("def g(x):\n  return x\n")
+        _, step = self.coverage_step(checkout)
+        warnings = [
+            "Absolute coverage: 75.0% (keep >= 90%)",
+            "Incremental coverage: 50.0% (1/2 diff lines) (keep >= 90%);"
+            " uncovered: Script/m.py:[4] (<10 LOC exemption)",
+        ]
+        self.assertEqual(step.outcome, core.Outcome([], warnings))
+        self.assertIn("[0 errors, 2 warnings]", fast_report._headline(step))
 
 
 class MutationNotesTest(unittest.TestCase):
@@ -200,20 +295,23 @@ class ReportOnlyTest(unittest.TestCase):
 
             return core.Rule("stub", "slow", fn, {}, "")
 
-        def ok(ctx: core.Context, rc: object) -> core.Outcome:
-            del ctx, rc
+        def coverage(ctx: core.Context, rc: object) -> core.Outcome:
+            del rc
+            totals = {"totals": {"percent_covered": 1.0}}
+            (ctx.cache_dir / "coverage.json").write_text(json.dumps(totals))
             return core.Outcome(["Absolute coverage: 1.0%"])
 
         checkout = make_checkout(self, PASSING_TEST)
         home = checkout.parent / "home"
         stubs = {
-            "tests-coverage": core.Rule("stub", "slow", ok, {}, ""),
+            "tests-coverage": crash(RuntimeError("not called")),
             "tests-assertions": crash(RuntimeError("forced crash")),
             "tests-mutation": crash(mutation_engine.MutantTimeoutError("late")),
         }
         with (
             mock.patch.dict(os.environ, {"HOME": str(home)}),
             mock.patch.object(cli, "load_rules", return_value=stubs),
+            mock.patch.object(fast_suite, "check_coverage", coverage),
             mock.patch.object(fast_suite, "measure_suite") as measure,
         ):
             measure.side_effect = SystemExit(5)
@@ -222,7 +320,8 @@ class ReportOnlyTest(unittest.TestCase):
         self.assertEqual(code, 0)
         text = report.read_text("utf-8")
         for part in (
-            "Absolute coverage: 1.0%",
+            "- error: Absolute coverage: 1.0%",
+            "- coverage 1.0%",
             "RuntimeError: forced crash",
             "SystemExit: 5",
             "MutantTimeoutError: late",
@@ -241,17 +340,16 @@ class ReportOnlyTest(unittest.TestCase):
             seen.append(report.read_text("utf-8"))
             raise KeyboardInterrupt
 
-        rule = core.Rule("stub", "slow", killed, {}, "")
-        stub = dict.fromkeys(fast_report.RULE_IDS, rule)
         with (
             mock.patch.dict(os.environ, {"HOME": str(home)}),
-            mock.patch.object(cli, "load_rules", return_value=stub),
+            mock.patch.object(fast_suite, "check_coverage", killed),
         ):
             report = fast_report.cache_dir_for(checkout) / "report.md"
             report.parent.mkdir(parents=True)
             report.write_text("old report\n- status: finished\n", "utf-8")
             with self.assertRaises(KeyboardInterrupt):
                 fast_report.main([str(checkout)], quiet=True)
+        self.assertEqual(len(seen), 1)
         self.assertIn("- status: unfinished", seen[0])
         self.assertNotIn("old report", report.read_text("utf-8"))
 
