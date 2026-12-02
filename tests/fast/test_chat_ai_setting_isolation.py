@@ -19,7 +19,7 @@ GEMINI = "GEMINI_API_KEY"
 """ Gemini API密钥键名常量。 """
 BACKEND_RUN = """
 import contextlib, importlib.abc, io, json, os, sys, threading
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 BLOCKED = ("Script.UI", "Script.Settle",
     "Script.System.Instruct_System.handle_instruct", "Script.Core.flow_handle",
     "Script.Core.io_init", "Script.Frontend", "Script.Modules.tk_ui",
@@ -35,10 +35,21 @@ class Blocker(importlib.abc.MetaPathFinder):
         return None
 sys.meta_path.insert(0, Blocker())
 sys.path.insert(0, sys.argv[1])
+class Client:
+    def __init__(self, **options):
+        self.options = options
+    def with_options(self, **options):
+        return Client(**{**self.options, **options})
+def sdk(name, **attrs):
+    module = ModuleType(name)
+    module.__dict__.update(attrs)
+    return module
+sys.modules["openai"] = sdk("openai", OpenAI=Client, DefaultHttpxClient=lambda proxy: "httpx:" + proxy)
+sys.modules["google.genai"] = sdk("google.genai", Client=Client, types=SimpleNamespace(HttpOptions=dict))
 from Script.Config import game_config, normal_config
 with contextlib.redirect_stdout(io.StringIO()):
     normal_config.init_normal_config()
-    game_config.init()
+    game_config.init([game_config.load_ai_chat_setting, game_config.load_ai_chat_send_data])
 from Script.Modules.gameplay_resolution import chat_ai_setting_service as svc
 ai = normal_config.ai_setting
 os.chdir(sys.argv[2])
@@ -67,11 +78,11 @@ out["keys"] = dict(ai.ai_chat_api_key)
 out["format"] = [svc.key_format_ok("DEEPSEEK_API_KEY", "x"), svc.key_filled("GEMINI_API_KEY")]
 out["model"] = list(svc.model_key())
 ai.ai_chat_api_key["DEEPSEEK_API_KEY"] = "sk-d"
-out["deepseek"] = str(svc.make_client("DEEPSEEK_API_KEY").base_url)
+out["deepseek"] = svc.make_client("DEEPSEEK_API_KEY").options
 ai.ai_chat_setting[11] = 1
-out["openai"] = str(svc.make_client("OPENAI_API_KEY").base_url)
+out["openai"] = svc.make_client("OPENAI_API_KEY").options
 ai.ai_chat_setting[12] = 1
-out["gemini"] = type(svc.make_client("GEMINI_API_KEY")).__module__
+out["gemini"] = svc.make_client("GEMINI_API_KEY").options
 reply = SimpleNamespace(create=lambda **kw: kw["model"])
 shown = []
 out["pass"] = svc.ping(SimpleNamespace(chat=SimpleNamespace(completions=reply)), "OPENAI_API_KEY", shown.append)
@@ -141,9 +152,23 @@ class BackendIsolationTest(FastTestCase):
         self.assertEqual(out["keys"], {OPENAI: "sk-a", GEMINI: "g-key"})
         self.assertEqual(out["format"], [False, True])
         self.assertEqual(out["model"], [OPENAI, True])
-        self.assertEqual(out["deepseek"], "http://chat.test/v1/")
-        self.assertEqual(out["openai"], "http://chat.test/v1/")
-        self.assertEqual(out["gemini"], "google.genai.client")
+        url = "http://chat.test/v1"
+        self.assertEqual(out["deepseek"], {"api_key": "sk-d", "base_url": url})
+        self.assertEqual(
+            out["openai"],
+            {
+                "api_key": "sk-a",
+                "base_url": url,
+                "http_client": "httpx:http://127.0.0.1:9",
+            },
+        )
+        self.assertEqual(
+            out["gemini"],
+            {
+                "api_key": "g-key",
+                "http_options": {"api_version": "v1alpha", "base_url": url},
+            },
+        )
         self.assertEqual(
             [out["pass"], out["fail"], out["slow"]],
             [None, "boom", "连接超时"],

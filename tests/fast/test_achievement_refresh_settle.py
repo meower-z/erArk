@@ -10,6 +10,7 @@
 from typing import cast
 from unittest import mock
 
+from Script.Config import game_config
 from Script.Core import get_text
 from Script.Kernel import core
 from Script.Modules.domains import achievement, commission, inventory
@@ -47,6 +48,16 @@ payload["bought"] = achievement.get("buy_item_count_list")
 payload["field"] = achievement.get("field_commission_count")
 """
 """ 在无界面子进程中执行载具成就结算与两次全量刷新的脚本源码。 """
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_body_part,
+    game_config.load_resouce,
+    game_config.load_experience,
+    game_config.load_talent_type_data,
+    game_config.load_vehicle,
+    game_config.load_achievement,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
 
 
 class NoticeCase(FastTestCase):
@@ -161,7 +172,7 @@ class UiFreeRefreshTest(FastTestCase):
 
     def test_refresh_and_settle_run_without_ui(self) -> None:
         """验证无界面子进程结算载具成就 311 并执行两次 refresh_all，期间零界面模块加载。"""
-        run = run_ui_free(CHILD_RUN, boot=True)
+        run = run_ui_free(CHILD_RUN, boot=TABLES)
         self.assertEqual((run.loaded, run.attempted), ([], []))
         self.assertEqual(run.payload["car"], [311])
         refresh = cast(list[int], run.payload["refresh"])

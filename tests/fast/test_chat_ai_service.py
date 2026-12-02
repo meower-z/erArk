@@ -49,7 +49,7 @@ from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place
 from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
 
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 normal_config.system_setting = attr_calculation.get_system_setting_zero()
 kernel_data.reset_clock(start_time(), {})
 kernel_data.written(playthrough.reset_difficulty_and_birth)
@@ -88,6 +88,19 @@ payload["experience"] = [abilities.experience(1)[81], abilities.experience(1)[82
 payload["row_kept"] = game_config.config_behavior_effect_data["ai_chat_instruct"] == row
 """
 """ 在无界面子进程中执行 chat_ai_service.choose 与 starts.behave 并回传结果的测试脚本。 """
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_behavior_effect_data,
+    game_config.load_character_state_data,
+    game_config.load_character_state_level,
+    game_config.load_experience,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_mark_up_data,
+    game_config.load_system_setting,
+    game_config.load_abiity_lv_adjust,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
 
 
 def result(
@@ -131,7 +144,7 @@ class ChatAiUiFreeTest(FastTestCase):
         """验证屏蔽界面模块后执行 choose 与 starts.behave 能正常结算经验且不修改配置表。"""
         child = run_ui_free(
             CHILD_RUN,
-            boot=True,
+            boot=TABLES,
             blocked=BLOCKED
             - {
                 "Script.Settle",

@@ -9,9 +9,10 @@ import copy
 from types import SimpleNamespace
 from unittest import mock
 
+import openai
+
 from Script.Config import game_config, normal_config
 from Script.Core import constant, flow_handle
-from Script.Design import handle_chat_ai
 from Script.Modules.gameplay_resolution import behavior_effects
 from Script.Modules.tk_ui import player_pick
 from Script.System.Instruct_System import handle_instruct
@@ -51,9 +52,7 @@ class DirectChatPanelTest(FastTestCase):
             SimpleNamespace(message=message)
         ]
         self.enterContext(
-            mock.patch.object(
-                handle_chat_ai.openai, "OpenAI", return_value=client
-            )
+            mock.patch.object(openai, "OpenAI", return_value=client)
         )
         self.enterContext(
             mock.patch.object(
