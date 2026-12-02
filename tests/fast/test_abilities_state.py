@@ -10,6 +10,7 @@ copy_tables 整张抄表，clear 换成空表，carry 交回的表经 carried �
 
 from collections.abc import Mapping
 from types import SimpleNamespace
+from unittest import mock
 
 from Script.Kernel import core
 from Script.Modules.domains import abilities
@@ -106,6 +107,106 @@ class TableTest(FastTestCase):
         held = core.state().characters[str(NPC)].data
         self.assertEqual(held[abilities.ABILITY], {"1": 0, "2": 3})
         self.assertEqual(abilities.ability(NPC).copy(), {1: 0, 2: 3})
+
+    def test_lazy_views_skip_copy_and_read_once(self) -> None:
+        """
+        遍历 Table 与 keys/items/values 及成员检查均不调用 copy，
+        对多条目表的单次迭代只读一次 working.get，且视图支持集合运算与相等比较
+        """
+        expected = {i: i * 10 for i in range(1, 21)}
+        with kernel_data.writing():
+            abilities.ability(NPC).replace(expected)
+        table = abilities.ability(NPC)
+        with mock.patch.object(
+            abilities.Table,
+            "copy",
+            autospec=True,
+            side_effect=abilities.Table.copy,
+        ) as copied:
+            self.assertEqual(list(table), list(expected))
+            self.assertEqual(list(table.keys()), list(expected.keys()))
+            self.assertEqual(list(table.items()), list(expected.items()))
+            self.assertEqual(list(table.values()), list(expected.values()))
+            self.assertEqual(table.keys(), expected.keys())
+            self.assertEqual(table.items(), expected.items())
+            self.assertEqual(table.keys() & {1, 99}, {1})
+            self.assertEqual(table.items() & {(1, 10), (99, 0)}, {(1, 10)})
+            self.assertIn(1, table)
+            self.assertIn(1, table.keys())
+            self.assertIn((1, 10), table.items())
+            self.assertIn(10, table.values())
+            self.assertNotIn(99, table)
+            self.assertNotIn(99, table.keys())
+            self.assertNotIn((99, 0), table.items())
+            self.assertNotIn(999, table.values())
+            it_keys = iter(table)
+            self.assertEqual(next(it_keys), 1)
+            self.assertEqual(next(it_keys), 2)
+            self.assertEqual(next(iter(table.items())), (1, 10))
+            self.assertEqual(next(iter(table.values())), 10)
+            self.assertEqual(copied.call_count, 0)
+
+        for read in (
+            lambda: list(iter(table)),
+            lambda: list(iter(table.keys())),
+            lambda: list(iter(table.items())),
+            lambda: list(iter(table.values())),
+        ):
+            with mock.patch.object(working, "get", wraps=working.get) as reads:
+                read()
+                self.assertEqual(reads.call_count, 1)
+
+    def test_views_reflect_writes_and_survive_mutation_during_iteration(
+        self,
+    ) -> None:
+        """
+        keys/items/values 是实时视图，随后续写入更新，显式 copy 不受影响。
+        迭代开始后在循环内增改或删除表项不报错，当次迭代按开始时的快照走完
+        """
+        table = abilities.ability(NPC)
+        snap = table.copy()
+        ks = table.keys()
+        items = table.items()
+        vals = table.values()
+        with kernel_data.writing():
+            table[9] = 5
+            del table[1]
+            self.assertEqual(snap, {1: 0, 2: 3})
+            self.assertEqual(len(ks), 2)
+            self.assertEqual(list(ks), [2, 9])
+            self.assertEqual(list(items), [(2, 3), (9, 5)])
+            self.assertEqual(list(vals), [3, 5])
+
+            seen_keys: list[int] = []
+            for tid in table:
+                seen_keys.append(tid)
+                table[tid] += 10
+                table[99] = 1
+            self.assertEqual(seen_keys, [2, 9])
+            self.assertEqual(table.copy(), {2: 13, 9: 15, 99: 1})
+
+            seen_items: list[tuple[int, int]] = []
+            for tid, val in table.items():
+                seen_items.append((tid, val))
+                del table[tid]
+            self.assertEqual(seen_items, [(2, 13), (9, 15), (99, 1)])
+            self.assertEqual(table.copy(), {})
+
+    def test_membership_rejects_non_int_and_bool_keys(self) -> None:
+        """非整数键与布尔键不在 Table 及 keys/items 里，非二元组也不在 items 里"""
+        table = abilities.ability(NPC)
+        self.assertNotIn("1", table)
+        self.assertNotIn("1", table.keys())
+        self.assertNotIn(("1", 0), table.items())
+        self.assertNotIn(True, table)
+        self.assertNotIn(True, table.keys())
+        self.assertNotIn((True, 0), table.items())
+        self.assertNotIn(1, table.items())
+        self.assertNotIn((1, 0, 0), table.items())
+        self.assertNotIn((1, 999), table.items())
+        self.assertIn((1, 0), table.items())
+        self.assertIn(3, table.values())
+        self.assertNotIn(999, table.values())
 
 
 class FoldTest(FastTestCase):
