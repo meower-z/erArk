@@ -20,7 +20,7 @@ import sys
 import tempfile
 from typing import Any
 
-from tests.fast.base import FastTestCase
+from tests.slow.base import ChildProcessTestCase
 from tests.world import ROOT, START_TIME
 
 LANGUAGES = ("zh_CN", "en_US", "ko_KR")
@@ -125,7 +125,7 @@ def list_rooms(root: str, language: str) -> dict[str, Any]:
     return listed
 
 
-class DormitoryRoomsEveryLanguageTest(FastTestCase):
+class DormitoryRoomsEveryLanguageTest(ChildProcessTestCase):
     """三种语言下的开放宿舍房间与房间层号"""
 
     def test_open_rooms_same_in_every_language(self) -> None:
@@ -145,13 +145,13 @@ class DormitoryRoomsEveryLanguageTest(FastTestCase):
                 listed[language] = list_rooms(root, language)
                 self.assertEqual(listed[language]["language"], language)
         for level, rooms_by_layer in listed["zh_CN"]["levels"].items():
-            with self.subTest(language="zh_CN", level=level):
-                self.assertTrue(rooms_by_layer)
-                for layer, room_list in rooms_by_layer.items():
-                    for _room_path, room_layer in room_list:
-                        self.assertEqual(room_layer, int(layer))
+            self.assertTrue(rooms_by_layer, f"zh_CN 宿舍区 {level} 级")
+            for layer, room_list in rooms_by_layer.items():
+                for room_path, room_layer in room_list:
+                    self.assertEqual(
+                        room_layer, int(layer), f"zh_CN {level} 级 {room_path}"
+                    )
         for language in LANGUAGES[1:]:
-            with self.subTest(language=language):
-                self.assertEqual(
-                    listed[language]["levels"], listed["zh_CN"]["levels"]
-                )
+            self.assertEqual(
+                listed[language]["levels"], listed["zh_CN"]["levels"], language
+            )

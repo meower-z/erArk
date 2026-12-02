@@ -14,7 +14,7 @@ import sys
 import tempfile
 from typing import Any
 
-from tests.fast.base import FastTestCase
+from tests.slow.base import ChildProcessTestCase
 from tests.world import ROOT
 
 LANGUAGES = ("zh_CN", "en_US", "ko_KR")
@@ -104,7 +104,7 @@ def assign_dormitory(root: str, language: str) -> dict[str, Any]:
     return assigned
 
 
-class TemplateDormitoryEveryLanguageTest(FastTestCase):
+class TemplateDormitoryEveryLanguageTest(ChildProcessTestCase):
     """检验三种语言下模板 Dormitory 不是「无」的干员分到的场景路径"""
 
     def test_same_scene_path_in_every_language(self) -> None:
@@ -128,11 +128,10 @@ class TemplateDormitoryEveryLanguageTest(FastTestCase):
         for chara_id, (dormitory, is_scene_path) in assigned["zh_CN"][
             "dormitory"
         ].items():
-            with self.subTest(language="zh_CN", chara_id=chara_id):
-                self.assertTrue(is_scene_path, dormitory)
+            self.assertTrue(is_scene_path, f"zh_CN {chara_id} {dormitory}")
         for language in LANGUAGES[1:]:
-            with self.subTest(language=language):
-                self.assertEqual(
-                    assigned[language]["dormitory"],
-                    assigned["zh_CN"]["dormitory"],
-                )
+            self.assertEqual(
+                assigned[language]["dormitory"],
+                assigned["zh_CN"]["dormitory"],
+                language,
+            )

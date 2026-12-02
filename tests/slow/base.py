@@ -5,14 +5,20 @@
 每个测试由 pytest --forked 放进自己的新进程。setUp 在其中完整启动游戏（FullWorld）并开新游戏，
 测试再用玩家指令（instruct）与走路（walk）推进：每次都是 world.act 里玩家的一次选择，
 游戏随之推进到玩家下一次要选行动；打开面板的指令只换面板，由 show_panel 显示。
+不开新游戏、只是太慢放不进快速层的测试继承 ChildProcessTestCase 或 SmallWorldTestCase。
 """
 
+import contextlib
+import importlib
+import io
+import os
 import signal
 from typing import TYPE_CHECKING
 import unittest
 
+from tests import kernel_data
 from tests.slow import remove_parent_guard
-from tests.world import FullWorld
+from tests.world import ROOT, FullWorld
 from tests.kernel_project import identity
 
 if TYPE_CHECKING:
@@ -178,3 +184,61 @@ class SlowTestCase(unittest.TestCase):
 
         self.world.scene(path)
         world.act(lambda: see_map_panel.pick_route(list(path)))
+
+
+class ChildProcessTestCase(SlowTestCase):
+    """在子进程里载入游戏的测试：本进程只设时限并增量构建 data/ 下的生成物，不开新游戏"""
+
+    builds_config = True
+    """ 是否增量构建 data/ 下的生成物；子进程不读游戏配置的测试设为 False """
+
+    def setUp(self) -> None:
+        """
+        设好时限；builds_config 为真时增量构建 data/ 下的生成物：子进程载入游戏配置时读取它们，未构建的检出里还没有
+        Keyword arguments:
+        无
+        Return arguments:
+        无
+        """
+        signal.signal(signal.SIGALRM, self._time_up)
+        signal.alarm(self.time_limit)
+        if not self.builds_config:
+            return
+        os.chdir(ROOT)
+        with contextlib.redirect_stdout(io.StringIO()):
+            importlib.import_module("auto_build_config")
+
+
+class SmallWorldTestCase(ChildProcessTestCase):
+    """
+    在小世界（MinimalWorld）上运行的测试：世界与复原同快速层的 FastTestCase，只是用时太长
+    self.small_world 为刚复原的小世界（慢速层的 self.world 是 FullWorld）
+    """
+
+    def setUp(self) -> None:
+        """
+        设好时限，载入小世界并复原
+        Keyword arguments:
+        无
+        Return arguments:
+        无
+        """
+        super().setUp()
+        remove_parent_guard()
+        from tests.world import MinimalWorld
+
+        self.small_world = MinimalWorld.load()
+        self.reset_world()
+
+    def reset_world(self) -> None:
+        """
+        复原小世界并给每种配置资源记下库存 0，同 FastTestCase.setUp
+        Keyword arguments:
+        无
+        Return arguments:
+        无
+        """
+        from Script.Modules.domains import warehouse
+
+        self.small_world.reset()
+        kernel_data.written(warehouse.start, {})
