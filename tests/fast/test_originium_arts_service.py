@@ -4,7 +4,6 @@
 负面刻印降低结算、面板委托，以及两项源石技艺服务的纯后端子进程导入边界。
 """
 
-import json
 import subprocess
 import sys
 from unittest import mock
@@ -20,30 +19,9 @@ from Script.UI.Moudle import draw
 from Script.UI.Panel import originium_arts
 from tests.fast.base import FastTestCase
 from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 BACKEND_RUN = """
-import importlib.abc, sys
-BLOCKED = ("Script.UI", "Script.Settle",
-    "Script.System.Instruct_System.handle_instruct", "Script.Core.flow_handle",
-    "Script.Core.io_init", "Script.Frontend", "Script.Modules.tk_ui",
-    "tkinter", "_tkinter", "PIL.ImageTk")
-attempted = []
-def is_blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if is_blocked(fullname):
-            attempted.append(fullname)
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-import contextlib, io, json
-from Script.Config import normal_config
-with contextlib.redirect_stdout(io.StringIO()):
-    normal_config.init_normal_config()
-from Script.Config import game_config
-with contextlib.redirect_stdout(io.StringIO()):
-    game_config.init()
 from Script.Kernel import core
 from Script.Modules.domains import abilities, modes
 from Script.Modules.gameplay_resolution import originium_arts_panel_service
@@ -65,12 +43,9 @@ with working.based_on(core.state()):
         "panties": originium_arts_service.consume_panties_duplicate_first(
             ["a", "b", "a", "c", "b", "d", "e"]),
     }
-out["attempted"] = attempted
-out["loaded"] = sorted(n for n in sys.modules
-    if n.startswith(("Script.UI", "Script.Settle")) or is_blocked(n))
-print(json.dumps(out))
+payload.update(out)
 """
-"""在拦截界面、结算与窗口模块的独立子进程中初始化配置并运行两项源石技艺服务的测试脚本。"""
+"""在拦截界面、结算与窗口模块的独立子进程中运行两项源石技艺服务的测试脚本。"""
 
 
 BLOCKED_IMPORT_RUN = """
@@ -439,18 +414,9 @@ class ImportBoundaryTest(FastTestCase):
 
     def test_fresh_backend_process_loads_no_ui_or_settle(self) -> None:
         """断言独立子进程在拦截界面、结算与窗口模块时可正常运行两项服务且零受限模块加载。"""
-        result = subprocess.run(
-            [sys.executable, "-c", BACKEND_RUN],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        out = json.loads(result.stdout.splitlines()[-1])
-        self.assertEqual(out["attempted"], [])
-        self.assertEqual(out["loaded"], [])
+        run = run_ui_free(BACKEND_RUN, boot={game_config.load_talent_type_data})
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out = run.payload
         self.assertEqual(
             out["menu"],
             [

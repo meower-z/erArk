@@ -1,8 +1,6 @@
 """能力升级与刻印变更服务测试，覆盖分组、需求、写入与无界面边界。"""
 
-import json
-import subprocess
-import sys
+from typing import Any
 from unittest import mock
 
 from Script.Config import game_config
@@ -15,34 +13,15 @@ from Script.Modules.gameplay_resolution import ability_up_service as svc
 from Script.Modules.gameplay_resolution import mark_change_service as marks
 from Script.Modules.gameplay_resolution import ui_hooks, working
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 NPC = 1
 """ 测试用干员角色编号。 """
 PRISON = 19
 """ 关押区设施编号常量。 """
 BACKEND_RUN = """
-import contextlib, importlib.abc, io, json, sys
-BLOCKED = ("Script.UI", "Script.Settle",
-    "Script.System.Instruct_System.handle_instruct", "Script.Core.flow_handle",
-    "Script.Core.io_init", "Script.Frontend", "Script.Modules.tk_ui",
-    "tkinter", "_tkinter", "PIL.ImageTk")
-attempted = []
-def blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if blocked(fullname):
-            attempted.append(fullname)
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-sys.path.insert(0, sys.argv[1])
 from Script.Config import game_config, map_config, normal_config
-with contextlib.redirect_stdout(io.StringIO()):
-    normal_config.init_normal_config()
-    game_config.init()
-    map_config.init_map_data()
+map_config.init_map_data(edges=False)
 from Script.Core import constant
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, facility, flags
@@ -104,10 +83,7 @@ normal_config.config_normal.language = "en_US"
 normal_config.ai_setting.ai_chat_translator_setting = 2
 normal_config.ai_setting.ai_chat_setting[1] = 1
 switched = scenario(["0", "0"])
-print(json.dumps({"default": default, "switched": switched,
-    "attempted": attempted,
-    "loaded": sorted(name for name in sys.modules
-        if name.startswith(("Script.UI", "Script.Settle")) or blocked(name))}))
+payload.update(default=default, switched=switched)
 """
 """ 在拦截界面、结算与窗口模块的子进程中执行两服务核心接口的脚本。 """
 
@@ -423,18 +399,26 @@ class BackendIsolationTest(FastTestCase):
 
     def test_fresh_backend_process_loads_no_ui_or_settle(self) -> None:
         """验证默认与切换语言及 AI 设置下两服务运行一致且无受限导入。"""
-        result = subprocess.run(
-            [sys.executable, "-c", BACKEND_RUN, str(ROOT)],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
+        child = run_ui_free(
+            BACKEND_RUN,
+            boot={
+                game_config.load_ability_type_data,
+                game_config.load_ability_up_data,
+                game_config.load_achievement,
+                game_config.load_behavior,
+                game_config.load_behavior_effect_data,
+                game_config.load_experience,
+                game_config.load_facility,
+                game_config.load_facility_effect,
+                game_config.load_juel,
+                game_config.load_mark_down_data,
+                game_config.load_mark_up_data,
+                game_config.load_resouce,
+                game_config.load_system_setting,
+            },
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        out = json.loads(result.stdout.splitlines()[-1])
-        self.assertEqual(out["attempted"], [])
-        self.assertEqual(out["loaded"], [])
+        self.assertEqual((child.loaded, child.attempted), ([], []))
+        out: dict[str, Any] = child.payload
         self.assertEqual(out["switched"], out["default"])
         run = out["default"]
         self.assertEqual(run["up"], [10000, True])

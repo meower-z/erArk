@@ -5,8 +5,7 @@
 """
 
 import json
-import subprocess
-import sys
+from typing import Any
 from unittest import mock
 
 from Script.Config import game_config, normal_config
@@ -24,47 +23,27 @@ from Script.UI.Moudle import draw
 from Script.UI.Panel import system_setting
 from tests import kernel_data
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import BLOCKED, run_ui_free
 
 EGG = pregnancy_constant.BIRTH_TYPE_EGG
 """ 带壳卵生生育方式编号常量 """
 TEND = pregnancy_constant.TEND_EGGS_ENTERTAINMENT_ID
 """ 照料卵娱乐活动编号常量 """
 BACKEND_RUN = """
-import contextlib, importlib.abc, io, json, sys
-BLOCKED = ("Script.UI", "Script.Settle", "Script.Core.flow_handle",
-    "Script.Core.io_init", "Script.Core.game_init", "Script.Frontend",
-    "Script.System.Instruct_System.handle_instruct", "Script.Modules.tk_ui",
-    "tkinter", "_tkinter", "PIL.ImageTk")
-REFUSED = []
-def is_blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if is_blocked(fullname):
-            REFUSED.append(fullname)
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-payload = json.loads(sys.stdin.read())
-with contextlib.redirect_stdout(io.StringIO()):
-    from Script.Config import normal_config
-    normal_config.init_normal_config()
-    from Script.Config import game_config
-    game_config.init()
+from Script.Config import game_config, normal_config
 from Script.Modules.domains import activity, chara_life, chara_profile
 from Script.Modules.domains import pregnancy, roster, playthrough
 from Script.Modules.gameplay_resolution import system_setting_service as svc
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import kernel_state
 from Script.Kernel import core
-core.reset_state(kernel_state.decode(payload["state"], True))
+core.reset_state(kernel_state.decode(given["state"], True))
 setting = normal_config.system_setting
-setting.base_setting = {int(k): v for k, v in payload["base"].items()}
-setting.draw_setting = {int(k): v for k, v in payload["draw"].items()}
+setting.base_setting = {int(k): v for k, v in given["base"].items()}
+setting.draw_setting = {int(k): v for k, v in given["draw"].items()}
 written = []
 normal_config.write_local_config = written.append
-egg, npc, stay = payload["egg"], payload["npc"], payload["stay"]
+egg, npc, stay = given["egg"], given["npc"], given["stay"]
 out = {}
 with working.based_on(core.state()):
     out["rows"] = {kind.value: [[r.cid, r.control.value, r.option_len]
@@ -75,35 +54,33 @@ with working.based_on(core.state()):
     out["steps"] = [svc.cycle(svc.Kind.DRAW, 2, draw_len).value,
         svc.cycle(svc.Kind.BASE, 12, 2).value,
         svc.cycle(svc.Kind.DRAW, 11, 10).value,
-        svc.cycle(svc.Kind.DIFFICULTY, payload["level"], 3).value]
+        svc.cycle(svc.Kind.DIFFICULTY, given["level"], 3).value]
     out["text_flag"] = [chara_profile.chara_setting(cid)[1]
         for cid in (0, npc, egg)]
-    out["level"] = playthrough.setting(playthrough.DIFFICULTY, payload["level"])
+    out["level"] = playthrough.setting(playthrough.DIFFICULTY, given["level"])
     out["number"] = svc.set_draw_number(11, 20)
     out["config"] = [svc.apply_font_size(99), svc.apply_dpi(10)]
     svc.apply_language("en_US")
     out["written"] = written
     out["birth_rows"] = [[r.birth_type, r.enabled]
         for r in svc.birth_type_rows()]
-    out["closed"] = bool(svc.close_birth_type(payload["birth"]))
-    out["birth_on"] = svc.birth_type_on(payload["birth"])
+    out["closed"] = bool(svc.close_birth_type(given["birth"]))
+    out["birth_on"] = svc.birth_type_on(given["birth"])
     out["eggs"] = len(pregnancy.of(egg).eggs)
-    out["tend"] = payload["tend"] in chara_life.entertainment_type(egg)
-    svc.open_birth_type(payload["birth"])
-    out["reopened"] = svc.birth_type_on(payload["birth"])
+    out["tend"] = given["tend"] in chara_life.entertainment_type(egg)
+    svc.open_birth_type(given["birth"])
+    out["reopened"] = svc.birth_type_on(given["birth"])
     out["ban_rows"] = [[r.npc_id, r.banned] for r in svc.ban_rows()]
     out["off"] = [svc.toggle_ban(npc), svc.toggle_ban(stay)]
     out["after_off"] = [roster.has(npc), roster.is_forbidden(npc),
         activity.position(npc)]
     out["info"] = [bool(svc.setting_info(kind, cid)) for kind, cid in
-        ((svc.Kind.BASE, 1), (svc.Kind.DIFFICULTY, payload["level"]),
+        ((svc.Kind.BASE, 1), (svc.Kind.DIFFICULTY, given["level"]),
         (svc.Kind.DRAW, 2))]
-    out["birth_text"] = [bool(t) for t in svc.birth_type_text(payload["birth"])]
-out["loaded"] = sorted(n for n in sys.modules if is_blocked(n))
-out["refused"] = REFUSED
-print(json.dumps(out))
+    out["birth_text"] = [bool(t) for t in svc.birth_type_text(given["birth"])]
+payload.update(out)
 """
-""" 在拦截界面、结算与窗口模块的子进程中执行系统设置服务全部路径并输出校验结果的脚本。 """
+""" 在拦截界面、结算与窗口模块的子进程中执行系统设置服务全部路径并把校验结果写入 payload 的脚本；测试在脚本前加一行，用 given 传入内核状态与设置。 """
 
 
 def egg_race() -> int:
@@ -456,19 +433,25 @@ class BackendIsolationTest(SettingCase):
         payload.update(stay=self.stay, level=level, birth=EGG, tend=TEND)
         payload.update(base=setting.base_setting, draw=setting.draw_setting)
         payload["state"] = kernel_state.encode(state)
-        command = [sys.executable, "-c", BACKEND_RUN]
-        result = subprocess.run(
-            command,
-            cwd=ROOT,
-            input=json.dumps(payload),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
+        given = f"import json\ngiven = json.loads({json.dumps(payload)!r})\n"
+        run = run_ui_free(
+            given + BACKEND_RUN,
+            boot={
+                game_config.load_ability_type_data,
+                game_config.load_assistant_services,
+                game_config.load_body_part,
+                game_config.load_character_state_data,
+                game_config.load_clothing_type,
+                game_config.load_entertainment,
+                game_config.load_facility_open,
+                game_config.load_race,
+                game_config.load_system_setting,
+                game_config.load_talent_type_data,
+            },
+            blocked=BLOCKED | {"Script.Core.game_init"},
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        out = json.loads(result.stdout.splitlines()[-1])
-        self.assertEqual([out["loaded"], out["refused"]], [[], []])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out: dict[str, Any] = run.payload
         rows = {}
         for kind in svc.Kind:
             shown = svc.option_rows(kind)

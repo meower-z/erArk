@@ -6,10 +6,7 @@ PRTS 面板无界面服务测试
 """
 
 import contextlib
-import json
 import os
-import subprocess
-import sys
 import tempfile
 from unittest import mock
 
@@ -22,33 +19,18 @@ from Script.UI.Panel import prts_panel
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 BACKEND_RUN = """
-import importlib.abc, sys
-BLOCKED = ("Script.UI", "Script.Settle",
-    "Script.System.Instruct_System.handle_instruct", "Script.Core.flow_handle",
-    "Script.Modules.tk_ui", "tkinter", "_tkinter", "PIL.ImageTk")
-def is_blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if is_blocked(fullname):
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-import contextlib, io, json
-from Script.Config import game_config, normal_config
-with contextlib.redirect_stdout(io.StringIO()):
-    normal_config.init_normal_config()
-    game_config.init()
+from Script.Config import normal_config
 from Script.Kernel import core
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import prts_service, working
-adv = int(sys.argv[1])
+adv = 1
 versions = normal_config.system_setting.character_text_version
 with working.based_on(core.state()):
-    identity.put(identity.Identity(adv, name=sys.argv[2], talk_size=7))
-    versions[adv] = int(sys.argv[3])
+    identity.put(identity.Identity(adv, name="阿米娅", talk_size=7))
+    versions[adv] = 1
     out = {
         "questions": [[q.son_type, q.text] for q in prts_service.questions(0)],
         "answer": prts_service.answer_text(0, prts_service.questions(0)[0].son_type),
@@ -60,11 +42,9 @@ with working.based_on(core.state()):
     prts_service.choose_version(adv, 0)
     out["chosen"] = versions[adv]
     out["label_after"] = prts_service.version_label(adv)
-out["loaded"] = sorted(n for n in sys.modules
-    if n.startswith(("Script.UI", "Script.Settle")) or is_blocked(n))
-print(json.dumps(out))
+payload.update(out)
 """
-""" 在拦截界面、结算与窗口模块的子进程中调用 prts_service 全部公开接口并输出 JSON 结果与受限模块列表的脚本。 """
+""" 在拦截界面、结算与窗口模块的子进程中调用 prts_service 全部公开接口并把结果写入 payload 的脚本。 """
 
 
 def tip(cid: int, version_id: int, writer: str) -> config_def.Tip_Chara:
@@ -293,23 +273,15 @@ class BackendIsolationTest(FastTestCase):
 
     def test_fresh_backend_process_loads_no_ui_or_settle(self) -> None:
         """
-        在拦截界面、结算与窗口模块的全新 Python 子进程中以 cp1252 编码运行 prts_service 全部接口，
+        在拦截界面、结算与窗口模块的全新 Python 子进程中运行 prts_service 全部接口，
         验证未加载受限模块且输出与当前进程一致。
         """
-        result = subprocess.run(
-            [sys.executable, "-c", BACKEND_RUN, "1", "阿米娅", "1"],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env={**os.environ, "PYTHONIOENCODING": "cp1252"},
-            timeout=300,
+        run = run_ui_free(
+            BACKEND_RUN,
+            boot={game_config.load_prts, game_config.load_tip_chara},
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        out = json.loads(result.stdout.splitlines()[-1])
-        self.assertEqual(out.pop("loaded"), [])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out = run.payload
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅")
         kernel_data.put(identity.update, 1, talk_size=7)

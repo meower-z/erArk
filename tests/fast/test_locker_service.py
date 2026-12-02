@@ -7,9 +7,6 @@
 """
 
 import json
-import subprocess
-import sys
-from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -25,9 +22,8 @@ from Script.Modules.gameplay_resolution import working
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Panel import check_locker_panel
 from tests.fast.base import FastTestCase
+from tests.ui_free_subprocess import run_ui_free
 
-ROOT = Path(__file__).resolve().parents[2]
-"""仓库根目录路径。"""
 DORM = ["宿舍", "1区", "101"]
 """测试用宿舍 101 场景路径。"""
 OTHER_DORM = ["宿舍", "1区", "102"]
@@ -43,31 +39,10 @@ DORM_SLOT = "cloth_locker_in_dormitory"
 SHOWER_SLOT = "cloth_locker_in_shower"
 """大浴场更衣室衣柜对应的服装属性槽位名。"""
 UI_FREE_RUN = """
-import contextlib, importlib.abc, io, json, sys
+import json
 from types import MappingProxyType
-BLOCKED = (
-    "Script.UI",
-    "Script.Settle",
-    "Script.System.Instruct_System.handle_instruct",
-    "Script.Core.flow_handle",
-    "Script.Modules.tk_ui",
-    "tkinter",
-    "_tkinter",
-    "PIL.ImageTk",
-)
-def blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if blocked(fullname):
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-from Script.Config import game_config, map_config, normal_config
-with contextlib.redirect_stdout(io.StringIO()):
-    normal_config.init_normal_config()
-    game_config.init()
-    map_config.init_map_data()
+from Script.Config import map_config
+map_config.init_map_data(edges=False)
 from Script.Design import attr_calculation, map_handle
 from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, activity, chara_life
@@ -76,7 +51,6 @@ from Script.Modules.domains import roster, wardrobe, warehouse
 from Script.Modules.gameplay_resolution import edits, ui_hooks
 from Script.Modules.gameplay_resolution import locker_service as svc
 from Script.Modules.gameplay_resolution import working
-pan, sock = int(sys.argv[1]), int(sys.argv[2])
 room = ["宿舍", "1区", "101"]
 core.reset_state(core.GameState(0, MappingProxyType({}), MappingProxyType({})))
 with working.based_on(core.state()):
@@ -137,15 +111,9 @@ with working.based_on(core.state()):
         "panties": player_collection.get("npc_panties_tem")[1],
         "socks": player_collection.get("npc_socks_tem")[1],
     }
-modules = sorted(sys.modules)
-out["ui"] = [n for n in modules if n == "Script.UI" or n.startswith("Script.UI.")]
-out["settle"] = [
-    n for n in modules if n == "Script.Settle" or n.startswith("Script.Settle.")
-]
-out["blocked"] = [n for n in modules if blocked(n)]
-print(json.dumps(out))
+payload.update(out)
 """
-"""在拦截界面、结算与 Tk 模块的独立子进程中执行衣柜服务并回传校验结果的脚本。"""
+"""在拦截界面、结算与 Tk 模块的独立子进程中执行衣柜服务并回传校验结果的脚本；测试在脚本前加一行给出 pan 与 sock 两件衣物的编号。"""
 
 
 def _clothes(part: int, count: int) -> list[int]:
@@ -408,20 +376,27 @@ class UiFreeRunTest(FastTestCase):
     def test_service_runs_without_ui_or_settle(self) -> None:
         """在拦截界面、结算与 Tk 模块的独立子进程中完整跑通查询、编辑与偷取调用。"""
         pan, sock = _clothes(svc.PANTIES, 1)[0], _clothes(svc.SOCKS, 1)[0]
-        result = subprocess.run(
-            [sys.executable, "-c", UI_FREE_RUN, str(pan), str(sock)],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
+        run = run_ui_free(
+            f"pan, sock = {pan}, {sock}\n" + UI_FREE_RUN,
+            boot={
+                game_config.load_ability_type_data,
+                game_config.load_achievement,
+                game_config.load_body_item,
+                game_config.load_body_part,
+                game_config.load_character_state_data,
+                game_config.load_clothing_tem,
+                game_config.load_clothing_type,
+                game_config.load_collection_bonus_data,
+                game_config.load_experience,
+                game_config.load_item,
+                game_config.load_resouce,
+                game_config.load_semen_shoot_amount,
+                game_config.load_talent_type_data,
+            },
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        out: dict[str, Any] = json.loads(result.stdout.splitlines()[-1])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out: dict[str, Any] = run.payload
         dorm = clothing.CLOTH_LOCKER_TYPE_DORMITORY
-        self.assertEqual(out["ui"], [])
-        self.assertEqual(out["settle"], [])
-        self.assertEqual(out["blocked"], [])
         self.assertEqual(out["owners"], [1])
         self.assertEqual(out["locker_type"], dorm)
         self.assertEqual(

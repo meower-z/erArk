@@ -5,11 +5,9 @@
 角色扮演可选判定、缓存变更与结算写入、面板联动行为以及无界面导入边界。
 """
 
-import json
-import subprocess
-import sys
 from unittest import mock
 
+from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.domains import abilities, flags, hypnosis, player_ability
 from Script.Modules.domains import pregnancy
@@ -19,30 +17,10 @@ from Script.System.Instruct_System import handle_instruct
 from Script.UI.Panel import hypnosis_panel
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 BACKEND_RUN = """
-import importlib.abc, sys
-BLOCKED = ("Script.UI", "Script.Settle",
-    "Script.System.Instruct_System.handle_instruct", "Script.Core.flow_handle",
-    "Script.Core.io_init", "Script.Frontend", "Script.Modules.tk_ui",
-    "tkinter", "_tkinter", "PIL.ImageTk")
-attempted = []
-def is_blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if is_blocked(fullname):
-            attempted.append(fullname)
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-import contextlib, io, json
-with contextlib.redirect_stdout(io.StringIO()):
-    from Script.Config import normal_config
-    normal_config.init_normal_config()
-    from Script.Config import game_config
-    game_config.init()
+from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, flags, hypnosis
 from Script.Modules.domains import identity
@@ -68,12 +46,9 @@ with working.based_on(core.state()):
         "names": svc.settle_roleplay(1, [1]),
         "mode": flags.get(1, "unconscious_h"),
     }
-out["loaded"] = sorted(n for n in sys.modules
-    if n.startswith(("Script.UI", "Script.Settle")) or is_blocked(n))
-out["attempted"] = sorted(set(attempted))
-print(json.dumps(out))
+payload.update(out)
 """
-""" 在拦截界面、结算与窗口模块的子进程中调用 hypnosis_panel_service 并输出结果与受限模块记录的脚本。 """
+""" 在拦截界面、结算与窗口模块的子进程中调用 hypnosis_panel_service 并把结果写入 payload 的脚本。 """
 
 
 class HypnosisPanelCase(FastTestCase):
@@ -344,18 +319,20 @@ class BackendIsolationTest(FastTestCase):
         在拦截界面、结算与窗口模块的全新子进程中调用 hypnosis_panel_service 核心接口，
         验证返回值正确且未加载或尝试导入任何受限模块。
         """
-        result = subprocess.run(
-            [sys.executable, "-c", BACKEND_RUN],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
+        run = run_ui_free(
+            BACKEND_RUN,
+            boot={
+                game_config.load_behavior,
+                game_config.load_hypnosis_sub_type,
+                game_config.load_hypnosis_talent_of_player,
+                game_config.load_hypnosis_type,
+                game_config.load_reproduction_period,
+                game_config.load_roleplay,
+                game_config.load_talent_type_data,
+            },
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        out = json.loads(result.stdout.splitlines()[-1])
-        self.assertEqual(out["loaded"], [])
-        self.assertEqual(out["attempted"], [])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out = run.payload
         self.assertEqual(out["unlocked"], [True, False, False, False])
         self.assertEqual(out["types"], [0, 1])
         self.assertEqual(

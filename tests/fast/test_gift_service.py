@@ -6,9 +6,7 @@
 """
 
 import datetime
-import json
-import subprocess
-import sys
+from typing import Any
 from unittest import mock
 
 from Script.Config import game_config
@@ -23,27 +21,10 @@ from Script.System.Pregnancy_System import pregnancy_handle
 from Script.UI.Panel import gift_panel
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 BACKEND_RUN = """
-import importlib.abc, sys
-BLOCKED = ("Script.UI", "Script.Settle",
-    "Script.System.Instruct_System.handle_instruct", "Script.Core.flow_handle",
-    "Script.Modules.tk_ui", "tkinter", "_tkinter", "PIL.ImageTk")
-def is_blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if is_blocked(fullname):
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-import contextlib, io, json
-from Script.Config import normal_config
-normal_config.init_normal_config()
 from Script.Config import game_config
-with contextlib.redirect_stdout(io.StringIO()):
-    game_config.init()
 from Script.Kernel import core
 from Script.Modules.domains import abilities, identity, inventory
 from Script.Modules.gameplay_resolution import gift_service, working
@@ -64,11 +45,9 @@ with working.based_on(core.state()):
         "eggs": repr(gift_service.egg_pick(1)),
         "babies": repr(gift_service.baby_pick(1)),
     }
-out["loaded"] = sorted(n for n in sys.modules
-    if n.startswith(("Script.UI", "Script.Settle")) or is_blocked(n))
-print(json.dumps(out))
+payload.update(out)
 """
-""" 在拦截界面、结算与窗口模块的子进程中调用 gift_service 并输出调用结果与已加载受限模块列表的脚本。 """
+""" 在拦截界面、结算与窗口模块的子进程中调用 gift_service 并把调用结果写入 payload 的脚本。 """
 
 
 class GiftServiceCase(FastTestCase):
@@ -401,17 +380,12 @@ class BackendIsolationTest(FastTestCase):
         """
         在拦截界面、结算与窗口模块的全新 Python 子进程中运行 gift_service 核心接口，验证调用结果正确且未加载受限模块。
         """
-        result = subprocess.run(
-            [sys.executable, "-c", BACKEND_RUN],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
+        run = run_ui_free(
+            BACKEND_RUN,
+            boot={game_config.load_item, game_config.load_gift_items},
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        out = json.loads(result.stdout.splitlines()[-1])
-        self.assertEqual(out["loaded"], [])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out: dict[str, Any] = run.payload
         self.assertEqual(out["menu"], [2, 6, 7, 8, 11, "▶药物类", 51, 101])
         self.assertEqual(out["selectable"], [2])
         self.assertEqual(out["judge"], ["初级骚扰", "严重骚扰", ""])

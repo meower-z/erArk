@@ -7,8 +7,6 @@
 
 import datetime
 import json
-import subprocess
-import sys
 from types import SimpleNamespace
 from typing import Any
 from unittest import mock
@@ -27,7 +25,7 @@ from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import draw
 from Script.UI.Panel import normal_panel
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 _ = get_text._
 
@@ -43,28 +41,10 @@ CARE = (
 )
 """ 六项照顾婴儿按钮文案与对应行为常量的期望顺序表。 """
 BACKEND_RUN = """
-import contextlib, datetime, importlib.abc, io, json, sys
-BLOCKED = ("Script.UI", "Script.Settle",
-    "Script.System.Instruct_System.handle_instruct", "Script.Core.flow_handle",
-    "Script.Core.io_init", "Script.Frontend", "Script.Modules.tk_ui",
-    "tkinter", "_tkinter", "PIL.ImageTk")
-attempted = []
-def blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if blocked(fullname):
-            attempted.append(fullname)
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-sys.path.insert(0, sys.argv[1])
+import datetime
 from types import MappingProxyType
-from Script.Config import game_config, map_config, normal_config
-with contextlib.redirect_stdout(io.StringIO()):
-    normal_config.init_normal_config()
-    game_config.init()
-    map_config.init_map_data()
+from Script.Config import map_config
+map_config.init_map_data(edges=False)
 from Script.Core import constant
 from Script.Design import game_time, map_handle
 from Script.Kernel import core
@@ -101,14 +81,9 @@ with working.based_on(core.state()):
     out["now"] = str(game_time.now())
     out["checkout"] = str(action_info.get(0, "check_out_time"))
     out["status"] = svc.booked_text()
-out["attempted"] = attempted
-out["loaded"] = sorted(
-    name for name in sys.modules
-    if name.startswith(("Script.UI", "Script.Settle")) or blocked(name)
-)
-print(json.dumps(out))
+payload.update(out)
 """
-""" 在拦截界面、结算与窗口模块的独立子进程中执行 normal_panel_service 核心接口并输出 JSON 结果的脚本。 """
+""" 在拦截界面、结算与窗口模块的独立子进程中执行 normal_panel_service 核心接口并把结果写入 payload 的脚本。 """
 
 
 class NormalPanelCase(FastTestCase):
@@ -394,18 +369,12 @@ class BackendIsolationTest(FastTestCase):
 
     def test_fresh_backend_process_loads_no_ui_or_settle(self) -> None:
         """在拦截界面、结算与窗口模块的独立子进程中执行服务核心接口，验证结果正确且无受限模块加载。"""
-        result = subprocess.run(
-            [sys.executable, "-c", BACKEND_RUN, str(ROOT)],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
+        run = run_ui_free(
+            BACKEND_RUN,
+            boot={game_config.load_recipes, game_config.load_resouce},
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        out = json.loads(result.stdout.splitlines()[-1])
-        self.assertEqual(out["attempted"], [])
-        self.assertEqual(out["loaded"], [])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out: dict[str, Any] = run.payload
         self.assertEqual(out["door"], [CANNOT_CLOSE, True])
         self.assertEqual(out["rows"], ["  [0012]cow：80ml".ljust(20, "　")])
         self.assertEqual(out["take"], "\n  你将cow的母乳（80ml）放进了背包\n")

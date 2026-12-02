@@ -5,9 +5,6 @@
 """
 
 import dataclasses
-import json
-import subprocess
-import sys
 
 from Script.Config import game_config
 from Script.Core import get_text
@@ -20,33 +17,15 @@ from Script.Modules.gameplay_resolution import recruit_service as svc
 from Script.Modules.gameplay_resolution import working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 _ = get_text._
 AGE, CHEST, HIP = (101, 102), (122, 123), (126, 127)
 """ 年龄、胸部与臀部三类素质各两个的测试用编号对 """
 BLOCKED_RUN = """
-import contextlib, importlib.abc, io, json, sys
-BLOCKED = ("Script.UI", "Script.Settle",
-    "Script.System.Instruct_System.handle_instruct", "Script.Core.flow_handle",
-    "Script.Modules.tk_ui", "tkinter", "_tkinter", "PIL.ImageTk")
-attempts = []
-def blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if blocked(fullname):
-            attempts.append(fullname)
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-sys.path.insert(0, sys.argv[1])
 from types import MappingProxyType
-from Script.Config import character_config, game_config, normal_config
-with contextlib.redirect_stdout(io.StringIO()):
-    normal_config.init_normal_config()
-    game_config.init()
-    character_config.init_character_tem_data()
+from Script.Config import character_config, game_config
+character_config.init_character_tem_data()
 from Script.Core import get_text
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, identity
@@ -80,14 +59,9 @@ with working.based_on(core.state()):
     ]
     out["options"] = [option.cid for option in svc.strategy_options(0)]
     out["stopped"] = svc.calculate_recruit_line_efficiency(1)[1]
-out["attempts"] = attempts
-out["loaded"] = sorted(
-    name for name in sys.modules
-    if name.startswith(("Script.UI", "Script.Settle")) or blocked(name)
-)
-print(json.dumps(out))
+payload.update(out)
 """
-""" 在拦截界面、结算与 Tk 导入的子进程中运行招募服务并输出 JSON 结果的脚本 """
+""" 在拦截界面、结算与 Tk 导入的子进程中运行招募服务并把结果写入 payload 的脚本 """
 
 
 def options(level: int) -> list[int]:
@@ -321,18 +295,23 @@ class FreshProcessTest(FastTestCase):
 
     def test_backend_runs_without_ui_or_settle(self) -> None:
         """断言拦截界面与结算导入的子进程可正常调用招募服务接口且不加载受限模块。"""
-        result = subprocess.run(
-            [sys.executable, "-c", BLOCKED_RUN, str(ROOT)],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
+        run = run_ui_free(
+            BLOCKED_RUN,
+            boot={
+                game_config.load_abiity_lv_adjust,
+                game_config.load_birthplace,
+                game_config.load_clothing_tem,
+                game_config.load_facility,
+                game_config.load_font_data,
+                game_config.load_nation,
+                game_config.load_profession,
+                game_config.load_race,
+                game_config.load_recruitment_strategy,
+                game_config.load_talent_type_data,
+            },
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        out = json.loads(result.stdout.splitlines()[-1])
-        self.assertEqual(out["attempts"], [])
-        self.assertEqual(out["loaded"], [])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out = run.payload
         self.assertEqual(out["lines"], [[0, 0, 5], [0, 11, 0]])
         self.assertEqual(out["sub"], [7])
         self.assertEqual(out["rows"], [out["vacant"], "second"])

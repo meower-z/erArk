@@ -6,10 +6,8 @@
 以及在拦截界面、结算与 Tk 模块的独立子进程中运行服务。
 """
 
-import json
 import os
-import subprocess
-import sys
+from typing import Any
 from unittest import mock
 
 from Script.Config import game_config
@@ -21,7 +19,7 @@ from Script.UI.Moudle import draw, view
 from Script.UI.Panel import see_map_panel
 from tests import kernel_data
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import BLOCKED, run_ui_free
 
 DORM = ["宿舍", "1区"]
 """ 测试用宿舍 1 区地图路径。 """
@@ -301,27 +299,9 @@ class PanelTest(WorldViewCase):
 
 
 UI_FREE_RUN = """
-import contextlib, importlib.abc, io, json, sys
 from types import MappingProxyType
-BLOCKED = ("Script.UI", "Script.Settle", "Script.Modules.tk_ui",
-    "Script.System.Instruct_System.handle_instruct", "Script.Core.flow_handle",
-    "Script.Core.py_cmd", "Script.Core.io_init", "Script.Frontend",
-    "tkinter", "_tkinter", "PIL.ImageTk")
-attempted = []
-def blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if blocked(fullname):
-            attempted.append(fullname)
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-from Script.Config import game_config, map_config, normal_config
-with contextlib.redirect_stdout(io.StringIO()):
-    normal_config.init_normal_config()
-    game_config.init()
-    map_config.init_map_data()
+from Script.Config import game_config, map_config
+map_config.init_map_data(edges=False)
 from Script.Core import constant
 from Script.Design import map_handle
 from Script.Kernel import core
@@ -373,11 +353,9 @@ with working.based_on(core.state()):
     out["marked"] = [svc.here_bookmarked(), [b.here for b in svc.bookmark_entries()]]
     svc.bookmark_here(False)
     out["unmarked"] = [svc.here_bookmarked(), bookmarks.places()]
-out["attempted"] = attempted
-out["loaded"] = sorted(n for n in sys.modules if blocked(n))
-print(json.dumps(out))
+payload.update(out)
 """
-"""在拦截界面、结算与 Tk 模块的独立子进程中初始化配置与地图，并运行地图查看服务各公开函数的脚本。"""
+"""在拦截界面、结算与 Tk 模块的独立子进程中载入地图，并运行地图查看服务各公开函数的脚本。"""
 
 
 class ImportBoundaryTest(FastTestCase):
@@ -385,18 +363,17 @@ class ImportBoundaryTest(FastTestCase):
 
     def test_fresh_process_runs_without_ui_or_settle(self) -> None:
         """验证拦截界面、结算与 Tk 模块时独立子进程能跑通全部服务公开函数且零受限模块被尝试导入。"""
-        result = subprocess.run(
-            [sys.executable, "-c", UI_FREE_RUN],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
+        run = run_ui_free(
+            UI_FREE_RUN,
+            boot={
+                game_config.load_facility,
+                game_config.load_facility_open,
+                game_config.load_tip,
+            },
+            blocked=BLOCKED | {"Script.Core.py_cmd"},
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        out = json.loads(result.stdout.splitlines()[-1])
-        self.assertEqual(out["attempted"], [])
-        self.assertEqual(out["loaded"], [])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out: dict[str, Any] = run.payload
         self.assertEqual(
             out["kinds"],
             {

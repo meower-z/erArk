@@ -4,10 +4,6 @@
 覆盖区块策略、调控员、燃料与模块、设施门控、反应炉、上限提示、面板适配及无界面导入边界。
 """
 
-import json
-import os
-import subprocess
-import sys
 from collections.abc import Callable
 from unittest import mock
 
@@ -23,32 +19,13 @@ from Script.UI.Moudle import draw
 from Script.UI.Panel import manage_power_system_panel
 from tests import kernel_data
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 ZONE = 2
 """ 策略测试使用的非动力区测试区块编号。 """
 BACKEND_RUN = """
-import contextlib, datetime, importlib.abc, io, json, sys
-BLOCKED = ("Script.UI", "Script.Settle",
-    "Script.System.Instruct_System.handle_instruct", "Script.Core.flow_handle",
-    "Script.Core.io_init", "Script.Frontend", "Script.Modules.tk_ui",
-    "tkinter", "_tkinter", "PIL.ImageTk")
-attempted = []
-def blocked(name):
-    return any(name == root or name.startswith(root + ".") for root in BLOCKED)
-class Blocker(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if blocked(fullname):
-            attempted.append(fullname)
-            raise ImportError(fullname)
-        return None
-sys.meta_path.insert(0, Blocker())
-sys.path.insert(0, sys.argv[1])
+import datetime
 from types import MappingProxyType
-from Script.Config import game_config, normal_config
-with contextlib.redirect_stdout(io.StringIO()):
-    normal_config.init_normal_config()
-    game_config.init()
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import chara_life, facility, identity, location
@@ -92,14 +69,9 @@ with working.based_on(core.state()):
     out["battery_hint"] = svc.change_battery(0, 1) is not None
     out["clean_ok"] = svc.change_clean(0, -1)
     out["name"] = svc.chara_name(99)
-out["attempted"] = attempted
-out["loaded"] = sorted(
-    name for name in sys.modules
-    if name.startswith(("Script.UI", "Script.Settle")) or blocked(name)
-)
-print(json.dumps(out))
+payload.update(out)
 """
-""" 在拦截界面与结算模块的独立子进程中执行服务接口并输出 ASCII JSON 的脚本。 """
+""" 在拦截界面与结算模块的独立子进程中执行服务接口并把结果写入 payload 的脚本。 """
 
 
 class PowerPanelCase(FastTestCase):
@@ -435,22 +407,21 @@ class BackendIsolationTest(FastTestCase):
     """power_panel_service 无界面与无结算导入边界的独立子进程测试。"""
 
     def test_fresh_backend_process_loads_no_ui_or_settle(self) -> None:
-        """在 cp1252 下运行拦截界面与结算模块的独立子进程，验证结果正确且无受限导入。"""
-        result = subprocess.run(
-            [sys.executable, "-c", BACKEND_RUN, str(ROOT)],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
-            env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+        """在拦截界面与结算模块的独立子进程中运行服务，验证结果正确且无受限导入。"""
+        run = run_ui_free(
+            BACKEND_RUN,
+            boot={
+                game_config.load_abiity_lv_adjust,
+                game_config.load_facility,
+                game_config.load_facility_effect,
+                game_config.load_power_generation,
+                game_config.load_power_storage,
+                game_config.load_resouce,
+                game_config.load_supply_strategy,
+            },
         )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        line = result.stdout.splitlines()[-1]
-        self.assertTrue(line.isascii())
-        out = json.loads(line)
-        self.assertEqual(out["attempted"], [])
-        self.assertEqual(out["loaded"], [])
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        out = run.payload
         self.assertTrue(out["zones"])
         self.assertEqual(out["strategy"], 1)
         self.assertEqual(
