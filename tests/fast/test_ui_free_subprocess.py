@@ -1,7 +1,7 @@
 """
 无界面子进程测试辅助模块测试
 ==========================
-验证后端轻量启动、多终端编码下的中文结果与报错回传、预加载受限模块报告以及动态导入与放行规则拦截。
+验证后端按名载入配置表的启动、多终端编码下的中文结果与报错回传、预加载受限模块报告以及动态导入与放行规则拦截。
 """
 
 import os
@@ -13,20 +13,15 @@ from tests.ui_free_subprocess import ROOT, run_ui_free
 
 ENCODINGS = ("cp1252", "gbk", "utf-16")
 """编码测试覆盖的 PYTHONIOENCODING 取值元组。"""
-BOOTED_RUN = """
-from Script.Config import game_config
-from Script.Kernel import core
-payload["behaviors"] = len(game_config.config_behavior_must_settle_cid_list) > 0
-payload["characters"] = len(core.state().characters)
-"""
-"""后端启动后检查必结行为配置非空且内核角色数为 0 的子进程代码片段。"""
 TABLE_BOOT_RUN = """
 from Script.Config import game_config
+from Script.Kernel import core
 payload["talents"] = len(game_config.config_talent) > 0
 payload["behaviors"] = len(game_config.config_behavior_must_settle_cid_list)
 payload["talk"] = len(game_config.config_talk)
+payload["characters"] = len(core.state().characters)
 """
-"""只载入天赋表启动后，检查天赋表非空、必结行为表与口上表为空的子进程代码片段。"""
+"""只载入天赋表启动后，检查天赋表非空、必结行为表与口上表为空且内核角色数为 0 的子进程代码片段。"""
 CHINESE_RUN = """
 import os
 import sys
@@ -79,23 +74,21 @@ def data_files() -> dict[str, tuple[int, int]]:
 class UiFreeSubprocessTest(FastTestCase):
     """run_ui_free 辅助函数的子进程启动、编码隔离与导入拦截行为测试。"""
 
-    def test_booted_backend_loads_no_ui_and_writes_no_data(self) -> None:
-        """验证 boot=True 启动后端后配置可用、内核为空、无受限导入，且 data 目录文件保持不变。"""
-        before = data_files()
-        run = run_ui_free(BOOTED_RUN, boot=True)
-        self.assertEqual((run.loaded, run.attempted), ([], []))
-        self.assertEqual(run.payload, {"behaviors": True, "characters": 0})
-        self.assertEqual(data_files(), before)
-
     def test_table_boot_loads_only_named_tables(self) -> None:
-        """验证 boot 给出载入函数集合时子进程只载入这些配置表，不读口上，且无受限导入。"""
+        """
+        验证 boot 给出载入函数集合时子进程只载入这些配置表，不读口上，内核为空，
+        无受限导入，且 data 目录文件保持不变。
+        """
+        before = data_files()
         run = run_ui_free(
             TABLE_BOOT_RUN, boot={game_config.load_talent_type_data}
         )
         self.assertEqual((run.loaded, run.attempted), ([], []))
         self.assertEqual(
-            run.payload, {"talents": True, "behaviors": 0, "talk": 0}
+            run.payload,
+            {"talents": True, "behaviors": 0, "talk": 0, "characters": 0},
         )
+        self.assertEqual(data_files(), before)
 
     def test_chinese_payload_survives_child_stdio_encodings(self) -> None:
         """验证在 cp1252、gbk 与 utf-16 编码下，中文结果不受文件描述符 1 输出干扰并准确回传。"""

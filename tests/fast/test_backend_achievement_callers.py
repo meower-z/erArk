@@ -5,10 +5,7 @@
 - 在子进程中运行模式 A 单元测试模板，验证 settle_and_notify 触发的成就提示记入 notice_texts 且不进入 wait_texts。
 """
 
-import json
-import os
-import subprocess
-import sys
+from typing import cast
 from unittest import mock
 
 from Script.Config import game_config
@@ -22,7 +19,7 @@ from Script.Settle import power_settle
 from Script.System.Medical_System import medical_service
 from tests import kernel_data
 from tests.fast.base import FastTestCase
-from tests.world import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 MONEY_ID = 201
 """ 测试用龙门币成就编号（Achievement.csv 编号 201） """
@@ -39,10 +36,14 @@ TEMPLATES = (
 )
 """ 待测模式 A 模板清单，每项为 (模板路径, 截断标记, 提示文本记录列表名) """
 TEMPLATE_PROBE = """
-import json
-import sys
+from Script.Config import map_config
+from tests import kernel_data, world as fixture
 
-path, marker, recorder, achievement_id = sys.argv[1:5]
+map_config.init_map_data(edges=False)
+loaded = fixture.MinimalWorld.__new__(fixture.MinimalWorld)
+loaded.wait_texts, loaded.notice_texts = fixture._mute_ui()
+kernel_data.reset_clock(fixture.start_time(), {})
+fixture.MinimalWorld._loaded = loaded
 with open(path, encoding="utf-8") as file:
     source = file.read()
 probe = (
@@ -54,13 +55,26 @@ probe = (
     f"    _new = _service.settle_and_notify(_data.type, {achievement_id})\\n"
     f"_drawn = [text for text in {recorder} if _data.name in text]\\n"
     "_paused = [text for text in world.wait_texts if _data.name in text]\\n"
-    "print(json.dumps({\\"new\\": _new, \\"drawn\\": len(_drawn),"
-    " \\"paused\\": len(_paused)}))\\n"
+    "_found.update(new=_new, drawn=len(_drawn), paused=len(_paused))\\n"
 )
 prefix = source[: source.index(marker)]
-exec(compile(prefix + probe, path, "exec"), {"__name__": "__main__", "json": json})
+exec(compile(prefix + probe, path, "exec"), {"__name__": "__main__", "_found": payload})
 """
-""" 子进程探针脚本，截取模板初始化段并运行 settle_and_notify 后以 JSON 输出新达成编号、提示条数与暂停条数 """
+""" 子进程探针脚本：放好只有地图、开局时钟与提示记录的小世界供模板取用，再截取模板初始化段并运行 settle_and_notify，把新达成编号、提示条数与暂停条数记进 payload """
+TEMPLATE_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_achievement,
+    game_config.load_assistant_services,
+    game_config.load_bar_data,
+    game_config.load_body_manage_requirement,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_experience,
+    game_config.load_instruct_config,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+}
+""" 探针子进程载入的配置表：模板初始化段与探针读到的表；不载入口上与角色模板 """
 
 
 class CallerNotifiesTest(FastTestCase):
@@ -146,7 +160,7 @@ def template_notice(
     path: str, marker: str, recorder: str
 ) -> dict[str, int | list[int]]:
     """
-    在子进程中运行模板初始化段与探针，返回成就结算与提示绘制统计。
+    在只载入 TEMPLATE_TABLES 的子进程中运行模板初始化段与探针，返回成就结算与提示绘制统计。
     Keyword arguments:
     path -- str，模式 A 模板文件的仓库相对路径
     marker -- str，截取模板源码时用于定位截断点的标记文本
@@ -154,27 +168,13 @@ def template_notice(
     Return arguments:
     dict[str, int | list[int]] -- 含新达成编号列表 new、命中提示条数 drawn 与暂停条数 paused 的字典
     """
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            TEMPLATE_PROBE,
-            path,
-            marker,
-            recorder,
-            str(TEMPLATE_ID),
-        ],
-        cwd=ROOT,
-        env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
-        check=True,
-        capture_output=True,
-        encoding="utf-8",
-        timeout=300,
+    args = (path, marker, recorder, TEMPLATE_ID)
+    run = run_ui_free(
+        f"path, marker, recorder, achievement_id = {args!r}\n" + TEMPLATE_PROBE,
+        boot=TEMPLATE_TABLES,
+        blocked=frozenset(),
     )
-    found: dict[str, int | list[int]] = json.loads(
-        result.stdout.splitlines()[-1]
-    )
-    return found
+    return cast(dict[str, int | list[int]], run.payload)
 
 
 class UnitTemplateNoticeTest(FastTestCase):

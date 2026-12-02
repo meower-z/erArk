@@ -9,8 +9,6 @@
 """
 
 import random
-import subprocess
-import sys
 from collections.abc import Callable
 from typing import Any
 from unittest import mock
@@ -26,7 +24,7 @@ from Script.Modules.gameplay_resolution import working
 from Script.Settle import default as settle_default
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
-from tests.ui_boundary import ROOT
+from tests.ui_free_subprocess import run_ui_free
 
 SMITH = 1
 """ 测试铁匠的角色编号（1）。 """
@@ -353,26 +351,25 @@ class SettlementCallerTest(EquipmentCase):
 
 
 BLOCKED_RUN = """
-import importlib.abc, json, sys
-
-class Block(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path, target=None):
-        if fullname == "Script.UI.Panel" or fullname.startswith("Script.UI.Panel."):
-            raise ImportError(fullname)
-        return None
-
-sys.meta_path.insert(0, Block())
-from tests import kernel_data
-from tests.fast import WORLD
+from Script.Config import map_config
 from Script.Kernel import core
-from Script.Modules.domains import abilities, chara_life, maintenance, wardrobe, warehouse
+from Script.Modules.domains import abilities, chara_life, identity, maintenance
+from Script.Modules.domains import roster, wardrobe, warehouse
 from Script.Modules.gameplay_resolution import ui_hooks, working
 from Script.Modules.gameplay_resolution import equipment_service
-
-WORLD.reset()
+from tests import chara_abilities, chara_data, kernel_data
+from tests.chara_activity import place
+from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
+map_config.init_map_data(edges=False)
+kernel_data.reset_clock(start_time(), {})
 kernel_data.written(warehouse.start, {})
 for cid in range(3):
-    WORLD.chara(cid, str(cid))
+    kernel_data.put(identity.put, identity.Identity(cid, name=str(cid), sex=1))
+    chara_abilities.zero_tables(cid)
+    place(cid, DEFAULT_SCENE)
+    chara_data.seed(cid, STANDARD_OUTFIT)
+    if cid:
+        kernel_data.put(roster.add, cid)
 notices = []
 ui_hooks._notices[:] = [lambda text, *, style, **_: notices.append(style)]
 with working.based_on(core.state()):
@@ -381,10 +378,28 @@ with working.based_on(core.state()):
     wardrobe.set(2, "equipment_condition", -0.5)
     maintenance.set_repair(1, 2)
     done = equipment_service.smith_maintain_equipment_once(1, True)
-panels = sorted(m for m in sys.modules if m.startswith("Script.UI.Panel"))
-print(json.dumps([done, notices, panels]))
+payload["run"] = [done, notices]
 """
-""" 子进程脚本：屏蔽 Script.UI.Panel 后导入装备服务，执行一次完成维修收尾的维护并输出结果。 """
+""" 子进程脚本：屏蔽 Script.UI.Panel 后导入装备服务，执行一次完成维修收尾的维护并记下结果。 """
+PANEL_PACKAGE = frozenset({"Script.UI.Panel"})
+""" 子进程拦截的面板包 """
+CHILD_TABLES = {
+    game_config.load_abiity_lv_adjust,
+    game_config.load_ability_type_data,
+    game_config.load_achievement,
+    game_config.load_body_manage_requirement,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_equipment_condition,
+    game_config.load_experience,
+    game_config.load_facility,
+    game_config.load_facility_effect,
+    game_config.load_juel,
+    game_config.load_resouce,
+    game_config.load_supply_strategy,
+    game_config.load_talent_type_data,
+}
+""" 子进程载入的配置表：片段读到的表 """
 
 
 class ImportBoundaryTest(FastTestCase):
@@ -392,15 +407,6 @@ class ImportBoundaryTest(FastTestCase):
 
     def test_service_runs_with_panels_blocked(self) -> None:
         """验证屏蔽 Script.UI.Panel 的子进程可导入并运行服务完成维修收尾，发提示且通知成就 321。"""
-        result = subprocess.run(
-            [sys.executable, "-c", BLOCKED_RUN],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        self.assertEqual(
-            result.stdout.splitlines()[-1], '[true, ["gold_enrod", null], []]'
-        )
+        run = run_ui_free(BLOCKED_RUN, boot=CHILD_TABLES, blocked=PANEL_PACKAGE)
+        self.assertEqual((run.loaded, run.attempted), ([], []))
+        self.assertEqual(run.payload["run"], [True, ["gold_enrod", None]])
