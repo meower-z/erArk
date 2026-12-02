@@ -604,10 +604,10 @@ capture = "suite"
 [[reader]]
 id = "R53"
 file = "tests/fast/test_second_effect_draw_notices.py"
-symbol = "SecondEffectBoundaryTest.test_imports_ui_hooks"
+symbol = "SecondEffectBoundaryTest.test_imports_narrative_hooks"
 mechanism = "ast"
 reads = "Script/Settle/Second_effect.py 中的全部 import 与 from ... import 语句"
-used_for = "测试：Script/Settle/Second_effect.py 导入 ui_hooks"
+used_for = "测试：Script/Settle/Second_effect.py 导入 narrative_hooks"
 when = "test"
 capture = "suite"
 

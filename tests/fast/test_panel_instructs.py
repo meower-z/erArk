@@ -12,7 +12,7 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import constant, get_text
 from Script.Modules.domains import medical
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Instruct_System import handle_instruct
 from Script.System.Medical_System import medical_constant as mc
 from Script.UI.Moudle import view
@@ -170,23 +170,11 @@ class CurePatientInstructTest(DiagnoseCase):
 
     def setUp(self) -> None:
         """
-        调用父类准备，将 view.now_panel_id 临时设为 Panel.IN_SCENE，
-        并在 ui_hooks._notices 末尾追加回调，将提示文本记入 self.notices。
+        调用父类准备，将 view.now_panel_id 临时设为 Panel.IN_SCENE。
         """
         super().setUp()
         self.enterContext(
             mock.patch.object(view, "now_panel_id", constant.Panel.IN_SCENE)
-        )
-        self.notices: list[str] = []
-        self.enterContext(
-            mock.patch.object(
-                ui_hooks,
-                "_notices",
-                [
-                    *ui_hooks._notices,
-                    lambda text, **_: self.notices.append(text),
-                ],
-            )
         )
 
     def test_waiting_patient_opens_cure_panel(self) -> None:
@@ -195,11 +183,12 @@ class CurePatientInstructTest(DiagnoseCase):
         medical.state().today = {sick.patient_id: sick}
         open_from_menu(constant.Instruct.CURE_PATIENT)
         self.assertEqual(view.now_panel_id, constant.Panel.CURE_PATIENT)
-        self.assertEqual(self.notices, [])
+        self.assertEqual(self.world.stories, [])
 
     def test_no_patient_notices_and_stays(self) -> None:
-        """验证当日无病人时，经菜单执行 CURE_PATIENT 保持 Panel.IN_SCENE 并发出不等待的 NO_PATIENT 提示。"""
+        """验证当日无病人时，经菜单执行 CURE_PATIENT 保持 Panel.IN_SCENE 并发出按文本宽度折行的 NO_PATIENT 提示剧情包。"""
         medical.state().today = {}
         open_from_menu(constant.Instruct.CURE_PATIENT)
         self.assertEqual(view.now_panel_id, constant.Panel.IN_SCENE)
-        self.assertEqual(self.notices, [NO_PATIENT])
+        notice = (Text(NO_PATIENT, use_text_width=True),)
+        self.assertEqual(self.world.stories, [StoryPayload(notice=notice)])

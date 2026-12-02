@@ -24,10 +24,10 @@ from Script.Modules.gameplay_resolution import (
     intent,
     player_starters,
     start_gate,
-    ui_hooks,
 )
 from Script.Modules.npc_action_choice import choice
 from Script.Modules.tk_ui import player_pick
+from Script.Protocol.narrative_payloads import Text
 from Script.System.Instruct_System import handle_instruct
 from Script.UI.Panel import group_sex_panel
 from Script.UI.Panel import condom_panel
@@ -228,16 +228,13 @@ class InstructJudgeAtStartTest(FastTestCase):
         picked = cast(Mapping[str, core.JSON], act.action_data)
         staged = {"who": None, "key": "base.power_strategy", "old": None}
         act = replace(act, action_data={**picked, "effects": (staged,)})
-        shown: list[str] = []
-        with mock.patch.object(
-            ui_hooks,
-            "_notices",
-            [
-                *ui_hooks._notices,
-                lambda text, **_: shown.append(text),
-            ],
-        ):
-            gated = self.start(act)
+        gated = self.start(act)
+        shown = [
+            piece.text
+            for story in self.world.stories
+            for piece in story.notice
+            if isinstance(piece, Text)
+        ]
         data = gated.action_data
         assert isinstance(data, Mapping)
         refused = action_info.get(

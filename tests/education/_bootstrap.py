@@ -137,6 +137,7 @@ from Script.Modules.domains import growth as growth
 from Script.Modules.domains import identity, modes, official, plan, playthrough
 from Script.Modules.domains import pregnancy, relations, roster, warehouse
 from tests.education._growth_ref import child_growth as child_growth
+from tests.education._narrative import install as _install_narrative
 from tests.education._outside_step import outside_step_keys
 
 kernel_state.reset_clock(kernel_state.first_clock())
@@ -152,27 +153,7 @@ ca.auto_commit_outside_step()
 # ==== 3. 屏蔽 UI，并把绘制文本收进 drawn_text ====
 drawn_text: list[str] = []
 """ 全部绘制类 draw() 时的文本记录，断言「某段提示是否被画出」时用；测试可自行 clear() """
-
-
-def _record_draw(self: object, *args: object, **kwargs: object) -> None:
-    """
-    记录型绘制桩
-    Keyword arguments:
-    self -- 绘制对象
-    Return arguments:
-    无
-    """
-    # 标题线类（TitleLineDraw / LittleTitleLineDraw）的文字在 title 属性上
-    text = getattr(self, "text", None) or getattr(self, "title", None)
-    if text:
-        drawn_text.append(str(text))
-
-
-for _cls_name in dir(draw):
-    _cls = getattr(draw, _cls_name)
-    if isinstance(_cls, type) and hasattr(_cls, "draw"):
-        with contextlib.suppress(Exception):
-            _cls.draw = _record_draw
+_install_narrative(draw, drawn_text)
 io_init.configure(world.quiet_port())
 
 from Script.System.Education_System import (  # noqa: E402

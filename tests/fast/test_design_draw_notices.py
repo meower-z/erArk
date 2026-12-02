@@ -1,17 +1,18 @@
 """
 Script/Design 提示文本出口测试
 ==============================
-- 提示出口：验证两个 Script/Design 模块的四处提示按预期参数经 ui_hooks.emit_notice 发出并由 Tk 回调绘制。
+- 提示出口：验证服装与 NPC 的 H 中 AI 两个 Script/Design 模块的四处提示按预期参数发成纯提示剧情包，不经 ui_hooks 或直接绘制。
 """
 
 from unittest import mock
 
-from Script.Config import game_config, normal_config
+from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import clothing, handle_npc_ai_in_h
 from Script.Kernel import core
 from Script.Modules.domains import activity, flags, wardrobe
 from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
 
@@ -31,7 +32,7 @@ _ = get_text._
 
 
 class DesignNoticeTest(FastTestCase):
-    """两个 Script/Design 模块四处提示的 ui_hooks 派发参数与 Tk 回调绘制测试。"""
+    """两个 Script/Design 模块四处提示发成纯提示剧情包的测试。"""
 
     def setUp(self) -> None:
         """
@@ -80,61 +81,50 @@ class DesignNoticeTest(FastTestCase):
         """
         self.drawn.append((type(now).__name__, now.width, now.style, now.text))
 
-    def assert_notice(self, *expected: Notice) -> None:
+    def assert_story(self, text: str) -> None:
         """
-        依次核对 Tk 回调绘出的绘制对象列表与 ui_hooks 记录的提示列表。
+        核对只发出一个按文本宽度折行、默认样式的单段纯提示剧情包，且没有经 ui_hooks 的提示与直接绘制。
         Keyword arguments:
-        expected -- Notice，按顺序预期的提示参数元组
+        text -- str，预期的提示文本
         Return arguments:
         None -- 无返回值
         """
-        width = normal_config.config_normal.text_width
-        self.assertEqual(
-            self.drawn,
-            [
-                (
-                    "NormalDraw",
-                    width if use_text_width else 0,
-                    style or draw.NormalDraw.style,
-                    text,
-                )
-                for text, style, use_text_width in expected
-            ],
-        )
-        self.assertEqual(self.notices, list(expected))
+        notice = (Text(text, use_text_width=True),)
+        self.assertEqual(self.world.stories, [StoryPayload(notice=notice)])
+        self.assertEqual((self.notices, self.drawn), ([], []))
 
     def test_panties_notice(self) -> None:
-        """验证 pl_get_chara_pan 获取目标内裤时，按文本宽度发出一条不等待确认的获得提示。"""
+        """验证 pl_get_chara_pan 获取目标内裤时，发出一个按文本宽度折行的获得提示剧情包。"""
         cloth = wardrobe.of(TARGET).cloth_wear[9][-1]
         clothing.pl_get_chara_pan(TARGET)
         text = _("\n获得了{0}的{1}，可在藏品馆里纳入收藏\n").format(
             NAME, game_config.config_clothing_tem[cloth].name
         )
-        self.assert_notice((text, None, True))
+        self.assert_story(text)
 
     def test_socks_notice(self) -> None:
-        """验证 pl_get_chara_socks 获取目标袜子时，按文本宽度发出一条不等待确认的获得提示。"""
+        """验证 pl_get_chara_socks 获取目标袜子时，发出一个按文本宽度折行的获得提示剧情包。"""
         wardrobe.set_part(TARGET, "cloth_wear", 10, [SOCKS])
         clothing.pl_get_chara_socks(TARGET)
         text = _("\n获得了{0}的{1}，可在藏品馆里纳入收藏\n").format(
             NAME, game_config.config_clothing_tem[SOCKS].name
         )
-        self.assert_notice((text, None, True))
+        self.assert_story(text)
 
     def test_recover_notice(self) -> None:
         """
         验证交互对象的 unconscious_h 为 1 时，
-        recover_from_unconscious_h 按文本宽度发出一条不等待确认的恢复提示。
+        recover_from_unconscious_h 发出一个按文本宽度折行的恢复提示剧情包。
         """
         activity.set_target(0, TARGET)
         flags.set(TARGET, unconscious_h=1)
         handle_npc_ai_in_h.recover_from_unconscious_h(0)
         text = _("\n{0}从无意识状态中恢复过来\n").format(NAME)
-        self.assert_notice((text, None, True))
+        self.assert_story(text)
 
     def test_noise_wake_notice(self) -> None:
-        """验证目标角色的 unconscious_h 为 2 时，wake_by_noise 按文本宽度发出一条不等待确认的唤醒提示。"""
+        """验证目标角色的 unconscious_h 为 2 时，wake_by_noise 发出一个按文本宽度折行的唤醒提示剧情包。"""
         flags.set(TARGET, unconscious_h=2)
         handle_npc_ai_in_h.wake_by_noise(0, TARGET)
         text = _("\n{0}被{1}的动静吵醒了\n").format(NAME, PLAYER)
-        self.assert_notice((text, None, True))
+        self.assert_story(text)

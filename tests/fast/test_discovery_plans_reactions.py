@@ -18,8 +18,8 @@ from Script.Design import character_behavior, handle_npc_ai
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import hidden_sex_service, modal_hooks
-from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Protocol.modal_prompts import ChoicePrompt, ChoiceResult
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Instruct_System import handle_instruct
 from tests.fast.base import FastTestCase
 from tests.world import play
@@ -44,7 +44,6 @@ class DiscoveryPlansReactionsTest(FastTestCase):
         player_starts: list[tuple[str, int]] = []
         settled: list[tuple[int, str, int]] = []
         opened: list[int] = []
-        shown: list[str] = []
 
         def loop() -> None:
             """
@@ -113,14 +112,6 @@ class DiscoveryPlansReactionsTest(FastTestCase):
             ),
             mock.patch.object(hidden_sex_discovered, "resolve", resolve),
             mock.patch.object(modal_hooks, "_ask", choose_end_h),
-            mock.patch.object(
-                ui_hooks,
-                "_notices",
-                [
-                    *ui_hooks._notices,
-                    lambda text, **_: shown.append(text),
-                ],
-            ),
         ):
             play(
                 lambda: handle_instruct.handle_instruct(constant.Instruct.WAIT)
@@ -144,5 +135,9 @@ class DiscoveryPlansReactionsTest(FastTestCase):
             ],
             "博士做完等待后被打断，结束H",
         )
-        ends = [text for text in shown if "结束H模式" in text]
-        self.assertEqual(len(ends), 1, "「结束H模式」只显示一次")
+        end_h = StoryPayload(
+            notice=(Text("\n结束H模式\n", use_text_width=True),)
+        )
+        self.assertEqual(
+            self.world.stories.count(end_h), 1, "「结束H模式」只显示一次"
+        )

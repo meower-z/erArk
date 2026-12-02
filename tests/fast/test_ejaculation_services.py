@@ -5,8 +5,8 @@
   穿着服装污浊与满溢流动记录。
 - 通用射精与忍耐（ejaculation_service）：验证忍耐掷骰、额外精液优先扣减与无精液返回。
 - 射精总流程（ejaculation_flow）：验证目标部位、避孕套、体外无壳卵、无精液与关闭回调
-  五个分支及成就调用。
-- Tk 回调与模块边界：验证 load_order 登记后的六步绘制顺序与调用方导入服务边界。
+  五个分支、射精文本装成的单个纯提示剧情包及成就调用。
+- 模块边界：验证调用方导入服务边界。
 """
 
 import ast
@@ -15,25 +15,24 @@ from importlib.util import resolve_name
 from types import ModuleType
 from unittest import mock
 
-from Script.Config import game_config, normal_config
+from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import attr_calculation, handle_premise
 from Script.Kernel import core
-from Script.Modules import load_order
 from Script.Modules.domains import action_info, activity, dirty, first_record
 from Script.Modules.domains import h_meters, h_state, identity, tallies
 from Script.Modules.domains import wardrobe
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import ejaculation_service
 from Script.Modules.gameplay_resolution import locker_service
-from Script.Modules.gameplay_resolution import semen_dirty_service, ui_hooks
+from Script.Modules.gameplay_resolution import semen_dirty_service
 from Script.Modules.gameplay_resolution import working
 from Script.Settle import default as settle_default
 from Script.Settle import realtime_settle
 from Script.System.Cooking_System import cooking
 from Script.System.Item_System import condom_handle
 from Script.System.Pregnancy_System import soft_egg_handle
-from Script.UI.Moudle import draw
+from Script.Protocol.narrative_payloads import Divider, StoryPayload, Text
 from tests import chara_abilities as ca
 from tests.fast.base import FastTestCase
 
@@ -223,18 +222,28 @@ class CommonEjaculationTest(FastTestCase):
         self.assertEqual(h_state.get(0, "just_shoot"), 0)
 
 
+def banner(text: str) -> StoryPayload:
+    """
+    构造射精流程的纯提示剧情包：换行、分隔线、换行、按文本宽度折行的 semen 样式射精文本与两次换行。
+    Keyword arguments:
+    text -- str，射精文本
+    Return arguments:
+    StoryPayload -- 上述片段同在提示段的剧情包
+    """
+    shot = Text(text, "semen", use_text_width=True)
+    notice = (Text("\n"), Divider(), Text("\n"), shot, Text("\n\n"))
+    return StoryPayload(notice=notice)
+
+
 class EjaculationFlowTest(FastTestCase):
     """射精总流程（ejaculation_flow）各分支与回调派发的单元测试。"""
 
     def setUp(self) -> None:
-        """准备测试角色并替身化 ui_hooks 提示与分隔线回调、通用射精结算与成就结算接口。"""
+        """准备测试角色并替身化通用射精结算与成就结算接口。"""
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "测试干员")
         self.enterContext(working.based_on(core.state()))
-        self.banners: list[str] = []
-        self.enterContext(mock.patch.object(ui_hooks, "_notices", [self.note]))
-        self.enterContext(mock.patch.object(ui_hooks, "_dividers", []))
         self.shot = self.enterContext(
             mock.patch.object(
                 ejaculation_service, "common_ejaculation", return_value=SHOT
@@ -249,37 +258,20 @@ class EjaculationFlowTest(FastTestCase):
             mock.patch.object(achievement_service, "settle_and_notify")
         )
 
-    def note(self, text: str, *, style: str | None, **_kw: object) -> None:
-        """
-        收集样式为 semen 的提示文本并追加到 self.banners。
-        Keyword arguments:
-        text -- str，提示文本
-        style -- str | None，文本样式名
-        _kw -- object，其余未使用的提示选项关键字参数
-        Return arguments:
-        None -- 无返回值
-        """
-        if style == "semen":
-            self.banners.append(text)
-
     def assert_settled(self) -> None:
         """断言本次流程各调用一次成就 1201 数值判定与射精类成就结算。"""
         self.judge.assert_called_once_with(1201, 1)
         self.settle.assert_called_once_with(get_text._("射精"))
 
     def test_shot_on_target_body_part(self) -> None:
-        """验证向目标部位 2 射精会发送组合文本、写入部位污浊与射精量并更新射精部位。"""
+        """验证向目标部位 2 射精会把组合文本装成一个剧情包发出、写入部位污浊与射精量并更新射精部位。"""
         ejaculation_service.ejaculation_flow(MOUTH, 0, TARGET)
-        self.assertEqual(
-            self.banners,
-            [
-                get_text._("在{0}的{1}{2}").format(
-                    identity.of(TARGET).name,
-                    game_config.config_body_part[MOUTH].name,
-                    SHOT[0],
-                )
-            ],
+        text = get_text._("在{0}的{1}{2}").format(
+            identity.of(TARGET).name,
+            game_config.config_body_part[MOUTH].name,
+            SHOT[0],
         )
+        self.assertEqual(self.world.stories, [banner(text)])
         self.assertEqual(dirty.view(TARGET).body_semen[MOUTH][1], SHOT[1])
         self.assertEqual(h_state.get(0, "shoot_semen_amount"), SHOT[1])
         self.assertEqual(h_meters.shoot_position(), MOUTH)
@@ -297,7 +289,9 @@ class EjaculationFlowTest(FastTestCase):
             [count[0] + 1, count[1] + SHOT[1]],
         )
         self.assertFalse(h_state.body_item_on(0, 13))
-        self.assertEqual(self.banners, [get_text._("在避孕套里") + SHOT[0]])
+        self.assertEqual(
+            self.world.stories, [banner(get_text._("在避孕套里") + SHOT[0])]
+        )
         self.assertEqual(dirty.view(TARGET).body_semen[MOUTH][1], 0)
         self.assert_settled()
 
@@ -311,9 +305,8 @@ class EjaculationFlowTest(FastTestCase):
         ):
             ejaculation_service.ejaculation_flow(-1, 0, soft_egg_id=3)
         add.assert_called_once_with(3, SHOT[1])
-        self.assertEqual(
-            self.banners, [get_text._("在{0}上{1}").format("卵", SHOT[0])]
-        )
+        text = get_text._("在{0}上{1}").format("卵", SHOT[0])
+        self.assertEqual(self.world.stories, [banner(text)])
         self.assertEqual(dirty.view(TARGET).body_semen[MOUTH][1], 0)
         self.assert_settled()
 
@@ -321,75 +314,19 @@ class EjaculationFlowTest(FastTestCase):
         """验证射精量为 0 时发送含玩家名的文本且不增加射精量与目标污浊。"""
         self.shot.return_value = ("没有精液", 0)
         ejaculation_service.ejaculation_flow(MOUTH, 0, TARGET)
-        self.assertEqual(self.banners, [identity.of(0).name + "没有精液"])
+        self.assertEqual(
+            self.world.stories, [banner(identity.of(0).name + "没有精液")]
+        )
         self.assertEqual(h_state.get(0, "shoot_semen_amount"), 0)
         self.assertEqual(dirty.view(TARGET).body_semen[MOUTH][1], 0)
         self.assert_settled()
 
     def test_draw_flag_off_emits_no_banner(self) -> None:
-        """验证 draw_flag 为 False 时不发出 semen 样式射精提示，但仍写入目标部位污浊并结算成就。"""
+        """验证 draw_flag 为 False 时不发出剧情包，但仍写入目标部位污浊并结算成就。"""
         ejaculation_service.ejaculation_flow(MOUTH, 0, TARGET, draw_flag=False)
-        self.assertEqual(self.banners, [])
+        self.assertEqual(self.world.stories, [])
         self.assertEqual(dirty.view(TARGET).body_semen[MOUTH][1], SHOT[1])
         self.assert_settled()
-
-
-class TkBannerTest(FastTestCase):
-    """经 load_order 登记 Tk 提示与分隔线回调后的射精文本六步绘制测试。"""
-
-    def setUp(self) -> None:
-        """载入启动顺序以登记 Tk 回调，准备测试角色并拦截绘制类的 draw 调用。"""
-        super().setUp()
-        core.load(load_order.LOAD_ORDER)
-        self.world.chara(0, "博士")
-        self.world.chara(TARGET, "测试干员")
-        self.enterContext(working.based_on(core.state()))
-        self.enterContext(
-            mock.patch.object(
-                ejaculation_service, "common_ejaculation", return_value=SHOT
-            )
-        )
-        for name in ("get_achievement_judge_by_value", "settle_and_notify"):
-            self.enterContext(mock.patch.object(achievement_service, name))
-        self.drawn: list[tuple[str, str, float, str]] = []
-        for cls in (draw.NormalDraw, draw.WaitDraw, draw.LineDraw):
-            self.enterContext(
-                mock.patch.object(
-                    cls, "draw", autospec=True, side_effect=self.keep
-                )
-            )
-
-    def keep(self, now: draw.NormalDraw | draw.LineDraw) -> None:
-        """
-        记录被拦截绘制对象的类名、文本、宽度与样式。
-        Keyword arguments:
-        now -- draw.NormalDraw | draw.LineDraw，被调用 draw 的绘制对象
-        Return arguments:
-        None -- 无返回值
-        """
-        self.drawn.append((type(now).__name__, now.text, now.width, now.style))
-
-    def test_banner_draws_six_steps(self) -> None:
-        """验证射精流程触发 Tk 回调后按序输出换行、分隔线、换行、semen 样式 NormalDraw 与两次换行。"""
-        ejaculation_service.ejaculation_flow(MOUTH, 0, TARGET)
-        width = normal_config.config_normal.text_width
-        text = get_text._("在{0}的{1}{2}").format(
-            identity.of(TARGET).name,
-            game_config.config_body_part[MOUTH].name,
-            SHOT[0],
-        )
-        feed = ("NormalDraw", "\n", 0, draw.NormalDraw().style)
-        self.assertEqual(
-            self.drawn,
-            [
-                feed,
-                ("LineDraw", "-", width, draw.LineDraw("-", width).style),
-                feed,
-                ("NormalDraw", text, width, "semen"),
-                feed,
-                feed,
-            ],
-        )
 
 
 class ModuleBoundaryTest(FastTestCase):

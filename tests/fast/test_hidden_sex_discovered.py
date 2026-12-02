@@ -21,10 +21,10 @@ from Script.Modules.gameplay_resolution import (
     player_reactions,
     working,
 )
-from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Modules.tk_ui import callbacks, choice_prompts
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.UI.Moudle import draw, view
 from tests import chara_abilities as ca, kernel_data
 from tests.chara_activity import aim
@@ -50,7 +50,7 @@ from Script.Kernel import core
 from Script.Modules.domains import flags, identity
 from Script.Modules.gameplay_resolution import hidden_sex_discovered as found
 from Script.Modules.gameplay_resolution import modal_hooks, npc_reactions
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks, working
 from Script.Protocol.modal_prompts import ChoiceResult
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place
@@ -68,9 +68,9 @@ core.reset_state(kernel_data.reprojected(core.state()))
 notices, asked, answers = [], [], ["1", "2", "back"]
 
 
-@ui_hooks.on_notice
-def keep(text, **kwargs):
-    notices.append(text)
+@narrative_hooks.on_story
+def keep(story):
+    notices.append(repr(story))
 
 
 def answer(prompt):
@@ -100,6 +100,18 @@ payload["notices"] = notices
 payload["asked"] = asked
 """
 """ 在无界面子进程中验证未登记报错、222 号素质支开、模式菜单返回与模块隔离的脚本。 """
+
+
+def notice(text: str, use_text_width: bool = False) -> StoryPayload:
+    """
+    构造默认样式的单段纯提示剧情包。
+    Keyword arguments:
+    text -- str，提示文本
+    use_text_width -- bool，为真时按文本宽度折行，默认为 False
+    Return arguments:
+    StoryPayload -- 只含该段提示的剧情包
+    """
+    return StoryPayload(notice=(Text(text, use_text_width=use_text_width),))
 
 
 def planned() -> dict[int, list[str]]:
@@ -144,7 +156,7 @@ class DiscoveredUiFreeTest(FastTestCase):
         self.assertEqual(child.payload["back"], [0, [B.SEE_H_BUT_DECEIVED]])
         self.assertEqual(
             child.payload["notices"],
-            ["c2还不懂这是什么意义，被你随口糊弄走了\n"],
+            [repr(notice("c2还不懂这是什么意义，被你随口糊弄走了\n"))],
         )
         self.assertEqual(
             child.payload["asked"],
@@ -179,8 +191,6 @@ class DiscoveredFlowTest(FastTestCase):
         """ 打桩选择处理器对模式选择提示返回的选项标识，默认 "1"。 """
         self.unlocked: list[int] = []
         """ 测试桩按顺序记录的已触发成就编号列表。 """
-        self.notices: list[str] = []
-        """ 测试桩按顺序记录的通知文本列表。 """
         self.passed: set[str] = set()
         """ 打桩指令判定中视作通过的判定名称集合。 """
         unlock = "get_achievement_judge_by_value"
@@ -193,11 +203,6 @@ class DiscoveredFlowTest(FastTestCase):
                 lambda key, _: self.unlocked.append(key),
             ),
             (instuct_judege, "calculation_instuct_judege", self.judge),
-            (
-                ui_hooks,
-                "_notices",
-                [lambda text, **_: self.notices.append(text)],
-            ),
         ):
             self.enterContext(mock.patch.object(owner, name, value))
 
@@ -305,16 +310,17 @@ class DiscoveredFlowTest(FastTestCase):
         self.assertEqual(interrupted, (str(FINDER),))
 
     def test_talk_away(self) -> None:
-        """验证支开分支在判定通过、判定失败与发现者拥有 222 号素质三种情形下的计划行为与通知文本。"""
+        """验证支开分支在判定通过、判定失败与发现者拥有 222 号素质三种情形下的计划行为与剧情包，判定通过时不发空提示。"""
         self.passed = {"目击H后被话术支开"}
         self.assertEqual(self.run_flow("1"), {FINDER: [B.SEE_H_BUT_DECEIVED]})
-        self.assertEqual(self.notices, [""])
+        self.assertEqual(self.world.stories, [])
         self.passed = set()
         self.assertEqual(self.run_flow("1"), ENDED)
         ca.talent(FINDER)[222] = 1
         self.assertEqual(self.run_flow("1"), {FINDER: [B.SEE_H_BUT_DECEIVED]})
         self.assertEqual(
-            self.notices[-1], "发现者还不懂这是什么意义，被你随口糊弄走了\n"
+            self.world.stories[-1],
+            notice("发现者还不懂这是什么意义，被你随口糊弄走了\n"),
         )
 
     def test_hidden_switch(self) -> None:
@@ -332,7 +338,10 @@ class DiscoveredFlowTest(FastTestCase):
         kernel_data.put(flags.set, 0, hidden_sex_mode=0)
         self.passed = set()
         self.assertEqual((self.run_flow("2"), self.unlocked), (ENDED, [914]))
-        self.assertEqual(self.notices, ["\n邀请隐奸失败\n", "\n结束H模式\n"])
+        self.assertEqual(
+            self.world.stories,
+            [notice("\n邀请隐奸失败\n"), notice("\n结束H模式\n", True)],
+        )
 
     def test_exhibitionism_switch(self) -> None:
         """验证非露出下选 "3" 通过时排入转露出并触发 934 成就，失败则发通知并结束H。"""
@@ -348,7 +357,10 @@ class DiscoveredFlowTest(FastTestCase):
         kernel_data.put(flags.set, 0, exhibitionism_sex_mode=0)
         self.passed = set()
         self.assertEqual((self.run_flow("3"), self.unlocked), (ENDED, [934]))
-        self.assertEqual(self.notices, ["\n邀请露出失败\n", "\n结束H模式\n"])
+        self.assertEqual(
+            self.world.stories,
+            [notice("\n邀请露出失败\n"), notice("\n结束H模式\n", True)],
+        )
 
     def test_back_from_mode_prompt_keeps_h(self) -> None:
         """验证模式提示返回不结束H且不写模式标志，露出路径仍触发 934 成就。"""

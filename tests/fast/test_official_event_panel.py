@@ -15,6 +15,7 @@ from Script.Core import flow_handle, text_handle
 from Script.Modules.domains import official
 from Script.Modules.gameplay_resolution import official_prompt
 from Script.Modules.tk_ui import player_pick
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Instruct_System import handle_instruct
 from Script.System.Official_Event_System import official_event_handle, ri_value
 from Script.UI.Moudle import draw
@@ -54,7 +55,7 @@ EVENTS = {
 测试甲仅设前提为 LOCKED 的选项 1。测试乙设带提示的选项 1、前提为 LOCKED 的选项 2 与无提示的选项 3。
 """
 SKIPPED = "  （这件事已经不需要你来决定了）\n"
-""" 无可选选项时面板以 deep_gray 样式绘制的跳过提示文本。 """
+""" 无可选选项时在跳过剧情包中以 deep_gray 样式发出的跳过提示文本。 """
 
 
 def queued(uid: str) -> dict[str, object]:
@@ -224,14 +225,24 @@ class OfficialEventPanelTest(FastTestCase):
     def test_undecidable_event_is_recorded_and_skipped(self) -> None:
         """
         队列依次放入测试甲与测试乙后选择乙选项一，验证测试甲被跳过且返回测试乙的选项 1。
-        断言记录 1 页选项按钮、deep_gray 文本依次为 SKIPPED 与乙选项二置灰行，且测试甲以选项 0 记入履历、队列为空。
+        断言记录 1 页选项按钮、跳过剧情包中 deep_gray 文本为 SKIPPED、
+        面板 deep_gray 文本为乙选项二置灰行，且测试甲以选项 0 记入履历、队列为空。
         """
         option = self.choose([queued("测试甲"), queued("测试乙")], ["乙选项一"])
         self.assertEqual(option, {**queued("测试乙"), "option": 1})
         self.assertEqual(len(self.pages), 1)
         self.assertEqual(
+            [
+                piece.text
+                for story in self.world.stories
+                for piece in story.notice
+                if isinstance(piece, Text) and piece.style == "deep_gray"
+            ],
+            [SKIPPED],
+        )
+        self.assertEqual(
             [text for text, style in self.texts if style == "deep_gray"],
-            [SKIPPED, "   ○ 乙选项二（乙原因）\n"],
+            ["   ○ 乙选项二（乙原因）\n"],
         )
         self.assertEqual(list(official.history()), ["测试甲"])
         self.assertEqual(official.history()["测试甲"]["choice"], 0)
@@ -248,22 +259,29 @@ class OfficialEventPanelTest(FastTestCase):
     def test_settle_applies_effect_and_shows_tip(self) -> None:
         """
         结算测试乙选项 1，验证罗德岛资源 1 增至 100、履历记选项 1，
-        self.texts 含乙选项一与乙提示一的结果提示且 wait_texts 为空。
-        清空 self.texts 后结算选项 3，验证资源 1 增至 107、履历记选项 3，
-        self.texts 不含该结果提示且 wait_texts 保持为空。
+        self.world.stories 含乙选项一与乙提示一的纯提示剧情包且 self.texts 与 wait_texts 为空。
+        清空 self.world.stories 后结算选项 3，验证资源 1 增至 107、履历记选项 3，
+        self.world.stories、self.texts 与 wait_texts 均保持为空。
         """
-        tip = ("\n  你选择了「乙选项一」\n  结果：乙提示一\n", "standard")
+        tip = StoryPayload(
+            notice=(
+                Text(
+                    "\n  你选择了「乙选项一」\n  结果：乙提示一\n",
+                    use_text_width=True,
+                ),
+            )
+        )
         self.settle(1)
         self.assertEqual(ri_value.get_ri_value("R|1"), 100)
         self.assertEqual(official.history()["测试乙"]["choice"], 1)
-        self.assertIn(tip, self.texts)
-        self.assertEqual(self.world.wait_texts, [])
-        self.texts.clear()
+        self.assertEqual(self.world.stories, [tip])
+        self.assertEqual((self.texts, self.world.wait_texts), ([], []))
+        self.world.stories.clear()
         self.settle(3)
         self.assertEqual(ri_value.get_ri_value("R|1"), 107)
         self.assertEqual(official.history()["测试乙"]["choice"], 3)
-        self.assertNotIn(tip, self.texts)
-        self.assertEqual(self.world.wait_texts, [])
+        self.assertEqual(self.world.stories, [])
+        self.assertEqual((self.texts, self.world.wait_texts), ([], []))
 
     def test_event_title(self) -> None:
         """验证未注册抬头提供者时返回部门名，注册提供者时使用其返回值，提供者异常时回退部门名。"""

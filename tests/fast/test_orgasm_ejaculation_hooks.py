@@ -3,7 +3,7 @@
 ==========================
 - TkRendererTest：验证启动加载顺序登记忍耐、对象与部位三个选项渲染函数。
 - OrgasmJudgeTest：验证玩家射精时 orgasm_judge 对忍耐判定与射精结算的调用。
-- EdgeNoticeTest：验证寸止判定结果经提示回调派发。
+- EdgeNoticeTest：验证寸止判定结果作为纯提示剧情包发出。
 - ClimaxPanelTest：验证玩家 P 部位绝顶时 base_chara_climix_common_settle 调用射精结算。
 - ImportBoundaryTest：验证独立子进程加载两个结算模块时不加载界面与 Tk 模块。
 """
@@ -16,9 +16,8 @@ from unittest import mock
 from Script.Core import game_type, get_text
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, h_meters, h_state
-from Script.Modules.gameplay_resolution import ejaculation_service, ui_hooks
-from Script.Modules.gameplay_resolution import working
-from Script.Modules.tk_ui import callbacks
+from Script.Modules.gameplay_resolution import ejaculation_service, working
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import common_default, orgasm_settle
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
@@ -70,6 +69,17 @@ type Drawn = tuple[str, object, object, object]
 """ 一次绘制的记录元组类型，依次为绘制类名、文本、宽度与样式名。 """
 
 _ = get_text._
+
+
+def notice(text: str) -> StoryPayload:
+    """
+    构造默认样式、不折行的单段纯提示剧情包。
+    Keyword arguments:
+    text -- str，提示文本
+    Return arguments:
+    StoryPayload -- 只含该段提示的剧情包
+    """
+    return StoryPayload(notice=(Text(text),))
 
 
 class DrawCase(FastTestCase):
@@ -219,27 +229,7 @@ class OrgasmJudgeTest(DrawCase):
 
 
 class EdgeNoticeTest(DrawCase):
-    """judge_orgasm_edge_success 的寸止结果提示派发测试。"""
-
-    def setUp(self) -> None:
-        """将 ui_hooks._notices 暂时替换为只含 self.record 的列表。"""
-        super().setUp()
-        self.notices: list[tuple[str, str | None, bool]] = []
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.record])
-        )
-
-    def record(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """
-        将一次经 ui_hooks.emit_notice 派发的提示参数元组追加到 self.notices。
-        Keyword arguments:
-        text -- str，提示文本
-        style -- str | None，文本样式名
-        use_text_width -- bool，是否按配置文本宽度排版
-        """
-        self.notices.append((text, style, use_text_width))
+    """judge_orgasm_edge_success 的寸止结果剧情包测试。"""
 
     def judge(self, level: int, roll: float = 0.5) -> bool:
         """
@@ -256,41 +246,36 @@ class EdgeNoticeTest(DrawCase):
             return orgasm_settle.judge_orgasm_edge_success(TARGET, {4: 1})
 
     def test_success_notice(self) -> None:
-        """验证技巧余量大于 2 时判定成功，并派发一条不等待、默认样式与宽度的成功提示。"""
+        """验证技巧余量大于 2 时判定成功，只发出一个默认样式、不折行的成功提示剧情包，且不直接绘制。"""
         self.assertIs(self.judge(2), True)
         text = "\n" + _("成功寸止了{0}的绝顶\n").format(NAME)
-        self.assertEqual(self.notices, [(text, None, False)])
+        self.assertEqual(self.world.stories, [notice(text)])
         self.assertEqual(self.drawn, [])
 
     def test_near_limit_notice(self) -> None:
-        """验证技巧余量在 0 到 2 之间时判定成功，并派发接近极限的提示。"""
+        """验证技巧余量在 0 到 2 之间时判定成功，并发出接近极限的提示剧情包。"""
         self.assertIs(self.judge(1), True)
         text = "\n" + _(
             "成功寸止了{0}的绝顶，但差不多也到了能控制住的极限了，还是尽快释放出来比较好\n"
         ).format(NAME)
-        self.assertEqual(self.notices, [(text, None, False)])
+        self.assertEqual(self.world.stories, [notice(text)])
 
     def test_fail_and_over_limit_notices(self) -> None:
-        """验证技巧不足时随机数低于失败率则判定失败，否则判定成功，两种结果各派发对应提示。"""
+        """验证技巧不足时随机数低于失败率则判定失败，否则判定成功，两种结果各发出对应提示剧情包。"""
         self.assertIs(self.judge(0, roll=0.0), False)
         self.assertIs(self.judge(0, roll=0.99), True)
         self.assertEqual(
-            [text for text, *_rest in self.notices],
+            self.world.stories,
             [
-                "\n" + _("尝试寸止{0}的绝顶，但失败了\n").format(NAME),
-                "\n"
-                + _(
-                    "成功寸止了{0}的绝顶，但已经超过了能控制住的极限，随时都可能释放出来\n"
-                ).format(NAME),
+                notice("\n" + _("尝试寸止{0}的绝顶，但失败了\n").format(NAME)),
+                notice(
+                    "\n"
+                    + _(
+                        "成功寸止了{0}的绝顶，但已经超过了能控制住的极限，随时都可能释放出来\n"
+                    ).format(NAME)
+                ),
             ],
         )
-
-    def test_tk_notice_draws_normal_text(self) -> None:
-        """验证经 callbacks.draw_notice 派发时，成功提示绘制为一个宽度为 0、样式为 standard 的 NormalDraw。"""
-        ui_hooks._notices[:] = [callbacks.draw_notice]
-        self.judge(2)
-        text = "\n" + _("成功寸止了{0}的绝顶\n").format(NAME)
-        self.assertEqual(self.drawn, [("NormalDraw", text, 0, "standard")])
 
 
 class ClimaxPanelTest(DrawCase):

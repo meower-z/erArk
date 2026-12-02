@@ -3,9 +3,9 @@ Script.Settle.default 无界面测试
 ================================
 本测试在单个独立子进程中放行 Script.Settle，并保留 Script.UI 等其余默认拦截项。
 子进程导入 Script.Settle.default，在 working.based_on 上下文中运行七个结算函数，
-并通过 ui_hooks.on_notice 与 narrative_hooks.on_story 按发出顺序记录提示后将结果写入
-payload。子进程失败时，setUpClass 抛出 RuntimeError。测试类核对子进程未加载也未尝试
-导入受拦截模块，并校验七个函数的提示与状态结果。
+并按发生顺序记录 narrative_hooks 的剧情包与数值包后将结果写入 payload。子进程失败时，setUpClass
+抛出 RuntimeError。测试类核对子进程未加载也未尝试导入受拦截模块，并校验七个函数的
+提示与状态结果。
 """
 
 from typing import Any, cast
@@ -13,6 +13,8 @@ from typing import Any, cast
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Modules.gameplay_resolution import achievement_service
+from Script.Protocol.narrative_payloads import StoryPayload, SummaryPayload
+from Script.Protocol.narrative_payloads import Text
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import BLOCKED, run_ui_free
 
@@ -62,7 +64,12 @@ def keep(text, *, style, use_text_width):
 
 @narrative_hooks.on_story
 def keep_story(story):
-    notices.extend([p.text, p.style, p.use_text_width] for p in story.notice)
+    notices.append(["story", repr(story)])
+
+
+@narrative_hooks.on_summary
+def keep_summary(summary):
+    notices.append(["summary", repr(summary)])
 
 
 def run(name, effect, cid=0):
@@ -131,6 +138,19 @@ TABLES = {
 """ 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
 
 
+def story(text: str, style: str | None = None, wrap: bool = False) -> list[str]:
+    """
+    构造子进程记录中一个单段纯提示剧情包的条目。
+    Keyword arguments:
+    text -- str，提示文本
+    style -- str | None，样式名，默认为 None
+    wrap -- bool，为真时按文本宽度折行，默认为 False
+    Return arguments:
+    list[str] -- ["story", 剧情包的 repr]
+    """
+    return ["story", repr(StoryPayload(notice=(Text(text, style, wrap),)))]
+
+
 class SettleDefaultUiFreeTest(FastTestCase):
     """Script.Settle.default 的无界面子进程导入与运行测试。"""
 
@@ -149,58 +169,57 @@ class SettleDefaultUiFreeTest(FastTestCase):
 
     def test_weakness_notice_uses_text_width(self) -> None:
         """
-        断言 handle_target_get_weeknesss_by_dr 发出一则不等待、无样式且启用文本宽度的
-        预期提示。同时断言角色 1 的天赋 402 为 1。
+        断言 handle_target_get_weeknesss_by_dr 发出一个无样式且按文本宽度折行的
+        纯提示剧情包。同时断言角色 1 的天赋 402 为 1。
         """
         text = get_text._("\n{0}获得了【被博士持有把柄】\n").format("c1")
-        self.assertEqual(self.payload["weakness"], [[text, None, True]])
+        self.assertEqual(self.payload["weakness"], [story(text, wrap=True)])
         self.assertEqual(self.payload["weakness_talent"], 1)
 
     def test_exercise_alone_reports_gain_then_blank_line(self) -> None:
         """
-        断言角色 1 独自执行 handle_add_hpmp_max 后依次发出两则提示。第一则含实测
-        hit_max 与 mana_max 增量，参数为不等待、无样式且启用文本宽度。第二则为采用默认
-        参数的换行符。
+        断言角色 1 独自执行 handle_add_hpmp_max 后只发出一个数值包。其第一段含实测
+        hit_max 与 mana_max 增量，按文本宽度折行；第二段为采用默认参数的换行符。
         """
         hp, mp = self.payload["exercise_gain"]
         text = get_text._("\n{0}的体力上限增加{1},气力上限增加{2}").format(
             "c1", str(hp), str(mp)
         )
+        pieces = (Text(text, use_text_width=True), Text("\n"))
         self.assertEqual(
             self.payload["exercise_alone"],
-            [[text, None, True], ["\n", None, False]],
+            [["summary", repr(SummaryPayload(pieces))]],
         )
 
     def test_invite_without_target_prompts_player(self) -> None:
         """
-        断言未设邀请目标时，handle_invite_visitor_add_adjust 发出一则预期提示。该提示
-        不等待、无样式且启用文本宽度。
+        断言未设邀请目标时，handle_invite_visitor_add_adjust 发出一个无样式且按文本宽度
+        折行的纯提示剧情包。
         """
         text = get_text._("\n请先使用邀请系统选择邀请的对象，再进行邀请\n")
         self.assertEqual(
-            self.payload["invite_without_target"], [[text, None, True]]
+            self.payload["invite_without_target"], [story(text, wrap=True)]
         )
 
     def test_apology_gift_waits_in_gold(self) -> None:
         """
-        断言传入类型为 2 的礼物时，handle_give_gift_add_adjust 依次发出两则提示。
-        第一则为预期礼物提示，第二则为成就 1031 的获得提示。
-        两则提示的样式均为 gold_enrod。两则均不启用文本宽度。两则均不等待确认。
+        断言传入类型为 2 的礼物时，handle_give_gift_add_adjust 先发出礼物提示的纯提示剧情包，
+        再发出成就 1031 的纯提示剧情包。两者样式均为 gold_enrod，均不按文本宽度折行。
         """
         text = get_text._("\n  {0}的反发刻印从1级降为了0\n\n").format("c1")
         self.assertEqual(
             self.payload["apology_gift"],
             [
-                [text, "gold_enrod", False],
-                [unlocked_text(GIFT_ACHIEVEMENT), "gold_enrod", False],
+                story(text, "gold_enrod"),
+                story(unlocked_text(GIFT_ACHIEVEMENT), "gold_enrod"),
             ],
         )
 
     def test_reading_reports_progress_in_gold(self) -> None:
         """
         断言 handle_read_add_adjust 使角色 0 的 read_progress 严格介于 0 与 100 之间。
-        同时断言该函数依次发出两则样式为 gold_enrod 且不启用文本宽度的提示。
-        第一则包含所读书名与实测进度。第二则为成就 1011 的获得提示。两则均不等待确认。
+        同时断言该函数先发出含所读书名与实测进度的纯提示剧情包，再发出成就 1011 的纯提示剧情包。
+        两者样式均为 gold_enrod，均不按文本宽度折行。
         """
         progress = self.payload["read_progress"]
         self.assertTrue(0 < progress < 100)
@@ -212,18 +231,18 @@ class SettleDefaultUiFreeTest(FastTestCase):
         self.assertEqual(
             self.payload["read"],
             [
-                [text + "。\n", "gold_enrod", False],
-                [unlocked_text(READ_ACHIEVEMENT), "gold_enrod", False],
+                story(text + "。\n", "gold_enrod"),
+                story(unlocked_text(READ_ACHIEVEMENT), "gold_enrod"),
             ],
         )
 
     def test_sanity_out_ends_hypnosis(self) -> None:
         """
-        断言理智为 0 时，handle_hypnosis_one 末条提示为采用默认参数的预期文本。同时断言
+        断言理智为 0 时，handle_hypnosis_one 末条记录为采用默认参数的纯提示剧情包。同时断言
         角色 1 的 unconscious_h 归零。
         """
         text = get_text._("\n{0}的理智耗尽，催眠结束\n\n").format("c0")
-        self.assertEqual(self.payload["sanity_out"][-1], [text, None, False])
+        self.assertEqual(self.payload["sanity_out"][-1], story(text))
         self.assertEqual(self.payload["unconscious_h"], 0)
 
     def test_active_h_on_plans_h(self) -> None:

@@ -3,7 +3,7 @@
 ====================
 本模块测试 ChoicePrompt 的可选状态校验，以及 instruct_hooks.ask_official_option 在无界面子进程中的询问与跳过行为。
 OpenOptionTest 验证 modal_hooks.ask 仅接受 "open" 选项，以及 ChoiceOption 与 ChoicePrompt 的字段约束。
-OfficialOptionPromptTest 验证有可选选项时发送 ChoicePrompt，无可选选项时经 ui_hooks 输出提示且不导入界面模块。
+OfficialOptionPromptTest 验证有可选选项时发送 ChoicePrompt，无可选选项时把整张事件卡作为一个纯提示剧情包发出且不导入界面模块。
 """
 
 from unittest import mock
@@ -14,6 +14,7 @@ from Script.Protocol.modal_prompts import (
     ChoicePrompt,
     ChoiceResult,
 )
+from Script.Protocol.narrative_payloads import Divider, StoryPayload, Text
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -48,7 +49,8 @@ EVENTS = {
 """ 测试用公务事件配置表，包含含可选与置灰项的「可决断」事件和全部置灰的「不可决断」事件。 """
 UI_FREE_RUN = f"""
 from Script.Config import game_config
-from Script.Modules.gameplay_resolution import instruct_hooks, modal_hooks, ui_hooks
+from Script.Modules.gameplay_resolution import instruct_hooks, modal_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Protocol.modal_prompts import ChoiceResult
 from Script.System.Official_Event_System import official_event_handle
 game_config.config_official_event = {EVENTS!r}
@@ -63,8 +65,7 @@ def answer(prompt):
     return ChoiceResult(prompt.prompt_id, "3")
 modal_hooks.on_choice(answer)
 shown = []
-ui_hooks.on_notice(lambda text, **options: shown.append([text, options]))
-ui_hooks.on_divider(lambda char: shown.append(["divider", char]))
+narrative_hooks.on_story(lambda payload: shown.append(repr(payload)))
 payload["department"] = official_event_handle.get_department_name(15)
 payload["answers"] = [
     instruct_hooks.ask_official_option({{"uid": uid, "chara_id": 0, "partner_id": 0}})
@@ -132,7 +133,7 @@ class OfficialOptionPromptTest(FastTestCase):
         在无界面子进程中依次对「可决断」与「不可决断」事件调用 instruct_hooks.ask_official_option。
         验证返回值依次为 3 与 0，
         且仅对「可决断」事件发送一条标识为 "official_option"、含抬头、正文与三项状态选项的提示。
-        验证对「不可决断」事件依次经 ui_hooks 输出换行、抬头、正文、跳过提示与 "-" 分隔线。
+        验证对「不可决断」事件只发出一个纯提示剧情包，依次装着换行、抬头、正文、跳过提示与分隔线。
         验证子进程未尝试导入也未载入受拦截模块。
         """
         child = run_ui_free(UI_FREE_RUN)
@@ -153,18 +154,18 @@ class OfficialOptionPromptTest(FastTestCase):
                 ]
             ],
         )
-        width = {"use_text_width": True}
-        self.assertEqual(
-            child.payload["shown"],
-            [
-                ["\n", {"style": None, "use_text_width": False}],
-                [title + "\n", {**width, "style": "sontitle"}],
-                ["\n  正文\n\n", {**width, "style": None}],
-                [
+        card = StoryPayload(
+            notice=(
+                Text("\n"),
+                Text(title + "\n", "sontitle", use_text_width=True),
+                Text("\n  正文\n\n", use_text_width=True),
+                Text(
                     "  （这件事已经不需要你来决定了）\n",
-                    {**width, "style": "deep_gray"},
-                ],
-                ["divider", "-"],
-            ],
+                    "deep_gray",
+                    use_text_width=True,
+                ),
+                Divider(),
+            )
         )
+        self.assertEqual(child.payload["shown"], [repr(card)])
         self.assertEqual((child.attempted, child.loaded), ([], []))

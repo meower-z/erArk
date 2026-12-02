@@ -2,11 +2,9 @@
 StateMachine 移动提示界面解耦测试
 =================================
 - 提示发出（MoveIntentNoticeTest）：玩家与 NPC 同处出发地且开启提示时，
-  general_movement_module 经 ui_hooks 发出一条默认选项的移动提示。
-- 抑制条件（MoveIntentNoticeTest）：关闭 show_info_flag、绘制设置项 8 为 0 或玩家移至他处时，不触发提示回调。
-- 无回调运行（MoveIntentNoticeTest）：未登记回调时正常寻路且不调用 NormalDraw.draw。
-- Tk 回调绘制（TkMoveIntentTest）：经 core.load 加载后，Tk 回调以 NormalDraw 与 standard 样式绘制移动提示。
-- 计划文本（QueuedSayNoticeTest）：队列行动经 starts.begin 开始时发出早安问候提示并忽略 say_wait。
+  general_movement_module 发出一个默认选项的移动提示剧情包，且不直接绘制。
+- 抑制条件（MoveIntentNoticeTest）：关闭 show_info_flag、绘制设置项 8 为 0 或玩家移至他处时，不发剧情包。
+- 计划文本（QueuedSayNoticeTest）：队列行动经 starts.begin 开始时发出早安问候提示剧情包并忽略 say_wait。
 """
 
 from unittest import mock
@@ -15,11 +13,10 @@ from Script.Config import normal_config
 from Script.Core import constant, get_text
 from Script.Design import map_handle
 from Script.Kernel import core
-from Script.Modules import load_order
 from Script.Modules.domains import activity
-from Script.Modules.gameplay_resolution import intent, starts
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import intent, starts, working
 from Script.Modules.npc_action_choice import goals, npc_hook
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.StateMachine import default
 from Script.UI.Moudle import draw
 from tests import kernel_data
@@ -33,6 +30,18 @@ ELSEWHERE = ["中枢", "会议室"]
 """ 用于将玩家移离出发地点的另一场景路径（中枢/会议室）。 """
 MOVE_INTENT = 8
 """ 绘制设置（draw_setting）中控制 NPC 移动提示的设置编号（8）。 """
+
+
+def notice(text: str, style: str | None = None) -> StoryPayload:
+    """
+    构造不折行的单段纯提示剧情包。
+    Keyword arguments:
+    text -- str，提示文本
+    style -- str | None，样式名，默认为 None
+    Return arguments:
+    StoryPayload -- 只含该段提示的剧情包
+    """
+    return StoryPayload(notice=(Text(text, style),))
 
 
 class MoveIntentCase(FastTestCase):
@@ -87,82 +96,41 @@ class MoveIntentCase(FastTestCase):
 
 
 class MoveIntentNoticeTest(MoveIntentCase):
-    """验证 general_movement_module 通过 ui_hooks 发出与抑制移动提示的行为。"""
-
-    def setUp(self) -> None:
-        """将 ui_hooks 已登记的提示回调列表替换为单个记录用模拟对象。"""
-        super().setUp()
-        self.notices = mock.Mock()
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.notices])
-        )
+    """验证 general_movement_module 发出与抑制移动提示剧情包的行为。"""
 
     def test_same_place_emits_notice(self) -> None:
-        """验证玩家与 NPC 同处出发地点且提示开启时，回调收到一次带默认显示参数的预期提示文本。"""
-        self.move()
-        self.notices.assert_called_once_with(
-            self.expected, style=None, use_text_width=False
+        """验证玩家与 NPC 同处出发地点且提示开启时，只发出一个带默认显示参数的移动提示剧情包，且不直接绘制。"""
+        drawn = self.enterContext(
+            mock.patch.object(draw.NormalDraw, "draw", autospec=True)
         )
+        self.move()
+        self.assertEqual(self.world.stories, [notice(self.expected)])
+        drawn.assert_not_called()
 
     def test_no_notice_when_apart_hidden_or_quiet(self) -> None:
-        """验证关闭 show_info_flag、关闭绘制设置项 8 或玩家移至其他地点时，提示回调不被调用。"""
+        """验证关闭 show_info_flag、关闭绘制设置项 8 或玩家移至其他地点时，不发出剧情包。"""
         self.move(show_info_flag=False)
         normal_config.system_setting.draw_setting[MOVE_INTENT] = 0
         self.move()
         normal_config.system_setting.draw_setting[MOVE_INTENT] = 1
         self.world.move(0, ELSEWHERE)
         self.move()
-        self.notices.assert_not_called()
-
-    def test_without_handlers_moves_silently(self) -> None:
-        """验证未登记提示回调时，general_movement_module 正常使 NPC 进入移动状态且不调用 NormalDraw.draw。"""
-        drawn = self.enterContext(
-            mock.patch.object(draw.NormalDraw, "draw", autospec=True)
-        )
-        with mock.patch.object(ui_hooks, "_notices", []):
-            self.move()
-        drawn.assert_not_called()
-
-
-class TkMoveIntentTest(MoveIntentCase):
-    """验证经 load_order 登记的 Tk 回调绘制移动提示的行为。"""
-
-    def test_tk_callbacks_draw_notice_text(self) -> None:
-        """
-        验证调用 core.load(load_order.LOAD_ORDER) 后，移动会触发一次 NormalDraw.draw，
-        且传入对象的类名为 NormalDraw、样式为 standard、文本为预期提示。
-        """
-        core.load(load_order.LOAD_ORDER)
-        drawn = self.enterContext(
-            mock.patch.object(draw.NormalDraw, "draw", autospec=True)
-        )
-        self.move()
-        self.assertEqual(
-            [
-                (type(now).__name__, now.style, now.text)
-                for (now,), _kwargs in drawn.call_args_list
-            ],
-            [("NormalDraw", "standard", self.expected)],
-        )
+        self.assertEqual(self.world.stories, [])
 
 
 class QueuedSayNoticeTest(FastTestCase):
-    """验证计划队列中的行动经 starts.begin 开始时通过 ui_hooks 发出不等待确认的提示文本。"""
+    """验证计划队列中的行动经 starts.begin 开始时把提示文本作为纯提示剧情包发出。"""
 
     def setUp(self) -> None:
-        """准备同处 START 的玩家与 NPC，并将 ui_hooks 已登记的提示回调列表替换为记录用模拟对象。"""
+        """准备同处 START 的玩家与 NPC。"""
         super().setUp()
         self.world.chara(0, "博士", position=START)
         self.npc = self.world.chara(1, "干员1", position=START)
-        self.notices = mock.Mock()
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.notices])
-        )
 
     def test_salutation_say_starts_without_wait(self) -> None:
         """
         验证 character_morning_salutation_1 写入私有目标并经 starts.begin 开始时，
-        以 gold_enrod 样式与默认宽度发出一次早安问候提示并消费目标。
+        发出一个 gold_enrod 样式、不折行的早安问候提示剧情包并消费目标。
         """
         plan = default.character_morning_salutation_1(self.npc.cid)
         kernel_data.written(goals.set_plan, plan)
@@ -174,16 +142,13 @@ class QueuedSayNoticeTest(FastTestCase):
             npc_hook.consume_goal(act)
             starts.begin(self.npc.cid, act, head[1])
         self.assertIsNone(goals.get(self.npc.cid))
-        self.notices.assert_called_once_with(
-            get_text._("\n{0}来进行早安问候了\n").format(self.npc.name),
-            style="gold_enrod",
-            use_text_width=False,
-        )
+        text = get_text._("\n{0}来进行早安问候了\n").format(self.npc.name)
+        self.assertEqual(self.world.stories, [notice(text, "gold_enrod")])
 
     def test_legacy_say_wait_arg_is_ignored(self) -> None:
         """
         验证 args 含 say_wait 为真与 say_style 为 gold_enrod 的意图经 starts.begin 开始时，
-        忽略 say_wait 并以 gold_enrod 样式与默认宽度发出一次提示。
+        忽略 say_wait 并发出一个 gold_enrod 样式、不折行的提示剧情包。
         """
         head: intent.Intent = {
             "behavior_id": constant.Behavior.SHARE_BLANKLY,
@@ -193,8 +158,6 @@ class QueuedSayNoticeTest(FastTestCase):
         }
         act = intent.behavior_action(self.npc.cid, head)
         kernel_data.put(starts.begin, self.npc.cid, act, head)
-        self.notices.assert_called_once_with(
-            "旧存档的提示\n",
-            style="gold_enrod",
-            use_text_width=False,
+        self.assertEqual(
+            self.world.stories, [notice("旧存档的提示\n", "gold_enrod")]
         )

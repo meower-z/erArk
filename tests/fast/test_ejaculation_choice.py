@@ -13,11 +13,12 @@ from Script.Design import handle_premise, instuct_judege
 from Script.Kernel import core
 from Script.Modules.domains import activity, h_state, modes
 from Script.Modules.gameplay_resolution import ejaculation_service
-from Script.Modules.gameplay_resolution import modal_hooks, ui_hooks
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
+from Script.Modules.gameplay_resolution import ui_hooks, working
 from Script.Modules.tk_ui import ejaculation_callbacks
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult
+from Script.Protocol.narrative_payloads import Divider, StoryPayload
 from Script.System.Pregnancy_System import soft_egg_handle
 from Script.UI.Moudle import draw
 from tests import kernel_data
@@ -30,13 +31,15 @@ OTHER = 2
 """ 测试使用的另一同场景角色编号（2）。 """
 EGGS = {3: {"semen_count": 12.5}}
 """ 测试使用的场景体外无壳卵映射样例（编号 3，精液量 12.5）。 """
+DIVIDER = StoryPayload(notice=(Divider(),))
+""" 射精结束时发出的纯分隔线剧情包。 """
 
 
 class EjaculationFlowTest(FastTestCase):
     """ejaculation_service.resolve_ejaculation 各决策分支与状态写入的进程内测试。"""
 
     def setUp(self) -> None:
-        """准备角色与工作集，打桩提示、射精流程、分隔线、面板切换、按钮清理、无壳卵与口交判定。"""
+        """准备角色与工作集，打桩提示、射精流程、剧情包出口、面板切换、按钮清理、无壳卵与口交判定。"""
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "对方", naked=True)
@@ -51,11 +54,7 @@ class EjaculationFlowTest(FastTestCase):
         for owner, name, value in (
             (modal_hooks, "_ask", self.ask),
             (ejaculation_service, "ejaculation_flow", self.shoot),
-            (
-                ui_hooks,
-                "_dividers",
-                [lambda char: self.events.append("divider")],
-            ),
+            (narrative_hooks, "_stories", [self.events.append]),
             (ui_hooks, "_panel_switches", [self.events.append]),
             (ui_hooks, "_button_clears", [lambda: self.events.append("clear")]),
             (normal_config.system_setting, "base_setting", self.settings),
@@ -125,9 +124,9 @@ class EjaculationFlowTest(FastTestCase):
         ]
 
     def test_alone_shoots_as_usual(self) -> None:
-        """验证无目标且无场景无壳卵时不提问，直接射向部位 6、写入位置并输出分隔线。"""
+        """验证无目标且无场景无壳卵时不提问，直接射向部位 6、写入位置并输出分隔线剧情包。"""
         ejaculation_service.resolve_ejaculation()
-        self.assertEqual(self.events, ["clear", ("shot", 6, 0, {}), "divider"])
+        self.assertEqual(self.events, ["clear", ("shot", 6, 0, {}), DIVIDER])
         self.assertEqual(h_state.get(0, "insert_position"), 6)
 
     def test_alone_with_eggs_asks_egg_or_usual(self) -> None:
@@ -148,12 +147,12 @@ class EjaculationFlowTest(FastTestCase):
                 "clear",
                 ("shot", 6, 0, {}),
                 constant.Panel.IN_SCENE,
-                "divider",
+                DIVIDER,
                 ejaculation_service.PART_PROMPT_ID,
                 "clear",
                 ("shot", -1, 0, {"soft_egg_id": 3}),
                 constant.Panel.IN_SCENE,
-                "divider",
+                DIVIDER,
             ],
         )
         self.assertEqual(h_state.get(0, "insert_position"), 6)
@@ -166,7 +165,7 @@ class EjaculationFlowTest(FastTestCase):
             h_state.set(TARGET, insert_position=position)
             ejaculation_service.resolve_ejaculation()
             self.assertEqual(
-                self.events, ["clear", ("shot", *shot, {}), "divider"]
+                self.events, ["clear", ("shot", *shot, {}), DIVIDER]
             )
             self.assertEqual(self.positions(), [position, position])
         h_state.set(TARGET, insert_position=-1)
@@ -174,7 +173,7 @@ class EjaculationFlowTest(FastTestCase):
         ejaculation_service.resolve_ejaculation()
         self.assertEqual(
             self.events[-4:],
-            ["clear", ("shot", 0, 0, {}), constant.Panel.IN_SCENE, "divider"],
+            ["clear", ("shot", 0, 0, {}), constant.Panel.IN_SCENE, DIVIDER],
         )
         self.assertEqual(self.positions(), [0, 0])
 
@@ -192,8 +191,8 @@ class EjaculationFlowTest(FastTestCase):
                 ejaculation_service.resolve_ejaculation()
         self.assertEqual(
             self.events,
-            ["clear", ("shot", 15, 0, {}), "divider"]
-            + ["clear", ("shot", 2, 1, {}), "divider"],
+            ["clear", ("shot", 15, 0, {}), DIVIDER]
+            + ["clear", ("shot", 2, 1, {}), DIVIDER],
         )
         self.assertEqual(self.positions(), [22, 22])
 
@@ -230,7 +229,7 @@ class EjaculationFlowTest(FastTestCase):
                 "clear",
                 ("shot", 7, 0, {}),
                 constant.Panel.IN_SCENE,
-                "divider",
+                DIVIDER,
             ],
         )
         self.assertEqual(self.positions(), [7, 7])
@@ -273,7 +272,7 @@ class EjaculationFlowTest(FastTestCase):
                 "clear",
                 ("shot", 6, 0, {}),
                 constant.Panel.IN_SCENE,
-                "divider",
+                DIVIDER,
             ],
         )
         self.assertEqual(h_state.get(OTHER, "insert_position"), 6)

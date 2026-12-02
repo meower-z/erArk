@@ -15,6 +15,7 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, plan
 from Script.Modules.gameplay_resolution import player_reactions
 from Script.Modules.tk_ui import player_pick
+from Script.Protocol.narrative_payloads import Divider, StoryPayload, Text
 from Script.UI.Panel import see_map_panel
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -39,7 +40,7 @@ from Script.Config import map_config
 from Script.Design import character_move, map_handle
 from Script.Kernel import core
 from Script.Modules.domains import flags, identity, inventory, plan, player_pending, scene_state
-from Script.Modules.gameplay_resolution import player_reactions, ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks, player_reactions, ui_hooks
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place
 from tests.world import start_time
@@ -52,7 +53,7 @@ panels = []
 notices = []
 chosen = []
 ui_hooks.on_panel_switch(panels.append)
-ui_hooks.on_notice(lambda text, **kw: notices.append(text))
+narrative_hooks.on_story(lambda story: notices.append(repr(story)))
 ui_hooks.on_route_leg(
     lambda *leg: chosen.append(
         dict(zip(["behavior_id", "minutes", "state", "fields", "args"], leg))
@@ -138,16 +139,18 @@ def leg(
 
 def locked_notice() -> str:
     """
-    按 DORM 对应的场景名生成预期的锁门提示字符串。
+    按 DORM 对应的场景名生成预期锁门剧情包的 repr：提示段依次为分隔线与按文本宽度折行的锁门提醒。
     Return arguments:
-    str -- 格式化后的锁门提示文本
+    str -- 锁门剧情包的 repr
     """
     name = constant.scene_data[
         map_handle.get_map_system_path_str_for_list(DORM)
     ].scene_name
-    return _(
+    text = _(
         "\n  ●目标移动房间——{0}，当前门是锁着的，需要钥匙或其他方法进入\n"
     ).format(name)
+    notice = (Divider(), Text(text, use_text_width=True))
+    return repr(StoryPayload(notice=notice))
 
 
 CHILD_TABLES = {
@@ -269,14 +272,22 @@ class CharacterMoveUiFreeTest(FastTestCase):
         self.assertFalse(payload["stop_flag"])
 
     def test_master_key_opens_door(self) -> None:
-        """验证持有道具 152 时解锁目标宿舍、返回首段移动参数、发出两条提示并清空门锁与道具数量。"""
+        """验证持有道具 152 时解锁目标宿舍、返回首段移动参数、先后发出锁门与开门两个剧情包并清空门锁与道具数量。"""
         payload = self.child.payload
         opened = leg(
             DORM, constant.Behavior.MOVE, constant.CharacterStatus.STATUS_MOVE
         )
         notices = [
             locked_notice(),
-            _("\n  ●你拿出了一次性万能钥匙，悄悄打开了门\n\n"),
+            repr(
+                StoryPayload(
+                    notice=(
+                        Text(
+                            _("\n  ●你拿出了一次性万能钥匙，悄悄打开了门\n\n")
+                        ),
+                    )
+                )
+            ),
         ]
         self.assertEqual(
             payload["master_key"],

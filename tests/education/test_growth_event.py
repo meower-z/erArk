@@ -21,7 +21,7 @@ from tests import chara_abilities as ca, kernel_data
 from Script.Modules.domains import chara_life, h_state, official, relations
 from collections.abc import Callable
 import _bootstrap as _boot
-from Script.UI.Moudle import draw as _draw_module
+from tests.education._narrative import capture_notices as _capture_notices
 import importlib.util as _importlib_util
 import os as _test_os
 from Script.Core import io_init as _test_io_init
@@ -1436,20 +1436,14 @@ check(
     _od_pick_list[:8],
 )
 _od_shown: list[str] = []
-""" 本段记下的 NormalDraw 文本 """
-_orig_normal_draw = _draw_module.NormalDraw.draw
-setattr(
-    _draw_module.NormalDraw, "draw", lambda s, *a, **k: _od_shown.append(s.text)
-)
-try:
+""" 本段记下的剧情提示文本 """
+with _capture_notices(_od_shown.append):
     instruct_hooks.show_official_result(_od_uid, 201, 0, 2)
     instruct_hooks.show_official_result(_od_uid, 201, 0, 9)
-finally:
-    setattr(_draw_module.NormalDraw, "draw", _orig_normal_draw)
 check(
     (
-        "instruct_hooks.show_official_result：传入第 2 个选项序号时画一条包含选项文本与后果提示的 NormalDraw，"
-        "传入对不上的序号时不绘制"
+        "instruct_hooks.show_official_result：传入第 2 个选项序号时发出一条包含选项文本与后果提示的剧情包，"
+        "传入对不上的序号时不发出"
     ),
     len(_od_shown) == 1
     and _od_text[1] in _od_shown[0]
@@ -1461,7 +1455,7 @@ kernel_data.put(official.set_queue, [])
 child_growth(201).event_history.pop(_od_uid, None)
 push_event(_od_uid, 201)
 _od_seq: list[tuple[str, Any]] = []
-""" 结算与 NormalDraw 的先后：("settle", 选项序号) / ("show", 文本) """
+""" 结算与剧情提示的先后：("settle", 选项序号) / ("show", 文本) """
 _orig_settle_option = official_event_handle.settle_official_event_option
 
 
@@ -1469,7 +1463,7 @@ def od_settle_spy(
     uid: str, character_id: int, partner_id: int, option_index: int
 ) -> None:
     """
-    记下结算发生的时刻（与 NormalDraw 比先后），再照常结算
+    记下结算发生的时刻（与剧情提示比先后），再照常结算
     Keyword arguments:
     uid -- 事件uid
     character_id -- 主体角色id
@@ -1483,19 +1477,18 @@ def od_settle_spy(
 
 
 official_event_handle.settle_official_event_option = od_settle_spy
-setattr(
-    _draw_module.NormalDraw,
-    "draw",
-    lambda self, *a, **k: any(t in self.text for t in _od_tip)
-    and _od_seq.append(("show", self.text)),
-)
 try:
-    with kernel_data.writing():
+    with (
+        _capture_notices(
+            lambda t: any(tip in t for tip in _od_tip)
+            and _od_seq.append(("show", t))
+        ),
+        kernel_data.writing(),
+    ):
         if (_od_chosen := handle_instruct.choose_official_option()) is not None:
             handle_instruct.settle_official_option(_od_chosen)
 finally:
     official_event_handle.settle_official_event_option = _orig_settle_option
-    setattr(_draw_module.NormalDraw, "draw", _orig_normal_draw)
 # 选项顺序随机之后，桩选中的「画面上第一个」不再固定是原序号 1，改为按实际结算到的那一项来对照
 _od_choice = _od_seq[0][1] if _od_seq and _od_seq[0][0] == "settle" else 0
 _od_choice_tip = {
