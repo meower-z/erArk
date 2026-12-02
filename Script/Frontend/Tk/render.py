@@ -258,7 +258,6 @@ class Renderer:
         textbox = self._textbox
 
         def press(event: Event | None = None) -> None:
-            textbox.configure(cursor="")
             self._tooltip.hide()
             self._press(command_id)
 
@@ -274,7 +273,6 @@ class Renderer:
         def leave(event: Event | None = None) -> None:
             if hover is not None:
                 hover(False)
-                textbox.configure(cursor="")
             self._tooltip.hide()
 
         def motion(event: Event | None = None) -> None:
