@@ -2,15 +2,13 @@
 """
 只出报告：在游戏的快速测试层 tests/fast 上跑三条测试质量规则。
 
-三条规则是 lint 引擎的 tests-coverage（覆盖率）、
-tests-assertions（测试函数自己的代码里有没有断言）与 tests-mutation（变异测试的击杀率），
+tests-coverage（覆盖率）用 coverage 跑与 CI 相同的 python -m pytest tests/fast，阈值的判定与 lint 引擎的同名规则相同；
+tests-assertions（测试函数里有没有断言）与 tests-mutation（变异测试击杀率）用 lint 引擎的规则，
 设置在被查的 checkout 的 pyproject.toml 的 [tool.test-quality]。
 变异测试只用设置里列出的测试文件。本进程载入这些文件之后，把其中的测试整套跑一次，
 记下执行到的行。变异测试只改这些行。
 lint 引擎是可选的本机工具，不随仓库提供（见 CONTRIBUTING.md）。
-用游戏的 venv 的 python 运行，它要装 coverage，
-并且要能导入 lint 引擎的 lint 包（例如用 PYTHONPATH 指向含 lint 的目录）。
-在 checkout 根目录经 tools/verify/limited_run.py 运行，命令里的 python 指游戏的 venv：
+在 checkout 根目录经 tools/verify/limited_run.py 运行。命令里的 python 是装了 tests/requirements.txt 的游戏 venv：
 
   PYTHONPATH=<含 lint 的目录> python tools/verify/limited_run.py \\
       --mem 4G --timeout 1800 -- python -B -u \\
@@ -56,7 +54,6 @@ import data_check
 import fast_suite
 
 SETTINGS_TABLE = "test-quality"
-FAST_DIR = "tests/fast"
 # 按这个顺序运行。tests-mutation 等本进程记下它的测试执行到的行之后才运行
 RULE_IDS = ("tests-coverage", "tests-assertions", "tests-mutation")
 
@@ -239,8 +236,8 @@ def _parse(argv: list[str]) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
     p.add_argument("--report", type=pathlib.Path, help="full report file")
     args = p.parse_args(argv)
     checkout = args.checkout.resolve()
-    if not (checkout / FAST_DIR).is_dir():
-        p.error(f"{checkout} has no {FAST_DIR}/ folder")
+    if not (checkout / fast_suite.FAST_DIR).is_dir():
+        p.error(f"{checkout} has no {fast_suite.FAST_DIR}/ folder")
     cache_dir = cache_dir_for(checkout)
     report = (args.report or cache_dir / "report.md").resolve()
     for path in (cache_dir, report):
@@ -305,6 +302,12 @@ class FastRun:
         step.outcome = self.registry[step.name].fn(self.ctx, rc)
         step.notes += notes(self.ctx, rc)
 
+    def coverage(self, step: Step) -> None:
+        """用 coverage 跑一次 pytest 的快速层并按阈值判定，再写下总覆盖率与阈值。"""
+        rc = self.rcs["tests-coverage"]
+        step.outcome = fast_suite.check_coverage(self.ctx, rc)
+        step.notes += _coverage_notes(self.ctx, rc)
+
     def measure(self, step: Step) -> dict[str, Any]:
         """在本进程里载入 tests-mutation 列出的测试文件，并给其中的测试整套计一次时。"""
         rc = self.rcs["tests-mutation"]
@@ -322,7 +325,7 @@ class FastRun:
     def run(self) -> None:
         """按顺序运行每一步；哪一步失败都不挡后面的步。"""
         self.write_report(finished=False)
-        self.step("tests-coverage", lambda s: self.rule(s, _coverage_notes))
+        self.step("tests-coverage", self.coverage)
         self.step("tests-assertions", lambda s: self.rule(s, lambda c, r: []))
         self.step("fast-layer load", self.measure)
         self.step("tests-mutation", self.mutation)

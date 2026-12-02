@@ -160,12 +160,14 @@ select = ["F", "E4", "E7", "E9", "B", "PLE"]
 # 这两处 raise 改成带 from 的写法，会改变启动时显示的报错追溯文字。
 "Script/Core/mod_manager.py" = ["B904"]
 
+# pytest 的设置只写在这张表里。在仓库根目录或 tests/ 里运行 pytest，rootdir 都是仓库根目录，设置文件都是本文件
+# 只收集 test_*.py，与 tests/registration.py 认的测试文件相同
+[tool.pytest.ini_options]
+python_files = ["test_*.py"]
+
 # tools/test_quality/fast_report.py 在快速测试层 tests/fast 上跑的三条测试质量规则；不设阈值，用规则的默认值，报告里列出测到的数和阈值
 [tool.test-quality.rules.tests-coverage]
-# 与 `python -m unittest discover -s tests/fast -t .` 找测试的方式相同
-start_dir = "tests/fast"
-top_dir = "."
-pattern = "test_*.py"
+# fast_report.py 用 coverage 跑与 CI 相同的 `python -m pytest tests/fast` 量覆盖率，这里只设记哪些文件夹的行
 source = ["Script"]
 
 [tool.test-quality.rules.tests-assertions]
