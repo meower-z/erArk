@@ -12,7 +12,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from types import ModuleType
 
@@ -94,7 +94,7 @@ class UiImportBlocker(importlib.abc.MetaPathFinder):
 def run_ui_free(
     snippet: str,
     *,
-    boot: bool = False,
+    boot: bool | Collection[Callable[[], None]] = False,
     blocked: frozenset[str] = BLOCKED,
     allowed: frozenset[str] = frozenset(),
     timeout: float = 300,
@@ -104,7 +104,8 @@ def run_ui_free(
     子进程非零退出时抛出 RuntimeError，错误消息包含退出码与按 UTF-8 解码的标准错误输出。
     Keyword arguments:
     snippet -- str，在子进程中执行的 Python 代码片段，可通过全局字典 payload 回传结果
-    boot -- bool，是否在安装拦截器后调用 boot_backend 初始化配置与空内核状态，默认 False
+    boot -- 安装拦截器后是否调用 boot_backend 初始化配置与空内核状态：True 载入全部配置表，
+            game_config.LOADERS 中载入函数的集合只载入这些表，默认 False 不启动
     blocked -- frozenset[str]，受拦截的模块根名集合，默认 BLOCKED
     allowed -- frozenset[str]，按精确全名放行的模块集合，默认 frozenset()
     timeout -- float，子进程超时秒数，默认 300
@@ -113,7 +114,11 @@ def run_ui_free(
     """
     request = {
         "snippet": snippet,
-        "boot": boot,
+        "boot": (
+            boot
+            if isinstance(boot, bool)
+            else sorted(loader.__name__ for loader in boot)
+        ),
         "blocked": sorted(blocked),
         "allowed": sorted(allowed),
     }
@@ -134,15 +139,23 @@ def run_ui_free(
     return ChildRun(report["payload"], report["attempted"], report["loaded"])
 
 
-def boot_backend() -> None:
-    """依次初始化基础配置与游戏配置数据，并将内核状态重置为时钟为 0 的空 GameState。"""
+def boot_backend(tables: list[str] | None = None) -> None:
+    """
+    依次初始化基础配置与游戏配置数据，并将内核状态重置为时钟为 0 的空 GameState。
+    Keyword arguments:
+    tables -- list[str] | None，要载入的 game_config 载入函数名，None 时载入全部配置表
+    """
     from Script.Config import normal_config
 
     normal_config.init_normal_config()
     from Script.Config import game_config
     from Script.Kernel import core
 
-    game_config.init()
+    game_config.init(
+        None
+        if tables is None
+        else [getattr(game_config, name) for name in tables]
+    )
     core.reset_state(core.GameState(0, {}, {}))
 
 
@@ -151,7 +164,7 @@ def child_main() -> None:
     子进程入口函数。
     函数从标准输入读取纯 ASCII JSON 请求，并将标准错误重包装为 UTF-8。
     函数复制文件描述符 1 作为结果通道，再将文件描述符 1 与标准输出重定向至标准错误。
-    函数在 sys.meta_path 首位安装拦截器，按需调用 boot_backend 后执行代码片段。
+    函数在 sys.meta_path 首位安装拦截器，按请求的 boot 调用 boot_backend 后执行代码片段。
     执行结束后，函数将包含 payload、attempted 与 loaded 的纯 ASCII JSON 写入结果通道。
     """
     request = json.loads(sys.stdin.buffer.read().decode("ascii"))
@@ -165,8 +178,9 @@ def child_main() -> None:
         frozenset(request["blocked"]), frozenset(request["allowed"])
     )
     sys.meta_path.insert(0, blocker)
-    if request["boot"]:
-        boot_backend()
+    boot = request["boot"]
+    if boot is not False:
+        boot_backend(None if boot is True else boot)
     payload: dict[str, object] = {}
     exec(
         compile(request["snippet"], "<ui-free snippet>", "exec"),

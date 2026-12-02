@@ -8,7 +8,7 @@
 
 from unittest import mock
 
-from Script.Config import game_config
+from Script.Config import game_config, map_config
 from Script.Core import constant, game_type, get_text
 from Script.Design import map_handle, second_behavior
 from Script.Kernel import core
@@ -118,7 +118,7 @@ def leg(
     """
     start = map_handle.get_map_system_path_str_for_list(CORRIDOR)
     end = map_handle.get_map_system_path_str_for_list(target)
-    step, minutes = map_handle.scene_path_edge[start][end]
+    step, minutes = map_config.scene_path_edge()[start][end]
     return {
         "behavior_id": behavior_id,
         "minutes": minutes,
