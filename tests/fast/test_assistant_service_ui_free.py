@@ -49,7 +49,8 @@ with working.based_on(core.state()):
         relations.assistant_services.set(cid, attr_calculation.get_assistant_services_zero())
         relations.favorability.set(cid, {0: 0})
         chara_abilities.zero_tables(cid)
-        roster.add(cid)
+        if cid:
+            roster.add(cid)
     chara_life.dormitory.set(1, home)
     chara_abilities.talent(4)[101] = 1
     aim(4, 4)

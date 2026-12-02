@@ -234,14 +234,13 @@ class LegacySaveTest(RosterCase):
     """验证版本 29 存档升至版本 30 丢弃名册、损坏存档被拒绝以及读档修复旧外交官。"""
 
     def setUp(self) -> None:
-        """将存档目录切到临时目录并清空事件列表，把 0 号玩家加入名册并初始化国家数据，模板表只留一个合成模板。"""
+        """将存档目录切到临时目录并清空事件列表，初始化国家数据，模板表只留一个合成模板。"""
         super().setUp()
         self.enterContext(npc_templates.only(npc_templates.template()))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
         self.enterContext(mock.patch.object(core, "_events", []))
         with kernel_data.writing():
-            roster.add(0)
             country.fill()
 
     def write_v29(self, change: Callable[[dict[str, Any]], object]) -> None:

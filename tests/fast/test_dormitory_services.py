@@ -263,7 +263,6 @@ class RoomServiceTest(DormitoryCase):
         self.assertEqual(rooms.room_name(""), "暂无")
         self.assertEqual(rooms.room_name(self.paths[0]), "宿舍101房")
         self.assertEqual(rooms.room_name(os.sep.join(["甲", "乙"])), "乙")
-        put(roster.add, 0)
         self.assertEqual(rooms.selectable_ids(), [4, 3, 2, 1])
         self.assertTrue(rooms.can_change_room(1))
         self.assertFalse(rooms.can_change_room(0))

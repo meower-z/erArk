@@ -194,7 +194,7 @@ class LoadTest(FastTestCase):
                     self.assertTrue(tallies.recorded(tallies.AROMATHERAPY))
 
     def test_clean_load_changes_nothing(self) -> None:
-        """准备完整局内状态（含次数为 0、玩家在编、名册与检修地点），断言读档后状态不变"""
+        """准备完整局内状态（含次数为 0、名册与检修地点），断言读档后状态不变"""
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
         with kernel_data.writing():
@@ -207,14 +207,13 @@ class LoadTest(FastTestCase):
             tallies.add(tallies.AROMATHERAPY, -2)
             warehouse.add(1, 300)
             basement.update_work_people()
-            roster.add(0)
             office = ["中枢", "博士办公室"]
             maintenance.set_place(
                 2, map_handle.get_map_system_path_str_for_list(office)
             )
         before = core.state()
         self.assertEqual(tallies_table()[tallies.AROMATHERAPY], 0)
-        self.assertIn(0, roster.active())
+        self.assertNotIn(0, roster.active())
         self.load()
         self.assertEqual(core.state(), before)
 

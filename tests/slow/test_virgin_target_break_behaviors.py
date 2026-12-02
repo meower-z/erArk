@@ -52,9 +52,7 @@ class VirginTargetBreakBehaviorsTest(SlowTestCase):
 
         self.pl = identity.of(0)
         self.walk(["中枢", "博士办公室"])
-        # 干员位置一览记住上次选的召集方式，只在第一次按
-        self.summon(KALTSIT_ID, ("召集到自己当前位置",))
-        self.summon(AMIYA_ID, ())
+        self.summon_all(KALTSIT_ID, AMIYA_ID)
         for item_id in TOOL_ITEM_LIST:
             kernel_data.put(inventory.set_item, self.pl.cid, item_id, 1)
         aim(self.pl.cid, AMIYA_ID)
@@ -63,32 +61,33 @@ class VirginTargetBreakBehaviorsTest(SlowTestCase):
             handle_premise.handle_group_sex_mode_on(0), "进入了群交"
         )
 
-    def summon(self, chara_id: int, mode: tuple) -> None:
+    def summon_all(self, *chara_ids: int) -> None:
         """
-        在干员位置一览里召集干员到博士身边，等她走到
+        在干员位置一览里一次召集多名干员到博士身边，等她们同时在场后再补满好感与信赖
         Keyword arguments:
-        chara_id -- 角色id
-        mode -- 召集干员前先按下的召集方式按钮
+        chara_ids -- 待召集的角色id
         Return arguments:
         无
         """
         from Script.Modules.domains import relations
         from Script.Core import constant
 
-        chara = identity.of(chara_id)
-        self.world.player.press(*mode, chara.name, "返回")
+        names = tuple(identity.of(cid).name for cid in chara_ids)
+        self.world.player.press("召集到自己当前位置", *names, "返回")
         self.instruct(constant.Instruct.ALL_NPC_POSITION)
         self.show_panel()
         self.world.player.check_done()
         arrived = self.wait_until(
-            lambda: activity.position(chara_id)
-            == activity.position(self.pl.cid),
+            lambda: all(
+                activity.position(cid) == activity.position(self.pl.cid)
+                for cid in chara_ids
+            ),
             120,
         )
-        self.assertTrue(arrived, f"{chara.name} 走到了博士身边")
-        # 好感与信赖的上限，日常互动能攒到，够邀请群交的判定
-        kernel_data.put(relations.favorability.set_item, chara_id, 0, 100000)
-        kernel_data.put(relations.trust.set, chara_id, 300)
+        self.assertTrue(arrived, f"{'、'.join(names)} 未同时走到博士身边")
+        for cid in chara_ids:
+            kernel_data.put(relations.favorability.set_item, cid, 0, 100000)
+            kernel_data.put(relations.trust.set, cid, 300)
 
     def break_parts(self, behavior_id: str) -> set:
         """

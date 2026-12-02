@@ -303,7 +303,6 @@ class TeamViewTest(CommissionCase):
         put(chara_life.work_type.set, 3, 22)
         put(chara_profile.chara_setting.set, 2, {2: 1})
         put(relations.father_id.set, 1, 0)
-        put(roster.add, 0)
 
         def ids(**fields: Any) -> list[int]:
             return team_view.candidates(team_view.RosterView(**fields), [3])

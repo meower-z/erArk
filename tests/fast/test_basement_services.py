@@ -13,7 +13,7 @@ from Script.Design import game_time, map_handle
 from Script.Modules.domains import body_manage, chara_life
 from Script.Modules.domains import chara_profile, commission, facility, flags
 from Script.Modules.domains import maintenance, prison, recruit, relations
-from Script.Modules.domains import roster, visitor, wardrobe, warehouse, work
+from Script.Modules.domains import visitor, wardrobe, warehouse, work
 from Script.Modules.gameplay_resolution import (
     basement_overview_service as overview,
 )
@@ -253,7 +253,6 @@ class OperatorListTest(BasementCase):
 
     def test_filters(self) -> None:
         """验证工作、陷落、女儿、访客与收藏五项筛选条件的过滤结果。"""
-        put(roster.add, 0)
         put(chara_life.work_type.set, 1, 21)
         put(relations.father_id.set, 2, 0)
         put(flags.set, 3, vistor=1)
@@ -327,7 +326,6 @@ class OperatorListTest(BasementCase):
             [roster_view.equipment_label(c) for c in (1, 2, 3)],
             [("正常", "standard"), ("损坏", "red"), ("完美", "spring_green")],
         )
-        put(roster.add, 0)
         self.assertEqual(roster_view.operator_ids(), [1, 2, 3])
 
 

@@ -16,7 +16,7 @@ from Script.Core import game_type, save_handle
 from Script.Design import character_handle
 from Script.Kernel import core
 from Script.Modules.domains import country, identity, npc_template
-from Script.Modules.domains import playthrough, roster
+from Script.Modules.domains import playthrough
 from Script.Modules.save_load import index
 from tests import kernel_data, legacy_save, npc_templates
 from tests.fast.base import FastTestCase
@@ -49,7 +49,7 @@ class NpcTemplateTest(FastTestCase):
 
     def setUp(self) -> None:
         """
-        复原小世界，模板表只留一个合成模板，切到临时存档目录并清空内核事件列表，放入玩家、名册、国家与周目设定
+        复原小世界，模板表只留一个合成模板，切到临时存档目录并清空内核事件列表，放入玩家、国家与周目设定
         """
         super().setUp()
         self.enterContext(npc_templates.only(npc_templates.template()))
@@ -57,7 +57,6 @@ class NpcTemplateTest(FastTestCase):
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
         self.enterContext(mock.patch.object(core, "_events", []))
         self.world.chara(0, "博士")
-        kernel_data.put(roster.set_active, {0})
         kernel_data.written(country.fill)
         kernel_data.written(playthrough.reset_difficulty_and_birth)
 

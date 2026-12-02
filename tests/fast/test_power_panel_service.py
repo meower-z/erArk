@@ -41,7 +41,8 @@ with working.based_on(core.state()):
     identity.put(identity.Identity(7, name="op"))
     facility.set_level(1, 3)
     for cid in (0, 7):
-        roster.add(cid)
+        if cid:
+            roster.add(cid)
         chara_life.work_type.set(cid, power.OPERATOR_WORK)
     power.set_plant(aux_reactors=3, clean=(0, 0, 0), batteries=(0, 0, 0),
                     main_operators=(7, 0, 0, 0))
@@ -90,9 +91,10 @@ class PowerPanelCase(FastTestCase):
         kernel_data.set_facility_level(1, value)
 
     def roster(self, *ids: int) -> None:
-        """将 ids 中的角色加入在编名册，并将各自岗位设为供能调控员（工作类型 11）。"""
+        """将 ids 中的非玩家角色加入在编名册，并将各自岗位设为供能调控员（工作类型 11）。"""
         for cid in ids:
-            roster.add(cid)
+            if cid:
+                roster.add(cid)
             chara_life.work_type.set(cid, power.OPERATOR_WORK)
 
 

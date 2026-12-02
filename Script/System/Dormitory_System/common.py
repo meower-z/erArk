@@ -406,7 +406,6 @@ def init_character_dormitory() -> None:
         for x in j
     }
     npc_count = 0
-    roster.discard(0)
     for character_id in roster.active():
         # 普通干员每两个人住一个房间
         if chara_life.dormitory(character_id) == "无":

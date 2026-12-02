@@ -301,15 +301,12 @@ def edit_player(key: int, value: int) -> str:
     elif key == 10:
         _open_facilities()
     elif key == 11:
-        roster.discard(0)
         for chara_id in roster.active():
             flags.reset(identity.of(chara_id).cid)
     elif key == 12:
-        roster.discard(0)
         for chara_id in roster.active():
             clothing.get_npc_cloth(chara_id)
     elif key == 13:
-        roster.discard(0)
         _reset_positions()
     elif key == 14:
         for i in range(len(recruit.lines())):
@@ -328,9 +325,8 @@ def edit_player(key: int, value: int) -> str:
 
 
 def _reset_entertainment() -> None:
-    """从在编名册移除主角并为其余在编干员重新分配娱乐活动。"""
+    """为在编干员重新分配娱乐活动。"""
     from Script.Design import handle_npc_ai
 
-    roster.discard(0)
     for chara_id in roster.active():
         handle_npc_ai.get_chara_entertainment(chara_id)

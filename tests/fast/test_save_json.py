@@ -63,7 +63,6 @@ class SaveJsonTest(FastTestCase):
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
         self.enterContext(mock.patch.object(core, "_events", []))
         self.world.chara(0, "博士")
-        kernel_data.put(roster.set_active, {0})
         kernel_data.written(country.fill)
         kernel_data.written(playthrough.reset_difficulty_and_birth)
 

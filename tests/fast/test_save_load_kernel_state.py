@@ -184,7 +184,6 @@ class KernelStateTest(FastTestCase):
         身份表（identity.characters）在最前保留存档时的角色顺序与内容，末尾追加读档补上的模板角色
         """
         self.world.chara(0, "博士")
-        kernel_data.put(roster.set_active, {0})
         kernel_data.written(country.fill)
         kernel_data.written(playthrough.reset_difficulty_and_birth)
         kernel_data.set_world(
@@ -277,7 +276,7 @@ class KernelStateTest(FastTestCase):
                 {
                     "ticked": clock,
                     "settled_day": clock // 1440,
-                    roster.ACTIVE: (0, 1, 2),
+                    roster.ACTIVE: (1, 2),
                     identity.KEY: core.value(core.state(), None, identity.KEY),
                 },
             )
@@ -334,7 +333,6 @@ class KernelStateTest(FastTestCase):
         3 级待开放设施仍未开放
         """
         self.world.chara(0, "博士")
-        kernel_data.put(roster.set_active, {0})
         kernel_data.written(country.fill)
         name = game_config.config_facility[DORMITORY].name
         effects = game_config.config_facility_effect_data[name]
@@ -373,7 +371,7 @@ class KernelStateTest(FastTestCase):
             soft_tem,
             collect_reset=False,
         )
-        kernel_data.put(roster.set_active, {0, soft_cid})
+        kernel_data.put(roster.set_active, {soft_cid})
         kernel_data.written(country.fill)
         kernel_data.written(playthrough.reset_difficulty_and_birth)
         save_handle.establish_save(SAVE_ID)

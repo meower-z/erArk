@@ -12,7 +12,7 @@
 """
 
 from Script.Design import basement
-from Script.Modules.domains import chara_life, roster, work
+from Script.Modules.domains import chara_life, work
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import upgrade
 from Script.Modules.save_load.legacy_pickle import LegacyObject
@@ -53,8 +53,7 @@ class WorkRostersTest(FastTestCase):
         return bool(run())
 
     def test_rosters_derive_from_jobs(self) -> None:
-        """岗位名册按角色id升序且无人岗为空，在岗 5 人，刷新后监狱长是 4 号，0 号玩家在编且为 71 岗时不入名册"""
-        kernel_data.put(roster.add, 0)
+        """岗位名册按角色id升序且无人岗为空，在岗 5 人，刷新后监狱长是 4 号，0 号玩家设 71 岗时不入名册"""
         kernel_data.put(chara_life.work_type.set, 0, work.HR_WORK)
         self.assertEqual(work.rosters(), ROSTERS)
         self.assertEqual(work.roster(work.HR_WORK), (1, 3, 6))

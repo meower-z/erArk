@@ -237,7 +237,6 @@ def update_work_people() -> None:
     for kind in production.KINDS:
         production.release_mains(kind)
 
-    roster.discard(0)
     for chara_id in roster.active_sorted():
         work_type = chara_life.work_type(chara_id)
 
@@ -263,9 +262,7 @@ def library_reader_count() -> int:
     int -- 在图书馆里的干员数（不含玩家）
     """
     return sum(
-        1
-        for id in roster.active() - {0}
-        if handle_premise.handle_in_library(id)
+        1 for id in roster.active() if handle_premise.handle_in_library(id)
     )
 
 
