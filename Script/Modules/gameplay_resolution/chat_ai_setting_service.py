@@ -15,9 +15,6 @@ from dataclasses import dataclass
 from types import FunctionType
 from typing import Any
 
-import openai
-from google import genai
-
 from Script.Config import game_config, normal_config
 from Script.Core import get_text
 
@@ -299,6 +296,8 @@ def make_client(key_type: str) -> Any:
         return None
     api_key = ai_setting.ai_chat_api_key[key_type]
     if key_type in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY"):
+        import openai
+
         client = openai.OpenAI(api_key=api_key)
         if key_type == "DEEPSEEK_API_KEY":
             client = client.with_options(base_url="https://api.deepseek.com")
@@ -313,6 +312,8 @@ def make_client(key_type: str) -> Any:
                 )
             )
         return client
+    from google import genai
+
     api_version = "v1alpha" if setting_of(12) == 1 else None
     base_url = ai_setting.now_ai_chat_base_url if setting_of(10) == 1 else None
     if api_version or base_url:

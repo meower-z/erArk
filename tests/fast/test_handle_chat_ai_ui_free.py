@@ -8,6 +8,7 @@
 
 from typing import Any, cast
 
+from Script.Config import game_config
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT
 from tests.fast.test_ejaculation_services import imports_in
@@ -16,8 +17,9 @@ from tests.ui_free_subprocess import run_ui_free
 CHILD_RUN = """
 import os
 import socket
+import sys
 import tempfile
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Kernel import core
@@ -117,9 +119,16 @@ def settle(result):
     log.append(["settle", dict(result)])
     raise Settled
 
-mock.patch.object(hca.openai, "OpenAI", OpenAI).start()
-mock.patch.object(hca.openai, "DefaultHttpxClient", lambda proxy: f"httpx:{proxy}").start()
-mock.patch.object(hca.genai, "Client", Client).start()
+def sdk(name, **attrs):
+    module = ModuleType(name)
+    module.__dict__.update(attrs)
+    return module
+
+sys.modules["openai"] = sdk("openai", OpenAI=OpenAI, DefaultHttpxClient=lambda proxy: f"httpx:{proxy}")
+sys.modules["google.genai"] = sdk("google.genai", Client=Client, types=SimpleNamespace(
+    HttpOptions=lambda *, api_version, base_url: SimpleNamespace(api_version=api_version, base_url=base_url),
+    GenerateContentConfig=lambda *, system_instruction: SimpleNamespace(system_instruction=system_instruction),
+))
 BASE = {1: 1, 2: 1, 3: 1, 4: 1, 5: "m-test", 7: 0, 8: 1, 9: 0, 10: 0, 11: 0, 12: 0, 13: 0, 14: 0}
 KEYS = {"OPENAI_API_KEY": "k-o", "GEMINI_API_KEY": "k-g", "DEEPSEEK_API_KEY": "k-d"}
 DIRECT = "time:7\\ntired:3\\nrelationship:4\\ncharacter_state:9,25\\nexperience:81\\n"
@@ -201,6 +210,15 @@ FIELDS = (
     "text",
 )
 """ DirectModeResult 的六个固定字段名元组 """
+TABLES = {
+    game_config.load_race,
+    game_config.load_birthplace,
+    game_config.load_nation,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_ai_chat_send_data,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
 
 
 def result(*values: object) -> Any:
@@ -227,7 +245,7 @@ class ChatAiUiFreeTest(FastTestCase):
     def setUpClass(cls) -> None:
         """启动一次无界面子进程并缓存全部 25 组用例结果。"""
         super().setUpClass()
-        cls.child = run_ui_free(CHILD_RUN, boot=True)
+        cls.child = run_ui_free(CHILD_RUN, boot=TABLES)
         cls.cases = cast(dict[str, dict[str, Any]], cls.child.payload["cases"])
 
     def case(self, name: str) -> tuple[Any, list[Any], Any]:

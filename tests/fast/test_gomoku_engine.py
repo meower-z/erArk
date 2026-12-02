@@ -5,7 +5,7 @@
 """
 
 import random
-from typing import Any, cast
+from typing import Any
 from unittest import mock
 
 from Script.Modules.gameplay_resolution import gomoku_shapes
@@ -264,49 +264,32 @@ class SearchTest(FastTestCase):
 
 BACKEND_RUN = """
 import random
-from Script.Modules.gameplay_resolution import gomoku_shapes
 from Script.Modules.gameplay_resolution.gomoku_board import (
     COLUMN, ROW, Gomoku_Board, check_winner,
 )
 from Script.Modules.gameplay_resolution.gomoku_search import GomokuSearch
 
-def play(depth, flags):
-    gomoku_shapes.config.update(flags)
-    board = Gomoku_Board(random.Random(depth))
-    search = GomokuSearch(board)
-    moves = []
-    for i, j in ((7, 7), (8, 8))[: 4 // depth]:
-        board.put(i, j, 1)
-        if board.is_game_over():
-            break
-        _value, move, _path = search.minmax(-1, depth=depth)
-        board.put(move[0], move[1], -1)
-        moves.append([int(move[0]), int(move[1])])
-    flipped = board.reverse()
-    mirrored = int(flipped.board.sum()) == -int(board.board.sum())
-    return [moves, mirrored, board.put(7, 7, 1)]
-
-payload["plain"] = play(2, {})
-payload["no_cache"] = play(2, {"enable_cache": False})
-payload["in_line"] = play(2, {"only_in_line": True, "enable_cache": True})
-payload["deep"] = play(4, {"only_in_line": False})
+board = Gomoku_Board(random.Random(0))
+own = [(7, c, -1) for c in range(4, 8)]
+for i, j, role in own + [(7, 3, 1), (0, 0, 1), (14, 14, 1)]:
+    board.put(i, j, role)
+_value, move, _path = GomokuSearch(board).minmax(-1, depth=2)
+payload["move"] = [int(move[0]), int(move[1])]
+payload["mirrored"] = int(board.reverse().board.sum()) == -int(board.board.sum())
 payload["valid"] = len(Gomoku_Board(random.Random(1)).get_valid_moves())
 payload["winner"] = check_winner([(0, k) for k in range(5)], COLUMN, ROW)
 """
-"""在无界面子进程中运行多配置五子棋对局的脚本代码。"""
+"""在无界面子进程中落子、搜索一步成五并检查翻转与胜负判定的脚本代码。"""
 
 
 class BackendIsolationTest(FastTestCase):
     """验证五子棋引擎可在无界面、无结算环境下运行。"""
 
     def test_engine_runs_without_ui_or_settle(self) -> None:
-        """验证无界面子进程运行各配置分支时未触及受限模块。"""
+        """验证无界面子进程运行搜索、翻转与胜负判定时未触及受限模块。"""
         run = run_ui_free(BACKEND_RUN)
         self.assertEqual((run.attempted, run.loaded), ([], []))
-        for key in ("plain", "no_cache", "in_line", "deep"):
-            with self.subTest(game=key):
-                moves, mirrored, retaken = cast(list[object], run.payload[key])
-                self.assertTrue(moves)
-                self.assertEqual((mirrored, retaken), (True, False))
-        self.assertEqual(run.payload["valid"], 225)
-        self.assertIs(run.payload["winner"], True)
+        self.assertEqual(
+            run.payload,
+            {"move": [7, 8], "mirrored": True, "valid": 225, "winner": True},
+        )

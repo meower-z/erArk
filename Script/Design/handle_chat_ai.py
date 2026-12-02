@@ -10,9 +10,6 @@ from types import FunctionType
 from Script.Core import get_text, constant
 from Script.Config import game_config, normal_config
 from Script.Design import handle_premise, attr_calculation, game_time, attr_text
-import openai
-from google import genai
-from google.genai import types as genai_types
 import os
 import re
 from collections.abc import Callable, Iterable, Iterator
@@ -748,7 +745,8 @@ def text_ai(
 
     # 调用OpenAI
     if now_key_type == "OPENAI_API_KEY" or now_key_type == "DEEPSEEK_API_KEY":
-        # 创建client
+        import openai
+
         client = openai.OpenAI(api_key=API_KEY)
         # deepseek则调整base_url
         if now_key_type == "DEEPSEEK_API_KEY":
@@ -800,6 +798,8 @@ def text_ai(
             ai_gererate_text = ""
     # 调用Gemini
     else:
+        from google import genai
+
         # 构建http_options参数
         api_version_val = (
             "v1alpha"
@@ -828,7 +828,7 @@ def text_ai(
                 gemini_stream = gemini_client.models.generate_content_stream(
                     model=model,
                     contents=user_prompt,
-                    config=genai_types.GenerateContentConfig(
+                    config=genai.types.GenerateContentConfig(
                         system_instruction=system_promote
                     ),
                 )
@@ -844,7 +844,7 @@ def text_ai(
                 gemini_response = gemini_client.models.generate_content(
                     model=model,
                     contents=user_prompt,
-                    config=genai_types.GenerateContentConfig(
+                    config=genai.types.GenerateContentConfig(
                         system_instruction=system_promote
                     ),
                 )
