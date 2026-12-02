@@ -3,7 +3,7 @@
 ========================
 本模块启动无界面子进程，放行 Script.Settle 并保留其余默认拦截项。
 子进程分别构造周日与周一状态，调用 past_day_settle.update_new_day 完成跨天结算。
-用例验证运行期间未触碰受拦截模块，并核对两天结算的提示记录、访客入编与食物数量。
+用例验证运行期间未触碰受拦截模块，并核对两天结算的提示、剧情包与数值包记录、访客入编与食物数量。
 """
 
 from Script.Config import game_config
@@ -20,7 +20,7 @@ from Script.Modules.domains import chara_life, country, facility, identity
 from Script.Modules.domains import inventory, location, npc_template
 from Script.Modules.domains import physical_exam, relations, roster, visitor
 from Script.Modules.domains import warehouse
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
 from Script.Settle import past_day_settle
 from Script.System.Cooking_System import cooking
 from Script.System.Education_System import semester_handle
@@ -30,6 +30,12 @@ from tests.world import DEFAULT_SCENE, start_time
 map_config.init_map_data(edges=False)
 events = []
 ui_hooks.on_notice(lambda text, **options: events.append([text, options]))
+def packet(kind, pieces):
+    for one in pieces:
+        options = {"style": one.style, "use_text_width": one.use_text_width}
+        events.append([one.text, {"packet": kind, **options}])
+narrative_hooks.on_story(lambda p: packet("notice", p.notice))
+narrative_hooks.on_summary(lambda p: packet("summary", p.pieces))
 opened = game_config.config_facility_open
 rooms = sorted(cid for cid in opened if 2000 < cid < 2100)
 guest = opened[min(cid for cid, row in opened.items() if row.NPC_id)].NPC_id
@@ -86,27 +92,28 @@ payload["monday"] = new_day(0, 0, [])
 """
 """
 在无界面子进程中执行的测试代码片段。
-片段初始化地图并登记 ui_hooks.on_notice 回调以记录提示事件。
+片段初始化地图并登记提示、剧情包与数值包回调，把各片段连同包种类记为事件。
 内部辅助函数 new_day 按指定星期、食物过期开关与成绩单列表重建时钟、三名测试角色、设施、国家与库存状态。
 该函数在打桩 semester_handle.settle_semester_change 后调用 past_day_settle.update_new_day。
 片段分别执行周日与周一两日结算，将访客编号与两日结果写入 payload。
 """
 
 
-def notice(text: str, style: str | None = None) -> list[object]:
+def packet(kind: str, text: str, style: str | None = None) -> list[object]:
     """
-    构造一条预期的提示记录项，固定 use_text_width 为 True。
+    构造一条预期的叙事包片段记录项，固定 use_text_width 为 True。
     Keyword arguments:
-    text -- str，预期的提示文本
-    style -- str | None，预期的文本样式名，默认为 None
+    kind -- str，包种类，"notice" 为纯提示剧情包，"summary" 为数值包
+    text -- str，预期的片段文本
+    style -- str | None，预期的片段样式名，默认为 None
     Return arguments:
-    list[object] -- 形如 [text, {"style": style, "use_text_width": True}] 的记录项
+    list[object] -- 形如 [text, {"packet": kind, "style": style, "use_text_width": True}] 的记录项
     """
-    return [text, {"style": style, "use_text_width": True}]
+    return [text, {"packet": kind, "style": style, "use_text_width": True}]
 
 
-START = notice("\n已过24点，开始结算各种数据\n\n")
-"""update_new_day 开头预期发出的跨天开始提示记录项。"""
+START = packet("summary", "\n已过24点，开始结算各种数据\n\n")
+"""update_new_day 开头预期发出的跨天开始数值包记录项。"""
 
 
 TABLES = {
@@ -173,7 +180,7 @@ class PastDaySettleUiFreeTest(FastTestCase):
     def test_sunday_notices_and_arrival(self) -> None:
         """
         验证子进程的周日结算结果为星期 6。
-        断言前三条事件依次为开始提示、玩家 1 个过期食物提示与金色（gold_enrod）学期成绩单提示。
+        断言前三条事件依次为开始数值包、玩家 1 个过期食物数值包与金色（gold_enrod）学期成绩单纯提示剧情包。
         断言结算后在编名单为 [1, guest]、访客列表为 [guest]，且玩家与角色 1 的剩余食物数均为 0。
         Return arguments:
         None -- 无返回值
@@ -186,8 +193,9 @@ class PastDaySettleUiFreeTest(FastTestCase):
             day["events"][:3],
             [
                 START,
-                notice("你持有的1个食物因过期变质而自动丢弃了\n"),
-                notice(
+                packet("summary", "你持有的1个食物因过期变质而自动丢弃了\n"),
+                packet(
+                    "notice",
                     "\n【学期结束】c1的成绩单出来了，"
                     "可以用「检查成绩单」指令查看\n",
                     "gold_enrod",
@@ -201,7 +209,7 @@ class PastDaySettleUiFreeTest(FastTestCase):
 
     def test_monday_keeps_food_when_setting_off(self) -> None:
         """
-        验证子进程的周一结算结果为星期 0，且首条事件为开始提示。
+        验证子进程的周一结算结果为星期 0，且首条事件为开始数值包。
         断言结算事件不含食物或学期相关提示，且包含每周助理轮换抽签提示。
         断言玩家与角色 1 的剩余食物数保持为 [1, 2]。
         Return arguments:

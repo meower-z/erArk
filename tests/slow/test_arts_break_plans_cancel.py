@@ -35,26 +35,34 @@ class ArtsBreakPlansCancelTest(SlowTestCase):
 
     def _count_breaks(self) -> list[str]:
         """
-        从此刻起记下画出的技艺中断提示
+        从此刻起记下发出的技艺中断剧情提示
         Return arguments:
-        list -- 画出的提示，按画出的顺序追加
+        list -- 发出的提示，按发出的顺序追加
         """
-        from Script.UI.Moudle import draw
+        from Script.Modules.gameplay_resolution import narrative_hooks
+        from Script.Protocol.narrative_payloads import StoryPayload, Text
 
         shown: list[str] = []
-        original = draw.NormalDraw.draw
 
-        def record(self: draw.NormalDraw) -> None:
+        def record(payload: StoryPayload) -> None:
             """
-            画出 NormalDraw 时记下技艺中断的提示，再照常画
+            发出剧情载荷时记下含技艺中断提示的片段
             Keyword arguments:
-            self -- 绘制对象
+            payload -- 剧情载荷
             """
-            if BREAK_TEXT in str(getattr(self, "text", "")):
-                shown.append(str(self.text))
-            original(self)
+            text = "".join(
+                piece.text
+                for piece in payload.notice
+                if isinstance(piece, Text)
+            )
+            if BREAK_TEXT in text:
+                shown.append(text)
 
-        patcher = mock.patch.object(draw.NormalDraw, "draw", record)
+        patcher = mock.patch.object(
+            narrative_hooks,
+            "_stories",
+            [record, *narrative_hooks._stories],
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
         return shown

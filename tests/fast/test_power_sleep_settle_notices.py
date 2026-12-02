@@ -1,24 +1,23 @@
 """
-动力与睡眠结算提示经 ui_hooks 发出的测试
-========================================
-- 提示发出（PowerSleepNoticeTest）：验证 power_settle 与 sleep_settle 经 ui_hooks 发出各结算提示参数。
-- Tk 回调绘制（TkPowerSleepNoticeTest）：验证已登记的 Tk 提示回调以预期绘制类、文本、宽度与样式绘制上述提示。
+动力与睡眠结算的数值包测试
+==========================
+PowerSleepSummaryTest 验证 power_settle 与 sleep_settle 把结算报幕、动力日报、人力发电、理智成长、
+自动存档小贴士与精液转化说明作为按文本宽度折行的数值包发出，且不发出旧提示与剧情包。
 """
 
 import functools
 from collections.abc import Callable
-from typing import NamedTuple
 from unittest import mock
 
-from Script.Config import game_config, normal_config
+from Script.Config import game_config
 from Script.Core import save_handle
 from Script.Kernel import core
 from Script.Modules.domains import activity, h_meters, needs, player_ability
 from Script.Modules.domains import power_supply
-from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
+from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import working
+from Script.Protocol.narrative_payloads import SummaryPayload, Text
 from Script.Settle import power_settle, sleep_settle
-from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
 
 OPERATOR = 1
@@ -27,12 +26,15 @@ POWER = 12.34
 """人力发电测试中由模拟函数返回的电量值（12.34）。"""
 
 
-class Notice(NamedTuple):
-    """一条预期提示的参数记录，依次对应 ui_hooks.emit_notice 的 text、style 与 use_text_width。"""
-
-    text: str
-    style: str | None
-    use_text_width: bool
+def summary(text: str) -> SummaryPayload:
+    """
+    构造只含一段按文本宽度折行文本的数值载荷。
+    Keyword arguments:
+    text -- str，数值包文本
+    Return arguments:
+    SummaryPayload -- 预期的数值载荷
+    """
+    return SummaryPayload((Text(text, use_text_width=True),))
 
 
 def power_day(**changes: object) -> dict[str, object]:
@@ -119,8 +121,8 @@ POWER_REPORTS = (
 """三组 (日结算数据, 预期报告文本) 用例元组，分别对应有结余、燃料不足且仍缺电与蓄电池补足缺口。"""
 
 
-class PowerSleepNoticeTest(FastTestCase):
-    """验证 power_settle 与 sleep_settle 经 ui_hooks 发出提示参数的单元测试。"""
+class PowerSleepSummaryTest(FastTestCase):
+    """验证 power_settle 与 sleep_settle 把结算说明作为数值包发出的单元测试。"""
 
     def setUp(self) -> None:
         """创建玩家与测试干员、打开工作集，并模拟成就结算函数与存档函数 save_handle.establish_save。"""
@@ -134,32 +136,25 @@ class PowerSleepNoticeTest(FastTestCase):
             mock.patch.object(save_handle, "establish_save")
         )
 
-    def expect(self, run: Callable[[], object], notices: list[Notice]) -> None:
+    def expect(self, run: Callable[[], object], texts: list[str]) -> None:
         """
-        将 ui_hooks._notices 临时替换为单个模拟回调并执行 run，断言回调按顺序收到 notices 中的参数。
+        清空叙事记录后执行 run，断言按序收到 texts 对应的数值包，且没有剧情包与旧提示。
         Keyword arguments:
-        run -- Callable[[], object]，触发结算提示的无参可调用对象
-        notices -- list[Notice]，预期按顺序收到的提示参数列表
+        run -- Callable[[], object]，触发结算说明的无参可调用对象
+        texts -- list[str]，预期按顺序收到的数值包文本
         Return arguments:
         None -- 无返回值
         """
-        handler = mock.Mock()
-        with mock.patch.object(ui_hooks, "_notices", [handler]):
-            run()
-        self.assertEqual(
-            handler.call_args_list,
-            [
-                mock.call(
-                    n.text,
-                    style=n.style,
-                    use_text_width=n.use_text_width,
-                )
-                for n in notices
-            ],
-        )
+        for log in (self.world.summaries, self.world.stories):
+            log.clear()
+        self.world.notice_texts.clear()
+        run()
+        self.assertEqual(self.world.summaries, [summary(t) for t in texts])
+        self.assertEqual(self.world.stories, [])
+        self.assertEqual(self.world.notice_texts, [])
 
     def test_power_report_with_settled_text(self) -> None:
-        """验证三组日结算数据下 settle_power_system 发出不等待的动力结算报告并返回缺口比例与文本。"""
+        """验证三组日结算数据下 settle_power_system 不发出任何包，只返回缺口比例与动力结算文本。"""
         returned: list[object] = []
         for day, text in POWER_REPORTS:
             with (
@@ -168,25 +163,12 @@ class PowerSleepNoticeTest(FastTestCase):
             ):
                 self.expect(
                     lambda: returned.append(power_settle.settle_power_system()),
-                    [Notice(text, None, True)],
+                    [],
                 )
                 self.assertEqual(returned.pop(), (day["shortage_ratio"], text))
 
-    def test_power_report_silent_without_draw_flag(self) -> None:
-        """验证 draw_flag 为 False 时 settle_power_system 不发出提示且返回缺口比例与文本。"""
-        day, text = POWER_REPORTS[0]
-        returned: list[object] = []
-        with mock.patch.object(power_supply, "settle_day", return_value=day):
-            self.expect(
-                lambda: returned.append(
-                    power_settle.settle_power_system(draw_flag=False)
-                ),
-                [],
-            )
-        self.assertEqual(returned, [(0.0, text)])
-
-    def test_human_power_notice_by_climax(self) -> None:
-        """验证 store_power_by_human_power 按绝顶分支发出不等待的提示，并在 draw_flag 为 False 时静默。"""
+    def test_human_power_summary_by_climax(self) -> None:
+        """验证 store_power_by_human_power 按绝顶分支发出电量数值包，并在 draw_flag 为 False 时静默。"""
         tail = "性爱发电装置产生了 12.3 单位电量\n"
         self.enterContext(
             mock.patch.object(power_supply, "human_power", return_value=POWER)
@@ -202,7 +184,7 @@ class PowerSleepNoticeTest(FastTestCase):
                     functools.partial(
                         power_settle.store_power_by_human_power, degree, cid
                     ),
-                    [Notice(head + tail, None, True)],
+                    [head + tail],
                 )
         with self.subTest(draw_flag=False):
             self.expect(
@@ -212,15 +194,19 @@ class PowerSleepNoticeTest(FastTestCase):
                 [],
             )
 
-    def test_sleep_start_and_player_line_feed(self) -> None:
-        """验证 update_sleep 依次发出两条不等待的提示：按文本宽度的入睡提示与默认宽度的单换行提示。"""
-        self.expect(
-            sleep_settle.update_sleep,
-            [
-                Notice("\n博士入睡，开始结算各种数据\n", None, True),
-                Notice("\n", None, False),
-            ],
-        )
+    def test_sleep_intro_carries_sanity_growth(self) -> None:
+        """验证 update_sleep 只发一个数值包：理智消耗 49 时仅含入睡报幕，消耗 520 时报幕后接上限成长 10 点。"""
+        intro = "\n博士入睡，开始结算各种数据\n"
+        growth = "\n在刻苦的锻炼下，博士理智最大值成长了10点\n"
+        for cost, text, sanity_max in (
+            (49, intro, 1000),
+            (520, intro + growth, 1010),
+        ):
+            with self.subTest(cost=cost):
+                player_ability.set(0, today_sanity_point_cost=cost)
+                needs.set(0, sanity_max=1000)
+                self.expect(sleep_settle.update_sleep, [text])
+                self.assertEqual(needs.of(0)["sanity_max"], sanity_max)
 
     def test_autosave_tip_before_saving(self) -> None:
         """验证 update_save 发出含最小编号小贴士且不等待的自动存档提示，并以 "auto" 调用一次存档函数。"""
@@ -234,106 +220,38 @@ class PowerSleepNoticeTest(FastTestCase):
         self.expect(
             sleep_settle.update_save,
             [
-                Notice(
-                    "\n全部结算完毕，开始自动保存\n"
-                    f"\n请博士在保存时阅读今日的小贴士：\n\n  {tip}\n\n\n",
-                    None,
-                    True,
-                )
+                "\n全部结算完毕，开始自动保存\n"
+                f"\n请博士在保存时阅读今日的小贴士：\n\n  {tip}\n\n\n"
             ],
         )
         self.save.assert_called_once_with("auto")
 
-    def test_sanity_growth_notice(self) -> None:
-        """验证 sanity_point_grow 在理智消耗为 49 时静默，在消耗为 520 时上限增 10 并发出不等待的提示。"""
-        for cost, notices, sanity_max in (
-            (49, [], 1000),
-            (
-                520,
-                [
-                    Notice(
-                        "\n在刻苦的锻炼下，博士理智最大值成长了10点\n",
-                        None,
-                        True,
-                    )
-                ],
-                1010,
-            ),
+    def test_sanity_growth_text(self) -> None:
+        """验证 sanity_point_grow 在理智消耗为 49 时返回空串，在消耗为 520 时上限增 10 并返回成长说明，两者都不发包。"""
+        for cost, text, sanity_max in (
+            (49, "", 1000),
+            (520, "\n在刻苦的锻炼下，博士理智最大值成长了10点\n", 1010),
         ):
             with self.subTest(cost=cost):
                 player_ability.set(0, today_sanity_point_cost=cost)
                 needs.set(0, sanity_max=1000)
-                self.expect(sleep_settle.sanity_point_grow, notices)
+                self.assertEqual(sleep_settle.sanity_point_grow(), text)
+                self.assertEqual(self.world.summaries, [])
                 self.assertEqual(needs.of(0)["sanity_max"], sanity_max)
 
-    def test_semen_conversion_notice(self) -> None:
-        """验证 refresh_temp_semen_max 在睡眠 300 分钟时静默，在 480 分钟时按是否达上限发出精液转化提示。"""
+    def test_semen_conversion_summary(self) -> None:
+        """验证 refresh_temp_semen_max 在睡眠 300 分钟时静默，在 480 分钟时按是否达上限发出精液转化数值包。"""
         line = "\n在充足的睡眠下，今日未消耗的 100ml 精液转化为了 50ml 次日额外精液"
         for extra, duration, notices in (
             (0, 300, []),
-            (0, 480, [Notice(line + "\n", None, True)]),
+            (0, 480, [line + "\n"]),
             (
                 380,
                 480,
-                [
-                    Notice(
-                        line
-                        + "，额外精液量已达上限，并获得了为期一天的[浓厚精液]\n",
-                        None,
-                        True,
-                    )
-                ],
+                [line + "，额外精液量已达上限，并获得了为期一天的[浓厚精液]\n"],
             ),
         ):
             with self.subTest(extra=extra, duration=duration):
                 h_meters.set(0, semen=100, semen_max=100, extra_semen=extra)
                 activity.update_behavior(0, duration=duration)
                 self.expect(sleep_settle.refresh_temp_semen_max, notices)
-
-
-class TkPowerSleepNoticeTest(PowerSleepNoticeTest):
-    """沿用已登记的 Tk 提示回调重跑 PowerSleepNoticeTest 用例，验证各提示的绘制类、文本、宽度与样式。"""
-
-    def expect(self, run: Callable[[], object], notices: list[Notice]) -> None:
-        """
-        保留已登记的 Tk 提示回调并拦截 NormalDraw.draw 与 WaitDraw.draw，断言记录的绘制参数与 notices 一致。
-        Keyword arguments:
-        run -- Callable[[], object]，触发结算提示的无参可调用对象
-        notices -- list[Notice]，预期按顺序绘制的提示参数列表
-        Return arguments:
-        None -- 无返回值
-        """
-        drawn: list[tuple[str, str, float, str]] = []
-
-        def keep(now: draw.NormalDraw) -> None:
-            """
-            记录被拦截绘制对象的类名、文本、宽度与样式。
-            Keyword arguments:
-            now -- draw.NormalDraw，被调用 draw 的绘制对象
-            Return arguments:
-            None -- 无返回值
-            """
-            drawn.append((type(now).__name__, now.text, now.width, now.style))
-
-        with (
-            mock.patch.object(
-                draw.NormalDraw, "draw", autospec=True, side_effect=keep
-            ),
-            mock.patch.object(
-                draw.WaitDraw, "draw", autospec=True, side_effect=keep
-            ),
-        ):
-            run()
-        width = normal_config.config_normal.text_width
-        self.assertEqual(
-            drawn,
-            [
-                (
-                    "NormalDraw",
-                    n.text,
-                    width if n.use_text_width else 0,
-                    n.style or draw.NormalDraw.style,
-                )
-                for n in notices
-            ],
-        )
