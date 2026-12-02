@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING
 from tests.tk_session import _Session
 
 if TYPE_CHECKING:
-    from Script.Protocol import NarrativeOp, TextOp, ThreadedUiPort
+    from Script.Protocol import (
+        NarrativeOp,
+        NarrativePacket,
+        TextOp,
+        ThreadedUiPort,
+    )
 
 
 def narrate(s: _Session, *ops: "NarrativeOp", then: str = "") -> None:
@@ -18,6 +23,21 @@ def narrate(s: _Session, *ops: "NarrativeOp", then: str = "") -> None:
         for op in ops:
             port.emit_narrative(op)
         port.flush()
+        return getattr(port, then)() if then else None
+
+    s.backend(run)
+
+
+def publish(s: _Session, *packets: "NarrativePacket", then: str = "") -> None:
+    """在后台线程经 emit_story 与 emit_summary 按序重新发布叙事包，并可选执行后续端口方法。"""
+    from Script.Protocol import StoryPacket
+
+    def run(port: "ThreadedUiPort") -> object:
+        for packet in packets:
+            if isinstance(packet, StoryPacket):
+                port.emit_story(notice=packet.notice, story=packet.story)
+            else:
+                port.emit_summary(packet.ops)
         return getattr(port, then)() if then else None
 
     s.backend(run)

@@ -54,6 +54,8 @@ class Row:
     """该绘制行占用的垂直像素高度。"""
     visible: bool
     """该绘制行是否包含非空白可见内容。"""
+    tail: int = 0
+    """该绘制行末尾空白行占用的垂直像素高度。"""
 
 
 def _px(op: RenderOp) -> int:
@@ -68,6 +70,18 @@ def _px(op: RenderOp) -> int:
         case ButtonOp() | ImageButtonOp():
             return LINE_PX
     return 0
+
+
+def _tail(ops: Sequence[RenderOp]) -> int:
+    text = "".join(
+        _label(op) if _visible(op) else "\n" * _blank(op) for op in ops
+    )
+    rest = text[len(text.rstrip()) :]
+    return max(0, rest.count("\n") - 1) * LINE_PX
+
+
+def _blank(op: RenderOp) -> int:
+    return op.text.count("\n") if isinstance(op, TextOp) else 0
 
 
 def _visible(op: RenderOp) -> bool:
@@ -97,6 +111,8 @@ class FakeSurface:
     """最近一次 `show` 传入的翻页提示显示状态。"""
     gens: list[int] = field(default_factory=list)
     """历次调用 `settle` 记录的重绘代次编号列表。"""
+    drawn: list[tuple[RenderOp, ...]] = field(default_factory=list)
+    """历次调用 `draw` 传入的原样操作元组列表。"""
 
     def height(self) -> int | None:
         """返回当前模拟的可见页高像素或 None。"""
@@ -110,9 +126,22 @@ class FakeSurface:
         """判断未读标记 `p` 之后是否存在可见绘制行。"""
         return any(row.visible for row in self.rows[self.p :])
 
+    def body(self) -> int:
+        """返回未读行像素高度之和减去末尾空白行高度。"""
+        rows = self.rows[self.p :]
+        while rows and not rows[-1].visible:
+            rows = rows[:-1]
+        return sum(row.px for row in rows) - (rows[-1].tail if rows else 0)
+
     def measure(self, ops: Sequence[TextOp | ImageOp | ImageBatchOp]) -> int:
         """返回当前未读像素高度与候选操作高度之和。"""
         return self.span() + sum(_px(op) for op in ops)
+
+    def fit(self, ops: Sequence[NarrativeOp]) -> int:
+        """返回整块追加后不计末尾空白行的未读像素高度，不可见块不增加高度。"""
+        if not any(_visible(op) for op in ops):
+            return self.body()
+        return self.span() + sum(_px(op) for op in ops) - _tail(ops)
 
     def draw(self, ops: Sequence[RenderOp]) -> None:
         """模拟渲染操作、更新样式缩放后的行高并记录绘制日志。"""
@@ -120,10 +149,12 @@ class FakeSurface:
             if isinstance(op, StyleDefOp):
                 for row in self.rows:
                     row.px = row.px * op.size // LINE_PX
+        self.drawn.append(tuple(ops))
         label = "".join(_label(op) for op in ops)
         px = sum(_px(op) for op in ops)
         if px or any(_visible(op) for op in ops):
-            self.rows.append(Row(label, px, any(_visible(op) for op in ops)))
+            seen = any(_visible(op) for op in ops)
+            self.rows.append(Row(label, px, seen, _tail(ops) if seen else 0))
         self.log.append(f"draw {label}")
 
     def clear(self, target: ClearTarget) -> None:
