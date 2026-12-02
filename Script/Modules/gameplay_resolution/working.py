@@ -18,11 +18,13 @@ gameplay_resolution 的工作集：旧的命令式代码经它读写 GameState �
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from fractions import Fraction
-from types import MappingProxyType
 from typing import cast
 
 from Script.Kernel import core
+from Script.Modules.gameplay_resolution.working_values import (
+    frozen as _frozen,
+    same as same,
+)
 
 OFFSTAGE = "roster.offstage"
 """ 不在 GameState.characters 里的角色的数据：角色键到 {键: 值} """
@@ -51,43 +53,6 @@ def register(key: str, default: core.JSON, fold: Fold | None = None) -> None:
     if key in _keys or key == OFFSTAGE:
         raise RuntimeError(f"{key} is registered twice")
     _keys[key] = _Key(_frozen(default), fold)
-
-
-_ATOMS = frozenset((int, bool, float, str, Fraction, type(None)))
-""" same 里不用再往下比的值的类型 """
-
-
-def _frozen(value: core.JSON) -> core.JSON:
-    if type(value) in _ATOMS or type(value) is MappingProxyType:
-        return value
-    if isinstance(value, Mapping):
-        if set(map(type, value.values())) <= _ATOMS:
-            return MappingProxyType(dict(value))
-        return MappingProxyType({k: _frozen(v) for k, v in value.items()})
-    if isinstance(value, tuple | list):
-        return tuple(v if type(v) in _ATOMS else _frozen(v) for v in value)
-    raise TypeError(f"{value!r} is not JSON")
-
-
-def same(a: object, b: object) -> bool:
-    """
-    两个 JSON 值是否相同。映射要键、键的顺序与各项都相同。元组与列表要长度与各项都相同，元组和列表之间不区分。
-    其余值要类型与值都相同
-    Keyword arguments:
-    a -- 值
-    b -- 值
-    Return arguments:
-    bool -- 相同时为 True
-    """
-    if a is b:
-        return True
-    if type(a) is type(b) and type(a) in _ATOMS:
-        return a == b
-    if isinstance(a, Mapping) and isinstance(b, Mapping):
-        return list(a) == list(b) and all(same(a[k], b[k]) for k in a)
-    if isinstance(a, tuple | list) and isinstance(b, tuple | list):
-        return len(a) == len(b) and all(map(same, a, b))
-    return type(a) is type(b) and a == b
 
 
 def fold_all(key: str, old: core.JSON, ops: Sequence[core.JSON]) -> core.JSON:
@@ -227,22 +192,46 @@ class _Buffer:
 
     def effects(self, given: core.Effects = ()) -> core.Effects:
         game = self.game()
-        raw_offstage = core.value(game, None, OFFSTAGE)
-        offstage = dict(
-            cast(Mapping[str, Mapping[str, core.JSON]], raw_offstage or {})
-        )
-        parked: dict[str, dict[str, core.JSON]] = {}
-        for (who, key), hit in self.pending.items():
-            if who is not None and who not in game.characters:
-                parked.setdefault(who, dict(offstage.get(who, {})))[
-                    key
-                ] = hit.value
         moved: set[str] = set()
-        rewritten = [self._move(e, offstage, parked, moved) for e in given]
-        for who in self.forgotten:
-            offstage.pop(who, None)
-            parked.pop(who, None)
-        offstage.update(parked)
+        rewritten: core.Effects | list[core.Effect] = given
+        offstage_change: core.Effect | None = None
+        offstage_touched = (
+            bool(self.forgotten)
+            or any(
+                isinstance(e, core.AddCharacter | core.RemoveCharacter)
+                for e in given
+            )
+            or any(
+                who is not None and who not in game.characters
+                for who, _ in self.pending
+            )
+        )
+        if offstage_touched:
+            raw_offstage = core.value(game, None, OFFSTAGE)
+            raw = cast(
+                Mapping[str, Mapping[str, core.JSON]], raw_offstage or {}
+            )
+            offstage = dict(raw)
+            parked: dict[str, dict[str, core.JSON]] = {}
+            for (who, key), hit in self.pending.items():
+                if who is not None and who not in game.characters:
+                    parked.setdefault(who, dict(offstage.get(who, {})))[
+                        key
+                    ] = hit.value
+            rewritten = [self._move(e, offstage, parked, moved) for e in given]
+            for who in self.forgotten:
+                offstage.pop(who, None)
+                parked.pop(who, None)
+            offstage.update(parked)
+            touched = {*parked, *moved, *self.forgotten}
+            if list(offstage) != list(raw) or not all(
+                same(offstage.get(who), raw.get(who)) for who in touched
+            ):
+                offstage_change = core.StateChange(
+                    None, OFFSTAGE, raw_offstage, offstage
+                )
+        elif not self.pending:
+            return tuple(given)
         out: list[core.Effect] = []
         for (who, key), hit in self.pending.items():
             if who in moved or (who is not None and who not in game.characters):
@@ -251,12 +240,8 @@ class _Buffer:
                 out.append(core.StateChange(who, key, hit.raw, hit.value))
             else:
                 out.append(core.Change(who, key, "ops", tuple(hit.ops)))
-        raw = cast(Mapping[str, core.JSON], raw_offstage or {})
-        touched = {*parked, *moved, *self.forgotten}
-        if list(offstage) != list(raw) or not all(
-            same(offstage.get(who), raw.get(who)) for who in touched
-        ):
-            out.append(core.StateChange(None, OFFSTAGE, raw_offstage, offstage))
+        if offstage_change is not None:
+            out.append(offstage_change)
         return (*rewritten, *out)
 
 

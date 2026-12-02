@@ -11,7 +11,9 @@
 - 角色离开花名册再回来，数据还在。forget 丢掉 roster.offstage 里的一项。
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from dataclasses import replace
+from types import MappingProxyType
 from typing import Any, cast
 from unittest import mock
 
@@ -26,6 +28,28 @@ from tests.fast.kernel_toys import KernelTestCase, Toy, flag
 def _add(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     assert op == "add" and isinstance(old, int) and isinstance(operand, int)
     return old + operand
+
+
+class _CountingOffstage(Mapping[str, core.JSON]):
+    """记录整表遍历与键读取次数的离场映射"""
+
+    def __init__(self, data: Mapping[str, Mapping[str, core.JSON]]) -> None:
+        self._data: dict[str, Mapping[str, core.JSON]] = dict(data)
+        self.iterations = 0
+        self.lookups = 0
+        self.len_calls = 0
+
+    def __getitem__(self, key: str) -> core.JSON:
+        self.lookups += 1
+        return self._data[key]
+
+    def __iter__(self) -> Iterator[str]:
+        self.iterations += 1
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        self.len_calls += 1
+        return len(self._data)
 
 
 def game(
@@ -317,3 +341,136 @@ class WorkingTest(KernelTestCase):
         self.assertEqual(core.value(core.state(), "2", self.plain), "kept")
         offstage = core.value(core.state(), None, working.OFFSTAGE)
         self.assertEqual(dict(cast(Mapping[str, Any], offstage)), {})
+
+    def test_untouched_offstage_skips_copy_and_comparison(self) -> None:
+        """未改离场、无进出名册且无遗忘时，effects() 不遍历也不复制离场表"""
+        offstage = _CountingOffstage(
+            {"2": {self.plain: "parked"}, "3": {self.plain: "other"}}
+        )
+        start = game(0, {"1": 9}, {"1": {"go": True}})
+        data = dict(start.data)
+        data[working.OFFSTAGE] = offstage
+        state = replace(start, data=MappingProxyType(data))
+        given = (core.StateChange("1", "go", True, False),)
+        with working.based_on(state) as buffer:
+            self.assertEqual(buffer.effects(), ())
+            self.assertEqual(buffer.effects(given), given)
+            working.put("1", self.plain, 2)
+            working.change("1", self.count, "add", 3)
+            working.put(None, self.plain, "g")
+            effects = buffer.effects(given)
+        self.assertEqual(
+            (offstage.iterations, offstage.lookups, offstage.len_calls),
+            (0, 0, 0),
+        )
+        self.assertEqual(
+            effects,
+            (
+                *given,
+                core.StateChange("1", self.plain, None, 2),
+                core.Change("1", self.count, "ops", (("add", 3),)),
+                core.StateChange(None, self.plain, None, "g"),
+            ),
+        )
+
+    def test_untouched_step_keeps_offstage_mapping(self) -> None:
+        """单步结算未触碰离场表时，不发出离场变更并原样保留离场映射对象"""
+
+        @self.toy.event("Go", flag("go"))
+        def go(who: str) -> core.Effects:
+            working.put(who, self.plain, 2)
+            working.change(who, self.count, "add", 3)
+            working.put(None, self.plain, "g")
+            return (core.StateChange(who, "go", True, False),)
+
+        start = game(0, {"1": 9}, {"1": {"go": True}})
+        with working.based_on(start) as buffer:
+            working.put("2", self.plain, "parked")
+            working.put("3", self.plain, "other")
+            seed = buffer.effects()
+        self.run_world(core.preview(start, seed))
+        before_offstage = core.value(core.state(), None, working.OFFSTAGE)
+        core.step()
+        offstage_effects = [
+            e
+            for e in self.applied[-1]
+            if isinstance(e, core.StateChange) and e.key == working.OFFSTAGE
+        ]
+        self.assertEqual(offstage_effects, [])
+        self.assertIs(
+            core.value(core.state(), None, working.OFFSTAGE), before_offstage
+        )
+        self.assertEqual(core.value(core.state(), "1", self.plain), 2)
+        self.assertEqual(core.value(core.state(), "1", self.count), 3)
+        self.assertEqual(core.value(core.state(), None, self.plain), "g")
+        self.assertEqual(working.get("2", self.plain, core.state()), "parked")
+        self.assertEqual(working.get("3", self.plain, core.state()), "other")
+
+    def test_touched_offstage_paths_emit_only_real_changes(self) -> None:
+        """改离场、遗忘或进出名册时走完整离场比对，离场未变时不发离场变更"""
+        base = game(0, {"1": 9}, {"1": {self.plain: "active"}})
+        with working.based_on(base) as seed_buf:
+            working.put("2", self.plain, "parked")
+            working.put("3", self.plain, "other")
+            seeded = core.preview(base, seed_buf.effects())
+        raw_offstage = core.value(seeded, None, working.OFFSTAGE)
+
+        with working.based_on(seeded) as buf:
+            working.put("3", self.plain, "other")
+            self.assertEqual(buf.effects(), ())
+
+        with working.based_on(seeded) as buf:
+            working.put("1", self.plain, "edited")
+            working.put("3", self.plain, "updated")
+            effects = buf.effects()
+        self.assertEqual(
+            effects,
+            (
+                core.StateChange("1", self.plain, "active", "edited"),
+                core.StateChange(
+                    None,
+                    working.OFFSTAGE,
+                    raw_offstage,
+                    {"2": {self.plain: "parked"}, "3": {self.plain: "updated"}},
+                ),
+            ),
+        )
+
+        with working.based_on(seeded) as buf:
+            working.forget(99)
+            self.assertEqual(buf.effects(), ())
+
+        with working.based_on(seeded) as buf:
+            working.forget(3)
+            effects = buf.effects()
+        self.assertEqual(
+            effects,
+            (
+                core.StateChange(
+                    None,
+                    working.OFFSTAGE,
+                    raw_offstage,
+                    {"2": {self.plain: "parked"}},
+                ),
+            ),
+        )
+
+        with working.based_on(seeded) as buf:
+            no_park = (core.AddCharacter("4"), core.RemoveCharacter("99"))
+            self.assertEqual(buf.effects(no_park), no_park)
+            effects = buf.effects(
+                (core.AddCharacter("2"), core.RemoveCharacter("1"))
+            )
+        self.assertEqual(
+            effects,
+            (
+                core.AddCharacter("2", {self.plain: "parked"}),
+                core.RemoveCharacter("1"),
+                core.StateChange(
+                    None,
+                    working.OFFSTAGE,
+                    raw_offstage,
+                    {"3": {self.plain: "other"}, "1": {self.plain: "active"}},
+                ),
+            ),
+        )
