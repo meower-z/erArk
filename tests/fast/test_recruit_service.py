@@ -23,8 +23,7 @@ AGE, CHEST, HIP = (101, 102), (122, 123), (126, 127)
 """ 年龄、胸部与臀部三类素质各两个的测试用编号对 """
 BLOCKED_RUN = """
 from types import MappingProxyType
-from Script.Config import character_config, game_config
-character_config.init_character_tem_data()
+from Script.Config import game_config
 from Script.Core import get_text
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, identity

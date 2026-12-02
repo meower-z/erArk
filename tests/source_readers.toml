@@ -434,6 +434,12 @@ symbol = "module_problems"
 pattern = "__file__"
 why = "用测试模块的 __file__ 算出相对路径写进提示，不读源码内容"
 
+[[allow]]
+file = "tests/static/source_modules.py"
+symbol = "Universe.find"
+pattern = "__file__"
+why = "给按源码造的模块记下文件路径，登记规则用它算出提示里的相对路径；不读源码内容"
+
 [[reader]]
 id = "R34"
 file = "tests/fast/test_npc_choice_reads_only.py"
@@ -732,5 +738,15 @@ symbol = "tree"
 mechanism = "ast"
 reads = "静态层各项检查点名的 Python 文件的语法树，按仓库相对路径缓存"
 used_for = "测试：静态层解析源码的检查共用同一棵树，每个文件在一个进程里只解析一次"
+when = "test"
+capture = "suite"
+
+[[reader]]
+id = "R96"
+file = "tests/static/source_modules.py"
+symbol = "Universe.namespace"
+mechanism = "ast"
+reads = "tests/fast 下会载入的测试文件，以及它们导入名字或基类所在的 tests 下模块的语法树：顶层与类体里的导入、class、def 与赋值"
+used_for = "测试：按源码造出快速层的模块，查快速层的测试类继承 FastTestCase（tests/static/test_registration.py）"
 when = "test"
 capture = "suite"
