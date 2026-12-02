@@ -58,6 +58,17 @@ class NewRoundWakesAfterResetTest(SlowTestCase):
 
             return call
 
+        real_emit_story = io_init.emit_story
+
+        def record_story(
+            notice: tuple[object, ...] = (), story: tuple[object, ...] = ()
+        ) -> object:
+            text = "".join(
+                str(getattr(op, "text", "")) for op in (*notice, *story)
+            )
+            events.append(("story", text, inside))
+            return real_emit_story(notice=notice, story=story)
+
         self.assertFalse(achievement.done(ROUND_TWO))
         handle = new_round.New_Round_Handle()
         self.world.player.press("[醒来]")
@@ -66,6 +77,7 @@ class NewRoundWakesAfterResetTest(SlowTestCase):
             mock.patch.object(
                 io_init, "era_print", recording("print", io_init.era_print)
             ),
+            mock.patch.object(io_init, "emit_story", record_story),
             mock.patch.object(
                 io_init,
                 "io_print_cmd",

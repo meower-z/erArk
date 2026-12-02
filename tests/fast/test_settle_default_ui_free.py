@@ -3,9 +3,9 @@ Script.Settle.default 无界面测试
 ================================
 本测试在单个独立子进程中放行 Script.Settle，并保留 Script.UI 等其余默认拦截项。
 子进程导入 Script.Settle.default，在 working.based_on 上下文中运行七个结算函数，
-并通过 ui_hooks.on_notice 记录提示后将结果写入 payload。子进程失败时，setUpClass
-抛出 RuntimeError。测试类核对子进程未加载也未尝试导入受拦截模块，并校验七个函数的
-提示与状态结果。
+并通过 ui_hooks.on_notice 与 narrative_hooks.on_story 按发出顺序记录提示后将结果写入
+payload。子进程失败时，setUpClass 抛出 RuntimeError。测试类核对子进程未加载也未尝试
+导入受拦截模块，并校验七个函数的提示与状态结果。
 """
 
 from typing import Any, cast
@@ -32,7 +32,8 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, flags, hypnosis
 from Script.Modules.domains import identity, inventory, needs, playthrough
 from Script.Modules.domains import warehouse
-from Script.Modules.gameplay_resolution import player_reactions, ui_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks, player_reactions
+from Script.Modules.gameplay_resolution import ui_hooks, working
 from Script.Settle import default
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, behave, place
@@ -57,6 +58,11 @@ notices = []
 @ui_hooks.on_notice
 def keep(text, *, style, use_text_width):
     notices.append([text, style, use_text_width])
+
+
+@narrative_hooks.on_story
+def keep_story(story):
+    notices.extend([p.text, p.style, p.use_text_width] for p in story.notice)
 
 
 def run(name, effect, cid=0):

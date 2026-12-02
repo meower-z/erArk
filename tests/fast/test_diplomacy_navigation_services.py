@@ -2,7 +2,7 @@
 势力外交与导航抵达结算服务测试
 ==============================
 - 覆盖 diplomacy_service 的外交方针与感染率周结算及 navigation_service 的抵达判定与导航成就。
-- 覆盖经快速层世界登记 Tk 回调后的 NormalDraw 绘制与每日结算的导入边界。
+- 覆盖经快速层世界登记 Tk 桥接后抵达提示的故事包与每日结算的导入边界。
 """
 
 import ast
@@ -15,7 +15,7 @@ from types import ModuleType
 from unittest import mock
 
 from Script.Config import game_config, normal_config
-from Script.Core import get_text
+from Script.Core import get_text, io_init, text_handle
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, achievement, activity, country
@@ -25,7 +25,10 @@ from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import diplomacy_service
 from Script.Modules.gameplay_resolution import navigation_service
 from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
+from Script.Protocol import default_first_option
 from Script.Protocol.delta_events import DeltaEntry
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import past_day_settle
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
@@ -122,24 +125,17 @@ def bound_names(name: str) -> set[str]:
 
 
 class NoticeCase(FastTestCase):
-    """创建测试角色并记录提示与数值变化回调的测试基类"""
+    """创建测试角色、读取小世界故事载荷并记录数值变化回调的测试基类"""
 
     def setUp(self) -> None:
-        """创建角色 0 与两名外交官，并接管提示回调与数值变化回调列表"""
+        """创建角色 0 与两名外交官，令 self.notices 指向小世界故事载荷并接管数值变化回调列表"""
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(DIPLOMAT, "外交官")
         self.world.chara(ENVOY, "驻外干员")
-        self.notices: list[tuple[str, str | None, bool]] = []
-        self.enterContext(mock.patch.object(ui_hooks, "_notices", [self.note]))
+        self.notices = self.world.stories
         self.deltas: list[tuple[str | None, bool]] = []
         self.enterContext(mock.patch.object(ui_hooks, "_deltas", [self.delta]))
-
-    def note(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """将提示回调收到的三元组参数追加到 self.notices"""
-        self.notices.append((text, style, use_text_width))
 
     def delta(
         self,
@@ -369,15 +365,16 @@ class JudgeArriveTest(NoticeCase):
         arrived = get_text._("\n罗德岛已抵达目的地：{0}\n").format(
             game_config.config_birthplace[AEGIR].name
         )
+        unlocked = achievement_service.unlocked_text(NAVIGATION_FIRST)
         self.assertEqual(
             self.notices,
             [
-                (arrived, "gold_enrod", True),
-                (
-                    achievement_service.unlocked_text(NAVIGATION_FIRST),
-                    "gold_enrod",
-                    False,
+                StoryPayload(
+                    notice=(
+                        Text(arrived, style="gold_enrod", use_text_width=True),
+                    )
                 ),
+                StoryPayload(notice=(Text(unlocked, style="gold_enrod"),)),
             ],
         )
         settle.assert_called_once_with(get_text._("导航"))
@@ -391,28 +388,23 @@ class JudgeArriveTest(NoticeCase):
 
 
 class TkNoticeTest(FastTestCase):
-    """经快速层世界登记的 Tk 回调绘制三个结算函数提示的测试"""
+    """经快速层世界登记的 Tk 桥接输出三个结算函数提示的测试"""
 
     def setUp(self) -> None:
-        """创建玩家角色、打开工作集上下文、补齐国家数据并记录 NormalDraw 与 WaitDraw 绘制"""
+        """创建玩家角色、打开工作集上下文、补齐国家数据，接入记录事件的 ScriptedUiPort 并打桩 NormalDraw 与 WaitDraw 绘制"""
         super().setUp()
         self.world.chara(0, "博士")
         self.enterContext(working.based_on(core.state()))
         country.fill()
-        self.drawn: list[tuple[str, float, str, str]] = []
-        for cls in (draw.NormalDraw, draw.WaitDraw):
-            self.enterContext(
-                mock.patch.object(
-                    cls, "draw", autospec=True, side_effect=self.keep
-                )
-            )
-
-    def keep(self, now: draw.NormalDraw) -> None:
-        """将绘制对象的类名、宽度、样式与文本追加到 self.drawn"""
-        self.drawn.append((type(now).__name__, now.width, now.style, now.text))
+        self.drawn = [
+            self.enterContext(mock.patch.object(cls, "draw", autospec=True))
+            for cls in (draw.NormalDraw, draw.WaitDraw)
+        ]
+        self.port = ScriptedUiPort(default_first_option(), session_id="s")
+        io_init.configure(self.port)
 
     def test_only_arrival_draws_at_text_width(self) -> None:
-        """验证两个外交周结算不经绘制类输出，抵达提示以配置文本宽度绘制为 gold_enrod 的 NormalDraw"""
+        """验证三个结算函数都不经绘制类输出，抵达提示发成按配置文本宽度折行、gold_enrod 样式的纯提示故事包"""
         width = normal_config.config_normal.text_width
         diplomacy_service.judge_diplomatic_policy()
         diplomacy_service.settle_all_country_infection_rate()
@@ -421,9 +413,18 @@ class TkNoticeTest(FastTestCase):
         arrived = get_text._("\n罗德岛已抵达目的地：{0}\n").format(
             game_config.config_birthplace[AEGIR].name
         )
-        self.assertEqual(
-            self.drawn[0], ("NormalDraw", width, "gold_enrod", arrived)
+        self.port.flush()
+        packet = next(e for e in self.port.events if isinstance(e, StoryPacket))
+        lines = [op for op in packet.notice if isinstance(op, TextOp)]
+        self.assertEqual(packet.story, ())
+        self.assertEqual(len(lines), len(packet.notice))
+        self.assertEqual("".join(op.text for op in lines), arrived)
+        self.assertEqual({op.style for op in lines}, {("gold_enrod",)})
+        self.assertTrue(
+            all(text_handle.get_text_index(op.text) <= width for op in lines)
         )
+        for mocked in self.drawn:
+            mocked.assert_not_called()
 
 
 class SettleImportBoundaryTest(FastTestCase):

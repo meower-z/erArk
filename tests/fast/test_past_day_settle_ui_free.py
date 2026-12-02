@@ -32,8 +32,9 @@ events = []
 ui_hooks.on_notice(lambda text, **options: events.append([text, options]))
 def packet(kind, pieces):
     for one in pieces:
-        options = {"style": one.style, "use_text_width": one.use_text_width}
-        events.append([one.text, {"packet": kind, **options}])
+        if hasattr(one, "use_text_width"):
+            options = {"style": one.style, "use_text_width": one.use_text_width}
+            events.append([one.text, {"packet": kind, **options}])
 narrative_hooks.on_story(lambda p: packet("notice", p.notice))
 narrative_hooks.on_summary(lambda p: packet("summary", p.pieces))
 opened = game_config.config_facility_open
@@ -92,7 +93,7 @@ payload["monday"] = new_day(0, 0, [])
 """
 """
 在无界面子进程中执行的测试代码片段。
-片段初始化地图并登记提示、剧情包与数值包回调，把各片段连同包种类记为事件。
+片段初始化地图并登记提示、剧情包与数值包回调，把各文本片段连同包种类记为事件。
 内部辅助函数 new_day 按指定星期、食物过期开关与成绩单列表重建时钟、三名测试角色、设施、国家与库存状态。
 该函数在打桩 semester_handle.settle_semester_change 后调用 past_day_settle.update_new_day。
 片段分别执行周日与周一两日结算，将访客编号与两日结果写入 payload。

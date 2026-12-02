@@ -2,23 +2,26 @@
 催眠服务（hypnosis_service）测试
 ================================
 - 催眠服务计算与模块边界：验证催眠面板与五个调用方的导入关系、无意识状态名称、理智消耗、深度上限、深度增长与颜色分段。
-- 催眠完成判定：验证催眠类型 2 在不可锁门场景、可锁门场景及深度不足分支的返回值、状态写入与 ui_hooks 提示参数。
-- Tk 提示绘制：验证经 load_order 登记的提示回调按分支绘制对应类型的绘制对象及默认宽度与样式。
+- 催眠完成判定：验证催眠类型 2 在不可锁门场景、可锁门场景及深度不足分支的返回值、状态写入与纯提示故事载荷。
+- Tk 桥接：验证经 load_order 登记的回调把各分支提示发成默认样式的纯提示故事包且不触发绘制。
 """
 
 import os
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import get_text
+from Script.Core import get_text, io_init
 from Script.Design import handle_ability, handle_talent, settle_behavior
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import abilities, activity, flags, hypnosis
 from Script.Modules.domains import identity, player_ability, scene_state
 from Script.Modules.gameplay_resolution import first_record_text
-from Script.Modules.gameplay_resolution import hypnosis_service, ui_hooks
+from Script.Modules.gameplay_resolution import hypnosis_service
 from Script.Modules.gameplay_resolution import status_tag_service, working
+from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
+from Script.Protocol import default_first_option
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default as settle_default
 from Script.System.Sex_System import h_mode_common
 from Script.UI.Moudle import draw
@@ -143,30 +146,13 @@ class EvaluateHypnosisCompletionTest(FastTestCase):
     """催眠完成判定（evaluate_hypnosis_completion）在锁门条件与深度不足分支的行为测试"""
 
     def setUp(self) -> None:
-        """将 ui_hooks 提示回调替换为记录函数、打桩催眠素质检测并读取催眠类型 2 所需深度"""
+        """令 self.notices 指向小世界记下的故事载荷、打桩催眠素质检测并读取催眠类型 2 所需深度"""
         super().setUp()
-        self.notices: list[tuple[str, str | None, bool]] = []
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.record])
-        )
+        self.notices = self.world.stories
         self.gain = self.enterContext(
             mock.patch.object(handle_talent, "npc_gain_hypnosis_talent")
         )
         self.need = game_config.config_hypnosis_type[AIR].hypnosis_degree
-
-    def record(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """
-        记录经 ui_hooks.emit_notice 传入的提示参数。
-        Keyword arguments:
-        text -- str，提示文本
-        style -- str | None，文本样式名
-        use_text_width -- bool，是否按配置文本宽度排版
-        Return arguments:
-        None -- 无返回值
-        """
-        self.notices.append((text, style, use_text_width))
 
     def start(self, position: list[str], degree: float) -> None:
         """
@@ -184,9 +170,9 @@ class EvaluateHypnosisCompletionTest(FastTestCase):
         hypnosis.set(TARGET, hypnosis_degree=degree)
 
     def test_air_hypnosis_needs_a_lockable_room(self) -> None:
-        """验证催眠类型 2 在不可锁门场景返回 0、发出不等待确认的「不能锁门」提示、不写入状态并调用素质检测"""
+        """验证催眠类型 2 在不可锁门场景返回 0、发出「不能锁门」提示、不写入状态并调用素质检测"""
         self.start(UNLOCKABLE[0], self.need)
-        refused = (get_text._(REFUSED), None, False)
+        refused = notice(get_text._(REFUSED))
         for position in UNLOCKABLE:
             activity.set_position(0, position)
             self.assertNotEqual(self.world.scene(position).close_type, 1)
@@ -206,7 +192,7 @@ class EvaluateHypnosisCompletionTest(FastTestCase):
         evaluate = hypnosis_service.evaluate_hypnosis_completion
         self.assertEqual(evaluate(TARGET), 1)
         self.assertEqual(evaluate(TARGET), 1)
-        locked = (get_text._(LOCKED), None, False)
+        locked = notice(get_text._(LOCKED))
         self.assertEqual(self.notices, [locked])
         self.assertEqual(scene_state.close_flag(os.sep.join(LOCKABLE)), 1)
         self.assertEqual(
@@ -215,46 +201,35 @@ class EvaluateHypnosisCompletionTest(FastTestCase):
         self.assertEqual(flags.get(TARGET, "unconscious_h"), AIR + 3)
 
     def test_low_degree_reports_the_needed_degree(self) -> None:
-        """验证目标催眠深度不足时返回 0、发出不等待确认的深度不足提示，且不锁门也不写入 unconscious_h"""
+        """验证目标催眠深度不足时返回 0、发出深度不足提示，且不锁门也不写入 unconscious_h"""
         self.start(LOCKABLE, self.need - 1)
         self.assertEqual(
             hypnosis_service.evaluate_hypnosis_completion(TARGET), 0
         )
-        self.assertEqual(self.notices, [(low_text(self.need), None, False)])
+        self.assertEqual(self.notices, [notice(low_text(self.need))])
         self.assertEqual(flags.get(TARGET, "unconscious_h"), 0)
         self.assertEqual(scene_state.close_flag(os.sep.join(LOCKABLE)), 0)
 
 
 class TkNoticeTest(FastTestCase):
-    """经 load_order 登记的 Tk 提示回调与催眠完成判定的联动绘制测试"""
+    """经 load_order 登记的 Tk 桥接与催眠完成判定的联动故事包测试"""
 
     def setUp(self) -> None:
-        """按 load_order 加载模块以登记 Tk 提示回调，打桩催眠素质检测并记录 NormalDraw 与 WaitDraw 的绘制调用"""
+        """按 load_order 加载模块以登记 Tk 桥接，打桩催眠素质检测、NormalDraw 与 WaitDraw 的绘制调用，并接入记录事件的 ScriptedUiPort"""
         super().setUp()
         core.load(load_order.LOAD_ORDER)
         self.enterContext(
             mock.patch.object(handle_talent, "npc_gain_hypnosis_talent")
         )
-        self.drawn: list[tuple[str, float, str, str]] = []
-        for cls in (draw.NormalDraw, draw.WaitDraw):
-            self.enterContext(
-                mock.patch.object(
-                    cls, "draw", autospec=True, side_effect=self.keep
-                )
-            )
-
-    def keep(self, now: draw.NormalDraw) -> None:
-        """
-        记录绘制对象的类名、宽度、样式与文本。
-        Keyword arguments:
-        now -- draw.NormalDraw，当前调用绘制方法的对象
-        Return arguments:
-        None -- 无返回值
-        """
-        self.drawn.append((type(now).__name__, now.width, now.style, now.text))
+        self.drawn = [
+            self.enterContext(mock.patch.object(cls, "draw", autospec=True))
+            for cls in (draw.NormalDraw, draw.WaitDraw)
+        ]
+        self.port = ScriptedUiPort(default_first_option(), session_id="s")
+        io_init.configure(self.port)
 
     def test_notices_draw_like_fresh_draw_objects(self) -> None:
-        """验证深度不足、不可锁门与首次锁门三个分支均以 NormalDraw 绘制，且宽度、样式与文本一致"""
+        """验证深度不足、不可锁门与首次锁门三个分支各发出一个剧情段为空、提示段为标准样式对应文本的故事包，且不触发绘制"""
         need = game_config.config_hypnosis_type[AIR].hypnosis_degree
         self.world.chara(0, "博士", UNLOCKABLE[0])
         self.world.chara(TARGET, "测试干员", UNLOCKABLE[0])
@@ -267,15 +242,32 @@ class TkNoticeTest(FastTestCase):
         evaluate(TARGET)
         activity.set_position(0, LOCKABLE)
         evaluate(TARGET)
-        normal = draw.NormalDraw()
+        self.port.flush()
+        packets = [e for e in self.port.events if isinstance(e, StoryPacket)]
         self.assertEqual(
-            self.drawn,
+            [(packet.notice, packet.story) for packet in packets],
             [
-                ("NormalDraw", normal.width, normal.style, low_text(need)),
-                ("NormalDraw", normal.width, normal.style, get_text._(REFUSED)),
-                ("NormalDraw", normal.width, normal.style, get_text._(LOCKED)),
+                ((TextOp(text),), ())
+                for text in (
+                    low_text(need),
+                    get_text._(REFUSED),
+                    get_text._(LOCKED),
+                )
             ],
         )
+        for mocked in self.drawn:
+            mocked.assert_not_called()
+
+
+def notice(text: str) -> StoryPayload:
+    """
+    构造只含一段默认样式、不按文本宽度排版提示的纯提示故事载荷。
+    Keyword arguments:
+    text -- str，提示文本
+    Return arguments:
+    StoryPayload -- 只含提示段的故事载荷
+    """
+    return StoryPayload(notice=(Text(text),))
 
 
 def low_text(need: int) -> str:

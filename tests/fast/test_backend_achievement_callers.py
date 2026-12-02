@@ -1,8 +1,8 @@
 """
 后端成就调用方通知测试
 ======================
-- 验证医疗部结算、干员催眠素质检查与人力发电三处经 achievement_service.settle_and_notify 结算并发出不暂停成就提示。
-- 在子进程中运行模式 A 单元测试模板，验证 settle_and_notify 触发的成就提示记入 notice_texts 且不进入 wait_texts。
+- 验证医疗部结算、干员催眠素质检查与人力发电三处经 achievement_service.settle_and_notify 结算并发出成就纯提示故事载荷。
+- 在子进程中运行模式 A 单元测试模板，验证 settle_and_notify 触发的成就提示记入小世界的故事载荷且不进入 wait_texts。
 """
 
 from typing import cast
@@ -15,6 +15,7 @@ from Script.Kernel import core
 from Script.Modules.domains import achievement, hypnosis, power_supply
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import achievement_service, working
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import power_settle
 from Script.System.Medical_System import medical_service
 from tests import kernel_data
@@ -31,10 +32,12 @@ OPERATOR = 1
 """ 测试用干员角色编号 """
 TEMPLATE_ID = 821
 """ 测试模式 A 模板所用的能源类成就编号（Achievement.csv 编号 821） """
+STORY_TEXTS = "[p.text for s in world.stories for p in s.notice]"
+""" 模板中取出故事载荷提示段全部文本的表达式 """
 TEMPLATES = (
-    ("tools/verify/headless_unit_template.py", "# ==== 1. ", "notice_texts"),
+    ("tools/verify/headless_unit_template.py", "# ==== 1. ", STORY_TEXTS),
 )
-""" 待测模式 A 模板清单，每项为 (模板路径, 截断标记, 提示文本记录列表名) """
+""" 待测模式 A 模板清单，每项为 (模板路径, 截断标记, 提示文本记录表达式) """
 TEMPLATE_PROBE = """
 from Script.Config import map_config
 from tests import kernel_data, muted_ui, world as fixture
@@ -79,7 +82,7 @@ TEMPLATE_TABLES = {
 
 
 class CallerNotifiesTest(FastTestCase):
-    """验证三处后端调用经 achievement_service.settle_and_notify 结算并发出不暂停的成就提示"""
+    """验证三处后端调用经 achievement_service.settle_and_notify 结算并发出成就纯提示故事载荷"""
 
     def setUp(self) -> None:
         """创建玩家角色并包装 achievement_service.settle_and_notify 以记录调用参数"""
@@ -93,28 +96,30 @@ class CallerNotifiesTest(FastTestCase):
             )
         )
 
-    def notices(self) -> list[tuple[str, bool]]:
-        """返回 self.world.notice_texts 中命中成就解锁文本的 (文本, 是否也在 wait_texts 中) 元组列表"""
+    def notices(self) -> list[StoryPayload]:
+        """返回 self.world.stories 中提示段含成就解锁文本的故事载荷列表"""
         unlocked = {
-            achievement_service.unlocked_text(cid)
+            Text(achievement_service.unlocked_text(cid), style="gold_enrod")
             for cid in game_config.config_achievement
         }
         return [
-            (text, text in self.world.wait_texts)
-            for text in self.world.notice_texts
-            if text in unlocked
+            story
+            for story in self.world.stories
+            if unlocked.intersection(story.notice)
         ]
 
     def assert_notice(self, achievement_id: int) -> None:
-        """断言指定成就已达成且 notices() 仅含该成就的一条不暂停解锁提示"""
+        """断言指定成就已达成，notices() 仅含该成就的一个纯提示故事载荷，且解锁文本不在 wait_texts 中"""
         self.assertTrue(achievement.done(achievement_id))
+        text = achievement_service.unlocked_text(achievement_id)
         self.assertEqual(
             self.notices(),
-            [(achievement_service.unlocked_text(achievement_id), False)],
+            [StoryPayload(notice=(Text(text, style="gold_enrod"),))],
         )
+        self.assertNotIn(text, self.world.wait_texts)
 
     def test_medical_day_settles_money_type(self) -> None:
-        """验证医疗部结算按龙门币类型调用 settle_and_notify，达成成就 201 并发出不暂停成就提示"""
+        """验证医疗部结算按龙门币类型调用 settle_and_notify，达成成就 201 并发出成就提示"""
         need = game_config.config_achievement[MONEY_ID].value
         with kernel_data.writing():
             medical_service.init_medical_department_data()
@@ -126,7 +131,7 @@ class CallerNotifiesTest(FastTestCase):
         self.assert_notice(MONEY_ID)
 
     def test_hypnosis_talent_check_settles_hypnosis_type(self) -> None:
-        """验证干员催眠素质检查按催眠类型调用 settle_and_notify，达成成就 621 并发出不暂停成就提示"""
+        """验证干员催眠素质检查按催眠类型调用 settle_and_notify，达成成就 621 并发出成就提示"""
         self.world.chara(OPERATOR)
         with kernel_data.writing():
             hypnosis.set(OPERATOR, hypnosis_degree=1)
@@ -137,7 +142,7 @@ class CallerNotifiesTest(FastTestCase):
         self.assert_notice(HYPNOSIS_ID)
 
     def test_human_power_forces_its_achievement_at_threshold(self) -> None:
-        """验证人力发电在阈值减 1 时不调用 settle_and_notify，达到阈值时强制结算成就 827 并发出不暂停成就提示"""
+        """验证人力发电在阈值减 1 时不调用 settle_and_notify，达到阈值时强制结算成就 827 并发出成就提示"""
         data = game_config.config_achievement[HUMAN_POWER_ID]
         self.enterContext(working.based_on(core.state()))
         with mock.patch.object(
@@ -165,7 +170,7 @@ def template_notice(
     Keyword arguments:
     path -- str，模式 A 模板文件的仓库相对路径
     marker -- str，截取模板源码时用于定位截断点的标记文本
-    recorder -- str，模板中记录提示文本的列表变量名
+    recorder -- str，模板中取出提示文本列表的表达式
     Return arguments:
     dict[str, int | list[int]] -- 含新达成编号列表 new、命中提示条数 drawn 与暂停条数 paused 的字典
     """

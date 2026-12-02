@@ -2,7 +2,7 @@
 存档读档无界面与样式回调测试
 ============================
 LoadUiFreeTest 在放行 Script.Settle 的无界面子进程中执行 save_handle.install_save。
-该测试类验证读档不触碰其余受拦截模块，并核对进度提示顺序及口上颜色更新时的样式回调顺序。
+该测试类验证读档不触碰其余受拦截模块，并核对纯提示故事载荷中进度提示的顺序及口上颜色更新时的样式回调顺序。
 LoadStyleTest 在本进程接入 ScriptedUiPort 并执行读档，验证新增的角色口上颜色定义会发往协议端口。
 """
 
@@ -45,7 +45,7 @@ if payload["error"] is None:
     from Script.Config import character_config, map_config
     from Script.Kernel import core
     from Script.Modules.domains import country
-    from Script.Modules.gameplay_resolution import ui_hooks, working
+    from Script.Modules.gameplay_resolution import narrative_hooks, working
     from Script.Modules.save_load import index, settings
     from tests import kernel_data, legacy_save, npc_templates
     from tests.world import start_time
@@ -55,7 +55,9 @@ if payload["error"] is None:
     map_config.init_map_data(edges=False)
     kernel_data.reset_clock(start_time(), {})
     calls = []
-    ui_hooks.on_notice(lambda text, **options: calls.append(text.strip()))
+    narrative_hooks.on_story(
+        lambda story: calls.extend(piece.text.strip() for piece in story.notice)
+    )
     style_hooks.on_styles_changed(lambda: calls.append("styles"))
     templates = character_config.character_tem_list
     npc = min(cid for cid, tem in templates.items() if cid and tem.TextColor)

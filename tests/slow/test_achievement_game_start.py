@@ -2,7 +2,7 @@
 新游戏初始化的周目成就
 ======================
 在子进程中载入测试世界并执行第 1 周目新游戏初始化（new_game_service.game_start），
-验证 MinimalWorld 载入全量口上与角色模板且不导入界面流程，并解锁周目成就 1、发出不暂停的成就提示。
+验证 MinimalWorld 载入全量口上与角色模板且不导入界面流程，并解锁周目成就 1、发出金色纯提示故事载荷且不暂停。
 """
 
 import json
@@ -29,11 +29,12 @@ with kernel_data.writing():
     new_game_service.game_start()
     done = [achievement.done(1), achievement.done(2)]
 unlocked = {achievement_service.unlocked_text(cid) for cid in game_config.config_achievement}
-shown = [[t, t in world.wait_texts] for t in world.notice_texts if t in unlocked]
+notices = [[p.text, p.style] for s in world.stories for p in s.notice]
+shown = [[t, style, t in world.wait_texts] for t, style in notices if t in unlocked]
 out = {
     "done": done,
     "gold": shown,
-    "want": [[achievement_service.unlocked_text(1), False]],
+    "want": [[achievement_service.unlocked_text(1), "gold_enrod", False]],
     "has_sleep_talk": any(
         getattr(t, "behavior_id", "") == "sleep"
         for t in game_config.config_talk.values()
