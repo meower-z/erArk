@@ -18,7 +18,7 @@ from Script.Kernel import core
 from Script.Modules.domains import country, identity, npc_template
 from Script.Modules.domains import playthrough, roster
 from Script.Modules.save_load import index
-from tests import kernel_data, legacy_save
+from tests import kernel_data, legacy_save, npc_templates
 from tests.fast.base import FastTestCase
 
 SAVE_ID = "npc_template_test"
@@ -48,8 +48,11 @@ class NpcTemplateTest(FastTestCase):
     """局内生成角色模板的存读档往返、版本 22 导入与读档隔离测试"""
 
     def setUp(self) -> None:
-        """复原小世界，切到临时存档目录并清空内核事件列表，放入玩家、名册、国家与周目设定"""
+        """
+        复原小世界，模板表只留一个合成模板，切到临时存档目录并清空内核事件列表，放入玩家、名册、国家与周目设定
+        """
         super().setUp()
+        self.enterContext(npc_templates.only(npc_templates.template()))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
         self.enterContext(mock.patch.object(core, "_events", []))
@@ -80,7 +83,8 @@ class NpcTemplateTest(FastTestCase):
         self.assertEqual(vars(loaded), vars(template))
         self.assertEqual(npc_template.ids()[-1], GENERATED)
         self.assertIs(
-            npc_template.get(1), character_config.character_tem_list[1]
+            npc_template.get(npc_templates.STAND_IN),
+            character_config.character_tem_list[npc_templates.STAND_IN],
         )
 
     def test_version_22_save_drops_gone_talents(self) -> None:

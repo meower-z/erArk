@@ -22,7 +22,7 @@ from Script.Protocol import (
     StyleDefOp,
     default_first_option,
 )
-from tests import legacy_save
+from tests import legacy_save, npc_templates
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import BLOCKED, ChildRun, run_ui_free
 
@@ -47,10 +47,11 @@ if payload["error"] is None:
     from Script.Modules.domains import country
     from Script.Modules.gameplay_resolution import ui_hooks, working
     from Script.Modules.save_load import index, settings
-    from tests import kernel_data, legacy_save
+    from tests import kernel_data, legacy_save, npc_templates
     from tests.world import start_time
 
-    character_config.init_character_tem_data()
+    for tem in (npc_templates.template(TextColor="#5a9bd5"), npc_templates.template(4212)):
+        character_config.character_tem_list[tem.AdvNpc] = tem
     map_config.init_map_data()
     kernel_data.reset_clock(start_time(), {})
     calls = []
@@ -81,17 +82,20 @@ if payload["error"] is None:
                 save_handle.install_save("child", 1)
             payload[name] = list(calls)
 """
-""" 在无界面子进程中导入 save_handle 与 style_hooks，记录导入错误及四组旧存档读档的回调事件。 """
+""" 在无界面子进程中导入 save_handle 与 style_hooks，记录导入错误及四组旧存档读档的回调事件。
+模板表只装两个合成模板：带口上颜色的 STAND_IN，与 save_handle 把 891 号角色替换迁移过去的 4212。 """
 DETECT = "开始检测存档的数据结构是否需要跨版本更新"
 """ 读档开始检测跨版本数据结构更新时的预期提示文本。 """
 OLD_IDS = "检测到旧版存档，开始迁移角色ID系统..."
 """ 读档触发旧存档角色 ID 系统迁移时的预期提示文本。 """
 REPLACE = "检测到需要进行角色替换迁移..."
 """ 读档触发角色替换迁移时的预期提示文本。 """
+REPLACED = "角色替换迁移完成，共迁移1个角色"
+""" 891 号角色迁到 4212 号模板后的预期完成提示文本。 """
 COLOR = "共有1个角色的口上颜色已更新"
 """ 单个角色口上颜色更新完成后的预期提示文本。 """
-MARKS = frozenset({"styles", DETECT, OLD_IDS, REPLACE, COLOR})
-""" LoadUiFreeTest.marks 保留的样式变更与四条预期提示标记集合。 """
+MARKS = frozenset({"styles", DETECT, OLD_IDS, REPLACE, REPLACED, COLOR})
+""" LoadUiFreeTest.marks 保留的样式变更与五条预期提示标记集合。 """
 
 
 class LoadUiFreeTest(FastTestCase):
@@ -137,13 +141,13 @@ class LoadUiFreeTest(FastTestCase):
     def test_progress_notices_in_order(self) -> None:
         """
         验证 plain、old_ids 与 replace 三组读档用例在 MARKS 筛选下的进度提示顺序。
-        三组结果依次为 [DETECT]、[DETECT, OLD_IDS] 与 [DETECT, REPLACE]。
+        三组结果依次为 [DETECT]、[DETECT, OLD_IDS] 与 [DETECT, REPLACE, REPLACED]。
         Return arguments:
         None -- 无返回值
         """
         self.assertEqual(self.marks("plain"), [DETECT])
         self.assertEqual(self.marks("old_ids"), [DETECT, OLD_IDS])
-        self.assertEqual(self.marks("replace"), [DETECT, REPLACE])
+        self.assertEqual(self.marks("replace"), [DETECT, REPLACE, REPLACED])
 
     def test_text_color_update_changes_styles(self) -> None:
         """
@@ -159,13 +163,16 @@ class LoadStyleTest(FastTestCase):
 
     def setUp(self) -> None:
         """
-        准备临时存档目录并打桩 country.fill。
+        模板表只留一个带 TextColor 的合成模板，准备临时存档目录并打桩 country.fill。
         通过 enterContext 隔离 config_font、config_font_data、io_init.style_def 与 io_init._port。
         创建默认选首项且文本输入返回 "1" 的 ScriptedUiPort 存入 self.port，并经 io_init.configure 接入。
         Return arguments:
         None -- 无返回值
         """
         super().setUp()
+        self.enterContext(
+            npc_templates.only(npc_templates.template(TextColor="#5a9bd5"))
+        )
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
         self.enterContext(mock.patch.object(country, "fill", lambda: None))

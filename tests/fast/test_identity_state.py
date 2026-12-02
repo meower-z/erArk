@@ -24,7 +24,7 @@ from Script.Modules.domains import identity, needs, roster
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import index
 from Script.Test.Static_Check import snapshot
-from tests import kernel_data
+from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 
@@ -91,8 +91,9 @@ class IdentitySaveTest(FastTestCase):
     """身份表随存档保存与读回"""
 
     def setUp(self) -> None:
-        """将存档目录切到临时目录，建立 0 号玩家并只在在编名单里登记玩家"""
+        """将存档目录切到临时目录，建立 0 号玩家并只在在编名单里登记玩家，模板表只留一个合成模板"""
         super().setUp()
+        self.enterContext(npc_templates.only(npc_templates.template()))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
         self.world.chara(0, "博士")

@@ -17,7 +17,7 @@ from Script.Modules.domains import country
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import index
 from Script.UI.Moudle import draw
-from tests import legacy_save
+from tests import legacy_save, npc_templates
 from tests.fast.base import FastTestCase
 
 SLOT = "leaves_out"
@@ -36,8 +36,9 @@ class SaveLeavesOutTest(FastTestCase):
     """load_save 处理旧缓存文件与 save.json 槽位的测试"""
 
     def setUp(self) -> None:
-        """复原小世界，把存档目录换成临时目录，备好一个局内生成模板"""
+        """复原小世界，模板表只留一个合成模板，把存档目录换成临时目录，备好一个局内生成模板"""
         super().setUp()
+        self.enterContext(npc_templates.only(npc_templates.template()))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
         child = game_type.NpcTem()

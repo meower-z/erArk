@@ -19,7 +19,7 @@ from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import draw, view
 from Script.UI.Panel import see_map_panel
-from tests import kernel_data
+from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 
 CORRIDOR = ["宿舍", "1区", "外走廊"]
@@ -256,6 +256,7 @@ class LoadNoticeTest(HookCase):
 
     def test_install_save_reports_start_and_finish(self) -> None:
         """验证 install_save 依次发出开始检测提示与检测完毕提示并按默认样式零宽绘制。"""
+        self.enterContext(npc_templates.only(npc_templates.template()))
         saved = {"rhodes_island": LegacyObject()}
         with (
             mock.patch.object(save_handle, "load_save", lambda _id: saved),

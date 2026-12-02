@@ -31,6 +31,7 @@ from Script.System.Medical_System import medical_constant, medical_core
 from Script.System.Medical_System import medical_service
 from Script.UI.Moudle import draw
 from Script.UI.Panel import manage_library
+from tests import npc_templates
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
 from Script.Modules.save_load.legacy_pickle import LegacyObject
@@ -206,6 +207,7 @@ class BaseTalliesStateTest(FastTestCase):
         版本 12 的罗德岛对象带着全部八个属性：派对排期周三为读书会，旅馆房间档次 2，四项计数 250、70、2、30，
         冰箱两个表各一名干员。读档后 GameState 里是这些值
         """
+        self.enterContext(npc_templates.only(npc_templates.template()))
         saved: dict[str, object] = {}
         party = {d: 0 for d in range(7)} | {2: READING}
         counts = dict(zip(tallies.PICKLED, (250, 70, 2, 30), strict=True))

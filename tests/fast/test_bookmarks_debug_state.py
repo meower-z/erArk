@@ -22,7 +22,7 @@ from Script.Modules.save_load import index, kernel_state
 from Script.System.Medical_System import medical_service
 from Script.Test.Static_Check import check_log
 from Script.UI.Moudle import draw
-from tests import kernel_data, legacy_save
+from tests import kernel_data, legacy_save, npc_templates
 from tests.fast.base import FastTestCase
 
 SLOT = "bookmarks_debug"
@@ -104,6 +104,7 @@ class BookmarksDebugStateTest(FastTestCase):
         版本 26 的旧存档带着六个字段：读档后 debug 模式、收藏地点与最近输入（log.inputs）取自存档，
         进程输入历史（input_cache.input_cache）不变
         """
+        self.enterContext(npc_templates.only(npc_templates.template()))
         old = legacy_save.old(
             "Cache",
             debug_mode=True,

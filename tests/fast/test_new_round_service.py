@@ -11,7 +11,7 @@ from Script.Modules.domains import npc_template, player_collection
 from Script.Modules.domains import playthrough, relations, roster
 from Script.Modules.gameplay_resolution import new_round_inherit_service
 from Script.Modules.gameplay_resolution import new_round_service as svc
-from tests import kernel_data
+from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 from tests.world import start_time
@@ -21,7 +21,9 @@ LEVELS = (1, 2, 1, 5, 1, 2, 3)
 CHILD_RUN = """
 from Script.Config import character_config, game_config, map_config
 from Script.Core import constant
-character_config.init_character_tem_data()
+from tests import npc_templates
+for adv in range(npc_templates.STAND_IN, npc_templates.STAND_IN + 3):
+    character_config.character_tem_list[adv] = npc_templates.template(adv)
 map_config.init_map_data()
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, identity, modes
@@ -209,6 +211,14 @@ class ChoicesTest(NewRoundCase):
 
 class RebuildTest(NewRoundCase):
     """新周目状态重建与异常快照校验测试。"""
+
+    def setUp(self) -> None:
+        """模板表换成三个合成模板后再准备博士与三名干员：重建给每个模板建一遍角色。"""
+        advs = range(npc_templates.STAND_IN, npc_templates.STAND_IN + 3)
+        self.enterContext(
+            npc_templates.only(*map(npc_templates.template, advs))
+        )
+        super().setUp()
 
     def rebuild(self, levels: tuple[int, ...]) -> tuple[str, dict[int, int]]:
         """写入旧周目测试数据并重置状态后执行重建。"""
