@@ -21,7 +21,7 @@ from Script.Modules.gameplay_resolution import (
     field_commission_service as service,
 )
 from Script.Modules.gameplay_resolution import ui_hooks
-from tests import chara_abilities, kernel_data
+from tests import chara_abilities, kernel_data, talk_rows
 from tests.fast.base import FastTestCase
 from tests.kernel_data import put
 
@@ -250,7 +250,11 @@ class SquadTest(CommissionCase):
         self.assertEqual(list(going[9202].vehicles), [])
 
     def test_leader_goes_first_and_speaks_before_leaving(self) -> None:
-        """验证队长排首位、离队前播报一次口上并清零行为值，无队长不播报。"""
+        """验证队长排首位、离队前播报一次口上（口上表换成一句合成队长口上）并清零行为值，无队长不播报。"""
+        leader_talk = "start_field_commission_as_leader"
+        self.enterContext(
+            talk_rows.only(talk_rows.row(leader_talk, "{Name}带队出发"))
+        )
         talks: list[tuple[bool, int, list[int]]] = []
 
         def heard(text: str, **_style: object) -> None:
@@ -267,7 +271,6 @@ class SquadTest(CommissionCase):
         self.assertEqual(talks, [(True, 0, [1, 2, 3])])
         self.assertEqual(team, [1, 2])
         self.assertEqual(list(commission.ongoing()[9101].team), [1, 2])
-        leader_talk = "start_field_commission_as_leader"
         self.assertEqual(activity.second_behavior(1, leader_talk), 0)
 
 

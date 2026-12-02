@@ -11,11 +11,10 @@ from Script.Core import get_text
 from Script.Design import attr_calculation, handle_ability
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, identity, location
-from Script.Modules.domains import npc_template
 from Script.Modules.domains import recruit, relations, work
 from Script.Modules.gameplay_resolution import recruit_service as svc
 from Script.Modules.gameplay_resolution import working
-from tests import kernel_data
+from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -74,14 +73,13 @@ class RecruitCase(FastTestCase):
     """招募服务测试基类，初始化测试角色、工作集写缓冲及特征配置样本。"""
 
     def setUp(self) -> None:
-        """创建博士与四名非女儿模板角色、开启写缓冲，并各取两项势力、出生地、职业与种族配置编号。"""
+        """模板表换成四个合成模板，创建博士与这四名角色、开启写缓冲，并各取两项势力、出生地、职业与种族配置编号。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.ids = sorted(
-            cid
-            for cid, tem in npc_template.table().items()
-            if cid and tem.Mother_id == 0 and tem.AdvNpc < 9000
-        )[:4]
+        self.ids = [npc_templates.STAND_IN + index for index in range(4)]
+        self.enterContext(
+            npc_templates.only(*map(npc_templates.template, self.ids))
+        )
         for index, cid in enumerate(self.ids):
             self.world.chara(cid, f"角色{index}")
         self.enterContext(working.based_on(core.state()))

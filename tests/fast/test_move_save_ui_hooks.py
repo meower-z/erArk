@@ -295,7 +295,8 @@ class LoadNoticeTest(HookCase):
         self.assertEqual(activity.position(1), [GONE[0], "0"])
 
     def test_missing_settings_are_reported(self) -> None:
-        """验证缺失口上选择与体检设置时发出两条金色设置补全提示，补全后再次调用静默。"""
+        """验证缺失口上选择（模板表换成一个合成模板）与体检设置时发出两条金色设置补全提示，补全后再次调用静默。"""
+        self.enterContext(npc_templates.only(npc_templates.template()))
         kernel_data.put(physical_exam.set_settings, {})
         versions = normal_config.system_setting.character_text_version
         with mock.patch.dict(versions, clear=True):

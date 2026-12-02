@@ -28,7 +28,6 @@ from Script.Modules.domains import (
     dormitory,
     facility,
     library,
-    npc_template,
     official,
     recruit,
     roster,
@@ -39,7 +38,7 @@ from Script.Modules.save_load import kernel_state, upgrade
 from Script.System.Official_Event_System import official_event_handle
 from Script.System.Official_Event_System import ri_value
 from Script.Test.Static_Check.check_registry import get_all_checks
-from tests import kernel_data
+from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 from Script.Modules.domains import chara_life, identity
 
@@ -77,15 +76,9 @@ class BaseServicesStateTest(FastTestCase):
         self.assertEqual(recruit.lines(), dict.fromkeys(range(3), recruit.IDLE))
 
     def test_full_line_recruits(self) -> None:
-        """进度满 100 的全泰拉招募线：唯一可招募的角色进待确认名单，进度归 0。没满的线不变"""
-        candidate = next(
-            cid
-            for cid, tem in npc_template.table().items()
-            if not roster.is_forbidden(cid)
-            and cid
-            and tem.Mother_id == 0
-            and tem.AdvNpc < 9000
-        )
+        """进度满 100 的全泰拉招募线：唯一可招募的角色（模板表换成它的合成模板）进待确认名单，进度归 0。没满的线不变"""
+        candidate = npc_templates.STAND_IN
+        self.enterContext(npc_templates.only(npc_templates.template(candidate)))
         self.world.chara(candidate, "候选")
         roster.discard(candidate)
         recruit.open_lines([0, 1])

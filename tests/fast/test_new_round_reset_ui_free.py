@@ -9,11 +9,10 @@ from typing import cast
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import constant
-from Script.Modules.domains import activity, npc_template
+from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import new_round_service as svc
 from Script.Modules.gameplay_resolution import ui_hooks
-from tests import kernel_data
+from tests import kernel_data, npc_templates, talk_rows
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -127,12 +126,14 @@ class FarewellTest(FastTestCase):
     """新周目送别对话服务（farewell）的单元测试。"""
 
     def test_farewell_shows_talk_and_clears_flag(self) -> None:
-        """验证 farewell 通过 ui_hooks 输出一条非空对话，并清空送别标记与必显列表。"""
-        first = constant.first_NPC_adv_set
-        cid = next(
-            cid
-            for cid, tem in sorted(npc_template.table().items())
-            if cid and tem.AdvNpc not in first
+        """
+        验证 farewell 通过 ui_hooks 输出一条送别口上，并清空送别标记与必显列表；
+        模板表换成一个合成模板，口上表换成一句合成送别口上。
+        """
+        cid = npc_templates.STAND_IN
+        self.enterContext(npc_templates.only(npc_templates.template(cid)))
+        self.enterContext(
+            talk_rows.only(talk_rows.row("new_round_farewell", "{Name}道别"))
         )
         self.world.chara(0, "博士")
         self.world.chara(cid, f"干员{cid}")
@@ -145,7 +146,7 @@ class FarewellTest(FastTestCase):
         ):
             svc.farewell(cid)
         self.assertEqual(len(talks), 1)
-        self.assertTrue(talks[0].strip())
+        self.assertIn(f"干员{cid}道别", talks[0])
         flag = activity.second_behavior(cid, "new_round_farewell")
         self.assertEqual(flag, 0)
         self.assertNotIn("new_round_farewell", activity.must_show(cid))

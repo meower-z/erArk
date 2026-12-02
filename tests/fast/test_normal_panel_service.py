@@ -17,13 +17,14 @@ from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, activity
 from Script.Modules.domains import entertainment, fridge, inventory
-from Script.Modules.domains import npc_template, playthrough, warehouse
+from Script.Modules.domains import playthrough, warehouse
 from Script.Modules.gameplay_resolution import instruct_hooks, modal_hooks
 from Script.Modules.gameplay_resolution import normal_panel_service as svc
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import draw
 from Script.UI.Panel import normal_panel
+from tests import npc_templates
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -201,8 +202,9 @@ class BabyCareTest(NormalPanelCase):
     """育儿室婴儿筛选与照顾行为选择测试。"""
 
     def test_babies_lists_talent_holders_in_template_order(self) -> None:
-        """验证 babies 仅按模板顺序返回持有素质 101 的角色及其编号与补零标签。"""
-        ids = [cid for cid in npc_template.ids() if cid][:3]
+        """验证 babies 仅按模板顺序（不是编号顺序）返回持有素质 101 的角色及其编号与补零标签。"""
+        ids = [npc_templates.STAND_IN + offset for offset in (2, 0, 1)]
+        self.enterContext(npc_templates.only(*map(npc_templates.template, ids)))
         for index, cid in enumerate(ids):
             self.world.chara(cid, f"婴儿{index}", adv=index + 7)
             abilities.talent(cid)[101] = int(index != 1)
