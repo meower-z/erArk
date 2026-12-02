@@ -29,7 +29,8 @@ import sys
 import uuid
 from typing import TYPE_CHECKING
 
-from tests import chara_abilities as ca, chara_data, kernel_data, outside_cache
+from tests import chara_abilities as ca, chara_data, kernel_data, muted_ui
+from tests import outside_cache
 from tests.chara_activity import place
 from tests.kernel_project import activity
 from tests.kernel_project import identity
@@ -41,7 +42,6 @@ if TYPE_CHECKING:
     from Script.Core import game_type
     from Script.Protocol import BackendEvent, RenderOp, ScriptedUiPort
     from Script.Protocol import UiRequest, UiResponse
-    from Script.UI.Moudle import draw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 """ erArk 仓库根目录 """
@@ -176,39 +176,6 @@ play = act
 """ 同 act：玩家做 fn 里的操作，游戏推进到玩家下一次要选行动 """
 
 
-def _mute_ui() -> tuple[list[str], list[str]]:
-    """
-    屏蔽 draw 模块中绘制类的 draw 方法，并将 WaitDraw 绘制的非空文本记入 wait_texts。
-    经 ui_hooks.on_notice 登记回调，将每次 emit_notice 的文本按调用顺序记入 notice_texts。
-    Keyword arguments:
-    无
-    Return arguments:
-    tuple[list[str], list[str]] -- 依次返回 wait_texts 与 notice_texts：
-      wait_texts 为 WaitDraw 绘制过的非空文本列表，按绘制顺序追加
-      notice_texts 为 ui_hooks.emit_notice 传入的文本列表，按调用顺序追加
-    """
-    from Script.Modules.gameplay_resolution import ui_hooks
-    from Script.UI.Moudle import draw
-
-    wait_texts, notice_texts = [], []
-
-    def record_wait_draw(
-        self: draw.WaitDraw, *args: object, **kwargs: object
-    ) -> None:
-        """记录型 WaitDraw 桩：将实例的非空 text 转为字符串并追加到 wait_texts。"""
-        if getattr(self, "text", None):
-            wait_texts.append(str(self.text))
-
-    for cls_name in dir(draw):
-        cls = getattr(draw, cls_name)
-        if isinstance(cls, type) and hasattr(cls, "draw"):
-            with contextlib.suppress(AttributeError, TypeError):
-                cls.draw = lambda self, *args, **kwargs: None
-    setattr(draw.WaitDraw, "draw", record_wait_draw)
-    ui_hooks.on_notice(lambda text, **_: notice_texts.append(text))
-    return wait_texts, notice_texts
-
-
 def quiet_port() -> ScriptedUiPort:
     """构造以 default_first_option 应答并丢弃后端事件的 ScriptedUiPort 实例。"""
     from Script.Protocol import ScriptedUiPort, default_first_option
@@ -239,8 +206,11 @@ class MinimalWorld:
     def __init__(self) -> None:
         """只由 load() 调用：载入配置、造基线状态并记下快照"""
         self._boot()
-        self.wait_texts, self.notice_texts = _mute_ui()
-        """ wait_texts 记 WaitDraw 文本，notice_texts 记 emit_notice 文本，每次 reset() 清空 """
+        self._muted = muted_ui.mute()
+        self.wait_texts, self.notice_texts, self.stories, self.summaries = (
+            self._muted
+        )
+        """ 依次记 WaitDraw 文本、emit_notice 文本、故事载荷与数值载荷，每次 reset() 清空 """
         self._snapshot()
         self.reset()
 
@@ -339,8 +309,8 @@ class MinimalWorld:
             scene.__dict__.clear()
             scene.__dict__.update(baseline)
             scene.scene_tag = list(baseline["scene_tag"])
-        self.wait_texts.clear()
-        self.notice_texts.clear()
+        for log in self._muted:
+            log.clear()
         vars(normal_config.config_normal).clear()
         vars(normal_config.config_normal).update(self._config_baseline)
         outside_cache.fresh()
@@ -554,11 +524,16 @@ class PlayerInput:
             )
 
     def _see(self, event: BackendEvent) -> None:
-        """端口监听回调：把 RenderChunk 里的操作交给 _draw，在清除 screen 或 buttons 时清空 buttons。"""
-        from Script.Protocol import Clear, RenderChunk
+        """端口监听回调：把渲染批次、故事包与数值包里的操作交给 _draw，在清除 screen 或 buttons 时清空 buttons。"""
+        from Script.Protocol import Clear, RenderChunk, StoryPacket
+        from Script.Protocol import SummaryPacket
 
         match event:
-            case RenderChunk(ops=ops):
+            case (
+                RenderChunk(ops=ops)
+                | StoryPacket(ops=ops)
+                | SummaryPacket(ops=ops)
+            ):
                 for op in ops:
                     self._draw(op)
             case Clear(target="screen" | "buttons"):

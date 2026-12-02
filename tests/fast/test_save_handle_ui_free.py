@@ -197,7 +197,7 @@ class LoadStyleTest(FastTestCase):
     def setUp(self) -> None:
         """
         模板表只留一个带 TextColor 的合成模板，准备临时存档目录并打桩 country.fill。
-        通过 enterContext 隔离 config_font、config_font_data、io_init.style_def 与 io_init._port。
+        通过 enterContext 隔离 config_font、config_font_data 与 io_init._port。
         创建默认选首项且文本输入返回 "1" 的 ScriptedUiPort 存入 self.port，并经 io_init.configure 接入。
         Return arguments:
         None -- 无返回值
@@ -212,9 +212,6 @@ class LoadStyleTest(FastTestCase):
         fonts = copy.deepcopy(game_config.config_font)
         self.enterContext(mock.patch.object(game_config, "config_font", fonts))
         self.enterContext(mock.patch.dict(game_config.config_font_data))
-        self.enterContext(
-            mock.patch.object(io_init, "style_def", io_init.style_def)
-        )
         self.enterContext(mock.patch.object(io_init, "_port", io_init._port))
         self.port = ScriptedUiPort(default_first_option("1"))
         io_init.configure(self.port)

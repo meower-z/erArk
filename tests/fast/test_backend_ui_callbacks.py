@@ -6,14 +6,19 @@
 
 from unittest import mock
 
-from Script.Core import get_text, save_handle
+from Script.Core import get_text, io_init, save_handle
 from Script.Design import attr_calculation
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import playthrough
 from Script.Modules.gameplay_resolution import new_round_inherit_service
 from Script.Modules.save_load import reset
-from Script.UI.Moudle import draw
+from Script.Protocol import (
+    ScriptedUiPort,
+    StoryPacket,
+    TextOp,
+    default_first_option,
+)
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 
@@ -22,7 +27,7 @@ class BackendUiCallbacksTest(FastTestCase):
     """验证 playthrough 提示回调与 reset 前端步骤的登记行为"""
 
     def setUp(self) -> None:
-        """载入游戏模块，写满生殖方式表，并将 draw.NormalDraw 替换为记录器"""
+        """载入游戏模块，写满生殖方式表，并接入记录后端事件的 ScriptedUiPort"""
         super().setUp()
         core.load(load_order.LOAD_ORDER)
         self.default = attr_calculation.get_difficulty_setting_zero()
@@ -32,20 +37,8 @@ class BackendUiCallbacksTest(FastTestCase):
                 playthrough.BIRTH_TYPE,
                 attr_calculation.get_birth_type_setting_zero(),
             )
-        self.drawn: list[tuple[str, str]] = []
-        drawn = self.drawn
-
-        class Recorder:
-            """记录每次绘制的样式与文本的替身类"""
-
-            def __init__(self) -> None:
-                self.style = ""
-                self.text = ""
-
-            def draw(self) -> None:
-                drawn.append((self.style, self.text))
-
-        self.enterContext(mock.patch.object(draw, "NormalDraw", Recorder))
+        self.port = ScriptedUiPort(default_first_option())
+        io_init.configure(self.port)
         self.text = get_text._("\n难度设置已更新，如有需要请手动修改\n")
 
     def adopt(self) -> int:
@@ -62,10 +55,18 @@ class BackendUiCallbacksTest(FastTestCase):
             count = playthrough.adopt_old_save({}, 12)
         return count
 
-    def test_fill_draws_gold_notice(self) -> None:
-        """验证补齐难度表时以 gold_enrod 样式绘制提示，且齐全的生殖方式表不触发提示"""
+    def test_fill_publishes_gold_notice(self) -> None:
+        """验证补齐难度表时发出一个只含 gold_enrod 样式提示段的故事包，且齐全的生殖方式表不触发提示"""
         self.assertEqual(self.adopt(), 1)
-        self.assertEqual(self.drawn, [("gold_enrod", self.text)])
+        self.assertEqual(
+            [
+                (type(event), event.notice, event.story)
+                for event in self.port.events
+                if isinstance(event, StoryPacket)
+            ],
+            [(StoryPacket, (TextOp(self.text, ("gold_enrod",)),), ())],
+        )
+        self.assertEqual(len(self.port.events), 1)
         self.assertEqual(
             playthrough.settings(playthrough.DIFFICULTY), self.default
         )
@@ -80,12 +81,12 @@ class BackendUiCallbacksTest(FastTestCase):
             self.assertEqual(
                 playthrough.settings(playthrough.DIFFICULTY), self.default
             )
-            self.assertEqual(self.drawn, [])
+            self.assertEqual(self.port.events, [])
             seen: list[str] = []
             playthrough.on_filled(seen.append)
             self.assertEqual(self.adopt(), 1)
             self.assertEqual(seen, [self.text])
-            self.assertEqual(self.drawn, [])
+            self.assertEqual(self.port.events, [])
 
     def test_frontend_registers_only_panel(self) -> None:
         """验证加载游戏模块后 reset 前端步骤注册表仅包含 panel"""

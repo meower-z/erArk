@@ -2,7 +2,7 @@
 事件元数据事实字段与分隔线事件流测试
 ====================================
 - 元数据校验（EventMetaTest）：验证 EventMeta 四个事实字段的默认值、位置传参与非法类型校验。
-- 回调事件流（EventStreamHookTest）：验证提示与数值回调透传事实而不改变绘制，以及分隔线经 SceneBreak 绘制。
+- 回调事件流（EventStreamHookTest）：验证提示回调透传事实而不改变绘制，以及分隔线经 SceneBreak 绘制。
 """
 
 from collections.abc import Callable
@@ -12,7 +12,6 @@ from Script.Config import normal_config
 from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Modules.tk_ui import callbacks
 from Script.Modules.tk_ui.event_stream_adapter import STREAM
-from Script.Protocol.delta_events import DeltaEntry, DeltaEvent
 from Script.Protocol.narrative_events import (
     EventMeta,
     NarrativeEvent,
@@ -29,7 +28,7 @@ TAGGED = ((0, 7), PLACE, True, "test")
 """ 测试用的示例事实字段元组。 """
 type Drawn = tuple[str, float, str, str]
 """ 一次绘制调用的类名、宽度、样式名与文本。 """
-type Rendered = NarrativeEvent | SceneBreak | DeltaEvent
+type Rendered = NarrativeEvent | SceneBreak
 """ STREAM.render 接收的事件联合类型。 """
 
 
@@ -77,12 +76,12 @@ class EventMetaTest(FastTestCase):
 
 
 class EventStreamHookTest(FastTestCase):
-    """提示、数值变化与分隔线回调经 STREAM 产出事件并执行 Tk 绘制的测试。"""
+    """提示与分隔线回调经 STREAM 产出事件并执行 Tk 绘制的测试。"""
 
     def setUp(self) -> None:
         """
         打桩 NormalDraw、WaitDraw 与 LineDraw 的 draw 方法并包装 STREAM.render 以记录事件。
-        将 ui_hooks 提示、数值与分隔线回调设为真实 Tk 回调，并初始化记录列表与文本宽度。
+        将 ui_hooks 提示与分隔线回调设为真实 Tk 回调，并初始化记录列表与文本宽度。
         """
         super().setUp()
         self.drawn: list[Drawn] = []
@@ -101,7 +100,6 @@ class EventStreamHookTest(FastTestCase):
         )
         for name, hook in (
             ("_notices", callbacks.draw_notice),
-            ("_deltas", callbacks.draw_delta),
             ("_dividers", callbacks.draw_divider),
         ):
             self.enterContext(mock.patch.object(ui_hooks, name, [hook]))
@@ -156,35 +154,6 @@ class EventStreamHookTest(FastTestCase):
         self.assertEqual(plain_drawn, expected)
         self.assertEqual(tagged_drawn, expected)
         self.assertEqual(partial_drawn, expected)
-
-    def test_delta_carries_facts_without_changing_the_drawing(self) -> None:
-        """
-        验证 emit_delta 不传或传入全部事实时均产出携带对应元数据的 DeltaEvent。
-        同时验证两种调用均绘制相同的单条 NormalDraw。
-        """
-        entries = (DeltaEntry("干员甲", "好感", 5, 1, 6),)
-        ui_hooks.emit_delta(entries, source="test.delta")
-        plain, plain_drawn = self.take()
-        ui_hooks.emit_delta(
-            entries,
-            source="test.delta",
-            actors=(0, 7),
-            location=PLACE,
-            involves_player=True,
-            category="test",
-        )
-        tagged, tagged_drawn = self.take()
-        self.assertEqual(
-            [type(event) for event in plain + tagged], [DeltaEvent] * 2
-        )
-        self.assertEqual(facts(plain[0].meta), NEUTRAL)
-        self.assertEqual(facts(tagged[0].meta), TAGGED)
-        self.assertEqual(
-            {e.meta.source for e in plain + tagged}, {"test.delta"}
-        )
-        expected = [("NormalDraw", 0, "standard", "干员甲 好感：+5（1 → 6）\n")]
-        self.assertEqual(plain_drawn, expected)
-        self.assertEqual(tagged_drawn, expected)
 
     def test_divider_renders_a_scene_break_at_text_width(self) -> None:
         """

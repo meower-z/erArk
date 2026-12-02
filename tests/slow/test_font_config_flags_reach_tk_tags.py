@@ -2,7 +2,7 @@
 """
 字体配置里的加粗、下划线、斜体到达 Tk 文本框的标签
 ==================================================
-照游戏启动的顺序：载入游戏，创建 ThreadedUiPort 与 TkFrontend，再配置端口并调用 io_init.init_style。
+照游戏启动的顺序：载入游戏，创建 ThreadedUiPort 与 TkFrontend，再配置端口并调用 io_style.init_style。
 样式定义经端口发出，拉取 RenderChunk 后交给 frontend.renderer.render 注册成文本框的标签。
 每个字体配置样式的标签字体所带的修饰词（bold、underline、italic）就是它在字体配置里设为真的那几个标志。
 三个修饰符标签与每个样式的修饰符组合标签各带名字里的修饰词。
@@ -38,7 +38,7 @@ class FontConfigFlagsReachTkTagsTest(SlowTestCase):
         signal.alarm(self.time_limit)
         remove_parent_guard()
         self.world = FullWorld.load()
-        from Script.Core import io_init
+        from Script.Core import io_init, io_style
         from Script.Frontend.Tk.app import TkFrontend
         from Script.Protocol import RenderChunk, ThreadedUiPort
 
@@ -49,7 +49,7 @@ class FontConfigFlagsReachTkTagsTest(SlowTestCase):
             self.skipTest(f"没有可用的显示，无法创建 Tk 窗口：{error}")
         epoch = port.attach(TOKEN).controller_epoch
         io_init.configure(port)
-        io_init.init_style()
+        io_style.init_style()
         io_init.clear_order()
         for event in port.drain(epoch, 1024):
             if isinstance(event, RenderChunk):
