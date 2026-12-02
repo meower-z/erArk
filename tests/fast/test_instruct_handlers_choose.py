@@ -2,9 +2,8 @@
 """
 玩家指令只选不写
 ================
-每个已注册的指令处理函数在玩家选择中各运行一次：
-定下行动的函数抛出 player_pick.Chosen，其 Intent 经 JSON 往返不变；
-未定下行动的函数切换面板、询问玩家后返回或执行零时间操作。
+锁门、道歉、听抱怨三个指令：选择时只交回行动，不改游戏状态；行动开始时才写入。
+每个已注册的指令处理函数各跑一次的检查用时长，在慢速层的同名测试里。
 """
 
 import json
@@ -57,37 +56,6 @@ class InstructHandlersChooseTest(FastTestCase):
         except player_pick.Chosen as chosen:
             return chosen.action
         return None
-
-    def test_handlers_choose_without_writing(self) -> None:
-        """
-        定下行动的指令处理函数交回 JSON 行动数据，小世界里过半指令能定下行动
-        Keyword arguments:
-        无
-        Return arguments:
-        无
-        """
-        chosen: dict[str, core.Action] = {}
-        failed: dict[str, str] = {}
-        for instruct_id in sorted(constant.handle_instruct_data):
-            self.setUp()
-            try:
-                act = self.pick(instruct_id)
-            except Exception as error:
-                failed[instruct_id] = repr(error)
-                continue
-            if act is None:
-                continue
-            chosen[instruct_id] = act
-            with self.subTest(instruct=instruct_id):
-                self.assertEqual(act.who, "0")
-                self.assertTrue(act.action_id.startswith(intent.KIND_PREFIX))
-                data = act.action_data
-                self.assertEqual(json.loads(json.dumps(data)), data)
-        self.assertGreater(
-            len(chosen),
-            len(constant.handle_instruct_data) // 2,
-            f"定下行动的太少；出错的：{failed}",
-        )
 
     def start(self, act: core.Action) -> None:
         """

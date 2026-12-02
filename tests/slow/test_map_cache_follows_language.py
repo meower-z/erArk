@@ -16,7 +16,7 @@ import sys
 import tempfile
 from typing import Any
 
-from tests.fast.base import FastTestCase
+from tests.slow.base import ChildProcessTestCase
 from tests.world import ROOT
 
 LANGUAGES = ("zh_CN", "en_US", "ko_KR")
@@ -100,8 +100,11 @@ def pickle_mtimes(root: str) -> dict[str, int]:
     }
 
 
-class MapCacheFollowsLanguageTest(FastTestCase):
+class MapCacheFollowsLanguageTest(ChildProcessTestCase):
     """换语言后再载入，地图数据与新语言下全新构建的相同；语言不变时直接读入预处理文件"""
+
+    builds_config = False
+    """ 子进程只读 data/map 与 data/po 里入库的文件，不读构建出的生成物 """
 
     def test_load_after_language_switch(self) -> None:
         """
@@ -127,8 +130,12 @@ class MapCacheFollowsLanguageTest(FastTestCase):
             for index, built_language in enumerate(LANGUAGES):
                 language = LANGUAGES[(index + 1) % len(LANGUAGES)]
                 root = roots[built_language]
-                with self.subTest(built=built_language, loaded=language):
-                    self.assertEqual(load_map(root, language), fresh[language])
-                    mtimes = pickle_mtimes(root)
-                    self.assertEqual(load_map(root, language), fresh[language])
-                    self.assertEqual(pickle_mtimes(root), mtimes)
+                switch = f"{built_language} 构建后以 {language} 载入"
+                self.assertEqual(
+                    load_map(root, language), fresh[language], switch
+                )
+                mtimes = pickle_mtimes(root)
+                self.assertEqual(
+                    load_map(root, language), fresh[language], switch
+                )
+                self.assertEqual(pickle_mtimes(root), mtimes, switch)
