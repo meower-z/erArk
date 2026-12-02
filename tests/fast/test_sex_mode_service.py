@@ -9,6 +9,7 @@ SexModeStartTest 验证隐奸与露出启动写入、被发现邀请判定、失
 from collections.abc import Mapping
 from unittest import mock
 
+from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import instuct_judege, update
 from Script.Modules.domains import achievement, flags, modes
@@ -51,7 +52,7 @@ from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place
 from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
 
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 kernel_data.reset_clock(start_time(), {})
 for cid in (0, 1):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{cid}", sex=1))
@@ -119,6 +120,20 @@ def availability(prompt: ChoicePrompt) -> dict[str, str]:
     return {option.option_id: option.availability for option in prompt.options}
 
 
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_body_manage_requirement,
+    game_config.load_instruct_config,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
+
+
 class SexModeUiFreeTest(FastTestCase):
     """无界面子进程中 sex_mode_service 提示构造、启动与模块隔离测试。"""
 
@@ -126,7 +141,7 @@ class SexModeUiFreeTest(FastTestCase):
         """运行无界面子进程，验证两类提示、选指令、结算邀请、返回与零界面导入。"""
         child = run_ui_free(
             CHILD_RUN,
-            boot=True,
+            boot=TABLES,
             blocked=BLOCKED - {"Script.System.Instruct_System.handle_instruct"},
         )
         prompts = child.payload["prompts"]

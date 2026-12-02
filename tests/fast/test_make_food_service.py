@@ -33,7 +33,7 @@ from Script.Modules.gameplay_resolution import working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 kernel_data.reset_clock(start_time(), {})
 kernel_data.put(identity.put, identity.Identity(0, name="p", sex=1))
 chara_abilities.zero_tables(0)
@@ -95,6 +95,23 @@ def bar_scene() -> list[str]:
         if "Bar" in scene.scene_tag
     )
     return map_handle.get_map_system_path_for_str(path)
+
+
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_facility,
+    game_config.load_facility_effect,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_recipes,
+    game_config.load_talent_type_data,
+    game_config.load_alcohol_level,
+    game_config.load_food_quality,
+    game_config.load_cook_question,
+    game_config.load_seasoning,
+    game_config.load_supply_strategy,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
 
 
 class MakeFoodCase(FastTestCase):
@@ -354,7 +371,7 @@ class UiFreeRunTest(FastTestCase):
 
     def test_service_runs_without_ui_or_settle(self) -> None:
         """在受限子进程中运行服务，确认无受限模块加载或导入尝试。"""
-        run = run_ui_free(UI_FREE_RUN, boot=True)
+        run = run_ui_free(UI_FREE_RUN, boot=TABLES)
         self.assertEqual((run.loaded, run.attempted), ([], []))
         rows = run.payload["rows"]
         assert isinstance(rows, list)

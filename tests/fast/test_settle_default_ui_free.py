@@ -38,7 +38,7 @@ from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, behave, place
 from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
 
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 kernel_data.reset_clock(start_time(), {})
 for cid in (0, 1):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{cid}", sex=cid))
@@ -98,6 +98,33 @@ with working.based_on(core.state()):
 """在无界面子进程中初始化测试状态并运行七个 Script.Settle.default 结算函数的代码片段。"""
 
 
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_book_data,
+    game_config.load_book_type,
+    game_config.load_character_state_data,
+    game_config.load_character_state_level,
+    game_config.load_clothing_type,
+    game_config.load_facility,
+    game_config.load_facility_effect,
+    game_config.load_resouce,
+    game_config.load_experience,
+    game_config.load_item,
+    game_config.load_juel,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_system_setting,
+    game_config.load_body_manage_requirement,
+    game_config.load_hypnosis_type,
+    game_config.load_hypnosis_talent_of_player,
+    game_config.load_gift_items,
+    game_config.load_achievement,
+    game_config.load_supply_strategy,
+    game_config.load_abiity_lv_adjust,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
+
+
 class SettleDefaultUiFreeTest(FastTestCase):
     """Script.Settle.default 的无界面子进程导入与运行测试。"""
 
@@ -106,7 +133,7 @@ class SettleDefaultUiFreeTest(FastTestCase):
         """放行 Script.Settle 并在无界面子进程中执行 CHILD_RUN。子进程失败时抛出 RuntimeError。"""
         super().setUpClass()
         cls.child = run_ui_free(
-            CHILD_RUN, boot=True, blocked=BLOCKED - {"Script.Settle"}
+            CHILD_RUN, boot=TABLES, blocked=BLOCKED - {"Script.Settle"}
         )
         cls.payload = cast(dict[str, Any], cls.child.payload)
 

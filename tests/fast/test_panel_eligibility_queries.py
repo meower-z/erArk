@@ -7,6 +7,7 @@ TargetPartsTest 验证避孕套部位查询在挂装饰、挤出、兽类素质�
 ScoreAnswerTest 验证烹饪答题评分的档位判定、品质上下限与缺键处理。
 """
 
+from Script.Config import game_config
 from Script.Modules.domains import abilities, modes
 from Script.Modules.gameplay_resolution import canteen_service
 from Script.Modules.gameplay_resolution import make_food_service
@@ -66,12 +67,25 @@ payload["scores"] = [
 """ 在无界面子进程中依次调用三项后端查询并收集返回结果的测试脚本。 """
 
 
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_body_part,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+    game_config.load_body_manage_requirement,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
+
+
 class PanelQueriesUiFreeTest(FastTestCase):
     """无界面子进程中三项后端查询的模块隔离与返回值测试。"""
 
     def test_queries_run_without_ui(self) -> None:
         """运行无界面子进程，验证三项后端查询不触碰受阻界面模块并返回预期结果。"""
-        child = run_ui_free(CHILD_RUN, boot=True)
+        child = run_ui_free(CHILD_RUN, boot=TABLES)
         self.assertEqual(child.attempted, [])
         self.assertEqual(child.loaded, [])
         self.assertEqual(

@@ -35,7 +35,7 @@ from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place, stand
 from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
 
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 kernel_data.reset_clock(start_time(), {{}})
 for cid in (0, 1):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{{cid}}", sex=cid))
@@ -108,6 +108,20 @@ with (
 """ 在无界面子进程中初始化测试状态并运行 Script.Design.settle_behavior 结算用例的代码片段。 """
 
 
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_character_state_level,
+    game_config.load_clothing_tem,
+    game_config.load_clothing_type,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+    game_config.load_body_manage_requirement,
+}
+""" 子进程载入的配置表：子进程读到的表及依赖的表；事件用片段里的合成事件，行为没有通用口上，不载入事件表与口上表。 """
+
+
 class SettleBehaviorUiFreeTest(FastTestCase):
     """Script.Design.settle_behavior 的无界面子进程导入与运行测试。"""
 
@@ -116,7 +130,7 @@ class SettleBehaviorUiFreeTest(FastTestCase):
         """放行 Script.Settle 并在无界面子进程中执行 CHILD_RUN。子进程失败时抛出 RuntimeError。"""
         super().setUpClass()
         cls.child = run_ui_free(
-            CHILD_RUN, boot=True, blocked=BLOCKED - {"Script.Settle"}
+            CHILD_RUN, boot=TABLES, blocked=BLOCKED - {"Script.Settle"}
         )
         cls.payload = cast(dict[str, Any], cls.child.payload)
 

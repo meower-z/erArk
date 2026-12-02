@@ -24,7 +24,7 @@ from Script.Core import constant
 from tests import npc_templates
 for adv in range(npc_templates.STAND_IN, npc_templates.STAND_IN + 3):
     character_config.character_tem_list[adv] = npc_templates.template(adv)
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, identity, modes
 from Script.Modules.domains import npc_template
@@ -77,6 +77,25 @@ def inherit_rate(type_id: int, level: int) -> int:
     """从配置表查询指定继承类型与等级对应的继承比例。"""
     cid = game_config.config_new_round_inherit_type_data[type_id][level]
     return game_config.config_new_round_inherit[cid].inherit_rate
+
+
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_tem,
+    game_config.load_clothing_type,
+    game_config.load_collection_bonus_data,
+    game_config.load_facility_open,
+    game_config.load_experience,
+    game_config.load_item,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+    game_config.load_chara_setting,
+    game_config.load_assistant_services,
+    game_config.load_body_manage_requirement,
+    game_config.load_new_round_inherit,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
 
 
 class NewRoundCase(FastTestCase):
@@ -355,7 +374,7 @@ class BackendIsolationTest(FastTestCase):
 
     def test_services_run_without_ui_or_settle(self) -> None:
         """验证两服务在受限子进程中无受限导入且结果正确。"""
-        child = run_ui_free(CHILD_RUN, boot=True)
+        child = run_ui_free(CHILD_RUN, boot=TABLES)
         self.assertEqual((child.loaded, child.attempted), ([], []))
         plain, full = cast(list[list], child.payload["runs"])
         self.assertEqual(plain[0] + 9999, full[0])

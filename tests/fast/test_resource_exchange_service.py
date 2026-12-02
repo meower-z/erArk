@@ -3,6 +3,7 @@
 覆盖报价、数量、交易、列表、交易员、自动交易写入及无界面边界。
 """
 
+from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.domains import chara_life, economy, location, roster
 from Script.Modules.domains import warehouse
@@ -81,6 +82,18 @@ def traders(*cids: int) -> None:
     for cid in cids:
         roster.add(cid)
         chara_life.work_type.set(cid, economy.TRADER_WORK)
+
+
+TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_facility,
+    game_config.load_facility_effect,
+    game_config.load_resouce,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+}
+""" 子进程载入的配置表：子进程读到的表及载入这些表所依赖的表。 """
 
 
 class ExchangeCase(FastTestCase):
@@ -302,7 +315,7 @@ class BackendIsolationTest(FastTestCase):
 
     def test_service_runs_without_ui_or_settle(self) -> None:
         """验证默认与切换设置下服务全部公开接口结果一致且无受限导入。"""
-        run = run_ui_free(BACKEND_RUN, boot=True)
+        run = run_ui_free(BACKEND_RUN, boot=TABLES)
         self.assertEqual((run.loaded, run.attempted), ([], []))
         out: dict = run.payload
         self.assertEqual(out["switched"], out["default"])
