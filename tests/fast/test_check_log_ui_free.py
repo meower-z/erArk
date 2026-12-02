@@ -9,6 +9,7 @@ CheckLogUiFreeTest 在启用默认导入拦截的子进程中运行 check_log，
 
 from typing import Any, cast
 
+from Script.Config import game_config
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -55,6 +56,13 @@ except ImportError as error:
 """在拦截 Script.Test 的子进程中分别关闭与开启系统设置第 14 项，并调用 save_handle.repair_installed 的代码片段。"""
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_talent_type_data,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class CheckLogUiFreeTest(FastTestCase):
     """check_log 的无界面子进程运行测试。"""
 
@@ -62,7 +70,7 @@ class CheckLogUiFreeTest(FastTestCase):
     def setUpClass(cls) -> None:
         """在默认拦截规则的无界面子进程中执行 CHILD_LOG 并缓存结果。子进程失败时抛出 RuntimeError。"""
         super().setUpClass()
-        cls.child = run_ui_free(CHILD_LOG, boot=True)
+        cls.child = run_ui_free(CHILD_LOG, boot=CHILD_TABLES)
         cls.payload = cast(dict[str, Any], cls.child.payload)
 
     def test_no_blocked_module_loaded(self) -> None:

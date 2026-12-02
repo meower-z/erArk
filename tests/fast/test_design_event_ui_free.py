@@ -65,7 +65,7 @@ from Script.Modules.gameplay_resolution import ui_hooks, working
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place, stand
 from tests.world import DEFAULT_SCENE, start_time
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 kernel_data.reset_clock(start_time(), {{}})
 for cid in (0, 1):
     kernel_data.put(identity.put, identity.Identity(cid, name=str(cid), sex=1))
@@ -368,6 +368,19 @@ class JudgeStatusTest(EventTextCase):
         self.assertEqual(activity.event(NPC).event_id, DIY)
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+    game_config.load_event,
+    game_config.load_body_manage_requirement,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class EventUiFreeTest(FastTestCase):
     """验证屏蔽界面、结算与输入输出模块时 event.py 可在独立子进程中完成事件触发与文本构建。"""
 
@@ -382,7 +395,7 @@ class EventUiFreeTest(FastTestCase):
         None -- 无返回值
         """
         super().setUpClass()
-        cls.child = run_ui_free(UI_FREE_RUN, boot=True)
+        cls.child = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES)
 
     def test_event_runs_without_ui(self) -> None:
         """

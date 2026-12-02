@@ -6,6 +6,7 @@
 
 from typing import Any, cast
 
+from Script.Config import game_config
 from tests.fast.base import FastTestCase
 from tests.fast.test_field_commission_services import FIXTURES
 from tests.ui_free_subprocess import run_ui_free
@@ -25,7 +26,7 @@ from Script.Modules.gameplay_resolution import ui_hooks, working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 normal_config.system_setting = attr_calculation.get_system_setting_zero()
 kernel_data.reset_clock(start_time(), {})
 for cid in (0, 1, 2, 3):
@@ -35,6 +36,11 @@ for cid in (0, 1, 2, 3):
     place(cid, DEFAULT_SCENE)
     if cid:
         kernel_data.put(roster.add, cid)
+LEADER = "start_field_commission_as_leader"
+make(game_config.config_talk, config_def.Talk, "t1", behavior_id=LEADER,
+     adv_id=0, premise="high_1", context="{Name}出发")
+game_config.config_talk_data_by_chara_adv[LEADER] = {0: {1: ["t1"]}}
+game_config.config_talk_premise_data["t1"] = {"high_1"}
 rows = []
 with working.based_on(core.state()):
     warehouse.start({})
@@ -96,7 +102,27 @@ with working.based_on(core.state()):
     rows.append([len(talks), activity.second_behavior(1, "start_field_commission_as_leader")])
 payload["rows"] = rows
 """
-""" 在无界面子进程中依次调用两项服务全部入口的测试脚本。 """
+""" 在无界面子进程中依次调用两项服务全部入口的测试脚本；子进程不载入口上，队长出发时说的是片段注入的一条合成口上。 """
+
+
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_behavior_effect_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_body_part,
+    game_config.load_facility,
+    game_config.load_resouce,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_system_setting,
+    game_config.load_assistant_services,
+    game_config.load_commission,
+    game_config.load_vehicle,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖，口上除外，片段自带合成口上 """
 
 
 class UiFreeRunTest(FastTestCase):
@@ -104,7 +130,7 @@ class UiFreeRunTest(FastTestCase):
 
     def test_services_run_without_ui_or_settle(self) -> None:
         """验证两项服务不导入界面与结算模块并结果正确。"""
-        run = run_ui_free(UI_FREE_RUN, boot=True)
+        run = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES)
         self.assertEqual((run.loaded, run.attempted), ([], []))
         rows = cast(list[Any], run.payload["rows"])
         self.assertEqual(rows[0], [[9202, 9105, 9101], [9102]])

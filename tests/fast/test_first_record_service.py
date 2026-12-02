@@ -113,7 +113,7 @@ from Script.Config import map_config
 from Script.Modules.domains import identity
 from tests import kernel_data
 from tests.world import start_time
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 kernel_data.reset_clock(start_time(), {})
 for cid in (0, 1, 2, 3):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{cid}"))
@@ -264,6 +264,17 @@ class FirstRecordTextTest(FastTestCase):
         )
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_body_part,
+    game_config.load_first_record_special,
+    game_config.load_talent_type_data,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class FirstRecordServiceTest(FastTestCase):
     """覆盖体液文本、周目视图、面板按钮与无界面运行的测试。"""
 
@@ -398,7 +409,7 @@ class FirstRecordServiceTest(FastTestCase):
     def test_backend_runs_without_ui(self) -> None:
         """验证无界面子进程运行不触碰受限模块且结果一致。"""
         expected = self._scenario()
-        run = run_ui_free(CHILD_SETUP + SCENARIO, boot=True)
+        run = run_ui_free(CHILD_SETUP + SCENARIO, boot=CHILD_TABLES)
         self.assertEqual((run.loaded, run.attempted), ([], []))
         self.assertEqual(run.payload["rows"], _json(expected))
 

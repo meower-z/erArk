@@ -60,12 +60,28 @@ payload["subs"] = {str(k): v for k, v in setting.instruct_sex_type_filter.items(
 """ 从空过滤配置调用 available_types 并收集四组状态结果与已存类型、子类过滤的子进程脚本。 """
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_experience,
+    game_config.load_instruct_type,
+    game_config.load_instruct_sex_type,
+    game_config.load_juel,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_body_manage_requirement,
+    game_config.load_instruct_config,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class AvailableTypesUiFreeTest(FastTestCase):
     """无界面子进程中 available_types 的模块隔离与返回值测试。"""
 
     def test_runs_without_ui(self) -> None:
         """验证空过滤配置下无界面子进程不触碰受阻模块，返回四组结果并补齐默认过滤项。"""
-        child = run_ui_free(CHILD_RUN, boot=True)
+        child = run_ui_free(CHILD_RUN, boot=CHILD_TABLES)
         self.assertEqual(child.attempted, [])
         self.assertEqual(child.loaded, [])
         self.assertEqual(

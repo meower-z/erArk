@@ -28,7 +28,7 @@ from Script.Modules.domains import action_info, activity, identity
 from Script.Modules.gameplay_resolution import instruct_hooks, modal_hooks
 from Script.Modules.gameplay_resolution import pick_hooks, working
 from Script.Protocol.modal_prompts import ChoiceResult
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 state = ExitStack()
 state.enter_context(working.based_on(core.state()))
 identity.put(identity.Identity(0, name="player"))
@@ -77,6 +77,12 @@ payload["seen"] = seen
 """
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class UiFreePromptTest(FastTestCase):
     """
     测试在无界面子进程中经 modal_hooks 调用 confirm_poor_music、ask_sex_class_ability 与 ask_close_door
@@ -91,7 +97,7 @@ class UiFreePromptTest(FastTestCase):
         验证置位 ask_close_door_flag 后 ask_close_door 返回 None 且不发起提示。
         验证子进程未尝试导入也未载入受拦截模块。
         """
-        child = run_ui_free(UI_FREE_RUN, boot=True)
+        child = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES)
         self.assertEqual(child.payload["unregistered"], [["RuntimeError"]] * 4)
         self.assertEqual(
             child.payload["answers"],

@@ -42,7 +42,7 @@ from Script.System.Education_System import education_constant
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 kernel_data.reset_clock(start_time(), {})
 for cid in range(6):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{cid}", sex=1, adv=cid))
@@ -234,6 +234,24 @@ class InviteTest(FastTestCase):
         self.assertEqual(plan_queue.planned(2), [])
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_behavior_effect_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_experience,
+    game_config.load_item,
+    game_config.load_juel,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_assistant_services,
+    game_config.load_body_manage_requirement,
+    game_config.load_body_item,
+    game_config.load_instruct_config,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class UiFreeRunTest(FastTestCase):
     """无界面子进程中执行群交编辑与邀请服务的隔离测试。"""
 
@@ -241,7 +259,7 @@ class UiFreeRunTest(FastTestCase):
     def setUpClass(cls) -> None:
         """在拦截 Script.UI 与 Script.Settle 的子进程中执行一次分支脚本。"""
         super().setUpClass()
-        cls.child = run_ui_free(UI_FREE_RUN, boot=True)
+        cls.child = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES)
 
     def test_no_ui_or_settle_loaded(self) -> None:
         """验证子进程运行期间未加载也未尝试导入任何界面或结算模块。"""

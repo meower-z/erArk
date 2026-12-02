@@ -55,7 +55,7 @@ from Script.Modules.gameplay_resolution import working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 kernel_data.reset_clock(start_time(), {})
 for cid in (0, 1, 2, 3):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{cid}", sex=1))
@@ -435,12 +435,28 @@ class WorkAssignmentTest(BasementCase):
         self.assertEqual(work.roster(SMITH), (2,))
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_work_type,
+    game_config.load_facility,
+    game_config.load_facility_effect,
+    game_config.load_facility_open,
+    game_config.load_resouce,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+    game_config.load_commission,
+    game_config.load_vehicle,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class UiFreeRunTest(FastTestCase):
     """验证三项基建服务在拦截界面与结算模块的子进程中可运行。"""
 
     def test_services_run_without_ui_or_settle(self) -> None:
         """通过 run_ui_free 运行服务并校验输出与零拦截。"""
-        run = run_ui_free(UI_FREE_RUN, boot=True)
+        run = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES)
         self.assertEqual((run.loaded, run.attempted), ([], []))
         self.assertEqual(run.payload["after"], [0, 0, 22, 0])
         self.assertEqual(

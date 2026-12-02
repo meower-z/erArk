@@ -87,6 +87,23 @@ with working.based_on(core.state()):
 """在无界面子进程中初始化测试角色并运行 npc_active_h 与四个不依赖结算的辅助函数的代码片段。"""
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_behavior_effect_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_body_part,
+    game_config.load_experience,
+    game_config.load_item,
+    game_config.load_juel,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_body_manage_requirement,
+    game_config.load_body_item,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class HandleNpcAiInHUiFreeTest(FastTestCase):
     """handle_npc_ai_in_h 的无界面子进程运行测试。"""
 
@@ -94,7 +111,9 @@ class HandleNpcAiInHUiFreeTest(FastTestCase):
     def setUpClass(cls) -> None:
         """在默认拦截规则的无界面子进程中执行 CHILD_RUN 并缓存结果。子进程失败时抛出 RuntimeError。"""
         super().setUpClass()
-        cls.child = run_ui_free(f"SEEDS = {SEEDS}\n" + CHILD_RUN, boot=True)
+        cls.child = run_ui_free(
+            f"SEEDS = {SEEDS}\n" + CHILD_RUN, boot=CHILD_TABLES
+        )
         cls.payload = cast(dict[str, Any], cls.child.payload)
 
     def test_no_blocked_module_loaded(self) -> None:

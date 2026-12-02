@@ -263,6 +263,21 @@ class ToggleTest(ManageCase):
         self.assertEqual(work.roster(svc.SEX_TRAINEE), ())
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_behavior_effect_data,
+    game_config.load_clothing_type,
+    game_config.load_work_type,
+    game_config.load_body_part,
+    game_config.load_experience,
+    game_config.load_item,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_body_manage_requirement,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class UiFreeRunTest(FastTestCase):
     """身体管理服务的无界面子进程隔离测试。"""
 
@@ -278,7 +293,7 @@ class UiFreeRunTest(FastTestCase):
         """
         cls.error = ""
         try:
-            cls.child = run_ui_free(UI_FREE_RUN, boot=True)
+            cls.child = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES)
         except RuntimeError as error:
             cls.error = str(error)
             cls.child = ChildRun({}, [], [])

@@ -6,6 +6,7 @@
 用例验证子进程未触碰受拦截模块，并核对两名角色上线后的返回值、角色状态、设施开放状态与提示条数。
 """
 
+from Script.Config import game_config
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
 
@@ -22,7 +23,7 @@ from Script.Modules.gameplay_resolution import visitor_service
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 kernel_data.reset_clock(start_time(), {})
 kernel_data.written(warehouse.start, {})
 opened = game_config.config_facility_open
@@ -73,6 +74,22 @@ OFFICE = ["中枢", "博士办公室"]
 """角色经 get_new_character 上线后预期移动到的目标场景路径。"""
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_entertainment,
+    game_config.load_facility,
+    game_config.load_facility_effect,
+    game_config.load_facility_open,
+    game_config.load_resouce,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+    game_config.load_assistant_services,
+    game_config.load_achievement,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class GetNewCharacterUiFreeTest(FastTestCase):
     """验证 get_new_character 在无界面子进程中完成访客抵达与招募入编的测试类。"""
 
@@ -82,13 +99,13 @@ class GetNewCharacterUiFreeTest(FastTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         """
-        调用父类类级准备，并以 boot=True 调用 run_ui_free 执行 ARRIVALS。
+        调用父类类级准备，并以 boot=CHILD_TABLES 调用 run_ui_free 执行 ARRIVALS。
         运行结果存入 cls.child，子进程非零退出时由 run_ui_free 抛出 RuntimeError。
         Return arguments:
         None -- 无返回值
         """
         super().setUpClass()
-        cls.child = run_ui_free(ARRIVALS, boot=True)
+        cls.child = run_ui_free(ARRIVALS, boot=CHILD_TABLES)
 
     def test_touches_no_blocked_module(self) -> None:
         """

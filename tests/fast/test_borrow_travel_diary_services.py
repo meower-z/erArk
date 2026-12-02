@@ -237,6 +237,13 @@ class DiaryTest(FastTestCase):
         self.assertEqual(history.daily(), "指令一\n")
 
 
+CHILD_TABLES = {
+    game_config.load_book_data,
+    game_config.load_birthplace,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class UiFreeTest(FastTestCase):
     """借还书、航程出发与日记取用命令的无界面子进程隔离测试。"""
 
@@ -245,7 +252,7 @@ class UiFreeTest(FastTestCase):
         在启用导入拦截的子进程中执行 SCENARIO，断言 loaded 与 attempted 均为空。
         同时校验子进程回传的借还、航程、出发与日记结果与预期一致。
         """
-        child = run_ui_free(SCENARIO, boot=True)
+        child = run_ui_free(SCENARIO, boot=CHILD_TABLES)
         self.assertEqual((child.loaded, child.attempted), ([], []))
         self.assertEqual(
             child.payload,
