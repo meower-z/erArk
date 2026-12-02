@@ -2,7 +2,6 @@
 
 import random
 import bisect
-import numpy
 
 
 def get_rand_value_for_value_region(value_list: list[float]) -> float:
@@ -55,19 +54,3 @@ def list_of_groups(init_list: list, children_list_len: int) -> list[list]:
     if count:
         end_list.append(init_list[-count:])
     return end_list
-
-
-def get_gauss_rand(min_value: int, max_value: int) -> int:
-    """
-    通过正态分布获取两个值之间的随机值
-    Keyword arguments:
-    min_value -- 最小值
-    max_value -- 最大值
-    Return arguments:
-    int -- 获取的随机值
-    """
-    mu = (min_value + max_value) / 2
-    single = mu - min_value
-    value = numpy.random.normal(mu, single)
-    value = numpy.clip(value, min_value, max_value)
-    return int(value)
