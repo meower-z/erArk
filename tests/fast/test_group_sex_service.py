@@ -25,7 +25,7 @@ from Script.Settle import default as settle_default
 from Script.System.Instruct_System import handle_instruct
 from Script.UI.Panel import group_sex_panel
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 
 MOVED = (
     "group_sex_settle",

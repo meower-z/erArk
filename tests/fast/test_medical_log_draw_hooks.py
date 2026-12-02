@@ -20,7 +20,7 @@ from Script.UI.Moudle import draw
 from Script.UI.Panel import medical_department_panel
 from tests import kernel_data
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import banned_imports
+from tests.ui_boundary import banned_imports
 
 MEDICAL_DIR = "Script/System/Medical_System"
 """医疗系统包目录的仓库相对路径。"""

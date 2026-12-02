@@ -2,15 +2,11 @@
 旁人目睹H的发现行动测试
 =======================
 验证发现行动的排队、开始时调用 hidden_sex_discovered.resolve，以及拦截面板导入时的运行。
-同时检查 Script/Modules/gameplay_resolution 目录不导入面板模块。
 """
 
-import ast
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
-from importlib.util import resolve_name
-from pathlib import PurePosixPath
 from unittest import mock
 
 from Script.Core import constant
@@ -20,12 +16,10 @@ from Script.Modules.gameplay_resolution import hidden_sex_service, intent
 from Script.Modules.gameplay_resolution import npc_starters, plan_queue
 from tests import kernel_data
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 
 FINDER = 2
 """ 发现者的测试角色编号。 """
-PACKAGE = "Script/Modules/gameplay_resolution"
-""" 禁止导入面板模块的后端目录相对路径。 """
 SEEN = intent.Intent(behavior_id=constant.Behavior.SHARE_BLANKLY, minutes=1)
 """ 传给开始函数的占位行动意图，被测函数不读取其字段。 """
 BLOCKED_RUN = """
@@ -57,33 +51,6 @@ print(act.action_id, act.action_id in core._actions, seen)
 print(sorted(name for name in sys.modules if blocked(name)))
 """
 """ 在拦截面板模块导入的子进程中运行目睹H排队与发现行动开始的测试脚本。 """
-
-
-def panel_imports(source: str | bytes, path: str) -> list[str]:
-    """
-    解析源码中的导入语句，找出名称中含有以 _panel 结尾的段的模块或成员。
-    Keyword arguments:
-    source -- str | bytes，待解析的 Python 源码
-    path -- str，文件相对仓库根目录的 POSIX 路径，用于展开相对导入
-    Return arguments:
-    list[str] -- 名称中含有以 _panel 结尾的段的导入模块或成员完整名称列表
-    """
-    package = ".".join(PurePosixPath(path).parent.parts)
-    found: list[str] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            base = resolve_name("." * node.level + (node.module or ""), package)
-            names = [base, *(f"{base}.{alias.name}" for alias in node.names)]
-        else:
-            continue
-        found.extend(
-            name
-            for name in names
-            if any(part.endswith("_panel") for part in name.split("."))
-        )
-    return found
 
 
 class PlanDiscoveryTest(FastTestCase):
@@ -170,39 +137,4 @@ class StartDiscoveryTest(FastTestCase):
         self.assertEqual(
             result.stdout.splitlines()[-2:],
             ["gameplay_resolution.Discovery True [(2, False)]", "[]"],
-        )
-
-
-class PanelImportBoundaryTest(FastTestCase):
-    """验证 Script/Modules/gameplay_resolution 目录不导入面板模块。"""
-
-    def test_no_panel_imports(self) -> None:
-        """验证 Script/Modules/gameplay_resolution 下的每个 Python 文件都不导入含 _panel 结尾段的模块或成员。"""
-        for path in sorted((ROOT / PACKAGE).rglob("*.py")):
-            relative = path.relative_to(ROOT).as_posix()
-            with self.subTest(path=relative):
-                self.assertEqual(panel_imports(path.read_bytes(), relative), [])
-
-    def test_checker_finds_panel_imports(self) -> None:
-        """验证 panel_imports 能识别绝对导入、相对导入、函数内导入与同句多名称导入，并忽略非 _panel 结尾的名称。"""
-        path = f"{PACKAGE}/npc_starters.py"
-        source = "\n".join(
-            (
-                "import Script.UI.Panel.hidden_sex_panel",
-                "from ...UI.Panel import sex_be_discovered_panel",
-                "from Script.UI.Panel import handle, condom_panel",
-                "def f():",
-                "    from Script.UI.Panel.see_panel import x",
-                "from . import panel_starters",
-            )
-        )
-        self.assertEqual(
-            panel_imports(source, path),
-            [
-                "Script.UI.Panel.hidden_sex_panel",
-                "Script.UI.Panel.sex_be_discovered_panel",
-                "Script.UI.Panel.condom_panel",
-                "Script.UI.Panel.see_panel",
-                "Script.UI.Panel.see_panel.x",
-            ],
         )

@@ -1,6 +1,6 @@
 """
 测试 tools/lint_comments.py 的三条检查规则与基线收紧逻辑，并验证当前仓库通过已提交基线检查。
-运行命令：pytest tests/fast/test_comment_docstring_lint.py
+运行命令：pytest tests/static/test_comment_docstring_lint.py
 """
 
 import json
@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from tests.fast.base import FastTestCase
+from tests.static.base import StaticTestCase
 from tools import lint_comments
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -84,7 +84,7 @@ def long_docstrings(source: str) -> dict[str, int]:
     return {name: length for name, (length, _) in found.items()}
 
 
-class ScanTest(FastTestCase):
+class ScanTest(StaticTestCase):
     """验证 scan 对单个源码文本的注释识别、文档字符串长度计算与限定名提取规则。"""
 
     def test_every_suppression_directive_is_a_comment(self) -> None:
@@ -166,7 +166,7 @@ class ScanTest(FastTestCase):
         self.assertEqual(long_docstrings(source), {})
 
 
-class RepositoryTest(FastTestCase):
+class RepositoryTest(StaticTestCase):
     """在 setUpClass 构造的临时 git 仓库上，验证 measure、violations 与 lowered 的端到端行为。"""
 
     problems: list[str]

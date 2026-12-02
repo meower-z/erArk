@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       test_path:
-        description: "Single pytest file or node id under tests/fast/, tests/slow/ or tools/verify/ (for example tests/slow/test_foo.py or tests/slow/test_foo.py::TestCls::test_bar). Leave empty to run the full suites."
+        description: "Single pytest file or node id under tests/static/, tests/fast/, tests/slow/ or tools/verify/ (for example tests/slow/test_foo.py or tests/slow/test_foo.py::TestCls::test_bar). Leave empty to run the full suites."
         required: false
         default: ""
         type: string
@@ -42,6 +42,35 @@ jobs:
       - name: pyrefly against .lint-baseline.tsv
         timeout-minutes: 5
         run: python tools/pyrefly_baseline_check.py
+
+  static:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.test_path == '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tests/requirements.txt
+
+      - name: Install dependencies
+        id: deps
+        run: python -m pip install -r tests/requirements.txt
+
+      - name: Static suite
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        timeout-minutes: 5
+        run: python -m pytest tests/static -p no:cacheprovider -rfEs --junitxml=test-reports/static.xml
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-static
+          path: test-reports/
+          retention-days: 7
 
   fast-and-verify:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.test_path == '' }}
@@ -228,8 +257,8 @@ jobs:
         env:
           TEST_PATH: ${{ inputs.test_path }}
         run: |
-          if [[ ! "$TEST_PATH" =~ ^(tests/fast|tests/slow|tools/verify)/[A-Za-z0-9_./:-]+$ ]]; then
-            echo "::error::Invalid test_path: must start with tests/fast/, tests/slow/ or tools/verify/ and use only ASCII letters, digits, _, ., /, : and -."
+          if [[ ! "$TEST_PATH" =~ ^(tests/static|tests/fast|tests/slow|tools/verify)/[A-Za-z0-9_./:-]+$ ]]; then
+            echo "::error::Invalid test_path: must start with tests/static/, tests/fast/, tests/slow/ or tools/verify/ and use only ASCII letters, digits, _, ., /, : and -."
             exit 1
           fi
           if [[ "$TEST_PATH" == *..* ]]; then
@@ -255,20 +284,21 @@ jobs:
           retention-days: 7
 
   tests:
-    needs: [fast-and-verify, slow, education, targeted]
+    needs: [static, fast-and-verify, slow, education, targeted]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Check test jobs
         shell: bash
         env:
+          STATIC: ${{ needs.static.result }}
           FAST_AND_VERIFY: ${{ needs.fast-and-verify.result }}
           SLOW: ${{ needs.slow.result }}
           EDUCATION: ${{ needs.education.result }}
           TARGETED: ${{ needs.targeted.result }}
         run: |
           ran=0
-          for job in FAST_AND_VERIFY SLOW EDUCATION TARGETED; do
+          for job in STATIC FAST_AND_VERIFY SLOW EDUCATION TARGETED; do
             result=${!job}
             echo "$job: $result"
             case "$result" in

@@ -22,7 +22,7 @@ from Script.Modules.tk_ui import callbacks
 from Script.UI.Moudle import draw
 from tests import chara_abilities as ca
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT, banned_imports
+from tests.ui_boundary import ROOT, banned_imports
 
 TARGET = 1
 """ 测试使用的交互对象角色编号（1）。 """

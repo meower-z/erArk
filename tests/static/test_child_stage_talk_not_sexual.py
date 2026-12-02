@@ -26,7 +26,7 @@ import re
 import subprocess
 from typing import TYPE_CHECKING
 
-from tests.fast.base import FastTestCase
+from tests.static.base import StaticTestCase
 from tests.world import ROOT
 
 if TYPE_CHECKING:
@@ -517,7 +517,7 @@ def iter_rows() -> "Iterator[tuple[str, str, str]]":
             )
 
 
-class ChildStageTalkNotSexualTest(FastTestCase):
+class ChildStageTalkNotSexualTest(StaticTestCase):
     """挂在儿童阶段的口上与事件里没有 H 内容，也没有无法判定的行"""
 
     rows: list[tuple[str, str, str]]

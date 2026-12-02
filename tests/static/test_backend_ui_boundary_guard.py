@@ -5,16 +5,12 @@
 是否导入了 BANNED 中的界面、输入输出与 Tk 模块。
 """
 
-import ast
 from collections import Counter
-from importlib.util import resolve_name
-from pathlib import Path, PurePosixPath
-from unittest import mock
 
-from tests.fast.base import FastTestCase
+from tests.static import sources
+from tests.static.base import StaticTestCase
+from tests.ui_boundary import ROOT, banned_imports
 
-ROOT = Path(__file__).resolve().parents[2]
-""" 仓库根目录路径 """
 BACKEND_UI_FREE_DIRS = (
     "Script/Config",
     "Script/Core/constant",
@@ -52,47 +48,6 @@ BACKEND_UI_FREE_FILES = (
     "Script/Modules/__init__.py",
 )
 """ 禁止导入界面与输入输出模块的单个后端文件 """
-BANNED = (
-    "Script.UI",
-    "Script.Core.flow_handle",
-    "Script.Core.io_init",
-    "Script.Core.py_cmd",
-    "Script.Frontend",
-    "Script.Modules.tk_ui",
-    "tkinter",
-    "_tkinter",
-    "PIL.ImageTk",
-)
-""" 禁止后端目录导入的界面、输入输出与 Tk（窗口、事件、图像、适配）模块（含子模块） """
-
-
-def _reported(name: str) -> bool:
-    return any(name == root or name.startswith(root + ".") for root in BANNED)
-
-
-def banned_imports(source: str | bytes, path: str) -> list[tuple[int, str]]:
-    """
-    解析源码语法树，找出命中 BANNED 的导入语句。
-    Keyword arguments:
-    source -- 待检查的 Python 源码
-    path -- 文件的仓库相对路径，用于解析相对导入
-    Return arguments:
-    list -- 排序后的 (行号, 首个报出的解析后模块全名) 列表，每条语句至多一项
-    """
-    package = ".".join(PurePosixPath(path).parent.parts)
-    found: list[tuple[int, str]] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            base = resolve_name("." * node.level + (node.module or ""), package)
-            names = [f"{base}.{alias.name}" for alias in node.names]
-        else:
-            continue
-        hits = [name for name in names if _reported(name)]
-        if hits:
-            found.append((node.lineno, hits[0]))
-    return sorted(found)
 
 
 def guarded_files() -> list[str]:
@@ -119,12 +74,12 @@ def violations() -> list[str]:
         f"{relative}:{line}: {name}"
         for relative in guarded_files()
         for line, name in banned_imports(
-            (ROOT / relative).read_bytes(), relative
+            sources.import_tree(relative), relative
         )
     ]
 
 
-class BackendUiBoundaryGuardTest(FastTestCase):
+class BackendUiBoundaryGuardTest(StaticTestCase):
     """验证后端目录不导入界面与输入输出模块"""
 
     def test_backend_sources_import_no_ui(self) -> None:
@@ -145,15 +100,8 @@ class BackendUiBoundaryGuardTest(FastTestCase):
     def test_violations_scan_file_entries(self) -> None:
         """断言在内存中为 BACKEND_UI_FREE_FILES 注入禁用导入后，violations() 按序报出各条目"""
 
-        def inject(path: Path) -> bytes:
-            relative = path.relative_to(ROOT).as_posix()
-            if relative in BACKEND_UI_FREE_FILES:
-                return b"import tkinter\n"
-            return b""
-
-        with mock.patch.object(
-            Path, "read_bytes", autospec=True, side_effect=inject
-        ):
+        planted = dict.fromkeys(BACKEND_UI_FREE_FILES, b"import tkinter\n")
+        with sources.planted(planted):
             found = violations()
         self.assertEqual(
             found, [f"{file}:1: tkinter" for file in BACKEND_UI_FREE_FILES]

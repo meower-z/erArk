@@ -22,7 +22,7 @@ from Script.UI.Panel import cloth_panel
 from tests import kernel_data
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 
 BLOCKED_IMPORT_RUN = """
 import importlib.abc, sys

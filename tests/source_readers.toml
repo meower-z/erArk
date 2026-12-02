@@ -89,7 +89,7 @@ outputs = []
 
 [[reader]]
 id = "R12"
-file = "tests/fast/test_child_stage_talk_not_sexual.py"
+file = "tests/static/test_child_stage_talk_not_sexual.py"
 symbol = "load_premise_categories"
 mechanism = "open+regex"
 reads = "constant_promise.py 的前提 id 与紧跟其后说明行的第一个词"
@@ -99,7 +99,7 @@ capture = "suite"
 
 [[reader]]
 id = "R61"
-file = "tests/fast/test_source_readers_registry.py"
+file = "tests/static/test_source_readers_registry.py"
 symbol = "unresolved"
 mechanism = "ast"
 reads = "tests/source_readers.toml 中 reader 与 allow 记录所指文件里的函数、异步函数与类定义名"
@@ -434,12 +434,6 @@ symbol = "module_problems"
 pattern = "__file__"
 why = "用测试模块的 __file__ 算出相对路径写进提示，不读源码内容"
 
-[[allow]]
-file = "tests/fast/test_backend_ui_boundary_guard.py"
-symbol = "<module>"
-pattern = "__file__"
-why = "该文件只用 __file__ 定位仓库根目录，实际由 violations（R38）读取源码"
-
 [[reader]]
 id = "R34"
 file = "tests/fast/test_npc_choice_reads_only.py"
@@ -462,7 +456,7 @@ capture = "suite"
 
 [[reader]]
 id = "R36"
-file = "tests/fast/test_stat_display.py"
+file = "tests/static/test_stat_display.py"
 symbol = "scanned"
 mechanism = "ast"
 reads = "Script 下全部 .py 里 f-string 字段、str() 参数、字符串 % 的右边与 .format() 参数中读到的连续数值（体力、气力、理智等 Num 字段）"
@@ -484,7 +478,7 @@ outputs = []
 
 [[reader]]
 id = "R38"
-file = "tests/fast/test_backend_ui_boundary_guard.py"
+file = "tests/static/test_backend_ui_boundary_guard.py"
 symbol = "violations"
 mechanism = "ast"
 reads = "Script/Config、Script/Core/constant、Script/Design、Script/Kernel、Script/Modules/domains、Script/Modules/gameplay_resolution、Script/Modules/npc_action_choice、Script/Modules/save_load、Script/Protocol、Script/Settle、Script/StateMachine、Script/System 与 Script/Test 下全部 .py 文件，以及 Script/Core 下直接的 17 个 .py 文件（不含 flow_handle.py、game_init.py、io_init.py、perf_hook.py、py_cmd.py）与 Script/Modules/__init__.py 中的 import 与 from ... import 语句"
@@ -494,7 +488,7 @@ capture = "suite"
 
 [[reader]]
 id = "R48"
-file = "tests/fast/test_backend_achievement_callers.py"
+file = "tests/static/test_achievement_panel_imports.py"
 symbol = "violations"
 mechanism = "ast"
 reads = "Script 下除 Script/UI/ 与 Script/Modules/tk_ui/callbacks.py 外全部 .py 文件中的 import 与 from ... import 语句"
@@ -514,7 +508,7 @@ capture = "suite"
 
 [[reader]]
 id = "R39"
-file = "tests/fast/test_frontend_boundary_guard.py"
+file = "tests/static/test_frontend_boundary_guard.py"
 symbol = "violations"
 mechanism = "ast"
 reads = "Script 下除 Script/Frontend/Tk 外全部 .py 文件的导入语句"
@@ -673,7 +667,7 @@ capture = "suite"
 
 [[reader]]
 id = "R77"
-file = "tests/fast/test_discovery_service.py"
+file = "tests/static/test_gameplay_resolution_panel_imports.py"
 symbol = "PanelImportBoundaryTest"
 mechanism = "ast"
 reads = "读取 Script/Modules/gameplay_resolution/ 下每个 .py 文件的源码字节，交由 panel_imports 解析其中的 import 与 from ... import 语句"
@@ -683,7 +677,7 @@ capture = "suite"
 
 [[reader]]
 id = "R80"
-file = "tests/fast/test_medical_package_ui_boundary.py"
+file = "tests/static/test_medical_package_panel_imports.py"
 symbol = "PackageSourceBoundaryTest.test_non_panel_modules_skip_panels"
 mechanism = "ast"
 reads = "读取直接位于 Script/System/Medical_System 目录下的每个 .py 文件（含 __init__.py）的源码字节，交由 panel_imports 解析其中的 import 与 from ... import 语句"
@@ -713,10 +707,30 @@ capture = "suite"
 
 [[reader]]
 id = "R93"
-file = "tests/fast/test_backend_pause_guard.py"
+file = "tests/static/test_backend_pause_guard.py"
 symbol = "scanned"
 mechanism = "ast"
 reads = "读取 guarded_files() 后端文件集、Script/ 与 Script/Modules/tk_ui/ 下 .py 文件的源码字节，对命中预筛正则的文件解析语法树，供 pause_keywords 与 references 检查调用关键字参数及符号、导入与字符串引用"
 used_for = "测试：后端调用不传入 PAUSE_KEYWORDS 停顿参数，Script/ 不含 RETIRED_NAMES 禁用停顿名称，Script/Modules/tk_ui/ 不引用 TK_UI_WAITS 等待原语"
+when = "test"
+capture = "suite"
+
+[[reader]]
+id = "R94"
+file = "tests/static/sources.py"
+symbol = "source"
+mechanism = "open+bytes"
+reads = "静态层各项检查点名的仓库文件的字节内容，按仓库相对路径缓存"
+used_for = "测试：静态层的检查共用一次读取（tree 解析它，backend_pause_guard 用它预筛）"
+when = "test"
+capture = "suite"
+
+[[reader]]
+id = "R95"
+file = "tests/static/sources.py"
+symbol = "tree"
+mechanism = "ast"
+reads = "静态层各项检查点名的 Python 文件的语法树，按仓库相对路径缓存"
+used_for = "测试：静态层解析源码的检查共用同一棵树，每个文件在一个进程里只解析一次"
 when = "test"
 capture = "suite"

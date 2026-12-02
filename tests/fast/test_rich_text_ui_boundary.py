@@ -13,7 +13,7 @@ import sys
 from Script.Core import rich_text
 from Script.UI.Moudle import draw, panel
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 
 ISOLATED_IMPORT_SCRIPT = """
 import importlib.abc

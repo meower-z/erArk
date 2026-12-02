@@ -20,7 +20,7 @@ from Script.UI.Panel import make_food_panel
 from Script.UI.Moudle import view
 from tests import chara_abilities as ca, kernel_data
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 from tests.ui_free_subprocess import ChildRun, run_ui_free
 
 _ = get_text._

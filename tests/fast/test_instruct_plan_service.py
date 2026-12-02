@@ -26,7 +26,7 @@ from Script.Modules.gameplay_resolution import intent, plan_queue, start_gate
 from Script.Modules.gameplay_resolution import working
 from Script.System.Instruct_System import handle_instruct
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 
 _ = get_text._
 

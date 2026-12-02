@@ -18,7 +18,7 @@ from Script.Modules.gameplay_resolution import working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import originium_arts
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 from tests.ui_free_subprocess import run_ui_free
 
 BACKEND_RUN = """

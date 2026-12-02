@@ -18,7 +18,7 @@ from Script.UI.Moudle import draw
 from Script.UI.Panel import prts_panel
 from tests import kernel_data
 from tests.fast.base import FastTestCase
-from tests.fast.test_backend_ui_boundary_guard import ROOT
+from tests.ui_boundary import ROOT
 from tests.ui_free_subprocess import run_ui_free
 
 BACKEND_RUN = """
