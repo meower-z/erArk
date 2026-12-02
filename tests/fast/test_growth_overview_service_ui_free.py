@@ -4,6 +4,7 @@
 在独立无界面子进程中调用养成总览服务各公开函数，确认不加载界面与结算模块。
 """
 
+from Script.Config import game_config
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
 
@@ -58,6 +59,15 @@ payload["texts"] = len([text for text in texts if text])
 """ 在拦截界面与结算导入的子进程中调用服务各公开函数的脚本。 """
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+    game_config.load_official_event,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class UiFreeRunTest(FastTestCase):
     """无界面独立子进程导入隔离测试集。"""
 
@@ -72,7 +82,7 @@ class UiFreeRunTest(FastTestCase):
         super().setUpClass()
         cls.error = ""
         try:
-            cls.child = run_ui_free(UI_FREE_RUN, boot=True)
+            cls.child = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES)
         except RuntimeError as error:
             cls.error = str(error)
             cls.child = ChildRun({}, [], [])

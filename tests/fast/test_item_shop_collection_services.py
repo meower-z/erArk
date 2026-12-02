@@ -273,12 +273,23 @@ class CollectionBonusTest(FastTestCase):
         self.assertEqual(player_collection.get("eqip_token"), [1, [OPERATOR]])
 
 
+CHILD_TABLES = {
+    game_config.load_collection_bonus_data,
+    game_config.load_resouce,
+    game_config.load_item,
+    game_config.load_talent_type_data,
+    game_config.load_drunk_level,
+    game_config.load_achievement,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class UiFreeServicesTest(FastTestCase):
     """三项服务无界面运行边界的子进程测试。"""
 
     def test_services_run_without_ui(self) -> None:
         """验证子进程驱动三项服务各分支后返回值与状态正确，且未加载或尝试加载界面模块。"""
-        run = run_ui_free(CHILD_RUN, boot=True)
+        run = run_ui_free(CHILD_RUN, boot=CHILD_TABLES)
         self.assertEqual((run.loaded, run.attempted), ([], []))
         self.assertEqual(
             run.payload["rows"],

@@ -17,7 +17,7 @@ SCENARIO = """
 import contextlib, datetime, io
 from Script.Config import game_config, map_config
 with contextlib.redirect_stdout(io.StringIO()):
-    map_config.init_map_data()
+    map_config.init_map_data(edges=False)
 from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, flags
@@ -140,6 +140,26 @@ with working.based_on(core.state()):
 """ 在无界面子进程中构造测试数据并调用两项服务各公开入口的脚本。 """
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_character_state_level,
+    game_config.load_clothing_type,
+    game_config.load_entertainment,
+    game_config.load_facility_open,
+    game_config.load_experience,
+    game_config.load_instruct_judge_data,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+    game_config.load_drunk_level,
+    game_config.load_favorability_level,
+    game_config.load_trust_level,
+    game_config.load_assistant_services,
+    game_config.load_abiity_lv_adjust,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class ClassScheduleServiceTest(FastTestCase):
     """课表服务与实操课排课服务的规则及无界面导入隔离测试。"""
 
@@ -149,7 +169,7 @@ class ClassScheduleServiceTest(FastTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         """启动无界面子进程执行测试场景并保存运行结果与受限导入记录。"""
-        cls.child = run_ui_free(SCENARIO, boot=True)
+        cls.child = run_ui_free(SCENARIO, boot=CHILD_TABLES)
         cls.out = cls.child.payload
 
     def test_ui_free(self) -> None:

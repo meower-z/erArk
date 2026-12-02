@@ -8,6 +8,7 @@
 
 import os
 
+from Script.Config import game_config
 from Script.Design import map_handle
 from Script.Modules.domains import activity, chara_life, dormitory, flags
 from Script.Modules.domains import facility, inventory, roster, work
@@ -32,7 +33,7 @@ from Script.System.Dormitory_System import common
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 kernel_data.reset_clock(start_time(), {})
 for cid in range(15):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{cid}", sex=1, adv=cid))
@@ -364,12 +365,26 @@ class ManagerServiceTest(DormitoryCase):
             self.assertEqual(managers.reset_unassigned_managers(), 0)
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_facility,
+    game_config.load_facility_effect,
+    game_config.load_facility_open,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+    game_config.load_assistant_services,
+    game_config.load_supply_strategy,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class UiFreeRunTest(FastTestCase):
     """验证两项服务在无界面无结算子进程下可运行的测试集。"""
 
     def test_services_run_without_ui_or_settle(self) -> None:
         """验证子进程运行两项服务不触发受限模块导入。"""
-        run = run_ui_free(UI_FREE_RUN, boot=True)
+        run = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES)
         self.assertEqual((run.loaded, run.attempted), ([], []))
         self.assertIn("临时空白位：0人", str(run.payload["text"]))
         self.assertIn("1层：未任命", str(run.payload["text"]))

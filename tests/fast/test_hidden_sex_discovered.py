@@ -8,6 +8,7 @@ DiscoveredTkTest 验证「H中被发现」选项的 Tk 渲染器登记与绘制�
 
 from unittest import mock
 
+from Script.Config import game_config
 from Script.Core import constant, flow_handle
 from Script.Design import instuct_judege, update
 from Script.Modules.domains import action_info, activity, flags, h_state
@@ -50,7 +51,7 @@ from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place
 from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
 
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 kernel_data.reset_clock(start_time(), {})
 for cid in (0, 1, 2):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{cid}", sex=1))
@@ -107,6 +108,19 @@ def planned() -> dict[int, list[str]]:
     return {cid: ids for cid, ids in found.items() if ids}
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_body_manage_requirement,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class DiscoveredUiFreeTest(FastTestCase):
     """无界面子进程中 hidden_sex_discovered.resolve 的报错、支开结算与模块隔离测试。"""
 
@@ -114,7 +128,7 @@ class DiscoveredUiFreeTest(FastTestCase):
         """运行 CHILD_RUN，验证未登记报错、支开分支、隐奸模式返回与零界面导入。"""
         from tests.ui_free_subprocess import run_ui_free
 
-        child = run_ui_free(CHILD_RUN, boot=True)
+        child = run_ui_free(CHILD_RUN, boot=CHILD_TABLES)
         self.assertEqual(
             child.payload["unasked"], "no choice handler for sex_be_discovered"
         )

@@ -4,6 +4,7 @@
 EjaculationUiFreeTest 在无界面子进程中验证自动射精、未登记报错与界面模块隔离。
 """
 
+from Script.Config import game_config
 from tests.fast.base import FastTestCase
 
 CHILD_RUN = """
@@ -16,7 +17,7 @@ from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place
 from tests.world import DEFAULT_SCENE, start_time
 
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
 kernel_data.reset_clock(start_time(), {})
 for cid in (0, 1):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{cid}", sex=1))
@@ -43,6 +44,19 @@ payload["shots"] = shots
 """ 在无界面子进程中验证自动射精、手动模式未登记报错与模块隔离的脚本源码。 """
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_body_part,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+    game_config.load_body_manage_requirement,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class EjaculationUiFreeTest(FastTestCase):
     """无界面子进程中 ejaculation_service.resolve_ejaculation 的执行与模块隔离测试。"""
 
@@ -50,7 +64,7 @@ class EjaculationUiFreeTest(FastTestCase):
         """验证无界面子进程可直接完成自动射精，手动模式未登记时报错且不加载界面模块。"""
         from tests.ui_free_subprocess import run_ui_free
 
-        child = run_ui_free(CHILD_RUN, boot=True)
+        child = run_ui_free(CHILD_RUN, boot=CHILD_TABLES)
         self.assertEqual(child.payload["shots"], [[8, 0]])
         self.assertEqual(child.payload["positions"], [8, 8])
         self.assertEqual(

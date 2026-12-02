@@ -410,6 +410,33 @@ class SceneWalkTest(InfoCase):
         self.assertEqual(svc.scene_others(), [NPC])
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_character_state_type_data,
+    game_config.load_character_state_level,
+    game_config.load_clothing_type,
+    game_config.load_work_type,
+    game_config.load_entertainment,
+    game_config.load_experience,
+    game_config.load_instruct_judge_data,
+    game_config.load_item,
+    game_config.load_juel,
+    game_config.load_profession,
+    game_config.load_race,
+    game_config.load_birthplace,
+    game_config.load_nation,
+    game_config.load_talent_type,
+    game_config.load_talent_type_data,
+    game_config.load_drunk_level,
+    game_config.load_favorability_level,
+    game_config.load_trust_level,
+    game_config.load_visitor_stay_attitude,
+    game_config.load_body_item,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class UiFreeRunTest(FastTestCase):
     """角色信息服务无界面子进程隔离测试。"""
 
@@ -422,7 +449,7 @@ class UiFreeRunTest(FastTestCase):
         """在拦截界面与结算导入的子进程中执行服务脚本并收集结果。"""
         cls.error = ""
         try:
-            cls.child = run_ui_free(UI_FREE_RUN, boot=True)
+            cls.child = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES)
         except RuntimeError as error:
             cls.error = str(error)
             cls.child = ChildRun({}, [], [])

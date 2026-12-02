@@ -4,6 +4,7 @@
 验证口上测试、全局与玩家调试修改、角色调试查看与修改四个服务在拦截 Script.UI 与 Script.Settle 的子进程中独立运行。
 """
 
+from Script.Config import game_config
 from Script.Modules.gameplay_resolution import debug_chara_edit as edit_svc
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
@@ -24,9 +25,14 @@ from Script.Modules.gameplay_resolution import talk_test_service as talk_test
 from Script.Modules.gameplay_resolution import actions, working
 from Script.Modules.save_load import kernel_state, settings
 with contextlib.redirect_stdout(io.StringIO()):
-    map_config.init_map_data()
+    map_config.init_map_data(edges=False)
 scratch = tempfile.mkdtemp()
 settings.path = os.path.join(scratch, "settings.json")
+talk_row = dict(cid="t1", behavior_id="b", adv_id=0, premise="high_1", context="c", version=1)
+game_config.character_talk_path = os.path.join(scratch, "talk.json")
+with open(game_config.character_talk_path, "w", encoding="utf-8") as file:
+    json.dump({"Talk": {"data": [talk_row]}}, file)
+game_config.load_talk()
 added = []
 first = kernel_state.first_clock()
 marks = {actions.TICKED: first, actions.SETTLED_DAY: game_time.day(first)}
@@ -109,7 +115,30 @@ shutil.rmtree(scratch)
 payload["added"] = added
 payload["text"] = text
 """
-""" 在无界面受限子进程中执行四个服务入口的脚本片段。 """
+""" 在无界面受限子进程中执行四个服务入口的脚本片段；子进程不载入口上，口上文件换成临时目录里只有一条口上的 json，重载口上读的也是它。 """
+
+
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_entertainment,
+    game_config.load_reproduction_period,
+    game_config.load_body_part,
+    game_config.load_facility,
+    game_config.load_facility_effect,
+    game_config.load_facility_open,
+    game_config.load_resouce,
+    game_config.load_experience,
+    game_config.load_item,
+    game_config.load_juel,
+    game_config.load_behavior,
+    game_config.load_talent_type_data,
+    game_config.load_event,
+    game_config.load_assistant_services,
+    game_config.load_body_item,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖，口上除外，片段自带合成口上 """
 
 
 class UiFreeRunTest(FastTestCase):
@@ -121,7 +150,7 @@ class UiFreeRunTest(FastTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         """启动一次受限子进程并保存数据，失败则测试类带其输出报错。"""
-        cls.child = run_ui_free(UI_FREE_RUN, boot=True)
+        cls.child = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES)
         cls.out = cls.child.payload
 
     def test_no_ui_or_settle_loaded(self) -> None:

@@ -31,6 +31,16 @@ _ = get_text._
 """ 本地化文本翻译函数 """
 PLACE_TAG = "寻路测试地点"
 """ 寻路效果测试映射至 OFFICE 的临时地点标签 """
+ROUTES = {
+    start: {
+        end: map_config.scene_path_edge()[start][end]
+        for end in map(
+            map_handle.get_map_system_path_str_for_list, (OFFICE, DORM)
+        )
+    }
+    for start in [map_handle.get_map_system_path_str_for_list(CORRIDOR)]
+}
+""" 子进程用到的两条寻路路径：CORRIDOR 到 OFFICE 与 DORM，取自本进程读入的 ScenePath """
 UI_FREE_RUN = f"""
 import dataclasses
 from unittest import mock
@@ -42,7 +52,8 @@ from Script.Modules.gameplay_resolution import ui_hooks
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place
 from tests.world import start_time
-map_config.init_map_data()
+map_config.init_map_data(edges=False)
+map_config._scene_path_edge = {ROUTES!r}
 kernel_data.reset_clock(start_time(), {{}})
 kernel_data.put(identity.put, identity.Identity(0, name="0", sex=1))
 chara_abilities.zero_tables(0)
@@ -100,7 +111,7 @@ run("master_key", {DORM!r})
 payload["keys_left"] = inventory.items(0)[{MASTER_KEY}]
 payload["dorm_closed"] = scene_state.close_flag(dorm)
 """
-""" 在无界面子进程中执行多组主角寻路场景并回传结果的代码片段 """
+""" 在无界面子进程中执行多组主角寻路场景并回传结果的代码片段；子进程不读 ScenePath，寻路路径只有 ROUTES 中的两条 """
 
 
 def leg(
@@ -147,6 +158,19 @@ def locked_notice() -> str:
     ).format(name)
 
 
+CHILD_TABLES = {
+    game_config.load_ability_type_data,
+    game_config.load_character_state_data,
+    game_config.load_clothing_type,
+    game_config.load_facility_open,
+    game_config.load_experience,
+    game_config.load_juel,
+    game_config.load_talent_type_data,
+    game_config.load_body_manage_requirement,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class CharacterMoveUiFreeTest(FastTestCase):
     """验证屏蔽受禁模块时 own_charcter_move 与 start_player_route 可在无界面子进程中正确执行。"""
 
@@ -157,7 +181,7 @@ class CharacterMoveUiFreeTest(FastTestCase):
     def setUpClass(cls) -> None:
         """在启用后端初始化的无界面子进程中执行一次 UI_FREE_RUN，子进程失败时抛出 RuntimeError。"""
         super().setUpClass()
-        cls.child = run_ui_free(UI_FREE_RUN, boot=True)
+        cls.child = run_ui_free(UI_FREE_RUN, boot=CHILD_TABLES)
 
     def test_loads_no_ui(self) -> None:
         """验证无界面子进程未尝试导入也未加载任何受拦截模块。"""

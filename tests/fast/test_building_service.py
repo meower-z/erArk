@@ -250,12 +250,21 @@ class TradeBuildTest(FastTestCase):
         )
 
 
+CHILD_TABLES = {
+    game_config.load_facility,
+    game_config.load_facility_effect,
+    game_config.load_facility_open,
+    game_config.load_resouce,
+}
+""" 子进程载入的配置表：片段读到的表及其载入依赖 """
+
+
 class UiFreeBuildingTest(FastTestCase):
     """基建设施服务无界面运行边界的子进程测试。"""
 
     def test_commands_run_without_ui(self) -> None:
         """验证无界面子进程驱动升级与修建分支后返回值与状态正确，且未加载或尝试加载界面模块。"""
-        child = run_ui_free(CHILD_RUN, boot=True)
+        child = run_ui_free(CHILD_RUN, boot=CHILD_TABLES)
         self.assertEqual((child.loaded, child.attempted), ([], []))
         self.assertEqual(
             child.payload["rows"],
