@@ -50,7 +50,7 @@ Script/Design/handle_premise/handle_premise_talent.py	<module>	module-lines	line
 Script/Design/handle_premise/handle_premise_time.py	<module>	module-lines	lines=851
 Script/Design/handle_premise/handle_premise_work.py	<module>	module-lines	lines=1374
 Script/Design/instuct_judege.py	<module>	module-lines	lines=742
-Script/Design/map_handle.py	<module>	module-lines	lines=776
+Script/Design/map_handle.py	<module>	module-lines	lines=761
 Script/Design/second_behavior.py	<module>	module-lines	lines=925
 Script/Design/settle_behavior.py	<module>	module-lines	lines=1192
 Script/Design/settle_behavior.py	handle_comprehensive_value_effect	pyrefly:bad-assignment	count=1

@@ -39,7 +39,7 @@
 
 写完后请务必执行：
     python tools/map_aa_check.py 教
-    rm -f data/SceneData data/MapData data/PlaceData data/ScenePath
+    rm -f data/SceneData data/MapData data/PlaceData
     python init_data.py
 """
 

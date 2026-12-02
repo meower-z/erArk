@@ -8,7 +8,7 @@
 
 from unittest import mock
 
-from Script.Config import game_config, map_config
+from Script.Config import game_config
 from Script.Core import constant, game_type, get_text
 from Script.Design import map_handle, second_behavior
 from Script.Kernel import core
@@ -31,16 +31,6 @@ _ = get_text._
 """ 本地化文本翻译函数 """
 PLACE_TAG = "寻路测试地点"
 """ 寻路效果测试映射至 OFFICE 的临时地点标签 """
-ROUTES = {
-    start: {
-        end: map_config.scene_path_edge()[start][end]
-        for end in map(
-            map_handle.get_map_system_path_str_for_list, (OFFICE, DORM)
-        )
-    }
-    for start in [map_handle.get_map_system_path_str_for_list(CORRIDOR)]
-}
-""" 子进程用到的两条寻路路径：CORRIDOR 到 OFFICE 与 DORM，取自本进程读入的 ScenePath """
 UI_FREE_RUN = f"""
 import dataclasses
 from unittest import mock
@@ -53,7 +43,6 @@ from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place
 from tests.world import start_time
 map_config.init_map_data(edges=False)
-map_config._scene_path_edge = {ROUTES!r}
 kernel_data.reset_clock(start_time(), {{}})
 kernel_data.put(identity.put, identity.Identity(0, name="0", sex=1))
 chara_abilities.zero_tables(0)
@@ -111,7 +100,7 @@ run("master_key", {DORM!r})
 payload["keys_left"] = inventory.items(0)[{MASTER_KEY}]
 payload["dorm_closed"] = scene_state.close_flag(dorm)
 """
-""" 在无界面子进程中执行多组主角寻路场景并回传结果的代码片段；子进程不读 ScenePath，寻路路径只有 ROUTES 中的两条 """
+""" 在无界面子进程中执行多组主角寻路场景并回传结果的代码片段 """
 
 
 def leg(
@@ -129,7 +118,9 @@ def leg(
     """
     start = map_handle.get_map_system_path_str_for_list(CORRIDOR)
     end = map_handle.get_map_system_path_str_for_list(target)
-    step, minutes = map_config.scene_path_edge()[start][end]
+    route = map_handle.route_step(start, end)
+    assert route is not None
+    step, minutes = route
     return {
         "behavior_id": behavior_id,
         "minutes": minutes,

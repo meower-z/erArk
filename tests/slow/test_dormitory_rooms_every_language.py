@@ -26,7 +26,7 @@ from tests.world import ROOT, START_TIME
 LANGUAGES = ("zh_CN", "en_US", "ko_KR")
 """ 游戏带的三种语言 """
 
-MAP_CACHE_FILES = ("SceneData", "MapData", "PlaceData", "ScenePath")
+MAP_CACHE_FILES = ("SceneData", "MapData", "PlaceData")
 """ data/ 下的地图预处理文件 """
 
 LIST_ROOMS = """
