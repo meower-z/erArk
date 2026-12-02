@@ -17,6 +17,8 @@ from Script.Design import handle_chat_ai
 from Script.Protocol import (
     RenderChunk,
     ScriptedUiPort,
+    StoryPacket,
+    SummaryPacket,
     TextOp,
     default_first_option,
 )
@@ -105,7 +107,7 @@ class ProgressShownBeforeWork(FastTestCase):
         name (str) -- 待替换为探针的属性名
         start (Callable[[], object]) -- 触发目标流程的无参可调用对象
         Return arguments:
-        str -- 探针命中时，self.port.events 中各 RenderChunk 里全部 TextOp 的文本拼接结果
+        str -- 探针命中时，self.port.events 中各 RenderChunk、剧情包与数值包里全部 TextOp 的文本拼接结果
         """
         seen: list[str] = []
 
@@ -114,7 +116,9 @@ class ProgressShownBeforeWork(FastTestCase):
                 "".join(
                     op.text
                     for event in self.port.events
-                    if isinstance(event, RenderChunk)
+                    if isinstance(
+                        event, (RenderChunk, StoryPacket, SummaryPacket)
+                    )
                     for op in event.ops
                     if isinstance(op, TextOp)
                 )

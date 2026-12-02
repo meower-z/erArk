@@ -1,9 +1,8 @@
 """
-医疗经营日志经 ui_hooks 发出的测试
-==================================
-- 日志提示（MedicalReportNoticeTest）：验证 log_system.render_medical_reports
-  的文本返回、ui_hooks.emit_notice 提示派发参数与 Tk 回调绘制结果，
-  并覆盖每日结算与财务报表面板的日志输出。
+医疗经营日志数值包的测试
+========================
+- 日志数值包（MedicalReportSummaryTest）：验证 log_system.render_medical_reports
+  的文本返回与按文本宽度折行的数值包，并覆盖每日结算与财务报表面板的日志输出。
 - 导入边界（MedicalImportBoundaryTest）：在医疗系统包路径下用内联样本
   验证 banned_imports 检出相对导入与多别名违规，并放行包内相对导入。
 """
@@ -14,7 +13,8 @@ from unittest import mock
 from Script.Config import normal_config
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import achievement_service
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import working
+from Script.Protocol.narrative_payloads import SummaryPayload, Text
 from Script.System.Medical_System import log_system, medical_service
 from Script.UI.Moudle import draw
 from Script.UI.Panel import medical_department_panel
@@ -49,26 +49,15 @@ BODY = (
 )
 """各项统计、药品消耗与队列计数均为零时，日志条目在收入行之后的固定正文。"""
 
-type Notice = tuple[str, str | None, bool]
-"""一条提示的参数元组类型，依次为 text、style 与 use_text_width。"""
 
-
-class MedicalReportNoticeTest(FastTestCase):
-    """医疗经营日志的文本渲染、ui_hooks 派发参数与 Tk 回调绘制测试。"""
+class MedicalReportSummaryTest(FastTestCase):
+    """医疗经营日志的文本渲染、数值包与面板绘制测试。"""
 
     def setUp(self) -> None:
-        """
-        打开内核工作集并初始化提示与绘制记录列表。
-        在已登记的提示回调旁追加 record 回调，并拦截 NormalDraw 与 WaitDraw 的 draw 方法。
-        """
+        """打开内核工作集，初始化绘制记录列表并拦截 NormalDraw 与 WaitDraw 的 draw 方法。"""
         super().setUp()
         self.enterContext(working.based_on(core.state()))
-        self.notices: list[Notice] = []
-        self.enterContext(
-            mock.patch.object(
-                ui_hooks, "_notices", [*ui_hooks._notices, self.record]
-            )
-        )
+        self.summaries = self.world.summaries
         self.drawn: list[tuple[str, float, str, str]] = []
         for cls in (draw.NormalDraw, draw.WaitDraw):
             self.enterContext(
@@ -76,20 +65,6 @@ class MedicalReportNoticeTest(FastTestCase):
                     cls, "draw", autospec=True, side_effect=self.keep
                 )
             )
-
-    def record(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """
-        记录一条经 ui_hooks.emit_notice 派发的提示参数。
-        Keyword arguments:
-        text -- str，提示文本
-        style -- str | None，文本样式名，为 None 时使用默认样式
-        use_text_width -- bool，是否按配置文本宽度排版
-        Return arguments:
-        None -- 无返回值
-        """
-        self.notices.append((text, style, use_text_width))
 
     def keep(self, now: draw.NormalDraw) -> None:
         """
@@ -110,7 +85,7 @@ class MedicalReportNoticeTest(FastTestCase):
         Return arguments:
         str -- render_medical_reports 返回的日志文本
         """
-        self.notices.clear()
+        self.summaries.clear()
         self.drawn.clear()
         return log_system.render_medical_reports(
             reports, width=normal_config.config_normal.text_width, **kwargs
@@ -118,30 +93,23 @@ class MedicalReportNoticeTest(FastTestCase):
 
     def assert_shown(self, text: str) -> None:
         """
-        断言 ui_hooks 仅记录一条按配置文本宽度排版且 style 为 None 的提示。
-        同时断言 Tk 回调仅按配置文本宽度绘出一个默认样式且文本相同的 NormalDraw。
+        断言只发出一个数值包，内含一段默认样式、按文本宽度折行的 text，且没有剧情包、旧提示与绘制。
         Keyword arguments:
-        text -- str，预期的提示文本
+        text -- str，预期的日志文本
         Return arguments:
         None -- 无返回值
         """
-        self.assertEqual(self.notices, [(text, None, True)])
         self.assertEqual(
-            self.drawn,
-            [
-                (
-                    "NormalDraw",
-                    normal_config.config_normal.text_width,
-                    draw.NormalDraw.style,
-                    text,
-                )
-            ],
+            self.summaries, [SummaryPayload((Text(text, use_text_width=True),))]
         )
+        self.assertEqual(self.world.stories, [])
+        self.assertEqual(self.world.notice_texts, [])
+        self.assertEqual(self.drawn, [])
 
     def test_empty_reports(self) -> None:
         """
         空日志列表下，render_medical_reports 返回默认空日志提示或以换行结尾的 empty_message。
-        该函数在 draw_flag 为 False 时不发提示也不绘制，在 draw_flag 为 True 时发出一条不等待的提示。
+        该函数在 draw_flag 为 False 时不发包也不绘制，在 draw_flag 为 True 时发出一个数值包。
         """
         for message, text in (
             (None, EMPTY),
@@ -153,7 +121,7 @@ class MedicalReportNoticeTest(FastTestCase):
                     self.render([], draw_flag=False, empty_message=message),
                     text,
                 )
-                self.assertEqual((self.notices, self.drawn), ([], []))
+                self.assertEqual((self.summaries, self.drawn), ([], []))
                 self.assertEqual(
                     self.render([], draw_flag=True, empty_message=message),
                     text,
@@ -163,7 +131,7 @@ class MedicalReportNoticeTest(FastTestCase):
     def test_report_text(self) -> None:
         """
         render_medical_reports 在 day_past_flag 为 False 时输出记录时间行与收费系数行，为 True 时省略两行。
-        该函数用分隔线拼接多条日志并在条目末尾附带附加文本，且 draw_flag 为 False 时不发提示也不绘制。
+        该函数用分隔线拼接多条日志并在条目末尾附带附加文本，且 draw_flag 为 False 时不发包也不绘制。
         """
         head = (
             "\n○甲\n - 记录时间：1日\n - 收费系数：150%\n - 收入：120 龙门币\n"
@@ -184,24 +152,24 @@ class MedicalReportNoticeTest(FastTestCase):
             + BODY
             + "\n备注\n",
         )
-        self.assertEqual((self.notices, self.drawn), ([], []))
+        self.assertEqual((self.summaries, self.drawn), ([], []))
 
-    def test_draw_flag_emits_notice(self) -> None:
-        """draw_flag 为 True 时，render_medical_reports 发出一条与返回文本相同且不等待的提示。"""
+    def test_draw_flag_emits_summary(self) -> None:
+        """draw_flag 为 True 时，render_medical_reports 发出一个与返回文本相同的数值包。"""
         text = self.render([FIRST], draw_flag=True, day_past_flag=True)
         self.assert_shown(text)
 
     def test_settlement_emits_report(self) -> None:
         """
-        打桩成就结算后，settle_medical_department 在 draw_flag 为 True 时发出不等待的结算提示。
-        其返回文本以结算标题行和收入行开头，且与派发及绘制文本一致。
+        打桩成就结算后，settle_medical_department 在 draw_flag 为 True 时发出结算数值包。
+        其返回文本以结算标题行和收入行开头，且与数值包文本一致。
         """
         self.enterContext(
             mock.patch.object(achievement_service, "settle_and_notify")
         )
         with kernel_data.writing():
             medical_service.init_medical_department_data()
-            self.notices.clear()
+            self.summaries.clear()
             self.drawn.clear()
             result = medical_service.settle_medical_department(draw_flag=True)
         self.assertTrue(result["text"].startswith("\n○医疗部结算\n - 收入："))
@@ -209,13 +177,13 @@ class MedicalReportNoticeTest(FastTestCase):
 
     def test_finance_panel_uses_own_width(self) -> None:
         """
-        财务报表面板查看最近日志时不经 ui_hooks 发出提示，而是按面板自身宽度绘制 WaitDraw。
+        财务报表面板查看最近日志时不发数值包，而是按面板自身宽度绘制 WaitDraw。
         该面板在无日志时绘出默认空日志提示，在写入两条日志后按最新在前顺序绘出日志文本。
         """
         width = normal_config.config_normal.text_width + 7
         panel = medical_department_panel.FinanceReportSubPanel(width)
         panel._show_recent_reports()
-        self.assertEqual(self.notices, [])
+        self.assertEqual(self.summaries, [])
         self.assertEqual(
             self.drawn, [("WaitDraw", width, draw.NormalDraw.style, EMPTY)]
         )
@@ -227,7 +195,7 @@ class MedicalReportNoticeTest(FastTestCase):
         text = self.render(reports, draw_flag=False)
         self.assertTrue(text.startswith("\n○乙\n"))
         panel._show_recent_reports()
-        self.assertEqual(self.notices, [])
+        self.assertEqual(self.summaries, [])
         self.assertEqual(
             self.drawn, [("WaitDraw", width, draw.NormalDraw.style, text)]
         )

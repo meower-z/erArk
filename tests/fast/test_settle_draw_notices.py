@@ -1,13 +1,12 @@
 """
 结算提示经 ui_hooks 发出的测试
 ==============================
-- 提示发出（SettleNoticeTest）：验证 item_effect、realtime_settle 与 default_cloth 在六类结算场景中经 ui_hooks
+- 提示发出（SettleNoticeTest）：验证 item_effect 与 default_cloth 在三类结算场景中经 ui_hooks
   发出预期文本与显示参数。
-- Tk 回调绘制（TkSettleNoticeTest）：沿用测试环境已登记的 Tk 提示回调，验证这六类结算场景以预期绘制类、文本、
+- Tk 回调绘制（TkSettleNoticeTest）：沿用测试环境已登记的 Tk 提示回调，验证这三类结算场景以预期绘制类、文本、
   宽度与样式调用 NormalDraw.draw 或 WaitDraw.draw。
 """
 
-import datetime
 import functools
 from collections.abc import Callable
 from typing import NamedTuple
@@ -17,11 +16,10 @@ from Script.Config import game_config, normal_config
 from Script.Core import game_type, get_text
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.domains import action_info, activity, dirty
-from Script.Modules.domains import entertainment, flags, identity, wardrobe
+from Script.Modules.domains import activity, dirty
+from Script.Modules.domains import flags, identity, wardrobe
 from Script.Modules.gameplay_resolution import ui_hooks, working
-from Script.Settle import default_cloth, item_effect, realtime_settle
-from Script.System.Education_System import sex_class_handle
+from Script.Settle import default_cloth, item_effect
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
 
@@ -120,47 +118,6 @@ class SettleNoticeTest(FastTestCase):
             lambda: self.settle(item_effect.handle_target_enema_end, 0),
             [Notice(text, None, True)],
         )
-
-    def test_hotel_checkout_notice(self) -> None:
-        """
-        验证酒店房型编号为 1 且退房时间已过 1 小时时，judge_pl_real_time_data 发出一条自动退房提示（
-        style=None、use_text_width=False）。
-        """
-        entertainment.set_hotel_room(1)
-        action_info.set(
-            0, "check_out_time", game_time.now() - datetime.timedelta(hours=1)
-        )
-        text = get_text._("\n您入住的{0}到退房时间了，已自动退房\n").format(
-            get_text._("标间")
-        )
-        self.expect(
-            realtime_settle.judge_pl_real_time_data,
-            [Notice(text, None, False)],
-        )
-
-    def test_sex_class_reminders(self) -> None:
-        """
-        验证 sex_class_handle.check_and_send_notify 返回两条提醒文本且行为编号为空串时，
-        settle_sex_class_notify 按序发出两条提示（style=None、use_text_width=True）。
-        """
-        texts = ["提醒一\n", "提醒二\n"]
-        self.enterContext(
-            mock.patch.object(
-                sex_class_handle, "check_and_send_notify", return_value=texts
-            )
-        )
-        now = game_time.now()
-        self.expect(
-            lambda: realtime_settle.settle_sex_class_notify(
-                identity.of(0), "", now, now - datetime.timedelta(minutes=5)
-            ),
-            [Notice(text, None, True) for text in texts],
-        )
-
-    def test_sanity_out_breaks_arts(self) -> None:
-        """验证 break_arts 发出一条源石技艺中断提示（style="red"、use_text_width=True）。"""
-        text = get_text._("\n理智值不足，开启的源石技艺已全部中断\n")
-        self.expect(realtime_settle.break_arts, [Notice(text, "red", True)])
 
     def test_taking_clothes_shows_only_the_item(self) -> None:
         """

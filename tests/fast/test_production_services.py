@@ -2,14 +2,13 @@
 """
 农业与流水线生产结算服务测试
 ============================
-- 农业生产结算服务（agriculture_service）：药田与温室的效率计算、结算结果、提示选项与关闭绘制时的行为。
-- 流水线生产结算服务（assembly_service）：流水线效率计算、原料不足与满仓异常，以及跨日生产扩展模块后的床位与仓容更新。
-- Tk 提示回调（tk_ui.callbacks）：以配置文本宽度通过 NormalDraw 绘制农业与流水线结算提示。
+- 农业生产结算服务（agriculture_service）：药田与温室的效率计算、结算结果、合成一个数值包的产出说明与关闭绘制时的行为。
+- 流水线生产结算服务（assembly_service）：流水线效率计算、原料不足与满仓异常，以及跨日生产扩展模块后的床位、仓容与数值包。
 """
 
 from unittest import mock
 
-from Script.Config import game_config, normal_config
+from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import basement, game_time
 from Script.Kernel import core
@@ -18,9 +17,9 @@ from Script.Modules.domains import production, warehouse
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import agriculture_service
 from Script.Modules.gameplay_resolution import assembly_service
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import working
+from Script.Protocol.narrative_payloads import SummaryPayload, Text
 from Script.System.Medical_System import medical_core
-from Script.UI.Moudle import draw
 from tests import chara_abilities as ca
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -86,43 +85,26 @@ class ProductionCase(FastTestCase):
             ca.ability(cid)[skill] = level
 
 
-class NoticeCase(ProductionCase):
-    """带提示记录器的生产结算测试基类，拦截 ui_hooks 提示回调以检验发出的提示。"""
+class SummaryCase(ProductionCase):
+    """检验生产结算数值包的测试基类。"""
 
-    def setUp(self) -> None:
-        """在基类初始化后将 ui_hooks 提示回调列表替换为本用例的提示记录器。"""
-        super().setUp()
-        self.notices: list[tuple[str, str | None, bool]] = []
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.notice])
-        )
-
-    def notice(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
+    def assert_summaries(self, *texts: str) -> None:
         """
-        记录单条结算提示文本及其显示选项。
+        断言按序只发出 texts 对应的数值包，每包一段默认样式、按文本宽度折行的文本，且没有剧情包与旧提示。
         Keyword arguments:
-        text -- str，提示文本
-        style -- str | None，文本样式名
-        use_text_width -- bool，是否按配置文本宽度排版
+        texts -- str，预期各数值包的文本
         Return arguments:
         None -- 无返回值
         """
-        self.notices.append((text, style, use_text_width))
-
-    def shown(self) -> list[str]:
-        """
-        断言已记录至少一条提示且均使用 style=None 与 use_text_width=True，并返回提示文本列表。
-        Return arguments:
-        list[str] -- 按记录顺序排列的提示文本列表
-        """
-        options = {notice[1:] for notice in self.notices}
-        self.assertEqual(options, {(None, True)})
-        return [notice[0] for notice in self.notices]
+        self.assertEqual(
+            self.world.summaries,
+            [SummaryPayload((Text(t, use_text_width=True),)) for t in texts],
+        )
+        self.assertEqual(self.world.stories, [])
+        self.assertEqual(self.world.notice_texts, [])
 
 
-class AgricultureServiceTest(NoticeCase):
+class AgricultureServiceTest(SummaryCase):
     """农业生产结算服务（agriculture_service）的效率计算与结算测试。"""
 
     def test_efficiency_counts_main_and_sub_planters(self) -> None:
@@ -145,7 +127,7 @@ class AgricultureServiceTest(NoticeCase):
         self.assertAlmostEqual(vacant, 1.025 * courtyard)
 
     def test_settle_fills_both_fields_and_notifies(self) -> None:
-        """验证同时结算药田与温室时的设备故障文案、满仓截断异常、提示发出、库存与时刻更新及种植成就通知。"""
+        """验证同时结算药田与温室时的设备故障文案、满仓截断异常、两线说明合成一个数值包、库存与时刻更新及种植成就通知。"""
         production.set_line("herb_garden", 0, product=HERB)
         production.set_line("green_house", 0, product=SPICE)
         maintenance.set_damage("疗养庭院", 2)
@@ -174,7 +156,7 @@ class AgricultureServiceTest(NoticeCase):
         self.assertEqual(
             text, "\n" + _("○疗养庭院结算：\n") + herb_text + spice_text
         )
-        self.assertEqual(self.shown(), [herb_text, spice_text])
+        self.assert_summaries(herb_text + spice_text)
         self.assertEqual(warehouse.amount(HERB), herb_num)
         self.assertEqual(warehouse.amount(SPICE), warehouse.capacity())
         self.assertEqual(achievement.get("harvest_count"), herb_num + spice_num)
@@ -184,19 +166,19 @@ class AgricultureServiceTest(NoticeCase):
         self.settled.assert_called_once_with(_("种植"))
 
     def test_settle_without_drawing_emits_nothing(self) -> None:
-        """验证 draw_flag=False 时不带抬头且不发出提示，但仍完成入库并通知种植成就结算。"""
+        """验证 draw_flag=False 时不带抬头且不发包，但仍完成入库并通知种植成就结算。"""
         production.set_line("herb_garden", 0, product=HERB)
         un_normal, text = agriculture_service.settle_agriculture_line(
             draw_flag=False
         )
         self.assertFalse(un_normal)
         self.assertNotIn(_("○疗养庭院结算：\n"), text)
-        self.assertEqual(self.notices, [])
+        self.assert_summaries()
         self.assertGreater(warehouse.amount(HERB), 0)
         self.settled.assert_called_once_with(_("种植"))
 
 
-class AssemblyServiceTest(NoticeCase):
+class AssemblyServiceTest(SummaryCase):
     """流水线生产结算服务（assembly_service）的效率计算与结算测试。"""
 
     def test_efficiency_counts_main_and_sub_workers(self) -> None:
@@ -212,7 +194,7 @@ class AssemblyServiceTest(NoticeCase):
         self.assertEqual(efficiency(7), (_("无此生产线"), 0.0))
 
     def test_shortage_is_abnormal(self) -> None:
-        """验证原料不足时返回异常标记与缺料文案、按可产上限消耗原料并更新结算时刻，且关闭绘制时不发提示。"""
+        """验证原料不足时返回异常标记与缺料文案、按可产上限消耗原料并更新结算时刻，且关闭绘制时不发包。"""
         production.set_line("assembly", 0, hour=self.hour - 4)
         warehouse.set(HERB, 25)
         un_normal, text = assembly_service.settle_assembly_line(draw_flag=False)
@@ -222,12 +204,12 @@ class AssemblyServiceTest(NoticeCase):
         )
         self.assertEqual(warehouse.amount(HERB), 5)
         self.assertEqual(warehouse.amount(PILL), 2)
-        self.assertEqual(self.notices, [])
+        self.assert_summaries()
         self.assertEqual(production.lines("assembly")[0]["hour"], self.hour)
         self.settled.assert_called_once_with(_("生产"))
 
     def test_full_warehouse_is_abnormal(self) -> None:
-        """验证成品超出仓容时返回异常标记与满仓文案、按上限截断库存并正常扣料，且关闭绘制时不发提示。"""
+        """验证成品超出仓容时返回异常标记与满仓文案、按上限截断库存并正常扣料，且关闭绘制时不发包。"""
         production.set_line("assembly", 0, hour=self.hour - 4)
         warehouse.set(HERB, 1000)
         warehouse.set(PILL, warehouse.capacity() - 1)
@@ -241,11 +223,11 @@ class AssemblyServiceTest(NoticeCase):
         )
         self.assertEqual(warehouse.amount(HERB), 1000 - 40)
         self.assertEqual(warehouse.amount(PILL), warehouse.capacity())
-        self.assertEqual(self.notices, [])
+        self.assert_summaries()
         self.settled.assert_called_once_with(_("生产"))
 
     def test_new_day_modules_raise_beds_and_storage(self) -> None:
-        """验证跨日生产住院病房与仓储空间扩展模块时更新库存、床位上限、额外仓容模块数与四条结算提示。"""
+        """验证跨日生产住院病房与仓储空间扩展模块时更新库存、床位上限与额外仓容模块数，两线与两条模块说明合成一个数值包。"""
         production.open_lines("assembly", [0, 1])
         production.set_line("assembly", 0, product=BED_FORMULA, hour=23)
         production.set_line("assembly", 1, product=STORE_FORMULA, hour=23)
@@ -254,19 +236,20 @@ class AssemblyServiceTest(NoticeCase):
         beds = medical_core.bed_capacity()
         un_normal, text = assembly_service.settle_assembly_line(newdayflag=True)
         self.assertFalse(un_normal)
-        shown = self.shown()
-        self.assertEqual(text, "\n" + _("○制造加工部结算：\n") + "".join(shown))
-        self.assertEqual(len(shown), 4)
-        self.assertEqual(
-            shown[2:],
-            [
+        report = text.removeprefix("\n" + _("○制造加工部结算：\n"))
+        self.assertNotEqual(report, text)
+        self.assert_summaries(report)
+        self.assertEqual(report.count(_("\n 流水线{0}:").format(0)), 1)
+        self.assertEqual(report.count(_("\n 流水线{0}:").format(1)), 1)
+        self.assertTrue(
+            report.endswith(
                 _(
                     "○由于生产了{0}个住院病房扩展模块，罗德岛住院部床位数量提升了{1}个！\n"
-                ).format(made, 3 * made),
-                _(
+                ).format(made, 3 * made)
+                + _(
                     "○由于生产了{0}个仓储空间扩展模块，罗德岛仓库容量提升了{1}！\n"
-                ).format(made, 200 * made),
-            ],
+                ).format(made, 200 * made)
+            )
         )
         self.assertEqual(warehouse.amount(SHELL), 2000 - 150 * made)
         self.assertEqual(warehouse.amount(BED_MODULE), made)
@@ -276,37 +259,3 @@ class AssemblyServiceTest(NoticeCase):
         self.assertEqual(warehouse.extra_modules(), made)
         self.assertEqual(achievement.get("production_count"), 2 * made)
         self.settled.assert_called_once_with(_("生产"))
-
-
-class TkProductionNoticeTest(ProductionCase):
-    """Tk 提示回调（tk_ui.callbacks.draw_notice）绘制生产结算提示的测试。"""
-
-    def test_tk_draws_each_notice_at_text_width(self) -> None:
-        """
-        验证沿用启动阶段登记的提示回调且不替换提示回调列表时，
-        农业与流水线两条结算提示均按配置文本宽度与默认样式通过 NormalDraw 绘制且不触发 WaitDraw。
-        """
-        drawn: list[draw.NormalDraw] = []
-        for cls in (draw.NormalDraw, draw.WaitDraw):
-            self.enterContext(
-                mock.patch.object(
-                    cls, "draw", autospec=True, side_effect=drawn.append
-                )
-            )
-        production.set_line("herb_garden", 0, product=HERB)
-        production.set_line("assembly", 0, hour=self.hour - 1)
-        warehouse.set(HERB, 100)
-        _flag, farm = agriculture_service.settle_agriculture_line()
-        _flag, plant = assembly_service.settle_assembly_line()
-        width = normal_config.config_normal.text_width
-        header = "\n" + _("○疗养庭院结算：\n")
-        self.assertEqual(
-            [
-                (type(now).__name__, now.width, now.style, now.text)
-                for now in drawn
-            ],
-            [
-                ("NormalDraw", width, "standard", farm.removeprefix(header)),
-                ("NormalDraw", width, "standard", plant.removeprefix("\n")),
-            ],
-        )

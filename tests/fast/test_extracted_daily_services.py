@@ -6,8 +6,8 @@
   交易截断、自动交易返回值及每日供需波动。
 - 基地每日结算（facility.refill_aromatherapy、daily_base_service）：
   香薰疗愈次数按疗养庭院等级刷新，以及定期体检抽选与周期清空。
-- 基地跨日提示（basement.update_base_resouce_newday）：
-  有自动交易成交时绘制一条贸易部结算提示，无成交时不绘制。
+- 基地跨日数值包（basement.update_base_resouce_newday）：
+  有自动交易成交时发出一个贸易部结算数值包，无成交时不发。
 """
 
 from unittest import mock
@@ -25,6 +25,7 @@ from Script.Modules.gameplay_resolution import daily_base_service
 from Script.Modules.gameplay_resolution import prison_service
 from Script.Modules.gameplay_resolution import trade_service, working
 from Script.Modules.gameplay_resolution import visitor_service
+from Script.Protocol.narrative_payloads import Text
 from Script.UI.Moudle import draw
 from tests import chara_abilities as ca
 from tests.fast.base import FastTestCase
@@ -305,7 +306,7 @@ class DailyBaseServiceTest(FastTestCase):
 
 
 class NewDayTradeNoticeTest(FastTestCase):
-    """基地每日结算（basement.update_base_resouce_newday）绘制贸易部结算提示的测试"""
+    """基地每日结算（basement.update_base_resouce_newday）发出贸易部结算数值包的测试"""
 
     def setUp(self) -> None:
         """创建博士角色、打开工作集上下文并关闭定期体检开关"""
@@ -317,11 +318,11 @@ class NewDayTradeNoticeTest(FastTestCase):
     def notices(self, lines: list[str]) -> list[str]:
         """
         运行每日基地结算并打桩访客抵达与离开结算，断言囚犯结算桩被调用一次，
-        收集贸易部结算的 NormalDraw 文本。
+        收集数值包里的贸易部结算文本。
         Keyword arguments:
         lines -- list[str]，模拟 daily_supply_demand_fluctuation 返回的成交明细行列表
         Return arguments:
-        list[str] -- 所有包含「○贸易部结算：」抬头的 NormalDraw 绘制文本列表
+        list[str] -- 所有包含「○贸易部结算：」抬头的数值包文本片段列表
         """
         with (
             mock.patch.object(agriculture_service, "settle_agriculture_line"),
@@ -335,22 +336,25 @@ class NewDayTradeNoticeTest(FastTestCase):
             mock.patch.object(
                 visitor_service, "settle_visitor_arrivals_and_departures"
             ),
-            mock.patch.object(draw.NormalDraw, "draw", autospec=True) as drawn,
         ):
             basement.update_base_resouce_newday()
         settled.assert_called_once_with()
         header = get_text._("○贸易部结算：\n")
-        texts = [call.args[0].text for call in drawn.call_args_list]
-        return [text for text in texts if header in text]
+        return [
+            piece.text
+            for payload in self.world.summaries
+            for piece in payload.pieces
+            if isinstance(piece, Text) and header in piece.text
+        ]
 
-    def test_trade_lines_draw_one_notice(self) -> None:
-        """验证返回两条自动交易明细时绘制一条包含抬头与全部明细的贸易部结算提示"""
+    def test_trade_lines_emit_one_summary(self) -> None:
+        """验证返回两条自动交易明细时发出一个包含抬头与全部明细的贸易部结算数值包"""
         lines = ["  · 甲", "  · 乙"]
         header = get_text._("○贸易部结算：\n")
         self.assertEqual(
             self.notices(lines), ["\n" + header + "  · 甲\n  · 乙\n"]
         )
 
-    def test_no_trade_lines_draw_no_notice(self) -> None:
-        """验证自动交易明细为空时不绘制贸易部结算提示"""
+    def test_no_trade_lines_emit_no_summary(self) -> None:
+        """验证自动交易明细为空时不发出贸易部结算数值包"""
         self.assertEqual(self.notices([]), [])

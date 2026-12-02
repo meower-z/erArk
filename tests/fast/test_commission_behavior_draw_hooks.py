@@ -1,7 +1,7 @@
 """
 外勤委托与角色行为提示出口测试
 ==============================
-- 外勤委托提示：验证新载具奖励提示与委托完成汇总提示经 ui_hooks 发出并由 Tk 回调绘制。
+- 外勤委托提示：验证新载具奖励提示与委托完成汇总提示作为 gold_enrod 样式的纯提示剧情包发出，不经 ui_hooks。
 - 角色状态结算：验证 judge_character_status 仅在结算文本非空时派发结算文本，且不经 ui_hooks 发出提示。
 """
 
@@ -16,6 +16,7 @@ from Script.Modules.domains import commission
 from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
 from Script.Modules.gameplay_resolution import settle_hooks
 from Script.Modules.gameplay_resolution import working
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Field_Commission_System import field_commission_function
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
@@ -110,7 +111,7 @@ class NoticeCase(FastTestCase):
 
 
 class CommissionNoticeTest(NoticeCase):
-    """外勤委托的新载具奖励提示与委托完成汇总提示测试。"""
+    """外勤委托的新载具奖励提示与委托完成汇总提示纯提示剧情包测试。"""
 
     def setUp(self) -> None:
         """调用基类准备步骤，并将 achievement_service.settle_by_type 替换为返回空列表的模拟函数。"""
@@ -121,12 +122,32 @@ class CommissionNoticeTest(NoticeCase):
             )
         )
 
+    def assert_stories(self, *texts: str) -> None:
+        """
+        断言没有旧提示与绘制，且按序只发出 texts 对应的 gold_enrod 样式、按文本宽度折行的纯提示剧情包。
+        Keyword arguments:
+        texts -- str，按顺序预期的提示文本
+        Return arguments:
+        None -- 无返回值
+        """
+        self.assert_notices()
+        self.assertEqual(
+            self.world.stories,
+            [
+                StoryPayload(
+                    notice=(Text(t, style="gold_enrod", use_text_width=True),)
+                )
+                for t in texts
+            ],
+        )
+        self.assertEqual(self.world.summaries, [])
+
     def test_vehicle_reward_notice(self) -> None:
         """验证 1104 号委托未发放时不授予载具且无提示，发放时授予 51 号载具并发出新载具奖励提示。"""
         field_commission_function.get_commission_demand_and_reward(
             VEHICLE_COMMISSION, [], True, False
         )
-        self.assert_notices()
+        self.assert_stories()
         self.assertEqual(commission.vehicles()[NEW_VEHICLE][0], 0)
         field_commission_function.get_commission_demand_and_reward(
             VEHICLE_COMMISSION, [], True, True
@@ -134,7 +155,7 @@ class CommissionNoticeTest(NoticeCase):
         text = _("\n获得了一辆新的载具：{0}\n").format(
             game_config.config_vehicle[NEW_VEHICLE].name
         )
-        self.assert_notices((text, "gold_enrod", True))
+        self.assert_stories(text)
         self.assertEqual(commission.vehicles()[NEW_VEHICLE][0], 1)
 
     def test_finish_summary_notice(self) -> None:
@@ -142,7 +163,7 @@ class CommissionNoticeTest(NoticeCase):
         later = game_time.now() + datetime.timedelta(hours=1)
         commission.start(COMMISSION, [], later, [])
         field_commission_function.judge_field_commission_finish()
-        self.assert_notices()
+        self.assert_stories()
         commission.finish(COMMISSION)
         due = game_time.now() - datetime.timedelta(minutes=1)
         commission.start(COMMISSION, [], due, [])
@@ -151,7 +172,7 @@ class CommissionNoticeTest(NoticeCase):
             game_config.config_commission[COMMISSION].name,
             f"{game_config.config_resouce[REWARD_RESOURCE].name}:10 ",
         )
-        self.assert_notices((text, "gold_enrod", True))
+        self.assert_stories(text)
         self.assertIn(COMMISSION, commission.finished())
 
 
