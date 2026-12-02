@@ -1,12 +1,12 @@
 """
 Tk 前端叙事分页的数据单元、队列上限、页面填充预算与端口协议模块。
-本模块提供叙事行单元切分函数与页面填充预算计算函数。
+本模块提供叙事行单元切分、叙事包转节拍块与页面填充预算计算函数。
 本模块同时定义分页器依赖的画布与应答端口协议。
 """
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
-from typing import Protocol
+from typing import Literal, Protocol
 
 from Script.Protocol import (
     BgColorOp,
@@ -15,8 +15,10 @@ from Script.Protocol import (
     ImageBatchOp,
     ImageOp,
     NarrativeOp,
+    NarrativePacket,
     RenderOp,
     SkipPauses,
+    StoryPacket,
     StyleDefOp,
     SyncPanel,
     TextOp,
@@ -29,6 +31,11 @@ QUEUE_LIMIT = 1024
 
 PAGE_FILL_PERCENT = 85
 """单页叙事填充上限占文本框可见高度的百分比，用于计算页面填充预算。"""
+
+SUMMARY_FILL_PERCENT = 40
+"""连续数值摘要包合并停顿所采用的最小合理未读高度比例。"""
+
+type Beat = Literal["notice", "story", "summary"]
 
 type Shown = TextOp | ImageOp | ImageBatchOp
 
@@ -49,8 +56,19 @@ class Panel:
     """该面板单元包含的全部协议渲染操作元组。"""
 
 
+@dataclass(frozen=True)
+class Block:
+    """表示由一个叙事包转成、需要整体绘制的节拍块，beat 决定停顿方式，样式只来自 ops。"""
+
+    beat: Beat
+    """节拍种类：纯提示 "notice"、含剧情 "story" 或数值摘要 "summary"。"""
+    ops: tuple[NarrativeOp, ...]
+    """按绘制顺序排列的包内叙事操作元组。"""
+
+
 type Item = (
     Line
+    | Block
     | StyleDefOp
     | BgColorOp
     | Panel
@@ -98,6 +116,52 @@ def units(ops: Iterable[NarrativeOp]) -> list[Item]:
     return items
 
 
+def block(packet: NarrativePacket) -> Block:
+    """
+    将叙事包转为节拍块。无剧情的剧情包为纯提示块，含剧情的剧情包先提示后剧情，摘要包为摘要块。
+
+    参数：
+    packet (NarrativePacket) -- 后端发布的剧情包或摘要包
+
+    返回值类型：Block -- 保留包内全部操作原序的节拍块
+    """
+    match packet:
+        case StoryPacket(story=()):
+            return Block("notice", packet.ops)
+        case StoryPacket():
+            return Block("story", packet.ops)
+    return Block("summary", packet.ops)
+
+
+def blank(ops: Iterable[NarrativeOp]) -> bool:
+    """
+    判断操作序列是否不含可见内容，即没有非空图片且全部文本只含空白。
+
+    参数：
+    ops (Iterable[NarrativeOp]) -- 待判断的叙事操作序列
+
+    返回值类型：bool -- 不含可见内容时返回 True，否则返回 False
+    """
+    return all(
+        isinstance(op, StyleDefOp | BgColorOp)
+        or (isinstance(op, TextOp) and not op.text.strip())
+        or (isinstance(op, ImageBatchOp) and not op.asset_ids)
+        for op in ops
+    )
+
+
+def summary_room(height: int) -> int:
+    """
+    按可见页高计算相邻摘要块继续合并的未读高度上限像素。
+
+    参数：
+    height (int) -- 文本框当前可见区域的垂直像素高度
+
+    返回值类型：int -- `height * SUMMARY_FILL_PERCENT // 100`
+    """
+    return height * SUMMARY_FILL_PERCENT // 100
+
+
 def page_budget(height: int) -> int:
     """
     按可见页高计算单页填充预算像素，结果不小于 1 像素。
@@ -142,6 +206,28 @@ class Surface(Protocol):
         参数：无
 
         返回值类型：bool -- 存在可见未读内容时返回 True，否则返回 False
+        """
+        ...
+
+    def body(self) -> int:
+        """
+        返回未读标记到最后一行可见内容的垂直像素高度，忽略末尾空白行。
+
+        参数：无
+
+        返回值类型：int -- 排除末尾空白行后的未读像素高度
+        """
+        ...
+
+    def fit(self, ops: Sequence[NarrativeOp]) -> int:
+        """
+        在不改动当前内容与全局样式的前提下，试绘整包指令并返回排除末尾空白行后的未读像素高度。
+        包内样式定义仅作用于本次试绘，不泄漏到全局标签。
+
+        参数：
+        ops (Sequence[NarrativeOp]) -- 待测量的叙事包指令序列
+
+        返回值类型：int -- 试绘后排除末尾空白行的未读像素高度
         """
         ...
 

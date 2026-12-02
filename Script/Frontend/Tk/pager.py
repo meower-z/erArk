@@ -1,4 +1,4 @@
-"""不依赖 Tk 的叙事分页器模块，协调输出队列、翻页停顿、后端输入请求与视口锚点。"""
+"""不依赖 Tk 的叙事分页器模块，协调输出队列、翻页与节拍停顿、后端输入请求与视口锚点。"""
 
 from collections import deque
 from collections.abc import Callable, Iterable
@@ -14,12 +14,17 @@ from Script.Frontend.Tk.gate import (
 )
 from Script.Frontend.Tk.paging import (
     QUEUE_LIMIT,
+    Beat,
+    Block,
     Item,
     Line,
     Panel,
     Responder,
     Surface,
+    blank,
+    block,
     page_budget,
+    summary_room,
     units,
 )
 from Script.Protocol import (
@@ -33,7 +38,9 @@ from Script.Protocol import (
     Pause,
     RenderChunk,
     SkipPauses,
+    StoryPacket,
     StyleDefOp,
+    SummaryPacket,
     SyncPanel,
     UiRequest,
     UiResponse,
@@ -69,6 +76,7 @@ class Pager:
         self._queue: deque[Item] = deque()
         self._offset = 0
         self._hidden = False
+        self._beat: Beat | None = None
 
     @property
     def closed(self) -> bool:
@@ -106,7 +114,7 @@ class Pager:
         surface = self._surface
         for event in snapshot.projection:
             match event:
-                case RenderChunk():
+                case RenderChunk() | StoryPacket() | SummaryPacket():
                     surface.draw(event.ops)
                 case Clear():
                     surface.clear(event.target)
@@ -138,6 +146,8 @@ class Pager:
                     return
                 case NarrativeChunk():
                     self._queue.extend(units(event.ops))
+                case StoryPacket() | SummaryPacket():
+                    self._queue.append(block(event))
                 case RenderChunk():
                     self._queue.append(Panel(event.ops))
                 case _:
@@ -318,6 +328,8 @@ class Pager:
         match item:
             case Line():
                 return self._line(item)
+            case Block():
+                return self._block(item)
             case StyleDefOp():
                 self._queue.popleft()
                 surface.draw((item,))
@@ -353,9 +365,13 @@ class Pager:
         if height is not None:
             if not surface.visible():
                 self._confirm()
-            elif self._unconfirmed() > 0 and (
-                surface.measure(item.ops) - self._offset > page_budget(height)
-            ):
+            elif self._beat is not None:
+                if not blank(item.ops):
+                    self._hold()
+                    return False
+            elif surface.span() - self._offset > 0 and surface.measure(
+                item.ops
+            ) - self._offset > page_budget(height):
                 self._hold()
                 return False
         self._queue.popleft()
@@ -363,7 +379,38 @@ class Pager:
         if self.gate.skip_requested or not surface.visible():
             self._confirm()
             return True
+        if not blank(item.ops):
+            self._beat = None
         return not self._overflow()
+
+    def _block(self, item: Block) -> bool:
+        surface = self._surface
+        height = surface.height()
+        if height is not None:
+            if not surface.visible():
+                self._confirm()
+            elif not (blank(item.ops) or self._joins(item, height)):
+                self._hold()
+                return False
+        self._queue.popleft()
+        surface.draw(item.ops)
+        if self.gate.skip_requested or not surface.visible():
+            self._confirm()
+            return True
+        if not blank(item.ops):
+            self._beat = item.beat
+        return not self._overflow()
+
+    def _joins(self, item: Block, height: int) -> bool:
+        if self._beat != item.beat or item.beat == "story":
+            return False
+        if item.beat == "summary" and (
+            self._unconfirmed() >= summary_room(height)
+        ):
+            return False
+        before = self._surface.body()
+        after = self._surface.fit(item.ops)
+        return after <= before or after - self._offset <= page_budget(height)
 
     def _request(self, request: UiRequest) -> bool:
         gate = self.gate
@@ -389,7 +436,9 @@ class Pager:
         return False
 
     def _unconfirmed(self) -> int:
-        return max(0, self._surface.span() - self._offset)
+        surface = self._surface
+        span = surface.span() if self._beat is None else surface.body()
+        return max(0, span - self._offset)
 
     def _unread(self) -> bool:
         return (
@@ -421,9 +470,11 @@ class Pager:
     def _confirm(self) -> None:
         self._surface.confirm()
         self._offset = 0
+        self._beat = None
 
     def _present(self) -> None:
         height = self._surface.height()
-        overflow = height is not None and self._unconfirmed() > height
+        span = self._surface.span() - self._offset
+        pin = height is not None and self._unconfirmed() > 0 and span > height
         paged = isinstance(self.gate.phase, Armed) and self.gate.holding
-        self._surface.show(self._offset if overflow else None, paged)
+        self._surface.show(self._offset if pin else None, paged)

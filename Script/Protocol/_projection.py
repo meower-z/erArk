@@ -1,6 +1,6 @@
 """
 前端重连屏幕投影模块。
-提供 Projection 类，增量维护有界的样式、背景、面板与屏幕指令状态以生成接入快照。
+提供 Projection 类，增量维护有界的样式、背景、面板与屏幕指令状态以生成接入快照，叙事包保持原有包结构。
 """
 
 import dataclasses
@@ -14,9 +14,12 @@ from Script.Protocol.messages import (
     Clear,
     ClearButtonsOp,
     ImageButtonOp,
+    NarrativePacket,
     RenderChunk,
     RenderOp,
+    StoryPacket,
     StyleDefOp,
+    SummaryPacket,
     SyncPanel,
     TextOp,
 )
@@ -24,12 +27,14 @@ from Script.Protocol.messages import (
 RETAINED_TEXT_OPS = 2000
 RETAINED_CONTROL_OPS = 1000
 
+type Entry = RenderChunk | NarrativePacket
+
 
 class Projection:
     """
     维护可供前端重连恢复的有界屏幕投影状态。
     保留各样式名最新 StyleDefOp、最新 BgColorOp、最新 SyncPanel，
-    以及最近一次清屏后的 RenderChunk。
+    以及最近一次清屏后的 RenderChunk 与叙事包，包内样式与背景指令移入汇总块。
     处理 Clear("buttons") 与 ClearButtonsOp 时直接移除对应留存按钮，
     不保留按钮清理事件本身与 Clear("input")。
     文本指令超 4000 条时裁旧至 2000 条，按钮与图片等非文本指令超 2000 条时裁旧至 1000 条，
@@ -42,7 +47,7 @@ class Projection:
         self._background: BgColorOp | None = None
         self._looks_seq = 0
         self._panel: SyncPanel | None = None
-        self._screen: list[RenderChunk] = []
+        self._screen: list[Entry] = []
         self._texts = 0
         self._controls = 0
         self._buttons: Counter[str] = Counter()
@@ -61,6 +66,11 @@ class Projection:
         match event:
             case RenderChunk():
                 self._record_chunk(event)
+            case StoryPacket() | SummaryPacket():
+                for op in event.ops:
+                    self._look(op, event.seq)
+                self._add(_filtered(event, _is_shown))
+                self._trim()
             case Clear(target="screen"):
                 self._screen.clear()
                 self._count()
@@ -69,15 +79,17 @@ class Projection:
             case SyncPanel():
                 self._panel = event
 
-    def snapshot(self) -> tuple[RenderChunk | Clear | SyncPanel, ...]:
+    def snapshot(
+        self,
+    ) -> tuple[RenderChunk | NarrativePacket | Clear | SyncPanel, ...]:
         """
         按样式与背景汇总块、最新面板同步事件、留存屏幕事件的顺序生成重连快照序列。
 
         参数：无
 
-        返回值：tuple[RenderChunk | Clear | SyncPanel, ...] -- 供前端按序重放以恢复界面的事件元组
+        返回值：tuple[RenderChunk | NarrativePacket | Clear | SyncPanel, ...] -- 供前端按序重放的事件元组
         """
-        head: list[RenderChunk | Clear | SyncPanel] = []
+        head: list[RenderChunk | NarrativePacket | Clear | SyncPanel] = []
         looks: list[RenderOp] = [*self._styles.values()]
         if self._background is not None:
             looks.append(self._background)
@@ -93,28 +105,37 @@ class Projection:
         kept: list[RenderOp] = []
         for op in chunk.ops:
             match op:
-                case StyleDefOp():
-                    self._styles[op.name] = op
-                    self._looks_seq = chunk.seq
-                case BgColorOp():
-                    self._background = op
-                    self._looks_seq = chunk.seq
+                case StyleDefOp() | BgColorOp():
+                    self._look(op, chunk.seq)
                 case ClearButtonsOp():
-                    self._append(chunk, kept)
+                    self._add(_part(chunk, kept))
                     kept = []
                     self._drop_buttons(op.command_ids)
                 case _:
                     kept.append(op)
-        self._append(chunk, kept)
+        self._add(_part(chunk, kept))
+        self._trim()
+
+    def _look(self, op: RenderOp, seq: int) -> None:
+        match op:
+            case StyleDefOp():
+                self._styles[op.name] = op
+                self._looks_seq = seq
+            case BgColorOp():
+                self._background = op
+                self._looks_seq = seq
+
+    def _trim(self) -> None:
         if self._texts > 2 * RETAINED_TEXT_OPS:
             self._drop_oldest(_is_text, self._texts - RETAINED_TEXT_OPS)
         if self._controls > 2 * RETAINED_CONTROL_OPS:
             excess = self._controls - RETAINED_CONTROL_OPS
             self._drop_oldest(_is_control, excess)
 
-    def _append(self, chunk: RenderChunk, ops: list[RenderOp]) -> None:
-        if ops:
-            self._screen.append(dataclasses.replace(chunk, ops=tuple(ops)))
+    def _add(self, entry: Entry | None) -> None:
+        if entry is not None:
+            self._screen.append(entry)
+            ops = entry.ops
             texts = sum(map(_is_text, ops))
             self._texts += texts
             self._controls += len(ops) - texts
@@ -127,6 +148,8 @@ class Projection:
         while left and index:
             index -= 1
             chunk = self._screen[index]
+            if not isinstance(chunk, RenderChunk):
+                continue
             ops = tuple(
                 op
                 for op in chunk.ops
@@ -155,19 +178,43 @@ class Projection:
         self._keep(keep)
 
     def _keep(self, keep: Callable[[RenderOp], bool]) -> None:
-        screen: list[RenderChunk] = []
-        for chunk in self._screen:
-            ops = tuple(op for op in chunk.ops if keep(op))
-            if ops:
-                screen.append(dataclasses.replace(chunk, ops=ops))
-        self._screen = screen
+        screen = [_filtered(entry, keep) for entry in self._screen]
+        self._screen = [entry for entry in screen if entry is not None]
         self._count()
 
     def _count(self) -> None:
-        ops = [op for chunk in self._screen for op in chunk.ops]
+        ops = [op for entry in self._screen for op in entry.ops]
         self._texts = sum(map(_is_text, ops))
         self._controls = len(ops) - self._texts
         self._buttons = Counter(_button_ids(ops))
+
+
+def _filtered(entry: Entry, keep: Callable[[RenderOp], bool]) -> Entry | None:
+    match entry:
+        case StoryPacket(notice=notice, story=story):
+            notice, story = _kept(notice, keep), _kept(story, keep)
+            if notice or story:
+                return dataclasses.replace(entry, notice=notice, story=story)
+            return None
+        case SummaryPacket(ops=ops) if ops := _kept(ops, keep):
+            return dataclasses.replace(entry, ops=ops)
+        case RenderChunk(ops=ops) if ops := _kept(ops, keep):
+            return dataclasses.replace(entry, ops=ops)
+    return None
+
+
+def _kept[T: RenderOp](
+    ops: tuple[T, ...], keep: Callable[[RenderOp], bool]
+) -> tuple[T, ...]:
+    return tuple(op for op in ops if keep(op))
+
+
+def _part(chunk: RenderChunk, ops: list[RenderOp]) -> RenderChunk | None:
+    return dataclasses.replace(chunk, ops=tuple(ops)) if ops else None
+
+
+def _is_shown(op: RenderOp) -> bool:
+    return not isinstance(op, StyleDefOp | BgColorOp)
 
 
 def _is_text(op: RenderOp) -> bool:

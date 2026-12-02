@@ -4,6 +4,7 @@ UiPort 与 SessionPort 分别供游戏逻辑侧与前端界面侧使用。
 Notice 与 Delta 分别定义提示文本回调与数值变化回调的函数签名。
 """
 
+from collections.abc import Sequence
 from typing import Protocol, Unpack
 
 from Script.Protocol.delta_events import DeltaEntry
@@ -54,6 +55,37 @@ class UiPort(Protocol):
 
         参数：
         op (NarrativeOp) -- 待发送的叙事渲染指令
+
+        返回值：None
+        """
+
+    def emit_story(
+        self,
+        *,
+        notice: Sequence[NarrativeOp] = (),
+        story: Sequence[NarrativeOp] = (),
+    ) -> None:
+        """
+        先按序刷出已有缓冲，再整包发布一个 StoryPacket，不受条数与字节阈值拆分。
+        同一事件的机械提示 notice 与文学剧情 story 须同包发送。
+        含非 NarrativeOp 抛 TypeError，两者均空抛 ValueError，失败时不触动缓冲。
+        会话关闭或在等待投递期间关闭时抛 SessionCancelled。
+
+        参数：
+        notice (Sequence[NarrativeOp]) -- 简短机械提示指令序列，默认为空
+        story (Sequence[NarrativeOp]) -- 文学剧情或对话指令序列，默认为空
+
+        返回值：None
+        """
+
+    def emit_summary(self, ops: Sequence[NarrativeOp]) -> None:
+        """
+        先按序刷出已有缓冲，再整包发布一个 SummaryPacket，不受条数与字节阈值拆分。
+        含非 NarrativeOp 抛 TypeError，ops 为空抛 ValueError，失败时不触动缓冲。
+        会话关闭或在等待投递期间关闭时抛 SessionCancelled。
+
+        参数：
+        ops (Sequence[NarrativeOp]) -- 数值与数据汇总指令序列
 
         返回值：None
         """

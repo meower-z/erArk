@@ -1,6 +1,6 @@
 """
 游戏逻辑与前端界面之间的通信协议公开入口。
-集中导出不可变消息类型、UiPort 与 SessionPort 协议、
+集中导出不可变消息与叙事包类型、UiPort 与 SessionPort 协议、
 跨线程端口 ThreadedUiPort 以及同线程测试端口 ScriptedUiPort 和应答辅助函数。
 """
 
@@ -26,6 +26,7 @@ from Script.Protocol.messages import (
     InputText,
     NarrativeChunk,
     NarrativeOp,
+    NarrativePacket,
     PanelChunk,
     PanelMode,
     Pause,
@@ -34,9 +35,11 @@ from Script.Protocol.messages import (
     RequestKind,
     SessionCancelled,
     SkipPauses,
+    StoryPacket,
     StyleDefOp,
     SubmitChoice,
     SubmitText,
+    SummaryPacket,
     SyncPanel,
     TextOp,
     UiRequest,
@@ -74,6 +77,7 @@ __all__ = [
     "InputText",
     "NarrativeChunk",
     "NarrativeOp",
+    "NarrativePacket",
     "PanelChunk",
     "PanelMode",
     "Pause",
@@ -85,9 +89,11 @@ __all__ = [
     "SessionCancelled",
     "SessionPort",
     "SkipPauses",
+    "StoryPacket",
     "StyleDefOp",
     "SubmitChoice",
     "SubmitText",
+    "SummaryPacket",
     "SyncPanel",
     "TextOp",
     "ThreadedUiPort",

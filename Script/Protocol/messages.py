@@ -1,6 +1,6 @@
 """
 通信协议消息与异常定义模块。
-包含游戏逻辑侧发出的渲染指令与后端事件、前端返回的响应、重连快照、
+包含游戏逻辑侧发出的渲染指令、叙事包与后端事件、前端返回的响应、重连快照、
 注意力投影（AttentionProjection、Attention、RequestKind）、
 前端初始化配置以及取消异常 SessionCancelled。
 """
@@ -129,6 +129,36 @@ class PanelChunk(RenderChunk):
 
 
 @dataclass(frozen=True, slots=True)
+class StoryPacket:
+    """
+    叙事通道上不可拆分的剧情包。notice 为简短机械提示，story 为文学剧情或对话，两者至少非空其一。
+    描述同一事件的提示与剧情须装入同一包发送；前端整包呈现，视觉样式完全来自包内指令。
+    """
+
+    session_id: str
+    seq: int
+    notice: tuple[NarrativeOp, ...] = ()
+    story: tuple[NarrativeOp, ...] = ()
+
+    @property
+    def ops(self) -> tuple[NarrativeOp, ...]:
+        """只读属性，按绘制顺序返回 notice 后接 story 的全部叙事指令。"""
+        return (*self.notice, *self.story)
+
+
+@dataclass(frozen=True, slots=True)
+class SummaryPacket:
+    """叙事通道上不可拆分的数值摘要包，ops 为非空的数据汇总指令，改写成小说时可整段略过。"""
+
+    session_id: str
+    seq: int
+    ops: tuple[NarrativeOp, ...]
+
+
+type NarrativePacket = StoryPacket | SummaryPacket
+
+
+@dataclass(frozen=True, slots=True)
 class Clear:
     """游戏逻辑发出的区域清理事件，按 target 指定清空屏幕、输入框或按钮区。"""
 
@@ -206,7 +236,13 @@ class Exit:
 
 
 type BackendEvent = (
-    RenderChunk | Clear | SyncPanel | UiRequest | SkipPauses | Exit
+    RenderChunk
+    | NarrativePacket
+    | Clear
+    | SyncPanel
+    | UiRequest
+    | SkipPauses
+    | Exit
 )
 
 
@@ -261,7 +297,7 @@ class AttachmentSnapshot:
     session_id: str
     controller_epoch: int
     watermark_seq: int
-    projection: tuple[RenderChunk | Clear | SyncPanel, ...]
+    projection: tuple[RenderChunk | NarrativePacket | Clear | SyncPanel, ...]
     pending_request: UiRequest | None
     skip_pauses: bool = False
 
