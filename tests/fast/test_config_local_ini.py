@@ -6,7 +6,7 @@ config.ini 默认值与 config.local.ini 玩家设置的读写
 ReadConfig 检查 init_normal_config 怎样合并两份文件。
 PanelWritesLocal 检查设置面板改字体大小、DPI 缩放和语言后写下的文件。
 这两类测试继承 GameReadTestCase，按游戏的方式读两份文件。
-HarnessReadsDefaults 检查复原小世界时只读 config.ini。
+HarnessReadsDefaults 检查测试进程里 init_normal_config 只读 config.ini。
 """
 
 import os
@@ -22,7 +22,7 @@ DEFAULTS = """[game]
 language = zh_CN
 window_width = 2000
 text_width = 190
-font_size = 21
+font_size = 25
 tk_dpi = 100
 """
 """ 每个测试写进临时目录的 config.ini 内容 """
@@ -136,7 +136,7 @@ class ReadConfig(GameReadTestCase):
     def test_defaults_only(self) -> None:
         """没有 config.local.ini 时，init_normal_config 读到 config.ini 的值，并把数字读成 int"""
         self.reread()
-        self.assertEqual(normal_config.config_normal.font_size, 21)
+        self.assertEqual(normal_config.config_normal.font_size, 25)
         self.assertEqual(normal_config.config_normal.language, "zh_CN")
 
     def test_local_overrides(self) -> None:
@@ -210,13 +210,13 @@ class PanelWritesLocal(GameReadTestCase):
 
 class HarnessReadsDefaults(ConfigLocalIniTestCase):
     """
-    复原小世界时读配置的测试
+    测试进程读配置的测试
     这个类的测试沿用导入 tests 包时设好的环境变量。
     """
 
-    def test_reset_ignores_local(self) -> None:
-        """config.local.ini 改了 font_size 和 language 时，复原小世界后读到的仍是 config.ini 的值"""
+    def test_local_ignored(self) -> None:
+        """config.local.ini 改了 font_size 和 language 时，init_normal_config 读到的仍是临时 config.ini 的值"""
         self.write_local("[game]\nfont_size = 30\nlanguage = en_US\n")
-        self.world.reset()
-        self.assertEqual(normal_config.config_normal.font_size, 21)
+        self.reread()
+        self.assertEqual(normal_config.config_normal.font_size, 25)
         self.assertEqual(normal_config.config_normal.language, "zh_CN")

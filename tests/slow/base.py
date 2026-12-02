@@ -8,15 +8,12 @@
 不开新游戏、只是太慢放不进快速层的测试继承 ChildProcessTestCase 或 SmallWorldTestCase。
 """
 
-import contextlib
-import importlib
-import io
 import os
 import signal
 from typing import TYPE_CHECKING
 import unittest
 
-from tests import kernel_data
+from tests import data_build
 from tests.slow import remove_parent_guard
 from tests.world import ROOT, FullWorld
 from tests.kernel_project import identity
@@ -194,7 +191,8 @@ class ChildProcessTestCase(SlowTestCase):
 
     def setUp(self) -> None:
         """
-        设好时限；builds_config 为真时增量构建 data/ 下的生成物：子进程载入游戏配置时读取它们，未构建的检出里还没有
+        设好时限；builds_config 为真时增量构建 data/ 下的生成物：子进程载入游戏配置时读取它们，未构建的检出里还没有。
+        pytest 主进程已构建好时不再构建（data_build.build）
         Keyword arguments:
         无
         Return arguments:
@@ -205,8 +203,7 @@ class ChildProcessTestCase(SlowTestCase):
         if not self.builds_config:
             return
         os.chdir(ROOT)
-        with contextlib.redirect_stdout(io.StringIO()):
-            importlib.import_module("auto_build_config")
+        data_build.build()
 
 
 class SmallWorldTestCase(ChildProcessTestCase):
@@ -232,13 +229,10 @@ class SmallWorldTestCase(ChildProcessTestCase):
 
     def reset_world(self) -> None:
         """
-        复原小世界并给每种配置资源记下库存 0，同 FastTestCase.setUp
+        复原小世界，同 FastTestCase.setUp：每种配置资源的库存为 0
         Keyword arguments:
         无
         Return arguments:
         无
         """
-        from Script.Modules.domains import warehouse
-
         self.small_world.reset()
-        kernel_data.written(warehouse.start, {})

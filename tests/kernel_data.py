@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -52,6 +53,20 @@ def writing() -> Iterator[None]:
         yield
         effects = buffer.effects()
     core.reset_state(core.preview(core.state(), effects))
+
+
+def batched[**P, T](fn: Callable[P, T]) -> Callable[P, T]:
+    """包住 fn：不在一步、一次挑选或一个缓冲区里时在 writing 里调用它，写入在调用结束时一次套用"""
+
+    @functools.wraps(fn)
+    def run(*args: P.args, **kwargs: P.kwargs) -> T:
+        """调用 fn，写入的套用同 batched"""
+        from Script.Modules.gameplay_resolution import working
+
+        with contextlib.nullcontext() if working.active() else writing():
+            return fn(*args, **kwargs)
+
+    return run
 
 
 def written[**P, T](fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
