@@ -411,8 +411,8 @@ class TkNoticeTest(FastTestCase):
         """将绘制对象的类名、宽度、样式与文本追加到 self.drawn"""
         self.drawn.append((type(now).__name__, now.width, now.style, now.text))
 
-    def test_notices_draw_as_normal_draws_at_text_width(self) -> None:
-        """验证三个结算提示均以配置文本宽度绘制为 NormalDraw，抵达用 gold_enrod，其余用 standard"""
+    def test_only_arrival_draws_at_text_width(self) -> None:
+        """验证两个外交周结算不经绘制类输出，抵达提示以配置文本宽度绘制为 gold_enrod 的 NormalDraw"""
         width = normal_config.config_normal.text_width
         diplomacy_service.judge_diplomatic_policy()
         diplomacy_service.settle_all_country_infection_rate()
@@ -422,16 +422,8 @@ class TkNoticeTest(FastTestCase):
             game_config.config_birthplace[AEGIR].name
         )
         self.assertEqual(
-            [(name, w, style) for name, w, style, _text in self.drawn[:3]],
-            [
-                ("NormalDraw", width, "standard"),
-                ("NormalDraw", width, "standard"),
-                ("NormalDraw", width, "gold_enrod"),
-            ],
+            self.drawn[0], ("NormalDraw", width, "gold_enrod", arrived)
         )
-        self.assertEqual(self.drawn[0][3], reputation_notice(0))
-        self.assertIn(get_text._("暂无数据\n"), self.drawn[1][3])
-        self.assertEqual(self.drawn[2][3], arrived)
 
 
 class SettleImportBoundaryTest(FastTestCase):

@@ -4,16 +4,12 @@ Script.Design.settle_behavior 无界面与回调测试
 SettleBehaviorUiFreeTest 在放行 Script.Settle 的独立无界面子进程中运行结算用例，拦截其余默认受禁模块。
 子进程导入 Script.Design.settle_behavior，验证子事件、变化文本与 Father 效果的嵌套选项询问，并校验无受禁模块加载。
 子进程失败时，setUpClass 抛出 RuntimeError。
-SettleHooksTkAdapterTest 在本进程验证 tk_ui/callbacks.py 向 settle_hooks 登记的结算文本绘制回调。
 """
 
 from typing import Any, cast
-from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import get_text, io_init
-from Script.Modules.gameplay_resolution import settle_hooks
-from Script.UI.Moudle import draw
+from Script.Core import get_text
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import BLOCKED, run_ui_free
 
@@ -179,44 +175,3 @@ class SettleBehaviorUiFreeTest(FastTestCase):
         )
         self.assertEqual(self.payload["nested_son"], NESTED)
         self.assertEqual(self.payload["father"], 1)
-
-
-class SettleHooksTkAdapterTest(FastTestCase):
-    """tk_ui/callbacks.py 向 settle_hooks 登记的结算文本绘制回调测试。"""
-
-    def test_settle_text_draws_rich_text_pieces(self) -> None:
-        """
-        断言 settle_hooks.emit_settle_text 按序绘制富文本各段及其样式（standard 与 persian_pink）。
-        同时断言末尾经 io_init.era_print 输出一个换行符。
-        """
-        drawn: list[tuple[str, str]] = []
-        with (
-            mock.patch.object(
-                draw.NormalDraw,
-                "draw",
-                autospec=True,
-                side_effect=lambda now: drawn.append((now.text, now.style)),
-            ),
-            mock.patch.object(
-                io_init,
-                "era_print",
-                side_effect=lambda text, *args, **kwargs: drawn.append(
-                    (text, "print")
-                ),
-            ),
-        ):
-            settle_hooks.emit_settle_text(
-                "\n<standard>c1:</standard>\n  <persian_pink>甲+2</persian_pink>\n"
-            )
-        self.assertEqual(
-            drawn,
-            [
-                ("\n", "standard"),
-                ("c1:", "standard"),
-                ("\n", "standard"),
-                ("  ", "standard"),
-                ("甲+2", "persian_pink"),
-                ("\n", "standard"),
-                ("\n", "print"),
-            ],
-        )

@@ -2,7 +2,7 @@
 事件流按条分块输出测试
 ======================
 本模块验证 EventStreamAdapter.render 在绘制单条事件前后各刷出一次协议端口。
-测试在事件前预先写入缓冲输出，再依次绘制叙事、数值变化与场景分隔三类事件。
+测试在事件前预先写入缓冲输出，再依次绘制叙事与场景分隔两类事件。
 断言前置缓冲输出与每条事件各自发布为独立的 RenderChunk。
 """
 
@@ -16,7 +16,6 @@ from Script.Protocol import (
     TextOp,
     default_first_option,
 )
-from Script.Protocol.delta_events import DeltaEntry, DeltaEvent
 from Script.Protocol.narrative_events import (
     EventMeta,
     NarrativeEvent,
@@ -77,9 +76,9 @@ class ChunkPerEventTest(FastTestCase):
     def test_each_event_is_its_own_chunk(self) -> None:
         """
         先经 io_init.era_print 写入前置缓冲文本，模拟事件前残留的面板输出。
-        再依次经 STREAM.render 绘制双段落 NarrativeEvent、单项 DeltaEvent 与 SceneBreak。
+        再依次经 STREAM.render 绘制双段落 NarrativeEvent 与 SceneBreak。
         每次绘制后在对应子测试中断言末分块文本等于该事件的预期文本。
-        最后断言全部已发布分块依次等于前置缓冲文本与三条事件文本。
+        最后断言全部已发布分块依次等于前置缓冲文本与两条事件文本。
         Return arguments:
         None -- 无返回值
         """
@@ -93,10 +92,6 @@ class ChunkPerEventTest(FastTestCase):
                     ),
                 ),
                 "甲\n乙",
-            ),
-            (
-                DeltaEvent(META, (DeltaEntry("丙", "声望", 1),)),
-                "丙 声望：+1\n",
             ),
             (SceneBreak(META, "-"), "-"),
         )

@@ -37,11 +37,12 @@ TEMPLATES = (
 """ 待测模式 A 模板清单，每项为 (模板路径, 截断标记, 提示文本记录列表名) """
 TEMPLATE_PROBE = """
 from Script.Config import map_config
-from tests import kernel_data, world as fixture
+from tests import kernel_data, muted_ui, world as fixture
 
 map_config.init_map_data(edges=False)
 loaded = fixture.MinimalWorld.__new__(fixture.MinimalWorld)
-loaded.wait_texts, loaded.notice_texts = fixture._mute_ui()
+loaded._muted = muted_ui.mute()
+loaded.wait_texts, loaded.notice_texts, loaded.stories, loaded.summaries = loaded._muted
 kernel_data.reset_clock(fixture.start_time(), {})
 fixture.MinimalWorld._loaded = loaded
 with open(path, encoding="utf-8") as file:

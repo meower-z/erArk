@@ -1,11 +1,10 @@
 """
 数值变化事件协议、适配器、回调与外交周结算测试
 ==============================================
-- 协议校验（DeltaProtocolTest）：覆盖 DeltaEntry 与 DeltaEvent 的字段校验。
-- 绘制适配（DeltaAdapterTest）：验证 DeltaEvent 按摘要文本或变化项文本绘制单个对象。
-- 回调转发（DeltaHookTest）：验证 emit_delta 的空登记、参数转发与 Tk 回调绘制。
-- 结算对照（SettlementParityTest）：验证两个外交周结算按外交结算提示格式绘制并附带变化项。
-- 导入边界（DeltaBoundaryTest）：验证 delta_events.py 只导入标准库与 narrative_events。
+- 协议校验（DeltaProtocolTest）：覆盖 DeltaEntry 的字段校验。
+- 回调转发（DeltaHookTest）：验证 emit_delta 的空登记、参数转发与 Tk 回调发布数值包。
+- 结算对照（SettlementParityTest）：验证两个外交周结算按外交结算提示格式发布数值包并附带变化项。
+- 导入边界（DeltaBoundaryTest）：验证 delta_events.py 只导入标准库。
 """
 
 import ast
@@ -17,7 +16,7 @@ import sys
 from collections.abc import Callable
 from unittest import mock
 
-from Script.Config import game_config, normal_config
+from Script.Config import game_config
 from Script.Core import get_text, io_init
 from Script.Design import game_time
 from Script.Kernel import core
@@ -25,23 +24,17 @@ from Script.Modules.domains import abilities, country, diplomacy, location
 from Script.Modules.domains import medical
 from Script.Modules.gameplay_resolution import diplomacy_service, ui_hooks
 from Script.Modules.gameplay_resolution import working
-from Script.Modules.tk_ui import callbacks
-from Script.Modules.tk_ui.event_stream_adapter import STREAM
+from Script.Modules.tk_ui import narrative_callbacks
 from Script.Protocol import (
     BackendEvent,
-    RenderChunk,
     ScriptedUiPort,
-    StyleDefOp,
+    TextOp,
     default_first_option,
 )
-from Script.Protocol.delta_events import DeltaEntry, DeltaEvent
-from Script.Protocol.narrative_events import EventMeta
-from Script.UI.Moudle import draw
+from Script.Protocol.delta_events import DeltaEntry
 from tests.fast.base import FastTestCase
 from tests.world import ROOT
 
-META = EventMeta(0, 0, "test")
-""" 测试共用的默认事件元数据。 """
 ENTRY = DeltaEntry("甲", "声望", 1)
 """ 测试共用的默认数值变化项。 """
 DIPLOMAT = 1
@@ -61,8 +54,6 @@ JUDGE = "diplomacy_service.judge_diplomatic_policy"
 SETTLE = "diplomacy_service.settle_all_country_infection_rate"
 """ 感染率周结算的事件来源标识。 """
 
-type Drawn = tuple[str, float, str, str]
-""" 一次绘制的类名、宽度、样式名与文本。 """
 type Delta = tuple[tuple[DeltaEntry, ...], str, str | None, bool]
 """ 一次 emit_delta 收到的变化项、来源、摘要文本与宽度开关。 """
 
@@ -95,27 +86,16 @@ def infection_report(average: str, now_change: float) -> str:
     )
 
 
-class DrawCase(FastTestCase):
-    """打桩绘制方法、收集样式定义并提供数值变化记录回调的测试基类。"""
+class PacketCase(FastTestCase):
+    """记录端口收到的后端事件并提供数值变化记录回调的测试基类。"""
 
     def setUp(self) -> None:
-        """
-        打桩 NormalDraw、WaitDraw 与 LineDraw 的 draw 方法。
-        配置收集样式定义的测试端口并初始化绘制与变化记录列表。
-        """
+        """配置把每个后端事件追加到 self.events 的测试端口，并初始化变化记录列表。"""
         super().setUp()
-        self.drawn: list[Drawn] = []
-        self.styles: dict[str, StyleDefOp] = {}
-        for cls in (draw.NormalDraw, draw.WaitDraw, draw.LineDraw):
-            self.enterContext(
-                mock.patch.object(
-                    cls, "draw", autospec=True, side_effect=self.keep
-                )
-            )
+        self.events: list[BackendEvent] = []
         io_init.configure(
-            ScriptedUiPort(default_first_option(), listener=self.listen)
+            ScriptedUiPort(default_first_option(), listener=self.events.append)
         )
-        self.width = normal_config.config_normal.text_width
         self.deltas: list[Delta] = []
 
     def record(
@@ -130,20 +110,24 @@ class DrawCase(FastTestCase):
         """记录一次数值变化回调收到的变化项、来源、摘要文本与宽度开关，忽略 facts。"""
         self.deltas.append((entries, source, summary_text, use_text_width))
 
-    def keep(self, now: draw.NormalDraw | draw.LineDraw) -> None:
-        """记录一次绘制调用的类名、宽度、样式名与文本内容。"""
-        self.drawn.append((type(now).__name__, now.width, now.style, now.text))
-
-    def listen(self, event: BackendEvent) -> None:
-        """从测试端口收到的 RenderChunk 事件中收集 StyleDefOp 样式定义。"""
-        if isinstance(event, RenderChunk):
-            self.styles.update(
-                (op.name, op) for op in event.ops if isinstance(op, StyleDefOp)
+    def published(self) -> list[tuple[str, str]]:
+        """刷出缓冲后按序返回每个后端事件的类名与其中 TextOp 文本的拼接。"""
+        io_init.flush()
+        return [
+            (
+                type(event).__name__,
+                "".join(
+                    op.text
+                    for op in getattr(event, "ops", ())
+                    if isinstance(op, TextOp)
+                ),
             )
+            for event in self.events
+        ]
 
 
 class DeltaProtocolTest(FastTestCase):
-    """DeltaEntry 与 DeltaEvent 的字段校验测试。"""
+    """DeltaEntry 的字段校验测试。"""
 
     def test_entry_accepts_delta_values(self) -> None:
         """验证 DeltaEntry 的三个数值字段接受整数、浮点数、字符串与 None。"""
@@ -178,90 +162,16 @@ class DeltaProtocolTest(FastTestCase):
             with self.subTest(unit=bad), self.assertRaises(ValueError):
                 build(DeltaEntry, "甲", "声望", 1, unit=bad)
 
-    def test_event_shapes(self) -> None:
-        """验证 DeltaEvent 的元数据、变化项元组、宽度开关与摘要文本校验，并拒绝 pause 参数。"""
-        self.assertEqual(
-            DeltaEvent(META, (ENTRY,), summary_text="\n").summary_text, "\n"
-        )
-        for pause in (True, False):
-            with self.subTest(pause=pause), self.assertRaises(TypeError):
-                build(DeltaEvent, META, (ENTRY,), pause=pause)
-        cases: list[tuple[tuple[object, ...], dict[str, object]]] = [
-            ((None, (ENTRY,)), {}),
-            ((META, ()), {}),
-            ((META, [ENTRY]), {}),
-            ((META, (ENTRY, "甲")), {}),
-            ((META, (ENTRY,)), {"summary_text": ""}),
-            ((META, (ENTRY,)), {"summary_text": 1}),
-            ((META, (ENTRY,)), {"use_text_width": 1}),
-        ]
-        for args, kwargs in cases:
-            with (
-                self.subTest(args=args, kwargs=kwargs),
-                self.assertRaises(ValueError),
-            ):
-                build(DeltaEvent, *args, **kwargs)
 
-
-class DeltaAdapterTest(DrawCase):
-    """EventStreamAdapter 绘制 DeltaEvent 的测试。"""
-
-    def assert_one_draw(
-        self,
-        entries: tuple[DeltaEntry, ...],
-        summary: str | None,
-        text: str,
-    ) -> None:
-        """遍历 use_text_width 开关绘制 DeltaEvent，断言每次仅绘出一条 NormalDraw 且无样式定义。"""
-        for use_text_width in (False, True):
-            with self.subTest(use_text_width=use_text_width):
-                self.drawn.clear()
-                event = DeltaEvent(
-                    META,
-                    entries,
-                    use_text_width=use_text_width,
-                    summary_text=summary,
-                )
-                STREAM.render(event)
-                width = self.width if use_text_width else 0
-                self.assertEqual(
-                    self.drawn, [("NormalDraw", width, "standard", text)]
-                )
-        self.assertEqual(self.styles, {})
-
-    def test_summary_text_draws_one_object(self) -> None:
-        """验证带摘要文本的 DeltaEvent 绘制单个对象且不发送样式定义。"""
-        summary = "\n摘要：1\n"
-        self.assert_one_draw((ENTRY,), summary, summary)
-
-    def test_entries_text_without_summary(self) -> None:
-        """验证无摘要文本时按变化项逐行生成文本并绘制单个对象。"""
-        entries = (
-            DeltaEntry("甲", "声望", 3),
-            DeltaEntry("乙", "感染率", -1.5, before=10.0, after=8.5, unit="%"),
-            DeltaEntry("丙", "库存", None),
-            DeltaEntry("丁", "状态", "高", unit="档"),
-            DeltaEntry("戊", "人数", 0, before=5),
-        )
-        text = (
-            "甲 声望：+3\n"
-            "乙 感染率：-1.5%（10.0% → 8.5%）\n"
-            "丙 库存：—\n"
-            "丁 状态：高档\n"
-            "戊 人数：0\n"
-        )
-        self.assert_one_draw(entries, None, text)
-
-
-class DeltaHookTest(DrawCase):
-    """ui_hooks.emit_delta 的登记、转发与 Tk 回调绘制测试。"""
+class DeltaHookTest(PacketCase):
+    """ui_hooks.emit_delta 的登记、转发与 Tk 回调发布数值包测试。"""
 
     def test_hook_reaches_only_registered_callbacks(self) -> None:
-        """验证未登记回调时 emit_delta 不绘制，登记后转发显式与默认参数。验证 on_delta 返回原回调。"""
+        """验证未登记回调时 emit_delta 不发事件，登记后转发显式与默认参数。验证 on_delta 返回原回调。"""
         self.enterContext(mock.patch.object(ui_hooks, "_deltas", []))
         entries = (ENTRY, DeltaEntry("乙", "感染率", 0.5, unit="%"))
         ui_hooks.emit_delta(entries, source="t", summary_text="x")
-        self.assertEqual(self.drawn, [])
+        self.assertEqual(self.published(), [])
         record = self.record
         self.assertIs(ui_hooks.on_delta(record), record)
         ui_hooks.emit_delta(
@@ -275,34 +185,26 @@ class DeltaHookTest(DrawCase):
             self.deltas,
             [(entries, "s", "t", True), (entries, "d", None, False)],
         )
-        self.assertEqual(self.drawn, [])
+        self.assertEqual(self.published(), [])
 
-    def test_tk_callback_draws_like_notice(self) -> None:
-        """验证经已登记的 Tk 回调，emit_delta 与 emit_notice 对相同文本绘制相同对象且拒绝 wait 参数。"""
-        self.assertIn(callbacks.draw_delta, ui_hooks._deltas)
+    def test_tk_callback_publishes_summary(self) -> None:
+        """验证经已登记的 Tk 回调，emit_delta 把摘要文本发布为一个数值包。"""
+        self.assertIn(narrative_callbacks.publish_delta, ui_hooks._deltas)
         text = "\n本周变化：1\n"
         for use_text_width in (False, True):
             with self.subTest(use_text_width=use_text_width):
-                self.drawn.clear()
-                ui_hooks.emit_notice(text, use_text_width=use_text_width)
-                notice = list(self.drawn)
-                self.drawn.clear()
+                self.events.clear()
                 ui_hooks.emit_delta(
                     (ENTRY,),
                     source="t",
                     summary_text=text,
                     use_text_width=use_text_width,
                 )
-                self.assertEqual(len(notice), 1)
-                self.assertEqual(self.drawn, notice)
-        self.assertEqual(self.styles, {})
-        for wait in (True, False):
-            with self.subTest(wait=wait), self.assertRaises(TypeError):
-                build(ui_hooks.emit_delta, (ENTRY,), source="t", wait=wait)
+                self.assertEqual(self.published(), [("SummaryPacket", text)])
 
 
-class SettlementParityTest(DrawCase):
-    """两个外交周结算经真实回调链绘制提示文本并发出变化项的测试。"""
+class SettlementParityTest(PacketCase):
+    """两个外交周结算经真实回调链发布数值包并发出变化项的测试。"""
 
     def setUp(self) -> None:
         """创建玩家与外交官、打开工作集、补齐国家数据，并在已登记的数值变化回调旁追加记录回调。"""
@@ -321,14 +223,12 @@ class SettlementParityTest(DrawCase):
         self, text: str, entries: tuple[DeltaEntry, ...], source: str
     ) -> None:
         """
-        断言恰好绘制一条文本宽度的 standard 样式 NormalDraw。同时断言回调收到相同文本、来源与变化项。
-        断言通过后清空绘制与变化记录。
+        断言端口恰好收到一个文本为 text 的数值包。同时断言回调收到相同文本、来源与变化项。
+        断言通过后清空事件与变化记录。
         """
-        self.assertEqual(
-            self.drawn, [("NormalDraw", self.width, "standard", text)]
-        )
+        self.assertEqual(self.published(), [("SummaryPacket", text)])
         self.assertEqual(self.deltas, [(entries, source, text, True)])
-        self.drawn.clear()
+        self.events.clear()
         self.deltas.clear()
 
     def judge(self, uniform: float) -> float:
@@ -384,7 +284,7 @@ class SettlementParityTest(DrawCase):
     def next_week(self, treatment: int) -> tuple[float, float, float]:
         """先以治疗量 0 结算并清空记录，再以 treatment 结算，返回所在国前后感染率与平均变化。"""
         self.settle(0)
-        self.drawn.clear()
+        self.events.clear()
         self.deltas.clear()
         last = country.last_week_rate()
         before, after = self.settle(treatment)
@@ -468,10 +368,10 @@ class SettlementParityTest(DrawCase):
 
 
 class DeltaBoundaryTest(FastTestCase):
-    """数值变化事件协议模块的导入边界测试。"""
+    """数值变化项协议模块的导入边界测试。"""
 
-    def test_imports_only_stdlib_and_narrative_events(self) -> None:
-        """验证 delta_events.py 只导入标准库与 Script.Protocol.narrative_events。"""
+    def test_imports_only_stdlib(self) -> None:
+        """验证 delta_events.py 只导入标准库。"""
         path = os.path.join(ROOT, "Script", "Protocol", "delta_events.py")
         with open(path, encoding="utf-8") as source:
             tree = ast.parse(source.read())
@@ -487,5 +387,5 @@ class DeltaBoundaryTest(FastTestCase):
                 for name in names
                 if name.split(".")[0] not in sys.stdlib_module_names
             },
-            {"Script.Protocol.narrative_events"},
+            set(),
         )
