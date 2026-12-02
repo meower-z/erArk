@@ -65,8 +65,8 @@ _live: game_type.System_Setting | None = None
 """ 装好的全局设置对象，第一次 install 时建 """
 _live_ai = game_type.Ai_Setting()
 """ 装好的全局 AI 设置对象，install 重建 _live 时一并新建 """
-_saved: str | None = None
-""" 装好时或最近一次写出时设置的文本，内容没变就不再写 """
+_saved: tuple[str, str] | None = None
+""" 装好时或最近一次写出时的 (文件路径, 设置的紧凑 JSON)，路径与内容都没变就不再写 """
 _has_preferences = False
 """ 全局设置里已有玩家的面板选择：装好时 settings.json 里有它们，或已从存档收下过 """
 _has_ai = False
@@ -192,14 +192,14 @@ def _fill_ai(ai: game_type.Ai_Setting) -> int:
     return len(missing)
 
 
-def _text(setting: game_type.System_Setting) -> str:
+def _payload(setting: game_type.System_Setting) -> dict[str, Any]:
     """
-    把系统设置对象合成写进 settings.json 的文本。仅在 _owns_ai() 为真时把 _live_ai 写入 "ai_setting" 键。
+    把系统设置对象合成写进 settings.json 的字典。仅在 _owns_ai() 为真时把 _live_ai 写入 "ai_setting" 键。
     口上版本只写角色模板的剧情编号：本存档女儿的id随存档，读档时补上
     Keyword arguments:
     setting -- 系统设置对象
     Return arguments:
-    str -- JSON 文本
+    dict -- 可写成 JSON 的设置字典
     """
     data = _dump(setting)
     if _owns_ai():
@@ -209,7 +209,19 @@ def _text(setting: game_type.System_Setting) -> str:
         for k, v in data["character_text_version"].items()
         if int(k) in character_config.character_tem_list
     }
-    return json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True)
+    return data
+
+
+def _snapshot(data: dict[str, Any]) -> tuple[str, str]:
+    """
+    当前文件路径与设置字典的紧凑 JSON，供 save 判断要不要写。
+    紧凑 JSON 走 C 编码器，比带缩进的文本快得多；两份字典的紧凑 JSON 相同时，写出的缩进文本也相同。
+    Keyword arguments:
+    data -- _payload 的字典
+    Return arguments:
+    tuple -- (文件路径, 紧凑 JSON)
+    """
+    return path, json.dumps(data, ensure_ascii=False, sort_keys=True)
 
 
 def install() -> None:
@@ -238,23 +250,25 @@ def install() -> None:
         _apply_ai(_live_ai, data.get("ai_setting", {}))
         if _has_ai:
             _fill_ai(_live_ai)
-        _saved = _text(_live)
+        _saved = _snapshot(_payload(_live))
     normal_config.system_setting = _live
     normal_config.ai_setting = _live_ai
 
 
 def save() -> None:
-    """全局设置写进 settings.json；还没装过，或与装好时、上次写出时相同时不写"""
+    """全局设置写进 settings.json；还没装过，或文件路径与内容都与装好时、上次写出时相同时不写"""
     global _saved, _has_ai
     if _live is None:
         return
     _has_ai = _owns_ai()
-    text = _text(_live)
-    if text == _saved:
+    data = _payload(_live)
+    snapshot = _snapshot(data)
+    if snapshot == _saved:
         return
+    text = json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True)
     with open(path, "w", encoding="utf-8") as setting_file:
         setting_file.write(text)
-    _saved = text
+    _saved = snapshot
 
 
 def adopt(setting: object | None, preferences: dict[str, Any]) -> None:
