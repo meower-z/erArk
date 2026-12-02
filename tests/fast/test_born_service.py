@@ -2,7 +2,7 @@
 生产与破壳结算服务与 Tk 回调测试
 ================================
 BornFlowCase 与 CrowdCase 提供共用的世界初始化、钩子打桩与辅助方法。
-LiveBirthTest 验证单胎、高扩张保留、同卵双胞胎、多胎、胎教转写与女儿生育成就。
+LiveBirthTest 验证单胎的剧情包结构、高扩张保留、同卵双胞胎、多胎、胎教转写与女儿生育成就。
 NameCheckTest 验证 validate_child_name 规则与回调返回非法名时抛出 ValueError。
 HandlerCheckTest 验证缺少选择或取名处理函数时直接报错且不写入状态。
 DoctorTest 验证凯尔希、医疗干员与无医生时的接生人选定规则。
@@ -22,10 +22,12 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, growth, identity
 from Script.Modules.domains import pregnancy, relations, roster
 from Script.Modules.gameplay_resolution import achievement_service, born_service
-from Script.Modules.gameplay_resolution import modal_hooks, pregnancy_hooks
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
+from Script.Modules.gameplay_resolution import pregnancy_hooks, working
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult
+from Script.Protocol.narrative_payloads import Divider, Piece, StoryPayload
+from Script.Protocol.narrative_payloads import Text
 from Script.System.Pregnancy_System import egg_handle
 from Script.UI.Moudle import draw
 from tests import chara_abilities as ca
@@ -53,6 +55,20 @@ WIDE = (
 """ 新生儿名称超过 10 列上限时预期的超长提示译文。 """
 
 
+def _shape(pieces: tuple[Piece, ...]) -> str:
+    """把片段元组缩写成字符串：按文本宽度折行的 Text 记 T，不折行的记 t，Divider 记 -。"""
+    marks = ""
+    for piece in pieces:
+        match piece:
+            case Divider():
+                marks += "-"
+            case Text(use_text_width=True):
+                marks += "T"
+            case _:
+                marks += "t"
+    return marks
+
+
 class BornFlowCase(FastTestCase):
     """born_service.resolve_born 进程内流程测试的共用基类。"""
 
@@ -60,20 +76,20 @@ class BornFlowCase(FastTestCase):
     mother_name = "测试母亲"
 
     def setUp(self) -> None:
-        """初始化玩家与母亲角色、工作集，并打桩选项、取名、提示、分隔线与成就钩子。"""
+        """初始化玩家与母亲角色、工作集，并打桩选项、取名、剧情包与成就钩子。"""
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(MOTHER, self.mother_name, race=self.race)
         self.events: list[tuple[object, ...]] = []
         self.notices: list[str] = []
+        self.shapes: list[tuple[str, str]] = []
         self.asks: list[str] = []
         self.prompts: list[ChoicePrompt] = []
         self.settle = mock.Mock()
         for owner, name, value in (
             (modal_hooks, "_ask", self.answer),
             (pregnancy_hooks, "_name_input", self.name),
-            (ui_hooks, "_notices", [self.notice]),
-            (ui_hooks, "_dividers", [lambda char: self.events.append(("-",))]),
+            (narrative_hooks, "_stories", [self.story]),
             (achievement_service, "settle_and_notify", self.settle),
         ):
             self.enterContext(mock.patch.object(owner, name, value))
@@ -95,10 +111,14 @@ class BornFlowCase(FastTestCase):
         self.asks.append(ask_text)
         return f"宝{len(self.asks) - 1}"
 
-    def notice(self, text: str, **options: object) -> None:
-        """记录提示正文与 use_text_width 选项标记。"""
-        self.notices.append(text)
-        self.events.append(("notice", options["use_text_width"]))
+    def story(self, payload: StoryPayload) -> None:
+        """把包内全部文本拼成一条记入 self.notices，两段缩写结构记入 self.shapes 与事件。"""
+        pieces = payload.notice + payload.story
+        self.notices.append(
+            "".join(p.text for p in pieces if isinstance(p, Text))
+        )
+        self.shapes.append((_shape(payload.notice), _shape(payload.story)))
+        self.events.append(("story", *self.shapes[-1]))
 
     def doctor(self, cid: int, name: str) -> None:
         """在测试世界中创建指定编号与名称且职业为 3（医疗）的角色。"""
@@ -124,7 +144,7 @@ class BornFlowCase(FastTestCase):
         ]
 
     def joined(self, text: str) -> list[str]:
-        """筛选并返回 self.notices 中包含指定子串的提示文本列表。"""
+        """筛选并返回 self.notices 中包含指定子串的剧情包文本列表。"""
         return [notice for notice in self.notices if text in notice]
 
     def arrival(self) -> str:
@@ -138,16 +158,14 @@ class LiveBirthTest(BornFlowCase):
     """胎生生产流程的事件顺序、状态写入、多胎、胎教转写与成就测试。"""
 
     def test_single_birth(self) -> None:
-        """验证单胎生产的事件顺序、等待选项、取名询问、住院区移动与产后状态写入。"""
+        """验证单胎生产的剧情包结构与事件顺序、等待选项、取名询问、住院区移动与产后状态写入。"""
         self.pregnant(1)
         born_service.resolve_born(MOTHER)
-        paragraph = ("notice", True)
-        feed = ("notice", False)
         self.assertEqual(
             self.events,
-            [("-",), paragraph, feed, ("ask", born_service.WAIT_PROMPT_ID)]
-            + [paragraph, feed, ("name",), paragraph, feed]
-            + [paragraph, feed, feed, (_("生育"),)],
+            [("story", "", "-Tt"), ("ask", born_service.WAIT_PROMPT_ID)]
+            + [("story", "", "Tt"), ("name",), ("story", "Tt", "")]
+            + [("story", "Ttt", ""), (_("生育"),)],
         )
         self.assertEqual(
             [(o.option_id, o.label) for o in self.prompts[0].options],
@@ -215,7 +233,7 @@ class LiveBirthTest(BornFlowCase):
         self.assertEqual(pregnancy.of(MOTHER).fetus_count, 0)
 
     def test_prenatal_points_go_to_every_child(self) -> None:
-        """验证母亲胎教值全额转写给每名新生儿、逐个提示并在结束后清零母亲侧。"""
+        """验证母亲胎教值全额转写给每名新生儿、与命名提示同包逐个发出并在结束后清零母亲侧。"""
         self.pregnant(2)
         pregnancy.update(MOTHER, prenatal_point=30.0)
         born_service.resolve_born(MOTHER)
@@ -224,7 +242,7 @@ class LiveBirthTest(BornFlowCase):
             [None if g is None else g.prenatal_point for g in grown],
             [30.0, 30.0],
         )
-        self.assertEqual(len(self.joined("胎教")), 2)
+        self.assertEqual(self.shapes.count(("TtTt", "")), 2)
         self.assertEqual(pregnancy.of(MOTHER).prenatal_point, 0.0)
 
     def test_player_daughter_unlocks_daughter_birth(self) -> None:

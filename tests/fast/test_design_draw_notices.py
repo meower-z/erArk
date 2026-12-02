@@ -1,18 +1,16 @@
 """
 Script/Design 提示文本出口测试
 ==============================
-- 提示出口：验证四个 Script/Design 模块的七处提示按预期参数经 ui_hooks.emit_notice 发出并由 Tk 回调绘制。
+- 提示出口：验证两个 Script/Design 模块的四处提示按预期参数经 ui_hooks.emit_notice 发出并由 Tk 回调绘制。
 """
 
 from unittest import mock
 
 from Script.Config import game_config, normal_config
-from Script.Core import game_type, get_text
-from Script.Design import clothing, handle_ability, handle_npc_ai_in_h
-from Script.Design import second_behavior
+from Script.Core import get_text
+from Script.Design import clothing, handle_npc_ai_in_h
 from Script.Kernel import core
-from Script.Modules.domains import abilities, activity, flags, h_state
-from Script.Modules.domains import wardrobe
+from Script.Modules.domains import activity, flags, wardrobe
 from Script.Modules.gameplay_resolution import ui_hooks, working
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
@@ -23,10 +21,6 @@ NAME = "测试干员"
 """ 测试使用的目标角色名称。 """
 PLAYER = "博士"
 """ 测试使用的玩家角色名称。 """
-INTIMACY = 32
-""" 亲密能力编号（32），该能力由 0 级升至 1 级只需一种宝珠。 """
-OBEDIENCE = 31
-""" 顺从能力编号（31），该能力在 3 级升级时需屈服刻印达到 1 级。 """
 SOCKS = 1002
 """ 测试使用的袜子服装模板编号（1002）。 """
 
@@ -37,7 +31,7 @@ _ = get_text._
 
 
 class DesignNoticeTest(FastTestCase):
-    """四个 Script/Design 模块七处提示的 ui_hooks 派发参数与 Tk 回调绘制测试。"""
+    """两个 Script/Design 模块四处提示的 ui_hooks 派发参数与 Tk 回调绘制测试。"""
 
     def setUp(self) -> None:
         """
@@ -126,47 +120,6 @@ class DesignNoticeTest(FastTestCase):
             NAME, game_config.config_clothing_tem[SOCKS].name
         )
         self.assert_notice((text, None, True))
-
-    def test_ability_upgrade_notice(self) -> None:
-        """验证目标拥有亲密 0 级所需宝珠时，gain_ability 将该能力升至 1 级并发出一条不等待确认的提示。"""
-        for need in game_config.config_ability_up_data[INTIMACY][0]:
-            juel_key, amount = need.split("|")
-            abilities.juel(TARGET)[int(juel_key[1:])] = int(amount)
-        handle_ability.gain_ability(TARGET)
-        self.assertEqual(abilities.ability(TARGET)[INTIMACY], 1)
-        text = _("{0}的{1}提升到{2}级\n").format(
-            NAME, game_config.config_ability[INTIMACY].name, "1"
-        )
-        self.assert_notice((text, None, False))
-
-    def test_extra_condition_notice(self) -> None:
-        """验证目标顺从达到 3 级且缺少屈服刻印时，extra_ability_check 返回 0 并发出一条不等待确认的额外条件提示。"""
-        abilities.ability(TARGET)[OBEDIENCE] = 3
-        judge = handle_ability.extra_ability_check(OBEDIENCE, TARGET)
-        self.assertEqual(judge, 0)
-        text = (
-            _("\n○顺从能力的提升需要额外满足以下条件：\n")
-            + _("  屈服刻印等级大于等于{0}级\n").format(1)
-            + _("  当前屈服刻印等级为{0}级\n").format(0)
-        )
-        self.assert_notice((text, None, False))
-
-    def test_mark_notice(self) -> None:
-        """
-        验证类型 0 状态的累计计数达到 20 时，mark_effect 将能力 13（快乐刻印）升至 2 级
-        并发出一条不等待确认的结算提示。
-        """
-        happy = next(
-            sid
-            for sid, state in game_config.config_character_state.items()
-            if state.type == 0
-        )
-        with h_state.editing(TARGET) as hs:
-            hs.orgasm_count[happy] = [0, 20]
-        second_behavior.mark_effect(TARGET, game_type.CharacterStatusChange())
-        self.assertEqual(abilities.ability(TARGET)[13], 2)
-        text = _("在快乐刻印的影响下，{0}的欲望提升至3级\n").format(NAME)
-        self.assert_notice((text + "\n", None, False))
 
     def test_recover_notice(self) -> None:
         """

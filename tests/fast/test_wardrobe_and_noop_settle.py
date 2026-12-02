@@ -19,7 +19,9 @@ from Script.Design import attr_calculation, second_behavior
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, dirty, flags
 from Script.Modules.domains import h_state, player_ability, status, wardrobe
-from Script.Modules.gameplay_resolution import cloth_see, ui_hooks, working
+from Script.Modules.gameplay_resolution import cloth_see, narrative_hooks
+from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default as settle_default
 from Script.Settle import default_cloth, orgasm_settle
 from tests import kernel_data
@@ -45,8 +47,14 @@ class WardrobeAndNoopSettleTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "干员")
         self.notices: list[tuple[str, str | None, bool]] = []
+        self.stories: list[StoryPayload] = []
         self.enterContext(
             mock.patch.object(ui_hooks, "_notices", [self._record_notice])
+        )
+        self.enterContext(
+            mock.patch.object(
+                narrative_hooks, "_stories", [self.stories.append]
+            )
         )
         cloth = attr_calculation.get_cloth_zero()
         for part in (5, 6, 8, 9, 10, 11):
@@ -299,22 +307,27 @@ class WardrobeAndNoopSettleTest(FastTestCase):
             ) as view_spy:
                 second_behavior.mark_effect(1, change)
                 self.assertEqual(view_spy.call_count, 0)
-                self.assertEqual(self.notices, [])
+                self.assertEqual(self.stories, [])
 
             terror_change = game_type.CharacterStatusChange()
             terror_change.status_data[18] = 5000
             second_behavior.mark_effect(1, terror_change)
             self.assertEqual(abilities.ability(1)[17], 1)
             self.assertEqual(activity.second_behavior(1, "terror_mark_1"), 1)
-            self.assertEqual(self.notices, [])
+            self.assertEqual(self.stories, [])
 
             flags.set(1, unconscious_h=1)
             abilities.experience(1)[78] = 100
             second_behavior.mark_effect(1, change)
             self.assertEqual(abilities.ability(1)[19], 4)
             self.assertEqual(abilities.ability(1)[33], 6)
-            self.assertEqual(len(self.notices), 1)
-            self.assertTrue(self.notices[0][0].endswith("\n\n"))
+            self.assertEqual(len(self.stories), 1)
+            self.assertEqual(self.stories[0].story, ())
+            self.assertEqual(len(self.stories[0].notice), 1)
+            piece = self.stories[0].notice[0]
+            self.assertIsInstance(piece, Text)
+            assert isinstance(piece, Text)
+            self.assertTrue(piece.text.endswith("\n\n"))
 
     def test_repeated_noop_settle_and_wardrobe_updates_avoid_redundant_work(
         self,
@@ -358,3 +371,4 @@ class WardrobeAndNoopSettleTest(FastTestCase):
                 self.assertEqual(view_spy.call_count, 0)
                 self.assertEqual(put_spy.call_count, 0)
                 self.assertEqual(self.notices, [])
+                self.assertEqual(self.stories, [])

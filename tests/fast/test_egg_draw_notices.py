@@ -1,23 +1,22 @@
 """
 卵与无壳卵提示文本测试
 ======================
-- 提示发出（EggNoticeTest）：验证 egg_handle 与 soft_egg_handle 的五个结算函数经 ui_hooks 发出提示并更新卵数据。
-- Tk 回调绘制（TkEggNoticeTest）：验证小世界已登记的 Tk 提示回调以 NormalDraw 与配置文本宽度绘制提示。
+- 提示发出（EggNoticeTest）：验证 egg_handle 与 soft_egg_handle 的结算函数更新卵数据，
+  并把每条提示作为一个按文本宽度折行的纯提示剧情包发出。
 """
 
 import datetime
 import itertools
 from unittest import mock
 
-from Script.Config import normal_config
 from Script.Core import get_text
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import player_collection, pregnancy
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import working
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Pregnancy_System import egg_handle, pregnancy_constant
 from Script.System.Pregnancy_System import soft_egg_handle
-from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
 
 _ = get_text._
@@ -82,26 +81,19 @@ class EggCase(FastTestCase):
 
 
 class EggNoticeTest(EggCase):
-    """验证五个卵结算函数经 ui_hooks 发出的提示参数与状态变化。"""
-
-    def setUp(self) -> None:
-        """将 ui_hooks._notices 替换为单个记录用模拟对象。"""
-        super().setUp()
-        self.notices = mock.Mock()
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.notices])
-        )
+    """验证卵结算函数的状态变化与发出的纯提示剧情包。"""
 
     def assert_notice(self, text: str) -> None:
         """
-        断言提示回调仅以 style=None、use_text_width=True 收到一次 text。
+        断言小世界只记下一个纯提示剧情包，其提示段为按文本宽度折行的 text。
         Keyword arguments:
         text -- str，预期的提示文本
         Return arguments:
         None -- 无返回值
         """
-        self.notices.assert_called_once_with(
-            text, style=None, use_text_width=True
+        got = [story for story in self.world.stories if story.story == ()]
+        self.assertEqual(
+            got, [StoryPayload(notice=(Text(text, use_text_width=True),))]
         )
 
     def test_nurse_identify_keeps_fertilized_eggs(self) -> None:
@@ -201,62 +193,18 @@ class EggNoticeTest(EggCase):
             + BANNER
         )
 
-
-class TkEggNoticeTest(EggCase):
-    """验证小世界已登记的 Tk 提示回调以 NormalDraw 绘制卵提示的行为。"""
-
-    def setUp(self) -> None:
-        """拦截 NormalDraw.draw 与 WaitDraw.draw，并用 self.drawn 记录被绘制对象的类名、文本与宽度。"""
-        super().setUp()
-        self.drawn: list[tuple[str, str, float]] = []
-        for cls in (draw.NormalDraw, draw.WaitDraw):
-            self.enterContext(
-                mock.patch.object(
-                    cls, "draw", autospec=True, side_effect=self.keep
-                )
-            )
-
-    def keep(self, now: draw.NormalDraw) -> None:
-        """
-        记录被拦截绘制对象的类名、文本与宽度到 self.drawn。
-        Keyword arguments:
-        now -- draw.NormalDraw，被调用 draw 的绘制对象
-        Return arguments:
-        None -- 无返回值
-        """
-        self.drawn.append((type(now).__name__, now.text, now.width))
-
-    def test_take_eggs_draws_plain_text(self) -> None:
-        """验证 take_eggs_from_chara 经 Tk 回调以 NormalDraw 与配置文本宽度绘制一次拿走提示。"""
-        self.lay(True)
-        egg_handle.take_eggs_from_chara(MOTHER)
-        self.assertEqual(
-            self.drawn,
-            [
-                (
-                    "NormalDraw",
-                    _("\n从{0}处拿走了{1}枚未鉴定的卵\n").format(
-                        self.mother.name, 1
-                    ),
-                    normal_config.config_normal.text_width,
-                )
-            ],
-        )
-
-    def test_failed_soft_egg_draws_plain_text(self) -> None:
-        """验证精液量为 0 的体外卵结算时，Tk 回调以 NormalDraw 与配置文本宽度绘制一次未受精提示。"""
+    def test_failed_soft_egg_drops_it(self) -> None:
+        """验证精液量为 0 的体外卵结算时移出该卵、不新增受精卵并发出一条未受精提示。"""
         egg_id = self.soft_egg(0.0)
         name = soft_egg_handle.get_soft_egg_name(egg_id)
         soft_egg_handle.check_soft_eggs_fertilization()
-        text = (
+        self.assertNotIn(egg_id, player_collection.get("soft_eggs"))
+        self.assertEqual(self.eggs(), {})
+        self.assert_notice(
             BANNER
             + _(
                 "\n{1}ml精液没能穿透{0}的凝胶层与卵粒结合，"
                 "没有一颗卵粒受精，整团卵块失去了活性\n"
             ).format(name, 0)
             + BANNER
-        )
-        self.assertEqual(
-            self.drawn,
-            [("NormalDraw", text, normal_config.config_normal.text_width)],
         )
