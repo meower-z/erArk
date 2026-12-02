@@ -16,7 +16,7 @@ from Script.Kernel import core
 from Script.Modules.domains import country
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import index
-from Script.UI.Moudle import draw
+from Script.Protocol.narrative_payloads import Text
 from tests import legacy_save, npc_templates
 from tests.fast.base import FastTestCase
 
@@ -50,31 +50,22 @@ class SaveLeavesOutTest(FastTestCase):
         """
         用读档的 Reset 步骤读入存档，交回最后报更新条数的那句话。
         读档在以当前 GameState 为底的缓冲区里进行，写下的数据随后丢掉，所以每次都从同一个状态读档。
-        画面输出换成记下文本。小世界没有国家数据，国家的重算换成原样返回。
+        这句话从小世界记下的故事载荷提示段里取。小世界没有国家数据，国家的重算换成原样返回。
         Return arguments:
         str -- 「检测完毕，共有N条数据完成了更新」那句话
         """
-        texts: list[str] = []
-
-        class Recorder:
-            """记下要画的文本，不画"""
-
-            def __init__(self) -> None:
-                """文本为空"""
-                self.text = ""
-                self.width = 0
-
-            def draw(self) -> None:
-                """记下文本"""
-                texts.append(self.text)
-
+        self.world.stories.clear()
         with (
-            mock.patch.object(draw, "NormalDraw", Recorder),
-            mock.patch.object(draw, "LeftDraw", Recorder),
             mock.patch.object(country, "fill", lambda: None),
             working.based_on(core.state()),
         ):
             save_handle.install_save(SLOT, 1)
+        texts = [
+            piece.text
+            for story in self.world.stories
+            for piece in story.notice
+            if isinstance(piece, Text)
+        ]
         return next(text for text in texts if "完成了更新" in text)
 
     def test_load_puts_config_templates_back(self) -> None:

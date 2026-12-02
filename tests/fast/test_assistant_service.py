@@ -7,7 +7,7 @@
 import datetime
 from unittest import mock
 
-from Script.Config import game_config, normal_config
+from Script.Config import game_config
 from Script.Core import get_text, save_handle
 from Script.Design import game_time, map_handle
 from Script.Kernel import core
@@ -15,9 +15,8 @@ from Script.Modules import load_order
 from Script.Modules.domains import activity, chara_life, flags, modes
 from Script.Modules.domains import relations, roster, visitor, work
 from Script.Modules.gameplay_resolution import actions, assistant_service
-from Script.Modules.gameplay_resolution import ui_hooks, working
-from Script.Modules.tk_ui import callbacks
-from Script.UI.Moudle import draw
+from Script.Modules.gameplay_resolution import working
+from Script.Protocol.narrative_payloads import Divider, StoryPayload, Text
 from tests import chara_abilities as ca
 from tests import kernel_data
 from tests.chara_activity import aim
@@ -29,8 +28,6 @@ BABY_TALENT = 101
 """ 用于构造离线异常角色的婴儿素质编号（101）。 """
 HOME = ["宿舍", "1区", "103"]
 """ 测试同居宿舍迁移与恢复时使用的常规宿舍路径段列表。 """
-type Drawn = tuple[str, object, object, object]
-""" 记录单次绘制调用的四元组类型，依次为绘制类名、文本、宽度与样式。 """
 
 
 def appointed(name: str) -> str:
@@ -57,68 +54,30 @@ def dismissed(name: str) -> str:
     )
 
 
+def report(text: str) -> StoryPayload:
+    """
+    构造助理任免报告的预期纯提示故事载荷。
+    Keyword arguments:
+    text -- str，预期的结果提示文本
+    Return arguments:
+    StoryPayload -- 提示段依次为短横线分隔线与按文本宽度排版的结果提示
+    """
+    return StoryPayload(notice=(Divider("-"), Text(text, use_text_width=True)))
+
+
 class AssistantCase(FastTestCase):
-    """助理服务测试基类，准备测试角色、内核工作集并拦截 draw 模块绘制调用以记录输出。"""
+    """助理服务测试基类，准备测试角色与内核工作集，self.stories 为小世界记下的故事载荷。"""
 
     def setUp(self) -> None:
-        """创建角色 0 至 3、进入内核工作集、挂接 ui_hooks 的 Tk 回调，并拦截 draw 模块各绘制类的 draw 方法。"""
+        """创建角色 0 至 3 并进入内核工作集。"""
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(3, "干员丙")
         self.world.chara(2, "干员乙")
         self.world.chara(1, "干员甲")
         self.enterContext(working.based_on(core.state()))
-        self.drawn: list[Drawn] = []
-        for cls in vars(draw).values():
-            if isinstance(cls, type) and hasattr(cls, "draw"):
-                self.enterContext(
-                    mock.patch.object(
-                        cls, "draw", autospec=True, side_effect=self.keep
-                    )
-                )
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_dividers", [callbacks.draw_divider])
-        )
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [callbacks.draw_notice])
-        )
-        self.width = normal_config.config_normal.text_width
+        self.stories = self.world.stories
         self.home = map_handle.get_map_system_path_str_for_list(HOME)
-
-    def keep(self, now: object) -> None:
-        """
-        记录单次绘制对象的类名、文本、宽度与样式到 self.drawn。
-        Keyword arguments:
-        now -- object，被拦截的绘制对象实例
-        Return arguments:
-        None -- 无返回值
-        """
-        self.drawn.append(
-            (
-                type(now).__name__,
-                getattr(now, "text", None),
-                getattr(now, "width", None),
-                getattr(now, "style", None),
-            )
-        )
-
-    def line(self) -> Drawn:
-        """
-        返回按当前配置文本宽度与标准样式绘制短横线分隔线的预期记录。
-        Return arguments:
-        Drawn -- LineDraw 对应的四元组记录
-        """
-        return ("LineDraw", "-", self.width, "standard")
-
-    def notice(self, text: str) -> Drawn:
-        """
-        返回按当前配置文本宽度与标准样式绘制普通提示的预期记录。
-        Keyword arguments:
-        text -- str，预期的提示文本
-        Return arguments:
-        Drawn -- NormalDraw 对应的四元组记录
-        """
-        return ("NormalDraw", text, self.width, "standard")
 
     def offline(self, cid: int) -> None:
         """
@@ -185,49 +144,45 @@ class ReplaceTest(AssistantCase):
     """助理任命、解任、拒绝、替换与每周抽签行为测试。"""
 
     def test_appoint_without_assistant(self) -> None:
-        """验证无当前助理时任命干员会设置助理编号、跟随状态、服务 2 与二段行为，并绘制分隔线与任命提示。"""
+        """验证无当前助理时任命干员会设置助理编号、跟随状态、服务 2 与二段行为，并发出含分隔线与任命提示的报告。"""
         assistant_service.assistant_replace(1)
         self.assertEqual(relations.assistant_character_id(0), 1)
         self.assertEqual(flags.get(1, "is_follow"), 1)
         self.assertEqual(self.services(1)[2], 1)
         self.assertEqual(activity.second_behavior(1, "chosen_as_assistant"), 1)
-        self.assertEqual(
-            self.drawn, [self.line(), self.notice(appointed("干员甲"))]
-        )
+        self.assertEqual(self.stories, [report(appointed("干员甲"))])
 
     def test_choosing_current_assistant_dismisses_her(self) -> None:
-        """验证再次选择当前助理会解除职务、清零跟随与服务、更新二段行为，并绘制分隔线与卸任提示。"""
+        """验证再次选择当前助理会解除职务、清零跟随与服务、更新二段行为，并发出含分隔线与卸任提示的报告。"""
         assistant_service.assistant_replace(1)
         relations.assistant_services.set_item(1, 5, 2)
-        self.drawn.clear()
+        self.stories.clear()
         assistant_service.assistant_replace(1)
         self.assertEqual(relations.assistant_character_id(0), 0)
         self.assertEqual(flags.get(1, "is_follow"), 0)
         self.assertEqual(set(self.services(1).values()), {0})
         self.assertEqual(activity.second_behavior(1, "chosen_as_assistant"), 0)
         self.assertEqual(activity.second_behavior(1, "not_as_assistant"), 1)
-        self.assertEqual(
-            self.drawn, [self.line(), self.notice(dismissed("干员甲"))]
-        )
+        self.assertEqual(self.stories, [report(dismissed("干员甲"))])
 
     def test_offline_character_is_not_appointed(self) -> None:
-        """验证任命处于离线异常状态的角色会被拒绝、保持玩家助理编号不变，并绘制分隔线与拒绝提示。"""
+        """验证任命处于离线异常状态的角色会被拒绝、保持玩家助理编号不变，并发出含分隔线与拒绝提示的报告。"""
         assistant_service.assistant_replace(1)
         self.offline(2)
-        self.drawn.clear()
+        self.stories.clear()
         assistant_service.assistant_replace(2)
         self.assertEqual(relations.assistant_character_id(0), 1)
         self.assertEqual(flags.get(2, "is_follow"), 0)
         refused = _("\n{0}的状态异常，无法任命为助理干员\n").format("干员乙")
-        self.assertEqual(self.drawn, [self.line(), self.notice(refused)])
+        self.assertEqual(self.stories, [report(refused)])
 
     def test_replace_moves_old_assistant_out_of_cohabitation(self) -> None:
-        """验证替换同居中的在任助理会将其迁回登记宿舍、清零其跟随与服务，并合并绘制任命与卸任提示。"""
+        """验证替换同居中的在任助理会将其迁回登记宿舍、清零其跟随与服务，并在一份报告中合并任命与卸任提示。"""
         assistant_service.assistant_replace(1)
         self.unlock(1, 200)
         chara_life.dormitory.set(1, self.home)
         assistant_service.cycle_service(7)
-        self.drawn.clear()
+        self.stories.clear()
         assistant_service.assistant_replace(3)
         self.assertEqual(relations.assistant_character_id(0), 3)
         self.assertEqual(flags.get(1, "is_follow"), 0)
@@ -236,15 +191,11 @@ class ReplaceTest(AssistantCase):
         self.assertEqual(set(self.services(1).values()), {0})
         self.assertEqual(activity.second_behavior(1, "not_as_assistant"), 1)
         self.assertEqual(
-            self.drawn,
-            [
-                self.line(),
-                self.notice(appointed("干员丙") + dismissed("干员甲")),
-            ],
+            self.stories, [report(appointed("干员丙") + dismissed("干员甲"))]
         )
 
     def test_weekly_lottery_appoints_a_candidate(self) -> None:
-        """验证每周抽签从候选列表中选取角色，并依次绘制抽签提示、分隔线与任命提示。"""
+        """验证每周抽签从候选列表中选取角色，并把抽签提示、分隔线与任命提示装入同一个故事载荷。"""
         self.offline(3)
         with mock.patch.object(
             assistant_service.random, "choice", side_effect=lambda ids: ids[-1]
@@ -254,12 +205,13 @@ class ReplaceTest(AssistantCase):
         lottery = _("\n○本周抽签选中了{0}作为{1}的助理\n").format(
             "干员乙", "博士"
         )
+        appoint = report(appointed("干员乙")).notice
         self.assertEqual(
-            self.drawn,
+            self.stories,
             [
-                self.notice(lottery),
-                self.line(),
-                self.notice(appointed("干员乙")),
+                StoryPayload(
+                    notice=(Text(lottery, use_text_width=True), *appoint)
+                )
             ],
         )
 
@@ -268,10 +220,10 @@ class CycleServiceTest(AssistantCase):
     """助理服务选项切换、解锁校验、二段行为与同居宿舍迁移测试。"""
 
     def setUp(self) -> None:
-        """任命 1 号干员为当前助理并清空初始化阶段的绘制记录。"""
+        """任命 1 号干员为当前助理并清空初始化阶段的故事载荷记录。"""
         super().setUp()
         assistant_service.assistant_replace(1)
-        self.drawn.clear()
+        self.stories.clear()
 
     def test_follow_service_toggles_and_steps_follow_state(self) -> None:
         """验证连续切换服务 2（跟随服务）会交替翻转开关布尔值，并按规则步进与归零 is_follow。"""
@@ -285,7 +237,7 @@ class CycleServiceTest(AssistantCase):
         )
 
     def test_locked_option_shows_reason_and_resets(self) -> None:
-        """验证未满足解锁条件时以 NormalDraw 默认宽度绘制失败原因、将服务档位归零且不设置开启二段行为。"""
+        """验证未满足解锁条件时发出不按文本宽度排版的失败原因纯提示、将服务档位归零且不设置开启二段行为。"""
         relations.assistant_services.set_item(1, 3, 0)
         assistant_service.cycle_service(3)
         option = game_config.config_assistant_services_option[3][0][1]
@@ -293,20 +245,17 @@ class CycleServiceTest(AssistantCase):
         reason += _("或催眠进度>={0}").format(25.0)
         text = _("\n  ○更改失败，[{0}]{1}\n").format(option, reason + "  ")
         self.assertEqual(self.services(1)[3], 0)
-        self.assertEqual(
-            self.drawn,
-            [("NormalDraw", text, draw.NormalDraw().width, "standard")],
-        )
+        self.assertEqual(self.stories, [StoryPayload(notice=(Text(text),))])
         self.assertEqual(activity.second_behavior(1, "support_service_on"), 0)
 
     def test_debug_mode_skips_unlock_check(self) -> None:
-        """验证调试模式下跳过解锁校验、直接开启服务并设置开启二段行为，且不绘制提示。"""
+        """验证调试模式下跳过解锁校验、直接开启服务并设置开启二段行为，且不发出提示。"""
         modes.set_debug(True)
         assistant_service.cycle_service(3)
         self.assertEqual(self.services(1)[3], 1)
         self.assertEqual(activity.second_behavior(1, "support_service_on"), 1)
         self.assertEqual(activity.second_behavior(1, "support_service_off"), 0)
-        self.assertEqual(self.drawn, [])
+        self.assertEqual(self.stories, [])
 
     def test_option_service_marks_current_option(self) -> None:
         """
@@ -322,7 +271,7 @@ class CycleServiceTest(AssistantCase):
         self.assertEqual(self.food(1), [0, 0, 1, 0])
         assistant_service.cycle_service(4)
         self.assertEqual(self.services(1)[4], 0)
-        self.assertEqual(len(self.drawn), 1)
+        self.assertEqual(len(self.stories), 1)
         self.assertEqual(self.food(1), [0, 0, 1, 0])
         relations.trust.set(1, 300)
         levels = []

@@ -2,7 +2,7 @@
 药物使用效果服务测试
 ====================
 - 身体部位与未知药物：验证 21~28 号药物委派给 body_part_talent_update，以及未知编号 99 发出空正文提示。
-- 素质开关药物：验证 33/34、37/38 与 40/41 号药物切换对应素质并发出不等待提示。
+- 素质开关药物：验证 33/34、37/38 与 40/41 号药物切换对应素质并发出纯提示故事载荷。
 - 妊娠、孵化与成长加速：验证 35、36 与 39 号药物的天数累加、无效果分支、选择编号重置与季节日期格式。
 - 送礼结算调用：验证 handle_give_gift_add_adjust 扣除 33 号药物道具、调用药物服务并生效。
 - 面板边界：验证 gift_panel 模块不含 handle_drug_use_effect 属性。
@@ -16,11 +16,11 @@ from Script.Design import game_time, handle_talent
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, inventory, pregnancy
 from Script.Modules.gameplay_resolution import achievement_service
-from Script.Modules.gameplay_resolution import drug_service, ui_hooks, working
+from Script.Modules.gameplay_resolution import drug_service, working
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Pregnancy_System import egg_handle, pregnancy_constant
 from Script.System.Pregnancy_System import pregnancy_handle
 from Script.Settle import default as settle_default
-from Script.UI.Moudle import draw
 from Script.UI.Panel import gift_panel, pregnancy_panel
 from tests.fast.base import FastTestCase
 
@@ -73,56 +73,31 @@ TALENT_DRUGS = (
 _ = get_text._
 
 
+def gold(text: str) -> StoryPayload:
+    """
+    构造只含一段 gold_enrod 样式、不按文本宽度排版提示的纯提示故事载荷。
+    Keyword arguments:
+    text -- str，提示文本
+    Return arguments:
+    StoryPayload -- 只含提示段的故事载荷
+    """
+    return StoryPayload(notice=(Text(text, style="gold_enrod"),))
+
+
 class DrugCase(FastTestCase):
-    """药物使用效果测试基类，初始化测试角色、工作集以及提示与绘制拦截。"""
+    """药物使用效果测试基类，初始化测试角色与工作集，self.notices 为小世界记下的故事载荷。"""
 
     def setUp(self) -> None:
-        """创建玩家与目标角色、打开工作集，追加提示记录回调并拦截绘制方法。"""
+        """创建玩家与目标角色并打开工作集。"""
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, NAME)
         self.enterContext(working.based_on(core.state()))
-        self.notices: list[tuple[str, str | None, bool]] = []
-        self.enterContext(
-            mock.patch.object(
-                ui_hooks, "_notices", [*ui_hooks._notices, self.record]
-            )
-        )
-        self.drawn: list[tuple[str, float, str, str]] = []
-        for cls in (draw.NormalDraw, draw.WaitDraw):
-            self.enterContext(
-                mock.patch.object(
-                    cls, "draw", autospec=True, side_effect=self.keep
-                )
-            )
-
-    def record(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """
-        记录一条经 ui_hooks.emit_notice 派发的提示参数。
-        Keyword arguments:
-        text -- str，提示文本
-        style -- str | None，文本样式名，为 None 时使用默认样式
-        use_text_width -- bool，是否按配置文本宽度排版
-        Return arguments:
-        None -- 无返回值
-        """
-        self.notices.append((text, style, use_text_width))
-
-    def keep(self, now: draw.NormalDraw) -> None:
-        """
-        记录被拦截绘制对象的类名、宽度、样式与文本。
-        Keyword arguments:
-        now -- draw.NormalDraw，调用 draw 方法的绘制对象实例
-        Return arguments:
-        None -- 无返回值
-        """
-        self.drawn.append((type(now).__name__, now.width, now.style, now.text))
+        self.notices = self.world.stories
 
     def use(self, drug_id: int, body: str) -> None:
         """
-        对目标角色调用 handle_drug_use_effect，并核对单条 NormalDraw 绘制结果与不等待提示记录。
+        对目标角色调用 handle_drug_use_effect，并核对只发出一个金色纯提示故事载荷。
         Keyword arguments:
         drug_id -- int，要测试的药物编号
         body -- str，不含前缀换行与空格的预期提示正文
@@ -130,11 +105,8 @@ class DrugCase(FastTestCase):
         None -- 无返回值
         """
         self.notices.clear()
-        self.drawn.clear()
         drug_service.handle_drug_use_effect(TARGET, drug_id)
-        text = "\n  " + body
-        self.assertEqual(self.drawn, [("NormalDraw", 0, "gold_enrod", text)])
-        self.assertEqual(self.notices, [(text, "gold_enrod", False)])
+        self.assertEqual(self.notices, [gold("\n  " + body)])
 
 
 class BodyPartDrugTest(DrugCase):
@@ -389,7 +361,7 @@ class GiftSettlementTest(DrugCase):
     def test_drug_gift_calls_service(self) -> None:
         """
         验证送礼结算扣除 33 号道具、调用 handle_drug_use_effect 并开启素质 27。
-        同时验证依次发出不等待的药物金色提示与成就 1031 金色提示。
+        同时验证依次发出药物金色提示与成就 1031 金色提示两个纯提示故事载荷。
         """
         activity.set_target(0, TARGET)
         activity.update_behavior(0, gift_id=GIFT_DRUG)
@@ -406,17 +378,8 @@ class GiftSettlementTest(DrugCase):
         self.assertEqual(abilities.talent(TARGET)[27], 1)
         self.assertEqual(inventory.items(0)[GIFT_DRUG], 0)
         text = "\n  " + _("{0}获得了【泌乳】\n").format(NAME)
-        self.assertEqual(
-            self.notices,
-            [
-                (text, "gold_enrod", False),
-                (
-                    achievement_service.unlocked_text(GIFT_ACHIEVEMENT),
-                    "gold_enrod",
-                    False,
-                ),
-            ],
-        )
+        unlocked = achievement_service.unlocked_text(GIFT_ACHIEVEMENT)
+        self.assertEqual(self.notices, [gold(text), gold(unlocked)])
 
 
 class ImportBoundaryTest(FastTestCase):

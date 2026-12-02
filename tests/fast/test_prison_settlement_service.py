@@ -3,7 +3,7 @@
 ==============================
 - 逃脱结果处理（escape_success、escape_fail）：覆盖状态标志、移出名册、离线、追捕委托、概率清零与提示参数。
 - 每日结算入口（settle_prisoners）：覆盖无监狱长逃脱、有监狱长失败与零概率跳过分支。
-- Tk 提示回调（tk_ui.callbacks）：保留启动登记回调，验证两类逃脱提示均以 NormalDraw 绘制及样式、宽度与文本。
+- Tk 桥接（tk_ui.narrative_callbacks）：保留启动登记回调，验证两类逃脱提示各发成一个纯提示故事包及其样式与文本。
 - 模块边界：验证 basement.py 导入 prison_service，且面板文件不绑定三个结算函数。
 """
 
@@ -11,13 +11,14 @@ import ast
 from pathlib import Path
 from unittest import mock
 
-from Script.Config import normal_config
-from Script.Core import get_text
+from Script.Core import get_text, io_init
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import activity, flags, prison, roster, work
-from Script.Modules.gameplay_resolution import prison_service, ui_hooks
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import prison_service, working
+from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
+from Script.Protocol import default_first_option
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Field_Commission_System import field_commission_function
 from Script.UI.Moudle import draw
 from tests import chara_abilities as ca
@@ -131,30 +132,25 @@ class PrisonCase(FastTestCase):
         flags.set(cid, imprisonment=True)
 
 
+def notice(text: str, style: str) -> StoryPayload:
+    """
+    构造只含一段按配置文本宽度排版提示的纯提示故事载荷。
+    Keyword arguments:
+    text -- str，提示文本
+    style -- str，文本样式名
+    Return arguments:
+    StoryPayload -- 只含提示段的故事载荷
+    """
+    return StoryPayload(notice=(Text(text, style=style, use_text_width=True),))
+
+
 class NoticeCase(PrisonCase):
-    """捕获 ui_hooks 提示回调的测试基类，提供逃脱状态与追捕委托断言。"""
+    """读取小世界故事载荷记录的测试基类，提供逃脱状态与追捕委托断言。"""
 
     def setUp(self) -> None:
-        """初始化提示记录列表并将 ui_hooks._notices 替换为内存记录回调。"""
+        """令 self.notices 指向小世界记下的故事载荷。"""
         super().setUp()
-        self.notices: list[tuple[str, str | None, bool]] = []
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.notice])
-        )
-
-    def notice(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """
-        记录一次提示回调的文本与显示选项。
-        Keyword arguments:
-        text -- str，提示文本
-        style -- str | None，文本样式名
-        use_text_width -- bool，是否按配置文本宽度排版
-        Return arguments:
-        None -- 无返回值
-        """
-        self.notices.append((text, style, use_text_width))
+        self.notices = self.world.stories
 
     def assert_escaped(self, cid: int, combat: int) -> None:
         """
@@ -187,7 +183,7 @@ class EscapeSuccessTest(NoticeCase):
         prison_service.escape_success(PRISONER)
         self.assert_escaped(PRISONER, 3)
         self.assertEqual(
-            self.notices, [(success_text("囚犯甲"), "warning", True)]
+            self.notices, [notice(success_text("囚犯甲"), "warning")]
         )
 
 
@@ -202,7 +198,7 @@ class EscapeFailTest(NoticeCase):
         self.assertTrue(prison.is_prisoner(PRISONER))
         self.assertFalse(flags.get(PRISONER, "escaping"))
         self.assertEqual(
-            self.notices, [(fail_text("囚犯甲"), "gold_enrod", True)]
+            self.notices, [notice(fail_text("囚犯甲"), "gold_enrod")]
         )
 
 
@@ -216,7 +212,7 @@ class SettlePrisonersTest(NoticeCase):
         prison_service.settle_prisoners()
         self.assert_escaped(PRISONER, 2)
         self.assertEqual(
-            self.notices, [(success_text("囚犯甲"), "warning", True)]
+            self.notices, [notice(success_text("囚犯甲"), "warning")]
         )
 
     def test_guarded_prisoner_below_threshold_fails(self) -> None:
@@ -228,7 +224,7 @@ class SettlePrisonersTest(NoticeCase):
         self.assertTrue(prison.is_prisoner(PRISONER))
         self.commission.assert_not_called()
         self.assertEqual(
-            self.notices, [(fail_text("囚犯甲"), "gold_enrod", True)]
+            self.notices, [notice(fail_text("囚犯甲"), "gold_enrod")]
         )
 
     def test_zero_probability_leaves_prisoner_alone(self) -> None:
@@ -246,34 +242,39 @@ class SettlePrisonersTest(NoticeCase):
 
 
 class TkPrisonNoticeTest(PrisonCase):
-    """验证启动阶段登记的 Tk 提示回调正确绘制囚犯逃脱成功与失败提示。"""
+    """验证启动阶段登记的 Tk 桥接把囚犯逃脱成功与失败提示各发成一个纯提示故事包。"""
 
     def test_tk_draws_success_and_fail_notices(self) -> None:
         """
-        保留启动阶段登记的提示回调并打桩 NormalDraw.draw 与 WaitDraw.draw，
-        验证两类逃脱提示均以 NormalDraw 按对应宽度、样式与文本绘制。
+        保留启动阶段登记的回调、接入记录事件的 ScriptedUiPort 并打桩 NormalDraw.draw 与 WaitDraw.draw，
+        验证两类逃脱提示依次发成剧情段为空的故事包，提示段样式与文本对应且不触发绘制。
         """
-        drawn: list[draw.NormalDraw] = []
-        for cls in (draw.NormalDraw, draw.WaitDraw):
-            self.enterContext(
-                mock.patch.object(
-                    cls, "draw", autospec=True, side_effect=drawn.append
-                )
-            )
+        drawn = [
+            self.enterContext(mock.patch.object(cls, "draw", autospec=True))
+            for cls in (draw.NormalDraw, draw.WaitDraw)
+        ]
+        port = ScriptedUiPort(default_first_option(), session_id="s")
+        io_init.configure(port)
         self.lock_up(PRISONER, 31)
         self.lock_up(OTHER, 0)
         prison_service.settle_prisoners()
-        width = normal_config.config_normal.text_width
+        port.flush()
+        packets = [e for e in port.events if isinstance(e, StoryPacket)]
+        self.assertEqual([packet.story for packet in packets], [(), ()])
+        shown = []
+        for packet in packets:
+            ops = [op for op in packet.notice if isinstance(op, TextOp)]
+            styles = {op.style for op in ops}
+            shown.append((styles, "".join(op.text for op in ops)))
         self.assertEqual(
+            shown,
             [
-                (type(now).__name__, now.width, now.style, now.text)
-                for now in drawn
-            ],
-            [
-                ("NormalDraw", width, "warning", success_text("囚犯甲")),
-                ("NormalDraw", width, "gold_enrod", fail_text("囚犯乙")),
+                ({("warning",)}, success_text("囚犯甲")),
+                ({("gold_enrod",)}, fail_text("囚犯乙")),
             ],
         )
+        for mocked in drawn:
+            mocked.assert_not_called()
 
 
 class PrisonBoundaryTest(FastTestCase):

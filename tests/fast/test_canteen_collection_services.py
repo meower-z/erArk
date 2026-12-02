@@ -1,15 +1,15 @@
 """
 食堂上架与收藏品结算后端服务测试
 ================================
-- 食堂上架服务（canteen_service）：正常调味食物上架、非正常调味食物保留以及无正常调味食物时的提示行为。
+- 食堂上架服务（canteen_service）：正常调味食物上架、非正常调味食物保留，开场与逐份上架提示同在一个纯提示故事载荷。
 - 收藏品结算服务（collection_service）：临时内裤与袜子收进永久收藏、空临时表提示、
-  经 load_order 登记后的 Tk 提示绘制与成就通知，以及信物装备上限刷新。
+  经 load_order 登记后摆放提示与成就通知各发成一个纯提示故事包，以及信物装备上限刷新。
 """
 
 from unittest import mock
 
-from Script.Config import game_config, normal_config
-from Script.Core import game_type, get_text
+from Script.Config import game_config
+from Script.Core import game_type, get_text, io_init
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import identity, inventory, kitchen
@@ -17,7 +17,10 @@ from Script.Modules.domains import player_collection
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import canteen_service
 from Script.Modules.gameplay_resolution import collection_service
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import working
+from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
+from Script.Protocol import default_first_option
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
 
@@ -62,38 +65,36 @@ def clothing_ids() -> tuple[int, int, int]:
     return by_type[9], by_type[10], missing
 
 
+def wide(*texts: str) -> StoryPayload:
+    """
+    构造提示段由若干默认样式、按文本宽度排版的文本组成的纯提示故事载荷。
+    Keyword arguments:
+    texts -- str，按顺序排列的提示文本
+    Return arguments:
+    StoryPayload -- 只含提示段的故事载荷
+    """
+    return StoryPayload(
+        notice=tuple(Text(text, use_text_width=True) for text in texts)
+    )
+
+
 class NoticeCase(FastTestCase):
-    """记录 ui_hooks 提示调用的测试基类"""
+    """创建测试角色与工作集的测试基类，self.stories 为小世界记下的故事载荷"""
 
     def setUp(self) -> None:
-        """创建玩家与干员角色、打开工作集上下文并接管提示回调列表"""
+        """创建玩家与干员角色并打开工作集上下文"""
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(OPERATOR, "干员1")
         self.enterContext(working.based_on(core.state()))
-        self.notices: list[tuple[str, str | None, bool]] = []
-        self.enterContext(mock.patch.object(ui_hooks, "_notices", [self.note]))
-
-    def note(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """
-        记录一次提示回调收到的参数元组。
-        Keyword arguments:
-        text -- str，提示文本
-        style -- str | None，文本样式名
-        use_text_width -- bool，是否按配置的文本宽度排版
-        Return arguments:
-        None -- 无返回值，将三元组追加到 self.notices
-        """
-        self.notices.append((text, style, use_text_width))
+        self.stories = self.world.stories
 
 
 class CanteenServiceTest(NoticeCase):
     """食堂上架服务（canteen_service）的单元测试"""
 
     def test_normal_foods_go_to_the_canteen(self) -> None:
-        """验证正常调味食物移入对应食谱的食堂货架、辣味食物留在背包并发出开始与逐份上架提示"""
+        """验证正常调味食物移入对应食谱的食堂货架、辣味食物留在背包，并把开始与逐份上架提示装入同一个故事载荷"""
         rice = make_food("米饭", 7, 0)
         soup = make_food("汤", 8, 0)
         spicy = make_food("辣汤", 8, SPICY)
@@ -108,11 +109,13 @@ class CanteenServiceTest(NoticeCase):
         start = get_text._("{0}开始将身上没有调味的食物放进食堂取餐区里\n")
         stocked = get_text._("{0}已放入食堂\n")
         self.assertEqual(
-            self.notices,
+            self.stories,
             [
-                (start.format(identity.of(0).name), None, True),
-                (stocked.format("米饭"), None, True),
-                (stocked.format("汤"), None, True),
+                wide(
+                    start.format(identity.of(0).name),
+                    stocked.format("米饭"),
+                    stocked.format("汤"),
+                )
             ],
         )
 
@@ -125,8 +128,7 @@ class CanteenServiceTest(NoticeCase):
         self.assertEqual(kitchen.shelves(), {})
         none_text = get_text._("{0}身上没有正常调味的食物\n")
         self.assertEqual(
-            self.notices,
-            [(none_text.format(identity.of(0).name), None, True)],
+            self.stories, [wide(none_text.format(identity.of(0).name))]
         )
 
 
@@ -136,7 +138,7 @@ class CollapseCollectionTest(NoticeCase):
     def test_temp_items_join_the_collection(self) -> None:
         """
         验证临时内裤与袜子跳过角色 0 和缺失编号后进入永久收藏、清空临时表、
-        按序发出六条不等待提示（末条为成就 221 的金色提示）并调用收藏服装成就结算
+        先发出含开始、新增汇总与结束提示的故事载荷，再发出成就 221 的金色提示载荷，并调用收藏服装成就结算
         """
         panty, sock, missing = clothing_ids()
         player_collection.update(
@@ -163,105 +165,81 @@ class CollapseCollectionTest(NoticeCase):
         self.assertEqual(player_collection.get("npc_socks_tem"), {})
         added = get_text._("增加了藏品：{0}的{1}\n")
         name = identity.of(OPERATOR).name
+        unlocked = achievement_service.unlocked_text(CLOTHING_ACHIEVEMENT)
         self.assertEqual(
-            self.notices,
+            self.stories,
             [
-                (get_text._("\n开始摆放藏品\n"), None, True),
-                ("", None, True),
-                ("", None, True),
-                (
+                wide(
+                    get_text._("\n开始摆放藏品\n"),
                     added.format(name, panty_name)
                     + added.format(name, sock_name),
-                    None,
-                    True,
+                    get_text._("\n摆放藏品结束\n"),
                 ),
-                (get_text._("\n摆放藏品结束\n"), None, True),
-                (
-                    achievement_service.unlocked_text(CLOTHING_ACHIEVEMENT),
-                    "gold_enrod",
-                    False,
-                ),
+                StoryPayload(notice=(Text(unlocked, style="gold_enrod"),)),
             ],
         )
         settle.assert_called_once_with(get_text._("收藏服装"))
 
     def test_empty_temp_lists_still_notify(self) -> None:
-        """验证临时藏品字典为空时按序发出开始、空汇总与结束三条提示且不触发成就解锁"""
+        """验证临时藏品字典为空时只发出含开始与结束提示的一个故事载荷且不触发成就解锁"""
         collection_service.collapse_collection()
         self.assertEqual(
-            self.notices,
+            self.stories,
             [
-                (get_text._("\n开始摆放藏品\n"), None, True),
-                ("", None, True),
-                (get_text._("\n摆放藏品结束\n"), None, True),
+                wide(
+                    get_text._("\n开始摆放藏品\n"),
+                    get_text._("\n摆放藏品结束\n"),
+                )
             ],
         )
 
 
 class CollapseCollectionTkTest(FastTestCase):
-    """经 load_order 登记 Tk 回调后 collapse_collection 的绘制与成就通知测试"""
+    """经 load_order 登记 Tk 桥接后 collapse_collection 的故事包与成就通知测试"""
 
     def setUp(self) -> None:
-        """加载启动模块顺序、创建角色并拦截 NormalDraw 与 WaitDraw 的绘制调用"""
+        """加载启动模块顺序、创建角色、接入记录事件的 ScriptedUiPort 并拦截 NormalDraw 与 WaitDraw 的绘制调用"""
         super().setUp()
         core.load(load_order.LOAD_ORDER)
         self.world.chara(0, "博士")
         self.world.chara(OPERATOR, "干员1")
         self.enterContext(working.based_on(core.state()))
-        self.shown: list[tuple[str, float, str, str]] = []
-        for cls in (draw.NormalDraw, draw.WaitDraw):
-            self.enterContext(
-                mock.patch.object(
-                    cls, "draw", autospec=True, side_effect=self.keep
-                )
-            )
-
-    def keep(self, now: draw.NormalDraw) -> None:
-        """
-        记录一次文本绘制对象的类名、宽度、样式与文本内容。
-        Keyword arguments:
-        now -- NormalDraw，被调用的绘制对象实例
-        Return arguments:
-        None -- 无返回值，将四元组追加到 self.shown
-        """
-        self.shown.append((type(now).__name__, now.width, now.style, now.text))
+        self.port = ScriptedUiPort(default_first_option(), session_id="s")
+        io_init.configure(self.port)
+        self.drawn = [
+            self.enterContext(mock.patch.object(cls, "draw", autospec=True))
+            for cls in (draw.NormalDraw, draw.WaitDraw)
+        ]
 
     def test_notices_draw_like_the_panel_did(self) -> None:
         """
-        验证收起一条临时内裤后以 NormalDraw 依次绘制开始、空文本、汇总、结束四条标准样式文本，
-        以及一条 gold_enrod 样式成就提示
+        验证收起一条临时内裤后端口先收到一个标准样式的摆放故事包，其文本依次为开始、汇总与结束提示，
+        再收到一个 gold_enrod 样式的成就故事包，两包剧情段均为空且不触发绘制
         """
         panty, _sock, _missing = clothing_ids()
         player_collection.update(npc_panties_tem={OPERATOR: [panty]})
         collection_service.collapse_collection()
-        width = normal_config.config_normal.text_width
         added = get_text._("增加了藏品：{0}的{1}\n").format(
             identity.of(OPERATOR).name,
             game_config.config_clothing_tem[panty].name,
         )
-        self.assertEqual(
-            self.shown[:4],
-            [
-                (
-                    "NormalDraw",
-                    width,
-                    "standard",
-                    get_text._("\n开始摆放藏品\n"),
-                ),
-                ("NormalDraw", width, "standard", ""),
-                ("NormalDraw", width, "standard", added),
-                (
-                    "NormalDraw",
-                    width,
-                    "standard",
-                    get_text._("\n摆放藏品结束\n"),
-                ),
-            ],
+        self.port.flush()
+        packets = [e for e in self.port.events if isinstance(e, StoryPacket)]
+        self.assertEqual([packet.story for packet in packets], [(), ()])
+        placed, unlocked = (
+            [op for op in packet.notice if isinstance(op, TextOp)]
+            for packet in packets
         )
         self.assertEqual(
-            [(cls, style) for cls, _w, style, _t in self.shown[4:]],
-            [("NormalDraw", "gold_enrod")],
+            "".join(op.text for op in placed),
+            get_text._("\n开始摆放藏品\n")
+            + added
+            + get_text._("\n摆放藏品结束\n"),
         )
+        self.assertEqual({op.style for op in placed}, {("standard",)})
+        self.assertEqual([op.style for op in unlocked], [("gold_enrod",)])
+        for drawn in self.drawn:
+            drawn.assert_not_called()
 
 
 class RefreshAllBonusTest(FastTestCase):

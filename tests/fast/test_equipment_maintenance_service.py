@@ -9,8 +9,6 @@
 """
 
 import random
-from collections.abc import Callable
-from typing import Any
 from unittest import mock
 
 from Script.Config import game_config
@@ -19,8 +17,8 @@ from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, achievement, activity, chara_life
 from Script.Modules.domains import maintenance, wardrobe
-from Script.Modules.gameplay_resolution import equipment_service, ui_hooks
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import equipment_service, working
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default as settle_default
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
@@ -62,10 +60,10 @@ def maintained(target: int, name: str, value: float) -> str:
 
 
 class EquipmentCase(FastTestCase):
-    """装备维护测试基类，准备玩家、铁匠与两名测试干员，并记录提示回调与绘制调用。"""
+    """装备维护测试基类，准备玩家、铁匠与两名测试干员，读取小世界记下的故事载荷并记录绘制调用。"""
 
     def setUp(self) -> None:
-        """创建测试角色、打开工作集并固定随机倍率为 1.0，接管提示回调并拦截全部绘制类。"""
+        """创建测试角色、打开工作集并固定随机倍率为 1.0，令 self.notices 指向小世界故事载荷并拦截全部绘制类。"""
         super().setUp()
         self.world.chara(0, "博士")
         for cid, name in NAMES.items():
@@ -76,16 +74,8 @@ class EquipmentCase(FastTestCase):
         self.enterContext(
             mock.patch.object(random, "uniform", return_value=1.0)
         )
-        self.notices: list[tuple[str, str | None, bool]] = []
-        self.drawn: list[Drawn] = []
+        self.notices = self.world.stories
         self.direct: list[Drawn] = []
-        self.inside = False
-        notice_hooks = list(ui_hooks._notices)
-        self.enterContext(
-            mock.patch.object(
-                ui_hooks, "_notices", [self.relay(notice_hooks, self.note)]
-            )
-        )
         for cls in vars(draw).values():
             if isinstance(cls, type) and hasattr(cls, "draw"):
                 self.enterContext(
@@ -94,37 +84,16 @@ class EquipmentCase(FastTestCase):
                     )
                 )
 
-    def note(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """记录一条提示文本及 style、use_text_width 两个选项。"""
-        self.notices.append((text, style, use_text_width))
-
-    def relay(
-        self, hooks: list[Callable[..., None]], record: Callable[..., None]
-    ) -> Callable[..., None]:
-        """返回先记录参数、再置位回调标记并依次调用原有回调的转发函数。"""
-
-        def forward(*args: Any, **kwargs: Any) -> None:
-            record(*args, **kwargs)
-            self.inside = True
-            try:
-                for fn in hooks:
-                    fn(*args, **kwargs)
-            finally:
-                self.inside = False
-
-        return forward
-
     def keep(self, now: object) -> None:
-        """按是否处于回调内，将绘制对象的类名、宽度、样式名与文本记入对应列表。"""
-        drawn = (
-            type(now).__name__,
-            getattr(now, "width", 0),
-            getattr(now, "style", ""),
-            getattr(now, "text", ""),
+        """将绘制对象的类名、宽度、样式名与文本记入 self.direct。"""
+        self.direct.append(
+            (
+                type(now).__name__,
+                getattr(now, "width", 0),
+                getattr(now, "style", ""),
+                getattr(now, "text", ""),
+            )
         )
-        (self.drawn if self.inside else self.direct).append(drawn)
 
     def condition(self, cid: int, value: float) -> None:
         """将角色 cid 的装备状态数值设为 value。"""
@@ -138,22 +107,19 @@ class EquipmentCase(FastTestCase):
         }
 
     def assert_notice(self, text: str) -> None:
-        """核对发出单条默认选项提示、回调绘出零宽默认样式 NormalDraw 且无直接绘制。"""
-        self.assertEqual(self.notices, [(text, None, False)])
-        self.assertEqual(
-            self.drawn, [("NormalDraw", 0, draw.NormalDraw.style, text)]
-        )
+        """核对只发出一个默认样式、不按文本宽度排版的纯提示故事载荷且无绘制。"""
+        self.assertEqual(self.notices, [StoryPayload(notice=(Text(text),))])
         self.assertEqual(self.direct, [])
 
     def assert_badge(self, achievement_id: int) -> None:
-        """核对提示回调收到指定成就的不等待金色提示、回调绘出同文本零宽 gold_enrod 样式 NormalDraw 且无直接绘制。"""
+        """核对只发出指定成就 gold_enrod 样式的纯提示故事载荷且无绘制。"""
         data = game_config.config_achievement[achievement_id]
         text = _("\n\n   ○ 获得蚀刻章：{name} ○\n").format(name=data.name)
         text += _("      （{description}）\n\n\n").format(
             description=data.description
         )
-        self.assertEqual(self.notices, [(text, "gold_enrod", False)])
-        self.assertEqual(self.drawn, [("NormalDraw", 0, "gold_enrod", text)])
+        gold = Text(text, style="gold_enrod")
+        self.assertEqual(self.notices, [StoryPayload(notice=(gold,))])
         self.assertEqual(self.direct, [])
 
 
@@ -307,7 +273,7 @@ class MaintainOnceTest(EquipmentCase):
         """验证 draw_flag 为 False 时照常维修 ALPHA，不发提示也不触发绘制。"""
         self.assertTrue(self.once(draw_flag=False))
         self.assertEqual(self.conditions(), {ALPHA: -0.2, BETA: 0})
-        self.assertEqual((self.notices, self.drawn, self.direct), ([], [], []))
+        self.assertEqual((self.notices, self.direct), ([], []))
 
 
 class SettlementCallerTest(EquipmentCase):
@@ -343,7 +309,7 @@ class SettlementCallerTest(EquipmentCase):
         activity.set_position(SMITH, OFFICE)
         self.settle(10).assert_called_once_with(SMITH, False)
         self.assertEqual(self.conditions(), {ALPHA: -0.2, BETA: 0})
-        self.assertEqual((self.notices, self.drawn, self.direct), ([], [], []))
+        self.assertEqual((self.notices, self.direct), ([], []))
 
     def test_zero_time_skips(self) -> None:
         """验证结算时长 add_time 为 0 时直接返回且不调用维护服务。"""
@@ -355,7 +321,7 @@ from Script.Config import map_config
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, identity, maintenance
 from Script.Modules.domains import roster, wardrobe, warehouse
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks, working
 from Script.Modules.gameplay_resolution import equipment_service
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place
@@ -371,7 +337,9 @@ for cid in range(3):
     if cid:
         kernel_data.put(roster.add, cid)
 notices = []
-ui_hooks._notices[:] = [lambda text, *, style, **_: notices.append(style)]
+narrative_hooks._stories[:] = [
+    lambda story: notices.extend(piece.style for piece in story.notice)
+]
 with working.based_on(core.state()):
     chara_life.work_type.set(1, 22)
     abilities.ability(1).merge({48: 4})

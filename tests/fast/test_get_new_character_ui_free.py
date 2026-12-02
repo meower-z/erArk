@@ -18,7 +18,7 @@ from Script.Design import attr_calculation, game_time, map_handle
 from Script.Modules.domains import activity, chara_life, facility, flags
 from Script.Modules.domains import identity, needs, recruit, relations, roster
 from Script.Modules.domains import visitor, warehouse
-from Script.Modules.gameplay_resolution import recruit_service, ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks, recruit_service
 from Script.Modules.gameplay_resolution import visitor_service
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
@@ -41,7 +41,7 @@ for cid, adv in ((0, 0), (1, 1), (2, opened[smithy].NPC_id)):
     kernel_data.set_needs(cid, hit_max=100, hit=40, mana_max=90, mana=30)
 kernel_data.set_facility_level(13, 2)
 notices = []
-ui_hooks.on_notice(lambda text, *args, **kwargs: notices.append(text))
+narrative_hooks.on_story(lambda story: notices.extend(story.notice))
 with kernel_data.writing():
     for room in rooms:
         facility.set_open(room, True)
@@ -66,7 +66,7 @@ payload["notices"] = len(notices)
 """
 在无界面子进程中执行的测试代码片段。
 片段初始化地图、时钟、仓库与三名测试角色，并将设施 13 设为 2 级。
-片段注册 ui_hooks.on_notice 回调，在内核写入块内开启编号位于 2001 至 2099 的配置客房，
+片段注册 narrative_hooks.on_story 回调收集故事载荷的提示片段，在内核写入块内开启编号位于 2001 至 2099 的配置客房，
 并依次触发角色 1 访客抵达与角色 2 招募入编。
 执行后，片段将两名角色的上线结果、关联设施开放状态与提示条数写入 payload。
 """

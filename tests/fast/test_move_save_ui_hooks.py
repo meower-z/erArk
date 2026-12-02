@@ -3,7 +3,7 @@
 ==========================
 - 寻路面板：验证 see_map_panel.pick_route 在可走时选定首段，在已抵达或遇锁时更新 view.now_panel_id。
 - 开门与私密房间：验证开门提示与私密房间结算提示经 ui_hooks 发出并由 Tk 回调绘制。
-- 读档提示：验证读档检测、地图更新与设置补全提示经 ui_hooks 发出并由 Tk 回调绘制。
+- 读档提示：验证读档检测与地图更新提示各自、设置补全提示合并作为纯提示故事载荷发出，且不经 ui_hooks。
 """
 
 import re
@@ -17,6 +17,7 @@ from Script.Modules.domains import inventory, physical_exam, scene_state
 from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.Modules.tk_ui import player_pick
+from Script.Protocol.narrative_payloads import Text
 from Script.UI.Moudle import draw, view
 from Script.UI.Panel import see_map_panel
 from tests import kernel_data, npc_templates
@@ -254,8 +255,26 @@ class PrivateMoveNoticeTest(HookCase):
 class LoadNoticeTest(HookCase):
     """读档检测、地图更新与设置补全提示的测试。"""
 
+    def stories(self) -> list[list[Notice]]:
+        """
+        断言 ui_hooks 未收到提示、小世界记下的故事载荷均无剧情段且提示段只含文本片段，
+        再按载荷顺序返回各提示片段的文本、样式名与是否按文本宽度排版。
+        Return arguments:
+        list[list[Notice]] -- 每个故事载荷一项，内含按顺序排列的提示参数元组
+        """
+        self.assertEqual(self.notices, [])
+        found: list[list[Notice]] = []
+        for story in self.world.stories:
+            self.assertEqual(story.story, ())
+            pieces: list[Notice] = []
+            for piece in story.notice:
+                assert isinstance(piece, Text)
+                pieces.append((piece.text, piece.style, piece.use_text_width))
+            found.append(pieces)
+        return found
+
     def test_install_save_reports_start_and_finish(self) -> None:
-        """验证 install_save 依次发出开始检测提示与检测完毕提示并按默认样式零宽绘制。"""
+        """验证 install_save 先发出开始检测提示、最后发出检测完毕提示，两者均为默认样式且不按文本宽度排版。"""
         self.enterContext(npc_templates.only(npc_templates.template()))
         saved = {"rhodes_island": LegacyObject()}
         with (
@@ -265,12 +284,11 @@ class LoadNoticeTest(HookCase):
             kernel_data.written(save_handle.install_save, SLOT, 13)
         start = _("\n开始检测存档的数据结构是否需要跨版本更新\n")
         head, tail = _("\n检测完毕，共有{0}条数据完成了更新\n").split("{0}")
-        finish = self.notices[-1][0]
+        stories = self.stories()
+        finish = stories[-1][0][0]
         self.assertRegex(finish, f"^{re.escape(head)}[0-9]+{re.escape(tail)}$")
-        self.assertEqual(self.notices[0], (start, None, False))
-        self.assertEqual(self.notices[-1], (finish, None, False))
-        self.assertEqual(self.drawn[0], ("NormalDraw", 0, "standard", start))
-        self.assertEqual(self.drawn[-1], ("NormalDraw", 0, "standard", finish))
+        self.assertEqual(stories[0], [(start, None, False)])
+        self.assertEqual(stories[-1], [(finish, None, False)])
 
     def test_removed_scene_reports_map_update(self) -> None:
         """验证存档场景表与当前地图不同时 update_map 计入差异并发出默认样式地图更新提示。"""
@@ -280,7 +298,9 @@ class LoadNoticeTest(HookCase):
         }
         count = kernel_data.written(save_handle.update_map, loaded)
         self.assertEqual(count, len(constant.scene_data) + 1)
-        self.assert_notices((_("\n游戏地图已更新\n"), None, False))
+        self.assertEqual(
+            self.stories(), [[(_("\n游戏地图已更新\n"), None, False)]]
+        )
 
     def test_character_in_removed_room_moves_back(self) -> None:
         """验证角色位于地图外房间时 update_map 将其移回区块入口并发出金色角色移回提示。"""
@@ -291,28 +311,33 @@ class LoadNoticeTest(HookCase):
         text = _(
             "\n有{0}名角色所在的房间已不存在（地图改建），已将她们移动到所属区块的入口\n"
         ).format(1)
-        self.assert_notices((text, "gold_enrod", False))
+        self.assertEqual(self.stories(), [[(text, "gold_enrod", False)]])
         self.assertEqual(activity.position(1), [GONE[0], "0"])
 
     def test_missing_settings_are_reported(self) -> None:
-        """验证缺失口上选择（模板表换成一个合成模板）与体检设置时发出两条金色设置补全提示，补全后再次调用静默。"""
+        """验证缺失口上选择（模板表换成一个合成模板）与体检设置时把两条金色设置补全提示装入同一个故事载荷，补全后再次调用静默。"""
         self.enterContext(npc_templates.only(npc_templates.template()))
         kernel_data.put(physical_exam.set_settings, {})
         versions = normal_config.system_setting.character_text_version
         with mock.patch.dict(versions, clear=True):
             kernel_data.written(save_handle.update_settings, {})
             kernel_data.written(save_handle.update_settings, {})
-        self.assert_notices(
-            (
-                _("\n角色口上选择设置已更新，如有需要请手动修改\n"),
-                "gold_enrod",
-                False,
-            ),
-            (
-                _("\n体检设置已更新，如有需要请手动修改\n"),
-                "gold_enrod",
-                False,
-            ),
+        self.assertEqual(
+            self.stories(),
+            [
+                [
+                    (
+                        _("\n角色口上选择设置已更新，如有需要请手动修改\n"),
+                        "gold_enrod",
+                        False,
+                    ),
+                    (
+                        _("\n体检设置已更新，如有需要请手动修改\n"),
+                        "gold_enrod",
+                        False,
+                    ),
+                ]
+            ],
         )
 
 

@@ -3,7 +3,7 @@
 ==================
 - 招募服务（recruit_service）：覆盖招募条件、入职与满员拒绝、候选筛选、结算、效率与修复。
 - 访客服务（visitor_service）：覆盖客房排序与空房、抵达与无房、邀请、离开、去留与将离查询。
-- Tk 回调（tk_ui.callbacks）：保留启动登记回调，验证招募入职的 NormalDraw 提示与成就通知且不触发 WaitDraw。
+- Tk 桥接（tk_ui.narrative_callbacks）：保留启动登记回调，验证招募入职与成就通知各发成一个纯提示故事包，且不触发绘制。
 - 模块边界：验证两个面板文件不绑定 MOVED 中的服务函数名。
 """
 
@@ -20,9 +20,13 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, diplomacy, facility
 from Script.Modules.domains import flags, recruit, roster, visitor
 from Script.Modules.domains import warehouse
-from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
+from Script.Core import io_init, text_handle
+from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import recruit_service, visitor_service
 from Script.Modules.gameplay_resolution import working
+from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
+from Script.Protocol import default_first_option
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.UI.Moudle import draw
 from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
@@ -87,6 +91,11 @@ def bound_names(path: str) -> set[str]:
     return bound
 
 
+def notice(text: str, style: str, wide: bool) -> StoryPayload:
+    """返回只含一段指定样式与排版文本的纯提示故事载荷，wide 为真时按配置文本宽度排版。"""
+    return StoryPayload(notice=(Text(text, style=style, use_text_width=wide),))
+
+
 def full_text() -> str:
     """返回经翻译的宿舍满员无法招募提示文本。"""
     return _("\n\n   ※ 空余宿舍不足，无法招募 ※\n\n")
@@ -103,10 +112,10 @@ def arrived_text(name: str) -> str:
 
 
 class ServiceCase(FastTestCase):
-    """招募与访客服务测试基类，准备测试角色、工作集缓冲区及提示与成就记录桩。"""
+    """招募与访客服务测试基类，准备测试角色、工作集缓冲区与成就结算桩，self.stories 为小世界记下的故事载荷。"""
 
     def setUp(self) -> None:
-        """模板表换成五个合成模板，创建博士与这五名测试角色，开启工作集缓冲区，替换 ui_hooks._notices 并打桩成就结算函数。"""
+        """模板表换成五个合成模板，创建博士与这五名测试角色，开启工作集缓冲区并打桩成就结算函数。"""
         super().setUp()
         kernel_data.written(warehouse.start, {})
         self.world.chara(0, "博士")
@@ -117,21 +126,12 @@ class ServiceCase(FastTestCase):
         for index, cid in enumerate(self.ids):
             self.world.chara(cid, f"角色{index}")
         self.enterContext(working.based_on(core.state()))
-        self.notices: list[tuple[str, str | None, bool]] = []
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.notice])
-        )
+        self.stories = self.world.stories
         self.settle = self.enterContext(
             mock.patch.object(
                 achievement_service, "settle_by_type", return_value=[]
             )
         )
-
-    def notice(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """将一次提示回调收到的文本与显示参数元组追加到记录列表。"""
-        self.notices.append((text, style, use_text_width))
 
     def candidate(self, index: int) -> int:
         """将指定下标的测试角色从在编名册移除并返回其角色编号。"""
@@ -150,7 +150,9 @@ class RecruitServiceTest(ServiceCase):
         self.assertTrue(recruit_service.can_recruit())
         with mock.patch.object(facility, "people_max", return_value=0):
             self.assertFalse(recruit_service.can_recruit())
-        self.assertEqual(self.notices, [(full_text(), "gold_enrod", True)])
+        self.assertEqual(
+            self.stories, [notice(full_text(), "gold_enrod", True)]
+        )
 
     def test_recruit_new_chara_hires_pending(self) -> None:
         """
@@ -164,10 +166,10 @@ class RecruitServiceTest(ServiceCase):
         self.assertTrue(roster.has(cid))
         self.assertEqual(recruit.pending(), set())
         self.assertEqual(
-            self.notices,
+            self.stories,
             [
-                (hired_text("角色1"), "gold_enrod", True),
-                (unlocked_text(RECRUIT_ID), "gold_enrod", False),
+                notice(hired_text("角色1"), "gold_enrod", True),
+                notice(unlocked_text(RECRUIT_ID), "gold_enrod", False),
             ],
         )
         self.settle.assert_called_once_with(_("招募"), 0)
@@ -180,7 +182,9 @@ class RecruitServiceTest(ServiceCase):
             self.assertFalse(recruit_service.recruit_new_chara())
         self.assertEqual(recruit.pending(), {cid})
         self.assertFalse(roster.has(cid))
-        self.assertEqual(self.notices, [(full_text(), "gold_enrod", True)])
+        self.assertEqual(
+            self.stories, [notice(full_text(), "gold_enrod", True)]
+        )
         self.settle.assert_not_called()
 
     def test_find_recruitable_npc_skips_taken_characters(self) -> None:
@@ -206,7 +210,7 @@ class RecruitServiceTest(ServiceCase):
         text = _("\n\n   ※ 招募到了新的干员，请前往博士办公室确认 ※\n\n") + _(
             "   ※ 招募到的新干员是正在邀请的访客，已自动停止邀请 ※\n\n"
         )
-        self.assertEqual(self.notices, [(text, "gold_enrod", True)])
+        self.assertEqual(self.stories, [notice(text, "gold_enrod", True)])
 
     def test_update_recruit_stops_line_without_candidates(self) -> None:
         """断言无候选时满进度线策略设为 11 且进度清零、待确认保持为空并发出 warning 样式失败提示。"""
@@ -218,7 +222,7 @@ class RecruitServiceTest(ServiceCase):
         text = _(
             "\n\n   ※ 当前招募策略无可招募npc，招募失败，已自动停止招募，请调整招募策略 ※\n\n"
         )
-        self.assertEqual(self.notices, [(text, "warning", True)])
+        self.assertEqual(self.stories, [notice(text, "warning", True)])
 
     def test_line_efficiency(self) -> None:
         """断言缺失线与策略 11 返回对应说明与 0.0，空缺主专员线效率等于策略 1 系数乘以设施 7 效率。"""
@@ -293,10 +297,10 @@ class VisitorServiceTest(ServiceCase):
         self.assertEqual(visitor_service.settle_visitor_arrivals(cid), 1)
         self.assertTrue(visitor.is_visitor(cid))
         self.assertEqual(
-            self.notices,
+            self.stories,
             [
-                (arrived_text("角色1"), "gold_enrod", True),
-                (unlocked_text(VISITOR_ID), "gold_enrod", False),
+                notice(arrived_text("角色1"), "gold_enrod", True),
+                notice(unlocked_text(VISITOR_ID), "gold_enrod", False),
             ],
         )
         self.settle.assert_called_once_with(_("访客"), 0)
@@ -308,7 +312,7 @@ class VisitorServiceTest(ServiceCase):
         self.assertEqual(visitor_service.settle_visitor_arrivals(cid), 0)
         self.assertFalse(visitor.is_visitor(cid))
         text = _("\n ●由于没有空闲的客房，罗德岛没有接待到一名新抵达的访客\n")
-        self.assertEqual(self.notices, [(text, "gold_enrod", True)])
+        self.assertEqual(self.stories, [notice(text, "gold_enrod", True)])
         self.settle.assert_not_called()
 
     def test_update_invite_visitor(self) -> None:
@@ -353,12 +357,16 @@ class VisitorServiceTest(ServiceCase):
             self.assertEqual(flags.get(cid, "vistor"), 2)
         self.assertTrue(roster.has(stay))
         self.assertFalse(roster.has(leave))
-        texts = [text for text, *_options in self.notices]
-        self.assertEqual(len(texts), 2)
-        self.assertEqual(
-            [options for _text, *options in self.notices],
-            [["gold_enrod", True]] * 2,
-        )
+        pieces = [piece for story in self.stories for piece in story.notice]
+        self.assertEqual(len(self.stories), 2)
+        self.assertEqual(len(pieces), 2)
+        texts = []
+        for piece in pieces:
+            assert isinstance(piece, Text)
+            self.assertEqual(
+                (piece.style, piece.use_text_width), ("gold_enrod", True)
+            )
+            texts.append(piece.text)
         self.assertIn(
             _("\n ○【{0}】决定放弃离开，留在罗德岛成为一名正式干员\n").format(
                 "角色1"
@@ -385,12 +393,12 @@ class VisitorServiceTest(ServiceCase):
 
 
 class TkCallbackTest(FastTestCase):
-    """验证启动阶段登记的 Tk 回调以 NormalDraw 绘制招募入职提示与新达成成就提示，且不触发 WaitDraw。"""
+    """验证启动阶段登记的 Tk 桥接把招募入职提示与新达成成就提示各发成一个纯提示故事包，且不触发绘制。"""
 
     def test_tk_draws_notices_and_achievements(self) -> None:
         """
-        断言保留启动登记回调运行招募入职时，NormalDraw 依次以配置文本宽度绘出金色入职提示，
-        再以宽度 0 绘出成就 101 金色提示，且不触发 WaitDraw。
+        断言保留启动登记回调运行招募入职时，端口依次收到按配置文本宽度折行的金色入职提示包
+        与不折行的成就 101 金色提示包，两包剧情段均为空，且不触发 NormalDraw 与 WaitDraw。
         """
         kernel_data.written(warehouse.start, {})
         self.world.chara(0, "博士")
@@ -400,6 +408,8 @@ class TkCallbackTest(FastTestCase):
         self.enterContext(working.based_on(core.state()))
         roster.discard(cid)
         recruit.set_pending({cid})
+        port = ScriptedUiPort(default_first_option(), session_id="s")
+        io_init.configure(port)
         drawn = self.enterContext(
             mock.patch.object(draw.NormalDraw, "draw", autospec=True)
         )
@@ -412,17 +422,22 @@ class TkCallbackTest(FastTestCase):
             )
         )
         recruit_service.recruit_new_chara()
+        port.flush()
+        packets = [e for e in port.events if isinstance(e, StoryPacket)]
+        self.assertEqual([packet.story for packet in packets], [(), ()])
+        hired, unlocked = (packet.notice for packet in packets)
+        lines = [op for op in hired if isinstance(op, TextOp)]
         width = normal_config.config_normal.text_width
-        self.assertEqual(
-            [
-                (now.width, now.style, now.text)
-                for (now,), _kw in drawn.call_args_list
-            ],
-            [
-                (width, "gold_enrod", hired_text("新干员")),
-                (0, "gold_enrod", unlocked_text(RECRUIT_ID)),
-            ],
+        self.assertEqual(len(lines), len(hired))
+        self.assertEqual({op.style for op in lines}, {("gold_enrod",)})
+        self.assertEqual("".join(op.text for op in lines), hired_text("新干员"))
+        self.assertTrue(
+            all(text_handle.get_text_index(op.text) <= width for op in lines)
         )
+        self.assertEqual(
+            unlocked, (TextOp(unlocked_text(RECRUIT_ID), ("gold_enrod",)),)
+        )
+        drawn.assert_not_called()
         waited.assert_not_called()
 
 
