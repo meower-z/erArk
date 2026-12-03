@@ -5,7 +5,7 @@ gameplay_resolution 的行动开始（StartAction）
 内核按 action_id 分派到它们。开始函数统一经 behave 跑：
 0. 选择时的写入（Intent.effects）经 working.replay 放进这一步的缓冲区，
    选择时排下的打断（Intent.interrupts）重新排上。
-1. begin：来自队列的弹出队首；写 Behavior（此刻开始、时长）、状态、交互对象与 fields；移动；绘制 say。
+1. begin：写 Behavior（此刻开始、时长）、状态、交互对象与 fields；移动；绘制 say。
 2. 本种类自己的开始代码 extra(who, intent)，没有时跳过。
 3. character_behavior.settle_start：结算状态与事件（judge_character_status），
    玩家另有记录、前置结算与睡觉刷新。
@@ -26,7 +26,6 @@ from Script.Modules.gameplay_resolution import (
     actions,
     behavior_effects,
     intent,
-    plan_queue,
     ui_hooks,
     working,
 )
@@ -151,8 +150,7 @@ def write_field(who: int, path: str, value: core.JSON) -> None:
 def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
     """
     行动开始时按意图写入游戏状态。
-    行动来自队列时弹出队首。
-    随后写入新的 Behavior，开始时间为此刻且时长同内核（时停中玩家的 0 分钟行动取名义分钟数），
+    写入新的 Behavior，开始时间为此刻且时长同内核（时停中玩家的 0 分钟行动取名义分钟数），
     并保留原移动来源与最终目标。
     同时写入状态，仅在意图指定 target 时更新交互对象。
     随后写入 fields 并在含 move 时执行移动。
@@ -166,8 +164,6 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
     Return arguments:
     None -- 无返回值
     """
-    if chosen.get("queued"):
-        plan_queue.pop(who)
     old = activity.behavior(who)
     start_time = game_time.at(act.start)
     activity.set_behavior(

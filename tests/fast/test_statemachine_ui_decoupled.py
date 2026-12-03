@@ -17,7 +17,7 @@ from Script.Design import map_handle
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import activity
-from Script.Modules.gameplay_resolution import intent, plan_queue, starts
+from Script.Modules.gameplay_resolution import intent, starts
 from Script.Modules.gameplay_resolution import ui_hooks, working
 from Script.Modules.npc_action_choice import goals, npc_hook
 from Script.StateMachine import default
@@ -159,17 +159,6 @@ class QueuedSayNoticeTest(FastTestCase):
             mock.patch.object(ui_hooks, "_notices", [self.notices])
         )
 
-    def begin_head(self) -> None:
-        """
-        取出测试 NPC 计划队列队首意图并经 starts.begin 开始该行动，随后断言队列已清空。
-        Return arguments:
-        None -- 无返回值
-        """
-        head = plan_queue.planned(self.npc.cid)[0]
-        act = intent.behavior_action(self.npc.cid, head)
-        kernel_data.put(starts.begin, self.npc.cid, act, head)
-        self.assertEqual(plan_queue.planned(self.npc.cid), [])
-
     def test_salutation_say_starts_without_wait(self) -> None:
         """
         验证 character_morning_salutation_1 写入私有目标并经 starts.begin 开始时，
@@ -193,18 +182,17 @@ class QueuedSayNoticeTest(FastTestCase):
 
     def test_legacy_say_wait_arg_is_ignored(self) -> None:
         """
-        验证 args 含 say_wait 为真与 say_style 为 gold_enrod 的队列意图经 starts.begin 开始时，
+        验证 args 含 say_wait 为真与 say_style 为 gold_enrod 的意图经 starts.begin 开始时，
         忽略 say_wait 并以 gold_enrod 样式与默认宽度发出一次提示。
         """
-        kernel_data.written(
-            plan_queue.plan_next,
-            self.npc.cid,
-            constant.Behavior.SHARE_BLANKLY,
-            5,
-            args={"say_wait": True, "say_style": "gold_enrod"},
-            say="旧存档的提示\n",
-        )
-        self.begin_head()
+        head: intent.Intent = {
+            "behavior_id": constant.Behavior.SHARE_BLANKLY,
+            "minutes": 5,
+            "args": {"say_wait": True, "say_style": "gold_enrod"},
+            "say": "旧存档的提示\n",
+        }
+        act = intent.behavior_action(self.npc.cid, head)
+        kernel_data.put(starts.begin, self.npc.cid, act, head)
         self.notices.assert_called_once_with(
             "旧存档的提示\n",
             style="gold_enrod",

@@ -181,7 +181,7 @@ def settle_instruct(behavior_id: str, then: str = "", judge: str = "") -> None:
         handle_instruct.plan_instruct_common_settle(behavior_id)
         if then:
             handle_instruct.plan_instruct_common_settle(
-                then, force_taget_wait=True
+                then, force_taget_wait=True, as_then=True
             )
     elif then:
         handle_instruct.chara_handle_instruct_common_settle(

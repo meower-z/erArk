@@ -116,10 +116,9 @@ def continue_player_route() -> None:
     # 这一段还没开始（界面刚定下）或还没走完
     if activity.behavior(0).behavior_id in legs:
         return
-    # 事件把这一段排进了队列，还没开始
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import player_pending
 
-    if any(plan_queue.plan_has(0, leg) for leg in legs):
+    if player_pending.has_route_leg():
         return
     route_target, leg_start, *rest = route
     follow, open_map = (rest + [0, False])[:2]
@@ -193,15 +192,17 @@ def _player_leg(
         {starts.OPEN_MAP: True} if open_map else None,
     )
     if update.in_resolution():
-        from Script.Modules.gameplay_resolution import plan_queue
+        from Script.Modules.domains import player_pending
 
-        plan_queue.plan_next(
-            0,
+        player_pending.request_route_leg(
             leg.behavior_id,
             leg.minutes,
-            state=leg.state,
-            fields=leg.fields,
-            args=leg.args,
+            leg.state,
+            now_target_position,
+            target_scene,
+            move_src=activity.position(0),
+            ask_close_door=True,
+            open_map=open_map,
         )
         return move_now
     return leg
@@ -399,33 +400,23 @@ def plan_settlement_move(
     move_path: list[str], move_time: int, target_scene: list[str]
 ) -> None:
     """
-    结算途中为玩家 0 沿用计划队列排入首段移动（寻路失败时等待 1 分钟），均打断当前行动
+    结算途中为玩家 0 挂起首段移动（寻路失败时等待 1 分钟），均打断当前行动
     Keyword arguments:
     move_path -- 本段移动目标场景路径
     move_time -- 本段移动耗时分钟数
     target_scene -- 最终目标场景路径
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import player_pending
 
     if move_time <= 0:
-        plan_queue.plan_next(
-            0,
-            constant.Behavior.WAIT,
-            1,
-            target=0,
-            state=constant.CharacterStatus.STATUS_WAIT,
-            interrupt=True,
-        )
+        player_pending.request_wait_hold(1, target_self=True, interrupt=True)
         return
-    plan_queue.plan_next(
-        0,
+    player_pending.request_route_leg(
         constant.Behavior.MOVE,
         move_time,
-        target=0,
-        state=constant.CharacterStatus.STATUS_MOVE,
+        constant.CharacterStatus.STATUS_MOVE,
+        move_path,
+        target_scene,
+        target_self=True,
         interrupt=True,
-        fields={
-            "behavior.move_target": move_path,
-            "behavior.move_final_target": target_scene,
-        },
     )

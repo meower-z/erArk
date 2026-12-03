@@ -13,6 +13,7 @@ from Script.Core import constant, game_type, get_text
 from Script.Design import map_handle, second_behavior
 from Script.Kernel import core
 from Script.Modules.domains import activity, plan
+from Script.Modules.gameplay_resolution import player_reactions
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Panel import see_map_panel
 from tests import kernel_data
@@ -37,8 +38,8 @@ from unittest import mock
 from Script.Config import map_config
 from Script.Design import character_move, map_handle
 from Script.Kernel import core
-from Script.Modules.domains import flags, identity, inventory, plan, scene_state
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.domains import flags, identity, inventory, plan, player_pending, scene_state
+from Script.Modules.gameplay_resolution import player_reactions, ui_hooks
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place
 from tests.world import start_time
@@ -71,13 +72,13 @@ def run(name, target, settle=False, move=character_move.own_charcter_move, **kwa
         "leg": dataclasses.asdict(leg) if dataclasses.is_dataclass(leg) else leg,
         "route_panel": character_move.route_panel(leg) if isinstance(leg, str) else None,
         "route": None if plan.route() is None else list(plan.route()),
-        "queue": [[kind, chosen["behavior_id"]] for kind, chosen in plan.queue(0)],
+        "queue": [["Behavior", b] for b in player_reactions.planned_behaviors()],
         "panels": list(panels),
         "notices": list(notices),
         "chosen": list(chosen),
     }}
     kernel_data.put(plan.set_route, None)
-    kernel_data.put(plan.set_queue, 0, [])
+    kernel_data.put(player_pending.clear_all)
 
 
 run("pick", {OFFICE!r})
@@ -413,7 +414,7 @@ class MoveEffectRouteTest(FastTestCase):
         with mock.patch.object(core, "in_settlement", return_value=True):
             self.settle_mark()
         self.assertEqual(
-            [[kind, chosen["behavior_id"]] for kind, chosen in plan.queue(0)],
-            [["Behavior", constant.Behavior.MOVE]],
+            player_reactions.planned_behaviors(),
+            [constant.Behavior.MOVE],
         )
         self.assertEqual(plan.route(), [OFFICE, CORRIDOR, 0, False])

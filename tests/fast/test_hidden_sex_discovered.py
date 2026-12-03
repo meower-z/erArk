@@ -12,13 +12,13 @@ from Script.Config import game_config
 from Script.Core import constant, flow_handle
 from Script.Design import instuct_judege, update
 from Script.Modules.domains import action_info, activity, flags, h_state
-from Script.Modules.domains import modes, npc_constraints
+from Script.Modules.domains import modes, npc_constraints, player_pending
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import (
     modal_hooks,
     npc_reactions,
-    plan_queue,
+    player_reactions,
     working,
 )
 from Script.Modules.gameplay_resolution import ui_hooks
@@ -108,9 +108,7 @@ def planned() -> dict[int, list[str]]:
     Return arguments:
     dict[int, list[str]] -- 存在已排入行为或约束的角色编号到行为编号列表的映射
     """
-    found: dict[int, list[str]] = {
-        0: [item["behavior_id"] for item in plan_queue.planned(0)]
-    }
+    found: dict[int, list[str]] = {0: player_reactions.planned_behaviors()}
     for cid in (PARTNER, FINDER, BYSTANDER):
         act = npc_reactions.action_for(cid)
         if act is not None and isinstance(act.action_data, dict):
@@ -250,24 +248,16 @@ class DiscoveredFlowTest(FastTestCase):
         dict[int, list[str]] -- 本次调用新增计划行为的角色编号到行为编号列表映射
         """
         with kernel_data.writing():
+            player_pending.clear_all()
             for cid in (PARTNER, FINDER, BYSTANDER):
                 npc_constraints.clear(cid)
-        before_player = [item["behavior_id"] for item in plan_queue.planned(0)]
         self.answer = answer
         view.now_panel_id = constant.Panel.SEE_MAP
         kernel_data.written(
             hidden_sex_discovered.resolve, FINDER, from_hidden_sex_flag
         )
         self.assertEqual(view.now_panel_id, constant.Panel.IN_SCENE)
-        after = planned()
-        added: dict[int, list[str]] = {}
-        player_added = after.get(0, [])[len(before_player) :]
-        if player_added:
-            added[0] = player_added
-        for cid in (PARTNER, FINDER, BYSTANDER):
-            if cid in after:
-                added[cid] = after[cid]
-        return added
+        return planned()
 
     def test_situation_text(self) -> None:
         """验证七种状态与标记组合下，提示标题均为 "H中被发现" 且正文包含对应的情境描述文本。"""

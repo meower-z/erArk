@@ -22,7 +22,7 @@ from Script.Kernel import core
 from Script.Modules.domains import needs, roster
 from Script.Modules.gameplay_resolution import (
     npc_reactions,
-    plan_queue,
+    player_reactions,
     time_hooks,
     working,
 )
@@ -159,7 +159,7 @@ class BridgeInterruptsTest(FastTestCase):
         with self._noise(1, 0):
             core.step()
         self.assertEqual(
-            plan_queue.planned(0)[0]["behavior_id"],
+            player_reactions.planned_behaviors()[0],
             constant.Behavior.WAKE_UP_BY_NOISE,
         )
         self.assertTrue(self._ended("0"), "玩家的行动在这一步结束")
@@ -178,12 +178,14 @@ class BridgeInterruptsTest(FastTestCase):
                 handle_npc_ai_in_h.handle_unconscious_h_response(
                     0, member, can_continue=False
                 )
-            self.assertEqual(plan_queue.planned(0), [], "成员不给玩家排行动")
+            self.assertEqual(
+                player_reactions.planned_behaviors(), [], "成员不给玩家排行动"
+            )
             handle_npc_ai_in_h.handle_unconscious_h_response(0, 1)
             ends = [
-                i["behavior_id"]
-                for i in plan_queue.planned(0)
-                if i["behavior_id"] == constant.Behavior.NO_CONSCIOUS_H_END
+                behavior_id
+                for behavior_id in player_reactions.planned_behaviors()
+                if behavior_id == constant.Behavior.NO_CONSCIOUS_H_END
             ]
             effects = buffer.effects()
         self.assertEqual(len(ends), 1, "结束无意识H只排一次")

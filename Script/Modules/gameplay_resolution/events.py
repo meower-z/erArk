@@ -2,11 +2,11 @@
 gameplay_resolution 的事件
 ==========================
 疲劳、跟随与 H 结束是内核事件（core.event）：触发函数读 GameState，按名单顺序检查干员，
-交回第一个成立的角色键；结算当场写游戏状态、画字，接着要做的行动经计划队列（plan_queue.plan_next）
-排给对应角色，在他下一次选行动时开始，要结束谁的行动就经工作集打断他（working.interrupt），
-不在结算里嵌套另一次结算。
+交回第一个成立的角色键；结算当场写游戏状态、画字，接着要做的行动分别记入干员约束
+（npc_constraints）或玩家待续状态（player_pending），在下一次选行动时开始，要结束谁的行动
+就经工作集打断他（working.interrupt），不在结算里嵌套另一次结算。
 排下的打断在这一步的 ApplyEffects 里随 working.flush 生效，所以事件交回空的效果即可。
-每个条件都带"还没排上"的检查（plan_queue.plan_has），排上之后不再成立。
+每个条件都带"还没挂起"的检查，挂起之后不再成立。
 
 内核不保证同时成立的事件的先后，要先等另一个事件的，前提写在触发函数里：
 每个事件等这一分钟的 Tick 与 NewDay（time_hooks.clock_settled）；给玩家排结束的 PlayerSpent、HEnd、GroupExit
@@ -20,11 +20,11 @@ from types import FunctionType
 
 from Script.Core import constant, get_text, num
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import actions, plan_queue, time_hooks
+from Script.Modules.gameplay_resolution import actions, time_hooks
 from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Modules.domains import activity, flags, modes, needs
 from Script.Modules.domains import npc_constraints, player_ability
-from Script.Modules.domains import identity
+from Script.Modules.domains import identity, player_pending
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -134,10 +134,10 @@ def become_tired(who: str) -> core.Effects:
 
 def _player_spent(game: core.GameState) -> bool:
     """
-    玩家力竭：game 里玩家的体力到 1，而还在 H 或群交中，玩家的队列里还没排着任何 H 或群交的结束
-    （排着别的结束时 plan_h_end 与 plan_group_sex_end 什么也不排，所以排着就算已收场）
+    玩家力竭：game 里玩家的体力到 1，而还在 H 或群交中，玩家尚未挂起任何 H 或群交的结束
+    （已挂起别的结束时 plan_h_end 与 plan_group_sex_end 什么也不写，所以已挂起就算已收场）
     Keyword arguments:
-    game -- 当前的 GameState，体力、标记、群交模式、计划队列与玩家的交互对象从它读
+    game -- 当前的 GameState，体力、标记、群交模式、玩家待续状态与交互对象从它读
     Return arguments:
     bool -- 成立时为真
     """
@@ -146,14 +146,7 @@ def _player_spent(game: core.GameState) -> bool:
     target_id = activity.target(0, game)
     if not (modes.group_sex(game) or flags.get(target_id, "is_h", game)):
         return False
-    ends = {
-        constant.Behavior.END_H,
-        constant.Behavior.GROUP_SEX_END,
-        *constant.special_end_H_list,
-    }
-    return not any(
-        p["behavior_id"] in ends for p in plan_queue.planned(0, game)
-    )
+    return not player_pending.has_h_end(game)
 
 
 def _player_spent_when(game: core.GameState) -> str | None:
@@ -209,7 +202,7 @@ def _h_end_for(game: core.GameState, who: str) -> str | None:
         and _npc_active_settled(cid, game)
         and time_hooks.arts_settled(game)
         and not _player_spent(game)
-        and not plan_queue.plan_has(0, constant.Behavior.T_H_HP_0, game)
+        and not player_pending.has_h_end(game)
     ):
         return who
     return None

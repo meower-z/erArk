@@ -617,18 +617,18 @@ def _arts_ends_to_plan(
     game: "core.GameState | None" = None,
 ) -> list[str]:
     """
-    要给玩家排上的解除行为：催眠或时停还开着、解除行为还没排上
+    要给玩家排上的解除行为：催眠或时停还开着、解除行为还没挂起
     Return arguments:
     list -- 解除催眠、解除时停的行为id
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import player_pending
 
     ends: list[str] = []
     if handle_premise.handle_target_in_hypnosis(0):
         ends.append(constant.Behavior.HYPNOSIS_CANCEL)
     if modes.time_stop(game):
         ends.append(constant.Behavior.TIME_STOP_OFF)
-    return [b for b in ends if not plan_queue.plan_has(0, b, game)]
+    return [b for b in ends if not player_pending.has_arts_break(b, game)]
 
 
 def arts_break_due(game: "core.GameState | None" = None) -> bool:
@@ -648,11 +648,8 @@ def arts_break_due(game: "core.GameState | None" = None) -> bool:
 
 
 def break_arts() -> "core.Effects":
-    """
-    理智耗尽，开着的源石技艺全部中断：关透视，给玩家排上解除催眠与解除时停
-    Return arguments:
-    Effects -- 要交回内核的打断
-    """
+    """理智耗尽，开着的源石技艺全部中断：关透视，给玩家挂起解除催眠与解除时停，返回空元组"""
+    from Script.Modules.domains import player_pending
     from Script.Modules.gameplay_resolution import instruct_plan_service as ips
 
     ui_hooks.emit_notice(
@@ -662,10 +659,12 @@ def break_arts() -> "core.Effects":
     )
     needs.set(0, sanity=0)
     player_ability.set(0, visual=False)
-    items: list[core.Effect] = []
+    target_id = activity.target(0)
     for behavior_id in _arts_ends_to_plan():
-        items.extend(ips.plan_instruct_common_settle(behavior_id))
-    return tuple(items)
+        player_pending.request_arts_break(
+            behavior_id, ips.instruct_duration(behavior_id, 0), target_id
+        )
+    return ()
 
 
 def get_sleep_disturbance_value(

@@ -19,7 +19,6 @@ from Script.Kernel import core
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import (
     edits,
-    plan_queue,
     time_hooks,
     working,
 )
@@ -66,26 +65,13 @@ class WorkingInterruptBufferTest(KernelTestCase):
         core.load((self.spy.module, working, self.toy.module))
         core.reset_state(state)
 
-    def test_requires_active_buffer_and_plan_queue_has_no_interrupt_api(
+    def test_requires_active_buffer_outside_step(
         self,
     ) -> None:
-        """在步骤/选择/缓冲区之外调用 working.interrupt 报 RuntimeError，plan_queue 无旧打断接口"""
+        """在步骤/选择/缓冲区之外调用 working.interrupt 报 RuntimeError，working 无旧 leaving 接口"""
         self.load_world(_make_state(0, {"0": 10, "1": 10}))
         with self.assertRaisesRegex(RuntimeError, "outside a step"):
             working.interrupt(1)
-        for removed in (
-            "_pending",
-            "acting",
-            "forget",
-            "mark",
-            "take_since",
-            "forget_on_reset",
-            "forget_on_failure",
-            "note_actor",
-            "drain",
-            "interrupt",
-        ):
-            self.assertFalse(hasattr(plan_queue, removed), removed)
         self.assertFalse(hasattr(working, "leaving"))
 
     def test_dedup_order_and_suppression_rules(self) -> None:

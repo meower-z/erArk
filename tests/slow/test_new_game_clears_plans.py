@@ -15,12 +15,16 @@ class NewGameClearsPlansTest(SlowTestCase):
     """新游戏清掉上一局的计划队列与玩家路线"""
 
     def test_new_game_clears_plans(self) -> None:
-        """上一局的计划队列与路线在新游戏里都不在"""
+        """上一局的玩家待续行动与路线在新游戏里都不在"""
         plan = importlib.import_module("Script.Modules.domains.plan")
-        kernel_data.set_world(
-            plan.set_queue, 1, [("plan", {"behavior_id": "wait"})]
+        player_pending = importlib.import_module(
+            "Script.Modules.domains.player_pending"
         )
+        player_reactions = importlib.import_module(
+            "Script.Modules.gameplay_resolution.player_reactions"
+        )
+        kernel_data.set_world(player_pending.request_wait_hold, 10)
         kernel_data.set_world(plan.set_route, (["中枢", "会议室"], []))
         self.world.new_game()
-        self.assertEqual(plan.queues(), {}, "计划队列")
+        self.assertEqual(player_reactions.planned_behaviors(), [], "玩家待续")
         self.assertIsNone(plan.route(), "玩家路线")

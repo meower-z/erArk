@@ -46,8 +46,6 @@ class Intent(TypedDict):
     """ 本种类自己的参数：选行动时定下的id与随机值 """
     premises: NotRequired[list[str]]
     """ 选中的前提id，开始时由开始门再查一次 """
-    queued: NotRequired[bool]
-    """ 来自计划队列：开始时弹出队首 """
     deferred: NotRequired[bool]
     """ 由强制待续或约束延后排下的行动：开始时交互对象已离线则回退发呆 """
     judge: NotRequired[str]

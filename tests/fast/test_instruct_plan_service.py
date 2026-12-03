@@ -19,11 +19,16 @@ from Script.Config import game_config
 from Script.Core import constant, game_type, get_text
 from Script.Design import instuct_judege
 from Script.Kernel import core
-from Script.Modules.domains import action_info, activity, npc_constraints, plan
+from Script.Modules.domains import action_info, activity, npc_constraints
 from Script.Modules.gameplay_resolution import group_sex_service
 from Script.Modules.gameplay_resolution import instruct_plan_service as svc
-from Script.Modules.gameplay_resolution import intent, npc_reactions, start_gate
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import (
+    intent,
+    npc_reactions,
+    player_reactions,
+    start_gate,
+    working,
+)
 from Script.System.Instruct_System import handle_instruct
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT
@@ -116,6 +121,12 @@ class InstructPlanCase(FastTestCase):
         self.world.chara(3, "干员丙")
         self.enterContext(working.based_on(core.state()))
 
+    def _player_data(self) -> Mapping[str, Any]:
+        """读取玩家 0 最高优先级待续行动的意图映射并断言非空。"""
+        act = player_reactions.action_for()
+        assert act is not None and isinstance(act.action_data, Mapping)
+        return act.action_data
+
 
 class InstructDurationAndWaitTest(InstructPlanCase):
     """时长解析与交互对象等待入队行为测试。"""
@@ -139,20 +150,10 @@ class InstructDurationAndWaitTest(InstructPlanCase):
         svc.plan_target_wait(1, 9)
         svc.plan_target_wait(99, 11)
         self.assertEqual(working.pending_interrupts(), ("0", "1"))
-        q = plan.queue(0)
+        item = self._player_data()
         self.assertEqual(
-            (
-                len(q),
-                q[0][1]["behavior_id"],
-                q[0][1]["minutes"],
-                q[0][1]["state"],
-            ),
-            (
-                1,
-                constant.Behavior.WAIT,
-                7,
-                constant.CharacterStatus.STATUS_WAIT,
-            ),
+            (item["behavior_id"], item["minutes"], item["state"]),
+            (constant.Behavior.WAIT, 7, constant.CharacterStatus.STATUS_WAIT),
         )
         act = npc_reactions.action_for(1)
         assert act is not None and isinstance(act.action_data, Mapping)
@@ -293,7 +294,7 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
         self.assertEqual(ret, ())
         self.assertEqual(working.pending_interrupts(), ())
         gs.assert_called_once_with(0, 1, constant.Behavior.WAIT)
-        item = plan.queue(0)[0][1]
+        item = self._player_data()
         self.assertEqual(
             (item["behavior_id"], item["minutes"], item["target"]),
             (constant.Behavior.WAIT, 6, 1),
@@ -354,7 +355,7 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
             )
         self.assertEqual(ret, ())
         gs.assert_called_once_with(0, 1, constant.Behavior.KISS_FAIL)
-        item = plan.queue(0)[0][1]
+        item = self._player_data()
         self.assertEqual(
             (item["behavior_id"], item["minutes"]),
             (constant.Behavior.KISS_FAIL, 3),
@@ -377,37 +378,37 @@ class ComprehensiveStateEffectTest(InstructPlanCase):
         )
 
     def test_zero_add_time_and_a1(self) -> None:
-        """验证结算时长为 0 时直接返回 None 不入队，A1 沿用玩家目标排入行动。"""
+        """验证结算时长为 0 时直接返回 None 不入队，A1 沿用玩家目标挂起行动。"""
         self.assertIsNone(self._call(["A1", constant.Behavior.WAIT], 0, 0))
-        self.assertEqual(plan.queue(0), [])
+        self.assertEqual(player_reactions.planned_behaviors(), [])
         activity.set_target(0, 1)
         self.assertIsNone(self._call(["A1", constant.Behavior.WAIT], 0, 5))
-        item = plan.queue(0)[0][1]
+        item = self._player_data()
         self.assertEqual(
             (item["behavior_id"], item["target"]), (constant.Behavior.WAIT, 1)
         )
 
     def test_a2_missing_existing_and_npc_retarget(self) -> None:
-        """验证 A2 无目标返回 0、有目标正常排入、非当前目标 NPC 触发先改写玩家交互对象。"""
+        """验证 A2 无目标返回 0、有目标正常挂起、非当前目标 NPC 触发先改写玩家交互对象。"""
         activity.set_target(0, 0)
         self.assertEqual(self._call(["A2", constant.Behavior.WAIT], 0, 5), 0)
-        self.assertEqual(plan.queue(0), [])
+        self.assertEqual(player_reactions.planned_behaviors(), [])
         activity.set_target(0, 1)
         self.assertIsNone(self._call(["A2", constant.Behavior.WAIT], 0, 5))
-        self.assertEqual(plan.queue(0)[-1][1]["target"], 1)
+        self.assertEqual(self._player_data()["target"], 1)
         self.assertIsNone(self._call(["A2", constant.Behavior.REST], 2, 5))
         self.assertEqual(activity.target(0), 2)
-        item = plan.queue(0)[-1][1]
+        item = self._player_data()
         self.assertEqual(
             (item["behavior_id"], item["target"]), (constant.Behavior.REST, 2)
         )
 
     def test_a3_owned_and_unowned(self) -> None:
-        """验证 A3|<id> 对在编角色正常排入，对未持有角色返回 0 且不入队。"""
+        """验证 A3|<id> 对在编角色正常挂起，对未持有角色返回 0 且不写入。"""
         self.assertEqual(self._call(["A3|99", constant.Behavior.WAIT], 0, 5), 0)
-        self.assertEqual(plan.queue(0), [])
+        self.assertEqual(player_reactions.planned_behaviors(), [])
         self.assertIsNone(self._call(["A3|2", constant.Behavior.WAIT], 0, 5))
-        item = plan.queue(0)[0][1]
+        item = self._player_data()
         self.assertEqual(
             (item["behavior_id"], item["target"]), (constant.Behavior.WAIT, 2)
         )
@@ -450,7 +451,7 @@ class HandleInstructCompatibilityTest(InstructPlanCase):
                 datetime.datetime(2026, 1, 1, 8, 0),
             )
         )
-        self.assertEqual(plan.queue(0)[-1][1]["target"], 2)
+        self.assertEqual(self._player_data()["target"], 2)
         chosen = intent.Intent(behavior_id="kiss", minutes=5, target=1)
         chosen["judge"] = _("亲吻")
         act = intent.behavior_action(0, chosen)

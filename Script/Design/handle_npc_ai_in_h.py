@@ -175,8 +175,7 @@ def recover_from_unconscious_h(character_id: int, info_text: str = "") -> None:
     character_id -- 角色id\n
     info_text -- 提示文本，为空时用默认的恢复意识提示\n
     """
-    from Script.Modules.domains import npc_constraints
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import npc_constraints, player_pending
     from Script.Settle import default
 
     target_data: identity.Identity = identity.of(activity.target(character_id))
@@ -247,14 +246,7 @@ def recover_from_unconscious_h(character_id: int, info_text: str = "") -> None:
             game_type.CharacterStatusChange(),
             game_time.now(),
         )
-        assert character_id == 0
-        plan_queue.plan_next(
-            0,
-            constant.Behavior.WAIT,
-            5,
-            state=constant.CharacterStatus.STATUS_WAIT,
-            interrupt=True,
-        )
+        player_pending.request_wait_hold(5, who=character_id, interrupt=True)
         # 睡眠中，则对方获得装睡状态，仍继续无意识H
         if handle_premise.handle_action_sleep(activity.target(character_id)):
             h_state.set(target_data.cid, pretend_sleep=True)
@@ -321,7 +313,8 @@ def handle_unconscious_h_response(
         can_continue为False时只结算目标角色这一边：不论裁决，都对她本人做退出结算（退出奖励、H状态归位、穿回衣物），
         然后打断她当前的行动。
     """
-    from Script.Modules.gameplay_resolution import plan_queue, working
+    from Script.Modules.domains import player_pending
+    from Script.Modules.gameplay_resolution import working
     from Script.Settle import default, default_cloth
 
     # 先结束目标的无意识与H状态，再按监禁、实行值与陷落程度裁决后续分支
@@ -396,23 +389,11 @@ def handle_unconscious_h_response(
         working.interrupt(target_character_id)
     # 不继续H：玩家的反应与结束无意识H排进玩家的计划队列
     elif response != UnconsciousHResponse.CONTINUE_H:
-        assert character_id == 0
         reaction = UNCONSCIOUS_H_REACTION.get(response)
-        if reaction is not None:
-            plan_queue.plan_next(
-                0,
-                reaction[0],
-                5,
-                target=target_character_id,
-                state=reaction[1],
-                interrupt=True,
-            )
-        plan_queue.plan_next(
-            0,
-            constant.Behavior.NO_CONSCIOUS_H_END,
-            0,
-            target=target_character_id,
-            state=constant.CharacterStatus.STATUS_NO_CONSCIOUS_H_END,
+        player_pending.request_unconscious_h_exit(
+            target_character_id,
+            None if reaction is None else reaction[0],
+            who=character_id,
             interrupt=True,
         )
 
@@ -450,8 +431,8 @@ def wake_by_noise(character_id: int, target_character_id: int) -> None:
     character_id -- 产生动作的角色id\n
     target_character_id -- 被吵醒的角色id\n
     """
-    from Script.Modules.domains import npc_constraints
-    from Script.Modules.gameplay_resolution import plan_queue, working
+    from Script.Modules.domains import npc_constraints, player_pending
+    from Script.Modules.gameplay_resolution import working
 
     now_character_data: identity.Identity = identity.of(character_id)
     target_data: identity.Identity = identity.of(target_character_id)
@@ -472,14 +453,7 @@ def wake_by_noise(character_id: int, target_character_id: int) -> None:
                 target_character_id, character_id
             )
             return
-        plan_queue.plan_next(
-            0,
-            constant.Behavior.WAKE_UP_BY_NOISE,
-            1,
-            target=character_id,
-            state=constant.CharacterStatus.STATUS_WAKE_UP_BY_NOISE,
-            interrupt=True,
-        )
+        player_pending.request_wake_by_noise(character_id, interrupt=True)
         return
     # 醉酒、时停、平然、空气、体控、心控等其他无意识状态：提示，并结束当前的行动
     info_text = _("\n{0}被{1}的动静吵醒了\n").format(

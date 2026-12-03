@@ -28,9 +28,10 @@ from Script.Modules.domains import (
     modes,
     needs,
     plan,
+    player_pending,
     playthrough,
 )
-from Script.Modules.gameplay_resolution import plan_queue, working
+from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import draw
@@ -117,7 +118,6 @@ class WorldMiscStateTest(FastTestCase):
         self.assertEqual(playthrough.setting(playthrough.DIFFICULTY, 1), 2)
         self.assertEqual(playthrough.setting(playthrough.BIRTH_TYPE, 2), 1)
         self.assertFalse(modes.time_stop())
-        self.assertEqual(plan.queues(), {})
         self.assertIsNone(plan.route())
 
     def test_adopt_old_save_present_mistyped_missing_and_v12(self) -> None:
@@ -230,7 +230,7 @@ class WorldMiscStateTest(FastTestCase):
         self.assertEqual(c_needs, 1)
         self.assertEqual(c_plan, 3)
         self.assertFalse(modes.time_stop())
-        self.assertEqual(plan.queues(), {})
+        self.assertIsNone(plan.route())
 
     def test_achievement_helpers_and_view_isolation(self) -> None:
         """成就助手写入各类字段，改 view() 返回的对象不影响 GameState"""
@@ -252,19 +252,6 @@ class WorldMiscStateTest(FastTestCase):
         shown.achievement_dict[10] = False
         self.assertEqual(achievement.get("field_commission_count"), 3)
         self.assertTrue(achievement.done(10))
-
-    def test_plan_queue_head_and_pop(self) -> None:
-        """plan_queue 排入 plan.queue，queue_head 只读答出队首，pop 弹出并清掉空项"""
-        kernel_data.written(plan_queue.plan_next, 1, constant.Behavior.WAIT, 15)
-        self.assertEqual(len(plan.queue(1)), 1)
-        intercepted = plan_queue.queue_head("1")
-        self.assertIsInstance(intercepted, core.Intercept)
-        assert isinstance(intercepted, core.Intercept)
-        self.assertEqual(intercepted.value.duration, 15)
-        self.assertEqual(len(plan.queue(1)), 1)
-        popped = kernel_data.written(plan_queue.pop, 1)
-        self.assertEqual(popped["behavior_id"], constant.Behavior.WAIT)
-        self.assertEqual(plan.queues(), {})
 
     def test_route_stays_list_and_country_fill_clamps(self) -> None:
         """路线读出为可改新列表且修改不影响状态，country.fill 补全并把系数夹在 0.1 到 3.0"""
@@ -306,8 +293,8 @@ class WorldMiscStateTest(FastTestCase):
         self.assertEqual(history.daily(), "")
         self.assertEqual(len(history.recent()), 10)
 
-    def test_event_trigger_reads_post_effect_plan_queue(self) -> None:
-        """事件触发函数读传入的 GameState：排进 plan.queue 后触发条件立即不成立"""
+    def test_event_trigger_reads_post_effect_player_pending(self) -> None:
+        """事件触发函数读传入的 GameState：挂起 H_END 后玩家力竭触发条件立即不成立"""
         from Script.Modules.gameplay_resolution import events
 
         kernel_data.set_needs(0, hit_max=100, hit=1)
@@ -315,7 +302,10 @@ class WorldMiscStateTest(FastTestCase):
         before = core.state()
         self.assertTrue(events._player_spent(before))
         with working.based_on(before) as buf:
-            plan_queue.plan_next(0, constant.Behavior.GROUP_SEX_END, 1)
+            player_pending.request_h_end(
+                constant.Behavior.GROUP_SEX_END,
+                constant.CharacterStatus.STATUS_GROUP_SEX_END,
+            )
             after = core.preview(before, buf.effects())
         self.assertTrue(events._player_spent(before))
         self.assertFalse(events._player_spent(after))

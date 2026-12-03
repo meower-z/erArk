@@ -109,7 +109,7 @@ class OfflineTargetActionsTest(SlowTestCase):
         """从袋中放出来：开始的是放出来，之后她在场、不在袋里，没有排上或开始等待"""
         from Script.Core import constant, game_type
         from Script.Design import game_time
-        from Script.Modules.gameplay_resolution import plan_queue
+        from Script.Modules.domains import npc_constraints
         from Script.Settle import default
         from tests import world
 
@@ -149,13 +149,13 @@ class OfflineTargetActionsTest(SlowTestCase):
         )
         self.assertEqual(
             (
-                plan_queue.planned(bagged_id),
+                npc_constraints.get(bagged_id),
                 [
                     s
                     for s in self.starts_of(bagged_id)
                     if s[0] == constant.Behavior.WAIT
                 ],
             ),
-            ([], []),
-            "（她排着的行动，她开始的等待）",
+            (None, []),
+            "（她的约束，她开始的等待）",
         )

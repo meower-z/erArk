@@ -32,7 +32,7 @@ from Script.Modules.gameplay_resolution import (
     events,
     npc_reactions,
     panel_starters,
-    plan_queue,
+    player_reactions,
     working,
 )
 from Script.Modules.npc_action_choice import choose, goals
@@ -92,7 +92,6 @@ class MigratedNpcFlowsTest(FastTestCase):
                 (act.action_data["behavior_id"], act.duration),
                 (constant.Behavior.MOVE, 3),
             )
-            self.assertEqual(plan_queue.planned(AMIYA), [])
 
         with (
             working.based_on(core.state()),
@@ -117,7 +116,6 @@ class MigratedNpcFlowsTest(FastTestCase):
                 (act.action_data["behavior_id"], act.duration),
                 (constant.Behavior.WAIT, 5),
             )
-            self.assertEqual(plan_queue.planned(AMIYA), [])
 
     def test_assistant_sleep_sets_flags_and_interrupts_without_plan_queue(
         self,
@@ -146,7 +144,6 @@ class MigratedNpcFlowsTest(FastTestCase):
             self.assertEqual(flags.get(AMIYA, "night_salutation"), 1)
             self.assertEqual(flags.get(AMIYA, "morning_salutation"), 0)
             self.assertEqual(working.pending_interrupts(), (str(AMIYA),))
-            self.assertEqual(plan_queue.planned(AMIYA), [])
 
         with (
             working.based_on(core.state()),
@@ -175,7 +172,6 @@ class MigratedNpcFlowsTest(FastTestCase):
             panel_starters._assistant_goes_to_sleep(KALTSIT)
             self.assertTrue(flags.get(KALTSIT, "sleep"))
             self.assertEqual(working.pending_interrupts(), (str(KALTSIT),))
-            self.assertEqual(plan_queue.planned(KALTSIT), [])
 
     def test_state_machine_movement_and_registry_use_private_goals(
         self,
@@ -188,7 +184,6 @@ class MigratedNpcFlowsTest(FastTestCase):
             self.assertEqual(
                 act.action_data["behavior_id"], constant.Behavior.MOVE
             )
-            self.assertEqual(plan_queue.planned(AMIYA), [])
 
         with working.based_on(core.state()):
             constant.handle_state_machine_data[
@@ -200,7 +195,6 @@ class MigratedNpcFlowsTest(FastTestCase):
                 (act.action_data["behavior_id"], act.duration),
                 (constant.Behavior.WAIT, 10),
             )
-            self.assertEqual(plan_queue.planned(KALTSIT), [])
 
     def test_aromatherapy_and_group_sex_and_class_pull_use_constraints(
         self,
@@ -233,7 +227,6 @@ class MigratedNpcFlowsTest(FastTestCase):
                 ),
                 (constant.Behavior.WAIT, 15, AMIYA),
             )
-            self.assertEqual(plan_queue.planned(AMIYA), [])
 
         with working.based_on(core.state()):
             handle_instruct._start_ask_group_sex(
@@ -246,7 +239,6 @@ class MigratedNpcFlowsTest(FastTestCase):
             self.assertEqual(
                 npc_constraints.kind_of(KALTSIT), npc_constraints.GROUP_SEX_JOIN
             )
-            self.assertEqual(plan_queue.planned(AMIYA), [])
 
         with (
             working.based_on(core.state()),
@@ -263,7 +255,6 @@ class MigratedNpcFlowsTest(FastTestCase):
                 (act.action_data["behavior_id"], act.duration),
                 (constant.Behavior.ATTENT_CLASS, 45),
             )
-            self.assertEqual(plan_queue.planned(KALTSIT), [])
 
     def test_group_sex_tired_exit_suppresses_tired_case(self) -> None:
         """群交力竭退出经 npc_constraints 标记后，events.tired_case 立即不再重复触发。"""
@@ -278,12 +269,11 @@ class MigratedNpcFlowsTest(FastTestCase):
             after = core.preview(before, buf.effects())
         self.assertIsNone(events.tired_case(AMIYA, after))
         self.assertTrue(npc_constraints.is_exiting_group_sex(AMIYA, after))
-        self.assertEqual(plan_queue.planned(AMIYA, after), [])
 
-    def test_wake_by_noise_routes_npc_to_constraint_and_player_to_queue(
+    def test_wake_by_noise_routes_npc_to_constraint_and_player_to_pending(
         self,
     ) -> None:
-        """被吵醒对干员写 npc_constraints.WAKE_BY_NOISE，对玩家 0 保留 plan_queue。"""
+        """被吵醒对干员写 npc_constraints.WAKE_BY_NOISE，对玩家 0 写 player_pending.WAKE_BY_NOISE。"""
         with working.based_on(core.state()):
             handle_npc_ai_in_h.wake_by_noise(0, AMIYA)
             act = npc_reactions.action_for(AMIYA)
@@ -292,13 +282,12 @@ class MigratedNpcFlowsTest(FastTestCase):
                 (act.action_data["behavior_id"], act.action_data["target"]),
                 (constant.Behavior.WAKE_UP_BY_NOISE, 0),
             )
-            self.assertEqual(plan_queue.planned(AMIYA), [])
 
         with working.based_on(core.state()):
             handle_npc_ai_in_h.wake_by_noise(AMIYA, 0)
             self.assertEqual(
-                plan_queue.planned(0)[0]["behavior_id"],
-                constant.Behavior.WAKE_UP_BY_NOISE,
+                player_reactions.planned_behaviors(),
+                [constant.Behavior.WAKE_UP_BY_NOISE],
             )
 
     def test_save_codec_round_trips_goals_and_constraints(self) -> None:
@@ -335,14 +324,16 @@ class MigratedNpcFlowsTest(FastTestCase):
             needs.of(AMIYA, decoded)["hit"], needs.of(AMIYA)["hit"]
         )
 
-    def test_plan_movement_player_zero_stays_on_plan_queue_without_ui_pick(
+    def test_plan_movement_player_zero_uses_player_pending_without_ui_pick(
         self,
     ) -> None:
-        """结算中玩家 0 调用 plan_movement 不得抛 player_pick.Chosen，沿用 plan_queue。"""
+        """结算中玩家 0 调用 plan_movement 不得抛 player_pick.Chosen，写入 player_pending。"""
         with working.based_on(core.state()):
             with mock.patch.object(
                 state_machines, "_movement_leg", return_value=([], 0)
             ):
                 state_machines.plan_movement(0, list(OFFICE))
-            self.assertTrue(plan_queue.plan_has(0, constant.Behavior.WAIT))
+            self.assertEqual(
+                player_reactions.planned_behaviors(), [constant.Behavior.WAIT]
+            )
             self.assertEqual(working.pending_interrupts(), ("0",))

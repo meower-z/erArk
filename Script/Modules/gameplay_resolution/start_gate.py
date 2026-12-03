@@ -2,7 +2,7 @@
 gameplay_resolution 的开始门
 ============================
 gate 是 StartAction 输入钩子，在 starts 的复查（recheck）之外。行动数据带 behavior_id 的行动都要过门：
-玩家选出的、状态机选出的与计划队列排下的，一样检查。
+玩家选出的、状态机选出的与强制待续排下的，一样检查。
 - 玩家的行动带 judge（指令的判定名）时先判定：失败时换成失败的行为，只做失败的行为
   （不带指令的开始代码与 fields；失败的行为以行为id登记了开始代码时做它）。
 - 再按 GATES 的顺序检查。第一道关上的闸把行动换成 1 分钟的发呆（通用种类 Behavior），干员的交互对象改回自己，
@@ -57,10 +57,10 @@ def _target(who: int, data: Data) -> int:
 
 def target_gone(who: int, behavior_id: str, data: Data) -> bool:
     """
-    行动数据写明的交互对象已不在：不存在、已死亡，或是排队的行动的对象已离线。
+    行动数据写明的交互对象已不在：不存在、已死亡，或是延后排下的行动对象已离线。
     刚选出的行动的对象是此刻挑的，可以本来就不在场（不在 npc_id_got）：婴儿与幼女、袋里的干员，
-    照顾她们、放出来、投入监牢都照常开始。排队的行动都是在场的角色排给在场的对象，
-    开始时对象已不在 npc_id_got，就是排队以后离线了（被装袋、外勤、逃跑）
+    照顾她们、放出来、投入监牢都照常开始。延后排下的行动（deferred=True）都是排给在场对象的，
+    开始时对象已不在在编名册，就是排下以后离线了（被装袋、外勤、逃跑）
     Keyword arguments:
     who -- 行动的角色id
     behavior_id -- 行为id
@@ -74,11 +74,7 @@ def target_gone(who: int, behavior_id: str, data: Data) -> bool:
     target_data = identity.get(target)
     if target_data is None or activity.dead(target_data.cid):
         return True
-    return (
-        bool(data.get("deferred") or data.get("queued"))
-        and target != 0
-        and not roster.has(target)
-    )
+    return bool(data.get("deferred")) and target != 0 and not roster.has(target)
 
 
 def premise_fails(who: int, behavior_id: str, data: Data) -> bool:
@@ -147,8 +143,7 @@ GATES: tuple[tuple[str, Check], ...] = (
 
 def _idle(act: core.Action, who: int, gate_name: str) -> core.Action:
     """
-    把行动换成 1 分钟的发呆；干员的交互对象改回自己，玩家的不变。
-    来自队列的行动换上的发呆仍标着 queued，开始时照样弹出队首
+    把行动换成 1 分钟的发呆；干员的交互对象改回自己，玩家的不变
     Keyword arguments:
     act -- 原来的行动
     who -- 行动的角色id
@@ -164,9 +159,6 @@ def _idle(act: core.Action, who: int, gate_name: str) -> core.Action:
     )
     if who != 0:
         idle["target"] = who
-    data = act.action_data
-    if isinstance(data, Mapping) and data.get("queued"):
-        idle["queued"] = True
     return replace(intent.behavior_action(who, idle), start=act.start)
 
 

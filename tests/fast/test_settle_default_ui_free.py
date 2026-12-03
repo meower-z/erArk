@@ -32,7 +32,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, flags, hypnosis
 from Script.Modules.domains import identity, inventory, needs, playthrough
 from Script.Modules.domains import warehouse
-from Script.Modules.gameplay_resolution import plan_queue, ui_hooks, working
+from Script.Modules.gameplay_resolution import player_reactions, ui_hooks, working
 from Script.Settle import default
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, behave, place
@@ -93,7 +93,7 @@ with working.based_on(core.state()):
     payload["unconscious_h"] = flags.get(1, "unconscious_h")
     run("active_h_on", default.handle_target_hypnosis_active_h_switch_change)
     payload["active_h"] = hypnosis.get(1, "active_h")
-    payload["planned_h"] = plan_queue.plan_has(0, constant.Behavior.H)
+    payload["planned_h"] = constant.Behavior.H in player_reactions.planned_behaviors()
 """
 """在无界面子进程中初始化测试状态并运行七个 Script.Settle.default 结算函数的代码片段。"""
 

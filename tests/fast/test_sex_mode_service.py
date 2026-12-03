@@ -13,7 +13,7 @@ from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import instuct_judege, update
 from Script.Modules.domains import achievement, flags, modes
-from Script.Modules.gameplay_resolution import modal_hooks, plan_queue
+from Script.Modules.gameplay_resolution import modal_hooks, player_reactions
 from Script.Modules.gameplay_resolution import sex_mode_service, ui_hooks
 from Script.Modules.tk_ui import player_pick
 from Script.Protocol.modal_prompts import ChoicePrompt, ChoiceResult
@@ -45,7 +45,7 @@ from Script.Design import instuct_judege, update
 from Script.Kernel import core
 from Script.Modules.domains import flags, identity, modes
 from Script.Modules.gameplay_resolution import modal_hooks, pick_hooks
-from Script.Modules.gameplay_resolution import plan_queue, ui_hooks, working
+from Script.Modules.gameplay_resolution import player_reactions, ui_hooks, working
 from Script.Modules.gameplay_resolution import sex_mode_service as service
 from Script.Protocol.modal_prompts import ChoiceResult
 from tests import chara_abilities, chara_data, kernel_data
@@ -103,7 +103,7 @@ with working.based_on(core.state()):
     payload["accepted"] = service.ask_exhibitionism(True)
     answers[:] = ["back"]
     payload["back"] = service.ask_hidden(True)
-    payload["planned"] = [i["behavior_id"] for i in plan_queue.planned(0)]
+    payload["planned"] = player_reactions.planned_behaviors()
 payload["notices"] = notices
 """
 """ 在无界面子进程中验证模式提示构造、选指令、结算邀请、返回与模块隔离的测试脚本。 """
@@ -365,7 +365,9 @@ class SexModeStartTest(FastTestCase):
             ),
             (0, 0),
         )
-        self.assertEqual((self.records, plan_queue.planned(0)), ({}, []))
+        self.assertEqual(
+            (self.records, player_reactions.planned_behaviors()), ({}, [])
+        )
         self.passes = True
         self.answers = ["2"]
         self.assertFalse(kernel_data.written(sex_mode_service.ask_hidden, True))
@@ -374,7 +376,7 @@ class SexModeStartTest(FastTestCase):
             (2, 0),
         )
         self.assertEqual(
-            [i["behavior_id"] for i in plan_queue.planned(0)],
+            player_reactions.planned_behaviors(),
             [B.OTHER_SEX_BE_FOUND_TO_HIDDEN_SEX],
         )
 

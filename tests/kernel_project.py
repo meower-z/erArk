@@ -185,7 +185,6 @@ def project_world_misc(state: dict[str, object]) -> None:
         "taiggered_event_record": history.triggered_ids(),
         "today_taiggered_event_record": history.today_ids(),
         "pl_sleep_save_flag": plan.sleep_save(),
-        "plan_queue": plan.queues(),
         "player_route": plan.route(),
         "pl_pre_behavior_instruce": history.recent(),
         "npc_id_got": roster.active(),

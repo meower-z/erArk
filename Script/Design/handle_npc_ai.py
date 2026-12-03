@@ -86,7 +86,7 @@ def commit_group_sex_tired_exit(character_id: int) -> None:
     Keyword arguments:\n
     character_id -- 力竭退出的NPC角色id\n
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import player_pending
     from Script.System.Instruct_System import handle_instruct
 
     # 目标指向自己并排上退出行为
@@ -107,13 +107,7 @@ def commit_group_sex_tired_exit(character_id: int) -> None:
     ]
     # 仅剩1人转为普通H
     if len(remaining_ids) == 1:
-        plan_queue.plan_next(
-            0,
-            constant.Behavior.GROUP_SEX_TO_H,
-            0,
-            target=remaining_ids[0],
-            state=constant.CharacterStatus.STATUS_GROUP_SEX_TO_H,
-        )
+        player_pending.request_group_sex_to_h(remaining_ids[0])
     # 已无仍在H的成员，结束群交
     elif len(remaining_ids) == 0:
         handle_instruct.plan_group_sex_end()
