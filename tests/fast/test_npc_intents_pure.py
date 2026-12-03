@@ -65,7 +65,7 @@ class NpcIntentsPureTest(FastTestCase):
         core.reset_state(
             core.GameState(
                 self.clock,
-                core.EMPTY_CHARACTERS,
+                core.state().characters,
                 core.state().data.set(actions.TICKED, self.clock - 2),
             )
         )

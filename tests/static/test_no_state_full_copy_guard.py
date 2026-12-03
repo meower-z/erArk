@@ -25,8 +25,10 @@ GUARDED_DIRS = (
 STRICT_ZERO_FILES = (
     "Script/Kernel/core.py",
     "Script/Kernel/state.py",
+    "Script/Modules/domains/roster.py",
     "Script/Modules/gameplay_resolution/working.py",
     "Script/Modules/gameplay_resolution/working_values.py",
+    "Script/Modules/gameplay_resolution/plan_queue.py",
     "Script/Modules/gameplay_resolution/actions.py",
     "Script/Modules/gameplay_resolution/time_hooks.py",
 )

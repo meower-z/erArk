@@ -72,20 +72,6 @@ def time_stop(act: core.Action) -> tuple[core.Action]:
     return (act,)
 
 
-def roster() -> tuple[str, ...]:
-    """
-    在场的角色：玩家在前，干员按id；101/102 阶段角色由 require_eligible 拦截
-    Return arguments:
-    tuple -- 角色键
-    """
-    npcs = [
-        int(roster_domain.require_eligible(cid))
-        for cid in roster_domain.active_sorted()
-        if cid != 0
-    ]
-    return (PLAYER, *(str(cid) for cid in npcs))
-
-
 def wrap_up(act: core.Action) -> core.Effects:
     """
     行为的结束函数：结算到此刻，收掉行为；玩家另跑寻路的下一段、交互对象、实时数据、自动存档与成就，
@@ -163,22 +149,30 @@ def _intent_of(behavior: activity.Behavior) -> intent.Intent:
     )
 
 
-def state_from_cache(clock: int | None = None) -> core.GameState:
+def state_from_cache(
+    clock: int | None = None, base: core.GameState | None = None
+) -> core.GameState:
     """
     由在编名单与角色的当前行为在 clock 这一分钟投影出新的 GameState（新游戏、新周目、没有内核状态的旧存档）
-    名单上每个角色（玩家与 roster.active() 里的干员）的行动取 activity.behavior 的开始时间与分钟数，
-    开始时间没设过时从 clock 开始。干员的行动是 Behavior，到时由 wrap_up 收尾；
-    玩家的是同样起止的 kernel.Idle，到时不收尾，直接选下一个行动。
+    名单上每个角色（玩家与 roster.active_sorted(base) 里的干员）的行动取 activity.behavior 的开始时间与分钟数，
+    开始时间没设过时从 clock 开始，已有角色数据沿用 base.characters 中的条目。
+    干员的行动是 Behavior，到时由 wrap_up 收尾；玩家的是同样起止的 kernel.Idle，到时不收尾，直接选下一个行动。
     全局数据的 ticked 是 clock，settled_day 是 clock 所在的游戏日
     Keyword arguments:
     clock -- 投影的时钟（分钟），None 时为内核此刻的时钟
+    base -- 已有角色表来源，None 时读取当前缓冲区且新角色数据为空
     Return arguments:
     GameState -- 投影出的 GameState
     """
     if clock is None:
         clock = minutes(game_time.now())
+    existing = base.characters if base is not None else core.EMPTY_CHARACTERS
+    npcs = [
+        str(int(roster_domain.require_eligible(cid)))
+        for cid in roster_domain.active_sorted(base)
+    ]
     characters_mut = core.EMPTY_CHARACTERS.mutate()
-    for who in roster():
+    for who in (PLAYER, *npcs):
         behavior = activity.behavior(int(who))
         start = clock
         if behavior.start_time.year > 1:
@@ -192,7 +186,8 @@ def state_from_cache(clock: int | None = None) -> core.GameState:
         )
         if who == PLAYER:
             act = _idle(act)
-        characters_mut[who] = core.Character(act, core.EMPTY_DATA)
+        held = existing[who].data if who in existing else core.EMPTY_DATA
+        characters_mut[who] = core.Character(act, held)
     data: core.StateData = Map(
         {
             TICKED: clock,
@@ -238,16 +233,16 @@ def drifted() -> list[int]:
 
 def project(new: core.GameState) -> core.GameState:
     """
-    Reset 步骤：new 没有角色时由领域数据在 new 的时钟投影出角色（state_from_cache），全局数据以 new 的为准，
-    new 没有的 ticked 与 settled_day 取投影的。new 有角色（存档里的 GameState）时照原样，
-    只换掉角色数据里的 open：open 不为真的角色（行为已收尾或没开始过）换成同样起止的 kernel.Idle，
-    open 为真的保留行为，到时收尾；open 一律去掉
+    Reset 步骤：new 不含玩家 0 时由领域数据与已有在编角色在 new 的时钟投影出角色（state_from_cache），
+    全局数据以 new 的为准，new 没有的 ticked 与 settled_day 取投影的。
+    new 已有玩家 0（存档里的 GameState）时照原样，校验在编干员资格并换掉角色数据里的 open：
+    open 不为真的角色（行为已收尾或没开始过）换成同样起止的 kernel.Idle，open 为真的保留行为，到时收尾；open 一律去掉
     Keyword arguments:
     new -- 换入的 GameState
     Return arguments:
     GameState -- 带角色的 GameState
     """
-    if new.characters:
+    if PLAYER in new.characters:
         for who in new.characters:
             if who != PLAYER and who.isdigit():
                 roster_domain.require_eligible(int(who))
@@ -259,5 +254,5 @@ def project(new: core.GameState) -> core.GameState:
             cleaned = c.data.delete(OPEN) if OPEN in c.data else c.data
             characters_mut[who] = core.Character(act, cleaned)
         return core.GameState(new.clock, characters_mut.finish(), new.data)
-    projected = state_from_cache(new.clock)
+    projected = state_from_cache(new.clock, new)
     return core.with_data(projected, new.data)

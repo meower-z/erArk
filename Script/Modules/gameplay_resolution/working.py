@@ -15,7 +15,7 @@ gameplay_resolution 的工作集：旧的命令式代码经它读写 GameState �
 两者只差键的顺序或值的类型时，也写入新值。
 """
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import cast
@@ -25,17 +25,23 @@ from immutables import MapMutation
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution.working_values import (
     EMPTY_OFFSTAGE as _EMPTY_OFFSTAGE,
-    ensure_empty_offstage as _ensure_empty_offstage,
+    carried_roster_ops as _carried_roster_ops,
     finish_offstage as _finish_offstage,
     frozen as _frozen,
-    merge_character_data as _merge_character_data,
+    merged_character_keys as _merged_character_keys,
+    move_character_effect as _move_character_effect,
     offstage_map as _offstage_map,
     park_pending as _park_pending,
+    reconcile_offstage as _reconcile_offstage,
     same as same,
+    stage_roster_op as _stage_roster_op,
+    staged_roster_effects as _staged_roster_effects,
 )
 
 OFFSTAGE = "roster.offstage"
 """ 不在 GameState.characters 里的角色的数据：角色键到持久化数据表 """
+ROSTER_REVISION = "roster.active"
+""" 在编成员变更时递增的缓冲区修订键名 """
 
 type Fold = Callable[[core.JSON, str, core.JSON], core.JSON]
 """ 规则的一次操作：(旧值, 操作名, 操作数) -> 新值 """
@@ -109,10 +115,26 @@ class _Buffer:
         default_factory=dict
     )
     forgotten: list[str] = field(default_factory=list)
+    roster_ops: dict[str, bool] = field(default_factory=dict)
     revisions: dict[str, int] = field(default_factory=dict)
 
     def game(self) -> core.GameState:
         return core.state() if self.base is None else self.base
+
+    def has_character(self, who: str) -> bool:
+        staged = self.roster_ops.get(who)
+        return (who in self.game().characters) if staged is None else staged
+
+    def character_keys(self) -> Iterable[str]:
+        return _merged_character_keys(self.game().characters, self.roster_ops)
+
+    def stage_character(self, who: str, joining: bool) -> None:
+        if _stage_roster_op(
+            self.roster_ops, self.game().characters, who, joining
+        ):
+            self.revisions[ROSTER_REVISION] = (
+                self.revisions.get(ROSTER_REVISION, 0) + 1
+            )
 
     def read(self, who: str | None, key: str) -> core.JSON:
         hit = self.pending.get((who, key))
@@ -153,8 +175,21 @@ class _Buffer:
                     {"who": who, "key": key, "op": op, "operand": operand}
                     for op, operand in hit.ops
                 )
+        out.extend(_carried_roster_ops(self.roster_ops))
         out.extend({"forget": who} for who in self.forgotten)
         return tuple(out)
+
+    def _check_eligible(self, cid: int) -> None:
+        from Script.Modules.domains import roster
+
+        pushed = _reading() is not self
+        if pushed:
+            _stack.append(self)
+        try:
+            roster.require_eligible(cid)
+        finally:
+            if pushed:
+                _stack.remove(self)
 
     def _move(
         self,
@@ -163,50 +198,22 @@ class _Buffer:
         parked: dict[str, MapMutation[str, core.JSON]],
         moved: set[str],
     ) -> core.Effect:
-        game = self.game()
-        if isinstance(e, core.AddCharacter):
-            if e.who.isdigit() and int(e.who) != 0:
-                from Script.Modules.domains import roster
+        from Script.Modules.domains import identity
 
-                pushed = _reading() is not self
-                if pushed:
-                    _stack.append(self)
-                try:
-                    roster.require_eligible(int(e.who))
-                finally:
-                    if pushed:
-                        _stack.remove(self)
-            if e.who in offstage or e.who in parked:
-                if e.data:
-                    raise RuntimeError(
-                        f"{e.who} joins with data and parked data"
-                    )
-                pending_mut = parked.pop(e.who, None)
-                data = (
-                    pending_mut.finish()
-                    if pending_mut is not None
-                    else core.frozen_data(offstage[e.who])
-                )
-                offstage.pop(e.who, None)
-                moved.add(e.who)
-                return core.AddCharacter(e.who, data)
-            return e
-        if isinstance(e, core.RemoveCharacter) and e.who in game.characters:
-            kept = _merge_character_data(
-                game.characters[e.who].data,
-                (
-                    (key, hit.value)
-                    for (who, key), hit in self.pending.items()
-                    if who == e.who
-                ),
-            )
-            moved.add(e.who)
-            from Script.Modules.domains import identity
-
-            present = self.read(None, identity.KEY) or {}
-            if kept and e.who in cast(Mapping[str, core.JSON], present):
-                offstage[e.who] = kept
-        return e
+        return _move_character_effect(
+            self.game(),
+            e,
+            lambda target: (
+                (key, hit.value)
+                for (who, key), hit in self.pending.items()
+                if who == target
+            ),
+            lambda: self.read(None, identity.KEY),
+            offstage,
+            parked,
+            moved,
+            self._check_eligible,
+        )
 
     def effects(self, given: core.Effects = ()) -> core.Effects:
         game = self.game()
@@ -215,6 +222,7 @@ class _Buffer:
         offstage_change: core.Effect | None = None
         if (
             self.forgotten
+            or self.roster_ops
             or any(
                 isinstance(e, core.AddCharacter | core.RemoveCharacter)
                 for e in given
@@ -224,6 +232,11 @@ class _Buffer:
                 for who, _ in self.pending
             )
         ):
+            all_given = (
+                (*given, *_staged_roster_effects(self.roster_ops, given))
+                if self.roster_ops
+                else given
+            )
             raw_offstage = core.value(game, None, OFFSTAGE)
             base_offstage = _offstage_map(raw_offstage)
             offstage_mut = base_offstage.mutate()
@@ -236,7 +249,7 @@ class _Buffer:
                 ),
             )
             rewritten = [
-                self._move(e, offstage_mut, parked, moved) for e in given
+                self._move(e, offstage_mut, parked, moved) for e in all_given
             ]
             new_offstage = _finish_offstage(
                 base_offstage, offstage_mut, parked, self.forgotten, moved
@@ -286,13 +299,7 @@ def _reading() -> _Buffer:
 
 
 def revision(*keys: str) -> tuple[object, core.GameState, tuple[int, ...]]:
-    """
-    返回当前读取缓冲区的版本标识，供派生缓存判断指定键是否发生变化
-    Keyword arguments:
-    keys -- 要跟踪写入次数的键名
-    Return arguments:
-    tuple[object, core.GameState, tuple[int, ...]] -- (当前读取缓冲区, 基准 GameState, 各键累计写入次数)
-    """
+    """返回当前读取缓冲区的版本标识 (缓冲区, 基准 GameState, 各键累计写入次数)"""
     buffer = _reading()
     return (
         buffer,
@@ -304,16 +311,7 @@ def revision(*keys: str) -> tuple[object, core.GameState, tuple[int, ...]]:
 def get(
     who: str | None, key: str, game: core.GameState | None = None
 ) -> core.JSON:
-    """
-    读一项数据。给了 game 时只读 game，否则读当前缓冲区的底加上缓冲区里还没套用的写入。
-    不在花名册里的角色从 roster.offstage 读。没有这一项时为登记的默认值
-    Keyword arguments:
-    who -- 角色键，None 为全局数据
-    key -- 键名
-    game -- 给出时只读这个状态
-    Return arguments:
-    JSON -- 值
-    """
+    """读一项数据（game 缺省读当前缓冲区，不在花名册读 roster.offstage，缺失返回默认值）"""
     value = (
         _stored(game, who, key)
         if game is not None
@@ -323,47 +321,55 @@ def get(
 
 
 def put(who: str | None, key: str, new: core.JSON) -> None:
-    """
-    冻结新值后整值替换一项数据，写进当前缓冲区。规则拥有的键报 RuntimeError
-    Keyword arguments:
-    who -- 角色键，None 为全局数据
-    key -- 键名
-    new -- 新值
-    """
+    """冻结新值后整值替换一项数据写入当前缓冲区，规则拥有的键报 RuntimeError"""
     _active().put(who, key, new)
 
 
 def change(who: str | None, key: str, op: str, operand: core.JSON) -> None:
-    """
-    给规则拥有的一项数据记一次操作，写进当前缓冲区。缓冲区里这一项的值按 fold 更新并冻结存入
-    Keyword arguments:
-    who -- 角色键，None 为全局数据
-    key -- 键名
-    op -- 操作名
-    operand -- 操作数
-    """
+    """给规则拥有的一项数据记一次操作，按 fold 更新并冻结写入当前缓冲区"""
     _active().change(who, key, op, operand)
 
 
+def has_character(who: str, game: core.GameState | None = None) -> bool:
+    """角色是否在 GameState.characters 里（含当前缓冲区暂存的进出变更）"""
+    if game is not None:
+        return who in game.characters
+    return _reading().has_character(who)
+
+
+def character_keys(game: core.GameState | None = None) -> Iterable[str]:
+    """返回 GameState.characters 中当前可见的角色键（含当前缓冲区暂存的进出变更）"""
+    if game is not None:
+        return game.characters
+    return _reading().character_keys()
+
+
+def add_character(who: str) -> None:
+    """在当前缓冲区暂存角色加入，套用效果时生成 AddCharacter"""
+    _active().stage_character(who, True)
+
+
+def remove_character(who: str) -> None:
+    """在当前缓冲区暂存角色离开，套用效果时生成 RemoveCharacter 并停放数据"""
+    _active().stage_character(who, False)
+
+
+def leaving() -> frozenset[str]:
+    """返回当前读取缓冲区里暂存待移除的角色键集合，供 plan_queue.drain 丢弃同步打断"""
+    ops = _reading().roster_ops
+    if not ops:
+        return frozenset()
+    return frozenset(who for who, on in ops.items() if not on)
+
+
 def forget(cid: int) -> None:
-    """
-    角色从身份表移除时调用：在当前缓冲区记下这个角色，换成效果时丢掉这个角色停放在 roster.offstage 里的数据。
-    在玩家选择里调用时，记下的角色随定下的行动走，行动开始时由 replay 放进那一步的缓冲区
-    Keyword arguments:
-    cid -- 角色id
-    """
+    """记下从身份表移除的角色 id，换成效果时丢掉其停放在 roster.offstage 的数据"""
     _active().forgotten.append(str(cid))
 
 
 @contextmanager
 def based_on(game: core.GameState) -> Iterator[_Buffer]:
-    """
-    以 game 为底开一个缓冲区。with 块里的读写都对着它，调用方用它的 effects() 取出写入换成的效果
-    Keyword arguments:
-    game -- 底
-    Return arguments:
-    Iterator -- 缓冲区
-    """
+    """以 game 为底开一个缓冲区，with 块内读写均对着它，调用方用 effects() 取效果"""
     buffer = _Buffer(game)
     _stack.append(buffer)
     try:
@@ -378,25 +384,14 @@ def picking() -> bool:
 
 
 def open_pick() -> _Buffer:
-    """
-    开玩家选择的缓冲区
-    Return arguments:
-    _Buffer -- 缓冲区，选择结束时交给 close_pick
-    """
+    """开玩家选择的缓冲区，选择结束时交给 close_pick"""
     buffer = _Buffer(None, pick=True)
     _stack.append(buffer)
     return buffer
 
 
 def close_pick(buffer: _Buffer) -> tuple[core.JSON, ...]:
-    """
-    关上选择的缓冲区，交回要随行动走的写入。缓冲区已被丢掉（换了 GameState）时交回空元组
-    Keyword arguments:
-    buffer -- open_pick 开的缓冲区
-    Return arguments:
-    tuple -- 写入，整值替换为 {"who", "key", "old", "new"}，一次操作为 {"who", "key", "op", "operand"}，
-    forget 为 {"forget": 角色键}
-    """
+    """关上选择的缓冲区并返回随行动携带的写入、角色进出与遗忘条目；已被丢掉时返回空元组"""
     if buffer not in _stack:
         return ()
     _stack.remove(buffer)
@@ -404,14 +399,22 @@ def close_pick(buffer: _Buffer) -> tuple[core.JSON, ...]:
 
 
 def replay(carried: Sequence[core.JSON]) -> None:
-    """
-    行动开始时把选择里的写入与 forget 记下的角色放进当前缓冲区。整值替换的 old 与现在读到的值不同时报 RuntimeError
-    Keyword arguments:
-    carried -- close_pick 交回的写入
-    """
+    """行动开始时把选择里的写入、角色进出与遗忘重放到当前缓冲区，基线不符时报 RuntimeError"""
     buffer = _active()
     for item in carried:
         entry = cast(Mapping[str, core.JSON], item)
+        if "join" in entry:
+            who = str(entry["join"])
+            if buffer.has_character(who):
+                raise RuntimeError(f"{who} join does not follow the pick")
+            buffer.stage_character(who, True)
+            continue
+        if "leave" in entry:
+            who = str(entry["leave"])
+            if not buffer.has_character(who):
+                raise RuntimeError(f"{who} leave does not follow the pick")
+            buffer.stage_character(who, False)
+            continue
         if "forget" in entry:
             buffer.forgotten.append(str(entry["forget"]))
             continue
@@ -431,13 +434,7 @@ def _clear() -> None:
 
 @core.input_hook(core.apply_effects)
 def flush(effects: core.Effects) -> tuple[core.Effects]:
-    """
-    这一步唯一一次套用效果之前，把这一步缓冲区里的写入换成效果，并搬动加入或离开花名册的角色的数据
-    Keyword arguments:
-    effects -- 这一步的效果
-    Return arguments:
-    tuple -- 换过之后的效果。每个 (角色, 键) 一个效果，规则拥有的键为 Change，其余为 StateChange
-    """
+    """每步唯一一次套用效果之前，把缓冲区里的写入与角色进出换成效果并搬动离场数据"""
     buffer = _step
     _clear()
     return (buffer.effects(effects),)
@@ -445,54 +442,19 @@ def flush(effects: core.Effects) -> tuple[core.Effects]:
 
 @core.input_hook(core.step_failed)
 def drop_on_failure() -> tuple[()]:
-    """
-    一步出错时（kernel.StepFailed）丢掉这一步缓冲区里的写入
-    Return arguments:
-    tuple -- 空参数
-    """
+    """一步出错时（kernel.StepFailed）丢掉这一步缓冲区里的写入"""
     _clear()
     return ()
 
 
 @core.output_hook(core.reset)
 def drop_on_reset(game: core.GameState) -> core.GameState:
-    """
-    换了 GameState 后（kernel.Reset 的输出钩子）丢掉这一步的缓冲区与玩家选择的缓冲区
-    Keyword arguments:
-    game -- 新的 GameState
-    Return arguments:
-    GameState -- 原样交回
-    """
+    """换了 GameState 后（kernel.Reset 输出钩子）丢掉这一步与玩家选择的缓冲区并原样返回"""
     _clear()
     _stack[:] = [buffer for buffer in _stack if not buffer.pick]
     return game
 
 
 def reconcile(game: core.GameState) -> core.GameState:
-    """
-    Reset 步骤用：roster.offstage 里在花名册上的角色的数据搬进角色数据，身份表里还有的其余角色留在
-    roster.offstage，身份表里没有的角色的数据丢掉。同一个键两处都有时报 RuntimeError
-    Keyword arguments:
-    game -- 换入的状态
-    Return arguments:
-    GameState -- 每个角色的数据只在一处的状态
-    """
-    from Script.Modules.domains import identity
-
-    stored = core.value(game, None, OFFSTAGE)
-    raw = _offstage_map(stored)
-    if not raw:
-        return _ensure_empty_offstage(game, OFFSTAGE, stored)
-    batch = core.StateBatch(game)
-    offstage_mut = _EMPTY_OFFSTAGE.mutate()
-    for who, data in raw.items():
-        if who in game.characters:
-            held = game.characters[who].data
-            if set(held) & set(data):
-                raise RuntimeError(f"{who}'s data is in two places")
-            for key, value in data.items():
-                batch.set_value(who, key, value)
-        elif identity.exists(int(who), game):
-            offstage_mut[who] = core.frozen_data(data)
-    batch.set_value(None, OFFSTAGE, offstage_mut.finish())
-    return batch.finish()
+    """Reset 步骤用：把 roster.offstage 里在编角色数据搬入角色数据并丢弃无身份角色数据"""
+    return _reconcile_offstage(game, OFFSTAGE)

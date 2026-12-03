@@ -4,7 +4,8 @@ save_load 的存档升级
 CURRENT 是本游戏写出 save.json 的版本。STEPS[n] 将版本 n 的 JSON 升到 n + 1。
 STEPS 从版本 1 开始，版本 0 的存档头无标记，kernel_state.read 不跑 STEPS。
 STEPS[2] 为 fill_v2_needs，STEPS[28] 为 drop_v28_medical_staffing，
-STEPS[29] 为 drop_v29_rosters，STEPS[1] 与 STEPS[3] 到 STEPS[27] 为 _identity
+STEPS[29] 为 drop_v29_rosters，STEPS[30] 为 migrate_v30_roster_active，
+STEPS[1] 与 STEPS[3] 到 STEPS[27] 为 _identity
 （原样返回但仍升版本号，令低版本游戏拒读新档）。
 旧存档文件 "1" 的处理函数位于 adopt_legacy 及各领域 adopt 函数。
 本模块经 __all__ 导出 adopt_legacy 公开名供外部按 upgrade.xxx 调用。
@@ -74,9 +75,10 @@ __all__ = [
     "drop_v29_rosters",
     "fill_v0_defaults",
     "fill_v2_needs",
+    "migrate_v30_roster_active",
 ]
 
-CURRENT = 30
+CURRENT = 31
 """ 本游戏写出的 save.json 的版本号 """
 
 
@@ -166,6 +168,70 @@ def drop_v29_rosters(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+V30_ROSTER_ACTIVE = "roster.active"
+""" 版本 30 的存档里在升至版本 31 时迁入 characters 并删去的在编名册全局键 """
+
+
+def migrate_v30_roster_active(data: dict[str, Any]) -> dict[str, Any]:
+    """
+    版本 30 升 31：当存档的 data 字段为字典时，删去 V30_ROSTER_ACTIVE（roster.active）键。
+    若该键为列表且 characters 为字典，则把 roster.active 中尚未进入 characters 的正整数干员补入
+    characters（同步从 roster.offstage 取回停放数据），并把 characters 中不在该名单内的正整数干员
+    移出（非空数据去掉 open 后停放入 roster.offstage），保留 0 号玩家不变。
+    若 data 不是字典，原样返回存档
+    Keyword arguments:
+    data -- 版本 30 的 JSON 对象，原地修改
+    Return arguments:
+    dict -- 版本 31 的 JSON 对象
+    """
+    state = data.get("data")
+    if not isinstance(state, dict):
+        return data
+    raw_active = state.pop(V30_ROSTER_ACTIVE, None)
+    chars = data.get("characters")
+    if not isinstance(raw_active, list) or not isinstance(chars, dict):
+        return data
+    active_ids = sorted(
+        {cid for cid in raw_active if type(cid) is int and cid > 0}
+    )
+    active_keys = {str(cid) for cid in active_ids}
+    clock = data.get("clock", 0)
+    offstage = state.get(working.OFFSTAGE)
+    for cid in active_ids:
+        who = str(cid)
+        if who in chars:
+            continue
+        parked = offstage.pop(who, None) if isinstance(offstage, dict) else None
+        chars[who] = {
+            "action": {
+                "action_id": "kernel.Idle",
+                "action_data": None,
+                "start": clock if type(clock) is int else 0,
+                "duration": 0,
+            },
+            "data": parked if isinstance(parked, dict) else {},
+        }
+    stale = [
+        who
+        for who in list(chars)
+        if who != "0"
+        and who.isascii()
+        and who.isdigit()
+        and who not in active_keys
+    ]
+    for who in stale:
+        entry = chars.pop(who)
+        raw_data = entry.get("data") if isinstance(entry, dict) else None
+        if isinstance(raw_data, dict):
+            kept = {k: v for k, v in raw_data.items() if k != "open"}
+            if kept:
+                if not isinstance(offstage, dict):
+                    offstage = {}
+                    state[working.OFFSTAGE] = offstage
+                offstage[who] = kept
+    return data
+
+
 STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _identity,
     2: fill_v2_needs,
@@ -196,5 +262,6 @@ STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     27: _identity,
     28: drop_v28_medical_staffing,
     29: drop_v29_rosters,
+    30: migrate_v30_roster_active,
 }
 """ 版本 n 到 n + 1 的升级步骤。版本 0 升 1 不是 JSON 步骤，见模块说明 """

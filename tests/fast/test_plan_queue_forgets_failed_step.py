@@ -8,7 +8,6 @@
 from immutables import Map
 
 from Script.Kernel import core
-from Script.Modules.domains import roster
 from Script.Modules.gameplay_resolution import plan_queue
 from tests.fast.kernel_toys import KernelTestCase, Toy
 
@@ -56,9 +55,7 @@ class ForgetOnFailureTest(KernelTestCase):
             }
         )
         core.load((spy.module, plan_queue, toy.module))
-        core.reset_state(
-            core.GameState(0, characters, Map({roster.ACTIVE: (1,)}))
-        )
+        core.reset_state(core.GameState(0, characters))
 
     def interrupts(self) -> list[str]:
         """

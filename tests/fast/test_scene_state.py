@@ -20,7 +20,13 @@ from immutables import Map
 from Script.Core import constant, game_type
 from Script.Design import character_behavior
 from Script.Kernel import core
-from Script.Modules.domains import activity, roster, scene_index, scene_state
+from Script.Modules.domains import (
+    activity,
+    identity,
+    roster,
+    scene_index,
+    scene_state,
+)
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.Test.Static_Check import snapshot
@@ -46,9 +52,8 @@ def _synthetic_indexed_state(
         for cid in range(1, n_npcs + 1):
             activity.set_position(cid, rooms[cid % len(rooms)])
         roster.set_active(range(1, n_npcs + 1), characters={})
-        effects = buf.effects()
-    adds = tuple(core.AddCharacter(str(cid)) for cid in range(n_npcs + 1))
-    state = working.reconcile(core.preview(base, (*adds, *effects)))
+        effects = buf.effects((core.AddCharacter("0"),))
+    state = working.reconcile(core.preview(base, effects))
     return state, [os.sep.join(room) for room in rooms]
 
 
@@ -294,14 +299,21 @@ class SceneStateTest(FastTestCase):
 
         saved_put = working.put
         saved_change = working.change
+        saved_add = working.add_character
+        saved_remove = working.remove_character
 
         def restore_working() -> None:
             working.put = saved_put
             working.change = saved_change
+            working.add_character = saved_add
+            working.remove_character = saved_remove
 
         self.addCleanup(restore_working)
         kernel_project.auto_commit_outside_step(outside_step_keys())
 
+        kernel_data.put(
+            identity.put, identity.Identity(10, name="新干员", sex=1)
+        )
         kernel_data.put(activity.set_position, 10, ROOM)
         roster.add(10)
         self.assertEqual(scene_state.room_of(10), ROOM_PATH)

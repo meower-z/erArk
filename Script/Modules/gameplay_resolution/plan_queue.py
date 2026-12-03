@@ -7,7 +7,7 @@ gameplay_resolution 的计划队列与打断：旧结算代码和内核之间的
 - interrupt 只打断，不排行动：角色在自己的行为结束（actions.wrap_up）时收尾，再按自己的选择接着做。
 - 角色选行动时，PickNextAction 的输入钩子 queue_head 先看队首：有时交回队首的行动，只读不弹；
   行动开始时（starts.behave 的 begin）用 pop 弹出队首。
-- 每一步唯一一次 ApplyEffects 之前，输入钩子 drain 补上这一步里排下的打断，以及在场角色的加入与移除，
+- 每一步唯一一次 ApplyEffects 之前，输入钩子 drain 补上这一步里排下的打断，
   所以排下的打断总在同一步生效，不管事件或开始函数交回了什么。
 除了角色自己的开始与行为结束（actions.wrap_up），别的代码不写角色的当前行为，而是经这里排行动或打断。
 """
@@ -17,7 +17,7 @@ from typing import cast
 
 from Script.Kernel import core
 from Script.Modules.domains import plan
-from Script.Modules.gameplay_resolution import actions, intent
+from Script.Modules.gameplay_resolution import intent, working
 
 FIELD_ROOTS = frozenset({"behavior", "sp_flag", "action_info", "life"})
 """ Intent.fields 的路径可以用的根 """
@@ -281,20 +281,20 @@ def note_actor(act: core.Action) -> tuple[core.Action]:
 @core.input_hook(core.apply_effects)
 def drain(effects: core.Effects) -> tuple[core.Effects]:
     """
-    每一步唯一一次套用效果之前，补上这一步里排下的打断，以及在场角色的加入与移除。
-    不在内核里、这一步被移除或正在开始行动的角色，他的打断作废
+    每一步唯一一次套用效果之前，补上这一步里排下的打断。
+    不在内核里、这一步被移除（含 working 缓冲区暂存离开）或正在开始行动的角色，他的打断作废
     Keyword arguments:
     effects -- 这一步的效果
     Return arguments:
-    tuple -- 补上之后的效果
+    tuple -- 补上打断之后的效果
     """
     global acting
-    roster = roster_changes(effects)
+    if not _pending:
+        acting = None
+        return (effects,)
     removed = {
-        e.who
-        for e in (*effects, *roster)
-        if isinstance(e, core.RemoveCharacter)
-    }
+        e.who for e in effects if isinstance(e, core.RemoveCharacter)
+    } | working.leaving()
     known = core.state().characters
     extra: list[core.Interrupt] = []
     for item in _pending:
@@ -304,32 +304,4 @@ def drain(effects: core.Effects) -> tuple[core.Effects]:
             extra.append(item)
     _pending.clear()
     acting = None
-    return ((*effects, *extra, *roster),)
-
-
-def roster_changes(effects: core.Effects = ()) -> core.Effects:
-    """
-    在场名单（actions.roster）与 state().characters 比出的加入与移除，effects 里已有的不再给
-    Keyword arguments:
-    effects -- 这一步已有的效果
-    Return arguments:
-    Effects -- 新来的角色的 AddCharacter，已不在场的角色的 RemoveCharacter
-    """
-    present = actions.roster()
-    known = core.state().characters
-    given = {
-        e.who
-        for e in effects
-        if isinstance(e, core.AddCharacter | core.RemoveCharacter)
-    }
-    added = [
-        core.AddCharacter(who)
-        for who in present
-        if who not in known and who not in given
-    ]
-    gone = [
-        core.RemoveCharacter(who)
-        for who in known
-        if who not in present and who not in given
-    ]
-    return (*added, *gone)
+    return ((*effects, *extra),) if extra else (effects,)

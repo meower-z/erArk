@@ -179,11 +179,15 @@ class LoadIsResetTest(SlowTestCase):
         """旧存档：内核时钟是存档头的游戏时间，角色是在编名单，全局数据有 ticked 与 settled_day"""
         core = game("Script.Kernel.core")
         actions = game("Script.Modules.gameplay_resolution.actions")
+        roster = game("Script.Modules.domains.roster")
         saved = self.save(old=True)
         self.load()
         loaded = core.state()
         self.assertEqual(loaded.clock, saved.clock)
-        self.assertEqual(set(loaded.characters), set(actions.roster()))
+        self.assertEqual(
+            set(loaded.characters),
+            {actions.PLAYER, *(str(cid) for cid in roster.active(loaded))},
+        )
         self.assertEqual(set(loaded.characters), set(saved.characters))
         self.assertIsInstance(loaded.data.get(actions.TICKED), int)
         self.assertIsInstance(loaded.data.get(actions.SETTLED_DAY), int)

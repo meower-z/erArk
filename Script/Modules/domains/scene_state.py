@@ -3,7 +3,7 @@
 ========================================
 全局键 scene.closed（常量 CLOSED）存放已关门场景的门锁状态，形状为 {场景路径: 1 | 2}，默认值为 {}。
 全局键 scene.index（常量 INDEX）存放地图领域自有的持久化双向房间索引（角色 -> 房间 与 房间 -> 升序在场角色元组），
-仅记录在岛活跃角色（玩家 0 与 roster.active），不含清醒人数等无关状态，由本模块规则 apply 原子维护。
+仅记录在岛活跃角色（玩家 0 与 GameState.characters 中的在编干员），不含清醒人数等无关状态，由本模块规则 apply 原子维护。
 存档时跳过 scene.index（只保存各角色正向位置 activity.position），读档时确定性重建反向索引。
 读函数传入 game 时只读该 GameState，未传入时读当前缓冲区（含尚未套用的写入）。
 """
@@ -220,7 +220,7 @@ def rebuild() -> None:
 
 
 def _has_location_data(game: core.GameState) -> bool:
-    if game.data.get(roster.ACTIVE) or game.data.get(CLOSED):
+    if game.data.get(CLOSED):
         return True
     if any(activity.POSITION in c.data for c in game.characters.values()):
         return True
@@ -247,7 +247,7 @@ def rebuild_state(game: core.GameState) -> core.GameState:
 
 def rebuild_for_decode(game: core.GameState) -> core.GameState:
     """
-    读档解码后的派生索引重建回调：仅在状态包含位置、在编名册或门锁数据时重建 scene.index，
+    读档解码后的派生索引重建回调：仅在状态包含位置或门锁数据时重建 scene.index，
     不含地图数据的最小合成状态原样返回
     Keyword arguments:
     game -- 解码后的基础 GameState
