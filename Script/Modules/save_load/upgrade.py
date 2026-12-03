@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 from Script.Core.num import Num
-from Script.Modules.domains import medical, needs, production
+from Script.Modules.domains import needs, production
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import index
 from Script.Modules.save_load.adopt_legacy import (
@@ -115,6 +115,8 @@ def fill_v2_needs(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+V28_MEDICAL = "base.medical"
+""" 版本 28 的存档里存放医疗部数据的全局键 """
 V28_MEDICAL_STAFFING = (
     "bed_limit",
     "clinic_doctor_ids",
@@ -136,7 +138,7 @@ def drop_v28_medical_staffing(data: dict[str, Any]) -> dict[str, Any]:
     dict -- 版本 29 的 JSON 对象
     """
     state = data.get("data")
-    stored = state.get(medical.KEY) if isinstance(state, dict) else None
+    stored = state.get(V28_MEDICAL) if isinstance(state, dict) else None
     if isinstance(stored, dict):
         for name in V28_MEDICAL_STAFFING:
             stored.pop(name, None)

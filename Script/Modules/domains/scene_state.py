@@ -1,143 +1,145 @@
 """
-场景运行态：门锁状态与持久化双向房间索引
-========================================
+场景运行态：门锁状态与单层持久化反向房间索引
+============================================
 全局键 scene.closed（常量 CLOSED）存放已关门场景的门锁状态，形状为 {场景路径: 1 | 2}，默认值为 {}。
-全局键 scene.index（常量 INDEX）存放地图领域自有的持久化双向房间索引（角色 -> 房间 与 房间 -> 升序在场角色元组），
-仅记录在岛活跃角色（玩家 0 与 GameState.characters 中的在编干员），不含清醒人数等无关状态，由本模块规则 apply 原子维护。
-存档时跳过 scene.index（只保存各角色正向位置 activity.position），读档时确定性重建反向索引。
-读函数传入 game 时只读该 GameState，未传入时读当前缓冲区（含尚未套用的写入）。
+全局键 scene.by_room（常量 BY_ROOM）存放地图领域自有的单层持久化反向房间索引（immutables.Map[str, tuple[int, ...]]），
+仅记录在岛活跃角色（玩家 0 与 GameState.characters 中的在编干员），空房间经 core.DELETE 删键。
+正向位置以 GameState.characters 与 activity.position 为规范源；反向索引由本模块 @core.on_commit 增量维护，
+并经 working.register_derived 登记为不落盘派生键，读档与 Reset 对齐后确定性重建；未提交缓冲区内经只读叠加视图支持写后即读。
 """
 
+import bisect
 import os
 from collections.abc import Iterable, Mapping
 from typing import Any, cast
 
+from immutables import Map
+
 from Script.Core import constant
-from Script.Kernel import core
-from Script.Modules.domains import activity, roster, scene_index
+from Script.Kernel import core, state as kernel_state
+from Script.Modules.domains import activity, roster
 from Script.Modules.gameplay_resolution import working
 
 CLOSED = "scene.closed"
 """ 全局键：已关门场景到门锁状态的映射 """
-INDEX = "scene.index"
-""" 全局键：地图领域持久化双向房间索引（运行态派生，不落盘） """
-
-
-def _fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
-    """
-    双向房间索引的规则折叠函数：按操作原子同步正向与反向映射
-    Keyword arguments:
-    old -- 原索引节点，首次初始化前为 None
-    op -- 操作名（move、join、leave、leave_many、clear_npcs、reset）
-    operand -- 操作数
-    Return arguments:
-    core.JSON -- 更新后的不可变索引节点
-    """
-    current = (
-        scene_index.EMPTY if old is None else cast(scene_index.IndexMap, old)
-    )
-    if op == "move":
-        cid, room = cast(tuple[int, str], operand)
-        return scene_index.move_char(current, cid, room)
-    if op == "join":
-        cid, room = cast(tuple[int, str], operand)
-        return scene_index.set_char(current, cid, room)
-    if op == "leave":
-        return scene_index.remove_char(current, cast(int, operand))
-    if op == "leave_many":
-        updated = current
-        for cid in cast(tuple[int, ...], operand):
-            updated = scene_index.remove_char(updated, cid)
-        return updated
-    if op == "clear_npcs":
-        return scene_index.clear_npcs(current)
-    if op == "reset":
-        pairs = cast(tuple[tuple[int, str], ...], operand)
-        return scene_index.build(pairs)
-    raise ValueError(f"{INDEX} has no op {op}")
-
+BY_ROOM = "scene.by_room"
+""" 全局键：地图领域单层持久化反向房间索引（运行态派生，不落盘） """
 
 working.register(CLOSED, {})
-working.register(INDEX, None, _fold)
+
+type _RoomMap = Mapping[str, tuple[int, ...]]
+type _Overlay = tuple[
+    object,
+    core.GameState | None,
+    tuple[int, ...],
+    _RoomMap | None,
+    dict[str, tuple[int, ...]],
+]
+_overlay: _Overlay = (None, None, (0, 0), None, {})
 
 
-@core.rule(INDEX)
-def apply(game: core.GameState, change: core.Change) -> core.GameState:
-    """
-    scene.index 的所有者规则：把 Change 携带的操作序列折叠到双向房间索引
-    Keyword arguments:
-    game -- 原状态
-    change -- working.flush 产出的 Change，operand 为操作序列
-    Return arguments:
-    core.GameState -- 更新后的状态
-    """
-    old = core.value(game, change.who, INDEX)
-    ops = cast(tuple[core.JSON, ...], change.operand)
-    return core.with_value(
-        game, change.who, INDEX, working.fold_all(INDEX, old, ops)
-    )
+def _add_occupant(occ: tuple[int, ...], cid: int) -> tuple[int, ...]:
+    pos = bisect.bisect_left(occ, cid)
+    if pos < len(occ) and occ[pos] == cid:
+        return occ
+    return (*occ[:pos], cid, *occ[pos:])
+
+
+def _remove_occupant(occ: tuple[int, ...], cid: int) -> tuple[int, ...]:
+    pos = bisect.bisect_left(occ, cid)
+    if pos >= len(occ) or occ[pos] != cid:
+        return occ
+    return (*occ[:pos], *occ[pos + 1 :])
+
+
+def _parse_active_cid(who: str) -> int | None:
+    if who == "0":
+        return 0
+    if who and who[0] != "0" and who.isascii() and who.isdigit():
+        return int(who)
+    return None
+
+
+def _active_ids(game: core.GameState | None = None) -> tuple[int, ...]:
+    return (0, *roster.active_sorted(game))
+
+
+def _active_position(
+    cid: int, game: core.GameState | None
+) -> tuple[str, ...] | None:
+    if cid < 0:
+        return None
+    if cid != 0 and not roster.has(cid, game):
+        return None
+    return activity.position_tuple(cid, game)
+
+
+def _offstage_pos_raw(game: core.GameState, who: str) -> core.JSON:
+    offstage = game.data.get(working.OFFSTAGE)
+    if not isinstance(offstage, Mapping):
+        return None
+    entry = offstage.get(who)
+    return entry.get(activity.POSITION) if isinstance(entry, Mapping) else None
+
+
+def _build_room_dict(
+    game: core.GameState | None,
+) -> dict[str, tuple[int, ...]]:
+    grouped: dict[str, list[int]] = {}
+    for cid in _active_ids(game):
+        room = os.sep.join(activity.position_tuple(cid, game))
+        grouped.setdefault(room, []).append(cid)
+    return {room: tuple(cids) for room, cids in grouped.items()}
+
+
+def _build_by_room(game: core.GameState) -> core.StateData:
+    batch = kernel_state.MapBatch()
+    for room, cids in _build_room_dict(game).items():
+        batch[room] = cids
+    return batch.finish()
+
+
+def _apply_room_delta(
+    base_map: _RoomMap,
+    transitions: Iterable[tuple[int, str | None, str | None]],
+) -> dict[str, tuple[int, ...]]:
+    room_occ: dict[str, tuple[int, ...]] = {}
+    for cid, old_room, new_room in transitions:
+        if old_room == new_room:
+            if new_room is not None:
+                occ = room_occ.get(new_room, base_map.get(new_room, ()))
+                if cid not in occ:
+                    room_occ[new_room] = _add_occupant(occ, cid)
+            continue
+        if old_room is not None:
+            occ = room_occ.get(old_room, base_map.get(old_room, ()))
+            room_occ[old_room] = _remove_occupant(occ, cid)
+        if new_room is not None:
+            occ = room_occ.get(new_room, base_map.get(new_room, ()))
+            room_occ[new_room] = _add_occupant(occ, cid)
+    return room_occ
 
 
 def _closed(game: core.GameState | None) -> Mapping[str, int]:
     return cast(Mapping[str, int], working.get(None, CLOSED, game))
 
 
-def _stored_index(
-    game: core.GameState | None,
-) -> Mapping[str, core.JSON] | None:
-    raw = working.get(None, INDEX, game)
-    if raw is None:
-        return None
-    return cast(Mapping[str, core.JSON], raw)
-
-
-def _active_pairs(
-    game: core.GameState | None = None,
-) -> tuple[tuple[int, str], ...]:
-    active_ids = (0, *roster.active_sorted(game))
-    return tuple(
-        (cid, os.sep.join(activity.position_tuple(cid, game)))
-        for cid in active_ids
-    )
-
-
-def _index_for_read(game: core.GameState | None) -> Mapping[str, core.JSON]:
-    stored = _stored_index(game)
-    if stored is not None:
-        return stored
-    return scene_index.build(_active_pairs(game))
-
-
 def closed(game: core.GameState | None = None) -> dict[str, int]:
-    """
-    返回已关门场景到门锁状态的映射副本
-    Keyword arguments:
-    game -- 给出时只读这个 GameState，省略时读当前缓冲区（含尚未套用的写入）
-    Return arguments:
-    dict[str, int] -- 场景路径到非 0 门锁状态的新字典
-    """
+    """返回已关门场景到门锁状态的映射副本（game 缺省读当前缓冲区）"""
     return dict(_closed(game))
 
 
 def close_flag(path: str, game: core.GameState | None = None) -> int:
-    """
-    读取指定场景的门锁状态，未在表内时返回 0
-    Keyword arguments:
-    path -- 场景路径字符串
-    game -- 给出时只读这个 GameState，省略时读当前缓冲区（含尚未套用的写入）
-    Return arguments:
-    int -- 门锁状态（0 表示未关门，1 表示正常关门，2 表示小隔间关门）
-    """
+    """读取指定场景的门锁状态，未在表内时返回 0（game 缺省读当前缓冲区）"""
     return _closed(game).get(path, 0)
 
 
 def set_close_flag(path: str, value: int) -> None:
     """
-    将指定场景的门锁状态写入当前缓冲区。value 为 0 时移除该场景条目，与当前值相同时不写入。须在一步结算、玩家选择草稿或
-    working 缓冲区内调用
+    将指定场景的门锁状态写入当前缓冲区；value 为 0 时移除条目，与当前值相同时不写入
     Keyword arguments:
     path -- 场景路径字符串
-    value -- 新的门锁状态（0 表示未关门）
+    value -- 新的门锁状态（0 表示未关门，1 表示正常关门，2 表示小隔间关门）
     """
     stored = _closed(None)
     if stored.get(path, 0) == value:
@@ -149,74 +151,128 @@ def set_close_flag(path: str, value: int) -> None:
 
 
 def room_of(cid: int, game: core.GameState | None = None) -> str | None:
-    """
-    查询活跃角色当前所在场景路径，角色不在在编活跃集合中时返回 None
-    Keyword arguments:
-    cid -- 角色 id
-    game -- 给出时只读这个 GameState，省略时读当前缓冲区（含尚未套用的写入）
-    Return arguments:
-    str | None -- 场景路径字符串，不在岛上活跃集合内时返回 None
-    """
-    stored = _stored_index(game)
-    if stored is not None:
-        return scene_index.room_of(stored, cid)
-    if cid != 0 and not roster.has(cid, game):
-        return None
-    return os.sep.join(activity.position_tuple(cid, game))
+    """常数复杂度查询活跃角色所在场景路径，不在活跃集合中时返回 None"""
+    pos = _active_position(cid, game)
+    return None if pos is None else os.sep.join(pos)
 
 
 def in_room(cid: int, path: str, game: core.GameState | None = None) -> bool:
-    """
-    判断活跃角色是否位于指定场景
-    Keyword arguments:
-    cid -- 角色 id
-    path -- 场景路径字符串
-    game -- 给出时只读这个 GameState，省略时读当前缓冲区（含尚未套用的写入）
-    Return arguments:
-    bool -- 角色在岛且位于 path 时返回 True
-    """
+    """判断活跃角色是否位于指定场景"""
     return room_of(cid, game) == path
 
 
 def same_room(
     cid_a: int, cid_b: int, game: core.GameState | None = None
 ) -> bool:
-    """
-    常数复杂度判断两名活跃角色是否位于同一场景，任一角色不在岛上活跃集合内时返回 False
-    Keyword arguments:
-    cid_a -- 角色 A 的 id
-    cid_b -- 角色 B 的 id
-    game -- 给出时只读这个 GameState，省略时读当前缓冲区（含尚未套用的写入）
-    Return arguments:
-    bool -- 两名角色均在岛且位于同一场景时返回 True
-    """
-    stored = _stored_index(game)
-    if stored is not None:
-        room_a = scene_index.room_of(stored, cid_a)
-        if room_a is None:
-            return False
-        return cid_a == cid_b or room_a == scene_index.room_of(stored, cid_b)
-    room_a = room_of(cid_a, game)
-    if room_a is None:
+    """常数复杂度直接比较两名活跃角色的规范位置，仅订阅角色存在性与 activity.position"""
+    pos_a = _active_position(cid_a, game)
+    if pos_a is None:
         return False
-    return cid_a == cid_b or room_a == room_of(cid_b, game)
+    if cid_a == cid_b:
+        return True
+    pos_b = _active_position(cid_b, game)
+    return pos_b is not None and pos_a == pos_b
+
+
+def _occupants_in_state(path: str, game: core.GameState) -> tuple[int, ...]:
+    by_room = core.value(game, None, BY_ROOM)
+    if by_room is not None:
+        return cast(_RoomMap, by_room).get(path, ())
+    return tuple(
+        cid
+        for cid in _active_ids(game)
+        if os.sep.join(activity.position_tuple(cid, game)) == path
+    )
+
+
+def _buffer_overlay(
+    buf: object,
+    base: core.GameState,
+    revs: tuple[int, ...],
+) -> tuple[_RoomMap | None, dict[str, tuple[int, ...]]]:
+    global _overlay
+    if _overlay[0] is buf and _overlay[1] is base and _overlay[2] == revs:
+        return _overlay[3], _overlay[4]
+    pending_pos = working.pending_values(activity.POSITION)
+    pending_ros = working.pending_roster()
+    base_map = cast(_RoomMap | None, core.value(base, None, BY_ROOM))
+    if base_map is None:
+        overrides = _build_room_dict(None)
+    elif not pending_pos and not pending_ros:
+        overrides = {}
+    else:
+        touched = {
+            cid
+            for who in (*pending_pos, *pending_ros)
+            if isinstance(who, str)
+            and (cid := _parse_active_cid(who)) is not None
+        }
+        overrides = _apply_room_delta(
+            base_map,
+            ((cid, room_of(cid, base), room_of(cid)) for cid in touched),
+        )
+    _overlay = (buf, base, revs, base_map, overrides)
+    return base_map, overrides
 
 
 def occupants(path: str, game: core.GameState | None = None) -> tuple[int, ...]:
     """
-    返回当前位于指定场景的升序活跃角色 id 不可变元组（含玩家 0 与在编干员）
+    返回指定场景的升序活跃角色 id 不可变元组（含玩家 0 与在编干员）；
+    触发器读取时仅订阅该房间的细粒度子键槽
     Keyword arguments:
     path -- 场景路径字符串
     game -- 给出时只读这个 GameState，省略时读当前缓冲区（含尚未套用的写入）
     Return arguments:
     tuple[int, ...] -- 该场景内角色 id 的升序不可变元组
     """
-    return scene_index.occupants(_index_for_read(game), path)
+    if game is not None:
+        return _occupants_in_state(path, game)
+    buf, base, revs = working.revision(
+        activity.POSITION, working.ROSTER_REVISION
+    )
+    if revs == (0, 0):
+        return _occupants_in_state(path, base)
+    base_map, overrides = _buffer_overlay(buf, base, revs)
+    if path in overrides:
+        return overrides[path]
+    return base_map.get(path, ()) if base_map is not None else ()
 
 
-def rebuild() -> None:
-    """按当前缓冲区的在编名册与角色位置确定性重建持久化双向房间索引"""
-    working.change(None, INDEX, "reset", _active_pairs(None))
+def _rooms_in_state(cid: int, game: core.GameState) -> tuple[str, ...]:
+    found: set[str] = set()
+    fwd = room_of(cid, game)
+    if fwd is not None:
+        found.add(fwd)
+    raw = core.value(game, None, BY_ROOM)
+    if isinstance(raw, Mapping):
+        for room, occ in raw.items():
+            if isinstance(occ, tuple) and cid in occ:
+                found.add(room)
+    return tuple(sorted(found))
+
+
+def rooms_with(cid: int, game: core.GameState | None = None) -> tuple[str, ...]:
+    """汇总正向位置与反向索引 scene.by_room 中包含角色 cid 的全部场景路径，用于核验无残留"""
+    if game is not None:
+        return _rooms_in_state(cid, game)
+    buf, base, revs = working.revision(
+        activity.POSITION, working.ROSTER_REVISION
+    )
+    if revs == (0, 0):
+        return _rooms_in_state(cid, base)
+    found: set[str] = set()
+    fwd = room_of(cid)
+    if fwd is not None:
+        found.add(fwd)
+    base_map, overrides = _buffer_overlay(buf, base, revs)
+    for room, occ in overrides.items():
+        if cid in occ:
+            found.add(room)
+    if base_map is not None:
+        for room, occ in base_map.items():
+            if room not in overrides and isinstance(occ, tuple) and cid in occ:
+                found.add(room)
+    return tuple(sorted(found))
 
 
 def _has_location_data(game: core.GameState) -> bool:
@@ -234,144 +290,72 @@ def _has_location_data(game: core.GameState) -> bool:
 
 
 def rebuild_state(game: core.GameState) -> core.GameState:
-    """
-    返回基于给定 GameState 正向位置与在编名册重建双向房间索引后的新状态
-    Keyword arguments:
-    game -- 原状态
-    Return arguments:
-    core.GameState -- 带有重建后 scene.index 的状态
-    """
-    rebuilt = scene_index.build(_active_pairs(game))
-    return core.with_value(game, None, INDEX, rebuilt)
+    """返回基于给定 GameState 正向位置与在编名册重建 scene.by_room 后的新状态"""
+    return core.with_value(game, None, BY_ROOM, _build_by_room(game))
 
 
 def rebuild_for_decode(game: core.GameState) -> core.GameState:
-    """
-    读档解码后的派生索引重建回调：仅在状态包含位置或门锁数据时重建 scene.index，
-    不含地图数据的最小合成状态原样返回
-    Keyword arguments:
-    game -- 解码后的基础 GameState
-    Return arguments:
-    core.GameState -- 按需附带重建后 scene.index 的状态
-    """
-    if not _has_location_data(game):
+    """读档解码与 Reset 对齐后的派生索引重建回调，不含地图数据的最小状态原样返回"""
+    if not _has_location_data(game) and BY_ROOM not in game.data:
         return game
     return rebuild_state(game)
 
 
-def sync_position(cid: int, pos: tuple[str, ...]) -> None:
-    """
-    角色位置写入后原子同步双向房间索引；离场角色不入表且不触发写入
-    Keyword arguments:
-    cid -- 角色 id
-    pos -- 新位置坐标元组
-    """
-    stored = _stored_index(None)
-    if stored is None:
-        rebuild()
-        return
-    old_room = scene_index.room_of(stored, cid)
-    if old_room is None:
-        return
-    new_room = os.sep.join(pos)
-    if old_room == new_room:
-        return
-    working.change(None, INDEX, "move", (cid, new_room))
+working.register_derived(BY_ROOM, rebuild_for_decode)
 
 
-def sync_join(cid: int) -> None:
-    """
-    角色加入在编名册后原子写入双向房间索引
-    Keyword arguments:
-    cid -- 新加入的角色 id
-    """
-    stored = _stored_index(None)
-    if stored is None:
-        rebuild()
-        return
-    room = os.sep.join(activity.position_tuple(cid))
-    if scene_index.room_of(stored, cid) == room:
-        return
-    working.change(None, INDEX, "join", (cid, room))
-
-
-def sync_leave(cid: int) -> None:
-    """
-    角色移出在编名册后原子移出双向房间索引（0 号玩家永不移出）
-    Keyword arguments:
-    cid -- 移出的角色 id
-    """
-    if cid <= 0:
-        return
-    stored = _stored_index(None)
-    if stored is None:
-        rebuild()
-        return
-    if scene_index.room_of(stored, cid) is None:
-        return
-    working.change(None, INDEX, "leave", cid)
-
-
-def sync_leave_many(cids: Iterable[int]) -> None:
-    """
-    批量移出在编角色时原子更新双向房间索引
-    Keyword arguments:
-    cids -- 被移出的角色 id 序列
-    """
-    stored = _stored_index(None)
-    if stored is None:
-        rebuild()
-        return
-    leaving = tuple(
+@core.on_commit(
+    char_keys=(activity.POSITION,),
+    global_keys=(working.OFFSTAGE,),
+    roster=True,
+)
+def _maintain_by_room(
+    before: core.GameState,
+    after: core.GameState,
+    delta: core.CommitDelta,
+) -> core.GameState:
+    """提交期增量维护 scene.by_room：按本轮位置与名册差量以 O(k log M) 仅更新受影响房间"""
+    touched = {
         cid
-        for cid in cids
-        if cid > 0 and scene_index.room_of(stored, cid) is not None
+        for who in (
+            *delta.char_keys.get(activity.POSITION, ()),
+            *delta.roster_touched,
+        )
+        if (cid := _parse_active_cid(who)) is not None
+    }
+    if (
+        working.OFFSTAGE in delta.global_keys
+        and "0" not in after.characters
+        and _offstage_pos_raw(before, "0") != _offstage_pos_raw(after, "0")
+    ):
+        touched.add(0)
+    if not touched:
+        return after
+    raw = after.data.get(BY_ROOM)
+    if type(raw) is not Map:
+        return core.with_value(after, None, BY_ROOM, _build_by_room(after))
+    current = cast(_RoomMap, raw)
+    room_occ = _apply_room_delta(
+        current,
+        ((cid, room_of(cid, before), room_of(cid, after)) for cid in touched),
     )
-    if leaving:
-        working.change(None, INDEX, "leave_many", leaving)
-
-
-def sync_clear_npcs() -> None:
-    """清空在编名册时保留 0 号玩家并清除全部干员房间索引"""
-    stored = _stored_index(None)
-    if stored is None:
-        rebuild()
-        return
-    working.change(None, INDEX, "clear_npcs", None)
-
-
-def sync_active_replaced(
-    old_active: tuple[int, ...], new_active: tuple[int, ...]
-) -> None:
-    """
-    整表替换在编名册后按差集原子同步双向房间索引
-    Keyword arguments:
-    old_active -- 替换前的在编干员 id 元组
-    new_active -- 替换后的在编干员 id 元组
-    """
-    stored = _stored_index(None)
-    if stored is None:
-        rebuild()
-        return
-    old_set = set(old_active)
-    new_set = set(new_active)
-    left = tuple(cid for cid in old_active if cid > 0 and cid not in new_set)
-    if left:
-        working.change(None, INDEX, "leave_many", left)
-    for cid in new_active:
-        if cid > 0 and cid not in old_set:
-            room = os.sep.join(activity.position_tuple(cid))
-            working.change(None, INDEX, "join", (cid, room))
+    updates: dict[str, core.JSON | kernel_state._DeleteSentinel] = {}
+    for room, occ in room_occ.items():
+        prev_occ = current.get(room)
+        if occ:
+            if occ != prev_occ:
+                updates[room] = occ
+        elif prev_occ is not None:
+            updates[room] = core.DELETE
+    if not updates:
+        return after
+    return core.with_map_updates(after, None, BY_ROOM, updates)
 
 
 def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
     """
-    读档时导入旧存档的门锁、清理 scene.closed 并重建双向房间索引。
-    先从 loaded_dict 移除 scene_data，若其为字典，将存在于 constant.scene_data 且 close_flag 非 0 的门锁写入
-    scene.closed。
-    不读取旧存档里的场景角色列表，场景内角色由存档中的位置与在编名册确定性重建。
-    随后将 scene.closed 键中的异系统路径分隔符转为当前系统的 os.sep，并剔除不在 constant.scene_data 中的条目。
-    仅在清理结果与原表不同时写回 scene.closed
+    读档时导入旧存档门锁并清理 scene.closed，规范化异系统路径分隔符并剔除无效场景；
+    反向房间索引由 Reset 流程在 reconcile_roster_data 之后经 rebuild_derived 统一重建
     Keyword arguments:
     loaded_dict -- 读档阶段加载的缓存字段字典
     """
@@ -390,4 +374,3 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
             kept[local] = flag
     if kept != stored:
         working.put(None, CLOSED, kept)
-    rebuild()

@@ -151,11 +151,6 @@ def set_active(
         working.remove_character(str(cid))
     for cid in added:
         working.add_character(str(cid))
-    from Script.Modules.domains import scene_state
-
-    scene_state.sync_active_replaced(
-        tuple(sorted(current)), tuple(sorted(target))
-    )
 
 
 def add(cid: int) -> None:
@@ -168,9 +163,6 @@ def add(cid: int) -> None:
     if has(checked):
         return
     working.add_character(str(checked))
-    from Script.Modules.domains import scene_state
-
-    scene_state.sync_join(checked)
 
 
 def remove(cid: int) -> None:
@@ -182,9 +174,6 @@ def remove(cid: int) -> None:
     if not has(cid):
         raise KeyError(cid)
     working.remove_character(str(cid))
-    from Script.Modules.domains import scene_state
-
-    scene_state.sync_leave(cid)
 
 
 def discard(cid: int) -> None:
@@ -196,9 +185,6 @@ def discard(cid: int) -> None:
     if not has(cid):
         return
     working.remove_character(str(cid))
-    from Script.Modules.domains import scene_state
-
-    scene_state.sync_leave(cid)
 
 
 def drop_active(cids: Collection[int]) -> int:
@@ -216,9 +202,6 @@ def drop_active(cids: Collection[int]) -> int:
         return 0
     for cid in leaving:
         working.remove_character(str(cid))
-    from Script.Modules.domains import scene_state
-
-    scene_state.sync_leave_many(leaving)
     return len(leaving)
 
 
@@ -229,9 +212,6 @@ def clear_active() -> None:
         return
     for cid in current:
         working.remove_character(str(cid))
-    from Script.Modules.domains import scene_state
-
-    scene_state.sync_clear_npcs()
 
 
 def forbidden(game: core.GameState | None = None) -> set[int]:

@@ -1,13 +1,11 @@
 # -*- coding: UTF-8 -*-
 """
-场景运行态在内核状态里（scene.closed 与 scene.index）与双向房间索引
-===================================================================
-- 门锁表只存已关门场景，解锁后移除条目，未在表内的场景读出 0。
-- 门锁表经 kernel_state 编解码往返后不变，写出的存档版本等于 upgrade.CURRENT。
-- 双向房间索引 scene.index 存放在地图领域持久化状态中，不写出到存档，读档时确定性重建。
-- scene_state.occupants 按角色 id 升序返回不可变元组；same_room/in_room/room_of 常数复杂度判定。
-- 移动、入离岛、批量替换与离场角色移动均保持正反向索引原子同步，旧 GameState 快照不受影响。
-- 20 人与 200 人规模下，房间查询、同房判定与单角色移动走持久化 HAMT，不扫描名册且不复制未改动房间。
+场景运行态在内核状态里（scene.closed 与 scene.by_room）与单层持久化反向房间索引
+============================================================================
+- 门锁表只存已关门场景，解锁后移除条目，未在表内的场景读出 0，编解码往返不变。
+- 反向索引 scene.by_room 存放单层持久化 Map[str, tuple[int, ...]]，不落盘，读档确定性重建。
+- occupants 按 id 升序返回不可变元组；same_room/in_room/room_of 常数复杂度直接读规范位置。
+- 移动、入离岛与批量替换在缓冲区内写后即读、提交期原子增量维护，旧快照与未改动房间保持共享。
 """
 
 import os
@@ -26,7 +24,6 @@ from Script.Modules.domains import (
     activity,
     identity,
     roster,
-    scene_index,
     scene_state,
 )
 from Script.Modules.gameplay_resolution import working
@@ -47,7 +44,7 @@ CLINIC_PATH = os.sep.join(CLINIC)
 def _synthetic_indexed_state(
     n_npcs: int, rooms: Sequence[tuple[str, ...]]
 ) -> tuple[core.GameState, list[str]]:
-    """构造含玩家 0 与 n_npcs 名活跃干员并已建立 scene.index 的合成 GameState"""
+    """构造含玩家 0 与 n_npcs 名活跃干员并已建立 scene.by_room 的合成 GameState"""
     base = core.GameState(0, core.EMPTY_CHARACTERS, core.EMPTY_DATA)
     with working.based_on(base) as buf:
         activity.set_position(0, rooms[0])
@@ -79,31 +76,20 @@ class SceneStateTest(FastTestCase):
         self.assertEqual(scene_state.closed(), {})
 
     def test_close_flag_and_reverse_index_codec_contract(self) -> None:
-        """存档只保存门锁与正向位置，不写出 scene.index；读档忽略磁盘脏索引并确定性重建"""
+        """存档只保存门锁与正向位置，不写出 scene.by_room；读档忽略磁盘脏索引并确定性重建"""
         kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 2)
-        self.assertIn(scene_state.INDEX, core.state().data)
+        self.assertIn(scene_state.BY_ROOM, core.state().data)
         encoded = kernel_state.encode(core.state())
         self.assertEqual(encoded["version"], upgrade.CURRENT)
-        self.assertNotIn(scene_state.INDEX, encoded["data"])
+        self.assertNotIn(scene_state.BY_ROOM, encoded["data"])
 
-        encoded["data"][scene_state.INDEX] = {
-            "by_char": {"999": "脏路径"},
-            "by_room": {"脏路径": [999]},
-        }
+        encoded["data"][scene_state.BY_ROOM] = {"脏路径": [999]}
         decoded = kernel_state.decode(encoded, tagged=True)
         self.assertEqual(scene_state.close_flag(ROOM_PATH, decoded), 2)
-        self.assertIn(scene_state.INDEX, decoded.data)
+        self.assertIn(scene_state.BY_ROOM, decoded.data)
         self.assertEqual(
-            decoded.data[scene_state.INDEX],
-            core.state().data[scene_state.INDEX],
-        )
-        self.assertEqual(
-            scene_index.build(
-                ((1, ROOM_PATH), (3, ROOM_PATH), (0, CORRIDOR_PATH))
-            ),
-            scene_index.build(
-                ((0, CORRIDOR_PATH), (3, ROOM_PATH), (1, ROOM_PATH))
-            ),
+            decoded.data[scene_state.BY_ROOM],
+            core.state().data[scene_state.BY_ROOM],
         )
         self.assertEqual(scene_state.occupants(ROOM_PATH, decoded), (1, 3))
         self.assertEqual(scene_state.occupants(CORRIDOR_PATH, decoded), (0, 2))
@@ -192,16 +178,14 @@ class SceneStateTest(FastTestCase):
     def test_scaling_20_vs_200_stays_sublinear_with_zero_full_scans(
         self,
     ) -> None:
-        """20 人与 200 人规模下查询不扫描名册，双向表持久化存储且未改动房间共享原元组引用"""
+        """20 人与 200 人规模下查询不扫描名册，单层反向表持久化存储且未改动房间共享原元组引用"""
         rooms = [(f"区{i // 10}", f"房{i}") for i in range(40)]
         for n_npcs in (20, 200):
             state, paths = _synthetic_indexed_state(n_npcs, rooms)
             before_idx = cast(
-                Mapping[str, core.JSON], state.data[scene_state.INDEX]
+                Mapping[str, core.JSON], state.data[scene_state.BY_ROOM]
             )
             self.assertIsInstance(before_idx, Map)
-            self.assertIsInstance(before_idx["by_char"], Map)
-            self.assertIsInstance(before_idx["by_room"], Map)
             untouched_occ = scene_state.occupants(paths[0], state)
             with (
                 mock.patch.object(
@@ -218,6 +202,11 @@ class SceneStateTest(FastTestCase):
                 occ = scene_state.occupants(paths[0], state)
                 self.assertIs(occ, untouched_occ)
                 self.assertIn(0, occ)
+            with mock.patch.object(
+                roster,
+                "active_sorted",
+                side_effect=AssertionError("unexpected roster scan"),
+            ):
                 self.assertTrue(scene_state.same_room(0, 0, state))
                 self.assertFalse(scene_state.same_room(0, 1, state))
                 self.assertTrue(scene_state.in_room(1, paths[1], state))
@@ -227,10 +216,9 @@ class SceneStateTest(FastTestCase):
                 eff = buf.effects()
             moved = core.preview(state, eff)
             after_idx = cast(
-                Mapping[str, core.JSON], moved.data[scene_state.INDEX]
+                Mapping[str, core.JSON], moved.data[scene_state.BY_ROOM]
             )
-            self.assertIsInstance(after_idx["by_char"], Map)
-            self.assertIsInstance(after_idx["by_room"], Map)
+            self.assertIsInstance(after_idx, Map)
             self.assertNotIn(1, scene_state.occupants(paths[1], moved))
             self.assertIn(1, scene_state.occupants(paths[2], moved))
             self.assertEqual(scene_state.room_of(1, moved), paths[2])
@@ -381,16 +369,16 @@ class SceneStateTest(FastTestCase):
             with self.assertRaises(RuntimeError):
                 activity.set_position(1, CLINIC)
 
-        no_index_data = core.state().data.delete(scene_state.INDEX)
+        no_index_data = core.state().data.delete(scene_state.BY_ROOM)
         core.reset_state(
             core.GameState(
                 core.state().clock, core.state().characters, no_index_data
             )
         )
-        self.assertNotIn(scene_state.INDEX, core.state().data)
+        self.assertNotIn(scene_state.BY_ROOM, core.state().data)
         kernel_data.put(activity.set_position, 12, CLINIC)
         roster.add(12)
-        self.assertIn(scene_state.INDEX, core.state().data)
+        self.assertIn(scene_state.BY_ROOM, core.state().data)
         self.assertEqual(scene_state.occupants(CLINIC_PATH), (12,))
         self.assertEqual(scene_state.occupants(ROOM_PATH), (1,))
         self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0, 10))

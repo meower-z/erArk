@@ -269,12 +269,8 @@ def position(cid: int, game: core.GameState | None = None) -> list[str]:
 
 
 def set_position(cid: int, value: Iterable[str]) -> None:
-    """把角色所在场景的坐标换成 value，写进当前缓冲区并原子同步双向房间索引"""
-    pos = tuple(value)
-    working.put(str(cid), POSITION, pos)
-    from Script.Modules.domains import scene_state
-
-    scene_state.sync_position(cid, pos)
+    """把角色所在场景的坐标换成 value，写进当前缓冲区"""
+    working.put(str(cid), POSITION, tuple(value))
 
 
 _target_as: dict[int, int] = {}

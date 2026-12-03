@@ -9,7 +9,7 @@ kitchen、commission、location、visitor、recruit、official、diplomacy、dor
 country、modes、bookmarks、achievement、history、plan、entertainment、tallies、fridge、prison、
 education、maintenance、physical_exam、flags、action_info、player_ability、player_collection、roster、
 npc_template、growth、status、inventory、wardrobe、body_manage、h_meters、h_state、dirty、hypnosis、
-first_record、relations、chara_life、chara_profile、activity、identity 与 scene_state 排在最内，不挂钩子。
+first_record、relations、chara_life、chara_profile、activity、identity 与 scene_state 排在最内，其中 scene_state 经 on_commit 维护派生索引。
 它们登记 working 的键：medical、power、facility、official、plan 与 education 各三个，needs、
 warehouse、commission、recruit、library、playthrough、entertainment、prison、roster、inventory、
 h_meters 与 first_record 各两个，abilities、modes、history 与 chara_profile 各四个，economy 与 physical_exam 各七个，
@@ -25,7 +25,7 @@ tk_ui 的 orders 排在 player_hook 与 working 之间，在 StartAction 与 ker
 ApplyEffects 上由外到内是 plan_queue、cloth_see、working。plan_queue.drain 读取 working 暂存离开以丢弃
 同步打断，cloth_see.look 把看见的内衣写进这一步的缓冲区，working.flush 最后把暂存写入与角色进出换成效果。
 save_load 的 settings 在 kernel.Reset 上的输出钩子在每次换 GameState 后再装一次全局设置。
-save_load 的 reset 排在最外，其输入钩子最先按原因运行读档、新周目、新游戏步骤；加载时登记派生全局键。
+save_load 的 reset 排在最外，其输入钩子最先按原因运行读档、新周目、新游戏步骤。
 """
 
 from types import ModuleType
@@ -34,8 +34,6 @@ from Script.Modules.backend_load_order import (
     INNER_BACKEND_ORDER,
     OUTER_BACKEND_ORDER,
 )
-from Script.Modules.domains import scene_state
-from Script.Modules.save_load import kernel_state
 from Script.Modules.tk_ui import (
     born_callbacks,
     callbacks,
@@ -60,5 +58,3 @@ LOAD_ORDER: tuple[ModuleType, ...] = (
     *OUTER_BACKEND_ORDER,
 )
 """ 由内到外的模块文件 """
-
-kernel_state.register_derived(scene_state.INDEX, scene_state.rebuild_for_decode)
