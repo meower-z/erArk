@@ -9,6 +9,12 @@
 
 from Script.Config import game_config, normal_config
 from Script.Core import constant
+from Script.Core.premise_compile import (
+    PREMISE_KIND_CVP,
+    PREMISE_KIND_NORMAL,
+    CompiledPremises,
+    compile_premises,
+)
 from Script.Design import child_stage_gate, handle_premise
 from Script.Modules.domains import modes
 
@@ -54,12 +60,27 @@ def judge_single_instruct_filter(
             filter_judge = False
     if filter_judge:
         premise_judge = True
-        if instruct_id in constant.instruct_premise_data:
-            for premise in sorted(constant.instruct_premise_data[instruct_id]):
+        raw_premises = constant.instruct_premise_data.get(instruct_id)
+        if raw_premises:
+            compiled = (
+                raw_premises
+                if type(raw_premises) is CompiledPremises
+                else compile_premises(raw_premises)
+            )
+            registry = constant.handle_premise_data
+            reg_version = getattr(registry, "version", -1)
+            cvp_eval = handle_premise.handle_comprehensive_value_premise
+            items = (
+                compiled._bound_items
+                if reg_version >= 0 and compiled._bound_version == reg_version
+                else compiled.resolve(registry)
+            )
+            for item in items:
+                premise = item.name
                 if (
-                    not use_type_filter_flag
+                    premise == "t_npc_not_active_h"
+                    and not use_type_filter_flag
                     and handle_premise.handle_t_npc_active_h(0)
-                    and premise == "t_npc_not_active_h"
                 ):
                     continue
                 if premise in now_premise_data:
@@ -67,14 +88,20 @@ def judge_single_instruct_filter(
                         continue
                     premise_judge = False
                     break
-                elif skip_h_judge and premise == "is_h":
+                if skip_h_judge and premise == "is_h":
                     now_premise_data[premise] = 1
                 elif skip_not_h_judge and premise == "not_h":
                     now_premise_data[premise] = 1
                 else:
-                    now_premise_value = handle_premise.handle_premise(
-                        premise, 0
-                    )
+                    if item.kind == PREMISE_KIND_NORMAL:
+                        handler = item.handler
+                        now_premise_value = (
+                            handler(0) if handler is not None else 0
+                        )
+                    elif item.kind == PREMISE_KIND_CVP:
+                        now_premise_value = cvp_eval(0, item.cvp_parts)
+                    else:
+                        now_premise_value = 0
                     now_premise_data[premise] = now_premise_value
                     if not now_premise_value:
                         premise_judge = False

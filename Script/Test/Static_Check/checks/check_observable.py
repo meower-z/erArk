@@ -715,7 +715,7 @@ def check_observable_16() -> list[CheckFailure]:
             continue
         scene = _scene(activity.position(cid))
         tags = getattr(scene, "scene_tag", None) if scene is not None else None
-        if not isinstance(tags, (list, set, tuple)):
+        if not isinstance(tags, (list, set, frozenset, tuple)):
             continue
         if expected not in tags:
             bad.append(cid)

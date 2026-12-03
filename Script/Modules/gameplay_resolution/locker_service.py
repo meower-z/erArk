@@ -146,7 +146,9 @@ def has_part(npc_ids: Iterable[int], locker_type: int, part: int) -> bool:
 
 
 def steal_all(
-    npc_ids: Iterable[int], scene_tag: list[str], part: int
+    npc_ids: Iterable[int],
+    scene_tag: list[str] | frozenset[str],
+    part: int,
 ) -> tuple[Stolen, ...]:
     """
     按给定顺序批量偷取多位干员在当前场景衣柜指定部位的全部衣物并写入缓冲。

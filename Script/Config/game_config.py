@@ -3,7 +3,7 @@
 import os
 from collections.abc import Callable, Collection
 from Script.Config import config_def
-from Script.Core import json_handle, get_text, game_type
+from Script.Core import json_handle, get_text, game_type, premise_compile
 
 data_path = os.path.join("data", "data.json")
 """ 原始json数据文件路径 """
@@ -47,9 +47,13 @@ config_behavior_effect: dict[int, config_def.Behavior_Effect] = {}
 """ 行为结算器配置 """
 config_behavior_effect_data: dict[str, list] = {}
 """ 行为所包含的结算器id数据 """
-config_behavior_must_settle_cid_list: list[str] = []
+config_behavior_must_settle_cid_list: premise_compile.OrderedFrozenSet = (
+    premise_compile.OrderedFrozenSet()
+)
 """ 必须计算的行为的cid集合 """
-config_behavior_must_show_cid_list: list[str] = []
+config_behavior_must_show_cid_list: premise_compile.OrderedFrozenSet = (
+    premise_compile.OrderedFrozenSet()
+)
 """ 必须显示的行为的cid集合 """
 config_book: dict[int, config_def.Book] = {}
 """ 书籍配表数据 """
@@ -75,13 +79,6 @@ config_character_state_level: dict[int, config_def.Character_State_Level] = {}
 """ 角色状态等级配置 """
 config_pleasure_relations: dict[int, config_def.Pleasure_Relations] = {}
 """ 快感关系配置数据 """
-# config_clothing_suit: Dict[int, config_def.ClothingSuit] = {}
-# """ 衣服套装配置列表 """
-# config_clothing_suit_data: Dict[int, Dict[int, Set]] = {}
-# """
-# 衣服套装搭配数据
-# 套装编号:性别id:服装集合
-# """
 config_clothing_tem: dict[int, config_def.ClothingTem] = {}
 """ 服装模板配置数据 """
 config_clothing_type: dict[int, config_def.ClothingType] = {}
@@ -248,6 +245,12 @@ config_talent_gain_data: dict[int, config_def.TalentGain] = {}
 获得素质_素质排列数据
 素质id:条目内容
 """
+config_talent_gain_by_type: dict[
+    int, tuple[tuple[config_def.TalentGain, tuple[str, ...]], ...]
+] = {}
+""" 按获得类型索引的素质获得配置，含预拆分条件元组 """
+config_talent_gain_by_talent: dict[int, tuple[config_def.TalentGain, ...]] = {}
+""" 按目标素质id索引的素质获得配置 """
 config_mark_up_data: dict[int, config_def.Mark_Up] = {}
 """ 刻印升级数据 """
 config_mark_up_data_by_ability: dict[int, dict] = {}
@@ -282,6 +285,8 @@ config_solar_period: dict[int, config_def.SolarPeriod] = {}
 """ 节气配置数据 """
 config_behavior: dict[str, config_def.Behavior_Data] = {}
 """ 角色行为数据 """
+config_behavior_tags: dict[str, frozenset[str]] = {}
+""" 角色行为标签集合，行为英文名:不可变标签集合 """
 config_behavior_id_list_of_group_sex_body_part: dict[str, list] = {}
 """ 群交时身体部位占用所对应的的行为id列表 """
 config_behavior_by_str: dict[str, config_def.Behavior_Data] = {}
@@ -294,9 +299,9 @@ config_talk_data: dict[str, set] = {}
 """ 角色行为对应口上集合 状态id:口上id列表 """
 config_talk_data_by_chara_adv: dict[str, dict] = {}
 """ 角色行为对应口上集合再根据角色adv分类 状态id:角色adv:口上id列表 """
-# config_talk_premise: Dict[int, config_def.TalkPremise] = {}
-# """ 口上前提配置 """
-config_talk_premise_data: dict[str, set] = {}
+config_talk_premise_data: dict[
+    str, premise_compile.CompiledPremises | set[str]
+] = {}
 """ 口上前提配置数据 """
 config_talk_common_data: dict[str, config_def.Talk_Common] = {}
 """ 通用口上配置数据 """
@@ -306,11 +311,17 @@ config_talk_common_cid_list_by_part: dict[str, dict] = {}
 """ 根据分段的部分类型获取的通用口上cid集合 """
 config_talk_common_action_part_type_set: set[str] = set()
 """ 动作类分段通用口上的类型名集合（即action_part_*，用于区分部位短词body_part_*） """
-config_talk_common_premise_data: dict[str, set] = {}
+config_talk_common_premise_data: dict[
+    str, premise_compile.CompiledPremises | set[str]
+] = {}
 """ 通用口上前提配置数据 """
 config_target: dict[str, config_def.Target] = {}
 """ 目标配置数据 """
-config_target_premise_data: dict[str, set] = {}
+config_target_keys: list[str] = []
+""" 目标配置键的预构建列表 """
+config_target_premise_data: dict[
+    str, premise_compile.CompiledPremises | set[str]
+] = {}
 """ 目标前提配置数据 """
 config_target_type_index: dict[int, list] = {}
 """ 目标配置数据的种类索引 """
@@ -639,14 +650,27 @@ def load_ability_up_data() -> None:
 
 
 def load_talent_gain_data() -> None:
-    """载入获得素质数据"""
-    now_data = config_data["TalentGain"]
-    translate_data(now_data)
-    for tem_data in now_data["data"]:
+    """载入获得素质数据并基于按 cid 去重后的配置建立获得类型与目标素质索引。"""
+    translate_data(config_data["TalentGain"])
+    config_talent_gain.clear()
+    config_talent_gain_data.clear()
+    for tem_data in config_data["TalentGain"]["data"]:
         now_tem = config_def.TalentGain()
         now_tem.__dict__ = tem_data
         config_talent_gain[now_tem.cid] = now_tem
-        config_talent_gain_data[now_tem.talent_id] = now_tem
+    by_type: dict[int, list[tuple[config_def.TalentGain, tuple[str, ...]]]] = {}
+    by_talent: dict[int, list[config_def.TalentGain]] = {}
+    for row in config_talent_gain.values():
+        config_talent_gain_data[row.talent_id] = row
+        by_talent.setdefault(row.talent_id, []).append(row)
+        if row.gain_type != 1:
+            need = premise_compile.split_gain_need(row.gain_need)
+            by_type.setdefault(row.gain_type, []).append((row, need))
+    config_talent_gain_by_type.clear()
+    config_talent_gain_by_type.update((k, tuple(v)) for k, v in by_type.items())
+    config_talent_gain_by_talent.clear()
+    for k, v in by_talent.items():
+        config_talent_gain_by_talent[k] = tuple(v)
 
 
 def load_mark_up_data() -> None:
@@ -899,45 +923,36 @@ def load_bar_data() -> None:
 
 def load_behavior_effect_data() -> None:
     """载入行为结算器配置"""
+    global config_behavior_must_settle_cid_list
+    global config_behavior_must_show_cid_list
     now_data = config_data["Behavior_Effect"]
     translate_data(now_data)
+    must_settle: list[str] = []
+    must_show: list[str] = []
     for tem_data in now_data["data"]:
         now_tem = config_def.Behavior_Effect()
         now_tem.__dict__ = tem_data
         config_behavior_effect[now_tem.cid] = now_tem
-        config_behavior_effect_data.setdefault(now_tem.behavior_id, [])
-        # config_behavior_effect_data[now_tem.behavior_id].add(now_tem.effect_id)
-
-        if " - " not in now_tem.effect_id:
-            # 如果now_tem.effect_id是数字，则转为int
-            if now_tem.effect_id.isdigit():
-                config_behavior_effect_data[now_tem.behavior_id].append(
-                    int(now_tem.effect_id)
-                )
-            # 否则是字符串，直接添加
-            else:
-                config_behavior_effect_data[now_tem.behavior_id].append(
-                    now_tem.effect_id
-                )
-        else:
-            effect_list = now_tem.effect_id.split(" - ")
-            for effect in effect_list:
-                # 如果effect是数字，则转为int
-                if effect.isdigit():
-                    config_behavior_effect_data[now_tem.behavior_id].append(
-                        int(effect)
-                    )
-                # 否则是字符串，直接添加
-                else:
-                    config_behavior_effect_data[now_tem.behavior_id].append(
-                        effect
-                    )
-        # 如果行为结算器中包含997效果，则将该行为id存入必须计算行为集合
-        if 997 in config_behavior_effect_data[now_tem.behavior_id]:
-            config_behavior_must_settle_cid_list.append(now_tem.behavior_id)
-        # 如果行为结算器中包含998效果，则将该行为id存入必须展示行为集合
-        if 998 in config_behavior_effect_data[now_tem.behavior_id]:
-            config_behavior_must_show_cid_list.append(now_tem.behavior_id)
+        effects = config_behavior_effect_data.setdefault(
+            now_tem.behavior_id, []
+        )
+        raw_effects = (
+            now_tem.effect_id.split(" - ")
+            if " - " in now_tem.effect_id
+            else (now_tem.effect_id,)
+        )
+        for effect in raw_effects:
+            effects.append(int(effect) if effect.isdigit() else effect)
+        if 997 in effects:
+            must_settle.append(now_tem.behavior_id)
+        if 998 in effects:
+            must_show.append(now_tem.behavior_id)
+    config_behavior_must_settle_cid_list = premise_compile.OrderedFrozenSet(
+        must_settle
+    )
+    config_behavior_must_show_cid_list = premise_compile.OrderedFrozenSet(
+        must_show
+    )
 
 
 def load_book_data() -> None:
@@ -1513,23 +1528,18 @@ def load_behavior() -> None:
         now_tem = config_def.Behavior_Data()
         now_tem.__dict__ = tem_data
         config_behavior[now_tem.en_name] = now_tem
-        # 以英文名为键的数据
         config_behavior_by_str[now_tem.en_name] = now_tem
         config_behavior_by_cid[now_tem.cid] = now_tem
-        # 拆解tag为列表
-        tag_list = now_tem.tag.split("|")
-        if not len(tag_list):
+        tag_list = now_tem.tag.split("|") if now_tem.tag else []
+        tag_set = frozenset(tag_list)
+        config_behavior_tags[now_tem.en_name] = tag_set
+        if not tag_set:
             continue
-        # 以tag为键，存储对应的状态id列表
-        for tag_name in ["插入", "侍奉", "口", "手", "肛", "道具"]:
-            if tag_name in tag_list:
+        for tag_name in ("插入", "侍奉", "口", "手", "肛", "道具"):
+            if tag_name in tag_set:
                 config_behavior_id_list_of_group_sex_body_part.setdefault(
                     tag_name, []
-                )
-                config_behavior_id_list_of_group_sex_body_part[tag_name].append(
-                    now_tem.en_name
-                )
-                # 每个状态仅存进一个组中
+                ).append(now_tem.en_name)
                 break
 
 
@@ -1565,14 +1575,12 @@ def load_talk() -> None:
         config_talk_data_by_chara_adv[now_tem.behavior_id][int(now_tem.adv_id)].setdefault(now_tem.version, [])  # type: ignore[attr-defined]
         config_talk_data_by_chara_adv[now_tem.behavior_id][int(now_tem.adv_id)][now_tem.version].append(now_tem.cid)  # type: ignore[attr-defined]
 
-        config_talk_premise_data.setdefault(now_tem.cid, set())
-        # print(f"debug now_tem.context = {now_tem.context}")
-        if "&" not in now_tem.premise:
-            config_talk_premise_data[now_tem.cid].add(now_tem.premise)
-        else:
-            premise_list = now_tem.premise.split("&")
-            for premise in premise_list:
-                config_talk_premise_data[now_tem.cid].add(premise)
+        existing_talk_premises = config_talk_premise_data.get(now_tem.cid)
+        config_talk_premise_data[now_tem.cid] = (
+            premise_compile.merge_premise_str(
+                existing_talk_premises, now_tem.premise, "&"
+            )
+        )
 
 
 def load_talk_common() -> None:
@@ -1604,49 +1612,40 @@ def load_talk_common() -> None:
         config_talk_common_cid_list_by_type.setdefault(real_type_id, [])
         config_talk_common_cid_list_by_type[real_type_id].append(now_tem.cid)
 
-        config_talk_common_premise_data.setdefault(now_tem.cid, set())
-        if "&" not in now_tem.premise:
-            config_talk_common_premise_data[now_tem.cid].add(now_tem.premise)
-        else:
-            premise_list = now_tem.premise.split("&")
-            for premise in premise_list:
-                config_talk_common_premise_data[now_tem.cid].add(premise)
-
-
-# def load_talk_premise():
-#     """载入口上前提配置"""
-#     now_data = config_data["TalkPremise"]
-#     translate_data(now_data)
-#     for tem_data in now_data["data"]:
-#         now_tem = config_def.TalkPremise()
-#         now_tem.__dict__ = tem_data
-#         config_talk_premise[now_tem.cid] = now_tem
-#         config_talk_premise_data.setdefault(now_tem.talk_id, set())
-#         config_talk_premise_data[now_tem.talk_id].add(now_tem.premise)
+        existing_common_premises = config_talk_common_premise_data.get(
+            now_tem.cid
+        )
+        config_talk_common_premise_data[now_tem.cid] = (
+            premise_compile.merge_premise_str(
+                existing_common_premises, now_tem.premise, "&"
+            )
+        )
 
 
 def load_target() -> None:
-    """载入目标配置"""
+    """载入目标配置并预编译目标前提集合。"""
+    global config_target_keys
     now_data = config_data["Target"]
     translate_data(now_data)
     for tem_data in now_data["data"]:
         now_tem = config_def.Target()
         now_tem.__dict__ = tem_data
         config_target[now_tem.cid] = now_tem
-
-        # 目标前提数据
-        config_target_premise_data.setdefault(now_tem.cid, set())
+        existing_target_premises = config_target_premise_data.get(now_tem.cid)
         if len(now_tem.premise_id):
-            if "|" not in now_tem.premise_id:
-                config_target_premise_data[now_tem.cid].add(now_tem.premise_id)
-            else:
-                premise_list = now_tem.premise_id.split("|")
-                for premise_id in premise_list:
-                    config_target_premise_data[now_tem.cid].add(premise_id)
-
-        # 目标种类数据
-        config_target_type_index.setdefault(now_tem.type, list())
-        config_target_type_index[now_tem.type].append(now_tem.cid)
+            config_target_premise_data[now_tem.cid] = (
+                premise_compile.merge_premise_str(
+                    existing_target_premises, now_tem.premise_id, "|"
+                )
+            )
+        elif existing_target_premises is None:
+            config_target_premise_data[now_tem.cid] = (
+                premise_compile.EMPTY_COMPILED_PREMISES
+            )
+        config_target_type_index.setdefault(now_tem.type, []).append(
+            now_tem.cid
+        )
+    config_target_keys = list(config_target.keys())
 
 
 def load_target_type() -> None:

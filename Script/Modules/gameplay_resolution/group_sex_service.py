@@ -205,7 +205,11 @@ def get_status_id_list_from_group_sex_body_part(body_part: str) -> list[str]:
             )
             if filter_judge:
                 status_data = game_config.config_behavior[status_id]
-                status_tag_list = status_data.tag.split("|")
+                status_tag_list = game_config.config_behavior_tags.get(
+                    status_id
+                )
+                if status_tag_list is None:
+                    status_tag_list = frozenset(status_data.tag.split("|"))
                 if activity.target(0) != 0:
                     target_id = activity.target(0)
                     if virgin_break_gate.takes_kept_virginity(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import FunctionType
-from Script.Core import get_text
+from Script.Core import get_text, premise_compile
 
 # 下面写成「名字 as 名字」的导入供其他模块经本包使用。同名别名表明这些导入是有意留下的，不是未用的导入。
 from Script.Core.constant.CharacterStatus import (
@@ -215,7 +215,9 @@ class SexInstructSubType:
 #         i += 1
 
 
-handle_premise_data: dict[str, Callable[[int], float]] = {}
+handle_premise_data: dict[str, Callable[[int], float]] = (
+    premise_compile.PremiseRegistry()
+)
 """ 前提处理数据 """
 handle_instruct_data: dict[str, Callable[..., object]] = {}
 """ 指令处理数据（键为指令id字符串） """
@@ -231,7 +233,9 @@ instruct_sub_type_data: dict[str, int] = {}
 """ 指令的子类型数据，指令id:子类id """
 behavior_id_to_instruct_id: dict[str, str] = {}
 """ 从状态id获取指令id，状态id:指令id """
-instruct_premise_data: dict[str, set] = {}
+instruct_premise_data: dict[
+    str, premise_compile.CompiledPremises | set[str]
+] = {}
 """ 指令显示的所需前提集合 """
 
 handle_state_machine_data: dict[int, Callable[..., object]] = {}
@@ -286,15 +290,17 @@ ban_NPC_adv_set: set[int] = {
 }
 """ 无法直接招募到的NPC的干员编号（AdvNpc） """
 
-special_end_H_list = [
-    Behavior.H_INTERRUPT,
-    Behavior.H_HP_0,
-    Behavior.T_H_HP_0,
-    Behavior.GROUP_SEX_PL_HP_0_END,
-    Behavior.HYPNOSIS_CANCEL,
-    Behavior.TIME_STOP_OFF,
-]
-""" 意外中断H的行为id列表 """
+special_end_H_list: frozenset[str] = frozenset(
+    (
+        Behavior.H_INTERRUPT,
+        Behavior.H_HP_0,
+        Behavior.T_H_HP_0,
+        Behavior.GROUP_SEX_PL_HP_0_END,
+        Behavior.HYPNOSIS_CANCEL,
+        Behavior.TIME_STOP_OFF,
+    )
+)
+""" 意外中断H的行为id集合 """
 
 chat_ai_model_list = [
     "gpt-3.5-turbo",

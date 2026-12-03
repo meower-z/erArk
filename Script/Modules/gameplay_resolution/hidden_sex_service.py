@@ -182,14 +182,15 @@ def settle_hidden_value_by_action(
         mode_adjust = 0.5
     if now_intensity == 0:
         now_intensity = 1
-        tag_list = behavior_data.tag.split("|")
-        for tag in tag_list:
-            if tag == "道具":
-                now_intensity = max(4, now_intensity)
-            elif tag == "插入":
-                now_intensity = max(3, now_intensity)
-            elif tag == "侍奉":
-                now_intensity = max(2, now_intensity)
+        tag_set = game_config.config_behavior_tags.get(now_behavior_id)
+        if tag_set is None:
+            tag_set = frozenset(behavior_data.tag.split("|"))
+        if "道具" in tag_set:
+            now_intensity = 4
+        elif "插入" in tag_set:
+            now_intensity = 3
+        elif "侍奉" in tag_set:
+            now_intensity = 2
     now_ability_lv = abilities.ability(character_id)[90]
     abi_adjust = handle_ability.get_ability_adjust(now_ability_lv)
     scene_path_str = map_handle.get_map_system_path_str_for_list(

@@ -10,6 +10,7 @@ from types import FunctionType
 from Script.Core import constant, game_type, get_text
 from Script.Core import value_handle
 from Script.Design import map_handle, handle_premise, talk_image
+from Script.Design.handle_premise import compiled_eval
 from Script.Config import normal_config, game_config
 from Script.Design import game_time
 from Script.Modules.domains import action_info, activity, chara_profile, flags
@@ -143,109 +144,85 @@ def handle_talk_sub(
     unconscious_pass_flag -- 是否无视昏迷状态，默认为False
     """
     character_data: identity.Identity = identity.of(character_id)
-    target_data: identity.Identity = identity.of(activity.target(character_id))
-    tem_talk_list = []  # 临时口上列表
+    target_id = activity.target(character_id)
+    target_data: identity.Identity = identity.of(target_id)
+    draw_setting = normal_config.system_setting.draw_setting
+    use_generic_talk = draw_setting.get(2, 1) != 0
+    tem_talk_list = []
     if behavior_id in game_config.config_talk_data_by_chara_adv:
-        # 获取通用口上
-        if 0 in game_config.config_talk_data_by_chara_adv[behavior_id]:
-            tem_talk_list += game_config.config_talk_data_by_chara_adv[
-                behavior_id
-            ][0][1]
-        # 获取触发者的口上版本
-        character_version = 0
+        adv_map = game_config.config_talk_data_by_chara_adv[behavior_id]
+        if use_generic_talk and 0 in adv_map:
+            tem_talk_list += adv_map[0][1]
+        text_versions = normal_config.system_setting.character_text_version
+        character_version = (
+            text_versions.get(character_data.adv, 0)
+            if character_data.adv != 0
+            else 0
+        )
         if (
             character_data.adv != 0
-            and character_data.adv
-            in normal_config.system_setting.character_text_version
-        ):
-            character_version = (
-                normal_config.system_setting.character_text_version[
-                    character_data.adv
-                ]
-            )
-        # 获取触发者id的口上，需要自己adv不为0，有自己adv的口上，自己口上版本不是无
-        if (
-            character_data.adv != 0
-            and character_data.adv
-            in game_config.config_talk_data_by_chara_adv[behavior_id]
+            and character_data.adv in adv_map
             and character_version > 0
-            and character_version
-            in game_config.config_talk_data_by_chara_adv[behavior_id][
-                character_data.adv
-            ]
+            and character_version in adv_map[character_data.adv]
         ):
-            tem_talk_list += game_config.config_talk_data_by_chara_adv[
-                behavior_id
-            ][character_data.adv][character_version]
-        # 获取交互目标的口上版本
-        target_version = 0
+            tem_talk_list += adv_map[character_data.adv][character_version]
+        target_version = (
+            text_versions.get(target_data.adv, 0) if target_data.adv != 0 else 0
+        )
         if (
             target_data.adv != 0
-            and target_data.adv
-            in normal_config.system_setting.character_text_version
-        ):
-            target_version = (
-                normal_config.system_setting.character_text_version[
-                    target_data.adv
-                ]
-            )
-        # 获取交互目标的口上
-        if (
-            target_data.adv != 0
-            and target_data.adv
-            in game_config.config_talk_data_by_chara_adv[behavior_id]
+            and target_data.adv in adv_map
             and target_version > 0
-            and target_version
-            in game_config.config_talk_data_by_chara_adv[behavior_id][
-                target_data.adv
-            ]
+            and target_version in adv_map[target_data.adv]
         ):
-            tem_talk_list += game_config.config_talk_data_by_chara_adv[
-                behavior_id
-            ][target_data.adv][target_version]
-    # 正式口上数据
+            tem_talk_list += adv_map[target_data.adv][target_version]
     now_talk_data: dict[float, set[str]] = {}
-    # 遍历口上列表
+    if not tem_talk_list:
+        return now_talk_data, calculated_premise_dict
+    eval_ctx = handle_premise.build_eval_context(
+        character_id,
+        target_id,
+        activity.behavior(character_id).behavior_id,
+        unconscious_pass_flag=unconscious_pass_flag,
+    )
+    active_special_groups: tuple[frozenset[str], ...] | None = None
+    chara_talk_mult = draw_setting.get(14, 10)
+    special_mult = draw_setting.get(15, 5)
+    config_talk = game_config.config_talk
+    premise_table = game_config.config_talk_premise_data
     for talk_id in tem_talk_list:
-        talk_config = game_config.config_talk[talk_id]
-        # 角色专属口上则需要判定是否为该角色
+        talk_config = config_talk[talk_id]
         if talk_config.adv_id != 0:
             if (
                 character_data.adv != talk_config.adv_id
                 and target_data.adv != talk_config.adv_id
             ):
                 continue
-        # 系统设置中的是否使用通用文本
-        if (
-            normal_config.system_setting.draw_setting[2] == 0
-            and talk_config.adv_id == 0
-        ):
+        elif not use_generic_talk:
             continue
-        # 计算前提字典的总权重
-        talk_premise_set = game_config.config_talk_premise_data[talk_id]
+        talk_premise_set = premise_table[talk_id]
         now_weight, calculated_premise_dict = (
-            handle_premise.get_weight_from_premise_dict(
+            compiled_eval.eval_weight_from_premises(
                 talk_premise_set,
                 character_id,
                 calculated_premise_dict,
+                handle_premise.handle_comprehensive_value_premise,
                 weight_all_to_1_flag=True,
                 unconscious_pass_flag=unconscious_pass_flag,
+                eval_ctx=eval_ctx,
             )
         )
         if now_weight:
-            # 如果该句文本是角色口上，则权重乘以角色专属文本权重倍数，默认10倍
             if talk_config.adv_id != 0:
-                now_weight *= normal_config.system_setting.draw_setting.get(
-                    14, 10
+                now_weight *= chara_talk_mult
+            if active_special_groups is None:
+                active_special_groups = (
+                    compiled_eval.active_special_talk_groups(character_id)
                 )
-            # 计算特殊前提权重加成
-            new_weight = handle_special_talk_weight(
-                character_id, talk_premise_set
-            )
-            now_weight *= new_weight
-            # 加入到正式口上数据中
-            now_talk_data.setdefault(now_weight, set())
-            now_talk_data[now_weight].add(talk_id)
+            for judge_group in active_special_groups:
+                if not judge_group.isdisjoint(talk_premise_set):
+                    now_weight *= special_mult
+            now_talk_data.setdefault(now_weight, set()).add(talk_id)
     return now_talk_data, calculated_premise_dict
 
 
@@ -259,106 +236,12 @@ def handle_special_talk_weight(character_id: int, talk_premise_set: set) -> int:
     new_weight -- 额外权重加成倍率
     """
     new_weight = 1
-    judge_premise_and_weight_list = []
-    from Script.Core import constant_promise
-
-    # 时停解放
-    if handle_premise.handle_self_time_stop_orgasm_relase(
+    special_mult = normal_config.system_setting.draw_setting.get(15, 5)
+    for judge_premise_set in compiled_eval.active_special_talk_groups(
         character_id
-    ) or handle_premise.handle_target_time_stop_orgasm_relase(character_id):
-        time_stop_orgasm_relase_premise = {
-            constant_promise.Premise.SELF_TIME_STOP_ORGASM_RELAESE,
-            constant_promise.Premise.TARGET_TIME_STOP_ORGASM_RELAESE,
-        }
-        judge_premise_and_weight_list.append(time_stop_orgasm_relase_premise)
-    # 女儿
-    if handle_premise.handle_self_is_player_daughter(
-        character_id
-    ) or handle_premise.handle_target_is_player_daughter(character_id):
-        daughter_premise = {
-            constant_promise.Premise.SELF_IS_PLAYER_DAUGHTER,
-            constant_promise.Premise.SELF_NOT_PLAYER_DAUGHTER,
-        }
-        judge_premise_and_weight_list.append(daughter_premise)
-    # 在爱情旅馆H
-    if handle_premise.handle_h_in_love_hotel(character_id):
-        h_in_love_hotel_premise = {constant_promise.Premise.H_IN_LOVE_HOTEL}
-        judge_premise_and_weight_list.append(h_in_love_hotel_premise)
-    # 在浴室中H
-    if handle_premise.handle_h_in_bathroom(character_id):
-        h_in_bathroom_premise = {constant_promise.Premise.H_IN_BATHROOM}
-        judge_premise_and_weight_list.append(h_in_bathroom_premise)
-    # 逆推
-    if handle_premise.handle_npc_active_h(
-        character_id
-    ) or handle_premise.handle_t_npc_active_h(character_id):
-        reverse_premise = {
-            constant_promise.Premise.NPC_ACTIVE_H,
-            constant_promise.Premise.T_NPC_ACTIVE_H,
-        }
-        judge_premise_and_weight_list.append(reverse_premise)
-    # 隐奸
-    if handle_premise.handle_hidden_sex_mode_ge_1(
-        character_id
-    ) or handle_premise.handle_t_hidden_sex_mode_ge_1(character_id):
-        hidden_sex_premise = {
-            constant_promise.Premise.HIDDEN_SEX_MODE_GE_1,
-            constant_promise.Premise.HIDDEN_SEX_MODE_1,
-            constant_promise.Premise.HIDDEN_SEX_MODE_2,
-            constant_promise.Premise.HIDDEN_SEX_MODE_3,
-            constant_promise.Premise.HIDDEN_SEX_MODE_4,
-            constant_promise.Premise.HIDDEN_SEX_MODE_1_OR_2,
-            constant_promise.Premise.HIDDEN_SEX_MODE_3_OR_4,
-            constant_promise.Premise.HIDDEN_SEX_MODE_1_OR_3,
-            constant_promise.Premise.HIDDEN_SEX_MODE_2_OR_4,
-            constant_promise.Premise.TARGET_HIDDEN_SEX_MODE_GE_1,
-            constant_promise.Premise.TARGET_HIDDEN_SEX_MODE_1,
-            constant_promise.Premise.TARGET_HIDDEN_SEX_MODE_2,
-            constant_promise.Premise.TARGET_HIDDEN_SEX_MODE_3,
-            constant_promise.Premise.TARGET_HIDDEN_SEX_MODE_4,
-            constant_promise.Premise.TARGET_HIDDEN_SEX_MODE_1_OR_2,
-            constant_promise.Premise.TARGET_HIDDEN_SEX_MODE_3_OR_4,
-            constant_promise.Premise.TARGET_HIDDEN_SEX_MODE_1_OR_3,
-            constant_promise.Premise.TARGET_HIDDEN_SEX_MODE_2_OR_4,
-        }
-        judge_premise_and_weight_list.append(hidden_sex_premise)
-    # 露出
-    if handle_premise.handle_exhibitionism_sex_mode_ge_1(character_id):
-        exhibitionism_sex_premise = {
-            constant_promise.Premise.EXHIBITIONISM_SEX_MODE_GE_1,
-            constant_promise.Premise.EXHIBITIONISM_SEX_MODE_1,
-            constant_promise.Premise.EXHIBITIONISM_SEX_MODE_2,
-            constant_promise.Premise.EXHIBITIONISM_SEX_MODE_3,
-            constant_promise.Premise.EXHIBITIONISM_SEX_MODE_4,
-            constant_promise.Premise.TARGET_EXHIBITIONISM_SEX_MODE_GE_1,
-            constant_promise.Premise.TARGET_EXHIBITIONISM_SEX_MODE_1,
-            constant_promise.Premise.TARGET_EXHIBITIONISM_SEX_MODE_2,
-            constant_promise.Premise.TARGET_EXHIBITIONISM_SEX_MODE_3,
-            constant_promise.Premise.TARGET_EXHIBITIONISM_SEX_MODE_4,
-        }
-        judge_premise_and_weight_list.append(exhibitionism_sex_premise)
-    # 群交
-    if handle_premise.handle_group_sex_mode_on(character_id):
-        group_sex_premise = {constant_promise.Premise.GROUP_SEX_MODE_ON}
-        judge_premise_and_weight_list.append(group_sex_premise)
-    # 监禁
-    if handle_premise.handle_imprisonment_1(
-        character_id
-    ) or handle_premise.handle_t_imprisonment_1(character_id):
-        imprisonment_premise = {
-            constant_promise.Premise.IMPRISONMENT_1,
-            constant_promise.Premise.T_IMPRISONMENT_1,
-        }
-        judge_premise_and_weight_list.append(imprisonment_premise)
-    # 遍历所有需要判断的前提和对应权重
-    for judge_premise_set in judge_premise_and_weight_list:
-        for premise in talk_premise_set:
-            # 如果口上前提中存在该前提，则进行权重加成
-            if premise in judge_premise_set:
-                new_weight *= normal_config.system_setting.draw_setting.get(
-                    15, 5
-                )
-                break
+    ):
+        if not judge_premise_set.isdisjoint(talk_premise_set):
+            new_weight *= special_mult
     return new_weight
 
 
@@ -916,24 +799,39 @@ def talk_common_judge_one_pass(now_talk: str, character_id: int) -> str:
                                     random.choice(extra_part_list)
                                 )
                         # 高档：不做裁剪，保持三段全出
+                    part_ctx_body = None
+                    part_ctx_action = None
                     for part in draw_part_list:
                         now_talk_data: dict = {}
                         talk_common_cid_list = part_dict[part]
                         for talk_common_cid in talk_common_cid_list:
-                            # 读取前提配置
                             premise_set = (
                                 game_config.config_talk_common_premise_data[
                                     talk_common_cid
                                 ]
                             )
-                            # 判断是部位类还是动作类，部位类则跳过无意识判断
-                            body_part_flag = True
                             type_id = game_config.config_talk_common_data[
                                 talk_common_cid
                             ].type_id
-                            if "action" in type_id:
-                                body_part_flag = False
-                            # 计算权重
+                            body_part_flag = "action" not in type_id
+                            if body_part_flag:
+                                if part_ctx_body is None:
+                                    part_ctx_body = (
+                                        handle_premise.build_eval_context(
+                                            pl_character_id,
+                                            unconscious_pass_flag=True,
+                                        )
+                                    )
+                                cur_ctx = part_ctx_body
+                            else:
+                                if part_ctx_action is None:
+                                    part_ctx_action = (
+                                        handle_premise.build_eval_context(
+                                            pl_character_id,
+                                            unconscious_pass_flag=False,
+                                        )
+                                    )
+                                cur_ctx = part_ctx_action
                             weight, calculated_premise_dict = (
                                 handle_premise.get_weight_from_premise_dict(
                                     premise_set,
@@ -941,6 +839,7 @@ def talk_common_judge_one_pass(now_talk: str, character_id: int) -> str:
                                     calculated_premise_dict,
                                     weight_all_to_1_flag=True,
                                     unconscious_pass_flag=body_part_flag,
+                                    eval_ctx=cur_ctx,
                                 )
                             )
                             if weight:
@@ -972,21 +871,31 @@ def talk_common_judge_one_pass(now_talk: str, character_id: int) -> str:
                 now_talk = pattern.sub(_part_replacer, now_talk)
             # 否则为非部位占位符
             else:
-                # 构建权重字典：weight -> set(cid)
                 now_talk_data: dict = {}
+                flat_ctx_body = None
+                flat_ctx_action = None
                 for talk_common_cid in cid_list:
-                    # 读取前提配置
                     premise_set = game_config.config_talk_common_premise_data[
                         talk_common_cid
                     ]
-                    # 判断是部位类还是动作类，部位类则跳过无意识判断
-                    body_part_flag = True
                     type_id = game_config.config_talk_common_data[
                         talk_common_cid
                     ].type_id
-                    if "action" in type_id:
-                        body_part_flag = False
-                    # 计算权重
+                    body_part_flag = "action" not in type_id
+                    if body_part_flag:
+                        if flat_ctx_body is None:
+                            flat_ctx_body = handle_premise.build_eval_context(
+                                pl_character_id,
+                                unconscious_pass_flag=True,
+                            )
+                        cur_ctx = flat_ctx_body
+                    else:
+                        if flat_ctx_action is None:
+                            flat_ctx_action = handle_premise.build_eval_context(
+                                pl_character_id,
+                                unconscious_pass_flag=False,
+                            )
+                        cur_ctx = flat_ctx_action
                     weight, calculated_premise_dict = (
                         handle_premise.get_weight_from_premise_dict(
                             premise_set,
@@ -994,6 +903,7 @@ def talk_common_judge_one_pass(now_talk: str, character_id: int) -> str:
                             calculated_premise_dict,
                             weight_all_to_1_flag=True,
                             unconscious_pass_flag=body_part_flag,
+                            eval_ctx=cur_ctx,
                         )
                     )
                     if weight:

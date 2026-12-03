@@ -47,6 +47,9 @@ def init_map_data(edges: bool = True) -> None:
     map_handle.route_step.cache_clear()
     if len(loaded) == len(pickle_paths):
         constant.scene_data = loaded[all_scene_data_path]
+        for scene in constant.scene_data.values():
+            if not isinstance(scene.scene_tag, frozenset):
+                scene.scene_tag = frozenset(scene.scene_tag)
         constant.map_data = loaded[all_map_data_path]
         constant.place_data = loaded[all_place_data_path]
     else:
@@ -95,17 +98,17 @@ def load_dir_now(data_path: str) -> None:
                     # 如果场景的图片项存在且不为空，则加载场景图片
                     if load_scene_data.get("Scene_Img"):
                         now_scene_data.scene_img = load_scene_data["Scene_Img"]
-                    scene_tag_list = load_scene_data["SceneTag"]
-                    if "|" not in scene_tag_list:
-                        now_scene_data.scene_tag.append(scene_tag_list)
-                    else:
-                        scene_tag_list = scene_tag_list.split("|")
-                        for scene_tag in scene_tag_list:
-                            now_scene_data.scene_tag.append(scene_tag)
+                    raw_scene_tags = load_scene_data["SceneTag"]
+                    scene_tags = (
+                        raw_scene_tags.split("|")
+                        if "|" in raw_scene_tags
+                        else (raw_scene_tags,)
+                    )
+                    now_scene_data.scene_tag = frozenset(scene_tags)
                     constant.scene_data[now_scene_data.scene_path] = (
                         now_scene_data
                     )
-                    for scene_tag in now_scene_data.scene_tag:
+                    for scene_tag in scene_tags:
                         constant.place_data.setdefault(scene_tag, [])
                         constant.place_data[scene_tag].append(
                             now_scene_data.scene_path
