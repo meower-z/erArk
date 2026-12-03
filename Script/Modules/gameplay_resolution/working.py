@@ -20,9 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import cast
 
-from immutables import MapMutation
-
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.gameplay_resolution.working_values import (
     EMPTY_OFFSTAGE as _EMPTY_OFFSTAGE,
     carried_roster_ops as _carried_roster_ops,
@@ -194,8 +192,8 @@ class _Buffer:
     def _move(
         self,
         e: core.Effect,
-        offstage: MapMutation[str, core.StateData],
-        parked: dict[str, MapMutation[str, core.JSON]],
+        offstage: kernel_state.MapBatch,
+        parked: dict[str, kernel_state.MapBatch],
         moved: set[str],
     ) -> core.Effect:
         from Script.Modules.domains import identity
@@ -239,7 +237,7 @@ class _Buffer:
             )
             raw_offstage = core.value(game, None, OFFSTAGE)
             base_offstage = _offstage_map(raw_offstage)
-            offstage_mut = base_offstage.mutate()
+            offstage_mut = kernel_state.MapBatch(base_offstage)
             parked = _park_pending(
                 base_offstage,
                 (

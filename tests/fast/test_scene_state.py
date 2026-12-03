@@ -11,6 +11,8 @@
 """
 
 import os
+import statistics
+import time
 from collections.abc import Mapping, Sequence
 from typing import cast
 from unittest import mock
@@ -234,6 +236,40 @@ class SceneStateTest(FastTestCase):
             self.assertEqual(scene_state.room_of(1, moved), paths[2])
             self.assertIs(scene_state.occupants(paths[0], moved), untouched_occ)
             self.assertIn(1, scene_state.occupants(paths[1], state))
+
+    def test_single_move_commit_cpu_scales_sublinearly_20_vs_359(self) -> None:
+        """20 人与 359 人规模下单角色移动提交双向房间索引，CPU 耗时保持 O(1) 不随 N 线性增长"""
+        rooms = [(f"区{i // 10}", f"房{i}") for i in range(40)]
+        small, paths_s = _synthetic_indexed_state(20, rooms)
+        large, paths_l = _synthetic_indexed_state(359, rooms)
+
+        def _measure_moves(
+            state: core.GameState, paths: list[str], rounds: int
+        ) -> float:
+            t0 = time.process_time()
+            for i in range(rounds):
+                dest = rooms[2] if (i & 1) == 0 else rooms[3]
+                dest_path = paths[2] if (i & 1) == 0 else paths[3]
+                with working.based_on(state) as buf:
+                    activity.set_position(1, dest)
+                    after = core.preview(state, buf.effects())
+                self.assertEqual(scene_state.room_of(1, after), dest_path)
+            return time.process_time() - t0
+
+        _measure_moves(small, paths_s, 4)
+        _measure_moves(large, paths_l, 4)
+        cpu_s_runs: list[float] = []
+        cpu_l_runs: list[float] = []
+        for _ in range(5):
+            cpu_s_runs.append(_measure_moves(small, paths_s, 60))
+            cpu_l_runs.append(_measure_moves(large, paths_l, 60))
+        cpu_s = statistics.median(cpu_s_runs)
+        cpu_l = statistics.median(cpu_l_runs)
+        self.assertLess(
+            cpu_l / max(cpu_s, 1e-6),
+            2.0,
+            f"room-index move cpu ratio too high: small={cpu_s:.6f}s, large={cpu_l:.6f}s",
+        )
 
     def test_player_leaving_unlocks(self) -> None:
         """玩家在已锁房间内时干员离开保持锁门，玩家离开后房间解锁"""

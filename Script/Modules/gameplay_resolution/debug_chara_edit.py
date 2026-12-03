@@ -68,7 +68,7 @@ def _table(
 
 def _second(cid: int, index: Any, value: int) -> bool:
     """修改角色指定二段行为的数值（子页 004）。"""
-    activity.set_second_behavior(cid, index, value)
+    activity.set_second_behavior(cid, str(index), value)
     return True
 
 
