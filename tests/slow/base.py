@@ -16,7 +16,6 @@ import signal
 from typing import TYPE_CHECKING
 import unittest
 
-from tests import kernel_data
 from tests.slow import remove_parent_guard
 from tests.world import ROOT, FullWorld
 from tests.kernel_project import identity
@@ -232,13 +231,10 @@ class SmallWorldTestCase(ChildProcessTestCase):
 
     def reset_world(self) -> None:
         """
-        复原小世界并给每种配置资源记下库存 0，同 FastTestCase.setUp
+        复原小世界（基线已含每种配置资源的初始 0 库存），同 FastTestCase.setUp
         Keyword arguments:
         无
         Return arguments:
         无
         """
-        from Script.Modules.domains import warehouse
-
         self.small_world.reset()
-        kernel_data.written(warehouse.start, {})

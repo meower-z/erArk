@@ -69,16 +69,20 @@ BLOCKED = frozenset(
 """ 子进程导入与运行测试共用的界面、结算包、流程初始化、前端与 Tk 拦截模块前缀集合。 """
 UI_FREE_RUN = """
 from Script.Config import map_config
+from Script.Modules.domains import warehouse
 from tests import kernel_data, world
 map_config.init_map_data(edges=False)
 loaded = world.MinimalWorld.__new__(world.MinimalWorld)
 loaded.reset = lambda: (
-    kernel_data.reset_clock(world.start_time(), {}), world.seed_everything())
+    kernel_data.reset_clock(world.start_time(), {}),
+    kernel_data.written(warehouse.start, {}),
+    world.seed_everything(),
+)
 world.MinimalWorld._loaded = loaded
 from tests.fast import test_roster_lifecycle_service as case
 payload["result"] = [case.run_lifecycle(), case.run_callers()]
 """
-""" 运行期全量拦截子进程的脚本：放好只有地图与开局时钟、不经 MinimalWorld 载入的测试世界，再导入本模块执行生命周期与越狱抵达两条路径。 """
+""" 运行期全量拦截子进程的脚本：放好带地图、开局时钟与空仓库库存、不经 MinimalWorld 载入的测试世界，再导入本模块执行生命周期与越狱抵达两条路径。 """
 CHILD_TABLES = {
     game_config.load_ability_type_data,
     game_config.load_achievement,
