@@ -2,7 +2,8 @@
 """
 world 夹具自身的测试
 ====================
-默认角色穿着衣服、异常位全部正常；裸体角色须写明；复原后游戏状态与随机源回到同一起点；快速层拒绝导入受禁模块。
+默认角色穿着衣服、异常位全部正常；裸体角色须写明；复原后游戏状态与随机源回到同一起点；
+小世界跳过口上表与角色模板，快速层拒绝受禁导入与全量载入，合成模板与合成口上在护栏下照常工作。
 """
 
 import datetime
@@ -11,9 +12,7 @@ import random
 import uuid
 from unittest import mock
 
-import numpy
-
-from Script.Config import game_config, normal_config
+from Script.Config import character_config, game_config, normal_config
 from Script.Core import game_type
 from Script.Design import game_time as clock
 from Script.Design import handle_premise
@@ -25,10 +24,14 @@ from Script.Modules.domains import (
     scene_state,
     warehouse,
 )
-from tests import kernel_data, world
-from tests.fast import FORBIDDEN, FastLayerImportError
+from tests import kernel_data, npc_templates, talk_rows, world
+from tests.fast import (
+    FORBIDDEN,
+    FastLayerFullLoadError,
+    FastLayerImportError,
+)
 from tests.fast.base import FastTestCase
-from tests.world import FixtureError
+from tests.world import FixtureError, FullWorld, MinimalWorld
 
 ROOM = ["中枢", "博士房间"]
 
@@ -161,12 +164,10 @@ class WorldTest(FastTestCase):
         self.assertEqual(normal_config.config_normal.text_width, width - 1)
 
     def test_reset_reseeds_random(self) -> None:
-        """每次复原后 random、numpy.random 与 uuid.uuid4 给出同一串值"""
-        first = (random.random(), numpy.random.random(), uuid.uuid4())
+        """每次复原后 random 与 uuid.uuid4 给出同一串值"""
+        first = (random.random(), uuid.uuid4())
         self.world.reset()
-        self.assertEqual(
-            (random.random(), numpy.random.random(), uuid.uuid4()), first
-        )
+        self.assertEqual((random.random(), uuid.uuid4()), first)
 
     def test_forbidden_import_refused(self) -> None:
         """查找受禁模块时抛 FastLayerImportError（find_spec 只查找、不执行模块）"""
@@ -176,3 +177,87 @@ class WorldTest(FastTestCase):
                 self.assertRaises(FastLayerImportError),
             ):
                 importlib.util.find_spec(name)
+
+    def test_minimal_world_skips_talk_and_templates(self) -> None:
+        """小世界启动时口上表与角色模板表为空，非口上配置表照常载入；完整世界保持全量标记"""
+        self.assertFalse(MinimalWorld._full_config)
+        self.assertTrue(FullWorld._full_config)
+        for table in (
+            game_config.config_talk,
+            game_config.config_talk_data,
+            game_config.config_talk_data_by_chara_adv,
+            game_config.config_talk_premise_data,
+            game_config.config_talk_common_data,
+            game_config.config_talk_common_cid_list_by_type,
+            game_config.config_talk_common_cid_list_by_part,
+            game_config.config_talk_common_action_part_type_set,
+            game_config.config_talk_common_premise_data,
+            game_config.character_talk_data,
+            game_config.talk_common_data,
+            character_config.character_tem_list,
+            character_config.character_config_data,
+        ):
+            self.assertEqual(len(table), 0)
+        self.assertGreater(len(game_config.config_talent), 0)
+        self.assertGreater(len(game_config.config_clothing_tem), 0)
+        self.assertGreater(len(game_config.config_behavior), 0)
+
+    def test_no_full_load_guard_blocks_talk_and_templates(self) -> None:
+        """快速层内调用全量配置初始化、口上载入或 359 角色模板批量载入均抛 FastLayerFullLoadError"""
+        cases = (
+            ("init_default", lambda: game_config.init()),
+            ("init_none", lambda: game_config.init(None)),
+            (
+                "init_load_talk",
+                lambda: game_config.init([game_config.load_talk]),
+            ),
+            (
+                "init_load_talk_common",
+                lambda: game_config.init([game_config.load_talk_common]),
+            ),
+            ("init_all_loaders", lambda: game_config.init(game_config.LOADERS)),
+            ("load_talk", game_config.load_talk),
+            ("load_talk_common", game_config.load_talk_common),
+            ("reload_talk_data", game_config.reload_talk_data),
+            (
+                "init_character_tem_data",
+                character_config.init_character_tem_data,
+            ),
+        )
+        for label, call in cases:
+            with (
+                self.subTest(case=label),
+                self.assertRaises(FastLayerFullLoadError) as caught,
+            ):
+                call()
+            message = str(caught.exception)
+            self.assertIn("快速层禁止", message)
+            self.assertIn("tests/slow", message)
+
+    def test_synthetic_helpers_work_under_no_full_load_guard(self) -> None:
+        """禁全量载入护栏开启时，合成角色模板与合成口上辅助均可正常注入并在退出后复原为空"""
+        tem = npc_templates.template(8001, "合成干员")
+        with npc_templates.only(tem):
+            self.assertEqual(list(character_config.character_tem_list), [8001])
+            self.assertEqual(
+                character_config.character_tem_list[8001].Name, "合成干员"
+            )
+        self.assertEqual(character_config.character_tem_list, {})
+
+        line = talk_rows.row("chat", "你好", adv_id=8001, cid="合成_chat_1")
+        with talk_rows.only(line):
+            self.assertIn("合成_chat_1", game_config.config_talk)
+            self.assertEqual(
+                game_config.config_talk_data["chat"], {"合成_chat_1"}
+            )
+            self.assertEqual(
+                game_config.config_talk_data_by_chara_adv["chat"][8001][1],
+                ["合成_chat_1"],
+            )
+            self.assertEqual(
+                game_config.config_talk_premise_data["合成_chat_1"], {"high_1"}
+            )
+        self.assertEqual(game_config.config_talk, {})
+        self.assertEqual(game_config.config_talk_data, {})
+        self.assertEqual(game_config.config_talk_data_by_chara_adv, {})
+        self.assertEqual(game_config.config_talk_premise_data, {})

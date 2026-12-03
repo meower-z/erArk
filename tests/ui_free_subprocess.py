@@ -33,6 +33,32 @@ BLOCKED = frozenset(
     }
 )
 """默认拦截的 10 个模块根名集合，由 UiImportBlocker 用于拦截各根模块及其子模块。"""
+FORBIDDEN_TALK_LOADERS = frozenset({"load_talk", "load_talk_common"})
+"""无界面子进程启动配置时禁止载入的完整口上载入函数名集合。"""
+
+
+def _validate_boot_tables(
+    tables: Collection[str] | None, caller: str
+) -> list[str]:
+    """
+    校验无界面子进程启动配置表名集合，拒绝 None 全量载入与完整口上载入函数。
+    Keyword arguments:
+    tables -- Collection[str] | None，待校验的 game_config 载入函数名集合
+    caller -- str，调用入口名称，用于报错提示
+    Return arguments:
+    list[str] -- 排序后的合法载入函数名列表
+    """
+    if tables is None:
+        raise ValueError(
+            f"{caller} 禁止全量载入配置：请显式传入非口上配置表载入函数名集合，需要完整口上的测试应移至 tests/slow"
+        )
+    names = sorted(tables)
+    forbidden = sorted(set(names) & FORBIDDEN_TALK_LOADERS)
+    if forbidden:
+        raise ValueError(
+            f"{caller} 禁止载入完整口上表（{', '.join(forbidden)}）：请改用合成口上（tests/talk_rows.py），或将测试移至 tests/slow"
+        )
+    return names
 
 
 @dataclass(frozen=True)
@@ -104,21 +130,28 @@ def run_ui_free(
     子进程非零退出时抛出 RuntimeError，错误消息包含退出码与按 UTF-8 解码的标准错误输出。
     Keyword arguments:
     snippet -- str，在子进程中执行的 Python 代码片段，可通过全局字典 payload 回传结果
-    boot -- 安装拦截器后是否调用 boot_backend 初始化配置与空内核状态：True 载入全部配置表，
-            game_config.LOADERS 中载入函数的集合只载入这些表，默认 False 不启动
+    boot -- 安装拦截器后是否调用 boot_backend 初始化配置与空内核状态：默认 False 不启动，
+            或传入非口上 game_config.LOADERS 载入函数的集合；禁止传 True 全量载入或口上载入函数
     blocked -- frozenset[str]，受拦截的模块根名集合，默认 BLOCKED
     allowed -- frozenset[str]，按精确全名放行的模块集合，默认 frozenset()
     timeout -- float，子进程超时秒数，默认 300
     Return arguments:
     ChildRun -- 包含 payload、attempted 与 loaded 的子进程运行结果
     """
+    boot_request: bool | list[str]
+    if boot is False:
+        boot_request = False
+    elif boot is True:
+        raise ValueError(
+            "run_ui_free 禁止 boot=True 全量载入配置：请传 boot=False 或显式传入非口上配置表载入函数集合，需要完整口上的测试应移至 tests/slow"
+        )
+    else:
+        boot_request = _validate_boot_tables(
+            [loader.__name__ for loader in boot], "run_ui_free"
+        )
     request = {
         "snippet": snippet,
-        "boot": (
-            boot
-            if isinstance(boot, bool)
-            else sorted(loader.__name__ for loader in boot)
-        ),
+        "boot": boot_request,
         "blocked": sorted(blocked),
         "allowed": sorted(allowed),
     }
@@ -139,23 +172,20 @@ def run_ui_free(
     return ChildRun(report["payload"], report["attempted"], report["loaded"])
 
 
-def boot_backend(tables: list[str] | None = None) -> None:
+def boot_backend(tables: Collection[str] | None = None) -> None:
     """
-    依次初始化基础配置与游戏配置数据，并将内核状态重置为时钟为 0 的空 GameState。
+    依次初始化基础配置与点名的非口上游戏配置表，并将内核状态重置为时钟为 0 的空 GameState。
     Keyword arguments:
-    tables -- list[str] | None，要载入的 game_config 载入函数名，None 时载入全部配置表
+    tables -- Collection[str] | None，要载入的非口上 game_config 载入函数名集合，传 None 或口上函数时抛 ValueError
     """
+    names = _validate_boot_tables(tables, "boot_backend")
     from Script.Config import normal_config
 
     normal_config.init_normal_config()
     from Script.Config import game_config
     from Script.Kernel import core
 
-    game_config.init(
-        None
-        if tables is None
-        else [getattr(game_config, name) for name in tables]
-    )
+    game_config.init([getattr(game_config, name) for name in names])
     core.reset_state(core.GameState(0, {}, {}))
 
 
@@ -179,8 +209,12 @@ def child_main() -> None:
     )
     sys.meta_path.insert(0, blocker)
     boot = request["boot"]
+    if boot is True:
+        raise ValueError(
+            "run_ui_free 禁止 boot=True 全量载入配置：请传 boot=False 或显式传入非口上配置表载入函数集合，需要完整口上的测试应移至 tests/slow"
+        )
     if boot is not False:
-        boot_backend(None if boot is True else boot)
+        boot_backend(boot)
     payload: dict[str, object] = {}
     exec(
         compile(request["snippet"], "<ui-free snippet>", "exec"),

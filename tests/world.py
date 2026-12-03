@@ -2,8 +2,8 @@
 """
 测试用的游戏世界夹具
 ====================
-MinimalWorld -- 小世界：读一次真实游戏配置，造出空的游戏状态，测试之间一键复原；不启动游戏。快速层（tests/fast）用它。
-FullWorld    -- 完整的无头启动：小世界之外再载入结算器、状态机与界面流程，不复原；
+MinimalWorld -- 小世界：读一次非口上配置（不载入口上表与角色模板），造出空游戏状态，测试之间一键复原；不启动游戏。快速层用它。
+FullWorld    -- 完整的无头启动：载入全部配置、口上、359 个角色模板与结算器、状态机、界面流程，不复原；
 慢速层（tests/slow）用它，每个进程开一局新游戏。
 
 测试向世界要角色、位置和场景：
@@ -14,7 +14,7 @@ FullWorld 另有：
     world.new_game()                       -- 走一遍开新游戏的界面流程
     world.player.press(...) / type(...)    -- 安排玩家接下来按的按钮与输入的文字（PlayerInput）
 
-每次复原都重设全部随机源（random、numpy.random、uuid.uuid4），见 seed_everything。
+每次复原都重设全部随机源（random、uuid.uuid4），见 seed_everything。
 """
 
 from __future__ import annotations
@@ -80,20 +80,17 @@ def _seeded_uuid4() -> uuid.UUID:
 
 def seed_everything(seed: int = SEED) -> None:
     """
-    重设全部随机源：random、numpy.random，以及替换后的 uuid.uuid4
+    重设全部随机源：random 与替换后的 uuid.uuid4
     Keyword arguments:
     seed -- 种子
     Return arguments:
     无
     功能描述:
-        游戏代码里的随机来自 random（大量）、numpy.random（value_handle.get_gauss_rand）与 uuid.uuid4（食物 uid）。
+        游戏代码里的随机来自 random（大量）与 uuid.uuid4（食物 uid）。
         PYTHONHASHSEED 只能在解释器启动前设定，由 tests/conftest.py 处理。
         环境变量 ERARK_KEYED_RANDOM=1 时再换上按行为结算键控的随机流（tests/keyed_random.py）。
     """
-    import numpy
-
     random.seed(seed)
-    numpy.random.seed(seed % (2**32))
     _uuid_rng.seed(seed)
     uuid.uuid4 = _seeded_uuid4
     if os.environ.get("ERARK_KEYED_RANDOM") == "1":
@@ -232,21 +229,17 @@ def _fresh_config() -> None:
 
 class MinimalWorld:
     """
-    小世界：真实游戏配置 + 空游戏状态 + 一键复原，不启动游戏
+    小世界：非口上配置（不含口上与角色模板）+ 空游戏状态 + 一键复原，不启动游戏
     同一进程只能载入一个世界；用 MinimalWorld.load() 取得它
     """
 
     _loaded: MinimalWorld | None = None
     """ 本进程已载入的世界 """
+    _full_config: bool = False
+    """ 是否全量载入口上配置与 359 个角色模板；快速层小世界为 False，慢速层世界为 True """
 
     def __init__(self) -> None:
-        """
-        只由 load() 调用：载入配置、造基线状态并记下快照
-        Keyword arguments:
-        无
-        Return arguments:
-        无
-        """
+        """只由 load() 调用：载入配置、造基线状态并记下快照"""
         self._boot()
         self.wait_texts, self.notice_texts = _mute_ui()
         """ wait_texts 记 WaitDraw 文本，notice_texts 记 emit_notice 文本，每次 reset() 清空 """
@@ -255,13 +248,7 @@ class MinimalWorld:
 
     @classmethod
     def load(cls) -> Self:
-        """
-        取得本进程的世界，第一次调用时载入
-        Keyword arguments:
-        无
-        Return arguments:
-        MinimalWorld -- 世界对象
-        """
+        """取得本进程的世界，第一次调用时载入"""
         if MinimalWorld._loaded is None:
             MinimalWorld._loaded = cls()
         elif type(MinimalWorld._loaded) is not cls:
@@ -271,13 +258,7 @@ class MinimalWorld:
         return MinimalWorld._loaded
 
     def _boot(self) -> None:
-        """
-        固定随机源，载入游戏
-        Keyword arguments:
-        无
-        Return arguments:
-        无
-        """
+        """固定随机源并载入游戏世界"""
         if ROOT not in sys.path:
             sys.path.insert(0, ROOT)
         # 游戏用相对路径读 data/ 与 config.ini
@@ -286,24 +267,28 @@ class MinimalWorld:
         self._load_game()
 
     def _load_game(self) -> None:
-        """
-        增量构建 data/ 生成物，读入真实配置，造出空的游戏状态
-        Keyword arguments:
-        无
-        Return arguments:
-        无
-        功能描述:
-            顺序同 game.py：基础配置先于游戏配置初始化，再载入角色模板与地图并重设内核时钟；
-            构建与配置载入的打印被收起。
-        """
+        """增量构建 data/ 生成物，读入配置与地图并造出空游戏状态；_full_config 为假时跳过口上表与角色模板"""
         with contextlib.redirect_stdout(io.StringIO()):
             import auto_build_config  # noqa: F401
         _fresh_config()
         from Script.Config import character_config, game_config, map_config
 
         with contextlib.redirect_stdout(io.StringIO()):
-            game_config.init()
-            character_config.init_character_tem_data()
+            if self._full_config:
+                game_config.init()
+                character_config.init_character_tem_data()
+            else:
+                excluded = {
+                    game_config.load_talk,
+                    game_config.load_talk_common,
+                }
+                game_config.init(
+                    tuple(
+                        loader
+                        for loader in game_config.LOADERS
+                        if loader not in excluded
+                    )
+                )
             map_config.init_map_data()
         from Script.Modules.domains import facility, playthrough, warehouse
 
@@ -663,6 +648,9 @@ class FullWorld(MinimalWorld):
     绘制照常执行，玩家输入由 self.player（PlayerInput）给出，new_game() 走一遍开新游戏的界面流程。
     不做复原：慢速层每个测试一个新进程。
     """
+
+    _full_config = True
+    """ 慢速层完整世界照旧全量载入口上配置与 359 个角色模板 """
 
     PLAYER_NAME = "多克特"
     """ new_game() 输入的玩家名字：与口上里写死的「博士」区分开 """
