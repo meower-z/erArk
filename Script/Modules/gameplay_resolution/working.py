@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import cast
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core
 from Script.Modules.gameplay_resolution.derived_registry import (
     DerivedRebuilder as DerivedRebuilder,
     derived_keys as derived_keys,
@@ -30,17 +30,15 @@ from Script.Modules.gameplay_resolution.derived_registry import (
 )
 from Script.Modules.gameplay_resolution.working_values import (
     EMPTY_OFFSTAGE as _EMPTY_OFFSTAGE,
+    apply_folded_change as _apply_folded_change,
     carried_roster_ops as _carried_roster_ops,
-    finish_offstage as _finish_offstage,
     frozen as _frozen,
     merged_character_keys as _merged_character_keys,
-    move_character_effect as _move_character_effect,
-    offstage_map as _offstage_map,
-    park_pending as _park_pending,
     reconcile_offstage as _reconcile_offstage,
     same as same,
+    same_fast as _same_fast,
+    settle_offstage as _settle_offstage,
     stage_roster_op as _stage_roster_op,
-    staged_roster_effects as _staged_roster_effects,
 )
 
 OFFSTAGE = "roster.offstage"
@@ -56,22 +54,32 @@ type Fold = Callable[[core.JSON, str, core.JSON], core.JSON]
 class _Key:
     default: core.JSON
     fold: Fold | None
+    direct_commit: bool = False
 
 
 _keys: dict[str, _Key] = {}
 
 
-def register(key: str, default: core.JSON, fold: Fold | None = None) -> None:
+def register(
+    key: str,
+    default: core.JSON,
+    fold: Fold | None = None,
+    *,
+    direct_commit: bool = False,
+) -> None:
     """
     登记一个键并冻结默认值后存入。给了 fold 时这个键由规则拥有，只能 change。没有 fold 时只能 put
     Keyword arguments:
     key -- 键名，登记过的键或 roster.offstage 报 RuntimeError
     default -- 没有这一项时读到的值
     fold -- 规则的一次操作：(旧值, 操作名, 操作数) -> 新值
+    direct_commit -- 为 True 时缓冲区直接提交折叠后的不可变值，无 fold 时报 RuntimeError
     """
     if key in _keys or key == OFFSTAGE:
         raise RuntimeError(f"{key} is registered twice")
-    _keys[key] = _Key(_frozen(default), fold)
+    if direct_commit and fold is None:
+        raise RuntimeError(f"{key} has no fold")
+    _keys[key] = _Key(_frozen(default), fold, direct_commit)
 
 
 def fold_all(key: str, old: core.JSON, ops: Sequence[core.JSON]) -> core.JSON:
@@ -92,6 +100,18 @@ def fold_all(key: str, old: core.JSON, ops: Sequence[core.JSON]) -> core.JSON:
         name, operand = cast(tuple[str, core.JSON], op)
         value = spec.fold(value, name, operand)
     return value
+
+
+def apply_folded(game: core.GameState, change: core.Change) -> core.GameState:
+    """
+    规则套用缓冲区发出的 Change：commit 时校验旧值并直接写入，ops 时回退到 fold_all
+    Keyword arguments:
+    game -- 当前 GameState
+    change -- 缓冲区或外部发出的 Change 效果
+    Return arguments:
+    core.GameState -- 更新后的 GameState
+    """
+    return _apply_folded_change(game, change, fold_all)
 
 
 def _stored(game: core.GameState, who: str | None, key: str) -> core.JSON:
@@ -163,9 +183,21 @@ class _Buffer:
     def change(
         self, who: str | None, key: str, op: str, operand: core.JSON
     ) -> None:
-        hit = self.entry(who, key)
-        hit.value = _frozen(fold_all(key, hit.value, ((op, operand),)))
-        hit.ops.append((op, operand))
+        spec = _keys[key]
+        if spec.fold is None:
+            raise RuntimeError(f"{key} has no fold")
+        hit = self.pending.get((who, key))
+        raw = _stored(self.game(), who, key) if hit is None else hit.raw
+        base = raw if hit is None else hit.value
+        current = spec.default if base is None else base
+        folded = spec.fold(current, op, operand)
+        if folded is current:
+            return
+        if hit is None:
+            hit = self.pending[(who, key)] = _Pending(raw, raw)
+        hit.value = _frozen(folded)
+        if self.pick or not spec.direct_commit:
+            hit.ops.append((op, operand))
         self.revisions[key] = self.revisions.get(key, 0) + 1
 
     def carried(self) -> tuple[core.JSON, ...]:
@@ -196,29 +228,10 @@ class _Buffer:
             if pushed:
                 _stack.remove(self)
 
-    def _move(
-        self,
-        e: core.Effect,
-        offstage: kernel_state.MapBatch,
-        parked: dict[str, kernel_state.MapBatch],
-        moved: set[str],
-    ) -> core.Effect:
+    def _read_identity(self) -> core.JSON:
         from Script.Modules.domains import identity
 
-        return _move_character_effect(
-            self.game(),
-            e,
-            lambda target: (
-                (key, hit.value)
-                for (who, key), hit in self.pending.items()
-                if who == target
-            ),
-            lambda: self.read(None, identity.KEY),
-            offstage,
-            parked,
-            moved,
-            self._check_eligible,
-        )
+        return self.read(None, identity.KEY)
 
     def effects(self, given: core.Effects = ()) -> core.Effects:
         game = self.game()
@@ -237,40 +250,35 @@ class _Buffer:
                 for who, _ in self.pending
             )
         ):
-            all_given = (
-                (*given, *_staged_roster_effects(self.roster_ops, given))
-                if self.roster_ops
-                else given
+            pending_items = tuple(
+                (who, key, hit.value)
+                for (who, key), hit in self.pending.items()
             )
-            raw_offstage = core.value(game, None, OFFSTAGE)
-            base_offstage = _offstage_map(raw_offstage)
-            offstage_mut = kernel_state.MapBatch(base_offstage)
-            parked = _park_pending(
-                base_offstage,
-                (
-                    (who, key, hit.value)
-                    for (who, key), hit in self.pending.items()
-                    if who is not None and who not in game.characters
-                ),
+            rewritten, moved, offstage_change = _settle_offstage(
+                game,
+                OFFSTAGE,
+                given,
+                self.roster_ops,
+                pending_items,
+                self.forgotten,
+                self._read_identity,
+                self._check_eligible,
             )
-            rewritten = [
-                self._move(e, offstage_mut, parked, moved) for e in all_given
-            ]
-            new_offstage = _finish_offstage(
-                base_offstage, offstage_mut, parked, self.forgotten, moved
-            )
-            if new_offstage is not None:
-                offstage_change = core.StateChange(
-                    None, OFFSTAGE, raw_offstage, new_offstage
-                )
         elif not self.pending:
             return tuple(given)
         out: list[core.Effect] = []
         for (who, key), hit in self.pending.items():
             if who in moved or (who is not None and who not in game.characters):
                 continue
-            if _keys[key].fold is None:
+            if _same_fast(hit.value, hit.raw):
+                continue
+            spec = _keys[key]
+            if spec.fold is None:
                 out.append(core.StateChange(who, key, hit.raw, hit.value))
+            elif spec.direct_commit:
+                out.append(
+                    core.Change(who, key, "commit", (hit.raw, hit.value))
+                )
             else:
                 out.append(core.Change(who, key, "ops", tuple(hit.ops)))
         if offstage_change is not None:

@@ -4,7 +4,7 @@
 将可写入 GameState 的 JSON 值冻结为不可变视图，并提供区分键顺序与标量类型的结构相等比较。
 """
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import cast
 
@@ -352,6 +352,116 @@ def finish_offstage(
     return (
         new_offstage if offstage_changed(base, new_offstage, touched) else None
     )
+
+
+def settle_offstage(
+    game: core.GameState,
+    offstage_key: str,
+    given: core.Effects,
+    roster_ops: Mapping[str, bool],
+    pending_items: Sequence[tuple[str | None, str, core.JSON]],
+    forgotten: Iterable[str],
+    read_identity: Callable[[], core.JSON],
+    check_eligible: Callable[[int], object],
+) -> tuple[list[core.Effect], set[str], core.Effect | None]:
+    """
+    收口含离场或名册进出的本步效果：合并暂存名册变更、搬动进出角色数据并计算离场表增量
+    Keyword arguments:
+    game -- 基准 GameState
+    offstage_key -- 离场表在全局数据中的键名
+    given -- 本步已给出的效果
+    roster_ops -- 暂存的角色进出映射
+    pending_items -- 待提交的 (角色键, 数据键, 新值) 三元组序列
+    forgotten -- 本步遗忘的角色键
+    read_identity -- 读取当前身份表的回调
+    check_eligible -- 校验正整数干员资格的回调
+    Return arguments:
+    tuple -- (改写后的效果列表, 已搬动角色键集合, 离场表 StateChange 或 None)
+    """
+    all_given = (
+        (*given, *staged_roster_effects(roster_ops, given))
+        if roster_ops
+        else given
+    )
+    raw_offstage = core.value(game, None, offstage_key)
+    base_offstage = offstage_map(raw_offstage)
+    offstage_mut = kernel_state.MapBatch(base_offstage)
+    parked = park_pending(
+        base_offstage,
+        (
+            (who, key, val)
+            for who, key, val in pending_items
+            if who is not None and who not in game.characters
+        ),
+    )
+    moved: set[str] = set()
+    rewritten = [
+        move_character_effect(
+            game,
+            e,
+            lambda target: (
+                (key, val) for who, key, val in pending_items if who == target
+            ),
+            read_identity,
+            offstage_mut,
+            parked,
+            moved,
+            check_eligible,
+        )
+        for e in all_given
+    ]
+    new_offstage = finish_offstage(
+        base_offstage, offstage_mut, parked, forgotten, moved
+    )
+    offstage_change = (
+        core.StateChange(None, offstage_key, raw_offstage, new_offstage)
+        if new_offstage is not None
+        else None
+    )
+    return rewritten, moved, offstage_change
+
+
+def apply_folded_change(
+    game: core.GameState,
+    change: core.Change,
+    fold_all_fn: Callable[[str, core.JSON, Sequence[core.JSON]], core.JSON],
+) -> core.GameState:
+    """
+    规则套用工作集发出的 Change：op 为 commit 时校验旧值并直接写入已折叠值；
+    op 为 ops 时调用 fold_all_fn 依次重放操作
+    Keyword arguments:
+    game -- 当前 GameState
+    change -- 工作集或外部发出的 Change 效果
+    fold_all_fn -- 键名、旧值与操作序列的折叠函数
+    Return arguments:
+    core.GameState -- 更新后的 GameState
+    """
+    current = core.value(game, change.who, change.key)
+    if change.op == "commit":
+        if not isinstance(change.operand, tuple) or len(change.operand) != 2:
+            raise RuntimeError(f"{change} has invalid commit payload")
+        expected_old, new = change.operand
+        if current is not expected_old and not same(current, expected_old):
+            raise RuntimeError(f"{change} does not follow {current!r}")
+        return core.with_value(game, change.who, change.key, new)
+    if change.op == "ops":
+        ops = cast(Sequence[core.JSON], change.operand)
+        return core.with_value(
+            game, change.who, change.key, fold_all_fn(change.key, current, ops)
+        )
+    raise RuntimeError(f"{change.key} got unsupported change op {change.op!r}")
+
+
+def same_fast(a: object, b: object) -> bool:
+    """
+    O(1) 判断两值是否同一对象或同类型且相等的不可变标量，不遍历容器
+    Keyword arguments:
+    a -- 值
+    b -- 值
+    Return arguments:
+    bool -- 可在 O(1) 内判定相同时为 True
+    """
+    return a is b or (type(a) is type(b) and type(a) in _ATOMS and a == b)
 
 
 def frozen(value: core.JSON) -> core.JSON:
