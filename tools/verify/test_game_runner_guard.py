@@ -5,7 +5,7 @@ game_runner_guard.py 单元测试：在子进程中先移除启动时已安装�
 GameRunnerGuard（venv 副本），再通过 runpy 加载仓库内的守卫，
 确保仅测试当前仓库副本；验证未设 USE_GAME_RUNNER 时对六种导入写法
 （四个受保护模块名、_bootstrap 及 tests.education._bootstrap）
-与两类世界加载的拦截行为，除两次世界加载外不启动游戏
+与各类世界加载的拦截行为，除世界加载测试外不启动游戏
 
 用法（在仓库根目录运行）：
     python3 -m unittest tools.verify.test_game_runner_guard
@@ -65,7 +65,7 @@ def guarded_child(
 
 
 class GameRunnerGuardReach(unittest.TestCase):
-    """通过子进程验证守卫对各受保护模块、启动器标记及两类世界加载的处理"""
+    """通过子进程验证守卫对各受保护模块、启动器标记及各类世界加载的处理"""
 
     def assert_blocked(
         self, child: subprocess.CompletedProcess, name: str
@@ -149,15 +149,32 @@ class GameRunnerGuardReach(unittest.TestCase):
 
     def test_minimal_world_loads(self) -> None:
         """
-        断言无启动器标记时，
-        快速测试层使用的 MinimalWorld.load() 可完整加载并正常退出。
+        断言无启动器标记时，全量配置、不导入界面流程的 MinimalWorld.load()
+        可完整载入口上与角色模板并正常退出。
         """
         child = guarded_child(
-            "from tests.world import MinimalWorld\nMinimalWorld.load()\n"
+            "from tests.world import MinimalWorld\n"
+            "MinimalWorld.load()\n"
+            "from Script.Config import character_config, game_config\n"
+            "assert len(game_config.config_talk) > 0\n"
+            "assert len(character_config.character_tem_list) > 0\n"
+            "assert 'Script.UI.Flow' not in sys.modules\n"
             "print('loaded', MinimalWorld.__name__)"
         )
         self.assertEqual(child.returncode, 0, child.stderr)
         self.assertIn("loaded MinimalWorld", child.stdout)
+
+    def test_fast_world_loads(self) -> None:
+        """
+        断言无启动器标记时，快速层导入 tests.fast 载入 FastWorld 可正常退出，
+        不会触发游戏启动器守卫拦截。
+        """
+        child = guarded_child(
+            "import tests.fast\n"
+            "print('loaded', type(tests.fast.WORLD).__name__)"
+        )
+        self.assertEqual(child.returncode, 0, child.stderr)
+        self.assertIn("loaded FastWorld", child.stdout)
 
 
 if __name__ == "__main__":

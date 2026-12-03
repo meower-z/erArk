@@ -2,9 +2,9 @@
 """
 测试用的游戏世界夹具
 ====================
-MinimalWorld -- 小世界：读一次非口上配置（不载入口上表与角色模板），造出空游戏状态，测试之间一键复原；不启动游戏。快速层用它。
-FullWorld    -- 完整的无头启动：载入全部配置、口上、359 个角色模板与结算器、状态机、界面流程，不复原；
-慢速层（tests/slow）用它，每个进程开一局新游戏。
+MinimalWorld -- 小世界：读入全部真实配置（含口上与 359 角色模板），造出空状态并一键复原，不启界面流程；子类覆写 _load_config 可缩窄载入。
+FullWorld    -- 完整无头启动：另载结算器、状态机与界面流程，不复原；
+慢速层用它，每进程开一局新游戏。
 
 测试向世界要角色、位置和场景：
     world.chara(cid, name, position=...)   -- 造一个穿着衣服、各异常位正常的角色，并当场核对
@@ -229,14 +229,12 @@ def _fresh_config() -> None:
 
 class MinimalWorld:
     """
-    小世界：非口上配置（不含口上与角色模板）+ 空游戏状态 + 一键复原，不启动游戏
-    同一进程只能载入一个世界；用 MinimalWorld.load() 取得它
+    小世界：真实游戏配置（含口上表与 359 个角色模板）+ 空游戏状态 + 一键复原，不启动游戏、不导入界面流程
+    同一进程只能载入一个世界；用 MinimalWorld.load() 取得它；子类可覆写 _load_config() 缩窄载入范围
     """
 
     _loaded: MinimalWorld | None = None
     """ 本进程已载入的世界 """
-    _full_config: bool = False
-    """ 是否全量载入口上配置与 359 个角色模板；快速层小世界为 False，慢速层世界为 True """
 
     def __init__(self) -> None:
         """只由 load() 调用：载入配置、造基线状态并记下快照"""
@@ -295,18 +293,11 @@ class MinimalWorld:
                     )
 
     def _load_config(self) -> None:
-        """读入游戏配置；_full_config 为假时跳过口上表与角色模板。载入范围的扩展点：子类覆写本方法"""
+        """读入全部游戏配置与 359 个角色模板。载入范围的扩展点：子类覆写本方法以缩窄载入"""
         from Script.Config import character_config, game_config
 
-        if self._full_config:
-            game_config.init()
-            character_config.init_character_tem_data()
-            return
-        excluded = {game_config.load_talk, game_config.load_talk_common}
-        loaders = tuple(
-            loader for loader in game_config.LOADERS if loader not in excluded
-        )
-        game_config.init(loaders)
+        game_config.init()
+        character_config.init_character_tem_data()
 
     def _snapshot(self) -> None:
         """记下基线：GameState 全局数据（含开放房间与初始空仓库库存）、通用配置属性拷贝与每个场景的属性深拷贝"""
@@ -648,9 +639,6 @@ class FullWorld(MinimalWorld):
     绘制照常执行，玩家输入由 self.player（PlayerInput）给出，new_game() 走一遍开新游戏的界面流程。
     不做复原：慢速层每个测试一个新进程。
     """
-
-    _full_config = True
-    """ 慢速层完整世界照旧全量载入口上配置与 359 个角色模板 """
 
     PLAYER_NAME = "多克特"
     """ new_game() 输入的玩家名字：与口上里写死的「博士」区分开 """
