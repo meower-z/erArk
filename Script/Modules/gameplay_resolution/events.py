@@ -30,31 +30,19 @@ _: FunctionType = get_text._
 """ 翻译api """
 
 
-def _first_npc(
-    game: core.GameState, holds: Callable[[int], bool]
-) -> str | None:
-    """
-    名单顺序里第一个满足 holds 的干员（没死、不在时停中）；这一分钟时钟的结算没跑完时谁都不算
-    Keyword arguments:
-    game -- 当前的 GameState
-    holds -- 收到干员id，成立时为真
-    Return arguments:
-    str | None -- 角色键，没有时为 None
-    """
-    if not time_hooks.clock_settled(game) or modes.time_stop(game):
-        return None
-    best: str | None = None
-    best_cid: int | None = None
-    for who in game.characters:
-        if who == actions.PLAYER:
-            continue
-        cid = int(who)
-        if best_cid is not None and cid >= best_cid:
-            continue
-        if not activity.dead(cid, game) and holds(cid):
-            best = who
-            best_cid = cid
-    return best
+def _npc_event(
+    name: str, trigger: core.ProtagonistTrigger[str]
+) -> Callable[[Callable[[str], core.Effects]], core.Event[str]]:
+    return core.event(name, trigger, scope="per-protagonist", order_key=int)
+
+
+def _npc_active_settled(cid: int, game: core.GameState) -> bool:
+    """该干员未死亡、不在时停中，且这一分钟时钟的结算已跑完"""
+    return (
+        not activity.dead(cid, game)
+        and not modes.time_stop(game)
+        and time_hooks.clock_settled(game)
+    )
 
 
 def _becomes_tired(character_id: int, game: core.GameState) -> bool:
@@ -122,18 +110,17 @@ def tired_case(
     return None
 
 
-def _become_tired_when(game: core.GameState) -> str | None:
-    """
-    BecomeTired 的触发：game 里体力到 1 而还没疲劳的干员
-    Keyword arguments:
-    game -- 当前的 GameState，体力从它读
-    Return arguments:
-    str | None -- 第一个成立的干员的键
-    """
-    return _first_npc(game, lambda cid: _becomes_tired(cid, game))
+def _become_tired_for(game: core.GameState, who: str) -> str | None:
+    """BecomeTired 的单主角触发：干员体力到 1 且未疲劳、未死亡、不在时停且时钟已结算"""
+    if who == actions.PLAYER:
+        return None
+    cid = int(who)
+    if _becomes_tired(cid, game) and _npc_active_settled(cid, game):
+        return who
+    return None
 
 
-@core.event("gameplay_resolution.events.BecomeTired", _become_tired_when)
+@_npc_event("gameplay_resolution.events.BecomeTired", _become_tired_for)
 def become_tired(who: str) -> core.Effects:
     """
     R1 BecomeTired：干员疲劳
@@ -180,9 +167,9 @@ def _player_spent_when(game: core.GameState) -> str | None:
     str | None -- 成立时为玩家的键
     """
     if (
-        time_hooks.clock_settled(game)
+        _player_spent(game)
+        and time_hooks.clock_settled(game)
         and time_hooks.arts_settled(game)
-        and _player_spent(game)
     ):
         return actions.PLAYER
     return None
@@ -211,24 +198,26 @@ def player_spent(who: str) -> core.Effects:
     return handle_instruct.plan_h_end(constant.Behavior.H_HP_0)
 
 
-def _h_end_when(game: core.GameState) -> str | None:
-    """
-    R4 的触发：H 中的干员疲劳，玩家的 T_H_HP_0 还没排上；在源石技艺中断与玩家力竭之后
-    Keyword arguments:
-    game -- 当前的 GameState
-    Return arguments:
-    str | None -- 第一个成立的干员的键
-    """
-    if (
-        not time_hooks.arts_settled(game)
-        or _player_spent(game)
-        or plan_queue.plan_has(0, constant.Behavior.T_H_HP_0, game)
-    ):
+def _h_end_for(game: core.GameState, who: str) -> str | None:
+    """R4 单主角触发：H 中干员疲劳且玩家未排 T_H_HP_0，在源石技艺中断与玩家力竭之后"""
+    if who == actions.PLAYER:
         return None
-    return _first_npc(game, lambda cid: tired_case(cid, game) == "h")
+    cid = int(who)
+    f = flags.of(cid, game)
+    if not f or not f.get("is_h", False):
+        return None
+    if (
+        tired_case(cid, game, f) == "h"
+        and _npc_active_settled(cid, game)
+        and time_hooks.arts_settled(game)
+        and not _player_spent(game)
+        and not plan_queue.plan_has(0, constant.Behavior.T_H_HP_0, game)
+    ):
+        return who
+    return None
 
 
-@core.event("gameplay_resolution.events.HEnd", _h_end_when)
+@_npc_event("gameplay_resolution.events.HEnd", _h_end_for)
 def h_end(who: str) -> core.Effects:
     """
     R4 HEnd：干员太累，H 结束；玩家的 T_H_HP_0 排进队列
@@ -246,24 +235,25 @@ def h_end(who: str) -> core.Effects:
     return handle_instruct.plan_h_end(constant.Behavior.T_H_HP_0)
 
 
-def _group_exit_when(game: core.GameState) -> str | None:
-    """
-    R3 的触发：群交中的干员疲劳，退出行动还没排上（排上后 tired_case 为 None）；在源石技艺中断与玩家力竭之后
-    Keyword arguments:
-    game -- 当前的 GameState
-    Return arguments:
-    str | None -- 第一个成立的干员的键
-    """
-    if (
-        not time_hooks.arts_settled(game)
-        or not modes.group_sex(game)
-        or _player_spent(game)
-    ):
+def _group_exit_for(game: core.GameState, who: str) -> str | None:
+    """R3 单主角触发：群交中干员疲劳且未排退出，在源石技艺中断与玩家力竭之后"""
+    if who == actions.PLAYER or not modes.group_sex(game):
         return None
-    return _first_npc(game, lambda cid: tired_case(cid, game) == "group")
+    cid = int(who)
+    f = flags.of(cid, game)
+    if not f or not f.get("is_h", False):
+        return None
+    if (
+        tired_case(cid, game, f) == "group"
+        and _npc_active_settled(cid, game)
+        and time_hooks.arts_settled(game)
+        and not _player_spent(game)
+    ):
+        return who
+    return None
 
 
-@core.event("gameplay_resolution.events.GroupExit", _group_exit_when)
+@_npc_event("gameplay_resolution.events.GroupExit", _group_exit_for)
 def group_exit(who: str) -> core.Effects:
     """
     R3 GroupExit 与 R7 GroupShrinks：干员力竭退出群交，剩下的人数决定群交是转成普通 H 还是结束
@@ -279,22 +269,24 @@ def group_exit(who: str) -> core.Effects:
     return ()
 
 
-def _stop_following_when(game: core.GameState) -> str | None:
-    """
-    R2 的触发：跟随中的干员疲劳或困倦，且他的 BecomeTired 已结算（疲劳标记决定说"太累"还是"太困"）
-    Keyword arguments:
-    game -- 当前的 GameState
-    Return arguments:
-    str | None -- 第一个成立的干员的键
-    """
-    return _first_npc(
-        game,
-        lambda cid: not _becomes_tired(cid, game)
-        and tired_case(cid, game) == "follow",
-    )
+def _stop_following_for(game: core.GameState, who: str) -> str | None:
+    """R2 单主角触发：跟随中干员疲劳或困倦，且 BecomeTired 已结算"""
+    if who == actions.PLAYER:
+        return None
+    cid = int(who)
+    f = flags.of(cid, game)
+    if not f or not f.get("is_follow", 0):
+        return None
+    if (
+        not _becomes_tired(cid, game)
+        and tired_case(cid, game, f) == "follow"
+        and _npc_active_settled(cid, game)
+    ):
+        return who
+    return None
 
 
-@core.event("gameplay_resolution.events.StopFollowing", _stop_following_when)
+@_npc_event("gameplay_resolution.events.StopFollowing", _stop_following_for)
 def stop_following(who: str) -> core.Effects:
     """
     R2 StopFollowing：干员太累或太困，不再跟随
@@ -315,18 +307,18 @@ def stop_following(who: str) -> core.Effects:
     return ()
 
 
-def _h_left_behind_when(game: core.GameState) -> str | None:
-    """
-    HLeftBehind 的触发：玩家离开了场景，留下的干员还在 H、睡奸、空气催眠、隐奸或露出中
-    （隐奸携带模式中被携带的角色除外）；在玩家力竭与这个干员力竭的收场（tired_case）之后
-    Keyword arguments:
-    game -- 当前的 GameState
-    Return arguments:
-    str | None -- 第一个成立的干员的键
-    """
-    if _player_spent(game):
+def _h_left_behind_for(game: core.GameState, who: str) -> str | None:
+    """HLeftBehind 单主角触发：玩家离开后干员仍在 H 或性爱模式中，在玩家力竭与疲劳收场之后"""
+    if who == actions.PLAYER:
         return None
-    return _first_npc(game, lambda cid: _left_behind(cid, game))
+    cid = int(who)
+    if (
+        _left_behind(cid, game)
+        and _npc_active_settled(cid, game)
+        and not _player_spent(game)
+    ):
+        return who
+    return None
 
 
 def _left_behind(character_id: int, game: core.GameState) -> bool:
@@ -365,7 +357,7 @@ def _left_behind(character_id: int, game: core.GameState) -> bool:
     return bool(handle_premise.handle_not_in_player_scene(character_id))
 
 
-@core.event("gameplay_resolution.events.HLeftBehind", _h_left_behind_when)
+@_npc_event("gameplay_resolution.events.HLeftBehind", _h_left_behind_for)
 def h_left_behind(who: str) -> core.Effects:
     """
     HLeftBehind：玩家离开后，留下的干员的 H 与各种性爱模式结束

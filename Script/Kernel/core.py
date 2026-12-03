@@ -9,10 +9,33 @@ step() 每次结算一件事，次序见 _step。一步抛出异常时，step() 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import ModuleType
-from typing import Any, Literal, NoReturn, cast
+from typing import Any, Literal, NoReturn, cast, overload
 
+from Script.Kernel.effects import (
+    AddCharacter as AddCharacter,
+    Change as Change,
+    Effect as Effect,
+    Effects as Effects,
+    HookOnly as HookOnly,
+    Intercept as Intercept,
+    Interrupt as Interrupt,
+    Notice as Notice,
+    RemoveCharacter as RemoveCharacter,
+    StateChange as StateChange,
+    apply_round as _apply_round,
+    is_effect as _is_effect,
+)
 from Script.Kernel.hooks import HookTable, IndexedHooks
-from Script.Kernel.scheduler import ActionScheduler, run_rule_tracked
+from Script.Kernel.read_track import (
+    Slot,
+    StateBatch as StateBatch,
+    has_rule_frames,
+    record_writes,
+    with_action as with_action,
+    with_data as with_data,
+    with_value as with_value,
+)
+from Script.Kernel.scheduler import ActionScheduler
 from Script.Kernel.state import (
     EMPTY_CHARACTERS as EMPTY_CHARACTERS,
     EMPTY_DATA as EMPTY_DATA,
@@ -22,70 +45,20 @@ from Script.Kernel.state import (
     Characters as Characters,
     Data as Data,
     GameState as GameState,
-    StateBatch as StateBatch,
     StateData as StateData,
     frozen as frozen,
     frozen_action as _frozen_action,
     frozen_data as frozen_data,
     frozen_game as _frozen_game,
     value as value,
-    with_action as with_action,
-    with_data as with_data,
-    with_value as with_value,
 )
-
-
-@dataclass(frozen=True)
-class StateChange:
-    """
-    直接改一项数据的效果：把 who 的 key 从 old 改为 new，who 为 None 时改全局数据
-    old 必须等于当前值，key 不能归某条规则所有
-    """
-
-    who: str | None  # None: a global entry
-    key: str
-    old: JSON
-    new: JSON
-
-
-@dataclass(frozen=True)
-class Change:
-    """
-    经 key 的所有者规则（rule）应用的效果，who 为 None 时作用于全局数据
-    op、operand 与 reason 由那条规则解释
-    """
-
-    who: str | None
-    key: str
-    op: str
-    operand: JSON
-    reason: JSON = None
-
-
-@dataclass(frozen=True)
-class Intercept[R]:
-    """输入钩子返回它时，跳过本体与更里层的钩子，value 代替本体的结果交给外层的输出钩子"""
-
-    value: R
-
-
-@dataclass(frozen=True)
-class AddCharacter:
-    """
-    加入角色的效果：who 为角色键，data 为初始数据
-    新角色的行动是从当前分钟开始、持续 0 分钟的 kernel.Idle
-    """
-
-    who: str
-    data: Mapping[str, JSON] = EMPTY_DATA
-
-
-@dataclass(frozen=True)
-class RemoveCharacter:
-    """移除角色 who 的效果"""
-
-    who: str
-
+from Script.Kernel.triggers import (
+    EventScope as EventScope,
+    EventSpec,
+    TriggerTracker,
+    eval_check as _eval_check,
+    eval_event as _eval_event,
+)
 
 type Phase = Literal["idle", "pick", "settle"]
 
@@ -94,11 +67,13 @@ type Phase = Literal["idle", "pick", "settle"]
 class _RunContext:
     state: GameState
     boundary: GameState
+    read_view: GameState
     phase: Phase = "idle"
     dead: list[tuple[object, ...]] = field(default_factory=list)
     sub: int = 0
     unsettled: int = 0
     scheduler: ActionScheduler = field(default_factory=ActionScheduler)
+    triggers: TriggerTracker = field(default_factory=TriggerTracker)
 
 
 class DroppedChanges(RuntimeError):
@@ -121,7 +96,7 @@ CYCLE_LIMIT = 2000
 
 
 _EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
-_context = _RunContext(_EMPTY, _EMPTY)
+_context = _RunContext(_EMPTY, _EMPTY, _EMPTY)
 _bodies: dict[str, Callable[..., Any]] = {}
 _hooks = HookTable()
 _dispatch = _hooks.dispatch
@@ -160,18 +135,6 @@ class Changelist(tuple["Effect", ...]):
             _context.dead.append(tuple(self))
 
 
-def _is_effect(e: object) -> bool:
-    return isinstance(
-        e,
-        StateChange
-        | Change
-        | Interrupt
-        | AddCharacter
-        | RemoveCharacter
-        | Notice,
-    )
-
-
 def _tracked(result: object) -> object:
     if not isinstance(result, tuple) or isinstance(result, Changelist):
         return result
@@ -188,39 +151,6 @@ def _items(result: object) -> list[object]:
     if isinstance(result, tuple):
         return [e for part in result for e in _items(part)]
     return []
-
-
-@dataclass(frozen=True)
-class HookOnly[*Ts, R]:
-    """钩子点的句柄，name 为钩子点名：句柄本身不能调用，钩子点由内核循环调用，插件给它挂钩子"""
-
-    name: str
-
-
-@dataclass(frozen=True)
-class Interrupt:
-    """打断角色 who 当前行动的效果：行动在当前分钟结束，不晚于原定的结束"""
-
-    who: str
-
-
-@dataclass(frozen=True)
-class Notice[*Ts]:
-    """通知的效果：效果应用之后，内核以 args 调用钩子点 port"""
-
-    port: HookOnly[*Ts, None]
-    args: tuple[*Ts]
-
-
-type Effect = (
-    StateChange
-    | Change
-    | Interrupt
-    | AddCharacter
-    | RemoveCharacter
-    | Notice[*tuple[Any, ...]]
-)
-type Effects = tuple[Effect, ...]
 
 
 class Export[*Ts, R](HookOnly[*Ts, R]):
@@ -284,6 +214,15 @@ type InputHook[*Ts, R] = Callable[[*Ts], tuple[*Ts] | Intercept[R]]
 type OutputHook[R] = Callable[[R], R]
 
 
+def _add_hook[F: Callable[..., Any]](
+    add: Callable[[str, F], F], name: str, fn: F
+) -> F:
+    add(name, fn)
+    if name.endswith(".trigger"):
+        _context.triggers.invalidate()
+    return fn
+
+
 def input_hook[*Ts, R](
     target: HookOnly[*Ts, R],
 ) -> Callable[[InputHook[*Ts, R]], InputHook[*Ts, R]]:
@@ -296,7 +235,7 @@ def input_hook[*Ts, R](
     Return arguments:
     Callable -- 装饰器
     """
-    return lambda fn: _hooks.add_input(target.name, fn)
+    return lambda fn: _add_hook(_hooks.add_input, target.name, fn)
 
 
 def output_hook[*Ts, R](
@@ -311,7 +250,7 @@ def output_hook[*Ts, R](
     Return arguments:
     Callable -- 装饰器
     """
-    return lambda fn: _hooks.add_output(target.name, fn)
+    return lambda fn: _add_hook(_hooks.add_output, target.name, fn)
 
 
 def state() -> GameState:
@@ -322,6 +261,17 @@ def state() -> GameState:
     GameState -- 游戏状态
     """
     return _context.boundary
+
+
+def read_state() -> GameState:
+    """供工作集读取当前状态；处于事件触发器求值期间返回自动读追踪视图"""
+    return _context.read_view
+
+
+def _swap_read_view(view: GameState) -> GameState:
+    prev = _context.read_view
+    _context.read_view = view
+    return prev
 
 
 def instant() -> tuple[int, int]:
@@ -413,6 +363,7 @@ def action_end(start: Start) -> Callable[[Callable[[Action], Effects]], End]:
         hook_only(f"{start.name}.end")(fn)
         _ends.add(start.name)
         _context.scheduler.invalidate()
+        _context.triggers.invalidate()
         return End(f"{start.name}.end")
 
     return register
@@ -458,6 +409,7 @@ def _set_action(who: str, act: Action) -> None:
     before = _context.state
     _context.state = with_action(before, who, act)
     _context.scheduler.on_action_change(before, _context.state, who, act, _ends)
+    _context.triggers.on_action_change(before, _context.state, who)
 
 
 @hook_only("kernel.StartAction")
@@ -527,46 +479,8 @@ def rule(key: str) -> Callable[[Rule], HookOnly[GameState, Change, GameState]]:
 
 def _round_tracked(
     game: GameState, effects: Effects, track: bool = False
-) -> tuple[GameState, set[str], bool]:
-    if not effects:
-        return game, set(), False
-    batch = StateBatch(game)
-    touched: set[str] = set()
-    needs_rebuild = False
-    for e in effects:
-        if isinstance(e, StateChange):
-            if e.key in _owners:
-                raise RuntimeError(f"{e.key} changes only by its owner's rule")
-            current = batch.value(e.who, e.key)
-            if current != e.old:
-                raise RuntimeError(f"{e} does not follow {current!r}")
-            batch.set_value(e.who, e.key, e.new)
-        elif isinstance(e, Change):
-            if e.key not in _owners:
-                raise RuntimeError(f"{e.key} has no owner's rule")
-            game = batch.finish()
-            track_rule = track and not needs_rebuild
-            new, rebuilt = run_rule_tracked(
-                game, _send, f"apply {e.key}", (game, e), track_rule
-            )
-            if not isinstance(new, GameState):
-                raise RuntimeError(f"{e.key}'s rule returned {new!r}")
-            needs_rebuild = needs_rebuild or rebuilt
-            game = new
-            batch = StateBatch(game)
-        elif isinstance(e, Interrupt):
-            act = batch.action_of(e.who)
-            end = min(act.duration, game.clock - act.start)
-            batch.set_action(e.who, replace(act, duration=end))
-            touched.add(e.who)
-        elif isinstance(e, AddCharacter):
-            act = Action(e.who, idle.name, None, game.clock, 0)
-            batch.add_character(e.who, act, e.data)
-            touched.add(e.who)
-        elif isinstance(e, RemoveCharacter):
-            batch.remove_character(e.who)
-            touched.add(e.who)
-    return batch.finish(), touched, needs_rebuild
+) -> tuple[GameState, set[str], bool, set[Slot], set[str], bool]:
+    return _apply_round(game, effects, _owners, idle.name, _send, track)
 
 
 def preview(game: GameState, effects: Effects) -> GameState:
@@ -578,7 +492,13 @@ def preview(game: GameState, effects: Effects) -> GameState:
     Return arguments:
     GameState -- 应用后的状态
     """
-    return _round_tracked(game, effects)[0]
+    track = has_rule_frames()
+    after, _, _, changed_slots, roster_touched, trig_rebuilt = _round_tracked(
+        game, effects, track=track
+    )
+    if track and not trig_rebuilt and not roster_touched:
+        record_writes(game, after, changed_slots)
+    return after
 
 
 @hook_only("kernel.ApplyEffects")
@@ -591,9 +511,19 @@ def apply_effects(effects: Effects) -> bool:
     bool -- 本体返回 True
     """
     before = _context.state
-    after, touched, needs_rebuild = _round_tracked(before, effects, track=True)
+    (
+        after,
+        touched,
+        needs_rebuild,
+        changed_slots,
+        roster_touched,
+        trig_needs_rebuild,
+    ) = _round_tracked(before, effects, track=True)
     _context.state = after
     _context.scheduler.apply_delta(before, after, touched, needs_rebuild, _ends)
+    _context.triggers.apply_delta(
+        before, after, changed_slots, roster_touched, trig_needs_rebuild
+    )
     for e in effects:
         if isinstance(e, Notice):
             _loop_calls(e.port, *e.args)
@@ -647,17 +577,19 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
     try:
         incoming = _checked(new)
         # Reset hooks read the incoming state and its clock through state()
-        _context.state = _context.boundary = incoming
+        _context.state = _context.boundary = _context.read_view = incoming
         game = _checked(_loop_calls(reset, incoming, frozen_data(why)))
         if game.clock != incoming.clock:
             raise RuntimeError("a Reset hook changed the clock")
     except BaseException:
         _context.state, _context.boundary = before
+        _context.read_view = _context.boundary
         raise
     finally:
         _context.phase = "pick" if in_pick else "idle"
-    _context.state = _context.boundary = game
+    _context.state = _context.boundary = _context.read_view = game
     _context.scheduler.rebuild(game, _ends)
+    _context.triggers.invalidate()
     _context.sub = 0
     _context.unsettled = 0
     if in_pick:
@@ -683,7 +615,9 @@ class Event[D](HookOnly[D, Effects]):
 
 
 type Trigger[D] = Callable[[GameState], D | None]
+type ProtagonistTrigger[D] = Callable[[GameState, str], D | None]
 _events: list[str] = []
+_event_specs: dict[str, EventSpec] = {}
 
 
 class EventStillTrue(RuntimeError):
@@ -692,36 +626,59 @@ class EventStillTrue(RuntimeError):
     pass
 
 
+@overload
 def event[D](
-    name: str, trigger: Trigger[D]
+    name: str,
+    trigger: Trigger[D],
+    *,
+    scope: Literal["global"] = "global",
+) -> Callable[[Callable[[D], Effects]], Event[D]]: ...
+
+
+@overload
+def event[D](
+    name: str,
+    trigger: ProtagonistTrigger[D],
+    *,
+    scope: Literal["per-protagonist"],
+    order_key: Callable[[str], Any] | None = None,
+) -> Callable[[Callable[[D], Effects]], Event[D]]: ...
+
+
+def event[D](
+    name: str,
+    trigger: Trigger[D] | ProtagonistTrigger[D],
+    *,
+    scope: EventScope = "global",
+    order_key: Callable[[str], Any] | None = None,
 ) -> Callable[[Callable[[D], Effects]], Event[D]]:
     """
-    装饰器：把函数登记为事件 name 的处理函数，trigger 为它的触发函数，返回事件的句柄 Event
-    触发函数读状态，交回一份数据（成立）或 None（不成立）；处理函数收到这份数据，交回效果。
-    内核不按角色找事件：要按角色检查的插件在自己的触发函数里遍历角色，交回第一个成立的。
-    同时成立的事件谁先结算没有保证；一个事件要等另一个先结算，就把这个前提写进自己的触发函数。
-    事件是可以在同一状态上反复求值的纯粹检查：
-    (a) 触发函数只读状态，什么也不写（模块变量也不写），不抽随机数
-    (b) 结算之后，触发函数不再交回同样的数据（否则抛出 EventStillTrue）
-    (c) 处理函数只改游戏状态（缓存、效果与计划队列），不写文件、不请求存档、不让玩家选择、不改模块计数，绘制文字可以
-    (d) 随机数可以决定结果的大小，不能决定事件是否触发，随机遭遇在掷骰的那一步里结算
+    把函数登记为事件 name 的处理函数，trigger 为触发函数，支持 global 与 per-protagonist 作用域
     Keyword arguments:
     name -- 事件名
-    trigger -- 触发函数，收到状态，交回数据或 None
+    trigger -- 触发函数，global 收 (state,)，per-protagonist 收 (state, who)
+    scope -- 作用域："global" 或 "per-protagonist"
+    order_key -- per-protagonist 同事件多主角平手时的排序键函数，缺省按字符串字典序
     Return arguments:
     Callable -- 装饰器
     """
+    if scope not in ("global", "per-protagonist"):
+        raise ValueError(f"unknown event scope {scope!r}")
+    if order_key is not None and scope != "per-protagonist":
+        raise ValueError("order_key is only valid for per-protagonist events")
 
     def register(fn: Callable[[D], Effects]) -> Event[D]:
-        hook_only(f"{name}.trigger")(trigger)
+        hook_only(f"{name}.trigger")(cast(Callable[..., Any], trigger))
         hook_only(name)(fn)
+        _event_specs[name] = EventSpec(name, scope, order_key)
         _events.append(name)
+        _context.triggers.invalidate()
         return Event(name)
 
     return register
 
 
-def trigger[D](ev: Event[D]) -> HookOnly[GameState, D | None]:
+def trigger[D](ev: Event[D]) -> HookOnly[*tuple[Any, ...], D | None]:
     """
     事件触发函数的钩子点句柄，用来给触发函数挂钩子
     Keyword arguments:
@@ -732,22 +689,37 @@ def trigger[D](ev: Event[D]) -> HookOnly[GameState, D | None]:
     return HookOnly(f"{ev.name}.trigger")
 
 
+def _eval_trigger_check(
+    spec: EventSpec, who: str | None, game: GameState
+) -> tuple[object, set[Slot]]:
+    return _eval_check(spec, who, game, _send, _swap_read_view)
+
+
 def _trigger(name: str, game: GameState) -> object:
-    data = _send(f"{name}.trigger", (game,))
-    if data is False:
-        raise RuntimeError(f"{name}'s trigger returned False, not None")
-    return data
+    return _eval_event(name, _event_specs.get(name), game, _send)
 
 
 def _fire_event() -> bool:
-    for name in _events:
-        data = _trigger(name, _context.state)
-        if data is not None:
-            _loop_calls(apply_effects, _resolve(Event[object](name), data))
-            if _trigger(name, _context.state) == data:
-                raise EventStillTrue(f"{name} for {data} is still true")
-            return True
-    return False
+    found = _context.triggers.next_firing(
+        _context.state, _events, _event_specs, _eval_trigger_check
+    )
+    if found is None:
+        return False
+    check_id, spec, data = found
+    _loop_calls(apply_effects, _resolve(Event[object](spec.name), data))
+    post_game = _context.state
+    if (
+        spec.scope == "per-protagonist"
+        and check_id[1] not in post_game.characters
+    ):
+        return True
+    post_data, post_reads = _eval_trigger_check(spec, check_id[1], post_game)
+    if post_data == data:
+        raise EventStillTrue(f"{spec.name} for {data} is still true")
+    _context.triggers.after_fire(
+        check_id, spec, post_game, post_data, post_reads
+    )
+    return True
 
 
 def _step() -> None:
@@ -789,6 +761,7 @@ def _step() -> None:
     before_elapse = _context.state
     _context.state = replace(before_elapse, clock=end)
     _context.scheduler.on_clock_change(before_elapse, _context.state, _ends)
+    _context.triggers.on_clock_change(before_elapse, _context.state)
     _loop_calls(apply_effects, elapsed)
 
 
@@ -813,6 +786,7 @@ def load(load_order: Sequence[ModuleType]) -> None:
     if _context.phase != "idle":
         raise RuntimeError("load() inside a step")
     _hooks.load((__name__, *(m.__name__ for m in load_order)))
+    _context.triggers.invalidate()
 
 
 @hook_only("kernel.StepFailed")
@@ -824,7 +798,7 @@ def step() -> None:
     """走一步（见 _step），在一步之内调用时报错。一步抛出异常时恢复这一步之前的状态，调用 kernel.StepFailed，再抛出"""
     if _context.phase != "idle":
         raise RuntimeError("step() inside a step")
-    before = _context.boundary = _context.state
+    before = _context.boundary = _context.read_view = _context.state
     try:
         _step()
         moved = _context.state.clock != before.clock
@@ -834,11 +808,12 @@ def step() -> None:
     except BaseException:
         _context.state = before
         _context.scheduler.invalidate()
+        _context.triggers.invalidate()
         _loop_calls(step_failed)
         raise
     finally:
         _context.phase = "idle"
-        _context.boundary = _context.state
+        _context.boundary = _context.read_view = _context.state
 
 
 def run(game: GameState, load_order: Sequence[ModuleType]) -> NoReturn:

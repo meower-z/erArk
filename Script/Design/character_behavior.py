@@ -172,7 +172,10 @@ def target_left(character_id: int, game: core.GameState) -> bool:
     bool -- 交互对象离开了时为真
     """
     target = activity.target(character_id, game)
-    if target in (character_id, flags.get(character_id, "bagging_chara_id")):
+    if target in (
+        character_id,
+        flags.get(character_id, "bagging_chara_id", game),
+    ):
         return False
     return not scene_state.same_room(character_id, target, game)
 

@@ -485,11 +485,11 @@ def npc_turn(character_id: int, keep_queue: bool = False) -> None:
         _kernel_left = None
 
 
-def _no_event(game: "kernel.GameState") -> "kernel.Intercept[None]":
+def _no_event(*_args: object) -> "kernel.Intercept[None]":
     """
     npc_turn 里事件触发函数的输入钩子：一律不成立
     Keyword arguments:
-    game -- 当前的 GameState
+    _args -- 触发函数收到的参数（全局为 (game,)，按主角为 (game, who)）
     Return arguments:
     Intercept -- 交回 None
     """
