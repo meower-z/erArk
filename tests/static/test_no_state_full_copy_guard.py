@@ -35,6 +35,7 @@ STRICT_ZERO_FILES = (
     "Script/Modules/domains/inventory.py",
     "Script/Modules/domains/needs.py",
     "Script/Modules/domains/npc_constraints.py",
+    "Script/Modules/domains/player_pending.py",
     "Script/Modules/domains/roster.py",
     "Script/Modules/domains/scene_state.py",
     "Script/Modules/domains/status.py",
@@ -45,6 +46,7 @@ STRICT_ZERO_FILES = (
     "Script/Modules/gameplay_resolution/working_values.py",
     "Script/Modules/gameplay_resolution/npc_reactions.py",
     "Script/Modules/gameplay_resolution/plan_queue.py",
+    "Script/Modules/gameplay_resolution/player_reactions.py",
     "Script/Modules/gameplay_resolution/actions.py",
     "Script/Modules/gameplay_resolution/time_hooks.py",
 )

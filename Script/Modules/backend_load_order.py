@@ -20,7 +20,12 @@ from Script.Modules.domains import library, location, maintenance, medical
 from Script.Modules.domains import modes, needs, npc_constraints, npc_template
 from Script.Modules.domains import official
 from Script.Modules.domains import physical_exam, plan, player_ability
-from Script.Modules.domains import player_collection, playthrough, power
+from Script.Modules.domains import (
+    player_collection,
+    player_pending,
+    playthrough,
+)
+from Script.Modules.domains import power
 from Script.Modules.domains import pregnancy, prison, production, recruit
 from Script.Modules.domains import relations, roster, scene_state, status
 from Script.Modules.domains import tallies, visitor, wardrobe, warehouse, work
@@ -33,6 +38,7 @@ from Script.Modules.gameplay_resolution import (
     npc_starters,
     panel_starters,
     plan_queue,
+    player_reactions,
     player_starters,
     start_gate,
     starts,
@@ -69,6 +75,7 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     achievement,
     history,
     plan,
+    player_pending,
     entertainment,
     tallies,
     fridge,
@@ -117,6 +124,7 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
 OUTER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     working,
     cloth_see,
+    player_reactions,
     plan_queue,
     settings,
     autosave,

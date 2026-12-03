@@ -74,7 +74,11 @@ def target_gone(who: int, behavior_id: str, data: Data) -> bool:
     target_data = identity.get(target)
     if target_data is None or activity.dead(target_data.cid):
         return True
-    return bool(data.get("queued")) and target != 0 and not roster.has(target)
+    return (
+        bool(data.get("deferred") or data.get("queued"))
+        and target != 0
+        and not roster.has(target)
+    )
 
 
 def premise_fails(who: int, behavior_id: str, data: Data) -> bool:

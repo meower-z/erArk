@@ -48,6 +48,8 @@ class Intent(TypedDict):
     """ 选中的前提id，开始时由开始门再查一次 """
     queued: NotRequired[bool]
     """ 来自计划队列：开始时弹出队首 """
+    deferred: NotRequired[bool]
+    """ 由强制待续或约束延后排下的行动：开始时交互对象已离线则回退发呆 """
     judge: NotRequired[str]
     """ 玩家指令的判定名（instuct_judege.calculation_instuct_judege 的 instruct_name），开始门检查 """
     interrupts: NotRequired[list[str]]
