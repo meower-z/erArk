@@ -4,20 +4,23 @@ PR #845 清理回归测试（#848-#855）
 - wardrobe（#848）：set_part / append / remove 遇未知字段抛出 AttributeError，不影响已有状态。
 - dirty（#854）：set / clean_locker_semen / swap_cloth_and_locker_semen / adopt_old_save 写入的稀疏字典键序与 dirty_codec.encode 字节级一致。
 - orgasm_judge（#850）：零快感配合负 orgasm_level 正常结算，饮精负差值与 10 级额外绝顶累计保真，无操作热路径零编辑零写入。
+- mod 覆盖与非递增刻印阈值（#851/#852/#853/#855）：模块命名空间替换在 mark_effect、clothing、cloth_see 均生效，非递增阈值配置不漏升级。
 """
 
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 import json
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest import mock
 
 from Script.Config import game_config
 from Script.Core import game_type
-from Script.Design import attr_calculation
+from Script.Design import attr_calculation, clothing, second_behavior
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, dirty, dirty_codec
-from Script.Modules.domains import h_state, wardrobe
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.domains import flags, h_state, status, wardrobe
+from Script.Modules.gameplay_resolution import cloth_see, ui_hooks, working
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.Settle import orgasm_settle
 from tests import kernel_data
@@ -29,6 +32,17 @@ def _pick_cloth(part: int, *, accessory: bool = False) -> int:
         if row.clothing_type == part and (row.tag == 6) is accessory:
             return cid
     raise LookupError(f"missing cloth for part {part}, accessory={accessory}")
+
+
+@contextmanager
+def _mod_replace(module: Any, name: str, replacement: Any) -> Generator[None]:
+    """模拟 mod_manager 的 replace 方式替换模块命名空间中的函数并在退出时还原。"""
+    orig = getattr(module, name)
+    setattr(module, name, replacement)
+    try:
+        yield
+    finally:
+        setattr(module, name, orig)
 
 
 class WardrobeAndNoopSettleCleanupTest(FastTestCase):
@@ -105,7 +119,7 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
             legacy_chara = LegacyObject()
             legacy_dirty = game_type.DIRTY()
             legacy_dirty.penis_dirty_dict = {"semen": True}
-            legacy_chara.dirty = legacy_dirty
+            vars(legacy_chara)["dirty"] = legacy_dirty
             migrated_chara = LegacyObject()
             dirty.adopt_old_save(
                 {"character_data": {2: legacy_chara, 3: migrated_chara}}
@@ -182,3 +196,160 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
             self.assertEqual(h_state.orgasm_level(1, 4), 11)
             self.assertEqual(h_state.get(1, "extra_orgasm_count"), 1)
             self.assertEqual(h_state.view(1).extra_orgasm_feel[4], 1000)
+
+    def test_mark_effect_honors_module_override_for_mark_up_state(self) -> None:
+        """mark_effect 响应 patch.object 与 mod 风格 setattr 对刻印状态计算函数的替换（#851）。"""
+        change = game_type.CharacterStatusChange()
+        with (
+            working.based_on(core.state()),
+            mock.patch.object(ui_hooks, "_notices", []),
+        ):
+            with mock.patch.object(
+                second_behavior,
+                "get_now_state_all_value_and_text_from_mark_up_data",
+                side_effect=lambda mid, cid: (
+                    (100000, "") if mid == 10 else (0, "")
+                ),
+            ) as patched:
+                second_behavior.mark_effect(1, change)
+                self.assertEqual(patched.call_count, 4)
+                self.assertEqual(abilities.ability(1)[14], 3)
+                self.assertEqual(activity.second_behavior(1, "yield_mark_3"), 1)
+
+            calls: list[int] = []
+
+            def mod_mark_up(mid: int, cid: int) -> tuple[int, str]:
+                calls.append(mid)
+                return (100000, "") if mid == 41 else (0, "")
+
+            with _mod_replace(
+                second_behavior,
+                "get_now_state_all_value_and_text_from_mark_up_data",
+                mod_mark_up,
+            ):
+                second_behavior.mark_effect(1, change)
+            self.assertEqual(calls, [10, 21, 41, 51])
+            self.assertEqual(abilities.ability(1)[17], 3)
+            self.assertEqual(activity.second_behavior(1, "terror_mark_3"), 1)
+
+    def test_clothing_strip_honors_special_wear_override_pre_and_post(
+        self,
+    ) -> None:
+        """chara_special_wear_cloth 被替换时兼顾脱衣前保护与脱衣后补穿，未替换保持单次写入（#852）。"""
+        protected_top = wardrobe.of(1).cloth_wear[5][0]
+        post_equip_id = 1302
+        with working.based_on(core.state()):
+            calls: list[int] = []
+
+            def mod_special_wear(cid: int) -> list[int]:
+                calls.append(cid)
+                wear = wardrobe.of(cid).cloth_wear
+                if not wear[8] and post_equip_id not in wear[13]:
+                    wardrobe.append(cid, "cloth_wear", 13, post_equip_id)
+                return [protected_top, post_equip_id]
+
+            with mock.patch.object(
+                clothing,
+                "chara_special_wear_cloth",
+                side_effect=mod_special_wear,
+            ):
+                clothing.get_cloth_wear_zero_except_need(1)
+            self.assertEqual(len(calls), 2)
+            self.assertIn(protected_top, wardrobe.of(1).cloth_wear[5])
+            self.assertEqual(wardrobe.of(1).cloth_wear[8], ())
+            self.assertIn(post_equip_id, wardrobe.of(1).cloth_wear[13])
+
+            wardrobe.set_part(1, "cloth_wear", 8, [_pick_cloth(8)])
+            wardrobe.set_part(1, "cloth_wear", 13, [])
+            with _mod_replace(
+                clothing, "chara_special_wear_cloth", mod_special_wear
+            ):
+                clothing.get_cloth_wear_zero_except_need(1)
+            self.assertIn(protected_top, wardrobe.of(1).cloth_wear[5])
+            self.assertIn(post_equip_id, wardrobe.of(1).cloth_wear[13])
+
+            with mock.patch.object(
+                working, "put", wraps=working.put
+            ) as put_spy:
+                clothing.get_shower_cloth(1)
+            cloth_puts = [
+                c for c in put_spy.call_args_list if c.args[1] == wardrobe.KEY
+            ]
+            self.assertEqual(len(cloth_puts), 1)
+
+    def test_cloth_see_look_honors_seen_override(self) -> None:
+        """cloth_see.seen 被 patch.object 或 setattr 替换时，look 使用替换结果更新 cloth_see（#853）。"""
+        with working.based_on(core.state()):
+            activity.set_target(0, 1)
+            flags.set(0, is_h=1)
+            flags.set(1, is_h=1)
+            with mock.patch.object(
+                cloth_see, "seen", return_value={6: True, 9: False}
+            ) as seen_mock:
+                cloth_see.look(())
+                seen_mock.assert_called_once_with(1)
+            self.assertEqual(
+                dict(wardrobe.of(1).cloth_see), {6: True, 9: False}
+            )
+
+            with _mod_replace(
+                cloth_see, "seen", lambda cid: {6: True, 9: True}
+            ):
+                cloth_see.look(())
+            self.assertEqual(dict(wardrobe.of(1).cloth_see), {6: True, 9: True})
+
+            with (
+                mock.patch.object(cloth_see, "seen", return_value={}),
+                mock.patch.object(working, "put", wraps=working.put) as put_spy,
+            ):
+                cloth_see.look(())
+                self.assertEqual(put_spy.call_count, 0)
+
+    def test_mark_effect_handles_non_monotonic_mark_thresholds(self) -> None:
+        """自定义非递增刻印阈值下，高于低阈值高阶刻印的进度不被 1 级预检拦截（#855）。"""
+        custom_cfg: dict[int, Any] = dict(game_config.config_mark_up_data)
+        for mid, val in (
+            (10, 50000),
+            (11, 5000),
+            (12, 80000),
+            (21, 50000),
+            (22, 60000),
+            (23, 4000),
+            (41, 50000),
+            (42, 4000),
+            (43, 80000),
+            (51, 50000),
+            (52, 60000),
+            (53, 4000),
+        ):
+            custom_cfg[mid] = SimpleNamespace(need_state_all_value=val)
+
+        with (
+            working.based_on(core.state()),
+            mock.patch.object(ui_hooks, "_notices", []),
+            mock.patch.object(game_config, "config_mark_up_data", custom_cfg),
+        ):
+            self.world.chara(2, "屈服零级")
+            status.set(1, 10, 6000)
+            abilities.ability(1)[14] = 1
+            abilities.ability(1)[15] = 2
+            abilities.ability(1)[17] = 1
+            abilities.ability(1)[18] = 2
+            change = game_type.CharacterStatusChange()
+            change.status_data[17] = 1000
+            change.status_data[18] = 1000
+            change.status_data[20] = 1000
+            second_behavior.mark_effect(1, change)
+            self.assertEqual(abilities.ability(1)[14], 2)
+            self.assertEqual(activity.second_behavior(1, "yield_mark_2"), 1)
+            self.assertEqual(abilities.ability(1)[15], 3)
+            self.assertEqual(activity.second_behavior(1, "pain_mark_3"), 1)
+            self.assertEqual(abilities.ability(1)[17], 2)
+            self.assertEqual(activity.second_behavior(1, "terror_mark_2"), 1)
+            self.assertEqual(abilities.ability(1)[18], 3)
+            self.assertEqual(activity.second_behavior(1, "hate_mark_3"), 1)
+
+            status.set(2, 10, 6000)
+            second_behavior.mark_effect(2, game_type.CharacterStatusChange())
+            self.assertEqual(abilities.ability(2)[14], 2)
+            self.assertEqual(activity.second_behavior(2, "yield_mark_2"), 1)

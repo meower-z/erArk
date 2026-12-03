@@ -625,13 +625,7 @@ def _required_special_cloth(character_id: int) -> list[tuple[int, int]]:
 
 
 def chara_special_wear_cloth(character_id: int) -> list[int]:
-    """
-    角色穿上必须穿的衣物
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    list[int] -- 必须穿着的服装id列表
-    """
+    """角色穿上必须穿的衣物（character_id 为角色 id），返回必须穿着的服装 id 列表"""
     required = _required_special_cloth(character_id)
     if not required:
         return []
@@ -649,12 +643,20 @@ def chara_special_wear_cloth(character_id: int) -> list[int]:
     return [cloth_id for _part, cloth_id in required]
 
 
+_ORIG_SPECIAL_WEAR = chara_special_wear_cloth
+
+
 def _strip_wear_and_add(
     character_id: int, additions: tuple[tuple[int, int], ...] = ()
 ) -> None:
     """单次批量脱去非首饰且非必穿衣物、补齐必穿衣物并追加指定衣物，同时清除衣物避孕套装饰"""
-    required = _required_special_cloth(character_id)
-    special_set = {cloth_id for _part, cloth_id in required}
+    overridden = chara_special_wear_cloth is not _ORIG_SPECIAL_WEAR
+    required = [] if overridden else _required_special_cloth(character_id)
+    special_set = (
+        set(chara_special_wear_cloth(character_id))
+        if overridden
+        else {cloth_id for _part, cloth_id in required}
+    )
     wear = wardrobe.of(character_id).cloth_wear
     clothing_tem = game_config.config_clothing_tem
     new_wear: dict[int, list[int]] = {}
@@ -680,26 +682,20 @@ def _strip_wear_and_add(
         changed = True
     if changed:
         wardrobe.set(character_id, "cloth_wear", new_wear)
+    if overridden:
+        chara_special_wear_cloth(character_id)
     from Script.System.Item_System import condom_handle
 
     condom_handle.remove_cloth_decoration(character_id)
 
 
 def get_cloth_wear_zero_except_need(character_id: int) -> None:
-    """
-    遍历当前穿着服装类型，将首饰和必要物品以外的设为空
-    """
+    """遍历当前穿着服装类型，将首饰和必要物品以外的设为空（character_id 为角色 id）"""
     _strip_wear_and_add(character_id)
 
 
 def clean_locker_semen(character_id: int) -> None:
-    """
-    清理衣柜里的衣服精液
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    无
-    """
+    """清理衣柜里的衣服精液（character_id 为角色 id，无返回值）"""
     dirty.clean_locker_semen(character_id)
 
 

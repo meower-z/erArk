@@ -8,7 +8,7 @@ from Script.Core import constant, game_type, get_text, num
 from Script.Design import game_time, handle_premise, settle_behavior, talk
 from Script.System.First_Record_System import first_record_handle
 from Script.Config import game_config
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 from Script.Modules.domains import abilities, activity, identity
 from Script.Modules.domains import first_record as first_record_domain, flags
 from Script.Modules.domains import growth, h_state, status
@@ -552,6 +552,9 @@ def get_now_state_all_value_and_text_from_mark_up_data(
     return mark_up_data_all_value, mark_up_data_text
 
 
+_ORIG_MARK_UP_STATE = get_now_state_all_value_and_text_from_mark_up_data
+
+
 def get_now_juel_all_value_and_text_from_mark_down_data(
     mark_down_id: int, character_id: int
 ) -> tuple:
@@ -619,16 +622,22 @@ def _mark_up_state_value(
     return total
 
 
+def _min_mark_threshold(
+    mark_cfg: Mapping[int, Any], a: int, b: int, c: int
+) -> int:
+    """返回同一刻印三级配置中的最低状态阈值"""
+    return min(
+        mark_cfg[a].need_state_all_value,
+        mark_cfg[b].need_state_all_value,
+        mark_cfg[c].need_state_all_value,
+    )
+
+
 def mark_effect(
     character_id: int,
     change_data: game_type.CharacterStatusChange | game_type.TargetChange,
 ) -> None:
-    """
-    处理第二结算中的刻印结算
-    Keyword arguments:
-    character_id -- 角色id
-    change_data -- 状态变更信息记录对象
-    """
+    """处理第二结算中的刻印结算（character_id 为角色 id，change_data 为状态变更记录）"""
     if character_id == 0:
         return
 
@@ -636,34 +645,34 @@ def mark_effect(
         character_id
     )
     unconscious = handle_premise.handle_unconscious_flag_ge_1(character_id)
-    char_status = status.of(character_id)
     delta_status = change_data.status_data
     mark_cfg = game_config.config_mark_up_data
 
-    yield_count = _mark_up_state_value(10, char_status)
-    pain_count = _mark_up_state_value(21, char_status)
-    if 17 in delta_status:
-        pain_count += delta_status[17] * 5
-    terror_count = _mark_up_state_value(41, char_status)
-    if 18 in delta_status:
-        terror_count += delta_status[18] * 5
-    if 17 in delta_status:
-        terror_count += delta_status[17]
-    hate_count = _mark_up_state_value(51, char_status)
-    if 20 in delta_status:
-        hate_count += delta_status[20] * 5
-    if 18 in delta_status:
-        hate_count += delta_status[18]
-    if 19 in delta_status:
-        hate_count += delta_status[19]
-    if 17 in delta_status:
-        hate_count += delta_status[17]
+    mark_up_fn = get_now_state_all_value_and_text_from_mark_up_data
+    if mark_up_fn is _ORIG_MARK_UP_STATE:
+        char_status = status.of(character_id)
+        yield_count = _mark_up_state_value(10, char_status)
+        pain_count = _mark_up_state_value(21, char_status)
+        terror_count = _mark_up_state_value(41, char_status)
+        hate_count = _mark_up_state_value(51, char_status)
+    else:
+        yield_count = mark_up_fn(10, character_id)[0]
+        pain_count = mark_up_fn(21, character_id)[0]
+        terror_count = mark_up_fn(41, character_id)[0]
+        hate_count = mark_up_fn(51, character_id)[0]
+    d17 = delta_status.get(17, 0)
+    d18 = delta_status.get(18, 0)
+    pain_count += d17 * 5
+    terror_count += d18 * 5 + d17
+    hate_count += (
+        delta_status.get(20, 0) * 5 + d18 + delta_status.get(19, 0) + d17
+    )
 
     happy_ready = single_happy_count >= 2 or all_happy_count >= 5
-    yield_ready = yield_count >= mark_cfg[10].need_state_all_value
-    pain_ready = pain_count >= mark_cfg[21].need_state_all_value
-    terror_ready = terror_count >= mark_cfg[41].need_state_all_value
-    hate_ready = hate_count >= mark_cfg[51].need_state_all_value
+    yield_ready = yield_count >= _min_mark_threshold(mark_cfg, 10, 11, 12)
+    pain_ready = pain_count >= _min_mark_threshold(mark_cfg, 21, 22, 23)
+    terror_ready = terror_count >= _min_mark_threshold(mark_cfg, 41, 42, 43)
+    hate_ready = hate_count >= _min_mark_threshold(mark_cfg, 51, 52, 53)
     if not (
         happy_ready
         or yield_ready
@@ -820,39 +829,26 @@ def mark_effect(
                 ).format(character_data.name)
 
     if terror_ready:
-        if (
-            terror_count >= mark_cfg[41].need_state_all_value
-            and ability[17] <= 0
-        ):
-            ability[17] = 1
-            character_get_second_behavior(character_id, "terror_mark_1")
-        if (
-            terror_count >= mark_cfg[42].need_state_all_value
-            and ability[17] <= 1
-        ):
-            ability[17] = 2
-            character_get_second_behavior(character_id, "terror_mark_2")
-        if (
-            terror_count >= mark_cfg[43].need_state_all_value
-            and ability[17] <= 2
-        ):
-            ability[17] = 3
-            character_get_second_behavior(character_id, "terror_mark_3")
+        for lv, mid in ((1, 41), (2, 42), (3, 43)):
+            if (
+                terror_count >= mark_cfg[mid].need_state_all_value
+                and ability[17] < lv
+            ):
+                ability[17] = lv
+                character_get_second_behavior(character_id, f"terror_mark_{lv}")
 
     if (
         hate_ready
         and ability[18] <= 2
         and handle_premise.handle_normal_6(character_id)
     ):
-        if hate_count >= mark_cfg[51].need_state_all_value and ability[18] <= 0:
-            ability[18] = 1
-            character_get_second_behavior(character_id, "hate_mark_1")
-        if hate_count >= mark_cfg[52].need_state_all_value and ability[18] <= 1:
-            ability[18] = 2
-            character_get_second_behavior(character_id, "hate_mark_2")
-        if hate_count >= mark_cfg[53].need_state_all_value and ability[18] <= 2:
-            ability[18] = 3
-            character_get_second_behavior(character_id, "hate_mark_3")
+        for lv, mid in ((1, 51), (2, 52), (3, 53)):
+            if (
+                hate_count >= mark_cfg[mid].need_state_all_value
+                and ability[18] < lv
+            ):
+                ability[18] = lv
+                character_get_second_behavior(character_id, f"hate_mark_{lv}")
 
     if now_draw_text:
         ui_hooks.emit_notice(now_draw_text + "\n")
