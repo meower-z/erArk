@@ -191,16 +191,19 @@ class EventsTiredChainTest(SlowTestCase):
 
         from Script.Core import constant
         from Script.Kernel import core
-        from Script.Modules.gameplay_resolution import events, plan_queue
+        from Script.Modules.domains import player_pending
+        from Script.Modules.gameplay_resolution import events
 
         kernel_data.set_needs(self.pl.cid, hit=1)
         game = cast(core.GameState, None)
         self.assertTrue(events._player_spent(game), "没排结束时成立")
         kernel_data.written(
-            plan_queue.plan_next, 0, constant.Behavior.H_INTERRUPT, 5
+            player_pending.request_h_end,
+            constant.Behavior.H_INTERRUPT,
+            constant.CharacterStatus.STATUS_END_H,
         )
         self.assertFalse(
-            events._player_spent(game), "排着 H_INTERRUPT 时不成立"
+            events._player_spent(game), "已挂起 H_INTERRUPT 时不成立"
         )
 
     def test_group_exit_skips_members_already_exiting(self) -> None:
@@ -215,7 +218,7 @@ class EventsTiredChainTest(SlowTestCase):
         from Script.Core import constant
         from Script.Design import handle_npc_ai
         from Script.Modules.domains import npc_constraints
-        from Script.Modules.gameplay_resolution import plan_queue
+        from Script.Modules.gameplay_resolution import player_reactions
 
         modes = importlib.import_module("Script.Modules.domains.modes")
         kernel_data.set_world(modes.set_group_sex, True)
@@ -230,7 +233,7 @@ class EventsTiredChainTest(SlowTestCase):
                 KALTSIT_ID, 1, interrupt=False
             )
             handle_npc_ai.commit_group_sex_tired_exit(AMIYA_ID)
-        queued = [p["behavior_id"] for p in plan_queue.planned(0)]
+        queued = player_reactions.planned_behaviors()
         ends = {constant.Behavior.GROUP_SEX_END, *constant.special_end_H_list}
         self.assertNotIn(
             constant.Behavior.GROUP_SEX_TO_H, queued, f"队列：{queued}"

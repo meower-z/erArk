@@ -17,7 +17,7 @@ maintenance 五个，relations 与 activity 各十个，chara_life 十三个，�
 chara_profile 的键是角色键（domains.chara_key），不登记规则。needs、h_meters 分别登记 body.needs、h.meters 规则。
 economy 登记今日收入与买卖总量两键规则。warehouse 登记库存规则。tallies、fridge 登记 base.tallies
 与 base.fridge 规则。abilities 给四键各登记规则。status、inventory 登记 body.status、inventory.items 规则。
-PickNextAction 上的输入钩子由外到内是：save_load 的自动存档、计划队列、tk_ui 的玩家选择。
+PickNextAction 上的输入钩子由外到内是：save_load 的自动存档、player_reactions、tk_ui 的玩家选择、npc_reactions。
 内核本体给出 1 分钟的 Idle，npc_action_choice 的输出钩子把干员的 Idle 换成要开始的行动。
 StartAction 上 gameplay_resolution 的输入钩子里，开始门（start_gate）在开始前的复查（starts.recheck）之外，
 复查看到的是过了门的行动。最里层的是 actions 的时停（actions.time_stop），门与复查换上的行动都经过它。

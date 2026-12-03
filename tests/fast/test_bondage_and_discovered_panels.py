@@ -19,7 +19,7 @@ from Script.Modules.domains import (
     modes,
 )
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
-from Script.Modules.gameplay_resolution import npc_reactions, plan_queue
+from Script.Modules.gameplay_resolution import npc_reactions, player_reactions
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import draw, view
 from Script.UI.Panel import bondage_panel
@@ -54,7 +54,7 @@ def queued(cid: int) -> list[str]:
     list[str] -- 角色待执行行为编号列表
     """
     if cid == 0:
-        return [item["behavior_id"] for item in plan_queue.planned(0)]
+        return player_reactions.planned_behaviors()
     act = npc_reactions.action_for(cid)
     if act is None or not isinstance(act.action_data, Mapping):
         return []

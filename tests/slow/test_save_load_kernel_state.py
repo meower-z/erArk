@@ -193,29 +193,34 @@ class SaveLoadKernelStateTest(SlowTestCase):
 
     def queue_and_route(self) -> int:
         """
-        给 npc_id_got 里除博士外编号最小的干员排一个 60 分钟的睡觉，给博士留一段寻路
+        给 npc_id_got 里除博士外编号最小的干员挂起等待约束，给博士挂起待续等待并留一段寻路
         Return arguments:
-        int -- 排着睡觉的干员id
+        int -- 挂起约束的干员id
         """
-        constant = game("Script.Core.constant")
         plan = game("Script.Modules.domains.plan")
-        plan_queue = game("Script.Modules.gameplay_resolution.plan_queue")
+        npc_constraints = game("Script.Modules.domains.npc_constraints")
+        player_pending = game("Script.Modules.domains.player_pending")
         npc = min(i for i in kernel_data.domain("roster").active() if i)
         position = activity.position(0)
         with kernel_data.writing():
-            plan_queue.plan_next(npc, constant.Behavior.SLEEP, 60)
+            npc_constraints.hold_wait(npc, 60, interrupt=False)
+            player_pending.request_wait_hold(10)
             plan.set_route([position, position])
         return npc
 
     def assert_no_queue_or_route(self, npc: int) -> None:
         """
-        断言干员 npc 没有排着的行动，博士没有寻路
+        断言干员 npc 没有强制约束，博士没有待续行动与寻路
         Keyword arguments:
         npc -- 干员id
         """
         plan = game("Script.Modules.domains.plan")
-        plan_queue = game("Script.Modules.gameplay_resolution.plan_queue")
-        self.assertEqual(plan_queue.planned(npc), [])
+        npc_constraints = game("Script.Modules.domains.npc_constraints")
+        player_reactions = game(
+            "Script.Modules.gameplay_resolution.player_reactions"
+        )
+        self.assertIsNone(npc_constraints.get(npc))
+        self.assertEqual(player_reactions.planned_behaviors(), [])
         self.assertIsNone(plan.route())
 
     def test_old_save_load_drops_queue_and_route(self) -> None:

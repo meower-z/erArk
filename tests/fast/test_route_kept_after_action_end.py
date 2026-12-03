@@ -9,8 +9,8 @@
 from Script.Core import constant
 from Script.Design import character_behavior, character_move
 from Script.Kernel import core
-from Script.Modules.domains import activity, plan
-from Script.Modules.gameplay_resolution import plan_queue, working
+from Script.Modules.domains import activity, plan, player_pending
+from Script.Modules.gameplay_resolution import working
 from tests.chara_activity import behave
 from tests.fast.base import FastTestCase
 
@@ -42,17 +42,29 @@ class RouteKeptAfterActionEndTest(FastTestCase):
         )
 
     def test_queued_first_leg_keeps_route(self) -> None:
-        """寻路的第一段还在队列里：等待结束时寻路还在"""
+        """寻路的第一段已挂起在待续槽位：等待结束时寻路还在"""
         plan.set_route([TARGET, START])
         behave(self.player.cid, constant.Behavior.WAIT)
-        plan_queue.plan_next(0, constant.Behavior.MOVE, 1)
+        player_pending.request_route_leg(
+            constant.Behavior.MOVE,
+            1,
+            constant.CharacterStatus.STATUS_MOVE,
+            TARGET,
+            TARGET,
+        )
         character_move.continue_player_route()
         self.assertEqual(plan.route(), [TARGET, START])
 
     def test_queued_first_carry_leg_keeps_route(self) -> None:
-        """寻路的第一段是带人移动、还在队列里：等待结束时寻路还在"""
+        """寻路的第一段是带人移动、已挂起在待续槽位：等待结束时寻路还在"""
         plan.set_route([TARGET, START])
         behave(self.player.cid, constant.Behavior.WAIT)
-        plan_queue.plan_next(0, constant.Behavior.CARRY_MOVE, 1)
+        player_pending.request_route_leg(
+            constant.Behavior.CARRY_MOVE,
+            1,
+            constant.CharacterStatus.STATUS_CARRY_MOVE,
+            TARGET,
+            TARGET,
+        )
         character_move.continue_player_route()
         self.assertEqual(plan.route(), [TARGET, START])

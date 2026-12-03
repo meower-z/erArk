@@ -32,7 +32,6 @@ from Script.Modules.domains import (
 from Script.Modules.gameplay_resolution import (
     actions,
     edits,
-    plan_queue,
     working,
 )
 from Script.Modules.save_load import index, upgrade
@@ -175,9 +174,7 @@ class SingleSourceRosterTest(FastTestCase):
     def test_legacy_reconciliation_bridge_removed_and_flush_respects_leaves(
         self,
     ) -> None:
-        """旧的 roster_changes / actions.roster / plan_queue.drain / working.leaving 已删除，同一步暂存离开时丢弃其打断并保留他人打断"""
-        self.assertFalse(hasattr(plan_queue, "roster_changes"))
-        self.assertFalse(hasattr(plan_queue, "drain"))
+        """旧的 roster_changes / actions.roster / working.leaving 已删除，同一步暂存离开时丢弃其打断并保留他人打断"""
         self.assertFalse(hasattr(working, "leaving"))
         self.assertFalse(hasattr(actions, "roster"))
         with working.based_on(core.state()) as buf:
@@ -225,7 +222,7 @@ class RosterSaveMigrationTest(FastTestCase):
         kernel_data.put(roster.discard, 2)
         save_handle.establish_save(self.SLOT)
         saved_doc = index.document(self.SLOT)
-        self.assertEqual((saved_doc["version"], upgrade.CURRENT), (32, 32))
+        self.assertEqual((saved_doc["version"], upgrade.CURRENT), (33, 33))
         self.assertNotIn("roster.active", saved_doc["data"])
 
         def make_drifted_v30(payload: dict[str, Any]) -> None:

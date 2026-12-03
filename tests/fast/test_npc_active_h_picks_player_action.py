@@ -15,7 +15,10 @@ from Script.Core import constant
 from Script.Design import update
 from Script.Kernel import core
 from Script.Modules.domains import h_state
-from Script.Modules.gameplay_resolution import instruct_filter, plan_queue
+from Script.Modules.gameplay_resolution import (
+    instruct_filter,
+    player_reactions,
+)
 from Script.Modules.tk_ui import player_pick
 from Script.System.Instruct_System import handle_instruct
 from tests import kernel_data
@@ -70,7 +73,9 @@ class NpcActiveHPicksPlayerActionTest(FastTestCase):
         assert isinstance(data, Mapping)
         tags = game_config.config_behavior[str(data["behavior_id"])].tag
         self.assertIn("性爱", tags.split("|"))
-        self.assertFalse(plan_queue.plan_has(0, str(data["behavior_id"])))
+        self.assertNotIn(
+            str(data["behavior_id"]), player_reactions.planned_behaviors()
+        )
         return act
 
     def test_keep_enjoy_starts_now(self) -> None:

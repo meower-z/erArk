@@ -370,7 +370,7 @@ def sync(keep_queue: bool = False) -> None:
     """内核状态已变时重新投影，keep_queue 为假时清空残留队列、私有目标与约束"""
     from Script.Kernel import core
     from Script.Modules import load_order
-    from Script.Modules.domains import npc_constraints
+    from Script.Modules.domains import npc_constraints, player_pending
     from Script.Modules.npc_action_choice import goals
 
     global _kernel_left
@@ -379,7 +379,7 @@ def sync(keep_queue: bool = False) -> None:
         behave(0, start_time=game_time.now(), duration=0)
         if not keep_queue:
             with kernel_data.writing():
-                plan.clear_queues()
+                player_pending.clear_all()
                 for cid in roster.active():
                     if cid:
                         goals.drop(cid)

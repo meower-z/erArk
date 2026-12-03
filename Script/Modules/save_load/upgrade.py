@@ -4,7 +4,7 @@ save_load 的存档升级
 CURRENT 是 save.json 的写出版本，STEPS[n] 将版本 n 的 JSON 升到 n + 1（版本 0 无标记，不跑 STEPS）。
 非恒等步骤：STEPS[2]（fill_v2_needs）、STEPS[28]（drop_v28_medical_staffing）、
 STEPS[29]（drop_v29_rosters）、STEPS[30]（migrate_v30_roster_active）、
-STEPS[31]（migrate_v31_action_status）；其余步骤为 _identity（只升版本号）。
+STEPS[31]（migrate_v31_action_status）、STEPS[32]（drop_v32_plan_queue）；其余步骤为 _identity（只升版本号）。
 旧存档文件 "1" 的处理在 adopt_legacy，本模块经 __all__ 导出其公开名，不在 LOAD_ORDER 里。
 """
 
@@ -70,13 +70,14 @@ __all__ = [
     "drop_ui_fields",
     "drop_v28_medical_staffing",
     "drop_v29_rosters",
+    "drop_v32_plan_queue",
     "fill_v0_defaults",
     "fill_v2_needs",
     "migrate_v30_roster_active",
     "migrate_v31_action_status",
 ]
 
-CURRENT = 32
+CURRENT = 33
 """ 本游戏写出的 save.json 的版本号 """
 
 
@@ -285,6 +286,25 @@ def migrate_v31_action_status(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+V32_PLAN_QUEUE = "plan.queue"
+""" 版本 32 及以前存档里在升至版本 33 时删去的计划队列全局键 """
+
+
+def drop_v32_plan_queue(data: dict[str, Any]) -> dict[str, Any]:
+    """
+    版本 32 升 33：当存档的 data 字段为字典时，删去 V32_PLAN_QUEUE（plan.queue）键。
+    若 data 不是字典，原样返回存档
+    Keyword arguments:
+    data -- 版本 32 的 JSON 对象，删键时原地修改
+    Return arguments:
+    dict -- 版本 33 的 JSON 对象
+    """
+    state = data.get("data")
+    if isinstance(state, dict):
+        state.pop(V32_PLAN_QUEUE, None)
+    return data
+
+
 STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _identity,
     2: fill_v2_needs,
@@ -317,5 +337,6 @@ STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     29: drop_v29_rosters,
     30: migrate_v30_roster_active,
     31: migrate_v31_action_status,
+    32: drop_v32_plan_queue,
 }
 """ 版本 n 到 n + 1 的升级步骤。版本 0 升 1 不是 JSON 步骤，见模块说明 """

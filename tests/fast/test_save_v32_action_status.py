@@ -109,7 +109,11 @@ class SaveV32ActionStatusTest(FastTestCase):
         kernel_state.write(SLOT, {"game_time": when, "save_time": when})
 
         doc = index.document(SLOT)
-        self.assertEqual((doc["version"], upgrade.CURRENT), (32, 32))
+        self.assertEqual(
+            (doc["version"], upgrade.CURRENT),
+            (upgrade.CURRENT, upgrade.CURRENT),
+        )
+        self.assertGreaterEqual(upgrade.CURRENT, 32)
         self.assertEqual(doc["characters"]["1"]["action"]["duration"], 20)
         self.assertEqual(
             doc["characters"]["1"]["action"]["status"], "interrupted"
@@ -120,7 +124,7 @@ class SaveV32ActionStatusTest(FastTestCase):
         self.assertFalse(doc["characters"]["1"]["action"]["end_settled"])
 
         loaded, version = kernel_state.read(SLOT)
-        self.assertEqual(version, 32)
+        self.assertEqual(version, upgrade.CURRENT)
         self.assertEqual(loaded, saved)
 
     def test_v31_to_v32_backfills_idle_and_running_actions(self) -> None:
@@ -170,7 +174,7 @@ class SaveV32ActionStatusTest(FastTestCase):
         }
         self._write_doc(v31_doc)
         loaded, version = kernel_state.read(SLOT)
-        self.assertEqual(version, 32)
+        self.assertEqual(version, upgrade.CURRENT)
         assert loaded is not None
 
         a0 = loaded.characters["0"].action
@@ -206,7 +210,7 @@ class SaveV32ActionStatusTest(FastTestCase):
         }
         self._write_doc(v30_doc)
         loaded, version = kernel_state.read(SLOT)
-        self.assertEqual(version, 32)
+        self.assertEqual(version, upgrade.CURRENT)
         assert loaded is not None
         a7 = loaded.characters["7"].action
         self.assertEqual(

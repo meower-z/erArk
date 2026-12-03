@@ -17,7 +17,7 @@ from Script.Core import constant
 from Script.Design import instuct_judege, update
 from Script.Kernel import core
 from Script.Modules.domains import flags, h_state
-from Script.Modules.gameplay_resolution import intent, plan_queue
+from Script.Modules.gameplay_resolution import intent, player_reactions
 from Script.Modules.gameplay_resolution import sex_mode_service
 from Script.Modules.tk_ui import player_pick
 from Script.System.Instruct_System import handle_instruct
@@ -71,7 +71,7 @@ class HiddenSexCarryInsertsAfterAskTest(FastTestCase):
             0,
             cast(intent.Intent, json.loads(json.dumps(data))),
         )
-        self.assertTrue(plan_queue.plan_has(0, insert))
+        self.assertIn(insert, player_reactions.planned_behaviors())
 
     def test_discovered_carry_plans_insert_after_switch(self) -> None:
         """验证被发现路径调用携带模式启动后，依次排入转为隐奸与对面抱位插入并写状态。"""
@@ -91,7 +91,7 @@ class HiddenSexCarryInsertsAfterAskTest(FastTestCase):
         ].vaginal_sex_behavior_id
         self.assertFalse(failed)
         self.assertEqual(
-            [item["behavior_id"] for item in plan_queue.planned(0)],
+            player_reactions.planned_behaviors(),
             [constant.Behavior.OTHER_SEX_BE_FOUND_TO_HIDDEN_SEX, insert],
         )
         self.assertEqual(

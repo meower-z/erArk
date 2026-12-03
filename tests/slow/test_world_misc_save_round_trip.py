@@ -67,7 +67,6 @@ class WorldMiscSaveRoundTripTest(SlowTestCase):
             history.TODAY,
             history.LOG,
             history.INPUTS,
-            plan.QUEUE,
             plan.ROUTE,
             plan.SLEEP_SAVE,
         )

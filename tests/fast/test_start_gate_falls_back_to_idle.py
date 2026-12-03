@@ -63,7 +63,7 @@ class StartGateTest(FastTestCase):
         behavior_id: str = constant.Behavior.KISS_H,
         target: int | None = None,
         premises: tuple[str, ...] = (),
-        queued: bool = False,
+        deferred: bool = False,
     ) -> core.Action:
         """
         角色选了接吻（或 behavior_id）的意图，把它的行动交给开始门
@@ -73,13 +73,13 @@ class StartGateTest(FastTestCase):
         behavior_id -- 行为id
         target -- 意图里写明的交互对象，None 时不写
         premises -- 开始时都要成立的前提id
-        queued -- 意图是否来自队列
+        deferred -- 意图是否由约束或待续状态延后排下
         Return arguments:
         Action -- 开始门与时停之后交给内层的行动
         """
         chosen = intent.Intent(behavior_id=behavior_id, minutes=length)
-        if queued:
-            chosen["queued"] = True
+        if deferred:
+            chosen["deferred"] = True
         if target is not None:
             chosen["target"] = target
         if premises:
@@ -163,14 +163,14 @@ class StartGateTest(FastTestCase):
             "交互对象死亡后开始的行动",
         )
 
-    def test_queued_target_off_line_falls_back_to_idle(self) -> None:
-        """排队时在场的交互对象在开始前离线（不在名册里）：换成发呆"""
+    def test_deferred_target_off_line_falls_back_to_idle(self) -> None:
+        """延后排下时在场的交互对象在开始前离线（不在名册里）：换成发呆"""
         kernel_data.put(roster.discard, KALTSIT)
-        act = self.start(AMIYA, 5, target=KALTSIT, queued=True)
+        act = self.start(AMIYA, 5, target=KALTSIT, deferred=True)
         self.assertEqual(
             self.started(act, AMIYA)[:3],
             (constant.Behavior.SHARE_BLANKLY, 1, "target"),
-            "交互对象离线后开始的排队行动",
+            "交互对象离线后开始的延后行动",
         )
 
     def test_picked_off_line_target_starts(self) -> None:
@@ -183,17 +183,6 @@ class StartGateTest(FastTestCase):
             self.started(act, 0),
             (constant.Behavior.HOLD_CHILD, 30, None, KALTSIT),
             "以不在场的角色为对象、刚选出的行动",
-        )
-
-    def test_idle_keeps_queued_flag(self) -> None:
-        """排队的行动因交互对象死亡换成发呆：发呆的意图仍标着来自队列"""
-        kernel_data.put(activity.set_dead, self.kaltsit.cid, True)
-        data = self.start(AMIYA, 5, target=KALTSIT, queued=True).action_data
-        assert isinstance(data, Mapping)
-        self.assertEqual(
-            (data["behavior_id"], data.get("queued")),
-            (constant.Behavior.SHARE_BLANKLY, True),
-            "（换上的行为，是否来自队列）",
         )
 
     def test_h_on_child_stage_target_falls_back_to_idle(self) -> None:

@@ -456,21 +456,21 @@ THEN = "then"
 @start_part(THEN)
 def _plan_then(who: int, chosen: intent.Intent) -> None:
     """
-    行动开始时：args["then"] 的指令排进计划队列，这个行动结束后接着做，交互对象到时一起等待
+    行动开始时：args["then"] 的指令记入玩家后续槽位，这个行动结束后接着做，交互对象到时一起等待
     Keyword arguments:
     who -- 角色id
     chosen -- 行动的意图
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import player_pending
 
     then = str(chosen["args"][THEN])
-    plan_queue.plan_next(
-        who,
+    player_pending.request_then_instruct(
         then,
         _instruct_duration(then, 0),
+        chosen.get("target", who),
         kind=player_starters.KIND,
-        target=chosen.get("target", who),
-        args={TARGET_WAIT: True},
+        target_wait=True,
+        who=who,
     )
 
 
@@ -1710,29 +1710,28 @@ def _planned_end(
 
 def _end_planned(normal_end: str) -> bool:
     """
-    玩家的计划队列里是否已排着这种结束（正常结束或任一特殊结束）
+    玩家是否已挂起H或群交结束行动
     Keyword arguments:
     normal_end -- 正常结束的行为id
     Return arguments:
-    bool -- 已排着时为真
+    bool -- 已挂起时为真
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import player_pending
 
-    ends = {normal_end, *constant.special_end_H_list}
-    return any(p["behavior_id"] in ends for p in plan_queue.planned(0))
+    return player_pending.has_h_end()
 
 
 def plan_h_end(
     end_behavior_id: str | None = None,
 ) -> tuple[core.Interrupt, ...]:
     """
-    结算途中用的结束H：当场写入并显示"结束H模式"，玩家的结束行动（5分钟）与对方的等待（10分钟）排进计划队列
+    结算途中用的结束H：当场写入并显示"结束H模式"，挂起玩家的结束行动（5分钟）与对方的等待（10分钟）
     Keyword arguments:
     end_behavior_id -- 玩家的特殊结束行为，None 时照玩家当前的行为定
     Return arguments:
-    tuple -- 空元组：排下的打断由计划队列在这一步交给内核
+    tuple -- 空元组：排下的打断由工作集在这一步交给内核
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import player_pending
 
     if _end_planned(constant.Behavior.END_H):
         return ()
@@ -1742,7 +1741,7 @@ def plan_h_end(
         constant.CharacterStatus.STATUS_END_H,
     )
     _h_end_others(behavior_id, activity.target(0))
-    plan_queue.plan_next(0, behavior_id, 5, state=state)
+    player_pending.request_h_end(behavior_id, state)
     return ()
 
 
@@ -1957,13 +1956,13 @@ def plan_group_sex_end(
     end_behavior_id: str | None = None,
 ) -> tuple[core.Interrupt, ...]:
     """
-    结算途中用的结束群交：当场显示"结束群交模式"，玩家的结束行动（5分钟）与在场H中各人的等待（10分钟）排进计划队列
+    结算途中用的结束群交：当场显示"结束群交模式"，挂起玩家的结束行动（5分钟）与在场H中各人的等待（10分钟）
     Keyword arguments:
     end_behavior_id -- 玩家的特殊结束行为，None 时照玩家当前的行为定
     Return arguments:
-    tuple -- 空元组：排下的打断由计划队列在这一步交给内核
+    tuple -- 空元组：排下的打断由工作集在这一步交给内核
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import player_pending
 
     if _end_planned(constant.Behavior.GROUP_SEX_END):
         return ()
@@ -1974,7 +1973,7 @@ def plan_group_sex_end(
     )
     _h_members_wait()
     _draw_end_text(_("\n结束群交模式\n"))
-    plan_queue.plan_next(0, behavior_id, 5, state=state)
+    player_pending.request_h_end(behavior_id, state)
     return ()
 
 

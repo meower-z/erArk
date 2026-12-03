@@ -2,7 +2,7 @@
 游戏流程
 ========
 内核（Script/Kernel/core.py）一步一步推进游戏。in_resolution 告诉调用方，内核此刻是否在一步的结算里。
-调用方在结算里经 plan_queue 把行动排进计划队列，不在结算里时经 player_pick.choose 当场定下玩家的行动。
+调用方在结算里将玩家的强制后续记入 player_pending，不在结算里时经 player_pick.choose 当场定下玩家的行动。
 """
 
 from Script.Kernel import core

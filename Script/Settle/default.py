@@ -2724,7 +2724,7 @@ def handle_wait_unitl_traget_action_end(
     """
     if not add_time:
         return
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import player_pending
 
     target_character_data = identity.of(activity.target(character_id))
     if activity.dead(character_id):
@@ -2737,12 +2737,7 @@ def handle_wait_unitl_traget_action_end(
     # 到结束时间还有多少分钟，玩家接着等这么久
     add_time = int((target_end_time - now_time).total_seconds() / 60)
     if add_time > 0:
-        plan_queue.plan_next(
-            0,
-            constant.Behavior.WAIT,
-            add_time,
-            state=constant.CharacterStatus.STATUS_WAIT,
-        )
+        player_pending.request_wait_hold(add_time)
 
 
 @settle_behavior.add_settle_behavior_effect(

@@ -42,6 +42,7 @@ def action_for(
         }
         if "target" in record:
             chosen["target"] = cast(int, record["target"])
+            chosen["deferred"] = True
         return intent.behavior_action(who, chosen)
     if kind == npc_constraints.H_EXIT:
         return intent.behavior_action(
@@ -59,6 +60,7 @@ def action_for(
                 "behavior_id": constant.Behavior.GROUP_SEX_NPC_HP_0_END,
                 "minutes": cast(int, record["minutes"]),
                 "target": cast(int, record["target"]),
+                "deferred": True,
             },
         )
     if kind == npc_constraints.WAKE_BY_NOISE:
@@ -69,6 +71,7 @@ def action_for(
                 "minutes": 1,
                 "target": cast(int, record["source"]),
                 "state": constant.CharacterStatus.STATUS_WAKE_UP_BY_NOISE,
+                "deferred": True,
             },
         )
     if kind == npc_constraints.DISCOVERY_CHECK:
@@ -114,6 +117,7 @@ def action_for(
                 "minutes": cast(int, record["minutes"]),
                 "target": cast(int, record["target"]),
                 "state": behavior_id,
+                "deferred": True,
             },
         )
     raise ValueError(f"未知干员约束类型: {kind!r}")

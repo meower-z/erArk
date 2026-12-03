@@ -17,10 +17,11 @@ from Script.Modules.domains import (
     action_info,
     activity,
     npc_constraints,
+    player_pending,
     roster,
     scene_state,
 )
-from Script.Modules.gameplay_resolution import group_sex_service, plan_queue
+from Script.Modules.gameplay_resolution import group_sex_service
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -131,13 +132,7 @@ def plan_target_wait(target: int, minutes: int) -> None:
     minutes -- 分钟数
     """
     if target == 0:
-        plan_queue.plan_next(
-            0,
-            constant.Behavior.WAIT,
-            minutes,
-            state=constant.CharacterStatus.STATUS_WAIT,
-            interrupt=True,
-        )
+        player_pending.request_wait_hold(minutes, interrupt=True)
         return
     if not roster.has(target):
         return
@@ -151,9 +146,11 @@ def plan_instruct_common_settle(
     duration: int = 0,
     judge: str = "",
     force_taget_wait: bool = False,
+    *,
+    as_then: bool = False,
 ) -> tuple[core.Interrupt, ...]:
     """
-    结算途中用的指令通用结算：不当场开始，把行动排进角色的计划队列（干员会被打断来接着做）
+    结算途中用的指令通用结算：不当场开始，为玩家写入待续槽位或为干员挂起群交力竭退出约束
     Keyword arguments:
     behavior_id -- 行为id
     character_id -- 角色id
@@ -161,8 +158,9 @@ def plan_instruct_common_settle(
     duration -- 分钟数，0 为查表
     judge -- 判断条件，为空时不判断
     force_taget_wait -- 是否让交互对象也排上等待
+    as_then -- 玩家 0 为真时记入后续指令槽位（在主脚本行为之后执行）
     Return arguments:
-    tuple -- 空元组：排下的打断由计划队列在这一步交给内核
+    tuple -- 空元组：排下的打断由工作集在这一步交给内核
     """
     if target_character_id == 0:
         target_character_id = activity.target(character_id)
@@ -176,13 +174,12 @@ def plan_instruct_common_settle(
         character_id, target_character_id, judged
     )
     if character_id == 0:
-        plan_queue.plan_next(
-            0,
-            judged,
-            duration,
-            target=target_character_id,
-            interrupt=False,
-        )
+        if as_then:
+            player_pending.request_then_instruct(
+                judged, duration, target_character_id
+            )
+        else:
+            player_pending.request_script(judged, duration, target_character_id)
         return ()
     if judged != constant.Behavior.GROUP_SEX_NPC_HP_0_END:
         raise ValueError(
