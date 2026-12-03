@@ -207,11 +207,13 @@ class UiFreeSubprocessTest(FastTestCase):
             self.assertIn("tests/slow", message)
 
     def test_seed_everything_skips_numpy_import(self) -> None:
-        """验证独立子进程调用 tests.world.seed_everything 不会急切导入 numpy。"""
-        run = run_ui_free(
-            "import sys\n"
-            "from tests import world\n"
-            "world.seed_everything()\n"
-            'payload["numpy_loaded"] = "numpy" in sys.modules\n'
-        )
+        """验证独立子进程调用 tests.world.seed_everything 不会急切导入 numpy，并隔离外部 ERARK_KEYED_RANDOM。"""
+        with mock.patch.dict(os.environ):
+            os.environ.pop("ERARK_KEYED_RANDOM", None)
+            run = run_ui_free(
+                "import sys\n"
+                "from tests import world\n"
+                "world.seed_everything()\n"
+                'payload["numpy_loaded"] = "numpy" in sys.modules\n'
+            )
         self.assertEqual(run.payload, {"numpy_loaded": False})
