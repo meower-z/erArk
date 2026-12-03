@@ -18,6 +18,7 @@ from typing import Any, cast
 from Script.Core.num import Num
 from Script.Modules.domains import medical, needs, production
 from Script.Modules.gameplay_resolution import working
+from Script.Modules.save_load import index
 from Script.Modules.save_load.adopt_legacy import (
     ISLAND_UI_FIELDS,
     PICKLED_EXACT,
@@ -175,10 +176,9 @@ V30_ROSTER_ACTIVE = "roster.active"
 def migrate_v30_roster_active(data: dict[str, Any]) -> dict[str, Any]:
     """
     版本 30 升 31：当存档的 data 字段为字典时，删去 V30_ROSTER_ACTIVE（roster.active）键。
-    若该键为列表且 characters 为字典，则把 roster.active 中尚未进入 characters 的正整数干员补入
-    characters（同步从 roster.offstage 取回停放数据），并把 characters 中不在该名单内的正整数干员
-    移出（非空数据去掉 open 后停放入 roster.offstage），保留 0 号玩家不变。
-    若 data 不是字典，原样返回存档
+    若该键为列表且 characters 为字典，则将不在 characters 中的正整数在编干员补入 characters
+    （取回停放数据），并将不在名单内的正整数干员移回 roster.offstage（去掉 open 后与已有停放
+    记录按不冲突键合并，存在重复键或停放结构损坏时抛 SaveRefused），保留 0 号玩家不变。
     Keyword arguments:
     data -- 版本 30 的 JSON 对象，原地修改
     Return arguments:
@@ -225,10 +225,29 @@ def migrate_v30_roster_active(data: dict[str, Any]) -> dict[str, Any]:
         if isinstance(raw_data, dict):
             kept = {k: v for k, v in raw_data.items() if k != "open"}
             if kept:
-                if not isinstance(offstage, dict):
+                if offstage is None:
                     offstage = {}
                     state[working.OFFSTAGE] = offstage
-                offstage[who] = kept
+                elif not isinstance(offstage, dict):
+                    raise index.SaveRefused(
+                        f"存档的 {working.OFFSTAGE} 数据损坏"
+                    )
+                existing = offstage.get(who)
+                if existing is None:
+                    offstage[who] = kept
+                elif isinstance(existing, dict):
+                    conflicts = existing.keys() & kept.keys()
+                    if conflicts:
+                        joined = ", ".join(sorted(conflicts))
+                        raise index.SaveRefused(
+                            f"角色 {who} 的数据在 characters 与"
+                            f" {working.OFFSTAGE} 中存在重复键：{joined}"
+                        )
+                    offstage[who] = {**existing, **kept}
+                else:
+                    raise index.SaveRefused(
+                        f"角色 {who} 的 {working.OFFSTAGE} 数据损坏"
+                    )
     return data
 
 
