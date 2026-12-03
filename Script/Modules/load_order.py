@@ -30,114 +30,25 @@ save_load 的 reset 排在最外，其输入钩子最先按原因运行读档、
 
 from types import ModuleType
 
-from Script.Modules.domains import abilities, achievement, action_info, activity
-from Script.Modules.domains import body_manage, chara_life, chara_profile
-from Script.Modules.domains import commission, country, diplomacy, dirty
-from Script.Modules.domains import dormitory, economy, education, entertainment
-from Script.Modules.domains import facility, first_record, flags, fridge, growth
-from Script.Modules.domains import (
-    h_meters,
-    h_state,
-    history,
-    hypnosis,
-    identity,
+from Script.Modules.backend_load_order import (
+    INNER_BACKEND_ORDER,
+    OUTER_BACKEND_ORDER,
 )
-from Script.Modules.domains import inventory, kitchen, library, location
-from Script.Modules.domains import maintenance, medical, modes, needs, official
-from Script.Modules.domains import physical_exam, plan, player_ability
-from Script.Modules.domains import player_collection, playthrough, power
-from Script.Modules.domains import pregnancy, prison, production, recruit
-from Script.Modules.domains import relations, roster, scene_state, status
-from Script.Modules.domains import bookmarks, tallies, visitor
-from Script.Modules.domains import npc_template, wardrobe, warehouse, work
-from Script.Modules.gameplay_resolution import (
-    actions,
-    cloth_see,
-    edits,
-    events,
-    npc_starters,
-    panel_starters,
-    plan_queue,
-    player_starters,
-    start_gate,
-    starts,
-    time_hooks,
-    working,
+from Script.Modules.domains import scene_state
+from Script.Modules.save_load import kernel_state
+from Script.Modules.tk_ui import (
+    born_callbacks,
+    callbacks,
+    choice_prompts,
+    ejaculation_callbacks,
+    instruct_callbacks,
+    orders,
+    player_hook,
+    player_pick,
 )
-from Script.Modules.npc_action_choice import choose, npc_hook
-from Script.Modules.save_load import autosave, kernel_state, reset, settings
-from Script.Modules.tk_ui import born_callbacks, callbacks
-from Script.Modules.tk_ui import ejaculation_callbacks
-from Script.Modules.tk_ui import instruct_callbacks, orders
-from Script.Modules.tk_ui import choice_prompts, player_hook, player_pick
 
 LOAD_ORDER: tuple[ModuleType, ...] = (
-    medical,
-    power,
-    needs,
-    pregnancy,
-    abilities,
-    facility,
-    economy,
-    work,
-    warehouse,
-    production,
-    kitchen,
-    commission,
-    location,
-    visitor,
-    recruit,
-    official,
-    diplomacy,
-    dormitory,
-    library,
-    playthrough,
-    country,
-    modes,
-    bookmarks,
-    achievement,
-    history,
-    plan,
-    entertainment,
-    tallies,
-    fridge,
-    prison,
-    education,
-    maintenance,
-    physical_exam,
-    flags,
-    action_info,
-    player_ability,
-    player_collection,
-    roster,
-    npc_template,
-    growth,
-    status,
-    inventory,
-    wardrobe,
-    body_manage,
-    h_meters,
-    h_state,
-    dirty,
-    hypnosis,
-    first_record,
-    relations,
-    chara_life,
-    chara_profile,
-    activity,
-    identity,
-    scene_state,
-    actions,
-    starts,
-    npc_starters,
-    player_starters,
-    panel_starters,
-    start_gate,
-    time_hooks,
-    events,
-    choose,
-    npc_hook,
-    edits,
+    *INNER_BACKEND_ORDER,
     player_pick,
     player_hook,
     orders,
@@ -146,12 +57,7 @@ LOAD_ORDER: tuple[ModuleType, ...] = (
     ejaculation_callbacks,
     instruct_callbacks,
     choice_prompts,
-    working,
-    cloth_see,
-    plan_queue,
-    settings,
-    autosave,
-    reset,
+    *OUTER_BACKEND_ORDER,
 )
 """ 由内到外的模块文件 """
 
