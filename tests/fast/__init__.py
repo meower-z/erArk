@@ -1,10 +1,10 @@
 # -*- coding: UTF-8 -*-
 """
-快速层：不启动游戏的单元测试，在瘦身后的 MinimalWorld 上运行
-============================================================
+快速层：不启动游戏的单元测试，在专属 FastWorld 上运行
+=====================================================
 在仓库根目录运行 pytest tests/fast。测试继承 tests.fast.base.FastTestCase。
 
-导入本包时先装导入拦截，再载入跳过口上表与角色模板的 MinimalWorld，随后安装禁全量载入护栏。
+导入本包时先装导入拦截，再载入跳过口上表与角色模板的 FastWorld，随后安装禁全量载入护栏。
 本包先于包内测试模块执行，测试模块可在顶部直接导入游戏模块。
 
 快速层禁止导入 FORBIDDEN 中的三个模块，首次导入抛 FastLayerImportError；
@@ -161,6 +161,23 @@ def _install_no_full_load_guard() -> None:
 
 from tests.world import MinimalWorld  # noqa: E402
 
-WORLD = MinimalWorld.load()
-""" 本进程的小世界 """
+
+class FastWorld(MinimalWorld):
+    """快速层的小世界：不载入口上表与 359 个角色模板，其余同 MinimalWorld"""
+
+    def _load_config(self) -> None:
+        """载入口上表以外的全部配置表，不载入角色模板"""
+        from Script.Config import game_config
+
+        game_config.init(
+            tuple(
+                loader
+                for loader in game_config.LOADERS
+                if loader.__name__ not in FORBIDDEN_TALK_LOADERS
+            )
+        )
+
+
+WORLD = FastWorld.load()
+""" 本进程的快速层小世界 """
 _install_no_full_load_guard()

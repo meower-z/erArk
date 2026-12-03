@@ -3,7 +3,7 @@
 world 夹具自身的测试
 ====================
 默认角色穿着衣服、异常位全部正常；裸体角色须写明；复原后游戏状态与随机源回到同一起点；
-小世界跳过口上表与角色模板，快速层拒绝受禁导入与全量载入，合成模板与合成口上在护栏下照常工作。
+FastWorld 跳过口上表与角色模板，快速层拒绝受禁导入与全量载入，合成模板与合成口上在护栏下照常工作。
 """
 
 import datetime
@@ -29,9 +29,10 @@ from tests.fast import (
     FORBIDDEN,
     FastLayerFullLoadError,
     FastLayerImportError,
+    FastWorld,
 )
 from tests.fast.base import FastTestCase
-from tests.world import FixtureError, FullWorld, MinimalWorld
+from tests.world import FixtureError, MinimalWorld
 
 ROOM = ["中枢", "博士房间"]
 
@@ -179,9 +180,10 @@ class WorldTest(FastTestCase):
                 importlib.util.find_spec(name)
 
     def test_minimal_world_skips_talk_and_templates(self) -> None:
-        """小世界启动时口上表与角色模板表为空，非口上配置表照常载入；完整世界保持全量标记"""
-        self.assertFalse(MinimalWorld._full_config)
-        self.assertTrue(FullWorld._full_config)
+        """快速层载入 FastWorld：口上表与角色模板表为空，非口上配置表照常载入，且同进程不能再载入 MinimalWorld"""
+        self.assertIs(type(self.world), FastWorld)
+        with self.assertRaises(RuntimeError):
+            MinimalWorld.load()
         for table in (
             game_config.config_talk,
             game_config.config_talk_data,
