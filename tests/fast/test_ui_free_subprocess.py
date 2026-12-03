@@ -9,7 +9,7 @@ from unittest import mock
 
 from Script.Config import game_config
 from tests.fast.base import FastTestCase
-from tests.ui_free_subprocess import ROOT, run_ui_free
+from tests.ui_free_subprocess import ROOT, boot_backend, run_ui_free
 
 ENCODINGS = ("cp1252", "gbk", "utf-16")
 """编码测试覆盖的 PYTHONIOENCODING 取值元组。"""
@@ -169,3 +169,49 @@ class UiFreeSubprocessTest(FastTestCase):
             run_ui_free("import Script.Settle")
         self.assertIn("ImportError", str(caught.exception))
         self.assertIn("Script.Settle", str(caught.exception))
+
+    def test_full_boot_and_talk_loaders_are_refused(self) -> None:
+        """验证 run_ui_free 与 boot_backend 拒绝全量配置启动（boot=True / None）与完整口上表载入函数。"""
+        cases = (
+            ("boot_true", lambda: run_ui_free("pass", boot=True)),
+            (
+                "boot_load_talk",
+                lambda: run_ui_free("pass", boot={game_config.load_talk}),
+            ),
+            (
+                "boot_load_talk_common",
+                lambda: run_ui_free(
+                    "pass", boot={game_config.load_talk_common}
+                ),
+            ),
+            (
+                "boot_all_loaders",
+                lambda: run_ui_free("pass", boot=game_config.LOADERS),
+            ),
+            ("boot_backend_default", lambda: boot_backend()),
+            ("boot_backend_none", lambda: boot_backend(None)),
+            ("boot_backend_talk", lambda: boot_backend(["load_talk"])),
+            (
+                "boot_backend_talk_common",
+                lambda: boot_backend(["load_talk_common"]),
+            ),
+        )
+        for label, call in cases:
+            with (
+                self.subTest(case=label),
+                self.assertRaises(ValueError) as caught,
+            ):
+                call()
+            message = str(caught.exception)
+            self.assertIn("禁止", message)
+            self.assertIn("tests/slow", message)
+
+    def test_seed_everything_skips_numpy_import(self) -> None:
+        """验证独立子进程调用 tests.world.seed_everything 不会急切导入 numpy。"""
+        run = run_ui_free(
+            "import sys\n"
+            "from tests import world\n"
+            "world.seed_everything()\n"
+            'payload["numpy_loaded"] = "numpy" in sys.modules\n'
+        )
+        self.assertEqual(run.payload, {"numpy_loaded": False})
