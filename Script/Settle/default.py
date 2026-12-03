@@ -7460,7 +7460,7 @@ def handle_dirty_reset_in_shower(
     change_data -- 状态变更信息记录对象
     now_time -- 结算的时间
     """
-    if not add_time:
+    if not add_time or not dirty.needs_reset(character_id):
         return
     # 保留比例
     keep_rate_dict: dict[int, num.Num] = {

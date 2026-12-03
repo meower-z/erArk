@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from types import FunctionType
 from Script.Core import constant, game_type, get_text, num
 from Script.Design import game_time, handle_premise, settle_behavior, talk
@@ -141,13 +142,8 @@ def check_second_effect(
     # 延迟导入，避免与Script.Settle包的循环导入
     orgasm_settle = _get_orgasm_settle()
 
-    # print("进入第二结算")
     orgasm_list = []
     mark_list = []
-    character_data: identity.Identity = identity.of(character_id)
-    # 仅在存在激活的二段行为时才构建分类列表：
-    # 无激活行为时，下游 second_behavior_effect 会因"无任何二段行为"直接返回，
-    # 列表内容不会被使用，跳过每次约两百次的子串扫描
     if activity.second_behaviors(character_id):
         for second_behavior_id in activity.second_ids(character_id):
             if "orgasm" in second_behavior_id:
@@ -603,6 +599,26 @@ def get_now_juel_all_value_and_text_from_mark_down_data(
     return mark_down_data_all_value, mark_down_data_text
 
 
+def _mark_up_state_value(
+    mark_up_id: int, char_status: Mapping[int, num.Num]
+) -> int:
+    """只计算刻印升级所需的当前状态总值，不拼接提示文本"""
+    total = 0
+    for need_state in game_config.config_mark_up_data_need_state_list[
+        mark_up_id
+    ]:
+        if need_state == ["0"] or need_state == [0]:
+            continue
+        val = char_status[need_state[0]]
+        if not val:
+            continue
+        if len(need_state) == 2:
+            total += int(val * need_state[1])
+        else:
+            total += num.shown(val)
+    return total
+
+
 def mark_effect(
     character_id: int,
     change_data: game_type.CharacterStatusChange | game_type.TargetChange,
@@ -613,268 +629,233 @@ def mark_effect(
     character_id -- 角色id
     change_data -- 状态变更信息记录对象
     """
-
-    # print()
-    # print("进入刻印结算")
-    ability = abilities.ability(character_id)
-    character_data: identity.Identity = identity.of(character_id)
-    # print(f"name = {character_data.name},change_data.status_data = {change_data.status_data}")
-    now_draw_text = ""
-
     if character_id == 0:
         return
 
-    # 快乐刻印检测单指令全部位总高潮次数，2次快乐1,8次快乐2,16次快乐3
-    # 或检测单次H中总绝顶次数，5次快乐1,20次快乐2,50次快乐3
-    single_happy_count = 0
-    all_happy_count = 0
-    orgasm_count = h_state.view(character_id).orgasm_count
-    for state_id in game_config.config_character_state:
-        if game_config.config_character_state[state_id].type == 0:
-            single_happy_count += orgasm_count[state_id][0]
-            all_happy_count += orgasm_count[state_id][1]
-    # print(f"debug happy_count = {happy_count}")
-    if ability[13] <= 0 and (single_happy_count >= 2 or all_happy_count >= 5):
-        ability[13] = 1
-        character_get_second_behavior(character_id, "happy_mark_1")
-        # 至少提升为欲望1
-        if ability[33] < 0:
-            ability[33] = 1
-            now_draw_text += _(
-                "在快乐刻印的影响下，{0}的欲望提升至1级\n"
-            ).format(character_data.name)
-    if ability[13] <= 1 and (single_happy_count >= 8 or all_happy_count >= 20):
-        ability[13] = 2
-        character_get_second_behavior(character_id, "happy_mark_2")
-        # 至少提升为欲望3
-        if ability[33] < 3:
-            ability[33] = 3
-            now_draw_text += _(
-                "在快乐刻印的影响下，{0}的欲望提升至3级\n"
-            ).format(character_data.name)
-    if ability[13] <= 2 and (single_happy_count >= 16 or all_happy_count >= 50):
-        ability[13] = 3
-        character_get_second_behavior(character_id, "happy_mark_3")
-        # 至少提升为欲望5
-        if ability[33] < 5:
-            ability[33] = 5
-            now_draw_text += _(
-                "在快乐刻印的影响下，{0}的欲望提升至5级\n"
-            ).format(character_data.name)
-
-    # 屈服刻印检测屈服+恭顺+羞耻/5，30000屈服1，50000屈服2，100000屈服3
-    yield_count, __ = get_now_state_all_value_and_text_from_mark_up_data(
-        10, character_id
-    )
-    # 进行判断
-    if (
-        yield_count >= game_config.config_mark_up_data[10].need_state_all_value
-        and ability[14] <= 0
-    ):
-        ability[14] = 1
-        character_get_second_behavior(character_id, "yield_mark_1")
-        # 至少提升为顺从1
-        if ability[31] < 1:
-            ability[31] = 1
-            now_draw_text += _(
-                "在屈服刻印的影响下，{0}的顺从提升至1级\n"
-            ).format(character_data.name)
-    if (
-        yield_count >= game_config.config_mark_up_data[11].need_state_all_value
-        and ability[14] <= 1
-    ):
-        ability[14] = 2
-        character_get_second_behavior(character_id, "yield_mark_2")
-        # 至少提升为顺从3
-        if ability[31] < 3:
-            ability[31] = 3
-            now_draw_text += _(
-                "在屈服刻印的影响下，{0}的顺从提升至3级\n"
-            ).format(character_data.name)
-    if (
-        yield_count >= game_config.config_mark_up_data[12].need_state_all_value
-        and ability[14] <= 2
-    ):
-        ability[14] = 3
-        character_get_second_behavior(character_id, "yield_mark_3")
-        # 至少提升为顺从5
-        if ability[31] < 5:
-            ability[31] = 5
-            now_draw_text += _(
-                "在屈服刻印的影响下，{0}的顺从提升至5级\n"
-            ).format(character_data.name)
-
-    # 苦痛刻印检测苦痛，20000苦痛1，40000苦痛2，80000苦痛3
-    pain_count, __ = get_now_state_all_value_and_text_from_mark_up_data(
-        21, character_id
-    )
-    # 单次增加量
-    if 17 in change_data.status_data:
-        pain_count += change_data.status_data[17] * 5
-    # 需要非深度无意识，且非心控-苦痛快感化
-    if handle_premise.handle_normal_6(
+    single_happy_count, all_happy_count = h_state.orgasm_count_totals(
         character_id
-    ) and handle_premise.handle_not_hypnosis_pain_as_pleasure(character_id):
-        if (
-            pain_count
-            >= game_config.config_mark_up_data[21].need_state_all_value
-            and ability[15] <= 0
+    )
+    unconscious = handle_premise.handle_unconscious_flag_ge_1(character_id)
+    char_status = status.of(character_id)
+    delta_status = change_data.status_data
+    mark_cfg = game_config.config_mark_up_data
+
+    yield_count = _mark_up_state_value(10, char_status)
+    pain_count = _mark_up_state_value(21, char_status)
+    if 17 in delta_status:
+        pain_count += delta_status[17] * 5
+    terror_count = _mark_up_state_value(41, char_status)
+    if 18 in delta_status:
+        terror_count += delta_status[18] * 5
+    if 17 in delta_status:
+        terror_count += delta_status[17]
+    hate_count = _mark_up_state_value(51, char_status)
+    if 20 in delta_status:
+        hate_count += delta_status[20] * 5
+    if 18 in delta_status:
+        hate_count += delta_status[18]
+    if 19 in delta_status:
+        hate_count += delta_status[19]
+    if 17 in delta_status:
+        hate_count += delta_status[17]
+
+    happy_ready = single_happy_count >= 2 or all_happy_count >= 5
+    yield_ready = yield_count >= mark_cfg[10].need_state_all_value
+    pain_ready = pain_count >= mark_cfg[21].need_state_all_value
+    terror_ready = terror_count >= mark_cfg[41].need_state_all_value
+    hate_ready = hate_count >= mark_cfg[51].need_state_all_value
+    if not (
+        happy_ready
+        or yield_ready
+        or pain_ready
+        or terror_ready
+        or hate_ready
+        or unconscious
+    ):
+        return
+
+    ability = abilities.ability(character_id)
+    character_data: identity.Identity = identity.of(character_id)
+    now_draw_text = ""
+
+    if happy_ready:
+        if ability[13] <= 0 and (
+            single_happy_count >= 2 or all_happy_count >= 5
         ):
+            ability[13] = 1
+            character_get_second_behavior(character_id, "happy_mark_1")
+            if ability[33] < 0:
+                ability[33] = 1
+                now_draw_text += _(
+                    "在快乐刻印的影响下，{0}的欲望提升至1级\n"
+                ).format(character_data.name)
+        if ability[13] <= 1 and (
+            single_happy_count >= 8 or all_happy_count >= 20
+        ):
+            ability[13] = 2
+            character_get_second_behavior(character_id, "happy_mark_2")
+            if ability[33] < 3:
+                ability[33] = 3
+                now_draw_text += _(
+                    "在快乐刻印的影响下，{0}的欲望提升至3级\n"
+                ).format(character_data.name)
+        if ability[13] <= 2 and (
+            single_happy_count >= 16 or all_happy_count >= 50
+        ):
+            ability[13] = 3
+            character_get_second_behavior(character_id, "happy_mark_3")
+            if ability[33] < 5:
+                ability[33] = 5
+                now_draw_text += _(
+                    "在快乐刻印的影响下，{0}的欲望提升至5级\n"
+                ).format(character_data.name)
+
+    if yield_ready:
+        if (
+            yield_count >= mark_cfg[10].need_state_all_value
+            and ability[14] <= 0
+        ):
+            ability[14] = 1
+            character_get_second_behavior(character_id, "yield_mark_1")
+            if ability[31] < 1:
+                ability[31] = 1
+                now_draw_text += _(
+                    "在屈服刻印的影响下，{0}的顺从提升至1级\n"
+                ).format(character_data.name)
+        if (
+            yield_count >= mark_cfg[11].need_state_all_value
+            and ability[14] <= 1
+        ):
+            ability[14] = 2
+            character_get_second_behavior(character_id, "yield_mark_2")
+            if ability[31] < 3:
+                ability[31] = 3
+                now_draw_text += _(
+                    "在屈服刻印的影响下，{0}的顺从提升至3级\n"
+                ).format(character_data.name)
+        if (
+            yield_count >= mark_cfg[12].need_state_all_value
+            and ability[14] <= 2
+        ):
+            ability[14] = 3
+            character_get_second_behavior(character_id, "yield_mark_3")
+            if ability[31] < 5:
+                ability[31] = 5
+                now_draw_text += _(
+                    "在屈服刻印的影响下，{0}的顺从提升至5级\n"
+                ).format(character_data.name)
+
+    if (
+        pain_ready
+        and ability[15] <= 2
+        and handle_premise.handle_normal_6(character_id)
+        and handle_premise.handle_not_hypnosis_pain_as_pleasure(character_id)
+    ):
+        if pain_count >= mark_cfg[21].need_state_all_value and ability[15] <= 0:
             ability[15] = 1
             character_get_second_behavior(character_id, "pain_mark_1")
-            # 至少提升为受虐1
             if ability[36] < 1:
                 ability[36] = 1
                 now_draw_text += _(
                     "在苦痛刻印的影响下，{0}的受虐提升至1级\n"
                 ).format(character_data.name)
-        if (
-            pain_count
-            >= game_config.config_mark_up_data[22].need_state_all_value
-            and ability[15] <= 1
-        ):
+        if pain_count >= mark_cfg[22].need_state_all_value and ability[15] <= 1:
             ability[15] = 2
             character_get_second_behavior(character_id, "pain_mark_2")
-            # 至少提升为受虐3
             if ability[36] < 3:
                 ability[36] = 3
                 now_draw_text += _(
                     "在苦痛刻印的影响下，{0}的受虐提升至3级\n"
                 ).format(character_data.name)
-        if (
-            pain_count
-            >= game_config.config_mark_up_data[23].need_state_all_value
-            and ability[15] <= 2
-        ):
+        if pain_count >= mark_cfg[23].need_state_all_value and ability[15] <= 2:
             ability[15] = 3
             character_get_second_behavior(character_id, "pain_mark_3")
-            # 至少提升为受虐5
             if ability[36] < 5:
                 ability[36] = 5
                 now_draw_text += _(
                     "在苦痛刻印的影响下，{0}的受虐提升至5级\n"
                 ).format(character_data.name)
 
-    # 无觉刻印检测无意识下的绝顶，前3级同快乐，后3级仅检测无意识绝顶经验
-    if handle_premise.handle_unconscious_flag_ge_1(character_id):
-        all_happy_count = 0
-        orgasm_count = h_state.view(character_id).orgasm_count
-        for state_id in game_config.config_character_state:
-            if game_config.config_character_state[state_id].type == 0:
-                single_happy_count += orgasm_count[state_id][0]
-        all_happy_count = abilities.experience(character_id)[78]
-        # print(f"debug happy_count = {happy_count}")
+    if unconscious:
+        unconscious_single = single_happy_count + single_happy_count
+        unconscious_exp = abilities.experience(character_id)[78]
         if ability[19] <= 0 and (
-            single_happy_count >= 2 or all_happy_count >= 5
+            unconscious_single >= 2 or unconscious_exp >= 5
         ):
             ability[19] = 1
             character_get_second_behavior(character_id, "unconscious_mark_1")
         if ability[19] <= 1 and (
-            single_happy_count >= 8 or all_happy_count >= 20
+            unconscious_single >= 8 or unconscious_exp >= 20
         ):
             ability[19] = 2
             character_get_second_behavior(character_id, "unconscious_mark_2")
         if ability[19] <= 2 and (
-            single_happy_count >= 16 or all_happy_count >= 50
+            unconscious_single >= 16 or unconscious_exp >= 50
         ):
             ability[19] = 3
             character_get_second_behavior(character_id, "unconscious_mark_3")
-        if ability[19] <= 3 and all_happy_count >= 100:
+        if ability[19] <= 3 and unconscious_exp >= 100:
             ability[19] = 4
             character_get_second_behavior(character_id, "unconscious_mark_4")
-            # 至少提升为欲望6
             if ability[33] < 6:
                 ability[33] = 6
                 now_draw_text += _(
                     "在无觉刻印的影响下，{0}的欲望提升至6级\n"
                 ).format(character_data.name)
-        if ability[19] <= 4 and all_happy_count >= 200:
+        if ability[19] <= 4 and unconscious_exp >= 200:
             ability[19] = 5
             character_get_second_behavior(character_id, "unconscious_mark_5")
-            # 至少提升为欲望7
             if ability[33] < 7:
                 ability[33] = 7
                 now_draw_text += _(
                     "在无觉刻印的影响下，{0}的欲望提升至7级\n"
                 ).format(character_data.name)
-        if ability[19] <= 5 and all_happy_count >= 500:
+        if ability[19] <= 5 and unconscious_exp >= 500:
             ability[19] = 6
             character_get_second_behavior(character_id, "unconscious_mark_6")
-            # 至少提升为欲望8
             if ability[33] < 8:
                 ability[33] = 8
                 now_draw_text += _(
                     "在无觉刻印的影响下，{0}的欲望提升至8级\n"
                 ).format(character_data.name)
 
-    # 恐怖刻印检测恐怖+苦痛/5，20000恐怖1，40000恐怖2，80000恐怖3
-    terror_count, __ = get_now_state_all_value_and_text_from_mark_up_data(
-        41, character_id
-    )
-    # 单次增加量
-    if 18 in change_data.status_data:
-        terror_count += change_data.status_data[18] * 5
-    if 17 in change_data.status_data:
-        terror_count += change_data.status_data[17]
-    if (
-        terror_count >= game_config.config_mark_up_data[41].need_state_all_value
-        and ability[17] <= 0
-    ):
-        ability[17] = 1
-        character_get_second_behavior(character_id, "terror_mark_1")
-    if (
-        terror_count >= game_config.config_mark_up_data[42].need_state_all_value
-        and ability[17] <= 1
-    ):
-        ability[17] = 2
-        character_get_second_behavior(character_id, "terror_mark_2")
-    if (
-        terror_count >= game_config.config_mark_up_data[43].need_state_all_value
-        and ability[17] <= 2
-    ):
-        ability[17] = 3
-        character_get_second_behavior(character_id, "terror_mark_3")
-
-    # 反发刻印检测反感+抑郁+恐怖+苦痛，10000反发1，30000反发2，80000反发3
-    hate_count, __ = get_now_state_all_value_and_text_from_mark_up_data(
-        51, character_id
-    )
-    # 单次增加量
-    if 20 in change_data.status_data:
-        hate_count += change_data.status_data[20] * 5
-    if 18 in change_data.status_data:
-        hate_count += change_data.status_data[18]
-    if 19 in change_data.status_data:
-        hate_count += change_data.status_data[19]
-    if 17 in change_data.status_data:
-        hate_count += change_data.status_data[17]
-    # 需要非深度无意识
-    if handle_premise.handle_normal_6(character_id):
+    if terror_ready:
         if (
-            hate_count
-            >= game_config.config_mark_up_data[51].need_state_all_value
-            and ability[18] <= 0
+            terror_count >= mark_cfg[41].need_state_all_value
+            and ability[17] <= 0
         ):
+            ability[17] = 1
+            character_get_second_behavior(character_id, "terror_mark_1")
+        if (
+            terror_count >= mark_cfg[42].need_state_all_value
+            and ability[17] <= 1
+        ):
+            ability[17] = 2
+            character_get_second_behavior(character_id, "terror_mark_2")
+        if (
+            terror_count >= mark_cfg[43].need_state_all_value
+            and ability[17] <= 2
+        ):
+            ability[17] = 3
+            character_get_second_behavior(character_id, "terror_mark_3")
+
+    if (
+        hate_ready
+        and ability[18] <= 2
+        and handle_premise.handle_normal_6(character_id)
+    ):
+        if hate_count >= mark_cfg[51].need_state_all_value and ability[18] <= 0:
             ability[18] = 1
             character_get_second_behavior(character_id, "hate_mark_1")
-        if (
-            hate_count
-            >= game_config.config_mark_up_data[52].need_state_all_value
-            and ability[18] <= 1
-        ):
+        if hate_count >= mark_cfg[52].need_state_all_value and ability[18] <= 1:
             ability[18] = 2
             character_get_second_behavior(character_id, "hate_mark_2")
-        if (
-            hate_count
-            >= game_config.config_mark_up_data[53].need_state_all_value
-            and ability[18] <= 2
-        ):
+        if hate_count >= mark_cfg[53].need_state_all_value and ability[18] <= 2:
             ability[18] = 3
             character_get_second_behavior(character_id, "hate_mark_3")
 
-    if len(now_draw_text) > 0:
-        now_draw_text += "\n"
-    ui_hooks.emit_notice(now_draw_text)
+    if now_draw_text:
+        ui_hooks.emit_notice(now_draw_text + "\n")
 
 
 def item_effect(character_id: int) -> None:

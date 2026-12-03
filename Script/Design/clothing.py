@@ -24,25 +24,35 @@ def get_npc_cloth(character_id: int) -> None:
     无
     """
     if character_id:
-        wardrobe.set(
-            character_id, "cloth_wear", attr_calculation.get_cloth_wear_zero()
-        )
-        # 换衣时去除服装部位上的避孕套装饰
         from Script.System.Item_System import condom_handle
 
-        condom_handle.remove_cloth_decoration(character_id)
         tem_character = npc_template.get(character_id)
         if tem_character is None:
-            return  # 模板不存在时安全返回
+            wardrobe.set(
+                character_id,
+                "cloth_wear",
+                attr_calculation.get_cloth_wear_zero(),
+            )
+            condom_handle.remove_cloth_decoration(character_id)
+            return
 
-        # 如果装备严重损坏，则换为通用衣服
         if handle_premise.handle_self_equipment_damaged_ge_3(character_id):
+            wardrobe.set(
+                character_id,
+                "cloth_wear",
+                attr_calculation.get_cloth_wear_zero(),
+            )
+            condom_handle.remove_cloth_decoration(character_id)
             get_common_cloth(character_id)
-        # 否则正常换衣服
         else:
+            new_wear = attr_calculation.get_cloth_wear_zero()
             for cloth_id in tem_character.Cloth:
-                type = game_config.config_clothing_tem[cloth_id].clothing_type
-                wardrobe.append(character_id, "cloth_wear", type, cloth_id)
+                cloth_type = game_config.config_clothing_tem[
+                    cloth_id
+                ].clothing_type
+                new_wear[cloth_type].append(cloth_id)
+            wardrobe.set(character_id, "cloth_wear", new_wear)
+            condom_handle.remove_cloth_decoration(character_id)
             get_underwear(character_id)
             chara_special_wear_cloth(character_id)
 
@@ -164,33 +174,23 @@ def get_cloth_from_dormitory_locker(character_id: int) -> None:
                         now_locker[cloth_type].remove(cloth_id)
                     else:
                         tem_cloth_list.remove(cloth_id)
-        # 宿舍衣柜中有衣服的话，穿上衣服
         if wear_locker_flag:
-            wardrobe.set(
-                character_id,
-                "cloth_wear",
-                attr_calculation.get_cloth_wear_zero(),
-            )
-            # 换衣时去除服装部位上的避孕套装饰
             from Script.System.Item_System import condom_handle
 
             condom_handle.remove_cloth_decoration(character_id)
-            wardrobe.set(character_id, "cloth_wear", now_locker)
-            wardrobe.set(
-                character_id,
-                "cloth_locker_in_dormitory",
-                attr_calculation.get_cloth_locker_in_dormitory_zero(),
-            )
-            # 如果在范例里的衣服还有没穿着的，则穿上
             for cloth_id in tem_cloth_list:
-                type = game_config.config_clothing_tem[cloth_id].clothing_type
-                # 跳过内衣内裤
-                if type in {6, 9}:
+                cloth_type = game_config.config_clothing_tem[
+                    cloth_id
+                ].clothing_type
+                if cloth_type in {6, 9}:
                     continue
-                wardrobe.append(character_id, "cloth_wear", type, cloth_id)
-            # 换内衣内裤
+                now_locker[cloth_type].append(cloth_id)
+            wardrobe.set_fields(
+                character_id,
+                cloth_wear=now_locker,
+                cloth_locker_in_dormitory=attr_calculation.get_cloth_locker_in_dormitory_zero(),
+            )
             get_underwear(character_id)
-            # 将衣柜里的衣服精液转移到穿着的衣服上
             locker_cloth_semen_to_wear_cloth_semen(character_id)
         # 宿舍衣柜中没有衣服的话，根据csv穿衣服
         if not wear_locker_flag:
@@ -520,11 +520,7 @@ def get_shower_cloth(character_id: int) -> None:
     无
     """
     if character_id:
-        get_cloth_wear_zero_except_need(character_id)
-        wardrobe.append(character_id, "cloth_wear", 0, 51)
-        wardrobe.append(character_id, "cloth_wear", 5, 551)
-        wardrobe.append(character_id, "cloth_wear", 8, 851)
-        chara_special_wear_cloth(character_id)
+        _strip_wear_and_add(character_id, ((0, 51), (5, 551), (8, 851)))
 
 
 def get_sleep_cloth(character_id: int) -> None:
@@ -536,26 +532,15 @@ def get_sleep_cloth(character_id: int) -> None:
     无
     """
     if character_id:
-        # 已经穿着睡衣时直接跳过，避免被吵醒后再次入睡（以及爆睡、安眠药、烂醉等所有重睡路径）
-        # 重新随机内裤，把玩家偷走的贴身衣物刷回来；也顺带免掉睡觉时509与634各换一次衣服的浪费
-        if (
-            552 in wardrobe.of(character_id).cloth_wear[5]
-            or 553 in wardrobe.of(character_id).cloth_wear[5]
-        ) and (
-            852 in wardrobe.of(character_id).cloth_wear[8]
-            or 853 in wardrobe.of(character_id).cloth_wear[8]
+        wear = wardrobe.of(character_id).cloth_wear
+        if (552 in wear[5] or 553 in wear[5]) and (
+            852 in wear[8] or 853 in wear[8]
         ):
             return
-        get_cloth_wear_zero_except_need(character_id)
         choic_flag = random.randint(0, 1)
-        if choic_flag:
-            wardrobe.append(character_id, "cloth_wear", 5, 552)
-            wardrobe.append(character_id, "cloth_wear", 8, 852)
-        else:
-            wardrobe.append(character_id, "cloth_wear", 5, 553)
-            wardrobe.append(character_id, "cloth_wear", 8, 853)
+        additions = ((5, 552), (8, 852)) if choic_flag else ((5, 553), (8, 853))
+        _strip_wear_and_add(character_id, additions)
         get_underwear(character_id, part_flag=2)
-        chara_special_wear_cloth(character_id)
 
 
 def get_swim_cloth(character_id: int) -> None:
@@ -567,11 +552,10 @@ def get_swim_cloth(character_id: int) -> None:
     无
     """
     if character_id:
-        get_cloth_wear_zero_except_need(character_id)
         choic_type = random.randint(1, 14)
-        wardrobe.append(character_id, "cloth_wear", 6, choic_type + 680)
-        wardrobe.append(character_id, "cloth_wear", 9, choic_type + 980)
-        chara_special_wear_cloth(character_id)
+        _strip_wear_and_add(
+            character_id, ((6, choic_type + 680), (9, choic_type + 980))
+        )
 
 
 def get_prison_cloth(character_id: int) -> None:
@@ -583,10 +567,7 @@ def get_prison_cloth(character_id: int) -> None:
     无
     """
     if character_id:
-        get_cloth_wear_zero_except_need(character_id)
-        wardrobe.append(character_id, "cloth_wear", 5, 561)
-        wardrobe.append(character_id, "cloth_wear", 8, 861)
-        chara_special_wear_cloth(character_id)
+        _strip_wear_and_add(character_id, ((5, 561), (8, 861)))
 
 
 def get_patient_cloth(character_id: int) -> None:
@@ -598,10 +579,7 @@ def get_patient_cloth(character_id: int) -> None:
     无
     """
     if character_id:
-        get_cloth_wear_zero_except_need(character_id)
-        wardrobe.append(character_id, "cloth_wear", 5, 562)
-        wardrobe.append(character_id, "cloth_wear", 8, 862)
-        chara_special_wear_cloth(character_id)
+        _strip_wear_and_add(character_id, ((5, 562), (8, 862)))
 
 
 def get_common_cloth(character_id: int) -> None:
@@ -613,15 +591,37 @@ def get_common_cloth(character_id: int) -> None:
     无
     """
     if character_id:
-        get_cloth_wear_zero_except_need(character_id)
-        wardrobe.append(character_id, "cloth_wear", 5, 581)
-        wardrobe.append(character_id, "cloth_wear", 5, 582)
         down_cloth_random = random.randint(0, 1)
-        wardrobe.append(character_id, "cloth_wear", 8, 881 + down_cloth_random)
         shoes_random = random.randint(0, 3)
-        wardrobe.append(character_id, "cloth_wear", 11, 1181 + shoes_random)
+        _strip_wear_and_add(
+            character_id,
+            (
+                (5, 581),
+                (5, 582),
+                (8, 881 + down_cloth_random),
+                (11, 1181 + shoes_random),
+            ),
+        )
         get_underwear(character_id, part_flag=2)
-        chara_special_wear_cloth(character_id)
+
+
+def _required_special_cloth(character_id: int) -> list[tuple[int, int]]:
+    """计算角色当前必须穿着的 (部位编号, 服装id) 列表"""
+    if not character_id:
+        return []
+    talent = abilities.talent(character_id)
+    required: list[tuple[int, int]] = []
+    if identity.of(character_id).adv == 1:
+        required.append((7, 701))
+    if talent[150]:
+        required.append((13, 1301))
+    if handle_premise.handle_imprisonment_1(character_id):
+        required.append((13, 1302))
+    if talent[205]:
+        required.append((7, 751))
+    elif talent[215]:
+        required.append((3, 352))
+    return required
 
 
 def chara_special_wear_cloth(character_id: int) -> list[int]:
@@ -630,66 +630,66 @@ def chara_special_wear_cloth(character_id: int) -> list[int]:
     Keyword arguments:
     character_id -- 角色id
     Return arguments:
-    无
+    list[int] -- 必须穿着的服装id列表
     """
-    talent = abilities.talent(character_id)
-    return_list = []
-    if character_id:
-        # 阿米娅必须戴抑制戒指
-        if identity.of(character_id).adv == 1:
-            if 701 not in wardrobe.of(character_id).cloth_wear[7]:
-                wardrobe.append(character_id, "cloth_wear", 7, 701)
-            return_list.append(701)
-        # 源石病感染者必须戴监测环
-        if talent[150]:
-            if 1301 not in wardrobe.of(character_id).cloth_wear[13]:
-                wardrobe.append(character_id, "cloth_wear", 13, 1301)
-            return_list.append(1301)
-        # 囚犯必须戴镣铐
-        if handle_premise.handle_imprisonment_1(character_id):
-            if 1302 not in wardrobe.of(character_id).cloth_wear[13]:
-                wardrobe.append(character_id, "cloth_wear", 13, 1302)
-            return_list.append(1302)
-        # 有戒指素质的必须戴戒指
-        if talent[205]:
-            if 751 not in wardrobe.of(character_id).cloth_wear[7]:
-                wardrobe.append(character_id, "cloth_wear", 7, 751)
-            return_list.append(751)
-        # 项圈同理
-        elif talent[215]:
-            if 352 not in wardrobe.of(character_id).cloth_wear[3]:
-                wardrobe.append(character_id, "cloth_wear", 3, 352)
-            return_list.append(352)
-    return return_list
+    required = _required_special_cloth(character_id)
+    if not required:
+        return []
+    wear = wardrobe.of(character_id).cloth_wear
+    missing = [
+        (part, cloth_id)
+        for part, cloth_id in required
+        if cloth_id not in wear[part]
+    ]
+    if missing:
+        new_wear = {ct: list(items) for ct, items in wear.items()}
+        for part, cloth_id in missing:
+            new_wear[part].append(cloth_id)
+        wardrobe.set(character_id, "cloth_wear", new_wear)
+    return [cloth_id for _part, cloth_id in required]
+
+
+def _strip_wear_and_add(
+    character_id: int, additions: tuple[tuple[int, int], ...] = ()
+) -> None:
+    """单次批量脱去非首饰且非必穿衣物、补齐必穿衣物并追加指定衣物，同时清除衣物避孕套装饰"""
+    required = _required_special_cloth(character_id)
+    special_set = {cloth_id for _part, cloth_id in required}
+    wear = wardrobe.of(character_id).cloth_wear
+    clothing_tem = game_config.config_clothing_tem
+    new_wear: dict[int, list[int]] = {}
+    changed = False
+    for ct, items in wear.items():
+        if ct in game_config.config_clothing_type and items:
+            kept = [
+                cid
+                for cid in items
+                if clothing_tem[cid].tag == 6 or cid in special_set
+            ]
+            if len(kept) != len(items):
+                changed = True
+            new_wear[ct] = kept
+        else:
+            new_wear[ct] = list(items)
+    for part, cloth_id in required:
+        if cloth_id not in new_wear[part]:
+            new_wear[part].append(cloth_id)
+            changed = True
+    for part, cloth_id in additions:
+        new_wear[part].append(cloth_id)
+        changed = True
+    if changed:
+        wardrobe.set(character_id, "cloth_wear", new_wear)
+    from Script.System.Item_System import condom_handle
+
+    condom_handle.remove_cloth_decoration(character_id)
 
 
 def get_cloth_wear_zero_except_need(character_id: int) -> None:
     """
     遍历当前穿着服装类型，将首饰和必要物品以外的设为空
     """
-    for clothing_type in game_config.config_clothing_type:
-        if len(wardrobe.of(character_id).cloth_wear[clothing_type]):
-            remove_tem_list = []
-            for cloth_id in wardrobe.of(character_id).cloth_wear[clothing_type]:
-                # 只要不是首饰和必须穿着的衣服，就把该服装加入删掉的list里
-                if game_config.config_clothing_tem[
-                    cloth_id
-                ].tag != 6 and cloth_id not in chara_special_wear_cloth(
-                    character_id
-                ):
-                    remove_tem_list.append(cloth_id)
-            # 获得两个list的差，并赋值给当前服装
-            result = [
-                item
-                for item in wardrobe.of(character_id).cloth_wear[clothing_type]
-                if item not in remove_tem_list
-            ]
-            wardrobe.set_part(character_id, "cloth_wear", clothing_type, result)
-    chara_special_wear_cloth(character_id)
-    # 衣物离开身体时去除服装部位上的避孕套装饰
-    from Script.System.Item_System import condom_handle
-
-    condom_handle.remove_cloth_decoration(character_id)
+    _strip_wear_and_add(character_id)
 
 
 def clean_locker_semen(character_id: int) -> None:
@@ -700,11 +700,7 @@ def clean_locker_semen(character_id: int) -> None:
     Return arguments:
     无
     """
-    with dirty.editing(character_id) as d:
-        d.cloth_locker_semen = {
-            ct: [game_config.config_clothing_type[ct].name, 0, 0, 0]
-            for ct in game_config.config_clothing_type
-        }
+    dirty.clean_locker_semen(character_id)
 
 
 def locker_cloth_semen_to_wear_cloth_semen(character_id: int) -> None:
@@ -715,13 +711,14 @@ def locker_cloth_semen_to_wear_cloth_semen(character_id: int) -> None:
     Return arguments:
     无
     """
+    if not dirty.has_locker_semen(character_id):
+        return
     semen_flag = False
     with dirty.editing(character_id) as d:
         for clothing_type in game_config.config_clothing_type:
             now_add = d.cloth_locker_semen.get(clothing_type, [0, 0])[1]
             if now_add > 0:
                 d.cloth_semen[clothing_type][1] += now_add
-                # 更新当前精液等级
                 d.cloth_semen[clothing_type][2] = (
                     attr_calculation.get_semen_now_level(
                         d.cloth_semen[clothing_type][1],

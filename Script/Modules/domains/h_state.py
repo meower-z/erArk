@@ -10,195 +10,31 @@
 from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 import datetime
+from types import MappingProxyType
 from typing import Any, cast
 
 from Script.Config import game_config
 from Script.Core import game_type
-from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.domains import h_state_group
+from Script.Modules.domains import h_state_codec, h_state_group
 from Script.Modules.gameplay_resolution import working
 
 KEY = "h.state"
 """ H 状态在角色数据里的键 """
-
-_SCALAR_DEFAULTS: Mapping[str, core.JSON] = {
-    "bondage": 0,
-    "insert_position": -1,
-    "insert_position_change_save": -1,
-    "shoot_position_body": -1,
-    "shoot_position_cloth": -1,
-    "current_sex_position": -1,
-    "pre_sex_position": -1,
-    "current_womb_sex_position": 0,
-    "extra_orgasm_count": 0,
-    "endure_not_shot_count": 0,
-    "just_shoot": 0,
-    "orgasm_edge": 0,
-    "time_stop_release": False,
-    "condom_info_show_flag": False,
-    "condom_count": (0, 0),
-    "used_semen_energy_agent": False,
-    "npc_active_h": False,
-    "h_in_love_hotel": False,
-    "h_in_bathroom": False,
-    "group_sex_lock_flag": False,
-    "all_group_sex_temple_run": False,
-    "npc_ai_type_in_group_sex": 0,
-    "pretend_sleep": False,
-    "sex_assist": False,
-    "hidden_sex_discovery_dregree": 0,
-    "shoot_semen_amount": 0,
-}
-_INT_ORGASM_DICTS = (
-    "orgasm_level",
-    "orgasm_edge_count",
-    "time_stop_orgasm_count",
-    "extra_orgasm_feel",
-)
-_PARTS = ("mouth", "L_hand", "R_hand", "penis", "anal")
-_EMPTY_SIDE: core.JSON = (dict.fromkeys(_PARTS, (-1, -1)), ((-1,), -1))
-_DEFAULT_TEMPLATE_FROZEN: core.JSON = {"A": _EMPTY_SIDE, "B": _EMPTY_SIDE}
+_EMPTY_INT_MAP: Mapping[int, int] = MappingProxyType({})
 
 working.register(KEY, {})
 _open: dict[int, game_type.BODY_H_STATE] = {}
-
-
-def _freeze(value: Any) -> core.JSON:
-    if isinstance(value, (list, tuple)):
-        return tuple(_freeze(x) for x in value)
-    if isinstance(value, dict):
-        return {str(k): _freeze(v) for k, v in value.items()}
-    return cast(core.JSON, value)
-
-
-def _thaw(value: Any) -> Any:
-    if isinstance(value, (list, tuple)):
-        return [_thaw(x) for x in value]
-    if isinstance(value, Mapping):
-        return {k: _thaw(v) for k, v in value.items()}
-    return value
-
-
-def _encode_end(end_time: Any) -> int | None:
-    if not isinstance(end_time, datetime.datetime) or end_time.year <= 1:
-        return None
-    return game_time.minutes(end_time)
-
-
-def _decode_end(raw: Any) -> datetime.datetime | None:
-    if raw is None or isinstance(raw, datetime.datetime):
-        return raw
-    return game_time.at(int(raw))
-
-
-def _body_item_name(item_idx: int) -> str:
-    cfg = game_config.config_body_item.get(item_idx)
-    if cfg is not None and cfg.item_id in game_config.config_item:
-        return game_config.config_item[cfg.item_id].name
-    return ""
-
-
-def _feel_state_ids() -> list[int]:
-    return [
-        sid
-        for sid, data in game_config.config_character_state.items()
-        if data.type == 0
-    ]
-
-
-def _encode(hs: game_type.BODY_H_STATE) -> dict[str, core.JSON]:
-    out: dict[str, core.JSON] = {}
-    for name, default in _SCALAR_DEFAULTS.items():
-        val = getattr(hs, name, default)
-        if name == "condom_count":
-            val = tuple(val) if isinstance(val, (list, tuple)) else (0, 0)
-        if val != default or type(val) is not type(default):
-            out[name] = cast(core.JSON, val)
-    plural = getattr(hs, "plural_orgasm_set", None)
-    if plural:
-        out["plural_orgasm_set"] = tuple(sorted(plural))
-    for dname in _INT_ORGASM_DICTS:
-        raw_d = getattr(hs, dname, None)
-        if isinstance(raw_d, Mapping):
-            kept = {str(k): v for k, v in raw_d.items() if v}
-            if kept:
-                out[dname] = kept
-    oc = getattr(hs, "orgasm_count", None)
-    if isinstance(oc, Mapping):
-        kept_oc: dict[str, core.JSON] = {
-            str(k): (v[0], v[1])
-            for k, v in oc.items()
-            if isinstance(v, (list, tuple))
-            and len(v) >= 2
-            and (v[0], v[1]) != (0, 0)
-        }
-        if kept_oc:
-            out["orgasm_count"] = kept_oc
-    bi = getattr(hs, "body_item", None)
-    if isinstance(bi, Mapping):
-        kept_bi: dict[str, core.JSON] = {}
-        for k, entry in bi.items():
-            if isinstance(entry, (list, tuple)) and len(entry) >= 3:
-                active, end_enc = bool(entry[1]), _encode_end(entry[2])
-                if active or end_enc is not None:
-                    kept_bi[str(k)] = (active, end_enc)
-        if kept_bi:
-            out["body_item"] = kept_bi
-    tpl = getattr(hs, "group_sex_body_template_dict", None)
-    if isinstance(tpl, Mapping):
-        frozen_tpl = _freeze(tpl)
-        if frozen_tpl != _DEFAULT_TEMPLATE_FROZEN:
-            out["group_sex_body_template_dict"] = frozen_tpl
-    return out
-
-
-def _decode(raw: Mapping[str, Any]) -> game_type.BODY_H_STATE:
-    hs = game_type.BODY_H_STATE()
-    for name in _SCALAR_DEFAULTS:
-        if name in raw:
-            val = raw[name]
-            setattr(hs, name, list(val) if name == "condom_count" else val)
-    if "plural_orgasm_set" in raw:
-        hs.plural_orgasm_set = {*raw["plural_orgasm_set"]}
-    feel_ids = _feel_state_ids()
-    for dname in _INT_ORGASM_DICTS:
-        stored_d = raw.get(dname, {})
-        target = {sid: 0 for sid in feel_ids}
-        if isinstance(stored_d, Mapping):
-            target.update({int(k): v for k, v in stored_d.items()})
-        setattr(hs, dname, target)
-    stored_oc = raw.get("orgasm_count", {})
-    oc_out: dict[int, list[int]] = {sid: [0, 0] for sid in feel_ids}
-    if isinstance(stored_oc, Mapping):
-        for k, v in stored_oc.items():
-            oc_out[int(k)] = [v[0], v[1]]
-    hs.orgasm_count = oc_out
-    bi_out: dict[int, list[Any]] = {
-        idx: [_body_item_name(idx), False, None]
-        for idx in game_config.config_body_item
-    }
-    stored_bi = raw.get("body_item", {})
-    if isinstance(stored_bi, Mapping):
-        for k, v in stored_bi.items():
-            idx = int(k)
-            bi_out[idx] = [_body_item_name(idx), bool(v[0]), _decode_end(v[1])]
-    hs.body_item = bi_out
-    if "group_sex_body_template_dict" in raw:
-        hs.group_sex_body_template_dict = _thaw(
-            raw["group_sex_body_template_dict"]
-        )
-    return hs
 
 
 def get(cid: int, field: str, game: core.GameState | None = None) -> Any:
     """零拷贝读取单个标量/成对字段"""
     if game is None and cid in _open:
         return getattr(_open[cid], field)
-    if field not in _SCALAR_DEFAULTS:
+    if field not in h_state_codec.SCALAR_DEFAULTS:
         raise KeyError(f"{KEY} has no scalar field {field}")
     stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
-    val = stored.get(field, _SCALAR_DEFAULTS[field])
+    val = stored.get(field, h_state_codec.SCALAR_DEFAULTS[field])
     return list(val) if field == "condom_count" else val
 
 
@@ -212,7 +48,11 @@ def body_item_on(
     bi = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
         "body_item"
     )
-    entry = bi.get(str(item_id)) if isinstance(bi, Mapping) else None
+    if bi is None or (
+        type(bi) not in h_state_codec.MAPS and not isinstance(bi, Mapping)
+    ):
+        return False
+    entry = cast(Mapping[str, Any], bi).get(str(item_id))
     return bool(entry[0]) if entry is not None else False
 
 
@@ -226,8 +66,12 @@ def body_item_end(
     bi = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
         "body_item"
     )
-    entry = bi.get(str(item_id)) if isinstance(bi, Mapping) else None
-    return _decode_end(entry[1]) if entry is not None else None
+    if bi is None or (
+        type(bi) not in h_state_codec.MAPS and not isinstance(bi, Mapping)
+    ):
+        return None
+    entry = cast(Mapping[str, Any], bi).get(str(item_id))
+    return h_state_codec.decode_end(entry[1]) if entry is not None else None
 
 
 def active_body_items(
@@ -247,17 +91,22 @@ def active_body_items(
     bi = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
         "body_item"
     )
-    if not isinstance(bi, Mapping) or not bi:
+    if not bi or (
+        type(bi) not in h_state_codec.MAPS and not isinstance(bi, Mapping)
+    ):
         return []
+    bi_map = cast(Mapping[str, Any], bi)
     if ids is not None:
         return [
-            (i, _decode_end(entry[1]))
+            (i, h_state_codec.decode_end(entry[1]))
             for i in ids
-            for entry in (bi.get(str(i)),)
+            for entry in (bi_map.get(str(i)),)
             if entry is not None and entry[0]
         ]
     return [
-        (int(k), _decode_end(entry[1])) for k, entry in bi.items() if entry[0]
+        (int(k), h_state_codec.decode_end(entry[1]))
+        for k, entry in bi_map.items()
+        if entry[0]
     ]
 
 
@@ -270,7 +119,58 @@ def orgasm_level(
     ol = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
         "orgasm_level"
     )
-    return int(ol.get(str(part_id), 0)) if isinstance(ol, Mapping) else 0
+    if ol is None or (
+        type(ol) not in h_state_codec.MAPS and not isinstance(ol, Mapping)
+    ):
+        return 0
+    return int(cast(Mapping[str, Any], ol).get(str(part_id), 0))
+
+
+def orgasm_level_map(
+    cid: int, game: core.GameState | None = None
+) -> Mapping[int, int]:
+    """零拷贝读取角色非零部位的高潮等级映射，无高潮记录时返回空只读映射"""
+    if game is None and cid in _open:
+        return _open[cid].orgasm_level
+    ol = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
+        "orgasm_level"
+    )
+    if not ol or (
+        type(ol) not in h_state_codec.MAPS and not isinstance(ol, Mapping)
+    ):
+        return _EMPTY_INT_MAP
+    return {int(k): int(v) for k, v in cast(Mapping[str, Any], ol).items()}
+
+
+def orgasm_count_totals(
+    cid: int, game: core.GameState | None = None
+) -> tuple[int, int]:
+    """零拷贝汇总全部快感部位的单指令高潮总数与单次 H 高潮总数"""
+    if game is None and cid in _open:
+        oc = _open[cid].orgasm_count
+        single_total = 0
+        all_total = 0
+        for sid in h_state_codec.feel_state_ids():
+            entry = oc[sid]
+            single_total += entry[0]
+            all_total += entry[1]
+        return single_total, all_total
+    oc = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
+        "orgasm_count"
+    )
+    if not oc or (
+        type(oc) not in h_state_codec.MAPS and not isinstance(oc, Mapping)
+    ):
+        return 0, 0
+    states = game_config.config_character_state
+    single_total = 0
+    all_total = 0
+    for k, v in cast(Mapping[str, Any], oc).items():
+        cfg = states.get(int(k))
+        if cfg is not None and cfg.type == 0:
+            single_total += v[0]
+            all_total += v[1]
+    return single_total, all_total
 
 
 def view(
@@ -279,7 +179,9 @@ def view(
     """构造 BODY_H_STATE 视图；editing 块内返回正在编辑的对象"""
     if game is None and cid in _open:
         return _open[cid]
-    return _decode(cast(Mapping[str, Any], working.get(str(cid), KEY, game)))
+    return h_state_codec.decode(
+        cast(Mapping[str, Any], working.get(str(cid), KEY, game))
+    )
 
 
 def set(cid: int, **fields: Any) -> None:
@@ -293,9 +195,9 @@ def set(cid: int, **fields: Any) -> None:
     stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
     new = dict(stored)
     for name, val in fields.items():
-        if name not in _SCALAR_DEFAULTS:
+        if name not in h_state_codec.SCALAR_DEFAULTS:
             raise KeyError(f"{KEY} has no scalar field {name}")
-        default = _SCALAR_DEFAULTS[name]
+        default = h_state_codec.SCALAR_DEFAULTS[name]
         enc: Any = tuple(val) if name == "condom_count" else val
         if enc == default and type(enc) is type(default):
             new.pop(name, None)
@@ -314,14 +216,14 @@ def set_body_item(
     """设置单个身体道具的启用状态与结束时间"""
     if cid in _open:
         _open[cid].body_item[item_id] = [
-            _body_item_name(item_id),
+            h_state_codec.body_item_name(item_id),
             bool(active),
             end_time,
         ]
         return
     stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
     bi = dict(cast(Mapping[str, core.JSON], stored.get("body_item", {})))
-    end_enc, key = _encode_end(end_time), str(item_id)
+    end_enc, key = h_state_codec.encode_end(end_time), str(item_id)
     if not active and end_enc is None:
         bi.pop(key, None)
     else:
@@ -357,7 +259,7 @@ def editing(cid: int) -> Iterator[game_type.BODY_H_STATE]:
 
 
 def _commit(cid: int, hs: game_type.BODY_H_STATE) -> None:
-    new = _encode(hs)
+    new = h_state_codec.encode(hs)
     old = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
     if dict(old) != new:
         working.put(str(cid), KEY, cast(core.JSON, new))
@@ -366,7 +268,7 @@ def _commit(cid: int, hs: game_type.BODY_H_STATE) -> None:
 def reset(cid: int) -> None:
     """H 结束/入睡重置：保留 0/2 类身体道具、时停绝顶、忍住计数与群交设置"""
     if cid in _open:
-        stored: Mapping[str, core.JSON] = _encode(_open[cid])
+        stored: Mapping[str, core.JSON] = h_state_codec.encode(_open[cid])
     else:
         stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
         if not stored:
@@ -393,7 +295,7 @@ def reset(cid: int) -> None:
         if kept_bi:
             new["body_item"] = kept_bi
     if cid in _open:
-        vars(_open[cid]).update(vars(_decode(new)))
+        vars(_open[cid]).update(vars(h_state_codec.decode(new)))
         return
     if dict(stored) != new:
         working.put(str(cid), KEY, cast(core.JSON, new))
@@ -402,8 +304,8 @@ def reset(cid: int) -> None:
 def clear(cid: int) -> bool:
     """清空角色全部 H 状态（返回是否发生改动）"""
     if cid in _open:
-        prev = _encode(_open[cid])
-        vars(_open[cid]).update(vars(_decode({})))
+        prev = h_state_codec.encode(_open[cid])
+        vars(_open[cid]).update(vars(h_state_codec.decode({})))
         return bool(prev)
     if not working.get(str(cid), KEY):
         return False
@@ -444,7 +346,7 @@ def copy_replaced(old: object, new: object, old_id: int, new_id: int) -> None:
 def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
     """读档重建角色后，把旧角色对象上的 h_state 迁入 h.state 并修复旧档结构"""
     count = 0
-    feel_ids = _feel_state_ids()
+    feel_ids = h_state_codec.feel_state_ids()
     for cid, character in loaded_dict["character_data"].items():
         attrs = vars(character)
         if "h_state" not in attrs:
@@ -464,7 +366,7 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
             old.body_item = {}
         elif len(bi) != len(game_config.config_body_item):
             count += sum(1 for k in game_config.config_body_item if k not in bi)
-        enc = _encode(old)
+        enc = h_state_codec.encode(old)
         if enc:
             working.put(str(cid), KEY, cast(core.JSON, enc))
     return count

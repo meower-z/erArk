@@ -15,9 +15,10 @@ from contextlib import contextmanager
 from typing import Any, cast
 
 from Script.Config import game_config
-from Script.Core import game_type, num
+from Script.Core import game_type
 from Script.Core.num import Num
 from Script.Kernel import core
+from Script.Modules.domains import dirty_codec
 from Script.Modules.gameplay_resolution import working
 
 KEY = "body.dirty"
@@ -32,189 +33,6 @@ _SCALAR_DEFAULTS: Mapping[str, Any] = {
 working.register(KEY, {})
 
 _open: dict[int, game_type.DIRTY] = {}
-
-
-def _is_zero_entry(cur: Any, lv: Any, total: Any) -> bool:
-    return (
-        cur == 0
-        and type(cur) is int
-        and lv == 0
-        and type(lv) is int
-        and total == 0
-        and type(total) is int
-    )
-
-
-def _encode_table(table: Any, exact_cur: bool = False) -> dict[str, core.JSON]:
-    if not isinstance(table, Mapping):
-        return {}
-    out: dict[str, core.JSON] = {}
-    for k, v in table.items():
-        if isinstance(v, (list, tuple)) and len(v) >= 4:
-            cur = num.exact(v[1]) if exact_cur else v[1]
-            lv = v[2]
-            total = v[3]
-            if not _is_zero_entry(cur, lv, total):
-                out[str(k)] = (cur, lv, total)
-    return out
-
-
-def _decode_table(
-    stored: Any, config_map: Mapping[int, Any]
-) -> dict[int, list[Any]]:
-    out: dict[int, list[Any]] = {
-        k: [cfg.name, 0, 0, 0] for k, cfg in config_map.items()
-    }
-    if isinstance(stored, Mapping):
-        for k_str, entry in stored.items():
-            k = int(k_str)
-            name = config_map[k].name if k in config_map else ""
-            out[k] = [name, entry[0], entry[1], entry[2]]
-    return out
-
-
-def _encode_flow(flows: Any, exact: bool = False) -> tuple[core.JSON, ...]:
-    if not isinstance(flows, (list, tuple)) or not flows:
-        return ()
-    out: list[core.JSON] = []
-    for flow in flows:
-        if not isinstance(flow, Mapping):
-            continue
-        item: dict[str, core.JSON] = {}
-        if "source" in flow and isinstance(flow["source"], Mapping):
-            item["source"] = dict(flow["source"])
-        if "targets" in flow and isinstance(flow["targets"], (list, tuple)):
-            t_list: list[core.JSON] = []
-            for t in flow["targets"]:
-                if isinstance(t, Mapping):
-                    td = dict(t)
-                    if exact and "remaining_volume" in td:
-                        td["remaining_volume"] = num.exact(
-                            td["remaining_volume"]
-                        )
-                    t_list.append(td)
-            item["targets"] = tuple(t_list)
-        out.append(item)
-    return tuple(out)
-
-
-def _decode_flow(stored: Any) -> list[dict[str, Any]]:
-    if not isinstance(stored, (list, tuple)) or not stored:
-        return []
-    out: list[dict[str, Any]] = []
-    for flow in stored:
-        if not isinstance(flow, Mapping):
-            continue
-        item: dict[str, Any] = {}
-        if "source" in flow and isinstance(flow["source"], Mapping):
-            item["source"] = dict(flow["source"])
-        if "targets" in flow and isinstance(flow["targets"], (list, tuple)):
-            item["targets"] = [
-                dict(t) for t in flow["targets"] if isinstance(t, Mapping)
-            ]
-        out.append(item)
-    return out
-
-
-def _encode_condom(dec: Any) -> dict[str, core.JSON]:
-    if not isinstance(dec, Mapping) or not dec:
-        return {}
-    out: dict[str, core.JSON] = {}
-    for k, v in dec.items():
-        if isinstance(k, (list, tuple)) and len(k) == 2:
-            key = f"{k[0]}:{k[1]}"
-        else:
-            key = str(k)
-        out[key] = tuple(v) if isinstance(v, (list, tuple)) else ()
-    return out
-
-
-def _decode_condom(stored: Any) -> dict[tuple[int, int], list[int]]:
-    if not isinstance(stored, Mapping) or not stored:
-        return {}
-    out: dict[tuple[int, int], list[int]] = {}
-    for k_str, v in stored.items():
-        parts = str(k_str).split(":", 1)
-        key = (int(parts[0]), int(parts[1]))
-        out[key] = list(v) if isinstance(v, (list, tuple)) else []
-    return out
-
-
-def _encode(d: game_type.DIRTY, exact: bool = False) -> dict[str, core.JSON]:
-    out: dict[str, core.JSON] = {}
-    bs = _encode_table(getattr(d, "body_semen", None), exact_cur=exact)
-    if bs:
-        out["body_semen"] = bs
-    cs = _encode_table(getattr(d, "cloth_semen", None))
-    if cs:
-        out["cloth_semen"] = cs
-    locker_raw = getattr(d, "cloth_locker_semen", None)
-    cls = _encode_table(locker_raw)
-    if cls:
-        out["cloth_locker_semen"] = cls
-        out["locker_init"] = True
-    elif isinstance(locker_raw, Mapping) and len(locker_raw) > 0:
-        out["locker_init"] = True
-
-    bu = getattr(d, "body_semen_in_unconscious", None)
-    if bu:
-        out["body_semen_in_unconscious"] = tuple(bu)
-    cu = getattr(d, "cloth_semen_in_unconscious", None)
-    if cu:
-        out["cloth_semen_in_unconscious"] = tuple(cu)
-
-    ac = getattr(d, "a_clean", 0)
-    if ac:
-        out["a_clean"] = ac
-    ec = getattr(d, "enema_capacity", 0)
-    if ec:
-        out["enema_capacity"] = ec
-
-    flow = _encode_flow(getattr(d, "semen_flow", None), exact=exact)
-    if flow:
-        out["semen_flow"] = flow
-
-    pd = getattr(d, "penis_dirty_dict", None)
-    if isinstance(pd, Mapping) and pd:
-        out["penis_dirty_dict"] = {str(k): bool(v) for k, v in pd.items()}
-
-    abs_raw = getattr(d, "absorbed_total_semen", 0)
-    abs_val: Num = num.exact(abs_raw) if exact else abs_raw
-    if abs_val != 0 or type(abs_val) is not int:
-        out["absorbed_total_semen"] = abs_val
-
-    cd = _encode_condom(getattr(d, "condom_decoration", None))
-    if cd:
-        out["condom_decoration"] = cd
-    return out
-
-
-def _decode(raw: Mapping[str, Any]) -> game_type.DIRTY:
-    d = game_type.DIRTY()
-    d.body_semen = _decode_table(
-        raw.get("body_semen"), game_config.config_body_part
-    )
-    d.cloth_semen = _decode_table(
-        raw.get("cloth_semen"), game_config.config_clothing_type
-    )
-    if raw.get("locker_init") or raw.get("cloth_locker_semen"):
-        d.cloth_locker_semen = _decode_table(
-            raw.get("cloth_locker_semen"), game_config.config_clothing_type
-        )
-    else:
-        d.cloth_locker_semen = {}
-    if "body_semen_in_unconscious" in raw:
-        d.body_semen_in_unconscious = list(raw["body_semen_in_unconscious"])
-    if "cloth_semen_in_unconscious" in raw:
-        d.cloth_semen_in_unconscious = list(raw["cloth_semen_in_unconscious"])
-    d.a_clean = raw.get("a_clean", 0)
-    d.enema_capacity = raw.get("enema_capacity", 0)
-    d.semen_flow = _decode_flow(raw.get("semen_flow"))
-    if "penis_dirty_dict" in raw:
-        d.penis_dirty_dict = dict(raw["penis_dirty_dict"])
-    d.absorbed_total_semen = raw.get("absorbed_total_semen", 0)
-    d.condom_decoration = _decode_condom(raw.get("condom_decoration"))
-    return d
 
 
 def get(cid: int, field: str, game: core.GameState | None = None) -> Any:
@@ -235,49 +53,43 @@ def has_semen_flow(cid: int, game: core.GameState | None = None) -> bool:
     return bool(stored.get("semen_flow"))
 
 
+def _body_semen_field(
+    cid: int,
+    part_id: int,
+    open_idx: int,
+    stored_idx: int,
+    game: core.GameState | None,
+) -> Any:
+    if game is None and cid in _open:
+        entry = _open[cid].body_semen.get(part_id)
+        return entry[open_idx] if entry is not None else 0
+    stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
+    bs = stored.get("body_semen")
+    if type(bs) not in dirty_codec.MAPS and not isinstance(bs, Mapping):
+        return 0
+    entry = cast(Mapping[str, Any], bs).get(str(part_id))
+    return entry[stored_idx] if entry is not None else 0
+
+
 def body_semen_amount(
     cid: int, part_id: int, game: core.GameState | None = None
 ) -> Num:
     """零拷贝读取指定身体部位的当前精液量（默认 0）"""
-    if game is None and cid in _open:
-        entry = _open[cid].body_semen.get(part_id)
-        return entry[1] if entry is not None else 0
-    stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
-    bs = stored.get("body_semen")
-    if not isinstance(bs, Mapping):
-        return 0
-    entry = bs.get(str(part_id))
-    return entry[0] if entry is not None else 0
+    return cast(Num, _body_semen_field(cid, part_id, 1, 0, game))
 
 
 def body_semen_level(
     cid: int, part_id: int, game: core.GameState | None = None
 ) -> int:
     """零拷贝读取指定身体部位的当前精液等级（默认 0）"""
-    if game is None and cid in _open:
-        entry = _open[cid].body_semen.get(part_id)
-        return int(entry[2]) if entry is not None else 0
-    stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
-    bs = stored.get("body_semen")
-    if not isinstance(bs, Mapping):
-        return 0
-    entry = bs.get(str(part_id))
-    return int(entry[1]) if entry is not None else 0
+    return int(_body_semen_field(cid, part_id, 2, 1, game))
 
 
 def body_semen_total(
     cid: int, part_id: int, game: core.GameState | None = None
 ) -> Num:
     """零拷贝读取指定身体部位的累计精液量（默认 0）"""
-    if game is None and cid in _open:
-        entry = _open[cid].body_semen.get(part_id)
-        return entry[3] if entry is not None else 0
-    stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
-    bs = stored.get("body_semen")
-    if not isinstance(bs, Mapping):
-        return 0
-    entry = bs.get(str(part_id))
-    return entry[2] if entry is not None else 0
+    return cast(Num, _body_semen_field(cid, part_id, 3, 2, game))
 
 
 def cloth_semen_amount(
@@ -289,9 +101,9 @@ def cloth_semen_amount(
         return entry[1] if entry is not None else 0
     stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
     cs = stored.get("cloth_semen")
-    if not isinstance(cs, Mapping):
+    if type(cs) not in dirty_codec.MAPS and not isinstance(cs, Mapping):
         return 0
-    entry = cs.get(str(cloth_type))
+    entry = cast(Mapping[str, Any], cs).get(str(cloth_type))
     return entry[0] if entry is not None else 0
 
 
@@ -300,12 +112,59 @@ def enema_capacity(cid: int, game: core.GameState | None = None) -> int:
     return int(get(cid, "enema_capacity", game))
 
 
+def has_condom_decoration(cid: int, game: core.GameState | None = None) -> bool:
+    """零拷贝判断角色是否存在任意避孕套装饰记录"""
+    if game is None and cid in _open:
+        return bool(_open[cid].condom_decoration)
+    stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
+    return bool(stored.get("condom_decoration"))
+
+
+def has_locker_semen(cid: int, game: core.GameState | None = None) -> bool:
+    """零拷贝判断角色衣柜衣物上是否存在当前精液量大于 0 的记录"""
+    if game is None and cid in _open:
+        return any(
+            entry[1] > 0 for entry in _open[cid].cloth_locker_semen.values()
+        )
+    stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
+    cls = stored.get("cloth_locker_semen")
+    if not cls or (
+        type(cls) not in dirty_codec.MAPS and not isinstance(cls, Mapping)
+    ):
+        return False
+    return any(entry[0] > 0 for entry in cast(Mapping[str, Any], cls).values())
+
+
+def needs_reset(cid: int, game: core.GameState | None = None) -> bool:
+    """零拷贝判断角色在洗浴重置前是否存在可被清零的污浊状态"""
+    if game is None and cid in _open:
+        return True
+    stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
+    if not stored:
+        return False
+    if (
+        stored.get("a_clean")
+        or stored.get("enema_capacity")
+        or stored.get("condom_decoration")
+    ):
+        return True
+    for table_key in ("body_semen", "cloth_semen"):
+        table = stored.get(table_key)
+        if table and any(
+            not dirty_codec.is_zero_entry(entry[0], entry[1], 0)
+            for entry in cast(Mapping[str, Any], table).values()
+        ):
+            return True
+    pd = stored.get("penis_dirty_dict")
+    return bool(pd and any(cast(Mapping[str, Any], pd).values()))
+
+
 def view(cid: int, game: core.GameState | None = None) -> game_type.DIRTY:
     """构造 DIRTY 视图；editing 块内返回正在编辑的对象"""
     if game is None and cid in _open:
         return _open[cid]
     stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
-    return _decode(stored)
+    return dirty_codec.decode(stored)
 
 
 def set(cid: int, **fields: Any) -> None:
@@ -350,27 +209,68 @@ def editing(cid: int) -> Iterator[game_type.DIRTY]:
         _open.pop(cid, None)
 
 
-def _same_json(a: Any, b: Any) -> bool:
-    if isinstance(a, Mapping) and isinstance(b, Mapping):
-        return a.keys() == b.keys() and all(_same_json(a[k], b[k]) for k in a)
-    if isinstance(a, tuple) and isinstance(b, tuple):
-        return len(a) == len(b) and all(
-            _same_json(x, y) for x, y in zip(a, b, strict=True)
-        )
-    return type(a) is type(b) and a == b
-
-
-def _same_encoded(
-    old: Mapping[str, core.JSON], new: Mapping[str, core.JSON]
-) -> bool:
-    return _same_json(old, new)
-
-
 def _commit(cid: int, d: game_type.DIRTY) -> None:
-    new = _encode(d)
+    new = dirty_codec.encode(d)
     old = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
-    if not _same_encoded(old, new):
+    if not dirty_codec.same_json(old, new):
         working.put(str(cid), KEY, cast(core.JSON, new))
+
+
+def clean_locker_semen(cid: int) -> None:
+    """清理衣柜里的衣服精液并标记衣柜已初始化，已干净且已初始化时不写"""
+    if cid in _open:
+        _open[cid].cloth_locker_semen = {
+            ct: [cfg.name, 0, 0, 0]
+            for ct, cfg in game_config.config_clothing_type.items()
+        }
+        return
+    stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
+    need_init = bool(game_config.config_clothing_type)
+    if (
+        "cloth_locker_semen" not in stored
+        and bool(stored.get("locker_init")) == need_init
+    ):
+        return
+    new = dict(stored)
+    new.pop("cloth_locker_semen", None)
+    if need_init:
+        new["locker_init"] = True
+    working.put(str(cid), KEY, cast(core.JSON, new))
+
+
+def swap_cloth_and_locker_semen(cid: int) -> None:
+    """交换穿着衣物与衣柜衣物的精液表并标记衣柜已初始化，交换前后一致时不写"""
+    if cid in _open:
+        d = _open[cid]
+        for ct, cfg in game_config.config_clothing_type.items():
+            d.cloth_semen.setdefault(ct, [cfg.name, 0, 0, 0])
+            d.cloth_locker_semen.setdefault(ct, [cfg.name, 0, 0, 0])
+        d.cloth_locker_semen, d.cloth_semen = (
+            d.cloth_semen,
+            d.cloth_locker_semen,
+        )
+        return
+    stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
+    need_init = bool(game_config.config_clothing_type)
+    cs = stored.get("cloth_semen")
+    cls = stored.get("cloth_locker_semen")
+    if (
+        dirty_codec.same_json(cs, cls)
+        and bool(stored.get("locker_init")) == need_init
+    ):
+        return
+    new = dict(stored)
+    if cls is not None:
+        new["cloth_semen"] = cls
+    else:
+        new.pop("cloth_semen", None)
+    if cs is not None:
+        new["cloth_locker_semen"] = cs
+    else:
+        new.pop("cloth_locker_semen", None)
+    if need_init:
+        new["locker_init"] = True
+    working.put(str(cid), KEY, cast(core.JSON, new))
 
 
 def reset(cid: int) -> None:
@@ -402,15 +302,15 @@ def clear(cid: int) -> bool:
     bool -- 除 locker_init 外存在非默认污浊数据时为 True
     """
     if cid in _open:
-        prev = _encode(_open[cid])
+        prev = dirty_codec.encode(_open[cid])
         target: dict[str, core.JSON] = (
             {"locker_init": True} if prev.get("locker_init") else {}
         )
-        vars(_open[cid]).update(vars(_decode(target)))
-        return not _same_encoded(prev, target)
+        vars(_open[cid]).update(vars(dirty_codec.decode(target)))
+        return not dirty_codec.same_json(prev, target)
     stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
     target = {"locker_init": True} if stored.get("locker_init") else {}
-    if _same_encoded(stored, target):
+    if dirty_codec.same_json(stored, target):
         return False
     working.put(str(cid), KEY, cast(core.JSON, target))
     return True
@@ -478,9 +378,8 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
                 old.cloth_semen = {}
             if not isinstance(cls, dict) or len(cls) != cloth_len:
                 old.cloth_locker_semen = {}
-        enc = _encode(old, exact=True)
+        enc = dirty_codec.encode(old, exact=True)
         if cid != 0:
-            # 旧档经 update_chara_cloth 后 NPC 的 cloth_locker_semen 均已按全部服装类型初始化
             enc["locker_init"] = True
         working.put(str(cid), KEY, cast(core.JSON, enc))
     return 0

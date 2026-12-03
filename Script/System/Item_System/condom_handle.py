@@ -337,6 +337,8 @@ def remove_cloth_decoration(
     Return arguments:\n
     无
     """
+    if not dirty.has_condom_decoration(character_id):
+        return
     with dirty.editing(character_id) as d:
         decoration_dict = d.condom_decoration
         for location_key in list(decoration_dict.keys()):

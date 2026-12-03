@@ -28,15 +28,25 @@ PICKLED = "cloth"
 """ 版本 19 之前的存档里，角色对象上服装的属性名 """
 FIELDS = tuple(vars(game_type.CLOTH()))
 """ 存下的 CLOTH 属性名，按 CLOTH() 里的顺序 """
+_FIELD_SET = frozenset(FIELDS)
+""" 允许写入的 CLOTH 属性名集合 """
 _ATOMS = frozenset((int, bool, float, str, type(None)))
 """ 编解码时原样交回的值的类型 """
 _MAPS = frozenset((dict, MappingProxyType, Map))
-""" 解码时不用再查 Mapping 的映射类型 """
+""" 解码与比对时不用再查 Mapping 的映射类型 """
 
 
 def _encoded(value: Any) -> core.JSON:
-    if type(value) in _ATOMS:
+    kind = type(value)
+    if kind in _ATOMS:
         return cast(core.JSON, value)
+    if kind is dict or kind is MappingProxyType or kind is Map:
+        return {
+            str(k): v if type(v) in _ATOMS else _encoded(v)
+            for k, v in value.items()
+        }
+    if kind is list or kind is tuple:
+        return tuple(v if type(v) in _ATOMS else _encoded(v) for v in value)
     if isinstance(value, Mapping):
         return {
             str(k): v if type(v) in _ATOMS else _encoded(v)
@@ -45,6 +55,72 @@ def _encoded(value: Any) -> core.JSON:
     if isinstance(value, Sequence) and not isinstance(value, str):
         return tuple(v if type(v) in _ATOMS else _encoded(v) for v in value)
     return cast(core.JSON, value)
+
+
+def _encoded_frozen(value: Any) -> core.JSON:
+    kind = type(value)
+    if kind in _ATOMS:
+        return cast(core.JSON, value)
+    if kind is tuple:
+        for item in value:
+            if type(item) not in _ATOMS:
+                return tuple(
+                    x if type(x) in _ATOMS else _encoded_frozen(x)
+                    for x in value
+                )
+        return cast(core.JSON, value)
+    if kind is list:
+        return tuple(
+            x if type(x) in _ATOMS else _encoded_frozen(x) for x in value
+        )
+    if kind is dict or kind is MappingProxyType or kind is Map:
+        return MappingProxyType(
+            {
+                str(k): v if type(v) in _ATOMS else _encoded_frozen(v)
+                for k, v in value.items()
+            }
+        )
+    if isinstance(value, Mapping):
+        return MappingProxyType(
+            {
+                str(k): v if type(v) in _ATOMS else _encoded_frozen(v)
+                for k, v in value.items()
+            }
+        )
+    if isinstance(value, Sequence) and not isinstance(value, str):
+        return tuple(
+            x if type(x) in _ATOMS else _encoded_frozen(x) for x in value
+        )
+    return core.frozen(value)
+
+
+def _same(a: object, b: object) -> bool:
+    if a is b:
+        return True
+    ka = type(a)
+    kb = type(b)
+    if ka in _ATOMS and kb in _ATOMS:
+        return ka is kb and a == b
+    if ka is tuple and kb is tuple:
+        sa = cast(tuple[Any, ...], a)
+        sb = cast(tuple[Any, ...], b)
+        return len(sa) == len(sb) and all(
+            _same(x, y) for x, y in zip(sa, sb, strict=True)
+        )
+    if ka is Map or kb is Map:
+        return working.same(a, b)
+    if (ka in _MAPS or isinstance(a, Mapping)) and (
+        kb in _MAPS or isinstance(b, Mapping)
+    ):
+        ma = cast(Mapping[str, Any], a)
+        mb = cast(Mapping[str, Any], b)
+        if len(ma) != len(mb):
+            return False
+        return all(
+            k1 == k2 and _same(v1, v2)
+            for (k1, v1), (k2, v2) in zip(ma.items(), mb.items(), strict=True)
+        )
+    return ka is kb and a == b
 
 
 def _decoded(value: core.JSON) -> Any:
@@ -96,8 +172,12 @@ class ClothView:
 
 
 def _viewed(value: core.JSON) -> Any:
-    if isinstance(value, Mapping):
-        return MappingProxyType({int(k): _viewed(v) for k, v in value.items()})
+    kind = type(value)
+    if kind in _ATOMS or kind is tuple:
+        return value
+    if kind in _MAPS or isinstance(value, Mapping):
+        table = cast(Mapping[str, core.JSON], value)
+        return MappingProxyType({int(k): _viewed(v) for k, v in table.items()})
     return value
 
 
@@ -137,41 +217,93 @@ def clone_mutable_snapshot(
 
 def put(cid: int, cloth: game_type.CLOTH) -> None:
     """
-    把角色的服装整个换成 cloth，写进当前缓冲区。换成存下的值后，与当前值相同（working.same）时不写
+    把角色的服装整个换成 cloth，写进当前缓冲区。换成存下的值后，与当前值相同时不写
     Keyword arguments:
     cid -- 角色id
     cloth -- 服装
     """
-    new = encode(cloth)
-    if not working.same(working.get(str(cid), KEY), new):
-        working.put(str(cid), KEY, new)
+    who = str(cid)
+    old = cast(Mapping[str, core.JSON], working.get(who, KEY))
+    attrs = vars(cloth)
+    new_dict: dict[str, core.JSON] = {}
+    changed = len(old) != len(FIELDS)
+    for name in FIELDS:
+        encoded = _encoded_frozen(attrs[name])
+        if name in old and _same(old[name], encoded):
+            new_dict[name] = old[name]
+        else:
+            changed = True
+            new_dict[name] = encoded
+    if changed:
+        working.put(who, KEY, MappingProxyType(new_dict))
 
 
 def set(cid: int, field: str, value: Any) -> None:
     """
-    把服装的一个属性换成 value，同 cloth.<field> = value，写进当前缓冲区
+    把服装的一个属性换成 value，同 cloth.<field> = value，写进当前缓冲区；未变化时不写
     Keyword arguments:
     cid -- 角色id
     field -- 属性名
     value -- 新值
     """
-    cloth = clone_mutable_snapshot(cid)
-    setattr(cloth, field, value)
-    put(cid, cloth)
+    if field not in _FIELD_SET:
+        return
+    who = str(cid)
+    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
+    encoded = _encoded_frozen(value)
+    if field in stored and _same(stored[field], encoded):
+        return
+    updated = dict(stored)
+    updated[field] = encoded
+    working.put(who, KEY, MappingProxyType(updated))
+
+
+def set_fields(cid: int, **fields: Any) -> None:
+    """
+    一次更新服装的多个属性并写进当前缓冲区，所有给出的属性均未变化时不写
+    Keyword arguments:
+    cid -- 角色id
+    fields -- 属性名到新值的关键字参数，仅处理 FIELDS 内的属性
+    """
+    who = str(cid)
+    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
+    updated: dict[str, core.JSON] | None = None
+    for field, value in fields.items():
+        if field not in _FIELD_SET:
+            continue
+        encoded = _encoded_frozen(value)
+        if field in stored and _same(stored[field], encoded):
+            continue
+        if updated is None:
+            updated = dict(stored)
+        updated[field] = encoded
+    if updated is not None:
+        working.put(who, KEY, MappingProxyType(updated))
 
 
 def set_part(cid: int, field: str, part: int, value: Any) -> None:
     """
-    把服装一个字典属性里一个部位的值换成 value，同 cloth.<field>[part] = value，写进当前缓冲区
+    把服装一个字典属性里一个部位的值换成 value，同 cloth.<field>[part] = value，写进当前缓冲区；未变化时不写
     Keyword arguments:
     cid -- 角色id
     field -- 属性名
     part -- 部位编号
     value -- 新值
     """
-    cloth = clone_mutable_snapshot(cid)
-    getattr(cloth, field)[part] = value
-    put(cid, cloth)
+    if field not in _FIELD_SET:
+        return
+    who = str(cid)
+    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
+    old_map = cast(Mapping[str, core.JSON], stored[field])
+    part_key = str(part)
+    encoded = _encoded_frozen(value)
+    if part_key in old_map and _same(old_map[part_key], encoded):
+        return
+    new_map = dict(old_map)
+    new_map[part_key] = encoded
+    updated = dict(stored)
+    updated[field] = MappingProxyType(new_map)
+    working.put(who, KEY, MappingProxyType(updated))
 
 
 def append(cid: int, field: str, part: int, cloth_id: int) -> None:
@@ -183,9 +315,20 @@ def append(cid: int, field: str, part: int, cloth_id: int) -> None:
     part -- 部位编号
     cloth_id -- 服装id
     """
-    cloth = clone_mutable_snapshot(cid)
-    getattr(cloth, field)[part].append(cloth_id)
-    put(cid, cloth)
+    if field not in _FIELD_SET:
+        return
+    who = str(cid)
+    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
+    old_map = cast(Mapping[str, core.JSON], stored[field])
+    part_key = str(part)
+    if part_key not in old_map:
+        raise KeyError(part)
+    old_seq = cast(tuple[core.JSON, ...], old_map[part_key])
+    new_map = dict(old_map)
+    new_map[part_key] = (*old_seq, _encoded_frozen(cloth_id))
+    updated = dict(stored)
+    updated[field] = MappingProxyType(new_map)
+    working.put(who, KEY, MappingProxyType(updated))
 
 
 def remove(cid: int, field: str, part: int, cloth_id: int) -> None:
@@ -197,9 +340,21 @@ def remove(cid: int, field: str, part: int, cloth_id: int) -> None:
     part -- 部位编号
     cloth_id -- 服装id，列表里没有时报 ValueError
     """
-    cloth = clone_mutable_snapshot(cid)
-    getattr(cloth, field)[part].remove(cloth_id)
-    put(cid, cloth)
+    if field not in _FIELD_SET:
+        return
+    who = str(cid)
+    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
+    old_map = cast(Mapping[str, core.JSON], stored[field])
+    part_key = str(part)
+    if part_key not in old_map:
+        raise KeyError(part)
+    old_seq = cast(tuple[core.JSON, ...], old_map[part_key])
+    idx = old_seq.index(cloth_id)
+    new_map = dict(old_map)
+    new_map[part_key] = old_seq[:idx] + old_seq[idx + 1 :]
+    updated = dict(stored)
+    updated[field] = MappingProxyType(new_map)
+    working.put(who, KEY, MappingProxyType(updated))
 
 
 def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
