@@ -1,13 +1,12 @@
 """
 角色的服装：角色键 body.cloth
 =============================
-值是 {CLOTH 的属性名: 属性值}，属性按 FIELDS 的顺序。值里字典的键存成字符串，列表存成元组。
-clothing_tem 是服装模板编号的列表。cloth_wear、cloth_off、cloth_locker_in_shower 与 cloth_locker_in_dormitory
-是 {部位编号: 服装id的列表}。cloth_see 是 {部位编号: 能否被看见}。
-另有 stolen_panties_in_unconscious、stolen_socks_in_unconscious 与 equipment_condition。
-角色没有这一项时读 CLOTH() 的值。put 整值替换这个键，值与值的类型都没变时不写。
-of 返回带缓存的只读 ClothView。clone_mutable_snapshot 返回可修改的新 CLOTH。
-set、set_part、append、remove 各先取一份克隆，改一处后再用 put 写回。
+值是 {CLOTH 的属性名: 属性值}，按 FIELDS 顺序存冻结映射，字典键存字符串，列表存元组。
+含 clothing_tem、cloth_wear、cloth_off、cloth_locker_in_shower、cloth_locker_in_dormitory、
+cloth_see、stolen_panties_in_unconscious、stolen_socks_in_unconscious 与 equipment_condition。
+缺省读 CLOTH()；of 返回只读 ClothView，clone_mutable_snapshot 返回可变副本。
+put 整值替换；set、set_fields、set_part、append、remove 直接按字段增量更新并复用未改字段，无变化跳过写入；
+后三者遇未知字段抛 AttributeError。
 """
 
 from collections.abc import Mapping, Sequence
@@ -281,17 +280,21 @@ def set_fields(cid: int, **fields: Any) -> None:
         working.put(who, KEY, MappingProxyType(updated))
 
 
+def _require_field(field: str) -> None:
+    if field not in _FIELD_SET:
+        raise AttributeError(f"'CLOTH' object has no attribute {field!r}")
+
+
 def set_part(cid: int, field: str, part: int, value: Any) -> None:
     """
     把服装一个字典属性里一个部位的值换成 value，同 cloth.<field>[part] = value，写进当前缓冲区；未变化时不写
     Keyword arguments:
     cid -- 角色id
-    field -- 属性名
+    field -- 属性名，不在 FIELDS 内时报 AttributeError
     part -- 部位编号
     value -- 新值
     """
-    if field not in _FIELD_SET:
-        return
+    _require_field(field)
     who = str(cid)
     stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
     old_map = cast(Mapping[str, core.JSON], stored[field])
@@ -311,12 +314,11 @@ def append(cid: int, field: str, part: int, cloth_id: int) -> None:
     在服装一个字典属性里一个部位的列表最后加上 cloth_id，同 cloth.<field>[part].append(cloth_id)，写进当前缓冲区
     Keyword arguments:
     cid -- 角色id
-    field -- 属性名
+    field -- 属性名，不在 FIELDS 内时报 AttributeError
     part -- 部位编号
     cloth_id -- 服装id
     """
-    if field not in _FIELD_SET:
-        return
+    _require_field(field)
     who = str(cid)
     stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
     old_map = cast(Mapping[str, core.JSON], stored[field])
@@ -336,12 +338,11 @@ def remove(cid: int, field: str, part: int, cloth_id: int) -> None:
     从服装一个字典属性里一个部位的列表里删掉第一个 cloth_id，同 cloth.<field>[part].remove(cloth_id)，写进当前缓冲区
     Keyword arguments:
     cid -- 角色id
-    field -- 属性名
+    field -- 属性名，不在 FIELDS 内时报 AttributeError
     part -- 部位编号
     cloth_id -- 服装id，列表里没有时报 ValueError
     """
-    if field not in _FIELD_SET:
-        return
+    _require_field(field)
     who = str(cid)
     stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
     old_map = cast(Mapping[str, core.JSON], stored[field])
