@@ -770,3 +770,13 @@ reads = "GUARDED_DIRS（Script/Kernel、Script/Modules/domains、Script/Modules/
 used_for = "测试：已迁移内核、领域与桥接文件零整表复制，未迁移领域文件不超过既有配额上限"
 when = "test"
 capture = "suite"
+
+[[reader]]
+id = "R99"
+file = "tests/static/test_npc_plan_queue_boundary.py"
+symbol = "npc_plan_queue_violations"
+mechanism = "ast"
+reads = "Script/ 下全部 .py 文件的语法树（经 sources.tree），检查 Script/Kernel 与 gameplay_resolution 不导入 npc_action_choice.goals、handle_state_machine 不定义 queue_plan，以及剩余 plan_queue 调用首参均为玩家 0"
+used_for = "测试：干员不再走 plan_queue，且私有干员目标边界未被越层导入"
+when = "test"
+capture = "suite"
