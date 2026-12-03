@@ -1,9 +1,11 @@
 """状态触发事件：按行为建立事件预索引，处理角色事件触发并构建与显示事件文本。"""
 
-import random
+from collections.abc import Collection
 from dataclasses import dataclass
+import random
 
 from Script.Config import game_config
+from Script.Core import premise_compile
 from Script.Design import talk
 from Script.Modules.domains import activity, history
 from Script.Modules.domains import identity
@@ -12,7 +14,42 @@ from Script.Modules.gameplay_resolution import ui_hooks
 _handle_premise = None
 """ handle_premise 模块的延迟导入缓存（规避循环导入，同时消除每次事件判定重复导入的开销） """
 _event_index: dict[str, dict] = {}
-""" 事件预索引缓存：behavior_id -> 按角色专属性分桶的事件id列表（配置在游戏运行期不变，惰性构建一次） """
+""" 事件预索引缓存：behavior_id -> 按角色专属性分桶的预编译候选元组 """
+
+
+_RECORD_IN_TRIGGERED = 1
+""" 事件触发记录掩码：this_event_in_triggered_record """
+_RECORD_NOT_IN_TRIGGERED = 2
+""" 事件触发记录掩码：this_event_not_in_triggered_record """
+_RECORD_IN_TODAY = 4
+""" 事件触发记录掩码：this_event_in_today_triggered_record """
+_RECORD_NOT_IN_TODAY = 8
+""" 事件触发记录掩码：this_event_not_in_today_triggered_record """
+
+
+def _event_record_flags(premises: Collection[str]) -> int:
+    """提取事件专用的历史触发记录前提位掩码。"""
+    flags = 0
+    if "this_event_in_triggered_record" in premises:
+        flags |= _RECORD_IN_TRIGGERED
+    if "this_event_not_in_triggered_record" in premises:
+        flags |= _RECORD_NOT_IN_TRIGGERED
+    if "this_event_in_today_triggered_record" in premises:
+        flags |= _RECORD_IN_TODAY
+    if "this_event_not_in_today_triggered_record" in premises:
+        flags |= _RECORD_NOT_IN_TODAY
+    return flags
+
+
+@dataclass(frozen=True, slots=True)
+class _EventCandidate:
+    """单条候选事件的预编译索引项，缓存类型、事件专用触发记录掩码与预编译前提集。"""
+
+    event_id: str
+    event_type: int
+    raw_premise: object
+    compiled: premise_compile.CompiledPremises
+    record_flags: int
 
 
 def _get_event_index(behavior_id: str) -> dict:
@@ -20,15 +57,7 @@ def _get_event_index(behavior_id: str) -> dict:
     获取指定行为的事件预索引（惰性构建并缓存）
     参数:
         behavior_id (str) -- 行为id
-    返回值类型：dict -- {"universal": [事件id], "sys0": {adv: [事件id]}, "sys1": {adv: [事件id]},
-                        "both": {adv: [事件id]}, "any": {adv: [事件id]}}
-    功能描述：约九成事件是角色专属事件（adv_id 非空），原实现每次事件判定都要遍历该行为的
-              全部事件逐个做 adv 过滤。此处按 adv 过滤规则一次性分桶：
-              universal -- 非角色专属，任何角色都是候选
-              sys0 -- 前提含 sys_0（玩家触发）：仅当交互对象 adv 匹配时是候选
-              sys1 -- 前提含 sys_1（NPC触发）：仅当自己 adv 匹配时是候选
-              both -- 前提同时含 sys_0 与 sys_1：仅当自己与交互对象 adv 都匹配时是候选（沿用原过滤链语义）
-              any -- 前提不含 sys_0/sys_1：自己或交互对象 adv 匹配时是候选
+    返回值类型：dict -- 按角色专属性分桶的预编译事件候选列表
     """
     index = _event_index.get(behavior_id)
     if index is None:
@@ -37,12 +66,20 @@ def _get_event_index(behavior_id: str) -> dict:
             behavior_id, ()
         ):
             event_config = game_config.config_event[event_id]
+            compiled = premise_compile.compile_premises(event_config.premise)
+            candidate = _EventCandidate(
+                event_id=event_id,
+                event_type=event_config.type,
+                raw_premise=event_config.premise,
+                compiled=compiled,
+                record_flags=_event_record_flags(compiled),
+            )
             if event_config.adv_id in {"", "0", 0}:
-                index["universal"].append(event_id)
+                index["universal"].append(candidate)
                 continue
             event_adv_id = int(event_config.adv_id)
-            has_sys0 = "sys_0" in event_config.premise
-            has_sys1 = "sys_1" in event_config.premise
+            has_sys0 = "sys_0" in compiled
+            has_sys1 = "sys_1" in compiled
             if has_sys0 and has_sys1:
                 bucket = "both"
             elif has_sys0:
@@ -51,7 +88,7 @@ def _get_event_index(behavior_id: str) -> dict:
                 bucket = "sys1"
             else:
                 bucket = "any"
-            index[bucket].setdefault(event_adv_id, []).append(event_id)
+            index[bucket].setdefault(event_adv_id, []).append(candidate)
         _event_index[behavior_id] = index
     return index
 
@@ -176,52 +213,65 @@ def handle_event(
     # 已计算过的前提字典
     calculated_premise_dict: dict[str, float] = {}
     if behavior_id in game_config.config_event_status_data:
-        # 从预索引中直接取出本角色/交互对象相关的候选事件，
-        # 替代原先"遍历该行为全部事件后逐个做 adv 过滤"（约九成事件是其他角色的专属事件）
         event_index = _get_event_index(behavior_id)
         self_adv = character_data.adv
         target_adv = target_character_data.adv
-        candidate_event_ids = list(event_index["universal"])
-        candidate_event_ids += event_index["sys0"].get(target_adv, ())
-        candidate_event_ids += event_index["sys1"].get(self_adv, ())
-        candidate_event_ids += event_index["any"].get(self_adv, ())
+        candidates: list[_EventCandidate] = list(event_index["universal"])
+        candidates += event_index["sys0"].get(target_adv, ())
+        candidates += event_index["sys1"].get(self_adv, ())
+        candidates += event_index["any"].get(self_adv, ())
         if target_adv != self_adv:
-            candidate_event_ids += event_index["any"].get(target_adv, ())
-        # both桶要求自己与交互对象的adv同时匹配（沿用原过滤链对 sys_0+sys_1 并存事件的语义）
+            candidates += event_index["any"].get(target_adv, ())
         if self_adv == target_adv:
-            candidate_event_ids += event_index["both"].get(self_adv, ())
-        for event_id in candidate_event_ids:
-            now_weight = 1
+            candidates += event_index["both"].get(self_adv, ())
+        eval_ctx = None
+        for cand in candidates:
+            event_id = cand.event_id
             event_config = game_config.config_event[event_id]
-            # 如果是事件在前，指令在后，判断是否需要跳过
-            if event_before_instrust_flag:
-                if event_config.type == 1:
+            if event_before_instrust_flag and event_config.type == 1:
+                continue
+            if cand.raw_premise is event_config.premise:
+                compiled = cand.compiled
+                rflags = cand.record_flags
+            else:
+                compiled = premise_compile.compile_premises(
+                    event_config.premise
+                )
+                rflags = _event_record_flags(compiled)
+            if rflags:
+                if rflags & _RECORD_IN_TRIGGERED and not history.triggered(
+                    event_id
+                ):
                     continue
-            # 和触发记录相关的前提
-            if "this_event_in_triggered_record" in event_config.premise:
-                if not history.triggered(event_id):
+                if rflags & _RECORD_NOT_IN_TRIGGERED and history.triggered(
+                    event_id
+                ):
                     continue
-            if "this_event_not_in_triggered_record" in event_config.premise:
-                if history.triggered(event_id):
+                if rflags & _RECORD_IN_TODAY and not history.triggered_today(
+                    event_id
+                ):
                     continue
-            if "this_event_in_today_triggered_record" in event_config.premise:
-                if not history.triggered_today(event_id):
+                if rflags & _RECORD_NOT_IN_TODAY and history.triggered_today(
+                    event_id
+                ):
                     continue
-            if (
-                "this_event_not_in_today_triggered_record"
-                in event_config.premise
-            ):
-                if history.triggered_today(event_id):
-                    continue
-            if len(event_config.premise):
-                # 计算前提字典的总权重
-                premise_dict = event_config.premise
+            now_weight: float = 1
+            if compiled:
+                if eval_ctx is None:
+                    eval_ctx = handle_premise.build_eval_context(
+                        character_id,
+                        target_character_id,
+                        behavior_id,
+                        unconscious_pass_flag=True,
+                    )
                 now_weight, calculated_premise_dict = (
-                    handle_premise.get_weight_from_premise_dict(
-                        premise_dict,
+                    handle_premise.eval_weight_from_premises(
+                        compiled,
                         character_id,
                         calculated_premise_dict,
+                        handle_premise.handle_comprehensive_value_premise,
                         unconscious_pass_flag=True,
+                        eval_ctx=eval_ctx,
                     )
                 )
             if now_weight:

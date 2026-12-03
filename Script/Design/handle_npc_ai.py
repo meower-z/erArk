@@ -10,6 +10,12 @@ from Script.Core import (
     value_handle,
     get_text,
 )
+from Script.Core.premise_compile import (
+    PREMISE_KIND_CVP,
+    PREMISE_KIND_NORMAL,
+    CompiledPremises,
+    compile_premises,
+)
 from Script.Design import attr_calculation, character_move, game_time
 from Script.Design import handle_premise, map_handle
 from Script.Config import game_config
@@ -264,7 +270,6 @@ def choose_state_machine(character_id: int) -> int | None:
     Return arguments:
     int | None -- 状态机id；角色在H中、是木头人或没有可做的行动时为 None
     """
-    all_target_list = list(game_config.config_target.keys())
     premise_data: dict[str, float] = {}
     target_weight_data: dict[str, float] = {}
     null_target_set: set[str] = set()
@@ -530,11 +535,16 @@ def choose_state_machine(character_id: int) -> int | None:
                 null_target_set.update(now_target_list)
                 premise_data = new_premise_data
 
-    # 如果以上都没有，则遍历所有大类的目标行动
     if judge == 0:
+        all_targets = (
+            game_config.config_target_keys
+            if len(game_config.config_target_keys)
+            == len(game_config.config_target)
+            else list(game_config.config_target.keys())
+        )
         target, __, judge, new_premise_data = search_target(
             character_id,
-            all_target_list,
+            all_targets,
             null_target_set,
             premise_data,
             target_weight_data,
@@ -559,103 +569,77 @@ def search_target(
     查找可用目标\n
     Keyword arguments:\n
     character_id -- 角色id\n
-    target_list -- 检索的目标列表\n
+    target_list -- 检索的目标序列\n
     null_target -- 被排除的目标\n
     premise_data -- 已算出的前提权重\n
     target_weight_data -- 已算出权重的目标列表\n
     get_first_only -- 是否只获取第一个符合条件的目标，默认False\n
     Return arguments:\n
-    int -- 目标id\n
-    float -- 目标权重\n
-    bool -- 前提是否能够被满足\n
-    Dict[str, float] -- 新的前提数据\n
+    tuple[str, float, int, dict[str, float]] -- 目标id、权重、是否满足、更新后的前提缓存\n
     """
     target_data: dict[float, set[str]] = {}
+    target_premise_table = game_config.config_target_premise_data
+    registry = constant.handle_premise_data
+    reg_version = getattr(registry, "version", -1)
+    cvp_eval = handle_premise.handle_comprehensive_value_premise
     for target in target_list:
         if target in null_target:
             continue
-        if target in target_weight_data:
-            target_data.setdefault(target_weight_data[target], set())
-            target_data[target_weight_data[target]].add(target)
+        cached_target_weight = target_weight_data.get(target)
+        if cached_target_weight is not None:
+            target_data.setdefault(cached_target_weight, set()).add(target)
             continue
-        if target not in game_config.config_target_premise_data:
+        raw_premises = target_premise_table.get(target)
+        if raw_premises is None:
             target_weight_data[target] = 1
-            target_data.setdefault(1, set())
-            target_data[1].add(target)
+            target_data.setdefault(1, set()).add(target)
             continue
-        target_premise_list = game_config.config_target_premise_data[target]
+        compiled = (
+            raw_premises
+            if type(raw_premises) is CompiledPremises
+            else compile_premises(raw_premises)
+        )
         now_weight: float = 0
-        now_target_pass_judge = 0
-        now_target_data: dict[float, set[str]] = {}
-        premise_judge: float = 1
-        # 按前提id排序后判断，使判断前提时抽的随机数不随集合的遍历顺序变化。
-        for premise in sorted(target_premise_list):
-            premise_judge = 0
-            if premise in premise_data:
-                premise_judge = premise_data[premise]
+        passed = True
+        items = (
+            compiled._bound_items
+            if reg_version >= 0 and compiled._bound_version == reg_version
+            else compiled.resolve(registry)
+        )
+        for item in items:
+            name = item.name
+            if name in premise_data:
+                premise_judge = premise_data[name]
             else:
-                premise_judge = handle_premise.handle_premise(
-                    premise, character_id
-                )
-                premise_judge = max(premise_judge, 0)
-                premise_data[premise] = premise_judge
+                if item.kind == PREMISE_KIND_NORMAL:
+                    handler = item.handler
+                    premise_judge = (
+                        handler(character_id) if handler is not None else 0
+                    )
+                elif item.kind == PREMISE_KIND_CVP:
+                    premise_judge = cvp_eval(character_id, item.cvp_parts)
+                else:
+                    premise_judge = 0
+                if premise_judge < 0:
+                    premise_judge = 0
+                premise_data[name] = premise_judge
             if premise_judge:
                 now_weight += premise_judge
             else:
-                if (
-                    premise in game_config.config_effect_target_data
-                    and premise not in premise_data
-                ):
-                    pass
-                    # 暂时不用该功能
-                    """
-                    now_target_list = game_config.config_effect_target_data[premise] - null_target
-                    now_target, now_target_weight, now_judge = search_target(
-                        character_id,
-                        now_target_list,
-                        null_target,
-                        premise_data,
-                        target_weight_data,
-                    )
-                    if now_judge:
-                        now_target_data.setdefault(now_target_weight, set())
-                        now_target_data[now_target_weight].add(now_target)
-                        now_weight += now_target_weight
-                    else:
-                        now_target_pass_judge = 1
-                        break
-                    """
-                else:
-                    now_target_pass_judge = 1
-                    break
-        if now_target_pass_judge:
+                passed = False
+                break
+        if not passed:
             null_target.add(target)
             target_weight_data[target] = 0
             continue
-        if premise_judge:
-            target_data.setdefault(now_weight, set())
-            target_data[now_weight].add(target)
-            target_weight_data[target] = now_weight
-            # 如果只获取第一个符合条件的目标，则直接返回
-            if get_first_only:
-                return target, now_weight, 1, premise_data
-            # 如果权重已经大于100，则直接返回
-            if now_weight >= 100:
-                return target, now_weight, 1, premise_data
-        else:
-            now_value_weight = value_handle.get_rand_value_for_value_region(
-                list(now_target_data.keys())
-            )
-            target_data.setdefault(now_weight, set())
-            # 集合的遍历顺序随字符串哈希变化。排序后，同一随机状态总挑中同一个目标。
-            target_data[now_weight].add(
-                random.choice(sorted(now_target_data[now_value_weight]))
-            )
-    if len(target_data):
+        target_data.setdefault(now_weight, set()).add(target)
+        target_weight_data[target] = now_weight
+        if get_first_only or now_weight >= 100:
+            return target, now_weight, 1, premise_data
+    if target_data:
         value_weight = value_handle.get_rand_value_for_value_region(
             list(target_data.keys())
         )
-        # 集合的遍历顺序随字符串哈希变化。排序后，同一随机状态总挑中同一个目标。
         final_target = random.choice(sorted(target_data[value_weight]))
         return final_target, value_weight, 1, premise_data
     return "", 0, 0, premise_data
@@ -709,22 +693,20 @@ def npc_auto_work_or_entertainment(
         else:
             tem_premise_data.add("normal_all_except_special_hypnosis")
             target_data = entermainment_type_data.auto_ai_entertainment
-    # 进行判断
     if "|" in target_data:
-        state_machine_id = int(target_data.split("|")[0])
-        extra_premise = target_data.split("|")[1]
+        sm_str, extra_premise = target_data.split("|", 1)
+        state_machine_id = int(sm_str)
         tem_premise_data.add(extra_premise)
     else:
         state_machine_id = int(target_data)
     judge = True
-    # 开始遍历前提。按前提id排序后判断，使判断前提时抽的随机数不随集合的遍历顺序变化。
     for premise in sorted(tem_premise_data):
-        premise_judge: float = 0
         if premise in premise_data:
             premise_judge = premise_data[premise]
         else:
             premise_judge = handle_premise.handle_premise(premise, character_id)
-            premise_judge = max(premise_judge, 0)
+            if premise_judge < 0:
+                premise_judge = 0
             premise_data[premise] = premise_judge
         if not premise_judge:
             judge = False

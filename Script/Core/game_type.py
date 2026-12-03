@@ -1422,7 +1422,7 @@ class Scene:
         """ 关门类型(0无法关门,1正常关门,2小隔间关门) """
         self.room_area: int = 0
         """ 房间面积(0基础10人,1标准50人,2较大100人,3无限制人数) """
-        self.scene_tag: list = []
+        self.scene_tag: frozenset[str] = frozenset()
         """ 场景标签 """
         self.scene_img: str = ""
         """ 场景图片 """

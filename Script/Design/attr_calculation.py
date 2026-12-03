@@ -677,7 +677,7 @@ def get_character_fall_level(
 
 
 def judge_require(
-    judge_text_list: list[str],
+    judge_text_list: list[str] | tuple[str, ...],
     character_id: int,
     hypnosis_replace_trust_flag: bool = False,
 ) -> tuple[int, str]:

@@ -338,7 +338,7 @@ class MinimalWorld:
             baseline = self._scene_baseline[key]
             scene.__dict__.clear()
             scene.__dict__.update(baseline)
-            scene.scene_tag = list(baseline["scene_tag"])
+            scene.scene_tag = frozenset(baseline["scene_tag"])
         self.wait_texts.clear()
         self.notice_texts.clear()
         vars(normal_config.config_normal).clear()

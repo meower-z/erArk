@@ -4,7 +4,7 @@ from types import FunctionType
 from Script.Design import attr_calculation, handle_premise
 from Script.System.First_Record_System import first_record_handle
 from Script.Core import get_text, num
-from Script.Config import game_config
+from Script.Config import config_def, game_config
 from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
 from Script.Design import game_time
 from Script.Modules.domains import (
@@ -38,6 +38,32 @@ def record_fall_talent_time(character_id: int, talent_id: int) -> None:
             ]
 
 
+def _grant_talent_row(
+    character_id: int,
+    character_name: str,
+    talent: abilities.Table,
+    row: config_def.TalentGain,
+) -> bool:
+    """按单条 TalentGain 配置授予素质、记录陷落并触发二段行为与提示。"""
+    from Script.Design import second_behavior
+
+    talent_id = row.talent_id
+    talent[talent_id] = 1
+    record_fall_talent_time(character_id, talent_id)
+    if row.second_behavior_id:
+        second_behavior.character_get_second_behavior(
+            character_id, row.second_behavior_id
+        )
+    if row.replace_talent_id:
+        talent[row.replace_talent_id] = 0
+    ui_hooks.emit_notice(
+        _("\n{0}获得了【{1}】\n").format(
+            character_name, game_config.config_talent[talent_id].name
+        ),
+    )
+    return True
+
+
 def gain_talent(
     character_id: int, now_gain_type: int, traget_talent_id: int = 0
 ) -> None:
@@ -47,68 +73,36 @@ def gain_talent(
     character_id -- 角色id\n
     now_gain_type -- 素质获得类型(0随时自动，1手动，2指令绑定，3睡觉自动)\n
     """
-    from Script.Design import second_behavior
-
-    talent = abilities.talent(character_id)
-    character_data: identity.Identity = identity.of(character_id)
     gain_talent_flag = False
-    # 遍历全素质获得
-    for gain_talent_cid in game_config.config_talent_gain:
-        gain_talent_data = game_config.config_talent_gain[gain_talent_cid]
-        gain_type = gain_talent_data.gain_type
-        talent_id = gain_talent_data.talent_id
-
-        # 大前提是NPC没有该素质
-        if talent[talent_id]:
-            continue
-
-        # 手动结算的话跳过判断直接获得对应素质
-        judge = 0
-        if now_gain_type == 1 and traget_talent_id == talent_id:
-            judge = 1
-        # 需要为对应的结算时机
-        elif gain_type != 1 and gain_type == now_gain_type:
-
-            # 以&为分割判定是否有多个需求
-            if "&" not in gain_talent_data.gain_need:
-                need_list = []
-                need_list.append(gain_talent_data.gain_need)
-            else:
-                need_list = gain_talent_data.gain_need.split("&")
-            judge, __ = attr_calculation.judge_require(need_list, character_id)
-
-        # 如果符合获得条件，则获得该素质
-        if judge:
-            talent[talent_id] = 1
-            # 记录陷落素质的获得时间与地点
-            record_fall_talent_time(character_id, talent_id)
-            gain_talent_flag = True
-            talent_name = game_config.config_talent[talent_id].name
-
-            # 触发对应的二段行为结算
-            if gain_talent_data.second_behavior_id:
-                second_behavior_id = gain_talent_data.second_behavior_id
-                second_behavior.character_get_second_behavior(
-                    character_id, second_behavior_id
-                )
-
-            # 判断是否需要进行替代旧素质
-            if gain_talent_data.replace_talent_id:
-                old_talent_id = gain_talent_data.replace_talent_id
-                talent[old_talent_id] = 0
-
-            ui_hooks.emit_notice(
-                _("\n{0}获得了【{1}】\n").format(
-                    character_data.name, talent_name
-                ),
+    rows = (
+        tuple(
+            (row, ())
+            for row in game_config.config_talent_gain_by_talent.get(
+                traget_talent_id, ()
             )
-    # print(f"debug {character_data.name}的睡觉结算素质结束，judge = {judge}")
+        )
+        if now_gain_type == 1
+        else game_config.config_talent_gain_by_type.get(now_gain_type, ())
+    )
+    if rows:
+        talent = abilities.talent(character_id)
+        chara_name = identity.of(character_id).name
+        for row, need_tuple in rows:
+            if talent[row.talent_id]:
+                continue
+            if now_gain_type != 1:
+                judge, __ = attr_calculation.judge_require(
+                    need_tuple, character_id
+                )
+                if not judge:
+                    continue
+            gain_talent_flag = _grant_talent_row(
+                character_id, chara_name, talent, row
+            )
 
-    # 结算陷落素质的成就
     if gain_talent_flag:
         achievement_service.settle_and_notify(_("关系"))
 
-    # 特殊素质获得
     if now_gain_type == 0:
         npc_gain_and_lost_cumflation(character_id)
         npc_gain_semen_drinking_climax_talent(character_id)

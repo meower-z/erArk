@@ -1077,9 +1077,9 @@ def _education_tags() -> set[str]:
 
 
 def _has_scene_tag(scene: object, tag: str) -> bool:
-    """参数: scene(场景对象)、tag(str)；返回值: bool；功能: 防御式读取场景标签列表。"""
+    """参数: scene(场景对象)、tag(str)；返回值: bool；功能: 防御式读取场景标签集合。"""
     tags = getattr(scene, "scene_tag", None)
-    return isinstance(tags, (list, tuple, set)) and tag in tags
+    return isinstance(tags, (list, tuple, set, frozenset)) and tag in tags
 
 
 @register_check("PLACE-30", "教室标签索引")
