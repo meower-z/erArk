@@ -149,6 +149,13 @@ def _reconcile_roster_data(
     return working.reconcile(new)
 
 
+def _rebuild_derived(
+    new: core.GameState, why: Mapping[str, core.JSON]
+) -> core.GameState:
+    """按登记顺序重建全部运行态派生全局键（working.rebuild_derived）"""
+    return working.rebuild_derived(new)
+
+
 def _settle_player_target(
     new: core.GameState, why: Mapping[str, core.JSON]
 ) -> core.GameState:
@@ -175,6 +182,11 @@ STEPS: tuple[ResetStep, ...] = (
         "reconcile_roster_data",
         frozenset({"load", "new_round", "new_game"}),
         _reconcile_roster_data,
+    ),
+    ResetStep(
+        "rebuild_derived",
+        frozenset({"load", "new_round", "new_game"}),
+        _rebuild_derived,
     ),
     ResetStep(
         "settle_player_target", frozenset({"load"}), _settle_player_target

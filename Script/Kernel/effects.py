@@ -5,12 +5,20 @@
 输入钩子拦截包装（Intercept）与只由内核循环调用的钩子点句柄（HookOnly）。
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
+from Script.Kernel.commit_hooks import CommitHookTable, run_maintainers
 from Script.Kernel.read_track import Slot, TrackedStateBatch, run_rule_all
-from Script.Kernel.state import EMPTY_DATA, JSON, Action, GameState
+from Script.Kernel.state import (
+    EMPTY_DATA,
+    JSON,
+    Action,
+    GameState,
+    _frozen_key,
+    frozen_game,
+)
 
 
 @dataclass(frozen=True)
@@ -111,6 +119,25 @@ def is_effect(value: object) -> bool:
     )
 
 
+def check_game(game: GameState, actions: Collection[str]) -> GameState:
+    """校验换入的 GameState 合法性（整型时钟、已登记行动与非负时长）并冻结返回"""
+    if not isinstance(game, GameState) or type(game.clock) is not int:
+        raise RuntimeError(f"{game!r} is not a GameState with an int clock")
+    for who, c in game.characters.items():
+        act = c.action
+        if not isinstance(who, str) or act.who != who:
+            raise RuntimeError(f"{who!r} holds an action of {act.who!r}")
+        if act.action_id not in actions:
+            raise RuntimeError(f"{act.action_id} is not a registered action")
+        if type(act.start) is not int or type(act.duration) is not int:
+            raise RuntimeError(
+                f"{who}'s action has a non-int start or duration"
+            )
+        if act.duration < 0:
+            raise RuntimeError(f"{who}'s action has a negative duration")
+    return frozen_game(game)
+
+
 def apply_round(
     game: GameState,
     effects: Effects,
@@ -118,10 +145,14 @@ def apply_round(
     idle_name: str,
     send: Callable[[str, tuple[object, ...]], object],
     track: bool = False,
+    commit_hooks: CommitHookTable | None = None,
 ) -> tuple[GameState, set[str], bool, set[Slot], set[str], bool]:
-    """将一批效果应用到不可变 GameState 上，并按需收集调度器与触发器追踪增量"""
+    """将一批效果应用到不可变 GameState 上，执行命中的提交期维护钩子并收集追踪增量"""
     if not effects:
         return game, set(), False, set(), set(), False
+    round_before = game
+    has_maintainers = commit_hooks is not None and commit_hooks.has_loaded()
+    collect_delta = track or has_maintainers
     batch = TrackedStateBatch(game)
     touched: set[str] = set()
     needs_rebuild = False
@@ -135,10 +166,13 @@ def apply_round(
             current = batch.value(e.who, e.key)
             if current != e.old:
                 raise RuntimeError(f"{e} does not follow {current!r}")
-            batch.set_value(e.who, e.key, e.new)
-            if track:
+            fixed_key = _frozen_key(e.key)
+            batch.set_value(e.who, fixed_key, e.new)
+            if collect_delta:
                 changed_slots.add(
-                    ("g", e.key) if e.who is None else ("c", e.who, e.key)
+                    ("g", fixed_key)
+                    if e.who is None
+                    else ("c", e.who, fixed_key)
                 )
         elif isinstance(e, Change):
             if e.key not in owners:
@@ -150,12 +184,12 @@ def apply_round(
                 f"apply {e.key}",
                 (game, e),
                 track and not needs_rebuild,
-                track and not trig_needs_rebuild,
+                collect_delta and not trig_needs_rebuild,
             )
             if not isinstance(new, GameState):
                 raise RuntimeError(f"{e.key}'s rule returned {new!r}")
             needs_rebuild = needs_rebuild or rebuilt
-            if track and not trig_needs_rebuild:
+            if collect_delta and not trig_needs_rebuild:
                 if written is None:
                     trig_needs_rebuild = True
                 else:
@@ -173,15 +207,28 @@ def apply_round(
             act = Action(e.who, idle_name, None, game.clock, 0)
             batch.add_character(e.who, act, e.data)
             touched.add(e.who)
-            if track:
+            if collect_delta:
                 roster_touched.add(e.who)
         elif isinstance(e, RemoveCharacter):
             batch.remove_character(e.who)
             touched.add(e.who)
-            if track:
+            if collect_delta:
                 roster_touched.add(e.who)
+    after = batch.finish()
+    if commit_hooks is not None and has_maintainers:
+        after, needs_rebuild, trig_needs_rebuild = run_maintainers(
+            commit_hooks,
+            round_before,
+            after,
+            changed_slots,
+            roster_touched,
+            needs_rebuild,
+            trig_needs_rebuild,
+            track,
+            track,
+        )
     return (
-        batch.finish(),
+        after,
         touched,
         needs_rebuild,
         changed_slots,

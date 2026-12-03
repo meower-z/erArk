@@ -8,7 +8,7 @@ KernelTestCase 每个测试换上空的事件表，游戏登记的事件不参�
 
 import itertools
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from types import ModuleType
 from typing import Any
 from unittest import mock
@@ -106,6 +106,27 @@ class Toy:
         Callable -- 装饰器
         """
         return lambda fn: core.rule(self.name(suffix))(self.own(fn))
+
+    def on_commit(
+        self,
+        *,
+        char_keys: Iterable[str] = (),
+        global_keys: Iterable[str] = (),
+        roster: bool = False,
+    ) -> Callable[[core.CommitMaintainer], core.CommitMaintainer]:
+        """
+        这个插件的提交期派生维护钩子
+        Keyword arguments:
+        char_keys -- 监听的角色数据键集合
+        global_keys -- 监听的全局数据键集合
+        roster -- 是否监听角色增删
+        Return arguments:
+        Callable -- 装饰器
+        """
+        dec = core.on_commit(
+            char_keys=char_keys, global_keys=global_keys, roster=roster
+        )
+        return lambda fn: dec(self.own(fn))
 
 
 def game(

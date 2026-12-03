@@ -18,9 +18,16 @@ gameplay_resolution 的工作集：旧的命令式代码经它读写 GameState �
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import cast
 
 from Script.Kernel import core, state as kernel_state
+from Script.Modules.gameplay_resolution.derived_registry import (
+    DerivedRebuilder as DerivedRebuilder,
+    derived_keys as derived_keys,
+    rebuild_derived as rebuild_derived,
+    register_derived as register_derived,
+)
 from Script.Modules.gameplay_resolution.working_values import (
     EMPTY_OFFSTAGE as _EMPTY_OFFSTAGE,
     carried_roster_ops as _carried_roster_ops,
@@ -273,6 +280,8 @@ class _Buffer:
 
 _stack: list[_Buffer] = []
 _step = _Buffer(None)
+_EMPTY_PENDING_VALUES: Mapping[str | None, core.JSON] = MappingProxyType({})
+_EMPTY_PENDING_ROSTER: Mapping[str, bool] = MappingProxyType({})
 
 
 def active() -> bool:
@@ -358,6 +367,27 @@ def leaving() -> frozenset[str]:
     if not ops:
         return frozenset()
     return frozenset(who for who, on in ops.items() if not on)
+
+
+def pending_values(key: str) -> Mapping[str | None, core.JSON]:
+    """只读返回当前读取缓冲区内指定键的待提交写入快照（角色键或 None -> 新值）"""
+    buffer = _reading()
+    if key not in buffer.revisions or not buffer.pending:
+        return _EMPTY_PENDING_VALUES
+    out = {
+        who: hit.value
+        for (who, pending_key), hit in buffer.pending.items()
+        if pending_key == key
+    }
+    return MappingProxyType(out) if out else _EMPTY_PENDING_VALUES
+
+
+def pending_roster() -> Mapping[str, bool]:
+    """只读返回当前读取缓冲区内暂存的角色进出名册快照（True 加入，False 离开）"""
+    ops = _reading().roster_ops
+    if not ops:
+        return _EMPTY_PENDING_ROSTER
+    return MappingProxyType({who: on for who, on in ops.items()})
 
 
 def forget(cid: int) -> None:

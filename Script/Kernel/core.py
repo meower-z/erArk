@@ -11,6 +11,11 @@ from dataclasses import dataclass, field, replace
 from types import ModuleType
 from typing import Any, Literal, NoReturn, cast, overload
 
+from Script.Kernel.commit_hooks import (
+    CommitDelta as CommitDelta,
+    CommitHookTable,
+    CommitMaintainer as CommitMaintainer,
+)
 from Script.Kernel.effects import (
     AddCharacter as AddCharacter,
     Change as Change,
@@ -23,6 +28,7 @@ from Script.Kernel.effects import (
     RemoveCharacter as RemoveCharacter,
     StateChange as StateChange,
     apply_round as _apply_round,
+    check_game as _check_game,
     is_effect as _is_effect,
 )
 from Script.Kernel.hooks import HookTable, IndexedHooks
@@ -35,10 +41,12 @@ from Script.Kernel.read_track import (
     unwrap_game,
     with_action as with_action,
     with_data as with_data,
+    with_map_updates as with_map_updates,
     with_value as with_value,
 )
 from Script.Kernel.scheduler import ActionScheduler
 from Script.Kernel.state import (
+    DELETE as DELETE,
     EMPTY_CHARACTERS as EMPTY_CHARACTERS,
     EMPTY_DATA as EMPTY_DATA,
     JSON as JSON,
@@ -51,7 +59,6 @@ from Script.Kernel.state import (
     frozen as frozen,
     frozen_action as _frozen_action,
     frozen_data as frozen_data,
-    frozen_game as _frozen_game,
     value as value,
 )
 from Script.Kernel.triggers import (
@@ -91,12 +98,14 @@ class EventCycle(RuntimeError):
 
 
 CYCLE_LIMIT = 2000
-
-
 _EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
 _context = _RunContext(_EMPTY, _EMPTY)
 _bodies: dict[str, Callable[..., Any]] = {}
 _hooks = HookTable()
+_commit_hooks = CommitHookTable(
+    on_loaded_change=lambda: _context.triggers.invalidate()
+)
+on_commit = _commit_hooks.on_commit
 _dispatch = _hooks.dispatch
 _hook_only: set[str] = set()
 _actions: set[str] = set()
@@ -480,7 +489,9 @@ def rule(key: str) -> Callable[[Rule], HookOnly[GameState, Change, GameState]]:
 def _round_tracked(
     game: GameState, effects: Effects, track: bool = False
 ) -> tuple[GameState, set[str], bool, set[Slot], set[str], bool]:
-    return _apply_round(game, effects, _owners, idle.name, _send, track)
+    return _apply_round(
+        game, effects, _owners, idle.name, _send, track, _commit_hooks
+    )
 
 
 def preview(game: GameState, effects: Effects) -> GameState:
@@ -524,24 +535,6 @@ def apply_effects(effects: Effects) -> bool:
     return True
 
 
-def _checked(game: GameState) -> GameState:
-    if not isinstance(game, GameState) or type(game.clock) is not int:
-        raise RuntimeError(f"{game!r} is not a GameState with an int clock")
-    for who, c in game.characters.items():
-        act = c.action
-        if not isinstance(who, str) or act.who != who:
-            raise RuntimeError(f"{who!r} holds an action of {act.who!r}")
-        if act.action_id not in _actions:
-            raise RuntimeError(f"{act.action_id} is not a registered action")
-        if type(act.start) is not int or type(act.duration) is not int:
-            raise RuntimeError(
-                f"{who}'s action has a non-int start or duration"
-            )
-        if act.duration < 0:
-            raise RuntimeError(f"{who}'s action has a negative duration")
-    return _frozen_game(game)
-
-
 @hook_only("kernel.Reset")
 def reset(new: GameState, why: Data) -> GameState:
     """
@@ -569,10 +562,12 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
     in_pick, _context.phase = _context.phase == "pick", "settle"
     before = _context.state, _context.boundary
     try:
-        incoming = _checked(new)
+        incoming = _check_game(new, _actions)
         # Reset hooks read the incoming state and its clock through state()
         _context.state = _context.boundary = incoming
-        game = _checked(_loop_calls(reset, incoming, frozen_data(why)))
+        game = _check_game(
+            _loop_calls(reset, incoming, frozen_data(why)), _actions
+        )
         if game.clock != incoming.clock:
             raise RuntimeError("a Reset hook changed the clock")
     except BaseException:
@@ -779,7 +774,9 @@ def load(load_order: Sequence[ModuleType]) -> None:
     """
     if _context.phase != "idle":
         raise RuntimeError("load() inside a step")
-    _hooks.load((__name__, *(m.__name__ for m in load_order)))
+    plugins = (__name__, *(m.__name__ for m in load_order))
+    _hooks.load(plugins)
+    _commit_hooks.load(plugins)
     _context.triggers.invalidate()
 
 
