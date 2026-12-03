@@ -95,6 +95,7 @@ class TriggerTracker:
     __slots__ = (
         "_deps",
         "_subs",
+        "_sub_slots",
         "_candidates",
         "_heap",
         "_always",
@@ -108,6 +109,7 @@ class TriggerTracker:
         """初始化空的三表追踪器，待首次找事件时按当前状态与事件表构建"""
         self._deps: dict[CheckId, set[Slot]] = {}
         self._subs: dict[Slot, set[CheckId]] = {}
+        self._sub_slots: dict[str, set[Slot]] = {}
         self._candidates: set[CheckId] = set()
         self._heap: list[tuple[int, Any, str, CheckId]] = []
         self._always: set[CheckId] = set()
@@ -120,6 +122,7 @@ class TriggerTracker:
         """清空三表与同步标记，强制下次求值按当前状态重建"""
         self._deps.clear()
         self._subs.clear()
+        self._sub_slots.clear()
         self._candidates.clear()
         self._heap.clear()
         self._always.clear()
@@ -189,19 +192,28 @@ class TriggerTracker:
         for check_id in subs:
             self._enqueue(check_id)
 
+    def _unsub_slot(self, slot: Slot, check_id: CheckId) -> None:
+        bucket = self._subs.get(slot)
+        if bucket is None:
+            return
+        bucket.discard(check_id)
+        if not bucket:
+            del self._subs[slot]
+            if slot[0] == "gs":
+                group = self._sub_slots.get(slot[1])
+                if group is not None:
+                    group.discard(slot)
+                    if not group:
+                        del self._sub_slots[slot[1]]
+
     def _drop_check(self, check_id: CheckId) -> None:
         self._candidates.discard(check_id)
         self._always.discard(check_id)
         old = self._deps.pop(check_id, None)
         if old is None:
             return
-        subs = self._subs
         for slot in old:
-            bucket = subs.get(slot)
-            if bucket is not None:
-                bucket.discard(check_id)
-                if not bucket:
-                    del subs[slot]
+            self._unsub_slot(slot, check_id)
 
     def _update_deps(
         self, check_id: CheckId, scope: EventScope, new_reads: set[Slot]
@@ -219,11 +231,7 @@ class TriggerTracker:
         subs = self._subs
         if old is not None:
             for slot in old - new_reads:
-                bucket = subs.get(slot)
-                if bucket is not None:
-                    bucket.discard(check_id)
-                    if not bucket:
-                        del subs[slot]
+                self._unsub_slot(slot, check_id)
             added = new_reads - old
         else:
             added = new_reads
@@ -231,6 +239,13 @@ class TriggerTracker:
             bucket = subs.get(slot)
             if bucket is None:
                 subs[slot] = {check_id}
+                if slot[0] == "gs":
+                    key = slot[1]
+                    group = self._sub_slots.get(key)
+                    if group is None:
+                        self._sub_slots[key] = {slot}
+                    else:
+                        group.add(slot)
             else:
                 bucket.add(check_id)
         self._deps[check_id] = set(new_reads)
@@ -244,6 +259,7 @@ class TriggerTracker:
         """从完整 GameState 与当前事件表重建三表并将全部检查项置入候选集"""
         self._deps.clear()
         self._subs.clear()
+        self._sub_slots.clear()
         self._candidates.clear()
         self._always.clear()
         snapshot = tuple(events)
@@ -319,7 +335,16 @@ class TriggerTracker:
             self._mark_slot(slot)
             tag = slot[0]
             if tag == "g":
+                key = slot[1]
                 global_dirty = True
+                self._mark_slot(("gp", key))
+                sub_slots = self._sub_slots.get(key)
+                if sub_slots:
+                    for sub_slot in sub_slots:
+                        self._mark_slot(sub_slot)
+            elif tag == "gs":
+                global_dirty = True
+                self._mark_slot(("g", slot[1]))
             elif tag == "c":
                 char_all_dirty.add(slot[1])
         if global_dirty:

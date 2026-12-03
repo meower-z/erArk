@@ -35,10 +35,12 @@ from Script.Kernel.read_track import (
     unwrap_game,
     with_action as with_action,
     with_data as with_data,
+    with_map_updates as with_map_updates,
     with_value as with_value,
 )
 from Script.Kernel.scheduler import ActionScheduler
 from Script.Kernel.state import (
+    DELETE as DELETE,
     EMPTY_CHARACTERS as EMPTY_CHARACTERS,
     EMPTY_DATA as EMPTY_DATA,
     JSON as JSON,
@@ -91,8 +93,6 @@ class EventCycle(RuntimeError):
 
 
 CYCLE_LIMIT = 2000
-
-
 _EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
 _context = _RunContext(_EMPTY, _EMPTY)
 _bodies: dict[str, Callable[..., Any]] = {}
