@@ -16,7 +16,7 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, diplomacy, dirty, flags, h_state
 from Script.Modules.domains import location, needs, prison, relations, roster
 from Script.Modules.domains import status
-from Script.Modules.gameplay_resolution import navigation_service, plan_queue
+from Script.Modules.gameplay_resolution import navigation_service, working
 from Script.Modules.gameplay_resolution import prison_service, ui_hooks
 from Script.Modules.gameplay_resolution import roster_lifecycle_service as svc
 from Script.System.Field_Commission_System import field_commission_function
@@ -162,10 +162,10 @@ def run_lifecycle() -> dict[str, Any]:
         off = observe(ASSISTANT)
         flags.set(ASSISTANT, in_diplomatic_visit=AEGIR, escaping=True)
         activity.update_behavior(ASSISTANT, move_target=GATE)
-        mark = plan_queue.mark()
+        before = len(working.pending_interrupts())
         svc.chara_on_line(ASSISTANT, game_time.now())
         on = observe(ASSISTANT)
-        interrupted = plan_queue.take_since(mark)
+        interrupted = list(working.pending_interrupts()[before:])
     return {"off": off, "on": on, "interrupted": interrupted}
 
 
@@ -185,9 +185,9 @@ def run_callers() -> dict[str, Any]:
         diplomacy.set_post(AEGIR, diplomat=ENVOY, policy=1)
         roster.remove(ENVOY)
         location.set_move(AEGIR, now)
-        mark = plan_queue.mark()
+        before = len(working.pending_interrupts())
         arrived = navigation_service.judge_arrive()
-        interrupted = plan_queue.take_since(mark)
+        interrupted = list(working.pending_interrupts()[before:])
         seen = [observe(cid) for cid in (PRISONER, DIPLOMAT, ENVOY)]
         return {"arrived": arrived, "seen": seen, "interrupted": interrupted}
 
@@ -227,9 +227,8 @@ class SettleEffectTest(FastTestCase):
         fresh_world()
         kernel_data.written(prepare, ASSISTANT)
         with kernel_data.writing():
-            mark = plan_queue.mark()
             call()
-            self.interrupted = plan_queue.take_since(mark)
+            self.interrupted = list(working.pending_interrupts())
         return core.state()
 
     def settle(self, effect: int, add_time: int) -> core.GameState:

@@ -40,6 +40,7 @@ STRICT_ZERO_FILES = (
     "Script/Modules/domains/tallies.py",
     "Script/Modules/domains/warehouse.py",
     "Script/Modules/gameplay_resolution/working.py",
+    "Script/Modules/gameplay_resolution/working_effects.py",
     "Script/Modules/gameplay_resolution/working_values.py",
     "Script/Modules/gameplay_resolution/plan_queue.py",
     "Script/Modules/gameplay_resolution/actions.py",

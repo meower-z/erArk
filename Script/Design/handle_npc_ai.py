@@ -62,26 +62,17 @@ def before_pick(character_id: int) -> None:
 
 def early_end(character_id: int) -> bool:
     """
-    行动是否提前结束：学生岗赶去上课（judge_student_leave_truncate），
-    再是休息、睡觉与工作 / 娱乐中到了淋浴时间（judge_interrupt_character_behavior）；结束时打断角色的行动
+    判断行动是否提前结束：先判学生岗赶去上课（judge_student_leave_truncate），
+    再判休息、睡觉与工作 / 娱乐中到了淋浴时间（judge_interrupt_character_behavior）。
+    只返回判定结果而不直接排入打断，由调用方统一发出 Interrupt 效果
     Keyword arguments:
     character_id -- 角色id
     Return arguments:
-    bool -- 结束了当前行为时为真
+    bool -- 应提前结束当前行为时为真
     """
-    truncated = judge_student_leave_truncate(character_id)
-    return bool(judge_interrupt_character_behavior(character_id)) or truncated
-
-
-def end_now(character_id: int) -> None:
-    """
-    立即结束角色当前的行动：打断它在内核里的行动，由它的行为结束（actions.wrap_up）结算
-    Keyword arguments:
-    character_id -- 角色id
-    """
-    from Script.Modules.gameplay_resolution import plan_queue
-
-    plan_queue.interrupt(character_id)
+    return judge_student_leave_truncate(character_id) or bool(
+        judge_interrupt_character_behavior(character_id)
+    )
 
 
 def commit_group_sex_tired_exit(character_id: int) -> None:
@@ -758,7 +749,6 @@ def judge_student_leave_truncate(character_id: int) -> bool:
     leave_time = class_ai.get_student_leave_time(character_id)
     if leave_time is None or game_time.now() < leave_time:
         return False
-    end_now(character_id)
     return True
 
 
@@ -800,7 +790,7 @@ def judge_interrupt_character_behavior(character_id: int) -> int:
     character_id -- 角色id\n
     Return arguments:
     int -- 是否打断，1为打断
-    功能: 休息、睡觉与工作 / 娱乐中到了淋浴时间，以及早安问候的助理到了玩家起床的时刻，都立即结束当前行动（end_now）。
+    功能: 休息、睡觉与工作 / 娱乐中到了淋浴时间，以及早安问候的助理到了玩家起床的时刻，返回 1 交由调用方发出打断。
           学生岗赶去上课在 judge_student_leave_truncate
     """
 
@@ -822,7 +812,6 @@ def judge_interrupt_character_behavior(character_id: int) -> int:
             and handle_premise.handle_hp_max(character_id)
             and handle_premise.handle_mp_max(character_id)
         ):
-            end_now(character_id)
             return 1
 
     # 睡觉中的相关判断，需要没有被安眠药
@@ -833,7 +822,6 @@ def judge_interrupt_character_behavior(character_id: int) -> int:
         wake_up_time = get_salutation_wake_time(character_id)
         if wake_up_time is not None:
             if game_time.now() >= wake_up_time:
-                end_now(character_id)
                 return 1
 
         # ②睡觉中，疲劳归零，且HP、MP满值时，当前非睡觉时间，未醉酒，角色行动结束时间晚于游戏时间，则立刻结束睡觉
@@ -848,7 +836,6 @@ def judge_interrupt_character_behavior(character_id: int) -> int:
                 character_id
             )
         ):
-            end_now(character_id)
             return 1
 
     # 工作或娱乐中的相关判断
@@ -860,7 +847,6 @@ def judge_interrupt_character_behavior(character_id: int) -> int:
             and handle_premise.handle_still_30_minutes_before_end(character_id)
             and handle_premise.handle_normal_all(character_id)
         ):
-            end_now(character_id)
             return 1
 
     return 0

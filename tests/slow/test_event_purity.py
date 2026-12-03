@@ -8,7 +8,7 @@
   随机数状态、待交给内核的打断与自动存档的请求都不变。
 - P2：内核照常触发第一个成立的事件之后，再跑一次它的处理函数并套用效果：缓存、内核状态、待交的打断与存档请求不变
   （处理函数可以抽随机数决定结果的大小，随机数状态不比）。
-- P3：触发的那一次里没有为写打开文件、没有请求自动存档、没有让玩家选择，套用效果后计划队列里没有留下打断。
+- P3：触发的那一次里没有为写打开文件、没有请求自动存档、没有让玩家选择，套用效果后工作集里没有留下打断。
 """
 
 import importlib
@@ -37,7 +37,7 @@ class EventPurityTest(SlowTestCase):
         core = game("Script.Kernel.core")
         constant = game("Script.Core.constant")
         pick_guard = game("tests.pick_guard")
-        plan_queue = game("Script.Modules.gameplay_resolution.plan_queue")
+        working = game("Script.Modules.gameplay_resolution.working")
         autosave = game("Script.Modules.save_load.autosave")
         player_pick = game("Script.Modules.tk_ui.player_pick")
         snapshot_states = game("tests.snapshot_states")
@@ -86,9 +86,10 @@ class EventPurityTest(SlowTestCase):
                 result = original()
             name, data = fired[0]
             label = f"{name} {data} 时钟 {game_state.clock}"
-            if wrote or asked or plan_queue._pending:
+            pending = working.pending_interrupts()
+            if wrote or asked or pending:
                 problems.append(
-                    f"P3 {label}: 写文件 {wrote} 选择 {len(asked)} 打断 {len(plan_queue._pending)}"
+                    f"P3 {label}: 写文件 {wrote} 选择 {len(asked)} 打断 {len(pending)}"
                 )
             if autosave._requested and not requested:
                 problems.append(f"P3 {label}: 请求了自动存档")

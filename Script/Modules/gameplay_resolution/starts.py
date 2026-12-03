@@ -221,14 +221,12 @@ def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
     """
     from Script.Design import character_behavior
 
-    plan_queue.acting = act.who
+    working.note_actor(act)
     who = int(act.who)
     if not isinstance(act.action_data, Mapping):
         raise TypeError(f"{act.action_id} 的行动数据不是 Intent")
     chosen = cast(intent.Intent, dict(act.action_data))
-    working.replay(chosen.get("effects", ()))
-    for interrupted in chosen.get("interrupts", ()):
-        plan_queue.interrupt(int(interrupted))
+    working.replay(chosen.get("effects", ()), chosen.get("interrupts", ()))
     begin(who, act, chosen)
     if extra is not None:
         extra(who, chosen)

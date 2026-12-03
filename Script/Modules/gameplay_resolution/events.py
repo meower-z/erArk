@@ -3,9 +3,9 @@ gameplay_resolution 的事件
 ==========================
 疲劳、跟随与 H 结束是内核事件（core.event）：触发函数读 GameState，按名单顺序检查干员，
 交回第一个成立的角色键；结算当场写游戏状态、画字，接着要做的行动经计划队列（plan_queue.plan_next）
-排给对应角色，在他下一次选行动时开始，要结束谁的行动就经计划队列打断他（plan_queue.interrupt），
+排给对应角色，在他下一次选行动时开始，要结束谁的行动就经工作集打断他（working.interrupt），
 不在结算里嵌套另一次结算。
-排下的打断在这一步的 ApplyEffects 里生效（plan_queue.drain），所以事件交回空的效果即可。
+排下的打断在这一步的 ApplyEffects 里随 working.flush 生效，所以事件交回空的效果即可。
 每个条件都带"还没排上"的检查（plan_queue.plan_has），排上之后不再成立。
 
 内核不保证同时成立的事件的先后，要先等另一个事件的，前提写在触发函数里：

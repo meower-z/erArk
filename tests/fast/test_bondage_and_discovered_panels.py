@@ -123,7 +123,6 @@ class PanelCase(FastTestCase):
         拦截 draw.CenterButton 与 draw.LeftButton 的 draw 方法，并替换 flow_handle.askfor_all。
         """
         super().setUp()
-        self.addCleanup(plan_queue.forget)
         self.addCleanup(flow_handle.cmd_map.clear)
         self.world.chara(0, "博士")
         self.world.chara(PARTNER, "对方")

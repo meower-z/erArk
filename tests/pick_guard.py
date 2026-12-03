@@ -2,7 +2,7 @@
 """
 选行动只读的检查：内核状态的指纹，和记下每一轮选择是否写了东西的包装
 ====================================================================
-- fingerprint()：采集 core.state()、随机数状态、计划队列里待交给内核的打断数与自动存档的请求。
+- fingerprint()：采集 core.state()、随机数状态、工作集里待交给内核的打断数与自动存档的请求。
 - watch()：包住一轮选择（player_pick.chooser 或交给 tests.world.act 的操作），每轮记下面板id、
   是否抛出 Chosen、这一轮里（Chosen 抛出之前）指纹是否变了，以及这一轮里为写打开的文件。
 """
@@ -17,7 +17,7 @@ from types import TracebackType
 from typing import Any, Self
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import plan_queue
+from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import autosave
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import view
@@ -34,7 +34,7 @@ def fingerprint() -> Fingerprint:
     return (
         core.state(),
         random.getstate(),
-        len(plan_queue._pending),
+        len(working.pending_interrupts()),
         autosave._requested,
     )
 

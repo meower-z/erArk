@@ -13,7 +13,7 @@ from Script.Core import constant
 from Script.Design import attr_calculation
 from Script.Modules.domains import activity, dirty, flags, h_state, needs
 from Script.Modules.domains import relations, roster, status
-from Script.Modules.gameplay_resolution import plan_queue
+from Script.Modules.gameplay_resolution import working
 
 
 def clear_assistant(character_id: int) -> None:
@@ -63,7 +63,7 @@ def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
     in_diplomatic_visit 需跨上线保留，否则外交官随罗德岛抵达驻在国回岛后会丢失驻在国信息。
     随后将交互目标设为自身，向当前行动合并空闲行为（SHARE_BLANKLY、自 now_time 起 0 分钟，
     与内核加入角色时赋予的空闲行为一致），保留移动目标等其余行动字段；
-    状态设为 STATUS_ARDER，并经 plan_queue 排入打断，使已在内核中的角色打断当前行动；
+    状态设为 STATUS_ARDER，并经 working 排入打断，使已在内核中的角色打断当前行动；
     若角色尚未在当前在编名册中则加入。
     Keyword arguments:
     character_id -- 角色id
@@ -88,6 +88,6 @@ def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
         duration=0,
     )
     activity.set_state(character_id, constant.CharacterStatus.STATUS_ARDER)
-    plan_queue.interrupt(character_id)
+    working.interrupt(character_id)
     if not roster.has(character_id):
         roster.add(character_id)

@@ -235,7 +235,6 @@ class SexModeStartTest(FastTestCase):
     def setUp(self) -> None:
         """初始化三名角色并开启调试模式，打桩通知、指令判定、选项提问与成就记录回调。"""
         super().setUp()
-        self.addCleanup(plan_queue.forget)
         self.world.chara(0, "博士")
         self.world.chara(PARTNER, "对方")
         self.world.chara(THIRD, "旁人")

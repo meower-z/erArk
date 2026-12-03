@@ -75,7 +75,6 @@ class HiddenSexCarryInsertsAfterAskTest(FastTestCase):
 
     def test_discovered_carry_plans_insert_after_switch(self) -> None:
         """验证被发现路径调用携带模式启动后，依次排入转为隐奸与对面抱位插入并写状态。"""
-        self.addCleanup(plan_queue.forget)
         with (
             mock.patch.object(
                 instuct_judege,

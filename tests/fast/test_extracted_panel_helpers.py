@@ -167,7 +167,6 @@ class TrainingPrepTest(FastTestCase):
         self.world.chara(1, "对方")
         self.world.chara(2, "监狱长")
         self.enterContext(working.based_on(core.state()))
-        self.addCleanup(plan_queue.forget)
         work.set_warden(2)
         activity.set_target(2, 1)
         prison.reset_settings()

@@ -1,29 +1,28 @@
 """
-单步失败后计划队列清空待提交打断的测试
-======================================
-本测试在极简内核环境中加载记录钩子、plan_queue 与玩具动作插件。正常步骤排下的打断会在该步生效。
-单步抛出异常时，forget_on_failure 会清空待提交打断与正在开始行动的角色键。后续正常步骤不会套用该打断。
+单步失败后工作集清空待提交打断与 acting 的测试
+==============================================
+本测试在极简内核环境中加载记录钩子、working 与玩具动作插件。正常步骤排下的打断会在该步生效。
+单步抛出异常时，drop_on_failure 会清空待提交打断与正在开始行动的角色键。后续正常步骤不会套用该打断。
 """
 
 from immutables import Map
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import plan_queue
+from Script.Modules.gameplay_resolution import working
 from tests.fast.kernel_toys import KernelTestCase, Toy
 
 
 class ForgetOnFailureTest(KernelTestCase):
-    """验证正常步骤提交计划队列中的打断，以及失败步骤丢弃待提交打断与 acting 状态。"""
+    """验证正常步骤提交工作集中的打断，以及失败步骤丢弃待提交打断与 acting 状态。"""
 
     def setUp(self) -> None:
         """
-        搭建含博士（"0"）与干员（"1"）的内核状态，按 spy、plan_queue、toy 顺序加载插件。
+        搭建含博士（"0"）与干员（"1"）的内核状态，按 spy、working、toy 顺序加载插件。
         toy 为角色 "0" 提供 2 分钟的 Fragile 行动，按标志位决定是否排下打断或抛出 ValueError。
         """
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅")
-        self.addCleanup(plan_queue.forget)
         self.broken = False
         self.interrupting = False
         self.applied: list[core.Effects] = []
@@ -37,7 +36,7 @@ class ForgetOnFailureTest(KernelTestCase):
         @toy.action("Fragile")
         def fragile(act: core.Action) -> core.Effects:
             if self.interrupting:
-                plan_queue.interrupt(1)
+                working.interrupt(1)
             if self.broken:
                 raise ValueError("broken start")
             return ()
@@ -54,7 +53,7 @@ class ForgetOnFailureTest(KernelTestCase):
                 for who, end in (("0", 0), ("1", 100))
             }
         )
-        core.load((spy.module, plan_queue, toy.module))
+        core.load((spy.module, working, toy.module))
         core.reset_state(core.GameState(0, characters))
 
     def interrupts(self) -> list[str]:
@@ -76,13 +75,13 @@ class ForgetOnFailureTest(KernelTestCase):
 
     def test_failed_step_drops_its_interrupt(self) -> None:
         """
-        失败步骤排下打断并抛出 ValueError 后，断言 plan_queue.mark() 为 0 且 acting 为 None。
+        失败步骤排下打断并抛出 ValueError 后，断言 pending_interrupts 为空且 _step.acting 为 None。
         随后运行不排打断的正常步骤，断言不会套用任何打断。
         """
         self.broken = self.interrupting = True
         with self.assertRaises(ValueError):
             core.step()
-        self.assertEqual(plan_queue.mark(), 0)
-        self.assertIsNone(plan_queue.acting)
+        self.assertEqual(working.pending_interrupts(), ())
+        self.assertIsNone(working._step.acting)
         self.broken = self.interrupting = False
         self.assertEqual(self.interrupts(), [])

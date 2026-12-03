@@ -4,9 +4,9 @@
 验证以 GameState.characters（排除 0 号玩家）为在编干员唯一数据源后的核心不变量：
 - 名册增删、批量替换与净差量抵消直接同步到 GameState.characters，不写 roster.active，且绝不触碰 0 号玩家；
 - 离场停放与回岛恢复、同一步 102->103 成长资格校验、玩家选择草稿（carried/replay）及陈旧选择拒收；
-- plan_queue.drain 同步丢弃待离场干员的打断，且已移除旧的 roster_changes / actions.roster 桥接；
+- working._Buffer.effects 同步丢弃待离场干员的打断，且已移除旧的 roster_changes / actions.roster / plan_queue.drain 桥接；
 - 版本 30（正常、漂移、畸形）与版本 0 旧存档无损升级至版本 31 并清除 roster.active；
-- N=20 与 N=200 在编干员下每步 drain+flush 零名册扫描、零资格重检且耗时呈常数阶。
+- N=20 与 N=200 在编干员下每步 flush 零名册扫描、零资格重检且耗时呈常数阶。
 """
 
 import json
@@ -172,21 +172,24 @@ class SingleSourceRosterTest(FastTestCase):
         self.assertIn("2", joined.characters)
         self.assertIsNotNone(scene_state.room_of(2, joined))
 
-    def test_legacy_reconciliation_bridge_removed_and_drain_respects_leaves(
+    def test_legacy_reconciliation_bridge_removed_and_flush_respects_leaves(
         self,
     ) -> None:
-        """旧的 roster_changes 与 actions.roster 已删除，同一步暂存离开时 drain 丢弃其打断并保留他人打断"""
+        """旧的 roster_changes / actions.roster / plan_queue.drain / working.leaving 已删除，同一步暂存离开时丢弃其打断并保留他人打断"""
         self.assertFalse(hasattr(plan_queue, "roster_changes"))
+        self.assertFalse(hasattr(plan_queue, "drain"))
+        self.assertFalse(hasattr(working, "leaving"))
         self.assertFalse(hasattr(actions, "roster"))
-        self.addCleanup(plan_queue.forget)
-        with working.based_on(core.state()):
+        with working.based_on(core.state()) as buf:
             roster.discard(2)
-            plan_queue.interrupt(1)
-            plan_queue.interrupt(2)
-            raw_drained = plan_queue.drain(())
-            assert isinstance(raw_drained, tuple)
-            drained = raw_drained[0]
-        self.assertEqual(drained, (core.Interrupt("1"),))
+            working.interrupt(1)
+            working.interrupt(2)
+            effects = buf.effects()
+        self.assertEqual(
+            [e for e in effects if isinstance(e, core.Interrupt)],
+            [core.Interrupt("1")],
+        )
+        self.assertIn(core.RemoveCharacter("2"), effects)
 
 
 class RosterSaveMigrationTest(FastTestCase):
@@ -302,9 +305,8 @@ class RosterStepScalingTest(KernelTestCase):
         self.enterContext(mock.patch.dict(working._keys))
         working.register(key, 0)
         state = self._build_state(n_npcs)
-        core.load((working, plan_queue, toy.module))
+        core.load((working, toy.module))
         core.reset_state(state)
-        self.addCleanup(plan_queue.forget)
 
         with mock.patch.object(
             roster, "require_eligible", wraps=roster.require_eligible
@@ -313,9 +315,7 @@ class RosterStepScalingTest(KernelTestCase):
             acc = 0
             for i in range(rounds):
                 effects = (core.StateChange("0", key, i if i else None, i + 1),)
-                raw_drained = plan_queue.drain(effects)
-                assert isinstance(raw_drained, tuple)
-                raw_flushed = working.flush(raw_drained[0])
+                raw_flushed = working.flush(effects)
                 assert isinstance(raw_flushed, tuple)
                 acc += len(raw_flushed[0])
             elapsed = time.process_time() - t0
@@ -323,13 +323,13 @@ class RosterStepScalingTest(KernelTestCase):
         self.assertEqual(acc, rounds)
         return elapsed, calls
 
-    def test_drain_and_flush_scale_o1_from_20_to_200_characters(self) -> None:
-        """20 名与 200 名在编干员各跑 600 次 drain+flush，资格校验调用次数恒为 0 且耗时比远低于线性"""
+    def test_flush_scales_o1_from_20_to_200_characters(self) -> None:
+        """20 名与 200 名在编干员各跑 600 次 flush，资格校验调用次数恒为 0 且耗时比远低于线性"""
         t_small, calls_small = self._time_apply_steps(20, 600)
         t_large, calls_large = self._time_apply_steps(200, 600)
         self.assertEqual((calls_small, calls_large), (0, 0))
         self.assertLess(
             t_large / max(t_small, 1e-6),
             3.0,
-            f"drain+flush scaled with N: t_20={t_small:.6f}s, t_200={t_large:.6f}s",
+            f"flush scaled with N: t_20={t_small:.6f}s, t_200={t_large:.6f}s",
         )
