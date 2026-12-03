@@ -1,15 +1,11 @@
 """
 save_load 的存档升级
 ====================
-CURRENT 是本游戏写出 save.json 的版本。STEPS[n] 将版本 n 的 JSON 升到 n + 1。
-STEPS 从版本 1 开始，版本 0 的存档头无标记，kernel_state.read 不跑 STEPS。
-STEPS[2] 为 fill_v2_needs，STEPS[28] 为 drop_v28_medical_staffing，
-STEPS[29] 为 drop_v29_rosters，STEPS[30] 为 migrate_v30_roster_active，
-STEPS[1] 与 STEPS[3] 到 STEPS[27] 为 _identity
-（原样返回但仍升版本号，令低版本游戏拒读新档）。
-旧存档文件 "1" 的处理函数位于 adopt_legacy 及各领域 adopt 函数。
-本模块经 __all__ 导出 adopt_legacy 公开名供外部按 upgrade.xxx 调用。
-本模块不登记行动、事件或规则，也不在 LOAD_ORDER 里。
+CURRENT 是 save.json 的写出版本，STEPS[n] 将版本 n 的 JSON 升到 n + 1（版本 0 无标记，不跑 STEPS）。
+非恒等步骤：STEPS[2]（fill_v2_needs）、STEPS[28]（drop_v28_medical_staffing）、
+STEPS[29]（drop_v29_rosters）、STEPS[30]（migrate_v30_roster_active）、
+STEPS[31]（migrate_v31_action_status）；其余步骤为 _identity（只升版本号）。
+旧存档文件 "1" 的处理在 adopt_legacy，本模块经 __all__ 导出其公开名，不在 LOAD_ORDER 里。
 """
 
 from collections.abc import Callable, Mapping
@@ -77,9 +73,10 @@ __all__ = [
     "fill_v0_defaults",
     "fill_v2_needs",
     "migrate_v30_roster_active",
+    "migrate_v31_action_status",
 ]
 
-CURRENT = 31
+CURRENT = 32
 """ 本游戏写出的 save.json 的版本号 """
 
 
@@ -253,6 +250,41 @@ def migrate_v30_roster_active(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def migrate_v31_action_status(data: dict[str, Any]) -> dict[str, Any]:
+    """
+    版本 31 升 32：为 characters 中每个角色的 action 补齐 status、interrupted_at 与 end_settled。
+    action_id 为 "kernel.Idle" 且 duration == 0 时记为已完成并已收尾，其余记为进行中；
+    已有字段保持不变，结构非字典时原样交由解码阶段校验拒绝。
+    Keyword arguments:
+    data -- 版本 31 的 JSON 对象，原地修改
+    Return arguments:
+    dict -- 版本 32 的 JSON 对象
+    """
+    chars = data.get("characters")
+    if not isinstance(chars, dict):
+        return data
+    for entry in chars.values():
+        if not isinstance(entry, dict):
+            continue
+        act = entry.get("action")
+        if not isinstance(act, dict):
+            continue
+        closed_idle = (
+            act.get("action_id") == "kernel.Idle"
+            and type(act.get("duration")) is int
+            and act.get("duration") == 0
+        )
+        if closed_idle:
+            act.setdefault("status", "finished")
+            act.setdefault("interrupted_at", None)
+            act.setdefault("end_settled", True)
+        else:
+            act.setdefault("status", "in_progress")
+            act.setdefault("interrupted_at", None)
+            act.setdefault("end_settled", False)
+    return data
+
+
 STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _identity,
     2: fill_v2_needs,
@@ -284,5 +316,6 @@ STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     28: drop_v28_medical_staffing,
     29: drop_v29_rosters,
     30: migrate_v30_roster_active,
+    31: migrate_v31_action_status,
 }
 """ 版本 n 到 n + 1 的升级步骤。版本 0 升 1 不是 JSON 步骤，见模块说明 """

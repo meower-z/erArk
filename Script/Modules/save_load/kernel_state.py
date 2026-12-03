@@ -146,6 +146,73 @@ def _frozen_data(value: object, tagged: bool) -> core.StateData:
     return mut.finish()
 
 
+def _encode_action(act: core.Action) -> dict[str, Any]:
+    """
+    把单个内核 Action 编码为存档 JSON 对象
+    Keyword arguments:
+    act -- 内核行动对象
+    Return arguments:
+    dict -- 含 action_id、action_data、start、duration、status、interrupted_at、end_settled 的字典
+    """
+    return {
+        "action_id": act.action_id,
+        "action_data": _plain(act.action_data),
+        "start": act.start,
+        "duration": act.duration,
+        "status": act.status.value,
+        "interrupted_at": act.interrupted_at,
+        "end_settled": act.end_settled,
+    }
+
+
+def _decode_action(who: str, raw: object, tagged: bool) -> core.Action:
+    """
+    把存档里的行动 JSON 对象解码为经校验的内核 Action
+    Keyword arguments:
+    who -- 角色键
+    raw -- JSON 对象
+    tagged -- 文件版本 1 起为真；为假且缺少 status 时按旧格式补齐默认状态
+    Return arguments:
+    Action -- 解码并校验后的内核行动
+    """
+    if not isinstance(raw, dict):
+        raise TypeError(f"{raw!r} is not a JSON object")
+    action_id = raw["action_id"]
+    action_data = _frozen(raw["action_data"], tagged)
+    start = raw["start"]
+    duration = raw["duration"]
+    if not tagged and "status" not in raw:
+        closed_idle = (
+            action_id == core.idle.name
+            and type(duration) is int
+            and duration == 0
+        )
+        status = (
+            core.ActionStatus.FINISHED
+            if closed_idle
+            else core.ActionStatus.IN_PROGRESS
+        )
+        interrupted_at = None
+        end_settled = closed_idle
+    else:
+        raw_status = raw["status"]
+        if type(raw_status) is not str:
+            raise TypeError(f"{raw_status!r} is not an ActionStatus str")
+        status = core.ActionStatus(raw_status)
+        interrupted_at = raw["interrupted_at"]
+        end_settled = raw["end_settled"]
+    return core.Action(
+        who,
+        action_id,
+        action_data,
+        start,
+        duration,
+        status=status,
+        interrupted_at=interrupted_at,
+        end_settled=end_settled,
+    )
+
+
 def encode(game: core.GameState) -> dict[str, Any]:
     """
     把 GameState 编码为存档用的 JSON 对象（不含 head）
@@ -160,14 +227,7 @@ def encode(game: core.GameState) -> dict[str, Any]:
         "clock": game.clock,
         "characters": {
             who: {
-                "action": {
-                    "action_id": game.characters[who].action.action_id,
-                    "action_data": _plain(
-                        game.characters[who].action.action_data
-                    ),
-                    "start": game.characters[who].action.start,
-                    "duration": game.characters[who].action.duration,
-                },
+                "action": _encode_action(game.characters[who].action),
                 "data": _plain(game.characters[who].data),
             }
             for who in sorted(game.characters)
@@ -192,13 +252,7 @@ def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
     characters_mut = core.EMPTY_CHARACTERS.mutate()
     for who, c in data["characters"].items():
         characters_mut[who] = core.Character(
-            core.Action(
-                who,
-                c["action"]["action_id"],
-                _frozen(c["action"]["action_data"], tagged),
-                c["action"]["start"],
-                c["action"]["duration"],
-            ),
+            _decode_action(who, c["action"], tagged),
             _frozen_data(c["data"], tagged),
         )
     raw_data = data["data"]
@@ -286,7 +340,7 @@ def _upgraded(
         version += 1
     try:
         return decode(data, tagged=True), version
-    except (KeyError, TypeError, AttributeError):
+    except (KeyError, TypeError, AttributeError, ValueError):
         raise index.SaveRefused(f"存档 {save_id} 的状态损坏") from None
 
 
