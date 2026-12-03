@@ -8,8 +8,8 @@
 它整值替换，值没变时不写。
 """
 
-from collections.abc import Mapping, Sequence
-from typing import Any, Literal, TypedDict, cast
+from collections.abc import Mapping
+from typing import Any, TypedDict, cast
 
 from Script.Core.num import Num
 from Script.Kernel import core
@@ -20,12 +20,6 @@ KEY = "body.needs"
 """ 生理需求在角色数据里的键 """
 NOISE = "needs.sleep_noise"
 """ 睡中被吵醒、还没结算的角色的全局键 """
-
-type BatchOp = (
-    tuple[Literal["add"], str, Num, Num | None, Num | None]
-    | tuple[Literal["set"], str, Num]
-)
-""" 批量需求操作的单项：("add", stat, by, max, min) 或 ("set", stat, value) """
 
 
 class Needs(TypedDict):
@@ -80,53 +74,29 @@ DEFAULT: Needs = {
 """ 角色没有 body.needs 时读到的值 """
 
 
-def _apply_add(
-    values: dict[str, Num],
-    stat: str,
-    by: Num,
-    hi: Num | None,
-    lo: Num | None,
-) -> None:
-    """对需求字典中的单项执行增量累加与上下限夹紧"""
-    value = values[stat] + by
-    if hi is not None:
-        value = min(value, hi)
-    if lo is not None:
-        value = max(value, lo)
-    values[stat] = value
-
-
 def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     """
     一次操作。add 给 stat 加 by，再按给出的 max、min 夹住，值与类型同 min(x + by, max)、max(x + by, min)。
-    set 把给出的各项换成新值，batch 按顺序一次性套用一组 add 或 set，别的项不变。
+    set 把给出的各项换成新值，别的项不变。
     Keyword arguments:
     old -- 当前的需求
-    op -- "add"、"set" 或 "batch"，别的名字报 ValueError
-    operand -- add 时为 {"stat", "by", 可选的 "max" 与 "min"}，set 时为 {需求项: 新值}，batch 时为 BatchOp 序列
+    op -- "add" 或 "set"，别的名字报 ValueError
+    operand -- add 时为 {"stat", "by", 可选的 "max" 与 "min"}，set 时为 {需求项: 新值}
     Return arguments:
     JSON -- 新的需求
     """
     values = dict(cast(Mapping[str, Num], old))
+    args = cast(Mapping[str, Num], operand)
     if op == "set":
-        values.update(cast(Mapping[str, Num], operand))
+        values.update(args)
     elif op == "add":
-        args = cast(Mapping[str, Num], operand)
-        _apply_add(
-            values,
-            str(args["stat"]),
-            args["by"],
-            args.get("max"),
-            args.get("min"),
-        )
-    elif op == "batch":
-        for entry in cast(Sequence[BatchOp], operand):
-            if entry[0] == "set":
-                values[entry[1]] = entry[2]
-            elif entry[0] == "add":
-                _apply_add(values, entry[1], entry[2], entry[3], entry[4])
-            else:
-                raise ValueError(f"{KEY} batch has no op {entry[0]}")
+        stat = str(args["stat"])
+        value = values[stat] + args["by"]
+        if "max" in args:
+            value = min(value, args["max"])
+        if "min" in args:
+            value = max(value, args["min"])
+        values[stat] = value
     else:
         raise ValueError(f"{KEY} has no op {op}")
     return cast(core.JSON, values)
@@ -202,31 +172,6 @@ def set(cid: int, **values: Num) -> None:
     if not values:
         return
     working.change(str(cid), KEY, "set", cast(core.JSON, values))
-
-
-def batch(cid: int, ops: Sequence[BatchOp]) -> None:
-    """
-    把一组需求增量或赋值合并成一次操作记进当前缓冲区，跳过无上下限的整数零增量
-    Keyword arguments:
-    cid -- 角色id
-    ops -- BatchOp 序列
-    """
-    if not ops:
-        return
-    kept = tuple(
-        op
-        for op in ops
-        if not (
-            op[0] == "add"
-            and type(op[2]) is int
-            and op[2] == 0
-            and op[3] is None
-            and op[4] is None
-        )
-    )
-    if not kept:
-        return
-    working.change(str(cid), KEY, "batch", cast(core.JSON, kept))
 
 
 def noise_woken() -> dict[int, int]:

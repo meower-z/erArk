@@ -1,4 +1,4 @@
-"""连续时间结算的需求增量计算与批量暂存：疲劳、休息、睡眠、精液吸收与玩家技艺理智消耗"""
+"""连续时间结算的需求增量计算与批量暂存：疲劳、饥饿、休息、睡眠、精液吸收与玩家技艺理智消耗"""
 
 import random
 from fractions import Fraction
@@ -115,6 +115,7 @@ def settle_tired_into(
     true_add_time: int,
     orig: needs.Needs,
     updates: dict[str, num.Num],
+    rate: Fraction,
 ) -> None:
     """
     计算醒着时的疲劳增量并暂存到 updates 中
@@ -123,11 +124,12 @@ def settle_tired_into(
     true_add_time -- 实际行动时间（分钟）
     orig -- 结算前需求快照
     updates -- 待提交的需求更新表
+    rate -- 每分钟基础疲劳速率
     """
     if not handle_premise.handle_time_stop_off(character_id):
         return
-    tn, td = (11, 60) if character_id == 0 else (7, 72)
-    tn *= true_add_time
+    tn = rate.numerator * true_add_time
+    td = rate.denominator
     if handle_premise.handle_aromatherapy_flag_8(character_id):
         tn *= 4
         td *= 5
@@ -145,6 +147,42 @@ def settle_tired_into(
             td *= 10
     new_tired = num.add_rational(orig["tired"], tn, td, hi=160)
     stage_need(updates, orig["tired"], "tired", new_tired)
+
+
+def settle_hunger_into(
+    orig: needs.Needs,
+    true_add_time: int,
+    updates: dict[str, num.Num],
+    rate: Fraction,
+) -> None:
+    """
+    计算饥饿度增量并暂存到 updates 中
+    Keyword arguments:
+    orig -- 结算前需求快照
+    true_add_time -- 实际行动时间（分钟）
+    updates -- 待提交的需求更新表
+    rate -- 体力气力全满时每分钟的饥饿速率
+    """
+    cur_hit = updates.get("hit", orig["hit"])
+    cur_mana = updates.get("mana", orig["mana"])
+    hit_max = orig["hit_max"]
+    mana_max = orig["mana_max"]
+    hit_w = num.whole(cur_hit)
+    mana_w = num.whole(cur_mana)
+    pct = random.randint(80, 120)
+    h_num, h_den = (
+        (1, 1) if hit_w == hit_max else (2 * hit_max - hit_w, hit_max)
+    )
+    m_num, m_den = (
+        (1, 1) if mana_w == mana_max else (2 * mana_max - mana_w, mana_max)
+    )
+    new_hunger = num.add_rational(
+        orig["hunger"],
+        true_add_time * rate.numerator * pct * h_num * m_num,
+        rate.denominator * 100 * h_den * m_den,
+        hi=240,
+    )
+    stage_need(updates, orig["hunger"], "hunger", new_hunger)
 
 
 def settle_rest_into(

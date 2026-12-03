@@ -127,7 +127,14 @@ def character_aotu_change_value(
         ):
             orig = needs.of(character_id)
     else:
-        _rt_needs.settle_tired_into(character_id, true_add_time, orig, updates)
+        tired_rate = (
+            TIRED_PER_MINUTE_PLAYER
+            if character_id == 0
+            else TIRED_PER_MINUTE_NPC
+        )
+        _rt_needs.settle_tired_into(
+            character_id, true_add_time, orig, updates, tired_rate
+        )
         if now_behavior_id == constant.Behavior.REST:
             _rt_needs.settle_rest_into(
                 character_id, true_add_time, orig, updates
@@ -137,30 +144,16 @@ def character_aotu_change_value(
         pct = random.randint(80, 120)
         diff11 = playthrough.setting(playthrough.DIFFICULTY, 11)
         new_urine = num.add_rational(
-            orig["urine"], true_add_time * pct * diff11, 250, hi=300
+            orig["urine"],
+            true_add_time * URINE_PER_MINUTE.numerator * pct * diff11,
+            URINE_PER_MINUTE.denominator * 200,
+            hi=300,
         )
         _rt_needs.stage_need(updates, orig["urine"], "urine", new_urine)
 
-    cur_hit = updates.get("hit", orig["hit"])
-    cur_mana = updates.get("mana", orig["mana"])
-    hit_max = orig["hit_max"]
-    mana_max = orig["mana_max"]
-    hit_w = num.whole(cur_hit)
-    mana_w = num.whole(cur_mana)
-    pct = random.randint(80, 120)
-    h_num, h_den = (
-        (1, 1) if hit_w == hit_max else (2 * hit_max - hit_w, hit_max)
+    _rt_needs.settle_hunger_into(
+        orig, true_add_time, updates, HUNGER_PER_MINUTE
     )
-    m_num, m_den = (
-        (1, 1) if mana_w == mana_max else (2 * mana_max - mana_w, mana_max)
-    )
-    new_hunger = num.add_rational(
-        orig["hunger"],
-        true_add_time * 3 * pct * h_num * m_num,
-        400 * h_den * m_den,
-        hi=240,
-    )
-    _rt_needs.stage_need(updates, orig["hunger"], "hunger", new_hunger)
 
     if orig["drunk"] > 0:
         if updates:
@@ -202,9 +195,11 @@ def character_aotu_change_value(
             )
         if abilities.talent(character_id)[27]:
             pct = random.randint(80, 120)
-            milk_max = pregnancy.milk_max(character_id)
             new_milk = num.add_rational(
-                orig["milk"], true_add_time * 3 * pct, 800, hi=milk_max
+                orig["milk"],
+                true_add_time * MILK_PER_MINUTE.numerator * pct,
+                MILK_PER_MINUTE.denominator * 100,
+                hi=pregnancy.milk_max(character_id),
             )
             _rt_needs.stage_need(updates, orig["milk"], "milk", new_milk)
         if updates:
@@ -412,7 +407,12 @@ def settle_tired(character_id: int, true_add_time: int) -> None:
         return
     orig = needs.of(character_id)
     updates: dict[str, num.Num] = {}
-    _rt_needs.settle_tired_into(character_id, true_add_time, orig, updates)
+    tired_rate = (
+        TIRED_PER_MINUTE_PLAYER if character_id == 0 else TIRED_PER_MINUTE_NPC
+    )
+    _rt_needs.settle_tired_into(
+        character_id, true_add_time, orig, updates, tired_rate
+    )
     if updates:
         needs.set(character_id, **updates)
 

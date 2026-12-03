@@ -124,14 +124,10 @@ def tick_one(who: int) -> None:
         if character_data is not None:
             now_behavior = activity.behavior(character_data.cid)
             if game_time.minutes(now_behavior.start_time) == game.clock:
-                if now_behavior.duration > 0:
-                    _settle(who, game.clock, game.clock + now_behavior.duration)
-                    _wake_the_woken()
+                _settle(who, game.clock, game.clock + now_behavior.duration)
+                _wake_the_woken()
                 return
-    since = _ticked(game)
-    if since >= game.clock:
-        return
-    _settle(who, since, game.clock)
+    _settle(who, _ticked(game), game.clock)
     _wake_the_woken()
 
 

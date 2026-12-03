@@ -2,7 +2,7 @@
 连续时间结算的整数时钟、有理数累加、批量需求提交与零时长跳过回归测试
 ====================================================================
 验证整数有理数累加与 Fraction 运算的值与类型等价、跨午夜与跨季时间换算等价、
-needs.batch 夹紧与零增量跳过语义，以及零时长 tick_one 跳过与触发器读追踪不变。
+需求空写入跳过，以及零时长 tick_one 跳过数值结算与触发器读追踪不变。
 """
 
 import datetime
@@ -197,41 +197,11 @@ class CalendarIntegerParityTest(FastTestCase):
 class BatchedNeedsAndZeroElapsedTest(FastTestCase):
     """需求批量写入等价性、零增量跳过与零时长 tick_one 跳过"""
 
-    def test_needs_batch_parity_and_noop_skip(self) -> None:
-        """needs.batch 与逐次 add/set 产生完全相同结果，空批次与整数零增量不产生写入"""
+    def test_needs_noop_writes_skip(self) -> None:
+        """整数零增量 add 与空 set 不向缓冲区写入操作"""
         self.world.chara(0, "博士")
         npc = self.world.chara(1, "干员")
-        ops: tuple[needs.BatchOp, ...] = (
-            ("add", "tired", Fraction(35, 72), 160, None),
-            ("add", "urine", Fraction(12, 5), 300, None),
-            ("add", "hunger", Fraction(15, 4), 240, None),
-            ("set", "sleep", Fraction(5, 2)),
-            ("add", "sleep", Fraction(-10, 1), 100, 0),
-        )
-        with working.based_on(core.state()) as seq_buf:
-            needs.add(npc.cid, "tired", Fraction(35, 72), max=160)
-            needs.add(npc.cid, "urine", Fraction(12, 5), max=300)
-            needs.add(npc.cid, "hunger", Fraction(15, 4), max=240)
-            needs.set(npc.cid, sleep=Fraction(5, 2))
-            needs.add(npc.cid, "sleep", Fraction(-10, 1), max=100, min=0)
-            seq_val = dict(needs.of(npc.cid))
-            self.assertEqual(
-                len(seq_buf.pending[(str(npc.cid), needs.KEY)].ops), 5
-            )
-
-        with working.based_on(core.state()) as batch_buf:
-            needs.batch(npc.cid, ops)
-            batch_val = dict(needs.of(npc.cid))
-            self.assertEqual(
-                len(batch_buf.pending[(str(npc.cid), needs.KEY)].ops), 1
-            )
-        self.assertEqual(batch_val, seq_val)
-        for key in seq_val:
-            self.assertIs(type(batch_val[key]), type(seq_val[key]))
-
         with working.based_on(core.state()) as noop_buf:
-            needs.batch(npc.cid, ())
-            needs.batch(npc.cid, (("add", "tired", 0, None, None),))
             needs.add(npc.cid, "tired", 0)
             needs.set(npc.cid)
             self.assertNotIn((str(npc.cid), needs.KEY), noop_buf.pending)
