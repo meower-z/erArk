@@ -237,22 +237,23 @@ def add_instruct(
         if actual_sub_type is None:
             actual_sub_type = 0
 
+        # 注册指令处理函数
         constant.handle_instruct_data[instruct_id] = return_wrapper
-        constant.instruct_premise_data[instruct_id] = (
-            constant.premise_compile.compile_premises(actual_premise_set)
-        )
+        constant.instruct_premise_data[instruct_id] = actual_premise_set
         constant.instruct_type_data.setdefault(actual_instruct_type, set())
         constant.instruct_type_data[actual_instruct_type].add(instruct_id)
         constant.behavior_id_to_instruct_id[actual_behavior_id] = instruct_id
         constant.instruct_sub_type_data[instruct_id] = actual_sub_type
         constant.handle_instruct_name_data[instruct_id] = actual_name
 
+        # 注册ID映射（从 CSV 中读取 cid）
         if csv_config:
             cid = getattr(csv_config, "cid", None)
             if cid is not None:
                 constant.instruct_id_to_cid[instruct_id] = cid
                 constant.cid_to_instruct_id[cid] = instruct_id
 
+        # print(f"debug 添加指令处理 instruct_id:{instruct_id} name:{actual_name}")
         return return_wrapper
 
     return decorator

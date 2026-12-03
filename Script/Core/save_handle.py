@@ -915,7 +915,7 @@ def update_map(loaded_dict: dict[str, Any]) -> int:
         if old is None:
             update_count += 1
             continue
-        update_count += frozenset(value.scene_tag) != frozenset(old.scene_tag)
+        update_count += value.scene_tag != old.scene_tag
         update_count += value.scene_img != getattr(old, "scene_img", None)
         update_count += value.room_area != getattr(old, "room_area", None)
     # 旧存档场景表与当前 constant.scene_data 有差异时，迁移更名场景内的角色，补计缺失场景数并提示地图已更新

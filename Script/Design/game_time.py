@@ -13,7 +13,6 @@ from typing import overload
 from dateutil import relativedelta
 from Script.Core import get_text
 from Script.Config import game_config
-from Script.Design import game_calendar as _cal
 from Script.Kernel import core
 from Script.Modules.domains import activity
 
@@ -25,25 +24,41 @@ moon = ephem.Moon()
 time_zone = datetime.timezone(datetime.timedelta(hours=+8))
 
 
-SEASON_MONTH_LIST = _cal.SEASON_MONTH_LIST
+SEASON_MONTH_LIST = (3, 6, 9, 12)
 """ 游戏日历的季月：一年只有春夏秋冬 3/6/9/12 四个月，其余月份被时钟跳过 """
-SEASON_DAY = _cal.SEASON_DAY
+SEASON_DAY = 30
 """ 游戏日历每个季月固定 30 天，30 日的下一刻就是下一个季月的 1 日，不存在 31 日 """
-YEAR_DAY = _cal.YEAR_DAY
+YEAR_DAY = SEASON_DAY * len(SEASON_MONTH_LIST)
 """ 游戏一年的天数（120 天） """
-CALENDAR_ANCHOR = _cal.CALENDAR_ANCHOR
+CALENDAR_ANCHOR = datetime.datetime(2019, 3, 1)
 """ 游戏日与公历日的对齐基准（默认开局日）：星期、月相从这一天起按游戏日连续推进，开局这一天与公历一致 """
 
 
-get_play_time = _cal.get_play_time
-get_anchor_date = _cal.get_anchor_date
-MINUTES_PER_DAY = _cal.MINUTES_PER_DAY
-""" 一天的分钟数 """
-minutes = _cal.play_minutes
-next_midnight = _cal.next_midnight
-day = _cal.day
-get_season_month = _cal.season_month
-count_day_for_datetime = _cal.count_day_for_datetime
+def get_play_time(date: datetime.datetime) -> datetime.timedelta:
+    """
+    把时间换算成游戏日历上的绝对时长（游戏日序号 + 当日时刻），游戏时间的加减都按它计算
+    Keyword arguments:
+    date -- 时间（GameTime 或普通 datetime 均可）
+    Return arguments:
+    datetime.timedelta -- 游戏日历上的绝对时长；
+        不在游戏日历上的时间（被时钟跳过的非季月、季月的31日）按下一个季月的1日0时算
+    """
+    season_month = get_season_month(date.month)
+    day_index = (
+        date.year * YEAR_DAY
+        + SEASON_MONTH_LIST.index(season_month) * SEASON_DAY
+    )
+    if season_month != date.month:
+        return datetime.timedelta(days=day_index)
+    if date.day > SEASON_DAY:
+        return datetime.timedelta(days=day_index + SEASON_DAY)
+    return datetime.timedelta(
+        days=day_index + date.day - 1,
+        hours=date.hour,
+        minutes=date.minute,
+        seconds=date.second,
+        microseconds=date.microsecond,
+    )
 
 
 def to_game_time(date: datetime.datetime) -> GameTime:
@@ -54,9 +69,6 @@ def to_game_time(date: datetime.datetime) -> GameTime:
     Return arguments:
     GameTime -- 规整后的游戏时间，规则同 get_play_time
     """
-    m = _cal.exact_minute(date)
-    if m is not None:
-        return at(m)
     return GameTime.from_play_time(get_play_time(date))
 
 
@@ -101,10 +113,6 @@ class GameTime(datetime.datetime):
         GameTime -- 推进后的游戏时间
         """
         if isinstance(other, datetime.timedelta):
-            m = _cal.exact_minute(self)
-            d = _cal.exact_delta_minutes(other)
-            if m is not None and d is not None:
-                return at(m + d)
             return GameTime.from_play_time(get_play_time(self) + other)
         return NotImplemented
 
@@ -127,15 +135,8 @@ class GameTime(datetime.datetime):
         GameTime | datetime.timedelta -- 回退后的游戏时间，或经过的时长
         """
         if isinstance(other, datetime.timedelta):
-            m = _cal.exact_minute(self)
-            d = _cal.exact_delta_minutes(other)
-            if m is not None and d is not None:
-                return at(m - d)
             return GameTime.from_play_time(get_play_time(self) - other)
         if isinstance(other, datetime.datetime):
-            m1, m2 = _cal.exact_minute(self), _cal.exact_minute(other)
-            if m1 is not None and m2 is not None:
-                return datetime.timedelta(minutes=m1 - m2)
             return get_play_time(self) - get_play_time(other)
         return NotImplemented
 
@@ -148,9 +149,6 @@ class GameTime(datetime.datetime):
         datetime.timedelta -- 经过的时长
         """
         if isinstance(other, datetime.datetime):
-            m1, m2 = _cal.exact_minute(other), _cal.exact_minute(self)
-            if m1 is not None and m2 is not None:
-                return datetime.timedelta(minutes=m1 - m2)
             return get_play_time(other) - get_play_time(self)
         return NotImplemented
 
@@ -160,28 +158,96 @@ class GameTime(datetime.datetime):
         Return arguments:
         int -- 星期0~6（0为周一）
         """
-        return _cal.weekday_from_day(_cal.play_day(self))
+        return get_anchor_date(self).weekday()
 
 
-def now() -> GameTime:
+def get_anchor_date(date: datetime.datetime) -> datetime.datetime:
+    """
+    把游戏日换算成以 CALENDAR_ANCHOR 为基准、按天连续的公历日期，供星期、月相这类按天循环的推算使用
+    Keyword arguments:
+    date -- 时间
+    Return arguments:
+    datetime.datetime -- 连续的公历日期（0点）
+    """
+    return CALENDAR_ANCHOR + datetime.timedelta(
+        days=get_play_time(date).days - get_play_time(CALENDAR_ANCHOR).days
+    )
+
+
+MINUTES_PER_DAY = 24 * 60
+""" 一天的分钟数 """
+
+
+def now() -> datetime.datetime:
     """
     游戏时钟的当前时间：内核这一步开始时的时钟
     Return arguments:
-    GameTime -- 当前游戏时间
+    datetime.datetime -- 当前游戏时间
     """
     return at(core.state().clock)
 
 
-@functools.lru_cache(maxsize=512)
-def at(m: int) -> GameTime:
+def minutes(dt: datetime.datetime) -> int:
+    """
+    游戏时间换成内核时钟的分钟数
+    Keyword arguments:
+    dt -- 游戏时间
+    Return arguments:
+    int -- 游戏日历上的分钟数
+    """
+    return int(get_play_time(dt) / datetime.timedelta(minutes=1))
+
+
+def at(m: int) -> datetime.datetime:
     """
     内核时钟的分钟数换成游戏时间
     Keyword arguments:
     m -- 游戏日历上的分钟数
     Return arguments:
-    GameTime -- 那一分钟的游戏时间（GameTime）
+    datetime.datetime -- 那一分钟的游戏时间（GameTime）
     """
-    return GameTime(*_cal.decode_minutes(m))
+    return GameTime.from_play_time(datetime.timedelta(minutes=m))
+
+
+def next_midnight(m: int) -> int:
+    """
+    下一个 0 点的分钟数
+    Keyword arguments:
+    m -- 游戏日历上的分钟数
+    Return arguments:
+    int -- m 之后（不含 m）最近的 0 点
+    """
+    return (m // MINUTES_PER_DAY + 1) * MINUTES_PER_DAY
+
+
+def day(m: int) -> int:
+    """
+    分钟数所在的游戏日序号
+    Keyword arguments:
+    m -- 游戏日历上的分钟数
+    Return arguments:
+    int -- 游戏日序号
+    """
+    return m // MINUTES_PER_DAY
+
+
+def get_season_month(month: int) -> int:
+    """
+    将任意月份归并为游戏使用的四季月（3春/6夏/9秋/12冬），非季月归到其后的季月：1,2→3、4,5→6、7,8→9、10,11→12
+    Keyword arguments:
+    month -- 月份（1~12）
+    Return arguments:
+    int -- 归并后的四季月份（3/6/9/12）
+    """
+    if month in {1, 2}:
+        return 3
+    if month in {4, 5}:
+        return 6
+    if month in {7, 8}:
+        return 9
+    if month in {10, 11}:
+        return 12
+    return month
 
 
 def get_date_text(game_time_data: datetime.datetime | None = None) -> str:
@@ -273,7 +339,7 @@ def get_week_day_text() -> str:
     """
     获取星期描述文本
     """
-    week_day = _cal.weekday_from_day(core.state().clock // MINUTES_PER_DAY)
+    week_day = now().weekday()
     week_date_data = game_config.config_week_day[week_day]
     return week_date_data.name
 
@@ -298,19 +364,16 @@ def get_sub_date(
     Return arguments:
     GameTime -- 新日期
     """
-    if month == 0 and year == 0 and type(day) is int:
-        delta = day * MINUTES_PER_DAY + hour * 60 + minute
-        if old_date is None:
-            return at(core.state().clock + delta)
-        if old_date.second == 0 and old_date.microsecond == 0:
-            return at(minutes(old_date) + delta)
     if old_date is None:
         old_date = now()
+    # 普通 datetime（如占位用的默认时间）先规整成游戏时间，保证按游戏日历计算
     new_date = to_game_time(old_date)
+    # 年、月按日历推算，落进非季月时按下一个季月的1日0时算
     if month != 0 or year != 0:
         new_date = to_game_time(
             new_date + relativedelta.relativedelta(years=year, months=month)
         )
+    # 天、时、分按游戏日历推进，被跳过的非季月不计入
     return new_date + datetime.timedelta(days=day, hours=hour, minutes=minute)
 
 
@@ -368,6 +431,21 @@ def get_rand_day_for_date(
     sub_day = (end_date - start_date).days
     sub_day = random.randint(0, sub_day)
     return get_sub_date(day=sub_day, old_date=start_date)
+
+
+def count_day_for_datetime(
+    start_date: datetime.datetime,
+    end_date: datetime.datetime,
+) -> int:
+    """
+    计算两个时间之间在游戏日历上经过的天数
+    Keyword arguments:
+    start_date -- 开始时间
+    end_date -- 结束时间
+    Return arguments:
+    int -- 经过天数，结束早于开始时为负
+    """
+    return (get_play_time(end_date) - get_play_time(start_date)).days
 
 
 def count_play_day(
@@ -697,5 +775,5 @@ def get_now_semester() -> tuple:
     Return arguments:
     tuple -- (年int, 季月int)，季月取值为3/6/9/12
     """
-    year, day_in_year = divmod(core.state().clock // MINUTES_PER_DAY, YEAR_DAY)
-    return year, SEASON_MONTH_LIST[day_in_year // SEASON_DAY]
+    now_time: datetime.datetime = now()
+    return now_time.year, get_season_month(now_time.month)

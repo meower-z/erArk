@@ -291,11 +291,8 @@ def get_all_can_use_behavior_id_for_sex_assistant(
             )
             if filter_judge:
                 behavior_data = game_config.config_behavior[behavior_id]
-                behavior_tag_list = game_config.config_behavior_tags.get(
-                    behavior_id
-                )
-                if behavior_tag_list is None:
-                    behavior_tag_list = frozenset(behavior_data.tag.split("|"))
+                behavior_tag_list: str | list[str] = behavior_data.tag
+                behavior_tag_list = behavior_data.tag.split("|")
                 if behavior_data.trigger == "pl":
                     continue
                 if select_part != "" and select_part not in behavior_tag_list:
