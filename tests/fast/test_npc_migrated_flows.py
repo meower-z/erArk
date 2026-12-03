@@ -334,3 +334,15 @@ class MigratedNpcFlowsTest(FastTestCase):
         self.assertEqual(
             needs.of(AMIYA, decoded)["hit"], needs.of(AMIYA)["hit"]
         )
+
+    def test_plan_movement_player_zero_stays_on_plan_queue_without_ui_pick(
+        self,
+    ) -> None:
+        """结算中玩家 0 调用 plan_movement 不得抛 player_pick.Chosen，沿用 plan_queue。"""
+        with working.based_on(core.state()):
+            with mock.patch.object(
+                state_machines, "_movement_leg", return_value=([], 0)
+            ):
+                state_machines.plan_movement(0, list(OFFICE))
+            self.assertTrue(plan_queue.plan_has(0, constant.Behavior.WAIT))
+            self.assertEqual(working.pending_interrupts(), ("0",))

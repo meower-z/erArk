@@ -119,23 +119,21 @@ def _draw_move_intent(character_id: int, target_scene_str: str) -> None:
 
 
 def plan_movement(character_id: int, target_scene: list) -> None:
-    """
-    结算途中用的通用移动：干员将第一段移动（寻路失败时等待1分钟）写入私有目标并打断当前行动；玩家走寻路接口
-    Keyword arguments:
-    character_id -- 角色id
-    target_scene -- 寻路目标场景(在地图系统下的绝对坐标)
-    """
+    """结算途中用的通用移动：干员写入私有目标，玩家 0 沿用计划队列，均打断当前行动"""
+    move_path, move_time = _movement_leg(character_id, target_scene)
+    if move_time > 0:
+        _draw_move_intent(
+            character_id,
+            map_handle.get_map_system_path_str_for_list(target_scene),
+        )
     if character_id == 0:
-        character_move.start_player_route(target_scene)
+        character_move.plan_settlement_move(move_path, move_time, target_scene)
         return
     from Script.Modules.npc_action_choice import goals
 
-    target_scene_str = map_handle.get_map_system_path_str_for_list(target_scene)
-    move_path, move_time = _movement_leg(character_id, target_scene)
     if move_time <= 0:
         goals.set_wait(character_id, 1, target=character_id)
         return
-    _draw_move_intent(character_id, target_scene_str)
     goals.set_move(character_id, move_time, move_path, target_scene)
 
 
