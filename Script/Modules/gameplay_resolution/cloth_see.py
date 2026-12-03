@@ -43,6 +43,9 @@ def seen(cid: int) -> dict[int, bool]:
     return _seen_for(wardrobe.of(cid))
 
 
+_ORIG_SEEN = seen
+
+
 @core.input_hook(core.apply_effects)
 def look(effects: core.Effects) -> tuple[core.Effects]:
     """
@@ -55,8 +58,14 @@ def look(effects: core.Effects) -> tuple[core.Effects]:
     """
     cid = activity.target(0)
     if flags.get(0, "is_h") or flags.get(cid, "is_h"):
-        cloth = wardrobe.of(cid)
-        updates = _seen_for(cloth)
+        if seen is _ORIG_SEEN:
+            cloth = wardrobe.of(cid)
+            updates = _seen_for(cloth)
+        else:
+            updates = seen(cid)
+            if not updates:
+                return (effects,)
+            cloth = wardrobe.of(cid)
         if updates:
             current = cloth.cloth_see
             if any(

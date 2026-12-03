@@ -182,10 +182,8 @@ def set(cid: int, **fields: Any) -> None:
             new.pop(name, None)
         else:
             new[name] = cast(core.JSON, val)
-    if dict(stored) != new or any(
-        type(stored.get(k)) is not type(v) for k, v in new.items()
-    ):
-        working.put(str(cid), KEY, cast(core.JSON, new))
+    if not dirty_codec.same_json(stored, new):
+        working.put(str(cid), KEY, cast(core.JSON, dirty_codec.canonical(new)))
 
 
 @contextmanager
@@ -235,7 +233,7 @@ def clean_locker_semen(cid: int) -> None:
     new.pop("cloth_locker_semen", None)
     if need_init:
         new["locker_init"] = True
-    working.put(str(cid), KEY, cast(core.JSON, new))
+    working.put(str(cid), KEY, cast(core.JSON, dirty_codec.canonical(new)))
 
 
 def swap_cloth_and_locker_semen(cid: int) -> None:
@@ -270,7 +268,7 @@ def swap_cloth_and_locker_semen(cid: int) -> None:
         new.pop("cloth_locker_semen", None)
     if need_init:
         new["locker_init"] = True
-    working.put(str(cid), KEY, cast(core.JSON, new))
+    working.put(str(cid), KEY, cast(core.JSON, dirty_codec.canonical(new)))
 
 
 def reset(cid: int) -> None:
@@ -351,10 +349,12 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
                     Mapping[str, core.JSON], working.get(str(cid), KEY)
                 )
                 if not stored.get("locker_init"):
+                    updated = dict(stored)
+                    updated["locker_init"] = True
                     working.put(
                         str(cid),
                         KEY,
-                        cast(core.JSON, {**stored, "locker_init": True}),
+                        cast(core.JSON, dirty_codec.canonical(updated)),
                     )
             continue
         old = attrs.pop("dirty")
@@ -379,7 +379,8 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
             if not isinstance(cls, dict) or len(cls) != cloth_len:
                 old.cloth_locker_semen = {}
         enc = dirty_codec.encode(old, exact=True)
-        if cid != 0:
+        if cid != 0 and not enc.get("locker_init"):
             enc["locker_init"] = True
+            enc = dirty_codec.canonical(enc)
         working.put(str(cid), KEY, cast(core.JSON, enc))
     return 0

@@ -1,5 +1,6 @@
 """二段结算中的高潮结算：判断高潮次数与高潮程度，处理寸止判定与寸止解放"""
 
+from contextlib import nullcontext
 import random
 from types import FunctionType
 from Script.Core import game_type, get_text
@@ -65,59 +66,14 @@ def orgasm_judge(
             and cfg.type == 0
             for sid, lv in pre_levels.items()
         )
-        if not need_extra and not can_drink_semen:
-            triggered = False
-            for orgasm, state_cfg in states.items():
-                if state_cfg.type != 0 or orgasm == 3:
-                    continue
-                val = char_status[orgasm]
-                if val > 0 and attr_calculation.get_status_level(
-                    val
-                ) > pre_levels.get(orgasm, 0):
-                    triggered = True
-                    break
-            if not triggered:
-                return
         normal_orgasm_dict: dict[int, int] = {}
         extra_orgasm_dict: dict[int, int] = {}
         un_count_orgasm_dict: dict[int, int] = {}
         drink_semen_orgasm_flag = False
-        if need_extra:
-            with h_state.editing(character_id) as hs:
-                for orgasm, state_cfg in states.items():
-                    if state_cfg.type != 0 or orgasm == 3:
-                        continue
-                    val = char_status[orgasm]
-                    now_data = (
-                        attr_calculation.get_status_level(val) if val > 0 else 0
-                    )
-                    pre_data = hs.orgasm_level[orgasm]
-                    un_count_data = 0
-                    extra_add = 0
-                    if orgasm == 21 and can_drink_semen:
-                        un_count_data = 1
-                        drink_semen_orgasm_flag = True
-                    if pre_data >= 10:
-                        hs.extra_orgasm_feel.setdefault(orgasm, 0)
-                        change_data.status_data.setdefault(orgasm, 0)
-                        hs.extra_orgasm_feel[orgasm] += int(
-                            change_data.status_data[orgasm]
-                        )
-                        now_threshold = max(
-                            1000, 20000 * (0.9 ** (pre_data - 10))
-                        )
-                        extra_add = int(
-                            hs.extra_orgasm_feel[orgasm] // now_threshold
-                        )
-                        now_data = pre_data + extra_add
-                        hs.extra_orgasm_feel[orgasm] -= int(
-                            extra_add * now_threshold
-                        )
-                        hs.extra_orgasm_count += extra_add
-                    normal_orgasm_dict[orgasm] = now_data - pre_data
-                    extra_orgasm_dict[orgasm] = extra_add
-                    un_count_orgasm_dict[orgasm] = un_count_data
-        else:
+        triggered = False
+        with (
+            h_state.editing(character_id) if need_extra else nullcontext()
+        ) as hs:
             for orgasm, state_cfg in states.items():
                 if state_cfg.type != 0 or orgasm == 3:
                     continue
@@ -125,22 +81,44 @@ def orgasm_judge(
                 now_data = (
                     attr_calculation.get_status_level(val) if val > 0 else 0
                 )
-                normal_orgasm_dict[orgasm] = now_data - pre_levels.get(
-                    orgasm, 0
-                )
-                extra_orgasm_dict[orgasm] = 0
+                pre_data = pre_levels.get(orgasm, 0)
+                un_count_data = 0
+                extra_add = 0
                 if orgasm == 21 and can_drink_semen:
-                    un_count_orgasm_dict[orgasm] = 1
+                    un_count_data = 1
                     drink_semen_orgasm_flag = True
-                else:
-                    un_count_orgasm_dict[orgasm] = 0
-        orgasm_settle_in_second_behavior(
-            character_id,
-            change_data,
-            normal_orgasm_dict,
-            extra_orgasm_dict,
-            un_count_orgasm_dict,
-        )
+                if hs is not None and pre_data >= 10:
+                    hs.extra_orgasm_feel.setdefault(orgasm, 0)
+                    change_data.status_data.setdefault(orgasm, 0)
+                    hs.extra_orgasm_feel[orgasm] += int(
+                        change_data.status_data[orgasm]
+                    )
+                    now_threshold = max(1000, 20000 * (0.9 ** (pre_data - 10)))
+                    extra_add = int(
+                        hs.extra_orgasm_feel[orgasm] // now_threshold
+                    )
+                    now_data = pre_data + extra_add
+                    hs.extra_orgasm_feel[orgasm] -= int(
+                        extra_add * now_threshold
+                    )
+                    hs.extra_orgasm_count += extra_add
+                delta = now_data - pre_data
+                if delta != 0:
+                    normal_orgasm_dict[orgasm] = delta
+                if extra_add != 0:
+                    extra_orgasm_dict[orgasm] = extra_add
+                if un_count_data != 0:
+                    un_count_orgasm_dict[orgasm] = un_count_data
+                if delta > 0 or extra_add > 0 or un_count_data > 0:
+                    triggered = True
+        if triggered:
+            orgasm_settle_in_second_behavior(
+                character_id,
+                change_data,
+                normal_orgasm_dict,
+                extra_orgasm_dict,
+                un_count_orgasm_dict,
+            )
         if drink_semen_orgasm_flag:
             h_state.set(character_id, shoot_position_body=-1)
 
