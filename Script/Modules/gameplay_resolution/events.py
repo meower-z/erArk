@@ -44,12 +44,16 @@ def _first_npc(
     if not time_hooks.clock_settled(game) or modes.time_stop(game):
         return None
     best: str | None = None
+    best_cid: int | None = None
     for who in game.characters:
-        if who == actions.PLAYER or (best is not None and who >= best):
+        if who == actions.PLAYER:
             continue
         cid = int(who)
+        if best_cid is not None and cid >= best_cid:
+            continue
         if not activity.dead(cid, game) and holds(cid):
             best = who
+            best_cid = cid
     return best
 
 

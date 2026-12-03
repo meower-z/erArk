@@ -25,6 +25,7 @@ from immutables import MapMutation
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution.working_values import (
     EMPTY_OFFSTAGE as _EMPTY_OFFSTAGE,
+    ensure_empty_offstage as _ensure_empty_offstage,
     finish_offstage as _finish_offstage,
     frozen as _frozen,
     merge_character_data as _merge_character_data,
@@ -184,7 +185,7 @@ class _Buffer:
                 data = (
                     pending_mut.finish()
                     if pending_mut is not None
-                    else offstage[e.who]
+                    else core.frozen_data(offstage[e.who])
                 )
                 offstage.pop(e.who, None)
                 moved.add(e.who)
@@ -478,9 +479,10 @@ def reconcile(game: core.GameState) -> core.GameState:
     """
     from Script.Modules.domains import identity
 
-    raw = _offstage_map(core.value(game, None, OFFSTAGE))
+    stored = core.value(game, None, OFFSTAGE)
+    raw = _offstage_map(stored)
     if not raw:
-        return game
+        return _ensure_empty_offstage(game, OFFSTAGE, stored)
     batch = core.StateBatch(game)
     offstage_mut = _EMPTY_OFFSTAGE.mutate()
     for who, data in raw.items():
@@ -491,6 +493,6 @@ def reconcile(game: core.GameState) -> core.GameState:
             for key, value in data.items():
                 batch.set_value(who, key, value)
         elif identity.exists(int(who), game):
-            offstage_mut[who] = data
+            offstage_mut[who] = core.frozen_data(data)
     batch.set_value(None, OFFSTAGE, offstage_mut.finish())
     return batch.finish()

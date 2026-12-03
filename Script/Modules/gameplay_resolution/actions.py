@@ -120,16 +120,21 @@ def _target_left_when(game: core.GameState) -> str | None:
     from Script.Design import character_behavior
 
     best: str | None = None
+    best_cid: int | None = None
     for who, character in game.characters.items():
-        if who == PLAYER or (best is not None and who >= best):
+        if who == PLAYER:
+            continue
+        cid = int(who)
+        if best_cid is not None and cid >= best_cid:
             continue
         act = character.action
         if (
             core.has_end(act)
             and act.start + act.duration > game.clock
-            and character_behavior.target_left(int(who), game)
+            and character_behavior.target_left(cid, game)
         ):
             best = who
+            best_cid = cid
     return best
 
 

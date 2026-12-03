@@ -24,15 +24,10 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import Any
 
-from immutables import Map
-
 from Script.Config import normal_config
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.save_load import index, upgrade
-
-OFFSTAGE_KEY = "roster.offstage"
-""" 离场角色数据在全局数据中的键名 """
 
 LEGACY_FILE = "2"
 """ 旧存档（版本 1 至 27）的内核状态文件名 """
@@ -130,13 +125,7 @@ def _frozen_data(value: object, tagged: bool) -> core.StateData:
         raise TypeError(f"{value!r} is not a JSON object")
     mut = core.EMPTY_DATA.mutate()
     for k, v in value.items():
-        if k == OFFSTAGE_KEY and isinstance(v, dict):
-            off_mut: Any = Map().mutate()
-            for who, entry in v.items():
-                off_mut[who] = _frozen_data(entry, tagged)
-            mut[k] = off_mut.finish()
-        else:
-            mut[k] = _frozen(v, tagged)
+        mut[k] = _frozen(v, tagged)
     return mut.finish()
 
 

@@ -40,6 +40,23 @@ def offstage_map(raw: core.JSON) -> Map[str, core.StateData]:
     return mut.finish()
 
 
+def ensure_empty_offstage(
+    game: core.GameState, key: str, stored: core.JSON
+) -> core.GameState:
+    """
+    空离场表仍为非持久化映射时归一化为空 Map，已是 None 或 Map 时原样返回
+    Keyword arguments:
+    game -- 当前 GameState
+    key -- 离场表在全局数据中的键名
+    stored -- 当前存储的离场表值
+    Return arguments:
+    core.GameState -- 归一化后的 GameState
+    """
+    if stored is None or type(stored) is Map:
+        return game
+    return core.with_value(game, None, key, EMPTY_OFFSTAGE)
+
+
 def merge_character_data(
     base: core.StateData, updates: Iterable[tuple[str, core.JSON]]
 ) -> core.StateData:
@@ -76,7 +93,12 @@ def park_pending(
     for who, key, val in items:
         mut = parked.get(who)
         if mut is None:
-            mut = base.get(who, core.EMPTY_DATA).mutate()
+            existing = base.get(who, core.EMPTY_DATA)
+            mut = (
+                existing.mutate()
+                if type(existing) is Map
+                else core.frozen_data(existing).mutate()
+            )
             parked[who] = mut
         mut[key] = val
     return parked
@@ -151,6 +173,8 @@ def frozen(value: core.JSON) -> core.JSON:
         return MappingProxyType({k: frozen(v) for k, v in value.items()})
     if isinstance(value, tuple | list):
         return tuple(v if type(v) in _ATOMS else frozen(v) for v in value)
+    if isinstance(value, bool | int | float | Fraction | str):
+        return value
     raise TypeError(f"{value!r} is not JSON")
 
 

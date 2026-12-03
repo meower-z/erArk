@@ -189,7 +189,7 @@ class CharaFlagsPlayerTest(FastTestCase):
         raw_text = json.dumps(encoded, ensure_ascii=False)
         self.assertIn('"$frac"', raw_text)
         decoded = kernel_state.decode(json.loads(raw_text), True)
-        self.assertEqual(decoded, core.state())
+        self.assertEqual(working.reconcile(decoded), core.state())
         back_val = player_ability.get(0, "today_sanity_point_cost", decoded)
         self.assertIs(type(back_val), Fraction)
         self.assertEqual(back_val, Fraction(1, 3))

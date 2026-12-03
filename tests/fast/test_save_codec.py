@@ -162,7 +162,7 @@ class SaveCodecTest(FastTestCase):
         player = loaded.characters["0"].data["body.needs"]
         offstage = loaded.data["roster.offstage"]
         assert isinstance(player, MappingProxyType)
-        assert isinstance(offstage, Map)
+        assert isinstance(offstage, MappingProxyType)
         self.assertEqual(
             dict(player),
             {**added, "tired": BIG, "urine": Fraction(3, 1), "hunger": 12},
@@ -171,3 +171,18 @@ class SaveCodecTest(FastTestCase):
             dict(offstage["7"]["body.needs"]),
             {**added, "tired": 3, "hunger": Fraction(5, 2)},
         )
+
+    def test_character_field_named_offstage_round_trips(self) -> None:
+        """角色数据里出现名为 roster.offstage 且值为普通映射的字段时，存读档完整往返不抛错"""
+        saved = core.with_value(
+            state({}), "0", "roster.offstage", {"note": "kept"}
+        )
+        core.reset_state(saved)
+        self.write()
+        loaded, version = kernel_state.read(SAVE_ID)
+        self.assertEqual(version, upgrade.CURRENT)
+        self.assertEqual(loaded, saved)
+        assert loaded is not None
+        field = loaded.characters["0"].data["roster.offstage"]
+        self.assertIsInstance(field, MappingProxyType)
+        self.assertEqual(dict(field), {"note": "kept"})
