@@ -91,19 +91,23 @@ def _settle(character_id: int, since: int, until: int | None = None) -> bool:
         return False
     from Script.Settle import realtime_settle
 
-    now = game_time.now() if until is None else game_time.at(until)
-    realtime_settle.character_aotu_change_value(
-        character_id, now, game_time.at(since)
-    )
+    until_min = core.state().clock if until is None else until
+    if until_min > since:
+        realtime_settle.character_aotu_change_value(
+            character_id, game_time.at(until_min), game_time.at(since)
+        )
     realtime_settle.change_character_persistent_state(character_id)
     return True
 
 
 def _wake_the_woken() -> None:
     """时间结算里被吵醒的角色（needs.sleep_noise）在这一步醒来：按角色id依次结算，取出各自的记录"""
+    woken = needs.noise_woken()
+    if not woken:
+        return
     from Script.Design import handle_npc_ai_in_h
 
-    for cid in sorted(needs.noise_woken()):
+    for cid in sorted(woken):
         handle_npc_ai_in_h.wake_by_noise(needs.take_woken(cid), cid)
 
 
@@ -115,21 +119,19 @@ def tick_one(who: int) -> None:
     who -- 角色id
     """
     game = core.state()
-    character_data = identity.get(who)
-    if (
-        who == 0
-        and modes.time_stop()
-        and character_data is not None
-        and game_time.minutes(activity.behavior(character_data.cid).start_time)
-        == game.clock
-    ):
-        _settle(
-            who,
-            game.clock,
-            game.clock + activity.behavior(character_data.cid).duration,
-        )
-    else:
-        _settle(who, _ticked(game))
+    if who == 0 and modes.time_stop():
+        character_data = identity.get(who)
+        if character_data is not None:
+            now_behavior = activity.behavior(character_data.cid)
+            if game_time.minutes(now_behavior.start_time) == game.clock:
+                if now_behavior.duration > 0:
+                    _settle(who, game.clock, game.clock + now_behavior.duration)
+                    _wake_the_woken()
+                return
+    since = _ticked(game)
+    if since >= game.clock:
+        return
+    _settle(who, since, game.clock)
     _wake_the_woken()
 
 
@@ -165,18 +167,19 @@ def tick(_due: bool) -> core.Effects:
     from Script.Design import handle_npc_ai
     from Script.System.Field_Commission_System import field_commission_function
 
+    clock = game.clock
     stops: list[core.Effect] = []
     for key in sorted(game.characters, key=int):
         character_id = int(key)
         if (
-            _settle(character_id, since)
+            _settle(character_id, since, clock)
             and character_id
             and handle_npc_ai.early_end(character_id)
         ):
             stops.append(core.Interrupt(key))
     field_commission_function.update_field_commission()
     _wake_the_woken()
-    return (*stops, core.StateChange(None, TICKED, since, game.clock))
+    return (*stops, core.StateChange(None, TICKED, since, clock))
 
 
 def _new_day_due(game: core.GameState) -> int | None:
