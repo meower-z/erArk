@@ -16,6 +16,34 @@ from Script.Kernel import core
 MAPS = frozenset((dict, MappingProxyType))
 """ 编解码与比对时跳过 Mapping 抽象基类检查的映射类型 """
 
+FIELD_ORDER: tuple[str, ...] = (
+    "body_semen",
+    "cloth_semen",
+    "cloth_locker_semen",
+    "locker_init",
+    "body_semen_in_unconscious",
+    "cloth_semen_in_unconscious",
+    "a_clean",
+    "enema_capacity",
+    "semen_flow",
+    "penis_dirty_dict",
+    "absorbed_total_semen",
+    "condom_decoration",
+)
+""" 编码输出的规范字段顺序 """
+
+
+def canonical(data: Mapping[str, core.JSON]) -> dict[str, core.JSON]:
+    """按 FIELD_ORDER 重排稀疏污浊字典键序，未知键保留在末尾"""
+    out: dict[str, core.JSON] = {
+        key: data[key] for key in FIELD_ORDER if key in data
+    }
+    if len(out) < len(data):
+        for key, val in data.items():
+            if key not in out:
+                out[key] = val
+    return out
+
 
 def is_mapping(value: object) -> TypeGuard[Mapping[Any, Any]]:
     """快速判断对象是否为映射，常见映射类型跳过 Mapping 抽象基类检查"""
