@@ -12,6 +12,7 @@ from types import ModuleType
 from typing import Any, Literal, NoReturn, cast
 
 from Script.Kernel.hooks import HookTable, IndexedHooks
+from Script.Kernel.scheduler import ActionScheduler, run_rule_tracked
 from Script.Kernel.state import (
     EMPTY_CHARACTERS as EMPTY_CHARACTERS,
     EMPTY_DATA as EMPTY_DATA,
@@ -97,6 +98,7 @@ class _RunContext:
     dead: list[tuple[object, ...]] = field(default_factory=list)
     sub: int = 0
     unsettled: int = 0
+    scheduler: ActionScheduler = field(default_factory=ActionScheduler)
 
 
 class DroppedChanges(RuntimeError):
@@ -340,10 +342,6 @@ def in_settlement() -> bool:
     return _context.phase == "settle"
 
 
-def _end(act: Action) -> int:
-    return act.start + act.duration
-
-
 class Start(HookOnly[Action, Effects]):
     """行动的句柄：钩子点的参数是行动，结果是行动开始时的效果"""
 
@@ -414,6 +412,7 @@ def action_end(start: Start) -> Callable[[Callable[[Action], Effects]], End]:
             raise RuntimeError(f"{start.name} already has an end")
         hook_only(f"{start.name}.end")(fn)
         _ends.add(start.name)
+        _context.scheduler.invalidate()
         return End(f"{start.name}.end")
 
     return register
@@ -455,6 +454,12 @@ def pick_next_action(who: str) -> Action:
     return new_action(idle, who, 1)
 
 
+def _set_action(who: str, act: Action) -> None:
+    before = _context.state
+    _context.state = with_action(before, who, act)
+    _context.scheduler.on_action_change(before, _context.state, who, act, _ends)
+
+
 @hook_only("kernel.StartAction")
 def start_action(act: Action) -> Effects:
     """
@@ -468,7 +473,7 @@ def start_action(act: Action) -> Effects:
     if act.action_id not in _actions:
         raise RuntimeError(f"{act.action_id} is not a registered action")
     act = _frozen_action(replace(act, start=_context.state.clock))
-    _context.state = with_action(_context.state, act.who, act)
+    _set_action(act.who, act)
     return cast(Effects, _send(act.action_id, (act,)))
 
 
@@ -520,10 +525,14 @@ def rule(key: str) -> Callable[[Rule], HookOnly[GameState, Change, GameState]]:
     return register
 
 
-def _round(game: GameState, effects: Effects) -> GameState:
+def _round_tracked(
+    game: GameState, effects: Effects, track: bool = False
+) -> tuple[GameState, set[str], bool]:
     if not effects:
-        return game
+        return game, set(), False
     batch = StateBatch(game)
+    touched: set[str] = set()
+    needs_rebuild = False
     for e in effects:
         if isinstance(e, StateChange):
             if e.key in _owners:
@@ -536,21 +545,28 @@ def _round(game: GameState, effects: Effects) -> GameState:
             if e.key not in _owners:
                 raise RuntimeError(f"{e.key} has no owner's rule")
             game = batch.finish()
-            new = _send(f"apply {e.key}", (game, e))
+            track_rule = track and not needs_rebuild
+            new, rebuilt = run_rule_tracked(
+                game, _send, f"apply {e.key}", (game, e), track_rule
+            )
             if not isinstance(new, GameState):
                 raise RuntimeError(f"{e.key}'s rule returned {new!r}")
+            needs_rebuild = needs_rebuild or rebuilt
             game = new
             batch = StateBatch(game)
         elif isinstance(e, Interrupt):
             act = batch.action_of(e.who)
             end = min(act.duration, game.clock - act.start)
             batch.set_action(e.who, replace(act, duration=end))
+            touched.add(e.who)
         elif isinstance(e, AddCharacter):
             act = Action(e.who, idle.name, None, game.clock, 0)
             batch.add_character(e.who, act, e.data)
+            touched.add(e.who)
         elif isinstance(e, RemoveCharacter):
             batch.remove_character(e.who)
-    return batch.finish()
+            touched.add(e.who)
+    return batch.finish(), touched, needs_rebuild
 
 
 def preview(game: GameState, effects: Effects) -> GameState:
@@ -562,7 +578,7 @@ def preview(game: GameState, effects: Effects) -> GameState:
     Return arguments:
     GameState -- 应用后的状态
     """
-    return _round(game, effects)
+    return _round_tracked(game, effects)[0]
 
 
 @hook_only("kernel.ApplyEffects")
@@ -574,7 +590,10 @@ def apply_effects(effects: Effects) -> bool:
     Return arguments:
     bool -- 本体返回 True
     """
-    _context.state = _round(_context.state, effects)
+    before = _context.state
+    after, touched, needs_rebuild = _round_tracked(before, effects, track=True)
+    _context.state = after
+    _context.scheduler.apply_delta(before, after, touched, needs_rebuild, _ends)
     for e in effects:
         if isinstance(e, Notice):
             _loop_calls(e.port, *e.args)
@@ -638,6 +657,7 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
     finally:
         _context.phase = "pick" if in_pick else "idle"
     _context.state = _context.boundary = game
+    _context.scheduler.rebuild(game, _ends)
     _context.sub = 0
     _context.unsettled = 0
     if in_pick:
@@ -733,24 +753,16 @@ def _fire_event() -> bool:
 def _step() -> None:
     """
     One step settles one thing at instant(), the first that applies of:
-    1. an Event whose trigger returns data: its handler runs on that data.
-       No order is promised between Events true at once; an Event that
-       must follow another says so in its own trigger. Triggers are asked
-       in registration order, so a run is reproducible;
-    2. else the end of the first character in roster order whose action has
-       run out and whose kind registered an end (action_end): the end runs
-       on the ended action, the character then holds a 0-minute kernel.Idle
-       ("closed": waiting to pick, the shape AddCharacter gives a newcomer),
-       and the end's effects apply;
-    3. else the first character in roster order whose action has run out,
-       which picks and starts in this same step;
-    4. else TimeElapse.
-    So within one minute A picks and starts at (m, k) and B picks at (m, k + 1)
-    on the state A's start made, never all picks then all starts. A 0-minute
-    action of a kind without an end goes straight to its owner's next pick at
-    m. Events come first in every step, so an Event that an end makes true
-    fires before that character picks. More than CYCLE_LIMIT Event or end
-    steps without a pick or an elapse raise EventCycle. Ties break by
+    1. an Event whose trigger returns data (asked in registration order; no
+       order is promised between Events true at once);
+    2. else the end of the earliest char_key whose action has run out and
+       registered an action_end (runs end_action, closes to 0-minute Idle,
+       applies its effects);
+    3. else the earliest char_key whose action has run out, which picks and
+       starts in this same step;
+    4. else TimeElapse to the earliest scheduled action end.
+    Events come first in every step; more than CYCLE_LIMIT Event or end steps
+    without a pick or elapse raise EventCycle. Ties break strictly by
     lexicographical order on char_key.
     """
     _context.phase = "settle"
@@ -763,12 +775,7 @@ def _step() -> None:
         return
     _context.unsettled = 0
     game = _context.state
-    ready_who: str | None = None
-    for who, character in game.characters.items():
-        if _end(character.action) <= game.clock and (
-            ready_who is None or who < ready_who
-        ):
-            ready_who = who
+    ready_who = _context.scheduler.peek_ready_pick(game, _ends)
     if ready_who is not None:
         _context.phase = "pick"
         act = _resolve(pick_next_action, ready_who)
@@ -777,35 +784,24 @@ def _step() -> None:
             raise RuntimeError(f"{ready_who}'s pick returned {act!r}")
         _loop_calls(apply_effects, _resolve(start_action, act))
         return
-    end, elapsed = _resolve(
-        time_elapse,
-        game.clock,
-        min(_end(c.action) for c in game.characters.values()),
-    )
-    _context.state = replace(_context.state, clock=end)
+    next_end = _context.scheduler.next_end(game, _ends)
+    end, elapsed = _resolve(time_elapse, game.clock, next_end)
+    before_elapse = _context.state
+    _context.state = replace(before_elapse, clock=end)
+    _context.scheduler.on_clock_change(before_elapse, _context.state, _ends)
     _loop_calls(apply_effects, elapsed)
 
 
 def _end_one() -> bool:
     game = _context.state
-    ready_who: str | None = None
-    ready_act: Action | None = None
-    for who, character in game.characters.items():
-        act = character.action
-        if (
-            _end(act) <= game.clock
-            and has_end(act)
-            and (ready_who is None or who < ready_who)
-        ):
-            ready_who = who
-            ready_act = act
-    if ready_who is not None and ready_act is not None:
-        effects = _resolve(end_action, ready_act)
-        closed = Action(ready_who, idle.name, None, game.clock, 0)
-        _context.state = with_action(_context.state, ready_who, closed)
-        _loop_calls(apply_effects, effects)
-        return True
-    return False
+    ready_who = _context.scheduler.peek_ready_end(game, _ends)
+    if ready_who is None:
+        return False
+    ready_act = game.characters[ready_who].action
+    effects = _resolve(end_action, ready_act)
+    _set_action(ready_who, Action(ready_who, idle.name, None, game.clock, 0))
+    _loop_calls(apply_effects, effects)
+    return True
 
 
 def load(load_order: Sequence[ModuleType]) -> None:
@@ -837,6 +833,7 @@ def step() -> None:
         pass
     except BaseException:
         _context.state = before
+        _context.scheduler.invalidate()
         _loop_calls(step_failed)
         raise
     finally:

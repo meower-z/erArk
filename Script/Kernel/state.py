@@ -27,6 +27,31 @@ EMPTY_DATA: StateData = Map()
 EMPTY_CHARACTERS: Characters = Map()
 """ 空持久化角色表 """
 
+_data_only_frames: list[dict[int, Characters]] = []
+
+
+def _record_data_only_chars(
+    old_chars: Characters, new_chars: Characters
+) -> None:
+    old_id = id(old_chars)
+    new_id = id(new_chars)
+    for frame in _data_only_frames:
+        if old_id in frame:
+            frame[new_id] = new_chars
+
+
+def begin_data_only_scope(characters: Characters) -> dict[int, Characters]:
+    """开启纯数据角色表谱系追踪作用域，返回以起点角色表初始化的映射"""
+    frame: dict[int, Characters] = {id(characters): characters}
+    _data_only_frames.append(frame)
+    return frame
+
+
+def end_data_only_scope(frame: dict[int, Characters]) -> None:
+    """结束并弹出对应的纯数据角色表谱系追踪作用域"""
+    if not _data_only_frames or _data_only_frames.pop() is not frame:
+        raise RuntimeError("data-only character scope mismatch")
+
 
 @dataclass(frozen=True)
 class Action:
@@ -180,7 +205,10 @@ def with_value(
         return replace(game, data=game.data.set(key, item))
     doer = game.characters[who]
     updated = replace(doer, data=doer.data.set(key, item))
-    return replace(game, characters=game.characters.set(who, updated))
+    new_chars = game.characters.set(who, updated)
+    if _data_only_frames:
+        _record_data_only_chars(game.characters, new_chars)
+    return replace(game, characters=new_chars)
 
 
 def with_action(game: GameState, who: str, act: Action) -> GameState:
@@ -331,6 +359,11 @@ class StateBatch:
         """
         if not self.dirty:
             return self._base
+        data_only_chars = (
+            self._chars_mut is None
+            and not self._char_actions
+            and bool(self._char_data_muts)
+        )
         touched = set(self._char_data_muts) | set(self._char_actions)
         if touched:
             if self._chars_mut is None:
@@ -348,6 +381,8 @@ class StateBatch:
             if self._chars_mut is not None
             else self._base.characters
         )
+        if data_only_chars and _data_only_frames:
+            _record_data_only_chars(self._base.characters, characters)
         data = (
             self._data_mut.finish()
             if self._data_mut is not None

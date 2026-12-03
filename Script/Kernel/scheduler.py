@@ -1,0 +1,310 @@
+"""
+内核离散事件最小堆调度器
+========================
+在内核运行时上下文里维护三个最小堆与角色版本号表，取代每步 O(N) 扫描全部角色：
+- _future：按 (end_time, who, version) 排序，推进时钟时 O(1) 取堆顶；
+- _ready_end：按 (who, version) 排序，存放已到期且登记了结束函数的角色；
+- _ready_pick：按 (who, version) 排序，存放已到期且可直接选行动的角色。
+所有平手顺序均严格按角色键字符串字典序；状态换入、读档或异常回滚时基于 GameState 重建，
+从不写入不可变 GameState 快照或存档。
+"""
+
+from collections.abc import Callable
+from heapq import heapify, heappop, heappush
+
+from Script.Kernel.state import (
+    Action,
+    GameState,
+    begin_data_only_scope,
+    end_data_only_scope,
+)
+
+
+def run_rule_tracked(
+    game: GameState,
+    send: Callable[[str, tuple[object, ...]], object],
+    hook_name: str,
+    args: tuple[object, ...],
+    track: bool,
+) -> tuple[object, bool]:
+    """
+    运行单条 Change 规则并以 O(1) 判定调度状态是否保持不变
+    Keyword arguments:
+    game -- 规则执行前的游戏状态
+    send -- 内核钩子派发函数
+    hook_name -- 规则钩子点名
+    args -- 传给规则的参数元组
+    track -- 是否启用纯数据角色表谱系追踪
+    Return arguments:
+    tuple -- (规则返回值, 需要整表重建调度器时为 True)
+    """
+    if not track:
+        return send(hook_name, args), False
+    frame = begin_data_only_scope(game.characters)
+    try:
+        result = send(hook_name, args)
+    finally:
+        end_data_only_scope(frame)
+    preserved = isinstance(result, GameState) and (
+        result is game
+        or (result.clock == game.clock and id(result.characters) in frame)
+    )
+    return result, not preserved
+
+
+class ActionScheduler:
+    """基于最小堆与版本号懒删除的纯内核行动调度器，仅存于运行时上下文"""
+
+    __slots__ = (
+        "_future",
+        "_ready_end",
+        "_ready_pick",
+        "_versions",
+        "_seq",
+        "_clock",
+        "_synced_state",
+        "_ends_ref",
+        "_ends_len",
+    )
+
+    def __init__(self) -> None:
+        """初始化空的调度器，待首次查询或换入状态时从 GameState 构建"""
+        self._future: list[tuple[int, str, int]] = []
+        self._ready_end: list[tuple[str, int]] = []
+        self._ready_pick: list[tuple[str, int]] = []
+        self._versions: dict[str, int] = {}
+        self._seq: int = 0
+        self._clock: int = 0
+        self._synced_state: GameState | None = None
+        self._ends_ref: set[str] | None = None
+        self._ends_len: int = 0
+
+    def invalidate(self) -> None:
+        """清空堆与同步标记，强制下次查询按当前 GameState 重新构建"""
+        self._future.clear()
+        self._ready_end.clear()
+        self._ready_pick.clear()
+        self._versions.clear()
+        self._seq = 0
+        self._synced_state = None
+        self._ends_ref = None
+        self._ends_len = 0
+
+    def rebuild(self, game: GameState, ends: set[str]) -> None:
+        """
+        从完整的不可变 GameState 在 O(N) 时间内重建三个最小堆与版本号表
+        Keyword arguments:
+        game -- 当前游戏状态
+        ends -- 已登记结束函数的行动名集合
+        """
+        clock = game.clock
+        future: list[tuple[int, str, int]] = []
+        ready_end: list[tuple[str, int]] = []
+        ready_pick: list[tuple[str, int]] = []
+        versions: dict[str, int] = {}
+        for who, character in game.characters.items():
+            act = character.action
+            end_time = act.start + act.duration
+            versions[who] = 1
+            if end_time > clock:
+                future.append((end_time, who, 1))
+            elif act.action_id in ends:
+                ready_end.append((who, 1))
+            else:
+                ready_pick.append((who, 1))
+        if future:
+            heapify(future)
+        if ready_end:
+            heapify(ready_end)
+        if ready_pick:
+            heapify(ready_pick)
+        self._future = future
+        self._ready_end = ready_end
+        self._ready_pick = ready_pick
+        self._versions = versions
+        self._seq = 1
+        self._clock = clock
+        self._synced_state = game
+        self._ends_ref = ends
+        self._ends_len = len(ends)
+
+    def _is_synced(self, game: GameState, ends: set[str]) -> bool:
+        return (
+            self._synced_state is game
+            and self._ends_ref is ends
+            and self._ends_len == len(ends)
+        )
+
+    def _ensure(self, game: GameState, ends: set[str]) -> None:
+        if not self._is_synced(game, ends):
+            self.rebuild(game, ends)
+
+    def _push(self, who: str, act: Action, ends: set[str]) -> None:
+        ver = self._seq + 1
+        self._seq = ver
+        self._versions[who] = ver
+        end_time = act.start + act.duration
+        if end_time > self._clock:
+            heappush(self._future, (end_time, who, ver))
+        elif act.action_id in ends:
+            heappush(self._ready_end, (who, ver))
+        else:
+            heappush(self._ready_pick, (who, ver))
+
+    def _maybe_compact(self, game: GameState, ends: set[str]) -> None:
+        total = len(self._future) + len(self._ready_end) + len(self._ready_pick)
+        if total > max(64, len(self._versions) * 4):
+            self.rebuild(game, ends)
+
+    def peek_ready_end(self, game: GameState, ends: set[str]) -> str | None:
+        """
+        返回已到期且需要执行结束函数的角色中字典序最小的角色键，无则返回 None
+        Keyword arguments:
+        game -- 当前游戏状态
+        ends -- 已登记结束函数的行动名集合
+        Return arguments:
+        str | None -- 字典序最小的待收尾角色键，或 None
+        """
+        self._ensure(game, ends)
+        heap = self._ready_end
+        versions = self._versions
+        while heap:
+            who, ver = heap[0]
+            if versions.get(who) == ver:
+                return who
+            heappop(heap)
+        return None
+
+    def peek_ready_pick(self, game: GameState, ends: set[str]) -> str | None:
+        """
+        返回已到期且可直接选行动的角色中字典序最小的角色键，无则返回 None
+        Keyword arguments:
+        game -- 当前游戏状态
+        ends -- 已登记结束函数的行动名集合
+        Return arguments:
+        str | None -- 字典序最小的待选行动角色键，或 None
+        """
+        self._ensure(game, ends)
+        heap = self._ready_pick
+        versions = self._versions
+        while heap:
+            who, ver = heap[0]
+            if versions.get(who) == ver:
+                return who
+            heappop(heap)
+        return None
+
+    def next_end(self, game: GameState, ends: set[str]) -> int:
+        """
+        返回未来堆中最早结束行动的分钟数，角色表为空时抛 ValueError
+        Keyword arguments:
+        game -- 当前游戏状态
+        ends -- 已登记结束函数的行动名集合
+        Return arguments:
+        int -- 最早结束分钟数
+        """
+        self._ensure(game, ends)
+        heap = self._future
+        versions = self._versions
+        while heap:
+            end_time, who, ver = heap[0]
+            if versions.get(who) == ver:
+                return end_time
+            heappop(heap)
+        raise ValueError("min() iterable argument is empty")
+
+    def on_action_change(
+        self,
+        before: GameState,
+        after: GameState,
+        who: str,
+        act: Action,
+        ends: set[str],
+    ) -> None:
+        """
+        单个角色的当前行动被替换时增量更新版本号与对应最小堆
+        Keyword arguments:
+        before -- 更新前的游戏状态
+        after -- 更新后的游戏状态
+        who -- 行动变化的角色键
+        act -- 新行动
+        ends -- 已登记结束函数的行动名集合
+        """
+        if not self._is_synced(before, ends):
+            self._synced_state = None
+            return
+        if self._ready_end and self._ready_end[0][0] == who:
+            heappop(self._ready_end)
+        elif self._ready_pick and self._ready_pick[0][0] == who:
+            heappop(self._ready_pick)
+        self._push(who, act, ends)
+        self._synced_state = after
+        self._maybe_compact(after, ends)
+
+    def on_clock_change(
+        self, before: GameState, after: GameState, ends: set[str]
+    ) -> None:
+        """
+        时钟变化时将未来堆中所有已到期条目迁入就绪堆；时钟回退时整表重建
+        Keyword arguments:
+        before -- 时钟变化前的游戏状态
+        after -- 时钟变化后的游戏状态
+        ends -- 已登记结束函数的行动名集合
+        """
+        if not self._is_synced(before, ends):
+            self._synced_state = None
+            return
+        end = after.clock
+        if end < self._clock:
+            self.rebuild(after, ends)
+            return
+        self._clock = end
+        future = self._future
+        ready_end = self._ready_end
+        ready_pick = self._ready_pick
+        versions = self._versions
+        chars = after.characters
+        while future and future[0][0] <= end:
+            _, who, ver = heappop(future)
+            if versions.get(who) != ver:
+                continue
+            act = chars[who].action
+            if act.action_id in ends:
+                heappush(ready_end, (who, ver))
+            else:
+                heappush(ready_pick, (who, ver))
+        self._synced_state = after
+
+    def apply_delta(
+        self,
+        before: GameState,
+        after: GameState,
+        touched: set[str],
+        needs_rebuild: bool,
+        ends: set[str],
+    ) -> None:
+        """
+        根据单批效果记录的角色变动与重建标记增量更新调度器
+        Keyword arguments:
+        before -- 应用效果前的游戏状态
+        after -- 应用效果后的游戏状态
+        touched -- 受影响的角色键集合，空集合表示仅数据字段变化
+        needs_rebuild -- 是否必须放弃增量同步并整表重建
+        ends -- 已登记结束函数的行动名集合
+        """
+        if needs_rebuild or not self._is_synced(before, ends):
+            self._synced_state = None
+            return
+        if not touched:
+            self._synced_state = after
+            return
+        chars = after.characters
+        versions = self._versions
+        for who in touched:
+            character = chars.get(who)
+            if character is None:
+                versions.pop(who, None)
+            else:
+                self._push(who, character.action, ends)
+        self._synced_state = after
+        self._maybe_compact(after, ends)
