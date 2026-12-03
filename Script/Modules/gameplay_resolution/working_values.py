@@ -6,7 +6,8 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from fractions import Fraction
-from typing import cast
+from types import MappingProxyType
+from typing import Any
 
 from immutables import Map
 
@@ -14,9 +15,14 @@ from Script.Kernel import core, state as kernel_state
 
 _ATOMS = frozenset((int, bool, float, str, Fraction, type(None)))
 """ same 里不用再往下比的值的类型 """
-EMPTY_OFFSTAGE: Map[str, core.StateData] = cast(
-    Map[str, core.StateData], kernel_state.EMPTY_DATA
-)
+_MAPPINGS = frozenset((dict, MappingProxyType, Map))
+""" same 里直接按具体映射路径比对的类型 """
+_SEQUENCES = frozenset((tuple, list))
+""" same 里直接按具体序列路径比对的类型 """
+_MISSING = object()
+""" same 比对无序持久化映射时用于区分缺键的哨兵对象 """
+_empty_offstage: Any = kernel_state.EMPTY_DATA
+EMPTY_OFFSTAGE: Map[str, core.StateData] = _empty_offstage
 """ 空持久化离场表 """
 
 
@@ -167,13 +173,11 @@ def move_character_effect(
             if e.data:
                 raise RuntimeError(f"{e.who} joins with data and parked data")
             pending_mut = parked.pop(e.who, None)
-            data = (
-                pending_mut.finish()
-                if pending_mut is not None
-                else core.frozen_data(
-                    cast(Mapping[str, core.JSON], offstage[e.who])
-                )
-            )
+            if pending_mut is not None:
+                data = pending_mut.finish()
+            else:
+                parked_entry: Any = offstage[e.who]
+                data = core.frozen_data(parked_entry)
             offstage.pop(e.who, None)
             moved.add(e.who)
             return core.AddCharacter(e.who, data)
@@ -183,8 +187,8 @@ def move_character_effect(
             game.characters[e.who].data, pending_updates(e.who)
         )
         moved.add(e.who)
-        present = read_identity() or {}
-        if kept and e.who in cast(Mapping[str, core.JSON], present):
+        present: Any = read_identity() or {}
+        if kept and e.who in present:
             offstage[e.who] = kept
     return e
 
@@ -234,12 +238,14 @@ def offstage_map(raw: core.JSON) -> Map[str, core.StateData]:
     if raw is None:
         return EMPTY_OFFSTAGE
     if type(raw) is Map:
-        return cast(Map[str, core.StateData], kernel_state.frozen_data(raw))
-    table = cast(Mapping[str, Mapping[str, core.JSON]], raw)
+        frozen_raw: Any = kernel_state.frozen_data(raw)
+        return frozen_raw
+    table: Any = raw
     batch = kernel_state.MapBatch()
     for who, entry in table.items():
         batch[who] = kernel_state.frozen_data(entry)
-    return cast(Map[str, core.StateData], batch.finish())
+    finished: Any = batch.finish()
+    return finished
 
 
 def ensure_empty_offstage(
@@ -347,7 +353,7 @@ def finish_offstage(
         parked.pop(who, None)
     for who, char_mut in parked.items():
         offstage_mut[who] = char_mut.finish()
-    new_offstage = cast(Map[str, core.StateData], offstage_mut.finish())
+    new_offstage: Any = offstage_mut.finish()
     touched = {*parked, *moved, *forgotten_set}
     return (
         new_offstage if offstage_changed(base, new_offstage, touched) else None
@@ -371,14 +377,56 @@ def same(a: object, b: object) -> bool:
     """
     if a is b:
         return True
-    if type(a) is type(b) and type(a) in _ATOMS:
-        return a == b
+    ta = type(a)
+    tb = type(b)
+    if ta in _ATOMS:
+        return ta is tb and a == b
+    if tb in _ATOMS:
+        return False
+    if ta in _MAPPINGS and tb in _MAPPINGS:
+        ma: Any = a
+        mb: Any = b
+        if len(ma) != len(mb):
+            return False
+        if ta is Map or tb is Map:
+            missing = _MISSING
+            for k, va in ma.items():
+                vb = mb.get(k, missing)
+                if vb is missing or (va is not vb and not same(va, vb)):
+                    return False
+            return True
+        for (ka, va), (kb, vb) in zip(ma.items(), mb.items(), strict=True):
+            if ka != kb or (va is not vb and not same(va, vb)):
+                return False
+        return True
+    if ta in _SEQUENCES and tb in _SEQUENCES:
+        sa: Any = a
+        sb: Any = b
+        if len(sa) != len(sb):
+            return False
+        for x, y in zip(sa, sb, strict=True):
+            if x is not y and not same(x, y):
+                return False
+        return True
     if isinstance(a, Mapping) and isinstance(b, Mapping):
+        if len(a) != len(b):
+            return False
         if isinstance(a, Map) or isinstance(b, Map):
-            return len(a) == len(b) and all(
-                k in b and same(a[k], b[k]) for k in a
-            )
-        return list(a) == list(b) and all(same(a[k], b[k]) for k in a)
+            missing = _MISSING
+            for k, va in a.items():
+                vb = b.get(k, missing)
+                if vb is missing or (va is not vb and not same(va, vb)):
+                    return False
+            return True
+        for (ka, va), (kb, vb) in zip(a.items(), b.items(), strict=True):
+            if ka != kb or (va is not vb and not same(va, vb)):
+                return False
+        return True
     if isinstance(a, tuple | list) and isinstance(b, tuple | list):
-        return len(a) == len(b) and all(map(same, a, b))
-    return type(a) is type(b) and a == b
+        if len(a) != len(b):
+            return False
+        for x, y in zip(a, b, strict=True):
+            if x is not y and not same(x, y):
+                return False
+        return True
+    return ta is tb and a == b

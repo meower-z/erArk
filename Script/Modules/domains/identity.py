@@ -10,11 +10,13 @@ birthday（[年, 月, 日]）、adv、profession、race 与 token_text 九项。
 import dataclasses
 import datetime
 from collections.abc import Iterable, Iterator, Mapping
-from typing import Any, cast
+from typing import Any, overload
 
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load.legacy_pickle import LegacyObject
+
+_str_id = working.INT_STR.get
 
 KEY = "identity.characters"
 """ 角色身份表在全局数据里的键 """
@@ -83,10 +85,7 @@ _built: dict[int, tuple[Mapping[str, Any], Identity]] = {}
 """
 
 
-def _identity(cid: int, record: Mapping[str, Any]) -> Identity:
-    hit = _built.get(cid)
-    if hit is not None and hit[0] is record:
-        return hit[1]
+def _build_identity(cid: int, record: Mapping[str, Any]) -> Identity:
     year, month, day = record["birthday"]
     one = Identity(
         cid,
@@ -104,10 +103,18 @@ def _identity(cid: int, record: Mapping[str, Any]) -> Identity:
     return one
 
 
+def _identity(cid: int, record: Mapping[str, Any]) -> Identity:
+    hit = _built.get(cid)
+    if hit is not None and hit[0] is record:
+        return hit[1]
+    return _build_identity(cid, record)
+
+
 def _stored(
     game: core.GameState | None = None,
 ) -> Mapping[str, Mapping[str, Any]]:
-    return cast(Mapping[str, Mapping[str, Any]], working.get(None, KEY, game))
+    raw: Any = working.get(None, KEY, game)
+    return raw
 
 
 class Table(Mapping[int, Identity]):
@@ -131,10 +138,35 @@ class Table(Mapping[int, Identity]):
         Return arguments:
         Identity -- 对应角色的身份
         """
-        record = self._records.get(str(cid))
+        key = (_str_id(cid) if type(cid) is int else None) or str(cid)
+        record = self._records.get(key)
         if record is None:
             raise KeyError(cid)
-        return _identity(cid, record)
+        hit = _built.get(cid)
+        if hit is not None and hit[0] is record:
+            return hit[1]
+        return _build_identity(cid, record)
+
+    @overload
+    def get(self, key: int, /) -> Identity | None: ...
+
+    @overload
+    def get[_T](self, key: int, /, default: _T) -> Identity | _T: ...
+
+    def get(self, key: object, /, default: Any = None) -> Any:
+        """按角色id读取身份，不在表里或键非整数时返回 default"""
+        if type(key) is int:
+            record = self._records.get(_str_id(key) or str(key))
+        elif isinstance(key, int) and not isinstance(key, bool):
+            record = self._records.get(str(key))
+        else:
+            return default
+        if record is None:
+            return default
+        hit = _built.get(key)
+        if hit is not None and hit[0] is record:
+            return hit[1]
+        return _build_identity(key, record)
 
     def __contains__(self, cid: object) -> bool:
         """
@@ -144,7 +176,13 @@ class Table(Mapping[int, Identity]):
         Return arguments:
         bool -- 是整数角色id且在表里时为 True
         """
-        return isinstance(cid, int) and str(cid) in self._records
+        if type(cid) is int:
+            return (_str_id(cid) or str(cid)) in self._records
+        return (
+            isinstance(cid, int)
+            and not isinstance(cid, bool)
+            and str(cid) in self._records
+        )
 
     def __iter__(self) -> Iterator[int]:
         """
@@ -171,7 +209,8 @@ def table(game: core.GameState | None = None) -> Table:
     Return arguments:
     Table -- 角色id到 Identity 的只读映射
     """
-    return Table(_stored(game))
+    records: Any = working.get(None, KEY, game)
+    return Table(records)
 
 
 def of(cid: int, game: core.GameState | None = None) -> Identity:
@@ -183,10 +222,14 @@ def of(cid: int, game: core.GameState | None = None) -> Identity:
     Return arguments:
     Identity -- 对应角色的身份
     """
-    record = _stored(game).get(str(cid))
+    records: Any = working.get(None, KEY, game)
+    record = records.get(_str_id(cid) or str(cid))
     if record is None:
         raise KeyError(cid)
-    return _identity(cid, record)
+    hit = _built.get(cid)
+    if hit is not None and hit[0] is record:
+        return hit[1]
+    return _build_identity(cid, record)
 
 
 def get(cid: int, game: core.GameState | None = None) -> Identity | None:
@@ -198,8 +241,14 @@ def get(cid: int, game: core.GameState | None = None) -> Identity | None:
     Return arguments:
     Identity | None -- 对应角色的身份，不存在时为 None
     """
-    record = _stored(game).get(str(cid))
-    return None if record is None else _identity(cid, record)
+    records: Any = working.get(None, KEY, game)
+    record = records.get(_str_id(cid) or str(cid))
+    if record is None:
+        return None
+    hit = _built.get(cid)
+    if hit is not None and hit[0] is record:
+        return hit[1]
+    return _build_identity(cid, record)
 
 
 def exists(cid: int, game: core.GameState | None = None) -> bool:
@@ -211,7 +260,8 @@ def exists(cid: int, game: core.GameState | None = None) -> bool:
     Return arguments:
     bool -- 在表里时为 True
     """
-    return str(cid) in _stored(game)
+    records: Any = working.get(None, KEY, game)
+    return (_str_id(cid) or str(cid)) in records
 
 
 def ids(game: core.GameState | None = None) -> tuple[int, ...]:
@@ -222,12 +272,14 @@ def ids(game: core.GameState | None = None) -> tuple[int, ...]:
     Return arguments:
     tuple[int, ...] -- 按建立先后排列的角色id元组
     """
-    return tuple(int(who) for who in _stored(game))
+    records: Any = working.get(None, KEY, game)
+    return tuple(int(who) for who in records)
 
 
 def _write(records: Mapping[str, core.JSON]) -> None:
     if not working.same(records, _stored()):
-        working.put(None, KEY, cast(core.JSON, records))
+        payload: Any = records
+        working.put(None, KEY, payload)
 
 
 def put(one: Identity) -> None:

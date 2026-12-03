@@ -15,17 +15,15 @@ gameplay_resolution 的工作集：旧的命令式代码经它读写 GameState �
 两者只差键的顺序或值的类型时，也写入新值。
 """
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Any
 
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.gameplay_resolution.working_values import (
-    EMPTY_OFFSTAGE as _EMPTY_OFFSTAGE,
     carried_roster_ops as _carried_roster_ops,
     finish_offstage as _finish_offstage,
-    frozen as _frozen,
     merged_character_keys as _merged_character_keys,
     move_character_effect as _move_character_effect,
     offstage_map as _offstage_map,
@@ -36,16 +34,22 @@ from Script.Modules.gameplay_resolution.working_values import (
     staged_roster_effects as _staged_roster_effects,
 )
 
+_frozen = kernel_state.frozen
+
 OFFSTAGE = "roster.offstage"
 """ 不在 GameState.characters 里的角色的数据：角色键到持久化数据表 """
 ROSTER_REVISION = "roster.active"
 """ 在编成员变更时递增的缓冲区修订键名 """
+INT_STR: dict[int, str] = {i: str(i) for i in range(1024)}
+""" 常用非负整数到预哈希字符串的复用表，供领域层避免热路径重复 str(int) 分配 """
+for _cached_key in INT_STR.values():
+    hash(_cached_key)
 
 type Fold = Callable[[core.JSON, str, core.JSON], core.JSON]
 """ 规则的一次操作：(旧值, 操作名, 操作数) -> 新值 """
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Key:
     default: core.JSON
     fold: Fold | None
@@ -78,34 +82,42 @@ def fold_all(key: str, old: core.JSON, ops: Sequence[core.JSON]) -> core.JSON:
     JSON -- 新值
     """
     spec = _keys[key]
-    if spec.fold is None:
+    fold = spec.fold
+    if fold is None:
         raise RuntimeError(f"{key} has no fold")
     value = spec.default if old is None else old
     for op in ops:
-        name, operand = cast(tuple[str, core.JSON], op)
-        value = spec.fold(value, name, operand)
+        pair: Any = op
+        name, operand = pair
+        value = fold(value, name, operand)
     return value
 
 
-def _stored(game: core.GameState, who: str | None, key: str) -> core.JSON:
-    if who is None or who in game.characters:
-        return core.value(game, who, key)
-    offstage = cast(
-        Mapping[str, Mapping[str, core.JSON]],
-        core.value(game, None, OFFSTAGE) or _EMPTY_OFFSTAGE,
-    )
+def _offstage_value(game: core.GameState, who: str, key: str) -> core.JSON:
+    offstage: Any = game.data.get(OFFSTAGE)
+    if not offstage:
+        return None
     entry = offstage.get(who)
     return None if entry is None else entry.get(key)
 
 
-@dataclass
+def _stored(game: core.GameState, who: str | None, key: str) -> core.JSON:
+    if who is None:
+        return game.data.get(key)
+    character = game.characters.get(who)
+    if character is not None:
+        return character.data.get(key)
+    return _offstage_value(game, who, key)
+
+
+@dataclass(slots=True)
 class _Pending:
     raw: core.JSON
     value: core.JSON
     ops: list[tuple[str, core.JSON]] = field(default_factory=list)
 
 
-@dataclass
+@dataclass(slots=True)
 class _Buffer:
     base: core.GameState | None
     pick: bool = False
@@ -135,10 +147,13 @@ class _Buffer:
             )
 
     def read(self, who: str | None, key: str) -> core.JSON:
-        hit = self.pending.get((who, key))
-        if hit is not None:
-            return hit.value
-        return _stored(self.game(), who, key)
+        pending = self.pending
+        if pending:
+            hit = pending.get((who, key))
+            if hit is not None:
+                return hit.value
+        base = self.base
+        return _stored(core.read_state() if base is None else base, who, key)
 
     def entry(self, who: str | None, key: str) -> _Pending:
         hit = self.pending.get((who, key))
@@ -310,12 +325,25 @@ def get(
     who: str | None, key: str, game: core.GameState | None = None
 ) -> core.JSON:
     """读一项数据（game 缺省读当前缓冲区，不在花名册读 roster.offstage，缺失返回默认值）"""
-    value = (
-        _stored(game, who, key)
-        if game is not None
-        else _reading().read(who, key)
-    )
-    return _keys[key].default if value is None else value
+    if game is None:
+        buf = _stack[-1] if _stack else _step
+        pending = buf.pending
+        if pending and key in buf.revisions:
+            hit = pending.get((who, key))
+            if hit is not None:
+                val = hit.value
+                return _keys[key].default if val is None else val
+        base = buf.base
+        game = core.read_state() if base is None else base
+    if who is None:
+        val = game.data.get(key)
+    else:
+        character = game.characters.get(who)
+        if character is not None:
+            val = character.data.get(key)
+        else:
+            val = _offstage_value(game, who, key)
+    return _keys[key].default if val is None else val
 
 
 def put(who: str | None, key: str, new: core.JSON) -> None:
@@ -400,7 +428,7 @@ def replay(carried: Sequence[core.JSON]) -> None:
     """行动开始时把选择里的写入、角色进出与遗忘重放到当前缓冲区，基线不符时报 RuntimeError"""
     buffer = _active()
     for item in carried:
-        entry = cast(Mapping[str, core.JSON], item)
+        entry: Any = item
         if "join" in entry:
             who = str(entry["join"])
             if buffer.has_character(who):
@@ -416,13 +444,14 @@ def replay(carried: Sequence[core.JSON]) -> None:
         if "forget" in entry:
             buffer.forgotten.append(str(entry["forget"]))
             continue
-        who, key = cast(str | None, entry["who"]), str(entry["key"])
+        who_key: str | None = entry["who"]
+        key = str(entry["key"])
         if "op" in entry:
-            buffer.change(who, key, str(entry["op"]), entry["operand"])
+            buffer.change(who_key, key, str(entry["op"]), entry["operand"])
             continue
-        if buffer.read(who, key) != entry["old"]:
-            raise RuntimeError(f"{key} of {who} does not follow the pick")
-        buffer.put(who, key, entry["new"])
+        if buffer.read(who_key, key) != entry["old"]:
+            raise RuntimeError(f"{key} of {who_key} does not follow the pick")
+        buffer.put(who_key, key, entry["new"])
 
 
 def _clear() -> None:

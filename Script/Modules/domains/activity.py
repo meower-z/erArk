@@ -23,7 +23,7 @@ target_as 在块内临时覆盖角色的交互对象，不论是否给出 game�
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import cache as memoised
-from typing import Any, cast
+from typing import Any
 
 from Script.Config import game_config
 from Script.Core import game_type
@@ -35,6 +35,8 @@ from Script.Modules.domains.activity_record import (
     record,
 )
 from Script.Modules.gameplay_resolution import working
+
+_str_id = working.INT_STR.get
 
 STATE = "activity.state"
 LAST = "activity.last_behaviors"
@@ -72,10 +74,6 @@ working.register(TARGET, 0)
 working.register(DEAD, False)
 
 
-def _get(cid: int, key: str, game: core.GameState | None) -> Any:
-    return working.get(str(cid), key, game)
-
-
 def state(cid: int, game: core.GameState | None = None) -> int | str:
     """
     角色当前状态
@@ -85,22 +83,24 @@ def state(cid: int, game: core.GameState | None = None) -> int | str:
     Return arguments:
     int | str -- 状态
     """
-    return cast(int | str, _get(cid, STATE, game))
+    raw: Any = working.get(_str_id(cid) or str(cid), STATE, game)
+    return raw
 
 
 def set_state(cid: int, value: int | str) -> None:
     """把角色当前状态换成 value，写进当前缓冲区"""
-    working.put(str(cid), STATE, value)
+    working.put(_str_id(cid) or str(cid), STATE, value)
 
 
 def last_behaviors(cid: int, game: core.GameState | None = None) -> list[Any]:
     """角色之前的行为列表，新列表"""
-    return list(_get(cid, LAST, game))
+    raw: Any = working.get(_str_id(cid) or str(cid), LAST, game)
+    return list(raw)
 
 
 def set_last_behaviors(cid: int, values: Iterable[Any]) -> None:
     """把角色之前的行为列表换成 values，写进当前缓冲区"""
-    working.put(str(cid), LAST, tuple(values))
+    working.put(_str_id(cid) or str(cid), LAST, tuple(values))
 
 
 def behavior(cid: int, game: core.GameState | None = None) -> Behavior:
@@ -112,7 +112,8 @@ def behavior(cid: int, game: core.GameState | None = None) -> Behavior:
     Return arguments:
     Behavior -- 只读的行为，属性同 game_type.Behavior
     """
-    return Behavior(_get(cid, BEHAVIOR, game))
+    raw: Any = working.get(_str_id(cid) or str(cid), BEHAVIOR, game)
+    return Behavior(raw)
 
 
 def update_behavior(cid: int, **fields: object) -> None:
@@ -123,8 +124,9 @@ def update_behavior(cid: int, **fields: object) -> None:
     cid -- 角色id
     fields -- 字段名到新值，名字与类型同 game_type.Behavior
     """
-    old = _get(cid, BEHAVIOR, None)
-    working.put(str(cid), BEHAVIOR, record(old, fields, Behavior))
+    who = _str_id(cid) or str(cid)
+    old: Any = working.get(who, BEHAVIOR)
+    working.put(who, BEHAVIOR, record(old, fields, Behavior))
 
 
 def set_behavior(cid: int, **fields: object) -> None:
@@ -135,7 +137,9 @@ def set_behavior(cid: int, **fields: object) -> None:
     cid -- 角色id
     fields -- 字段名到新值，名字与类型同 game_type.Behavior
     """
-    working.put(str(cid), BEHAVIOR, record({}, fields, Behavior))
+    working.put(
+        _str_id(cid) or str(cid), BEHAVIOR, record({}, fields, Behavior)
+    )
 
 
 @memoised
@@ -162,7 +166,8 @@ def second_behaviors(
     Return arguments:
     Mapping[str, int] -- 二段行为id到值的只读映射，按 second_order 顺序排列，配置里没有的id排在后面并按写入先后排列
     """
-    return cast(Mapping[str, int], _get(cid, SECOND, game))
+    raw: Any = working.get(_str_id(cid) or str(cid), SECOND, game)
+    return raw
 
 
 def second_ids(cid: int, game: core.GameState | None = None) -> list[str]:
@@ -175,14 +180,16 @@ def second_ids(cid: int, game: core.GameState | None = None) -> list[str]:
     list -- 二段行为id
     """
     order = second_order()
-    return [*order, *(i for i in _get(cid, SECOND, game) if i not in order)]
+    raw: Any = working.get(_str_id(cid) or str(cid), SECOND, game)
+    return [*order, *(i for i in raw if i not in order)]
 
 
 def second_behavior(
     cid: int, behavior_id: str, game: core.GameState | None = None
 ) -> int:
     """角色一个二段行为的值，没有时为 0"""
-    return cast(int, _get(cid, SECOND, game).get(behavior_id, 0))
+    raw: Any = working.get(_str_id(cid) or str(cid), SECOND, game)
+    return raw.get(behavior_id, 0)
 
 
 def set_second_behaviors(cid: int, values: Mapping[str, int]) -> None:
@@ -208,7 +215,8 @@ def set_second_behavior(cid: int, behavior_id: str, value: int) -> None:
 
 def must_settle(cid: int, game: core.GameState | None = None) -> list[str]:
     """角色必须结算的二段行为id列表，新列表"""
-    return list(_get(cid, MUST_SETTLE, game))
+    raw: Any = working.get(str(cid), MUST_SETTLE, game)
+    return list(raw)
 
 
 def set_must_settle(cid: int, values: Iterable[str]) -> None:
@@ -218,7 +226,8 @@ def set_must_settle(cid: int, values: Iterable[str]) -> None:
 
 def must_show(cid: int, game: core.GameState | None = None) -> list[str]:
     """角色必须显示的二段行为id列表，新列表"""
-    return list(_get(cid, MUST_SHOW, game))
+    raw: Any = working.get(str(cid), MUST_SHOW, game)
+    return list(raw)
 
 
 def set_must_show(cid: int, values: Iterable[str]) -> None:
@@ -228,18 +237,20 @@ def set_must_show(cid: int, values: Iterable[str]) -> None:
 
 def event(cid: int, game: core.GameState | None = None) -> Event:
     """角色当前事件，只读，属性同 game_type.Chara_Event"""
-    return Event(_get(cid, EVENT, game))
+    raw: Any = working.get(_str_id(cid) or str(cid), EVENT, game)
+    return Event(raw)
 
 
 def update_event(cid: int, **fields: object) -> None:
     """改角色当前事件的给出字段，别的字段不变，写进当前缓冲区"""
-    old = _get(cid, EVENT, None)
-    working.put(str(cid), EVENT, record(old, fields, Event))
+    who = _str_id(cid) or str(cid)
+    old: Any = working.get(who, EVENT)
+    working.put(who, EVENT, record(old, fields, Event))
 
 
 def set_event(cid: int, **fields: object) -> None:
     """把角色当前事件换成默认事件（同 Chara_Event()）再改给出的字段，写进当前缓冲区"""
-    working.put(str(cid), EVENT, record({}, fields, Event))
+    working.put(_str_id(cid) or str(cid), EVENT, record({}, fields, Event))
 
 
 def position_tuple(
@@ -253,7 +264,8 @@ def position_tuple(
     Return arguments:
     tuple[str, ...] -- 坐标元组
     """
-    return cast(tuple[str, ...], _get(cid, POSITION, game))
+    raw: Any = working.get(_str_id(cid) or str(cid), POSITION, game)
+    return raw
 
 
 def position(cid: int, game: core.GameState | None = None) -> list[str]:
@@ -265,13 +277,14 @@ def position(cid: int, game: core.GameState | None = None) -> list[str]:
     Return arguments:
     list -- 坐标，新列表
     """
-    return list(position_tuple(cid, game))
+    raw: Any = working.get(_str_id(cid) or str(cid), POSITION, game)
+    return list(raw)
 
 
 def set_position(cid: int, value: Iterable[str]) -> None:
     """把角色所在场景的坐标换成 value，写进当前缓冲区并原子同步双向房间索引"""
     pos = tuple(value)
-    working.put(str(cid), POSITION, pos)
+    working.put(_str_id(cid) or str(cid), POSITION, pos)
     from Script.Modules.domains import scene_state
 
     scene_state.sync_position(cid, pos)
@@ -289,9 +302,10 @@ def target(cid: int, game: core.GameState | None = None) -> int:
     Return arguments:
     int -- 交互对象id
     """
-    if cid in _target_as:
+    if _target_as and cid in _target_as:
         return _target_as[cid]
-    return cast(int, _get(cid, TARGET, game))
+    raw: Any = working.get(_str_id(cid) or str(cid), TARGET, game)
+    return raw
 
 
 def set_target(cid: int, value: int) -> None:
@@ -302,10 +316,10 @@ def set_target(cid: int, value: int) -> None:
     cid -- 角色id
     value -- 交互对象id
     """
-    if cid in _target_as:
+    if _target_as and cid in _target_as:
         _target_as[cid] = value
     else:
-        working.put(str(cid), TARGET, value)
+        working.put(_str_id(cid) or str(cid), TARGET, value)
 
 
 @contextmanager
@@ -330,7 +344,8 @@ def target_as(cid: int, value: int) -> Iterator[None]:
 
 def dead(cid: int, game: core.GameState | None = None) -> bool:
     """角色是否已死亡"""
-    return cast(bool, _get(cid, DEAD, game))
+    raw: Any = working.get(_str_id(cid) or str(cid), DEAD, game)
+    return raw
 
 
 def set_dead(cid: int, value: bool) -> None:
@@ -433,11 +448,11 @@ def copy_on_replace(
         set_last_behaviors(new_id, last_behaviors(old_id) or [0])
         set_target(new_id, ids.get(target(old_id), target(old_id)))
         set_position(new_id, position(old_id))
-        working.put(str(new_id), BEHAVIOR, _get(old_id, BEHAVIOR, None))
+        working.put(str(new_id), BEHAVIOR, working.get(str(old_id), BEHAVIOR))
         set_second_behaviors(new_id, second_behaviors(old_id))
         set_must_settle(new_id, must_settle(old_id))
         set_must_show(new_id, must_show(old_id))
-        working.put(str(new_id), EVENT, _get(old_id, EVENT, None))
+        working.put(str(new_id), EVENT, working.get(str(old_id), EVENT))
         return
     attrs = vars(new)
     attrs["state"] = pickled["state"]

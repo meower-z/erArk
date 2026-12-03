@@ -15,11 +15,12 @@ from collections.abc import (
     MutableMapping,
     ValuesView,
 )
-from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, overload
 
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import working
+
+_str_id = working.INT_STR.get
 
 ABILITY = "abilities.ability"
 """ 能力表的键名 """
@@ -51,13 +52,15 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     Return arguments:
     JSON -- 新的表
     """
+    arg: Any = operand
     if op == "replace":
-        return dict(cast(Mapping[str, int], operand))
-    table = cast(MappingProxyType[str, int], old).copy()
+        return dict(arg)
+    old_map: Any = old
+    table: dict[str, int] = old_map.copy()
     if op == "set":
-        table.update(cast(Mapping[str, int], operand))
+        table.update(arg)
     elif op == "drop":
-        for tid in cast(tuple[str, ...], operand):
+        for tid in arg:
             del table[tid]
     else:
         raise ValueError(f"abilities has no op {op}")
@@ -66,7 +69,7 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
 
 def _apply(game: core.GameState, change: core.Change) -> core.GameState:
     old = core.value(game, change.who, change.key)
-    ops = cast(tuple[core.JSON, ...], change.operand)
+    ops: Any = change.operand
     return core.with_value(
         game, change.who, change.key, working.fold_all(change.key, old, ops)
     )
@@ -96,18 +99,35 @@ class Table(MutableMapping[int, int]):
         key -- 键名，PICKLED 里的一个值
         game -- 给出时只读这个状态，没有时读当前缓冲区
         """
-        self._who = str(cid)
+        self._who = _str_id(cid) or str(cid)
         self._key = key
         self._game = game
 
     def _raw(self) -> Mapping[str, int]:
-        return cast(
-            Mapping[str, int], working.get(self._who, self._key, self._game)
-        )
+        raw: Any = working.get(self._who, self._key, self._game)
+        return raw
 
     def __getitem__(self, tid: int) -> int:
         """编号 tid 的数值，表里没有时报 KeyError"""
-        return self._raw()[str(tid)]
+        raw: Any = working.get(self._who, self._key, self._game)
+        key = (_str_id(tid) if type(tid) is int else None) or str(tid)
+        return raw[key]
+
+    @overload
+    def get(self, key: int, /) -> int | None: ...
+
+    @overload
+    def get[_T](self, key: int, /, default: _T) -> int | _T: ...
+
+    def get(self, key: object, /, default: Any = None) -> Any:
+        """编号 key 的数值，表里没有或键非整数时返回 default"""
+        if type(key) is int:
+            raw: Any = working.get(self._who, self._key, self._game)
+            return raw.get(_str_id(key) or str(key), default)
+        if isinstance(key, int) and not isinstance(key, bool):
+            raw_sub: Any = working.get(self._who, self._key, self._game)
+            return raw_sub.get(str(key), default)
+        return default
 
     def __setitem__(self, tid: int, value: int) -> None:
         """把编号 tid 的数值写成 value，表里没有这一项时加上"""
@@ -115,24 +135,30 @@ class Table(MutableMapping[int, int]):
 
     def __delitem__(self, tid: int) -> None:
         """去掉编号 tid，表里没有时报 KeyError"""
-        if str(tid) not in self._raw():
+        raw: Any = working.get(self._who, self._key, self._game)
+        if str(tid) not in raw:
             raise KeyError(tid)
         working.change(self._who, self._key, "drop", (str(tid),))
 
     def __iter__(self) -> Iterator[int]:
         """惰性依次给出此刻表里的编号，不复制整张表"""
-        return map(int, self._raw())
+        raw: Any = working.get(self._who, self._key, self._game)
+        return map(int, raw)
 
     def __len__(self) -> int:
         """此刻表里的项数"""
-        return len(self._raw())
+        raw: Any = working.get(self._who, self._key, self._game)
+        return len(raw)
 
     def __contains__(self, tid: object) -> bool:
         """表里有编号为 tid 的项时为 True"""
-        return (
-            type(tid) is int
-            or (isinstance(tid, int) and not isinstance(tid, bool))
-        ) and str(tid) in self._raw()
+        if type(tid) is int:
+            raw: Any = working.get(self._who, self._key, self._game)
+            return (_str_id(tid) or str(tid)) in raw
+        if isinstance(tid, int) and not isinstance(tid, bool):
+            raw_sub: Any = working.get(self._who, self._key, self._game)
+            return str(tid) in raw_sub
+        return False
 
     def __repr__(self) -> str:
         """角色id、键名与此刻表里的内容"""

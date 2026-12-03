@@ -8,10 +8,12 @@
 
 from collections.abc import Iterable, Mapping
 from types import MappingProxyType
-from typing import Any, Literal, cast, overload
+from typing import Any, Literal, overload
 
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import working
+
+_str_id = working.INT_STR.get
 
 KEY = "chara.flags"
 """ 角色特殊状态标记在角色数据里的键 """
@@ -150,20 +152,14 @@ def of(
     Return arguments:
     Mapping -- 标记名到非默认值的只读映射
     """
+    who = _str_id(cid) or str(cid)
     if game is not None:
-        character = game.characters.get(str(cid))
+        character = game.characters.get(who)
         if character is not None:
-            stored = character.data.get(KEY)
-            if stored is None:
-                return _EMPTY
-            return cast(Mapping[str, bool | int], stored)
-    return cast(Mapping[str, bool | int], working.get(str(cid), KEY, game))
-
-
-def _raw(
-    cid: int, game: core.GameState | None = None
-) -> Mapping[str, bool | int]:
-    return of(cid, game)
+            stored: Any = character.data.get(KEY)
+            return _EMPTY if stored is None else stored
+    raw: Any = working.get(who, KEY, game)
+    return raw
 
 
 def _coerce(name: str, value: int) -> bool | int:
@@ -197,7 +193,10 @@ def get(cid: int, name: str, game: core.GameState | None = None) -> bool | int:
     bool | int -- 标记值
     """
     default = DEFAULTS[name]
-    return _raw(cid, game).get(name, default)
+    if game is None:
+        stored: Any = working.get(_str_id(cid) or str(cid), KEY)
+        return stored.get(name, default)
+    return of(cid, game).get(name, default)
 
 
 def set(cid: int, **values: int) -> None:
@@ -209,7 +208,7 @@ def set(cid: int, **values: int) -> None:
     """
     if not values:
         return
-    old = _raw(cid)
+    old = of(cid)
     new = dict(old)
     changed = False
     for name, raw_val in values.items():
@@ -224,7 +223,8 @@ def set(cid: int, **values: int) -> None:
         else:
             new[name] = val
     if changed:
-        working.put(str(cid), KEY, cast(core.JSON, new))
+        payload: Any = new
+        working.put(str(cid), KEY, payload)
 
 
 def reset(cid: int) -> None:
@@ -233,7 +233,7 @@ def reset(cid: int) -> None:
     Keyword arguments:
     cid -- 角色id
     """
-    if _raw(cid):
+    if of(cid):
         working.put(str(cid), KEY, {})
 
 
@@ -248,7 +248,7 @@ def snapshot(
     Return arguments:
     dict -- 标记名到值
     """
-    stored = _raw(cid, game)
+    stored = of(cid, game)
     return {
         name: stored.get(name, default) for name, default in DEFAULTS.items()
     }
@@ -261,9 +261,10 @@ def copy_to(old_id: int, new_id: int) -> None:
     old_id -- 原角色id
     new_id -- 新角色id
     """
-    stored = dict(_raw(old_id))
-    if stored != dict(_raw(new_id)):
-        working.put(str(new_id), KEY, cast(core.JSON, stored))
+    stored = dict(of(old_id))
+    if stored != dict(of(new_id)):
+        payload: Any = stored
+        working.put(str(new_id), KEY, payload)
 
 
 def remap(cids: Iterable[int], mapping: Mapping[int, int]) -> None:
@@ -296,6 +297,7 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
                     val = _coerce(name, getattr(sp, name))
                     if val != default:
                         sparse[name] = val
-            if sparse or _raw(cid):
-                working.put(str(cid), KEY, cast(core.JSON, sparse))
+            if sparse or of(cid):
+                payload: Any = sparse
+                working.put(str(cid), KEY, payload)
         vars(character).pop("sp_flag", None)
