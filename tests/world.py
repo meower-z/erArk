@@ -220,13 +220,7 @@ def quiet_port() -> ScriptedUiPort:
 
 
 def _fresh_config() -> None:
-    """
-    重新读 config.ini（测试改过的取值不留到下一个测试），开局时间换成 START_TIME：开新游戏的时钟从 START_TIME 起
-    Keyword arguments:
-    无
-    Return arguments:
-    无
-    """
+    """读入 config.ini 并将开局时间换成 START_TIME：开新游戏的时钟从 START_TIME 起"""
     from Script.Config import normal_config
 
     normal_config.init_normal_config()
@@ -311,13 +305,14 @@ class MinimalWorld:
             game_config.init()
             character_config.init_character_tem_data()
             map_config.init_map_data()
-        from Script.Modules.domains import facility, playthrough
+        from Script.Modules.domains import facility, playthrough, warehouse
 
         kernel_data.reset_clock(start_time(), {})
         kernel_data.written(playthrough.reset_difficulty_and_birth)
         kernel_data.reset_medical()
         kernel_data.written(facility.open_by_level)
         kernel_data.written(facility.refill_aromatherapy)
+        kernel_data.written(warehouse.start, {})
         for clothing_type, cloth_ids in STANDARD_OUTFIT.items():
             for cloth_id in cloth_ids:
                 if (
@@ -329,17 +324,13 @@ class MinimalWorld:
                     )
 
     def _snapshot(self) -> None:
-        """
-        记下基线：GameState 的全局数据（_boot 里 facility.open_by_level 开放的房间在其中）与每个场景的属性深拷贝
-        Keyword arguments:
-        无
-        Return arguments:
-        无
-        """
+        """记下基线：GameState 全局数据（含开放房间与初始空仓库库存）、通用配置属性拷贝与每个场景的属性深拷贝"""
+        from Script.Config import normal_config
         from Script.Core import constant
         from Script.Kernel import core
 
         self._data = core.state().data
+        self._config_baseline = copy.deepcopy(vars(normal_config.config_normal))
         self._scene_data = constant.scene_data
         self._scenes = dict(self._scene_data)
         self._scene_baseline = {
@@ -355,10 +346,11 @@ class MinimalWorld:
         Return arguments:
         无
         功能描述:
-            场景对象不换，只改写内容；内核状态按基线重置，核外模块状态一并清零。
+            场景对象不换，只改写内容；通用配置从内存基线复原；内核状态按基线重置，核外模块状态一并清零。
             游戏配置（game_config 等）与模块级打桩不在复原范围内：
             测试不能改配置，打桩用 unittest.mock 自行恢复。
         """
+        from Script.Config import normal_config
         from Script.Core import constant, io_init
 
         io_init.configure(quiet_port())
@@ -373,7 +365,8 @@ class MinimalWorld:
             scene.scene_tag = list(baseline["scene_tag"])
         self.wait_texts.clear()
         self.notice_texts.clear()
-        _fresh_config()
+        vars(normal_config.config_normal).clear()
+        vars(normal_config.config_normal).update(self._config_baseline)
         outside_cache.fresh()
         from Script.Kernel import core
         from Script.Modules import load_order
@@ -398,20 +391,16 @@ class MinimalWorld:
             raise FixtureError(f"没有这个场景：{path}")
         return constant.scene_data[key]
 
+    @kernel_data.batched
     def move(self, cid: int, path: list) -> None:
         """用游戏的移动函数把角色从当前位置移到 path（cid: 角色id；path: 目标场景路径列表）"""
         from Script.Design import map_handle
-        from Script.Modules.gameplay_resolution import working
 
         self.scene(path)
         pos = activity.position(cid)
-        with (
-            contextlib.nullcontext()
-            if working.active()
-            else kernel_data.writing()
-        ):
-            map_handle.character_move_scene(pos, list(path), cid)
+        map_handle.character_move_scene(pos, list(path), cid)
 
+    @kernel_data.batched
     def chara(
         self,
         cid: int,
@@ -437,10 +426,9 @@ class MinimalWorld:
             角色在 GameState 里的多项字典默认是空的，游戏代码直接下标访问，这里全部按置零函数预填。
             默认角色当场核对：穿着衣服（不是大致全裸），NPC 的异常位 1~7 全部正常（normal_all 为 1）。
             naked=True 的角色当场核对：全裸，NPC 还须只有位 4 异常（玩家的异常位恒为正常）。
-            不符合时把她从身份表里删掉，再抛 FixtureError。这时她还没登记进在编名单。
+            不符合时抛 FixtureError（在外层缓冲区外不提交任何内核写入，外层缓冲区内则从身份表移除）。
         """
         from Script.Modules.domains import chara_life, relations
-        from Script.Core import game_type
         from Script.Design import attr_calculation, game_time, map_handle
 
         if identity.exists(cid):

@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -66,6 +67,20 @@ def written[**P, T](fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
     """
     with writing():
         return fn(*args, **kwargs)
+
+
+def batched[**P, T](fn: Callable[P, T]) -> Callable[P, T]:
+    """装饰器：不在一步、挑选或外层缓冲区内时，在一次 writing 里执行 fn 并提交写入"""
+
+    @functools.wraps(fn)
+    def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
+        from Script.Modules.gameplay_resolution import working
+
+        if working.active():
+            return fn(*args, **kwargs)
+        return written(fn, *args, **kwargs)
+
+    return wrapped
 
 
 def reset_medical() -> None:
