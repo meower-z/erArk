@@ -12,14 +12,16 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from heapq import heapify, heappop, heappush
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from Script.Kernel.read_track import (
     CLOCK,
     GLOBAL_ALL,
     ROSTER,
+    UNTRACKED,
     Slot,
     TrackedGameState,
+    unwrap_value,
 )
 from Script.Kernel.state import GameState
 
@@ -33,12 +35,12 @@ def eval_check(
     who: str | None,
     game: GameState,
     send: SendFn,
-    set_read_view: Callable[[GameState], GameState],
+    set_read_view: Callable[[TrackedGameState | None], TrackedGameState | None],
 ) -> tuple[object, set[Slot]]:
     """在自动读追踪代理下求值单个事件检查项，返回 (触发数据, 读过的状态槽集合)"""
     reads: set[Slot] = set()
     tracked = TrackedGameState(game, reads)
-    prev = set_read_view(cast(GameState, tracked))
+    prev = set_read_view(tracked)
     try:
         args: tuple[object, ...] = (tracked,) if who is None else (tracked, who)
         data = send(f"{spec.name}.trigger", args)
@@ -46,6 +48,8 @@ def eval_check(
         set_read_view(prev)
     if data is False:
         raise RuntimeError(f"{spec.name}'s trigger returned False, not None")
+    if data is not None:
+        data = unwrap_value(data)
     return data, reads
 
 
@@ -202,8 +206,11 @@ class TriggerTracker:
     def _update_deps(
         self, check_id: CheckId, scope: EventScope, new_reads: set[Slot]
     ) -> None:
-        if scope == "global" and not new_reads:
+        untracked = UNTRACKED in new_reads
+        if untracked or (scope == "global" and not new_reads):
             self._always.add(check_id)
+            if untracked:
+                new_reads = set()
         else:
             self._always.discard(check_id)
         old = self._deps.get(check_id)
@@ -226,7 +233,7 @@ class TriggerTracker:
                 subs[slot] = {check_id}
             else:
                 bucket.add(check_id)
-        self._deps[check_id] = new_reads
+        self._deps[check_id] = set(new_reads)
 
     def rebuild(
         self,

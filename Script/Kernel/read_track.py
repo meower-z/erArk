@@ -11,6 +11,8 @@
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any
 
+from immutables import Map
+
 from Script.Kernel.scheduler import run_rule_tracked
 from Script.Kernel.state import (
     Action,
@@ -33,8 +35,33 @@ ROSTER: Slot = ("roster",)
 """ 角色名册遍历或增删槽 """
 GLOBAL_ALL: Slot = ("global_all",)
 """ 全局数据表遍历槽 """
+UNTRACKED: Slot = ("untracked",)
+""" 触发求值发生未追踪读取时的兜底标记槽 """
 
-_rule_frames: list[dict[int, tuple[GameState, list[Slot]]]] = []
+
+class _WriteNode:
+    """规则写入槽链节点，以 O(1) 链接单次或批量写入"""
+
+    __slots__ = ("prev", "slots")
+
+    def __init__(
+        self, prev: "_WriteNode | None", slots: tuple[Slot, ...]
+    ) -> None:
+        self.prev = prev
+        self.slots = slots
+
+
+type _WriteFrame = dict[int, tuple[GameState, _WriteNode | None]]
+
+_rule_frames: list[_WriteFrame] = []
+
+
+def _collect_writes(node: _WriteNode | None) -> list[Slot]:
+    out: list[Slot] = []
+    while node is not None:
+        out.extend(node.slots)
+        node = node.prev
+    return out
 
 
 def run_rule_all(
@@ -57,21 +84,17 @@ def run_rule_all(
     if wframe is None:
         return result, rebuilt, None
     hit = wframe.get(id(result))
-    return result, rebuilt, None if hit is None else hit[1]
+    return result, rebuilt, None if hit is None else _collect_writes(hit[1])
 
 
-def begin_rule_writes(
-    game: GameState,
-) -> dict[int, tuple[GameState, list[Slot]]]:
+def begin_rule_writes(game: GameState) -> _WriteFrame:
     """开启规则写入槽谱系追踪作用域，记录以 game 为起点的状态演化与写入槽"""
-    frame: dict[int, tuple[GameState, list[Slot]]] = {id(game): (game, [])}
+    frame: _WriteFrame = {id(game): (game, None)}
     _rule_frames.append(frame)
     return frame
 
 
-def end_rule_writes(
-    frame: dict[int, tuple[GameState, list[Slot]]],
-) -> None:
+def end_rule_writes(frame: _WriteFrame) -> None:
     """结束并弹出对应的规则写入槽谱系追踪作用域"""
     if not _rule_frames or _rule_frames.pop() is not frame:
         raise RuntimeError("rule write tracking scope mismatch")
@@ -83,57 +106,73 @@ def has_rule_frames() -> bool:
 
 
 def record_write(old: GameState, new: GameState, slot: Slot) -> None:
-    """在所有包含 old 的规则追踪帧里登记一次单槽写入产生的后继状态"""
+    """在所有包含 old 的规则追踪帧里以 O(1) 登记一次单槽写入产生的后继状态"""
     if new is old:
         return
     old_id = id(old)
     new_id = id(new)
+    chunk = (slot,)
     for frame in _rule_frames:
         hit = frame.get(old_id)
         if hit is not None:
-            frame[new_id] = (new, [*hit[1], slot])
+            frame[new_id] = (new, _WriteNode(hit[1], chunk))
 
 
 def record_writes(
     old: GameState, new: GameState, slots: Iterable[Slot]
 ) -> None:
-    """在所有包含 old 的规则追踪帧里登记多槽写入产生的后继状态"""
+    """在所有包含 old 的规则追踪帧里以 O(1) 链接登记多槽写入产生的后继状态"""
     if new is old:
         return
     old_id = id(old)
     new_id = id(new)
-    added = list(slots)
+    chunk = tuple(slots)
     for frame in _rule_frames:
         hit = frame.get(old_id)
         if hit is not None:
-            frame[new_id] = (new, [*hit[1], *added])
+            frame[new_id] = (
+                new,
+                _WriteNode(hit[1], chunk) if chunk else hit[1],
+            )
+
+
+def unwrap_game(game: GameState) -> GameState:
+    """若传入为只读追踪视图，标记本次求值含未追踪读取并返回底层 GameState"""
+    raw: object = game
+    if isinstance(raw, TrackedGameState):
+        raw.mark_untracked()
+        return raw._game
+    return game
 
 
 def with_value(
     game: GameState, who: str | None, key: str, new: JSON
 ) -> GameState:
     """更新一项状态数据；处于规则追踪期内时以 O(1) 记录对应写入槽"""
-    result = _state_with_value(game, who, key, new)
+    raw = unwrap_game(game)
+    result = _state_with_value(raw, who, key, new)
     if _rule_frames:
         record_write(
-            game, result, ("g", key) if who is None else ("c", who, key)
+            raw, result, ("g", key) if who is None else ("c", who, key)
         )
     return result
 
 
 def with_data(game: GameState, updates: Mapping[str, JSON]) -> GameState:
     """批量更新多项全局数据；处于规则追踪期内时记录全部对应写入槽"""
-    result = _state_with_data(game, updates)
+    raw = unwrap_game(game)
+    result = _state_with_data(raw, updates)
     if _rule_frames and updates:
-        record_writes(game, result, (("g", key) for key in updates))
+        record_writes(raw, result, (("g", key) for key in updates))
     return result
 
 
 def with_action(game: GameState, who: str, act: Action) -> GameState:
     """更新单名角色当前行动；处于规则追踪期内时记录对应行动槽"""
-    result = _state_with_action(game, who, act)
+    raw = unwrap_game(game)
+    result = _state_with_action(raw, who, act)
     if _rule_frames:
-        record_write(game, result, ("a", who))
+        record_write(raw, result, ("a", who))
     return result
 
 
@@ -144,8 +183,9 @@ class TrackedStateBatch(_StateBatch):
 
     def __init__(self, base: GameState) -> None:
         """以 base 为起点初始化批量构建器，处于规则追踪期内时开启写入槽记录"""
-        super().__init__(base)
-        self._tracked_base: GameState = base
+        raw = unwrap_game(base)
+        super().__init__(raw)
+        self._tracked_base: GameState = raw
         self._tracked_slots: list[Slot] | None = [] if _rule_frames else None
         self._tracked_roster: bool = False
 
@@ -287,6 +327,29 @@ class _TrackedCharacter:
             self._data = _TrackedCharMap(self._who, self._raw.data, self._reads)
         return self._data
 
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, _TrackedCharacter):
+            self._reads.add(("a", self._who))
+            self._reads.add(("ca", self._who))
+            other._reads.add(("a", other._who))
+            other._reads.add(("ca", other._who))
+            return self._raw == other._raw
+        if isinstance(other, Character):
+            self._reads.add(("a", self._who))
+            self._reads.add(("ca", self._who))
+            return self._raw == other
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        self._reads.add(("a", self._who))
+        self._reads.add(("ca", self._who))
+        return hash(self._raw)
+
+    def __repr__(self) -> str:
+        self._reads.add(("a", self._who))
+        self._reads.add(("ca", self._who))
+        return repr(self._raw)
+
 
 class _TrackedCharacters(Mapping[str, _TrackedCharacter]):
     """角色表的只读代理，自动记录单角色存在查询与名册遍历"""
@@ -352,6 +415,10 @@ class TrackedGameState:
             self._data = _TrackedGlobalMap(self._game.data, self._reads)
         return self._data
 
+    def mark_untracked(self) -> None:
+        """标记本次触发求值含未追踪读取，令该检查项回退为每步重评"""
+        self._reads.add(UNTRACKED)
+
     @property
     def characters(self) -> _TrackedCharacters:
         """返回角色表的读追踪代理"""
@@ -360,3 +427,65 @@ class TrackedGameState:
                 self._game.characters, self._reads
             )
         return self._characters
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, TrackedGameState):
+            self.mark_untracked()
+            other.mark_untracked()
+            return self._game == other._game
+        if isinstance(other, GameState):
+            self.mark_untracked()
+            return self._game == other
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        self.mark_untracked()
+        return hash(self._game)
+
+
+_FAST_RETURN_TYPES = frozenset((type(None), bool, int, float, str))
+
+
+def unwrap_value(val: object) -> object:
+    """将触发函数返回值中的只读追踪代理还原为底层不可变内核对象"""
+    cls = type(val)
+    if cls in _FAST_RETURN_TYPES:
+        return val
+    if isinstance(val, _TrackedCharacter):
+        return val._raw
+    if isinstance(val, TrackedGameState):
+        return val._game
+    if isinstance(
+        val, _TrackedGlobalMap | _TrackedCharMap | _TrackedCharacters
+    ):
+        return val._raw
+    if isinstance(val, tuple | list | frozenset) and cls in (
+        tuple,
+        list,
+        frozenset,
+    ):
+        out: list[object] = []
+        changed = False
+        for part in val:
+            unwrapped = unwrap_value(part)
+            if unwrapped is not part:
+                changed = True
+            out.append(unwrapped)
+        if not changed:
+            return val
+        if cls is list:
+            return out
+        return tuple(out) if cls is tuple else frozenset(out)
+    if isinstance(val, dict | Map) and cls in (dict, Map):
+        pairs: list[tuple[object, object]] = []
+        changed = False
+        for k, v in val.items():
+            uk = unwrap_value(k)
+            uv = unwrap_value(v)
+            if uk is not k or uv is not v:
+                changed = True
+            pairs.append((uk, uv))
+        if not changed:
+            return val
+        return dict(pairs) if cls is dict else Map(pairs)
+    return val
