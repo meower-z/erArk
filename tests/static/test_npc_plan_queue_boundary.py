@@ -1,11 +1,12 @@
 """
-干员计划队列隔离与私有目标边界静态守卫测试
+计划队列彻底移除与私有目标边界静态守卫测试
 ==========================================
-通过语法树验证：
+通过语法树与路径检查验证：
 1. Script/Kernel 与 Script/Modules/gameplay_resolution 均不导入 npc_action_choice.goals；
-2. Script/Design/handle_state_machine.py 不再定义 queue_plan；
-3. Script/（plan_queue.py 本体除外）中全部 plan_queue.plan_next / plan_has / planned
-   调用首参均限定为玩家 0（仅豁免玩家指令开始函数 _plan_then）。
+2. Script/Design/handle_state_machine.py 不定义 queue_plan；
+3. Script/Modules/gameplay_resolution/plan_queue.py 已彻底删除；
+4. Script/Modules/domains/plan.py 不再定义 QUEUE/_queues/queue/set_queue/queues/clear_queues；
+5. Script/ 下全部 .py 文件不存在任何 plan_queue 模块导入、名称或属性引用。
 """
 
 import ast
@@ -23,14 +24,16 @@ GOALS_FORBIDDEN_DIRS = (
 """ 禁止导入 npc_action_choice.goals 的目录 """
 GOALS_MODULE = "Script.Modules.npc_action_choice.goals"
 """ 干员决策插件私有目标模块全名 """
-PLAN_QUEUE_METHODS = frozenset({"plan_next", "plan_has", "planned"})
-""" 需要检查目标角色的 plan_queue 调用名 """
-PLAN_QUEUE_EXEMPT_FUNCS = frozenset(
-    {
-        ("Script/System/Instruct_System/handle_instruct.py", "_plan_then"),
-    }
+PLAN_QUEUE_PATH = "Script/Modules/gameplay_resolution/plan_queue.py"
+""" 已删除的共享计划队列模块相对路径 """
+PLAN_QUEUE_MODULE = "Script.Modules.gameplay_resolution.plan_queue"
+""" 已删除的共享计划队列模块全名 """
+PLAN_DOMAIN_PATH = "Script/Modules/domains/plan.py"
+""" 玩家寻路与睡觉存档领域模块路径 """
+FORBIDDEN_PLAN_SYMBOLS = frozenset(
+    {"QUEUE", "_queues", "queue", "set_queue", "queues", "clear_queues"}
 )
-""" 仅由玩家指令触发且首参为参数名 who 的既有调用位置 """
+""" domains/plan.py 禁止再定义的计划队列符号集合 """
 
 
 def _script_files(folders: tuple[str, ...]) -> list[str]:
@@ -69,58 +72,57 @@ def goal_import_violations() -> list[str]:
     return problems
 
 
-def _is_zero_literal(node: ast.AST) -> bool:
-    """判断 AST 节点是否为整型字面量 0（排除布尔值 False）"""
-    return (
-        isinstance(node, ast.Constant)
-        and type(node.value) is int
-        and node.value == 0
-    )
-
-
-def _scan_plan_queue_calls(tree: ast.Module, relative: str) -> list[str]:
-    """扫描单文件语法树，找出首参不是 0 的 plan_queue.plan_next/plan_has/planned 调用"""
+def _scan_plan_queue_refs(tree: ast.Module, relative: str) -> list[str]:
+    """扫描单文件语法树，检出任意 plan_queue 模块导入、名称或属性引用"""
     hits: list[str] = []
-
-    def visit(node: ast.AST, func_name: str) -> None:
-        current = func_name
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            current = node.name
-        elif isinstance(node, ast.Call) and isinstance(
-            node.func, ast.Attribute
+    for line, name in _imported_targets(tree, relative):
+        if (
+            name == PLAN_QUEUE_MODULE
+            or name.startswith(PLAN_QUEUE_MODULE + ".")
+            or name == "plan_queue"
+            or name.endswith(".plan_queue")
         ):
-            if (
-                node.func.attr in PLAN_QUEUE_METHODS
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "plan_queue"
-            ):
-                if (relative, current) not in PLAN_QUEUE_EXEMPT_FUNCS and (
-                    not node.args or not _is_zero_literal(node.args[0])
-                ):
-                    hits.append(
-                        f"{relative}:{node.lineno}: plan_queue.{node.func.attr} 首参不是 0"
-                    )
-        for child in ast.iter_child_nodes(node):
-            visit(child, current)
-
-    visit(tree, "<module>")
+            hits.append(f"{relative}:{line}: 导入了 {name}")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "plan_queue":
+            hits.append(f"{relative}:{node.lineno}: 引用了 plan_queue")
+        elif isinstance(node, ast.Attribute) and node.attr == "plan_queue":
+            hits.append(f"{relative}:{node.lineno}: 访问了 .plan_queue")
     return hits
 
 
+def plan_domain_queue_violations() -> list[str]:
+    """检查 domains/plan.py 是否重新定义了任何已移除的计划队列符号"""
+    tree = sources.tree(PLAN_DOMAIN_PATH)
+    defined: list[tuple[int, str]] = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            defined.append((node.lineno, node.name))
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    defined.append((node.lineno, target.id))
+        elif isinstance(node, ast.AnnAssign) and isinstance(
+            node.target, ast.Name
+        ):
+            defined.append((node.lineno, node.target.id))
+    return [
+        f"{PLAN_DOMAIN_PATH}:{line}: 定义了已移除符号 {name}"
+        for line, name in defined
+        if name in FORBIDDEN_PLAN_SYMBOLS
+    ]
+
+
 def npc_plan_queue_violations() -> list[str]:
-    """扫描 Script/ 下除 plan_queue.py 本体外全部非玩家 0 的 plan_queue 调用"""
+    """扫描 Script/ 下全部残留的 plan_queue 导入与引用"""
     problems: list[str] = []
     for relative in _script_files(("Script",)):
-        if relative == "Script/Modules/gameplay_resolution/plan_queue.py":
-            continue
-        problems.extend(
-            _scan_plan_queue_calls(sources.tree(relative), relative)
-        )
+        problems.extend(_scan_plan_queue_refs(sources.tree(relative), relative))
     return problems
 
 
 class NpcPlanQueueBoundaryTest(StaticTestCase):
-    """验证干员不再调用 plan_queue，且私有目标边界未被越层导入。"""
+    """验证共享 plan_queue 已彻底删除，且私有目标边界未被越层导入。"""
 
     def test_kernel_and_gameplay_resolution_never_import_goals(self) -> None:
         """断言 Script/Kernel 与 Script/Modules/gameplay_resolution 均不导入 npc_action_choice.goals。"""
@@ -136,19 +138,31 @@ class NpcPlanQueueBoundaryTest(StaticTestCase):
         }
         self.assertNotIn("queue_plan", defs)
 
-    def test_script_plan_queue_calls_are_player_zero_only(self) -> None:
-        """断言 Script/ 中剩余的 plan_queue.plan_next/plan_has/planned 调用均只面向玩家 0。"""
+    def test_plan_queue_file_deleted_and_plan_domain_cleaned(self) -> None:
+        """断言 plan_queue.py 不存在且 domains/plan.py 未定义任何队列符号。"""
+        self.assertFalse((Path(ROOT) / PLAN_QUEUE_PATH).exists())
+        self.assertEqual(plan_domain_queue_violations(), [])
+
+    def test_script_has_zero_plan_queue_references(self) -> None:
+        """断言 Script/ 下零 plan_queue 模块导入与符号引用。"""
         self.assertEqual(npc_plan_queue_violations(), [])
 
     def test_planted_violations_are_caught(self) -> None:
-        """验证内存注入的越层导入与非玩家 0 plan_queue 调用均能被守卫检出。"""
+        """验证内存注入的越层导入、plan_queue 导入/引用与 plan.py 队列定义均能被守卫检出。"""
         bad_import = b"from Script.Modules.npc_action_choice import goals\n"
-        bad_call = b"def f(cid):\n    plan_queue.plan_next(cid, 'wait', 5)\n"
+        bad_pq = (
+            b"from Script.Modules.gameplay_resolution import plan_queue\n"
+            b"def f():\n"
+            b"    plan_queue.plan_next(0, 'wait', 5)\n"
+        )
+        bad_plan = b"QUEUE = 'plan.queue'\ndef queues():\n    return {}\n"
         with sources.planted(
             {
                 "Script/Modules/gameplay_resolution/npc_reactions.py": bad_import,
-                "Script/Design/handle_npc_ai.py": bad_call,
+                "Script/Design/handle_npc_ai.py": bad_pq,
+                PLAN_DOMAIN_PATH: bad_plan,
             }
         ):
             self.assertEqual(len(goal_import_violations()), 1)
-            self.assertEqual(len(npc_plan_queue_violations()), 1)
+            self.assertGreaterEqual(len(npc_plan_queue_violations()), 2)
+            self.assertEqual(len(plan_domain_queue_violations()), 2)
