@@ -27,109 +27,113 @@ def orgasm_judge(
     change_data -- 状态变更信息记录对象
     skip_undure -- 是否跳过忍耐高潮的结算
     """
-    # print()
-    # print(f"进入{character_data.name}的高潮结算")
-
-    # 检测射精
     if character_id == 0:
         meters = h_meters.of(0)
         if meters["eja"] >= meters["eja_max"] or skip_undure:
-            # 无精液高潮：基础精液与临时精液合计不超过2ml时，作为高潮而非射精结算
             if handle_premise.handle_pl_semen_le_2(0):
-                # 登记专用二段行为，不打开射精对象/部位选择面板，也不进行射精统计与目标效果
                 second_behavior.character_get_second_behavior(
                     0, "p_no_semen_climax"
                 )
-                # 清空射精槽与忍住不射次数，避免同一次高潮被“停止忍耐”或普通H结束释放重复触发
                 h_meters.set(0, eja=0)
                 h_state.set(0, endure_not_shot_count=0)
                 return
+            if not skip_undure:
+                if ejaculation_service.emit_endure_panel():
+                    return
+            endure_cnt = h_state.get(0, "endure_not_shot_count")
+            if endure_cnt == 0:
+                behavior_id = "p_orgasm_small"
+            elif endure_cnt >= 4:
+                behavior_id = "p_orgasm_strong"
             else:
-                # 忍住射精
-                if not skip_undure:
-                    endure_flag = ejaculation_service.emit_endure_panel()
-                    if endure_flag:
-                        return
-                endure_cnt = h_state.get(0, "endure_not_shot_count")
-                # 普
-                if endure_cnt == 0:
-                    second_behavior.character_get_second_behavior(
-                        0, "p_orgasm_small"
-                    )
-                # 超强
-                elif endure_cnt >= 4:
-                    second_behavior.character_get_second_behavior(
-                        0, "p_orgasm_strong"
-                    )
-                # 强
-                else:
-                    second_behavior.character_get_second_behavior(
-                        0, "p_orgasm_normal"
-                    )
+                behavior_id = "p_orgasm_normal"
+            second_behavior.character_get_second_behavior(0, behavior_id)
             h_meters.set(0, eja=0)
             ejaculation_service.resolve_ejaculation()
     else:
-        normal_orgasm_dict = {}  # 高潮结算字典
-        extra_orgasm_dict = {}  # 额外高潮结算字典
-        un_count_orgasm_dict = {}  # 不计数高潮结算字典
-        drink_semen_orgasm_flag = False  # 本次是否触发了饮精绝顶（素质31）
-        with h_state.editing(character_id) as hs:
-            for state_id in game_config.config_character_state:
-                # 跳过非快感属性
-                if game_config.config_character_state[state_id].type != 0:
+        char_status = status.of(character_id)
+        pre_levels = h_state.orgasm_level_map(character_id)
+        shoot_pos = h_state.get(character_id, "shoot_position_body")
+        can_drink_semen = shoot_pos in (2, 15) and bool(
+            abilities.talent(character_id)[31]
+        )
+        states = game_config.config_character_state
+        need_extra = bool(pre_levels) and any(
+            lv >= 10
+            and sid != 3
+            and (cfg := states.get(sid)) is not None
+            and cfg.type == 0
+            for sid, lv in pre_levels.items()
+        )
+        if not need_extra and not can_drink_semen:
+            triggered = False
+            for orgasm, state_cfg in states.items():
+                if state_cfg.type != 0 or orgasm == 3:
                     continue
-                orgasm = state_id
-                # 跳过射精槽
-                if orgasm == 3:
-                    continue
-                # 10级前检测人物的各感度数据是否等于该人物的高潮记录程度数据
-                # now_data -- 当前高潮程度
-                # pre_data -- 记录里的前高潮程度
-                # un_count_data -- 不计数的本次临时高潮数
-                # extra_add -- 额外高潮次数
-                now_data = attr_calculation.get_status_level(
-                    status.of(character_id)[orgasm]
-                )
-                pre_data = hs.orgasm_level[orgasm]
-                un_count_data = 0
-                extra_add = 0
-                # 字典初始化
-                normal_orgasm_dict[orgasm] = 0
-                extra_orgasm_dict[orgasm] = 0
-                un_count_orgasm_dict[orgasm] = 0
-                # 饮精绝顶
-                if orgasm == 21 and abilities.talent(character_id)[31]:
-                    if hs.shoot_position_body in [2, 15]:
-                        un_count_data += 1
-                        # 仅登记标记，射精位置的重置延后到高潮结算之后，
-                        # 以免 orgasm_settle_in_second_behavior 内的饮精绝顶经验(111)判定读不到射精位置
+                val = char_status[orgasm]
+                if val > 0 and attr_calculation.get_status_level(
+                    val
+                ) > pre_levels.get(orgasm, 0):
+                    triggered = True
+                    break
+            if not triggered:
+                return
+        normal_orgasm_dict: dict[int, int] = {}
+        extra_orgasm_dict: dict[int, int] = {}
+        un_count_orgasm_dict: dict[int, int] = {}
+        drink_semen_orgasm_flag = False
+        if need_extra:
+            with h_state.editing(character_id) as hs:
+                for orgasm, state_cfg in states.items():
+                    if state_cfg.type != 0 or orgasm == 3:
+                        continue
+                    val = char_status[orgasm]
+                    now_data = (
+                        attr_calculation.get_status_level(val) if val > 0 else 0
+                    )
+                    pre_data = hs.orgasm_level[orgasm]
+                    un_count_data = 0
+                    extra_add = 0
+                    if orgasm == 21 and can_drink_semen:
+                        un_count_data = 1
                         drink_semen_orgasm_flag = True
-                un_count_orgasm_dict[orgasm] = un_count_data
-                # 如果已经到了10级，则进行额外高潮结算
-                if pre_data >= 10:
-                    hs.extra_orgasm_feel.setdefault(orgasm, 0)
-                    change_data.status_data.setdefault(orgasm, 0)
-                    hs.extra_orgasm_feel[orgasm] += int(
-                        change_data.status_data[orgasm]
-                    )
-                    # 额外高潮次数
-                    extra_count = pre_data - 10
-                    # 基础阈值为2w，每次高潮则乘以0.9的若干次方
-                    now_threshold = 20000 * (0.9**extra_count)
-                    now_threshold = max(1000, now_threshold)
-                    # 如果超过阈值，则进行额外高潮结算
-                    extra_add = int(
-                        hs.extra_orgasm_feel[orgasm] // now_threshold
-                    )
-                    now_data = pre_data + extra_add
-                    hs.extra_orgasm_feel[orgasm] -= int(
-                        extra_add * now_threshold
-                    )
-                    hs.extra_orgasm_count += extra_add
+                    if pre_data >= 10:
+                        hs.extra_orgasm_feel.setdefault(orgasm, 0)
+                        change_data.status_data.setdefault(orgasm, 0)
+                        hs.extra_orgasm_feel[orgasm] += int(
+                            change_data.status_data[orgasm]
+                        )
+                        now_threshold = max(
+                            1000, 20000 * (0.9 ** (pre_data - 10))
+                        )
+                        extra_add = int(
+                            hs.extra_orgasm_feel[orgasm] // now_threshold
+                        )
+                        now_data = pre_data + extra_add
+                        hs.extra_orgasm_feel[orgasm] -= int(
+                            extra_add * now_threshold
+                        )
+                        hs.extra_orgasm_count += extra_add
+                    normal_orgasm_dict[orgasm] = now_data - pre_data
                     extra_orgasm_dict[orgasm] = extra_add
-                # 计算普通高潮次数
-                normal_orgasm_dict[orgasm] = now_data - pre_data
-        # 高潮结算函数
+                    un_count_orgasm_dict[orgasm] = un_count_data
+        else:
+            for orgasm, state_cfg in states.items():
+                if state_cfg.type != 0 or orgasm == 3:
+                    continue
+                val = char_status[orgasm]
+                now_data = (
+                    attr_calculation.get_status_level(val) if val > 0 else 0
+                )
+                normal_orgasm_dict[orgasm] = now_data - pre_levels.get(
+                    orgasm, 0
+                )
+                extra_orgasm_dict[orgasm] = 0
+                if orgasm == 21 and can_drink_semen:
+                    un_count_orgasm_dict[orgasm] = 1
+                    drink_semen_orgasm_flag = True
+                else:
+                    un_count_orgasm_dict[orgasm] = 0
         orgasm_settle_in_second_behavior(
             character_id,
             change_data,
@@ -137,7 +141,6 @@ def orgasm_judge(
             extra_orgasm_dict,
             un_count_orgasm_dict,
         )
-        # 触发了饮精绝顶后重置射精位置，以免重复触发
         if drink_semen_orgasm_flag:
             h_state.set(character_id, shoot_position_body=-1)
 
@@ -158,15 +161,9 @@ def orgasm_settle_in_second_behavior(
     extra_orgasm_dict -- 额外高潮字典，None 视为空字典
     un_count_orgasm_dict -- 不计数高潮字典，None 视为空字典
     """
-    ability = abilities.ability(character_id)
     normal_orgasm_dict = normal_orgasm_dict or {}
     extra_orgasm_dict = extra_orgasm_dict or {}
     un_count_orgasm_dict = un_count_orgasm_dict or {}
-    # 导入常用结算函数，避免循环导入
-    from Script.Settle.common_default import base_chara_experience_common_settle
-    from Script.Settle.power_settle import store_power_by_human_power
-
-    # print(f"进入{character_data.name}的高潮结算")
     part_dict = {
         0: "s",
         1: "b",
@@ -182,7 +179,6 @@ def orgasm_settle_in_second_behavior(
     }
     degree_dict = {0: "small", 1: "normal", 2: "strong", 3: "super"}
 
-    # 在修改任何部位状态前收集本次高潮计数；若处于寸止状态，则只做一次共同寸止判定
     supported_orgasm_list = [orgasm for orgasm in part_dict if orgasm != 3]
     orgasm_work_flag = any(
         normal_orgasm_dict.get(orgasm, 0) > 0
@@ -190,6 +186,12 @@ def orgasm_settle_in_second_behavior(
         or un_count_orgasm_dict.get(orgasm, 0) > 0
         for orgasm in supported_orgasm_list
     )
+    if not orgasm_work_flag:
+        return
+    ability = abilities.ability(character_id)
+    from Script.Settle.common_default import base_chara_experience_common_settle
+    from Script.Settle.power_settle import store_power_by_human_power
+
     time_stop_flag = (
         orgasm_work_flag
         and handle_premise.handle_unconscious_flag_3(character_id)
@@ -367,27 +369,20 @@ def orgasm_settle_in_second_behavior(
                 soft_egg_handle.judge_external_ovulation(
                     character_id, orgasm, max_degree
                 )
-            # B绝顶喷乳，需要乳汁量到80%
             if orgasm == 1 and handle_premise.handle_milk_ge_80(character_id):
-                # now_draw.text += _("\n触发B绝顶喷乳\n")
                 second_behavior.character_get_second_behavior(
                     character_id, "b_orgasm_to_milk"
                 )
-            # U绝顶排尿，需要尿意条到80%
             if orgasm == 6 and handle_premise.handle_urinate_ge_80(
                 character_id
             ):
-                # now_draw.text += _("\n触发U绝顶排尿\n")
                 second_behavior.character_get_second_behavior(
                     character_id, "u_orgasm_to_pee"
                 )
-            # 如果发生了额外高潮，则进行额外高潮结算
             if extra_orgasm_data > 0:
-                # now_draw.text += _("\n触发额外高潮\n")
                 second_behavior.character_get_second_behavior(
                     character_id, "extra_orgasm"
                 )
-            # now_draw.draw()
 
     if part_count >= 1:
         # 饮精绝顶经验

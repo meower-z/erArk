@@ -1,5 +1,6 @@
 """服装相关的行为结算效果函数，各自用 add_settle_behavior_effect 按 id 注册"""
 
+from collections.abc import Iterable
 import datetime
 from types import FunctionType
 from Script.Design import attr_calculation, clothing, handle_premise
@@ -566,6 +567,60 @@ def handle_locker_cloth_in_shower_reset(
     clothing.clean_locker_semen(character_id)
 
 
+def _transfer_wear_to_locker(
+    character_id: int,
+    locker_field: str,
+    parts: Iterable[int],
+    *,
+    special_list: list[int] | None = None,
+) -> None:
+    """批量将指定部位上除首饰与必穿项以外的衣物转移到目标衣柜字段，最多产生一次服装写入"""
+    part_list = tuple(parts)
+    cloth = wardrobe.of(character_id)
+    clothing_tem = game_config.config_clothing_tem
+    if special_list is None:
+        has_candidate = any(
+            clothing_tem[cloth_id].tag != 6
+            for ct in part_list
+            for cloth_id in cloth.cloth_wear[ct]
+        )
+        if not has_candidate:
+            return
+        special_set = set(clothing.chara_special_wear_cloth(character_id))
+        cloth = wardrobe.of(character_id)
+    else:
+        special_set = set(special_list)
+
+    wear = cloth.cloth_wear
+    locker = getattr(cloth, locker_field)
+    new_wear: dict[int, list[int]] | None = None
+    new_locker: dict[int, list[int]] | None = None
+    for ct in part_list:
+        items = wear[ct]
+        if not items:
+            continue
+        moved: list[int] = []
+        kept: list[int] = []
+        for cloth_id in items:
+            if clothing_tem[cloth_id].tag != 6 and cloth_id not in special_set:
+                moved.append(cloth_id)
+            else:
+                kept.append(cloth_id)
+        if moved:
+            if new_wear is None:
+                new_wear = {k: list(v) for k, v in wear.items()}
+                new_locker = {k: list(v) for k, v in locker.items()}
+            assert new_locker is not None
+            new_wear[ct] = kept
+            new_locker[ct].extend(moved)
+    if new_wear is not None:
+        wardrobe.set_fields(
+            character_id,
+            cloth_wear=new_wear,
+            **{locker_field: new_locker},
+        )
+
+
 @settle_behavior.add_settle_behavior_effect(
     constant_effect.BehaviorEffect.WEAR_TO_SHOWER_LOCKER
 )
@@ -586,38 +641,12 @@ def handle_wear_to_shower_locker(
     if not add_time:
         return
 
-    for clothing_type in game_config.config_clothing_type:
-        if len(wardrobe.of(character_id).cloth_wear[clothing_type]):
-            tem_list = wardrobe.of(character_id).cloth_wear[clothing_type]
-            for cloth_id in tem_list:
-                # 不转移首饰和必须穿着的衣服
-                if game_config.config_clothing_tem[
-                    cloth_id
-                ].tag != 6 and cloth_id not in clothing.chara_special_wear_cloth(
-                    character_id
-                ):
-                    wardrobe.remove(
-                        character_id, "cloth_wear", clothing_type, cloth_id
-                    )
-                    wardrobe.append(
-                        character_id,
-                        "cloth_locker_in_shower",
-                        clothing_type,
-                        cloth_id,
-                    )
-        # 避免对应type没有数据，所以先补充一个空列表再交换
-        cloth_text = game_config.config_clothing_type[clothing_type].name
-        with dirty.editing(character_id) as d:
-            if clothing_type not in d.cloth_semen:
-                d.cloth_semen[clothing_type] = [cloth_text, 0, 0, 0]
-            if clothing_type not in d.cloth_locker_semen:
-                d.cloth_locker_semen[clothing_type] = [cloth_text, 0, 0, 0]
-    with dirty.editing(character_id) as d:
-        d.cloth_locker_semen, d.cloth_semen = (
-            d.cloth_semen,
-            d.cloth_locker_semen,
-        )
-    # 衣物离开身体时去除服装部位上的避孕套装饰
+    _transfer_wear_to_locker(
+        character_id,
+        "cloth_locker_in_shower",
+        game_config.config_clothing_type,
+    )
+    dirty.swap_cloth_and_locker_semen(character_id)
     from Script.System.Item_System import condom_handle
 
     condom_handle.remove_cloth_decoration(character_id)
@@ -642,33 +671,23 @@ def handle_shower_locker_to_wear(
     """
     if not add_time:
         return
-    # 读取角色洗浴衣柜中的衣物并逐项穿回
 
-    # 遍历游戏配置中的所有服装类型
-    for clothing_type in game_config.config_clothing_type:
-        # 如果某个服装类型的衣柜不为空
-        if len(wardrobe.of(character_id).cloth_locker_in_shower[clothing_type]):
-            # 复制该服装类型的衣柜列表
-            tem_list = wardrobe.of(character_id).cloth_locker_in_shower[
-                clothing_type
-            ]
-            # 遍历该服装类型的衣柜列表
-            for cloth_id in tem_list:
-                # 将服装添加到穿着列表中
-                wardrobe.append(
-                    character_id, "cloth_wear", clothing_type, cloth_id
-                )
-                # 将服装从衣柜列表中移除
-                wardrobe.remove(
-                    character_id,
-                    "cloth_locker_in_shower",
-                    clothing_type,
-                    cloth_id,
-                )
+    cloth = wardrobe.of(character_id)
+    locker = cloth.cloth_locker_in_shower
+    if any(locker[ct] for ct in game_config.config_clothing_type):
+        new_wear = {k: list(v) for k, v in cloth.cloth_wear.items()}
+        new_locker = {k: list(v) for k, v in locker.items()}
+        for ct in game_config.config_clothing_type:
+            if new_locker[ct]:
+                new_wear[ct].extend(new_locker[ct])
+                new_locker[ct] = []
+        wardrobe.set_fields(
+            character_id,
+            cloth_wear=new_wear,
+            cloth_locker_in_shower=new_locker,
+        )
 
-    # 将衣柜里的衣服精液转移到穿着的衣服上
     clothing.locker_cloth_semen_to_wear_cloth_semen(character_id)
-    # 穿特殊服装
     clothing.chara_special_wear_cloth(character_id)
 
 
@@ -692,8 +711,8 @@ def handle_foot_cloth_to_shower_locker(
     if not add_time:
         return
 
+    _transfer_wear_to_locker(character_id, "cloth_locker_in_shower", (10, 11))
     with dirty.editing(character_id) as d:
-        # 衣柜精液表先补齐全部服装部位：非空时须覆盖全部部位，穿回衣柜衣服的结算按全部部位下标读取它
         for clothing_type in game_config.config_clothing_type:
             if clothing_type not in d.cloth_locker_semen:
                 cloth_text = game_config.config_clothing_type[
@@ -701,26 +720,7 @@ def handle_foot_cloth_to_shower_locker(
                 ].name
                 d.cloth_locker_semen[clothing_type] = [cloth_text, 0, 0, 0]
 
-        for clothing_type in {10, 11}:
-            if len(wardrobe.of(character_id).cloth_wear[clothing_type]):
-                tem_list = wardrobe.of(character_id).cloth_wear[clothing_type]
-                for cloth_id in tem_list:
-                    # 不转移首饰和必须穿着的衣服
-                    if game_config.config_clothing_tem[
-                        cloth_id
-                    ].tag != 6 and cloth_id not in clothing.chara_special_wear_cloth(
-                        character_id
-                    ):
-                        wardrobe.remove(
-                            character_id, "cloth_wear", clothing_type, cloth_id
-                        )
-                        wardrobe.append(
-                            character_id,
-                            "cloth_locker_in_shower",
-                            clothing_type,
-                            cloth_id,
-                        )
-            # 避免对应type没有数据，所以先补充一个空列表再交换
+        for clothing_type in (10, 11):
             cloth_text = game_config.config_clothing_type[clothing_type].name
             if clothing_type not in d.cloth_semen:
                 d.cloth_semen[clothing_type] = [cloth_text, 0, 0, 0]
@@ -731,7 +731,6 @@ def handle_foot_cloth_to_shower_locker(
                 d.cloth_locker_semen[clothing_type],
                 d.cloth_semen[clothing_type],
             )
-    # 袜子和鞋子离开身体时去除对应部位上的避孕套装饰
     from Script.System.Item_System import condom_handle
 
     condom_handle.remove_cloth_decoration(character_id, [10, 11])
@@ -756,19 +755,13 @@ def handle_shower_locker_to_dormitory_locker(
     """
     if not add_time:
         return
-    # 将洗浴衣柜中的衣物转存至宿舍衣柜并清空洗浴衣柜
 
-    # 同居助理的宿舍地址即博士房间，所以她在博士房间洗澡后，衣服同样转进这份宿舍衣柜，
-    # 次日在博士房间起床时再由效果649穿回，与普通角色完全一致
-    wardrobe.set(
+    wardrobe.set_fields(
         character_id,
-        "cloth_locker_in_dormitory",
-        wardrobe.of(character_id).cloth_locker_in_shower,
-    )
-    wardrobe.set(
-        character_id,
-        "cloth_locker_in_shower",
-        attr_calculation.get_shower_cloth_locker_zero(),
+        cloth_locker_in_dormitory=wardrobe.of(
+            character_id
+        ).cloth_locker_in_shower,
+        cloth_locker_in_shower=attr_calculation.get_shower_cloth_locker_zero(),
     )
 
 
@@ -791,59 +784,23 @@ def handle_wear_to_dormitory_locker(
     """
     if not add_time:
         return
-    # 玩家没有换睡衣的流程，衣服不进衣柜，与clothing.get_sleep_cloth()的判定保持一致
     if not character_id:
         return
-
-    # 囚犯睡觉时不换睡衣，若把囚服转走会变成全裸睡觉，故跳过
     if handle_premise.handle_imprisonment_1(character_id):
         return
 
-    # 宿舍衣柜里已经有衣服时跳过，避免洗完澡（效果647）存进来的白天衣服被浴帽浴巾污染
-    for clothing_type in game_config.config_clothing_type:
-        if len(
-            wardrobe.of(character_id).cloth_locker_in_dormitory[clothing_type]
-        ):
-            return
+    dorm_locker = wardrobe.of(character_id).cloth_locker_in_dormitory
+    if any(dorm_locker[ct] for ct in game_config.config_clothing_type):
+        return
 
-    # 提前取得必穿项列表（该函数会把缺失的必穿项补回身上，只需调用一次）
     special_cloth_list = clothing.chara_special_wear_cloth(character_id)
-
-    with dirty.editing(character_id) as d:
-        # 遍历所有服装部位，把身上的衣服转移到宿舍衣柜里
-        for clothing_type in game_config.config_clothing_type:
-            if len(wardrobe.of(character_id).cloth_wear[clothing_type]):
-                tem_list = wardrobe.of(character_id).cloth_wear[clothing_type]
-                for cloth_id in tem_list:
-                    # 必穿项（抑制戒指、监测环、镣铐、戒指、项圈）留在身上，全局只保持一份
-                    if cloth_id in special_cloth_list:
-                        continue
-                    # 首饰留在身上，与大浴场衣柜的handle_wear_to_shower_locker()保持一致；
-                    # 若把首饰转进宿舍衣柜，起床时会被get_cloth_from_dormitory_locker()的角色模板过滤永久删除
-                    if game_config.config_clothing_tem[cloth_id].tag == 6:
-                        continue
-                    wardrobe.remove(
-                        character_id, "cloth_wear", clothing_type, cloth_id
-                    )
-                    wardrobe.append(
-                        character_id,
-                        "cloth_locker_in_dormitory",
-                        clothing_type,
-                        cloth_id,
-                    )
-            # 避免对应type没有数据，所以先补充一个空列表再交换
-            cloth_text = game_config.config_clothing_type[clothing_type].name
-            if clothing_type not in d.cloth_semen:
-                d.cloth_semen[clothing_type] = [cloth_text, 0, 0, 0]
-            if clothing_type not in d.cloth_locker_semen:
-                d.cloth_locker_semen[clothing_type] = [cloth_text, 0, 0, 0]
-
-        # 把身上衣服的精液数据一并交换到衣柜衣服的精液数据上
-        d.cloth_locker_semen, d.cloth_semen = (
-            d.cloth_semen,
-            d.cloth_locker_semen,
-        )
-    # 衣物离开身体时去除服装部位上的避孕套装饰
+    _transfer_wear_to_locker(
+        character_id,
+        "cloth_locker_in_dormitory",
+        game_config.config_clothing_type,
+        special_list=special_cloth_list,
+    )
+    dirty.swap_cloth_and_locker_semen(character_id)
     from Script.System.Item_System import condom_handle
 
     condom_handle.remove_cloth_decoration(character_id)

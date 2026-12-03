@@ -75,7 +75,6 @@ LEGACY_BUDGET: Mapping[str, int] = MappingProxyType(
         "Script/Modules/domains/production.py": 11,
         "Script/Modules/domains/recruit.py": 2,
         "Script/Modules/domains/visitor.py": 2,
-        "Script/Modules/gameplay_resolution/cloth_see.py": 1,
         "Script/Modules/gameplay_resolution/new_round_service.py": 1,
         "Script/Modules/gameplay_resolution/panel_starters.py": 1,
         "Script/Modules/gameplay_resolution/start_gate.py": 1,
