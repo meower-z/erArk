@@ -267,28 +267,14 @@ class MinimalWorld:
         self._load_game()
 
     def _load_game(self) -> None:
-        """增量构建 data/ 生成物，读入配置与地图并造出空游戏状态；_full_config 为假时跳过口上表与角色模板"""
+        """增量构建 data/ 生成物，经 _load_config 读入配置，再读入地图并造出空游戏状态"""
         with contextlib.redirect_stdout(io.StringIO()):
             import auto_build_config  # noqa: F401
         _fresh_config()
-        from Script.Config import character_config, game_config, map_config
+        from Script.Config import game_config, map_config
 
         with contextlib.redirect_stdout(io.StringIO()):
-            if self._full_config:
-                game_config.init()
-                character_config.init_character_tem_data()
-            else:
-                excluded = {
-                    game_config.load_talk,
-                    game_config.load_talk_common,
-                }
-                game_config.init(
-                    tuple(
-                        loader
-                        for loader in game_config.LOADERS
-                        if loader not in excluded
-                    )
-                )
+            self._load_config()
             map_config.init_map_data()
         from Script.Modules.domains import facility, playthrough, warehouse
 
@@ -307,6 +293,20 @@ class MinimalWorld:
                     raise FixtureError(
                         f"默认服装 {cloth_id} 不是 {clothing_type} 类衣物"
                     )
+
+    def _load_config(self) -> None:
+        """读入游戏配置；_full_config 为假时跳过口上表与角色模板。载入范围的扩展点：子类覆写本方法"""
+        from Script.Config import character_config, game_config
+
+        if self._full_config:
+            game_config.init()
+            character_config.init_character_tem_data()
+            return
+        excluded = {game_config.load_talk, game_config.load_talk_common}
+        loaders = tuple(
+            loader for loader in game_config.LOADERS if loader not in excluded
+        )
+        game_config.init(loaders)
 
     def _snapshot(self) -> None:
         """记下基线：GameState 全局数据（含开放房间与初始空仓库库存）、通用配置属性拷贝与每个场景的属性深拷贝"""
