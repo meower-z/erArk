@@ -294,10 +294,10 @@ config_talk_data: dict[str, set] = {}
 """ 角色行为对应口上集合 状态id:口上id列表 """
 config_talk_data_by_chara_adv: dict[str, dict] = {}
 """ 角色行为对应口上集合再根据角色adv分类 状态id:角色adv:口上id列表 """
-# config_talk_premise: Dict[int, config_def.TalkPremise] = {}
-# """ 口上前提配置 """
 config_talk_premise_data: dict[str, set] = {}
 """ 口上前提配置数据 """
+_talk_load_listeners: list[Callable[[], object]] = []
+""" 口上配置载入或重载完成后的通用通知回调列表 """
 config_talk_common_data: dict[str, config_def.Talk_Common] = {}
 """ 通用口上配置数据 """
 config_talk_common_cid_list_by_type: dict[str, list] = {}
@@ -1543,6 +1543,18 @@ def load_sun_time() -> None:
         config_sun_time[now_tem.cid] = now_tem
 
 
+def register_talk_load_listener(listener: Callable[[], object]) -> None:
+    """登记口上配置载入完成后的通知回调，同一回调不重复登记。"""
+    if listener not in _talk_load_listeners:
+        _talk_load_listeners.append(listener)
+
+
+def unregister_talk_load_listener(listener: Callable[[], object]) -> None:
+    """注销已登记的口上配置载入通知回调。"""
+    if listener in _talk_load_listeners:
+        _talk_load_listeners.remove(listener)
+
+
 def load_talk() -> None:
     """载入口上配置"""
     global character_talk_data
@@ -1553,26 +1565,18 @@ def load_talk() -> None:
         now_tem = config_def.Talk()
         now_tem.__dict__ = tem_data
         config_talk[now_tem.cid] = now_tem
-        # if now_tem.adv_id != 0:
-        #     print(f"debug cid = {now_tem.cid}，now_tem.context = {now_tem.context}")
-        config_talk_data.setdefault(now_tem.behavior_id, set())
-        config_talk_data[now_tem.behavior_id].add(now_tem.cid)
-
-        config_talk_data_by_chara_adv.setdefault(now_tem.behavior_id, {})
-        config_talk_data_by_chara_adv[now_tem.behavior_id].setdefault(
-            int(now_tem.adv_id), {}
+        config_talk_data.setdefault(now_tem.behavior_id, set()).add(now_tem.cid)
+        adv_bucket = config_talk_data_by_chara_adv.setdefault(
+            now_tem.behavior_id, {}
+        ).setdefault(int(now_tem.adv_id), {})
+        adv_bucket.setdefault(getattr(now_tem, "version", 1), []).append(
+            now_tem.cid
         )
-        config_talk_data_by_chara_adv[now_tem.behavior_id][int(now_tem.adv_id)].setdefault(now_tem.version, [])  # type: ignore[attr-defined]
-        config_talk_data_by_chara_adv[now_tem.behavior_id][int(now_tem.adv_id)][now_tem.version].append(now_tem.cid)  # type: ignore[attr-defined]
-
-        config_talk_premise_data.setdefault(now_tem.cid, set())
-        # print(f"debug now_tem.context = {now_tem.context}")
-        if "&" not in now_tem.premise:
-            config_talk_premise_data[now_tem.cid].add(now_tem.premise)
-        else:
-            premise_list = now_tem.premise.split("&")
-            for premise in premise_list:
-                config_talk_premise_data[now_tem.cid].add(premise)
+        config_talk_premise_data.setdefault(now_tem.cid, set()).update(
+            now_tem.premise.split("&")
+        )
+    for listener in tuple(_talk_load_listeners):
+        listener()
 
 
 def load_talk_common() -> None:
@@ -1611,18 +1615,6 @@ def load_talk_common() -> None:
             premise_list = now_tem.premise.split("&")
             for premise in premise_list:
                 config_talk_common_premise_data[now_tem.cid].add(premise)
-
-
-# def load_talk_premise():
-#     """载入口上前提配置"""
-#     now_data = config_data["TalkPremise"]
-#     translate_data(now_data)
-#     for tem_data in now_data["data"]:
-#         now_tem = config_def.TalkPremise()
-#         now_tem.__dict__ = tem_data
-#         config_talk_premise[now_tem.cid] = now_tem
-#         config_talk_premise_data.setdefault(now_tem.talk_id, set())
-#         config_talk_premise_data[now_tem.talk_id].add(now_tem.premise)
 
 
 def load_target() -> None:
