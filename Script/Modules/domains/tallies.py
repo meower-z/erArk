@@ -15,7 +15,7 @@ add 加 0 与 set 同值不记操作，adopt_old_save 会将旧存档存在的�
 from collections.abc import Mapping
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.gameplay_resolution import working
 
 KEY = "base.tallies"
@@ -41,41 +41,71 @@ PICKLED = {
 
 def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     """
-    base.tallies 的一次操作。add 给一项计数加 by，set 把给出的各项换成新值
+    base.tallies 的一次持久化局部更新；无实际变化时原样返回 old。
+    add 给一项计数加 by，set 把给出各项换成新值
     Keyword arguments:
     old -- 当前的 {计数名: 数}
     op -- "add" 或 "set"，别的名字报 ValueError
     operand -- add 时为 {"name": 计数名, "by": 加的量}，set 时为 {计数名: 新值}
     Return arguments:
-    JSON -- 新的计数表
+    JSON -- 新的计数表或原表 old
     """
-    values = dict(cast(Mapping[str, int], old))
+    table = cast(Mapping[str, int], old)
     if op == "add":
         args = cast(Mapping[str, Any], operand)
-        values[args["name"]] = values.get(args["name"], 0) + args["by"]
-    elif op == "set":
-        values.update(cast(Mapping[str, int], operand))
-    else:
-        raise ValueError(f"{KEY} has no op {op}")
-    return cast(core.JSON, values)
+        name = str(args["name"])
+        by = cast(int, args["by"])
+        if by == 0 and name in table and type(table[name]) is int:
+            return old
+        return kernel_state.map_set(
+            cast(Mapping[str, core.JSON], table),
+            name,
+            table.get(name, 0) + by,
+        )
+    if op == "set":
+        updates = cast(Mapping[str, int], operand)
+        if len(updates) == 1:
+            ((name, val),) = updates.items()
+            if (
+                name in table
+                and type(table[name]) is type(val)
+                and table[name] == val
+            ):
+                return old
+            return kernel_state.map_set(
+                cast(Mapping[str, core.JSON], table), name, val
+            )
+        batch: kernel_state.MapBatch | None = None
+        for name, val in updates.items():
+            if (
+                name in table
+                and type(table[name]) is type(val)
+                and table[name] == val
+            ):
+                continue
+            if batch is None:
+                batch = kernel_state.MapBatch(
+                    cast(Mapping[str, core.JSON], table)
+                )
+            batch[name] = val
+        return old if batch is None else batch.finish()
+    raise ValueError(f"{KEY} has no op {op}")
 
 
-working.register(KEY, {}, fold)
+working.register(KEY, kernel_state.EMPTY_DATA, fold, direct_commit=True)
 
 
 @core.rule(KEY)
 def apply(game: core.GameState, change: core.Change) -> core.GameState:
     """
-    base.tallies 的规则：用 working.fold_all 把 Change 带的一串操作依次套到当前的计数表上
+    base.tallies 的规则：经 working.apply_folded 直接提交折叠值或重放操作
     Keyword arguments:
     game -- 状态
-    change -- working.flush 给的 Change，operand 为 (操作名, 操作数) 的序列
+    change -- working.flush 给的 Change
     Return arguments:
     GameState -- 新状态
     """
-    old = core.value(game, None, KEY)
-    ops = cast(tuple[core.JSON, ...], change.operand)
-    return core.with_value(game, None, KEY, working.fold_all(KEY, old, ops))
+    return working.apply_folded(game, change)
 
 
 def get(name: str, game: core.GameState | None = None) -> int:

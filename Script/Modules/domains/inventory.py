@@ -16,7 +16,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from Script.Core import game_type
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import counts, kitchen
 from Script.Modules.gameplay_resolution import readonly, working
 
@@ -32,25 +32,23 @@ PICKLED_FOODS = "food_bag"
 type Bag = Mapping[str, Mapping[str, core.JSON]]
 """ 存下的食物背包：食物uid的字符串到食物记录 """
 
-working.register(ITEMS, {}, counts.fold)
+working.register(
+    ITEMS, kernel_state.EMPTY_DATA, counts.fold, direct_commit=True
+)
 working.register(FOODS, {})
 
 
 @core.rule(ITEMS)
 def apply(game: core.GameState, change: core.Change) -> core.GameState:
     """
-    inventory.items 的规则：用 working.fold_all 把 Change 带的一串操作依次套到角色当前的道具上
+    inventory.items 的规则：经 working.apply_folded 直接提交折叠值或重放操作
     Keyword arguments:
     game -- 状态
-    change -- working.flush 给的 Change，operand 为 (操作名, 操作数) 的序列
+    change -- working.flush 给的 Change
     Return arguments:
     GameState -- 新状态
     """
-    old = core.value(game, change.who, ITEMS)
-    ops = cast(tuple[core.JSON, ...], change.operand)
-    return core.with_value(
-        game, change.who, ITEMS, working.fold_all(ITEMS, old, ops)
-    )
+    return working.apply_folded(game, change)
 
 
 def items(cid: int, game: core.GameState | None = None) -> counts.Table[int]:

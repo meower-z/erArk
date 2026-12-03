@@ -7,10 +7,9 @@
 """
 
 from collections.abc import Iterable, Mapping
-from types import MappingProxyType
 from typing import Any, Literal, cast, overload
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.gameplay_resolution import working
 
 KEY = "chara.flags"
@@ -133,10 +132,12 @@ DEFAULTS: Mapping[str, bool | int] = {
 }
 """ 全部 40 项特殊标记与默认值 """
 
-_EMPTY: Mapping[str, bool | int] = MappingProxyType({})
+_EMPTY: Mapping[str, bool | int] = cast(
+    Mapping[str, bool | int], kernel_state.EMPTY_DATA
+)
 """ 空标记映射 """
 
-working.register(KEY, {})
+working.register(KEY, kernel_state.EMPTY_DATA)
 
 
 def of(
@@ -210,21 +211,21 @@ def set(cid: int, **values: int) -> None:
     if not values:
         return
     old = _raw(cid)
-    new = dict(old)
-    changed = False
+    batch: kernel_state.MapBatch | None = None
     for name, raw_val in values.items():
         val = _coerce(name, raw_val)
         default = DEFAULTS[name]
         cur = old.get(name, default)
         if type(cur) is type(val) and cur == val:
             continue
-        changed = True
+        if batch is None:
+            batch = kernel_state.MapBatch(cast(Mapping[str, core.JSON], old))
         if val == default:
-            new.pop(name, None)
+            batch.pop(name, None)
         else:
-            new[name] = val
-    if changed:
-        working.put(str(cid), KEY, cast(core.JSON, new))
+            batch[name] = val
+    if batch is not None:
+        working.put(str(cid), KEY, batch.finish())
 
 
 def reset(cid: int) -> None:
@@ -234,7 +235,7 @@ def reset(cid: int) -> None:
     cid -- 角色id
     """
     if _raw(cid):
-        working.put(str(cid), KEY, {})
+        working.put(str(cid), KEY, kernel_state.EMPTY_DATA)
 
 
 def snapshot(
@@ -261,9 +262,10 @@ def copy_to(old_id: int, new_id: int) -> None:
     old_id -- 原角色id
     new_id -- 新角色id
     """
-    stored = dict(_raw(old_id))
-    if stored != dict(_raw(new_id)):
-        working.put(str(new_id), KEY, cast(core.JSON, stored))
+    src = kernel_state.frozen_data(cast(Mapping[str, core.JSON], _raw(old_id)))
+    dst = _raw(new_id)
+    if src is not dst and not working.same(src, dst):
+        working.put(str(new_id), KEY, src)
 
 
 def remap(cids: Iterable[int], mapping: Mapping[int, int]) -> None:
@@ -290,12 +292,18 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
             continue
         sp = vars(character)["sp_flag"]
         if sp is not None:
-            sparse: dict[str, bool | int] = {}
+            batch = kernel_state.MapBatch()
+            has_any = False
             for name, default in DEFAULTS.items():
                 if hasattr(sp, name):
                     val = _coerce(name, getattr(sp, name))
                     if val != default:
-                        sparse[name] = val
-            if sparse or _raw(cid):
-                working.put(str(cid), KEY, cast(core.JSON, sparse))
+                        batch[name] = val
+                        has_any = True
+            if has_any or _raw(cid):
+                working.put(
+                    str(cid),
+                    KEY,
+                    batch.finish() if has_any else kernel_state.EMPTY_DATA,
+                )
         vars(character).pop("sp_flag", None)

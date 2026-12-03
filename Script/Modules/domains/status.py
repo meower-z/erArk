@@ -12,7 +12,7 @@ from typing import Any, cast
 
 from Script.Core import num
 from Script.Core.num import Num
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import counts
 from Script.Modules.gameplay_resolution import working
 
@@ -21,24 +21,20 @@ KEY = "body.status"
 PICKLED = "status_data"
 """ 版本 19 之前的存档里，角色对象上状态值的属性名 """
 
-working.register(KEY, {}, counts.fold)
+working.register(KEY, kernel_state.EMPTY_DATA, counts.fold, direct_commit=True)
 
 
 @core.rule(KEY)
 def apply(game: core.GameState, change: core.Change) -> core.GameState:
     """
-    body.status 的规则：用 working.fold_all 把 Change 带的一串操作依次套到角色当前的状态值上
+    body.status 的规则：经 working.apply_folded 直接提交折叠值或重放操作
     Keyword arguments:
     game -- 状态
-    change -- working.flush 给的 Change，operand 为 (操作名, 操作数) 的序列
+    change -- working.flush 给的 Change
     Return arguments:
     GameState -- 新状态
     """
-    old = core.value(game, change.who, KEY)
-    ops = cast(tuple[core.JSON, ...], change.operand)
-    return core.with_value(
-        game, change.who, KEY, working.fold_all(KEY, old, ops)
-    )
+    return working.apply_folded(game, change)
 
 
 def of(cid: int, game: core.GameState | None = None) -> counts.Table[Num]:

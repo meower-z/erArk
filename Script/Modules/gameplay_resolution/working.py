@@ -28,18 +28,10 @@ from Script.Modules.gameplay_resolution.derived_registry import (
     rebuild_derived as rebuild_derived,
     register_derived as register_derived,
 )
-from Script.Modules.gameplay_resolution.working_values import (
-    EMPTY_OFFSTAGE as _EMPTY_OFFSTAGE,
-    apply_folded_change as _apply_folded_change,
-    carried_roster_ops as _carried_roster_ops,
-    frozen as _frozen,
-    merged_character_keys as _merged_character_keys,
-    reconcile_offstage as _reconcile_offstage,
-    same as same,
-    same_fast as _same_fast,
-    settle_offstage as _settle_offstage,
-    stage_roster_op as _stage_roster_op,
-)
+from Script.Modules.gameplay_resolution import working_values as _wv
+
+same = _wv.same
+_frozen = _wv.frozen
 
 OFFSTAGE = "roster.offstage"
 """ 不在 GameState.characters 里的角色的数据：角色键到持久化数据表 """
@@ -82,6 +74,14 @@ def register(
     _keys[key] = _Key(_frozen(default), fold, direct_commit)
 
 
+def normalize_value(key: str, value: core.JSON) -> core.JSON:
+    """按已登记键的默认值形状将普通映射归一化为已校验持久化 Map"""
+    spec = _keys.get(key)
+    return (
+        value if spec is None else _wv.normalize_by_default(value, spec.default)
+    )
+
+
 def fold_all(key: str, old: core.JSON, ops: Sequence[core.JSON]) -> core.JSON:
     """
     把一串操作依次套到 old 上，old 为 None 时从登记的默认值开始。规则与缓冲区都用它
@@ -111,7 +111,7 @@ def apply_folded(game: core.GameState, change: core.Change) -> core.GameState:
     Return arguments:
     core.GameState -- 更新后的 GameState
     """
-    return _apply_folded_change(game, change, fold_all)
+    return _wv.apply_folded_change(game, change, fold_all)
 
 
 def _stored(game: core.GameState, who: str | None, key: str) -> core.JSON:
@@ -119,7 +119,7 @@ def _stored(game: core.GameState, who: str | None, key: str) -> core.JSON:
         return core.value(game, who, key)
     offstage = cast(
         Mapping[str, Mapping[str, core.JSON]],
-        core.value(game, None, OFFSTAGE) or _EMPTY_OFFSTAGE,
+        core.value(game, None, OFFSTAGE) or _wv.EMPTY_OFFSTAGE,
     )
     entry = offstage.get(who)
     return None if entry is None else entry.get(key)
@@ -151,10 +151,12 @@ class _Buffer:
         return (who in self.game().characters) if staged is None else staged
 
     def character_keys(self) -> Iterable[str]:
-        return _merged_character_keys(self.game().characters, self.roster_ops)
+        return _wv.merged_character_keys(
+            self.game().characters, self.roster_ops
+        )
 
     def stage_character(self, who: str, joining: bool) -> None:
-        if _stage_roster_op(
+        if _wv.stage_roster_op(
             self.roster_ops, self.game().characters, who, joining
         ):
             self.revisions[ROSTER_REVISION] = (
@@ -212,7 +214,7 @@ class _Buffer:
                     {"who": who, "key": key, "op": op, "operand": operand}
                     for op, operand in hit.ops
                 )
-        out.extend(_carried_roster_ops(self.roster_ops))
+        out.extend(_wv.carried_roster_ops(self.roster_ops))
         out.extend({"forget": who} for who in self.forgotten)
         return tuple(out)
 
@@ -254,7 +256,7 @@ class _Buffer:
                 (who, key, hit.value)
                 for (who, key), hit in self.pending.items()
             )
-            rewritten, moved, offstage_change = _settle_offstage(
+            rewritten, moved, offstage_change = _wv.settle_offstage(
                 game,
                 OFFSTAGE,
                 given,
@@ -270,7 +272,7 @@ class _Buffer:
         for (who, key), hit in self.pending.items():
             if who in moved or (who is not None and who not in game.characters):
                 continue
-            if _same_fast(hit.value, hit.raw):
+            if _wv.same_fast(hit.value, hit.raw):
                 continue
             spec = _keys[key]
             if spec.fold is None:
@@ -493,4 +495,4 @@ def drop_on_reset(game: core.GameState) -> core.GameState:
 
 def reconcile(game: core.GameState) -> core.GameState:
     """Reset 步骤用：把 roster.offstage 里在编角色数据搬入角色数据并丢弃无身份角色数据"""
-    return _reconcile_offstage(game, OFFSTAGE)
+    return _wv.reconcile_offstage(game, OFFSTAGE, normalize_value)

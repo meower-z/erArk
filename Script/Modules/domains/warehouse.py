@@ -14,7 +14,7 @@ from typing import Any, cast
 
 from Script.Config import game_config
 from Script.Core import get_text
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import facility
 from Script.Modules.gameplay_resolution import working
 
@@ -30,44 +30,71 @@ PICKLED_MODULES = "used_extra_warehouse_capacity_module"
 
 def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     """
-    base.stock 的一次操作。add 给一种资源的库存加 by，表里没有这种资源时报 KeyError。
-    set 把给出的各资源换成新值，表里没有的资源按给出的先后加在最后，别的资源不变。
+    base.stock 的一次持久化局部更新；无实际变化时原样返回 old。
+    add 给一种资源的库存加 by（表里没有时报 KeyError），set 换掉给出各资源的库存。
     Keyword arguments:
     old -- 当前的库存表
     op -- "add" 或 "set"，别的名字报 ValueError
     operand -- add 时为 {"id": 资源id的字符串, "by": 加的量}，set 时为 {资源id的字符串: 新库存}
     Return arguments:
-    JSON -- 新的库存表
+    JSON -- 新的库存表或原表 old
     """
-    values = dict(cast(Mapping[str, int], old))
+    table = cast(Mapping[str, int], old)
     if op == "set":
-        values.update(cast(Mapping[str, int], operand))
-    elif op == "add":
+        updates = cast(Mapping[str, int], operand)
+        if len(updates) == 1:
+            ((rid, val),) = updates.items()
+            if (
+                rid in table
+                and type(table[rid]) is type(val)
+                and table[rid] == val
+            ):
+                return old
+            return kernel_state.map_set(
+                cast(Mapping[str, core.JSON], table), rid, val
+            )
+        batch: kernel_state.MapBatch | None = None
+        for rid, val in updates.items():
+            if (
+                rid in table
+                and type(table[rid]) is type(val)
+                and table[rid] == val
+            ):
+                continue
+            if batch is None:
+                batch = kernel_state.MapBatch(
+                    cast(Mapping[str, core.JSON], table)
+                )
+            batch[rid] = val
+        return old if batch is None else batch.finish()
+    if op == "add":
         args = cast(Mapping[str, int], operand)
         rid = str(args["id"])
-        values[rid] = values[rid] + args["by"]
-    else:
-        raise ValueError(f"{KEY} has no op {op}")
-    return cast(core.JSON, values)
+        prev = table[rid]
+        by = args["by"]
+        if by == 0 and type(by) is int and type(prev) is int:
+            return old
+        return kernel_state.map_set(
+            cast(Mapping[str, core.JSON], table), rid, prev + by
+        )
+    raise ValueError(f"{KEY} has no op {op}")
 
 
-working.register(KEY, {}, fold)
+working.register(KEY, kernel_state.EMPTY_DATA, fold, direct_commit=True)
 working.register(MODULES, 0)
 
 
 @core.rule(KEY)
 def apply(game: core.GameState, change: core.Change) -> core.GameState:
     """
-    base.stock 的规则：用 working.fold_all 把 Change 带的一串操作依次套到当前的库存表上
+    base.stock 的规则：经 working.apply_folded 直接提交折叠值或重放操作
     Keyword arguments:
     game -- 状态
-    change -- working.flush 给的 Change，operand 为 (操作名, 操作数) 的序列
+    change -- working.flush 给的 Change
     Return arguments:
     GameState -- 新状态
     """
-    old = core.value(game, None, KEY)
-    ops = cast(tuple[core.JSON, ...], change.operand)
-    return core.with_value(game, None, KEY, working.fold_all(KEY, old, ops))
+    return working.apply_folded(game, change)
 
 
 def _stored(game: core.GameState | None) -> Mapping[str, int]:
@@ -76,13 +103,15 @@ def _stored(game: core.GameState | None) -> Mapping[str, int]:
 
 def stock(game: core.GameState | None = None) -> dict[int, int]:
     """
-    库存表。返回的是新建的 dict，改它不改库存
+    库存表。返回的是新建的 dict，按键升序排列，改它不改库存
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
     Return arguments:
-    dict -- 资源id（int）到库存，按记下的先后排列，没有 base.stock 时为空表
+    dict -- 资源id（int）到库存，按资源id升序排列，没有 base.stock 时为空表
     """
-    return {int(rid): value for rid, value in _stored(game).items()}
+    return dict(
+        sorted((int(rid), value) for rid, value in _stored(game).items())
+    )
 
 
 def amount(rid: int, game: core.GameState | None = None) -> int:

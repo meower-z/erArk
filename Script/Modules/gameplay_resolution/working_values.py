@@ -189,19 +189,29 @@ def move_character_effect(
     return e
 
 
+def normalize_by_default(value: core.JSON, default: core.JSON) -> core.JSON:
+    """按登记默认值的持久化 Map 深度归一化普通映射，已是合规形状时原样返回"""
+    if type(default) is not Map or not isinstance(value, Mapping):
+        return value
+    nested = any(type(item) is Map for item in default.values())
+    if not nested:
+        return kernel_state.frozen_data(cast(Mapping[str, core.JSON], value))
+    batch = kernel_state.MapBatch()
+    for key, item in value.items():
+        batch[key] = (
+            kernel_state.frozen_data(cast(Mapping[str, core.JSON], item))
+            if isinstance(item, Mapping)
+            else item
+        )
+    return batch.finish()
+
+
 def reconcile_offstage(
-    game: core.GameState, offstage_key: str
+    game: core.GameState,
+    offstage_key: str,
+    normalize: Callable[[str, core.JSON], core.JSON] = lambda _k, v: v,
 ) -> core.GameState:
-    """
-    Reset 步骤用：把离场表里已在 GameState.characters 中的角色数据搬入角色数据，
-    身份表里仍有记录的其余角色留在离场表，身份表里没有的角色数据丢弃。
-    同一键在两处同时存在时抛 RuntimeError
-    Keyword arguments:
-    game -- 换入的状态
-    offstage_key -- 离场表在全局数据中的键名
-    Return arguments:
-    core.GameState -- 每个角色数据只在一处的状态
-    """
+    """Reset 用：把离场表里在编角色数据搬入角色数据并归一化持久化子表，丢弃无身份角色"""
     from Script.Modules.domains import identity
 
     stored = core.value(game, None, offstage_key)
@@ -216,21 +226,18 @@ def reconcile_offstage(
             if set(held) & set(data):
                 raise RuntimeError(f"{who}'s data is in two places")
             for key, value in data.items():
-                batch.set_value(who, key, value)
+                batch.set_value(who, key, normalize(key, value))
         elif identity.exists(int(who), game):
-            offstage_mut[who] = core.frozen_data(data)
+            entry_mut = kernel_state.MapBatch()
+            for key, value in data.items():
+                entry_mut[key] = normalize(key, value)
+            offstage_mut[who] = entry_mut.finish()
     batch.set_value(None, offstage_key, offstage_mut.finish())
     return batch.finish()
 
 
 def offstage_map(raw: core.JSON) -> Map[str, core.StateData]:
-    """
-    将原始离场表值转为已校验的持久化 Map[str, StateData]，已是已校验 Map 时 O(1) 原样沿用
-    Keyword arguments:
-    raw -- 从 GameState.data 读取的离场表值
-    Return arguments:
-    Map[str, core.StateData] -- 持久化离场表
-    """
+    """将原始离场表值转为已校验的持久化 Map[str, StateData]，已校验时 O(1) 原样沿用"""
     if raw is None:
         return EMPTY_OFFSTAGE
     if type(raw) is Map:
@@ -245,15 +252,7 @@ def offstage_map(raw: core.JSON) -> Map[str, core.StateData]:
 def ensure_empty_offstage(
     game: core.GameState, key: str, stored: core.JSON
 ) -> core.GameState:
-    """
-    空离场表仍为非持久化映射时归一化为空 Map，已是 None 或 Map 时原样返回
-    Keyword arguments:
-    game -- 当前 GameState
-    key -- 离场表在全局数据中的键名
-    stored -- 当前存储的离场表值
-    Return arguments:
-    core.GameState -- 归一化后的 GameState
-    """
+    """空离场表仍为非持久化映射时归一化为空 Map，已是 None 或 Map 时原样返回"""
     if stored is None or type(stored) is Map:
         return game
     return core.with_value(game, None, key, EMPTY_OFFSTAGE)

@@ -15,6 +15,7 @@
 
 import datetime
 import json
+from collections.abc import Mapping
 from fractions import Fraction
 from unittest import mock
 
@@ -46,7 +47,7 @@ class CharaFlagsPlayerTest(FastTestCase):
         """chara.flags：稀疏读写、类型规整、reset、copy_to、remap 与 adopt_old_save"""
         self.assertFalse(flags.get(1, "is_h"))
         self.assertEqual(flags.get(1, "is_follow"), 0)
-        self.assertEqual(working.get("1", flags.KEY), {})
+        self.assertEqual(working.get("1", flags.KEY), core.EMPTY_DATA)
 
         with working.based_on(core.state()) as buf:
             flags.set(1, is_h=False, is_follow=0)
@@ -59,8 +60,10 @@ class CharaFlagsPlayerTest(FastTestCase):
         self.assertIs(type(flags.get(1, "field_commission")), int)
         self.assertEqual(flags.get(1, "field_commission"), 1)
         stored = working.get("1", flags.KEY)
+        assert isinstance(stored, Mapping)
         self.assertEqual(
-            stored, {"is_h": True, "field_commission": 1, "bagging_chara_id": 2}
+            dict(stored),
+            {"is_h": True, "field_commission": 1, "bagging_chara_id": 2},
         )
 
         kernel_data.put(flags.copy_to, 1, 2)
@@ -71,7 +74,7 @@ class CharaFlagsPlayerTest(FastTestCase):
         kernel_data.put(
             flags.set, 1, is_h=False, field_commission=0, bagging_chara_id=0
         )
-        self.assertEqual(working.get("1", flags.KEY), {})
+        self.assertEqual(working.get("1", flags.KEY), core.EMPTY_DATA)
 
         kernel_data.put(flags.reset, 2)
         self.assertFalse(flags.get(2, "is_h"))

@@ -37,7 +37,7 @@ class HMetersTest(FastTestCase):
 
     def test_defaults_and_fold_exact_num(self) -> None:
         """默认值全 0；add 与 set 经规则套用后保留 Fraction 与 int 类型"""
-        self.assertEqual(h_meters.of(0), h_meters.DEFAULT)
+        self.assertEqual(dict(h_meters.of(0)), h_meters.DEFAULT)
         self.assertEqual(h_meters.shoot_position(), 0)
         with working.based_on(core.state()) as buf:
             h_meters.set(0, eja_max=1000, semen_max=100, semen=50)

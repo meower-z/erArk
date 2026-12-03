@@ -98,7 +98,7 @@ def refresh_all() -> list[int]:
     Return arguments:
     list[int] -- 按达成顺序排列的本次新达成成就编号列表
     """
-    for item_id in inventory.items(0):
+    for item_id in sorted(inventory.items(0)):
         if item_id not in achievement.get("buy_item_count_list"):
             achievement.append("buy_item_count_list", item_id)
     finished = len(commission.finished())

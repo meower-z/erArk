@@ -13,7 +13,7 @@ from typing import Any, TypedDict, cast
 
 from Script.Core import num
 from Script.Core.num import Num
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.gameplay_resolution import working
 
 KEY = "h.meters"
@@ -58,53 +58,76 @@ DEFAULT: HMeters = {
 """ 角色没有 h.meters 时读到的值 """
 
 
+_DEFAULT_MAP = kernel_state.frozen_data(cast(Mapping[str, core.JSON], DEFAULT))
+""" 角色没有 h.meters 时读到的持久化映射默认值 """
+
+
+def _same_num(a: object, b: object) -> bool:
+    return type(a) is type(b) and a == b
+
+
 def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     """
-    套用一次操作。add 给 stat 加 by，再按给出的 max、min 夹住；
-    set 把给出的各项换成新值，其余不变。
+    套用一次持久化局部更新；无实际变化时原样返回 old。
+    add 给 stat 加 by 并按 max、min 夹住；set 把给出各项换成新值。
     Keyword arguments:
     old -- 当前数值表
     op -- "add" 或 "set"，别的名字报 ValueError
     operand -- add 时为 {"stat", "by", 可选 "max"/"min"}，set 时为 {项名: 新值}
     Return arguments:
-    JSON -- 新的数值表
+    JSON -- 新的数值表或原表 old
     """
-    values = dict(cast(Mapping[str, Num], old))
+    table = cast(Mapping[str, Num], old)
     args = cast(Mapping[str, Num], operand)
     if op == "set":
-        values.update(args)
-    elif op == "add":
+        if len(args) == 1:
+            ((stat, val),) = args.items()
+            if stat in table and _same_num(table[stat], val):
+                return old
+            return kernel_state.map_set(
+                cast(Mapping[str, core.JSON], table), stat, val
+            )
+        batch: kernel_state.MapBatch | None = None
+        for stat, val in args.items():
+            if stat in table and _same_num(table[stat], val):
+                continue
+            if batch is None:
+                batch = kernel_state.MapBatch(
+                    cast(Mapping[str, core.JSON], table)
+                )
+            batch[stat] = val
+        return old if batch is None else batch.finish()
+    if op == "add":
         stat = str(args["stat"])
-        value = values[stat] + args["by"]
+        prev = table[stat]
+        value = prev + args["by"]
         if "max" in args:
             value = min(value, args["max"])
         if "min" in args:
             value = max(value, args["min"])
-        values[stat] = value
-    else:
-        raise ValueError(f"{KEY} has no op {op}")
-    return cast(core.JSON, values)
+        if _same_num(prev, value):
+            return old
+        return kernel_state.map_set(
+            cast(Mapping[str, core.JSON], table), stat, value
+        )
+    raise ValueError(f"{KEY} has no op {op}")
 
 
-working.register(KEY, cast(core.JSON, DEFAULT), fold)
+working.register(KEY, _DEFAULT_MAP, fold, direct_commit=True)
 working.register(SHOOT_POSITION, 0)
 
 
 @core.rule(KEY)
 def apply(game: core.GameState, change: core.Change) -> core.GameState:
     """
-    h.meters 的规则：把 Change 带的一串操作依次套到角色当前数值上
+    h.meters 的规则：经 working.apply_folded 直接提交折叠值或重放操作
     Keyword arguments:
     game -- 状态
     change -- working.flush 给的 Change
     Return arguments:
     GameState -- 新状态
     """
-    old = core.value(game, change.who, KEY)
-    ops = cast(tuple[core.JSON, ...], change.operand)
-    return core.with_value(
-        game, change.who, KEY, working.fold_all(KEY, old, ops)
-    )
+    return working.apply_folded(game, change)
 
 
 def of(cid: int, game: core.GameState | None = None) -> HMeters:
@@ -190,7 +213,10 @@ def copy_replaced(old: object, new: object, old_id: int, new_id: int) -> None:
                 setattr(new, attr, getattr(old, attr))
         return
     current = of(old_id)
-    if current != DEFAULT:
+    current_map = cast(Mapping[str, Num], current)
+    if current is not _DEFAULT_MAP and any(
+        not _same_num(current_map[k], v) for k, v in DEFAULT.items()
+    ):
         set(new_id, **current)
 
 

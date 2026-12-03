@@ -18,7 +18,7 @@ from typing import cast
 from uuid import UUID
 
 from Script.Core import game_type
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import work
 from Script.Modules.gameplay_resolution import working
 from Script.Config import game_config
@@ -66,84 +66,86 @@ type Shelf = Mapping[str, Mapping[str, int]]
 
 def fold_income(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     """
-    今日总收入的一次操作。add 加上 operand，set 换成 operand
+    今日总收入的一次操作。add 加上 operand，set 换成 operand；无变化时原样返回 old
     Keyword arguments:
     old -- 当前收入
     op -- "add" 或 "set"，别的操作名报 ValueError
     operand -- 金额
     Return arguments:
-    JSON -- 新收入
+    JSON -- 新收入或原值 old
     """
     if op == "add":
-        return cast(int, old) + cast(int, operand)
+        delta = cast(int, operand)
+        if delta == 0 and type(old) is int:
+            return old
+        return cast(int, old) + delta
     if op == "set":
+        if type(old) is type(operand) and old == operand:
+            return old
         return operand
     raise ValueError(f"{INCOME} has no op {op}")
 
 
+def _update_int_map(old: core.JSON, updates: Mapping[str, int]) -> core.JSON:
+    table = cast(Mapping[str, int], old)
+    batch: kernel_state.MapBatch | None = None
+    for key, val in updates.items():
+        if key in table and type(table[key]) is type(val) and table[key] == val:
+            continue
+        if batch is None:
+            batch = kernel_state.MapBatch(cast(Mapping[str, core.JSON], table))
+        batch[key] = val
+    return old if batch is None else batch.finish()
+
+
 def fold_traded(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     """
-    今日买卖总量的一次操作。add 给一种资源的总量加上一个数，表里没有这种资源时从 0 加起。
-    set 换掉给出的各资源的总量，别的资源不变
+    今日买卖总量的一次持久化局部更新；无实际变化时原样返回 old。
+    add 给一种资源加上一个数（缺失从 0 起），set 换掉给出各资源总量
     Keyword arguments:
     old -- 当前的 {资源id的字符串: 总量}
     op -- "add" 或 "set"，别的操作名报 ValueError
     operand -- add 时为 {"resource": 资源id的字符串, "by": 数量}，set 时为 {资源id的字符串: 新值}
     Return arguments:
-    JSON -- 新的总量表
+    JSON -- 新的总量表或原表 old
     """
-    counts = dict(cast(Mapping[str, int], old))
-    args = cast(Mapping[str, int | str], operand)
+    table = cast(Mapping[str, int], old)
     if op == "add":
-        resource = str(args["resource"])
-        counts[resource] = counts.get(resource, 0) + cast(int, args["by"])
-    elif op == "set":
-        counts.update(cast(Mapping[str, int], args))
-    else:
-        raise ValueError(f"{TRADED} has no op {op}")
-    return cast(core.JSON, counts)
+        args = cast(Mapping[str, int | str], operand)
+        resource, by = str(args["resource"]), cast(int, args["by"])
+        if by == 0 and resource in table and type(table[resource]) is int:
+            return old
+        return kernel_state.map_set(
+            cast(Mapping[str, core.JSON], table),
+            resource,
+            table.get(resource, 0) + by,
+        )
+    if op == "set":
+        return _update_int_map(old, cast(Mapping[str, int], operand))
+    raise ValueError(f"{TRADED} has no op {op}")
 
 
-working.register(INCOME, 0, fold_income)
+working.register(INCOME, 0, fold_income, direct_commit=True)
 working.register(SHOPS, ())
-working.register(SHELVES, {})
-working.register(SUPPLY, {})
-working.register(TRADED, {}, fold_traded)
-working.register(TRADERS, {})
-working.register(AUTO_TRADE, {})
-
-
-def _apply(game: core.GameState, change: core.Change) -> core.GameState:
-    old = core.value(game, change.who, change.key)
-    ops = cast(tuple[core.JSON, ...], change.operand)
-    new = working.fold_all(change.key, old, ops)
-    return core.with_value(game, change.who, change.key, new)
+working.register(SHELVES, kernel_state.EMPTY_DATA)
+working.register(SUPPLY, kernel_state.EMPTY_DATA)
+working.register(
+    TRADED, kernel_state.EMPTY_DATA, fold_traded, direct_commit=True
+)
+working.register(TRADERS, kernel_state.EMPTY_DATA)
+working.register(AUTO_TRADE, kernel_state.EMPTY_DATA)
 
 
 @core.rule(INCOME)
 def apply_income(game: core.GameState, change: core.Change) -> core.GameState:
-    """
-    base.income_today 的规则：把 Change 带的操作依次套到当前收入上
-    Keyword arguments:
-    game -- 状态
-    change -- 缓冲区换成的 Change，operand 为 (操作名, 操作数) 的序列
-    Return arguments:
-    GameState -- 新状态
-    """
-    return _apply(game, change)
+    """base.income_today 的规则：经 working.apply_folded 直接提交折叠值或重放操作"""
+    return working.apply_folded(game, change)
 
 
 @core.rule(TRADED)
 def apply_traded(game: core.GameState, change: core.Change) -> core.GameState:
-    """
-    base.traded_today 的规则：把 Change 带的操作依次套到当前的买卖总量表上
-    Keyword arguments:
-    game -- 状态
-    change -- 缓冲区换成的 Change，operand 为 (操作名, 操作数) 的序列
-    Return arguments:
-    GameState -- 新状态
-    """
-    return _apply(game, change)
+    """base.traded_today 的规则：经 working.apply_folded 直接提交折叠值或重放操作"""
+    return working.apply_folded(game, change)
 
 
 def income(game: core.GameState | None = None) -> int:
@@ -231,13 +233,17 @@ def has_shelf(shop: int | str) -> bool:
 
 def stock(shop: int | str, foods: Shelf) -> None:
     """
-    把一家商店的货架整个换成 foods，写进当前缓冲区。商店已在表里时，它在表里的位置不变
+    把一家商店的货架整个换成 foods，写进当前缓冲区
     Keyword arguments:
     shop -- 餐馆id或 STALL
     foods -- 食谱id的字符串 -> 食物uid的字符串 -> 品质
     """
-    shelves = shelf_table()
-    working.put(None, SHELVES, cast(core.JSON, {**shelves, str(shop): foods}))
+    shelves = cast(Mapping[str, core.JSON], shelf_table())
+    working.put(
+        None,
+        SHELVES,
+        kernel_state.map_set(shelves, str(shop), cast(core.JSON, foods)),
+    )
 
 
 def food(recipe: str, uid: str, quality: int) -> game_type.Food:
@@ -272,7 +278,10 @@ def take(shop: int | str, recipe: str, uid: str) -> game_type.Food | None:
     if uid not in row:
         return None
     rest = {key: quality for key, quality in row.items() if key != uid}
-    stock(shop, {**foods, recipe: rest})
+    updated = {
+        key: rest if key == recipe else value for key, value in foods.items()
+    }
+    stock(shop, updated)
     return food(recipe, uid, row[uid])
 
 
@@ -294,8 +303,10 @@ def set_supply_demand(table: Mapping[int, float]) -> None:
     Keyword arguments:
     table -- 资源id到供需系数
     """
-    stored = {str(rid): value for rid, value in table.items()}
-    working.put(None, SUPPLY, cast(core.JSON, stored))
+    batch = kernel_state.MapBatch()
+    for rid, value in table.items():
+        batch[str(rid)] = value
+    working.put(None, SUPPLY, batch.finish())
 
 
 def traded_today(game: core.GameState | None = None) -> dict[int, int]:
@@ -350,7 +361,8 @@ def main_trader(res_type: str) -> int:
     Return arguments:
     int -- 角色id，空缺或表里没有这种类型时为 0
     """
-    return main_traders().get(res_type, 0)
+    stored = cast(Mapping[str, int], working.get(None, TRADERS))
+    return stored.get(res_type, 0)
 
 
 def lead_trader(res_type: str) -> int:
@@ -364,11 +376,6 @@ def lead_trader(res_type: str) -> int:
     return work.effective_lead(main_trader(res_type), TRADER_WORK)
 
 
-def _put_traders(table: Mapping[str, int]) -> None:
-    if table != main_traders():
-        working.put(None, TRADERS, cast(core.JSON, dict(table)))
-
-
 def set_main_trader(res_type: str, chara_id: int) -> None:
     """
     任命或清空一种资源类型的主交易员，写进当前缓冲区
@@ -376,7 +383,14 @@ def set_main_trader(res_type: str, chara_id: int) -> None:
     res_type -- 资源类型
     chara_id -- 角色id，0 为清空
     """
-    working.put(None, TRADERS, {**main_traders(), res_type: chara_id})
+    stored = cast(Mapping[str, int], working.get(None, TRADERS))
+    working.put(
+        None,
+        TRADERS,
+        kernel_state.map_set(
+            cast(Mapping[str, core.JSON], stored), res_type, chara_id
+        ),
+    )
 
 
 def drop_invalid_traders() -> None:
@@ -385,11 +399,16 @@ def drop_invalid_traders() -> None:
     主交易员在 TRADER_WORK 岗位上的 work.lead_state 为 GONE 时设为 0（含类型非 int 的槽位值）。
     处于 ON_DUTY 或 AWAY 的主交易员留任。
     """
-    table = main_traders()
-    for res_type, main_id in table.items():
-        if work.lead_state(main_id, TRADER_WORK) is work.LeadState.GONE:
-            table[res_type] = 0
-    _put_traders(table)
+    stored = working.get(None, TRADERS)
+    table = cast(Mapping[str, int], stored)
+    updates = {
+        res_type: 0
+        for res_type, main_id in table.items()
+        if work.lead_state(main_id, TRADER_WORK) is work.LeadState.GONE
+    }
+    updated = _update_int_map(stored, updates)
+    if updated is not stored:
+        working.put(None, TRADERS, updated)
 
 
 def remap_traders(old_to_new: Mapping[int, int]) -> None:
@@ -398,8 +417,14 @@ def remap_traders(old_to_new: Mapping[int, int]) -> None:
     Keyword arguments:
     old_to_new -- 旧id到新id，这里没有的id不变
     """
-    table = main_traders()
-    _put_traders({t: old_to_new.get(cid, cid) for t, cid in table.items()})
+    stored = working.get(None, TRADERS)
+    table = cast(Mapping[str, int], stored)
+    updates = {
+        t: old_to_new[cid] for t, cid in table.items() if cid in old_to_new
+    }
+    updated = _update_int_map(stored, updates)
+    if updated is not stored:
+        working.put(None, TRADERS, updated)
 
 
 def trade_operator_ids() -> list[int]:
@@ -425,7 +450,9 @@ def auto_trade(rid: int) -> dict[str, bool | int]:
     stored = table.get(str(rid))
     if stored is None:
         return dict(DEFAULT_AUTO_TRADE)
-    return {**dict.fromkeys(AUTO_TRADE_KEYS, 0), **stored}
+    result: dict[str, bool | int] = dict.fromkeys(AUTO_TRADE_KEYS, 0)
+    result.update(stored)
+    return result
 
 
 def auto_trade_table(
@@ -454,5 +481,7 @@ def set_auto_trade(rid: int, setting: Mapping[str, bool | int]) -> None:
     """
     table = cast(Mapping[str, core.JSON], working.get(None, AUTO_TRADE))
     working.put(
-        None, AUTO_TRADE, {**table, str(rid): cast(core.JSON, dict(setting))}
+        None,
+        AUTO_TRADE,
+        kernel_state.map_set(table, str(rid), cast(core.JSON, dict(setting))),
     )
