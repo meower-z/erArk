@@ -155,6 +155,13 @@ def _install_no_full_load_guard() -> None:
     game_config.load_talk = guarded_load_talk
     game_config.load_talk_common = guarded_load_talk_common
     game_config.reload_talk_data = guarded_reload_talk_data
+    guarded = {
+        orig_load_talk: guarded_load_talk,
+        orig_load_talk_common: guarded_load_talk_common,
+    }
+    game_config.LOADERS = tuple(
+        guarded.get(loader, loader) for loader in game_config.LOADERS
+    )
     character_config.init_character_tem_data = guarded_init_character_tem_data
     _full_load_guard_installed = True
 

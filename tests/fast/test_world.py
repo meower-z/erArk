@@ -27,6 +27,7 @@ from Script.Modules.domains import (
 from tests import kernel_data, npc_templates, talk_rows, world
 from tests.fast import (
     FORBIDDEN,
+    FORBIDDEN_TALK_LOADERS,
     FastLayerFullLoadError,
     FastLayerImportError,
     FastWorld,
@@ -205,7 +206,7 @@ class WorldTest(FastTestCase):
         self.assertGreater(len(game_config.config_behavior), 0)
 
     def test_no_full_load_guard_blocks_talk_and_templates(self) -> None:
-        """快速层内调用全量配置初始化、口上载入或 359 角色模板批量载入均抛 FastLayerFullLoadError"""
+        """快速层内全量配置初始化、LOADERS 中的口上载入器或 359 角色模板批量载入均抛 FastLayerFullLoadError，显式窄表初始化仍可用"""
         cases = (
             ("init_default", lambda: game_config.init()),
             ("init_none", lambda: game_config.init(None)),
@@ -235,6 +236,33 @@ class WorldTest(FastTestCase):
             message = str(caught.exception)
             self.assertIn("快速层禁止", message)
             self.assertIn("tests/slow", message)
+
+        self.assertIn(game_config.load_talk, game_config.LOADERS)
+        self.assertIn(game_config.load_talk_common, game_config.LOADERS)
+        talk_loaders = [
+            loader
+            for loader in game_config.LOADERS
+            if loader.__name__ in FORBIDDEN_TALK_LOADERS
+        ]
+        self.assertEqual(
+            {loader.__name__ for loader in talk_loaders}, FORBIDDEN_TALK_LOADERS
+        )
+        for loader in talk_loaders:
+            with (
+                self.subTest(loader=loader.__name__),
+                self.assertRaises(FastLayerFullLoadError) as caught,
+            ):
+                loader()
+            message = str(caught.exception)
+            self.assertIn("快速层禁止", message)
+            self.assertIn("tests/slow", message)
+
+        with (
+            mock.patch.dict(game_config.config_talent, clear=True),
+            mock.patch.dict(game_config.config_talent_type_data, clear=True),
+        ):
+            game_config.init([game_config.load_talent_type_data])
+            self.assertGreater(len(game_config.config_talent), 0)
 
     def test_synthetic_helpers_work_under_no_full_load_guard(self) -> None:
         """禁全量载入护栏开启时，合成角色模板与合成口上辅助均可正常注入并在退出后复原为空"""
