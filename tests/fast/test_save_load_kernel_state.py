@@ -107,7 +107,6 @@ def game(clock: int, ends: dict[str, int]) -> core.GameState:
                 warehouse.KEY,
                 playthrough.SETTINGS,
                 country.KEY,
-                roster.ACTIVE,
                 identity.KEY,
             )
         },
@@ -297,7 +296,6 @@ class KernelStateTest(FastTestCase):
                     {
                         "ticked": clock,
                         "settled_day": clock // 1440,
-                        roster.ACTIVE: (1, 2),
                         identity.KEY: core.value(
                             core.state(), None, identity.KEY
                         ),

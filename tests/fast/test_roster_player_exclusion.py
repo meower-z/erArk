@@ -111,7 +111,9 @@ class RosterPlayerExclusionCallersTest(FastTestCase):
 
     def test_audited_callers_with_player_excluded_from_roster(self) -> None:
         """内核名单、食堂备餐、时停状态、A3 缺失角色前提与多人召集在 0 不入册下保持语义正确"""
-        self.assertEqual(actions.roster(), ("0", "1", "2"))
+        projected = actions.state_from_cache()
+        self.assertEqual(sorted(projected.characters), ["0", "1", "2"])
+        self.assertEqual(roster.active_sorted(projected), (1, 2))
 
         cooking.init_food_shop_data(new_day_flag=True)
         total_dishes = sum(len(foods) for foods in kitchen.shelves().values())

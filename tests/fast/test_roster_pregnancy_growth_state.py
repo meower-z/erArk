@@ -177,12 +177,8 @@ class RosterStateTest(FastTestCase):
             tuple(working.get(None, k) for k in roster.KEYS), before
         )
 
-        working.put(None, roster.ACTIVE, (0, 1, 2))
-        self.assertEqual(roster.adopt_old_save({}, upgrade.CURRENT), 0)
-        self.assertEqual(roster.active_sorted(), (1, 2))
-
         self.world.chara(3, "干员丙")
-        working.put(None, roster.ACTIVE, (0, 1, 2))
+        roster.set_active([1, 2])
         roster.remap({2: 3})
         self.assertEqual(roster.active_sorted(), (1, 3))
 
@@ -233,8 +229,8 @@ class RosterStateTest(FastTestCase):
         )
 
         playthrough.set_game_round(1)
-        working.put(None, roster.ACTIVE, (0, 1, 2))
-        failures = check_roster.check_player_id_not_lingering_in_roster()
+        with mock.patch.object(roster, "has", side_effect=lambda cid: cid == 0):
+            failures = check_roster.check_player_id_not_lingering_in_roster()
         self.assertEqual(len(failures), 1)
         self.assertEqual(failures[0].check_id, "ROSTER-02")
         self.assertFalse(failures[0].message.startswith("[warning] "))

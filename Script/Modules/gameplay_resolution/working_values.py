@@ -4,7 +4,7 @@
 将可写入 GameState 的 JSON 值冻结为不可变视图，并提供区分键顺序与标量类型的结构相等比较。
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from fractions import Fraction
 from types import MappingProxyType
 from typing import cast
@@ -19,6 +19,207 @@ _FROZEN_MAPS = (Map, MappingProxyType)
 """ 冻结时原样沿用的不可变映射类型 """
 EMPTY_OFFSTAGE: Map[str, core.StateData] = Map()
 """ 空持久化离场表 """
+
+
+def _who_order(who: str) -> tuple[int, int, str]:
+    """
+    为角色键生成稳定排序键，十进制正整数按数值升序排在非数字键之前
+    Keyword arguments:
+    who -- 角色键
+    Return arguments:
+    tuple[int, int, str] -- 排序键
+    """
+    if who.isascii() and who.isdigit():
+        return (0, int(who), who)
+    return (1, 0, who)
+
+
+def staged_roster_effects(
+    roster_ops: Mapping[str, bool], given: core.Effects
+) -> tuple[core.Effect, ...]:
+    """
+    把缓冲区里暂存的角色进出名册操作换为 AddCharacter / RemoveCharacter 效果，
+    跳过 given 里已有同角色进出效果的项，按角色键稳定顺序先加后删
+    Keyword arguments:
+    roster_ops -- 角色键到是否加入（True 加入，False 离开）的映射
+    given -- 本步已给出的效果
+    Return arguments:
+    tuple[core.Effect, ...] -- 补齐的角色加入与移除效果
+    """
+    given_who = {
+        e.who
+        for e in given
+        if isinstance(e, core.AddCharacter | core.RemoveCharacter)
+    }
+    added = [
+        core.AddCharacter(who)
+        for who in sorted(
+            (k for k, on in roster_ops.items() if on and k not in given_who),
+            key=_who_order,
+        )
+    ]
+    gone = [
+        core.RemoveCharacter(who)
+        for who in sorted(
+            (
+                k
+                for k, on in roster_ops.items()
+                if not on and k not in given_who
+            ),
+            key=_who_order,
+        )
+    ]
+    return (*added, *gone)
+
+
+def merged_character_keys(
+    characters: Mapping[str, object], roster_ops: Mapping[str, bool]
+) -> Iterable[str]:
+    """
+    将基准角色表与缓冲区暂存的进出名册操作合并为当前可见的角色键迭代视图；
+    无暂存操作时直接返回 characters 本身，不分配副本
+    Keyword arguments:
+    characters -- 基准 GameState.characters
+    roster_ops -- 暂存进出操作（True 为待加入，False 为待移除）
+    Return arguments:
+    Iterable[str] -- 当前可见角色键
+    """
+    if not roster_ops:
+        return characters
+
+    def _iter() -> Iterator[str]:
+        for who in characters:
+            if roster_ops.get(who, True):
+                yield who
+        for who, on in roster_ops.items():
+            if on and who not in characters:
+                yield who
+
+    return _iter()
+
+
+def carried_roster_ops(roster_ops: Mapping[str, bool]) -> list[core.JSON]:
+    """
+    将缓冲区暂存的进出名册操作按稳定顺序编码为可随行动携带的 JSON 条目列表
+    Keyword arguments:
+    roster_ops -- 角色键到是否加入的映射
+    Return arguments:
+    list[core.JSON] -- {"join": 角色键} 或 {"leave": 角色键} 条目列表
+    """
+    out: list[core.JSON] = []
+    for who in sorted(roster_ops, key=_who_order):
+        out.append({"join": who} if roster_ops[who] else {"leave": who})
+    return out
+
+
+def stage_roster_op(
+    roster_ops: dict[str, bool],
+    characters: Mapping[str, object],
+    who: str,
+    joining: bool,
+) -> bool:
+    """
+    按基准角色表更新暂存进出名册差量，返回可见成员状态是否发生变化
+    Keyword arguments:
+    roster_ops -- 当前缓冲区的暂存进出映射
+    characters -- 基准 GameState.characters
+    who -- 角色键
+    joining -- True 表示加入，False 表示离开
+    Return arguments:
+    bool -- 发生变化时返回 True
+    """
+    in_base = who in characters
+    if joining == in_base:
+        return roster_ops.pop(who, None) is not None
+    if roster_ops.get(who) is not joining:
+        roster_ops[who] = joining
+        return True
+    return False
+
+
+def move_character_effect(
+    game: core.GameState,
+    e: core.Effect,
+    pending_updates: Callable[[str], Iterable[tuple[str, core.JSON]]],
+    read_identity: Callable[[], core.JSON],
+    offstage: MapMutation[str, core.StateData],
+    parked: dict[str, MapMutation[str, core.JSON]],
+    moved: set[str],
+    check_eligible: Callable[[int], object],
+) -> core.Effect:
+    """
+    处理单个 AddCharacter / RemoveCharacter 效果的资格校验与离场数据搬动
+    Keyword arguments:
+    game -- 基准 GameState
+    e -- 待处理效果
+    pending_updates -- 按角色键返回本缓冲区待提交 (键, 值) 的回调
+    read_identity -- 读取当前身份表（identity.characters）的回调
+    offstage -- 当前瞬态离场表
+    parked -- 离场角色待提交写入的瞬态映射
+    moved -- 本步已搬动数据的角色键集合
+    check_eligible -- 校验正整数干员资格的回调
+    Return arguments:
+    core.Effect -- 搬动数据后的效果
+    """
+    if isinstance(e, core.AddCharacter):
+        if e.who.isdigit() and int(e.who) != 0:
+            check_eligible(int(e.who))
+        if e.who in offstage or e.who in parked:
+            if e.data:
+                raise RuntimeError(f"{e.who} joins with data and parked data")
+            pending_mut = parked.pop(e.who, None)
+            data = (
+                pending_mut.finish()
+                if pending_mut is not None
+                else core.frozen_data(offstage[e.who])
+            )
+            offstage.pop(e.who, None)
+            moved.add(e.who)
+            return core.AddCharacter(e.who, data)
+        return e
+    if isinstance(e, core.RemoveCharacter) and e.who in game.characters:
+        kept = merge_character_data(
+            game.characters[e.who].data, pending_updates(e.who)
+        )
+        moved.add(e.who)
+        present = read_identity() or {}
+        if kept and e.who in cast(Mapping[str, core.JSON], present):
+            offstage[e.who] = kept
+    return e
+
+
+def reconcile_offstage(
+    game: core.GameState, offstage_key: str
+) -> core.GameState:
+    """
+    Reset 步骤用：把离场表里已在 GameState.characters 中的角色数据搬入角色数据，
+    身份表里仍有记录的其余角色留在离场表，身份表里没有的角色数据丢弃。
+    同一键在两处同时存在时抛 RuntimeError
+    Keyword arguments:
+    game -- 换入的状态
+    offstage_key -- 离场表在全局数据中的键名
+    Return arguments:
+    core.GameState -- 每个角色数据只在一处的状态
+    """
+    from Script.Modules.domains import identity
+
+    stored = core.value(game, None, offstage_key)
+    raw = offstage_map(stored)
+    if not raw:
+        return ensure_empty_offstage(game, offstage_key, stored)
+    batch = core.StateBatch(game)
+    offstage_mut = EMPTY_OFFSTAGE.mutate()
+    for who, data in raw.items():
+        if who in game.characters:
+            held = game.characters[who].data
+            if set(held) & set(data):
+                raise RuntimeError(f"{who}'s data is in two places")
+            for key, value in data.items():
+                batch.set_value(who, key, value)
+        elif identity.exists(int(who), game):
+            offstage_mut[who] = core.frozen_data(data)
+    batch.set_value(None, offstage_key, offstage_mut.finish())
+    return batch.finish()
 
 
 def offstage_map(raw: core.JSON) -> Map[str, core.StateData]:

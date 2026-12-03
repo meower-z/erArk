@@ -1,10 +1,10 @@
 """
-在编名册、禁用名单与已用干员姓名：全局键 roster.active、roster.forbidden 与 roster.names
-=====================================================================================
-roster.active 存按角色 id 升序排列的在编干员元组（不含 0 号玩家）。
-roster.forbidden 存按角色 id 升序排列的禁用角色元组，新周目沿用。
-roster.names 存按字典序排列的已用干员姓名元组，新周目沿用。
-三个键缺省时均读空元组，写入整值替换对应键，值未变时不写。
+在编名册、禁用名单与已用干员姓名
+================================
+在编干员以内核 GameState.characters（排除 0 号玩家）为唯一数据源，不再在全局数据中维护冗余副本。
+全局键 roster.forbidden 存按角色 id 升序排列的禁用角色元组，新周目沿用。
+全局键 roster.names 存按字典序排列的已用干员姓名元组，新周目沿用。
+两个全局键缺省时均读空元组，写入整值替换对应键，值未变时不写。
 0 号玩家及 101（婴儿）、102（幼女）阶段角色禁止进入在编名册，由 require_eligible 统一把关。
 """
 
@@ -17,14 +17,14 @@ from Script.Modules.gameplay_resolution import working
 ActiveNpcId = NewType("ActiveNpcId", int)
 """ 通过成长阶段边界校验、允许进入在编名册的角色 id """
 
-ACTIVE = "roster.active"
-""" 在编干员名单在全局数据里的键 """
+ACTIVE = working.ROSTER_REVISION
+""" 历史存档键名与缓冲区在编变更修订标识（不登记也不写入全局数据） """
 FORBIDDEN = "roster.forbidden"
 """ 禁用干员名单在全局数据里的键 """
 NAMES = "roster.names"
 """ 已用干员姓名在全局数据里的键 """
-KEYS = (ACTIVE, FORBIDDEN, NAMES)
-""" 本模块拥有的全部键 """
+KEYS = (FORBIDDEN, NAMES)
+""" 本模块拥有的全局数据键 """
 
 PICKLED_TYPES: Mapping[str, type] = {
     "npc_id_got": set,
@@ -33,9 +33,19 @@ PICKLED_TYPES: Mapping[str, type] = {
 }
 """ 版本 18 之前的存档里，旧缓存上三项名册属性名与应有类型 """
 
-working.register(ACTIVE, ())
 working.register(FORBIDDEN, ())
 working.register(NAMES, ())
+
+
+def _is_npc_key(who: str) -> bool:
+    """
+    判断角色键是否为有效的在编干员正整数键（排除 0 号玩家与非数字测试键）
+    Keyword arguments:
+    who -- GameState.characters 中的角色键
+    Return arguments:
+    bool -- 为正整数干员键时返回 True
+    """
+    return bool(who) and who[0] != "0" and who.isascii() and who.isdigit()
 
 
 def require_eligible(
@@ -73,82 +83,89 @@ def require_eligible(
 
 def active_sorted(game: core.GameState | None = None) -> tuple[int, ...]:
     """
-    按角色 id 升序排列的在编名单只读元组
+    按角色 id 升序排列的在编名单只读元组，直接由 GameState.characters 派生
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
     tuple[int, ...] -- 升序唯一的角色 id 元组
     """
-    return cast(tuple[int, ...], working.get(None, ACTIVE, game))
+    return tuple(sorted(active(game)))
 
 
 def active(game: core.GameState | None = None) -> set[int]:
     """
-    在编名单的集合副本
+    在编名单的集合副本，直接由 GameState.characters 派生（不含 0 号玩家）
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
     set[int] -- 在编角色 id 集合
     """
-    return set(active_sorted(game))
+    return {
+        int(who) for who in working.character_keys(game) if _is_npc_key(who)
+    }
 
 
 def has(cid: int, game: core.GameState | None = None) -> bool:
     """
-    角色是否在在编名单里
+    常数时间判断角色是否在在编名单里（0 号玩家恒为 False）
     Keyword arguments:
     cid -- 角色 id
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
     bool -- 在编为 True
     """
-    return cid in active_sorted(game)
+    if type(cid) is not int or cid <= 0:
+        return False
+    return working.has_character(str(cid), game)
 
 
 def count(game: core.GameState | None = None) -> int:
     """
-    在编名单人数
+    在编名单人数（不含 0 号玩家）
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
     int -- 人数
     """
-    return len(active_sorted(game))
+    return sum(1 for who in working.character_keys(game) if _is_npc_key(who))
 
 
 def set_active(
     cids: Iterable[int], *, characters: Mapping[int, Any] | None = None
 ) -> None:
     """
-    整表替换在编名单，逐项校验 101/102 禁入边界，按升序去重后写入
+    整表替换在编名单，先逐项校验 101/102 禁入边界，再把差量直接同步到当前缓冲区的角色进出操作
     Keyword arguments:
     cids -- 新的角色 id 序列
     characters -- 给出时按这份角色表检查 101/102 阶段
     """
-    current = active_sorted()
-    validated = tuple(
-        sorted({int(require_eligible(cid, characters)) for cid in cids})
-    )
-    if validated != current:
-        working.put(None, ACTIVE, cast(core.JSON, validated))
-        from Script.Modules.domains import scene_state
+    target = {int(require_eligible(cid, characters)) for cid in cids}
+    current = active()
+    removed = sorted(current - target)
+    added = sorted(target - current)
+    if not removed and not added:
+        return
+    for cid in removed:
+        working.remove_character(str(cid))
+    for cid in added:
+        working.add_character(str(cid))
+    from Script.Modules.domains import scene_state
 
-        scene_state.sync_active_replaced(current, validated)
+    scene_state.sync_active_replaced(
+        tuple(sorted(current)), tuple(sorted(target))
+    )
 
 
 def add(cid: int) -> None:
     """
-    把一名通过边界校验的角色加入在编名单
+    把一名通过边界校验的角色加入在编名单（直接暂存为角色加入效果）
     Keyword arguments:
     cid -- 角色 id
     """
     checked = int(require_eligible(cid))
-    current = active_sorted()
-    if checked in current:
+    if has(checked):
         return
-    working.put(
-        None, ACTIVE, cast(core.JSON, tuple(sorted((*current, checked))))
-    )
+    working.add_character(str(checked))
     from Script.Modules.domains import scene_state
 
     scene_state.sync_join(checked)
@@ -160,11 +177,9 @@ def remove(cid: int) -> None:
     Keyword arguments:
     cid -- 角色 id
     """
-    current = active_sorted()
-    if cid not in current:
+    if not has(cid):
         raise KeyError(cid)
-    updated = tuple(item for item in current if item != cid)
-    working.put(None, ACTIVE, cast(core.JSON, updated))
+    working.remove_character(str(cid))
     from Script.Modules.domains import scene_state
 
     scene_state.sync_leave(cid)
@@ -172,15 +187,13 @@ def remove(cid: int) -> None:
 
 def discard(cid: int) -> None:
     """
-    若角色在在编名单里则移除，不在时什么也不做
+    若角色在在编名单里则移除，不在时什么也不做（0 号玩家恒为无操作）
     Keyword arguments:
     cid -- 角色 id
     """
-    current = active_sorted()
-    if cid not in current:
+    if not has(cid):
         return
-    updated = tuple(item for item in current if item != cid)
-    working.put(None, ACTIVE, cast(core.JSON, updated))
+    working.remove_character(str(cid))
     from Script.Modules.domains import scene_state
 
     scene_state.sync_leave(cid)
@@ -196,25 +209,27 @@ def drop_active(cids: Collection[int]) -> int:
     """
     if not cids:
         return 0
-    current = active_sorted()
-    drop = set(cids)
-    updated = tuple(item for item in current if item not in drop)
-    removed = len(current) - len(updated)
-    if removed:
-        working.put(None, ACTIVE, cast(core.JSON, updated))
-        from Script.Modules.domains import scene_state
+    leaving = sorted(cid for cid in set(cids) if has(cid))
+    if not leaving:
+        return 0
+    for cid in leaving:
+        working.remove_character(str(cid))
+    from Script.Modules.domains import scene_state
 
-        scene_state.sync_leave_many(item for item in current if item in drop)
-    return removed
+    scene_state.sync_leave_many(leaving)
+    return len(leaving)
 
 
 def clear_active() -> None:
-    """清空在编名单"""
-    if active_sorted():
-        working.put(None, ACTIVE, ())
-        from Script.Modules.domains import scene_state
+    """清空在编干员名单，不影响 0 号玩家"""
+    current = active_sorted()
+    if not current:
+        return
+    for cid in current:
+        working.remove_character(str(cid))
+    from Script.Modules.domains import scene_state
 
-        scene_state.sync_clear_npcs()
+    scene_state.sync_clear_npcs()
 
 
 def forbidden(game: core.GameState | None = None) -> set[int]:
@@ -318,21 +333,17 @@ def remap(
     characters: Mapping[int, Any] | None = None,
 ) -> None:
     """
-    角色换号时重映射在编名单与禁用名单里的角色 id，若旧存档残留 0 号玩家则顺带剔除
+    角色换号时重映射在编名单与禁用名单里的角色 id
     Keyword arguments:
     old_to_new -- 旧 id 到新 id 的映射
     characters -- 给出时按这份角色表检查 101/102 阶段
     """
     if not old_to_new:
         return
-    cur_active = active_sorted()
+    cur_active = active()
     if any(cid in old_to_new for cid in cur_active):
         set_active(
-            (
-                old_to_new.get(cid, cid)
-                for cid in cur_active
-                if cid != 0 or cid in old_to_new
-            ),
+            (old_to_new.get(cid, cid) for cid in cur_active),
             characters=characters,
         )
     cur_forbidden = cast(tuple[int, ...], working.get(None, FORBIDDEN))
@@ -343,7 +354,7 @@ def remap(
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     """
     读档时调用。从旧缓存字典里删掉 PICKLED_TYPES 中的三项属性，类型相符的值写进当前缓冲区，
-    并清理旧存档在编名册中残留的 0 号玩家 id。
+    并剔除旧存档在编名册中残留的 0 号玩家 id。
     Keyword arguments:
     loaded_dict -- 存档缓存的属性表
     version -- 存档版本，旧存档为 0
@@ -370,8 +381,6 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
             ),
             characters=chars if isinstance(chars, Mapping) else None,
         )
-    else:
-        discard(0)
     if "forbidden_npc_id" in kept:
         set_forbidden(kept["forbidden_npc_id"])
     if "npc_name_data" in kept:

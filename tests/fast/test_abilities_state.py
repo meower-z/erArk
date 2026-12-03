@@ -12,10 +12,8 @@ from collections.abc import Mapping
 from types import SimpleNamespace
 from unittest import mock
 
-from immutables import Map
-
 from Script.Kernel import core
-from Script.Modules.domains import abilities
+from Script.Modules.domains import abilities, roster
 from Script.Modules.gameplay_resolution import working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -89,26 +87,13 @@ class TableTest(FastTestCase):
         不在花名册里的角色的表存在 roster.offstage 里。
         角色上了花名册后，表存在角色数据里，键为编号的字符串，读到的表不变
         """
+        kernel_data.put(roster.discard, NPC)
         offstage = core.value(core.state(), None, working.OFFSTAGE)
         assert isinstance(offstage, Mapping)
         tables = offstage[str(NPC)]
         assert isinstance(tables, Mapping)
         self.assertEqual(tables[abilities.ABILITY], {"1": 0, "2": 3})
-        game = core.state()
-        joined = core.GameState(
-            game.clock,
-            Map(
-                {
-                    str(NPC): core.Character(
-                        core.Action(
-                            str(NPC), core.idle.name, None, game.clock, 1
-                        )
-                    )
-                }
-            ),
-            game.data,
-        )
-        core.reset_state(working.reconcile(joined))
+        kernel_data.put(roster.add, NPC)
         held = core.state().characters[str(NPC)].data
         self.assertEqual(held[abilities.ABILITY], {"1": 0, "2": 3})
         self.assertEqual(abilities.ability(NPC).copy(), {1: 0, 2: 3})

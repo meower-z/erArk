@@ -71,6 +71,25 @@ def auto_commit_outside_step(keys: Collection[str]) -> None:
 
     working.put = wrapped(working.put)
     working.change = wrapped(working.change)
+    if working.ROSTER_REVISION in allowed or "roster.forbidden" in allowed:
+
+        def wrapped_roster(
+            raw: Callable[..., None],
+        ) -> Callable[..., None]:
+            def mutate(who: str) -> None:
+                if _in_step:
+                    raw(who)
+                    return
+                try:
+                    raw(who)
+                except RuntimeError:
+                    with kernel_data.writing():
+                        raw(who)
+
+            return mutate
+
+        working.add_character = wrapped_roster(working.add_character)
+        working.remove_character = wrapped_roster(working.remove_character)
 
 
 def domain(name: str) -> Any:

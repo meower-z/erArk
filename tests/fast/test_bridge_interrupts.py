@@ -21,7 +21,6 @@ from Script.Design import game_time, handle_npc_ai_in_h
 from Script.Kernel import core
 from Script.Modules.domains import needs, roster
 from Script.Modules.gameplay_resolution import (
-    actions,
     plan_queue,
     time_hooks,
     working,
@@ -53,7 +52,7 @@ class BridgeInterruptsTest(FastTestCase):
         for cid in range(4):
             self.world.chara(cid, f"角色{cid}")
         core.load(LOAD_ORDER)
-        self._reset(actions.roster())
+        self._reset(("0", *(str(cid) for cid in roster.active_sorted())))
         self.addCleanup(plan_queue.forget)
 
     def _reset(self, roster_ids: tuple[str, ...], ticked: int = CLOCK) -> None:
@@ -81,9 +80,6 @@ class BridgeInterruptsTest(FastTestCase):
             {
                 time_hooks.TICKED: ticked,
                 time_hooks.SETTLED_DAY: game_time.day(CLOCK),
-                roster.ACTIVE: tuple(
-                    sorted(int(who) for who in roster_ids if int(who) != 0)
-                ),
             },
         )
         core.reset_state(working.reconcile(data))
@@ -104,7 +100,10 @@ class BridgeInterruptsTest(FastTestCase):
             if cid == maker:
                 handle_npc_ai_in_h.judge_weak_up_in_sleep_h(maker, sleeper)
 
-        self._reset(actions.roster(), ticked=CLOCK - time_hooks.TICK_MINUTES)
+        self._reset(
+            ("0", *(str(cid) for cid in roster.active_sorted())),
+            ticked=CLOCK - time_hooks.TICK_MINUTES,
+        )
         with (
             mock.patch.object(
                 realtime_settle, "character_aotu_change_value", settle
@@ -162,6 +161,12 @@ class BridgeInterruptsTest(FastTestCase):
         )
         self.assertTrue(self._ended("0"), "玩家的行动在这一步结束")
 
+    def _drain(self) -> core.Effects:
+        """执行 plan_queue.drain(()) 并返回结果效果元组"""
+        result = plan_queue.drain(())
+        assert isinstance(result, tuple)
+        return result[0]
+
     def test_group_members_only_end_their_own_action(self) -> None:
         """
         交互对象1与成员2、3从无意识H中恢复：成员只被打断、不给玩家排任何行动；
@@ -184,7 +189,7 @@ class BridgeInterruptsTest(FastTestCase):
                 if i["behavior_id"] == constant.Behavior.NO_CONSCIOUS_H_END
             ]
         self.assertEqual(len(ends), 1, "结束无意识H只排一次")
-        effects = plan_queue.drain(())[0]
+        effects = self._drain()
         self.assertEqual(
             {e.who for e in effects if isinstance(e, core.Interrupt)},
             {"0", "2", "3"},
@@ -193,17 +198,25 @@ class BridgeInterruptsTest(FastTestCase):
 
     def test_interrupt_of_a_removed_character_is_dropped(self) -> None:
         """
-        干员3已离开（不在 npc_id_got 里）又被打断：这一步移除她，打断作废，不抛错
+        干员3在同一步离开名册又被打断时，drain 丢弃对她的打断，working.flush 移除她；
+        已被移出名册的干员再排打断时同样直接作废，不抛错
         Keyword arguments:
         无
         Return arguments:
         无
         """
-        kernel_data.put(roster.discard, 3)
-        plan_queue.interrupt(3)
-        effects = plan_queue.drain(())[0]
-        self.assertEqual(effects, (core.RemoveCharacter("3"),))
+        with working.based_on(core.state()) as buffer:
+            roster.discard(3)
+            plan_queue.interrupt(3)
+            drained = self._drain()
+            self.assertEqual(drained, ())
+            effects = buffer.effects(drained)
+        self.assertIn(core.RemoveCharacter("3"), effects)
         self.assertEqual(
             set(core.preview(core.state(), effects).characters),
             {"0", "1", "2"},
         )
+        kernel_data.put(roster.discard, 3)
+        plan_queue.interrupt(3)
+        self.assertEqual(self._drain(), ())
+        self.assertEqual(set(core.state().characters), {"0", "1", "2"})

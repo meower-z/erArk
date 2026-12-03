@@ -361,10 +361,9 @@ class TestOldSaveAgeAndBodyType(SlowTestCase):
             path = os.path.join(index.path(SAVE_ID), index.SAVE_FILE)
             with open(path, encoding="utf-8") as f:
                 payload = json.load(f)
-            active = set(payload["data"].get("roster.active", []))
-            payload["data"]["roster.active"] = sorted(
-                active | set(inject_active)
-            )
+            ids = {int(k) for k in payload["characters"] if k != "0"}
+            payload["version"] = 30
+            payload["data"]["roster.active"] = sorted(ids | {*inject_active})
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False)
         save_handle.input_load_save(SAVE_ID)

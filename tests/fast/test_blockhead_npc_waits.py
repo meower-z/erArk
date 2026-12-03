@@ -41,7 +41,7 @@ class BlockheadNpcWaitsTest(FastTestCase):
         core.reset_state(
             core.GameState(
                 clock,
-                core.EMPTY_CHARACTERS,
+                core.state().characters,
                 core.state().data.set(actions.TICKED, clock - 2),
             )
         )
