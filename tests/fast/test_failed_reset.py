@@ -10,7 +10,7 @@ from unittest import mock
 
 from Script.Kernel import core
 from Script.Modules import load_order
-from Script.Modules.gameplay_resolution import actions, plan_queue
+from Script.Modules.gameplay_resolution import actions, working
 from Script.Modules.gameplay_resolution import new_round_inherit_service
 from Script.Modules.save_load import kernel_state
 from tests.fast.base import FastTestCase
@@ -52,6 +52,6 @@ class FailedResetTest(FastTestCase):
 
     def test_failed_output_hook(self) -> None:
         """步骤都跑完之后，一个输出钩子出错"""
-        broken = mock.Mock(side_effect=RuntimeError("forget"))
-        with mock.patch.object(plan_queue, "forget", broken):
+        broken = mock.Mock(side_effect=RuntimeError("clear"))
+        with mock.patch.object(working, "_clear", broken):
             self.check_failed()

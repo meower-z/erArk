@@ -53,7 +53,6 @@ class BridgeInterruptsTest(FastTestCase):
             self.world.chara(cid, f"角色{cid}")
         core.load(LOAD_ORDER)
         self._reset(("0", *(str(cid) for cid in roster.active_sorted())))
-        self.addCleanup(plan_queue.forget)
 
     def _reset(self, roster_ids: tuple[str, ...], ticked: int = CLOCK) -> None:
         """
@@ -161,12 +160,6 @@ class BridgeInterruptsTest(FastTestCase):
         )
         self.assertTrue(self._ended("0"), "玩家的行动在这一步结束")
 
-    def _drain(self) -> core.Effects:
-        """执行 plan_queue.drain(()) 并返回结果效果元组"""
-        result = plan_queue.drain(())
-        assert isinstance(result, tuple)
-        return result[0]
-
     def test_group_members_only_end_their_own_action(self) -> None:
         """
         交互对象1与成员2、3从无意识H中恢复：成员只被打断、不给玩家排任何行动；
@@ -176,7 +169,7 @@ class BridgeInterruptsTest(FastTestCase):
         Return arguments:
         无
         """
-        with working.based_on(core.state()):
+        with working.based_on(core.state()) as buffer:
             for member in (2, 3):
                 handle_npc_ai_in_h.handle_unconscious_h_response(
                     0, member, can_continue=False
@@ -188,8 +181,8 @@ class BridgeInterruptsTest(FastTestCase):
                 for i in plan_queue.planned(0)
                 if i["behavior_id"] == constant.Behavior.NO_CONSCIOUS_H_END
             ]
+            effects = buffer.effects()
         self.assertEqual(len(ends), 1, "结束无意识H只排一次")
-        effects = self._drain()
         self.assertEqual(
             {e.who for e in effects if isinstance(e, core.Interrupt)},
             {"0", "2", "3"},
@@ -198,7 +191,7 @@ class BridgeInterruptsTest(FastTestCase):
 
     def test_interrupt_of_a_removed_character_is_dropped(self) -> None:
         """
-        干员3在同一步离开名册又被打断时，drain 丢弃对她的打断，working.flush 移除她；
+        干员3在同一步离开名册又被打断时，working 丢弃对她的打断并移除她；
         已被移出名册的干员再排打断时同样直接作废，不抛错
         Keyword arguments:
         无
@@ -207,16 +200,16 @@ class BridgeInterruptsTest(FastTestCase):
         """
         with working.based_on(core.state()) as buffer:
             roster.discard(3)
-            plan_queue.interrupt(3)
-            drained = self._drain()
-            self.assertEqual(drained, ())
-            effects = buffer.effects(drained)
+            working.interrupt(3)
+            effects = buffer.effects()
+        self.assertNotIn(core.Interrupt("3"), effects)
         self.assertIn(core.RemoveCharacter("3"), effects)
         self.assertEqual(
             set(core.preview(core.state(), effects).characters),
             {"0", "1", "2"},
         )
         kernel_data.put(roster.discard, 3)
-        plan_queue.interrupt(3)
-        self.assertEqual(self._drain(), ())
+        with working.based_on(core.state()) as buffer:
+            working.interrupt(3)
+            self.assertEqual(buffer.effects(), ())
         self.assertEqual(set(core.state().characters), {"0", "1", "2"})

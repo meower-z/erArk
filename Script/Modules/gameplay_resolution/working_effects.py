@@ -1,0 +1,255 @@
+"""
+工作集缓冲区的效果组装、打断去重与选择重放
+==========================================
+将 working._Buffer 里暂存的键值写入、名册进出、离场遗忘与打断请求统一组装为内核效果，
+或编码为随玩家选择行动携带的 JSON 条目，并在行动开始时重放回当前缓冲区。
+"""
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import Protocol, cast
+
+from Script.Kernel import core
+from Script.Modules.gameplay_resolution.working_values import (
+    carried_roster_ops,
+    same_fast,
+    settle_offstage,
+)
+
+
+class PendingEntry(Protocol):
+    """单个待提交写入条目的最小只读协议"""
+
+    raw: core.JSON
+    value: core.JSON
+    ops: list[tuple[str, core.JSON]]
+
+
+class KeySpec(Protocol):
+    """已登记键规格的最小只读协议"""
+
+    @property
+    def fold(self) -> object | None: ...
+
+    @property
+    def direct_commit(self) -> bool: ...
+
+
+class ReplayTarget(Protocol):
+    """接受选择重放写入与打断的缓冲区协议"""
+
+    forgotten: list[str]
+
+    def has_character(self, who: str) -> bool: ...
+
+    def stage_character(self, who: str, joining: bool) -> None: ...
+
+    def read(self, who: str | None, key: str) -> core.JSON: ...
+
+    def put(self, who: str | None, key: str, new: core.JSON) -> None: ...
+
+    def change(
+        self, who: str | None, key: str, op: str, operand: core.JSON
+    ) -> None: ...
+
+    def interrupt(self, who: str) -> None: ...
+
+
+def collect_interrupts(
+    game: core.GameState,
+    given: core.Effects,
+    roster_ops: Mapping[str, bool],
+    interrupts: Mapping[str, None],
+    acting: str | None,
+) -> tuple[core.Interrupt, ...]:
+    """
+    在 O(|given| + |interrupts|) 时间内把缓冲区暂存的打断过滤为内核 Interrupt 效果，保持排入顺序。
+    不在 game.characters、本步移除（given 的 RemoveCharacter 或暂存离开）、等于 acting
+    或已在 given 中出现过的角色一律丢弃
+    Keyword arguments:
+    game -- 基准 GameState
+    given -- 本步已给出的效果
+    roster_ops -- 缓冲区暂存的角色进出映射
+    interrupts -- 缓冲区按排入顺序去重后的待打断角色键映射
+    acting -- 本步正在开始行动的角色键，无则为 None
+    Return arguments:
+    tuple[core.Interrupt, ...] -- 补齐的打断效果元组
+    """
+    if not interrupts:
+        return ()
+    already: set[str] = set()
+    removed: set[str] = set()
+    for effect in given:
+        if isinstance(effect, core.Interrupt):
+            already.add(effect.who)
+        elif isinstance(effect, core.RemoveCharacter):
+            removed.add(effect.who)
+    known = game.characters
+    out: list[core.Interrupt] = []
+    for who in interrupts:
+        if (
+            who not in known
+            or who == acting
+            or who in already
+            or who in removed
+            or roster_ops.get(who) is False
+        ):
+            continue
+        out.append(core.Interrupt(who))
+    return tuple(out)
+
+
+def carried_entries(
+    pending: Mapping[tuple[str | None, str], PendingEntry],
+    roster_ops: Mapping[str, bool],
+    forgotten: Sequence[str],
+    has_fold: Callable[[str], bool],
+) -> tuple[core.JSON, ...]:
+    """
+    把选择缓冲区里的键值写入、角色进出与离场遗忘编码为随行动携带的 JSON 条目元组
+    Keyword arguments:
+    pending -- (角色键或 None, 数据键) 到待提交写入条目的映射
+    roster_ops -- 暂存的角色进出映射
+    forgotten -- 本缓冲区记下的待遗忘角色键序列
+    has_fold -- 判断键是否由规则拥有（有 fold）的回调
+    Return arguments:
+    tuple[core.JSON, ...] -- 可冻结并随行动携带的条目元组
+    """
+    out: list[core.JSON] = []
+    for (who, key), hit in pending.items():
+        if not has_fold(key):
+            out.append(
+                {"who": who, "key": key, "old": hit.raw, "new": hit.value}
+            )
+        else:
+            out.extend(
+                {"who": who, "key": key, "op": op, "operand": operand}
+                for op, operand in hit.ops
+            )
+    out.extend(carried_roster_ops(roster_ops))
+    out.extend({"forget": who} for who in forgotten)
+    return tuple(out)
+
+
+def build_effects(
+    game: core.GameState,
+    offstage_key: str,
+    given: core.Effects,
+    pending: Mapping[tuple[str | None, str], PendingEntry],
+    roster_ops: Mapping[str, bool],
+    forgotten: Iterable[str],
+    interrupts: Mapping[str, None],
+    acting: str | None,
+    lookup_key: Callable[[str], KeySpec],
+    read_identity: Callable[[], core.JSON],
+    check_eligible: Callable[[int], object],
+) -> core.Effects:
+    """
+    把缓冲区里的暂存写入、角色进出、离场遗忘与打断请求合并到 given 上，返回最终效果元组
+    Keyword arguments:
+    game -- 基准 GameState
+    offstage_key -- 离场表在全局数据中的键名
+    given -- 本步已给出的效果
+    pending -- 待提交键值写入映射
+    roster_ops -- 暂存角色进出映射
+    forgotten -- 待遗忘角色键序列
+    interrupts -- 按排入顺序去重后的待打断角色键映射
+    acting -- 本步正在开始行动的角色键
+    lookup_key -- 按键名查询已登记键规格的回调
+    read_identity -- 读取当前身份表的回调
+    check_eligible -- 校验正整数干员资格的回调
+    Return arguments:
+    core.Effects -- 合并后的完整效果元组
+    """
+    moved: set[str] = set()
+    rewritten: core.Effects | list[core.Effect] = given
+    offstage_change: core.Effect | None = None
+    needs_offstage = bool(
+        forgotten
+        or roster_ops
+        or any(
+            isinstance(e, core.AddCharacter | core.RemoveCharacter)
+            for e in given
+        )
+        or any(
+            who is not None and who not in game.characters for who, _ in pending
+        )
+    )
+    if needs_offstage:
+        pending_items = tuple(
+            (who, key, hit.value) for (who, key), hit in pending.items()
+        )
+        rewritten, moved, offstage_change = settle_offstage(
+            game,
+            offstage_key,
+            given,
+            roster_ops,
+            pending_items,
+            forgotten,
+            read_identity,
+            check_eligible,
+        )
+    elif not pending and not interrupts:
+        return tuple(given)
+    out: list[core.Effect] = []
+    for (who, key), hit in pending.items():
+        if who in moved or (who is not None and who not in game.characters):
+            continue
+        if same_fast(hit.value, hit.raw):
+            continue
+        spec = lookup_key(key)
+        if spec.fold is None:
+            out.append(core.StateChange(who, key, hit.raw, hit.value))
+        elif spec.direct_commit:
+            out.append(core.Change(who, key, "commit", (hit.raw, hit.value)))
+        else:
+            out.append(core.Change(who, key, "ops", tuple(hit.ops)))
+    if offstage_change is not None:
+        out.append(offstage_change)
+    extra_interrupts = collect_interrupts(
+        game, given, roster_ops, interrupts, acting
+    )
+    if extra_interrupts:
+        out.extend(extra_interrupts)
+    if not out and rewritten is given:
+        return tuple(given)
+    return (*rewritten, *out)
+
+
+def replay_carried(
+    buffer: ReplayTarget,
+    carried: Sequence[core.JSON],
+    interrupts: Sequence[str] = (),
+) -> None:
+    """
+    行动开始时把选择里的写入、角色进出、遗忘与打断重放到目标缓冲区，基线不符时报 RuntimeError
+    Keyword arguments:
+    buffer -- 当前活跃的工作集缓冲区
+    carried -- 选择期间编码的写入、进出与遗忘条目序列
+    interrupts -- 选择期间暂存的打断角色键序列
+    """
+    for item in carried:
+        entry = cast(Mapping[str, core.JSON], item)
+        if "join" in entry:
+            who = str(entry["join"])
+            if buffer.has_character(who):
+                raise RuntimeError(f"{who} join does not follow the pick")
+            buffer.stage_character(who, True)
+            continue
+        if "leave" in entry:
+            who = str(entry["leave"])
+            if not buffer.has_character(who):
+                raise RuntimeError(f"{who} leave does not follow the pick")
+            buffer.stage_character(who, False)
+            continue
+        if "forget" in entry:
+            buffer.forgotten.append(str(entry["forget"]))
+            continue
+        who, key = cast(str | None, entry["who"]), str(entry["key"])
+        if "op" in entry:
+            buffer.change(who, key, str(entry["op"]), entry["operand"])
+            continue
+        if buffer.read(who, key) != entry["old"]:
+            raise RuntimeError(f"{key} of {who} does not follow the pick")
+        buffer.put(who, key, entry["new"])
+    for who in interrupts:
+        buffer.interrupt(str(who))

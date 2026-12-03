@@ -331,7 +331,7 @@ def handle_unconscious_h_response(
         can_continue为False时只结算目标角色这一边：不论裁决，都对她本人做退出结算（退出奖励、H状态归位、穿回衣物），
         然后打断她当前的行动。
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.gameplay_resolution import plan_queue, working
     from Script.Settle import default, default_cloth
 
     # 先结束目标的无意识与H状态，再按监禁、实行值与陷落程度裁决后续分支
@@ -403,7 +403,7 @@ def handle_unconscious_h_response(
             game_type.CharacterStatusChange(),
             game_time.now(),
         )
-        plan_queue.interrupt(target_character_id)
+        working.interrupt(target_character_id)
     # 不继续H：玩家的反应与结束无意识H排进玩家的计划队列
     elif response != UnconsciousHResponse.CONTINUE_H:
         reaction = UNCONSCIOUS_H_REACTION.get(response)
@@ -459,7 +459,7 @@ def wake_by_noise(character_id: int, target_character_id: int) -> None:
     character_id -- 产生动作的角色id\n
     target_character_id -- 被吵醒的角色id\n
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.gameplay_resolution import plan_queue, working
 
     now_character_data: identity.Identity = identity.of(character_id)
     target_data: identity.Identity = identity.of(target_character_id)
@@ -489,7 +489,7 @@ def wake_by_noise(character_id: int, target_character_id: int) -> None:
         target_data.name, now_character_data.name
     )
     ui_hooks.emit_notice(info_text, use_text_width=True)
-    plan_queue.interrupt(target_character_id)
+    working.interrupt(target_character_id)
 
 
 def settle_unconscious_semen_and_cloth(character_id: int) -> None:

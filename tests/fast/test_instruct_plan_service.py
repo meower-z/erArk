@@ -22,7 +22,7 @@ from Script.Kernel import core
 from Script.Modules.domains import action_info, activity, plan
 from Script.Modules.gameplay_resolution import group_sex_service
 from Script.Modules.gameplay_resolution import instruct_plan_service as svc
-from Script.Modules.gameplay_resolution import intent, plan_queue, start_gate
+from Script.Modules.gameplay_resolution import intent, start_gate
 from Script.Modules.gameplay_resolution import working
 from Script.System.Instruct_System import handle_instruct
 from tests.fast.base import FastTestCase
@@ -115,7 +115,6 @@ class InstructPlanCase(FastTestCase):
         self.world.chara(2, "干员乙")
         self.world.chara(3, "干员丙")
         self.enterContext(working.based_on(core.state()))
-        plan_queue.forget()
 
 
 class InstructDurationAndWaitTest(InstructPlanCase):
@@ -136,11 +135,10 @@ class InstructDurationAndWaitTest(InstructPlanCase):
 
     def test_plan_target_wait_player_present_and_absent(self) -> None:
         """验证玩家与在编干员排入打断等待，未在编角色直接跳过且不产生打断。"""
-        mark = plan_queue.mark()
         svc.plan_target_wait(0, 7)
         svc.plan_target_wait(1, 9)
         svc.plan_target_wait(99, 11)
-        self.assertEqual(plan_queue.take_since(mark), ["0", "1"])
+        self.assertEqual(working.pending_interrupts(), ("0", "1"))
         for who, minutes in ((0, 7), (1, 9)):
             q = plan.queue(who)
             self.assertEqual(len(q), 1)
@@ -271,13 +269,12 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
     def test_default_target_and_player_no_interrupt(self) -> None:
         """验证未传目标时沿用当前交互对象，玩家入队不打断且触发群交模板结算。"""
         activity.set_target(0, 1)
-        mark = plan_queue.mark()
         with mock.patch.object(group_sex_service, "group_sex_settle") as gs:
             ret = svc.plan_instruct_common_settle(
                 constant.Behavior.WAIT, duration=6
             )
         self.assertEqual(ret, ())
-        self.assertEqual(plan_queue.take_since(mark), [])
+        self.assertEqual(working.pending_interrupts(), ())
         gs.assert_called_once_with(0, 1, constant.Behavior.WAIT)
         item = plan.queue(0)[0][1]
         self.assertEqual(
@@ -287,7 +284,6 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
 
     def test_npc_interrupt_and_force_target_wait(self) -> None:
         """验证干员入队附带打断、开启 force_taget_wait 时目标排等待，目标为自身不重复排等待。"""
-        mark = plan_queue.mark()
         with mock.patch.object(group_sex_service, "group_sex_settle") as gs:
             ret = svc.plan_instruct_common_settle(
                 constant.Behavior.REST,
@@ -297,7 +293,7 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
                 force_taget_wait=True,
             )
         self.assertEqual(ret, ())
-        self.assertEqual(plan_queue.take_since(mark), ["2", "1"])
+        self.assertEqual(working.pending_interrupts(), ("2", "1"))
         gs.assert_called_once_with(1, 2, constant.Behavior.REST)
         self.assertEqual(
             (
@@ -313,7 +309,7 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
             ),
             (constant.Behavior.WAIT, 8),
         )
-        mark_self = plan_queue.mark()
+        before = len(working.pending_interrupts())
         svc.plan_instruct_common_settle(
             constant.Behavior.REST,
             character_id=3,
@@ -321,7 +317,7 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
             duration=4,
             force_taget_wait=True,
         )
-        self.assertEqual(plan_queue.take_since(mark_self), ["3"])
+        self.assertEqual(working.pending_interrupts()[before:], ("3",))
         self.assertEqual(len(plan.queue(3)), 1)
 
     def test_failed_judge_uses_failed_behavior_duration(self) -> None:

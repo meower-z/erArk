@@ -27,6 +27,7 @@ STRICT_ZERO_FILES = (
     "Script/Kernel/state.py",
     "Script/Modules/domains/roster.py",
     "Script/Modules/gameplay_resolution/working.py",
+    "Script/Modules/gameplay_resolution/working_effects.py",
     "Script/Modules/gameplay_resolution/working_values.py",
     "Script/Modules/gameplay_resolution/plan_queue.py",
     "Script/Modules/gameplay_resolution/actions.py",

@@ -23,7 +23,6 @@ from Script.Modules.gameplay_resolution import (
     edits,
     intent,
     pick_hooks,
-    plan_queue,
     working,
 )
 from Script.UI.Moudle import view
@@ -99,7 +98,7 @@ def picking() -> Iterator[None]:
 
 def _carrying(
     act: core.Action,
-    interrupts: list[str],
+    interrupts: Sequence[str],
     effects: tuple[core.JSON, ...],
 ) -> core.Action:
     """
@@ -107,7 +106,7 @@ def _carrying(
     其余行动抛 TypeError
     Keyword arguments:
     act -- 定下的行动
-    interrupts -- 选择期间排下的打断角色键列表
+    interrupts -- 选择期间排下的打断角色键序列
     effects -- 选择期间暂存的 GameState 写入
     Return arguments:
     Action -- 带上打断与写入的行动
@@ -119,12 +118,14 @@ def _carrying(
         raise TypeError(f"{act.action_id} cannot carry pick writes")
     carried: dict[str, core.JSON]
     if act.action_id == edits.EDIT:
+        merged_interrupts = tuple(
+            dict.fromkeys(
+                (*cast(Sequence[str], data["interrupts"]), *interrupts)
+            )
+        )
         carried = {
             **data,
-            "interrupts": (
-                *cast(Sequence[str], data["interrupts"]),
-                *interrupts,
-            ),
+            "interrupts": merged_interrupts,
             "effects": (
                 *cast(Sequence[core.JSON], data["effects"]),
                 *effects,
@@ -150,7 +151,7 @@ def _carrying(
 @contextmanager
 def drafting(origin: str) -> Iterator[None]:
     """
-    玩家选择中的草稿上下文：打开选择缓冲区（working.open_pick）并记下当前待打断位置（plan_queue.mark），
+    玩家选择中的草稿上下文：打开选择缓冲区（working.open_pick）隔离选择期间的写入与打断，
     正常退出且有写入或打断时定下 0 分钟 Edit（抛 Chosen）；
     块内定下行动时把写入与打断附到该行动上；遇到 Back 或异常时丢弃两者。
     不在玩家选择中时直接运行块，外层已有选择缓冲区时并入外层
@@ -160,20 +161,16 @@ def drafting(origin: str) -> Iterator[None]:
     if not _in_pick or working.picking():
         yield
         return
-    mark = plan_queue.mark()
     buffer = working.open_pick()
     try:
         yield
     except Chosen as chosen:
-        effects = working.close_pick(buffer)
-        interrupts = plan_queue.take_since(mark)
+        effects, interrupts = working.finish_pick(buffer)
         raise Chosen(_carrying(chosen.action, interrupts, effects)) from None
     except BaseException:
-        working.close_pick(buffer)
-        plan_queue.take_since(mark)
+        working.finish_pick(buffer)
         raise
-    effects = working.close_pick(buffer)
-    interrupts = plan_queue.take_since(mark)
+    effects, interrupts = working.finish_pick(buffer)
     if interrupts or effects:
         raise Chosen(edits.edit_action(origin, interrupts, effects))
 

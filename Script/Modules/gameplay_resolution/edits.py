@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import cast
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import intent, plan_queue, working
+from Script.Modules.gameplay_resolution import intent, working
 
 EDIT = intent.KIND_PREFIX + "Edit"
 """ Edit 的 action_id """
@@ -77,12 +77,13 @@ def start_edit(act: core.Action) -> core.Effects:
     Keyword arguments:
     act -- Edit 行动
     Return arguments:
-    Effects -- 空，打断由计划队列在这一步交给内核
+    Effects -- 空，打断由工作集在这一步交给内核
     """
     data = cast(Mapping[str, core.JSON], act.action_data)
-    working.replay(cast(Sequence[core.JSON], data.get("effects", ())))
-    for who in cast(Sequence[str], data["interrupts"]):
-        plan_queue.interrupt(int(who))
+    working.replay(
+        cast(Sequence[core.JSON], data.get("effects", ())),
+        cast(Sequence[str], data["interrupts"]),
+    )
     if "edit" in data:
         args = cast(Mapping[str, core.JSON], data["args"])
         _named[str(data["edit"])](int(act.who), args)

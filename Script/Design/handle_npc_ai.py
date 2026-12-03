@@ -79,9 +79,9 @@ def end_now(character_id: int) -> None:
     Keyword arguments:
     character_id -- 角色id
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.gameplay_resolution import working
 
-    plan_queue.interrupt(character_id)
+    working.interrupt(character_id)
 
 
 def commit_group_sex_tired_exit(character_id: int) -> None:

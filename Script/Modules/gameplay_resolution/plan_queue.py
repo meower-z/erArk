@@ -1,15 +1,12 @@
 """
-gameplay_resolution 的计划队列与打断：旧结算代码和内核之间的桥
+gameplay_resolution 的计划队列：旧结算代码和内核之间的行动队列桥
 ==============================================================
 结算途中要让某个角色接着做的行动，不在当场开始，而是作为意图（intent.Intent）排进这个角色的队列
 （全局键 plan.queue，经 domains.plan 读写，随存档保存）。
-- plan_next 排一个行动；要求打断时，角色当前的行动在这一步结束，他马上来选。
-- interrupt 只打断，不排行动：角色在自己的行为结束（actions.wrap_up）时收尾，再按自己的选择接着做。
+- plan_next 排一个行动；要求打断时委托 working.interrupt 暂存打断，角色当前的行动在这一步结束。
 - 角色选行动时，PickNextAction 的输入钩子 queue_head 先看队首：有时交回队首的行动，只读不弹；
   行动开始时（starts.behave 的 begin）用 pop 弹出队首。
-- 每一步唯一一次 ApplyEffects 之前，输入钩子 drain 补上这一步里排下的打断，
-  所以排下的打断总在同一步生效，不管事件或开始函数交回了什么。
-除了角色自己的开始与行为结束（actions.wrap_up），别的代码不写角色的当前行为，而是经这里排行动或打断。
+除了角色自己的开始与行为结束（actions.wrap_up），别的代码不写角色的当前行为，而是经这里排行动。
 """
 
 from collections.abc import Mapping, Sequence
@@ -24,65 +21,6 @@ FIELD_ROOTS = frozenset({"behavior", "sp_flag", "action_info", "life"})
 
 type Queued = tuple[str, intent.Intent]
 """ 队列里的一项：行动的种类与意图 """
-
-
-_pending: list[core.Interrupt] = []
-""" 这一步里排下、还没交给内核的打断 """
-acting: str | None = None
-""" 正在开始行动的角色键 """
-
-
-def forget() -> None:
-    """丢掉还没交给内核的打断，清掉正在开始行动的角色"""
-    global acting
-    _pending.clear()
-    acting = None
-
-
-def mark() -> int:
-    """
-    记录待提交打断列表的当前位置，供 take_since 使用
-    Return arguments:
-    int -- 当前待提交的打断条数
-    """
-    return len(_pending)
-
-
-def take_since(position: int) -> list[str]:
-    """
-    移除并返回 mark() 返回 position 之后排下的打断，按排下顺序给出角色键
-    Keyword arguments:
-    position -- mark() 返回的位置
-    Return arguments:
-    list -- 角色键列表，按排下顺序
-    """
-    added = _pending[position:]
-    del _pending[position:]
-    return [item.who for item in added]
-
-
-@core.output_hook(core.reset)
-def forget_on_reset(game: core.GameState) -> core.GameState:
-    """
-    kernel.Reset 的输出钩子：换了 GameState（读档、新游戏、改时钟）后，上一个状态里排下的打断作废
-    Keyword arguments:
-    game -- 新的 GameState
-    Return arguments:
-    GameState -- 原样交回
-    """
-    forget()
-    return game
-
-
-@core.input_hook(core.step_failed)
-def forget_on_failure() -> tuple[()]:
-    """
-    kernel.StepFailed 的输入钩子：一步出错后丢掉尚未提交的打断，并清掉正在开始行动的角色键。
-    Return arguments:
-    tuple -- 交给内层的空参数元组
-    """
-    forget()
-    return ()
 
 
 def _queue(who: int, game: core.GameState | None = None) -> list[Queued]:
@@ -189,16 +127,7 @@ def plan_next(
         planned_intent["premises"] = list(premises)
     plan.set_queue(int(who), [*_queue(int(who)), (kind, planned_intent)])
     if interrupt:
-        _pending.append(core.Interrupt(str(who)))
-
-
-def interrupt(who: int) -> None:
-    """
-    打断角色当前的行动：这一步的 ApplyEffects 让它在此刻结束，角色在自己的行为结束（actions.wrap_up）时收尾后再选
-    Keyword arguments:
-    who -- 角色id
-    """
-    _pending.append(core.Interrupt(str(who)))
+        working.interrupt(who)
 
 
 def plan_has(
@@ -262,46 +191,3 @@ def queue_head(
         return (who,)
     kind, head = queue[0]
     return core.Intercept(intent.behavior_action(int(who), head, kind))
-
-
-@core.input_hook(core.start_action)
-def note_actor(act: core.Action) -> tuple[core.Action]:
-    """
-    记下正在开始行动的角色：这一步里给他排的打断作废（他刚开始新行动）
-    Keyword arguments:
-    act -- 要开始的行动
-    Return arguments:
-    tuple -- 原样交给内层的参数
-    """
-    global acting
-    acting = act.who
-    return (act,)
-
-
-@core.input_hook(core.apply_effects)
-def drain(effects: core.Effects) -> tuple[core.Effects]:
-    """
-    每一步唯一一次套用效果之前，补上这一步里排下的打断。
-    不在内核里、这一步被移除（含 working 缓冲区暂存离开）或正在开始行动的角色，他的打断作废
-    Keyword arguments:
-    effects -- 这一步的效果
-    Return arguments:
-    tuple -- 补上打断之后的效果
-    """
-    global acting
-    if not _pending:
-        acting = None
-        return (effects,)
-    removed = {
-        e.who for e in effects if isinstance(e, core.RemoveCharacter)
-    } | working.leaving()
-    known = core.state().characters
-    extra: list[core.Interrupt] = []
-    for item in _pending:
-        if item.who not in known or item.who in removed or item.who == acting:
-            continue
-        if item not in effects and item not in extra:
-            extra.append(item)
-    _pending.clear()
-    acting = None
-    return ((*effects, *extra),) if extra else (effects,)

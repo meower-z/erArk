@@ -15,7 +15,7 @@ from Script.Modules.domains import action_info, activity, flags, h_state
 from Script.Modules.domains import modes
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
-from Script.Modules.gameplay_resolution import modal_hooks, plan_queue
+from Script.Modules.gameplay_resolution import modal_hooks, plan_queue, working
 from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Modules.tk_ui import callbacks, choice_prompts
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
@@ -153,7 +153,6 @@ class DiscoveredFlowTest(FastTestCase):
     def setUp(self) -> None:
         """初始化四名角色与队列清理，打桩提示、结算阶段、成就、判定与通知回调。"""
         super().setUp()
-        self.addCleanup(plan_queue.forget)
         self.world.chara(0, "博士")
         self.world.chara(PARTNER, "对方")
         self.world.chara(FINDER, "发现者")
@@ -290,14 +289,13 @@ class DiscoveredFlowTest(FastTestCase):
         self.assertEqual(action_info.get(PARTNER, "h_interrupt"), 0)
 
     def test_reaction_interrupts_finder(self) -> None:
-        """验证在写入事务内执行支开通过分支时，经 plan_queue 仅向内核登记发现者的打断请求。"""
+        """验证在写入事务内执行支开通过分支时，经工作集仅向内核登记发现者的打断请求。"""
         self.passed = {"目击H后被话术支开"}
         self.answer = "1"
         with kernel_data.writing():
-            position = plan_queue.mark()
             hidden_sex_discovered.resolve(FINDER, False)
-            interrupted = plan_queue.take_since(position)
-        self.assertEqual(interrupted, [str(FINDER)])
+            interrupted = working.pending_interrupts()
+        self.assertEqual(interrupted, (str(FINDER),))
 
     def test_talk_away(self) -> None:
         """验证支开分支在判定通过、判定失败与发现者拥有 222 号素质三种情形下的计划行为与通知文本。"""

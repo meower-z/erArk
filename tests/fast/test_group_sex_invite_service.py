@@ -36,7 +36,7 @@ from Script.Modules.domains import chara_life, flags, h_state, identity, modes
 from Script.Modules.domains import relations, roster
 from Script.Modules.gameplay_resolution import group_sex_editor_service as svc
 from Script.Modules.gameplay_resolution import group_sex_invite_service as inv
-from Script.Modules.gameplay_resolution import plan_queue
+from Script.Modules.gameplay_resolution import plan_queue, working
 from Script.Modules.npc_action_choice import choice
 from Script.System.Education_System import education_constant
 from tests import chara_abilities, chara_data, kernel_data
@@ -59,7 +59,6 @@ for cid in range(6):
 lists = game_config.config_behavior_id_list_of_group_sex_body_part
 ids = {b: f"I_{b}" for part in lists.values() for b in part}
 out = []
-mark = plan_queue.mark()
 with kernel_data.writing():
     modes.set_group_sex(True)
     out += [svc.info_text(0), svc.part_rows()]
@@ -110,8 +109,9 @@ with kernel_data.writing():
         with mock.patch.object(choice, "route_minutes", return_value=0):
             out.append(inv.invite(5))
     payload["template"] = h_state.view(0).group_sex_body_template_dict
+    payload["interrupted"] = list(working.pending_interrupts())
 payload["calls"] = len(out)
-payload["plans"] = len(plan_queue.take_since(mark))
+payload["plans"] = len(plan_queue.planned(4)) + len(plan_queue.planned(5))
 payload["texts"] = [text for text in out if isinstance(text, str)]
 """
 """ 在拦截界面与结算模块的子进程中调用两个服务公开函数及其主要分支的测试脚本。 """
@@ -128,8 +128,6 @@ class InviteTest(FastTestCase):
             self.world.chara(cid, f"干员{cid}")
         self.enterContext(working.based_on(core.state()))
         modes.set_group_sex(True)
-        self.mark = plan_queue.mark()
-        self.addCleanup(plan_queue.take_since, self.mark)
         self.judged = True
         self.judge = self.enterContext(
             mock.patch.object(
@@ -212,7 +210,10 @@ class InviteTest(FastTestCase):
         self.assertEqual(
             (wait["behavior_id"], wait["minutes"]), (constant.Behavior.WAIT, 5)
         )
-        self.assertEqual(len(plan_queue.take_since(self.mark)), 3)
+        self.assertEqual(working.pending_interrupts(), ("1", "2"))
+        self.assertEqual(
+            len(plan_queue.planned(1)) + len(plan_queue.planned(2)), 3
+        )
 
     def test_invite_refusals(self) -> None:
         """验证疲劳、拒邀、状态异常优先阻断以及课堂模式跳过实行值判定的邀请分支。"""
@@ -306,4 +307,5 @@ class UiFreeRunTest(FastTestCase):
             },
         )
         self.assertEqual((out["calls"], out["plans"]), (29, 6))
+        self.assertEqual(out["interrupted"], ["4", "5"])
         self.assertEqual(out["watch"], [[4, True]])

@@ -20,7 +20,6 @@ from Script.Modules.gameplay_resolution import (
     edits,
     intent,
     new_round_inherit_service,
-    plan_queue,
     working,
 )
 from Script.Modules.save_load import kernel_state
@@ -42,17 +41,17 @@ class PickCase(FastTestCase):
         self.world.chara(1, "阿米娅")
         self.enterContext(player_pick.picking())
         self.before = core.state()
-        self.pending = plan_queue.mark()
+        self.pending = working.pending_interrupts()
 
     def write(self) -> None:
         """执行一次 GameState 写入并计划一次打断"""
         inventory.set_item(1, ITEM, 3)
-        plan_queue.interrupt(1)
+        working.interrupt(1)
 
     def assert_untouched(self) -> None:
-        """断言内核状态、待提交打断数与选择缓冲区都与进入选择块前相同"""
+        """断言内核状态、待提交打断与选择缓冲区都与进入选择块前相同"""
         self.assertIs(core.state(), self.before)
-        self.assertEqual(plan_queue.mark(), self.pending)
+        self.assertEqual(working.pending_interrupts(), self.pending)
         self.assertFalse(working.picking())
 
 
@@ -185,7 +184,7 @@ class ResetInPickTest(PickCase):
                 self.assertFalse(working.picking())
         self.assertEqual(self.setups, 1)
         self.assertIsNot(core.state(), self.before)
-        self.assertEqual(plan_queue.mark(), 0)
+        self.assertEqual(working.pending_interrupts(), ())
         self.assertIsNone(inventory.items(1).get(ITEM))
 
 
