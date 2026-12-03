@@ -295,3 +295,47 @@ class PrecedenceTest(FastTestCase):
     def group_sex(self) -> None:
         """群交中"""
         kernel_data.set_world(modes.set_group_sex, True)
+
+    def test_multi_digit_npc_order_is_numeric(self) -> None:
+        """干员 2 与干员 10 同时满足条件时，事件与目标离开触发均按整型 ID 优先选中 2"""
+        for cid in (2, 10):
+            self.world.chara(cid, f"干员{cid}")
+            kernel_data.set_needs(cid, hit=1)
+        characters = Map(
+            {
+                who: core.Character(
+                    core.Action(who, actions.behave.name, None, NOON - 1, 600),
+                    core.frozen_data(
+                        {
+                            **{
+                                key: working.get(who, key, core.state())
+                                for key in activity.KEYS
+                            },
+                            needs.KEY: cast(
+                                core.JSON, needs.of(int(who), core.state())
+                            ),
+                            flags.KEY: working.get(
+                                who, flags.KEY, core.state()
+                            ),
+                        }
+                    ),
+                )
+                for who in ("0", "10", "2")
+            }
+        )
+        game = core.with_data(
+            core.GameState(NOON, characters, core.state().data),
+            {
+                time_hooks.TICKED: NOON,
+                time_hooks.SETTLED_DAY: game_time.day(NOON),
+            },
+        )
+        self.assertEqual(events._become_tired_when(game), "2")
+        self.enterContext(
+            mock.patch.object(
+                character_behavior,
+                "target_left",
+                lambda cid, g: cid in (2, 10),
+            )
+        )
+        self.assertEqual(actions._target_left_when(game), "2")

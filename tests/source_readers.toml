@@ -760,3 +760,13 @@ reads = "tests/fast/time_limit.py 与 tests/ 下各 conftest.py 的源码文本"
 used_for = "测试：将真实 conftest 与耗时上限模块复制到临时合成工作区，验证根级重执行与快速层耗时上限"
 when = "test"
 capture = "suite"
+
+[[reader]]
+id = "R98"
+file = "tests/static/test_no_state_full_copy_guard.py"
+symbol = "violations"
+mechanism = "ast"
+reads = "GUARDED_DIRS（Script/Kernel、Script/Modules/domains、Script/Modules/gameplay_resolution）下全部 .py 文件的语法树（经 sources.tree），供 find_full_copies 检查字典整表解包、deepcopy 与状态映射的 dict(...) 复制"
+used_for = "测试：已迁移内核与桥接文件零整表复制，未迁移领域文件不超过既有配额上限"
+when = "test"
+capture = "suite"

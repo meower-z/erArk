@@ -82,16 +82,122 @@ LEGACY_BUDGET: Mapping[str, int] = MappingProxyType(
 """ 尚未迁移的遗留领域与桥接文件允许的既有命中计数上限 """
 
 
-def _is_state_expr(node: ast.AST) -> bool:
-    if isinstance(node, ast.Attribute) and node.attr in STATE_ATTRS:
-        return True
-    if isinstance(node, ast.Name) and node.id in STATE_NAMES:
-        return True
+def _is_state_expr(node: ast.AST, aliases: set[str]) -> bool:
     if isinstance(node, ast.Call):
         fn = node.func
+        if (
+            isinstance(fn, ast.Attribute)
+            and fn.attr == "items"
+            and not node.args
+            and not node.keywords
+        ):
+            return _is_state_expr(fn.value, aliases)
         if isinstance(fn, ast.Attribute) and fn.attr in ("value", "state"):
             return True
+    if isinstance(node, ast.Attribute) and node.attr in STATE_ATTRS:
+        return True
+    if isinstance(node, ast.Name) and (
+        node.id in STATE_NAMES or node.id in aliases
+    ):
+        return True
     return False
+
+
+class _FullCopyScanner(ast.NodeVisitor):
+    """按作用域跟踪同函数内简单状态别名并收集整表复制命中"""
+
+    def __init__(self) -> None:
+        self.hits: list[tuple[int, str]] = []
+        self._aliases: set[str] = set()
+
+    def _visit_scope(self, body: list[ast.stmt]) -> None:
+        previous = self._aliases
+        self._aliases = set()
+        for stmt in body:
+            self.visit(stmt)
+        self._aliases = previous
+
+    def _visit_function(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef
+    ) -> None:
+        for dec in node.decorator_list:
+            self.visit(dec)
+        for default in node.args.defaults:
+            self.visit(default)
+        for kw_default in node.args.kw_defaults:
+            if kw_default is not None:
+                self.visit(kw_default)
+        self._visit_scope(node.body)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        for dec in node.decorator_list:
+            self.visit(dec)
+        for base in node.bases:
+            self.visit(base)
+        for kw in node.keywords:
+            self.visit(kw)
+        self._visit_scope(node.body)
+
+    def _track_target(self, target: ast.AST, is_state: bool) -> None:
+        if isinstance(target, ast.Name):
+            if is_state:
+                self._aliases.add(target.id)
+            else:
+                self._aliases.discard(target.id)
+        else:
+            self.visit(target)
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        self.visit(node.value)
+        is_state = _is_state_expr(node.value, self._aliases)
+        for target in node.targets:
+            self._track_target(target, is_state)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if node.value is not None:
+            self.visit(node.value)
+            self._track_target(
+                node.target, _is_state_expr(node.value, self._aliases)
+            )
+
+    def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+        self.visit(node.value)
+        self._track_target(
+            node.target, _is_state_expr(node.value, self._aliases)
+        )
+
+    def visit_Dict(self, node: ast.Dict) -> None:
+        if any(k is None for k in node.keys):
+            self.hits.append(
+                (node.lineno, f"dict-unpack ({{**...}}): {REPLACEMENT_HINT}")
+            )
+        self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        fn = node.func
+        if (isinstance(fn, ast.Name) and fn.id == "deepcopy") or (
+            isinstance(fn, ast.Attribute) and fn.attr == "deepcopy"
+        ):
+            self.hits.append((node.lineno, f"deepcopy: {REPLACEMENT_HINT}"))
+        elif (
+            isinstance(fn, ast.Name)
+            and fn.id == "dict"
+            and len(node.args) == 1
+            and _is_state_expr(node.args[0], self._aliases)
+        ):
+            self.hits.append(
+                (
+                    node.lineno,
+                    f"dict-thaw-state (dict(...)): {REPLACEMENT_HINT}",
+                )
+            )
+        self.generic_visit(node)
 
 
 def find_full_copies(tree: ast.Module) -> list[tuple[int, str]]:
@@ -102,33 +208,10 @@ def find_full_copies(tree: ast.Module) -> list[tuple[int, str]]:
     Return arguments:
     list[tuple[int, str]] -- 按行号排序的 (行号, 违规类型与替代提示) 列表
     """
-    hits: list[tuple[int, str]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Dict) and any(k is None for k in node.keys):
-            hits.append(
-                (node.lineno, f"dict-unpack ({{**...}}): {REPLACEMENT_HINT}")
-            )
-        elif isinstance(node, ast.Call):
-            fn = node.func
-            if (isinstance(fn, ast.Name) and fn.id == "deepcopy") or (
-                isinstance(fn, ast.Attribute) and fn.attr == "deepcopy"
-            ):
-                hits.append((node.lineno, f"deepcopy: {REPLACEMENT_HINT}"))
-            elif (
-                isinstance(fn, ast.Name)
-                and fn.id == "dict"
-                and len(node.args) == 1
-                and not node.keywords
-                and _is_state_expr(node.args[0])
-            ):
-                hits.append(
-                    (
-                        node.lineno,
-                        f"dict-thaw-state (dict(...)): {REPLACEMENT_HINT}",
-                    )
-                )
-    hits.sort()
-    return hits
+    scanner = _FullCopyScanner()
+    scanner.visit(tree)
+    scanner.hits.sort()
+    return scanner.hits
 
 
 def guarded_files() -> list[str]:
@@ -223,8 +306,39 @@ class NoStateFullCopyGuardTest(StaticTestCase):
             "    m = game.characters.set('1', None)\n"
             "    mut = game.data.mutate()\n"
             "    mut['k'] = {'plain': 1}\n"
-            "    return m, mut.finish(), dict([('a', 1)])\n"
+            "    saved = game.characters\n"
+            "    saved = {'plain': 1}\n"
+            "    def inner(saved):\n"
+            "        return dict(saved)\n"
+            "    return m, mut.finish(), dict(saved), inner({}), dict([('a', 1)])\n"
         ).encode("utf-8")
         target = "Script/Kernel/core.py"
         with sources.planted({target: good}):
             self.assertEqual(find_full_copies(sources.tree(target)), [])
+
+    def test_items_and_local_alias_copies_are_rejected(self) -> None:
+        """断言 .items() 包装与同函数内局部别名复制均被 AST 护栏检出"""
+        bad = (
+            "def f(game):\n"
+            "    a = dict(game.data.items())\n"
+            "    saved = game.characters\n"
+            "    b = dict(saved)\n"
+            "    c = dict(saved.items())\n"
+            "    pairs = game.data.items()\n"
+            "    d = dict(pairs)\n"
+            "    alias = saved\n"
+            "    e = dict(alias)\n"
+            "    return a, b, c, d, e\n"
+        ).encode("utf-8")
+        target = "Script/Kernel/core.py"
+        with sources.planted({target: bad}):
+            found = violations()
+        self.assertEqual(len(found), 5, found)
+        for line in (2, 4, 5, 7, 9):
+            self.assertTrue(
+                any(
+                    f"{target}:{line}: dict-thaw-state" in item
+                    for item in found
+                ),
+                found,
+            )

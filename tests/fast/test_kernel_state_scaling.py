@@ -12,14 +12,30 @@
 
 import time
 import tracemalloc
+from dataclasses import replace
+from enum import IntEnum, StrEnum
+from types import MappingProxyType
 from typing import Any
 from unittest import mock
 
 from immutables import Map
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
+from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import working
 from tests.fast.kernel_toys import KernelTestCase, Toy
+
+
+class _DemoStrEnum(StrEnum):
+    """测试用字符串枚举"""
+
+    TAG = "tag"
+
+
+class _DemoIntEnum(IntEnum):
+    """测试用整数枚举"""
+
+    LEVEL = 3
 
 
 def _build_world(
@@ -173,6 +189,94 @@ class PersistentStateSemanticsTest(KernelTestCase):
         for _ in range(4):
             core.step()
         self.assertEqual(picked, ["0", "10", "2", "9"])
+
+    def test_frozen_validates_and_freezes_nested_maps(self) -> None:
+        """嵌套 immutables.Map 须校验字符串键并递归冻结内部可变字典与列表"""
+        state = _build_world(1, n_keys=1, n_global=1)
+        bad_key: Any = Map({1: "x"})
+        with self.assertRaises(TypeError):
+            core.with_value(state, "0", "bad", bad_key)
+        bad_val: Any = Map({"ok": object()})
+        with self.assertRaises(TypeError):
+            core.with_value(state, "0", "bad", bad_val)
+        inner_dict: dict[str, Any] = {"items": [1, 2]}
+        nested: Any = Map({"a": inner_dict, "b": Map({"c": [3, 4]})})
+        after = core.with_value(state, "0", "nested", nested)
+        stored = core.value(after, "0", "nested")
+        assert isinstance(stored, Map)
+        self.assertIsInstance(stored["a"], MappingProxyType)
+        self.assertEqual(stored["a"]["items"], (1, 2))
+        self.assertIsInstance(stored["b"], Map)
+        self.assertEqual(stored["b"]["c"], (3, 4))
+        inner_dict["items"].append(99)
+        self.assertEqual(stored["a"]["items"], (1, 2))
+
+    def test_frozen_accepts_str_and_int_enums(self) -> None:
+        """标量冻结兼容 StrEnum 与 IntEnum 成员，用于状态值与动作数据均不抛错"""
+        state = _build_world(1, n_keys=1, n_global=1)
+        after = core.with_value(
+            state,
+            "0",
+            "enum_payload",
+            {"tag": _DemoStrEnum.TAG, "level": _DemoIntEnum.LEVEL},
+        )
+        payload = core.value(after, "0", "enum_payload")
+        assert isinstance(payload, MappingProxyType)
+        self.assertEqual(payload["tag"], _DemoStrEnum.TAG)
+        self.assertEqual(payload["level"], _DemoIntEnum.LEVEL)
+        act = core.Action(
+            "0",
+            core.idle.name,
+            {"mode": _DemoStrEnum.TAG, "rank": _DemoIntEnum.LEVEL},
+            0,
+            1,
+        )
+        frozen_act = kernel_state.frozen_action(act)
+        assert isinstance(frozen_act.action_data, MappingProxyType)
+        self.assertEqual(frozen_act.action_data["mode"], _DemoStrEnum.TAG)
+        self.assertEqual(frozen_act.action_data["rank"], _DemoIntEnum.LEVEL)
+
+    def test_reconcile_normalizes_mapping_proxy_offstage_to_map(self) -> None:
+        """working.reconcile 将读档解码出的 MappingProxyType 离场表（含空表）归一化为持久化 Map"""
+        base = _build_world(1, n_keys=1, n_global=1)
+        record: core.JSON = {
+            "name": "干员",
+            "sex": 0,
+            "talk_size": 0,
+            "text_color": "",
+            "birthday": (1, 1, 1),
+            "adv": 0,
+            "profession": 0,
+            "race": 0,
+            "token_text": "",
+        }
+        with_id = core.with_value(
+            base, None, identity.KEY, {"0": record, "7": record}
+        )
+        non_empty = replace(
+            with_id,
+            data=with_id.data.set(
+                working.OFFSTAGE,
+                MappingProxyType({"7": MappingProxyType({"k": 1})}),
+            ),
+        )
+        reconciled = working.reconcile(non_empty)
+        offstage = core.value(reconciled, None, working.OFFSTAGE)
+        self.assertIs(type(offstage), Map)
+        assert isinstance(offstage, Map)
+        entry = offstage["7"]
+        self.assertIs(type(entry), Map)
+        assert isinstance(entry, Map)
+        self.assertEqual(entry["k"], 1)
+
+        empty_proxy = replace(
+            with_id,
+            data=with_id.data.set(working.OFFSTAGE, MappingProxyType({})),
+        )
+        reconciled_empty = working.reconcile(empty_proxy)
+        self.assertIs(
+            type(core.value(reconciled_empty, None, working.OFFSTAGE)), Map
+        )
 
 
 class StepCommitScalingTest(KernelTestCase):

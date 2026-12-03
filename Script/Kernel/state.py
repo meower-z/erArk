@@ -21,8 +21,6 @@ type Characters = Map[str, Character]
 
 _ATOMS = frozenset((type(None), bool, int, float, Fraction, str))
 """ 冻结时原样沿用的标量类型 """
-_FROZEN_MAPS = (Map, MappingProxyType)
-""" 冻结时视为已不可变的映射类型 """
 
 EMPTY_DATA: StateData = Map()
 """ 空持久化数据表 """
@@ -60,48 +58,64 @@ class GameState:
 
 def _is_frozen_value(value: object) -> bool:
     kind = type(value)
-    if kind in _ATOMS or kind in _FROZEN_MAPS:
+    if kind in _ATOMS or kind is MappingProxyType:
         return True
-    if isinstance(value, tuple):
+    if isinstance(value, Map):
+        return all(
+            isinstance(k, str) and _is_frozen_value(v) for k, v in value.items()
+        )
+    if isinstance(value, tuple) and kind is tuple:
         return all(_is_frozen_value(item) for item in value)
-    return False
+    return isinstance(value, bool | int | float | Fraction | str)
 
 
 def frozen(value: JSON) -> JSON:
     """
-    将 JSON 值冻结为不可变表示，已冻结的 Map 与 MappingProxyType 原样沿用
+    将 JSON 值冻结为不可变表示，校验嵌套 Map 的字符串键并递归冻结可变子值
     Keyword arguments:
-    value -- 待冻结的 JSON 值，可以含 Fraction
+    value -- 待冻结的 JSON 值，可以含 Fraction 与 StrEnum/IntEnum 标量
     Return arguments:
     JSON -- 冻结后的不可变值
     """
     kind = type(value)
-    if kind in _ATOMS or kind in _FROZEN_MAPS:
+    if kind in _ATOMS or kind is MappingProxyType:
         return value
+    if isinstance(value, Map):
+        return frozen_data(value)
     if isinstance(value, Mapping):
         for key in value:
             if not isinstance(key, str):
                 raise TypeError(f"JSON key {key!r} is not a str")
         return MappingProxyType({k: frozen(v) for k, v in value.items()})
     if isinstance(value, tuple | list):
+        if kind is tuple:
+            changed = False
+            out: list[JSON] = []
+            for item in value:
+                fixed = frozen(item)
+                if fixed is not item:
+                    changed = True
+                out.append(fixed)
+            return tuple(out) if changed else value
         return tuple(frozen(item) for item in value)
+    if isinstance(value, bool | int | float | Fraction | str):
+        return value
     raise TypeError(f"{value!r} is not JSON")
 
 
 def frozen_data(data: Mapping[str, JSON]) -> StateData:
     """将键为字符串的映射冻结为持久化 Map，已是合法冻结 Map 时原样沿用"""
     if type(data) is Map:
-        if all(
-            isinstance(k, str) and _is_frozen_value(v) for k, v in data.items()
-        ):
-            return data
-        mut = data.mutate()
+        mut: MapMutation[str, JSON] | None = None
         for key, item in data.items():
             if not isinstance(key, str):
                 raise TypeError(f"JSON key {key!r} is not a str")
-            if not _is_frozen_value(item):
-                mut[key] = frozen(item)
-        return mut.finish()
+            fixed = frozen(item)
+            if fixed is not item:
+                if mut is None:
+                    mut = data.mutate()
+                mut[key] = fixed
+        return data if mut is None else mut.finish()
     mut = EMPTY_DATA.mutate()
     for key, item in data.items():
         if not isinstance(key, str):
