@@ -13,9 +13,8 @@ from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import handle_ability, handle_premise, map_handle
 from Script.Modules.domains import abilities, activity, flags, h_state
-from Script.Modules.domains import identity, scene_state
-from Script.Modules.gameplay_resolution import hidden_sex_discovered
-from Script.Modules.gameplay_resolution import plan_queue, starts
+from Script.Modules.domains import identity, npc_constraints, scene_state
+from Script.Modules.gameplay_resolution import hidden_sex_discovered, starts
 from Script.Modules.gameplay_resolution.intent import Intent
 
 DISCOVERY = "Discovery"
@@ -37,21 +36,13 @@ def start_discovery(who: int, intent: Intent) -> None:
 
 def plan_discovery(character_id: int) -> None:
     """
-    将 1 分钟的 DISCOVERY 等待行动排入发现者的计划队列，并请求打断其当前行动。
-    排入的行动使用 constant.Behavior.WAIT 行为与 constant.CharacterStatus.STATUS_WAIT 状态。
+    为发现者施加目击H发现检查约束（1 分钟 DISCOVERY 行动），并请求打断其当前行动。
     Keyword arguments:
     character_id -- int，发现者的角色编号
     Return arguments:
     None -- 无返回值
     """
-    plan_queue.plan_next(
-        character_id,
-        constant.Behavior.WAIT,
-        1,
-        kind=DISCOVERY,
-        state=constant.CharacterStatus.STATUS_WAIT,
-        interrupt=True,
-    )
+    npc_constraints.request_discovery_check(character_id)
 
 
 def handle_hidden_sex_flow(

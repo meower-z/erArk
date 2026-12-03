@@ -107,19 +107,29 @@ class InstructHandlersChooseTest(FastTestCase):
         self.start(act)
         self.assertLess(kernel_data.needs_of(NPC)["angry"], 35)
 
-    def test_target_waits_through_plan_queue(self) -> None:
+    def test_target_waits_through_npc_constraint(self) -> None:
         """
-        要交互对象等待的指令：开始时交互对象排上同样分钟数的等待，不直接改她的行为
+        要交互对象等待的指令：开始时交互对象挂起同样分钟数的等待约束，不直接改她的行为
         Keyword arguments:
         无
         Return arguments:
         无
         """
-        from Script.Modules.gameplay_resolution import plan_queue
+        from collections.abc import Mapping
+
+        from Script.Modules.domains import npc_constraints
+        from Script.Modules.gameplay_resolution import npc_reactions
 
         behavior_before = activity.behavior(NPC).behavior_id
         act = self.pick(constant.Instruct.LISTEN_COMPLAINT)
         assert act is not None
         self.start(act)
         self.assertEqual(activity.behavior(NPC).behavior_id, behavior_before)
-        self.assertTrue(plan_queue.plan_has(NPC, constant.Behavior.WAIT))
+        self.assertEqual(
+            npc_constraints.kind_of(NPC), npc_constraints.WAIT_HOLD
+        )
+        wait_act = npc_reactions.action_for(NPC)
+        assert wait_act is not None
+        wait_data = wait_act.action_data
+        assert isinstance(wait_data, Mapping)
+        self.assertEqual(wait_data["behavior_id"], constant.Behavior.WAIT)

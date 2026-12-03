@@ -137,23 +137,17 @@ def judge_character_h_obscenity_unconscious(
 def end_h_left_behind(character_id: int) -> None:
     """
     玩家离开场景后，留下的干员结束H、睡眠猥亵、空气催眠、隐奸与露出（事件 HLeftBehind）\n
-    H中的干员排上1分钟的结束H，当前的行动被打断\n
+    H中的干员挂起1分钟的离场结束H约束，当前的行动被打断\n
     Keyword arguments:
     character_id -- 角色id\n
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import npc_constraints
 
     # 结束H状态
     if handle_premise.handle_self_is_h(character_id):
         flags.set(character_id, is_h=False)
         flags.set(character_id, unconscious_h=0)
-        plan_queue.plan_next(
-            character_id,
-            constant.Behavior.END_H,
-            1,
-            state=constant.CharacterStatus.STATUS_END_H,
-            interrupt=True,
-        )
+        npc_constraints.request_h_exit(character_id)
     # 结束睡眠猥亵状态
     if handle_premise.handle_unconscious_flag_1(character_id):
         flags.set(character_id, unconscious_h=0)
@@ -175,12 +169,13 @@ def end_h_left_behind(character_id: int) -> None:
 def recover_from_unconscious_h(character_id: int, info_text: str = "") -> None:
     """
     交互对象从无意识H中恢复意识的结算\n
-    接着的等待排进对方的计划队列并打断对方当前的行动；玩家的反应（继续H时等待5分钟，否则裁决出的行为与结束无意识H）
+    接着的等待写入对方约束并打断对方当前的行动；玩家的反应（继续H时等待5分钟，否则裁决出的行为与结束无意识H）
     排进玩家的计划队列并打断玩家当前的行动；群交中的其他角色只结束自己的行动\n
     Keyword arguments:\n
     character_id -- 角色id\n
     info_text -- 提示文本，为空时用默认的恢复意识提示\n
     """
+    from Script.Modules.domains import npc_constraints
     from Script.Modules.gameplay_resolution import plan_queue
     from Script.Settle import default
 
@@ -252,8 +247,9 @@ def recover_from_unconscious_h(character_id: int, info_text: str = "") -> None:
             game_type.CharacterStatusChange(),
             game_time.now(),
         )
+        assert character_id == 0
         plan_queue.plan_next(
-            character_id,
+            0,
             constant.Behavior.WAIT,
             5,
             state=constant.CharacterStatus.STATUS_WAIT,
@@ -269,13 +265,7 @@ def recover_from_unconscious_h(character_id: int, info_text: str = "") -> None:
     else:
         wait_minutes = 1
         scene_state.set_close_flag(scene_path_str, 0)
-    plan_queue.plan_next(
-        target_data.cid,
-        constant.Behavior.WAIT,
-        wait_minutes,
-        state=constant.CharacterStatus.STATUS_WAIT,
-        interrupt=True,
-    )
+    npc_constraints.hold_wait(target_data.cid, wait_minutes)
 
 
 class UnconsciousHResponse:
@@ -406,10 +396,11 @@ def handle_unconscious_h_response(
         working.interrupt(target_character_id)
     # 不继续H：玩家的反应与结束无意识H排进玩家的计划队列
     elif response != UnconsciousHResponse.CONTINUE_H:
+        assert character_id == 0
         reaction = UNCONSCIOUS_H_REACTION.get(response)
         if reaction is not None:
             plan_queue.plan_next(
-                character_id,
+                0,
                 reaction[0],
                 5,
                 target=target_character_id,
@@ -417,7 +408,7 @@ def handle_unconscious_h_response(
                 interrupt=True,
             )
         plan_queue.plan_next(
-            character_id,
+            0,
             constant.Behavior.NO_CONSCIOUS_H_END,
             0,
             target=target_character_id,
@@ -459,6 +450,7 @@ def wake_by_noise(character_id: int, target_character_id: int) -> None:
     character_id -- 产生动作的角色id\n
     target_character_id -- 被吵醒的角色id\n
     """
+    from Script.Modules.domains import npc_constraints
     from Script.Modules.gameplay_resolution import plan_queue, working
 
     now_character_data: identity.Identity = identity.of(character_id)
@@ -473,10 +465,15 @@ def wake_by_noise(character_id: int, target_character_id: int) -> None:
         recover_from_unconscious_h(character_id, info_text)
         return
     if flags.get(target_character_id, "unconscious_h") == 0:
-        # 普通睡眠角色：睡眠行为当场结束，“睡觉中被吵醒”排进它的计划队列。
+        # 普通睡眠角色：睡眠行为当场结束，“睡觉中被吵醒”写入约束或玩家队列。
         # 交互对象设为产生动静的角色（玩家），供效果762把对方推回前一场景使用
+        if target_character_id != 0:
+            npc_constraints.request_wake_by_noise(
+                target_character_id, character_id
+            )
+            return
         plan_queue.plan_next(
-            target_character_id,
+            0,
             constant.Behavior.WAKE_UP_BY_NOISE,
             1,
             target=character_id,

@@ -13,12 +13,13 @@ from unittest import mock
 
 from Script.Config import normal_config
 from Script.Core import constant, get_text
-from Script.Design import handle_state_machine, map_handle
+from Script.Design import map_handle
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import intent, plan_queue, starts
 from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.npc_action_choice import goals, npc_hook
 from Script.StateMachine import default
 from Script.UI.Moudle import draw
 from tests import kernel_data
@@ -171,12 +172,19 @@ class QueuedSayNoticeTest(FastTestCase):
 
     def test_salutation_say_starts_without_wait(self) -> None:
         """
-        验证 character_morning_salutation_1 排入计划队列并经 starts.begin 开始时，
-        以 gold_enrod 样式与默认宽度发出一次早安问候提示。
+        验证 character_morning_salutation_1 写入私有目标并经 starts.begin 开始时，
+        以 gold_enrod 样式与默认宽度发出一次早安问候提示并消费目标。
         """
         plan = default.character_morning_salutation_1(self.npc.cid)
-        kernel_data.written(handle_state_machine.queue_plan, plan)
-        self.begin_head()
+        kernel_data.written(goals.set_plan, plan)
+        act = goals.action_for(self.npc.cid)
+        assert act is not None
+        head = goals.get(self.npc.cid)
+        assert head is not None
+        with kernel_data.writing():
+            npc_hook.consume_goal(act)
+            starts.begin(self.npc.cid, act, head[1])
+        self.assertIsNone(goals.get(self.npc.cid))
         self.notices.assert_called_once_with(
             get_text._("\n{0}来进行早安问候了\n").format(self.npc.name),
             style="gold_enrod",

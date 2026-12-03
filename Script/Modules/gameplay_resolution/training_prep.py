@@ -11,8 +11,7 @@ from types import FunctionType
 from Script.Core import constant, game_type, get_text
 from Script.Design import game_time, handle_premise, map_handle
 from Script.Modules.domains import activity, dirty, h_state, inventory
-from Script.Modules.domains import identity, prison, work
-from Script.Modules.gameplay_resolution import plan_queue
+from Script.Modules.domains import identity, npc_constraints, prison, work
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -165,11 +164,4 @@ def start_training_preparation(target_character_id: int) -> None:
                             now_time=game_time.now(),
                         )
     for waiting_id in (target_character_id, warden_id):
-        plan_queue.plan_next(
-            waiting_id,
-            constant.Behavior.WAIT,
-            10,
-            target=target_character_id,
-            state=constant.CharacterStatus.STATUS_WAIT,
-            interrupt=True,
-        )
+        npc_constraints.hold_wait(waiting_id, 10, target=target_character_id)

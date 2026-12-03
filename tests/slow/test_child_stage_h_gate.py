@@ -138,14 +138,11 @@ class ChildStageHGateTest(SlowTestCase):
         )
 
     def test_child_keeps_ordinary_wait(self) -> None:
-        """102自己的等待30分钟不是H类行为：离线不进在编名册与内核角色表，排定意图经开始门不变"""
+        """102自己的等待30分钟不是H类行为：离线不进在编名册与内核角色表，私有目标经开始门不变"""
         from Script.Core import constant
         from Script.Kernel import core
-        from Script.Modules.gameplay_resolution import (
-            intent,
-            plan_queue,
-            start_gate,
-        )
+        from Script.Modules.gameplay_resolution import start_gate
+        from Script.Modules.npc_action_choice import goals
 
         child_id = self.make_child(102, "杜宾")
         kernel_data.written(
@@ -154,11 +151,8 @@ class ChildStageHGateTest(SlowTestCase):
             ],
             child_id,
         )
-        queued = plan_queue.planned(child_id)
-        self.assertEqual(len(queued), 1)
-        direct = queued[0].copy()
-        direct.pop("queued", None)
-        act = intent.behavior_action(child_id, direct)
+        act = goals.action_for(child_id)
+        assert act is not None
         assert isinstance(act.action_data, Mapping)
         self.assertFalse(
             start_gate.child_stage_h(

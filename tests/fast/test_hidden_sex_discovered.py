@@ -12,10 +12,15 @@ from Script.Config import game_config
 from Script.Core import constant, flow_handle
 from Script.Design import instuct_judege, update
 from Script.Modules.domains import action_info, activity, flags, h_state
-from Script.Modules.domains import modes
+from Script.Modules.domains import modes, npc_constraints
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
-from Script.Modules.gameplay_resolution import modal_hooks, plan_queue, working
+from Script.Modules.gameplay_resolution import (
+    modal_hooks,
+    npc_reactions,
+    plan_queue,
+    working,
+)
 from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Modules.tk_ui import callbacks, choice_prompts
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
@@ -44,7 +49,7 @@ from Script.Config import map_config
 from Script.Kernel import core
 from Script.Modules.domains import flags, identity
 from Script.Modules.gameplay_resolution import hidden_sex_discovered as found
-from Script.Modules.gameplay_resolution import modal_hooks, plan_queue
+from Script.Modules.gameplay_resolution import modal_hooks, npc_reactions
 from Script.Modules.gameplay_resolution import ui_hooks, working
 from Script.Protocol.modal_prompts import ChoiceResult
 from tests import chara_abilities, chara_data, kernel_data
@@ -82,11 +87,13 @@ with working.based_on(core.state()):
         payload["unasked"] = str(error)
     modal_hooks.on_choice(answer)
     found.resolve(2, False)
-    payload["planned"] = [i["behavior_id"] for i in plan_queue.planned(2)]
+    act = npc_reactions.action_for(2)
+    payload["planned"] = [] if act is None else [act.action_data["behavior_id"]]
     found.resolve(2, False)
+    act2 = npc_reactions.action_for(2)
     payload["back"] = [
         flags.get(0, "hidden_sex_mode"),
-        [i["behavior_id"] for i in plan_queue.planned(2)],
+        [] if act2 is None else [act2.action_data["behavior_id"]],
     ]
     payload["seen"] = flags.get(2, "see_pl_h")
 payload["notices"] = notices
@@ -97,14 +104,17 @@ payload["asked"] = asked
 
 def planned() -> dict[int, list[str]]:
     """
-    收集主角、对象、发现者与旁观者计划队列中的行为编号，并过滤空队列。
+    收集主角计划队列与干员强制约束中的行为编号，并过滤空项。
     Return arguments:
-    dict[int, list[str]] -- 存在已排入行为的角色编号到行为编号列表的映射
+    dict[int, list[str]] -- 存在已排入行为或约束的角色编号到行为编号列表的映射
     """
-    found = {
-        cid: [item["behavior_id"] for item in plan_queue.planned(cid)]
-        for cid in (0, PARTNER, FINDER, BYSTANDER)
+    found: dict[int, list[str]] = {
+        0: [item["behavior_id"] for item in plan_queue.planned(0)]
     }
+    for cid in (PARTNER, FINDER, BYSTANDER):
+        act = npc_reactions.action_for(cid)
+        if act is not None and isinstance(act.action_data, dict):
+            found[cid] = [str(act.action_data["behavior_id"])]
     return {cid: ids for cid, ids in found.items() if ids}
 
 
@@ -239,18 +249,25 @@ class DiscoveredFlowTest(FastTestCase):
         Return arguments:
         dict[int, list[str]] -- 本次调用新增计划行为的角色编号到行为编号列表映射
         """
-        before = planned()
+        with kernel_data.writing():
+            for cid in (PARTNER, FINDER, BYSTANDER):
+                npc_constraints.clear(cid)
+        before_player = [item["behavior_id"] for item in plan_queue.planned(0)]
         self.answer = answer
         view.now_panel_id = constant.Panel.SEE_MAP
         kernel_data.written(
             hidden_sex_discovered.resolve, FINDER, from_hidden_sex_flag
         )
         self.assertEqual(view.now_panel_id, constant.Panel.IN_SCENE)
-        added = {
-            cid: ids[len(before.get(cid, [])) :]
-            for cid, ids in planned().items()
-        }
-        return {cid: ids for cid, ids in added.items() if ids}
+        after = planned()
+        added: dict[int, list[str]] = {}
+        player_added = after.get(0, [])[len(before_player) :]
+        if player_added:
+            added[0] = player_added
+        for cid in (PARTNER, FINDER, BYSTANDER):
+            if cid in after:
+                added[cid] = after[cid]
+        return added
 
     def test_situation_text(self) -> None:
         """验证七种状态与标记组合下，提示标题均为 "H中被发现" 且正文包含对应的情境描述文本。"""

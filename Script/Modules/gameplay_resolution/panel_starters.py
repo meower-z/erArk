@@ -28,15 +28,20 @@ from Script.Modules.domains import (
     economy,
     flags,
 )
-from Script.Modules.domains import player_ability, tallies, scene_state
+from Script.Modules.domains import (
+    npc_constraints,
+    player_ability,
+    tallies,
+    scene_state,
+)
 from Script.Modules.gameplay_resolution import (
     achievement_service,
     intent,
     library_service,
-    plan_queue,
     starts,
     training_prep,
     ui_hooks,
+    working,
 )
 from Script.System.Cooking_System import cooking
 from Script.System.Sex_System import drunk_sex_common
@@ -234,14 +239,7 @@ def start_aromatherapy(who: int, chosen: intent.Intent) -> None:
         warehouse.add(need_type, -need_value)
     tallies.add(tallies.AROMATHERAPY, -1)
     flags.set(target_id, aromatherapy=recipe_id)
-    plan_queue.plan_next(
-        target_id,
-        constant.Behavior.WAIT,
-        chosen["minutes"],
-        target=target_id,
-        state=constant.CharacterStatus.STATUS_WAIT,
-        interrupt=True,
-    )
+    npc_constraints.hold_wait(target_id, chosen["minutes"], target=target_id)
     achievement.add("aromatherapy_count", 1)
     achievement_service.settle_and_notify(_("调香"))
 
@@ -281,26 +279,15 @@ def _assistant_goes_to_sleep(assistant_id: int) -> None:
     if handle_premise.handle_assistant_night_salutation_on(
         assistant_id
     ) and handle_premise.handle_night_salutation_flag_0(assistant_id):
-        fields: dict[str, object] = {
-            "sp_flag.night_salutation": 1,
-            "sp_flag.morning_salutation": 0,
-        }
+        flags.set(assistant_id, night_salutation=1, morning_salutation=0)
     elif handle_premise.handle_assistant_live_together_on(assistant_id) and (
         handle_premise.handle_assistant_night_salutation_0(assistant_id)
         or handle_premise.handle_night_salutation_flag_2(assistant_id)
     ):
-        fields = {"sp_flag.sleep": True}
+        flags.set(assistant_id, sleep=True)
     else:
         return
-    plan_queue.plan_next(
-        assistant_id,
-        constant.Behavior.SHARE_BLANKLY,
-        1,
-        target=assistant_id,
-        state=constant.CharacterStatus.STATUS_WAIT,
-        fields=fields,
-        interrupt=True,
-    )
+    working.interrupt(assistant_id)
 
 
 @starts.starter("undress")

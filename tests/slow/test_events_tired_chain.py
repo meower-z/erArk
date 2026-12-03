@@ -214,6 +214,7 @@ class EventsTiredChainTest(SlowTestCase):
         """
         from Script.Core import constant
         from Script.Design import handle_npc_ai
+        from Script.Modules.domains import npc_constraints
         from Script.Modules.gameplay_resolution import plan_queue
 
         modes = importlib.import_module("Script.Modules.domains.modes")
@@ -225,8 +226,8 @@ class EventsTiredChainTest(SlowTestCase):
             kernel_data.domain("flags").set, self.kaltsit.cid, is_h=True
         )
         with kernel_data.writing():
-            plan_queue.plan_next(
-                KALTSIT_ID, constant.Behavior.GROUP_SEX_NPC_HP_0_END, 1
+            npc_constraints.request_group_sex_tired_exit(
+                KALTSIT_ID, 1, interrupt=False
             )
             handle_npc_ai.commit_group_sex_tired_exit(AMIYA_ID)
         queued = [p["behavior_id"] for p in plan_queue.planned(0)]

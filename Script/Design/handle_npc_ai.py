@@ -15,7 +15,8 @@ from Script.Design import handle_premise, map_handle
 from Script.Config import game_config
 from Script.Modules.domains import abilities, action_info, activity, chara_life
 from Script.Modules.domains import entertainment, facility, flags, hypnosis
-from Script.Modules.domains import needs, roster, identity, scene_state
+from Script.Modules.domains import needs, npc_constraints, roster, identity
+from Script.Modules.domains import scene_state
 
 game_path = game_path_config.game_path
 _: FunctionType = get_text._
@@ -102,9 +103,7 @@ def commit_group_sex_tired_exit(character_id: int) -> None:
         if chara_id
         and chara_id != character_id
         and flags.get(chara_id, "is_h")
-        and not plan_queue.plan_has(
-            chara_id, constant.Behavior.GROUP_SEX_NPC_HP_0_END
-        )
+        and not npc_constraints.is_exiting_group_sex(chara_id)
     ]
     # 仅剩1人转为普通H
     if len(remaining_ids) == 1:
@@ -167,30 +166,8 @@ def judge_character_follow(character_id: int) -> int:
         )
         return 1
 
-    # 维持强制跟随的状态：跟随，不在玩家身边时先走向玩家
+    # 维持强制跟随的状态：由 npc_action_choice.choose 在 PickNextAction 直接按 is_follow == 2 选出
     if flags.get(character_id, "is_follow") == 2:
-        from Script.Modules.gameplay_resolution import plan_queue
-
-        if activity.position(character_id) == activity.position(0):
-            plan_queue.plan_next(
-                character_id,
-                constant.Behavior.FOLLOW,
-                1,
-                target=character_id,
-                state=constant.CharacterStatus.STATUS_FOLLOW,
-            )
-            return 1
-        _move_type, _path, move_path, move_time = character_move.character_move(
-            character_id, activity.position(0)
-        )
-        plan_queue.plan_next(
-            character_id,
-            constant.Behavior.MOVE,
-            move_time,
-            target=character_id,
-            state=constant.CharacterStatus.STATUS_FOLLOW,
-            fields={"behavior.move_target": move_path},
-        )
         return 1
     return 0
 
@@ -859,7 +836,7 @@ def judge_same_position_npc_follow() -> None:
     Keyword arguments:\n
     无
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.npc_action_choice import goals
 
     for character_id in roster.active():
         character_data: identity.Identity = identity.of(character_id)
@@ -883,29 +860,15 @@ def judge_same_position_npc_follow() -> None:
                 )
             )
             if move_flag:
-                plan_queue.plan_next(
+                goals.set_move(
                     character_id,
-                    constant.Behavior.MOVE,
                     move_time,
-                    target=character_id,
-                    state=constant.CharacterStatus.STATUS_MOVE,
-                    interrupt=True,
-                    fields={
-                        "behavior.move_target": move_path,
-                        "behavior.move_final_target": (
-                            activity.behavior(0).move_final_target
-                        ),
-                    },
+                    move_path,
+                    activity.behavior(0).move_final_target,
                 )
                 action_info.set(character_data.cid, "follow_wait_time", 0)
             elif wait_flag:
-                plan_queue.plan_next(
-                    character_id,
-                    constant.Behavior.WAIT,
-                    5,
-                    state=constant.CharacterStatus.STATUS_WAIT,
-                    interrupt=True,
-                )
+                goals.set_wait(character_id, 5)
                 action_info.add(character_data.cid, "follow_wait_time", 5)
         elif flags.get(character_data.cid, "hidden_sex_mode") == 5:
             if (

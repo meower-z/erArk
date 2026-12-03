@@ -307,16 +307,11 @@ def get_new_character(character_id: int, visitor_flag: bool = False) -> None:
     # 初始化新角色娱乐
     handle_npc_ai.get_chara_entertainment(character_id)
 
-    # 新角色原地等待30分钟：她加入内核时以此刻结束的空闲开始，接着开始排上的等待
-    from Script.Modules.gameplay_resolution import plan_queue
+    # 新角色原地等待30分钟：她加入内核时以此刻结束的空闲开始，接着开始私有目标里的等待
+    from Script.Modules.npc_action_choice import goals
 
     activity.set_behavior(character_id, start_time=game_time.now(), duration=0)
-    plan_queue.plan_next(
-        character_id,
-        constant.Behavior.WAIT,
-        30,
-        state=constant.CharacterStatus.STATUS_WAIT,
-    )
+    goals.set_wait(character_id, 30, interrupt=False)
 
 
 def add_favorability(

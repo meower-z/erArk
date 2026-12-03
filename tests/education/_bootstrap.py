@@ -367,23 +367,23 @@ _kernel_left: object = None
 
 
 def sync(keep_queue: bool = False) -> None:
-    """
-    内核状态不是上一次 play 停下时的那个（脚本改过游戏数据或拨过时钟）时，
-    用 kernel_data.reprojected 在此刻重新投影。各角色的行动由 activity.behavior 投影，
-    各角色留着自己的 GameState 数据。玩家的行为截在此刻，玩家第一步就选行动。
-    计划队列清空（脚本直接调结算时排下、内核没跑过的计划）。干员当前行为的时长为 0 时，第一步就收尾、重新选
-    Keyword arguments:
-    keep_queue -- 为真时不清计划队列
-    """
+    """内核状态已变时重新投影，keep_queue 为假时清空残留队列、私有目标与约束"""
     from Script.Kernel import core
     from Script.Modules import load_order
+    from Script.Modules.domains import npc_constraints
+    from Script.Modules.npc_action_choice import goals
 
     global _kernel_left
     core.load(load_order.LOAD_ORDER)
     if core.state() is not _kernel_left:
         behave(0, start_time=game_time.now(), duration=0)
         if not keep_queue:
-            kernel_data.set_world(plan.clear_queues)
+            with kernel_data.writing():
+                plan.clear_queues()
+                for cid in roster.active():
+                    if cid:
+                        goals.drop(cid)
+                        npc_constraints.clear(cid)
         core.reset_state(kernel_data.reprojected(core.state()))
         _kernel_left = core.state()
 

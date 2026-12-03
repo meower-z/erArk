@@ -24,8 +24,9 @@ from Script.Modules.domains import (
     flags,
     hypnosis,
 )
-from Script.Modules.domains import library, modes, physical_exam as px, plan
+from Script.Modules.domains import library, modes, physical_exam as px
 from Script.Modules.domains import chara_life, relations, identity
+from Script.Modules.npc_action_choice import goals
 from tests import chara_abilities as ca, kernel_data, world
 from tests.chara_activity import aim, behave, doing, stand, status
 
@@ -1576,14 +1577,13 @@ _moves: list[list[str]] = []
 
 
 def queued_move(cid: int) -> list[str]:
-    """
-    状态机经 handle_state_machine_data 排进计划队列的最后一个行动要去的场景
-    Keyword arguments:
-    cid -- 角色id
-    Return arguments:
-    list -- 目标场景路径，没有移动时为空列表
-    """
-    return list((plan.queue(cid)[-1][1].get("move") or {}).get("to", []))
+    """状态机经 handle_state_machine_data 记入干员私有目标的行动要去的场景"""
+    found = goals.get(cid)
+    return (
+        []
+        if found is None
+        else list((found[1].get("move") or {}).get("to", []))
+    )
 
 
 sm_handle = constant.handle_state_machine_data

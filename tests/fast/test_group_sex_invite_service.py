@@ -13,11 +13,11 @@ from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import handle_premise, instuct_judege
 from Script.Kernel import core
-from Script.Modules.domains import activity, flags, modes
+from Script.Modules.domains import activity, flags, modes, npc_constraints
 from Script.Modules.gameplay_resolution import group_sex_editor_service as svc
 from Script.Modules.gameplay_resolution import group_sex_invite_service as inv
-from Script.Modules.gameplay_resolution import plan_queue, working
-from Script.Modules.npc_action_choice import choice
+from Script.Modules.gameplay_resolution import working
+from Script.Modules.npc_action_choice import choice, choose, goals
 from Script.System.Education_System import sex_class_handle
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -36,7 +36,7 @@ from Script.Modules.domains import chara_life, flags, h_state, identity, modes
 from Script.Modules.domains import relations, roster
 from Script.Modules.gameplay_resolution import group_sex_editor_service as svc
 from Script.Modules.gameplay_resolution import group_sex_invite_service as inv
-from Script.Modules.gameplay_resolution import plan_queue, working
+from Script.Modules.gameplay_resolution import working
 from Script.Modules.npc_action_choice import choice
 from Script.System.Education_System import education_constant
 from tests import chara_abilities, chara_data, kernel_data
@@ -110,8 +110,11 @@ with kernel_data.writing():
             out.append(inv.invite(5))
     payload["template"] = h_state.view(0).group_sex_body_template_dict
     payload["interrupted"] = list(working.pending_interrupts())
+    payload["invited"] = [
+        flags.get(4, "go_to_join_group_sex"),
+        flags.get(5, "go_to_join_group_sex"),
+    ]
 payload["calls"] = len(out)
-payload["plans"] = len(plan_queue.planned(4)) + len(plan_queue.planned(5))
 payload["texts"] = [text for text in out if isinstance(text, str)]
 """
 """ 在拦截界面与结算模块的子进程中调用两个服务公开函数及其主要分支的测试脚本。 """
@@ -175,7 +178,11 @@ class InviteTest(FastTestCase):
         self.assertEqual(calls, [(2, True), (3, False), (4, True), (5, True)])
 
     def test_invite_and_cancel(self) -> None:
-        """验证邀请成功、取消邀请与无可用路径回退等待时的标志、二段行为及计划队列。"""
+        """验证邀请成功、取消邀请与无可用路径回退等待时的标志、二段行为、打断及干员选择。"""
+        away = ["中枢", "博士办公室"]
+        self.world.scene(away)
+        for cid in (1, 2):
+            activity.set_position(cid, away)
         self.assertEqual(inv.invite(1), "\n已邀请干员1来这里参加群交\n")
         self.assertTrue(flags.get(1, "go_to_join_group_sex"))
         self.assertEqual(
@@ -185,7 +192,9 @@ class InviteTest(FastTestCase):
             self.judge.call_args.kwargs,
             {"not_draw_flag": True},
         )
-        move = plan_queue.planned(1)[-1]
+        move_act = choose.choose(1)
+        move = move_act.action_data
+        assert isinstance(move, dict)
         self.assertEqual(
             (move["behavior_id"], move["minutes"], move.get("move")),
             (
@@ -194,26 +203,26 @@ class InviteTest(FastTestCase):
                 {"to": list(activity.position(0)), "show": True},
             ),
         )
+        activity.update_behavior(
+            1, move_final_target=list(activity.position(0))
+        )
+        flags.set(1, wait_flag=True)
         self.assertEqual(
             inv.invite(1),
             "\n已取消对干员1的群交邀请，干员1不会来这里参加群交了\n",
         )
         self.assertFalse(flags.get(1, "go_to_join_group_sex"))
-        wait = plan_queue.planned(1)[-1]
-        self.assertEqual(
-            (wait["behavior_id"], wait["minutes"], wait.get("state")),
-            (constant.Behavior.WAIT, 5, constant.CharacterStatus.STATUS_WAIT),
-        )
+        self.assertFalse(flags.get(1, "wait_flag"))
+        self.assertEqual(activity.behavior(1).move_final_target, [])
         with mock.patch.object(choice, "route_minutes", return_value=0):
             inv.invite(2)
-        wait = plan_queue.planned(2)[-1]
+            wait_act = choose.choose(2)
+        wait = wait_act.action_data
+        assert isinstance(wait, dict)
         self.assertEqual(
             (wait["behavior_id"], wait["minutes"]), (constant.Behavior.WAIT, 5)
         )
         self.assertEqual(working.pending_interrupts(), ("1", "2"))
-        self.assertEqual(
-            len(plan_queue.planned(1)) + len(plan_queue.planned(2)), 3
-        )
 
     def test_invite_refusals(self) -> None:
         """验证疲劳、拒邀、状态异常优先阻断以及课堂模式跳过实行值判定的邀请分支。"""
@@ -232,7 +241,8 @@ class InviteTest(FastTestCase):
             [flags.get(cid, "go_to_join_group_sex") for cid in (2, 3, 4)],
             [False, True, True],
         )
-        self.assertEqual(plan_queue.planned(2), [])
+        self.assertIsNone(goals.get(2))
+        self.assertIsNone(npc_constraints.get(2))
 
 
 CHILD_TABLES = {
@@ -306,6 +316,6 @@ class UiFreeRunTest(FastTestCase):
                 "B": [b_parts, [[5, 1, 2, 3], "handjob"]],
             },
         )
-        self.assertEqual((out["calls"], out["plans"]), (29, 6))
+        self.assertEqual((out["calls"], out["invited"]), (29, [False, True]))
         self.assertEqual(out["interrupted"], ["4", "5"])
         self.assertEqual(out["watch"], [[4, True]])

@@ -19,10 +19,10 @@ from Script.Config import game_config
 from Script.Core import constant, game_type, get_text
 from Script.Design import instuct_judege
 from Script.Kernel import core
-from Script.Modules.domains import action_info, activity, plan
+from Script.Modules.domains import action_info, activity, npc_constraints, plan
 from Script.Modules.gameplay_resolution import group_sex_service
 from Script.Modules.gameplay_resolution import instruct_plan_service as svc
-from Script.Modules.gameplay_resolution import intent, start_gate
+from Script.Modules.gameplay_resolution import intent, npc_reactions, start_gate
 from Script.Modules.gameplay_resolution import working
 from Script.System.Instruct_System import handle_instruct
 from tests.fast.base import FastTestCase
@@ -134,20 +134,37 @@ class InstructDurationAndWaitTest(InstructPlanCase):
             self.assertEqual(svc.instruct_duration("sample_neg", 0), 1)
 
     def test_plan_target_wait_player_present_and_absent(self) -> None:
-        """验证玩家与在编干员排入打断等待，未在编角色直接跳过且不产生打断。"""
+        """验证玩家排入队列等待、在编干员挂起等待约束，未在编角色直接跳过且不产生打断。"""
         svc.plan_target_wait(0, 7)
         svc.plan_target_wait(1, 9)
         svc.plan_target_wait(99, 11)
         self.assertEqual(working.pending_interrupts(), ("0", "1"))
-        for who, minutes in ((0, 7), (1, 9)):
-            q = plan.queue(who)
-            self.assertEqual(len(q), 1)
-            self.assertEqual(q[0][1]["behavior_id"], constant.Behavior.WAIT)
-            self.assertEqual(q[0][1]["minutes"], minutes)
-            self.assertEqual(
-                q[0][1]["state"], constant.CharacterStatus.STATUS_WAIT
-            )
-        self.assertEqual(plan.queue(99), [])
+        q = plan.queue(0)
+        self.assertEqual(
+            (
+                len(q),
+                q[0][1]["behavior_id"],
+                q[0][1]["minutes"],
+                q[0][1]["state"],
+            ),
+            (
+                1,
+                constant.Behavior.WAIT,
+                7,
+                constant.CharacterStatus.STATUS_WAIT,
+            ),
+        )
+        act = npc_reactions.action_for(1)
+        assert act is not None and isinstance(act.action_data, Mapping)
+        self.assertEqual(
+            (
+                act.action_data["behavior_id"],
+                act.duration,
+                act.action_data["state"],
+            ),
+            (constant.Behavior.WAIT, 9, constant.CharacterStatus.STATUS_WAIT),
+        )
+        self.assertIsNone(npc_constraints.get(99))
 
 
 class GroupMembersAndJudgeTest(InstructPlanCase):
@@ -283,10 +300,10 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
         )
 
     def test_npc_interrupt_and_force_target_wait(self) -> None:
-        """验证干员入队附带打断、开启 force_taget_wait 时目标排等待，目标为自身不重复排等待。"""
+        """验证干员群交力竭退出挂起约束并打断、目标挂起等待，不支持的干员行为被拒绝。"""
         with mock.patch.object(group_sex_service, "group_sex_settle") as gs:
             ret = svc.plan_instruct_common_settle(
-                constant.Behavior.REST,
+                constant.Behavior.GROUP_SEX_NPC_HP_0_END,
                 character_id=1,
                 target_character_id=2,
                 duration=8,
@@ -294,31 +311,30 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
             )
         self.assertEqual(ret, ())
         self.assertEqual(working.pending_interrupts(), ("2", "1"))
-        gs.assert_called_once_with(1, 2, constant.Behavior.REST)
-        self.assertEqual(
-            (
-                plan.queue(1)[0][1]["behavior_id"],
-                plan.queue(1)[0][1]["minutes"],
-            ),
-            (constant.Behavior.REST, 8),
+        gs.assert_called_once_with(
+            1, 2, constant.Behavior.GROUP_SEX_NPC_HP_0_END
         )
-        self.assertEqual(
-            (
-                plan.queue(2)[0][1]["behavior_id"],
-                plan.queue(2)[0][1]["minutes"],
-            ),
-            (constant.Behavior.WAIT, 8),
-        )
+        for cid, beh in (
+            (1, constant.Behavior.GROUP_SEX_NPC_HP_0_END),
+            (2, constant.Behavior.WAIT),
+        ):
+            act = npc_reactions.action_for(cid)
+            assert act is not None and isinstance(act.action_data, Mapping)
+            self.assertEqual(
+                (act.action_data["behavior_id"], act.duration), (beh, 8)
+            )
         before = len(working.pending_interrupts())
         svc.plan_instruct_common_settle(
-            constant.Behavior.REST,
+            constant.Behavior.GROUP_SEX_NPC_HP_0_END,
             character_id=3,
             target_character_id=3,
             duration=4,
             force_taget_wait=True,
         )
         self.assertEqual(working.pending_interrupts()[before:], ("3",))
-        self.assertEqual(len(plan.queue(3)), 1)
+        self.assertTrue(npc_constraints.is_exiting_group_sex(3))
+        with self.assertRaises(ValueError):
+            svc.plan_instruct_common_settle(constant.Behavior.REST, 1, 1, 4)
 
     def test_failed_judge_uses_failed_behavior_duration(self) -> None:
         """验证判定失败后按失败行为查表计算时长并排入队列。"""

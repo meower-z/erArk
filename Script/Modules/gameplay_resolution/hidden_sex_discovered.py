@@ -10,10 +10,10 @@ from Script.Config import game_config
 from Script.Core import constant, get_text
 from Script.Design import handle_premise, instuct_judege, map_handle
 from Script.Modules.domains import abilities, action_info, activity, flags
-from Script.Modules.domains import identity
+from Script.Modules.domains import identity, npc_constraints
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import instruct_plan_service
-from Script.Modules.gameplay_resolution import modal_hooks, plan_queue
+from Script.Modules.gameplay_resolution import modal_hooks
 from Script.Modules.gameplay_resolution import sex_mode_service
 from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
@@ -270,16 +270,15 @@ def _end_current_h(discoverer_id: int, target_id: int) -> None:
 
 def _plan_reaction(discoverer_id: int, behavior_id: str) -> None:
     """
-    按行为配置时长将发现者的反应行为排入计划队列，并请求打断其当前行动。
+    按行为配置时长为发现者施加目击H反应约束，并请求打断其当前行动。
     Keyword arguments:
     discoverer_id -- int，发现者的角色编号
-    behavior_id -- str，要排入的行为编号
+    behavior_id -- str，反应行为编号
     Return arguments:
     None -- 无返回值
     """
-    plan_queue.plan_next(
+    npc_constraints.request_discovery_reaction(
         discoverer_id,
         behavior_id,
         game_config.config_behavior[behavior_id].duration,
-        interrupt=True,
     )
