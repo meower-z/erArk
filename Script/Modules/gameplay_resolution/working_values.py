@@ -6,18 +6,17 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from fractions import Fraction
-from types import MappingProxyType
 from typing import cast
 
-from immutables import Map, MapMutation
+from immutables import Map
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 
 _ATOMS = frozenset((int, bool, float, str, Fraction, type(None)))
 """ same 里不用再往下比的值的类型 """
-_FROZEN_MAPS = (Map, MappingProxyType)
-""" 冻结时原样沿用的不可变映射类型 """
-EMPTY_OFFSTAGE: Map[str, core.StateData] = Map()
+EMPTY_OFFSTAGE: Map[str, core.StateData] = cast(
+    Map[str, core.StateData], kernel_state.EMPTY_DATA
+)
 """ 空持久化离场表 """
 
 
@@ -142,8 +141,8 @@ def move_character_effect(
     e: core.Effect,
     pending_updates: Callable[[str], Iterable[tuple[str, core.JSON]]],
     read_identity: Callable[[], core.JSON],
-    offstage: MapMutation[str, core.StateData],
-    parked: dict[str, MapMutation[str, core.JSON]],
+    offstage: kernel_state.MapBatch,
+    parked: dict[str, kernel_state.MapBatch],
     moved: set[str],
     check_eligible: Callable[[int], object],
 ) -> core.Effect:
@@ -154,7 +153,7 @@ def move_character_effect(
     e -- 待处理效果
     pending_updates -- 按角色键返回本缓冲区待提交 (键, 值) 的回调
     read_identity -- 读取当前身份表（identity.characters）的回调
-    offstage -- 当前瞬态离场表
+    offstage -- 当前瞬态离场表批量修改器
     parked -- 离场角色待提交写入的瞬态映射
     moved -- 本步已搬动数据的角色键集合
     check_eligible -- 校验正整数干员资格的回调
@@ -171,7 +170,9 @@ def move_character_effect(
             data = (
                 pending_mut.finish()
                 if pending_mut is not None
-                else core.frozen_data(offstage[e.who])
+                else core.frozen_data(
+                    cast(Mapping[str, core.JSON], offstage[e.who])
+                )
             )
             offstage.pop(e.who, None)
             moved.add(e.who)
@@ -208,7 +209,7 @@ def reconcile_offstage(
     if not raw:
         return ensure_empty_offstage(game, offstage_key, stored)
     batch = core.StateBatch(game)
-    offstage_mut = EMPTY_OFFSTAGE.mutate()
+    offstage_mut = kernel_state.MapBatch()
     for who, data in raw.items():
         if who in game.characters:
             held = game.characters[who].data
@@ -224,7 +225,7 @@ def reconcile_offstage(
 
 def offstage_map(raw: core.JSON) -> Map[str, core.StateData]:
     """
-    将原始离场表值转为持久化 Map[str, StateData]，已是 Map 时原样沿用
+    将原始离场表值转为已校验的持久化 Map[str, StateData]，已是已校验 Map 时 O(1) 原样沿用
     Keyword arguments:
     raw -- 从 GameState.data 读取的离场表值
     Return arguments:
@@ -233,12 +234,12 @@ def offstage_map(raw: core.JSON) -> Map[str, core.StateData]:
     if raw is None:
         return EMPTY_OFFSTAGE
     if type(raw) is Map:
-        return cast(Map[str, core.StateData], raw)
+        return cast(Map[str, core.StateData], kernel_state.frozen_data(raw))
     table = cast(Mapping[str, Mapping[str, core.JSON]], raw)
-    mut = EMPTY_OFFSTAGE.mutate()
+    batch = kernel_state.MapBatch()
     for who, entry in table.items():
-        mut[who] = core.frozen_data(entry)
-    return mut.finish()
+        batch[who] = kernel_state.frozen_data(entry)
+    return cast(Map[str, core.StateData], batch.finish())
 
 
 def ensure_empty_offstage(
@@ -267,41 +268,37 @@ def merge_character_data(
     base -- 角色原持久化数据表
     updates -- (键, 值) 更新序列
     Return arguments:
-    core.StateData -- 合并后的持久化数据表
+    core.StateData -- 合并后的已校验持久化数据表
     """
     items = list(updates)
     if not items:
-        return base
-    mut = base.mutate()
+        return kernel_state.frozen_data(base)
+    batch = kernel_state.MapBatch(base)
     for key, val in items:
-        mut[key] = val
-    return mut.finish()
+        batch[key] = val
+    return batch.finish()
 
 
 def park_pending(
     base: Map[str, core.StateData],
     items: Iterable[tuple[str, str, core.JSON]],
-) -> dict[str, MapMutation[str, core.JSON]]:
+) -> dict[str, kernel_state.MapBatch]:
     """
-    为各离场角色的待提交写入懒创建瞬态 MapMutation 并写入对应键值
+    为各离场角色的待提交写入懒创建持久化 MapBatch 并写入对应键值
     Keyword arguments:
     base -- 原持久化离场表
     items -- (角色键, 数据键, 值) 三元组序列
     Return arguments:
-    dict -- 角色键到其瞬态 MapMutation 的映射
+    dict -- 角色键到其持久化 MapBatch 的映射
     """
-    parked: dict[str, MapMutation[str, core.JSON]] = {}
+    parked: dict[str, kernel_state.MapBatch] = {}
     for who, key, val in items:
-        mut = parked.get(who)
-        if mut is None:
+        batch = parked.get(who)
+        if batch is None:
             existing = base.get(who, core.EMPTY_DATA)
-            mut = (
-                existing.mutate()
-                if type(existing) is Map
-                else core.frozen_data(existing).mutate()
-            )
-            parked[who] = mut
-        mut[key] = val
+            batch = kernel_state.MapBatch(existing)
+            parked[who] = batch
+        batch[key] = val
     return parked
 
 
@@ -328,8 +325,8 @@ def offstage_changed(
 
 def finish_offstage(
     base: Map[str, core.StateData],
-    offstage_mut: MapMutation[str, core.StateData],
-    parked: dict[str, MapMutation[str, core.JSON]],
+    offstage_mut: kernel_state.MapBatch,
+    parked: dict[str, kernel_state.MapBatch],
     forgotten: Iterable[str],
     moved: Iterable[str],
 ) -> Map[str, core.StateData] | None:
@@ -337,12 +334,12 @@ def finish_offstage(
     收口本步离场表的瞬态写入与遗忘项；若本步触碰集合与原表无差异则返回 None
     Keyword arguments:
     base -- 原持久化离场表
-    offstage_mut -- 当前瞬态离场表
+    offstage_mut -- 当前瞬态离场表批量修改器
     parked -- 离场角色待提交写入的瞬态映射
     forgotten -- 本步遗忘的角色键
     moved -- 本步进出花名册的角色键
     Return arguments:
-    Map[str, core.StateData] | None -- 有变化时返回新持久化离场表，否则为 None
+    Map[str, core.StateData] | None -- 有变化时返回新已校验持久化离场表，否则为 None
     """
     forgotten_set = set(forgotten)
     for who in forgotten_set:
@@ -350,7 +347,7 @@ def finish_offstage(
         parked.pop(who, None)
     for who, char_mut in parked.items():
         offstage_mut[who] = char_mut.finish()
-    new_offstage = offstage_mut.finish()
+    new_offstage = cast(Map[str, core.StateData], offstage_mut.finish())
     touched = {*parked, *moved, *forgotten_set}
     return (
         new_offstage if offstage_changed(base, new_offstage, touched) else None
@@ -358,25 +355,8 @@ def finish_offstage(
 
 
 def frozen(value: core.JSON) -> core.JSON:
-    """
-    将 JSON 值冻结为不可变表示，已冻结的持久化 Map 与只读视图原样沿用
-    Keyword arguments:
-    value -- 待冻结的 JSON 值
-    Return arguments:
-    core.JSON -- 冻结后的不可变 JSON 值
-    """
-    kind = type(value)
-    if kind in _ATOMS or kind in _FROZEN_MAPS:
-        return value
-    if isinstance(value, Mapping):
-        if set(map(type, value.values())) <= _ATOMS:
-            return MappingProxyType(dict(value))
-        return MappingProxyType({k: frozen(v) for k, v in value.items()})
-    if isinstance(value, tuple | list):
-        return tuple(v if type(v) in _ATOMS else frozen(v) for v in value)
-    if isinstance(value, bool | int | float | Fraction | str):
-        return value
-    raise TypeError(f"{value!r} is not JSON")
+    """将工作集写入值冻结为不可变表示，直接复用内核冻结校验与归一化语义"""
+    return kernel_state.frozen(value)
 
 
 def same(a: object, b: object) -> bool:

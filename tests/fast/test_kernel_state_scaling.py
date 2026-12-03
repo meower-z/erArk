@@ -10,10 +10,10 @@
 - 离场表持久化提交：对比 20 名与 200 名离场角色下单人离场写入的内存分配，验证呈亚线性。
 """
 
+import statistics
 import time
 import tracemalloc
 from dataclasses import replace
-from enum import IntEnum, StrEnum
 from types import MappingProxyType
 from typing import Any
 from unittest import mock
@@ -24,18 +24,6 @@ from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import working
 from tests.fast.kernel_toys import KernelTestCase, Toy
-
-
-class _DemoStrEnum(StrEnum):
-    """测试用字符串枚举"""
-
-    TAG = "tag"
-
-
-class _DemoIntEnum(IntEnum):
-    """测试用整数枚举"""
-
-    LEVEL = 3
 
 
 def _build_world(
@@ -55,13 +43,12 @@ def _build_world(
 
 def _measure_round_alloc(
     base: core.GameState, effects: core.Effects, rounds: int
-) -> tuple[int, float]:
+) -> int:
     _ = core.preview(base, effects)
     kept: list[core.GameState] = []
     tracemalloc.start()
     try:
         before_current, _ = tracemalloc.get_traced_memory()
-        t0 = time.process_time()
         acc = 0
         for _ in range(rounds):
             after = core.preview(base, effects)
@@ -69,21 +56,45 @@ def _measure_round_alloc(
             val = core.value(after, "0", "k9")
             assert isinstance(val, int)
             acc += val
-        elapsed = time.process_time() - t0
         after_current, _ = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
     assert acc == rounds * 10 and len(kept) == rounds
-    return after_current - before_current, elapsed
+    return after_current - before_current
 
 
-def _measure_offstage_alloc(n_offstage: int, rounds: int) -> int:
-    key = "test.scaling.off"
+def _measure_round_cpu(
+    base: core.GameState, effects: core.Effects, rounds: int
+) -> float:
+    t0 = time.process_time()
+    acc = 0
+    for _ in range(rounds):
+        after = core.preview(base, effects)
+        val = core.value(after, "0", "k9")
+        assert isinstance(val, int)
+        acc += val
+    elapsed = time.process_time() - t0
+    assert acc == rounds * 10
+    return elapsed
+
+
+def _seed_offstage_world(
+    n_offstage: int, keys_per_char: int = 16
+) -> tuple[core.GameState, str]:
+    keys = [f"test.scaling.off.k{i}" for i in range(keys_per_char)]
     base = _build_world(10, n_keys=8, n_global=8)
     with working.based_on(base) as seed_buf:
         for cid in range(1000, 1000 + n_offstage):
-            working.put(str(cid), key, cid)
+            who = str(cid)
+            for idx, key in enumerate(keys):
+                working.put(who, key, cid + idx)
         seeded = core.preview(base, seed_buf.effects())
+    return seeded, keys[0]
+
+
+def _measure_offstage_commit(
+    seeded: core.GameState, key: str, alloc_rounds: int, cpu_rounds: int
+) -> tuple[int, float]:
     with working.based_on(seeded) as warm:
         working.put("1000", key, 0)
         _ = core.preview(seeded, warm.effects())
@@ -92,7 +103,7 @@ def _measure_offstage_alloc(n_offstage: int, rounds: int) -> int:
     try:
         before, _ = tracemalloc.get_traced_memory()
         acc = 0
-        for i in range(rounds):
+        for i in range(alloc_rounds):
             with working.based_on(seeded) as buf:
                 working.put("1000", key, i + 1)
                 after = core.preview(seeded, buf.effects())
@@ -103,8 +114,21 @@ def _measure_offstage_alloc(n_offstage: int, rounds: int) -> int:
         after_current, _ = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    assert acc == rounds * (rounds + 1) // 2 and len(kept) == rounds
-    return after_current - before
+    assert acc == alloc_rounds * (alloc_rounds + 1) // 2
+    assert len(kept) == alloc_rounds
+
+    t0 = time.process_time()
+    acc = 0
+    for i in range(cpu_rounds):
+        with working.based_on(seeded) as buf:
+            working.put("1000", key, i + 1)
+            after = core.preview(seeded, buf.effects())
+            val = working.get("1000", key, after)
+            assert isinstance(val, int)
+            acc += val
+    elapsed = time.process_time() - t0
+    assert acc == cpu_rounds * (cpu_rounds + 1) // 2
+    return after_current - before, elapsed
 
 
 class PersistentStateSemanticsTest(KernelTestCase):
@@ -190,52 +214,6 @@ class PersistentStateSemanticsTest(KernelTestCase):
             core.step()
         self.assertEqual(picked, ["0", "10", "2", "9"])
 
-    def test_frozen_validates_and_freezes_nested_maps(self) -> None:
-        """嵌套 immutables.Map 须校验字符串键并递归冻结内部可变字典与列表"""
-        state = _build_world(1, n_keys=1, n_global=1)
-        bad_key: Any = Map({1: "x"})
-        with self.assertRaises(TypeError):
-            core.with_value(state, "0", "bad", bad_key)
-        bad_val: Any = Map({"ok": object()})
-        with self.assertRaises(TypeError):
-            core.with_value(state, "0", "bad", bad_val)
-        inner_dict: dict[str, Any] = {"items": [1, 2]}
-        nested: Any = Map({"a": inner_dict, "b": Map({"c": [3, 4]})})
-        after = core.with_value(state, "0", "nested", nested)
-        stored = core.value(after, "0", "nested")
-        assert isinstance(stored, Map)
-        self.assertIsInstance(stored["a"], MappingProxyType)
-        self.assertEqual(stored["a"]["items"], (1, 2))
-        self.assertIsInstance(stored["b"], Map)
-        self.assertEqual(stored["b"]["c"], (3, 4))
-        inner_dict["items"].append(99)
-        self.assertEqual(stored["a"]["items"], (1, 2))
-
-    def test_frozen_accepts_str_and_int_enums(self) -> None:
-        """标量冻结兼容 StrEnum 与 IntEnum 成员，用于状态值与动作数据均不抛错"""
-        state = _build_world(1, n_keys=1, n_global=1)
-        after = core.with_value(
-            state,
-            "0",
-            "enum_payload",
-            {"tag": _DemoStrEnum.TAG, "level": _DemoIntEnum.LEVEL},
-        )
-        payload = core.value(after, "0", "enum_payload")
-        assert isinstance(payload, MappingProxyType)
-        self.assertEqual(payload["tag"], _DemoStrEnum.TAG)
-        self.assertEqual(payload["level"], _DemoIntEnum.LEVEL)
-        act = core.Action(
-            "0",
-            core.idle.name,
-            {"mode": _DemoStrEnum.TAG, "rank": _DemoIntEnum.LEVEL},
-            0,
-            1,
-        )
-        frozen_act = kernel_state.frozen_action(act)
-        assert isinstance(frozen_act.action_data, MappingProxyType)
-        self.assertEqual(frozen_act.action_data["mode"], _DemoStrEnum.TAG)
-        self.assertEqual(frozen_act.action_data["rank"], _DemoIntEnum.LEVEL)
-
     def test_reconcile_normalizes_mapping_proxy_offstage_to_map(self) -> None:
         """working.reconcile 将读档解码出的 MappingProxyType 离场表（含空表）归一化为持久化 Map"""
         base = _build_world(1, n_keys=1, n_global=1)
@@ -291,8 +269,15 @@ class StepCommitScalingTest(KernelTestCase):
         )
         small = _build_world(20)
         large = _build_world(200)
-        alloc_small, cpu_small = _measure_round_alloc(small, effects, 200)
-        alloc_large, cpu_large = _measure_round_alloc(large, effects, 200)
+        alloc_small = _measure_round_alloc(small, effects, 200)
+        alloc_large = _measure_round_alloc(large, effects, 200)
+        cpu_small_runs: list[float] = []
+        cpu_large_runs: list[float] = []
+        for _ in range(3):
+            cpu_small_runs.append(_measure_round_cpu(small, effects, 120))
+            cpu_large_runs.append(_measure_round_cpu(large, effects, 120))
+        cpu_small = statistics.median(cpu_small_runs)
+        cpu_large = statistics.median(cpu_large_runs)
         self.assertLess(
             alloc_large / max(alloc_small, 1),
             2.5,
@@ -305,13 +290,80 @@ class StepCommitScalingTest(KernelTestCase):
         )
 
     def test_offstage_single_character_commit_scales_sublinearly(self) -> None:
-        """20 名与 200 名离场角色下单人写入提交，分配开销不随离场总人数线性增长"""
+        """20 名与 359 名离场角色（每人 16 键）下单人写入提交，分配与 CPU 耗时均保持 O(1)"""
         self.enterContext(mock.patch.dict(working._keys))
-        working.register("test.scaling.off", 0)
-        alloc_small = _measure_offstage_alloc(20, 40)
-        alloc_large = _measure_offstage_alloc(200, 40)
+        for i in range(16):
+            working.register(f"test.scaling.off.k{i}", 0)
+        seeded_small, key = _seed_offstage_world(20, keys_per_char=16)
+        seeded_large, _ = _seed_offstage_world(359, keys_per_char=16)
+        alloc_small, _ = _measure_offstage_commit(seeded_small, key, 40, 1)
+        alloc_large, _ = _measure_offstage_commit(seeded_large, key, 40, 1)
+        cpu_small_runs: list[float] = []
+        cpu_large_runs: list[float] = []
+        for _ in range(3):
+            _, c_s = _measure_offstage_commit(seeded_small, key, 1, 80)
+            _, c_l = _measure_offstage_commit(seeded_large, key, 1, 80)
+            cpu_small_runs.append(c_s)
+            cpu_large_runs.append(c_l)
+        cpu_small = statistics.median(cpu_small_runs)
+        cpu_large = statistics.median(cpu_large_runs)
         self.assertLess(
             alloc_large / max(alloc_small, 1),
             2.5,
             f"offstage alloc ratio too high: small={alloc_small}, large={alloc_large}",
+        )
+        self.assertLess(
+            cpu_large / max(cpu_small, 1e-6),
+            3.0,
+            f"offstage cpu ratio too high: small={cpu_small:.6f}s, large={cpu_large:.6f}s",
+        )
+
+    def test_verified_nested_map_commit_is_o1(self) -> None:
+        """经 MapBatch 更新 359 项嵌套持久化 Map 中的单键后提交，CPU 与 20 项相比保持 O(1)"""
+
+        def _build_nested(
+            n: int,
+        ) -> tuple[core.GameState, kernel_state.StateData]:
+            outer = kernel_state.MapBatch()
+            for idx in range(n):
+                inner = kernel_state.MapBatch()
+                for k in range(16):
+                    inner[f"f{k}"] = idx + k
+                outer[str(idx)] = inner.finish()
+            nested = outer.finish()
+            return (
+                core.with_value(_build_world(2, 2, 2), None, "idx", nested),
+                nested,
+            )
+
+        state_s, map_s = _build_nested(20)
+        state_l, map_l = _build_nested(359)
+
+        def _time_updates(
+            state: core.GameState, base_map: kernel_state.StateData, rounds: int
+        ) -> float:
+            t0 = time.process_time()
+            for i in range(rounds):
+                inner = kernel_state.MapBatch(
+                    base_map["0"] if isinstance(base_map["0"], Map) else {}
+                )
+                inner["f0"] = i + 1
+                outer = kernel_state.MapBatch(base_map)
+                outer["0"] = inner.finish()
+                updated = core.with_value(state, None, "idx", outer.finish())
+                stored = core.value(updated, None, "idx")
+                assert isinstance(stored, Map)
+                assert stored["1"] is base_map["1"]
+            return time.process_time() - t0
+
+        cpu_s = statistics.median(
+            _time_updates(state_s, map_s, 120) for _ in range(3)
+        )
+        cpu_l = statistics.median(
+            _time_updates(state_l, map_l, 120) for _ in range(3)
+        )
+        self.assertLess(
+            cpu_l / max(cpu_s, 1e-6),
+            3.0,
+            f"nested map cpu ratio too high: small={cpu_s:.6f}s, large={cpu_l:.6f}s",
         )

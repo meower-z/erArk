@@ -10,23 +10,15 @@
 
 import bisect
 from collections.abc import Iterable, Mapping
-from typing import Any, cast
+from typing import cast
 
 from immutables import Map
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 
 type IndexMap = Map[str, core.JSON]
 type _CharMap = Map[str, str]
 type _RoomMap = Map[str, tuple[int, ...]]
-
-_EMPTY_CHARS: _CharMap = Map()
-""" 空正向角色房间映射 """
-_EMPTY_ROOMS: _RoomMap = Map()
-""" 空反向房间成员映射 """
-
-EMPTY: IndexMap = Map({"by_char": _EMPTY_CHARS, "by_room": _EMPTY_ROOMS})
-""" 空双向房间索引 """
 
 
 def _add_occupant(occ: tuple[int, ...], cid: int) -> tuple[int, ...]:
@@ -67,8 +59,14 @@ def _rooms(index: Mapping[str, core.JSON]) -> _RoomMap:
     return cast(_RoomMap, index["by_room"])
 
 
-def _pack(by_char: _CharMap, by_room: _RoomMap) -> IndexMap:
-    return cast(IndexMap, Map({"by_char": by_char, "by_room": by_room}))
+def _pack(
+    by_char: kernel_state.StateData, by_room: kernel_state.StateData
+) -> IndexMap:
+    return kernel_state.frozen_data({"by_char": by_char, "by_room": by_room})
+
+
+EMPTY: IndexMap = _pack(kernel_state.EMPTY_DATA, kernel_state.EMPTY_DATA)
+""" 空双向房间索引 """
 
 
 def room_of(index: Mapping[str, core.JSON], cid: int) -> str | None:
@@ -116,16 +114,20 @@ def set_char(index: IndexMap, cid: int, room: str) -> IndexMap:
         return index
     by_room = _rooms(index)
     if old_room is not None:
+        rooms = kernel_state.MapBatch(by_room)
         shrunk = _remove_occupant(by_room.get(old_room, ()), cid)
-        by_room = (
-            by_room.set(old_room, shrunk)
-            if shrunk
-            else by_room.delete(old_room)
+        if shrunk:
+            rooms[old_room] = shrunk
+        else:
+            rooms.pop(old_room, None)
+        rooms[room] = _add_occupant(by_room.get(room, ()), cid)
+        new_rooms = rooms.finish()
+    else:
+        new_rooms = kernel_state.map_set(
+            by_room, room, _add_occupant(by_room.get(room, ()), cid)
         )
-    grown = _add_occupant(by_room.get(room, ()), cid)
-    by_room = by_room.set(room, grown)
-    by_char = by_char.set(key, room)
-    return _pack(by_char, by_room)
+    new_chars = kernel_state.map_set(by_char, key, room)
+    return _pack(new_chars, new_rooms)
 
 
 def move_char(index: IndexMap, cid: int, room: str) -> IndexMap:
@@ -161,11 +163,13 @@ def remove_char(index: IndexMap, cid: int) -> IndexMap:
         return index
     by_room = _rooms(index)
     shrunk = _remove_occupant(by_room.get(old_room, ()), cid)
-    by_room = (
-        by_room.set(old_room, shrunk) if shrunk else by_room.delete(old_room)
+    new_rooms = (
+        kernel_state.map_set(by_room, old_room, shrunk)
+        if shrunk
+        else kernel_state.map_delete(by_room, old_room)
     )
-    by_char = by_char.delete(key)
-    return _pack(by_char, by_room)
+    new_chars = kernel_state.map_delete(by_char, key)
+    return _pack(new_chars, new_rooms)
 
 
 def clear_npcs(index: IndexMap) -> IndexMap:
@@ -194,13 +198,13 @@ def build(pairs: Iterable[tuple[int, str]]) -> IndexMap:
     for cid, room in pairs:
         if cid >= 0:
             seen[cid] = room
-    char_mut: Any = _EMPTY_CHARS.mutate()
+    char_batch = kernel_state.MapBatch()
     grouped: dict[str, list[int]] = {}
     for cid, room in seen.items():
-        char_mut[str(cid)] = room
+        char_batch[str(cid)] = room
         grouped.setdefault(room, []).append(cid)
-    room_mut: Any = _EMPTY_ROOMS.mutate()
+    room_batch = kernel_state.MapBatch()
     for room, cids in grouped.items():
         cids.sort()
-        room_mut[room] = tuple(cids)
-    return _pack(char_mut.finish(), room_mut.finish())
+        room_batch[room] = tuple(cids)
+    return _pack(char_batch.finish(), room_batch.finish())
