@@ -68,7 +68,7 @@ def handle_in_player_scene(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.position(character_id) == activity.position(0):
+    if activity.position_tuple(character_id) == activity.position_tuple(0):
         return 1
     return 0
 
@@ -101,12 +101,7 @@ def handle_player_come_scene(character_id: int) -> int:
         and len(activity.behavior(0).move_target)
         and activity.behavior(0).move_src != activity.behavior(0).move_target
     ):
-        scene_path_str = map_handle.get_map_system_path_str_for_list(
-            activity.position(0)
-        )
-        if character_id > 0 and character_id in scene_state.occupants(
-            scene_path_str
-        ):
+        if character_id > 0 and scene_state.same_room(0, character_id):
             return 1
     return 0
 

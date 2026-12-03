@@ -321,9 +321,8 @@ def calculation_instuct_judege(
 
         # 助理助攻修正
         assistant_id = relations.assistant_character_id(character_id)
-        if (
-            assistant_id != target_character_id
-            and assistant_id in scene_state.occupants(scene_path_str)
+        if assistant_id != target_character_id and scene_state.in_room(
+            assistant_id, scene_path_str
         ):
             if relations.assistant_services(assistant_id)[8]:
                 judge += 50

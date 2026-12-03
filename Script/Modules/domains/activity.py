@@ -242,6 +242,20 @@ def set_event(cid: int, **fields: object) -> None:
     working.put(str(cid), EVENT, record({}, fields, Event))
 
 
+def position_tuple(
+    cid: int, game: core.GameState | None = None
+) -> tuple[str, ...]:
+    """
+    角色所在场景坐标的不可变只读元组
+    Keyword arguments:
+    cid -- 角色id
+    game -- 给出时只读这个 GameState，没有时读当前缓冲区
+    Return arguments:
+    tuple[str, ...] -- 坐标元组
+    """
+    return cast(tuple[str, ...], _get(cid, POSITION, game))
+
+
 def position(cid: int, game: core.GameState | None = None) -> list[str]:
     """
     角色所在场景的坐标
@@ -251,12 +265,16 @@ def position(cid: int, game: core.GameState | None = None) -> list[str]:
     Return arguments:
     list -- 坐标，新列表
     """
-    return list(_get(cid, POSITION, game))
+    return list(position_tuple(cid, game))
 
 
 def set_position(cid: int, value: Iterable[str]) -> None:
-    """把角色所在场景的坐标换成 value，写进当前缓冲区"""
-    working.put(str(cid), POSITION, tuple(value))
+    """把角色所在场景的坐标换成 value，写进当前缓冲区并原子同步双向房间索引"""
+    pos = tuple(value)
+    working.put(str(cid), POSITION, pos)
+    from Script.Modules.domains import scene_state
+
+    scene_state.sync_position(cid, pos)
 
 
 _target_as: dict[int, int] = {}

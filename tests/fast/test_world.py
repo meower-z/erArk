@@ -146,7 +146,7 @@ class WorldTest(FastTestCase):
         self.assertEqual(warehouse.stock(), empty_stock)
         self.assertEqual(warehouse.extra_modules(), 0)
         self.assertEqual(scene_state.close_flag(room.scene_path), 0)
-        self.assertEqual(scene_state.occupants(room.scene_path), [])
+        self.assertEqual(scene_state.occupants(room.scene_path), ())
         self.assertEqual(clock.now(), game_time)
         self.assertIsNone(npc_template.get(9999))
         self.assertEqual(normal_config.config_normal.text_width, orig_width)

@@ -53,7 +53,7 @@ class RosterPlayerExclusionCallersTest(FastTestCase):
         activity.set_position(0, office)
         activity.set_position(1, other)
         activity.set_position(2, other)
-        self.assertEqual(scene_state.occupants(office_path), [0])
+        self.assertEqual(scene_state.occupants(office_path), (0,))
         self.assertTrue(
             handle_premise.handle_premise(
                 constant_promise.Premise.SCENE_ONLY_ONE, 0
@@ -76,7 +76,7 @@ class RosterPlayerExclusionCallersTest(FastTestCase):
         )
 
         activity.set_position(1, office)
-        self.assertEqual(scene_state.occupants(office_path), [0, 1])
+        self.assertEqual(scene_state.occupants(office_path), (0, 1))
         self.assertTrue(
             handle_premise.handle_premise(
                 constant_promise.Premise.SCENE_ONLY_TWO, 0
@@ -89,7 +89,7 @@ class RosterPlayerExclusionCallersTest(FastTestCase):
         )
 
         activity.set_position(2, office)
-        self.assertEqual(scene_state.occupants(office_path), [0, 1, 2])
+        self.assertEqual(scene_state.occupants(office_path), (0, 1, 2))
         self.assertFalse(
             handle_premise.handle_premise(
                 constant_promise.Premise.SCENE_ONLY_TWO, 0
@@ -102,7 +102,7 @@ class RosterPlayerExclusionCallersTest(FastTestCase):
         )
 
         activity.set_position(2, other)
-        self.assertEqual(scene_state.occupants(office_path), [0, 1])
+        self.assertEqual(scene_state.occupants(office_path), (0, 1))
         self.assertFalse(
             handle_premise.handle_premise(
                 constant_promise.Premise.SCENE_OVER_TWO, 0

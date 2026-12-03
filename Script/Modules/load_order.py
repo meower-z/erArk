@@ -25,7 +25,7 @@ tk_ui 的 orders 排在 player_hook 与 working 之间，在 StartAction 与 ker
 ApplyEffects 上由外到内是 plan_queue、cloth_see、working。working.flush 因此在 plan_queue.drain 之后运行，
 看得到 drain 补上的角色加入与移除。cloth_see.look 也在 flush 之前把看见的内衣写进这一步的缓冲区。
 save_load 的 settings 在 kernel.Reset 上的输出钩子在每次换 GameState 后再装一次全局设置。
-save_load 的 reset 排在最外，它在 kernel.Reset 上的输入钩子最先运行，按原因跑读档、新周目、新游戏的步骤。
+save_load 的 reset 排在最外，其输入钩子最先按原因运行读档、新周目、新游戏步骤；加载时登记派生全局键。
 """
 
 from types import ModuleType
@@ -65,7 +65,7 @@ from Script.Modules.gameplay_resolution import (
     working,
 )
 from Script.Modules.npc_action_choice import choose, npc_hook
-from Script.Modules.save_load import autosave, reset, settings
+from Script.Modules.save_load import autosave, kernel_state, reset, settings
 from Script.Modules.tk_ui import born_callbacks, callbacks
 from Script.Modules.tk_ui import ejaculation_callbacks
 from Script.Modules.tk_ui import instruct_callbacks, orders
@@ -154,3 +154,5 @@ LOAD_ORDER: tuple[ModuleType, ...] = (
     reset,
 )
 """ 由内到外的模块文件 """
+
+kernel_state.register_derived(scene_state.INDEX, scene_state.rebuild_for_decode)

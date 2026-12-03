@@ -110,7 +110,7 @@ def _scene_snapshot() -> dict[str, dict[str, Any]]:
         people = scene_state.occupants(path)
         if people or path in doors:
             scenes[path] = {
-                "character_list": people,
+                "character_list": list(people),
                 "close_flag": doors.get(path, 0),
             }
     return scenes

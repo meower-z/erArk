@@ -132,13 +132,12 @@ _ = get_text._
 """ 翻译api：配置里的名字都过了翻译，测试里比对名字一律包 _() """
 
 from Script.Modules.save_load import kernel_state
-from Script.Modules.domains import activity, body_manage, chara_key, chara_life
-from Script.Modules.domains import education, facility, growth, inventory, modes
-from Script.Modules.domains import identity, official, plan, playthrough
-from Script.Modules.domains import pregnancy
-from Script.Modules.domains import relations, roster, status, wardrobe
-from Script.Modules.domains import warehouse
+from Script.Modules.domains import activity, chara_life, education, facility
+from Script.Modules.domains import growth as growth
+from Script.Modules.domains import identity, modes, official, plan, playthrough
+from Script.Modules.domains import pregnancy, relations, roster, warehouse
 from tests.education._growth_ref import child_growth as child_growth
+from tests.education._outside_step import outside_step_keys
 
 kernel_state.reset_clock(kernel_state.first_clock())
 
@@ -146,20 +145,7 @@ kernel_state.reset_clock(kernel_state.first_clock())
 normal_config.system_setting = attr_calculation.get_system_setting_zero()
 kernel_data.written(playthrough.reset_difficulty_and_birth)
 kernel_data.written(warehouse.start, {})
-# 教育测试允许单步外写入教育、名册、妊娠、养成、状态值、道具、食物背包、服装、身体管理与全部角色键（chara_key.BY_KEY）
-chara_keys = (status.KEY, inventory.ITEMS, inventory.FOODS, wardrobe.KEY)
-kernel_project.auto_commit_outside_step(
-    {
-        *education.KEYS,
-        *roster.KEYS,
-        pregnancy.KEY,
-        growth.KEY,
-        *chara_keys,
-        body_manage.KEY,
-        *chara_key.BY_KEY,
-        *activity.KEYS,
-    }
-)
+kernel_project.auto_commit_outside_step(outside_step_keys())
 ca.auto_commit_outside_step()
 # 书库：library.holders() 把配置里的每本书读作在架、没被借走；兴趣课读书要先借书（Plan 29）
 

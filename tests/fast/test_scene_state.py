@@ -1,36 +1,59 @@
 # -*- coding: UTF-8 -*-
 """
-场景运行态在内核状态里（scene.closed）与在场角色计算
-====================================================
+场景运行态在内核状态里（scene.closed 与 scene.index）与双向房间索引
+===================================================================
 - 门锁表只存已关门场景，解锁后移除条目，未在表内的场景读出 0。
 - 门锁表经 kernel_state 编解码往返后不变，写出的存档版本等于 upgrade.CURRENT。
-- scene_state.occupants 按角色 id 升序返回玩家 0 与在编干员，每次返回新列表。
-- 同一写入缓冲区内修改位置或移出名册后，occupants 立即反映最新状态，传入旧 GameState 时仍读旧状态。
-- 玩家在已锁房间内时其他角色离开不解锁，玩家离开后解锁。
-- adopt_old_save 从旧存档属性表移除 scene_data，仅导入存在于 constant.scene_data 且 close_flag 非 0 的门锁。
-- adopt_old_save 在属性表不含 scene_data 时同样清理 scene.closed，
-  统一异系统分隔符为 os.sep 并剔除不存在的场景。
-- snapshot.build_snapshot 的 scene_data 只收录有角色或已关门的场景，并附升序 character_list 与 close_flag。
+- 双向房间索引 scene.index 存放在地图领域持久化状态中，不写出到存档，读档时确定性重建。
+- scene_state.occupants 按角色 id 升序返回不可变元组；same_room/in_room/room_of 常数复杂度判定。
+- 移动、入离岛、批量替换与离场角色移动均保持正反向索引原子同步，旧 GameState 快照不受影响。
+- 20 人与 200 人规模下，房间查询、同房判定与单角色移动走持久化 HAMT，不扫描名册且不复制未改动房间。
 """
 
 import os
+from collections.abc import Mapping, Sequence
+from typing import cast
+from unittest import mock
+
+from immutables import Map
 
 from Script.Core import constant, game_type
+from Script.Design import character_behavior
 from Script.Kernel import core
-from Script.Modules.domains import activity, roster, scene_state
+from Script.Modules.domains import activity, roster, scene_index, scene_state
+from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.Test.Static_Check import snapshot
-from tests import kernel_data
+from tests import kernel_data, kernel_project
+from tests.education._outside_step import outside_step_keys
 from tests.fast.base import FastTestCase
 
 ROOM = ["中枢", "博士房间"]
 ROOM_PATH = os.sep.join(ROOM)
 CORRIDOR = ["中枢", "走廊"]
 CORRIDOR_PATH = os.sep.join(CORRIDOR)
+CLINIC = ["医疗", "门诊室"]
+CLINIC_PATH = os.sep.join(CLINIC)
+
+
+def _synthetic_indexed_state(
+    n_npcs: int, rooms: Sequence[tuple[str, ...]]
+) -> tuple[core.GameState, list[str]]:
+    """构造含玩家 0 与 n_npcs 名活跃干员并已建立 scene.index 的合成 GameState"""
+    base = core.GameState(0, core.EMPTY_CHARACTERS, core.EMPTY_DATA)
+    with working.based_on(base) as buf:
+        activity.set_position(0, rooms[0])
+        for cid in range(1, n_npcs + 1):
+            activity.set_position(cid, rooms[cid % len(rooms)])
+        roster.set_active(range(1, n_npcs + 1), characters={})
+        effects = buf.effects()
+    adds = tuple(core.AddCharacter(str(cid)) for cid in range(n_npcs + 1))
+    state = working.reconcile(core.preview(base, (*adds, *effects)))
+    return state, [os.sep.join(room) for room in rooms]
 
 
 class SceneStateTest(FastTestCase):
-    """场景门锁读写、编解码、在场角色计算、离开解锁与旧存档导入测试"""
+    """场景门锁读写、双向房间索引原子同步、存档重建、同房查询与规模不变性测试"""
 
     def setUp(self) -> None:
         """放入博士与三名干员，分别置于走廊与博士房间"""
@@ -48,36 +71,164 @@ class SceneStateTest(FastTestCase):
         kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 0)
         self.assertEqual(scene_state.closed(), {})
 
-    def test_close_flag_survives_codec(self) -> None:
-        """门锁状态经 kernel_state 编解码往返后不变，写出的存档版本等于 upgrade.CURRENT"""
+    def test_close_flag_and_reverse_index_codec_contract(self) -> None:
+        """存档只保存门锁与正向位置，不写出 scene.index；读档忽略磁盘脏索引并确定性重建"""
         kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 2)
+        self.assertIn(scene_state.INDEX, core.state().data)
         encoded = kernel_state.encode(core.state())
         self.assertEqual(encoded["version"], upgrade.CURRENT)
+        self.assertNotIn(scene_state.INDEX, encoded["data"])
+
+        encoded["data"][scene_state.INDEX] = {
+            "by_char": {"999": "脏路径"},
+            "by_room": {"脏路径": [999]},
+        }
         decoded = kernel_state.decode(encoded, tagged=True)
         self.assertEqual(scene_state.close_flag(ROOM_PATH, decoded), 2)
+        self.assertIn(scene_state.INDEX, decoded.data)
+        self.assertEqual(
+            decoded.data[scene_state.INDEX],
+            core.state().data[scene_state.INDEX],
+        )
+        self.assertEqual(
+            scene_index.build(
+                ((1, ROOM_PATH), (3, ROOM_PATH), (0, CORRIDOR_PATH))
+            ),
+            scene_index.build(
+                ((0, CORRIDOR_PATH), (3, ROOM_PATH), (1, ROOM_PATH))
+            ),
+        )
+        self.assertEqual(scene_state.occupants(ROOM_PATH, decoded), (1, 3))
+        self.assertEqual(scene_state.occupants(CORRIDOR_PATH, decoded), (0, 2))
+        self.assertTrue(scene_state.same_room(1, 3, decoded))
+        self.assertFalse(scene_state.same_room(0, 1, decoded))
+        self.assertEqual(scene_state.rebuild_state(decoded), decoded)
 
-    def test_occupants_ascending(self) -> None:
-        """occupants 按角色 id 升序返回场景内的玩家与在编干员"""
-        self.assertEqual(scene_state.occupants(ROOM_PATH), [1, 3])
-        self.assertEqual(scene_state.occupants(CORRIDOR_PATH), [0, 2])
+    def test_occupants_ascending_and_immutable_tuple(self) -> None:
+        """occupants 按角色 id 升序返回不可变元组，重复读取复用同一元组对象"""
+        occ = scene_state.occupants(ROOM_PATH)
+        self.assertIsInstance(occ, tuple)
+        self.assertEqual(occ, (1, 3))
+        self.assertIs(scene_state.occupants(ROOM_PATH), occ)
+        self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0, 2))
+        self.assertEqual(scene_state.occupants(CLINIC_PATH), ())
 
-    def test_occupants_follow_writes_in_one_buffer(self) -> None:
-        """同一缓冲区内修改位置与移出名册后 occupants 立即更新，传入旧 GameState 时仍读旧状态"""
+    def test_atomic_bidirectional_updates_and_snapshot_isolation(self) -> None:
+        """同一缓冲区内移动、入离岛与离场改位置原子同步双向索引，旧快照保持不变"""
         before = core.state()
         with kernel_data.writing():
-            self.assertEqual(scene_state.occupants(ROOM_PATH), [1, 3])
+            self.assertEqual(scene_state.occupants(ROOM_PATH), (1, 3))
             activity.set_position(2, ROOM)
-            self.assertEqual(scene_state.occupants(ROOM_PATH), [1, 2, 3])
-            roster.remove(3)
-            self.assertEqual(scene_state.occupants(ROOM_PATH), [1, 2])
-            self.assertEqual(scene_state.occupants(ROOM_PATH, before), [1, 3])
-        self.assertEqual(scene_state.occupants(ROOM_PATH), [1, 2])
-        self.assertEqual(scene_state.occupants(CORRIDOR_PATH), [0])
+            self.assertEqual(scene_state.occupants(ROOM_PATH), (1, 2, 3))
+            self.assertEqual(scene_state.room_of(2), ROOM_PATH)
+            self.assertTrue(scene_state.same_room(1, 2))
 
-    def test_occupants_returns_a_copy(self) -> None:
-        """修改 occupants 返回的列表不影响后续读取结果"""
-        scene_state.occupants(ROOM_PATH).append(9)
-        self.assertEqual(scene_state.occupants(ROOM_PATH), [1, 3])
+            roster.remove(3)
+            self.assertEqual(scene_state.occupants(ROOM_PATH), (1, 2))
+            self.assertIsNone(scene_state.room_of(3))
+            self.assertFalse(scene_state.same_room(1, 3))
+
+            activity.set_position(3, CLINIC)
+            self.assertEqual(scene_state.occupants(CLINIC_PATH), ())
+            self.assertIsNone(scene_state.room_of(3))
+
+            roster.add(3)
+            self.assertEqual(scene_state.occupants(CLINIC_PATH), (3,))
+            self.assertEqual(scene_state.room_of(3), CLINIC_PATH)
+
+            self.assertEqual(scene_state.occupants(ROOM_PATH, before), (1, 3))
+            self.assertEqual(scene_state.room_of(2, before), CORRIDOR_PATH)
+        self.assertEqual(scene_state.occupants(ROOM_PATH), (1, 2))
+        self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0,))
+        self.assertEqual(scene_state.occupants(CLINIC_PATH), (3,))
+
+    def test_bulk_roster_mutations_and_player_zero_preserved(self) -> None:
+        """drop_active、clear_active、set_active 与 discard(0) 均保持索引同步且永不移出玩家 0"""
+        with kernel_data.writing():
+            roster.discard(0)
+            self.assertEqual(scene_state.room_of(0), CORRIDOR_PATH)
+            self.assertTrue(scene_state.in_room(0, CORRIDOR_PATH))
+
+            removed = roster.drop_active({1, 2})
+            self.assertEqual(removed, 2)
+            self.assertEqual(scene_state.occupants(ROOM_PATH), (3,))
+            self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0,))
+
+            roster.clear_active()
+            self.assertEqual(scene_state.occupants(ROOM_PATH), ())
+            self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0,))
+
+            roster.set_active((1, 2), characters={})
+            self.assertEqual(scene_state.occupants(ROOM_PATH), (1,))
+            self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0, 2))
+
+    def test_colocation_and_target_left_skip_occupant_list(self) -> None:
+        """same_room 与 target_left 走正向位置常数比对，不调用 occupants"""
+        kernel_data.put(activity.set_target, 1, 3)
+        kernel_data.put(activity.set_target, 2, 3)
+        state = core.state()
+        with mock.patch.object(
+            scene_state,
+            "occupants",
+            side_effect=AssertionError("should not run"),
+        ):
+            self.assertTrue(scene_state.same_room(1, 3, state))
+            self.assertFalse(scene_state.same_room(2, 3, state))
+            self.assertFalse(character_behavior.target_left(1, state))
+            self.assertTrue(character_behavior.target_left(2, state))
+
+        kernel_data.put(roster.remove, 3)
+        after_leave = core.state()
+        self.assertFalse(scene_state.same_room(1, 3, after_leave))
+        self.assertTrue(character_behavior.target_left(1, after_leave))
+
+    def test_scaling_20_vs_200_stays_sublinear_with_zero_full_scans(
+        self,
+    ) -> None:
+        """20 人与 200 人规模下查询不扫描名册，双向表持久化存储且未改动房间共享原元组引用"""
+        rooms = [(f"区{i // 10}", f"房{i}") for i in range(40)]
+        for n_npcs in (20, 200):
+            state, paths = _synthetic_indexed_state(n_npcs, rooms)
+            before_idx = cast(
+                Mapping[str, core.JSON], state.data[scene_state.INDEX]
+            )
+            self.assertIsInstance(before_idx, Map)
+            self.assertIsInstance(before_idx["by_char"], Map)
+            self.assertIsInstance(before_idx["by_room"], Map)
+            untouched_occ = scene_state.occupants(paths[0], state)
+            with (
+                mock.patch.object(
+                    roster,
+                    "active_sorted",
+                    side_effect=AssertionError("unexpected roster scan"),
+                ),
+                mock.patch.object(
+                    activity,
+                    "position_tuple",
+                    side_effect=AssertionError("unexpected position scan"),
+                ),
+            ):
+                occ = scene_state.occupants(paths[0], state)
+                self.assertIs(occ, untouched_occ)
+                self.assertIn(0, occ)
+                self.assertTrue(scene_state.same_room(0, 0, state))
+                self.assertFalse(scene_state.same_room(0, 1, state))
+                self.assertTrue(scene_state.in_room(1, paths[1], state))
+
+            with working.based_on(state) as buf:
+                activity.set_position(1, rooms[2])
+                eff = buf.effects()
+            moved = core.preview(state, eff)
+            after_idx = cast(
+                Mapping[str, core.JSON], moved.data[scene_state.INDEX]
+            )
+            self.assertIsInstance(after_idx["by_char"], Map)
+            self.assertIsInstance(after_idx["by_room"], Map)
+            self.assertNotIn(1, scene_state.occupants(paths[1], moved))
+            self.assertIn(1, scene_state.occupants(paths[2], moved))
+            self.assertEqual(scene_state.room_of(1, moved), paths[2])
+            self.assertIs(scene_state.occupants(paths[0], moved), untouched_occ)
+            self.assertIn(1, scene_state.occupants(paths[1], state))
 
     def test_player_leaving_unlocks(self) -> None:
         """玩家在已锁房间内时干员离开保持锁门，玩家离开后房间解锁"""
@@ -87,10 +238,10 @@ class SceneStateTest(FastTestCase):
         self.assertEqual(scene_state.close_flag(ROOM_PATH), 1)
         self.world.move(0, CORRIDOR)
         self.assertEqual(scene_state.closed(), {})
-        self.assertEqual(scene_state.occupants(ROOM_PATH), [3])
+        self.assertEqual(scene_state.occupants(ROOM_PATH), (3,))
 
-    def test_adopt_old_save_imports_flags(self) -> None:
-        """adopt_old_save 移除 scene_data，导入现有场景的非 0 门锁并跳过 0 值与不存在的路径"""
+    def test_adopt_old_save_imports_flags_and_rebuilds_index(self) -> None:
+        """adopt_old_save 移除 scene_data，导入有效非 0 门锁并确定性重建双向房间索引"""
         room, corridor, gone = (
             game_type.Scene(),
             game_type.Scene(),
@@ -111,6 +262,8 @@ class SceneStateTest(FastTestCase):
             scene_state.adopt_old_save(loaded)
         self.assertNotIn("scene_data", loaded)
         self.assertEqual(scene_state.closed(), {ROOM_PATH: 1})
+        self.assertEqual(scene_state.occupants(ROOM_PATH), (1, 3))
+        self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0, 2))
 
     def test_adopt_old_save_tidies_stored_flags(self) -> None:
         """adopt_old_save 在属性表不含 scene_data 时仍规范化已存门锁的异系统分隔符并剔除无效场景"""
@@ -133,3 +286,63 @@ class SceneStateTest(FastTestCase):
                 CORRIDOR_PATH: {"character_list": [0, 2], "close_flag": 0},
             },
         )
+
+    def test_education_outside_step_roster_and_position_sync(self) -> None:
+        """教育引导开启单步外自动提交后，单步外入离名册、移动位置与空索引重建均原子同步房间索引且不削弱单步内护栏"""
+        with self.assertRaises(RuntimeError):
+            roster.add(10)
+
+        saved_put = working.put
+        saved_change = working.change
+
+        def restore_working() -> None:
+            working.put = saved_put
+            working.change = saved_change
+
+        self.addCleanup(restore_working)
+        kernel_project.auto_commit_outside_step(outside_step_keys())
+
+        kernel_data.put(activity.set_position, 10, ROOM)
+        roster.add(10)
+        self.assertEqual(scene_state.room_of(10), ROOM_PATH)
+        self.assertEqual(scene_state.occupants(ROOM_PATH), (1, 3, 10))
+        self.assertTrue(scene_state.same_room(1, 10))
+
+        kernel_data.put(activity.set_position, 10, CLINIC)
+        self.assertEqual(scene_state.room_of(10), CLINIC_PATH)
+        self.assertEqual(scene_state.occupants(ROOM_PATH), (1, 3))
+        self.assertEqual(scene_state.occupants(CLINIC_PATH), (10,))
+
+        activity.set_position(10, CORRIDOR)
+        self.assertEqual(scene_state.room_of(10), CORRIDOR_PATH)
+        self.assertEqual(scene_state.occupants(CLINIC_PATH), ())
+        self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0, 2, 10))
+        self.assertTrue(scene_state.same_room(0, 10))
+
+        roster.discard(10)
+        self.assertIsNone(scene_state.room_of(10))
+        self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0, 2))
+
+        roster.set_active((1, 10), characters={})
+        self.assertEqual(scene_state.occupants(ROOM_PATH), (1,))
+        self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0, 10))
+
+        with kernel_project.stepping():
+            with self.assertRaises(RuntimeError):
+                roster.add(11)
+            with self.assertRaises(RuntimeError):
+                activity.set_position(1, CLINIC)
+
+        no_index_data = core.state().data.delete(scene_state.INDEX)
+        core.reset_state(
+            core.GameState(
+                core.state().clock, core.state().characters, no_index_data
+            )
+        )
+        self.assertNotIn(scene_state.INDEX, core.state().data)
+        kernel_data.put(activity.set_position, 12, CLINIC)
+        roster.add(12)
+        self.assertIn(scene_state.INDEX, core.state().data)
+        self.assertEqual(scene_state.occupants(CLINIC_PATH), (12,))
+        self.assertEqual(scene_state.occupants(ROOM_PATH), (1,))
+        self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0, 10))

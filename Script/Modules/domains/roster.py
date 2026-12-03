@@ -125,11 +125,15 @@ def set_active(
     cids -- 新的角色 id 序列
     characters -- 给出时按这份角色表检查 101/102 阶段
     """
+    current = active_sorted()
     validated = tuple(
         sorted({int(require_eligible(cid, characters)) for cid in cids})
     )
-    if validated != active_sorted():
+    if validated != current:
         working.put(None, ACTIVE, cast(core.JSON, validated))
+        from Script.Modules.domains import scene_state
+
+        scene_state.sync_active_replaced(current, validated)
 
 
 def add(cid: int) -> None:
@@ -145,6 +149,9 @@ def add(cid: int) -> None:
     working.put(
         None, ACTIVE, cast(core.JSON, tuple(sorted((*current, checked))))
     )
+    from Script.Modules.domains import scene_state
+
+    scene_state.sync_join(checked)
 
 
 def remove(cid: int) -> None:
@@ -158,6 +165,9 @@ def remove(cid: int) -> None:
         raise KeyError(cid)
     updated = tuple(item for item in current if item != cid)
     working.put(None, ACTIVE, cast(core.JSON, updated))
+    from Script.Modules.domains import scene_state
+
+    scene_state.sync_leave(cid)
 
 
 def discard(cid: int) -> None:
@@ -171,6 +181,9 @@ def discard(cid: int) -> None:
         return
     updated = tuple(item for item in current if item != cid)
     working.put(None, ACTIVE, cast(core.JSON, updated))
+    from Script.Modules.domains import scene_state
+
+    scene_state.sync_leave(cid)
 
 
 def drop_active(cids: Collection[int]) -> int:
@@ -189,6 +202,9 @@ def drop_active(cids: Collection[int]) -> int:
     removed = len(current) - len(updated)
     if removed:
         working.put(None, ACTIVE, cast(core.JSON, updated))
+        from Script.Modules.domains import scene_state
+
+        scene_state.sync_leave_many(item for item in current if item in drop)
     return removed
 
 
@@ -196,6 +212,9 @@ def clear_active() -> None:
     """清空在编名单"""
     if active_sorted():
         working.put(None, ACTIVE, ())
+        from Script.Modules.domains import scene_state
+
+        scene_state.sync_clear_npcs()
 
 
 def forbidden(game: core.GameState | None = None) -> set[int]:

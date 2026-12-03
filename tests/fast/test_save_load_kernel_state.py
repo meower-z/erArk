@@ -34,7 +34,14 @@ from Script.Modules import load_order
 from Script.Modules.domains import abilities, body_manage, country, facility
 from Script.Modules.domains import inventory, medical, physical_exam
 from Script.Modules.domains import player_collection, playthrough, pregnancy
-from Script.Modules.domains import roster, status, tallies, wardrobe, warehouse
+from Script.Modules.domains import (
+    roster,
+    scene_state,
+    status,
+    tallies,
+    wardrobe,
+    warehouse,
+)
 from Script.Modules.domains import chara_key, chara_profile, identity, relations
 from Script.Design import attr_calculation
 from Script.Modules.gameplay_resolution import actions
@@ -219,6 +226,7 @@ class KernelStateTest(FastTestCase):
             physical_exam.SETTING,
             facility.OPEN,
             tallies.KEY,
+            scene_state.INDEX,
         ):
             data.pop(key, None)
         tables = abilities.PICKLED.values()
