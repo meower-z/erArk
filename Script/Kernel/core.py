@@ -29,8 +29,10 @@ from Script.Kernel.hooks import HookTable, IndexedHooks
 from Script.Kernel.read_track import (
     Slot,
     StateBatch as StateBatch,
+    TrackedGameState,
     has_rule_frames,
     record_writes,
+    unwrap_game,
     with_action as with_action,
     with_data as with_data,
     with_value as with_value,
@@ -67,7 +69,7 @@ type Phase = Literal["idle", "pick", "settle"]
 class _RunContext:
     state: GameState
     boundary: GameState
-    read_view: GameState
+    read_view: TrackedGameState | None = None
     phase: Phase = "idle"
     dead: list[tuple[object, ...]] = field(default_factory=list)
     sub: int = 0
@@ -79,8 +81,6 @@ class _RunContext:
 class DroppedChanges(RuntimeError):
     """一步里有钩子返回的效果被丢掉、没有进入这一步的结果时抛出"""
 
-    pass
-
 
 class _PickAborted(BaseException):
     pass
@@ -89,14 +89,12 @@ class _PickAborted(BaseException):
 class EventCycle(RuntimeError):
     """两次行动开始或时间流逝之间结算的事件与收尾步数超过 CYCLE_LIMIT 时抛出"""
 
-    pass
-
 
 CYCLE_LIMIT = 2000
 
 
 _EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
-_context = _RunContext(_EMPTY, _EMPTY, _EMPTY)
+_context = _RunContext(_EMPTY, _EMPTY)
 _bodies: dict[str, Callable[..., Any]] = {}
 _hooks = HookTable()
 _dispatch = _hooks.dispatch
@@ -218,7 +216,7 @@ def _add_hook[F: Callable[..., Any]](
     add: Callable[[str, F], F], name: str, fn: F
 ) -> F:
     add(name, fn)
-    if name.endswith(".trigger"):
+    if _hooks.is_loaded(fn.__module__):
         _context.triggers.invalidate()
     return fn
 
@@ -260,15 +258,21 @@ def state() -> GameState:
     Return arguments:
     GameState -- 游戏状态
     """
+    view = _context.read_view
+    if view is not None:
+        view.mark_untracked()
     return _context.boundary
 
 
 def read_state() -> GameState:
     """供工作集读取当前状态；处于事件触发器求值期间返回自动读追踪视图"""
-    return _context.read_view
+    view = _context.read_view
+    return _context.boundary if view is None else cast(GameState, view)
 
 
-def _swap_read_view(view: GameState) -> GameState:
+def _swap_read_view(
+    view: TrackedGameState | None,
+) -> TrackedGameState | None:
     prev = _context.read_view
     _context.read_view = view
     return prev
@@ -294,8 +298,6 @@ def in_settlement() -> bool:
 
 class Start(HookOnly[Action, Effects]):
     """行动的句柄：钩子点的参数是行动，结果是行动开始时的效果"""
-
-    pass
 
 
 def action(name: str) -> Callable[[Callable[[Action], Effects]], Start]:
@@ -337,8 +339,6 @@ def new_action(fn: Start, who: str, duration: int, data: JSON = None) -> Action:
 
 class End(HookOnly[Action, Effects]):
     """行动结束函数的句柄：参数是结束的行动，结果是收尾的效果"""
-
-    pass
 
 
 _ends: set[str] = set()
@@ -492,12 +492,13 @@ def preview(game: GameState, effects: Effects) -> GameState:
     Return arguments:
     GameState -- 应用后的状态
     """
+    raw = unwrap_game(game)
     track = has_rule_frames()
     after, _, _, changed_slots, roster_touched, trig_rebuilt = _round_tracked(
-        game, effects, track=track
+        raw, effects, track=track
     )
     if track and not trig_rebuilt and not roster_touched:
-        record_writes(game, after, changed_slots)
+        record_writes(raw, after, changed_slots)
     return after
 
 
@@ -511,19 +512,12 @@ def apply_effects(effects: Effects) -> bool:
     bool -- 本体返回 True
     """
     before = _context.state
-    (
-        after,
-        touched,
-        needs_rebuild,
-        changed_slots,
-        roster_touched,
-        trig_needs_rebuild,
-    ) = _round_tracked(before, effects, track=True)
+    after, touched, needs_rebuild, changed, roster, trig_rebuild = (
+        _round_tracked(before, effects, track=True)
+    )
     _context.state = after
     _context.scheduler.apply_delta(before, after, touched, needs_rebuild, _ends)
-    _context.triggers.apply_delta(
-        before, after, changed_slots, roster_touched, trig_needs_rebuild
-    )
+    _context.triggers.apply_delta(before, after, changed, roster, trig_rebuild)
     for e in effects:
         if isinstance(e, Notice):
             _loop_calls(e.port, *e.args)
@@ -577,17 +571,16 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
     try:
         incoming = _checked(new)
         # Reset hooks read the incoming state and its clock through state()
-        _context.state = _context.boundary = _context.read_view = incoming
+        _context.state = _context.boundary = incoming
         game = _checked(_loop_calls(reset, incoming, frozen_data(why)))
         if game.clock != incoming.clock:
             raise RuntimeError("a Reset hook changed the clock")
     except BaseException:
         _context.state, _context.boundary = before
-        _context.read_view = _context.boundary
         raise
     finally:
         _context.phase = "pick" if in_pick else "idle"
-    _context.state = _context.boundary = _context.read_view = game
+    _context.state = _context.boundary = game
     _context.scheduler.rebuild(game, _ends)
     _context.triggers.invalidate()
     _context.sub = 0
@@ -611,8 +604,6 @@ def _resolve[*Ts, R](fn: HookOnly[*Ts, R], *args: *Ts) -> R:
 class Event[D](HookOnly[D, Effects]):
     """事件的句柄：钩子点的参数是触发函数交回的数据，结果是事件的效果"""
 
-    pass
-
 
 type Trigger[D] = Callable[[GameState], D | None]
 type ProtagonistTrigger[D] = Callable[[GameState, str], D | None]
@@ -622,8 +613,6 @@ _event_specs: dict[str, EventSpec] = {}
 
 class EventStillTrue(RuntimeError):
     """事件的效果应用之后，它的触发函数仍交回同样的数据时抛出"""
-
-    pass
 
 
 @overload
@@ -653,12 +642,17 @@ def event[D](
     order_key: Callable[[str], Any] | None = None,
 ) -> Callable[[Callable[[D], Effects]], Event[D]]:
     """
-    把函数登记为事件 name 的处理函数，trigger 为触发函数，支持 global 与 per-protagonist 作用域
+    把函数登记为事件 name 的处理函数，trigger 返回数据（成立）或 None（不成立）。
+    同时成立的事件先后无保证，前置依赖写入触发函数。事件须遵守纯度契约：
+    (a) 触发函数只读状态，不写外部状态、不抽随机数
+    (b) 结算后不得再交回同样数据，否则抛 EventStillTrue
+    (c) 处理函数只改游戏状态（可绘文字），不写文件、不请求存档、不让玩家选择、不改模块计数
+    (d) 随机数只决定结果大小，不决定是否触发
     Keyword arguments:
     name -- 事件名
-    trigger -- 触发函数，global 收 (state,)，per-protagonist 收 (state, who)
-    scope -- 作用域："global" 或 "per-protagonist"
-    order_key -- per-protagonist 同事件多主角平手时的排序键函数，缺省按字符串字典序
+    trigger -- global 收 (state,)，per-protagonist 收 (state, who)
+    scope -- "global" 或 "per-protagonist"
+    order_key -- per-protagonist 平手排序键，缺省按字典序
     Return arguments:
     Callable -- 装饰器
     """
@@ -798,7 +792,7 @@ def step() -> None:
     """走一步（见 _step），在一步之内调用时报错。一步抛出异常时恢复这一步之前的状态，调用 kernel.StepFailed，再抛出"""
     if _context.phase != "idle":
         raise RuntimeError("step() inside a step")
-    before = _context.boundary = _context.read_view = _context.state
+    before = _context.boundary = _context.state
     try:
         _step()
         moved = _context.state.clock != before.clock
@@ -813,7 +807,7 @@ def step() -> None:
         raise
     finally:
         _context.phase = "idle"
-        _context.boundary = _context.read_view = _context.state
+        _context.boundary = _context.state
 
 
 def run(game: GameState, load_order: Sequence[ModuleType]) -> NoReturn:

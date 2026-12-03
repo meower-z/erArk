@@ -79,6 +79,10 @@ class HookTable:
         self.dispatch.clear()
         self.dispatch.update(compiled)
 
+    def is_loaded(self, module: str) -> bool:
+        """模块名是否已处于当前稀疏派发表的载入列表中"""
+        return module in self._plugins
+
     def _add[F: Callable[..., Any]](
         self, table: _ModuleHooks, name: str, fn: F
     ) -> F:
