@@ -8,19 +8,19 @@ from types import FunctionType
 from typing import TYPE_CHECKING
 from Script.Core import game_path_config, constant, get_text, num
 from Script.Design import (
-    basement,
+    attr_calculation,
     game_time,
     handle_premise,
     handle_npc_ai_in_h,
-    attr_calculation,
 )
 from Script.Modules.gameplay_resolution import semen_dirty_service, ui_hooks
 from Script.Config import game_config
 from Script.Modules.domains import abilities, action_info, activity, dirty
-from Script.Modules.domains import entertainment, facility, flags, h_meters
+from Script.Modules.domains import entertainment, flags, h_meters
 from Script.Modules.domains import h_state, modes, needs, player_ability
-from Script.Modules.domains import playthrough, pregnancy, prison, identity
+from Script.Modules.domains import playthrough, pregnancy, identity
 from Script.Modules.domains import scene_state
+from Script.Settle import realtime_needs as _rt_needs
 
 if TYPE_CHECKING:
     from Script.Kernel import core
@@ -33,6 +33,8 @@ _drunk_sex_common = None
 """ drunk_sex_common 模块的延迟导入缓存（规避循环导入，同时消除每角色每轮重复导入的开销） """
 _common_default = None
 """ common_default 模块的延迟导入缓存（同上） """
+_base_chara_state_exact = None
+""" base_chara_state_common_settle(exact=True) 的缓存偏函数 """
 _map_handle = None
 """ map_handle 模块的延迟导入缓存（同上） """
 
@@ -99,116 +101,114 @@ def character_aotu_change_value(
     now_time -- 结算到的时间
     since -- 从这一时刻算起
     """
-    # 延迟导入并缓存，避免循环导入且不在热路径反复执行导入机制
     global _drunk_sex_common
     if _drunk_sex_common is None:
         from Script.System.Sex_System import drunk_sex_common as _drunk_module
 
         _drunk_sex_common = _drunk_module
     drunk_sex_common = _drunk_sex_common
-    now_character_data: identity.Identity = identity.of(character_id)
     now_behavior_id = activity.behavior(character_id).behavior_id
     if not identity.exists(activity.target(character_id)):
         activity.set_target(character_id, character_id)
-    # 获取实际增加时间
     true_add_time = get_true_add_time(character_id, now_time, since)
-
-    # 性技实操课的三次提醒（Plan 22 四期 §3.28.6）
-    # 一律用跨越判定（上次结算 < 提醒时刻 <= 当前）：时钟按 5 分钟与行动的结束跳跃，
-    #    提醒时刻不一定正好被停到，用等于判定的话提醒可能永远不会触发
     if character_id == 0:
         settle_sex_class_notify(
-            now_character_data, now_behavior_id, now_time, since
+            identity.of(0), now_behavior_id, now_time, since
         )
     if true_add_time == 0:
         return
 
-    # 结算疲劳值
-    settle_tired(character_id, true_add_time)
+    orig = needs.of(character_id)
+    updates: dict[str, num.Num] = {}
 
-    # 休息时回复体力、气力
-    if now_behavior_id == constant.Behavior.REST:
-        settle_rest(character_id, true_add_time)
+    if now_behavior_id == constant.Behavior.SLEEP:
+        if _rt_needs.settle_sleep_into(
+            character_id, true_add_time, orig, updates
+        ):
+            orig = needs.of(character_id)
+    else:
+        _rt_needs.settle_tired_into(character_id, true_add_time, orig, updates)
+        if now_behavior_id == constant.Behavior.REST:
+            _rt_needs.settle_rest_into(
+                character_id, true_add_time, orig, updates
+            )
 
-    # 睡觉时大量减少疲劳值，增加熟睡值，回复体力、气力
-    elif now_behavior_id == constant.Behavior.SLEEP:
-        settle_sleep(character_id, true_add_time)
-
-    # 结算尿意值
     if character_id != 0 or playthrough.setting(playthrough.DIFFICULTY, 12):
-        add_urinate: num.Num = num.jitter(
-            true_add_time * URINE_PER_MINUTE, 80, 120
-        ) * Fraction(playthrough.setting(playthrough.DIFFICULTY, 11), 2)
-        needs.add(character_id, "urine", add_urinate, max=300)
+        pct = random.randint(80, 120)
+        diff11 = playthrough.setting(playthrough.DIFFICULTY, 11)
+        new_urine = num.add_rational(
+            orig["urine"], true_add_time * pct * diff11, 250, hi=300
+        )
+        _rt_needs.stage_need(updates, orig["urine"], "urine", new_urine)
 
-    # 获取当前体力气力与最大值的比例，当前比例越低，调整系数越高，最高为无体力时的2倍，最低为满比例时的1倍
-    # 比例读体力气力的整数部分：它们反馈进饥饿的比率，读精确值会让分母逐段变大
-    hit_adjust_coefficient = 2 - Fraction(
-        num.whole(needs.of(character_id)["hit"]),
-        needs.of(character_id)["hit_max"],
+    cur_hit = updates.get("hit", orig["hit"])
+    cur_mana = updates.get("mana", orig["mana"])
+    hit_max = orig["hit_max"]
+    mana_max = orig["mana_max"]
+    hit_w = num.whole(cur_hit)
+    mana_w = num.whole(cur_mana)
+    pct = random.randint(80, 120)
+    h_num, h_den = (
+        (1, 1) if hit_w == hit_max else (2 * hit_max - hit_w, hit_max)
     )
-    mana_adjust_coefficient = 2 - Fraction(
-        num.whole(needs.of(character_id)["mana"]),
-        needs.of(character_id)["mana_max"],
+    m_num, m_den = (
+        (1, 1) if mana_w == mana_max else (2 * mana_max - mana_w, mana_max)
     )
-
-    # 结算饥饿值
-    add_hunger: num.Num = (
-        num.jitter(true_add_time * HUNGER_PER_MINUTE, 80, 120)
-        * hit_adjust_coefficient
-        * mana_adjust_coefficient
+    new_hunger = num.add_rational(
+        orig["hunger"],
+        true_add_time * 3 * pct * h_num * m_num,
+        400 * h_den * m_den,
+        hi=240,
     )
-    needs.add(character_id, "hunger", add_hunger, max=240)
+    _rt_needs.stage_need(updates, orig["hunger"], "hunger", new_hunger)
 
-    # 结算醉酒值
-    drunk_sex_common.reduce_drunk_point(character_id, true_add_time)
+    if orig["drunk"] > 0:
+        if updates:
+            needs.set(character_id, **updates)
+            updates.clear()
+        drunk_sex_common.reduce_drunk_point(character_id, true_add_time)
+        orig = needs.of(character_id)
 
-    # 结算玩家
     if character_id == 0:
-        # 非H模式下结算玩家的射精值减少
         if not flags.get(character_id, "is_h"):
-            # 上次射精时间距离现在超过30分钟则射精值减少
             last_time = action_info.get(character_id, "last_eaj_add_time")
             if (game_time.now() - last_time) > datetime.timedelta(minutes=30):
                 h_meters.add(character_id, "eja", -true_add_time * 10, min=0)
-
-        # 玩家缓慢恢复精液量
-        add_semen: num.Num = Fraction(true_add_time, 20)
         h_meters.add(
             character_id,
             "semen",
-            add_semen,
+            Fraction(true_add_time, 20),
             max=h_meters.of(character_id)["semen_max"],
         )
-
-        # 结算玩家源石技艺的理智值消耗
-        settle_player_ability(character_id, true_add_time)
-
-        # 非时停中，当前地点有人睡觉时，结算玩家动作对所有睡眠NPC的影响
+        _rt_needs.settle_player_ability_into(
+            character_id, true_add_time, orig, updates
+        )
+        if updates:
+            needs.set(character_id, **updates)
         if not handle_premise.handle_time_stop_on(
             character_id
         ) and handle_premise.handle_scene_someone_sleeping(character_id):
             settle_sleep_h(character_id, true_add_time)
-
-    # 结算干员
     else:
-        # 结算精液流动
         if dirty.has_semen_flow(character_id):
             settle_semen_flow(character_id, true_add_time)
-
-        # 结算精液消化吸收
         if dirty.body_semen_amount(character_id, 8) > 0:
-            semen_absorb(character_id, true_add_time, 8)
+            _rt_needs.semen_absorb_into(
+                character_id, true_add_time, 8, orig, updates
+            )
         if dirty.body_semen_amount(character_id, 15) > 0:
-            semen_absorb(character_id, true_add_time, 15)
-
-        # 结算乳汁量，仅结算有泌乳素质的
+            _rt_needs.semen_absorb_into(
+                character_id, true_add_time, 15, orig, updates
+            )
         if abilities.talent(character_id)[27]:
-            add_milk = num.jitter(true_add_time * MILK_PER_MINUTE, 80, 120)
+            pct = random.randint(80, 120)
             milk_max = pregnancy.milk_max(character_id)
-            needs.add(character_id, "milk", add_milk, max=milk_max)
-
-        # 有意识下的部分持续结算
+            new_milk = num.add_rational(
+                orig["milk"], true_add_time * 3 * pct, 800, hi=milk_max
+            )
+            _rt_needs.stage_need(updates, orig["milk"], "milk", new_milk)
+        if updates:
+            needs.set(character_id, **updates)
         if (
             handle_premise.handle_unconscious_flag_0(character_id)
             and handle_premise.handle_normal_1(character_id)
@@ -278,19 +278,29 @@ def get_true_add_time(
     """
     now_behavior = activity.behavior(character_id)
     add_time = now_behavior.duration
-    # 真实的开始时间是当前角色行动开始时间和 since 中更晚的那个
-    now_character_behavior_start_time = now_behavior.start_time
-    true_start_time = max(now_character_behavior_start_time, since)
-    # 真实的结束时间是当前角色行动结束时间和当前时间中更早的那个
+    start_dt = now_behavior.start_time
+    if (
+        start_dt.second == 0
+        and start_dt.microsecond == 0
+        and now_time.second == 0
+        and now_time.microsecond == 0
+        and since.second == 0
+        and since.microsecond == 0
+    ):
+        start_min = game_time.minutes(start_dt)
+        since_min = game_time.minutes(since)
+        until_min = game_time.minutes(now_time)
+        true_start = start_min if start_min >= since_min else since_min
+        end_min = start_min + add_time
+        true_end = end_min if end_min <= until_min else until_min
+        return true_end - true_start if true_end > true_start else 0
+    true_start_time = max(start_dt, since)
     now_character_end_time = game_time.get_sub_date(
-        minute=add_time, old_date=now_character_behavior_start_time
+        minute=add_time, old_date=start_dt
     )
     true_end_time = min(now_character_end_time, now_time)
-    # 真实的行动时间是真实的结束时间减去真实的开始时间
     true_add_time = int((true_end_time - true_start_time).total_seconds() / 60)
-    # 避免负数
-    true_add_time = max(true_add_time, 0)
-    return true_add_time
+    return max(true_add_time, 0)
 
 
 def settle_semen_flow(character_id: int, true_add_time: int) -> None:
@@ -362,30 +372,13 @@ def semen_absorb(character_id: int, true_add_time: int, body_part: int) -> None:
     true_add_time -- 实际行动时间\n
     body_part -- 身体部位id\n
     """
-    now_body_semen = dirty.body_semen_amount(character_id, body_part)
-    # 如果当前部位没有精液则返回
-    if now_body_semen <= 0:
-        return
-    # 每分钟吸收 1/5 毫升或当前精液量（整数部分）的 1/500 中较大的那个，即每 5 分钟 1 毫升或 1%；不得高于当前精液量
-    absorb_ml = min(
-        max(Fraction(1, 5), Fraction(num.whole(now_body_semen), 500))
-        * true_add_time,
-        now_body_semen,
+    orig = needs.of(character_id)
+    updates: dict[str, num.Num] = {}
+    _rt_needs.semen_absorb_into(
+        character_id, true_add_time, body_part, orig, updates
     )
-    with dirty.editing(character_id) as d:
-        # 从角色身体中吸收精液
-        d.body_semen[body_part][1] -= absorb_ml
-        # 更新吸收精液量
-        d.absorbed_total_semen += absorb_ml
-        # 根据吸收的精液量来减少饥饿度
-        needs.add(character_id, "hunger", -absorb_ml, min=0)
-        # 如果现存量小于3ml，则清零
-        if d.body_semen[body_part][1] < 3:
-            d.body_semen[body_part][1] = 0
-        # 更新等级
-        d.body_semen[body_part][2] = attr_calculation.get_semen_now_level(
-            d.body_semen[body_part][1], body_part, 0
-        )
+    if updates:
+        needs.set(character_id, **updates)
 
 
 def change_character_persistent_state(character_id: int) -> None:
@@ -394,9 +387,12 @@ def change_character_persistent_state(character_id: int) -> None:
     Keyword arguments:\n
     character_id -- 角色id\n
     """
-    now_time = game_time.now()
     ids = None if flags.get(character_id, "is_h") else (8, 9)
-    for item_id, end_time in h_state.active_body_items(character_id, ids):
+    items = h_state.active_body_items(character_id, ids)
+    if not items:
+        return
+    now_time = game_time.now()
+    for item_id, end_time in items:
         if end_time is not None and game_time.judge_date_big_or_small(
             now_time, end_time
         ):
@@ -412,28 +408,13 @@ def settle_tired(character_id: int, true_add_time: int) -> None:
     返回:
         None
     """
-    if activity.behavior(
-        character_id
-    ).behavior_id == constant.Behavior.SLEEP or not handle_premise.handle_time_stop_off(
-        character_id
-    ):
+    if activity.behavior(character_id).behavior_id == constant.Behavior.SLEEP:
         return
-    global _drunk_sex_common
-    if _drunk_sex_common is None:
-        from Script.System.Sex_System import drunk_sex_common as _drunk_module
-
-        _drunk_sex_common = _drunk_module
-    tired_change: num.Num = true_add_time * (
-        TIRED_PER_MINUTE_PLAYER if character_id == 0 else TIRED_PER_MINUTE_NPC
-    )
-    # 当前在香薰疗愈-疲劳状态下，疲劳值增加减少
-    if handle_premise.handle_aromatherapy_flag_8(character_id):
-        tired_change *= Fraction(4, 5)
-    # 在喝醉的情况下，根据醉酒等级来提升疲劳值增加速度
-    drunk_level, __ = _drunk_sex_common.get_drunk_level(character_id)
-    if drunk_level > 0:
-        tired_change *= 1 + Fraction(drunk_level, 10)
-    needs.add(character_id, "tired", tired_change, max=160)
+    orig = needs.of(character_id)
+    updates: dict[str, num.Num] = {}
+    _rt_needs.settle_tired_into(character_id, true_add_time, orig, updates)
+    if updates:
+        needs.set(character_id, **updates)
 
 
 def settle_rest(character_id: int, true_add_time: int) -> None:
@@ -445,40 +426,11 @@ def settle_rest(character_id: int, true_add_time: int) -> None:
     返回:
         None
     """
-    # 休息室对回复效果的影响
-    talent = abilities.talent(character_id)
-    final_adjust: num.Num
-    if handle_premise.handle_in_rest_room_or_dormitory(character_id):
-        now_level = facility.level(31)
-        facility_cid = game_config.config_facility_effect_data[_("休息室")][
-            int(now_level)
-        ]
-        facility_effect = game_config.config_facility_effect[
-            facility_cid
-        ].effect
-        final_adjust = 1 + Fraction(facility_effect, 100)
-    else:
-        final_adjust = Fraction(3, 10)
-    # 素质对回复效果的影响
-    if talent[351]:
-        final_adjust *= Fraction(7, 10)
-    elif talent[352]:
-        final_adjust *= Fraction(3, 2)
-    # 监禁条件判定
-    if handle_premise.handle_imprisonment_1(character_id):
-        setting = prison.setting(4)
-        if setting == 0:
-            final_adjust *= Fraction(1, 2)
-        elif setting == 2:
-            final_adjust *= Fraction(3, 2)
-    # 回复体力和气力
-    maxima = needs.of(character_id)
-    hp_base = maxima["hit_max"] * Fraction(3, 1000) + 10
-    mp_base = maxima["mana_max"] * Fraction(3, 500) + 20
-    add_hp: num.Num = hp_base * true_add_time * final_adjust
-    add_mp: num.Num = mp_base * true_add_time * final_adjust
-    needs.add(character_id, "hit", add_hp, max=maxima["hit_max"])
-    needs.add(character_id, "mana", add_mp, max=maxima["mana_max"])
+    orig = needs.of(character_id)
+    updates: dict[str, num.Num] = {}
+    _rt_needs.settle_rest_into(character_id, true_add_time, orig, updates)
+    if updates:
+        needs.set(character_id, **updates)
 
 
 def settle_sleep(character_id: int, true_add_time: int) -> None:
@@ -490,89 +442,11 @@ def settle_sleep(character_id: int, true_add_time: int) -> None:
     返回:
         None
     """
-    from Script.System.Dormitory_System import dormitory_manager_system
-
-    talent = abilities.talent(character_id)
-    now_char = identity.of(character_id)
-    # 疲劳值越高，熟睡值增加越快，最高为疲劳值满时的2倍；读疲劳的整数部分，免得熟睡值的分母逐段变大
-    tired_adjust = 1 + Fraction(num.whole(needs.of(character_id)["tired"]), 160)
-    # 减少疲劳
-    tired_change: num.Num = Fraction(true_add_time, 3)
-    needs.add(character_id, "tired", -tired_change, min=0)
-    # 增加熟睡值
-    level, __ = attr_calculation.get_sleep_level(
-        needs.of(character_id)["sleep"]
-    )
-    add_sleep: num.Num
-    if level <= 1:
-        add_sleep = true_add_time * tired_adjust * Fraction(3, 2)
-    else:
-        add_sleep = (
-            true_add_time
-            * tired_adjust
-            * Fraction(random.randint(-30, 60), 100)
-        )
-    # 疲劳已完全恢复，且是白天，且没有服用安眠药，且非醉酒，则熟睡值减少
-    if (
-        handle_premise.handle_tired_le_0(character_id)
-        and handle_premise.handle_time_day(character_id)
-        and handle_premise.handle_self_not_sleep_pills(character_id)
-        and handle_premise.handle_drunk_level_0(character_id)
-    ):
-        sleep_point: num.Num = needs.of(character_id)["sleep"] - add_sleep
-        needs.set(character_id, sleep=min(max(sleep_point, 0), 100))
-        # 熟睡值已减少到0时NPC直接醒来
-        if needs.of(character_id)["sleep"] <= 0 and character_id:
-            # 玩家与该角色在同一地点，且玩家正在对该角色睡奸中，则结算从无意识H中恢复意识
-            if (
-                activity.position(0) == activity.position(character_id)
-                and activity.target(0) == character_id
-                and flags.get(character_id, "unconscious_h") == 1
-            ):
-                info_text = _("\n{0}已经睡饱了，从睡梦中自然苏醒过来\n").format(
-                    now_char.name
-                )
-                handle_npc_ai_in_h.recover_from_unconscious_h(0, info_text)
-            # 否则打断睡眠，她在自己的行动结束处交由AI选择新行动
-            else:
-                from Script.Modules.gameplay_resolution import plan_queue
-
-                plan_queue.interrupt(character_id)
-            # 已醒来，跳过后续的睡眠回复结算
-            return
-    # 其他情况下正常增加熟睡值
-    else:
-        raised: num.Num = needs.of(character_id)["sleep"] + add_sleep
-        needs.set(character_id, sleep=min(max(raised, 0), 100))
-    # 回复体力和气力
-    final_adjust: num.Num = 1
-    if talent[351]:
-        final_adjust *= Fraction(7, 10)
-    elif talent[352]:
-        final_adjust *= Fraction(3, 2)
-    # 监禁条件判定
-    if handle_premise.handle_imprisonment_1(character_id):
-        setting = prison.setting(4)
-        if setting == 0:
-            final_adjust *= Fraction(1, 2)
-        elif setting == 2:
-            final_adjust *= Fraction(3, 2)
-    # 宿舍的影响
-    else:
-        final_adjust *= num.exact(basement.calc_facility_efficiency(4))
-        knowledge_level = (
-            dormitory_manager_system.get_dormitory_manager_knowledge(
-                character_id
-            )
-        )
-        final_adjust *= 1 + Fraction(knowledge_level, 20)
-    maxima = needs.of(character_id)
-    hp_base = maxima["hit_max"] * Fraction(1, 400) + 3
-    mp_base = maxima["mana_max"] * Fraction(1, 200) + 6
-    add_hp: num.Num = hp_base * true_add_time * final_adjust
-    add_mp: num.Num = mp_base * true_add_time * final_adjust
-    needs.add(character_id, "hit", add_hp, max=maxima["hit_max"])
-    needs.add(character_id, "mana", add_mp, max=maxima["mana_max"])
+    orig = needs.of(character_id)
+    updates: dict[str, num.Num] = {}
+    _rt_needs.settle_sleep_into(character_id, true_add_time, orig, updates)
+    if updates:
+        needs.set(character_id, **updates)
 
 
 def settle_player_ability(character_id: int, true_add_time: int) -> None:
@@ -584,21 +458,13 @@ def settle_player_ability(character_id: int, true_add_time: int) -> None:
     返回:
         None
     """
-    talent = abilities.talent(character_id)
-    # 视觉系技艺消耗
-    if player_ability.get(character_id, "visual"):
-        multiple = talent[307] + talent[308] + talent[309]
-        down_sp = min(
-            Fraction(true_add_time, 12) * max(multiple, 1),
-            needs.of(character_id)["sanity"],
-        )
-        needs.add(character_id, "sanity", -down_sp)
-        player_ability.add_sanity_cost(character_id, down_sp)
-    # 时停系技艺消耗
-    if handle_premise.handle_time_stop_on(character_id):
-        down_sp = min(true_add_time * 2, needs.of(character_id)["sanity"])
-        needs.add(character_id, "sanity", -down_sp)
-        player_ability.add_sanity_cost(character_id, down_sp)
+    orig = needs.of(character_id)
+    updates: dict[str, num.Num] = {}
+    _rt_needs.settle_player_ability_into(
+        character_id, true_add_time, orig, updates
+    )
+    if updates:
+        needs.set(character_id, **updates)
 
 
 ARTS_BREAK_EXEMPT = frozenset(
@@ -791,34 +657,31 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
     返回:
         None
     """
-    # 延迟导入并缓存，避免循环导入且不在热路径反复执行导入机制
-    global _common_default, _map_handle
+    global _common_default, _base_chara_state_exact, _map_handle
     if _common_default is None:
         from Script.Settle import common_default as _common_default_module
         from Script.Design import map_handle as _map_handle_module
 
         _common_default = _common_default_module
+        _base_chara_state_exact = functools.partial(
+            _common_default_module.base_chara_state_common_settle, exact=True
+        )
         _map_handle = _map_handle_module
-    # 时间结算：状态的最终值保留精确值
-    base_chara_state_common_settle = functools.partial(
-        _common_default.base_chara_state_common_settle, exact=True
-    )
+    base_chara_state_common_settle = _base_chara_state_exact
     map_handle = _map_handle
     now_char_ability = abilities.ability(character_id)
-    # 场景内的角色总数（只计算一次，后续判定复用）
     scene_chara_count = len(
         map_handle.get_chara_now_scene_all_chara_id_list(character_id)
     )
-    # 场景内减去自己和玩家之外的角色数量
     others_count = scene_chara_count - 2
-    # 限制最大加成
-    other_chara_count_adjust = min(Fraction(others_count, 10), 2)
-    # 和周围其他人相关的结算（场景角色数>2，等价于 handle_scene_over_two，复用已计算的人数）
+    other_chara_count_adjust: num.Num | None = None
     if scene_chara_count > 2:
-        # 群交中增加羞耻和心理快感
         if handle_premise.handle_group_sex_mode_on(
             character_id
         ) and handle_premise.handle_self_is_h(character_id):
+            other_chara_count_adjust = (
+                2 if others_count > 20 else Fraction(others_count, 10)
+            )
             base_chara_state_common_settle(
                 character_id,
                 add_time=true_add_time,
@@ -837,9 +700,7 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
                 extra_adjust=other_chara_count_adjust,
                 tenths_add=False,
             )
-        # 需要周围有除了自己和玩家以外的有意识且没睡觉的其他人
         if handle_premise.handle_scene_others_conscious(character_id):
-            # 自己未穿胸衣和内裤、自己异常2正常时羞耻
             if handle_premise.handle_not_wear_bra_or_pan(
                 character_id
             ) and handle_premise.handle_normal_2(character_id):
@@ -857,7 +718,6 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
                     extra_adjust=extra,
                     tenths_add=False,
                 )
-            # 隐奸中增加羞耻和心理快感
             if handle_premise.handle_hidden_sex_mode_ge_1(character_id):
                 hidden_sex_mode = flags.get(character_id, "hidden_sex_mode")
                 extra_add = 4 - hidden_sex_mode + Fraction(others_count, 10)
@@ -879,8 +739,11 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
                     extra_adjust=extra_add,
                     tenths_add=False,
                 )
-    # 露出中增加羞耻和心理快感
     if handle_premise.handle_exhibitionism_sex_mode_ge_1(character_id):
+        if other_chara_count_adjust is None:
+            other_chara_count_adjust = (
+                2 if others_count > 20 else Fraction(others_count, 10)
+            )
         base_chara_state_common_settle(
             character_id,
             add_time=true_add_time * 3,
