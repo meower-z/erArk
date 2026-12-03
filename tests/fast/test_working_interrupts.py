@@ -5,16 +5,31 @@
 StepFailed / Reset 清理以及玩家选择草稿隔离、携带与重放。
 """
 
+import datetime
 import time
 from collections.abc import Mapping
 from typing import Any, cast
+from unittest import mock
 
 from immutables import Map
 
+from Script.Core import constant
+from Script.Design import game_time, handle_npc_ai
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import edits, plan_queue, working
+from Script.Modules.domains import identity
+from Script.Modules.gameplay_resolution import (
+    edits,
+    plan_queue,
+    time_hooks,
+    working,
+)
 from Script.Modules.tk_ui import player_pick
+from Script.Settle import realtime_settle
+from Script.System.Education_System import class_ai
+from tests import kernel_data
+from tests.chara_activity import behave
 from tests.fast import kernel_toys
+from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import KernelTestCase, Toy
 
 
@@ -243,4 +258,137 @@ class WorkingPickAbortTest(KernelTestCase):
         self.assertEqual(working.pending_interrupts(), ("1",))
         core.reset_state(kernel_toys.game(0, {"0": 10, "1": 10}))
         self.assertEqual(working.finish_pick(buf), ((), ()))
+        self.assertEqual(working.pending_interrupts(), ())
+
+
+class TickEarlyEndSingleInterruptTest(FastTestCase):
+    """验证 Tick 提前结束只经 stops 发一次 Interrupt，且 early_end 判定纯无副作用"""
+
+    def setUp(self) -> None:
+        """搭建玩家 0 与干员 1 的最小世界，仅扫描 Tick 事件并打桩实时数值结算"""
+        super().setUp()
+        self.world.chara(0, "博士")
+        self.npc = self.world.chara(1, "干员").cid
+        self.enterContext(
+            mock.patch.object(
+                core, "_events", ["gameplay_resolution.time_hooks.Tick"]
+            )
+        )
+        self.enterContext(
+            mock.patch.object(realtime_settle, "character_aotu_change_value")
+        )
+        self.enterContext(
+            mock.patch.object(
+                realtime_settle, "change_character_persistent_state"
+            )
+        )
+        self.applied: list[core.Effects] = []
+        self.spy = Toy()
+
+        @self.spy.input_hook(core.apply_effects)
+        def seen(effects: core.Effects) -> tuple[core.Effects]:
+            self.applied.append(effects)
+            return (effects,)
+
+    def _reset_due_tick(self, clock: int) -> None:
+        """重置内核为 clock 且 Tick 到期，两名角色均在进行 120 分钟 Idle 行动"""
+        game = core.state()
+        kept = {who: chara.data for who, chara in game.characters.items()}
+        characters = Map(
+            {
+                who: core.Character(
+                    core.Action(who, core.idle.name, None, clock - 20, 120),
+                    kept.get(who, core.EMPTY_DATA),
+                )
+                for who in ("0", str(self.npc))
+            }
+        )
+        data = Map(
+            {
+                identity.KEY: core.value(game, None, identity.KEY),
+                time_hooks.TICKED: clock - time_hooks.TICK_MINUTES,
+                time_hooks.SETTLED_DAY: game_time.day(clock),
+            }
+        )
+        core.load((self.spy.module, working, time_hooks))
+        core.reset_state(core.GameState(clock, characters, data))
+
+    def test_tick_emits_single_interrupt_for_rest_and_student_truncate(
+        self,
+    ) -> None:
+        """休息满血满气与学生提前离场在 Tick 中均只发出一次 Interrupt，不经 working.interrupt 重复暂存"""
+        self.assertFalse(hasattr(handle_npc_ai, "end_now"))
+        clock = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
+        start_dt = game_time.at(clock - 20)
+        behave(
+            self.npc, constant.Behavior.REST, start_time=start_dt, duration=60
+        )
+        kernel_data.set_needs(
+            self.npc, hit=100, hit_max=100, mana=100, mana_max=100, tired=0
+        )
+        self._reset_due_tick(clock)
+        with (
+            mock.patch.object(
+                class_ai, "get_student_leave_time", return_value=None
+            ),
+            mock.patch.object(
+                working, "interrupt", wraps=working.interrupt
+            ) as stage_spy,
+        ):
+            core.step()
+        self.assertEqual(stage_spy.call_count, 0)
+        self.assertEqual(
+            [e for e in self.applied[-1] if isinstance(e, core.Interrupt)],
+            [core.Interrupt(str(self.npc))],
+        )
+        self.assertIs(
+            core.state().characters[str(self.npc)].action.status,
+            core.ActionStatus.INTERRUPTED,
+        )
+
+        self.applied.clear()
+        behave(
+            self.npc, constant.Behavior.WAIT, start_time=start_dt, duration=60
+        )
+        self._reset_due_tick(clock)
+        with (
+            mock.patch.object(
+                class_ai,
+                "get_student_leave_time",
+                return_value=game_time.at(clock - 5),
+            ),
+            mock.patch.object(
+                working, "interrupt", wraps=working.interrupt
+            ) as stage_spy,
+        ):
+            core.step()
+        self.assertEqual(stage_spy.call_count, 0)
+        self.assertEqual(
+            [e for e in self.applied[-1] if isinstance(e, core.Interrupt)],
+            [core.Interrupt(str(self.npc))],
+        )
+
+    def test_early_end_predicates_are_pure_outside_active_buffer(self) -> None:
+        """在步骤缓冲区外直接调用 early_end 与两项截短判定不抛 RuntimeError 且不残留打断"""
+        clock = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
+        start_dt = game_time.at(clock - 20)
+        behave(
+            self.npc, constant.Behavior.REST, start_time=start_dt, duration=60
+        )
+        kernel_data.set_needs(
+            self.npc, hit=100, hit_max=100, mana=100, mana_max=100, tired=0
+        )
+        self._reset_due_tick(clock)
+        with mock.patch.object(
+            class_ai,
+            "get_student_leave_time",
+            return_value=game_time.at(clock - 5),
+        ):
+            self.assertTrue(
+                handle_npc_ai.judge_student_leave_truncate(self.npc)
+            )
+            self.assertEqual(
+                handle_npc_ai.judge_interrupt_character_behavior(self.npc), 1
+            )
+            self.assertTrue(handle_npc_ai.early_end(self.npc))
         self.assertEqual(working.pending_interrupts(), ())
