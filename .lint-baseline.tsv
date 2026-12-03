@@ -139,7 +139,6 @@ buildata.py	constand_2_handle	pyrefly:unbound-name	count=1
 buildconfig.py	<module>	module-lines	lines=890
 profiling/run_profile.py	<module>	module-lines	lines=662
 profiling/run_profile.py	patch_for_benchmark	pyrefly:bad-assignment	count=1
-tests/conftest.py	pytest_configure	pyrefly:missing-attribute	count=1
 tests/education/_bootstrap.py	<module>	module-lines	lines=586
 tests/education/_bootstrap.py	<module>	pyrefly:missing-attribute	count=1
 tests/education/test_behavior_loop.py	<module>	module-lines	lines=563

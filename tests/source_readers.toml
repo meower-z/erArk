@@ -750,3 +750,13 @@ reads = "tests/fast 下会载入的测试文件，以及它们导入名字或基
 used_for = "测试：按源码造出快速层的模块，查快速层的测试类继承 FastTestCase（tests/static/test_registration.py）"
 when = "test"
 capture = "suite"
+
+[[reader]]
+id = "R97"
+file = "tests/fast/pytest_workspace.py"
+symbol = "build_workspace"
+mechanism = "open+bytes"
+reads = "tests/fast_time_limit.py 与 tests/ 下各 conftest.py 的源码文本"
+used_for = "测试：将真实 conftest 与耗时上限模块复制到临时合成工作区，验证根级重执行与快速层耗时上限"
+when = "test"
+capture = "suite"
