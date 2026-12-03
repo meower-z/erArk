@@ -208,21 +208,15 @@ class ChildProcessTestCase(SlowTestCase):
             importlib.import_module("auto_build_config")
 
 
-class _SlowSmallWorld(MinimalWorld):
-    """慢速层 SmallWorldTestCase 用的小世界：不启动游戏，但照旧全量载入口上配置与 359 个角色模板"""
-
-    _full_config = True
-
-
 class SmallWorldTestCase(ChildProcessTestCase):
     """
-    在小世界（_SlowSmallWorld）上运行的慢速层测试：不启动游戏，但保留全量配置与角色模板
+    在小世界（MinimalWorld）上运行的慢速层测试：不启动游戏，载入全量配置与角色模板
     self.small_world 为刚复原的小世界（慢速层的 self.world 是 FullWorld）
     """
 
     def setUp(self) -> None:
         """
-        设好时限，载入带全量配置的小世界并复原
+        设好时限，载入小世界（MinimalWorld）并复原
         Keyword arguments:
         无
         Return arguments:
@@ -230,7 +224,7 @@ class SmallWorldTestCase(ChildProcessTestCase):
         """
         super().setUp()
         remove_parent_guard()
-        self.small_world = _SlowSmallWorld.load()
+        self.small_world = MinimalWorld.load()
         self.reset_world()
 
     def reset_world(self) -> None:
