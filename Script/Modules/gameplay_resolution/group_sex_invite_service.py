@@ -8,9 +8,10 @@
 from collections.abc import Collection
 from types import FunctionType
 
-from Script.Core import constant, get_text
+from Script.Core import get_text
 from Script.Design import handle_premise
 from Script.Modules.domains import activity, flags, identity, modes, roster
+from Script.Modules.gameplay_resolution import working
 
 _: FunctionType = get_text._
 """ 翻译函数。 """
@@ -65,29 +66,24 @@ def invite(character_id: int) -> str:
     """
     对指定角色执行群交邀请或取消已发出的邀请，并返回界面提示文本。
     依次检查状态异常、已受邀取消与过于疲劳，普通群交随后再判一次并结算催眠代价。
-    通过后置受邀标志与二段行为，并打断当前行动排入前往玩家位置的移动或五分钟等待。
+    仅更新受邀标记、二段行为与移动终目标并打断当前行动，由干员决策插件按最新世界状态选出移动或后续行动。
     Keyword arguments:
     character_id -- int，目标角色编号
     Return arguments:
     str -- 供面板显示的邀请结果提示文本
     """
     from Script.Design import instuct_judege, second_behavior
-    from Script.Modules.gameplay_resolution import plan_queue
-    from Script.Modules.npc_action_choice import choice
 
     name = identity.of(character_id).name
     if not handle_premise.handle_normal_24567(character_id):
         return _("***{0}状态异常，无法召集***\n").format(name)
     if flags.get(character_id, "go_to_join_group_sex"):
-        flags.set(character_id, go_to_join_group_sex=False)
-        plan_queue.plan_next(
+        flags.set(
             character_id,
-            constant.Behavior.WAIT,
-            5,
-            state=constant.CharacterStatus.STATUS_WAIT,
-            fields={"sp_flag.wait_flag": False},
-            interrupt=True,
+            **{"go_to_join_group_sex": False, "wait_flag": False},
         )
+        activity.update_behavior(character_id, move_final_target=[])
+        working.interrupt(character_id)
         return _("\n已取消对{0}的群交邀请，{0}不会来这里参加群交了\n").format(
             name
         )
@@ -104,23 +100,5 @@ def invite(character_id: int) -> str:
     second_behavior.character_get_second_behavior(
         character_id, "be_invited_join_group_sex"
     )
-    to_dr = activity.position(0)
-    minutes = choice.route_minutes(character_id, to_dr)
-    if minutes > 0:
-        plan_queue.plan_next(
-            character_id,
-            constant.Behavior.MOVE,
-            minutes,
-            fields={"action_info.follow_wait_time": 0},
-            move={"to": list(to_dr), "show": True},
-            interrupt=True,
-        )
-    else:
-        plan_queue.plan_next(
-            character_id,
-            constant.Behavior.WAIT,
-            5,
-            state=constant.CharacterStatus.STATUS_WAIT,
-            interrupt=True,
-        )
+    working.interrupt(character_id)
     return _("\n已邀请{0}来这里参加群交\n").format(name)

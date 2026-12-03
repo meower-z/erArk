@@ -119,39 +119,22 @@ def _draw_move_intent(character_id: int, target_scene_str: str) -> None:
 
 
 def plan_movement(character_id: int, target_scene: list) -> None:
-    """
-    结算途中用的通用移动：把第一段移动（寻路失败时等待1分钟）排进角色的计划队列，打断角色当前的行动
-    Keyword arguments:
-    character_id -- 角色id
-    target_scene -- 寻路目标场景(在地图系统下的绝对坐标)
-    """
-    from Script.Modules.gameplay_resolution import plan_queue
-
-    target_scene_str = map_handle.get_map_system_path_str_for_list(target_scene)
+    """结算途中用的通用移动：干员写入私有目标，玩家 0 沿用计划队列，均打断当前行动"""
     move_path, move_time = _movement_leg(character_id, target_scene)
-    if move_time <= 0:
-        plan_queue.plan_next(
+    if move_time > 0:
+        _draw_move_intent(
             character_id,
-            constant.Behavior.WAIT,
-            1,
-            target=character_id,
-            state=constant.CharacterStatus.STATUS_WAIT,
-            interrupt=True,
+            map_handle.get_map_system_path_str_for_list(target_scene),
         )
+    if character_id == 0:
+        character_move.plan_settlement_move(move_path, move_time, target_scene)
         return
-    _draw_move_intent(character_id, target_scene_str)
-    plan_queue.plan_next(
-        character_id,
-        constant.Behavior.MOVE,
-        move_time,
-        target=character_id,
-        state=constant.CharacterStatus.STATUS_MOVE,
-        interrupt=True,
-        fields={
-            "behavior.move_target": move_path,
-            "behavior.move_final_target": target_scene,
-        },
-    )
+    from Script.Modules.npc_action_choice import goals
+
+    if move_time <= 0:
+        goals.set_wait(character_id, 1, target=character_id)
+        return
+    goals.set_move(character_id, move_time, move_path, target_scene)
 
 
 @handle_state_machine.add_state_machine(constant.StateMachine.WAIT_5_MIN)
@@ -3274,11 +3257,11 @@ def character_work_teach(character_id: int) -> choice.Plan:
 
 def pull_students(character_id: int) -> None:
     """
-    教师开始授课时，把本节来上这间教室的学生排进听课，并打断她们当前的行动；听课与教师的授课同时长
+    教师开始授课时，对本节来上这间教室的学生施加课堂拉听课约束并打断她们当前的行动；听课与教师的授课同时长
     Keyword arguments:
     character_id -- 教师的角色id
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import npc_constraints
 
     # 把本节来上这间教室的学生变为听课状态
     # 只拉自己的学生（本节个人课表指向这间教室的人），不再把场景里所有学生岗都拉过来：
@@ -3293,7 +3276,7 @@ def pull_students(character_id: int) -> None:
     scene_data: game_type.Scene = constant.scene_data[scene_path_str]
     for chara_id in scene_state.occupants(scene_path_str):
         # 跳过自己
-        if chara_id == character_id:
+        if chara_id in (0, character_id):
             continue
         if not class_ai.judge_student_join_class(
             chara_id,
@@ -3302,12 +3285,8 @@ def pull_students(character_id: int) -> None:
         ):
             continue
         # 让对方变成听课状态：打断后她在同一分钟开始听课，开始时刻与教师对齐，节次判定才对得上
-        plan_queue.plan_next(
-            chara_id,
-            constant.Behavior.ATTENT_CLASS,
-            activity.behavior(character_id).duration,
-            state=constant.CharacterStatus.STATUS_ATTENT_CLASS,
-            interrupt=True,
+        npc_constraints.request_class_pull(
+            chara_id, activity.behavior(character_id).duration
         )
 
 

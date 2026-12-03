@@ -18,7 +18,7 @@ from Script.Modules.domains import activity, chara_life, dirty, h_state
 from Script.Modules.domains import inventory, library, prison, status
 from Script.Modules.domains import wardrobe, work
 from Script.Modules.gameplay_resolution import intent, library_service
-from Script.Modules.gameplay_resolution import panel_starters, plan_queue
+from Script.Modules.gameplay_resolution import npc_reactions, panel_starters
 from Script.Modules.gameplay_resolution import training_prep, working
 from tests import chara_abilities as ca
 from tests.fast.base import FastTestCase
@@ -211,10 +211,13 @@ class TrainingPrepTest(FastTestCase):
         self.assertTrue(h_state.body_item_on(0, 13))
         self.assertEqual(inventory.items(0)[120], 2)
         for waiting_id in (1, 2):
-            planned = plan_queue.planned(waiting_id)[-1]
-            self.assertEqual(planned["behavior_id"], constant.Behavior.WAIT)
-            self.assertEqual(planned["minutes"], 10)
-            self.assertEqual(planned["target"], 1)
+            act = npc_reactions.action_for(waiting_id)
+            assert act is not None
+            data = act.action_data
+            assert isinstance(data, dict)
+            self.assertEqual(data["behavior_id"], constant.Behavior.WAIT)
+            self.assertEqual(data["minutes"], 10)
+            self.assertEqual(data["target"], 1)
 
 
 class BackendImportTest(FastTestCase):

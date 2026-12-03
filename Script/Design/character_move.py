@@ -393,3 +393,39 @@ def settle_private_move(character_id: int, outcome: str) -> None:
     ui_hooks.emit_notice(
         _private_move_text(outcome).format(character_data.name)
     )
+
+
+def plan_settlement_move(
+    move_path: list[str], move_time: int, target_scene: list[str]
+) -> None:
+    """
+    结算途中为玩家 0 沿用计划队列排入首段移动（寻路失败时等待 1 分钟），均打断当前行动
+    Keyword arguments:
+    move_path -- 本段移动目标场景路径
+    move_time -- 本段移动耗时分钟数
+    target_scene -- 最终目标场景路径
+    """
+    from Script.Modules.gameplay_resolution import plan_queue
+
+    if move_time <= 0:
+        plan_queue.plan_next(
+            0,
+            constant.Behavior.WAIT,
+            1,
+            target=0,
+            state=constant.CharacterStatus.STATUS_WAIT,
+            interrupt=True,
+        )
+        return
+    plan_queue.plan_next(
+        0,
+        constant.Behavior.MOVE,
+        move_time,
+        target=0,
+        state=constant.CharacterStatus.STATUS_MOVE,
+        interrupt=True,
+        fields={
+            "behavior.move_target": move_path,
+            "behavior.move_final_target": target_scene,
+        },
+    )

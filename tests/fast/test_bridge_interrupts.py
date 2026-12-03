@@ -21,6 +21,7 @@ from Script.Design import game_time, handle_npc_ai_in_h
 from Script.Kernel import core
 from Script.Modules.domains import needs, roster
 from Script.Modules.gameplay_resolution import (
+    npc_reactions,
     plan_queue,
     time_hooks,
     working,
@@ -136,9 +137,12 @@ class BridgeInterruptsTest(FastTestCase):
         self.assertEqual(core.state().data[time_hooks.TICKED], CLOCK, "Tick")
         self.assertEqual(core.state().clock, CLOCK, "事件那一步时间没走")
         self.assertEqual(needs.noise_woken(), {}, "名单清空")
+        woke = npc_reactions.action_for(2)
+        assert woke is not None
+        assert isinstance(woke.action_data, dict)
         self.assertEqual(
-            [i["behavior_id"] for i in plan_queue.planned(2)],
-            [constant.Behavior.WAKE_UP_BY_NOISE],
+            woke.action_data["behavior_id"],
+            constant.Behavior.WAKE_UP_BY_NOISE,
         )
         self.assertTrue(self._ended("2"), "被吵醒的干员的行动在这一步结束")
         self.assertFalse(self._ended("1"), "别的干员照旧")

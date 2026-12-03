@@ -23,7 +23,7 @@ from Script.Kernel import core
 from Script.Modules.gameplay_resolution import actions, plan_queue, time_hooks
 from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Modules.domains import activity, flags, modes, needs
-from Script.Modules.domains import player_ability
+from Script.Modules.domains import npc_constraints, player_ability
 from Script.Modules.domains import identity
 
 _: FunctionType = get_text._
@@ -80,9 +80,7 @@ def tired_case(
     is_follow = f.get("is_follow", 0)
     if not (is_h or is_follow):
         return None
-    if plan_queue.plan_has(
-        character_id, constant.Behavior.GROUP_SEX_NPC_HP_0_END, game
-    ):
+    if npc_constraints.is_exiting_group_sex(character_id, game):
         return None
     from Script.Design import attr_calculation
 

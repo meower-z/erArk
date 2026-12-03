@@ -587,19 +587,19 @@ def handle_teach() -> None:
 @start_part("teach")
 def _start_teach(who: int, chosen: intent.Intent) -> None:
     """
-    授课开始时：在场能拉来听课、又没在听课的学生，打断手上的行动，排上听课到本节课结束
+    授课开始时：在场能拉来听课、又没在听课的学生，打断手上的行动，挂起课堂拉听课约束到本节课结束
     Keyword arguments:
     who -- 角色id
     chosen -- 行动的意图
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import npc_constraints
     from Script.System.Education_System import class_ai, schedule_handle
 
     scene_path_str = map_handle.get_map_system_path_str_for_list(
         activity.position(who)
     )
     for chara_id in scene_state.occupants(scene_path_str):
-        if chara_id == who:
+        if chara_id in (0, who):
             continue
         # 只拉学生岗、不在 H / 睡觉 / 翘课 / 休息中的人，已经在听别的教师讲课的不抢
         if (
@@ -607,14 +607,11 @@ def _start_teach(who: int, chosen: intent.Intent) -> None:
             and activity.behavior(chara_id).behavior_id
             != constant.Behavior.ATTENT_CLASS
         ):
-            plan_queue.plan_next(
+            npc_constraints.request_class_pull(
                 chara_id,
-                constant.Behavior.ATTENT_CLASS,
                 schedule_handle.get_period_left_minute(
                     chara_id, from_time=game_time.now()
                 ),
-                state=constant.CharacterStatus.STATUS_ATTENT_CLASS,
-                interrupt=True,
             )
 
 
@@ -1568,45 +1565,35 @@ def _ints(value: core.JSON) -> list[int]:
 @start_part("ask_group_sex")
 def _start_ask_group_sex(who: int, chosen: intent.Intent) -> None:
     """
-    邀请群交开始时：提示进入群交模式，场景里的干员都排上加入群交
+    邀请群交开始时：提示进入群交模式，场景里的干员都挂起加入群交约束
     Keyword arguments:
     who -- 角色id
     chosen -- 行动的意图
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import npc_constraints
 
     ui_hooks.emit_notice(_("\n进入群交模式\n"), use_text_width=True)
+    minutes = _instruct_duration(constant.Behavior.JOIN_GROUP_SEX, 0)
     for chara_id in _group_members(who):
-        plan_queue.plan_next(
-            chara_id,
-            constant.Behavior.JOIN_GROUP_SEX,
-            _instruct_duration(constant.Behavior.JOIN_GROUP_SEX, 0),
-            interrupt=True,
-        )
+        npc_constraints.request_group_sex_join(chara_id, minutes)
 
 
 @start_part(constant.Behavior.ASK_GROUP_SEX_FAIL)
 def _start_ask_group_sex_fail(who: int, chosen: intent.Intent) -> None:
     """
-    邀请群交判定没过、开始的是邀请群交失败时：提示拒绝的人，场景里的干员都排上1分钟的等待
+    邀请群交判定没过、开始的是邀请群交失败时：提示拒绝的人，场景里的干员都挂起1分钟的等待约束
     Keyword arguments:
     who -- 角色id
     chosen -- 行动的意图
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import npc_constraints
 
     text = _("\n进入群交模式失败\n")
     for chara_id in action_info.get(who, "ask_group_sex_refuse_chara_id_list"):
         text += _("{0}拒绝了群交\n").format(identity.of(chara_id).name)
     ui_hooks.emit_notice(text, use_text_width=True)
     for chara_id in _group_members(who):
-        plan_queue.plan_next(
-            chara_id,
-            constant.Behavior.WAIT,
-            1,
-            state=constant.CharacterStatus.STATUS_WAIT,
-            interrupt=True,
-        )
+        npc_constraints.hold_wait(chara_id, 1)
 
 
 @add_instruct(constant.Instruct.WAIT_5_MIN_IN_H)
@@ -1663,23 +1650,17 @@ def _start_h_end(who: int, chosen: intent.Intent) -> None:
 
 def _h_end_others(behavior_id: str, target_id: int) -> None:
     """
-    结束H时玩家以外的处理：正常结束时对方进入跟随，对方排上原地等待10分钟，提示结束
+    结束H时玩家以外的处理：正常结束时对方进入跟随，对方挂起原地等待10分钟约束，提示结束
     Keyword arguments:
     behavior_id -- 玩家的结束行为
     target_id -- 对方的角色id，0 为没有
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import npc_constraints
 
     if behavior_id == constant.Behavior.END_H:
         _h_end_follow(target_id)
     if target_id != 0:
-        plan_queue.plan_next(
-            target_id,
-            constant.Behavior.WAIT,
-            10,
-            state=constant.CharacterStatus.STATUS_WAIT,
-            interrupt=True,
-        )
+        npc_constraints.hold_wait(target_id, 10)
     _draw_end_text(_("\n结束H模式\n"))
 
 
@@ -1827,12 +1808,12 @@ def handle_exhibitionism_sex_end() -> None:
 @start_part("sex_mode_end")
 def _start_sex_mode_end(who: int, chosen: intent.Intent) -> None:
     """
-    结束隐奸、露出开始时：异常1、2、6都正常的对方进入跟随，结算成就，对方原地等待10分钟，提示结束
+    结束隐奸、露出开始时：异常1、2、6都正常的对方进入跟随，结算成就，对方挂起原地等待10分钟约束，提示结束
     Keyword arguments:
     who -- 角色id
     chosen -- 行动的意图
     """
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import npc_constraints
 
     target_id = chosen["target"]
     _h_end_follow(target_id)
@@ -1843,13 +1824,7 @@ def _start_sex_mode_end(who: int, chosen: intent.Intent) -> None:
         achievement_service.settle_and_notify(_("露出"))
         text = _("\n结束露出\n")
     if target_id != 0:
-        plan_queue.plan_next(
-            target_id,
-            constant.Behavior.WAIT,
-            10,
-            state=constant.CharacterStatus.STATUS_WAIT,
-            interrupt=True,
-        )
+        npc_constraints.hold_wait(target_id, 10)
     _draw_end_text(text)
 
 
@@ -1955,17 +1930,11 @@ def _start_h_members_wait(who: int, chosen: intent.Intent) -> None:
 
 
 def _h_members_wait() -> None:
-    """场景内H中的角色打断手上的行动，排上原地等待10分钟"""
-    from Script.Modules.gameplay_resolution import plan_queue
+    """场景内H中的角色打断手上的行动，挂起原地等待10分钟约束"""
+    from Script.Modules.domains import npc_constraints
 
     for chara_id in _scene_h_members():
-        plan_queue.plan_next(
-            chara_id,
-            constant.Behavior.WAIT,
-            10,
-            state=constant.CharacterStatus.STATUS_WAIT,
-            interrupt=True,
-        )
+        npc_constraints.hold_wait(chara_id, 10)
 
 
 def _scene_h_members() -> list[int]:

@@ -23,8 +23,8 @@ from Script.Core import constant
 from Script.Design import attr_calculation, handle_npc_ai_in_h, virgin_break_gate
 from Script.Kernel import core
 from Script.Modules.domains import activity, dirty, flags, h_state, identity
-from Script.Modules.domains import inventory
-from Script.Modules.gameplay_resolution import plan_queue, working
+from Script.Modules.domains import inventory, npc_constraints
+from Script.Modules.gameplay_resolution import working
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place
 from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
@@ -81,7 +81,7 @@ with working.based_on(core.state()):
     handle_npc_ai_in_h.end_h_left_behind(1)
     payload["left_behind"] = [
         flags.get(1, "is_h"),
-        plan_queue.plan_has(1, constant.Behavior.END_H),
+        npc_constraints.is_h_exit_pending(1),
     ]
 """
 """在无界面子进程中初始化测试角色并运行 npc_active_h 与四个不依赖结算的辅助函数的代码片段。"""

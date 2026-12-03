@@ -13,7 +13,13 @@ from Script.Config import game_config
 from Script.Core import constant, game_type, get_text
 from Script.Design import instuct_judege, map_handle
 from Script.Kernel import core
-from Script.Modules.domains import action_info, activity, roster, scene_state
+from Script.Modules.domains import (
+    action_info,
+    activity,
+    npc_constraints,
+    roster,
+    scene_state,
+)
 from Script.Modules.gameplay_resolution import group_sex_service, plan_queue
 
 _: FunctionType = get_text._
@@ -124,15 +130,18 @@ def plan_target_wait(target: int, minutes: int) -> None:
     target -- 交互对象的角色id
     minutes -- 分钟数
     """
-    if target != 0 and not roster.has(target):
+    if target == 0:
+        plan_queue.plan_next(
+            0,
+            constant.Behavior.WAIT,
+            minutes,
+            state=constant.CharacterStatus.STATUS_WAIT,
+            interrupt=True,
+        )
         return
-    plan_queue.plan_next(
-        target,
-        constant.Behavior.WAIT,
-        minutes,
-        state=constant.CharacterStatus.STATUS_WAIT,
-        interrupt=True,
-    )
+    if not roster.has(target):
+        return
+    npc_constraints.hold_wait(target, minutes)
 
 
 def plan_instruct_common_settle(
@@ -166,12 +175,21 @@ def plan_instruct_common_settle(
     group_sex_service.group_sex_settle(
         character_id, target_character_id, judged
     )
-    plan_queue.plan_next(
-        character_id,
-        judged,
-        duration,
-        target=target_character_id,
-        interrupt=character_id != 0,
+    if character_id == 0:
+        plan_queue.plan_next(
+            0,
+            judged,
+            duration,
+            target=target_character_id,
+            interrupt=False,
+        )
+        return ()
+    if judged != constant.Behavior.GROUP_SEX_NPC_HP_0_END:
+        raise ValueError(
+            f"plan_instruct_common_settle 干员仅支持群交力竭退出，收到 {judged!r}"
+        )
+    npc_constraints.request_group_sex_tired_exit(
+        character_id, duration, target=target_character_id
     )
     return ()
 

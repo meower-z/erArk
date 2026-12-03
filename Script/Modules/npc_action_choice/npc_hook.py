@@ -1,13 +1,13 @@
 """
-npc_action_choice 的内核钩子：干员的 PickNextAction 输出钩子
-==============================================================
-内核本体给要选行动的角色一个 1 分钟的 Idle。这个输出钩子把干员的 Idle 换成 choose.choose 选出的行动。
-外层的 tk_ui 截下玩家的选择，外层的计划队列截下队列里有行动的角色的选择，这两种选择都不经过这个钩子。
+npc_action_choice 的内核钩子：干员的 PickNextAction 与 StartAction 钩子
+========================================================================
+PickNextAction 输出钩子把干员的 Idle 换成 choose.choose 选出的行动；
+StartAction 输入钩子（在开始门之外）在对应私有目标开始时清空 npc_ai.goal。
 """
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import actions
-from Script.Modules.npc_action_choice import choose
+from Script.Modules.gameplay_resolution import actions, working
+from Script.Modules.npc_action_choice import choose, goals
 
 
 @core.output_hook(core.pick_next_action)
@@ -22,3 +22,28 @@ def pick_npc_action(idle: core.Action) -> core.Action:
     if idle.who == actions.PLAYER:
         return idle
     return choose.choose(int(idle.who))
+
+
+@core.input_hook(core.start_action)
+def consume_goal(act: core.Action) -> tuple[core.Action]:
+    """
+    StartAction 输入钩子（在开始门之外）：消费与当前私有目标匹配的干员行动
+    Keyword arguments:
+    act -- 即将开始的行动
+    Return arguments:
+    tuple[core.Action] -- 原样交给内层的行动
+    """
+    if act.who == actions.PLAYER:
+        return (act,)
+    who = int(act.who)
+    expected = goals.action_for(who)
+    if (
+        expected is not None
+        and act.action_id == expected.action_id
+        and act.duration == expected.duration
+        and working.same(
+            core.frozen(act.action_data), core.frozen(expected.action_data)
+        )
+    ):
+        goals.drop(who)
+    return (act,)

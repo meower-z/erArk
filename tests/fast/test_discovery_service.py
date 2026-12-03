@@ -12,7 +12,8 @@ from Script.Core import constant
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import hidden_sex_service, intent
-from Script.Modules.gameplay_resolution import npc_starters, plan_queue, working
+from Script.Modules.gameplay_resolution import npc_reactions, npc_starters
+from Script.Modules.gameplay_resolution import working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
@@ -27,7 +28,7 @@ from Script.Kernel import core
 from Script.Modules.domains import identity, roster
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import hidden_sex_service as service
-from Script.Modules.gameplay_resolution import intent, npc_starters, plan_queue
+from Script.Modules.gameplay_resolution import intent, npc_reactions, npc_starters
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
@@ -43,7 +44,7 @@ for cid in (0, 2):
 seen = []
 hidden_sex_discovered.resolve = lambda cid, flag: seen.append((cid, flag))
 kernel_data.written(npc_starters.see_h, 2, intent.Intent(behavior_id="wait", minutes=1))
-act = plan_queue.queue_head("2").value
+act = npc_reactions.action_for(2)
 service.start_discovery(2, intent.Intent(**act.action_data))
 payload["started"] = [act.action_id, act.action_id in core._actions, seen]
 """
@@ -84,7 +85,7 @@ class PlanDiscoveryTest(FastTestCase):
             plan()
             interrupted = working.pending_interrupts()
         self.assertEqual(interrupted, (str(FINDER),))
-        head = plan_queue.queue_head(str(FINDER))
+        head = npc_reactions.pick_constraint(str(FINDER))
         assert isinstance(head, core.Intercept)
         act = head.value
         self.assertEqual(

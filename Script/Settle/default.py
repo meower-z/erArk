@@ -8671,7 +8671,7 @@ def handle_teach_add_just(
     if not add_time:
         return
     from Script.System.Education_System import growth_handle
-    from Script.Modules.gameplay_resolution import plan_queue
+    from Script.Modules.domains import npc_constraints
 
     ability_id, course_type = _teach_subject(character_id)
 
@@ -8711,16 +8711,16 @@ def handle_teach_add_just(
                     ):
                         continue
 
-                    # NPC 教师授课时该生重新开始听课，排进他的计划队列；
+                    # NPC 教师授课时该生重新开始听课，挂起课堂拉听课约束；
                     # 玩家授课时不排：排上的听课与玩家同一刻、同一场景开始，557 会把她当作被拉来的学生再结算一份
-                    if character_id != 0 and not plan_queue.plan_has(
-                        chara_id, constant.Behavior.ATTENT_CLASS
+                    if (
+                        character_id
+                        and chara_id
+                        and not npc_constraints.is_class_pull_pending(chara_id)
                     ):
-                        plan_queue.plan_next(
-                            chara_id,
-                            constant.Behavior.ATTENT_CLASS,
-                            activity.behavior(chara_id).duration,
-                            interrupt=True,
+                        dur = activity.behavior(chara_id).duration
+                        npc_constraints.request_class_pull(
+                            chara_id, dur, with_status=False
                         )
 
 

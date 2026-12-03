@@ -1,8 +1,8 @@
 """角色状态机：按状态机id取出选行动的计划，以及注册状态机的装饰器
 
-状态机只读缓存，交回一个计划（npc_action_choice.choice.Plan）。
-计划变成内核行动，由 gameplay_resolution 在行动开始时写进缓存。
-constant.handle_state_machine_data 里登记的入口给直接让角色执行某个状态机的面板用：它把选出的行动排进角色的计划队列，
+状态机只读状态，交回一个计划（npc_action_choice.choice.Plan）。
+计划变成内核行动，由 gameplay_resolution 在行动开始时写进状态。
+constant.handle_state_machine_data 里登记的入口把选出的计划写入干员私有目标（npc_ai.goal），
 并打断角色当前的行动。
 """
 
@@ -26,7 +26,7 @@ plans: dict[int, StateMachine] = {}
 
 def handle_state_machine(state_machine_id: int, character_id: int) -> None:
     """
-    让角色按状态机选出行动，排进它的计划队列并打断它当前的行动
+    让干员按状态机选出计划，记入其私有目标并打断当前行动
     Keyword arguments:
     state_machine_id -- 状态机id
     character_id -- 角色id
@@ -60,30 +60,6 @@ def plan_of(state_machine_id: int, character_id: int) -> choice.Plan:
     return plans[state_machine_id](character_id)
 
 
-def queue_plan(plan: choice.Plan) -> None:
-    """
-    把计划排进角色的计划队列，并打断角色当前的行动
-    Keyword arguments:
-    plan -- 计划
-    """
-    from Script.Modules.gameplay_resolution import plan_queue
-
-    intent = plan.intent
-    plan_queue.plan_next(
-        plan.character_id,
-        intent["behavior_id"],
-        intent["minutes"],
-        kind=plan.action_kind,
-        target=intent.get("target"),
-        state=intent.get("state"),
-        interrupt=True,
-        fields=intent.get("fields"),
-        args=intent.get("args"),
-        move=intent.get("move"),
-        say=intent.get("say"),
-    )
-
-
 def add_state_machine(
     state_machine_id: int,
 ) -> Callable[[StateMachine], StateMachine]:
@@ -95,11 +71,13 @@ def add_state_machine(
 
     def decorator(func: StateMachine) -> StateMachine:
         @wraps(func)
-        def choose_and_queue(character_id: int) -> None:
-            queue_plan(func(character_id))
+        def choose_and_store(character_id: int) -> None:
+            from Script.Modules.npc_action_choice import goals
+
+            goals.set_plan(func(character_id))
 
         plans[state_machine_id] = func
-        constant.handle_state_machine_data[state_machine_id] = choose_and_queue
+        constant.handle_state_machine_data[state_machine_id] = choose_and_store
         return func
 
     return decorator

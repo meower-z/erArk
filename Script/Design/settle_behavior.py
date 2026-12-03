@@ -144,16 +144,14 @@ def handle_settle_behavior(
                 # 进行性爱助手结算
                 state_id = prison_service.get_behavior_id_of_sex_assistant()
                 if state_id != "0":
-                    from Script.Modules.gameplay_resolution import plan_queue
+                    from Script.Modules.domains import npc_constraints
 
-                    # 监狱长接着做助手行为：排进她的计划队列并打断她当前的行动
-                    plan_queue.plan_next(
+                    # 监狱长接着做助手行为：挂起性爱助手镜像约束并打断她当前的行动
+                    npc_constraints.request_warden_assist(
                         work.warden(),
                         state_id,
                         activity.behavior(now_character_data.cid).duration,
-                        target=activity.target(now_character_data.cid),
-                        state=state_id,
-                        interrupt=True,
+                        activity.target(now_character_data.cid),
                     )
         # 正常情况下则直接执行结算
         else:
