@@ -2,7 +2,7 @@
 """
 合成 pytest 工作区与子进程执行辅助模块
 ======================================
-将仓库真实的 pytest 配置片段、tests/conftest.py 与快速层耗时上限模块复制到
+将仓库真实的 pytest 配置片段、tests/ 下各 conftest.py 与快速层耗时上限模块复制到
 临时目录，供快速层耗时上限测试与哈希种子重执行测试共用。
 """
 
@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tomllib
 
-from tests import fast_time_limit
+from tests.fast import time_limit
 from tests.world import ROOT, SEED
 
 HAS_PYTEST = importlib.util.find_spec("pytest") is not None
@@ -27,7 +27,7 @@ TESTS_ROOT = Path(ROOT) / "tests"
 """仓库中真实的 tests 目录路径。"""
 PYPROJECT_SOURCE = Path(ROOT) / "pyproject.toml"
 """仓库根目录的 pyproject.toml 文件路径。"""
-TIME_LIMIT_SOURCE = TESTS_ROOT / "fast_time_limit.py"
+TIME_LIMIT_SOURCE = TESTS_ROOT / "fast" / "time_limit.py"
 """仓库中真实的快速层耗时上限辅助模块路径。"""
 BREAKDOWN_PATTERN = re.compile(
     r"快速层测试超时：总耗时 (?P<total>\d+\.\d+)s > 上限 (?P<limit>\d+\.\d+)s"
@@ -112,7 +112,7 @@ def build_workspace(root: Path, files: dict[str, str]) -> None:
         "tests/__init__.py": "",
         "tests/world.py": f"SEED = {SEED}\n",
         "tests/fast/__init__.py": CHDIR_FAST_INIT,
-        "tests/fast_time_limit.py": TIME_LIMIT_SOURCE.read_text(
+        "tests/fast/time_limit.py": TIME_LIMIT_SOURCE.read_text(
             encoding="utf-8"
         ),
     }
@@ -133,25 +133,20 @@ def run_pytest(
     limit: str | None = "0.05",
     hash_seed: str | None = str(SEED),
     base_cmd: Sequence[str] | None = None,
-    disable_plugin_autoload: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """
-    在给定目录中隔离编码、插件与 addopts 环境变量并运行 pytest 子进程。
+    在给定目录中隔离编码、插件自动加载与 addopts 环境变量并运行 pytest 子进程。
     Keyword arguments:
     cwd -- Path，子进程工作目录
     args -- list[str]，传给 pytest 的参数列表
     limit -- str | None，写入 ERARK_FAST_TEST_LIMIT_S 的值，None 表示移除该变量
     hash_seed -- str | None，写入 PYTHONHASHSEED 的值，None 表示移除该变量
     base_cmd -- Sequence[str] | None，自定义启动前缀，默认使用当前解释器 -B -m pytest
-    disable_plugin_autoload -- bool，True 时设置 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
     Return arguments:
     subprocess.CompletedProcess[str] -- 包含退出码与标准输出/错误的进程结果
     """
     env = dict(os.environ)
-    if disable_plugin_autoload:
-        env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
-    else:
-        env.pop("PYTEST_DISABLE_PLUGIN_AUTOLOAD", None)
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
     env.pop("PYTEST_ADDOPTS", None)
@@ -161,9 +156,9 @@ def run_pytest(
     else:
         env["PYTHONHASHSEED"] = hash_seed
     if limit is None:
-        env.pop(fast_time_limit.LIMIT_ENV, None)
+        env.pop(time_limit.LIMIT_ENV, None)
     else:
-        env[fast_time_limit.LIMIT_ENV] = limit
+        env[time_limit.LIMIT_ENV] = limit
     cmd = (
         list(base_cmd)
         if base_cmd is not None

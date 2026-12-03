@@ -1,22 +1,22 @@
 # -*- coding: UTF-8 -*-
 """
-快速层单测试耗时上限的纯逻辑辅助模块
-====================================
-供根级 tests/conftest.py 调用，严格只针对 tests/fast/ 下的测试项生效。
-本模块不导入 pytest 或 tests.fast，避免在哈希种子重执行前触发快速层小世界载入。
+快速层单测试耗时上限的纯逻辑
+============================
+供 tests/fast/conftest.py 的钩子调用；本模块不导入 pytest。
 """
 
+from collections.abc import Generator
+import contextlib
 from dataclasses import dataclass
 import math
-from pathlib import Path
 import sys
+import time
+from typing import Literal
 
 LIMIT_ENV = "ERARK_FAST_TEST_LIMIT_S"
 """覆盖快速层单测试耗时上限（秒）的环境变量名。"""
 DEFAULT_LIMIT_SECONDS = 1.0
 """快速层单个测试的默认墙钟耗时上限（秒）。"""
-FAST_DIR = (Path(__file__).resolve().parent / "fast").resolve()
-"""快速层测试目录的规范绝对路径。"""
 
 
 @dataclass(frozen=True)
@@ -78,18 +78,6 @@ def coverage_tracing_active() -> bool:
     return callable(current) and current() is not None
 
 
-def is_fast_path(path: Path, fast_dir: Path = FAST_DIR) -> bool:
-    """
-    判断给定测试文件路径是否位于快速层目录之下。
-    Keyword arguments:
-    path -- Path，pytest 测试项所在文件路径
-    fast_dir -- Path，快速层根目录路径，默认为本仓库 tests/fast
-    Return arguments:
-    bool -- 位于快速层目录内时返回 True，否则返回 False
-    """
-    return path.resolve().is_relative_to(fast_dir)
-
-
 def parse_limit(raw: str | None) -> float:
     """
     解析快速层单测试耗时上限；未设置或为空白时返回默认值 1.0 秒。
@@ -143,32 +131,20 @@ def format_timeout_message(timing: ItemTiming, limit: float) -> str:
     )
 
 
-def record_phase(
-    timing: ItemTiming,
-    when: str,
-    duration: float,
-    *,
-    failed: bool,
-    synthetic_subtest: bool = False,
-) -> None:
+@contextlib.contextmanager
+def clocked(
+    timing: ItemTiming, phase: Literal["setup", "call", "teardown"]
+) -> Generator[None, None, None]:
     """
-    把单次阶段报告写入 ItemTiming；子测试合成报告只同步失败状态而不覆盖 call 耗时。
+    给一个阶段计时：退出时把墙钟耗时写进 timing 的同名字段，阶段抛错时同样记下。
     Keyword arguments:
     timing -- ItemTiming，待更新的测试项计时记录
-    when -- str，pytest 阶段名（setup、call 或 teardown）
-    duration -- float，该阶段耗时（秒）
-    failed -- bool，该报告是否为失败结果
-    synthetic_subtest -- bool，是否为 unittest subTest 产生的零耗时合成报告
+    phase -- Literal["setup", "call", "teardown"]，阶段名
     Return arguments:
-    None -- 原地更新 timing
+    Generator[None, None, None] -- 上下文管理器，不产出值
     """
-    if failed:
-        timing.failed = True
-    if synthetic_subtest:
-        return
-    if when == "setup":
-        timing.setup = duration
-    elif when == "call":
-        timing.call = duration
-    elif when == "teardown":
-        timing.teardown = duration
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        setattr(timing, phase, time.perf_counter() - start)
