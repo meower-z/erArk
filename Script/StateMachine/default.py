@@ -3377,7 +3377,7 @@ def character_education_skip_class(character_id: int) -> choice.Plan:
     now_scene_str = map_handle.get_map_system_path_str_for_list(
         activity.position(character_id)
     )
-    now_scene_tag: str | list[str] | frozenset[str] = ""
+    now_scene_tag: str | list[str] = ""
     if now_scene_str in constant.scene_data:
         now_scene_tag = constant.scene_data[now_scene_str].scene_tag
     # 还在教室（含实践教室与大礼堂）里，先离开

@@ -1,10 +1,9 @@
 """前提系统入口：汇总各前提模块，按前提id调用处理函数、计算前提权重，并含综合数值前提等前提处理函数"""
 
 from types import FunctionType
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable
 from Script.Core import constant, get_text, num
 from Script.Core import constant_promise
-from Script.Core import premise_compile
 from Script.Design import attr_calculation, character, instuct_judege
 from Script.Config import game_config
 
@@ -29,11 +28,6 @@ from Script.Design.handle_premise.handle_premise_body_manage import *
 from Script.Design.handle_premise.handle_premise_work import *
 from Script.Design.handle_premise.handle_premise_food import *
 from Script.Design.handle_premise.premise_registry import add_premise
-from Script.Design.handle_premise.compiled_eval import (
-    PremiseEvalContext,
-    build_eval_context as build_eval_context,
-    eval_weight_from_premises,
-)
 from Script.Modules.domains import (
     abilities,
     action_info,
@@ -120,10 +114,10 @@ def handle_premise(premise: str, character_id: int) -> float:
     handler = constant.handle_premise_data.get(premise)
     if handler is not None:
         return handler(character_id)
-    compiled = premise_compile.compile_premise(premise)
-    if compiled.kind == premise_compile.PREMISE_KIND_CVP:
+    if "CVP" in premise:
+        premise_all_value_list = premise.split("_")[1:]
         return handle_comprehensive_value_premise(
-            character_id, compiled.cvp_parts
+            character_id, premise_all_value_list
         )
     return 0
 
@@ -134,29 +128,130 @@ def get_weight_from_premise_dict(
     calculated_premise_dict: dict[str, float],
     weight_all_to_1_flag: bool = False,
     unconscious_pass_flag: bool = False,
-    eval_ctx: PremiseEvalContext | None = None,
 ) -> tuple[float, dict[str, float]]:
     """
-    遍历前提集合，计算总权重
+    遍历前提字典，计算总权重
     Keyword arguments:
-    talk_premise_dict -- 当前口上或事件的前提集合
+    talk_premise_set -- 当前口上的前提集合
     character_id -- 角色id
-    calculated_premise_dict -- 已计算的前提字典
+    calculated_premise_dict -- 已计算的前提字典，默认空字典
     weight_all_to_1_flag -- 将所有非high的前提权重转换为1，默认为False
-    unconscious_pass_flag -- 跳过无意识判定，默认为False
-    eval_ctx -- 可选的循环外预计算上下文快照
+    unconscious_h_pass_flag -- 跳过无意识判定，默认为false，不可以跳过
     Return arguments:
-    tuple[float, dict[str, float]] -- 总权重与更新后的前提缓存
+    now_weight -- float，总权重
     """
-    return eval_weight_from_premises(
-        talk_premise_dict,
-        character_id,
-        calculated_premise_dict,
-        handle_comprehensive_value_premise,
-        weight_all_to_1_flag=weight_all_to_1_flag,
-        unconscious_pass_flag=unconscious_pass_flag,
-        eval_ctx=eval_ctx,
-    )
+
+    target_character_id = activity.target(character_id)
+    behavior_id = activity.behavior(character_id).behavior_id
+    now_weight: float = 0  # 总权重
+    now_premise_data = {}  # 记录已经计算过的前提
+    if calculated_premise_dict:
+        # 如果有已计算的前提，则直接使用
+        now_premise_data = calculated_premise_dict
+    fixed_weight = 0  # 固定权重
+    premise_handlers = constant.handle_premise_data
+
+    # 无意识模式判定
+    # 平然催眠下目标仍正常与博士互动，口上照常放行
+    if (
+        not unconscious_pass_flag
+        and handle_unconscious_flag_ge_1(target_character_id)
+        and not handle_unconscious_flag_4(target_character_id)
+    ):
+        # 有技艺tag的行为则直接通过
+        behavior_data = game_config.config_behavior[behavior_id]
+        if "技艺" in behavior_data.tag:
+            unconscious_pass_flag = True
+        # 需要前提里有无意识的判定
+        for now_premise in talk_premise_dict:
+            # 如果前提里有无意识，则正常通过
+            if "unconscious" in now_premise:
+                unconscious_pass_flag = True
+                break
+        # 如果没有无意识的前提，则直接返回0
+        if not unconscious_pass_flag:
+            return 0, now_premise_data
+
+    # 口球判定
+    if (
+        (
+            handle_self_now_gag(character_id)
+            and "self_now_gag" not in talk_premise_dict
+            and behavior_id
+            not in {
+                constant.Behavior.GAG_ON,
+                constant.Behavior.GAG_OFF,
+                constant.SecondBehavior.GAG,
+            }
+        )
+        or handle_self_now_gag(target_character_id)
+        and "target_now_gag" not in talk_premise_dict
+        and behavior_id
+        not in {
+            constant.Behavior.GAG_ON,
+            constant.Behavior.GAG_OFF,
+            constant.SecondBehavior.GAG,
+        }
+    ):
+        return 0, now_premise_data
+
+    # 遍历前提字典。按前提id排序后判断，使判断前提时抽的随机数不随集合的遍历顺序变化。
+    for premise in sorted(talk_premise_dict):
+        # 判断是否为权重类空白前提
+        if premise[:5] == "high_":
+            high_flag = True
+        else:
+            high_flag = False
+        # 已录入前提的判定
+        if premise in now_premise_data:
+            cached_weight = now_premise_data[premise]
+            if not cached_weight:
+                now_weight = 0
+                break
+            else:
+                if weight_all_to_1_flag and not high_flag:
+                    now_weight += 1
+                else:
+                    now_weight += cached_weight
+        else:
+            # 综合数值前提判定
+            if "CVP" in premise:
+                premise_all_value_list = premise.split("_")[1:]
+                # 如果是权重前提
+                if premise_all_value_list[1] == "Weight|0":
+                    fixed_weight = int(premise_all_value_list[-1])
+                    # 最小为1，最大为999
+                    fixed_weight = max(1, min(fixed_weight, 999))
+                    continue
+                now_add_weight: float = handle_comprehensive_value_premise(
+                    character_id, premise_all_value_list
+                )
+                now_premise_data[premise] = now_add_weight
+            # 其他正常口上判定
+            else:
+                # 正常前提
+                handler = premise_handlers.get(premise)
+                if handler is not None:
+                    now_add_weight = handler(character_id)
+                    now_premise_data[premise] = now_add_weight
+                # 不存在的前提
+                else:
+                    now_add_weight = 0
+                    now_premise_data[premise] = 0
+                    print(f"\ndebug 前提{premise}不存在，请检查前提是否正确\n")
+            # 计算总权重
+            if now_add_weight:
+                if weight_all_to_1_flag and not high_flag:
+                    now_weight += 1
+                else:
+                    now_weight += now_add_weight
+            else:
+                now_weight = 0
+                break
+    # 如果权重大于0且有固定权重，则变为固定权重
+    if now_weight > 0 and fixed_weight > 0:
+        now_weight = fixed_weight
+    return now_weight, now_premise_data
 
 
 def get_player_manual_teach_course(character_id: int) -> tuple | None:
@@ -341,7 +436,7 @@ def judge_value_by_operator(
 
 
 def handle_comprehensive_value_premise(
-    character_id: int, premise_all_value_list: Sequence[str]
+    character_id: int, premise_all_value_list: list
 ) -> int:
     """
     综合型基础数值前提
@@ -351,8 +446,14 @@ def handle_comprehensive_value_premise(
     Return arguments:
     int -- 前提权重加成
     """
-    subject = premise_all_value_list[0]
-    if subject == "RI":
+    character_data: identity.Identity = identity.of(character_id)
+    pl_target_character_id = activity.target(0)
+    pl_target_character_data = identity.of(pl_target_character_id)
+
+    # 罗德岛全局数值的主体RI（Plan 23）：资源、声望、公务量这类不属于任何角色的数值
+    # 必须在角色主体的判别之前提前返回：下面那段数值B的判别是按「类型|子id」拆的，
+    #    而 RI 的类型可以不带子id（如 CVE_RI_Work_G_20），落进去会直接 IndexError
+    if premise_all_value_list[0] == "RI":
         from Script.System.Official_Event_System import ri_value
 
         return judge_value_by_operator(
@@ -361,17 +462,21 @@ def handle_comprehensive_value_premise(
             premise_all_value_list[3],
         )
 
+    # 进行主体A的判别，A1为自己，A2为交互对象，A3为指定id角色(格式为A3|15)
     final_character_id = character_id
-    if subject == "A2":
+    final_character_data = character_data
+    if premise_all_value_list[0] == "A2":
         final_character_id = activity.target(character_id)
-    elif subject[:2] == "A3":
-        final_character_adv = int(subject[3:])
+        final_character_data = identity.of(activity.target(character_id))
+    elif premise_all_value_list[0][:2] == "A3":
+        final_character_adv = int(premise_all_value_list[0][3:])
         final_character_id = character.get_character_id_from_adv(
             final_character_adv
         )
+        final_character_data = identity.of(final_character_id)
+        # 如果还没拥有该角色，则返回0
         if not roster.has(final_character_id):
             return 0
-    final_character_data = identity.of(final_character_id)
 
     type_son_id = 0
     if (
@@ -409,7 +514,8 @@ def handle_comprehensive_value_premise(
             b2_value = premise_all_value_list[1].split("ShootPos|")[1]
             part_type = b2_value[0]
             part_cid = int(b2_value[1:])
-            tid = activity.target(0)
+            # 区分是身体还是服装
+            tid = pl_target_character_data.cid
             key = (
                 "shoot_position_body"
                 if part_type == "B"
@@ -526,32 +632,39 @@ def handle_comprehensive_value_premise(
             b2_value = premise_all_value_list[1].split("PenisPos|")[1]
             part_type = b2_value[0]
             part_cid = int(b2_value[1:])
-            pos = h_state.get(activity.target(0), "insert_position")
+            # 区分是身体还是服装
+            pos = h_state.get(pl_target_character_data.cid, "insert_position")
             return (
                 1 if (pos if part_type == "B" else pos - 20) == part_cid else 0
             )
 
+    # 前指令的单独计算
     elif premise_all_value_list[1][0] == "I":
         if "Instruct" in premise_all_value_list[1]:
-            recent = history.recent()
-            len_pre_behavior = len(recent)
+            len_pre_behavior = len(history.recent())
             behavior_id_str = "_".join(premise_all_value_list[1:-2])
-            op = premise_all_value_list[-2]
+            premise_all_value_list[1] = behavior_id_str
+            premise_all_value_list = (
+                premise_all_value_list[:2] + premise_all_value_list[-2:]
+            )
             behavior_id = behavior_id_str.split("|")[1]
+            # 指令计数
             count = 0
             for i in range(len_pre_behavior):
-                last_cmd = recent[len_pre_behavior - 1 - i]
+                last_cmd = history.recent()[len_pre_behavior - 1 - i]
+                # 跳过当前指令
                 if count == 0:
                     count += 1
                     continue
                 if last_cmd == behavior_id:
-                    if op == "E":
+                    # 判定是否为该指令
+                    if premise_all_value_list[2] == "E":
                         return 1
-                    if op == "NE":
+                    if premise_all_value_list[2] == "NE":
                         return 0
-                if op == "E":
+                if premise_all_value_list[2] == "E":
                     return 0
-                if op == "NE":
+                if premise_all_value_list[2] == "NE":
                     return 1
             return 0
 

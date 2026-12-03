@@ -127,14 +127,8 @@ def takes_virginity(who: int, behavior_id: str, data: Data) -> bool:
     target_data = identity.get(target)
     if behavior_config is None or target_data is None:
         return False
-    behavior_tags = game_config.config_behavior_tags.get(behavior_id)
     return virgin_break_gate.takes_kept_virginity(
-        (
-            behavior_tags
-            if behavior_tags is not None
-            else behavior_config.tag.split("|")
-        ),
-        abilities.talent(target_data.cid),
+        behavior_config.tag.split("|"), abilities.talent(target_data.cid)
     )
 
 
