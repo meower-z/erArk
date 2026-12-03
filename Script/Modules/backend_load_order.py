@@ -17,7 +17,8 @@ from Script.Modules.domains import entertainment, facility, first_record, flags
 from Script.Modules.domains import fridge, growth, h_meters, h_state, history
 from Script.Modules.domains import hypnosis, identity, inventory, kitchen
 from Script.Modules.domains import library, location, maintenance, medical
-from Script.Modules.domains import modes, needs, npc_template, official
+from Script.Modules.domains import modes, needs, npc_constraints, npc_template
+from Script.Modules.domains import official
 from Script.Modules.domains import physical_exam, plan, player_ability
 from Script.Modules.domains import player_collection, playthrough, power
 from Script.Modules.domains import pregnancy, prison, production, recruit
@@ -28,6 +29,7 @@ from Script.Modules.gameplay_resolution import (
     cloth_see,
     edits,
     events,
+    npc_reactions,
     npc_starters,
     panel_starters,
     plan_queue,
@@ -79,6 +81,7 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     player_ability,
     player_collection,
     roster,
+    npc_constraints,
     npc_template,
     growth,
     status,
@@ -106,6 +109,7 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     events,
     choose,
     npc_hook,
+    npc_reactions,
     edits,
 )
 """ 位于界面模块内侧的由内到外后端模块元组 """
