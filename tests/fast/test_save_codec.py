@@ -69,11 +69,13 @@ def state(data: dict[str, core.JSON]) -> core.GameState:
         act,
         core.frozen_data(
             {
-                "body.needs": {
-                    "tired": BIG,
-                    "urine": Fraction(3, 1),
-                    "hunger": 12,
-                }
+                "body.needs": core.frozen_data(
+                    {
+                        "tired": BIG,
+                        "urine": Fraction(3, 1),
+                        "hunger": 12,
+                    }
+                )
             }
         ),
     )
@@ -106,7 +108,7 @@ class SaveCodecTest(FastTestCase):
         self.assertTrue(loaded == saved, "读回的状态与写下的相等")
         assert loaded is not None
         needs = loaded.characters["0"].data["body.needs"]
-        assert isinstance(needs, MappingProxyType)
+        assert isinstance(needs, Map)
         self.assertEqual(
             {k: type(v) for k, v in needs.items()},
             {"tired": Fraction, "urine": Fraction, "hunger": int},
@@ -161,7 +163,7 @@ class SaveCodecTest(FastTestCase):
         added = dict.fromkeys(upgrade.PICKLED_NEEDS.values(), 0)
         player = loaded.characters["0"].data["body.needs"]
         offstage = loaded.data["roster.offstage"]
-        assert isinstance(player, MappingProxyType)
+        assert isinstance(player, Map)
         assert isinstance(offstage, MappingProxyType)
         self.assertEqual(
             dict(player),

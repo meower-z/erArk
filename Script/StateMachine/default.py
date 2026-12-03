@@ -4158,7 +4158,7 @@ def character_work_sex_exercises(character_id: int) -> choice.Plan:
     plan.set("target_character_id", character_id)
     # 从目前的性爱练习列表中随机选一个
     exercises_list = []
-    for i in body_manage.of(character_id):
+    for i in sorted(body_manage.of(character_id)):
         if body_manage.of(character_id)[i]:
             body_manage_data = game_config.config_body_manage_requirement[i]
             if body_manage_data.behavior_id == "0":

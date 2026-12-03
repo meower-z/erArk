@@ -83,7 +83,7 @@ class WarehouseTest(FastTestCase):
         with mock.patch.object(save_handle, "load_save", lambda _id: saved):
             self.install()
         self.assertEqual(warehouse.stock(), old | {self.ids[-1]: 0})
-        self.assertEqual(list(warehouse.stock()), [*old, self.ids[-1]])
+        self.assertEqual(list(warehouse.stock()), self.ids)
         self.assertEqual(warehouse.extra_modules(), 2)
         with_modules = warehouse.capacity()
         with kernel_data.writing():

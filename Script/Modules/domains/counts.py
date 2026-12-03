@@ -7,11 +7,12 @@ body.status（status）、inventory.items（inventory）与 body.manage（body_m
 """
 
 from collections.abc import Iterator, Mapping
-from types import MappingProxyType
 from typing import Any, cast
 
+from immutables import Map
+
 from Script.Core.num import Num
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.gameplay_resolution import working
 
 
@@ -44,39 +45,86 @@ class Table[V: Num](Mapping[int, V]):
         return str(key) in self._raw
 
 
+def _same_num(a: object, b: object) -> bool:
+    return type(a) is type(b) and a == b
+
+
 def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     """
-    数值表的一次操作，交回新表，old 不变。
-    add 给一项加 by，再先按给出的 max、后按给出的 min 夹住，表里没有这一项时报 KeyError。
-    set 把给出的各项换成新值，表里没有的项加在最后。drop 删掉给出的各项，表里没有的项跳过。replace 交回整张新表。
+    数值表的一次持久化局部更新，交回新表，old 不变；无实际变化时原样返回 old。
+    add 给一项加 by 并按 max、min 夹住，缺项报 KeyError；
+    set 更新给出各项；drop 删掉给出各项（缺项跳过）；replace 整表替换。
     Keyword arguments:
     old -- 当前的表
     op -- "add"、"set"、"drop" 或 "replace"，别的名字报 ValueError
-    operand -- add 时为 {"id", "by", 可选的 "max" 与 "min"}，set 与 replace 时为 {id的字符串: 新值}，
-    drop 时为 id的字符串的序列
+    operand -- 各操作对应的参数
     Return arguments:
-    JSON -- 新的表
+    JSON -- 新的持久化表或原表 old
     """
+    table = cast(Mapping[str, Num], old)
     if op == "replace":
-        return operand
-    values = cast(MappingProxyType[str, Num], old).copy()
+        if operand is old:
+            return old
+        target = cast(Mapping[str, Num], operand)
+        if len(table) == len(target) and all(
+            key in table and _same_num(table[key], val)
+            for key, val in target.items()
+        ):
+            return old
+        return kernel_state.frozen_data(cast(Mapping[str, core.JSON], target))
     if op == "set":
-        values.update(cast(Mapping[str, Num], operand))
-    elif op == "add":
+        updates = cast(Mapping[str, Num], operand)
+        if len(updates) == 1:
+            ((key, val),) = updates.items()
+            if key in table and _same_num(table[key], val):
+                return old
+            return kernel_state.map_set(
+                cast(Mapping[str, core.JSON], table), key, val
+            )
+        batch: kernel_state.MapBatch | None = None
+        for key, val in updates.items():
+            if key in table and _same_num(table[key], val):
+                continue
+            if batch is None:
+                batch = kernel_state.MapBatch(
+                    cast(Mapping[str, core.JSON], table)
+                )
+            batch[key] = val
+        return old if batch is None else batch.finish()
+    if op == "add":
         args = cast(Mapping[str, Num], operand)
         key = str(args["id"])
-        value = values[key] + args["by"]
+        prev = table[key]
+        value = prev + args["by"]
         if "max" in args:
             value = min(args["max"], value)
         if "min" in args:
             value = max(args["min"], value)
-        values[key] = value
-    elif op == "drop":
-        for key in cast(tuple[str, ...], operand):
-            values.pop(key, None)
-    else:
-        raise ValueError(f"no table op {op}")
-    return cast(core.JSON, values)
+        if _same_num(prev, value):
+            return old
+        return kernel_state.map_set(
+            cast(Mapping[str, core.JSON], table), key, value
+        )
+    if op == "drop":
+        keys = cast(tuple[str, ...], operand)
+        if len(keys) == 1:
+            key = keys[0]
+            if key not in table:
+                return old
+            return kernel_state.map_delete(
+                cast(Mapping[str, core.JSON], table), key
+            )
+        batch = None
+        for key in keys:
+            if key not in table:
+                continue
+            if batch is None:
+                batch = kernel_state.MapBatch(
+                    cast(Mapping[str, core.JSON], table)
+                )
+            batch.pop(key, None)
+        return old if batch is None else batch.finish()
+    raise ValueError(f"no table op {op}")
 
 
 def add_operand(
@@ -100,30 +148,36 @@ def add_operand(
     return operand
 
 
-def stored(table: Mapping[int, Num]) -> dict[str, Num]:
+def stored(table: Mapping[int, Num]) -> core.StateData:
     """
-    把键为 int 的表换成存下的形状
+    把键为 int 的表换成持久化映射形状；若传入 Table 底层已是 Map 则 O(1) 复用
     Keyword arguments:
     table -- id 到数值
     Return arguments:
-    dict -- id的字符串到数值，顺序不变
+    core.StateData -- id的字符串到数值的已校验持久化映射
     """
-    return {str(key): value for key, value in table.items()}
+    if isinstance(table, Table) and type(table._raw) is Map:
+        return kernel_state.frozen_data(
+            cast(Mapping[str, core.JSON], table._raw)
+        )
+    if not table:
+        return kernel_state.EMPTY_DATA
+    batch = kernel_state.MapBatch()
+    for key, value in table.items():
+        batch[str(key)] = value
+    return batch.finish()
 
 
 def record(who: str, key: str, op: str, operand: core.JSON) -> None:
     """
-    给数值表记一次操作，写进当前缓冲区。套用后表的键、顺序、值与值的类型都不变时不记（working.same）
+    给数值表记一次操作，写进当前缓冲区；fold 返回原表时由 working.change 短路跳过
     Keyword arguments:
     who -- 角色键
     key -- 表的键名
     op -- 操作名，见 fold
     operand -- 操作数，见 fold
     """
-    old = cast(Mapping[str, Num], working.get(who, key))
-    new = cast(Mapping[str, Num], fold(cast(core.JSON, old), op, operand))
-    if not working.same(old, new):
-        working.change(who, key, op, operand)
+    working.change(who, key, op, operand)
 
 
 def taken(loaded_dict: dict[str, Any], name: str) -> Iterator[tuple[int, Any]]:

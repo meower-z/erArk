@@ -26,8 +26,8 @@ from typing import Any
 
 from Script.Config import normal_config
 from Script.Design import game_time
-from Script.Kernel import core
-from Script.Modules.gameplay_resolution import derived_registry
+from Script.Kernel import core, state as kernel_state_mod
+from Script.Modules.gameplay_resolution import derived_registry, working
 from Script.Modules.save_load import index, upgrade
 
 LEGACY_FILE = "2"
@@ -131,7 +131,7 @@ def _frozen(value: object, tagged: bool) -> core.JSON:
 
 def _frozen_data(value: object, tagged: bool) -> core.StateData:
     """
-    json 读回的一张数据表冻结成持久化 Map，不是 dict 时报 TypeError
+    json 读回的一张数据表冻结成已校验持久化 Map，不是 dict 时报 TypeError
     Keyword arguments:
     value -- json 读回的 dict
     tagged -- 文件版本 1 起为真
@@ -140,10 +140,10 @@ def _frozen_data(value: object, tagged: bool) -> core.StateData:
     """
     if not isinstance(value, dict):
         raise TypeError(f"{value!r} is not a JSON object")
-    mut = core.EMPTY_DATA.mutate()
+    batch = kernel_state_mod.MapBatch()
     for k, v in value.items():
-        mut[k] = _frozen(v, tagged)
-    return mut.finish()
+        batch[k] = working.normalize_value(k, _frozen(v, tagged))
+    return batch.finish()
 
 
 def _encode_action(act: core.Action) -> dict[str, Any]:

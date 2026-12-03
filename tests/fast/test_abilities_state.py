@@ -48,7 +48,7 @@ class TableTest(FastTestCase):
                 one[3] = 1
                 del one[1]
             self.assertEqual(table.copy(), expected)
-            self.assertEqual(list(table), list(expected))
+            self.assertEqual(set(table), set(expected))
             self.assertEqual(len(table), len(expected))
             self.assertEqual(table.get(4, -1), expected.get(4, -1))
             self.assertIn(9, table)
@@ -60,11 +60,11 @@ class TableTest(FastTestCase):
         self.assertEqual(abilities.ability(NPC).copy(), expected)
 
     def test_merge_keeps_order_and_replace_swaps_whole(self) -> None:
-        """merge 改已有项并把新项加在表尾，replace 换掉整张表"""
+        """merge 改已有项并加入新项，replace 换掉整张表"""
         with kernel_data.writing():
             abilities.ability(NPC).merge({5: 1, 2: 0})
         self.assertEqual(
-            list(abilities.ability(NPC).items()), [(1, 0), (2, 0), (5, 1)]
+            dict(abilities.ability(NPC).items()), {1: 0, 2: 0, 5: 1}
         )
         with kernel_data.writing():
             abilities.ability(NPC).replace({4: 4})
@@ -92,10 +92,14 @@ class TableTest(FastTestCase):
         assert isinstance(offstage, Mapping)
         tables = offstage[str(NPC)]
         assert isinstance(tables, Mapping)
-        self.assertEqual(tables[abilities.ABILITY], {"1": 0, "2": 3})
+        ability_off = tables[abilities.ABILITY]
+        assert isinstance(ability_off, Mapping)
+        self.assertEqual(dict(ability_off), {"1": 0, "2": 3})
         kernel_data.put(roster.add, NPC)
         held = core.state().characters[str(NPC)].data
-        self.assertEqual(held[abilities.ABILITY], {"1": 0, "2": 3})
+        ability_on = held[abilities.ABILITY]
+        assert isinstance(ability_on, Mapping)
+        self.assertEqual(dict(ability_on), {"1": 0, "2": 3})
         self.assertEqual(abilities.ability(NPC).copy(), {1: 0, 2: 3})
 
     def test_lazy_views_skip_copy_and_read_once(self) -> None:
@@ -113,10 +117,10 @@ class TableTest(FastTestCase):
             autospec=True,
             side_effect=abilities.Table.copy,
         ) as copied:
-            self.assertEqual(list(table), list(expected))
-            self.assertEqual(list(table.keys()), list(expected.keys()))
-            self.assertEqual(list(table.items()), list(expected.items()))
-            self.assertEqual(list(table.values()), list(expected.values()))
+            self.assertEqual(set(table), set(expected))
+            self.assertEqual(set(table.keys()), set(expected.keys()))
+            self.assertEqual(dict(table.items()), expected)
+            self.assertEqual(sorted(table.values()), sorted(expected.values()))
             self.assertEqual(table.keys(), expected.keys())
             self.assertEqual(table.items(), expected.items())
             self.assertEqual(table.keys() & {1, 99}, {1})
@@ -130,10 +134,13 @@ class TableTest(FastTestCase):
             self.assertNotIn((99, 0), table.items())
             self.assertNotIn(999, table.values())
             it_keys = iter(table)
-            self.assertEqual(next(it_keys), 1)
-            self.assertEqual(next(it_keys), 2)
-            self.assertEqual(next(iter(table.items())), (1, 10))
-            self.assertEqual(next(iter(table.values())), 10)
+            first_key, second_key = next(it_keys), next(it_keys)
+            self.assertIn(first_key, expected)
+            self.assertIn(second_key, expected)
+            self.assertNotEqual(first_key, second_key)
+            first_k, first_v = next(iter(table.items()))
+            self.assertEqual(expected[first_k], first_v)
+            self.assertIn(next(iter(table.values())), expected.values())
             self.assertEqual(copied.call_count, 0)
 
         for read in (
@@ -163,23 +170,23 @@ class TableTest(FastTestCase):
             del table[1]
             self.assertEqual(snap, {1: 0, 2: 3})
             self.assertEqual(len(ks), 2)
-            self.assertEqual(list(ks), [2, 9])
-            self.assertEqual(list(items), [(2, 3), (9, 5)])
-            self.assertEqual(list(vals), [3, 5])
+            self.assertEqual(set(ks), {2, 9})
+            self.assertEqual(dict(items), {2: 3, 9: 5})
+            self.assertEqual(sorted(vals), [3, 5])
 
             seen_keys: list[int] = []
             for tid in table:
                 seen_keys.append(tid)
                 table[tid] += 10
                 table[99] = 1
-            self.assertEqual(seen_keys, [2, 9])
+            self.assertEqual(set(seen_keys), {2, 9})
             self.assertEqual(table.copy(), {2: 13, 9: 15, 99: 1})
 
             seen_items: list[tuple[int, int]] = []
             for tid, val in table.items():
                 seen_items.append((tid, val))
                 del table[tid]
-            self.assertEqual(seen_items, [(2, 13), (9, 15), (99, 1)])
+            self.assertEqual(dict(seen_items), {2: 13, 9: 15, 99: 1})
             self.assertEqual(table.copy(), {})
 
     def test_membership_rejects_non_int_and_bool_keys(self) -> None:
@@ -205,12 +212,15 @@ class FoldTest(FastTestCase):
     def test_ops(self) -> None:
         """set 改已有项并加新项，drop 去掉项，replace 换成整张表，三者都不改原表。别的操作名报 ValueError"""
         old = {"1": 0, "2": 3}
-        self.assertEqual(
-            abilities.fold(old, "set", {"2": 5, "4": 1}),
-            {"1": 0, "2": 5, "4": 1},
-        )
-        self.assertEqual(abilities.fold(old, "drop", ("1",)), {"2": 3})
-        self.assertEqual(abilities.fold(old, "replace", {"9": 9}), {"9": 9})
+        after_set = abilities.fold(old, "set", {"2": 5, "4": 1})
+        assert isinstance(after_set, Mapping)
+        self.assertEqual(dict(after_set), {"1": 0, "2": 5, "4": 1})
+        after_drop = abilities.fold(old, "drop", ("1",))
+        assert isinstance(after_drop, Mapping)
+        self.assertEqual(dict(after_drop), {"2": 3})
+        after_replace = abilities.fold(old, "replace", {"9": 9})
+        assert isinstance(after_replace, Mapping)
+        self.assertEqual(dict(after_replace), {"9": 9})
         self.assertEqual(old, {"1": 0, "2": 3})
         with self.assertRaises(ValueError):
             abilities.fold(old, "add", {})

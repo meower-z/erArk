@@ -15,10 +15,9 @@ from collections.abc import (
     MutableMapping,
     ValuesView,
 )
-from types import MappingProxyType
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.gameplay_resolution import working
 
 ABILITY = "abilities.ability"
@@ -40,40 +39,76 @@ GONE_TALENTS = (6, 7)
 """ Talent.csv 里没有的素质编号，adopt_old_save 从旧存档的素质表里去掉它们 """
 
 
+def _same_int(a: object, b: object) -> bool:
+    return type(a) is type(b) and a == b
+
+
 def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     """
-    规则的一次操作，交回新表，不改 old
+    规则的一次持久化局部更新，交回新表，不改 old；无实际变化时原样返回 old
     Keyword arguments:
     old -- 当前的表 {编号的字符串: 数值}
-    op -- 操作名。set 写入给出的各项，drop 去掉给出的编号（表里没有时报 KeyError），replace 换成给出的整张表。
-    别的名字报 ValueError
-    operand -- set 与 replace 时为 {编号的字符串: 数值}，drop 时为编号的字符串的序列
+    op -- "set"、"drop"（缺键报 KeyError）或 "replace"，别的名字报 ValueError
+    operand -- set 与 replace 时为 {编号的字符串: 数值}，drop 时为编号字符串序列
     Return arguments:
-    JSON -- 新的表
+    JSON -- 新的持久化表或原表 old
     """
+    table = cast(Mapping[str, int], old)
     if op == "replace":
-        return dict(cast(Mapping[str, int], operand))
-    table = cast(MappingProxyType[str, int], old).copy()
+        if operand is old:
+            return old
+        target = cast(Mapping[str, int], operand)
+        if len(table) == len(target) and all(
+            tid in table and _same_int(table[tid], val)
+            for tid, val in target.items()
+        ):
+            return old
+        return kernel_state.frozen_data(cast(Mapping[str, core.JSON], target))
     if op == "set":
-        table.update(cast(Mapping[str, int], operand))
-    elif op == "drop":
-        for tid in cast(tuple[str, ...], operand):
-            del table[tid]
-    else:
-        raise ValueError(f"abilities has no op {op}")
-    return table
+        updates = cast(Mapping[str, int], operand)
+        if len(updates) == 1:
+            ((tid, val),) = updates.items()
+            if tid in table and _same_int(table[tid], val):
+                return old
+            return kernel_state.map_set(
+                cast(Mapping[str, core.JSON], table), tid, val
+            )
+        batch: kernel_state.MapBatch | None = None
+        for tid, val in updates.items():
+            if tid in table and _same_int(table[tid], val):
+                continue
+            if batch is None:
+                batch = kernel_state.MapBatch(
+                    cast(Mapping[str, core.JSON], table)
+                )
+            batch[tid] = val
+        return old if batch is None else batch.finish()
+    if op == "drop":
+        tids = cast(tuple[str, ...], operand)
+        if not tids:
+            return old
+        if len(tids) == 1:
+            tid = tids[0]
+            if tid not in table:
+                raise KeyError(tid)
+            return kernel_state.map_delete(
+                cast(Mapping[str, core.JSON], table), tid
+            )
+        batch = kernel_state.MapBatch(cast(Mapping[str, core.JSON], table))
+        for tid in tids:
+            if tid not in batch:
+                raise KeyError(tid)
+            batch.pop(tid)
+        return batch.finish()
+    raise ValueError(f"abilities has no op {op}")
 
 
 def _apply(game: core.GameState, change: core.Change) -> core.GameState:
-    old = core.value(game, change.who, change.key)
-    ops = cast(tuple[core.JSON, ...], change.operand)
-    return core.with_value(
-        game, change.who, change.key, working.fold_all(change.key, old, ops)
-    )
+    return working.apply_folded(game, change)
 
 
 for _key in PICKLED.values():
-    working.register(_key, {}, fold)
+    working.register(_key, kernel_state.EMPTY_DATA, fold, direct_commit=True)
     core.rule(_key)(_apply)
 
 
@@ -173,8 +208,23 @@ class Table(MutableMapping[int, int]):
         Keyword arguments:
         values -- 编号到数值
         """
-        table = {str(tid): value for tid, value in values.items()}
-        working.change(self._who, self._key, "replace", table)
+        if isinstance(values, Table):
+            working.change(
+                self._who,
+                self._key,
+                "replace",
+                cast(core.JSON, values._raw()),
+            )
+            return
+        if not values:
+            working.change(
+                self._who, self._key, "replace", kernel_state.EMPTY_DATA
+            )
+            return
+        batch = kernel_state.MapBatch()
+        for tid, value in values.items():
+            batch[str(tid)] = value
+        working.change(self._who, self._key, "replace", batch.finish())
 
 
 class _KeysView(KeysView[int]):
@@ -306,19 +356,21 @@ def clear(cid: int) -> None:
     Keyword arguments:
     cid -- 角色id
     """
+    who = str(cid)
     for key in PICKLED.values():
-        Table(cid, key).replace({})
+        working.change(who, key, "replace", kernel_state.EMPTY_DATA)
 
 
 def copy_tables(old_cid: int, new_cid: int) -> None:
     """
-    把 old_cid 的四张表整张抄给 new_cid，在当前缓冲区记操作
+    把 old_cid 的四张持久化表引用直接抄给 new_cid，在当前缓冲区记操作
     Keyword arguments:
     old_cid -- 抄出的角色id
     new_cid -- 抄入的角色id
     """
+    src, dst = str(old_cid), str(new_cid)
     for key in PICKLED.values():
-        Table(new_cid, key).replace(Table(old_cid, key).copy())
+        working.change(dst, key, "replace", working.get(src, key))
 
 
 def carry(cids: list[int], game: core.GameState) -> dict[str, core.JSON]:

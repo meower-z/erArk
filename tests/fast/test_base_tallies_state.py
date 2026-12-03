@@ -136,7 +136,7 @@ class BaseTalliesStateTest(FastTestCase):
         fridge.add(fridge.MILK, 2, 5)
         fridge.add(fridge.URINE, 1, 10)
         self.assertEqual(
-            list(fridge.table(fridge.MILK).items()), [(2, 35), (1, 20)]
+            list(fridge.table(fridge.MILK).items()), [(1, 20), (2, 35)]
         )
         self.assertEqual(fridge.take(fridge.MILK, 2), 35)
         fridge.remap({1: 7})

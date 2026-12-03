@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from typing import Any, TypedDict, cast
 
 from Script.Core.num import Num
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import pickled
 
@@ -74,53 +74,76 @@ DEFAULT: Needs = {
 """ 角色没有 body.needs 时读到的值 """
 
 
+_DEFAULT_MAP = kernel_state.frozen_data(cast(Mapping[str, core.JSON], DEFAULT))
+""" 角色没有 body.needs 时读到的持久化映射默认值 """
+
+
+def _same_num(a: object, b: object) -> bool:
+    return type(a) is type(b) and a == b
+
+
 def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     """
-    一次操作。add 给 stat 加 by，再按给出的 max、min 夹住，值与类型同 min(x + by, max)、max(x + by, min)。
-    set 把给出的各项换成新值，别的项不变。
+    一次持久化局部更新；无实际变化时原样返回 old。
+    add 给 stat 加 by 并按 max、min 夹住；set 把给出各项换成新值。
     Keyword arguments:
     old -- 当前的需求
     op -- "add" 或 "set"，别的名字报 ValueError
-    operand -- add 时为 {"stat", "by", 可选的 "max" 与 "min"}，set 时为 {需求项: 新值}
+    operand -- add 时为 {"stat", "by", 可选 "max" 与 "min"}，set 时为 {需求项: 新值}
     Return arguments:
-    JSON -- 新的需求
+    JSON -- 新的需求或原表 old
     """
-    values = dict(cast(Mapping[str, Num], old))
+    table = cast(Mapping[str, Num], old)
     args = cast(Mapping[str, Num], operand)
     if op == "set":
-        values.update(args)
-    elif op == "add":
+        if len(args) == 1:
+            ((stat, val),) = args.items()
+            if stat in table and _same_num(table[stat], val):
+                return old
+            return kernel_state.map_set(
+                cast(Mapping[str, core.JSON], table), stat, val
+            )
+        batch: kernel_state.MapBatch | None = None
+        for stat, val in args.items():
+            if stat in table and _same_num(table[stat], val):
+                continue
+            if batch is None:
+                batch = kernel_state.MapBatch(
+                    cast(Mapping[str, core.JSON], table)
+                )
+            batch[stat] = val
+        return old if batch is None else batch.finish()
+    if op == "add":
         stat = str(args["stat"])
-        value = values[stat] + args["by"]
+        prev = table[stat]
+        value = prev + args["by"]
         if "max" in args:
             value = min(value, args["max"])
         if "min" in args:
             value = max(value, args["min"])
-        values[stat] = value
-    else:
-        raise ValueError(f"{KEY} has no op {op}")
-    return cast(core.JSON, values)
+        if _same_num(prev, value):
+            return old
+        return kernel_state.map_set(
+            cast(Mapping[str, core.JSON], table), stat, value
+        )
+    raise ValueError(f"{KEY} has no op {op}")
 
 
-working.register(KEY, cast(core.JSON, DEFAULT), fold)
-working.register(NOISE, {})
+working.register(KEY, _DEFAULT_MAP, fold, direct_commit=True)
+working.register(NOISE, kernel_state.EMPTY_DATA)
 
 
 @core.rule(KEY)
 def apply(game: core.GameState, change: core.Change) -> core.GameState:
     """
-    body.needs 的规则：用 working.fold_all 把 Change 带的一串操作依次套到角色当前的需求上
+    body.needs 的规则：经 working.apply_folded 直接提交折叠值或重放操作
     Keyword arguments:
     game -- 状态
-    change -- working.flush 给的 Change，operand 为 (操作名, 操作数) 的序列
+    change -- working.flush 给的 Change
     Return arguments:
     GameState -- 新状态
     """
-    old = core.value(game, change.who, KEY)
-    ops = cast(tuple[core.JSON, ...], change.operand)
-    return core.with_value(
-        game, change.who, KEY, working.fold_all(KEY, old, ops)
-    )
+    return working.apply_folded(game, change)
 
 
 def of(cid: int, game: core.GameState | None = None) -> Needs:
@@ -187,9 +210,15 @@ def note_woken(cid: int, by: int) -> None:
     cid -- 被吵醒的角色id
     by -- 产生动静的角色id
     """
-    woken = noise_woken()
-    if woken.get(cid) != by or cid not in woken:
-        _put_woken({**woken, cid: by})
+    stored = cast(Mapping[str, int], working.get(None, NOISE))
+    key = str(cid)
+    if key in stored and type(stored[key]) is type(by) and stored[key] == by:
+        return
+    working.put(
+        None,
+        NOISE,
+        kernel_state.map_set(cast(Mapping[str, core.JSON], stored), key, by),
+    )
 
 
 def take_woken(cid: int) -> int:
@@ -200,14 +229,27 @@ def take_woken(cid: int) -> int:
     Return arguments:
     int -- 产生动静的角色id
     """
-    woken = noise_woken()
-    by = woken.pop(cid)
-    _put_woken(woken)
+    stored = cast(Mapping[str, int], working.get(None, NOISE))
+    key = str(cid)
+    if key not in stored:
+        raise KeyError(cid)
+    by = stored[key]
+    working.put(
+        None,
+        NOISE,
+        kernel_state.map_delete(cast(Mapping[str, core.JSON], stored), key),
+    )
     return by
 
 
 def _put_woken(woken: Mapping[int, int]) -> None:
-    working.put(None, NOISE, {str(cid): by for cid, by in woken.items()})
+    if not woken:
+        working.put(None, NOISE, kernel_state.EMPTY_DATA)
+        return
+    batch = kernel_state.MapBatch()
+    for cid, by in woken.items():
+        batch[str(cid)] = by
+    working.put(None, NOISE, batch.finish())
 
 
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:

@@ -6,6 +6,7 @@
 结果在界以内、正好在界上、越过界，fold 都与直接写的值相等、类型相同。set 只换给出的项，没有的操作名报错。
 """
 
+from collections.abc import Mapping
 from fractions import Fraction
 from typing import cast
 
@@ -47,7 +48,7 @@ def added(x: Num, by: Num, **bounds: Num) -> Num:
     new = needs.fold(
         needs_with(tired=x), "add", {"stat": "tired", "by": by, **bounds}
     )
-    assert isinstance(new, dict)
+    assert isinstance(new, Mapping)
     value = new["tired"]
     assert isinstance(value, (int, Fraction))
     return value
@@ -89,8 +90,9 @@ class NeedsFoldTest(FastTestCase):
         new = needs.fold(
             needs_with(milk=Fraction(37, 8)), "set", {"hunger": 0, "tired": 0}
         )
+        assert isinstance(new, Mapping)
         self.assertEqual(
-            new,
+            dict(new),
             {**needs.DEFAULT, "hunger": 0, "milk": Fraction(37, 8)},
         )
 

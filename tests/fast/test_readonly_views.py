@@ -315,18 +315,19 @@ class DomainViewTest(FastTestCase):
                         abilities.experience(1).__setitem__, exp_id, start
                     )
                 with working.based_on(core.state()) as buffer:
+                    before_rev = working.revision(abilities.EXPERIENCE)[2][0]
                     common_default.base_chara_experience_common_settle(
                         1, exp_id, delta
                     )
                     got = abilities.experience(1)[exp_id]
-                ops = [
-                    op
-                    for op in buffer.carried()
-                    if isinstance(op, Mapping)
-                    and op.get("key") == abilities.EXPERIENCE
-                ]
+                    writes = (
+                        working.revision(abilities.EXPERIENCE)[2][0]
+                        - before_rev
+                    )
+                    effects = buffer.effects()
                 self.assertEqual(got, end)
-                self.assertEqual(len(ops), 1)
+                self.assertEqual(writes, 1)
+                self.assertEqual(len(effects), 1)
 
     def test_bulk_locker_steal_writes_collection_once(self) -> None:
         """批量偷取多名干员浴场衣柜内裤时只调用一次 player_collection.put，并按顺序追加到各干员收藏列表"""

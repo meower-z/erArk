@@ -9,7 +9,7 @@
 from collections.abc import Collection, Mapping
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import counts
 from Script.Modules.gameplay_resolution import working
 
@@ -18,7 +18,7 @@ KEY = "body.manage"
 PICKLED = "body_manage"
 """ 版本 19 之前的存档里，角色对象上身体管理的属性名 """
 
-working.register(KEY, {})
+working.register(KEY, kernel_state.EMPTY_DATA)
 
 
 def of(cid: int, game: core.GameState | None = None) -> counts.Table[int]:
@@ -37,28 +37,34 @@ def of(cid: int, game: core.GameState | None = None) -> counts.Table[int]:
 
 def replace(cid: int, table: Mapping[int, int]) -> None:
     """
-    把角色的身体管理整个换成 table，写进当前缓冲区。键、顺序、值与值的类型都没变时不写
+    把角色的身体管理整个换成 table，写进当前缓冲区。键、值与值的类型都没变时不写
     Keyword arguments:
     cid -- 角色id
     table -- 要求id到值
     """
     new = counts.stored(table)
     old = cast(Mapping[str, int], working.get(str(cid), KEY))
-    if not working.same(old, new):
-        working.put(str(cid), KEY, cast(core.JSON, new))
+    if old is not new and not working.same(old, new):
+        working.put(str(cid), KEY, new)
 
 
 def set(cid: int, manage_id: int, value: int) -> None:
     """
-    把一项身体管理换成 value，写进当前缓冲区。没有这一项时加在最后
+    把一项身体管理换成 value，写进当前缓冲区
     Keyword arguments:
     cid -- 角色id
     manage_id -- 要求id
     value -- 新值
     """
-    table = dict(of(cid))
-    table[manage_id] = value
-    replace(cid, table)
+    old = cast(Mapping[str, int], working.get(str(cid), KEY))
+    key = str(manage_id)
+    if key in old and type(old[key]) is type(value) and old[key] == value:
+        return
+    working.put(
+        str(cid),
+        KEY,
+        kernel_state.map_set(cast(Mapping[str, core.JSON], old), key, value),
+    )
 
 
 def clear(cid: int, ids: Collection[int]) -> None:
@@ -68,8 +74,18 @@ def clear(cid: int, ids: Collection[int]) -> None:
     cid -- 角色id
     ids -- 要求id
     """
-    table = {k: 0 if k in ids and v else v for k, v in of(cid).items()}
-    replace(cid, table)
+    old = cast(Mapping[str, int], working.get(str(cid), KEY))
+    batch: kernel_state.MapBatch | None = None
+    for mid in ids:
+        key = str(mid)
+        if key in old and old[key]:
+            if batch is None:
+                batch = kernel_state.MapBatch(
+                    cast(Mapping[str, core.JSON], old)
+                )
+            batch[key] = 0
+    if batch is not None:
+        working.put(str(cid), KEY, batch.finish())
 
 
 def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
