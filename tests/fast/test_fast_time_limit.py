@@ -2,9 +2,10 @@
 """
 快速层单测试 1 秒耗时上限的单元测试
 ====================================
-把仓库真实的 tests/conftest.py 与 tests/fast_time_limit.py 复制到临时工作区，
-用轻量 pytest 子进程验证耗时上限、阶段拆分、失败保真、目录隔离、coverage
-采样暂缓默认上限，以及子进程编码与参数隔离。
+把仓库真实的 tests/conftest.py、tests/fast/conftest.py 与
+tests/fast/time_limit.py 复制到临时工作区，用轻量 pytest 子进程验证耗时上限、
+阶段拆分、失败保真、目录隔离、pytest 原生 subtests、coverage 采样暂缓默认上限，
+以及子进程编码与参数隔离。
 """
 
 import os
@@ -13,7 +14,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tests import fast_time_limit
+from tests.fast import time_limit
 from tests.fast.base import FastTestCase
 from tests.fast.pytest_workspace import (
     COV_START_HEADER,
@@ -233,11 +234,11 @@ class FastTimeLimitTest(FastTestCase):
         """coverage 采样期间未显式设置上限时暂缓超时判定，避免采样开销导致误报。"""
         src = (
             COV_START_HEADER
-            + "from tests import conftest, fast_time_limit\n"
+            + "from tests.fast import conftest, time_limit\n"
             + "def test_under_cov(request):\n"
-            + "    assert fast_time_limit.coverage_tracing_active()\n"
+            + "    assert time_limit.coverage_tracing_active()\n"
             + "    request.config.stash[conftest.LIMIT_KEY] = (\n"
-            + "        fast_time_limit.LimitConfig(0.02, explicit=False)\n"
+            + "        time_limit.LimitConfig(0.02, explicit=False)\n"
             + "    )\n"
             + "    time.sleep(0.045)\n"
         )
@@ -266,14 +267,14 @@ class FastTimeLimitTest(FastTestCase):
         self.assertGreater(extract_breakdown(out)["call"], 0.02)
 
     def test_default_limit_and_invalid_env_rejected(self) -> None:
-        """默认上限严格为 1.0 秒，非法环境变量值由 parse_limit 与 pytest 配置阶段拒绝。"""
-        self.assertEqual(fast_time_limit.DEFAULT_LIMIT_SECONDS, 1.0)
-        self.assertEqual(fast_time_limit.parse_limit(None), 1.0)
-        self.assertEqual(fast_time_limit.parse_limit("  "), 1.0)
-        self.assertEqual(fast_time_limit.parse_limit("0.25"), 0.25)
+        """默认上限严格为 1.0 秒，非法环境变量值由 parse_limit 与快速层配置阶段拒绝。"""
+        self.assertEqual(time_limit.DEFAULT_LIMIT_SECONDS, 1.0)
+        self.assertEqual(time_limit.parse_limit(None), 1.0)
+        self.assertEqual(time_limit.parse_limit("  "), 1.0)
+        self.assertEqual(time_limit.parse_limit("0.25"), 0.25)
         for bad in ("0", "-0.5", "nan", "inf", "abc"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                fast_time_limit.parse_limit(bad)
+                time_limit.parse_limit(bad)
         src = (
             "import unittest\nclass BadEnvCase(unittest.TestCase):\n"
             "    def test_noop(self): self.assertTrue(True)\n"
@@ -284,4 +285,108 @@ class FastTimeLimitTest(FastTestCase):
             limit="0",
         )
         self.assertEqual(code, 4, out)
-        self.assertIn(fast_time_limit.LIMIT_ENV, out)
+        self.assertIn(time_limit.LIMIT_ENV, out)
+
+    def test_clocked_records_phase_normally_and_on_error(self) -> None:
+        """clocked 在正常返回与抛错时都只写入对应阶段耗时，不改动其他字段。"""
+        timing = time_limit.ItemTiming()
+        with mock.patch.object(
+            time_limit.time, "perf_counter", side_effect=[1.0, 1.25, 2.0, 2.75]
+        ):
+            with time_limit.clocked(timing, "setup"):
+                pass
+            with (
+                self.assertRaisesRegex(RuntimeError, "boom"),
+                time_limit.clocked(timing, "call"),
+            ):
+                raise RuntimeError("boom")
+        self.assertAlmostEqual(timing.setup, 0.25)
+        self.assertAlmostEqual(timing.call, 0.75)
+        self.assertEqual(timing.teardown, 0.0)
+        self.assertAlmostEqual(timing.total, 1.0)
+
+    def test_invalid_env_ignored_outside_fast_dir(self) -> None:
+        """仅运行 tests/fast 以外的目录时，非法耗时上限不报错且不导入 tests.fast。"""
+        src = (
+            "import sys, unittest\nclass OutCase(unittest.TestCase):\n"
+            "    def test_out(self):\n"
+            '        self.assertNotIn("tests.fast", sys.modules)\n'
+        )
+        code, out, root = self.run_synthetic(
+            {"tests/other/test_outside.py": src},
+            ["-q", "tests/other/test_outside.py"],
+            limit="abc",
+        )
+        self.assertEqual(code, 0, out)
+        self.assertFalse((root / "boot.log").exists())
+
+    def _native_subtest_src(self, teardown_body: str) -> str:
+        """
+        构造同时在 call 与 fixture teardown 使用 pytest 原生 subtests 的慢测源码。
+        Keyword arguments:
+        teardown_body -- str，fixture teardown 中 subtests.test 块内的执行语句
+        Return arguments:
+        str -- 合成测试模块的 Python 源码文本
+        """
+        return (
+            "import time, pytest\n"
+            "@pytest.fixture\n"
+            "def late(subtests):\n"
+            "    yield\n"
+            "    with subtests.test(msg='teardown-sub'):\n"
+            f"        {teardown_body}\n"
+            "def test_slow_call(late, subtests):\n"
+            "    with subtests.test(msg='call-sub'):\n"
+            "        pass\n"
+            "    time.sleep(0.065)\n"
+        )
+
+    def test_native_subtests_in_teardown_keep_call_duration(self) -> None:
+        """fixture teardown 中的 pytest 原生 subtests 不会覆写 call 耗时，超限仍报超时。"""
+        code, out, _ = self.run_synthetic(
+            {"tests/fast/test_native.py": self._native_subtest_src("pass")},
+            ["-v", "-rfEs", "--rootdir=.", "tests/fast/test_native.py"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertGreater(extract_breakdown(out)["call"], 0.05)
+
+    def test_native_subtests_failure_in_teardown_not_masked(self) -> None:
+        """fixture teardown 中原生 subtests 失败时保留真实失败，不追加超时错误。"""
+        src = self._native_subtest_src("assert 1 == 2, 'REAL_NATIVE_SUB'")
+        code, out, _ = self.run_synthetic(
+            {"tests/fast/test_native_fail.py": src},
+            ["-v", "-rfEs", "--rootdir=.", "tests/fast/test_native_fail.py"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("REAL_NATIVE_SUB", out)
+        self.assertNotIn("快速层测试超时", out)
+
+    def test_mixed_directory_enforces_cap_only_in_fast_dir(self) -> None:
+        """混合目录同时跑快速层与外部慢测时，仅快速层超限失败，外部慢测照常通过。"""
+        files = {
+            "tests/fast/test_slow_fast.py": (
+                "import time, unittest\nclass SlowFast(unittest.TestCase):\n"
+                "    def test_slow_in_fast(self): time.sleep(0.065)\n"
+            ),
+            "tests/other/test_slow_outside.py": (
+                "import time, unittest\nclass SlowOut(unittest.TestCase):\n"
+                "    def test_slow_outside(self): time.sleep(0.065)\n"
+            ),
+        }
+        code, out, _ = self.run_synthetic(
+            files,
+            [
+                "-v",
+                "-rfEs",
+                "--rootdir=.",
+                "tests/fast/test_slow_fast.py",
+                "tests/other/test_slow_outside.py",
+            ],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("SlowOut::test_slow_outside PASSED", out)
+        self.assertIn(
+            "ERROR tests/fast/test_slow_fast.py::SlowFast::test_slow_in_fast",
+            out,
+        )
+        self.assertGreater(extract_breakdown(out)["call"], 0.05)

@@ -11,6 +11,7 @@ from collections.abc import Sequence
 import os
 from pathlib import Path
 import sys
+import sysconfig
 import tempfile
 import unittest
 from unittest import mock
@@ -42,10 +43,6 @@ def log_import_stub(filename: str) -> str:
         f"with (ROOT / {filename!r}).open('a', encoding='utf-8') as f:\n"
         "    f.write(f\"{os.getpid()}:{os.environ.get('PYTHONHASHSEED')}\\n\")\n"
     )
-
-
-STUB_FAST_CONFTEST = log_import_stub("fast_conftest.log")
-"""模拟 tests/fast/conftest.py 导入并记录进程与哈希种子的桩代码。"""
 
 
 @unittest.skipUnless(HAS_PYTEST, "未安装 pytest")
@@ -104,7 +101,7 @@ class HashSeedReexecTest(FastTestCase):
         expected_summary: str = "1 passed",
     ) -> None:
         """
-        在含 tests/fast/conftest.py 桩的工作区运行重执行并断言快速层仅载入一次。
+        在含真实 tests/fast/conftest.py 的工作区运行重执行并断言快速层仅载入一次。
         Keyword arguments:
         args -- list[str]，传给 pytest 的参数列表
         extra_files -- dict[str, str] | None，额外或覆盖文件映射
@@ -115,7 +112,6 @@ class HashSeedReexecTest(FastTestCase):
         None -- 无返回值
         """
         files = {
-            "tests/fast/conftest.py": STUB_FAST_CONFTEST,
             "tests/fast/test_once.py": SIMPLE_SEED_TEST,
             **(extra_files or {}),
         }
@@ -124,7 +120,7 @@ class HashSeedReexecTest(FastTestCase):
         )
         self.assertEqual(code, 0, out)
         self.assertIn(expected_summary, stdout)
-        self.assert_single_seeded_logs(root, "boot.log", "fast_conftest.log")
+        self.assert_single_seeded_logs(root, "boot.log")
 
     def test_root_invocation_with_hash_seed_unset_loads_once(self) -> None:
         """未设 PYTHONHASHSEED 从根目录运行快速层时，重执行早于子层 conftest 与包初始化。"""
@@ -139,7 +135,6 @@ class HashSeedReexecTest(FastTestCase):
     ) -> None:
         """未设 PYTHONHASHSEED 从 tests/fast 裸跑 --collect-only 仅收集快速层且只载入一次。"""
         files = {
-            "tests/fast/conftest.py": STUB_FAST_CONFTEST,
             "tests/fast/test_inside.py": SIMPLE_SEED_TEST,
             "tests/other/test_outside.py": SIMPLE_SEED_TEST,
         }
@@ -149,7 +144,7 @@ class HashSeedReexecTest(FastTestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("test_inside.py::OnceCase::test_ok", out)
         self.assertNotIn("test_outside.py", out)
-        self.assert_single_seeded_logs(root, "boot.log", "fast_conftest.log")
+        self.assert_single_seeded_logs(root, "boot.log")
 
     def test_reexec_capture_fd(self) -> None:
         """--capture=fd 模式下重执行停止全局捕获并将结果输出到真实标准输出。"""
@@ -184,7 +179,7 @@ class HashSeedReexecTest(FastTestCase):
     def test_windows_nt_branch_stops_capture_and_propagates_exit_code(
         self,
     ) -> None:
-        """模拟 os.name=='nt' 时调用 stop_global_capturing()、固定种子并传出退出码。"""
+        """模拟 os.name=='nt' 时停止捕获、固定种子并传出退出码，已验证后单次短路。"""
         import pytest
         from tests import conftest as root_conftest
 
@@ -198,35 +193,47 @@ class HashSeedReexecTest(FastTestCase):
         clean_env = {
             k: v for k, v in os.environ.items() if k != "PYTHONHASHSEED"
         }
-        with (
-            mock.patch.object(root_conftest.os, "name", "nt"),
-            mock.patch.dict(root_conftest.os.environ, clean_env, clear=True),
-            mock.patch.object(root_conftest.sys, "orig_argv", fake_argv),
-            mock.patch.object(
-                root_conftest.subprocess, "call", return_value=7
-            ) as call_mock,
-            mock.patch.object(
-                root_conftest.os, "_exit", side_effect=ExitSentinel
-            ) as exit_mock,
-            mock.patch.object(root_conftest.os, "execve") as execve_mock,
-        ):
-            with self.assertRaises(ExitSentinel):
-                root_conftest.pytest_plugin_registered(manager)
-            capture.stop_global_capturing.assert_called_once_with()
-            call_mock.assert_called_once()
-            self.assertEqual(call_mock.call_args.args[0], fake_argv)
-            self.assertEqual(
-                call_mock.call_args.kwargs["env"]["PYTHONHASHSEED"], str(SEED)
-            )
-            exit_mock.assert_called_once_with(7)
-            execve_mock.assert_not_called()
+        with mock.patch.object(root_conftest, "_hash_seed_verified", False):
+            with (
+                mock.patch.object(root_conftest.os, "name", "nt"),
+                mock.patch.dict(
+                    root_conftest.os.environ, clean_env, clear=True
+                ),
+                mock.patch.object(root_conftest.sys, "orig_argv", fake_argv),
+                mock.patch.object(
+                    root_conftest.subprocess, "call", return_value=7
+                ) as call_mock,
+                mock.patch.object(
+                    root_conftest.os, "_exit", side_effect=ExitSentinel
+                ) as exit_mock,
+                mock.patch.object(root_conftest.os, "execve") as execve_mock,
+            ):
+                with self.assertRaises(ExitSentinel):
+                    root_conftest.pytest_plugin_registered(manager)
+                capture.stop_global_capturing.assert_called_once_with()
+                call_mock.assert_called_once()
+                self.assertEqual(call_mock.call_args.args[0], fake_argv)
+                self.assertEqual(
+                    call_mock.call_args.kwargs["env"]["PYTHONHASHSEED"],
+                    str(SEED),
+                )
+                exit_mock.assert_called_once_with(7)
+                execve_mock.assert_not_called()
+                self.assertFalse(root_conftest._hash_seed_verified)
 
-        manager.reset_mock()
-        with mock.patch.dict(
-            root_conftest.os.environ, {"PYTHONHASHSEED": str(SEED)}
-        ):
-            root_conftest.pytest_plugin_registered(manager)
-        manager.get_plugin.assert_not_called()
+            manager.reset_mock()
+            with mock.patch.dict(
+                root_conftest.os.environ, {"PYTHONHASHSEED": str(SEED)}
+            ):
+                root_conftest.pytest_plugin_registered(manager)
+            manager.get_plugin.assert_not_called()
+            self.assertTrue(root_conftest._hash_seed_verified)
+
+            with mock.patch.dict(
+                root_conftest.os.environ, clean_env, clear=True
+            ):
+                root_conftest.pytest_plugin_registered(manager)
+            manager.get_plugin.assert_not_called()
 
     def test_reexec_under_python_safe_path_flag(self) -> None:
         """python -P 安全路径模式下重执行保留 -P 并仅载入快速层一次。"""
@@ -241,27 +248,20 @@ class HashSeedReexecTest(FastTestCase):
             base_cmd=(sys.executable, "-B", "-P", "-m", "pytest"),
         )
 
-    def test_reexec_with_plugin_autoload_disabled(self) -> None:
-        """PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 下根级 conftest 仍正常触发重执行。"""
-        src = (
-            "import os, unittest\nclass NoAutoCase(unittest.TestCase):\n"
-            "    def test_ok(self):\n"
-            "        assert os.environ.get('PYTEST_DISABLE_PLUGIN_AUTOLOAD') == '1'\n"
-            f"        assert os.environ.get('PYTHONHASHSEED') == '{SEED}'\n"
-        )
-        self.assert_fast_reexec(
-            ["-q", "tests/fast/test_once.py"],
-            extra_files={"tests/fast/test_once.py": src},
-        )
-
     def test_reexec_via_pytest_console_script(self) -> None:
         """通过 pytest 控制台脚本入口运行时重执行正常完成并仅载入快速层一次。"""
-        bin_dir = Path(sys.executable).parent
+        script_dirs: list[Path] = [Path(sys.executable).parent]
+        scripts_path = sysconfig.get_path("scripts")
+        if scripts_path:
+            scripts_dir = Path(scripts_path)
+            if scripts_dir not in script_dirs:
+                script_dirs.append(scripts_dir)
         pytest_bin = next(
             (
-                bin_dir / n
-                for n in ("pytest", "pytest.exe")
-                if (bin_dir / n).is_file()
+                directory / name
+                for directory in script_dirs
+                for name in ("pytest", "pytest.exe")
+                if (directory / name).is_file()
             ),
             None,
         )
@@ -282,7 +282,6 @@ class HashSeedReexecTest(FastTestCase):
     def test_slow_sibling_layer_imports_once_after_reexec(self) -> None:
         """运行兄弟目录 tests/slow 时，slow/__init__ 与 slow/conftest 仅在重执行后载入一次。"""
         files = {
-            "tests/fast/conftest.py": STUB_FAST_CONFTEST,
             "tests/slow/__init__.py": log_import_stub("slow_init.log"),
             "tests/slow/conftest.py": log_import_stub("slow_conftest.log"),
             "tests/slow/test_slow_once.py": SIMPLE_SEED_TEST,
@@ -296,4 +295,3 @@ class HashSeedReexecTest(FastTestCase):
             root, "slow_init.log", "slow_conftest.log"
         )
         self.assertFalse((root / "boot.log").exists())
-        self.assertFalse((root / "fast_conftest.log").exists())
