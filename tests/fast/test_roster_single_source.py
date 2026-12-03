@@ -222,7 +222,7 @@ class RosterSaveMigrationTest(FastTestCase):
         kernel_data.put(roster.discard, 2)
         save_handle.establish_save(self.SLOT)
         saved_doc = index.document(self.SLOT)
-        self.assertEqual((saved_doc["version"], upgrade.CURRENT), (31, 31))
+        self.assertEqual((saved_doc["version"], upgrade.CURRENT), (32, 32))
         self.assertNotIn("roster.active", saved_doc["data"])
 
         def make_drifted_v30(payload: dict[str, Any]) -> None:

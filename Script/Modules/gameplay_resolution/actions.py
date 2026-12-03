@@ -105,13 +105,15 @@ def _target_left_for(game: core.GameState, who: str) -> str | None:
     if who == PLAYER:
         return None
     act = game.characters[who].action
-    if not core.has_end(act):
+    if (
+        not core.has_end(act)
+        or act.status is not core.ActionStatus.IN_PROGRESS
+        or act.end_time <= game.clock
+    ):
         return None
     from Script.Design import character_behavior
 
     if not character_behavior.target_left(int(who), game):
-        return None
-    if act.start + act.duration <= game.clock:
         return None
     if not time_hooks.clock_settled(game):
         return None
@@ -209,8 +211,8 @@ def _idle(act: core.Action) -> core.Action:
 
 def drifted() -> list[int]:
     """
-    行为还在进行（有结束函数且还没结束）的角色里，activity.behavior 的开始或分钟数与 GameState 里的行动不一致的角色。
-    行为已结束、等着收尾或选下一个行动的角色不比：收尾换掉了 activity.behavior，打断改短了 GameState 里的行动
+    行为还在进行（有结束函数且为进行中、未到结束时刻）的角色里，activity.behavior 的开始或分钟数与
+    GameState 里的行动不一致的角色。已结束、被打断或已收尾的行动不比
     Return arguments:
     list -- 角色id
     """
@@ -218,7 +220,11 @@ def drifted() -> list[int]:
     found = []
     for who, c in game.characters.items():
         act = c.action
-        if not core.has_end(act) or act.start + act.duration <= game.clock:
+        if (
+            not core.has_end(act)
+            or act.status is not core.ActionStatus.IN_PROGRESS
+            or act.end_time <= game.clock
+        ):
             continue
         behavior = activity.behavior(int(who))
         if (

@@ -51,6 +51,7 @@ from Script.Kernel.state import (
     EMPTY_DATA as EMPTY_DATA,
     JSON as JSON,
     Action as Action,
+    ActionStatus as ActionStatus,
     Character as Character,
     Characters as Characters,
     Data as Data,
@@ -433,6 +434,8 @@ def start_action(act: Action) -> Effects:
     """
     if act.action_id not in _actions:
         raise RuntimeError(f"{act.action_id} is not a registered action")
+    if act.status is not ActionStatus.IN_PROGRESS:
+        raise RuntimeError(f"{act.action_id} cannot start with {act.status}")
     act = _frozen_action(replace(act, start=_context.state.clock))
     _set_action(act.who, act)
     return cast(Effects, _send(act.action_id, (act,)))
@@ -443,7 +446,7 @@ def end_action(act: Action) -> Effects:
     """
     钩子点 kernel.EndAction：行动结束时调用这个行动登记的结束函数，插件可以在这里钩住所有行动的结束
     Keyword arguments:
-    act -- 结束的行动，被打断时 duration 已缩短到打断的分钟
+    act -- 结束的行动，status 为 FINISHED 或 INTERRUPTED，保留原 duration
     Return arguments:
     Effects -- 结束函数返回的效果
     """
@@ -713,18 +716,9 @@ def _fire_event() -> bool:
 
 def _step() -> None:
     """
-    One step settles one thing at instant(), the first that applies of:
-    1. an Event whose trigger returns data (asked in registration order; no
-       order is promised between Events true at once);
-    2. else the end of the earliest char_key whose action has run out and
-       registered an action_end (runs end_action, closes to 0-minute Idle,
-       applies its effects);
-    3. else the earliest char_key whose action has run out, which picks and
-       starts in this same step;
-    4. else TimeElapse to the earliest scheduled action end.
-    Events come first in every step; more than CYCLE_LIMIT Event or end steps
-    without a pick or elapse raise EventCycle. Ties break strictly by
-    lexicographical order on char_key.
+    每步按序结算一项：1) 成立的事件；2) 最早需收尾的角色（跑 end_action 并标记 end_settled）；
+    3) 最早可行动的角色（选并开始新行动）；4) TimeElapse 到最早未收尾行动的 end_time。
+    平手按角色键字典序，连续事件/收尾超过 CYCLE_LIMIT 抛 EventCycle。
     """
     _context.phase = "settle"
     if _fire_event() or _end_one():
@@ -759,9 +753,11 @@ def _end_one() -> bool:
     ready_who = _context.scheduler.peek_ready_end(game, _ends)
     if ready_who is None:
         return False
-    ready_act = game.characters[ready_who].action
-    effects = _resolve(end_action, ready_act)
-    _set_action(ready_who, Action(ready_who, idle.name, None, game.clock, 0))
+    act = game.characters[ready_who].action
+    if act.status is not ActionStatus.INTERRUPTED:
+        act = replace(act, status=ActionStatus.FINISHED)
+    effects = _resolve(end_action, act)
+    _set_action(ready_who, replace(act, end_settled=True))
     _loop_calls(apply_effects, effects)
     return True
 

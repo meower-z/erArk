@@ -55,7 +55,7 @@ def npc_view(game_state: "core.GameState") -> dict:
         who: (
             c.action.action_id,
             c.action.action_data,
-            c.action.start + c.action.duration,
+            c.action.end_time,
             c.data,
         )
         for who, c in game_state.characters.items()
@@ -102,7 +102,7 @@ class SaveLoadKernelStateTest(SlowTestCase):
         self.assertEqual(game_time.now(), saved_time)
         self.assertEqual(npc_view(resumed), npc_view(saved))
         player = resumed.characters[PLAYER].action
-        self.assertEqual(player.start + player.duration, resumed.clock)
+        self.assertEqual(player.end_time, resumed.clock)
 
     def test_open_keys_load_and_each_end_runs_once(self) -> None:
         """
@@ -239,14 +239,22 @@ class SaveLoadKernelStateTest(SlowTestCase):
         save_handle = game("Script.Core.save_handle")
         see_instruct_panel = game("Script.UI.Panel.see_instruct_panel")
         world = game("tests.world")
-        saves: list[tuple[str, str, int, int]] = []
+        intent = game("Script.Modules.gameplay_resolution.intent")
+        saves: list[tuple[str, str, int, object, bool, int]] = []
 
         def record(save_id: str) -> None:
-            """记下存档id，与那一刻玩家的内核行动的行动id、时长和时钟"""
+            """记下存档id，与那一刻玩家的内核行动的行动id、时长、状态、收尾标记和时钟"""
             game_state = core.state()
             act = game_state.characters[PLAYER].action
             saves.append(
-                (save_id, act.action_id, act.duration, game_state.clock)
+                (
+                    save_id,
+                    act.action_id,
+                    act.duration,
+                    act.status,
+                    act.end_settled,
+                    game_state.clock,
+                )
             )
 
         slept_at = core.state().clock
@@ -262,8 +270,15 @@ class SaveLoadKernelStateTest(SlowTestCase):
             self.assertEqual(len(saves), 1, saves)
             self.assertEqual(
                 saves[0],
-                ("auto", core.idle.name, 0, slept_at + 60),
-                "睡觉收尾之后、玩家选行动时存档：玩家的行动已换成 0 分钟的 kernel.Idle",
+                (
+                    "auto",
+                    intent.KIND_PREFIX + "sleep",
+                    60,
+                    core.ActionStatus.FINISHED,
+                    True,
+                    slept_at + 60,
+                ),
+                "睡觉收尾之后、玩家选行动时存档：玩家保留已收尾的睡觉行动记录",
             )
             self.assertEqual(slept_at + 60, core.state().clock, "存档时已睡醒")
             self.wait()

@@ -104,10 +104,11 @@ class ActionScheduler:
         versions: dict[str, int] = {}
         for who, character in game.characters.items():
             act = character.action
-            end_time = act.start + act.duration
             versions[who] = 1
-            if end_time > clock:
-                future.append((end_time, who, 1))
+            if act.end_settled:
+                ready_pick.append((who, 1))
+            elif act.end_time > clock:
+                future.append((act.end_time, who, 1))
             elif act.action_id in ends:
                 ready_end.append((who, 1))
             else:
@@ -143,9 +144,10 @@ class ActionScheduler:
         ver = self._seq + 1
         self._seq = ver
         self._versions[who] = ver
-        end_time = act.start + act.duration
-        if end_time > self._clock:
-            heappush(self._future, (end_time, who, ver))
+        if act.end_settled:
+            heappush(self._ready_pick, (who, ver))
+        elif act.end_time > self._clock:
+            heappush(self._future, (act.end_time, who, ver))
         elif act.action_id in ends:
             heappush(self._ready_end, (who, ver))
         else:
@@ -269,7 +271,7 @@ class ActionScheduler:
             if versions.get(who) != ver:
                 continue
             act = chars[who].action
-            if act.action_id in ends:
+            if not act.end_settled and act.action_id in ends:
                 heappush(ready_end, (who, ver))
             else:
                 heappush(ready_pick, (who, ver))

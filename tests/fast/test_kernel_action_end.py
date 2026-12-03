@@ -3,8 +3,8 @@
 行动的结束函数（core.action_end）与事件、收尾的循环上限
 ======================================================
 
-- 登记了结束函数的行动用完时间后，内核在这一分钟的事件之后、选行动之前运行它一次，交给它结束时的行动；
-  之后角色拿着 0 分钟的 kernel.Idle，下一步选行动。被打断的行动在打断的那一分钟收尾。
+- 登记了结束函数的行动用完时间后，内核在这一分钟的事件之后、选行动之前运行它一次，交给它已定格状态的行动；
+  之后角色保留该已收尾行动（end_settled=True），下一步选行动。被打断的行动保留原 duration，在打断分钟收尾。
 - 没有结束函数的 0 分钟行动不收尾：同一分钟里先结算事件，再由角色接着选。有结束函数的 0 分钟行动照样收尾。
 - 事件与收尾之间互相触发超过 core.CYCLE_LIMIT 步时抛出 core.EventCycle。
 - 移除角色与 reset_state 不运行结束函数；重复登记或给没有登记的行动登记结束函数时报错。
@@ -90,7 +90,7 @@ class ActionEndTest(KernelTestCase):
             core.step()
 
     def test_k1_end_runs_once_after_events_before_pick(self) -> None:
-        """3 分钟的 Work 在第 13 分钟收尾一次，收尾使事件成立，事件先于下一次选；之后角色拿着 0 分钟的 Idle"""
+        """3 分钟的 Work 在第 13 分钟收尾一次，收尾使事件成立，事件先于下一次选；结束函数收到 FINISHED 行动"""
         _, log, ended = self.toy_world(3)
         self.run_until(log, 5)
         self.assertEqual(
@@ -104,21 +104,38 @@ class ActionEndTest(KernelTestCase):
             ],
         )
         self.assertEqual(len(ended), 1)
-        self.assertEqual((ended[0].start, ended[0].duration), (10, 3))
+        self.assertEqual(
+            (
+                ended[0].start,
+                ended[0].duration,
+                ended[0].status,
+                ended[0].interrupted_at,
+                ended[0].end_settled,
+            ),
+            (10, 3, core.ActionStatus.FINISHED, None, False),
+        )
 
-    def test_k1_closed_character_holds_zero_minute_idle(self) -> None:
-        """收尾那一步之后，角色的行动是从这一分钟开始的 0 分钟 kernel.Idle"""
-        self.toy_world(3)
+    def test_k1_closed_character_keeps_settled_action(self) -> None:
+        """收尾那一步之后，角色保留原行动记录并标记为 FINISHED 且 end_settled=True，不覆写为 kernel.Idle"""
+        toy, _, _ = self.toy_world(3)
         core.step()
         core.step()
         core.step()
         act = core.state().characters["A"].action
         self.assertEqual(
-            (act.action_id, act.start, act.duration), (core.idle.name, 13, 0)
+            (
+                act.action_id,
+                act.start,
+                act.duration,
+                act.status,
+                act.interrupted_at,
+                act.end_settled,
+            ),
+            (toy.name("Work"), 10, 3, core.ActionStatus.FINISHED, None, True),
         )
 
     def test_k2_interrupted_action_ends_at_interrupt(self) -> None:
-        """第 11 分钟打断 3 分钟的 Work：收尾在第 11 分钟，收到的行动 duration 为 1"""
+        """第 11 分钟打断 3 分钟的 Work：收尾在第 11 分钟，保留原 duration=3 且标记 INTERRUPTED(at=11)"""
         toy, log, ended = self.toy_world(3)
         core.step()
 
@@ -131,7 +148,17 @@ class ActionEndTest(KernelTestCase):
         core.step()
         core.step()
         self.assertEqual(log[2], ("end", "A", 11))
-        self.assertEqual(ended[0].duration, 1)
+        self.assertEqual(
+            (
+                ended[0].duration,
+                ended[0].status,
+                ended[0].interrupted_at,
+                ended[0].end_time,
+                ended[0].elapsed,
+                ended[0].end_settled,
+            ),
+            (3, core.ActionStatus.INTERRUPTED, 11, 11, 1, False),
+        )
 
     def test_k3_zero_minute_kind_without_end_goes_to_pick(self) -> None:
         """没有结束函数的 0 分钟 Work 在第 10 分钟开始并使事件成立：事件与再选都在第 10 分钟，不收尾，时钟不动"""

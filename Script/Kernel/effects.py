@@ -15,6 +15,7 @@ from Script.Kernel.state import (
     EMPTY_DATA,
     JSON,
     Action,
+    ActionStatus,
     GameState,
     _frozen_key,
     frozen_game,
@@ -59,7 +60,7 @@ class Intercept[R]:
 class AddCharacter:
     """
     加入角色的效果：who 为角色键，data 为初始数据
-    新角色的行动是从当前分钟开始、持续 0 分钟的 kernel.Idle
+    新角色的行动为当前分钟已收尾的 0 分钟 kernel.Idle
     """
 
     who: str
@@ -82,7 +83,7 @@ class HookOnly[*Ts, R]:
 
 @dataclass(frozen=True)
 class Interrupt:
-    """打断角色 who 当前行动的效果：行动在当前分钟结束，不晚于原定的结束"""
+    """打断角色 who 当前进行中的行动：标记为 INTERRUPTED 并记录打断分钟，重复或非进行中时幂等无操作"""
 
     who: str
 
@@ -120,21 +121,23 @@ def is_effect(value: object) -> bool:
 
 
 def check_game(game: GameState, actions: Collection[str]) -> GameState:
-    """校验换入的 GameState 合法性（整型时钟、已登记行动与非负时长）并冻结返回"""
+    """校验换入的 GameState 合法性（整型时钟、已登记行动与合法行动状态）并冻结返回"""
     if not isinstance(game, GameState) or type(game.clock) is not int:
         raise RuntimeError(f"{game!r} is not a GameState with an int clock")
     for who, c in game.characters.items():
         act = c.action
-        if not isinstance(who, str) or act.who != who:
-            raise RuntimeError(f"{who!r} holds an action of {act.who!r}")
+        if (
+            not isinstance(who, str)
+            or not isinstance(act, Action)
+            or act.who != who
+        ):
+            raise RuntimeError(f"{who!r} holds an action of {act!r}")
         if act.action_id not in actions:
             raise RuntimeError(f"{act.action_id} is not a registered action")
-        if type(act.start) is not int or type(act.duration) is not int:
-            raise RuntimeError(
-                f"{who}'s action has a non-int start or duration"
-            )
-        if act.duration < 0:
-            raise RuntimeError(f"{who}'s action has a negative duration")
+        try:
+            act.__post_init__()
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(f"{who}'s action is invalid: {exc}") from exc
     return frozen_game(game)
 
 
@@ -198,13 +201,32 @@ def apply_round(
             batch = TrackedStateBatch(game)
         elif isinstance(e, Interrupt):
             act = batch.action_of(e.who)
-            end = min(act.duration, game.clock - act.start)
-            batch.set_action(e.who, replace(act, duration=end))
-            touched.add(e.who)
-            if track:
-                changed_slots.add(("a", e.who))
+            if (
+                act.status is ActionStatus.IN_PROGRESS
+                and act.start <= game.clock < act.start + act.duration
+            ):
+                batch.set_action(
+                    e.who,
+                    replace(
+                        act,
+                        status=ActionStatus.INTERRUPTED,
+                        interrupted_at=game.clock,
+                    ),
+                )
+                touched.add(e.who)
+                if track:
+                    changed_slots.add(("a", e.who))
         elif isinstance(e, AddCharacter):
-            act = Action(e.who, idle_name, None, game.clock, 0)
+            act = Action(
+                e.who,
+                idle_name,
+                None,
+                game.clock,
+                0,
+                status=ActionStatus.FINISHED,
+                interrupted_at=None,
+                end_settled=True,
+            )
             batch.add_character(e.who, act, e.data)
             touched.add(e.who)
             if collect_delta:
