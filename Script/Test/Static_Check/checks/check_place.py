@@ -967,9 +967,8 @@ def check_bagging_consistency() -> list[CheckFailure]:
             be_bagged = flags.get(bid, "be_bagged")
             in_got = bid in npc_id_got
             position = activity.position(target.cid)
-            scenes_with_bid = [
-                p for p in scene_data if bid in scene_state.occupants(p)
-            ]
+            bid_room = scene_state.room_of(bid)
+            scenes_with_bid = [bid_room] if bid_room in scene_data else []
             if not (
                 be_bagged
                 and not in_got

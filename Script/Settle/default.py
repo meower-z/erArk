@@ -1571,10 +1571,9 @@ def handle_hypnosis_all(
     scene_path_str = map_handle.get_map_system_path_str_for_list(
         activity.position(character_data.cid)
     )
-    scene_character_list = scene_state.occupants(scene_path_str)
+    scene_character_list = list(scene_state.occupants(scene_path_str))
     # 催眠角色列表
     hypnosis_character_list = []
-    # 去掉里的自己
     if character_id in scene_character_list:
         scene_character_list.remove(character_id)
     # 基础理智消耗
@@ -5069,8 +5068,7 @@ def handle_place_all_chara_add_1_been_hypnosis_experience(
     scene_path_str = map_handle.get_map_system_path_str_for_list(
         activity.position(character_id)
     )
-    scene_character_list = scene_state.occupants(scene_path_str)
-    # 去掉里的自己
+    scene_character_list = list(scene_state.occupants(scene_path_str))
     if character_id in scene_character_list:
         scene_character_list.remove(character_id)
     for target_id in scene_character_list:

@@ -98,7 +98,7 @@ def character_move_scene(
     old_scene_path_str = get_map_system_path_str_for_list(old_scene_path)
     # 如果旧场景上锁了，且玩家不在其中，则将其解锁（玩家在屋内时，其他角色离开不解锁）
     if scene_state.close_flag(old_scene_path_str) >= 1 and (
-        character_id == 0 or 0 not in scene_state.occupants(old_scene_path_str)
+        character_id == 0 or not scene_state.in_room(0, old_scene_path_str)
     ):
         scene_state.set_close_flag(old_scene_path_str, 0)
     if activity.position(character_id) != new_scene_path:
@@ -368,7 +368,7 @@ def get_chara_now_scene_all_chara_id_list(
     scene_path_str = get_map_system_path_str_for_list(
         activity.position(character_id)
     )
-    now_scene_character_list = scene_state.occupants(scene_path_str)
+    now_scene_character_list = list(scene_state.occupants(scene_path_str))
     if remove_own_character:
         now_scene_character_list.remove(character_id)
     return now_scene_character_list
@@ -383,7 +383,7 @@ def get_scene_character_name_list(
     scene_path -- 场景路径
     remove_own_character -- 从姓名列表中移除主角 (default False)
     """
-    now_scene_character_list = scene_state.occupants(scene_path_str)
+    now_scene_character_list = list(scene_state.occupants(scene_path_str))
     name_list = []
     if remove_own_character:
         now_scene_character_list.remove(0)
@@ -414,7 +414,7 @@ def get_scene_character_id_list(scene_path_str: str) -> list:
     Keyword arguments:
     scene_path -- 场景路径
     """
-    return scene_state.occupants(scene_path_str)
+    return list(scene_state.occupants(scene_path_str))
 
 
 def judge_scene_is_full(scene_path_str: str) -> bool:

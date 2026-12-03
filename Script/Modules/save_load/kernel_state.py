@@ -39,6 +39,8 @@ JSON_SINCE = 28
 """ 以 save.json 写出的最低存档版本 """
 type Settled = Callable[[core.GameState], core.GameState]
 """ 存档前整理 GameState 的函数类型别名 """
+type DerivedRebuilder = Callable[[core.GameState], core.GameState]
+""" 读档解码后重建派生全局键的函数类型别名 """
 
 
 def _as_is(game: core.GameState) -> core.GameState:
@@ -54,6 +56,19 @@ def _as_is(game: core.GameState) -> core.GameState:
 
 _settled: Settled = _as_is
 """ 当前生效的存档前状态整理槽，默认为 _as_is """
+_derived: dict[str, DerivedRebuilder | None] = {}
+""" 仅在运行态保留的派生全局键到读档重建回调的映射 """
+
+
+def register_derived(key: str, rebuild: DerivedRebuilder | None = None) -> None:
+    """
+    登记运行态派生全局键：存档编码时跳过该键，读档解码时剥离磁盘残留值，
+    并在提供 rebuild 时按登记顺序调用以重建派生状态。同名键重复登记会覆盖先前的回调
+    Keyword arguments:
+    key -- 不落盘的派生全局键名
+    rebuild -- 解码后的状态重建回调，为 None 时仅剥离不重建
+    """
+    _derived[key] = rebuild
 
 
 def on_settled(fn: Settled) -> Settled:
@@ -154,7 +169,11 @@ def encode(game: core.GameState) -> dict[str, Any]:
             }
             for who in sorted(game.characters)
         },
-        "data": _plain(game.data),
+        "data": {
+            key: _plain(item)
+            for key, item in game.data.items()
+            if key not in _derived
+        },
     }
 
 
@@ -179,11 +198,23 @@ def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
             ),
             _frozen_data(c["data"], tagged),
         )
-    return core.GameState(
+    raw_data = data["data"]
+    if not isinstance(raw_data, dict):
+        raise TypeError(f"{raw_data!r} is not a JSON object")
+    persisted_data = (
+        {k: v for k, v in raw_data.items() if k not in _derived}
+        if _derived
+        else raw_data
+    )
+    game = core.GameState(
         data["clock"],
         characters_mut.finish(),
-        _frozen_data(data["data"], tagged),
+        _frozen_data(persisted_data, tagged),
     )
+    for rebuild in _derived.values():
+        if rebuild is not None:
+            game = rebuild(game)
+    return game
 
 
 def write(save_id: str, head: Mapping[str, core.JSON]) -> None:

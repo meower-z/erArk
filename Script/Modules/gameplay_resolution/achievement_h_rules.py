@@ -41,8 +41,8 @@ def settle_chara_group_sex() -> list[int]:
             conscious_count += 1
         if handle_premise.handle_self_is_player_daughter(chara_id):
             mother_id = relations.mother_id(chara_id)
-            if mother_id in scene_state.occupants(
-                scene_path_str
+            if scene_state.same_room(
+                0, mother_id
             ) and handle_premise.handle_self_is_h(mother_id):
                 daughter_and_mother_flag = 1
     if (

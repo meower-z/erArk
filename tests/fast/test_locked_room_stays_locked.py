@@ -51,4 +51,4 @@ class LockedRoomStaysLockedTest(FastTestCase):
         kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 1)
         self.world.move(2, CORRIDOR)
         self.assertEqual(scene_state.close_flag(ROOM_PATH), 0)
-        self.assertEqual(scene_state.occupants(ROOM_PATH), [1])
+        self.assertEqual(scene_state.occupants(ROOM_PATH), (1,))

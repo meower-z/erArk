@@ -174,10 +174,7 @@ def target_left(character_id: int, game: core.GameState) -> bool:
     target = activity.target(character_id, game)
     if target in (character_id, flags.get(character_id, "bagging_chara_id")):
         return False
-    scene_path_str = map_handle.get_map_system_path_str_for_list(
-        activity.position(character_id, game)
-    )
-    return target not in scene_state.occupants(scene_path_str)
+    return not scene_state.same_room(character_id, target, game)
 
 
 def judge_character_status(character_id: int) -> int:

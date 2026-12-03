@@ -186,3 +186,45 @@ class SaveCodecTest(FastTestCase):
         field = loaded.characters["0"].data["roster.offstage"]
         self.assertIsInstance(field, MappingProxyType)
         self.assertEqual(dict(field), {"note": "kept"})
+
+    def test_register_derived_omits_strips_and_rebuilds_in_order(self) -> None:
+        """通用派生键扩展点：编码时跳过已登记键，解码时剥离磁盘脏值并按登记顺序调用重建回调"""
+        order: list[str] = []
+
+        def rebuild_first(game: core.GameState) -> core.GameState:
+            order.append("first")
+            return core.with_value(
+                game, None, "plugin.first", len(game.characters)
+            )
+
+        def rebuild_second(game: core.GameState) -> core.GameState:
+            order.append("second")
+            first = game.data.get("plugin.first")
+            return core.with_value(game, None, "plugin.second", first)
+
+        with mock.patch.dict(kernel_state._derived, {}, clear=True):
+            kernel_state.register_derived("plugin.transient")
+            kernel_state.register_derived("plugin.first", rebuild_first)
+            kernel_state.register_derived("plugin.second", rebuild_second)
+            saved = state(
+                {
+                    "keep": 7,
+                    "plugin.transient": "drop-me",
+                    "plugin.first": 999,
+                    "plugin.second": 999,
+                }
+            )
+            encoded = kernel_state.encode(saved)
+            self.assertEqual(encoded["data"]["keep"], 7)
+            for key in ("plugin.transient", "plugin.first", "plugin.second"):
+                self.assertNotIn(key, encoded["data"])
+            encoded["data"]["plugin.transient"] = "dirty-disk"
+            encoded["data"]["plugin.first"] = "dirty-disk"
+            encoded["data"]["plugin.second"] = "dirty-disk"
+            decoded = kernel_state.decode(encoded, tagged=True)
+
+        self.assertEqual(order, ["first", "second"])
+        self.assertEqual(decoded.data.get("keep"), 7)
+        self.assertNotIn("plugin.transient", decoded.data)
+        self.assertEqual(decoded.data.get("plugin.first"), 1)
+        self.assertEqual(decoded.data.get("plugin.second"), 1)
