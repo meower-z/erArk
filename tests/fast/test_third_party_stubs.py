@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import unittest
 
@@ -200,36 +201,42 @@ class StubVersionsTest(FastTestCase):
             self.assertEqual(version, pins.get(name), name)
 
 
-def pyrefly(path: str, *extra: str) -> str:
+def pyrefly_command() -> list[str]:
     """
-    在仓库根目录用 pyproject.toml 对指定文件运行 pyrefly check 并返回标准输出。
+    返回当前解释器对应的 pyrefly 命令前缀，优先直接调用二进制以省去额外 Python 启动开销。
+    Keyword arguments:
+    无
+    Return arguments:
+    list[str] -- 可直接传给 subprocess 的命令前缀
+    """
+    exe = "pyrefly" + str(sysconfig.get_config_var("EXE") or "")
+    candidate = os.path.join(sysconfig.get_path("scripts"), exe)
+    if os.path.isfile(candidate):
+        return [candidate]
+    return [sys.executable, "-m", "pyrefly"]
+
+
+def pyrefly_argv(path: str, *extra: str) -> list[str]:
+    """
+    构造在仓库根目录用 pyproject.toml 检查指定文件的 pyrefly 命令行参数。
     Keyword arguments:
     path -- 待检查的 Python 文件路径
     extra -- 附加命令行参数
     Return arguments:
-    str -- pyrefly 命令的标准输出文本
+    list[str] -- 完整命令行参数列表
     """
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pyrefly",
-            "check",
-            "--config",
-            os.path.join(ROOT, "pyproject.toml"),
-            "--output-format=min-text",
-            "--summary=none",
-            "--progress-bar=no",
-            "--color=never",
-            *extra,
-            path,
-        ],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return proc.stdout
+    return [
+        *pyrefly_command(),
+        "check",
+        "--config",
+        os.path.join(ROOT, "pyproject.toml"),
+        "--output-format=min-text",
+        "--summary=none",
+        "--progress-bar=no",
+        "--color=never",
+        *extra,
+        path,
+    ]
 
 
 @unittest.skipUnless(importlib.util.find_spec("pyrefly"), "本测试需要 pyrefly")
@@ -255,13 +262,33 @@ class ThirdPartyStubsTest(FastTestCase):
                 f.write(source)
             empty = os.path.join(tmp, "site-packages")
             os.mkdir(empty)
-            output = pyrefly(path, "--python-interpreter-path", sys.executable)
-            hidden = pyrefly(
-                path,
-                "--skip-interpreter-query",
-                "--site-packages-path",
-                empty,
-            )
+            with (
+                subprocess.Popen(
+                    pyrefly_argv(
+                        path, "--python-interpreter-path", sys.executable
+                    ),
+                    cwd=ROOT,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                ) as proc_interp,
+                subprocess.Popen(
+                    pyrefly_argv(
+                        path,
+                        "--skip-interpreter-query",
+                        "--site-packages-path",
+                        empty,
+                    ),
+                    cwd=ROOT,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                ) as proc_hidden,
+            ):
+                output, _ = proc_interp.communicate()
+                hidden, _ = proc_hidden.communicate()
         found: dict[int, set[str]] = {}
         for line in output.splitlines():
             match = ERROR_LINE.match(line)

@@ -41,6 +41,7 @@ def check_coverage(ctx: core.Context, rc: config.RuleConfig) -> core.Outcome:
     """
     cov = [sys.executable, "-m", "coverage"]
     env = dict(os.environ, COVERAGE_FILE=str(ctx.cache_dir / ".coverage"))
+    env.pop("ERARK_FAST_TEST_LIMIT_S", None)
     rcfile = [f"--rcfile={rc.get('rcfile')}"] * bool(rc.get("rcfile"))
     flags = list(rcfile)
     for key in ("source", "omit"):

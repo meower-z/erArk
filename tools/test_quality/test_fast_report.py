@@ -172,6 +172,17 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(step.outcome, core.Outcome([], warnings))
         self.assertIn("[0 errors, 2 warnings]", fast_report._headline(step))
 
+    def test_clears_fast_test_limit_env(self) -> None:
+        """覆盖率步骤清除 ERARK_FAST_TEST_LIMIT_S，避免采样期间误触限时。"""
+        src = (
+            "import os\nfrom Script import m\ndef test_f():\n"
+            "  assert 'ERARK_FAST_TEST_LIMIT_S' not in os.environ\n"
+            "  assert m.f(1) == 2\n"
+        )
+        with mock.patch.dict(os.environ, {"ERARK_FAST_TEST_LIMIT_S": "0.01"}):
+            lines = self.executed_lines(make_checkout(self, src))
+        self.assertIn(2, lines["Script/m.py"])
+
 
 class MutationNotesTest(unittest.TestCase):
     """变异测试的说明把缓存里的当前条目加起来。"""
