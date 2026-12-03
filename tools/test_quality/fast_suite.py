@@ -87,7 +87,7 @@ def test_rels(ctx: core.Context, rc: config.RuleConfig) -> list[str]:
 def measure_suite(ctx: core.Context, rc: config.RuleConfig) -> dict[str, Any]:
     """在本进程里载入 tests-mutation 列出的测试文件，并给其中的测试整套计一次时。
 
-    导入 tests/fast 时，每个进程载入一次 erArk 的 MinimalWorld。之后 tests-mutation
+    导入 tests/fast 时，每个进程载入一次 erArk 的 FastWorld。之后 tests-mutation
     从 sys.modules 取同样的模块，它 fork 出的工作进程继承这个世界，不再各自载入。
     计时用的运行器与 tests-mutation 每个变异体用的相同，时限远高于任何一次整套运行：
     这一步只量时间，不下判断。
