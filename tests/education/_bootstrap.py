@@ -469,7 +469,7 @@ def npc_turn(character_id: int, keep_queue: bool = False) -> None:
     keep_queue -- 为真时不清计划队列（sync），队首的行动先开始
     """
     from dataclasses import replace
-    from types import MappingProxyType
+    from immutables import Map
 
     from Script.Kernel import core
     from Script.Modules import load_order
@@ -489,7 +489,7 @@ def npc_turn(character_id: int, keep_queue: bool = False) -> None:
         )
         for key, c in game.characters.items()
     }
-    core.reset_state(replace(game, characters=MappingProxyType(characters)))
+    core.reset_state(replace(game, characters=Map(characters)))
     core.load((*load_order.LOAD_ORDER, sys.modules[__name__]))
     try:
         with kernel_project.stepping():

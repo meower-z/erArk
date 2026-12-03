@@ -24,10 +24,15 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import Any
 
+from immutables import Map
+
 from Script.Config import normal_config
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.save_load import index, upgrade
+
+OFFSTAGE_KEY = "roster.offstage"
+""" 离场角色数据在全局数据中的键名 """
 
 LEGACY_FILE = "2"
 """ 旧存档（版本 1 至 27）的内核状态文件名 """
@@ -112,18 +117,27 @@ def _frozen(value: object, tagged: bool) -> core.JSON:
     raise TypeError(f"{value!r} is not JSON")
 
 
-def _frozen_data(value: object, tagged: bool) -> Mapping[str, core.JSON]:
+def _frozen_data(value: object, tagged: bool) -> core.StateData:
     """
-    json 读回的一张数据表冻结成只读映射，不是 dict 时报 TypeError
+    json 读回的一张数据表冻结成持久化 Map，不是 dict 时报 TypeError
     Keyword arguments:
     value -- json 读回的 dict
     tagged -- 文件版本 1 起为真
     Return arguments:
-    Mapping -- 只读映射
+    Data -- 持久化只读映射
     """
     if not isinstance(value, dict):
         raise TypeError(f"{value!r} is not a JSON object")
-    return MappingProxyType({k: _frozen(v, tagged) for k, v in value.items()})
+    mut = core.EMPTY_DATA.mutate()
+    for k, v in value.items():
+        if k == OFFSTAGE_KEY and isinstance(v, dict):
+            off_mut: Any = Map().mutate()
+            for who, entry in v.items():
+                off_mut[who] = _frozen_data(entry, tagged)
+            mut[k] = off_mut.finish()
+        else:
+            mut[k] = _frozen(v, tagged)
+    return mut.finish()
 
 
 def encode(game: core.GameState) -> dict[str, Any]:
@@ -140,14 +154,16 @@ def encode(game: core.GameState) -> dict[str, Any]:
         "characters": {
             who: {
                 "action": {
-                    "action_id": c.action.action_id,
-                    "action_data": _plain(c.action.action_data),
-                    "start": c.action.start,
-                    "duration": c.action.duration,
+                    "action_id": game.characters[who].action.action_id,
+                    "action_data": _plain(
+                        game.characters[who].action.action_data
+                    ),
+                    "start": game.characters[who].action.start,
+                    "duration": game.characters[who].action.duration,
                 },
-                "data": _plain(c.data),
+                "data": _plain(game.characters[who].data),
             }
-            for who, c in game.characters.items()
+            for who in sorted(game.characters)
         },
         "data": _plain(game.data),
     }
@@ -162,8 +178,9 @@ def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
     Return arguments:
     GameState -- 状态
     """
-    characters = {
-        who: core.Character(
+    characters_mut = core.EMPTY_CHARACTERS.mutate()
+    for who, c in data["characters"].items():
+        characters_mut[who] = core.Character(
             core.Action(
                 who,
                 c["action"]["action_id"],
@@ -173,11 +190,9 @@ def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
             ),
             _frozen_data(c["data"], tagged),
         )
-        for who, c in data["characters"].items()
-    }
     return core.GameState(
         data["clock"],
-        MappingProxyType(characters),
+        characters_mut.finish(),
         _frozen_data(data["data"], tagged),
     )
 
@@ -313,7 +328,7 @@ def _empty(clock: int) -> core.GameState:
     Return arguments:
     GameState -- 只有时钟的 GameState
     """
-    return core.GameState(clock, MappingProxyType({}), MappingProxyType({}))
+    return core.GameState(clock, core.EMPTY_CHARACTERS, core.EMPTY_DATA)
 
 
 def _reset(game: core.GameState, why: core.Data) -> None:

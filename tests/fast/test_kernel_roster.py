@@ -8,8 +8,9 @@
 - 选行动只交回自己的 Action；选行动里造出又丢掉的效果抛 DroppedChanges；行动数据只能是 JSON。
 """
 
-from types import MappingProxyType
 from typing import Any
+
+from immutables import Map
 
 from Script.Kernel import core
 from tests.fast.kernel_toys import KernelTestCase, Toy, flag, game
@@ -38,8 +39,8 @@ class RosterTest(KernelTestCase):
         self.start(game(30, {"a": 50}, {"a": {"bring": True}}), toy)
         core.step()
         added = core.state().characters["c"]
-        self.assertEqual(added.data, {"from": "a"})
-        self.assertIsInstance(added.data, MappingProxyType)
+        self.assertEqual(dict(added.data), {"from": "a"})
+        self.assertIsInstance(added.data, Map)
         core.step()
         self.assertEqual(picked, [("c", 30)])
         self.assertEqual(core.state().characters["c"].action.start, 30)
@@ -74,7 +75,7 @@ class RosterTest(KernelTestCase):
             toy,
         )
         core.step()
-        self.assertEqual(tuple(core.state().characters), ("b", "c"))
+        self.assertEqual(sorted(core.state().characters), ["b", "c"])
         core.reset_state(
             game(
                 0,
@@ -83,7 +84,7 @@ class RosterTest(KernelTestCase):
             )
         )
         core.step()
-        self.assertEqual(tuple(core.state().characters), ("b",))
+        self.assertEqual(sorted(core.state().characters), ["b"])
         self.assertEqual(fired, [("Leave", "a"), ("Leave", "b")])
 
     def test_unknown_character(self) -> None:

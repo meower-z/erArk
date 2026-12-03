@@ -9,8 +9,9 @@
 """
 
 import datetime
-from types import MappingProxyType
 from unittest import mock
+
+from immutables import Map
 
 from Script.Core import game_type
 from Script.Design import (
@@ -123,16 +124,14 @@ class RosterStateTest(FastTestCase):
         idle = core.Action("9101", core.idle.name, None, 0, 1)
         bad_state = core.GameState(
             0,
-            MappingProxyType(
+            Map(
                 {
                     "0": core.Character(
-                        core.Action("0", core.idle.name, None, 0, 1),
-                        MappingProxyType({}),
+                        core.Action("0", core.idle.name, None, 0, 1)
                     ),
-                    "9101": core.Character(idle, MappingProxyType({})),
+                    "9101": core.Character(idle),
                 }
             ),
-            MappingProxyType({}),
         )
         with self.assertRaises(ValueError):
             actions.project(bad_state)

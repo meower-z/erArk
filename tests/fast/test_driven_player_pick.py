@@ -11,6 +11,8 @@ from collections.abc import Callable
 from types import MappingProxyType
 from unittest import mock
 
+from immutables import Map
+
 from Script.Core import constant, py_cmd
 from Script.Kernel import core
 from Script.Modules import load_order
@@ -43,10 +45,8 @@ def _player_only(clock: int) -> core.GameState:
     """
     who = actions.PLAYER
     idle = core.Action(who, core.idle.name, None, clock, 0)
-    characters = {who: core.Character(idle, MappingProxyType({}))}
-    return core.GameState(
-        clock, MappingProxyType(characters), MappingProxyType({})
-    )
+    characters = Map({who: core.Character(idle)})
+    return core.GameState(clock, characters)
 
 
 _GAME_PANEL = -7031

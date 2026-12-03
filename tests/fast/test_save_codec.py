@@ -17,6 +17,8 @@ from fractions import Fraction
 from types import MappingProxyType
 from unittest import mock
 
+from immutables import Map
+
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import actions
 from Script.Modules.save_load import index, kernel_state, upgrade
@@ -65,9 +67,19 @@ def state(data: dict[str, core.JSON]) -> core.GameState:
     )
     player = core.Character(
         act,
-        {"body.needs": {"tired": BIG, "urine": Fraction(3, 1), "hunger": 12}},
+        core.frozen_data(
+            {
+                "body.needs": {
+                    "tired": BIG,
+                    "urine": Fraction(3, 1),
+                    "hunger": 12,
+                }
+            }
+        ),
     )
-    core.reset_state(core.GameState(100, MappingProxyType({"0": player}), data))
+    core.reset_state(
+        core.GameState(100, Map({"0": player}), core.frozen_data(data))
+    )
     return core.state()
 
 
@@ -150,7 +162,7 @@ class SaveCodecTest(FastTestCase):
         player = loaded.characters["0"].data["body.needs"]
         offstage = loaded.data["roster.offstage"]
         assert isinstance(player, MappingProxyType)
-        assert isinstance(offstage, MappingProxyType)
+        assert isinstance(offstage, Map)
         self.assertEqual(
             dict(player),
             {**added, "tired": BIG, "urine": Fraction(3, 1), "hunger": 12},

@@ -18,10 +18,11 @@
 """
 
 import types
-from types import MappingProxyType
 from collections.abc import Mapping
 from typing import Any, cast
 from unittest import mock
+
+from immutables import Map
 
 from Script.Config import game_config
 from Script.Core import game_type, old_chara_to_new, save_handle
@@ -340,10 +341,8 @@ class LoadStepsTest(FastTestCase):
 
         def project(new: core.GameState) -> core.GameState:
             act = core.Action("1", core.idle.name, None, new.clock, 1)
-            characters = {"1": core.Character(act, MappingProxyType({}))}
-            return core.GameState(
-                new.clock, MappingProxyType(characters), new.data
-            )
+            characters = Map({"1": core.Character(act)})
+            return core.GameState(new.clock, characters, new.data)
 
         for module, name, fn in (
             (save_handle, "install_save", install),
@@ -357,9 +356,7 @@ class LoadStepsTest(FastTestCase):
         ):
             self.enterContext(mock.patch.object(module, name, fn))
         core.load(load_order.LOAD_ORDER)
-        empty = core.GameState(
-            core.state().clock, MappingProxyType({}), MappingProxyType({})
-        )
+        empty = core.GameState(core.state().clock)
         core.reset_state(empty, {"cause": "load", "save": "1"})
         self.assertEqual(seen, [8])
         self.assertEqual(relations.trust(1, core.state()), 8)

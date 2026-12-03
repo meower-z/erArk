@@ -8,49 +8,30 @@ step() 每次结算一件事，次序见 _step。一步抛出异常时，step() 
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from fractions import Fraction
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import Any, Literal, NoReturn, cast
 
 from Script.Kernel.hooks import HookTable, IndexedHooks
-
-type _Scalar = None | bool | int | float | Fraction | str
-type JSON = _Scalar | tuple[JSON, ...] | Mapping[str, JSON]
-
-
-@dataclass(frozen=True)
-class Action:
-    """
-    一个角色的行动
-    who 为角色键，action_id 为行动名，action_data 为行动的数据，
-    start 为开始的分钟，duration 为持续的分钟数
-    """
-
-    who: str
-    action_id: str
-    action_data: JSON
-    start: int
-    duration: int
-
-
-@dataclass(frozen=True)
-class Character:
-    """角色：action 为当前的行动，data 为角色的数据"""
-
-    action: Action
-    data: Mapping[str, JSON]
-
-
-@dataclass(frozen=True)
-class GameState:
-    """
-    游戏状态：clock 为当前分钟，characters 为角色键到角色的映射，data 为全局数据
-    characters 的插入顺序就是花名册顺序
-    """
-
-    clock: int
-    characters: Mapping[str, Character]
-    data: Mapping[str, JSON]
+from Script.Kernel.state import (
+    EMPTY_CHARACTERS as EMPTY_CHARACTERS,
+    EMPTY_DATA as EMPTY_DATA,
+    JSON as JSON,
+    Action as Action,
+    Character as Character,
+    Characters as Characters,
+    Data as Data,
+    GameState as GameState,
+    StateBatch as StateBatch,
+    StateData as StateData,
+    frozen as frozen,
+    frozen_action as _frozen_action,
+    frozen_data as frozen_data,
+    frozen_game as _frozen_game,
+    value as value,
+    with_action as with_action,
+    with_data as with_data,
+    with_value as with_value,
+)
 
 
 @dataclass(frozen=True)
@@ -95,9 +76,7 @@ class AddCharacter:
     """
 
     who: str
-    data: Mapping[str, JSON] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    data: Mapping[str, JSON] = EMPTY_DATA
 
 
 @dataclass(frozen=True)
@@ -139,7 +118,7 @@ class EventCycle(RuntimeError):
 CYCLE_LIMIT = 2000
 
 
-_EMPTY = GameState(0, MappingProxyType({}), MappingProxyType({}))
+_EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
 _context = _RunContext(_EMPTY, _EMPTY)
 _bodies: dict[str, Callable[..., Any]] = {}
 _hooks = HookTable()
@@ -361,33 +340,6 @@ def in_settlement() -> bool:
     return _context.phase == "settle"
 
 
-def _frozen(value: JSON) -> JSON:
-    if isinstance(value, Mapping):
-        return value if type(value) is MappingProxyType else _frozen_data(value)
-    if isinstance(value, tuple | list):
-        return tuple(_frozen(item) for item in value)
-    if value is None or isinstance(value, bool | int | float | Fraction | str):
-        return value
-    raise TypeError(f"{value!r} is not JSON")
-
-
-def _frozen_data(data: Mapping[str, JSON]) -> Mapping[str, JSON]:
-    for key in data:
-        if not isinstance(key, str):
-            raise TypeError(f"JSON key {key!r} is not a str")
-    return MappingProxyType({key: _frozen(item) for key, item in data.items()})
-
-
-def _frozen_action(act: Action) -> Action:
-    return replace(act, action_data=_frozen(act.action_data))
-
-
-def _with(game: GameState, who: str, **parts: Any) -> GameState:
-    doer = replace(game.characters[who], **parts)
-    characters = {**game.characters, who: doer}
-    return replace(game, characters=MappingProxyType(characters))
-
-
 def _end(act: Action) -> int:
     return act.start + act.duration
 
@@ -516,7 +468,7 @@ def start_action(act: Action) -> Effects:
     if act.action_id not in _actions:
         raise RuntimeError(f"{act.action_id} is not a registered action")
     act = _frozen_action(replace(act, start=_context.state.clock))
-    _context.state = _with(_context.state, act.who, action=act)
+    _context.state = with_action(_context.state, act.who, act)
     return cast(Effects, _send(act.action_id, (act,)))
 
 
@@ -547,7 +499,6 @@ def time_elapse(start: int, end: int) -> tuple[int, Effects]:
 
 
 type Rule = Callable[[GameState, Change], GameState]
-type Data = Mapping[str, JSON]
 _owners: dict[str, str] = {}
 
 
@@ -569,86 +520,37 @@ def rule(key: str) -> Callable[[Rule], HookOnly[GameState, Change, GameState]]:
     return register
 
 
-def _character(game: GameState, who: str) -> Character:
-    if who not in game.characters:
-        raise RuntimeError(f"{who} is not in the game")
-    return game.characters[who]
-
-
-def _with_characters(
-    game: GameState, characters: Mapping[str, Character]
-) -> GameState:
-    return replace(game, characters=MappingProxyType(dict(characters)))
-
-
-def _data_of(game: GameState, who: str | None) -> Data:
-    return game.data if who is None else game.characters[who].data
-
-
-def value(game: GameState, who: str | None, key: str) -> JSON:
-    """
-    读一项数据
-    Keyword arguments:
-    game -- 游戏状态
-    who -- 角色键，None 为全局数据
-    key -- 数据项名
-    Return arguments:
-    JSON -- 数据值，没有这一项时为 None
-    """
-    return _data_of(game, who).get(key)
-
-
-def with_value(
-    game: GameState, who: str | None, key: str, new: JSON
-) -> GameState:
-    """
-    返回改了一项数据的新状态。只冻结 new，new 里的 MappingProxyType 已是冻结的，原样沿用。
-    Keyword arguments:
-    game -- 游戏状态
-    who -- 角色键，None 为全局数据
-    key -- 数据项名
-    new -- 新值，可以含 Fraction
-    Return arguments:
-    GameState -- 新状态
-    """
-    data = MappingProxyType({**_data_of(game, who), **_frozen_data({key: new})})
-    if who is None:
-        return replace(game, data=data)
-    return _with(game, who, data=data)
-
-
 def _round(game: GameState, effects: Effects) -> GameState:
+    if not effects:
+        return game
+    batch = StateBatch(game)
     for e in effects:
         if isinstance(e, StateChange):
             if e.key in _owners:
                 raise RuntimeError(f"{e.key} changes only by its owner's rule")
-            if value(game, e.who, e.key) != e.old:
-                raise RuntimeError(
-                    f"{e} does not follow {value(game, e.who, e.key)!r}"
-                )
-            game = with_value(game, e.who, e.key, e.new)
+            current = batch.value(e.who, e.key)
+            if current != e.old:
+                raise RuntimeError(f"{e} does not follow {current!r}")
+            batch.set_value(e.who, e.key, e.new)
         elif isinstance(e, Change):
             if e.key not in _owners:
                 raise RuntimeError(f"{e.key} has no owner's rule")
+            game = batch.finish()
             new = _send(f"apply {e.key}", (game, e))
             if not isinstance(new, GameState):
                 raise RuntimeError(f"{e.key}'s rule returned {new!r}")
             game = new
+            batch = StateBatch(game)
         elif isinstance(e, Interrupt):
-            act = _character(game, e.who).action
+            act = batch.action_of(e.who)
             end = min(act.duration, game.clock - act.start)
-            game = _with(game, e.who, action=replace(act, duration=end))
+            batch.set_action(e.who, replace(act, duration=end))
         elif isinstance(e, AddCharacter):
-            if e.who in game.characters:
-                raise RuntimeError(f"{e.who} is already in the game")
             act = Action(e.who, idle.name, None, game.clock, 0)
-            added = Character(act, _frozen_data(e.data))
-            game = _with_characters(game, {**game.characters, e.who: added})
+            batch.add_character(e.who, act, e.data)
         elif isinstance(e, RemoveCharacter):
-            _character(game, e.who)
-            kept = {k: c for k, c in game.characters.items() if k != e.who}
-            game = _with_characters(game, kept)
-    return game
+            batch.remove_character(e.who)
+    return batch.finish()
 
 
 def preview(game: GameState, effects: Effects) -> GameState:
@@ -679,16 +581,6 @@ def apply_effects(effects: Effects) -> bool:
     return True
 
 
-def _frozen_game(game: GameState) -> GameState:
-    characters = {
-        who: Character(_frozen_action(c.action), _frozen_data(c.data))
-        for who, c in game.characters.items()
-    }
-    return GameState(
-        game.clock, MappingProxyType(characters), _frozen_data(game.data)
-    )
-
-
 def _checked(game: GameState) -> GameState:
     if not isinstance(game, GameState) or type(game.clock) is not int:
         raise RuntimeError(f"{game!r} is not a GameState with an int clock")
@@ -708,7 +600,7 @@ def _checked(game: GameState) -> GameState:
 
 
 @hook_only("kernel.Reset")
-def reset(new: GameState, why: Mapping[str, JSON]) -> GameState:
+def reset(new: GameState, why: Data) -> GameState:
     """
     钩子点 kernel.Reset：换入整个游戏状态时修整换入的状态，本体原样返回
     Keyword arguments:
@@ -720,9 +612,7 @@ def reset(new: GameState, why: Mapping[str, JSON]) -> GameState:
     return new
 
 
-def reset_state(
-    new: GameState, why: Mapping[str, JSON] = MappingProxyType({})
-) -> None:
+def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
     """
     换掉整个游戏状态（读档、新周目、新游戏），结算中调用时报错
     Reset 钩子运行时，state() 与它的时钟就是换入的状态。结果经检查并冻结后成为当前状态，这一分钟的步数归 0
@@ -739,7 +629,7 @@ def reset_state(
         incoming = _checked(new)
         # Reset hooks read the incoming state and its clock through state()
         _context.state = _context.boundary = incoming
-        game = _checked(_loop_calls(reset, incoming, _frozen_data(why)))
+        game = _checked(_loop_calls(reset, incoming, frozen_data(why)))
         if game.clock != incoming.clock:
             raise RuntimeError("a Reset hook changed the clock")
     except BaseException:
@@ -860,8 +750,8 @@ def _step() -> None:
     action of a kind without an end goes straight to its owner's next pick at
     m. Events come first in every step, so an Event that an end makes true
     fires before that character picks. More than CYCLE_LIMIT Event or end
-    steps without a pick or an elapse raise EventCycle. Roster order is the
-    insertion order of GameState.characters.
+    steps without a pick or an elapse raise EventCycle. Ties break by
+    lexicographical order on char_key.
     """
     _context.phase = "settle"
     if _fire_event() or _end_one():
@@ -873,15 +763,20 @@ def _step() -> None:
         return
     _context.unsettled = 0
     game = _context.state
+    ready_who: str | None = None
     for who, character in game.characters.items():
-        if _end(character.action) <= game.clock:
-            _context.phase = "pick"
-            act = _resolve(pick_next_action, who)
-            _context.phase = "settle"
-            if not isinstance(act, Action) or act.who != who:
-                raise RuntimeError(f"{who}'s pick returned {act!r}")
-            _loop_calls(apply_effects, _resolve(start_action, act))
-            return
+        if _end(character.action) <= game.clock and (
+            ready_who is None or who < ready_who
+        ):
+            ready_who = who
+    if ready_who is not None:
+        _context.phase = "pick"
+        act = _resolve(pick_next_action, ready_who)
+        _context.phase = "settle"
+        if not isinstance(act, Action) or act.who != ready_who:
+            raise RuntimeError(f"{ready_who}'s pick returned {act!r}")
+        _loop_calls(apply_effects, _resolve(start_action, act))
+        return
     end, elapsed = _resolve(
         time_elapse,
         game.clock,
@@ -893,14 +788,23 @@ def _step() -> None:
 
 def _end_one() -> bool:
     game = _context.state
+    ready_who: str | None = None
+    ready_act: Action | None = None
     for who, character in game.characters.items():
         act = character.action
-        if _end(act) <= game.clock and has_end(act):
-            effects = _resolve(end_action, act)
-            closed = Action(who, idle.name, None, game.clock, 0)
-            _context.state = _with(_context.state, who, action=closed)
-            _loop_calls(apply_effects, effects)
-            return True
+        if (
+            _end(act) <= game.clock
+            and has_end(act)
+            and (ready_who is None or who < ready_who)
+        ):
+            ready_who = who
+            ready_act = act
+    if ready_who is not None and ready_act is not None:
+        effects = _resolve(end_action, ready_act)
+        closed = Action(ready_who, idle.name, None, game.clock, 0)
+        _context.state = with_action(_context.state, ready_who, closed)
+        _loop_calls(apply_effects, effects)
+        return True
     return False
 
 

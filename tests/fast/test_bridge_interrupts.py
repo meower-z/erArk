@@ -12,8 +12,9 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
-from types import MappingProxyType
 from unittest import mock
+
+from immutables import Map
 
 from Script.Core import constant
 from Script.Design import game_time, handle_npc_ai_in_h
@@ -66,28 +67,26 @@ class BridgeInterruptsTest(FastTestCase):
         """
         game = core.state()
         kept = {who: chara.data for who, chara in game.characters.items()}
-        characters = {
-            who: core.Character(
-                core.Action(who, core.idle.name, None, START, 120),
-                MappingProxyType(dict(kept.get(who, {}))),
-            )
-            for who in roster_ids
-        }
-        data: dict[str, core.JSON] = {
-            **core.state().data,
-            time_hooks.TICKED: ticked,
-            time_hooks.SETTLED_DAY: game_time.day(CLOCK),
-            roster.ACTIVE: tuple(
-                sorted(int(who) for who in roster_ids if int(who) != 0)
-            ),
-        }
-        core.reset_state(
-            working.reconcile(
-                core.GameState(
-                    CLOCK, MappingProxyType(characters), MappingProxyType(data)
+        characters = Map(
+            {
+                who: core.Character(
+                    core.Action(who, core.idle.name, None, START, 120),
+                    kept.get(who, core.EMPTY_DATA),
                 )
-            )
+                for who in roster_ids
+            }
         )
+        data = core.with_data(
+            core.GameState(CLOCK, characters, core.state().data),
+            {
+                time_hooks.TICKED: ticked,
+                time_hooks.SETTLED_DAY: game_time.day(CLOCK),
+                roster.ACTIVE: tuple(
+                    sorted(int(who) for who in roster_ids if int(who) != 0)
+                ),
+            },
+        )
+        core.reset_state(working.reconcile(data))
         for who in roster_ids:
             chara_data.seed(int(who), STANDARD_OUTFIT)
 
@@ -205,6 +204,6 @@ class BridgeInterruptsTest(FastTestCase):
         effects = plan_queue.drain(())[0]
         self.assertEqual(effects, (core.RemoveCharacter("3"),))
         self.assertEqual(
-            tuple(core.preview(core.state(), effects).characters),
-            ("0", "1", "2"),
+            set(core.preview(core.state(), effects).characters),
+            {"0", "1", "2"},
         )

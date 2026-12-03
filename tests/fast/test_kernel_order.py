@@ -3,8 +3,8 @@
 同一分钟里的结算顺序：一步只结算一件事，core.instant() 给出 (分钟, 序号)
 ========================================
 
-- 两个角色同一分钟行动结束：名单在前的先选行动并在同一步开始，下一步后者才在前者开始后的状态上选。
-- 名单顺序就是 GameState.characters 的插入顺序；时钟走动后序号回到 0。
+- 两个角色同一分钟行动结束：角色键字典序在前的先选行动并在同一步开始，下一步后者才在前者开始后的状态上选。
+- 平手顺序就是角色键的字符串字典序，与构造顺序无关；时钟走动后序号回到 0。
 - 同样的起点跑两遍，顺序一样。
 """
 
@@ -77,12 +77,12 @@ class SameMinuteOrderTest(KernelTestCase):
             (a_at_b_pick.action_id, a_at_b_pick.start), (self.work_name, 10)
         )
 
-    def test_roster_order_decides(self) -> None:
-        """名单里 B 在 A 前时 B 先选"""
+    def test_char_key_lex_order_decides(self) -> None:
+        """构造顺序把 B 放在 A 前时仍按角色键字符串字典序先选 A"""
         log = self.run_steps({"B": 10, "A": 10}, 2)
         self.assertEqual(
             [entry[:2] for entry in log],
-            [("pick", "B"), ("start", "B"), ("pick", "A"), ("start", "A")],
+            [("pick", "A"), ("start", "A"), ("pick", "B"), ("start", "B")],
         )
 
     def test_same_start_same_order(self) -> None:

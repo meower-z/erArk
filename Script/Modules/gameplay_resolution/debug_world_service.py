@@ -100,15 +100,14 @@ def set_clock(new_time: datetime.datetime) -> None:
     game = core.state()
     clock = game_time.minutes(new_time)
     settled_day = cast(int, game.data[actions.SETTLED_DAY])
-    data = {
-        **game.data,
-        actions.TICKED: clock,
-        actions.SETTLED_DAY: min(settled_day, game_time.day(clock)),
-    }
-    core.reset_state(
-        replace(game, clock=clock, data=MappingProxyType(data)),
-        {"cause": "clock"},
+    updated = core.with_data(
+        replace(game, clock=clock),
+        {
+            actions.TICKED: clock,
+            actions.SETTLED_DAY: min(settled_day, game_time.day(clock)),
+        },
     )
+    core.reset_state(updated, {"cause": "clock"})
 
 
 def parse_index(text: str) -> Any:

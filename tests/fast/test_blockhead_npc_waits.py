@@ -41,10 +41,8 @@ class BlockheadNpcWaitsTest(FastTestCase):
         core.reset_state(
             core.GameState(
                 clock,
-                MappingProxyType({}),
-                MappingProxyType(
-                    {**core.state().data, actions.TICKED: clock - 2}
-                ),
+                core.EMPTY_CHARACTERS,
+                core.state().data.set(actions.TICKED, clock - 2),
             )
         )
         wait_target = config_def.Target()

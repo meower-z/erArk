@@ -17,8 +17,9 @@ import datetime
 import json
 import os
 import tempfile
-from types import MappingProxyType
 from unittest import mock
+
+from immutables import Map
 
 from Script.Config import game_config, normal_config
 from Script.Core import game_type
@@ -44,8 +45,10 @@ def empty_game(clock: int = 0) -> core.GameState:
     Return arguments:
     GameState -- 新的 GameState
     """
-    data = {actions.TICKED: clock, actions.SETTLED_DAY: game_time.day(clock)}
-    return core.GameState(clock, MappingProxyType({}), MappingProxyType(data))
+    data = Map(
+        {actions.TICKED: clock, actions.SETTLED_DAY: game_time.day(clock)}
+    )
+    return core.GameState(clock, core.EMPTY_CHARACTERS, data)
 
 
 class SettingsTestCase(FastTestCase):

@@ -9,9 +9,11 @@ KernelTestCase 每个测试换上空的事件表，游戏登记的事件不参�
 import itertools
 import sys
 from collections.abc import Callable, Mapping
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import Any
 from unittest import mock
+
+from immutables import Map
 
 from Script.Kernel import core
 from tests.fast.base import FastTestCase
@@ -121,16 +123,16 @@ def game(
     GameState -- 新的 GameState
     """
     data = data or {}
-    characters = {
-        who: core.Character(
-            core.Action(who, core.idle.name, None, clock, end - clock),
-            MappingProxyType(dict(data.get(who, {}))),
-        )
-        for who, end in ends.items()
-    }
-    return core.GameState(
-        clock, MappingProxyType(characters), MappingProxyType({})
+    characters = Map(
+        {
+            who: core.Character(
+                core.Action(who, core.idle.name, None, clock, end - clock),
+                core.frozen_data(data.get(who, {})),
+            )
+            for who, end in ends.items()
+        }
     )
+    return core.GameState(clock, characters, core.EMPTY_DATA)
 
 
 class KernelTestCase(FastTestCase):
@@ -160,11 +162,11 @@ def flag(name: str) -> core.Trigger[str]:
     Return arguments:
     Trigger -- 交回角色键或 None
     """
-    return lambda state: next(
+    return lambda state: min(
         (
             who
             for who in state.characters
             if core.value(state, who, name) is True
         ),
-        None,
+        default=None,
     )

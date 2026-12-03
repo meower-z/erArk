@@ -15,9 +15,10 @@
 
 import datetime
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import cast
 from unittest import mock
+
+from immutables import Map
 
 from Script.Design import attr_calculation, character_behavior, game_time
 from Script.Design import handle_premise
@@ -50,34 +51,32 @@ def state(clock: int, ticked: int, settled_day: int) -> core.GameState:
     Return arguments:
     GameState -- 新的 GameState
     """
-    characters = {
-        who: core.Character(
-            core.Action(who, actions.behave.name, None, clock - 1, 600),
-            MappingProxyType(
-                {
-                    **{
-                        key: working.get(who, key, core.state())
-                        for key in activity.KEYS
-                    },
-                    needs.KEY: cast(
-                        core.JSON, needs.of(int(who), core.state())
-                    ),
-                    flags.KEY: working.get(who, flags.KEY, core.state()),
-                }
-            ),
-        )
-        for who in ("0", "1")
-    }
-    return core.GameState(
-        clock,
-        MappingProxyType(characters),
-        MappingProxyType(
-            {
-                **core.state().data,
-                time_hooks.TICKED: ticked,
-                time_hooks.SETTLED_DAY: settled_day,
-            }
-        ),
+    characters = Map(
+        {
+            who: core.Character(
+                core.Action(who, actions.behave.name, None, clock - 1, 600),
+                core.frozen_data(
+                    {
+                        **{
+                            key: working.get(who, key, core.state())
+                            for key in activity.KEYS
+                        },
+                        needs.KEY: cast(
+                            core.JSON, needs.of(int(who), core.state())
+                        ),
+                        flags.KEY: working.get(who, flags.KEY, core.state()),
+                    }
+                ),
+            )
+            for who in ("0", "1")
+        }
+    )
+    return core.with_data(
+        core.GameState(clock, characters, core.state().data),
+        {
+            time_hooks.TICKED: ticked,
+            time_hooks.SETTLED_DAY: settled_day,
+        },
     )
 
 

@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, cast
 
+from immutables import Map
+
 from Script.Core import game_type
 from Script.Kernel import core
 from Script.Modules.domains import counts
@@ -28,7 +30,7 @@ FIELDS = tuple(vars(game_type.CLOTH()))
 """ 存下的 CLOTH 属性名，按 CLOTH() 里的顺序 """
 _ATOMS = frozenset((int, bool, float, str, type(None)))
 """ 编解码时原样交回的值的类型 """
-_MAPS = frozenset((dict, MappingProxyType))
+_MAPS = frozenset((dict, MappingProxyType, Map))
 """ 解码时不用再查 Mapping 的映射类型 """
 
 

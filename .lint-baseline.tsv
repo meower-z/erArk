@@ -55,7 +55,7 @@ Script/Design/second_behavior.py	<module>	module-lines	lines=925
 Script/Design/settle_behavior.py	<module>	module-lines	lines=1192
 Script/Design/settle_behavior.py	handle_comprehensive_value_effect	pyrefly:bad-assignment	count=1
 Script/Design/talk.py	<module>	module-lines	lines=1307
-Script/Kernel/core.py	<module>	module-lines	lines=953
+Script/Kernel/core.py	<module>	module-lines	lines=857
 Script/Kernel/core.py	input_hook	pyrefly:bad-return	count=1
 Script/Modules/domains/activity.py	target_as	pyrefly:deprecated	count=1
 Script/Modules/domains/chara_key.py	CharaKey.editing	pyrefly:deprecated	count=1
@@ -158,7 +158,7 @@ tests/fast/test_base_tallies_state.py	BaseTalliesStateTest.test_old_save_counts_
 tests/fast/test_bridge_interrupts.py	BridgeInterruptsTest._noise	pyrefly:deprecated	count=1
 tests/fast/test_bridge_interrupts.py	BridgeInterruptsTest.test_group_members_only_end_their_own_action	pyrefly:bad-index	count=1
 tests/fast/test_bridge_interrupts.py	BridgeInterruptsTest.test_interrupt_of_a_removed_character_is_dropped	pyrefly:bad-index	count=1
-tests/fast/test_kernel_core.py	<module>	module-lines	lines=573
+tests/fast/test_kernel_core.py	<module>	module-lines	lines=572
 tests/fast/test_kernel_roster.py	PickTest.test_action_data_must_be_json	pyrefly:bad-argument-type	count=1
 tests/fast/test_load_same_for_any_listing_order.py	listing_order	pyrefly:deprecated	count=1
 tests/fast/test_npc_intents_pure.py	NpcIntentsPureTest.test_no_choice_idles_until_next_tick	pyrefly:bad-index	count=6

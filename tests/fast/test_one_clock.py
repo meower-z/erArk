@@ -10,8 +10,9 @@
 
 import datetime
 from dataclasses import replace
-from types import MappingProxyType
 from unittest import mock
+
+from immutables import Map
 
 from Script.Design import game_time
 from Script.Kernel import core
@@ -71,19 +72,20 @@ class OneClockTest(FastTestCase):
         Keyword arguments:
         clock -- 起始时钟
         """
-        characters = {
-            who: core.Character(
-                core.Action(who, core.idle.name, None, clock, 600),
-                MappingProxyType({}),
-            )
-            for who in ("0", str(self.npc))
-        }
+        characters = Map(
+            {
+                who: core.Character(
+                    core.Action(who, core.idle.name, None, clock, 600)
+                )
+                for who in ("0", str(self.npc))
+            }
+        )
         core.load((time_hooks,))
         core.reset_state(
             core.GameState(
                 clock,
-                MappingProxyType(characters),
-                MappingProxyType(
+                characters,
+                Map(
                     {
                         identity.KEY: core.value(
                             core.state(), None, identity.KEY
@@ -176,9 +178,7 @@ class OneClockTest(FastTestCase):
         clock = game_time.minutes(datetime.datetime(2019, 12, 30, 23, 58))
         self.start(clock)
         table = core.value(core.state(), None, identity.KEY)
-        core.reset_state(
-            replace(core.state(), data=MappingProxyType({identity.KEY: table}))
-        )
+        core.reset_state(replace(core.state(), data=Map({identity.KEY: table})))
         self.assertEqual(
             dict(core.state().data),
             {

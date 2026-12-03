@@ -10,7 +10,6 @@
 """
 
 from dataclasses import replace
-from types import MappingProxyType
 from unittest import mock
 
 from Script.Config import game_config
@@ -97,9 +96,9 @@ class WarehouseTest(FastTestCase):
         Keyword arguments:
         kept -- 资源id的字符串到库存
         """
-        data = dict(core.state().data)
-        del data[warehouse.KEY]
-        game = replace(core.state(), data=MappingProxyType(data))
+        game = replace(
+            core.state(), data=core.state().data.delete(warehouse.KEY)
+        )
         if kept is not None:
             game = core.with_value(game, None, warehouse.KEY, kept)
         core.reset_state(game)

@@ -12,7 +12,7 @@
 
 import dataclasses
 from collections.abc import Mapping
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest import mock
 
@@ -32,7 +32,7 @@ from tests.fast.base import FastTestCase
 
 TABLE = "test_readonly.table"
 COUNT = "test_readonly.count"
-EMPTY = core.GameState(0, MappingProxyType({}), MappingProxyType({}))
+EMPTY = core.GameState(0)
 
 
 def _add(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:

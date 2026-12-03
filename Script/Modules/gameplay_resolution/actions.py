@@ -17,8 +17,9 @@ action_id 是行动的种类，action_data 是意图（intent.Intent），开始
 
 from collections.abc import Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
+
+from immutables import Map
 
 from Script.Core import constant, get_text
 from Script.Design import game_time
@@ -118,16 +119,18 @@ def _target_left_when(game: core.GameState) -> str | None:
         return None
     from Script.Design import character_behavior
 
+    best: str | None = None
     for who, character in game.characters.items():
+        if who == PLAYER or (best is not None and who >= best):
+            continue
         act = character.action
         if (
-            who != PLAYER
-            and core.has_end(act)
+            core.has_end(act)
             and act.start + act.duration > game.clock
             and character_behavior.target_left(int(who), game)
         ):
-            return who
-    return None
+            best = who
+    return best
 
 
 @core.event("gameplay_resolution.actions.TargetLeft", _target_left_when)
@@ -169,7 +172,7 @@ def state_from_cache(clock: int | None = None) -> core.GameState:
     """
     if clock is None:
         clock = minutes(game_time.now())
-    characters: dict[str, core.Character] = {}
+    characters_mut = core.EMPTY_CHARACTERS.mutate()
     for who in roster():
         behavior = activity.behavior(int(who))
         start = clock
@@ -184,14 +187,14 @@ def state_from_cache(clock: int | None = None) -> core.GameState:
         )
         if who == PLAYER:
             act = _idle(act)
-        characters[who] = core.Character(act, MappingProxyType({}))
-    data: dict[str, core.JSON] = {
-        TICKED: clock,
-        SETTLED_DAY: game_time.day(clock),
-    }
-    return core.GameState(
-        clock, MappingProxyType(characters), MappingProxyType(data)
+        characters_mut[who] = core.Character(act, core.EMPTY_DATA)
+    data: core.StateData = Map(
+        {
+            TICKED: clock,
+            SETTLED_DAY: game_time.day(clock),
+        }
     )
+    return core.GameState(clock, characters_mut.finish(), data)
 
 
 def _idle(act: core.Action) -> core.Action:
@@ -224,6 +227,7 @@ def drifted() -> list[int]:
             or behavior.duration != act.duration
         ):
             found.append(int(who))
+    found.sort()
     return found
 
 
@@ -244,18 +248,11 @@ def project(new: core.GameState) -> core.GameState:
                 roster_domain.require_eligible(int(who))
         if not any(OPEN in c.data for c in new.characters.values()):
             return new
-        characters = {
-            who: core.Character(
-                c.action if c.data.get(OPEN) is True else _idle(c.action),
-                MappingProxyType(
-                    {k: v for k, v in c.data.items() if k != OPEN}
-                ),
-            )
-            for who, c in new.characters.items()
-        }
-        return core.GameState(new.clock, MappingProxyType(characters), new.data)
+        characters_mut = core.EMPTY_CHARACTERS.mutate()
+        for who, c in new.characters.items():
+            act = c.action if c.data.get(OPEN) is True else _idle(c.action)
+            cleaned = c.data.delete(OPEN) if OPEN in c.data else c.data
+            characters_mut[who] = core.Character(act, cleaned)
+        return core.GameState(new.clock, characters_mut.finish(), new.data)
     projected = state_from_cache(new.clock)
-    data = {**projected.data, **new.data}
-    return core.GameState(
-        new.clock, projected.characters, MappingProxyType(data)
-    )
+    return core.with_data(projected, new.data)
