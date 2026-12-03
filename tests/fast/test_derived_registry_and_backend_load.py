@@ -2,7 +2,7 @@
 共享派生登记表、Reset 重建步骤与无界面后端加载顺序测试
 ====================================================
 - 无界面子进程拦截全部 UI 与 Tk 模块后导入 backend_load_order 并 core.load(BACKEND_LOAD_ORDER)，
-  验证零界面导入、无插件登记时派生键为空，且经 working.register_derived 登记的派生键
+  验证零界面导入、scene.by_room 已随领域导入自动登记，且经 working.register_derived 登记的派生键
   在无界面编解码往返中正常跳过、剥离并重建。
 - working 与 save_load.kernel_state 共用同一份派生状态登记表；working 的待提交写入与
   名册暂存查询返回只读快照，不跨键或跨缓冲区泄漏。
@@ -35,13 +35,14 @@ from tests.ui_free_subprocess import run_ui_free
 HEADLESS_BACKEND_LOAD = """
 from Script.Kernel import core
 from Script.Modules import backend_load_order
+from Script.Modules.domains import scene_state
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import kernel_state, reset
 
 core.load(backend_load_order.BACKEND_LOAD_ORDER)
-payload["initial_derived_empty"] = (
-    working.derived_keys() == frozenset()
-    and dict(kernel_state._derived) == {}
+payload["scene_by_room_registered"] = (
+    working.derived_keys() == frozenset({scene_state.BY_ROOM})
+    and frozenset(kernel_state._derived) == frozenset({scene_state.BY_ROOM})
 )
 payload["reset_is_last"] = backend_load_order.BACKEND_LOAD_ORDER[-1] is reset
 
@@ -78,7 +79,7 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
         self.assertEqual(
             child.payload,
             {
-                "initial_derived_empty": True,
+                "scene_by_room_registered": True,
                 "reset_is_last": True,
                 "omitted_on_encode": True,
                 "rebuilt_value": 1,

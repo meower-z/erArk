@@ -225,7 +225,7 @@ class KernelStateTest(FastTestCase):
             physical_exam.SETTING,
             facility.OPEN,
             tallies.KEY,
-            scene_state.INDEX,
+            scene_state.BY_ROOM,
         ):
             data.pop(key, None)
         tables = abilities.PICKLED.values()

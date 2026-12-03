@@ -14,7 +14,6 @@ from Script.Modules.domains import (
     inventory,
     pregnancy,
     roster,
-    scene_state,
     status,
     wardrobe,
 )
@@ -30,7 +29,6 @@ def outside_step_keys() -> frozenset[str]:
         {
             *education.KEYS,
             *roster.KEYS,
-            scene_state.INDEX,
             pregnancy.KEY,
             growth.KEY,
             status.KEY,

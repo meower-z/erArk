@@ -898,7 +898,6 @@ def check_bagging_consistency() -> list[CheckFailure]:
     """
     failures: list[CheckFailure] = []
     character_data = identity.table()
-    scene_data = constant.scene_data
     npc_id_got: set[int] = roster.active()
     pl = character_data.get(0)
     if pl is None:
@@ -967,8 +966,7 @@ def check_bagging_consistency() -> list[CheckFailure]:
             be_bagged = flags.get(bid, "be_bagged")
             in_got = bid in npc_id_got
             position = activity.position(target.cid)
-            bid_room = scene_state.room_of(bid)
-            scenes_with_bid = [bid_room] if bid_room in scene_data else []
+            scenes_with_bid = list(scene_state.rooms_with(bid))
             if not (
                 be_bagged
                 and not in_got
