@@ -2681,9 +2681,7 @@ def run_loop_round(minute: int, npc_order: list) -> tuple:
         [
             cid
             for cid in npc_order
-            if game.characters[str(cid)].action.start
-            + game.characters[str(cid)].action.duration
-            < game.clock
+            if game.characters[str(cid)].action.end_time < game.clock
         ],
     )
 

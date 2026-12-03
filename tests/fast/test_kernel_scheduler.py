@@ -118,13 +118,21 @@ class SchedulerLazyDeletionTest(KernelTestCase):
     def test_interrupt_invalidates_stale_future_entry(self) -> None:
         """打断长行动后立即在当前分钟收尾，后续时钟越过原结束时间时不再重复触发"""
         toy = Toy()
-        ended: list[tuple[str, int, int]] = []
+        ended: list[tuple[str, int, int, int, core.ActionStatus]] = []
         picked: list[tuple[str, int]] = []
         work = toy.action("Work")(_noop)
         hold = toy.action("Hold")(_noop)
 
         def end_work(act: core.Action) -> core.Effects:
-            ended.append((act.who, core.instant()[0], act.duration))
+            ended.append(
+                (
+                    act.who,
+                    core.instant()[0],
+                    act.duration,
+                    act.elapsed,
+                    act.status,
+                )
+            )
             return ()
 
         core.action_end(work)(toy.own(end_work))
@@ -164,7 +172,9 @@ class SchedulerLazyDeletionTest(KernelTestCase):
         self.start(core.GameState(0, chars), toy)
         for _ in range(10):
             core.step()
-        self.assertEqual(ended, [("target", 5, 5)])
+        self.assertEqual(
+            ended, [("target", 5, 20, 5, core.ActionStatus.INTERRUPTED)]
+        )
         self.assertEqual(picked[:2], [("driver", 5), ("target", 5)])
         self.assertGreater(core.state().clock, 20)
 

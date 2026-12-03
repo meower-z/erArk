@@ -431,7 +431,7 @@ def play(
                 stop_at_same_minute
                 and ran
                 and all(
-                    c.action.start + c.action.duration > game.clock
+                    not c.action.end_settled and c.action.end_time > game.clock
                     for c in game.characters.values()
                 )
             ):

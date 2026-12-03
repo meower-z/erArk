@@ -121,7 +121,7 @@ class BridgeInterruptsTest(FastTestCase):
         bool -- 结束时为真
         """
         act = core.state().characters[who].action
-        return act.start + act.duration <= core.state().clock
+        return act.end_time <= core.state().clock
 
     def test_woken_npc_is_interrupted_in_the_same_step(self) -> None:
         """

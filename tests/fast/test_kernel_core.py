@@ -491,15 +491,15 @@ class ResetHookTest(KernelTestCase):
             core.reset_state(game(5, {"a": 5}), {"cause": not_json})
 
     def test_bad_state_raises_and_keeps_state(self) -> None:
-        """不合格的新 GameState 或钩子返回的 GameState 抛 RuntimeError，state() 不变"""
+        """非法 Action 构造即拒，不合格的新 GameState 或钩子返回抛 RuntimeError，state() 不变"""
         idle = core.Action("a", core.idle.name, None, 0, 0)
         half: Any = 0.5
+        self.assertRaises(TypeError, replace, idle, start=half)
+        self.assertRaises(ValueError, replace, idle, duration=-1)
         bad: list[tuple[str, core.GameState]] = [
             ("clock", replace(game(0, {"a": 0}), clock=half)),
             ("who", self.with_action(replace(idle, who="b"))),
             ("unregistered", self.with_action(replace(idle, action_id="x"))),
-            ("start", self.with_action(replace(idle, start=half))),
-            ("negative", self.with_action(replace(idle, duration=-1))),
         ]
         self.start(game(0, {"a": 0}), Toy())
         before = core.state()

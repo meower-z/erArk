@@ -9,7 +9,7 @@
 import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from enum import Enum
+from enum import Enum, StrEnum
 from fractions import Fraction
 from types import MappingProxyType
 from typing import Any, cast
@@ -110,15 +110,70 @@ def end_data_only_scope(frame: dict[int, Characters]) -> None:
         raise RuntimeError("data-only character scope mismatch")
 
 
+class ActionStatus(StrEnum):
+    """行动生命周期状态：进行中、正常结束或被提前打断"""
+
+    IN_PROGRESS = "in_progress"
+    FINISHED = "finished"
+    INTERRUPTED = "interrupted"
+
+
 @dataclass(frozen=True)
 class Action:
-    """角色的单个行动：who 角色键、action_id 行动名、action_data 数据、start/duration 分钟"""
+    """角色的单个行动：who、action_id、action_data、start/duration 及生命周期状态"""
 
     who: str
     action_id: str
     action_data: JSON
     start: int
     duration: int
+    status: ActionStatus = ActionStatus.IN_PROGRESS
+    interrupted_at: int | None = None
+    end_settled: bool = False
+
+    def __post_init__(self) -> None:
+        """校验行动的时间、状态、打断时刻与收尾标记不变量，拒绝非法组合"""
+        if type(self.start) is not int or type(self.duration) is not int:
+            raise TypeError("start and duration must be exact int")
+        if self.duration < 0:
+            raise ValueError("duration must be non-negative")
+        if type(self.status) is not ActionStatus:
+            raise TypeError("status must be an ActionStatus")
+        if type(self.end_settled) is not bool:
+            raise TypeError("end_settled must be a bool")
+        if self.status is ActionStatus.IN_PROGRESS:
+            if self.interrupted_at is not None or self.end_settled:
+                raise ValueError(
+                    "in_progress action cannot have interrupted_at or end_settled"
+                )
+        elif self.status is ActionStatus.FINISHED:
+            if self.interrupted_at is not None:
+                raise ValueError("finished action cannot have interrupted_at")
+        else:
+            at = self.interrupted_at
+            if type(at) is not int:
+                raise TypeError(
+                    "interrupted action requires int interrupted_at"
+                )
+            if not (self.start <= at < self.start + self.duration):
+                raise ValueError(
+                    "interrupted_at must satisfy start <= interrupted_at < start + duration"
+                )
+
+    @property
+    def end_time(self) -> int:
+        """行动的实际结束分钟数：被打断时为 interrupted_at，否则为 start + duration"""
+        if (
+            self.status is ActionStatus.INTERRUPTED
+            and self.interrupted_at is not None
+        ):
+            return self.interrupted_at
+        return self.start + self.duration
+
+    @property
+    def elapsed(self) -> int:
+        """行动实际持续的分钟数（end_time - start）"""
+        return self.end_time - self.start
 
 
 @dataclass(frozen=True)
