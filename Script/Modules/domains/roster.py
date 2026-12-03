@@ -89,20 +89,22 @@ def active_sorted(game: core.GameState | None = None) -> tuple[int, ...]:
     Return arguments:
     tuple[int, ...] -- 升序唯一的角色 id 元组
     """
-    return tuple(sorted(active(game)))
+    return tuple(
+        sorted(
+            int(who) for who in working.character_keys(game) if _is_npc_key(who)
+        )
+    )
 
 
 def active(game: core.GameState | None = None) -> set[int]:
     """
-    在编名单的集合副本，直接由 GameState.characters 派生（不含 0 号玩家）
+    在编名单的集合副本，按角色 id 升序插入以保证跨进程迭代顺序确定（不含 0 号玩家）
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
     set[int] -- 在编角色 id 集合
     """
-    return {
-        int(who) for who in working.character_keys(game) if _is_npc_key(who)
-    }
+    return set(active_sorted(game))
 
 
 def has(cid: int, game: core.GameState | None = None) -> bool:
