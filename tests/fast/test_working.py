@@ -13,9 +13,10 @@
 
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Any, cast
 from unittest import mock
+
+from immutables import Map
 
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import edits, working
@@ -348,9 +349,7 @@ class WorkingTest(KernelTestCase):
             {"2": {self.plain: "parked"}, "3": {self.plain: "other"}}
         )
         start = game(0, {"1": 9}, {"1": {"go": True}})
-        data = dict(start.data)
-        data[working.OFFSTAGE] = offstage
-        state = replace(start, data=MappingProxyType(data))
+        state = replace(start, data=start.data.set(working.OFFSTAGE, offstage))
         given = (core.StateChange("1", "go", True, False),)
         with working.based_on(state) as buffer:
             self.assertEqual(buffer.effects(), ())
@@ -431,7 +430,12 @@ class WorkingTest(KernelTestCase):
                     None,
                     working.OFFSTAGE,
                     raw_offstage,
-                    {"2": {self.plain: "parked"}, "3": {self.plain: "updated"}},
+                    Map(
+                        {
+                            "2": Map({self.plain: "parked"}),
+                            "3": Map({self.plain: "updated"}),
+                        }
+                    ),
                 ),
             ),
         )
@@ -450,7 +454,7 @@ class WorkingTest(KernelTestCase):
                     None,
                     working.OFFSTAGE,
                     raw_offstage,
-                    {"2": {self.plain: "parked"}},
+                    Map({"2": Map({self.plain: "parked"})}),
                 ),
             ),
         )
@@ -464,13 +468,18 @@ class WorkingTest(KernelTestCase):
         self.assertEqual(
             effects,
             (
-                core.AddCharacter("2", {self.plain: "parked"}),
+                core.AddCharacter("2", Map({self.plain: "parked"})),
                 core.RemoveCharacter("1"),
                 core.StateChange(
                     None,
                     working.OFFSTAGE,
                     raw_offstage,
-                    {"3": {self.plain: "other"}, "1": {self.plain: "active"}},
+                    Map(
+                        {
+                            "3": Map({self.plain: "other"}),
+                            "1": Map({self.plain: "active"}),
+                        }
+                    ),
                 ),
             ),
         )

@@ -47,16 +47,13 @@ map_config.init_map_data()
 from Script.Design import attr_calculation, game_time
 from Script.System.Dormitory_System import common
 
-from types import MappingProxyType
 from Script.Kernel import core
 
 core.reset_state(
     core.GameState(
         game_time.minutes(
             game_time.to_game_time(datetime.datetime(*json.loads(sys.argv[3])))
-        ),
-        MappingProxyType({}),
-        MappingProxyType({}),
+        )
     )
 )
 normal_config.system_setting = attr_calculation.get_system_setting_zero()

@@ -186,7 +186,7 @@ def boot_backend(tables: Collection[str] | None = None) -> None:
     from Script.Kernel import core
 
     game_config.init([getattr(game_config, name) for name in names])
-    core.reset_state(core.GameState(0, {}, {}))
+    core.reset_state(core.GameState(0))
 
 
 def child_main() -> None:

@@ -7,7 +7,6 @@ Reset 的步骤：save_load.reset 的输入钩子按 why["cause"] 依次运行�
 - 启动、改时钟与其他原因不运行任何步骤，换入的 GameState 原样交给内核。
 """
 
-from types import MappingProxyType
 from unittest import mock
 
 from Script.Core import constant, save_handle
@@ -58,9 +57,7 @@ class ResetStepsTest(FastTestCase):
         self.calls.clear()
         view.now_panel_id = constant.Panel.SEE_MAP
         clock = core.state().clock
-        empty = core.GameState(
-            clock, MappingProxyType({}), MappingProxyType({})
-        )
+        empty = core.GameState(clock)
         core.reset_state(empty, why)
         return self.calls
 

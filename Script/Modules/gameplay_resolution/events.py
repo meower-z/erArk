@@ -43,13 +43,14 @@ def _first_npc(
     """
     if not time_hooks.clock_settled(game) or modes.time_stop(game):
         return None
+    best: str | None = None
     for who in game.characters:
-        if who == actions.PLAYER:
+        if who == actions.PLAYER or (best is not None and who >= best):
             continue
         cid = int(who)
         if not activity.dead(cid, game) and holds(cid):
-            return who
-    return None
+            best = who
+    return best
 
 
 def _becomes_tired(character_id: int, game: core.GameState) -> bool:

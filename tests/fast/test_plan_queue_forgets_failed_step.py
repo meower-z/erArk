@@ -5,7 +5,7 @@
 单步抛出异常时，forget_on_failure 会清空待提交打断与正在开始行动的角色键。后续正常步骤不会套用该打断。
 """
 
-from types import MappingProxyType
+from immutables import Map
 
 from Script.Kernel import core
 from Script.Modules.domains import roster
@@ -47,20 +47,17 @@ class ForgetOnFailureTest(KernelTestCase):
         def pick(who: str) -> core.Intercept[core.Action]:
             return core.Intercept(core.new_action(fragile, who, 2))
 
-        characters = {
-            who: core.Character(
-                core.Action(who, core.idle.name, None, 0, end),
-                MappingProxyType({}),
-            )
-            for who, end in (("0", 0), ("1", 100))
-        }
+        characters = Map(
+            {
+                who: core.Character(
+                    core.Action(who, core.idle.name, None, 0, end)
+                )
+                for who, end in (("0", 0), ("1", 100))
+            }
+        )
         core.load((spy.module, plan_queue, toy.module))
         core.reset_state(
-            core.GameState(
-                0,
-                MappingProxyType(characters),
-                MappingProxyType({roster.ACTIVE: (1,)}),
-            )
+            core.GameState(0, characters, Map({roster.ACTIVE: (1,)}))
         )
 
     def interrupts(self) -> list[str]:

@@ -4,7 +4,6 @@
 验证设定表补齐提示与 Reset 前端步骤通过登记函数接入界面。
 """
 
-from types import MappingProxyType
 from unittest import mock
 
 from Script.Core import get_text, save_handle
@@ -95,9 +94,7 @@ class BackendUiCallbacksTest(FastTestCase):
     def test_frontend_step_missing_raises(self) -> None:
         """验证新周目 Reset 缺 panel 登记时在 build 前报 RuntimeError 且不改变内核状态"""
         before = core.state()
-        empty = core.GameState(
-            before.clock, MappingProxyType({}), MappingProxyType({})
-        )
+        empty = core.GameState(before.clock)
         build = mock.MagicMock()
         with (
             mock.patch.object(new_round_inherit_service, "build", build),
@@ -111,9 +108,7 @@ class BackendUiCallbacksTest(FastTestCase):
     def test_new_round_rejects_non_mapping_inherit(self) -> None:
         """验证新周目 inherit 非映射时在 build 前报 TypeError 且不改变内核状态"""
         before = core.state()
-        empty = core.GameState(
-            before.clock, MappingProxyType({}), MappingProxyType({})
-        )
+        empty = core.GameState(before.clock)
         build = mock.MagicMock()
         with (
             mock.patch.object(new_round_inherit_service, "build", build),
@@ -126,9 +121,7 @@ class BackendUiCallbacksTest(FastTestCase):
     def test_missing_panel_stops_load_before_install(self) -> None:
         """验证读档 Reset 缺 panel 登记时在 install_save 前报 RuntimeError 且不改变内核状态"""
         before = core.state()
-        empty = core.GameState(
-            before.clock, MappingProxyType({}), MappingProxyType({})
-        )
+        empty = core.GameState(before.clock)
         install = mock.MagicMock()
         with (
             mock.patch.object(save_handle, "install_save", install),

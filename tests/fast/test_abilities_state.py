@@ -12,6 +12,8 @@ from collections.abc import Mapping
 from types import SimpleNamespace
 from unittest import mock
 
+from immutables import Map
+
 from Script.Kernel import core
 from Script.Modules.domains import abilities
 from Script.Modules.gameplay_resolution import working
@@ -95,12 +97,15 @@ class TableTest(FastTestCase):
         game = core.state()
         joined = core.GameState(
             game.clock,
-            {
-                str(NPC): core.Character(
-                    core.Action(str(NPC), core.idle.name, None, game.clock, 1),
-                    {},
-                )
-            },
+            Map(
+                {
+                    str(NPC): core.Character(
+                        core.Action(
+                            str(NPC), core.idle.name, None, game.clock, 1
+                        )
+                    )
+                }
+            ),
             game.data,
         )
         core.reset_state(working.reconcile(joined))

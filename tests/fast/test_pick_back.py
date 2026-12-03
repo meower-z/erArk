@@ -10,6 +10,8 @@ from collections.abc import Callable
 from types import MappingProxyType
 from unittest import mock
 
+from immutables import Map
+
 from Script.Core import constant, py_cmd
 from Script.Kernel import core
 from Script.Modules import load_order
@@ -79,13 +81,9 @@ class PickBackTest(FastTestCase):
         self.enterContext(mock.patch.object(player_pick, "chooser", chooser))
         who = actions.PLAYER
         idle = core.Action(who, core.idle.name, None, 0, 0)
-        characters = {who: core.Character(idle, MappingProxyType({}))}
+        characters = Map({who: core.Character(idle)})
         core.load(load_order.LOAD_ORDER)
-        core.reset_state(
-            core.GameState(
-                0, MappingProxyType(characters), MappingProxyType({})
-            )
-        )
+        core.reset_state(core.GameState(0, characters))
         before = core.state()
         core.step()
         self.assertEqual(_started, [("a", 0)])

@@ -15,8 +15,9 @@
 
 from collections.abc import Callable
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Any
+
+from immutables import Map
 
 from Script.Design import game_time
 from Script.Kernel import core
@@ -484,7 +485,7 @@ class ResetHookTest(KernelTestCase):
         core.reset_state(game(5, {"a": 5}), why)
         self.assertEqual(got[-1]["cause"], "load")
         self.assertEqual(got[-1]["inherit"], {"keys": (1, 2)})
-        self.assertIsInstance(got[-1], MappingProxyType)
+        self.assertIsInstance(got[-1], Map)
         with self.assertRaises(TypeError):
             not_json: Any = object()
             core.reset_state(game(5, {"a": 5}), {"cause": not_json})
@@ -567,7 +568,5 @@ class ResetHookTest(KernelTestCase):
         Return arguments:
         GameState -- 新的 GameState
         """
-        character = core.Character(act, MappingProxyType({}))
-        return core.GameState(
-            0, MappingProxyType({"a": character}), MappingProxyType({})
-        )
+        character = core.Character(act)
+        return core.GameState(0, Map({"a": character}))

@@ -20,14 +20,21 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import cast
 
+from immutables import MapMutation
+
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution.working_values import (
+    EMPTY_OFFSTAGE as _EMPTY_OFFSTAGE,
+    finish_offstage as _finish_offstage,
     frozen as _frozen,
+    merge_character_data as _merge_character_data,
+    offstage_map as _offstage_map,
+    park_pending as _park_pending,
     same as same,
 )
 
 OFFSTAGE = "roster.offstage"
-""" 不在 GameState.characters 里的角色的数据：角色键到 {键: 值} """
+""" 不在 GameState.characters 里的角色的数据：角色键到持久化数据表 """
 
 type Fold = Callable[[core.JSON, str, core.JSON], core.JSON]
 """ 规则的一次操作：(旧值, 操作名, 操作数) -> 新值 """
@@ -80,9 +87,10 @@ def _stored(game: core.GameState, who: str | None, key: str) -> core.JSON:
         return core.value(game, who, key)
     offstage = cast(
         Mapping[str, Mapping[str, core.JSON]],
-        core.value(game, None, OFFSTAGE) or {},
+        core.value(game, None, OFFSTAGE) or _EMPTY_OFFSTAGE,
     )
-    return offstage.get(who, {}).get(key)
+    entry = offstage.get(who)
+    return None if entry is None else entry.get(key)
 
 
 @dataclass
@@ -150,8 +158,8 @@ class _Buffer:
     def _move(
         self,
         e: core.Effect,
-        offstage: dict[str, Mapping[str, core.JSON]],
-        parked: dict[str, dict[str, core.JSON]],
+        offstage: MapMutation[str, core.StateData],
+        parked: dict[str, MapMutation[str, core.JSON]],
         moved: set[str],
     ) -> core.Effect:
         game = self.game()
@@ -172,16 +180,25 @@ class _Buffer:
                     raise RuntimeError(
                         f"{e.who} joins with data and parked data"
                     )
-                data = parked.pop(e.who, None) or dict(offstage[e.who])
+                pending_mut = parked.pop(e.who, None)
+                data = (
+                    pending_mut.finish()
+                    if pending_mut is not None
+                    else offstage[e.who]
+                )
                 offstage.pop(e.who, None)
                 moved.add(e.who)
                 return core.AddCharacter(e.who, data)
             return e
         if isinstance(e, core.RemoveCharacter) and e.who in game.characters:
-            kept = dict(game.characters[e.who].data)
-            for (who, key), hit in self.pending.items():
-                if who == e.who:
-                    kept[key] = hit.value
+            kept = _merge_character_data(
+                game.characters[e.who].data,
+                (
+                    (key, hit.value)
+                    for (who, key), hit in self.pending.items()
+                    if who == e.who
+                ),
+            )
             moved.add(e.who)
             from Script.Modules.domains import identity
 
@@ -195,8 +212,8 @@ class _Buffer:
         moved: set[str] = set()
         rewritten: core.Effects | list[core.Effect] = given
         offstage_change: core.Effect | None = None
-        offstage_touched = (
-            bool(self.forgotten)
+        if (
+            self.forgotten
             or any(
                 isinstance(e, core.AddCharacter | core.RemoveCharacter)
                 for e in given
@@ -205,30 +222,27 @@ class _Buffer:
                 who is not None and who not in game.characters
                 for who, _ in self.pending
             )
-        )
-        if offstage_touched:
+        ):
             raw_offstage = core.value(game, None, OFFSTAGE)
-            raw = cast(
-                Mapping[str, Mapping[str, core.JSON]], raw_offstage or {}
+            base_offstage = _offstage_map(raw_offstage)
+            offstage_mut = base_offstage.mutate()
+            parked = _park_pending(
+                base_offstage,
+                (
+                    (who, key, hit.value)
+                    for (who, key), hit in self.pending.items()
+                    if who is not None and who not in game.characters
+                ),
             )
-            offstage = dict(raw)
-            parked: dict[str, dict[str, core.JSON]] = {}
-            for (who, key), hit in self.pending.items():
-                if who is not None and who not in game.characters:
-                    parked.setdefault(who, dict(offstage.get(who, {})))[
-                        key
-                    ] = hit.value
-            rewritten = [self._move(e, offstage, parked, moved) for e in given]
-            for who in self.forgotten:
-                offstage.pop(who, None)
-                parked.pop(who, None)
-            offstage.update(parked)
-            touched = {*parked, *moved, *self.forgotten}
-            if list(offstage) != list(raw) or not all(
-                same(offstage.get(who), raw.get(who)) for who in touched
-            ):
+            rewritten = [
+                self._move(e, offstage_mut, parked, moved) for e in given
+            ]
+            new_offstage = _finish_offstage(
+                base_offstage, offstage_mut, parked, self.forgotten, moved
+            )
+            if new_offstage is not None:
                 offstage_change = core.StateChange(
-                    None, OFFSTAGE, raw_offstage, offstage
+                    None, OFFSTAGE, raw_offstage, new_offstage
                 )
         elif not self.pending:
             return tuple(given)
@@ -464,20 +478,19 @@ def reconcile(game: core.GameState) -> core.GameState:
     """
     from Script.Modules.domains import identity
 
-    raw = cast(
-        Mapping[str, Mapping[str, core.JSON]],
-        core.value(game, None, OFFSTAGE) or {},
-    )
-    offstage: dict[str, Mapping[str, core.JSON]] = {}
+    raw = _offstage_map(core.value(game, None, OFFSTAGE))
+    if not raw:
+        return game
+    batch = core.StateBatch(game)
+    offstage_mut = _EMPTY_OFFSTAGE.mutate()
     for who, data in raw.items():
         if who in game.characters:
             held = game.characters[who].data
             if set(held) & set(data):
                 raise RuntimeError(f"{who}'s data is in two places")
             for key, value in data.items():
-                game = core.with_value(game, who, key, value)
+                batch.set_value(who, key, value)
         elif identity.exists(int(who), game):
-            offstage[who] = data
-    if offstage or raw:
-        game = core.with_value(game, None, OFFSTAGE, offstage)
-    return game
+            offstage_mut[who] = data
+    batch.set_value(None, OFFSTAGE, offstage_mut.finish())
+    return batch.finish()

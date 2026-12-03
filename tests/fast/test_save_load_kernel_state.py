@@ -20,9 +20,11 @@ import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import replace
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import Any
 from unittest import mock
+
+from immutables import Map
 
 from Script.Config import game_config, normal_config
 from Script.Core import game_type, save_handle
@@ -60,30 +62,34 @@ def game(clock: int, ends: dict[str, int]) -> core.GameState:
     Return arguments:
     core.GameState -- 冻结的 GameState
     """
-    characters = {
-        who: core.Character(
-            core.Action(
-                who,
-                core.idle.name,
-                {"behavior_id": "share_blankly", "args": {"ids": (1, 2)}},
-                clock,
-                end - clock,
-            ),
-            {
-                "flag": True,
-                "note": "博士",
-                "ratio": 0.5,
-                "none": None,
-                chara_profile.chara_setting.key: chara_key.int_table(
-                    attr_calculation.get_chara_setting_zero()
+    characters = Map(
+        {
+            who: core.Character(
+                core.Action(
+                    who,
+                    core.idle.name,
+                    {"behavior_id": "share_blankly", "args": {"ids": (1, 2)}},
+                    clock,
+                    end - clock,
                 ),
-                relations.assistant_services.key: chara_key.int_table(
-                    attr_calculation.get_assistant_services_zero()
+                core.frozen_data(
+                    {
+                        "flag": True,
+                        "note": "博士",
+                        "ratio": 0.5,
+                        "none": None,
+                        chara_profile.chara_setting.key: chara_key.int_table(
+                            attr_calculation.get_chara_setting_zero()
+                        ),
+                        relations.assistant_services.key: chara_key.int_table(
+                            attr_calculation.get_assistant_services_zero()
+                        ),
+                    }
                 ),
-            },
-        )
-        for who, end in ends.items()
-    }
+            )
+            for who, end in ends.items()
+        }
+    )
     data: dict[str, core.JSON] = {
         "ticked": clock,
         "settled_day": clock // 1440,
@@ -99,7 +105,7 @@ def game(clock: int, ends: dict[str, int]) -> core.GameState:
             )
         },
     }
-    core.reset_state(core.GameState(clock, MappingProxyType(characters), data))
+    core.reset_state(core.GameState(clock, characters, core.frozen_data(data)))
     return core.state()
 
 
@@ -127,7 +133,7 @@ class KernelStateTest(FastTestCase):
         loaded, version = kernel_state.read(SAVE_ID)
         self.assertEqual((loaded, version), (saved, upgrade.CURRENT))
         assert loaded is not None
-        self.assertEqual(tuple(loaded.characters), ("0", "2", "1"))
+        self.assertEqual(set(loaded.characters), {"0", "2", "1"})
 
     def test_read_without_kernel_state_is_none(self) -> None:
         """存档头无标记且缺少文件 "2" 的旧槽位，kernel_state.read 返回 (None, 0)"""
@@ -223,27 +229,31 @@ class KernelStateTest(FastTestCase):
             body_manage.KEY,
             wardrobe.KEY,
         }
-        characters = {
-            who: replace(
-                c,
-                data={
-                    k: v
-                    for k, v in c.data.items()
-                    if k not in filled
-                    and not (who == "0" and k == player_collection.KEY)
-                },
-            )
-            for who, c in loaded.characters.items()
-        }
-        loaded = replace(loaded, characters=MappingProxyType(characters))
+        characters = Map(
+            {
+                who: replace(
+                    c,
+                    data=Map(
+                        {
+                            k: v
+                            for k, v in c.data.items()
+                            if k not in filled
+                            and not (who == "0" and k == player_collection.KEY)
+                        }
+                    ),
+                )
+                for who, c in loaded.characters.items()
+            }
+        )
+        loaded = replace(loaded, characters=characters)
         saved_table = list(identity.table(saved).items())
         loaded_table = list(identity.table(loaded).items())
         self.assertEqual(loaded_table[: len(saved_table)], saved_table)
         data.pop(identity.KEY)
         saved_data = {k: v for k, v in saved.data.items() if k != identity.KEY}
         self.assertEqual(
-            replace(loaded, data=MappingProxyType(data)),
-            replace(saved, data=MappingProxyType(saved_data)),
+            replace(loaded, data=Map(data)),
+            replace(saved, data=Map(saved_data)),
         )
 
     def test_open_keys_load_and_no_end_runs_twice(self) -> None:
@@ -259,26 +269,32 @@ class KernelStateTest(FastTestCase):
         clock = core.state().clock + 800
         data: core.JSON = {"behavior_id": "share_blankly", "minutes": 10}
         ended_at = {"0": (None, clock - 10), "1": (True, clock - 10)}
-        characters = {
-            who: core.Character(
-                core.Action(who, actions.behave.name, data, start, 10),
-                {"open": opened},
-            )
-            for who, (opened, start) in {
-                **ended_at,
-                "2": (True, clock - 5),
-            }.items()
-        }
+        characters = Map(
+            {
+                who: core.Character(
+                    core.Action(who, actions.behave.name, data, start, 10),
+                    Map({"open": opened}),
+                )
+                for who, (opened, start) in {
+                    **ended_at,
+                    "2": (True, clock - 5),
+                }.items()
+            }
+        )
         core.reset_state(
             core.GameState(
                 clock,
-                MappingProxyType(characters),
-                {
-                    "ticked": clock,
-                    "settled_day": clock // 1440,
-                    roster.ACTIVE: (1, 2),
-                    identity.KEY: core.value(core.state(), None, identity.KEY),
-                },
+                characters,
+                core.frozen_data(
+                    {
+                        "ticked": clock,
+                        "settled_day": clock // 1440,
+                        roster.ACTIVE: (1, 2),
+                        identity.KEY: core.value(
+                            core.state(), None, identity.KEY
+                        ),
+                    }
+                ),
             )
         )
         save_handle.establish_save(SAVE_ID)

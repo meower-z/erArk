@@ -19,8 +19,6 @@ NewDay 等 Tick 结算到此刻（ticked 等于时钟）；别的事件等这一
 给玩家排结束的事件等 ArtsBreak（arts_settled）。
 """
 
-from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
 
 from Script.Design import game_time
@@ -48,12 +46,12 @@ def mark_clock(game: core.GameState) -> core.GameState:
     """
     if TICKED in game.data and SETTLED_DAY in game.data:
         return game
-    data = {
-        TICKED: game.clock,
-        SETTLED_DAY: game_time.day(game.clock),
-        **game.data,
-    }
-    return replace(game, data=MappingProxyType(data))
+    updates: dict[str, core.JSON] = {}
+    if TICKED not in game.data:
+        updates[TICKED] = game.clock
+    if SETTLED_DAY not in game.data:
+        updates[SETTLED_DAY] = game_time.day(game.clock)
+    return core.with_data(game, updates)
 
 
 def _ticked(game: core.GameState) -> int:
@@ -168,7 +166,7 @@ def tick(_due: bool) -> core.Effects:
     from Script.System.Field_Commission_System import field_commission_function
 
     stops: list[core.Effect] = []
-    for key in game.characters:
+    for key in sorted(game.characters, key=int):
         character_id = int(key)
         if (
             _settle(character_id, since)

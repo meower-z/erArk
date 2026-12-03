@@ -10,6 +10,8 @@
 
 from typing import Any
 
+from immutables import Map
+
 from Script.Kernel import core
 from tests.fast.kernel_toys import KernelTestCase, Toy, flag, game
 
@@ -32,7 +34,7 @@ class EventTest(KernelTestCase):
 
         state = game(0, {"a": 9, "b": 9})
         self.start(
-            core.GameState(state.clock, state.characters, {"due": 25}), toy
+            core.GameState(state.clock, state.characters, Map({"due": 25})), toy
         )
         for _ in range(4):
             core.step()

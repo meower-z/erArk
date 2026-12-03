@@ -43,7 +43,7 @@ def empty_game() -> core.GameState:
     Return arguments:
     GameState -- 空的游戏状态
     """
-    return core.GameState(0, MappingProxyType({}), MappingProxyType({}))
+    return core.GameState(0)
 
 
 def chosen_ai() -> game_type.Ai_Setting:

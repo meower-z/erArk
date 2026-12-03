@@ -65,10 +65,8 @@ class NpcIntentsPureTest(FastTestCase):
         core.reset_state(
             core.GameState(
                 self.clock,
-                MappingProxyType({}),
-                MappingProxyType(
-                    {**core.state().data, actions.TICKED: self.clock - 2}
-                ),
+                core.EMPTY_CHARACTERS,
+                core.state().data.set(actions.TICKED, self.clock - 2),
             )
         )
 
@@ -85,7 +83,7 @@ class NpcIntentsPureTest(FastTestCase):
         self.assertTrue(act.action_id.startswith(intent.KIND_PREFIX))
         if act.action_id != intent.KIND_PREFIX + "Behavior":
             self.assertIn(act.action_id, core._actions)
-        data = thawed(core._frozen(act.action_data))
+        data = thawed(core.frozen(act.action_data))
         self.assertEqual(json.loads(json.dumps(data)), data)
         self.assertLessEqual(set(data), set(intent.Intent.__annotations__))
         self.assertIsInstance(data["behavior_id"], str)

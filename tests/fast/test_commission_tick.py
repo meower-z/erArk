@@ -6,8 +6,9 @@
 """
 
 import datetime
-from types import MappingProxyType
 from unittest import mock
+
+from immutables import Map
 
 from Script.Core import constant
 from Script.Design import game_time
@@ -53,18 +54,16 @@ class CommissionTickTest(FastTestCase):
         action = core.Action("0", core.idle.name, None, self.base, 600)
         core.load((time_hooks,))
         core.reset_state(
-            core.GameState(
-                self.base,
-                MappingProxyType(
-                    {"0": core.Character(action, MappingProxyType({}))}
+            core.with_data(
+                core.GameState(
+                    self.base,
+                    Map({"0": core.Character(action)}),
+                    core.state().data,
                 ),
-                MappingProxyType(
-                    {
-                        **core.state().data,
-                        time_hooks.TICKED: self.base,
-                        time_hooks.SETTLED_DAY: game_time.day(self.base),
-                    }
-                ),
+                {
+                    time_hooks.TICKED: self.base,
+                    time_hooks.SETTLED_DAY: game_time.day(self.base),
+                },
             )
         )
         self.action = action

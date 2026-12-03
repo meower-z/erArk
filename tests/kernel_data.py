@@ -97,8 +97,6 @@ def reset_clock(dt: datetime.datetime, data: Mapping[str, core.JSON]) -> None:
     dt -- 游戏时间
     data -- 全局数据
     """
-    from types import MappingProxyType
-
     from Script.Design import game_time
     from Script.Kernel import core
 
@@ -107,8 +105,8 @@ def reset_clock(dt: datetime.datetime, data: Mapping[str, core.JSON]) -> None:
     core.reset_state(
         core.GameState(
             m,
-            MappingProxyType({}),
-            MappingProxyType({**data, "ticked": m, "settled_day": day}),
+            core.EMPTY_CHARACTERS,
+            core.frozen_data({**data, "ticked": m, "settled_day": day}),
         )
     )
 
@@ -271,32 +269,35 @@ def reprojected(game: core.GameState) -> core.GameState:
     GameState -- 投影后的状态
     """
     from dataclasses import replace
-    from types import MappingProxyType
+
+    from immutables import Map
 
     from Script.Kernel import core
     from Script.Modules.gameplay_resolution import actions, working
 
     fresh = actions.state_from_cache(game.clock)
-    kept = {
-        who: (
-            replace(c, data=MappingProxyType(_without_open(game, who)))
-            if who in game.characters
-            else c
-        )
-        for who, c in fresh.characters.items()
-    }
-    fresh = replace(fresh, characters=MappingProxyType(kept))
-    fresh = replace(fresh, data=MappingProxyType({**game.data, **fresh.data}))
+    kept = Map(
+        {
+            who: (
+                replace(c, data=core.frozen_data(_without_open(game, who)))
+                if who in game.characters
+                else c
+            )
+            for who, c in fresh.characters.items()
+        }
+    )
+    fresh = replace(fresh, characters=kept)
+    fresh = core.with_data(replace(fresh, data=game.data), fresh.data)
     left = {
-        who: data
+        who: core.frozen_data(data)
         for who in game.characters
         if who not in fresh.characters and (data := _without_open(game, who))
     }
     if left:
-        parked = core.value(fresh, None, working.OFFSTAGE) or {}
+        parked = core.value(fresh, None, working.OFFSTAGE) or core.EMPTY_DATA
         assert isinstance(parked, Mapping)
         fresh = core.with_value(
-            fresh, None, working.OFFSTAGE, {**parked, **left}
+            fresh, None, working.OFFSTAGE, Map({**parked, **left})
         )
     return working.reconcile(fresh)
 
