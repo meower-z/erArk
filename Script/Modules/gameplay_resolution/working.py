@@ -119,7 +119,7 @@ class _Buffer:
     revisions: dict[str, int] = field(default_factory=dict)
 
     def game(self) -> core.GameState:
-        return core.state() if self.base is None else self.base
+        return core.read_state() if self.base is None else self.base
 
     def has_character(self, who: str) -> bool:
         staged = self.roster_ops.get(who)

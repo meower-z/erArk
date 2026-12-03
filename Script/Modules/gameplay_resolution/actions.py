@@ -93,38 +93,37 @@ def wrap_up(act: core.Action) -> core.Effects:
     return ()
 
 
-def _target_left_when(game: core.GameState) -> str | None:
+def _target_left_for(game: core.GameState, who: str) -> str | None:
     """
-    TargetLeft 的触发：干员的行为还在进行，它的交互对象已不在它所在的场景。只在这一分钟时钟的结算之后成立
+    TargetLeft 的单主角触发：该干员的行为还在进行，交互对象已不在同场景，且这一分钟时钟已结算
     Keyword arguments:
     game -- 当前的 GameState，交给 character_behavior.target_left
+    who -- 干员角色键
     Return arguments:
-    str | None -- 名单顺序里第一个该提前结束的干员的键
+    str | None -- 该提前结束时返回 who，否则为 None
     """
-    if not time_hooks.clock_settled(game):
+    if who == PLAYER:
+        return None
+    act = game.characters[who].action
+    if not core.has_end(act):
         return None
     from Script.Design import character_behavior
 
-    best: str | None = None
-    best_cid: int | None = None
-    for who, character in game.characters.items():
-        if who == PLAYER:
-            continue
-        cid = int(who)
-        if best_cid is not None and cid >= best_cid:
-            continue
-        act = character.action
-        if (
-            core.has_end(act)
-            and act.start + act.duration > game.clock
-            and character_behavior.target_left(cid, game)
-        ):
-            best = who
-            best_cid = cid
-    return best
+    if not character_behavior.target_left(int(who), game):
+        return None
+    if act.start + act.duration <= game.clock:
+        return None
+    if not time_hooks.clock_settled(game):
+        return None
+    return who
 
 
-@core.event("gameplay_resolution.actions.TargetLeft", _target_left_when)
+@core.event(
+    "gameplay_resolution.actions.TargetLeft",
+    _target_left_for,
+    scope="per-protagonist",
+    order_key=int,
+)
 def target_left(who: str) -> core.Effects:
     """
     交互对象离开了：干员的行为在此刻结束，随后由它的结束函数（wrap_up）收尾

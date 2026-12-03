@@ -1,0 +1,385 @@
+"""
+内核事件触发器三表惰性自动读追踪引擎
+====================================
+在内核运行时上下文里维护三张表，实现全局（global）与按主角（per-protagonist）两类事件触发器的
+自动读依赖追踪与按需惰性求值，消除每步对全员角色的 O(N) 重复扫描：
+1. _deps：检查项 (事件序号, 主角键或 None) -> 该检查项上次求值读过的状态槽集合；
+2. _subs：状态槽 -> 订阅了该槽的检查项集合，字段变动时 O(1) 标脏受影响检查项；
+3. _candidates：统一的待查候选集（配最小堆按事件登记序与主角序出队），无独立已触发缓存表。
+所有追踪结构均只存在于运行时上下文，绝不写入不可变 GameState 快照或存档。
+"""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from heapq import heapify, heappop, heappush
+from typing import Any, Literal, cast
+
+from Script.Kernel.read_track import (
+    CLOCK,
+    GLOBAL_ALL,
+    ROSTER,
+    Slot,
+    TrackedGameState,
+)
+from Script.Kernel.state import GameState
+
+type SendFn = Callable[[str, tuple[object, ...]], object]
+type EventScope = Literal["global", "per-protagonist"]
+type CheckId = tuple[int, str | None]
+
+
+def eval_check(
+    spec: "EventSpec",
+    who: str | None,
+    game: GameState,
+    send: SendFn,
+    set_read_view: Callable[[GameState], GameState],
+) -> tuple[object, set[Slot]]:
+    """在自动读追踪代理下求值单个事件检查项，返回 (触发数据, 读过的状态槽集合)"""
+    reads: set[Slot] = set()
+    tracked = TrackedGameState(game, reads)
+    prev = set_read_view(cast(GameState, tracked))
+    try:
+        args: tuple[object, ...] = (tracked,) if who is None else (tracked, who)
+        data = send(f"{spec.name}.trigger", args)
+    finally:
+        set_read_view(prev)
+    if data is False:
+        raise RuntimeError(f"{spec.name}'s trigger returned False, not None")
+    return data, reads
+
+
+def eval_event(
+    name: str,
+    spec: "EventSpec | None",
+    game: GameState,
+    send: SendFn,
+) -> object:
+    """按事件元数据直接求值整条事件（global 求一次，per-protagonist 按序找首个成立主角）"""
+    if spec is None or spec.scope == "global":
+        data = send(f"{name}.trigger", (game,))
+        if data is False:
+            raise RuntimeError(f"{name}'s trigger returned False, not None")
+        return data
+    key_fn = spec.order_key
+    ordered = (
+        sorted(game.characters)
+        if key_fn is None
+        else sorted(game.characters, key=lambda who: (key_fn(who), who))
+    )
+    for who in ordered:
+        data = send(f"{name}.trigger", (game, who))
+        if data is False:
+            raise RuntimeError(f"{name}'s trigger returned False, not None")
+        if data is not None:
+            return data
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class EventSpec:
+    """单条内核事件的元数据：事件名、作用域与主角平手排序键"""
+
+    name: str
+    scope: EventScope
+    order_key: Callable[[str], Any] | None = None
+
+
+class TriggerTracker:
+    """三表惰性自动读追踪事件触发器引擎，仅存于内核运行时上下文"""
+
+    __slots__ = (
+        "_deps",
+        "_subs",
+        "_candidates",
+        "_heap",
+        "_always",
+        "_synced_state",
+        "_events_snapshot",
+        "_specs",
+        "_per_protagonist",
+    )
+
+    def __init__(self) -> None:
+        """初始化空的三表追踪器，待首次找事件时按当前状态与事件表构建"""
+        self._deps: dict[CheckId, set[Slot]] = {}
+        self._subs: dict[Slot, set[CheckId]] = {}
+        self._candidates: set[CheckId] = set()
+        self._heap: list[tuple[int, Any, str, CheckId]] = []
+        self._always: set[CheckId] = set()
+        self._synced_state: GameState | None = None
+        self._events_snapshot: tuple[str, ...] = ()
+        self._specs: tuple[EventSpec, ...] = ()
+        self._per_protagonist: tuple[int, ...] = ()
+
+    def invalidate(self) -> None:
+        """清空三表与同步标记，强制下次求值按当前状态重建"""
+        self._deps.clear()
+        self._subs.clear()
+        self._candidates.clear()
+        self._heap.clear()
+        self._always.clear()
+        self._synced_state = None
+        self._events_snapshot = ()
+        self._specs = ()
+        self._per_protagonist = ()
+
+    def _is_synced(self, game: GameState, events: list[str]) -> bool:
+        return (
+            self._synced_state is game
+            and len(self._events_snapshot) == len(events)
+            and all(
+                a == b
+                for a, b in zip(self._events_snapshot, events, strict=True)
+            )
+        )
+
+    def _sort_key(self, event_idx: int, who: str | None) -> Any:
+        if who is None:
+            return 0
+        key_fn = self._specs[event_idx].order_key
+        return who if key_fn is None else key_fn(who)
+
+    def _enqueue(self, check_id: CheckId) -> None:
+        if check_id in self._candidates:
+            return
+        self._candidates.add(check_id)
+        event_idx, who = check_id
+        heappush(
+            self._heap,
+            (
+                event_idx,
+                self._sort_key(event_idx, who),
+                "" if who is None else who,
+                check_id,
+            ),
+        )
+
+    def _pop_candidate(self) -> CheckId | None:
+        heap = self._heap
+        candidates = self._candidates
+        while heap:
+            _, _, _, check_id = heappop(heap)
+            if check_id in candidates:
+                candidates.remove(check_id)
+                return check_id
+        return None
+
+    def _maybe_compact(self) -> None:
+        if len(self._heap) > max(64, len(self._candidates) * 4):
+            self._heap = [
+                (
+                    cid[0],
+                    self._sort_key(cid[0], cid[1]),
+                    "" if cid[1] is None else cid[1],
+                    cid,
+                )
+                for cid in self._candidates
+            ]
+            heapify(self._heap)
+
+    def _mark_slot(self, slot: Slot) -> None:
+        subs = self._subs.get(slot)
+        if not subs:
+            return
+        for check_id in subs:
+            self._enqueue(check_id)
+
+    def _drop_check(self, check_id: CheckId) -> None:
+        self._candidates.discard(check_id)
+        self._always.discard(check_id)
+        old = self._deps.pop(check_id, None)
+        if old is None:
+            return
+        subs = self._subs
+        for slot in old:
+            bucket = subs.get(slot)
+            if bucket is not None:
+                bucket.discard(check_id)
+                if not bucket:
+                    del subs[slot]
+
+    def _update_deps(
+        self, check_id: CheckId, scope: EventScope, new_reads: set[Slot]
+    ) -> None:
+        if scope == "global" and not new_reads:
+            self._always.add(check_id)
+        else:
+            self._always.discard(check_id)
+        old = self._deps.get(check_id)
+        if old == new_reads:
+            return
+        subs = self._subs
+        if old is not None:
+            for slot in old - new_reads:
+                bucket = subs.get(slot)
+                if bucket is not None:
+                    bucket.discard(check_id)
+                    if not bucket:
+                        del subs[slot]
+            added = new_reads - old
+        else:
+            added = new_reads
+        for slot in added:
+            bucket = subs.get(slot)
+            if bucket is None:
+                subs[slot] = {check_id}
+            else:
+                bucket.add(check_id)
+        self._deps[check_id] = new_reads
+
+    def rebuild(
+        self,
+        game: GameState,
+        events: list[str],
+        specs: Mapping[str, EventSpec],
+    ) -> None:
+        """从完整 GameState 与当前事件表重建三表并将全部检查项置入候选集"""
+        self._deps.clear()
+        self._subs.clear()
+        self._candidates.clear()
+        self._always.clear()
+        snapshot = tuple(events)
+        resolved = tuple(
+            specs.get(name, EventSpec(name, "global")) for name in snapshot
+        )
+        per_p = tuple(
+            idx
+            for idx, spec in enumerate(resolved)
+            if spec.scope == "per-protagonist"
+        )
+        self._events_snapshot = snapshot
+        self._specs = resolved
+        self._per_protagonist = per_p
+        heap: list[tuple[int, Any, str, CheckId]] = []
+        candidates = self._candidates
+        chars = game.characters
+        for idx, spec in enumerate(resolved):
+            if spec.scope == "global":
+                cid: CheckId = (idx, None)
+                candidates.add(cid)
+                heap.append((idx, 0, "", cid))
+            else:
+                key_fn = spec.order_key
+                for who in chars:
+                    cid = (idx, who)
+                    candidates.add(cid)
+                    heap.append(
+                        (idx, who if key_fn is None else key_fn(who), who, cid)
+                    )
+        if heap:
+            heapify(heap)
+        self._heap = heap
+        self._synced_state = game
+
+    def on_clock_change(self, before: GameState, after: GameState) -> None:
+        """时钟变化时仅唤醒订阅了时钟槽的检查项"""
+        if self._synced_state is not before:
+            self._synced_state = None
+            return
+        if after.clock != before.clock:
+            self._mark_slot(CLOCK)
+        self._synced_state = after
+
+    def on_action_change(
+        self, before: GameState, after: GameState, who: str
+    ) -> None:
+        """单角色行动变更时仅唤醒订阅了该角色行动槽的检查项"""
+        if self._synced_state is not before:
+            self._synced_state = None
+            return
+        self._mark_slot(("a", who))
+        self._synced_state = after
+
+    def apply_delta(
+        self,
+        before: GameState,
+        after: GameState,
+        changed_slots: set[Slot],
+        roster_touched: set[str],
+        needs_rebuild: bool,
+    ) -> None:
+        """按单批效果产出的改动槽与名册变动增量更新候选集与角色检查项"""
+        if needs_rebuild or self._synced_state is not before:
+            self._synced_state = None
+            return
+        if not changed_slots and not roster_touched:
+            self._synced_state = after
+            return
+        global_dirty = False
+        char_all_dirty: set[str] = set()
+        for slot in changed_slots:
+            self._mark_slot(slot)
+            tag = slot[0]
+            if tag == "g":
+                global_dirty = True
+            elif tag == "c":
+                char_all_dirty.add(slot[1])
+        if global_dirty:
+            self._mark_slot(GLOBAL_ALL)
+        for who in char_all_dirty:
+            self._mark_slot(("ca", who))
+        if roster_touched:
+            self._mark_slot(ROSTER)
+            before_chars = before.characters
+            after_chars = after.characters
+            for who in roster_touched:
+                self._mark_slot(("e", who))
+                self._mark_slot(("a", who))
+                self._mark_slot(("ca", who))
+                if who in before_chars:
+                    for idx in self._per_protagonist:
+                        self._drop_check((idx, who))
+                if who in after_chars:
+                    for idx in self._per_protagonist:
+                        self._enqueue((idx, who))
+        self._synced_state = after
+        self._maybe_compact()
+
+    def next_firing(
+        self,
+        game: GameState,
+        events: list[str],
+        specs: Mapping[str, EventSpec],
+        eval_check: Callable[
+            [EventSpec, str | None, GameState], tuple[object, set[Slot]]
+        ],
+    ) -> tuple[CheckId, EventSpec, object] | None:
+        """按优先级逐个惰性求值候选集；假则移出，真则立刻停手返回待触发事件"""
+        if not self._is_synced(game, events):
+            self.rebuild(game, events, specs)
+        if self._always:
+            for check_id in tuple(self._always):
+                self._enqueue(check_id)
+        while True:
+            check_id = self._pop_candidate()
+            if check_id is None:
+                return None
+            event_idx, who = check_id
+            spec = self._specs[event_idx]
+            data, reads = eval_check(spec, who, game)
+            self._update_deps(check_id, spec.scope, reads)
+            if data is not None:
+                return check_id, spec, data
+
+    def after_fire(
+        self,
+        check_id: CheckId,
+        spec: EventSpec,
+        post_game: GameState,
+        post_data: object,
+        post_reads: set[Slot],
+    ) -> None:
+        """事件结算并完成 EventStillTrue 复查后，用最新状态刷新该检查项的依赖与候选状态"""
+        if self._synced_state is not post_game:
+            return
+        if (
+            spec.scope == "per-protagonist"
+            and check_id[1] not in post_game.characters
+        ):
+            return
+        self._update_deps(check_id, spec.scope, post_reads)
+        if post_data is None:
+            self._candidates.discard(check_id)
+        else:
+            self._enqueue(check_id)

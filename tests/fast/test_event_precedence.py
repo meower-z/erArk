@@ -15,7 +15,7 @@
 
 import datetime
 from collections.abc import Callable
-from typing import cast
+from typing import Any, cast
 from unittest import mock
 
 from immutables import Map
@@ -90,6 +90,10 @@ def tick_due() -> core.GameState:
     return state(NOON, NOON - 5, game_time.day(NOON))
 
 
+def _eval_event(ev: core.Event[Any]) -> Trigger:
+    return lambda game: core._trigger(ev.name, game)
+
+
 class PrecedenceTest(FastTestCase):
     """前提不成立时事件不触发，前提成立时触发"""
 
@@ -149,18 +153,20 @@ class PrecedenceTest(FastTestCase):
                 character_behavior, "target_left", lambda cid, game: True
             )
         )
-        cases: tuple[tuple[Trigger, object], ...] = (
-            (time_hooks._orphan_class_due, True),
-            (time_hooks._arts_break_due, True),
-            (events._become_tired_when, "1"),
-            (actions._target_left_when, "1"),
+        cases: tuple[tuple[str, Trigger, object], ...] = (
+            ("OrphanClass", _eval_event(time_hooks.orphan_class), True),
+            ("ArtsBreak", _eval_event(time_hooks.arts_break), True),
+            ("BecomeTired", _eval_event(events.become_tired), "1"),
+            ("TargetLeft", _eval_event(actions.target_left), "1"),
         )
-        for trigger, data in cases:
-            with self.subTest(trigger.__name__):
+        for label, trigger, data in cases:
+            with self.subTest(label):
                 self.assert_waits(trigger, data, tick_due, settled)
         self.arts_due = False
         kernel_data.set_needs(self.player.cid, hit=1)
-        self.assert_waits(events._player_spent_when, "0", tick_due, settled)
+        self.assert_waits(
+            _eval_event(events.player_spent), "0", tick_due, settled
+        )
 
     def test_player_ends_wait_for_arts_break(self) -> None:
         """ArtsBreak 成立时，PlayerSpent、HEnd、GroupExit 都不触发"""
@@ -170,13 +176,23 @@ class PrecedenceTest(FastTestCase):
             return settled()
 
         kernel_data.put(flags.set, self.npc.cid, tired=True)
-        cases: tuple[tuple[Trigger, object, Callable[[], None]], ...] = (
-            (events._player_spent_when, "0", self.spend_player),
-            (events._h_end_when, "1", lambda: None),
-            (events._group_exit_when, "1", self.group_sex),
+        cases: tuple[tuple[str, Trigger, object, Callable[[], None]], ...] = (
+            (
+                "PlayerSpent",
+                _eval_event(events.player_spent),
+                "0",
+                self.spend_player,
+            ),
+            ("HEnd", _eval_event(events.h_end), "1", lambda: None),
+            (
+                "GroupExit",
+                _eval_event(events.group_exit),
+                "1",
+                self.group_sex,
+            ),
         )
-        for trigger, data, scene in cases:
-            with self.subTest(trigger.__name__):
+        for label, trigger, data, scene in cases:
+            with self.subTest(label):
                 self.setUp_scene(scene)
                 self.assert_waits(
                     trigger, data, lambda: arts(True), lambda: arts(False)
@@ -194,13 +210,23 @@ class PrecedenceTest(FastTestCase):
                 handle_premise, "handle_not_in_player_scene", lambda cid: 1
             )
         )
-        cases: tuple[tuple[Trigger, object, Callable[[], None]], ...] = (
-            (events._h_end_when, "1", self.tire_npc),
-            (events._group_exit_when, "1", self.group_sex),
-            (events._h_left_behind_when, "1", self.rest_npc),
+        cases: tuple[tuple[str, Trigger, object, Callable[[], None]], ...] = (
+            ("HEnd", _eval_event(events.h_end), "1", self.tire_npc),
+            (
+                "GroupExit",
+                _eval_event(events.group_exit),
+                "1",
+                self.group_sex,
+            ),
+            (
+                "HLeftBehind",
+                _eval_event(events.h_left_behind),
+                "1",
+                self.rest_npc,
+            ),
         )
-        for trigger, data, scene in cases:
-            with self.subTest(trigger.__name__):
+        for label, trigger, data, scene in cases:
+            with self.subTest(label):
                 self.setUp_scene(scene)
                 self.assert_waits(
                     trigger, data, lambda: spent(1), lambda: spent(100)
@@ -219,9 +245,11 @@ class PrecedenceTest(FastTestCase):
             kernel_data.put(flags.set, self.npc.cid, tired=flag)
             return settled()
 
-        self.assertEqual(events._become_tired_when(tired(False)), "1")
+        self.assertEqual(
+            core._trigger(events.become_tired.name, tired(False)), "1"
+        )
         self.assert_waits(
-            events._stop_following_when,
+            _eval_event(events.stop_following),
             "1",
             lambda: tired(False),
             lambda: tired(True),
@@ -242,10 +270,14 @@ class PrecedenceTest(FastTestCase):
         with working.based_on(core.state()):
             needs.set(1, hit=100)
             needs.set(0, hit=100)
-            self.assertEqual(events._become_tired_when(spent), "1")
-            self.assertEqual(events._player_spent_when(spent_h), "0")
+            self.assertEqual(
+                core._trigger(events.become_tired.name, spent), "1"
+            )
+            self.assertEqual(
+                core._trigger(events.player_spent.name, spent_h), "0"
+            )
         kernel_data.set_needs(self.npc.cid, hit=100)
-        self.assertIsNone(events._become_tired_when(settled()))
+        self.assertIsNone(core._trigger(events.become_tired.name, settled()))
 
     def test_h_left_behind_waits_for_the_tired_end(self) -> None:
         """被留在 H 里的干员疲劳（tired_case 为 h）：HLeftBehind 不触发；不疲劳时交回他"""
@@ -259,9 +291,9 @@ class PrecedenceTest(FastTestCase):
             kernel_data.put(flags.set, self.npc.cid, tired=flag)
             return settled()
 
-        self.assertEqual(events._h_end_when(tired(True)), "1")
+        self.assertEqual(core._trigger(events.h_end.name, tired(True)), "1")
         self.assert_waits(
-            events._h_left_behind_when,
+            _eval_event(events.h_left_behind),
             "1",
             lambda: tired(True),
             lambda: tired(False),
@@ -330,7 +362,7 @@ class PrecedenceTest(FastTestCase):
                 time_hooks.SETTLED_DAY: game_time.day(NOON),
             },
         )
-        self.assertEqual(events._become_tired_when(game), "2")
+        self.assertEqual(core._trigger(events.become_tired.name, game), "2")
         self.enterContext(
             mock.patch.object(
                 character_behavior,
@@ -338,4 +370,4 @@ class PrecedenceTest(FastTestCase):
                 lambda cid, g: cid in (2, 10),
             )
         )
-        self.assertEqual(actions._target_left_when(game), "2")
+        self.assertEqual(core._trigger(actions.target_left.name, game), "2")

@@ -250,7 +250,7 @@ def _arts_break_due(game: core.GameState) -> bool | None:
     """
     from Script.Settle import realtime_settle
 
-    if clock_settled(game) and realtime_settle.arts_break_due(game):
+    if realtime_settle.arts_break_due(game) and clock_settled(game):
         return True
     return None
 
@@ -288,12 +288,13 @@ def _orphan_class_due(game: core.GameState) -> bool | None:
     Return arguments:
     bool | None -- 该下课时为 True，否则为 None
     """
-    player = identity.get(0)
+    if not modes.sex_class(game):
+        return None
+    player = identity.get(0, game)
     if (
-        clock_settled(game)
-        and modes.sex_class(game)
-        and player is not None
+        player is not None
         and not flags.get(player.cid, "is_h", game)
+        and clock_settled(game)
     ):
         return True
     return None
