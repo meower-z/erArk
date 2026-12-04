@@ -190,12 +190,20 @@ def build_effects(
         )
     elif not pending and not interrupts:
         return tuple(given)
+    given_targets: set[tuple[str | None, str]] | None = None
     out: list[core.Effect] = []
     for (who, key), hit in pending.items():
         if who in moved or (who is not None and who not in game.characters):
             continue
         if same_fast(hit.value, hit.raw):
-            continue
+            if given and given_targets is None:
+                given_targets = {
+                    (e.who, e.key)
+                    for e in given
+                    if isinstance(e, core.StateChange | core.Change)
+                }
+            if not given_targets or (who, key) not in given_targets:
+                continue
         spec = lookup_key(key)
         if spec.fold is None:
             out.append(core.StateChange(who, key, hit.raw, hit.value))

@@ -199,7 +199,7 @@ class _Buffer:
         base = raw if hit is None else hit.value
         current = spec.default if base is None else base
         folded = spec.fold(current, op, operand)
-        if folded is current:
+        if not self.pick and base is not None and folded is current:
             return
         if hit is None:
             hit = self.pending[(who, key)] = _Pending(raw, raw)

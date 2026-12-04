@@ -266,6 +266,8 @@ class SubtableScalingAndParityTest(KernelTestCase):
         """各领域无操作写入短路不递增 revision、不产出效果，数值类型变更照常提交"""
         base = _base_state(4)
         with working.based_on(base) as seed:
+            needs.set(1, tired=0)
+            h_meters.set(1, eja=0)
             warehouse.set(1, 10)
             fridge.add(fridge.MILK, 1, 20)
             flags.set(1, is_h=True)
