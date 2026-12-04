@@ -335,7 +335,10 @@ def handle_talk_draw(
         second_behavior_id,
         common_behavior_id,
         behavior_id,
+        notice=notice,
     )
+    if story is None:
+        return
     if notice is not None or story:
         narrative_hooks.emit_story(
             StoryPayload(
@@ -351,16 +354,19 @@ def talk_story(
     second_behavior_id: str = "",
     common_behavior_id: str | None = None,
     behavior_id: str | None = None,
-) -> tuple[Piece, ...]:
+    *,
+    notice: Piece | None = None,
+) -> tuple[Piece, ...] | None:
     """
-    生成口上的剧情段：玩家读书时的书籍摘录、行内图片、一次换行与口上富文本，被跳过时只含已取摘录
+    生成口上的剧情段：玩家读书时的书籍摘录、行内图片、一次换行与口上富文本，被跳过时只含已取摘录；
+    若文本AI回调已自行即时输出，则返回 None。
     Keyword arguments:
     character_id -- 角色id；talk_text -- 口上文本；now_talk_id -- 当前口上id
     second_behavior_id -- 二段行为id，无显式行为id与配置口上id时作回退
     common_behavior_id -- 纸娃娃地文的行为ID；behavior_id -- 抽样行为ID
-    Return arguments: tuple[Piece, ...] -- 按显示顺序排列的剧情段片段
+    notice -- 可选二段行为提示片段，供文本AI即时输出前刷出
+    Return arguments: tuple[Piece, ...] | None -- 按显示顺序排列的剧情段片段，已即时输出时返回 None
     """
-    character_data: identity.Identity = identity.of(character_id)
     story: list[Piece] = []
     if talk_text != "":
         # 更新行为id和特殊口上标志
@@ -394,64 +400,48 @@ def talk_story(
         talk_text, images = talk_image.split_images(talk_text)
         story.extend(images)
         # 获取最终输出文本
-        now_talk_text = code_text_to_draw_text(
+        raw_talk_text = code_text_to_draw_text(
             talk_text, character_id, common_behavior_id is not None
         )
-        # 角色口上
         final_color = "standard"
         if unusual_talk_flag:
-            # 首选当前口上所对应的角色id的文本颜色
-            talk_character_data = identity.of(unusual_talk_flag)
-            if talk_character_data.text_color:
-                final_color = talk_character_data.name
-            # 如果没有，则根据当前角色与交互对象来决定文本颜色
-            else:
-                # 口上文本的，角色文本颜色
-                text_color = character_data.text_color
-                # 优先选角色自己
-                if text_color:
-                    final_color = character_data.name
-                # 如果还没有则选择交互对象
-                else:
-                    target_character_data: identity.Identity = identity.of(
-                        activity.target(character_id)
-                    )
-                    tar_text_color = target_character_data.text_color
-                    if tar_text_color:
-                        final_color = target_character_data.name
-            # 翻译口上
-            if (
-                normal_config.config_normal.language != "zh_CN"
-                and normal_config.ai_setting.ai_chat_translator_setting == 2
+            for cid in (
+                unusual_talk_flag,
+                character_id,
+                activity.target(character_id),
             ):
-                now_talk_text = ui_hooks.apply_text_ai(
-                    character_id,
-                    now_behavior_id,
-                    now_talk_text,
-                    translator=True,
-                )
-        # 地文
+                if identity.of(cid).text_color:
+                    final_color = identity.of(cid).name
+                    break
         else:
             normal_config.ai_setting.ai_chat_setting.setdefault(1, 0)
-            # 地文翻译
-            if (
-                normal_config.config_normal.language != "zh_CN"
-                and normal_config.ai_setting.ai_chat_translator_setting >= 1
-            ):
-                now_talk_text = ui_hooks.apply_text_ai(
-                    character_id,
-                    now_behavior_id,
-                    now_talk_text,
-                    translator=True,
-                )
-            # 如果启用了文本生成ai
-            elif normal_config.ai_setting.ai_chat_setting[1]:
-                now_talk_text = ui_hooks.apply_text_ai(
-                    character_id, now_behavior_id, now_talk_text
-                )
-
-        story.append(Text("\n"))
+        ai_translator: bool | None = None
+        t_set = normal_config.ai_setting.ai_chat_translator_setting
+        if normal_config.config_normal.language != "zh_CN" and (
+            t_set == 2 if unusual_talk_flag else t_set >= 1
+        ):
+            ai_translator = True
+        elif (
+            not unusual_talk_flag
+            and normal_config.ai_setting.ai_chat_setting[1]
+        ):
+            ai_translator = False
+        now_talk_text: str | None = (
+            raw_talk_text
+            if ai_translator is None or not raw_talk_text
+            else ui_hooks.apply_text_ai(
+                character_id,
+                now_behavior_id,
+                raw_talk_text,
+                translator=ai_translator,
+                prefix=(*(() if notice is None else (notice,)), *story),
+                base_style=final_color,
+            )
+        )
+        if now_talk_text is None:
+            return None
         if now_talk_text:
+            story.append(Text("\n"))
             story.append(RichText(now_talk_text, base_style=final_color))
     return tuple(story)
 

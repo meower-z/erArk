@@ -6,7 +6,7 @@
 直接对话完成后的动作选择委托给 chat_ai_service.choose。
 """
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from types import FunctionType
 
 from Script.Config import normal_config
@@ -28,6 +28,39 @@ window_width: int = normal_config.config_normal.text_width
 class DrawOutput:
     """ChatAiOutput 的 Tk 绘制与刷新实现。"""
 
+    def __init__(
+        self,
+        *,
+        base_style: str = "standard",
+        on_first_output: Callable[[], None] | None = None,
+    ) -> None:
+        """
+        初始化文本生成AI输出对象。
+        Keyword arguments:
+        base_style -- str，流式正文绘制使用的基础样式名，默认为 "standard"
+        on_first_output -- Callable[[], None] | None，首次输出前调用一次的前置回调，默认为 None
+        Return arguments:
+        None -- 无返回值
+        """
+        self._base_style = base_style
+        self._on_first_output = on_first_output
+        self.emitted: bool = False
+        self.streamed: bool = False
+
+    def _before_first_output(self) -> None:
+        """
+        在首次输出前触发并清空前置回调，确保同一实例至多执行一次。
+        Return arguments:
+        None -- 无返回值
+        """
+        if self.emitted:
+            return
+        self.emitted = True
+        callback = self._on_first_output
+        self._on_first_output = None
+        if callback is not None:
+            callback()
+
     @io_init.channel("narrative")
     def show(self, text: str, *, full_width: bool = False) -> None:
         """
@@ -38,10 +71,14 @@ class DrawOutput:
         Return arguments:
         None -- 无返回值
         """
+        self._before_first_output()
         now_draw = draw.NormalDraw()
         now_draw.text = text
         if full_width:
             now_draw.width = window_width
+        else:
+            self.streamed = True
+            now_draw.style = self._base_style
         now_draw.draw()
 
     @io_init.channel("narrative")
@@ -51,6 +88,7 @@ class DrawOutput:
         Return arguments:
         None -- 无返回值
         """
+        self._before_first_output()
         line_draw = draw.NormalDraw()
         line_draw.text = " \n"
         line_draw.draw()

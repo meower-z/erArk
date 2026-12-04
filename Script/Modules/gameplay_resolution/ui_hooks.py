@@ -19,6 +19,7 @@ from Script.Modules.gameplay_resolution import modal_hooks
 from Script.Protocol.delta_events import DeltaEntry
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.narrative_events import EventFacts
+from Script.Protocol.narrative_payloads import Piece
 from Script.Protocol.ports import Delta
 
 _ = get_text._
@@ -37,16 +38,20 @@ class TextAi(Protocol):
         original_text: str,
         *,
         translator: bool,
-    ) -> str:
+        prefix: tuple[Piece, ...] = (),
+        base_style: str = "standard",
+    ) -> str | None:
         """
-        接收对话文本与上下文标识，返回处理后的显示文本。
+        接收对话文本与上下文标识，返回处理后的显示文本，已自行即时输出时返回 None。
         Keyword arguments:
         character_id -- int，角色编号
         behavior_id -- str，行为编号
         original_text -- str，待处理的原始文本
         translator -- bool，为真时以翻译模式处理，为假时以生成模式处理
+        prefix -- tuple[Piece, ...]，即时输出前需先刷出的前置叙事片段元组，默认为空
+        base_style -- str，正文与流式输出使用的基础样式名，默认为 "standard"
         Return arguments:
-        str -- 处理后的显示文本
+        str | None -- 处理后的显示文本；回调已直接完成输出时返回 None
         """
 
 
@@ -246,20 +251,35 @@ def apply_text_ai(
     original_text: str,
     *,
     translator: bool = False,
-) -> str:
+    prefix: tuple[Piece, ...] = (),
+    base_style: str = "standard",
+) -> str | None:
     """
-    按登记顺序依次调用已登记的文本AI处理回调，每个回调接收前一个回调的返回值。未登记回调时原样返回 original_text。
+    按登记顺序依次调用已登记的文本AI处理回调，每个回调接收前一个回调的返回值；
+    若任一回调返回 None，表示已直接完成即时输出并立即返回 None。未登记回调时原样返回 original_text。
     Keyword arguments:
     character_id -- int，角色编号
     behavior_id -- str，行为编号
     original_text -- str，待处理的原始文本
     translator -- bool，为真时以翻译模式处理，默认为 False
+    prefix -- tuple[Piece, ...]，即时输出前需先刷出的前置叙事片段元组，默认为空
+    base_style -- str，正文与流式输出使用的基础样式名，默认为 "standard"
     Return arguments:
-    str -- 最后一个回调的返回值，未登记回调时返回 original_text
+    str | None -- 最后一个回调的返回值或提前中止时的 None，未登记回调时返回 original_text
     """
     text = original_text
     for fn in _text_ais:
-        text = fn(character_id, behavior_id, text, translator=translator)
+        result = fn(
+            character_id,
+            behavior_id,
+            text,
+            translator=translator,
+            prefix=prefix,
+            base_style=base_style,
+        )
+        if result is None:
+            return None
+        text = result
     return text
 
 
