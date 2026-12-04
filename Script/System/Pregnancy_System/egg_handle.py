@@ -467,6 +467,18 @@ def check_ovulation(character_id: int) -> None:
     talk.must_show_talk_check(character_id)
 
 
+def _emit_egg_fertilized(character_id: int, draw_text: str) -> None:
+    """排空陈旧必显后开启叙事分组，合并发出受精卵口上与横幅提示。"""
+    if activity.must_show(character_id):
+        talk.must_show_talk_check(character_id)
+    with narrative_hooks.story_group():
+        second_behavior.character_get_second_behavior(
+            character_id, "egg_fertilized"
+        )
+        talk.must_show_talk_check(character_id)
+        narrative_hooks.emit_story(pregnancy_constant.framed_notice(draw_text))
+
+
 def npc_identify_eggs_settle(
     character_id: int, identifier_id: int | None = None
 ) -> None:
@@ -490,14 +502,8 @@ def npc_identify_eggs_settle(
                 egg_data["identify_time"] = game_time.now()
                 fertilized_count += 1
             else:
-                # 未受精卵静默废弃
                 del preg.eggs[egg_id]
-    # 鉴定出受精卵时通知玩家
     if fertilized_count:
-        second_behavior.character_get_second_behavior(
-            character_id, "egg_fertilized"
-        )
-        talk.must_show_talk_check(character_id)
         if identifier_id is not None and identifier_id != character_id:
             identifier_data: identity.Identity = identity.of(identifier_id)
             draw_text = _(
@@ -510,7 +516,7 @@ def npc_identify_eggs_settle(
                 "\n{0}在育儿室鉴定了自己产下的卵，发现其中{1}枚已经受精\n"
             ).format(character_data.name, fertilized_count)
         draw_text += _("\n受精卵将一直放在育儿室中照料孵化\n")
-        narrative_hooks.emit_story(pregnancy_constant.framed_notice(draw_text))
+        _emit_egg_fertilized(character_id, draw_text)
 
 
 def check_egg_born(character_id: int) -> None:
@@ -577,7 +583,6 @@ def identify_held_eggs_settle() -> None:
     if held_eggs:
         player_collection.put("held_eggs", {})
     for _held_id, (chara_id, egg_id) in held_eggs.items():
-        # 原角色或卵已不存在时静默清理索引
         if not identity.exists(chara_id):
             continue
         with pregnancy.editing(chara_id) as preg:
@@ -591,20 +596,14 @@ def identify_held_eggs_settle() -> None:
                 fertilized_chara_count.setdefault(chara_id, 0)
                 fertilized_chara_count[chara_id] += 1
             else:
-                # 未受精卵直接删除
                 del preg.eggs[egg_id]
-    # 逐角色通知鉴定出的受精卵
     for chara_id, count in fertilized_chara_count.items():
         character_data = identity.of(chara_id)
-        second_behavior.character_get_second_behavior(
-            chara_id, "egg_fertilized"
-        )
-        talk.must_show_talk_check(chara_id)
         draw_text = _("\n经过鉴定，{0}产下的卵中有{1}枚已经受精\n").format(
             character_data.name, count
         )
         draw_text += _("\n受精卵将一直放在育儿室中进行孵化\n")
-        narrative_hooks.emit_story(pregnancy_constant.framed_notice(draw_text))
+        _emit_egg_fertilized(chara_id, draw_text)
 
 
 def replace_entertainment_for_eggs(character_id: int) -> None:

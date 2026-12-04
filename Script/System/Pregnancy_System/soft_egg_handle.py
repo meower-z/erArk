@@ -350,13 +350,21 @@ def check_soft_eggs_fertilization() -> None:
             draw_text = _(
                 "\n{1}ml精液渗过了{0}的凝胶层，与其中的卵粒完成了结合，共有{2}颗卵粒受精，已送往育儿室孵化\n"
             ).format(egg_name, int(semen_total), success_count)
-            second_behavior.character_get_second_behavior(
-                mother_id,
-                pregnancy_constant.SOFT_EGG_FERTILIZED_SECOND_BEHAVIOR,
-            )
-            talk.must_show_talk_check(mother_id)
+            if activity.must_show(mother_id):
+                talk.must_show_talk_check(mother_id)
+            with narrative_hooks.story_group():
+                second_behavior.character_get_second_behavior(
+                    mother_id,
+                    pregnancy_constant.SOFT_EGG_FERTILIZED_SECOND_BEHAVIOR,
+                )
+                talk.must_show_talk_check(mother_id)
+                narrative_hooks.emit_story(
+                    pregnancy_constant.framed_notice(draw_text)
+                )
         else:
             draw_text = _(
                 "\n{1}ml精液没能穿透{0}的凝胶层与卵粒结合，没有一颗卵粒受精，整团卵块失去了活性\n"
             ).format(egg_name, int(semen_total))
-        narrative_hooks.emit_story(pregnancy_constant.framed_notice(draw_text))
+            narrative_hooks.emit_story(
+                pregnancy_constant.framed_notice(draw_text)
+            )

@@ -13,7 +13,7 @@ from Script.Modules.domains import abilities, activity, identity
 from Script.Modules.domains import first_record as first_record_domain, flags
 from Script.Modules.domains import growth, h_state, status
 from Script.Modules.gameplay_resolution import narrative_hooks, orgasm_ids
-from Script.Protocol.narrative_payloads import StoryPayload, Text
+from Script.Protocol.narrative_payloads import Piece, StoryPayload, Text
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -128,6 +128,36 @@ def character_get_second_behavior(
             )
 
 
+def _emit_remaining_notices(
+    leading_notices: dict[str, tuple[Piece, ...]],
+) -> None:
+    """将未被二段行为口上消费的前置提示逐条作为纯提示剧情包发出。"""
+    for pieces in leading_notices.values():
+        if pieces:
+            narrative_hooks.emit_story(StoryPayload(notice=pieces))
+
+
+def settle_player_ejaculation(
+    character_id: int,
+    change_data: game_type.CharacterStatusChange | game_type.TargetChange,
+    *,
+    skip_undure: bool = False,
+    with_items: bool = False,
+) -> None:
+    """在 defer_milestones 作用域内完成玩家高潮判定、二段行为口上合包与残余提示补发。"""
+    orgasm_settle = _get_orgasm_settle()
+    with narrative_hooks.defer_milestones():
+        orgasm_notices = orgasm_settle.orgasm_judge(
+            character_id, change_data, skip_undure=skip_undure
+        )
+        if with_items:
+            item_effect(character_id)
+        second_behavior_effect(
+            character_id, change_data, leading_notices=orgasm_notices
+        )
+        _emit_remaining_notices(orgasm_notices)
+
+
 def check_second_effect(
     character_id: int,
     change_data: game_type.CharacterStatusChange | game_type.TargetChange,
@@ -140,7 +170,6 @@ def check_second_effect(
     change_data -- 状态变更信息记录对象
     pl_to_npc -- 玩家对NPC的行为结算
     """
-    # 延迟导入，避免与Script.Settle包的循环导入
     orgasm_settle = _get_orgasm_settle()
 
     orgasm_list = []
@@ -151,31 +180,22 @@ def check_second_effect(
                 orgasm_list.append(second_behavior_id)
             if "mark" in second_behavior_id:
                 mark_list.append(second_behavior_id)
-    # for cid in game_config.config_body_item:
-    #     body_item_data = game_config.config_body_item[cid]
-    #     item_list.append(body_item_data.behavior_id)
 
-    # 玩家检测自己
     if character_id == 0:
         character_data = identity.of(0)
-        # 高潮结算
-        orgasm_settle.orgasm_judge(character_id, change_data)
-        # 道具结算
-        item_effect(character_id)
-        # 进行结算
-        second_behavior_effect(character_id, change_data)
-        # NPC的刻印结算
+        settle_player_ejaculation(character_id, change_data, with_items=True)
+        target_id = activity.target(character_data.cid)
         change_data.target_change.setdefault(
-            activity.target(character_data.cid), game_type.TargetChange()
+            target_id, game_type.TargetChange()
         )
         target_change: (
             game_type.TargetChange | game_type.CharacterStatusChange
-        ) = change_data.target_change[activity.target(character_data.cid)]
-        mark_effect(activity.target(character_data.cid), target_change)
-        # 单独遍历结算刻印
+        ) = change_data.target_change[target_id]
+        mark_notices = mark_effect(target_id, target_change)
         second_behavior_effect(
-            activity.target(character_data.cid), target_change, mark_list
+            target_id, target_change, mark_list, leading_notices=mark_notices
         )
+        _emit_remaining_notices(mark_notices)
 
     # NPC自己检测自己
     if character_id != 0:
@@ -207,9 +227,12 @@ def check_second_effect(
             )
 
         # 刻印结算
-        mark_effect(character_id, change_data)
+        mark_notices = mark_effect(character_id, change_data)
         # 单独遍历结算刻印
-        second_behavior_effect(character_id, change_data, mark_list)
+        second_behavior_effect(
+            character_id, change_data, mark_list, leading_notices=mark_notices
+        )
+        _emit_remaining_notices(mark_notices)
 
 
 def second_behavior_effect(
@@ -217,6 +240,7 @@ def second_behavior_effect(
     change_data: game_type.CharacterStatusChange | game_type.TargetChange,
     second_behavior_list: list | None = None,
     orgasm_settle_flag: bool = False,
+    leading_notices: dict[str, tuple[Piece, ...]] | None = None,
 ) -> None:
     """
     触发二段行为的口上与效果
@@ -226,6 +250,7 @@ def second_behavior_effect(
     second_behavior_list -- 仅计算该范围内的二段行为id列表，为空或None时不限范围，默认为None
     orgasm_settle_flag -- 是否为高潮结算调用，为True时按部位统计部位绝顶行为，每个部位仅程度最高的触发口上，
     其余仅结算效果，默认为False
+    leading_notices -- 可选映射，将二段行为id关联到需与该行为口上同包发出的前置提示片段
     """
     # 如果没有任何二段行为，则直接返回
     if not activity.second_behaviors(character_id):
@@ -235,7 +260,19 @@ def second_behavior_effect(
     if activity.position(character_id) != activity.position(
         0
     ) and activity.behavior(character_id).move_src != activity.position(0):
-        talk.must_show_talk_check(character_id)
+        if leading_notices:
+            must_show_set = set(activity.must_show(character_id))
+            for sid in list(leading_notices):
+                if sid not in must_show_set:
+                    pieces = leading_notices.pop(sid)
+                    if pieces:
+                        narrative_hooks.emit_story(StoryPayload(notice=pieces))
+        if leading_notices:
+            talk.must_show_talk_check_with_notices(
+                character_id, leading_notices
+            )
+        else:
+            talk.must_show_talk_check(character_id)
         must_settle_check(character_id)
         return
 
@@ -277,42 +314,50 @@ def second_behavior_effect(
                     < part_max_degree_dict.get(orgasm_part, -1)
                 ):
                     talk_flag = False
-            # 触发二段行为的口上
-            if talk_flag:
-                talk.handle_second_talk(character_id, second_behavior_id)
-            # 如果没找到对应的结算效果，则直接跳过
-            if (
-                second_behavior_id
-                not in game_config.config_behavior_effect_data
-            ):
-                print(
-                    f"debug second_behavior_id = {second_behavior_id}没有找到对应的结算效果"
-                )
-                continue
-            # 遍历该二段行为的所有结算效果，挨个触发
-            for effect_id in game_config.config_behavior_effect_data[
-                second_behavior_id
-            ]:
-                # 综合数值结算判定
-                # 如果effect_id是str类型，则说明是综合数值结算
-                if isinstance(effect_id, str) and "CVE" in effect_id:
-                    effect_all_value_list = effect_id.split("_")[1:]
-                    settle_behavior.handle_comprehensive_value_effect(
-                        character_id, effect_all_value_list, change_data
+            leading = (
+                leading_notices.pop(second_behavior_id, ())
+                if leading_notices
+                else ()
+            )
+            with narrative_hooks.story_group():
+                if leading:
+                    narrative_hooks.emit_story(StoryPayload(notice=leading))
+                # 触发二段行为的口上
+                if talk_flag:
+                    talk.handle_second_talk(character_id, second_behavior_id)
+                # 如果没找到对应的结算效果，则直接跳过
+                if (
+                    second_behavior_id
+                    not in game_config.config_behavior_effect_data
+                ):
+                    print(
+                        f"debug second_behavior_id = {second_behavior_id}没有找到对应的结算效果"
                     )
-                else:
-                    if (
-                        effect_id
-                        not in constant.settle_second_behavior_effect_data
-                    ):
-                        print(
-                            f"debug second_behavior_id = {second_behavior_id}，effect_id = "
-                            f"{effect_id}没有找到对应的结算效果"
+                    continue
+                # 遍历该二段行为的所有结算效果，挨个触发
+                for effect_id in game_config.config_behavior_effect_data[
+                    second_behavior_id
+                ]:
+                    # 综合数值结算判定
+                    # 如果effect_id是str类型，则说明是综合数值结算
+                    if isinstance(effect_id, str) and "CVE" in effect_id:
+                        effect_all_value_list = effect_id.split("_")[1:]
+                        settle_behavior.handle_comprehensive_value_effect(
+                            character_id, effect_all_value_list, change_data
                         )
-                        continue
-                    constant.settle_second_behavior_effect_data[effect_id](
-                        character_id, change_data
-                    )
+                    else:
+                        if (
+                            effect_id
+                            not in constant.settle_second_behavior_effect_data
+                        ):
+                            print(
+                                f"debug second_behavior_id = {second_behavior_id}，effect_id = "
+                                f"{effect_id}没有找到对应的结算效果"
+                            )
+                            continue
+                        constant.settle_second_behavior_effect_data[effect_id](
+                            character_id, change_data
+                        )
             # print(f"debug {character_data.name}触发二段行为效果，behavior_id = {behavior_id}")
             # 触发后该行为值归零
             activity.set_second_behavior(character_id, second_behavior_id, 0)
@@ -637,10 +682,17 @@ def _min_mark_threshold(
 def mark_effect(
     character_id: int,
     change_data: game_type.CharacterStatusChange | game_type.TargetChange,
-) -> None:
-    """处理第二结算中的刻印结算（character_id 为角色 id，change_data 为状态变更记录）"""
+) -> dict[str, tuple[Piece, ...]]:
+    """
+    处理第二结算中的刻印结算，返回本次获得刻印二段行为编号到能力提升提示片段的映射。
+    Keyword arguments:
+    character_id -- 角色id
+    change_data -- 状态变更记录对象
+    Return arguments:
+    dict[str, tuple[Piece, ...]] -- 刻印二段行为编号到提示片段元组的映射
+    """
     if character_id == 0:
-        return
+        return {}
 
     single_happy_count, all_happy_count = h_state.orgasm_count_totals(
         character_id
@@ -682,78 +734,49 @@ def mark_effect(
         or hate_ready
         or unconscious
     ):
-        return
+        return {}
 
     ability = abilities.ability(character_id)
     character_data: identity.Identity = identity.of(character_id)
-    now_draw_text = ""
+    notices: dict[str, tuple[Piece, ...]] = {}
+
+    def record_notice(behavior_id: str, template: str) -> None:
+        notices[behavior_id] = (
+            Text(template.format(character_data.name) + "\n"),
+        )
 
     if happy_ready:
-        if ability[13] <= 0 and (
-            single_happy_count >= 2 or all_happy_count >= 5
+        for lv, single_req, all_req, min_cur, target_lv, tpl in (
+            (1, 2, 5, 0, 1, _("在快乐刻印的影响下，{0}的欲望提升至1级\n")),
+            (2, 8, 20, 3, 3, _("在快乐刻印的影响下，{0}的欲望提升至3级\n")),
+            (3, 16, 50, 5, 5, _("在快乐刻印的影响下，{0}的欲望提升至5级\n")),
         ):
-            ability[13] = 1
-            character_get_second_behavior(character_id, "happy_mark_1")
-            if ability[33] < 0:
-                ability[33] = 1
-                now_draw_text += _(
-                    "在快乐刻印的影响下，{0}的欲望提升至1级\n"
-                ).format(character_data.name)
-        if ability[13] <= 1 and (
-            single_happy_count >= 8 or all_happy_count >= 20
-        ):
-            ability[13] = 2
-            character_get_second_behavior(character_id, "happy_mark_2")
-            if ability[33] < 3:
-                ability[33] = 3
-                now_draw_text += _(
-                    "在快乐刻印的影响下，{0}的欲望提升至3级\n"
-                ).format(character_data.name)
-        if ability[13] <= 2 and (
-            single_happy_count >= 16 or all_happy_count >= 50
-        ):
-            ability[13] = 3
-            character_get_second_behavior(character_id, "happy_mark_3")
-            if ability[33] < 5:
-                ability[33] = 5
-                now_draw_text += _(
-                    "在快乐刻印的影响下，{0}的欲望提升至5级\n"
-                ).format(character_data.name)
+            if ability[13] < lv and (
+                single_happy_count >= single_req or all_happy_count >= all_req
+            ):
+                ability[13] = lv
+                bid = f"happy_mark_{lv}"
+                character_get_second_behavior(character_id, bid)
+                if ability[33] < min_cur:
+                    ability[33] = target_lv
+                    record_notice(bid, tpl)
 
     if yield_ready:
-        if (
-            yield_count >= mark_cfg[10].need_state_all_value
-            and ability[14] <= 0
+        for lv, mid, target_lv, tpl in (
+            (1, 10, 1, _("在屈服刻印的影响下，{0}的顺从提升至1级\n")),
+            (2, 11, 3, _("在屈服刻印的影响下，{0}的顺从提升至3级\n")),
+            (3, 12, 5, _("在屈服刻印的影响下，{0}的顺从提升至5级\n")),
         ):
-            ability[14] = 1
-            character_get_second_behavior(character_id, "yield_mark_1")
-            if ability[31] < 1:
-                ability[31] = 1
-                now_draw_text += _(
-                    "在屈服刻印的影响下，{0}的顺从提升至1级\n"
-                ).format(character_data.name)
-        if (
-            yield_count >= mark_cfg[11].need_state_all_value
-            and ability[14] <= 1
-        ):
-            ability[14] = 2
-            character_get_second_behavior(character_id, "yield_mark_2")
-            if ability[31] < 3:
-                ability[31] = 3
-                now_draw_text += _(
-                    "在屈服刻印的影响下，{0}的顺从提升至3级\n"
-                ).format(character_data.name)
-        if (
-            yield_count >= mark_cfg[12].need_state_all_value
-            and ability[14] <= 2
-        ):
-            ability[14] = 3
-            character_get_second_behavior(character_id, "yield_mark_3")
-            if ability[31] < 5:
-                ability[31] = 5
-                now_draw_text += _(
-                    "在屈服刻印的影响下，{0}的顺从提升至5级\n"
-                ).format(character_data.name)
+            if (
+                yield_count >= mark_cfg[mid].need_state_all_value
+                and ability[14] < lv
+            ):
+                ability[14] = lv
+                bid = f"yield_mark_{lv}"
+                character_get_second_behavior(character_id, bid)
+                if ability[31] < target_lv:
+                    ability[31] = target_lv
+                    record_notice(bid, tpl)
 
     if (
         pain_ready
@@ -761,73 +784,43 @@ def mark_effect(
         and handle_premise.handle_normal_6(character_id)
         and handle_premise.handle_not_hypnosis_pain_as_pleasure(character_id)
     ):
-        if pain_count >= mark_cfg[21].need_state_all_value and ability[15] <= 0:
-            ability[15] = 1
-            character_get_second_behavior(character_id, "pain_mark_1")
-            if ability[36] < 1:
-                ability[36] = 1
-                now_draw_text += _(
-                    "在苦痛刻印的影响下，{0}的受虐提升至1级\n"
-                ).format(character_data.name)
-        if pain_count >= mark_cfg[22].need_state_all_value and ability[15] <= 1:
-            ability[15] = 2
-            character_get_second_behavior(character_id, "pain_mark_2")
-            if ability[36] < 3:
-                ability[36] = 3
-                now_draw_text += _(
-                    "在苦痛刻印的影响下，{0}的受虐提升至3级\n"
-                ).format(character_data.name)
-        if pain_count >= mark_cfg[23].need_state_all_value and ability[15] <= 2:
-            ability[15] = 3
-            character_get_second_behavior(character_id, "pain_mark_3")
-            if ability[36] < 5:
-                ability[36] = 5
-                now_draw_text += _(
-                    "在苦痛刻印的影响下，{0}的受虐提升至5级\n"
-                ).format(character_data.name)
+        for lv, mid, target_lv, tpl in (
+            (1, 21, 1, _("在苦痛刻印的影响下，{0}的受虐提升至1级\n")),
+            (2, 22, 3, _("在苦痛刻印的影响下，{0}的受虐提升至3级\n")),
+            (3, 23, 5, _("在苦痛刻印的影响下，{0}的受虐提升至5级\n")),
+        ):
+            if (
+                pain_count >= mark_cfg[mid].need_state_all_value
+                and ability[15] < lv
+            ):
+                ability[15] = lv
+                bid = f"pain_mark_{lv}"
+                character_get_second_behavior(character_id, bid)
+                if ability[36] < target_lv:
+                    ability[36] = target_lv
+                    record_notice(bid, tpl)
 
     if unconscious:
         unconscious_single = single_happy_count + single_happy_count
         unconscious_exp = abilities.experience(character_id)[78]
-        if ability[19] <= 0 and (
-            unconscious_single >= 2 or unconscious_exp >= 5
+        for lv, single_req, exp_req, target_lv, tpl in (
+            (1, 2, 5, 0, ""),
+            (2, 8, 20, 0, ""),
+            (3, 16, 50, 0, ""),
+            (4, None, 100, 6, _("在无觉刻印的影响下，{0}的欲望提升至6级\n")),
+            (5, None, 200, 7, _("在无觉刻印的影响下，{0}的欲望提升至7级\n")),
+            (6, None, 500, 8, _("在无觉刻印的影响下，{0}的欲望提升至8级\n")),
         ):
-            ability[19] = 1
-            character_get_second_behavior(character_id, "unconscious_mark_1")
-        if ability[19] <= 1 and (
-            unconscious_single >= 8 or unconscious_exp >= 20
-        ):
-            ability[19] = 2
-            character_get_second_behavior(character_id, "unconscious_mark_2")
-        if ability[19] <= 2 and (
-            unconscious_single >= 16 or unconscious_exp >= 50
-        ):
-            ability[19] = 3
-            character_get_second_behavior(character_id, "unconscious_mark_3")
-        if ability[19] <= 3 and unconscious_exp >= 100:
-            ability[19] = 4
-            character_get_second_behavior(character_id, "unconscious_mark_4")
-            if ability[33] < 6:
-                ability[33] = 6
-                now_draw_text += _(
-                    "在无觉刻印的影响下，{0}的欲望提升至6级\n"
-                ).format(character_data.name)
-        if ability[19] <= 4 and unconscious_exp >= 200:
-            ability[19] = 5
-            character_get_second_behavior(character_id, "unconscious_mark_5")
-            if ability[33] < 7:
-                ability[33] = 7
-                now_draw_text += _(
-                    "在无觉刻印的影响下，{0}的欲望提升至7级\n"
-                ).format(character_data.name)
-        if ability[19] <= 5 and unconscious_exp >= 500:
-            ability[19] = 6
-            character_get_second_behavior(character_id, "unconscious_mark_6")
-            if ability[33] < 8:
-                ability[33] = 8
-                now_draw_text += _(
-                    "在无觉刻印的影响下，{0}的欲望提升至8级\n"
-                ).format(character_data.name)
+            if ability[19] < lv and (
+                (single_req is not None and unconscious_single >= single_req)
+                or unconscious_exp >= exp_req
+            ):
+                ability[19] = lv
+                bid = f"unconscious_mark_{lv}"
+                character_get_second_behavior(character_id, bid)
+                if target_lv and ability[33] < target_lv:
+                    ability[33] = target_lv
+                    record_notice(bid, tpl)
 
     if terror_ready:
         for lv, mid in ((1, 41), (2, 42), (3, 43)):
@@ -851,10 +844,7 @@ def mark_effect(
                 ability[18] = lv
                 character_get_second_behavior(character_id, f"hate_mark_{lv}")
 
-    if now_draw_text:
-        narrative_hooks.emit_story(
-            StoryPayload(notice=(Text(now_draw_text + "\n"),))
-        )
+    return notices
 
 
 def item_effect(character_id: int) -> None:

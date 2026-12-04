@@ -276,3 +276,16 @@ class CommissionFinishCopackTest(BridgeCase):
         self.assertLess(
             c2.index("凯尔希汇报外勤完成。"), c2.index("完成了委托：")
         )
+
+    def test_check_fertilization_soft_egg_early_return_keeps_pending_must_show(
+        self,
+    ) -> None:
+        """验证无壳卵生早退路径不会提前消费待播必显行为。"""
+        with pregnancy.editing(NPC) as preg:
+            preg.ovulation_flag = True
+        second_behavior.character_get_second_behavior(NPC, "lay_soft_egg")
+        with mock.patch.object(egg_handle, "is_egg_soft", return_value=True):
+            result = pregnancy_handle.check_fertilization(NPC)
+        self.assertEqual(result, 0)
+        self.assertIn("lay_soft_egg", activity.must_show(NPC))
+        self.assertEqual(self.packets(), [])

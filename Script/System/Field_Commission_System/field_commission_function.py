@@ -433,7 +433,6 @@ def judge_field_commission_finish() -> None:
     from Script.Modules.gameplay_resolution import achievement_service
     from Script.Design import second_behavior
 
-    draw_text = ""
     for commision_id, now_commission in commission.ongoing().items():
         if (
             game_time.judge_date_big_or_small(
@@ -441,63 +440,54 @@ def judge_field_commission_finish() -> None:
             )
             or modes.debug()
         ):
-            # 获取派遣人员列表
+            draw_text = ""
             send_npc_list = list(now_commission.team)
-            # 获取奖励
-            reward_return_list = get_commission_demand_and_reward(
-                commision_id, send_npc_list, True, True
-            )
-            reward_text = reward_return_list[2]
-            # 加入已完成的委托
-            commission.mark(commision_id, 1)
-            # 奖励信息
-            commision_name = game_config.config_commission[commision_id].name
-            draw_text += "\n"
-            # 结算队长
-            if len(send_npc_list):
-                leader_id = send_npc_list[0]
-                second_behavior.character_get_second_behavior(
-                    leader_id, "end_field_commission_as_leader"
+            if send_npc_list and activity.must_show(send_npc_list[0]):
+                talk.must_show_talk_check(send_npc_list[0])
+            with narrative_hooks.story_group():
+                reward_return_list = get_commission_demand_and_reward(
+                    commision_id, send_npc_list, True, True
                 )
-                talk.must_show_talk_check(leader_id)
-            # 遍历派遣人员
-            for character_id in send_npc_list:
-                flags.set(character_id, field_commission=0)
-                # 派遣人员上线
-                default.handle_chara_on_line(
-                    character_id,
-                    1,
-                    change_data=game_type.CharacterStatusChange(),
-                    now_time=game_time.now(),
-                )
-                draw_text += f"{identity.of(character_id).name} "
-            # 载具损坏与回收
-            vehicle_text = vehicle_service.settle_vehicle(commision_id)
-            draw_text += vehicle_text
-            # 判断是否会招募到新干员
-            recruited_text = settle_recruit_new_chara(commision_id)
-            # 装备损坏
-            equipment_damage_text = (
-                equipment_service.settle_equipment_damage_in_commission(
+                reward_text = reward_return_list[2]
+                commission.mark(commision_id, 1)
+                commision_name = game_config.config_commission[
                     commision_id
+                ].name
+                draw_text += "\n"
+                if len(send_npc_list):
+                    leader_id = send_npc_list[0]
+                    second_behavior.character_get_second_behavior(
+                        leader_id, "end_field_commission_as_leader"
+                    )
+                    talk.must_show_talk_check(leader_id)
+                for character_id in send_npc_list:
+                    flags.set(character_id, field_commission=0)
+                    default.handle_chara_on_line(
+                        character_id,
+                        1,
+                        change_data=game_type.CharacterStatusChange(),
+                        now_time=game_time.now(),
+                    )
+                    draw_text += f"{identity.of(character_id).name} "
+                vehicle_text = vehicle_service.settle_vehicle(commision_id)
+                draw_text += vehicle_text
+                recruited_text = settle_recruit_new_chara(commision_id)
+                equipment_damage_text = (
+                    equipment_service.settle_equipment_damage_in_commission(
+                        commision_id
+                    )
                 )
-            )
-            # 移除委托
-            commission.finish(commision_id)
-            # 最后总结
-            draw_text += _("完成了委托：{0}，获得奖励：{1}\n\n").format(
-                commision_name, reward_text
-            )
-            draw_text += recruited_text
-            draw_text += equipment_damage_text
-            # 结算成就
-            achievement.add("field_commission_count", 1)
-            achievement_service.settle_and_notify(_("外勤"))
-            if "追捕" in game_config.config_commission[commision_id].reward:
-                achievement_service.settle_and_notify(_("外勤"), 306)
-
-    if len(draw_text):
-        _notice(draw_text)
+                commission.finish(commision_id)
+                draw_text += _("完成了委托：{0}，获得奖励：{1}\n\n").format(
+                    commision_name, reward_text
+                )
+                draw_text += recruited_text
+                draw_text += equipment_damage_text
+                _notice(draw_text)
+                achievement.add("field_commission_count", 1)
+                achievement_service.settle_and_notify(_("外勤"))
+                if "追捕" in game_config.config_commission[commision_id].reward:
+                    achievement_service.settle_and_notify(_("外勤"), 306)
 
 
 def settle_recruit_new_chara(commision_id: int) -> str:

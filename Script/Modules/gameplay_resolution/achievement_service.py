@@ -48,7 +48,7 @@ def settle_and_notify(
     """
     调用 settle_by_type 结算指定类型的成就。
     有新达成成就时，按返回顺序把各编号由 unlocked_text 生成的 gold_enrod 样式文本
-    装入同一个纯提示 StoryPayload，经 narrative_hooks.emit_story 发出；无新达成时不发出。
+    装入同一个纯提示 StoryPayload，经 narrative_hooks.emit_milestone 发出；无新达成时不发出。
     Keyword arguments:
     achievement_type -- str，成就类型名
     achievement_id -- int，非 0 时强制结算该成就编号，默认为 0
@@ -61,7 +61,7 @@ def settle_and_notify(
             Text(unlocked_text(new_id), style="gold_enrod")
             for new_id in new_ids
         )
-        narrative_hooks.emit_story(StoryPayload(notice=notice))
+        narrative_hooks.emit_milestone(StoryPayload(notice=notice))
     return new_ids
 
 

@@ -366,28 +366,24 @@ def settle_office_work() -> None:
     # 否则减少全局效率
     else:
         effectiveness_change -= max_damage_down
-    # 结算能源系统
     from Script.Settle import power_settle
 
-    shortage_ratio, power_text = power_settle.settle_power_system()
-    effectiveness_change -= shortage_ratio / 2
-    # 效率不会小于50，也不会大于200
-    effectiveness = min(100 + int(effectiveness_change), 200)
-    facility.set_effectiveness(round(max(effectiveness, 50), 1))
-    # 取0.3~0.7的随机数，作为新增的工作量
-    add_work = random.randint(30, 70) / 100 * all_work
-    # 把新增的工作量加入当前剩余工作量，工作量不会小于0，也不会大于总工作量
-    official.set_office_work(max(min(now_work + add_work, all_work), 0))
-    # 输出提示信息
-    now_draw_text = _("\n今日剩余待处理公务量为{0:.1f}，").format(now_work)
-    if max_damage_down < 5:
-        now_draw_text += _("且各区块设施运行基本正常，")
-    else:
-        now_draw_text += _("且部分区块设施出现较大故障，")
-    now_draw_text += _("因此今日罗德岛的各设施的总效率为{0}%\n").format(
-        facility.effectiveness()
-    )
-    _summary(power_text + now_draw_text)
+    with narrative_hooks.defer_milestones():
+        shortage_ratio, power_text = power_settle.settle_power_system()
+        effectiveness_change -= shortage_ratio / 2
+        effectiveness = min(100 + int(effectiveness_change), 200)
+        facility.set_effectiveness(round(max(effectiveness, 50), 1))
+        add_work = random.randint(30, 70) / 100 * all_work
+        official.set_office_work(max(min(now_work + add_work, all_work), 0))
+        now_draw_text = _("\n今日剩余待处理公务量为{0:.1f}，").format(now_work)
+        if max_damage_down < 5:
+            now_draw_text += _("且各区块设施运行基本正常，")
+        else:
+            now_draw_text += _("且部分区块设施出现较大故障，")
+        now_draw_text += _("因此今日罗德岛的各设施的总效率为{0}%\n").format(
+            facility.effectiveness()
+        )
+        _summary(power_text + now_draw_text)
 
 
 def settle_pink_certificate() -> None:
