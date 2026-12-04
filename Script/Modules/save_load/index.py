@@ -31,6 +31,7 @@ LEGACY_READ_ERRORS = (
     TypeError,
     AttributeError,
     ArithmeticError,
+    LookupError,
     RecursionError,
 )
 """ 读取旧存档文件时转译为 SaveRefused 的异常类型集合 """
