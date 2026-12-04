@@ -20,7 +20,8 @@ from Script.Modules.gameplay_resolution import (
 from Script.Modules.gameplay_resolution import (
     field_commission_service as service,
 )
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import StoryPayload
 from tests import chara_abilities, kernel_data, talk_rows
 from tests.fast.base import FastTestCase
 from tests.kernel_data import put
@@ -257,12 +258,14 @@ class SquadTest(CommissionCase):
         )
         talks: list[tuple[bool, int, list[int]]] = []
 
-        def heard(text: str, **_style: object) -> None:
-            """记录口上是否含“甲”、角色 1 外勤标记及当前在编名册。"""
+        def heard(payload: StoryPayload) -> None:
+            """记录剧情载荷是否含“甲”、角色 1 外勤标记及当前在编名册。"""
             gone = flags.get(1, "field_commission")
-            talks.append(("甲" in text, gone, sorted(roster.active())))
+            said = any("甲" in getattr(p, "text", "") for p in payload.story)
+            talks.append((said, gone, sorted(roster.active())))
 
-        self.enterContext(mock.patch.object(ui_hooks, "_rich_talks", [heard]))
+        patch = mock.patch.object(narrative_hooks, "_stories", [heard])
+        self.enterContext(patch)
         put(warehouse.set, RES, 5)
         team = [2, 1]
         with kernel_data.writing():

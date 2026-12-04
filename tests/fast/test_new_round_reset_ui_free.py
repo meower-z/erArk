@@ -2,16 +2,15 @@
 新周目无界面重置与送别对话测试
 ==============================
 - NewRoundResetUiFreeTest：在禁用界面与结算模块的子进程中验证新周目重置及状态结果。
-- FarewellTest：验证送别对话通过 ui_hooks 输出文本并清理必显标记。
+- FarewellTest：验证送别对话发出带口上的剧情载荷并清理必显标记。
 """
 
 from typing import cast
-from unittest import mock
 
 from Script.Config import game_config
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import new_round_service as svc
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Protocol.narrative_payloads import RichText
 from tests import kernel_data, npc_templates, talk_rows
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
@@ -127,7 +126,7 @@ class FarewellTest(FastTestCase):
 
     def test_farewell_shows_talk_and_clears_flag(self) -> None:
         """
-        验证 farewell 通过 ui_hooks 输出一条送别口上，并清空送别标记与必显列表；
+        验证 farewell 发出一条带送别口上的剧情载荷，并清空送别标记与必显列表；
         模板表换成一个合成模板，口上表换成一句合成送别口上。
         """
         cid = npc_templates.STAND_IN
@@ -137,14 +136,14 @@ class FarewellTest(FastTestCase):
         )
         self.world.chara(0, "博士")
         self.world.chara(cid, f"干员{cid}")
-        talks: list[str] = []
-        with (
-            mock.patch.object(
-                ui_hooks, "_rich_talks", [lambda text, **kw: talks.append(text)]
-            ),
-            kernel_data.writing(),
-        ):
+        with kernel_data.writing():
             svc.farewell(cid)
+        talks = [
+            piece.text
+            for payload in self.world.stories
+            for piece in payload.story
+            if isinstance(piece, RichText)
+        ]
         self.assertEqual(len(talks), 1)
         self.assertIn(f"干员{cid}道别", talks[0])
         flag = activity.second_behavior(cid, "new_round_farewell")

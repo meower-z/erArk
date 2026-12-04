@@ -4,7 +4,7 @@
 - DividerAndRichTalkHookTest：分隔线与富文本口上回调的登记、派发顺序、默认参数与未登记静默。
 - TkMapTalkCallbacksTest：正常启动流程登记 Tk 回调以及分隔线与富文本口上绘制序列。
 - MapAccessibleHookTest：judge_scene_accessible 经分隔线与提示回调派发未开放与锁门提醒。
-- TalkHookTest：handle_talk_draw 与 second_behavior_info_text 经富文本口上和提示回调派发。
+- TalkHookTest：handle_talk_draw 把二段行为提示与口上装入同一剧情载荷，Tk 桥接整包发布。
 - ImportBoundaryTest：屏蔽界面模块时在独立子进程中加载 map_handle、talk 与 ui_hooks 并派发回调。
 """
 
@@ -16,12 +16,17 @@ from typing import Any
 from unittest import mock
 
 from Script.Config import game_config, normal_config
-from Script.Core import constant, game_type, get_text
-from Script.Design import map_handle, talk
+from Script.Core import constant, game_type, get_text, io_init
+from Script.Design import map_handle, talk, talk_notice
 from Script.Kernel import core
 from Script.Modules.domains import activity, facility, identity, scene_state
-from Script.Modules.gameplay_resolution import ui_hooks, working
-from Script.Modules.tk_ui import callbacks
+from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
+from Script.Modules.gameplay_resolution import working
+from Script.Modules.tk_ui import callbacks, narrative_callbacks
+from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
+from Script.Protocol import default_first_option
+from Script.Protocol.narrative_payloads import Piece, RichText
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.UI.Moudle import draw, rich_text_draw
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT
@@ -78,8 +83,6 @@ type Drawn = tuple[str, object, object, object]
 """ 一次绘制的记录元组类型，依次为绘制类名、文本、宽度与样式名。 """
 type Notice = tuple[str, str | None, bool]
 """ 一条提示回调的参数元组类型，依次为文本、样式名与是否按配置文本宽度排版。 """
-type RichCall = tuple[str, str]
-""" 一次富文本口上回调的参数元组类型，依次为文本与基础样式。 """
 
 _ = get_text._
 
@@ -108,6 +111,15 @@ def expected_rich(text: str, base_style: str = "standard") -> list[Drawn]:
             text, base_style=base_style
         )
     ]
+
+
+def story(
+    text: str, style: str = "standard", notice: tuple[Piece, ...] = ()
+) -> StoryPayload:
+    """返回提示段为 notice、剧情段为换行加 style 样式富文本 text 的预期剧情载荷。"""
+    return StoryPayload(
+        notice=notice, story=(Text("\n"), RichText(text, base_style=style))
+    )
 
 
 class DrawCase(FastTestCase):
@@ -357,43 +369,21 @@ class MapAccessibleHookTest(DrawCase):
 
 
 class TalkHookTest(DrawCase):
-    """talk.handle_talk_draw 与 talk.second_behavior_info_text 的回调派发与样式测试。"""
+    """talk.handle_talk_draw 把二段行为提示与口上装入同一剧情载荷的测试。"""
 
-    def setUp(self) -> None:
-        """接管 ui_hooks 的富文本口上与提示回调列表，分别记入 self.rich_calls 与 self.notices。"""
-        super().setUp()
-        self.rich_calls: list[RichCall] = []
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_rich_talks", [self.record_rich])
-        )
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.record_notice])
-        )
+    def stories(self) -> list[StoryPayload]:
+        """断言口上流程没有直接绘制，并返回小世界至今记下的剧情载荷列表。"""
+        self.assertEqual(self.drawn, [])
+        return list(self.world.stories)
 
-    def record_rich(
-        self,
-        text: str,
-        *,
-        base_style: str,
-    ) -> None:
-        """记录单次富文本口上回调的参数元组。"""
-        self.rich_calls.append((text, base_style))
-
-    def test_handle_talk_draw_normal_and_jump_without_wait(self) -> None:
-        """验证普通与含 <jump> 的地文口上均经 emit_rich_talk 以 standard 样式派发并剥离 <jump> 标记。"""
+    def test_handle_talk_draw_normal_and_jump(self) -> None:
+        """验证普通与含 <jump> 的地文各发成一个纯剧情载荷，正文剥去 <jump> 且为 standard 样式。"""
         for text in ("普通地文", "<jump>快进地文"):
             talk.handle_talk_draw(0, text, "", common_behavior_id=BLANK)
-        self.assertEqual(
-            self.rich_calls,
-            [
-                ("普通地文", "standard"),
-                ("快进地文", "standard"),
-            ],
-        )
-        self.assertEqual(self.drawn, [])
+        self.assertEqual(self.stories(), [story("普通地文"), story("快进地文")])
 
     def test_handle_talk_draw_selects_character_style_priority(self) -> None:
-        """验证角色口上按口上归属角色、触发者、交互对象、standard 的优先级选择 base_style。"""
+        """验证角色口上按口上归属角色、触发者、交互对象、standard 的优先级选择富文本基础样式。"""
         self.world.chara(EXTRA, "归属干员")
         activity.set_target(0, TARGET)
         cfg = type("SampleTalk", (), {"behavior_id": BLANK, "adv_id": EXTRA})()
@@ -409,59 +399,91 @@ class TalkHookTest(DrawCase):
                 identity.update(TARGET, text_color=colors[2])
                 talk.handle_talk_draw(0, label, "test_style")
         self.assertEqual(
-            [style for _t, style in self.rich_calls],
-            ["归属干员", "博士", "测试干员", "standard"],
-        )
-        self.assertEqual(self.drawn, [])
-
-    def test_handle_talk_draw_with_tk_callback_draws_rich_sequence(
-        self,
-    ) -> None:
-        """
-        验证经 Tk 富文本口上回调派发带标签与 <jump> 的口上时，
-        按不等待确认序列绘制且末尾无额外等待换行。
-        """
-        ui_hooks._rich_talks[:] = [callbacks.draw_rich_talk]
-        body = "甲<color:red>乙</color>"
-        talk.handle_talk_draw(0, f"<jump>{body}", "", common_behavior_id=BLANK)
-        self.assertEqual(
-            self.drawn,
+            self.stories(),
             [
-                ("NormalDraw", "\n", 0, "standard"),
-                *expected_rich(body, "standard"),
+                story("一", "归属干员"),
+                story("二", "博士"),
+                story("三", "测试干员"),
+                story("四"),
             ],
         )
 
-    def test_second_behavior_info_text_styles_and_return(self) -> None:
-        """验证 second_behavior_info_text 按二段行为种类选择样式，经零宽不等待确认提示派发并保留返回值。"""
-        cases = (
-            (0, "p_orgasm_normal", "semen"),
-            (TARGET, "v_orgasm_strong", "gold_enrod"),
-            (TARGET, "plural_orgasm_2", "gold_enrod"),
-            (TARGET, "terror_mark_1", "crimson"),
-            (TARGET, "hate_mark_2", "crimson"),
-            (TARGET, "happy_mark_1", "gold_enrod"),
-            (TARGET, "semen_drinking_climax", "gold_enrod"),
-            (TARGET, "first_sex", "gold_enrod"),
-            (TARGET, "first_kiss", "gold_enrod"),
-        )
-        for chara_id, behavior_id, style in cases:
-            with self.subTest(chara_id=chara_id, behavior_id=behavior_id):
-                self.notices.clear()
-                ret = talk.second_behavior_info_text(chara_id, behavior_id)
-                self.assertTrue(ret.endswith("\n\n"), ret)
-                self.assertEqual(self.notices, [(ret, style, False)])
-        self.notices.clear()
-        self.assertEqual(
-            talk.second_behavior_info_text(TARGET, "unknown_behavior"), ""
-        )
-        self.assertEqual((self.notices, self.drawn), ([], []))
+    def test_second_notice_and_talk_share_one_story(self) -> None:
+        """验证二段行为的绝顶提示与其口上装入同一剧情载荷，只发出一次。"""
+        talk.handle_talk_draw(TARGET, "口上", "", "v_orgasm_strong", BLANK)
+        notice = talk_notice.second_behavior_notice(TARGET, "v_orgasm_strong")
+        assert notice is not None
+        self.assertEqual(self.stories(), [story("口上", notice=(notice,))])
 
-    def test_second_behavior_info_text_with_tk_callback(self) -> None:
-        """验证经 Tk 提示回调派发恐怖刻印横幅时绘出零宽 crimson 样式 NormalDraw。"""
-        ui_hooks._notices[:] = [callbacks.draw_notice]
-        ret = talk.second_behavior_info_text(TARGET, "terror_mark_1")
-        self.assertEqual(self.drawn, [("NormalDraw", ret, 0, "crimson")])
+    def test_notice_without_shown_talk_is_pure_notice(self) -> None:
+        """验证口上为空或被显示设置屏蔽时二段提示单独发成纯提示载荷，没有提示时不发。"""
+        hello = constant.SecondBehavior.DAY_HELLO
+        self.enterContext(
+            mock.patch.dict(normal_config.system_setting.draw_setting, {9: 0})
+        )
+        talk.handle_talk_draw(TARGET, "", "", "first_kiss")
+        talk.handle_talk_draw(TARGET, "招呼", "", "first_kiss", hello)
+        talk.handle_talk_draw(TARGET, "", "")
+        talk.handle_talk_draw(TARGET, "招呼", "", "unknown", hello)
+        notice = talk_notice.second_behavior_notice(TARGET, "first_kiss")
+        assert notice is not None
+        self.assertEqual(self.stories(), [StoryPayload(notice=(notice,))] * 2)
+
+    def test_second_behavior_notice_styles(self) -> None:
+        """验证 second_behavior_notice 按二段行为种类选择样式与文本，未知种类返回 None，且均不发出载荷。"""
+        cases = (
+            (0, "p_orgasm_normal", "semen", "博士大量射精"),
+            (TARGET, "v_orgasm_strong", "gold_enrod", "测试干员阴道强绝顶"),
+            (TARGET, "plural_orgasm_2", "gold_enrod", "测试干员双重绝顶"),
+            (TARGET, "terror_mark_1", "crimson", "测试干员获得了恐怖刻印1"),
+            (TARGET, "hate_mark_2", "crimson", "测试干员获得了反发刻印2"),
+            (TARGET, "happy_mark_1", "gold_enrod", "测试干员获得了快乐刻印1"),
+            (TARGET, "semen_drinking_climax", "gold_enrod", "测试干员饮精绝顶"),
+            (TARGET, "first_sex", "gold_enrod", "测试干员失去了【阴道处女】"),
+            (TARGET, "first_kiss", "gold_enrod", "测试干员失去了【初吻】"),
+        )
+        for chara_id, behavior_id, style, body in cases:
+            with self.subTest(chara_id=chara_id, behavior_id=behavior_id):
+                self.assertEqual(
+                    talk_notice.second_behavior_notice(chara_id, behavior_id),
+                    Text(f"\n{body}\n\n", style=style),
+                )
+        self.assertIsNone(talk_notice.second_behavior_notice(TARGET, "unknown"))
+        self.assertEqual(self.stories(), [])
+
+    def test_tk_bridge_sends_one_story_packet(self) -> None:
+        """
+        验证经 Tk 桥接发布带二段提示、行内标签与 <jump> 的口上时，端口只收到一个剧情包：
+        提示段为 crimson 提示文本，剧情段为 standard 换行加按配置宽度展开的富文本，与旧绘制序列一致。
+        """
+        port = ScriptedUiPort(default_first_option(), session_id="s")
+        io_init.configure(port)
+        publish = [narrative_callbacks.publish_story]
+        self.enterContext(
+            mock.patch.object(narrative_hooks, "_stories", publish)
+        )
+        body = "甲<color:red>乙</color>"
+        talk.handle_talk_draw(
+            TARGET, f"<jump>{body}", "", "terror_mark_1", BLANK
+        )
+        port.flush()
+        notice = talk_notice.second_behavior_notice(TARGET, "terror_mark_1")
+        assert notice is not None
+        rich = (
+            TextOp(item.text, (item.style,))
+            for item in rich_text_draw.get_rich_text_draw_list(body)
+        )
+        self.assertEqual(
+            [
+                (type(event), getattr(event, "notice", None))
+                for event in port.events
+            ],
+            [(StoryPacket, (TextOp(notice.text, ("crimson",)),))],
+        )
+        packet = port.events[0]
+        assert isinstance(packet, StoryPacket)
+        self.assertEqual(packet.story, (TextOp("\n"), *rich))
+        self.assertEqual(self.drawn, [])
 
 
 class ImportBoundaryTest(FastTestCase):

@@ -3,7 +3,7 @@
 ============================
 - ImageHookTest：验证 Tk 图片回调登记与绘制、回调按登记顺序执行及未登记时静默。
 - CrossSectionTest：验证无交互对象时静默，以及不同身体状态下的断面图选图与回调绘制。
-- TalkImageTest：验证口上图片标签按序发出并移除，以及口上绘制先发图片再输出正文。
+- TalkImageTest：验证口上图片标签按序取出为图片片段并移除，口上图片与正文装入同一剧情载荷。
 - ImportBoundaryTest：验证 banned_imports 的检查行为，以及屏蔽 Script.UI 后口上图片正常运行。
 """
 
@@ -19,6 +19,8 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, dirty, h_state, pregnancy
 from Script.Modules.gameplay_resolution import ui_hooks, working
 from Script.Modules.tk_ui import callbacks
+from Script.Protocol.narrative_payloads import Image, RichText, StoryPayload
+from Script.Protocol.narrative_payloads import Text
 from Script.UI.Moudle import draw
 from tests import chara_abilities as ca
 from tests.fast.base import FastTestCase
@@ -41,21 +43,18 @@ class BlockUi(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, BlockUi())
 from Script.Design import talk_image
-from Script.Modules.gameplay_resolution import ui_hooks
 
-emitted = []
-ui_hooks.on_image(emitted.append)
-text = talk_image.draw_image_in_talk("前{img:测试图}后")
+text, images = talk_image.split_images("前{img:测试图}后")
 ui = sorted(
     name
     for name in sys.modules
     if name == "Script.UI" or name.startswith("Script.UI.")
 )
-print(json.dumps({"text": text, "emitted": emitted, "ui": ui}))
+print(json.dumps({"text": text, "images": [i.name for i in images], "ui": ui}))
 """
 """
-在屏蔽 Script.UI 的子进程中执行的脚本，运行 draw_image_in_talk
-并以 JSON 输出去标签文本、发出的图片名及已加载的 Script.UI 模块列表。
+在屏蔽 Script.UI 的子进程中执行的脚本，运行 split_images
+并以 JSON 输出去标签文本、取出的图片名及已加载的 Script.UI 模块列表。
 """
 
 type Drawn = tuple[bool, str, str]
@@ -213,13 +212,11 @@ class ImageHookTest(ImageCase):
         self.assertEqual(calls, [("一", "乙"), ("二", "乙")])
 
     def test_unregistered_hook_draws_nothing(self) -> None:
-        """验证未登记图片回调时断面图与口上图片函数均不绘制，且口上文本仍会去掉图片标签。"""
+        """验证未登记图片回调时断面图函数不绘制。"""
         self.enterContext(mock.patch.object(ui_hooks, "_images", []))
         with working.based_on(core.state()):
             activity.set_target(0, TARGET)
             cross_section_image.draw_cross_section_image()
-        text = talk_image.draw_image_in_talk("前{img:甲}后")
-        self.assertEqual(text, "前后")
         self.assertEqual((self.emitted, self.log), ([], []))
 
 
@@ -245,33 +242,31 @@ class CrossSectionTest(ImageCase):
 
 
 class TalkImageTest(ImageCase):
-    """口上图片标签解析、移除与口上绘制顺序的测试。"""
+    """口上图片标签解析、移除与口上图片同包的测试。"""
 
-    def test_tags_emit_in_order_and_are_stripped(self) -> None:
-        """验证 TALK_TAGS 中每条文本均按标签顺序发出图片名、在回调内经 ImageDraw 绘制并返回去标签文本。"""
+    def test_tags_split_in_order_and_are_stripped(self) -> None:
+        """验证 TALK_TAGS 中每条文本均按标签顺序取出图片片段并返回去标签文本，且不发出图片也不绘制。"""
         for text, cleaned, names in TALK_TAGS:
             with self.subTest(text=text):
-                self.clear()
-                self.assertEqual(talk_image.draw_image_in_talk(text), cleaned)
-                self.assertEqual(self.emitted, names)
                 self.assertEqual(
-                    self.log, [(True, "ImageDraw", name) for name in names]
+                    talk_image.split_images(text),
+                    (cleaned, tuple(Image(name) for name in names)),
                 )
+        self.assertEqual((self.emitted, self.log), ([], []))
 
-    def test_talk_draw_shows_image_before_text(self) -> None:
-        """验证 talk.handle_talk_draw 先在回调内经 ImageDraw 绘制口上图片，再在回调外输出不含图片标签的口上文本。"""
+    def test_talk_draw_packs_image_with_text(self) -> None:
+        """验证 talk.handle_talk_draw 把口上图片放在剧情段正文之前，与去标签正文装入同一剧情载荷。"""
         talk.handle_talk_draw(
             0,
             "前{img:甲}后",
             "",
             common_behavior_id=constant.Behavior.SHARE_BLANKLY,
         )
-        self.assertEqual(self.emitted, ["甲"])
-        self.assertEqual(self.log[0], (True, "ImageDraw", "甲"))
-        self.assertEqual(self.drawn(), [(True, "ImageDraw", "甲")])
-        shown = "".join(text for _, _, text in self.direct())
-        self.assertIn("前", shown)
-        self.assertNotIn("{img:", shown)
+        self.assertEqual(
+            self.world.stories,
+            [StoryPayload(story=(Image("甲"), Text("\n"), RichText("前后")))],
+        )
+        self.assertEqual((self.emitted, self.log), ([], []))
 
 
 class ImportBoundaryTest(FastTestCase):
@@ -287,7 +282,7 @@ class ImportBoundaryTest(FastTestCase):
 
     def test_talk_image_runs_without_ui(self) -> None:
         """
-        验证在屏蔽 Script.UI 的子进程中，draw_image_in_talk 能经回调发出图片名、
+        验证在屏蔽 Script.UI 的子进程中，split_images 能取出图片名、
         返回去标签文本且进程未加载 Script.UI。
         """
         result = subprocess.run(
@@ -301,7 +296,7 @@ class ImportBoundaryTest(FastTestCase):
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         report = json.loads(result.stdout.splitlines()[-1])
         self.assertEqual(
-            report, {"text": "前后", "emitted": ["测试图"], "ui": []}
+            report, {"text": "前后", "images": ["测试图"], "ui": []}
         )
 
 
