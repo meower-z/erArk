@@ -82,6 +82,8 @@ class StateMachine:
     """ 停止加入群交 """
     WAIT_FOR_HEALTH_CHECK = 98
     """ 等待体检 """
+    GO_TO_JOIN_GROUP_SEX = 99
+    """ 受邀前往加入群交或性技实操课 """
 
     CHAT_TO_DR = 100
     """ 和玩家聊天 """

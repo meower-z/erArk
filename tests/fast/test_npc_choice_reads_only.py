@@ -55,6 +55,7 @@ SCOPE: dict[str, frozenset[str] | None] = {
     "Script/StateMachine/default.py": frozenset(
         {"general_movement_module", "character_see_h_and_move_to_dormitory"}
     ),
+    "Script/StateMachine/group_sex.py": None,
     "Script/Design/handle_npc_ai.py": frozenset(
         {
             "run_npc_pre_behavior_checks",
