@@ -13,11 +13,13 @@
 from collections.abc import Mapping
 import datetime
 import importlib
+import random
 from typing import cast
 from unittest import mock
 
 from immutables import Map
 
+from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import game_time, handle_npc_ai
 from Script.Kernel import core
@@ -305,3 +307,36 @@ class GroupSexInviteFlowTest(FastTestCase):
             core.step()
             self.assertFalse(flags.get(AMIYA, "go_to_join_group_sex"))
             self.assertNotEqual(handle_npc_ai.choose_state_machine(AMIYA), 99)
+
+    def test_arrival_state_machine_for_all_mode_combinations(self) -> None:
+        """受邀干员抵达玩家房间时，四种模式组合分别唯一命中对应状态机且实操课不误停。"""
+        with self.subTest(check="target_510_premise"):
+            self.assertIn(
+                "sex_class_mode_off",
+                game_config.config_target_premise_data["default510"],
+            )
+
+        self.world.move(AMIYA, ROOM_A)
+        kernel_data.put(flags.set, AMIYA, go_to_join_group_sex=True)
+
+        cases: list[tuple[bool, bool, int]] = [
+            (False, True, 722),
+            (True, False, 96),
+            (True, True, 722),
+            (False, False, 97),
+        ]
+        rng_state = random.getstate()
+        try:
+            for group_sex, sex_class, expected_sm in cases:
+                with self.subTest(group_sex=group_sex, sex_class=sex_class):
+                    kernel_data.set_world(modes.set_group_sex, group_sex)
+                    kernel_data.set_world(modes.set_sex_class, sex_class)
+                    seeds = range(30) if (not group_sex and sex_class) else (0,)
+                    for seed in seeds:
+                        random.seed(seed)
+                        picked = handle_npc_ai.choose_state_machine(AMIYA)
+                        if not group_sex and sex_class:
+                            self.assertNotEqual(picked, 97)
+                        self.assertEqual(picked, expected_sm)
+        finally:
+            random.setstate(rng_state)
