@@ -22,7 +22,7 @@ from Script.Kernel import core
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import ui_hooks, working
 from Script.Modules.tk_ui import callbacks
-from Script.Protocol.narrative_payloads import RichText
+from Script.Protocol.narrative_payloads import Piece, RichText, Text
 from Script.UI.Panel import chat_ai_panel
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT
@@ -66,7 +66,7 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, identity, wardrobe
 from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
 from Script.Modules.gameplay_resolution import working
-from Script.Protocol.narrative_payloads import RichText
+from Script.Protocol.narrative_payloads import Piece, RichText, Text
 ai = normal_config.ai_setting
 ai.ai_chat_translator_setting = 2
 ai.ai_chat_setting[1] = 1
@@ -91,7 +91,7 @@ def run_all():
     talk.must_show_talk_check(0)
     normal_config.config_normal.language = "zh_CN"
     talk.handle_talk_draw(0, "gen", "", common_behavior_id=blank)
-def record(cid, bid, text, *, translator):
+def record(cid, bid, text, *, translator, prefix=(), base_style="standard"):
     calls.append([cid, bid, text, translator])
     return text.upper()
 out = {}
@@ -163,23 +163,80 @@ class TextAiHookTest(FastTestCase):
                 )
 
     def test_callbacks_chain_in_registration_order(self) -> None:
-        """验证 on_text_ai 原样返回回调，apply_text_ai 按登记顺序将前一个结果与 translator 标志传给下一个回调。"""
+        """验证 on_text_ai 原样返回回调，apply_text_ai 按登记顺序传递前一个结果、translator、prefix 与 base_style，且返回 None 时立即短路。"""
         calls = mock.Mock()
         calls.first.side_effect = lambda c, b, text, **kw: text + "甲"
         calls.second.side_effect = lambda c, b, text, **kw: text + "乙"
         self.assertIs(ui_hooks.on_text_ai(calls.first), calls.first)
         self.assertIs(ui_hooks.on_text_ai(calls.second), calls.second)
         self.assertEqual(ui_hooks.apply_text_ai(3, BLANK, "文"), "文甲乙")
+        prefix = (Text("提示\n", style="gold_enrod"),)
         self.assertEqual(
-            ui_hooks.apply_text_ai(3, BLANK, "译", translator=True), "译甲乙"
+            ui_hooks.apply_text_ai(
+                3,
+                BLANK,
+                "译",
+                translator=True,
+                prefix=prefix,
+                base_style="阿米娅",
+            ),
+            "译甲乙",
         )
         self.assertEqual(
             calls.mock_calls,
             [
-                mock.call.first(3, BLANK, "文", translator=False),
-                mock.call.second(3, BLANK, "文甲", translator=False),
-                mock.call.first(3, BLANK, "译", translator=True),
-                mock.call.second(3, BLANK, "译甲", translator=True),
+                mock.call.first(
+                    3,
+                    BLANK,
+                    "文",
+                    translator=False,
+                    prefix=(),
+                    base_style="standard",
+                ),
+                mock.call.second(
+                    3,
+                    BLANK,
+                    "文甲",
+                    translator=False,
+                    prefix=(),
+                    base_style="standard",
+                ),
+                mock.call.first(
+                    3,
+                    BLANK,
+                    "译",
+                    translator=True,
+                    prefix=prefix,
+                    base_style="阿米娅",
+                ),
+                mock.call.second(
+                    3,
+                    BLANK,
+                    "译甲",
+                    translator=True,
+                    prefix=prefix,
+                    base_style="阿米娅",
+                ),
+            ],
+        )
+        calls.reset_mock()
+        calls.first.side_effect = lambda c, b, text, **kw: None
+        self.assertIsNone(
+            ui_hooks.apply_text_ai(
+                3, BLANK, "文", prefix=prefix, base_style="阿米娅"
+            )
+        )
+        self.assertEqual(
+            calls.mock_calls,
+            [
+                mock.call.first(
+                    3,
+                    BLANK,
+                    "文",
+                    translator=False,
+                    prefix=prefix,
+                    base_style="阿米娅",
+                )
             ],
         )
 
@@ -227,7 +284,14 @@ class TalkTextAiTest(FastTestCase):
         ]
 
     def transform(
-        self, cid: int, bid: str, text: str, *, translator: bool
+        self,
+        cid: int,
+        bid: str,
+        text: str,
+        *,
+        translator: bool,
+        prefix: tuple[Piece, ...] = (),
+        base_style: str = "standard",
     ) -> str:
         """
         记录回调收到的参数，并返回带模式标记的测试文本。
@@ -236,6 +300,8 @@ class TalkTextAiTest(FastTestCase):
         bid -- str，行为编号
         text -- str，传入的待处理文本
         translator -- bool，为真时附加翻译标记，为假时附加生成标记
+        prefix -- tuple[Piece, ...]，前置叙事片段元组
+        base_style -- str，基础样式名
         Return arguments:
         str -- 附加标记后的文本
         """

@@ -61,7 +61,7 @@ from Script.Modules.gameplay_resolution import ui_hooks, working
 from Script.Modules.save_load import kernel_state
 normal_config.system_setting = attr_calculation.get_system_setting_zero()
 ai = []
-def text_ai(character_id, behavior_id, original_text, *, translator):
+def text_ai(character_id, behavior_id, original_text, *, translator, prefix=(), base_style="standard"):
     ai.append([character_id, behavior_id, translator])
     return original_text
 ui_hooks.on_text_ai(text_ai)

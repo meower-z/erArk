@@ -236,6 +236,17 @@ class OfficialEventPanelTest(FastTestCase):
                 piece.text
                 for story in self.world.stories
                 for piece in story.notice
+                if isinstance(piece, Text) and piece.style == "sontitle"
+            ],
+            [
+                f"【公务事件】{official_event_handle.get_department_name(DEPARTMENT)}\n"
+            ],
+        )
+        self.assertEqual(
+            [
+                piece.text
+                for story in self.world.stories
+                for piece in story.story
                 if isinstance(piece, Text) and piece.style == "deep_gray"
             ],
             [SKIPPED],

@@ -95,6 +95,9 @@ with working.based_on(core.state()):
     run("read", default.handle_read_add_adjust)
     payload["book"] = book
     payload["read_progress"] = chara_life.read_book_progress(0)[book]
+    chara_life.read_book_progress.set_item(0, book, 99)
+    run("read_finish", default.handle_read_add_adjust)
+    run("read_done", default.handle_read_add_adjust)
     needs.set(0, sanity=0)
     flags.set(1, unconscious_h=1)
     run("sanity_out", default.handle_hypnosis_one)
@@ -212,9 +215,8 @@ class SettleDefaultUiFreeTest(FastTestCase):
 
     def test_reading_reports_progress_in_gold(self) -> None:
         """
-        断言 handle_read_add_adjust 使角色 0 的 read_progress 严格介于 0 与 100 之间。
-        同时断言该函数先发出含所读书名与实测进度的纯提示剧情包，再发出成就 1011 的纯提示剧情包。
-        两者样式均为 gold_enrod，均不按文本宽度折行。
+        断言 handle_read_add_adjust 在常规阅读与已读完重读时发出 gold_enrod 摘要包，
+        在读完书籍时发出 gold_enrod 纯提示剧情包，并保留成就 1011 的纯提示剧情包。
         """
         progress = self.payload["read_progress"]
         self.assertTrue(0 < progress < 100)
@@ -226,8 +228,27 @@ class SettleDefaultUiFreeTest(FastTestCase):
         self.assertEqual(
             self.payload["read"],
             [
-                story(text + "。\n", "gold_enrod"),
+                [
+                    "summary",
+                    repr(SummaryPayload((Text(text + "。\n", "gold_enrod"),))),
+                ],
                 story(unlocked_text(READ_ACHIEVEMENT), "gold_enrod"),
+            ],
+        )
+        self.assertGreaterEqual(len(self.payload["read_finish"]), 1)
+        self.assertEqual(self.payload["read_finish"][0][0], "story")
+        self.assertIn("读完了这本书", self.payload["read_finish"][0][1])
+        self.assertIn("'gold_enrod'", self.payload["read_finish"][0][1])
+        done_text = get_text._("\n{0}阅读了{1}，").format(
+            "c0", name
+        ) + get_text._("不过已经读完过了，无法再增加阅读进度。\n")
+        self.assertEqual(
+            self.payload["read_done"],
+            [
+                [
+                    "summary",
+                    repr(SummaryPayload((Text(done_text, "gold_enrod"),))),
+                ]
             ],
         )
 
