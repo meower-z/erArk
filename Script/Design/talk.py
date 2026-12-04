@@ -65,6 +65,7 @@ def handle_talk(character_id: int) -> None:
         talk_text,
         now_talk_id,
         common_behavior_id=common_behavior_id,
+        behavior_id=behavior_id,
     )
 
     if character_id == 0 and behavior_id == constant.Behavior.MOVE:
@@ -81,6 +82,7 @@ def handle_talk(character_id: int) -> None:
                     talk_text,
                     now_talk_id,
                     common_behavior_id=common_behavior_id,
+                    behavior_id=behavior_id,
                 )
 
 
@@ -316,15 +318,14 @@ def handle_talk_draw(
     now_talk_id: str,
     second_behavior_id: str = "",
     common_behavior_id: str | None = None,
+    behavior_id: str | None = None,
 ) -> None:
     """
     把二段行为提示与口上剧情装入同一剧情载荷发出，两段都为空时不发出
     Keyword arguments:
-    character_id -- 角色id
-    talk_text -- 口上文本
-    now_talk_id -- 当前口上id
-    second_behavior_id -- 二段行为id，默认为""，有提示时放入提示段
-    common_behavior_id -- 选择器生成纸娃娃地文时的行为ID，默认为None
+    character_id -- 角色id；talk_text -- 口上文本；now_talk_id -- 当前口上id
+    second_behavior_id -- 二段行为id，有提示时放入提示段；common_behavior_id -- 纸娃娃地文行为ID
+    behavior_id -- 抽样口上池使用的行为ID，无配置口上id且非纸娃娃地文时优先使用
     """
     notice = second_behavior_notice(character_id, second_behavior_id)
     story = talk_story(
@@ -333,6 +334,7 @@ def handle_talk_draw(
         now_talk_id,
         second_behavior_id,
         common_behavior_id,
+        behavior_id,
     )
     if notice is not None or story:
         narrative_hooks.emit_story(
@@ -348,30 +350,28 @@ def talk_story(
     now_talk_id: str,
     second_behavior_id: str = "",
     common_behavior_id: str | None = None,
+    behavior_id: str | None = None,
 ) -> tuple[Piece, ...]:
     """
-    生成口上的剧情段：玩家读书时的书籍摘录、行内图片、一次换行与口上富文本。
-    口上为空时返回空元组，被显示设置跳过时只含已取出的摘录
+    生成口上的剧情段：玩家读书时的书籍摘录、行内图片、一次换行与口上富文本，被跳过时只含已取摘录
     Keyword arguments:
-    character_id -- 角色id
-    talk_text -- 口上文本
-    now_talk_id -- 当前口上id
-    second_behavior_id -- 二段行为id，默认为""，无配置口上id时作为行为回退
-    common_behavior_id -- 选择器生成纸娃娃地文时的行为ID，默认为None
-    Return arguments:
-    tuple[Piece, ...] -- 按显示顺序排列的剧情段片段
+    character_id -- 角色id；talk_text -- 口上文本；now_talk_id -- 当前口上id
+    second_behavior_id -- 二段行为id，无显式行为id与配置口上id时作回退
+    common_behavior_id -- 纸娃娃地文的行为ID；behavior_id -- 抽样行为ID
+    Return arguments: tuple[Piece, ...] -- 按显示顺序排列的剧情段片段
     """
     character_data: identity.Identity = identity.of(character_id)
     story: list[Piece] = []
     if talk_text != "":
         # 更新行为id和特殊口上标志
-        now_behavior_id = ""
         unusual_talk_flag = 0
         if now_talk_id and now_talk_id in game_config.config_talk:
             now_behavior_id = game_config.config_talk[now_talk_id].behavior_id
             unusual_talk_flag = game_config.config_talk[now_talk_id].adv_id
         elif common_behavior_id is not None:
             now_behavior_id = common_behavior_id
+        elif behavior_id is not None:
+            now_behavior_id = behavior_id
         else:
             now_behavior_id = (
                 second_behavior_id

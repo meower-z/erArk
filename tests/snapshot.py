@@ -271,17 +271,16 @@ class ActionLog:
             now_talk_id: str,
             second_behavior_id: str = "",
             common_behavior_id: str | None = None,
+            behavior_id: str | None = None,
         ) -> None:
             """
             记下口上id后照常交给原函数显示
             Keyword arguments:
-            character_id -- 角色id
-            talk_text -- 口上文本（不记）
-            now_talk_id -- 口上id
+            character_id -- 角色id；talk_text -- 口上文本（不记）；now_talk_id -- 口上id
             second_behavior_id -- 二段行为id
             common_behavior_id -- 纸娃娃地文的行为id
-            Return arguments:
-            object -- 原函数的返回值
+            behavior_id -- 抽样口上池使用的行为id
+            Return arguments: object -- 原函数的返回值
             """
             talk_id = now_talk_id or common_behavior_id or ""
             if talk_id:
@@ -294,6 +293,7 @@ class ActionLog:
                 now_talk_id,
                 second_behavior_id,
                 common_behavior_id,
+                behavior_id,
             )
 
         def handle_event(
