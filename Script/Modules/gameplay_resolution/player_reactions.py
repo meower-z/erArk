@@ -4,7 +4,7 @@ gameplay_resolution 的玩家 0 待续行动钩子
 在 PickNextAction 上（位于 tk_ui.player_hook 之外）按固定优先级截下玩家 0 的待续行动：
 1. 源石技艺中断解除（解除催眠优先于解除时停）；
 2. 强制退出与反应（被吵醒、无意识H两步退出、H/群交结束、群交转普通H）；
-3. 定时等待、寻路路段、单条脚本行为与指令后续。
+3. 定时等待、脚本行为队列、寻路路段与指令后续。
 在 StartAction 上（位于 start_gate 之外）消费匹配的待续槽位，确保经开始门回退发呆时亦不会循环重选。
 """
 
@@ -38,8 +38,8 @@ PRIORITY_ORDER: tuple[str, ...] = (
     player_pending.H_END,
     player_pending.GROUP_SEX_TO_H,
     player_pending.WAIT_HOLD,
-    player_pending.ROUTE_LEG,
     player_pending.SCRIPT,
+    player_pending.ROUTE_LEG,
     player_pending.THEN_INSTRUCT,
 )
 """ 玩家待续槽位按固定优先级从高到低的解析顺序 """
@@ -221,7 +221,7 @@ def action_for(game: core.GameState | None = None) -> core.Action | None:
 
 def planned_behaviors(game: core.GameState | None = None) -> list[str]:
     """
-    按优先级展开返回玩家 0 当前挂起的全部待执行行为id列表（含无意识H两步退出的两项）
+    按优先级展开返回玩家 0 当前挂起的全部待执行行为id列表（含无意识H两步退出与脚本行为队列）
     Keyword arguments:
     game -- 指定状态时从该状态读取，缺省读当前缓冲区
     Return arguments:
@@ -229,6 +229,12 @@ def planned_behaviors(game: core.GameState | None = None) -> list[str]:
     """
     behaviors: list[str] = []
     for slot in PRIORITY_ORDER:
+        if slot == player_pending.SCRIPT:
+            behaviors.extend(
+                str(item["behavior_id"])
+                for item in player_pending.script_records(game)
+            )
+            continue
         record = player_pending.slot_record(slot, game)
         if record is None:
             continue
@@ -294,6 +300,8 @@ def consume_pending(act: core.Action) -> tuple[core.Action]:
     ):
         if slot == player_pending.UNCONSCIOUS_H_EXIT:
             player_pending.advance_unconscious_h_exit()
+        elif slot == player_pending.SCRIPT:
+            player_pending.advance_script()
         else:
             player_pending.clear_slot(slot)
     return (act,)

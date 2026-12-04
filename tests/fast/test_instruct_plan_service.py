@@ -20,6 +20,7 @@ from Script.Core import constant, game_type, get_text
 from Script.Design import instuct_judege
 from Script.Kernel import core
 from Script.Modules.domains import action_info, activity, npc_constraints
+from Script.Modules.domains import player_pending
 from Script.Modules.gameplay_resolution import group_sex_service
 from Script.Modules.gameplay_resolution import instruct_plan_service as svc
 from Script.Modules.gameplay_resolution import (
@@ -398,7 +399,7 @@ class ComprehensiveStateEffectTest(InstructPlanCase):
         self.assertEqual(self._player_data()["target"], 1)
         self.assertIsNone(self._call(["A2", constant.Behavior.REST], 2, 5))
         self.assertEqual(activity.target(0), 2)
-        item = self._player_data()
+        item = player_pending.script_records()[-1]
         self.assertEqual(
             (item["behavior_id"], item["target"]), (constant.Behavior.REST, 2)
         )
@@ -451,7 +452,7 @@ class HandleInstructCompatibilityTest(InstructPlanCase):
                 datetime.datetime(2026, 1, 1, 8, 0),
             )
         )
-        self.assertEqual(self._player_data()["target"], 2)
+        self.assertEqual(player_pending.script_records()[-1]["target"], 2)
         chosen = intent.Intent(behavior_id="kiss", minutes=5, target=1)
         chosen["judge"] = _("亲吻")
         act = intent.behavior_action(0, chosen)

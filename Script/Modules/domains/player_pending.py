@@ -31,7 +31,7 @@ WAIT_HOLD = "player.wait_hold"
 ROUTE_LEG = "player.route_leg"
 """ 玩家结算途中挂起的单段移动槽位键名 """
 SCRIPT = "player.script"
-""" 玩家结算途中挂起的单条脚本行为槽位键名 """
+""" 玩家结算途中挂起的 FIFO 脚本行为元组槽位键名 """
 THEN_INSTRUCT = "player.then_instruct"
 """ 玩家指令开始或隐奸切换后挂起的单条后续指令槽位键名 """
 
@@ -106,15 +106,32 @@ def _write(
         working.interrupt(0)
 
 
+def script_records(
+    game: core.GameState | None = None,
+    *,
+    who: int = 0,
+) -> tuple[Mapping[str, core.JSON], ...]:
+    """只读查询玩家 0(who: int) 在 game(GameState|None) 中按 FIFO 挂起的全部脚本记录元组。"""
+    raw = working.get(_require_player(who), SCRIPT, game)
+    if raw is None:
+        return ()
+    if isinstance(raw, Mapping):
+        return (cast(Mapping[str, core.JSON], raw),)
+    return tuple(cast(Sequence[Mapping[str, core.JSON]], raw))
+
+
 def slot_record(
     key: str,
     game: core.GameState | None = None,
     *,
     who: int = 0,
 ) -> Mapping[str, core.JSON] | None:
-    """只读查询玩家 0(who: int) 在 game(GameState|None) 中槽位 key(str) 的记录，返回 Mapping|None。"""
+    """只读查询玩家 0(who: int) 在 game(GameState|None) 中槽位 key(str) 的队首或单条记录，返回 Mapping|None。"""
     if key not in KEYS:
         raise ValueError(f"未知玩家待续槽位: {key!r}")
+    if key == SCRIPT:
+        items = script_records(game, who=who)
+        return items[0] if items else None
     raw = working.get(_require_player(who), key, game)
     if raw is None:
         return None
@@ -191,8 +208,17 @@ def request_h_end(
 
 
 def has_h_end(game: core.GameState | None = None, *, who: int = 0) -> bool:
-    """查询玩家 0(who: int) 在 game(GameState|None) 中是否已挂起H/群交结束，返回 bool。"""
-    return slot_record(H_END, game, who=who) is not None
+    """查询玩家 0(who: int) 在 game(GameState|None) 中是否已挂起H/群交结束、源石技艺解除或结束H脚本，返回 bool。"""
+    if (
+        slot_record(H_END, game, who=who) is not None
+        or slot_record(ARTS_HYPNOSIS_CANCEL, game, who=who) is not None
+        or slot_record(ARTS_TIME_STOP_OFF, game, who=who) is not None
+    ):
+        return True
+    return any(
+        str(record["behavior_id"]) in H_END_BEHAVIORS
+        for record in script_records(game, who=who)
+    )
 
 
 def request_group_sex_to_h(
@@ -312,17 +338,28 @@ def request_script(
     who: int = 0,
     interrupt: bool = False,
 ) -> None:
-    """挂起玩家 0(who: int) 单条脚本行为 behavior_id(str)、minutes(int)、target(int)，返回 None。"""
+    """按 FIFO 追加玩家 0(who: int) 脚本行为 behavior_id(str)、minutes(int)、target(int)，返回 None。"""
+    existing = script_records(who=who)
+    record: dict[str, core.JSON] = {
+        "behavior_id": str(behavior_id),
+        "minutes": int(minutes),
+        "target": int(target),
+    }
     _write(
         SCRIPT,
-        {
-            "behavior_id": str(behavior_id),
-            "minutes": int(minutes),
-            "target": int(target),
-        },
+        (*existing, record),
         who=who,
         interrupt=interrupt,
     )
+
+
+def advance_script(*, who: int = 0) -> None:
+    """消费玩家 0(who: int) 脚本队列队首记录，剩余为空时清空整槽，返回 None。"""
+    items = script_records(who=who)
+    if len(items) <= 1:
+        clear_slot(SCRIPT, who=who)
+        return
+    _write(SCRIPT, items[1:], who=who)
 
 
 def request_then_instruct(

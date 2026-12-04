@@ -109,9 +109,11 @@ class PlayerPendingBoundaryTest(FastTestCase):
                 constant.Behavior.MOVE, 2, 1, OFFICE, OFFICE, who=1
             ),
             lambda: player_pending.has_route_leg(who=1),
+            lambda: player_pending.script_records(who=1),
             lambda: player_pending.request_script(
                 constant.Behavior.WAIT, 5, 0, who=1
             ),
+            lambda: player_pending.advance_script(who=1),
             lambda: player_pending.request_then_instruct(
                 constant.Behavior.WAIT, 5, 0, who=1
             ),
@@ -154,7 +156,7 @@ class PlayerReactionsFlowsTest(FastTestCase):
         aim(0, AMIYA)
 
     def test_arts_break_single_double_and_priority_over_h_end(self) -> None:
-        """验证单解除、双解除按催眠->时停顺序执行，且均优先于 H_END / PlayerSpent。"""
+        """验证单解除、双解除按催眠->时停顺序执行，已挂起技艺解除时抑制重复排H结束且优先于已有H_END。"""
         kernel_data.set_needs(0, sanity=0, hit=1)
         kernel_data.set_world(modes.set_time_stop, True)
         kernel_data.put(flags.set, AMIYA, is_h=True)
@@ -171,11 +173,22 @@ class PlayerReactionsFlowsTest(FastTestCase):
                 constant.Behavior.TIME_STOP_OFF,
             ],
         )
-        self.assertTrue(events._player_spent(core.state()))
+        self.assertFalse(events._player_spent(core.state()))
         kernel_data.written(
             handle_instruct.plan_h_end, constant.Behavior.H_HP_0
         )
-        self.assertFalse(events._player_spent(core.state()))
+        self.assertEqual(
+            player_reactions.planned_behaviors(),
+            [
+                constant.Behavior.HYPNOSIS_CANCEL,
+                constant.Behavior.TIME_STOP_OFF,
+            ],
+        )
+        kernel_data.written(
+            player_pending.request_h_end,
+            constant.Behavior.H_HP_0,
+            constant.CharacterStatus.STATUS_END_H,
+        )
         order = [_action_data(_consume_one())["behavior_id"] for _ in range(3)]
         self.assertEqual(
             order,
