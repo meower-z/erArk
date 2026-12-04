@@ -11,7 +11,8 @@ from Script.Modules.domains import abilities, achievement, activity
 from Script.Modules.domains import facility, flags, identity, modes
 from Script.Modules.gameplay_resolution import ability_up_service as svc
 from Script.Modules.gameplay_resolution import mark_change_service as marks
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks, working
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -349,14 +350,16 @@ class MarkTriggerTest(AbilityUpCase):
     """刻印升级后二段行为提示展示与单次效果结算测试。"""
 
     def setUp(self) -> None:
-        """挂载提示钩子与效果 266 记录器，并为测试干员准备 10000 快乐珠。"""
+        """挂载剧情提示钩子与效果 266 记录器，并为测试干员准备 10000 快乐珠。"""
         super().setUp()
-        self.notices: list[str] = []
-        """ 捕获到的 ui_hooks 提示文本列表。 """
+        self.stories: list[StoryPayload] = []
+        """ 捕获到的 narrative_hooks 剧情载荷列表。 """
         self.effects: list[int] = []
         """ 触发效果 266 时记录的角色编号列表。 """
         self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.notice])
+            mock.patch.object(
+                narrative_hooks, "_stories", [self.stories.append]
+            )
         )
         self.enterContext(
             mock.patch.dict(
@@ -366,28 +369,24 @@ class MarkTriggerTest(AbilityUpCase):
         )
         abilities.juel(NPC)[13] = 10000
 
-    def notice(self, text: str, **_facts: object) -> None:
-        """
-        将 ui_hooks 传入的提示文本追加到 notices 列表。
-        Keyword arguments:
-        text -- str，提示文本内容
-        **_facts -- object，忽略的附加提示参数
-        Return arguments:
-        None -- 无返回值
-        """
-        self.notices.append(text)
-
     def test_mark_up_settles_behaviour_beside_and_away(self) -> None:
         """验证同地与异地升级刻印均展示提示、触发一次效果 266 并清零行为值。"""
+        expected = [
+            StoryPayload(
+                notice=(
+                    Text("\n阿米娅获得了快乐刻印1\n\n", style="gold_enrod"),
+                )
+            )
+        ]
         for place in (None, ["0", "0"]):
             with self.subTest(place=place):
                 if place:
                     activity.set_position(NPC, place)
                 abilities.ability(NPC)[13] = 0
-                self.notices.clear()
+                self.stories.clear()
                 self.effects.clear()
                 marks.mark_up(NPC, 13, 0)
-                self.assertEqual(self.notices, ["\n阿米娅获得了快乐刻印1\n\n"])
+                self.assertEqual(self.stories, expected)
                 self.assertEqual(self.effects, [NPC])
                 self.assertEqual(
                     activity.second_behavior(NPC, "happy_mark_1"), 0

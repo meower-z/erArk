@@ -21,10 +21,11 @@ from Script.Kernel import core
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import (
     library_service,
+    narrative_hooks,
     talk_pools,
-    ui_hooks,
     working,
 )
+from Script.Protocol.narrative_payloads import RichText, StoryPayload
 from tests import talk_rows
 from tests.fast.base import FastTestCase
 
@@ -76,12 +77,15 @@ class TalkPoolsParityTest(FastTestCase):
         self.enterContext(working.based_on(core.state()))
         activity.set_target(0, 1)
         self.emitted: list[str] = []
+
+        def record_story(payload: StoryPayload) -> None:
+            """收集剧情载荷里的富文本口上正文。"""
+            for piece in payload.story:
+                if isinstance(piece, RichText):
+                    self.emitted.append(piece.text)
+
         self.enterContext(
-            mock.patch.object(
-                ui_hooks,
-                "_rich_talks",
-                [lambda text, **_kw: self.emitted.append(text)],
-            )
+            mock.patch.object(narrative_hooks, "_stories", [record_story])
         )
         self.enterContext(
             mock.patch.dict(
@@ -243,7 +247,7 @@ class TalkPoolsParityTest(FastTestCase):
             talk_rows.only(),
             mock.patch.object(
                 library_service,
-                "draw_book_fragment",
+                "book_excerpt",
                 side_effect=book_calls.append,
             ),
         ):

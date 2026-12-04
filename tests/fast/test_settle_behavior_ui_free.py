@@ -25,7 +25,8 @@ from Script.Core import game_type
 from Script.Design import settle_behavior
 from Script.Kernel import core
 from Script.Modules.domains import activity, identity, status
-from Script.Modules.gameplay_resolution import modal_hooks, ui_hooks, working
+from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
+from Script.Modules.gameplay_resolution import working
 from Script.Protocol.modal_prompts import ChoiceResult
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place, stand
@@ -50,9 +51,9 @@ nested.premise = {{"CVP_A1_Son|7_E_3": 1}}
 shown, options, settled = [], [], []
 
 
-@ui_hooks.on_notice
-def keep_line(text, *, style, use_text_width):
-    shown.append([text, style, use_text_width])
+@narrative_hooks.on_story
+def keep_story(payload):
+    shown.append([[p.text, p.style, p.use_text_width] for p in payload.story])
 
 
 @modal_hooks.on_choice
@@ -134,15 +135,15 @@ class SettleBehaviorUiFreeTest(FastTestCase):
         """断言子进程未加载也未尝试导入任何受拦截模块。"""
         self.assertEqual((self.child.loaded, self.child.attempted), ([], []))
 
-    def test_son_event_text_goes_to_notice_hook(self) -> None:
+    def test_son_event_text_is_pure_story(self) -> None:
         """
-        断言子事件文本以 standard 样式、文本宽度且不等待确认的方式经提示回调输出。
+        断言子事件文本以 standard 样式、按文本宽度折行发成一个纯剧情载荷。
         断言结算记录依次为主事件空编号与 SON。断言 son_event_id 为空字符串。
         断言 handle_settle_behavior 返回 None。
         """
         self.assertEqual(
             self.payload["son_shown"],
-            [["\n子事件正文\n", "standard", True]],
+            [[["\n子事件正文\n", "standard", True]]],
         )
         self.assertEqual(self.payload["son_settled"], ["", SON])
         self.assertEqual(self.payload["son_cleared"], "")

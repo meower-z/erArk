@@ -1,8 +1,8 @@
 """
 状态触发事件文本构建与无界面运行测试
 ====================================
-- 触发与显示（HandleEventTest）：验证事件选中、自定义事件切换、短文本不清除标记、离场空文本与提示回调绘制。
-- 文本与样式（BuildEventTextTest）：验证子事件分段、样式优先级、专属事件样式绘制与事件文本换行整理。
+- 触发与显示（HandleEventTest）：验证事件选中、自定义事件切换、短文本不清除标记、离场空文本与纯剧情载荷。
+- 文本与样式（BuildEventTextTest）：验证子事件分段、样式优先级、专属事件样式的剧情载荷与事件文本换行整理。
 - 状态判定（JudgeStatusTest）：验证 judge_character_status 显示一次开始事件并记录切换后的事件编号。
 - 无界面运行（EventUiFreeTest）：验证屏蔽界面、结算与输入输出模块时 event.py 可在子进程中选出并构建事件文本。
 """
@@ -10,13 +10,13 @@
 import dataclasses
 from unittest import mock
 
-from Script.Config import game_config, normal_config
+from Script.Config import game_config
 from Script.Core import game_type
 from Script.Design import character_behavior, event, settle_behavior
 from Script.Kernel import core
 from Script.Modules.domains import activity, identity
-from Script.Modules.gameplay_resolution import ui_hooks, working
-from Script.UI.Moudle import draw
+from Script.Modules.gameplay_resolution import working
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from tests import kernel_data
 from tests.chara_activity import aim, place, stand
 from tests.fast.base import FastTestCase
@@ -52,8 +52,6 @@ LINE_BREAKS = (
     ("\n甲\n乙\\n丙", "\n甲\n乙\n丙\n"),
 )
 """ 事件文本换行整理用例表，每项为 (输入文本, 预期输出文本) 元组。 """
-type Notice = tuple[str, str | None, bool]
-""" 一条提示的参数元组类型，依次为文本、样式名与是否按文本宽度排版。 """
 UI_FREE_RUN = f"""
 from unittest import mock
 from Script.Config import game_config, map_config
@@ -61,7 +59,7 @@ from Script.Core import game_type
 from Script.Design import event
 from Script.Kernel import core
 from Script.Modules.domains import activity, identity
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks, working
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place, stand
 from tests.world import DEFAULT_SCENE, start_time
@@ -81,13 +79,13 @@ for uid, (kind, adv_id, text, premise, effect) in {EVENTS!r}.items():
     now.text, now.premise, now.effect = text, premise, effect
     table[uid] = now
 shown = []
-def keep(text, *, style, use_text_width):
-    shown.append([text, style, use_text_width])
+def keep(payload):
+    shown.append([payload.notice, [[p.text, p.style, p.use_text_width] for p in payload.story]])
 with (
     mock.patch.object(game_config, "config_event", table),
     mock.patch.object(game_config, "config_event_status_data", {{{BEHAVIOR!r}: [{MAIN!r}]}}),
     mock.patch.object(event, "_event_index", {{}}),
-    mock.patch.object(ui_hooks, "_notices", [keep]),
+    mock.patch.object(narrative_hooks, "_stories", [keep]),
     working.based_on(core.state()),
 ):
     fired = event.handle_event(1, True)
@@ -103,6 +101,18 @@ with (
     payload["shown"] = shown
 """
 """ 在无界面子进程中执行事件触发、显示与文本构建的代码片段 """
+
+
+def prose(text: str, style: str = "standard") -> StoryPayload:
+    """
+    返回剧情段只有一段按配置宽度折行、style 样式事件正文 text 的预期纯剧情载荷。
+    Keyword arguments:
+    text -- str，整理换行后的事件正文
+    style -- str，事件正文样式名，默认为 "standard"
+    Return arguments:
+    StoryPayload -- 预期的纯剧情载荷
+    """
+    return StoryPayload(story=(Text(text, style=style, use_text_width=True),))
 
 
 def event_table() -> dict[str, game_type.Event]:
@@ -149,43 +159,15 @@ class EventTextCase(FastTestCase):
             )
         )
         self.enterContext(mock.patch.object(event, "_event_index", {}))
-        self.notices: list[Notice] = []
-        self.enterContext(
-            mock.patch.object(
-                ui_hooks, "_notices", [*ui_hooks._notices, self.record]
-            )
-        )
-        self.drawn: list[tuple[str, float, str, str]] = []
-        for cls in (draw.NormalDraw, draw.WaitDraw):
-            self.enterContext(
-                mock.patch.object(
-                    cls, "draw", autospec=True, side_effect=self.keep
-                )
-            )
 
-    def record(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
+    def stories(self) -> list[StoryPayload]:
         """
-        记录经 ui_hooks 提示回调收到的文本、样式与宽度选项。
-        Keyword arguments:
-        text -- str，回调收到的提示文本
-        style -- str | None，回调收到的样式名
-        use_text_width -- bool，是否按配置文本宽度排版
+        断言事件流程没有发出旧提示，并返回小世界记下的剧情载荷列表。
         Return arguments:
-        None -- 无返回值
+        list[StoryPayload] -- 按发出顺序的剧情载荷
         """
-        self.notices.append((text, style, use_text_width))
-
-    def keep(self, now: draw.NormalDraw) -> None:
-        """
-        记录被拦截绘制对象的类名、宽度、样式与文本。
-        Keyword arguments:
-        now -- draw.NormalDraw，被拦截的绘制对象
-        Return arguments:
-        None -- 无返回值
-        """
-        self.drawn.append((type(now).__name__, now.width, now.style, now.text))
+        self.assertEqual(self.world.notice_texts, [])
+        return list(self.world.stories)
 
     def color(self, cid: int) -> None:
         """
@@ -204,9 +186,9 @@ class EventTextCase(FastTestCase):
 class HandleEventTest(EventTextCase):
     """验证 handle_event 的选事件规则与 show_event_text 的回调输出。"""
 
-    def test_fired_event_reaches_notice_draw(self) -> None:
+    def test_fired_event_is_pure_story(self) -> None:
         """
-        验证选中类型 2 事件后写入跳过口上标记，并经提示回调按配置宽度调用不等待确认的 NormalDraw。
+        验证选中类型 2 事件后写入跳过口上标记，并把事件正文按配置宽度发成一个纯剧情载荷。
         Return arguments:
         None -- 无返回值
         """
@@ -218,11 +200,7 @@ class HandleEventTest(EventTextCase):
         )
         self.assertTrue(activity.event(NPC).skip_instruct_talk)
         event.show_event_text(fired)
-        self.assertEqual(self.notices, [("\n正文甲\n", "standard", True)])
-        width = normal_config.config_normal.text_width
-        self.assertEqual(
-            self.drawn, [("NormalDraw", width, "standard", "\n正文甲\n")]
-        )
+        self.assertEqual(self.stories(), [prose("\n正文甲\n")])
 
     def test_diy_event_swaps_id_and_clears_flag(self) -> None:
         """
@@ -253,7 +231,7 @@ class HandleEventTest(EventTextCase):
         self.assertEqual((fired.event_id, fired.text), (DIY_SHORT, ""))
         self.assertTrue(activity.event(NPC).chara_diy_event_flag)
         event.show_event_text(fired)
-        self.assertEqual((self.notices, self.drawn), ([], []))
+        self.assertEqual(self.stories(), [])
 
     def test_player_elsewhere_gets_empty_text(self) -> None:
         """
@@ -268,7 +246,7 @@ class HandleEventTest(EventTextCase):
         self.assertEqual((fired.event_id, fired.text), (MAIN, ""))
         self.assertTrue(activity.event(NPC).chara_diy_event_flag)
         event.show_event_text(fired)
-        self.assertEqual((self.notices, self.drawn), ([], []))
+        self.assertEqual(self.stories(), [])
 
     def test_before_instruct_skips_type_1(self) -> None:
         """
@@ -319,35 +297,30 @@ class BuildEventTextTest(EventTextCase):
         self.assertEqual(event.build_event_text(ADV, NPC, 1).style, "干员")
         self.assertEqual(event.build_event_text(MAIN, NPC, 1).style, "standard")
 
-    def test_show_draws_adv_style(self) -> None:
+    def test_show_emits_adv_style(self) -> None:
         """
-        验证角色有文字颜色时，show_event_text 经回调以角色名样式、专属事件正文与配置宽度
-        调用一次 NormalDraw。
+        验证角色有文字颜色时，show_event_text 以角色名样式、专属事件正文与配置宽度
+        发出一个纯剧情载荷。
         Return arguments:
         None -- 无返回值
         """
         self.color(NPC)
         event.show_event_text(event.build_event_text(ADV, NPC, 1))
-        width = normal_config.config_normal.text_width
-        self.assertEqual(
-            self.drawn, [("NormalDraw", width, "干员", "\n专属正文\n")]
-        )
+        self.assertEqual(self.stories(), [prose("\n专属正文\n", "干员")])
 
     def test_show_normalizes_line_breaks(self) -> None:
         """
         验证 show_event_text 按 LINE_BREAKS 整理真实换行与反斜杠加 n 序列，
-        并以干员样式、配置宽度各发出一条不等待确认的提示且绘制一次 NormalDraw。
+        并以干员样式、配置宽度各发出一个纯剧情载荷。
         Return arguments:
         None -- 无返回值
         """
-        width = normal_config.config_normal.text_width
-        notices: list[Notice] = []
-        drawn: list[tuple[str, float, str, str]] = []
-        for text, shown in LINE_BREAKS:
-            notices.append((shown, "干员", True))
-            drawn.append(("NormalDraw", width, "干员", shown))
+        for text, _shown in LINE_BREAKS:
             event.show_event_text(event.EventText(MAIN, NPC, 1, text, "干员"))
-        self.assertEqual((self.notices, self.drawn), (notices, drawn))
+        self.assertEqual(
+            self.stories(),
+            [prose(shown, "干员") for _text, shown in LINE_BREAKS],
+        )
 
 
 class JudgeStatusTest(EventTextCase):
@@ -364,7 +337,7 @@ class JudgeStatusTest(EventTextCase):
             settle_behavior, "handle_settle_behavior", return_value=None
         ):
             character_behavior.judge_character_status(NPC)
-        self.assertEqual(self.notices, [("\n第三段\n", "standard", True)])
+        self.assertEqual(self.stories(), [prose("\n第三段\n")])
         self.assertEqual(activity.event(NPC).event_id, DIY)
 
 
@@ -414,7 +387,7 @@ class EventUiFreeTest(FastTestCase):
                     [ADV, "\n专属正文", "1"],
                 ],
                 "away": "",
-                "shown": [["\n正文甲\n", "standard", True]],
+                "shown": [[[], [["\n正文甲\n", "standard", True]]]],
             },
         )
         self.assertEqual((self.child.attempted, self.child.loaded), ([], []))

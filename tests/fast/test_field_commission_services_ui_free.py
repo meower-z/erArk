@@ -22,7 +22,7 @@ from Script.Modules.domains import identity, location, modes, relations, roster
 from Script.Modules.domains import wardrobe, warehouse
 from Script.Modules.gameplay_resolution import commission_roster_service as view
 from Script.Modules.gameplay_resolution import field_commission_service as fc
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks, working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
@@ -92,7 +92,7 @@ with working.based_on(core.state()):
     rows.append([picked, listed, view.page_of(list(range(45)), 9)[:2]])
     rows.append([view.skill_value(1, SKILL, True), view.equipment_label(2), view.skill_value(2, SKILL, True)])
     rows.append([view.skill_columns()[0][1] == SKILL, view.can_dispatch(1)])
-    talks = []; ui_hooks.on_rich_talk(lambda text, **_s: talks.append(text))
+    talks = []; narrative_hooks.on_story(talks.append)
     near = fc.dispatch(9101, team, chosen, 1)
     far = fc.dispatch(9202, [3], {}, 0)
     gone = [flags.get(c, "field_commission") for c in (1, 2, 3)]

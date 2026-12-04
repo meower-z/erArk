@@ -12,7 +12,6 @@
 """
 
 import importlib
-from unittest import mock
 
 from tests import kernel_data
 from tests.chara_activity import aim, behave
@@ -68,26 +67,17 @@ class EventsTiredChainTest(SlowTestCase):
             )
         history = importlib.import_module("Script.Modules.domains.history")
         kernel_data.set_world(history.set_recent, [])
-        from Script.UI.Moudle import draw
-
-        patcher = mock.patch.object(
-            draw.NormalDraw,
-            "draw",
-            autospec=True,
-            side_effect=draw.NormalDraw.draw,
-        )
-        self.normal_draw = patcher.start()
-        self.addCleanup(patcher.stop)
+        self.shown = self.world.player.capture()
 
     def drawn(self) -> list[str]:
         """
-        从 setUp 起 NormalDraw 画过的文本，按画的顺序
+        从 setUp 起屏幕上出现的非空文字（含剧情包的提示段），按出现的顺序
         Keyword arguments:
         无
         Return arguments:
         list[str] -- 文本
         """
-        return [str(c.args[0].text) for c in self.normal_draw.call_args_list]
+        return list(self.shown)
 
     def test_h_end_then_follow_stop(self) -> None:
         """

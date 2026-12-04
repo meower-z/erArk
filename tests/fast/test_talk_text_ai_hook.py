@@ -2,7 +2,7 @@
 对话文本AI回调测试
 ==================
 - TextAiHookTest：文本AI回调的登记、串行调用顺序与未登记透传行为。
-- TalkTextAiTest：handle_talk_draw 各语言与开关分支及 must_show_talk_check 经由回调处理文本。
+- TalkTextAiTest：handle_talk_draw 各语言与开关分支及 must_show_talk_check 经由回调处理文本，结果进剧情载荷。
 - TkTextAiCallbackTest：Tk 回调参数转发与启动阶段按需导入 handle_chat_ai。
 - BackendIsolationTest：屏蔽界面与结算模块时在开启文本AI与翻译的条件下运行对话绘制。
 """
@@ -22,6 +22,7 @@ from Script.Kernel import core
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import ui_hooks, working
 from Script.Modules.tk_ui import callbacks
+from Script.Protocol.narrative_payloads import RichText
 from Script.UI.Panel import chat_ai_panel
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT
@@ -63,7 +64,9 @@ from Script.Core import constant, game_type
 from Script.Design import attr_calculation, map_handle, talk
 from Script.Kernel import core
 from Script.Modules.domains import activity, identity, wardrobe
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
+from Script.Modules.gameplay_resolution import working
+from Script.Protocol.narrative_payloads import RichText
 ai = normal_config.ai_setting
 ai.ai_chat_translator_setting = 2
 ai.ai_chat_setting[1] = 1
@@ -77,7 +80,8 @@ game_config.config_talk_data_by_chara_adv["probe"] = {0: {1: ["probe_must"]}}
 game_config.config_talk_premise_data["probe_must"] = {"high_1"}
 game_config.config_behavior_effect_data["probe"] = []
 talks, calls = [], []
-ui_hooks.on_rich_talk(lambda text, **kw: talks.append(text))
+narrative_hooks.on_story(lambda p: talks.extend(
+    x.text for x in p.story if isinstance(x, RichText)))
 def run_all():
     normal_config.config_normal.language = "en_US"
     talk.handle_talk_draw(0, "kou", "probe_adv")
@@ -191,14 +195,8 @@ class TalkTextAiTest(FastTestCase):
         self.enterContext(working.based_on(core.state()))
         activity.set_target(0, TARGET)
         self.calls: list[tuple[int, str, str, bool]] = []
-        self.talks: list[str] = []
         self.enterContext(
             mock.patch.object(ui_hooks, "_text_ais", [self.transform])
-        )
-        self.enterContext(
-            mock.patch.object(
-                ui_hooks, "_rich_talks", [lambda t, **kw: self.talks.append(t)]
-            )
         )
         adv_talk = SimpleNamespace(behavior_id=BLANK, adv_id=TARGET, context="")
         must_talk = SimpleNamespace(behavior_id=PROBE, adv_id=0, context="必显")
@@ -218,6 +216,15 @@ class TalkTextAiTest(FastTestCase):
         self.enterContext(
             mock.patch.object(normal_config.config_normal, "language", "zh_CN")
         )
+
+    def talks(self) -> list[str]:
+        """返回小世界记下的剧情载荷里剧情段富文本的文本，按发出顺序。"""
+        return [
+            piece.text
+            for payload in self.world.stories
+            for piece in payload.story
+            if isinstance(piece, RichText)
+        ]
 
     def transform(
         self, cid: int, bid: str, text: str, *, translator: bool
@@ -270,15 +277,15 @@ class TalkTextAiTest(FastTestCase):
             ):
                 self.configure(language, translator, ai_on)
                 self.calls.clear()
-                self.talks.clear()
+                self.world.stories.clear()
                 common = None if talk_id else BLANK
                 talk.handle_talk_draw(0, "台词", talk_id, "", common)
                 if expected is None:
-                    self.assertEqual((self.calls, self.talks), ([], ["台词"]))
+                    self.assertEqual((self.calls, self.talks()), ([], ["台词"]))
                     continue
                 mark = "译" if expected else "生"
                 self.assertEqual(
-                    (self.calls, self.talks),
+                    (self.calls, self.talks()),
                     ([(0, BLANK, "台词", expected)], [f"台词<{mark}>"]),
                 )
 
@@ -308,7 +315,7 @@ class TalkTextAiTest(FastTestCase):
         activity.set_must_show(0, [PROBE])
         talk.must_show_talk_check(0)
         self.assertEqual(
-            (self.calls, self.talks),
+            (self.calls, self.talks()),
             ([(0, PROBE, "必显", True)], ["必显<译>"]),
         )
         self.assertEqual(
