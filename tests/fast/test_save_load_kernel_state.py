@@ -443,6 +443,7 @@ class KernelStateTest(FastTestCase):
         cache_path = index.file(SAVE_ID, index.CACHE_FILE)
 
         def slot_bytes() -> dict[str, str]:
+            """返回测试槽位目录内各文件的 SHA-256 哈希映射"""
             folder = index.path(SAVE_ID)
             result: dict[str, str] = {}
             for name in sorted(os.listdir(folder)):

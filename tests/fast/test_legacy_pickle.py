@@ -276,6 +276,11 @@ class FilesTest(FastTestCase):
                     b"cdatetime\ndatetime\n(Vbad\ntR.",
                     TypeError,
                 ),
+                (
+                    "malformed_uuid_state",
+                    b"\x80\x02cuuid\nUUID\n)\x81}b.",
+                    KeyError,
+                ),
             )
             os.makedirs(index.path(slot), exist_ok=True)
             target_path = index.file(slot, file_name)
