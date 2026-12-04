@@ -200,7 +200,7 @@ class OrgasmJudgeTest(DrawCase):
         """
         orgasm_settle.orgasm_judge(0, self.change)
         self.endure.assert_called_once_with()
-        self.resolve.assert_called_once_with()
+        self.resolve.assert_called_once_with(emit=False)
         self.assertEqual(activity.second_behavior(0, "p_orgasm_small"), 1)
         self.assertEqual(h_meters.of(0)["eja"], 0)
         self.assertEqual(self.drawn, [])
@@ -213,7 +213,7 @@ class OrgasmJudgeTest(DrawCase):
         h_state.set(0, endure_not_shot_count=4)
         orgasm_settle.orgasm_judge(0, self.change, skip_undure=True)
         self.endure.assert_not_called()
-        self.resolve.assert_called_once_with()
+        self.resolve.assert_called_once_with(emit=False)
         self.assertEqual(activity.second_behavior(0, "p_orgasm_strong"), 1)
 
     def test_no_semen_skips_both_hooks(self) -> None:
