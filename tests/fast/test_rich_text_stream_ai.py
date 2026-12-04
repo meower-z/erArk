@@ -341,3 +341,35 @@ class StreamFramingAndTalkFlowTest(FastTestCase):
         assert isinstance(pkt, StoryPacket)
         self.assertIn(TextOp("普通", ("阿米娅",)), pkt.story)
         self.assertIn(TextOp("重点", ("red",)), pkt.story)
+
+    def test_direct_mode_repeated_marker_is_chunk_invariant(self) -> None:
+        """验证直聊重复 text: 标记抑制不受分片边界影响，不会跨已剥离标记误合并。"""
+        samples = (
+            "time:5\ntext:prefix ttext:ext: suffix",
+            "time:5\ntext:prefix ttext:text: suffix",
+            "time:5\ntext:prefix ttext:ttext:ext: suffix",
+        )
+        for sample in samples:
+            self.port.events.clear()
+            base_out = chat_ai_panel.DrawOutput(base_style="standard")
+            handle_chat_ai.process_stream_response(
+                [sample], True, lambda c: c, base_out
+            )
+            expected = "".join(op.text for op in _text_ops(self.port))
+            for cut in range(1, len(sample)):
+                with self.subTest(sample=sample, cut=cut):
+                    self.port.events.clear()
+                    out = chat_ai_panel.DrawOutput(base_style="standard")
+                    handle_chat_ai.process_stream_response(
+                        [sample[:cut], sample[cut:]], True, lambda c: c, out
+                    )
+                    got = "".join(op.text for op in _text_ops(self.port))
+                    self.assertEqual(got, expected)
+            with self.subTest(sample=sample, cut="1char"):
+                self.port.events.clear()
+                out = chat_ai_panel.DrawOutput(base_style="standard")
+                handle_chat_ai.process_stream_response(
+                    list(sample), True, lambda c: c, out
+                )
+                got = "".join(op.text for op in _text_ops(self.port))
+                self.assertEqual(got, expected)

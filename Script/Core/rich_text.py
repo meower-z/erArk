@@ -15,6 +15,7 @@ MODIFIER_ORDER: tuple[str, ...] = ("bold", "underline", "italic")
 
 
 def _normalize_escaped_newlines(text: str) -> str:
+    """将文本中的字面转义换行符统一替换为真实换行符。"""
     if "\\n" in text:
         return text.replace("\\n", "\n")
     return text
@@ -23,6 +24,7 @@ def _normalize_escaped_newlines(text: str) -> str:
 def _is_batch_markup_tag(
     raw_tag: str, style_names: frozenset[str] | None = None
 ) -> bool:
+    """判断批量模式下的尖括号内部文本是否为合法富文本标签。"""
     name = raw_tag[1:] if raw_tag.startswith("/") else raw_tag
     if not name:
         return False
@@ -34,6 +36,7 @@ def _is_batch_markup_tag(
 
 
 def _tokenize_batch(text: str) -> Iterator[tuple[bool, str]]:
+    """将批量富文本切分为字面文本与标签两类词元流。"""
     normalized = _normalize_escaped_newlines(text)
     if "<" not in normalized:
         if normalized:
@@ -71,6 +74,7 @@ class _StyleReducer:
         default_style: str,
         style_names: frozenset[str] | None = None,
     ) -> None:
+        """初始化基础样式栈与修饰符栈。"""
         self._style_names = (
             frozenset(game_config.config_font_data.keys())
             if style_names is None
@@ -80,6 +84,7 @@ class _StyleReducer:
         self._modifier_stack: list[set[str]] = [set()]
 
     def apply_tag(self, tag: str) -> bool:
+        """根据已注册样式与修饰符标签更新样式栈，识别成功返回 True。"""
         if tag.startswith("/"):
             name = tag[1:]
             if name in self._style_names:
@@ -102,6 +107,7 @@ class _StyleReducer:
         return False
 
     def current_style(self) -> RichStyle:
+        """按当前栈顶基础样式与修饰符组合返回有效样式。"""
         current_base = self._base_stack[-1]
         current_mods = self._modifier_stack[-1]
         if not current_mods:
@@ -116,6 +122,7 @@ class _StyleReducer:
 def _registered_tag_tables(
     style_names: frozenset[str],
 ) -> tuple[frozenset[str], frozenset[str]]:
+    """构建已注册开关标签集合及其所有真前缀集合。"""
     tags: set[str] = set()
     prefixes: set[str] = set()
     for name in style_names | MODIFIER_NAMES:
@@ -131,6 +138,7 @@ def _registered_tag_tables(
 def _append_run(
     runs: list[tuple[str, RichStyle]], text: str, style: RichStyle
 ) -> None:
+    """将带样式的文本段追加到输出列表并合并相邻同样式段。"""
     if not text:
         return
     if runs and runs[-1][1] == style:

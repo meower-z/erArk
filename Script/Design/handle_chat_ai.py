@@ -930,6 +930,7 @@ def text_ai(
 
 
 def _openai_delta(chunk: Any) -> str | None:
+    """从 OpenAI 流式分片中提取增量文本内容。"""
     return chunk.choices[0].delta.content if chunk.choices else None
 
 
@@ -955,6 +956,7 @@ def process_stream_response(
     text_started, pending_slash, interrupted = not direct_mode, False, False
 
     def emit_decoded(piece: str) -> None:
+        """跨分片解码转义换行并输出文本片段。"""
         nonlocal pending_slash
         if not piece:
             return
@@ -981,13 +983,22 @@ def process_stream_response(
                 text_started, marker_carry = True, ""
                 chunk_text = buf[idx + len(marker) :]
             if direct_mode:
-                buf = (marker_carry + chunk_text).replace(marker, "")
-                marker_carry = ""
-                for size in range(min(len(buf), len(marker) - 1), 0, -1):
-                    if marker.startswith(buf[-size:]):
-                        marker_carry, buf = buf[-size:], buf[:-size]
+                buf, marker_carry, parts, pos = (
+                    marker_carry + chunk_text,
+                    "",
+                    [],
+                    0,
+                )
+                while (found := buf.find(marker, pos)) != -1:
+                    parts.append(buf[pos:found])
+                    pos = found + len(marker)
+                tail = buf[pos:]
+                for size in range(min(len(tail), len(marker) - 1), 0, -1):
+                    if marker.startswith(tail[-size:]):
+                        marker_carry, tail = tail[-size:], tail[:-size]
                         break
-                chunk_text = buf
+                parts.append(tail)
+                chunk_text = "".join(parts)
             emit_decoded(chunk_text)
     except Exception as e:
         interrupted = True
