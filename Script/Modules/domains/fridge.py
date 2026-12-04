@@ -2,9 +2,8 @@
 冰箱的全局键 base.fridge
 ========================
 值是 {种类: {角色id的字符串: 存量（ml）}}，种类见 KINDS。没有这个键或某个种类时，那个种类读空表。
-一个种类的表里，角色按第一次存进的先后排列。
-这个键归本模块的规则 apply 所有。代码用 add 或 set 记一次操作，规则按顺序把操作套到当前值上。
-给表里已有的角色加 0，或换成内容与顺序都相同的表时，不记操作。
+这个键归本模块的规则 apply 所有。代码用 add、remove 或 set 记一次操作，规则按顺序把操作套到当前值上。
+操作数均为纯 JSON；给表里已有的角色加 0、删不存在的角色或换成内容相同的表时，不记操作。
 """
 
 from collections.abc import Collection, Mapping
@@ -45,11 +44,11 @@ def _same_table(a: Table, b: Table) -> bool:
 def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     """
     base.fridge 的一次持久化局部更新；无实际变化时原样返回 old。
-    add 给一个种类里一名角色的存量加 by，缺项从 0 加起；set 换掉给出各种类的表
+    add 给一名角色加 by，remove 删一名角色，set 换掉给出各种类的表
     Keyword arguments:
     old -- 当前的 {种类: 表}
-    op -- "add" 或 "set"，别的名字报 ValueError
-    operand -- add 时为 {"kind": 种类, "id": 角色id的字符串, "by": 加的量}，set 时为 {种类: 新表}
+    op -- "add"、"remove" 或 "set"，别的名字报 ValueError
+    operand -- 纯 JSON：add 为 {"kind", "id", "by"}，remove 为 {"kind", "id"}，set 为 {种类: 新表}
     Return arguments:
     JSON -- 新的冰箱或原表 old
     """
@@ -75,6 +74,19 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
         return kernel_state.map_set(
             cast(Mapping[str, core.JSON], kinds), kind, new_inner
         )
+    if op == "remove":
+        args = cast(Mapping[str, Any], operand)
+        kind = str(args["kind"])
+        cid_str = str(args["id"])
+        inner = kinds.get(kind, cast(Table, kernel_state.EMPTY_DATA))
+        if cid_str not in inner:
+            return old
+        new_inner = kernel_state.map_delete(
+            cast(Mapping[str, core.JSON], inner), cid_str
+        )
+        return kernel_state.map_set(
+            cast(Mapping[str, core.JSON], kinds), kind, new_inner
+        )
     if op == "set":
         updates = cast(Mapping[str, Table], operand)
         batch: kernel_state.MapBatch | None = None
@@ -86,8 +98,12 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
                 batch = kernel_state.MapBatch(
                     cast(Mapping[str, core.JSON], kinds)
                 )
-            batch[kind] = kernel_state.frozen_data(
-                cast(Mapping[str, core.JSON], new_tbl)
+            batch[kind] = (
+                kernel_state.EMPTY_DATA
+                if not new_tbl
+                else kernel_state.frozen_data(
+                    cast(Mapping[str, core.JSON], new_tbl)
+                )
             )
         return old if batch is None else batch.finish()
     raise ValueError(f"{KEY} has no op {op}")
@@ -142,13 +158,7 @@ def add(kind: str, character_id: int, by: int) -> None:
 
 
 def _set(kind: str, new: Mapping[int, int]) -> None:
-    if not new:
-        stored: core.StateData = kernel_state.EMPTY_DATA
-    else:
-        batch = kernel_state.MapBatch()
-        for cid, amount in new.items():
-            batch[str(cid)] = amount
-        stored = batch.finish()
+    stored = {str(cid): amount for cid, amount in new.items()}
     working.change(None, KEY, "set", cast(core.JSON, {kind: stored}))
 
 
@@ -167,8 +177,9 @@ def take(kind: str, character_id: int) -> int:
     if key not in old:
         raise KeyError(character_id)
     amount = old[key]
-    rest = kernel_state.map_delete(cast(Mapping[str, core.JSON], old), key)
-    working.change(None, KEY, "set", cast(core.JSON, {kind: rest}))
+    working.change(
+        None, KEY, "remove", cast(core.JSON, {"kind": kind, "id": key})
+    )
     return amount
 
 
@@ -179,9 +190,7 @@ def clear(kind: str) -> None:
     kind -- 种类
     """
     if _table(kind, None):
-        working.change(
-            None, KEY, "set", cast(core.JSON, {kind: kernel_state.EMPTY_DATA})
-        )
+        working.change(None, KEY, "set", cast(core.JSON, {kind: {}}))
 
 
 def remap(old_to_new: Mapping[int, int]) -> None:
@@ -206,22 +215,18 @@ def drop(ids: Collection[int]) -> int:
     int -- 删掉的条数，各种类分开计
     """
     count = 0
+    keys = tuple(str(cid) for cid in sorted(set(ids)))
     for kind in KINDS:
         old = _table(kind, None)
-        batch: kernel_state.MapBatch | None = None
-        for cid in ids:
-            key = str(cid)
+        for key in keys:
             if key in old:
-                if batch is None:
-                    batch = kernel_state.MapBatch(
-                        cast(Mapping[str, core.JSON], old)
-                    )
-                if batch.pop(key, None) is not None:
-                    count += 1
-        if batch is not None:
-            working.change(
-                None, KEY, "set", cast(core.JSON, {kind: batch.finish()})
-            )
+                working.change(
+                    None,
+                    KEY,
+                    "remove",
+                    cast(core.JSON, {"kind": kind, "id": key}),
+                )
+                count += 1
     return count
 
 
