@@ -8,31 +8,38 @@
 """
 
 from collections.abc import Mapping
+import datetime
 from unittest import mock
 
-from Script.Core import constant
+from Script.Core import constant, game_type
 from Script.Design import (
     character_move,
     handle_npc_ai,
     handle_npc_ai_in_h,
     handle_premise,
     handle_state_machine,
+    settle_behavior,
 )
 from Script.Kernel import core
 from Script.Modules.domains import (
+    achievement,
     activity,
+    chara_life,
     flags,
     modes,
     needs,
     npc_constraints,
+    prison,
     tallies,
     warehouse,
+    work,
 )
 from Script.Modules.gameplay_resolution import (
     events,
     npc_reactions,
     panel_starters,
     player_reactions,
+    prison_service,
     working,
 )
 from Script.Modules.npc_action_choice import choose, goals
@@ -41,8 +48,9 @@ from Script.StateMachine import default as state_machines
 from Script.System.Education_System import class_ai
 from Script.System.Instruct_System import handle_instruct
 from tests import kernel_data
-from tests.chara_activity import aim
+from tests.chara_activity import aim, stand
 from tests.fast.base import FastTestCase
+from tests.world import start_time
 
 AMIYA = 1
 """ 测试干员1的角色id """
@@ -337,3 +345,96 @@ class MigratedNpcFlowsTest(FastTestCase):
                 player_reactions.planned_behaviors(), [constant.Behavior.WAIT]
             )
             self.assertEqual(working.pending_interrupts(), ("0",))
+
+    def test_aromatherapy_self_target_skips_npc_wait_constraint(self) -> None:
+        """玩家对自己调香（target_id == 0）时正常生效且不写入干员等待约束或打断玩家。"""
+        aim(0, 0)
+        kernel_data.put(tallies.set, tallies.AROMATHERAPY, 2)
+        with (
+            working.based_on(core.state()),
+            mock.patch.object(warehouse, "add"),
+            mock.patch.object(
+                panel_starters.achievement_service, "settle_and_notify"
+            ),
+        ):
+            panel_starters.start_aromatherapy(
+                0,
+                {
+                    "behavior_id": constant.Behavior.AROMATHERAPY_7,
+                    "minutes": 60,
+                    "args": {"recipe_id": 7},
+                },
+            )
+            self.assertEqual(flags.get(0, "aromatherapy"), 7)
+            self.assertEqual(tallies.get(tallies.AROMATHERAPY), 1)
+            self.assertEqual(achievement.get("aromatherapy_count"), 1)
+            self.assertEqual(working.pending_interrupts(), ())
+            self.assertIsNone(npc_constraints.get(AMIYA))
+
+    def test_sex_assistant_requires_warden_in_group_sex_settlement(
+        self,
+    ) -> None:
+        """群交结算在监狱长空缺时跳过调教助手约束，任命监狱长后正常挂起助手镜像约束。"""
+        aim(0, AMIYA)
+        stand(0, constant.Behavior.KISS_H, start_time=start_time(), duration=5)
+        kernel_data.set_world(modes.set_group_sex, True)
+        kernel_data.put(flags.set, AMIYA, imprisonment=True)
+        with kernel_data.writing():
+            prison.set_setting(12, 3)
+            prison.toggle_assistant_behavior(constant.Behavior.KISS_H)
+            work.set_warden(0)
+        now_time = start_time() + datetime.timedelta(minutes=5)
+
+        def keep_change(
+            *_args: object, **_kwargs: object
+        ) -> game_type.CharacterStatusChange:
+            """占位结算钩子，原样返回空的变更对象。"""
+            return game_type.CharacterStatusChange()
+
+        with (
+            working.based_on(core.state()),
+            mock.patch.object(
+                settle_behavior, "handle_instruct_data", side_effect=keep_change
+            ),
+            mock.patch.object(
+                settle_behavior, "handle_event_data", side_effect=keep_change
+            ),
+        ):
+            settle_behavior.handle_settle_behavior(0, now_time)
+            self.assertFalse(handle_premise.handle_sex_assistant_on(0))
+            self.assertEqual(
+                prison_service.get_behavior_id_of_sex_assistant(), "0"
+            )
+            self.assertEqual(working.pending_interrupts(), ())
+            self.assertIsNone(npc_constraints.get(KALTSIT))
+
+        with kernel_data.writing():
+            chara_life.work_type.set(KALTSIT, 191)
+            work.set_warden(KALTSIT)
+
+        with (
+            working.based_on(core.state()),
+            mock.patch.object(
+                settle_behavior, "handle_instruct_data", side_effect=keep_change
+            ),
+            mock.patch.object(
+                settle_behavior, "handle_event_data", side_effect=keep_change
+            ),
+        ):
+            self.assertTrue(handle_premise.handle_sex_assistant_on(0))
+            self.assertEqual(
+                prison_service.get_behavior_id_of_sex_assistant(),
+                constant.Behavior.KISS_H,
+            )
+            settle_behavior.handle_settle_behavior(0, now_time)
+            act = npc_reactions.action_for(KALTSIT)
+            assert act is not None and isinstance(act.action_data, Mapping)
+            self.assertEqual(
+                (
+                    act.action_data["behavior_id"],
+                    act.duration,
+                    act.action_data["target"],
+                ),
+                (constant.Behavior.KISS_H, 5, AMIYA),
+            )
+            self.assertEqual(working.pending_interrupts(), (str(KALTSIT),))
