@@ -411,10 +411,8 @@ class NpcConstraintsAndReactionsTest(FastTestCase):
                 npc_constraints.kind_of(AMIYA), npc_constraints.WAIT_HOLD
             )
 
-    def test_forced_follow_picked_by_choose_and_invite_uses_state_machine(
-        self,
-    ) -> None:
-        """is_follow == 2 由 choose 只读选出，而 go_to_join_group_sex 不再绕过状态机。"""
+    def test_forced_follow_and_group_sex_invite_picked_by_choose(self) -> None:
+        """is_follow == 2 与 go_to_join_group_sex 由 choose 直接从领域状态只读选出。"""
         self.world.scene(TARGET_SCENE)
         self.world.move(AMIYA, TARGET_SCENE)
         kernel_data.put(flags.set, AMIYA, is_follow=2)
@@ -437,12 +435,11 @@ class NpcConstraintsAndReactionsTest(FastTestCase):
             flags.set, AMIYA, is_follow=0, go_to_join_group_sex=True
         )
         self.world.move(AMIYA, TARGET_SCENE)
-        with mock.patch.object(
-            handle_npc_ai, "choose_state_machine", return_value=None
-        ):
-            invited = choose.choose(AMIYA)
+        invited = choose.choose(AMIYA)
         invite_data = invited.action_data
         assert isinstance(invite_data, Mapping)
+        self.assertEqual(invite_data["behavior_id"], constant.Behavior.MOVE)
         self.assertEqual(
-            invite_data["behavior_id"], constant.Behavior.SHARE_BLANKLY
+            invite_data["move"],
+            {"to": list(activity.position(0)), "show": True},
         )
