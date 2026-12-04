@@ -11,8 +11,8 @@ from Script.Modules.domains import (
     flags,
     h_meters,
 )
-from Script.Modules.domains import h_state, inventory, modes, prison
-from Script.Modules.domains import identity
+from Script.Modules.domains import h_state, identity, inventory, modes, prison
+from Script.Modules.domains import work
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -2402,8 +2402,8 @@ def handle_self_not_go_to_join_group_sex(character_id: int) -> int:
 
 @add_premise(constant_promise.Premise.SEX_ASSISTANT_ON)
 def handle_sex_assistant_on(character_id: int) -> int:
-    """开启了性爱助手"""
-    return prison.setting(12) > 0
+    """开启了性爱助手且当前已任命监狱长"""
+    return prison.setting(12) > 0 and work.warden() != 0
 
 
 @add_premise(constant_promise.Premise.SEX_ASSISTANT_OFF)
