@@ -11,7 +11,8 @@ from Script.Modules.domains import abilities, activity, entertainment, flags
 from Script.Modules.domains import player_collection, playthrough, pregnancy
 from Script.Modules.domains import roster, chara_life, scene_state
 from Script.Modules.domains import identity
-from Script.Modules.gameplay_resolution import born_service, ui_hooks
+from Script.Modules.gameplay_resolution import born_service, narrative_hooks
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -497,21 +498,19 @@ def npc_identify_eggs_settle(
             character_id, "egg_fertilized"
         )
         talk.must_show_talk_check(character_id)
-        draw_text = "\n※※※※※※※※※\n"
         if identifier_id is not None and identifier_id != character_id:
             identifier_data: identity.Identity = identity.of(identifier_id)
-            draw_text += _(
+            draw_text = _(
                 "\n保育员{0}在育儿室为{1}鉴定了产下的卵，发现其中{2}枚已经受精\n"
             ).format(
                 identifier_data.name, character_data.name, fertilized_count
             )
         else:
-            draw_text += _(
+            draw_text = _(
                 "\n{0}在育儿室鉴定了自己产下的卵，发现其中{1}枚已经受精\n"
             ).format(character_data.name, fertilized_count)
         draw_text += _("\n受精卵将一直放在育儿室中照料孵化\n")
-        draw_text += "\n※※※※※※※※※\n"
-        ui_hooks.emit_notice(draw_text, use_text_width=True)
+        narrative_hooks.emit_story(pregnancy_constant.framed_notice(draw_text))
 
 
 def check_egg_born(character_id: int) -> None:
@@ -562,7 +561,9 @@ def take_eggs_from_chara(target_character_id: int) -> int:
         draw_text = _("\n从{0}处拿走了{1}枚未鉴定的卵\n").format(
             target_data.name, take_count
         )
-        ui_hooks.emit_notice(draw_text, use_text_width=True)
+        narrative_hooks.emit_story(
+            StoryPayload(notice=(Text(draw_text, use_text_width=True),))
+        )
     return take_count
 
 
@@ -599,13 +600,11 @@ def identify_held_eggs_settle() -> None:
             chara_id, "egg_fertilized"
         )
         talk.must_show_talk_check(chara_id)
-        draw_text = "\n※※※※※※※※※\n"
-        draw_text += _("\n经过鉴定，{0}产下的卵中有{1}枚已经受精\n").format(
+        draw_text = _("\n经过鉴定，{0}产下的卵中有{1}枚已经受精\n").format(
             character_data.name, count
         )
         draw_text += _("\n受精卵将一直放在育儿室中进行孵化\n")
-        draw_text += "\n※※※※※※※※※\n"
-        ui_hooks.emit_notice(draw_text, use_text_width=True)
+        narrative_hooks.emit_story(pregnancy_constant.framed_notice(draw_text))
 
 
 def replace_entertainment_for_eggs(character_id: int) -> None:

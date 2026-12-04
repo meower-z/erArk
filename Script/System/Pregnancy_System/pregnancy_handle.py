@@ -16,7 +16,9 @@ from Script.Design import (
     talk,
     second_behavior,
 )
-from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
+from Script.Modules.gameplay_resolution import achievement_service
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Pregnancy_System import pregnancy_constant
 from Script.Config import game_config
 from Script.Modules.domains import activity, dirty, h_state, hypnosis
@@ -513,7 +515,10 @@ def check_fertilization(character_id: int) -> int | None:
 
     # 绘制输出
     talk.must_show_talk_check(character_id)
-    ui_hooks.emit_notice(draw_text, use_text_width=True)
+    if draw_text:
+        narrative_hooks.emit_story(
+            StoryPayload(notice=(Text(draw_text, use_text_width=True),))
+        )
     # 结算成就
     if handle_premise.handle_fertilization_1(character_id):
         # 破处当天受精
@@ -548,8 +553,7 @@ def check_pregnancy(character_id: int) -> None:
                 character_id, "pregnancy"
             )
             talk.must_show_talk_check(character_id)
-            draw_text = "\n※※※※※※※※※\n"
-            draw_text += _(
+            draw_text = _(
                 "\n随着怀孕的进程，{0}挺起了大肚子，隆起的曲线下是正在孕育的新生命\n"
             ).format(character_data.name)
             draw_text += get_fetus_count_draw_text(character_id)
@@ -561,8 +565,9 @@ def check_pregnancy(character_id: int) -> None:
             )
             draw_text += _("\n{0}获得了[孕肚]\n").format(character_data.name)
             draw_text += _("\n{0}获得了[泌乳]\n").format(character_data.name)
-            draw_text += "\n※※※※※※※※※\n"
-            ui_hooks.emit_notice(draw_text, use_text_width=True)
+            narrative_hooks.emit_story(
+                pregnancy_constant.framed_notice(draw_text)
+            )
 
 
 def check_near_born(character_id: int) -> None:
@@ -584,8 +589,7 @@ def check_near_born(character_id: int) -> None:
                 character_id, "parturient"
             )
             talk.must_show_talk_check(character_id)
-            draw_text = "\n※※※※※※※※※\n"
-            draw_text += _(
+            draw_text = _(
                 "\n随着怀孕的进程，{0}临近生产，即将诞下爱的结晶\n"
             ).format(character_data.name)
             draw_text += get_fetus_count_draw_text(character_id)
@@ -595,8 +599,9 @@ def check_near_born(character_id: int) -> None:
             draw_text += _("\n{0}从[妊娠]转变为[临盆]\n").format(
                 character_data.name
             )
-            draw_text += "\n※※※※※※※※※\n"
-            ui_hooks.emit_notice(draw_text, use_text_width=True)
+            narrative_hooks.emit_story(
+                pregnancy_constant.framed_notice(draw_text)
+            )
 
 
 def check_born(character_id: int) -> None:
@@ -633,10 +638,7 @@ def check_rearing(character_id: int) -> None:
                 character_id, "rearing"
             )
             talk.must_show_talk_check(character_id)
-            draw_text = "\n※※※※※※※※※\n"
-            draw_text += _("\n{0}的产后休息结束了\n").format(
-                character_data.name
-            )
+            draw_text = _("\n{0}的产后休息结束了\n").format(character_data.name)
             # 列出名下全部婴儿（多胞胎为多个），无婴儿时退回最新的孩子
             baby_name_list = [
                 identity.of(baby_id).name
@@ -653,8 +655,9 @@ def check_rearing(character_id: int) -> None:
             draw_text += _("\n{0}从[产后]转变为[育儿]\n").format(
                 character_data.name
             )
-            draw_text += "\n※※※※※※※※※\n"
-            ui_hooks.emit_notice(draw_text, use_text_width=True)
+            narrative_hooks.emit_story(
+                pregnancy_constant.framed_notice(draw_text)
+            )
 
 
 def _settle_baby_grow_up(character_id: int, child_id: int) -> None:
@@ -685,8 +688,7 @@ def _settle_baby_grow_up(character_id: int, child_id: int) -> None:
         character_id, "rearing_complete"
     )
     talk.must_show_talk_check(character_id)
-    draw_text = "\n※※※※※※※※※\n"
-    draw_text += _("\n在{0}的悉心照料下，{1}顺利长大了\n").format(
+    draw_text = _("\n在{0}的悉心照料下，{1}顺利长大了\n").format(
         character_data.name, child_character_data.name
     )
     if rearing_complete_flag:
@@ -703,8 +705,7 @@ def _settle_baby_grow_up(character_id: int, child_id: int) -> None:
     draw_text += _("\n{0}从[婴儿]成长为了[幼女]\n").format(
         child_character_data.name
     )
-    draw_text += "\n※※※※※※※※※\n"
-    ui_hooks.emit_notice(draw_text, use_text_width=True)
+    narrative_hooks.emit_story(pregnancy_constant.framed_notice(draw_text))
 
 
 def check_rearing_complete(character_id: int) -> None:
@@ -762,8 +763,7 @@ def check_grow_to_loli(character_id: int) -> None:
             handle_npc_ai.get_chara_entertainment(character_id)
             schedule_template_handle.apply_schedule_for_child(character_id)
             chest_grow_text = chest_grow(character_id)
-            draw_text = "\n※※※※※※※※※\n"
-            draw_text += _("\n{0}长大成人了\n").format(character_data.name)
+            draw_text = _("\n{0}长大成人了\n").format(character_data.name)
             draw_text += _("\n{0}从[幼女]成长为了[学员]\n").format(
                 character_data.name
             )
@@ -775,8 +775,9 @@ def check_grow_to_loli(character_id: int) -> None:
                 draw_text += _(
                     "\n当前教育区没有进行授课工作的老师，请尽快安排一名干员负责教师工作\n"
                 )
-            draw_text += "\n※※※※※※※※※\n"
-            ui_hooks.emit_notice(draw_text, use_text_width=True)
+            narrative_hooks.emit_story(
+                pregnancy_constant.framed_notice(draw_text)
+            )
 
 
 def check_grow_to_girl(character_id: int) -> None:
@@ -828,8 +829,7 @@ def check_grow_to_girl(character_id: int) -> None:
             ceremony_text = _(
                 "\n大礼堂已为{0}备好了毕业典礼，等你下次处理公务时定夺\n"
             ).format(character_data.name)
-            draw_text = "\n※※※※※※※※※\n"
-            draw_text += _("\n{0}完成了教育区的学业，迎来了毕业\n").format(
+            draw_text = _("\n{0}完成了教育区的学业，迎来了毕业\n").format(
                 character_data.name
             )
             draw_text += _("\n{0}从[学员]成长为了[少女]\n").format(
@@ -843,8 +843,9 @@ def check_grow_to_girl(character_id: int) -> None:
             draw_text += _("\n{0}可以进行正常的工作了\n").format(
                 character_data.name
             )
-            draw_text += "\n※※※※※※※※※\n"
-            ui_hooks.emit_notice(draw_text, use_text_width=True)
+            narrative_hooks.emit_story(
+                pregnancy_constant.framed_notice(draw_text)
+            )
 
 
 def check_all_pregnancy(character_id: int) -> None:
@@ -907,7 +908,7 @@ def update_reproduction_period(character_id: int) -> None:
             hypnosis.set(character_id, force_ovulation=False)
 
 
-def chest_grow(character_id: int, print_flag: bool = False) -> str:
+def chest_grow(character_id: int) -> str:
     """
     进行胸部生长判定
     """
@@ -948,7 +949,6 @@ def chest_grow(character_id: int, print_flag: bool = False) -> str:
     abilities.talent(character_id)[old_chest_id] = 0
     abilities.talent(character_id)[new_chest_id] = 1
 
-    # 根据flag判定是否要绘制输出
     old_name = game_config.config_talent[old_chest_id].name
     new_name = game_config.config_talent[new_chest_id].name
     if new_chest_id != old_chest_id:
@@ -959,14 +959,12 @@ def chest_grow(character_id: int, print_flag: bool = False) -> str:
         now_text = _("\n{0}的胸部依旧保持在[{1}]没有成长\n").format(
             character_data.name, old_name
         )
-    if print_flag:
-        ui_hooks.emit_notice(now_text, use_text_width=True)
 
     # 返回胸部成长情况的文本
     return now_text
 
 
-def body_part_grow(character_id: int, print_flag: bool = False) -> str:
+def body_part_grow(character_id: int) -> str:
     """
     进行除胸部外其他部位的生长判定
     """
@@ -1017,10 +1015,6 @@ def body_part_grow(character_id: int, print_flag: bool = False) -> str:
             now_text += _("\n{0}的[{1}]成长为了[{2}]\n").format(
                 character_data.name, old_name, new_name
             )
-
-    # 根据flag判定是否要绘制输出
-    if print_flag:
-        ui_hooks.emit_notice(now_text, use_text_width=True)
 
     # 返回成长情况的文本
     return now_text

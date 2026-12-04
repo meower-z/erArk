@@ -12,7 +12,8 @@ from typing import Any, TYPE_CHECKING
 from Script.Modules.domains import abilities, activity, identity
 from Script.Modules.domains import first_record as first_record_domain, flags
 from Script.Modules.domains import growth, h_state, status
-from Script.Modules.gameplay_resolution import orgasm_ids, ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks, orgasm_ids
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -851,7 +852,9 @@ def mark_effect(
                 character_get_second_behavior(character_id, f"hate_mark_{lv}")
 
     if now_draw_text:
-        ui_hooks.emit_notice(now_draw_text + "\n")
+        narrative_hooks.emit_story(
+            StoryPayload(notice=(Text(now_draw_text + "\n"),))
+        )
 
 
 def item_effect(character_id: int) -> None:
@@ -860,9 +863,6 @@ def item_effect(character_id: int) -> None:
     Keyword arguments:
     character_id -- 角色id
     """
-
-    # print()
-    # print(f"进入道具结算")
 
     # NPC对自己进行道具结算
     if character_id != 0:

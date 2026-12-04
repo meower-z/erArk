@@ -4,7 +4,8 @@
 本子系统（Script/System/Pregnancy_System）内的全部模块级常量集中在此定义、记录与管理，
 各模块通过 `from Script.System.Pregnancy_System import pregnancy_constant` 引用，
 子系统外的代码（礼物面板、前提、状态机等）同样从本文件引用，不得在各自文件内重复定义。
-本文件同时提供无界面依赖的共用日期格式化函数 format_season_date，供妊娠面板与药物服务调用。
+本文件同时提供无界面依赖的共用日期格式化函数 format_season_date，供妊娠面板与药物服务调用，
+以及妊娠、育儿与卵的阶段提示共用的横幅提示包构造函数 framed_notice。
 
 分组：
 1. 胎生孕程天数阈值
@@ -20,6 +21,7 @@ import datetime
 from types import FunctionType
 from Script.Core import get_text
 from Script.Design import game_time
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -163,4 +165,18 @@ def format_season_date(now_time: datetime.datetime) -> str:
     """
     return _("{0}月{1}日").format(
         game_time.get_month_text(now_time), now_time.day
+    )
+
+
+def framed_notice(text: str) -> StoryPayload:
+    """
+    用 ※ 横幅行包夹提示文本，组成只含一段按文本宽度折行 Text 的纯提示剧情包。
+    Keyword arguments:
+    text -- str，横幅之间的提示文本
+    Return arguments:
+    StoryPayload -- 只含提示段的剧情包
+    """
+    banner = "\n※※※※※※※※※\n"
+    return StoryPayload(
+        notice=(Text(banner + text + banner, use_text_width=True),)
     )

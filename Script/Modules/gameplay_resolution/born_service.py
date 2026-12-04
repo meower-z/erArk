@@ -2,7 +2,7 @@
 生产与破壳结算服务（born_service）
 ====================================
 本模块提供无界面的胎生生产与卵生破壳结算入口 resolve_born 与等待提示标识 WAIT_PROMPT_ID。
-本模块不导入界面、Tk 或输入输出模块，正文提示与分隔线经 ui_hooks 输出。
+本模块不导入界面、Tk 或输入输出模块，每段剧情或提示经 narrative_hooks 整包发出。
 resolve_born 在执行前检查选择与取名处理函数均已登记。
 等待确认经 modal_hooks.ask 发起。取名经 pregnancy_hooks.ask_name 传入 validate_child_name。
 second_behavior 仅在 resolve_born 内按需导入。
@@ -18,9 +18,11 @@ from Script.Design import character, map_handle, talk
 from Script.Modules.domains import abilities, activity, identity, pregnancy
 from Script.Modules.domains import relations, roster
 from Script.Modules.gameplay_resolution import achievement_service
-from Script.Modules.gameplay_resolution import modal_hooks, pregnancy_hooks
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
+from Script.Modules.gameplay_resolution import pregnancy_hooks
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
+from Script.Protocol.narrative_payloads import Divider, Piece, StoryPayload
+from Script.Protocol.narrative_payloads import Text
 
 _ = get_text._
 """ 文本翻译函数，指向 get_text._。 """
@@ -89,16 +91,20 @@ def _pick_doctor(mother_name: str) -> int:
     return doctor_id
 
 
-def _show(text: str) -> None:
+def _paragraphs(*texts: str) -> tuple[Piece, ...]:
     """
-    经 ui_hooks.emit_notice 按文本宽度输出正文，随后追加一条换行提示。
+    把各段非空文本依次转成按文本宽度折行的片段，每段之后追加一个换行片段，空串跳过。
     Keyword arguments:
-    text -- str，要输出的正文文本
+    texts -- str，按顺序排列的段落文本
     Return arguments:
-    None -- 无返回值
+    tuple[Piece, ...] -- 载荷段使用的片段元组
     """
-    ui_hooks.emit_notice(text, use_text_width=True)
-    ui_hooks.emit_notice("\n")
+    return tuple(
+        piece
+        for text in texts
+        if text
+        for piece in (Text(text, use_text_width=True), Text("\n"))
+    )
 
 
 def _wait_text(behavior_id: str, mom_name: str, egg_count: int) -> str:
@@ -275,8 +281,8 @@ def _name_children(
 ) -> list[str]:
     """
     按需导入 baby_growth_handle，经 pregnancy_hooks.ask_name 以 validate_child_name 逐个取名。
-    每名新生儿建角后写入出生时刻、输出命名提示、转写胎教值并输出非空说明。
-    全部创建后在存在汇总文本时输出汇总，随后清零母亲侧胎教值。
+    每名新生儿建角后写入出生时刻、转写胎教值，命名提示与非空胎教说明合成一个纯提示剧情包发出。
+    全部创建后存在汇总文本时另发一个纯提示剧情包，随后清零母亲侧胎教值。
     Keyword arguments:
     mother_id -- int，母亲的角色编号
     behavior_id -- str，二段行为标识（"born"、"egg_born" 或 "soft_egg_born"）
@@ -298,25 +304,24 @@ def _name_children(
         child_name = identity.of(new_child_id).name
         pregnancy.update(new_child_id, born_time=game_time.now())
         names.append(child_name)
-        _show(
-            _(
-                "\n孩子的名字叫做{0}，她是{1}的第{2}个孩子，也是{3}的第{4}个孩子，请慢慢养育她长大成人吧\n"
-            ).format(
-                child_name,
-                pl_name,
-                len(relations.child_id_list(0)),
-                mom_name,
-                len(relations.child_id_list(mother_id)),
-            )
+        name_text = _(
+            "\n孩子的名字叫做{0}，她是{1}的第{2}个孩子，也是{3}的第{4}个孩子，请慢慢养育她长大成人吧\n"
+        ).format(
+            child_name,
+            pl_name,
+            len(relations.child_id_list(0)),
+            mom_name,
+            len(relations.child_id_list(mother_id)),
         )
         prenatal_text = baby_growth_handle.settle_prenatal_to_child(
             mother_id, new_child_id
         )
-        if prenatal_text:
-            _show(prenatal_text)
+        narrative_hooks.emit_story(
+            StoryPayload(notice=_paragraphs(name_text, prenatal_text))
+        )
     summary = _summary_text(behavior_id, mom_name, names, twins)
     if summary:
-        _show(summary)
+        narrative_hooks.emit_story(StoryPayload(notice=_paragraphs(summary)))
     baby_growth_handle.clear_prenatal_point(mother_id)
     return names
 
@@ -401,10 +406,10 @@ def resolve_born(mother_id: int, egg_ids: tuple[int, ...] = ()) -> None:
     结算一次胎生生产或卵生破壳流程，按需导入 second_behavior。
     开始前检查选择与取名处理函数均已登记，缺任一时在移动或输出前抛出 RuntimeError。
     egg_ids 为空元组时按胎生处理，非空时孵化指定卵编号（含任一无壳卵则走无壳卵分支）。
-    依次移入住院区、选定医生、输出分隔线、触发二段行为与对话、展示等待文本并发起等待提示。
-    确认后展示诞生文本，经 _name_children 完成取名建角、胎教转写、按需汇总与胎教清零。
+    依次移入住院区、选定医生，发出分隔线与等待文本组成的纯剧情包，再触发二段行为与对话并发起等待提示。
+    确认后发出诞生纯剧情包，经 _name_children 完成取名建角、胎教转写、按需汇总与胎教清零。
     破壳分支执行 _settle_hatch，胎生分支先触发产后二段行为与对话再执行 _settle_birth。
-    最后输出结果提示与两次换行，并结算生育成就（玩家女儿追加 707）。
+    最后把结果提示连同两次换行作为一个纯提示剧情包发出，并结算生育成就（玩家女儿追加 707）。
     Keyword arguments:
     mother_id -- int，母亲的角色编号
     egg_ids -- tuple[int, ...]，本次孵化的卵编号元组，空元组表示胎生生产
@@ -425,10 +430,12 @@ def resolve_born(mother_id: int, egg_ids: tuple[int, ...] = ()) -> None:
     mom_name = identity.of(mother_id).name
     _move_to_ward(mother_id)
     doctor_name = identity.of(_pick_doctor(mom_name)).name
-    ui_hooks.emit_divider()
+    wait_text = _wait_text(behavior_id, mom_name, len(egg_ids))
+    narrative_hooks.emit_story(
+        StoryPayload(story=(Divider(), *_paragraphs(wait_text)))
+    )
     second_behavior.character_get_second_behavior(mother_id, behavior_id)
     talk.must_show_talk_check(mother_id)
-    _show(_wait_text(behavior_id, mom_name, len(egg_ids)))
     modal_hooks.ask(
         ChoicePrompt(WAIT_PROMPT_ID, (ChoiceOption("wait", _("[焦急等待]")),))
     )
@@ -439,7 +446,10 @@ def resolve_born(mother_id: int, egg_ids: tuple[int, ...] = ()) -> None:
         mom_preg = pregnancy.of(mother_id)
         born_count = max(1, mom_preg.fetus_count)
         twins = bool(mom_preg.identical_twins) and born_count == 2
-    _show(_arrival_text(behavior_id, doctor_name, mom_name, born_count, twins))
+    arrival = _arrival_text(
+        behavior_id, doctor_name, mom_name, born_count, twins
+    )
+    narrative_hooks.emit_story(StoryPayload(story=_paragraphs(arrival)))
     names = _name_children(mother_id, behavior_id, born_count, twins)
     if egg_ids:
         draw_text = _settle_hatch(mother_id, egg_ids, names)
@@ -447,9 +457,9 @@ def resolve_born(mother_id: int, egg_ids: tuple[int, ...] = ()) -> None:
         second_behavior.character_get_second_behavior(mother_id, "postpartum")
         talk.must_show_talk_check(mother_id)
         draw_text = _settle_birth(mother_id)
-    ui_hooks.emit_notice(draw_text, use_text_width=True)
-    ui_hooks.emit_notice("\n")
-    ui_hooks.emit_notice("\n")
+    narrative_hooks.emit_story(
+        StoryPayload(notice=(*_paragraphs(draw_text), Text("\n")))
+    )
     achievement_service.settle_and_notify(_("生育"))
     if handle_premise.handle_self_is_player_daughter(mother_id):
         achievement_service.settle_and_notify(_("生育"), 707)
