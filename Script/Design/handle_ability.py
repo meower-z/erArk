@@ -7,7 +7,8 @@ from Script.Core import get_text
 from Script.Config import game_config
 from Script.Modules.domains import abilities, growth, chara_life, relations
 from Script.Modules.domains import identity
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -132,10 +133,11 @@ def gain_ability(character_id: int) -> None:
                 ]
 
             # 输出升级信息
-            ui_hooks.emit_notice(
-                _("{0}的{1}提升到{2}级\n").format(
-                    character_data.name, ability_name, str(ability_level + 1)
-                ),
+            notice_text = _("{0}的{1}提升到{2}级\n").format(
+                character_data.name, ability_name, str(ability_level + 1)
+            )
+            narrative_hooks.emit_story(
+                StoryPayload(notice=(Text(notice_text),))
             )
 
             # 孩子升级时记一笔待炫耀（Plan 22 §3.15 延迟炫耀）
@@ -303,8 +305,8 @@ def extra_ability_check(
         if pain_mark_level < need_mark_level:
             judge = 0
     # 绘制额外条件信息
-    if draw_flag:
-        ui_hooks.emit_notice(info_text)
+    if draw_flag and info_text:
+        narrative_hooks.emit_story(StoryPayload(notice=(Text(info_text),)))
     return judge
 
 

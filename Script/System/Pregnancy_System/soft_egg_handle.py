@@ -31,7 +31,7 @@ from Script.Modules.domains import (
     pregnancy,
 )
 from Script.Modules.domains import identity
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -161,20 +161,18 @@ def lay_soft_egg(character_id: int) -> int:
         float(transfer_count),
     )
     # 提示玩家
-    draw_text = "\n※※※※※※※※※\n"
     if transfer_count > 0:
-        draw_text += _(
+        draw_text = _(
             "\n{0}的体内排出了一大团裹在黏稠凝胶里的无壳卵块，成百上千颗细小的卵粒在半透明的胶质中若隐若现，子宫与小穴中的{1}ml精液随之渗进了凝胶\n"
         ).format(character_data.name, transfer_count)
     else:
-        draw_text += _(
+        draw_text = _(
             "\n{0}的体内排出了一大团裹在黏稠凝胶里的无壳卵块，成百上千颗细小的卵粒在半透明的胶质中若隐若现，凝胶里还没有任何精液\n"
         ).format(character_data.name)
     draw_text += _(
         "\n请在{0}小时内尽量多地把精液射在这团卵块上，精液需要穿过凝胶层才能与卵粒结合，精液越多，受精的概率与受精卵粒的数量就越高\n"
     ).format(pregnancy_constant.SOFT_EGG_FERTILIZATION_DELAY_HOUR)
-    draw_text += "\n※※※※※※※※※\n"
-    ui_hooks.emit_notice(draw_text, use_text_width=True)
+    narrative_hooks.emit_story(pregnancy_constant.framed_notice(draw_text))
     return egg_id
 
 
@@ -340,7 +338,6 @@ def check_soft_eggs_fertilization() -> None:
             now_semen *= 1 - pregnancy_constant.MULTIPLE_BIRTH_SEMEN_DECAY
         egg_name = get_soft_egg_name(egg_id)
         player_collection.remove_soft_egg(egg_id)
-        draw_text = "\n※※※※※※※※※\n"
         if success_count >= 1 and identity.exists(mother_id):
             with pregnancy.editing(mother_id) as mother_preg:
                 for _index in range(success_count):
@@ -350,7 +347,7 @@ def check_soft_eggs_fertilization() -> None:
                     new_egg_data["identify_time"] = game_time.now()
                     # 孵化计时自体外排出起算，与带壳卵生以排出时间为基准一致
                     new_egg_data["lay_time"] = egg_data["lay_time"]
-            draw_text += _(
+            draw_text = _(
                 "\n{1}ml精液渗过了{0}的凝胶层，与其中的卵粒完成了结合，共有{2}颗卵粒受精，已送往育儿室孵化\n"
             ).format(egg_name, int(semen_total), success_count)
             second_behavior.character_get_second_behavior(
@@ -359,8 +356,7 @@ def check_soft_eggs_fertilization() -> None:
             )
             talk.must_show_talk_check(mother_id)
         else:
-            draw_text += _(
+            draw_text = _(
                 "\n{1}ml精液没能穿透{0}的凝胶层与卵粒结合，没有一颗卵粒受精，整团卵块失去了活性\n"
             ).format(egg_name, int(semen_total))
-        draw_text += "\n※※※※※※※※※\n"
-        ui_hooks.emit_notice(draw_text, use_text_width=True)
+        narrative_hooks.emit_story(pregnancy_constant.framed_notice(draw_text))
