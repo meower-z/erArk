@@ -170,8 +170,9 @@ def drafting(origin: str) -> Iterator[None]:
     except BaseException:
         working.finish_pick(buffer)
         raise
+    effective = working.has_effective_write(buffer)
     effects, interrupts = working.finish_pick(buffer)
-    if interrupts or effects:
+    if interrupts or (effects and effective):
         raise Chosen(edits.edit_action(origin, interrupts, effects))
 
 

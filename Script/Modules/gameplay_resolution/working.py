@@ -88,7 +88,7 @@ def normalize_value(key: str, value: core.JSON) -> core.JSON:
 
 def fold_all(key: str, old: core.JSON, ops: Sequence[core.JSON]) -> core.JSON:
     """
-    把一串操作依次套到 old 上，old 为 None 时从登记的默认值开始。规则与缓冲区都用它
+    把一串操作依次套到 old 上，每步当前值为 None 时按登记的默认值参与折叠，无变化时保持原值。规则与缓冲区都用它
     Keyword arguments:
     key -- 键名，登记时没有 fold 的键报 RuntimeError
     old -- 当前存的值
@@ -99,10 +99,13 @@ def fold_all(key: str, old: core.JSON, ops: Sequence[core.JSON]) -> core.JSON:
     spec = _keys[key]
     if spec.fold is None:
         raise RuntimeError(f"{key} has no fold")
-    value = spec.default if old is None else old
+    value = old
     for op in ops:
         name, operand = cast(tuple[str, core.JSON], op)
-        value = spec.fold(value, name, operand)
+        current = spec.default if value is None else value
+        folded = spec.fold(current, name, operand)
+        if folded is not current:
+            value = folded
     return value
 
 
@@ -134,6 +137,7 @@ class _Pending:
     raw: core.JSON
     value: core.JSON
     ops: list[tuple[str, core.JSON]] = field(default_factory=list)
+    written: bool = False
 
 
 @dataclass
@@ -185,7 +189,9 @@ class _Buffer:
     def put(self, who: str | None, key: str, new: core.JSON) -> None:
         if _keys[key].fold is not None:
             raise RuntimeError(f"{key} changes only by its rule")
-        self.entry(who, key).value = _frozen(new)
+        hit = self.entry(who, key)
+        hit.value = _frozen(new)
+        hit.written = True
         self.revisions[key] = self.revisions.get(key, 0) + 1
 
     def change(
@@ -199,13 +205,18 @@ class _Buffer:
         base = raw if hit is None else hit.value
         current = spec.default if base is None else base
         folded = spec.fold(current, op, operand)
-        if folded is current:
+        keeps_ops = self.pick or not spec.direct_commit
+        unchanged = folded is current
+        if unchanged and not keeps_ops:
             return
         if hit is None:
             hit = self.pending[(who, key)] = _Pending(raw, raw)
-        hit.value = _frozen(folded)
-        if self.pick or not spec.direct_commit:
+        if keeps_ops:
             hit.ops.append((op, operand))
+        if unchanged:
+            return
+        hit.value = _frozen(folded)
+        hit.written = True
         self.revisions[key] = self.revisions.get(key, 0) + 1
 
     def interrupt(self, who: str) -> None:
@@ -354,7 +365,7 @@ def pending_values(key: str) -> Mapping[str | None, core.JSON]:
     out = {
         who: hit.value
         for (who, pending_key), hit in buffer.pending.items()
-        if pending_key == key
+        if pending_key == key and hit.written
     }
     return MappingProxyType(out) if out else _EMPTY_PENDING_VALUES
 
@@ -393,6 +404,21 @@ def open_pick() -> _Buffer:
     buffer = _Buffer(None, pick=True)
     _stack.append(buffer)
     return buffer
+
+
+def has_effective_write(buffer: _Buffer) -> bool:
+    """
+    判断缓冲区是否存在实际写入、名册进出或离场遗忘，仅含无变化操作记录时返回 False
+    Keyword arguments:
+    buffer -- 待检查的工作集缓冲区
+    Return arguments:
+    bool -- 存在实际生效变更时为 True
+    """
+    return bool(
+        buffer.roster_ops
+        or buffer.forgotten
+        or any(hit.written for hit in buffer.pending.values())
+    )
 
 
 def finish_pick(

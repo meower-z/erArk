@@ -191,7 +191,14 @@ class DirectCommitTest(KernelTestCase):
         pick_buf = working.open_pick()
         working.change("1", self.direct, "noop", None)
         working.change("1", self.direct, "add", 0)
-        self.assertEqual(working.close_pick(pick_buf), ())
+        self.assertFalse(working.has_effective_write(pick_buf))
+        self.assertEqual(
+            working.close_pick(pick_buf),
+            (
+                {"who": "1", "key": self.direct, "op": "noop", "operand": None},
+                {"who": "1", "key": self.direct, "op": "add", "operand": 0},
+            ),
+        )
 
     def test_net_zero_writes_emit_zero_effects_while_real_changes_emit(
         self,
@@ -317,6 +324,7 @@ class DirectCommitTest(KernelTestCase):
             carried_log[0],
             (
                 {"who": "1", "key": self.direct, "op": "add", "operand": 2},
+                {"who": "1", "key": self.direct, "op": "noop", "operand": None},
                 {"who": "1", "key": self.direct, "op": "add", "operand": 3},
             ),
         )
@@ -325,7 +333,7 @@ class DirectCommitTest(KernelTestCase):
             [e for e in self.applied[-1] if isinstance(e, core.Change)],
             [core.Change("1", self.direct, "commit", (10, 15))],
         )
-        self.assertEqual(len(self.direct_fold.calls), 5)
+        self.assertEqual(len(self.direct_fold.calls), 6)
 
         updated = core.with_value(start, "1", self.direct, 100)
         self.direct_fold.calls.clear()
@@ -337,7 +345,7 @@ class DirectCommitTest(KernelTestCase):
         )
         after = core.preview(updated, effects)
         self.assertEqual(core.value(after, "1", self.direct), 105)
-        self.assertEqual(len(self.direct_fold.calls), 2)
+        self.assertEqual(len(self.direct_fold.calls), 3)
 
     def test_direct_commit_offstage_and_roster_moves(self) -> None:
         """离场角色的直提交键正常停放在 roster.offstage，并在进出花名册时完整搬动"""
