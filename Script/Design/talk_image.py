@@ -1,19 +1,20 @@
-"""提取口上文本里的图片标签，经 ui_hooks 发出图片名并从文本中去掉标签"""
+"""取出口上文本里的 {img:图片名} 标签，转成剧情段的行内图片片段"""
 
 import re
 
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Protocol.narrative_payloads import Image
+
+TAG = re.compile(r"\{img:([^\}]+)\}")
+""" 口上图片标签的正则，分组为图片名 """
 
 
-def draw_image_in_talk(talk_text: str) -> str:
+def split_images(talk_text: str) -> tuple[str, tuple[Image, ...]]:
     """
-    绘制口上中的图片
+    按出现顺序取出口上文本里的图片标签，并从文本中去掉这些标签
+    Keyword arguments:
+    talk_text -- str，口上文本
+    Return arguments:
+    tuple[str, tuple[Image, ...]] -- 去掉标签后的文本与按序排列的图片片段
     """
-    # 用正则来查找是否有符合{img:图片名}的格式的图片标签，key为图片名，将所有找到的存储为列表
-    img_tags = re.findall(r"\{img:([^\}]+)\}", talk_text)
-    for img_name in img_tags:
-        ui_hooks.emit_image(img_name)
-        # 将标签替换为空字符串
-        talk_text = talk_text.replace(f"{{img:{img_name}}}", "")
-    # 返回处理后的文本
-    return talk_text
+    images = tuple(Image(name) for name in TAG.findall(talk_text))
+    return TAG.sub("", talk_text), images

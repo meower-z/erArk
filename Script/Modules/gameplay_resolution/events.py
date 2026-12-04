@@ -21,10 +21,11 @@ from types import FunctionType
 from Script.Core import constant, get_text, num
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import actions, time_hooks
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Modules.domains import activity, flags, modes, needs
 from Script.Modules.domains import npc_constraints, player_ability
 from Script.Modules.domains import identity, player_pending
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -180,7 +181,7 @@ def player_spent(who: str) -> core.Effects:
     character_id = int(who)
     character_data: identity.Identity = identity.of(character_id)
     if flags.get(character_id, "is_h"):
-        _draw(character_data.name + _("太累了，无法继续H\n"))
+        _notice(character_data.name + _("太累了，无法继续H\n"))
     flags.set(character_id, tired=False)
     if modes.group_sex():
         return handle_instruct.plan_group_sex_end(
@@ -222,7 +223,7 @@ def h_end(who: str) -> core.Effects:
     character_id = int(who)
     character_data: identity.Identity = identity.of(character_id)
     flags.set(character_id, is_h=False)
-    _draw(character_data.name + _("太累了，H 结束\n"))
+    _notice(character_data.name + _("太累了，H 结束\n"))
     return handle_instruct.plan_h_end(constant.Behavior.T_H_HP_0)
 
 
@@ -293,7 +294,7 @@ def stop_following(who: str) -> core.Effects:
         if flags.get(character_id, "tired")
         else _("太困了，无法继续跟随\n")
     )
-    _draw(character_data.name + text)
+    _notice(character_data.name + text)
     flags.set(character_id, is_follow=0)
     return ()
 
@@ -363,13 +364,13 @@ def h_left_behind(who: str) -> core.Effects:
     return ()
 
 
-def _draw(text: str) -> None:
+def _notice(text: str) -> None:
     """
-    经 ui_hooks.emit_notice 发出不等待确认并按配置文本宽度排版的提示文本。
-    实际绘制由已登记的界面回调完成。
+    把事件流程提示按配置文本宽度发成一个纯提示剧情载荷。
     Keyword arguments:
     text -- str，提示文本
     Return arguments:
     None -- 无返回值
     """
-    ui_hooks.emit_notice(text, use_text_width=True)
+    notice = Text(text, use_text_width=True)
+    narrative_hooks.emit_story(StoryPayload(notice=(notice,)))

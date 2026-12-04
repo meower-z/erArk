@@ -10,6 +10,7 @@ from types import FunctionType
 from Script.Core import constant, game_type, get_text
 from Script.Core import value_handle
 from Script.Design import map_handle, handle_premise, talk_image
+from Script.Design.talk_notice import second_behavior_notice
 from Script.Config import normal_config, game_config
 from Script.Design import game_time
 from Script.Modules.domains import action_info, activity, chara_profile, flags
@@ -17,10 +18,13 @@ from Script.Modules.domains import inventory, wardrobe, scene_state
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import (
     library_service,
+    narrative_hooks,
     talk_pools,
     talk_special_bonus,
     ui_hooks,
 )
+from Script.Protocol.narrative_payloads import Piece, RichText, StoryPayload
+from Script.Protocol.narrative_payloads import Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -314,18 +318,51 @@ def handle_talk_draw(
     common_behavior_id: str | None = None,
 ) -> None:
     """
-    处理行为结算对话的输出
+    把二段行为提示与口上剧情装入同一剧情载荷发出，两段都为空时不发出
     Keyword arguments:
     character_id -- 角色id
     talk_text -- 口上文本
     now_talk_id -- 当前口上id
-    second_behavior_id -- 二段行为id，默认为""
+    second_behavior_id -- 二段行为id，默认为""，有提示时放入提示段
     common_behavior_id -- 选择器生成纸娃娃地文时的行为ID，默认为None
     """
+    notice = second_behavior_notice(character_id, second_behavior_id)
+    story = talk_story(
+        character_id,
+        talk_text,
+        now_talk_id,
+        second_behavior_id,
+        common_behavior_id,
+    )
+    if notice is not None or story:
+        narrative_hooks.emit_story(
+            StoryPayload(
+                notice=() if notice is None else (notice,), story=story
+            )
+        )
+
+
+def talk_story(
+    character_id: int,
+    talk_text: str,
+    now_talk_id: str,
+    second_behavior_id: str = "",
+    common_behavior_id: str | None = None,
+) -> tuple[Piece, ...]:
+    """
+    生成口上的剧情段：玩家读书时的书籍摘录、行内图片、一次换行与口上富文本。
+    口上为空时返回空元组，被显示设置跳过时只含已取出的摘录
+    Keyword arguments:
+    character_id -- 角色id
+    talk_text -- 口上文本
+    now_talk_id -- 当前口上id
+    second_behavior_id -- 二段行为id，默认为""，无配置口上id时作为行为回退
+    common_behavior_id -- 选择器生成纸娃娃地文时的行为ID，默认为None
+    Return arguments:
+    tuple[Piece, ...] -- 按显示顺序排列的剧情段片段
+    """
     character_data: identity.Identity = identity.of(character_id)
-    # 二段结算前会单独绘制一个信息文本
-    if second_behavior_id != "":
-        second_behavior_info_text(character_id, second_behavior_id)
+    story: list[Piece] = []
     if talk_text != "":
         # 更新行为id和特殊口上标志
         now_behavior_id = ""
@@ -342,17 +379,20 @@ def handle_talk_draw(
             )
         # 玩家读书时额外绘制当前书籍的内容节选
         if character_id == 0 and now_behavior_id == constant.Behavior.READ_BOOK:
-            library_service.draw_book_fragment(
+            excerpt = library_service.book_excerpt(
                 activity.behavior(character_id).book_id
             )
+            if excerpt is not None:
+                story.append(Text(f"\n……{excerpt}……\n"))
         # 检测是否需要跳过
         not_draw_flag = check_not_draw_talk(
             character_id, now_behavior_id, unusual_talk_flag
         )
         if not_draw_flag:
-            return
+            return tuple(story)
         # 检测并绘制图片
-        talk_text = talk_image.draw_image_in_talk(talk_text)
+        talk_text, images = talk_image.split_images(talk_text)
+        story.extend(images)
         # 获取最终输出文本
         now_talk_text = code_text_to_draw_text(
             talk_text, character_id, common_behavior_id is not None
@@ -410,7 +450,10 @@ def handle_talk_draw(
                     character_id, now_behavior_id, now_talk_text
                 )
 
-        ui_hooks.emit_rich_talk(now_talk_text, base_style=final_color)
+        story.append(Text("\n"))
+        if now_talk_text:
+            story.append(RichText(now_talk_text, base_style=final_color))
+    return tuple(story)
 
 
 def must_show_talk_check(character_id: int) -> None:
@@ -453,143 +496,6 @@ def must_show_talk_check(character_id: int) -> None:
         # 触发后该行为值归零
         activity.set_second_behavior(character_id, behavior_id, 0)
     activity.set_must_show(character_id, [])
-
-
-def second_behavior_info_text(
-    character_id: int, second_behavior_id: str
-) -> str:
-    """
-    二段行为结算的信息文本
-    Keyword arguments:
-    character_id -- 角色id
-    second_behavior_id -- 二段行为id
-    """
-    character_data: identity.Identity = identity.of(character_id)
-    chara_name = character_data.name
-    info_text = ""
-    style = "standard"
-    # 多重绝顶
-    if "plural_orgasm" in second_behavior_id:
-        count_name_list = [
-            _("双重"),
-            _("三重"),
-            _("四重"),
-            _("五重"),
-            _("六重"),
-            _("七重"),
-            _("八重"),
-            _("九重"),
-            _("十重"),
-        ]
-        count_int = int(second_behavior_id.split("plural_orgasm_")[-1])
-        count_name = count_name_list[count_int - 2]
-        info_text = _("\n{0}{1}绝顶\n").format(chara_name, count_name)
-    # 饮精绝顶
-    elif second_behavior_id == "semen_drinking_climax":
-        info_text = _("\n{0}饮精绝顶\n").format(chara_name)
-    # 额外绝顶
-    elif second_behavior_id == "extra_orgasm":
-        info_text = _("\n{0}额外绝顶\n").format(chara_name)
-    # 部位绝顶
-    elif "orgasm" in second_behavior_id:
-        # 玩家
-        if character_id == 0:
-            if "normal" in second_behavior_id:
-                orgasm_degree = _("大量射精")
-            elif "strong" in second_behavior_id:
-                orgasm_degree = _("超大量射精")
-            else:
-                orgasm_degree = _("射精")
-            info_text = f"\n{chara_name}{orgasm_degree}\n"
-            style = "semen"
-        # NPC
-        else:
-            # 获取部位名称（按二段行为id的首字母）
-            orgasm_name = {
-                "n": _("通用"),
-                "b": _("胸部"),
-                "c": _("阴蒂"),
-                "v": _("阴道"),
-                "a": _("肛肠"),
-                "u": _("尿道"),
-                "w": _("子宫"),
-                "s": _("皮肤"),
-                "m": _("口喉"),
-                "f": _("兽部"),
-                "h": _("心理"),
-            }[second_behavior_id[0]]
-            # 绝顶程度
-            if "normal" in second_behavior_id:
-                orgasm_degree = _("绝顶")
-            elif "strong" in second_behavior_id:
-                orgasm_degree = _("强绝顶")
-            elif "super" in second_behavior_id:
-                orgasm_degree = _("超强绝顶")
-            elif "edge" in second_behavior_id:
-                orgasm_degree = _("绝顶寸止")
-            else:
-                orgasm_degree = _("小绝顶")
-            # 最后文本
-            info_text = _("\n{0}{1}{2}\n").format(
-                chara_name, orgasm_name, orgasm_degree
-            )
-    # 一般刻印
-    elif "mark" in second_behavior_id:
-        # 获取刻印名称（二段行为id形如 happy_mark_1）
-        mark_name = {
-            "happy": _("快乐"),
-            "yield": _("屈服"),
-            "pain": _("苦痛"),
-            "time": _("时姦"),
-            "terror": _("恐怖"),
-            "hate": _("反发"),
-            "unconscious": _("无觉"),
-        }[second_behavior_id.split("_")[0]]
-        # 获取刻印程度
-        mark_degree = second_behavior_id[-1]
-        info_text = _("\n{0}获得了{1}刻印{2}\n").format(
-            chara_name, mark_name, mark_degree
-        )
-        # 如果是恐怖和反发刻印，则将绘制变成猩红
-        if mark_name == _("恐怖") or mark_name == _("反发"):
-            style = "crimson"
-    # B绝顶喷乳
-    elif second_behavior_id == "b_orgasm_to_milk":
-        info_text = _("\n{0}因B绝顶而被迫喷乳\n").format(chara_name)
-        style = "semen"
-    # U绝顶漏尿
-    elif second_behavior_id == "u_orgasm_to_pee":
-        info_text = _("\n{0}因U绝顶而被迫漏尿\n").format(chara_name)
-        style = "khaki"
-    # 初吻
-    elif second_behavior_id == "first_kiss":
-        info_text = _("\n{0}失去了【初吻】\n").format(chara_name)
-        style = "gold_enrod"
-    # v处女
-    elif second_behavior_id == "first_sex":
-        info_text = _("\n{0}失去了【阴道处女】\n").format(chara_name)
-        style = "gold_enrod"
-    # a处女
-    elif second_behavior_id == "first_a_sex":
-        info_text = _("\n{0}失去了【肛门处女】\n").format(chara_name)
-        style = "gold_enrod"
-    # u处女
-    elif second_behavior_id == "first_u_sex":
-        info_text = _("\n{0}失去了【尿道处女】\n").format(chara_name)
-        style = "gold_enrod"
-    # w处女
-    elif second_behavior_id == "first_w_sex":
-        info_text = _("\n{0}失去了【子宫处女】\n").format(chara_name)
-        style = "gold_enrod"
-
-    # 最后补一个换行
-    if info_text != "":
-        info_text += "\n"
-        if style == "standard":
-            style = "gold_enrod"
-        ui_hooks.emit_notice(info_text, style=style)
-
-    return info_text
 
 
 def check_not_draw_talk(
