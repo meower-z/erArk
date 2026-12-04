@@ -18,7 +18,7 @@ from Script.Design import (
 )
 from Script.Core import get_text, game_type, constant
 from Script.Modules.domains import abilities, action_info, activity, economy
-from Script.Modules.domains import h_state, kitchen, maintenance, modes
+from Script.Modules.domains import flags, h_state, kitchen, maintenance, modes
 from Script.Modules.domains import production, body_manage, inventory
 from Script.Modules.domains import chara_life, relations, identity, scene_state
 from Script.Modules.gameplay_resolution import ui_hooks
@@ -135,6 +135,16 @@ def plan_movement(character_id: int, target_scene: list) -> None:
         goals.set_wait(character_id, 1, target=character_id)
         return
     goals.set_move(character_id, move_time, move_path, target_scene)
+
+
+def plan_group_sex_invite(character_id: int, *, active: bool = True) -> None:
+    """受邀群交时写入首段前往玩家位置的私有目标（不可达则等待 5 分钟），取消时清空私有目标"""
+    from Script.Modules.npc_action_choice import goals
+
+    if not active:
+        goals.drop(character_id)
+        return
+    goals.plan_invite_move(character_id, activity.position(0))
 
 
 @handle_state_machine.add_state_machine(constant.StateMachine.WAIT_5_MIN)
@@ -1571,59 +1581,49 @@ def character_move_to_player(character_id: int) -> choice.Plan:
             plan.get("action_info.follow_wait_time") + (5),
         )
     return plan
-    # if character_data.sp_flag.is_follow:
-    #     print(f"debug {character_data.name}向玩家移动，当前跟随={character_data.sp_flag.is_follow}")
 
 
 @handle_state_machine.add_state_machine(constant.StateMachine.CONTINUE_MOVE)
 def character_continue_move(character_id: int) -> choice.Plan:
-    """
-    继续移动
-    Keyword arguments:
-    character_id -- 角色id
-    """
+    """继续移动；受邀群交途中若群交与性技实操课均已结束，则转为停止加入群交并清空终目标"""
     plan = handle_state_machine.new_plan(character_id)
     final = activity.behavior(character_id).move_final_target
-    # 仅在有最终目标的情况下进行判断
-    if final != []:
-
-        # 如果还没有抵达最终目标地点
-        if activity.position(character_id) != final:
-
-            # 基础数据计算
-            to_dr = activity.position(0)
-            _move_type, _path, move_path, move_time = (
-                character_move.character_move(character_id, final)
-            )
-            move_flag = True  # true的话就是移动
-            wait_flag = False  # true的话就是等待
-
-            if len(move_path) == 0:
-                move_flag = False
-                wait_flag = True
-
-            # 如果是向玩家移动的话
-            if move_flag and final == to_dr:
-                # 进行私密跟随判断
-                move_flag, wait_flag, outcome = (
-                    character_move.private_move_outcome(character_id, move_path)
-                )
-                _settle_private_move(plan, outcome)
-
-            if move_flag:
-                plan.set("state", constant.CharacterStatus.STATUS_MOVE)
-                plan.set("behavior.behavior_id", constant.Behavior.MOVE)
-                plan.set("behavior.move_target", move_path)
-                plan.set("behavior.duration", move_time)
-                plan.set("action_info.follow_wait_time", 0)
-            elif wait_flag:
-                plan.set("state", constant.CharacterStatus.STATUS_WAIT)
-                plan.set("behavior.behavior_id", constant.Behavior.WAIT)
-                plan.set("behavior.duration", 5)
-                plan.set(
-                    "action_info.follow_wait_time",
-                    plan.get("action_info.follow_wait_time") + (5),
-                )
+    if not final:
+        return plan
+    if (
+        flags.get(character_id, "go_to_join_group_sex")
+        and not modes.group_sex()
+        and not modes.sex_class()
+    ):
+        plan = character_stop_join_group_sex(character_id)
+        plan.set("behavior.move_final_target", [])
+        return plan
+    if activity.position(character_id) == final:
+        return plan
+    _move_type, _path, move_path, move_time = character_move.character_move(
+        character_id, final
+    )
+    move_flag, wait_flag = bool(move_path), not move_path
+    to_dr = activity.position(0)
+    if move_flag and final == to_dr:
+        move_flag, wait_flag, outcome = character_move.private_move_outcome(
+            character_id, move_path
+        )
+        _settle_private_move(plan, outcome)
+    if move_flag:
+        plan.set("state", constant.CharacterStatus.STATUS_MOVE)
+        plan.set("behavior.behavior_id", constant.Behavior.MOVE)
+        plan.set("behavior.move_target", move_path)
+        plan.set("behavior.duration", move_time)
+        plan.set("action_info.follow_wait_time", 0)
+    elif wait_flag:
+        plan.set("state", constant.CharacterStatus.STATUS_WAIT)
+        plan.set("behavior.behavior_id", constant.Behavior.WAIT)
+        plan.set("behavior.duration", 5)
+        plan.set(
+            "action_info.follow_wait_time",
+            plan.get("action_info.follow_wait_time") + 5,
+        )
     return plan
 
 
