@@ -213,9 +213,12 @@ def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
     Return arguments:
     GameState -- 状态
     """
+    derived = derived_registry.derived_keys()
     has_map_paths = MAP_PATHS in data
     map_trie = (
-        kernel_values.build_map_trie(data, data[MAP_PATHS], tagged)
+        kernel_values.build_map_trie(
+            data, data[MAP_PATHS], tagged, skip_data_keys=derived
+        )
         if has_map_paths
         else None
     )
@@ -245,7 +248,6 @@ def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
     raw_data = data["data"]
     if not isinstance(raw_data, dict):
         raise TypeError(f"{raw_data!r} is not a JSON object")
-    derived = derived_registry.derived_keys()
     persisted_data = (
         {k: v for k, v in raw_data.items() if k not in derived}
         if derived
@@ -325,9 +327,12 @@ def _upgraded(
         )
     if version < lowest:
         raise index.SaveRefused(f"存档 {save_id} 的版本 {version} 无效")
-    while version < upgrade.CURRENT:
-        data = upgrade.STEPS[version](data)
-        version += 1
+    if version < upgrade.CURRENT:
+        if MAP_PATHS in data:
+            data = {k: v for k, v in data.items() if k != MAP_PATHS}
+        while version < upgrade.CURRENT:
+            data = upgrade.STEPS[version](data)
+            version += 1
     try:
         return decode(data, tagged=True), version
     except index.SaveRefused as exc:
