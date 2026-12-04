@@ -15,9 +15,10 @@ from collections.abc import Mapping
 from Script.Config import normal_config
 from Script.Core import constant, flow_handle, io_init, io_style, py_cmd
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import ejaculation_service, ui_hooks
+from Script.Modules.gameplay_resolution import ejaculation_service
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
-from Script.Modules.gameplay_resolution import settle_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks, settle_hooks
+from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Modules.save_load import reset, style_hooks
 from Script.Modules.tk_ui import (
     choice_prompts,
@@ -168,14 +169,15 @@ def use_text_ai(
     from Script.UI.Panel import chat_ai_panel
 
     def flush_prefix() -> None:
-        """首次即时输出前将前置片段刷出到叙事通道，末尾非换行文本时补一个换行。"""
-        if not prefix:
+        """首次即时输出前将分组内前序片段与前置片段刷出到叙事通道，末尾非换行文本时补一个换行。"""
+        combined = (*narrative_hooks.drain_group(), *prefix)
+        if not combined:
             return
-        last = prefix[-1]
+        last = combined[-1]
         pieces = (
-            prefix
+            combined
             if isinstance(last, Text) and last.text.endswith("\n")
-            else (*prefix, Text("\n"))
+            else (*combined, Text("\n"))
         )
         narrative_callbacks.emit_narrative_pieces(pieces)
 

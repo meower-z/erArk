@@ -11,7 +11,7 @@ from unittest import mock
 
 from Script.Config import game_config, normal_config
 from Script.Core import constant, game_type, io_init
-from Script.Design import basement, game_time, second_behavior
+from Script.Design import basement, game_time, second_behavior, talk
 from Script.Kernel import core
 from Script.Modules.domains import (
     abilities,
@@ -346,30 +346,43 @@ class EjaculationAndSecondEffectCopackTest(BridgeCase):
         self.assertLess(p2.index("受虐提升至3级"), p2.index("二级苦痛口上。"))
 
         self.reset_events()
-        self.world.chara(NPC2, "能天使")
-        self.world.move(NPC2, ["中枢", "休息室"])
+        self.world.scene(["中枢", "休息室"])
+        self.world.chara(NPC2, "能天使", ["中枢", "休息室"])
         abilities.ability(NPC2)[15] = 0
         abilities.ability(NPC2)[36] = 0
         abilities.ability(NPC2)[17] = 3
         abilities.ability(NPC2)[18] = 3
         off_change = game_type.CharacterStatusChange()
         off_change.status_data[17] = lv2 // 5 + 1
+        must_show_list = [
+            cid
+            for cid in game_config.config_behavior_must_show_cid_list
+            if cid != "pain_mark_1"
+        ]
+        if "pain_mark_2" not in must_show_list:
+            must_show_list.append("pain_mark_2")
         with (
             mock.patch.object(
                 game_config,
                 "config_behavior_must_show_cid_list",
-                [
-                    *game_config.config_behavior_must_show_cid_list,
-                    "pain_mark_2",
-                ],
+                must_show_list,
             ),
+            mock.patch.object(
+                talk,
+                "must_show_talk_check_with_notices",
+                wraps=talk.must_show_talk_check_with_notices,
+            ) as spy_with_notices,
             talk_rows.only(*rows),
         ):
             second_behavior.check_second_effect(NPC2, off_change)
+        self.assertGreaterEqual(spy_with_notices.call_count, 1)
+        self.assertEqual(activity.must_show(NPC2), [])
         off_pkts = [p for p in self.packets() if isinstance(p, StoryPacket)]
         self.assertEqual(len(off_pkts), 2)
-        self.assertIn("受虐提升至1级", ops_text(off_pkts[0].ops))
-        self.assertNotIn("受虐提升至3级", ops_text(off_pkts[0].ops))
+        p1_off = ops_text(off_pkts[0].ops)
+        self.assertIn("受虐提升至1级", p1_off)
+        self.assertNotIn("一级苦痛口上。", p1_off)
+        self.assertNotIn("受虐提升至3级", p1_off)
         p2_off = ops_text(off_pkts[1].ops)
         self.assertLess(
             p2_off.index("受虐提升至3级"), p2_off.index("二级苦痛口上。")

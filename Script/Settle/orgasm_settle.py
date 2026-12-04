@@ -12,6 +12,7 @@ from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Design import game_time
 from Script.Modules.domains import abilities, achievement, activity, identity
 from Script.Modules.domains import first_record, h_meters, h_state, status
+from Script.Protocol.narrative_payloads import Piece
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -21,37 +22,40 @@ def orgasm_judge(
     character_id: int,
     change_data: game_type.CharacterStatusChange,
     skip_undure: bool = False,
-) -> None:
+) -> dict[str, tuple[Piece, ...]]:
     """
     判断第二结算中的高潮，都发生哪些高潮，各多少次
     Keyword arguments:
     character_id -- 角色id
     change_data -- 状态变更信息记录对象
     skip_undure -- 是否跳过忍耐高潮的结算
+    Return arguments:
+    dict[str, tuple[Piece, ...]] -- 玩家射精时返回行为编号到射精前置提示片段的映射，否则返回空字典
     """
     if character_id == 0:
         meters = h_meters.of(0)
-        if meters["eja"] >= meters["eja_max"] or skip_undure:
-            if handle_premise.handle_pl_semen_le_2(0):
-                second_behavior.character_get_second_behavior(
-                    0, "p_no_semen_climax"
-                )
-                h_meters.set(0, eja=0)
-                h_state.set(0, endure_not_shot_count=0)
-                return
-            if not skip_undure:
-                if ejaculation_service.emit_endure_panel():
-                    return
-            endure_cnt = h_state.get(0, "endure_not_shot_count")
-            if endure_cnt == 0:
-                behavior_id = "p_orgasm_small"
-            elif endure_cnt >= 4:
-                behavior_id = "p_orgasm_strong"
-            else:
-                behavior_id = "p_orgasm_normal"
-            second_behavior.character_get_second_behavior(0, behavior_id)
+        if meters["eja"] < meters["eja_max"] and not skip_undure:
+            return {}
+        if handle_premise.handle_pl_semen_le_2(0):
+            second_behavior.character_get_second_behavior(
+                0, "p_no_semen_climax"
+            )
             h_meters.set(0, eja=0)
-            ejaculation_service.resolve_ejaculation()
+            h_state.set(0, endure_not_shot_count=0)
+            return {}
+        if not skip_undure and ejaculation_service.emit_endure_panel():
+            return {}
+        endure_cnt = h_state.get(0, "endure_not_shot_count")
+        behavior_id = (
+            "p_orgasm_small"
+            if endure_cnt == 0
+            else ("p_orgasm_strong" if endure_cnt >= 4 else "p_orgasm_normal")
+        )
+        second_behavior.character_get_second_behavior(0, behavior_id)
+        h_meters.set(0, eja=0)
+        return {
+            behavior_id: ejaculation_service.resolve_ejaculation(emit=False)
+        }
     else:
         char_status = status.of(character_id)
         pre_levels = h_state.orgasm_level_map(character_id)
@@ -122,6 +126,7 @@ def orgasm_judge(
             )
         if drink_semen_orgasm_flag:
             h_state.set(character_id, shoot_position_body=-1)
+    return {}
 
 
 def orgasm_settle_in_second_behavior(
@@ -269,23 +274,15 @@ def orgasm_settle_in_second_behavior(
                     character_id, second_behavior_id
                 )
                 continue
-            # 群交状态下
             if handle_premise.handle_group_sex_mode_on(character_id):
-                # 成就统计
                 achievement.append_entry("group_sex_record", 2, character_id)
-            # 隐奸状态下
             elif handle_premise.handle_hidden_sex_mode_ge_1(character_id):
-                # 成就统计
                 achievement.add_entry("hidden_sex_record", 4)
-            # 露出状态下
             elif handle_premise.handle_exhibitionism_sex_mode_ge_1(
                 character_id
             ):
-                # 成就统计
                 achievement.add_entry("exhibitionism_sex_record", 4)
-            # 睡奸状态下
             if handle_premise.handle_unconscious_flag_1(character_id):
-                # 成就统计
                 achievement.add_entry("sleep_sex_record", 3)
             # 该部位高潮计数+1
             part_count += 1

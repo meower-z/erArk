@@ -3,6 +3,8 @@
 以及生理周期、身体部位生长与疑似误入存档的女儿的清理
 """
 
+from collections.abc import Generator
+from contextlib import contextmanager
 import math
 import random
 from types import FunctionType
@@ -361,6 +363,7 @@ def check_fertilization(character_id: int) -> int | None:
     talent = abilities.talent(character_id)
     character_data: identity.Identity = identity.of(character_id)
     draw_text = ""
+    behavior_id: str | None = None
 
     with pregnancy.editing(character_id) as preg:
         # 仅在本周期排卵日事件待处理时进行判定（标记于周期推进到排卵日时置位，0点结算有兜底，玩家不睡觉也不会错过）
@@ -485,9 +488,7 @@ def check_fertilization(character_id: int) -> int | None:
                             character_data.name
                         )
                         draw_text += "\n※※※※※※※※※\n"
-                    second_behavior.character_get_second_behavior(
-                        character_id, "fertilization"
-                    )
+                    behavior_id = "fertilization"
                 else:
                     if h_state.body_item_on(
                         character_id, 11
@@ -501,9 +502,7 @@ def check_fertilization(character_id: int) -> int | None:
                         draw_text += _(
                             "\n精子在{0}的阴道中游荡，但未能成功受精\n"
                         ).format(character_data.name)
-                    second_behavior.character_get_second_behavior(
-                        character_id, "fertilization_failed"
-                    )
+                    behavior_id = "fertilization_failed"
 
             preg.fertilization_rate = 0
         elif h_state.body_item_on(character_id, 11) or h_state.body_item_on(
@@ -513,12 +512,18 @@ def check_fertilization(character_id: int) -> int | None:
                 "\n在避孕药的影响下——\n精子在{0}的阴道中游荡，但未能成功受精\n"
             ).format(character_data.name)
 
-    # 绘制输出
-    talk.must_show_talk_check(character_id)
-    if draw_text:
-        narrative_hooks.emit_story(
-            StoryPayload(notice=(Text(draw_text, use_text_width=True),))
-        )
+    if behavior_id is not None:
+        with _milestone_group(character_id, behavior_id):
+            if draw_text:
+                narrative_hooks.emit_story(
+                    StoryPayload(notice=(Text(draw_text, use_text_width=True),))
+                )
+    else:
+        talk.must_show_talk_check(character_id)
+        if draw_text:
+            narrative_hooks.emit_story(
+                StoryPayload(notice=(Text(draw_text, use_text_width=True),))
+            )
     # 结算成就
     if handle_premise.handle_fertilization_1(character_id):
         # 破处当天受精
@@ -530,134 +535,119 @@ def check_fertilization(character_id: int) -> int | None:
     return None
 
 
+@contextmanager
+def _milestone_group(character_id: int, behavior_id: str) -> Generator[None]:
+    """排空陈旧必显后开启叙事分组，触发指定里程碑二段行为与必显口上。"""
+    if activity.must_show(character_id):
+        talk.must_show_talk_check(character_id)
+    with narrative_hooks.story_group():
+        second_behavior.character_get_second_behavior(character_id, behavior_id)
+        talk.must_show_talk_check(character_id)
+        yield
+
+
 def check_pregnancy(character_id: int) -> None:
-    """
-    判断是否由受精变为怀孕
-    """
+    """判断是否由受精变为怀孕"""
     character_data: identity.Identity = identity.of(character_id)
-    # 需要已经是受精状态
     if handle_premise.handle_fertilization_1(character_id):
-        # 计算经过的天数（含妊娠加速药的加速天数）
         past_day = get_pregnancy_past_day(character_id)
-        # 受精满一个季月（30天）转为妊娠
         if past_day >= pregnancy_constant.PREGNANCY_DAY:
             abilities.talent(character_id).merge({20: 0, 21: 1, 26: 1, 27: 1})
-            # 根据罩杯大小修改乳汁上限
             for talent_id in [121, 122, 123, 124, 125]:
                 if abilities.talent(character_id)[talent_id]:
                     pregnancy.set_milk_max(
                         character_id, 150 + (talent_id - 121) * 40
                     )
                     break
-            second_behavior.character_get_second_behavior(
-                character_id, "pregnancy"
-            )
-            talk.must_show_talk_check(character_id)
-            draw_text = _(
-                "\n随着怀孕的进程，{0}挺起了大肚子，隆起的曲线下是正在孕育的新生命\n"
-            ).format(character_data.name)
-            draw_text += get_fetus_count_draw_text(character_id)
-            draw_text += _("\n{0}有孕在身，将会暂停工作和部分娱乐\n").format(
-                character_data.name
-            )
-            draw_text += _("\n{0}从[受精]转变为[妊娠]\n").format(
-                character_data.name
-            )
-            draw_text += _("\n{0}获得了[孕肚]\n").format(character_data.name)
-            draw_text += _("\n{0}获得了[泌乳]\n").format(character_data.name)
-            narrative_hooks.emit_story(
-                pregnancy_constant.framed_notice(draw_text)
-            )
+            with _milestone_group(character_id, "pregnancy"):
+                draw_text = _(
+                    "\n随着怀孕的进程，{0}挺起了大肚子，隆起的曲线下是正在孕育的新生命\n"
+                ).format(character_data.name)
+                draw_text += get_fetus_count_draw_text(character_id)
+                draw_text += _(
+                    "\n{0}有孕在身，将会暂停工作和部分娱乐\n"
+                ).format(character_data.name)
+                draw_text += _("\n{0}从[受精]转变为[妊娠]\n").format(
+                    character_data.name
+                )
+                draw_text += _("\n{0}获得了[孕肚]\n").format(
+                    character_data.name
+                )
+                draw_text += _("\n{0}获得了[泌乳]\n").format(
+                    character_data.name
+                )
+                narrative_hooks.emit_story(
+                    pregnancy_constant.framed_notice(draw_text)
+                )
 
 
 def check_near_born(character_id: int) -> None:
-    """
-    判断是否开始临盆
-    """
+    """判断是否开始临盆"""
     character_data: identity.Identity = identity.of(character_id)
-    # 需要已经是妊娠状态
     if handle_premise.handle_pregnancy_1(character_id):
-        # 计算经过的天数（含妊娠加速药的加速天数）
         past_day = get_pregnancy_past_day(character_id)
-        # 从受精开始算，满 PARTURIENT_DAY 天进入临盆，之后每天按概率生产
         if past_day >= pregnancy_constant.PARTURIENT_DAY:
-            # 清零污浊结构体
             dirty.reset(character_id)
-            # 赋予对应素质和二段行动
             abilities.talent(character_id).merge({21: 0, 22: 1})
-            second_behavior.character_get_second_behavior(
-                character_id, "parturient"
-            )
-            talk.must_show_talk_check(character_id)
-            draw_text = _(
-                "\n随着怀孕的进程，{0}临近生产，即将诞下爱的结晶\n"
-            ).format(character_data.name)
-            draw_text += get_fetus_count_draw_text(character_id)
-            draw_text += _(
-                "\n{0}在临盆期内会一直躺在医疗部住院区的病床上，多去陪陪她，静候生产的来临吧\n"
-            ).format(character_data.name)
-            draw_text += _("\n{0}从[妊娠]转变为[临盆]\n").format(
-                character_data.name
-            )
-            narrative_hooks.emit_story(
-                pregnancy_constant.framed_notice(draw_text)
-            )
+            with _milestone_group(character_id, "parturient"):
+                draw_text = _(
+                    "\n随着怀孕的进程，{0}临近生产，即将诞下爱的结晶\n"
+                ).format(character_data.name)
+                draw_text += get_fetus_count_draw_text(character_id)
+                draw_text += _(
+                    "\n{0}在临盆期内会一直躺在医疗部住院区的病床上，多去陪陪她，静候生产的来临吧\n"
+                ).format(character_data.name)
+                draw_text += _("\n{0}从[妊娠]转变为[临盆]\n").format(
+                    character_data.name
+                )
+                narrative_hooks.emit_story(
+                    pregnancy_constant.framed_notice(draw_text)
+                )
 
 
 def check_born(character_id: int) -> None:
-    """
-    判断是否开始生产
-    """
-    # 需要已经是临盆状态
+    """判断是否开始生产"""
     if handle_premise.handle_parturient_1(character_id):
-        # 计算经过的天数（含妊娠加速药的加速天数）
         past_day = (
             get_pregnancy_past_day(character_id)
             - pregnancy_constant.PARTURIENT_DAY
         )
-        # 每过一天+20%几率判断是否生产
         now_rate = past_day * 20
         if random.randint(1, 100) <= now_rate:
             born_service.resolve_born(character_id)
 
 
 def check_rearing(character_id: int) -> None:
-    """
-    判断是否开始育儿
-    """
+    """判断是否开始育儿"""
     character_data: identity.Identity = identity.of(character_id)
-    # 需要已经是产后状态
     if handle_premise.handle_postpartum_1(character_id):
-        # 计算最新一个孩子出生后经过的有效天数（含成长加速药）
         child_id = relations.child_id_list(character_id)[-1]
         child_character_data: identity.Identity = identity.of(child_id)
         past_day = get_child_grow_day(child_id)
         if past_day >= pregnancy_constant.POSTPARTUM_REST_DAY:
             abilities.talent(character_id).merge({23: 0, 24: 1})
-            second_behavior.character_get_second_behavior(
-                character_id, "rearing"
-            )
-            talk.must_show_talk_check(character_id)
-            draw_text = _("\n{0}的产后休息结束了\n").format(character_data.name)
-            # 列出名下全部婴儿（多胞胎为多个），无婴儿时退回最新的孩子
-            baby_name_list = [
-                identity.of(baby_id).name
-                for baby_id in get_baby_id_list(character_id)
-            ]
-            baby_name_text = (
-                "、".join(baby_name_list)
-                if len(baby_name_list)
-                else child_character_data.name
-            )
-            draw_text += _("\n{0}接下来的行动重心会以照顾{1}为主\n").format(
-                character_data.name, baby_name_text
-            )
-            draw_text += _("\n{0}从[产后]转变为[育儿]\n").format(
-                character_data.name
-            )
-            narrative_hooks.emit_story(
-                pregnancy_constant.framed_notice(draw_text)
-            )
+            with _milestone_group(character_id, "rearing"):
+                draw_text = _("\n{0}的产后休息结束了\n").format(
+                    character_data.name
+                )
+                baby_name_list = [
+                    identity.of(baby_id).name
+                    for baby_id in get_baby_id_list(character_id)
+                ]
+                baby_name_text = (
+                    "、".join(baby_name_list)
+                    if len(baby_name_list)
+                    else child_character_data.name
+                )
+                draw_text += _("\n{0}接下来的行动重心会以照顾{1}为主\n").format(
+                    character_data.name, baby_name_text
+                )
+                draw_text += _("\n{0}从[产后]转变为[育儿]\n").format(
+                    character_data.name
+                )
+                narrative_hooks.emit_story(
+                    pregnancy_constant.framed_notice(draw_text)
+                )
 
 
 def _settle_baby_grow_up(character_id: int, child_id: int) -> None:
@@ -678,43 +668,34 @@ def _settle_baby_grow_up(character_id: int, child_id: int) -> None:
     child_talent = abilities.talent(child_id)
     child_talent[101] = 0
     child_talent[102] = 1
-    # 婴儿期入队、还没处理的婴儿桶事件清掉，否则会顶着「幼女期」的抬头弹出
     growth_event_handle.drop_stale_stage_event(child_id)
-    # 母亲名下是否还有其他婴儿需要照顾（有则保留育儿与泌乳状态）
     rearing_complete_flag = len(get_baby_id_list(character_id)) == 0
     if rearing_complete_flag:
         abilities.talent(character_id).merge({24: 0, 27: 0})
-    second_behavior.character_get_second_behavior(
-        character_id, "rearing_complete"
-    )
-    talk.must_show_talk_check(character_id)
-    draw_text = _("\n在{0}的悉心照料下，{1}顺利长大了\n").format(
-        character_data.name, child_character_data.name
-    )
-    if rearing_complete_flag:
-        draw_text += _(
-            "\n{0}完成了育儿行动，开始回到正常的工作生活中来\n"
-        ).format(character_data.name)
-    else:
-        draw_text += _(
-            "\n{0}还有其他婴儿需要照顾，会继续留在育儿室进行育儿\n"
-        ).format(character_data.name)
-    if rearing_complete_flag:
-        draw_text += _("\n{0}失去了[育儿]\n").format(character_data.name)
-        draw_text += _("\n{0}失去了[泌乳]\n").format(character_data.name)
-    draw_text += _("\n{0}从[婴儿]成长为了[幼女]\n").format(
-        child_character_data.name
-    )
-    narrative_hooks.emit_story(pregnancy_constant.framed_notice(draw_text))
+    with _milestone_group(character_id, "rearing_complete"):
+        draw_text = _("\n在{0}的悉心照料下，{1}顺利长大了\n").format(
+            character_data.name, child_character_data.name
+        )
+        if rearing_complete_flag:
+            draw_text += _(
+                "\n{0}完成了育儿行动，开始回到正常的工作生活中来\n"
+            ).format(character_data.name)
+        else:
+            draw_text += _(
+                "\n{0}还有其他婴儿需要照顾，会继续留在育儿室进行育儿\n"
+            ).format(character_data.name)
+        if rearing_complete_flag:
+            draw_text += _("\n{0}失去了[育儿]\n").format(character_data.name)
+            draw_text += _("\n{0}失去了[泌乳]\n").format(character_data.name)
+        draw_text += _("\n{0}从[婴儿]成长为了[幼女]\n").format(
+            child_character_data.name
+        )
+        narrative_hooks.emit_story(pregnancy_constant.framed_notice(draw_text))
 
 
 def check_rearing_complete(character_id: int) -> None:
-    """
-    判断是否完成育儿：逐个检查母亲名下的全部婴儿，有效成长天数满30天的婴儿各自成长为幼女
-    """
-    # 需要已经是育儿状态
+    """判断是否完成育儿：逐个检查母亲名下的全部婴儿，有效成长天数满30天的婴儿各自成长为幼女"""
     if handle_premise.handle_rearing_1(character_id):
-        # 婴儿满一个季月（30天）成长为幼女
         for child_id in get_baby_id_list(character_id):
             if (
                 get_child_grow_day(child_id)
@@ -724,128 +705,104 @@ def check_rearing_complete(character_id: int) -> None:
 
 
 def check_grow_to_loli(character_id: int) -> None:
-    """
-    判断是否成长为学员：素质102→103，孩子上线、置为学生岗，开始在教育区上课
-    """
+    """判断是否成长为学员：素质102→103，孩子上线、置为学生岗，开始在教育区上课"""
     talent = abilities.talent(character_id)
     character_data: identity.Identity = identity.of(character_id)
-    # 需要是女儿，而且已经是幼女状态，且没有处于成长停滞（素质28）
     if (
         handle_premise.handle_self_is_player_daughter(character_id)
         and handle_premise.handle_self_is_child(character_id)
         and not handle_premise.handle_growth_stop_1(character_id)
     ):
-        # 计算经过的有效成长天数（含成长加速药）
         past_day = get_child_grow_day(character_id)
-        # 在幼女后又过了两个月
         if past_day >= pregnancy_constant.GROW_TO_LOLI_DAY:
-            second_behavior.character_get_second_behavior(
-                character_id, "child_to_loli"
-            )
-            talk.must_show_talk_check(character_id)
-            talent[102] = 0
-            talent[103] = 1
-            from Script.Design import handle_npc_ai
-            from Script.System.Education_System import (
-                education_constant,
-                growth_event_handle,
-                schedule_template_handle,
-            )
-
-            # 成为学员即上线，并转为学生岗（取教育系统的常量，不写死 152）
-            character_handle.get_new_character(character_id)
-            chara_life.work_type.set(
-                character_id, education_constant.STUDENT_WORK_TYPE
-            )
-            # 幼女期入队、还没处理的幼女桶事件清掉，否则会顶着「学员期」的抬头弹出
-            growth_event_handle.drop_stale_stage_event(character_id)
-            # 换完素质、置了学生岗之后刷当天娱乐，再按日程模板改写（顺序与跨天结算相同）
-            handle_npc_ai.get_chara_entertainment(character_id)
-            schedule_template_handle.apply_schedule_for_child(character_id)
-            chest_grow_text = chest_grow(character_id)
-            draw_text = _("\n{0}长大成人了\n").format(character_data.name)
-            draw_text += _("\n{0}从[幼女]成长为了[学员]\n").format(
-                character_data.name
-            )
-            draw_text += chest_grow_text
-            draw_text += _("\n{0}成为了一名学员，会在教育区上课学习\n").format(
-                character_data.name
-            )
-            if len(work.roster(education_constant.TEACHER_WORK_TYPE)) == 0:
-                draw_text += _(
-                    "\n当前教育区没有进行授课工作的老师，请尽快安排一名干员负责教师工作\n"
+            with _milestone_group(character_id, "child_to_loli"):
+                talent[102] = 0
+                talent[103] = 1
+                from Script.Design import handle_npc_ai
+                from Script.System.Education_System import (
+                    education_constant,
+                    growth_event_handle,
+                    schedule_template_handle,
                 )
-            narrative_hooks.emit_story(
-                pregnancy_constant.framed_notice(draw_text)
-            )
+
+                character_handle.get_new_character(character_id)
+                chara_life.work_type.set(
+                    character_id, education_constant.STUDENT_WORK_TYPE
+                )
+                growth_event_handle.drop_stale_stage_event(character_id)
+                handle_npc_ai.get_chara_entertainment(character_id)
+                schedule_template_handle.apply_schedule_for_child(character_id)
+                chest_grow_text = chest_grow(character_id)
+                draw_text = _("\n{0}长大成人了\n").format(character_data.name)
+                draw_text += _("\n{0}从[幼女]成长为了[学员]\n").format(
+                    character_data.name
+                )
+                draw_text += chest_grow_text
+                draw_text += _(
+                    "\n{0}成为了一名学员，会在教育区上课学习\n"
+                ).format(character_data.name)
+                if len(work.roster(education_constant.TEACHER_WORK_TYPE)) == 0:
+                    draw_text += _(
+                        "\n当前教育区没有进行授课工作的老师，请尽快安排一名干员负责教师工作\n"
+                    )
+                narrative_hooks.emit_story(
+                    pregnancy_constant.framed_notice(draw_text)
+                )
 
 
 def check_grow_to_girl(character_id: int) -> None:
-    """
-    判断是否成长为少女
-    """
+    """判断是否成长为少女"""
     talent = abilities.talent(character_id)
     character_data: identity.Identity = identity.of(character_id)
-    # 需要是女儿，而且已经是学员状态，且没有处于成长停滞（素质28）
     if (
         handle_premise.handle_self_is_player_daughter(character_id)
         and handle_premise.handle_self_is_loli(character_id)
         and not handle_premise.handle_growth_stop_1(character_id)
     ):
-        # 计算经过的有效成长天数（含成长加速药）
         past_day = get_child_grow_day(character_id)
-        # 在学员后又过了两个月
         if past_day >= pregnancy_constant.GROW_TO_GIRL_DAY:
-            second_behavior.character_get_second_behavior(
-                character_id, "loli_to_girl"
-            )
-            talk.must_show_talk_check(character_id)
-            talent[103] = 0
-            talent[104] = 1
-            # 成长为少女后成长停滞素质已无意义，顺手清除
-            talent[28] = 0
-            # 学员期记下的待炫耀也清掉：炫耀口上只写幼女 / 学员，毕业后见面再派只会静默地加一份好感
-            with growth.editing(character_id, create=False) as cg:
-                if cg is not None:
-                    cg.show_off_ability = {}
-            from Script.System.Education_System import (
-                growth_event_handle,
-                growth_handle,
-            )
+            with _milestone_group(character_id, "loli_to_girl"):
+                talent[103] = 0
+                talent[104] = 1
+                talent[28] = 0
+                with growth.editing(character_id, create=False) as cg:
+                    if cg is not None:
+                        cg.show_off_ability = {}
+                from Script.System.Education_System import (
+                    growth_event_handle,
+                    growth_handle,
+                )
 
-            # 毕业前入队、还没处理的日常养成事件（学员桶与通用桶）清掉：
-            #    必须排在下面推毕业典礼之前；毕业桶的毕业典礼、成年纪念与通用 59 / 60 本就不在清理范围里
-            growth_event_handle.drop_stale_stage_event(character_id)
-            chest_grow_text = chest_grow(character_id)
-            body_part_grow_text = body_part_grow(character_id)
-            # 毕业结算：能力随学习即时成长，毕业时只结算性格与职业倾向
-            # 守卫是 handle_self_is_loli，上面已把 talent[103] 清零，天然幂等，不需要额外防重复
-            personality_text = growth_handle.settle_personality_talent(
-                character_id
-            )
-            career_text = growth_handle.get_career_suggestion_text(character_id)
-            # 毕业典礼与成年纪念插到养成事件队首，玩家下次处理公务时举行（Plan 22 三期 §3.26）
-            growth_event_handle.push_graduation_event(character_id)
-            ceremony_text = _(
-                "\n大礼堂已为{0}备好了毕业典礼，等你下次处理公务时定夺\n"
-            ).format(character_data.name)
-            draw_text = _("\n{0}完成了教育区的学业，迎来了毕业\n").format(
-                character_data.name
-            )
-            draw_text += _("\n{0}从[学员]成长为了[少女]\n").format(
-                character_data.name
-            )
-            draw_text += chest_grow_text
-            draw_text += body_part_grow_text
-            draw_text += personality_text
-            draw_text += career_text
-            draw_text += ceremony_text
-            draw_text += _("\n{0}可以进行正常的工作了\n").format(
-                character_data.name
-            )
-            narrative_hooks.emit_story(
-                pregnancy_constant.framed_notice(draw_text)
-            )
+                growth_event_handle.drop_stale_stage_event(character_id)
+                chest_grow_text = chest_grow(character_id)
+                body_part_grow_text = body_part_grow(character_id)
+                personality_text = growth_handle.settle_personality_talent(
+                    character_id
+                )
+                career_text = growth_handle.get_career_suggestion_text(
+                    character_id
+                )
+                growth_event_handle.push_graduation_event(character_id)
+                ceremony_text = _(
+                    "\n大礼堂已为{0}备好了毕业典礼，等你下次处理公务时定夺\n"
+                ).format(character_data.name)
+                draw_text = _("\n{0}完成了教育区的学业，迎来了毕业\n").format(
+                    character_data.name
+                )
+                draw_text += _("\n{0}从[学员]成长为了[少女]\n").format(
+                    character_data.name
+                )
+                draw_text += chest_grow_text
+                draw_text += body_part_grow_text
+                draw_text += personality_text
+                draw_text += career_text
+                draw_text += ceremony_text
+                draw_text += _("\n{0}可以进行正常的工作了\n").format(
+                    character_data.name
+                )
+                narrative_hooks.emit_story(
+                    pregnancy_constant.framed_notice(draw_text)
+                )
 
 
 def check_all_pregnancy(character_id: int) -> None:

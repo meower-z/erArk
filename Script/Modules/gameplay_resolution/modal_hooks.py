@@ -5,11 +5,12 @@
 has_handler 用于查询当前是否已登记处理函数。
 未登记处理函数时，ask 抛出 RuntimeError。
 ask 会校验处理函数返回的 ChoiceResult，要求 prompt_id 一致且 selected_option_id 指向可用状态为 "open" 的选项。
-本模块仅导入标准库 Callable 与 Script.Protocol.modal_prompts，不导入界面或 Tk 模块。
+本模块仅导入标准库 Callable、narrative_hooks 与 Script.Protocol.modal_prompts，不导入界面或 Tk 模块。
 """
 
 from collections.abc import Callable
 
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Protocol.modal_prompts import ChoicePrompt, ChoiceResult
 
 type AskChoice = Callable[[ChoicePrompt], ChoiceResult]
@@ -51,6 +52,7 @@ def ask(prompt: ChoicePrompt) -> ChoiceResult:
     Return arguments:
     ChoiceResult -- 通过校验的选择结果
     """
+    narrative_hooks.flush_before_prompt()
     if _ask is None:
         raise RuntimeError(f"no choice handler for {prompt.prompt_id}")
     result = _ask(prompt)

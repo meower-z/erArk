@@ -3,6 +3,7 @@
 把文本里的代码与通用占位符转换为对应文本
 """
 
+from contextlib import nullcontext
 import random
 import re
 from types import FunctionType
@@ -38,9 +39,7 @@ def handle_talk(character_id: int) -> None:
     """
     target_data: identity.Identity = identity.of(activity.target(character_id))
     behavior_id = activity.behavior(character_id).behavior_id
-    # 已计算过的前提字典
     calculated_premise_dict: dict[str, float] = {}
-    # 和玩家不在同一位置的NPC不显示文本
     if character_id != 0 and activity.position(
         character_id
     ) != activity.position(0):
@@ -447,43 +446,61 @@ def talk_story(
 
 
 def must_show_talk_check(character_id: int) -> None:
-    """
-    检查是否有必须显示的二段行为文本
-    Keyword arguments:
-    character_id -- 角色id
-    """
-    # 已计算过的前提字典
+    """检查是否有必须显示的二段行为文本（character_id 为角色 id）。"""
+    _run_must_show_talk_check(character_id, None)
+
+
+def must_show_talk_check_with_notices(
+    character_id: int,
+    leading_notices: dict[str, tuple[Piece, ...]],
+) -> None:
+    """检查必显二段行为文本，并将匹配的前置提示与口上合包发出。"""
+    _run_must_show_talk_check(character_id, leading_notices)
+
+
+def _run_must_show_talk_check(
+    character_id: int,
+    leading_notices: dict[str, tuple[Piece, ...]] | None,
+) -> None:
+    """逐项结算角色必显二段行为文本与效果，有匹配前置提示时在 story_group 内合包。"""
     calculated_premise_dict: dict[str, float] = {}
-    # 结算效果可能追加必须显示的id。读出的列表是副本，所以每轮重读列表、按下标取
     index = 0
     while index < len(activity.must_show(character_id)):
         behavior_id = activity.must_show(character_id)[index]
         index += 1
-        # 跳过值为0的行为
         if activity.second_behavior(character_id, behavior_id) == 0:
             continue
-        talk_text, now_talk_id, common_behavior_id, calculated_premise_dict = (
-            talk_pools.sample_talk(
+        leading = (
+            leading_notices.pop(behavior_id, ()) if leading_notices else ()
+        )
+        with narrative_hooks.story_group() if leading else nullcontext():
+            if leading:
+                narrative_hooks.emit_story(StoryPayload(notice=leading))
+            (
+                talk_text,
+                now_talk_id,
+                common_behavior_id,
+                calculated_premise_dict,
+            ) = talk_pools.sample_talk(
                 character_id,
                 behavior_id,
                 calculated_premise_dict,
                 unconscious_pass_flag=True,
             )
-        )
-        handle_talk_draw(
-            character_id,
-            talk_text,
-            now_talk_id,
-            behavior_id,
-            common_behavior_id,
-        )
-        # 遍历该二段行为的所有结算效果，挨个触发，但因为不在结算阶段，所以不会显示具体的结算数据
-        change_data = game_type.CharacterStatusChange()
-        for effect_id in game_config.config_behavior_effect_data[behavior_id]:
-            constant.settle_second_behavior_effect_data[effect_id](
-                character_id, change_data
+            handle_talk_draw(
+                character_id,
+                talk_text,
+                now_talk_id,
+                behavior_id,
+                common_behavior_id,
             )
-        # 触发后该行为值归零
+            change_data = game_type.CharacterStatusChange()
+            for effect_id in game_config.config_behavior_effect_data[
+                behavior_id
+            ]:
+                constant.settle_second_behavior_effect_data[effect_id](
+                    character_id, change_data
+                )
         activity.set_second_behavior(character_id, behavior_id, 0)
     activity.set_must_show(character_id, [])
 
@@ -498,63 +515,45 @@ def check_not_draw_talk(
     now_behavior_id -- 当前行为id
     unusual_talk_flag -- 是否是特殊文本
     """
-    # 未触发文本
     if not now_behavior_id:
         return True
 
-    # NPC的移动
     if character_id != 0 and now_behavior_id == constant.Behavior.MOVE:
-        # 设置为屏蔽的不触发
         if normal_config.system_setting.draw_setting[8] == 0:
             return True
-        # 跟随博士的移动不触发
         if flags.get(
             character_id, "is_follow"
         ) == 1 and handle_premise.handle_move_to_same_target_with_pl(
             character_id
         ):
             return True
-        # 当前小时内已触发过的不触发
         if (
             action_info.get(character_id, "move_talk_time").hour
             == game_time.now().hour
             and action_info.get(character_id, "move_talk_time").year > 1
         ):
-            # print(f"debug {character_data.name}在当前小时内已触发过一次移动文本")
             return True
-        else:
-            # 重置移动文本触发时间
-            action_info.set(character_id, "move_talk_time", game_time.now())
-            return False
+        action_info.set(character_id, "move_talk_time", game_time.now())
+        return False
 
-    # NPC的等待
     if character_id != 0 and now_behavior_id == constant.Behavior.WAIT:
-        # 当前行动中已触发过的不触发
         if action_info.get(character_id, "have_shown_waiting_in_now_instruct"):
-            # print(f"debug {character_data.name}在当前行动中已触发过一次等待文本")
             return True
-        else:
-            # 重置当前行动中已触发过等待文本标记
-            action_info.set(
-                character_id, "have_shown_waiting_in_now_instruct", True
-            )
-            return False
+        action_info.set(
+            character_id, "have_shown_waiting_in_now_instruct", True
+        )
+        return False
 
-    # NPC的每日招呼
     if (
         character_id != 0
         and now_behavior_id == constant.SecondBehavior.DAY_HELLO
     ):
-        # 全屏蔽
         if normal_config.system_setting.draw_setting[9] == 0:
-            # print(f"debug {character_data.name}设置为屏蔽，不显示每日招呼文本")
             return True
-        # 仅屏蔽地文
-        elif (
+        if (
             normal_config.system_setting.draw_setting[9] == 2
             and not unusual_talk_flag
         ):
-            # print(f"debug {character_data.name}设置为仅屏蔽地文，不显示地文的每日招呼文本")
             return True
 
     return False

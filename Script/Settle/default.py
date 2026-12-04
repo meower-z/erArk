@@ -2868,10 +2868,9 @@ def handle_stop_endurance_shoot(
     """
     if not add_time:
         return
-    from Script.Settle import orgasm_settle
-
-    orgasm_settle.orgasm_judge(character_id, change_data, skip_undure=True)
-    second_behavior.second_behavior_effect(character_id, change_data)
+    second_behavior.settle_player_ejaculation(
+        character_id, change_data, skip_undure=True
+    )
 
 
 @settle_behavior.add_settle_behavior_effect(

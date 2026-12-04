@@ -431,11 +431,13 @@ def resolve_born(mother_id: int, egg_ids: tuple[int, ...] = ()) -> None:
     _move_to_ward(mother_id)
     doctor_name = identity.of(_pick_doctor(mom_name)).name
     wait_text = _wait_text(behavior_id, mom_name, len(egg_ids))
-    narrative_hooks.emit_story(
-        StoryPayload(story=(Divider(), *_paragraphs(wait_text)))
-    )
-    second_behavior.character_get_second_behavior(mother_id, behavior_id)
-    talk.must_show_talk_check(mother_id)
+    if activity.must_show(mother_id):
+        talk.must_show_talk_check(mother_id)
+    with narrative_hooks.story_group():
+        narrative_hooks.emit_story(StoryPayload(story=(Divider(),)))
+        second_behavior.character_get_second_behavior(mother_id, behavior_id)
+        talk.must_show_talk_check(mother_id)
+        narrative_hooks.emit_story(StoryPayload(story=_paragraphs(wait_text)))
     modal_hooks.ask(
         ChoicePrompt(WAIT_PROMPT_ID, (ChoiceOption("wait", _("[焦急等待]")),))
     )
@@ -453,13 +455,21 @@ def resolve_born(mother_id: int, egg_ids: tuple[int, ...] = ()) -> None:
     names = _name_children(mother_id, behavior_id, born_count, twins)
     if egg_ids:
         draw_text = _settle_hatch(mother_id, egg_ids, names)
+        narrative_hooks.emit_story(
+            StoryPayload(notice=(*_paragraphs(draw_text), Text("\n")))
+        )
     else:
-        second_behavior.character_get_second_behavior(mother_id, "postpartum")
-        talk.must_show_talk_check(mother_id)
-        draw_text = _settle_birth(mother_id)
-    narrative_hooks.emit_story(
-        StoryPayload(notice=(*_paragraphs(draw_text), Text("\n")))
-    )
+        if activity.must_show(mother_id):
+            talk.must_show_talk_check(mother_id)
+        with narrative_hooks.story_group():
+            second_behavior.character_get_second_behavior(
+                mother_id, "postpartum"
+            )
+            talk.must_show_talk_check(mother_id)
+            draw_text = _settle_birth(mother_id)
+            narrative_hooks.emit_story(
+                StoryPayload(notice=(*_paragraphs(draw_text), Text("\n")))
+            )
     achievement_service.settle_and_notify(_("生育"))
     if handle_premise.handle_self_is_player_daughter(mother_id):
         achievement_service.settle_and_notify(_("生育"), 707)

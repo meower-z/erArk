@@ -419,3 +419,53 @@ class DrainGroupLiveAiTest(FastTestCase):
             notice_txt.index("在阿米娅体内射精"), notice_txt.index("博士射精")
         )
         self.assertIn("非流式AI正文", ops_text(pkt.story))
+
+    def test_reentrant_subscriber_during_flush_stays_before_prompt_and_summary(
+        self,
+    ) -> None:
+        """验证剧情订阅回调在 flush_open_group 期间重入发包时仍排在弹窗与摘要之前。"""
+        timeline: list[str] = []
+
+        def on_story(payload: StoryPayload) -> None:
+            text = "".join(
+                p.text
+                for p in (*payload.notice, *payload.story)
+                if isinstance(p, Text)
+            )
+            timeline.append(text)
+            if text == "original":
+                narrative_hooks.emit_story(
+                    StoryPayload(story=(Text("reentrant"),))
+                )
+
+        def on_summary(_payload: SummaryPayload) -> None:
+            timeline.append("summary")
+
+        def on_ask(prompt: ChoicePrompt) -> ChoiceResult:
+            timeline.append("prompt")
+            return ChoiceResult(prompt.prompt_id, prompt.options[0].option_id)
+
+        with (
+            mock.patch.object(narrative_hooks, "_stories", [on_story]),
+            mock.patch.object(narrative_hooks, "_summaries", [on_summary]),
+            mock.patch.object(modal_hooks, "_ask", on_ask),
+        ):
+            with narrative_hooks.story_group():
+                narrative_hooks.emit_story(
+                    StoryPayload(story=(Text("original"),))
+                )
+                modal_hooks.ask(
+                    ChoicePrompt(
+                        "reentrant_prompt",
+                        (ChoiceOption("ok", "确定"),),
+                        "确认",
+                    )
+                )
+            self.assertEqual(timeline, ["original", "reentrant", "prompt"])
+            timeline.clear()
+            with narrative_hooks.story_group():
+                narrative_hooks.emit_story(
+                    StoryPayload(story=(Text("original"),))
+                )
+                narrative_hooks.emit_summary(SummaryPayload((Text("sum"),)))
+            self.assertEqual(timeline, ["original", "reentrant", "summary"])

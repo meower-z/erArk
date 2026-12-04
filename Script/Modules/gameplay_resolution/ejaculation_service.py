@@ -11,6 +11,7 @@ resolve_ejaculation 在需要询问时经 modal_hooks 发出对象或部位选�
 未在 modal_hooks 登记处理函数时，需要询问的分支由 modal_hooks.ask 抛出 RuntimeError。
 """
 
+from contextlib import nullcontext
 import random
 from types import FunctionType
 
@@ -26,7 +27,8 @@ from Script.Modules.gameplay_resolution import achievement_service, modal_hooks
 from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Modules.gameplay_resolution import semen_dirty_service, ui_hooks
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
-from Script.Protocol.narrative_payloads import Divider, StoryPayload, Text
+from Script.Protocol.narrative_payloads import Divider, Piece, StoryPayload
+from Script.Protocol.narrative_payloads import Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -105,39 +107,40 @@ INSERTED_PARTS = {
 """ 需要满足插入前提才可选的身体部位编号到 handle_premise 前提函数名元组的映射。 """
 
 
-def resolve_ejaculation() -> None:
+def resolve_ejaculation(*, emit: bool = True) -> tuple[Piece, ...]:
     """
-    决定本次射精的目标与部位并执行射精流程，结束后发出只含分隔线的纯提示剧情包。
-    对象为 0 时，有场景无壳卵则进入自身模式部位提问，否则直接射向部位 6。
-    群交模式下依次提问射精对象与部位。
-    场景有无壳卵或系统设置 3 为真时直接提问射精部位。
-    其余情况按目标的 insert_position 自动决定部位，为 -1 时提问部位。
+    决定本次射精的目标与部位并执行射精流程，返回射精提示与闭合分隔线组成的片段元组。
+    emit 为真时在 defer_milestones 作用域内整包发出该片段元组，使成就提示落在分隔线之后；
+    emit 为假时不发出且不另开延后作用域，交由调用方与口上合包。
+    Keyword arguments:
+    emit -- bool，为真时发出纯提示剧情包并延后成就，默认为 True
     Return arguments:
-    None -- 无返回值
+    tuple[Piece, ...] -- 射精提示与闭合分隔线组成的片段元组
     """
     from Script.System.Pregnancy_System import soft_egg_handle
 
-    target_id = activity.target(0)
-    eggs = soft_egg_handle.get_soft_eggs_in_scene(activity.position(0))
-    if target_id == 0:
-        if eggs:
-            _choose_part(self_mode=True)
+    with narrative_hooks.defer_milestones() if emit else nullcontext():
+        target_id = activity.target(0)
+        eggs = soft_egg_handle.get_soft_eggs_in_scene(activity.position(0))
+        if target_id == 0:
+            pieces = _choose_part(self_mode=True) if eggs else _shoot_here(6, 0)
+        elif modes.group_sex():
+            _choose_target()
+            pieces = _choose_part()
+        elif eggs or normal_config.system_setting.base_setting[3]:
+            pieces = _choose_part()
         else:
-            _shoot_here(6, 0)
-    elif modes.group_sex():
-        _choose_target()
-        _choose_part()
-    elif eggs or normal_config.system_setting.base_setting[3]:
-        _choose_part()
-    else:
-        position = h_state.get(target_id, "insert_position")
-        if position == -1:
-            _choose_part()
-        elif position < 20:
-            _shoot_here(position, 0)
-        else:
-            _shoot_here(position - 20, 1)
-    narrative_hooks.emit_story(StoryPayload(notice=(Divider(),)))
+            position = h_state.get(target_id, "insert_position")
+            if position == -1:
+                pieces = _choose_part()
+            elif position < 20:
+                pieces = _shoot_here(position, 0)
+            else:
+                pieces = _shoot_here(position - 20, 1)
+        framed = (*pieces, Divider()) if pieces else (Divider(),)
+        if emit:
+            narrative_hooks.emit_story(StoryPayload(notice=framed))
+    return framed
 
 
 def _choose_target() -> None:
@@ -193,7 +196,7 @@ def _part_can_choose(body_part_cid: int) -> bool:
     )
 
 
-def _choose_part(self_mode: bool = False) -> None:
+def _choose_part(self_mode: bool = False) -> tuple[Piece, ...]:
     """
     构造 PART_PROMPT_ID 选项并经 modal_hooks.ask 提问，按结果执行射精并切回 IN_SCENE。
     非自身模式按配置顺序加入身体与服装选项，不可选者标为 blocked。
@@ -202,7 +205,7 @@ def _choose_part(self_mode: bool = False) -> None:
     Keyword arguments:
     self_mode -- bool，为真时仅列出无壳卵与照常射出选项，默认为 False
     Return arguments:
-    None -- 无返回值
+    tuple[Piece, ...] -- ejaculation_flow 返回的射精提示片段元组
     """
     from Script.System.Pregnancy_System import soft_egg_handle
 
@@ -241,15 +244,16 @@ def _choose_part(self_mode: bool = False) -> None:
     kind, _sep, key = modal_hooks.ask(prompt).selected_option_id.partition("_")
     if kind == "egg":
         ui_hooks.clear_buttons()
-        ejaculation_flow(-1, 0, soft_egg_id=int(key))
+        pieces = ejaculation_flow(-1, 0, soft_egg_id=int(key), emit=False) or ()
     elif kind == "normal":
-        _shoot_here(6, 0)
+        pieces = _shoot_here(6, 0)
     else:
-        _shoot_here(int(key), 0 if kind == "body" else 1)
+        pieces = _shoot_here(int(key), 0 if kind == "body" else 1)
     ui_hooks.switch_panel(constant.Panel.IN_SCENE)
+    return pieces
 
 
-def _shoot_here(part_cid: int, part_type: int) -> None:
+def _shoot_here(part_cid: int, part_type: int) -> tuple[Piece, ...]:
     """
     将玩家与当前目标的 insert_position 写为所选位置，
     再经 ui_hooks.clear_buttons 清理按钮并立即调用 ejaculation_flow。
@@ -258,7 +262,7 @@ def _shoot_here(part_cid: int, part_type: int) -> None:
     part_cid -- int，身体部位编号或服装类型编号
     part_type -- int，部位类型，0 表示身体，1 表示服装
     Return arguments:
-    None -- 无返回值
+    tuple[Piece, ...] -- ejaculation_flow 返回的射精提示片段元组
     """
     target_id = activity.target(0)
     position = part_cid if part_type == 0 else part_cid + 20
@@ -267,7 +271,7 @@ def _shoot_here(part_cid: int, part_type: int) -> None:
     if part_type == 0 and handle_premise.handle_last_cmd_deep_throat(0):
         part_cid = 15
     ui_hooks.clear_buttons()
-    ejaculation_flow(part_cid, part_type)
+    return ejaculation_flow(part_cid, part_type, emit=False) or ()
 
 
 def judge_endure_ejaculation(endure_rate: int) -> bool:
@@ -388,19 +392,21 @@ def ejaculation_flow(
     target_character_id: int = 0,
     draw_flag: bool = True,
     soft_egg_id: int = -1,
-) -> None:
+    *,
+    emit: bool = True,
+) -> tuple[Piece, ...]:
     """
-    执行射精结算总流程，完成精液去向、状态更新、提示输出与成就结算。
+    执行射精结算总流程，完成精液去向、状态更新、提示片段构造与成就结算。
+    draw_flag 为真时构造射精提示片段元组，emit 同时为真时经 narrative_hooks 发出。
     Keyword arguments:
     part_cid -- int，部位编号（cid）
-    part_type -- int，部位类型，0 为身体，1 为穿着服装，2 为浴场衣柜，3 为宿舍衣柜
-    target_character_id -- int，目标角色编号，默认为 0（为 0 时取当前交互对象）
-    draw_flag -- bool，为真时把换行、分隔线、换行、按文本宽度排版的 semen 样式射精文本与两次换行
-    装进一个纯提示剧情包发出，默认为 True
-    soft_egg_id -- int，射在体外无壳卵上时的卵编号，默认为 -1（不射在卵上），
-    未戴避孕套且非负时精液全部加到该卵并跳过部位污浊、精液流动、受精概率与射精部位记录
+    part_type -- int，部位类型，0 身体，1 穿着服装，2 浴场衣柜，3 宿舍衣柜
+    target_character_id -- int，目标角色编号，0 时取当前交互对象
+    draw_flag -- bool，为真时构造提示片段，默认为 True
+    soft_egg_id -- int，体外无壳卵编号，-1 表示不射在卵上
+    emit -- bool，为真时发出提示剧情包，默认为 True
     Return arguments:
-    None -- 无返回值
+    tuple[Piece, ...] -- 构造的提示片段元组，draw_flag 为假时返回空元组
     """
     character_data: identity.Identity = identity.of(0)
     if target_character_id == 0:
@@ -477,6 +483,7 @@ def ejaculation_flow(
     else:
         now_text = character_data.name + semen_text
 
+    notice: tuple[Piece, ...] = ()
     if draw_flag:
         notice = (
             Text("\n"),
@@ -485,7 +492,9 @@ def ejaculation_flow(
             Text(now_text, style="semen", use_text_width=True),
             Text("\n\n"),
         )
-        narrative_hooks.emit_story(StoryPayload(notice=notice))
+        if emit:
+            narrative_hooks.emit_story(StoryPayload(notice=notice))
 
     achievement_service.get_achievement_judge_by_value(1201, 1)
     achievement_service.settle_and_notify(_("射精"))
+    return notice
