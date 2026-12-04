@@ -24,7 +24,8 @@ from Script.Modules.domains import (
 )
 from Script.Modules.domains import h_meters, h_state, needs, player_collection
 from Script.Modules.domains import pregnancy, status, identity
-from Script.Modules.gameplay_resolution import hidden_sex_service, ui_hooks
+from Script.Modules.gameplay_resolution import hidden_sex_service
+from Script.Modules.gameplay_resolution import narrative_hooks
 
 
 def _bump_orgasm_count(character_id: int, part_id: int) -> None:
@@ -3025,7 +3026,6 @@ def handle_milking_machine(
         return
 
     if h_state.body_item_on(character_id, 4):
-
         now_milk = num.whole(
             min(
                 needs.of(character_id)["milk"],
@@ -3042,7 +3042,7 @@ def handle_milking_machine(
             now_text = _("\n{0}被搾乳机榨出了{1}ml的乳汁\n").format(
                 character_data.name, now_milk
             )
-            ui_hooks.emit_notice(now_text, use_text_width=True)
+            narrative_hooks.emit_notice_text(now_text, use_text_width=True)
 
     """
     # 没有乳汁时停止榨乳
@@ -3095,7 +3095,7 @@ def handle_urine_collector(
             now_text = _("\n{0}被采尿器吸出了{1}ml的圣水\n").format(
                 character_data.name, now_urine
             )
-            ui_hooks.emit_notice(now_text, use_text_width=True)
+            narrative_hooks.emit_notice_text(now_text, use_text_width=True)
 
 
 @settle_behavior.add_settle_second_behavior_effect(
@@ -3142,7 +3142,7 @@ def handle_b_orgasm_to_milk(
                 "\n{0}在绝顶的同时喷出了{1}ml的乳汁，喷出的乳汁散落的到处都是\n"
             ).format(character_data.name, eject_milk)
 
-        ui_hooks.emit_notice(now_text, use_text_width=True)
+        narrative_hooks.emit_notice_text(now_text, use_text_width=True)
 
 
 @settle_behavior.add_settle_second_behavior_effect(
@@ -3185,7 +3185,7 @@ def handle_u_orgasm_to_pee(
                 "\n{0}在绝顶的同时漏出了{1}ml的尿液，漏出的尿液在地上汇成一滩\n"
             ).format(character_data.name, eject_urine)
 
-        ui_hooks.emit_notice(now_text, use_text_width=True)
+        narrative_hooks.emit_notice_text(now_text, use_text_width=True)
 
 
 @settle_behavior.add_settle_second_behavior_effect(
@@ -3234,7 +3234,7 @@ def handle_extra_orgasm(
         now_text = _(
             "\n{0}因为第{1}次的连续额外绝顶而被迫感受到了更多的苦痛和恐怖\n"
         ).format(character_data.name, all_extra_count)
-        ui_hooks.emit_notice(now_text, use_text_width=True)
+        narrative_hooks.emit_notice_text(now_text, use_text_width=True)
         # 额外高潮次数清零
         h_state.set(character_id, extra_orgasm_count=0)
 

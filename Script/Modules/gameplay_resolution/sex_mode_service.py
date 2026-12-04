@@ -11,7 +11,7 @@ from Script.Core import constant, get_text
 from Script.Design import handle_premise, instuct_judege, map_handle
 from Script.Modules.domains import achievement, activity, flags, h_state
 from Script.Modules.domains import modes, scene_state
-from Script.Modules.gameplay_resolution import modal_hooks, ui_hooks
+from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
 from Script.Modules.gameplay_resolution import sex_position_prompt
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 
@@ -200,7 +200,7 @@ def _invite_refused(target_id: int, judge: str, text: str) -> bool:
     """
     对目标角色执行一次邀请判定，失败时发出不等待确认的通知。
     通过 calculation_instuct_judege 判定时返回 False。
-    未通过时调用 ui_hooks.emit_notice(text) 并返回 True。
+    未通过时把 text 作为纯提示剧情包发出并返回 True。
     Keyword arguments:
     target_id -- int，受邀对象的角色编号
     judge -- str，传给指令判定的判定名称
@@ -210,7 +210,7 @@ def _invite_refused(target_id: int, judge: str, text: str) -> bool:
     """
     if instuct_judege.calculation_instuct_judege(0, target_id, judge)[0]:
         return False
-    ui_hooks.emit_notice(text)
+    narrative_hooks.emit_notice_text(text)
     return True
 
 

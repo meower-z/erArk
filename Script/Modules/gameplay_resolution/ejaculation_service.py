@@ -5,8 +5,8 @@
 emit_endure_panel 按系统设置 11 分支，需要询问时经 modal_hooks 发出忍耐选项提示。
 resolve_ejaculation 按当前对象、群交状态、场景无壳卵与系统设置 3 决定射精去向。
 resolve_ejaculation 在需要询问时经 modal_hooks 发出对象或部位选项提示。
-忍耐结果、射精文本与分隔线经 ui_hooks 输出。
-射精前的按钮清理与部位选择后的面板切换同样经 ui_hooks 派发。
+忍耐结果、射精文本与分隔线装成纯提示剧情包经 narrative_hooks 发出。
+射精前的按钮清理与部位选择后的面板切换经 ui_hooks 派发。
 本模块不导入界面、Tk 或输入输出模块。
 未在 modal_hooks 登记处理函数时，需要询问的分支由 modal_hooks.ask 抛出 RuntimeError。
 """
@@ -23,8 +23,10 @@ from Script.Modules.domains import activity, dirty, flags, h_meters, h_state
 from Script.Modules.domains import identity, modes, pregnancy, scene_state
 from Script.Modules.domains import tallies, wardrobe
 from Script.Modules.gameplay_resolution import achievement_service, modal_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Modules.gameplay_resolution import semen_dirty_service, ui_hooks
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
+from Script.Protocol.narrative_payloads import Divider, StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -44,7 +46,7 @@ def emit_endure_panel() -> bool:
     设为 1 时不提问并直接采用掷骰结果。
     设为 0 或其他非 1、2 值时不提问并判定未忍住。
     忍住时将 h_state 的 endure_not_shot_count 加 1 且将 h_meters 的 eja 清零，
-    再经 ui_hooks 输出按文本宽度排版的忍耐提示与分隔线。
+    再把按文本宽度排版的忍耐提示与分隔线装进一个纯提示剧情包发出。
     Return arguments:
     bool -- 忍住射精返回 True，否则返回 False
     """
@@ -83,11 +85,9 @@ def emit_endure_panel() -> bool:
     if endured:
         h_state.set(0, endure_not_shot_count=now_count + 1)
         h_meters.set(0, eja=0)
-        name = identity.of(0).name
-        ui_hooks.emit_notice(
-            _("\n{0}忍住了射精\n").format(name), use_text_width=True
-        )
-        ui_hooks.emit_divider()
+        text = _("\n{0}忍住了射精\n").format(identity.of(0).name)
+        notice = (Text(text, use_text_width=True), Divider())
+        narrative_hooks.emit_story(StoryPayload(notice=notice))
     return endured
 
 
@@ -107,7 +107,7 @@ INSERTED_PARTS = {
 
 def resolve_ejaculation() -> None:
     """
-    决定本次射精的目标与部位并执行射精流程，结束后经 ui_hooks.emit_divider 输出分隔线。
+    决定本次射精的目标与部位并执行射精流程，结束后发出只含分隔线的纯提示剧情包。
     对象为 0 时，有场景无壳卵则进入自身模式部位提问，否则直接射向部位 6。
     群交模式下依次提问射精对象与部位。
     场景有无壳卵或系统设置 3 为真时直接提问射精部位。
@@ -137,7 +137,7 @@ def resolve_ejaculation() -> None:
             _shoot_here(position, 0)
         else:
             _shoot_here(position - 20, 1)
-    ui_hooks.emit_divider()
+    narrative_hooks.emit_story(StoryPayload(notice=(Divider(),)))
 
 
 def _choose_target() -> None:
@@ -395,8 +395,8 @@ def ejaculation_flow(
     part_cid -- int，部位编号（cid）
     part_type -- int，部位类型，0 为身体，1 为穿着服装，2 为浴场衣柜，3 为宿舍衣柜
     target_character_id -- int，目标角色编号，默认为 0（为 0 时取当前交互对象）
-    draw_flag -- bool，为真时经 ui_hooks 的提示与分隔线接口输出换行、分隔线、换行、
-    按文本宽度排版的 semen 样式射精文本（不等待确认）与两次换行，默认为 True
+    draw_flag -- bool，为真时把换行、分隔线、换行、按文本宽度排版的 semen 样式射精文本与两次换行
+    装进一个纯提示剧情包发出，默认为 True
     soft_egg_id -- int，射在体外无壳卵上时的卵编号，默认为 -1（不射在卵上），
     未戴避孕套且非负时精液全部加到该卵并跳过部位污浊、精液流动、受精概率与射精部位记录
     Return arguments:
@@ -478,12 +478,14 @@ def ejaculation_flow(
         now_text = character_data.name + semen_text
 
     if draw_flag:
-        ui_hooks.emit_notice("\n")
-        ui_hooks.emit_divider()
-        ui_hooks.emit_notice("\n")
-        ui_hooks.emit_notice(now_text, style="semen", use_text_width=True)
-        ui_hooks.emit_notice("\n")
-        ui_hooks.emit_notice("\n")
+        notice = (
+            Text("\n"),
+            Divider(),
+            Text("\n"),
+            Text(now_text, style="semen", use_text_width=True),
+            Text("\n\n"),
+        )
+        narrative_hooks.emit_story(StoryPayload(notice=notice))
 
     achievement_service.get_achievement_judge_by_value(1201, 1)
     achievement_service.settle_and_notify(_("射精"))

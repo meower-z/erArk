@@ -9,7 +9,7 @@ from Script.Core import constant_effect, game_type, get_text
 from Script.Config import game_config
 from Script.Modules.domains import activity, dirty, identity, scene_state
 from Script.Modules.domains import flags, wardrobe
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -345,7 +345,7 @@ def handle_self_cloth_back(
             )
         else:
             text = _("\n{0}穿回了脱下的衣服\n").format(character_data.name)
-        ui_hooks.emit_notice(text, use_text_width=True)
+        narrative_hooks.emit_notice_text(text, use_text_width=True)
 
 
 @settle_behavior.add_settle_behavior_effect(

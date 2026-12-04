@@ -22,8 +22,8 @@ from Script.Modules.gameplay_resolution import hypnosis_service
 from Script.Modules.gameplay_resolution import semen_dirty_service
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import roster_lifecycle_service
-from Script.Modules.gameplay_resolution import instruct_plan_service, ui_hooks
-from Script.Modules.gameplay_resolution import settle_hooks
+from Script.Modules.gameplay_resolution import instruct_plan_service
+from Script.Modules.gameplay_resolution import narrative_hooks, settle_hooks
 from Script.Settle.common_default import base_chara_hp_mp_common_settle
 from Script.Settle.common_default import base_chara_state_common_settle
 from Script.Settle.common_default import (
@@ -33,6 +33,7 @@ from Script.Settle.common_default import base_chara_climix_common_settle
 from Script.Settle.common_default import base_chara_experience_common_settle
 
 from Script.Settle.item_effect import *
+from Script.Protocol.narrative_payloads import SummaryPayload, Text
 from Script.Modules.domains import (
     abilities,
     achievement,
@@ -974,7 +975,7 @@ def handle_move_to_target_scene(
             draw_text = _("{0}向{1}移动了\n").format(
                 character_data.name, target_position_name
             )
-            ui_hooks.emit_notice(draw_text, use_text_width=True)
+            narrative_hooks.emit_notice_text(draw_text, use_text_width=True)
         map_handle.character_move_scene(
             activity.position(character_id),
             activity.behavior(character_id).move_target,
@@ -1084,7 +1085,7 @@ def handle_first_sex(
         # 失去性无知
         if abilities.talent(target_data.cid)[222] == 1:
             abilities.talent(target_data.cid)[222] = 0
-            ui_hooks.emit_notice(
+            narrative_hooks.emit_notice_text(
                 _("\n{0}失去了【性无知】\n\n").format(target_data.name)
             )
 
@@ -1102,7 +1103,7 @@ def handle_first_sex(
         if pan_id is not None:
             pan_name = game_config.config_clothing_tem[pan_id].name
             wardrobe.set_part(target_data.cid, "cloth_wear", 9, [])
-            ui_hooks.emit_notice(
+            narrative_hooks.emit_notice_text(
                 _(
                     "\n获得了{0}穿着的{1}(沾有处子血)，已自动存入收藏品列表，可在藏物馆查看\n\n"
                 ).format(target_data.name, pan_name)
@@ -1119,7 +1120,7 @@ def handle_first_sex(
                 activity.target(character_id),
                 _("一滴{0}的处子血").format(target_data.name),
             )
-            ui_hooks.emit_notice(notice)
+            narrative_hooks.emit_notice_text(notice)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -1539,7 +1540,7 @@ def handle_hypnosis_one(
             player_ability.set(character_id, air_hypnosis_position="")
         flags.set(target_character_data.cid, unconscious_h=0)
         hypnosis_state.clear_hypnosis_sub_states(activity.target(character_id))
-        ui_hooks.emit_notice(
+        narrative_hooks.emit_notice_text(
             _("\n{0}的理智耗尽，催眠结束\n\n").format(character_data.name)
         )
 
@@ -1632,7 +1633,7 @@ def handle_hypnosis_all(
                 player_ability.set(character_data.cid, air_hypnosis_position="")
             flags.set(target_character_data.cid, unconscious_h=0)
             hypnosis_state.clear_hypnosis_sub_states(target_id)
-            ui_hooks.emit_notice(
+            narrative_hooks.emit_notice_text(
                 _("\n{0}的理智耗尽，催眠结束\n\n").format(character_data.name)
             )
 
@@ -2626,7 +2627,7 @@ def handle_target_get_weeknesss_by_dr(
     if activity.dead(character_id):
         return
     abilities.talent(target_character_data.cid)[402] = 1
-    ui_hooks.emit_notice(
+    narrative_hooks.emit_notice_text(
         _("\n{0}获得了【被博士持有把柄】\n").format(target_character_data.name),
         use_text_width=True,
     )
@@ -2655,7 +2656,7 @@ def handle_self_get_weeknesss_to_dr(
     if activity.dead(character_id):
         return
     abilities.talent(character_id)[401] = 1
-    ui_hooks.emit_notice(
+    narrative_hooks.emit_notice_text(
         _("\n{0}获得了【持有博士把柄】\n").format(character_data.name),
         use_text_width=True,
     )
@@ -6736,7 +6737,7 @@ def handle_official_work_add_adjust(
             )
         else:
             now_draw_text += _("已经全部处理完毕\n\n")
-        ui_hooks.emit_notice(now_draw_text, use_text_width=True)
+        narrative_hooks.emit_summary_text(now_draw_text, use_text_width=True)
     # 输出待办事项
     basement.draw_todo()
     # 结算成就
@@ -6864,7 +6865,7 @@ def handle_cure_patient_add_just(
             doctor=character_data.name,
             severity=severity_name,
         )
-    ui_hooks.emit_notice(notice, use_text_width=True)
+    narrative_hooks.emit_notice_text(notice, use_text_width=True)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -6985,7 +6986,7 @@ def handle_ward_round_process(
             severity=severity_before_name,
         )
 
-    ui_hooks.emit_notice(notice, use_text_width=True)
+    narrative_hooks.emit_notice_text(notice, use_text_width=True)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -7015,7 +7016,7 @@ def handle_ask_copy_key(
         notice = _("\n获得了：【{0}】\n").format(key_name)
     else:
         notice = _("\n获得钥匙失败\n")
-    ui_hooks.emit_notice(notice, use_text_width=True)
+    narrative_hooks.emit_notice_text(notice, use_text_width=True)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -7097,7 +7098,7 @@ def handle_recruit_add_just(
             round(now_add_lust, 1),
             round(recruit_lines[select_index]["progress"] + now_add_lust, 1),
         )
-        ui_hooks.emit_notice(notice, use_text_width=True)
+        narrative_hooks.emit_summary_text(notice, use_text_width=True)
 
     # 增加对应槽的招募值，并进行结算
     progress = recruit_lines[select_index]["progress"] + now_add_lust
@@ -7139,7 +7140,7 @@ def handle_invite_visitor_add_adjust(
     if target == 0:
         # 玩家使用时显示提示
         if character_id == 0:
-            ui_hooks.emit_notice(
+            narrative_hooks.emit_notice_text(
                 _("\n请先使用邀请系统选择邀请的对象，再进行邀请\n"),
                 use_text_width=True,
             )
@@ -7150,7 +7151,7 @@ def handle_invite_visitor_add_adjust(
         visitor.set_invite(0)
         # 玩家使用时显示提示
         if character_id == 0:
-            ui_hooks.emit_notice(
+            narrative_hooks.emit_notice_text(
                 _("\n该角色已经被招募，邀请已重置\n"), use_text_width=True
             )
         return
@@ -7174,7 +7175,7 @@ def handle_invite_visitor_add_adjust(
             round(now_add_lust, 1),
             round(progress + now_add_lust, 1),
         )
-        ui_hooks.emit_notice(notice, use_text_width=True)
+        narrative_hooks.emit_summary_text(notice, use_text_width=True)
 
     # 增加对应槽的邀请值，并进行结算
     visitor.set_invite(target, progress + now_add_lust)
@@ -7660,7 +7661,7 @@ def handle_end_h_add_hpmp_max(
                 info_text += _("，精液量上限增加了{0}").format(orgasm_count)
             info_text += "\n"
             # 输出提示信息
-            ui_hooks.emit_notice(info_text, use_text_width=True)
+            narrative_hooks.emit_summary_text(info_text, use_text_width=True)
         # npc则自动进行一次能力上升结算
         if chara_id != 0 and normal_config.system_setting.base_setting[2]:
             handle_ability.gain_ability(chara_id)
@@ -7740,7 +7741,7 @@ def handle_group_sex_end_h_add_hpmp_max(
                 info_text += _("，精液量上限增加了{0}").format(orgasm_count)
             info_text += "\n"
             # 输出提示信息
-            ui_hooks.emit_notice(info_text, use_text_width=True)
+            narrative_hooks.emit_summary_text(info_text, use_text_width=True)
         # npc则自动进行一次能力上升结算
         if chara_id != 0 and normal_config.system_setting.base_setting[2]:
             handle_ability.gain_ability(chara_id)
@@ -7857,7 +7858,7 @@ def handle_board_game_win_add_adjust(
     game_name = game_config.config_board_game[
         activity.behavior(character_id).board_game_type
     ].name
-    ui_hooks.emit_notice(
+    narrative_hooks.emit_notice_text(
         _("{0}在{1}中获胜，获得了{2}粉红凭证\n\n").format(
             character_data.name, game_name, add_pink_certificates
         ),
@@ -8304,7 +8305,7 @@ def handle_give_gift_add_adjust(
         draw_text = _("\n  {0}的反发刻印从1级降为了0\n\n").format(
             target_data.name
         )
-        ui_hooks.emit_notice(draw_text, style="gold_enrod")
+        narrative_hooks.emit_notice_text(draw_text, style="gold_enrod")
     # 药物礼物
     elif gift_data.type == 11:
         # 这是药物ID，执行药物使用逻辑
@@ -8513,7 +8514,7 @@ def handle_read_add_adjust(
             library_service.check_return_book(character_id)
     # 仅在是玩家的情况下输出该提示信息
     if character_id == 0:
-        ui_hooks.emit_notice(info_text, style="gold_enrod")
+        narrative_hooks.emit_notice_text(info_text, style="gold_enrod")
         achievement_service.settle_and_notify(_("读书"))
 
 
@@ -8955,7 +8956,7 @@ def handle_check_report_card_add_just(
             notice += _(
                 "（更早的 {0} 个学期可以在教育管理系统的养成总览里翻看）\n"
             ).format(earlier_count)
-        ui_hooks.emit_notice(notice, use_text_width=True)
+        narrative_hooks.emit_notice_text(notice, use_text_width=True)
 
         # 成绩档位越高，检查成绩单时的反馈越正面
         # 档位已经把「出勤率 + 有没有真学出东西」并进一个口径了，
@@ -9368,13 +9369,12 @@ def handle_add_hpmp_max(
     needs.add(character_id, "hit_max", add_hp)
     needs.add(character_id, "mana_max", add_mp)
     # 如果和玩家位于同一地点，则输出提示信息
+    pieces: list[Text] = []
     if activity.position(character_id) == activity.position(0):
-        ui_hooks.emit_notice(
-            _("\n{0}的体力上限增加{1},气力上限增加{2}").format(
-                character_data.name, str(add_hp), str(add_mp)
-            ),
-            use_text_width=True,
+        text = _("\n{0}的体力上限增加{1},气力上限增加{2}").format(
+            character_data.name, str(add_hp), str(add_mp)
         )
+        pieces.append(Text(text, use_text_width=True))
     # 交互对象也同样#
     if activity.target(character_id) != character_id:
         target_data: identity.Identity = identity.of(
@@ -9394,16 +9394,13 @@ def handle_add_hpmp_max(
         add_mp = int(add_mp * facility_adjust * random.uniform(0.8, 1.5))
         needs.add(target_data.cid, "hit_max", add_hp)
         needs.add(target_data.cid, "mana_max", add_mp)
-        # 如果和玩家位于同一地点，则输出提示信息
         if activity.position(character_id) == activity.position(0):
-            ui_hooks.emit_notice(
-                _("\n{0}的体力上限增加{1},气力上限增加{2}\n").format(
-                    target_data.name, str(add_hp), str(add_mp)
-                ),
-                use_text_width=True,
+            text = _("\n{0}的体力上限增加{1},气力上限增加{2}").format(
+                target_data.name, str(add_hp), str(add_mp)
             )
-    else:
-        ui_hooks.emit_notice("\n")
+            pieces.append(Text(text, use_text_width=True))
+    if pieces:
+        narrative_hooks.emit_summary(SummaryPayload((*pieces, Text("\n"))))
     if character_id == 0:
         achievement_service.settle_and_notify(_("锻炼"))
 
