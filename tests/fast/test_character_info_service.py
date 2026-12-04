@@ -233,16 +233,26 @@ class CountTextsTest(InfoCase):
     """角色经验与宝珠列表文本测试。"""
 
     def test_experience_lists_positive_values(self) -> None:
-        """验证经验文本仅列出正值并在男性角色上跳过隐藏编号。"""
+        """验证经验文本仅列出正值并按性别跳过隐藏编号。"""
         names = game_config.config_experience
-        abilities.experience(NPC)[0] = 3
-        abilities.experience(NPC)[2] = 4
+        exp = abilities.experience(NPC)
+        exp[0], exp[2] = 3, 4
+        for eid in (3, 13, 21, 73):
+            exp[eid] = 5
         self.assertEqual(
             svc.experience_texts(NPC),
             [f" {names[0].name}:3", f" {names[2].name}:4"],
         )
         self.set_sex(NPC, 0)
-        self.assertEqual(svc.experience_texts(NPC), [f" {names[0].name}:3"])
+        male_only = [f" {names[eid].name}:5" for eid in (3, 13, 21, 73)]
+        self.assertEqual(
+            svc.experience_texts(NPC), [f" {names[0].name}:3", *male_only]
+        )
+        self.set_sex(NPC, 2)
+        self.assertEqual(
+            svc.experience_texts(NPC),
+            [f" {names[0].name}:3", f" {names[2].name}:4", *male_only],
+        )
 
     def test_juel_lists_every_kind(self) -> None:
         """验证宝珠文本含零值并在男性角色上跳过编号 2、4、7。"""
