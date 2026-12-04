@@ -263,6 +263,11 @@ class PickDraftHTest(SlowTestCase):
 
         kernel_data.put(kernel_data.domain("modes").set_debug, True)
         kernel_data.put(kernel_data.domain("modes").set_group_sex, True)
+        kernel_data.put(
+            kernel_data.domain("achievement").put,
+            "group_sex_record",
+            {1: [], 2: []},
+        )
         here = kernel_data.domain("scene_state").occupants(
             self.world.scene(activity.position(0)).scene_path
         )

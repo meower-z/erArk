@@ -3,8 +3,8 @@
 ====================================
 验证受邀干员经目标表与状态机前往玩家位置，并由 GroupInviteEnd 事件在双模式结束时清理受邀标记：
 1. 处于木头人、疲劳 100%、安眠药、烂醉、监禁或空气催眠等异常态时，受邀干员不再抢占移动。
-2. 助理与带需求标记的干员可完成多段移动，每段把 move_final_target 绑定到 move_target，
-   途中玩家换房间后下一段动态追踪新位置，抵达后分别进入加入群交与加入性技实操课。
+2. 助理与带需求标记的干员可完成多段移动，中转段移动期间保持非空 move_final_target（满足 OBS-17），
+   每段结束后清空 move_final_target 以便途中玩家换房间后下一段动态追踪新位置，抵达后分别加入群交与性技实操课。
 3. 群交与实操课均关闭后，GroupInviteEnd 经真实 core.step 清理木头人、睡眠与离场干员标记，
    不触碰 wait_flag，实操课仍开启时不触发，且事件幂等不触发 EventStillTrue。
 4. 目标房间不可达时保持 5 分钟等待并保留受邀标记，双模式结束后由 GroupInviteEnd 终止等待循环。
@@ -12,18 +12,14 @@
 
 from collections.abc import Mapping
 import datetime
+import importlib
 from typing import cast
 from unittest import mock
 
 from immutables import Map
 
 from Script.Core import constant
-from Script.Design import (
-    character_behavior,
-    game_time,
-    handle_npc_ai,
-    map_handle,
-)
+from Script.Design import game_time, handle_npc_ai
 from Script.Kernel import core
 from Script.Modules.domains import (
     activity,
@@ -36,6 +32,7 @@ from Script.Modules.domains import (
 from Script.Modules.gameplay_resolution import actions, time_hooks
 from Script.Modules.npc_action_choice import choice, choose
 from Script.System.Education_System import sex_class_handle
+from Script.Test.Static_Check.checks import check_observable
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 
@@ -162,73 +159,69 @@ class GroupSexInviteFlowTest(FastTestCase):
     def test_multi_hop_assistant_and_active_need_track_player_and_join(
         self,
     ) -> None:
-        """助理与带需求标记干员完成多段追踪移动，每段绑定 move_final_target 并在到场后加入。"""
+        """助理与带需求标记干员经真实内核单步完成多段追踪移动，中转段满足 OBS-17 并在段末清空目的地。"""
+        importlib.import_module("Script.Settle.default")
         kernel_data.put(relations.assistant_character_id.set, 0, AMIYA)
         kernel_data.put(flags.set, AMIYA, go_to_join_group_sex=True)
         kernel_data.put(
             flags.set, KALTSIT, sleep=True, go_to_join_group_sex=True
         )
 
-        with mock.patch.object(
-            character_behavior, "judge_character_status", return_value=1
-        ):
-            kernel_data.set_world(modes.set_group_sex, True)
-            kernel_data.set_world(modes.set_sex_class, False)
-            leg1_amiya = choose.choose(AMIYA)
-            self.assertEqual(
-                leg1_amiya.action_id, "gameplay_resolution.move_leg"
-            )
-            with kernel_data.writing():
-                core._loop_calls(core.start_action, leg1_amiya)
-            beh_amiya = activity.behavior(AMIYA)
-            self.assertEqual(beh_amiya.behavior_id, constant.Behavior.MOVE)
-            self.assertEqual(beh_amiya.move_target, CORRIDOR)
-            self.assertEqual(beh_amiya.move_final_target, CORRIDOR)
+        kernel_data.set_world(modes.set_group_sex, True)
+        kernel_data.set_world(modes.set_sex_class, False)
+        leg1_amiya = choose.choose(AMIYA)
+        self.assertEqual(leg1_amiya.action_id, "gameplay_resolution.move_leg")
+        with kernel_data.writing():
+            core._loop_calls(core.start_action, leg1_amiya)
+        self.assertEqual(activity.position(AMIYA), CORRIDOR)
+        beh_amiya = activity.behavior(AMIYA)
+        self.assertEqual(beh_amiya.behavior_id, constant.Behavior.MOVE)
+        self.assertEqual(beh_amiya.move_target, CORRIDOR)
+        self.assertEqual(beh_amiya.move_final_target, ROOM_A)
+        self.assertEqual(check_observable.check_observable_17(), [])
 
-            kernel_data.set_world(modes.set_group_sex, False)
-            kernel_data.set_world(modes.set_sex_class, True)
-            leg1_kal = choose.choose(KALTSIT)
-            self.assertEqual(leg1_kal.action_id, "gameplay_resolution.move_leg")
-            with kernel_data.writing():
-                core._loop_calls(core.start_action, leg1_kal)
-            beh_kal = activity.behavior(KALTSIT)
-            self.assertEqual(beh_kal.behavior_id, constant.Behavior.MOVE)
-            self.assertEqual(beh_kal.move_target, CORRIDOR)
-            self.assertEqual(beh_kal.move_final_target, CORRIDOR)
+        kernel_data.set_world(modes.set_group_sex, False)
+        kernel_data.set_world(modes.set_sex_class, True)
+        leg1_kal = choose.choose(KALTSIT)
+        self.assertEqual(leg1_kal.action_id, "gameplay_resolution.move_leg")
+        with kernel_data.writing():
+            core._loop_calls(core.start_action, leg1_kal)
+        self.assertEqual(activity.position(KALTSIT), CORRIDOR)
+        beh_kal = activity.behavior(KALTSIT)
+        self.assertEqual(beh_kal.behavior_id, constant.Behavior.MOVE)
+        self.assertEqual(beh_kal.move_target, CORRIDOR)
+        self.assertEqual(beh_kal.move_final_target, ROOM_A)
+        self.assertEqual(check_observable.check_observable_17(), [])
 
-            with kernel_data.writing():
-                map_handle.character_move_scene(ROOM_B, CORRIDOR, AMIYA)
-                map_handle.character_move_scene(ROOM_B, CORRIDOR, KALTSIT)
-            self.assertEqual(activity.behavior(AMIYA).move_final_target, [])
-            self.assertEqual(activity.behavior(KALTSIT).move_final_target, [])
+        with kernel_data.writing():
+            core._loop_calls(core.end_action, leg1_amiya)
+            core._loop_calls(core.end_action, leg1_kal)
+        self.assertEqual(activity.behavior(AMIYA).move_final_target, [])
+        self.assertEqual(activity.behavior(KALTSIT).move_final_target, [])
 
-            self.world.move(0, ROOM_B)
+        self.world.move(0, ROOM_B)
 
-            kernel_data.set_world(modes.set_group_sex, True)
-            kernel_data.set_world(modes.set_sex_class, False)
-            leg2_amiya = choose.choose(AMIYA)
-            self.assertEqual(
-                leg2_amiya.action_id, "gameplay_resolution.move_leg"
-            )
-            with kernel_data.writing():
-                core._loop_calls(core.start_action, leg2_amiya)
-            self.assertEqual(activity.behavior(AMIYA).move_target, ROOM_B)
-            self.assertEqual(activity.behavior(AMIYA).move_final_target, ROOM_B)
+        kernel_data.set_world(modes.set_group_sex, True)
+        kernel_data.set_world(modes.set_sex_class, False)
+        leg2_amiya = choose.choose(AMIYA)
+        self.assertEqual(leg2_amiya.action_id, "gameplay_resolution.move_leg")
+        with kernel_data.writing():
+            core._loop_calls(core.start_action, leg2_amiya)
+        self.assertEqual(activity.position(AMIYA), ROOM_B)
+        self.assertEqual(activity.behavior(AMIYA).move_target, ROOM_B)
 
-            kernel_data.set_world(modes.set_group_sex, False)
-            kernel_data.set_world(modes.set_sex_class, True)
-            leg2_kal = choose.choose(KALTSIT)
-            self.assertEqual(leg2_kal.action_id, "gameplay_resolution.move_leg")
-            with kernel_data.writing():
-                core._loop_calls(core.start_action, leg2_kal)
-            self.assertEqual(activity.behavior(KALTSIT).move_target, ROOM_B)
-            self.assertEqual(
-                activity.behavior(KALTSIT).move_final_target, ROOM_B
-            )
+        kernel_data.set_world(modes.set_group_sex, False)
+        kernel_data.set_world(modes.set_sex_class, True)
+        leg2_kal = choose.choose(KALTSIT)
+        self.assertEqual(leg2_kal.action_id, "gameplay_resolution.move_leg")
+        with kernel_data.writing():
+            core._loop_calls(core.start_action, leg2_kal)
+        self.assertEqual(activity.position(KALTSIT), ROOM_B)
+        self.assertEqual(activity.behavior(KALTSIT).move_target, ROOM_B)
 
-            with kernel_data.writing():
-                map_handle.character_move_scene(CORRIDOR, ROOM_B, AMIYA)
-                map_handle.character_move_scene(CORRIDOR, ROOM_B, KALTSIT)
+        with kernel_data.writing():
+            core._loop_calls(core.end_action, leg2_amiya)
+            core._loop_calls(core.end_action, leg2_kal)
 
         kernel_data.set_world(modes.set_group_sex, True)
         kernel_data.set_world(modes.set_sex_class, False)
