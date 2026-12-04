@@ -3,11 +3,10 @@
 ===============================================
 记录外部玩法规则施加在干员上的单条强约束事实（等待保持、离场结束H、群交力竭退出、
 被吵醒、目击H发现检查与反应、课堂拉听课、加入群交、监狱长性爱助手镜像）。
-玩家 0 不可写入或读取本键；每条约束均为封闭变体并按优先级决定能否覆写，不提供任意行动队列。
+玩家 0 不可写入或读取本键；每条约束均为封闭变体，不提供任意行动队列。
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 from Script.Core import constant
@@ -35,21 +34,6 @@ GROUP_SEX_JOIN = "group_sex_join"
 """ 邀请群交后场景成员加入群交 """
 WARDEN_ASSIST = "warden_assist"
 """ 监狱长性爱助手同步行为 """
-
-PRECEDENCE: Mapping[str, int] = MappingProxyType(
-    {
-        WAIT_HOLD: 10,
-        CLASS_PULL: 20,
-        GROUP_SEX_JOIN: 20,
-        WARDEN_ASSIST: 20,
-        DISCOVERY_CHECK: 30,
-        DISCOVERY_REACTION: 40,
-        WAKE_BY_NOISE: 40,
-        H_EXIT: 50,
-        GROUP_SEX_TIRED_EXIT: 60,
-    }
-)
-""" 强制约束按优先级从低到高的覆写权重（低优先级不得覆写高优先级） """
 
 DISCOVERY_REACTIONS = frozenset(
     {
@@ -81,21 +65,15 @@ def _require_npc(who: int) -> int:
     return cid
 
 
-def _write(who: int, record: Mapping[str, core.JSON], interrupt: bool) -> None:
+def _write(who: int, record: core.JSON, interrupt: bool) -> None:
     """
-    按约束优先级将封闭约束记录写入干员数据，仅当新约束优先级不低于现有约束时覆写并按需暂存打断
+    将封闭约束记录写入干员数据，并在需要时暂存打断
     Keyword arguments:
     who -- 干员角色id
-    record -- 约束记录映射
+    record -- 约束记录字典
     interrupt -- 是否打断该干员当前行动
     """
     cid = _require_npc(who)
-    incoming = str(record["kind"])
-    existing = kind_of(cid)
-    if existing is not None and PRECEDENCE[incoming] < PRECEDENCE.get(
-        existing, 0
-    ):
-        return
     working.put(str(cid), KEY, record)
     if interrupt:
         working.interrupt(cid)

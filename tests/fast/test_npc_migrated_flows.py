@@ -278,57 +278,6 @@ class MigratedNpcFlowsTest(FastTestCase):
         self.assertIsNone(events.tired_case(AMIYA, after))
         self.assertTrue(npc_constraints.is_exiting_group_sex(AMIYA, after))
 
-    def test_group_sex_tired_exit_survives_h_members_wait(self) -> None:
-        """群交力竭退出触发结束群交与 _h_members_wait 后，力竭退出约束不被等待覆写且不重触发。"""
-        kernel_data.set_world(modes.set_group_sex, True)
-        kernel_data.put(flags.set, 0, is_h=True)
-        kernel_data.put(flags.set, AMIYA, is_h=True, tired=True)
-        kernel_data.put(flags.set, KALTSIT, is_h=True, tired=True)
-        kernel_data.set_needs(AMIYA, hit=1)
-        kernel_data.set_needs(KALTSIT, hit=1)
-        before = core.state()
-        with working.based_on(before) as buf:
-            handle_npc_ai.commit_group_sex_tired_exit(KALTSIT)
-            handle_npc_ai.commit_group_sex_tired_exit(AMIYA)
-            after = core.preview(before, buf.effects())
-        for cid in (AMIYA, KALTSIT):
-            self.assertTrue(npc_constraints.is_exiting_group_sex(cid, after))
-            self.assertIsNone(events.tired_case(cid, after))
-            act = npc_reactions.action_for(cid, after)
-            assert act is not None and isinstance(act.action_data, Mapping)
-            self.assertEqual(
-                act.action_data["behavior_id"],
-                constant.Behavior.GROUP_SEX_NPC_HP_0_END,
-            )
-        self.assertIn(
-            constant.Behavior.GROUP_SEX_END,
-            player_reactions.planned_behaviors(after),
-        )
-
-    def test_h_members_wait_keeps_tired_exit_while_waiting_other_h_members(
-        self,
-    ) -> None:
-        """_h_members_wait 对普通 H 成员挂等待，同时保留已在力竭退出的成员约束。"""
-        kernel_data.set_world(modes.set_group_sex, True)
-        kernel_data.put(flags.set, 0, is_h=True)
-        kernel_data.put(flags.set, AMIYA, is_h=True, tired=True)
-        kernel_data.put(flags.set, KALTSIT, is_h=True)
-        kernel_data.set_needs(AMIYA, hit=1)
-        before = core.state()
-        with working.based_on(before) as buf:
-            npc_constraints.request_group_sex_tired_exit(AMIYA, 2)
-            handle_instruct._h_members_wait()
-            after = core.preview(before, buf.effects())
-        self.assertEqual(
-            npc_constraints.kind_of(AMIYA, after),
-            npc_constraints.GROUP_SEX_TIRED_EXIT,
-        )
-        self.assertIsNone(events.tired_case(AMIYA, after))
-        self.assertEqual(
-            npc_constraints.kind_of(KALTSIT, after),
-            npc_constraints.WAIT_HOLD,
-        )
-
     def test_wake_by_noise_routes_npc_to_constraint_and_player_to_pending(
         self,
     ) -> None:
