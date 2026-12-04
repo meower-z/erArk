@@ -14,6 +14,7 @@
 存档都写在临时目录里（index.SAVE_DIR 换成它）。
 """
 
+import hashlib
 import itertools
 import os
 import sys
@@ -428,3 +429,50 @@ class KernelStateTest(FastTestCase):
             self.assertEqual(
                 pregnancy.of(soft_cid).fetus_count, expect_pregnant
             )
+
+    def test_refused_legacy_cache_keeps_current_state(self) -> None:
+        """
+        旧槽位存档头有效但缓存文件 "1" 无法读取时，input_load_save 抛 SaveRefused，
+        当前 core.state() 保持同一对象且槽位磁盘字节不变。
+        """
+        self.world.chara(0, "博士")
+        kernel_data.written(country.fill)
+        kernel_data.written(playthrough.reset_difficulty_and_birth)
+        save_handle.establish_save(SAVE_ID)
+        legacy_save.to_legacy(SAVE_ID, legacy_save.old("Cache"))
+        cache_path = index.file(SAVE_ID, index.CACHE_FILE)
+
+        def slot_bytes() -> dict[str, str]:
+            folder = index.path(SAVE_ID)
+            result: dict[str, str] = {}
+            for name in sorted(os.listdir(folder)):
+                with open(os.path.join(folder, name), "rb") as f:
+                    result[name] = hashlib.sha256(f.read()).hexdigest()
+            return result
+
+        for label, drop_v2, raw_cache in (
+            (
+                "v27 forbidden global",
+                False,
+                b"cos\nsystem\n(Vecho nope\ntR.",
+            ),
+            ("v0 empty cache", True, b""),
+        ):
+            with self.subTest(label):
+                if drop_v2:
+                    state_path = index.file(SAVE_ID, kernel_state.LEGACY_FILE)
+                    if os.path.exists(state_path):
+                        os.remove(state_path)
+                    head = index.head(SAVE_ID)
+                    head.pop(kernel_state.TOKEN, None)
+                    legacy_save.write_head(SAVE_ID, head)
+                with open(cache_path, "wb") as f:
+                    f.write(raw_cache)
+                before_state = core.state()
+                before_bytes = slot_bytes()
+                with self.assertRaises(index.SaveRefused) as raised:
+                    save_handle.input_load_save(SAVE_ID)
+                self.assertIn(SAVE_ID, str(raised.exception))
+                self.assertIn(index.CACHE_FILE, str(raised.exception))
+                self.assertIs(core.state(), before_state)
+                self.assertEqual(slot_bytes(), before_bytes)

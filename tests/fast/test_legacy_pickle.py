@@ -21,8 +21,9 @@ import uuid
 from fractions import Fraction
 from unittest import mock
 
+from Script.Core import save_handle
 from Script.Design import game_time
-from Script.Modules.save_load import legacy_pickle
+from Script.Modules.save_load import index, legacy_pickle
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.System.Medical_System import medical_constant as mc
 from tests import legacy_save
@@ -231,3 +232,70 @@ class FilesTest(FastTestCase):
             legacy_pickle.head(self.write("0", [1]))
         with self.assertRaises(pickle.UnpicklingError):
             legacy_pickle.cache(self.write("1", {"a": 1}))
+
+    def test_slot_readers_wrap_invalid_legacy_files(self) -> None:
+        """
+        槽位读取入口 index.head 与 save_handle.load_save 对损坏的旧存档文件 "0" 与 "1"
+        一律转译为 index.SaveRefused，消息含槽位与文件名并保留原始 __cause__。
+        """
+        self.enterContext(mock.patch.object(index, "SAVE_DIR", self.folder))
+        slot = "broken_legacy_slot"
+        cases = (
+            (
+                index.HEAD_FILE,
+                lambda: index.head(slot),
+                legacy_save.dumps([1]),
+            ),
+            (
+                index.CACHE_FILE,
+                lambda: save_handle.load_save(slot),
+                legacy_save.dumps({"a": 1}),
+            ),
+        )
+        for file_name, reader, bad_container in cases:
+            payloads: tuple[tuple[str, bytes, type[BaseException]], ...] = (
+                (
+                    "forbidden_global",
+                    call("os", "system", "echo refused"),
+                    pickle.UnpicklingError,
+                ),
+                ("empty_file", b"", EOFError),
+                ("unsupported_protocol", b"\x80\xff.", ValueError),
+                (
+                    "malformed_container",
+                    bad_container,
+                    pickle.UnpicklingError,
+                ),
+                (
+                    "invalid_numeric",
+                    b"cfractions\nFraction\n(I1\nI0\ntR.",
+                    ZeroDivisionError,
+                ),
+                (
+                    "invalid_datetime_type",
+                    b"cdatetime\ndatetime\n(Vbad\ntR.",
+                    TypeError,
+                ),
+            )
+            os.makedirs(index.path(slot), exist_ok=True)
+            target_path = index.file(slot, file_name)
+            for label, raw, cause_type in payloads:
+                with self.subTest(file=file_name, case=label):
+                    with open(target_path, "wb") as f:
+                        f.write(raw)
+                    with self.assertRaises(index.SaveRefused) as raised:
+                        reader()
+                    message = str(raised.exception)
+                    self.assertIn(slot, message)
+                    self.assertIn(file_name, message)
+                    self.assertIsInstance(
+                        raised.exception.__cause__, cause_type
+                    )
+            os.remove(target_path)
+            with self.subTest(file=file_name, case="missing_file"):
+                with self.assertRaises(index.SaveRefused) as raised:
+                    reader()
+                message = str(raised.exception)
+                self.assertIn(slot, message)
+                self.assertIn(file_name, message)
+                self.assertIsInstance(raised.exception.__cause__, OSError)

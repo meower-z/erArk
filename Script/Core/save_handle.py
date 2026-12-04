@@ -554,7 +554,7 @@ def _normalize_loaded_save_paths(loaded_dict: dict[str, Any]) -> None:
 
 def load_save(save_id: str) -> dict[str, Any]:
     """
-    读取读档导入用的旧存档属性表。save.json 槽位返回空字典，旧槽位经 legacy_pickle 解开文件 "1"。
+    读取读档导入用的旧存档属性表。save.json 槽位返回空字典，旧槽位经 index.legacy_cache 解开文件 "1"。
     结果必含 rhodes_island 对象，并丢掉 UNSAVED_CACHE 与 UNSAVED_ISLAND 中的字段。
     npc_tem_data 里存为 None 的项按配置模板补回，配置里没有该键时删去
     Keyword arguments:
@@ -564,7 +564,7 @@ def load_save(save_id: str) -> dict[str, Any]:
     """
     loaded: dict[str, Any] = {}
     if not index.is_json(save_id):
-        loaded = legacy_pickle.cache(index.file(save_id, index.CACHE_FILE))
+        loaded = index.legacy_cache(save_id)
     island = loaded.setdefault("rhodes_island", legacy_pickle.LegacyObject())
     for name in UNSAVED_CACHE & loaded.keys():
         del loaded[name]

@@ -115,7 +115,15 @@ class SaveInfoDraw:
         num_button: bool,
         button_id: int,
     ) -> None:
-        """初始化绘制对象"""
+        """
+        初始化存档槽位绘制对象；已占用槽位校验存档头摘要，无法读取时记录拒绝原因并展示降级文案。
+        Keyword arguments:
+        text -- 含存档id与是否允许写入标记的列表或元组
+        width -- 最大宽度
+        is_button -- 是否绘制为按钮
+        num_button -- 是否绘制为数字按钮
+        button_id -- 数字按钮的id
+        """
         self.text: str = str(text[0])
         """ 存档id """
         self.write_save: bool = text[1]
@@ -134,48 +142,56 @@ class SaveInfoDraw:
         """ 按钮返回值 """
         self.save_exist_judge = save_handle.judge_save_file_exist(self.text)
         """ 存档位是否已存在 """
+        self.refusal_reason: str | None = None
+        """ 存档头无法读取时的拒绝原因，可正常读取时为 None """
         save_name = _("空槽位")
         if self.save_exist_judge:
-            save_head = index.head(self.text)
-            game_time: datetime.datetime = save_head["game_time"]
-            save_time: datetime.datetime = save_head["save_time"]
-
-            # 更改月份的输出
-            if game_time.month == 3:
-                month_text = _("春")
-            elif game_time.month == 6:
-                month_text = _("夏")
-            elif game_time.month == 9:
-                month_text = _("秋")
-            else:
-                month_text = _("冬")
-            game_time_text = (
-                _("{year}年{month}月{day}日{hour}点{minute}分")
-            ).format(
-                year=game_time.year,
-                month=month_text,
-                day=game_time.day,
-                hour=game_time.hour,
-                minute=game_time.minute,
-            )
-
-            game_time_text = _("游戏时间:") + game_time_text
-            save_time_text = _("存档时间:") + save_time.strftime(
-                "%Y-%m-%d %H:%M"
-            )
-            save_name = (
-                f"No.{self.text} {save_head['game_verson']} {game_time_text}"
-            )
-            save_name += _(" {0}博士").format(save_head["character_name"])
-            save_name += f" {save_time_text}"
-            # 标记最新存档
             try:
-                last_id = save_handle.get_last_save_id()
-                # 如果是最新存档，则在名字后面加上标记
-                if last_id != "" and str(last_id) == str(self.text):
-                    save_name += _(" (新!)")
-            except Exception:
-                pass
+                save_head = index.summary(self.text)
+            except index.SaveRefused as refused:
+                self.refusal_reason = str(refused)
+                save_name = _("No.{slot} 存档头无法读取").format(slot=self.text)
+            else:
+                game_time: datetime.datetime = save_head["game_time"]
+                save_time: datetime.datetime = save_head["save_time"]
+
+                # 更改月份的输出
+                if game_time.month == 3:
+                    month_text = _("春")
+                elif game_time.month == 6:
+                    month_text = _("夏")
+                elif game_time.month == 9:
+                    month_text = _("秋")
+                else:
+                    month_text = _("冬")
+                game_time_text = (
+                    _("{year}年{month}月{day}日{hour}点{minute}分")
+                ).format(
+                    year=game_time.year,
+                    month=month_text,
+                    day=game_time.day,
+                    hour=game_time.hour,
+                    minute=game_time.minute,
+                )
+
+                game_time_text = _("游戏时间:") + game_time_text
+                save_time_text = _("存档时间:") + save_time.strftime(
+                    "%Y-%m-%d %H:%M"
+                )
+                save_name = (
+                    f"No.{self.text} {save_head['game_verson']}"
+                    f" {game_time_text}"
+                )
+                save_name += _(" {0}博士").format(save_head["character_name"])
+                save_name += f" {save_time_text}"
+                # 标记最新存档
+                try:
+                    last_id = save_handle.get_last_save_id()
+                    # 如果是最新存档，则在名字后面加上标记
+                    if last_id != "" and str(last_id) == str(self.text):
+                        save_name += _(" (新!)")
+                except Exception:
+                    pass
         if is_button:
             if num_button:
                 index_text = text_handle.id_index(button_id)
@@ -272,7 +288,10 @@ class SaveInfoDraw:
                 pass
 
     def load_save(self) -> None:
-        """载入存档"""
+        """
+        经二次确认后载入存档。若存档头已在列表中被拒绝，或读档抛出 index.SaveRefused，
+        则通过 WaitDraw 显示拒绝原因并停留在存档列表。
+        """
         # 进行二次确认
         while 1:
             line_feed.draw()
@@ -294,17 +313,19 @@ class SaveInfoDraw:
                 return
         # 在游戏里读档成功时，读档中止玩家这次选行动，不回到这里。在标题画面读档成功时回到这里，存档列表随之退出
         # 存档被拒绝（index.SaveRefused）时回到这里，显示原因，留在存档列表
-        try:
-            save_handle.input_load_save(str(self.text))
-        except index.SaveRefused as refused:
-            refused_draw = draw.WaitDraw()
-            refused_draw.text = _("\n读档被拒绝：{reason}\n").format(
-                reason=refused
-            )
-            refused_draw.width = self.width
-            refused_draw.draw()
-            return
-        view.back_save_panel = True
+        reason = self.refusal_reason
+        if reason is None:
+            try:
+                save_handle.input_load_save(str(self.text))
+            except index.SaveRefused as refused:
+                reason = str(refused)
+            else:
+                view.back_save_panel = True
+                return
+        refused_draw = draw.WaitDraw()
+        refused_draw.text = _("\n读档被拒绝：{reason}\n").format(reason=reason)
+        refused_draw.width = self.width
+        refused_draw.draw()
 
     def delete_save(self) -> None:
         """删除存档"""

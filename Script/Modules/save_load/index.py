@@ -9,6 +9,8 @@ save_load 的存档索引
 import datetime
 import json
 import os
+import pickle
+from collections.abc import Callable
 from typing import Any
 
 from Script.Modules.save_load import legacy_pickle
@@ -21,6 +23,17 @@ HEAD_FILE = "0"
 """ 旧存档的存档头文件名 """
 CACHE_FILE = "1"
 """ 旧存档的缓存文件名 """
+LEGACY_READ_ERRORS = (
+    OSError,
+    pickle.UnpicklingError,
+    EOFError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    ArithmeticError,
+    RecursionError,
+)
+""" 读取旧存档文件时转译为 SaveRefused 的异常类型集合 """
 
 
 class SaveRefused(RuntimeError):
@@ -62,9 +75,42 @@ def is_json(save_id: str) -> bool:
     return os.path.isfile(file(save_id, SAVE_FILE))
 
 
+def _read_legacy(
+    save_id: str, name: str, reader: Callable[[str], dict[str, Any]]
+) -> dict[str, Any]:
+    """
+    调用旧存档读取器读取槽位内的指定旧文件，将文件读写与反序列化异常转译为 SaveRefused。
+    Keyword arguments:
+    save_id -- 存档id
+    name -- 旧存档文件名
+    reader -- 接收文件路径并返回字典的读取函数
+    Return arguments:
+    dict -- 读取得到的字典
+    """
+    file_path = file(save_id, name)
+    try:
+        return reader(file_path)
+    except LEGACY_READ_ERRORS as exc:
+        raise SaveRefused(
+            f"存档 {save_id} 的旧存档文件 {name} 无法读取"
+        ) from exc
+
+
+def legacy_cache(save_id: str) -> dict[str, Any]:
+    """
+    读取旧存档缓存文件 "1"，读取或反序列化失败时抛 SaveRefused。
+    Keyword arguments:
+    save_id -- 存档id
+    Return arguments:
+    dict -- 旧存档缓存的属性字典
+    """
+    return _read_legacy(save_id, CACHE_FILE, legacy_pickle.cache)
+
+
 def document(save_id: str) -> dict[str, Any]:
     """
-    读取 save.json；不是 UTF-8 JSON、不是 JSON 对象、缺少整型 version 或缺少 dict 类型 head 时抛 SaveRefused
+    读取 save.json；读取失败、不是 UTF-8 JSON、超深或超大整数、不是 JSON 对象、
+    缺少整型 version 或缺少 dict 类型 head 时抛 SaveRefused。
     Keyword arguments:
     save_id -- 存档id
     Return arguments:
@@ -73,7 +119,7 @@ def document(save_id: str) -> dict[str, Any]:
     try:
         with open(file(save_id, SAVE_FILE), encoding="utf-8") as f:
             data = json.load(f)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         data = None
     if (
         not isinstance(data, dict)
@@ -87,14 +133,14 @@ def document(save_id: str) -> dict[str, Any]:
 def head(save_id: str) -> dict[str, Any]:
     """
     读存档头。槽位存在 save.json 时从中读取并解析 game_time 与 save_time（缺失或无效时抛 SaveRefused），
-    否则经 legacy_pickle 读取旧存档文件 "0"
+    否则经 _read_legacy 读取旧存档文件 "0"（失败时抛 SaveRefused）。
     Keyword arguments:
     save_id -- 存档id
     Return arguments:
     dict -- 存档头的数据：游戏版本、游戏时间、博士的名字、存档时间
     """
     if not is_json(save_id):
-        return legacy_pickle.head(file(save_id, HEAD_FILE))
+        return _read_legacy(save_id, HEAD_FILE, legacy_pickle.head)
     from Script.Design import game_time
 
     saved = dict(document(save_id)["head"])
@@ -105,6 +151,27 @@ def head(save_id: str) -> dict[str, Any]:
         saved["save_time"] = datetime.datetime.fromisoformat(saved["save_time"])
     except (KeyError, TypeError, ValueError):
         raise SaveRefused(f"存档 {save_id} 的存档头损坏") from None
+    return saved
+
+
+def summary(save_id: str) -> dict[str, Any]:
+    """
+    读取并校验存档列表展示所需的存档头字段。
+    要求 game_time 与 save_time 为 datetime.datetime，game_verson 与 character_name 为 str，
+    任一字段缺失或类型不符时抛 SaveRefused。
+    Keyword arguments:
+    save_id -- 存档id
+    Return arguments:
+    dict -- 校验通过的存档头字典
+    """
+    saved = head(save_id)
+    if (
+        not isinstance(saved.get("game_time"), datetime.datetime)
+        or not isinstance(saved.get("save_time"), datetime.datetime)
+        or not isinstance(saved.get("game_verson"), str)
+        or not isinstance(saved.get("character_name"), str)
+    ):
+        raise SaveRefused(f"存档 {save_id} 的存档头损坏")
     return saved
 
 
