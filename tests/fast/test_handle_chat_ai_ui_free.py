@@ -53,11 +53,17 @@ log = []
 reply = {"text": "", "chunks": [], "fail": False}
 
 class Out:
+    def __init__(self):
+        self.visible = False
+
     def show(self, text, *, full_width=False):
+        if not full_width and text.strip():
+            self.visible = True
         log.append(["show", text, full_width])
 
-    def line_break(self):
-        log.append(["break"])
+    def finish(self, interruption=""):
+        log.append(["finish", interruption])
+        return self.visible
 
     def flush(self):
         log.append(["flush"])
@@ -286,13 +292,13 @@ class ChatAiUiFreeTest(FastTestCase):
         self.assertEqual(self.trace("di"), ("ok", f"{OPENAI} False"))
 
     def test_streams_show_each_chunk(self) -> None:
-        """验证两套客户端库流式输出逐块刷新并在末尾输出等待换行。"""
+        """验证两套客户端库流式输出逐块刷新并在末尾调用 finish 收尾。"""
         chunks = "show 你 False | flush | flush | show 好  False | flush"
         self.assertEqual(
             self.trace("openai_stream"),
             (
                 "你好",
-                f"{OPENAI} True | {chunks} | show \n False | flush | break",
+                f"{OPENAI} True | {chunks} | show \n False | flush | finish ",
             ),
         )
         self.assertEqual(
@@ -300,7 +306,7 @@ class ChatAiUiFreeTest(FastTestCase):
             (
                 "ab",
                 "genai k-g None | genai.stream gemini-x True | show a False"
-                " | flush | flush | show b False | flush | break",
+                " | flush | flush | show b False | flush | finish ",
             ),
         )
 
@@ -326,12 +332,12 @@ class ChatAiUiFreeTest(FastTestCase):
         )
 
     def test_failure_falls_back_to_original(self) -> None:
-        """验证非流式与流式接口异常时回退原文本且流式异常不触发末尾换行。"""
+        """验证非流式与流式接口异常时回退原文本且流式创建失败不触发 finish。"""
         self.assertEqual(self.case("fail")[0], "(生成失败，使用原文本)原文")
         self.assertEqual(
             self.case("fail_stream")[0], "(生成失败，使用原文本)原文"
         )
-        self.assertNotIn(["break"], self.case("fail_stream")[1])
+        self.assertNotIn(["finish", ""], self.case("fail_stream")[1])
 
     def test_text_cleanup(self) -> None:
         """验证思考标签过滤与翻译模式下保留空格的文本清理规则。"""
@@ -359,14 +365,14 @@ class ChatAiUiFreeTest(FastTestCase):
         self.assertEqual(self.case("direct_bad")[1][-1], ["settle", defaults])
 
     def test_direct_stream_shows_text_part(self) -> None:
-        """验证直接对话流式输出在完整、拆分、延后与行内 text: 标记下按预期显示正文。"""
+        """验证直接对话流式输出在完整、拆分、延后与行内 text: 标记下按预期显示正文并在 settle 前 finish。"""
         log = self.case("direct_stream")[1]
         self.assertEqual(
             self.shown("direct_stream"),
-            ["", "你好", "\n世界", "<think>t</think>尾"],
+            ["你好", "\n世界", "<think>t</think>尾"],
         )
-        self.assertEqual(log[-2], ["break"])
+        self.assertEqual(log[-2], ["finish", ""])
         self.assertEqual(log[-1][1]["text"], "你好\\n世界text:尾")
-        self.assertEqual(self.shown("direct_stream_late"), ["", "晚到"])
+        self.assertEqual(self.shown("direct_stream_late"), ["晚到"])
         self.assertEqual(self.shown("direct_stream_inline"), ["开头", "下一段"])
         self.assertEqual(self.shown("direct_stream_split"), ["末尾"])

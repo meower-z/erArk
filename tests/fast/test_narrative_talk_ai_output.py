@@ -58,19 +58,23 @@ def ops_text(ops: tuple[NarrativeOp, ...]) -> str:
 
 
 class RecordingOutput:
-    """记录 show、line_break 与 flush 调用序列的轻量测试输出对象。"""
+    """记录 show、finish 与 flush 调用序列的轻量测试输出对象。"""
 
     def __init__(self) -> None:
-        """初始化空调用日志列表。"""
+        """初始化空调用日志列表与可见正文标记。"""
         self.log: list[tuple[str, object]] = []
+        self._visible = False
 
     def show(self, text: str, *, full_width: bool = False) -> None:
         """记录单次文本输出调用及其全宽标志。"""
+        if not full_width and text.strip():
+            self._visible = True
         self.log.append(("show", (text, full_width)))
 
-    def line_break(self) -> None:
-        """记录末尾换行调用。"""
-        self.log.append(("break", None))
+    def finish(self, interruption: str = "") -> bool:
+        """记录流式收尾调用并返回是否已提交可见正文。"""
+        self.log.append(("finish", interruption))
+        return self._visible
 
     def flush(self) -> None:
         """记录刷新调用。"""
@@ -110,7 +114,7 @@ class DrawOutputTest(FastTestCase):
     """chat_ai_panel.DrawOutput 首次输出回调、样式与状态标记测试。"""
 
     def test_first_output_gate_style_and_flags(self) -> None:
-        """验证 on_first_output 仅在首次绘制前触发一次，full_width 保持 standard 且不置 streamed。"""
+        """验证 on_first_output 仅在首次输出前触发一次，full_width 保持 standard 且不置 streamed。"""
         log: list[tuple[str, object]] = []
 
         def record_draw(self_draw: draw.NormalDraw) -> None:
@@ -118,9 +122,17 @@ class DrawOutputTest(FastTestCase):
                 ("draw", (self_draw.text, self_draw.style, self_draw.width))
             )
 
+        def record_print(
+            text: str,
+            style: str | tuple[str, ...] = "standard",
+            tooltip: str = "",
+        ) -> None:
+            log.append(("print", (text, style)))
+
         self.enterContext(
             mock.patch.object(draw.NormalDraw, "draw", record_draw)
         )
+        self.enterContext(mock.patch.object(io_init, "era_print", record_print))
         out = chat_ai_panel.DrawOutput(
             base_style="阿米娅",
             on_first_output=lambda: log.append(("prefix", None)),
@@ -133,35 +145,38 @@ class DrawOutputTest(FastTestCase):
         out.show("流式块")
         self.assertTrue(out.emitted)
         self.assertTrue(out.streamed)
-        out.line_break()
+        self.assertTrue(out.finish())
         self.assertEqual(
             log,
             [
                 ("prefix", None),
                 ("draw", ("提示", "standard", chat_ai_panel.window_width)),
-                ("draw", ("流式块", "阿米娅", 0)),
-                ("draw", (" \n", "standard", 0)),
+                ("print", ("流式块", "阿米娅")),
+                ("print", (" \n", "standard")),
             ],
         )
 
-    def test_line_break_triggers_first_output_gate_once(self) -> None:
-        """验证未调用 show 时首次调用 line_break 也会先触发一次 on_first_output。"""
+    def test_finish_without_visible_body_leaves_prefix_pending(self) -> None:
+        """验证未输出可见正文时调用 finish 不触发 on_first_output 且返回 False。"""
         fired: list[str] = []
         self.enterContext(
             mock.patch.object(
-                draw.NormalDraw,
-                "draw",
-                lambda self_draw: fired.append(f"draw:{self_draw.text}"),
+                io_init,
+                "era_print",
+                lambda text, style="standard", tooltip="": fired.append(
+                    f"print:{text}"
+                ),
             )
         )
         out = chat_ai_panel.DrawOutput(
             on_first_output=lambda: fired.append("prefix")
         )
-        out.line_break()
-        out.line_break()
-        self.assertTrue(out.emitted)
+        out.show("<bold>   </bold>")
+        self.assertFalse(out.finish("\n(流式生成中断)"))
+        self.assertFalse(out.finish())
+        self.assertFalse(out.emitted)
         self.assertFalse(out.streamed)
-        self.assertEqual(fired, ["prefix", "draw: \n", "draw: \n"])
+        self.assertEqual(fired, [])
 
 
 class ProcessStreamResponseTest(FastTestCase):
@@ -182,7 +197,7 @@ class ProcessStreamResponseTest(FastTestCase):
             ),
             "甲\\ 乙 丙\n丁\n尾\\",
         )
-        self.assertEqual(out.log[-1], ("break", None))
+        self.assertEqual(out.log[-1], ("finish", ""))
 
     def test_leading_whitespace_chunk_parity(self) -> None:
         """验证首块纯空白与后续可见文本拆分和合块输出一致。"""
@@ -208,34 +223,53 @@ class ProcessStreamResponseTest(FastTestCase):
         )
 
     def test_empty_and_whitespace_only_stream_returns_empty(self) -> None:
-        """验证空流与纯空白流不调用 show 与 line_break，并返回空字符串以便回退原文。"""
+        """验证空流与纯空白流经 DrawOutput 处理时不发射任何文本且返回空字符串以便回退原文。"""
+        printed: list[str] = []
+
+        def record_print(
+            text: str,
+            style: str | tuple[str, ...] = "standard",
+            tooltip: str = "",
+        ) -> None:
+            printed.append(text)
+
         for chunks in ([], [None, ""], ["   ", "\n"]):
             with self.subTest(chunks=chunks):
-                out = RecordingOutput()
-                result = handle_chat_ai.process_stream_response(
-                    chunks, False, lambda c: c, out
-                )
+                printed.clear()
+                with mock.patch.object(io_init, "era_print", record_print):
+                    out = chat_ai_panel.DrawOutput()
+                    result = handle_chat_ai.process_stream_response(
+                        chunks, False, lambda c: c, out
+                    )
                 self.assertEqual(result, "")
-                self.assertEqual(
-                    [item for item in out.log if item[0] != "flush"], []
-                )
+                self.assertEqual(printed, [])
+                self.assertFalse(out.emitted)
+                self.assertFalse(out.streamed)
 
     def test_exception_before_visible_token_returns_empty(self) -> None:
-        """验证未输出可见片段前发生异常时不输出中断提示或换行，返回空字符串以回退原文。"""
+        """验证未输出可见片段前发生异常时不输出中断提示或间隔，返回空字符串以回退原文。"""
 
         def broken() -> Iterator[str]:
             yield "   "
             raise RuntimeError("boom")
 
-        out = RecordingOutput()
-        result = handle_chat_ai.process_stream_response(
-            broken(), False, lambda c: c, out
-        )
+        printed: list[str] = []
+        with mock.patch.object(
+            io_init,
+            "era_print",
+            lambda text, style="standard", tooltip="": printed.append(text),
+        ):
+            out = chat_ai_panel.DrawOutput()
+            result = handle_chat_ai.process_stream_response(
+                broken(), False, lambda c: c, out
+            )
         self.assertEqual(result, "")
-        self.assertEqual([item for item in out.log if item[0] != "flush"], [])
+        self.assertEqual(printed, [])
+        self.assertFalse(out.emitted)
+        self.assertFalse(out.streamed)
 
     def test_mid_stream_exception_shows_interrupted_notice(self) -> None:
-        """验证已有可见输出后流式中断时输出中断提示与换行，并返回已生成片段。"""
+        """验证已有可见输出后流式中断时通过 finish 传入中断提示，并返回已生成片段。"""
 
         def broken() -> Iterator[str]:
             yield "前半段"
@@ -250,8 +284,7 @@ class ProcessStreamResponseTest(FastTestCase):
             [item for item in out.log if item[0] != "flush"],
             [
                 ("show", ("前半段", False)),
-                ("show", ("\n(流式生成中断)", False)),
-                ("break", None),
+                ("finish", "\n(流式生成中断)"),
             ],
         )
 

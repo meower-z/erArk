@@ -9,8 +9,17 @@
 import importlib
 import subprocess
 import sys
+from unittest import mock
 
-from Script.Core import rich_text
+from Script.Core import io_init, rich_text
+from Script.Modules.tk_ui import narrative_callbacks
+from Script.Protocol import (
+    NarrativeChunk,
+    ScriptedUiPort,
+    TextOp,
+    default_first_option,
+)
+from Script.Protocol.narrative_payloads import RichText
 from Script.UI.Moudle import draw, panel
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT
@@ -109,6 +118,40 @@ class RichTextCoreBehaviorTest(FastTestCase):
             rich_text.get_rich_text_print("a\\nb", "standard"),
             ["standard", "standard", "standard"],
         )
+
+    def test_malformed_angle_brackets_and_length_invariant(self) -> None:
+        """验证空尖括号与非法尖括号保持字面输出、未知标签沿用剥离语义且长度不变量恒成立。"""
+        literal_cases = (
+            "<>",
+            "A <> B",
+            "a < b",
+            "a < b > c",
+            "<a<b>c>",
+            "<bold",
+        )
+        for sample in literal_cases:
+            with self.subTest(sample=sample):
+                plain = rich_text.remove_rich_cache(sample)
+                styles = rich_text.get_rich_text_print(sample, "standard")
+                self.assertEqual(plain, sample)
+                self.assertEqual(styles, ["standard"] * len(sample))
+                self.assertEqual(len(plain), len(styles))
+
+        mixed = "<><bold>hi</bold>"
+        self.assertEqual(rich_text.remove_rich_cache(mixed), "<>hi")
+        self.assertEqual(
+            rich_text.get_rich_text_print(mixed, "standard"),
+            ["standard", "standard", "standard_bold", "standard_bold"],
+        )
+        self.assertEqual(rich_text.remove_rich_cache("<unknown>hi"), "hi")
+        self.assertEqual(
+            rich_text.get_rich_text_print("<unknown>hi", "standard"),
+            ["standard", "standard"],
+        )
+        self.assertEqual(rich_text.remove_rich_cache("<red>"), "")
+        self.assertEqual(rich_text.get_rich_text_print("<red>", "standard"), [])
+        self.assertEqual(rich_text.remove_rich_cache(""), "")
+        self.assertEqual(rich_text.get_rich_text_print("", "standard"), [])
 
     def test_character_state_and_unconscious_colors(self) -> None:
         """验证角色状态颜色与无意识状态颜色在各分支返回预期样式名。"""
@@ -213,3 +256,74 @@ class RichTextDrawBuilderTest(FastTestCase):
             ],
         )
         self.assertEqual(filled_panel.width, 5)
+
+    def test_draw_list_and_narrative_adapter_handle_empty_and_malformed_tags(
+        self,
+    ) -> None:
+        """验证绘制列表与真实叙事适配器处理 <>、非法尖括号、<red> 与空串时不抛 IndexError。"""
+        rich_text_draw = _load_rich_text_draw()
+        self.assertEqual(rich_text_draw.get_rich_text_draw_list(""), [])
+        red_only = rich_text_draw.get_rich_text_draw_list("<red>")
+        self.assertEqual(
+            [(item.text, item.style) for item in red_only], [("\n", "red")]
+        )
+        mixed = rich_text_draw.get_rich_text_draw_list("<><bold>hi</bold>")
+        self.assertEqual(
+            [(item.text, item.style) for item in mixed],
+            [("<>", "standard"), ("hi", "standard_bold"), ("\n", "standard")],
+        )
+
+        port = ScriptedUiPort(default_first_option(), session_id="s")
+        self.enterContext(mock.patch.object(io_init, "_port", port))
+        samples = (
+            "<>",
+            "A <> B",
+            "a < b",
+            "a < b > c",
+            "<a<b>c>",
+            "<bold",
+            "<><bold>hi</bold>",
+            "<unknown>hi",
+            "<red>",
+        )
+        for sample in samples:
+            with self.subTest(sample=sample):
+                port.events.clear()
+                narrative_callbacks.emit_narrative_pieces(
+                    (RichText(sample, base_style="standard"),)
+                )
+                port.flush()
+                ops = tuple(
+                    op
+                    for ev in port.events
+                    if isinstance(ev, NarrativeChunk)
+                    for op in ev.ops
+                    if isinstance(op, TextOp)
+                )
+                if sample == "<red>":
+                    self.assertEqual(ops, (TextOp("\n", ("red",)),))
+                elif sample == "<><bold>hi</bold>":
+                    self.assertEqual(
+                        ops,
+                        (
+                            TextOp("<>", ("standard",)),
+                            TextOp("hi", ("standard_bold",)),
+                            TextOp("\n", ("standard",)),
+                        ),
+                    )
+                elif sample == "<unknown>hi":
+                    self.assertEqual(
+                        ops,
+                        (
+                            TextOp("hi", ("standard",)),
+                            TextOp("\n", ("standard",)),
+                        ),
+                    )
+                else:
+                    self.assertEqual(
+                        ops,
+                        (
+                            TextOp(sample, ("standard",)),
+                            TextOp("\n", ("standard",)),
+                        ),
+                    )

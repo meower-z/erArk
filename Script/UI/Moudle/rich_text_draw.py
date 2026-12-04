@@ -45,30 +45,22 @@ def get_rich_text_draw_list(
         now_text += "\n"
     now_style_list = get_rich_text_print(now_text, base_style)
     new_x_list = remove_rich_cache(now_text)
-    while len(new_x_list) > 0:
-        if new_x_list[0] == "\n":
+    for ch, style in zip(new_x_list, now_style_list, strict=True):
+        if ch == "\n":
             lf_draw = draw.NormalDraw()
             lf_draw.text = "\n"
-            lf_draw.style = now_style_list[0]
+            lf_draw.style = style
             rich_text_draw_list.append(lf_draw)
-            now_style_list = now_style_list[1:]
-            new_x_list = new_x_list[1:]
             continue
-
-        now_rich_draw = draw.NormalDraw()
-        now_rich_draw.text = new_x_list[0]
-        now_rich_draw.style = now_style_list[0]
-        now_style_list = now_style_list[1:]
-        new_x_list = new_x_list[1:]
-
-        while (
-            len(new_x_list) > 0
-            and now_style_list[0] == now_rich_draw.style
-            and new_x_list[0] != "\n"
+        if (
+            rich_text_draw_list
+            and rich_text_draw_list[-1].text != "\n"
+            and rich_text_draw_list[-1].style == style
         ):
-            now_rich_draw.text += new_x_list[0]
-            now_style_list = now_style_list[1:]
-            new_x_list = new_x_list[1:]
-
-        rich_text_draw_list.append(now_rich_draw)
+            rich_text_draw_list[-1].text += ch
+        else:
+            now_rich_draw = draw.NormalDraw()
+            now_rich_draw.text = ch
+            now_rich_draw.style = style
+            rich_text_draw_list.append(now_rich_draw)
     return rich_text_draw_list

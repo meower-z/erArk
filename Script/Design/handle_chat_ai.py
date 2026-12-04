@@ -52,11 +52,13 @@ class ChatAiOutput(Protocol):
         None -- 无返回值
         """
 
-    def line_break(self) -> None:
+    def finish(self, interruption: str = "") -> bool:
         """
-        在流式文本末尾输出一次换行。
+        结束流式输出，刷出待定字面文本并在已有可见正文时输出可选中断提示与间隔。
+        Keyword arguments:
+        interruption -- str，流式异常中断时追加的纯文本提示，默认为空字符串
         Return arguments:
-        None -- 无返回值
+        bool -- 本次流式输出是否已提交可见正文
         """
 
     def flush(self) -> None:
@@ -938,81 +940,68 @@ def process_stream_response(
     output: ChatAiOutput,
 ) -> str:
     """
-    遍历流式响应并通过 output 逐段显示文本，结束时输出换行并返回完整原文。
+    遍历流式响应并通过 output 逐段显示文本，结束时由 output.finish 收尾并返回完整原文。
     运行 mypy 的环境未安装两个客户端库，因此 stream 与片段参数标注为 Any。
     Keyword arguments:
     stream -- Iterable[Any]，流式响应对象迭代器
-    direct_mode -- bool，为真时等待 text: 标记后再显示正文
+    direct_mode -- bool，为真时等待 text: 标记后再显示正文并抑制重复标记
     extractor -- Callable[[Any], str | None]，从单个片段取出文本的函数
     output -- ChatAiOutput，流式输出与刷新的接口对象
     Return arguments:
-    str -- 拼接后的完整原始返回文本
+    str -- 拼接后的完整原始返回文本；非直接对话模式下无可见输出时返回空字符串
     """
+    marker = "text:"
+    ai_generate_text, marker_carry = "", ""
+    text_started, pending_slash, interrupted = not direct_mode, False, False
 
-    ai_generate_text, last_text, pending_ws = "", "", ""
-    text_started, shown_any, pending_slash = not direct_mode, False, False
+    def emit_decoded(piece: str) -> None:
+        nonlocal pending_slash
+        if not piece:
+            return
+        if pending_slash:
+            piece, pending_slash = "\\" + piece, False
+        if piece.endswith("\\"):
+            piece, pending_slash = piece[:-1], True
+        decoded = piece.replace("\\n", "\n")
+        if decoded:
+            output.show(decoded)
+
     try:
         for chunk in output.flushing(stream):
             chunk_text: str | None = extractor(chunk)
             if not chunk_text:
                 continue
             ai_generate_text += chunk_text
+            if not text_started:
+                buf = marker_carry + chunk_text
+                idx = buf.find(marker)
+                if idx == -1:
+                    marker_carry = buf[-(len(marker) - 1) :]
+                    continue
+                text_started, marker_carry = True, ""
+                chunk_text = buf[idx + len(marker) :]
             if direct_mode:
-                if chunk_text[-1] == "\\":
-                    chunk_text, last_text = chunk_text[:-1], "\\"
-                if "text:" in chunk_text and not text_started:
-                    text_started = True
-                    output.show(
-                        chunk_text.split("text:", 1)[1].replace("\\n", "\n")
-                    )
-                elif chunk_text.strip() == "text" and not text_started:
-                    last_text = "text"
-                elif last_text and chunk_text.strip() == ":":
-                    last_text, text_started = "", True
-                    output.show(
-                        chunk_text.split(":", 1)[1].replace("\\n", "\n")
-                    )
-                elif text_started:
-                    chunk_text = chunk_text.replace("\\n", "\n")
-                    if last_text == "\\" and chunk_text.startswith("n"):
-                        chunk_text, last_text = (
-                            chunk_text.replace("n", "\n"),
-                            "",
-                        )
-                    output.show(chunk_text.replace("text:", ""))
-            else:
-                if pending_slash:
-                    chunk_text, pending_slash = "\\" + chunk_text, False
-                if chunk_text.endswith("\\"):
-                    chunk_text, pending_slash = chunk_text[:-1], True
-                piece = chunk_text.replace("\\n", "\n")
-                if not piece:
-                    continue
-                if not shown_any and not piece.strip():
-                    pending_ws += piece
-                    continue
-                if not shown_any:
-                    shown_any, piece, pending_ws = True, pending_ws + piece, ""
-                output.show(piece)
+                buf = (marker_carry + chunk_text).replace(marker, "")
+                marker_carry = ""
+                for size in range(min(len(buf), len(marker) - 1), 0, -1):
+                    if marker.startswith(buf[-size:]):
+                        marker_carry, buf = buf[-size:], buf[:-size]
+                        break
+                chunk_text = buf
+            emit_decoded(chunk_text)
     except Exception as e:
+        interrupted = True
         print(f"处理流式响应出错: {e}", flush=True)
-        if not direct_mode:
-            if shown_any:
-                if pending_slash:
-                    output.show("\\")
-                output.show("\n" + _("(流式生成中断)"))
-                output.line_break()
-            return ai_generate_text if shown_any else ""
-    if direct_mode:
-        if not text_started and "text:" in ai_generate_text:
-            output.show(
-                ai_generate_text.split("text:", 1)[1].replace("\\n", "\n")
-            )
-    else:
+
+    if text_started:
+        if direct_mode and marker_carry:
+            emit_decoded(marker_carry)
         if pending_slash:
-            shown_any = True
-            output.show(pending_ws + "\\")
-        if not shown_any:
-            return ""
-    output.line_break()
+            output.show("\\")
+    interruption = (
+        "\n" + _("(流式生成中断)") if interrupted and not direct_mode else ""
+    )
+    committed = output.finish(interruption)
+    if not direct_mode and not committed:
+        return ""
     return ai_generate_text

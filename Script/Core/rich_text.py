@@ -1,205 +1,284 @@
-"""富文本标签解析、标签清除与角色状态颜色映射"""
+"""富文本标签解析、增量流式解析、标签清除与角色状态颜色映射"""
+
+import functools
+from collections.abc import Iterator
 
 from Script.Config import game_config
+
+type RichStyle = str | tuple[str, ...]
+
+MODIFIER_NAMES: frozenset[str] = frozenset({"bold", "underline", "italic"})
+"""支持的富文本字形修饰符名称集合"""
+
+MODIFIER_ORDER: tuple[str, ...] = ("bold", "underline", "italic")
+"""修饰符拼接顺序，与 Script/Core/io_style.py 注册顺序保持一致"""
+
+
+def _normalize_escaped_newlines(text: str) -> str:
+    if "\\n" in text:
+        return text.replace("\\n", "\n")
+    return text
+
+
+def _is_batch_markup_tag(
+    raw_tag: str, style_names: frozenset[str] | None = None
+) -> bool:
+    name = raw_tag[1:] if raw_tag.startswith("/") else raw_tag
+    if not name:
+        return False
+    if style_names is not None and name in style_names:
+        return True
+    if "<" in name or "/" in name:
+        return False
+    return not any(ch.isspace() for ch in name)
+
+
+def _tokenize_batch(text: str) -> Iterator[tuple[bool, str]]:
+    normalized = _normalize_escaped_newlines(text)
+    if "<" not in normalized:
+        if normalized:
+            yield (False, normalized)
+        return
+    style_names = frozenset(game_config.config_font_data.keys())
+    i = 0
+    length = len(normalized)
+    literal_start = 0
+    while i < length:
+        lt = normalized.find("<", i)
+        if lt == -1:
+            break
+        gt = normalized.find(">", lt + 1)
+        if gt == -1:
+            break
+        raw_tag = normalized[lt + 1 : gt]
+        if _is_batch_markup_tag(raw_tag, style_names):
+            if lt > literal_start:
+                yield (False, normalized[literal_start:lt])
+            yield (True, raw_tag)
+            i = gt + 1
+            literal_start = i
+        else:
+            i = gt + 1
+    if literal_start < length:
+        yield (False, normalized[literal_start:])
+
+
+class _StyleReducer:
+    """维护富文本基础样式栈与修饰符栈，并按注册表解析当前有效样式。"""
+
+    def __init__(
+        self,
+        default_style: str,
+        style_names: frozenset[str] | None = None,
+    ) -> None:
+        self._style_names = (
+            frozenset(game_config.config_font_data.keys())
+            if style_names is None
+            else style_names
+        )
+        self._base_stack: list[str] = [default_style]
+        self._modifier_stack: list[set[str]] = [set()]
+
+    def apply_tag(self, tag: str) -> bool:
+        if tag.startswith("/"):
+            name = tag[1:]
+            if name in self._style_names:
+                if len(self._base_stack) > 1:
+                    self._base_stack.pop()
+                return True
+            if name in MODIFIER_NAMES:
+                if len(self._modifier_stack) > 1:
+                    self._modifier_stack.pop()
+                return True
+            return False
+        if tag in self._style_names:
+            self._base_stack.append(tag)
+            return True
+        if tag in MODIFIER_NAMES:
+            new_set = set(self._modifier_stack[-1])
+            new_set.add(tag)
+            self._modifier_stack.append(new_set)
+            return True
+        return False
+
+    def current_style(self) -> RichStyle:
+        current_base = self._base_stack[-1]
+        current_mods = self._modifier_stack[-1]
+        if not current_mods:
+            return current_base
+        combo_parts = [m for m in MODIFIER_ORDER if m in current_mods]
+        if current_base in self._style_names:
+            return current_base + "_" + "_".join(combo_parts)
+        return (current_base, *combo_parts)
+
+
+@functools.lru_cache(maxsize=8)
+def _registered_tag_tables(
+    style_names: frozenset[str],
+) -> tuple[frozenset[str], frozenset[str]]:
+    tags: set[str] = set()
+    prefixes: set[str] = set()
+    for name in style_names | MODIFIER_NAMES:
+        if not name or "<" in name or ">" in name:
+            continue
+        for tag in (f"<{name}>", f"</{name}>"):
+            tags.add(tag)
+            for end in range(1, len(tag)):
+                prefixes.add(tag[:end])
+    return frozenset(tags), frozenset(prefixes)
+
+
+def _append_run(
+    runs: list[tuple[str, RichStyle]], text: str, style: RichStyle
+) -> None:
+    if not text:
+        return
+    if runs and runs[-1][1] == style:
+        runs[-1] = (runs[-1][0] + text, style)
+    else:
+        runs.append((text, style))
+
+
+class IncrementalRichTextParser:
+    """面向流式输出的增量富文本解析器，复用核心样式栈并保证任意分块切分结果一致。"""
+
+    def __init__(self, base_style: str = "standard") -> None:
+        """
+        初始化增量富文本解析器。
+        Keyword arguments:
+        base_style -- str，默认基础样式名，默认为 "standard"
+        Return arguments:
+        None -- 无返回值
+        """
+        style_names = frozenset(game_config.config_font_data.keys())
+        self._registered_tags, self._tag_prefixes = _registered_tag_tables(
+            style_names
+        )
+        self._reducer = _StyleReducer(base_style, style_names)
+        self._buffer = ""
+
+    def feed(self, chunk: str) -> list[tuple[str, RichStyle]]:
+        """
+        接收一段流式文本并立即产出已确定样式的片段列表，仅在末尾保留已注册标签的真前缀缓冲。
+        Keyword arguments:
+        chunk -- str，新到达的文本片段
+        Return arguments:
+        list[tuple[str, RichStyle]] -- 已确定样式的 (文本, 样式) 片段列表
+        """
+        if not chunk:
+            return []
+        data = self._buffer + chunk
+        self._buffer = ""
+        runs: list[tuple[str, RichStyle]] = []
+        i = 0
+        length = len(data)
+        while i < length:
+            lt = data.find("<", i)
+            if lt == -1:
+                _append_run(runs, data[i:], self._reducer.current_style())
+                break
+            if lt > i:
+                _append_run(runs, data[i:lt], self._reducer.current_style())
+                i = lt
+            end = i + 1
+            matched_tag: str | None = None
+            while end <= length:
+                candidate = data[i:end]
+                if candidate in self._registered_tags:
+                    matched_tag = candidate
+                    break
+                if candidate in self._tag_prefixes:
+                    if end == length:
+                        self._buffer = candidate
+                        return runs
+                    end += 1
+                else:
+                    break
+            if matched_tag is not None:
+                self._reducer.apply_tag(matched_tag[1:-1])
+                i = end
+            else:
+                _append_run(runs, "<", self._reducer.current_style())
+                i += 1
+        return runs
+
+    def finish(self) -> list[tuple[str, RichStyle]]:
+        """
+        结束流式输入，将残留的未完成标签前缀按当前样式作为字面文本刷出。
+        Return arguments:
+        list[tuple[str, RichStyle]] -- 剩余字面文本对应的 (文本, 样式) 片段列表
+        """
+        if not self._buffer:
+            return []
+        leftover = self._buffer
+        self._buffer = ""
+        return [(leftover, self._reducer.current_style())]
 
 
 def get_rich_text_print(text_message: str, default_style: str) -> list:
     """
-    获取文本的富文本样式列表
+    获取文本的富文本样式列表，与 remove_rich_cache 共享同一词法切分结果。
     Keyword arguments:
-    text_message -- 原始文本
-    default_style -- 无富文本样式时的默认样式
+    text_message -- str，原始文本
+    default_style -- str，无富文本样式时的默认样式
+    Return arguments:
+    list -- 与清除标签后文本等长的逐字符样式列表
     """
-    # 解析富文本标签并为每个字符返回其最终要使用的样式。
-    # 支持两类标签：
-    # 1) 颜色/样式标签：这些由 data/csv/FontConfig.csv 中的名字提供，例如 <green>...</green>
-    # 2) 字体修饰符：固定支持的三个标识符 <bold>, <underline>, <italic>，可嵌套/组合使用
-    #
-    # 返回值为一个与原始文本等长的列表，每个元素是一个样式描述：
-    # - 若只有基础样式（颜色）则为字符串，例如 "standard"；
-    # - 若包含修饰符则为元组，例如 ("green", "bold", "italic")，以便在 tkinter 层
-    #   将多个 tag 一起应用（Text.insert 接受一个样式元组）。
-
-    # 把字符串形式的换行符 "\\n" 转为真实换行，保持解析与 remove_rich_cache 一致
-    if "\\n" in text_message:
-        text_message = text_message.replace("\\n", "\n")
-
-    # 可用的基础样式名集合（颜色/字体样式）
-    style_name_set = set(game_config.config_font_data.keys())
-    # 固定的修饰符集合
-    modifier_names = {"bold", "underline", "italic"}
-    # 修饰符拼接顺序必须与 Script/Core/io_init.py 中注册组合的顺序一致
-    modifier_order = ["bold", "underline", "italic"]
-
-    # 快速判断：如果文本中不包含任何 "<" 则直接返回默认样式列表
-    if "<" not in text_message:
-        return [default_style] * len(text_message)
-
-    style_list: list = []
-
-    # 使用两个栈来维护当前打开的样式：基础样式栈和修饰符栈。
-    # 初始为默认样式与空修饰符集合
-    base_stack = [default_style]
-    modifier_stack: list[set[str]] = [set()]
-
-    i = 0
-    L = len(text_message)
-    while i < L:
-        ch = text_message[i]
-        if ch == "<":
-            # 尝试找到匹配的 '>'，若未找到则把 '<' 当作普通字符处理
-            j = text_message.find(">", i)
-            if j == -1:
-                # 没有闭合，作为普通字符输出当前样式
-                current_base = base_stack[-1]
-                current_mods = modifier_stack[-1]
-                if current_mods:
-                    # 生成复合样式名，例如 base_bold_italic
-                    # 若基础样式是默认（standard）且未在 config 中声明，则仍返回元组以保持兼容性
-                    if current_base in game_config.config_font_data:
-                        combo_parts = [
-                            m for m in modifier_order if m in current_mods
-                        ]
-                        combo_name = current_base + "_" + "_".join(combo_parts)
-                        style_list.append(combo_name)
-                    else:
-                        style_list.append(
-                            tuple(
-                                [current_base]
-                                + [
-                                    m
-                                    for m in modifier_order
-                                    if m in current_mods
-                                ]
-                            )
-                        )
-                else:
-                    style_list.append(current_base)
-                i += 1
-                continue
-
-            tag = text_message[i + 1 : j]
-            # 调试打印：解析到的标签以及当前栈顶信息
-            # print(f"[RICH_PARSE] pos={i} tag={tag!r} base_stack={base_stack} modifier_stack_top={modifier_stack[-1]}")
-            # 结束标签
-            if tag.startswith("/"):
-                name = tag[1:]
-                if name in style_name_set:
-                    # 结束基础样式：弹出一个基础样式（如果栈长度大于1）
-                    if len(base_stack) > 1:
-                        base_stack.pop()
-                elif name in modifier_names:
-                    # 结束修饰符：弹出修饰符快照（如果栈长度大于1）
-                    if len(modifier_stack) > 1:
-                        modifier_stack.pop()
-                # 忽略未知结束标签
-            else:
-                # 开始标签
-                if tag in style_name_set:
-                    base_stack.append(tag)
-                elif tag in modifier_names:
-                    # 推入新的修饰符集合（基于当前集合加上新修饰符）
-                    new_set = set(modifier_stack[-1])
-                    new_set.add(tag)
-                    modifier_stack.append(new_set)
-                else:
-                    # 未知标签：忽略（不改变栈）
-                    pass
-
-            # 跳过整个标签
-            i = j + 1
-            continue
-
-        # 普通字符，记录当前样式
-        current_base = base_stack[-1]
-        current_mods = modifier_stack[-1]
-        # ch 是当前字符
-        ch = text_message[i]
-        if current_mods:
-            # 优先使用与注册一致的复合样式名（按 modifier_order 顺序拼接）
-            if current_base in game_config.config_font_data:
-                combo_parts = [m for m in modifier_order if m in current_mods]
-                combo_name = current_base + "_" + "_".join(combo_parts)
-                # 打印将要 append 的复合样式名
-                # print(f"[RICH_STYLE_APPEND] char={ch!r} -> {combo_name!r} (base={current_base}, mods={combo_parts})")
-                style_list.append(combo_name)
-            else:
-                app = tuple(
-                    [current_base]
-                    + [m for m in modifier_order if m in current_mods]
-                )
-                # print(f"[RICH_STYLE_APPEND] char={ch!r} -> tuple {app!r}")
-                style_list.append(app)
+    reducer = _StyleReducer(default_style)
+    style_list: list[RichStyle] = []
+    for is_markup, value in _tokenize_batch(text_message):
+        if is_markup:
+            reducer.apply_tag(value)
         else:
-            # print(f"[RICH_STYLE_APPEND] char={ch!r} -> base {current_base!r}")
-            style_list.append(current_base)
-        i += 1
-
+            style_list.extend([reducer.current_style()] * len(value))
     return style_list
 
 
 def remove_rich_cache(string: str) -> str:
     """
-    移除文本中的富文本标签
+    移除文本中的合法富文本标签，与 get_rich_text_print 共享同一词法切分结果。
     Keyword arguments:
-    string -- 原始文本
+    string -- str，原始文本
+    Return arguments:
+    str -- 清除标签并展开转义换行后的纯文本
     """
-    # 使用正则一次性移除所有形式的 <...> 标签，避免遗漏未在 config 注册的自定义标签
-    import re
-
-    # 首先把文本中以两个字符表示的换行 '\n' 转回真实换行，
-    # 同时保留字符串中真正的换行符不被影响。
-    string = string.replace("\\n", "\n")
-
-    # 匹配形如 <tag> 或 </tag> 或 <tag attr=".."> 之类的标签
-    cleaned = re.sub(r"<[^>]+>", "", string)
-    return cleaned
+    return "".join(
+        value for is_markup, value in _tokenize_batch(string) if not is_markup
+    )
 
 
 def get_chara_state_rich_color(state_id: int) -> str:
     """
     获取角色状态的富文本颜色
     Keyword arguments:
-        state_id -- 状态ID
-    Returns:
-        str: 状态对应的颜色名称
+    state_id -- int，状态ID
+    Return arguments:
+    str -- 状态对应的颜色名称
     """
     now_status_data = game_config.config_character_state[state_id]
-    color_text = "standard"
-    # 快感
     if now_status_data.type == 0:
-        color_text = "persian_pink"
-    # 欲情、快乐
-    elif state_id in {12, 13}:
-        color_text = "rose_pink"
-    # 先导、屈服、羞耻
-    elif state_id in {14, 15, 16}:
-        color_text = "deep_pink"
-    # 苦痛
-    elif state_id == 17:
-        color_text = "crimson"
-    # 负面的苦痛恐怖抑郁反感
-    elif state_id in {18, 19, 20}:
-        color_text = "slate_blue"
-    # 其他
-    else:
-        color_text = "pale_cerulean"
-    return color_text
+        return "persian_pink"
+    if state_id in {12, 13}:
+        return "rose_pink"
+    if state_id in {14, 15, 16}:
+        return "deep_pink"
+    if state_id == 17:
+        return "crimson"
+    if state_id in {18, 19, 20}:
+        return "slate_blue"
+    return "pale_cerulean"
 
 
 def get_chara_unconscious_rich_color(unconscious_flag: int) -> str:
     """
     获取角色无意识状态的富文本颜色
     Keyword arguments:
-        unconscious_flag -- 无意识状态标志
-    Returns:
-        str: 无意识状态对应的颜色名称
+    unconscious_flag -- int，无意识状态标志
+    Return arguments:
+    str -- 无意识状态对应的颜色名称
     """
-    color_text = "standard"
-    # 睡眠
     if unconscious_flag == 1:
-        color_text = "little_dark_slate_blue"
-    # 时停
-    elif unconscious_flag == 3:
-        color_text = "light_sky_blue"
-    return color_text
+        return "little_dark_slate_blue"
+    if unconscious_flag == 3:
+        return "light_sky_blue"
+    return "standard"
