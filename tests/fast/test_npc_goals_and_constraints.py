@@ -286,6 +286,131 @@ class NpcConstraintsAndReactionsTest(FastTestCase):
         assert remaining is not None
         self.assertEqual(remaining[1]["minutes"], 30)
 
+    def test_wait_hold_cannot_clobber_higher_constraints_or_interrupt(
+        self,
+    ) -> None:
+        """低优先级 WAIT_HOLD 不得覆写任何更高优先级约束，被拒时也不暂存额外打断。"""
+        higher_cases = (
+            (
+                npc_constraints.GROUP_SEX_TIRED_EXIT,
+                lambda: npc_constraints.request_group_sex_tired_exit(
+                    AMIYA, 2, interrupt=False
+                ),
+            ),
+            (
+                npc_constraints.H_EXIT,
+                lambda: npc_constraints.request_h_exit(AMIYA, interrupt=False),
+            ),
+            (
+                npc_constraints.WAKE_BY_NOISE,
+                lambda: npc_constraints.request_wake_by_noise(
+                    AMIYA, 0, interrupt=False
+                ),
+            ),
+            (
+                npc_constraints.DISCOVERY_REACTION,
+                lambda: npc_constraints.request_discovery_reaction(
+                    AMIYA,
+                    constant.Behavior.SEE_H_AND_INTERRUPT,
+                    3,
+                    interrupt=False,
+                ),
+            ),
+            (
+                npc_constraints.DISCOVERY_CHECK,
+                lambda: npc_constraints.request_discovery_check(
+                    AMIYA, interrupt=False
+                ),
+            ),
+            (
+                npc_constraints.CLASS_PULL,
+                lambda: npc_constraints.request_class_pull(
+                    AMIYA, 45, interrupt=False
+                ),
+            ),
+            (
+                npc_constraints.GROUP_SEX_JOIN,
+                lambda: npc_constraints.request_group_sex_join(
+                    AMIYA, 5, interrupt=False
+                ),
+            ),
+            (
+                npc_constraints.WARDEN_ASSIST,
+                lambda: npc_constraints.request_warden_assist(
+                    AMIYA,
+                    constant.Behavior.KISS_H,
+                    6,
+                    KALTSIT,
+                    interrupt=False,
+                ),
+            ),
+        )
+        for expected_kind, setup_fn in higher_cases:
+            with self.subTest(existing=expected_kind):
+                with working.based_on(core.state()):
+                    setup_fn()
+                    npc_constraints.hold_wait(AMIYA, 10, interrupt=True)
+                    self.assertEqual(
+                        npc_constraints.kind_of(AMIYA), expected_kind
+                    )
+                    self.assertEqual(working.pending_interrupts(), ())
+
+    def test_constraint_precedence_upgrades_and_same_kind_refreshes(
+        self,
+    ) -> None:
+        """同级与高优先级约束允许覆写并刷新，低优先级被拒且清空后可重新写入。"""
+        with working.based_on(core.state()):
+            npc_constraints.hold_wait(AMIYA, 5, interrupt=False)
+            npc_constraints.hold_wait(AMIYA, 10, interrupt=False)
+            act = npc_reactions.action_for(AMIYA)
+            assert act is not None
+            self.assertEqual(act.duration, 10)
+
+            npc_constraints.request_discovery_check(AMIYA, interrupt=False)
+            self.assertEqual(
+                npc_constraints.kind_of(AMIYA), npc_constraints.DISCOVERY_CHECK
+            )
+            npc_constraints.request_discovery_reaction(
+                AMIYA,
+                constant.Behavior.SEE_H_AND_INTERRUPT,
+                3,
+                interrupt=False,
+            )
+            self.assertEqual(
+                npc_constraints.kind_of(AMIYA),
+                npc_constraints.DISCOVERY_REACTION,
+            )
+            npc_constraints.request_discovery_check(AMIYA, interrupt=True)
+            self.assertEqual(
+                npc_constraints.kind_of(AMIYA),
+                npc_constraints.DISCOVERY_REACTION,
+            )
+            self.assertEqual(working.pending_interrupts(), ())
+
+            npc_constraints.request_h_exit(AMIYA, interrupt=False)
+            self.assertEqual(
+                npc_constraints.kind_of(AMIYA), npc_constraints.H_EXIT
+            )
+            npc_constraints.request_group_sex_tired_exit(
+                AMIYA, 2, interrupt=False
+            )
+            self.assertEqual(
+                npc_constraints.kind_of(AMIYA),
+                npc_constraints.GROUP_SEX_TIRED_EXIT,
+            )
+            npc_constraints.request_h_exit(AMIYA, interrupt=True)
+            self.assertEqual(
+                npc_constraints.kind_of(AMIYA),
+                npc_constraints.GROUP_SEX_TIRED_EXIT,
+            )
+            self.assertEqual(working.pending_interrupts(), ())
+
+            npc_constraints.clear(AMIYA)
+            npc_constraints.hold_wait(AMIYA, 7, interrupt=False)
+            self.assertEqual(
+                npc_constraints.kind_of(AMIYA), npc_constraints.WAIT_HOLD
+            )
+
     def test_forced_follow_and_group_sex_invite_picked_by_choose(self) -> None:
         """is_follow == 2 与 go_to_join_group_sex 由 choose 直接从领域状态只读选出。"""
         self.world.scene(TARGET_SCENE)
