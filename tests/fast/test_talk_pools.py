@@ -16,17 +16,18 @@ from unittest import mock
 
 from Script.Config import game_config, normal_config
 from Script.Core import constant, constant_promise
-from Script.Design import handle_premise, talk
+from Script.Design import event, game_time, handle_premise, talk
 from Script.Kernel import core
-from Script.Modules.domains import activity
+from Script.Modules.domains import action_info, activity
 from Script.Modules.gameplay_resolution import (
     library_service,
     narrative_hooks,
     talk_pools,
+    ui_hooks,
     working,
 )
 from Script.Protocol.narrative_payloads import RichText, StoryPayload
-from tests import talk_rows
+from tests import snapshot, talk_rows
 from tests.fast.base import FastTestCase
 
 _LISTENER_PROBE = """
@@ -372,3 +373,111 @@ class TalkPoolsParityTest(FastTestCase):
             )
             talk.handle_second_talk(0, second_bid)
             self.assertEqual(self.emitted, ["二段口上"])
+
+    def test_move_plugin_greeting_uses_move_behavior_id_without_notice(
+        self,
+    ) -> None:
+        """玩家移动触发同房非跟随干员的插件口上时按 MOVE 规则过滤并传给文本AI，不发二段提示也不误触原行为抑制。"""
+        move = constant.Behavior.MOVE
+        wait = constant.Behavior.WAIT
+        activity.update_behavior(0, behavior_id=move)
+        activity.update_behavior(1, behavior_id=wait)
+        talk_pools.register(
+            move,
+            lambda s: 100.0 if s.character_id == 1 else 0.0,
+            lambda _s: "移动问候",
+            entry_id="mod_test:move_greet",
+            source="mod_test",
+        )
+        payloads: list[StoryPayload] = []
+        ai_calls: list[tuple[int, str, str, bool]] = []
+
+        def spy_ai(cid: int, bid: str, text: str, *, translator: bool) -> str:
+            ai_calls.append((cid, bid, text, translator))
+            return text
+
+        with (
+            talk_rows.only(),
+            mock.patch.object(narrative_hooks, "_stories", [payloads.append]),
+            mock.patch.object(ui_hooks, "_text_ais", [spy_ai]),
+            mock.patch.dict(
+                normal_config.ai_setting.ai_chat_setting, {1: 1}, clear=False
+            ),
+            mock.patch.object(
+                normal_config.ai_setting, "ai_chat_translator_setting", 0
+            ),
+            mock.patch.object(normal_config.config_normal, "language", "zh_CN"),
+        ):
+            with mock.patch.dict(
+                normal_config.system_setting.draw_setting, {8: 0}, clear=False
+            ):
+                talk.handle_talk(0)
+            self.assertEqual(payloads, [])
+            self.assertEqual(ai_calls, [])
+            self.assertFalse(
+                action_info.get(1, "have_shown_waiting_in_now_instruct")
+            )
+
+            with mock.patch.dict(
+                normal_config.system_setting.draw_setting, {8: 1}, clear=False
+            ):
+                talk.handle_talk(0)
+                talk.handle_talk(0)
+
+            self.assertEqual(len(payloads), 1)
+            self.assertEqual(payloads[0].notice, ())
+            self.assertEqual(
+                [p.text for p in payloads[0].story if isinstance(p, RichText)],
+                ["移动问候"],
+            )
+            self.assertEqual(ai_calls, [(1, move, "移动问候", False)])
+            self.assertEqual(
+                action_info.get(1, "move_talk_time"), game_time.now()
+            )
+            self.assertFalse(
+                action_info.get(1, "have_shown_waiting_in_now_instruct")
+            )
+
+    def test_action_log_wrapper_forwards_move_behavior_id(self) -> None:
+        """安装快照 ActionLog 包装器后，handle_talk 仍能正常记录口上并透传 MOVE 行为标识。"""
+        move = constant.Behavior.MOVE
+        wait = constant.Behavior.WAIT
+        activity.update_behavior(0, behavior_id=move)
+        activity.update_behavior(1, behavior_id=wait)
+        talk_pools.register(
+            move,
+            lambda s: 100.0 if s.character_id == 1 else 0.0,
+            lambda _s: "移动问候",
+            entry_id="mod_test:move_greet",
+            source="mod_test",
+        )
+        ai_calls: list[tuple[int, str, str, bool]] = []
+
+        def spy_ai(cid: int, bid: str, text: str, *, translator: bool) -> str:
+            ai_calls.append((cid, bid, text, translator))
+            return text
+
+        log = snapshot.ActionLog()
+        with (
+            talk_rows.only(),
+            mock.patch.object(talk, "handle_talk_draw", talk.handle_talk_draw),
+            mock.patch.object(event, "handle_event", event.handle_event),
+            mock.patch.object(ui_hooks, "_text_ais", [spy_ai]),
+            mock.patch.dict(
+                normal_config.system_setting.draw_setting, {8: 1}, clear=False
+            ),
+            mock.patch.dict(
+                normal_config.ai_setting.ai_chat_setting, {1: 1}, clear=False
+            ),
+            mock.patch.object(
+                normal_config.ai_setting, "ai_chat_translator_setting", 0
+            ),
+            mock.patch.object(normal_config.config_normal, "language", "zh_CN"),
+        ):
+            log.install()
+            talk.handle_talk(0)
+
+        self.assertEqual(ai_calls, [(1, move, "移动问候", False)])
+        self.assertEqual(
+            log.take(), {"log.talk": [[1, "mod_test:move_greet", ""]]}
+        )
