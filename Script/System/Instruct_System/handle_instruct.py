@@ -31,7 +31,7 @@ from Script.Modules.domains import (
 )
 from Script.Modules.domains import h_state, needs, player_collection, roster
 from Script.Modules.domains import relations, scene_state
-from Script.Modules.domains import identity, modes
+from Script.Modules.domains import identity, modes, npc_constraints
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -1927,10 +1927,10 @@ def _start_h_members_wait(who: int, chosen: intent.Intent) -> None:
 
 
 def _h_members_wait() -> None:
-    """场景内H中的角色打断手上的行动，挂起原地等待10分钟约束"""
-    from Script.Modules.domains import npc_constraints
-
+    """场景内H中的角色打断手上的行动，挂起原地等待10分钟约束；已挂起群交力竭退出的角色保留原退出约束"""
     for chara_id in _scene_h_members():
+        if npc_constraints.is_exiting_group_sex(chara_id):
+            continue
         npc_constraints.hold_wait(chara_id, 10)
 
 
