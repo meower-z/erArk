@@ -6,7 +6,7 @@ on_prompts 登记 select_condom，未登记时抛出 RuntimeError。
 confirm_poor_music、ask_sex_class_ability、需询问的 ask_close_door、
 有可选项的 ask_official_option 与 choose_sex_position 经 modal_hooks.ask 发送 ChoicePrompt。
 未登记选择处理函数时，modal_hooks.ask 抛出 RuntimeError。
-无可选项的 ask_official_option 与结果非 None 的 show_official_result 经 ui_hooks 发出提示。
+无可选项的 ask_official_option 与结果非 None 的 show_official_result 经 narrative_hooks 发出纯提示剧情包。
 Script.Modules.tk_ui.instruct_callbacks 导入时调用 on_prompts 填入槽位。
 """
 
@@ -17,9 +17,10 @@ from Script.Config import game_config
 from Script.Core import get_text
 from Script.Modules.gameplay_resolution import modal_hooks, pick_hooks
 from Script.Modules.gameplay_resolution import normal_panel_service
-from Script.Modules.gameplay_resolution import official_prompt, ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks, official_prompt
 from Script.Modules.gameplay_resolution import sex_position_prompt
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
+from Script.Protocol.narrative_payloads import Divider, StoryPayload, Text
 
 _ = get_text._
 """ 文本翻译函数，指向 get_text._。 """
@@ -158,8 +159,7 @@ def ask_official_option(queue_data: dict[str, Any]) -> int:
     存在 availability 为 "open" 的选项时，构造标识为 OFFICIAL_OPTION_PROMPT_ID 的 ChoicePrompt，
     经 modal_hooks.ask 发起提问并返回所选配置序号。
     未登记选择处理函数时，modal_hooks.ask 抛出 RuntimeError。
-    无可选选项时，依次经 ui_hooks.emit_notice 输出换行、sontitle 抬头、正文与 deep_gray 跳过提示，
-    再经 ui_hooks.emit_divider 输出分隔线并返回 0。
+    无可选选项时，把换行、sontitle 抬头、正文、deep_gray 跳过提示与分隔线装进一个纯提示剧情包发出并返回 0。
     Keyword arguments:
     queue_data -- dict[str, Any]，公务事件队列项
     Return arguments:
@@ -171,15 +171,15 @@ def ask_official_option(queue_data: dict[str, Any]) -> int:
     if any(option.availability == "open" for option in options):
         prompt = ChoicePrompt(OFFICIAL_OPTION_PROMPT_ID, options, text, title)
         return int(modal_hooks.ask(prompt).selected_option_id)
-    ui_hooks.emit_notice("\n")
-    ui_hooks.emit_notice(title + "\n", style="sontitle", use_text_width=True)
-    ui_hooks.emit_notice(text, use_text_width=True)
-    ui_hooks.emit_notice(
-        _("  （这件事已经不需要你来决定了）\n"),
-        style="deep_gray",
-        use_text_width=True,
+    skipped = _("  （这件事已经不需要你来决定了）\n")
+    card = (
+        Text("\n"),
+        Text(title + "\n", style="sontitle", use_text_width=True),
+        Text(text, use_text_width=True),
+        Text(skipped, style="deep_gray", use_text_width=True),
+        Divider(),
     )
-    ui_hooks.emit_divider()
+    narrative_hooks.emit_story(StoryPayload(notice=card))
     return 0
 
 
@@ -188,9 +188,8 @@ def show_official_result(
 ) -> None:
     """
     调用 official_prompt.result_text 构造公务事件选项的结算结果文本。
-    文本非 None 时，以不等待确认与 use_text_width=True 经 ui_hooks.emit_notice 发出提示。
+    文本非 None 时，经 narrative_hooks.emit_notice_text 以 use_text_width=True 发出纯提示剧情包。
     文本为 None 时不发出提示。
-    未在 ui_hooks 登记提示回调时，ui_hooks.emit_notice 不执行操作。
     Keyword arguments:
     uid -- str，公务事件 uid
     character_id -- int，主体角色编号
@@ -203,7 +202,7 @@ def show_official_result(
         uid, character_id, partner_id, option_index
     )
     if text is not None:
-        ui_hooks.emit_notice(text, use_text_width=True)
+        narrative_hooks.emit_notice_text(text, use_text_width=True)
 
 
 def choose_sex_position(sex_type: int, change_position: bool) -> None:

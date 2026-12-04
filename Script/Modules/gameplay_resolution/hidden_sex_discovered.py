@@ -15,7 +15,7 @@ from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import instruct_plan_service
 from Script.Modules.gameplay_resolution import modal_hooks
 from Script.Modules.gameplay_resolution import sex_mode_service
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 
 _ = get_text._
@@ -143,7 +143,7 @@ def _talk_away(discoverer_id: int, target_id: int) -> None:
     结算选项 "1"（用花言巧语支开对方）。
     发现者拥有 222 号素质时直接以糊弄文本通过。
     否则以 _("目击H后被话术支开") 判定，通过时提示文本为空串，未通过时转入 _end_current_h。
-    通过后经 ui_hooks.emit_notice 发出提示，并为发现者排入 SEE_H_BUT_DECEIVED 反应。
+    通过后提示文本非空时发出纯提示剧情包，并为发现者排入 SEE_H_BUT_DECEIVED 反应。
     Keyword arguments:
     discoverer_id -- int，发现者的角色编号
     target_id -- int，当前H对象的角色编号
@@ -161,7 +161,8 @@ def _talk_away(discoverer_id: int, target_id: int) -> None:
     else:
         _end_current_h(discoverer_id, target_id)
         return
-    ui_hooks.emit_notice(text)
+    if text:
+        narrative_hooks.emit_notice_text(text)
     _plan_reaction(discoverer_id, constant.Behavior.SEE_H_BUT_DECEIVED)
 
 

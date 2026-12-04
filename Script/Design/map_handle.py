@@ -7,7 +7,9 @@ from Script.Config import game_config
 from types import FunctionType
 from Script.Modules.domains import activity, chara_life, facility, flags
 from Script.Modules.domains import relations, identity, scene_state
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import Divider, Piece, StoryPayload
+from Script.Protocol.narrative_payloads import Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -622,7 +624,6 @@ def judge_scene_accessible(
     # print(f"debug target_scene_str = {target_scene_str}")
     now_scene_data = constant.scene_data[target_scene_str]
     character_data = identity.of(character_id)
-    # print(f"debug now_scene_data.name = {now_scene_data.scene_name}")
 
     # 遍历设施开放清单，如果名称和地图名称一样的话，则进行判断
     if now_scene_data.scene_name in game_config.config_facility_open_name_set:
@@ -672,9 +673,10 @@ def judge_scene_accessible(
                                 now_scene_data.scene_name, character_data.name
                             )
                             break
-
-                ui_hooks.emit_divider("-")
-                ui_hooks.emit_notice(info_text, use_text_width=True)
+                notice: tuple[Piece, ...] = (Divider(),)
+                if info_text:
+                    notice += (Text(info_text, use_text_width=True),)
+                narrative_hooks.emit_story(StoryPayload(notice=notice))
 
             return "wait_open"
 
@@ -719,13 +721,11 @@ def judge_scene_accessible(
         else:
             # 如果是玩家的话输出提示信息
             if character_id == 0 and draw_flag:
-                ui_hooks.emit_divider("-")
-                ui_hooks.emit_notice(
-                    _(
-                        "\n  ●目标移动房间——{0}，当前门是锁着的，需要钥匙或其他方法进入\n"
-                    ).format(now_scene_data.scene_name),
-                    use_text_width=True,
-                )
+                text = _(
+                    "\n  ●目标移动房间——{0}，当前门是锁着的，需要钥匙或其他方法进入\n"
+                ).format(now_scene_data.scene_name)
+                notice = (Divider(), Text(text, use_text_width=True))
+                narrative_hooks.emit_story(StoryPayload(notice=notice))
             return "door_lock"
 
     # 私密场所判断，仅限干员

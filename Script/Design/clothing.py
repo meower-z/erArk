@@ -7,7 +7,7 @@ from Script.Config import game_config
 from Script.Design import attr_calculation, handle_premise, map_handle
 from Script.Modules.domains import abilities, activity, dirty, prison, wardrobe
 from Script.Modules.domains import npc_template
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Modules.domains import identity
 from Script.Core import constant
 
@@ -447,7 +447,7 @@ def pl_get_chara_pan(character_id: int) -> None:
                     character_id, "stolen_panties_in_unconscious", True
                 )
             # 绘制信息
-            ui_hooks.emit_notice(
+            narrative_hooks.emit_notice_text(
                 _("\n获得了{0}的{1}，可在藏品馆里纳入收藏\n").format(
                     character_data.name, TPanName
                 ),
@@ -484,7 +484,7 @@ def pl_get_chara_socks(character_id: int) -> None:
             if handle_premise.handle_unconscious_flag_ge_1(character_id):
                 wardrobe.set(character_id, "stolen_socks_in_unconscious", True)
             # 绘制信息
-            ui_hooks.emit_notice(
+            narrative_hooks.emit_notice_text(
                 _("\n获得了{0}的{1}，可在藏品馆里纳入收藏\n").format(
                     character_data.name, TSocName
                 ),

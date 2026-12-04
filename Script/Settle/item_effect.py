@@ -11,7 +11,7 @@ from Script.Design import (
     handle_premise,
 )
 from Script.Core import constant_effect, game_type, get_text, num
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Modules.domains import (
     abilities,
     activity,
@@ -1641,7 +1641,7 @@ def handle_target_enema_end(
                 info_text = _("{0}的后穴喷出了{1}ml的精液\n").format(
                     target_data.name, int(semen_num)
                 )
-                ui_hooks.emit_notice(info_text, use_text_width=True)
+                narrative_hooks.emit_notice_text(info_text, use_text_width=True)
     else:
         dirty.set(target_data.cid, enema_capacity=0)
 

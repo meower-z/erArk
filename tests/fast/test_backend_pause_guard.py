@@ -17,6 +17,8 @@ from Script.Protocol import (
     Pause,
     RenderChunk,
     ScriptedUiPort,
+    StoryPacket,
+    SummaryPacket,
     TextOp,
     UiRequest,
     UiResponse,
@@ -104,11 +106,11 @@ class SettlementPauseContractTest(FastTestCase):
         ]
 
     def texts(self) -> list[str]:
-        """从已记录的 RenderChunk 事件中提取全部非空白 TextOp 文本。"""
+        """从已记录的 RenderChunk、StoryPacket 与 SummaryPacket 事件中提取全部非空白 TextOp 文本。"""
         return [
             op.text
             for event in self.events
-            if isinstance(event, RenderChunk)
+            if isinstance(event, (RenderChunk, StoryPacket, SummaryPacket))
             for op in event.ops
             if isinstance(op, TextOp) and op.text.strip()
         ]

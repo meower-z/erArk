@@ -7,7 +7,8 @@ from Script.Core import game_type, get_text
 from Script.Design import attr_calculation, handle_premise, second_behavior
 from Script.Config import game_config
 from Script.Modules.gameplay_resolution import achievement_service
-from Script.Modules.gameplay_resolution import ejaculation_service, ui_hooks
+from Script.Modules.gameplay_resolution import ejaculation_service
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Design import game_time
 from Script.Modules.domains import abilities, achievement, activity, identity
 from Script.Modules.domains import first_record, h_meters, h_state, status
@@ -479,7 +480,6 @@ def judge_orgasm_edge_success(
     Return arguments:
     bool -- 是否成功
     """
-    orgasm_edge_success_flag = False
     character_data: identity.Identity = identity.of(character_id)
     # 目前的高潮寸止数量，同一部位寸止次数越多，成功率越低
     all_orgasm_edge_count = 0
@@ -521,5 +521,5 @@ def judge_orgasm_edge_success(
                 "成功寸止了{0}的绝顶，但已经超过了能控制住的极限，随时都可能释放出来\n"
             ).format(character_data.name)
     # 绘制提示信息
-    ui_hooks.emit_notice(info_draw_text)
+    narrative_hooks.emit_notice_text(info_draw_text)
     return orgasm_edge_success_flag

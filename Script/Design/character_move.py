@@ -7,7 +7,7 @@ from Script.Modules.domains import action_info, activity, flags, inventory, plan
 from types import FunctionType
 from Script.Modules.domains import chara_profile, scene_state
 from Script.Modules.domains import identity
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -255,7 +255,7 @@ def character_move(
                 "Dormitory" in now_scene_data.scene_tag
                 and check_have_move_target_room_key(0, target_scene_str)
             ):
-                ui_hooks.emit_notice(
+                narrative_hooks.emit_notice_text(
                     _("\n  ●你拿出了该楼层的复制钥匙，悄悄打开了门\n\n"),
                 )
                 scene_state.set_close_flag(target_scene_str, 0)
@@ -265,7 +265,7 @@ def character_move(
                 "Dormitory" in now_scene_data.scene_tag
                 or "Guest_Room" in now_scene_data.scene_tag
             ) and inventory.items(character_id)[152] >= 1:
-                ui_hooks.emit_notice(
+                narrative_hooks.emit_notice_text(
                     _("\n  ●你拿出了一次性万能钥匙，悄悄打开了门\n\n"),
                 )
                 inventory.add_item(character_id, 152, -1)
@@ -391,7 +391,7 @@ def settle_private_move(character_id: int, outcome: str) -> None:
         flags.set(character_id, is_follow=0)
     elif outcome == "give_up":
         flags.set(character_id, npc_masturebate_for_player=False)
-    ui_hooks.emit_notice(
+    narrative_hooks.emit_notice_text(
         _private_move_text(outcome).format(character_data.name)
     )
 
