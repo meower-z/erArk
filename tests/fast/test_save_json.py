@@ -13,6 +13,7 @@
 - 读取版本 0 或版本 27 的旧槽位不修改其任何文件，也不写出 save.json。
 """
 
+import datetime
 import hashlib
 import json
 import os
@@ -178,6 +179,8 @@ class SaveJsonTest(FastTestCase):
             ("list", b"[]"),
             ("truncated", good[: len(good) // 2]),
             ("not utf-8", b"\xff" + good),
+            ("huge int", b'{"version": ' + b"9" * 5000 + b', "head": {}}'),
+            ("deep nesting", b"[" * 2000 + b"]" * 2000),
         ):
             with self.subTest(name):
                 with open(path, "wb") as f:
@@ -250,3 +253,84 @@ class SaveJsonTest(FastTestCase):
         save_handle.input_load_save(SLOT)
         self.assertEqual(digests(SLOT), before)
         self.assertEqual(sorted(before), ["0", "1"])
+
+    def test_summary_refuses_invalid_metadata(self) -> None:
+        """
+        index.summary 校验 JSON 与旧存档头的四个展示字段，字段缺失或类型错误时抛 SaveRefused；
+        同时验证合法双格式摘要、index.head 对旧空字典 {} 的兼容及损坏 save.json 优先于旧槽位。
+        """
+        save_handle.establish_save(SLOT)
+        json_path = index.file(SLOT, index.SAVE_FILE)
+        with open(json_path, "rb") as f:
+            good_json = f.read()
+        valid_summary = index.summary(SLOT)
+        self.assertIsInstance(valid_summary["game_time"], datetime.datetime)
+        self.assertIsInstance(valid_summary["save_time"], datetime.datetime)
+        self.assertIsInstance(valid_summary["game_verson"], str)
+        self.assertEqual(valid_summary["character_name"], "博士")
+
+        json_mutations: dict[str, Callable[[dict[str, Any]], object]] = {
+            "json missing game_time": lambda d: d["head"].pop("game_time"),
+            "json missing save_time": lambda d: d["head"].pop("save_time"),
+            "json missing game_verson": lambda d: d["head"].pop("game_verson"),
+            "json missing character_name": lambda d: d["head"].pop(
+                "character_name"
+            ),
+            "json int game_time": lambda d: d["head"].update(game_time=5),
+            "json bad save_time": lambda d: d["head"].update(save_time="bad"),
+            "json int game_verson": lambda d: d["head"].update(game_verson=123),
+            "json none character_name": lambda d: d["head"].update(
+                character_name=None
+            ),
+        }
+        for label, mutate in json_mutations.items():
+            with self.subTest(label):
+                with open(json_path, "wb") as f:
+                    f.write(good_json)
+                self.rewrite(mutate)
+                with self.assertRaisesRegex(index.SaveRefused, SLOT):
+                    index.summary(SLOT)
+
+        with open(json_path, "wb") as f:
+            f.write(good_json)
+        legacy_save.to_legacy(SLOT, legacy_save.old("Cache"))
+        legacy_head = index.head(SLOT)
+        self.assertEqual(index.summary(SLOT), legacy_head)
+
+        legacy_mutations: dict[str, Callable[[dict[str, Any]], object]] = {
+            "legacy missing game_time": lambda h: h.pop("game_time"),
+            "legacy missing save_time": lambda h: h.pop("save_time"),
+            "legacy missing game_verson": lambda h: h.pop("game_verson"),
+            "legacy missing character_name": lambda h: h.pop("character_name"),
+            "legacy date game_time": lambda h: h.update(
+                game_time=datetime.date(2025, 1, 2)
+            ),
+            "legacy str save_time": lambda h: h.update(
+                save_time="2025-01-02T03:04:05"
+            ),
+            "legacy int game_verson": lambda h: h.update(game_verson=99),
+            "legacy list character_name": lambda h: h.update(
+                character_name=["博士"]
+            ),
+        }
+        for label, mutate in legacy_mutations.items():
+            with self.subTest(label):
+                broken = dict(legacy_head)
+                mutate(broken)
+                legacy_save.write_head(SLOT, broken)
+                with self.assertRaisesRegex(index.SaveRefused, SLOT):
+                    index.summary(SLOT)
+
+        legacy_save.write_head(SLOT, {})
+        self.assertEqual(index.head(SLOT), {})
+        with self.assertRaisesRegex(index.SaveRefused, SLOT):
+            index.summary(SLOT)
+
+        legacy_save.write_head(SLOT, legacy_head)
+        self.assertEqual(index.summary(SLOT), legacy_head)
+        with open(json_path, "wb") as f:
+            f.write(b"{not-json")
+        with self.assertRaisesRegex(index.SaveRefused, index.SAVE_FILE):
+            index.summary(SLOT)
+        with self.assertRaisesRegex(index.SaveRefused, index.SAVE_FILE):
+            index.head(SLOT)
