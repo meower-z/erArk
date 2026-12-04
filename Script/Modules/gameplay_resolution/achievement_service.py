@@ -1,7 +1,7 @@
 """
 成就结算服务（achievement_service）
 ===================================
-提供按数值判定成就、按类型结算成就、拼装成就获得提示文本，以及经 ui_hooks 发出新达成提示的入口。
+提供按数值判定成就、按类型结算成就、拼装成就获得提示文本，以及经 narrative_hooks 发出新达成提示的入口。
 另提供 refresh_all 补全已拥有道具的购买记录，并在外勤计数偏低时按已完成外勤数抬升。
 refresh_all 随后按配置表顺序全量结算非隐藏的已实装成就。
 本模块不直接导入界面模块。
@@ -18,7 +18,8 @@ from Script.Modules.domains import inventory
 from Script.Modules.domains import playthrough, prison, relations, warehouse
 from Script.Modules.gameplay_resolution import achievement_h_rules
 from Script.Modules.gameplay_resolution import achievement_rules
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -46,9 +47,8 @@ def settle_and_notify(
 ) -> list[int]:
     """
     调用 settle_by_type 结算指定类型的成就。
-    对返回列表中的每个新达成成就编号，按顺序经 ui_hooks.emit_notice 发出由 unlocked_text 生成的提示
-    （不等待确认、style="gold_enrod"）。
-    无新达成成就时不发出提示。
+    有新达成成就时，按返回顺序把各编号由 unlocked_text 生成的 gold_enrod 样式文本
+    装入同一个纯提示 StoryPayload，经 narrative_hooks.emit_story 发出；无新达成时不发出。
     Keyword arguments:
     achievement_type -- str，成就类型名
     achievement_id -- int，非 0 时强制结算该成就编号，默认为 0
@@ -56,8 +56,12 @@ def settle_and_notify(
     list[int] -- 本次新达成的成就编号列表
     """
     new_ids = settle_by_type(achievement_type, achievement_id)
-    for new_id in new_ids:
-        ui_hooks.emit_notice(unlocked_text(new_id), style="gold_enrod")
+    if new_ids:
+        notice = tuple(
+            Text(unlocked_text(new_id), style="gold_enrod")
+            for new_id in new_ids
+        )
+        narrative_hooks.emit_story(StoryPayload(notice=notice))
     return new_ids
 
 

@@ -13,7 +13,9 @@ from Script.Core import get_text
 from Script.Design import basement, handle_ability, handle_premise
 from Script.Modules.domains import abilities, achievement, commission
 from Script.Modules.domains import identity, maintenance, roster, wardrobe
-from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
+from Script.Modules.gameplay_resolution import achievement_service
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -92,11 +94,11 @@ def smith_maintain_equipment_once(
     铁匠在 maintenance.repairs() 中有记录目标时，目标装备状态小于 0 则执行维修，否则执行保养。
     随后按 maintenance.settings() 第 3 项确定优先项，默认 0 为优先维修。
     优先项尚未执行时自动执行该项，两项均未执行时再自动执行另一项。
-    draw_flag 为真时，将非空的维修结果行与保养结果行依次拼接后经 ui_hooks.emit_notice 发出。
-    draw_flag 为真且两者皆空时，经 ui_hooks.emit_notice 发出无可维护提示。
+    draw_flag 为真时，将非空的维修结果行与保养结果行依次拼接，作为纯提示 StoryPayload 发出。
+    draw_flag 为真且两者皆空时，发出无可维护的纯提示 StoryPayload。
     Keyword arguments:
     smith_chara_id -- int，执行维护的铁匠角色编号
-    draw_flag -- bool，为真时经 ui_hooks.emit_notice 发出结果提示，默认为 True
+    draw_flag -- bool，为真时发出结果提示，默认为 True
     Return arguments:
     bool -- 本次是否执行了维修或保养
     """
@@ -137,7 +139,7 @@ def smith_maintain_equipment_once(
             text += maintain_text + "\n"
         if not repair_text and not maintain_text:
             text = _("没有可维修或可保养的装备。")
-        ui_hooks.emit_notice(text)
+        narrative_hooks.emit_story(StoryPayload(notice=(Text(text),)))
     return repair_flag or maintain_flag
 
 

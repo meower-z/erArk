@@ -3,7 +3,7 @@
 =================================
 提供将玩家背包中的正常调味食物放入食堂取餐区，以及进食与饮用阻断判定的逻辑。
 本模块不直接导入界面模块，供指令处理入口与食物背包面板调用。
-提示文本通过 ui_hooks.emit_notice 发出。
+提示文本装入纯提示 StoryPayload 经 narrative_hooks 发出。
 """
 
 from dataclasses import dataclass
@@ -13,7 +13,8 @@ from typing import Literal
 from Script.Core import get_text
 from Script.Design import handle_premise
 from Script.Modules.domains import activity, identity, inventory, kitchen
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -60,7 +61,7 @@ def put_selfmade_food_in() -> None:
     将角色 0 背包中正常调味的食物放入食堂取餐区。
     函数按背包顺序取出 special_seasoning 为 0 的食物，将其上架到对应食谱编号的食堂货架。
     其他调味类型的食物留在背包中。
-    开场提示与逐份上架提示通过 ui_hooks.emit_notice 按文本宽度发出，不等待玩家确认。
+    开场提示与逐份上架提示按文本宽度装入同一个纯提示 StoryPayload 发出。
     Keyword arguments:
     无
     Return arguments:
@@ -81,14 +82,11 @@ def put_selfmade_food_in() -> None:
         info_draw_text = _("{0}身上没有正常调味的食物\n").format(
             character_data.name
         )
-    ui_hooks.emit_notice(info_draw_text, use_text_width=True)
-
+    texts = [info_draw_text]
     for uid in id_list_normal:
         food_data = inventory.foods(0)[uid]
         recipes_id = str(food_data.recipe)
-        food_name = food_data.name
         kitchen.stock(recipes_id, inventory.take_food(0, uid))
-        ui_hooks.emit_notice(
-            _("{0}已放入食堂\n").format(food_name),
-            use_text_width=True,
-        )
+        texts.append(_("{0}已放入食堂\n").format(food_data.name))
+    notice = tuple(Text(text, use_text_width=True) for text in texts)
+    narrative_hooks.emit_story(StoryPayload(notice=notice))

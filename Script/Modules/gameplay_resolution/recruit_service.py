@@ -3,7 +3,7 @@
 ===========================
 提供招募线读档修复、招募条件检查、待确认干员入职、可招募角色筛选、招募结算与招募线效率计算。
 另提供招募线候选预览、可选策略列表、策略写入、专员表格单元格、副专员排序与主专员任命。
-提示文本经 ui_hooks.emit_notice 发出，成就结算经 achievement_service.settle_and_notify 派发。
+提示文本装入纯提示 StoryPayload 经 narrative_hooks 发出，成就结算经 achievement_service.settle_and_notify 派发。
 repair_recruit_lines 经 reset.repair 登记为读档修复函数。
 本模块不直接导入界面模块，供招募面板、访客服务、访客邀请面板、指令系统、行为结算与外勤委托系统调用。
 """
@@ -20,8 +20,10 @@ from Script.Design import handle_premise, handle_talent
 from Script.Modules.domains import abilities, diplomacy, facility, flags
 from Script.Modules.domains import identity, location, npc_template, recruit
 from Script.Modules.domains import relations, roster, visitor, work
-from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
+from Script.Modules.gameplay_resolution import achievement_service
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Modules.save_load import reset
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -67,17 +69,18 @@ def repair_recruit_lines() -> None:
 def can_recruit() -> bool:
     """
     检查当前是否可以接收待确认干员，不写入游戏状态。
-    宿舍已满时经 ui_hooks.emit_notice 以 gold_enrod 样式与配置文本宽度发出宿舍不足提示，不等待确认。
+    宿舍已满时以 gold_enrod 样式与配置文本宽度发出宿舍不足的纯提示 StoryPayload。
     宿舍有空位时按待确认集合是否非空返回布尔值。
     Return arguments:
     bool -- 宿舍有空位且存在待确认干员时返回 True，否则返回 False
     """
     if roster.count() >= facility.people_max():
-        ui_hooks.emit_notice(
+        notice = Text(
             _("\n\n   ※ 空余宿舍不足，无法招募 ※\n\n"),
             style="gold_enrod",
             use_text_width=True,
         )
+        narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
         return False
     return bool(recruit.pending())
 
@@ -85,7 +88,7 @@ def can_recruit() -> bool:
 def recruit_new_chara() -> bool:
     """
     接收一名待确认干员加入罗德岛。
-    宿舍已满时经 ui_hooks.emit_notice 以 gold_enrod 样式与配置文本宽度发出宿舍不足提示，不等待确认。
+    宿舍已满时以 gold_enrod 样式与配置文本宽度发出宿舍不足的纯提示 StoryPayload。
     有待确认干员时任意弹出一名建档入编，发出同类样式招募成功提示，再结算招募类型成就。
     Return arguments:
     bool -- 成功接收干员返回 True，宿舍已满或无待确认返回 False（无待确认时不发提示）
@@ -96,9 +99,8 @@ def recruit_new_chara() -> bool:
 
     if roster.count() >= facility.people_max():
         notice_text += _("\n\n   ※ 空余宿舍不足，无法招募 ※\n\n")
-        ui_hooks.emit_notice(
-            notice_text, style="gold_enrod", use_text_width=True
-        )
+        notice = Text(notice_text, style="gold_enrod", use_text_width=True)
+        narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
         return False
 
     elif pending := recruit.pending():
@@ -109,9 +111,8 @@ def recruit_new_chara() -> bool:
         notice_text += _("\n\n   ※ 成功招募了{0} ※\n\n").format(
             character_data.name
         )
-        ui_hooks.emit_notice(
-            notice_text, style="gold_enrod", use_text_width=True
-        )
+        notice = Text(notice_text, style="gold_enrod", use_text_width=True)
+        narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
         achievement_service.settle_and_notify(_("招募"))
         return True
     else:
@@ -168,7 +169,7 @@ def update_recruit() -> None:
     结算进度满 100 的招募线，清零进度后经 line_lead 取有效主专员并调用 line_candidates 筛选候选。
     有候选时随机抽一名加入待确认，命中受邀访客则清空邀请，并发出 gold_enrod 提示。
     无候选时发出 warning 样式失败提示，并将该线策略设为 11。
-    上述提示均经 ui_hooks.emit_notice 按配置文本宽度发出，不等待确认。
+    上述提示均按配置文本宽度作为纯提示 StoryPayload 发出。
     Return arguments:
     None -- 无返回值
     """
@@ -197,18 +198,16 @@ def update_recruit() -> None:
                         "   ※ 招募到的新干员是正在邀请的访客，已自动停止邀请 ※\n\n"
                     )
                     visitor.set_invite(0)
-                ui_hooks.emit_notice(
-                    notice_text,
-                    style="gold_enrod",
-                    use_text_width=True,
+                notice = Text(
+                    notice_text, style="gold_enrod", use_text_width=True
                 )
+                narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
             else:
                 notice_text = _(
                     "\n\n   ※ 当前招募策略无可招募npc，招募失败，已自动停止招募，请调整招募策略 ※\n\n"
                 )
-                ui_hooks.emit_notice(
-                    notice_text, style="warning", use_text_width=True
-                )
+                notice = Text(notice_text, style="warning", use_text_width=True)
+                narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
                 recruit.set_line(recruit_line_id, strategy=11)
 
 

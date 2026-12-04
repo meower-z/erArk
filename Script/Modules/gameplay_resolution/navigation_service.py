@@ -3,7 +3,7 @@
 ==================================
 提供罗德岛基地移动的航程计算、出发执行、每日抵达判定与抵达结算逻辑。
 本模块不导入界面模块，供导航面板与每日结算入口调用。
-抵达提示通过 ui_hooks.emit_notice 发出。
+抵达提示装入纯提示 StoryPayload 经 narrative_hooks 发出。
 导航成就通过 achievement_service.settle_and_notify 结算。
 """
 
@@ -15,8 +15,10 @@ from Script.Core import get_text
 from Script.Design import game_time
 from Script.Modules.domains import achievement, diplomacy, location, modes
 from Script.Modules.domains import visitor, warehouse
-from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
+from Script.Modules.gameplay_resolution import achievement_service
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Modules.gameplay_resolution import roster_lifecycle_service
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -41,7 +43,7 @@ class Trip:
 def plan_trip(distance: int) -> Trip:
     """
     按目标距离计算基地移动的燃料消耗、天数与可出发状态。
-    函数只读取仓库燃料存量与调试模式，不修改状态，也不调用 ui_hooks。
+    函数只读取仓库燃料存量与调试模式，不修改状态，也不发出提示。
     所需燃料为 1000 * distance，所需天数为 7 + distance * 3。
     燃料存量不少于所需燃料或调试模式开启时，allowed 为 True。
     Keyword arguments:
@@ -57,7 +59,7 @@ def plan_trip(distance: int) -> Trip:
 
 def depart(scene_name: str, trip: Trip) -> None:
     """
-    按目标国家名与航程规划发起基地移动并扣除燃料，不调用 ui_hooks。
+    按目标国家名与航程规划发起基地移动并扣除燃料，不发出提示。
     函数在 game_config.config_birthplace 中查找 name 等于 scene_name 的条目。
     未找到匹配条目时，函数不写入任何状态并直接返回。
     找到匹配条目后，调试模式下抵达时刻为 game_time.now()，
@@ -86,7 +88,7 @@ def judge_arrive() -> bool:
     判断罗德岛是否抵达移动目的地，并在到达时执行抵达结算。
     未移动或尚未到达抵达时刻时，函数直接返回 False。
     到达时函数更新所在国家与访客移动标记，并切换出发国与目标国外交官的在编状态。
-    随后函数经 ui_hooks.emit_notice 以 gold_enrod 样式按文本宽度发出抵达提示，不等待确认。
+    随后函数以 gold_enrod 样式按文本宽度发出抵达的纯提示 StoryPayload。
     最后函数将国家 17 与目标国家补入已访问国家列表，并调用 achievement_service.settle_and_notify 结算导航成就。
     Keyword arguments:
     无
@@ -117,11 +119,12 @@ def judge_arrive() -> bool:
                     roster_lifecycle_service.chara_on_line(
                         target_diplomat_chara_id, game_time.now()
                     )
-            ui_hooks.emit_notice(
+            notice = Text(
                 _("\n罗德岛已抵达目的地：{0}\n").format(target_scene_name),
                 style="gold_enrod",
                 use_text_width=True,
             )
+            narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
             if 17 not in achievement.get("visited_nation_list"):
                 achievement.append("visited_nation_list", 17)
             if target_scene_id not in achievement.get("visited_nation_list"):
