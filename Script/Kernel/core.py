@@ -44,7 +44,7 @@ from Script.Kernel.read_track import (
     with_map_updates as with_map_updates,
     with_value as with_value,
 )
-from Script.Kernel.scheduler import ActionScheduler
+from Script.Kernel.scheduler import ActionScheduler, finished_no_end
 from Script.Kernel.state import (
     DELETE as DELETE,
     EMPTY_CHARACTERS as EMPTY_CHARACTERS,
@@ -380,13 +380,7 @@ def action_end(start: Start) -> Callable[[Callable[[Action], Effects]], End]:
 
 
 def has_end(act: Action) -> bool:
-    """
-    这个行动的种类是否登记了结束函数
-    Keyword arguments:
-    act -- 行动
-    Return arguments:
-    bool -- 登记了时为 True
-    """
+    """返回行动 act 的种类是否登记了结束函数"""
     return act.action_id in _ends
 
 
@@ -738,14 +732,25 @@ def _step() -> None:
         if not isinstance(act, Action) or act.who != ready_who:
             raise RuntimeError(f"{ready_who}'s pick returned {act!r}")
         _loop_calls(apply_effects, _resolve(start_action, act))
+        _finish_no_end(ready_who)
         return
     next_end = _context.scheduler.next_end(game, _ends)
     end, elapsed = _resolve(time_elapse, game.clock, next_end)
     before_elapse = _context.state
-    _context.state = replace(before_elapse, clock=end)
-    _context.scheduler.on_clock_change(before_elapse, _context.state, _ends)
+    after_clock = replace(before_elapse, clock=end)
+    _context.state, expired = _context.scheduler.on_clock_change(
+        before_elapse, after_clock, _ends
+    )
     _context.triggers.on_clock_change(before_elapse, _context.state)
+    for who in expired:
+        _context.triggers.on_action_change(_context.state, _context.state, who)
     _loop_calls(apply_effects, elapsed)
+
+
+def _finish_no_end(who: str) -> None:
+    done = finished_no_end(_context.state, who, _ends)
+    if done is not None:
+        _set_action(who, done)
 
 
 def _end_one() -> bool:
@@ -804,12 +809,7 @@ def step() -> None:
 
 
 def run(game: GameState, load_order: Sequence[ModuleType]) -> NoReturn:
-    """
-    定下插件顺序、换入初始状态，然后一直走下去，不返回
-    Keyword arguments:
-    game -- 初始状态
-    load_order -- 插件模块
-    """
+    """定下插件顺序、换入初始状态，然后一直走下去，不返回"""
     load(load_order)
     reset_state(game)
     while True:
