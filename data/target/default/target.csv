@@ -15,7 +15,7 @@ ai的目标,,,,
 505,96,self_now_go_to_join_group_sex|place_0|group_sex_mode_on|sex_class_mode_off,0,自己正在前往加入群交，自己在玩家位置，群交模式开启中且不是性技实操课，则加入群交
 506,99,self_now_go_to_join_group_sex|place_1|group_sex_mode_on|normal_24567|self_not_sleep_pills|high_999,0,自己正在前往加入群交，不在玩家位置，群交模式开启中，24567正常且未服安眠药，则前往玩家所在地点
 507,99,self_now_go_to_join_group_sex|place_1|sex_class_mode_on|normal_24567|self_not_sleep_pills|high_999,0,自己正在前往加入群交，不在玩家位置，性技实操课进行中，24567正常且未服安眠药，则前往玩家所在地点
-510,97,self_now_go_to_join_group_sex|place_0|group_sex_mode_off,0,自己正在前往加入群交，自己在玩家位置，群交模式未开启，则停止加入群交
+510,97,self_now_go_to_join_group_sex|place_0|group_sex_mode_off|sex_class_mode_off,0,自己正在前往加入群交，自己在玩家位置，群交模式与性技实操课都未开启，则停止加入群交
 515,722,self_now_go_to_join_group_sex|place_0|sex_class_mode_on,0,自己正在前往加入群交，自己在玩家位置，性技实操课进行中，则加入课堂
 600,71,normal_1267|sleep_h_awake_1|shower_flag_0|is_assistant|assistant_live_together_on|not_ask_not_take_bath,0,1267正常（可能AI跟随、服装异常或意识模糊），自身睡奸中醒来状态，今天没洗过澡，自己是同居中的助理，没有被要求禁止一切洗澡，则进入要脱衣服（洗澡）状态
 
