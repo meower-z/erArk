@@ -4,14 +4,13 @@ Tk 界面向后端登记的回调函数
 load_order 导入本模块时完成以下登记，本模块不登记内核钩子：
 - save_load.reset：panel 界面实现。
 - save_load.style_hooks：文本样式初始化（io_style.init_style）。
-- ui_hooks：提示、图片、分隔线、清理按钮、富文本口上、面板切换、
+- ui_hooks：图片、清理按钮、面板切换、
   隐奸非H开关查询、文本AI处理与主角寻路首段选定。
 - choice_prompts：确认提示、忍耐提问、H中被发现选择、普通子事件与多层嵌套子事件的选项渲染。
-提示、图片、分隔线与口上回调均在 io_init.channel("narrative") 作用域内绘制。
+图片回调在 io_init.channel("narrative") 作用域内绘制。
 """
 
 from collections.abc import Mapping
-from typing import Unpack
 
 from Script.Config import normal_config
 from Script.Core import constant, flow_handle, io_init, io_style, py_cmd
@@ -21,16 +20,8 @@ from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import settle_hooks
 from Script.Modules.save_load import reset, style_hooks
 from Script.Modules.tk_ui import choice_prompts, player_pick
-from Script.Modules.tk_ui.event_stream_adapter import STREAM
 from Script.Protocol.modal_prompts import ChoicePrompt
-from Script.Protocol.narrative_events import (
-    EventFacts,
-    NarrativeEvent,
-    SceneBreak,
-    TextBlock,
-    TextSpan,
-)
-from Script.UI.Moudle import draw, rich_text_draw, view
+from Script.UI.Moudle import draw, view
 
 
 @reset.frontend("panel")
@@ -41,34 +32,6 @@ def back_to_scene(
     view.now_panel_id = constant.Panel.IN_SCENE
     view.show_non_h_in_hidden_sex = False
     return new
-
-
-@ui_hooks.on_notice
-def draw_notice(
-    text: str,
-    *,
-    style: str | None,
-    use_text_width: bool,
-    **facts: Unpack[EventFacts],
-) -> None:
-    """
-    将提示文本包装为单段落 NarrativeEvent 并交由 STREAM 绘制。
-    Keyword arguments:
-    text -- str，要绘制的提示文本
-    style -- str | None，文本样式名，为 None 时保留绘制类默认样式
-    use_text_width -- bool，为真时将绘制宽度设为 normal_config.config_normal.text_width
-    facts -- EventFacts，可选事件事实关键字参数，传给 STREAM.meta 写入事件元数据
-    Return arguments:
-    None -- 无返回值
-    """
-    STREAM.render(
-        NarrativeEvent(
-            STREAM.meta("ui_hooks.notice", **facts),
-            (TextBlock("paragraph", (TextSpan(text),)),),
-            style=style,
-            use_text_width=use_text_width,
-        )
-    )
 
 
 @ui_hooks.on_image
@@ -82,18 +45,6 @@ def draw_image(img_name: str) -> None:
     None -- 无返回值
     """
     draw.ImageDraw(img_name).draw()
-
-
-@ui_hooks.on_divider
-def draw_divider(char: str = "-") -> None:
-    """
-    将分隔字符包装为 SceneBreak 并交由 STREAM 绘制。
-    Keyword arguments:
-    char -- str，分隔线平铺字符，默认为 "-"
-    Return arguments:
-    None -- 无返回值
-    """
-    STREAM.render(SceneBreak(STREAM.meta("ui_hooks.divider"), char))
 
 
 style_hooks.on_styles_changed(io_style.init_style)
@@ -131,28 +82,6 @@ def pick_route_leg(
     player_pick.choose(
         behavior_id, minutes, state=state, fields=fields, args=args
     )
-
-
-@ui_hooks.on_rich_talk
-@io_init.channel("narrative")
-def draw_rich_talk(text: str, *, base_style: str = "standard") -> None:
-    """
-    在 io_init.channel("narrative") 叙事输出作用域内绘制富文本口上。
-    先绘制一次空白换行，再按配置文本宽度逐项绘制富文本口上片段。
-    Keyword arguments:
-    text -- str，要绘制的富文本口上文本
-    base_style -- str，无行内标签时的基础样式名，默认为 "standard"
-    Return arguments:
-    None -- 无返回值
-    """
-    line_feed_draw = draw.NormalDraw()
-    line_feed_draw.text = "\n"
-    line_feed_draw.draw()
-    for rich_draw in rich_text_draw.get_rich_text_draw_list(
-        text, base_style=base_style
-    ):
-        rich_draw.width = normal_config.config_normal.text_width
-        rich_draw.draw()
 
 
 @ui_hooks.on_panel_switch

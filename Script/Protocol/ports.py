@@ -1,7 +1,7 @@
 """
-协议端口抽象接口模块，定义四套 typing.Protocol 契约。
+协议端口抽象接口模块，定义三套 typing.Protocol 契约。
 UiPort 与 SessionPort 分别供游戏逻辑侧与前端界面侧使用。
-Notice 与 Delta 分别定义提示文本回调与数值变化回调的函数签名。
+Delta 定义数值变化回调的函数签名。
 """
 
 from collections.abc import Sequence
@@ -331,29 +331,6 @@ class SessionPort(Protocol):
         response (UiResponse) -- 待提交的 Continue、SubmitChoice、SubmitText 或 Cancel 响应
 
         返回值：bool -- 响应被接受时返回 True，被拒绝时返回 False
-        """
-
-
-class Notice(Protocol):
-    """提示文本回调的函数签名协议。"""
-
-    def __call__(
-        self,
-        text: str,
-        *,
-        style: str | None,
-        use_text_width: bool,
-        **facts: Unpack[EventFacts],
-    ) -> None:
-        """
-        接收一条提示文本及其显示选项并完成输出。
-        Keyword arguments:
-        text -- str，要输出的提示文本
-        style -- str | None，文本样式名，为 None 时使用默认样式
-        use_text_width -- bool，为真时按配置的文本宽度排版
-        facts -- EventFacts，可选的事件事实关键字参数（actors、location、involves_player、category）
-        Return arguments:
-        None -- 无返回值
         """
 
 

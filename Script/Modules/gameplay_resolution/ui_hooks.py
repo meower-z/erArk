@@ -1,12 +1,11 @@
 """
 玩法结算界面回调（ui_hooks）
 ============================
-本模块提供十类回调的登记与调用入口，另提供经 modal_hooks 派发的确认提问入口 emit_confirm。
-十类回调用于输出提示文本、数值变化、图片、分隔线与富文本口上，
+本模块提供七类回调的登记与调用入口，另提供经 modal_hooks 派发的确认提问入口 emit_confirm。
+七类回调用于输出数值变化与图片，
 以及清理按钮、切换面板、查询隐奸中显示非H指令开关、调用文本AI处理与主角寻路首段选定。
 本模块不直接导入界面、Tk 或输入输出模块。
-未登记回调时，emit_notice、emit_delta、emit_image、emit_divider、clear_buttons、
-emit_rich_talk、switch_panel 与 choose_route_leg 不执行操作。
+未登记回调时，emit_delta、emit_image、clear_buttons、switch_panel 与 choose_route_leg 不执行操作。
 未登记回调时，hidden_sex_show_non_h 返回 False。
 未登记回调时，apply_text_ai 原样返回传入文本。
 未在 modal_hooks 登记选择处理函数时，emit_confirm 抛出 RuntimeError。
@@ -20,31 +19,12 @@ from Script.Modules.gameplay_resolution import modal_hooks
 from Script.Protocol.delta_events import DeltaEntry
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.narrative_events import EventFacts
-from Script.Protocol.ports import Delta, Notice
+from Script.Protocol.ports import Delta
 
 _ = get_text._
 """ 文本翻译函数，指向 get_text._。 """
 CONFIRM_PROMPT_ID = "instruct_confirm"
 """ 指令确认提问使用的 ChoicePrompt 标识（"instruct_confirm"）。 """
-
-
-class RichTalk(Protocol):
-    """富文本口上回调的函数签名协议。"""
-
-    def __call__(
-        self,
-        text: str,
-        *,
-        base_style: str,
-    ) -> None:
-        """
-        接收一段含富文本标签的口上文本及其显示选项并完成输出。
-        Keyword arguments:
-        text -- str，要输出的富文本口上文本
-        base_style -- str，无行内标签时的基础样式名
-        Return arguments:
-        None -- 无返回值
-        """
 
 
 class TextAi(Protocol):
@@ -72,24 +52,16 @@ class TextAi(Protocol):
 
 type PanelSwitch = Callable[[int], None]
 """ 面板切换回调函数类型，接收目标面板编号。 """
-_notices: list[Notice] = []
-""" 按登记顺序保存的提示文本回调列表。 """
 _deltas: list[Delta] = []
 """ 按登记顺序保存的数值变化回调列表。 """
 type Image = Callable[[str], None]
 """ 图片绘制回调函数类型，接收图片名。 """
 _images: list[Image] = []
 """ 按登记顺序保存的图片绘制回调列表。 """
-type Divider = Callable[[str], None]
-""" 分隔线绘制回调函数类型，接收用于平铺的分隔字符。 """
-_dividers: list[Divider] = []
-""" 按登记顺序保存的分隔线绘制回调列表。 """
 type ButtonClear = Callable[[], None]
 """ 按钮清理回调函数类型，不接收参数且无返回值。 """
 _button_clears: list[ButtonClear] = []
 """ 按登记顺序保存的按钮清理回调列表。 """
-_rich_talks: list[RichTalk] = []
-""" 按登记顺序保存的富文本口上回调列表。 """
 _panel_switches: list[PanelSwitch] = []
 """ 按登记顺序保存的面板切换回调列表。 """
 type ToggleQuery = Callable[[], bool]
@@ -104,39 +76,6 @@ type RouteLeg = Callable[
 """ 主角寻路首段选定回调函数类型，按位置接收行为编号、分钟数、角色状态编号、写入字段与附加参数。 """
 _route_legs: list[RouteLeg] = []
 """ 按登记顺序保存的主角寻路首段选定回调列表。 """
-
-
-def on_notice(fn: Notice) -> Notice:
-    """
-    登记一个提示文本回调，可作为装饰器使用。
-    Keyword arguments:
-    fn -- Notice，要登记的提示文本回调函数
-    Return arguments:
-    Notice -- 原样返回传入的 fn
-    """
-    _notices.append(fn)
-    return fn
-
-
-def emit_notice(
-    text: str,
-    *,
-    style: str | None = None,
-    use_text_width: bool = False,
-    **facts: Unpack[EventFacts],
-) -> None:
-    """
-    按登记顺序调用已登记的提示文本回调，未登记时不执行操作。
-    Keyword arguments:
-    text -- str，要输出的提示文本
-    style -- str | None，文本样式名，默认为 None
-    use_text_width -- bool，为真时按配置的文本宽度排版，默认为 False
-    facts -- EventFacts，可选事件事实关键字参数，将调用方传入的键值原样转发给已登记回调
-    Return arguments:
-    None -- 无返回值
-    """
-    for fn in _notices:
-        fn(text, style=style, use_text_width=use_text_width, **facts)
 
 
 def on_delta(fn: Delta) -> Delta:
@@ -267,30 +206,6 @@ def emit_confirm(text: str) -> bool:
     return modal_hooks.ask(prompt).selected_option_id == "confirm"
 
 
-def on_divider(fn: Divider) -> Divider:
-    """
-    登记一个分隔线绘制回调，可作为装饰器使用。
-    Keyword arguments:
-    fn -- Divider，要登记的分隔线绘制回调函数
-    Return arguments:
-    Divider -- 原样返回传入的 fn
-    """
-    _dividers.append(fn)
-    return fn
-
-
-def emit_divider(char: str = "-") -> None:
-    """
-    按登记顺序调用已登记的分隔线绘制回调，未登记时不执行操作。
-    Keyword arguments:
-    char -- str，分隔线平铺字符，默认为 "-"
-    Return arguments:
-    None -- 无返回值
-    """
-    for fn in _dividers:
-        fn(char)
-
-
 def on_clear_buttons(fn: ButtonClear) -> ButtonClear:
     """
     登记一个按钮清理回调，可作为装饰器使用。
@@ -311,31 +226,6 @@ def clear_buttons() -> None:
     """
     for fn in _button_clears:
         fn()
-
-
-def on_rich_talk(fn: RichTalk) -> RichTalk:
-    """
-    登记一个富文本口上回调，可作为装饰器使用。
-    Keyword arguments:
-    fn -- RichTalk，要登记的富文本口上回调函数
-    Return arguments:
-    RichTalk -- 原样返回传入的 fn
-    """
-    _rich_talks.append(fn)
-    return fn
-
-
-def emit_rich_talk(text: str, *, base_style: str = "standard") -> None:
-    """
-    按登记顺序调用已登记的富文本口上回调，未登记时不执行操作。
-    Keyword arguments:
-    text -- str，要输出的富文本口上文本
-    base_style -- str，无行内标签时的基础样式名，默认为 "standard"
-    Return arguments:
-    None -- 无返回值
-    """
-    for fn in _rich_talks:
-        fn(text, base_style=base_style)
 
 
 def on_text_ai(fn: TextAi) -> TextAi:
