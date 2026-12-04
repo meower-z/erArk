@@ -229,7 +229,7 @@ def start_talent_up(who: int, chosen: intent.Intent) -> None:
 @starts.starter("aromatherapy")
 def start_aromatherapy(who: int, chosen: intent.Intent) -> None:
     """
-    调香：消耗资源与今天的调香次数，对方带上调香效果并停下等待同样的时间，结算成就
+    调香：消耗资源与今天的调香次数，目标带上调香效果，目标为干员时令其停下等待同样的时间，结算成就
     """
     recipe_id = int(cast(int, _args(chosen)["recipe_id"]))
     target_id = activity.target(who)
@@ -239,7 +239,10 @@ def start_aromatherapy(who: int, chosen: intent.Intent) -> None:
         warehouse.add(need_type, -need_value)
     tallies.add(tallies.AROMATHERAPY, -1)
     flags.set(target_id, aromatherapy=recipe_id)
-    npc_constraints.hold_wait(target_id, chosen["minutes"], target=target_id)
+    if target_id != 0:
+        npc_constraints.hold_wait(
+            target_id, chosen["minutes"], target=target_id
+        )
     achievement.add("aromatherapy_count", 1)
     achievement_service.settle_and_notify(_("调香"))
 
