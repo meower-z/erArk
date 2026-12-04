@@ -66,14 +66,13 @@ def invite(character_id: int) -> str:
     """
     对指定角色执行群交邀请或取消已发出的邀请，并返回界面提示文本。
     依次检查状态异常、已受邀取消与过于疲劳，普通群交随后再判一次并结算催眠代价。
-    通过后置受邀标记与二段行为，并经状态机入口写入首段前往玩家位置的私有目标或取消已有目标。
+    仅更新受邀标记、二段行为与移动终目标并打断当前行动，由干员决策插件按最新世界状态选出移动或后续行动。
     Keyword arguments:
     character_id -- int，目标角色编号
     Return arguments:
     str -- 供面板显示的邀请结果提示文本
     """
     from Script.Design import instuct_judege, second_behavior
-    from Script.StateMachine import default as state_machines
 
     name = identity.of(character_id).name
     if not handle_premise.handle_normal_24567(character_id):
@@ -83,7 +82,6 @@ def invite(character_id: int) -> str:
             character_id,
             **{"go_to_join_group_sex": False, "wait_flag": False},
         )
-        state_machines.plan_group_sex_invite(character_id, active=False)
         activity.update_behavior(character_id, move_final_target=[])
         working.interrupt(character_id)
         return _("\n已取消对{0}的群交邀请，{0}不会来这里参加群交了\n").format(
@@ -102,5 +100,5 @@ def invite(character_id: int) -> str:
     second_behavior.character_get_second_behavior(
         character_id, "be_invited_join_group_sex"
     )
-    state_machines.plan_group_sex_invite(character_id)
+    working.interrupt(character_id)
     return _("\n已邀请{0}来这里参加群交\n").format(name)
