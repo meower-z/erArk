@@ -20,22 +20,22 @@ import contextlib
 import json
 import os
 from collections.abc import Callable, Mapping
-from fractions import Fraction
-from types import MappingProxyType
 from typing import Any
 
 from Script.Config import normal_config
 from Script.Design import game_time
-from Script.Kernel import core, state as kernel_state_mod
+from Script.Kernel import core
 from Script.Modules.gameplay_resolution import derived_registry, working
-from Script.Modules.save_load import index, upgrade
+from Script.Modules.save_load import index, kernel_values, upgrade
 
 LEGACY_FILE = "2"
 """ 旧存档（版本 1 至 27）的内核状态文件名 """
 TOKEN = "state_token"
 """ 版本 1 至 27 的旧存档在存档头与文件 "2" 中存放校验标记的键名 """
-FRAC = "$frac"
+FRAC = kernel_values.FRAC
 """ 存档里 Fraction 的标签 """
+MAP_PATHS = kernel_values.MAP_PATHS
+""" 存档顶层记录持久化 Map 路径表的键名 """
 JSON_SINCE = 28
 """ 以 save.json 写出的最低存档版本 """
 type Settled = Callable[[core.GameState], core.GameState]
@@ -87,76 +87,25 @@ def on_settled(fn: Settled) -> Settled:
     return fn
 
 
-def _plain(value: core.JSON) -> object:
+def _encode_action(
+    act: core.Action,
+    prefix: tuple[kernel_values.PathSegment, ...],
+    map_paths: list[list[kernel_values.PathSegment]],
+) -> dict[str, Any]:
     """
-    冻结的 JSON 值换成 json 能写的 dict 与 list，Fraction 换成 {"$frac": str(分数)}
-    Keyword arguments:
-    value -- 冻结的 JSON 值，只有一个键 "$frac" 且值是字符串的映射报 TypeError（它读回会变成 Fraction）
-    Return arguments:
-    object -- dict、list 或基本类型
-    """
-    if isinstance(value, Fraction):
-        return {FRAC: str(value)}
-    if isinstance(value, Mapping):
-        if set(value) == {FRAC} and isinstance(value[FRAC], str):
-            raise TypeError(f"{value!r} reads back as a Fraction")
-        return {key: _plain(item) for key, item in value.items()}
-    if isinstance(value, tuple):
-        return [_plain(item) for item in value]
-    return value
-
-
-def _frozen(value: object, tagged: bool) -> core.JSON:
-    """
-    json 读回的值冻结成内核的样子：dict 换成只读映射，list 换成 tuple。
-    tagged 时，只有一个键 "$frac" 且值是字符串的 dict 换回 Fraction
-    Keyword arguments:
-    value -- json 读回的值
-    tagged -- 文件版本 1 起为真
-    Return arguments:
-    JSON -- 冻结的值
-    """
-    if isinstance(value, dict):
-        if tagged and set(value) == {FRAC} and isinstance(value[FRAC], str):
-            return Fraction(value[FRAC])
-        return MappingProxyType(
-            {k: _frozen(v, tagged) for k, v in value.items()}
-        )
-    if isinstance(value, list):
-        return tuple(_frozen(item, tagged) for item in value)
-    if value is None or isinstance(value, bool | int | float | str):
-        return value
-    raise TypeError(f"{value!r} is not JSON")
-
-
-def _frozen_data(value: object, tagged: bool) -> core.StateData:
-    """
-    json 读回的一张数据表冻结成已校验持久化 Map，不是 dict 时报 TypeError
-    Keyword arguments:
-    value -- json 读回的 dict
-    tagged -- 文件版本 1 起为真
-    Return arguments:
-    Data -- 持久化只读映射
-    """
-    if not isinstance(value, dict):
-        raise TypeError(f"{value!r} is not a JSON object")
-    batch = kernel_state_mod.MapBatch()
-    for k, v in value.items():
-        batch[k] = working.normalize_value(k, _frozen(v, tagged))
-    return batch.finish()
-
-
-def _encode_action(act: core.Action) -> dict[str, Any]:
-    """
-    把单个内核 Action 编码为存档 JSON 对象
+    把单个内核 Action 编码为存档 JSON 对象，并记录 action_data 内的 Map 路径
     Keyword arguments:
     act -- 内核行动对象
+    prefix -- action_data 在存档文档中的路径前缀
+    map_paths -- 记录所有 immutables.Map 路径的输出列表
     Return arguments:
     dict -- 含 action_id、action_data、start、duration、status、interrupted_at、end_settled 的字典
     """
     return {
         "action_id": act.action_id,
-        "action_data": _plain(act.action_data),
+        "action_data": kernel_values.encode_value(
+            act.action_data, prefix, map_paths
+        ),
         "start": act.start,
         "duration": act.duration,
         "status": act.status.value,
@@ -165,20 +114,26 @@ def _encode_action(act: core.Action) -> dict[str, Any]:
     }
 
 
-def _decode_action(who: str, raw: object, tagged: bool) -> core.Action:
+def _decode_action(
+    who: str,
+    raw: object,
+    tagged: bool,
+    node: kernel_values.MapPathNode | None = None,
+) -> core.Action:
     """
     把存档里的行动 JSON 对象解码为经校验的内核 Action
     Keyword arguments:
     who -- 角色键
     raw -- JSON 对象
     tagged -- 文件版本 1 起为真；为假且缺少 status 时按旧格式补齐默认状态
+    node -- action_data 对应的持久化 Map 前缀树节点
     Return arguments:
     Action -- 解码并校验后的内核行动
     """
     if not isinstance(raw, dict):
         raise TypeError(f"{raw!r} is not a JSON object")
     action_id = raw["action_id"]
-    action_data = _frozen(raw["action_data"], tagged)
+    action_data = kernel_values.decode_value(raw["action_data"], tagged, node)
     start = raw["start"]
     duration = raw["duration"]
     if not tagged and "status" not in raw:
@@ -215,45 +170,77 @@ def _decode_action(who: str, raw: object, tagged: bool) -> core.Action:
 
 def encode(game: core.GameState) -> dict[str, Any]:
     """
-    把 GameState 编码为存档用的 JSON 对象（不含 head）
+    把 GameState 编码为存档用的 JSON 对象（不含 head），附带顶层 map_paths 记录所有持久化 Map
     Keyword arguments:
     game -- 状态
     Return arguments:
-    dict -- 带版本 upgrade.CURRENT 的 JSON 对象
+    dict -- 带版本 upgrade.CURRENT 与 map_paths 的 JSON 对象
     """
     derived = derived_registry.derived_keys()
+    map_paths: list[list[kernel_values.PathSegment]] = []
+    characters: dict[str, Any] = {}
+    for raw_who in sorted(game.characters):
+        who = kernel_values.str_key(raw_who)
+        character = game.characters[who]
+        characters[who] = {
+            "action": _encode_action(
+                character.action,
+                ("characters", who, "action", "action_data"),
+                map_paths,
+            ),
+            "data": kernel_values.encode_data(
+                character.data, ("characters", who, "data"), map_paths
+            ),
+        }
+    data = kernel_values.encode_data(
+        game.data, ("data",), map_paths, skip=derived
+    )
     return {
         "version": upgrade.CURRENT,
         "clock": game.clock,
-        "characters": {
-            who: {
-                "action": _encode_action(game.characters[who].action),
-                "data": _plain(game.characters[who].data),
-            }
-            for who in sorted(game.characters)
-        },
-        "data": {
-            key: _plain(item)
-            for key, item in game.data.items()
-            if key not in derived
-        },
+        "characters": characters,
+        "data": data,
+        MAP_PATHS: kernel_values.sort_paths(map_paths),
     }
 
 
 def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
     """
-    把存档的 JSON 对象换回冻结的 GameState
+    把存档的 JSON 对象换回冻结的 GameState；含 map_paths 时按记录还原映射类型，缺省时沿用旧推断
     Keyword arguments:
     data -- JSON 对象
     tagged -- 文件版本 1 起为真，这时 Fraction 的标签换回 Fraction
     Return arguments:
     GameState -- 状态
     """
+    has_map_paths = MAP_PATHS in data
+    map_trie = (
+        kernel_values.build_map_trie(data, data[MAP_PATHS], tagged)
+        if has_map_paths
+        else None
+    )
+    normalizer = None if has_map_paths else working.normalize_value
+    raw_characters = data["characters"]
+    if not isinstance(raw_characters, dict):
+        raise TypeError(f"{raw_characters!r} is not a JSON object")
     characters_mut = core.EMPTY_CHARACTERS.mutate()
-    for who, c in data["characters"].items():
+    for raw_who, c in raw_characters.items():
+        who = kernel_values.str_key(raw_who)
+        if not isinstance(c, dict):
+            raise TypeError(f"{c!r} is not a JSON object")
+        act_node = (
+            map_trie.walk("characters", who, "action", "action_data")
+            if map_trie is not None
+            else None
+        )
+        data_node = (
+            map_trie.walk("characters", who, "data")
+            if map_trie is not None
+            else None
+        )
         characters_mut[who] = core.Character(
-            _decode_action(who, c["action"], tagged),
-            _frozen_data(c["data"], tagged),
+            _decode_action(who, c["action"], tagged, act_node),
+            kernel_values.decode_data(c["data"], tagged, data_node, normalizer),
         )
     raw_data = data["data"]
     if not isinstance(raw_data, dict):
@@ -264,10 +251,13 @@ def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
         if derived
         else raw_data
     )
+    global_node = map_trie.child("data") if map_trie is not None else None
     game = core.GameState(
         data["clock"],
         characters_mut.finish(),
-        _frozen_data(persisted_data, tagged),
+        kernel_values.decode_data(
+            persisted_data, tagged, global_node, normalizer
+        ),
     )
     return derived_registry.rebuild_derived(game)
 
@@ -340,6 +330,8 @@ def _upgraded(
         version += 1
     try:
         return decode(data, tagged=True), version
+    except index.SaveRefused as exc:
+        raise index.SaveRefused(f"存档 {save_id} 的状态损坏：{exc}") from None
     except (KeyError, TypeError, AttributeError, ValueError):
         raise index.SaveRefused(f"存档 {save_id} 的状态损坏") from None
 
