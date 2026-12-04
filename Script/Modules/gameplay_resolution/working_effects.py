@@ -22,6 +22,7 @@ class PendingEntry(Protocol):
     raw: core.JSON
     value: core.JSON
     ops: list[tuple[str, core.JSON]]
+    written: bool
 
 
 class KeySpec(Protocol):
@@ -171,12 +172,15 @@ def build_effects(
             for e in given
         )
         or any(
-            who is not None and who not in game.characters for who, _ in pending
+            who is not None and hit.written and who not in game.characters
+            for (who, _), hit in pending.items()
         )
     )
     if needs_offstage:
         pending_items = tuple(
-            (who, key, hit.value) for (who, key), hit in pending.items()
+            (who, key, hit.value)
+            for (who, key), hit in pending.items()
+            if hit.written
         )
         rewritten, moved, offstage_change = settle_offstage(
             game,
@@ -191,16 +195,30 @@ def build_effects(
     elif not pending and not interrupts:
         return tuple(given)
     out: list[core.Effect] = []
+    given_targets: set[tuple[str | None, str]] | None = None
     for (who, key), hit in pending.items():
         if who in moved or (who is not None and who not in game.characters):
             continue
         if same_fast(hit.value, hit.raw):
-            continue
+            if not given:
+                continue
+            if given_targets is None:
+                given_targets = {
+                    (e.who, e.key)
+                    for e in given
+                    if isinstance(e, core.StateChange | core.Change)
+                }
+            if (who, key) not in given_targets:
+                continue
         spec = lookup_key(key)
         if spec.fold is None:
-            out.append(core.StateChange(who, key, hit.raw, hit.value))
+            if hit.written:
+                out.append(core.StateChange(who, key, hit.raw, hit.value))
         elif spec.direct_commit:
-            out.append(core.Change(who, key, "commit", (hit.raw, hit.value)))
+            if hit.written:
+                out.append(
+                    core.Change(who, key, "commit", (hit.raw, hit.value))
+                )
         else:
             out.append(core.Change(who, key, "ops", tuple(hit.ops)))
     if offstage_change is not None:
