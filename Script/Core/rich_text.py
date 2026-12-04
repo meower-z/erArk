@@ -61,7 +61,8 @@ def _tokenize_batch(text: str) -> Iterator[tuple[bool, str]]:
             i = gt + 1
             literal_start = i
         else:
-            i = gt + 1
+            last_lt = normalized.rfind("<", lt + 1, gt)
+            i = last_lt if last_lt != -1 else gt + 1
     if literal_start < length:
         yield (False, normalized[literal_start:])
 
