@@ -3,7 +3,7 @@
 ================================
 本模块提供药物礼物使用效果的处理入口 handle_drug_use_effect。
 本模块不导入 Script.UI 界面模块或 pregnancy_panel。
-处理结果的提示文本通过 ui_hooks.emit_notice 发出。
+处理结果的提示文本装入纯提示 StoryPayload 经 narrative_hooks 发出。
 """
 
 from types import FunctionType
@@ -11,8 +11,9 @@ from types import FunctionType
 from Script.Core import get_text
 from Script.Design import game_time
 from Script.Modules.domains import abilities, activity, identity, pregnancy
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.System.Pregnancy_System import pregnancy_constant
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -21,7 +22,7 @@ _: FunctionType = get_text._
 def handle_drug_use_effect(character_id: int, drug_id: int) -> None:
     """
     按药物编号对目标角色结算药物使用效果。
-    结算结果以 gold_enrod 样式经 ui_hooks.emit_notice 发出，不等待确认。
+    结算结果以 gold_enrod 样式作为纯提示 StoryPayload 发出。
     Keyword arguments:
     character_id -- int，目标角色编号
     drug_id -- int，药物编号
@@ -192,4 +193,5 @@ def handle_drug_use_effect(character_id: int, drug_id: int) -> None:
         text += _("{0}失去了【成长停滞】，她会继续正常成长\n").format(
             character_data.name
         )
-    ui_hooks.emit_notice(text, style="gold_enrod")
+    notice = Text(text, style="gold_enrod")
+    narrative_hooks.emit_story(StoryPayload(notice=(notice,)))

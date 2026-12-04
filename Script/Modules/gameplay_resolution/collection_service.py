@@ -3,7 +3,7 @@
 ====================================
 提供临时服装藏品收进永久收藏、收藏品统计、收集奖励领取及读档信物上限修补逻辑。
 本模块不直接导入界面模块，供指令处理入口、收藏品面板与读档流程调用。
-摆放提示经 ui_hooks.emit_notice 发出。
+摆放提示装入纯提示 StoryPayload 经 narrative_hooks 发出。
 服装收藏成就经 achievement_service.settle_and_notify 结算。
 """
 
@@ -13,8 +13,10 @@ from Script.Config import game_config
 from Script.Core import get_text
 from Script.Modules.domains import identity, modes, player_collection
 from Script.Modules.domains import roster, warehouse
-from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
+from Script.Modules.gameplay_resolution import achievement_service
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Modules.save_load import reset
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -25,14 +27,13 @@ def collapse_collection() -> None:
     收起临时服装收藏品并写入永久收藏。
     函数依次处理 npc_panties_tem 与 npc_socks_tem，跳过角色 0 与不在服装模板表中的编号，
     将有效服装名称追加到对应的永久收藏字典并清空该临时字典。
-    函数通过 ui_hooks.emit_notice 按文本宽度发出开始、每条新增藏品的空文本、汇总与结束提示，均不等待确认。
+    开始提示、新增藏品汇总（有新增时）与结束提示按文本宽度装入同一个纯提示 StoryPayload 发出。
     末尾调用 achievement_service.settle_and_notify 结算收藏服装类型成就。
     Keyword arguments:
     无
     Return arguments:
     None -- 无返回值，直接更新玩家收藏品并触发成就结算
     """
-    ui_hooks.emit_notice(_("\n开始摆放藏品\n"), use_text_width=True)
     now_draw_text = ""
 
     panties_tem = player_collection.get("npc_panties_tem")
@@ -49,7 +50,6 @@ def collapse_collection() -> None:
                 now_draw_text += _("增加了藏品：{0}的{1}\n").format(
                     identity.of(npc_id).name, pan_name
                 )
-                ui_hooks.emit_notice("", use_text_width=True)
         player_collection.update(npc_panties=npc_panties, npc_panties_tem={})
 
     socks_tem = player_collection.get("npc_socks_tem")
@@ -66,11 +66,12 @@ def collapse_collection() -> None:
                 now_draw_text += _("增加了藏品：{0}的{1}\n").format(
                     identity.of(npc_id).name, socks_name
                 )
-                ui_hooks.emit_notice("", use_text_width=True)
         player_collection.update(npc_socks=npc_socks, npc_socks_tem={})
 
-    ui_hooks.emit_notice(now_draw_text, use_text_width=True)
-    ui_hooks.emit_notice(_("\n摆放藏品结束\n"), use_text_width=True)
+    added = (now_draw_text,) if now_draw_text else ()
+    texts = (_("\n开始摆放藏品\n"), *added, _("\n摆放藏品结束\n"))
+    notice = tuple(Text(text, use_text_width=True) for text in texts)
+    narrative_hooks.emit_story(StoryPayload(notice=notice))
 
     achievement_service.settle_and_notify(_("收藏服装"))
 

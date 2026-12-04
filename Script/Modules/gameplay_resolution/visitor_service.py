@@ -2,7 +2,7 @@
 访客服务（visitor_service）
 ===========================
 提供空闲客房查询、客房排序键、邀请结算、访客抵达与离开、每日访客结算、去留判定与当日将离查询。
-提示文本经 ui_hooks.emit_notice 发出，成就结算经 achievement_service.settle_and_notify 派发。
+提示文本装入纯提示 StoryPayload 经 narrative_hooks 发出，成就结算经 achievement_service.settle_and_notify 派发。
 本模块不直接导入界面模块，供邀请访客面板、基地模块、行为结算与宿舍系统调用。
 """
 
@@ -17,7 +17,8 @@ from Script.Modules.domains import activity, chara_life, facility, flags
 from Script.Modules.domains import identity, location, relations, roster
 from Script.Modules.domains import visitor
 from Script.Modules.gameplay_resolution import achievement_service
-from Script.Modules.gameplay_resolution import recruit_service, ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks, recruit_service
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -117,7 +118,7 @@ def visitor_to_operator(character_id: int) -> None:
 
 def settle_visitor_arrivals(visitor_id: int = 0) -> int:
     """
-    结算一名新访客抵达罗德岛，经 ui_hooks.emit_notice 以 gold_enrod 样式与配置文本宽度发出不等待提示。
+    结算一名新访客抵达罗德岛，以 gold_enrod 样式与配置文本宽度发出纯提示 StoryPayload。
     客房已满时发出无空房提示并返回 0，visitor_id 为 0 且当前所在地无候选时直接返回 0。
     有可接待访客时为其建档，发出抵达提示并结算访客类型成就，然后返回 1。
     Keyword arguments:
@@ -130,9 +131,8 @@ def settle_visitor_arrivals(visitor_id: int = 0) -> int:
         notice_text = _(
             "\n ●由于没有空闲的客房，罗德岛没有接待到一名新抵达的访客\n"
         )
-        ui_hooks.emit_notice(
-            notice_text, style="gold_enrod", use_text_width=True
-        )
+        notice = Text(notice_text, style="gold_enrod", use_text_width=True)
+        narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
         return 0
     else:
         if visitor_id == 0:
@@ -150,9 +150,8 @@ def settle_visitor_arrivals(visitor_id: int = 0) -> int:
         notice_text = _("\n ○【{0}】作为临时访客抵达了罗德岛\n").format(
             identity.of(visitor_id).name
         )
-        ui_hooks.emit_notice(
-            notice_text, style="gold_enrod", use_text_width=True
-        )
+        notice = Text(notice_text, style="gold_enrod", use_text_width=True)
+        narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
         achievement_service.settle_and_notify(_("访客"))
         return 1
 
@@ -206,7 +205,7 @@ def judge_visitor_if_leave(visitor_id: int) -> None:
     """
     判定指定访客停留期满后留下转正或离开罗德岛。
     按“访客留下”指令判定概率与随机抽签执行 visitor_to_operator 或 visitor_leave。
-    状态更新后经 ui_hooks.emit_notice 以 gold_enrod 样式与配置文本宽度发出含意愿与结果的提示，不等待确认。
+    状态更新后以 gold_enrod 样式与配置文本宽度发出含意愿与结果的纯提示 StoryPayload。
     Keyword arguments:
     visitor_id -- int，待判定的访客角色编号
     Return arguments:
@@ -229,17 +228,13 @@ def judge_visitor_if_leave(visitor_id: int) -> None:
         notice_text += _(
             "\n ○【{0}】决定放弃离开，留在罗德岛成为一名正式干员\n"
         ).format(character_data.name)
-        ui_hooks.emit_notice(
-            notice_text, style="gold_enrod", use_text_width=True
-        )
     else:
         visitor_leave(visitor_id)
         notice_text += _("\n ●【{0}】打包好行李，离开了罗德岛\n").format(
             character_data.name
         )
-        ui_hooks.emit_notice(
-            notice_text, style="gold_enrod", use_text_width=True
-        )
+    notice = Text(notice_text, style="gold_enrod", use_text_width=True)
+    narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
 
 
 def get_today_departing_visitors() -> list[int]:

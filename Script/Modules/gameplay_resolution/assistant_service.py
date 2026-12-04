@@ -3,7 +3,7 @@
 ========
 本模块提供无界面依赖的助理业务规则，涵盖候选筛选、任免变更、每周轮换、
 读档跟随状态修补、服务档位切换、早安与晚安预定时间设置及距起床分钟数计算。
-需要提示的入口通过 ui_hooks 发送分隔线与文本，时间设置与查询不输出提示。
+需要提示的入口经 narrative_hooks 发出纯提示 StoryPayload，时间设置与查询不输出提示。
 本模块不直接导入界面、结算或输入输出模块。
 """
 
@@ -19,8 +19,10 @@ from Script.Design import second_behavior
 from Script.Modules.domains import action_info, chara_life, flags, identity
 from Script.Modules.domains import modes
 from Script.Modules.domains import relations, roster, visitor, work
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Modules.save_load import reset
+from Script.Protocol.narrative_payloads import Divider, Piece, StoryPayload
+from Script.Protocol.narrative_payloads import Text
 from Script.System.Dormitory_System import common as dormitory_common
 
 _: FunctionType = get_text._
@@ -61,24 +63,35 @@ def get_assistant_candidates() -> list[int]:
 def select_random_assistant() -> None:
     """
     从 get_assistant_candidates 返回的候选列表中随机抽取一名角色。
-    函数通过 ui_hooks.emit_notice 发送本周抽签提示（不等待确认并按文本宽度排版）。
-    提示发出后，函数调用 assistant_replace 完成助理替换。
+    随后完成助理替换，把按文本宽度排版的本周抽签提示与替换报告装入同一个纯提示 StoryPayload 发出。
     Return arguments:
     None -- 无返回值
     """
     assistant_id = random.choice(get_assistant_candidates())
-    ui_hooks.emit_notice(
-        _("\n○本周抽签选中了{0}作为{1}的助理\n").format(
-            identity.of(assistant_id).name, identity.of(0).name
-        ),
-        use_text_width=True,
+    lottery = _("\n○本周抽签选中了{0}作为{1}的助理\n").format(
+        identity.of(assistant_id).name, identity.of(0).name
     )
-    assistant_replace(assistant_id)
+    report = _replace(assistant_id)
+    narrative_hooks.emit_story(
+        StoryPayload(notice=(Text(lottery, use_text_width=True), *report))
+    )
 
 
 def assistant_replace(new_assistant_id: int) -> None:
     """
-    执行助理的任命、解任或替换，并通过 ui_hooks 发送分隔线与结果提示。
+    执行助理的任命、解任或替换，并把分隔线与结果提示装入同一个纯提示 StoryPayload 发出。
+    Keyword arguments:
+    new_assistant_id -- int，目标角色编号
+    Return arguments:
+    None -- 无返回值
+    """
+    report = _replace(new_assistant_id)
+    narrative_hooks.emit_story(StoryPayload(notice=report))
+
+
+def _replace(new_assistant_id: int) -> tuple[Piece, ...]:
+    """
+    执行助理的任命、解任或替换，返回分隔线与按文本宽度排版的非空结果提示片段。
     存在当前助理时，函数先清零其跟随状态与助理服务。
     若当前助理住在同居房间，函数同时恢复其宿舍。
     即便目标角色随后因异常状态被拒绝，这两步清理仍会执行。
@@ -88,7 +101,7 @@ def assistant_replace(new_assistant_id: int) -> None:
     Keyword arguments:
     new_assistant_id -- int，目标角色编号
     Return arguments:
-    None -- 无返回值
+    tuple[Piece, ...] -- 分隔线片段，结果提示非空时其后跟一段提示文本
     """
     old_id = relations.assistant_character_id(0)
     old_assistant_data: identity.Identity | None = None
@@ -102,7 +115,6 @@ def assistant_replace(new_assistant_id: int) -> None:
         zero = attr_calculation.get_assistant_services_zero()
         relations.assistant_services.set(old_id, zero)
 
-    ui_hooks.emit_divider("-")
     info_text = ""
     if new_assistant_id == old_id:
         relations.assistant_character_id.set(0, 0)
@@ -137,7 +149,9 @@ def assistant_replace(new_assistant_id: int) -> None:
         info_text += _(
             "\n\n{0}不再是助理干员了，已清零助理服务相关的设置\n\n"
         ).format(old_assistant_data.name)
-    ui_hooks.emit_notice(info_text, use_text_width=True)
+    if not info_text:
+        return (Divider("-"),)
+    return (Divider("-"), Text(info_text, use_text_width=True))
 
 
 @reset.repair
@@ -158,7 +172,7 @@ def cycle_service(service_cid: int) -> None:
     按规则切换当前助理指定服务的档位。
     服务 2（跟随服务）翻转开关布尔值、步进 is_follow（为 1 或大于 4 时归零，其余加 1）后直接返回。
     其余服务处于末档时归零，未到末档时校验下一档解锁条件。
-    非调试模式下解锁失败时，函数通过 ui_hooks 发送失败提示、将档位归零并直接返回。
+    非调试模式下解锁失败时，函数发出纯提示 StoryPayload 失败提示、将档位归零并直接返回。
     由于跳过 _settle_service_behaviors，已设置的二段行为标记保持不变。
     末档归零或推进档位后，函数调用 _settle_service_behaviors 同步二段行为与宿舍。
     Keyword arguments:
@@ -189,11 +203,10 @@ def cycle_service(service_cid: int) -> None:
             hypnosis_replace_trust_flag=True,
         )
         if not judge and not modes.debug():
-            ui_hooks.emit_notice(
-                _("\n  ○更改失败，[{0}]{1}\n").format(
-                    options[level + 1], reason
-                ),
+            failed = _("\n  ○更改失败，[{0}]{1}\n").format(
+                options[level + 1], reason
             )
+            narrative_hooks.emit_story(StoryPayload(notice=(Text(failed),)))
             relations.assistant_services.set_item(assistant_id, service_cid, 0)
             return
         relations.assistant_services.set_item(
@@ -250,7 +263,7 @@ def _settle_service_behaviors(
 
 def set_plan_hour(morning: bool, hour: int) -> bool:
     """
-    校验并写入玩家（角色 0）早安或晚安预定时间的小时位，不调用 ui_hooks。
+    校验并写入玩家（角色 0）早安或晚安预定时间的小时位，不输出提示。
     morning 为 True 时，函数将 hour 截断至 0 到 9 并写入
     plan_to_wake_time[0]，返回 True。
     morning 为 False 且 hour 小于等于 18 时，函数不写入状态并返回 False。
@@ -275,7 +288,7 @@ def set_plan_hour(morning: bool, hour: int) -> bool:
 
 def set_plan_minute(morning: bool, minute: int) -> bool:
     """
-    校验并写入玩家（角色 0）早安或晚安预定时间的分钟位，不调用 ui_hooks。
+    校验并写入玩家（角色 0）早安或晚安预定时间的分钟位，不输出提示。
     minute 小于 0 时，函数不写入状态并返回 False。
     minute 大于等于 0 时，函数将 min(minute, 59) 写入对应时间字段的分钟位
     （早安写 plan_to_wake_time[1]，晚安写 plan_to_sleep_time[1]），返回 True。

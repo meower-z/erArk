@@ -3,7 +3,7 @@
 ============================
 提供催眠理智消耗、催眠深度增长与上限、催眠完成判定、深度颜色样式及无意识状态名称列表。
 本模块不直接导入界面模块。
-完成判定产生的提示文本经 ui_hooks.emit_notice 派发。
+完成判定产生的提示文本装入纯提示 StoryPayload 经 narrative_hooks 发出。
 """
 
 import os
@@ -15,7 +15,8 @@ from Script.Core import constant, get_text
 from Script.Design import handle_ability, handle_talent, hypnosis_state
 from Script.Modules.domains import abilities, activity, flags, hypnosis
 from Script.Modules.domains import identity, player_ability, scene_state
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -126,7 +127,7 @@ def evaluate_hypnosis_completion(character_id: int) -> int:
     """
     判断并结算目标角色的催眠完成状态。
     先执行目标催眠素质获取检测，再将目标催眠深度与当前催眠类型所需深度比较。
-    深度不足时经 ui_hooks.emit_notice 发出不等待确认的深度不足提示并返回 0。
+    深度不足时发出深度不足的纯提示 StoryPayload 并返回 0。
     深度达标且类型为 2 时，场景 close_type 不为 1 会发出不等待确认的「不能锁门」提示并返回 0。
     类型为 2 且场景可锁门时，未锁门则写入关门标志并发出不等待确认的「已锁门」提示，
     随后记录 air_hypnosis_position。
@@ -149,15 +150,15 @@ def evaluate_hypnosis_completion(character_id: int) -> int:
             now_scene_str = os.sep.join(now_position)
             now_scene_data = constant.scene_data[now_scene_str]
             if now_scene_data.close_type != 1:
-                ui_hooks.emit_notice(
-                    _("\n当前地点不能锁门，无法进行空气催眠\n")
-                )
+                notice = Text(_("\n当前地点不能锁门，无法进行空气催眠\n"))
+                narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
                 return 0
             elif scene_state.close_flag(now_scene_str) == 0:
                 scene_state.set_close_flag(
                     now_scene_str, now_scene_data.close_type
                 )
-                ui_hooks.emit_notice(_("\n为了防止有人打扰，将门锁上了\n"))
+                notice = Text(_("\n为了防止有人打扰，将门锁上了\n"))
+                narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
             player_ability.set(0, air_hypnosis_position=activity.position(0))
         if now_hypnosis_type == 1 or now_hypnosis_type == 2:
             hypnosis_state.clear_hypnosis_behavior_mode(character_id)
@@ -171,7 +172,7 @@ def evaluate_hypnosis_completion(character_id: int) -> int:
             hypnosis_degree_need,
             game_config.config_hypnosis_type[now_hypnosis_type].name,
         )
-        ui_hooks.emit_notice(draw_text)
+        narrative_hooks.emit_story(StoryPayload(notice=(Text(draw_text),)))
         return 0
 
 

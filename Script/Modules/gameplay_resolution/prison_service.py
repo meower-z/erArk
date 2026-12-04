@@ -2,7 +2,7 @@
 监禁与调教助手服务（prison_service）
 ====================================
 提供囚犯逃脱概率计算、逃脱判定、囚犯每日结算、逃脱结果处理、角色入狱处理、空闲牢房查询与调教助手行为筛选选择。
-逃脱成功与逃脱失败提示经 ui_hooks.emit_notice 发出。
+逃脱成功与逃脱失败提示装入纯提示 StoryPayload 经 narrative_hooks 发出。
 本模块不直接导入界面模块，供基地每日结算、监禁调教面板、行动结算、通用结算与外勤委托系统调用。
 """
 
@@ -16,8 +16,9 @@ from Script.Design import map_handle, virgin_break_gate
 from Script.Modules.domains import abilities, activity, body_manage, chara_life
 from Script.Modules.domains import facility, flags, identity, needs, prison
 from Script.Modules.domains import work
-from Script.Modules.gameplay_resolution import instruct_filter, ui_hooks
+from Script.Modules.gameplay_resolution import instruct_filter, narrative_hooks
 from Script.Modules.gameplay_resolution import roster_lifecycle_service
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -125,7 +126,7 @@ def settle_prisoners() -> None:
 def escape_success(character_id: int) -> None:
     """
     处理指定囚犯的逃脱成功结果。
-    经 ui_hooks.emit_notice 以不等待确认、warning 样式与配置文本宽度发出逃脱成功提示。
+    以 warning 样式与配置文本宽度发出逃脱成功的纯提示 StoryPayload。
     开启角色 escaping 标志，调用 prison.release 移出囚犯名册，使角色离线并生成追捕逃犯外勤委托。
     Keyword arguments:
     character_id -- int，角色编号
@@ -138,7 +139,8 @@ def escape_success(character_id: int) -> None:
     escape_text = _("\n囚犯{0}逃脱成功，请尽快派遣外勤干员进行追捕！\n").format(
         character_data.name
     )
-    ui_hooks.emit_notice(escape_text, style="warning", use_text_width=True)
+    notice = Text(escape_text, style="warning", use_text_width=True)
+    narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
     flags.set(character_id, escaping=True)
     prison.release(character_id)
     roster_lifecycle_service.chara_off_line(character_id)
@@ -148,7 +150,7 @@ def escape_success(character_id: int) -> None:
 def escape_fail(character_id: int) -> None:
     """
     处理指定囚犯的逃脱失败结果。
-    经 ui_hooks.emit_notice 以不等待确认、gold_enrod 样式与配置文本宽度发出逃脱失败提示，
+    以 gold_enrod 样式与配置文本宽度发出逃脱失败的纯提示 StoryPayload，
     并将该囚犯的逃脱概率清零。
     Keyword arguments:
     character_id -- int，角色编号
@@ -159,7 +161,8 @@ def escape_fail(character_id: int) -> None:
     escape_text = _("囚犯{0}逃脱失败，监狱长已经加强了对其的监视！\n").format(
         character_data.name
     )
-    ui_hooks.emit_notice(escape_text, style="gold_enrod", use_text_width=True)
+    notice = Text(escape_text, style="gold_enrod", use_text_width=True)
+    narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
     prison.set_escape_probability(character_id, 0)
 
 
