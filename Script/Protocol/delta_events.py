@@ -1,15 +1,11 @@
 """
-数值变化事件协议的数据类型定义模块，仅导入 Python 标准库与 narrative_events。
-本模块定义两个不可变数据类与一个数值类型别名 DeltaValue。
-DeltaEntry 描述一项数值变化。
-DeltaEvent 描述一组数值变化及其显示选项。
-两个数据类在构造时校验全部字段。
+数值变化项协议的数据类型定义模块，仅导入 Python 标准库。
+本模块定义不可变数据类 DeltaEntry 与数值类型别名 DeltaValue。
+DeltaEntry 描述一项数值变化，在构造时校验全部字段。
 """
 
 import math
 from dataclasses import dataclass
-
-from Script.Protocol.narrative_events import EventMeta
 
 type DeltaValue = int | float | str | None
 """ 数值变化字段的取值类型，运行时接受非布尔整数、有限浮点数、字符串与 None。 """
@@ -82,39 +78,3 @@ class DeltaEntry:
             value = getattr(self, name)
             _require(_value(value), f"{name} {value!r} is not a DeltaValue")
         _require(isinstance(self.unit, str), f"unit {self.unit!r} is not a str")
-
-
-@dataclass(frozen=True, slots=True)
-class DeltaEvent:
-    """
-    不可变数值变化事件，包含元数据 meta、变化项元组 entries 与两个可选显示字段。
-    use_text_width 表示是否按文本宽度排版。
-    summary_text 为整段显示文本，为 None 时由适配器按变化项生成文本。
-    """
-
-    meta: EventMeta
-    entries: tuple[DeltaEntry, ...]
-    use_text_width: bool = False
-    summary_text: str | None = None
-
-    def __post_init__(self) -> None:
-        """校验 meta、非空 entries、use_text_width 与 summary_text，不满足时抛出 ValueError。"""
-        _require(
-            isinstance(self.meta, EventMeta),
-            f"meta {self.meta!r} is not an EventMeta",
-        )
-        _require(
-            isinstance(self.entries, tuple)
-            and self.entries != ()
-            and all(isinstance(e, DeltaEntry) for e in self.entries),
-            f"entries {self.entries!r} is not a non-empty tuple of DeltaEntry",
-        )
-        _require(
-            isinstance(self.use_text_width, bool),
-            f"use_text_width {self.use_text_width!r} is not a bool",
-        )
-        _require(
-            self.summary_text is None
-            or (isinstance(self.summary_text, str) and self.summary_text != ""),
-            f"summary_text {self.summary_text!r} is not None or a non-empty str",
-        )

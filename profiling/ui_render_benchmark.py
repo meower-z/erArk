@@ -124,7 +124,7 @@ def main() -> None:
 
     ui_perf_patch.apply_flow_draw_patches()
 
-    from Script.Core import constant, flow_handle, io_init
+    from Script.Core import constant, flow_handle, io_init, io_style
     from Script.Config import normal_config
     from Script.Frontend.Tk import warmup
     from Script.Frontend.Tk.app import TkFrontend
@@ -201,7 +201,7 @@ def main() -> None:
 
         返回值类型：None
         """
-        io_init.init_style()
+        io_style.init_style()
         width = normal_config.config_normal.text_width
         log(
             f"开始基准：面板={args.panel}，{args.screens} 屏完整重绘，文本宽度 {width}"

@@ -13,7 +13,6 @@
   "Script/Core/game_type.py": 74,
   "Script/Core/get_text.py": 16,
   "Script/Core/image_path_index.py": 3,
-  "Script/Core/io_init.py": 13,
   "Script/Core/mod_manager.py": 36,
   "Script/Core/old_chara_to_new.py": 156,
   "Script/Core/perf_hook.py": 3,

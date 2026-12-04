@@ -2,30 +2,26 @@
 Tk 界面向后端登记的回调函数
 ===========================
 load_order 导入本模块时完成以下登记，本模块不登记内核钩子：
-- playthrough：设定表补齐提示。
 - save_load.reset：panel 界面实现。
-- save_load.style_hooks：文本样式初始化（io_init.init_style）。
-- ui_hooks：提示、数值变化、图片、分隔线、清理按钮、富文本口上、面板切换、
+- save_load.style_hooks：文本样式初始化（io_style.init_style）。
+- ui_hooks：提示、图片、分隔线、清理按钮、富文本口上、面板切换、
   隐奸非H开关查询、文本AI处理与主角寻路首段选定。
 - choice_prompts：确认提示、忍耐提问、H中被发现选择、普通子事件与多层嵌套子事件的选项渲染。
-- settle_hooks：行为结算文本。
-补齐提示、提示、数值变化、图片、分隔线、口上与结算回调均在 io_init.channel("narrative") 作用域内绘制。
+提示、图片、分隔线与口上回调均在 io_init.channel("narrative") 作用域内绘制。
 """
 
 from collections.abc import Mapping
 from typing import Unpack
 
 from Script.Config import normal_config
-from Script.Core import constant, flow_handle, io_init, py_cmd
+from Script.Core import constant, flow_handle, io_init, io_style, py_cmd
 from Script.Kernel import core
-from Script.Modules.domains import playthrough
 from Script.Modules.gameplay_resolution import ejaculation_service, ui_hooks
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import settle_hooks
 from Script.Modules.save_load import reset, style_hooks
 from Script.Modules.tk_ui import choice_prompts, player_pick
 from Script.Modules.tk_ui.event_stream_adapter import STREAM
-from Script.Protocol.delta_events import DeltaEntry, DeltaEvent
 from Script.Protocol.modal_prompts import ChoicePrompt
 from Script.Protocol.narrative_events import (
     EventFacts,
@@ -35,20 +31,6 @@ from Script.Protocol.narrative_events import (
     TextSpan,
 )
 from Script.UI.Moudle import draw, rich_text_draw, view
-
-
-@playthrough.on_filled
-@io_init.channel("narrative")
-def draw_filled(text: str) -> None:
-    """
-    在 io_init.channel("narrative") 叙事输出作用域内以金色（gold_enrod 样式）绘制设定表补齐提示文本。
-    Keyword arguments:
-    text -- 要绘制的提示文本
-    """
-    now_draw = draw.NormalDraw()
-    now_draw.style = "gold_enrod"
-    now_draw.text = text
-    now_draw.draw()
 
 
 @reset.frontend("panel")
@@ -89,36 +71,6 @@ def draw_notice(
     )
 
 
-@ui_hooks.on_delta
-def draw_delta(
-    entries: tuple[DeltaEntry, ...],
-    *,
-    source: str,
-    summary_text: str | None,
-    use_text_width: bool,
-    **facts: Unpack[EventFacts],
-) -> None:
-    """
-    将数值变化项包装为 DeltaEvent 并交由 STREAM 绘制。
-    Keyword arguments:
-    entries -- tuple[DeltaEntry, ...]，数值变化项元组
-    source -- str，事件来源标识
-    summary_text -- str | None，整段显示文本，为 None 时由适配器按变化项生成
-    use_text_width -- bool，为真时将绘制宽度设为 normal_config.config_normal.text_width
-    facts -- EventFacts，可选事件事实关键字参数，传给 STREAM.meta 写入事件元数据
-    Return arguments:
-    None -- 无返回值
-    """
-    STREAM.render(
-        DeltaEvent(
-            STREAM.meta(source, **facts),
-            entries,
-            use_text_width=use_text_width,
-            summary_text=summary_text,
-        )
-    )
-
-
 @ui_hooks.on_image
 @io_init.channel("narrative")
 def draw_image(img_name: str) -> None:
@@ -144,7 +96,7 @@ def draw_divider(char: str = "-") -> None:
     STREAM.render(SceneBreak(STREAM.meta("ui_hooks.divider"), char))
 
 
-style_hooks.on_styles_changed(io_init.init_style)
+style_hooks.on_styles_changed(io_style.init_style)
 
 
 @ui_hooks.on_clear_buttons
@@ -344,20 +296,6 @@ def draw_discovered_choice(prompt: ChoicePrompt) -> str:
     return flow_handle.askfor_all(
         [option.option_id for option in prompt.options]
     )
-
-
-@settle_hooks.on_settle_text
-@io_init.channel("narrative")
-def draw_settle_text(text: str) -> None:
-    """
-    在 io_init.channel("narrative") 叙事输出作用域内，
-    经 rich_text_draw.get_rich_text_draw_panel 构造富文本面板并调用其 draw 方法绘制行为结算文本。
-    Keyword arguments:
-    text -- str，要绘制的行为结算文本
-    Return arguments:
-    None -- 无返回值
-    """
-    rich_text_draw.get_rich_text_draw_panel(text).draw()
 
 
 @choice_prompts.renderer(settle_hooks.SON_EVENT_PROMPT_ID)

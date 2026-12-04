@@ -5,7 +5,7 @@
 
 import random
 from types import FunctionType
-from Script.Core import get_text, constant, flow_handle, py_cmd, io_init
+from Script.Core import get_text, constant, flow_handle, py_cmd, io_style
 from Script.Design import handle_panel, character, character_handle
 from Script.Kernel import core
 from Script.Modules.domains import abilities, modes
@@ -52,7 +52,7 @@ def creator_character_panel() -> None:
                 medical_service.init_medical_department_data()
                 new_game_service.first_bonus_and_setting_updata()
                 character_handle.first_NPC_work()
-                io_init.init_style()  # 刷新NPC的文本字体颜色
+                io_style.init_style()  # 刷新NPC的文本字体颜色
                 if confirm_character_attr_panel():
                     new_game_service.game_start()
                     break

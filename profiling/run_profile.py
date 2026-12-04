@@ -230,7 +230,7 @@ def new_game_minimal_init() -> None:
     建角色写的 GameState 数据记进调用方用 working.based_on 开的缓冲区。
     """
     log("执行新建游戏最小初始化...")
-    from Script.Core import constant as cst, game_type, io_init
+    from Script.Core import constant as cst, game_type, io_style
     from Script.Design import (
         character_handle,
         character,
@@ -299,9 +299,9 @@ def new_game_minimal_init() -> None:
         log(f"cooking 初始化忽略异常: {e}")
 
     try:
-        io_init.init_style()
+        io_style.init_style()
     except Exception as e:
-        log(f"io_init.init_style 忽略异常: {e}")
+        log(f"io_style.init_style 忽略异常: {e}")
 
     # 7. 初始行为（玩家与 NPC）：开始时间没设过，内核从开局时刻开始各角色的行动
     from Script.Modules.domains import activity
