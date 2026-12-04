@@ -10,10 +10,12 @@
 """
 
 from collections.abc import Callable
+from dataclasses import replace
 from heapq import heapify, heappop, heappush
 
 from Script.Kernel.state import (
     Action,
+    ActionStatus,
     GameState,
     begin_data_only_scope,
     end_data_only_scope,
@@ -50,6 +52,50 @@ def run_rule_tracked(
         or (result.clock == game.clock and id(result.characters) in frame)
     )
     return result, not preserved
+
+
+def finished_no_end(game: GameState, who: str, ends: set[str]) -> Action | None:
+    """若角色持有自然到期的无结束函数进行中行动，返回其 FINISHED 副本"""
+    char = game.characters.get(who)
+    if char is None:
+        return None
+    act = char.action
+    if (
+        act.status is ActionStatus.IN_PROGRESS
+        and act.action_id not in ends
+        and act.end_time <= game.clock
+    ):
+        return replace(act, status=ActionStatus.FINISHED, end_settled=True)
+    return None
+
+
+def _scan_expired_no_end(
+    before: GameState, after: GameState, ends: set[str]
+) -> tuple[GameState, list[str]]:
+    if after.clock <= before.clock:
+        return after, []
+    mut = None
+    expired: list[str] = []
+    for who, char in after.characters.items():
+        act = char.action
+        if (
+            not act.end_settled
+            and act.status is ActionStatus.IN_PROGRESS
+            and act.action_id not in ends
+            and before.clock < act.end_time <= after.clock
+        ):
+            if mut is None:
+                mut = after.characters.mutate()
+            mut[who] = replace(
+                char,
+                action=replace(
+                    act, status=ActionStatus.FINISHED, end_settled=True
+                ),
+            )
+            expired.append(who)
+    if mut is not None:
+        after = replace(after, characters=mut.finish())
+    return after, expired
 
 
 class ActionScheduler:
@@ -245,37 +291,60 @@ class ActionScheduler:
 
     def on_clock_change(
         self, before: GameState, after: GameState, ends: set[str]
-    ) -> None:
+    ) -> tuple[GameState, list[str]]:
         """
-        时钟变化时将未来堆中所有已到期条目迁入就绪堆；时钟回退时整表重建
+        时钟变化时将未来堆中所有已到期条目迁入就绪堆，批量收尾自然到期的无结束函数行动；时钟回退时整表重建
         Keyword arguments:
         before -- 时钟变化前的游戏状态
         after -- 时钟变化后的游戏状态
         ends -- 已登记结束函数的行动名集合
+        Return arguments:
+        tuple[GameState, list[str]] -- (更新后的游戏状态, 本次自然到期的无结束函数角色键列表)
         """
         if not self._is_synced(before, ends):
             self._synced_state = None
-            return
+            return _scan_expired_no_end(before, after, ends)
         end = after.clock
         if end < self._clock:
             self.rebuild(after, ends)
-            return
+            return after, []
         self._clock = end
         future = self._future
         ready_end = self._ready_end
         ready_pick = self._ready_pick
         versions = self._versions
         chars = after.characters
+        mut = None
+        expired_no_end: list[str] = []
         while future and future[0][0] <= end:
             _, who, ver = heappop(future)
             if versions.get(who) != ver:
                 continue
-            act = chars[who].action
+            char = chars[who]
+            act = char.action
             if not act.end_settled and act.action_id in ends:
                 heappush(ready_end, (who, ver))
             else:
                 heappush(ready_pick, (who, ver))
+                if (
+                    not act.end_settled
+                    and act.status is ActionStatus.IN_PROGRESS
+                ):
+                    if mut is None:
+                        mut = chars.mutate()
+                    mut[who] = replace(
+                        char,
+                        action=replace(
+                            act,
+                            status=ActionStatus.FINISHED,
+                            end_settled=True,
+                        ),
+                    )
+                    expired_no_end.append(who)
+        if mut is not None:
+            after = replace(after, characters=mut.finish())
         self._synced_state = after
+        return after, expired_no_end
 
     def apply_delta(
         self,
