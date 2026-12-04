@@ -59,8 +59,13 @@ def _ops(piece: Piece) -> Iterator[NarrativeOp]:
                 yield TextOp(line, (style or "standard",))
         case RichText(text=text, base_style=base):
             for rich in rich_text_draw.get_rich_text_draw_list(text, base):
+                styles = (
+                    (rich.style,)
+                    if isinstance(rich.style, str)
+                    else tuple(rich.style)
+                )
                 for line in _wrap(rich.text, width):
-                    yield TextOp(line, (rich.style,))
+                    yield TextOp(line, styles)
         case Divider(char=char):
             count = max(0, int(width / text_handle.get_text_index(char)))
             yield TextOp(char * count + "\n")

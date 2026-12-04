@@ -146,9 +146,9 @@ select = ["F", "E4", "E7", "E9", "B", "PLE"]
 # 这两个文件按 game.py 的顺序初始化游戏。
 # 其中没用上的导入只为载入模块，让模块完成注册或启动时的准备。
 "profiling/run_profile.py" = ["F401", "B010"]
-"tests/world.py" = ["F401", "B010"]
+"tests/world.py" = ["F401"]
 # 这些 setattr 调用替换方法或类，或者给对象加上类里没有声明的属性。
-# 改写成普通属性赋值后，pyrefly 在三个文件里新增报错：tests/world.py（所赋函数不能赋给属性声明的类型），以及 tests/education/test_save_compat.py 与 tests/fast/test_mod_loader.py（类或模块未定义该属性）。
+# 改写成普通属性赋值后，pyrefly 在两个文件里新增报错：tests/education/test_save_compat.py 与 tests/fast/test_mod_loader.py（类或模块未定义该属性）。
 # 其余忽略 B010 的文件（tests/education/test_growth_event.py、tests/education/test_panels.py、profiling/run_profile.py、profiling/ui_perf_patch.py 与两个 tests/slow 文件）改写后 pyrefly 不新增报错。
 "profiling/ui_perf_patch.py" = ["B010"]
 "tests/education/test_save_compat.py" = ["B010"]
