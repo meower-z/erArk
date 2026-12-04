@@ -27,7 +27,7 @@ for cid in (0, 1):
 aim(0, 1)
 core.reset_state(kernel_data.reprojected(core.state()))
 shots = []
-service.ejaculation_flow = lambda *args, **kwargs: shots.append([*args])
+service.ejaculation_flow = lambda *args, **kwargs: (shots.append([*args]), ())[1]
 service.instuct_judege.calculation_instuct_judege = lambda *args, **kwargs: [1]
 normal_config.system_setting.base_setting[3] = 0
 with working.based_on(core.state()):

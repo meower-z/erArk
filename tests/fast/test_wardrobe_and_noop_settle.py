@@ -291,26 +291,26 @@ class WardrobeAndNoopSettleTest(FastTestCase):
             with mock.patch.object(
                 h_state, "view", wraps=h_state.view
             ) as view_spy:
-                second_behavior.mark_effect(1, change)
+                self.assertEqual(second_behavior.mark_effect(1, change), {})
                 self.assertEqual(view_spy.call_count, 0)
                 self.assertEqual(self.stories, [])
 
             terror_change = game_type.CharacterStatusChange()
             terror_change.status_data[18] = 5000
-            second_behavior.mark_effect(1, terror_change)
+            self.assertEqual(second_behavior.mark_effect(1, terror_change), {})
             self.assertEqual(abilities.ability(1)[17], 1)
             self.assertEqual(activity.second_behavior(1, "terror_mark_1"), 1)
             self.assertEqual(self.stories, [])
 
             flags.set(1, unconscious_h=1)
             abilities.experience(1)[78] = 100
-            second_behavior.mark_effect(1, change)
+            notices = second_behavior.mark_effect(1, change)
             self.assertEqual(abilities.ability(1)[19], 4)
             self.assertEqual(abilities.ability(1)[33], 6)
-            self.assertEqual(len(self.stories), 1)
-            self.assertEqual(self.stories[0].story, ())
-            self.assertEqual(len(self.stories[0].notice), 1)
-            piece = self.stories[0].notice[0]
+            self.assertEqual(self.stories, [])
+            self.assertEqual(list(notices), ["unconscious_mark_4"])
+            self.assertEqual(len(notices["unconscious_mark_4"]), 1)
+            piece = notices["unconscious_mark_4"][0]
             self.assertIsInstance(piece, Text)
             assert isinstance(piece, Text)
             self.assertTrue(piece.text.endswith("\n\n"))

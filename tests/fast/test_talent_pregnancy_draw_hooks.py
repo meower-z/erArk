@@ -176,21 +176,29 @@ class AbilityNoticeTest(NoticeCase):
     def test_mark_notice(self) -> None:
         """
         验证类型 0 状态的累计计数达到 20 时，mark_effect 将能力 13（快乐刻印）升至 2 级
-        并发出一条结算提示；没有新刻印时不发包。
+        并返回以刻印二段行为为键的前置提示映射；没有新刻印时返回空字典且不发包。
         """
         happy = next(
             sid
             for sid, state in game_config.config_character_state.items()
             if state.type == 0
         )
-        second_behavior.mark_effect(TARGET, game_type.CharacterStatusChange())
+        self.assertEqual(
+            second_behavior.mark_effect(
+                TARGET, game_type.CharacterStatusChange()
+            ),
+            {},
+        )
         self.assert_notices()
         with h_state.editing(TARGET) as hs:
             hs.orgasm_count[happy] = [0, 20]
-        second_behavior.mark_effect(TARGET, game_type.CharacterStatusChange())
+        notices = second_behavior.mark_effect(
+            TARGET, game_type.CharacterStatusChange()
+        )
         self.assertEqual(abilities.ability(TARGET)[13], 2)
         text = _("在快乐刻印的影响下，{0}的欲望提升至3级\n").format(NAME)
-        self.assert_notices(notice(text + "\n"))
+        self.assertEqual(notices, {"happy_mark_2": (Text(text + "\n"),)})
+        self.assert_notices()
 
 
 class PregnancyNoticeTest(NoticeCase):
