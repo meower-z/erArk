@@ -3,7 +3,7 @@
 ====================
 本模块测试 ChoicePrompt 的可选状态校验，以及 instruct_hooks.ask_official_option 在无界面子进程中的询问与跳过行为。
 OpenOptionTest 验证 modal_hooks.ask 仅接受 "open" 选项，以及 ChoiceOption 与 ChoicePrompt 的字段约束。
-OfficialOptionPromptTest 验证有可选选项时发送 ChoicePrompt，无可选选项时把整张事件卡作为一个纯提示剧情包发出且不导入界面模块。
+OfficialOptionPromptTest 验证有可选选项时发送 ChoicePrompt，无可选选项时把抬头放入提示段、正文与跳过提示及分隔线放入剧情段组成剧情包发出且不导入界面模块。
 """
 
 from unittest import mock
@@ -133,7 +133,7 @@ class OfficialOptionPromptTest(FastTestCase):
         在无界面子进程中依次对「可决断」与「不可决断」事件调用 instruct_hooks.ask_official_option。
         验证返回值依次为 3 与 0，
         且仅对「可决断」事件发送一条标识为 "official_option"、含抬头、正文与三项状态选项的提示。
-        验证对「不可决断」事件只发出一个纯提示剧情包，依次装着换行、抬头、正文、跳过提示与分隔线。
+        验证对「不可决断」事件只发出一个剧情包，提示段为换行与抬头，剧情段为正文、跳过提示与分隔线。
         验证子进程未尝试导入也未载入受拦截模块。
         """
         child = run_ui_free(UI_FREE_RUN)
@@ -158,6 +158,8 @@ class OfficialOptionPromptTest(FastTestCase):
             notice=(
                 Text("\n"),
                 Text(title + "\n", "sontitle", use_text_width=True),
+            ),
+            story=(
                 Text("\n  正文\n\n", use_text_width=True),
                 Text(
                     "  （这件事已经不需要你来决定了）\n",
@@ -165,7 +167,7 @@ class OfficialOptionPromptTest(FastTestCase):
                     use_text_width=True,
                 ),
                 Divider(),
-            )
+            ),
         )
         self.assertEqual(child.payload["shown"], [repr(card)])
         self.assertEqual((child.attempted, child.loaded), ([], []))
