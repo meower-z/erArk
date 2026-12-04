@@ -14,8 +14,13 @@ from Script.Core import constant, game_type
 from Script.Kernel import core
 from Script.Modules.domains import activity, economy, kitchen
 from Script.Modules.domains import maintenance as engineering
-from Script.Modules.gameplay_resolution import hidden_sex_service, intent
-from Script.Modules.gameplay_resolution import library_service, starts
+from Script.Modules.gameplay_resolution import (
+    actions,
+    hidden_sex_service,
+    intent,
+    library_service,
+    starts,
+)
 from Script.Modules.domains import medical, medical_patient, physical_exam
 from Script.Modules.domains import inventory, chara_life
 from Script.Modules.domains import identity
@@ -309,18 +314,27 @@ def maintenance(who: int, data: intent.Intent) -> None:
     engineering.set_place(who, str(_args(data)["place"]))
 
 
-@starts.starter("move_leg")
-def move_leg(who: int, data: intent.Intent) -> None:
+@core.action(intent.KIND_PREFIX + "move_leg")
+def _start_move_leg(act: core.Action) -> core.Effects:
     """
-    单段移动开始后把最终目标对齐到本段终点，抵达后由下一次选择重新寻路
+    单段移动开始：按通用行为开始并保留完整最终目的地，供移动期间观测与界面显示
     Keyword arguments:
-    who -- 角色id
-    data -- 行动意图
+    act -- 开始的行动
+    Return arguments:
+    core.Effects -- 行动开始产生的效果
     """
-    behavior = activity.behavior(who)
-    target = (
-        list(behavior.move_target)
-        if behavior.behavior_id == constant.Behavior.MOVE
-        else []
-    )
-    activity.update_behavior(who, move_final_target=target)
+    return starts.behave(act)
+
+
+@core.action_end(_start_move_leg)
+def _end_move_leg(act: core.Action) -> core.Effects:
+    """
+    单段移动结束：先完成通用收尾，再清空最终目的地以便下一次选择重新寻路
+    Keyword arguments:
+    act -- 结束的行动
+    Return arguments:
+    core.Effects -- 空效果元组
+    """
+    actions.wrap_up(act)
+    activity.update_behavior(int(act.who), move_final_target=[])
+    return ()
