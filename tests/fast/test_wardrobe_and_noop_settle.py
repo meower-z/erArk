@@ -10,7 +10,7 @@
 from collections.abc import Mapping
 from datetime import datetime
 from enum import IntEnum
-from typing import Any, cast
+from typing import cast
 from unittest import mock
 
 from Script.Config import game_config
@@ -20,7 +20,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, dirty, flags
 from Script.Modules.domains import h_state, player_ability, status, wardrobe
 from Script.Modules.gameplay_resolution import cloth_see, narrative_hooks
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default as settle_default
 from Script.Settle import default_cloth, orgasm_settle
@@ -46,11 +46,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "干员")
-        self.notices: list[tuple[str, str | None, bool]] = []
         self.stories: list[StoryPayload] = []
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self._record_notice])
-        )
         self.enterContext(
             mock.patch.object(
                 narrative_hooks, "_stories", [self.stories.append]
@@ -61,16 +57,6 @@ class WardrobeAndNoopSettleTest(FastTestCase):
             cloth.cloth_wear[part] = [_pick_cloth(part)]
         cloth.cloth_see = {6: False, 9: False}
         kernel_data.put(wardrobe.put, 1, cloth)
-
-    def _record_notice(
-        self,
-        text: str,
-        *,
-        style: str | None = None,
-        use_text_width: bool = False,
-        **facts: Any,
-    ) -> None:
-        self.notices.append((text, style, use_text_width))
 
     def test_cloth_see_skips_unchanged_and_updates_on_visibility_change(
         self,
@@ -370,5 +356,4 @@ class WardrobeAndNoopSettleTest(FastTestCase):
                 self.assertEqual(edit_spy.call_count, 0)
                 self.assertEqual(view_spy.call_count, 0)
                 self.assertEqual(put_spy.call_count, 0)
-                self.assertEqual(self.notices, [])
                 self.assertEqual(self.stories, [])

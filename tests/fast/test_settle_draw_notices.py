@@ -1,13 +1,12 @@
 """
 结算提示发成结构化剧情包的测试
 ==============================
-- 提示发出（SettleNoticeTest）：验证 item_effect 与 default_cloth 在三类结算场景中按预期文本与显示参数发出单段纯提示剧情包，不经 ui_hooks 发出提示。
+- 提示发出（SettleNoticeTest）：验证 item_effect 与 default_cloth 在三类结算场景中按预期文本与显示参数发出单段纯提示剧情包。
 """
 
 import functools
 from collections.abc import Callable
 from typing import NamedTuple
-from unittest import mock
 
 from Script.Config import game_config
 from Script.Core import game_type, get_text
@@ -15,7 +14,7 @@ from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import activity, dirty
 from Script.Modules.domains import flags, identity, wardrobe
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default_cloth, item_effect
 from tests.fast.base import FastTestCase
@@ -69,7 +68,7 @@ class SettleNoticeTest(FastTestCase):
         self, run: Callable[[], object], notices: list[Notice]
     ) -> None:
         """
-        执行 run，断言按顺序发出与 notices 一一对应的单段纯提示剧情包，且不经 ui_hooks 发出提示。
+        执行 run，断言按顺序发出与 notices 一一对应的单段纯提示剧情包。
         Keyword arguments:
         run -- Callable[[], object]，触发结算提示的无参可调用对象
         notices -- list[Notice]，预期按顺序发出的提示参数列表
@@ -77,10 +76,7 @@ class SettleNoticeTest(FastTestCase):
         None -- 无返回值
         """
         self.world.stories.clear()
-        handler = mock.Mock()
-        with mock.patch.object(ui_hooks, "_notices", [handler]):
-            run()
-        handler.assert_not_called()
+        run()
         self.assertEqual(
             self.world.stories,
             [

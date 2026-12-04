@@ -93,7 +93,7 @@ class MedicalReportSummaryTest(FastTestCase):
 
     def assert_shown(self, text: str) -> None:
         """
-        断言只发出一个数值包，内含一段默认样式、按文本宽度折行的 text，且没有剧情包、旧提示与绘制。
+        断言只发出一个数值包，内含一段默认样式、按文本宽度折行的 text，且没有剧情包与绘制。
         Keyword arguments:
         text -- str，预期的日志文本
         Return arguments:
@@ -103,7 +103,6 @@ class MedicalReportSummaryTest(FastTestCase):
             self.summaries, [SummaryPayload((Text(text, use_text_width=True),))]
         )
         self.assertEqual(self.world.stories, [])
-        self.assertEqual(self.world.notice_texts, [])
         self.assertEqual(self.drawn, [])
 
     def test_empty_reports(self) -> None:

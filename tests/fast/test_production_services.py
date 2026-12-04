@@ -90,7 +90,7 @@ class SummaryCase(ProductionCase):
 
     def assert_summaries(self, *texts: str) -> None:
         """
-        断言按序只发出 texts 对应的数值包，每包一段默认样式、按文本宽度折行的文本，且没有剧情包与旧提示。
+        断言按序只发出 texts 对应的数值包，每包一段默认样式、按文本宽度折行的文本，且没有剧情包。
         Keyword arguments:
         texts -- str，预期各数值包的文本
         Return arguments:
@@ -101,7 +101,6 @@ class SummaryCase(ProductionCase):
             [SummaryPayload((Text(t, use_text_width=True),)) for t in texts],
         )
         self.assertEqual(self.world.stories, [])
-        self.assertEqual(self.world.notice_texts, [])
 
 
 class AgricultureServiceTest(SummaryCase):

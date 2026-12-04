@@ -1,17 +1,14 @@
 """
-地图与口上界面回调测试
-======================
-- DividerAndRichTalkHookTest：分隔线与富文本口上回调的登记、派发顺序、默认参数与未登记静默。
-- TkMapTalkCallbacksTest：正常启动流程登记 Tk 回调以及分隔线与富文本口上绘制序列。
+地图与口上结构化叙事回调测试
+============================
 - MapAccessibleHookTest：judge_scene_accessible 把分隔线与未开放或锁门提醒装进一个纯提示剧情包发出。
 - TalkHookTest：handle_talk_draw 把二段行为提示与口上装入同一剧情载荷，Tk 桥接整包发布。
-- ImportBoundaryTest：屏蔽界面模块时在独立子进程中加载 map_handle、talk 与 ui_hooks 并派发回调。
+- ImportBoundaryTest：屏蔽界面模块时在独立子进程中加载 map_handle、talk 与 narrative_hooks 并派发回调。
 """
 
 import json
 import subprocess
 import sys
-from collections.abc import Callable
 from typing import Any
 from unittest import mock
 
@@ -20,9 +17,8 @@ from Script.Core import constant, game_type, get_text, io_init
 from Script.Design import map_handle, talk, talk_notice
 from Script.Kernel import core
 from Script.Modules.domains import activity, facility, identity, scene_state
-from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
-from Script.Modules.gameplay_resolution import working
-from Script.Modules.tk_ui import callbacks, narrative_callbacks
+from Script.Modules.gameplay_resolution import narrative_hooks, working
+from Script.Modules.tk_ui import narrative_callbacks
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
 from Script.Protocol.narrative_payloads import Divider, Piece, RichText
@@ -39,24 +35,6 @@ DORM = ["宿舍", "1区", "102"]
 """ 1 区 102 号宿舍的场景路径列表。 """
 BLANK = constant.Behavior.SHARE_BLANKLY
 """ 测试口上派发时使用的基础行为编号。 """
-STARTUP_CHECK = """
-import json, sys
-from Script.Config import normal_config
-normal_config.init_normal_config()
-from Script.Modules.gameplay_resolution import ui_hooks
-before = [
-    bool(ui_hooks._dividers),
-    bool(ui_hooks._rich_talks),
-    "Script.Modules.tk_ui.callbacks" in sys.modules,
-]
-from Script.Kernel import core
-from Script.Modules import load_order
-core.load(load_order.LOAD_ORDER)
-fmt = lambda fns: [[f.__module__, f.__name__] for f in fns]
-out = {"before": before, "dividers": fmt(ui_hooks._dividers), "rich_talks": fmt(ui_hooks._rich_talks)}
-print(json.dumps(out))
-"""
-""" 子进程脚本：不直接导入 callbacks，执行正常启动加载顺序并输出两类回调的登记结果。 """
 BLOCKED_RUN = """
 import importlib.abc, json, sys
 BLOCKED = ("Script.UI", "Script.Modules.tk_ui.callbacks", "tkinter", "_tkinter")
@@ -69,15 +47,14 @@ sys.meta_path.insert(0, BlockUi())
 from Script.Config import normal_config
 normal_config.init_normal_config()
 from Script.Design import map_handle, talk
-from Script.Modules.gameplay_resolution import ui_hooks
-dividers, talks = [], []
-ui_hooks.on_divider(dividers.append)
-ui_hooks.on_rich_talk(lambda t, **kw: talks.append([t, kw]))
-ui_hooks.emit_divider("=")
-ui_hooks.emit_rich_talk("口上")
-print(json.dumps({"dividers": dividers, "talks": talks, "loaded": sorted(n for n in sys.modules if is_blocked(n))}))
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import Divider, RichText, StoryPayload
+stories = []
+narrative_hooks.on_story(stories.append)
+narrative_hooks.emit_story(StoryPayload(notice=(Divider("="),), story=(RichText("口上"),)))
+print(json.dumps({"count": len(stories), "loaded": sorted(n for n in sys.modules if is_blocked(n))}))
 """
-""" 子进程脚本：屏蔽界面、callbacks 与 Tk 模块后导入三模块，验证回调派发且零误加载。 """
+""" 子进程脚本：屏蔽界面、callbacks 与 Tk 模块后导入三模块，验证结构化叙事回调派发且零误加载。 """
 
 type Drawn = tuple[str, object, object, object]
 """ 一次绘制的记录元组类型，依次为绘制类名、文本、宽度与样式名。 """
@@ -98,17 +75,6 @@ def run_json(script: str) -> dict[str, Any]:
     if result.returncode != 0:
         raise AssertionError(result.stderr[-2000:])
     return json.loads(result.stdout.splitlines()[-1])
-
-
-def expected_rich(text: str, base_style: str = "standard") -> list[Drawn]:
-    """按当前配置文本宽度构造富文本绘制对象的预期记录列表。"""
-    width = normal_config.config_normal.text_width
-    return [
-        (type(item).__name__, item.text, width, item.style)
-        for item in rich_text_draw.get_rich_text_draw_list(
-            text, base_style=base_style
-        )
-    ]
 
 
 def story(
@@ -148,113 +114,6 @@ class DrawCase(FastTestCase):
                 getattr(now, "style", None),
             )
         )
-
-
-class DividerAndRichTalkHookTest(FastTestCase):
-    """分隔线与富文本口上回调的登记、顺序、默认参数与未登记行为测试。"""
-
-    def setUp(self) -> None:
-        """将 ui_hooks 的分隔线与富文本口上回调列表暂时替换为空列表。"""
-        super().setUp()
-        self.enterContext(mock.patch.object(ui_hooks, "_dividers", []))
-        self.enterContext(mock.patch.object(ui_hooks, "_rich_talks", []))
-
-    def test_unregistered_hooks_are_noops(self) -> None:
-        """验证未登记回调时 emit_divider 与 emit_rich_talk 均静默返回 None。"""
-        self.assertIsNone(ui_hooks.emit_divider())
-        self.assertIsNone(ui_hooks.emit_divider("="))
-        self.assertIsNone(ui_hooks.emit_rich_talk("口上"))
-
-    def test_divider_registration_order_and_default(self) -> None:
-        """验证 on_divider 原样返回回调，emit_divider 按登记顺序传递默认与自定义分隔字符。"""
-        calls = mock.Mock()
-        self.assertIs(ui_hooks.on_divider(calls.first), calls.first)
-        self.assertIs(ui_hooks.on_divider(calls.second), calls.second)
-        ui_hooks.emit_divider()
-        ui_hooks.emit_divider("=")
-        self.assertEqual(
-            calls.mock_calls,
-            [
-                mock.call.first("-"),
-                mock.call.second("-"),
-                mock.call.first("="),
-                mock.call.second("="),
-            ],
-        )
-
-    def test_rich_talk_registration_order_and_defaults(self) -> None:
-        """验证 on_rich_talk 原样返回回调，emit_rich_talk 按登记顺序转发默认与自定义参数。"""
-        calls = mock.Mock()
-        self.assertIs(ui_hooks.on_rich_talk(calls.first), calls.first)
-        self.assertIs(ui_hooks.on_rich_talk(calls.second), calls.second)
-        ui_hooks.emit_rich_talk("甲")
-        ui_hooks.emit_rich_talk("乙", base_style="测试干员")
-        self.assertEqual(
-            calls.mock_calls,
-            [
-                mock.call.first("甲", base_style="standard"),
-                mock.call.second("甲", base_style="standard"),
-                mock.call.first("乙", base_style="测试干员"),
-                mock.call.second("乙", base_style="测试干员"),
-            ],
-        )
-
-    def test_rich_talk_rejects_pause_options(self) -> None:
-        """验证 emit_rich_talk 拒绝 wait_flag 与 trailing_wait 参数，且 ui_hooks 不含逐行等待回调接口。"""
-        calls = mock.Mock()
-        ui_hooks.on_rich_talk(calls)
-        emit: Callable[..., None] = ui_hooks.emit_rich_talk
-        for option in ("wait_flag", "trailing_wait"):
-            for value in (True, False):
-                with (
-                    self.subTest(option=option, value=value),
-                    self.assertRaises(TypeError),
-                ):
-                    emit("甲", **{option: value})
-        calls.assert_not_called()
-        for name in ("emit_line_wait_text", "on_line_wait_text"):
-            self.assertFalse(hasattr(ui_hooks, name), name)
-
-
-class TkMapTalkCallbacksTest(DrawCase):
-    """正常启动登记与 Tk 分隔线、富文本口上回调的绘制顺序测试。"""
-
-    def test_startup_registers_tk_callbacks(self) -> None:
-        """验证独立子进程不直接导入 callbacks 时，执行正常启动加载顺序后自动登记两类 Tk 回调。"""
-        report = run_json(STARTUP_CHECK)
-        self.assertEqual(report["before"], [False, False, False])
-        mod = "Script.Modules.tk_ui.callbacks"
-        self.assertIn([mod, "draw_divider"], report["dividers"])
-        self.assertIn([mod, "draw_rich_talk"], report["rich_talks"])
-
-    def test_draw_divider_uses_configured_text_width(self) -> None:
-        """验证 callbacks.draw_divider 按当前配置文本宽度绘制 "-" 与 "=" 字符的 LineDraw。"""
-        width = normal_config.config_normal.text_width
-        callbacks.draw_divider("-")
-        callbacks.draw_divider("=")
-        self.assertEqual(
-            self.drawn,
-            [
-                ("LineDraw", "-", width, "standard"),
-                ("LineDraw", "=", width, "standard"),
-            ],
-        )
-
-    def test_draw_rich_talk_sequence(self) -> None:
-        """验证 draw_rich_talk 先绘零宽换行、再按配置宽度逐项以 NormalDraw 绘制富文本。"""
-        sample = "甲<color:red>乙</color>\n第二行\n"
-        for style in ("standard", "gold_enrod"):
-            with self.subTest(style=style):
-                self.drawn.clear()
-                callbacks.draw_rich_talk(sample, base_style=style)
-                expected: list[Drawn] = [
-                    ("NormalDraw", "\n", 0, "standard"),
-                    *expected_rich(sample, style),
-                ]
-                self.assertEqual(self.drawn, expected)
-                self.assertEqual(
-                    {kind for kind, *_rest in self.drawn}, {"NormalDraw"}
-                )
 
 
 class MapAccessibleHookTest(DrawCase):
@@ -455,13 +314,9 @@ class TalkHookTest(DrawCase):
 
 
 class ImportBoundaryTest(FastTestCase):
-    """屏蔽界面、callbacks 与 Tk 模块时在独立子进程中加载 map_handle、talk 与 ui_hooks 的测试。"""
+    """屏蔽界面、callbacks 与 Tk 模块时在独立子进程中加载 map_handle、talk 与 narrative_hooks 的测试。"""
 
     def test_modules_load_without_ui_in_subprocess(self) -> None:
-        """验证独立子进程屏蔽界面、callbacks 与 Tk 模块后可导入三模块并派发回调且零误加载。"""
-        expected = {
-            "dividers": ["="],
-            "talks": [["口上", {"base_style": "standard"}]],
-            "loaded": [],
-        }
+        """验证独立子进程屏蔽界面、callbacks 与 Tk 模块后可导入三模块并派发结构化叙事回调且零误加载。"""
+        expected = {"count": 1, "loaded": []}
         self.assertEqual(run_json(BLOCKED_RUN), expected)

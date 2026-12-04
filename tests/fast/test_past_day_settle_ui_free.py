@@ -20,7 +20,7 @@ from Script.Modules.domains import chara_life, country, facility, identity
 from Script.Modules.domains import inventory, location, npc_template
 from Script.Modules.domains import physical_exam, relations, roster, visitor
 from Script.Modules.domains import warehouse
-from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Settle import past_day_settle
 from Script.System.Cooking_System import cooking
 from Script.System.Education_System import semester_handle
@@ -29,7 +29,6 @@ from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
 map_config.init_map_data(edges=False)
 events = []
-ui_hooks.on_notice(lambda text, **options: events.append([text, options]))
 def packet(kind, pieces):
     for one in pieces:
         if hasattr(one, "use_text_width"):

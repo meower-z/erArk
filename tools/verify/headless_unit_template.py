@@ -75,8 +75,9 @@ sys.path.insert(0, os.getcwd())  # 当前目录即被测 checkout 的根目录
 from tests.world import MinimalWorld
 
 world = MinimalWorld.load()
-# 断言后端提示已发出时读 notice_texts。断言暂停的 WaitDraw 文本时读 wait_texts
-notice_texts = world.notice_texts
+# 断言后端剧情/提示载荷时读 stories，数值摘要载荷时读 summaries，暂停的 WaitDraw 文本时读 wait_texts
+stories = world.stories
+summaries = world.summaries
 wait_texts = world.wait_texts
 
 import Script.Settle.all_effects

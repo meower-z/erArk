@@ -78,7 +78,7 @@ class BasementPacketTest(FastTestCase):
         stories: list[StoryPayload] | None = None,
     ) -> None:
         """
-        断言已发出的数值包与剧情包分别与预期一致且没有旧提示，然后清空记录。
+        断言已发出的数值包与剧情包分别与预期一致，然后清空记录。
         Keyword arguments:
         summaries -- list[SummaryPayload]，按顺序预期的数值包
         stories -- list[StoryPayload] | None，按顺序预期的剧情包，None 表示没有
@@ -87,7 +87,6 @@ class BasementPacketTest(FastTestCase):
         """
         self.assertEqual(self.world.summaries, summaries)
         self.assertEqual(self.world.stories, stories or [])
-        self.assertEqual(self.world.notice_texts, [])
         self.world.summaries.clear()
         self.world.stories.clear()
 

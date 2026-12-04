@@ -2,7 +2,7 @@
 实时结算纯提示剧情包测试
 ========================
 RealtimeStoryTest 验证 realtime_settle 把酒店自动退房、性技实操课提醒与理智耗尽中断源石技艺
-作为纯提示剧情包发出，提示片段保留原有样式与折行设置，且不发出数值包与旧提示。
+作为纯提示剧情包发出，提示片段保留原有样式与折行设置，且不发出数值包。
 """
 
 import datetime
@@ -32,7 +32,7 @@ class RealtimeStoryTest(FastTestCase):
 
     def expect(self, run: Callable[[], object], notices: list[Text]) -> None:
         """
-        执行 run，断言每个片段各成一个纯提示剧情包按序发出，且没有数值包与旧提示。
+        执行 run，断言每个片段各成一个纯提示剧情包按序发出，且没有数值包。
         Keyword arguments:
         run -- Callable[[], object]，触发提示的无参可调用对象
         notices -- list[Text]，预期按序发出的提示片段
@@ -44,7 +44,6 @@ class RealtimeStoryTest(FastTestCase):
             self.world.stories, [StoryPayload(notice=(n,)) for n in notices]
         )
         self.assertEqual(self.world.summaries, [])
-        self.assertEqual(self.world.notice_texts, [])
 
     def test_hotel_checkout_notice(self) -> None:
         """验证标间退房时间已过 1 小时时 judge_pl_real_time_data 发出不折行的自动退房提示并退房。"""

@@ -2,7 +2,7 @@
 动力与睡眠结算的数值包测试
 ==========================
 PowerSleepSummaryTest 验证 power_settle 与 sleep_settle 把结算报幕、动力日报、人力发电、理智成长、
-自动存档小贴士与精液转化说明作为按文本宽度折行的数值包发出，且不发出旧提示与剧情包。
+自动存档小贴士与精液转化说明作为按文本宽度折行的数值包发出，且不发出剧情包。
 """
 
 import functools
@@ -138,7 +138,7 @@ class PowerSleepSummaryTest(FastTestCase):
 
     def expect(self, run: Callable[[], object], texts: list[str]) -> None:
         """
-        清空叙事记录后执行 run，断言按序收到 texts 对应的数值包，且没有剧情包与旧提示。
+        清空叙事记录后执行 run，断言按序收到 texts 对应的数值包，且没有剧情包。
         Keyword arguments:
         run -- Callable[[], object]，触发结算说明的无参可调用对象
         texts -- list[str]，预期按顺序收到的数值包文本
@@ -147,11 +147,9 @@ class PowerSleepSummaryTest(FastTestCase):
         """
         for log in (self.world.summaries, self.world.stories):
             log.clear()
-        self.world.notice_texts.clear()
         run()
         self.assertEqual(self.world.summaries, [summary(t) for t in texts])
         self.assertEqual(self.world.stories, [])
-        self.assertEqual(self.world.notice_texts, [])
 
     def test_power_report_with_settled_text(self) -> None:
         """验证三组日结算数据下 settle_power_system 不发出任何包，只返回缺口比例与动力结算文本。"""

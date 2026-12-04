@@ -298,3 +298,28 @@ class BridgeTest(PortCase):
                 ("\n", ("standard",)),
             ],
         )
+
+    def test_rich_text_modifiers_on_unconfigured_base_style_stay_flat(
+        self,
+    ) -> None:
+        """验证未配置基础样式叠加富文本修饰符时，TextOp.style 保持扁平字符串元组而不嵌套元组。"""
+        narrative_hooks.emit_story(
+            StoryPayload(
+                story=(
+                    RichText(
+                        "平<bold>粗<italic>斜</italic></bold>",
+                        base_style="未配置角色样式",
+                    ),
+                )
+            )
+        )
+        ops = self.only(StoryPacket).story
+        self.assertEqual(
+            [(op.text, op.style) for op in ops if isinstance(op, TextOp)],
+            [
+                ("平", ("未配置角色样式",)),
+                ("粗", ("未配置角色样式", "bold")),
+                ("斜", ("未配置角色样式", "bold", "italic")),
+                ("\n", ("未配置角色样式",)),
+            ],
+        )

@@ -5,11 +5,14 @@
 """
 
 import ast
+import inspect
+import itertools
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from Script.Protocol import narrative_payloads
+from Script.Core import text_handle
+from Script.Protocol import narrative_events, narrative_payloads
 from Script.Protocol.narrative_payloads import (
     Divider,
     Image,
@@ -58,6 +61,24 @@ class PieceTest(FastTestCase):
                 self.assertRaises(ValueError),
             ):
                 build(make, *args, **kwargs)
+
+    def test_every_accepted_divider_char_has_display_width(self) -> None:
+        """
+        验证 Divider 接受的全部非代理单字符在 get_text_index 下均具有正显示宽度。
+        按逆否命题检查：先求出全部宽度不为正的字符，再确认 Divider 逐个拒绝它们。
+        """
+        width = inspect.unwrap(text_handle.get_text_index)
+        codes = itertools.chain(range(0xD800), range(0xE000, 0x110000))
+        blank = [char for char in map(chr, codes) if width(char) <= 0]
+        self.assertIn("\u0301", blank)
+        zero = []
+        for char in blank:
+            try:
+                Divider(char)
+            except ValueError:
+                continue
+            zero.append(hex(ord(char)))
+        self.assertEqual(zero, [])
 
 
 class PayloadTest(FastTestCase):
@@ -112,4 +133,23 @@ class PayloadTest(FastTestCase):
                 name.split(".")[0] in sys.stdlib_module_names for name in names
             ),
             names,
+        )
+
+    def test_narrative_events_imports_only_stdlib(self) -> None:
+        """验证 Script/Protocol/narrative_events.py 中的全部导入语句仅导入 Python 标准库模块。"""
+        tree = ast.parse(Path(narrative_events.__file__).read_text("utf-8"))
+        names = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                names.add("." * node.level + (node.module or ""))
+        self.assertTrue(names)
+        self.assertEqual(
+            {
+                name
+                for name in names
+                if name.split(".")[0] not in sys.stdlib_module_names
+            },
+            set(),
         )

@@ -59,11 +59,8 @@ class BookCase(FastTestCase):
         )
 
     def silent(self) -> None:
-        """断言没有发出任何提示、剧情或数值载荷。"""
-        self.assertEqual(
-            (self.world.notice_texts, self.world.stories, self.world.summaries),
-            ([], [], []),
-        )
+        """断言没有发出任何剧情或数值载荷。"""
+        self.assertEqual((self.world.stories, self.world.summaries), ([], []))
 
 
 class ExcerptTest(BookCase):
@@ -115,7 +112,6 @@ class TalkCallerTest(BookCase):
             self.world.stories,
             [StoryPayload(story=(Text(framed("独段")), *TALK))],
         )
-        self.assertEqual(self.world.notice_texts, [])
 
     def test_other_cases_show_no_excerpt(self) -> None:
         """验证非玩家读书或玩家执行 SHARE_BLANKLY 行为时剧情载荷只含口上。"""

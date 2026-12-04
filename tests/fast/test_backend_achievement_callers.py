@@ -32,8 +32,8 @@ OPERATOR = 1
 """ 测试用干员角色编号 """
 TEMPLATE_ID = 821
 """ 测试模式 A 模板所用的能源类成就编号（Achievement.csv 编号 821） """
-STORY_TEXTS = "[p.text for s in world.stories for p in s.notice]"
-""" 模板中取出故事载荷提示段全部文本的表达式 """
+STORY_TEXTS = "[p.text for s in stories for p in s.notice]"
+""" 模板中经顶层 stories 变量取出故事载荷提示段全部文本的表达式 """
 TEMPLATES = (
     ("tools/verify/headless_unit_template.py", "# ==== 1. ", STORY_TEXTS),
 )
@@ -45,7 +45,7 @@ from tests import kernel_data, muted_ui, world as fixture
 map_config.init_map_data(edges=False)
 loaded = fixture.MinimalWorld.__new__(fixture.MinimalWorld)
 loaded._muted = muted_ui.mute()
-loaded.wait_texts, loaded.notice_texts, loaded.stories, loaded.summaries = loaded._muted
+loaded.wait_texts, loaded.stories, loaded.summaries = loaded._muted
 kernel_data.reset_clock(fixture.start_time(), {})
 fixture.MinimalWorld._loaded = loaded
 with open(path, encoding="utf-8") as file:
@@ -53,12 +53,13 @@ with open(path, encoding="utf-8") as file:
 probe = (
     "from Script.Modules.domains import warehouse as _warehouse\\n"
     "from Script.Modules.gameplay_resolution import achievement_service as _service\\n"
+    "assert summaries is world.summaries\\n"
     "kernel_data.written(_warehouse.ensure, 1)\\n"
     f"_data = game_config.config_achievement[{achievement_id}]\\n"
     "with kernel_data.writing():\\n"
     f"    _new = _service.settle_and_notify(_data.type, {achievement_id})\\n"
     f"_drawn = [text for text in {recorder} if _data.name in text]\\n"
-    "_paused = [text for text in world.wait_texts if _data.name in text]\\n"
+    "_paused = [text for text in wait_texts if _data.name in text]\\n"
     "_found.update(new=_new, drawn=len(_drawn), paused=len(_paused))\\n"
 )
 prefix = source[: source.index(marker)]

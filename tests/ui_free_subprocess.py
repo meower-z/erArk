@@ -25,6 +25,7 @@ BLOCKED = frozenset(
         "Script.System.Instruct_System.handle_instruct",
         "Script.Core.flow_handle",
         "Script.Core.io_init",
+        "Script.Core.io_style",
         "Script.Frontend",
         "Script.Modules.tk_ui",
         "tkinter",
@@ -32,7 +33,7 @@ BLOCKED = frozenset(
         "PIL.ImageTk",
     }
 )
-"""默认拦截的 10 个模块根名集合，由 UiImportBlocker 用于拦截各根模块及其子模块。"""
+"""默认拦截的 11 个模块根名集合，由 UiImportBlocker 用于拦截各根模块及其子模块。"""
 FORBIDDEN_TALK_LOADERS = frozenset({"load_talk", "load_talk_common"})
 """无界面子进程启动配置时禁止载入的完整口上载入函数名集合。"""
 
