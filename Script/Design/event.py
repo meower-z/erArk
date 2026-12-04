@@ -7,7 +7,8 @@ from Script.Config import game_config
 from Script.Design import talk
 from Script.Modules.domains import activity, history
 from Script.Modules.domains import identity
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _handle_premise = None
 """ handle_premise 模块的延迟导入缓存（规避循环导入，同时消除每次事件判定重复导入的开销） """
@@ -127,7 +128,7 @@ def build_event_text(
 
 def show_event_text(event_text: EventText) -> None:
     """
-    在事件文本非空时整理换行，并经 ui_hooks.emit_notice 按事件样式与配置文本宽度发出一条不等待确认的提示。
+    在事件文本非空时整理换行，并把事件正文按事件样式与配置文本宽度发成一个纯剧情载荷。
     文本含反斜杠加 n 时将其全部转为真实换行并在末尾补一个换行。
     不含反斜杠加 n 时按行拆分并为每行补一个换行。空文本时不触发回调。
     Keyword arguments:
@@ -142,11 +143,12 @@ def show_event_text(event_text: EventText) -> None:
             if r"\n" in text
             else text.splitlines()
         )
-        ui_hooks.emit_notice(
+        prose = Text(
             "".join(f"{line}\n" for line in lines),
             style=event_text.style,
             use_text_width=True,
         )
+        narrative_hooks.emit_story(StoryPayload(story=(prose,)))
 
 
 def handle_event(
