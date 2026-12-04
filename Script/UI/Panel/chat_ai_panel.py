@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Iterator
 from types import FunctionType
 
 from Script.Config import normal_config
-from Script.Core import constant, flow_handle, get_text, io_init
+from Script.Core import constant, flow_handle, get_text, io_init, rich_text
 from Script.Design import handle_chat_ai, handle_premise
 from Script.Modules.gameplay_resolution import chat_ai_service
 from Script.UI.Moudle import draw, panel, view
@@ -44,6 +44,9 @@ class DrawOutput:
         """
         self._base_style = base_style
         self._on_first_output = on_first_output
+        self._parser = rich_text.IncrementalRichTextParser(base_style)
+        self._pending_leading_ws: list[tuple[str, rich_text.RichStyle]] = []
+        self._finished: bool = False
         self.emitted: bool = False
         self.streamed: bool = False
 
@@ -61,37 +64,70 @@ class DrawOutput:
         if callback is not None:
             callback()
 
+    def _emit_body_runs(
+        self, runs: list[tuple[str, rich_text.RichStyle]]
+    ) -> None:
+        """
+        将增量解析出的正文样式片段发往叙事通道；在首个可见正文前暂存纯空白，并在首次提交前触发前置回调。
+        Keyword arguments:
+        runs -- list[tuple[str, rich_text.RichStyle]]，待输出的 (文本, 样式) 片段列表
+        Return arguments:
+        None -- 无返回值
+        """
+        for text, style in runs:
+            if not text:
+                continue
+            if not self.streamed:
+                if not text.strip():
+                    self._pending_leading_ws.append((text, style))
+                    continue
+                self._before_first_output()
+                self.streamed = True
+                for ws_text, ws_style in self._pending_leading_ws:
+                    io_init.era_print(ws_text, ws_style)
+                self._pending_leading_ws.clear()
+            io_init.era_print(text, style)
+
     @io_init.channel("narrative")
     def show(self, text: str, *, full_width: bool = False) -> None:
         """
-        在 io_init.channel("narrative") 叙事输出作用域内使用 NormalDraw 绘制一段文本。
+        在 io_init.channel("narrative") 叙事输出作用域内输出提示或增量解析并渲染流式富文本正文。
         Keyword arguments:
         text -- str，要显示的文本
-        full_width -- bool，为真时将绘制宽度设为 window_width，默认为 False
+        full_width -- bool，为真时按 window_width 以 NormalDraw 立即输出调用提示，默认为 False
         Return arguments:
         None -- 无返回值
         """
-        self._before_first_output()
-        now_draw = draw.NormalDraw()
-        now_draw.text = text
         if full_width:
+            self._before_first_output()
+            now_draw = draw.NormalDraw()
+            now_draw.text = text
             now_draw.width = window_width
-        else:
-            self.streamed = True
-            now_draw.style = self._base_style
-        now_draw.draw()
+            now_draw.draw()
+            return
+        self._emit_body_runs(self._parser.feed(text))
 
     @io_init.channel("narrative")
-    def line_break(self) -> None:
+    def finish(self, interruption: str = "") -> bool:
         """
-        在 io_init.channel("narrative") 叙事输出作用域内使用 NormalDraw 绘制 " \n" 换行。
+        在 io_init.channel("narrative") 叙事输出作用域内结束流式输出。
+        先刷出解析器中残留的未闭合标签字面文本；若已有可见正文，再输出可选中断提示与 " \n" 间隔。
+        Keyword arguments:
+        interruption -- str，流式异常中断时追加的纯文本提示，默认为空字符串
         Return arguments:
-        None -- 无返回值
+        bool -- 本次流式输出是否已提交可见正文
         """
-        self._before_first_output()
-        line_draw = draw.NormalDraw()
-        line_draw.text = " \n"
-        line_draw.draw()
+        if self._finished:
+            return self.streamed
+        self._finished = True
+        self._emit_body_runs(self._parser.finish())
+        if not self.streamed:
+            self._pending_leading_ws.clear()
+            return False
+        if interruption:
+            io_init.era_print(interruption, self._base_style)
+        io_init.era_print(" \n", "standard")
+        return True
 
     def flush(self) -> None:
         """

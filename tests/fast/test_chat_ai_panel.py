@@ -12,7 +12,7 @@ from unittest import mock
 import openai
 
 from Script.Config import game_config, normal_config
-from Script.Core import constant, flow_handle
+from Script.Core import constant, flow_handle, io_init
 from Script.Modules.gameplay_resolution import behavior_effects
 from Script.Modules.tk_ui import player_pick
 from Script.System.Instruct_System import handle_instruct
@@ -77,24 +77,34 @@ class DirectChatPanelTest(FastTestCase):
         )
 
     def test_output_draws(self) -> None:
-        """验证 DrawOutput.show 与 line_break 均以预期宽度和文本调用 NormalDraw 且不调用 askfor_wait。"""
-        drawn: list[tuple[str, str, float]] = []
+        """验证 DrawOutput.show 与 finish 按预期通过 era_print 与 NormalDraw 输出且不调用 askfor_wait。"""
+        drawn: list[tuple[str, str, object]] = []
 
-        def record(drawer: draw.NormalDraw) -> None:
+        def record_draw(drawer: draw.NormalDraw) -> None:
             drawn.append((type(drawer).__name__, drawer.text, drawer.width))
 
-        self.enterContext(mock.patch.object(draw.NormalDraw, "draw", record))
+        def record_print(
+            text: str,
+            style: str | tuple[str, ...] = "standard",
+            tooltip: str = "",
+        ) -> None:
+            drawn.append(("era_print", text, style))
+
+        self.enterContext(
+            mock.patch.object(draw.NormalDraw, "draw", record_draw)
+        )
+        self.enterContext(mock.patch.object(io_init, "era_print", record_print))
         waits = self.enterContext(mock.patch.object(flow_handle, "askfor_wait"))
         output = chat_ai_panel.DrawOutput()
         output.show("a")
         output.show("b", full_width=True)
-        output.line_break()
+        self.assertTrue(output.finish())
         self.assertEqual(
             drawn,
             [
-                ("NormalDraw", "a", 0),
+                ("era_print", "a", "standard"),
                 ("NormalDraw", "b", chat_ai_panel.window_width),
-                ("NormalDraw", " \n", 0),
+                ("era_print", " \n", "standard"),
             ],
         )
         waits.assert_not_called()
