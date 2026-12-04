@@ -3,7 +3,7 @@
 ==========================
 - 寻路面板：验证 see_map_panel.pick_route 在可走时选定首段，在已抵达或遇锁时更新 view.now_panel_id。
 - 开门与私密房间：验证门锁提醒、开门提示与私密房间结算提示作为纯提示剧情包发出，且不直接绘制。
-- 读档提示：验证读档检测与地图更新提示各自、设置补全提示合并作为纯提示故事载荷发出，且不经 ui_hooks。
+- 读档提示：验证读档检测与地图更新提示各自、设置补全提示合并作为纯提示故事载荷发出。
 """
 
 import re
@@ -14,7 +14,6 @@ from Script.Core import constant, get_text, io_init, save_handle
 from Script.Design import character_move, map_handle
 from Script.Modules.domains import activity, country, flags, identity
 from Script.Modules.domains import inventory, physical_exam, scene_state
-from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.Modules.tk_ui import player_pick
 from Script.Protocol.narrative_payloads import Divider, StoryPayload, Text
@@ -47,27 +46,15 @@ _ = get_text._
 
 
 class HookCase(FastTestCase):
-    """界面回调测试基类，记录提示、分隔线以及回调内外的绘制与直接输出。"""
+    """叙事与绘制隔离测试基类，记录直接绘制与直接输出。"""
 
     def setUp(self) -> None:
-        """初始化无钥匙玩家与地图面板，接管提示、分隔线、draw 模块绘制类与 era_print。"""
+        """初始化无钥匙玩家与地图面板，拦截 draw 模块绘制类与 era_print。"""
         super().setUp()
         self.world.chara(0, "博士", position=CORRIDOR)
         for item_id in (COPY_KEY, MASTER_KEY):
             kernel_data.put(inventory.set_item, 0, item_id, 0)
-        self.notices: list[Notice] = []
-        self.dividers: list[str] = []
-        self.drawn: list[Drawn] = []
         self.direct: list[Drawn] = []
-        self.inside = False
-        self.hooks = list(ui_hooks._notices)
-        self.divider_hooks = list(ui_hooks._dividers)
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_notices", [self.forward])
-        )
-        self.enterContext(
-            mock.patch.object(ui_hooks, "_dividers", [self.forward_divider])
-        )
         self.enterContext(
             mock.patch.object(view, "now_panel_id", constant.Panel.SEE_MAP)
         )
@@ -82,41 +69,16 @@ class HookCase(FastTestCase):
             mock.patch.object(io_init, "era_print", side_effect=self.printed)
         )
 
-    def forward(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """记录提示参数，再于回调标记开启期间依次调用测试前已登记的提示回调。"""
-        self.notices.append((text, style, use_text_width))
-        self.inside = True
-        try:
-            for fn in self.hooks:
-                fn(
-                    text,
-                    style=style,
-                    use_text_width=use_text_width,
-                )
-        finally:
-            self.inside = False
-
-    def forward_divider(self, char: str) -> None:
-        """记录分隔线字符，再于回调标记开启期间依次调用测试前已登记的分隔线回调。"""
-        self.dividers.append(char)
-        self.inside = True
-        try:
-            for fn in self.divider_hooks:
-                fn(char)
-        finally:
-            self.inside = False
-
     def keep(self, now: object) -> None:
-        """按是否处于回调内，将绘制对象的类名、宽度、样式与文本记入对应列表。"""
-        drawn = (
-            type(now).__name__,
-            getattr(now, "width", 0),
-            getattr(now, "style", ""),
-            getattr(now, "text", ""),
+        """记录直接绘制对象的类名、宽度、样式与文本。"""
+        self.direct.append(
+            (
+                type(now).__name__,
+                getattr(now, "width", 0),
+                getattr(now, "style", ""),
+                getattr(now, "text", ""),
+            )
         )
-        (self.drawn if self.inside else self.direct).append(drawn)
 
     def printed(
         self,
@@ -124,56 +86,19 @@ class HookCase(FastTestCase):
         style: str | tuple[str, ...] = "standard",
         tooltip: str = "",
     ) -> None:
-        """在回调外直接调用 io_init.era_print 时将样式与文本记入直接输出列表。"""
-        if not self.inside:
-            self.direct.append(("era_print", 0, str(style), string))
-
-    def assert_notices(
-        self,
-        *expected: Notice,
-        dividers: tuple[str, ...] = (),
-        direct: tuple[Drawn, ...] = (),
-    ) -> None:
-        """
-        依次核对 ui_hooks 记录的分隔线与提示、回调外直接绘制及 Tk 回调绘出的绘制对象。
-        Keyword arguments:
-        expected -- Notice，按顺序预期的提示参数元组
-        dividers -- tuple[str, ...]，按顺序预期的分隔线字符元组
-        direct -- tuple[Drawn, ...]，按顺序预期的回调之外的直接绘制记录
-        Return arguments:
-        None -- 无返回值
-        """
-        width = normal_config.config_normal.text_width
-        self.assertEqual(self.dividers, list(dividers))
-        self.assertEqual(self.notices, list(expected))
-        self.assertEqual(self.direct, list(direct))
-        self.assertEqual(
-            self.drawn,
-            [
-                *[("LineDraw", width, "standard", char) for char in dividers],
-                *[
-                    (
-                        "NormalDraw",
-                        width if use_text_width else 0,
-                        style or draw.NormalDraw.style,
-                        text,
-                    )
-                    for text, style, use_text_width in expected
-                ],
-            ],
-        )
+        """记录直接调用 io_init.era_print 的样式与文本。"""
+        self.direct.append(("era_print", 0, str(style), string))
 
     def assert_stories(self, *expected: StoryPayload) -> None:
         """
-        核对按顺序发出的剧情包，且没有经 ui_hooks 的提示与分隔线、直接输出或绘制。
+        核对按顺序发出的剧情包，且没有直接输出或直接绘制。
         Keyword arguments:
         expected -- StoryPayload，按顺序预期的剧情包
         Return arguments:
         None -- 无返回值
         """
         self.assertEqual(self.world.stories, list(expected))
-        self.assertEqual((self.notices, self.dividers), ([], []))
-        self.assertEqual((self.direct, self.drawn), ([], []))
+        self.assertEqual(self.direct, [])
 
 
 class RoutePanelTest(HookCase):
@@ -269,12 +194,12 @@ class LoadNoticeTest(HookCase):
 
     def stories(self) -> list[list[Notice]]:
         """
-        断言 ui_hooks 未收到提示、小世界记下的故事载荷均无剧情段且提示段只含文本片段，
+        断言没有直接输出、小世界记下的故事载荷均无剧情段且提示段只含文本片段，
         再按载荷顺序返回各提示片段的文本、样式名与是否按文本宽度排版。
         Return arguments:
         list[list[Notice]] -- 每个故事载荷一项，内含按顺序排列的提示参数元组
         """
-        self.assertEqual(self.notices, [])
+        self.assertEqual(self.direct, [])
         found: list[list[Notice]] = []
         for story in self.world.stories:
             self.assertEqual(story.story, ())

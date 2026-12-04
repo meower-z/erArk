@@ -10,16 +10,26 @@
 
 from types import ModuleType
 
+from unittest import mock
+
 from Script.Config import game_config
-from Script.Core import constant
-from Script.Design import map_handle
+from Script.Core import constant, get_text
+from Script.Design import handle_talent, map_handle
 from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, dirty, h_state
 from Script.Modules.domains import inventory, library, prison, status
 from Script.Modules.domains import wardrobe, work
-from Script.Modules.gameplay_resolution import intent, library_service
-from Script.Modules.gameplay_resolution import npc_reactions, panel_starters
-from Script.Modules.gameplay_resolution import training_prep, working
+from Script.Modules.gameplay_resolution import (
+    achievement_service,
+    intent,
+    library_service,
+    npc_reactions,
+    panel_starters,
+    training_prep,
+    working,
+)
+from Script.Protocol.narrative_payloads import StoryPayload, Text
+from Script.System.Cooking_System import cooking
 from tests import chara_abilities as ca
 from tests.fast.base import FastTestCase
 
@@ -155,6 +165,73 @@ class UndressSettleTest(FastTestCase):
         self.assertEqual(list(cloth.cloth_off[5]), [501])
         self.assertEqual(list(cloth.cloth_wear[9]), [951])
         self.assertEqual(list(cloth.cloth_off[9]), [])
+
+
+class PanelStarterNoticeTest(FastTestCase):
+    """烹饪缺料与手动获得素质开始函数发出纯提示剧情包的测试"""
+
+    def setUp(self) -> None:
+        """创建玩家角色并打开基于当前状态的工作集上下文"""
+        super().setUp()
+        self.world.chara(0, "博士")
+        self.enterContext(working.based_on(core.state()))
+
+    def test_make_food_shortfall_emits_notice_story(self) -> None:
+        """实际制作份数少于预期时发出纯提示剧情包，足额时不发提示"""
+        settle = self.enterContext(
+            mock.patch.object(achievement_service, "settle_and_notify")
+        )
+        chosen = intent.Intent(
+            behavior_id=constant.Behavior.MAKE_FOOD,
+            minutes=10,
+            args={"recipe_id": 1, "count": 3, "quality": 1, "seasoning": 0},
+        )
+        with mock.patch.object(cooking, "player_make_dishes", return_value=[]):
+            panel_starters.start_make_food(0, chosen)
+        expected = get_text._(
+            "因为调味材料或精液量不足，实际制作数量为 {0} 个\n"
+        ).format(0)
+        self.assertEqual(
+            self.world.stories, [StoryPayload(notice=(Text(expected),))]
+        )
+        settle.assert_called_once_with(get_text._("烹饪"))
+        self.world.stories.clear()
+        food = cooking.create_food("0", min(game_config.config_recipes))
+        inventory.put_food(0, food)
+        with mock.patch.object(
+            cooking, "player_make_dishes", return_value=[food.uid]
+        ):
+            panel_starters.start_make_food(
+                0,
+                intent.Intent(
+                    behavior_id=constant.Behavior.MAKE_FOOD,
+                    minutes=10,
+                    args={
+                        "recipe_id": 1,
+                        "count": 1,
+                        "quality": 1,
+                        "seasoning": 0,
+                    },
+                ),
+            )
+        self.assertEqual(self.world.stories, [])
+
+    def test_talent_up_emits_success_notice_story(self) -> None:
+        """手动获得素质时发出选择成功纯提示剧情包并按手动类型结算素质"""
+        gain = self.enterContext(
+            mock.patch.object(handle_talent, "gain_talent")
+        )
+        chosen = intent.Intent(
+            behavior_id=constant.Behavior.WAIT,
+            minutes=1,
+            args={"character_id": 0, "talent_id": 121},
+        )
+        panel_starters.start_talent_up(0, chosen)
+        self.assertEqual(
+            self.world.stories,
+            [StoryPayload(notice=(Text(get_text._("选择成功\n")),))],
+        )
+        gain.assert_called_once_with(0, 1, 121)
 
 
 class TrainingPrepTest(FastTestCase):

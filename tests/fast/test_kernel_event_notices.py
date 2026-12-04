@@ -1,7 +1,7 @@
 """
 内核事件提示测试
 ================
-验证不再跟随等内核事件把事件流程提示发成纯提示剧情载荷，不经旧提示回调。
+验证不再跟随等内核事件把事件流程提示发成纯提示剧情载荷。
 """
 
 from Script.Kernel import core
@@ -30,5 +30,4 @@ class StopFollowingNoticeTest(FastTestCase):
                 self.assertEqual(
                     self.world.stories, [StoryPayload(notice=(notice,))]
                 )
-                self.assertEqual(self.world.notice_texts, [])
                 self.assertEqual(flags.get(1, "is_follow"), 0)

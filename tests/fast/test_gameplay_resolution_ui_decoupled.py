@@ -1,16 +1,16 @@
 """
 gameplay_resolution 界面回调与成就结算测试
 ==========================================
-- 界面回调（ui_hooks）：无已登记回调时不触发绘制也不改动当前面板，有回调时按参数转发提示与目标面板编号。
+- 界面回调（ui_hooks）：无已登记回调时不改动当前面板，有回调时按参数转发目标面板编号。
 - 成就结算服务（achievement_service）：验证提示文本拼装、按数值阈值判定、按类型结算，
   以及一次结算的全部新达成提示装入同一个纯提示故事载荷。
-- Tk 界面回调（tk_ui.callbacks）：验证经 load_order 登记后的提示绘制、面板切换、
+- Tk 界面回调（tk_ui.callbacks）：验证经 load_order 登记后的面板切换、
   成就只发一个纯提示故事包，以及包内样式与文本同成就面板绘制一致。
 """
 
 from unittest import mock
 
-from Script.Config import game_config, normal_config
+from Script.Config import game_config
 from Script.Core import constant, get_text, io_init
 from Script.Kernel import core
 from Script.Modules import load_order
@@ -50,9 +50,8 @@ class UiHooksTest(FastTestCase):
     """界面回调模块（ui_hooks）在无回调与有回调时的转发测试"""
 
     def setUp(self) -> None:
-        """清空已登记回调、打桩文本绘制方法并将当前面板设为场景主面板"""
+        """清空面板切换回调、打桩文本绘制方法并将当前面板设为场景主面板"""
         super().setUp()
-        self.enterContext(mock.patch.object(ui_hooks, "_notices", []))
         self.enterContext(mock.patch.object(ui_hooks, "_panel_switches", []))
         self.drawn = self.enterContext(
             mock.patch.object(draw.NormalDraw, "draw", autospec=True)
@@ -64,29 +63,17 @@ class UiHooksTest(FastTestCase):
         view.now_panel_id = constant.Panel.IN_SCENE
 
     def test_without_handlers_nothing_happens(self) -> None:
-        """验证未登记回调时发出提示与切换面板不触发绘制且不改变当前面板"""
-        ui_hooks.emit_notice("text", use_text_width=True)
+        """验证未登记回调时切换面板不触发绘制且不改变当前面板"""
         ui_hooks.switch_panel(constant.Panel.SEE_MAP)
         self.drawn.assert_not_called()
         self.waited.assert_not_called()
         self.assertEqual(view.now_panel_id, constant.Panel.IN_SCENE)
 
-    def test_handlers_receive_notice_and_panel(self) -> None:
-        """验证登记函数返回原回调，且提示参数（含默认值）与面板编号正确转发而不触发界面绘制"""
-        notice = mock.Mock()
+    def test_handlers_receive_panel(self) -> None:
+        """验证登记函数返回原回调，且面板编号正确转发而不触发界面绘制"""
         switch = mock.Mock()
-        self.assertIs(ui_hooks.on_notice(notice), notice)
         self.assertIs(ui_hooks.on_panel_switch(switch), switch)
-        ui_hooks.emit_notice("plain")
-        ui_hooks.emit_notice("styled", style="gold_enrod")
         ui_hooks.switch_panel(constant.Panel.SEE_MAP)
-        self.assertEqual(
-            notice.call_args_list,
-            [
-                mock.call("plain", style=None, use_text_width=False),
-                mock.call("styled", style="gold_enrod", use_text_width=False),
-            ],
-        )
         switch.assert_called_once_with(constant.Panel.SEE_MAP)
         self.drawn.assert_not_called()
         self.waited.assert_not_called()
@@ -202,22 +189,6 @@ class TkUiCallbacksTest(FastTestCase):
             (type(now).__name__, now.width, now.style, now.text)
             for (now,), _kwargs in drawn.call_args_list
         ]
-
-    def test_notice_draws_like_the_backend_sites(self) -> None:
-        """验证 emit_notice 的三类参数组合均以 NormalDraw 按对应宽度与样式绘制且不触发 WaitDraw"""
-        width = normal_config.config_normal.text_width
-        ui_hooks.emit_notice("tired", use_text_width=True)
-        ui_hooks.emit_notice("say", style="gold_enrod")
-        ui_hooks.emit_notice("short")
-        self.assertEqual(
-            self.shown(self.normal),
-            [
-                ("NormalDraw", width, "standard", "tired"),
-                ("NormalDraw", 0, "gold_enrod", "say"),
-                ("NormalDraw", 0, "standard", "short"),
-            ],
-        )
-        self.wait.assert_not_called()
 
     def test_panel_switch_sets_current_panel(self) -> None:
         """验证 switch_panel 将当前面板依次更新为地图面板与场景主面板"""

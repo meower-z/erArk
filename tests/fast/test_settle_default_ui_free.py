@@ -35,7 +35,7 @@ from Script.Modules.domains import abilities, chara_life, flags, hypnosis
 from Script.Modules.domains import identity, inventory, needs, playthrough
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import narrative_hooks, player_reactions
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import working
 from Script.Settle import default
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, behave, place
@@ -55,11 +55,6 @@ aim(1, 1)
 core.reset_state(kernel_data.reprojected(core.state()))
 random.seed(0)
 notices = []
-
-
-@ui_hooks.on_notice
-def keep(text, *, style, use_text_width):
-    notices.append([text, style, use_text_width])
 
 
 @narrative_hooks.on_story

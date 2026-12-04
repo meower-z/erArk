@@ -162,11 +162,10 @@ class EventTextCase(FastTestCase):
 
     def stories(self) -> list[StoryPayload]:
         """
-        断言事件流程没有发出旧提示，并返回小世界记下的剧情载荷列表。
+        返回小世界记下的剧情载荷列表。
         Return arguments:
         list[StoryPayload] -- 按发出顺序的剧情载荷
         """
-        self.assertEqual(self.world.notice_texts, [])
         return list(self.world.stories)
 
     def color(self, cid: int) -> None:

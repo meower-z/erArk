@@ -1,7 +1,7 @@
 """
 Script/Design 提示文本出口测试
 ==============================
-- 提示出口：验证服装与 NPC 的 H 中 AI 两个 Script/Design 模块的四处提示按预期参数发成纯提示剧情包，不经 ui_hooks 或直接绘制。
+- 提示出口：验证服装与 NPC 的 H 中 AI 两个 Script/Design 模块的四处提示按预期参数发成纯提示剧情包，不直接绘制。
 """
 
 from unittest import mock
@@ -11,7 +11,7 @@ from Script.Core import get_text
 from Script.Design import clothing, handle_npc_ai_in_h
 from Script.Kernel import core
 from Script.Modules.domains import activity, flags, wardrobe
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
@@ -25,9 +25,6 @@ PLAYER = "博士"
 SOCKS = 1002
 """ 测试使用的袜子服装模板编号（1002）。 """
 
-type Notice = tuple[str, str | None, bool]
-""" 一条提示的参数元组类型，依次为文本、样式名与是否按文本宽度排版。 """
-
 _ = get_text._
 
 
@@ -36,19 +33,13 @@ class DesignNoticeTest(FastTestCase):
 
     def setUp(self) -> None:
         """
-        创建玩家与目标角色，打开工作集，在已登记的提示回调旁追加记录回调，
+        创建玩家与目标角色，打开工作集，
         并拦截 NormalDraw 与 WaitDraw 的 draw 方法。
         """
         super().setUp()
         self.world.chara(0, PLAYER)
         self.world.chara(TARGET, NAME)
         self.enterContext(working.based_on(core.state()))
-        self.notices: list[Notice] = []
-        self.enterContext(
-            mock.patch.object(
-                ui_hooks, "_notices", [*ui_hooks._notices, self.record]
-            )
-        )
         self.drawn: list[tuple[str, float, str, str]] = []
         for cls in (draw.NormalDraw, draw.WaitDraw):
             self.enterContext(
@@ -56,20 +47,6 @@ class DesignNoticeTest(FastTestCase):
                     cls, "draw", autospec=True, side_effect=self.keep
                 )
             )
-
-    def record(
-        self, text: str, *, style: str | None, use_text_width: bool
-    ) -> None:
-        """
-        记录一条经 ui_hooks.emit_notice 派发的提示参数。
-        Keyword arguments:
-        text -- str，提示文本
-        style -- str | None，文本样式名，为 None 时使用默认样式
-        use_text_width -- bool，是否按配置文本宽度排版
-        Return arguments:
-        None -- 无返回值
-        """
-        self.notices.append((text, style, use_text_width))
 
     def keep(self, now: draw.NormalDraw) -> None:
         """
@@ -83,7 +60,7 @@ class DesignNoticeTest(FastTestCase):
 
     def assert_story(self, text: str) -> None:
         """
-        核对只发出一个按文本宽度折行、默认样式的单段纯提示剧情包，且没有经 ui_hooks 的提示与直接绘制。
+        核对只发出一个按文本宽度折行、默认样式的单段纯提示剧情包，且没有直接绘制。
         Keyword arguments:
         text -- str，预期的提示文本
         Return arguments:
@@ -91,7 +68,7 @@ class DesignNoticeTest(FastTestCase):
         """
         notice = (Text(text, use_text_width=True),)
         self.assertEqual(self.world.stories, [StoryPayload(notice=notice)])
-        self.assertEqual((self.notices, self.drawn), ([], []))
+        self.assertEqual(self.drawn, [])
 
     def test_panties_notice(self) -> None:
         """验证 pl_get_chara_pan 获取目标内裤时，发出一个按文本宽度折行的获得提示剧情包。"""

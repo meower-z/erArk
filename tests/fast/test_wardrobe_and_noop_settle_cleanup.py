@@ -20,7 +20,7 @@ from Script.Design import attr_calculation, clothing, second_behavior
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, dirty, dirty_codec
 from Script.Modules.domains import flags, h_state, status, wardrobe
-from Script.Modules.gameplay_resolution import cloth_see, ui_hooks, working
+from Script.Modules.gameplay_resolution import cloth_see, working
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.Settle import orgasm_settle
 from tests import kernel_data
@@ -200,10 +200,7 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
     def test_mark_effect_honors_module_override_for_mark_up_state(self) -> None:
         """mark_effect 响应 patch.object 与 mod 风格 setattr 对刻印状态计算函数的替换（#851）。"""
         change = game_type.CharacterStatusChange()
-        with (
-            working.based_on(core.state()),
-            mock.patch.object(ui_hooks, "_notices", []),
-        ):
+        with working.based_on(core.state()):
             with mock.patch.object(
                 second_behavior,
                 "get_now_state_all_value_and_text_from_mark_up_data",
@@ -326,7 +323,6 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
 
         with (
             working.based_on(core.state()),
-            mock.patch.object(ui_hooks, "_notices", []),
             mock.patch.object(game_config, "config_mark_up_data", custom_cfg),
         ):
             self.world.chara(2, "屈服零级")

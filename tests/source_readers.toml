@@ -643,8 +643,8 @@ capture = "suite"
 
 [[reader]]
 id = "R58"
-file = "tests/fast/test_narrative_event_stream.py"
-symbol = "ProtocolBoundaryTest.test_imports_only_stdlib"
+file = "tests/fast/test_narrative_payloads.py"
+symbol = "PayloadTest.test_narrative_events_imports_only_stdlib"
 mechanism = "ast"
 reads = "Script/Protocol/narrative_events.py 中的全部 import 与 from ... import 语句"
 used_for = "测试：Script/Protocol/narrative_events.py 仅导入 Python 标准库模块"

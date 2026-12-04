@@ -13,6 +13,7 @@ from Script.Core import constant, flow_handle, io_init
 from Script.Design import handle_panel
 from Script.Modules.gameplay_resolution import (
     instruct_hooks,
+    narrative_hooks,
     pregnancy_hooks,
     settle_hooks,
     ui_hooks,
@@ -33,6 +34,7 @@ from Script.Protocol import (
     script,
 )
 from Script.Protocol.delta_events import DeltaEntry
+from Script.Protocol.narrative_payloads import Divider, RichText, StoryPayload
 from Script.UI.Moudle import draw
 from Script.UI.Panel import chat_ai_panel, condom_panel, input_name_panel
 from tests.fast.base import FastTestCase
@@ -54,6 +56,8 @@ def _text(self: draw.NormalDraw | draw.LineDraw) -> None:
 
 
 def _image(self: draw.ImageDraw) -> None:
+    if self.image_name == "boom":
+        raise Interrupt
     io_init.image_print(self.image_name)
 
 
@@ -124,14 +128,14 @@ class OutputChannelWiringTest(FastTestCase):
 
     def test_settlement_output_plays_on_narrative_channel(self) -> None:
         """
-        验证提示文本与普通文本落入 NarrativeChunk，结算文本落入数值包 SummaryPacket。
-        验证分隔线、图片与背景色各自实际出现在 NarrativeChunk 中。
+        验证提示文本与分隔线落入 StoryPacket，结算文本落入数值包 SummaryPacket。
+        验证普通文本、图片与背景色各自实际出现在 NarrativeChunk 中。
         验证随后调用 ui_hooks.clear_buttons() 单独产出一条仅含 ClearButtonsOp(None) 的 PanelChunk。
         """
-        ui_hooks.emit_notice("notice line")
+        narrative_hooks.emit_notice_text("notice line")
         settle_hooks.emit_settle_text("settle line")
         io_init.era_print("story line")
-        ui_hooks.emit_divider("=")
+        narrative_hooks.emit_story(StoryPayload(notice=(Divider("="),)))
         io_init.image_print("portrait")
         io_init.set_background("#000")
         ui_hooks.clear_buttons()
@@ -143,34 +147,41 @@ class OutputChannelWiringTest(FastTestCase):
             all(type(chunk) is NarrativeChunk for chunk in chunks[:-1])
         )
         channels = self._channels()
-        self.assertEqual(channels["notice line"], "NarrativeChunk")
+        self.assertEqual(channels["notice line"], "StoryPacket")
         self.assertEqual(channels["settle line"], "SummaryPacket")
         self.assertEqual(channels["story line"], "NarrativeChunk")
-        for key in ("=", "portrait", "#000"):
+        self.assertEqual(
+            channels["=" * normal_config.config_normal.text_width],
+            "StoryPacket",
+        )
+        for key in ("portrait", "#000"):
             self.assertEqual(channels[key], "NarrativeChunk", key)
 
     def test_narrative_inside_panel_goes_to_narrative_channel(self) -> None:
         """
-        验证面板内发出的提示、分隔线、图片、富文本口上与文本AI对话均落入 NarrativeChunk，
-        数值变化与结算落入 SummaryPacket，补齐提示落入 StoryPacket。
+        验证面板内发出的图片与文本AI对话落入 NarrativeChunk，
+        提示、分隔线、富文本口上与补齐提示落入 StoryPacket，数值变化与结算落入 SummaryPacket。
         验证叙事钩子抛出 BaseException 子类 Interrupt 后，外层面板继续绘制的标题与按钮仍留在 PanelChunk。
         验证面板运行前后的普通文本均落入 NarrativeChunk。
         """
 
         def body() -> None:
             _menu("open")
-            ui_hooks.emit_notice("panel notice")
+            narrative_hooks.emit_notice_text("panel notice")
             ui_hooks.emit_delta(
                 (DeltaEntry("A", "hp", 1),), source="t", summary_text="delta"
             )
-            ui_hooks.emit_divider("~")
+            narrative_hooks.emit_story(
+                StoryPayload(
+                    notice=(Divider("~"),), story=(RichText("talk line"),)
+                )
+            )
             ui_hooks.emit_image("scene picture")
-            ui_hooks.emit_rich_talk("talk line")
             settle_hooks.emit_settle_text("settle in panel")
             narrative_callbacks.publish_filled("filled notice")
             chat_ai_panel.DrawOutput().show("ai line")
             with self.assertRaises(Interrupt):
-                ui_hooks.emit_notice("boom")
+                ui_hooks.emit_image("boom")
             _menu("still")
 
         self._register(OUTER, body)
@@ -180,10 +191,7 @@ class OutputChannelWiringTest(FastTestCase):
         io_init.era_print("after\n")
         channels = self._channels()
         narrative = (
-            "panel notice",
-            "~",
             "scene picture",
-            "talk line",
             "ai line",
             "before",
             "after",
@@ -192,7 +200,13 @@ class OutputChannelWiringTest(FastTestCase):
             self.assertEqual(channels[key], "NarrativeChunk", key)
         for key in ("delta", "settle in panel"):
             self.assertEqual(channels[key], "SummaryPacket", key)
-        self.assertEqual(channels["filled notice"], "StoryPacket")
+        for key in (
+            "panel notice",
+            "~" * normal_config.config_normal.text_width,
+            "talk line",
+            "filled notice",
+        ):
+            self.assertEqual(channels[key], "StoryPacket", key)
         for key in ("open header", "[open]", "still header", "[still]"):
             self.assertEqual(channels[key], "PanelChunk", key)
 

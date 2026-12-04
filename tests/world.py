@@ -207,10 +207,8 @@ class MinimalWorld:
         """只由 load() 调用：载入配置、造基线状态并记下快照"""
         self._boot()
         self._muted = muted_ui.mute()
-        self.wait_texts, self.notice_texts, self.stories, self.summaries = (
-            self._muted
-        )
-        """ 依次记 WaitDraw 文本、emit_notice 文本、故事载荷与数值载荷，每次 reset() 清空 """
+        self.wait_texts, self.stories, self.summaries = self._muted
+        """ 依次记 WaitDraw 文本、故事载荷与数值载荷，每次 reset() 清空 """
         self._snapshot()
         self.reset()
 

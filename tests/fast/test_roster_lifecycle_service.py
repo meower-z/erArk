@@ -17,7 +17,7 @@ from Script.Modules.domains import activity, diplomacy, dirty, flags, h_state
 from Script.Modules.domains import location, needs, prison, relations, roster
 from Script.Modules.domains import status
 from Script.Modules.gameplay_resolution import navigation_service, working
-from Script.Modules.gameplay_resolution import prison_service, ui_hooks
+from Script.Modules.gameplay_resolution import prison_service
 from Script.Modules.gameplay_resolution import roster_lifecycle_service as svc
 from Script.System.Field_Commission_System import field_commission_function
 from tests import kernel_data
@@ -176,7 +176,6 @@ def run_callers() -> dict[str, Any]:
     with (
         kernel_data.writing(),
         mock.patch.object(field_commission_function, "create_temp_commission"),
-        mock.patch.object(ui_hooks, "_notices", []),
     ):
         prison.imprison(PRISONER, now, 90)
         flags.set(PRISONER, imprisonment=True)

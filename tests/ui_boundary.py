@@ -19,6 +19,7 @@ BANNED = (
     "Script.UI",
     "Script.Core.flow_handle",
     "Script.Core.io_init",
+    "Script.Core.io_style",
     "Script.Core.py_cmd",
     "Script.Frontend",
     "Script.Modules.tk_ui",

@@ -208,7 +208,7 @@ class StaticPauseGuardTest(StaticTestCase):
         backend = guarded_files()[0]
         callbacks = f"{TK_UI}/callbacks.py"
         planted = {
-            backend: b"ui_hooks.emit_notice('x', wait=True)\n",
+            backend: b"narrative_hooks.emit_notice_text('x', wait=True)\n",
             callbacks: b"flow_handle.askfor_wait()\nargs['say_wait'] = 1\n",
         }
         with sources.planted(planted):
@@ -216,7 +216,7 @@ class StaticPauseGuardTest(StaticTestCase):
         self.assertEqual(
             found,
             (
-                [f"{backend}:1: ui_hooks.emit_notice(wait=)"],
+                [f"{backend}:1: narrative_hooks.emit_notice_text(wait=)"],
                 [f"{callbacks}:2: say_wait"],
                 [f"{callbacks}:1: askfor_wait"],
             ),
@@ -226,12 +226,12 @@ class StaticPauseGuardTest(StaticTestCase):
         """验证 pause_keywords 检出停顿关键字与别名调用，并跳过放行调用、其他参数名与属性赋值。"""
         source = "\n".join(
             (
-                "ui_hooks.emit_notice('a', wait=True)",
+                "narrative_hooks.emit_notice_text('a', wait=True)",
                 "ui_hooks.emit_delta(entries, wait=False)",
-                "ui_hooks.emit_rich_talk(t, wait_flag=True, trailing_wait=x)",
+                "narrative_hooks.emit_story(t, wait_flag=True, trailing_wait=x)",
                 "plan.draw(text, wait=True)",
-                "NarrativeEvent(meta, pause=True)",
-                "notice = ui_hooks.emit_notice; notice('b', wait=True)",
+                "StoryPayload(notice=n, pause=True)",
+                "notice = narrative_hooks.emit_notice_text; notice('b', wait=True)",
                 "handle(cid, force_taget_wait=True)",
                 "executor.shutdown(wait=False, cancel_futures=True)",
                 "flags.wait_flag = 1",
@@ -240,12 +240,12 @@ class StaticPauseGuardTest(StaticTestCase):
         self.assertEqual(
             pause_keywords(ast.parse(source)),
             [
-                (1, "ui_hooks.emit_notice(wait=)"),
+                (1, "narrative_hooks.emit_notice_text(wait=)"),
                 (2, "ui_hooks.emit_delta(wait=)"),
-                (3, "ui_hooks.emit_rich_talk(trailing_wait=)"),
-                (3, "ui_hooks.emit_rich_talk(wait_flag=)"),
+                (3, "narrative_hooks.emit_story(trailing_wait=)"),
+                (3, "narrative_hooks.emit_story(wait_flag=)"),
                 (4, "plan.draw(wait=)"),
-                (5, "NarrativeEvent(pause=)"),
+                (5, "StoryPayload(pause=)"),
                 (6, "notice(wait=)"),
             ],
         )
