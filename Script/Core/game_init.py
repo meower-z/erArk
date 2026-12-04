@@ -9,6 +9,7 @@ from collections.abc import Callable
 from Script.Core import (
     flow_handle,
     io_init,
+    io_style,
     constant,
     py_cmd,
     get_text,
@@ -45,7 +46,7 @@ def init(main_flow: Callable[[], object]) -> None:
     # 设置背景颜色
     io_init.set_background(normal_config.config_normal.background)
     # 初始化字体
-    io_init.init_style()
+    io_style.init_style()
     # 初始化地图数据
     global _main_flow
     _main_flow = main_flow

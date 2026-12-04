@@ -1,13 +1,13 @@
 # -*- coding: UTF-8 -*-
-"""游戏后端与协议端口之间的 IO 适配层，负责发送渲染操作、清屏、同步前端配置与阻塞请求玩家输入。"""
+"""游戏后端与协议端口之间的 IO 适配层，负责发送渲染操作与叙事包、清屏、同步前端配置与阻塞请求玩家输入。"""
 
 import secrets
 import sys
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Literal, NoReturn
 
-from Script.Config import game_config, normal_config
+from Script.Config import normal_config
 from Script.Core import perf_hook
 from Script.Protocol import (
     BgColorOp,
@@ -198,6 +198,35 @@ def era_print(
     _emit(TextOp(string, _style(style), tooltip or ""), "flow.msg_text")
 
 
+def emit_story(
+    notice: Sequence[NarrativeOp] = (), story: Sequence[NarrativeOp] = ()
+) -> None:
+    """
+    向端口整包发送剧情包并分开保留提示段与剧情段，不受当前输出通道影响。
+
+    参数：
+    notice (Sequence[NarrativeOp]) -- 简短机械提示的叙事指令，默认为空
+    story (Sequence[NarrativeOp]) -- 文学剧情的叙事指令，默认为空
+
+    返回值类型：None -- 两段均空或含非叙事指令时端口抛错
+    """
+    _port.emit_story(notice=notice, story=story)
+    _count("flow.msg_story")
+
+
+def emit_summary(ops: Sequence[NarrativeOp]) -> None:
+    """
+    向端口整包发送摘要包，不受当前输出通道影响。
+
+    参数：
+    ops (Sequence[NarrativeOp]) -- 数值与数据汇总的叙事指令
+
+    返回值类型：None -- ops 为空或含非叙事指令时端口抛错
+    """
+    _port.emit_summary(ops)
+    _count("flow.msg_summary")
+
+
 def image_print(image_name: str) -> None:
     """
     向端口发送单张图片的渲染操作
@@ -360,141 +389,3 @@ def io_clear_cmd(*cmd_numbers: int | str) -> None:
     ids = tuple(str(number) for number in cmd_numbers) if cmd_numbers else None
     _count()
     _port.emit_panel(ClearButtonsOp(ids))
-
-
-def style_def(
-    style_name: str,
-    foreground: str,
-    background: str,
-    font: str,
-    fontsize: int,
-    bold: bool,
-    underline: bool,
-    italic: bool,
-) -> None:
-    """
-    样式定义占位函数
-
-    参数：
-    style_name (str) -- 样式名称
-    foreground (str) -- 前景色/字体颜色
-    background (str) -- 背景色
-    font (str) -- 字体
-    fontsize (int) -- 字号
-    bold (bool) -- 加粗
-    underline (bool) -- 下划线
-    italic (bool) -- 斜体
-
-    返回值类型：无
-    功能描述：提供一个样式定义的占位函数，会在init_style中被覆盖
-    """
-    pass
-
-
-def init_style() -> None:
-    """
-    富文本样式初始化
-
-    参数：无
-
-    返回值类型：无
-    功能描述：初始化所有游戏中使用的样式
-    """
-    global style_def
-
-    def new_style_def(
-        style_name: str,
-        foreground: str,
-        background: str,
-        font: str,
-        fontsize: int,
-        bold: bool,
-        underline: bool,
-        italic: bool,
-    ) -> None:
-        frame_style_def(
-            style_name,
-            foreground,
-            background,
-            font,
-            fontsize,
-            bold,
-            underline,
-            italic,
-        )
-
-    style_def = new_style_def
-    style_list = game_config.config_font
-    standard_data = style_list[0]
-    for style_id in style_list:
-        style = style_list[style_id]
-        for k in standard_data.__dict__:
-            if k not in style.__dict__:
-                style.__dict__[k] = standard_data.__dict__[k]
-        if "font" not in style.__dict__ or style.font == "":
-            style.font = normal_config.config_normal.font
-        # data.json 里 bool 列存的是 0/1 整数（buildconfig.py 把 bool 列写成 int），转成 bool 再送出
-        style_def(
-            style.name,
-            style.foreground,
-            style.background,
-            style.font,
-            normal_config.config_normal.font_size,
-            bool(style.bold),
-            bool(style.underline),
-            bool(style.italic),
-        )
-    # 额外注册三个通用修饰符 tag，便于在文本中单独使用或与基础样式组合：
-    # 这些 tag 注册时不改变前景色/背景色/字体，只设置字体属性（bold/underline/italic）
-    # 使用空的 foreground/background ("") 以及默认字体，以便只体现修饰符效果
-    modifier_font = normal_config.config_normal.font
-    modifier_size = normal_config.config_normal.font_size
-    # bold
-    style_def("bold", "", "", modifier_font, modifier_size, True, False, False)
-    # underline
-    style_def(
-        "underline", "", "", modifier_font, modifier_size, False, True, False
-    )
-    # italic
-    style_def(
-        "italic", "", "", modifier_font, modifier_size, False, False, True
-    )
-    # 为了让修饰符与基础样式组合时也能生效，预先为每个基础样式注册所有修饰符的组合样式。
-    # 组合名采用 base_mod1_mod2 形式，例如 "green_bold_italic"，不会包含空格，方便前端作为 tag 使用。
-    modifier_names = ["bold", "underline", "italic"]
-    # 生成所有非空子集组合（共 2^3 - 1 = 7 种）
-    from itertools import combinations
-
-    base_style_names = list(game_config.config_font_data.keys())
-    for base in base_style_names:
-        # 找到基础样式的数据（若存在于 config_font）以复制颜色/字体设置
-        style_obj = None
-        if base in game_config.config_font_data:
-            base_id = game_config.config_font_data[base]
-            if base_id in game_config.config_font:
-                style_obj = game_config.config_font[base_id]
-        # 若没找到 style_obj，则使用标准样式作为基准
-        if style_obj is None:
-            style_obj = standard_data
-
-        # 对 1..3 个修饰符的所有组合进行注册
-        for r in range(1, len(modifier_names) + 1):
-            for combo in combinations(modifier_names, r):
-                combo_name = base + "_" + "_".join(combo)
-                bold_flag = "bold" in combo
-                underline_flag = "underline" in combo
-                italic_flag = "italic" in combo
-                style_def(
-                    combo_name,
-                    style_obj.foreground,
-                    style_obj.background,
-                    (
-                        style_obj.font
-                        if hasattr(style_obj, "font") and style_obj.font
-                        else normal_config.config_normal.font
-                    ),
-                    normal_config.config_normal.font_size,
-                    bold_flag,
-                    underline_flag,
-                    italic_flag,
-                )
