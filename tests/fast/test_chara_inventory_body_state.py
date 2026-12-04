@@ -242,7 +242,6 @@ class CharaInventoryBodyStateTest(FastTestCase):
 
     def test_writing_back_same_value_writes_nothing(self) -> None:
         """读出再写回同一个值不产生效果。把状态 0 的值 0 换成 Fraction(0) 产生效果"""
-        kernel_data.put(inventory.set_item, 1, 100, 1)
         kernel_data.put(inventory.put_food, 1, _food(5))
         with working.based_on(core.state()) as buffer:
             wardrobe.put(1, wardrobe.clone_mutable_snapshot(1))
