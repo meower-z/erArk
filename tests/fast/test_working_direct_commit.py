@@ -168,20 +168,10 @@ class DirectCommitTest(KernelTestCase):
     def test_noop_fold_short_circuits_without_freeze_ops_or_revision(
         self,
     ) -> None:
-        """已存在键的 fold 原样返回当前值时在普通缓冲区短路，选择缓冲区保留操作以便重放"""
-        base = game(
-            0,
-            {"1": 9},
-            {
-                "1": {
-                    self.direct: 7,
-                    self.legacy: 7,
-                    self.bag: kernel_state.EMPTY_DATA,
-                }
-            },
-        )
+        """fold 原样返回当前值时短路，不调用冻结、不递增 revision 且不产生效果或携带项"""
+        base = game(0, {"1": 9}, {"1": {self.direct: 7, self.legacy: 7}})
         with working.based_on(base) as buf:
-            rev_before = working.revision(self.direct, self.legacy, self.bag)
+            rev_before = working.revision(self.direct, self.legacy)
             with mock.patch.object(
                 working, "_frozen", wraps=working._frozen
             ) as freeze_spy:
@@ -191,25 +181,17 @@ class DirectCommitTest(KernelTestCase):
                 working.change("1", self.bag, "noop", None)
                 self.assertEqual(freeze_spy.call_count, 0)
             self.assertEqual(
-                working.revision(self.direct, self.legacy, self.bag),
-                rev_before,
+                working.revision(self.direct, self.legacy), rev_before
             )
             self.assertEqual(dict(working.pending_values(self.direct)), {})
             self.assertEqual(dict(working.pending_values(self.legacy)), {})
-            self.assertEqual(dict(working.pending_values(self.bag)), {})
             self.assertEqual(buf.effects(), ())
 
         self.run_world(base)
         pick_buf = working.open_pick()
         working.change("1", self.direct, "noop", None)
         working.change("1", self.direct, "add", 0)
-        self.assertEqual(
-            working.close_pick(pick_buf),
-            (
-                {"who": "1", "key": self.direct, "op": "noop", "operand": None},
-                {"who": "1", "key": self.direct, "op": "add", "operand": 0},
-            ),
-        )
+        self.assertEqual(working.close_pick(pick_buf), ())
 
     def test_net_zero_writes_emit_zero_effects_while_real_changes_emit(
         self,
@@ -335,7 +317,6 @@ class DirectCommitTest(KernelTestCase):
             carried_log[0],
             (
                 {"who": "1", "key": self.direct, "op": "add", "operand": 2},
-                {"who": "1", "key": self.direct, "op": "noop", "operand": None},
                 {"who": "1", "key": self.direct, "op": "add", "operand": 3},
             ),
         )
@@ -344,7 +325,7 @@ class DirectCommitTest(KernelTestCase):
             [e for e in self.applied[-1] if isinstance(e, core.Change)],
             [core.Change("1", self.direct, "commit", (10, 15))],
         )
-        self.assertEqual(len(self.direct_fold.calls), 6)
+        self.assertEqual(len(self.direct_fold.calls), 5)
 
         updated = core.with_value(start, "1", self.direct, 100)
         self.direct_fold.calls.clear()
@@ -356,7 +337,7 @@ class DirectCommitTest(KernelTestCase):
         )
         after = core.preview(updated, effects)
         self.assertEqual(core.value(after, "1", self.direct), 105)
-        self.assertEqual(len(self.direct_fold.calls), 3)
+        self.assertEqual(len(self.direct_fold.calls), 2)
 
     def test_direct_commit_offstage_and_roster_moves(self) -> None:
         """离场角色的直提交键正常停放在 roster.offstage，并在进出花名册时完整搬动"""
