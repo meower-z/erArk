@@ -159,7 +159,7 @@ def ask_official_option(queue_data: dict[str, Any]) -> int:
     存在 availability 为 "open" 的选项时，构造标识为 OFFICIAL_OPTION_PROMPT_ID 的 ChoicePrompt，
     经 modal_hooks.ask 发起提问并返回所选配置序号。
     未登记选择处理函数时，modal_hooks.ask 抛出 RuntimeError。
-    无可选选项时，把换行、sontitle 抬头、正文、deep_gray 跳过提示与分隔线装进一个纯提示剧情包发出并返回 0。
+    无可选选项时，把换行与 sontitle 抬头装入提示段，把正文、deep_gray 跳过提示与分隔线装入剧情段，合并为一个剧情包发出并返回 0。
     Keyword arguments:
     queue_data -- dict[str, Any]，公务事件队列项
     Return arguments:
@@ -172,14 +172,19 @@ def ask_official_option(queue_data: dict[str, Any]) -> int:
         prompt = ChoicePrompt(OFFICIAL_OPTION_PROMPT_ID, options, text, title)
         return int(modal_hooks.ask(prompt).selected_option_id)
     skipped = _("  （这件事已经不需要你来决定了）\n")
-    card = (
-        Text("\n"),
-        Text(title + "\n", style="sontitle", use_text_width=True),
-        Text(text, use_text_width=True),
-        Text(skipped, style="deep_gray", use_text_width=True),
-        Divider(),
+    narrative_hooks.emit_story(
+        StoryPayload(
+            notice=(
+                Text("\n"),
+                Text(title + "\n", style="sontitle", use_text_width=True),
+            ),
+            story=(
+                Text(text, use_text_width=True),
+                Text(skipped, style="deep_gray", use_text_width=True),
+                Divider(),
+            ),
+        )
     )
-    narrative_hooks.emit_story(StoryPayload(notice=card))
     return 0
 
 

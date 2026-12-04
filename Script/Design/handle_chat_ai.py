@@ -764,54 +764,37 @@ def text_ai(
                 )
             )
         try:
-            # 发送请求
-            # 流式输出
+            messages: Any = [
+                {"role": "system", "content": system_promote},
+                {"role": "user", "content": user_prompt},
+            ]
             if normal_config.ai_setting.ai_chat_setting[14] == 1:
                 completion = client.chat.completions.create(
                     model=normal_config.ai_setting.ai_chat_setting[5],
-                    messages=[
-                        {"role": "system", "content": system_promote},
-                        {"role": "user", "content": user_prompt},
-                    ],
+                    messages=messages,
                     stream=True,
                 )
-                # 调用流式处理函数获取返回的文本
                 ai_gererate_text: str | None = process_stream_response(
-                    stream=completion,
-                    direct_mode=direct_mode,
-                    extractor=lambda chunk: chunk.choices[0].delta.content,
-                    output=output,
+                    completion, direct_mode, _openai_delta, output
                 )
-            # 非流式输出
             else:
                 openai_response = client.chat.completions.create(
                     model=normal_config.ai_setting.ai_chat_setting[5],
-                    messages=[
-                        {"role": "system", "content": system_promote},
-                        {"role": "user", "content": user_prompt},
-                    ],
+                    messages=messages,
                 )
-                # 获取返回的文本
                 ai_gererate_text = openai_response.choices[0].message.content
         except Exception:
-            # 如果发生异常，将返回的文本设为空
             ai_gererate_text = ""
-    # 调用Gemini
     else:
         from google import genai
 
-        # 构建http_options参数
-        api_version_val = (
-            "v1alpha"
-            if normal_config.ai_setting.ai_chat_setting[12] == 1
-            else None
-        )
+        ai_cfg = normal_config.ai_setting
+        api_version_val = "v1alpha" if ai_cfg.ai_chat_setting[12] == 1 else None
         base_url_val = (
-            normal_config.ai_setting.now_ai_chat_base_url
-            if normal_config.ai_setting.ai_chat_setting[10] == 1
+            ai_cfg.now_ai_chat_base_url
+            if ai_cfg.ai_chat_setting[10] == 1
             else None
         )
-        # 创建client
         if api_version_val or base_url_val:
             gemini_client = genai.Client(
                 api_key=API_KEY,
@@ -822,40 +805,26 @@ def text_ai(
         else:
             gemini_client = genai.Client(api_key=API_KEY)
         try:
-            # 发送请求
-            # 流式输出
-            if normal_config.ai_setting.ai_chat_setting[14] == 1:
+            gcfg = genai.types.GenerateContentConfig(
+                system_instruction=system_promote
+            )
+            if ai_cfg.ai_chat_setting[14] == 1:
                 gemini_stream = gemini_client.models.generate_content_stream(
-                    model=model,
-                    contents=user_prompt,
-                    config=genai.types.GenerateContentConfig(
-                        system_instruction=system_promote
-                    ),
+                    model=model, contents=user_prompt, config=gcfg
                 )
-                # 调用流式处理函数获取返回的文本
                 ai_gererate_text = process_stream_response(
-                    stream=gemini_stream,
-                    direct_mode=direct_mode,
-                    extractor=lambda chunk: chunk.text,
-                    output=output,
+                    gemini_stream, direct_mode, lambda c: c.text, output
                 )
-            # 非流式输出
             else:
                 gemini_response = gemini_client.models.generate_content(
-                    model=model,
-                    contents=user_prompt,
-                    config=genai.types.GenerateContentConfig(
-                        system_instruction=system_promote
-                    ),
+                    model=model, contents=user_prompt, config=gcfg
                 )
-                # 获取返回的文本
                 ai_gererate_text = gemini_response.text
         except Exception:
-            # 如果发生异常，将返回的文本设为空
             ai_gererate_text = ""
 
     # 如果没有返回文本，则返回原文本
-    if ai_gererate_text is None or not len(ai_gererate_text):
+    if not ai_gererate_text:
         ai_gererate_text = _("(生成失败，使用原文本)") + original_text
 
     # 处理直接对话模式下的返回格式
@@ -952,8 +921,14 @@ def text_ai(
             ai_gererate_text = re.sub(
                 r"<think>.*?</think>", "", ai_gererate_text
             )
+        if not ai_gererate_text.strip():
+            return _("(生成失败，使用原文本)") + original_text
 
         return ai_gererate_text
+
+
+def _openai_delta(chunk: Any) -> str | None:
+    return chunk.choices[0].delta.content if chunk.choices else None
 
 
 def process_stream_response(
@@ -974,57 +949,70 @@ def process_stream_response(
     str -- 拼接后的完整原始返回文本
     """
 
-    ai_generate_text: str = ""
-    text_started: bool = not direct_mode
-    last_text: str = ""
-
+    ai_generate_text, last_text, pending_ws = "", "", ""
+    text_started, shown_any, pending_slash = not direct_mode, False, False
     try:
         for chunk in output.flushing(stream):
             chunk_text: str | None = extractor(chunk)
-            if chunk_text is None or not chunk_text:
+            if not chunk_text:
                 continue
             ai_generate_text += chunk_text
-
-            if chunk_text[-1] == "\\":
-                chunk_text = chunk_text[:-1]
-                last_text = "\\"
-
             if direct_mode:
+                if chunk_text[-1] == "\\":
+                    chunk_text, last_text = chunk_text[:-1], "\\"
                 if "text:" in chunk_text and not text_started:
                     text_started = True
-                    parts = chunk_text.split("text:", 1)
-                    if len(parts) > 1:
-                        display_text = parts[1]
-                        display_text = display_text.replace("\\n", "\n")
-                        output.show(display_text)
+                    output.show(
+                        chunk_text.split("text:", 1)[1].replace("\\n", "\n")
+                    )
                 elif chunk_text.strip() == "text" and not text_started:
                     last_text = "text"
                 elif last_text and chunk_text.strip() == ":":
-                    last_text = ""
-                    text_started = True
-                    parts = chunk_text.split(":", 1)
-                    if len(parts) > 1:
-                        display_text = parts[1]
-                        display_text = display_text.replace("\\n", "\n")
-                        output.show(display_text)
+                    last_text, text_started = "", True
+                    output.show(
+                        chunk_text.split(":", 1)[1].replace("\\n", "\n")
+                    )
                 elif text_started:
                     chunk_text = chunk_text.replace("\\n", "\n")
                     if last_text == "\\" and chunk_text.startswith("n"):
-                        chunk_text = chunk_text.replace("n", "\n")
-                        last_text = ""
+                        chunk_text, last_text = (
+                            chunk_text.replace("n", "\n"),
+                            "",
+                        )
                     output.show(chunk_text.replace("text:", ""))
             else:
-                output.show(chunk_text)
+                if pending_slash:
+                    chunk_text, pending_slash = "\\" + chunk_text, False
+                if chunk_text.endswith("\\"):
+                    chunk_text, pending_slash = chunk_text[:-1], True
+                piece = chunk_text.replace("\\n", "\n")
+                if not piece:
+                    continue
+                if not shown_any and not piece.strip():
+                    pending_ws += piece
+                    continue
+                if not shown_any:
+                    shown_any, piece, pending_ws = True, pending_ws + piece, ""
+                output.show(piece)
     except Exception as e:
         print(f"处理流式响应出错: {e}", flush=True)
-
-    if not text_started and direct_mode:
-        parts = ai_generate_text.split("text:", 1)
-        if len(parts) > 1:
-            display_text = parts[1]
-            display_text = display_text.replace("\\n", "\n")
-            output.show(display_text)
-
+        if not direct_mode:
+            if shown_any:
+                if pending_slash:
+                    output.show("\\")
+                output.show("\n" + _("(流式生成中断)"))
+                output.line_break()
+            return ai_generate_text if shown_any else ""
+    if direct_mode:
+        if not text_started and "text:" in ai_generate_text:
+            output.show(
+                ai_generate_text.split("text:", 1)[1].replace("\\n", "\n")
+            )
+    else:
+        if pending_slash:
+            shown_any = True
+            output.show(pending_ws + "\\")
+        if not shown_any:
+            return ""
     output.line_break()
-
     return ai_generate_text

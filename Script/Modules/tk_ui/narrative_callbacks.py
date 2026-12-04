@@ -77,6 +77,22 @@ def _render(pieces: tuple[Piece, ...]) -> tuple[NarrativeOp, ...]:
     return tuple(op for piece in pieces for op in _ops(piece))
 
 
+@io_init.channel("narrative")
+def emit_narrative_pieces(pieces: tuple[Piece, ...]) -> None:
+    """
+    将结构化片段转成叙事指令，并在叙事输出通道中按顺序发往端口。
+    Keyword arguments:
+    pieces -- tuple[Piece, ...]，待输出的叙事片段元组
+    Return arguments:
+    None -- 无返回值
+    """
+    for op in _render(pieces):
+        if isinstance(op, TextOp):
+            io_init.era_print(op.text, op.style, op.tooltip)
+        elif isinstance(op, ImageOp):
+            io_init.image_print(op.asset_id)
+
+
 @narrative_hooks.on_story
 def publish_story(payload: StoryPayload) -> None:
     """

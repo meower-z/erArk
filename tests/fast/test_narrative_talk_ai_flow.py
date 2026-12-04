@@ -398,3 +398,99 @@ class TalkTextAiLiveOutputTest(FastTestCase):
             full_text.index("(流式生成中断)"),
             full_text.index("(原文本)原始地文"),
         )
+
+    def _run_fake_openai(
+        self, create: object, *, stream: int, hint: int = 0
+    ) -> str:
+        """以假 openai 客户端驱动一次带二段提示的口上绘制并返回收到的全部文本。"""
+        ai = normal_config.ai_setting
+        fake = SimpleNamespace(
+            OpenAI=lambda **_kw: SimpleNamespace(
+                chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+            )
+        )
+        with (
+            mock.patch.dict("sys.modules", {"openai": fake}),
+            mock.patch.dict(
+                ai.ai_chat_setting,
+                {6: 0, 8: hint, 9: 0, 10: 0, 11: 0, 12: 0, 13: 1, 14: stream},
+            ),
+            mock.patch.object(
+                handle_chat_ai, "get_key_type", return_value="OPENAI_API_KEY"
+            ),
+            mock.patch.dict(ai.ai_chat_api_key, {"OPENAI_API_KEY": "k"}),
+            mock.patch.object(
+                handle_chat_ai, "build_user_prompt", return_value="prompt"
+            ),
+        ):
+            talk.handle_talk_draw(
+                TARGET,
+                "原始地文",
+                "",
+                second_behavior_id="c_orgasm_normal",
+                common_behavior_id="c_orgasm_normal",
+            )
+        return "".join(
+            ops_text(ev.ops)
+            for ev in self.events()
+            if isinstance(ev, (NarrativeChunk, StoryPacket))
+        )
+
+    def test_openai_stream_empty_choices_and_nonstream_blank_fallback(
+        self,
+    ) -> None:
+        """验证尾部空 choices 块不触发中断提示，且非流式纯空白与仅思考回复回退到原文本。"""
+        delta = SimpleNamespace(
+            choices=[
+                SimpleNamespace(delta=SimpleNamespace(content="完整正文。"))
+            ]
+        )
+        stream_text = self._run_fake_openai(
+            lambda **_kw: iter([delta, SimpleNamespace(choices=[])]),
+            stream=1,
+            hint=1,
+        )
+        self.assertIn("完整正文。", stream_text)
+        self.assertNotIn("流式生成中断", stream_text)
+        for raw_reply in ("  \t\n ", "<think>仅思考</think>"):
+            with self.subTest(raw_reply=raw_reply):
+                self.port.events.clear()
+                resp = SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            message=SimpleNamespace(content=raw_reply)
+                        )
+                    ]
+                )
+                text = self._run_fake_openai(
+                    lambda *_a, _r=resp, **_kw: _r, stream=0, hint=0
+                )
+                self.assertIn("(生成失败，使用原文本)原始地文", text)
+
+    def test_empty_expanded_talk_skips_text_ai(self) -> None:
+        """验证展开为空字符串的口上不触发文本AI，纯提示保持 story=()，无提示不发包。"""
+        called: list[str] = []
+        with (
+            mock.patch.object(talk, "code_text_to_draw_text", return_value=""),
+            mock.patch.object(
+                handle_chat_ai,
+                "judge_use_text_ai",
+                side_effect=lambda *a, **k: called.append("hit") or "bad",
+            ),
+        ):
+            talk.handle_talk_draw(
+                TARGET,
+                "{c_orgasm_normal}",
+                "",
+                second_behavior_id="c_orgasm_normal",
+                common_behavior_id="c_orgasm_normal",
+            )
+            talk.handle_talk_draw(
+                TARGET,
+                "{c_orgasm_normal}",
+                "",
+                common_behavior_id="c_orgasm_normal",
+            )
+        self.assertEqual(called, [])
+        pkts = [ev for ev in self.events() if isinstance(ev, StoryPacket)]
+        self.assertEqual((len(pkts), pkts[0].story), (1, ()))

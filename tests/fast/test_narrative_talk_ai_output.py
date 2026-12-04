@@ -168,19 +168,43 @@ class ProcessStreamResponseTest(FastTestCase):
     """handle_chat_ai.process_stream_response 非直接对话模式流式行为测试。"""
 
     def test_keeps_trailing_backslash_and_spaces(self) -> None:
-        """验证非直接对话流式模式保留末尾反斜杠与空格并在结尾输出换行。"""
+        """验证非直接对话流式模式保留非换行反斜杠、末尾反斜杠与空格，并将跨块字面换行转成真实换行。"""
         out = RecordingOutput()
         result = handle_chat_ai.process_stream_response(
-            ["甲\\", " 乙 "], False, lambda c: c, out
+            ["甲\\", " 乙 ", "丙\\", "n丁\\n", "尾\\"], False, lambda c: c, out
         )
-        self.assertEqual(result, "甲\\ 乙 ")
+        self.assertEqual(result, "甲\\ 乙 丙\\n丁\\n尾\\")
         self.assertEqual(
-            [item for item in out.log if item[0] != "flush"],
-            [
-                ("show", ("甲\\", False)),
-                ("show", (" 乙 ", False)),
-                ("break", None),
-            ],
+            "".join(
+                str(args[0])
+                for kind, args in out.log
+                if kind == "show" and isinstance(args, tuple)
+            ),
+            "甲\\ 乙 丙\n丁\n尾\\",
+        )
+        self.assertEqual(out.log[-1], ("break", None))
+
+    def test_leading_whitespace_chunk_parity(self) -> None:
+        """验证首块纯空白与后续可见文本拆分和合块输出一致。"""
+        split_out = RecordingOutput()
+        joined_out = RecordingOutput()
+        handle_chat_ai.process_stream_response(
+            ["\n", "  ", "正文。"], False, lambda c: c, split_out
+        )
+        handle_chat_ai.process_stream_response(
+            ["\n  正文。"], False, lambda c: c, joined_out
+        )
+        self.assertEqual(
+            "".join(
+                str(args[0])
+                for kind, args in split_out.log
+                if kind == "show" and isinstance(args, tuple)
+            ),
+            "".join(
+                str(args[0])
+                for kind, args in joined_out.log
+                if kind == "show" and isinstance(args, tuple)
+            ),
         )
 
     def test_empty_and_whitespace_only_stream_returns_empty(self) -> None:

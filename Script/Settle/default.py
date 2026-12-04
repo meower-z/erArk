@@ -8411,8 +8411,7 @@ def handle_read_add_adjust(
         )
 
     # 经验结算
-    experience_index_list = []
-    experience_index_list.append(92)
+    experience_index_list = [92]
     # 书籍的额外经验增长
     for __ in range(book_difficulty_int):
         if exp_id != 0:
@@ -8440,6 +8439,7 @@ def handle_read_add_adjust(
     info_text = _("\n{0}阅读了{1}，").format(
         character_data.name, book_data.name
     )
+    completed_book = False
     if chara_life.read_book_progress(character_id)[book_id] < 100:
         base = 5
         adjust = (
@@ -8479,17 +8479,11 @@ def handle_read_add_adjust(
             chara_life.read_book_progress(character_id)[book_id] >= 100
             or modes.debug()
         ):
+            completed_book = True
             chara_life.read_book_progress.set_item(character_id, book_id, 100)
             # 如果是技能书籍，则增加对应技能的经验
             if exp_id != 0:
-                if book_difficulty == 0:
-                    add_value = 5
-                elif book_difficulty == 1:
-                    add_value = 10
-                elif book_difficulty == 2:
-                    add_value = 20
-                else:
-                    add_value = 40
+                add_value = {0: 5, 1: 10, 2: 20}.get(book_difficulty, 40)
                 base_chara_experience_common_settle(
                     character_id, exp_id, add_value, change_data=change_data
                 )
@@ -8514,7 +8508,12 @@ def handle_read_add_adjust(
             library_service.check_return_book(character_id)
     # 仅在是玩家的情况下输出该提示信息
     if character_id == 0:
-        narrative_hooks.emit_notice_text(info_text, style="gold_enrod")
+        if completed_book:
+            narrative_hooks.emit_notice_text(info_text, style="gold_enrod")
+        else:
+            narrative_hooks.emit_summary(
+                SummaryPayload((Text(info_text, style="gold_enrod"),))
+            )
         achievement_service.settle_and_notify(_("读书"))
 
 
