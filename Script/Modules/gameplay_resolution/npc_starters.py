@@ -307,3 +307,20 @@ def join_sex_class(who: int, data: intent.Intent) -> None:
 def maintenance(who: int, data: intent.Intent) -> None:
     """记下检修地点"""
     engineering.set_place(who, str(_args(data)["place"]))
+
+
+@starts.starter("move_leg")
+def move_leg(who: int, data: intent.Intent) -> None:
+    """
+    单段移动开始后把最终目标对齐到本段终点，抵达后由下一次选择重新寻路
+    Keyword arguments:
+    who -- 角色id
+    data -- 行动意图
+    """
+    behavior = activity.behavior(who)
+    target = (
+        list(behavior.move_target)
+        if behavior.behavior_id == constant.Behavior.MOVE
+        else []
+    )
+    activity.update_behavior(who, move_final_target=target)

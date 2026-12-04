@@ -17,7 +17,7 @@ from Script.Design import (
 )
 from Script.Kernel import core
 from Script.Modules import backend_load_order
-from Script.Modules.domains import activity, flags, npc_constraints
+from Script.Modules.domains import activity, flags, modes, npc_constraints
 from Script.Modules.gameplay_resolution import (
     hidden_sex_service,
     npc_reactions,
@@ -287,7 +287,7 @@ class NpcConstraintsAndReactionsTest(FastTestCase):
         self.assertEqual(remaining[1]["minutes"], 30)
 
     def test_forced_follow_and_group_sex_invite_picked_by_choose(self) -> None:
-        """is_follow == 2 与 go_to_join_group_sex 由 choose 直接从领域状态只读选出。"""
+        """is_follow == 2 由 choose 直选；go_to_join_group_sex 在群交开启时经状态机选出。"""
         self.world.scene(TARGET_SCENE)
         self.world.move(AMIYA, TARGET_SCENE)
         kernel_data.put(flags.set, AMIYA, is_follow=2)
@@ -302,10 +302,14 @@ class NpcConstraintsAndReactionsTest(FastTestCase):
             move_data["state"], constant.CharacterStatus.STATUS_FOLLOW
         )
         self.world.move(AMIYA, activity.position(0))
-        following = choose.choose(AMIYA)
+        with mock.patch.object(
+            handle_npc_ai, "choose_state_machine", return_value=None
+        ):
+            following = choose.choose(AMIYA)
         follow_data = following.action_data
         assert isinstance(follow_data, Mapping)
         self.assertEqual(follow_data["behavior_id"], constant.Behavior.FOLLOW)
+        kernel_data.set_world(modes.set_group_sex, True)
         kernel_data.put(
             flags.set, AMIYA, is_follow=0, go_to_join_group_sex=True
         )

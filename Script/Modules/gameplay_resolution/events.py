@@ -1,11 +1,11 @@
 """
 gameplay_resolution 的事件
 ==========================
-疲劳、跟随与 H 结束是内核事件（core.event）：触发函数读 GameState，按名单顺序检查干员，
-交回第一个成立的角色键；结算当场写游戏状态、画字，接着要做的行动分别记入干员约束
-（npc_constraints）或玩家待续状态（player_pending），在下一次选行动时开始，要结束谁的行动
-就经工作集打断他（working.interrupt），不在结算里嵌套另一次结算。
-排下的打断在这一步的 ApplyEffects 里随 working.flush 生效，所以事件交回空的效果即可。
+疲劳、跟随、H 结束与邀请清理（GroupInviteEnd）是内核事件（core.event）：触发函数读 GameState，
+按名单顺序检查干员，交回第一个成立的角色键；结算当场写游戏状态、画字，接着要做的行动分别记入
+干员约束（npc_constraints）或玩家待续状态（player_pending），在下一次选行动时开始，要结束谁的
+行动就经工作集打断他（working.interrupt），不在结算里嵌套另一次结算。
+排下的打断在 ApplyEffects 里随 working.flush 生效，事件交回空效果即可。
 每个条件都带"还没挂起"的检查，挂起之后不再成立。
 
 内核不保证同时成立的事件的先后，要先等另一个事件的，前提写在触发函数里：
@@ -361,6 +361,40 @@ def h_left_behind(who: str) -> core.Effects:
     from Script.Design import handle_npc_ai_in_h
 
     handle_npc_ai_in_h.end_h_left_behind(int(who))
+    return ()
+
+
+def _group_invite_end_for(game: core.GameState, who: str) -> str | None:
+    """
+    GroupInviteEnd 单主角触发：群交与性技实操课均已关闭，干员仍带受邀前往标记且时钟已结算
+    Keyword arguments:
+    game -- 触发函数收到的 GameState
+    who -- 角色键
+    Return arguments:
+    str | None -- 成立时交回角色键，否则为 None
+    """
+    if who == actions.PLAYER:
+        return None
+    if (
+        flags.of(int(who), game).get("go_to_join_group_sex")
+        and not modes.group_sex(game)
+        and not modes.sex_class(game)
+        and time_hooks.clock_settled(game)
+    ):
+        return who
+    return None
+
+
+@_npc_event("gameplay_resolution.events.GroupInviteEnd", _group_invite_end_for)
+def group_invite_end(who: str) -> core.Effects:
+    """
+    GroupInviteEnd：群交与性技实操课均已结束，清理干员的受邀前往标记
+    Keyword arguments:
+    who -- 角色键
+    Return arguments:
+    Effects -- 空
+    """
+    flags.set(int(who), go_to_join_group_sex=False)
     return ()
 
 
