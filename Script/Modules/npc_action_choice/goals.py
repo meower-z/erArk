@@ -133,6 +133,22 @@ def set_plan(plan: choice.Plan, *, interrupt: bool = True) -> None:
     _store(plan.character_id, plan.action_kind, plan.intent, interrupt)
 
 
+def plan_invite_move(who: int, target_scene: Sequence[str]) -> None:
+    """
+    为受邀参加群交的干员写入首段前往玩家位置的私有目标，寻路失败则等待 5 分钟一次，均打断当前行动
+    Keyword arguments:
+    who -- 干员角色id
+    target_scene -- 玩家当前场景路径
+    """
+    cid = _require_npc(who)
+    plan = choice.Plan(cid)
+    if plan.move(list(target_scene)):
+        plan.set("action_info.follow_wait_time", 0)
+        set_plan(plan)
+        return
+    set_wait(cid, 5)
+
+
 def set_move(
     who: int,
     minutes: int,
