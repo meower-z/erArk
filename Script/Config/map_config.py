@@ -22,27 +22,27 @@ all_place_data_path = os.path.join("data", "PlaceData")
 """ 预处理的所有地点数据路径 """
 all_map_data_path = os.path.join("data", "MapData")
 """ 预处理的所有地图数据路径 """
+MAP_CACHE_FORMAT = 2
+""" 预处理地图缓存格式版本号 """
 
 
 def init_map_data(edges: bool = True) -> None:
-    """载入地图和场景数据：场景名与地图名经过翻译，三个 pickle 预处理文件在数据之后记着写出它们时的游戏语言；
-    三个文件齐全且记的都是当前语言时读入它们，否则由 data/map 重建并写出。
+    """载入地图和场景数据：场景名与地图名经过翻译，三个 pickle 预处理文件在数据之后记着写出它们时的游戏语言与缓存格式版本；
+    三个文件齐全且记的都是当前语言与当前格式版本时读入它们，否则由 data/map 重建并写出。
     寻路路径由 map_handle.route_step 按需算出，这里清空它的缓存；edges 不起作用，留给仍传它的调用方"""
     pickle_paths: tuple[str, str, str] = (
         all_scene_data_path,
         all_map_data_path,
         all_place_data_path,
     )
+    cache_marker = (get_text.now_language, MAP_CACHE_FORMAT)
     # pickle.load 返回 Any：三个文件分别存场景、地图、地点标签三种数据
     loaded: dict[str, Any] = {}
     if all(os.path.exists(path) for path in pickle_paths):
         for path in pickle_paths:
             with open(path, "rb") as now_file:
                 data: Any = pickle.load(now_file)
-                if (
-                    now_file.peek(1)
-                    and pickle.load(now_file) == get_text.now_language
-                ):
+                if now_file.peek(1) and pickle.load(now_file) == cache_marker:
                     loaded[path] = data
     map_handle.route_step.cache_clear()
     if len(loaded) == len(pickle_paths):
@@ -59,15 +59,17 @@ def init_map_data(edges: bool = True) -> None:
         for path, built_data in zip(pickle_paths, built, strict=False):
             with open(path, "wb") as built_file:
                 pickle.dump(built_data, built_file)
-                pickle.dump(get_text.now_language, built_file)
+                pickle.dump(cache_marker, built_file)
 
 
-def load_dir_now(data_path: str) -> None:
+def load_dir_now(data_path: str, map_root: str | None = None) -> None:
     """
     获取路径下的地图数据
     Keyword arguments:
     data_path -- 地图路径
+    map_root -- 地图根目录路径，未提供时以首次传入的 data_path 为根
     """
+    root = map_root or data_path
     # 按名称排序：场景与地点标签列表的顺序不随文件系统列目录的顺序变化
     for i in sorted(os.listdir(data_path)):
         now_path = os.path.join(data_path, i)
@@ -77,7 +79,7 @@ def load_dir_now(data_path: str) -> None:
                 if now_file[0] == "Scene":
                     now_scene_data = game_type.Scene()
                     now_scene_data.scene_path = get_map_system_path_str(
-                        get_map_system_path_for_path(now_path)
+                        get_map_system_path_for_path(now_path, root)
                     )
                     load_scene_data = json_handle.load_json(now_path)
                     now_scene_data.scene_name = get_text._(
@@ -113,7 +115,7 @@ def load_dir_now(data_path: str) -> None:
                 elif now_file[0] == "Map":
                     now_map_data = game_type.Map()
                     now_map_data.map_path = get_map_system_path_str(
-                        get_map_system_path_for_path(now_path)
+                        get_map_system_path_for_path(now_path, root)
                     )
                     with open(
                         os.path.join(data_path, "Map"), encoding="utf-8"
@@ -128,24 +130,25 @@ def load_dir_now(data_path: str) -> None:
                     )
                     constant.map_data[now_map_data.map_path] = now_map_data
         else:
-            load_dir_now(now_path)
+            load_dir_now(now_path, root)
 
 
-def get_map_system_path_for_path(now_path: str) -> list[str]:
+def get_map_system_path_for_path(
+    now_path: str, map_root: str = map_data_path
+) -> list[str]:
     """
     从地图文件路径获取游戏地图系统路径
     Keyword arguments:
     now_path -- 地图文件路径
+    map_root -- 地图根目录路径
     Return arguments:
-    List[str] -- 游戏地图路径
+    list[str] -- 游戏地图路径
     """
-    current_dir = os.path.dirname(os.path.abspath(now_path))
-    current_dir_str = str(current_dir)
-    map_start_list = current_dir_str.split("map")
-    current_dir_str = map_start_list[1]
-    map_system_path = current_dir_str.split(os.sep)
-    map_system_path = map_system_path[1:]
-    return map_system_path
+    rel = os.path.relpath(
+        os.path.dirname(os.path.abspath(now_path)),
+        os.path.abspath(map_root),
+    )
+    return [] if rel == os.curdir else rel.split(os.sep)
 
 
 def get_map_system_path_str(now_path: list[str]) -> str:
