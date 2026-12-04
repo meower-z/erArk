@@ -19,7 +19,12 @@ from Script.Design import character_behavior, game_time
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import activity
-from Script.Modules.gameplay_resolution import actions, time_hooks
+from Script.Modules.gameplay_resolution import (
+    actions,
+    edits,
+    time_hooks,
+    working,
+)
 from tests import kernel_data, world
 from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import KernelTestCase, Toy, flag, game
@@ -339,6 +344,88 @@ class IdempotentInterruptAndEndLifecycleTest(KernelTestCase):
             ("a", core.idle.name, 15, ST.INTERRUPTED, 10, False),
         )
         self.assertEqual(picked[1][1], added)
+
+    def test_no_end_natural_expiry_vs_interrupted(self) -> None:
+        """无结束函数行动自然到期（含 0 分钟）在事件与 PickNextAction 均见 FINISHED，被打断仍保持 INTERRUPTED"""
+        toy = Toy()
+        seen_pick: list[core.Action] = []
+        seen_event: list[core.Action] = []
+        work = toy.action("Work")(_noop)
+        rest = toy.action("Rest")(_noop)
+
+        @toy.action("Quick")
+        def quick(act: core.Action) -> core.Effects:
+            return (core.StateChange(act.who, "ping", None, True),)
+
+        @toy.event("Cut", flag("cut"))
+        def cut(who: str) -> core.Effects:
+            return (
+                core.StateChange(who, "cut", True, False),
+                core.Interrupt(who),
+            )
+
+        @toy.event("Ping", flag("ping"))
+        def ping(who: str) -> core.Effects:
+            seen_event.append(core.state().characters[who].action)
+            return (core.StateChange(who, "ping", True, None),)
+
+        picks_a = iter((quick, rest))
+
+        @toy.input_hook(core.pick_next_action)
+        def pick(who: str) -> core.Intercept[core.Action]:
+            seen_pick.append(core.state().characters[who].action)
+            kind = next(picks_a, rest) if who == "a" else rest
+            dur = 0 if kind is quick else 50
+            return core.Intercept(core.new_action(kind, who, dur))
+
+        chars = Map(
+            {
+                "a": core.Character(core.Action("a", work.name, None, 10, 5)),
+                "b": core.Character(
+                    core.Action("b", work.name, None, 10, 20),
+                    core.frozen_data({"cut": True}),
+                ),
+            }
+        )
+        self.start(core.GameState(12, chars), toy)
+        for _ in range(6):
+            core.step()
+        self.assertEqual(
+            [_summary(a) for a in seen_pick],
+            [
+                ("b", work.name, 20, ST.INTERRUPTED, 12, False),
+                ("a", work.name, 5, ST.FINISHED, None, True),
+                ("a", quick.name, 0, ST.FINISHED, None, True),
+            ],
+        )
+        self.assertEqual(
+            [_summary(a) for a in seen_event],
+            [("a", quick.name, 0, ST.FINISHED, None, True)],
+        )
+
+    def test_edit_no_end_reports_finished_in_next_pick(self) -> None:
+        """0 分钟无结束函数的 gameplay_resolution.Edit 完成后，下一次 PickNextAction 见 FINISHED 与 end_settled=True"""
+        toy = Toy()
+        seen_pick: list[core.Action] = []
+        sent = [False]
+
+        @toy.input_hook(core.pick_next_action)
+        def pick(who: str) -> core.Intercept[core.Action]:
+            seen_pick.append(core.state().characters[who].action)
+            if not sent[0]:
+                sent[0] = True
+                return core.Intercept(edits.edit_action("panel_probe"))
+            return core.Intercept(core.new_action(core.idle, who, 10))
+
+        core.load((working, edits, toy.module))
+        core.reset_state(game(10, {"0": 10}))
+        core.step()
+        core.step()
+        self.assertEqual(core.state().clock, 10)
+        self.assertEqual(
+            _summary(seen_pick[1]),
+            ("0", edits.EDIT, 0, ST.FINISHED, None, True),
+        )
 
 
 class GameplayResolutionCallerTest(FastTestCase):
