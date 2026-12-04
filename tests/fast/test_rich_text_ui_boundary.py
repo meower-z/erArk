@@ -126,7 +126,6 @@ class RichTextCoreBehaviorTest(FastTestCase):
             "A <> B",
             "a < b",
             "a < b > c",
-            "<a<b>c>",
             "<bold",
         )
         for sample in literal_cases:
@@ -136,6 +135,43 @@ class RichTextCoreBehaviorTest(FastTestCase):
                 self.assertEqual(plain, sample)
                 self.assertEqual(styles, ["standard"] * len(sample))
                 self.assertEqual(len(plain), len(styles))
+
+        self.assertEqual(rich_text.remove_rich_cache("<a<b>c>"), "<ac>")
+        self.assertEqual(
+            rich_text.get_rich_text_print("<a<b>c>", "standard"),
+            ["standard"] * 4,
+        )
+        rescan_cases = (
+            (
+                "a < b <red>hi</red>",
+                "a < b hi",
+                ["standard"] * 6 + ["red"] * 2,
+            ),
+            (
+                "<<bold>hi</bold>",
+                "<hi",
+                ["standard", "standard_bold", "standard_bold"],
+            ),
+            (
+                "o(>_<)o\n<red>警告</red>",
+                "o(>_<)o\n警告",
+                ["standard"] * 8 + ["red"] * 2,
+            ),
+            (
+                "<green>a < b <red>c</red>d</green>",
+                "a < b cd",
+                ["green"] * 6 + ["red", "green"],
+            ),
+        )
+        for sample, want_plain, want_styles in rescan_cases:
+            with self.subTest(rescan=sample):
+                self.assertEqual(
+                    rich_text.remove_rich_cache(sample), want_plain
+                )
+                self.assertEqual(
+                    rich_text.get_rich_text_print(sample, "standard"),
+                    want_styles,
+                )
 
         mixed = "<><bold>hi</bold>"
         self.assertEqual(rich_text.remove_rich_cache(mixed), "<>hi")
@@ -316,6 +352,14 @@ class RichTextDrawBuilderTest(FastTestCase):
                         ops,
                         (
                             TextOp("hi", ("standard",)),
+                            TextOp("\n", ("standard",)),
+                        ),
+                    )
+                elif sample == "<a<b>c>":
+                    self.assertEqual(
+                        ops,
+                        (
+                            TextOp("<ac>", ("standard",)),
                             TextOp("\n", ("standard",)),
                         ),
                     )
