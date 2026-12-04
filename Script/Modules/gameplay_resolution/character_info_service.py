@@ -16,6 +16,9 @@ from Script.Design import map_handle
 from Script.Modules.domains import abilities, activity, chara_life, h_state
 from Script.Modules.domains import identity, relations, scene_state, status
 from Script.Modules.domains import visitor
+from Script.Modules.gameplay_resolution.new_round_service import (
+    HIDDEN_EXPERIENCE,
+)
 
 _: FunctionType = get_text._
 """ 本地化翻译函数。 """
@@ -25,11 +28,6 @@ EDGE_STYLES = {1: "hot_pink", 2: "deep_pink", 3: "red"}
 """ 1 至 3 次绝顶寸止累计次数到状态名称样式名的映射表。 """
 MALE_HIDDEN_STATUS = frozenset({2, 4, 7})
 """ sex 为 0 时在状态条与宝珠列表中隐藏的编号集合（2、4、7）。 """
-MALE_HIDDEN_EXPERIENCE = frozenset(
-    {2, 4, 7, 12, 14, 17, 20, 22, 26, 51, 54, 55, 58, 72, 74, 77, 86}
-    | set(range(100, 107))
-)
-""" sex 为 0 时在经验列表中隐藏的经验编号集合。 """
 PLAYER_HIDDEN_ABILITY_TYPES = frozenset({2, 6})
 """ 角色编号为 0 时在能力列表中跳过的能力类型集合（2、6）。 """
 TIME_STOP_MARK = 16
@@ -166,7 +164,7 @@ def ability_sections(character_id: int) -> list[tuple[int, list[AbilityRow]]]:
 
 def experience_texts(character_id: int) -> list[str]:
     """
-    构造角色大于 0 的经验展示文本列表，sex 为 0 时跳过隐藏经验编号。
+    构造角色大于 0 的经验展示文本列表，按角色性别跳过隐藏经验编号。
     Keyword arguments:
     character_id -- int，目标角色编号
     Return arguments:
@@ -174,9 +172,10 @@ def experience_texts(character_id: int) -> list[str]:
     """
     experience = abilities.experience(character_id)
     sex = identity.of(character_id).sex
+    hidden = HIDDEN_EXPERIENCE.get(sex, frozenset())
     texts = []
     for experience_id, data in game_config.config_experience.items():
-        if sex == 0 and experience_id in MALE_HIDDEN_EXPERIENCE:
+        if experience_id in hidden:
             continue
         if experience.get(experience_id, 0) > 0:
             texts.append(f" {data.name}:{experience[experience_id]}")
