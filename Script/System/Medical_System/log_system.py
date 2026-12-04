@@ -13,7 +13,8 @@ from Script.Core import get_text
 from Script.Config import game_config
 from Script.System.Medical_System import medical_constant
 from Script.Modules.domains import medical
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import SummaryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译函数 """
@@ -340,7 +341,7 @@ def render_medical_reports(
         reports (List[Dict[str, Any]]): 需要渲染的日志条目列表。
         width (int | None): 接受但不读取的可选参数。需要自定义宽度的调用方应传
             draw_flag=False 并自行绘制返回文本。
-        draw_flag (bool): 为 True 时经 ui_hooks.emit_notice 按配置文本宽度发出一条不等待确认的提示，
+        draw_flag (bool): 为 True 时把文本作为一个按配置文本宽度折行的数值包发出，
             为 False 时仅返回文本。
         day_past_flag (bool): 判断是否为每日结算日志。
         empty_message (Optional[str]): 日志为空时的提示文本。
@@ -352,20 +353,17 @@ def render_medical_reports(
     if not reports:
         fallback = empty_message or _("\n暂无医疗经营日志记录。\n")
         text = fallback if fallback.endswith("\n") else fallback + "\n"
-        if draw_flag:
-            ui_hooks.emit_notice(text, use_text_width=True)
-        return text
-
-    # 逐条格式化日志并使用分隔线拼接，保持展示一致
-    sections = [
-        _format_medical_report_entry(entry, day_past_flag=day_past_flag)
-        for entry in reports
-    ]
-    text = "\n" + "\n--------------------\n".join(sections) + "\n"
+    else:
+        sections = [
+            _format_medical_report_entry(entry, day_past_flag=day_past_flag)
+            for entry in reports
+        ]
+        text = "\n" + "\n--------------------\n".join(sections) + "\n"
 
     if draw_flag:
-        ui_hooks.emit_notice(text, use_text_width=True)
-
+        narrative_hooks.emit_summary(
+            SummaryPayload((Text(text, use_text_width=True),))
+        )
     return text
 
 

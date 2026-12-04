@@ -14,13 +14,15 @@ from Script.Design import (
     handle_npc_ai_in_h,
     attr_calculation,
 )
-from Script.Modules.gameplay_resolution import semen_dirty_service, ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Modules.gameplay_resolution import semen_dirty_service
 from Script.Config import game_config
 from Script.Modules.domains import abilities, action_info, activity, dirty
 from Script.Modules.domains import entertainment, facility, flags, h_meters
 from Script.Modules.domains import h_state, modes, needs, player_ability
 from Script.Modules.domains import playthrough, pregnancy, prison, identity
 from Script.Modules.domains import scene_state
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 if TYPE_CHECKING:
     from Script.Kernel import core
@@ -69,13 +71,11 @@ def judge_pl_real_time_data() -> None:
             )
             > 0
         ):
-            # 输出提示信息
             room_name = [_("标间"), _("情趣主题房"), _("顶级套房")]
-            ui_hooks.emit_notice(
-                _("\n您入住的{0}到退房时间了，已自动退房\n").format(
-                    room_name[love_hotel_room_lv - 1]
-                )
+            text = _("\n您入住的{0}到退房时间了，已自动退房\n").format(
+                room_name[love_hotel_room_lv - 1]
             )
+            narrative_hooks.emit_story(StoryPayload(notice=(Text(text),)))
             # 结算
             entertainment.set_hotel_room(0)
             action_info.set(0, "check_out_time", datetime.datetime(1, 1, 1))
@@ -259,7 +259,8 @@ def settle_sex_class_notify(
         sex_class_handle.check_and_send_notify(max(start_time, since), now_time)
     )
     for now_text in text_list:
-        ui_hooks.emit_notice(now_text, use_text_width=True)
+        notice = Text(now_text, use_text_width=True)
+        narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
 
 
 def get_true_add_time(
@@ -652,10 +653,9 @@ def break_arts() -> "core.Effects":
     from Script.Modules.domains import player_pending
     from Script.Modules.gameplay_resolution import instruct_plan_service as ips
 
-    ui_hooks.emit_notice(
-        _("\n理智值不足，开启的源石技艺已全部中断\n"),
-        style="red",
-        use_text_width=True,
+    text = _("\n理智值不足，开启的源石技艺已全部中断\n")
+    narrative_hooks.emit_story(
+        StoryPayload(notice=(Text(text, style="red", use_text_width=True),))
     )
     needs.set(0, sanity=0)
     player_ability.set(0, visual=False)

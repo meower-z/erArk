@@ -10,10 +10,18 @@ from Script.Modules.domains import chara_life, inventory
 from Script.Modules.domains import economy, facility, official, power, warehouse
 from Script.Modules.domains import fridge, recruit, roster, tallies, work
 from Script.Modules.domains import identity
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import StoryPayload, SummaryPayload
+from Script.Protocol.narrative_payloads import Text
 
 _: FunctionType = get_text._
 """ 翻译api """
+
+
+def _summary(text: str, use_text_width: bool = True) -> None:
+    narrative_hooks.emit_summary(
+        SummaryPayload((Text(text, use_text_width=use_text_width),))
+    )
 
 
 def calc_facility_efficiency(facility_cid: int = -1) -> float:
@@ -203,8 +211,9 @@ def update_base_resouce_newday() -> None:
     # 结算访客抵达和离开
     visitor_service.settle_visitor_arrivals_and_departures()
     if trade_lines := trade_service.daily_supply_demand_fluctuation():
-        ui_hooks.emit_notice(
+        _summary(
             "\n" + _("○贸易部结算：\n") + "\n".join(trade_lines) + "\n",
+            use_text_width=False,
         )
     facility.refill_aromatherapy()
     # 结算粉红凭证
@@ -268,7 +277,7 @@ def library_reader_count() -> int:
 
 def settle_milk() -> None:
     """
-    结算母乳转化
+    结算母乳转化，把转化说明与爆仓说明合成一个数值包发出
     """
 
     all_milk = 0
@@ -289,61 +298,52 @@ def settle_milk() -> None:
             if food.milk_ml > 0:
                 warehouse.add(31, food.milk_ml)
                 all_milk += food.milk_ml
-                # print(f"debug {character_data.name}携带的母乳（{food.ml}ml）已转化为罗德岛的母乳")
                 inventory.drop_food(character_id, food.uid)
 
-    # 输出提示信息
+    report = ""
     if all_milk > 0:
-        ui_hooks.emit_notice(
-            _("\n今日共有{0}ml母乳未使用，已全部转化为【鲜母乳】\n").format(
-                all_milk
-            ),
-            use_text_width=True,
-        )
+        report += _(
+            "\n今日共有{0}ml母乳未使用，已全部转化为【鲜母乳】\n"
+        ).format(all_milk)
 
     # 检测是否超出仓库容量上限
     if warehouse.amount(31) > warehouse.capacity():
         warehouse.set(31, warehouse.capacity())
-        ui_hooks.emit_notice(
-            _("\n由于仓库容量不足，【鲜母乳】已达上限数量{0}\n").format(
-                warehouse.capacity()
-            ),
-            use_text_width=True,
+        report += _("\n由于仓库容量不足，【鲜母乳】已达上限数量{0}\n").format(
+            warehouse.capacity()
         )
+    if report:
+        _summary(report)
 
 
 def settle_semen() -> None:
     """
-    结算精液转化
+    结算精液转化，把转化说明与爆仓说明合成一个数值包发出
     """
 
     today_semen = tallies.get(tallies.SEMEN)
     warehouse.add(12, today_semen)
     tallies.set(tallies.SEMEN, 0)
 
-    # 输出提示信息
+    report = ""
     if today_semen:
-        ui_hooks.emit_notice(
-            _("\n今日共射出{0}ml精液，已全部转化为【矿石病药材】\n").format(
-                today_semen
-            ),
-            use_text_width=True,
-        )
+        report += _(
+            "\n今日共射出{0}ml精液，已全部转化为【矿石病药材】\n"
+        ).format(today_semen)
 
     # 检测是否超出仓库容量上限
     if warehouse.amount(12) > warehouse.capacity():
         warehouse.set(12, warehouse.capacity())
-        ui_hooks.emit_notice(
-            _("\n由于仓库容量不足，【矿石病药材】已达上限数量{0}\n").format(
-                warehouse.capacity()
-            ),
-            use_text_width=True,
-        )
+        report += _(
+            "\n由于仓库容量不足，【矿石病药材】已达上限数量{0}\n"
+        ).format(warehouse.capacity())
+    if report:
+        _summary(report)
 
 
 def settle_office_work() -> None:
     """
-    结算公务
+    结算公务与动力，把动力日报与设施总效率说明合成一个数值包发出
     """
 
     now_work = official.office_work()
@@ -369,8 +369,7 @@ def settle_office_work() -> None:
     # 结算能源系统
     from Script.Settle import power_settle
 
-    shortage_ratio, __ = power_settle.settle_power_system(draw_flag=True)
-    # # 如果能源系统出现供电不足，则降低效率
+    shortage_ratio, power_text = power_settle.settle_power_system()
     effectiveness_change -= shortage_ratio / 2
     # 效率不会小于50，也不会大于200
     effectiveness = min(100 + int(effectiveness_change), 200)
@@ -385,14 +384,10 @@ def settle_office_work() -> None:
         now_draw_text += _("且各区块设施运行基本正常，")
     else:
         now_draw_text += _("且部分区块设施出现较大故障，")
-    # if shortage_ratio == 0:
-    #     now_draw_text += _("能源系统供电充足，")
-    # else:
-    #     now_draw_text += _("但能源系统出现供电不足，")
     now_draw_text += _("因此今日罗德岛的各设施的总效率为{0}%\n").format(
         facility.effectiveness()
     )
-    ui_hooks.emit_notice(now_draw_text, use_text_width=True)
+    _summary(power_text + now_draw_text)
 
 
 def settle_pink_certificate() -> None:
@@ -414,7 +409,7 @@ def settle_pink_certificate() -> None:
     )
     if fallen:
         notice += _("本周全陷落角色提供的粉红凭证为：{0}\n").format(fallen)
-    ui_hooks.emit_notice(notice, use_text_width=True)
+    _summary(notice)
     # 清零计数
     tallies.set(tallies.FAVORABILITY, 0)
     tallies.set(tallies.FALLEN, 0)
@@ -468,11 +463,8 @@ def draw_todo() -> None:
 
     # 如果有待办事项，输出待办事项
     if draw_text:
-        ui_hooks.emit_notice(
-            "\n" + draw_text,
-            style="gold_enrod",
-            use_text_width=True,
-        )
+        todo = Text("\n" + draw_text, style="gold_enrod", use_text_width=True)
+        narrative_hooks.emit_story(StoryPayload(notice=(todo,)))
 
 
 def find_facility_damage() -> str:
