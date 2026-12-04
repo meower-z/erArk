@@ -11,17 +11,20 @@
 存档都写在临时目录里（index.SAVE_DIR 换成它）。
 """
 
+import json
 import os
 import tempfile
 from fractions import Fraction
 from types import MappingProxyType
+from typing import Any, cast
 from unittest import mock
 
 from immutables import Map
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state_mod
+from Script.Modules.domains import abilities, fridge
 from Script.Modules.gameplay_resolution import actions
-from Script.Modules.save_load import index, kernel_state, upgrade
+from Script.Modules.save_load import index, kernel_state, kernel_values, upgrade
 from tests import legacy_save
 from tests.fast.base import FastTestCase
 
@@ -230,3 +233,204 @@ class SaveCodecTest(FastTestCase):
         self.assertNotIn("plugin.transient", decoded.data)
         self.assertEqual(decoded.data.get("plugin.first"), 1)
         self.assertEqual(decoded.data.get("plugin.second"), 1)
+
+    def test_map_proxy_empty_order_hash_verified_and_literal_tag(self) -> None:
+        """混合嵌套 Map/Proxy、空映射、保序、$map 字面量、可哈希与已校验 O(1) 冻结往返不变"""
+        hashable = core.frozen_data(
+            {"n": 1, "f": Fraction(3, 4), "t": (2, core.frozen_data({"k": 9}))}
+        )
+        mixed = MappingProxyType(
+            {
+                "z": core.frozen_data(
+                    {"inner": MappingProxyType({"b": 2, "a": 1})}
+                ),
+                "a": (core.EMPTY_DATA, MappingProxyType({})),
+                "m": MappingProxyType({"$map": MappingProxyType({"x": 1})}),
+            }
+        )
+        saved = state(
+            {
+                "hashable": hashable,
+                "mixed": mixed,
+                "empty_map": core.EMPTY_DATA,
+                "empty_proxy": MappingProxyType({}),
+                "map_tag": core.frozen_data(
+                    {"$map": core.frozen_data({"x": 1})}
+                ),
+            }
+        )
+        self.write()
+        loaded, version = kernel_state.read(SAVE_ID)
+        self.assertEqual(version, upgrade.CURRENT)
+        self.assertEqual(loaded, saved)
+        assert loaded is not None
+
+        got_hashable = loaded.data["hashable"]
+        assert isinstance(got_hashable, Map)
+        self.assertEqual(hash(got_hashable), hash(hashable))
+        self.assertTrue(kernel_state_mod._is_verified_map(got_hashable))
+        self.assertIs(kernel_state_mod.frozen(got_hashable), got_hashable)
+        self.assertIs(kernel_state_mod.frozen_data(got_hashable), got_hashable)
+
+        got_mixed = loaded.data["mixed"]
+        assert isinstance(got_mixed, MappingProxyType)
+        self.assertEqual(list(got_mixed), ["z", "a", "m"])
+        inner_map = got_mixed["z"]
+        assert isinstance(inner_map, Map)
+        self.assertTrue(kernel_state_mod._is_verified_map(inner_map))
+        inner_proxy = inner_map["inner"]
+        assert isinstance(inner_proxy, MappingProxyType)
+        self.assertEqual(list(inner_proxy), ["b", "a"])
+
+        pair = got_mixed["a"]
+        assert isinstance(pair, tuple)
+        self.assertIs(type(pair[0]), Map)
+        self.assertIs(type(pair[1]), MappingProxyType)
+        self.assertIs(type(loaded.data["empty_map"]), Map)
+        self.assertIs(type(loaded.data["empty_proxy"]), MappingProxyType)
+        self.assertEqual(
+            dict(cast(MappingProxyType[str, Any], got_mixed["m"])["$map"]),
+            {"x": 1},
+        )
+        self.assertIs(type(loaded.data["map_tag"]), Map)
+
+    def test_zero_map_document_and_derived_map_excluded_from_map_paths(
+        self,
+    ) -> None:
+        """无持久化 Map 时写出空 map_paths，派生键中的 Map 不进入 data 也不进入 map_paths"""
+        with mock.patch.dict(kernel_state._derived, {}, clear=True):
+            kernel_state.register_derived("plugin.map")
+            bare = core.GameState(
+                10,
+                Map(
+                    {
+                        "0": core.Character(
+                            core.Action("0", core.idle.name, None, 10, 0)
+                        )
+                    }
+                ),
+                core.frozen_data(
+                    {
+                        "plain": {"k": 1},
+                        "plugin.map": core.frozen_data({"a": 2}),
+                    }
+                ),
+            )
+            encoded = kernel_state.encode(bare)
+            self.assertEqual(encoded[kernel_state.MAP_PATHS], [])
+            self.assertNotIn("plugin.map", encoded["data"])
+            decoded = kernel_state.decode(encoded, tagged=True)
+        self.assertIs(type(decoded.data["plain"]), MappingProxyType)
+
+    def test_non_string_mapping_keys_are_rejected(self) -> None:
+        """整数键与元组键在编码前即报 TypeError，避免 json.dumps 静默强转丢项"""
+        bad_values: tuple[tuple[str, object], ...] = (
+            ("proxy int collision", MappingProxyType({0: 5, "0": 6})),
+            ("map int key", Map({0: 5})),
+            ("proxy tuple key", MappingProxyType({(1, 2): 5})),
+            ("map tuple key", Map({(1, 2): 5})),
+        )
+        for name, bad in bad_values:
+            with self.subTest(name):
+                with self.assertRaises(TypeError):
+                    kernel_values.encode_value(
+                        cast(core.JSON, bad), ("data", "x"), []
+                    )
+
+    def test_invalid_map_paths_are_refused(self) -> None:
+        """非法、重复、布尔段、越界、缺键、结构前缀与指向 $frac 的 map_paths 均抛 SaveRefused"""
+        state({"m": core.frozen_data({"k": 1}), "big": BIG, "num": 5})
+        self.write()
+        path = index.file(SAVE_ID, index.SAVE_FILE)
+        with open(path, encoding="utf-8") as f:
+            good = json.load(f)
+
+        bad_cases: dict[str, object] = {
+            "not list": {"data": "m"},
+            "none": None,
+            "entry not list": ["data.m"],
+            "empty path": [[]],
+            "duplicate": [["data", "m"], ["data", "m"]],
+            "bool true seg": [
+                ["characters", "0", "action", "action_data", "tags", True]
+            ],
+            "bool false seg": [
+                ["characters", "0", "action", "action_data", "tags", False]
+            ],
+            "negative index": [
+                ["characters", "0", "action", "action_data", "tags", -1]
+            ],
+            "float seg": [["data", 1.5]],
+            "structural head": [["head"]],
+            "structural data": [["data"]],
+            "structural char data": [["characters", "0", "data"]],
+            "structural action": [["characters", "0", "action"]],
+            "out of bounds": [
+                ["characters", "0", "action", "action_data", "tags", 99]
+            ],
+            "missing key": [["data", "missing"]],
+            "scalar target": [["data", "num"]],
+            "list target": [
+                ["characters", "0", "action", "action_data", "tags"]
+            ],
+            "frac target": [["data", "big"]],
+        }
+        for name, bad_paths in bad_cases.items():
+            with self.subTest(name):
+                doc = json.loads(json.dumps(good))
+                doc[kernel_state.MAP_PATHS] = bad_paths
+                with self.assertRaises(index.SaveRefused):
+                    kernel_state.decode(doc, tagged=True)
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(doc, f, ensure_ascii=False)
+                with self.assertRaisesRegex(index.SaveRefused, SAVE_ID):
+                    kernel_state.read(SAVE_ID)
+
+    def test_v33_document_without_map_paths_keeps_legacy_inference(
+        self,
+    ) -> None:
+        """手写缺 map_paths 的 v33 存档按旧推断还原已登记 Map，普通字段保持 MappingProxyType"""
+        when = "2026-06-01T08:00:00"
+        doc: dict[str, Any] = {
+            "version": upgrade.CURRENT,
+            "clock": 100,
+            "characters": {
+                "0": {
+                    "action": {
+                        "action_id": core.idle.name,
+                        "action_data": {"note": "v33"},
+                        "start": 100,
+                        "duration": 0,
+                        "status": core.ActionStatus.FINISHED.value,
+                        "interrupted_at": None,
+                        "end_settled": True,
+                    },
+                    "data": {
+                        abilities.ABILITY: {"1": 3},
+                        "custom": {"a": 1},
+                    },
+                }
+            },
+            "data": {
+                fridge.KEY: {fridge.MILK: {"1": 50}, fridge.URINE: {}},
+            },
+            "head": {"game_time": when, "save_time": when},
+        }
+        os.makedirs(index.path(SAVE_ID), exist_ok=True)
+        with open(
+            index.file(SAVE_ID, index.SAVE_FILE), "w", encoding="utf-8"
+        ) as f:
+            json.dump(doc, f, ensure_ascii=False)
+        loaded, version = kernel_state.read(SAVE_ID)
+        self.assertEqual(version, upgrade.CURRENT)
+        assert loaded is not None
+        self.assertIs(type(loaded.characters["0"].data[abilities.ABILITY]), Map)
+        self.assertIs(
+            type(loaded.characters["0"].data["custom"]), MappingProxyType
+        )
+        got_fridge = loaded.data[fridge.KEY]
+        assert isinstance(got_fridge, Map)
+        self.assertIs(type(got_fridge[fridge.MILK]), Map)
+        self.assertIs(
+            type(loaded.characters["0"].action.action_data), MappingProxyType
+        )
