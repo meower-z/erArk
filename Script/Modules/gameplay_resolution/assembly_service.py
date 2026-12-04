@@ -2,7 +2,7 @@
 流水线生产结算服务（assembly_service）
 ======================================
 提供制造加工流水线的效率计算与生产结算逻辑。
-结算流程经 ui_hooks 发出提示，并经 achievement_service 触发生产成就结算。
+结算流程把产出与扩展模块说明合成一个数值包经 narrative_hooks 发出，并经 achievement_service 触发生产成就结算。
 本模块不直接导入界面模块，供流水线管理面板与 basement 调用。
 """
 
@@ -14,7 +14,9 @@ from Script.Design import basement, game_time, handle_ability
 from Script.Modules.domains import abilities, achievement, identity
 from Script.Modules.domains import maintenance, medical, production, warehouse
 from Script.Modules.domains import work
-from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
+from Script.Modules.gameplay_resolution import achievement_service
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import SummaryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -73,16 +75,17 @@ def settle_assembly_line(
     newdayflag: bool = False, draw_flag: bool = True
 ) -> tuple[bool, str]:
     """
-    结算流水线的生产\n
+    结算流水线的生产，draw_flag 为真且有说明时把产出与扩展模块说明合成一个数值包发出\n
     Keyword arguments:\n
     newdayflag -- 是否是新的一天\n
-    draw_flag -- 是否绘制结算信息\n
+    draw_flag -- 是否发出结算信息\n
     Return arguments:\n
     un_normal -- 是否有异常\n
     return_text -- 结算信息\n
     """
 
     un_normal = False
+    report = ""
     return_text = "\n"
 
     if newdayflag and draw_flag:
@@ -161,13 +164,11 @@ def settle_assembly_line(
                     un_normal = True
                 now_text += "\n"
                 return_text += now_text
-                if draw_flag:
-                    ui_hooks.emit_notice(now_text, use_text_width=True)
+                report += now_text
 
         production.set_line(
             "assembly", assembly_line_id, hour=game_time.now().hour
         )
-    achievement_service.settle_and_notify(_("生产"))
     if hospital_bed_modules > 0:
         with medical.editing() as m:
             m.bed_modules += hospital_bed_modules
@@ -175,8 +176,7 @@ def settle_assembly_line(
             "○由于生产了{0}个住院病房扩展模块，罗德岛住院部床位数量提升了{1}个！\n"
         ).format(hospital_bed_modules, hospital_bed_modules * 3)
         return_text += hospital_bed_modules_text
-        if draw_flag:
-            ui_hooks.emit_notice(hospital_bed_modules_text, use_text_width=True)
+        report += hospital_bed_modules_text
 
     if extra_warehouse_modules > 0:
         warehouse.set_extra_modules(
@@ -186,9 +186,11 @@ def settle_assembly_line(
             "○由于生产了{0}个仓储空间扩展模块，罗德岛仓库容量提升了{1}！\n"
         ).format(extra_warehouse_modules, extra_warehouse_modules * 200)
         return_text += extra_warehouse_modules_text
-        if draw_flag:
-            ui_hooks.emit_notice(
-                extra_warehouse_modules_text, use_text_width=True
-            )
+        report += extra_warehouse_modules_text
 
+    if draw_flag and report:
+        narrative_hooks.emit_summary(
+            SummaryPayload((Text(report, use_text_width=True),))
+        )
+    achievement_service.settle_and_notify(_("生产"))
     return un_normal, return_text

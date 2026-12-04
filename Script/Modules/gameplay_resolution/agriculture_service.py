@@ -2,7 +2,7 @@
 农业生产结算服务（agriculture_service）
 =======================================
 提供药田与温室生产线的效率计算与生产结算逻辑。
-结算流程经 ui_hooks 发出提示，并经 achievement_service 触发种植成就结算。
+结算流程把各生产线的产出说明合成一个数值包经 narrative_hooks 发出，并经 achievement_service 触发种植成就结算。
 本模块不直接导入界面模块，供农业生产面板与 basement 调用。
 """
 
@@ -13,7 +13,9 @@ from Script.Core import get_text
 from Script.Design import basement, game_time, handle_ability
 from Script.Modules.domains import abilities, achievement, identity
 from Script.Modules.domains import maintenance, production, warehouse, work
-from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
+from Script.Modules.gameplay_resolution import achievement_service
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import SummaryPayload, Text
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -88,14 +90,15 @@ def calculate_agriculture_line_efficiency(
 
 def settle_agriculture_line(draw_flag: bool = True) -> tuple[bool, str]:
     """
-    结算农业的生产
+    结算农业的生产，draw_flag 为真且有产出时把各生产线的产出说明合成一个数值包发出
     Keyword arguments:
-    draw_flag -- 是否绘制结算信息
+    draw_flag -- 是否发出结算信息
     Return arguments:
     un_normal -- bool 是否有异常
     return_text -- str 结算信息
     """
     un_normal = False
+    report = ""
     return_text = "\n"
     if draw_flag:
         return_text += _("○疗养庭院结算：\n")
@@ -138,8 +141,7 @@ def settle_agriculture_line(draw_flag: bool = True) -> tuple[bool, str]:
                     un_normal = True
                 now_text += "\n"
                 return_text += now_text
-                if draw_flag:
-                    ui_hooks.emit_notice(now_text, use_text_width=True)
+                report += now_text
 
         production.set_line(
             "herb_garden", agriculture_line_id, hour=game_time.now().hour
@@ -179,13 +181,16 @@ def settle_agriculture_line(draw_flag: bool = True) -> tuple[bool, str]:
                     un_normal = True
                 now_text += "\n"
                 return_text += now_text
-                if draw_flag:
-                    ui_hooks.emit_notice(now_text, use_text_width=True)
+                report += now_text
 
         production.set_line(
             "green_house", agriculture_line_id, hour=game_time.now().hour
         )
 
+    if draw_flag and report:
+        narrative_hooks.emit_summary(
+            SummaryPayload((Text(report, use_text_width=True),))
+        )
     achievement_service.settle_and_notify(_("种植"))
 
     return un_normal, return_text

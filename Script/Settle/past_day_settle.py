@@ -14,10 +14,18 @@ from Script.Config import normal_config
 from Script.Modules.domains import abilities, flags, growth, history, needs
 from Script.Modules.domains import pregnancy, roster, tallies, relations
 from Script.Modules.domains import identity
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import StoryPayload, SummaryPayload
+from Script.Protocol.narrative_payloads import Text
 
 _: FunctionType = get_text._
 """ 翻译api """
+
+
+def _summary(text: str) -> None:
+    narrative_hooks.emit_summary(
+        SummaryPayload((Text(text, use_text_width=True),))
+    )
 
 
 def update_new_day() -> None:
@@ -44,9 +52,7 @@ def update_new_day() -> None:
 
     from Script.System.Education_System import sex_class_handle
 
-    ui_hooks.emit_notice(
-        _("\n已过24点，开始结算各种数据\n\n"), use_text_width=True
-    )
+    _summary(_("\n已过24点，开始结算各种数据\n\n"))
 
     # 清理过期的临时性技实操课，避免字典随游戏天数无限膨胀并进存档（Plan 22 四期 §7-16）
     # 课还在上（课堂模式开着、玩家在 H 里）时，该函数跳过 running 为真的那条：下课时间由玩家决定，
@@ -64,11 +70,10 @@ def update_new_day() -> None:
         if normal_config.system_setting.base_setting.get(10, 1):
             expired_food_num = cooking.handle_food_deterioration(character_id)
             if expired_food_num > 0 and character_id == 0:
-                ui_hooks.emit_notice(
+                _summary(
                     _("你持有的{0}个食物因过期变质而自动丢弃了\n").format(
                         expired_food_num
-                    ),
-                    use_text_width=True,
+                    )
                 )
         # 清零香薰疗愈的flag
         flags.set(character_data.cid, aromatherapy=0)
@@ -127,16 +132,15 @@ def update_new_day() -> None:
     report_character_list = semester_handle.settle_semester_change()
     if report_character_list:
         growth_event_handle.push_semester_event_for_list(report_character_list)
-        ui_hooks.emit_notice(
-            _(
-                "\n【学期结束】{0}的成绩单出来了，可以用「检查成绩单」指令查看\n"
-            ).format(
-                "、".join(
-                    identity.of(one).name for one in report_character_list
-                )
-            ),
-            style="gold_enrod",
-            use_text_width=True,
+        text = _(
+            "\n【学期结束】{0}的成绩单出来了，可以用「检查成绩单」指令查看\n"
+        ).format(
+            "、".join(identity.of(one).name for one in report_character_list)
+        )
+        narrative_hooks.emit_story(
+            StoryPayload(
+                notice=(Text(text, style="gold_enrod", use_text_width=True),)
+            )
         )
     basement.update_base_resouce_newday()  # 更新基地资源
     navigation_service.judge_arrive()  # 判断是否到达目的地

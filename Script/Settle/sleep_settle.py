@@ -11,7 +11,8 @@ from Script.Design import (
 )
 from Script.System.Pregnancy_System import pregnancy_handle
 from Script.Config import game_config, normal_config
-from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
+from Script.Modules.gameplay_resolution import achievement_service
+from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Modules.domains import (
     abilities,
     action_info,
@@ -22,24 +23,29 @@ from Script.Modules.domains import (
 from Script.Modules.domains import h_meters, h_state, needs, plan
 from Script.Modules.domains import player_ability, roster, status, relations
 from Script.Modules.domains import identity
+from Script.Protocol.narrative_payloads import SummaryPayload, Text
 
 game_path = game_path_config.game_path
 _: FunctionType = get_text._
 """ 翻译api """
 
 
+def _summary(text: str) -> None:
+    narrative_hooks.emit_summary(
+        SummaryPayload((Text(text, use_text_width=True),))
+    )
+
+
 def update_sleep() -> None:
     """
-    玩家睡觉时的刷新\n
+    玩家睡觉时的刷新：先结算玩家理智成长，把入睡报幕与成长说明作为一个数值包发出，再逐个刷新角色\n
     Keyword arguments:
     无\n
     Return arguments:
     无
     """
 
-    ui_hooks.emit_notice(
-        _("\n博士入睡，开始结算各种数据\n"), use_text_width=True
-    )
+    _summary(_("\n博士入睡，开始结算各种数据\n") + sanity_point_grow())
     id_list = roster.active()
     id_list.add(0)
 
@@ -50,7 +56,6 @@ def update_sleep() -> None:
         settle_character_juel(character_id)
         # 玩家结算
         if character_id == 0:
-            sanity_point_grow()  # 玩家理智成长
             h_meters.set(0, eja=0)  # 清零射精槽
             action_info.set(character_data.cid, "day_first_shoot_semen", True)
             assistant_id = relations.assistant_character_id(character_id)
@@ -83,7 +88,6 @@ def update_sleep() -> None:
             # 检查是否有可以升级的能力
             if normal_config.system_setting.base_setting[1]:
                 handle_ability.gain_ability(character_id)
-            ui_hooks.emit_notice("\n")
         else:
             # 清零并随机重置生气程度
             needs.set(character_id, angry=random.randrange(1, 35))
@@ -177,15 +181,15 @@ def update_save() -> None:
     draw_text += _("\n请博士在保存时阅读今日的小贴士：\n\n  {0}\n\n\n").format(
         info_text
     )
-    ui_hooks.emit_notice(draw_text, use_text_width=True)
+    _summary(draw_text)
     save_handle.establish_save("auto")
 
 
-def sanity_point_grow() -> None:
+def sanity_point_grow() -> str:
     """
-    玩家理智值的自然成长\n
-    Keyword arguments:
-    无
+    玩家理智值的自然成长：今日理智消耗不少于 50 且上限未满 9999 时按消耗的 1/50 提高上限\n
+    Return arguments:
+    str -- 成长说明文本，未成长时为空字符串
     """
     character_data: identity.Identity = identity.of(0)
     today_cost = player_ability.get(0, "today_sanity_point_cost")
@@ -199,13 +203,10 @@ def sanity_point_grow() -> None:
             character_data.cid,
             sanity_max=min(needs.of(character_data.cid)["sanity_max"], 9999),
         )
-        # 绘制说明信息
-        ui_hooks.emit_notice(
-            _("\n在刻苦的锻炼下，博士理智最大值成长了{0}点\n").format(
-                grow_value
-            ),
-            use_text_width=True,
+        return _("\n在刻苦的锻炼下，博士理智最大值成长了{0}点\n").format(
+            grow_value
         )
+    return ""
 
 
 def refresh_temp_semen_max() -> None:
@@ -230,4 +231,4 @@ def refresh_temp_semen_max() -> None:
         if new_extra >= limit:
             draw_text += _("，额外精液量已达上限，并获得了为期一天的[浓厚精液]")
         draw_text += "\n"
-        ui_hooks.emit_notice(draw_text, use_text_width=True)
+        _summary(draw_text)

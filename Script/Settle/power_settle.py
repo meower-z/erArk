@@ -1,6 +1,6 @@
 """
 动力系统的每日结算与人力发电
-本模块用 power_supply 算出的数值写文本、绘制并结算成就
+本模块用 power_supply 算出的数值写文本、结算成就，人力发电的电量说明作为数值包发出
 """
 
 from types import FunctionType
@@ -10,17 +10,16 @@ from Script.Core import get_text
 from Script.Modules.domains import achievement, power, power_supply
 from Script.Modules.domains import status
 from Script.Modules.domains import identity
-from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import SummaryPayload, Text
 
 _: FunctionType = get_text._
 
 
-def settle_power_system(draw_flag: bool = True) -> tuple[float, str]:
+def settle_power_system() -> tuple[float, str]:
     """
     结算一天的动力（power_supply.settle_day），写出结算文本，并按发电量结算成就821、822、823
-    燃料用量为 0 且发电不少于耗电时结算成就826
-    Keyword arguments:
-    draw_flag -- 为 True 时立即绘制文本
+    燃料用量为 0 且发电不少于耗电时结算成就826。本函数不发出文本，由调用方并入日报
     Return arguments:
     tuple -- (仍缺的电量占耗电量的比例, 结算文本)
     """
@@ -67,8 +66,6 @@ def settle_power_system(draw_flag: bool = True) -> tuple[float, str]:
             day["storage_max"],
             day["overflow"],
         )
-    if draw_flag:
-        ui_hooks.emit_notice(text, use_text_width=True)
     generated = int(day["generated"])
     achievement_service.get_achievement_judge_by_value(821, generated)
     achievement_service.get_achievement_judge_by_value(822, generated)
@@ -87,7 +84,7 @@ def store_power_by_human_power(
     Keyword arguments:
     climax_degree -- 绝顶程度，1 小，2 普，3 强，4 超，5 及以上为多重绝顶
     character_id -- 角色id
-    draw_flag -- 为 True 时立即绘制提示
+    draw_flag -- 为 True 时把电量说明作为数值包发出
     Return arguments:
     float -- 发出的电量，保留 2 位小数。没有电量时为 0.0
     """
@@ -110,7 +107,9 @@ def store_power_by_human_power(
         draw_text += _("性爱发电装置产生了 {0:.1f} 单位电量\n").format(
             per_degree
         )
-        ui_hooks.emit_notice(draw_text, use_text_width=True)
+        narrative_hooks.emit_summary(
+            SummaryPayload((Text(draw_text, use_text_width=True),))
+        )
     if not achievement.done(827):
         achievement_data = game_config.config_achievement[827]
         if per_degree >= achievement_data.value:

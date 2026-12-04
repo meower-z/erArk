@@ -8,11 +8,17 @@ from Script.Modules.domains import abilities, achievement, activity, commission
 from Script.Modules.domains import country, flags, location, recruit, relations
 from Script.Modules.domains import roster, warehouse, identity, modes
 from Script.Modules.gameplay_resolution import equipment_service, prison_service
-from Script.Modules.gameplay_resolution import ui_hooks, vehicle_service
+from Script.Modules.gameplay_resolution import narrative_hooks, vehicle_service
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 import random
 
 _: FunctionType = get_text._
 """ 翻译api """
+
+
+def _notice(text: str) -> None:
+    notice = Text(text, style="gold_enrod", use_text_width=True)
+    narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
 
 
 def format_commission_reputation_for_display(value: float) -> str:
@@ -86,13 +92,8 @@ def get_commission_demand_and_reward(
     if demand_or_reward and deduction_or_increase:
         if commission_id == 1104:
             commission.add_vehicle(51, owned=1)
-            ui_hooks.emit_notice(
-                _("\n获得了一辆新的载具：{0}\n").format(
-                    game_config.config_vehicle[51].name
-                ),
-                style="gold_enrod",
-                use_text_width=True,
-            )
+            name = game_config.config_vehicle[51].name
+            _notice(_("\n获得了一辆新的载具：{0}\n").format(name))
         # 抓捕
         elif "追捕" in commission_data.reward:
             from Script.Settle import default
@@ -495,9 +496,8 @@ def judge_field_commission_finish() -> None:
             if "追捕" in game_config.config_commission[commision_id].reward:
                 achievement_service.settle_and_notify(_("外勤"), 306)
 
-    # 绘制完成委托
     if len(draw_text):
-        ui_hooks.emit_notice(draw_text, style="gold_enrod", use_text_width=True)
+        _notice(draw_text)
 
 
 def settle_recruit_new_chara(commision_id: int) -> str:
