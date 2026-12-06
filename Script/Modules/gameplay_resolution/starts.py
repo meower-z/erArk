@@ -1,18 +1,14 @@
 """
 gameplay_resolution 的行动开始（StartAction）
 =============================================
-每种行动 gameplay_resolution.<kind> 由 starter(kind) 登记一个开始函数与结束函数（actions.wrap_up），
-内核按 action_id 分派到它们。开始函数统一经 behave 跑：
-0. 选择时的写入（Intent.effects）经 working.replay 放进这一步的缓冲区，
-   选择时排下的打断（Intent.interrupts）重新排上。
+每种行动 gameplay_resolution.<kind> 由 starter(kind, after_end=...) 登记开始与结束函数（默认 actions.wrap_up，
+传入 after_end 时在 wrap_up 后调用 after_end(who, act)），内核按 action_id 分派。开始函数经 behave 跑：
+0. 选择时的写入（Intent.effects）经 working.replay 放进本步缓冲区，排下的打断（Intent.interrupts）重新排上。
 1. begin：写 Behavior（此刻开始、时长）、状态、交互对象与 fields；移动；绘制 say。
 2. 本种类自己的开始代码 extra(who, intent)，没有时跳过。
-3. character_behavior.settle_start：结算状态与事件（judge_character_status），
-   玩家另有记录、前置结算与睡觉刷新。
-内核在调用开始函数之前就定下了行动的时长。要换成别的行动的
-（例如选好的食物或病人已被同一分钟里更早的开始拿走，退回 1 分钟的等待），
-用 check(kind) 登记一个复查：它在开始门之后、内核定下行动之前运行，交回的行动换掉原来的。
-通用种类 Behavior 的开始函数登记在这里，它没有自己的开始代码。
+3. character_behavior.settle_start：结算状态与事件（judge_character_status），玩家另有记录、前置结算与睡觉刷新。
+内核在调用开始函数前就定下时长；要换行动的（例如食物或病人已被拿走）用 check(kind) 登记复查，
+它在开始门后、定下行动前运行，交回的新行动换掉原来的。通用种类 Behavior 也登记在这里。
 """
 
 from collections.abc import Callable, Mapping
@@ -35,6 +31,8 @@ type Extra = Callable[[int, intent.Intent], None]
 """ 一种行动自己的开始代码：角色id、意图 """
 type Check = Callable[[int, intent.Intent], core.Action | None]
 """ 一种行动开始前的复查：角色id、意图；交回换上的行动，照旧开始时交回 None """
+type EndHook = Callable[[int, core.Action], None]
+""" 一种行动通用收尾后的附加收尾：角色id、结束的行动 """
 
 FIELD_ROOTS = ("behavior", "sp_flag", "action_info", "life")
 """ Intent.fields 的路径可以用的根：角色自己身上的这几个对象，life 下是 chara_life 的角色键 """
@@ -45,12 +43,16 @@ _checks: dict[str, Check] = {}
 """ action_id 到它开始前的复查 """
 
 
-def starter(kind: str) -> Callable[[Extra], Extra]:
+def starter(
+    kind: str, *, after_end: EndHook | None = None
+) -> Callable[[Extra], Extra]:
     """
     登记一种行动的开始与结束：内核开始 gameplay_resolution.<kind> 时调用 behave(act, fn)，
-    它用完时间时调用 actions.wrap_up
+    它用完时间时调用 actions.wrap_up；若指定 after_end，则在 actions.wrap_up 之后调用
+    after_end(int(act.who), act)
     Keyword arguments:
     kind -- 行动的种类
+    after_end -- 通用收尾后运行的附加收尾钩子，为 None 时直接登记 actions.wrap_up
     Return arguments:
     Callable -- 装饰器，原样交回被装饰的 fn(who, intent)
     """
@@ -60,7 +62,16 @@ def starter(kind: str) -> Callable[[Extra], Extra]:
             return behave(act, fn)
 
         handle = core.action(intent.KIND_PREFIX + kind)(start)
-        core.action_end(handle)(actions.wrap_up)
+        if after_end is None:
+            core.action_end(handle)(actions.wrap_up)
+        else:
+
+            def end(act: core.Action) -> core.Effects:
+                actions.wrap_up(act)
+                after_end(int(act.who), act)
+                return ()
+
+            core.action_end(handle)(end)
         return fn
 
     return register

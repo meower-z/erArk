@@ -1,7 +1,7 @@
 """
 gameplay_resolution 的干员状态机选出的种类开始函数
 ===========================================
-各种类用 starts.starter(kind) 登记；本文件在 LOAD_ORDER 里。
+各种类用 starts.starter(kind) 登记（需要附加收尾的可传 after_end）；本文件在 LOAD_ORDER 里。
 状态机选行动时只记下种类与参数（choice.Plan.kind、Plan.arg），这里在行动开始时做种类自己的结算。
 带着食物、病人或持卵角色id的种类在开始前用 starts.check 复查：id 已经无效时换成原地等待1分钟。
 兴趣课读书借不到书时也换成等待。
@@ -15,7 +15,6 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, economy, kitchen
 from Script.Modules.domains import maintenance as engineering
 from Script.Modules.gameplay_resolution import (
-    actions,
     hidden_sex_service,
     intent,
     library_service,
@@ -314,27 +313,21 @@ def maintenance(who: int, data: intent.Intent) -> None:
     engineering.set_place(who, str(_args(data)["place"]))
 
 
-@core.action(intent.KIND_PREFIX + "move_leg")
-def _start_move_leg(act: core.Action) -> core.Effects:
+def _clear_move_final_target(who: int, act: core.Action) -> None:
     """
-    单段移动开始：按通用行为开始并保留完整最终目的地，供移动期间观测与界面显示
+    单段移动通用收尾后的附加收尾：清空最终目的地，以便下一次选择重新寻路
     Keyword arguments:
-    act -- 开始的行动
-    Return arguments:
-    core.Effects -- 行动开始产生的效果
-    """
-    return starts.behave(act)
-
-
-@core.action_end(_start_move_leg)
-def _end_move_leg(act: core.Action) -> core.Effects:
-    """
-    单段移动结束：先完成通用收尾，再清空最终目的地以便下一次选择重新寻路
-    Keyword arguments:
+    who -- 角色id
     act -- 结束的行动
-    Return arguments:
-    core.Effects -- 空效果元组
     """
-    actions.wrap_up(act)
-    activity.update_behavior(int(act.who), move_final_target=[])
-    return ()
+    activity.update_behavior(who, move_final_target=[])
+
+
+@starts.starter("move_leg", after_end=_clear_move_final_target)
+def move_leg(who: int, data: intent.Intent) -> None:
+    """
+    单段移动：按通用行为开始并保留完整最终目的地，供移动期间观测与界面显示
+    Keyword arguments:
+    who -- 角色id
+    data -- 行动的意图
+    """
