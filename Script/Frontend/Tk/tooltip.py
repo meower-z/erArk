@@ -1,15 +1,13 @@
-"""Tk 文本框悬停提示浮窗的延迟展示、跟随移动与失效标签回收模块。"""
+"""Tk 文本框悬停提示浮窗的延迟展示、跟随移动与销毁模块。"""
 
 from tkinter import Text, Toplevel, font, ttk
 
 TOOLTIP_DELAY_MS = 350
 """鼠标悬停后弹出提示浮窗的延迟毫秒数。"""
-TAG_PREFIX = "text_tooltip_"
-"""文本框中悬停提示标签使用的统一名称前缀。"""
 
 
 class Tooltip:
-    """管理单个顶层悬停提示浮窗的定时显示、位置更新、隐藏以及空提示标签清理。"""
+    """管理单个顶层悬停提示浮窗的定时显示、位置更新与隐藏。"""
 
     def __init__(self, textbox: Text, family: str, size: int) -> None:
         """
@@ -75,24 +73,6 @@ class Tooltip:
         self._coords = coords
         if self._window is not None:
             self._place()
-
-    def drop_stale_tags(self) -> None:
-        """
-        删除文本框中以 `TAG_PREFIX` 开头且范围为空的提示标签
-
-        参数：无
-
-        返回值类型：None
-        """
-        textbox = self._textbox
-        stale = [
-            tag_name
-            for tag_name in textbox.tag_names()
-            if tag_name.startswith(TAG_PREFIX)
-            and not textbox.tag_ranges(tag_name)
-        ]
-        if stale:
-            textbox.tag_delete(*stale)
 
     def _cancel(self) -> None:
         if self._after_id is not None and self._textbox.winfo_exists():

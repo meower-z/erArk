@@ -35,9 +35,9 @@ sys.modules["Script.Frontend.Tk.image_cache"] = image_cache
 
 from Script.Frontend.Tk.gate import InputGate
 from Script.Frontend.Tk.pager import Pager
-from Script.Frontend.Tk.render import Renderer
+from Script.Frontend.Tk.render import BUTTON_TAG, TOOLTIP_TAG, Renderer
 from Script.Frontend.Tk.surface import TextSurface
-from Script.Frontend.Tk.tooltip import TAG_PREFIX, Tooltip
+from Script.Frontend.Tk.tooltip import Tooltip
 from Script.Frontend.Tk.window import PANEL_START, UNREAD
 from Script.Protocol import (
     ButtonOp, Choose, NarrativeChunk, PanelChunk, SkipPauses, TextOp
@@ -184,7 +184,7 @@ def counting_trim():
 renderer.trim = counting_trim
 surface = TextSurface(win, renderer, lambda gen: None)
 
-surface.draw((TextOp("hist 1\\n"), TextOp("hist 2\\n")))
+surface.draw((TextOp("hist 1\\n", tooltip="hist_tip"), TextOp("hist 2\\n")))
 surface.confirm()
 trim_calls = 0
 surface.draw_panel(
@@ -205,13 +205,21 @@ check("replace=False appends inside active slot", text.content().endswith("[1]\\
 surface.draw_panel((TextOp("menu 2\\n"), ButtonOp("[2]\\n", "2")), replace=True)
 check(
     "replace=True overwrites active slot and preserves history",
-    text.content() == "hist 1\\nhist 2\\nmenu 2\\n[2]\\n" and list(renderer.cmd_tag_map) == ["2"],
-    (repr(text.content()), list(renderer.cmd_tag_map)),
+    text.content() == "hist 1\\nhist 2\\nmenu 2\\n[2]\\n" and list(renderer.button_spans()) == ["2"],
+    (repr(text.content()), list(renderer.button_spans())),
 )
 check(
-    "replace=True drops stale tooltip tags",
-    not any(t.startswith(TAG_PREFIX) for t in text.tags),
-    list(text.tags),
+    "replace=True prunes panel tooltips and keeps history tooltips",
+    renderer._spans.tooltip_count() == 1
+    and renderer._spans.tooltip_at("3.0") is None
+    and renderer._spans.tooltip_at("1.0") is not None
+    and renderer._spans.tooltip_at("1.0").text == "hist_tip",
+    (renderer._spans.tooltip_count(), renderer._spans.tooltip_at("1.0"), renderer._spans.tooltip_at("3.0")),
+)
+check(
+    "shared button and tooltip tags keep constant tag set",
+    set(text.tags) <= {BUTTON_TAG, TOOLTIP_TAG, "standard"},
+    sorted(text.tags),
 )
 
 surface.dismiss_panel()
@@ -220,8 +228,8 @@ check(
     text.content() == "hist 1\\nhist 2\\n"
     and PANEL_START not in text.marks
     and text.marks[UNREAD] == (3, 0)
-    and renderer.cmd_tag_map == {},
-    (repr(text.content()), text.marks, renderer.cmd_tag_map),
+    and renderer.button_spans() == {},
+    (repr(text.content()), text.marks, renderer.button_spans()),
 )
 
 text2 = SlotText()
@@ -362,7 +370,7 @@ class TkSurfacePanelSlotTest(FastTestCase):
     """在无窗口子进程中验证 TextSurface 与 Renderer 的活跃面板槽位、批裁剪与单次布局。"""
 
     def test_text_surface_active_slot_trim_and_single_viewport(self) -> None:
-        """断言子进程中的 9 项 TextSurface 与 Renderer 活跃面板槽位检查全部通过。"""
+        """断言子进程中的 10 项 TextSurface 与 Renderer 活跃面板槽位检查全部通过。"""
         result = subprocess.run(
             [sys.executable, "-c", SURFACE_CHILD],
             cwd=ROOT,
@@ -379,4 +387,4 @@ class TkSurfacePanelSlotTest(FastTestCase):
             if line.startswith(("ok ", "BAD "))
         ]
         self.assertEqual([c for c in checks if c.startswith("BAD ")], [])
-        self.assertEqual(len(checks), 9, result.stdout)
+        self.assertEqual(len(checks), 10, result.stdout)

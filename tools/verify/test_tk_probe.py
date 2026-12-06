@@ -59,14 +59,15 @@ class TkProbeAttention(unittest.TestCase):
         self.addCleanup(tmpdir.cleanup)
         path = pathlib.Path(tmpdir.name) / "probe.json"
         textbox = widget(10, 20)
-        textbox.tag_ranges = lambda tag: ("1.0", "1.4")
         textbox.bbox = lambda index: (5, 6, 8, 10)
         frontend = SimpleNamespace(
             attention=attention,
             window=SimpleNamespace(
                 textbox=textbox, inputbox=widget(10, 500, 200, 40)
             ),
-            renderer=SimpleNamespace(cmd_tag_map={"1": "cmd-1"}),
+            renderer=SimpleNamespace(
+                button_spans=lambda: {"1": ("1.0", "1.4")}
+            ),
         )
         root = widget(0, 0)
         root.after = mock.Mock()
@@ -257,7 +258,7 @@ class TkProbeFrontendPaths(unittest.TestCase):
     READS = {
         ("app.py", "TkFrontend"): {"run", "attention", "window", "renderer"},
         ("window.py", "Window"): {"textbox", "inputbox"},
-        ("render.py", "Renderer"): {"cmd_tag_map"},
+        ("render.py", "Renderer"): {"button_spans"},
     }
     """探针读取的 Tk 前端 `(源文件, 类名)` 到所需方法与属性名集合的映射。"""
 

@@ -105,8 +105,8 @@ image_cache.image_data = {"icon_ok": object()}
 sys.modules["Script.Frontend.Tk.image_cache"] = image_cache
 
 from Script.Frontend.Tk.render import Renderer, SKETCH_TAG
+from Script.Frontend.Tk.spans import SpanIndex
 from Script.Frontend.Tk.surface import TextSurface
-from Script.Frontend.Tk.tooltip import TAG_PREFIX, Tooltip
 from Script.Frontend.Tk.window import UNREAD
 from Script.Protocol import ImageBatchOp, ImageButtonOp, ImageOp, StyleDefOp, TextOp
 
@@ -123,6 +123,7 @@ class SketchText:
         self.tag_names_calls += 1
         return tuple(self.tags)
     def tag_configure(self, tag, **kwargs): self.tags.add(tag)
+    def tag_bind(self, tag, seq, fn): pass
     def tag_raise(self, tag, above): self.raised.append((tag, above))
     def insert(self, index, text, tags=()): pass
     def delete(self, first, last): pass
@@ -154,28 +155,38 @@ check(
     (sketch_text.deleted_tags, sketch_text.tags),
 )
 
-class TooltipText:
-    def __init__(self, ranges):
-        self.ranges = dict(ranges)
-        self.delete_calls = []
-    def tag_names(self): return tuple(self.ranges.keys())
-    def tag_ranges(self, tag): return self.ranges.get(tag, ())
-    def tag_delete(self, *tags):
-        self.delete_calls.append(tags)
-        for tag in tags: self.ranges.pop(tag, None)
-
-stale_tags = {f"{TAG_PREFIX}stale_{i}": () for i in range(20)}
-live_tags = {f"{TAG_PREFIX}live_{i}": ("1.0", "1.3") for i in range(3)}
-other_tags = {"standard": (), "sel": ()}
-tt_text = TooltipText({**stale_tags, **live_tags, **other_tags})
-tooltip = Tooltip.__new__(Tooltip)
-tooltip._textbox = tt_text
-tooltip.drop_stale_tags()
-check("drop_stale_tags batches delete into one call", len(tt_text.delete_calls) == 1 and set(tt_text.delete_calls[0]) == set(stale_tags), tt_text.delete_calls)
-check("drop_stale_tags preserves live and non-tooltip tags", set(tt_text.ranges) == set(live_tags) | set(other_tags), set(tt_text.ranges))
-tt_text.delete_calls.clear()
-tooltip.drop_stale_tags()
-check("drop_stale_tags skips tag_delete when none stale", tt_text.delete_calls == [], tt_text.delete_calls)
+idx = SpanIndex()
+for line in range(1, 501):
+    idx.add_tooltip(f"{line}.0", f"{line}.5", f"tip_{line}")
+    idx.add_button(f"b{line}", f"{line}.6", f"{line}.10", ("standard",), ("yellow",))
+rem_btns, rem_tips = idx.trim_top(200)
+check(
+    "trim_top prunes deleted lines and offsets surviving lines",
+    len(rem_btns) == 200
+    and len(rem_tips) == 200
+    and idx.tooltip_count() == 300
+    and idx.tooltip_at("1.0") is not None
+    and idx.tooltip_at("1.0").text == "tip_201"
+    and idx.button_span("b201") == ("1.6", "1.10"),
+    (len(rem_btns), len(rem_tips), idx.tooltip_count(), idx.button_span("b201")),
+)
+for line in range(301, 351):
+    idx.add_tooltip(f"{line}.0", f"{line}.4", f"panel_{line}")
+    idx.add_button(f"p{line}", f"{line}.5", f"{line}.9", ("standard",), ("yellow",))
+p_btns, p_tips = idx.delete_range("301.0", "351.0")
+check(
+    "delete_range tail prunes panel spans while preserving history",
+    len(p_btns) == 50
+    and len(p_tips) == 50
+    and idx.tooltip_count() == 300
+    and idx.button_span("b500") == ("300.6", "300.10"),
+    (len(p_btns), len(p_tips), idx.tooltip_count(), idx.button_span("b500")),
+)
+check(
+    "trim_top zero is a no-op",
+    idx.trim_top(0) == (set(), set()) and idx.tooltip_count() == 300,
+    idx.tooltip_count(),
+)
 
 class SurfaceText:
     def __init__(self):
@@ -245,7 +256,7 @@ class FakeWindow:
 
 stext = SurfaceText()
 swin = FakeWindow(stext)
-sren = Renderer(swin, NS(hide=lambda: None, drop_stale_tags=lambda: None), lambda cid: None)
+sren = Renderer(swin, NS(hide=lambda: None), lambda cid: None)
 surface = TextSurface(swin, sren, lambda gen: None)
 surface.draw((TextOp("   \\n\\n"), ImageBatchOp(()), ImageButtonOp("missing", "c0")))
 check("blank and missing-image ops not visible", not surface.visible() and surface.body() == 0)
@@ -269,7 +280,7 @@ check("embedded image counts as visible", surface.visible() and surface.body() >
 surface.clear("screen")
 check("clear screen resets visible state", not surface.visible() and surface.body() == 0)
 """
-"""在无窗口子进程中验证 Renderer.sketch、Tooltip.drop_stale_tags 与 TextSurface 线性化行为的脚本。"""
+"""在无窗口子进程中验证 Renderer.sketch、SpanIndex 线性裁剪与 TextSurface 线性化行为的脚本。"""
 
 
 class UiTkLinearLoopsTest(FastTestCase):
@@ -299,5 +310,5 @@ class UiTkLinearLoopsTest(FastTestCase):
         self._run_child(DRAW_CHILD, 10)
 
     def test_tk_sketch_tooltip_and_surface_linear_paths(self) -> None:
-        """断言子进程中 Renderer.sketch、Tooltip.drop_stale_tags 与 TextSurface 的 13 项线性化检查全部通过。"""
+        """断言子进程中 Renderer.sketch、SpanIndex 与 TextSurface 的 13 项线性化检查全部通过。"""
         self._run_child(TK_CHILD, 13)

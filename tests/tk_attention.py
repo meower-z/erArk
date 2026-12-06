@@ -73,8 +73,10 @@ class _Session:
 
     def click_button(self, command_id: str) -> None:
         textbox = self.window.textbox
-        tag = self.frontend.renderer.cmd_tag_map[command_id]
-        box = textbox.bbox(textbox.tag_ranges(tag)[0])
+        span = self.frontend.renderer.button_span(command_id)
+        if span is None:
+            raise LookupError(f"button {command_id} not found")
+        box = textbox.bbox(span[0])
         if box is None:
             raise LookupError(f"button {command_id} is off screen")
         x, y, _, _ = box
@@ -94,7 +96,9 @@ class _Session:
         return lambda: self.attention.request_kind == kind
 
     def shows(self, command_id: str) -> Callable[[], bool]:
-        return lambda: command_id in self.frontend.renderer.cmd_tag_map
+        return (
+            lambda: self.frontend.renderer.button_span(command_id) is not None
+        )
 
     def _run_backend(self, backend: Callable[["_Session"], None]) -> None:
         try:

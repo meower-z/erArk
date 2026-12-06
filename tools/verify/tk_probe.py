@@ -191,12 +191,8 @@ def _widgets(root):
         tb.winfo_rooty() - root.winfo_rooty(),
     )
     buttons = {}
-    for cmd_number, tag in list(_frontend.renderer.cmd_tag_map.items()):
-        rng = tb.tag_ranges(tag)
-        if not rng:
-            continue
-        # 首字符必在该按钮 tag 内，点它一定触发；范围尾端在换行时会跑到很靠右
-        bbox = tb.bbox(rng[0])
+    for cmd_number, (start, _end) in _frontend.renderer.button_spans().items():
+        bbox = tb.bbox(start)
         if not bbox:
             continue
         x, y, w, h = bbox

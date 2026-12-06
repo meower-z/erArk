@@ -15,6 +15,7 @@ from Script.Config import normal_config
 from Script.Frontend.Tk.history import InputHistory
 from Script.Frontend.Tk.pager import Pager
 from Script.Frontend.Tk.render import Renderer
+from Script.Frontend.Tk.spans import SpanIndex
 from Script.Frontend.Tk.surface import TextSurface
 from Script.Frontend.Tk.window import Window
 from Script.Protocol import *
@@ -216,7 +217,10 @@ for view, lines, top, unread, panel, left in (
 ):
     renderer = Renderer.__new__(Renderer)
     renderer._textbox, renderer._window = Lines(lines, top, unread, panel), NS(view=view)
-    renderer._tooltip = NS(drop_stale_tags=lambda: None)
+    renderer._tooltip = NS(hide=lambda: None)
+    renderer._spans = SpanIndex()
+    renderer._hovered_button = None
+    renderer._hovered_tooltip = None
     renderer.trim()
     print("ok" if renderer._textbox.n == left else "BAD", "trim", view, lines, top, renderer._textbox.n)
 """
