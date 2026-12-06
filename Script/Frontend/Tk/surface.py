@@ -316,9 +316,13 @@ def _ops_visible(ops: Sequence[RenderOp]) -> bool:
                 return True
             case ButtonOp(label=label) if label.strip():
                 return True
-            case ImageOp():
+            case ImageOp(asset_id=asset_id) if (
+                asset_id in image_cache.image_data
+            ):
                 return True
-            case ImageBatchOp(asset_ids=asset_ids) if asset_ids:
+            case ImageBatchOp(asset_ids=asset_ids) if any(
+                asset_id in image_cache.image_data for asset_id in asset_ids
+            ):
                 return True
             case BarOp(width=width) if width > 0:
                 return True

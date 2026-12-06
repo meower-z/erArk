@@ -62,7 +62,7 @@ class _LazyImageDict(dict):
             return photo_image
 
     def __contains__(self, key: object) -> bool:
-        return key in image_catalog.image_path_data
+        return super().__contains__(key) or key in image_catalog.image_path_data
 
     def get(self, key: str, default: object = None) -> object:
         try:

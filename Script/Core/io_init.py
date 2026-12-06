@@ -256,16 +256,17 @@ def emit_summary(ops: Sequence[NarrativeOp]) -> None:
     _count("flow.msg_summary")
 
 
-def image_print(image_name: str) -> None:
+def image_print(image_name: str, tooltip: str = "") -> None:
     """
-    向端口发送单张图片的渲染操作
+    向端口发送单张带可选悬停提示的图片渲染操作
 
     参数：
     image_name (str) -- 图片资源名
+    tooltip (str) -- 鼠标悬停提示文本，为空时不绑定提示
 
     返回值类型：None
     """
-    _emit(ImageOp(image_name), "flow.msg_image")
+    _emit(ImageOp(image_name, tooltip or ""), "flow.msg_image")
 
 
 def image_list_print(image_name_list: list[str]) -> None:

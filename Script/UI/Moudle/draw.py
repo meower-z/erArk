@@ -136,23 +136,20 @@ class WaitDraw(NormalDraw):
 
 
 class ImageDraw:
-    """
-    图片绘制
-    Keyword arguments:
-    image_name -- 图片id
-    image_path -- 图片所在路径 (default '')
-    """
+    """单张图片绘制，支持可选悬停提示文本。"""
 
-    def __init__(self, image_name: str) -> None:
-        """初始化绘制对象"""
+    def __init__(self, image_name: str, tooltip: str = "") -> None:
+        """初始化图片绘制对象。参数：image_name (str)、tooltip (str)；返回：None。"""
         self.image_name = image_name
         """ 图片id """
+        self.tooltip = tooltip
+        """ 悬浮提示文本 """
         self.width = 1
         """ 图片宽度 """
 
     def draw(self) -> None:
         """绘制图片"""
-        io_init.image_print(self.image_name)
+        io_init.image_print(self.image_name, self.tooltip)
 
     def __len__(self) -> int:
         """图片绘制宽度"""
