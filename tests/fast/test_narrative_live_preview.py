@@ -216,6 +216,46 @@ class LiveStoryHooksTest(FastTestCase):
             ],
         )
 
+    def test_drain_group_on_live_group_closes_preview_without_duplication(
+        self,
+    ) -> None:
+        """验证实时分组中调用 drain_group 先闭合当前预览并返回空元组，后续继续输出不冲突。"""
+        with narrative_hooks.story_group():
+            narrative_hooks.stream_story(StoryPayload(story=(Text("已预览"),)))
+            drained = narrative_hooks.drain_group()
+            self.assertEqual(drained, ())
+            narrative_hooks.emit_story(StoryPayload(notice=(Text("后续"),)))
+        self.assertEqual(
+            self.events,
+            [
+                ("preview", StoryPayload(story=(Text("已预览"),))),
+                ("story", StoryPayload(story=(Text("已预览"),))),
+                ("story", StoryPayload(notice=(Text("后续"),))),
+            ],
+        )
+
+    def test_many_small_same_kind_fragments_append_linearly(self) -> None:
+        """验证大量同类小片段追加到分组时不重复重建 Segment，并在退出时合并为单分段。"""
+        with mock.patch(
+            "Script.Modules.gameplay_resolution.narrative_hooks.Segment",
+            wraps=Segment,
+        ) as wrapped:
+            with narrative_hooks.story_group():
+                for i in range(50):
+                    narrative_hooks.emit_story(
+                        StoryPayload(story=(Text(f"t{i}"),))
+                    )
+        self.assertEqual(wrapped.call_count, 1)
+        self.assertEqual(
+            self.events,
+            [
+                (
+                    "story",
+                    StoryPayload(story=tuple(Text(f"t{i}") for i in range(50))),
+                )
+            ],
+        )
+
 
 class LiveStoryBridgeTest(FastTestCase):
     """io_init.preview_story 与 narrative_callbacks.publish_preview 端到端测试。"""

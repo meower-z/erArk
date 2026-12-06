@@ -118,8 +118,9 @@ class Pager:
                 case _:
                     surface.draw(event.ops)
         self._confirm()
-        self._live = any(
-            isinstance(event, StoryPreview) for event in snapshot.projection
+        self._live = bool(
+            snapshot.projection
+            and isinstance(snapshot.projection[-1], StoryPreview)
         )
         surface.trim()
         self.gate.skip_requested = snapshot.skip_pauses
@@ -349,6 +350,7 @@ class Pager:
                     surface.draw(item.ops)
                 else:
                     surface.clear("screen")
+                self._live = False
                 self._confirm()
             case Clear():
                 self._queue.popleft()
@@ -384,6 +386,8 @@ class Pager:
         surface.draw(item.ops)
         if item.live:
             self._live = True
+        elif not blank(item.ops):
+            self._live = False
         if self.gate.skip_requested or not surface.visible():
             self._confirm()
             return True
@@ -394,9 +398,9 @@ class Pager:
     def _block(self, item: Block) -> bool:
         if item.previewed:
             self._queue.popleft()
-            self._live = False
-            if self._surface.visible():
+            if self._live and self._surface.visible():
                 self._beat = "story"
+            self._live = False
             return True
         surface = self._surface
         height = surface.height()
@@ -408,6 +412,8 @@ class Pager:
                 return False
         self._queue.popleft()
         surface.draw(item.ops)
+        if not blank(item.ops):
+            self._live = False
         if self.gate.skip_requested or not surface.visible():
             self._confirm()
             return True

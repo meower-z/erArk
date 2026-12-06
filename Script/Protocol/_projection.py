@@ -71,7 +71,7 @@ class Projection:
             case StoryPreview():
                 self._record_preview(event)
             case StoryPacket(previewed=True):
-                self._close_preview(event)
+                self._close_preview()
             case StoryPacket() | SummaryPacket():
                 for op in event.ops:
                     self._look(op, event.seq)
@@ -117,40 +117,30 @@ class Projection:
         shown = _filtered(event, _is_shown)
         if not isinstance(shown, StoryPreview):
             return
-        index = self._open_preview()
-        if index is not None:
-            prev = self._screen[index]
-            assert isinstance(prev, StoryPreview)
-            self._screen[index] = StoryPreview(
+        if self._screen and isinstance(self._screen[-1], StoryPreview):
+            prev = self._screen[-1]
+            self._screen[-1] = StoryPreview(
                 shown.session_id,
                 shown.seq,
                 (*prev.segments, *shown.segments),
             )
-            self._count()
+            ops = shown.ops
+            texts = sum(map(_is_text, ops))
+            self._texts += texts
+            self._controls += len(ops) - texts
         else:
             self._add(shown)
         self._trim()
 
-    def _close_preview(self, event: StoryPacket) -> None:
-        for op in event.ops:
-            self._look(op, event.seq)
-        shown = _filtered(event, _is_shown)
-        index = self._open_preview()
-        if index is not None:
-            if shown is not None:
-                self._screen[index] = shown
-            else:
-                del self._screen[index]
-            self._count()
-        else:
-            self._add(shown)
-        self._trim()
-
-    def _open_preview(self) -> int | None:
-        for index in range(len(self._screen) - 1, -1, -1):
-            if isinstance(self._screen[index], StoryPreview):
-                return index
-        return None
+    def _close_preview(self) -> None:
+        for index, entry in enumerate(self._screen):
+            if isinstance(entry, StoryPreview):
+                self._screen[index] = StoryPacket(
+                    entry.session_id,
+                    entry.seq,
+                    segments=entry.segments,
+                    previewed=False,
+                )
 
     def _record_chunk(self, chunk: RenderChunk) -> None:
         kept: list[RenderOp] = []

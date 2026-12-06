@@ -373,8 +373,10 @@ class NarrativePacketsTest(FastTestCase):
         self.assertEqual(
             closed_snap.projection,
             (
-                RenderChunk("s", 4, (STYLE, BgColorOp("#111"))),
-                StoryPacket("s", 4, segments=expected_segments, previewed=True),
+                RenderChunk("s", 3, (STYLE, BgColorOp("#111"))),
+                StoryPacket(
+                    "s", 3, segments=expected_segments, previewed=False
+                ),
             ),
         )
         port.preview_story((StorySegment("story", STORY),))
@@ -382,8 +384,79 @@ class NarrativePacketsTest(FastTestCase):
         port.emit_story(story=STORY)
         self.assertEqual(
             port.attach(TOKEN).projection,
+            (RenderChunk("s", 3, (STYLE, BgColorOp("#111"))),),
+        )
+
+    def test_projection_preview_interleave_clear_look_and_trim(self) -> None:
+        """验证重连投影在穿插输出、清屏、覆盖背景和裁剪旧预览时与实时画面一致。"""
+        a = (StorySegment("story", (BgColorOp("#111"), TextOp("a\n"))),)
+        c = (StorySegment("story", (TextOp("c\n"),)),)
+        port = ThreadedUiPort(TOKEN, session_id="s")
+        port.attach(TOKEN)
+        port.preview_story(a)
+        port.emit_narrative(BgColorOp("#222"))
+        port.emit_narrative(TextOp("mid\n"))
+        port.preview_story(c)
+        self.assertEqual(
+            port.attach(TOKEN).projection,
             (
-                RenderChunk("s", 4, (STYLE, BgColorOp("#111"))),
-                StoryPacket("s", 7, (), STORY, previewed=True),
+                RenderChunk("s", 2, (BgColorOp("#222"),)),
+                StoryPreview(
+                    "s", 1, (StorySegment("story", (TextOp("a\n"),)),)
+                ),
+                NarrativeChunk("s", 2, (TextOp("mid\n"),)),
+                StoryPreview("s", 3, c),
             ),
+        )
+        port.emit_story(
+            segments=(
+                StorySegment(
+                    "story",
+                    (BgColorOp("#111"), TextOp("a\n"), TextOp("c\n")),
+                ),
+            )
+        )
+        self.assertEqual(
+            port.attach(TOKEN).projection,
+            (
+                RenderChunk("s", 2, (BgColorOp("#222"),)),
+                StoryPacket(
+                    "s",
+                    1,
+                    segments=(StorySegment("story", (TextOp("a\n"),)),),
+                    previewed=False,
+                ),
+                NarrativeChunk("s", 2, (TextOp("mid\n"),)),
+                StoryPacket("s", 3, segments=c, previewed=False),
+            ),
+        )
+
+        port.clear("screen")
+        port.preview_story((StorySegment("story", (TextOp("before\n"),)),))
+        port.clear("screen")
+        port.preview_story((StorySegment("story", (TextOp("after\n"),)),))
+        port.emit_story(story=(TextOp("before\n"), TextOp("after\n")))
+        self.assertEqual(
+            port.attach(TOKEN).projection,
+            (
+                RenderChunk("s", 2, (BgColorOp("#222"),)),
+                StoryPacket(
+                    "s",
+                    8,
+                    segments=(StorySegment("story", (TextOp("after\n"),)),),
+                    previewed=False,
+                ),
+            ),
+        )
+
+        port.clear("screen")
+        port.preview_story((StorySegment("story", (TextOp("old\n"),)),))
+        for i in range(4005):
+            port.emit_narrative(TextOp(f"n{i}\n"))
+        port.emit_story(story=(TextOp("old\n"),))
+        after_trim = port.attach(TOKEN).projection
+        self.assertFalse(
+            any(
+                isinstance(ev, (StoryPreview, StoryPacket)) for ev in after_trim
+            )
         )
