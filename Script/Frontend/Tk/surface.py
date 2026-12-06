@@ -3,16 +3,21 @@
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 
+from Script.Frontend.Tk import image_cache
 from Script.Frontend.Tk.render import Renderer
 from Script.Frontend.Tk.window import UNREAD, Window
 from Script.Protocol import (
+    ButtonOp,
     ClearTarget,
     ImageBatchOp,
+    ImageButtonOp,
     ImageOp,
     NarrativeOp,
     RenderOp,
     TextOp,
 )
+
+_BODY_END = "unread_body"
 
 
 class TextSurface:
@@ -39,6 +44,8 @@ class TextSurface:
         self._renderer = renderer
         self._settled = settled
         self._shown: tuple[int | None, bool] | None = (None, False)
+        self._has_visible = False
+        self._body_dirty = False
         self._text.mark_set(UNREAD, "end-1c")
         self._text.mark_gravity(UNREAD, "left")
 
@@ -76,12 +83,9 @@ class TextSurface:
 
         返回值类型：bool -- 存在可见文本或图片时返回 True，否则返回 False
         """
-        text = self._text
-        if text.compare(UNREAD, ">=", "end-1c"):
-            return False
-        if text.get(UNREAD, "end-1c").strip():
-            return True
-        return bool(text.dump(UNREAD, "end-1c", image=True))
+        return self._has_visible and not self._text.compare(
+            UNREAD, ">=", "end-1c"
+        )
 
     def body(self) -> int:
         """
@@ -92,20 +96,38 @@ class TextSurface:
 
         返回值类型：int -- 不含末尾空白行的未读内容像素高度
         """
-        text = self._text
-        if text.compare(UNREAD, ">=", "end-1c"):
+        if not self._has_visible or self._text.compare(UNREAD, ">=", "end-1c"):
             return 0
-        first = _row(text.index(UNREAD))
+        text = self._text
         last = _row(text.index("end-1c"))
+        if self._body_dirty:
+            row = self._last_visible_row(last)
+            if row is None:
+                self._has_visible = False
+                self._body_dirty = False
+                return 0
+            text.mark_set(_BODY_END, f"{row}.0")
+            text.mark_gravity(_BODY_END, "left")
+            self._body_dirty = False
+        else:
+            row = _row(text.index(_BODY_END))
+        return self._body_pixels(row, last)
+
+    def _body_pixels(self, row: int, last: int) -> int:
+        if row == last:
+            return self.span()
+        return self._window.pixels(UNREAD, f"{row + 1}.0")
+
+    def _last_visible_row(self, last: int) -> int | None:
+        text = self._text
+        first = _row(text.index(UNREAD))
         for row in range(last, first - 1, -1):
             start = UNREAD if row == first else f"{row}.0"
             if text.get(start, f"{row}.end").strip() or text.dump(
                 start, f"{row}.end", image=True
             ):
-                if row == last:
-                    return self.span()
-                return self._window.pixels(UNREAD, f"{row + 1}.0")
-        return 0
+                return row
+        return None
 
     def measure(self, ops: Sequence[TextOp | ImageOp | ImageBatchOp]) -> int:
         """
@@ -129,7 +151,16 @@ class TextSurface:
         返回值类型：int -- 追加该块后不含末尾空白行的未读区域像素高度
         """
         with self._sketch(ops):
-            return self.body()
+            if not _ops_visible(ops):
+                return self.body()
+            text = self._text
+            if text.compare(UNREAD, ">=", "end-1c"):
+                return 0
+            last = _row(text.index("end-1c"))
+            row = self._last_visible_row(last)
+            if row is None:
+                return 0
+            return self._body_pixels(row, last)
 
     @contextmanager
     def _sketch(self, ops: Sequence[NarrativeOp]) -> Generator[None]:
@@ -153,6 +184,9 @@ class TextSurface:
         """
         for op in ops:
             self._renderer.render(op)
+        if _ops_visible(ops):
+            self._has_visible = True
+            self._body_dirty = True
         self._shown = None
 
     def clear(self, target: ClearTarget) -> None:
@@ -168,6 +202,8 @@ class TextSurface:
         match target:
             case "screen":
                 self._shown = None
+                self._has_visible = False
+                self._body_dirty = False
                 self._renderer.clear_screen()
                 self._text.mark_set(UNREAD, "1.0")
                 self._window.set_view("follow")
@@ -185,6 +221,8 @@ class TextSurface:
         返回值类型：None
         """
         self._text.mark_set(UNREAD, "end-1c")
+        self._has_visible = False
+        self._body_dirty = False
 
     def trim(self) -> None:
         """
@@ -224,6 +262,24 @@ class TextSurface:
         返回值类型：None
         """
         self._window.root.after_idle(self._settled, gen)
+
+
+def _ops_visible(ops: Sequence[RenderOp]) -> bool:
+    for op in ops:
+        match op:
+            case TextOp(text=text) if text.strip():
+                return True
+            case ButtonOp(label=label) if label.strip():
+                return True
+            case ImageOp():
+                return True
+            case ImageBatchOp(asset_ids=asset_ids) if asset_ids:
+                return True
+            case ImageButtonOp(asset_id=asset_id) if (
+                asset_id in image_cache.image_data
+            ):
+                return True
+    return False
 
 
 def _row(index: str) -> int:

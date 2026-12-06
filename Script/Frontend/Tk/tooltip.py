@@ -85,11 +85,14 @@ class Tooltip:
         返回值类型：None
         """
         textbox = self._textbox
-        for tag_name in textbox.tag_names():
-            if tag_name.startswith(TAG_PREFIX) and not textbox.tag_ranges(
-                tag_name
-            ):
-                textbox.tag_delete(tag_name)
+        stale = [
+            tag_name
+            for tag_name in textbox.tag_names()
+            if tag_name.startswith(TAG_PREFIX)
+            and not textbox.tag_ranges(tag_name)
+        ]
+        if stale:
+            textbox.tag_delete(*stale)
 
     def _cancel(self) -> None:
         if self._after_id is not None and self._textbox.winfo_exists():

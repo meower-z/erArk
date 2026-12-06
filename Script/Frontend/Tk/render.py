@@ -117,9 +117,10 @@ class Renderer:
         }
         styles = {name: f"{SKETCH_TAG} {n}" for n, name in enumerate(defs)}
         try:
+            existing = set(textbox.tag_names()) if defs else ()
             for name, op in defs.items():
                 self._style(op, styles[name])
-                if name in textbox.tag_names():
+                if name in existing:
                     textbox.tag_raise(styles[name], name)
             for op in ops:
                 match op:

@@ -19,6 +19,45 @@ window_width = normal_config.config_normal.text_width
 """ 屏幕宽度 """
 
 
+def _wrap_line_end(text: str, start: int, width: float) -> int:
+    now_width = 0
+    end = start
+    for i in range(start, len(text)):
+        ch_width = text_handle.get_text_index(text[i])
+        if now_width + ch_width > width:
+            break
+        now_width += ch_width
+        end = i + 1
+    return end if end > start else start + 1
+
+
+def _print_wrapped(text: str, width: float, style: str, tooltip: str) -> None:
+    if width <= 0 or not text:
+        io_init.era_print(text, style, tooltip=tooltip)
+        return
+    pos = 0
+    total = len(text)
+    while pos < total:
+        end = _wrap_line_end(text, pos, width)
+        io_init.era_print(text[pos:end], style, tooltip=tooltip)
+        pos = end
+
+
+def _truncate_text(text: str, width: float) -> str:
+    if width <= 0:
+        return ""
+    now_width = 0
+    end = 0
+    for i, ch in enumerate(text):
+        ch_width = text_handle.get_text_index(ch)
+        if now_width + ch_width < width:
+            now_width += ch_width
+            end = i + 1
+        else:
+            break
+    return text[:end][:-2] + "~"
+
+
 class Drawable(Protocol):
     """能绘制自身的对象，面板的绘制列表里放的就是这种对象"""
 
@@ -70,21 +109,7 @@ class NormalDraw:
         输出参数：无
         功能描述：将 self.text 按照 self.width 自动分行输出，保证所有内容完整显示。
         """
-        if self.width <= 0 or not self.text:
-            io_init.era_print(self.text, self.style, tooltip=self.tooltip)
-            return
-        text = self.text
-        while text:
-            now_text = ""
-            for _i, ch in enumerate(text):
-                if text_handle.get_text_index(now_text + ch) > self.width:
-                    break
-                now_text += ch
-            if not now_text:
-                # 防止死循环，强制输出一个字符
-                now_text = text[0]
-            io_init.era_print(now_text, self.style, tooltip=self.tooltip)
-            text = text[len(now_text) :]
+        _print_wrapped(self.text, self.width, self.style, self.tooltip)
 
 
 class FullDraw(NormalDraw):
@@ -105,31 +130,8 @@ class WaitDraw(NormalDraw):
         输出参数：无
         功能描述：将 self.text 按照 self.width 自动分行输出，保证所有内容完整显示，输出后等待玩家操作。
         """
-        # 如果没有设置宽度或文本为空，直接输出
-        if self.width <= 0 or not self.text:
-            io_init.era_print(self.text, self.style, tooltip=self.tooltip)
-            if int(len(self.text)):
-                flow_handle.askfor_wait()
-            return
-        text = self.text
-        # 当前剩余待输出的文本
-        while text:
-            now_text = ""
-            # 逐字符累加，直到达到最大宽度
-            for _i, ch in enumerate(text):
-                # 计算当前行的宽度
-                if text_handle.get_text_index(now_text + ch) > self.width:
-                    break
-                now_text += ch
-            if not now_text:
-                # 防止死循环，强制输出一个字符
-                now_text = text[0]
-            # 输出当前行
-            io_init.era_print(now_text, self.style, tooltip=self.tooltip)
-            # 剩余文本继续处理
-            text = text[len(now_text) :]
-        # 输出后等待玩家操作
-        if int(len(self.text)):
+        _print_wrapped(self.text, self.width, self.style, self.tooltip)
+        if self.text:
             flow_handle.askfor_wait()
 
 
@@ -447,19 +449,7 @@ class Button:
     def draw(self) -> None:
         """绘制按钮"""
         if self.width < len(self):
-            now_text = ""
-            if self.width > 0:
-                for i in self.text:
-                    if (
-                        text_handle.get_text_index(now_text)
-                        + text_handle.get_text_index(i)
-                        < self.width
-                    ):
-                        now_text += i
-                        continue
-                    else:
-                        break
-                now_text = now_text[:-2] + "~"
+            now_text = _truncate_text(self.text, self.width)
             py_cmd.pcmd(
                 now_text,
                 self.return_text,
@@ -606,18 +596,7 @@ class CenterButton:
     def draw(self) -> None:
         """绘制按钮"""
         if self.width < text_handle.get_text_index(self.text):
-            now_text = ""
-            if self.width > 0:
-                for i in self.text:
-                    if (
-                        text_handle.get_text_index(now_text)
-                        + text_handle.get_text_index(i)
-                        < self.width
-                    ):
-                        now_text += i
-                    else:
-                        break
-                now_text = now_text[:-2] + "~"
+            now_text = _truncate_text(self.text, self.width)
         else:
             now_text = text_handle.align(
                 self.text, "center", False, 1, self.width
@@ -653,18 +632,7 @@ class LeftButton(CenterButton):
     def draw(self) -> None:
         """绘制按钮"""
         if self.width < text_handle.get_text_index(self.text):
-            now_text = ""
-            if self.width > 0:
-                for i in self.text:
-                    if (
-                        text_handle.get_text_index(now_text)
-                        + text_handle.get_text_index(i)
-                        < self.width
-                    ):
-                        now_text += i
-                    else:
-                        break
-                now_text = now_text[:-2] + "~"
+            now_text = _truncate_text(self.text, self.width)
         else:
             now_text = text_handle.align(
                 self.text, "left", False, 1, self.width
@@ -880,21 +848,15 @@ class CenterDraw(NormalDraw):
             io_init.era_print(self.text, self.style, tooltip=self.tooltip)
             return
         text = self.text
-        while text:
-            now_text = ""
-            for _i, ch in enumerate(text):
-                if text_handle.get_text_index(now_text + ch) > self.width:
-                    break
-                now_text += ch
-            if not now_text:
-                # 防止死循环，强制输出一个字符
-                now_text = text[0]
-            # 居中对齐
+        pos = 0
+        total = len(text)
+        while pos < total:
+            end = _wrap_line_end(text, pos, self.width)
             now_text = text_handle.align(
-                now_text, "center", False, 1, self.width
+                text[pos:end], "center", False, 1, self.width
             )
             io_init.era_print(now_text, self.style, tooltip=self.tooltip)
-            text = text[len(now_text) :]
+            pos += len(now_text)
 
 
 class CenterDrawImage(NormalDraw):
@@ -916,18 +878,7 @@ class CenterDrawImage(NormalDraw):
         print("int(len(self)) :", int(len(self)))
         print("int(self.width) :", int(self.width))
         if int(len(self)) > int(self.width):
-            now_image = ""
-            if self.width > 0:
-                for i in self.text:
-                    if (
-                        text_handle.get_text_index(now_image)
-                        + text_handle.get_text_index(i)
-                        < self.width
-                    ):
-                        now_image += i
-                    else:
-                        break
-                now_image = now_image[:-2] + "~"
+            now_image = _truncate_text(self.text, self.width)
             io_init.era_print(now_image)
         elif int(len(self)) > int(self.width) - 1:
             now_image = " " + self.text
@@ -1054,21 +1005,15 @@ class RightDraw(NormalDraw):
             io_init.era_print(self.text, self.style, tooltip=self.tooltip)
             return
         text = self.text
-        while text:
-            now_text = ""
-            for _i, ch in enumerate(text):
-                if text_handle.get_text_index(now_text + ch) > self.width:
-                    break
-                now_text += ch
-            if not now_text:
-                # 防止死循环，强制输出一个字符
-                now_text = text[0]
-            # 右对齐
+        pos = 0
+        total = len(text)
+        while pos < total:
+            end = _wrap_line_end(text, pos, self.width)
             now_text = text_handle.align(
-                now_text, "right", False, 1, self.width
+                text[pos:end], "right", False, 1, self.width
             )
             io_init.era_print(now_text, self.style, tooltip=self.tooltip)
-            text = text[len(now_text) :]
+            pos += len(now_text)
 
 
 class LeftDraw(NormalDraw):
@@ -1081,38 +1026,21 @@ class LeftDraw(NormalDraw):
         输出参数：无
         功能描述：将 self.text 按照 self.width 自动分行左对齐输出，保证所有内容完整显示。
         """
-        # 如果没有设置宽度或文本为空，直接输出
         if self.width <= 0 or not self.text:
             io_init.era_print(self.text, self.style, tooltip=self.tooltip)
             return
         text = self.text
-        # 循环处理剩余文本
-        while text:
-            now_text = ""
-            # 逐字符累加，直到达到最大宽度
-            for _i, ch in enumerate(text):
-                # 判断当前行加上新字符后是否超出宽度
-                if text_handle.get_text_index(now_text + ch) > self.width:
-                    break
-                now_text += ch
-            if not now_text:
-                # 防止死循环，强制输出一个字符
-                now_text = text[0]
-            # 记录未对齐前的 now_text 长度，防止对齐后长度变化导致字符丢失
-            raw_len = len(now_text)
-            # 判断是否还有剩余文本未绘制
-            if len(text) > raw_len:
-                # 如果还有剩余文本，则不进行左对齐填充，防止字符丢失
-                pass
-            else:
-                # 如果没有剩余文本，则进行左对齐填充
+        pos = 0
+        total = len(text)
+        while pos < total:
+            end = _wrap_line_end(text, pos, self.width)
+            now_text = text[pos:end]
+            if end >= total:
                 now_text = text_handle.align(
                     now_text, "left", False, 1, self.width
                 )
-            # 输出当前行
             io_init.era_print(now_text, self.style, tooltip=self.tooltip)
-            # 截取剩余文本，使用未对齐前的长度，防止丢失字符
-            text = text[raw_len:]
+            pos = end
 
 
 class ExpLevelDraw:
