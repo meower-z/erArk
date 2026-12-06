@@ -1,17 +1,13 @@
 # -*- coding: UTF-8 -*-
 """
-高频领域账本的局部持久化读写（relations / library / history / maintenance / kitchen / economy）
-==================================================================================================
-- relations：favor/ensure_favor/set_favor/add_favor 与 CharaKey.set_item 对 social.favorability 做单键读写，
-  同值写入跳过 working.put，非同值写入生成持久化 Map 且保留其他目标条目。
-- library：base.book_holders 仅稀疏存非 FREE 借阅记录；holder O(1) 读取；set_holder(..., FREE) 删除键；
-  put_holders/remap 清理 FREE；兼容读入遗留含 FREE 与配置外书号的旧存档。
-- history：events.triggered / events.triggered_today 经持久化单键更新写入，重复触发跳过写入，clear_today 写回 EMPTY_DATA。
-- maintenance：damage/places/repairs/settings 的单键读写与删键均走持久化局部更新，重复同值写入跳过 working.put。
-- kitchen 与 economy：食堂（两层）与商店货架（三层）上架/取餐走嵌套持久化局部更新，未改动分支保持结构共享（同一 Map 对象）。
+高频领域账本的局部持久化读写测试
+================================
+验证 relations、library、history、maintenance、kitchen 与 economy 的单键局部读写、
+空写跳过、稀疏借阅清理及嵌套映射结构共享。
 """
 
 from collections.abc import Mapping
+from types import SimpleNamespace
 from typing import cast
 from unittest import mock
 
@@ -29,6 +25,7 @@ from Script.Modules.domains import (
     relations,
 )
 from Script.Modules.gameplay_resolution import working
+from Script.Modules.save_load import upgrade
 from tests.fast.base import FastTestCase
 
 
@@ -59,7 +56,7 @@ class DomainLocalOpsTest(FastTestCase):
         self.enterContext(working.based_on(core.state()))
 
     def test_relations_single_item_ops_and_noop_skip(self) -> None:
-        """favor/ensure_favor/set_favor/add_favor 单键读写准确，重复同值跳过 working.put"""
+        """favor/ensure_favor/set_favor/add_favor 与 CharaKey.set_item 单键读写及同值跳过"""
         self.assertEqual(relations.favor(1, 0), 0)
         relations.ensure_favor(1, 0)
         self.assertEqual(relations.favorability(1), {0: 0})
@@ -73,14 +70,12 @@ class DomainLocalOpsTest(FastTestCase):
         self.assertEqual(relations.favor(1, 0), 0)
         self.assertIsInstance(working.get("1", relations.favorability.key), Map)
 
-        # add_favor 支持上限截断，达上限后再次增量跳过写入
         self.assertEqual(relations.add_favor(1, 2, 99990, cap=100000), 100000)
         self.assertEqual(relations.favor(1, 2), 100000)
         with mock.patch.object(working, "put", wraps=working.put) as put:
             self.assertEqual(relations.add_favor(1, 2, 50, cap=100000), 100000)
             self.assertEqual(put.call_count, 0)
 
-        # CharaKey.set_item 对 int_table 走持久化局部更新并在同值时跳过写入
         with mock.patch.object(working, "put", wraps=working.put) as put:
             relations.favorability.set_item(1, 2, 100000)
             self.assertEqual(put.call_count, 0)
@@ -88,8 +83,13 @@ class DomainLocalOpsTest(FastTestCase):
             self.assertEqual(put.call_count, 1)
         self.assertEqual(relations.favorability(1), {0: 0, 2: 100000, 3: 12})
 
+        with self.assertRaises(TypeError):
+            relations.favorability.set_item(1, [1, 2], 5)
+        with self.assertRaises(TypeError):
+            relations.favorability.set_item(1, True, 5)
+
     def test_library_sparse_holders_and_legacy_cleanup(self) -> None:
-        """base.book_holders 仅稀疏保存已借出书籍；归还删键；兼容并清理遗留 FREE 与配置外书号"""
+        """base.book_holders 仅稀疏保存已借出书籍；归还删键；读档清理遗留 FREE 与配置外书号"""
         first_book, second_book = list(game_config.config_book)[:2]
         self.assertEqual(library.holder(first_book), library.FREE)
         self.assertEqual(working.get(None, library.HOLDERS), Map())
@@ -112,7 +112,6 @@ class DomainLocalOpsTest(FastTestCase):
             library.set_holder(first_book, 5)
             self.assertEqual(put.call_count, 0)
 
-        # 归还后从底层稀疏映射移除该键，holders() 仍按配置顺序补出 FREE
         library.set_holder(first_book, library.FREE)
         stored_after = cast(
             Mapping[str, int], working.get(None, library.HOLDERS)
@@ -121,7 +120,24 @@ class DomainLocalOpsTest(FastTestCase):
         self.assertEqual(library.holder(first_book), library.FREE)
         self.assertEqual(list(library.holders()), list(game_config.config_book))
 
-        # 模拟旧存档带入显式 FREE 与配置外书号（如 43 号书）
+        working.put(
+            None,
+            library.HOLDERS,
+            kernel_state.frozen_data(
+                {str(first_book): library.FREE, str(second_book): 7}
+            ),
+        )
+        self.assertEqual(
+            library.adopt_old_save(
+                {"rhodes_island": SimpleNamespace()}, upgrade.CURRENT
+            ),
+            0,
+        )
+        self.assertEqual(
+            dict(cast(Mapping[str, int], working.get(None, library.HOLDERS))),
+            {str(second_book): 7},
+        )
+
         unknown_book = max(game_config.config_book) + 999
         working.put(
             None,
@@ -141,7 +157,6 @@ class DomainLocalOpsTest(FastTestCase):
         cleaned = cast(Mapping[str, int], working.get(None, library.HOLDERS))
         self.assertEqual(dict(cleaned), {str(second_book): 7})
 
-        # remap 直接在稀疏映射上更新并清理遗留 FREE
         library.remap({7: 70})
         self.assertEqual(library.holder(second_book), 70)
         self.assertEqual(
@@ -269,13 +284,11 @@ class DomainLocalOpsTest(FastTestCase):
             Mapping[str, Mapping[str, Mapping[str, int]]],
             working.get(None, economy.SHELVES),
         )
-        # 未改动的商店与同商店内未改动的食谱保持同一 Map 实例
         self.assertIs(after[economy.STALL], before[economy.STALL])
         self.assertIs(after["1"][recipe_b], before["1"][recipe_b])
         self.assertIsInstance(after["1"][recipe_a], Map)
         self.assertEqual(after["1"][recipe_a], Map())
 
-        # 重复取空不写入
         with mock.patch.object(working, "put", wraps=working.put) as put:
             self.assertIsNone(economy.take(1, recipe_a, uid_a))
             self.assertEqual(put.call_count, 0)

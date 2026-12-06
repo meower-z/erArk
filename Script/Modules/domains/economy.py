@@ -275,11 +275,7 @@ def take(shop: int | str, recipe: str, uid: str) -> game_type.Food | None:
     Return arguments:
     Food | None -- 拿走的食物。货架上没有这份食物时为 None，什么也不写
     """
-    shelves = cast(Mapping[str, core.JSON], shelf_table())
-    shop_key = str(shop)
-    foods = cast(
-        Shelf, shelves.get(shop_key, cast(Shelf, kernel_state.EMPTY_DATA))
-    )
+    foods = shelf(shop)
     row = foods.get(recipe)
     if row is None or uid not in row:
         return None
@@ -290,11 +286,7 @@ def take(shop: int | str, recipe: str, uid: str) -> game_type.Food | None:
     updated_shop = kernel_state.map_set(
         cast(Mapping[str, core.JSON], foods), recipe, updated_row
     )
-    working.put(
-        None,
-        SHELVES,
-        kernel_state.map_set(shelves, shop_key, updated_shop),
-    )
+    stock(shop, cast(Shelf, updated_shop))
     return food(recipe, uid, quality)
 
 

@@ -106,6 +106,10 @@ class CharaKey[T]:
         value -- 这一项的新值
         """
         if self.encode is int_table:
+            if not isinstance(item, int) or isinstance(item, bool):
+                raise TypeError(
+                    f"{self.key} requires int key, got {type(item).__name__}"
+                )
             stored = cast(
                 Mapping[str, core.JSON], working.get(str(cid), self.key)
             )

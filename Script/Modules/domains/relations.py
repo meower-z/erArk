@@ -8,7 +8,7 @@
 from collections.abc import Mapping
 from typing import Any, cast
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core
 from Script.Modules.domains import chara_key
 from Script.Modules.domains.chara_key import CharaKey
 from Script.Modules.gameplay_resolution import working
@@ -108,13 +108,8 @@ def ensure_favor(cid: int, target: int, default: int = 0) -> None:
     stored = cast(
         Mapping[str, core.JSON], working.get(str(cid), favorability.key)
     )
-    key = str(target)
-    if key not in stored:
-        working.put(
-            str(cid),
-            favorability.key,
-            kernel_state.map_set(stored, key, default),
-        )
+    if str(target) not in stored:
+        favorability.set_item(cid, target, default)
 
 
 def set_favor(cid: int, target: int, value: int) -> None:
@@ -125,21 +120,7 @@ def set_favor(cid: int, target: int, value: int) -> None:
     target -- 目标角色id
     value -- 新好感度值
     """
-    stored = cast(
-        Mapping[str, core.JSON], working.get(str(cid), favorability.key)
-    )
-    key = str(target)
-    if (
-        key in stored
-        and type(stored[key]) is type(value)
-        and stored[key] == value
-    ):
-        return
-    working.put(
-        str(cid),
-        favorability.key,
-        kernel_state.map_set(stored, key, value),
-    )
+    favorability.set_item(cid, target, value)
 
 
 def add_favor(
@@ -155,25 +136,10 @@ def add_favor(
     Return arguments:
     int -- 更新后的好感度值
     """
-    stored = cast(
-        Mapping[str, core.JSON], working.get(str(cid), favorability.key)
-    )
-    key = str(target)
-    current = cast(int, stored.get(key, 0))
-    new_value = current + delta
+    new_value = favor(cid, target) + delta
     if cap is not None and new_value > cap:
         new_value = cap
-    if (
-        key in stored
-        and type(stored[key]) is type(new_value)
-        and stored[key] == new_value
-    ):
-        return new_value
-    working.put(
-        str(cid),
-        favorability.key,
-        kernel_state.map_set(stored, key, new_value),
-    )
+    favorability.set_item(cid, target, new_value)
     return new_value
 
 

@@ -92,11 +92,7 @@ def set_holder(book_id: int, holder: int) -> None:
         if key in stored:
             working.put(None, HOLDERS, kernel_state.map_delete(stored, key))
         return
-    if (
-        key in stored
-        and type(stored[key]) is type(holder)
-        and stored[key] == holder
-    ):
+    if key in stored and working.same(stored[key], holder):
         return
     working.put(None, HOLDERS, kernel_state.map_set(stored, key, holder))
 
@@ -129,28 +125,13 @@ def remap(old_to_new: Mapping[int, int]) -> None:
     Keyword arguments:
     old_to_new -- 旧id到新id，表里没有的id不变
     """
-    stored = _stored_holders()
-    batch: kernel_state.MapBatch | None = None
-    for book_str, borrower in stored.items():
-        if borrower == FREE:
-            if batch is None:
-                batch = kernel_state.MapBatch(
-                    cast(Mapping[str, core.JSON], stored)
-                )
-            batch.pop(book_str, None)
-            continue
-        mapped = old_to_new.get(borrower, borrower)
-        if mapped != borrower or type(mapped) is not type(borrower):
-            if batch is None:
-                batch = kernel_state.MapBatch(
-                    cast(Mapping[str, core.JSON], stored)
-                )
-            if mapped == FREE:
-                batch.pop(book_str, None)
-            else:
-                batch[book_str] = mapped
-    if batch is not None:
-        working.put(None, HOLDERS, batch.finish())
+    put_holders(
+        {
+            int(book_str): old_to_new.get(borrower, borrower)
+            for book_str, borrower in _stored_holders().items()
+            if borrower != FREE
+        }
+    )
 
 
 PICKLED = {"book_borrow_dict": dict, "recommend_book_type_set": set}
@@ -171,6 +152,15 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     kept = {n: v for n, v in found.items() if type(v) is PICKLED[n]}
     if "book_borrow_dict" in kept:
         put_holders(kept["book_borrow_dict"])
+    else:
+        stored = _stored_holders()
+        if any(borrower == FREE for borrower in stored.values()):
+            put_holders(
+                {
+                    int(book_str): borrower
+                    for book_str, borrower in stored.items()
+                }
+            )
     if "recommend_book_type_set" in kept:
         set_recommended(kept["recommend_book_type_set"])
     return len(PICKLED) - len(kept) if version < 11 else 0

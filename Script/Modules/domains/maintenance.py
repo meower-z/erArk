@@ -52,11 +52,7 @@ def _put(key: str, new: Mapping[Any, Any]) -> None:
 
 def _set_entry(key: str, item_key: str, value: core.JSON) -> None:
     stored = cast(Mapping[str, core.JSON], _stored(key, None))
-    if (
-        item_key in stored
-        and type(stored[item_key]) is type(value)
-        and stored[item_key] == value
-    ):
+    if item_key in stored and working.same(stored[item_key], value):
         return
     working.put(None, key, kernel_state.map_set(stored, item_key, value))
 
