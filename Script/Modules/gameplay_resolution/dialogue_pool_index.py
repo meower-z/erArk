@@ -179,7 +179,7 @@ def _build_gate_groups[S, R](
 def _build_cluster_node[S, R](
     groups: list[_GateGroup[S, R]], verified: frozenset[Gate]
 ) -> _ClusterNode[S, R]:
-    """按零先验选择性递归构造聚类节点，每组仅入单一子桶且必终止。"""
+    """按零先验选择性递归构造聚类节点（属性门控优先于谓词，谓词高频粗筛优先）。"""
     ready: list[_GateGroup[S, R]] = []
     rem_list: list[tuple[frozenset[Gate], _GateGroup[S, R]]] = []
     for grp in groups:
@@ -197,8 +197,6 @@ def _build_cluster_node[S, R](
         leaf = tuple((tuple(sorted(r, key=_lk)), g) for r, g in rem_list)
         return _ClusterNode(tuple(ready), leaf, (), (), ())
 
-    # 属性门控始终优先于谓词（保证 O(1) 短路与无谓词求值器语义一致）；
-    # 属性门控按频次升序（高区分度优先），线性求值的 Pred 按频次降序（公共粗筛优先）。
     def _hk(g: Gate) -> tuple[int, int, GateSortKey]:
         if isinstance(g, Pred):
             return (2, -freq[g], g.sort_key())
