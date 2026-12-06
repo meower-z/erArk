@@ -522,19 +522,19 @@ class PlayerInput:
             )
 
     def _see(self, event: BackendEvent) -> None:
-        """端口监听回调：把渲染批次、故事包与数值包里的操作交给 _draw，在清除 screen 或 buttons 时清空 buttons。"""
+        """端口监听回调：把渲染批次、剧情预览、未预览故事包与数值包里的操作交给 _draw，在清除 screen 或 buttons 时清空 buttons。"""
         from Script.Protocol import Clear, RenderChunk, StoryPacket
-        from Script.Protocol import SummaryPacket
+        from Script.Protocol import StoryPreview, SummaryPacket
 
-        match event:
-            case (
-                RenderChunk(ops=ops)
-                | StoryPacket(ops=ops)
-                | SummaryPacket(ops=ops)
-            ):
-                for op in ops:
-                    self._draw(op)
-            case Clear(target="screen" | "buttons"):
+        if isinstance(event, StoryPacket) and event.previewed:
+            return
+        if isinstance(
+            event, (RenderChunk, StoryPacket, StoryPreview, SummaryPacket)
+        ):
+            for op in event.ops:
+                self._draw(op)
+        elif isinstance(event, Clear):
+            if event.target in ("screen", "buttons"):
                 self.buttons.clear()
 
     def _draw(self, op: RenderOp) -> None:

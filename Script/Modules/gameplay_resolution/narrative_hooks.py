@@ -1,9 +1,10 @@
 """
 结构化叙事回调（narrative_hooks）
 ================================
-本模块提供剧情载荷与摘要载荷两类回调的登记、派发、同事件叙事分组与里程碑延后入口，
+本模块提供剧情载荷、实时预览与摘要载荷三类回调的登记、派发、同事件叙事分组与里程碑延后入口，
 只导入协议层的纯数据载荷与会话取消异常类型。
-story_group 将同一事件的多次发出按发出顺序合并为单个 StoryPayload；
+story_group 将同一事件的多次发出按到达顺序合并为单个 StoryPayload；
+stream_story 将打开的分组转为实时预览并把增量分段即时交给预览回调，分组结束时仍向剧情回调派发完整载荷；
 defer_milestones 与 emit_milestone 将成就等里程碑延后到主事件之后发出；
 flush_open_group、flush_before_prompt 与 drain_group 供摘要、模态提问与文本AI衔接刷出。
 """
@@ -18,19 +19,24 @@ from Script.Protocol.narrative_payloads import SummaryPayload, Text
 
 type Story = Callable[[StoryPayload], None]
 """ 剧情载荷回调函数类型，接收一个 StoryPayload。 """
+type StoryPreview = Callable[[StoryPayload], None]
+""" 实时剧情预览回调函数类型，接收本次新增分段组成的 StoryPayload。 """
 type Summary = Callable[[SummaryPayload], None]
 """ 摘要载荷回调函数类型，接收一个 SummaryPayload。 """
 _stories: list[Story] = []
 """ 按登记顺序保存的剧情载荷回调列表。 """
+_previews: list[StoryPreview] = []
+""" 按登记顺序保存的实时剧情预览回调列表。 """
 _summaries: list[Summary] = []
 """ 按登记顺序保存的摘要载荷回调列表。 """
 
 
 @dataclass
 class _Group:
-    """同一叙事事件分组内暂存的有序分段列表。"""
+    """同一叙事事件分组内暂存的有序分段列表与实时预览状态。"""
 
     segments: list[Segment] = field(default_factory=list)
+    live: bool = False
 
     def append(self, payload: StoryPayload) -> None:
         """按到达顺序并入载荷分段，仅合并相邻同种类分段。"""
@@ -44,11 +50,13 @@ class _Group:
                 self.segments.append(segment)
 
     def take(self) -> StoryPayload | None:
-        """取出并清空当前分组累积的完整剧情载荷，空分组返回 None。"""
+        """取出并清空当前分组累积的完整剧情载荷并复位实时预览状态，空分组返回 None。"""
         if not self.segments:
+            self.live = False
             return None
         payload = StoryPayload(segments=tuple(self.segments))
         self.segments.clear()
+        self.live = False
         return payload
 
 
@@ -74,6 +82,18 @@ def _dispatch_story(payload: StoryPayload) -> None:
         fn(payload)
 
 
+def _dispatch_preview(payload: StoryPayload) -> None:
+    """
+    按登记顺序把增量剧情载荷直接交给已登记的实时预览回调。
+    Keyword arguments:
+    payload -- StoryPayload，本次新增的有序剧情分段
+    Return arguments:
+    None -- 无返回值
+    """
+    for fn in _previews:
+        fn(payload)
+
+
 def on_story(fn: Story) -> Story:
     """
     登记一个剧情载荷回调，可作为装饰器使用。
@@ -86,10 +106,23 @@ def on_story(fn: Story) -> Story:
     return fn
 
 
+def on_story_preview(fn: StoryPreview) -> StoryPreview:
+    """
+    登记一个实时剧情预览回调，可作为装饰器使用。
+    Keyword arguments:
+    fn -- StoryPreview，要登记的实时预览回调函数
+    Return arguments:
+    StoryPreview -- 原样返回传入的 fn
+    """
+    _previews.append(fn)
+    return fn
+
+
 def emit_story(payload: StoryPayload) -> None:
     """
     按登记顺序把剧情载荷交给已登记的回调，未登记时不执行操作。
-    处于 story_group 作用域内时按到达顺序并入当前分组并保持原分段种类，退出或刷出时整包派发。
+    处于 story_group 作用域内时按到达顺序并入当前分组并保持原分段种类；
+    若当前分组已开启实时预览，同步将本次载荷发往预览回调，退出或刷出时整包派发。
     Keyword arguments:
     payload -- StoryPayload，同一事件的有序提示与剧情分段
     Return arguments:
@@ -99,6 +132,27 @@ def emit_story(payload: StoryPayload) -> None:
         _dispatch_story(payload)
         return
     _group.append(payload)
+    if _group.live:
+        _dispatch_preview(payload)
+
+
+def stream_story(payload: StoryPayload) -> None:
+    """
+    在打开的 story_group 内追加分段并立即触发实时预览；分组未打开时抛出 RuntimeError。
+    首次流式调用把分组已缓冲的前序分段与本次载荷合并为一次预览，此后每次仅预览新增分段。
+    Keyword arguments:
+    payload -- StoryPayload，本次流式追加的有序提示与剧情分段
+    Return arguments:
+    None -- 无返回值
+    """
+    if _group is None:
+        raise RuntimeError("stream_story requires an open story_group")
+    _group.append(payload)
+    if not _group.live:
+        _group.live = True
+        _dispatch_preview(StoryPayload(segments=tuple(_group.segments)))
+    else:
+        _dispatch_preview(payload)
 
 
 def flush_open_group() -> None:

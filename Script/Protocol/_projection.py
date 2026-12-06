@@ -18,6 +18,7 @@ from Script.Protocol.messages import (
     RenderChunk,
     RenderOp,
     StoryPacket,
+    StoryPreview,
     StorySegment,
     StyleDefOp,
     SummaryPacket,
@@ -28,7 +29,7 @@ from Script.Protocol.messages import (
 RETAINED_TEXT_OPS = 2000
 RETAINED_CONTROL_OPS = 1000
 
-type Entry = RenderChunk | NarrativePacket
+type Entry = RenderChunk | NarrativePacket | StoryPreview
 
 
 class Projection:
@@ -67,6 +68,10 @@ class Projection:
         match event:
             case RenderChunk():
                 self._record_chunk(event)
+            case StoryPreview():
+                self._record_preview(event)
+            case StoryPacket(previewed=True):
+                self._close_preview(event)
             case StoryPacket() | SummaryPacket():
                 for op in event.ops:
                     self._look(op, event.seq)
@@ -82,15 +87,19 @@ class Projection:
 
     def snapshot(
         self,
-    ) -> tuple[RenderChunk | NarrativePacket | Clear | SyncPanel, ...]:
+    ) -> tuple[
+        RenderChunk | NarrativePacket | StoryPreview | Clear | SyncPanel, ...
+    ]:
         """
         按样式与背景汇总块、最新面板同步事件、留存屏幕事件的顺序生成重连快照序列。
 
         参数：无
 
-        返回值：tuple[RenderChunk | NarrativePacket | Clear | SyncPanel, ...] -- 供前端按序重放的事件元组
+        返回值：tuple[RenderChunk | NarrativePacket | StoryPreview | Clear | SyncPanel, ...] -- 供前端按序重放的事件元组
         """
-        head: list[RenderChunk | NarrativePacket | Clear | SyncPanel] = []
+        head: list[
+            RenderChunk | NarrativePacket | StoryPreview | Clear | SyncPanel
+        ] = []
         looks: list[RenderOp] = [*self._styles.values()]
         if self._background is not None:
             looks.append(self._background)
@@ -101,6 +110,47 @@ class Projection:
         if self._panel is not None:
             head.append(self._panel)
         return (*head, *self._screen)
+
+    def _record_preview(self, event: StoryPreview) -> None:
+        for op in event.ops:
+            self._look(op, event.seq)
+        shown = _filtered(event, _is_shown)
+        if not isinstance(shown, StoryPreview):
+            return
+        index = self._open_preview()
+        if index is not None:
+            prev = self._screen[index]
+            assert isinstance(prev, StoryPreview)
+            self._screen[index] = StoryPreview(
+                shown.session_id,
+                shown.seq,
+                (*prev.segments, *shown.segments),
+            )
+            self._count()
+        else:
+            self._add(shown)
+        self._trim()
+
+    def _close_preview(self, event: StoryPacket) -> None:
+        for op in event.ops:
+            self._look(op, event.seq)
+        shown = _filtered(event, _is_shown)
+        index = self._open_preview()
+        if index is not None:
+            if shown is not None:
+                self._screen[index] = shown
+            else:
+                del self._screen[index]
+            self._count()
+        else:
+            self._add(shown)
+        self._trim()
+
+    def _open_preview(self) -> int | None:
+        for index in range(len(self._screen) - 1, -1, -1):
+            if isinstance(self._screen[index], StoryPreview):
+                return index
+        return None
 
     def _record_chunk(self, chunk: RenderChunk) -> None:
         kept: list[RenderOp] = []
@@ -192,7 +242,7 @@ class Projection:
 
 def _filtered(entry: Entry, keep: Callable[[RenderOp], bool]) -> Entry | None:
     match entry:
-        case StoryPacket(segments=segments):
+        case StoryPacket(segments=segments) | StoryPreview(segments=segments):
             kept = _kept_segments(segments, keep)
             if kept:
                 return dataclasses.replace(entry, segments=kept)

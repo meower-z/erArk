@@ -50,8 +50,10 @@ class PlayerObserverTest(FastTestCase):
                 StorySegment("story", (TextOp("剧情\n"),)),
             )
         )
+        io_init.preview_story((StorySegment("story", (TextOp("实时\n"),)),))
+        io_init.emit_story((StorySegment("story", (TextOp("实时\n"),)),))
         io_init.emit_summary((TextOp("数值\n"), TextOp(" ")))
         io_init.flush()
-        expected = ["旁白\n", "提示\n", "剧情\n", "数值\n"]
+        expected = ["旁白\n", "提示\n", "剧情\n", "实时\n", "数值\n"]
         self.assertEqual(player.screen, expected)
         self.assertEqual(captured, expected)

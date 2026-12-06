@@ -69,14 +69,27 @@ class UiPort(Protocol):
     ) -> None:
         """
         先按序刷出已有缓冲，再整包发布一个 StoryPacket，不受条数与字节阈值拆分。
-        支持 notice/story 简写或 segments 有序分段，两者不可混用。
-        含非 NarrativeOp 或非 StorySegment 抛 TypeError，为空或混用抛 ValueError，失败时不触动缓冲。
+        支持 notice/story 简写或 segments 有序分段，两者不可混用；
+        若当前存在未闭合的实时预览，闭合包标记 previewed=True 且分段须与已发预览合并结果一致。
+        含非 NarrativeOp 或非 StorySegment 抛 TypeError，为空、混用或与预览不一致抛 ValueError，失败时不触动缓冲。
         会话关闭或在等待投递期间关闭时抛 SessionCancelled。
 
         参数：
         notice (Sequence[NarrativeOp]) -- 简短机械提示指令序列，默认为空
         story (Sequence[NarrativeOp]) -- 文学剧情或对话指令序列，默认为空
         segments (Sequence[StorySegment]) -- 按呈现顺序排列的剧情分段序列，默认为空
+
+        返回值：None
+        """
+
+    def preview_story(self, segments: Sequence[StorySegment]) -> None:
+        """
+        先按序刷出已有缓冲，再发布一条 StoryPreview 作为下一个 StoryPacket 的实时增量预览，不受分块阈值拆分。
+        segments 为空抛 ValueError，含非 StorySegment 抛 TypeError，失败时不触动缓冲。
+        会话关闭或在等待投递期间关闭时抛 SessionCancelled。
+
+        参数：
+        segments (Sequence[StorySegment]) -- 本次新增的有序剧情分段序列
 
         返回值：None
         """
