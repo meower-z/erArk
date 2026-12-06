@@ -19,8 +19,10 @@ from Script.Design.handle_premise import (
 from Script.Kernel import core, read_views, triggers
 from Script.Modules.domains import (
     action_info,
+    activity,
     chara_life,
     flags,
+    h_state,
     needs,
     roster,
     scene_state,
@@ -242,7 +244,7 @@ class StateViewsCacheTest(FastTestCase):
         with working.based_on(core.state()):
             needs.set(2, tired=50)
             self.assertEqual(
-                state_views.room_conscious_awake_npcs(ROOM_PATH), (1, 2)
+                set(state_views.room_conscious_awake_npcs(ROOM_PATH)), {1, 2}
             )
             flags.set(2, unconscious_h=1)
             self.assertEqual(
@@ -343,6 +345,87 @@ class StateViewsCacheTest(FastTestCase):
             0,
         )
 
+    def test_sex_toy_summary_bypasses_open_editing_and_tracks_config_changes(
+        self,
+    ) -> None:
+        """h_state.editing 未提交改动与配置表变更都不会污染或命中过期的情趣玩具摘要缓存。"""
+        toy_id = next(
+            bid
+            for bid, item in game_config.config_body_item.items()
+            if item.type == 2
+        )
+        state_views.clear_cache()
+        self.assertEqual(
+            handle_premise_H.handle_scene_have_over_one_chara_sex_toy_off(1), 0
+        )
+        with self.assertRaises(RuntimeError):
+            with working.based_on(core.state()):
+                with h_state.editing(1) as editing_state:
+                    editing_state.body_item[toy_id][1] = 1
+                    self.assertEqual(
+                        handle_premise_H.handle_scene_have_over_one_chara_sex_toy_off(
+                            1
+                        ),
+                        1,
+                    )
+                    raise RuntimeError("abort edit")
+        self.assertEqual(
+            handle_premise_H.handle_scene_have_over_one_chara_sex_toy_off(1), 0
+        )
+        with kernel_data.writing():
+            h_state.set_body_item(1, toy_id, active=True)
+        self.assertEqual(
+            handle_premise_H.handle_scene_have_over_one_chara_sex_toy_off(1), 1
+        )
+        other_id = next(
+            bid
+            for bid, item in game_config.config_body_item.items()
+            if item.type != 2
+        )
+        with mock.patch.dict(
+            game_config.config_body_item,
+            {other_id: types.SimpleNamespace(type=2)},
+            clear=True,
+        ):
+            self.assertEqual(
+                handle_premise_H.handle_scene_have_over_one_chara_sex_toy_off(
+                    1
+                ),
+                0,
+            )
+
+    def test_free_room_view_shared_across_distinct_start_times_and_off_roster_caller(
+        self,
+    ) -> None:
+        """不同 start_time 复用同一房间空闲基础表；离编调用方同房仅 1 名在编成员时仍可见。"""
+        for idx, cid in enumerate((1, 2, 3, 4)):
+            behave(
+                cid,
+                constant.Behavior.SHARE_BLANKLY,
+                start_time=self.now + datetime.timedelta(minutes=idx * 5),
+            )
+        state_views.clear_cache()
+        real_sorted = scene_state.occupants
+        scan_calls = 0
+
+        def counting_sorted(path: str):
+            nonlocal scan_calls
+            scan_calls += 1
+            return real_sorted(path)
+
+        with mock.patch.object(
+            scene_state, "occupants", side_effect=counting_sorted
+        ):
+            for cid in (1, 2, 3, 4):
+                self.assertTrue(handle_npc_ai.has_free_character(cid))
+            self.assertEqual(scan_calls, 1)
+
+        self.world.move(self.npc2.cid, OTHER_ROOM)
+        kernel_data.put(roster.remove, 3)
+        kernel_data.put(activity.set_position, 3, OTHER_ROOM)
+        self.assertTrue(handle_npc_ai.has_free_character(3))
+        self.assertEqual(handle_npc_ai.select_random_free_character(3), 2)
+
 
 class ConfigPremisePresortTest(FastTestCase):
     """验证配置前提载入预排序、动态替换回退与 presorted 路径一致性。"""
@@ -378,6 +461,11 @@ class ConfigPremisePresortTest(FastTestCase):
             ):
                 fallback = game_config.sorted_target_premises("test_target")
                 self.assertEqual(list(fallback), ["a_prem", "b_prem"])
+
+            sample_set.remove("z_prem")
+            sample_set.add("b_prem")
+            mutated = game_config.sorted_target_premises("test_target")
+            self.assertEqual(list(mutated), ["a_prem", "b_prem", "m_prem"])
 
     def test_get_weight_presorted_matches_unsorted_without_resorting(
         self,

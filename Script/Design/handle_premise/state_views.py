@@ -1,36 +1,32 @@
 """
-房间作用域只读视角查询集合
-==========================
-将房间级扫描与具体发起角色解耦，对外暴露以 room 为键的纯只读查询（最多收集
-1~3 位见证者或房间级摘要），由各前提与调度函数在 O(1) 内排除自身或目标。
+前提系统作用域只读视角查询集合
+==============================
+将房间级与全局级前提扫描与具体发起角色解耦，对外暴露以 room 或全局为键的
+纯只读查询（最多收集 1~3 位见证者或状态摘要），由各前提函数在 O(1) 内排除自身或目标。
 """
 
-import datetime
-from collections.abc import Callable, Mapping
-from types import MappingProxyType
+import os
+from collections.abc import Callable
 
 from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import attr_calculation, game_time
-from Script.Design.handle_premise.view_cache import (
-    cached_query as _cached_query,
-    clear_cache as clear_cache,
-    global_lover_and_pet_witnesses as global_lover_and_pet_witnesses,
-    global_work_today_0 as global_work_today_0,
-    room_of as room_of,
-)
 from Script.Modules.domains import (
     abilities,
-    action_info,
     activity,
     chara_life,
     flags,
     h_state,
     needs,
+    roster,
     scene_state,
     wardrobe,
 )
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import view_cache, working
+from Script.Modules.gameplay_resolution.view_cache import (
+    cached_query as _cached_query,
+    clear_cache as clear_cache,
+)
 
 _ROOM_BASE = (activity.POSITION, working.ROSTER_REVISION)
 _DEPS_ROOM_FLAGS = (*_ROOM_BASE, flags.KEY)
@@ -42,12 +38,14 @@ _DEPS_ROOM_WORK = (*_ROOM_BASE, chara_life.work_type.key)
 _DEPS_ROOM_WARDROBE = (*_ROOM_BASE, wardrobe.KEY)
 _DEPS_ROOM_SEX_TOY = (*_ROOM_BASE, h_state.KEY, flags.KEY)
 _DEPS_ROOM_ENTERTAIN = (*_ROOM_BASE, chara_life.entertainment_type.key)
-_DEPS_ROOM_FREE = (*_ROOM_BASE, flags.KEY, activity.BEHAVIOR, action_info.KEY)
+_DEPS_GLOBAL_FALL = (working.ROSTER_REVISION, abilities.TALENT)
+_DEPS_GLOBAL_WORK_TODAY = (activity.BEHAVIOR,)
 _BATHHOUSE_ENTERTAIN_IDS = frozenset((171, 172, 173, 174))
 
-type FreeCandidatesView = tuple[
-    tuple[int, ...], frozenset[int], Mapping[int, tuple[int, ...]]
-]
+
+def room_of(character_id: int) -> str:
+    """返回角色当前所在房间的路径键字符串。"""
+    return os.sep.join(activity.position_tuple(character_id))
 
 
 def _collect_witnesses(
@@ -262,12 +260,13 @@ def room_sex_toy_summary(
     room: str,
 ) -> tuple[bool, bool, bool, bool, bool, bool]:
     """汇总房间内情趣玩具状态：(≥2人佩戴, 关机, 开启, 非弱, 弱或强, 弱或中)。"""
-    body_items = game_config.config_body_item
+    toy_ids = tuple(
+        bid
+        for bid, item in game_config.config_body_item.items()
+        if item.type == 2
+    )
 
     def compute() -> tuple[bool, bool, bool, bool, bool, bool]:
-        toy_ids = tuple(
-            bid for bid, item in body_items.items() if item.type == 2
-        )
         count = 0
         off = on = not_weak = weak_strong = weak_mid = False
         for cid in scene_state.occupants_view(room):
@@ -298,10 +297,10 @@ def room_sex_toy_summary(
                 break
         return (count >= 2, off, on, not_weak, weak_strong, weak_mid)
 
+    if h_state.has_open_edits():
+        return compute()
     return _cached_query(
-        _DEPS_ROOM_SEX_TOY,
-        ("room_sex_toy", room, id(body_items), len(body_items)),
-        compute,
+        _DEPS_ROOM_SEX_TOY, ("room_sex_toy", room, toy_ids), compute
     )
 
 
@@ -330,64 +329,35 @@ def room_baby_ids(room: str) -> tuple[int, ...]:
     )
 
 
-def room_work_type_witnesses(room: str) -> Mapping[int, tuple[int, ...]]:
-    """按工作类型汇总房间内升序前 1~2 位在岗角色 id，供实习带教与课程地点查询。"""
+def global_lover_and_pet_witnesses() -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """汇总全在编干员中 3~4 级恋人系与宠物系干员见证者（各项最多 2 人）。"""
 
-    def compute() -> Mapping[int, tuple[int, ...]]:
-        grouped: dict[int, list[int]] = {}
-        for cid in scene_state.occupants(room):
-            wt = chara_life.work_type(cid)
-            bucket = grouped.get(wt)
-            if bucket is None:
-                grouped[wt] = [cid]
-            elif len(bucket) < 2:
-                bucket.append(cid)
-        return MappingProxyType({wt: tuple(ids) for wt, ids in grouped.items()})
-
-    return _cached_query(_DEPS_ROOM_WORK, ("room_work_types", room), compute)
-
-
-def room_free_candidates(
-    room: str, ref_time: datetime.datetime
-) -> FreeCandidatesView:
-    """按房间与参考时刻计算可交互空闲候选视角，解耦为纯房间查询。"""
-
-    def compute() -> FreeCandidatesView:
-        move_id = constant.Behavior.MOVE
-        sleep_id = constant.Behavior.SLEEP
-        uncond: list[int] = []
-        busy_by_partner: dict[int, list[int]] = {}
-        for cid in scene_state.occupants(room):
-            if flags.get(cid, "is_h"):
+    def compute() -> tuple[tuple[int, ...], tuple[int, ...]]:
+        lovers: list[int] = []
+        pets: list[int] = []
+        for cid in roster.active_sorted():
+            if cid == 0:
                 continue
-            beh_id = activity.behavior(cid).behavior_id
-            if beh_id == move_id or beh_id == sleep_id:
+            t = abilities.talent(cid)
+            if not (t[203] or t[204] or t[213] or t[214]):
                 continue
-            hidden = flags.get(cid, "hidden_sex_mode")
-            if (
-                hidden == 4
-                or (cid == 0 and hidden == 3)
-                or (cid != 0 and hidden == 2)
-            ):
-                continue
-            end_info = action_info.get(cid, "interacting_character_end_info")
-            partner = end_info[0]
-            if (
-                partner != -1
-                and end_info[1] is not None
-                and game_time.judge_date_big_or_small(ref_time, end_info[1])
-                == 0
-            ):
-                busy_by_partner.setdefault(partner, []).append(cid)
-            else:
-                uncond.append(cid)
-        uncond_tuple = tuple(uncond)
-        return (
-            uncond_tuple,
-            frozenset(uncond_tuple),
-            MappingProxyType({k: tuple(v) for k, v in busy_by_partner.items()}),
-        )
+            if len(lovers) < 2 and (t[201] or t[202] or t[203] or t[204]):
+                lovers.append(cid)
+            if len(pets) < 2 and (t[211] or t[212] or t[213] or t[214]):
+                pets.append(cid)
+            if len(lovers) == 2 and len(pets) == 2:
+                break
+        return (tuple(lovers), tuple(pets))
 
-    return _cached_query(
-        _DEPS_ROOM_FREE, ("room_free", room, ref_time), compute
+    return view_cache.cached_query(
+        _DEPS_GLOBAL_FALL, ("global_lover_pet",), compute
+    )
+
+
+def global_work_today_0() -> bool:
+    """缓存玩家（角色 0）今日是否为工作日的全局查询结果。"""
+    return view_cache.cached_query(
+        _DEPS_GLOBAL_WORK_TODAY,
+        ("global_work_today_0",),
+        lambda: bool(game_time.judge_work_today(0)),
     )

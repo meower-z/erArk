@@ -1,7 +1,8 @@
 """NPC行为AI：行动前的检查、查找并选择目标活动、自动工作或娱乐、打断当前行动的判断"""
 
-import random
 import datetime
+import os
+import random
 from collections.abc import Iterator
 from types import FunctionType
 from Script.Core import (
@@ -13,12 +14,12 @@ from Script.Core import (
 )
 from Script.Design import attr_calculation, character_move, game_time
 from Script.Design import handle_premise, map_handle
-from Script.Design.handle_premise import state_views
 from Script.Config import game_config
 from Script.Modules.domains import abilities, action_info, activity, chara_life
 from Script.Modules.domains import entertainment, facility, flags, hypnosis
 from Script.Modules.domains import needs, npc_constraints, roster, identity
 from Script.Modules.domains import scene_state
+from Script.Modules.gameplay_resolution import view_cache, working
 
 game_path = game_path_config.game_path
 _: FunctionType = get_text._
@@ -975,71 +976,122 @@ def get_chara_entertainment(character_id: int) -> None:
                 )  # 从列表中去掉该娱乐活动，防止重复
 
 
+_DEPS_ROOM_FREE = (
+    activity.POSITION,
+    working.ROSTER_REVISION,
+    flags.KEY,
+    activity.BEHAVIOR,
+    action_info.KEY,
+)
+type _FreeRoomView = tuple[
+    tuple[int, ...],
+    frozenset[int],
+    tuple[tuple[int, int, datetime.datetime], ...],
+]
+
+
+def _room_free_base(room: str) -> _FreeRoomView:
+    """按纯房间作用域缓存空闲候选基础表，与发起者时刻解耦避免按时刻重复扫描。"""
+
+    def compute() -> _FreeRoomView:
+        move_id = constant.Behavior.MOVE
+        sleep_id = constant.Behavior.SLEEP
+        always_free: list[int] = []
+        timed_busy: list[tuple[int, int, datetime.datetime]] = []
+        for cid in scene_state.occupants(room):
+            if flags.get(cid, "is_h"):
+                continue
+            beh_id = activity.behavior(cid).behavior_id
+            if beh_id == move_id or beh_id == sleep_id:
+                continue
+            hidden = flags.get(cid, "hidden_sex_mode")
+            if (
+                hidden == 4
+                or (cid == 0 and hidden == 3)
+                or (cid != 0 and hidden == 2)
+            ):
+                continue
+            end_info = action_info.get(cid, "interacting_character_end_info")
+            partner = end_info[0]
+            if partner != -1 and end_info[1] is not None:
+                timed_busy.append((cid, partner, end_info[1]))
+            else:
+                always_free.append(cid)
+        always_tuple = tuple(always_free)
+        return (always_tuple, frozenset(always_tuple), tuple(timed_busy))
+
+    return view_cache.cached_query(
+        _DEPS_ROOM_FREE, ("npc_ai_room_free", room), compute
+    )
+
+
 def _iter_free_characters(
     character_id: int, *, ordered: bool = False
 ) -> Iterator[int]:
-    """逐一产出同场景内除自己外可交互的空闲角色 id；ordered=True 时保持升序。"""
-    room = state_views.room_of(character_id)
-    if len(scene_state.occupants_view(room)) <= 1:
+    """逐一按升序产出同场景内除自己外可交互的空闲角色 id。"""
+    room = os.sep.join(activity.position_tuple(character_id))
+    occ = scene_state.occupants_view(room)
+    if not occ or (len(occ) == 1 and character_id in occ):
         return
-    start_time = activity.behavior(character_id).start_time
-    uncond, _, busy_by_partner = state_views.room_free_candidates(
-        room, start_time
-    )
-    extra = busy_by_partner.get(character_id)
-    if not extra:
-        for cid in uncond:
+    always_free, _, timed_busy = _room_free_base(room)
+    if not timed_busy:
+        for cid in always_free:
             if cid != character_id:
                 yield cid
         return
-    if ordered:
-        i = 0
-        j = 0
-        n_u = len(uncond)
-        n_e = len(extra)
-        while i < n_u and j < n_e:
-            u = uncond[i]
-            e = extra[j]
-            if u < e:
-                i += 1
-                if u != character_id:
-                    yield u
-            else:
-                j += 1
-                if e != character_id:
-                    yield e
-        while i < n_u:
-            u = uncond[i]
+    start_time = activity.behavior(character_id).start_time
+    i = 0
+    j = 0
+    n_a = len(always_free)
+    n_t = len(timed_busy)
+    while i < n_a and j < n_t:
+        a = always_free[i]
+        t_cid, partner, end_dt = timed_busy[j]
+        if a < t_cid:
             i += 1
-            if u != character_id:
-                yield u
-        while j < n_e:
-            e = extra[j]
+            if a != character_id:
+                yield a
+        else:
             j += 1
-            if e != character_id:
-                yield e
-        return
-    for cid in uncond:
-        if cid != character_id:
-            yield cid
-    for cid in extra:
-        if cid != character_id:
-            yield cid
+            if t_cid != character_id and (
+                partner == character_id
+                or game_time.judge_date_big_or_small(start_time, end_dt) != 0
+            ):
+                yield t_cid
+    while i < n_a:
+        a = always_free[i]
+        i += 1
+        if a != character_id:
+            yield a
+    while j < n_t:
+        t_cid, partner, end_dt = timed_busy[j]
+        j += 1
+        if t_cid != character_id and (
+            partner == character_id
+            or game_time.judge_date_big_or_small(start_time, end_dt) != 0
+        ):
+            yield t_cid
 
 
 def has_free_character(character_id: int) -> bool:
-    """判断同场景内是否存在除自己外可交互的空闲角色，依托纯房间视角 O(1) 判定。"""
-    room = state_views.room_of(character_id)
-    if len(scene_state.occupants_view(room)) <= 1:
+    """判断同场景内是否存在除自己外可交互的空闲角色，依托纯房间视角 O(1) 短路判定。"""
+    room = os.sep.join(activity.position_tuple(character_id))
+    occ = scene_state.occupants_view(room)
+    if not occ or (len(occ) == 1 and character_id in occ):
+        return False
+    always_free, always_set, timed_busy = _room_free_base(room)
+    if len(always_free) > (1 if character_id in always_set else 0):
+        return True
+    if not timed_busy:
         return False
     start_time = activity.behavior(character_id).start_time
-    uncond, uncond_set, busy_by_partner = state_views.room_free_candidates(
-        room, start_time
-    )
-    if len(uncond) > (1 if character_id in uncond_set else 0):
-        return True
     return any(
-        cid != character_id for cid in busy_by_partner.get(character_id, ())
+        t_cid != character_id
+        and (
+            partner == character_id
+            or game_time.judge_date_big_or_small(start_time, end_dt) != 0
+        )
+        for t_cid, partner, end_dt in timed_busy
     )
 
 
@@ -1051,19 +1103,13 @@ def select_random_free_character(character_id: int) -> int:
     Return arguments:
     int -- 对方的角色id
     """
-    room = state_views.room_of(character_id)
-    if len(scene_state.occupants_view(room)) <= 1:
+    room = os.sep.join(activity.position_tuple(character_id))
+    occ = scene_state.occupants_view(room)
+    if not occ or (len(occ) == 1 and character_id in occ):
         return -1
-    start_time = activity.behavior(character_id).start_time
-    uncond, uncond_set, busy_by_partner = state_views.room_free_candidates(
-        room, start_time
-    )
-    if not busy_by_partner.get(character_id):
-        if character_id not in uncond_set:
-            return random.choice(uncond) if uncond else -1
-        if len(uncond) <= 1:
-            return -1
-        return random.choice([cid for cid in uncond if cid != character_id])
+    always_free, always_set, timed_busy = _room_free_base(room)
+    if not timed_busy and character_id not in always_set:
+        return random.choice(always_free) if always_free else -1
     available_characters = list(
         _iter_free_characters(character_id, ordered=True)
     )

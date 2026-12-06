@@ -27,6 +27,11 @@ working.register(KEY, {})
 _open: dict[int, game_type.BODY_H_STATE] = {}
 
 
+def has_open_edits() -> bool:
+    """返回当前是否存在尚未退出提交的 editing(cid) 会话。"""
+    return bool(_open)
+
+
 def get(cid: int, field: str, game: core.GameState | None = None) -> Any:
     """零拷贝读取单个标量/成对字段"""
     if game is None and cid in _open:

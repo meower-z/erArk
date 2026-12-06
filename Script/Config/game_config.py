@@ -296,8 +296,6 @@ config_talk_data_by_chara_adv: dict[str, dict] = {}
 """ 角色行为对应口上集合再根据角色adv分类 状态id:角色adv:口上id列表 """
 config_talk_premise_data: dict[str, set] = {}
 """ 口上前提配置数据 """
-_config_talk_premise_sorted: dict[str, tuple[set, tuple[str, ...]]] = {}
-""" 口上前提预排序缓存：cid -> (原始集合引用, 升序元组) """
 _talk_load_listeners: list[Callable[[], object]] = []
 """ 口上配置载入或重载完成后的通用通知回调列表 """
 config_talk_common_data: dict[str, config_def.Talk_Common] = {}
@@ -1579,7 +1577,12 @@ def _sorted_premises(
     """取 cid 预排序的前提序列；若集合被外部替换或改写则回退现排。"""
     raw = table[cid]
     hit = cache.get(cid)
-    if hit is not None and hit[0] is raw and len(hit[1]) == len(raw):
+    if (
+        hit is not None
+        and hit[0] is raw
+        and len(hit[1]) == len(raw)
+        and all(p in raw for p in hit[1])
+    ):
         return hit[1]
     return sorted(raw)
 
@@ -1588,13 +1591,6 @@ def sorted_target_premises(target_cid: str) -> Sequence[str]:
     """返回目标 target_cid 预排序的前提序列。"""
     return _sorted_premises(
         config_target_premise_data, _config_target_premise_sorted, target_cid
-    )
-
-
-def sorted_talk_premises(talk_cid: str) -> Sequence[str]:
-    """返回口上 talk_cid 预排序的前提序列。"""
-    return _sorted_premises(
-        config_talk_premise_data, _config_talk_premise_sorted, talk_cid
     )
 
 
@@ -1627,9 +1623,6 @@ def load_talk() -> None:
         config_talk_premise_data.setdefault(now_tem.cid, set()).update(
             now_tem.premise.split("&")
         )
-    _rebuild_sorted_premises(
-        config_talk_premise_data, _config_talk_premise_sorted
-    )
     for listener in tuple(_talk_load_listeners):
         listener()
 

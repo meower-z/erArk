@@ -227,12 +227,11 @@ def handle_talk_sub(
         talk_premise_set = game_config.config_talk_premise_data[talk_id]
         now_weight, calculated_premise_dict = (
             handle_premise.get_weight_from_premise_dict(
-                game_config.sorted_talk_premises(talk_id),
+                talk_premise_set,
                 character_id,
                 calculated_premise_dict,
                 weight_all_to_1_flag=True,
                 unconscious_pass_flag=unconscious_pass_flag,
-                presorted=True,
             )
         )
         if now_weight:
