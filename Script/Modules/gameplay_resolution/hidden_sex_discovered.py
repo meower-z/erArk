@@ -6,11 +6,13 @@ H中被发现选择结算（hidden_sex_discovered）
 本模块不导入界面模块，仅在结束H分支调用时按需导入 handle_instruct。
 """
 
+import os
+
 from Script.Config import game_config
 from Script.Core import constant, get_text
-from Script.Design import handle_premise, instuct_judege, map_handle
+from Script.Design import handle_premise, instuct_judege
 from Script.Modules.domains import abilities, action_info, activity, flags
-from Script.Modules.domains import identity, npc_constraints
+from Script.Modules.domains import identity, npc_constraints, scene_state
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import instruct_plan_service
 from Script.Modules.gameplay_resolution import modal_hooks
@@ -80,10 +82,10 @@ def _h_target() -> int:
     target_id = activity.target(0)
     if handle_premise.handle_self_is_h(target_id):
         return target_id
-    for chara_id in map_handle.get_chara_now_scene_all_chara_id_list(
-        0, remove_own_character=True
+    for chara_id in scene_state.occupants(
+        os.sep.join(activity.position_tuple(0))
     ):
-        if handle_premise.handle_self_is_h(chara_id):
+        if chara_id != 0 and handle_premise.handle_self_is_h(chara_id):
             activity.set_target(0, chara_id)
             return chara_id
     return target_id

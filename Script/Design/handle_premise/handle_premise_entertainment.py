@@ -1,7 +1,9 @@
 """娱乐相关的前提处理函数"""
 
+import os
+
 from Script.Core import constant_promise
-from Script.Design import game_time, map_handle
+from Script.Design import game_time
 from Script.Design.handle_premise.premise_registry import add_premise
 from Script.Modules.domains import activity, chara_life, scene_state
 
@@ -423,26 +425,19 @@ def handle_scene_someone_entertainment_is_bathhouse_type(
     int -- 权重
     """
 
-    scene_path_str = map_handle.get_map_system_path_str_for_list(
-        activity.position(character_id)
+    occupants = scene_state.occupants(
+        os.sep.join(activity.position_tuple(character_id))
     )
-    # 场景角色数大于1时进行检测
-    if len(scene_state.occupants(scene_path_str)) > 1:
-        # 遍历当前角色列表
-        for chara_id in scene_state.occupants(scene_path_str):
-            # 遍历非自己的角色
-            if chara_id != character_id:
-
-                # 开始判定
-                i = game_time.judge_entertainment_time(character_id)
-                if i:
-                    i -= 1
-                else:
-                    continue
-
-                for cid in {171, 172, 173, 174}:
-                    if chara_life.entertainment_type(chara_id)[i] == cid:
-                        return 1
+    if len(occupants) > 1:
+        i = game_time.judge_entertainment_time(character_id)
+        if not i:
+            return 0
+        i -= 1
+        for chara_id in occupants:
+            if chara_id != character_id and chara_life.entertainment_type(
+                chara_id
+            )[i] in {171, 172, 173, 174}:
+                return 1
 
     return 0
 

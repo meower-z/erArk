@@ -1,5 +1,6 @@
 """随行为时间推进的实时结算：玩家实时数据、角色随时间自动变化的数值、精液流动与吸收、疲劳、休息与睡眠等"""
 
+import os
 import random
 import datetime
 import functools
@@ -35,8 +36,6 @@ _drunk_sex_common = None
 """ drunk_sex_common 模块的延迟导入缓存（规避循环导入，同时消除每角色每轮重复导入的开销） """
 _common_default = None
 """ common_default 模块的延迟导入缓存（同上） """
-_map_handle = None
-""" map_handle 模块的延迟导入缓存（同上） """
 
 # 随时间增长的数值每分钟的基础量，取按段取整的结算在行为快照场景里的实际增长率：按段取整时干员 1~5 分钟的短段
 # 平均只得到公式的一部分，玩家的 5 分钟等待则因每段至少 1 点疲劳而多得
@@ -703,32 +702,17 @@ def settle_sleep_h(character_id: int, true_add_time: int) -> None:
     返回:
         None
     """
-    # 延迟导入并缓存，避免循环导入且不在热路径反复执行导入机制
-    global _map_handle, _drunk_sex_common
-    if _map_handle is None:
-        from Script.Design import map_handle as _map_handle_module
-
-        _map_handle = _map_handle_module
-    map_handle = _map_handle
+    global _drunk_sex_common
     if _drunk_sex_common is None:
         from Script.System.Sex_System import drunk_sex_common as _drunk_module
 
         _drunk_sex_common = _drunk_module
     drunk_sex_common = _drunk_sex_common
 
-    scene_path_str = map_handle.get_map_system_path_str_for_list(
-        activity.position(character_id)
-    )
+    scene_path_str = os.sep.join(activity.position_tuple(character_id))
 
-    # 遍历玩家当前场景内所有睡眠中的NPC
-    for sleeper_id in list(scene_state.occupants(scene_path_str)):
-        # 上一个被吵醒的角色可能已经把玩家赶出了本场景，此时不再继续结算，避免玩家被连续推开多个场景
-        if (
-            map_handle.get_map_system_path_str_for_list(
-                activity.position(character_id)
-            )
-            != scene_path_str
-        ):
+    for sleeper_id in scene_state.occupants(scene_path_str):
+        if os.sep.join(activity.position_tuple(character_id)) != scene_path_str:
             break
         # 跳过玩家和非睡眠角色
         if sleeper_id == 0:
@@ -790,31 +774,23 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
     返回:
         None
     """
-    # 延迟导入并缓存，避免循环导入且不在热路径反复执行导入机制
-    global _common_default, _map_handle
+    global _common_default
     if _common_default is None:
         from Script.Settle import common_default as _common_default_module
-        from Script.Design import map_handle as _map_handle_module
 
         _common_default = _common_default_module
-        _map_handle = _map_handle_module
-    # 时间结算：状态的最终值保留精确值
     base_chara_state_common_settle = functools.partial(
         _common_default.base_chara_state_common_settle, exact=True
     )
-    map_handle = _map_handle
     now_char_ability = abilities.ability(character_id)
-    # 场景内的角色总数（只计算一次，后续判定复用）
     scene_chara_count = len(
-        map_handle.get_chara_now_scene_all_chara_id_list(character_id)
+        scene_state.occupants(
+            os.sep.join(activity.position_tuple(character_id))
+        )
     )
-    # 场景内减去自己和玩家之外的角色数量
     others_count = scene_chara_count - 2
-    # 限制最大加成
     other_chara_count_adjust = min(Fraction(others_count, 10), 2)
-    # 和周围其他人相关的结算（场景角色数>2，等价于 handle_scene_over_two，复用已计算的人数）
     if scene_chara_count > 2:
-        # 群交中增加羞耻和心理快感
         if handle_premise.handle_group_sex_mode_on(
             character_id
         ) and handle_premise.handle_self_is_h(character_id):
@@ -836,12 +812,16 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
                 extra_adjust=other_chara_count_adjust,
                 tenths_add=False,
             )
-        # 需要周围有除了自己和玩家以外的有意识且没睡觉的其他人
-        if handle_premise.handle_scene_others_conscious(character_id):
-            # 自己未穿胸衣和内裤、自己异常2正常时羞耻
-            if handle_premise.handle_not_wear_bra_or_pan(
-                character_id
-            ) and handle_premise.handle_normal_2(character_id):
+        underwear_shame = handle_premise.handle_not_wear_bra_or_pan(
+            character_id
+        ) and handle_premise.handle_normal_2(character_id)
+        hidden_sex_shame = handle_premise.handle_hidden_sex_mode_ge_1(
+            character_id
+        )
+        if (
+            underwear_shame or hidden_sex_shame
+        ) and handle_premise.handle_scene_others_conscious(character_id):
+            if underwear_shame:
                 extra = 0
                 if handle_premise.handle_not_wear_bra(character_id):
                     extra += 1
@@ -856,8 +836,7 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
                     extra_adjust=extra,
                     tenths_add=False,
                 )
-            # 隐奸中增加羞耻和心理快感
-            if handle_premise.handle_hidden_sex_mode_ge_1(character_id):
+            if hidden_sex_shame:
                 hidden_sex_mode = flags.get(character_id, "hidden_sex_mode")
                 extra_add = 4 - hidden_sex_mode + Fraction(others_count, 10)
                 base_chara_state_common_settle(

@@ -7,13 +7,14 @@
 被发现结算与发现行动开始均调用 hidden_sex_discovered.resolve 结算「H中被发现」选择。
 """
 
+import os
 import random
 
 from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import handle_ability, handle_premise, map_handle
 from Script.Modules.domains import abilities, activity, flags, h_state
-from Script.Modules.domains import identity, npc_constraints, scene_state
+from Script.Modules.domains import npc_constraints, scene_state
 from Script.Modules.gameplay_resolution import hidden_sex_discovered, starts
 from Script.Modules.gameplay_resolution.intent import Intent
 
@@ -281,13 +282,11 @@ def update_exhibiionism_sex_mode() -> None:
         else:
             new_mode = 1
     flags.set(0, exhibitionism_sex_mode=new_mode)
-    now_scene_character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        0, remove_own_character=True
-    )
-    for chara_id in now_scene_character_list:
-        target_character_data: identity.Identity = identity.of(chara_id)
-        if flags.get(target_character_data.cid, "exhibitionism_sex_mode") != 0:
-            flags.set(
-                target_character_data.cid, exhibitionism_sex_mode=new_mode
-            )
+    for chara_id in scene_state.occupants(
+        os.sep.join(activity.position_tuple(0))
+    ):
+        if chara_id == 0:
+            continue
+        if flags.get(chara_id, "exhibitionism_sex_mode") != 0:
+            flags.set(chara_id, exhibitionism_sex_mode=new_mode)
             break

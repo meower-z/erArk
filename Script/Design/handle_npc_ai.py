@@ -1,7 +1,9 @@
 """NPC行为AI：行动前的检查、查找并选择目标活动、自动工作或娱乐、打断当前行动的判断"""
 
+import os
 import random
 import datetime
+from collections.abc import Iterator
 from types import FunctionType
 from Script.Core import (
     game_path_config,
@@ -976,6 +978,39 @@ def get_chara_entertainment(character_id: int) -> None:
                 )  # 从列表中去掉该娱乐活动，防止重复
 
 
+def _iter_free_characters(character_id: int) -> Iterator[int]:
+    """按房间升序逐一产出同场景内除自己外可交互的空闲角色 id"""
+    scene_path_str = os.sep.join(activity.position_tuple(character_id))
+    start_time: datetime.datetime | None = None
+    for chara_id in scene_state.occupants(scene_path_str):
+        if chara_id == character_id:
+            continue
+        if flags.get(chara_id, "is_h"):
+            continue
+        if handle_premise.handle_action_move(chara_id):
+            continue
+        if handle_premise.handle_action_sleep(chara_id):
+            continue
+        if handle_premise.handle_hidden_sex_mode_4(chara_id):
+            continue
+        if chara_id == 0 and handle_premise.handle_hidden_sex_mode_3(chara_id):
+            continue
+        if chara_id != 0 and handle_premise.handle_hidden_sex_mode_2(chara_id):
+            continue
+        end_info = action_info.get(chara_id, "interacting_character_end_info")
+        if end_info[0] != -1 and end_info[0] != character_id:
+            if start_time is None:
+                start_time = activity.behavior(character_id).start_time
+            if game_time.judge_date_big_or_small(start_time, end_info[1]) < 0:
+                continue
+        yield chara_id
+
+
+def has_free_character(character_id: int) -> bool:
+    """判断同场景内是否存在除自己外可交互的空闲角色，命中首位即短路返回"""
+    return next(_iter_free_characters(character_id), None) is not None
+
+
 def select_random_free_character(character_id: int) -> int:
     """
     选择在场的一位空闲的随机角色
@@ -984,55 +1019,7 @@ def select_random_free_character(character_id: int) -> int:
     Return arguments:
     int -- 对方的角色id
     """
-    scene_path_str = map_handle.get_map_system_path_str_for_list(
-        activity.position(character_id)
-    )
-    available_characters = []
-    # 遍历所有角色
-    for chara_id in scene_state.occupants(scene_path_str):
-        # 跳过自己
-        if chara_id == character_id:
-            continue
-        now_character_data = identity.of(chara_id)
-        # 跳过H状态
-        if flags.get(now_character_data.cid, "is_h"):
-            continue
-        # 跳过正在移动的
-        if handle_premise.handle_action_move(chara_id):
-            continue
-        # 跳过正在睡觉的
-        if handle_premise.handle_action_sleep(chara_id):
-            continue
-        # 跳过双隐
-        if handle_premise.handle_hidden_sex_mode_4(chara_id):
-            continue
-        # 跳过玩家的男隐
-        if chara_id == 0 and handle_premise.handle_hidden_sex_mode_3(chara_id):
-            continue
-        # 跳过非玩家的女隐
-        if chara_id != 0 and handle_premise.handle_hidden_sex_mode_2(chara_id):
-            continue
-        # 检查是否有人正在对其互动
-        interacting_character_end_info = action_info.get(
-            now_character_data.cid, "interacting_character_end_info"
-        )
-        # 如果有人正在对其互动，且不是自己的话
-        if (
-            interacting_character_end_info[0] != -1
-            and interacting_character_end_info[0] != character_id
-        ):
-            # 检查互动结束时间
-            interacting_character_end_time = interacting_character_end_info[1]
-            # 如果自己的行动开始时间晚于对方的互动结束时间，则跳过
-            if (
-                game_time.judge_date_big_or_small(
-                    activity.behavior(character_id).start_time,
-                    interacting_character_end_time,
-                )
-                < 0
-            ):
-                continue
-        available_characters.append(chara_id)
+    available_characters = list(_iter_free_characters(character_id))
     if not available_characters:
-        return -1  # 无空闲角色
+        return -1
     return random.choice(available_characters)

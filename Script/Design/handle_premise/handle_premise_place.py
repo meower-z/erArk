@@ -1,5 +1,6 @@
 """地点相关的前提处理函数"""
 
+import os
 from types import FunctionType
 from Script.Core import constant, constant_promise, get_text
 from Script.Design import map_handle
@@ -15,6 +16,13 @@ _: FunctionType = get_text._
 
 _handle_hidden_sex_mode_0 = None
 """ handle_hidden_sex_mode_0 前提函数的延迟导入缓存（规避包内循环导入，同时消除高频前提每次调用的导入开销） """
+
+
+def _room_occupants(character_id: int) -> tuple[int, ...]:
+    """零拷贝读取角色当前所在场景的升序角色 id 元组"""
+    return scene_state.occupants(
+        os.sep.join(activity.position_tuple(character_id))
+    )
 
 
 def common_place_judge_by_SceneName(
@@ -175,10 +183,7 @@ def handle_scene_only_two(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    return len(character_list) == 2
+    return len(_room_occupants(character_id)) == 2
 
 
 @add_premise(constant_promise.Premise.SCENE_OVER_TWO)
@@ -190,10 +195,7 @@ def handle_scene_over_two(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    return len(character_list) > 2
+    return len(_room_occupants(character_id)) > 2
 
 
 @add_premise(constant_promise.Premise.SCENE_ONLY_ONE)
@@ -205,10 +207,7 @@ def handle_scene_only_one(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    return len(character_list) == 1
+    return len(_room_occupants(character_id)) == 1
 
 
 @add_premise(constant_promise.Premise.IN_PLAYER_ZONE)
@@ -234,10 +233,7 @@ def handle_scene_over_one(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    return len(character_list) > 1
+    return len(_room_occupants(character_id)) > 1
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_CAN_BE_INTERACT)
@@ -251,10 +247,7 @@ def handle_scene_someone_can_be_interact(character_id: int) -> int:
     """
     from Script.Design import handle_npc_ai
 
-    target_id = handle_npc_ai.select_random_free_character(character_id)
-    if target_id != -1:
-        return 1
-    return 0
+    return 1 if handle_npc_ai.has_free_character(character_id) else 0
 
 
 @add_premise(constant_promise.Premise.MOVE_TO_SAME_TARGET_WITH_PL)
@@ -290,18 +283,12 @@ def handle_scene_someone_is_h(character_id: int) -> int:
     """
     from Script.Design.handle_premise import handle_self_is_h
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于2时进行检测，不再排除自己的跟随和H状态
-    if len(character_list) <= 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) <= 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 遍历非自己且非玩家的角色
+    for chara_id in occupants:
         if chara_id == character_id or chara_id == 0:
             continue
-        # 检测是否在H
         if handle_self_is_h(chara_id):
             return 999
     return 0
@@ -316,7 +303,6 @@ def handle_scene_someone_h_but_not_hidden_sex(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    # 延迟导入并缓存，避免包内循环导入且不在高频前提中反复执行导入机制
     global _handle_hidden_sex_mode_0
     if _handle_hidden_sex_mode_0 is None:
         from Script.Design.handle_premise import (
@@ -324,24 +310,14 @@ def handle_scene_someone_h_but_not_hidden_sex(character_id: int) -> int:
         )
 
         _handle_hidden_sex_mode_0 = _hidden_mode_0_func
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于2时进行检测，不再排除自己的跟随和H状态
-    if len(character_list) <= 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) <= 2:
         return 0
-    character_data_all = identity.table()
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 遍历非自己且非玩家的角色
+    for chara_id in occupants:
         if chara_id != character_id and chara_id != 0:
-            other_character_data: identity.Identity = character_data_all[
+            if flags.get(chara_id, "is_h") and _handle_hidden_sex_mode_0(
                 chara_id
-            ]
-            # 检测是否在非隐奸H
-            if flags.get(
-                other_character_data.cid, "is_h"
-            ) and _handle_hidden_sex_mode_0(chara_id):
+            ):
                 return 999
     return 0
 
@@ -359,15 +335,10 @@ def handle_scene_someone_no_fall(character_id: int) -> int:
         handle_self_not_fall,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_self_not_fall(chara_id):
@@ -388,15 +359,10 @@ def handle_scene_someone_hp_1(character_id: int) -> int:
         handle_self_exhausted,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_self_exhausted(chara_id):
@@ -417,15 +383,10 @@ def handle_scene_someone_unconscious(character_id: int) -> int:
         handle_unconscious_flag_ge_1,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_unconscious_flag_ge_1(chara_id):
@@ -444,15 +405,10 @@ def handle_scene_someone_sleeping(character_id: int) -> int:
     """
     from Script.Design.handle_premise import handle_action_sleep
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家，只判断NPC是否在睡觉
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_action_sleep(chara_id):
@@ -473,15 +429,10 @@ def handle_scene_someone_not_unconscious(character_id: int) -> int:
         handle_unconscious_flag_0,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_unconscious_flag_0(chara_id):
@@ -503,15 +454,10 @@ def handle_place_someone_not_in_hidden_and_conscious(character_id: int) -> int:
         handle_hidden_sex_mode_0,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_hidden_sex_mode_0(chara_id) and handle_unconscious_flag_0(
@@ -534,15 +480,10 @@ def handle_scene_all_unconscious(character_id: int) -> int:
         handle_unconscious_flag_0,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_unconscious_flag_0(chara_id):
@@ -564,15 +505,10 @@ def handle_scene_all_unconscious_or_sleep(character_id: int) -> int:
         handle_unconscious_flag_ge_1,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_unconscious_flag_ge_1(chara_id):
@@ -597,20 +533,12 @@ def handle_scene_all_others_unconscious_or_sleep(character_id: int) -> int:
         handle_unconscious_flag_ge_1,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过自己、交互对象、玩家
-        if (
-            chara_id == character_id
-            or chara_id == activity.target(character_id)
-            or chara_id == 0
-        ):
+    target_id = activity.target(character_id)
+    for chara_id in occupants:
+        if chara_id == character_id or chara_id == target_id or chara_id == 0:
             continue
         if handle_unconscious_flag_ge_1(chara_id):
             continue
@@ -634,20 +562,12 @@ def handle_scene_others_conscious(character_id: int) -> int:
         handle_unconscious_flag_0,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过自己、交互对象、玩家
-        if (
-            chara_id == character_id
-            or chara_id == activity.target(character_id)
-            or chara_id == 0
-        ):
+    target_id = activity.target(character_id)
+    for chara_id in occupants:
+        if chara_id == character_id or chara_id == target_id or chara_id == 0:
             continue
         if handle_unconscious_flag_0(chara_id) and not handle_action_sleep(
             chara_id
@@ -665,18 +585,12 @@ def handle_scene_someone_is_masturebate(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过自己、玩家
+    for chara_id in occupants:
         if chara_id == character_id or chara_id == 0:
             continue
-        # 检测是否在自慰
         if (
             activity.behavior(chara_id).behavior_id
             == constant.Behavior.MASTUREBATE
@@ -694,20 +608,11 @@ def handle_place_have_assistant(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
-        if chara_id == 0:
-            continue
-        if chara_id == relations.assistant_character_id(0):
-            return 1
-    return 0
+    assistant_id = relations.assistant_character_id(0)
+    return 1 if assistant_id != 0 and assistant_id in occupants else 0
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_FALL_LE_1)
@@ -724,15 +629,10 @@ def handle_scene_someone_fall_le_1(character_id: int) -> int:
         handle_self_fall_1,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_self_not_fall(chara_id) or handle_self_fall_1(chara_id):
@@ -754,15 +654,10 @@ def handle_scene_all_fall_ge_2(character_id: int) -> int:
         handle_self_fall_1,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_self_not_fall(chara_id) or handle_self_fall_1(chara_id):
@@ -783,15 +678,10 @@ def handle_scene_all_not_tired(character_id: int) -> int:
         handle_self_exhausted,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_self_exhausted(chara_id):
@@ -810,15 +700,10 @@ def handle_scene_all_not_h(character_id: int) -> int:
     """
     from Script.Design.handle_premise import handle_self_is_h
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_self_is_h(chara_id):
@@ -837,23 +722,17 @@ def handle_scene_have_multi_masturebate_to_pl_chara(character_id: int) -> int:
     """
     from Script.Design.handle_premise import handle_masturebate_to_pl_flag_1
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
     count = 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
-        # 如果是自慰逆推玩家的角色，计数加一
         if handle_masturebate_to_pl_flag_1(chara_id):
             count += 1
-    if count >= 2:
-        return 1
+            if count >= 2:
+                return 1
     return 0
 
 
@@ -870,9 +749,7 @@ def handle_student_not_study_in_classroom(character_id: int) -> int:
     """
     from Script.System.Education_System import class_ai
 
-    now_scene_str = map_handle.get_map_system_path_str_for_list(
-        activity.position(character_id)
-    )
+    now_scene_str = os.sep.join(activity.position_tuple(character_id))
     if now_scene_str not in constant.scene_data:
         return 0
     for other_id in scene_state.occupants(now_scene_str):
@@ -900,15 +777,10 @@ def handle_scene_someone_not_massage_therapist(character_id: int) -> int:
         handle_work_is_massage_therapist,
     )
 
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    # 场景角色数大于等于2时进行检测
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家
+    for chara_id in occupants:
         if chara_id == 0:
             continue
         if handle_work_is_massage_therapist(chara_id):
@@ -4593,20 +4465,16 @@ def handle_move_to_someone_masturebate(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    if (
-        activity.behavior(character_id).move_target
-        == activity.position(character_id)
-        and len(scene_state.occupants(now_scene_str)) >= 2
+    if activity.behavior(character_id).move_target == activity.position(
+        character_id
     ):
-        # 遍历当前角色列表
-        for chara_id in scene_state.occupants(now_scene_str):
-            # 遍历非自己且非玩家的角色
-            if chara_id != character_id and chara_id != 0:
-                # 检测是否在自慰
+        occupants = _room_occupants(character_id)
+        if len(occupants) >= 2:
+            for chara_id in occupants:
                 if (
-                    activity.behavior(chara_id).behavior_id
+                    chara_id != character_id
+                    and chara_id != 0
+                    and activity.behavior(chara_id).behavior_id
                     == constant.Behavior.MASTUREBATE
                 ):
                     return 1
@@ -4650,14 +4518,10 @@ def handle_scene_someone_wear_pan(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家自己
+    for chara_id in occupants:
         if chara_id == 0 or chara_id == character_id:
             continue
         if len(wardrobe.of(chara_id).cloth_wear[9]):
@@ -4674,14 +4538,10 @@ def handle_scene_someone_wear_socks(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    if len(character_list) < 2:
+    occupants = _room_occupants(character_id)
+    if len(occupants) < 2:
         return 0
-    # 遍历当前角色列表
-    for chara_id in character_list:
-        # 跳过玩家自己
+    for chara_id in occupants:
         if chara_id == 0 or chara_id == character_id:
             continue
         if len(wardrobe.of(chara_id).cloth_wear[10]):
