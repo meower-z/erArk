@@ -13,7 +13,7 @@ import contextlib
 from collections.abc import Callable, Collection, Iterator, Mapping
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.gameplay_resolution import working
 
 _MISSING = object()
@@ -98,12 +98,30 @@ class CharaKey[T]:
 
     def set_item(self, cid: int, item: Any, value: Any) -> None:
         """
-        把角色这项数据（表或列表）里的一项换成 value。整值经 set 写回当前缓冲区
+        把角色这项数据（表或列表）里的一项换成 value。
+        对 int_table 映射走持久化局部更新，其余类型整值经 set 写回当前缓冲区
         Keyword arguments:
         cid -- 角色id
         item -- 表的键或列表的下标
         value -- 这一项的新值
         """
+        if self.encode is int_table:
+            if not isinstance(item, int) or isinstance(item, bool):
+                raise TypeError(
+                    f"{self.key} requires int key, got {type(item).__name__}"
+                )
+            stored = cast(
+                Mapping[str, core.JSON], working.get(str(cid), self.key)
+            )
+            key = str(item)
+            if key in stored and working.same(stored[key], value):
+                return
+            working.put(
+                str(cid),
+                self.key,
+                kernel_state.map_set(stored, key, cast(core.JSON, value)),
+            )
+            return
         table: Any = self(cid)
         table[item] = value
         self.set(cid, table)
@@ -186,13 +204,18 @@ def lift(loaded_dict: dict[str, Any]) -> None:
 
 def int_table(table: Mapping[int, Any]) -> core.JSON:
     """
-    把 int 键的表换成存下的 str 键 dict
+    把 int 键的表换成存下的 str 键持久化映射
     Keyword arguments:
     table -- int 键的表
     Return arguments:
-    JSON -- str 键的 dict
+    JSON -- str 键的已校验持久化映射
     """
-    return {str(k): v for k, v in table.items()}
+    if not table:
+        return kernel_state.EMPTY_DATA
+    batch = kernel_state.MapBatch()
+    for k, v in table.items():
+        batch[str(k)] = cast(core.JSON, v)
+    return batch.finish()
 
 
 def int_table_of(stored: core.JSON) -> dict[int, Any]:

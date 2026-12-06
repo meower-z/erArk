@@ -282,7 +282,7 @@ class Borrow_Book_Panel:
 
             # 如果已借该书，则显示还书按钮
             button_draw_flag = True
-            if library.holders()[book_cid] == 0:
+            if library.holder(book_cid) == 0:
                 borrow_buttin_text = _("[归还]")
             # 未借该书，则显示借书按钮
             else:

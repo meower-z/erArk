@@ -360,7 +360,7 @@ class RosterTab:
 
     def _draw_relation(self, character_id: int) -> None:
         """绘制单个干员的好感、信赖、催眠深度、陷落与当前位置。"""
-        favor = relations.favorability(character_id).get(0, 0)
+        favor = relations.favor(character_id, 0)
         trust = relations.trust(character_id)
         degree = hypnosis.degree(character_id)
         fall_name, fall_color = svc.fall_label(character_id)

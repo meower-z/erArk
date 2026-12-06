@@ -45,7 +45,7 @@ def _base(cid: int, index: Any, value: int) -> bool:
         if index == key:
             setter(cid, **{field: value})
     if index == 17:
-        relations.favorability.set_item(cid, 0, value)
+        relations.set_favor(cid, 0, value)
     elif index == 18:
         relations.trust.set(cid, value)
     elif index == 20:

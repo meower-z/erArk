@@ -242,7 +242,7 @@ def choices(
         },
         "first_records": first_record.carry_for_new_round(identity.table(), st),
         "fallen_social": {
-            str(cid): (relations.trust(cid), relations.favorability(cid)[0])
+            str(cid): (relations.trust(cid), relations.favor(cid, 0))
             for cid in fallen_ids
         },
         "carried": playthrough.carry_for_new_round(st),

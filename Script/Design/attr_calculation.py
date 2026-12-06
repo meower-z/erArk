@@ -748,7 +748,7 @@ def judge_require(
                 reason += f"{game_config.config_experience[judge_type_id].name}>={judge_value}  "
                 break
         elif judge_type == "F":
-            if relations.favorability(character_id)[0] < judge_value:
+            if relations.favor(character_id, 0) < judge_value:
                 judge = 0
                 reason += _("好感度>={0}  ").format(judge_value)
                 break

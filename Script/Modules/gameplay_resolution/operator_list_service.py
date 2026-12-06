@@ -97,7 +97,7 @@ def _fixed_sorts() -> dict[str, Callable[[int], num.Num | float]]:
     return {
         _("无"): lambda cid: 0,
         _("默认ID"): lambda cid: cid,
-        _("好感"): lambda cid: relations.favorability(cid).get(0, 0),
+        _("好感"): relations.favor,
         _("信赖"): relations.trust,
         _("体力"): lambda cid: needs.of(cid)["hit"],
         _("最大体力"): lambda cid: needs.of(cid)["hit_max"],

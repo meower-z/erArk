@@ -47,7 +47,7 @@ def check_upgrade_requirements(
             if abilities.experience(character_id)[need_type_id] < need_value:
                 return False, {}
         elif need_type == "F":
-            if relations.favorability(character_id)[0] < need_value:
+            if relations.favor(character_id, 0) < need_value:
                 return False, {}
         elif need_type == "X":
             if relations.trust(character_id) < need_value:

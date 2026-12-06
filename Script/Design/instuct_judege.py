@@ -90,7 +90,7 @@ def calculation_instuct_judege(
 
     # 好感判定#
     __, judge_favorability = attr_calculation.get_favorability_level(
-        relations.favorability(target_character_id)[0]
+        relations.favor(target_character_id, 0)
     )
     calculation_text += _("好感修正(") + str(judge_favorability) + ")"
     judge += judge_favorability

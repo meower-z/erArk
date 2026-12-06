@@ -162,7 +162,7 @@ def evaluate_art_unlock_condition(cid: int) -> ArtConditionProgress | None:
     if tid == 304:
         max_fav, max_trust = 0, 0
         for chara_id in roster.active():
-            fav = relations.favorability(chara_id)[0]
+            fav = relations.favor(chara_id, 0)
             if fav > max_fav:
                 max_fav = int(fav)
             trust_val = relations.trust(chara_id)
@@ -175,14 +175,14 @@ def evaluate_art_unlock_condition(cid: int) -> ArtConditionProgress | None:
         total_fav, fall_count = 0, 0
         for chara_id in roster.active():
             fall_count += int(_has_any_talent(chara_id, FALL_TALENT_IDS))
-            total_fav += int(relations.favorability(chara_id)[0])
+            total_fav += int(relations.favor(chara_id, 0))
         return _progress(
             "total_favorability_fall", req1, total_fav, req2, fall_count
         )
     if tid == 306:
         total_fav, deep_fall = 0, 0
         for chara_id in roster.active():
-            total_fav += int(relations.favorability(chara_id)[0])
+            total_fav += int(relations.favor(chara_id, 0))
             deep_fall += int(_has_any_talent(chara_id, DEEP_FALL_TALENT_IDS))
         return _progress(
             "total_favorability_deep_fall", req1, total_fav, req2, deep_fall

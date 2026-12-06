@@ -529,7 +529,7 @@ def handle_comprehensive_value_premise(
                 final_character_data.cid
             ).get(type_son_id, 0)
         else:
-            final_value = relations.favorability(final_character_data.cid)[0]
+            final_value = relations.favor(final_character_data.cid, 0)
     elif premise_all_value_list[1][0] == "X":
         final_value = relations.trust(final_character_data.cid)
     elif premise_all_value_list[1][0] == "D":

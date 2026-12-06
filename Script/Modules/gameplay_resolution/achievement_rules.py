@@ -139,7 +139,7 @@ def settle_chara_assistant() -> list[int]:
             flag_132 = 0
     flag_136 = 0
     if (
-        relations.favorability(assistant_chara_id)[0]
+        relations.favor(assistant_chara_id, 0)
         >= game_config.config_favorability_level[8].Favorability_point
         and relations.trust(assistant_chara_id)
         >= game_config.config_trust_level[8].Trust_point

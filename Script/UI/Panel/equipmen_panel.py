@@ -220,9 +220,9 @@ class Equipment_Maintain_Panel:
                 return_list.append(button_draw.return_text)
 
                 # 如果没有该键，则创建一个，并置为0
-                if cid not in maintenance.settings():
+                if not maintenance.has_setting(cid):
                     maintenance.set_setting(cid, 0)
-                now_setting_flag = maintenance.settings()[cid]  # 当前设置的值
+                now_setting_flag = maintenance.setting(cid, 0)  # 当前设置的值
                 option_len = len(
                     game_config.config_equipment_maintain_setting_option[cid]
                 )  # 选项的长度
@@ -243,7 +243,7 @@ class Equipment_Maintain_Panel:
                 return_list.append(button_draw.return_text)
 
                 # 部分选项有额外的手动选择按钮
-                if cid == 2 and maintenance.settings()[cid] == 1:
+                if cid == 2 and maintenance.setting(cid, 0) == 1:
                     now_len = len(physical_exam.ids(physical_exam.CHOSEN))
                     button_text = _("[调整干员名单]({0}人)").format(now_len)
                     button_len = max(len(button_text) * 2, 20)
@@ -281,7 +281,7 @@ class Equipment_Maintain_Panel:
 
     def change_setting(self, cid: int, option_len: int) -> None:
         """修改设置"""
-        now_value = maintenance.settings()[cid]
+        now_value = maintenance.setting(cid, 0)
         maintenance.set_setting(
             cid, now_value + 1 if now_value < option_len - 1 else 0
         )

@@ -1057,12 +1057,14 @@ def handle_comprehensive_value_effect(
         # 好感
         elif attribute_name == "favorability":
             operation_func = operation_mapping[operation]
-            with relations.favorability.editing(
-                final_character_id
-            ) as favorability:
-                favorability[0] = operation_func(
-                    favorability[0], int(effect_all_value_list[3])
-                )
+            relations.set_favor(
+                final_character_id,
+                0,
+                operation_func(
+                    relations.favor(final_character_id, 0),
+                    int(effect_all_value_list[3]),
+                ),
+            )
         # 信赖
         elif attribute_name == "trust":
             operation_func = operation_mapping[operation]

@@ -163,9 +163,7 @@ def inherit_npcs(inherit: Mapping[str, core.JSON], fallen_ids: set[int]) -> str:
             now_rate = _rate(inherit, 4)
             trust, favorability = social[str(now_id)]
             relations.trust.set(now_id, int(trust * now_rate / 100))
-            relations.favorability.set_item(
-                now_id, 0, int(favorability * now_rate / 100)
-            )
+            relations.set_favor(now_id, 0, int(favorability * now_rate / 100))
             text += _done(
                 now_rate,
                 _("干员好感与信任继承完毕，共继承了{rate}%的好感与信任\n"),
