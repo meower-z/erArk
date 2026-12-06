@@ -69,13 +69,13 @@ class TkNarrativePagingTest(SlowTestCase):
             holds, spans = [], []
             while wait_for(s, "hold_page", "awaiting_backend") == "hold_page":
                 last = shows(s, f"line {count - 1}\n")
-                holds.append((len(s.front.renderer.cmd_tag_map), last))
+                holds.append((len(s.front.renderer.button_spans()), last))
                 spans.append(end(s) - unread_top(s))
                 turn(s)
             self.assertEqual(holds, [(0, False), (0, False), (0, True)])
             self.assertTrue(all(fill - row < n <= fill for n in spans[:2]))
             self.assertLessEqual(spans[2], fill)
-            self.assertEqual(len(s.front.renderer.cmd_tag_map), 600)
+            self.assertEqual(len(s.front.renderer.button_spans()), 600)
             self.assertEqual(s.front.attention.seq, 3)
             s.click_button("599")
             self.assertEqual(s.answer(), SubmitChoice(1, 1, "599", "button"))
@@ -95,7 +95,7 @@ class TkNarrativePagingTest(SlowTestCase):
             ids = tuple(str(n) for n in range(400))
             now = AttentionProjection(3, "awaiting_backend", "choose", 1, ids)
             self.assertEqual(s.front.attention, now)
-            self.assertEqual(len(s.front.renderer.cmd_tag_map), 400)
+            self.assertEqual(len(s.front.renderer.button_spans()), 400)
         self.assertTrue(s.closed())
 
     def test_oversized_line_and_tall_image_step_by_the_budget(self) -> None:

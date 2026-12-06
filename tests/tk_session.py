@@ -200,8 +200,10 @@ class _Session:
         self.root.update()
 
     def click_button(self, command_id: str) -> None:
-        tag = self.front.renderer.cmd_tag_map[command_id]
-        box = self.text.bbox(self.text.tag_ranges(tag)[0])
+        span = self.front.renderer.button_span(command_id)
+        if span is None:
+            raise LookupError(f"button {command_id} not found")
+        box = self.text.bbox(span[0])
         if box is None:
             raise LookupError(f"button {command_id} is off screen")
         for sequence in ("<Motion>", "<ButtonPress-1>", "<ButtonRelease-1>"):
