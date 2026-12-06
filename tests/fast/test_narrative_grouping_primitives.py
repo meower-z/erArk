@@ -3,7 +3,7 @@
 ======================================
 - NarrativeGroupingTest：验证 story_group 顺序保持、空分组无操作、嵌套、flush_open_group、
   flush_before_prompt、emit_summary 刷出、defer_milestones 内外嵌套、SessionCancelled 丢弃与普通异常刷出。
-- DrainGroupLiveAiTest：验证 callbacks.use_text_ai 在流式或提示开启时惰性排空分组前序片段，
+- LiveAiGroupFlowTest：验证 callbacks.use_text_ai 在打开的分组中流式输出时预览前序分组内容并闭合为单个完整剧情包，
   在未即时输出时保留原子 StoryPacket。
 """
 
@@ -23,10 +23,10 @@ from Script.Modules.gameplay_resolution import (
 from Script.Modules.tk_ui import callbacks, narrative_callbacks
 from Script.Protocol import (
     BackendEvent,
-    NarrativeChunk,
     NarrativeOp,
     ScriptedUiPort,
     StoryPacket,
+    StoryPreview,
     TextOp,
     default_first_option,
 )
@@ -40,7 +40,6 @@ from Script.Protocol.narrative_payloads import (
     StoryPayload,
 )
 from Script.Protocol.narrative_payloads import SummaryPayload, Text
-from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
 
 PROMPT = ChoicePrompt("probe_modal", (ChoiceOption("ok", "确定"),), "确认操作")
@@ -50,11 +49,6 @@ PROMPT = ChoicePrompt("probe_modal", (ChoiceOption("ok", "确定"),), "确认操
 def ops_text(ops: tuple[NarrativeOp, ...]) -> str:
     """按顺序拼接叙事指令序列中全部 TextOp 的文本。"""
     return "".join(op.text for op in ops if isinstance(op, TextOp))
-
-
-def emit_normal_draw(self: draw.NormalDraw) -> None:
-    """将 NormalDraw 输出转入 io_init.era_print 供协议端口记录。"""
-    io_init.era_print(self.text, self.style, self.tooltip)
 
 
 class NarrativeGroupingTest(FastTestCase):
@@ -271,7 +265,6 @@ class NarrativeGroupingTest(FastTestCase):
                     narrative_hooks.emit_milestone(milestone)
                     raise SessionCancelled("cancel")
         self.assertEqual(self.events, [])
-        self.assertEqual(narrative_hooks.drain_group(), ())
 
         with self.assertRaises(RuntimeError):
             with narrative_hooks.story_group():
@@ -299,8 +292,8 @@ class NarrativeGroupingTest(FastTestCase):
         )
 
 
-class DrainGroupLiveAiTest(FastTestCase):
-    """drain_group 与 callbacks.use_text_ai 惰性衔接测试。"""
+class LiveAiGroupFlowTest(FastTestCase):
+    """开放分组中文本AI流式预览与原子闭合测试。"""
 
     def setUp(self) -> None:
         """配置玩家、干员、端口、桥接回调与文本AI默认开关。"""
@@ -311,13 +304,23 @@ class DrainGroupLiveAiTest(FastTestCase):
         activity.set_target(0, 1)
         activity.set_target(1, 0)
         self.port = ScriptedUiPort(default_first_option(), session_id="s")
+        self.recorded_stories: list[StoryPayload] = []
         self.enterContext(mock.patch.object(io_init, "_port", self.port))
         self.enterContext(
-            mock.patch.object(draw.NormalDraw, "draw", emit_normal_draw)
+            mock.patch.object(
+                narrative_hooks,
+                "_stories",
+                [
+                    narrative_callbacks.publish_story,
+                    self.recorded_stories.append,
+                ],
+            )
         )
         self.enterContext(
             mock.patch.object(
-                narrative_hooks, "_stories", [narrative_callbacks.publish_story]
+                narrative_hooks,
+                "_previews",
+                [narrative_callbacks.publish_preview],
             )
         )
         self.enterContext(
@@ -363,10 +366,10 @@ class DrainGroupLiveAiTest(FastTestCase):
         self.port.flush()
         return list(self.port.events)
 
-    def test_streaming_ai_drains_group_before_prefix_without_duplication(
+    def test_streaming_ai_inside_open_group_previews_and_closes_once(
         self,
     ) -> None:
-        """验证流式文本AI触发 flush_prefix 时惰性排空分组前序片段，按序输出且退出分组时不重复。"""
+        """验证流式文本AI在打开的分组中即时预览前序分组内容与正文，并闭合为单个完整剧情包。"""
 
         def fake_stream(
             cid: int,
@@ -397,10 +400,13 @@ class DrainGroupLiveAiTest(FastTestCase):
                 common_behavior_id="p_orgasm_small",
             )
         evs = self.events()
-        self.assertFalse(any(isinstance(ev, StoryPacket) for ev in evs))
-        full = "".join(
-            ops_text(ev.ops) for ev in evs if isinstance(ev, NarrativeChunk)
-        )
+        previews = [ev for ev in evs if isinstance(ev, StoryPreview)]
+        packets = [ev for ev in evs if isinstance(ev, StoryPacket)]
+        self.assertGreaterEqual(len(previews), 1)
+        self.assertEqual(len(packets), 1)
+        self.assertTrue(packets[0].previewed)
+        self.assertEqual(len(self.recorded_stories), 1)
+        full = ops_text(packets[0].ops)
         self.assertEqual(full.count("在阿米娅体内射精"), 1)
         self.assertLess(full.index("在阿米娅体内射精"), full.index("博士射精"))
         self.assertLess(full.index("博士射精"), full.index("流式正文。"))

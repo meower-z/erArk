@@ -7,7 +7,7 @@
 本模块不直接导入界面、Tk 或输入输出模块。
 未登记回调时，emit_delta、emit_image、clear_buttons、switch_panel 与 choose_route_leg 不执行操作。
 未登记回调时，hidden_sex_show_non_h 返回 False。
-未登记回调时，apply_text_ai 原样返回传入文本。
+未登记回调时，apply_text_ai 原样返回包含传入富文本片段的单元素元组。
 未在 modal_hooks 登记选择处理函数时，emit_confirm 抛出 RuntimeError。
 """
 
@@ -15,11 +15,11 @@ from collections.abc import Callable
 from typing import Protocol, Unpack
 
 from Script.Core import get_text
-from Script.Modules.gameplay_resolution import modal_hooks
+from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
 from Script.Protocol.delta_events import DeltaEntry
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.narrative_events import EventFacts
-from Script.Protocol.narrative_payloads import Piece
+from Script.Protocol.narrative_payloads import Piece, RichText
 from Script.Protocol.ports import Delta
 
 _ = get_text._
@@ -35,23 +35,19 @@ class TextAi(Protocol):
         self,
         character_id: int,
         behavior_id: str,
-        original_text: str,
+        original: RichText,
         *,
         translator: bool,
-        prefix: tuple[Piece, ...] = (),
-        base_style: str = "standard",
-    ) -> str | None:
+    ) -> tuple[Piece, ...]:
         """
-        接收对话文本与上下文标识，返回处理后的显示文本，已自行即时输出时返回 None。
+        改写传入的富文本片段，返回在回调流式输出之后仍需追加到当前剧情的片段元组。
         Keyword arguments:
         character_id -- int，角色编号
         behavior_id -- str，行为编号
-        original_text -- str，待处理的原始文本
+        original -- RichText，待处理的原始富文本片段（自带基础样式）
         translator -- bool，为真时以翻译模式处理，为假时以生成模式处理
-        prefix -- tuple[Piece, ...]，即时输出前需先刷出的前置叙事片段元组，默认为空
-        base_style -- str，正文与流式输出使用的基础样式名，默认为 "standard"
         Return arguments:
-        str | None -- 处理后的显示文本；回调已直接完成输出时返回 None
+        tuple[Piece, ...] -- 仍需并入当前剧情的叙事片段元组
         """
 
 
@@ -248,39 +244,30 @@ def on_text_ai(fn: TextAi) -> TextAi:
 def apply_text_ai(
     character_id: int,
     behavior_id: str,
-    original_text: str,
+    original: RichText,
     *,
     translator: bool = False,
-    prefix: tuple[Piece, ...] = (),
-    base_style: str = "standard",
-) -> str | None:
+) -> tuple[Piece, ...]:
     """
-    按登记顺序依次调用已登记的文本AI处理回调，每个回调接收前一个回调的返回值；
-    若任一回调返回 None，表示已直接完成即时输出并立即返回 None。未登记回调时原样返回 original_text。
+    在 narrative_hooks.story_group 作用域内调用最后登记的文本AI处理回调，
+    返回流式输出后仍需追加的叙事片段；未登记回调时返回 (original,)。
     Keyword arguments:
     character_id -- int，角色编号
     behavior_id -- str，行为编号
-    original_text -- str，待处理的原始文本
+    original -- RichText，待处理的原始富文本片段
     translator -- bool，为真时以翻译模式处理，默认为 False
-    prefix -- tuple[Piece, ...]，即时输出前需先刷出的前置叙事片段元组，默认为空
-    base_style -- str，正文与流式输出使用的基础样式名，默认为 "standard"
     Return arguments:
-    str | None -- 最后一个回调的返回值或提前中止时的 None，未登记回调时返回 original_text
+    tuple[Piece, ...] -- 最后登记回调返回的片段元组，未登记回调时为 (original,)
     """
-    text = original_text
-    for fn in _text_ais:
-        result = fn(
+    if not _text_ais:
+        return (original,)
+    with narrative_hooks.story_group():
+        return _text_ais[-1](
             character_id,
             behavior_id,
-            text,
+            original,
             translator=translator,
-            prefix=prefix,
-            base_style=base_style,
         )
-        if result is None:
-            return None
-        text = result
-    return text
 
 
 def on_route_leg(fn: RouteLeg) -> RouteLeg:

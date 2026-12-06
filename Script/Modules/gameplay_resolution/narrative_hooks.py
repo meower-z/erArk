@@ -6,7 +6,7 @@
 story_group 将同一事件的多次发出按到达顺序合并为单个 StoryPayload；
 stream_story 将打开的分组转为实时预览并把增量分段即时交给预览回调，分组结束时仍向剧情回调派发完整载荷；
 defer_milestones 与 emit_milestone 将成就等里程碑延后到主事件之后发出；
-flush_open_group、flush_before_prompt 与 drain_group 供摘要、模态提问与文本AI衔接刷出。
+flush_open_group 与 flush_before_prompt 供摘要与模态提问前刷出。
 """
 
 from collections.abc import Callable, Generator
@@ -192,23 +192,6 @@ def flush_before_prompt() -> None:
             _deferred.clear()
             for payload in pending:
                 _dispatch_story(payload)
-
-
-def drain_group() -> tuple[Piece, ...]:
-    """
-    按发出顺序取出并清空当前打开的叙事分组片段；未分组或缓冲为空时返回空元组。
-    若当前分组已进入实时预览，则先按常规闭合当前实时故事并返回空元组，避免重打已预览内容或破坏闭合校验。
-    Return arguments:
-    tuple[Piece, ...] -- 已累积且尚未预览的叙事片段元组
-    """
-    if _group is None or not _group.runs:
-        return ()
-    if _group.live:
-        flush_open_group()
-        return ()
-    pieces = tuple(piece for _, run in _group.runs for piece in run)
-    _group.runs.clear()
-    return pieces
 
 
 def on_summary(fn: Summary) -> Summary:

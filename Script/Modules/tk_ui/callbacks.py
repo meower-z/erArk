@@ -22,11 +22,15 @@ from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Modules.save_load import reset, style_hooks
 from Script.Modules.tk_ui import (
     choice_prompts,
-    narrative_callbacks,
     player_pick,
 )
 from Script.Protocol.modal_prompts import ChoicePrompt
-from Script.Protocol.narrative_payloads import Piece, RichText, Text
+from Script.Protocol.narrative_payloads import (
+    Piece,
+    RichText,
+    StoryPayload,
+    Text,
+)
 from Script.UI.Moudle import draw, view
 
 
@@ -145,72 +149,44 @@ def draw_confirm(prompt: ChoicePrompt) -> str:
 def use_text_ai(
     character_id: int,
     behavior_id: str,
-    original_text: str,
+    original: RichText,
     *,
     translator: bool,
-    prefix: tuple[Piece, ...] = (),
-    base_style: str = "standard",
-) -> str | None:
+) -> tuple[Piece, ...]:
     """
     每次调用构造 chat_ai_panel.DrawOutput，并与参数转发给 handle_chat_ai.judge_use_text_ai。
     在调用时按需导入两模块，避免启动时加载两个客户端库或在配置就绪前读取文本宽度。
-    若输出对象在调用期间已向叙事通道直接输出，则在首次输出前刷出前置片段并在结束后补齐正文或原文本，返回 None。
+    未流式输出正文时返回封装后的富文本片段元组；已流式输出时按设置流式追加原文本并返回空元组。
     Keyword arguments:
     character_id -- int，角色编号
     behavior_id -- str，行为编号
-    original_text -- str，待处理的文本
+    original -- RichText，待处理的原始富文本片段（携带基础样式）
     translator -- bool，为真时以翻译模式处理，为假时以生成模式处理
-    prefix -- tuple[Piece, ...]，首次即时输出前需先刷出的前置叙事片段元组，默认为空
-    base_style -- str，正文与流式输出使用的基础样式名，默认为 "standard"
     Return arguments:
-    str | None -- 未直接输出时返回 judge_use_text_ai 的最终文本，已直接输出时返回 None
+    tuple[Piece, ...] -- 仍需并入当前剧情的片段元组；已流式输出或结果为空时返回空元组
     """
     from Script.Design import handle_chat_ai
     from Script.UI.Panel import chat_ai_panel
 
-    def flush_prefix() -> None:
-        """首次即时输出前将分组内前序片段与前置片段刷出到叙事通道，末尾非换行文本时补一个换行。"""
-        combined = (*narrative_hooks.drain_group(), *prefix)
-        if not combined:
-            return
-        last = combined[-1]
-        pieces = (
-            combined
-            if isinstance(last, Text) and last.text.endswith("\n")
-            else (*combined, Text("\n"))
-        )
-        narrative_callbacks.emit_narrative_pieces(pieces)
-
-    output = chat_ai_panel.DrawOutput(
-        base_style=base_style, on_first_output=flush_prefix
-    )
+    output = chat_ai_panel.DrawOutput(base_style=original.base_style)
     result = handle_chat_ai.judge_use_text_ai(
         character_id,
         behavior_id,
-        original_text,
+        original.text,
         output,
         translator=translator,
     )
-    if not output.emitted:
-        return result
-    if output.streamed:
-        if (
-            normal_config.ai_setting.ai_chat_setting.get(4, 1) == 0
-            and original_text
-        ):
-            narrative_callbacks.emit_narrative_pieces(
-                (
-                    Text("\n(原文本)"),
-                    RichText(original_text, base_style=base_style),
-                    Text("\n"),
-                )
-            )
-        return None
-    if result:
-        narrative_callbacks.emit_narrative_pieces(
-            (Text("\n"), RichText(result, base_style=base_style))
+    if not output.streamed:
+        return (
+            (RichText(result, base_style=original.base_style),)
+            if result
+            else ()
         )
-    return None
+    if normal_config.ai_setting.ai_chat_setting.get(4, 1) == 0:
+        narrative_hooks.stream_story(
+            StoryPayload(story=(Text("\n(原文本)"), original, Text("\n")))
+        )
+    return ()
 
 
 @choice_prompts.renderer(ejaculation_service.ENDURE_PROMPT_ID)

@@ -1,7 +1,7 @@
 """
 对话文本AI回调测试
 ==================
-- TextAiHookTest：文本AI回调的登记、串行调用顺序与未登记透传行为。
+- TextAiHookTest：文本AI回调的登记、后登记覆盖与未登记透传行为。
 - TalkTextAiTest：handle_talk_draw 各语言与开关分支及 must_show_talk_check 经由回调处理文本，结果进剧情载荷。
 - TkTextAiCallbackTest：Tk 回调参数转发与启动阶段按需导入 handle_chat_ai。
 - BackendIsolationTest：屏蔽界面与结算模块时在开启文本AI与翻译的条件下运行对话绘制。
@@ -20,9 +20,18 @@ from Script.Core import constant
 from Script.Design import talk
 from Script.Kernel import core
 from Script.Modules.domains import activity
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import (
+    narrative_hooks,
+    ui_hooks,
+    working,
+)
 from Script.Modules.tk_ui import callbacks
-from Script.Protocol.narrative_payloads import Piece, RichText, Text
+from Script.Protocol.narrative_payloads import (
+    Piece,
+    RichText,
+    StoryPayload,
+    Text,
+)
 from Script.UI.Panel import chat_ai_panel
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT
@@ -40,6 +49,7 @@ from Script.Config import normal_config
 with contextlib.redirect_stdout(io.StringIO()):
     normal_config.init_normal_config()
 from Script.Modules.gameplay_resolution import ui_hooks
+from Script.Protocol.narrative_payloads import RichText
 fmt = lambda fns: [[f.__module__, f.__name__] for f in fns]
 out = {"before": fmt(ui_hooks._text_ais)}
 from Script.Kernel import core
@@ -51,7 +61,8 @@ out["after"] = fmt(ui_hooks._text_ais)
 out["loaded_at_startup"] = chat_ai in sys.modules
 normal_config.ai_setting.ai_chat_setting[1] = 0
 with contextlib.redirect_stdout(io.StringIO()):
-    out["text"] = ui_hooks.apply_text_ai(0, "share_blankly", "abc", translator=True)
+    pieces = ui_hooks.apply_text_ai(0, "share_blankly", RichText("abc"), translator=True)
+    out["text"] = [p.text for p in pieces]
 out["loaded_after_call"] = chat_ai in sys.modules
 print(json.dumps(out))
 """
@@ -91,9 +102,9 @@ def run_all():
     talk.must_show_talk_check(0)
     normal_config.config_normal.language = "zh_CN"
     talk.handle_talk_draw(0, "gen", "", common_behavior_id=blank)
-def record(cid, bid, text, *, translator, prefix=(), base_style="standard"):
-    calls.append([cid, bid, text, translator])
-    return text.upper()
+def record(cid, bid, original, *, translator):
+    calls.append([cid, bid, original.text, translator])
+    return (RichText(original.text.upper(), base_style=original.base_style),)
 out = {}
 with working.based_on(core.state()):
     for cid, name in ((0, "P"), (1, "A")):
@@ -144,101 +155,63 @@ def run_json(script: str) -> dict[str, Any]:
 
 
 class TextAiHookTest(FastTestCase):
-    """文本AI回调的登记、链式调用顺序与未登记透传行为测试。"""
+    """文本AI回调的登记、后登记覆盖、自动分组与未登记透传行为测试。"""
 
     def setUp(self) -> None:
         """将 ui_hooks._text_ais 临时替换为空列表以隔离已登记回调。"""
         super().setUp()
         self.enterContext(mock.patch.object(ui_hooks, "_text_ais", []))
 
-    def test_unregistered_returns_original_text(self) -> None:
-        """验证未登记回调时，translator 为 False 或 True 时 apply_text_ai 均原样返回原始文本。"""
+    def test_unregistered_returns_original_piece(self) -> None:
+        """验证未登记回调时，translator 为 False 或 True 时 apply_text_ai 均返回 (original,)。"""
+        original = RichText("原文", base_style="阿米娅")
         for translator in (False, True):
             with self.subTest(translator=translator):
                 self.assertEqual(
                     ui_hooks.apply_text_ai(
-                        0, BLANK, "原文", translator=translator
+                        0, BLANK, original, translator=translator
                     ),
-                    "原文",
+                    (original,),
                 )
 
-    def test_callbacks_chain_in_registration_order(self) -> None:
-        """验证 on_text_ai 原样返回回调，apply_text_ai 按登记顺序传递前一个结果、translator、prefix 与 base_style，且返回 None 时立即短路。"""
+    def test_last_registered_callback_wins_inside_story_group(self) -> None:
+        """验证 on_text_ai 原样返回回调，apply_text_ai 在 story_group 内仅调用最后登记的回调。"""
         calls = mock.Mock()
-        calls.first.side_effect = lambda c, b, text, **kw: text + "甲"
-        calls.second.side_effect = lambda c, b, text, **kw: text + "乙"
-        self.assertIs(ui_hooks.on_text_ai(calls.first), calls.first)
-        self.assertIs(ui_hooks.on_text_ai(calls.second), calls.second)
-        self.assertEqual(ui_hooks.apply_text_ai(3, BLANK, "文"), "文甲乙")
-        prefix = (Text("提示\n", style="gold_enrod"),)
-        self.assertEqual(
-            ui_hooks.apply_text_ai(
-                3,
-                BLANK,
-                "译",
-                translator=True,
-                prefix=prefix,
-                base_style="阿米娅",
-            ),
-            "译甲乙",
+        previews: list[StoryPayload] = []
+        stories: list[StoryPayload] = []
+        self.enterContext(
+            mock.patch.object(narrative_hooks, "_previews", [previews.append])
         )
-        self.assertEqual(
-            calls.mock_calls,
-            [
-                mock.call.first(
-                    3,
-                    BLANK,
-                    "文",
-                    translator=False,
-                    prefix=(),
-                    base_style="standard",
-                ),
-                mock.call.second(
-                    3,
-                    BLANK,
-                    "文甲",
-                    translator=False,
-                    prefix=(),
-                    base_style="standard",
-                ),
-                mock.call.first(
-                    3,
-                    BLANK,
-                    "译",
-                    translator=True,
-                    prefix=prefix,
-                    base_style="阿米娅",
-                ),
-                mock.call.second(
-                    3,
-                    BLANK,
-                    "译甲",
-                    translator=True,
-                    prefix=prefix,
-                    base_style="阿米娅",
-                ),
-            ],
+        self.enterContext(
+            mock.patch.object(narrative_hooks, "_stories", [stories.append])
         )
-        calls.reset_mock()
-        calls.first.side_effect = lambda c, b, text, **kw: None
-        self.assertIsNone(
-            ui_hooks.apply_text_ai(
-                3, BLANK, "文", prefix=prefix, base_style="阿米娅"
+
+        def second(
+            character_id: int,
+            behavior_id: str,
+            original: RichText,
+            *,
+            translator: bool,
+        ) -> tuple[Piece, ...]:
+            calls.second(
+                character_id, behavior_id, original, translator=translator
             )
-        )
+            narrative_hooks.stream_story(StoryPayload(story=(Text("流式"),)))
+            return (
+                RichText(original.text + "乙", base_style=original.base_style),
+            )
+
+        self.assertIs(ui_hooks.on_text_ai(calls.first), calls.first)
+        self.assertIs(ui_hooks.on_text_ai(second), second)
+        piece = RichText("译", base_style="阿米娅")
+        returned = ui_hooks.apply_text_ai(3, BLANK, piece, translator=True)
+        self.assertEqual(returned, (RichText("译乙", base_style="阿米娅"),))
         self.assertEqual(
             calls.mock_calls,
-            [
-                mock.call.first(
-                    3,
-                    BLANK,
-                    "文",
-                    translator=False,
-                    prefix=prefix,
-                    base_style="阿米娅",
-                )
-            ],
+            [mock.call.second(3, BLANK, piece, translator=True)],
         )
+        self.assertEqual(previews, [StoryPayload(story=(Text("流式"),))])
+        self.assertEqual(stories, [StoryPayload(story=(Text("流式"),))])
 
 
 class TalkTextAiTest(FastTestCase):
@@ -287,26 +260,27 @@ class TalkTextAiTest(FastTestCase):
         self,
         cid: int,
         bid: str,
-        text: str,
+        original: RichText,
         *,
         translator: bool,
-        prefix: tuple[Piece, ...] = (),
-        base_style: str = "standard",
-    ) -> str:
+    ) -> tuple[Piece, ...]:
         """
-        记录回调收到的参数，并返回带模式标记的测试文本。
+        记录回调收到的参数，并返回带模式标记的富文本片段元组。
         Keyword arguments:
         cid -- int，角色编号
         bid -- str，行为编号
-        text -- str，传入的待处理文本
+        original -- RichText，传入的待处理富文本片段
         translator -- bool，为真时附加翻译标记，为假时附加生成标记
-        prefix -- tuple[Piece, ...]，前置叙事片段元组
-        base_style -- str，基础样式名
         Return arguments:
-        str -- 附加标记后的文本
+        tuple[Piece, ...] -- 附加标记后的单元素富文本片段元组
         """
-        self.calls.append((cid, bid, text, translator))
-        return f"{text}<{'译' if translator else '生'}>"
+        self.calls.append((cid, bid, original.text, translator))
+        return (
+            RichText(
+                f"{original.text}<{'译' if translator else '生'}>",
+                base_style=original.base_style,
+            ),
+        )
 
     def configure(self, language: str, translator: int, ai_on: int) -> None:
         """
@@ -394,19 +368,20 @@ class TkTextAiCallbackTest(FastTestCase):
     """Tk 端 use_text_ai 回调的参数转发与延迟导入行为测试。"""
 
     def test_use_text_ai_forwards_to_judge_use_text_ai(self) -> None:
-        """验证 use_text_ai 转发参数与新的 DrawOutput 实例给 judge_use_text_ai，不读取 OUTPUT。"""
+        """验证 use_text_ai 转发原始文本、基础样式与新的 DrawOutput 给 judge_use_text_ai，空结果返回空元组。"""
         target = "Script.Design.handle_chat_ai.judge_use_text_ai"
         stale = object()
         self.enterContext(
             mock.patch.object(chat_ai_panel, "OUTPUT", stale, create=True)
         )
+        original = RichText("原文", base_style="阿米娅")
         for translator in (False, True):
             with self.subTest(translator=translator):
                 with mock.patch(target, return_value="新文") as judge:
                     ret = callbacks.use_text_ai(
-                        TARGET, BLANK, "原文", translator=translator
+                        TARGET, BLANK, original, translator=translator
                     )
-                self.assertEqual(ret, "新文")
+                self.assertEqual(ret, (RichText("新文", base_style="阿米娅"),))
                 args = judge.call_args.args
                 self.assertEqual(args[:3], (TARGET, BLANK, "原文"))
                 self.assertIsInstance(args[3], chat_ai_panel.DrawOutput)
@@ -414,6 +389,13 @@ class TkTextAiCallbackTest(FastTestCase):
                 self.assertEqual(
                     judge.call_args.kwargs, {"translator": translator}
                 )
+        with mock.patch(target, return_value=""):
+            self.assertEqual(
+                callbacks.use_text_ai(
+                    TARGET, BLANK, original, translator=False
+                ),
+                (),
+            )
 
     def test_startup_registers_text_ai_lazily(self) -> None:
         """验证正常启动加载登记 use_text_ai 且不提前导入 handle_chat_ai，直到首次调用 apply_text_ai 时才导入。"""
@@ -424,7 +406,7 @@ class TkTextAiCallbackTest(FastTestCase):
                 "before": [],
                 "after": [["Script.Modules.tk_ui.callbacks", "use_text_ai"]],
                 "loaded_at_startup": False,
-                "text": "abc",
+                "text": ["abc"],
                 "loaded_after_call": True,
             },
         )

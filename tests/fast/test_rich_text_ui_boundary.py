@@ -14,12 +14,12 @@ from unittest import mock
 from Script.Core import io_init, rich_text
 from Script.Modules.tk_ui import narrative_callbacks
 from Script.Protocol import (
-    NarrativeChunk,
     ScriptedUiPort,
+    StoryPacket,
     TextOp,
     default_first_option,
 )
-from Script.Protocol.narrative_payloads import RichText
+from Script.Protocol.narrative_payloads import RichText, StoryPayload
 from Script.UI.Moudle import draw, panel
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT
@@ -325,14 +325,16 @@ class RichTextDrawBuilderTest(FastTestCase):
         for sample in samples:
             with self.subTest(sample=sample):
                 port.events.clear()
-                narrative_callbacks.emit_narrative_pieces(
-                    (RichText(sample, base_style="standard"),)
+                narrative_callbacks.publish_story(
+                    StoryPayload(
+                        story=(RichText(sample, base_style="standard"),)
+                    )
                 )
                 port.flush()
                 ops = tuple(
                     op
                     for ev in port.events
-                    if isinstance(ev, NarrativeChunk)
+                    if isinstance(ev, StoryPacket)
                     for op in ev.ops
                     if isinstance(op, TextOp)
                 )

@@ -393,16 +393,10 @@ class TalkPoolsParityTest(FastTestCase):
         ai_calls: list[tuple[int, str, str, bool]] = []
 
         def spy_ai(
-            cid: int,
-            bid: str,
-            text: str,
-            *,
-            translator: bool,
-            prefix: tuple[object, ...] = (),
-            base_style: str = "standard",
-        ) -> str:
-            ai_calls.append((cid, bid, text, translator))
-            return text
+            cid: int, bid: str, original: RichText, *, translator: bool
+        ) -> tuple[RichText, ...]:
+            ai_calls.append((cid, bid, original.text, translator))
+            return (original,)
 
         with (
             talk_rows.only(),
@@ -462,16 +456,10 @@ class TalkPoolsParityTest(FastTestCase):
         ai_calls: list[tuple[int, str, str, bool]] = []
 
         def spy_ai(
-            cid: int,
-            bid: str,
-            text: str,
-            *,
-            translator: bool,
-            prefix: tuple[object, ...] = (),
-            base_style: str = "standard",
-        ) -> str:
-            ai_calls.append((cid, bid, text, translator))
-            return text
+            cid: int, bid: str, original: RichText, *, translator: bool
+        ) -> tuple[RichText, ...]:
+            ai_calls.append((cid, bid, original.text, translator))
+            return (original,)
 
         log = snapshot.ActionLog()
         with (
