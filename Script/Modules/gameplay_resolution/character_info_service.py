@@ -5,12 +5,13 @@
 本模块不导入 Script.UI 与 Script.Settle。
 """
 
+from collections.abc import Mapping
 import os
 from dataclasses import dataclass
 from types import FunctionType
 
 from Script.Config import game_config
-from Script.Core import get_text, num
+from Script.Core import game_type, get_text, num
 from Script.Design import attr_calculation, game_time, instuct_judege
 from Script.Design import map_handle
 from Script.Modules.domains import abilities, activity, chara_life, h_state
@@ -67,13 +68,18 @@ class AbilityRow:
 
 
 def _status_bar(
-    character_data: identity.Identity, status_id: int
+    character_data: identity.Identity,
+    status_id: int,
+    statuses: Mapping[int, num.Num],
+    hs: game_type.BODY_H_STATE,
 ) -> StatusBar | None:
     """
     为指定角色与状态编号构造单条状态进度条数据，按性别过滤隐藏项。
     Keyword arguments:
     character_data -- identity.Identity，目标角色身份对象
     status_id -- int，状态配置编号
+    statuses -- Mapping[int, num.Num]，角色状态数值映射
+    hs -- game_type.BODY_H_STATE，角色已解码的身体 H 状态
     Return arguments:
     StatusBar | None -- 需要显示时返回状态条数据，按性别隐藏时返回 None
     """
@@ -82,11 +88,8 @@ def _status_bar(
     if status_id == 3 and character_data.sex == 1:
         return None
     config = game_config.config_character_state[status_id]
-    value = 0
-    if status_id in status.of(character_data.cid):
-        value = num.shown(status.of(character_data.cid)[status_id])
+    value = num.shown(statuses[status_id]) if status_id in statuses else 0
     level = attr_calculation.get_status_level(value)
-    hs = h_state.view(character_data.cid)
     edge = hs.orgasm_edge_count.get(status_id, 0)
     edge += hs.time_stop_orgasm_count.get(status_id, 0)
     tooltip = config.info
@@ -110,6 +113,8 @@ def status_sections(character_id: int) -> list[tuple[str, list[StatusBar]]]:
     list[tuple[str, list[StatusBar]]] -- 各状态分类名称及对应状态条列表
     """
     character_data = identity.of(character_id)
+    statuses = status.of(character_id)
+    hs = h_state.view(character_id)
     sections = []
     for (
         status_type,
@@ -119,7 +124,7 @@ def status_sections(character_id: int) -> list[tuple[str, list[StatusBar]]]:
             order = [*ids, LUBRICATION]
         else:
             order = [i for i in ids if i != LUBRICATION]
-        bars = [_status_bar(character_data, i) for i in order]
+        bars = [_status_bar(character_data, i, statuses, hs) for i in order]
         sections.append(
             (
                 game_config.config_character_state_type[status_type].name,

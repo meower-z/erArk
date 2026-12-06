@@ -282,7 +282,9 @@ def _collect_body_part_lines(
     lines: list[str],
 ) -> num.Num:
     """遍历全部身体部位追加可见污浊条目，并返回腹部四部位累计精液量。"""
-    exposed_parts = get_exposed_body_parts(target_cid)
+    exposed_parts = (
+        set(get_exposed_body_parts(target_cid)) if visual_flag == 0 else set()
+    )
     body_semen = dict(target_dirty.body_semen)
     abdomen_all_semen: num.Num = 0
     for part_idx in range(len(game_config.config_body_part)):
@@ -291,7 +293,7 @@ def _collect_body_part_lines(
             body_semen[part_idx] = [part_name, 0, 0, 0]
         if part_idx in ABDOMEN_PART_IDS:
             abdomen_all_semen += body_semen[part_idx][1]
-        if part_idx not in exposed_parts and visual_flag == 0:
+        if visual_flag == 0 and part_idx not in exposed_parts:
             continue
         if visual_flag <= 1 and part_idx in CAVITY_PART_IDS:
             continue

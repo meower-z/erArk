@@ -12,6 +12,7 @@
 import importlib
 from collections.abc import Callable
 from typing import TYPE_CHECKING
+from unittest import mock
 
 from tests import kernel_data
 from tests.chara_activity import aim
@@ -146,3 +147,119 @@ class InlineSubpanelTest(SlowTestCase):
         self.assertEqual(end, start)
         self.assertFalse(changed)
         self.assertEqual(activity.target(0), self.npcs[0])
+
+    def test_same_target_clicks_commit_no_edit(self) -> None:
+        """点击已选中的立绘或场景角色名按钮时不触发 0 分钟 Edit，目标保持不变"""
+        image = importlib.import_module(
+            "Script.UI.Panel.chara_image_list_panel"
+        )
+        info = importlib.import_module(
+            "Script.UI.Panel.see_character_info_scene"
+        )
+        player_pick = importlib.import_module(
+            "Script.Modules.tk_ui.player_pick"
+        )
+        current = self.npcs[0]
+        self.assertEqual(activity.target(0), current)
+        with player_pick.picking():
+            before = self.core.state()
+            image.CharacterImageButton(current, 120).change_target()
+            image.CharacterImageButton(0, 120).change_target()
+            name_button = info.SeeCharacterInfoByNameDrawInScene(
+                str(current), 120, True, False, 0
+            )
+            name_button.see_character()
+            self.assertIs(self.core.state(), before)
+        self.assertEqual(activity.target(0), current)
+
+    def test_in_scene_status_panel_only_builds_target(self) -> None:
+        """主场景面板展开状态栏时仅构造当前交互对象的状态栏并按序绘制全部项"""
+        from Script.Config import normal_config
+        from Script.Core import constant, flow_handle, py_cmd
+        from Script.UI.Moudle import view
+        from Script.UI.Panel import (
+            in_scene_panel,
+            see_character_info_panel as see_info,
+            see_instruct_panel as see_instruct,
+        )
+
+        orig_show = list(normal_config.system_setting.scene_panel_show)
+        orig_panel = view.now_panel_id
+
+        def restore() -> None:
+            normal_config.system_setting.scene_panel_show[:] = orig_show
+            view.now_panel_id = orig_panel
+
+        self.addCleanup(restore)
+        for idx in range(len(orig_show)):
+            normal_config.system_setting.scene_panel_show[idx] = False
+        normal_config.system_setting.scene_panel_show[0] = True
+        view.now_panel_id = constant.Panel.IN_SCENE
+
+        built: list[tuple[int, int, list[object]]] = []
+        drawn_items: list[object] = []
+        real_cls = see_info.SeeCharacterStatusPanel
+
+        def spy_status_panel(
+            character_id: int,
+            width: int,
+            column: int,
+            type_number: int,
+            center_status: bool = True,
+        ) -> see_info.SeeCharacterStatusPanel:
+            panel_obj = real_cls(
+                character_id, width, column, type_number, center_status
+            )
+            wrapped_ids: set[int] = set()
+            for item in panel_obj.draw_list:
+                if id(item) in wrapped_ids:
+                    continue
+                wrapped_ids.add(id(item))
+                orig_draw = item.draw
+                self.addCleanup(setattr, item, "draw", orig_draw)
+
+                def record_draw(
+                    obj: object = item, fn: object = orig_draw
+                ) -> None:
+                    drawn_items.append(obj)
+                    assert callable(fn)
+                    fn()
+
+                item.draw = record_draw
+            built.append((character_id, width, list(panel_obj.draw_list)))
+            return panel_obj
+
+        class StubInstructPanel:
+            """替代主场景指令面板的空桩"""
+
+            def __init__(self, width: int) -> None:
+                self.width = width
+                self.return_list: list[str] = []
+
+            def draw(self) -> None:
+                return
+
+        def stop_after_one(_ask_list: list[str]) -> str:
+            view.now_panel_id = -1
+            return ""
+
+        with (
+            mock.patch.object(
+                see_info,
+                "SeeCharacterStatusPanel",
+                side_effect=spy_status_panel,
+            ),
+            mock.patch.object(
+                see_instruct, "SeeInstructPanel", StubInstructPanel
+            ),
+            mock.patch.object(
+                flow_handle, "askfor_all", side_effect=stop_after_one
+            ),
+            mock.patch.object(py_cmd, "clr_cmd"),
+        ):
+            in_scene_panel.InScenePanel(120).draw()
+
+        self.assertEqual(
+            [(cid, w) for cid, w, _ in built], [(self.npcs[0], 120)]
+        )
+        self.assertEqual(drawn_items, built[0][2])

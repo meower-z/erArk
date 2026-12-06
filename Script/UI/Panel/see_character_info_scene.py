@@ -77,6 +77,8 @@ class SeeCharacterInfoByNameDrawInScene:
 
     def see_character(self) -> None:
         """将当前角色设为玩家交互目标并清屏。"""
+        if self.character_id == activity.target(0):
+            return
         with player_pick.drafting("scene target"):
             activity.set_target(0, self.character_id)
         py_cmd.clr_cmd()
