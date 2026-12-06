@@ -1003,7 +1003,11 @@ def _iter_free_characters(
         if end_info[0] != -1 and end_info[0] != character_id:
             if start_time is None:
                 start_time = activity.behavior(character_id).start_time
-            if game_time.judge_date_big_or_small(start_time, end_info[1]) < 0:
+            if (
+                end_info[1] is not None
+                and game_time.judge_date_big_or_small(start_time, end_info[1])
+                == 0
+            ):
                 continue
         yield chara_id
 
