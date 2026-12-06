@@ -21,7 +21,7 @@ from unittest import mock
 from immutables import Map
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.domains import identity
+from Script.Modules.domains import abilities, identity, status
 from Script.Modules.gameplay_resolution import working
 from tests.fast.kernel_toys import KernelTestCase, Toy
 
@@ -215,7 +215,7 @@ class PersistentStateSemanticsTest(KernelTestCase):
         self.assertEqual(picked, ["0", "10", "2", "9"])
 
     def test_reconcile_normalizes_mapping_proxy_offstage_to_map(self) -> None:
-        """working.reconcile 将读档解码出的 MappingProxyType 离场表（含空表）归一化为持久化 Map"""
+        """working.reconcile 搬移在编子表、保留有身份离场子表、丢弃无身份项并拒绝双处重复键"""
         base = _build_world(1, n_keys=1, n_global=1)
         record: core.JSON = {
             "name": "干员",
@@ -235,17 +235,52 @@ class PersistentStateSemanticsTest(KernelTestCase):
             with_id,
             data=with_id.data.set(
                 working.OFFSTAGE,
-                MappingProxyType({"7": MappingProxyType({"k": 1})}),
+                MappingProxyType(
+                    {
+                        "0": MappingProxyType(
+                            {
+                                abilities.TALENT: MappingProxyType({"5": 2}),
+                                "note": "moved",
+                            }
+                        ),
+                        "7": MappingProxyType(
+                            {
+                                status.KEY: MappingProxyType({"0": 3}),
+                                "k": 1,
+                            }
+                        ),
+                        "99": MappingProxyType({"drop": True}),
+                    }
+                ),
             ),
         )
         reconciled = working.reconcile(non_empty)
+        active_talent = core.value(reconciled, "0", abilities.TALENT)
+        self.assertIs(type(active_talent), Map)
+        assert isinstance(active_talent, Map)
+        self.assertEqual(dict(active_talent), {"5": 2})
+        self.assertEqual(core.value(reconciled, "0", "note"), "moved")
         offstage = core.value(reconciled, None, working.OFFSTAGE)
         self.assertIs(type(offstage), Map)
         assert isinstance(offstage, Map)
+        self.assertEqual(set(offstage), {"7"})
         entry = offstage["7"]
         self.assertIs(type(entry), Map)
         assert isinstance(entry, Map)
-        self.assertEqual(entry["k"], 1)
+        parked_status = entry[status.KEY]
+        self.assertIs(type(parked_status), Map)
+        assert isinstance(parked_status, Map)
+        self.assertEqual((dict(parked_status), entry["k"]), ({"0": 3}, 1))
+
+        duplicate = replace(
+            with_id,
+            data=with_id.data.set(
+                working.OFFSTAGE,
+                MappingProxyType({"0": MappingProxyType({"k0": 99})}),
+            ),
+        )
+        with self.assertRaisesRegex(RuntimeError, "in two places"):
+            working.reconcile(duplicate)
 
         empty_proxy = replace(
             with_id,

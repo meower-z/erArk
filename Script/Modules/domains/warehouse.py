@@ -15,6 +15,7 @@ from typing import Any, cast
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Kernel import core, state as kernel_state
+from Script.Modules import persisted_values
 from Script.Modules.domains import facility
 from Script.Modules.gameplay_resolution import working
 
@@ -81,6 +82,7 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
 
 
 working.register(KEY, kernel_state.EMPTY_DATA, fold, direct_commit=True)
+persisted_values.register(KEY, persisted_values.as_map)
 working.register(MODULES, 0)
 
 

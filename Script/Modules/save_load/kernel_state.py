@@ -25,7 +25,8 @@ from typing import Any
 from Script.Config import normal_config
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import derived_registry, working
+from Script.Modules import persisted_values
+from Script.Modules.gameplay_resolution import derived_registry
 from Script.Modules.save_load import index, kernel_values, upgrade
 
 LEGACY_FILE = "2"
@@ -224,7 +225,7 @@ def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
         if has_map_paths
         else None
     )
-    normalizer = None if has_map_paths else working.normalize_value
+    normalizer = None if has_map_paths else persisted_values.normalize
     raw_characters = data["characters"]
     if not isinstance(raw_characters, dict):
         raise TypeError(f"{raw_characters!r} is not a JSON object")

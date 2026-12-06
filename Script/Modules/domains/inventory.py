@@ -17,6 +17,7 @@ from uuid import UUID
 
 from Script.Core import game_type
 from Script.Kernel import core, state as kernel_state
+from Script.Modules import persisted_values
 from Script.Modules.domains import counts, kitchen
 from Script.Modules.gameplay_resolution import readonly, working
 
@@ -35,6 +36,7 @@ type Bag = Mapping[str, Mapping[str, core.JSON]]
 working.register(
     ITEMS, kernel_state.EMPTY_DATA, counts.fold, direct_commit=True
 )
+persisted_values.register(ITEMS, persisted_values.as_map)
 working.register(FOODS, {})
 
 

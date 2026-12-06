@@ -78,14 +78,6 @@ def register(
     _keys[key] = _Key(_frozen(default), fold, direct_commit)
 
 
-def normalize_value(key: str, value: core.JSON) -> core.JSON:
-    """按已登记键的默认值形状将普通映射归一化为已校验持久化 Map"""
-    spec = _keys.get(key)
-    return (
-        value if spec is None else _wv.normalize_by_default(value, spec.default)
-    )
-
-
 def fold_all(key: str, old: core.JSON, ops: Sequence[core.JSON]) -> core.JSON:
     """
     把一串操作依次套到 old 上，每步当前值为 None 时按登记的默认值参与折叠，无变化时保持原值。规则与缓冲区都用它
@@ -480,4 +472,4 @@ def drop_on_reset(game: core.GameState) -> core.GameState:
 
 def reconcile(game: core.GameState) -> core.GameState:
     """Reset 步骤用：把 roster.offstage 里在编角色数据搬入角色数据并丢弃无身份角色数据"""
-    return _wv.reconcile_offstage(game, OFFSTAGE, normalize_value)
+    return _wv.reconcile_offstage(game, OFFSTAGE)
