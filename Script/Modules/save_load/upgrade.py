@@ -4,7 +4,8 @@ save_load 的存档升级
 CURRENT 是 save.json 的写出版本，STEPS[n] 将版本 n 的 JSON 升到 n + 1（版本 0 无标记，不跑 STEPS）。
 非恒等步骤：STEPS[2]（fill_v2_needs）、STEPS[28]（drop_v28_medical_staffing）、
 STEPS[29]（drop_v29_rosters）、STEPS[30]（migrate_v30_roster_active）、
-STEPS[31]（migrate_v31_action_status）、STEPS[32]（drop_v32_plan_queue）；其余步骤为 _identity（只升版本号）。
+STEPS[31]（migrate_v31_action_status）、STEPS[32]（drop_v32_plan_queue）、
+STEPS[33]（migrate_v33_explicit_lists）；其余步骤为 _identity（只升版本号）。
 旧存档文件 "1" 的处理在 adopt_legacy，本模块经 __all__ 导出其公开名，不在 LOAD_ORDER 里。
 """
 
@@ -75,9 +76,10 @@ __all__ = [
     "fill_v2_needs",
     "migrate_v30_roster_active",
     "migrate_v31_action_status",
+    "migrate_v33_explicit_lists",
 ]
 
-CURRENT = 33
+CURRENT = 34
 """ 本游戏写出的 save.json 的版本号 """
 
 
@@ -305,6 +307,46 @@ def drop_v32_plan_queue(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def migrate_v33_explicit_lists(data: dict[str, Any]) -> dict[str, Any]:
+    """
+    版本 33 升 34：在解码前把原 JSON 对象的插入顺序显式转为列表条目，并剥离过时的 map_paths：
+    - data["base.commission"]["ongoing"] 由 {cid: 委托} 转为 [[cid, 委托], ...]
+    - 角色数据与 roster.offstage 里的 inventory.food_bag 由 {uid: 记录} 转为 [[uid, 记录], ...]
+    Keyword arguments:
+    data -- 版本 33 的 JSON 对象，原地修改
+    Return arguments:
+    dict -- 版本 34 的 JSON 对象
+    """
+    data.pop("map_paths", None)
+    state = data.get("data")
+    if isinstance(state, dict):
+        comm = state.get("base.commission")
+        if isinstance(comm, dict) and isinstance(comm.get("ongoing"), dict):
+            comm["ongoing"] = [[k, v] for k, v in comm["ongoing"].items()]
+        offstage = state.get(working.OFFSTAGE)
+        if isinstance(offstage, dict):
+            for entry in offstage.values():
+                if isinstance(entry, dict) and isinstance(
+                    entry.get("inventory.food_bag"), dict
+                ):
+                    entry["inventory.food_bag"] = [
+                        [k, v] for k, v in entry["inventory.food_bag"].items()
+                    ]
+    chars = data.get("characters")
+    if isinstance(chars, dict):
+        for entry in chars.values():
+            if not isinstance(entry, dict):
+                continue
+            cdata = entry.get("data")
+            if isinstance(cdata, dict) and isinstance(
+                cdata.get("inventory.food_bag"), dict
+            ):
+                cdata["inventory.food_bag"] = [
+                    [k, v] for k, v in cdata["inventory.food_bag"].items()
+                ]
+    return data
+
+
 STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _identity,
     2: fill_v2_needs,
@@ -338,5 +380,6 @@ STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     30: migrate_v30_roster_active,
     31: migrate_v31_action_status,
     32: drop_v32_plan_queue,
+    33: migrate_v33_explicit_lists,
 }
 """ 版本 n 到 n + 1 的升级步骤。版本 0 升 1 不是 JSON 步骤，见模块说明 """

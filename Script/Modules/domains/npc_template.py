@@ -62,15 +62,16 @@ def table(game: core.GameState | None = None) -> dict[int, game_type.NpcTem]:
     """
     合并静态模板与局内生成的模板，返回新字典。
     静态条目是 character_config.character_tem_list 里的原对象，排在前面。
-    局内生成的条目每次调用都新构造 NpcTem 对象，按添加顺序排在后面，同编号时替换原位置。
+    局内生成的条目每次调用都新构造 NpcTem 对象，按模板编号升序排在后面，同编号时替换原位置。
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
     dict[int, game_type.NpcTem] -- 编号到角色模板的映射
     """
     out = dict(character_config.character_tem_list)
-    for key, raw in _stored(game).items():
-        out[int(key)] = _decode(raw)
+    stored = _stored(game)
+    for key in sorted(stored, key=int):
+        out[int(key)] = _decode(stored[key])
     return out
 
 
@@ -83,7 +84,7 @@ def ids(game: core.GameState | None = None) -> list[int]:
     list[int] -- 去重后的角色模板编号列表
     """
     out = dict.fromkeys(character_config.character_tem_list)
-    out.update(dict.fromkeys(map(int, _stored(game))))
+    out.update(dict.fromkeys(sorted(map(int, _stored(game)))))
     return list(out)
 
 

@@ -122,7 +122,8 @@ def _inherit_collection(
     )
     kept = {}
     for name in ("npc_panties", "npc_socks"):
-        old = {int(k): list(v) for k, v in carried.get(name, {}).items()}
+        raw = carried.get(name, {})
+        old = {int(k): list(raw[k]) for k in sorted(raw, key=int)}
         limit = int(sum(len(v) for v in old.values()) * now_rate / 100)
         new, count = player_collection.get(name), 0
         for chara_cid, items in old.items():

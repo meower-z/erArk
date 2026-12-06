@@ -1,7 +1,7 @@
 """
 外勤委托与载具的全局键 base.commission 与 base.vehicles
 =======================================================
-base.commission 是 {"ongoing": {委托id的字符串: 委托}, "finished": [委托id, ...], "shut_down": [委托id, ...]}。
+base.commission 是 {"ongoing": [[委托id的字符串, 委托], ...], "finished": [委托id, ...], "shut_down": [委托id, ...]}。
 委托是 {"team": [角色id, ...], "end": 返回时刻, "vehicles": [载具id, ...]}。队伍的第一人是队长。
 返回时刻是内核时钟的分钟数。ongoing 按派出的顺序排列。结算外勤委托时按这个顺序处理到期的委托。
 finished 是已完成的委托id。shut_down 是不可进行的委托id。两者都升序排列。

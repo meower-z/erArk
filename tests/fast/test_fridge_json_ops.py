@@ -55,23 +55,6 @@ def _round_trip(state: core.GameState) -> core.GameState:
     return kernel_state.decode(json.loads(raw), tagged=True)
 
 
-def _contains_map(value: object) -> bool:
-    """
-    递归检查给定结构中是否嵌入了 immutables.Map
-    Keyword arguments:
-    value -- 待检查的任意 JSON 值
-    Return arguments:
-    bool -- 含任意 immutables.Map 时为 True
-    """
-    if isinstance(value, Map):
-        return True
-    if isinstance(value, Mapping):
-        return any(_contains_map(item) for item in value.values())
-    if isinstance(value, tuple | list):
-        return any(_contains_map(item) for item in value)
-    return False
-
-
 class FridgeJsonOpsTest(KernelTestCase):
     """验证冰箱草稿携带操作均为纯 JSON、支持存档往返等价与持久化 Map 存储"""
 

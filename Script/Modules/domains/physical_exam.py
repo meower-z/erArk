@@ -59,9 +59,10 @@ def settings(game: core.GameState | None = None) -> dict[int, int]:
     Keyword arguments:
     game -- 给出时只读这个状态，不给时读当前缓冲区
     Return arguments:
-    dict -- 设置id到设置值
+    dict -- 设置id到设置值，按设置id升序排列
     """
-    return {int(sid): v for sid, v in _stored(SETTING, game).items()}
+    stored = _stored(SETTING, game)
+    return {int(sid): stored[sid] for sid in sorted(stored, key=int)}
 
 
 def setting(sid: int, game: core.GameState | None = None) -> int:

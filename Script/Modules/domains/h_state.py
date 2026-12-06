@@ -104,9 +104,9 @@ def active_body_items(
             if entry is not None and entry[0]
         ]
     return [
-        (int(k), h_state_codec.decode_end(entry[1]))
-        for k, entry in bi_map.items()
-        if entry[0]
+        (int(k), h_state_codec.decode_end(bi_map[k][1]))
+        for k in sorted(bi_map, key=int)
+        if bi_map[k][0]
     ]
 
 

@@ -238,7 +238,7 @@ def init_zero(cid: int = 0) -> None:
         encoded = _encode(name, val)
         if encoded != _DEFAULTS[name]:
             sparse[name] = encoded
-    if dict(_raw(cid)) != sparse:
+    if not working.same(_raw(cid), sparse):
         working.put(str(cid), KEY, cast(core.JSON, sparse))
 
 

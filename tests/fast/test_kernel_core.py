@@ -560,6 +560,18 @@ class ResetHookTest(KernelTestCase):
         self.assertIs(core.state(), before)
         self.assertEqual(core.instant()[0], 0)
 
+    def test_state_change_accepts_plain_dict_old_matching_map(self) -> None:
+        """StateChange 的 old 为普通 dict 且内容与存储的持久化 Map 一致时可正常应用，不一致时仍报错"""
+        base = core.with_value(game(0, {"a": 10}), "a", "bag", {"k": 1})
+        after = core.preview(
+            base, (core.StateChange("a", "bag", {"k": 1}, {"k": 2}),)
+        )
+        self.assertEqual(core.value(after, "a", "bag"), Map({"k": 2}))
+        with self.assertRaisesRegex(RuntimeError, "does not follow"):
+            core.preview(
+                base, (core.StateChange("a", "bag", {"k": 9}, {"k": 2}),)
+            )
+
     def with_action(self, act: core.Action) -> core.GameState:
         """
         只有角色 a 的 GameState，时钟 0，a 的行动是 act

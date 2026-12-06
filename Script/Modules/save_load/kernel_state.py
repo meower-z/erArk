@@ -307,7 +307,15 @@ def read(save_id: str) -> tuple[core.GameState | None, int]:
     if token is None:
         if not isinstance(data, dict):
             return None, 0
-        return decode(upgrade.drop_v32_plan_queue(data), tagged=False), 0
+        return (
+            decode(
+                upgrade.migrate_v33_explicit_lists(
+                    upgrade.drop_v32_plan_queue(data)
+                ),
+                tagged=False,
+            ),
+            0,
+        )
     if (
         not isinstance(data, dict)
         or not isinstance(data.get("version"), int)

@@ -187,8 +187,9 @@ def remap(old_to_new: Mapping[int, int]) -> None:
     old_to_new -- 旧id到新id，表里没有的id不变
     """
     table: dict[str, core.JSON] = {}
-    for oid, m in _stored()["visitors"].items():
-        table[str(old_to_new.get(int(oid), int(oid)))] = m
+    stored_visitors = _stored()["visitors"]
+    for oid in sorted(stored_visitors, key=int):
+        table[str(old_to_new.get(int(oid), int(oid)))] = stored_visitors[oid]
     target, progress = invite()
     _put(visitors=table)
     set_invite(old_to_new.get(target, target), progress)

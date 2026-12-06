@@ -123,16 +123,16 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
             assert_canonical(2)
             assert_canonical(3)
             self.assertEqual(
-                tuple(
+                set(
                     cast(Mapping[str, Any], working.get("2", dirty.KEY)).keys()
                 ),
-                ("locker_init", "penis_dirty_dict"),
+                {"locker_init", "penis_dirty_dict"},
             )
             self.assertEqual(
-                tuple(
+                set(
                     cast(Mapping[str, Any], working.get("3", dirty.KEY)).keys()
                 ),
-                ("locker_init", "penis_dirty_dict"),
+                {"locker_init", "penis_dirty_dict"},
             )
 
     def test_orgasm_judge_handles_negative_level_drink_semen_and_extra_feel(

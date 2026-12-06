@@ -100,7 +100,7 @@ def restore(value: Mapping[str, core.JSON]) -> None:
     Keyword arguments:
     value -- world.achievement 的值
     """
-    if _data(None) != value:
+    if not working.same(_data(None), value):
         working.put(None, KEY, value)
 
 

@@ -213,13 +213,7 @@ def set_second_behaviors(cid: int, values: Mapping[str, int]) -> None:
     cid -- 角色id
     values -- 二段行为id 到值
     """
-    order = second_order()
-    kept = [(i, v) for i, v in values.items() if v]
-    known = sorted(
-        (p for p in kept if p[0] in order), key=lambda p: order[p[0]]
-    )
-    known.extend(p for p in kept if p[0] not in order)
-    working.put(str(cid), SECOND, dict(known))
+    working.put(str(cid), SECOND, {i: v for i, v in values.items() if v})
 
 
 def set_second_behavior(cid: int, behavior_id: str, value: int) -> None:

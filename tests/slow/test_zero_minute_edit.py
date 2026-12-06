@@ -16,6 +16,8 @@
 
 from collections.abc import Callable
 
+from immutables import Map
+
 from tests.slow.base import SlowTestCase
 from tests import kernel_data
 from tests.chara_activity import aim
@@ -118,7 +120,7 @@ class ZeroMinuteEditTest(SlowTestCase):
         self.assertEqual(len(moved), 1, f"{before} -> {after}")
         (zone,) = moved
         stored = core.state().data[power.KEY]
-        self.assertEqual(stored, {str(zone): after[zone]})
+        self.assertEqual(stored, Map({str(zone): after[zone]}))
 
     def test_battery_change_commits_one_edit(self) -> None:
         """

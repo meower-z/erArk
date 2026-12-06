@@ -436,3 +436,74 @@ class SaveCodecTest(FastTestCase):
                 self.assertIs(
                     type(loaded.characters["0"].action.action_data), Map
                 )
+
+    def test_v33_upgrade_preserves_food_bag_and_commission_order(self) -> None:
+        """v33 升 v34 在解码前将 food_bag（在编与离场）与 commission.ongoing 转为显式列表，完整保留原插入顺序并剥离 map_paths"""
+        u_first = "ffffffff-0000-0000-0000-000000000001"
+        u_second = "00000000-0000-0000-0000-000000000002"
+        doc: dict[str, Any] = {
+            "version": 33,
+            "clock": 120,
+            "map_paths": [["data", "scene.closed"]],
+            "characters": {
+                "0": {
+                    "action": {
+                        "action_id": "kernel.Idle",
+                        "action_data": None,
+                        "start": 0,
+                        "duration": 0,
+                        "status": "finished",
+                        "interrupted_at": None,
+                        "end_settled": True,
+                    },
+                    "data": {
+                        "inventory.food_bag": {
+                            u_first: {"recipe": 1, "quality": 3},
+                            u_second: {"recipe": 2, "quality": 5},
+                        }
+                    },
+                }
+            },
+            "data": {
+                "base.commission": {
+                    "ongoing": {
+                        "9": {"team": [1], "end": 200, "vehicles": []},
+                        "2": {"team": [2], "end": 200, "vehicles": []},
+                    },
+                    "finished": [],
+                    "shut_down": [],
+                },
+                "roster.offstage": {
+                    "5": {
+                        "inventory.food_bag": {
+                            u_first: {"recipe": 3, "quality": 2},
+                            u_second: {"recipe": 4, "quality": 4},
+                        }
+                    }
+                },
+            },
+            "head": {"game_time": "2026-06-01T08:00:00", "save_time": ""},
+        }
+        os.makedirs(index.path(SAVE_ID), exist_ok=True)
+        with open(
+            index.file(SAVE_ID, index.SAVE_FILE), "w", encoding="utf-8"
+        ) as f:
+            json.dump(doc, f, ensure_ascii=False)
+        loaded, version = kernel_state.read(SAVE_ID)
+        self.assertEqual(version, 34)
+        assert loaded is not None
+        bag = loaded.characters["0"].data["inventory.food_bag"]
+        self.assertEqual(
+            tuple(k for k, _ in cast(Any, bag)), (u_first, u_second)
+        )
+        off_bag = cast(Any, loaded.data["roster.offstage"])["5"][
+            "inventory.food_bag"
+        ]
+        self.assertEqual(
+            tuple(k for k, _ in cast(Any, off_bag)), (u_first, u_second)
+        )
+        ongoing = cast(Any, loaded.data["base.commission"])["ongoing"]
+        self.assertEqual(tuple(k for k, _ in ongoing), ("9", "2"))
+        encoded = kernel_state.encode(loaded)
+        self.assertEqual(encoded["version"], 34)
+        self.assertNotIn("map_paths", encoded)

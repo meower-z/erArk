@@ -81,11 +81,11 @@ class SaveJsonTest(FastTestCase):
             json.dump(data, f, ensure_ascii=False)
 
     def test_save_writes_only_save_json(self) -> None:
-        """槽位只含 save.json，版本为 33 且等于 upgrade.CURRENT，存档头含游戏时间与存档时间"""
+        """槽位只含 save.json，版本为 34 且等于 upgrade.CURRENT，存档头含游戏时间与存档时间"""
         save_handle.establish_save(SLOT)
         self.assertEqual(os.listdir(index.path(SLOT)), [index.SAVE_FILE])
         data = index.document(SLOT)
-        self.assertEqual((data["version"], upgrade.CURRENT), (33, 33))
+        self.assertEqual((data["version"], upgrade.CURRENT), (34, 34))
         self.assertNotIn(kernel_state.TOKEN, data)
         head = index.head(SLOT)
         self.assertEqual(
