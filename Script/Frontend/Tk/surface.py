@@ -5,7 +5,7 @@ from contextlib import contextmanager
 
 from Script.Frontend.Tk import image_cache
 from Script.Frontend.Tk.render import Renderer
-from Script.Frontend.Tk.window import UNREAD, Window
+from Script.Frontend.Tk.window import PANEL_START, UNREAD, Window
 from Script.Protocol import (
     ButtonOp,
     ClearTarget,
@@ -46,6 +46,7 @@ class TextSurface:
         self._shown: tuple[int | None, bool] | None = (None, False)
         self._has_visible = False
         self._body_dirty = False
+        self._panel_open = False
         self._text.mark_set(UNREAD, "end-1c")
         self._text.mark_gravity(UNREAD, "left")
 
@@ -189,10 +190,48 @@ class TextSurface:
             self._body_dirty = True
         self._shown = None
 
+    def draw_panel(self, ops: Sequence[RenderOp], *, replace: bool) -> None:
+        """
+        将面板操作批量写入文本框尾部的活跃面板槽位，replace 为真时先覆写已有活跃面板。
+
+        参数：
+        ops (Sequence[RenderOp]) -- 要绘制的面板协议渲染操作序列
+        replace (bool) -- 为真时先清除当前活跃面板再绘制，为假时追加到槽位末尾
+
+        返回值类型：None
+        """
+        if replace and self._panel_open:
+            self._renderer.clear_range(PANEL_START, "end-1c")
+            self._panel_open = False
+        if not self._panel_open:
+            self._text.mark_set(PANEL_START, "end-1c")
+            self._text.mark_gravity(PANEL_START, "left")
+            self._panel_open = True
+        self._renderer.render_batch(ops)
+        self._shown = None
+
+    def dismiss_panel(self) -> None:
+        """
+        清除文本框尾部的活跃面板槽位及其按钮绑定，并将未读标记重置至历史末尾。
+
+        参数：无
+
+        返回值类型：None
+        """
+        if not self._panel_open:
+            return
+        self._renderer.clear_range(PANEL_START, "end-1c")
+        self._text.mark_unset(PANEL_START)
+        self._panel_open = False
+        self._text.mark_set(UNREAD, "end-1c")
+        self._has_visible = False
+        self._body_dirty = False
+        self._shown = None
+
     def clear(self, target: ClearTarget) -> None:
         """
         按清除目标清空屏幕、命令按钮或输入框。
-        清屏时会清空展示缓存、将未读标记重置到 `"1.0"` 并将视口切回 `"follow"`。
+        清屏时会清空展示缓存、关闭活跃面板槽位、将未读标记重置到 `"1.0"` 并将视口切回 `"follow"`。
 
         参数：
         target (ClearTarget) -- 清除目标，可为 "screen"、"buttons" 或 "input"
@@ -204,6 +243,9 @@ class TextSurface:
                 self._shown = None
                 self._has_visible = False
                 self._body_dirty = False
+                if self._panel_open:
+                    self._text.mark_unset(PANEL_START)
+                    self._panel_open = False
                 self._renderer.clear_screen()
                 self._text.mark_set(UNREAD, "1.0")
                 self._window.set_view("follow")

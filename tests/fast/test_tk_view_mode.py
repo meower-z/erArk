@@ -193,24 +193,29 @@ shown = rig.window.cue.text
 rig.window.show_cue(False)
 print("ok" if (shown, rig.window.cue.text) == ("cue", "") else "BAD", "cue text", shown)
 class Lines:
-    def __init__(s, n, top, unread=None): s.n, s.top, s.unread = n, top, unread
+    def __init__(s, n, top, unread=None, panel=None):
+        s.n, s.top, s.unread, s.panel = n, top, unread, panel
+    def mark_names(s):
+        return ("unread", "panel_start") if s.panel is not None else ("unread",)
     def index(s, i):
-        line = {"@0,0": s.top, "unread": s.unread}.get(i) or s.n
+        line = {"@0,0": s.top, "unread": s.unread, "panel_start": s.panel}.get(i) or s.n
         return f"{line}.0"
     def delete(s, first, last): s.n -= int(last.split(".")[0]) - 1
 normal_config.config_normal.text_hight = 10
-for view, lines, top, unread, left in (
-    ("follow", 150, 100, None, 52),
-    ("browsing", 400, 100, None, 400),
-    ("browsing", 500, 300, None, 302),
-    ("browsing", 500, 50, None, 451),
-    ("browsing", 900, 50, None, 302),
-    ("follow", 150, 100, 60, 91),
-    ("browsing", 500, 300, 100, 401),
-    ("browsing", 900, 800, 400, 501),
+for view, lines, top, unread, panel, left in (
+    ("follow", 150, 100, None, None, 52),
+    ("browsing", 400, 100, None, None, 400),
+    ("browsing", 500, 300, None, None, 302),
+    ("browsing", 500, 50, None, None, 451),
+    ("browsing", 900, 50, None, None, 302),
+    ("follow", 150, 100, 60, None, 91),
+    ("browsing", 500, 300, 100, None, 401),
+    ("browsing", 900, 800, 400, None, 501),
+    ("follow", 150, 100, None, 70, 81),
+    ("browsing", 900, 800, None, 450, 451),
 ):
     renderer = Renderer.__new__(Renderer)
-    renderer._textbox, renderer._window = Lines(lines, top, unread), NS(view=view)
+    renderer._textbox, renderer._window = Lines(lines, top, unread, panel), NS(view=view)
     renderer._tooltip = NS(drop_stale_tags=lambda: None)
     renderer.trim()
     print("ok" if renderer._textbox.n == left else "BAD", "trim", view, lines, top, renderer._textbox.n)
@@ -246,4 +251,4 @@ class TkViewModeTest(FastTestCase):
             if line.startswith(("ok ", "BAD "))
         ]
         self.assertEqual([c for c in checks if c.startswith("BAD ")], [])
-        self.assertEqual(len(checks), 51, result.stdout)
+        self.assertEqual(len(checks), 53, result.stdout)

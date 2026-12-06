@@ -30,6 +30,7 @@ from Script.Protocol import (
     Continue,
     Exit,
     NarrativeChunk,
+    PanelChunk,
     Pause,
     RenderChunk,
     SkipPauses,
@@ -77,35 +78,15 @@ class Pager:
 
     @property
     def closed(self) -> bool:
-        """
-        只读属性，判断门控当前是否已处于 `Closed` 终态。
-
-        参数：无
-
-        返回值类型：bool -- 已关闭时返回 True，否则返回 False
-        """
+        """只读属性，判断门控当前是否已处于 `Closed` 终态。"""
         return isinstance(self.gate.phase, Closed)
 
     def room(self) -> int:
-        """
-        返回输出队列当前还能容纳的事件条数，供事件泵控制每次拉取上限。
-
-        参数：无
-
-        返回值类型：int -- `QUEUE_LIMIT` 减去当前队列长度后的剩余空位
-        """
+        """返回输出队列当前还能容纳的事件条数，供事件泵控制每次拉取上限。"""
         return QUEUE_LIMIT - len(self._queue)
 
     def attach(self, snapshot: AttachmentSnapshot) -> None:
-        """
-        回放附着快照的历史投影并确认已读，随后裁剪旧行、恢复跳过开关并接入挂起请求。
-        分页器已关闭时直接返回。
-
-        参数：
-        snapshot (AttachmentSnapshot) -- 附着会话端口时获取的初始快照
-
-        返回值类型：None
-        """
+        """回放附着快照的历史投影与尾部活跃面板并确认已读，随后裁剪旧行、恢复跳过开关并接入挂起请求。"""
         if self.closed:
             return
         surface = self._surface
@@ -115,6 +96,8 @@ class Pager:
                     surface.clear(event.target)
                 case SyncPanel():
                     self.gate.observe(event)
+                case PanelChunk():
+                    surface.draw_panel(event.ops, replace=event.replace)
                 case _:
                     surface.draw(event.ops)
         self._confirm()
@@ -129,15 +112,7 @@ class Pager:
         self._step(self._reconcile)
 
     def receive(self, events: Iterable[BackendEvent]) -> None:
-        """
-        接收后端事件流并按顺序入队，在门控处于流式阶段时推进消费与分页判断。
-        遇到 `Exit` 事件时立即关闭分页器并忽略后续事件，已关闭时丢弃全部输入。
-
-        参数：
-        events (Iterable[BackendEvent]) -- 本次拉取到的后端事件序列
-
-        返回值类型：None
-        """
+        """接收后端事件流并按顺序入队，流式阶段立即推进消费；遇 `Exit` 立即关闭并丢弃后续事件。"""
         if self.closed:
             return
         for event in events:
@@ -151,8 +126,10 @@ class Pager:
                     self._queue.extend(units(event.ops, live=True))
                 case StoryPacket() | SummaryPacket():
                     self._queue.append(block(event))
+                case PanelChunk():
+                    self._queue.append(Panel(event.ops, replace=event.replace))
                 case RenderChunk():
-                    self._queue.append(Panel(event.ops))
+                    self._queue.append(Panel(event.ops, slotted=False))
                 case _:
                     self._queue.append(event)
         self._step(self._reconcile)
@@ -347,7 +324,10 @@ class Pager:
                     return False
                 self._queue.popleft()
                 if isinstance(item, Panel):
-                    surface.draw(item.ops)
+                    if item.slotted:
+                        surface.draw_panel(item.ops, replace=item.replace)
+                    else:
+                        surface.draw(item.ops)
                 else:
                     surface.clear("screen")
                 self._live = False
@@ -366,7 +346,9 @@ class Pager:
 
     def _line(self, item: Line) -> bool:
         surface = self._surface
-        height = self._surface.height()
+        if any(not isinstance(op, StyleDefOp | BgColorOp) for op in item.ops):
+            surface.dismiss_panel()
+        height = surface.height()
         if height is not None:
             if not surface.visible():
                 self._confirm()
@@ -403,6 +385,8 @@ class Pager:
             self._live = False
             return True
         surface = self._surface
+        if any(not isinstance(op, StyleDefOp | BgColorOp) for op in item.ops):
+            surface.dismiss_panel()
         height = surface.height()
         if height is not None:
             if not surface.visible():

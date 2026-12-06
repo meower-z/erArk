@@ -395,6 +395,8 @@ def askfor_all(input_list: list, print_order: bool = False) -> str:
 
                 save_handle.establish_save("auto")
                 io_init.end_session()
+            if io_init.is_panel_channel():
+                io_init.begin_panel_frame(discard_buffered=False)
             return order
         elif order == "":
             continue
@@ -421,6 +423,8 @@ def askfor_int(list: list, print_order: bool = False) -> str:
         order = text_handle.full_to_half_text(order)
         if order in list:
             io_init.era_print(order + "\n\n")
+            if io_init.is_panel_channel():
+                io_init.begin_panel_frame(discard_buffered=False)
             return order
         elif order == "":
             continue
