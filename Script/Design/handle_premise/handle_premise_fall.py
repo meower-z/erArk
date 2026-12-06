@@ -2,8 +2,9 @@
 
 from types import FunctionType
 from Script.Core import constant_promise, get_text
+from Script.Design.handle_premise import state_views
 from Script.Design.handle_premise.premise_registry import add_premise
-from Script.Modules.domains import abilities, activity, roster, identity
+from Script.Modules.domains import abilities, activity, identity
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -569,16 +570,8 @@ def handle_player_have_other_lover(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for chara_id in roster.active():
-        if chara_id == 0:
-            continue
-        if chara_id == character_id:
-            continue
-        if handle_self_fall_love(chara_id) and (
-            handle_self_fall_3(chara_id) or handle_self_fall_4(chara_id)
-        ):
-            return 1
-    return 0
+    lovers, _ = state_views.global_lover_and_pet_witnesses()
+    return 1 if any(cid != character_id for cid in lovers) else 0
 
 
 @add_premise(constant_promise.Premise.PLAYER_NO_OTHER_LOVER)
@@ -602,16 +595,9 @@ def handle_player_have_other_lover_except_target(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for chara_id in roster.active():
-        if chara_id == 0:
-            continue
-        if chara_id == activity.target(0):
-            continue
-        if handle_self_fall_love(chara_id) and (
-            handle_self_fall_3(chara_id) or handle_self_fall_4(chara_id)
-        ):
-            return 1
-    return 0
+    target_id = activity.target(0)
+    lovers, _ = state_views.global_lover_and_pet_witnesses()
+    return 1 if any(cid != target_id for cid in lovers) else 0
 
 
 @add_premise(constant_promise.Premise.PLAYER_NO_OTHER_LOVER_EXCEPT_TARGET)
@@ -635,16 +621,8 @@ def handle_player_have_other_pet(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for chara_id in roster.active():
-        if chara_id == 0:
-            continue
-        if chara_id == character_id:
-            continue
-        if handle_self_fall_obey(chara_id) and (
-            handle_self_fall_3(chara_id) or handle_self_fall_4(chara_id)
-        ):
-            return 1
-    return 0
+    _, pets = state_views.global_lover_and_pet_witnesses()
+    return 1 if any(cid != character_id for cid in pets) else 0
 
 
 @add_premise(constant_promise.Premise.PLAYER_NO_OTHER_PET)
@@ -668,16 +646,9 @@ def handle_player_have_other_pet_except_target(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for chara_id in roster.active():
-        if chara_id == 0:
-            continue
-        if chara_id == activity.target(0):
-            continue
-        if handle_self_fall_obey(chara_id) and (
-            handle_self_fall_3(chara_id) or handle_self_fall_4(chara_id)
-        ):
-            return 1
-    return 0
+    target_id = activity.target(0)
+    _, pets = state_views.global_lover_and_pet_witnesses()
+    return 1 if any(cid != target_id for cid in pets) else 0
 
 
 @add_premise(constant_promise.Premise.PLAYER_NO_OTHER_PET_EXCEPT_TARGET)

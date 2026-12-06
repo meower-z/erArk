@@ -4,9 +4,10 @@ import datetime
 from types import FunctionType
 from Script.Core import constant_promise, get_text
 from Script.Design import game_time
+from Script.Design.handle_premise import state_views
 from Script.Design.handle_premise.premise_registry import add_premise
 from Script.Modules.domains import action_info, activity, chara_life, needs
-from Script.Modules.domains import physical_exam, identity
+from Script.Modules.domains import physical_exam
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -141,9 +142,6 @@ def handle_eat_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    game_time.get_sun_time(activity.behavior(character_id).start_time)
-    # return (now_time == 4) * 100
-    # print(f"debug start_time = {character_data.behavior.start_time}，now_time = {now_time}")
     if activity.behavior(character_id).start_time.hour in {
         7,
         8,
@@ -207,8 +205,8 @@ def handle_shower_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).start_time.hour in {20, 21, 22, 23}:
-        now_hour = activity.behavior(character_id).start_time.hour
+    now_hour = activity.behavior(character_id).start_time.hour
+    if now_hour in {20, 21, 22, 23}:
         return (now_hour - 19) * 200
     return 0
 
@@ -236,24 +234,9 @@ def handle_sleep_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    game_time.get_sun_time(activity.behavior(character_id).start_time)
-    if activity.behavior(character_id).start_time.hour in {
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        22,
-        23,
-    }:
-        now_hour = (
-            activity.behavior(character_id).start_time.hour
-            if activity.behavior(character_id).start_time.hour > 21
-            else activity.behavior(character_id).start_time.hour + 24
-        )
-        # print(f"debug {character_data.name}的睡觉前提判定，当前时间为{character_data.behavior.start_time}")
-        # print(f"成功进入睡觉前提if，返回值为{(now_hour-21) *100}")
+    hour = activity.behavior(character_id).start_time.hour
+    if hour in {0, 1, 2, 3, 4, 5, 22, 23}:
+        now_hour = hour if hour > 21 else hour + 24
         return (now_hour - 21) * 100
     return 0
 
@@ -267,7 +250,6 @@ def handle_not_sleep_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    game_time.get_sun_time(activity.behavior(character_id).start_time)
     if activity.behavior(character_id).start_time.hour in {
         0,
         1,
@@ -306,22 +288,11 @@ def handle_tired_ge_75_or_sleep_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).start_time.year > 1:
-        if activity.behavior(character_id).start_time.hour in {
-            0,
-            1,
-            2,
-            3,
-            4,
-            5,
-            22,
-            23,
-        }:
-            now_hour = (
-                activity.behavior(character_id).start_time.hour
-                if activity.behavior(character_id).start_time.hour > 20
-                else activity.behavior(character_id).start_time.hour + 24
-            )
+    start_time = activity.behavior(character_id).start_time
+    if start_time.year > 1:
+        hour = start_time.hour
+        if hour in {0, 1, 2, 3, 4, 5, 22, 23}:
+            now_hour = hour if hour > 20 else hour + 24
             return (now_hour - 21) * 100
     value = needs.of(character_id)["tired"] / 160
     if value > 0.74:
@@ -354,15 +325,10 @@ def handle_to_work_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    game_time.get_sun_time(activity.behavior(character_id).start_time)
-    # 首先需要是工作日
-    if game_time.judge_work_today(0):
-        if (
-            activity.behavior(character_id).start_time.hour == 8
-            and activity.behavior(character_id).start_time.minute >= 40
-        ) or (
-            activity.behavior(character_id).start_time.hour == 13
-            and activity.behavior(character_id).start_time.minute >= 40
+    if state_views.global_work_today_0():
+        start_time = activity.behavior(character_id).start_time
+        if (start_time.hour == 8 or start_time.hour == 13) and (
+            start_time.minute >= 40
         ):
             return 50
     return 0
@@ -377,13 +343,9 @@ def handle_work_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    game_time.get_sun_time(activity.behavior(character_id).start_time)
-    # 首先需要是工作日
-    if game_time.judge_work_today(0):
-        if (
-            9 <= activity.behavior(character_id).start_time.hour < 12
-            or 14 <= activity.behavior(character_id).start_time.hour < 18
-        ):
+    if state_views.global_work_today_0():
+        hour = activity.behavior(character_id).start_time.hour
+        if 9 <= hour < 12 or 14 <= hour < 18:
             return 50
     return 0
 
@@ -397,30 +359,23 @@ def handle_to_work_time_or_work_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    game_time.get_sun_time(activity.behavior(character_id).start_time)
-    # 首先需要是工作日
-    if game_time.judge_work_today(0):
+    if state_views.global_work_today_0():
+        start_time = activity.behavior(character_id).start_time
+        hour = start_time.hour
         if (
-            (
-                activity.behavior(character_id).start_time.hour == 8
-                and activity.behavior(character_id).start_time.minute >= 40
-            )
-            or (
-                activity.behavior(character_id).start_time.hour == 13
-                and activity.behavior(character_id).start_time.minute >= 40
-            )
-            or (9 <= activity.behavior(character_id).start_time.hour < 12)
-            or (14 <= activity.behavior(character_id).start_time.hour < 18)
+            ((hour == 8 or hour == 13) and start_time.minute >= 40)
+            or 9 <= hour < 12
+            or 14 <= hour < 18
         ):
             return 1
     return 0
 
 
-def _judge_free_daytime(character_data: identity.Identity) -> bool:
+def _judge_free_daytime(character_id: int) -> bool:
     """
     判断一个角色的白天（9~12、14~18）是否也算娱乐时间
     Keyword arguments:
-    character_data -- 角色数据
+    character_id -- 角色id
     Return arguments:
     bool -- 非工作日、没有工作、或职业为学生时为True
     功能: 全娱乐时间 / 非全娱乐时间两个前提共用的判据。
@@ -428,18 +383,14 @@ def _judge_free_daytime(character_data: identity.Identity) -> bool:
              没课的节次要能走到娱乐链按日程 / 随机娱乐自由行动，所以白天对学生也算娱乐时间；
              原来只有周日算，周一~周六没课的节次会被工作链送进空教室
     """
-    if (
-        not game_time.judge_work_today(0)
-        or chara_life.work_type(character_data.cid) == 0
-    ):
+    if not state_views.global_work_today_0():
         return True
-    # 教育系统的常量从配置现算，在函数内延迟 import（与 handle_npc_ai 的写法一致）
+    wt = chara_life.work_type(character_id)
+    if wt == 0:
+        return True
     from Script.System.Education_System import education_constant
 
-    return (
-        chara_life.work_type(character_data.cid)
-        == education_constant.STUDENT_WORK_TYPE
-    )
+    return wt == education_constant.STUDENT_WORK_TYPE
 
 
 @add_premise(constant_promise.Premise.ALL_ENTERTAINMENT_TIME)
@@ -451,20 +402,12 @@ def handle_all_entertainment_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_data: identity.Identity = identity.of(character_id)
-
-    # 白天也算娱乐时间的人：工作时间+下班
-    if _judge_free_daytime(character_data):
-        if (
-            9 <= activity.behavior(character_id).start_time.hour < 12
-            or 14 <= activity.behavior(character_id).start_time.hour < 18
-            or 19 <= activity.behavior(character_id).start_time.hour < 22
-        ):
+    hour = activity.behavior(character_id).start_time.hour
+    if _judge_free_daytime(character_id):
+        if 9 <= hour < 12 or 14 <= hour < 18 or 19 <= hour < 22:
             return 50
-    # 其余工作日，仅取19:00~22:00的晚上时间
-    else:
-        if 19 <= activity.behavior(character_id).start_time.hour < 22:
-            return 50
+    elif 19 <= hour < 22:
+        return 50
     return 0
 
 
@@ -477,19 +420,12 @@ def handle_not_all_entertainment_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_data: identity.Identity = identity.of(character_id)
-
-    # 白天也算娱乐时间的人：工作时间+下班
-    if _judge_free_daytime(character_data):
-        if (
-            9 <= activity.behavior(character_id).start_time.hour < 12
-            or 14 <= activity.behavior(character_id).start_time.hour < 22
-        ):
+    hour = activity.behavior(character_id).start_time.hour
+    if _judge_free_daytime(character_id):
+        if 9 <= hour < 12 or 14 <= hour < 22:
             return 0
-    # 如果是工作日，仅取18:00~22:00的下班时间
-    else:
-        if 18 <= activity.behavior(character_id).start_time.hour < 22:
-            return 0
+    elif 18 <= hour < 22:
+        return 0
     return 50
 
 
@@ -502,8 +438,6 @@ def handle_morning_entertainment_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    game_time.get_sun_time(activity.behavior(character_id).start_time)
-    # return (now_time == 4) * 100
     if 9 <= activity.behavior(character_id).start_time.hour < 12:
         return 50
     return 0

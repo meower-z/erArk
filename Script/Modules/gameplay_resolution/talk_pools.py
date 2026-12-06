@@ -69,7 +69,9 @@ class TalkSnapshot:
         """返回本次抽样更新后的前提求值记忆表。"""
         return self._premise_cache_box[0]
 
-    def eval_premises(self, premises: Collection[str]) -> float:
+    def eval_premises(
+        self, premises: Collection[str], *, presorted: bool = False
+    ) -> float:
         """基于本快照与前提记忆表求值前提集合的权重，不修改任何游戏状态。"""
         weight, updated = handle_premise.get_weight_from_premise_dict(
             premises,
@@ -77,6 +79,7 @@ class TalkSnapshot:
             self._premise_cache_box[0],
             weight_all_to_1_flag=True,
             unconscious_pass_flag=self.unconscious_pass_flag,
+            presorted=presorted,
         )
         self._premise_cache_box[0] = updated
         return weight
@@ -101,15 +104,16 @@ class TalkSnapshot:
 class _GenericTalkWeight:
     """通用配置口上条目的纯权重函数，跳过角色专属与版本分支。"""
 
-    __slots__ = ("_premises",)
+    __slots__ = ("_premises", "_premises_sorted")
 
     def __init__(self, premises: frozenset[str]) -> None:
         self._premises = premises
+        self._premises_sorted = tuple(sorted(premises))
 
     def __call__(self, snapshot: TalkSnapshot) -> float:
         if not snapshot.use_generic_talk:
             return 0.0
-        weight = snapshot.eval_premises(self._premises)
+        weight = snapshot.eval_premises(self._premises_sorted, presorted=True)
         if not weight:
             return 0.0
         return snapshot.apply_special_bonus(weight, self._premises)
@@ -118,7 +122,7 @@ class _GenericTalkWeight:
 class _CharaTalkWeight:
     """角色专属配置口上条目的纯权重函数，按角色与文本版本快速过滤并乘以专属倍率。"""
 
-    __slots__ = ("_adv_id", "_version", "_premises")
+    __slots__ = ("_adv_id", "_version", "_premises", "_premises_sorted")
 
     def __init__(
         self, adv_id: int, version: int, premises: frozenset[str]
@@ -126,6 +130,7 @@ class _CharaTalkWeight:
         self._adv_id = adv_id
         self._version = version
         self._premises = premises
+        self._premises_sorted = tuple(sorted(premises))
 
     def __call__(self, snapshot: TalkSnapshot) -> float:
         adv_id = self._adv_id
@@ -137,7 +142,7 @@ class _CharaTalkWeight:
             or snapshot.target_version != self._version
         ):
             return 0.0
-        weight = snapshot.eval_premises(self._premises)
+        weight = snapshot.eval_premises(self._premises_sorted, presorted=True)
         if not weight:
             return 0.0
         return snapshot.apply_special_bonus(
