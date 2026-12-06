@@ -26,10 +26,31 @@ MAP_CACHE_FORMAT = 2
 """ 预处理地图缓存格式版本号 """
 
 
+def _has_valid_scene_tags(scene_data: Any) -> bool:
+    """
+    校验缓存场景字典中所有 Scene 对象的 scene_tag 均为 list。
+    Keyword arguments:
+    scene_data -- 从 SceneData 反序列化得到的场景字典
+    Return arguments:
+    bool -- 结构合法且全部 Scene.scene_tag 均为 list 时返回 True，否则返回 False
+    """
+    return isinstance(scene_data, dict) and all(
+        isinstance(scene, game_type.Scene) and isinstance(scene.scene_tag, list)
+        for scene in scene_data.values()
+    )
+
+
 def init_map_data(edges: bool = True) -> None:
-    """载入地图和场景数据：场景名与地图名经过翻译，三个 pickle 预处理文件在数据之后记着写出它们时的游戏语言与缓存格式版本；
-    三个文件齐全且记的都是当前语言与当前格式版本时读入它们，否则由 data/map 重建并写出。
-    寻路路径由 map_handle.route_step 按需算出，这里清空它的缓存；edges 不起作用，留给仍传它的调用方"""
+    """
+    载入地图和场景数据：优先复用有效缓存，否则从 data/map 重建并重写缓存文件。
+    三个 pickle 预处理文件在数据之后记录写出时的游戏语言与缓存格式版本；仅当三个文件齐全、
+    标记匹配当前语言与格式版本、且缓存中所有 Scene 的 scene_tag 均为 list 时直接读入，
+    否则由 data/map 重建并写出，同时清空 map_handle.route_step 的寻路缓存。
+    Keyword arguments:
+    edges -- 保留兼容参数，当前不起作用
+    Return arguments:
+    None -- 无返回值
+    """
     pickle_paths: tuple[str, str, str] = (
         all_scene_data_path,
         all_map_data_path,
@@ -45,11 +66,16 @@ def init_map_data(edges: bool = True) -> None:
                 if now_file.peek(1) and pickle.load(now_file) == cache_marker:
                     loaded[path] = data
     map_handle.route_step.cache_clear()
-    if len(loaded) == len(pickle_paths):
+    if len(loaded) == len(pickle_paths) and _has_valid_scene_tags(
+        loaded[all_scene_data_path]
+    ):
         constant.scene_data = loaded[all_scene_data_path]
         constant.map_data = loaded[all_map_data_path]
         constant.place_data = loaded[all_place_data_path]
     else:
+        constant.scene_data = {}
+        constant.map_data = {}
+        constant.place_data = {}
         load_dir_now(map_data_path)
         built: tuple[
             dict[str, game_type.Scene],
