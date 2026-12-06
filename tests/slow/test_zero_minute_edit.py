@@ -16,8 +16,6 @@
 
 from collections.abc import Callable
 
-from immutables import Map
-
 from tests.slow.base import SlowTestCase
 from tests import kernel_data
 from tests.chara_activity import aim
@@ -103,6 +101,8 @@ class ZeroMinuteEditTest(SlowTestCase):
 
     def test_power_change_commits_one_edit(self) -> None:
         """调高一档供电策略再退出：一个 0 分钟的 Edit，时钟不动，Edit 之后策略已改，选择期间缓存不变"""
+        from immutables import Map
+
         from Script.Kernel import core
         from Script.Modules.domains import power
         from Script.Modules.gameplay_resolution import edits
