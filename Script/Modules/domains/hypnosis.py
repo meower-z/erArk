@@ -152,9 +152,7 @@ def set(cid: int, **values: Any) -> None:
             raise KeyError(f"{KEY} has no field {name}")
         merged[name] = val
     new = _sparse(merged)
-    if dict(stored) != new or any(
-        type(stored.get(k)) is not type(v) for k, v in new.items()
-    ):
+    if not working.same(stored, new):
         working.put(str(cid), KEY, cast(core.JSON, new))
 
 

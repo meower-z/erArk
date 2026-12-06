@@ -1,7 +1,7 @@
 """
 工作集存值的冻结与结构相等比较
 ==============================
-将可写入 GameState 的 JSON 值冻结为不可变视图，并提供区分键顺序与标量类型的结构相等比较。
+将可写入 GameState 的 JSON 值冻结为整棵树统一的持久化表示，并提供无序映射与区分标量类型的结构相等比较。
 """
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -11,7 +11,6 @@ from typing import cast
 from immutables import Map
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules import persisted_values
 
 _ATOMS = frozenset((int, bool, float, str, Fraction, type(None)))
 """ same 里不用再往下比的值的类型 """
@@ -191,18 +190,15 @@ def move_character_effect(
 
 
 def reconcile_offstage(
-    game: core.GameState,
-    offstage_key: str,
-    normalize: Callable[[str, core.JSON], core.JSON] | None = None,
+    game: core.GameState, offstage_key: str
 ) -> core.GameState:
-    """Reset 用：把离场表里在编角色数据搬入角色数据并归一化持久化子表，丢弃无身份角色"""
+    """Reset 用：把离场表里在编角色数据搬入角色数据并丢弃无身份角色"""
     from Script.Modules.domains import identity
 
     stored = core.value(game, None, offstage_key)
     raw = offstage_map(stored)
     if not raw:
         return ensure_empty_offstage(game, offstage_key, stored)
-    norm = persisted_values.normalize if normalize is None else normalize
     batch = core.StateBatch(game)
     offstage_mut = kernel_state.MapBatch()
     for who, data in raw.items():
@@ -211,12 +207,9 @@ def reconcile_offstage(
             if set(held) & set(data):
                 raise RuntimeError(f"{who}'s data is in two places")
             for key, value in data.items():
-                batch.set_value(who, key, norm(key, value))
+                batch.set_value(who, key, value)
         elif identity.exists(int(who), game):
-            entry_mut = kernel_state.MapBatch()
-            for key, value in data.items():
-                entry_mut[key] = norm(key, value)
-            offstage_mut[who] = entry_mut.finish()
+            offstage_mut[who] = data
     batch.set_value(None, offstage_key, offstage_mut.finish())
     return batch.finish()
 
@@ -470,7 +463,7 @@ def frozen(value: core.JSON) -> core.JSON:
 
 def same(a: object, b: object) -> bool:
     """
-    两个 JSON 值是否相同。持久化 Map 按键值无序比对，普通映射与只读视图要求键与顺序均相同。
+    两个 JSON 值是否相同。映射按 JSON 语义按键值无序比对；
     元组与列表要求长度与各项相同且两者不区分；其余值要求类型与值都相同
     Keyword arguments:
     a -- 值
@@ -483,11 +476,7 @@ def same(a: object, b: object) -> bool:
     if type(a) is type(b) and type(a) in _ATOMS:
         return a == b
     if isinstance(a, Mapping) and isinstance(b, Mapping):
-        if isinstance(a, Map) or isinstance(b, Map):
-            return len(a) == len(b) and all(
-                k in b and same(a[k], b[k]) for k in a
-            )
-        return list(a) == list(b) and all(same(a[k], b[k]) for k in a)
+        return len(a) == len(b) and all(k in b and same(a[k], b[k]) for k in a)
     if isinstance(a, tuple | list) and isinstance(b, tuple | list):
         return len(a) == len(b) and all(map(same, a, b))
     return type(a) is type(b) and a == b

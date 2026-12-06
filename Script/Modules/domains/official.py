@@ -31,7 +31,7 @@ working.register(HISTORY, {})
 
 
 def _put(key: str, new: core.JSON) -> None:
-    if new != working.get(None, key):
+    if not working.same(new, working.get(None, key)):
         working.put(None, key, new)
 
 

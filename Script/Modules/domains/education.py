@@ -240,7 +240,7 @@ def put_temp_class(class_key: str, data: Mapping[str, Any]) -> dict[str, Any]:
     """写入或覆盖一条临时实操课，返回写入后的可变副本"""
     stored = _raw_temp()
     frozen = _freeze_temp(data)
-    if stored.get(class_key) != frozen:
+    if not working.same(stored.get(class_key), frozen):
         working.put(
             None, TEMP_SEX_CLASS, cast(core.JSON, {**stored, class_key: frozen})
         )
@@ -362,7 +362,7 @@ def put_template(template_id: int, data: Mapping[str, Any]) -> None:
     stored = _raw_templates()
     key = str(template_id)
     frozen = _freeze_template(data)
-    if stored.get(key) != frozen:
+    if not working.same(stored.get(key), frozen):
         working.put(None, TEMPLATES, cast(core.JSON, {**stored, key: frozen}))
 
 

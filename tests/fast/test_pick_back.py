@@ -7,7 +7,6 @@
 """
 
 from collections.abc import Callable
-from types import MappingProxyType
 from unittest import mock
 
 from immutables import Map
@@ -27,7 +26,7 @@ _started: list[tuple[str, int]] = []
 @core.action(intent.KIND_PREFIX + "PickBackProbe")
 def _probe(act: core.Action) -> core.Effects:
     """测试行动的开始：记下行为id与开始的分钟"""
-    assert isinstance(act.action_data, MappingProxyType)
+    assert isinstance(act.action_data, Map)
     _started.append((str(act.action_data["behavior_id"]), act.start))
     return ()
 

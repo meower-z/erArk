@@ -139,14 +139,15 @@ def _decode(name: str, raw: core.JSON) -> Any:
     if name == "used_condoms":
         return list(cast(Sequence[int], raw))
     if name == "held_eggs":
+        tbl = cast(Mapping[str, Sequence[int]], raw)
         return {
-            int(k): (int(v[0]), int(v[1]))
-            for k, v in cast(Mapping[str, Sequence[int]], raw).items()
+            int(k): (int(tbl[k][0]), int(tbl[k][1]))
+            for k in sorted(tbl, key=int)
         }
     if name == "soft_eggs":
+        tbl_s = cast(Mapping[str, Mapping[str, core.JSON]], raw)
         return {
-            int(k): _decode_soft_egg(v)
-            for k, v in cast(Mapping[str, Mapping[str, core.JSON]], raw).items()
+            int(k): _decode_soft_egg(tbl_s[k]) for k in sorted(tbl_s, key=int)
         }
     return raw
 
@@ -401,8 +402,8 @@ def snapshot(cid: int, game: core.GameState | None = None) -> dict[str, Any]:
 
 def copy_to(old_id: int, new_id: int) -> None:
     """角色替换时把 old_id 的收藏品整份写到 new_id"""
-    stored = dict(_raw(old_id))
-    if stored != dict(_raw(new_id)):
+    stored = _raw(old_id)
+    if not working.same(stored, _raw(new_id)):
         working.put(str(new_id), KEY, cast(core.JSON, stored))
 
 

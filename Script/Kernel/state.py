@@ -1,7 +1,8 @@
 """
 内核持久化状态与批量提交
 ========================
-以不可变持久化映射（immutables.Map）保存角色表、角色数据与全局数据，
+以不可变持久化映射（immutables.Map）统一保存整棵游戏状态 JSON 树中的全部映射
+（含角色表、角色数据、全局数据与任意深度嵌套映射），
 提供单键更新、批量全局更新与单步瞬态批量提交（StateBatch），
 使每步状态提交开销仅随本步改动条目增长，并保持旧快照完全不可变。
 """
@@ -11,7 +12,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from enum import Enum, StrEnum
 from fractions import Fraction
-from types import MappingProxyType
 from typing import Any, cast
 
 from immutables import Map, MapMutation
@@ -202,22 +202,12 @@ def _frozen_key(key: object) -> str:
 
 
 def frozen(value: JSON) -> JSON:
-    """将 JSON 值冻结为不可变表示，已校验持久化 Map 以 O(1) 沿用，枚举标量归一化为原生标量"""
+    """将 JSON 值递归冻结为不可变持久化表示：所有映射均转为已校验持久化 Map，已校验 Map O(1) 沿用，枚举标量归一化为原生标量"""
     kind = type(value)
-    if kind in _ATOMS or kind is MappingProxyType:
+    if kind in _ATOMS:
         return value
-    if isinstance(value, Map):
-        return value if _is_verified_map(value) else frozen_data(value)
     if isinstance(value, Mapping):
-        if (
-            kind is dict
-            and set(map(type, value)) <= _STR_ONLY
-            and set(map(type, value.values())) <= _ATOMS
-        ):
-            return MappingProxyType(dict(value))
-        return MappingProxyType(
-            {_frozen_key(k): frozen(v) for k, v in value.items()}
-        )
+        return frozen_data(cast(Mapping[str, JSON], value))
     if isinstance(value, tuple | list):
         if kind is tuple and all(type(item) in _ATOMS for item in value):
             return value
@@ -236,21 +226,34 @@ def frozen(value: JSON) -> JSON:
 
 
 def frozen_data(data: Mapping[str, JSON]) -> StateData:
-    """将键为字符串的映射冻结为持久化 Map，已校验持久化 Map 以 O(1) 原样沿用"""
-    if type(data) is Map:
+    """将键为字符串的映射递归冻结为已校验持久化 Map；空映射返回 EMPTY_DATA，已校验持久化 Map O(1) 原样沿用"""
+    kind = type(data)
+    if kind is Map:
         if _is_verified_map(data):
-            return data
+            return cast(StateData, data)
+        if not data:
+            return EMPTY_DATA
         mut: MapMutation[str, JSON] | None = None
         for key, item in data.items():
             fixed_key = _frozen_key(key)
             fixed = frozen(item)
             if fixed_key is not key or fixed is not item:
                 if mut is None:
-                    mut = data.mutate()
+                    mut = cast(StateData, data).mutate()
                 if fixed_key is not key:
                     del mut[key]
                 mut[fixed_key] = fixed
-        return _mark_verified(data if mut is None else mut.finish())
+        return _mark_verified(
+            cast(StateData, data) if mut is None else mut.finish()
+        )
+    if not data:
+        return EMPTY_DATA
+    if (
+        kind is dict
+        and set(map(type, data)) <= _STR_ONLY
+        and set(map(type, data.values())) <= _ATOMS
+    ):
+        return _mark_verified(Map(data))
     mut = EMPTY_DATA.mutate()
     for key, item in data.items():
         mut[_frozen_key(key)] = frozen(item)
@@ -358,10 +361,13 @@ def with_value(
 
 
 def with_action(game: GameState, who: str, act: Action) -> GameState:
-    """返回更新单个角色当前行动的新状态"""
+    """返回更新单个角色当前行动的新状态，同步冻结行动载荷"""
     doer = game.characters[who]
     return replace(
-        game, characters=game.characters.set(who, replace(doer, action=act))
+        game,
+        characters=game.characters.set(
+            who, replace(doer, action=frozen_action(act))
+        ),
     )
 
 

@@ -44,7 +44,7 @@ def _stored(game: core.GameState | None = None) -> Mapping[str, Any]:
 def _put(**parts: core.JSON) -> None:
     old = _stored()
     new = {**old, **parts}
-    if new != old:
+    if not working.same(new, old):
         working.put(None, KEY, new)
 
 
@@ -56,10 +56,12 @@ def visitors(
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 角色id到离开时刻，按抵达的顺序
+    dict -- 角色id到离开时刻，按角色id升序排列
     """
     stored = _stored(game)["visitors"]
-    return {int(cid): game_time.at(m) for cid, m in stored.items()}
+    return {
+        int(cid): game_time.at(stored[cid]) for cid in sorted(stored, key=int)
+    }
 
 
 def is_visitor(cid: int, game: core.GameState | None = None) -> bool:

@@ -59,5 +59,5 @@ class VisitorStateTest(FastTestCase):
         self.assertFalse(visitor.moved())
         self.assertEqual(vars(island), {"people_max": 10})
         visitor.remap({7: 70, 9: 90})
-        self.assertEqual(list(visitor.visitors()), [70, 8])
+        self.assertEqual(list(visitor.visitors()), [8, 70])
         self.assertEqual(visitor.invite(), (90, 55.5))

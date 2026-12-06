@@ -25,7 +25,6 @@ from typing import Any
 from Script.Config import normal_config
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules import persisted_values
 from Script.Modules.gameplay_resolution import derived_registry
 from Script.Modules.save_load import index, kernel_values, upgrade
 
@@ -35,12 +34,8 @@ TOKEN = "state_token"
 """ 版本 1 至 27 的旧存档在存档头与文件 "2" 中存放校验标记的键名 """
 FRAC = kernel_values.FRAC
 """ 存档里 Fraction 的标签 """
-MAP_PATHS = kernel_values.MAP_PATHS
-""" 存档顶层记录持久化 Map 路径表的键名 """
 JSON_SINCE = 28
 """ 以 save.json 写出的最低存档版本 """
-MAP_PATHS_SINCE = 33
-""" 允许携带有效 map_paths 元数据的最低存档版本 """
 type Settled = Callable[[core.GameState], core.GameState]
 """ 存档前整理 GameState 的函数类型别名 """
 DerivedRebuilder = derived_registry.DerivedRebuilder
@@ -90,25 +85,17 @@ def on_settled(fn: Settled) -> Settled:
     return fn
 
 
-def _encode_action(
-    act: core.Action,
-    prefix: tuple[kernel_values.PathSegment, ...],
-    map_paths: list[list[kernel_values.PathSegment]],
-) -> dict[str, Any]:
+def _encode_action(act: core.Action) -> dict[str, Any]:
     """
-    把单个内核 Action 编码为存档 JSON 对象，并记录 action_data 内的 Map 路径
+    把单个内核 Action 编码为存档 JSON 对象
     Keyword arguments:
     act -- 内核行动对象
-    prefix -- action_data 在存档文档中的路径前缀
-    map_paths -- 记录所有 immutables.Map 路径的输出列表
     Return arguments:
     dict -- 含 action_id、action_data、start、duration、status、interrupted_at、end_settled 的字典
     """
     return {
         "action_id": act.action_id,
-        "action_data": kernel_values.encode_value(
-            act.action_data, prefix, map_paths
-        ),
+        "action_data": kernel_values.encode_value(act.action_data),
         "start": act.start,
         "duration": act.duration,
         "status": act.status.value,
@@ -117,26 +104,20 @@ def _encode_action(
     }
 
 
-def _decode_action(
-    who: str,
-    raw: object,
-    tagged: bool,
-    node: kernel_values.MapPathNode | None = None,
-) -> core.Action:
+def _decode_action(who: str, raw: object, tagged: bool) -> core.Action:
     """
     把存档里的行动 JSON 对象解码为经校验的内核 Action
     Keyword arguments:
     who -- 角色键
     raw -- JSON 对象
     tagged -- 文件版本 1 起为真；为假且缺少 status 时按旧格式补齐默认状态
-    node -- action_data 对应的持久化 Map 前缀树节点
     Return arguments:
     Action -- 解码并校验后的内核行动
     """
     if not isinstance(raw, dict):
         raise TypeError(f"{raw!r} is not a JSON object")
     action_id = raw["action_id"]
-    action_data = kernel_values.decode_value(raw["action_data"], tagged, node)
+    action_data = kernel_values.decode_value(raw["action_data"], tagged)
     start = raw["start"]
     duration = raw["duration"]
     if not tagged and "status" not in raw:
@@ -173,43 +154,33 @@ def _decode_action(
 
 def encode(game: core.GameState) -> dict[str, Any]:
     """
-    把 GameState 编码为存档用的 JSON 对象（不含 head），附带顶层 map_paths 记录所有持久化 Map
+    把 GameState 编码为存档用的 JSON 对象（不含 head）
     Keyword arguments:
     game -- 状态
     Return arguments:
-    dict -- 带版本 upgrade.CURRENT 与 map_paths 的 JSON 对象
+    dict -- 带版本 upgrade.CURRENT 的 JSON 对象
     """
     derived = derived_registry.derived_keys()
-    map_paths: list[list[kernel_values.PathSegment]] = []
     characters: dict[str, Any] = {}
     for raw_who in sorted(game.characters):
         who = kernel_values.str_key(raw_who)
         character = game.characters[who]
         characters[who] = {
-            "action": _encode_action(
-                character.action,
-                ("characters", who, "action", "action_data"),
-                map_paths,
-            ),
-            "data": kernel_values.encode_data(
-                character.data, ("characters", who, "data"), map_paths
-            ),
+            "action": _encode_action(character.action),
+            "data": kernel_values.encode_data(character.data),
         }
-    data = kernel_values.encode_data(
-        game.data, ("data",), map_paths, skip=derived
-    )
+    data = kernel_values.encode_data(game.data, skip=derived)
     return {
         "version": upgrade.CURRENT,
         "clock": game.clock,
         "characters": characters,
         "data": data,
-        MAP_PATHS: kernel_values.sort_paths(map_paths),
     }
 
 
 def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
     """
-    把存档的 JSON 对象换回冻结的 GameState；含 map_paths 时按记录还原映射类型，缺省时沿用旧推断
+    把存档的 JSON 对象换回整棵树统一持久化的 GameState（忽略旧存档可能残留的 map_paths）
     Keyword arguments:
     data -- JSON 对象
     tagged -- 文件版本 1 起为真，这时 Fraction 的标签换回 Fraction
@@ -217,15 +188,6 @@ def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
     GameState -- 状态
     """
     derived = derived_registry.derived_keys()
-    has_map_paths = MAP_PATHS in data
-    map_trie = (
-        kernel_values.build_map_trie(
-            data, data[MAP_PATHS], tagged, skip_data_keys=derived
-        )
-        if has_map_paths
-        else None
-    )
-    normalizer = None if has_map_paths else persisted_values.normalize
     raw_characters = data["characters"]
     if not isinstance(raw_characters, dict):
         raise TypeError(f"{raw_characters!r} is not a JSON object")
@@ -234,19 +196,9 @@ def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
         who = kernel_values.str_key(raw_who)
         if not isinstance(c, dict):
             raise TypeError(f"{c!r} is not a JSON object")
-        act_node = (
-            map_trie.walk("characters", who, "action", "action_data")
-            if map_trie is not None
-            else None
-        )
-        data_node = (
-            map_trie.walk("characters", who, "data")
-            if map_trie is not None
-            else None
-        )
         characters_mut[who] = core.Character(
-            _decode_action(who, c["action"], tagged, act_node),
-            kernel_values.decode_data(c["data"], tagged, data_node, normalizer),
+            _decode_action(who, c["action"], tagged),
+            kernel_values.decode_data(c["data"], tagged),
         )
     raw_data = data["data"]
     if not isinstance(raw_data, dict):
@@ -256,13 +208,10 @@ def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
         if derived
         else raw_data
     )
-    global_node = map_trie.child("data") if map_trie is not None else None
     game = core.GameState(
         data["clock"],
         characters_mut.finish(),
-        kernel_values.decode_data(
-            persisted_data, tagged, global_node, normalizer
-        ),
+        kernel_values.decode_data(persisted_data, tagged),
     )
     return derived_registry.rebuild_derived(game)
 
@@ -315,7 +264,6 @@ def _upgraded(
 ) -> tuple[core.GameState, int]:
     """
     校验 lowest <= version <= upgrade.CURRENT（越界时抛 SaveRefused），
-    低于 MAP_PATHS_SINCE 的旧版本在升级前先剥离过时 map_paths，
     沿 upgrade.STEPS 升到当前版本并解码为 GameState；解码失败时抛 SaveRefused
     Keyword arguments:
     save_id -- 存档id
@@ -331,12 +279,9 @@ def _upgraded(
         )
     if version < lowest:
         raise index.SaveRefused(f"存档 {save_id} 的版本 {version} 无效")
-    if version < upgrade.CURRENT:
-        if version < MAP_PATHS_SINCE and MAP_PATHS in data:
-            data = {k: v for k, v in data.items() if k != MAP_PATHS}
-        while version < upgrade.CURRENT:
-            data = upgrade.STEPS[version](data)
-            version += 1
+    while version < upgrade.CURRENT:
+        data = upgrade.STEPS[version](data)
+        version += 1
     try:
         return decode(data, tagged=True), version
     except index.SaveRefused as exc:

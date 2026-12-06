@@ -128,10 +128,8 @@ class SceneStateTest(FastTestCase):
         decoded = kernel_state.decode(encoded, tagged=True)
         self.assertIsInstance(decoded.data[scene_state.CLOSED], Map)
         self.assertEqual(scene_state.close_flag(ROOM_PATH, decoded), 2)
-        legacy = {
-            k: v for k, v in encoded.items() if k != kernel_state.MAP_PATHS
-        }
-        legacy_decoded = kernel_state.decode(legacy, tagged=True)
+        legacy_with_map_paths = {**encoded, "map_paths": []}
+        legacy_decoded = kernel_state.decode(legacy_with_map_paths, tagged=True)
         self.assertIsInstance(legacy_decoded.data[scene_state.CLOSED], Map)
         self.assertEqual(
             scene_state.closed(legacy_decoded), Map({ROOM_PATH: 2})
@@ -367,28 +365,20 @@ class SceneStateTest(FastTestCase):
             scene_state.adopt_old_save({})
         self.assertEqual(scene_state.closed(), Map({ROOM_PATH: 2}))
 
-    def test_adopt_old_save_promotes_legacy_v33_proxy_closed_to_map(
+    def test_working_put_freezes_proxy_closed_to_map(
         self,
     ) -> None:
-        """adopt_old_save 在旧 v33 档 scene.closed 解码为 MappingProxyType 且路径均合法或为空时也提升为 Map"""
+        """全树统一持久化冻结会将传入 scene.closed 的 MappingProxyType 直接冻成持久化 Map"""
         for entries in ({}, {ROOM_PATH: 1}):
             with self.subTest(entries=entries):
                 raw: Mapping[str, core.JSON] = MappingProxyType(entries)
                 with kernel_data.writing():
                     working.put(None, scene_state.CLOSED, raw)
-                self.assertIsInstance(
-                    core.state().data[scene_state.CLOSED], MappingProxyType
-                )
-                with kernel_data.writing():
-                    scene_state.adopt_old_save({})
-                promoted = core.state().data[scene_state.CLOSED]
-                self.assertIsInstance(promoted, Map)
-                self.assertEqual(promoted, Map(entries))
+                stored = scene_state.closed()
+                self.assertIsInstance(stored, Map)
+                self.assertEqual(stored, Map(entries))
                 encoded = kernel_state.encode(core.state())
-                self.assertIn(
-                    ["data", scene_state.CLOSED],
-                    encoded[kernel_state.MAP_PATHS],
-                )
+                self.assertNotIn("map_paths", encoded)
 
     def test_snapshot_lists_occupied_and_locked_scenes(self) -> None:
         """build_snapshot 的 scene_data 只列出有角色或已关门的场景，并附升序 character_list 与 close_flag"""

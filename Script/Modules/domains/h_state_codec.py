@@ -9,12 +9,14 @@ import datetime
 from types import MappingProxyType
 from typing import Any, TypeGuard, cast
 
+from immutables import Map
+
 from Script.Config import game_config
 from Script.Core import game_type
 from Script.Design import game_time
 from Script.Kernel import core
 
-MAPS = frozenset((dict, MappingProxyType))
+MAPS = frozenset((dict, MappingProxyType, Map))
 """ 跳过 Mapping 抽象基类检查的映射类型 """
 
 
@@ -156,6 +158,33 @@ def encode(hs: game_type.BODY_H_STATE) -> dict[str, core.JSON]:
     return out
 
 
+def _decode_group_sex_template(raw: Any) -> dict[str, Any]:
+    """按固定侧序（A/B）与固定部位序（_PARTS）还原群交模板字典"""
+    if not is_mapping(raw):
+        return cast(dict[str, Any], _thaw(raw))
+    side_order = ("A", "B")
+    ordered_sides = [s for s in side_order if s in raw] + sorted(
+        s for s in raw if s not in side_order
+    )
+    out: dict[str, Any] = {}
+    for side in ordered_sides:
+        entry = raw[side]
+        if (
+            isinstance(entry, (list, tuple))
+            and len(entry) >= 1
+            and is_mapping(entry[0])
+        ):
+            parts_raw = entry[0]
+            ordered_parts = [p for p in _PARTS if p in parts_raw] + sorted(
+                p for p in parts_raw if p not in _PARTS
+            )
+            parts = {p: _thaw(parts_raw[p]) for p in ordered_parts}
+            out[side] = [parts, *(_thaw(x) for x in entry[1:])]
+        else:
+            out[side] = _thaw(entry)
+    return out
+
+
 def decode(raw: Mapping[str, Any]) -> game_type.BODY_H_STATE:
     """将内核存储的稀疏 H 状态映射解码为完整的 BODY_H_STATE 对象"""
     hs = game_type.BODY_H_STATE()
@@ -189,7 +218,7 @@ def decode(raw: Mapping[str, Any]) -> game_type.BODY_H_STATE:
             bi_out[idx] = [body_item_name(idx), bool(v[0]), decode_end(v[1])]
     hs.body_item = bi_out
     if "group_sex_body_template_dict" in raw:
-        hs.group_sex_body_template_dict = _thaw(
+        hs.group_sex_body_template_dict = _decode_group_sex_template(
             raw["group_sex_body_template_dict"]
         )
     return hs

@@ -30,7 +30,7 @@ def _stored(game: core.GameState | None = None) -> Mapping[str, Any]:
 def _put(**parts: core.JSON) -> None:
     old = _stored()
     new = {**old, **parts}
-    if new != old:
+    if not working.same(new, old):
         working.put(None, KEY, new)
 
 

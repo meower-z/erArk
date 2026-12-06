@@ -231,7 +231,10 @@ class EconomyStateTest(FastTestCase):
         upgrade.adopt_economy({"rhodes_island": island})
         self.assertEqual(economy.income(), 88)
         self.assertEqual(economy.shops_open(), ("店甲", "店乙"))
-        self.assertEqual(economy.shelf(5), {recipe: {str(uid): 6}})
+        self.assertEqual(
+            {r: dict(foods) for r, foods in economy.shelf(5).items()},
+            {recipe: {str(uid): 6}},
+        )
         self.assertEqual(
             [
                 list(row.values())

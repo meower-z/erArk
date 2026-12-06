@@ -46,7 +46,7 @@ def _stored(key: str, game: core.GameState | None) -> Any:
 def _put(key: str, new: core.JSON) -> None:
     old = _stored(key, None)
     if isinstance(new, Mapping):
-        same = list(new.items()) == list(old.items())
+        same = working.same(new, old)
     else:
         same = tuple(cast(Collection[Any], new)) == tuple(old)
     if not same:

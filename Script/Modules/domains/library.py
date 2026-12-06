@@ -32,12 +32,16 @@ def holders(game: core.GameState | None = None) -> dict[int, int]:
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 书id 到借书人，存着的书按存下的顺序在前，配置里有、表里没存的书按配置的顺序在后，记作 FREE
+    dict -- 书id 到借书人，按书籍配置表顺序在前、配置外存着的书按编号升序在后，未借出记作 FREE
     """
     stored = cast(Mapping[str, int], working.get(None, HOLDERS, game))
-    out = {int(book): holder for book, holder in stored.items()}
-    for book in game_config.config_book:
-        out.setdefault(book, FREE)
+    out: dict[int, int] = {
+        book: stored.get(str(book), FREE) for book in game_config.config_book
+    }
+    for book_str in sorted(stored, key=int):
+        book = int(book_str)
+        if book not in out:
+            out[book] = stored[book_str]
     return out
 
 
@@ -48,7 +52,7 @@ def put_holders(new: Mapping[int, int]) -> None:
     new -- 书id 到借书人，按要存的顺序
     """
     stored = {str(book): holder for book, holder in new.items()}
-    if stored != working.get(None, HOLDERS):
+    if not working.same(stored, working.get(None, HOLDERS)):
         working.put(None, HOLDERS, stored)
 
 

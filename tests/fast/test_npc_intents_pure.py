@@ -7,8 +7,8 @@
 目标 10100（原地待机5分钟，状态机id为0）是一个行动；没有可选的行动时干员发呆到下一次 Tick。
 """
 
+from collections.abc import Mapping
 import json
-from types import MappingProxyType
 from typing import Any
 from unittest import mock
 
@@ -41,7 +41,7 @@ def thawed(value: core.JSON) -> Any:
     """
     if isinstance(value, tuple | list):
         return [thawed(item) for item in value]
-    if isinstance(value, MappingProxyType | dict):
+    if isinstance(value, Mapping):
         return {k: thawed(v) for k, v in value.items()}
     return value
 

@@ -66,7 +66,7 @@ def plain(value: object) -> core.JSON:
 
 def same(a: object, b: object) -> bool:
     """
-    两个 JSON 值相同：映射的键与顺序相同，各项相同；数值的类型也相同
+    两个 JSON 值相同：映射按 JSON 语义按键值无序比对，元组与列表逐项相同；数值的类型也相同
     Keyword arguments:
     a -- 值
     b -- 值
@@ -77,8 +77,7 @@ def same(a: object, b: object) -> bool:
         return True
     if isinstance(a, Mapping) and isinstance(b, Mapping):
         return len(a) == len(b) and all(
-            ka == kb and same(va, vb)
-            for (ka, va), (kb, vb) in zip(a.items(), b.items(), strict=True)
+            k in b and same(va, b[k]) for k, va in a.items()
         )
     if isinstance(a, tuple | list) and isinstance(b, tuple | list):
         return len(a) == len(b) and all(map(same, a, b))
@@ -325,14 +324,16 @@ def from_attrs(attrs: Mapping[str, object]) -> MedicalPatient:
 
 def patients(value: core.JSON) -> dict[int, MedicalPatient]:
     """
-    存的病人表换成病人id到病人的字典，顺序不变
+    存的病人表换成病人id到病人的字典，按病人id升序排列
     Keyword arguments:
     value -- {病人id的字符串: 病人的映射}
     Return arguments:
     dict -- 病人id到病人（读字段时从存的映射取）
     """
     table = cast(Mapping[str, Mapping[str, core.JSON]], value)
-    return {int(k): MedicalPatient.stored(v) for k, v in table.items()}
+    return {
+        int(k): MedicalPatient.stored(table[k]) for k in sorted(table, key=int)
+    }
 
 
 def patients_json(table: Mapping[int, MedicalPatient]) -> dict[str, core.JSON]:

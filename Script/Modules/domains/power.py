@@ -59,11 +59,7 @@ working.register(STORAGE, 0.0)
 
 def _put(key: str, new: core.JSON) -> None:
     old = working.get(None, key)
-    if (
-        old != new
-        or not isinstance(new, Mapping)
-        and type(old) is not type(new)
-    ):
+    if not working.same(old, new):
         working.put(None, key, new)
 
 

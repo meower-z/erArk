@@ -47,29 +47,29 @@ class IdentityTableTest(FastTestCase):
         for cid, name in ((30, "甲"), (7, "乙"), (12, "丙")):
             kernel_data.put(identity.put, record(cid, name, adv=cid))
 
-    def test_creation_order_kept(self) -> None:
-        """表按建立的先后排列，不按id排序。改已有角色时位置不变，新角色排在最后"""
-        self.assertEqual(identity.ids(), (0, 30, 7, 12))
+    def test_id_order_kept(self) -> None:
+        """表按角色id升序排列。改已有角色时内容更新，新增角色按id插入对应位置"""
+        self.assertEqual(identity.ids(), (0, 7, 12, 30))
         kernel_data.put(identity.update, 30, name="甲二", talk_size=4)
         kernel_data.put(identity.put, record(5, "丁"))
-        self.assertEqual(identity.ids(), (0, 30, 7, 12, 5))
-        self.assertEqual(list(identity.table()), [0, 30, 7, 12, 5])
+        self.assertEqual(identity.ids(), (0, 5, 7, 12, 30))
+        self.assertEqual(list(identity.table()), [0, 5, 7, 12, 30])
         self.assertEqual(
             (identity.of(30).name, identity.of(30).talk_size), ("甲二", 4)
         )
 
     def test_discarded_character_is_gone(self) -> None:
-        """删掉的角色不在表里：exists 为 False，of 报 KeyError，get 为 None，其余顺序不变"""
+        """删掉的角色不在表里：exists 为 False，of 报 KeyError，get 为 None，其余保持升序"""
         kernel_data.put(identity.discard, 7)
         self.assertFalse(identity.exists(7))
         self.assertIsNone(identity.get(7))
         with self.assertRaises(KeyError):
             identity.of(7)
         self.assertNotIn(7, identity.table())
-        self.assertEqual(identity.ids(), (0, 30, 12))
+        self.assertEqual(identity.ids(), (0, 12, 30))
 
     def test_off_roster_character_reads(self) -> None:
-        """不在花名册里的角色读得到身份。她进出花名册后身份不变，位置也不变"""
+        """不在花名册里的角色读得到身份。她进出花名册后身份不变，排序也不变"""
         self.assertNotIn(12, roster.active())
         before = identity.of(12)
         self.assertEqual((before.cid, before.name, before.adv), (12, "丙", 12))
@@ -77,7 +77,7 @@ class IdentityTableTest(FastTestCase):
         self.assertEqual(identity.of(12), before)
         kernel_data.put(roster.discard, 12)
         self.assertEqual(identity.of(12), before)
-        self.assertEqual(identity.ids(), (0, 30, 7, 12))
+        self.assertEqual(identity.ids(), (0, 7, 12, 30))
 
     def test_unchanged_write_records_nothing(self) -> None:
         """写入与当前值相同的身份时，缓冲区不产生任何写入效果"""
@@ -113,7 +113,10 @@ class IdentitySaveTest(FastTestCase):
         save_handle.establish_save(SAVE_ID)
         kernel_data.put(identity.update, 0, name="改过的名字")
         save_handle.input_load_save(SAVE_ID)
-        self.assertEqual(identity.ids()[:3], (0, 90040, 90009))
+        self.assertEqual(
+            tuple(cid for cid in identity.ids() if cid in saved),
+            (0, 90009, 90040),
+        )
         for cid, before in saved.items():
             after = identity.of(cid)
             self.assertEqual(
@@ -159,7 +162,7 @@ class AdoptOldSaveTest(FastTestCase):
         vars(second).update(name=None, sex="1", talk_size=2.5)
         loaded: dict[str, Any] = {"character_data": {8: first, 3: second}}
         identity.adopt_old_save(loaded)
-        self.assertEqual(identity.ids(), (8, 3))
+        self.assertEqual(identity.ids(), (3, 8))
         self.assertEqual(
             identity.of(8),
             identity.Identity(
@@ -189,8 +192,8 @@ class AdoptOldSaveTest(FastTestCase):
             identity.put(record(cid, name))
         loaded: dict[str, Any] = {}
         identity.adopt_old_save(loaded)
-        self.assertEqual(identity.ids(), (0, 21, 4))
-        self.assertEqual(list(loaded["character_data"]), [0, 21, 4])
+        self.assertEqual(identity.ids(), (0, 4, 21))
+        self.assertEqual(list(loaded["character_data"]), [0, 4, 21])
         for chara in loaded["character_data"].values():
             self.assertIsInstance(chara, LegacyObject)
             self.assertEqual(vars(chara), {})

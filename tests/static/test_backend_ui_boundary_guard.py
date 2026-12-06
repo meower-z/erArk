@@ -49,7 +49,6 @@ BACKEND_UI_FREE_FILES = (
     "Script/Core/text_handle.py",
     "Script/Core/value_handle.py",
     "Script/Modules/__init__.py",
-    "Script/Modules/persisted_values.py",
 )
 """ 禁止导入界面与输入输出模块的单个后端文件 """
 KERNEL_STATE_PATH = "Script/Modules/save_load/kernel_state.py"
@@ -198,7 +197,6 @@ class BackendUiBoundaryGuardTest(StaticTestCase):
         """断言 save_load.kernel_state 不导入 working，且绝对与相对导入均能被检出"""
         self.assertEqual(kernel_state_working_imports(), [])
         planted = (
-            b"from Script.Modules import persisted_values\n"
             b"from Script.Modules.gameplay_resolution import derived_registry\n"
             b"from Script.Modules.gameplay_resolution import working\n"
             b"from ..gameplay_resolution.working import normalize_value\n"
@@ -208,9 +206,9 @@ class BackendUiBoundaryGuardTest(StaticTestCase):
             self.assertEqual(
                 kernel_state_working_imports(),
                 [
+                    (2, WORKING_MODULE),
                     (3, WORKING_MODULE),
+                    (3, f"{WORKING_MODULE}.normalize_value"),
                     (4, WORKING_MODULE),
-                    (4, f"{WORKING_MODULE}.normalize_value"),
-                    (5, WORKING_MODULE),
                 ],
             )

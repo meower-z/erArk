@@ -252,7 +252,7 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
         (TODAY, "today_taiggered_event_record"),
     ):
         new_ids = {eid: True for eid in sorted(found[name])}
-        if dict(_ids(key)) != new_ids:
+        if not working.same(_ids(key), new_ids):
             working.put(None, key, new_ids)
     daily_raw = found["daily_intsruce"]
     daily_text = daily_raw if isinstance(daily_raw, str) else "".join(daily_raw)

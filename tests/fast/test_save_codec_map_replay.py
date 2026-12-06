@@ -5,7 +5,6 @@ import os
 import tempfile
 from collections.abc import Callable
 from fractions import Fraction
-from types import MappingProxyType
 from unittest import mock
 
 from immutables import Map
@@ -113,8 +112,8 @@ class MapOperandReplayTest(FastTestCase):
                 self.assertEqual(post, replay_on(base, act))
                 self.assertNotEqual(post, base)
 
-    def test_map_paths_under_derived_key_are_stripped_and_rebuilt(self) -> None:
-        """曾落盘为持久化 Map 的全局键在转为派生键后，读档应剥离其旧值与 map_paths 并重建。"""
+    def test_derived_key_is_stripped_and_rebuilt_on_decode(self) -> None:
+        """曾落盘为持久化 Map 的全局键在转为派生键后，读档应剥离其旧值并重建。"""
         base = game(100, {"0": 100})
         persisted_state = core.with_value(
             core.with_value(
@@ -140,18 +139,7 @@ class MapOperandReplayTest(FastTestCase):
                 saved_doc = json.load(f)
 
             self.assertIn("plugin.formerly_persisted", saved_doc["data"])
-            self.assertIn(
-                ["data", "plugin.formerly_persisted"],
-                saved_doc[kernel_state.MAP_PATHS],
-            )
-            self.assertIn(
-                ["data", "plugin.formerly_persisted", "outer"],
-                saved_doc[kernel_state.MAP_PATHS],
-            )
-            self.assertIn(
-                ["data", "plugin.transient_map"],
-                saved_doc[kernel_state.MAP_PATHS],
-            )
+            self.assertNotIn("map_paths", saved_doc)
 
             def rebuild_formerly_persisted(
                 state: core.GameState,
@@ -190,15 +178,8 @@ class MapOperandReplayTest(FastTestCase):
             assert isinstance(rebuilt_absent, Map)
             self.assertEqual(dict(rebuilt_absent), {"rebuilt": 1})
 
-            dup_doc = json.loads(json.dumps(saved_doc))
-            dup_doc[kernel_state.MAP_PATHS].append(
-                ["data", "plugin.formerly_persisted"]
-            )
-            with self.assertRaises(index.SaveRefused):
-                kernel_state.decode(dup_doc, tagged=True)
-
-    def test_v33_upgrade_to_future_version_preserves_map_paths(self) -> None:
-        """v33 升至未来版本时保留 map_paths 并还原各类 Map，而低于 v33 升级仍剥离旧表。"""
+    def test_v33_upgrade_to_future_version_keeps_uniform_maps(self) -> None:
+        """v33 与旧版本升至未来版本后，所有映射（含 action_data 与嵌套键）均统一还原为持久化 Map。"""
         seed = game(100, {"0": 100, "1": 200})
         with working.based_on(seed) as setup_buf:
             abilities.ability(0).replace({1: 1, 2: 2})
@@ -232,13 +213,8 @@ class MapOperandReplayTest(FastTestCase):
         path = index.file(SAVE_ID, index.SAVE_FILE)
         with open(path, encoding="utf-8") as f:
             v33_doc = json.load(f)
-        self.assertEqual(v33_doc["version"], kernel_state.MAP_PATHS_SINCE)
-        self.assertTrue(
-            any(
-                p[:4] == ["characters", "0", "action", "action_data"]
-                for p in v33_doc[kernel_state.MAP_PATHS]
-            )
-        )
+        self.assertEqual(v33_doc["version"], upgrade.CURRENT)
+        self.assertNotIn("map_paths", v33_doc)
 
         future_steps = {
             **upgrade.STEPS,
@@ -263,15 +239,14 @@ class MapOperandReplayTest(FastTestCase):
             self.assertIs(type(got_global), Map)
             assert isinstance(got_global, Map)
             self.assertIs(type(got_global["nested"]), Map)
-            self.assertIs(type(loaded.data["custom.plain"]), MappingProxyType)
+            self.assertIs(type(loaded.data["custom.plain"]), Map)
 
             v30_doc = json.loads(json.dumps(v33_doc))
             v30_doc["version"] = 30
             v30_doc["data"]["roster.active"] = [0]
             v30_doc["characters"]["1"]["data"][abilities.ABILITY] = {"1": 5}
-            v30_doc[kernel_state.MAP_PATHS] = [
-                *v30_doc[kernel_state.MAP_PATHS],
-                ["characters", "1", "data", abilities.ABILITY],
+            v30_doc["map_paths"] = [
+                ["characters", "1", "data", abilities.ABILITY]
             ]
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(v30_doc, f, ensure_ascii=False)
@@ -280,21 +255,18 @@ class MapOperandReplayTest(FastTestCase):
             assert loaded_v30 is not None
             self.assertNotIn("1", loaded_v30.characters)
 
-    def test_pre_v33_upgrade_strips_stale_map_paths(self) -> None:
-        """旧版本号存档若携带过时 map_paths，升级路径先剥离该字段再按旧格式平滑迁移。"""
+    def test_pre_v33_upgrade_ignores_stale_map_paths(self) -> None:
+        """旧版本号存档若携带过时 map_paths，升级路径直接忽略并按全树持久化平滑迁移。"""
         core.reset_state(game(100, {"0": 100, "1": 200}))
         _write_slot()
         path = index.file(SAVE_ID, index.SAVE_FILE)
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
-        self.assertIn(kernel_state.MAP_PATHS, doc)
+        self.assertNotIn("map_paths", doc)
         doc["version"] = 30
         doc["data"]["roster.active"] = [0]
         doc["characters"]["1"]["data"][abilities.ABILITY] = {"1": 5}
-        doc[kernel_state.MAP_PATHS] = [
-            *doc[kernel_state.MAP_PATHS],
-            ["characters", "1", "data", abilities.ABILITY],
-        ]
+        doc["map_paths"] = [["characters", "1", "data", abilities.ABILITY]]
         with open(path, "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False)
 

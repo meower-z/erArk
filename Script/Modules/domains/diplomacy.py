@@ -37,10 +37,12 @@ def table(game: core.GameState | None = None) -> dict[int, Post]:
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 势力id 到外交，按登记的顺序
+    dict -- 势力id 到外交，按势力id升序排列
     """
     stored = cast(Mapping[str, Post], working.get(None, KEY, game))
-    return {int(c): cast(Post, dict(post)) for c, post in stored.items()}
+    return {
+        int(c): cast(Post, dict(stored[c])) for c in sorted(stored, key=int)
+    }
 
 
 def of(country_id: int) -> Post:
@@ -56,7 +58,7 @@ def of(country_id: int) -> Post:
 
 def _put_table(new: Mapping[int, Post]) -> None:
     stored = {str(c): dict(post) for c, post in new.items()}
-    if stored != working.get(None, KEY):
+    if not working.same(stored, working.get(None, KEY)):
         working.put(None, KEY, cast(core.JSON, stored))
 
 

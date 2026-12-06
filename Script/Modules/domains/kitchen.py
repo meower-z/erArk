@@ -97,6 +97,12 @@ def food(uid: str, stored: Mapping[str, core.JSON]) -> game_type.Food:
     return made
 
 
+def _recipe_order(recipe: str) -> tuple[int, int, str]:
+    if recipe.isascii() and recipe.isdigit():
+        return (0, int(recipe), recipe)
+    return (1, 0, recipe)
+
+
 def shelves(
     game: core.GameState | None = None,
 ) -> dict[str, dict[UUID, game_type.Food]]:
@@ -105,11 +111,15 @@ def shelves(
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 食谱id的字符串到 {食物uid: Food}，按放进的顺序，Food 都是新建的对象
+    dict -- 食谱id的字符串到 {食物uid: Food}，按食谱编号升序与食物uid升序排列，Food 都是新建的对象
     """
+    stored = _stored(game)
     return {
-        recipe: {UUID(uid): food(uid, kept) for uid, kept in foods.items()}
-        for recipe, foods in _stored(game).items()
+        recipe: {
+            UUID(uid): food(uid, stored[recipe][uid])
+            for uid in sorted(stored[recipe])
+        }
+        for recipe in sorted(stored, key=_recipe_order)
     }
 
 
@@ -122,10 +132,10 @@ def shelf(
     recipe -- 食谱id的字符串
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 食物uid到按记录新建的 Food，按放进的顺序，没有这个货架时为空表
+    dict -- 食物uid到按记录新建的 Food，按食物uid升序排列，没有这个货架时为空表
     """
     foods = _stored(game).get(recipe, {})
-    return {UUID(uid): food(uid, kept) for uid, kept in foods.items()}
+    return {UUID(uid): food(uid, foods[uid]) for uid in sorted(foods)}
 
 
 def find(

@@ -10,7 +10,6 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Literal, cast, overload
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules import persisted_values
 from Script.Modules.gameplay_resolution import working
 
 KEY = "chara.flags"
@@ -139,7 +138,6 @@ _EMPTY: Mapping[str, bool | int] = cast(
 """ 空标记映射 """
 
 working.register(KEY, kernel_state.EMPTY_DATA)
-persisted_values.register(KEY, persisted_values.as_map)
 
 
 def of(

@@ -484,7 +484,7 @@ class ResetHookTest(KernelTestCase):
         }
         core.reset_state(game(5, {"a": 5}), why)
         self.assertEqual(got[-1]["cause"], "load")
-        self.assertEqual(got[-1]["inherit"], {"keys": (1, 2)})
+        self.assertEqual(got[-1]["inherit"], Map({"keys": (1, 2)}))
         self.assertIsInstance(got[-1], Map)
         with self.assertRaises(TypeError):
             not_json: Any = object()

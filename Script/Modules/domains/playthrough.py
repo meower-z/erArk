@@ -107,7 +107,7 @@ def set_settings(table: str, values: Mapping[int, Any]) -> None:
     """
     old = _tables(None)
     new = {str(cid): value for cid, value in values.items()}
-    if old[table] != new:
+    if not working.same(old[table], new):
         working.put(None, SETTINGS, {**old, table: new})
 
 

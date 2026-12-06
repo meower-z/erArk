@@ -319,10 +319,7 @@ def put(cid: int, value: game_type.CHILD_GROWTH | None) -> None:
     encoded = _encode(value)
     if cid in _open and value is not _open[cid]:
         vars(_open[cid]).update(copy.deepcopy(vars(value)))
-    if (
-        current is None
-        or dict(cast(Mapping[str, core.JSON], current)) != encoded
-    ):
+    if current is None or not working.same(current, encoded):
         working.put(str(cid), KEY, cast(core.JSON, encoded))
 
 
@@ -390,7 +387,9 @@ def copy_character(old_id: int, new_id: int) -> None:
     new_id -- 新角色 id
     """
     source = working.get(str(old_id), KEY)
-    if source is not None and source != working.get(str(new_id), KEY):
+    if source is not None and not working.same(
+        source, working.get(str(new_id), KEY)
+    ):
         working.put(str(new_id), KEY, source)
 
 

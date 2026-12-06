@@ -91,7 +91,7 @@ class MaintenanceExamStateTest(FastTestCase):
         self.assertEqual(list(damage.values()), [2, 1])
         self.assertEqual(
             list(maintenance.places().items()),
-            [(5, local("区域甲", "房间一")), (3, "房间二")],
+            [(3, "房间二"), (5, local("区域甲", "房间一"))],
         )
         self.assertEqual(maintenance.repairs(), {7: 5})
         self.assertEqual(maintenance.settings(), {0: 1, 3: 0})
@@ -130,8 +130,8 @@ class MaintenanceExamStateTest(FastTestCase):
             self.adopt(SimpleNamespace(maintenance_place={}), 15), 4
         )
 
-    def test_damage_keeps_first_order(self) -> None:
-        """改损坏值不改先后。损坏值降到 0 以下时去掉这个场景，它再损坏时排在最后"""
+    def test_damage_sorted_by_scene(self) -> None:
+        """设施损坏表按场景路径升序排列；损坏值降到 0 以下时去掉这个场景"""
         maintenance.set_damage("房间一", 1)
         maintenance.set_damage("房间二", 2)
         maintenance.set_damage("房间一", 3)
@@ -140,7 +140,7 @@ class MaintenanceExamStateTest(FastTestCase):
         )
         maintenance.set_damage("房间一", -1)
         maintenance.set_damage("房间一", 1)
-        self.assertEqual(list(maintenance.damage()), ["房间二", "房间一"])
+        self.assertEqual(list(maintenance.damage()), ["房间一", "房间二"])
 
     def test_finish_moves_checks(self) -> None:
         """结束体检时，做过的检查移进今日已体检，正在进行的体检清空。受检者进已体检名单并离开等待名单"""
@@ -163,7 +163,7 @@ class MaintenanceExamStateTest(FastTestCase):
         old_to_new = {5: 50, 7: 70}
         maintenance.remap(old_to_new)
         physical_exam.remap(old_to_new)
-        self.assertEqual(list(maintenance.places()), [50, 3])
+        self.assertEqual(list(maintenance.places()), [3, 50])
         self.assertEqual(maintenance.repairs(), {70: 50})
         self.assertEqual(maintenance.operators(), [9, 50])
         self.assertEqual(list(physical_exam.checks(physical_exam.TODAY)), [50])

@@ -303,7 +303,7 @@ def set(cid: int, **fields: Any) -> None:
             new.pop(name, None)
         else:
             new[name] = cast(core.JSON, enc)
-    if dict(stored) != new:
+    if not working.same(stored, new):
         working.put(str(cid), KEY, cast(core.JSON, new))
 
 
@@ -331,7 +331,7 @@ def editing(cid: int) -> Iterator[game_type.FIRST_RECORD]:
 def _commit(cid: int, record: game_type.FIRST_RECORD) -> None:
     new = _encode_record(record)
     old = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
-    if dict(old) != new:
+    if not working.same(old, new):
         working.put(str(cid), KEY, cast(core.JSON, new))
 
 
@@ -408,7 +408,7 @@ def remap_ids(cid: int, id_map: Mapping[int, int]) -> None:
     cur = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
     if cur:
         new_cur = _remap_raw(cur, id_map)
-        if dict(cur) != new_cur:
+        if not working.same(cur, new_cur):
             working.put(str(cid), KEY, cast(core.JSON, new_cur))
     hist = cast(Mapping[str, core.JSON], working.get(str(cid), HISTORY))
     if hist:
@@ -416,7 +416,7 @@ def remap_ids(cid: int, id_map: Mapping[int, int]) -> None:
             str(r): _remap_raw(cast(Mapping[str, Any], rec), id_map)
             for r, rec in hist.items()
         }
-        if dict(hist) != new_hist:
+        if not working.same(hist, new_hist):
             working.put(str(cid), HISTORY, cast(core.JSON, new_hist))
 
 

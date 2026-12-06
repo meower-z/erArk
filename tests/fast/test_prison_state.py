@@ -56,7 +56,7 @@ class PrisonStateTest(FastTestCase):
         self.assertEqual(prison.escape_probability(10), 25)
         self.assertEqual(prison.prisoners()[10], [now, 25])
         prison.remap({10: 110})
-        self.assertEqual(prison.prisoner_ids(), (110, 20))
+        self.assertEqual(prison.prisoner_ids(), (20, 110))
         self.assertEqual(prison.escape_probability(110), 25)
         self.assertEqual(prison.drop_prisoners({20, 999}), 1)
         self.assertEqual(prison.prisoner_ids(), (110,))
