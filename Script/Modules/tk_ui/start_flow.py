@@ -1,7 +1,7 @@
 # -*- coding: UTF-8 -*-
 """游戏主流程：唯一的循环，标题与建角色面板在这里显示，进了游戏就一步一步推进内核"""
 
-from Script.Core import py_cmd, constant
+from Script.Core import constant, io_init, py_cmd
 from Script.UI.Moudle import view
 
 
@@ -18,6 +18,7 @@ def start_frame() -> None:
     while True:
         if view.now_panel_id in player_pick.PRE_GAME_PANELS:
             py_cmd.clr_cmd()
+            io_init.begin_panel_frame()
             constant.panel_data[view.now_panel_id]()
             continue
         try:

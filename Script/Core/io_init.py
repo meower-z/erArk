@@ -86,6 +86,16 @@ def channel(name: Channel) -> Generator[None]:
         _channel = outer
 
 
+def is_panel_channel() -> bool:
+    """返回当前非按钮渲染操作是否处于交互面板输出通道。"""
+    return _channel == "panel"
+
+
+def begin_panel_frame() -> None:
+    """通知端口下一帧面板采用整帧覆写，丢弃缓冲中过期的非样式面板指令。"""
+    _port.begin_panel_frame()
+
+
 def _emit(op: NarrativeOp, kind: str = "") -> None:
     _count(kind)
     (_port.emit_panel if _channel == "panel" else _port.emit_narrative)(op)

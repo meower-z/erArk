@@ -212,6 +212,7 @@ def _round() -> None:
     面板把面板id换成了标题或建角色面板时抛出 LeftGame
     """
     py_cmd.clr_cmd()
+    io_init.begin_panel_frame()
     constant.panel_data[view.now_panel_id]()
     if view.now_panel_id in PRE_GAME_PANELS:
         raise LeftGame

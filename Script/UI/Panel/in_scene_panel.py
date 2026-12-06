@@ -68,6 +68,8 @@ class InScenePanel:
         while 1:
             if view.now_panel_id != constant.Panel.IN_SCENE:
                 break
+            flow_handle.set_skip_pauses(False)
+            io_init.begin_panel_frame()
             # 绘制的开始时间
             start_draw = time.time()
             # 和上一次主界面绘制之间的空行数量，由系统设置决定
@@ -114,7 +116,6 @@ class InScenePanel:
             if len(character_list) > 9:
                 meet_draw.text += "\n"
             # meet_draw.width = self.width
-            flow_handle.set_skip_pauses(False)
             character_handle_panel.null_button_text = activity.target(0)
 
             # 开始绘制主界面标题栏
