@@ -331,6 +331,9 @@ with (
         v3 = character_image._revert_translation("Kaltsit")
     get_text.translation_dict = orig_dict
     check("revert translation caches hits and invalidates on dict growth", (v1, v2, v3) == ("阿米娅", "阿米娅", "凯尔希") and rev_calls[0] == 2, ((v1, v2, v3), rev_calls[0]))
+from Script.Frontend.Tk import image_cache
+image_cache.image_data["paging-tall"] = object()
+check("lazy image cache __contains__ sees injected keys", "paging-tall" in image_cache.image_data and "missing-key" not in image_cache.image_data)
 """
 """在子进程中验证选中立绘无交互提示以及立绘差分与反向翻译缓存命中与失效的脚本。"""
 
@@ -392,5 +395,5 @@ class PortraitSelectAndCacheTest(FastTestCase):
         self._run_child(TK_IMAGE_CHILD, 11)
 
     def test_portrait_select_non_interactive_and_diff_cache(self) -> None:
-        """断言子进程中 `ImageDraw` 提示、选中立绘非按钮化、差分缓存命中与失效的 10 项检查全部通过。"""
-        self._run_child(PORTRAIT_PANEL_AND_CACHE_CHILD, 10)
+        """断言子进程中 `ImageDraw` 提示、选中立绘非按钮化、差分缓存命中失效与图片缓存含键检查的 11 项检查全部通过。"""
+        self._run_child(PORTRAIT_PANEL_AND_CACHE_CHILD, 11)
