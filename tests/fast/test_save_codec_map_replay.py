@@ -1,11 +1,14 @@
-"""玩家选动作期间 Map 载荷存档往返重放、派生键路径拒绝与旧版本升级剥离 map_paths 测试。"""
+"""玩家选动作期间 Map 载荷存档往返重放、派生键路径剥离重建与跨版本升级兼容测试。"""
 
 import json
 import os
 import tempfile
 from collections.abc import Callable
 from fractions import Fraction
+from types import MappingProxyType
 from unittest import mock
+
+from immutables import Map
 
 from Script.Kernel import core
 from Script.Modules.domains import (
@@ -32,7 +35,7 @@ def _write_slot() -> None:
 
 
 class MapOperandReplayTest(FastTestCase):
-    """验证含 Map 载荷的 Edit 往返重放、派生键 map_paths 拦截与跨版本升级兼容。"""
+    """验证含 Map 载荷的 Edit 往返重放、派生键 map_paths 剥离重建与跨版本升级兼容。"""
 
     def setUp(self) -> None:
         """为每条测试隔离临时存档目录。"""
@@ -110,32 +113,172 @@ class MapOperandReplayTest(FastTestCase):
                 self.assertEqual(post, replay_on(base, act))
                 self.assertNotEqual(post, base)
 
-    def test_map_paths_under_derived_key_are_refused(self) -> None:
-        """篡改 map_paths 指向派生全局键或其子路径时必须拒绝读取而非静默丢弃。"""
-        core.reset_state(game(100, {"0": 100}))
+    def test_map_paths_under_derived_key_are_stripped_and_rebuilt(self) -> None:
+        """曾落盘为持久化 Map 的全局键在转为派生键后，读档应剥离其旧值与 map_paths 并重建。"""
+        base = game(100, {"0": 100})
+        persisted_state = core.with_value(
+            core.with_value(
+                core.with_value(
+                    base,
+                    None,
+                    "plugin.formerly_persisted",
+                    core.frozen_data({"outer": core.frozen_data({"stale": 1})}),
+                ),
+                None,
+                "plugin.transient_map",
+                core.frozen_data({"drop": 2}),
+            ),
+            None,
+            "plugin.kept_map",
+            core.frozen_data({"keep": 7}),
+        )
+        with mock.patch.dict(derived_registry._derived, {}, clear=True):
+            core.reset_state(persisted_state)
+            _write_slot()
+            path = index.file(SAVE_ID, index.SAVE_FILE)
+            with open(path, encoding="utf-8") as f:
+                saved_doc = json.load(f)
+
+            self.assertIn("plugin.formerly_persisted", saved_doc["data"])
+            self.assertIn(
+                ["data", "plugin.formerly_persisted"],
+                saved_doc[kernel_state.MAP_PATHS],
+            )
+            self.assertIn(
+                ["data", "plugin.formerly_persisted", "outer"],
+                saved_doc[kernel_state.MAP_PATHS],
+            )
+            self.assertIn(
+                ["data", "plugin.transient_map"],
+                saved_doc[kernel_state.MAP_PATHS],
+            )
+
+            def rebuild_formerly_persisted(
+                state: core.GameState,
+            ) -> core.GameState:
+                """按角色数量重建曾落盘的派生全局键。"""
+                return core.with_value(
+                    state,
+                    None,
+                    "plugin.formerly_persisted",
+                    core.frozen_data({"rebuilt": len(state.characters)}),
+                )
+
+            derived_registry.register_derived("plugin.transient_map")
+            derived_registry.register_derived(
+                "plugin.formerly_persisted", rebuild_formerly_persisted
+            )
+
+            loaded, version = kernel_state.read(SAVE_ID)
+            self.assertEqual(version, upgrade.CURRENT)
+            assert loaded is not None
+            self.assertNotIn("plugin.transient_map", loaded.data)
+            rebuilt = loaded.data["plugin.formerly_persisted"]
+            self.assertIs(type(rebuilt), Map)
+            assert isinstance(rebuilt, Map)
+            self.assertEqual(dict(rebuilt), {"rebuilt": 1})
+            kept = loaded.data["plugin.kept_map"]
+            self.assertIs(type(kept), Map)
+            assert isinstance(kept, Map)
+            self.assertEqual(dict(kept), {"keep": 7})
+
+            absent_doc = json.loads(json.dumps(saved_doc))
+            absent_doc["data"].pop("plugin.formerly_persisted")
+            decoded_absent = kernel_state.decode(absent_doc, tagged=True)
+            rebuilt_absent = decoded_absent.data["plugin.formerly_persisted"]
+            self.assertIs(type(rebuilt_absent), Map)
+            assert isinstance(rebuilt_absent, Map)
+            self.assertEqual(dict(rebuilt_absent), {"rebuilt": 1})
+
+            dup_doc = json.loads(json.dumps(saved_doc))
+            dup_doc[kernel_state.MAP_PATHS].append(
+                ["data", "plugin.formerly_persisted"]
+            )
+            with self.assertRaises(index.SaveRefused):
+                kernel_state.decode(dup_doc, tagged=True)
+
+    def test_v33_upgrade_to_future_version_preserves_map_paths(self) -> None:
+        """v33 升至未来版本时保留 map_paths 并还原各类 Map，而低于 v33 升级仍剥离旧表。"""
+        seed = game(100, {"0": 100, "1": 200})
+        with working.based_on(seed) as setup_buf:
+            abilities.ability(0).replace({1: 1, 2: 2})
+            base = core.preview(seed, setup_buf.effects())
+        base = core.with_value(
+            core.with_value(
+                core.with_value(
+                    base,
+                    "0",
+                    "custom.char_map",
+                    core.frozen_data({"c": 1}),
+                ),
+                None,
+                "custom.global_map",
+                core.frozen_data({"nested": core.frozen_data({"n": 2})}),
+            ),
+            None,
+            "custom.plain",
+            {"p": 3},
+        )
+        core.reset_state(base)
+        buf = working.open_pick()
+        abilities.ability(0).replace({1: 3, 2: 5})
+        carried, interrupts = working.finish_pick(buf)
+        saved_state = core.with_action(
+            base, "0", edits.edit_action("upgrade_v34", interrupts, carried)
+        )
+        core.reset_state(saved_state)
         _write_slot()
+
         path = index.file(SAVE_ID, index.SAVE_FILE)
         with open(path, encoding="utf-8") as f:
-            good = json.load(f)
+            v33_doc = json.load(f)
+        self.assertEqual(v33_doc["version"], kernel_state.MAP_PATHS_SINCE)
+        self.assertTrue(
+            any(
+                p[:4] == ["characters", "0", "action", "action_data"]
+                for p in v33_doc[kernel_state.MAP_PATHS]
+            )
+        )
 
-        derived_key = next(iter(sorted(derived_registry.derived_keys())))
-        for name, target in (
-            ("derived_root", ["data", derived_key]),
-            ("derived_child", ["data", derived_key, "injected"]),
+        future_steps = {
+            **upgrade.STEPS,
+            33: lambda d: {**d, "version": 34},
+        }
+        with (
+            mock.patch.object(upgrade, "CURRENT", 34),
+            mock.patch.object(upgrade, "STEPS", future_steps),
         ):
-            with self.subTest(name):
-                doc = json.loads(json.dumps(good))
-                doc["data"][derived_key] = {"injected": {}}
-                doc[kernel_state.MAP_PATHS] = [
-                    *doc[kernel_state.MAP_PATHS],
-                    target,
-                ]
-                with self.assertRaises(index.SaveRefused):
-                    kernel_state.decode(doc, tagged=True)
-                with open(path, "w", encoding="utf-8") as f:
-                    json.dump(doc, f, ensure_ascii=False)
-                with self.assertRaisesRegex(index.SaveRefused, SAVE_ID):
-                    kernel_state.read(SAVE_ID)
+            loaded, version = kernel_state.read(SAVE_ID)
+            self.assertEqual(version, 34)
+            self.assertEqual(loaded, saved_state)
+            assert loaded is not None
+            self.assertEqual(
+                loaded.characters["0"].action,
+                saved_state.characters["0"].action,
+            )
+            self.assertIs(
+                type(loaded.characters["0"].data["custom.char_map"]), Map
+            )
+            got_global = loaded.data["custom.global_map"]
+            self.assertIs(type(got_global), Map)
+            assert isinstance(got_global, Map)
+            self.assertIs(type(got_global["nested"]), Map)
+            self.assertIs(type(loaded.data["custom.plain"]), MappingProxyType)
+
+            v30_doc = json.loads(json.dumps(v33_doc))
+            v30_doc["version"] = 30
+            v30_doc["data"]["roster.active"] = [0]
+            v30_doc["characters"]["1"]["data"][abilities.ABILITY] = {"1": 5}
+            v30_doc[kernel_state.MAP_PATHS] = [
+                *v30_doc[kernel_state.MAP_PATHS],
+                ["characters", "1", "data", abilities.ABILITY],
+            ]
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(v30_doc, f, ensure_ascii=False)
+            loaded_v30, version_v30 = kernel_state.read(SAVE_ID)
+            self.assertEqual(version_v30, 34)
+            assert loaded_v30 is not None
+            self.assertNotIn("1", loaded_v30.characters)
 
     def test_pre_v33_upgrade_strips_stale_map_paths(self) -> None:
         """旧版本号存档若携带过时 map_paths，升级路径先剥离该字段再按旧格式平滑迁移。"""

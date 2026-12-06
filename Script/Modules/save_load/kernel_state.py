@@ -38,6 +38,8 @@ MAP_PATHS = kernel_values.MAP_PATHS
 """ 存档顶层记录持久化 Map 路径表的键名 """
 JSON_SINCE = 28
 """ 以 save.json 写出的最低存档版本 """
+MAP_PATHS_SINCE = 33
+""" 允许携带有效 map_paths 元数据的最低存档版本 """
 type Settled = Callable[[core.GameState], core.GameState]
 """ 存档前整理 GameState 的函数类型别名 """
 DerivedRebuilder = derived_registry.DerivedRebuilder
@@ -312,6 +314,7 @@ def _upgraded(
 ) -> tuple[core.GameState, int]:
     """
     校验 lowest <= version <= upgrade.CURRENT（越界时抛 SaveRefused），
+    低于 MAP_PATHS_SINCE 的旧版本在升级前先剥离过时 map_paths，
     沿 upgrade.STEPS 升到当前版本并解码为 GameState；解码失败时抛 SaveRefused
     Keyword arguments:
     save_id -- 存档id
@@ -328,7 +331,7 @@ def _upgraded(
     if version < lowest:
         raise index.SaveRefused(f"存档 {save_id} 的版本 {version} 无效")
     if version < upgrade.CURRENT:
-        if MAP_PATHS in data:
+        if version < MAP_PATHS_SINCE and MAP_PATHS in data:
             data = {k: v for k, v in data.items() if k != MAP_PATHS}
         while version < upgrade.CURRENT:
             data = upgrade.STEPS[version](data)

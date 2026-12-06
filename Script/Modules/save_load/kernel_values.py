@@ -373,12 +373,13 @@ def build_map_trie(
     skip_data_keys: frozenset[str] = frozenset(),
 ) -> MapPathNode:
     """
-    严格校验存档顶层 map_paths 并构建解码前缀树，任何非法、重复、指向派生键或无法解析项均抛 SaveRefused
+    严格校验存档顶层 map_paths 并构建解码前缀树；跳过指向已登记派生全局键的过时路径，
+    其余非法、重复或无法解析项均抛 SaveRefused
     Keyword arguments:
     document -- 存档顶层 JSON 字典
     raw_paths -- 存档中的 map_paths 字段原始值
     tagged -- 文件版本 1 起为真
-    skip_data_keys -- 需拒绝指向的顶层派生键名集合
+    skip_data_keys -- 解码时跳过并交由重建的顶层派生键名集合
     Return arguments:
     MapPathNode -- 根前缀树节点
     """
@@ -393,7 +394,8 @@ def build_map_trie(
         if not _is_valid_document_prefix(path):
             raise index.SaveRefused(f"map_paths 路径前缀无效：{raw_path!r}")
         if path[0] == "data" and path[1] in skip_data_keys:
-            raise index.SaveRefused(f"map_paths 路径指向派生键：{raw_path!r}")
+            seen.add(path)
+            continue
         _resolve_map_target(document, path, tagged)
         seen.add(path)
         root.mark(path)
