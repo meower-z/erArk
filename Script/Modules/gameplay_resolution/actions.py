@@ -254,6 +254,8 @@ def project(new: core.GameState) -> core.GameState:
             act = c.action if c.data.get(OPEN) is True else _idle(c.action)
             cleaned = c.data.delete(OPEN) if OPEN in c.data else c.data
             characters_mut[who] = core.Character(act, cleaned)
-        return core.GameState(new.clock, characters_mut.finish(), new.data)
+        return core.GameState(
+            new.clock, characters_mut.finish(), new.data, new.index
+        )
     projected = state_from_cache(new.clock, new)
     return core.with_data(projected, new.data)

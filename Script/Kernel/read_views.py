@@ -28,6 +28,8 @@ ROSTER: Slot = ("roster",)
 """ 角色名册遍历或增删槽 """
 GLOBAL_ALL: Slot = ("global_all",)
 """ 全局数据表遍历槽 """
+INDEX_ALL: Slot = ("index_all",)
+""" 派生索引表遍历槽 """
 UNTRACKED: Slot = ("untracked",)
 """ 触发求值发生未追踪读取时的兜底标记槽 """
 
@@ -40,83 +42,117 @@ def _norm_key(key: str) -> str:
 
 
 class _TrackedSubMap(Mapping[str, JSON]):
-    """全局一层持久化 Map 的只读追踪代理，子键读取仅记细槽，整表操作升级记粗槽"""
+    """一层持久化 Map（全局数据或派生索引）的只读追踪代理，子键读取仅记细槽，整表操作升级记粗槽"""
 
-    __slots__ = ("_key", "_raw", "_reads")
+    __slots__ = ("_key", "_raw", "_reads", "_coarse_tag", "_sub_tag")
 
-    def __init__(self, key: str, raw: StateData, reads: set[Slot]) -> None:
+    def __init__(
+        self,
+        key: str,
+        raw: StateData,
+        reads: set[Slot],
+        coarse_tag: str = "g",
+        sub_tag: str = "gs",
+    ) -> None:
         self._key = key
         self._raw = raw
         self._reads = reads
+        self._coarse_tag = coarse_tag
+        self._sub_tag = sub_tag
 
     def __getitem__(self, sub: str) -> JSON:
         fixed = _norm_key(sub)
-        self._reads.add(("gs", self._key, fixed))
+        self._reads.add((self._sub_tag, self._key, fixed))
         return self._raw[fixed]
 
     def get(self, sub: str, default: Any = None) -> Any:
         if isinstance(sub, str):
             fixed = _norm_key(sub)
-            self._reads.add(("gs", self._key, fixed))
+            self._reads.add((self._sub_tag, self._key, fixed))
             return self._raw.get(fixed, default)
         return self._raw.get(sub, default)
 
     def __contains__(self, sub: object) -> bool:
         if isinstance(sub, str):
             fixed = _norm_key(sub)
-            self._reads.add(("gs", self._key, fixed))
+            self._reads.add((self._sub_tag, self._key, fixed))
             return fixed in self._raw
         return sub in self._raw
 
     def __iter__(self) -> Iterator[str]:
-        self._reads.add(("g", self._key))
+        self._reads.add((self._coarse_tag, self._key))
         return iter(self._raw)
 
     def __len__(self) -> int:
-        self._reads.add(("g", self._key))
+        self._reads.add((self._coarse_tag, self._key))
         return len(self._raw)
 
     def __bool__(self) -> bool:
-        self._reads.add(("g", self._key))
+        self._reads.add((self._coarse_tag, self._key))
         return bool(self._raw)
 
     def __eq__(self, other: object) -> bool:
-        self._reads.add(("g", self._key))
+        self._reads.add((self._coarse_tag, self._key))
         if isinstance(other, _TrackedSubMap):
-            other._reads.add(("g", other._key))
+            other._reads.add((other._coarse_tag, other._key))
             return self._raw == other._raw
         if isinstance(other, Map):
             return self._raw == other
         return NotImplemented
 
     def __hash__(self) -> int:
-        self._reads.add(("g", self._key))
+        self._reads.add((self._coarse_tag, self._key))
         return hash(self._raw)
 
     def __repr__(self) -> str:
-        self._reads.add(("g", self._key))
+        self._reads.add((self._coarse_tag, self._key))
         return repr(self._raw)
 
 
 class _TrackedGlobalMap(Mapping[str, JSON]):
-    """全局数据表的只读代理，持久化 Map 值返回细粒度子表代理，其余值记录粗槽"""
+    """顶层持久化映射（全局数据或派生索引）的只读代理，持久化 Map 值返回细粒度子表代理，其余值记录粗槽"""
 
-    __slots__ = ("_raw", "_reads")
+    __slots__ = (
+        "_raw",
+        "_reads",
+        "_coarse_tag",
+        "_present_tag",
+        "_sub_tag",
+        "_all_slot",
+    )
 
-    def __init__(self, raw: StateData, reads: set[Slot]) -> None:
+    def __init__(
+        self,
+        raw: StateData,
+        reads: set[Slot],
+        coarse_tag: str = "g",
+        present_tag: str = "gp",
+        sub_tag: str = "gs",
+        all_slot: Slot = GLOBAL_ALL,
+    ) -> None:
         self._raw = raw
         self._reads = reads
+        self._coarse_tag = coarse_tag
+        self._present_tag = present_tag
+        self._sub_tag = sub_tag
+        self._all_slot = all_slot
 
     def __getitem__(self, key: str) -> JSON:
         fixed = _norm_key(key)
         val = self._raw.get(fixed, _MISSING)
         if val is _MISSING:
-            self._reads.add(("g", fixed))
+            self._reads.add((self._coarse_tag, fixed))
             raise KeyError(key)
         if type(val) is Map:
-            self._reads.add(("gp", fixed))
-            return _TrackedSubMap(fixed, cast(StateData, val), self._reads)
-        self._reads.add(("g", fixed))
+            self._reads.add((self._present_tag, fixed))
+            return _TrackedSubMap(
+                fixed,
+                cast(StateData, val),
+                self._reads,
+                self._coarse_tag,
+                self._sub_tag,
+            )
+        self._reads.add((self._coarse_tag, fixed))
         return cast(JSON, val)
 
     def get(self, key: str, default: Any = None) -> Any:
@@ -125,12 +161,18 @@ class _TrackedGlobalMap(Mapping[str, JSON]):
         fixed = _norm_key(key)
         val = self._raw.get(fixed, _MISSING)
         if val is _MISSING:
-            self._reads.add(("g", fixed))
+            self._reads.add((self._coarse_tag, fixed))
             return default
         if type(val) is Map:
-            self._reads.add(("gp", fixed))
-            return _TrackedSubMap(fixed, cast(StateData, val), self._reads)
-        self._reads.add(("g", fixed))
+            self._reads.add((self._present_tag, fixed))
+            return _TrackedSubMap(
+                fixed,
+                cast(StateData, val),
+                self._reads,
+                self._coarse_tag,
+                self._sub_tag,
+            )
+        self._reads.add((self._coarse_tag, fixed))
         return val
 
     def __contains__(self, key: object) -> bool:
@@ -139,21 +181,25 @@ class _TrackedGlobalMap(Mapping[str, JSON]):
         fixed = _norm_key(key)
         val = self._raw.get(fixed, _MISSING)
         if val is _MISSING:
-            self._reads.add(("g", fixed))
+            self._reads.add((self._coarse_tag, fixed))
             return False
-        self._reads.add(("gp", fixed) if type(val) is Map else ("g", fixed))
+        self._reads.add(
+            (self._present_tag, fixed)
+            if type(val) is Map
+            else (self._coarse_tag, fixed)
+        )
         return True
 
     def __iter__(self) -> Iterator[str]:
-        self._reads.add(GLOBAL_ALL)
+        self._reads.add(self._all_slot)
         return iter(self._raw)
 
     def __len__(self) -> int:
-        self._reads.add(GLOBAL_ALL)
+        self._reads.add(self._all_slot)
         return len(self._raw)
 
     def __bool__(self) -> bool:
-        self._reads.add(GLOBAL_ALL)
+        self._reads.add(self._all_slot)
         return bool(self._raw)
 
 
@@ -284,13 +330,14 @@ class _TrackedCharacters(Mapping[str, _TrackedCharacter]):
 class TrackedGameState:
     """GameState 的只读追踪视图，供触发函数求值时自动收集全部已读状态槽"""
 
-    __slots__ = ("_game", "_reads", "_data", "_characters")
+    __slots__ = ("_game", "_reads", "_data", "_index", "_characters")
 
     def __init__(self, game: GameState, reads: set[Slot]) -> None:
         """包装不可变游戏状态 game，将所有读取记录到 reads"""
         self._game = game
         self._reads = reads
         self._data: _TrackedGlobalMap | None = None
+        self._index: _TrackedGlobalMap | None = None
         self._characters: _TrackedCharacters | None = None
 
     @property
@@ -305,6 +352,20 @@ class TrackedGameState:
         if self._data is None:
             self._data = _TrackedGlobalMap(self._game.data, self._reads)
         return self._data
+
+    @property
+    def index(self) -> _TrackedGlobalMap:
+        """返回运行态派生索引表的读追踪代理"""
+        if self._index is None:
+            self._index = _TrackedGlobalMap(
+                self._game.index,
+                self._reads,
+                coarse_tag="i",
+                present_tag="ip",
+                sub_tag="is",
+                all_slot=INDEX_ALL,
+            )
+        return self._index
 
     def mark_untracked(self) -> None:
         """标记本次触发求值含未追踪读取，令该检查项回退为每步重评"""

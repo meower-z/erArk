@@ -142,7 +142,7 @@ def _cell(
     full_scene_str = map_handle.get_map_system_path_str_for_list(scene_path)
     if map_handle.judge_scene_accessible(full_scene_str, 0, False) != "open":
         return MapCell(draw_text.text, "deep_gray", CellKind.CLOSED, scene_path)
-    occupied = bool(scene_state.occupants(full_scene_str))
+    occupied = bool(scene_state.occupants_view(full_scene_str))
     style = "green" if occupied else "standard"
     return MapCell(draw_text.text, style, CellKind.OPEN, scene_path, occupied)
 

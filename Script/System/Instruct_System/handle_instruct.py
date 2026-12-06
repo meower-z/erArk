@@ -1,7 +1,6 @@
 """指令处理：执行入口 handle_instruct、指令注册装饰器 add_instruct，以及用 add_instruct 注册的各指令处理函数"""
 
 import datetime
-import os
 from functools import wraps
 from collections.abc import Callable, Mapping
 from typing import Any, NoReturn, ParamSpec, TypeVar
@@ -1600,7 +1599,7 @@ def _start_ask_group_sex_fail(who: int, chosen: intent.Intent) -> None:
 @add_instruct(constant.Instruct.WAIT_5_MIN_IN_H)
 def handle_wait_5_min_in_h() -> None:
     """处理等待五分钟指令"""
-    occupants = scene_state.occupants(os.sep.join(activity.position_tuple(0)))
+    occupants = scene_state.room_occupants(0)
     if not any(
         cid != 0 and handle_premise.handle_self_is_h(cid) for cid in occupants
     ):
@@ -1936,7 +1935,7 @@ def _scene_h_members() -> list[int]:
     """
     return [
         c
-        for c in scene_state.occupants(os.sep.join(activity.position_tuple(0)))
+        for c in scene_state.room_occupants_sorted(0)
         if c != 0 and handle_premise.handle_self_is_h(c)
     ]
 

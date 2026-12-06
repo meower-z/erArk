@@ -274,9 +274,9 @@ class SchedulerIsolationAndRecoveryTest(KernelTestCase):
     """运行时上下文隔离、换态重建、异常回滚与边缘状态恢复"""
 
     def test_gamestate_holds_no_scheduler_state(self) -> None:
-        """不可变 GameState 仅含 clock、characters 与 data，不携带任何调度器字段"""
+        """不可变 GameState 仅含 clock、characters、data 与 index，不携带任何调度器字段"""
         names = tuple(f.name for f in dataclasses.fields(core.GameState))
-        self.assertEqual(names, ("clock", "characters", "data"))
+        self.assertEqual(names, ("clock", "characters", "data", "index"))
         state = game(10, {"a": 15, "b": 20})
         self.start(state, Toy())
         self.assertEqual(core.state(), state)

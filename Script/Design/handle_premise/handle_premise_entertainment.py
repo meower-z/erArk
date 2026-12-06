@@ -1,11 +1,9 @@
 """娱乐相关的前提处理函数"""
 
-import os
-
 from Script.Core import constant_promise
 from Script.Design import game_time
 from Script.Design.handle_premise.premise_registry import add_premise
-from Script.Modules.domains import activity, chara_life, scene_state
+from Script.Modules.domains import chara_life, scene_state
 
 
 @add_premise(constant_promise.Premise.ENTERTAINMENT_IS_READ)
@@ -425,9 +423,7 @@ def handle_scene_someone_entertainment_is_bathhouse_type(
     int -- 权重
     """
 
-    occupants = scene_state.occupants(
-        os.sep.join(activity.position_tuple(character_id))
-    )
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) > 1:
         i = game_time.judge_entertainment_time(character_id)
         if not i:

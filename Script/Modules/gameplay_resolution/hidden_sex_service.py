@@ -7,7 +7,6 @@
 被发现结算与发现行动开始均调用 hidden_sex_discovered.resolve 结算「H中被发现」选择。
 """
 
-import os
 import random
 
 from Script.Config import game_config
@@ -282,9 +281,7 @@ def update_exhibiionism_sex_mode() -> None:
         else:
             new_mode = 1
     flags.set(0, exhibitionism_sex_mode=new_mode)
-    for chara_id in scene_state.occupants(
-        os.sep.join(activity.position_tuple(0))
-    ):
+    for chara_id in scene_state.room_occupants_sorted(0):
         if chara_id == 0:
             continue
         if flags.get(chara_id, "exhibitionism_sex_mode") != 0:

@@ -180,4 +180,4 @@ class StateBatch:
             if self._data_mut is None
             else _inherit_verified(self._base.data, self._data_mut.finish())
         )
-        return GameState(self._base.clock, chars, data)
+        return GameState(self._base.clock, chars, data, self._base.index)

@@ -17,6 +17,7 @@ from typing import Any, Literal
 from Script.Kernel.read_track import (
     CLOCK,
     GLOBAL_ALL,
+    INDEX_ALL,
     ROSTER,
     UNTRACKED,
     Slot,
@@ -96,6 +97,7 @@ class TriggerTracker:
         "_deps",
         "_subs",
         "_sub_slots",
+        "_index_sub_slots",
         "_candidates",
         "_heap",
         "_always",
@@ -110,6 +112,7 @@ class TriggerTracker:
         self._deps: dict[CheckId, set[Slot]] = {}
         self._subs: dict[Slot, set[CheckId]] = {}
         self._sub_slots: dict[str, set[Slot]] = {}
+        self._index_sub_slots: dict[str, set[Slot]] = {}
         self._candidates: set[CheckId] = set()
         self._heap: list[tuple[int, Any, str, CheckId]] = []
         self._always: set[CheckId] = set()
@@ -123,6 +126,7 @@ class TriggerTracker:
         self._deps.clear()
         self._subs.clear()
         self._sub_slots.clear()
+        self._index_sub_slots.clear()
         self._candidates.clear()
         self._heap.clear()
         self._always.clear()
@@ -205,6 +209,12 @@ class TriggerTracker:
                     group.discard(slot)
                     if not group:
                         del self._sub_slots[slot[1]]
+            elif slot[0] == "is":
+                group = self._index_sub_slots.get(slot[1])
+                if group is not None:
+                    group.discard(slot)
+                    if not group:
+                        del self._index_sub_slots[slot[1]]
 
     def _drop_check(self, check_id: CheckId) -> None:
         self._candidates.discard(check_id)
@@ -246,6 +256,13 @@ class TriggerTracker:
                         self._sub_slots[key] = {slot}
                     else:
                         group.add(slot)
+                elif slot[0] == "is":
+                    key = slot[1]
+                    group = self._index_sub_slots.get(key)
+                    if group is None:
+                        self._index_sub_slots[key] = {slot}
+                    else:
+                        group.add(slot)
             else:
                 bucket.add(check_id)
         self._deps[check_id] = set(new_reads)
@@ -260,6 +277,7 @@ class TriggerTracker:
         self._deps.clear()
         self._subs.clear()
         self._sub_slots.clear()
+        self._index_sub_slots.clear()
         self._candidates.clear()
         self._always.clear()
         snapshot = tuple(events)
@@ -330,6 +348,7 @@ class TriggerTracker:
             self._synced_state = after
             return
         global_dirty = False
+        index_dirty = False
         char_all_dirty: set[str] = set()
         for slot in changed_slots:
             self._mark_slot(slot)
@@ -345,10 +364,23 @@ class TriggerTracker:
             elif tag == "gs":
                 global_dirty = True
                 self._mark_slot(("g", slot[1]))
+            elif tag == "i":
+                key = slot[1]
+                index_dirty = True
+                self._mark_slot(("ip", key))
+                sub_slots = self._index_sub_slots.get(key)
+                if sub_slots:
+                    for sub_slot in sub_slots:
+                        self._mark_slot(sub_slot)
+            elif tag == "is":
+                index_dirty = True
+                self._mark_slot(("i", slot[1]))
             elif tag == "c":
                 char_all_dirty.add(slot[1])
         if global_dirty:
             self._mark_slot(GLOBAL_ALL)
+        if index_dirty:
+            self._mark_slot(INDEX_ALL)
         for who in char_all_dirty:
             self._mark_slot(("ca", who))
         if roster_touched:

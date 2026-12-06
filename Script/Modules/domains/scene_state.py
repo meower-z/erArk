@@ -1,16 +1,14 @@
 """
-场景运行态：门锁状态与单层持久化反向房间索引
-============================================
-全局键 scene.closed（常量 CLOSED）存放已关门场景的门锁状态，形状为 immutables.Map[str, int]（{场景路径: 1 | 2}），默认值为 EMPTY_DATA。
-全局键 scene.by_room（常量 BY_ROOM）存放地图领域自有的单层持久化反向房间索引（immutables.Map[str, tuple[int, ...]]），
-仅记录在岛活跃角色（玩家 0 与 GameState.characters 中的在编干员），空房间经 core.DELETE 删键。
-正向位置以 GameState.characters 与 activity.position 为规范源；反向索引由本模块 @core.on_commit 增量维护，
-并经 working.register_derived 登记为不落盘派生键，读档与 Reset 对齐后确定性重建；未提交缓冲区内经只读叠加视图支持写后即读。
+场景运行态：门锁状态与 GameState.index 反向房间索引
+===================================================
+全局键 scene.closed 存放已关门场景的门锁状态（immutables.Map[str, int]）。
+索引键 scene.by_room 存放在 GameState.index 中（Map[str, Map[str, int]]，不落盘），
+由 @core.on_commit 以 O(log K) 增量维护，读档与 Reset 对齐后确定性重建。
+提供零拷贝无序视图（occupants_view / room_occupants）与惰性缓存的升序元组（occupants / room_occupants_sorted）。
 """
 
-import bisect
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from immutables import Map
@@ -18,38 +16,32 @@ from immutables import Map
 from Script.Core import constant
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import activity, roster
+from Script.Modules.domains.room_set import (
+    EMPTY_OCCUPANTS as EMPTY_OCCUPANTS,
+    EMPTY_ROOM_SET as _EMPTY_ROOM_SET,
+    RoomMap as _RoomMap,
+    RoomOccupants as RoomOccupants,
+    RoomSet as _RoomSet,
+    apply_room_delta as _apply_room_delta,
+    sorted_room_set as _sorted_room_set,
+)
 from Script.Modules.gameplay_resolution import working
 
 CLOSED = "scene.closed"
 """ 全局键：已关门场景到门锁状态的映射 """
 BY_ROOM = "scene.by_room"
-""" 全局键：地图领域单层持久化反向房间索引（运行态派生，不落盘） """
+""" 派生索引键：存放在 GameState.index 中的持久化反向房间成员集合索引（运行态派生，不落盘） """
 
 working.register(CLOSED, kernel_state.EMPTY_DATA)
 
-type _RoomMap = Mapping[str, tuple[int, ...]]
 type _Overlay = tuple[
     object,
     core.GameState | None,
     tuple[int, ...],
     _RoomMap | None,
-    dict[str, tuple[int, ...]],
+    dict[str, _RoomSet],
 ]
 _overlay: _Overlay = (None, None, (0, 0), None, {})
-
-
-def _add_occupant(occ: tuple[int, ...], cid: int) -> tuple[int, ...]:
-    pos = bisect.bisect_left(occ, cid)
-    if pos < len(occ) and occ[pos] == cid:
-        return occ
-    return (*occ[:pos], cid, *occ[pos:])
-
-
-def _remove_occupant(occ: tuple[int, ...], cid: int) -> tuple[int, ...]:
-    pos = bisect.bisect_left(occ, cid)
-    if pos >= len(occ) or occ[pos] != cid:
-        return occ
-    return (*occ[:pos], *occ[pos + 1 :])
 
 
 def _parse_active_cid(who: str) -> int | None:
@@ -84,40 +76,25 @@ def _offstage_pos_raw(game: core.GameState, who: str) -> core.JSON:
 
 def _build_room_dict(
     game: core.GameState | None,
-) -> dict[str, tuple[int, ...]]:
-    grouped: dict[str, list[int]] = {}
+) -> dict[str, _RoomSet]:
+    grouped: dict[str, kernel_state.MapBatch] = {}
     for cid in _active_ids(game):
         room = os.sep.join(activity.position_tuple(cid, game))
-        grouped.setdefault(room, []).append(cid)
-    return {room: tuple(cids) for room, cids in grouped.items()}
+        batch = grouped.get(room)
+        if batch is None:
+            batch = kernel_state.MapBatch()
+            grouped[room] = batch
+        batch[str(cid)] = cid
+    return {
+        room: cast(_RoomSet, batch.finish()) for room, batch in grouped.items()
+    }
 
 
 def _build_by_room(game: core.GameState) -> core.StateData:
     batch = kernel_state.MapBatch()
-    for room, cids in _build_room_dict(game).items():
-        batch[room] = cids
+    for room, occ in _build_room_dict(game).items():
+        batch[room] = cast(core.JSON, occ)
     return batch.finish()
-
-
-def _apply_room_delta(
-    base_map: _RoomMap,
-    transitions: Iterable[tuple[int, str | None, str | None]],
-) -> dict[str, tuple[int, ...]]:
-    room_occ: dict[str, tuple[int, ...]] = {}
-    for cid, old_room, new_room in transitions:
-        if old_room == new_room:
-            if new_room is not None:
-                occ = room_occ.get(new_room, base_map.get(new_room, ()))
-                if cid not in occ:
-                    room_occ[new_room] = _add_occupant(occ, cid)
-            continue
-        if old_room is not None:
-            occ = room_occ.get(old_room, base_map.get(old_room, ()))
-            room_occ[old_room] = _remove_occupant(occ, cid)
-        if new_room is not None:
-            occ = room_occ.get(new_room, base_map.get(new_room, ()))
-            room_occ[new_room] = _add_occupant(occ, cid)
-    return room_occ
 
 
 def _closed(game: core.GameState | None) -> Mapping[str, int]:
@@ -177,28 +154,28 @@ def same_room(
     return pos_b is not None and pos_a == pos_b
 
 
-def _occupants_in_state(path: str, game: core.GameState) -> tuple[int, ...]:
-    by_room = core.value(game, None, BY_ROOM)
+def _room_set_in_state(path: str, game: core.GameState) -> _RoomSet:
+    by_room = core.index_value(game, BY_ROOM)
     if by_room is not None:
-        return cast(_RoomMap, by_room).get(path, ())
-    return tuple(
-        cid
-        for cid in _active_ids(game)
-        if os.sep.join(activity.position_tuple(cid, game)) == path
-    )
+        return cast(_RoomMap, by_room).get(path, _EMPTY_ROOM_SET)
+    batch = kernel_state.MapBatch()
+    for cid in _active_ids(game):
+        if os.sep.join(activity.position_tuple(cid, game)) == path:
+            batch[str(cid)] = cid
+    return cast(_RoomSet, batch.finish())
 
 
 def _buffer_overlay(
     buf: object,
     base: core.GameState,
     revs: tuple[int, ...],
-) -> tuple[_RoomMap | None, dict[str, tuple[int, ...]]]:
+) -> tuple[_RoomMap | None, dict[str, _RoomSet]]:
     global _overlay
     if _overlay[0] is buf and _overlay[1] is base and _overlay[2] == revs:
         return _overlay[3], _overlay[4]
     pending_pos = working.pending_values(activity.POSITION)
     pending_ros = working.pending_roster()
-    base_map = cast(_RoomMap | None, core.value(base, None, BY_ROOM))
+    base_map = cast(_RoomMap | None, core.index_value(base, BY_ROOM))
     if base_map is None:
         overrides = _build_room_dict(None)
     elif not pending_pos and not pending_ros:
@@ -218,27 +195,79 @@ def _buffer_overlay(
     return base_map, overrides
 
 
+def _room_set(path: str, game: core.GameState | None = None) -> _RoomSet:
+    if game is not None:
+        return _room_set_in_state(path, game)
+    buf, base, revs = working.revision(
+        activity.POSITION, working.ROSTER_REVISION
+    )
+    if revs == (0, 0):
+        return _room_set_in_state(path, base)
+    base_map, overrides = _buffer_overlay(buf, base, revs)
+    if path in overrides:
+        return overrides[path]
+    return (
+        base_map.get(path, _EMPTY_ROOM_SET)
+        if base_map is not None
+        else _EMPTY_ROOM_SET
+    )
+
+
+def occupants_view(
+    path: str, game: core.GameState | None = None
+) -> Collection[int]:
+    """
+    返回指定场景的零拷贝无序活跃角色集合视图（含玩家 0 与在编干员）；
+    不排序、不分配列表，触发器读取时仅订阅该房间的细粒度索引子键槽
+    Keyword arguments:
+    path -- 场景路径字符串
+    game -- 给出时只读这个 GameState，省略时读当前缓冲区（含尚未套用的写入）
+    Return arguments:
+    Collection[int] -- 该场景内活跃角色 id 的无序只读集合视图
+    """
+    room_set = _room_set(path, game)
+    return EMPTY_OCCUPANTS if not room_set else RoomOccupants(room_set)
+
+
 def occupants(path: str, game: core.GameState | None = None) -> tuple[int, ...]:
     """
-    返回指定场景的升序活跃角色 id 不可变元组（含玩家 0 与在编干员）；
-    触发器读取时仅订阅该房间的细粒度子键槽
+    返回指定场景的升序活跃角色 id 不可变元组（含玩家 0 与在编干员），
+    对未变动的持久化房间集合惰性缓存排序结果；触发器读取时仅订阅该房间的细粒度索引子键槽
     Keyword arguments:
     path -- 场景路径字符串
     game -- 给出时只读这个 GameState，省略时读当前缓冲区（含尚未套用的写入）
     Return arguments:
     tuple[int, ...] -- 该场景内角色 id 的升序不可变元组
     """
-    if game is not None:
-        return _occupants_in_state(path, game)
-    buf, base, revs = working.revision(
-        activity.POSITION, working.ROSTER_REVISION
-    )
-    if revs == (0, 0):
-        return _occupants_in_state(path, base)
-    base_map, overrides = _buffer_overlay(buf, base, revs)
-    if path in overrides:
-        return overrides[path]
-    return base_map.get(path, ()) if base_map is not None else ()
+    return _sorted_room_set(_room_set(path, game))
+
+
+def room_occupants(
+    cid: int, game: core.GameState | None = None
+) -> Collection[int]:
+    """
+    零拷贝读取角色 cid 当前所在场景的无序活跃角色集合视图（不排序、不复制列表）
+    Keyword arguments:
+    cid -- 角色 id
+    game -- 给出时只读这个 GameState，省略时读当前缓冲区
+    Return arguments:
+    Collection[int] -- 同场景内活跃角色 id 的无序只读集合视图
+    """
+    return occupants_view(os.sep.join(activity.position_tuple(cid, game)), game)
+
+
+def room_occupants_sorted(
+    cid: int, game: core.GameState | None = None
+) -> tuple[int, ...]:
+    """
+    读取角色 cid 当前所在场景的升序活跃角色 id 不可变元组（供依赖确定性顺序的调用方使用）
+    Keyword arguments:
+    cid -- 角色 id
+    game -- 给出时只读这个 GameState，省略时读当前缓冲区
+    Return arguments:
+    tuple[int, ...] -- 同场景内活跃角色 id 的升序不可变元组
+    """
+    return occupants(os.sep.join(activity.position_tuple(cid, game)), game)
 
 
 def _rooms_in_state(cid: int, game: core.GameState) -> tuple[str, ...]:
@@ -246,10 +275,11 @@ def _rooms_in_state(cid: int, game: core.GameState) -> tuple[str, ...]:
     fwd = room_of(cid, game)
     if fwd is not None:
         found.add(fwd)
-    raw = core.value(game, None, BY_ROOM)
+    cid_key = str(cid)
+    raw = core.index_value(game, BY_ROOM)
     if isinstance(raw, Mapping):
         for room, occ in raw.items():
-            if isinstance(occ, tuple) and cid in occ:
+            if isinstance(occ, Mapping) and cid_key in occ:
                 found.add(room)
     return tuple(sorted(found))
 
@@ -267,13 +297,18 @@ def rooms_with(cid: int, game: core.GameState | None = None) -> tuple[str, ...]:
     fwd = room_of(cid)
     if fwd is not None:
         found.add(fwd)
+    cid_key = str(cid)
     base_map, overrides = _buffer_overlay(buf, base, revs)
     for room, occ in overrides.items():
-        if cid in occ:
+        if cid_key in occ:
             found.add(room)
     if base_map is not None:
         for room, occ in base_map.items():
-            if room not in overrides and isinstance(occ, tuple) and cid in occ:
+            if (
+                room not in overrides
+                and isinstance(occ, Mapping)
+                and cid_key in occ
+            ):
                 found.add(room)
     return tuple(sorted(found))
 
@@ -293,13 +328,13 @@ def _has_location_data(game: core.GameState) -> bool:
 
 
 def rebuild_state(game: core.GameState) -> core.GameState:
-    """返回基于给定 GameState 正向位置与在编名册重建 scene.by_room 后的新状态"""
-    return core.with_value(game, None, BY_ROOM, _build_by_room(game))
+    """返回基于给定 GameState 正向位置与在编名册重建 GameState.index[BY_ROOM] 后的新状态"""
+    return core.with_index(game, BY_ROOM, _build_by_room(game))
 
 
 def rebuild_for_decode(game: core.GameState) -> core.GameState:
     """读档解码与 Reset 对齐后的派生索引重建回调，不含地图数据的最小状态原样返回"""
-    if not _has_location_data(game) and BY_ROOM not in game.data:
+    if not _has_location_data(game) and BY_ROOM not in game.index:
         return game
     return rebuild_state(game)
 
@@ -317,7 +352,7 @@ def _maintain_by_room(
     after: core.GameState,
     delta: core.CommitDelta,
 ) -> core.GameState:
-    """提交期增量维护 scene.by_room：按本轮位置与名册差量以 O(k log M) 仅更新受影响房间"""
+    """提交期增量维护 GameState.index[BY_ROOM]：按本轮位置与名册差量以 O(k log K) 仅更新受影响房间"""
     touched = {
         cid
         for who in (
@@ -334,9 +369,9 @@ def _maintain_by_room(
         touched.add(0)
     if not touched:
         return after
-    raw = after.data.get(BY_ROOM)
+    raw = after.index.get(BY_ROOM)
     if type(raw) is not Map:
-        return core.with_value(after, None, BY_ROOM, _build_by_room(after))
+        return core.with_index(after, BY_ROOM, _build_by_room(after))
     current = cast(_RoomMap, raw)
     room_occ = _apply_room_delta(
         current,
@@ -346,13 +381,13 @@ def _maintain_by_room(
     for room, occ in room_occ.items():
         prev_occ = current.get(room)
         if occ:
-            if occ != prev_occ:
-                updates[room] = occ
+            if occ is not prev_occ:
+                updates[room] = cast(core.JSON, occ)
         elif prev_occ is not None:
             updates[room] = core.DELETE
     if not updates:
         return after
-    return core.with_map_updates(after, None, BY_ROOM, updates)
+    return core.with_index_updates(after, BY_ROOM, updates)
 
 
 def adopt_old_save(loaded_dict: dict[str, Any]) -> None:

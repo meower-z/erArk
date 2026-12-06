@@ -37,7 +37,6 @@ from Script.Modules.domains import inventory, medical, physical_exam
 from Script.Modules.domains import player_collection, playthrough, pregnancy
 from Script.Modules.domains import (
     roster,
-    scene_state,
     status,
     tallies,
     wardrobe,
@@ -226,7 +225,6 @@ class KernelStateTest(FastTestCase):
             physical_exam.SETTING,
             facility.OPEN,
             tallies.KEY,
-            scene_state.BY_ROOM,
         ):
             data.pop(key, None)
         tables = abilities.PICKLED.values()

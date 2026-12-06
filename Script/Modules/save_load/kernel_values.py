@@ -66,23 +66,17 @@ def encode_value(value: core.JSON) -> object:
 
 def encode_data(
     table: Mapping[str, core.JSON],
-    skip: frozenset[str] = frozenset(),
 ) -> dict[str, object]:
     """
-    将角色或全局数据表编码为 JSON 字典，跳过 skip 中的派生键
+    将角色或全局持久化数据表编码为 JSON 字典
     Keyword arguments:
     table -- 角色或全局持久化数据表
-    skip -- 不落盘的派生键名集合
     Return arguments:
     dict -- 编码后的 JSON 字典
     """
-    out: dict[str, object] = {}
-    for raw_key, item in table.items():
-        key = str_key(raw_key)
-        if key in skip:
-            continue
-        out[key] = encode_value(item)
-    return out
+    return {
+        str_key(raw_key): encode_value(item) for raw_key, item in table.items()
+    }
 
 
 def decode_data(value: object, tagged: bool) -> core.StateData:

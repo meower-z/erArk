@@ -195,31 +195,33 @@ class SaveCodecTest(FastTestCase):
         self.assertEqual(dict(field), {"note": "kept"})
 
     def test_register_derived_omits_strips_and_rebuilds_in_order(self) -> None:
-        """通用派生键扩展点：编码时跳过已登记键，解码时剥离磁盘脏值并按登记顺序调用重建回调"""
+        """通用派生索引扩展点：game.index 天然不落盘，解码剥离旧档 data 脏值并按登记顺序重建 game.index"""
         order: list[str] = []
 
         def rebuild_first(game: core.GameState) -> core.GameState:
             order.append("first")
-            return core.with_value(
-                game, None, "plugin.first", len(game.characters)
-            )
+            return core.with_index(game, "plugin.first", len(game.characters))
 
         def rebuild_second(game: core.GameState) -> core.GameState:
             order.append("second")
-            first = game.data.get("plugin.first")
-            return core.with_value(game, None, "plugin.second", first)
+            first = game.index.get("plugin.first")
+            return core.with_index(game, "plugin.second", first)
 
         with mock.patch.dict(kernel_state._derived, {}, clear=True):
             kernel_state.register_derived("plugin.transient")
             kernel_state.register_derived("plugin.first", rebuild_first)
             kernel_state.register_derived("plugin.second", rebuild_second)
-            saved = state(
-                {
-                    "keep": 7,
-                    "plugin.transient": "drop-me",
-                    "plugin.first": 999,
-                    "plugin.second": 999,
-                }
+            saved = core.GameState(
+                state({"keep": 7}).clock,
+                state({"keep": 7}).characters,
+                state({"keep": 7}).data,
+                core.frozen_data(
+                    {
+                        "plugin.transient": "drop-me",
+                        "plugin.first": 999,
+                        "plugin.second": 999,
+                    }
+                ),
             )
             encoded = kernel_state.encode(saved)
             self.assertEqual(encoded["data"]["keep"], 7)
@@ -232,9 +234,11 @@ class SaveCodecTest(FastTestCase):
 
         self.assertEqual(order, ["first", "second"])
         self.assertEqual(decoded.data.get("keep"), 7)
-        self.assertNotIn("plugin.transient", decoded.data)
-        self.assertEqual(decoded.data.get("plugin.first"), 1)
-        self.assertEqual(decoded.data.get("plugin.second"), 1)
+        for key in ("plugin.transient", "plugin.first", "plugin.second"):
+            self.assertNotIn(key, decoded.data)
+        self.assertNotIn("plugin.transient", decoded.index)
+        self.assertEqual(decoded.index.get("plugin.first"), 1)
+        self.assertEqual(decoded.index.get("plugin.second"), 1)
 
     def test_nested_maps_empty_hash_verified_and_literal_tag(self) -> None:
         """任意深度嵌套映射、空映射、$map 字面量、可哈希与已校验 O(1) 冻结往返均统一为持久化 Map"""
@@ -298,7 +302,7 @@ class SaveCodecTest(FastTestCase):
         self.assertIs(type(loaded.data["map_tag"]), Map)
 
     def test_encode_omits_map_paths_and_derived_keys(self) -> None:
-        """存档编码不再写出 map_paths，跳过派生键；解码将所有 JSON 对象统一还原为持久化 Map"""
+        """存档编码不再写出 map_paths，GameState.index 天然不落盘；解码将所有 JSON 对象统一还原为持久化 Map"""
         with mock.patch.dict(kernel_state._derived, {}, clear=True):
             kernel_state.register_derived("plugin.map")
             bare = core.GameState(
@@ -310,12 +314,8 @@ class SaveCodecTest(FastTestCase):
                         )
                     }
                 ),
-                core.frozen_data(
-                    {
-                        "plain": {"k": 1},
-                        "plugin.map": core.frozen_data({"a": 2}),
-                    }
-                ),
+                core.frozen_data({"plain": {"k": 1}}),
+                core.frozen_data({"plugin.map": core.frozen_data({"a": 2})}),
             )
             encoded = kernel_state.encode(bare)
             self.assertNotIn("map_paths", encoded)

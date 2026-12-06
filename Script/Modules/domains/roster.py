@@ -8,6 +8,7 @@
 0 号玩家及 101（婴儿）、102（幼女）阶段角色禁止进入在编名册，由 require_eligible 统一把关。
 """
 
+import bisect
 from collections.abc import Collection, Iterable, Mapping
 from typing import Any, NewType, cast
 
@@ -18,7 +19,9 @@ ActiveNpcId = NewType("ActiveNpcId", int)
 """ 通过成长阶段边界校验、允许进入在编名册的角色 id """
 
 ACTIVE = working.ROSTER_REVISION
-""" 历史存档键名与缓冲区在编变更修订标识（不登记也不写入全局数据） """
+""" 历史存档键名、运行态派生索引键名与缓冲区在编变更修订标识 """
+ACTIVE_INDEX = ACTIVE
+""" 存放在 GameState.index 中的升序在编干员 id 元组索引键 """
 FORBIDDEN = "roster.forbidden"
 """ 禁用干员名单在全局数据里的键 """
 NAMES = "roster.names"
@@ -36,6 +39,13 @@ PICKLED_TYPES: Mapping[str, type] = {
 working.register(FORBIDDEN, ())
 working.register(NAMES, ())
 
+_roster_overlay: tuple[object, core.GameState | None, int, tuple[int, ...]] = (
+    None,
+    None,
+    0,
+    (),
+)
+
 
 def _is_npc_key(who: str) -> bool:
     """
@@ -46,6 +56,97 @@ def _is_npc_key(who: str) -> bool:
     bool -- 为正整数干员键时返回 True
     """
     return bool(who) and who[0] != "0" and who.isascii() and who.isdigit()
+
+
+def _parse_npc_id(who: str) -> int | None:
+    return int(who) if _is_npc_key(who) else None
+
+
+def _build_active_sorted(game: core.GameState) -> tuple[int, ...]:
+    return tuple(
+        sorted(int(who) for who in game.characters if _is_npc_key(who))
+    )
+
+
+def _apply_roster_delta(
+    base: tuple[int, ...], changes: Iterable[tuple[int, bool]]
+) -> tuple[int, ...]:
+    added: set[int] = set()
+    removed: set[int] = set()
+    for cid, present in changes:
+        if present:
+            removed.discard(cid)
+            added.add(cid)
+        else:
+            added.discard(cid)
+            removed.add(cid)
+    if not added and not removed:
+        return base
+    if len(added) + len(removed) == 1:
+        if added:
+            cid = next(iter(added))
+            pos = bisect.bisect_left(base, cid)
+            if pos < len(base) and base[pos] == cid:
+                return base
+            return (*base[:pos], cid, *base[pos:])
+        cid = next(iter(removed))
+        pos = bisect.bisect_left(base, cid)
+        if pos >= len(base) or base[pos] != cid:
+            return base
+        return (*base[:pos], *base[pos + 1 :])
+    kept = (
+        [cid for cid in base if cid not in removed] if removed else list(base)
+    )
+    if added:
+        existing = set(kept)
+        new_ids = [cid for cid in added if cid not in existing]
+        if new_ids:
+            kept.extend(new_ids)
+            kept.sort()
+    updated = tuple(kept)
+    return base if updated == base else updated
+
+
+def rebuild_state(game: core.GameState) -> core.GameState:
+    """返回基于给定 GameState.characters 重建 GameState.index[ACTIVE_INDEX] 后的新状态"""
+    return core.with_index(game, ACTIVE_INDEX, _build_active_sorted(game))
+
+
+working.register_derived(ACTIVE_INDEX, rebuild_state)
+
+
+@core.on_commit(roster=True)
+def _maintain_active_roster(
+    _before: core.GameState,
+    after: core.GameState,
+    delta: core.CommitDelta,
+) -> core.GameState:
+    """提交期增量维护 GameState.index 中的升序在编干员名单"""
+    touched = [
+        cid
+        for who in delta.roster_touched
+        if (cid := _parse_npc_id(who)) is not None
+    ]
+    if not touched:
+        return after
+    raw = after.index.get(ACTIVE_INDEX)
+    if type(raw) is not tuple:
+        return rebuild_state(after)
+    current = cast(tuple[int, ...], raw)
+    after_chars = after.characters
+    updated = _apply_roster_delta(
+        current, ((cid, str(cid) in after_chars) for cid in touched)
+    )
+    if updated == current:
+        return after
+    return core.with_index(after, ACTIVE_INDEX, updated)
+
+
+def _active_sorted_in_state(game: core.GameState) -> tuple[int, ...]:
+    raw = core.index_value(game, ACTIVE_INDEX)
+    if type(raw) is tuple:
+        return cast(tuple[int, ...], raw)
+    return _build_active_sorted(game)
 
 
 def require_eligible(
@@ -83,17 +184,40 @@ def require_eligible(
 
 def active_sorted(game: core.GameState | None = None) -> tuple[int, ...]:
     """
-    按角色 id 升序排列的在编名单只读元组，直接由 GameState.characters 派生
+    按角色 id 升序排列的在编名单只读元组，优先以 O(1) 读取 GameState.index 派生索引
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
     tuple[int, ...] -- 升序唯一的角色 id 元组
     """
-    return tuple(
-        sorted(
-            int(who) for who in working.character_keys(game) if _is_npc_key(who)
+    if game is not None:
+        return _active_sorted_in_state(game)
+    buf, base, revs = working.revision(working.ROSTER_REVISION)
+    rev = revs[0]
+    if rev == 0:
+        return _active_sorted_in_state(base)
+    global _roster_overlay
+    if (
+        _roster_overlay[0] is buf
+        and _roster_overlay[1] is base
+        and _roster_overlay[2] == rev
+    ):
+        return _roster_overlay[3]
+    pending = working.pending_roster()
+    base_sorted = _active_sorted_in_state(base)
+    if not pending:
+        updated = base_sorted
+    else:
+        updated = _apply_roster_delta(
+            base_sorted,
+            (
+                (cid, present)
+                for who, present in pending.items()
+                if (cid := _parse_npc_id(who)) is not None
+            ),
         )
-    )
+    _roster_overlay = (buf, base, rev, updated)
+    return updated
 
 
 def active(game: core.GameState | None = None) -> set[int]:
@@ -123,13 +247,13 @@ def has(cid: int, game: core.GameState | None = None) -> bool:
 
 def count(game: core.GameState | None = None) -> int:
     """
-    在编名单人数（不含 0 号玩家）
+    在编名单人数（不含 0 号玩家），优先以 O(1) 读取 GameState.index 派生索引长度
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
     int -- 人数
     """
-    return sum(1 for who in working.character_keys(game) if _is_npc_key(who))
+    return len(active_sorted(game))
 
 
 def set_active(

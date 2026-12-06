@@ -144,10 +144,9 @@ class MapOperandReplayTest(FastTestCase):
             def rebuild_formerly_persisted(
                 state: core.GameState,
             ) -> core.GameState:
-                """按角色数量重建曾落盘的派生全局键。"""
-                return core.with_value(
+                """按角色数量在 GameState.index 中重建曾落盘的派生索引键。"""
+                return core.with_index(
                     state,
-                    None,
                     "plugin.formerly_persisted",
                     core.frozen_data({"rebuilt": len(state.characters)}),
                 )
@@ -161,7 +160,8 @@ class MapOperandReplayTest(FastTestCase):
             self.assertEqual(version, upgrade.CURRENT)
             assert loaded is not None
             self.assertNotIn("plugin.transient_map", loaded.data)
-            rebuilt = loaded.data["plugin.formerly_persisted"]
+            self.assertNotIn("plugin.formerly_persisted", loaded.data)
+            rebuilt = loaded.index["plugin.formerly_persisted"]
             self.assertIs(type(rebuilt), Map)
             assert isinstance(rebuilt, Map)
             self.assertEqual(dict(rebuilt), {"rebuilt": 1})
@@ -173,7 +173,7 @@ class MapOperandReplayTest(FastTestCase):
             absent_doc = json.loads(json.dumps(saved_doc))
             absent_doc["data"].pop("plugin.formerly_persisted")
             decoded_absent = kernel_state.decode(absent_doc, tagged=True)
-            rebuilt_absent = decoded_absent.data["plugin.formerly_persisted"]
+            rebuilt_absent = decoded_absent.index["plugin.formerly_persisted"]
             self.assertIs(type(rebuilt_absent), Map)
             assert isinstance(rebuilt_absent, Map)
             self.assertEqual(dict(rebuilt_absent), {"rebuilt": 1})

@@ -783,11 +783,7 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
         _common_default.base_chara_state_common_settle, exact=True
     )
     now_char_ability = abilities.ability(character_id)
-    scene_chara_count = len(
-        scene_state.occupants(
-            os.sep.join(activity.position_tuple(character_id))
-        )
-    )
+    scene_chara_count = len(scene_state.room_occupants(character_id))
     others_count = scene_chara_count - 2
     other_chara_count_adjust = min(Fraction(others_count, 10), 2)
     if scene_chara_count > 2:
