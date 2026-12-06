@@ -18,6 +18,7 @@ from Script.Protocol.messages import (
     RenderChunk,
     RenderOp,
     StoryPacket,
+    StorySegment,
     StyleDefOp,
     SummaryPacket,
     SyncPanel,
@@ -191,16 +192,27 @@ class Projection:
 
 def _filtered(entry: Entry, keep: Callable[[RenderOp], bool]) -> Entry | None:
     match entry:
-        case StoryPacket(notice=notice, story=story):
-            notice, story = _kept(notice, keep), _kept(story, keep)
-            if notice or story:
-                return dataclasses.replace(entry, notice=notice, story=story)
+        case StoryPacket(segments=segments):
+            kept = _kept_segments(segments, keep)
+            if kept:
+                return dataclasses.replace(entry, segments=kept)
             return None
         case SummaryPacket(ops=ops) if ops := _kept(ops, keep):
             return dataclasses.replace(entry, ops=ops)
         case RenderChunk(ops=ops) if ops := _kept(ops, keep):
             return dataclasses.replace(entry, ops=ops)
     return None
+
+
+def _kept_segments(
+    segments: tuple[StorySegment, ...], keep: Callable[[RenderOp], bool]
+) -> tuple[StorySegment, ...]:
+    kept: list[StorySegment] = []
+    for segment in segments:
+        ops = _kept(segment.ops, keep)
+        if ops:
+            kept.append(StorySegment(segment.kind, ops))
+    return tuple(kept)
 
 
 def _kept[T: RenderOp](

@@ -17,6 +17,7 @@ from Script.Protocol.narrative_payloads import (
     Divider,
     Image,
     RichText,
+    Segment,
     StoryPayload,
     SummaryPayload,
     Text,
@@ -35,18 +36,24 @@ class PieceTest(FastTestCase):
     """四种片段的默认值与非法字段测试。"""
 
     def test_defaults(self) -> None:
-        """验证 Text、RichText 与 Divider 的默认样式、宽度开关与分隔字符。"""
+        """验证 Text、RichText 与 Divider 的默认样式、宽度开关、元组样式与分隔字符。"""
         self.assertEqual(Text("甲"), Text("甲", None, False))
+        self.assertEqual(
+            Text("甲", ("standard", "bold")).style, ("standard", "bold")
+        )
         self.assertEqual(RichText("甲").base_style, "standard")
         self.assertEqual(Divider().char, "-")
         self.assertEqual(Image("face").name, "face")
 
     def test_bad_fields_raise(self) -> None:
-        """验证空文本、空样式、非布尔宽度开关、零宽或带 < 的分隔字符与空图片名均抛出 ValueError。"""
+        """验证空文本、非法样式、非布尔宽度开关、零宽或带 < 的分隔字符与空图片名均抛出 ValueError。"""
         cases: tuple[tuple[Callable[..., object], tuple, dict], ...] = (
             (Text, ("",), {}),
             (Text, (None,), {}),
             (Text, ("甲",), {"style": ""}),
+            (Text, ("甲",), {"style": ()}),
+            (Text, ("甲",), {"style": ("bold", "")}),
+            (Text, ("甲",), {"style": ["bold"]}),
             (Text, ("甲",), {"use_text_width": 1}),
             (RichText, ("",), {}),
             (RichText, ("甲",), {"base_style": ""}),
@@ -54,6 +61,10 @@ class PieceTest(FastTestCase):
             (Divider, ("<",), {}),
             (Divider, ("́",), {}),
             (Image, ("",), {}),
+            (Segment, ("summary", (Text("甲"),)), {}),
+            (Segment, ("notice", ()), {}),
+            (Segment, ("story", [Text("甲")]), {}),
+            (Segment, ("story", ("甲",)), {}),
         )
         for make, args, kwargs in cases:
             with (
@@ -85,19 +96,58 @@ class PayloadTest(FastTestCase):
     """故事载荷与数值载荷的分段校验测试。"""
 
     def test_story_keeps_notice_and_story_apart(self) -> None:
-        """验证故事载荷可只有提示、只有剧情或两段同包，并原样保留两段。"""
+        """验证故事载荷的简写与 segments 构造结构等价、相邻同种类合并且交错分段保持原序。"""
         notice = (Text("失去初吻\n", style="warning"),)
         story = (Image("kiss"), RichText("<persian_pink>口上</persian_pink>"))
         self.assertEqual(StoryPayload(notice=notice).story, ())
         self.assertEqual(StoryPayload(story=story).notice, ())
         both = StoryPayload(notice, story)
+        explicit = StoryPayload(
+            segments=(Segment("notice", notice), Segment("story", story))
+        )
+        self.assertEqual(both, explicit)
+        self.assertEqual(hash(both), hash(explicit))
         self.assertEqual((both.notice, both.story), (notice, story))
+        self.assertEqual(both.pieces, (*notice, *story))
+
+        interleaved = StoryPayload(
+            segments=(
+                Segment("notice", (Text("前"),)),
+                Segment("notice", (Text("头"),)),
+                Segment("story", (Text("正"),)),
+                Segment("notice", (Text("后"),)),
+                Segment("story", (Text("尾"),)),
+            )
+        )
+        self.assertEqual(
+            interleaved.segments,
+            (
+                Segment("notice", (Text("前"), Text("头"))),
+                Segment("story", (Text("正"),)),
+                Segment("notice", (Text("后"),)),
+                Segment("story", (Text("尾"),)),
+            ),
+        )
+        self.assertEqual(
+            interleaved.pieces,
+            (Text("前"), Text("头"), Text("正"), Text("后"), Text("尾")),
+        )
+        self.assertEqual(
+            interleaved.notice, (Text("前"), Text("头"), Text("后"))
+        )
+        self.assertEqual(interleaved.story, (Text("正"), Text("尾")))
 
     def test_story_needs_one_section_of_pieces(self) -> None:
-        """验证两段均空、段非元组或段内含非片段对象时抛出 ValueError。"""
+        """验证两段均空、混用简写与 segments、段非元组或段内含非片段对象时抛出 ValueError。"""
+        seg = Segment("notice", (Text("甲"),))
         cases: tuple[dict[str, object], ...] = (
             {},
             {"notice": (), "story": ()},
+            {"segments": ()},
+            {"segments": [seg]},
+            {"segments": (Text("甲"),)},
+            {"notice": (Text("甲"),), "segments": (seg,)},
+            {"story": (Text("甲"),), "segments": (seg,)},
             {"notice": [Text("甲")]},
             {"story": ("甲",)},
             {"notice": (Text("甲"),), "story": (None,)},

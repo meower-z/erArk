@@ -17,6 +17,7 @@ from Script.Protocol import (
     ScriptedUiPort,
     SessionCancelled,
     StoryPacket,
+    StorySegment,
     StyleDefOp,
     SummaryPacket,
     TextOp,
@@ -88,6 +89,81 @@ class NarrativePacketsTest(FastTestCase):
                 self.assertEqual(
                     StoryPacket("s", 2, NOTICE, STORY).ops, (*NOTICE, *STORY)
                 )
+
+    def test_ordered_segments_preserve_interleaving_and_validate(self) -> None:
+        """验证 StorySegment 与 StoryPacket 支持有序交错分段、规范合并、简写等价以及非法构造校验。"""
+        tail = (TextOp("after\n", ("warn",)),)
+        segs = (
+            StorySegment("notice", NOTICE),
+            StorySegment("story", STORY),
+            StorySegment("notice", tail),
+        )
+        pkt = StoryPacket("s", 1, segments=segs)
+        self.assertEqual(pkt.segments, segs)
+        self.assertEqual(pkt.notice, (*NOTICE, *tail))
+        self.assertEqual(pkt.story, STORY)
+        self.assertEqual(pkt.ops, (*NOTICE, *STORY, *tail))
+        self.assertEqual(
+            StoryPacket("s", 1, NOTICE, STORY),
+            StoryPacket(
+                "s",
+                1,
+                segments=(
+                    StorySegment("notice", NOTICE),
+                    StorySegment("story", STORY),
+                ),
+            ),
+        )
+        self.assertEqual(
+            StoryPacket(
+                "s",
+                1,
+                segments=(
+                    StorySegment("notice", NOTICE),
+                    StorySegment("notice", tail),
+                ),
+            ).segments,
+            (StorySegment("notice", (*NOTICE, *tail)),),
+        )
+        loose_seg: Any = StorySegment
+        loose_pkt: Any = StoryPacket
+        with self.assertRaises(ValueError):
+            loose_seg("summary", NOTICE)
+        with self.assertRaises(ValueError):
+            StorySegment("notice", ())
+        with self.assertRaises(TypeError):
+            loose_seg("notice", (ButtonOp("b", "1"),))
+        with self.assertRaises(ValueError):
+            StoryPacket("s", 1, NOTICE, segments=segs)
+        with self.assertRaises(ValueError):
+            loose_pkt("s", 1, segments=[segs[0]])
+
+        for name, port, read in _ports():
+            with self.subTest(name):
+                port.emit_story(segments=segs)
+                self.assertEqual(read(), [StoryPacket("s", 1, segments=segs)])
+                with self.assertRaises(ValueError):
+                    port.emit_story(notice=NOTICE, segments=segs)
+                loose_port: Any = port
+                with self.assertRaises(TypeError):
+                    loose_port.emit_story(segments=(TextOp("raw"),))
+
+        port = ThreadedUiPort(TOKEN, session_id="s")
+        port.attach(TOKEN)
+        port.emit_story(
+            segments=(
+                StorySegment("notice", (STYLE, *NOTICE)),
+                StorySegment("story", (BgColorOp("#111"),)),
+                StorySegment("notice", tail),
+            )
+        )
+        self.assertEqual(
+            port.attach(TOKEN).projection,
+            (
+                RenderChunk("s", 1, (STYLE, BgColorOp("#111"))),
+                StoryPacket("s", 1, (*NOTICE, *tail)),
+            ),
+        )
 
     def test_packet_is_never_split_by_chunk_limits(self) -> None:
         """验证超过分块条数与字节阈值的剧情包与摘要包仍各自整包作为单个事件发布。"""

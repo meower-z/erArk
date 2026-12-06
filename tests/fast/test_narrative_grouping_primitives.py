@@ -33,7 +33,12 @@ from Script.Protocol import (
 from Script.Protocol.messages import SessionCancelled
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult
-from Script.Protocol.narrative_payloads import Divider, Piece, StoryPayload
+from Script.Protocol.narrative_payloads import (
+    Divider,
+    Piece,
+    Segment,
+    StoryPayload,
+)
 from Script.Protocol.narrative_payloads import SummaryPayload, Text
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
@@ -75,7 +80,7 @@ class NarrativeGroupingTest(FastTestCase):
         )
 
     def test_story_group_preserves_emission_order_and_skips_empty(self) -> None:
-        """验证空分组无操作，纯提示留在 notice，出现 story 后追加的提示按发出顺序归入 story。"""
+        """验证空分组无操作，纯提示合并在 notice，交错发出时按到达顺序保留各分段种类并仅合并相邻同种类。"""
         with narrative_hooks.story_group():
             pass
         self.assertEqual(self.events, [])
@@ -102,8 +107,12 @@ class NarrativeGroupingTest(FastTestCase):
                 (
                     "story",
                     StoryPayload(
-                        notice=(Text("前提示"), Text("头提示")),
-                        story=(Text("正文"), Text("后提示"), Text("尾文")),
+                        segments=(
+                            Segment("notice", (Text("前提示"), Text("头提示"))),
+                            Segment("story", (Text("正文"),)),
+                            Segment("notice", (Text("后提示"),)),
+                            Segment("story", (Text("尾文"),)),
+                        )
                     ),
                 )
             ],
@@ -219,7 +228,12 @@ class NarrativeGroupingTest(FastTestCase):
             [
                 (
                     "story",
-                    StoryPayload(story=(Text("剧情"), Text("尾注"))),
+                    StoryPayload(
+                        segments=(
+                            Segment("story", (Text("剧情"),)),
+                            Segment("notice", (Text("尾注"),)),
+                        )
+                    ),
                 ),
                 ("story", m1),
             ],

@@ -17,7 +17,7 @@ from Script.Core import io_init, text_handle
 from Script.Modules.domains import playthrough
 from Script.Modules.gameplay_resolution import narrative_hooks, settle_hooks
 from Script.Modules.gameplay_resolution import ui_hooks
-from Script.Protocol import ImageOp, NarrativeOp, TextOp
+from Script.Protocol import ImageOp, NarrativeOp, StorySegment, TextOp
 from Script.Protocol.delta_events import DeltaEntry, DeltaValue
 from Script.Protocol.narrative_events import EventFacts
 from Script.Protocol.narrative_payloads import (
@@ -55,8 +55,13 @@ def _ops(piece: Piece) -> Iterator[NarrativeOp]:
     width = normal_config.config_normal.text_width
     match piece:
         case Text(text=text, style=style, use_text_width=wrap):
+            styles = (
+                ("standard",)
+                if style is None
+                else (style,) if isinstance(style, str) else style
+            )
             for line in _wrap(text, width) if wrap else (text,):
-                yield TextOp(line, (style or "standard",))
+                yield TextOp(line, styles)
         case RichText(text=text, base_style=base):
             for rich in rich_text_draw.get_rich_text_draw_list(text, base):
                 styles = (
@@ -93,18 +98,23 @@ def emit_narrative_pieces(pieces: tuple[Piece, ...]) -> None:
             io_init.image_print(op.asset_id)
 
 
+def _segments(payload: StoryPayload) -> tuple[StorySegment, ...]:
+    return tuple(
+        StorySegment(segment.kind, _render(segment.pieces))
+        for segment in payload.segments
+    )
+
+
 @narrative_hooks.on_story
 def publish_story(payload: StoryPayload) -> None:
     """
-    将剧情载荷的提示段与剧情段分别转成叙事指令，经 io_init.emit_story 整包发布为剧情包。
+    将剧情载荷的有序分段转成叙事指令，经 io_init.emit_story 整包发布为剧情包。
     Keyword arguments:
-    payload -- StoryPayload，同一事件的提示段与剧情段
+    payload -- StoryPayload，同一事件的有序提示与剧情分段
     Return arguments:
     None -- 无返回值
     """
-    io_init.emit_story(
-        notice=_render(payload.notice), story=_render(payload.story)
-    )
+    io_init.emit_story(_segments(payload))
 
 
 @narrative_hooks.on_summary

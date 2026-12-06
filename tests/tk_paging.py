@@ -35,7 +35,7 @@ def publish(s: _Session, *packets: "NarrativePacket", then: str = "") -> None:
     def run(port: "ThreadedUiPort") -> object:
         for packet in packets:
             if isinstance(packet, StoryPacket):
-                port.emit_story(notice=packet.notice, story=packet.story)
+                port.emit_story(segments=packet.segments)
             else:
                 port.emit_summary(packet.ops)
         return getattr(port, then)() if then else None

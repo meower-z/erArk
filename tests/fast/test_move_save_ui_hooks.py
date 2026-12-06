@@ -39,7 +39,7 @@ SLOT = "move_save_ui_hooks"
 
 type Drawn = tuple[str, float, str, str]
 """ 一次绘制或直接输出的记录元组类型，依次为来源名、宽度、样式名与文本。 """
-type Notice = tuple[str, str | None, bool]
+type Notice = tuple[str, str | tuple[str, ...] | None, bool]
 """ 一条提示的参数元组类型，依次为文本、样式名与是否按文本宽度排版。 """
 
 _ = get_text._

@@ -60,14 +60,14 @@ class NewRoundWakesAfterResetTest(SlowTestCase):
 
         real_emit_story = io_init.emit_story
 
-        def record_story(
-            notice: tuple[object, ...] = (), story: tuple[object, ...] = ()
-        ) -> object:
+        def record_story(segments: tuple[object, ...] = ()) -> object:
             text = "".join(
-                str(getattr(op, "text", "")) for op in (*notice, *story)
+                str(getattr(op, "text", ""))
+                for seg in segments
+                for op in getattr(seg, "ops", ())
             )
             events.append(("story", text, inside))
-            return real_emit_story(notice=notice, story=story)
+            return real_emit_story(segments)
 
         self.assertFalse(achievement.done(ROUND_TWO))
         handle = new_round.New_Round_Handle()

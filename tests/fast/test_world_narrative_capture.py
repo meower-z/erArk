@@ -7,7 +7,7 @@
 
 from Script.Core import io_init
 from Script.Modules.gameplay_resolution import narrative_hooks
-from Script.Protocol import TextOp
+from Script.Protocol import StorySegment, TextOp
 from Script.Protocol.narrative_payloads import (
     RichText,
     StoryPayload,
@@ -45,7 +45,10 @@ class PlayerObserverTest(FastTestCase):
         captured = player.capture()
         io_init.era_print("旁白\n")
         io_init.emit_story(
-            notice=(TextOp("提示\n"),), story=(TextOp("剧情\n"),)
+            (
+                StorySegment("notice", (TextOp("提示\n"),)),
+                StorySegment("story", (TextOp("剧情\n"),)),
+            )
         )
         io_init.emit_summary((TextOp("数值\n"), TextOp(" ")))
         io_init.flush()

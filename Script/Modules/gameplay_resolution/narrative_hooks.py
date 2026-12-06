@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from Script.Protocol.messages import SessionCancelled
-from Script.Protocol.narrative_payloads import Piece, StoryPayload
+from Script.Protocol.narrative_payloads import Piece, Segment, StoryPayload
 from Script.Protocol.narrative_payloads import SummaryPayload, Text
 
 type Story = Callable[[StoryPayload], None]
@@ -28,10 +28,28 @@ _summaries: list[Summary] = []
 
 @dataclass
 class _Group:
-    """同一叙事事件分组内暂存的提示片段与剧情片段。"""
+    """同一叙事事件分组内暂存的有序分段列表。"""
 
-    notices: list[Piece] = field(default_factory=list)
-    stories: list[Piece] = field(default_factory=list)
+    segments: list[Segment] = field(default_factory=list)
+
+    def append(self, payload: StoryPayload) -> None:
+        """按到达顺序并入载荷分段，仅合并相邻同种类分段。"""
+        for segment in payload.segments:
+            if self.segments and self.segments[-1].kind == segment.kind:
+                prev = self.segments[-1]
+                self.segments[-1] = Segment(
+                    prev.kind, (*prev.pieces, *segment.pieces)
+                )
+            else:
+                self.segments.append(segment)
+
+    def take(self) -> StoryPayload | None:
+        """取出并清空当前分组累积的完整剧情载荷，空分组返回 None。"""
+        if not self.segments:
+            return None
+        payload = StoryPayload(segments=tuple(self.segments))
+        self.segments.clear()
+        return payload
 
 
 _group: _Group | None = None
@@ -71,21 +89,16 @@ def on_story(fn: Story) -> Story:
 def emit_story(payload: StoryPayload) -> None:
     """
     按登记顺序把剧情载荷交给已登记的回调，未登记时不执行操作。
-    处于 story_group 作用域内时按发出顺序并入当前分组，退出或刷出时整包派发。
+    处于 story_group 作用域内时按到达顺序并入当前分组并保持原分段种类，退出或刷出时整包派发。
     Keyword arguments:
-    payload -- StoryPayload，同一事件的提示段与剧情段
+    payload -- StoryPayload，同一事件的有序提示与剧情分段
     Return arguments:
     None -- 无返回值
     """
     if _group is None:
         _dispatch_story(payload)
         return
-    if not _group.stories:
-        _group.notices.extend(payload.notice)
-        _group.stories.extend(payload.story)
-        return
-    _group.stories.extend(payload.notice)
-    _group.stories.extend(payload.story)
+    _group.append(payload)
 
 
 def flush_open_group() -> None:
@@ -95,12 +108,10 @@ def flush_open_group() -> None:
     Return arguments:
     None -- 无返回值
     """
-    while _group is not None and (_group.notices or _group.stories):
-        notices = tuple(_group.notices)
-        stories = tuple(_group.stories)
-        _group.notices.clear()
-        _group.stories.clear()
-        _dispatch_story(StoryPayload(notice=notices, story=stories))
+    while _group is not None and _group.segments:
+        payload = _group.take()
+        if payload is not None:
+            _dispatch_story(payload)
 
 
 def flush_before_prompt() -> None:
@@ -109,9 +120,7 @@ def flush_before_prompt() -> None:
     Return arguments:
     None -- 无返回值
     """
-    while (
-        _group is not None and (_group.notices or _group.stories)
-    ) or _deferred:
+    while (_group is not None and _group.segments) or _deferred:
         flush_open_group()
         if _deferred:
             pending = list(_deferred)
@@ -126,11 +135,12 @@ def drain_group() -> tuple[Piece, ...]:
     Return arguments:
     tuple[Piece, ...] -- 已累积的叙事片段元组
     """
-    if _group is None or not (_group.notices or _group.stories):
+    if _group is None or not _group.segments:
         return ()
-    pieces = (*_group.notices, *_group.stories)
-    _group.notices.clear()
-    _group.stories.clear()
+    pieces = tuple(
+        piece for segment in _group.segments for piece in segment.pieces
+    )
+    _group.segments.clear()
     return pieces
 
 
@@ -196,17 +206,16 @@ def story_group() -> Generator[None]:
         if _group_depth == 0:
             group = _group
             _group = None
-            notices = tuple(group.notices) if group is not None else ()
-            stories = tuple(group.stories) if group is not None else ()
+            payload = group.take() if group is not None else None
             pending: list[StoryPayload] = []
             if _defer_depth == 0 and _deferred:
                 pending = list(_deferred)
                 _deferred.clear()
             if not cancelled:
-                if notices or stories:
-                    _dispatch_story(StoryPayload(notice=notices, story=stories))
-                for payload in pending:
+                if payload is not None:
                     _dispatch_story(payload)
+                for item in pending:
+                    _dispatch_story(item)
 
 
 @contextmanager

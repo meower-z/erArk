@@ -6,7 +6,9 @@
 """
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, get_args
+
+from Script.Protocol.narrative_events import SegmentKind, _merged
 
 type ClearTarget = Literal["screen", "input", "buttons"]
 type PanelMode = Literal["pre_game", "pick", "settle"]
@@ -108,6 +110,17 @@ class RenderChunk:
 
 
 type NarrativeOp = TextOp | ImageOp | ImageBatchOp | StyleDefOp | BgColorOp
+_NARRATIVE_OPS = get_args(NarrativeOp.__value__)
+_SEGMENT_KINDS = ("notice", "story")
+
+
+def _check_narrative_ops(name: str, value: object) -> tuple[NarrativeOp, ...]:
+    if not isinstance(value, tuple):
+        raise ValueError(f"{name} {value!r} is not a tuple of NarrativeOp")
+    for op in value:
+        if not isinstance(op, _NARRATIVE_OPS):
+            raise TypeError(f"narrative output cannot carry {op!r}")
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,21 +142,109 @@ class PanelChunk(RenderChunk):
 
 
 @dataclass(frozen=True, slots=True)
+class StorySegment:
+    """剧情包中的单个有序分段：kind 标明提示或剧情，ops 为非空叙事指令元组。"""
+
+    kind: SegmentKind
+    ops: tuple[NarrativeOp, ...]
+
+    def __post_init__(self) -> None:
+        """校验 kind 合法且 ops 为非空叙事指令元组，非法类型抛 TypeError，非法值抛 ValueError。"""
+        if self.kind not in _SEGMENT_KINDS:
+            raise ValueError(
+                f"story segment kind {self.kind!r} is not 'notice' or 'story'"
+            )
+        checked = _check_narrative_ops("ops", self.ops)
+        if not checked:
+            raise ValueError("story segment carries no ops")
+
+
+@dataclass(frozen=True, slots=True, init=False)
 class StoryPacket:
     """
-    叙事通道上不可拆分的剧情包。notice 为简短机械提示，story 为文学剧情或对话，两者至少非空其一。
-    描述同一事件的提示与剧情须装入同一包发送；前端整包呈现，视觉样式完全来自包内指令。
+    叙事通道上不可拆分的剧情包，由有序的提示分段与剧情分段组成，相邻同种类分段自动合并。
+    支持 notice/story 简写构造或 segments 显式有序构造，两者不可混用；
+    前端整包呈现，视觉样式完全来自包内指令。
     """
 
     session_id: str
     seq: int
-    notice: tuple[NarrativeOp, ...] = ()
-    story: tuple[NarrativeOp, ...] = ()
+    segments: tuple[StorySegment, ...]
+
+    def __init__(
+        self,
+        session_id: str,
+        seq: int,
+        notice: tuple[NarrativeOp, ...] = (),
+        story: tuple[NarrativeOp, ...] = (),
+        *,
+        segments: tuple[StorySegment, ...] = (),
+    ) -> None:
+        """
+        校验并规范化剧情包分段；支持 notice/story 简写或 segments 显式分段，混用或全空时抛出 ValueError。
+
+        参数：
+        session_id (str) -- 所属会话标识
+        seq (int) -- 单调递增的后端事件序号
+        notice (tuple[NarrativeOp, ...]) -- 简短机械提示指令元组，默认为空
+        story (tuple[NarrativeOp, ...]) -- 文学剧情或对话指令元组，默认为空
+        segments (tuple[StorySegment, ...]) -- 按呈现顺序排列的分段元组，默认为空
+
+        返回值类型：None
+        """
+        pairs: tuple[tuple[SegmentKind, tuple[NarrativeOp, ...]], ...]
+        if segments != ():
+            if notice != () or story != ():
+                raise ValueError(
+                    "story packet cannot mix segments with notice or story"
+                )
+            if not isinstance(segments, tuple) or not all(
+                isinstance(seg, StorySegment) for seg in segments
+            ):
+                raise ValueError(
+                    f"segments {segments!r} is not a tuple of StorySegment"
+                )
+            pairs = tuple((seg.kind, seg.ops) for seg in segments)
+        else:
+            if not isinstance(segments, tuple):
+                raise ValueError(
+                    f"segments {segments!r} is not a tuple of StorySegment"
+                )
+            pairs = (
+                ("notice", _check_narrative_ops("notice", notice)),
+                ("story", _check_narrative_ops("story", story)),
+            )
+        merged = tuple(StorySegment(kind, ops) for kind, ops in _merged(pairs))
+        if not merged:
+            raise ValueError("story packet carries neither notice nor story")
+        object.__setattr__(self, "session_id", session_id)
+        object.__setattr__(self, "seq", seq)
+        object.__setattr__(self, "segments", merged)
+
+    @property
+    def notice(self) -> tuple[NarrativeOp, ...]:
+        """只读属性，按顺序返回包中全部提示分段的叙事指令。"""
+        return tuple(
+            op
+            for segment in self.segments
+            if segment.kind == "notice"
+            for op in segment.ops
+        )
+
+    @property
+    def story(self) -> tuple[NarrativeOp, ...]:
+        """只读属性，按顺序返回包中全部剧情分段的叙事指令。"""
+        return tuple(
+            op
+            for segment in self.segments
+            if segment.kind == "story"
+            for op in segment.ops
+        )
 
     @property
     def ops(self) -> tuple[NarrativeOp, ...]:
-        """只读属性，按绘制顺序返回 notice 后接 story 的全部叙事指令。"""
-        return (*self.notice, *self.story)
+        """只读属性，按分段呈现顺序返回包中的全部叙事指令。"""
+        return tuple(op for segment in self.segments for op in segment.ops)
 
 
 @dataclass(frozen=True, slots=True)
