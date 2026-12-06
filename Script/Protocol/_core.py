@@ -31,6 +31,7 @@ from Script.Protocol.messages import (
     SessionCancelled,
     SkipPauses,
     StoryPacket,
+    StorySegment,
     SubmitChoice,
     SubmitText,
     SummaryPacket,
@@ -135,12 +136,10 @@ class PortCore(UiPort):
         *,
         notice: Sequence[NarrativeOp] = (),
         story: Sequence[NarrativeOp] = (),
+        segments: Sequence[StorySegment] = (),
     ) -> None:
-        packet = StoryPacket(
-            self._session_id, 0, _narrative(notice), _narrative(story)
-        )
-        if not (packet.notice or packet.story):
-            raise ValueError("story packet carries neither notice nor story")
+        packed = _story_segments(notice, story, segments)
+        packet = StoryPacket(self._session_id, 0, segments=packed)
         self._publish_packet(packet)
 
     @override
@@ -368,6 +367,31 @@ def _narrative(ops: Sequence[NarrativeOp]) -> tuple[NarrativeOp, ...]:
         if not isinstance(op, _NARRATIVE_OPS):
             raise TypeError(f"narrative output cannot carry {op!r}")
     return packed
+
+
+def _story_segments(
+    notice: Sequence[NarrativeOp],
+    story: Sequence[NarrativeOp],
+    segments: Sequence[StorySegment],
+) -> tuple[StorySegment, ...]:
+    packed = tuple(segments)
+    if packed:
+        if notice or story:
+            raise ValueError(
+                "story packet cannot mix segments with notice or story"
+            )
+        for seg in packed:
+            if not isinstance(seg, StorySegment):
+                raise TypeError(f"story segment expected, got {seg!r}")
+        return packed
+    built: list[StorySegment] = []
+    notice_ops = _narrative(notice)
+    if notice_ops:
+        built.append(StorySegment("notice", notice_ops))
+    story_ops = _narrative(story)
+    if story_ops:
+        built.append(StorySegment("story", story_ops))
+    return tuple(built)
 
 
 def _text_fits(request: InputText, response: SubmitText) -> bool:

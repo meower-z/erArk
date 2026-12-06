@@ -24,6 +24,7 @@ from Script.Protocol import (
     PanelChunk,
     ScriptedUiPort,
     StoryPacket,
+    StorySegment,
     StyleDefOp,
     SummaryPacket,
     TextOp,
@@ -34,6 +35,7 @@ from Script.Protocol.narrative_payloads import (
     Divider,
     Image,
     RichText,
+    Segment,
     StoryPayload,
     SummaryPayload,
     Text,
@@ -103,13 +105,15 @@ class IoPacketTest(PortCase):
     """io_init.emit_story 与 emit_summary 的端口发布测试。"""
 
     def test_story_flushes_buffer_then_keeps_both_sections(self) -> None:
-        """验证故事包前的缓冲文本先刷成 NarrativeChunk，随后整包发布并分开保留提示段与剧情段。"""
+        """验证故事包前的缓冲文本先刷成 NarrativeChunk，随后整包发布并保留有序分段。"""
         io_init.era_print("前文\n")
-        io_init.emit_story(notice=NOTICE, story=STORY)
+        segs = (StorySegment("notice", NOTICE), StorySegment("story", STORY))
+        io_init.emit_story(segs)
         chunk, packet = self.events()
         assert isinstance(chunk, NarrativeChunk)
         assert isinstance(packet, StoryPacket)
         self.assertEqual(chunk.ops, (TextOp("前文\n"),))
+        self.assertEqual(packet.segments, segs)
         self.assertEqual((packet.notice, packet.story), (NOTICE, STORY))
 
     def test_packets_ignore_panel_channel(self) -> None:
@@ -117,16 +121,16 @@ class IoPacketTest(PortCase):
         with io_init.channel("panel"):
             io_init.era_print("菜单\n")
             io_init.emit_summary(STORY)
-            io_init.emit_story(story=STORY)
+            io_init.emit_story((StorySegment("story", STORY),))
         self.assertEqual(
             [type(event) for event in self.events()],
             [PanelChunk, SummaryPacket, StoryPacket],
         )
 
     def test_empty_packets_raise(self) -> None:
-        """验证两段均空的故事包与空数值包抛出 ValueError 且不发事件。"""
+        """验证空分段故事包与空数值包抛出 ValueError 且不发事件。"""
         with self.assertRaises(ValueError):
-            io_init.emit_story()
+            io_init.emit_story(())
         with self.assertRaises(ValueError):
             io_init.emit_summary(())
         self.assertEqual(self.events(), [])
@@ -139,10 +143,10 @@ class IoPacketTest(PortCase):
         )
         count = self.enterContext(mock.patch.object(perf_hook, "hook_count"))
         with self.assertRaises(ValueError):
-            io_init.emit_story()
+            io_init.emit_story(())
         with self.assertRaises(ValueError):
             io_init.emit_summary(())
-        io_init.emit_story(notice=NOTICE)
+        io_init.emit_story((StorySegment("notice", NOTICE),))
         io_init.emit_summary(STORY)
         self.assertEqual(
             count.call_args_list,
@@ -322,4 +326,25 @@ class BridgeTest(PortCase):
                 ("斜", ("未配置角色样式", "bold", "italic")),
                 ("\n", ("未配置角色样式",)),
             ],
+        )
+
+    def test_ordered_segments_and_tuple_text_style_render_in_order(
+        self,
+    ) -> None:
+        """验证桥接按交错分段原序渲染 StorySegment，并直接保留 Text 的元组样式。"""
+        narrative_hooks.emit_story(
+            StoryPayload(
+                segments=(
+                    Segment("story", (Text("正文", ("pink", "bold")),)),
+                    Segment("notice", (Text("后提示\n", style="warning"),)),
+                )
+            )
+        )
+        packet = self.only(StoryPacket)
+        self.assertEqual(
+            packet.segments,
+            (
+                StorySegment("story", (TextOp("正文", ("pink", "bold")),)),
+                StorySegment("notice", (TextOp("后提示\n", ("warning",)),)),
+            ),
         )

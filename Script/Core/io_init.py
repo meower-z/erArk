@@ -20,6 +20,7 @@ from Script.Protocol import (
     ImageOp,
     NarrativeOp,
     SessionCancelled,
+    StorySegment,
     StyleDefOp,
     TextOp,
     ThreadedUiPort,
@@ -198,19 +199,16 @@ def era_print(
     _emit(TextOp(string, _style(style), tooltip or ""), "flow.msg_text")
 
 
-def emit_story(
-    notice: Sequence[NarrativeOp] = (), story: Sequence[NarrativeOp] = ()
-) -> None:
+def emit_story(segments: Sequence[StorySegment]) -> None:
     """
-    向端口整包发送剧情包并分开保留提示段与剧情段，不受当前输出通道影响。
+    向端口整包发送剧情包并按到达顺序保留各分段，不受当前输出通道影响。
 
     参数：
-    notice (Sequence[NarrativeOp]) -- 简短机械提示的叙事指令，默认为空
-    story (Sequence[NarrativeOp]) -- 文学剧情的叙事指令，默认为空
+    segments (Sequence[StorySegment]) -- 按呈现顺序排列的提示与剧情分段序列
 
-    返回值类型：None -- 两段均空或含非叙事指令时端口抛错
+    返回值类型：None -- 分段为空或含非法对象时端口抛错
     """
-    _port.emit_story(notice=notice, story=story)
+    _port.emit_story(segments=segments)
     _count("flow.msg_story")
 
 
