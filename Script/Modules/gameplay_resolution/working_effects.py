@@ -29,6 +29,9 @@ class KeySpec(Protocol):
     """已登记键规格的最小只读协议"""
 
     @property
+    def default(self) -> core.JSON: ...
+
+    @property
     def fold(self) -> object | None: ...
 
     @property
@@ -104,23 +107,27 @@ def carried_entries(
     roster_ops: Mapping[str, bool],
     forgotten: Sequence[str],
     has_fold: Callable[[str], bool],
+    is_effective: Callable[[str, PendingEntry], bool],
 ) -> tuple[core.JSON, ...]:
     """
-    把选择缓冲区里的键值写入、角色进出与离场遗忘编码为随行动携带的 JSON 条目元组
+    把选择缓冲区里的键值写入、角色进出与离场遗忘编码为随行动携带的 JSON 条目元组；
+    跳过与基线值在 O(1) 内等价的整值替换条目，避免携带无净变化的空写入
     Keyword arguments:
     pending -- (角色键或 None, 数据键) 到待提交写入条目的映射
     roster_ops -- 暂存的角色进出映射
     forgotten -- 本缓冲区记下的待遗忘角色键序列
     has_fold -- 判断键是否由规则拥有（有 fold）的回调
+    is_effective -- 判断待提交条目相对基线是否存在有效变化的回调
     Return arguments:
     tuple[core.JSON, ...] -- 可冻结并随行动携带的条目元组
     """
     out: list[core.JSON] = []
     for (who, key), hit in pending.items():
         if not has_fold(key):
-            out.append(
-                {"who": who, "key": key, "old": hit.raw, "new": hit.value}
-            )
+            if is_effective(key, hit):
+                out.append(
+                    {"who": who, "key": key, "old": hit.raw, "new": hit.value}
+                )
         else:
             out.extend(
                 {"who": who, "key": key, "op": op, "operand": operand}
@@ -129,6 +136,15 @@ def carried_entries(
     out.extend(carried_roster_ops(roster_ops))
     out.extend({"forget": who} for who in forgotten)
     return tuple(out)
+
+
+def _is_reverted_absent_put(hit: PendingEntry, spec: KeySpec) -> bool:
+    """判断缺键普通 put 条目是否已写回默认值，无须向离场表或状态发效果"""
+    return (
+        spec.fold is None
+        and hit.raw is None
+        and same_fast(hit.value, spec.default)
+    )
 
 
 def build_effects(
@@ -172,15 +188,18 @@ def build_effects(
             for e in given
         )
         or any(
-            who is not None and hit.written and who not in game.characters
-            for (who, _), hit in pending.items()
+            who is not None
+            and hit.written
+            and who not in game.characters
+            and not _is_reverted_absent_put(hit, lookup_key(key))
+            for (who, key), hit in pending.items()
         )
     )
     if needs_offstage:
         pending_items = tuple(
             (who, key, hit.value)
             for (who, key), hit in pending.items()
-            if hit.written
+            if hit.written and not _is_reverted_absent_put(hit, lookup_key(key))
         )
         rewritten, moved, offstage_change = settle_offstage(
             game,
@@ -199,7 +218,11 @@ def build_effects(
     for (who, key), hit in pending.items():
         if who in moved or (who is not None and who not in game.characters):
             continue
-        if same_fast(hit.value, hit.raw):
+        spec = lookup_key(key)
+        baseline = (
+            spec.default if spec.fold is None and hit.raw is None else hit.raw
+        )
+        if same_fast(hit.value, baseline):
             if not given:
                 continue
             if given_targets is None:
@@ -210,7 +233,6 @@ def build_effects(
                 }
             if (who, key) not in given_targets:
                 continue
-        spec = lookup_key(key)
         if spec.fold is None:
             if hit.written:
                 out.append(core.StateChange(who, key, hit.raw, hit.value))

@@ -29,6 +29,7 @@ from Script.Modules.gameplay_resolution.derived_registry import (
 )
 from Script.Modules.gameplay_resolution import working_values as _wv
 from Script.Modules.gameplay_resolution.working_effects import (
+    PendingEntry as _PendingEntry,
     build_effects as _build_effects,
     carried_entries as _carried_entries,
     replay_carried as _replay_carried,
@@ -171,18 +172,20 @@ class _Buffer:
             return hit.value
         return _stored(self.game(), who, key)
 
-    def entry(self, who: str | None, key: str) -> _Pending:
-        hit = self.pending.get((who, key))
-        if hit is None:
-            raw = _stored(self.game(), who, key)
-            hit = self.pending[(who, key)] = _Pending(raw, raw)
-        return hit
-
     def put(self, who: str | None, key: str, new: core.JSON) -> None:
-        if _keys[key].fold is not None:
+        spec = _keys[key]
+        if spec.fold is not None:
             raise RuntimeError(f"{key} changes only by its rule")
-        hit = self.entry(who, key)
-        hit.value = _frozen(new)
+        frozen_new = _frozen(new)
+        hit = self.pending.get((who, key))
+        raw = _stored(self.game(), who, key) if hit is None else hit.raw
+        base = raw if hit is None else hit.value
+        current = spec.default if base is None else base
+        if _wv.same_fast(frozen_new, current):
+            return
+        if hit is None:
+            hit = self.pending[(who, key)] = _Pending(raw, raw)
+        hit.value = frozen_new
         hit.written = True
         self.revisions[key] = self.revisions.get(key, 0) + 1
 
@@ -220,6 +223,7 @@ class _Buffer:
             self.roster_ops,
             self.forgotten,
             lambda key: _keys[key].fold is not None,
+            _entry_changed,
         )
 
     def _check_eligible(self, cid: int) -> None:
@@ -305,7 +309,7 @@ def get(
 
 
 def put(who: str | None, key: str, new: core.JSON) -> None:
-    """冻结新值后整值替换一项数据写入当前缓冲区，规则拥有的键报 RuntimeError"""
+    """冻结新值后整值替换一项数据写入当前缓冲区；新值与当前有效值在 O(1) 内相同时短路不写，规则拥有的键报 RuntimeError"""
     _active().put(who, key, new)
 
 
@@ -398,9 +402,25 @@ def open_pick() -> _Buffer:
     return buffer
 
 
+def _entry_changed(key: str, hit: _PendingEntry) -> bool:
+    """
+    O(1) 判断待提交条目相对基线逻辑值（缺失按默认值计）是否存在有效变化
+    Keyword arguments:
+    key -- 数据键名
+    hit -- 缓冲区中的待提交写入条目
+    Return arguments:
+    bool -- 存在有效变化时返回 True
+    """
+    if not hit.written:
+        return False
+    baseline = _keys[key].default if hit.raw is None else hit.raw
+    return not _wv.same_fast(hit.value, baseline)
+
+
 def has_effective_write(buffer: _Buffer) -> bool:
     """
-    判断缓冲区是否存在实际写入、名册进出或离场遗忘，仅含无变化操作记录时返回 False
+    判断缓冲区是否存在实际写入、名册进出或离场遗忘；
+    仅含无变化操作记录或改回基线的净空写时返回 False
     Keyword arguments:
     buffer -- 待检查的工作集缓冲区
     Return arguments:
@@ -409,7 +429,9 @@ def has_effective_write(buffer: _Buffer) -> bool:
     return bool(
         buffer.roster_ops
         or buffer.forgotten
-        or any(hit.written for hit in buffer.pending.values())
+        or any(
+            _entry_changed(key, hit) for (_, key), hit in buffer.pending.items()
+        )
     )
 
 
