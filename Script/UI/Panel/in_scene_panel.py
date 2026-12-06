@@ -235,16 +235,10 @@ class InScenePanel:
             #     else:
             #         label.draw()
             # ↓以下为状态栏的内容↓#
-            character_status_draw_list = []
             if (
                 activity.target(0)
                 and normal_config.system_setting.scene_panel_show[0]
             ):
-                character_status_draw = (
-                    see_character_info_panel.SeeCharacterStatusPanel(
-                        pl_character_data.cid, int(self.width / 2), 7, 0, False
-                    )
-                )
                 target_status_draw = (
                     see_character_info_panel.SeeCharacterStatusPanel(
                         activity.target(0),
@@ -254,53 +248,7 @@ class InScenePanel:
                         False,
                     )
                 )
-                now_line = len(character_status_draw.draw_list)
-                if len(target_status_draw.draw_list) > now_line:
-                    now_line = len(target_status_draw.draw_list)
-                for i in range(now_line):
-                    c_draw = None
-                    if i in range(len(character_status_draw.draw_list)):
-                        c_draw = character_status_draw.draw_list[i]
-                    else:
-                        c_draw = draw.NormalDraw()
-                        c_draw.text = " " * int(self.width / 2)
-                        c_draw.width = self.width / 2
-                    t_draw = None
-                    if i in range(len(target_status_draw.draw_list)):
-                        t_draw = target_status_draw.draw_list[i]
-                    else:
-                        t_draw = draw.NormalDraw()
-                        t_draw.text = " " * int(self.width / 2 - 1)
-                        t_draw.width = self.width / 2 - 1
-                    character_status_draw_list = target_status_draw.draw_list
-                    # character_status_draw_list.append((t_draw))
-            # else:
-            # character_status_draw = see_character_info_panel.SeeCharacterStatusPanel(
-            #     character_data.cid, self.width, 9, 0
-            # )
-            # character_status_draw_list = character_status_draw.draw_list
-            for label in character_status_draw_list:
-                if isinstance(label, tuple):
-                    index = 0
-                    for value in label:
-                        if isinstance(value, list):
-                            for value_draw in value:
-                                value_draw.draw()
-                        else:
-                            value.line_feed = 0
-                            value.draw()
-                        if not index:
-                            fix_draw = draw.NormalDraw()
-                            fix_draw.width = 1
-                            fix_draw.text = "|"
-                            fix_draw.draw()
-                            index = 1
-                    line_feed.draw()
-                elif isinstance(label, list):
-                    for value in label:
-                        value.draw()
-                    line_feed.draw()
-                else:
+                for label in target_status_draw.draw_list:
                     label.draw()
 
             # ↓以下为服装栏的内容↓#

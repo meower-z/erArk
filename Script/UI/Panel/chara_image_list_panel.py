@@ -152,6 +152,7 @@ class CharacterImageButton:
 
     def change_target(self) -> None:
         """改变玩家当前交互对象"""
+        if not self.character_id or self.character_id == activity.target(0):
+            return
         with player_pick.drafting("portrait target"):
-            if self.character_id:
-                activity.set_target(0, self.character_id)
+            activity.set_target(0, self.character_id)
