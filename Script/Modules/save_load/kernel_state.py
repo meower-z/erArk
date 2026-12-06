@@ -63,10 +63,11 @@ def register_derived(
     key: str, rebuild: derived_registry.DerivedRebuilder | None = None
 ) -> None:
     """
-    登记运行态派生全局键：委托至共享派生登记表，编码时跳过、解码时剥离并按序重建
+    登记运行态派生索引键：委托至共享派生登记表，解码与 Reset 后按序重建 GameState.index，
+    读档时同步剥离旧存档 data 中可能残留的同名键
     Keyword arguments:
-    key -- 不落盘的派生全局键名
-    rebuild -- 解码后的状态重建回调，为 None 时仅剥离不重建
+    key -- 存放在 GameState.index 中的运行态派生索引键名
+    rebuild -- 解码后的状态重建回调，为 None 时仅在读档时剥离旧 data 残留
     """
     derived_registry.register_derived(key, rebuild)
 
@@ -154,13 +155,12 @@ def _decode_action(who: str, raw: object, tagged: bool) -> core.Action:
 
 def encode(game: core.GameState) -> dict[str, Any]:
     """
-    把 GameState 编码为存档用的 JSON 对象（不含 head）
+    把 GameState 编码为存档用的 JSON 对象（不含 head，运行态派生索引 game.index 天然不落盘）
     Keyword arguments:
     game -- 状态
     Return arguments:
     dict -- 带版本 upgrade.CURRENT 的 JSON 对象
     """
-    derived = derived_registry.derived_keys()
     characters: dict[str, Any] = {}
     for raw_who in sorted(game.characters):
         who = kernel_values.str_key(raw_who)
@@ -169,7 +169,7 @@ def encode(game: core.GameState) -> dict[str, Any]:
             "action": _encode_action(character.action),
             "data": kernel_values.encode_data(character.data),
         }
-    data = kernel_values.encode_data(game.data, skip=derived)
+    data = kernel_values.encode_data(game.data)
     return {
         "version": upgrade.CURRENT,
         "clock": game.clock,

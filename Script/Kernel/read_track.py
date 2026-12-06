@@ -13,6 +13,7 @@ from immutables import Map
 from Script.Kernel.read_views import (
     CLOCK as CLOCK,
     GLOBAL_ALL as GLOBAL_ALL,
+    INDEX_ALL as INDEX_ALL,
     ROSTER as ROSTER,
     UNTRACKED as UNTRACKED,
     Slot as Slot,
@@ -35,6 +36,7 @@ from Script.Kernel.state import (
     apply_map_updates as _apply_map_updates,
     with_action as _state_with_action,
     with_data as _state_with_data,
+    with_index as _state_with_index,
     with_value as _state_with_value,
 )
 from Script.Kernel.state_batch import StateBatch as _StateBatch
@@ -200,6 +202,40 @@ def with_map_updates(
                 result,
                 ("g", fixed_key) if who is None else ("c", who, fixed_key),
             )
+    return result
+
+
+def with_index(game: GameState, key: str, new: JSON) -> GameState:
+    """更新一项运行态派生索引；处于规则追踪期内时以 O(1) 记录对应索引写入槽"""
+    raw = unwrap_game(game)
+    fixed_key = _frozen_key(key)
+    result = _state_with_index(raw, fixed_key, new)
+    if _rule_frames:
+        record_write(raw, result, ("i", fixed_key))
+    return result
+
+
+def with_index_updates(
+    game: GameState, key: str, updates: MapUpdate
+) -> GameState:
+    """以 O(k log M) 对派生索引表的一层持久化映射做子键局部更新，并在追踪期内记录细槽或粗槽"""
+    raw = unwrap_game(game)
+    if not updates:
+        return raw
+    fixed_key = _frozen_key(key)
+    current = raw.index.get(fixed_key)
+    was_map = type(current) is Map
+    updated_map, subkeys, changed = _apply_map_updates(current, updates)
+    if not changed:
+        return raw
+    result = _state_with_index(raw, fixed_key, updated_map)
+    if _rule_frames:
+        if was_map:
+            record_writes(
+                raw, result, (("is", fixed_key, sub) for sub in subkeys)
+            )
+        else:
+            record_write(raw, result, ("i", fixed_key))
     return result
 
 

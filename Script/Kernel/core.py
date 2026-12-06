@@ -41,6 +41,8 @@ from Script.Kernel.read_track import (
     unwrap_game,
     with_action as with_action,
     with_data as with_data,
+    with_index as with_index,
+    with_index_updates as with_index_updates,
     with_map_updates as with_map_updates,
     with_value as with_value,
 )
@@ -60,6 +62,7 @@ from Script.Kernel.state import (
     frozen as frozen,
     frozen_action as _frozen_action,
     frozen_data as frozen_data,
+    index_value as index_value,
     value as value,
 )
 from Script.Kernel.triggers import (

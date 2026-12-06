@@ -9,7 +9,7 @@
 
 import weakref
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum, StrEnum
 from fractions import Fraction
 from typing import Any, cast
@@ -186,11 +186,12 @@ class Character:
 
 @dataclass(frozen=True)
 class GameState:
-    """游戏状态：clock 当前分钟、characters 持久化角色表、data 持久化全局数据表"""
+    """游戏状态：clock 当前分钟、characters 持久化角色表、data 持久化全局数据表、index 运行态派生索引表"""
 
     clock: int
     characters: Characters = EMPTY_CHARACTERS
     data: StateData = EMPTY_DATA
+    index: StateData = field(default=EMPTY_DATA, compare=False)
 
 
 def _frozen_key(key: object) -> str:
@@ -324,7 +325,7 @@ def frozen_action(act: Action) -> Action:
 
 
 def frozen_game(game: GameState) -> GameState:
-    """将整份 GameState 的角色表、各角色行动与数据及全局数据冻结为持久化表示"""
+    """将整份 GameState 的角色表、各角色行动与数据、全局数据与派生索引表冻结为持久化表示"""
     mut = EMPTY_CHARACTERS.mutate()
     for who, char in game.characters.items():
         act = frozen_action(char.action)
@@ -334,13 +335,31 @@ def frozen_game(game: GameState) -> GameState:
             if act is char.action and data is char.data
             else Character(act, data)
         )
-    return GameState(game.clock, mut.finish(), frozen_data(game.data))
+    return GameState(
+        game.clock,
+        mut.finish(),
+        frozen_data(game.data),
+        frozen_data(game.index),
+    )
 
 
 def value(game: GameState, who: str | None, key: str) -> JSON:
     """读取全局（who 为 None）或角色数据中的指定键，缺失时为 None"""
     src = game.data if who is None else game.characters[who].data
     return src.get(key)
+
+
+def index_value(game: GameState, key: str) -> JSON:
+    """读取运行态派生索引表 GameState.index 中的指定键，缺失时为 None"""
+    return game.index.get(key)
+
+
+def with_index(game: GameState, key: str, new: JSON) -> GameState:
+    """返回更新一项运行态派生索引后的新状态，仅冻结 new 并按路径共享更新 index 映射"""
+    fixed_key = _frozen_key(key)
+    item = frozen(new)
+    updated = _inherit_verified(game.index, game.index.set(fixed_key, item))
+    return replace(game, index=updated)
 
 
 def with_value(
@@ -435,3 +454,17 @@ def with_map_updates(
     if not changed:
         return game
     return with_value(game, who, fixed_key, updated_map)
+
+
+def with_index_updates(
+    game: GameState, key: str, updates: MapUpdate
+) -> GameState:
+    """以 O(k log M) 对派生索引表 GameState.index 中的一层持久化映射做子键局部更新"""
+    if not updates:
+        return game
+    fixed_key = _frozen_key(key)
+    current = game.index.get(fixed_key)
+    updated_map, _, changed = apply_map_updates(current, updates)
+    if not changed:
+        return game
+    return with_index(game, fixed_key, updated_map)
