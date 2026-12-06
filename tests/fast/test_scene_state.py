@@ -69,11 +69,51 @@ class SceneStateTest(FastTestCase):
 
     def test_close_flag_keeps_only_locked_rooms(self) -> None:
         """门锁表只保留已关门场景，未关门场景读出 0，写入 0 后移除条目"""
+        self.assertIs(scene_state.closed(), core.EMPTY_DATA)
         kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 1)
-        self.assertEqual(scene_state.closed(), {ROOM_PATH: 1})
+        self.assertEqual(scene_state.closed(), Map({ROOM_PATH: 1}))
         self.assertEqual(scene_state.close_flag(CORRIDOR_PATH), 0)
         kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 0)
-        self.assertEqual(scene_state.closed(), {})
+        self.assertEqual(scene_state.closed(), Map())
+
+    def test_closed_map_is_zero_copy_on_read_write_and_adopt(self) -> None:
+        """scene.closed 默认与写入均保持持久化 Map，读取直接返回不复制，无变化写入与清理不触发重放"""
+        self.assertIs(scene_state.closed(), core.EMPTY_DATA)
+        kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 1)
+        first = core.state()
+        raw_first = first.data[scene_state.CLOSED]
+        self.assertIsInstance(raw_first, Map)
+        self.assertIs(scene_state.closed(first), raw_first)
+        self.assertIs(scene_state.closed(), raw_first)
+
+        with (
+            kernel_data.writing(),
+            mock.patch.object(
+                working,
+                "put",
+                side_effect=AssertionError("unexpected put on unchanged flag"),
+            ),
+        ):
+            scene_state.set_close_flag(ROOM_PATH, 1)
+            scene_state.set_close_flag(CORRIDOR_PATH, 0)
+            scene_state.adopt_old_save({})
+
+        kernel_data.put(scene_state.set_close_flag, CORRIDOR_PATH, 2)
+        second = core.state()
+        raw_second = second.data[scene_state.CLOSED]
+        self.assertIsInstance(raw_second, Map)
+        self.assertEqual(
+            scene_state.closed(second), Map({ROOM_PATH: 1, CORRIDOR_PATH: 2})
+        )
+        self.assertEqual(scene_state.closed(first), Map({ROOM_PATH: 1}))
+
+        kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 0)
+        third = core.state()
+        self.assertIsInstance(third.data[scene_state.CLOSED], Map)
+        self.assertEqual(scene_state.closed(third), Map({CORRIDOR_PATH: 2}))
+        self.assertEqual(
+            scene_state.closed(second), Map({ROOM_PATH: 1, CORRIDOR_PATH: 2})
+        )
 
     def test_close_flag_and_reverse_index_codec_contract(self) -> None:
         """存档只保存门锁与正向位置，不写出 scene.by_room；读档忽略磁盘脏索引并确定性重建"""
@@ -85,7 +125,16 @@ class SceneStateTest(FastTestCase):
 
         encoded["data"][scene_state.BY_ROOM] = {"脏路径": [999]}
         decoded = kernel_state.decode(encoded, tagged=True)
+        self.assertIsInstance(decoded.data[scene_state.CLOSED], Map)
         self.assertEqual(scene_state.close_flag(ROOM_PATH, decoded), 2)
+        legacy = {
+            k: v for k, v in encoded.items() if k != kernel_state.MAP_PATHS
+        }
+        legacy_decoded = kernel_state.decode(legacy, tagged=True)
+        self.assertIsInstance(legacy_decoded.data[scene_state.CLOSED], Map)
+        self.assertEqual(
+            scene_state.closed(legacy_decoded), Map({ROOM_PATH: 2})
+        )
         self.assertIn(scene_state.BY_ROOM, decoded.data)
         self.assertEqual(
             decoded.data[scene_state.BY_ROOM],
@@ -266,7 +315,7 @@ class SceneStateTest(FastTestCase):
         self.world.move(1, CORRIDOR)
         self.assertEqual(scene_state.close_flag(ROOM_PATH), 1)
         self.world.move(0, CORRIDOR)
-        self.assertEqual(scene_state.closed(), {})
+        self.assertEqual(scene_state.closed(), Map())
         self.assertEqual(scene_state.occupants(ROOM_PATH), (3,))
 
     def test_adopt_old_save_imports_flags_and_rebuilds_index(self) -> None:
@@ -290,7 +339,7 @@ class SceneStateTest(FastTestCase):
         with kernel_data.writing():
             scene_state.adopt_old_save(loaded)
         self.assertNotIn("scene_data", loaded)
-        self.assertEqual(scene_state.closed(), {ROOM_PATH: 1})
+        self.assertEqual(scene_state.closed(), Map({ROOM_PATH: 1}))
         self.assertEqual(scene_state.occupants(ROOM_PATH), (1, 3))
         self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0, 2))
 
@@ -303,7 +352,19 @@ class SceneStateTest(FastTestCase):
         )
         with kernel_data.writing():
             scene_state.adopt_old_save({})
-        self.assertEqual(scene_state.closed(), {ROOM_PATH: 1})
+        self.assertIsInstance(core.state().data[scene_state.CLOSED], Map)
+        self.assertEqual(scene_state.closed(), Map({ROOM_PATH: 1}))
+
+    def test_adopt_old_save_keeps_local_flag_over_foreign_duplicate(
+        self,
+    ) -> None:
+        """adopt_old_save 清理异系统分隔符重复键时优先保留已存在的本地路径门锁值"""
+        foreign = "\\" if os.sep == "/" else "/"
+        kernel_data.put(scene_state.set_close_flag, foreign.join(ROOM), 1)
+        kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 2)
+        with kernel_data.writing():
+            scene_state.adopt_old_save({})
+        self.assertEqual(scene_state.closed(), Map({ROOM_PATH: 2}))
 
     def test_snapshot_lists_occupied_and_locked_scenes(self) -> None:
         """build_snapshot 的 scene_data 只列出有角色或已关门的场景，并附升序 character_list 与 close_flag"""
