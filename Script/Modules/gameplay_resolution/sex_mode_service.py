@@ -7,6 +7,8 @@ ask_hidden、ask_exhibitionism 与 settle_instruct，以及提示标识与返回
 本模块不导入界面模块，仅在 settle_instruct 调用时按需导入 update 与 handle_instruct。
 """
 
+import os
+
 from Script.Core import constant, get_text
 from Script.Design import handle_premise, instuct_judege, map_handle
 from Script.Modules.domains import achievement, activity, flags, h_state
@@ -286,7 +288,9 @@ def start_exhibitionism(mode: int, discovered: bool) -> bool:
     flags.set(0, exhibitionism_sex_mode=mode)
     flags.set(target_id, exhibitionism_sex_mode=mode)
     flags.set(target_id, is_follow=0)
-    others = len(map_handle.get_chara_now_scene_all_chara_id_list(0)) - 2
+    others = (
+        len(scene_state.occupants(os.sep.join(activity.position_tuple(0)))) - 2
+    )
     achievement.put(
         "exhibitionism_sex_record", {1: mode, 2: others, 3: 0, 4: 0}
     )

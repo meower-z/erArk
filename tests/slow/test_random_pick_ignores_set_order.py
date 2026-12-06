@@ -292,6 +292,22 @@ class RandomPickIgnoresSetOrderTest(SlowTestCase):
 
         self.assert_same_picks(pick)
 
+    def _with_drawing_premise(self) -> "mock._patch_dict":
+        """给「场景内有可交互对象」前提包一层抽随机数的探针，以便验证前提集合按固定顺序求值"""
+        from Script.Core import constant, constant_promise
+
+        draw = constant_promise.Premise.SCENE_SOMEONE_CAN_BE_INTERACT
+        origin = constant.handle_premise_data[draw]
+
+        def wrapped(character_id: int) -> float:
+            """原前提成立时抽一次随机数并返回原结果"""
+            result = origin(character_id)
+            if result:
+                random.random()
+            return result
+
+        return mock.patch.dict(constant.handle_premise_data, {draw: wrapped})
+
     def test_target_premises(self) -> None:
         """凯尔希检索一个要求「场景内有可交互对象」与「在音乐室」的目标，两种前提顺序抽的随机数相同"""
         from Script.Config import game_config
@@ -328,7 +344,8 @@ class RandomPickIgnoresSetOrderTest(SlowTestCase):
                     operator_id, [target], set(), {}, {}
                 )[:3]
 
-        self.assert_same_draws(judge, "search_target")
+        with self._with_drawing_premise():
+            self.assert_same_draws(judge, "search_target")
 
     def test_talk_premises(self) -> None:
         """口上与事件的前提权重：两种前提顺序抽的随机数相同"""
@@ -349,7 +366,8 @@ class RandomPickIgnoresSetOrderTest(SlowTestCase):
                 self.premise_set(set_type, operator_id), operator_id, {}
             )[0]
 
-        self.assert_same_draws(judge, "get_weight_from_premise_dict")
+        with self._with_drawing_premise():
+            self.assert_same_draws(judge, "get_weight_from_premise_dict")
 
     def test_instruct_premises(self) -> None:
         """博士的指令过滤：两种前提顺序抽的随机数相同"""
@@ -388,10 +406,11 @@ class RandomPickIgnoresSetOrderTest(SlowTestCase):
 
         differ = []
         """ 两种判断顺序下结果或随机状态不同的函数 """
-        for name, check in checks.items():
-            forward, backward = self.draws(functools.partial(judge, check))
-            if forward != backward:
-                differ.append(name)
+        with self._with_drawing_premise():
+            for name, check in checks.items():
+                forward, backward = self.draws(functools.partial(judge, check))
+                if forward != backward:
+                    differ.append(name)
         self.assertEqual(
             differ, [], "这些函数在两种判断顺序下的结果或抽的随机数不同"
         )

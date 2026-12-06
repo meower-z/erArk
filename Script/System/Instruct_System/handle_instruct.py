@@ -1,6 +1,7 @@
 """指令处理：执行入口 handle_instruct、指令注册装饰器 add_instruct，以及用 add_instruct 注册的各指令处理函数"""
 
 import datetime
+import os
 from functools import wraps
 from collections.abc import Callable, Mapping
 from typing import Any, NoReturn, ParamSpec, TypeVar
@@ -1599,18 +1600,11 @@ def _start_ask_group_sex_fail(who: int, chosen: intent.Intent) -> None:
 @add_instruct(constant.Instruct.WAIT_5_MIN_IN_H)
 def handle_wait_5_min_in_h() -> None:
     """处理等待五分钟指令"""
-    # 如果场景里已经没有除自己以外的在H中的角色，则转为结束H
-    now_scene_character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        0, remove_own_character=True
-    )
-    h_in_scene_flag = False
-    for now_chara_id in now_scene_character_list:
-        if handle_premise.handle_self_is_h(now_chara_id):
-            h_in_scene_flag = True
-            break
-    if not h_in_scene_flag:
+    occupants = scene_state.occupants(os.sep.join(activity.position_tuple(0)))
+    if not any(
+        cid != 0 and handle_premise.handle_self_is_h(cid) for cid in occupants
+    ):
         handle_h_end()
-    # 否则正常等待五分钟
     else:
         chara_handle_instruct_common_settle(constant.Behavior.WAIT, duration=5)
 
@@ -1940,13 +1934,10 @@ def _scene_h_members() -> list[int]:
     Return arguments:
     list -- 角色id
     """
-    now_scene_character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        0, remove_own_character=True
-    )
     return [
         c
-        for c in now_scene_character_list
-        if handle_premise.handle_self_is_h(c)
+        for c in scene_state.occupants(os.sep.join(activity.position_tuple(0)))
+        if c != 0 and handle_premise.handle_self_is_h(c)
     ]
 
 

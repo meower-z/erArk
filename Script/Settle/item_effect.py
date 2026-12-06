@@ -1,12 +1,12 @@
 """道具、药物与食物相关的行为结算效果函数，各自用 add_settle_behavior_effect 按 id 注册"""
 
 import datetime
+import os
 import random
 from types import FunctionType
 
 from Script.Design import (
     settle_behavior,
-    map_handle,
     attr_calculation,
     handle_premise,
 )
@@ -20,7 +20,7 @@ from Script.Modules.domains import (
     h_state,
     inventory,
 )
-from Script.Modules.domains import kitchen, needs, status
+from Script.Modules.domains import kitchen, needs, scene_state, status
 from Script.Modules.domains import identity
 
 _: FunctionType = get_text._
@@ -2044,14 +2044,11 @@ def handle_all_remote_toy_off(
     """
     if not add_time:
         return
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    for now_character_id in character_list:
-        # 跳过玩家
+    for now_character_id in scene_state.occupants(
+        os.sep.join(activity.position_tuple(character_id))
+    ):
         if now_character_id == 0:
             continue
-        # 跳过没有情趣玩具的人
         if handle_premise.handle_self_no_sex_toy(now_character_id):
             continue
         handle_self_remote_toy_off(
@@ -2078,10 +2075,9 @@ def handle_all_remote_toy_set_weak(
     """
     if not add_time:
         return
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    for now_character_id in character_list:
+    for now_character_id in scene_state.occupants(
+        os.sep.join(activity.position_tuple(character_id))
+    ):
         if now_character_id == 0:
             continue
         if handle_premise.handle_self_no_sex_toy(now_character_id):
@@ -2110,10 +2106,9 @@ def handle_all_remote_toy_set_medium(
     """
     if not add_time:
         return
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    for now_character_id in character_list:
+    for now_character_id in scene_state.occupants(
+        os.sep.join(activity.position_tuple(character_id))
+    ):
         if now_character_id == 0:
             continue
         if handle_premise.handle_self_no_sex_toy(now_character_id):
@@ -2142,10 +2137,9 @@ def handle_all_remote_toy_set_strong(
     """
     if not add_time:
         return
-    character_list = map_handle.get_chara_now_scene_all_chara_id_list(
-        character_id
-    )
-    for now_character_id in character_list:
+    for now_character_id in scene_state.occupants(
+        os.sep.join(activity.position_tuple(character_id))
+    ):
         if now_character_id == 0:
             continue
         if handle_premise.handle_self_no_sex_toy(now_character_id):

@@ -1,0 +1,257 @@
+# -*- coding: UTF-8 -*-
+"""
+同场景角色查询与实时结算行为契约测试
+==================================
+验证实时持续结算、睡眠吵醒结算、房间人数与在场状态前提、
+以及同场景空闲可交互角色筛选的边界行为与细粒度读追踪。
+"""
+
+import os
+import random
+from fractions import Fraction
+from typing import cast
+
+from Script.Core import constant, constant_promise
+from Script.Design import handle_npc_ai, handle_premise
+from Script.Design.handle_premise import handle_premise_H, handle_premise_place
+from Script.Kernel import core, read_views
+from Script.Modules.domains import (
+    flags,
+    h_state,
+    needs,
+    relations,
+    scene_state,
+    status,
+    wardrobe,
+)
+from Script.Modules.gameplay_resolution import working
+from Script.Settle import realtime_settle
+from tests import chara_abilities as ca
+from tests import kernel_data
+from tests.chara_activity import aim, behave
+from tests.fast.base import FastTestCase
+
+ROOM = ["中枢", "博士房间"]
+ROOM_PATH = os.sep.join(ROOM)
+OTHER_ROOM = ["中枢", "走廊"]
+OTHER_ROOM_PATH = os.sep.join(OTHER_ROOM)
+
+
+class RoomQuerySemanticsTest(FastTestCase):
+    """锁定实时结算、房间前提与空闲角色筛选的语义与读追踪边界"""
+
+    def setUp(self) -> None:
+        """建立博士与三名干员，默认位于不同场景便于逐项构造人数边界"""
+        super().setUp()
+        self.world.chara(0, "博士", position=ROOM)
+        self.npc1 = self.world.chara(1, "干员甲", position=ROOM)
+        self.npc2 = self.world.chara(2, "干员乙", position=OTHER_ROOM)
+        self.npc3 = self.world.chara(3, "干员丙", position=OTHER_ROOM)
+
+    def test_room_count_and_assistant_premises(self) -> None:
+        """房间人数前提与助理前提在 1/2/3 人场景与有无玩家边界下返回准确结果"""
+        self.assertTrue(handle_premise_place.handle_scene_only_two(1))
+        self.assertFalse(handle_premise_place.handle_scene_over_two(1))
+        self.assertFalse(handle_premise_place.handle_scene_only_one(1))
+        self.assertTrue(handle_premise_place.handle_scene_over_one(1))
+        self.assertEqual(handle_premise_place.handle_place_have_assistant(1), 0)
+
+        self.world.move(self.npc3.cid, ROOM)
+        self.assertFalse(handle_premise_place.handle_scene_only_two(1))
+        self.assertTrue(handle_premise_place.handle_scene_over_two(1))
+        self.assertTrue(handle_premise_place.handle_scene_only_one(2))
+        self.assertFalse(handle_premise_place.handle_scene_over_one(2))
+
+        kernel_data.put(relations.assistant_character_id.set, 0, self.npc3.cid)
+        self.assertEqual(handle_premise_place.handle_place_have_assistant(1), 1)
+        self.assertEqual(handle_premise_place.handle_place_have_assistant(2), 0)
+
+    def test_conscious_and_h_room_premises(self) -> None:
+        """在场清醒者、全员睡眠无意识、非隐奸H与多自慰逆推前提按边界返回"""
+        self.world.move(self.npc2.cid, ROOM)
+        self.world.move(self.npc3.cid, ROOM)
+        aim(1, 0)
+
+        self.assertEqual(
+            handle_premise_place.handle_scene_others_conscious(1), 1
+        )
+        self.assertEqual(
+            handle_premise_place.handle_scene_all_others_unconscious_or_sleep(
+                1
+            ),
+            0,
+        )
+
+        behave(2, constant.Behavior.SLEEP)
+        kernel_data.put(flags.set, 3, unconscious_h=1)
+        self.assertEqual(
+            handle_premise_place.handle_scene_others_conscious(1), 0
+        )
+        self.assertEqual(
+            handle_premise_place.handle_scene_all_others_unconscious_or_sleep(
+                1
+            ),
+            1,
+        )
+
+        kernel_data.put(flags.set, 2, is_h=True, hidden_sex_mode=1)
+        self.assertEqual(handle_premise_place.handle_scene_someone_is_h(1), 999)
+        self.assertEqual(
+            handle_premise_place.handle_scene_someone_h_but_not_hidden_sex(1),
+            0,
+        )
+        kernel_data.put(flags.set, 2, hidden_sex_mode=0)
+        self.assertEqual(
+            handle_premise_place.handle_scene_someone_h_but_not_hidden_sex(1),
+            999,
+        )
+
+        kernel_data.put(flags.set, 1, npc_masturebate_for_player=True)
+        self.assertEqual(
+            handle_premise_place.handle_scene_have_multi_masturebate_to_pl_chara(
+                0
+            ),
+            0,
+        )
+        kernel_data.put(flags.set, 2, npc_masturebate_for_player=True)
+        self.assertEqual(
+            handle_premise_place.handle_scene_have_multi_masturebate_to_pl_chara(
+                0
+            ),
+            1,
+        )
+
+    def test_sex_toy_room_premises(self) -> None:
+        """情趣玩具同房人数与档位前提按在场角色状态准确判定"""
+        self.world.move(self.npc2.cid, ROOM)
+        self.assertEqual(
+            handle_premise_H.handle_scene_have_over_two_chara_have_sex_toy(0),
+            0,
+        )
+        self.assertEqual(
+            handle_premise_H.handle_scene_have_over_one_chara_sex_toy_off(0),
+            0,
+        )
+        with kernel_data.writing():
+            h_state.set_body_item(1, 1, True)
+            h_state.set_body_item(2, 1, True)
+            flags.set(1, sex_toy_level=0)
+            flags.set(2, sex_toy_level=2)
+        self.assertEqual(
+            handle_premise_H.handle_scene_have_over_two_chara_have_sex_toy(0),
+            1,
+        )
+        self.assertEqual(
+            handle_premise_H.handle_scene_have_over_one_chara_sex_toy_off(0),
+            1,
+        )
+        self.assertEqual(
+            handle_premise_H.handle_scene_have_over_one_chara_sex_toy_on(0),
+            1,
+        )
+        self.assertEqual(
+            handle_premise_H.handle_scene_have_over_one_chara_sex_toy_weak_or_middle(
+                0
+            ),
+            1,
+        )
+        self.assertEqual(
+            handle_premise_H.handle_scene_have_over_one_chara_sex_toy_not_weak(
+                0
+            ),
+            1,
+        )
+
+    def test_settle_conscious_continuous_room_rules(self) -> None:
+        """有意识持续结算按人数与清醒在场者区分群交、未穿内衣、隐奸与露出羞耻"""
+        with kernel_data.writing():
+            wardrobe.set_part(1, "cloth_wear", 8, [])
+            wardrobe.set_part(1, "cloth_wear", 9, [])
+            flags.set(1, hidden_sex_mode=1)
+        ca.ability(self.npc1)[34] = 0
+
+        kernel_data.written(realtime_settle.settle_conscious_continuous, 1, 5)
+        self.assertEqual(status.of(1)[16], 0)
+
+        self.world.move(self.npc2.cid, ROOM)
+        behave(2, constant.Behavior.SLEEP)
+        kernel_data.written(realtime_settle.settle_conscious_continuous, 1, 5)
+        self.assertEqual(status.of(1)[16], 0)
+
+        behave(2, constant.Behavior.WAIT)
+        kernel_data.written(realtime_settle.settle_conscious_continuous, 1, 5)
+        shame_with_conscious = status.of(1)[16]
+        self.assertGreater(shame_with_conscious, 0)
+
+        kernel_data.put(status.set, 1, 16, 0)
+        with kernel_data.writing():
+            flags.set(1, hidden_sex_mode=0, exhibitionism_sex_mode=1)
+            wardrobe.set_part(1, "cloth_wear", 8, [1])
+            wardrobe.set_part(1, "cloth_wear", 9, [1])
+        kernel_data.written(realtime_settle.settle_conscious_continuous, 1, 5)
+        self.assertGreater(status.of(1)[16], 0)
+        self.assertIsInstance(status.of(1)[16], (int, Fraction))
+
+    def test_settle_sleep_disturbance_updates_sleep_value(self) -> None:
+        """睡眠吵醒结算直接遍历不可变房间元组并减少同房睡眠角色熟睡值"""
+        behave(0, constant.Behavior.CHAT)
+        behave(1, constant.Behavior.SLEEP)
+        kernel_data.put(needs.set, 1, sleep=500)
+        before = needs.of(1)["sleep"]
+        kernel_data.written(realtime_settle.settle_sleep_h, 0, 5)
+        self.assertLess(needs.of(1)["sleep"], before)
+
+    def test_free_character_selection_and_interact_premise(self) -> None:
+        """空闲角色筛选排除H、移动、睡眠与隐奸角色，并在可交互时保持随机挑选"""
+        self.world.move(self.npc2.cid, ROOM)
+        self.world.move(self.npc3.cid, ROOM)
+        with kernel_data.writing():
+            flags.set(0, hidden_sex_mode=3)
+            flags.set(2, is_h=True)
+            flags.set(3, hidden_sex_mode=2)
+
+        self.assertEqual(handle_npc_ai.select_random_free_character(1), -1)
+        self.assertEqual(
+            handle_premise_place.handle_scene_someone_can_be_interact(1), 0
+        )
+
+        with kernel_data.writing():
+            flags.set(3, hidden_sex_mode=0)
+        behave(3, constant.Behavior.SLEEP)
+        self.assertEqual(handle_npc_ai.select_random_free_character(1), -1)
+
+        with kernel_data.writing():
+            flags.set(0, hidden_sex_mode=0)
+            flags.set(2, is_h=False)
+        behave(3, constant.Behavior.WAIT)
+
+        before_rng = random.getstate()
+        self.assertEqual(
+            handle_premise_place.handle_scene_someone_can_be_interact(1), 1
+        )
+        self.assertEqual(random.getstate(), before_rng)
+        self.assertTrue(handle_npc_ai.has_free_character(1))
+        picked = set()
+        for seed in range(20):
+            random.seed(seed)
+            picked.add(handle_npc_ai.select_random_free_character(1))
+        self.assertEqual(picked, {0, 2, 3})
+
+    def test_room_premise_read_tracking_stays_per_room(self) -> None:
+        """房间人数前提在追踪视图下仅订阅自身位置与所在房间子键，不订阅其他房间或时钟"""
+        self.world.move(self.npc2.cid, ROOM)
+        reads: set[read_views.Slot] = set()
+        tracked = cast(
+            core.GameState, read_views.TrackedGameState(core.state(), reads)
+        )
+        with working.based_on(tracked):
+            self.assertEqual(
+                handle_premise.handle_premise(
+                    constant_promise.Premise.SCENE_OVER_TWO, 1
+                ),
+                1,
+            )
+        self.assertNotIn(read_views.CLOCK, reads)
+        self.assertIn(("gs", scene_state.BY_ROOM, ROOM_PATH), reads)
+        self.assertNotIn(("gs", scene_state.BY_ROOM, OTHER_ROOM_PATH), reads)
+        self.assertNotIn(read_views.ROSTER, reads)
