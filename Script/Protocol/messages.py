@@ -138,7 +138,10 @@ class PanelChunk(RenderChunk):
     """
     作为 RenderChunk 子类的面板渲染批次事件，携带游戏逻辑发出的交互面板与菜单指令元组。
     ops 继承自 RenderChunk，类型为 tuple[RenderOp, ...]，可容纳任意 RenderOp 指令。
+    replace 为真时指示前端先清空当前活跃面板槽位再整体绘制本帧。
     """
+
+    replace: bool = False
 
 
 @dataclass(frozen=True, slots=True)

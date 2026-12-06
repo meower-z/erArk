@@ -108,14 +108,24 @@ class UiPort(Protocol):
 
     def emit_panel(self, op: RenderOp) -> None:
         """
-        缓冲一条交互面板渲染指令，发布时产出 PanelChunk。
+        缓冲一条交互面板渲染指令，发布时整帧产出单个 PanelChunk，不按条数或字节阈值自动拆分。
         若缓冲中已有其他输出函数写入的指令，本方法先按原类型将其刷出以保持顺序。
-        达到分块条数或字节阈值时刷出，拆分出的每个批次均保持 PanelChunk 类型。
         若触发刷出且传输队列满，在有控制器接入时阻塞至队列空出、控制器断连或会话关闭。
         会话非开放态或在等待投递期间关闭时抛出 SessionCancelled。
 
         参数：
         op (RenderOp) -- 待发送的面板渲染指令
+
+        返回值：None
+        """
+
+    def begin_panel_frame(self) -> None:
+        """
+        标记下一帧交互面板为整帧覆写（replace=True）。
+        若当前缓冲已有未刷出的面板指令，仅保留其中样式与背景指令并丢弃过期面板操作；
+        若当前缓冲为叙事或普通指令，则先将其刷出。会话非开放态时抛出 SessionCancelled。
+
+        参数：无
 
         返回值：None
         """

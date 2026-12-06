@@ -12,6 +12,7 @@ from typing import get_args, override
 
 from Script.Protocol.messages import (
     BackendEvent,
+    BgColorOp,
     Cancel,
     Choose,
     Clear,
@@ -33,6 +34,7 @@ from Script.Protocol.messages import (
     StoryPacket,
     StoryPreview,
     StorySegment,
+    StyleDefOp,
     SubmitChoice,
     SubmitText,
     SummaryPacket,
@@ -108,6 +110,7 @@ class PortCore(UiPort):
         self._ops: list[RenderOp] = []
         self._carrier: type[RenderChunk] = RenderChunk
         self._ops_bytes = 0
+        self._panel_replace = False
         self._exit: Exit | None = None
         self._projection = Projection(session_id)
         self._preview: list[StorySegment] | None = None
@@ -192,6 +195,22 @@ class PortCore(UiPort):
     def emit_panel(self, op: RenderOp) -> None:
         self._buffer(PanelChunk, op)
 
+    @override
+    def begin_panel_frame(self) -> None:
+        with self._cond:
+            self._require_open()
+            if self._carrier is PanelChunk and self._ops:
+                self._ops = [
+                    op
+                    for op in self._ops
+                    if isinstance(op, StyleDefOp | BgColorOp)
+                ]
+                self._ops_bytes = sum(op_bytes(op) for op in self._ops)
+            elif self._ops:
+                self._flush()
+            self._carrier = PanelChunk
+            self._panel_replace = True
+
     def _buffer(self, carrier: type[RenderChunk], op: RenderOp) -> None:
         with self._cond:
             self._require_open()
@@ -200,7 +219,7 @@ class PortCore(UiPort):
                 self._carrier = carrier
             self._ops.append(op)
             self._ops_bytes += op_bytes(op)
-            if (
+            if carrier is not PanelChunk and (
                 len(self._ops) >= MAX_CHUNK_OPS
                 or self._ops_bytes >= MAX_CHUNK_BYTES
             ):
@@ -217,6 +236,8 @@ class PortCore(UiPort):
         with self._cond:
             self._require_open()
             self._flush()
+            if target == "screen":
+                self._panel_replace = False
             self._publish(Clear(self._session_id, self._next_seq(), target))
 
     @override
@@ -319,6 +340,7 @@ class PortCore(UiPort):
         if self._phase is Phase.OPEN:
             self._ops.clear()
             self._ops_bytes = 0
+            self._panel_replace = False
             self._close_reason = reason
             self._pending = None
             if self._exit is None:
@@ -380,6 +402,12 @@ class PortCore(UiPort):
         ops = tuple(self._ops)
         self._ops.clear()
         self._ops_bytes = 0
+        if self._carrier is PanelChunk:
+            replace = self._panel_replace
+            self._panel_replace = False
+            return PanelChunk(
+                self._session_id, self._next_seq(), ops, replace=replace
+            )
         return self._carrier(self._session_id, self._next_seq(), ops)
 
     def _publish(self, event: BackendEvent) -> None:

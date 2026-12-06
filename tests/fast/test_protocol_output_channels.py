@@ -174,29 +174,34 @@ class OutputChannelsTest(FastTestCase):
 
     def test_chunk_limits_keep_channel_identity(self) -> None:
         """
-        验证在两类端口上，emit_narrative 与 emit_panel 触发 256 条数量上限或 32 KiB 字节上限自动分块时，
-        拆分出的多条批次事件均保持对应通道的载体类型与连续序号。
+        验证在两类端口上，emit_narrative 触发 256 条数量上限或 32 KiB 字节上限自动分块时，
+        拆分出的多条批次事件保持 NarrativeChunk 类型与连续序号；
+        而 emit_panel 不受分块上限自动拆分，显式 flush 后整帧产出单个 PanelChunk。
         """
         many = tuple(TextOp(str(i)) for i in range(259))
         large = (TextOp("x" * 10_000),) * 5
         for name, port, read in _ports():
-            channels = (
-                (port.emit_narrative, NarrativeChunk),
-                (port.emit_panel, PanelChunk),
-            )
-            for emit, carrier in channels:
-                for ops, cut in ((many, 256), (large, 4)):
-                    with self.subTest(name, carrier=carrier, cut=cut):
-                        for op in ops:
-                            emit(op)
-                        port.flush()
-                        events = read()
-                        seq = events[0].seq
-                        expected = [
-                            carrier("s", seq, ops[:cut]),
-                            carrier("s", seq + 1, ops[cut:]),
-                        ]
-                        self.assertEqual(events, expected)
+            for ops, cut in ((many, 256), (large, 4)):
+                with self.subTest(name, carrier=NarrativeChunk, cut=cut):
+                    for op in ops:
+                        port.emit_narrative(op)
+                    port.flush()
+                    events = read()
+                    seq = events[0].seq
+                    expected = [
+                        NarrativeChunk("s", seq, ops[:cut]),
+                        NarrativeChunk("s", seq + 1, ops[cut:]),
+                    ]
+                    self.assertEqual(events, expected)
+            for ops in (many, large):
+                with self.subTest(name, carrier=PanelChunk, size=len(ops)):
+                    for op in ops:
+                        port.emit_panel(op)
+                    port.flush()
+                    events = read()
+                    self.assertEqual(
+                        events, [PanelChunk("s", events[0].seq, ops)]
+                    )
 
     def test_scripted_listener_receives_each_channel_at_once(self) -> None:
         """
@@ -221,10 +226,10 @@ class OutputChannelsTest(FastTestCase):
 
     def test_reconnect_snapshot_replays_channel_identity(self) -> None:
         """
-        验证 ThreadedUiPort 重连快照在清屏后保留各留存块的原载体类型与序号，
-        即 NarrativeChunk、PanelChunk 与 RenderChunk，并将样式与背景指令汇总到首个普通 RenderChunk。
+        验证 ThreadedUiPort 重连快照按历史区与尾部活跃面板区保留各留存块的原载体类型与序号，
+        并将样式与背景指令汇总到首个普通 RenderChunk。
         验证面板内的 ClearButtonsOp 与 clear("buttons") 仅移除对应按钮并保持所属 PanelChunk 类型。
-        验证接入后实时发出的 NarrativeChunk 按新序号送达，并在断连重连后继续保留在快照投影中。
+        验证接入后实时发出的 NarrativeChunk 撤除尾部活跃面板并在重连快照中仅保留历史区。
         """
         port = ThreadedUiPort(TOKEN, session_id="s")
         port.emit_narrative(STYLE)
@@ -249,18 +254,22 @@ class OutputChannelsTest(FastTestCase):
             (
                 looks,
                 story,
-                PanelChunk("s", 4, (TextOp("menu"), ICON)),
                 flat,
+                PanelChunk("s", 4, (TextOp("menu"), ICON)),
                 after,
             ),
         )
         self.assertEqual(snap.watermark_seq, 6)
-        port.emit_narrative(TextOp("live"))
-        port.flush()
-        live = [NarrativeChunk("s", 7, (TextOp("live"),))]
-        self.assertEqual(port.drain(snap.controller_epoch), live)
-        port.detach(snap.controller_epoch)
         port.clear("buttons")
         menu = PanelChunk("s", 4, (TextOp("menu"),))
+        self.assertEqual(
+            port.attach(TOKEN).projection, (looks, story, flat, menu, after)
+        )
+        epoch = port.attach(TOKEN).controller_epoch
+        port.emit_narrative(TextOp("live"))
+        port.flush()
+        live = [NarrativeChunk("s", 8, (TextOp("live"),))]
+        self.assertEqual(port.drain(epoch), live)
+        port.detach(epoch)
         later = port.attach(TOKEN).projection
-        self.assertEqual(later, (looks, story, menu, flat, after, live[0]))
+        self.assertEqual(later, (looks, story, flat, live[0]))
