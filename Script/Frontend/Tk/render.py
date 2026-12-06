@@ -27,7 +27,6 @@ from Script.Protocol import (
     ImageButtonOp,
     ImageOp,
     NarrativeOp,
-    PreloadImagesOp,
     RenderOp,
     StyleDefOp,
     TextOp,
@@ -135,9 +134,6 @@ class Renderer:
             case BarOp():
                 self._bar(op)
                 key, label = "gui.image_create", ""
-            case PreloadImagesOp():
-                self._image_slots.preheat(op.asset_ids)
-                return False
             case StyleDefOp():
                 self._style(op, op.name.replace(" ", ""))
                 return False
@@ -487,9 +483,7 @@ class Renderer:
             self._drop_hovered(*self._spans.trim_top(last))
             self._bar_bias += last
             self._bars.drop_top_lines(self._bar_bias + 1)
-            slots = getattr(self, "_image_slots", None)
-            if slots is not None:
-                slots.drop_top_lines(self._bar_bias + 1)
+            self._image_slots.drop_top_lines(self._bar_bias + 1)
         if perf:
             _timed("gui.line_trim_scan", start)
 

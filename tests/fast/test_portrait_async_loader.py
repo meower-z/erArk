@@ -10,20 +10,13 @@ import time
 import weakref
 from pathlib import Path
 from tkinter import TclError
-from typing import Any
 
 from PIL import Image
 
-from Script.Core import io_init
-from Script.Frontend.Tk.image_loader import AsyncImageLoader, ImageSlotTracker
-from Script.Protocol import (
-    BackendEvent,
-    PanelChunk,
-    PreloadImagesOp,
-    ScriptedUiPort,
-    TextOp,
-    ThreadedUiPort,
-    default_first_option,
+from Script.Frontend.Tk.image_loader import (
+    DEFAULT_PLACEHOLDER_CAP,
+    AsyncImageLoader,
+    ImageSlotTracker,
 )
 from tests.fast.base import FastTestCase
 from tests.world import ROOT
@@ -82,8 +75,7 @@ sys.modules["Script.Frontend.Tk.image_cache"] = image_cache
 
 from Script.Frontend.Tk.image_loader import AsyncImageLoader
 from Script.Frontend.Tk.render import Renderer
-from Script.Frontend.Tk.surface import _ops_visible
-from Script.Protocol import ImageButtonOp, ImageOp, PreloadImagesOp, TextOp
+from Script.Protocol import ImageButtonOp, ImageOp, TextOp
 
 def check(label, ok, detail=""): print("ok" if ok else "BAD", label, detail)
 
@@ -151,10 +143,18 @@ with tempfile.TemporaryDirectory() as tmp:
     check("poll_images backfills live slots with real decoded photos", filled == 2 and len(tb.configured) == 2 and {img.pixel for _, img in tb.configured} == {(200, 10, 10), (10, 200, 10)} and ren._image_slots.pending_count() == 0)
     a_ref = weakref.ref(tb.configured[0][1])
     tb.created.clear(); tb.configured.clear()
-    ren.render(PreloadImagesOp(("c", "e")))
+    loader.preheat(("c", "e"))
     wait_poll(ren, loader)
     gc.collect()
-    check("PreloadImagesOp preheats and LRU eviction keeps pinned photo alive", len(loader) == 2 and a_ref() is not None and not _ops_visible((PreloadImagesOp(("c",)),)))
+    check("preheat and LRU eviction keep pinned photo alive", len(loader) == 2 and a_ref() is not None)
+    tb.configured.clear()
+    ren.render(ImageOp("b"))
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and "b" not in loader._ready:
+        time.sleep(0.005)
+    ren.render(ImageOp("b"))
+    check("second acquire before poll still backfills earlier pending slot", len(tb.configured) == 1 and tb.configured[0][1].pixel == (10, 200, 10) and ren._image_slots.pending_count() == 0, tb.configured)
+    tb.configured.clear()
     ren.clear_range("2.0", "end-1c")
     ren.render(ImageOp("b"))
     ren.clear_range("2.0", "end-1c")
@@ -178,38 +178,21 @@ with tempfile.TemporaryDirectory() as tmp:
     check("close discards pending slots cleanly", ren._image_slots.pinned_count() == 0 and ren._image_slots.pending_count() == 0 and tb.configured == [])
 
 image_catalog = ModuleType("Script.Core.image_catalog")
-image_catalog.image_path_data = {f"干员{i}_半身": f"p/{i}.png" for i in range(1, 15)}
-image_catalog.image_data_index_by_chara = {f"干员{i}": [f"干员{i}_半身"] for i in range(1, 15)}
+image_catalog.image_path_data = {}
+image_catalog.image_data_index_by_chara = {}
 sys.modules["Script.Core.image_catalog"] = image_catalog
-
-from Script.Core import io_init
-from Script.Design import character_image, handle_premise
-from Script.Modules.domains import activity, identity, relations
-from Script.Protocol import ScriptedUiPort, default_first_option
-from Script.UI.Moudle import view
-from Script.UI.Panel import chara_image_list_panel
-
-ids = list(range(1, 15))
-identities = {i: NS(name=f"干员{i}", race=10) for i in ids}
-with ExitStack() as stack:
-    stack.enter_context(patch.object(identity, "of", side_effect=lambda cid: identities[cid]))
-    stack.enter_context(patch.object(relations, "father_id", return_value=-1))
-    stack.enter_context(patch.object(activity, "target", return_value=1))
-    for fn_name in dir(handle_premise):
-        if fn_name.startswith("handle_"):
-            stack.enter_context(patch.object(handle_premise, fn_name, return_value=False))
-    character_image.clear_cache()
-    seen = []
-    io_init.configure(ScriptedUiPort(default_first_option(), session_id="s", listener=seen.append))
-    def draw_at(idx):
-        seen.clear(); view.npc_image_index = idx
-        with io_init.channel("panel"):
-            chara_image_list_panel.CharacterImageListDraw(100, ids).draw()
-        return [op for ev in seen if hasattr(ev, "ops") for op in ev.ops if isinstance(op, PreloadImagesOp)]
-    pre0, pre1 = draw_at(0), draw_at(10)
-    check("CharacterImageListDraw preloads next portrait page with wrap-around", pre0 == [PreloadImagesOp(tuple(f"干员{i}_半身" for i in range(11, 15)))] and pre1 == [PreloadImagesOp(tuple(f"干员{i}_半身" for i in range(1, 11)))], (pre0, pre1))
+del sys.modules["Script.Frontend.Tk.image_cache"]
+from Script.Frontend.Tk import image_cache as real_cache
+d = real_cache.image_data
+d.clear()
+d.update({"k1": "v1"})
+d.setdefault("k2", "v2")
+snap = d.copy()
+popped = d.pop("k1")
+check("_LazyImageDict mapping methods stay consistent with loader", snap == {"k1": "v1", "k2": "v2"} and popped == "v1" and list(d) == ["k2"] and len(d) == 1 and bool(d) and list(d.items()) == [("k2", "v2")], (snap, popped, list(d.items())))
+d.clear()
 """
-"""在无窗口子进程中验证 Renderer 异步占位回填、在屏保活、清理丢弃及下一页立绘预热的脚本。"""
+"""在无窗口子进程中验证 Renderer 异步占位回填、并发二次获取回填、在屏保活清理及 _LazyImageDict 映射行为的脚本。"""
 
 
 class AsyncImageLoaderTest(FastTestCase):
@@ -322,10 +305,10 @@ class AsyncImageLoaderTest(FastTestCase):
             loader.preheat(("p2",))
             self.assertIn("p2", _wait_drain(loader, {"p2"}))
 
-    def test_slot_tracker_backfill_tcl_error_and_projection_omission(
+    def test_slot_tracker_backfill_clear_all_and_bounds(
         self,
     ) -> None:
-        """验证槽位追踪器处理 TclError，且 `PreloadImagesOp` 不入重连快照、不清空活跃面板。"""
+        """验证槽位回填处理 TclError、clear_all 废弃在途解码、占位缓存有界且紧急结果不被预热挤出。"""
         tracker = ImageSlotTracker()
         tracker.register(1, 0, "s1", object(), pending_asset="a")
         tracker.register(1, 1, "s2", object(), pending_asset="a")
@@ -342,41 +325,38 @@ class AsyncImageLoaderTest(FastTestCase):
             (tracker.pinned_count(), tracker.pending_count()), (1, 0)
         )
 
-        port = ThreadedUiPort("tok", session_id="s")
-        port.emit_panel(TextOp("panel"))
-        port.emit_panel(PreloadImagesOp(("a", "b")))
-        port.flush()
-        port.emit_panel(PreloadImagesOp(("c",)))
-        port.flush()
-        port.emit_op(PreloadImagesOp(("d",)))
-        port.flush()
-        snap = port.attach("tok")
-        self.assertEqual(
-            snap.projection, (PanelChunk("s", 1, (TextOp("panel"),)),)
-        )
-        loose: Any = port
-        with self.assertRaises(TypeError):
-            loose.emit_narrative(PreloadImagesOp(("a",)))
+        with tempfile.TemporaryDirectory() as tmp:
+            specs = {
+                f"k{i}": ((10 + i, 10), (i % 250, 20, 40))
+                for i in range(DEFAULT_PLACEHOLDER_CAP + 8)
+            }
+            paths = _make_pngs(Path(tmp), specs)
+            loader = AsyncImageLoader(
+                paths.get, _PhotoStub, maxsize=8, preheat_cap=32
+            )
+            self.addCleanup(loader.shutdown)
+            loader.acquire("k0")
+            loader.preheat([f"k{i}" for i in range(1, 25)])
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and loader.pending_count() > 0:
+                time.sleep(0.005)
+            self.assertIn("k0", loader._ready)
+            for i in range(DEFAULT_PLACEHOLDER_CAP + 8):
+                loader.acquire(f"k{i}")
+            self.assertLessEqual(
+                len(loader._placeholders), DEFAULT_PLACEHOLDER_CAP
+            )
+            loader.clear_all()
+            self.assertEqual(
+                (len(loader), len(loader._ready), len(loader._size_cache)),
+                (0, 0, 0),
+            )
+            self.assertEqual(loader.drain_ready(32), {})
 
-        seen: list[BackendEvent] = []
-        scripted = ScriptedUiPort(
-            default_first_option(), session_id="s", listener=seen.append
-        )
-        prev = io_init._port
-        io_init.configure(scripted)
-        try:
-            io_init.preload_images(("", "a", "b", "a", ""))
-            io_init.preload_images(("",))
-        finally:
-            io_init.configure(prev)
-        self.assertEqual(
-            seen, [PanelChunk("s", 1, (PreloadImagesOp(("a", "b")),))]
-        )
-
-    def test_renderer_async_backfill_and_panel_preheat_in_subprocess(
+    def test_renderer_async_backfill_and_lazy_dict_in_subprocess(
         self,
     ) -> None:
-        """断言子进程中 `Renderer` 异步回填、保活清理及下一页立绘预热的 9 项检查全部通过。"""
+        """断言子进程中 `Renderer` 异步回填、二次获取回填、保活清理及 `_LazyImageDict` 映射行为的 10 项检查全部通过。"""
         result = subprocess.run(
             [sys.executable, "-c", RENDERER_AND_PANEL_CHILD],
             cwd=ROOT,
@@ -393,4 +373,4 @@ class AsyncImageLoaderTest(FastTestCase):
             if line.startswith(("ok ", "BAD "))
         ]
         self.assertEqual([c for c in checks if c.startswith("BAD ")], [])
-        self.assertEqual(len(checks), 9, result.stdout)
+        self.assertEqual(len(checks), 10, result.stdout)

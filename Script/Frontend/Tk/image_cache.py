@@ -60,8 +60,11 @@ def shutdown() -> None:
     loader.shutdown()
 
 
+_MISSING = object()
+
+
 class _LazyImageDict(dict):
-    """基于 `AsyncImageLoader` 的字典适配器，兼容同步按需解码、直注覆盖与零文件打开的成员检查。"""
+    """基于 `AsyncImageLoader` 的字典适配器，兼容同步按需解码、直注覆盖、映射查询与零文件打开的成员检查。"""
 
     def __getitem__(self, key: str) -> PhotoImage:
         return loader.get_sync(key)
@@ -75,6 +78,46 @@ class _LazyImageDict(dict):
 
     def __contains__(self, key: object) -> bool:
         return loader.contains(key)
+
+    def __len__(self) -> int:
+        return len(loader.snapshot_items())
+
+    def __bool__(self) -> bool:
+        return bool(loader.snapshot_items())
+
+    def __iter__(self) -> Any:
+        return iter(loader.snapshot_items())
+
+    def keys(self) -> Any:
+        return loader.snapshot_items().keys()
+
+    def values(self) -> Any:
+        return loader.snapshot_items().values()
+
+    def items(self) -> Any:
+        return loader.snapshot_items().items()
+
+    def copy(self) -> dict[str, Any]:
+        return loader.snapshot_items()
+
+    def pop(self, key: str, default: Any = _MISSING) -> Any:
+        found, value = loader.pop_cached(key)
+        if found:
+            return value
+        if default is _MISSING:
+            raise KeyError(key)
+        return default
+
+    def setdefault(self, key: str, default: Any = None) -> Any:
+        found, value = loader.get_cached(key)
+        if found:
+            return value
+        loader.set_cached(key, default)
+        return default
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        for key, value in dict(*args, **kwargs).items():
+            loader.set_cached(key, value)
 
     def clear(self) -> None:
         loader.clear_all()

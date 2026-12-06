@@ -20,7 +20,6 @@ from Script.Protocol import (
     ImageButtonOp,
     ImageOp,
     NarrativeOp,
-    PreloadImagesOp,
     SessionCancelled,
     StorySegment,
     StyleDefOp,
@@ -311,22 +310,6 @@ def bar_print(
         BarOp(fill_asset, track_asset, width, value, max_value),
         "flow.msg_bar",
     )
-
-
-def preload_images(asset_ids: Sequence[str]) -> None:
-    """
-    向端口发送非可见图片预热提示指令，去重并过滤空资源名，结果为空时不发送
-
-    参数：
-    asset_ids (Sequence[str]) -- 期望前端在后台预解码的图片资源名序列
-
-    返回值类型：None
-    """
-    unique_ids = tuple(dict.fromkeys(aid for aid in asset_ids if aid))
-    if not unique_ids:
-        return
-    _count("flow.msg_preload")
-    _port.emit_panel(PreloadImagesOp(unique_ids))
 
 
 def clear_screen() -> None:

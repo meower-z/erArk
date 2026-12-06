@@ -59,6 +59,11 @@ class ImageSlotTracker:
         if not self._loader.contains(asset_id):
             return None
         photo, pending = self._loader.acquire(asset_id)
+        if not pending and asset_id in self._pending:
+            self.backfill(
+                {asset_id: photo},
+                lambda s, img: tb.image_configure(s, image=img),
+            )
         line, col = parse_index(tb.index("end-1c")) if track else (0, 0)
         slot = tb.image_create(index, image=photo)
         if track:
@@ -126,6 +131,11 @@ class ImageSlotTracker:
         if self._loader is None or self._textbox is None:
             return 0
         ready = self._loader.drain_ready(max_items)
+        for aid in list(self._pending):
+            if aid not in ready:
+                hit, cached = self._loader.get_cached(aid)
+                if hit:
+                    ready[aid] = cached
         if not ready:
             return 0
         tb = self._textbox

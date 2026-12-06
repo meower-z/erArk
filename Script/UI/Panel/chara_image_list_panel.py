@@ -2,7 +2,7 @@
 
 from types import FunctionType
 from Script.UI.Moudle import draw, view
-from Script.Core import get_text, io_init, text_handle
+from Script.Core import get_text, text_handle
 from Script.Design import handle_premise, cross_section_image, character_image
 from Script.Modules.tk_ui import player_pick
 from Script.Modules.domains import activity
@@ -110,19 +110,6 @@ class CharacterImageListDraw:
             )
             now_button.draw()
             self.return_list.append(now_button.return_text)
-            next_start = (
-                view.npc_image_index + 10
-                if view.npc_image_index + 10 < len(self.character_list)
-                else 0
-            )
-            next_slice = self.character_list[
-                next_start : min(next_start + 10, len(self.character_list))
-            ]
-            next_assets = [
-                character_image.find_character_image_name(cid)
-                for cid in next_slice
-            ]
-            io_init.preload_images(next_assets)
 
     def next_page(self) -> None:
         """跳到下一页"""

@@ -18,7 +18,6 @@ from Script.Protocol.messages import (
     NarrativeOp,
     NarrativePacket,
     PanelChunk,
-    PreloadImagesOp,
     RenderChunk,
     RenderOp,
     StoryPacket,
@@ -160,8 +159,6 @@ class Projection:
             match op:
                 case StyleDefOp() | BgColorOp():
                     self._look(op, chunk.seq)
-                case PreloadImagesOp():
-                    continue
                 case ClearButtonsOp():
                     if kept:
                         self._add_panel(
@@ -204,8 +201,6 @@ class Projection:
             match op:
                 case StyleDefOp() | BgColorOp():
                     self._look(op, chunk.seq)
-                case PreloadImagesOp():
-                    continue
                 case ClearButtonsOp():
                     self._add_history(_part(chunk, kept))
                     kept = []
@@ -348,7 +343,7 @@ def _part(chunk: RenderChunk, ops: list[RenderOp]) -> RenderChunk | None:
 
 
 def _is_shown(op: RenderOp) -> bool:
-    return not isinstance(op, StyleDefOp | BgColorOp | PreloadImagesOp)
+    return not isinstance(op, StyleDefOp | BgColorOp)
 
 
 def _is_text(op: RenderOp) -> bool:

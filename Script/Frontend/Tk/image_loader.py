@@ -16,11 +16,14 @@ DEFAULT_PREHEAT_CAP = 64
 """后台低优先级预热队列允许保留的最大待解码资源数。"""
 DEFAULT_DRAIN_BATCH = 8
 """主线程单次轮询最多转换并回填的已解码图片数。"""
+DEFAULT_PLACEHOLDER_CAP = 32
+"""按尺寸缓存纯黑占位图的最大条目数。"""
 
 __all__ = [
     "AsyncImageLoader",
     "DEFAULT_DRAIN_BATCH",
     "DEFAULT_IMAGE_CACHE_MAXSIZE",
+    "DEFAULT_PLACEHOLDER_CAP",
     "DEFAULT_PREHEAT_CAP",
     "ImageSlotTracker",
 ]
@@ -69,13 +72,14 @@ class AsyncImageLoader:
         self._scaling_provider = scaling_provider
         self._cache: OrderedDict[str, Any] = OrderedDict()
         self._overrides: dict[str, Any] = {}
-        self._placeholders: dict[tuple[int, int], Any] = {}
+        self._placeholders: OrderedDict[tuple[int, int], Any] = OrderedDict()
         self._size_cache: dict[tuple[str, str], tuple[int, int] | None] = {}
         self._sync_lock = threading.Lock()
         self._cond = threading.Condition()
         self._urgent: deque[str] = deque()
         self._preheat: deque[str] = deque()
         self._pending: set[str] = set()
+        self._urgent_ids: set[str] = set()
         self._ready: OrderedDict[str, Image.Image | None] = OrderedDict()
         self._generation = 0
         self._worker: threading.Thread | None = None
@@ -103,6 +107,7 @@ class AsyncImageLoader:
             self._urgent.clear()
             self._preheat.clear()
             self._pending.clear()
+            self._urgent_ids.clear()
             self._ready.clear()
 
     def contains(self, asset_id: object) -> bool:
@@ -119,17 +124,51 @@ class AsyncImageLoader:
         self._cache.pop(asset_id, None)
         with self._cond:
             self._ready.pop(asset_id, None)
+            self._urgent_ids.discard(asset_id)
+
+    def get_cached(self, asset_id: str) -> tuple[bool, Any]:
+        """仅查询内存直注覆盖与 LRU 缓存，不打开文件也不触发解码。参数：asset_id (str)；返回：tuple[bool, Any]。"""
+        if asset_id in self._overrides:
+            return (True, self._overrides[asset_id])
+        if asset_id in self._cache:
+            self._cache.move_to_end(asset_id)
+            return (True, self._cache[asset_id])
+        return (False, None)
+
+    def pop_cached(self, asset_id: str) -> tuple[bool, Any]:
+        """移除并返回指定资源编号的覆盖项或 LRU 缓存项。参数：asset_id (str)；返回：tuple[bool, Any]。"""
+        if asset_id in self._overrides:
+            val = self._overrides.pop(asset_id)
+            self._cache.pop(asset_id, None)
+            return (True, val)
+        if asset_id in self._cache:
+            return (True, self._cache.pop(asset_id))
+        return (False, None)
+
+    def snapshot_items(self) -> dict[str, Any]:
+        """返回当前内存中全部缓存项与直注覆盖项的浅拷贝映射。参数：无；返回：dict[str, Any]。"""
+        merged = dict(self._cache)
+        merged.update(self._overrides)
+        return merged
 
     def remove_cached(self, asset_id: str) -> bool:
         """移除指定资源编号的覆盖项或 LRU 缓存项。参数：asset_id (str)；返回：bool。"""
-        removed = self._overrides.pop(asset_id, None) is not None
-        return (self._cache.pop(asset_id, None) is not None) or removed
+        found, _ = self.pop_cached(asset_id)
+        return found
 
     def clear_all(self) -> None:
-        """清空直注覆盖项、LRU 缓存与占位图缓存。参数：无；返回：None。"""
+        """清空直注覆盖项、LRU 缓存、尺寸与占位图缓存，并废弃队列及在途后台结果。参数：无；返回：None。"""
         self._overrides.clear()
         self._cache.clear()
         self._placeholders.clear()
+        self._size_cache.clear()
+        with self._cond:
+            self._generation += 1
+            self._urgent.clear()
+            self._preheat.clear()
+            self._pending.clear()
+            self._urgent_ids.clear()
+            self._ready.clear()
 
     def _put_lru(self, asset_id: str, photo: Any) -> None:
         if self._maxsize <= 0:
@@ -150,15 +189,14 @@ class AsyncImageLoader:
         return photo
 
     def _cached_or_ready(self, asset_id: str) -> tuple[bool, Any]:
-        if asset_id in self._overrides:
-            return (True, self._overrides[asset_id])
-        if asset_id in self._cache:
-            self._cache.move_to_end(asset_id)
-            return (True, self._cache[asset_id])
+        hit, photo = self.get_cached(asset_id)
+        if hit:
+            return (True, photo)
         with self._cond:
             if asset_id not in self._ready:
                 return (False, None)
             pil_img = self._ready.pop(asset_id)
+            self._urgent_ids.discard(asset_id)
         return (True, self._materialize(asset_id, pil_img))
 
     def _header_size(self, asset_id: str, path: str) -> tuple[int, int] | None:
@@ -174,11 +212,13 @@ class AsyncImageLoader:
         return size
 
     def _placeholder_for(self, size: tuple[int, int]) -> Any:
-        cached = self._placeholders.get(size)
-        if cached is not None:
-            return cached
+        if size in self._placeholders:
+            self._placeholders.move_to_end(size)
+            return self._placeholders[size]
         photo = self._photo_factory(Image.new("RGB", size, (0, 0, 0)))
         self._placeholders[size] = photo
+        while len(self._placeholders) > DEFAULT_PLACEHOLDER_CAP:
+            self._placeholders.popitem(last=False)
         return photo
 
     def get_sync(self, asset_id: str) -> Any:
@@ -231,15 +271,20 @@ class AsyncImageLoader:
             added = False
             for aid in asset_ids:
                 if aid in self._ready:
+                    if urgent:
+                        self._urgent_ids.add(aid)
                     continue
                 if aid in self._pending:
-                    if urgent and aid in self._preheat:
-                        self._preheat.remove(aid)
-                        self._urgent.append(aid)
-                        added = True
+                    if urgent:
+                        self._urgent_ids.add(aid)
+                        if aid in self._preheat:
+                            self._preheat.remove(aid)
+                            self._urgent.append(aid)
+                            added = True
                     continue
                 if urgent:
                     self._urgent.append(aid)
+                    self._urgent_ids.add(aid)
                 else:
                     while len(self._preheat) >= self._preheat_cap:
                         self._pending.discard(self._preheat.popleft())
@@ -284,7 +329,13 @@ class AsyncImageLoader:
                 self._ready.move_to_end(aid)
                 cap = max(self._maxsize, self._preheat_cap, 16)
                 while len(self._ready) > cap:
-                    self._ready.popitem(last=False)
+                    victim = next(
+                        (k for k in self._ready if k not in self._urgent_ids),
+                        None,
+                    )
+                    if victim is None:
+                        break
+                    del self._ready[victim]
 
     def drain_ready(
         self, max_items: int = DEFAULT_DRAIN_BATCH
@@ -295,7 +346,9 @@ class AsyncImageLoader:
         batch: list[tuple[str, Image.Image | None]] = []
         with self._cond:
             while self._ready and len(batch) < limit:
-                batch.append(self._ready.popitem(last=False))
+                aid, pil_img = self._ready.popitem(last=False)
+                self._urgent_ids.discard(aid)
+                batch.append((aid, pil_img))
         done: dict[str, Any] = {}
         for aid, pil_img in batch:
             if aid in self._overrides:
@@ -321,6 +374,7 @@ class AsyncImageLoader:
             self._urgent.clear()
             self._preheat.clear()
             self._pending.clear()
+            self._urgent_ids.clear()
             self._ready.clear()
             self._cond.notify_all()
         if worker is not None and worker is not threading.current_thread():
