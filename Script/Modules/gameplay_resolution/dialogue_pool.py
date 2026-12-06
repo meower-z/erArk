@@ -1,23 +1,54 @@
 """
-按行为与事件归属的口上池（dialogue_pool）
-=========================================
-每个行为或事件结算在自身口上钩子处拥有独立的 DialoguePool。
-启动阶段通过 register 向一个或多个池登记纯函数条目 (weight, render)；
-运行阶段传入只读状态快照与随机源，按线性扫描重算权重、过滤零权条目，
-并在命中后仅对唯一中选条目执行 render 物化文本。
+按行为与事件归属的口上池（dialogue_pool）：启动期登记常权或纯函数条目及可选门控，
+运行期对无门控独立函数池走零开销线性快路径，对门控或共享权重池惰性构建三级自适应索引
+（递归聚类 -> 门控组 -> 等权子组），整子组抽样且仅对唯一中选条目执行 render。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 import random
 from typing import Protocol
 
-type WeightFn[S] = Callable[[S], float]
-""" 权重函数签名：接收只读状态快照，返回非正数表示该条目不生效。 """
-type RenderFn[S, R] = Callable[[S], R]
-""" 渲染函数签名：仅在条目中选时接收只读状态快照并物化文本结果。 """
+from Script.Modules.gameplay_resolution.dialogue_pool_index import (
+    AttrContains,
+    AttrEq,
+    DialogueEntry,
+    EntryKey,
+    Gate,
+    GateSortKey,
+    Pred,
+    PredicateEvalFn,
+    RenderFn,
+    WeightFn,
+    _build_cluster_node,
+    _build_gate_groups,
+    _ClusterNode,
+    _collect_matching_groups,
+    _EqualWeightSubgroup,
+    _SubgroupSequence,
+)
+
+__all__ = [
+    "AttrContains",
+    "AttrEq",
+    "DialogueEntry",
+    "DialoguePool",
+    "DialogueRegistry",
+    "Gate",
+    "GateSortKey",
+    "Pred",
+    "PredicateEvalFn",
+    "RenderFn",
+    "SampledDialogue",
+    "WeightFn",
+    "WeightedRng",
+]
+
+type _ActiveSg[S, R] = tuple[_EqualWeightSubgroup[S, R], float]
+type _KeyedEntry[S, R] = tuple[EntryKey, DialogueEntry[S, R]]
+type _LinearRow[S, R] = tuple[EntryKey, WeightFn[S], DialogueEntry[S, R]]
 
 
 class WeightedRng(Protocol):
@@ -29,28 +60,14 @@ class WeightedRng(Protocol):
         weights: Sequence[float] | None = None,
         *,
         k: int = 1,
-    ) -> list[T]:
-        """按权重从 population 中抽取 k 个元素。"""
-        ...
+    ) -> list[T]: ...
 
-    def choice[T](self, seq: Sequence[T]) -> T:
-        """从非空序列 seq 中等概率抽取一个元素。"""
-        ...
-
-
-@dataclass(frozen=True, slots=True)
-class DialogueEntry[S, R]:
-    """口上池中的单条不可变纯函数条目。"""
-
-    weight: WeightFn[S]
-    render: RenderFn[S, R]
-    entry_id: str = ""
-    source: str = ""
+    def choice[T](self, seq: Sequence[T]) -> T: ...
 
 
 @dataclass(frozen=True, slots=True)
 class SampledDialogue[R]:
-    """一次池抽样命中的结果，包含条目编号、有效权重、已物化文本与来源标识。"""
+    """一次池抽样命中结果，含条目编号、有效权重、渲染文本与来源标识。"""
 
     entry_id: str
     weight: float
@@ -58,19 +75,77 @@ class SampledDialogue[R]:
     source: str = ""
 
 
+def _build_linear[S, R](
+    entries: list[DialogueEntry[S, R]],
+) -> tuple[_LinearRow[S, R], ...] | None:
+    """全无门控且各条目使用独立可调用权重时返回零开销线性快路径表。"""
+    seen: set[int] = set()
+    rows: list[_LinearRow[S, R]] = []
+    for idx, e in enumerate(entries):
+        if e.gates or isinstance(e.weight, float):
+            return None
+        wid = id(e.weight)
+        if wid in seen:
+            return None
+        seen.add(wid)
+        rows.append(((e.entry_id, idx), e.weight, e))
+    return tuple(rows)
+
+
+def _sample_linear[S, R](
+    rows: tuple[_LinearRow[S, R], ...],
+    snapshot: S,
+    rng: WeightedRng | None,
+    tiered: bool,
+) -> SampledDialogue[R] | None:
+    """无门控独立函数池的直接线性抽样快路径，与原扫描保持零额外开销。"""
+    choices = random.choices if rng is None else rng.choices
+    if not tiered:
+        ae: list[DialogueEntry[S, R]] = []
+        aw: list[float] = []
+        for _, fn, e in rows:
+            if (w := fn(snapshot)) > 0:
+                ae.append(e)
+                aw.append(w)
+        if not ae:
+            return None
+        i = choices(range(len(ae)), weights=aw, k=1)[0]
+        chosen, chosen_w = ae[i], aw[i]
+    else:
+        tiers: dict[float, list[_KeyedEntry[S, R]]] = {}
+        for k, fn, e in rows:
+            if (w := fn(snapshot)) > 0:
+                if (bucket := tiers.get(w)) is None:
+                    tiers[w] = [(k, e)]
+                else:
+                    bucket.append((k, e))
+        if not tiers:
+            return None
+        choice = random.choice if rng is None else rng.choice
+        tw = list(tiers.keys())
+        chosen_w = choices(tw, weights=tw, k=1)[0]
+        bucket = tiers[chosen_w]
+        bucket.sort(key=lambda item: item[0])
+        chosen = choice(bucket)[1]
+    return SampledDialogue(
+        chosen.entry_id, chosen_w, chosen.render(snapshot), chosen.source
+    )
+
+
 class DialoguePool[S, R]:
-    """归属单个行为或事件钩子的平铺列表口上池，支持启动期登记与运行期按权抽样。"""
+    """归属单个行为或事件钩子的口上池，内置惰性三级筛选索引与整子组抽样。"""
 
-    __slots__ = ("_name", "_entries")
+    __slots__ = ("_name", "_entries", "_predicate_eval", "_index", "_linear")
 
-    def __init__(self, name: str) -> None:
-        """
-        创建绑定到指定行为或事件钩子名称的空口上池。
-        Keyword arguments:
-        name -- str，归属该池的行为或事件钩子标识
-        """
+    def __init__(
+        self, name: str, *, predicate_eval: PredicateEvalFn[S] | None = None
+    ) -> None:
+        """创建绑定到钩子名称的空口上池，可选提供命名谓词求值器。"""
         self._name = name
         self._entries: list[DialogueEntry[S, R]] = []
+        self._predicate_eval = predicate_eval
+        self._index: _ClusterNode[S, R] | None = None
+        self._linear: tuple[_LinearRow[S, R], ...] | None = None
 
     @property
     def name(self) -> str:
@@ -88,62 +163,67 @@ class DialoguePool[S, R]:
 
     def register(
         self,
-        weight: WeightFn[S],
+        weight: WeightFn[S] | float | int,
         render: RenderFn[S, R],
         *,
         entry_id: str = "",
         source: str = "",
+        gates: Iterable[Gate] = (),
     ) -> DialogueEntry[S, R]:
-        """
-        向本口上池登记一条纯函数口上条目并返回条目句柄。
-        Keyword arguments:
-        weight -- WeightFn[S]，只读快照到权重的纯函数，返回 <= 0 视为不生效
-        render -- RenderFn[S, R]，仅在条目中选时调用的纯渲染函数
-        entry_id -- str，可选条目标识，用于稳定排序与诊断
-        source -- str，可选登记来源标识，用于按插件或数据加载器批量清理
-        Return arguments:
-        DialogueEntry[S, R] -- 已登记的不可变条目对象
-        """
-        entry = DialogueEntry(
-            weight=weight,
-            render=render,
-            entry_id=entry_id,
-            source=source,
+        """登记口上条目并返回句柄，规范化整数权重与门控并使索引失效。"""
+        w: WeightFn[S] | float = (
+            float(weight) if isinstance(weight, (int, float)) else weight
         )
+        g: tuple[Gate, ...] = ()
+        if gates:
+            g = tuple(sorted(set(gates), key=lambda x: x.sort_key()))
+        entry = DialogueEntry(w, render, entry_id, source, g)
         self._entries.append(entry)
+        self._index = self._linear = None
         return entry
 
     def unregister(self, entry: DialogueEntry[S, R]) -> bool:
-        """
-        按对象身份移除单条已登记条目。
-        Keyword arguments:
-        entry -- DialogueEntry[S, R]，register 返回的条目句柄
-        Return arguments:
-        bool -- 找到并移除时返回 True，否则返回 False
-        """
-        for index, current in enumerate(self._entries):
-            if current is entry:
-                del self._entries[index]
+        """按对象身份移除单条条目，移除成功时使内部索引失效。"""
+        for idx, cur in enumerate(self._entries):
+            if cur is entry:
+                del self._entries[idx]
+                self._index = self._linear = None
                 return True
         return False
 
     def unregister_source(self, source: str) -> int:
-        """
-        移除所有来源等于 source 的条目，保留其他插件登记的条目。
-        Keyword arguments:
-        source -- str，待清理的来源标识
-        Return arguments:
-        int -- 实际移除的条目数量
-        """
-        before = len(self._entries)
-        self._entries = [
-            entry for entry in self._entries if entry.source != source
-        ]
-        return before - len(self._entries)
+        """移除来源等于 source 的全部条目，有变更时使索引失效并返回移除数。"""
+        kept = [e for e in self._entries if e.source != source]
+        if removed := len(self._entries) - len(kept):
+            self._entries = kept
+            self._index = self._linear = None
+        return removed
 
     def clear(self) -> None:
-        """清空本口上池中的全部条目。"""
+        """清空本口上池全部条目并重置内部索引。"""
         self._entries.clear()
+        self._index = self._linear = None
+
+    def _evaluate_active(
+        self, root: _ClusterNode[S, R], snapshot: S
+    ) -> list[_ActiveSg[S, R]]:
+        """筛选命中组并评估各子组正权重，按登记序返回。"""
+        active: list[_ActiveSg[S, R]] = []
+        for grp in _collect_matching_groups(
+            root, snapshot, self._predicate_eval
+        ):
+            s = grp.single_const_subgroup
+            if s is not None and isinstance(s.weight, float):
+                active.append((s, s.weight))
+                continue
+            for sg in grp.subgroups:
+                sw = sg.weight
+                w = sw if isinstance(sw, float) else sw(snapshot)
+                if w > 0.0:
+                    active.append((sg, w))
+        if len(active) > 1:
+            active.sort(key=lambda item: item[0].first_reg_index)
+        return active
 
     def sample_match(
         self,
@@ -152,21 +232,55 @@ class DialoguePool[S, R]:
         *,
         tiered: bool = False,
     ) -> SampledDialogue[R] | None:
-        """
-        线性评估全部条目权重，按权抽中一条并仅对该条目执行 render 返回完整命中结果。
-        Keyword arguments:
-        snapshot -- S，运行期只读状态快照
-        rng -- WeightedRng | None，可选随机源，未提供时使用标准库 random
-        tiered -- bool，为真时先按不同权重档加权抽档、再在档内按序等权抽取
-        Return arguments:
-        SampledDialogue[R] | None -- 命中时返回结果对象，无正权重条目时返回 None
-        """
-        entries = self._entries
-        if not entries:
+        """通过自适应索引与整子组抽样命中一条口上，仅对中选条目执行 render。"""
+        if not self._entries:
             return None
-        if tiered:
-            return self._sample_tiered(entries, snapshot, rng)
-        return self._sample_proportional(entries, snapshot, rng)
+        if self._index is None and self._linear is None:
+            if (lin := _build_linear(self._entries)) is not None:
+                self._linear = lin
+            else:
+                self._index = _build_cluster_node(
+                    _build_gate_groups(self._entries), frozenset()
+                )
+        if self._linear is not None:
+            return _sample_linear(self._linear, snapshot, rng, tiered)
+        if self._index is None or not (
+            active := self._evaluate_active(self._index, snapshot)
+        ):
+            return None
+        choices = random.choices if rng is None else rng.choices
+        choice = random.choice if rng is None else rng.choice
+        if not tiered:
+            ws = [w * len(sg.entries) for sg, w in active]
+            sg, chosen_w = choices(active, weights=ws, k=1)[0]
+            es = sg.entries
+            chosen = es[0] if len(es) == 1 else choice(es)
+        else:
+            tiers: dict[float, list[_EqualWeightSubgroup[S, R]]] = {}
+            for sg, w in active:
+                tiers.setdefault(w, []).append(sg)
+            tw = list(tiers.keys())
+            chosen_w = choices(tw, weights=tw, k=1)[0]
+            sgs = tiers[chosen_w]
+            if len(sgs) == 1:
+                chosen = choice(sgs[0].entries)
+            else:
+                sgs.sort(key=lambda sg: sg.min_key)
+                if all(
+                    sgs[i - 1].max_key <= sgs[i].min_key
+                    for i in range(1, len(sgs))
+                ):
+                    chosen = choice(_SubgroupSequence(tuple(sgs)))
+                else:
+                    pairs = [
+                        p
+                        for sg in sgs
+                        for p in zip(sg.keys, sg.entries, strict=True)
+                    ]
+                    chosen = choice(sorted(pairs, key=lambda x: x[0]))[1]
+        return SampledDialogue(
+            chosen.entry_id, chosen_w, chosen.render(snapshot), chosen.source
+        )
 
     def sample(
         self,
@@ -175,112 +289,33 @@ class DialoguePool[S, R]:
         *,
         tiered: bool = False,
     ) -> R | None:
-        """
-        线性评估权重、抽中一条并仅对中选条目执行 render，返回物化结果或 None。
-        Keyword arguments:
-        snapshot -- S，运行期只读状态快照
-        rng -- WeightedRng | None，可选随机源，未提供时使用标准库 random
-        tiered -- bool，为真时按权重档分层抽样
-        Return arguments:
-        R | None -- 中选条目的渲染结果，无生效条目时返回 None
-        """
-        match = self.sample_match(snapshot, rng, tiered=tiered)
-        return None if match is None else match.text
-
-    def _sample_proportional(
-        self,
-        entries: list[DialogueEntry[S, R]],
-        snapshot: S,
-        rng: WeightedRng | None,
-    ) -> SampledDialogue[R] | None:
-        """按各生效条目自身权重比例直接抽样，仅对中选条目调用 render。"""
-        active_entries: list[DialogueEntry[S, R]] = []
-        active_weights: list[float] = []
-        for entry in entries:
-            weight = entry.weight(snapshot)
-            if weight > 0:
-                active_entries.append(entry)
-                active_weights.append(weight)
-        if not active_entries:
-            return None
-        choices_fn = random.choices if rng is None else rng.choices
-        picked = choices_fn(
-            range(len(active_entries)), weights=active_weights, k=1
-        )[0]
-        chosen = active_entries[picked]
-        return SampledDialogue(
-            entry_id=chosen.entry_id,
-            weight=active_weights[picked],
-            text=chosen.render(snapshot),
-            source=chosen.source,
-        )
-
-    def _sample_tiered(
-        self,
-        entries: list[DialogueEntry[S, R]],
-        snapshot: S,
-        rng: WeightedRng | None,
-    ) -> SampledDialogue[R] | None:
-        """按首次出现的不同权重分档加权抽档，再在档内按 (entry_id, idx) 稳定排序等权抽取。"""
-        tiers: dict[
-            float, list[tuple[tuple[str, int], DialogueEntry[S, R]]]
-        ] = {}
-        for idx, entry in enumerate(entries):
-            weight = entry.weight(snapshot)
-            if weight > 0:
-                bucket = tiers.get(weight)
-                if bucket is None:
-                    bucket = []
-                    tiers[weight] = bucket
-                bucket.append(((entry.entry_id, idx), entry))
-        if not tiers:
-            return None
-        choices_fn = random.choices if rng is None else rng.choices
-        choice_fn = random.choice if rng is None else rng.choice
-        tier_weights = list(tiers.keys())
-        chosen_weight = choices_fn(tier_weights, weights=tier_weights, k=1)[0]
-        bucket = tiers[chosen_weight]
-        bucket.sort(key=lambda item: item[0])
-        chosen = choice_fn(bucket)[1]
-        return SampledDialogue(
-            entry_id=chosen.entry_id,
-            weight=chosen_weight,
-            text=chosen.render(snapshot),
-            source=chosen.source,
-        )
+        """抽中一条生效口上并仅对中选条目执行 render，返回物化结果或 None。"""
+        m = self.sample_match(snapshot, rng, tiered=tiered)
+        return None if m is None else m.text
 
 
 class DialogueRegistry[S, R]:
     """按行为或事件钩子标识管理多个独立 DialoguePool 的注册表。"""
 
-    __slots__ = ("_pools",)
+    __slots__ = ("_pools", "_predicate_eval")
 
-    def __init__(self) -> None:
-        """初始化空的口上池注册表。"""
+    def __init__(
+        self, *, predicate_eval: PredicateEvalFn[S] | None = None
+    ) -> None:
+        """初始化空的口上池注册表，并将可选谓词求值器透传给新建池。"""
         self._pools: dict[str, DialoguePool[S, R]] = {}
+        self._predicate_eval = predicate_eval
 
     def pool(self, hook_id: str) -> DialoguePool[S, R]:
-        """
-        获取绑定到 hook_id 的口上池，不存在时按需创建。
-        Keyword arguments:
-        hook_id -- str，行为或事件钩子标识
-        Return arguments:
-        DialoguePool[S, R] -- 对应的口上池实例
-        """
-        existing = self._pools.get(hook_id)
-        if existing is None:
-            existing = DialoguePool(hook_id)
-            self._pools[hook_id] = existing
-        return existing
+        """获取绑定到 hook_id 的口上池，不存在时按需创建。"""
+        if (p := self._pools.get(hook_id)) is None:
+            p = self._pools[hook_id] = DialoguePool(
+                hook_id, predicate_eval=self._predicate_eval
+            )
+        return p
 
     def get(self, hook_id: str) -> DialoguePool[S, R] | None:
-        """
-        只读查找绑定到 hook_id 的口上池，不存在时返回 None。
-        Keyword arguments:
-        hook_id -- str，行为或事件钩子标识
-        Return arguments:
-        DialoguePool[S, R] | None -- 已有池实例或 None
-        """
+        """只读查找绑定到 hook_id 的口上池，不存在时返回 None。"""
         return self._pools.get(hook_id)
 
     def hook_ids(self) -> tuple[str, ...]:
@@ -288,17 +323,8 @@ class DialogueRegistry[S, R]:
         return tuple(self._pools.keys())
 
     def unregister_source(self, source: str) -> int:
-        """
-        从所有已创建的口上池中移除指定来源的条目。
-        Keyword arguments:
-        source -- str，待清理的来源标识
-        Return arguments:
-        int -- 累计移除的条目总数
-        """
-        removed = 0
-        for current in self._pools.values():
-            removed += current.unregister_source(source)
-        return removed
+        """从全部口上池移除指定来源的条目并返回累计移除数。"""
+        return sum(p.unregister_source(source) for p in self._pools.values())
 
     def clear(self) -> None:
         """清空注册表中的全部口上池。"""
