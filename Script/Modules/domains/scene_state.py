@@ -391,3 +391,5 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
                 batch[local] = flag
     if batch is not None:
         working.put(None, CLOSED, batch.finish())
+    elif not isinstance(stored, Map):
+        working.put(None, CLOSED, kernel_state.frozen_data(stored))
