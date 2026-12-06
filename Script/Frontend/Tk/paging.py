@@ -46,6 +46,8 @@ class Line:
 
     ops: tuple[Shown, ...]
     """组成该叙事行的文本与图片渲染操作元组。"""
+    live: bool = False
+    """为真时表示该行属于正在实时预览中的剧情包。"""
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,8 @@ class Block:
     """节拍种类：纯提示 "notice"、含剧情 "story" 或数值摘要 "summary"。"""
     ops: tuple[NarrativeOp, ...]
     """按绘制顺序排列的包内叙事操作元组。"""
+    previewed: bool = False
+    """为真时表示该剧情包内容已通过实时预览绘制，闭合时不重复绘制。"""
 
 
 type Item = (
@@ -79,7 +83,7 @@ type Item = (
 )
 
 
-def units(ops: Iterable[NarrativeOp]) -> list[Item]:
+def units(ops: Iterable[NarrativeOp], *, live: bool = False) -> list[Item]:
     """
     将叙事块中的操作序列切分为分页队列项。
     文本操作按换行符拆分为独立的 `Line` 单元，图片操作并入当前所在行。
@@ -87,6 +91,7 @@ def units(ops: Iterable[NarrativeOp]) -> list[Item]:
 
     参数：
     ops (Iterable[NarrativeOp]) -- 叙事块内的渲染操作序列
+    live (bool) -- 为真时将切分出的 `Line` 标记为实时剧情预览行
 
     返回值类型：list[Item] -- 按顺序切分后的分页队列项列表
     """
@@ -95,7 +100,7 @@ def units(ops: Iterable[NarrativeOp]) -> list[Item]:
 
     def cut() -> None:
         if run:
-            items.append(Line(tuple(run)))
+            items.append(Line(tuple(run), live=live))
             run.clear()
 
     for op in ops:
@@ -127,9 +132,9 @@ def block(packet: NarrativePacket) -> Block:
     """
     match packet:
         case StoryPacket(story=()):
-            return Block("notice", packet.ops)
+            return Block("notice", packet.ops, previewed=packet.previewed)
         case StoryPacket():
-            return Block("story", packet.ops)
+            return Block("story", packet.ops, previewed=packet.previewed)
     return Block("summary", packet.ops)
 
 

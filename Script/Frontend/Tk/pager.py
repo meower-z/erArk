@@ -5,13 +5,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from typing import Literal
 
-from Script.Frontend.Tk.gate import (
-    Armed,
-    Closed,
-    HoldPage,
-    InputGate,
-    Streaming,
-)
+from Script.Frontend.Tk.gate import Armed, Closed, HoldPage, InputGate
+from Script.Frontend.Tk.gate import Streaming
 from Script.Frontend.Tk.paging import (
     QUEUE_LIMIT,
     Beat,
@@ -39,6 +34,7 @@ from Script.Protocol import (
     RenderChunk,
     SkipPauses,
     StoryPacket,
+    StoryPreview,
     StyleDefOp,
     SummaryPacket,
     SyncPanel,
@@ -77,6 +73,7 @@ class Pager:
         self._offset = 0
         self._hidden = False
         self._beat: Beat | None = None
+        self._live = False
 
     @property
     def closed(self) -> bool:
@@ -114,13 +111,16 @@ class Pager:
         surface = self._surface
         for event in snapshot.projection:
             match event:
-                case RenderChunk() | StoryPacket() | SummaryPacket():
-                    surface.draw(event.ops)
                 case Clear():
                     surface.clear(event.target)
                 case SyncPanel():
                     self.gate.observe(event)
+                case _:
+                    surface.draw(event.ops)
         self._confirm()
+        self._live = any(
+            isinstance(event, StoryPreview) for event in snapshot.projection
+        )
         surface.trim()
         self.gate.skip_requested = snapshot.skip_pauses
         if snapshot.pending_request is not None:
@@ -146,6 +146,8 @@ class Pager:
                     return
                 case NarrativeChunk():
                     self._queue.extend(units(event.ops))
+                case StoryPreview():
+                    self._queue.extend(units(event.ops, live=True))
                 case StoryPacket() | SummaryPacket():
                     self._queue.append(block(event))
                 case RenderChunk():
@@ -234,6 +236,7 @@ class Pager:
         self.gate.close()
         self._queue.clear()
         self._hidden = False
+        self._live = False
         self._on_close()
 
     def _step[T](self, act: Callable[[], T]) -> T:
@@ -365,7 +368,10 @@ class Pager:
         if height is not None:
             if not surface.visible():
                 self._confirm()
-            elif self._beat is not None:
+            elif item.live and not self._live:
+                self._hold()
+                return False
+            elif not item.live and self._beat is not None:
                 if not blank(item.ops):
                     self._hold()
                     return False
@@ -376,14 +382,22 @@ class Pager:
                 return False
         self._queue.popleft()
         surface.draw(item.ops)
+        if item.live:
+            self._live = True
         if self.gate.skip_requested or not surface.visible():
             self._confirm()
             return True
         if not blank(item.ops):
-            self._beat = None
+            self._beat = "story" if item.live else None
         return not self._overflow()
 
     def _block(self, item: Block) -> bool:
+        if item.previewed:
+            self._queue.popleft()
+            self._live = False
+            if self._surface.visible():
+                self._beat = "story"
+            return True
         surface = self._surface
         height = surface.height()
         if height is not None:

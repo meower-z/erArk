@@ -34,6 +34,7 @@ from Script.Protocol import (
     SessionCancelled,
     SkipPauses,
     StoryPacket,
+    StoryPreview,
     StorySegment,
     StyleDefOp,
     SubmitChoice,
@@ -141,11 +142,12 @@ class ProtocolPortsTest(FastTestCase):
         """验证协议包公开导出的全部消息数据类均不可修改属性且不带实例字典。"""
         exported = map(vars(Script.Protocol).get, Script.Protocol.__all__)
         kinds: list[Any] = [k for k in exported if dataclasses.is_dataclass(k)]
-        self.assertGreaterEqual(len(kinds), 22)
+        self.assertGreaterEqual(len(kinds), 23)
         seg = StorySegment("notice", (TextOp("a"),))
         samples: dict[type, object] = {
             StorySegment: seg,
             StoryPacket: StoryPacket("s", 1, segments=(seg,)),
+            StoryPreview: StoryPreview("s", 1, (seg,)),
         }
         for kind in kinds:
             message = samples.get(kind) or kind(

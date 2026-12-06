@@ -170,6 +170,7 @@ class StoryPacket:
     session_id: str
     seq: int
     segments: tuple[StorySegment, ...]
+    previewed: bool
 
     def __init__(
         self,
@@ -179,6 +180,7 @@ class StoryPacket:
         story: tuple[NarrativeOp, ...] = (),
         *,
         segments: tuple[StorySegment, ...] = (),
+        previewed: bool = False,
     ) -> None:
         """
         校验并规范化剧情包分段；支持 notice/story 简写或 segments 显式分段，混用或全空时抛出 ValueError。
@@ -189,9 +191,12 @@ class StoryPacket:
         notice (tuple[NarrativeOp, ...]) -- 简短机械提示指令元组，默认为空
         story (tuple[NarrativeOp, ...]) -- 文学剧情或对话指令元组，默认为空
         segments (tuple[StorySegment, ...]) -- 按呈现顺序排列的分段元组，默认为空
+        previewed (bool) -- 为真时表示该包收束此前已发送的实时预览，前端不再重复绘制
 
         返回值类型：None
         """
+        if not isinstance(previewed, bool):
+            raise ValueError(f"previewed {previewed!r} is not a bool")
         pairs: tuple[tuple[SegmentKind, tuple[NarrativeOp, ...]], ...]
         if segments != ():
             if notice != () or story != ():
@@ -220,6 +225,7 @@ class StoryPacket:
         object.__setattr__(self, "session_id", session_id)
         object.__setattr__(self, "seq", seq)
         object.__setattr__(self, "segments", merged)
+        object.__setattr__(self, "previewed", previewed)
 
     @property
     def notice(self) -> tuple[NarrativeOp, ...]:
@@ -257,6 +263,41 @@ class SummaryPacket:
 
 
 type NarrativePacket = StoryPacket | SummaryPacket
+
+
+@dataclass(frozen=True, slots=True)
+class StoryPreview:
+    """
+    实时流式剧情包的增量预览事件，作为后续闭合 StoryPacket 的一部分先行发送。
+    不属于 NarrativePacket；segments 校验非空并自动合并相邻同种类分段。
+    """
+
+    session_id: str
+    seq: int
+    segments: tuple[StorySegment, ...]
+
+    def __post_init__(self) -> None:
+        """校验 segments 为非空 StorySegment 元组并规范化合并，否则抛出 ValueError。"""
+        if not isinstance(self.segments, tuple) or not all(
+            isinstance(seg, StorySegment) for seg in self.segments
+        ):
+            raise ValueError(
+                f"segments {self.segments!r} is not a tuple of StorySegment"
+            )
+        merged = tuple(
+            StorySegment(kind, ops)
+            for kind, ops in _merged(
+                (seg.kind, seg.ops) for seg in self.segments
+            )
+        )
+        if not merged:
+            raise ValueError("story preview carries no segments")
+        object.__setattr__(self, "segments", merged)
+
+    @property
+    def ops(self) -> tuple[NarrativeOp, ...]:
+        """只读属性，按分段呈现顺序返回本次预览中的全部叙事指令。"""
+        return tuple(op for segment in self.segments for op in segment.ops)
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,6 +380,7 @@ class Exit:
 type BackendEvent = (
     RenderChunk
     | NarrativePacket
+    | StoryPreview
     | Clear
     | SyncPanel
     | UiRequest
@@ -398,7 +440,9 @@ class AttachmentSnapshot:
     session_id: str
     controller_epoch: int
     watermark_seq: int
-    projection: tuple[RenderChunk | NarrativePacket | Clear | SyncPanel, ...]
+    projection: tuple[
+        RenderChunk | NarrativePacket | StoryPreview | Clear | SyncPanel, ...
+    ]
     pending_request: UiRequest | None
     skip_pauses: bool = False
 

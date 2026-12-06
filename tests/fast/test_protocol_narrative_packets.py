@@ -13,10 +13,12 @@ from Script.Protocol import (
     ButtonOp,
     ImageOp,
     NarrativeChunk,
+    NarrativePacket,
     RenderChunk,
     ScriptedUiPort,
     SessionCancelled,
     StoryPacket,
+    StoryPreview,
     StorySegment,
     StyleDefOp,
     SummaryPacket,
@@ -272,5 +274,116 @@ class NarrativePacketsTest(FastTestCase):
                 StoryPacket("s", 2, (), (ImageOp("face"),)),
                 SummaryPacket("s", 3, old),
                 SummaryPacket("s", 4, (TextOp("last\n"),)),
+            ),
+        )
+
+    def test_preview_story_validation_ordering_and_closing_match(self) -> None:
+        """验证 preview_story 刷缓冲、不拆分、校验失败不动缓冲，闭合包标记 previewed 并在内容不匹配时报错。"""
+        head = (StorySegment("notice", NOTICE),)
+        body1 = (StorySegment("story", (TextOp("part 1\n"),)),)
+        body2 = (StorySegment("story", (TextOp("part 2\n"),)),)
+        merged = (
+            StorySegment("notice", NOTICE),
+            StorySegment("story", (TextOp("part 1\n"), TextOp("part 2\n"))),
+        )
+        many = (
+            StorySegment(
+                "story",
+                tuple(TextOp(f"{n}\n") for n in range(MAX_CHUNK_OPS * 2)),
+            ),
+        )
+        self.assertNotIn(StoryPreview, NarrativePacket.__value__.__args__)
+
+        for name, port, read in _ports():
+            with self.subTest(name):
+                loose: Any = port
+                port.emit_narrative(TextOp("kept\n"))
+                with self.assertRaises(ValueError):
+                    port.preview_story(())
+                with self.assertRaises(TypeError):
+                    loose.preview_story((TextOp("raw"),))
+                self.assertEqual(read(), [])
+
+                port.preview_story(head)
+                port.preview_story(body1)
+                port.preview_story(body2)
+                port.emit_narrative(TextOp("mid\n"))
+                with self.assertRaises(ValueError):
+                    port.emit_story(notice=NOTICE)
+                port.emit_story(segments=merged)
+                port.emit_story(notice=NOTICE)
+                port.preview_story(many)
+                port.emit_story(segments=many)
+                self.assertEqual(
+                    read(),
+                    [
+                        NarrativeChunk("s", 1, (TextOp("kept\n"),)),
+                        StoryPreview("s", 2, head),
+                        StoryPreview("s", 3, body1),
+                        StoryPreview("s", 4, body2),
+                        NarrativeChunk("s", 5, (TextOp("mid\n"),)),
+                        StoryPacket("s", 6, segments=merged, previewed=True),
+                        StoryPacket("s", 7, NOTICE),
+                        StoryPreview("s", 8, many),
+                        StoryPacket("s", 9, segments=many, previewed=True),
+                    ],
+                )
+                port.preview_story(head)
+                port.close()
+                with self.assertRaises(SessionCancelled):
+                    port.preview_story(head)
+
+    def test_projection_merges_previews_and_replaces_with_closing_packet(
+        self,
+    ) -> None:
+        """验证重连投影合并多次 StoryPreview、支持开放预览快照，并在闭合包到达时原地替换成单条记录。"""
+        tail = (TextOp("after\n", ("warn",)),)
+        port = ThreadedUiPort(TOKEN, session_id="s")
+        port.attach(TOKEN)
+        port.preview_story((StorySegment("notice", (STYLE, *NOTICE)),))
+        port.preview_story((StorySegment("story", (TextOp("a\n"),)),))
+        port.preview_story(
+            (
+                StorySegment("story", (TextOp("b\n"), BgColorOp("#111"))),
+                StorySegment("notice", tail),
+            )
+        )
+        open_snap = port.attach(TOKEN)
+        expected_segments = (
+            StorySegment("notice", NOTICE),
+            StorySegment("story", (TextOp("a\n"), TextOp("b\n"))),
+            StorySegment("notice", tail),
+        )
+        self.assertEqual(
+            open_snap.projection,
+            (
+                RenderChunk("s", 3, (STYLE, BgColorOp("#111"))),
+                StoryPreview("s", 3, expected_segments),
+            ),
+        )
+        full = (
+            StorySegment("notice", (STYLE, *NOTICE)),
+            StorySegment(
+                "story", (TextOp("a\n"), TextOp("b\n"), BgColorOp("#111"))
+            ),
+            StorySegment("notice", tail),
+        )
+        port.emit_story(segments=full)
+        closed_snap = port.attach(TOKEN)
+        self.assertEqual(
+            closed_snap.projection,
+            (
+                RenderChunk("s", 4, (STYLE, BgColorOp("#111"))),
+                StoryPacket("s", 4, segments=expected_segments, previewed=True),
+            ),
+        )
+        port.preview_story((StorySegment("story", STORY),))
+        port.clear("screen")
+        port.emit_story(story=STORY)
+        self.assertEqual(
+            port.attach(TOKEN).projection,
+            (
+                RenderChunk("s", 4, (STYLE, BgColorOp("#111"))),
+                StoryPacket("s", 7, (), STORY, previewed=True),
             ),
         )

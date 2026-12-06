@@ -212,6 +212,19 @@ def emit_story(segments: Sequence[StorySegment]) -> None:
     _count("flow.msg_story")
 
 
+def preview_story(segments: Sequence[StorySegment]) -> None:
+    """
+    向端口立即发送一条实时剧情预览，作为后续闭合剧情包的增量部分，不受当前输出通道影响。
+
+    参数：
+    segments (Sequence[StorySegment]) -- 本次新增的有序提示与剧情分段序列
+
+    返回值类型：None -- 分段为空或含非法对象时端口抛错
+    """
+    _port.preview_story(segments)
+    _count("flow.msg_preview")
+
+
 def emit_summary(ops: Sequence[NarrativeOp]) -> None:
     """
     向端口整包发送摘要包，不受当前输出通道影响。

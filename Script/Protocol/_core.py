@@ -31,6 +31,7 @@ from Script.Protocol.messages import (
     SessionCancelled,
     SkipPauses,
     StoryPacket,
+    StoryPreview,
     StorySegment,
     SubmitChoice,
     SubmitText,
@@ -40,6 +41,7 @@ from Script.Protocol.messages import (
     UiResponse,
 )
 from Script.Protocol._projection import Projection
+from Script.Protocol.narrative_events import _merged
 from Script.Protocol.ports import UiPort
 
 MAX_CHUNK_OPS = 256
@@ -108,6 +110,7 @@ class PortCore(UiPort):
         self._ops_bytes = 0
         self._exit: Exit | None = None
         self._projection = Projection(session_id)
+        self._preview: list[StorySegment] | None = None
 
     @abstractmethod
     def _deliver(self, event: BackendEvent) -> None:
@@ -140,7 +143,37 @@ class PortCore(UiPort):
     ) -> None:
         packed = _story_segments(notice, story, segments)
         packet = StoryPacket(self._session_id, 0, segments=packed)
-        self._publish_packet(packet)
+        with self._cond:
+            self._require_open()
+            if self._preview is not None:
+                expected = tuple(
+                    StorySegment(kind, ops)
+                    for kind, ops in _merged(
+                        (seg.kind, seg.ops) for seg in self._preview
+                    )
+                )
+                if packet.segments != expected:
+                    raise ValueError(
+                        "closing story packet does not match open previews"
+                    )
+                packet = dataclasses.replace(packet, previewed=True)
+            self._flush()
+            self._preview = None
+            self._publish(dataclasses.replace(packet, seq=self._next_seq()))
+
+    @override
+    def preview_story(self, segments: Sequence[StorySegment]) -> None:
+        packed = _preview_segments(segments)
+        preview = StoryPreview(self._session_id, 0, packed)
+        with self._cond:
+            self._require_open()
+            self._flush()
+            event = dataclasses.replace(preview, seq=self._next_seq())
+            if self._preview is None:
+                self._preview = list(event.segments)
+            else:
+                self._preview.extend(event.segments)
+            self._publish(event)
 
     @override
     def emit_summary(self, ops: Sequence[NarrativeOp]) -> None:
@@ -282,6 +315,7 @@ class PortCore(UiPort):
             self._close(reason)
 
     def _close(self, reason: str) -> None:
+        self._preview = None
         if self._phase is Phase.OPEN:
             self._ops.clear()
             self._ops_bytes = 0
@@ -366,6 +400,16 @@ def _narrative(ops: Sequence[NarrativeOp]) -> tuple[NarrativeOp, ...]:
     for op in packed:
         if not isinstance(op, _NARRATIVE_OPS):
             raise TypeError(f"narrative output cannot carry {op!r}")
+    return packed
+
+
+def _preview_segments(
+    segments: Sequence[StorySegment],
+) -> tuple[StorySegment, ...]:
+    packed = tuple(segments)
+    for seg in packed:
+        if not isinstance(seg, StorySegment):
+            raise TypeError(f"story segment expected, got {seg!r}")
     return packed
 
 

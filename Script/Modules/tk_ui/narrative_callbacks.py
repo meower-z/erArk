@@ -117,6 +117,18 @@ def publish_story(payload: StoryPayload) -> None:
     io_init.emit_story(_segments(payload))
 
 
+@narrative_hooks.on_story_preview
+def publish_preview(payload: StoryPayload) -> None:
+    """
+    将实时流式新增的剧情载荷分段转成叙事指令，经 io_init.preview_story 立即发布为剧情预览。
+    Keyword arguments:
+    payload -- StoryPayload，本次新增的有序提示与剧情分段
+    Return arguments:
+    None -- 无返回值
+    """
+    io_init.preview_story(_segments(payload))
+
+
 @narrative_hooks.on_summary
 def publish_summary(payload: SummaryPayload) -> None:
     """
