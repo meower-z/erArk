@@ -10,7 +10,7 @@ from Script.Config import normal_config
 from Script.Core import perf_hook
 from Script.Frontend.Tk import image_cache
 from Script.Frontend.Tk.tooltip import TAG_PREFIX, Tooltip
-from Script.Frontend.Tk.window import UNREAD, Window
+from Script.Frontend.Tk.window import PANEL_START, UNREAD, Window
 from Script.Protocol import (
     BgColorOp,
     ButtonOp,
@@ -56,14 +56,20 @@ class Renderer:
         """当前活跃命令编号到 Tk 文本框按钮标签名的映射。"""
 
     def render(self, op: RenderOp) -> None:
-        """
-        执行单条协议渲染操作，在文本或按钮输出包含换行符时调用 trim 检查行数上限。
+        """执行单条协议渲染操作，包含换行输出时调用 trim 检查行数上限。"""
+        if self._apply(op):
+            self.trim()
 
-        参数：
-        op (RenderOp) -- 协议渲染操作对象
+    def render_batch(self, ops: Sequence[RenderOp]) -> None:
+        """批量执行一组协议渲染操作，仅在批次含换行输出时于末尾调用一次 trim。"""
+        has_newline = False
+        for op in ops:
+            if self._apply(op):
+                has_newline = True
+        if has_newline:
+            self.trim()
 
-        返回值类型：None
-        """
+    def _apply(self, op: RenderOp) -> bool:
         perf = perf_hook.enabled
         start = time.perf_counter() if perf else 0.0
         match op:
@@ -85,17 +91,16 @@ class Renderer:
                 key, label = "gui.image_create", ""
             case StyleDefOp():
                 self._style(op, op.name.replace(" ", ""))
-                return
+                return False
             case BgColorOp():
                 self._window.set_background(op.color)
-                return
+                return False
             case ClearButtonsOp():
                 self.clear_buttons(op.command_ids)
-                return
+                return False
         if perf:
             _timed(key, start)
-        if "\n" in label:
-            self.trim()
+        return "\n" in label
 
     @contextmanager
     def sketch(self, ops: Sequence[NarrativeOp]) -> Generator[None]:
@@ -138,14 +143,14 @@ class Renderer:
             if styles:
                 textbox.tag_delete(*styles.values())
 
+    def clear_range(self, start: str, end: str) -> None:
+        """清除全部按钮绑定、删除文本框指定范围内容并清理失效悬停提示标签。"""
+        self.clear_buttons(None)
+        self._textbox.delete(start, end)
+        self._tooltip.drop_stale_tags()
+
     def clear_screen(self) -> None:
-        """
-        清除全部按钮绑定、删除文本框所有内容并清理失效的悬停提示标签
-
-        参数：无
-
-        返回值类型：None
-        """
+        """清除全部按钮绑定、删除文本框所有内容并清理失效的悬停提示标签。"""
         self.clear_buttons(None)
         start = time.perf_counter()
         self._textbox.delete("1.0", END)
@@ -362,6 +367,8 @@ class Renderer:
         last = 0
         if lines > cap:
             keep = _line(textbox.index(UNREAD))
+            if PANEL_START in textbox.mark_names():
+                keep = min(keep, _line(textbox.index(PANEL_START)))
             if browsing and lines <= limit * 80:
                 keep = min(keep, _line(textbox.index("@0,0")))
             last = min(lines - target, keep - 1)

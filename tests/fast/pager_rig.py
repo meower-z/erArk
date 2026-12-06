@@ -112,7 +112,11 @@ class FakeSurface:
     gens: list[int] = field(default_factory=list)
     """历次调用 `settle` 记录的重绘代次编号列表。"""
     drawn: list[tuple[RenderOp, ...]] = field(default_factory=list)
-    """历次调用 `draw` 传入的原样操作元组列表。"""
+    """历次调用 `draw` 或 `draw_panel` 传入的原样操作元组列表。"""
+    panel_start: int | None = None
+    """当前活跃面板槽位在 `rows` 中的起始下标，未打开时为 None。"""
+    show_calls: list[tuple[int | None, bool]] = field(default_factory=list)
+    """历次调用 `show` 传入的 `(top, cue)` 记录列表。"""
 
     def height(self) -> int | None:
         """返回当前模拟的可见页高像素或 None。"""
@@ -145,6 +149,30 @@ class FakeSurface:
 
     def draw(self, ops: Sequence[RenderOp]) -> None:
         """模拟渲染操作、更新样式缩放后的行高并记录绘制日志。"""
+        label = self._append(ops)
+        self.log.append(f"draw {label}")
+
+    def draw_panel(self, ops: Sequence[RenderOp], *, replace: bool) -> None:
+        """在尾部活跃面板槽位模拟绘制面板，replace 为真时先清除已有活跃面板行。"""
+        if replace and self.panel_start is not None:
+            del self.rows[self.panel_start :]
+            self.p = min(self.p, len(self.rows))
+            self.panel_start = None
+        if self.panel_start is None:
+            self.panel_start = len(self.rows)
+        label = self._append(ops)
+        self.log.append(f"draw_panel {replace} {label}")
+
+    def dismiss_panel(self) -> None:
+        """清除尾部活跃面板槽位并将未读标记重置到历史末尾。"""
+        if self.panel_start is None:
+            return
+        del self.rows[self.panel_start :]
+        self.panel_start = None
+        self.p = len(self.rows)
+        self.log.append("dismiss_panel")
+
+    def _append(self, ops: Sequence[RenderOp]) -> str:
         for op in ops:
             if isinstance(op, StyleDefOp):
                 for row in self.rows:
@@ -155,12 +183,12 @@ class FakeSurface:
         if px or any(_visible(op) for op in ops):
             seen = any(_visible(op) for op in ops)
             self.rows.append(Row(label, px, seen, _tail(ops) if seen else 0))
-        self.log.append(f"draw {label}")
+        return label
 
     def clear(self, target: ClearTarget) -> None:
         """按目标模拟清屏并记录清除日志。"""
         if target == "screen":
-            self.rows, self.p = [], 0
+            self.rows, self.p, self.panel_start = [], 0, None
         self.log.append(f"clear {target}")
 
     def confirm(self) -> None:
@@ -172,8 +200,9 @@ class FakeSurface:
         self.log.append("trim")
 
     def show(self, top: int | None, cue: bool) -> None:
-        """保存传入的页偏移与翻页提示开关状态。"""
+        """保存传入的页偏移与翻页提示开关状态，并记入调用列表。"""
         self.top, self.cue = top, cue
+        self.show_calls.append((top, cue))
 
     def settle(self, gen: int) -> None:
         """将重绘代次编号追加到 `gens` 列表。"""
@@ -275,12 +304,12 @@ def narrative(
     return NarrativeChunk("s", 1, ops)
 
 
-def panel(count: int, first: int = 0) -> PanelChunk:
+def panel(count: int, first: int = 0, *, replace: bool = False) -> PanelChunk:
     """构造包含标题行与指定数量命令按钮的 `PanelChunk` 样本。"""
     ops = (TextOp("header\n"),) + tuple(
         ButtonOp(f"[{n}]\n", str(n)) for n in range(first, first + count)
     )
-    return PanelChunk("s", 1, ops)
+    return PanelChunk("s", 1, ops, replace=replace)
 
 
 def clear(target: ClearTarget = "screen") -> Clear:

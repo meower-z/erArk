@@ -56,6 +56,10 @@ class Panel:
 
     ops: tuple[RenderOp, ...]
     """该面板单元包含的全部协议渲染操作元组。"""
+    replace: bool = False
+    """为真时先清空当前活跃面板槽位再绘制。"""
+    slotted: bool = True
+    """为真时写入尾部活跃面板槽位，为假时按普通渲染块追加。"""
 
 
 @dataclass(frozen=True)
@@ -253,6 +257,28 @@ class Surface(Protocol):
 
         参数：
         ops (Sequence[RenderOp]) -- 要绘制的协议渲染操作序列
+
+        返回值类型：None
+        """
+        ...
+
+    def draw_panel(self, ops: Sequence[RenderOp], *, replace: bool) -> None:
+        """
+        将面板渲染操作批量写入尾部活跃面板槽位，replace 为真时先覆写已有活跃面板。
+
+        参数：
+        ops (Sequence[RenderOp]) -- 要绘制的面板渲染操作序列
+        replace (bool) -- 为真时先清除当前活跃面板再绘制，为假时追加到槽位末尾
+
+        返回值类型：None
+        """
+        ...
+
+    def dismiss_panel(self) -> None:
+        """
+        清除尾部活跃面板槽位及按钮绑定，使后续叙事紧接历史末尾绘制。
+
+        参数：无
 
         返回值类型：None
         """

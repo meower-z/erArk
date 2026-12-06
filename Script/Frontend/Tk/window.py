@@ -31,6 +31,8 @@ SCROLL_TAG = "PlayerScroll"
 """插在文本框默认类标签之后的绑定标签名，用于在滚轮滚动或中键拖动滚动后更新视口模式。"""
 UNREAD = "unread"
 """文本框内标记未读叙事起点的 Tk 文本标记名称。"""
+PANEL_START = "panel_start"
+"""文本框内标记尾部活跃面板槽位起点的 Tk 文本标记名称。"""
 
 type ViewMode = Literal["follow", "browsing"]
 
