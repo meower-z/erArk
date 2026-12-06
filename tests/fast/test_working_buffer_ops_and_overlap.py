@@ -2,20 +2,21 @@
 工作集选择保序重放、同槽位冲突不丢弃与离场/空操作边界回归测试
 ================================================================
 - 玩家选择期间被上限夹住的规则操作随定下行动携带，在开始门扣减后重放仍恢复到上限。
-- 正常退出草稿面板时，仅含无变化规则操作或相互抵消的进出名册不产生 0 分钟 Edit，显式 put 或真实写入照常产生。
+- 正常退出草稿面板时，仅含无变化规则操作、同值或改回基线的 put 以及相互抵消的进出名册不产生 0 分钟 Edit，真实写入照常产生。
 - given 已改写同一 (角色, 键) 槽位时，put、direct_commit=True 与 direct_commit=False（含仅操作恒等折叠）均不跳过；无关槽位仍跳过。
-- 仅记录操作的恒等折叠不泄漏到 pending_values，也不触发离场停放；显式 put 离场 None 仍正常停放；可空折叠与 fold_all 语义一致。
+- 仅记录操作的恒等折叠与同值缺键 put 不泄漏到 pending_values，也不触发离场停放；离场值真实改为 None 仍正常停放；可空折叠与 fold_all 语义一致。
 - 非选择缓冲区里缺键规则项的无操作写入保持 #915 不变式：产出空效果、零 revision 递增且读值等于默认值。
 """
 
 from collections.abc import Mapping
+from fractions import Fraction
 from typing import cast
 from unittest import mock
 
 from immutables import Map
 
-from Script.Kernel import core
-from Script.Modules.domains import economy, needs
+from Script.Kernel import core, state as kernel_state
+from Script.Modules.domains import activity, economy, needs
 from Script.Modules.gameplay_resolution import edits, working
 from Script.Modules.tk_ui import player_pick
 from tests.fast.base import FastTestCase
@@ -106,12 +107,13 @@ class WorkingBufferOpsAndOverlapTest(FastTestCase):
     def test_drafting_normal_exit_filters_noop_ops_and_cancelling_roster(
         self,
     ) -> None:
-        """正常退出草稿时仅无变化操作与抵消名册不发 Edit，显式 put 与真实写入仍发 Edit"""
+        """正常退出草稿时无变化操作、同值或回基线 put 与抵消名册不发 Edit，真实写入仍发 Edit"""
         plain_key = "test.overlap.draft_plain"
         with mock.patch.dict(working._keys):
             working.register(plain_key, None)
             with working.based_on(core.state()) as seed:
                 needs.set(0, sanity=10)
+                activity.set_target(0, 1)
                 core.reset_state(core.preview(core.state(), seed.effects()))
 
             with player_pick.picking():
@@ -123,9 +125,19 @@ class WorkingBufferOpsAndOverlapTest(FastTestCase):
                     working.add_character("99")
                     working.remove_character("99")
 
+                with player_pick.drafting("panel 3 noop put"):
+                    working.put("0", plain_key, None)
+                    activity.set_target(0, 1)
+
+                with player_pick.drafting("panel 3 revert put"):
+                    working.put("0", plain_key, "tmp")
+                    working.put("0", plain_key, None)
+                    activity.set_target(0, 2)
+                    activity.set_target(0, 1)
+
                 with self.assertRaises(player_pick.Chosen) as put_raised:
-                    with player_pick.drafting("panel 3"):
-                        working.put("0", plain_key, None)
+                    with player_pick.drafting("panel 3 changed"):
+                        working.put("0", plain_key, "changed")
                 self.assertEqual(
                     put_raised.exception.action.action_id, edits.EDIT
                 )
@@ -232,11 +244,13 @@ class WorkingBufferOpsAndOverlapTest(FastTestCase):
     def test_op_only_isolation_offstage_parking_and_nullable_fold(
         self,
     ) -> None:
-        """仅操作恒等折叠不泄漏 pending_values 与离场停放，显式 put 离场 None 仍停放且可空折叠与 fold_all 一致"""
+        """恒等折叠与同值缺键 put 不泄漏 pending_values 与离场停放，离场真实改写 None 仍停放且可空折叠与 fold_all 一致"""
         plain_key = "test.overlap.offstage_plain"
+        non_none_plain = "test.overlap.offstage_non_none"
         ops_key = "test.overlap.nullable_ops"
         with mock.patch.dict(working._keys):
             working.register(plain_key, None)
+            working.register(non_none_plain, "init")
             working.register(ops_key, 0, _fold_clamped)
 
             base = core.with_value(core.state(), "1", ops_key, 10)
@@ -251,10 +265,11 @@ class WorkingBufferOpsAndOverlapTest(FastTestCase):
 
             with working.based_on(base) as buf:
                 working.change("99", ops_key, "add", 0)
+                working.put("99", plain_key, None)
                 self.assertEqual(buf.effects(), ())
 
             with working.based_on(base) as buf:
-                working.put("99", plain_key, None)
+                working.put("99", non_none_plain, None)
                 effects = buf.effects()
             self.assertEqual(len(effects), 1)
             self.assertIsInstance(effects[0], core.StateChange)
@@ -263,7 +278,7 @@ class WorkingBufferOpsAndOverlapTest(FastTestCase):
                 Mapping[str, Mapping[str, core.JSON]],
                 core.value(after_off, None, working.OFFSTAGE),
             )
-            self.assertEqual(offstage["99"], Map({plain_key: None}))
+            self.assertEqual(offstage["99"], Map({non_none_plain: None}))
 
             with working.based_on(base) as buf:
                 working.change("1", ops_key, "set", None)
@@ -306,3 +321,88 @@ class WorkingBufferOpsAndOverlapTest(FastTestCase):
             self.assertEqual(buf.effects(), ())
             self.assertEqual(economy.income(), 0)
             self.assertEqual(needs.of(1)["tired"], 0)
+
+    def test_noop_put_short_circuits_scalars_short_tuples_identity_and_reverts(
+        self,
+    ) -> None:
+        """put 对同值标量、缺键默认值、短标量元组与同对象持久化 Map 做 O(1) 短路，类型变化照常写入"""
+        scalar_key = "test.noop.scalar"
+        tuple_key = "test.noop.tuple"
+        map_key = "test.noop.map"
+        frac_key = "test.noop.frac"
+        with mock.patch.dict(working._keys):
+            working.register(scalar_key, 0)
+            working.register(tuple_key, ("0", "0"))
+            working.register(map_key, kernel_state.EMPTY_DATA)
+            working.register(frac_key, Fraction(1, 2))
+
+            orig_map = kernel_state.frozen_data({"a": 1})
+            base = core.with_value(core.state(), "1", scalar_key, 1)
+            base = core.with_value(base, "1", tuple_key, ("0", "1", "2"))
+            base = core.with_value(base, "1", map_key, orig_map)
+            base = core.with_value(base, "1", frac_key, Fraction(3, 4))
+
+            with working.based_on(base) as buf:
+                rev_before = working.revision(
+                    scalar_key, tuple_key, map_key, frac_key
+                )
+                working.put("1", scalar_key, 1)
+                working.put("2", scalar_key, 0)
+                working.put("1", tuple_key, ("0", "1", "2"))
+                working.put("2", tuple_key, ("0", "0"))
+                working.put("1", map_key, orig_map)
+                working.put("2", map_key, kernel_state.EMPTY_DATA)
+                working.put("1", frac_key, Fraction(3, 4))
+                working.put("2", frac_key, Fraction(1, 2))
+                self.assertEqual(
+                    working.revision(scalar_key, tuple_key, map_key, frac_key),
+                    rev_before,
+                )
+                self.assertEqual(dict(working.pending_values(scalar_key)), {})
+                self.assertFalse(working.has_effective_write(buf))
+                self.assertEqual(buf.carried(), ())
+                self.assertEqual(buf.effects(), ())
+
+            with working.based_on(base) as buf:
+                working.put("1", scalar_key, 9)
+                working.put("1", scalar_key, 1)
+                working.put("2", scalar_key, 5)
+                working.put("2", scalar_key, 0)
+                working.put("99", scalar_key, 5)
+                working.put("99", scalar_key, 0)
+                self.assertFalse(working.has_effective_write(buf))
+                self.assertEqual(buf.carried(), ())
+                self.assertEqual(buf.effects(), ())
+
+            with working.based_on(base) as buf:
+                working.put("1", scalar_key, True)
+                working.put("2", scalar_key, False)
+                self.assertTrue(working.has_effective_write(buf))
+                self.assertEqual(
+                    buf.effects(),
+                    (
+                        core.StateChange("1", scalar_key, 1, True),
+                        core.StateChange("2", scalar_key, None, False),
+                    ),
+                )
+
+    def test_activity_set_target_same_value_in_drafting_emits_no_edit(
+        self,
+    ) -> None:
+        """草稿内对当前目标重复调用 activity.set_target（含缺键默认 0）不提交 0 分钟 Edit，切换新目标照常提交"""
+        with player_pick.picking():
+            with player_pick.drafting("default target"):
+                activity.set_target(0, 0)
+
+        with working.based_on(core.state()) as seed:
+            activity.set_target(0, 1)
+            core.reset_state(core.preview(core.state(), seed.effects()))
+
+        with player_pick.picking():
+            with player_pick.drafting("panel all_npc_position"):
+                activity.set_target(0, 1)
+
+            with self.assertRaises(player_pick.Chosen) as switched:
+                with player_pick.drafting("panel all_npc_position"):
+                    activity.set_target(0, 2)
+        self.assertEqual(switched.exception.action.action_id, edits.EDIT)

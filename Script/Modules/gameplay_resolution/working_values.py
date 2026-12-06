@@ -438,14 +438,29 @@ def apply_folded_change(
 
 def same_fast(a: object, b: object) -> bool:
     """
-    O(1) 判断两值是否同一对象或同类型且相等的不可变标量，不遍历容器
+    O(1) 判断两值是否同一对象、同类型相等不可变标量或长度不超过 4 的纯标量短元组，不遍历大容器
     Keyword arguments:
     a -- 值
     b -- 值
     Return arguments:
     bool -- 可在 O(1) 内判定相同时为 True
     """
-    return a is b or (type(a) is type(b) and type(a) in _ATOMS and a == b)
+    if a is b:
+        return True
+    ta = type(a)
+    if ta is not type(b):
+        return False
+    if ta in _ATOMS:
+        return bool(a == b)
+    if ta is tuple:
+        a_t = cast(tuple[object, ...], a)
+        b_t = cast(tuple[object, ...], b)
+        if len(a_t) == len(b_t) <= 4:
+            return all(
+                x is y or (type(x) is type(y) and type(x) in _ATOMS and x == y)
+                for x, y in zip(a_t, b_t, strict=True)
+            )
+    return False
 
 
 def frozen(value: core.JSON) -> core.JSON:
