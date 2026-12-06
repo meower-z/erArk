@@ -3,7 +3,7 @@
 ==================================
 持有归属各行为与事件钩子的全局 DialogueRegistry（ACTION_POOLS），
 通过向 game_config 登记口上载入监听钩子，将口上配置行拆解为声明式门控与
-常权或驻留共享权重函数接入三级自适应索引；运行期以 O(1) 同步校验与
+常权或驻留共享权重函数接入三级自适应索引；运行期以 O(buckets) 指纹校验与
 只读 TalkSnapshot 完成抽样和纸娃娃地文回退，同时允许外部插件并存登记条目。
 """
 
@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from functools import cache
 import random
 from typing import Protocol
 
@@ -21,16 +20,18 @@ from Script.Design import handle_premise
 from Script.Modules.domains import activity, identity
 from Script.Modules.gameplay_resolution import talk_special_bonus
 from Script.Modules.gameplay_resolution.dialogue_pool import (
-    AttrContains,
-    AttrEq,
     DialogueEntry,
     DialoguePool,
     DialogueRegistry,
     Gate,
-    Pred,
     RenderFn,
     WeightedRng,
     WeightFn,
+)
+from Script.Modules.gameplay_resolution.talk_pool_decompose import (
+    SPECIAL_GROUP_BITS,
+    behavior_fingerprint,
+    decompose_config_talk,
 )
 
 CONFIG_TALK_SOURCE = "config_talk"
@@ -43,17 +44,6 @@ _GAG_EXEMPT_BEHAVIORS: frozenset[str] = frozenset(
         constant.SecondBehavior.GAG,
     )
 )
-_KNOWN_HIGH_WEIGHTS: dict[str, int] = {
-    "high_1": 1,
-    "high_2": 2,
-    "high_5": 5,
-    "high_10": 10,
-    "high_999": 999,
-}
-_SPECIAL_GROUP_BITS: dict[frozenset[str], int] = {
-    group: 1 << idx
-    for idx, group in enumerate(talk_special_bonus.SPECIAL_TALK_GROUPS)
-}
 
 
 class TalkRng(WeightedRng, Protocol):
@@ -169,7 +159,7 @@ class TalkSnapshot:
         if not self._special_mask_box:
             mask = 0
             for group in self.active_special_groups():
-                mask |= _SPECIAL_GROUP_BITS.get(group, 0)
+                mask |= SPECIAL_GROUP_BITS.get(group, 0)
             self._special_mask_box.append(mask)
         return self._special_mask_box[0]
 
@@ -187,116 +177,13 @@ ACTION_POOLS: DialogueRegistry[TalkSnapshot, str] = DialogueRegistry(
 )
 """ 按行为或事件钩子标识索引的全局口上池注册表。 """
 
-_synced_adv_maps: dict[str, object] = {}
-
-
-def _apply_multipliers(
-    snapshot: TalkSnapshot, w: float, is_chara: bool, special_mask: int
-) -> float:
-    """按专属倍率与生效特殊加成组掩码累乘配置口上权重。"""
-    if is_chara:
-        w *= snapshot.chara_talk_mult
-    if special_mask and w:
-        hits = (snapshot.active_special_mask() & special_mask).bit_count()
-        if hits:
-            mult = snapshot.special_mult
-            for _ in range(hits):
-                w *= mult
-    return w
-
-
-@cache
-def _intern_talk_weight(
-    base_weight: float, is_chara: bool, special_mask: int
-) -> WeightFn[TalkSnapshot]:
-    """按参数驻留共享的配置口上动态权重闭包，复用同一对象身份以合并等权子组。"""
-    return lambda s: _apply_multipliers(s, base_weight, is_chara, special_mask)
-
-
-@cache
-def _intern_dynamic_high_weight(
-    base_weight: int,
-    fixed_weight: int,
-    dynamic_highs: tuple[str, ...],
-    is_chara: bool,
-    special_mask: int,
-) -> WeightFn[TalkSnapshot]:
-    """按参数驻留含未内置 high_* 前提的共享动态权重闭包。"""
-
-    def _weight(snapshot: TalkSnapshot) -> float:
-        cache_map = snapshot.premise_cache
-        w: float = base_weight + sum(cache_map[name] for name in dynamic_highs)
-        if w > 0 and fixed_weight > 0:
-            w = float(fixed_weight)
-        return (
-            0.0
-            if w <= 0
-            else _apply_multipliers(snapshot, w, is_chara, special_mask)
-        )
-
-    return _weight
+_synced_behaviors: dict[str, tuple[object, tuple[object, ...]]] = {}
+""" 已同步配置口上表的行为快照指纹：behavior_id -> (adv_map, fingerprint)。 """
 
 
 def _static_render(text: str) -> RenderFn[TalkSnapshot, str]:
     """构造仅在条目中选时返回固定口上文本的纯渲染闭包。"""
     return lambda _snapshot: text
-
-
-def _decompose_config_talk(
-    adv_id: int, ver_key: int, premises: frozenset[str]
-) -> tuple[list[Gate], WeightFn[TalkSnapshot] | float]:
-    """将配置口上行拆解为声明式门控列表与常权或驻留共享权重函数。"""
-    is_generic = adv_id == 0 and ver_key == 1
-    gates: list[Gate] = [
-        (
-            AttrEq("use_generic_talk", True)
-            if is_generic
-            else AttrContains("active_adv_versions", (adv_id, ver_key))
-        )
-    ]
-    if not any("unconscious" in p for p in premises):
-        gates.append(AttrEq("need_unconscious_premise", False))
-    if "self_now_gag" not in premises:
-        gates.append(AttrEq("need_self_gag_premise", False))
-    if "target_now_gag" not in premises:
-        gates.append(AttrEq("need_target_gag_premise", False))
-
-    base = 0
-    fixed = 0
-    dyn: list[str] = []
-    for p in sorted(premises):
-        if p[:5] == "high_":
-            if (known := _KNOWN_HIGH_WEIGHTS.get(p)) is not None:
-                base += known
-            else:
-                gates.append(Pred(p))
-                dyn.append(p)
-        elif (
-            "CVP" in p
-            and len(parts := p.split("_")[1:]) >= 2
-            and parts[1] == "Weight|0"
-        ):
-            fixed = max(1, min(int(parts[-1]), 999))
-        else:
-            gates.append(Pred(p))
-            base += 1
-
-    smask = sum(
-        1 << idx
-        for idx, group in enumerate(talk_special_bonus.SPECIAL_TALK_GROUPS)
-        if not group.isdisjoint(premises)
-    )
-    is_chara = not is_generic
-    if dyn:
-        return gates, _intern_dynamic_high_weight(
-            base, fixed, tuple(dyn), is_chara, smask
-        )
-    eff = fixed if base > 0 and fixed > 0 else base
-    if eff <= 0:
-        return gates, 0.0
-    if not is_chara and smask == 0:
-        return gates, float(eff)
-    return gates, _intern_talk_weight(float(eff), is_chara, smask)
 
 
 def pool(hook_id: str) -> DialoguePool[TalkSnapshot, str]:
@@ -328,9 +215,9 @@ def invalidate(behavior_id: str | None = None) -> None:
     """使配置口上同步缓存失效并移除对应配置条目，保留外部插件条目。"""
     if behavior_id is None:
         ACTION_POOLS.unregister_source(CONFIG_TALK_SOURCE)
-        _synced_adv_maps.clear()
+        _synced_behaviors.clear()
         return
-    _synced_adv_maps.pop(behavior_id, None)
+    _synced_behaviors.pop(behavior_id, None)
     if (existing := ACTION_POOLS.get(behavior_id)) is not None:
         existing.unregister_source(CONFIG_TALK_SOURCE)
 
@@ -354,7 +241,7 @@ def _sync_single_behavior(
                 continue
             seen.add(cid)
             talk_cfg = config_talk[cid]
-            gates, weight = _decompose_config_talk(
+            gates, weight = decompose_config_talk(
                 int(talk_cfg.adv_id), ver_key, frozenset(premise_table[cid])
             )
             action_pool.register(
@@ -374,7 +261,7 @@ def _sync_single_behavior(
                 if ver_key > 0 and cid_list:
                     _register_bucket(int(ver_key), cid_list)
 
-    _synced_adv_maps[behavior_id] = adv_map
+    _synced_behaviors[behavior_id] = (adv_map, behavior_fingerprint(adv_map))
     return added
 
 
@@ -386,13 +273,18 @@ def register_config_talks() -> int:
 
 
 def _ensure_behavior_synced(behavior_id: str) -> None:
-    """以 O(1) 对象身份校验确保 behavior_id 的配置口上条目与当前 game_config 同步。"""
+    """在 O(buckets) 指纹校验内确保 behavior_id 的配置口上条目与当前 game_config 保持同步。"""
     adv_map = game_config.config_talk_data_by_chara_adv.get(behavior_id)
+    prev = _synced_behaviors.get(behavior_id)
     if adv_map is None:
-        if behavior_id in _synced_adv_maps:
+        if prev is not None:
             invalidate(behavior_id)
         return
-    if _synced_adv_maps.get(behavior_id) is adv_map:
+    if (
+        prev is not None
+        and prev[0] is adv_map
+        and prev[1] == behavior_fingerprint(adv_map)
+    ):
         return
     _sync_single_behavior(behavior_id, adv_map)
 

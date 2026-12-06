@@ -12,7 +12,6 @@ only() 照 game_config.load_talk 的做法换掉四张口上索引：按口上id
 from __future__ import annotations
 
 import contextlib
-import sys
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -55,15 +54,6 @@ def row(
     return talk
 
 
-def _invalidate_talk_pools() -> None:
-    """若口上池模块已载入，则使其配置同步缓存失效，不主动触发导入。"""
-    talk_pools = sys.modules.get(
-        "Script.Modules.gameplay_resolution.talk_pools"
-    )
-    if talk_pools is not None:
-        talk_pools.invalidate()
-
-
 @contextlib.contextmanager
 def only(*rows: config_def.Talk) -> Generator[None]:
     """
@@ -90,11 +80,7 @@ def only(*rows: config_def.Talk) -> Generator[None]:
             {talk.cid: set(talk.premise.split("&")) for talk in rows},
         ),
     )
-    try:
-        with contextlib.ExitStack() as stack:
-            for table, value in tables:
-                stack.enter_context(mock.patch.dict(table, value, clear=True))
-            _invalidate_talk_pools()
-            yield
-    finally:
-        _invalidate_talk_pools()
+    with contextlib.ExitStack() as stack:
+        for table, value in tables:
+            stack.enter_context(mock.patch.dict(table, value, clear=True))
+        yield

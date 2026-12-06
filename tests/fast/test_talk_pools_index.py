@@ -347,3 +347,37 @@ class TalkPoolsIndexTest(FastTestCase):
             )
             talk_pools.sample_talk(0, bid, {}, rng=random.Random(3))
             self.assertIn("plug_gated", [e.entry_id for e in pool_obj.entries])
+
+    def test_malformed_cvp_fixed_weight_deferred_to_matching_sample(
+        self,
+    ) -> None:
+        """非活跃角色的非法 CVP 固定权重不中断登记，仅当该行通过门控求权时才报 ValueError。"""
+        bid = constant.Behavior.CHAT
+        bad_other = talk_rows.row(
+            bid,
+            "他员异常权重",
+            premise="high_1&CVP_A1_Weight|0_E_oops",
+            adv_id=9999,
+            cid="bad_other",
+        )
+        ok_row = talk_rows.row(
+            bid, "正常通用", premise="high_1&sys_0", cid="ok_row"
+        )
+        with talk_rows.only(bad_other, ok_row):
+            self.assertEqual(talk_pools.register_config_talks(), 2)
+            text, tid = talk_pools.sample_talk(
+                0, bid, {}, rng=random.Random(1)
+            )[:2]
+            self.assertEqual((text, tid), ("正常通用", "ok_row"))
+
+        bad_active = talk_rows.row(
+            bid,
+            "活跃异常权重",
+            premise="high_1&CVP_A1_Weight|0_E_oops",
+            adv_id=8001,
+            cid="bad_active",
+        )
+        with talk_rows.only(bad_active):
+            self.assertEqual(talk_pools.register_config_talks(), 1)
+            with self.assertRaises(ValueError):
+                talk_pools.sample_talk(0, bid, {}, rng=random.Random(1))
