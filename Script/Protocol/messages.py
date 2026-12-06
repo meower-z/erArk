@@ -43,6 +43,7 @@ class ImageOp:
     """游戏逻辑发出的单图渲染指令，向界面显示一张图片。"""
 
     asset_id: str
+    tooltip: str = ""
 
 
 @dataclass(frozen=True, slots=True)

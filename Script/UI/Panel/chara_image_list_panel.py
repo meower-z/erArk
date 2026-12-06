@@ -51,10 +51,13 @@ class CharacterImageListDraw:
             text_draw.draw()
 
             # 绘制交互对象
-            if activity.target(0) != 0:
-                now_draw = CharacterImageButton(activity.target(0), self.width)
-                now_draw.draw()
-                self.return_list.append(now_draw.return_text)
+            target_id = activity.target(0)
+            if target_id != 0:
+                character_data = identity.of(target_id)
+                image_name = character_image.find_character_image_name(
+                    target_id
+                )
+                draw.ImageDraw(image_name, tooltip=character_data.name).draw()
 
             # H状态下，且玩家开启了腔内透视
             if (

@@ -119,7 +119,7 @@ class Renderer:
                 self._print_image_button(op)
                 key, label = "gui.image_cmd_render", op.asset_id
             case ImageOp():
-                self._image(op.asset_id)
+                self._image(op.asset_id, op.tooltip)
                 key, label = "gui.image_create", ""
             case ImageBatchOp():
                 for asset_id in op.asset_ids:
@@ -417,10 +417,19 @@ class Renderer:
         )
         self._schedule_hover_sync()
 
-    def _image(self, asset_id: str) -> None:
-        self._textbox.image_create(
-            "end", image=image_cache.image_data[asset_id]
-        )
+    def _image(self, asset_id: str, tooltip: str = "") -> None:
+        if asset_id not in image_cache.image_data:
+            return
+        tb = self._textbox
+        if tooltip:
+            start = tb.index("end-1c")
+            tb.image_create(start, image=image_cache.image_data[asset_id])
+            end = tb.index("end-1c")
+            tb.tag_add(TOOLTIP_TAG, start, end)
+            self._spans.add_tooltip(start, end, tooltip)
+            self._schedule_hover_sync()
+            return
+        tb.image_create("end", image=image_cache.image_data[asset_id])
 
     def _bar(self, op: BarOp) -> None:
         img = self._bars.get(op)
