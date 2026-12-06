@@ -1,7 +1,7 @@
 """
 场景运行态：门锁状态与单层持久化反向房间索引
 ============================================
-全局键 scene.closed（常量 CLOSED）存放已关门场景的门锁状态，形状为 {场景路径: 1 | 2}，默认值为 {}。
+全局键 scene.closed（常量 CLOSED）存放已关门场景的门锁状态，形状为 immutables.Map[str, int]（{场景路径: 1 | 2}），默认值为 EMPTY_DATA。
 全局键 scene.by_room（常量 BY_ROOM）存放地图领域自有的单层持久化反向房间索引（immutables.Map[str, tuple[int, ...]]），
 仅记录在岛活跃角色（玩家 0 与 GameState.characters 中的在编干员），空房间经 core.DELETE 删键。
 正向位置以 GameState.characters 与 activity.position 为规范源；反向索引由本模块 @core.on_commit 增量维护，
@@ -25,7 +25,7 @@ CLOSED = "scene.closed"
 BY_ROOM = "scene.by_room"
 """ 全局键：地图领域单层持久化反向房间索引（运行态派生，不落盘） """
 
-working.register(CLOSED, {})
+working.register(CLOSED, kernel_state.EMPTY_DATA)
 
 type _RoomMap = Mapping[str, tuple[int, ...]]
 type _Overlay = tuple[
@@ -124,9 +124,9 @@ def _closed(game: core.GameState | None) -> Mapping[str, int]:
     return cast(Mapping[str, int], working.get(None, CLOSED, game))
 
 
-def closed(game: core.GameState | None = None) -> dict[str, int]:
-    """返回已关门场景到门锁状态的映射副本（game 缺省读当前缓冲区）"""
-    return dict(_closed(game))
+def closed(game: core.GameState | None = None) -> Mapping[str, int]:
+    """返回已关门场景到门锁状态的只读持久化映射（game 缺省读当前缓冲区）"""
+    return _closed(game)
 
 
 def close_flag(path: str, game: core.GameState | None = None) -> int:
@@ -144,10 +144,13 @@ def set_close_flag(path: str, value: int) -> None:
     stored = _closed(None)
     if stored.get(path, 0) == value:
         return
-    table = {k: v for k, v in stored.items() if k != path}
-    if value:
-        table[path] = value
-    working.put(None, CLOSED, table)
+    base = cast(Mapping[str, core.JSON], stored)
+    updated = (
+        kernel_state.map_set(base, path, value)
+        if value
+        else kernel_state.map_delete(base, path)
+    )
+    working.put(None, CLOSED, updated)
 
 
 def room_of(cid: int, game: core.GameState | None = None) -> str | None:
@@ -366,11 +369,23 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
             if flag and path in constant.scene_data:
                 set_close_flag(path, flag)
     foreign = "\\" if os.sep == "/" else "/"
-    stored = dict(_closed(None))
-    kept = {}
+    stored = _closed(None)
+    batch: kernel_state.MapBatch | None = None
     for path, flag in stored.items():
         local = path.replace(foreign, os.sep)
-        if local in constant.scene_data:
-            kept[local] = flag
-    if kept != stored:
-        working.put(None, CLOSED, kept)
+        if local not in constant.scene_data:
+            if batch is None:
+                batch = kernel_state.MapBatch(
+                    cast(Mapping[str, core.JSON], stored)
+                )
+            batch.pop(path, None)
+        elif local != path:
+            if batch is None:
+                batch = kernel_state.MapBatch(
+                    cast(Mapping[str, core.JSON], stored)
+                )
+            batch.pop(path, None)
+            if local not in stored:
+                batch[local] = flag
+    if batch is not None:
+        working.put(None, CLOSED, batch.finish())

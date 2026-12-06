@@ -58,7 +58,7 @@ class SceneStateSaveTest(SlowTestCase):
             saved = json.load(f)
         self.assertEqual(saved["data"][scene_state.CLOSED], {self.room: 1})
         self._load()
-        self.assertEqual(scene_state.closed(), {self.room: 1})
+        self.assertEqual(dict(scene_state.closed()), {self.room: 1})
         self.assertIn(0, scene_state.occupants(self.room))
 
     def test_v22_save_adopts_flags(self) -> None:
@@ -83,4 +83,4 @@ class SceneStateSaveTest(SlowTestCase):
         cache = legacy_save.old("Cache", scene_data=scenes)
         legacy_save.to_legacy(SLOT, cache, version=22)
         self._load()
-        self.assertEqual(scene_state.closed(), {self.room: 1})
+        self.assertEqual(dict(scene_state.closed()), {self.room: 1})
