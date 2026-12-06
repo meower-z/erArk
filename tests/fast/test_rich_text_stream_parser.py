@@ -3,13 +3,15 @@
 ==============================================
 覆盖 Issue #1076 的核心解析与绘制契约：
 - IncrementalRichTextParser：任意分块切分不变性、非法尖括号与非注册标签零阻塞立即可见、重扫恢复与 finish 刷出。
-- DrawOutput：流式富文本通过叙事通道 era_print 渲染、前置回调时机、前导空白与纯标签回退、待定字面文本先于中断提示刷出。
+- DrawOutput：流式富文本通过 narrative_hooks.stream_story 渲染、前导空白与纯标签回退、待定字面文本先于中断提示刷出。
 """
 
 from collections.abc import Iterable
 from unittest import mock
 
-from Script.Core import io_init, rich_text
+from Script.Core import rich_text
+from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.UI.Panel import chat_ai_panel
 from tests.fast.base import FastTestCase
 
@@ -99,83 +101,77 @@ class IncrementalRichTextParserTest(FastTestCase):
 
 
 class DrawOutputStreamingRichTextTest(FastTestCase):
-    """DrawOutput 实时富文本渲染、前置回调顺序与 finish 语义测试。"""
+    """DrawOutput 实时富文本流式预览、前导空白缓冲与 finish 语义测试。"""
 
-    def _capture_prints(self) -> list[tuple[str, object]]:
-        """拦截 io_init.era_print 并返回记录调用序列的事件列表。"""
-        events: list[tuple[str, object]] = []
-
-        def record_print(
-            text: str,
-            style: str | tuple[str, ...] = "standard",
-            tooltip: str = "",
-        ) -> None:
-            events.append(("print", (text, style)))
-
-        self.enterContext(mock.patch.object(io_init, "era_print", record_print))
-        return events
-
-    def test_prefix_hook_ordering_and_leading_whitespace_buffer(self) -> None:
-        """验证纯标签与前导空白不提前触发前缀钩子，首个可见片段先触发钩子再输出空白与带样式正文。"""
-        events = self._capture_prints()
-        out = chat_ai_panel.DrawOutput(
-            base_style="standard",
-            on_first_output=lambda: events.append(("prefix", None)),
+    def _capture_previews(self) -> list[StoryPayload]:
+        """拦截 narrative_hooks 实时预览与闭合回调并返回记录预览载荷的列表。"""
+        previews: list[StoryPayload] = []
+        self.enterContext(
+            mock.patch.object(narrative_hooks, "_previews", [previews.append])
         )
-        out.show("<bold>")
-        out.show("  \n")
-        self.assertEqual(
-            (out.emitted, out.streamed, events), (False, False, [])
-        )
+        self.enterContext(mock.patch.object(narrative_hooks, "_stories", []))
+        return previews
 
-        out.show("正文</bold>")
-        self.assertTrue(out.emitted and out.streamed)
-        self.assertTrue(out.finish())
+    def test_leading_whitespace_buffer_and_styled_runs(self) -> None:
+        """验证纯标签与前导空白不提前触发预览，首个可见片段补前导换行并附带暂存空白与带样式正文。"""
+        previews = self._capture_previews()
+        with narrative_hooks.story_group():
+            out = chat_ai_panel.DrawOutput(base_style="standard")
+            out.show("<bold>")
+            out.show("  \n")
+            self.assertEqual((out.streamed, previews), (False, []))
+
+            out.show("正文</bold>")
+            self.assertTrue(out.streamed)
+            self.assertTrue(out.finish())
         self.assertEqual(
-            events,
+            previews,
             [
-                ("prefix", None),
-                ("print", ("  \n", "standard_bold")),
-                ("print", ("正文", "standard_bold")),
-                ("print", (" \n", "standard")),
+                StoryPayload(
+                    story=(
+                        Text("\n"),
+                        Text("  \n", "standard_bold"),
+                        Text("正文", "standard_bold"),
+                    )
+                ),
+                StoryPayload(story=(Text(" \n"),)),
             ],
         )
 
     def test_finish_flushes_pending_literal_before_interruption(self) -> None:
-        """验证 finish 先刷出待定标签前缀字面文本，再输出纯文本中断提示与间隔。"""
-        events = self._capture_prints()
-        out = chat_ai_panel.DrawOutput(
-            base_style="standard",
-            on_first_output=lambda: events.append(("prefix", None)),
-        )
-        out.show("  ")
-        out.show("<re")
-        self.assertFalse(out.emitted)
-        self.assertTrue(out.finish("\n(流式生成中断)"))
-        self.assertTrue(out.emitted and out.streamed)
+        """验证 finish 先刷出待定标签前缀字面文本，再发出 notice 中断提示与间隔。"""
+        previews = self._capture_previews()
+        with narrative_hooks.story_group():
+            out = chat_ai_panel.DrawOutput(base_style="standard")
+            out.show("  ")
+            out.show("<re")
+            self.assertFalse(out.streamed)
+            self.assertTrue(out.finish("\n(流式生成中断)"))
+            self.assertTrue(out.streamed)
         self.assertEqual(
-            events,
+            previews,
             [
-                ("prefix", None),
-                ("print", ("  ", "standard")),
-                ("print", ("<re", "standard")),
-                ("print", ("\n(流式生成中断)", "standard")),
-                ("print", (" \n", "standard")),
+                StoryPayload(
+                    story=(
+                        Text("\n"),
+                        Text("  ", "standard"),
+                        Text("<re", "standard"),
+                    )
+                ),
+                StoryPayload(
+                    notice=(Text("\n(流式生成中断)"),),
+                    story=(Text(" \n"),),
+                ),
             ],
         )
 
-    def test_tag_only_stream_returns_false_and_preserves_pending_hook(
-        self,
-    ) -> None:
-        """验证仅含已注册标签与空白的流式输出不触发前置回调且 finish 返回 False。"""
-        events = self._capture_prints()
-        out = chat_ai_panel.DrawOutput(
-            on_first_output=lambda: events.append(("prefix", None))
-        )
-        out.show("<red>")
-        out.show("   \n")
-        out.show("</red>")
-        self.assertFalse(out.finish())
-        self.assertEqual(
-            (out.emitted, out.streamed, events), (False, False, [])
-        )
+    def test_tag_only_stream_returns_false_without_preview(self) -> None:
+        """验证仅含已注册标签与空白的流式输出不产生预览且 finish 返回 False。"""
+        previews = self._capture_previews()
+        with narrative_hooks.story_group():
+            out = chat_ai_panel.DrawOutput()
+            out.show("<red>")
+            out.show("   \n")
+            out.show("</red>")
+            self.assertFalse(out.finish())
+            self.assertEqual((out.streamed, previews), (False, []))

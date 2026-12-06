@@ -159,8 +159,8 @@ class OutputChannelWiringTest(FastTestCase):
 
     def test_narrative_inside_panel_goes_to_narrative_channel(self) -> None:
         """
-        验证面板内发出的图片与文本AI对话落入 NarrativeChunk，
-        提示、分隔线、富文本口上与补齐提示落入 StoryPacket，数值变化与结算落入 SummaryPacket。
+        验证面板内发出的图片落入 NarrativeChunk，
+        提示、分隔线、富文本口上、补齐提示与文本AI流式预览落入 StoryPacket，数值变化与结算落入 SummaryPacket。
         验证叙事钩子抛出 BaseException 子类 Interrupt 后，外层面板继续绘制的标题与按钮仍留在 PanelChunk。
         验证面板运行前后的普通文本均落入 NarrativeChunk。
         """
@@ -179,7 +179,8 @@ class OutputChannelWiringTest(FastTestCase):
             ui_hooks.emit_image("scene picture")
             settle_hooks.emit_settle_text("settle in panel")
             narrative_callbacks.publish_filled("filled notice")
-            chat_ai_panel.DrawOutput().show("ai line")
+            with narrative_hooks.story_group():
+                chat_ai_panel.DrawOutput().show("ai line")
             with self.assertRaises(Interrupt):
                 ui_hooks.emit_image("boom")
             _menu("still")
@@ -192,7 +193,6 @@ class OutputChannelWiringTest(FastTestCase):
         channels = self._channels()
         narrative = (
             "scene picture",
-            "ai line",
             "before",
             "after",
         )
@@ -205,6 +205,7 @@ class OutputChannelWiringTest(FastTestCase):
             "~" * normal_config.config_normal.text_width,
             "talk line",
             "filled notice",
+            "ai line",
         ):
             self.assertEqual(channels[key], "StoryPacket", key)
         for key in ("open header", "[open]", "still header", "[still]"):
@@ -212,7 +213,7 @@ class OutputChannelWiringTest(FastTestCase):
 
     def test_direct_ai_chat_reply_goes_to_narrative_channel(self) -> None:
         """
-        验证直接对话界面 direct_chat_with_ai 作为已登记面板运行时，AI 回复文本落入 NarrativeChunk。
+        验证直接对话界面 direct_chat_with_ai 作为已登记面板运行时，AI 回复文本落入 StoryPacket。
         验证同一界面内的 [返回] 按钮保持在 PanelChunk。
         """
         settings = SimpleNamespace(ai_chat_setting={14: 0})
@@ -240,7 +241,7 @@ class OutputChannelWiringTest(FastTestCase):
         channels = self._channels()
         replies = [key for key in channels if key.endswith("ai reply")]
         self.assertEqual(len(replies), 1)
-        self.assertEqual(channels[replies[0]], "NarrativeChunk")
+        self.assertEqual(channels[replies[0]], "StoryPacket")
         self.assertEqual(channels["[返回]"], "PanelChunk")
 
     def test_registered_panel_draws_on_panel_channel(self) -> None:

@@ -18,12 +18,17 @@ from Script.Protocol import (
     RenderChunk,
     ScriptedUiPort,
     StoryPacket,
+    StoryPreview,
     SummaryPacket,
     TextOp,
     default_first_option,
 )
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import chat_ai_service, working
+from Script.Modules.gameplay_resolution import (
+    chat_ai_service,
+    narrative_hooks,
+    working,
+)
 from Script.Modules.save_load import index
 from Script.Modules.tk_ui import orders
 from Script.Settle import past_day_settle, sleep_settle
@@ -117,7 +122,8 @@ class ProgressShownBeforeWork(FastTestCase):
                     op.text
                     for event in self.port.events
                     if isinstance(
-                        event, (RenderChunk, StoryPacket, SummaryPacket)
+                        event,
+                        (RenderChunk, StoryPacket, StoryPreview, SummaryPacket),
                     )
                     for op in event.ops
                     if isinstance(op, TextOp)
@@ -157,17 +163,18 @@ class ProgressShownBeforeWork(FastTestCase):
                 handle_chat_ai, "get_key_type", return_value="KEY"
             )
         )
-        shown = self.shown_at(
-            handle_chat_ai,
-            "text_ai",
-            lambda: handle_chat_ai.judge_use_text_ai(
-                0,
-                "",
-                "",
-                chat_ai_panel.DrawOutput(),
-                settle=chat_ai_service.choose,
-            ),
-        )
+
+        def run_text_ai() -> str:
+            with narrative_hooks.story_group():
+                return handle_chat_ai.judge_use_text_ai(
+                    0,
+                    "",
+                    "",
+                    chat_ai_panel.DrawOutput(),
+                    settle=chat_ai_service.choose,
+                )
+
+        shown = self.shown_at(handle_chat_ai, "text_ai", run_text_ai)
         self.assertIn("正在调用test-model", shown)
 
     def test_new_day_settle(self) -> None:

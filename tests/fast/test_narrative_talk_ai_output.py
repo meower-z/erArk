@@ -1,8 +1,7 @@
 """
 叙事片段即时输出、空口上折叠与分类回归测试
 ==========================================
-- EmitNarrativePiecesTest：验证 narrative_callbacks.emit_narrative_pieces 在叙事通道输出文本与图片指令。
-- DrawOutputTest：验证 DrawOutput 首次输出钩子、基础样式与 streamed/emitted 状态迁移。
+- DrawOutputTest：验证 DrawOutput 通过 stream_story 发出提示段、正文段、中断段与间距控制。
 - ProcessStreamResponseTest：验证非直接对话流式路径的反斜杠保留、空格保留、空流回退与中断处理。
 - EmptyTalkStoryTest：验证展开后为空的口上不追加孤立换行，纯提示连续合并且无提示时不发空包。
 - ReadingAndOfficialClassificationTest：验证读书常规摘要与读完提示分流，以及公务事件跳过卡正文归入剧情段。
@@ -25,17 +24,14 @@ from Script.Modules.gameplay_resolution import (
 )
 from Script.Modules.tk_ui import narrative_callbacks
 from Script.Protocol import (
-    ImageOp,
-    NarrativeChunk,
     NarrativeOp,
     ScriptedUiPort,
     StoryPacket,
     TextOp,
     default_first_option,
 )
-from Script.Protocol.narrative_payloads import Image, RichText, Text
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default
-from Script.UI.Moudle import draw
 from Script.UI.Panel import chat_ai_panel
 from tests.fast.base import FastTestCase
 from tests.fast.pager_rig import Rig
@@ -87,96 +83,64 @@ class RecordingOutput:
             self.flush()
 
 
-class EmitNarrativePiecesTest(FastTestCase):
-    """narrative_callbacks.emit_narrative_pieces 通道与渲染指令测试。"""
-
-    def test_emits_text_and_image_ops_in_narrative_channel(self) -> None:
-        """验证在 panel 通道中调用 emit_narrative_pieces 仍通过叙事通道发出 TextOp 与 ImageOp。"""
-        port = ScriptedUiPort(default_first_option(), session_id="s")
-        self.enterContext(mock.patch.object(io_init, "_port", port))
-        pieces = (
-            Text("抬头\n", style="gold_enrod"),
-            Image("logo.png"),
-            RichText("正<bold>文</bold>", base_style="阿米娅"),
-        )
-        with io_init.channel("panel"):
-            narrative_callbacks.emit_narrative_pieces(pieces)
-        port.flush()
-        self.assertEqual([type(ev) for ev in port.events], [NarrativeChunk])
-        chunk = port.events[0]
-        assert isinstance(chunk, NarrativeChunk)
-        self.assertEqual(chunk.ops[0], TextOp("抬头\n", ("gold_enrod",)))
-        self.assertEqual(chunk.ops[1], ImageOp("logo.png"))
-        self.assertIn(TextOp("正", ("阿米娅",)), chunk.ops[2:])
-
-
 class DrawOutputTest(FastTestCase):
-    """chat_ai_panel.DrawOutput 首次输出回调、样式与状态标记测试。"""
+    """chat_ai_panel.DrawOutput 经 stream_story 输出提示、正文、样式与中断段的测试。"""
 
-    def test_first_output_gate_style_and_flags(self) -> None:
-        """验证 on_first_output 仅在首次输出前触发一次，full_width 保持 standard 且不置 streamed。"""
-        log: list[tuple[str, object]] = []
-
-        def record_draw(self_draw: draw.NormalDraw) -> None:
-            log.append(
-                ("draw", (self_draw.text, self_draw.style, self_draw.width))
-            )
-
-        def record_print(
-            text: str,
-            style: str | tuple[str, ...] = "standard",
-            tooltip: str = "",
-        ) -> None:
-            log.append(("print", (text, style)))
-
+    def test_hint_spacing_style_and_interruption_segments(self) -> None:
+        """验证有提示时不补前导换行、无提示时补前导换行，且中断提示落入 notice 分段。"""
+        previews: list[StoryPayload] = []
         self.enterContext(
-            mock.patch.object(draw.NormalDraw, "draw", record_draw)
+            mock.patch.object(narrative_hooks, "_previews", [previews.append])
         )
-        self.enterContext(mock.patch.object(io_init, "era_print", record_print))
-        out = chat_ai_panel.DrawOutput(
-            base_style="阿米娅",
-            on_first_output=lambda: log.append(("prefix", None)),
-        )
-        self.assertFalse(out.emitted)
-        self.assertFalse(out.streamed)
-        out.show("提示", full_width=True)
-        self.assertTrue(out.emitted)
-        self.assertFalse(out.streamed)
-        out.show("流式块")
-        self.assertTrue(out.emitted)
-        self.assertTrue(out.streamed)
-        self.assertTrue(out.finish())
+        self.enterContext(mock.patch.object(narrative_hooks, "_stories", []))
+        with narrative_hooks.story_group():
+            out = chat_ai_panel.DrawOutput(base_style="阿米娅")
+            self.assertFalse(out.streamed)
+            out.show("", full_width=True)
+            out.show("提示", full_width=True)
+            self.assertFalse(out.streamed)
+            out.show("流式块")
+            self.assertTrue(out.streamed)
+            self.assertTrue(out.finish("\n(流式生成中断)"))
         self.assertEqual(
-            log,
+            previews,
             [
-                ("prefix", None),
-                ("draw", ("提示", "standard", chat_ai_panel.window_width)),
-                ("print", ("流式块", "阿米娅")),
-                ("print", (" \n", "standard")),
+                StoryPayload(notice=(Text("提示", use_text_width=True),)),
+                StoryPayload(story=(Text("流式块", "阿米娅"),)),
+                StoryPayload(
+                    notice=(Text("\n(流式生成中断)"),),
+                    story=(Text(" \n"),),
+                ),
             ],
         )
 
-    def test_finish_without_visible_body_leaves_prefix_pending(self) -> None:
-        """验证未输出可见正文时调用 finish 不触发 on_first_output 且返回 False。"""
-        fired: list[str] = []
+        previews.clear()
+        with narrative_hooks.story_group():
+            out2 = chat_ai_panel.DrawOutput(base_style="阿米娅")
+            out2.show("无提示首块")
+            self.assertTrue(out2.finish())
+        self.assertEqual(
+            previews,
+            [
+                StoryPayload(story=(Text("\n"), Text("无提示首块", "阿米娅"))),
+                StoryPayload(story=(Text(" \n"),)),
+            ],
+        )
+
+    def test_finish_without_visible_body_emits_nothing(self) -> None:
+        """验证未输出可见正文时调用 finish 不触发 stream_story 且幂等返回 False。"""
+        previews: list[StoryPayload] = []
         self.enterContext(
-            mock.patch.object(
-                io_init,
-                "era_print",
-                lambda text, style="standard", tooltip="": fired.append(
-                    f"print:{text}"
-                ),
-            )
+            mock.patch.object(narrative_hooks, "_previews", [previews.append])
         )
-        out = chat_ai_panel.DrawOutput(
-            on_first_output=lambda: fired.append("prefix")
-        )
-        out.show("<bold>   </bold>")
-        self.assertFalse(out.finish("\n(流式生成中断)"))
-        self.assertFalse(out.finish())
-        self.assertFalse(out.emitted)
-        self.assertFalse(out.streamed)
-        self.assertEqual(fired, [])
+        self.enterContext(mock.patch.object(narrative_hooks, "_stories", []))
+        with narrative_hooks.story_group():
+            out = chat_ai_panel.DrawOutput()
+            out.show("<bold>   </bold>")
+            self.assertFalse(out.finish("\n(流式生成中断)"))
+            self.assertFalse(out.finish())
+            self.assertFalse(out.streamed)
+        self.assertEqual(previews, [])
 
 
 class ProcessStreamResponseTest(FastTestCase):
@@ -223,27 +187,24 @@ class ProcessStreamResponseTest(FastTestCase):
         )
 
     def test_empty_and_whitespace_only_stream_returns_empty(self) -> None:
-        """验证空流与纯空白流经 DrawOutput 处理时不发射任何文本且返回空字符串以便回退原文。"""
-        printed: list[str] = []
-
-        def record_print(
-            text: str,
-            style: str | tuple[str, ...] = "standard",
-            tooltip: str = "",
-        ) -> None:
-            printed.append(text)
-
+        """验证空流与纯空白流经 DrawOutput 处理时不发射任何预览且返回空字符串以便回退原文。"""
+        previews: list[StoryPayload] = []
         for chunks in ([], [None, ""], ["   ", "\n"]):
             with self.subTest(chunks=chunks):
-                printed.clear()
-                with mock.patch.object(io_init, "era_print", record_print):
+                previews.clear()
+                with (
+                    mock.patch.object(
+                        narrative_hooks, "_previews", [previews.append]
+                    ),
+                    mock.patch.object(narrative_hooks, "_stories", []),
+                    narrative_hooks.story_group(),
+                ):
                     out = chat_ai_panel.DrawOutput()
                     result = handle_chat_ai.process_stream_response(
                         chunks, False, lambda c: c, out
                     )
                 self.assertEqual(result, "")
-                self.assertEqual(printed, [])
-                self.assertFalse(out.emitted)
+                self.assertEqual(previews, [])
                 self.assertFalse(out.streamed)
 
     def test_exception_before_visible_token_returns_empty(self) -> None:
@@ -253,19 +214,18 @@ class ProcessStreamResponseTest(FastTestCase):
             yield "   "
             raise RuntimeError("boom")
 
-        printed: list[str] = []
-        with mock.patch.object(
-            io_init,
-            "era_print",
-            lambda text, style="standard", tooltip="": printed.append(text),
+        previews: list[StoryPayload] = []
+        with (
+            mock.patch.object(narrative_hooks, "_previews", [previews.append]),
+            mock.patch.object(narrative_hooks, "_stories", []),
+            narrative_hooks.story_group(),
         ):
             out = chat_ai_panel.DrawOutput()
             result = handle_chat_ai.process_stream_response(
                 broken(), False, lambda c: c, out
             )
         self.assertEqual(result, "")
-        self.assertEqual(printed, [])
-        self.assertFalse(out.emitted)
+        self.assertEqual(previews, [])
         self.assertFalse(out.streamed)
 
     def test_mid_stream_exception_shows_interrupted_notice(self) -> None:

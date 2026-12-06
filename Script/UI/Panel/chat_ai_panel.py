@@ -6,13 +6,17 @@
 直接对话完成后的动作选择委托给 chat_ai_service.choose。
 """
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from types import FunctionType
 
 from Script.Config import normal_config
 from Script.Core import constant, flow_handle, get_text, io_init, rich_text
 from Script.Design import handle_chat_ai, handle_premise
-from Script.Modules.gameplay_resolution import chat_ai_service
+from Script.Modules.gameplay_resolution import (
+    chat_ai_service,
+    narrative_hooks,
+)
+from Script.Protocol.narrative_payloads import Piece, StoryPayload, Text
 from Script.UI.Moudle import draw, panel, view
 
 _: FunctionType = get_text._
@@ -26,54 +30,34 @@ window_width: int = normal_config.config_normal.text_width
 
 
 class DrawOutput:
-    """ChatAiOutput 的 Tk 绘制与刷新实现。"""
+    """ChatAiOutput 的结构化实时预览输出与刷新实现。"""
 
-    def __init__(
-        self,
-        *,
-        base_style: str = "standard",
-        on_first_output: Callable[[], None] | None = None,
-    ) -> None:
+    def __init__(self, *, base_style: str = "standard") -> None:
         """
         初始化文本生成AI输出对象。
         Keyword arguments:
-        base_style -- str，流式正文绘制使用的基础样式名，默认为 "standard"
-        on_first_output -- Callable[[], None] | None，首次输出前调用一次的前置回调，默认为 None
+        base_style -- str，流式正文解析使用的基础样式名，默认为 "standard"
         Return arguments:
         None -- 无返回值
         """
-        self._base_style = base_style
-        self._on_first_output = on_first_output
         self._parser = rich_text.IncrementalRichTextParser(base_style)
         self._pending_leading_ws: list[tuple[str, rich_text.RichStyle]] = []
+        self._after_hint: bool = False
         self._finished: bool = False
-        self.emitted: bool = False
         self.streamed: bool = False
-
-    def _before_first_output(self) -> None:
-        """
-        在首次输出前触发并清空前置回调，确保同一实例至多执行一次。
-        Return arguments:
-        None -- 无返回值
-        """
-        if self.emitted:
-            return
-        self.emitted = True
-        callback = self._on_first_output
-        self._on_first_output = None
-        if callback is not None:
-            callback()
 
     def _emit_body_runs(
         self, runs: list[tuple[str, rich_text.RichStyle]]
     ) -> None:
         """
-        将增量解析出的正文样式片段发往叙事通道；在首个可见正文前暂存纯空白，并在首次提交前触发前置回调。
+        将增量解析出的正文样式片段经 narrative_hooks.stream_story 实时发出；
+        在首个可见正文前暂存纯空白，并在上一项非调用提示时补一个前导换行。
         Keyword arguments:
         runs -- list[tuple[str, rich_text.RichStyle]]，待输出的 (文本, 样式) 片段列表
         Return arguments:
         None -- 无返回值
         """
+        pieces: list[Piece] = []
         for text, style in runs:
             if not text:
                 continue
@@ -81,39 +65,40 @@ class DrawOutput:
                 if not text.strip():
                     self._pending_leading_ws.append((text, style))
                     continue
-                self._before_first_output()
                 self.streamed = True
+                if not self._after_hint:
+                    pieces.append(Text("\n"))
                 for ws_text, ws_style in self._pending_leading_ws:
-                    io_init.era_print(ws_text, ws_style)
+                    pieces.append(Text(ws_text, ws_style))
                 self._pending_leading_ws.clear()
-            io_init.era_print(text, style)
+            pieces.append(Text(text, style))
+        if pieces:
+            narrative_hooks.stream_story(StoryPayload(story=tuple(pieces)))
 
-    @io_init.channel("narrative")
     def show(self, text: str, *, full_width: bool = False) -> None:
         """
-        在 io_init.channel("narrative") 叙事输出作用域内输出提示或增量解析并渲染流式富文本正文。
+        通过 narrative_hooks.stream_story 发出调用提示段或增量解析后的流式富文本正文段。
         Keyword arguments:
         text -- str，要显示的文本
-        full_width -- bool，为真时按 window_width 以 NormalDraw 立即输出调用提示，默认为 False
+        full_width -- bool，为真时按配置的文本宽度作为提示段立即发出，默认为 False
         Return arguments:
         None -- 无返回值
         """
         if full_width:
-            self._before_first_output()
-            now_draw = draw.NormalDraw()
-            now_draw.text = text
-            now_draw.width = window_width
-            now_draw.draw()
+            if text:
+                self._after_hint = True
+                narrative_hooks.stream_story(
+                    StoryPayload(notice=(Text(text, use_text_width=True),))
+                )
             return
         self._emit_body_runs(self._parser.feed(text))
 
-    @io_init.channel("narrative")
     def finish(self, interruption: str = "") -> bool:
         """
-        在 io_init.channel("narrative") 叙事输出作用域内结束流式输出。
-        先刷出解析器中残留的未闭合标签字面文本；若已有可见正文，再输出可选中断提示与 " \n" 间隔。
+        结束流式输出。先刷出解析器中残留的未闭合标签字面文本；
+        若已有可见正文，再将可选中断提示作为提示段发出并追加剧情段 " \n" 间隔。
         Keyword arguments:
-        interruption -- str，流式异常中断时追加的纯文本提示，默认为空字符串
+        interruption -- str，流式异常中断时追加的提示文本，默认为空字符串
         Return arguments:
         bool -- 本次流式输出是否已提交可见正文
         """
@@ -125,8 +110,14 @@ class DrawOutput:
             self._pending_leading_ws.clear()
             return False
         if interruption:
-            io_init.era_print(interruption, self._base_style)
-        io_init.era_print(" \n", "standard")
+            narrative_hooks.stream_story(
+                StoryPayload(
+                    notice=(Text(interruption),),
+                    story=(Text(" \n"),),
+                )
+            )
+        else:
+            narrative_hooks.stream_story(StoryPayload(story=(Text(" \n"),)))
         return True
 
     def flush(self) -> None:
@@ -151,8 +142,7 @@ class DrawOutput:
 def direct_chat_with_ai() -> str:
     """
     绘制与AI进行直接对话界面，接收玩家输入的动作文本并调用文本AI。
-    界面本身留在当前面板输出作用域内。
-    界面中的 AI 回复文本在 io_init.channel("narrative") 叙事输出作用域内绘制。
+    界面本身留在当前面板输出作用域内，AI 预览与回复文本在 narrative_hooks.story_group 内发布。
     模型调用完成后由 chat_ai_service.choose 选择玩家动作且不返回。
     提前返回或功能未开启时等待点击返回按钮并返回回复文本。
     Return arguments:
@@ -182,21 +172,24 @@ def direct_chat_with_ai() -> str:
                 return ""
             character_id = 0
             behavior_id = "ai_chat_instruct"
-            reply_text = handle_chat_ai.judge_use_text_ai(
-                character_id,
-                behavior_id,
-                user_input,
-                DrawOutput(),
-                settle=chat_ai_service.choose,
-            )
-            if normal_config.ai_setting.ai_chat_setting[14] != 1:
-                reply_text = reply_text.replace("\\n", "\n")
-                reply_text = reply_text.replace("text:", "")
-                reply_draw = draw.NormalDraw()
-                reply_draw.text = _("\nAI回复：\n") + reply_text + _("\n")
-                reply_draw.width = window_width
-                with io_init.channel("narrative"):
-                    reply_draw.draw()
+            with narrative_hooks.story_group():
+                reply_text = handle_chat_ai.judge_use_text_ai(
+                    character_id,
+                    behavior_id,
+                    user_input,
+                    DrawOutput(),
+                    settle=chat_ai_service.choose,
+                )
+                if normal_config.ai_setting.ai_chat_setting[14] != 1:
+                    reply_text = reply_text.replace("\\n", "\n")
+                    reply_text = reply_text.replace("text:", "")
+                    rendered = _("\nAI回复：\n") + reply_text + _("\n")
+                    if rendered:
+                        narrative_hooks.emit_story(
+                            StoryPayload(
+                                story=(Text(rendered, use_text_width=True),)
+                            )
+                        )
         line_feed.draw()
         line_feed.draw()
         back_draw = draw.CenterButton(_("[返回]"), _("返回"), window_width)

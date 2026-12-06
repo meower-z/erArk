@@ -320,29 +320,23 @@ def handle_talk_draw(
     behavior_id: str | None = None,
 ) -> None:
     """
-    把二段行为提示与口上剧情装入同一剧情载荷发出，两段都为空时不发出
+    在 narrative_hooks.story_group 内发出二段行为提示与口上剧情，空分组不发出任何载荷。
     Keyword arguments:
     character_id -- 角色id；talk_text -- 口上文本；now_talk_id -- 当前口上id
     second_behavior_id -- 二段行为id，有提示时放入提示段；common_behavior_id -- 纸娃娃地文行为ID
     behavior_id -- 抽样口上池使用的行为ID，无配置口上id且非纸娃娃地文时优先使用
     """
-    notice = second_behavior_notice(character_id, second_behavior_id)
-    story = talk_story(
-        character_id,
-        talk_text,
-        now_talk_id,
-        second_behavior_id,
-        common_behavior_id,
-        behavior_id,
-        notice=notice,
-    )
-    if story is None:
-        return
-    if notice is not None or story:
-        narrative_hooks.emit_story(
-            StoryPayload(
-                notice=() if notice is None else (notice,), story=story
-            )
+    with narrative_hooks.story_group():
+        notice = second_behavior_notice(character_id, second_behavior_id)
+        if notice is not None:
+            narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
+        talk_story(
+            character_id,
+            talk_text,
+            now_talk_id,
+            second_behavior_id,
+            common_behavior_id,
+            behavior_id,
         )
 
 
@@ -353,96 +347,83 @@ def talk_story(
     second_behavior_id: str = "",
     common_behavior_id: str | None = None,
     behavior_id: str | None = None,
-    *,
-    notice: Piece | None = None,
-) -> tuple[Piece, ...] | None:
+) -> None:
     """
-    生成口上的剧情段：玩家读书时的书籍摘录、行内图片、一次换行与口上富文本，被跳过时只含已取摘录；
-    若文本AI回调已自行即时输出，则返回 None。
+    向当前叙事分组发出玩家读书时的书籍摘录、行内图片与经文本AI处理后的口上正文；
+    被显示设置跳过时只发出已取摘录。
     Keyword arguments:
     character_id -- 角色id；talk_text -- 口上文本；now_talk_id -- 当前口上id
     second_behavior_id -- 二段行为id，无显式行为id与配置口上id时作回退
     common_behavior_id -- 纸娃娃地文的行为ID；behavior_id -- 抽样行为ID
-    notice -- 可选二段行为提示片段，供文本AI即时输出前刷出
-    Return arguments: tuple[Piece, ...] | None -- 按显示顺序排列的剧情段片段，已即时输出时返回 None
+    Return arguments: None -- 无返回值
     """
-    story: list[Piece] = []
-    if talk_text != "":
-        # 更新行为id和特殊口上标志
-        unusual_talk_flag = 0
-        if now_talk_id and now_talk_id in game_config.config_talk:
-            now_behavior_id = game_config.config_talk[now_talk_id].behavior_id
-            unusual_talk_flag = game_config.config_talk[now_talk_id].adv_id
-        elif common_behavior_id is not None:
-            now_behavior_id = common_behavior_id
-        elif behavior_id is not None:
-            now_behavior_id = behavior_id
-        else:
-            now_behavior_id = (
-                second_behavior_id
-                or activity.behavior(character_id).behavior_id
-            )
-        # 玩家读书时额外绘制当前书籍的内容节选
-        if character_id == 0 and now_behavior_id == constant.Behavior.READ_BOOK:
-            excerpt = library_service.book_excerpt(
-                activity.behavior(character_id).book_id
-            )
-            if excerpt is not None:
-                story.append(Text(f"\n……{excerpt}……\n"))
-        # 检测是否需要跳过
-        not_draw_flag = check_not_draw_talk(
-            character_id, now_behavior_id, unusual_talk_flag
+    if talk_text == "":
+        return
+    unusual_talk_flag = 0
+    if now_talk_id and now_talk_id in game_config.config_talk:
+        now_behavior_id = game_config.config_talk[now_talk_id].behavior_id
+        unusual_talk_flag = game_config.config_talk[now_talk_id].adv_id
+    elif common_behavior_id is not None:
+        now_behavior_id = common_behavior_id
+    elif behavior_id is not None:
+        now_behavior_id = behavior_id
+    else:
+        now_behavior_id = (
+            second_behavior_id or activity.behavior(character_id).behavior_id
         )
-        if not_draw_flag:
-            return tuple(story)
-        # 检测并绘制图片
-        talk_text, images = talk_image.split_images(talk_text)
-        story.extend(images)
-        # 获取最终输出文本
-        raw_talk_text = code_text_to_draw_text(
-            talk_text, character_id, common_behavior_id is not None
+    head: list[Piece] = []
+    if character_id == 0 and now_behavior_id == constant.Behavior.READ_BOOK:
+        excerpt = library_service.book_excerpt(
+            activity.behavior(character_id).book_id
         )
-        final_color = "standard"
-        if unusual_talk_flag:
-            for cid in (
-                unusual_talk_flag,
-                character_id,
-                activity.target(character_id),
-            ):
-                if identity.of(cid).text_color:
-                    final_color = identity.of(cid).name
-                    break
-        else:
-            normal_config.ai_setting.ai_chat_setting.setdefault(1, 0)
-        ai_translator: bool | None = None
-        t_set = normal_config.ai_setting.ai_chat_translator_setting
-        if normal_config.config_normal.language != "zh_CN" and (
-            t_set == 2 if unusual_talk_flag else t_set >= 1
+        if excerpt is not None:
+            head.append(Text(f"\n……{excerpt}……\n"))
+    if check_not_draw_talk(character_id, now_behavior_id, unusual_talk_flag):
+        if head:
+            narrative_hooks.emit_story(StoryPayload(story=tuple(head)))
+        return
+    talk_text, images = talk_image.split_images(talk_text)
+    head.extend(images)
+    if head:
+        narrative_hooks.emit_story(StoryPayload(story=tuple(head)))
+    raw_talk_text = code_text_to_draw_text(
+        talk_text, character_id, common_behavior_id is not None
+    )
+    if not raw_talk_text:
+        return
+    final_color = "standard"
+    if unusual_talk_flag:
+        for cid in (
+            unusual_talk_flag,
+            character_id,
+            activity.target(character_id),
         ):
-            ai_translator = True
-        elif (
-            not unusual_talk_flag
-            and normal_config.ai_setting.ai_chat_setting[1]
-        ):
-            ai_translator = False
-        now_talk_text: str | None = (
-            raw_talk_text
-            if ai_translator is None or not raw_talk_text
-            else ui_hooks.apply_text_ai(
-                character_id,
-                now_behavior_id,
-                raw_talk_text,
-                translator=ai_translator,
-                prefix=(*(() if notice is None else (notice,)), *story),
-                base_style=final_color,
-            )
+            if identity.of(cid).text_color:
+                final_color = identity.of(cid).name
+                break
+    else:
+        normal_config.ai_setting.ai_chat_setting.setdefault(1, 0)
+    ai_translator: bool | None = None
+    t_set = normal_config.ai_setting.ai_chat_translator_setting
+    if normal_config.config_normal.language != "zh_CN" and (
+        t_set == 2 if unusual_talk_flag else t_set >= 1
+    ):
+        ai_translator = True
+    elif not unusual_talk_flag and normal_config.ai_setting.ai_chat_setting[1]:
+        ai_translator = False
+    body = RichText(raw_talk_text, base_style=final_color)
+    pieces: tuple[Piece, ...] = (
+        (body,)
+        if ai_translator is None
+        else ui_hooks.apply_text_ai(
+            character_id,
+            now_behavior_id,
+            body,
+            translator=ai_translator,
         )
-        if now_talk_text is None:
-            return None
-        if now_talk_text:
-            story.append(Text("\n"))
-            story.append(RichText(now_talk_text, base_style=final_color))
-    return tuple(story)
+    )
+    if pieces:
+        narrative_hooks.emit_story(StoryPayload(story=(Text("\n"), *pieces)))
 
 
 def must_show_talk_check(character_id: int) -> None:

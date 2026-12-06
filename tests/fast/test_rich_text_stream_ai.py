@@ -23,13 +23,12 @@ from Script.Modules.gameplay_resolution import (
 )
 from Script.Modules.tk_ui import callbacks, narrative_callbacks
 from Script.Protocol import (
-    NarrativeChunk,
     ScriptedUiPort,
     StoryPacket,
+    StoryPreview,
     TextOp,
     default_first_option,
 )
-from Script.UI.Moudle import draw
 from Script.UI.Panel import chat_ai_panel
 from tests.fast.base import FastTestCase
 
@@ -39,7 +38,7 @@ TARGET = 1
 
 def _text_ops(port: ScriptedUiPort) -> list[TextOp]:
     """
-    刷出协议端口缓冲并收集全部 NarrativeChunk 中的 TextOp。
+    刷出协议端口缓冲并收集全部闭合 StoryPacket 中的 TextOp。
     Keyword arguments:
     port -- ScriptedUiPort，测试用协议端口
     Return arguments:
@@ -49,7 +48,7 @@ def _text_ops(port: ScriptedUiPort) -> list[TextOp]:
     return [
         op
         for ev in port.events
-        if isinstance(ev, NarrativeChunk)
+        if isinstance(ev, StoryPacket)
         for op in ev.ops
         if isinstance(op, TextOp)
     ]
@@ -71,16 +70,14 @@ class StreamFramingAndTalkFlowTest(FastTestCase):
         self.enterContext(mock.patch.object(io_init, "_port", self.port))
         self.enterContext(
             mock.patch.object(
-                draw.NormalDraw,
-                "draw",
-                lambda self_draw: io_init.era_print(
-                    self_draw.text, self_draw.style, self_draw.tooltip
-                ),
+                narrative_hooks, "_stories", [narrative_callbacks.publish_story]
             )
         )
         self.enterContext(
             mock.patch.object(
-                narrative_hooks, "_stories", [narrative_callbacks.publish_story]
+                narrative_hooks,
+                "_previews",
+                [narrative_callbacks.publish_preview],
             )
         )
         self.enterContext(
@@ -114,7 +111,7 @@ class StreamFramingAndTalkFlowTest(FastTestCase):
     def test_split_escaped_newline_and_direct_chat_markers(self) -> None:
         """验证跨块 \\ + n<pink>x</pink> 不破坏 pink 标签，且直接对话跨块与重复 text: 正确处理。"""
         cases = (
-            (False, ["你好\\", "n<pink>x</pink>"], "你好\nx \n"),
+            (False, ["你好\\", "n<pink>x</pink>"], "\n你好\nx \n"),
             (
                 True,
                 [
@@ -126,16 +123,17 @@ class StreamFramingAndTalkFlowTest(FastTestCase):
                     "n<pink>x</pink>te",
                     "xt:尾text",
                 ],
-                "你好\nx尾text \n",
+                "\n你好\nx尾text \n",
             ),
         )
         for direct_mode, chunks, expected in cases:
             with self.subTest(direct_mode=direct_mode):
                 self.port.events.clear()
-                out = chat_ai_panel.DrawOutput(base_style="standard")
-                raw = handle_chat_ai.process_stream_response(
-                    chunks, direct_mode, lambda c: c, out
-                )
+                with narrative_hooks.story_group():
+                    out = chat_ai_panel.DrawOutput(base_style="standard")
+                    raw = handle_chat_ai.process_stream_response(
+                        chunks, direct_mode, lambda c: c, out
+                    )
                 ops = _text_ops(self.port)
                 self.assertEqual(raw, "".join(chunks))
                 self.assertIn(TextOp("x", ("pink",)), ops)
@@ -183,6 +181,7 @@ class StreamFramingAndTalkFlowTest(FastTestCase):
                 handle_chat_ai, "text_ai", side_effect=fake_stream
             ),
             self.assertRaises(Settled) as raised,
+            narrative_hooks.story_group(),
         ):
             handle_chat_ai.judge_use_text_ai(
                 0,
@@ -192,9 +191,13 @@ class StreamFramingAndTalkFlowTest(FastTestCase):
                 settle=settle,
             )
         self.assertEqual(raised.exception.args[0], "<red>热</red><bo")
+        self.assertTrue(
+            any(isinstance(ev, StoryPreview) for ev in self.port.events)
+        )
         self.assertEqual(
             _text_ops(self.port),
             [
+                TextOp("\n", ("standard",)),
                 TextOp("热", ("red",)),
                 TextOp("<bo", ("standard",)),
                 TextOp(" \n", ("standard",)),
@@ -289,16 +292,10 @@ class StreamFramingAndTalkFlowTest(FastTestCase):
         ):
             self._draw_orgasm_talk()
         self.port.flush()
-        self.assertFalse(
-            any(isinstance(ev, StoryPacket) for ev in self.port.events)
-        )
-        broken_ops = [
-            op
-            for ev in self.port.events
-            if isinstance(ev, NarrativeChunk)
-            for op in ev.ops
-            if isinstance(op, TextOp)
-        ]
+        pkts = [ev for ev in self.port.events if isinstance(ev, StoryPacket)]
+        self.assertEqual(len(pkts), 1)
+        self.assertTrue(pkts[0].previewed)
+        broken_ops = [op for op in pkts[0].ops if isinstance(op, TextOp)]
         self.assertIn(TextOp("半句", ("red",)), broken_ops)
         self.assertIn(TextOp("<bo", ("red",)), broken_ops)
         broken_text = "".join(op.text for op in broken_ops)
@@ -351,25 +348,28 @@ class StreamFramingAndTalkFlowTest(FastTestCase):
         )
         for sample in samples:
             self.port.events.clear()
-            base_out = chat_ai_panel.DrawOutput(base_style="standard")
-            handle_chat_ai.process_stream_response(
-                [sample], True, lambda c: c, base_out
-            )
+            with narrative_hooks.story_group():
+                base_out = chat_ai_panel.DrawOutput(base_style="standard")
+                handle_chat_ai.process_stream_response(
+                    [sample], True, lambda c: c, base_out
+                )
             expected = "".join(op.text for op in _text_ops(self.port))
             for cut in range(1, len(sample)):
                 with self.subTest(sample=sample, cut=cut):
                     self.port.events.clear()
-                    out = chat_ai_panel.DrawOutput(base_style="standard")
-                    handle_chat_ai.process_stream_response(
-                        [sample[:cut], sample[cut:]], True, lambda c: c, out
-                    )
+                    with narrative_hooks.story_group():
+                        out = chat_ai_panel.DrawOutput(base_style="standard")
+                        handle_chat_ai.process_stream_response(
+                            [sample[:cut], sample[cut:]], True, lambda c: c, out
+                        )
                     got = "".join(op.text for op in _text_ops(self.port))
                     self.assertEqual(got, expected)
             with self.subTest(sample=sample, cut="1char"):
                 self.port.events.clear()
-                out = chat_ai_panel.DrawOutput(base_style="standard")
-                handle_chat_ai.process_stream_response(
-                    list(sample), True, lambda c: c, out
-                )
+                with narrative_hooks.story_group():
+                    out = chat_ai_panel.DrawOutput(base_style="standard")
+                    handle_chat_ai.process_stream_response(
+                        list(sample), True, lambda c: c, out
+                    )
                 got = "".join(op.text for op in _text_ops(self.port))
                 self.assertEqual(got, expected)

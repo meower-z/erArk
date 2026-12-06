@@ -2,7 +2,7 @@
 文本生成AI界面面板测试
 ======================
 验证直接对话面板收集输入并以携带效果列表的方式选中 AI_CHAT_INSTRUCT，且不修改配置表。
-验证 DrawOutput 实例按预期调用 NormalDraw 绘制文本且不触发等待。
+验证 DrawOutput 实例通过 narrative_hooks.stream_story 发出结构化预览片段且不触发等待。
 """
 
 import copy
@@ -12,11 +12,12 @@ from unittest import mock
 import openai
 
 from Script.Config import game_config, normal_config
-from Script.Core import constant, flow_handle, io_init
-from Script.Modules.gameplay_resolution import behavior_effects
+from Script.Core import constant, flow_handle
+from Script.Modules.gameplay_resolution import behavior_effects, narrative_hooks
 from Script.Modules.tk_ui import player_pick
+from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Instruct_System import handle_instruct
-from Script.UI.Moudle import draw, panel
+from Script.UI.Moudle import panel
 from Script.UI.Panel import chat_ai_panel
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
@@ -77,34 +78,24 @@ class DirectChatPanelTest(FastTestCase):
         )
 
     def test_output_draws(self) -> None:
-        """验证 DrawOutput.show 与 finish 按预期通过 era_print 与 NormalDraw 输出且不调用 askfor_wait。"""
-        drawn: list[tuple[str, str, object]] = []
-
-        def record_draw(drawer: draw.NormalDraw) -> None:
-            drawn.append((type(drawer).__name__, drawer.text, drawer.width))
-
-        def record_print(
-            text: str,
-            style: str | tuple[str, ...] = "standard",
-            tooltip: str = "",
-        ) -> None:
-            drawn.append(("era_print", text, style))
-
+        """验证 DrawOutput.show 与 finish 按预期经 stream_story 发出片段且不调用 askfor_wait。"""
+        previews: list[StoryPayload] = []
         self.enterContext(
-            mock.patch.object(draw.NormalDraw, "draw", record_draw)
+            mock.patch.object(narrative_hooks, "_previews", [previews.append])
         )
-        self.enterContext(mock.patch.object(io_init, "era_print", record_print))
+        self.enterContext(mock.patch.object(narrative_hooks, "_stories", []))
         waits = self.enterContext(mock.patch.object(flow_handle, "askfor_wait"))
-        output = chat_ai_panel.DrawOutput()
-        output.show("a")
-        output.show("b", full_width=True)
-        self.assertTrue(output.finish())
+        with narrative_hooks.story_group():
+            output = chat_ai_panel.DrawOutput()
+            output.show("a")
+            output.show("b", full_width=True)
+            self.assertTrue(output.finish())
         self.assertEqual(
-            drawn,
+            previews,
             [
-                ("era_print", "a", "standard"),
-                ("NormalDraw", "b", chat_ai_panel.window_width),
-                ("era_print", " \n", "standard"),
+                StoryPayload(story=(Text("\n"), Text("a", "standard"))),
+                StoryPayload(notice=(Text("b", use_text_width=True),)),
+                StoryPayload(story=(Text(" \n"),)),
             ],
         )
         waits.assert_not_called()
