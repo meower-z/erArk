@@ -30,7 +30,7 @@ class Tooltip:
 
     def schedule(self, text: str, coords: tuple[int, int] | None) -> None:
         """
-        取消旧定时器并安排在延迟后于给定或当前指针位置显示提示，文本为空时立即隐藏
+        取消旧定时器并销毁已有浮窗，文本非空时安排在延迟后于给定或当前指针位置显示提示
 
         参数：
         text (str) -- 提示内容
@@ -44,8 +44,8 @@ class Tooltip:
             self._textbox.winfo_pointery(),
         )
         self._cancel()
+        self._destroy()
         if not self._text:
-            self._destroy()
             return
         self._after_id = self._textbox.after(TOOLTIP_DELAY_MS, self._show)
 

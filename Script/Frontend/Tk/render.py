@@ -26,10 +26,10 @@ from Script.Protocol import (
 
 SKETCH_TAG = "sketch style"
 """试绘测量时临时样式标签名的前缀，含空格因而不会与去掉空格后的协议样式名相同。"""
-BUTTON_TAG = "cmd_button"
-"""所有活跃命令按钮共用的常驻 Tk 交互标签名。"""
-TOOLTIP_TAG = "text_tooltip"
-"""所有带悬停提示的纯文本共用的常驻 Tk 交互标签名。"""
+BUTTON_TAG = "cmd button"
+"""所有活跃命令按钮共用的常驻 Tk 交互标签名，含空格避免与协议样式名冲突。"""
+TOOLTIP_TAG = "text tooltip"
+"""所有带悬停提示的纯文本共用的常驻 Tk 交互标签名，含空格避免与协议样式名冲突。"""
 
 
 def _timed(key: str, start: float) -> None:
@@ -50,6 +50,7 @@ class Renderer:
         self._spans = SpanIndex()
         self._hovered_button: str | None = None
         self._hovered_tooltip: TooltipSpan | None = None
+        self._hover_sync_pending = False
         self._bind_shared_tags()
 
     def _bind_shared_tags(self) -> None:
@@ -157,6 +158,7 @@ class Renderer:
         start_idx, end_idx = tb.index(start), tb.index(end)
         tb.delete(start, end)
         self._drop_hovered(*self._spans.delete_range(start_idx, end_idx))
+        self._schedule_hover_sync()
 
     def clear_screen(self) -> None:
         """清空跨度索引、隐藏提示并删除文本框所有内容。参数：无；返回：None。"""
@@ -172,24 +174,23 @@ class Renderer:
     def clear_buttons(self, command_ids: tuple[str, ...] | None) -> None:
         """移除指定按钮的共享与样式标签并恢复 `standard` 样式。参数：command_ids (tuple[str, ...] | None)；返回：None。"""
         start = time.perf_counter()
-        targets = (
-            self._spans.button_ids() if command_ids is None else command_ids
+        spans = (
+            self._spans.pop_all_buttons()
+            if command_ids is None
+            else self._spans.remove_buttons(command_ids)
         )
         tb = self._textbox
-        for command_id in targets:
-            span = self._spans.remove_button(command_id)
-            if span is None:
-                continue
+        for span in spans:
             first, last = self._spans.tk_range(span)
             for tag in (BUTTON_TAG, *span.normal_tags, *span.hover_tags):
                 tb.tag_remove(tag, first, last)
             tb.tag_add("standard", first, last)
-            if self._hovered_button == command_id:
+            if self._hovered_button == span.command_id:
                 self._hovered_button = None
                 self._tooltip.hide()
         if perf_hook.enabled:
             _timed("gui.clear_cmd", start)
-            perf_hook.hook_count("gui.clear_cmd_tags", len(targets))
+            perf_hook.hook_count("gui.clear_cmd_tags", len(spans))
 
     def hits_button(self, x_root: int, y_root: int) -> bool:
         """判断给定屏幕坐标是否落在文本框内且命中活跃按钮共享标签。参数：x_root/y_root (int)；返回：bool。"""
@@ -234,6 +235,41 @@ class Renderer:
             self._set_button_hover(prev, False)
         self._hovered_button = None
 
+    def _schedule_hover_sync(self) -> None:
+        if self._hover_sync_pending:
+            return
+        after_idle = getattr(self._textbox, "after_idle", None)
+        if after_idle is not None:
+            self._hover_sync_pending = True
+            after_idle(self.sync_hover)
+
+    def sync_hover(self) -> None:
+        """按当前鼠标位置同步共享标签悬停与提示，解决原地重绘后指针静止不触发 Enter 的问题。参数：无；返回：None。"""
+        self._hover_sync_pending = False
+        tb = self._textbox
+        if not hasattr(tb, "winfo_pointerxy") or (
+            hasattr(tb, "winfo_exists") and not tb.winfo_exists()
+        ):
+            return
+        px, py = tb.winfo_pointerxy()
+        x, y = px - tb.winfo_rootx(), py - tb.winfo_rooty()
+        if not (0 <= x < tb.winfo_width() and 0 <= y < tb.winfo_height()):
+            return
+        spec = f"@{x},{y}"
+        tags = tb.tag_names(spec)
+        if BUTTON_TAG in tags:
+            self._hover_button(tb.index(spec), (px, py))
+        elif TOOLTIP_TAG in tags:
+            self._unhover_button()
+            self._hover_tooltip(tb.index(spec), (px, py))
+        elif (
+            self._hovered_button is not None
+            or self._hovered_tooltip is not None
+        ):
+            self._unhover_button()
+            self._hovered_tooltip = None
+            self._tooltip.hide()
+
     def _on_button_press(self, event: Event) -> None:
         span = self._spans.button_at(self._at(event))
         if span is None:
@@ -241,9 +277,8 @@ class Renderer:
         self._tooltip.hide()
         self._press(span.command_id)
 
-    def _on_button_motion(self, event: Event) -> None:
-        span = self._spans.button_at(self._at(event))
-        coords = (event.x_root, event.y_root)
+    def _hover_button(self, idx: str, coords: tuple[int, int]) -> None:
+        span = self._spans.button_at(idx)
         if span is None:
             if self._hovered_button is not None:
                 self._on_button_leave()
@@ -262,13 +297,15 @@ class Renderer:
         elif had_prev:
             self._tooltip.hide()
 
+    def _on_button_motion(self, event: Event) -> None:
+        self._hover_button(self._at(event), (event.x_root, event.y_root))
+
     def _on_button_leave(self, event: Event | None = None) -> None:
         self._unhover_button()
         self._tooltip.hide()
 
-    def _on_tooltip_motion(self, event: Event) -> None:
-        tip = self._spans.tooltip_at(self._at(event))
-        coords = (event.x_root, event.y_root)
+    def _hover_tooltip(self, idx: str, coords: tuple[int, int]) -> None:
+        tip = self._spans.tooltip_at(idx)
         if tip is None:
             if self._hovered_tooltip is not None:
                 self._on_tooltip_leave()
@@ -278,6 +315,9 @@ class Renderer:
             return
         self._hovered_tooltip = tip
         self._tooltip.schedule(tip.text, coords)
+
+    def _on_tooltip_motion(self, event: Event) -> None:
+        self._hover_tooltip(self._at(event), (event.x_root, event.y_root))
 
     def _on_tooltip_leave(self, event: Event | None = None) -> None:
         self._hovered_tooltip = None
@@ -298,6 +338,7 @@ class Renderer:
             start = time.perf_counter()
         if start_index is not None:
             self._spans.add_tooltip(start_index, tb.index("end-1c"), tooltip)
+            self._schedule_hover_sync()
             if perf:
                 _timed("gui.tooltip_tag", start)
                 perf_hook.hook_count("gui.tooltip_tag_created")
@@ -319,6 +360,7 @@ class Renderer:
             hover_tags,
             op.tooltip,
         )
+        self._schedule_hover_sync()
 
     def _print_image_button(self, op: ImageButtonOp) -> None:
         if op.asset_id not in image_cache.image_data:
@@ -333,6 +375,7 @@ class Renderer:
         self._spans.add_button(
             op.command_id, index, end_index, (), (), op.tooltip, is_image=True
         )
+        self._schedule_hover_sync()
 
     def _image(self, asset_id: str) -> None:
         self._textbox.image_create(

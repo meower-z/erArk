@@ -113,7 +113,13 @@ win = NS(
 ren = Renderer(win, NS(hide=lambda: None), lambda cid: None)
 surf = TextSurface(win, ren, lambda gen: None)
 for round_i in range(25):
-    surf.draw((TextOp(f"story {round_i}\\n", tooltip=f"st_{round_i}"),))
+    surf.dismiss_panel()
+    surf.draw(
+        (
+            TextOp(f"story {round_i}a\\n", tooltip=f"st_{round_i}_a"),
+            TextOp(f"story {round_i}b\\n", tooltip=f"st_{round_i}_b"),
+        )
+    )
     surf.confirm()
     ops = tuple(
         ButtonOp(f"[{j}]\\n", f"c{j}", tooltip=f"bt_{round_i}_{j}")
@@ -122,10 +128,18 @@ for round_i in range(25):
     surf.draw_panel(ops, replace=True)
 ok = (
     set(tb.bindings) == {BUTTON_TAG, TOOLTIP_TAG}
+    and " " in BUTTON_TAG
+    and " " in TOOLTIP_TAG
     and tb.known_tags <= {BUTTON_TAG, TOOLTIP_TAG, "standard"}
     and len(ren.button_spans()) == 10
+    and ren._spans._line_bias > 0
 )
-print("ok" if ok else "BAD", sorted(tb.known_tags), len(ren.button_spans()))
+print(
+    "ok" if ok else "BAD",
+    sorted(tb.known_tags),
+    len(ren.button_spans()),
+    ren._spans._line_bias,
+)
 """
 """在无窗口子进程中验证多轮面板重绘与裁剪后 Tk 文本框标签集合保持常量的脚本。"""
 
@@ -184,7 +198,9 @@ class TkSpanIndexTest(FastTestCase):
 
         rem_btns, rem_tips = idx.trim_top(3)
         self.assertEqual(rem_btns, {"gone"})
-        self.assertEqual({t.text for t in rem_tips}, {"gone_tip"})
+        self.assertEqual(
+            {t.text for t in rem_tips}, {"gone_tip", "straddle_tip"}
+        )
         self.assertIsNone(idx.get_button("gone"))
         self.assertEqual(idx.button_span("straddle"), ("1.0", "2.4"))
         self.assertEqual(idx.button_span("keep"), ("3.1", "3.8"))
@@ -239,7 +255,9 @@ class TkSpanIndexTest(FastTestCase):
 
         rem_btns, rem_tips = idx.delete_range("2.2", "4.3")
         self.assertEqual(rem_btns, {"inside"})
-        self.assertEqual(rem_tips, set())
+        self.assertEqual(
+            {t.text for t in rem_tips}, {"cross_end_tip", "below_tip"}
+        )
         self.assertEqual(idx.button_span("before"), ("1.0", "1.3"))
         self.assertEqual(idx.button_span("enclose"), ("1.5", "3.2"))
         self.assertEqual(idx.button_span("join_after"), ("2.4", "2.8"))
@@ -273,6 +291,16 @@ class TkSpanIndexTest(FastTestCase):
         self.assertEqual(idx.tooltip_count(), 0)
         idx.add_button("fresh", "1.0", "1.2", ("standard",), ("yellow",))
         self.assertEqual(idx.button_span("fresh"), ("1.0", "1.2"))
+
+        idx.add_button("a", "2.0", "2.3", ("standard",), ("yellow",))
+        idx.add_button("b", "2.4", "2.7", ("standard",), ("yellow",))
+        idx.add_button("c", "2.8", "2.11", ("standard",), ("yellow",))
+        batch = idx.remove_buttons(("a", "c"))
+        self.assertEqual([b.command_id for b in batch], ["a", "c"])
+        self.assertEqual(idx.button_ids(), ("fresh", "b"))
+        all_popped = idx.pop_all_buttons()
+        self.assertEqual({b.command_id for b in all_popped}, {"fresh", "b"})
+        self.assertEqual(idx.button_spans(), {})
 
     def test_constant_tk_tag_count_across_repeated_redraws_and_trims(
         self,

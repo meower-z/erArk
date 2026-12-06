@@ -148,6 +148,12 @@ class Window:
         self.scrollbar.grid(column=1, row=0, sticky=(N, E, S), rowspan=2)
         textbox.configure(takefocus=0)
         textbox.bind("<FocusIn>", self._return_focus)
+        for sequence in (
+            "<<PasteSelection>>",
+            "<ButtonRelease-2>",
+            "<<Paste>>",
+        ):
+            textbox.bind(sequence, lambda _event: "break")
         tags = textbox.bindtags()
         textbox.bindtags((*tags[:2], SCROLL_TAG, *tags[2:]))
         for sequence in (

@@ -87,8 +87,9 @@ def _trim_tail_kind[T: _AnySpan](
     items: list[T],
     start: Pos,
     on_update: Callable[[T], None],
-) -> list[T]:
+) -> tuple[list[T], list[T]]:
     removed: list[T] = []
+    replaced: list[T] = []
     for span in items:
         if span.end <= start:
             buckets.setdefault(start[0], []).append(span)
@@ -97,13 +98,14 @@ def _trim_tail_kind[T: _AnySpan](
         else:
             trunc = replace(span, end=start)
             on_update(trunc)
+            replaced.append(span)
             if span.start[0] < start[0]:
                 _replace_in_buckets(
                     buckets, span, trunc, range(span.start[0], start[0])
                 )
             if start[1] > 0:
                 buckets.setdefault(start[0], []).append(trunc)
-    return removed
+    return removed, replaced
 
 
 def _shift_general_kind[T: _AnySpan](
@@ -112,8 +114,9 @@ def _shift_general_kind[T: _AnySpan](
     start: Pos,
     end: Pos,
     on_update: Callable[[T], None],
-) -> list[T]:
+) -> tuple[list[T], list[T]]:
     removed: list[T] = []
+    replaced: list[T] = []
     for span in items:
         ns = _shift_pos(span.start, start, end)
         ne = _shift_pos(span.end, start, end)
@@ -127,6 +130,7 @@ def _shift_general_kind[T: _AnySpan](
         )
         if upd is not span:
             on_update(upd)
+            replaced.append(span)
             if span.start[0] < start[0]:
                 _replace_in_buckets(
                     buckets, span, upd, range(span.start[0], start[0])
@@ -134,7 +138,7 @@ def _shift_general_kind[T: _AnySpan](
         for v in _covered_lines(upd.start, upd.end):
             if v >= start[0]:
                 buckets.setdefault(v, []).append(upd)
-    return removed
+    return removed, replaced
 
 
 class SpanIndex:
@@ -234,19 +238,38 @@ class SpanIndex:
 
     def remove_button(self, command_id: str) -> ButtonSpan | None:
         """按命令编号移除按钮跨度并清理对应行桶。参数：command_id (str)；返回：ButtonSpan | None。"""
-        span = self._buttons_by_id.pop(command_id, None)
-        if span is None:
-            return None
-        for v in _covered_lines(span.start, span.end):
+        removed = self.remove_buttons((command_id,))
+        return removed[0] if removed else None
+
+    def remove_buttons(self, command_ids: Iterable[str]) -> list[ButtonSpan]:
+        """批量移除指定命令编号的按钮跨度，每个受影响行桶仅过滤一次。参数：command_ids；返回：list[ButtonSpan]。"""
+        spans: list[ButtonSpan] = []
+        drop_ids: set[str] = set()
+        lines: set[int] = set()
+        for cid in command_ids:
+            span = self._buttons_by_id.pop(cid, None)
+            if span is None:
+                continue
+            spans.append(span)
+            drop_ids.add(cid)
+            lines.update(_covered_lines(span.start, span.end))
+        for v in lines:
             bucket = self._buttons_by_line.get(v)
             if bucket is None:
                 continue
-            kept = [item for item in bucket if item.command_id != command_id]
+            kept = [item for item in bucket if item.command_id not in drop_ids]
             if kept:
                 self._buttons_by_line[v] = kept
             else:
                 del self._buttons_by_line[v]
-        return span
+        return spans
+
+    def pop_all_buttons(self) -> list[ButtonSpan]:
+        """O(N) 一次性清空并返回全部活跃按钮跨度。参数：无；返回：list[ButtonSpan]。"""
+        spans = list(self._buttons_by_id.values())
+        self._buttons_by_id.clear()
+        self._buttons_by_line.clear()
+        return spans
 
     def button_at(self, tk_index: str) -> ButtonSpan | None:
         """按当前 Tk 索引查找按钮跨度，重叠时后登记优先。参数：tk_index (str)；返回：ButtonSpan | None。"""
@@ -292,9 +315,8 @@ class SpanIndex:
                 )
         removed_tips: set[TooltipSpan] = set()
         for tip in tips:
-            if tip.end <= cutoff:
-                removed_tips.add(tip)
-            else:
+            removed_tips.add(tip)
+            if tip.end > cutoff:
                 clamped_t = TooltipSpan(cutoff, tip.end, tip.text)
                 _replace_in_buckets(
                     self._tooltips_by_line,
@@ -336,10 +358,10 @@ class SpanIndex:
             self._buttons_by_line, popped, lambda b: b.command_id
         )
         tips = _pop_unique(self._tooltips_by_line, popped, lambda t: t)
-        dropped_btns = _trim_tail_kind(
+        dropped_btns, _ = _trim_tail_kind(
             self._buttons_by_line, btns, start, self._update_btn
         )
-        dropped_tips = _trim_tail_kind(
+        dropped_tips, replaced_tips = _trim_tail_kind(
             self._tooltips_by_line, tips, start, lambda _t: None
         )
         removed_btns: set[str] = set()
@@ -351,7 +373,7 @@ class SpanIndex:
             if not self._buttons_by_line and not self._tooltips_by_line
             else min(self._max_vline, start[0])
         )
-        return removed_btns, set(dropped_tips)
+        return removed_btns, set(dropped_tips) | set(replaced_tips)
 
     def _delete_general(
         self, start: Pos, end: Pos
@@ -362,10 +384,10 @@ class SpanIndex:
             self._buttons_by_line, btn_keys, lambda b: b.command_id
         )
         tips = _pop_unique(self._tooltips_by_line, tip_keys, lambda t: t)
-        dropped_btns = _shift_general_kind(
+        dropped_btns, _ = _shift_general_kind(
             self._buttons_by_line, btns, start, end, self._update_btn
         )
-        dropped_tips = _shift_general_kind(
+        dropped_tips, replaced_tips = _shift_general_kind(
             self._tooltips_by_line, tips, start, end, lambda _t: None
         )
         removed_btns: set[str] = set()
@@ -376,7 +398,7 @@ class SpanIndex:
             max(self._buttons_by_line, default=0),
             max(self._tooltips_by_line, default=0),
         )
-        return removed_btns, set(dropped_tips)
+        return removed_btns, set(dropped_tips) | set(replaced_tips)
 
     def clear(self) -> None:
         """清空全部跨度记录并重置虚拟行偏移与最大行号。参数：无；返回：None。"""

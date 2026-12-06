@@ -16,6 +16,7 @@ image_cache.image_data = {}
 sys.modules["Script.Frontend.Tk.image_cache"] = image_cache
 
 from Script.Frontend.Tk.render import BUTTON_TAG, TOOLTIP_TAG, Renderer
+from Script.Frontend.Tk.tooltip import Tooltip
 from Script.Protocol import ButtonOp, ImageButtonOp, TextOp
 
 
@@ -291,6 +292,57 @@ check(
     and not text.reconfigures,
     (sorted(text.bindings), sorted(text.known_tags)),
 )
+
+destroyed = []
+real_tip = Tooltip.__new__(Tooltip)
+real_tip._textbox = NS(
+    winfo_exists=lambda: True,
+    after_cancel=lambda aid: None,
+    after=lambda ms, fn: "aid2",
+)
+real_tip._window = NS(destroy=lambda: destroyed.append(True))
+real_tip._after_id = "aid1"
+real_tip._text = "old"
+real_tip._coords = (0, 0)
+real_tip.schedule("new", (10, 20))
+check(
+    "tooltip schedule destroys open window before delay",
+    destroyed == [True] and real_tip._window is None and real_tip._after_id == "aid2",
+    (destroyed, real_tip._window, real_tip._after_id),
+)
+
+tooltip.events.clear()
+text.winfo_pointerxy = lambda: (5, 0)
+text.winfo_rootx = lambda: 0
+text.winfo_rooty = lambda: 0
+text.winfo_width = lambda: 200
+text.winfo_height = lambda: 200
+text.winfo_exists = lambda: True
+text.tag_names = lambda spec=None: (BUTTON_TAG,)
+text.delete = lambda a, b: None
+text.lines = [""]
+text.spans.clear()
+renderer.clear_range("1.0", "1.0")
+renderer.render_batch(
+    (
+        ButtonOp(
+            label="[9] 新按钮",
+            command_id="9",
+            normal_style=("standard",),
+            hover_style=("yellow",),
+            tooltip="新提示",
+        ),
+    )
+)
+text.winfo_pointerxy = lambda: (1, 1)
+renderer.sync_hover()
+span9 = renderer.button_span("9")
+check(
+    "sync_hover re-highlights replacement button under stationary pointer",
+    text.tags_at(span9) == {BUTTON_TAG, "yellow"}
+    and tooltip.events[-1] == ("schedule", "新提示", (1, 1)),
+    (text.tags_at(span9), tooltip.events),
+)
 """
 """在无窗口子进程中驱动共享标签 `Renderer` 验证按钮/纯文本悬停、相邻切换、点击与 O(1) 标签数的脚本。"""
 
@@ -299,7 +351,7 @@ class TkButtonHoverTest(FastTestCase):
     """验证共享标签下 Tk 按钮与纯文本悬停、相邻切换、点击回调及常量标签数的单元测试类。"""
 
     def test_button_hover_and_click_do_not_reconfigure_textbox(self) -> None:
-        """断言子进程中文本按钮、图片按钮、纯文本提示与 O(1) 标签数的 12 项检查全部通过。"""
+        """断言子进程中文本按钮、图片按钮、纯文本提示、窗口销毁与静止悬停同步的 14 项检查全部通过。"""
         result = subprocess.run(
             [sys.executable, "-c", CHILD],
             cwd=ROOT,
@@ -316,4 +368,4 @@ class TkButtonHoverTest(FastTestCase):
             if line.startswith(("ok ", "BAD "))
         ]
         self.assertEqual([c for c in checks if c.startswith("BAD ")], [])
-        self.assertEqual(len(checks), 12, result.stdout)
+        self.assertEqual(len(checks), 14, result.stdout)
