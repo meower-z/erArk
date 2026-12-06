@@ -19,6 +19,7 @@ from uuid import UUID
 
 from Script.Core import game_type
 from Script.Kernel import core, state as kernel_state
+from Script.Modules import persisted_values
 from Script.Modules.domains import work
 from Script.Modules.gameplay_resolution import working
 from Script.Config import game_config
@@ -134,6 +135,8 @@ working.register(
 )
 working.register(TRADERS, kernel_state.EMPTY_DATA)
 working.register(AUTO_TRADE, kernel_state.EMPTY_DATA)
+for _key in (SHELVES, SUPPLY, TRADED, TRADERS, AUTO_TRADE):
+    persisted_values.register(_key, persisted_values.as_map)
 
 
 @core.rule(INCOME)

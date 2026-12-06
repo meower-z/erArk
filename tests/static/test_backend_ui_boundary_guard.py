@@ -5,7 +5,10 @@
 是否导入了 BANNED 中的界面、输入输出与 Tk 模块。
 """
 
+import ast
 from collections import Counter
+from importlib.util import resolve_name
+from pathlib import PurePosixPath
 
 from tests.static import sources
 from tests.static.base import StaticTestCase
@@ -46,8 +49,13 @@ BACKEND_UI_FREE_FILES = (
     "Script/Core/text_handle.py",
     "Script/Core/value_handle.py",
     "Script/Modules/__init__.py",
+    "Script/Modules/persisted_values.py",
 )
 """ 禁止导入界面与输入输出模块的单个后端文件 """
+KERNEL_STATE_PATH = "Script/Modules/save_load/kernel_state.py"
+""" 禁止导入 working 的存档内核编解码模块路径 """
+WORKING_MODULE = "Script.Modules.gameplay_resolution.working"
+""" 禁止 save_load.kernel_state 导入的工作集模块全名 """
 
 
 def guarded_files() -> list[str]:
@@ -77,6 +85,28 @@ def violations() -> list[str]:
             sources.import_tree(relative), relative
         )
     ]
+
+
+def kernel_state_working_imports() -> list[tuple[int, str]]:
+    """
+    检查 Script/Modules/save_load/kernel_state.py 是否导入了 working 模块或其成员
+    Return arguments:
+    list -- 命中的 (行号, 解析后模块或成员全名) 列表
+    """
+    package = ".".join(PurePosixPath(KERNEL_STATE_PATH).parent.parts)
+    found: list[tuple[int, str]] = []
+    for node in sources.import_tree(KERNEL_STATE_PATH).body:
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = resolve_name("." * node.level + (node.module or ""), package)
+            names = [base, *(f"{base}.{alias.name}" for alias in node.names)]
+        else:
+            continue
+        for name in names:
+            if name == WORKING_MODULE or name.startswith(WORKING_MODULE + "."):
+                found.append((node.lineno, name))
+    return sorted(found)
 
 
 class BackendUiBoundaryGuardTest(StaticTestCase):
@@ -163,3 +193,24 @@ class BackendUiBoundaryGuardTest(StaticTestCase):
             banned_imports(source, "Script/Kernel/__init__.py"),
             [(1, "Script.UI.Moudle.draw")],
         )
+
+    def test_save_load_kernel_state_does_not_import_working(self) -> None:
+        """断言 save_load.kernel_state 不导入 working，且绝对与相对导入均能被检出"""
+        self.assertEqual(kernel_state_working_imports(), [])
+        planted = (
+            b"from Script.Modules import persisted_values\n"
+            b"from Script.Modules.gameplay_resolution import derived_registry\n"
+            b"from Script.Modules.gameplay_resolution import working\n"
+            b"from ..gameplay_resolution.working import normalize_value\n"
+            b"import Script.Modules.gameplay_resolution.working\n"
+        )
+        with sources.planted({KERNEL_STATE_PATH: planted}):
+            self.assertEqual(
+                kernel_state_working_imports(),
+                [
+                    (3, WORKING_MODULE),
+                    (4, WORKING_MODULE),
+                    (4, f"{WORKING_MODULE}.normalize_value"),
+                    (5, WORKING_MODULE),
+                ],
+            )

@@ -22,7 +22,9 @@ from unittest import mock
 from immutables import Map
 
 from Script.Kernel import core, state as kernel_state_mod
-from Script.Modules.domains import abilities, fridge
+from Script.Modules.domains import abilities, body_manage, economy, flags
+from Script.Modules.domains import fridge, h_meters, inventory, needs
+from Script.Modules.domains import scene_state, status, tallies, warehouse
 from Script.Modules.gameplay_resolution import actions
 from Script.Modules.save_load import index, kernel_state, kernel_values, upgrade
 from tests import legacy_save
@@ -389,8 +391,27 @@ class SaveCodecTest(FastTestCase):
     def test_v33_document_without_map_paths_keeps_legacy_inference(
         self,
     ) -> None:
-        """手写缺 map_paths 的 v33 存档按旧推断还原已登记 Map，普通字段保持 MappingProxyType"""
-        when = "2026-06-01T08:00:00"
+        """缺 map_paths 的 v33 存档按登记回调还原全部 19 个单层键与两层冰箱，显式 map_paths: [] 保持保序 Proxy"""
+        char_keys = (
+            *abilities.PICKLED.values(),
+            body_manage.KEY,
+            flags.KEY,
+            h_meters.KEY,
+            inventory.ITEMS,
+            needs.KEY,
+            status.KEY,
+        )
+        global_keys = (
+            economy.SHELVES,
+            economy.SUPPLY,
+            economy.TRADED,
+            economy.TRADERS,
+            economy.AUTO_TRADE,
+            needs.NOISE,
+            scene_state.CLOSED,
+            tallies.KEY,
+            warehouse.KEY,
+        )
         doc: dict[str, Any] = {
             "version": upgrade.CURRENT,
             "clock": 100,
@@ -406,15 +427,20 @@ class SaveCodecTest(FastTestCase):
                         "end_settled": True,
                     },
                     "data": {
-                        abilities.ABILITY: {"1": 3},
-                        "custom": {"a": 1},
+                        **{k: {"z": 1, "a": 2} for k in char_keys},
+                        "custom": {"z": 1, "a": 2},
                     },
                 }
             },
             "data": {
-                fridge.KEY: {fridge.MILK: {"1": 50}, fridge.URINE: {}},
+                **{k: {"z": 1, "a": 2} for k in global_keys},
+                economy.SHELVES: {
+                    "5": {"10": {"u2": 6, "u1": 4}, "2": {"u3": 5}}
+                },
+                fridge.KEY: {fridge.MILK: {"z": 50, "a": 10}, fridge.URINE: {}},
+                "unknown_global": {"b": 2, "a": 1},
             },
-            "head": {"game_time": when, "save_time": when},
+            "head": {"game_time": "2026-06-01T08:00:00", "save_time": ""},
         }
         os.makedirs(index.path(SAVE_ID), exist_ok=True)
         with open(
@@ -424,13 +450,46 @@ class SaveCodecTest(FastTestCase):
         loaded, version = kernel_state.read(SAVE_ID)
         self.assertEqual(version, upgrade.CURRENT)
         assert loaded is not None
-        self.assertIs(type(loaded.characters["0"].data[abilities.ABILITY]), Map)
-        self.assertIs(
-            type(loaded.characters["0"].data["custom"]), MappingProxyType
+
+        def check_proxy(val: Any, order: list[str], msg: str = "") -> None:
+            self.assertEqual(
+                (type(val), list(val)), (MappingProxyType, order), msg
+            )
+
+        cdata = loaded.characters["0"].data
+        for key in char_keys:
+            self.assertIs(type(cdata[key]), Map, key)
+        for key in global_keys:
+            self.assertIs(type(loaded.data[key]), Map, key)
+        shelves = cast(Map[str, Any], loaded.data[economy.SHELVES])
+        check_proxy(shelves["5"], ["10", "2"])
+        check_proxy(shelves["5"]["10"], ["u2", "u1"])
+        got_fridge = cast(Map[str, Any], loaded.data[fridge.KEY])
+        self.assertEqual(
+            (
+                type(got_fridge),
+                type(got_fridge[fridge.MILK]),
+                type(got_fridge[fridge.URINE]),
+            ),
+            (Map, Map, Map),
         )
-        got_fridge = loaded.data[fridge.KEY]
-        assert isinstance(got_fridge, Map)
-        self.assertIs(type(got_fridge[fridge.MILK]), Map)
+        check_proxy(cdata["custom"], ["z", "a"])
+        check_proxy(loaded.data["unknown_global"], ["b", "a"])
         self.assertIs(
             type(loaded.characters["0"].action.action_data), MappingProxyType
         )
+
+        annotated = kernel_state.decode(
+            {**doc, kernel_state.MAP_PATHS: []}, tagged=True
+        )
+        acdata = annotated.characters["0"].data
+        for key in char_keys:
+            check_proxy(acdata[key], ["z", "a"], key)
+        for key in global_keys:
+            order = ["5"] if key == economy.SHELVES else ["z", "a"]
+            check_proxy(annotated.data[key], order, key)
+        raw_fridge = cast(
+            MappingProxyType[str, Any], annotated.data[fridge.KEY]
+        )
+        check_proxy(raw_fridge, [fridge.MILK, fridge.URINE])
+        check_proxy(raw_fridge[fridge.MILK], ["z", "a"])

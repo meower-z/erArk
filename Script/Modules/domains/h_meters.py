@@ -14,6 +14,7 @@ from typing import Any, TypedDict, cast
 from Script.Core import num
 from Script.Core.num import Num
 from Script.Kernel import core, state as kernel_state
+from Script.Modules import persisted_values
 from Script.Modules.gameplay_resolution import working
 
 KEY = "h.meters"
@@ -114,6 +115,7 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
 
 
 working.register(KEY, _DEFAULT_MAP, fold, direct_commit=True)
+persisted_values.register(KEY, persisted_values.as_map)
 working.register(SHOOT_POSITION, 0)
 
 

@@ -11,6 +11,7 @@ from typing import cast
 from immutables import Map
 
 from Script.Kernel import core, state as kernel_state
+from Script.Modules import persisted_values
 
 _ATOMS = frozenset((int, bool, float, str, Fraction, type(None)))
 """ same 里不用再往下比的值的类型 """
@@ -189,27 +190,10 @@ def move_character_effect(
     return e
 
 
-def normalize_by_default(value: core.JSON, default: core.JSON) -> core.JSON:
-    """按登记默认值的持久化 Map 深度归一化普通映射，已是合规形状时原样返回"""
-    if type(default) is not Map or not isinstance(value, Mapping):
-        return value
-    nested = any(type(item) is Map for item in default.values())
-    if not nested:
-        return kernel_state.frozen_data(cast(Mapping[str, core.JSON], value))
-    batch = kernel_state.MapBatch()
-    for key, item in value.items():
-        batch[key] = (
-            kernel_state.frozen_data(cast(Mapping[str, core.JSON], item))
-            if isinstance(item, Mapping)
-            else item
-        )
-    return batch.finish()
-
-
 def reconcile_offstage(
     game: core.GameState,
     offstage_key: str,
-    normalize: Callable[[str, core.JSON], core.JSON] = lambda _k, v: v,
+    normalize: Callable[[str, core.JSON], core.JSON] | None = None,
 ) -> core.GameState:
     """Reset 用：把离场表里在编角色数据搬入角色数据并归一化持久化子表，丢弃无身份角色"""
     from Script.Modules.domains import identity
@@ -218,6 +202,7 @@ def reconcile_offstage(
     raw = offstage_map(stored)
     if not raw:
         return ensure_empty_offstage(game, offstage_key, stored)
+    norm = persisted_values.normalize if normalize is None else normalize
     batch = core.StateBatch(game)
     offstage_mut = kernel_state.MapBatch()
     for who, data in raw.items():
@@ -226,11 +211,11 @@ def reconcile_offstage(
             if set(held) & set(data):
                 raise RuntimeError(f"{who}'s data is in two places")
             for key, value in data.items():
-                batch.set_value(who, key, normalize(key, value))
+                batch.set_value(who, key, norm(key, value))
         elif identity.exists(int(who), game):
             entry_mut = kernel_state.MapBatch()
             for key, value in data.items():
-                entry_mut[key] = normalize(key, value)
+                entry_mut[key] = norm(key, value)
             offstage_mut[who] = entry_mut.finish()
     batch.set_value(None, offstage_key, offstage_mut.finish())
     return batch.finish()

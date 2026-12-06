@@ -10,6 +10,7 @@ from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, state as kernel_state
+from Script.Modules import persisted_values
 from Script.Modules.domains import counts
 from Script.Modules.gameplay_resolution import working
 
@@ -19,6 +20,7 @@ PICKLED = "body_manage"
 """ 版本 19 之前的存档里，角色对象上身体管理的属性名 """
 
 working.register(KEY, kernel_state.EMPTY_DATA)
+persisted_values.register(KEY, persisted_values.as_map)
 
 
 def of(cid: int, game: core.GameState | None = None) -> counts.Table[int]:
