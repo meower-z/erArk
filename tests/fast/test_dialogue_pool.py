@@ -12,8 +12,11 @@ from dataclasses import dataclass
 import random
 
 from Script.Modules.gameplay_resolution.dialogue_pool import (
+    AttrContains,
+    AttrEq,
     DialoguePool,
     DialogueRegistry,
+    Pred,
     RenderFn,
 )
 from tests.fast.base import FastTestCase
@@ -212,3 +215,279 @@ class DialoguePoolUnitTest(FastTestCase):
         self.assertFalse(chat.unregister(e_cfg))
         self.assertTrue(chat.unregister(e_mod))
         self.assertEqual(len(chat), 0)
+
+    def test_gates_normalization_memoization_and_short_circuit(self) -> None:
+        """门控去重排序、整数常权规范化、单次查询记忆化、短路与谓词回退均生效。"""
+        reads: dict[str, int] = {}
+        pcalls: dict[str, int] = {}
+
+        class _Snap:
+            def __init__(self, data: dict[str, object]) -> None:
+                self._d = data
+
+            def __getattr__(self, name: str) -> object:
+                if name in self._d:
+                    reads[name] = reads.get(name, 0) + 1
+                    return self._d[name]
+                raise AttributeError(name)
+
+            def eval_predicate(self, name: str) -> bool:
+                pcalls[name] = pcalls.get(name, 0) + 1
+                return name == "ok"
+
+        reg: DialogueRegistry[_Snap, str] = DialogueRegistry(
+            predicate_eval=lambda s, n: s.eval_predicate(n)
+        )
+        p = reg.pool("talk")
+        g_mix = [
+            Pred("ok"),
+            AttrEq("actor", "Amiya"),
+            Pred("ok"),
+            AttrContains("participants", 10),
+            AttrContains("tag", "sub"),
+        ]
+        e1 = p.register(3, lambda _s: "hit", entry_id="e1", gates=g_mix)
+        self.assertIsInstance(e1.weight, float)
+        self.assertEqual(e1.weight, 3.0)
+        self.assertEqual(
+            e1.gates,
+            (
+                AttrEq("actor", "Amiya"),
+                AttrContains("participants", 10),
+                AttrContains("tag", "sub"),
+                Pred("ok"),
+            ),
+        )
+        g_am = (AttrEq("actor", "Amiya"),)
+        p.register(0, lambda _s: "zero", entry_id="z", gates=g_am)
+        p.register(-2, lambda _s: "neg", entry_id="n", gates=g_am)
+        p.register(
+            2.0,
+            lambda _s: "short",
+            entry_id="s1",
+            gates=(AttrEq("actor", "Other"), Pred("never")),
+        )
+        p.register(
+            2.0,
+            lambda _s: "dup",
+            entry_id="s2",
+            gates=(AttrEq("actor", "Amiya"), AttrEq("mood", 5), Pred("ok")),
+        )
+
+        snap = _Snap(
+            {
+                "actor": "Amiya",
+                "mood": 5,
+                "participants": (10, 10),
+                "tag": "xxsubyy",
+            }
+        )
+        res = p.sample_match(snap, random.Random(1))
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertIn(res.text, {"hit", "dup"})
+        self.assertEqual(reads.get("actor"), 1)
+        self.assertEqual(reads.get("participants"), 1)
+        self.assertEqual(pcalls, {"ok": 1})
+
+        fb: DialoguePool[_Snap, str] = DialoguePool("fb")
+        fb.register(1, lambda _s: "fb_ok", gates=(Pred("ok"),))
+        self.assertEqual(fb.sample(snap, random.Random(2)), "fb_ok")
+
+        bad: DialoguePool[_FakeSnapshot, str] = DialoguePool("no_eval")
+        bad.register(1.0, lambda _s: "x", gates=(Pred("missing"),))
+        with self.assertRaises(TypeError):
+            bad.sample(_FakeSnapshot("A", 1), random.Random(3))
+
+    def test_recursive_clustering_prunes_many_groups_sublinearly(self) -> None:
+        """超过 16 组时递归聚类在多维属性与纯谓词池上均实现亚线性剪枝。"""
+        pcalls: list[str] = []
+
+        @dataclass(frozen=True, slots=True)
+        class _Grid:
+            actor: int
+            mood: int
+            participants: frozenset[int]
+            preds: frozenset[str]
+
+        def eval_p(snap: _Grid, name: str) -> bool:
+            pcalls.append(name)
+            return name in snap.preds
+
+        pool: DialoguePool[_Grid, str] = DialoguePool(
+            "big", predicate_eval=eval_p
+        )
+        for a in range(30):
+            for m in range(6):
+                for k in range(3):
+                    tag = f"a{a}_m{m}_p{k}"
+                    gs = (
+                        AttrEq("actor", a),
+                        AttrEq("mood", m),
+                        Pred(f"p_{a}_{m}_{k}"),
+                    )
+                    pool.register(
+                        1.0, lambda _s, t=tag: t, entry_id=tag, gates=gs
+                    )
+        for pid in range(25):
+            gs = (AttrContains("participants", pid), Pred(f"part_ok_{pid}"))
+            pool.register(
+                2.0,
+                lambda _s, i=pid: f"part_{i}",
+                entry_id=f"part_{pid}",
+                gates=gs,
+            )
+
+        miss = _Grid(999, 999, frozenset({999}), frozenset())
+        self.assertIsNone(pool.sample(miss, random.Random(1)))
+        self.assertEqual(pcalls, [])
+
+        hit = _Grid(12, 4, frozenset({7}), frozenset({"p_12_4_2", "part_ok_7"}))
+        out = {pool.sample(hit, random.Random(i)) for i in range(40)}
+        self.assertEqual(out, {"a12_m4_p2", "part_7"})
+        pcalls.clear()
+        pool.sample(hit, random.Random(0))
+        self.assertLessEqual(len(pcalls), 4)
+
+        pgrid: DialoguePool[_Grid, str] = DialoguePool(
+            "pred_grid", predicate_eval=eval_p
+        )
+        for r in range(20):
+            for c in range(20):
+                tag = f"r{r}_c{c}"
+                gs = (Pred(f"row_{r}"), Pred(f"col_{c}"))
+                pgrid.register(1.0, lambda _s, t=tag: t, entry_id=tag, gates=gs)
+        pcalls.clear()
+        gsnap = _Grid(0, 0, frozenset(), frozenset({"row_9", "col_13"}))
+        self.assertEqual(pgrid.sample(gsnap, random.Random(5)), "r9_c13")
+        self.assertLessEqual(len(pcalls), 45)
+
+    def test_equal_weight_subgroup_merges_const_and_shared_fn(self) -> None:
+        """同门控组内相同常权与同一权重函数对象合并为子组，共享函数仅调用一次。"""
+        counts = {"shared": 0, "lam": 0, "render": 0}
+
+        def shared_w(snap: _FakeSnapshot) -> float:
+            counts["shared"] += 1
+            return 4.0 if snap.mood > 0 else 0.0
+
+        def make_lam() -> RenderFn[_FakeSnapshot, float]:
+            def _w(_s: _FakeSnapshot) -> float:
+                counts["lam"] += 1
+                return 1.0
+
+            return _w
+
+        def make_r(tag: str) -> RenderFn[_FakeSnapshot, str]:
+            def _r(_s: _FakeSnapshot) -> str:
+                counts["render"] += 1
+                return tag
+
+            return _r
+
+        pool: DialoguePool[_FakeSnapshot, str] = DialoguePool("sg")
+        g = (AttrEq("actor", "Amiya"),)
+        for i in range(100):
+            pool.register(2.5, make_r(f"c_{i}"), entry_id=f"c_{i:03d}", gates=g)
+            pool.register(
+                shared_w, make_r(f"s_{i}"), entry_id=f"s_{i:03d}", gates=g
+            )
+        for i in range(3):
+            pool.register(
+                make_lam(), make_r(f"d_{i}"), entry_id=f"d_{i}", gates=g
+            )
+
+        snap = _FakeSnapshot("Amiya", 1)
+        for tiered in (False, True):
+            counts["shared"] = counts["lam"] = counts["render"] = 0
+            self.assertIsNotNone(
+                pool.sample_match(snap, random.Random(17), tiered=tiered)
+            )
+            self.assertEqual(counts, {"shared": 1, "lam": 3, "render": 1})
+
+    def test_whole_subgroup_accuracy_and_tiered_invariance(self) -> None:
+        """整子组比例抽样概率准确，分层非重叠零拷贝与重叠合并均保持精确序不变性。"""
+        prop: DialoguePool[_FakeSnapshot, str] = DialoguePool("prop")
+        for i in range(90):
+            prop.register(1.0, lambda _s, k=i: f"a_{k}", entry_id=f"a_{i:02d}")
+        prop.register(10.0, lambda _s: "heavy", entry_id="heavy")
+        snap = _FakeSnapshot("P", 1)
+        hits = [prop.sample(snap, random.Random(i)) for i in range(500)]
+        self.assertTrue(25 < hits.count("heavy") < 85)
+        self.assertGreater(len(set(hits)), 40)
+
+        pf: DialoguePool[_FakeSnapshot, str] = DialoguePool("no_f")
+        pr: DialoguePool[_FakeSnapshot, str] = DialoguePool("no_r")
+        gp = (AttrEq("actor", "P"),)
+        items = [
+            ("a_0", ()),
+            ("a_1", ()),
+            ("a_2", ()),
+            ("b_0", gp),
+            ("b_1", gp),
+            ("b_2", gp),
+        ]
+        for eid, gs in items:
+            pf.register(5.0, lambda _s, t=eid: t, entry_id=eid, gates=gs)
+        for eid, gs in reversed(items):
+            pr.register(5.0, lambda _s, t=eid: t, entry_id=eid, gates=gs)
+        order = [eid for eid, _ in items]
+        for seed in range(25):
+            ref = random.Random(seed)
+            ref.choices([5.0], weights=[5.0], k=1)
+            exp = ref.choice(order)
+            self.assertEqual(
+                pf.sample(snap, random.Random(seed), tiered=True), exp
+            )
+            self.assertEqual(
+                pr.sample(snap, random.Random(seed), tiered=True), exp
+            )
+
+        ov: DialoguePool[_FakeSnapshot, str] = DialoguePool("ov")
+        ov.register(5.0, lambda _s: "a0", entry_id="a", gates=())
+        ov.register(5.0, lambda _s: "b0", entry_id="b", gates=gp)
+        ov.register(5.0, lambda _s: "c0", entry_id="c", gates=())
+        ov.register(5.0, lambda _s: "a1", entry_id="a", gates=gp)
+        ov_order = ["a0", "a1", "b0", "c0"]
+        for seed in range(25):
+            ref = random.Random(seed)
+            ref.choices([5.0], weights=[5.0], k=1)
+            self.assertEqual(
+                ov.sample(snap, random.Random(seed), tiered=True),
+                ref.choice(ov_order),
+            )
+
+    def test_mutation_invalidates_lazy_index(self) -> None:
+        """索引在首次查询时惰性构建，任意变更方法均正确失效并重建。"""
+        pool: DialoguePool[_FakeSnapshot, str] = DialoguePool("mut")
+        ga = (AttrEq("actor", "A"),)
+        gb = (AttrEq("actor", "B"),)
+        e1 = pool.register(
+            1.0, lambda _s: "v1", entry_id="e1", source="s1", gates=ga
+        )
+        self.assertIsNone(pool._index)
+        sa, sb = _FakeSnapshot("A", 1), _FakeSnapshot("B", 1)
+        self.assertEqual(pool.sample(sa, random.Random(1)), "v1")
+        idx0 = pool._index
+        self.assertIsNotNone(idx0)
+        self.assertEqual(pool.sample(sa, random.Random(2)), "v1")
+        self.assertIs(pool._index, idx0)
+
+        e2 = pool.register(
+            1.0, lambda _s: "v2", entry_id="e2", source="s2", gates=gb
+        )
+        self.assertIsNone(pool._index)
+        self.assertEqual(pool.sample(sb, random.Random(1)), "v2")
+        self.assertTrue(pool.unregister(e1))
+        self.assertIsNone(pool._index)
+        self.assertIsNone(pool.sample(sa, random.Random(1)))
+
+        self.assertEqual(pool.unregister_source("s2"), 1)
+        self.assertIsNone(pool._index)
+        self.assertIsNone(pool.sample(sb, random.Random(1)))
+
+        pool.register(1.0, lambda _s: "v3", entry_id="e3")
+        self.assertEqual(pool.sample(sa, random.Random(1)), "v3")
+        pool.clear()
+        self.assertIsNone(pool._index)
+        self.assertIsNone(pool.sample(sa, random.Random(1)))
+        self.assertFalse(pool.unregister(e2))
