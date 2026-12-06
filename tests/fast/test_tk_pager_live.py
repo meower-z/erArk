@@ -12,6 +12,7 @@ from Script.Protocol import (
     StoryPacket,
     StoryPreview,
     StorySegment,
+    StyleDefOp,
     TextOp,
 )
 from tests.fast.base import FastTestCase
@@ -188,3 +189,60 @@ class LivePagerTest(FastTestCase):
         self.assertTrue(rig.pager.proceed())
         self.assertEqual(rig.surface.unread(), ["after pause\n"])
         self.assertEqual(len(rig.surface.drawn), 2)
+
+    def test_interleaved_non_live_content_resets_live_and_preserves_beat(
+        self,
+    ) -> None:
+        """验证开放预览间穿插普通叙事或摘要后，后续预览重新停顿且闭合包不覆盖非 story 节拍。"""
+        for name, mid, follow in (
+            ("untyped", story(1), story(1)),
+            ("summary", tally(1), tally(1)),
+        ):
+            with self.subTest(f"{name}-next-preview"):
+                rig = Rig().send(
+                    preview("a\n", seq=1),
+                    mid,
+                    preview("b\n", seq=3),
+                    closing("a\n", "b\n", seq=4),
+                )
+                self.assertEqual(rig.gate.phase, HOLD)
+                rig.settle()
+                self.assertTrue(rig.pager.proceed())
+                self.assertEqual(rig.gate.phase, Settling(2, HoldPage()))
+                self.assertNotIn("b\n", rig.surface.unread())
+                rig.settle()
+                self.assertTrue(rig.pager.proceed())
+                self.assertEqual(rig.surface.unread(), ["b\n"])
+                self.assertIsInstance(rig.gate.phase, Streaming)
+
+            with self.subTest(f"{name}-closing-keeps-beat"):
+                rig = Rig().send(
+                    preview("a\n", seq=1),
+                    mid,
+                    closing("a\n", seq=3),
+                    follow,
+                )
+                self.assertEqual(rig.gate.phase, HOLD)
+                rig.settle()
+                self.assertTrue(rig.pager.proceed())
+                self.assertIsInstance(rig.gate.phase, Streaming)
+                self.assertEqual(len(rig.surface.unread()), 2)
+
+    def test_style_only_preview_close_does_not_overwrite_notice_beat(
+        self,
+    ) -> None:
+        """验证未读提示后仅收到样式预览及其闭合包时，不改写 notice 节拍，后续提示照常并页。"""
+        style = StyleDefOp("hl", "#f00", "#000", "mono", 12, True, False, False)
+        rig = Rig().send(
+            note(1),
+            StoryPreview("s", 2, (StorySegment("story", (style,)),)),
+            StoryPacket(
+                "s",
+                3,
+                segments=(StorySegment("story", (style,)),),
+                previewed=True,
+            ),
+            note(1),
+        )
+        self.assertIsInstance(rig.gate.phase, Streaming)
+        self.assertEqual(rig.surface.unread(), ["note 0\n", "note 0\n"])

@@ -14,8 +14,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from Script.Protocol.messages import SessionCancelled
-from Script.Protocol.narrative_payloads import Piece, Segment, StoryPayload
-from Script.Protocol.narrative_payloads import SummaryPayload, Text
+from Script.Protocol.narrative_payloads import (
+    Piece,
+    Segment,
+    SegmentKind,
+    StoryPayload,
+    SummaryPayload,
+    Text,
+)
 
 type Story = Callable[[StoryPayload], None]
 """ 剧情载荷回调函数类型，接收一个 StoryPayload。 """
@@ -33,29 +39,34 @@ _summaries: list[Summary] = []
 
 @dataclass
 class _Group:
-    """同一叙事事件分组内暂存的有序分段列表与实时预览状态。"""
+    """同一叙事事件分组内暂存的有序分段缓冲与实时预览状态。"""
 
-    segments: list[Segment] = field(default_factory=list)
+    runs: list[tuple[SegmentKind, list[Piece]]] = field(default_factory=list)
     live: bool = False
 
     def append(self, payload: StoryPayload) -> None:
-        """按到达顺序并入载荷分段，仅合并相邻同种类分段。"""
+        """按到达顺序并入载荷分段，同种类相邻分段原地追加以保持均摊常数开销。"""
         for segment in payload.segments:
-            if self.segments and self.segments[-1].kind == segment.kind:
-                prev = self.segments[-1]
-                self.segments[-1] = Segment(
-                    prev.kind, (*prev.pieces, *segment.pieces)
-                )
+            if self.runs and self.runs[-1][0] == segment.kind:
+                self.runs[-1][1].extend(segment.pieces)
             else:
-                self.segments.append(segment)
+                self.runs.append((segment.kind, list(segment.pieces)))
+
+    def snapshot(self) -> StoryPayload:
+        """按当前缓冲构造完整有序剧情载荷，不清空缓冲。"""
+        return StoryPayload(
+            segments=tuple(
+                Segment(kind, tuple(pieces)) for kind, pieces in self.runs
+            )
+        )
 
     def take(self) -> StoryPayload | None:
         """取出并清空当前分组累积的完整剧情载荷并复位实时预览状态，空分组返回 None。"""
-        if not self.segments:
+        if not self.runs:
             self.live = False
             return None
-        payload = StoryPayload(segments=tuple(self.segments))
-        self.segments.clear()
+        payload = self.snapshot()
+        self.runs.clear()
         self.live = False
         return payload
 
@@ -150,7 +161,7 @@ def stream_story(payload: StoryPayload) -> None:
     _group.append(payload)
     if not _group.live:
         _group.live = True
-        _dispatch_preview(StoryPayload(segments=tuple(_group.segments)))
+        _dispatch_preview(_group.snapshot())
     else:
         _dispatch_preview(payload)
 
@@ -162,7 +173,7 @@ def flush_open_group() -> None:
     Return arguments:
     None -- 无返回值
     """
-    while _group is not None and _group.segments:
+    while _group is not None and _group.runs:
         payload = _group.take()
         if payload is not None:
             _dispatch_story(payload)
@@ -174,7 +185,7 @@ def flush_before_prompt() -> None:
     Return arguments:
     None -- 无返回值
     """
-    while (_group is not None and _group.segments) or _deferred:
+    while (_group is not None and _group.runs) or _deferred:
         flush_open_group()
         if _deferred:
             pending = list(_deferred)
@@ -186,15 +197,17 @@ def flush_before_prompt() -> None:
 def drain_group() -> tuple[Piece, ...]:
     """
     按发出顺序取出并清空当前打开的叙事分组片段；未分组或缓冲为空时返回空元组。
+    若当前分组已进入实时预览，则先按常规闭合当前实时故事并返回空元组，避免重打已预览内容或破坏闭合校验。
     Return arguments:
-    tuple[Piece, ...] -- 已累积的叙事片段元组
+    tuple[Piece, ...] -- 已累积且尚未预览的叙事片段元组
     """
-    if _group is None or not _group.segments:
+    if _group is None or not _group.runs:
         return ()
-    pieces = tuple(
-        piece for segment in _group.segments for piece in segment.pieces
-    )
-    _group.segments.clear()
+    if _group.live:
+        flush_open_group()
+        return ()
+    pieces = tuple(piece for _, run in _group.runs for piece in run)
+    _group.runs.clear()
     return pieces
 
 
