@@ -182,12 +182,14 @@ class LoadDirNowRelpathTest(FastTestCase):
         write_map(real_map, "罗德岛")
         write_scene(os.path.join(real_map, "中枢", "0"), "控制中枢")
         write_scene(external_room, "外链房间")
-        os.symlink(external_room, os.path.join(real_map, "外链区"))
-
         work_data = os.path.join(tmp_dir, "work_map_dir", "data")
         os.makedirs(work_data, exist_ok=True)
         linked_map = os.path.join(work_data, "map")
-        os.symlink(real_map, linked_map)
+        try:
+            os.symlink(external_room, os.path.join(real_map, "外链区"))
+            os.symlink(real_map, linked_map)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"环境不支持创建符号链接: {exc}")
 
         map_config.load_dir_now(linked_map)
 
@@ -301,3 +303,67 @@ class MapCacheMarkerTest(FastTestCase):
         self.assertIn("cached_map", constant.map_data)
         self.assertEqual(constant.map_data["cached_map"].map_name, "缓存地图")
         self.assertEqual(constant.place_data, cached_places)
+
+    def test_frozenset_scene_tag_cache_invalidates_and_rebuilds(self) -> None:
+        """当前标记缓存若含非 list 的 scene_tag，应判定失效并按 JSON 顺序重建重写。"""
+        write_scene(
+            os.path.join(self.map_dir, "中枢", "0"),
+            "控制中枢",
+            tag="Control|Door|Hall",
+        )
+        valid_scene = game_type.Scene()
+        valid_scene.scene_name = "正常缓存场景"
+        valid_scene.scene_tag = ["Door"]
+        stale_scene = game_type.Scene()
+        stale_scene.scene_name = "污染缓存场景"
+        stale_scene.__dict__["scene_tag"] = frozenset(("Hall", "Door"))
+        stale_map = game_type.Map()
+        stale_map.map_name = "旧缓存地图"
+        write_cache_files(
+            self.cache_paths,
+            (
+                {"valid": valid_scene, "stale": stale_scene},
+                {"stale": stale_map},
+                {"Door": ["stale"]},
+            ),
+            ("zh_CN", map_config.MAP_CACHE_FORMAT),
+        )
+
+        map_config.init_map_data()
+
+        expected_center = os.path.join("中枢", "0")
+        self.assertNotIn("stale", constant.scene_data)
+        self.assertIn(expected_center, constant.scene_data)
+        self.assertIn("", constant.map_data)
+        self.assertEqual(constant.place_data["Control"], [expected_center])
+        rebuilt_tags = constant.scene_data[expected_center].scene_tag
+        self.assertIsInstance(rebuilt_tags, list)
+        self.assertEqual(rebuilt_tags, ["Control", "Door", "Hall"])
+
+        for path in self.cache_paths:
+            with open(path, "rb") as cache_file:
+                dumped_data = pickle.load(cache_file)
+                cache_marker = pickle.load(cache_file)
+            self.assertEqual(
+                cache_marker, ("zh_CN", map_config.MAP_CACHE_FORMAT)
+            )
+            if path == self.cache_paths[0]:
+                self.assertIn(expected_center, dumped_data)
+                self.assertIsInstance(
+                    dumped_data[expected_center].scene_tag, list
+                )
+                self.assertEqual(
+                    dumped_data[expected_center].scene_tag,
+                    ["Control", "Door", "Hall"],
+                )
+
+        with mock.patch.object(
+            map_config,
+            "load_dir_now",
+            side_effect=AssertionError("重写后的合法缓存再次载入时不应重建"),
+        ):
+            map_config.init_map_data()
+        self.assertEqual(
+            constant.scene_data[expected_center].scene_tag,
+            ["Control", "Door", "Hall"],
+        )
