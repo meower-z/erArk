@@ -8,6 +8,7 @@
 from dataclasses import dataclass
 from typing import Literal, get_args
 
+from Script.Protocol.bar_op import BarOp
 from Script.Protocol.narrative_events import SegmentKind, _merged
 
 type ClearTarget = Literal["screen", "input", "buttons"]
@@ -94,6 +95,7 @@ type RenderOp = (
     | ImageOp
     | ImageBatchOp
     | ImageButtonOp
+    | BarOp
     | StyleDefOp
     | BgColorOp
     | ClearButtonsOp
@@ -109,7 +111,9 @@ class RenderChunk:
     ops: tuple[RenderOp, ...]
 
 
-type NarrativeOp = TextOp | ImageOp | ImageBatchOp | StyleDefOp | BgColorOp
+type NarrativeOp = (
+    TextOp | ImageOp | ImageBatchOp | BarOp | StyleDefOp | BgColorOp
+)
 _NARRATIVE_OPS = get_args(NarrativeOp.__value__)
 _SEGMENT_KINDS = ("notice", "story")
 

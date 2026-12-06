@@ -3,9 +3,17 @@
 import time
 from collections.abc import Iterable
 
+from PIL.ImageTk import PhotoImage
+
 from Script.Config import game_config
 from Script.Core import constant, get_text, perf_hook
-from Script.Frontend.Tk import image_cache
+from Script.Frontend.Tk.bar_render import (
+    DEFAULT_FILL_RGB,
+    DEFAULT_TRACK_RGB,
+    bar_dimensions,
+    bar_metrics,
+    render_bar_pil,
+)
 from Script.Frontend.Tk.window import Window
 
 MAP_LINE_QUOTA = 40
@@ -86,21 +94,9 @@ def sample_lines() -> list[str]:
     return lines
 
 
-def _bar_images() -> list[str]:
-    try:
-        names = {
-            name
-            for bar in game_config.config_bar.values()
-            for name in (bar.ture_bar, bar.null_bar)
-        }
-    except Exception:
-        return []
-    return sorted(name for name in names if name in image_cache.image_data)
-
-
 def warm_up(window: Window, family: str, size: int) -> None:
     """
-    向文本框写入样本行、字体变体与进度条图片并触发同步度量，打印耗时后清理样本内容与临时标签
+    向文本框写入样本行、字体变体与单条平滑比例条样本并触发同步度量，打印耗时后清理样本内容与临时标签
 
     参数：
     window (Window) -- Tk 主窗口对象
@@ -117,8 +113,12 @@ def warm_up(window: Window, family: str, size: int) -> None:
     for tag, variant in zip(tags[1:], VARIANTS, strict=True):
         textbox.tag_configure(tag, font=(family, size, *variant))
         textbox.insert("end", VARIANT_SAMPLE + "\n", (tag,))
-    for name in _bar_images():
-        textbox.image_create("end", image=image_cache.image_data[name])
+    char_w, height_px = bar_metrics(window.normal_font)
+    w_px, h_px, fill_px = bar_dimensions(10, 5, 10, char_w, height_px)
+    sample_bar = PhotoImage(
+        render_bar_pil(DEFAULT_FILL_RGB, DEFAULT_TRACK_RGB, w_px, h_px, fill_px)
+    )
+    textbox.image_create("end", image=sample_bar)
     textbox.insert("end", "\n")
     start = time.perf_counter()
     try:

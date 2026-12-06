@@ -7,6 +7,7 @@ from Script.Frontend.Tk import image_cache
 from Script.Frontend.Tk.render import Renderer
 from Script.Frontend.Tk.window import PANEL_START, UNREAD, Window
 from Script.Protocol import (
+    BarOp,
     ButtonOp,
     ClearTarget,
     ImageBatchOp,
@@ -130,12 +131,14 @@ class TextSurface:
                 return row
         return None
 
-    def measure(self, ops: Sequence[TextOp | ImageOp | ImageBatchOp]) -> int:
+    def measure(
+        self, ops: Sequence[TextOp | ImageOp | ImageBatchOp | BarOp]
+    ) -> int:
         """
         临时关闭滚动条回调并将候选操作试绘到末尾，测量包含该行后的未读总像素高度后再删除试绘内容。
 
         参数：
-        ops (Sequence[TextOp | ImageOp | ImageBatchOp]) -- 待测量的单行文本与图片操作序列
+        ops (Sequence[TextOp | ImageOp | ImageBatchOp | BarOp]) -- 待测量的单行文本、图片与比例条操作序列
 
         返回值类型：int -- 追加该行后的未读区域总像素高度
         """
@@ -316,6 +319,8 @@ def _ops_visible(ops: Sequence[RenderOp]) -> bool:
             case ImageOp():
                 return True
             case ImageBatchOp(asset_ids=asset_ids) if asset_ids:
+                return True
+            case BarOp(width=width) if width > 0:
                 return True
             case ImageButtonOp(asset_id=asset_id) if (
                 asset_id in image_cache.image_data

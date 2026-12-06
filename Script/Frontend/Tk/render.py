@@ -8,10 +8,17 @@ from tkinter import END, Event
 from Script.Config import normal_config
 from Script.Core import perf_hook
 from Script.Frontend.Tk import image_cache
-from Script.Frontend.Tk.spans import ButtonSpan, SpanIndex, TooltipSpan
+from Script.Frontend.Tk.bar_render import BarImageCache, bar_metrics
+from Script.Frontend.Tk.spans import (
+    ButtonSpan,
+    SpanIndex,
+    TooltipSpan,
+    parse_index,
+)
 from Script.Frontend.Tk.tooltip import Tooltip
 from Script.Frontend.Tk.window import PANEL_START, UNREAD, Window
 from Script.Protocol import (
+    BarOp,
     BgColorOp,
     ButtonOp,
     ClearButtonsOp,
@@ -40,14 +47,26 @@ class Renderer:
     """Tk 文本框渲染器，经两个共享交互标签与跨度索引分发悬停点击并在超行时裁剪旧文本。"""
 
     def __init__(
-        self, window: Window, tooltip: Tooltip, press: Callable[[str], None]
+        self,
+        window: Window,
+        tooltip: Tooltip,
+        press: Callable[[str], None],
+        bar_cache: BarImageCache | None = None,
     ) -> None:
-        """初始化渲染器并一次性绑定共享按钮与提示标签。参数：window/tooltip/press；返回：None。"""
+        """初始化渲染器与比例条缓存并一次性绑定共享按钮与提示标签。参数：window/tooltip/press/bar_cache；返回：None。"""
         self._window = window
         self._textbox = window.textbox
         self._tooltip = tooltip
         self._press = press
         self._spans = SpanIndex()
+        self._bars = (
+            bar_cache
+            if bar_cache is not None
+            else BarImageCache(
+                *bar_metrics(getattr(window, "normal_font", None))
+            )
+        )
+        self._bar_bias = 0
         self._hovered_button: str | None = None
         self._hovered_tooltip: TooltipSpan | None = None
         self._hover_sync_pending = False
@@ -106,6 +125,9 @@ class Renderer:
                 for asset_id in op.asset_ids:
                     self._image(asset_id)
                 key, label = "gui.image_create", ""
+            case BarOp():
+                self._bar(op)
+                key, label = "gui.image_create", ""
             case StyleDefOp():
                 self._style(op, op.name.replace(" ", ""))
                 return False
@@ -130,6 +152,7 @@ class Renderer:
             if isinstance(op, StyleDefOp)
         }
         styles = {name: f"{SKETCH_TAG} {n}" for n, name in enumerate(defs)}
+        sketch_bars: list[object] = []
         try:
             existing = set(tb.tag_names()) if defs else ()
             for name, op in defs.items():
@@ -146,6 +169,11 @@ class Renderer:
                     case ImageBatchOp():
                         for asset_id in op.asset_ids:
                             self._image(asset_id)
+                    case BarOp():
+                        img = self._bars.get(op)
+                        if img is not None:
+                            sketch_bars.append(img)
+                            tb.image_create("end", image=img)
             yield
         finally:
             tb.delete(start, "end-1c")
@@ -153,19 +181,31 @@ class Renderer:
                 tb.tag_delete(*styles.values())
 
     def clear_range(self, start: str, end: str) -> None:
-        """删除 `[start, end)` 范围内容并同步裁剪跨度索引中的按钮与提示。参数：start/end (str)；返回：None。"""
+        """删除 `[start, end)` 范围内容并同步裁剪跨度索引与比例条图片引用。参数：start/end (str)；返回：None。"""
         tb = self._textbox
         start_idx, end_idx = tb.index(start), tb.index(end)
+        to_end = end == END or end_idx == tb.index("end-1c")
         tb.delete(start, end)
         self._drop_hovered(*self._spans.delete_range(start_idx, end_idx))
+        s_line, s_col = parse_index(start_idx)
+        e_line, e_col = parse_index(end_idx)
+        self._bars.drop_range(
+            s_line + self._bar_bias,
+            e_line + self._bar_bias,
+            start_col=s_col,
+            end_col=e_col,
+            to_end=to_end,
+        )
         self._schedule_hover_sync()
 
     def clear_screen(self) -> None:
-        """清空跨度索引、隐藏提示并删除文本框所有内容。参数：无；返回：None。"""
+        """清空跨度索引与比例条引用、隐藏提示并删除文本框所有内容。参数：无；返回：None。"""
         self._hovered_button = None
         self._hovered_tooltip = None
         self._tooltip.hide()
         self._spans.clear()
+        self._bars.clear_pins()
+        self._bar_bias = 0
         start = time.perf_counter()
         self._textbox.delete("1.0", END)
         if perf_hook.enabled:
@@ -382,6 +422,14 @@ class Renderer:
             "end", image=image_cache.image_data[asset_id]
         )
 
+    def _bar(self, op: BarOp) -> None:
+        img = self._bars.get(op)
+        if img is None:
+            return
+        line, col = parse_index(self._textbox.index("end-1c"))
+        self._textbox.image_create("end", image=img)
+        self._bars.pin(line + self._bar_bias, col, img)
+
     def _style(self, op: StyleDefOp, tag: str) -> None:
         mods = [n for n in ("bold", "underline", "italic") if getattr(op, n)]
         self._textbox.tag_configure(
@@ -415,6 +463,8 @@ class Renderer:
                 perf_hook.hook_count("gui.line_trim_delete")
             tb.delete("1.0", f"{last + 1}.0")
             self._drop_hovered(*self._spans.trim_top(last))
+            self._bar_bias += last
+            self._bars.drop_top_lines(self._bar_bias + 1)
         if perf:
             _timed("gui.line_trim_scan", start)
 

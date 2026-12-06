@@ -219,6 +219,8 @@ for view, lines, top, unread, panel, left in (
     renderer._textbox, renderer._window = Lines(lines, top, unread, panel), NS(view=view)
     renderer._tooltip = NS(hide=lambda: None)
     renderer._spans = SpanIndex()
+    renderer._bars = NS(drop_top_lines=lambda cutoff: None)
+    renderer._bar_bias = 0
     renderer._hovered_button = None
     renderer._hovered_tooltip = None
     renderer.trim()
