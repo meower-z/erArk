@@ -50,7 +50,7 @@ front.run()
 print(front.gate.skip_requested)
 for on_button in (True, False):
     front = frontend()
-    front.renderer = NS(hits_button=lambda x, y: on_button)
+    front.renderer = NS(hits_button=lambda x, y: on_button, close=lambda: None, poll_images=lambda: 0)
     front.window.focus_input = lambda: None
     front.pager.receive((Pause("s", 9, 1, 1),))
     [f(*a) for f, a in front.idle]

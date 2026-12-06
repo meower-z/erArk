@@ -37,7 +37,7 @@ class Rig:
         f = s.front = TkFrontend.__new__(TkFrontend)
         f.window, f.gate, f._epoch, f._tooltip, f.history = w, InputGate(1), 1, NS(hide=lambda: None), InputHistory()
         f._port = NS(submit=s.submit, drain=s.drain, controls=lambda e: s.owner, detach=s.detached.append)
-        f.renderer = NS(render=s.drawn.append, clear_screen=lambda: None, hits_button=lambda x, y: False)
+        f.renderer = NS(render=s.drawn.append, clear_screen=lambda: None, hits_button=lambda x, y: False, close=lambda: None, poll_images=lambda: 0)
         f.pager = Pager(f.gate, TextSurface(w, f.renderer, f._settled), f._port, f._teardown)
         if request is not None:
             s.arrive(request)

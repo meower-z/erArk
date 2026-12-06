@@ -9,6 +9,7 @@ from Script.Config import normal_config
 from Script.Core import perf_hook
 from Script.Frontend.Tk import image_cache
 from Script.Frontend.Tk.bar_render import BarImageCache, bar_metrics
+from Script.Frontend.Tk.image_loader import AsyncImageLoader, ImageSlotTracker
 from Script.Frontend.Tk.spans import (
     ButtonSpan,
     SpanIndex,
@@ -52,19 +53,24 @@ class Renderer:
         tooltip: Tooltip,
         press: Callable[[str], None],
         bar_cache: BarImageCache | None = None,
+        image_loader: AsyncImageLoader | None = None,
     ) -> None:
-        """初始化渲染器与比例条缓存并一次性绑定共享按钮与提示标签。参数：window/tooltip/press/bar_cache；返回：None。"""
+        """初始化渲染器、比例条与图片槽位缓存并一次性绑定共享按钮与提示标签。参数：window/tooltip/press/bar_cache/image_loader；返回：None。"""
         self._window = window
         self._textbox = window.textbox
         self._tooltip = tooltip
         self._press = press
         self._spans = SpanIndex()
         self._bars = (
-            bar_cache
-            if bar_cache is not None
-            else BarImageCache(
-                *bar_metrics(getattr(window, "normal_font", None))
-            )
+            BarImageCache(*bar_metrics(getattr(window, "normal_font", None)))
+            if bar_cache is None
+            else bar_cache
+        )
+        loader = getattr(image_cache, "loader", None)
+        self._image_slots = ImageSlotTracker(
+            loader if image_loader is None else image_loader,
+            self._textbox,
+            lambda: image_cache.image_data,
         )
         self._bar_bias = 0
         self._hovered_button: str | None = None
@@ -165,10 +171,10 @@ class Renderer:
                         tags = tuple(styles.get(t, t) for t in _tags(op.style))
                         tb.insert("end", op.text, tags)
                     case ImageOp():
-                        self._image(op.asset_id)
+                        self._image_slots.sketch(op.asset_id, sketch_bars)
                     case ImageBatchOp():
                         for asset_id in op.asset_ids:
-                            self._image(asset_id)
+                            self._image_slots.sketch(asset_id, sketch_bars)
                     case BarOp():
                         img = self._bars.get(op)
                         if img is not None:
@@ -189,22 +195,25 @@ class Renderer:
         self._drop_hovered(*self._spans.delete_range(start_idx, end_idx))
         s_line, s_col = parse_index(start_idx)
         e_line, e_col = parse_index(end_idx)
-        self._bars.drop_range(
-            s_line + self._bar_bias,
-            e_line + self._bar_bias,
-            start_col=s_col,
-            end_col=e_col,
-            to_end=to_end,
-        )
+        b = self._bar_bias
+        for pins in (self._bars, self._image_slots):
+            pins.drop_range(
+                s_line + b,
+                e_line + b,
+                start_col=s_col,
+                end_col=e_col,
+                to_end=to_end,
+            )
         self._schedule_hover_sync()
 
     def clear_screen(self) -> None:
-        """清空跨度索引与比例条引用、隐藏提示并删除文本框所有内容。参数：无；返回：None。"""
+        """清空跨度索引、比例条与图片槽位引用、隐藏提示并删除文本框所有内容。参数：无；返回：None。"""
         self._hovered_button = None
         self._hovered_tooltip = None
         self._tooltip.hide()
         self._spans.clear()
         self._bars.clear_pins()
+        self._image_slots.clear()
         self._bar_bias = 0
         start = time.perf_counter()
         self._textbox.delete("1.0", END)
@@ -246,13 +255,12 @@ class Renderer:
     def _drop_hovered(
         self, removed_btns: set[str], removed_tips: set[TooltipSpan]
     ) -> None:
-        drop_btn = self._hovered_button in removed_btns
-        drop_tip = self._hovered_tooltip in removed_tips
-        if drop_btn:
-            self._hovered_button = None
-        if drop_tip:
-            self._hovered_tooltip = None
-        if drop_btn or drop_tip:
+        hit = False
+        if self._hovered_button in removed_btns:
+            self._hovered_button, hit = None, True
+        if self._hovered_tooltip in removed_tips:
+            self._hovered_tooltip, hit = None, True
+        if hit:
             self._tooltip.hide()
 
     def _set_button_hover(self, span: ButtonSpan, inside: bool) -> None:
@@ -392,24 +400,20 @@ class Renderer:
         normal_tags, hover_tags = _tags(op.normal_style), _tags(op.hover_style)
         start_index = tb.index("end-1c")
         tb.insert("end", op.label, (BUTTON_TAG, *normal_tags))
+        end = tb.index("end-1c")
         self._spans.add_button(
-            op.command_id,
-            start_index,
-            tb.index("end-1c"),
-            normal_tags,
-            hover_tags,
-            op.tooltip,
+            op.command_id, start_index, end, normal_tags, hover_tags, op.tooltip
         )
         self._schedule_hover_sync()
 
     def _print_image_button(self, op: ImageButtonOp) -> None:
-        if op.asset_id not in image_cache.image_data:
+        if not self._image_slots.has_asset(op.asset_id):
             return
         tb = self._textbox
         if self._spans.get_button(op.command_id) is not None:
             self.clear_buttons((op.command_id,))
         index = tb.index("end -1c")
-        tb.image_create(index, image=image_cache.image_data[op.asset_id])
+        self._image_slots.insert(index, op.asset_id, self._bar_bias)
         end_index = tb.index("end-1c")
         tb.tag_add(BUTTON_TAG, index, end_index)
         self._spans.add_button(
@@ -418,22 +422,27 @@ class Renderer:
         self._schedule_hover_sync()
 
     def _image(self, asset_id: str, tooltip: str = "") -> None:
-        if asset_id not in image_cache.image_data:
-            return
         tb = self._textbox
+        start = tb.index("end-1c") if tooltip else "end"
+        if self._image_slots.insert(start, asset_id, self._bar_bias) is None:
+            return
         if tooltip:
-            start = tb.index("end-1c")
-            tb.image_create(start, image=image_cache.image_data[asset_id])
             end = tb.index("end-1c")
             tb.tag_add(TOOLTIP_TAG, start, end)
             self._spans.add_tooltip(start, end, tooltip)
             self._schedule_hover_sync()
-            return
-        tb.image_create("end", image=image_cache.image_data[asset_id])
+
+    def poll_images(self) -> int:
+        """拉取后台已解码图片并回填仍在屏的占位图槽位。参数：无；返回值类型：int。"""
+        return self._image_slots.poll()
+
+    def close(self) -> None:
+        """清理比例条与图片槽位引用并关闭后台图片解码线程。参数：无；返回值类型：None。"""
+        self._bars.clear_pins()
+        self._image_slots.close()
 
     def _bar(self, op: BarOp) -> None:
-        img = self._bars.get(op)
-        if img is None:
+        if (img := self._bars.get(op)) is None:
             return
         line, col = parse_index(self._textbox.index("end-1c"))
         self._textbox.image_create("end", image=img)
@@ -454,18 +463,18 @@ class Renderer:
         start = time.perf_counter() if perf else 0.0
         tb = self._textbox
         limit = normal_config.config_normal.text_hight
-        lines = _line(tb.index("end-1c"))
+        lines = parse_index(tb.index("end-1c"))[0]
         browsing = self._window.view == "browsing"
         cap, target = limit * 10, limit * 5 + 2
         if browsing:
             cap, target = limit * 40, limit * 30 + 2
         last = 0
         if lines > cap:
-            keep = _line(tb.index(UNREAD))
+            keep = parse_index(tb.index(UNREAD))[0]
             if PANEL_START in tb.mark_names():
-                keep = min(keep, _line(tb.index(PANEL_START)))
+                keep = min(keep, parse_index(tb.index(PANEL_START))[0])
             if browsing and lines <= limit * 80:
-                keep = min(keep, _line(tb.index("@0,0")))
+                keep = min(keep, parse_index(tb.index("@0,0"))[0])
             last = min(lines - target, keep - 1)
         if last > 0:
             if perf:
@@ -474,12 +483,9 @@ class Renderer:
             self._drop_hovered(*self._spans.trim_top(last))
             self._bar_bias += last
             self._bars.drop_top_lines(self._bar_bias + 1)
+            self._image_slots.drop_top_lines(self._bar_bias + 1)
         if perf:
             _timed("gui.line_trim_scan", start)
-
-
-def _line(index: str) -> int:
-    return int(index.split(".")[0])
 
 
 def _tags(style: tuple[str, ...]) -> tuple[str, ...]:

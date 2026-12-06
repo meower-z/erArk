@@ -56,7 +56,7 @@ class Rig:
         f.history = InputHistory()
         f._port = NS(submit=lambda r: s.sent.append(r) or True, drain=s.drain)
         f._port.controls, f._port.detach = lambda e: True, lambda e: None
-        f.renderer = NS(render=s.grow, clear_screen=s.clear, hits_button=lambda x, y: s.on_button)
+        f.renderer = NS(render=s.grow, clear_screen=s.clear, hits_button=lambda x, y: s.on_button, close=lambda: None, poll_images=lambda: 0)
         f.pager = Pager(f.gate, TextSurface(w, f.renderer, f._settled), f._port, f._teardown)
         if request is not None:
             s.arrive(request)
@@ -220,6 +220,7 @@ for view, lines, top, unread, panel, left in (
     renderer._tooltip = NS(hide=lambda: None)
     renderer._spans = SpanIndex()
     renderer._bars = NS(drop_top_lines=lambda cutoff: None)
+    renderer._image_slots = NS(drop_top_lines=lambda cutoff: None)
     renderer._bar_bias = 0
     renderer._hovered_button = None
     renderer._hovered_tooltip = None
