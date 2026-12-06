@@ -9,7 +9,6 @@ PR #845 清理回归测试（#848-#855）
 
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-import json
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest import mock
@@ -71,19 +70,16 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
                 wardrobe.remove(1, "cloth_wear_typo", 5, 501)
             self.assertIs(working.get("1", wardrobe.KEY), before)
 
-    def test_dirty_fast_writers_preserve_canonical_key_order(self) -> None:
-        """dirty 快路径写入与旧档迁移均保持与 dirty_codec.encode 一致的 JSON 键序（#854）。"""
+    def test_dirty_fast_writers_preserve_canonical_payload(self) -> None:
+        """dirty 快路径写入与旧档迁移均保持与 dirty_codec.encode 等价的稀疏持久化载荷（#854）。"""
 
         def assert_canonical(cid: int) -> None:
             stored = cast(
                 Mapping[str, core.JSON], working.get(str(cid), dirty.KEY)
             )
             encoded = dirty_codec.encode(dirty.view(cid))
-            self.assertEqual(tuple(stored.keys()), tuple(encoded.keys()))
-            self.assertEqual(
-                json.dumps(dict(stored), sort_keys=False, default=dict),
-                json.dumps(encoded, sort_keys=False, default=dict),
-            )
+            self.assertEqual(set(stored.keys()), set(encoded.keys()))
+            self.assertTrue(working.same(stored, encoded))
 
         with working.based_on(core.state()):
             with dirty.editing(1) as d:
@@ -99,8 +95,8 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
                 Mapping[str, core.JSON], working.get("1", dirty.KEY)
             )
             self.assertEqual(
-                tuple(stored_after_swap.keys()),
-                ("cloth_locker_semen", "locker_init", "penis_dirty_dict"),
+                set(stored_after_swap.keys()),
+                {"cloth_locker_semen", "locker_init", "penis_dirty_dict"},
             )
 
             dirty.set(1, a_clean=2)
@@ -127,16 +123,16 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
             assert_canonical(2)
             assert_canonical(3)
             self.assertEqual(
-                tuple(
+                set(
                     cast(Mapping[str, Any], working.get("2", dirty.KEY)).keys()
                 ),
-                ("locker_init", "penis_dirty_dict"),
+                {"locker_init", "penis_dirty_dict"},
             )
             self.assertEqual(
-                tuple(
+                set(
                     cast(Mapping[str, Any], working.get("3", dirty.KEY)).keys()
                 ),
-                ("locker_init", "penis_dirty_dict"),
+                {"locker_init", "penis_dirty_dict"},
             )
 
     def test_orgasm_judge_handles_negative_level_drink_semen_and_extra_feel(

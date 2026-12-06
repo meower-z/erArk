@@ -167,7 +167,7 @@ class HMembersWaitTiredExitTest(FastTestCase):
             after = core.preview(core.state(), buf.effects())
 
         self.assertEqual(
-            npc_constraints.get(AMIYA, after),
+            dict(npc_constraints.get(AMIYA, after) or {}),
             {
                 "kind": npc_constraints.GROUP_SEX_TIRED_EXIT,
                 "minutes": 5,
@@ -177,7 +177,7 @@ class HMembersWaitTiredExitTest(FastTestCase):
         for cid in (KALTSIT, TEXAS, EXUSIAI):
             with self.subTest(cid=cid):
                 self.assertEqual(
-                    npc_constraints.get(cid, after),
+                    dict(npc_constraints.get(cid, after) or {}),
                     {"kind": npc_constraints.WAIT_HOLD, "minutes": 10},
                 )
         self.assertNotIn(str(AMIYA), interrupted)

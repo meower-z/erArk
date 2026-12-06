@@ -360,8 +360,8 @@ def snapshot(cid: int, game: core.GameState | None = None) -> dict[str, Any]:
 
 def copy_to(old_id: int, new_id: int) -> None:
     """角色替换时把 old_id 的行动记录整份写到 new_id"""
-    stored = dict(_raw(old_id))
-    if stored != dict(_raw(new_id)):
+    stored = _raw(old_id)
+    if not working.same(stored, _raw(new_id)):
         working.put(str(new_id), KEY, cast(core.JSON, stored))
 
 

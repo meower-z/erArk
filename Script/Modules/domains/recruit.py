@@ -44,14 +44,21 @@ def lines(game: core.GameState | None = None) -> dict[int, Line]:
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 线id 到招募线，按存下的顺序
+    dict -- 线id 到招募线，按线id升序排列，每条线按 progress、strategy、main 规范字段序排列
     """
     stored = cast(Mapping[str, Line], working.get(None, LINES, game))
-    return {int(i): cast(Line, dict(line)) for i, line in stored.items()}
+    return {
+        int(i): {
+            "progress": stored[i]["progress"],
+            "strategy": stored[i]["strategy"],
+            "main": stored[i]["main"],
+        }
+        for i in sorted(stored, key=int)
+    }
 
 
 def _put(key: str, new: object) -> None:
-    if new != working.get(None, key):
+    if not working.same(new, working.get(None, key)):
         working.put(None, key, cast(core.JSON, new))
 
 

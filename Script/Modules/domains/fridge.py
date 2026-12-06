@@ -9,10 +9,7 @@
 from collections.abc import Collection, Mapping
 from typing import Any, cast
 
-from immutables import Map
-
 from Script.Kernel import core, state as kernel_state
-from Script.Modules import persisted_values
 from Script.Modules.gameplay_resolution import working
 
 KEY = "base.fridge"
@@ -112,23 +109,7 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"{KEY} has no op {op}")
 
 
-def _normalize(value: core.JSON) -> core.JSON:
-    """将 base.fridge 归一化为两层已校验持久化 Map，已是合法两层 Map 时 O(1) 沿用"""
-    if not isinstance(value, Mapping):
-        return value
-    if type(value) is Map and len(value) == sum(
-        1 for kind in KINDS if type(value.get(kind)) is Map
-    ):
-        return kernel_state.frozen_data(value)
-    batch = kernel_state.MapBatch(value)
-    for key, item in value.items():
-        if isinstance(item, Mapping) and type(item) is not Map:
-            batch[key] = kernel_state.frozen_data(item)
-    return batch.finish()
-
-
 working.register(KEY, _DEFAULT_MAP, fold, direct_commit=True)
-persisted_values.register(KEY, _normalize)
 
 
 @core.rule(KEY)

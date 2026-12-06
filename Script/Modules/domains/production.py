@@ -51,7 +51,7 @@ def _table(game: core.GameState | None = None) -> Mapping[str, Mapping]:
 def _put_kind(kind: str, **part: object) -> None:
     table = _table()
     new = {**table, kind: {**table[kind], **part}}
-    if new != table:
+    if not working.same(new, table):
         working.put(None, KEY, cast(core.JSON, new))
 
 
@@ -62,10 +62,13 @@ def lines(kind: str, game: core.GameState | None = None) -> dict[int, Line]:
     kind -- KINDS 里的种类
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 线id（int）到生产线，按存下的顺序
+    dict -- 线id（int）到生产线，按线id升序排列
     """
     stored = cast(Mapping[str, Line], _table(game)[kind]["lines"])
-    return {int(line_id): line for line_id, line in stored.items()}
+    return {
+        int(line_id): cast(Line, dict(stored[line_id]))
+        for line_id in sorted(stored, key=int)
+    }
 
 
 def workers(kind: str, game: core.GameState | None = None) -> list[int]:

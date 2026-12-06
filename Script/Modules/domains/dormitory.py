@@ -25,10 +25,10 @@ def managers(game: core.GameState | None = None) -> dict[int, int]:
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 层号到角色id（0 为未任命），按存下的顺序
+    dict -- 层号到角色id（0 为未任命），按层号升序排列
     """
     stored = cast(Mapping[str, int], working.get(None, KEY, game))
-    return {int(layer): cid for layer, cid in stored.items()}
+    return {int(layer): stored[layer] for layer in sorted(stored, key=int)}
 
 
 def set_manager(layer: int, chara_id: int) -> None:
@@ -41,7 +41,7 @@ def set_manager(layer: int, chara_id: int) -> None:
     current = managers()
     current[layer] = chara_id
     stored = {str(k): v for k, v in current.items()}
-    if stored != working.get(None, KEY):
+    if not working.same(stored, working.get(None, KEY)):
         working.put(None, KEY, stored)
 
 
@@ -62,6 +62,6 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     if type(raw) is not dict:
         return 1 if version < 11 else 0
     stored = {str(layer): cid for layer, cid in raw.items()}
-    if stored != working.get(None, KEY):
+    if not working.same(stored, working.get(None, KEY)):
         working.put(None, KEY, stored)
     return 0

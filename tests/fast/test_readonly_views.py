@@ -74,7 +74,7 @@ class Decoded:
         """
         self.calls += 1
         table = raw if isinstance(raw, Mapping) else {}
-        return tuple(cast(int, v) for v in table.values())
+        return tuple(cast(int, table[k]) for k in sorted(table))
 
 
 class ViewCacheTest(FastTestCase):
@@ -249,8 +249,12 @@ class DomainViewTest(FastTestCase):
         }
         kernel_data.put(working.put, "1", inventory.FOODS, {uid: old})
         kernel_data.put(inventory.replace_foods, 0, inventory.foods(1))
-        copied = cast(Mapping[str, Any], working.get("0", inventory.FOODS))
-        self.assertEqual(dict(copied[uid]), old)
+        copied = cast(
+            tuple[tuple[str, Mapping[str, Any]], ...],
+            working.get("0", inventory.FOODS),
+        )
+        self.assertEqual(dict(copied[0][1]), old)
+        self.assertEqual(copied[0][0], uid)
 
     def test_second_behaviors_are_the_stored_table(self) -> None:
         """activity.second_behaviors 重复读取返回同一个只读映射对象，并拒绝原地赋值"""

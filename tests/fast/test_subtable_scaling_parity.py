@@ -16,7 +16,6 @@ import tracemalloc
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from fractions import Fraction
-from types import MappingProxyType
 from typing import Any, cast
 from unittest import mock
 
@@ -380,10 +379,10 @@ class SubtableScalingAndParityTest(KernelTestCase):
             (Map, Map),
         )
         shelf = economy.shelf(5, reconciled)
-        self.assertIsInstance(shelf, MappingProxyType)
+        self.assertIsInstance(shelf, Map)
         self.assertEqual(
-            [(r, list(row.items())) for r, row in shelf.items()],
-            [("10", [("u2", 6), ("u1", 4)]), ("2", [("u3", 5)])],
+            {r: dict(row) for r, row in shelf.items()},
+            {"10": {"u2": 6, "u1": 4}, "2": {"u3": 5}},
         )
         self.assertEqual(
             (

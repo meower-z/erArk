@@ -1,7 +1,7 @@
 """
 外勤委托与载具的全局键 base.commission 与 base.vehicles
 =======================================================
-base.commission 是 {"ongoing": {委托id的字符串: 委托}, "finished": [委托id, ...], "shut_down": [委托id, ...]}。
+base.commission 是 {"ongoing": [[委托id的字符串, 委托], ...], "finished": [委托id, ...], "shut_down": [委托id, ...]}。
 委托是 {"team": [角色id, ...], "end": 返回时刻, "vehicles": [载具id, ...]}。队伍的第一人是队长。
 返回时刻是内核时钟的分钟数。ongoing 按派出的顺序排列。结算外勤委托时按这个顺序处理到期的委托。
 finished 是已完成的委托id。shut_down 是不可进行的委托id。两者都升序排列。
@@ -24,7 +24,7 @@ KEY = "base.commission"
 VEHICLES = "base.vehicles"
 """ 载具表在全局数据里的键 """
 
-working.register(KEY, {"ongoing": {}, "finished": (), "shut_down": ()})
+working.register(KEY, {"ongoing": (), "finished": (), "shut_down": ()})
 working.register(VEHICLES, None)
 
 
@@ -43,10 +43,22 @@ def _stored(game: core.GameState | None = None) -> Mapping[str, Any]:
     return cast(Mapping[str, Any], working.get(None, KEY, game))
 
 
+def _ongoing_entries(
+    raw: core.JSON,
+) -> tuple[tuple[str, Mapping[str, Any]], ...]:
+    """将进行中的委托统一为按派出先后排列的 (委托id字符串, 委托记录) 元组，兼容旧档映射"""
+    if isinstance(raw, Mapping):
+        return tuple(
+            (str(cid), cast(Mapping[str, Any], raw[cid]))
+            for cid in sorted(raw, key=int)
+        )
+    return cast(tuple[tuple[str, Mapping[str, Any]], ...], raw)
+
+
 def _put(**parts: core.JSON) -> None:
     old = _stored()
     new = {**old, **parts}
-    if new != old:
+    if not working.same(new, old):
         working.put(None, KEY, new)
 
 
@@ -56,13 +68,16 @@ def ongoing(game: core.GameState | None = None) -> dict[int, Ongoing]:
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 委托id到 Ongoing，按派出的顺序
+    dict -- 委托id到 Ongoing，按显式记录的派出先后顺序排列
     """
+    entries = _ongoing_entries(_stored(game)["ongoing"])
     return {
         int(cid): Ongoing(
-            tuple(one["team"]), game_time.at(one["end"]), tuple(one["vehicles"])
+            tuple(one["team"]),
+            game_time.at(one["end"]),
+            tuple(one["vehicles"]),
         )
-        for cid, one in _stored(game)["ongoing"].items()
+        for cid, one in entries
     }
 
 
@@ -85,9 +100,16 @@ def start(
     end -- 返回时刻
     vehicles -- 派出的载具id，派出几辆就有几项
     """
-    table = dict(_stored()["ongoing"])
-    table[str(cid)] = _entry(team, game_time.minutes(end), vehicles)
-    _put(ongoing=table)
+    key = str(cid)
+    entry = _entry(team, game_time.minutes(end), vehicles)
+    entries = list(_ongoing_entries(_stored()["ongoing"]))
+    for idx, (existing, _) in enumerate(entries):
+        if existing == key:
+            entries[idx] = (key, cast(Mapping[str, Any], entry))
+            break
+    else:
+        entries.append((key, cast(Mapping[str, Any], entry)))
+    _put(ongoing=cast(core.JSON, tuple(entries)))
 
 
 def set_team(cid: int, team: Iterable[int]) -> None:
@@ -97,10 +119,20 @@ def set_team(cid: int, team: Iterable[int]) -> None:
     cid -- 委托id
     team -- 新队伍的角色id，第一人是队长
     """
-    table = dict(_stored()["ongoing"])
-    one = table[str(cid)]
-    table[str(cid)] = _entry(team, one["end"], one["vehicles"])
-    _put(ongoing=table)
+    key = str(cid)
+    entries = list(_ongoing_entries(_stored()["ongoing"]))
+    for idx, (existing, one) in enumerate(entries):
+        if existing == key:
+            entries[idx] = (
+                key,
+                cast(
+                    Mapping[str, Any],
+                    _entry(team, one["end"], one["vehicles"]),
+                ),
+            )
+            _put(ongoing=cast(core.JSON, tuple(entries)))
+            return
+    raise KeyError(cid)
 
 
 def finish(cid: int) -> None:
@@ -109,9 +141,12 @@ def finish(cid: int) -> None:
     Keyword arguments:
     cid -- 委托id
     """
-    table = dict(_stored()["ongoing"])
-    del table[str(cid)]
-    _put(ongoing=table)
+    key = str(cid)
+    entries = _ongoing_entries(_stored()["ongoing"])
+    kept = tuple((k, v) for k, v in entries if k != key)
+    if len(kept) == len(entries):
+        raise KeyError(cid)
+    _put(ongoing=cast(core.JSON, kept))
 
 
 def finished(game: core.GameState | None = None) -> frozenset[int]:
@@ -163,7 +198,7 @@ def vehicles(game: core.GameState | None = None) -> dict[int, tuple[int, int]]:
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 载具id到 (拥有数, 外勤中数)，按表里的顺序。没有 base.vehicles 时为配置里每种载具一行 (0, 0)
+    dict -- 载具id到 (拥有数, 外勤中数)，按配置表顺序排列（配置外id按编号升序排在后面）。没有 base.vehicles 时为配置里每种载具一行 (0, 0)
     """
     stored = cast(
         Mapping[str, tuple[int, int]] | None,
@@ -171,12 +206,22 @@ def vehicles(game: core.GameState | None = None) -> dict[int, tuple[int, int]]:
     )
     if stored is None:
         return {vid: (0, 0) for vid in game_config.config_vehicle}
-    return {int(vid): (row[0], row[1]) for vid, row in stored.items()}
+    out: dict[int, tuple[int, int]] = {}
+    for vid in game_config.config_vehicle:
+        row = stored.get(str(vid))
+        if row is not None:
+            out[vid] = (row[0], row[1])
+    for vid_str in sorted(stored, key=int):
+        vid = int(vid_str)
+        if vid not in out:
+            row = stored[vid_str]
+            out[vid] = (row[0], row[1])
+    return out
 
 
 def _put_vehicles(table: Mapping[int, tuple[int, int]]) -> None:
     new = {str(vid): tuple(row) for vid, row in table.items()}
-    if working.get(None, VEHICLES) != new:
+    if not working.same(working.get(None, VEHICLES), new):
         working.put(None, VEHICLES, cast(core.JSON, new))
 
 
@@ -221,16 +266,18 @@ PICKLED_TYPES = {
 """ 版本 10 之前的存档里，罗德岛对象上外勤委托与载具的属性名到应有的类型 """
 
 
-def _pickled_ongoing(raw: Mapping[Any, Any]) -> dict[str, core.JSON]:
-    table: dict[str, core.JSON] = {}
+def _pickled_ongoing(
+    raw: Mapping[Any, Any],
+) -> tuple[tuple[str, core.JSON], ...]:
+    entries: list[tuple[str, core.JSON]] = []
     for cid, one in raw.items():
         team = one[0] if len(one) > 0 else []
         end = one[1] if len(one) > 1 else None
         if not isinstance(end, datetime.datetime):
             continue
         sent = one[2] if len(one) > 2 else []
-        table[str(cid)] = _entry(team, game_time.minutes(end), sent)
-    return table
+        entries.append((str(cid), _entry(team, game_time.minutes(end), sent)))
+    return tuple(entries)
 
 
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:

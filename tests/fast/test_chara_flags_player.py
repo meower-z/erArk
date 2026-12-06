@@ -19,6 +19,8 @@ from collections.abc import Mapping
 from fractions import Fraction
 from unittest import mock
 
+from immutables import Map
+
 from Script.Core import game_type, get_text, old_chara_to_new
 from Script.Design import character_handle, game_time
 from Script.Kernel import core
@@ -109,7 +111,7 @@ class CharaFlagsPlayerTest(FastTestCase):
         self.assertEqual(
             action_info.get(1, "talk_time"), datetime.datetime(1, 1, 1)
         )
-        self.assertEqual(working.get("1", action_info.KEY), {})
+        self.assertEqual(working.get("1", action_info.KEY), Map())
 
         kernel_data.put(action_info.add, 1, "talk_count", 3)
         self.assertEqual(action_info.get(1, "talk_count"), 3)
@@ -240,8 +242,8 @@ class CharaFlagsPlayerTest(FastTestCase):
         self.assertTrue(player_collection.has_soft_eggs())
 
         carried = player_collection.carry_for_new_round(core.state())
-        self.assertEqual(carried["npc_panties"], {"1": ("棉质",)})
-        self.assertEqual(carried["npc_socks"], {"1": ("长袜",)})
+        self.assertEqual(carried["npc_panties"], Map({"1": ("棉质",)}))
+        self.assertEqual(carried["npc_socks"], Map({"1": ("长袜",)}))
 
         kernel_data.put(player_collection.remap, (0,), {0: 0, 1: 55})
         self.assertTrue(player_collection.get("token_list")[55])

@@ -167,7 +167,7 @@ class BaseServicesStateTest(FastTestCase):
         diplomacy.set_post(3, diplomat=5)
         diplomacy.set_post(1, policy=2)
         diplomacy.set_post(3, policy=4)
-        self.assertEqual(list(diplomacy.table()), [3, 1])
+        self.assertEqual(list(diplomacy.table()), [1, 3])
         self.assertEqual(diplomacy.of(3), {"diplomat": 5, "policy": 4})
         self.assertEqual(diplomacy.of(9), diplomacy.VACANT)
         diplomacy.remap({5: 50, 0: 7})
@@ -258,7 +258,8 @@ class BaseServicesStateTest(FastTestCase):
             {4: {"diplomat": 6, "policy": 3}, 2: {"diplomat": 9, "policy": 0}},
         )
         self.assertEqual(dormitory.managers(), {1: 6, 2: 0})
-        self.assertEqual(list(library.holders())[:2], [12, 11])
+        self.assertEqual(library.holders()[12], 6)
+        self.assertEqual(library.holders()[11], library.FREE)
         self.assertEqual(library.recommended(), {1, 3})
         old_to_new = {6: 60, 8: 80}
         recruit.remap(old_to_new)

@@ -169,7 +169,7 @@ class SaveCodecTest(FastTestCase):
         player = loaded.characters["0"].data["body.needs"]
         offstage = loaded.data["roster.offstage"]
         assert isinstance(player, Map)
-        assert isinstance(offstage, MappingProxyType)
+        assert isinstance(offstage, Map)
         self.assertEqual(
             dict(player),
             {**added, "tired": BIG, "urine": Fraction(3, 1), "hunger": 12},
@@ -191,7 +191,7 @@ class SaveCodecTest(FastTestCase):
         self.assertEqual(loaded, saved)
         assert loaded is not None
         field = loaded.characters["0"].data["roster.offstage"]
-        self.assertIsInstance(field, MappingProxyType)
+        self.assertIsInstance(field, Map)
         self.assertEqual(dict(field), {"note": "kept"})
 
     def test_register_derived_omits_strips_and_rebuilds_in_order(self) -> None:
@@ -236,8 +236,8 @@ class SaveCodecTest(FastTestCase):
         self.assertEqual(decoded.data.get("plugin.first"), 1)
         self.assertEqual(decoded.data.get("plugin.second"), 1)
 
-    def test_map_proxy_empty_order_hash_verified_and_literal_tag(self) -> None:
-        """混合嵌套 Map/Proxy、空映射、保序、$map 字面量、可哈希与已校验 O(1) 冻结往返不变"""
+    def test_nested_maps_empty_hash_verified_and_literal_tag(self) -> None:
+        """任意深度嵌套映射、空映射、$map 字面量、可哈希与已校验 O(1) 冻结往返均统一为持久化 Map"""
         hashable = core.frozen_data(
             {"n": 1, "f": Fraction(3, 4), "t": (2, core.frozen_data({"k": 9}))}
         )
@@ -275,31 +275,30 @@ class SaveCodecTest(FastTestCase):
         self.assertIs(kernel_state_mod.frozen_data(got_hashable), got_hashable)
 
         got_mixed = loaded.data["mixed"]
-        assert isinstance(got_mixed, MappingProxyType)
-        self.assertEqual(list(got_mixed), ["z", "a", "m"])
+        assert isinstance(got_mixed, Map)
+        self.assertTrue(kernel_state_mod._is_verified_map(got_mixed))
         inner_map = got_mixed["z"]
         assert isinstance(inner_map, Map)
         self.assertTrue(kernel_state_mod._is_verified_map(inner_map))
-        inner_proxy = inner_map["inner"]
-        assert isinstance(inner_proxy, MappingProxyType)
-        self.assertEqual(list(inner_proxy), ["b", "a"])
+        inner_child = inner_map["inner"]
+        assert isinstance(inner_child, Map)
+        self.assertTrue(kernel_state_mod._is_verified_map(inner_child))
+        self.assertEqual(dict(inner_child), {"b": 2, "a": 1})
 
         pair = got_mixed["a"]
         assert isinstance(pair, tuple)
-        self.assertIs(type(pair[0]), Map)
-        self.assertIs(type(pair[1]), MappingProxyType)
-        self.assertIs(type(loaded.data["empty_map"]), Map)
-        self.assertIs(type(loaded.data["empty_proxy"]), MappingProxyType)
+        self.assertIs(pair[0], core.EMPTY_DATA)
+        self.assertIs(pair[1], core.EMPTY_DATA)
+        self.assertIs(loaded.data["empty_map"], core.EMPTY_DATA)
+        self.assertIs(loaded.data["empty_proxy"], core.EMPTY_DATA)
         self.assertEqual(
-            dict(cast(MappingProxyType[str, Any], got_mixed["m"])["$map"]),
+            dict(cast(Map[str, Any], got_mixed["m"])["$map"]),
             {"x": 1},
         )
         self.assertIs(type(loaded.data["map_tag"]), Map)
 
-    def test_zero_map_document_and_derived_map_excluded_from_map_paths(
-        self,
-    ) -> None:
-        """无持久化 Map 时写出空 map_paths，派生键中的 Map 不进入 data 也不进入 map_paths"""
+    def test_encode_omits_map_paths_and_derived_keys(self) -> None:
+        """存档编码不再写出 map_paths，跳过派生键；解码将所有 JSON 对象统一还原为持久化 Map"""
         with mock.patch.dict(kernel_state._derived, {}, clear=True):
             kernel_state.register_derived("plugin.map")
             bare = core.GameState(
@@ -319,10 +318,13 @@ class SaveCodecTest(FastTestCase):
                 ),
             )
             encoded = kernel_state.encode(bare)
-            self.assertEqual(encoded[kernel_state.MAP_PATHS], [])
+            self.assertNotIn("map_paths", encoded)
             self.assertNotIn("plugin.map", encoded["data"])
             decoded = kernel_state.decode(encoded, tagged=True)
-        self.assertIs(type(decoded.data["plain"]), MappingProxyType)
+        self.assertIs(type(decoded.data["plain"]), Map)
+        self.assertTrue(
+            kernel_state_mod._is_verified_map(decoded.data["plain"])
+        )
 
     def test_non_string_mapping_keys_are_rejected(self) -> None:
         """整数键与元组键在编码前即报 TypeError，避免 json.dumps 静默强转丢项"""
@@ -335,63 +337,12 @@ class SaveCodecTest(FastTestCase):
         for name, bad in bad_values:
             with self.subTest(name):
                 with self.assertRaises(TypeError):
-                    kernel_values.encode_value(
-                        cast(core.JSON, bad), ("data", "x"), []
-                    )
+                    kernel_values.encode_value(cast(core.JSON, bad))
 
-    def test_invalid_map_paths_are_refused(self) -> None:
-        """非法、重复、布尔段、越界、缺键、结构前缀与指向 $frac 的 map_paths 均抛 SaveRefused"""
-        state({"m": core.frozen_data({"k": 1}), "big": BIG, "num": 5})
-        self.write()
-        path = index.file(SAVE_ID, index.SAVE_FILE)
-        with open(path, encoding="utf-8") as f:
-            good = json.load(f)
-
-        bad_cases: dict[str, object] = {
-            "not list": {"data": "m"},
-            "none": None,
-            "entry not list": ["data.m"],
-            "empty path": [[]],
-            "duplicate": [["data", "m"], ["data", "m"]],
-            "bool true seg": [
-                ["characters", "0", "action", "action_data", "tags", True]
-            ],
-            "bool false seg": [
-                ["characters", "0", "action", "action_data", "tags", False]
-            ],
-            "negative index": [
-                ["characters", "0", "action", "action_data", "tags", -1]
-            ],
-            "float seg": [["data", 1.5]],
-            "structural head": [["head"]],
-            "structural data": [["data"]],
-            "structural char data": [["characters", "0", "data"]],
-            "structural action": [["characters", "0", "action"]],
-            "out of bounds": [
-                ["characters", "0", "action", "action_data", "tags", 99]
-            ],
-            "missing key": [["data", "missing"]],
-            "scalar target": [["data", "num"]],
-            "list target": [
-                ["characters", "0", "action", "action_data", "tags"]
-            ],
-            "frac target": [["data", "big"]],
-        }
-        for name, bad_paths in bad_cases.items():
-            with self.subTest(name):
-                doc = json.loads(json.dumps(good))
-                doc[kernel_state.MAP_PATHS] = bad_paths
-                with self.assertRaises(index.SaveRefused):
-                    kernel_state.decode(doc, tagged=True)
-                with open(path, "w", encoding="utf-8") as f:
-                    json.dump(doc, f, ensure_ascii=False)
-                with self.assertRaisesRegex(index.SaveRefused, SAVE_ID):
-                    kernel_state.read(SAVE_ID)
-
-    def test_v33_document_without_map_paths_keeps_legacy_inference(
+    def test_legacy_v33_documents_with_or_without_map_paths_decode_to_uniform_maps(
         self,
     ) -> None:
-        """缺 map_paths 的 v33 存档按登记回调还原全部 19 个单层键与两层冰箱，显式 map_paths: [] 保持保序 Proxy"""
+        """无论旧 v33 存档缺省还是携带遗留 map_paths（含空表或过时路径），读档均静默解码为全树持久化 Map"""
         char_keys = (
             *abilities.PICKLED.values(),
             body_manage.KEY,
@@ -443,53 +394,116 @@ class SaveCodecTest(FastTestCase):
             "head": {"game_time": "2026-06-01T08:00:00", "save_time": ""},
         }
         os.makedirs(index.path(SAVE_ID), exist_ok=True)
+        for label, payload in (
+            ("without_map_paths", doc),
+            ("empty_map_paths", {**doc, "map_paths": []}),
+            (
+                "stale_map_paths",
+                {
+                    **doc,
+                    "map_paths": [
+                        ["data", "missing"],
+                        ["data", "scene.closed"],
+                    ],
+                },
+            ),
+        ):
+            with self.subTest(label):
+                with open(
+                    index.file(SAVE_ID, index.SAVE_FILE), "w", encoding="utf-8"
+                ) as f:
+                    json.dump(payload, f, ensure_ascii=False)
+                loaded, version = kernel_state.read(SAVE_ID)
+                self.assertEqual(version, upgrade.CURRENT)
+                assert loaded is not None
+                cdata = loaded.characters["0"].data
+                for key in (*char_keys, "custom"):
+                    self.assertIs(type(cdata[key]), Map, key)
+                for key in (*global_keys, "unknown_global"):
+                    self.assertIs(type(loaded.data[key]), Map, key)
+                shelves = cast(Map[str, Any], loaded.data[economy.SHELVES])
+                self.assertIs(type(shelves["5"]), Map)
+                self.assertIs(type(shelves["5"]["10"]), Map)
+                got_fridge = cast(Map[str, Any], loaded.data[fridge.KEY])
+                self.assertEqual(
+                    (
+                        type(got_fridge),
+                        type(got_fridge[fridge.MILK]),
+                        type(got_fridge[fridge.URINE]),
+                    ),
+                    (Map, Map, Map),
+                )
+                self.assertIs(
+                    type(loaded.characters["0"].action.action_data), Map
+                )
+
+    def test_v33_upgrade_preserves_food_bag_and_commission_order(self) -> None:
+        """v33 升 v34 在解码前将 food_bag（在编与离场）与 commission.ongoing 转为显式列表，完整保留原插入顺序并剥离 map_paths"""
+        u_first = "ffffffff-0000-0000-0000-000000000001"
+        u_second = "00000000-0000-0000-0000-000000000002"
+        doc: dict[str, Any] = {
+            "version": 33,
+            "clock": 120,
+            "map_paths": [["data", "scene.closed"]],
+            "characters": {
+                "0": {
+                    "action": {
+                        "action_id": "kernel.Idle",
+                        "action_data": None,
+                        "start": 0,
+                        "duration": 0,
+                        "status": "finished",
+                        "interrupted_at": None,
+                        "end_settled": True,
+                    },
+                    "data": {
+                        "inventory.food_bag": {
+                            u_first: {"recipe": 1, "quality": 3},
+                            u_second: {"recipe": 2, "quality": 5},
+                        }
+                    },
+                }
+            },
+            "data": {
+                "base.commission": {
+                    "ongoing": {
+                        "9": {"team": [1], "end": 200, "vehicles": []},
+                        "2": {"team": [2], "end": 200, "vehicles": []},
+                    },
+                    "finished": [],
+                    "shut_down": [],
+                },
+                "roster.offstage": {
+                    "5": {
+                        "inventory.food_bag": {
+                            u_first: {"recipe": 3, "quality": 2},
+                            u_second: {"recipe": 4, "quality": 4},
+                        }
+                    }
+                },
+            },
+            "head": {"game_time": "2026-06-01T08:00:00", "save_time": ""},
+        }
+        os.makedirs(index.path(SAVE_ID), exist_ok=True)
         with open(
             index.file(SAVE_ID, index.SAVE_FILE), "w", encoding="utf-8"
         ) as f:
             json.dump(doc, f, ensure_ascii=False)
         loaded, version = kernel_state.read(SAVE_ID)
-        self.assertEqual(version, upgrade.CURRENT)
+        self.assertEqual(version, 34)
         assert loaded is not None
-
-        def check_proxy(val: Any, order: list[str], msg: str = "") -> None:
-            self.assertEqual(
-                (type(val), list(val)), (MappingProxyType, order), msg
-            )
-
-        cdata = loaded.characters["0"].data
-        for key in char_keys:
-            self.assertIs(type(cdata[key]), Map, key)
-        for key in global_keys:
-            self.assertIs(type(loaded.data[key]), Map, key)
-        shelves = cast(Map[str, Any], loaded.data[economy.SHELVES])
-        check_proxy(shelves["5"], ["10", "2"])
-        check_proxy(shelves["5"]["10"], ["u2", "u1"])
-        got_fridge = cast(Map[str, Any], loaded.data[fridge.KEY])
+        bag = loaded.characters["0"].data["inventory.food_bag"]
         self.assertEqual(
-            (
-                type(got_fridge),
-                type(got_fridge[fridge.MILK]),
-                type(got_fridge[fridge.URINE]),
-            ),
-            (Map, Map, Map),
+            tuple(k for k, _ in cast(Any, bag)), (u_first, u_second)
         )
-        check_proxy(cdata["custom"], ["z", "a"])
-        check_proxy(loaded.data["unknown_global"], ["b", "a"])
-        self.assertIs(
-            type(loaded.characters["0"].action.action_data), MappingProxyType
+        off_bag = cast(Any, loaded.data["roster.offstage"])["5"][
+            "inventory.food_bag"
+        ]
+        self.assertEqual(
+            tuple(k for k, _ in cast(Any, off_bag)), (u_first, u_second)
         )
-
-        annotated = kernel_state.decode(
-            {**doc, kernel_state.MAP_PATHS: []}, tagged=True
-        )
-        acdata = annotated.characters["0"].data
-        for key in char_keys:
-            check_proxy(acdata[key], ["z", "a"], key)
-        for key in global_keys:
-            order = ["5"] if key == economy.SHELVES else ["z", "a"]
-            check_proxy(annotated.data[key], order, key)
-        raw_fridge = cast(
-            MappingProxyType[str, Any], annotated.data[fridge.KEY]
-        )
-        check_proxy(raw_fridge, [fridge.MILK, fridge.URINE])
-        check_proxy(raw_fridge[fridge.MILK], ["z", "a"])
+        ongoing = cast(Any, loaded.data["base.commission"])["ongoing"]
+        self.assertEqual(tuple(k for k, _ in ongoing), ("9", "2"))
+        encoded = kernel_state.encode(loaded)
+        self.assertEqual(encoded["version"], 34)
+        self.assertNotIn("map_paths", encoded)

@@ -71,7 +71,7 @@ class CommissionStateTest(FastTestCase):
         stored = {str(vid): (1, 0) for vid in ids[1:]}
         working.put(None, commission.VEHICLES, stored)
         commission.fill_vehicles()
-        self.assertEqual(list(commission.vehicles()), [*ids[1:], ids[0]])
+        self.assertEqual(list(commission.vehicles()), ids)
         self.assertEqual(commission.vehicles()[ids[0]], (0, 0))
         self.assertEqual(commission.vehicles()[ids[1]], (1, 0))
 

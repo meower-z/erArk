@@ -104,9 +104,9 @@ def active_body_items(
             if entry is not None and entry[0]
         ]
     return [
-        (int(k), h_state_codec.decode_end(entry[1]))
-        for k, entry in bi_map.items()
-        if entry[0]
+        (int(k), h_state_codec.decode_end(bi_map[k][1]))
+        for k in sorted(bi_map, key=int)
+        if bi_map[k][0]
     ]
 
 
@@ -203,7 +203,7 @@ def set(cid: int, **fields: Any) -> None:
             new.pop(name, None)
         else:
             new[name] = cast(core.JSON, enc)
-    if dict(stored) != new:
+    if not working.same(stored, new):
         working.put(str(cid), KEY, cast(core.JSON, new))
 
 
@@ -233,7 +233,7 @@ def set_body_item(
         new["body_item"] = bi
     else:
         new.pop("body_item", None)
-    if dict(stored) != new:
+    if not working.same(stored, new):
         working.put(str(cid), KEY, cast(core.JSON, new))
 
 
@@ -261,7 +261,7 @@ def editing(cid: int) -> Iterator[game_type.BODY_H_STATE]:
 def _commit(cid: int, hs: game_type.BODY_H_STATE) -> None:
     new = h_state_codec.encode(hs)
     old = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
-    if dict(old) != new:
+    if not working.same(old, new):
         working.put(str(cid), KEY, cast(core.JSON, new))
 
 
@@ -297,7 +297,7 @@ def reset(cid: int) -> None:
     if cid in _open:
         vars(_open[cid]).update(vars(h_state_codec.decode(new)))
         return
-    if dict(stored) != new:
+    if not working.same(stored, new):
         working.put(str(cid), KEY, cast(core.JSON, new))
 
 

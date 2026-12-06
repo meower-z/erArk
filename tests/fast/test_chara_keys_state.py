@@ -50,7 +50,9 @@ def typed(value: object) -> object:
     object -- 各层换成 (类型名, 内容)
     """
     if isinstance(value, dict):
-        items = [(typed(k), typed(v)) for k, v in value.items()]
+        items = sorted(
+            ((typed(k), typed(v)) for k, v in value.items()), key=repr
+        )
         return "dict", items
     if isinstance(value, (list, set)):
         inner = [typed(x) for x in value]

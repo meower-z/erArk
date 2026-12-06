@@ -105,10 +105,10 @@ def teacher_slot(
     if not stored:
         return None
     day_key, period_key = str(week_day), str(period)
-    for classroom, week_data in stored.items():
+    for classroom in sorted(stored):
         if skip_classroom is not None and classroom == skip_classroom:
             continue
-        cell = week_data.get(day_key, {}).get(period_key)
+        cell = stored[classroom].get(day_key, {}).get(period_key)
         if cell is not None and cell[1] == teacher_id:
             return classroom, cell[0]
     return None
@@ -122,9 +122,12 @@ def teacher_week_schedule(
     if not stored:
         return {}
     result: dict[int, dict[int, tuple[str, int]]] = {}
-    for classroom, week_data in stored.items():
-        for day_key, period_data in week_data.items():
-            for period_key, cell in period_data.items():
+    for classroom in sorted(stored):
+        week_data = stored[classroom]
+        for day_key in sorted(week_data, key=int):
+            period_data = week_data[day_key]
+            for period_key in sorted(period_data, key=int):
+                cell = period_data[period_key]
                 if cell[1] == teacher_id:
                     result.setdefault(int(day_key), {})[int(period_key)] = (
                         classroom,
@@ -240,7 +243,7 @@ def put_temp_class(class_key: str, data: Mapping[str, Any]) -> dict[str, Any]:
     """写入或覆盖一条临时实操课，返回写入后的可变副本"""
     stored = _raw_temp()
     frozen = _freeze_temp(data)
-    if stored.get(class_key) != frozen:
+    if not working.same(stored.get(class_key), frozen):
         working.put(
             None, TEMP_SEX_CLASS, cast(core.JSON, {**stored, class_key: frozen})
         )
@@ -353,7 +356,7 @@ def template(
 def set_templates(new: Mapping[int, Mapping[str, Any]]) -> None:
     """整表替换日程模板"""
     frozen = {str(tid): _freeze_template(val) for tid, val in new.items()}
-    if frozen != _raw_templates():
+    if not working.same(frozen, _raw_templates()):
         working.put(None, TEMPLATES, cast(core.JSON, frozen))
 
 
@@ -362,7 +365,7 @@ def put_template(template_id: int, data: Mapping[str, Any]) -> None:
     stored = _raw_templates()
     key = str(template_id)
     frozen = _freeze_template(data)
-    if stored.get(key) != frozen:
+    if not working.same(stored.get(key), frozen):
         working.put(None, TEMPLATES, cast(core.JSON, {**stored, key: frozen}))
 
 

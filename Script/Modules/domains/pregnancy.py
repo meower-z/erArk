@@ -128,7 +128,8 @@ def _decode_eggs(raw: core.JSON) -> dict[int, dict[str, Any]]:
     if not isinstance(raw, Mapping):
         return {}
     out: dict[int, dict[str, Any]] = {}
-    for k, entry in raw.items():
+    for k in sorted(raw, key=int):
+        entry = raw[k]
         if not isinstance(entry, Mapping):
             continue
         egg: dict[str, Any] = {}
@@ -287,7 +288,7 @@ def put(cid: int, value: game_type.PREGNANCY) -> None:
     encoded = _encode_fields(value, cur_milk_max)
     if cid in _open and value is not _open[cid]:
         vars(_open[cid]).update(copy.deepcopy(vars(value)))
-    if dict(current) != encoded:
+    if not working.same(current, encoded):
         working.put(str(cid), KEY, cast(core.JSON, encoded))
 
 
@@ -363,8 +364,8 @@ def copy_character(old_id: int, new_id: int) -> None:
     old_id -- 旧角色 id
     new_id -- 新角色 id
     """
-    source = dict(_raw(old_id))
-    if source != dict(_raw(new_id)):
+    source = _raw(old_id)
+    if not working.same(source, _raw(new_id)):
         working.put(str(new_id), KEY, cast(core.JSON, source))
 
 

@@ -31,7 +31,7 @@ working.register(HISTORY, {})
 
 
 def _put(key: str, new: core.JSON) -> None:
-    if new != working.get(None, key):
+    if not working.same(new, working.get(None, key)):
         working.put(None, key, new)
 
 
@@ -100,10 +100,10 @@ def history(game: core.GameState | None = None) -> dict[str, dict[str, Any]]:
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 履历键到 {"time": 游戏时间, "choice": 选项序号}，按记下的顺序
+    dict -- 履历键到 {"time": 游戏时间, "choice": 选项序号}，按键名升序排列
     """
     stored = cast(Mapping[str, Mapping], working.get(None, HISTORY, game))
-    return {key: _decoded(record) for key, record in stored.items()}
+    return {key: _decoded(stored[key]) for key in sorted(stored)}
 
 
 def done(key: str, game: core.GameState | None = None) -> bool:

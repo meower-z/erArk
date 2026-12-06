@@ -18,7 +18,6 @@ from collections.abc import (
 from typing import Any, cast
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules import persisted_values
 from Script.Modules.gameplay_resolution import working
 
 ABILITY = "abilities.ability"
@@ -110,7 +109,6 @@ def _apply(game: core.GameState, change: core.Change) -> core.GameState:
 
 for _key in PICKLED.values():
     working.register(_key, kernel_state.EMPTY_DATA, fold, direct_commit=True)
-    persisted_values.register(_key, persisted_values.as_map)
     core.rule(_key)(_apply)
 
 

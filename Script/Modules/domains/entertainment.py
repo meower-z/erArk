@@ -38,9 +38,10 @@ def party_days(game: core.GameState | None = None) -> dict[int, int]:
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 星期到娱乐id，按存下的先后排列。改它不改排期
+    dict -- 星期到娱乐id，按星期编号升序排列。改它不改排期
     """
-    return {int(day): eid for day, eid in _days(game).items()}
+    days = _days(game)
+    return {int(day): days[day] for day in sorted(days, key=int)}
 
 
 def party_day(week_day: int, game: core.GameState | None = None) -> int:

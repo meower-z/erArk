@@ -484,7 +484,7 @@ class ResetHookTest(KernelTestCase):
         }
         core.reset_state(game(5, {"a": 5}), why)
         self.assertEqual(got[-1]["cause"], "load")
-        self.assertEqual(got[-1]["inherit"], {"keys": (1, 2)})
+        self.assertEqual(got[-1]["inherit"], Map({"keys": (1, 2)}))
         self.assertIsInstance(got[-1], Map)
         with self.assertRaises(TypeError):
             not_json: Any = object()
@@ -559,6 +559,18 @@ class ResetHookTest(KernelTestCase):
             core.reset_state(game(10, {"a": 10}))
         self.assertIs(core.state(), before)
         self.assertEqual(core.instant()[0], 0)
+
+    def test_state_change_accepts_plain_dict_old_matching_map(self) -> None:
+        """StateChange 的 old 为普通 dict 且内容与存储的持久化 Map 一致时可正常应用，不一致时仍报错"""
+        base = core.with_value(game(0, {"a": 10}), "a", "bag", {"k": 1})
+        after = core.preview(
+            base, (core.StateChange("a", "bag", {"k": 1}, {"k": 2}),)
+        )
+        self.assertEqual(core.value(after, "a", "bag"), Map({"k": 2}))
+        with self.assertRaisesRegex(RuntimeError, "does not follow"):
+            core.preview(
+                base, (core.StateChange("a", "bag", {"k": 9}, {"k": 2}),)
+            )
 
     def with_action(self, act: core.Action) -> core.GameState:
         """

@@ -9,6 +9,8 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
+from immutables import Map
+
 from Script.Kernel.commit_hooks import CommitHookTable, run_maintainers
 from Script.Kernel.read_track import Slot, TrackedStateBatch, run_rule_all
 from Script.Kernel.state import (
@@ -18,6 +20,7 @@ from Script.Kernel.state import (
     ActionStatus,
     GameState,
     _frozen_key,
+    frozen,
     frozen_game,
 )
 
@@ -167,7 +170,11 @@ def apply_round(
             if e.key in owners:
                 raise RuntimeError(f"{e.key} changes only by its owner's rule")
             current = batch.value(e.who, e.key)
-            if current != e.old:
+            if current != e.old and (
+                not isinstance(e.old, Mapping)
+                or type(e.old) is Map
+                or current != frozen(e.old)
+            ):
                 raise RuntimeError(f"{e} does not follow {current!r}")
             fixed_key = _frozen_key(e.key)
             batch.set_value(e.who, fixed_key, e.new)

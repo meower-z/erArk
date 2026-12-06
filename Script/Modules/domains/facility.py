@@ -72,9 +72,10 @@ def levels(game: core.GameState | None = None) -> dict[int, int]:
     Keyword arguments:
     game -- 给出时读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 设施id 到等级，键为 int 的新字典
+    dict -- 设施id 到等级，按键升序的新字典
     """
-    return {int(cid): cast(int, v) for cid, v in _map(LEVEL, game).items()}
+    stored = _map(LEVEL, game)
+    return {int(cid): cast(int, stored[cid]) for cid in sorted(stored, key=int)}
 
 
 def level(
@@ -108,9 +109,12 @@ def opens(game: core.GameState | None = None) -> dict[int, bool]:
     Keyword arguments:
     game -- 给出时读这个状态，没有时读当前缓冲区
     Return arguments:
-    dict -- 待开放设施id 到是否已开放，键为 int 的新字典
+    dict -- 待开放设施id 到是否已开放，按键升序的新字典
     """
-    return {int(cid): cast(bool, v) for cid, v in _map(OPEN, game).items()}
+    stored = _map(OPEN, game)
+    return {
+        int(cid): cast(bool, stored[cid]) for cid in sorted(stored, key=int)
+    }
 
 
 def is_open(

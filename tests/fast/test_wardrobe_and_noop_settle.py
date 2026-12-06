@@ -122,7 +122,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
                 after = cast(
                     Mapping[str, core.JSON], working.get("1", wardrobe.KEY)
                 )
-                self.assertEqual(tuple(after.keys()), wardrobe.FIELDS)
+                self.assertEqual(set(after.keys()), set(wardrobe.FIELDS))
                 for field in wardrobe.FIELDS:
                     if field != "cloth_see":
                         self.assertIs(after[field], before[field])

@@ -6,7 +6,6 @@ _TrackedSubMap 存在性/子键/整表订阅升级与解包，以及 TriggerTrac
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from unittest import mock
 
 from immutables import Map
@@ -277,9 +276,7 @@ class KernelSubMapTrackingTest(KernelTestCase):
 
         core.step()
         core.step()
-        self.assertIsInstance(
-            core.value(core.state(), None, key), MappingProxyType
-        )
+        self.assertIsInstance(core.value(core.state(), None, key), Map)
 
         core.step()
         core.step()

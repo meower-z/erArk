@@ -12,7 +12,6 @@
 
 from enum import Enum, IntEnum, StrEnum
 from fractions import Fraction
-from types import MappingProxyType
 from typing import Any
 from unittest import mock
 
@@ -82,7 +81,7 @@ class KernelStateFreezeTest(KernelTestCase):
         after = core.with_value(state, "0", "nested", nested)
         stored = core.value(after, "0", "nested")
         assert isinstance(stored, Map)
-        self.assertIsInstance(stored["a"], MappingProxyType)
+        self.assertIsInstance(stored["a"], Map)
         self.assertEqual(stored["a"]["items"], (1, 2))
         self.assertIsInstance(stored["b"], Map)
         self.assertEqual(stored["b"]["c"], (3, 4))
@@ -106,7 +105,7 @@ class KernelStateFreezeTest(KernelTestCase):
         batch["a"] = raw_entry
         batch[_DemoStrEnum.TAG] = _DemoIntEnum.LEVEL
         built = batch.finish()
-        self.assertEqual(built["a"], MappingProxyType({"x": (1, 2)}))
+        self.assertEqual(built["a"], Map({"x": (1, 2)}))
         self.assertEqual(built["tag"], 3)
         self.assertIs(type(built["tag"]), int)
         self.assertTrue(all(type(k) is str for k in built))
@@ -170,7 +169,7 @@ class KernelStateFreezeTest(KernelTestCase):
             },
         )
         payload = core.value(after, "0", "enum_payload")
-        assert isinstance(payload, MappingProxyType)
+        assert isinstance(payload, Map)
         self.assertEqual(payload["mode"], _DemoStrEnum.TAG)
         self.assertEqual(payload["level"], _DemoIntEnum.LEVEL)
         self.assertEqual(payload["tag"], 1)
@@ -191,7 +190,7 @@ class KernelStateFreezeTest(KernelTestCase):
             1,
         )
         frozen_act = kernel_state.frozen_action(act)
-        assert isinstance(frozen_act.action_data, MappingProxyType)
+        assert isinstance(frozen_act.action_data, Map)
         self.assertEqual(frozen_act.action_data["mode"], _DemoStrEnum.TAG)
         self.assertEqual(frozen_act.action_data["rank"], _DemoIntEnum.LEVEL)
         self.assertIs(type(frozen_act.action_data["mode"]), str)
@@ -262,7 +261,7 @@ class KernelStateFreezeTest(KernelTestCase):
                 after_atom = core.preview(state, buf_atom.effects())
             committed_atom = core.value(after_atom, "0", "test.freeze.mapping")
             for view in (buffered_atom, committed_atom):
-                assert isinstance(view, MappingProxyType)
+                assert isinstance(view, Map)
                 self.assertEqual(view["tag"], 1)
                 self.assertEqual(view["plain"], "v")
                 self.assertTrue(all(type(k) is str for k in view))
@@ -281,14 +280,14 @@ class KernelStateFreezeTest(KernelTestCase):
                 after_nested, "0", "test.freeze.mapping"
             )
             for view in (buffered_nested, committed_nested):
-                assert isinstance(view, MappingProxyType)
+                assert isinstance(view, Map)
                 self.assertTrue(all(type(k) is str for k in view))
                 items = view["tag"]
                 assert isinstance(items, tuple)
                 self.assertEqual(items, (1, 3))
                 self.assertIs(type(items[1]), int)
                 inner = view["inner"]
-                assert isinstance(inner, MappingProxyType)
+                assert isinstance(inner, Map)
                 self.assertTrue(all(type(k) is str for k in inner))
                 self.assertEqual(inner["tag"], 3)
                 self.assertIs(type(inner["tag"]), int)
@@ -301,7 +300,7 @@ class KernelStateFreezeTest(KernelTestCase):
             committed_plain = core.value(
                 after_plain, "0", "test.freeze.mapping"
             )
-            assert isinstance(committed_plain, MappingProxyType)
+            assert isinstance(committed_plain, Map)
             self.assertEqual(committed_plain["a"], 1)
             self.assertEqual(committed_plain["b"], "x")
             self.assertTrue(all(type(k) is str for k in committed_plain))

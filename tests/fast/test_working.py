@@ -167,9 +167,11 @@ class WorkingTest(KernelTestCase):
             if isinstance(e, core.StateChange) and e.key == self.plain
         ]
         self.assertEqual(
-            mine, [core.StateChange(None, self.plain, None, {"a": 2})]
+            mine, [core.StateChange(None, self.plain, None, Map({"a": 2}))]
         )
-        self.assertEqual(core.value(core.state(), None, self.plain), {"a": 2})
+        self.assertEqual(
+            core.value(core.state(), None, self.plain), Map({"a": 2})
+        )
 
     def test_trigger_cleared_only_by_a_buffered_write(self) -> None:
         """触发函数读给它的状态。只有处理函数经缓冲区的写入让它变为不成立，这一步结算完不报 EventStillTrue"""

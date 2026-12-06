@@ -10,14 +10,11 @@
 
 import json
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import cast
-from unittest import mock
 
 from immutables import Map
 
 from Script.Kernel import core, state as kernel_state_mod
-from Script.Modules import persisted_values
 from Script.Modules.domains import fridge
 from Script.Modules.gameplay_resolution import edits, working
 from Script.Modules.save_load import kernel_state
@@ -56,23 +53,6 @@ def _round_trip(state: core.GameState) -> core.GameState:
     """
     raw = json.dumps(kernel_state.encode(state), ensure_ascii=False)
     return kernel_state.decode(json.loads(raw), tagged=True)
-
-
-def _contains_map(value: object) -> bool:
-    """
-    递归检查给定结构中是否嵌入了 immutables.Map
-    Keyword arguments:
-    value -- 待检查的任意 JSON 值
-    Return arguments:
-    bool -- 含任意 immutables.Map 时为 True
-    """
-    if isinstance(value, Map):
-        return True
-    if isinstance(value, Mapping):
-        return any(_contains_map(item) for item in value.values())
-    if isinstance(value, tuple | list):
-        return any(_contains_map(item) for item in value)
-    return False
 
 
 class FridgeJsonOpsTest(KernelTestCase):
@@ -156,7 +136,7 @@ class FridgeJsonOpsTest(KernelTestCase):
                 decoded = _round_trip(saved)
                 self.assertEqual(decoded.characters["0"].action, act)
                 self.assertEqual(decoded, saved)
-                self.assertFalse(_contains_map(act.action_data), name)
+                self.assertIsInstance(act.action_data, Map)
                 self.assertEqual(fridge.table(fridge.MILK, decoded), want_milk)
                 self.assertEqual(
                     fridge.table(fridge.URINE, decoded), want_urine
@@ -232,8 +212,8 @@ class FridgeJsonOpsTest(KernelTestCase):
         with self.assertRaises(ValueError):
             fridge.fold(stored, "unknown", {})
 
-    def test_fridge_normalizer_fast_path_compat_and_validation(self) -> None:
-        """已校验完整/稀疏/空冰箱 O(1) 复用且不建 MapBatch，混合/旧槽位/未校验 Map 均正确归一化"""
+    def test_fridge_uniform_persistent_freeze_and_decode(self) -> None:
+        """整棵树持久化冻结使完整/稀疏/空冰箱 O(1) 复用，嵌套旧映射与存档解码均统一为已校验 Map"""
         milk = kernel_state_mod.frozen_data({"1": 10})
         urine = kernel_state_mod.frozen_data({"2": 20})
         full = kernel_state_mod.frozen_data(
@@ -242,110 +222,30 @@ class FridgeJsonOpsTest(KernelTestCase):
         sparse = kernel_state_mod.frozen_data({fridge.MILK: milk})
         empty = kernel_state_mod.EMPTY_DATA
 
-        with mock.patch.object(
-            kernel_state_mod,
-            "MapBatch",
-            side_effect=AssertionError("unexpected MapBatch"),
+        for name, table in (
+            ("full", full),
+            ("sparse", sparse),
+            ("empty", empty),
         ):
-            for name, table in (
-                ("full", full),
-                ("sparse", sparse),
-                ("empty", empty),
-            ):
-                with self.subTest(fast_path=name):
-                    self.assertIs(
-                        persisted_values.normalize(fridge.KEY, table), table
-                    )
-            unverified_valid = Map({fridge.MILK: Map({"1": 10})})
-            checked = persisted_values.normalize(fridge.KEY, unverified_valid)
-            self.assertIs(type(checked), Map)
-            assert isinstance(checked, Map)
-            self.assertTrue(kernel_state_mod._is_verified_map(checked))
-            self.assertTrue(
-                kernel_state_mod._is_verified_map(checked[fridge.MILK])
+            with self.subTest(fast_path=name):
+                self.assertIs(kernel_state_mod.frozen(table), table)
+
+        unverified_valid = Map({fridge.MILK: Map({"1": 10})})
+        checked = kernel_state_mod.frozen(unverified_valid)
+        self.assertIs(type(checked), Map)
+        assert isinstance(checked, Map)
+        self.assertTrue(kernel_state_mod._is_verified_map(checked))
+        self.assertTrue(kernel_state_mod._is_verified_map(checked[fridge.MILK]))
+        with self.assertRaises(TypeError):
+            kernel_state_mod.frozen(
+                cast(core.JSON, Map({fridge.MILK: Map({0: 1})}))
             )
-            with self.assertRaises(TypeError):
-                persisted_values.normalize(
-                    fridge.KEY, cast(core.JSON, Map({fridge.MILK: Map({0: 1})}))
-                )
 
-        mixed_cases: tuple[tuple[str, core.JSON], ...] = (
-            (
-                "map outer mixed child",
-                Map(
-                    {
-                        fridge.MILK: milk,
-                        fridge.URINE: MappingProxyType({"2": 5}),
-                    }
-                ),
-            ),
-            (
-                "proxy outer mixed child",
-                MappingProxyType(
-                    {
-                        fridge.MILK: milk,
-                        fridge.URINE: MappingProxyType({"2": 5}),
-                    }
-                ),
-            ),
+        nested = kernel_state_mod.frozen(
+            {fridge.MILK: {"1": 10}, fridge.URINE: {"2": 5}}
         )
-        for name, raw in mixed_cases:
-            with self.subTest(mixed=name):
-                res = persisted_values.normalize(fridge.KEY, raw)
-                self.assertIs(type(res), Map)
-                assert isinstance(res, Map)
-                self.assertTrue(kernel_state_mod._is_verified_map(res))
-                self.assertIs(res[fridge.MILK], milk)
-                got_urine = res[fridge.URINE]
-                self.assertIs(type(got_urine), Map)
-                assert isinstance(got_urine, Map)
-                self.assertTrue(kernel_state_mod._is_verified_map(got_urine))
-                self.assertEqual(dict(got_urine), {"2": 5})
-
-        legacy = MappingProxyType(
-            {
-                fridge.MILK: milk,
-                "legacy_slot": MappingProxyType({"3": 7}),
-                "note": 9,
-            }
-        )
-        got_legacy = persisted_values.normalize(fridge.KEY, legacy)
-        self.assertIs(type(got_legacy), Map)
-        assert isinstance(got_legacy, Map)
-        self.assertIs(got_legacy[fridge.MILK], milk)
-        got_slot = got_legacy["legacy_slot"]
-        self.assertIs(type(got_slot), Map)
-        assert isinstance(got_slot, Map)
-        self.assertTrue(kernel_state_mod._is_verified_map(got_slot))
-        self.assertEqual(dict(got_slot), {"3": 7})
-        self.assertEqual(got_legacy["note"], 9)
-
-        self.assertIsNone(persisted_values.normalize(fridge.KEY, None))
-        self.assertEqual(persisted_values.normalize(fridge.KEY, 42), 42)
-
-    def test_persisted_values_as_map_passthrough_and_duplicate_guard(
-        self,
-    ) -> None:
-        """as_map 复用已校验单层 Map、保留有序子映射，未登记键原样透传且重复登记报 RuntimeError"""
-        verified = kernel_state_mod.frozen_data({"a": 1})
-        self.assertIs(persisted_values.as_map(verified), verified)
-        unverified = persisted_values.as_map(Map({"a": 1}))
-        self.assertIs(type(unverified), Map)
-        assert isinstance(unverified, Map)
-        self.assertTrue(kernel_state_mod._is_verified_map(unverified))
-
-        nested = MappingProxyType({"s": MappingProxyType({"z": 1, "a": 2})})
-        normalized = persisted_values.as_map(nested)
-        self.assertIs(type(normalized), Map)
-        assert isinstance(normalized, Map)
-        child = normalized["s"]
-        assert isinstance(child, MappingProxyType)
-        self.assertEqual(list(child), ["z", "a"])
-
-        self.assertIsNone(persisted_values.as_map(None))
-        self.assertEqual(persisted_values.as_map((1, 2)), (1, 2))
-        self.assertIs(
-            persisted_values.normalize("unregistered.key", nested), nested
-        )
-        with self.assertRaisesRegex(RuntimeError, "registered twice"):
-            persisted_values.register(fridge.KEY, persisted_values.as_map)
+        self.assertIs(type(nested), Map)
+        assert isinstance(nested, Map)
+        self.assertIs(type(nested[fridge.MILK]), Map)
+        self.assertIs(type(nested[fridge.URINE]), Map)
+        self.assertTrue(kernel_state_mod._is_verified_map(nested[fridge.URINE]))

@@ -23,6 +23,7 @@ target_as 在块内临时覆盖角色的交互对象，不论是否给出 game�
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import cache as memoised
+from types import MappingProxyType
 from typing import Any, cast
 
 from Script.Config import game_config
@@ -34,7 +35,7 @@ from Script.Modules.domains.activity_record import (
     Event,
     record,
 )
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import readonly, working
 
 STATE = "activity.state"
 LAST = "activity.last_behaviors"
@@ -151,23 +152,40 @@ def second_order() -> dict[str, int]:
     return {behavior_id: n for n, behavior_id in enumerate(ids)}
 
 
+_EMPTY_SECOND: Mapping[str, int] = MappingProxyType({})
+""" 空只读二段行为视图 """
+
+
+def _second_view(raw: core.JSON) -> Mapping[str, int]:
+    stored = cast(Mapping[str, int], raw)
+    if not stored:
+        return _EMPTY_SECOND
+    order = second_order()
+    return MappingProxyType(
+        {
+            k: stored[k]
+            for k in sorted(stored, key=lambda i: (order.get(i, len(order)), i))
+        }
+    )
+
+
 def second_behaviors(
     cid: int, game: core.GameState | None = None
 ) -> Mapping[str, int]:
     """
-    角色不为 0 的二段行为，直接返回存下的只读映射
+    角色不为 0 的二段行为，返回按 second_order 配置顺序缓存的只读映射，配置里没有的id按名称升序排在后面
     Keyword arguments:
     cid -- 角色id
     game -- 给出时只读该 GameState，为 None 时读当前缓冲区
     Return arguments:
-    Mapping[str, int] -- 二段行为id到值的只读映射，按 second_order 顺序排列，配置里没有的id排在后面并按写入先后排列
+    Mapping[str, int] -- 只读映射，重复读取未变更状态时复用同一对象
     """
-    return cast(Mapping[str, int], _get(cid, SECOND, game))
+    return readonly.view(str(cid), SECOND, _second_view, game)
 
 
 def second_ids(cid: int, game: core.GameState | None = None) -> list[str]:
     """
-    second_order 里的全部二段行为id（值为 0 的也在内），再接角色存着、配置里没有的id
+    second_order 里的全部二段行为id（值为 0 的也在内），再接角色存着、配置里没有的id（按名称升序）
     Keyword arguments:
     cid -- 角色id
     game -- 给出时只读这个 GameState，没有时读当前缓冲区
@@ -175,7 +193,10 @@ def second_ids(cid: int, game: core.GameState | None = None) -> list[str]:
     list -- 二段行为id
     """
     order = second_order()
-    return [*order, *(i for i in _get(cid, SECOND, game) if i not in order)]
+    return [
+        *order,
+        *sorted(i for i in _get(cid, SECOND, game) if i not in order),
+    ]
 
 
 def second_behavior(
@@ -192,13 +213,7 @@ def set_second_behaviors(cid: int, values: Mapping[str, int]) -> None:
     cid -- 角色id
     values -- 二段行为id 到值
     """
-    order = second_order()
-    kept = [(i, v) for i, v in values.items() if v]
-    known = sorted(
-        (p for p in kept if p[0] in order), key=lambda p: order[p[0]]
-    )
-    known.extend(p for p in kept if p[0] not in order)
-    working.put(str(cid), SECOND, dict(known))
+    working.put(str(cid), SECOND, {i: v for i, v in values.items() if v})
 
 
 def set_second_behavior(cid: int, behavior_id: str, value: int) -> None:

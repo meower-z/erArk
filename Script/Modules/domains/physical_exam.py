@@ -46,7 +46,7 @@ def _stored(key: str, game: core.GameState | None) -> Any:
 def _put(key: str, new: core.JSON) -> None:
     old = _stored(key, None)
     if isinstance(new, Mapping):
-        same = list(new.items()) == list(old.items())
+        same = working.same(new, old)
     else:
         same = tuple(cast(Collection[Any], new)) == tuple(old)
     if not same:
@@ -59,9 +59,10 @@ def settings(game: core.GameState | None = None) -> dict[int, int]:
     Keyword arguments:
     game -- 给出时只读这个状态，不给时读当前缓冲区
     Return arguments:
-    dict -- 设置id到设置值
+    dict -- 设置id到设置值，按设置id升序排列
     """
-    return {int(sid): v for sid, v in _stored(SETTING, game).items()}
+    stored = _stored(SETTING, game)
+    return {int(sid): stored[sid] for sid in sorted(stored, key=int)}
 
 
 def setting(sid: int, game: core.GameState | None = None) -> int:

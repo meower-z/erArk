@@ -48,7 +48,7 @@ class VehicleServiceTest(FastTestCase):
         working.put(None, commission.VEHICLES, stored)
         repairs = next(step for step in reset.STEPS if step.name == "repairs")
         repairs.run(core.state(), {"cause": "load"})
-        self.assertEqual(list(commission.vehicles()), [*rest, first])
+        self.assertEqual(list(commission.vehicles()), [first, *rest])
         self.assertEqual(commission.vehicles()[first], (0, 0))
         for vid in rest:
             self.assertEqual(commission.vehicles()[vid], (2, 1))

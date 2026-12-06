@@ -17,7 +17,6 @@ from immutables import Map
 
 from Script.Core import constant
 from Script.Kernel import core, state as kernel_state
-from Script.Modules import persisted_values
 from Script.Modules.domains import activity, roster
 from Script.Modules.gameplay_resolution import working
 
@@ -27,7 +26,6 @@ BY_ROOM = "scene.by_room"
 """ 全局键：地图领域单层持久化反向房间索引（运行态派生，不落盘） """
 
 working.register(CLOSED, kernel_state.EMPTY_DATA)
-persisted_values.register(CLOSED, persisted_values.as_map)
 
 type _RoomMap = Mapping[str, tuple[int, ...]]
 type _Overlay = tuple[
@@ -391,5 +389,3 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
                 batch[local] = flag
     if batch is not None:
         working.put(None, CLOSED, batch.finish())
-    elif not isinstance(stored, Map):
-        working.put(None, CLOSED, kernel_state.frozen_data(stored))

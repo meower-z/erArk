@@ -56,27 +56,30 @@ def _raw_prisoners(
 
 
 def _put_prisoners(new: Mapping[str, Mapping[str, core.JSON]]) -> None:
-    if new != _raw_prisoners():
+    if not working.same(new, _raw_prisoners()):
         working.put(None, PRISONERS, cast(core.JSON, new))
 
 
 def prisoners(game: core.GameState | None = None) -> dict[int, list[Any]]:
-    """全部在册囚犯的记录：角色id 到 [入狱时间(GameTime), 逃脱概率]，按存下顺序排列"""
+    """全部在册囚犯的记录：角色id 到 [入狱时间(GameTime), 逃脱概率]，按角色id升序排列"""
     stored = _raw_prisoners(game)
     if not stored:
         return {}
     return {
-        int(cid): [game_time.at(cast(int, rec["since"])), rec["escape"]]
-        for cid, rec in stored.items()
+        int(cid): [
+            game_time.at(cast(int, stored[cid]["since"])),
+            stored[cid]["escape"],
+        ]
+        for cid in sorted(stored, key=int)
     }
 
 
 def prisoner_ids(game: core.GameState | None = None) -> tuple[int, ...]:
-    """全部在册囚犯的角色id，按存下顺序排列"""
+    """全部在册囚犯的角色id，按角色id升序排列"""
     stored = _raw_prisoners(game)
     if not stored:
         return ()
-    return tuple(int(cid) for cid in stored)
+    return tuple(sorted(int(cid) for cid in stored))
 
 
 def is_prisoner(cid: int, game: core.GameState | None = None) -> bool:
@@ -178,7 +181,7 @@ def _put_settings(**part: core.JSON) -> None:
         }
     )
     new = {**base, **part}
-    if stored is None or new != stored:
+    if stored is None or not working.same(new, stored):
         working.put(None, SETTINGS, cast(core.JSON, new))
 
 

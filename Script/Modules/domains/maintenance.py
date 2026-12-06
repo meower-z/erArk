@@ -37,12 +37,13 @@ def _stored(key: str, game: core.GameState | None) -> Mapping[str, Any]:
 
 
 def _by_id(key: str, game: core.GameState | None) -> dict[int, Any]:
-    return {int(cid): value for cid, value in _stored(key, game).items()}
+    stored = _stored(key, game)
+    return {int(cid): stored[cid] for cid in sorted(stored, key=int)}
 
 
 def _put(key: str, new: Mapping[Any, Any]) -> None:
     table = {str(k): v for k, v in new.items()}
-    if list(table.items()) != list(_stored(key, None).items()):
+    if not working.same(table, _stored(key, None)):
         working.put(None, key, cast(core.JSON, table))
 
 
@@ -52,9 +53,10 @@ def damage(game: core.GameState | None = None) -> dict[str, int]:
     Keyword arguments:
     game -- 给出时只读这个状态，不给时读当前缓冲区
     Return arguments:
-    dict -- 场景路径到损坏值，按场景第一次损坏的先后排列
+    dict -- 场景路径到损坏值，按场景路径升序排列
     """
-    return dict(_stored(DAMAGE, game))
+    stored = _stored(DAMAGE, game)
+    return {scene: stored[scene] for scene in sorted(stored)}
 
 
 def set_damage(scene: str, count: int) -> None:

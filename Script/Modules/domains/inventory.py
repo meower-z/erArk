@@ -5,9 +5,9 @@ inventory.items 存 {道具id字符串: 数量}，缺失时读空表。
 新角色由 character.init_attr 补上 Item.csv 缺的道具，数量为 0。
 该键归本模块规则 apply 所有。代码用 add_item、set_item、drop_item、replace_items 记操作，操作见 counts.fold。
 套用后值不变的操作不记。
-inventory.food_bag 存 {食物uid字符串: 食物记录}，按放入顺序排列，记录见 kitchen.record。
+inventory.food_bag 以显式有序元组 ((食物uid字符串, 食物记录), ...) 存按放入顺序排列的食物，记录见 kitchen.record；
+兼容旧存档存下的 {食物uid字符串: 食物记录} 映射。
 缺失时读空背包。写入整值替换该键。replace_foods 在记录、顺序与值类型都没变时不写。
-foods 返回带缓存的只读 FoodView 映射。clone_mutable_snapshot_foods 返回新建的可修改 Food 字典。
 """
 
 from collections.abc import Mapping
@@ -17,7 +17,6 @@ from uuid import UUID
 
 from Script.Core import game_type
 from Script.Kernel import core, state as kernel_state
-from Script.Modules import persisted_values
 from Script.Modules.domains import counts, kitchen
 from Script.Modules.gameplay_resolution import readonly, working
 
@@ -30,14 +29,15 @@ PICKLED_ITEMS = "item"
 PICKLED_FOODS = "food_bag"
 """ 版本 19 之前的存档里，角色对象上食物背包的属性名 """
 
-type Bag = Mapping[str, Mapping[str, core.JSON]]
-""" 存下的食物背包：食物uid的字符串到食物记录 """
+type BagEntry = tuple[str, Mapping[str, core.JSON]]
+""" 单份食物背包条目：(食物uid字符串, 食物记录) """
+type Bag = tuple[BagEntry, ...] | Mapping[str, Mapping[str, core.JSON]]
+""" 存下的食物背包：有序条目元组（兼容旧档映射） """
 
 working.register(
     ITEMS, kernel_state.EMPTY_DATA, counts.fold, direct_commit=True
 )
-persisted_values.register(ITEMS, persisted_values.as_map)
-working.register(FOODS, {})
+working.register(FOODS, ())
 
 
 @core.rule(ITEMS)
@@ -117,10 +117,22 @@ def _bag(cid: int, game: core.GameState | None = None) -> Bag:
     return cast(Bag, working.get(str(cid), FOODS, game))
 
 
+def _bag_entries(stored: core.JSON) -> tuple[BagEntry, ...]:
+    """将食物背包原始存储统一为有序 (uid字符串, 食物记录) 元组，兼容旧存档映射"""
+    if isinstance(stored, Mapping):
+        return tuple(
+            (str(uid), cast(Mapping[str, core.JSON], stored[uid]))
+            for uid in sorted(stored)
+        )
+    return cast(tuple[BagEntry, ...], stored)
+
+
 def _view(stored: core.JSON) -> Mapping[UUID, kitchen.FoodView]:
-    bag = cast(Bag, stored)
     return MappingProxyType(
-        {UUID(uid): kitchen.food_view(uid, kept) for uid, kept in bag.items()}
+        {
+            UUID(uid): kitchen.food_view(uid, kept)
+            for uid, kept in _bag_entries(stored)
+        }
     )
 
 
@@ -151,7 +163,7 @@ def clone_mutable_snapshot_foods(
     """
     return {
         UUID(uid): kitchen.food(uid, kept)
-        for uid, kept in _bag(cid, game).items()
+        for uid, kept in _bag_entries(_bag(cid, game))
     }
 
 
@@ -164,8 +176,10 @@ def replace_foods(
     cid -- 角色id
     new -- 食物uid到食物，按放进的顺序
     """
-    stored = {str(uid): kitchen.record(food) for uid, food in new.items()}
-    old = _bag(cid)
+    stored = tuple(
+        (str(uid), kitchen.record(food)) for uid, food in new.items()
+    )
+    old = _bag_entries(_bag(cid))
     if not working.same(old, stored):
         working.put(str(cid), FOODS, cast(core.JSON, stored))
 
@@ -219,5 +233,5 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
             replace_items(cid, table)
     for cid, bag in counts.taken(loaded_dict, PICKLED_FOODS):
         if bag:
-            stored = {str(u): kitchen.record(f) for u, f in bag.items()}
+            stored = tuple((str(u), kitchen.record(f)) for u, f in bag.items())
             working.put(str(cid), FOODS, cast(core.JSON, stored))

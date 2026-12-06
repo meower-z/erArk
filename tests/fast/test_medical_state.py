@@ -17,12 +17,13 @@ import datetime
 import io
 import pickle
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 from unittest import mock
 
 from Script.Design import game_time
-from Script.Kernel import core
+from immutables import Map
+
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import medical, medical_patient
 from Script.Modules.gameplay_resolution import working
 from Script.System.Medical_System import medical_constant as mc
@@ -86,7 +87,10 @@ def typed(value: object) -> object:
     if isinstance(value, medical_patient.MedicalPatient):
         return typed(value.as_dict())
     if isinstance(value, dict):
-        return ("dict", [(typed(k), typed(v)) for k, v in value.items()])
+        return (
+            "dict",
+            sorted(((typed(k), typed(v)) for k, v in value.items()), key=repr),
+        )
     if isinstance(value, list):
         return ("list", [typed(v) for v in value])
     return (type(value).__name__, value)
@@ -116,7 +120,7 @@ class MedicalStateTest(FastTestCase):
         self.enterContext(working.based_on(core.state()))
 
     def test_patient_table_round_trip(self) -> None:
-        """病人表写进 GameState 再读出，各字段的值与类型不变；删掉再放回的病人排到最后"""
+        """病人表写进 GameState 再读出，各字段的值与类型不变，按病人id升序排列"""
         table = {
             3: full_patient(3),
             1: medical_patient.MedicalPatient(patient_id=1),
@@ -125,10 +129,8 @@ class MedicalStateTest(FastTestCase):
         with medical.editing() as m:
             m.hospitalized = dict(table)
         self.assertEqual(typed(medical.state().hospitalized), typed(table))
-        with medical.editing() as m:
-            m.hospitalized[1] = m.hospitalized.pop(1)
-        self.assertEqual(list(medical.state().hospitalized), [3, 2, 1])
-        self.assertEqual(list(stored(medical.WARD)), ["3", "2", "1"])
+        self.assertEqual(list(medical.state().hospitalized), [1, 2, 3])
+        self.assertEqual(set(stored(medical.WARD)), {"1", "2", "3"})
 
     def test_small_values_round_trip(self) -> None:
         """经营日志、手术记录、当日统计与药物累计器写进再读出，值与类型不变（游戏时间、整数键）"""
@@ -200,12 +202,12 @@ class MedicalStateTest(FastTestCase):
             self.assertEqual(m.income_today, 6)
         self.assertEqual(medical.of(core.state()).income_today, 0)
 
-    def test_nested_proxy_kept(self) -> None:
-        """写进 GameState 的值里已冻结的映射原样沿用，不再冻结一次"""
-        inner = MappingProxyType({"a": 1})
+    def test_nested_verified_map_kept(self) -> None:
+        """写进 GameState 的值里已校验持久化 Map 原样沿用，不再重复冻结"""
+        inner = kernel_state.frozen_data({"a": 1})
         game = core.with_value(core.state(), None, medical.WARD, {"1": inner})
         stored = game.data[medical.WARD]
-        assert isinstance(stored, MappingProxyType)
+        assert isinstance(stored, Map)
         self.assertIs(stored["1"], inner)
 
     def test_old_island_moves_into_state(self) -> None:

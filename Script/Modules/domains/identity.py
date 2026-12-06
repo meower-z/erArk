@@ -148,11 +148,11 @@ class Table(Mapping[int, Identity]):
 
     def __iter__(self) -> Iterator[int]:
         """
-        按角色建立的先后依次交出角色id
+        按角色id升序依次交出角色id
         Return arguments:
         Iterator[int] -- 角色id迭代器
         """
-        return (int(who) for who in self._records)
+        return iter(sorted(int(who) for who in self._records))
 
     def __len__(self) -> int:
         """
@@ -216,13 +216,13 @@ def exists(cid: int, game: core.GameState | None = None) -> bool:
 
 def ids(game: core.GameState | None = None) -> tuple[int, ...]:
     """
-    按角色建立先后返回全部角色id
+    按角色id升序返回全部角色id
     Keyword arguments:
     game -- 给出时只读该状态，缺省时读当前缓冲区
     Return arguments:
-    tuple[int, ...] -- 按建立先后排列的角色id元组
+    tuple[int, ...] -- 按角色id升序排列的角色id元组
     """
-    return tuple(int(who) for who in _stored(game))
+    return tuple(sorted(int(who) for who in _stored(game)))
 
 
 def _write(records: Mapping[str, core.JSON]) -> None:

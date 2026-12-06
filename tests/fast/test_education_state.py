@@ -11,6 +11,8 @@
 
 from types import SimpleNamespace
 
+from immutables import Map
+
 from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.domains import education, growth
@@ -88,10 +90,10 @@ class EducationStateTest(FastTestCase):
 
     def test_templates_read_does_not_write_and_cleanup(self) -> None:
         """模板为空时读取预设不写内核状态，写入后可读且清理失效活动编号"""
-        self.assertEqual(working.get(None, education.TEMPLATES), {})
+        self.assertEqual(working.get(None, education.TEMPLATES), Map())
         ids = schedule_template_handle.get_all_template_id()
         self.assertEqual(ids, [1, 2, 3, 4])
-        self.assertEqual(working.get(None, education.TEMPLATES), {})
+        self.assertEqual(working.get(None, education.TEMPLATES), Map())
 
         invalid_ent = max(game_config.config_entertainment) + 100
         valid_ent = next(iter(game_config.config_entertainment))
