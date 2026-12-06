@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
 from Script.Protocol import (
+    BarOp,
     BgColorOp,
     Clear,
     ClearTarget,
@@ -37,7 +38,7 @@ SUMMARY_FILL_PERCENT = 40
 
 type Beat = Literal["notice", "story", "summary"]
 
-type Shown = TextOp | ImageOp | ImageBatchOp
+type Shown = TextOp | ImageOp | ImageBatchOp | BarOp
 
 
 @dataclass(frozen=True)
@@ -116,7 +117,7 @@ def units(ops: Iterable[NarrativeOp], *, live: bool = False) -> list[Item]:
                     cut()
                 if rest:
                     run.append(replace(op, text=rest))
-            case ImageOp() | ImageBatchOp():
+            case ImageOp() | ImageBatchOp() | BarOp():
                 run.append(op)
             case StyleDefOp() | BgColorOp():
                 cut()
@@ -155,6 +156,7 @@ def blank(ops: Iterable[NarrativeOp]) -> bool:
         isinstance(op, StyleDefOp | BgColorOp)
         or (isinstance(op, TextOp) and not op.text.strip())
         or (isinstance(op, ImageBatchOp) and not op.asset_ids)
+        or (isinstance(op, BarOp) and op.width <= 0)
         for op in ops
     )
 

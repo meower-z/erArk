@@ -9,6 +9,7 @@ from typing import Any, get_args, get_type_hints
 
 from Script.Protocol import (
     BackendEvent,
+    BarOp,
     BgColorOp,
     ButtonOp,
     Clear,
@@ -37,11 +38,13 @@ GO = ButtonOp("go", "cmd-go")
 ICON = ImageButtonOp("icon", "cmd-icon")
 PICTURE = ImageOp("portrait")
 GALLERY = ImageBatchOp(("a", "b"))
+BAR = BarOp("HitPointbar", 10, 5, 10)
 SHADE = BgColorOp("#222")
 NARRATIVE_OPS: tuple[NarrativeOp, ...] = (
     TextOp("story"),
     PICTURE,
     GALLERY,
+    BAR,
     STYLE,
     SHADE,
 )
@@ -79,7 +82,7 @@ class OutputChannelsTest(FastTestCase):
     def test_each_channel_publishes_its_own_carrier(self) -> None:
         """
         验证在 ScriptedUiPort 与 ThreadedUiPort 上，emit_narrative、emit_panel 与 emit_op 各自发布对应载体。
-        验证五类叙事指令、含按钮在内的全部面板指令与普通文本刷出后，
+        验证六类叙事指令、含按钮在内的全部面板指令与普通文本刷出后，
         分别产出精确类型为 NarrativeChunk、PanelChunk 与 RenderChunk 的顺序批次事件。
         """
         panel_ops = (*NARRATIVE_OPS, *BUTTON_OPS)
@@ -106,11 +109,11 @@ class OutputChannelsTest(FastTestCase):
 
     def test_narrative_type_excludes_interactive_ops(self) -> None:
         """
-        验证 NarrativeOp 联合成员恰好为 TextOp、ImageOp、ImageBatchOp、StyleDefOp 与 BgColorOp。
+        验证 NarrativeOp 联合成员恰好为 TextOp、ImageOp、ImageBatchOp、BarOp、StyleDefOp 与 BgColorOp。
         验证 UiPort.emit_narrative 与 NarrativeChunk.ops 分别标注为 NarrativeOp 与 tuple[NarrativeOp, ...]。
         验证 UiPort.emit_panel 的 op 参数标注为 RenderOp。
         """
-        allowed = {TextOp, ImageOp, ImageBatchOp, StyleDefOp, BgColorOp}
+        allowed = {TextOp, ImageOp, ImageBatchOp, BarOp, StyleDefOp, BgColorOp}
         self.assertEqual(set(get_args(NarrativeOp.__value__)), allowed)
         self.assertIs(get_type_hints(UiPort.emit_narrative)["op"], NarrativeOp)
         hints = get_type_hints(NarrativeChunk)

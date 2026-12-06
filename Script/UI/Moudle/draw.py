@@ -164,51 +164,51 @@ class BarDraw:
 
     def __init__(self) -> None:
         """初始化绘制对象"""
-        self.width = 0
+        self.width: int = 0
         """ 比例条最大长度 """
-        self.bar_id = ""
+        self.bar_id: str = ""
         """ 比例条类型id """
-        self.draw_list: list[ImageDraw] = []
-        """ 比例条绘制对象列表 """
+        self.value: int = 0
+        """ 当前数值 """
+        self.max_value: int = 0
+        """ 最大数值 """
+        self._active: bool = False
 
     def set(self, bar_id: str, max_value: int, value: int) -> None:
         """
-        设置比例条数据
-        Keyword arguments:
-        bar_id -- 比例条id
-        max_value -- 最大数值
-        value -- 当前数值
+        设置比例条数据。
+
+        参数：
+        bar_id (str) -- 比例条id
+        max_value (int) -- 最大数值
+        value (int) -- 当前数值
+
+        返回值类型：None
         """
         if self.width > 0:
-            proportion = 0
-            if self.width > 1:
-                value = min(value, max_value)  # 强制令长度不会超过100%
-                proportion = int(value / max_value * self.width)
-            fix_bar = int(self.width - proportion)
-            style_data = game_config.config_bar[
-                game_config.config_bar_data[bar_id]
-            ]
-            for _i in range(proportion):
-                now_draw = ImageDraw(style_data.ture_bar)
-                now_draw.width = style_data.width
-                self.draw_list.append(now_draw)
-            for _i in range(fix_bar):
-                now_draw = ImageDraw(style_data.null_bar)
-                now_draw.width = style_data.width
-                self.draw_list.append(now_draw)
+            self.bar_id = bar_id
+            self.max_value = max_value
+            self.value = value
+            self._active = True
+        else:
+            self._active = False
 
     def draw(self) -> None:
-        """绘制比例条（整条合并为一条批量图片消息，避免逐格一条消息的队列放大）"""
-        if self.draw_list:
-            io_init.image_list_print([bar.image_name for bar in self.draw_list])
+        """绘制比例条，向端口发送单条 `BarOp` 渲染指令。参数：无；返回值类型：None。"""
+        if self._active and self.width > 0:
+            io_init.bar_print(
+                self.bar_id, self.width, self.value, self.max_value
+            )
 
     def __len__(self) -> int:
         """
-        获取比例条长度
-        Return arguments:
-        int -- 比例条长度
+        获取比例条长度。
+
+        参数：无
+
+        返回值类型：int -- 比例条占用的宽度格数，未激活或宽度不大于 0 时返回 0
         """
-        return len(self.draw_list)
+        return self.width if self._active and self.width > 0 else 0
 
 
 class CharaDraw:

@@ -61,6 +61,16 @@ class ImageButtonOp:
 
 
 @dataclass(frozen=True, slots=True)
+class BarOp:
+    """游戏逻辑发出的比例条渲染指令，由前端按字符宽度直接渲染平滑进度条。"""
+
+    bar_id: str
+    width: int
+    value: int
+    max_value: int
+
+
+@dataclass(frozen=True, slots=True)
 class StyleDefOp:
     """游戏逻辑发出的样式定义指令，注册或覆盖指定名称的文字显示样式。"""
 
@@ -94,6 +104,7 @@ type RenderOp = (
     | ImageOp
     | ImageBatchOp
     | ImageButtonOp
+    | BarOp
     | StyleDefOp
     | BgColorOp
     | ClearButtonsOp
@@ -109,7 +120,9 @@ class RenderChunk:
     ops: tuple[RenderOp, ...]
 
 
-type NarrativeOp = TextOp | ImageOp | ImageBatchOp | StyleDefOp | BgColorOp
+type NarrativeOp = (
+    TextOp | ImageOp | ImageBatchOp | BarOp | StyleDefOp | BgColorOp
+)
 _NARRATIVE_OPS = get_args(NarrativeOp.__value__)
 _SEGMENT_KINDS = ("notice", "story")
 
@@ -201,23 +214,19 @@ class StoryPacket:
         if not isinstance(previewed, bool):
             raise ValueError(f"previewed {previewed!r} is not a bool")
         pairs: tuple[tuple[SegmentKind, tuple[NarrativeOp, ...]], ...]
-        if segments != ():
+        if not isinstance(segments, tuple) or not all(
+            isinstance(seg, StorySegment) for seg in segments
+        ):
+            raise ValueError(
+                f"segments {segments!r} is not a tuple of StorySegment"
+            )
+        if segments:
             if notice != () or story != ():
                 raise ValueError(
                     "story packet cannot mix segments with notice or story"
                 )
-            if not isinstance(segments, tuple) or not all(
-                isinstance(seg, StorySegment) for seg in segments
-            ):
-                raise ValueError(
-                    f"segments {segments!r} is not a tuple of StorySegment"
-                )
             pairs = tuple((seg.kind, seg.ops) for seg in segments)
         else:
-            if not isinstance(segments, tuple):
-                raise ValueError(
-                    f"segments {segments!r} is not a tuple of StorySegment"
-                )
             pairs = (
                 ("notice", _check_narrative_ops("notice", notice)),
                 ("story", _check_narrative_ops("story", story)),
@@ -486,7 +495,4 @@ class FrontendInitConfig:
 
 
 class SessionCancelled(BaseException):
-    """
-    会话非开放态或等待期间被取消、关闭时由游戏逻辑侧端口抛出的异常。直接继承自 BaseException 而非 Exception，
-    以避免被常规 except Exception 分支捕获。
-    """
+    """会话非开放态或等待期间被取消、关闭时由端口抛出的异常，直接继承自 BaseException 以免被常规 except Exception 捕获。"""

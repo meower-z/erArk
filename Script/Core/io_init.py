@@ -10,6 +10,7 @@ from typing import Literal, NoReturn
 from Script.Config import normal_config
 from Script.Core import perf_hook
 from Script.Protocol import (
+    BarOp,
     BgColorOp,
     ButtonOp,
     ClearButtonsOp,
@@ -281,6 +282,23 @@ def image_list_print(image_name_list: list[str]) -> None:
     if perf_hook.enabled:
         perf_hook.hook_count("flow.msg_image", len(image_name_list))
     _emit(ImageBatchOp(tuple(image_name_list)), "flow.msg_image_batch")
+
+
+def bar_print(bar_id: str, width: int, value: int, max_value: int) -> None:
+    """
+    向端口发送单条比例条渲染操作，width 不大于 0 时直接返回
+
+    参数：
+    bar_id (str) -- 比例条样式标识
+    width (int) -- 比例条宽度格数
+    value (int) -- 当前数值
+    max_value (int) -- 最大数值
+
+    返回值类型：None
+    """
+    if width <= 0:
+        return
+    _emit(BarOp(bar_id, width, value, max_value), "flow.msg_bar")
 
 
 def clear_screen() -> None:

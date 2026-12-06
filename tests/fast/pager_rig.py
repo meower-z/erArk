@@ -8,6 +8,7 @@ from Script.Frontend.Tk.pager import Pager
 from Script.Frontend.Tk.paging import QUEUE_LIMIT
 from Script.Protocol import (
     BackendEvent,
+    BarOp,
     ButtonOp,
     Choose,
     Clear,
@@ -67,6 +68,8 @@ def _px(op: RenderOp) -> int:
             return TALL_PX if asset == "tall" else 3 * LINE_PX
         case ImageBatchOp(asset_ids=assets):
             return sum(_px(ImageOp(asset)) for asset in assets)
+        case BarOp(width=width):
+            return LINE_PX if width > 0 else 0
         case ButtonOp() | ImageButtonOp():
             return LINE_PX
     return 0
@@ -137,7 +140,9 @@ class FakeSurface:
             rows = rows[:-1]
         return sum(row.px for row in rows) - (rows[-1].tail if rows else 0)
 
-    def measure(self, ops: Sequence[TextOp | ImageOp | ImageBatchOp]) -> int:
+    def measure(
+        self, ops: Sequence[TextOp | ImageOp | ImageBatchOp | BarOp]
+    ) -> int:
         """返回当前未读像素高度与候选操作高度之和。"""
         return self.span() + sum(_px(op) for op in ops)
 
@@ -227,6 +232,8 @@ def _label(op: RenderOp) -> str:
             return f"<{asset}>"
         case ImageBatchOp(asset_ids=assets):
             return "".join(f"<{asset}>" for asset in assets)
+        case BarOp(bar_id=bar_id, width=width, value=value, max_value=top):
+            return f"<bar:{bar_id}:{width}:{value}/{top}>"
         case StyleDefOp(name=name):
             return f"<style {name}>"
     return f"<{type(op).__name__}>"
