@@ -358,24 +358,6 @@ def get_scene_path_for_true(scene_path: list) -> list:
         return get_scene_path_for_true(scene_path)
 
 
-def get_chara_now_scene_all_chara_id_list(
-    character_id: int, remove_own_character: bool = False
-) -> list:
-    """
-    获取角色当前场景下所有角色的id列表
-    Keyword arguments:
-    character_id -- 角色id
-    remove_own_character -- 从id列表中移除自己 (default False)
-    """
-    scene_path_str = get_map_system_path_str_for_list(
-        activity.position(character_id)
-    )
-    now_scene_character_list = list(scene_state.occupants(scene_path_str))
-    if remove_own_character:
-        now_scene_character_list.remove(character_id)
-    return now_scene_character_list
-
-
 def get_scene_character_name_list(
     scene_path_str: str, remove_own_character: bool = False
 ) -> list:
@@ -436,7 +418,7 @@ def judge_scene_is_full(scene_path_str: str) -> bool:
         max_character = 100
     else:
         max_character = 9999
-    if len(scene_state.occupants(scene_path_str)) >= max_character:
+    if len(scene_state.occupants_view(scene_path_str)) >= max_character:
         return True
     return False
 

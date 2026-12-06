@@ -48,7 +48,8 @@ payload["settled_inputs"] = history.inputs(settled)
 payload["state_inputs"] = history.inputs(core.state())
 payload["settled_note"] = core.value(settled, None, "note")
 payload["orders_loaded"] = "Script.Modules.tk_ui.orders" in sys.modules
-payload["derived_empty"] = dict(kernel_state._derived) == {}
+payload["scene_state_loaded"] = "Script.Modules.domains.scene_state" in sys.modules
+payload["derived_keys"] = sorted(kernel_state._derived)
 """
 """
 在无界面子进程中以默认槽与经 on_settled 登记的函数分别读写存档，
@@ -76,7 +77,8 @@ class KernelStateWithoutTkUiTest(FastTestCase):
                 "state_inputs": [],
                 "settled_note": "kept",
                 "orders_loaded": False,
-                "derived_empty": True,
+                "scene_state_loaded": False,
+                "derived_keys": ["roster.active"],
             },
         )
 

@@ -1,7 +1,6 @@
 """道具、药物与食物相关的行为结算效果函数，各自用 add_settle_behavior_effect 按 id 注册"""
 
 import datetime
-import os
 import random
 from types import FunctionType
 
@@ -2044,9 +2043,7 @@ def handle_all_remote_toy_off(
     """
     if not add_time:
         return
-    for now_character_id in scene_state.occupants(
-        os.sep.join(activity.position_tuple(character_id))
-    ):
+    for now_character_id in scene_state.room_occupants_sorted(character_id):
         if now_character_id == 0:
             continue
         if handle_premise.handle_self_no_sex_toy(now_character_id):
@@ -2075,9 +2072,7 @@ def handle_all_remote_toy_set_weak(
     """
     if not add_time:
         return
-    for now_character_id in scene_state.occupants(
-        os.sep.join(activity.position_tuple(character_id))
-    ):
+    for now_character_id in scene_state.room_occupants_sorted(character_id):
         if now_character_id == 0:
             continue
         if handle_premise.handle_self_no_sex_toy(now_character_id):
@@ -2106,9 +2101,7 @@ def handle_all_remote_toy_set_medium(
     """
     if not add_time:
         return
-    for now_character_id in scene_state.occupants(
-        os.sep.join(activity.position_tuple(character_id))
-    ):
+    for now_character_id in scene_state.room_occupants_sorted(character_id):
         if now_character_id == 0:
             continue
         if handle_premise.handle_self_no_sex_toy(now_character_id):
@@ -2137,9 +2130,7 @@ def handle_all_remote_toy_set_strong(
     """
     if not add_time:
         return
-    for now_character_id in scene_state.occupants(
-        os.sep.join(activity.position_tuple(character_id))
-    ):
+    for now_character_id in scene_state.room_occupants_sorted(character_id):
         if now_character_id == 0:
             continue
         if handle_premise.handle_self_no_sex_toy(now_character_id):

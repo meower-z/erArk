@@ -9,12 +9,11 @@
 import os
 import random
 from fractions import Fraction
-from typing import cast
 
 from Script.Core import constant, constant_promise
 from Script.Design import handle_npc_ai, handle_premise
 from Script.Design.handle_premise import handle_premise_H, handle_premise_place
-from Script.Kernel import core, read_views
+from Script.Kernel import core, read_views, triggers
 from Script.Modules.domains import (
     flags,
     h_state,
@@ -24,7 +23,6 @@ from Script.Modules.domains import (
     status,
     wardrobe,
 )
-from Script.Modules.gameplay_resolution import working
 from Script.Settle import realtime_settle
 from tests import chara_abilities as ca
 from tests import kernel_data
@@ -238,20 +236,25 @@ class RoomQuerySemanticsTest(FastTestCase):
         self.assertEqual(picked, {0, 2, 3})
 
     def test_room_premise_read_tracking_stays_per_room(self) -> None:
-        """房间人数前提在追踪视图下仅订阅自身位置与所在房间子键，不订阅其他房间或时钟"""
+        """房间人数前提在真实内核触发读视图下仅订阅自身位置与所在房间细粒度索引子键，不订阅粗槽或时钟"""
         self.world.move(self.npc2.cid, ROOM)
-        reads: set[read_views.Slot] = set()
-        tracked = cast(
-            core.GameState, read_views.TrackedGameState(core.state(), reads)
-        )
-        with working.based_on(tracked):
-            self.assertEqual(
-                handle_premise.handle_premise(
-                    constant_promise.Premise.SCENE_OVER_TWO, 1
-                ),
-                1,
+        spec = triggers.EventSpec("test.room_over_two", "global")
+
+        def send(_name: str, _args: tuple[object, ...]) -> object:
+            return handle_premise.handle_premise(
+                constant_promise.Premise.SCENE_OVER_TWO, 1
             )
+
+        result, reads = triggers.eval_check(
+            spec, None, core.state(), send, core._swap_read_view
+        )
+        self.assertEqual(result, 1)
+        self.assertIn(("is", scene_state.BY_ROOM, ROOM_PATH), reads)
+        self.assertNotIn(("is", scene_state.BY_ROOM, OTHER_ROOM_PATH), reads)
+        self.assertNotIn(("i", scene_state.BY_ROOM), reads)
+        self.assertNotIn(("g", scene_state.BY_ROOM), reads)
+        self.assertNotIn(read_views.INDEX_ALL, reads)
+        self.assertNotIn(read_views.GLOBAL_ALL, reads)
+        self.assertNotIn(read_views.UNTRACKED, reads)
         self.assertNotIn(read_views.CLOCK, reads)
-        self.assertIn(("gs", scene_state.BY_ROOM, ROOM_PATH), reads)
-        self.assertNotIn(("gs", scene_state.BY_ROOM, OTHER_ROOM_PATH), reads)
         self.assertNotIn(read_views.ROSTER, reads)

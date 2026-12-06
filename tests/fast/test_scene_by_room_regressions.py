@@ -38,7 +38,7 @@ ROOM_C_PATH = os.sep.join(ROOM_C)
 
 
 def _by_room(state: core.GameState) -> Mapping[str, core.JSON]:
-    raw = state.data[scene_state.BY_ROOM]
+    raw = state.index[scene_state.BY_ROOM]
     assert isinstance(raw, Map)
     return raw
 
@@ -67,7 +67,10 @@ encoded = kernel_state.encode(state)
 payload["omitted_on_encode"] = scene_state.BY_ROOM not in encoded["data"]
 encoded["data"][scene_state.BY_ROOM] = {"脏房间": [999]}
 decoded = kernel_state.decode(encoded, tagged=True)
-payload["decoded_is_map"] = type(decoded.data.get(scene_state.BY_ROOM)) is Map
+payload["decoded_is_map"] = type(decoded.index.get(scene_state.BY_ROOM)) is Map
+payload["decoded_room_is_map"] = (
+    type(decoded.index[scene_state.BY_ROOM][path_a]) is Map
+)
 payload["decoded_occ_a"] = list(scene_state.occupants(path_a, decoded))
 payload["decoded_occ_b"] = list(scene_state.occupants(path_b, decoded))
 with working.based_on(decoded) as buf:
@@ -75,7 +78,7 @@ with working.based_on(decoded) as buf:
     roster.remove(2)
     after_effects = buf.effects()
 after = core.preview(decoded, after_effects)
-payload["after_is_map"] = type(after.data.get(scene_state.BY_ROOM)) is Map
+payload["after_is_map"] = type(after.index.get(scene_state.BY_ROOM)) is Map
 payload["after_occ_a"] = list(scene_state.occupants(path_a, after))
 payload["after_occ_b"] = list(scene_state.occupants(path_b, after))
 """
@@ -256,6 +259,7 @@ class SceneByRoomWorldRegressionTest(FastTestCase):
             {
                 "omitted_on_encode": True,
                 "decoded_is_map": True,
+                "decoded_room_is_map": True,
                 "decoded_occ_a": [0, 1],
                 "decoded_occ_b": [2],
                 "after_is_map": True,
@@ -369,8 +373,10 @@ class SceneByRoomWorldRegressionTest(FastTestCase):
             activity.set_position(1, ("0", "0"))
         self.assertEqual(check_place.check_bagging_consistency(), [])
 
-        corrupted = core.with_map_updates(
-            core.state(), None, scene_state.BY_ROOM, {ROOM_B_PATH: (1, 3)}
+        corrupted = core.with_index_updates(
+            core.state(),
+            scene_state.BY_ROOM,
+            {ROOM_B_PATH: {"1": 1, "3": 3}},
         )
         core.reset_state(corrupted)
         self.assertIsNone(scene_state.room_of(1))
@@ -380,11 +386,10 @@ class SceneByRoomWorldRegressionTest(FastTestCase):
         self.assertIn(ROOM_B_PATH, hits[0].message)
 
         ghost = "残余区" + os.sep + "残余房"
-        corrupted_ghost = core.with_map_updates(
+        corrupted_ghost = core.with_index_updates(
             core.state(),
-            None,
             scene_state.BY_ROOM,
-            {ROOM_B_PATH: (3,), ghost: (1,)},
+            {ROOM_B_PATH: {"3": 3}, ghost: {"1": 1}},
         )
         core.reset_state(corrupted_ghost)
         hits_ghost = check_place.check_bagging_consistency()

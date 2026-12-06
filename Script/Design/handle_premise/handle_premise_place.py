@@ -18,13 +18,6 @@ _handle_hidden_sex_mode_0 = None
 """ handle_hidden_sex_mode_0 前提函数的延迟导入缓存（规避包内循环导入，同时消除高频前提每次调用的导入开销） """
 
 
-def _room_occupants(character_id: int) -> tuple[int, ...]:
-    """零拷贝读取角色当前所在场景的升序角色 id 元组"""
-    return scene_state.occupants(
-        os.sep.join(activity.position_tuple(character_id))
-    )
-
-
 def common_place_judge_by_SceneName(
     character_id: int, scene_name: str, judge_in_flag: bool = True
 ) -> bool:
@@ -183,7 +176,7 @@ def handle_scene_only_two(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    return len(_room_occupants(character_id)) == 2
+    return len(scene_state.room_occupants(character_id)) == 2
 
 
 @add_premise(constant_promise.Premise.SCENE_OVER_TWO)
@@ -195,7 +188,7 @@ def handle_scene_over_two(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    return len(_room_occupants(character_id)) > 2
+    return len(scene_state.room_occupants(character_id)) > 2
 
 
 @add_premise(constant_promise.Premise.SCENE_ONLY_ONE)
@@ -207,7 +200,7 @@ def handle_scene_only_one(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    return len(_room_occupants(character_id)) == 1
+    return len(scene_state.room_occupants(character_id)) == 1
 
 
 @add_premise(constant_promise.Premise.IN_PLAYER_ZONE)
@@ -233,7 +226,7 @@ def handle_scene_over_one(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    return len(_room_occupants(character_id)) > 1
+    return len(scene_state.room_occupants(character_id)) > 1
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_CAN_BE_INTERACT)
@@ -283,7 +276,7 @@ def handle_scene_someone_is_h(character_id: int) -> int:
     """
     from Script.Design.handle_premise import handle_self_is_h
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) <= 2:
         return 0
     for chara_id in occupants:
@@ -310,7 +303,7 @@ def handle_scene_someone_h_but_not_hidden_sex(character_id: int) -> int:
         )
 
         _handle_hidden_sex_mode_0 = _hidden_mode_0_func
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) <= 2:
         return 0
     for chara_id in occupants:
@@ -335,7 +328,7 @@ def handle_scene_someone_no_fall(character_id: int) -> int:
         handle_self_not_fall,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -359,7 +352,7 @@ def handle_scene_someone_hp_1(character_id: int) -> int:
         handle_self_exhausted,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -383,7 +376,7 @@ def handle_scene_someone_unconscious(character_id: int) -> int:
         handle_unconscious_flag_ge_1,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -405,7 +398,7 @@ def handle_scene_someone_sleeping(character_id: int) -> int:
     """
     from Script.Design.handle_premise import handle_action_sleep
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -429,7 +422,7 @@ def handle_scene_someone_not_unconscious(character_id: int) -> int:
         handle_unconscious_flag_0,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -454,7 +447,7 @@ def handle_place_someone_not_in_hidden_and_conscious(character_id: int) -> int:
         handle_hidden_sex_mode_0,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -480,7 +473,7 @@ def handle_scene_all_unconscious(character_id: int) -> int:
         handle_unconscious_flag_0,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -505,7 +498,7 @@ def handle_scene_all_unconscious_or_sleep(character_id: int) -> int:
         handle_unconscious_flag_ge_1,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -533,7 +526,7 @@ def handle_scene_all_others_unconscious_or_sleep(character_id: int) -> int:
         handle_unconscious_flag_ge_1,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     target_id = activity.target(character_id)
@@ -562,7 +555,7 @@ def handle_scene_others_conscious(character_id: int) -> int:
         handle_unconscious_flag_0,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     target_id = activity.target(character_id)
@@ -585,7 +578,7 @@ def handle_scene_someone_is_masturebate(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -608,7 +601,7 @@ def handle_place_have_assistant(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     assistant_id = relations.assistant_character_id(0)
@@ -629,7 +622,7 @@ def handle_scene_someone_fall_le_1(character_id: int) -> int:
         handle_self_fall_1,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -654,7 +647,7 @@ def handle_scene_all_fall_ge_2(character_id: int) -> int:
         handle_self_fall_1,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -678,7 +671,7 @@ def handle_scene_all_not_tired(character_id: int) -> int:
         handle_self_exhausted,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -700,7 +693,7 @@ def handle_scene_all_not_h(character_id: int) -> int:
     """
     from Script.Design.handle_premise import handle_self_is_h
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -722,7 +715,7 @@ def handle_scene_have_multi_masturebate_to_pl_chara(character_id: int) -> int:
     """
     from Script.Design.handle_premise import handle_masturebate_to_pl_flag_1
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     count = 0
@@ -752,7 +745,7 @@ def handle_student_not_study_in_classroom(character_id: int) -> int:
     now_scene_str = os.sep.join(activity.position_tuple(character_id))
     if now_scene_str not in constant.scene_data:
         return 0
-    for other_id in scene_state.occupants(now_scene_str):
+    for other_id in scene_state.occupants_view(now_scene_str):
         if other_id == character_id:
             continue
         if (
@@ -777,7 +770,7 @@ def handle_scene_someone_not_massage_therapist(character_id: int) -> int:
         handle_work_is_massage_therapist,
     )
 
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -4468,7 +4461,7 @@ def handle_move_to_someone_masturebate(character_id: int) -> int:
     if activity.behavior(character_id).move_target == activity.position(
         character_id
     ):
-        occupants = _room_occupants(character_id)
+        occupants = scene_state.room_occupants(character_id)
         if len(occupants) >= 2:
             for chara_id in occupants:
                 if (
@@ -4518,7 +4511,7 @@ def handle_scene_someone_wear_pan(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:
@@ -4538,7 +4531,7 @@ def handle_scene_someone_wear_socks(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    occupants = _room_occupants(character_id)
+    occupants = scene_state.room_occupants(character_id)
     if len(occupants) < 2:
         return 0
     for chara_id in occupants:

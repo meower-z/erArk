@@ -6,8 +6,6 @@ H中被发现选择结算（hidden_sex_discovered）
 本模块不导入界面模块，仅在结束H分支调用时按需导入 handle_instruct。
 """
 
-import os
-
 from Script.Config import game_config
 from Script.Core import constant, get_text
 from Script.Design import handle_premise, instuct_judege
@@ -82,9 +80,7 @@ def _h_target() -> int:
     target_id = activity.target(0)
     if handle_premise.handle_self_is_h(target_id):
         return target_id
-    for chara_id in scene_state.occupants(
-        os.sep.join(activity.position_tuple(0))
-    ):
+    for chara_id in scene_state.room_occupants_sorted(0):
         if chara_id != 0 and handle_premise.handle_self_is_h(chara_id):
             activity.set_target(0, chara_id)
             return chara_id

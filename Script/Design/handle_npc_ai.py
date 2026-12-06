@@ -1,6 +1,5 @@
 """NPC行为AI：行动前的检查、查找并选择目标活动、自动工作或娱乐、打断当前行动的判断"""
 
-import os
 import random
 import datetime
 from collections.abc import Iterator
@@ -96,12 +95,9 @@ def commit_group_sex_tired_exit(character_id: int) -> None:
     handle_instruct.plan_instruct_common_settle(
         constant.Behavior.GROUP_SEX_NPC_HP_0_END, character_id, character_id
     )
-    scene_path_str = map_handle.get_map_system_path_str_for_list(
-        activity.position(0)
-    )
     remaining_ids = [
         chara_id
-        for chara_id in scene_state.occupants(scene_path_str)
+        for chara_id in scene_state.room_occupants(0)
         if chara_id
         and chara_id != character_id
         and flags.get(chara_id, "is_h")
@@ -979,10 +975,9 @@ def get_chara_entertainment(character_id: int) -> None:
 
 
 def _iter_free_characters(character_id: int) -> Iterator[int]:
-    """按房间升序逐一产出同场景内除自己外可交互的空闲角色 id"""
-    scene_path_str = os.sep.join(activity.position_tuple(character_id))
+    """零拷贝逐一产出同场景内除自己外可交互的空闲角色 id"""
     start_time: datetime.datetime | None = None
-    for chara_id in scene_state.occupants(scene_path_str):
+    for chara_id in scene_state.room_occupants(character_id):
         if chara_id == character_id:
             continue
         if flags.get(chara_id, "is_h"):
@@ -1019,7 +1014,7 @@ def select_random_free_character(character_id: int) -> int:
     Return arguments:
     int -- 对方的角色id
     """
-    available_characters = list(_iter_free_characters(character_id))
+    available_characters = sorted(_iter_free_characters(character_id))
     if not available_characters:
         return -1
     return random.choice(available_characters)

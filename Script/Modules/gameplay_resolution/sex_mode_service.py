@@ -7,10 +7,8 @@ ask_hidden、ask_exhibitionism 与 settle_instruct，以及提示标识与返回
 本模块不导入界面模块，仅在 settle_instruct 调用时按需导入 update 与 handle_instruct。
 """
 
-import os
-
 from Script.Core import constant, get_text
-from Script.Design import handle_premise, instuct_judege, map_handle
+from Script.Design import handle_premise, instuct_judege
 from Script.Modules.domains import achievement, activity, flags, h_state
 from Script.Modules.domains import modes, scene_state
 from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
@@ -240,10 +238,7 @@ def start_hidden(mode: int, discovered: bool, carry_part: int = 0) -> bool:
     flags.set(0, hidden_sex_mode=mode)
     flags.set(target_id, hidden_sex_mode=mode)
     flags.set(target_id, is_follow=0)
-    scene_path = map_handle.get_map_system_path_str_for_list(
-        activity.position(0)
-    )
-    others = len(scene_state.occupants(scene_path)) - 2
+    others = len(scene_state.room_occupants(0)) - 2
     achievement.put("hidden_sex_record", {1: mode, 2: others, 3: 0, 4: 0})
     if mode in {1, 2}:
         flags.set(0, is_h=False)
@@ -288,9 +283,7 @@ def start_exhibitionism(mode: int, discovered: bool) -> bool:
     flags.set(0, exhibitionism_sex_mode=mode)
     flags.set(target_id, exhibitionism_sex_mode=mode)
     flags.set(target_id, is_follow=0)
-    others = (
-        len(scene_state.occupants(os.sep.join(activity.position_tuple(0)))) - 2
-    )
+    others = len(scene_state.room_occupants(0)) - 2
     achievement.put(
         "exhibitionism_sex_record", {1: mode, 2: others, 3: 0, 4: 0}
     )

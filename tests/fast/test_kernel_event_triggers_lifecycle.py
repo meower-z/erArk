@@ -238,7 +238,7 @@ class TriggerLifecycleAndSoundnessTest(KernelTestCase):
         """零状态读取的纯闭包全局事件保持完备并可触发 EventCycle，且 GameState 不含追踪字段"""
         self.assertEqual(
             tuple(f.name for f in dataclasses.fields(core.GameState)),
-            ("clock", "characters", "data"),
+            ("clock", "characters", "data", "index"),
         )
         toy = Toy()
         flip = {"a": True}

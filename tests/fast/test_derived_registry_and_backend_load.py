@@ -35,19 +35,20 @@ from tests.ui_free_subprocess import run_ui_free
 HEADLESS_BACKEND_LOAD = """
 from Script.Kernel import core
 from Script.Modules import backend_load_order
-from Script.Modules.domains import scene_state
+from Script.Modules.domains import roster, scene_state
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import kernel_state, reset
 
 core.load(backend_load_order.BACKEND_LOAD_ORDER)
 payload["scene_by_room_registered"] = (
-    working.derived_keys() == frozenset({scene_state.BY_ROOM})
-    and frozenset(kernel_state._derived) == frozenset({scene_state.BY_ROOM})
+    working.derived_keys() == frozenset({roster.ACTIVE_INDEX, scene_state.BY_ROOM})
+    and frozenset(kernel_state._derived)
+    == frozenset({roster.ACTIVE_INDEX, scene_state.BY_ROOM})
 )
 payload["reset_is_last"] = backend_load_order.BACKEND_LOAD_ORDER[-1] is reset
 
 def rebuild_summary(game: core.GameState) -> core.GameState:
-    return core.with_value(game, None, "plugin.summary", len(game.characters))
+    return core.with_index(game, "plugin.summary", len(game.characters))
 
 working.register_derived("plugin.summary", rebuild_summary)
 char = core.Character(
@@ -56,13 +57,15 @@ char = core.Character(
 state = core.GameState(
     10,
     core.EMPTY_CHARACTERS.set("0", char),
-    core.frozen_data({"keep": 5, "plugin.summary": 999}),
+    core.frozen_data({"keep": 5}),
+    core.frozen_data({"plugin.summary": 999}),
 )
 encoded = kernel_state.encode(state)
 payload["omitted_on_encode"] = "plugin.summary" not in encoded["data"]
 encoded["data"]["plugin.summary"] = "stale-disk"
 decoded = kernel_state.decode(encoded, tagged=True)
-payload["rebuilt_value"] = decoded.data.get("plugin.summary")
+payload["rebuilt_value"] = decoded.index.get("plugin.summary")
+payload["stripped_from_data"] = "plugin.summary" not in decoded.data
 payload["kept_value"] = decoded.data.get("keep")
 """
 """ 无界面子进程脚本：载入无界面后端模块并验证派生键登记与编解码往返 """
@@ -83,6 +86,7 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
                 "reset_is_last": True,
                 "omitted_on_encode": True,
                 "rebuilt_value": 1,
+                "stripped_from_data": True,
                 "kept_value": 5,
             },
         )
@@ -104,16 +108,16 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
         self.assertEqual(backend_only, backend_load_order.BACKEND_LOAD_ORDER)
 
     def test_working_and_codec_share_derived_registry_round_trip(self) -> None:
-        """working 与 kernel_state 共用同一派生登记表，编码跳过、解码剥离并按登记顺序重建"""
+        """working 与 kernel_state 共用同一派生索引登记表，game.index 天然不落盘，解码剥离旧 data 残留并按序重建"""
         order: list[str] = []
 
         def build_a(game: core.GameState) -> core.GameState:
             order.append("a")
-            return core.with_value(game, None, "p.a", len(game.characters))
+            return core.with_index(game, "p.a", len(game.characters))
 
         def build_b(game: core.GameState) -> core.GameState:
             order.append("b")
-            return core.with_value(game, None, "p.b", game.data.get("p.a"))
+            return core.with_index(game, "p.b", game.index.get("p.a"))
 
         with mock.patch.dict(derived_registry._derived, {}, clear=True):
             self.assertEqual(working.derived_keys(), frozenset())
@@ -135,9 +139,8 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
                         )
                     }
                 ),
-                core.frozen_data(
-                    {"keep": "ok", "p.drop": 1, "p.a": 99, "p.b": 99}
-                ),
+                core.frozen_data({"keep": "ok"}),
+                core.frozen_data({"p.drop": 1, "p.a": 99, "p.b": 99}),
             )
             encoded = kernel_state.encode(base)
             for key in ("p.drop", "p.a", "p.b"):
@@ -149,8 +152,10 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
         self.assertEqual(order, ["a", "b"])
         self.assertEqual(decoded.data.get("keep"), "ok")
         self.assertNotIn("p.drop", decoded.data)
-        self.assertEqual(decoded.data.get("p.a"), 1)
-        self.assertEqual(decoded.data.get("p.b"), 1)
+        self.assertNotIn("p.a", decoded.data)
+        self.assertNotIn("p.drop", decoded.index)
+        self.assertEqual(decoded.index.get("p.a"), 1)
+        self.assertEqual(decoded.index.get("p.b"), 1)
 
     def test_working_pending_introspection_is_readonly_and_scoped(self) -> None:
         """working.pending_values 与 pending_roster 返回只读暂存快照且不跨键或跨缓冲区泄漏"""

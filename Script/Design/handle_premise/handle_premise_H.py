@@ -1,6 +1,5 @@
 """H 相关的前提处理函数"""
 
-import os
 from types import FunctionType
 from Script.Core import constant_promise, get_text
 from Script.Config import game_config
@@ -17,13 +16,6 @@ from Script.Modules.domains import scene_state, work
 
 _: FunctionType = get_text._
 """ 翻译api """
-
-
-def _room_occupants(character_id: int) -> tuple[int, ...]:
-    """零拷贝读取角色当前所在场景的升序角色 id 元组"""
-    return scene_state.occupants(
-        os.sep.join(activity.position_tuple(character_id))
-    )
 
 
 @add_premise(constant_promise.Premise.H_IN_LOVE_HOTEL)
@@ -3630,7 +3622,7 @@ def handle_scene_have_over_two_chara_have_sex_toy(character_id: int) -> int:
     int -- 权重
     """
     count = 0
-    for chara_cid in _room_occupants(character_id):
+    for chara_cid in scene_state.room_occupants(character_id):
         if handle_self_have_sex_toy(chara_cid):
             count += 1
             if count >= 2:
@@ -3647,7 +3639,7 @@ def handle_scene_have_over_one_chara_sex_toy_off(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for chara_cid in _room_occupants(character_id):
+    for chara_cid in scene_state.room_occupants(character_id):
         if handle_self_have_sex_toy(chara_cid) and handle_self_now_sex_toy_off(
             chara_cid
         ):
@@ -3664,7 +3656,7 @@ def handle_scene_have_over_one_chara_sex_toy_on(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for chara_cid in _room_occupants(character_id):
+    for chara_cid in scene_state.room_occupants(character_id):
         if handle_self_have_sex_toy(chara_cid) and handle_self_now_sex_toy_on(
             chara_cid
         ):
@@ -3683,7 +3675,7 @@ def handle_scene_have_over_one_chara_sex_toy_not_weak(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for chara_cid in _room_occupants(character_id):
+    for chara_cid in scene_state.room_occupants(character_id):
         if handle_self_have_sex_toy(
             chara_cid
         ) and not handle_self_now_sex_toy_weak(chara_cid):
@@ -3704,7 +3696,7 @@ def handle_scene_have_over_one_chara_sex_toy_weak_or_strong(
     Return arguments:
     int -- 权重
     """
-    for chara_cid in _room_occupants(character_id):
+    for chara_cid in scene_state.room_occupants(character_id):
         if handle_self_have_sex_toy(chara_cid) and (
             handle_self_now_sex_toy_weak(chara_cid)
             or handle_self_now_sex_toy_strong(chara_cid)
@@ -3726,7 +3718,7 @@ def handle_scene_have_over_one_chara_sex_toy_weak_or_middle(
     Return arguments:
     int -- 权重
     """
-    for chara_cid in _room_occupants(character_id):
+    for chara_cid in scene_state.room_occupants(character_id):
         if handle_self_have_sex_toy(chara_cid) and (
             handle_self_now_sex_toy_weak(chara_cid)
             or handle_self_now_sex_toy_middle(chara_cid)
