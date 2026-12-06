@@ -1,17 +1,17 @@
 """
 事件与输入记录：全局键 events.triggered、events.triggered_today、log.instructions 与 log.inputs
 ===============================================================================================
-events.triggered 与 events.triggered_today 是 {事件id: true}，按触发先后记录触发过的事件与今日触发过的事件。
+events.triggered 与 events.triggered_today 是持久化映射 {事件id: true}，记录触发过的事件与今日触发过的事件。
 log.instructions 是 {"recent": 玩家最近的行为id（至多 RECENT_MAX 个，旧的在前）,
 "daily": 每日指令输入记录的文本}。
 log.inputs 是玩家最近的原始输入字符串元组，旧的在前，至多 INPUTS_MAX 条。
-没有某一项时为空。写入整值替换一个键，值没变时不写。
+没有某一项时为空。事件集合按单键局部更新写入，值没变时不写。
 """
 
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import pickled
 
@@ -28,8 +28,8 @@ INPUTS = "log.inputs"
 INPUTS_MAX = 21
 """ 最近的输入至多记几条 """
 
-working.register(TRIGGERED, {})
-working.register(TODAY, {})
+working.register(TRIGGERED, kernel_state.EMPTY_DATA)
+working.register(TODAY, kernel_state.EMPTY_DATA)
 working.register(LOG, {"recent": (), "daily": ""})
 working.register(INPUTS, ())
 
@@ -59,7 +59,13 @@ def triggered_today(event_id: str) -> bool:
 def _add(key: str, event_id: str) -> None:
     ids = _ids(key)
     if event_id not in ids:
-        working.put(None, key, {**ids, event_id: True})
+        working.put(
+            None,
+            key,
+            kernel_state.map_set(
+                cast(Mapping[str, core.JSON], ids), event_id, True
+            ),
+        )
 
 
 def trigger(event_id: str) -> None:
@@ -83,7 +89,7 @@ def trigger_today(event_id: str) -> None:
 def clear_today() -> None:
     """清空今日触发过的事件，写进当前缓冲区"""
     if _ids(TODAY):
-        working.put(None, TODAY, {})
+        working.put(None, TODAY, kernel_state.EMPTY_DATA)
 
 
 def triggered_ids() -> set[str]:
@@ -251,7 +257,10 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
         (TRIGGERED, "taiggered_event_record"),
         (TODAY, "today_taiggered_event_record"),
     ):
-        new_ids = {eid: True for eid in sorted(found[name])}
+        batch = kernel_state.MapBatch()
+        for eid in sorted(found[name]):
+            batch[eid] = True
+        new_ids = batch.finish()
         if not working.same(_ids(key), new_ids):
             working.put(None, key, new_ids)
     daily_raw = found["daily_intsruce"]

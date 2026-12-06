@@ -5,10 +5,13 @@
 每项一个角色键，KEYS 列出全部角色键。
 """
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, cast
 
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import chara_key
 from Script.Modules.domains.chara_key import CharaKey
+from Script.Modules.gameplay_resolution import working
 
 favorability: CharaKey[dict[int, int]] = CharaKey(
     "social.favorability",
@@ -76,6 +79,102 @@ KEYS: tuple[CharaKey[Any], ...] = (
     nation,
 )
 """ 本模块的角色键 """
+
+
+def favor(cid: int, target: int = 0, game: core.GameState | None = None) -> int:
+    """
+    读取角色 cid 对目标角色 target 的单条好感度，缺失时返回 0
+    Keyword arguments:
+    cid -- 角色id
+    target -- 目标角色id，默认为 0（玩家）
+    game -- 给出时只读这个状态，不给时读当前缓冲区
+    Return arguments:
+    int -- 好感度值
+    """
+    stored = cast(
+        Mapping[str, int], working.get(str(cid), favorability.key, game)
+    )
+    return stored.get(str(target), 0)
+
+
+def ensure_favor(cid: int, target: int, default: int = 0) -> None:
+    """
+    确保角色 cid 的好感表里存在目标角色 target，缺失时局部写入 default，已有时不写
+    Keyword arguments:
+    cid -- 角色id
+    target -- 目标角色id
+    default -- 缺失时写入的初始好感度，默认为 0
+    """
+    stored = cast(
+        Mapping[str, core.JSON], working.get(str(cid), favorability.key)
+    )
+    key = str(target)
+    if key not in stored:
+        working.put(
+            str(cid),
+            favorability.key,
+            kernel_state.map_set(stored, key, default),
+        )
+
+
+def set_favor(cid: int, target: int, value: int) -> None:
+    """
+    以持久化单键更新设置角色 cid 对目标角色 target 的好感度，值与类型均相同时不写
+    Keyword arguments:
+    cid -- 角色id
+    target -- 目标角色id
+    value -- 新好感度值
+    """
+    stored = cast(
+        Mapping[str, core.JSON], working.get(str(cid), favorability.key)
+    )
+    key = str(target)
+    if (
+        key in stored
+        and type(stored[key]) is type(value)
+        and stored[key] == value
+    ):
+        return
+    working.put(
+        str(cid),
+        favorability.key,
+        kernel_state.map_set(stored, key, value),
+    )
+
+
+def add_favor(
+    cid: int, target: int, delta: int, *, cap: int | None = None
+) -> int:
+    """
+    以持久化单键更新把角色 cid 对目标角色 target 的好感度增加 delta，给出 cap 时封顶于 cap
+    Keyword arguments:
+    cid -- 角色id
+    target -- 目标角色id
+    delta -- 增量（可为负）
+    cap -- 可选上限，不为 None 时结果不超过 cap
+    Return arguments:
+    int -- 更新后的好感度值
+    """
+    stored = cast(
+        Mapping[str, core.JSON], working.get(str(cid), favorability.key)
+    )
+    key = str(target)
+    current = cast(int, stored.get(key, 0))
+    new_value = current + delta
+    if cap is not None and new_value > cap:
+        new_value = cap
+    if (
+        key in stored
+        and type(stored[key]) is type(new_value)
+        and stored[key] == new_value
+    ):
+        return new_value
+    working.put(
+        str(cid),
+        favorability.key,
+        kernel_state.map_set(stored, key, new_value),
+    )
+    return new_value
 
 
 def adopt_old_save(loaded_dict: dict[str, Any]) -> None:

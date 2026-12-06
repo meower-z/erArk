@@ -295,7 +295,7 @@ def process_commission_text(
         item_id = character.get_character_id_from_adv(item_id)
         character_id = item_id
         item_name = identity.of(character_id).name + item_name
-        now_have_item_num = relations.favorability(character_id)[0]
+        now_have_item_num = relations.favor(character_id, 0)
     # 信赖
     elif text_list[0] == "信赖":
         item_name = _("信赖")
@@ -395,8 +395,7 @@ def process_commission_text(
                 country.add_reputation(item_id, item_num)
             # 好感
             elif text_list[0] == "好感":
-                with relations.favorability.editing(item_id) as favorability:
-                    favorability[0] += int(item_num)
+                relations.add_favor(item_id, 0, int(item_num))
             # 信赖
             elif text_list[0] == "信赖":
                 trust = relations.trust(item_id) + item_num

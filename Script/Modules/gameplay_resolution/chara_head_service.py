@@ -19,7 +19,7 @@ _: FunctionType = get_text._
 
 
 def _favorability_trust_text(character_id: int) -> str:
-    favorability = relations.favorability(character_id)[0]
+    favorability = relations.favor(character_id, 0)
     trust = relations.trust(character_id)
     favorability_lv, _fav_tem = attr_calculation.get_favorability_level(
         favorability

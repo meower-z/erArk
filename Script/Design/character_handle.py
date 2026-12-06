@@ -337,12 +337,8 @@ def add_favorability(
     无
     功能: 两个记录对象在函数体里都判了None，母女见学好感一类不走玩家结算链的调用可以只传其中一个
     """
-    favorability = relations.favorability(target_id)
-    favorability.setdefault(character_id, 0)
-    relations.favorability.set(target_id, favorability)
-    favorability = relations.favorability(character_id)
-    favorability.setdefault(target_id, 0)
-    relations.favorability.set(character_id, favorability)
+    relations.ensure_favor(target_id, character_id)
+    relations.ensure_favor(character_id, target_id)
     if target_change is not None:
         target_change.status_data.setdefault(12, 0)
     # if 12 in target_data.status:
@@ -368,18 +364,18 @@ def add_favorability(
 
     # NPC对玩家
     if (character_id != 0) and (activity.target(character_id) == 0):
-        with relations.favorability.editing(character_id) as favorability:
-            favorability[target_id] += now_add_favorability
-            favorability[target_id] = min(100000, favorability[target_id])
+        relations.add_favor(
+            character_id, target_id, now_add_favorability, cap=100000
+        )
         # print(f"debug change_data = {change_data}")
         if change_data is not None:
             change_data.favorability += now_add_favorability
 
     # 对NPC
     if activity.target(character_id) != 0:
-        with relations.favorability.editing(target_id) as favorability:
-            favorability[character_id] += now_add_favorability
-            favorability[character_id] = min(100000, favorability[character_id])
+        relations.add_favor(
+            target_id, character_id, now_add_favorability, cap=100000
+        )
         if target_change is not None:
             target_change.favorability += now_add_favorability
     # target_data.social_contact_last_cut_down_time[character_id] = now_time

@@ -102,14 +102,12 @@ def smith_maintain_equipment_once(
     Return arguments:
     bool -- 本次是否执行了维修或保养
     """
-    repair_equipment_first = maintenance.settings().get(3, 0) == 0
+    repair_equipment_first = maintenance.setting(3, 0) == 0
 
     repair_flag, maintain_flag = False, False
     repair_text, maintain_text = "", ""
-    target_id = 0
-    repairing = maintenance.repairs()
-    if smith_chara_id in repairing:
-        target_id = repairing[smith_chara_id]
+    target_id = maintenance.repair_of(smith_chara_id)
+    if target_id is not None:
         npc_data = identity.of(target_id)
         if wardrobe.of(npc_data.cid).equipment_condition >= 0:
             maintain_flag, maintain_text = maintain_equipment(
@@ -165,7 +163,7 @@ def repair_equipment(
     maintain_value = handle_ability.get_ability_adjust(ability_lv) / 2
     maintain_value *= random.uniform(0.8, 1.2)
     maintain_value *= basement.calc_facility_efficiency(2)
-    maintain_priority = maintenance.settings().get(0, 0)
+    maintain_priority = maintenance.setting(0, 0)
 
     repair_flag = False
     repair_text = ""
@@ -201,7 +199,7 @@ def repair_equipment(
             new_condition_text,
             round(condition, 1),
         )
-        if smith_chara_id in maintenance.repairs() and condition >= 0:
+        if maintenance.repair_of(smith_chara_id) is not None and condition >= 0:
             maintenance.drop_repair(smith_chara_id)
             achievement.add("equipment_repair_count", 1)
             achievement_service.settle_and_notify(_("维修"))
@@ -231,8 +229,8 @@ def maintain_equipment(
     maintain_value = handle_ability.get_ability_adjust(ability_lv) / 4
     maintain_value *= random.uniform(0.8, 1.2)
     maintain_value *= basement.calc_facility_efficiency(2)
-    maintain_enable = maintenance.settings().get(1, 0)
-    maintain_target = maintenance.settings().get(2, 0)
+    maintain_enable = maintenance.setting(1, 0)
+    maintain_target = maintenance.setting(2, 0)
     maintain_operator_ids = maintenance.operators()
 
     maintain_flag = False
@@ -272,7 +270,7 @@ def maintain_equipment(
             round(condition, 1),
         )
         if (
-            smith_chara_id in maintenance.repairs()
+            maintenance.repair_of(smith_chara_id) is not None
             and condition >= maintain_enable
         ):
             maintenance.drop_repair(smith_chara_id)

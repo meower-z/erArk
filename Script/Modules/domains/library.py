@@ -1,18 +1,19 @@
 """
 图书馆的全局键 base.book_holders 与 base.book_recommend
 =======================================================
-base.book_holders 是 {书id的字符串: 借书人}，借书人 -1 为没有借出，0 为博士，其余为角色id。没有这个键时读空表。
-读出的借阅表先按存下的顺序列出存着的书，再按书籍配置的顺序列出配置里有、表里没存的书，记作没有借出。
-所以新游戏不用写这个键，读档时也不用补上配置里新加的书。
+base.book_holders 采用稀疏持久化映射存 {书id的字符串: 借书人}，只存当前已借出的书（借书人 != FREE）；
+0 为博士，其余为角色id；未存的书视为 FREE（-1，没有借出）。
+读出的整张借阅表按书籍配置的顺序列出配置里的全部书（未存记作 FREE），再按编号升序列出配置外存着的书。
+单本查询经 holder(book_id) 直接 O(1) 读取。
 base.book_recommend 是博士推荐阅读的书籍类型id，从小到大排列。没有这个键时读空表。
-写入整值替换键。新值与旧值相同时不写。借阅表写入时连同补上的书一起写下。
+借还单本书时对 base.book_holders 做持久化单键增改或删键，新值与旧值相同时不写。
 """
 
 from collections.abc import Iterable, Mapping
 from typing import Any, cast
 
 from Script.Config import game_config
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.gameplay_resolution import working
 
 HOLDERS = "base.book_holders"
@@ -22,8 +23,26 @@ RECOMMEND = "base.book_recommend"
 FREE = -1
 """ 借阅表里没有借出的书的借书人 """
 
-working.register(HOLDERS, {})
+working.register(HOLDERS, kernel_state.EMPTY_DATA)
 working.register(RECOMMEND, ())
+
+
+def _stored_holders(
+    game: core.GameState | None = None,
+) -> Mapping[str, int]:
+    return cast(Mapping[str, int], working.get(None, HOLDERS, game))
+
+
+def holder(book_id: int, game: core.GameState | None = None) -> int:
+    """
+    查询单本书的借书人，O(1) 读取稀疏表
+    Keyword arguments:
+    book_id -- 书id
+    game -- 给出时只读这个状态，没有时读当前缓冲区
+    Return arguments:
+    int -- 借书人，未借出时为 FREE
+    """
+    return _stored_holders(game).get(str(book_id), FREE)
 
 
 def holders(game: core.GameState | None = None) -> dict[int, int]:
@@ -34,7 +53,7 @@ def holders(game: core.GameState | None = None) -> dict[int, int]:
     Return arguments:
     dict -- 书id 到借书人，按书籍配置表顺序在前、配置外存着的书按编号升序在后，未借出记作 FREE
     """
-    stored = cast(Mapping[str, int], working.get(None, HOLDERS, game))
+    stored = _stored_holders(game)
     out: dict[int, int] = {
         book: stored.get(str(book), FREE) for book in game_config.config_book
     }
@@ -47,25 +66,39 @@ def holders(game: core.GameState | None = None) -> dict[int, int]:
 
 def put_holders(new: Mapping[int, int]) -> None:
     """
-    换掉借阅表
+    换掉借阅表，只稀疏保存借书人不是 FREE 的项
     Keyword arguments:
-    new -- 书id 到借书人，按要存的顺序
+    new -- 书id 到借书人
     """
-    stored = {str(book): holder for book, holder in new.items()}
-    if not working.same(stored, working.get(None, HOLDERS)):
-        working.put(None, HOLDERS, stored)
+    batch = kernel_state.MapBatch()
+    for book, borrower in new.items():
+        if borrower != FREE:
+            batch[str(book)] = borrower
+    sparse = batch.finish()
+    if not working.same(sparse, _stored_holders()):
+        working.put(None, HOLDERS, sparse)
 
 
 def set_holder(book_id: int, holder: int) -> None:
     """
-    换一本书的借书人
+    换一本书的借书人。holder 为 FREE 时删掉稀疏表中的键，其余值局部更新单键
     Keyword arguments:
     book_id -- 书id
     holder -- 借书人，FREE 为还回
     """
-    current = holders()
-    current[book_id] = holder
-    put_holders(current)
+    stored = cast(Mapping[str, core.JSON], _stored_holders())
+    key = str(book_id)
+    if holder == FREE:
+        if key in stored:
+            working.put(None, HOLDERS, kernel_state.map_delete(stored, key))
+        return
+    if (
+        key in stored
+        and type(stored[key]) is type(holder)
+        and stored[key] == holder
+    ):
+        return
+    working.put(None, HOLDERS, kernel_state.map_set(stored, key, holder))
 
 
 def recommended(game: core.GameState | None = None) -> set[int]:
@@ -92,16 +125,32 @@ def set_recommended(type_ids: Iterable[int]) -> None:
 
 def remap(old_to_new: Mapping[int, int]) -> None:
     """
-    角色换id时，把借书人的旧id换成新id
+    角色换id时，把借书人的旧id换成新id，并顺带清理遗留的 FREE 条目
     Keyword arguments:
     old_to_new -- 旧id到新id，表里没有的id不变
     """
-    put_holders(
-        {
-            b: old_to_new.get(h, h) if h != FREE else h
-            for b, h in holders().items()
-        }
-    )
+    stored = _stored_holders()
+    batch: kernel_state.MapBatch | None = None
+    for book_str, borrower in stored.items():
+        if borrower == FREE:
+            if batch is None:
+                batch = kernel_state.MapBatch(
+                    cast(Mapping[str, core.JSON], stored)
+                )
+            batch.pop(book_str, None)
+            continue
+        mapped = old_to_new.get(borrower, borrower)
+        if mapped != borrower or type(mapped) is not type(borrower):
+            if batch is None:
+                batch = kernel_state.MapBatch(
+                    cast(Mapping[str, core.JSON], stored)
+                )
+            if mapped == FREE:
+                batch.pop(book_str, None)
+            else:
+                batch[book_str] = mapped
+    if batch is not None:
+        working.put(None, HOLDERS, batch.finish())
 
 
 PICKLED = {"book_borrow_dict": dict, "recommend_book_type_set": set}

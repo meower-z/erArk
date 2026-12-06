@@ -217,7 +217,9 @@ def shelf(shop: int | str, game: core.GameState | None = None) -> Shelf:
     Return arguments:
     Shelf -- 食谱id的字符串 -> 食物uid的字符串 -> 品质，商店不在表里时为空表
     """
-    return shelf_table(game).get(str(shop), {})
+    return shelf_table(game).get(
+        str(shop), cast(Shelf, kernel_state.EMPTY_DATA)
+    )
 
 
 def has_shelf(shop: int | str) -> bool:
@@ -265,7 +267,7 @@ def food(recipe: str, uid: str, quality: int) -> game_type.Food:
 
 def take(shop: int | str, recipe: str, uid: str) -> game_type.Food | None:
     """
-    从商店的货架上拿走一份食物，写进当前缓冲区
+    从商店的货架上拿走一份食物，按三层持久化局部更新写进当前缓冲区
     Keyword arguments:
     shop -- 餐馆id或 STALL
     recipe -- 食谱id的字符串
@@ -273,16 +275,27 @@ def take(shop: int | str, recipe: str, uid: str) -> game_type.Food | None:
     Return arguments:
     Food | None -- 拿走的食物。货架上没有这份食物时为 None，什么也不写
     """
-    foods = shelf(shop)
-    row = foods.get(recipe, {})
-    if uid not in row:
+    shelves = cast(Mapping[str, core.JSON], shelf_table())
+    shop_key = str(shop)
+    foods = cast(
+        Shelf, shelves.get(shop_key, cast(Shelf, kernel_state.EMPTY_DATA))
+    )
+    row = foods.get(recipe)
+    if row is None or uid not in row:
         return None
-    rest = {key: quality for key, quality in row.items() if key != uid}
-    updated = {
-        key: rest if key == recipe else value for key, value in foods.items()
-    }
-    stock(shop, updated)
-    return food(recipe, uid, row[uid])
+    quality = row[uid]
+    updated_row = kernel_state.map_delete(
+        cast(Mapping[str, core.JSON], row), uid
+    )
+    updated_shop = kernel_state.map_set(
+        cast(Mapping[str, core.JSON], foods), recipe, updated_row
+    )
+    working.put(
+        None,
+        SHELVES,
+        kernel_state.map_set(shelves, shop_key, updated_shop),
+    )
+    return food(recipe, uid, quality)
 
 
 def supply_demand(game: core.GameState | None = None) -> dict[int, float]:
@@ -483,5 +496,5 @@ def set_auto_trade(rid: int, setting: Mapping[str, bool | int]) -> None:
     working.put(
         None,
         AUTO_TRADE,
-        kernel_state.map_set(table, str(rid), cast(core.JSON, dict(setting))),
+        kernel_state.map_set(table, str(rid), cast(core.JSON, setting)),
     )

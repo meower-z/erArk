@@ -149,7 +149,7 @@ def evaluate_common_prerequisites(
     Return arguments:
     tuple[PrerequisiteCheck, ...] -- 按固定展示顺序排列的三项判定结果
     """
-    fav = relations.favorability(character_id)[0]
+    fav = relations.favor(character_id, 0)
     trust_val = relations.trust(character_id)
     hate_mark = abilities.ability(character_id)[HATE_MARK_ABILITY_ID]
     return (
@@ -278,7 +278,7 @@ def _evaluate_requirement(
             "E", need_type_id, current, need_value, current >= need_value
         )
     if need_type == "F":
-        current = relations.favorability(character_id)[0]
+        current = relations.favor(character_id, 0)
         return TalentRequirementCheck(
             "F", 0, current, need_value, current >= need_value
         )

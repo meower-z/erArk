@@ -341,7 +341,7 @@ def build_user_prompt(
     # 关系
     ave_text: int | str = 0
     if tem_send_data_flags[11]:
-        favorability = relations.favorability(npc_character_data.cid)[0]
+        favorability = relations.favor(npc_character_data.cid, 0)
         favorability_lv, __ = attr_calculation.get_favorability_level(
             favorability
         )

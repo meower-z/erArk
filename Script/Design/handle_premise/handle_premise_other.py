@@ -1796,11 +1796,11 @@ def handle_favorability_le_2(character_id: int) -> int:
     level = 3
     if character_id == 0:
         level, __ = attr_calculation.get_favorability_level(
-            relations.favorability(target_data.cid)[0]
+            relations.favor(target_data.cid, 0)
         )
     elif activity.target(character_id) == 0:
         level, __ = attr_calculation.get_favorability_level(
-            relations.favorability(character_id)[0]
+            relations.favor(character_id, 0)
         )
     if level <= 2:
         return 1
@@ -1822,11 +1822,11 @@ def handle_favorability_ge_3(character_id: int) -> int:
     level = 0
     if character_id == 0:
         level, __ = attr_calculation.get_favorability_level(
-            relations.favorability(target_data.cid)[0]
+            relations.favor(target_data.cid, 0)
         )
     elif activity.target(character_id) == 0:
         level, __ = attr_calculation.get_favorability_level(
-            relations.favorability(character_id)[0]
+            relations.favor(character_id, 0)
         )
     if level >= 3:
         return 1

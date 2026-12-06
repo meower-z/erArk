@@ -2973,7 +2973,7 @@ def handle_facility_damage_check(
         activity.position(character_id)
     )
     # 计算已损坏次数
-    damage_count = maintenance.damage().get(scene_path_str, 0)
+    damage_count = maintenance.damage_of(scene_path_str)
     # 计算损坏几率
     damage_rate = 1 / (2**damage_count)
     damage_rate = max(damage_rate, 0)

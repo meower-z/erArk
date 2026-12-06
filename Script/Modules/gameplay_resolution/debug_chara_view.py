@@ -148,7 +148,7 @@ def _base(cid: int) -> list[str]:
         f"{num.shown(needs.of(cid)['sleep'])}",
         f"[015]:愤怒槽：{needs.of(cid)['angry']}",
         f"[016]:射精槽：{num.shown(h_meters.of(cid)['eja'])}",
-        f"[017]:对玩家的好感度：{relations.favorability(cid)[0]}",
+        f"[017]:对玩家的好感度：{relations.favor(cid, 0)}",
         f"[018]:信赖度：{relations.trust(cid)}",
         f"[019]:乳汁量：{num.shown(needs.of(cid)['milk'])}",
         f"[020]:乳汁上限：{pregnancy.milk_max(cid)}",

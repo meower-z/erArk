@@ -73,15 +73,15 @@ def check_random_borrow_book(character_id: int) -> int:
     else:
         recommend_book_id_set, book_id_set = [], []
         recommended = library.recommended()
-        for book_id, holder in library.holders().items():
-            if holder != library.FREE:
+        progress = chara_life.read_book_progress(character_id)
+        for book_id in game_config.config_book:
+            if library.holder(book_id) != library.FREE:
                 continue
             ability_pass = can_read_book(character_id, book_id)
             if not ability_pass:
                 continue
-            if book_id in chara_life.read_book_progress(character_id):
-                if chara_life.read_book_progress(character_id)[book_id] >= 100:
-                    continue
+            if progress.get(book_id, 0) >= 100:
+                continue
             book_id_set.append(book_id)
             if game_config.config_book[book_id].type in recommended:
                 recommend_book_id_set.append(book_id)
@@ -111,12 +111,13 @@ def judge_can_get_read_book(character_id: int) -> bool:
     """
     if len(chara_life.borrow_book_id_set(character_id)):
         return True
-    for book_id, holder in library.holders().items():
-        if holder != library.FREE:
+    progress = chara_life.read_book_progress(character_id)
+    for book_id in game_config.config_book:
+        if library.holder(book_id) != library.FREE:
             continue
         if not can_read_book(character_id, book_id):
             continue
-        if chara_life.read_book_progress(character_id).get(book_id, 0) >= 100:
+        if progress.get(book_id, 0) >= 100:
             continue
         return True
     return False
@@ -247,7 +248,7 @@ def toggle_borrow(character_id: int, book_cid: int) -> Borrow:
     Return arguments:
     Borrow -- 本次借还操作的结果枚举值
     """
-    if library.holders()[book_cid] == character_id:
+    if library.holder(book_cid) == character_id:
         library.set_holder(book_cid, library.FREE)
         with chara_life.borrow_book_id_set.editing(character_id) as books:
             books.discard(book_cid)

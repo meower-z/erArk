@@ -1240,7 +1240,7 @@ class Character_Bonus:
                     target_data: identity.Identity = identity.of(
                         relations.assistant_character_id(0)
                     )
-                    relations.favorability.set_item(target_data.cid, 0, 0)
+                    relations.set_favor(target_data.cid, 0, 0)
                     relations.trust.set(target_data.cid, 0)
                     playthrough.set_setting(FIRST_BONUS, first_bonus_id, False)
 
@@ -1253,9 +1253,7 @@ class Character_Bonus:
                         new_assistant_data: identity.Identity = identity.of(
                             relations.assistant_character_id(0)
                         )
-                        relations.favorability.set_item(
-                            new_assistant_data.cid, 0, 1000
-                        )
+                        relations.set_favor(new_assistant_data.cid, 0, 1000)
                         relations.trust.set(new_assistant_data.cid, 50)
                         playthrough.set_setting(
                             FIRST_BONUS,
