@@ -3,6 +3,7 @@
 from types import FunctionType
 from Script.Core import constant_promise, get_text
 from Script.Config import game_config
+from Script.Design.handle_premise import state_views
 from Script.Design.handle_premise.premise_registry import add_premise
 from Script.Modules.domains import (
     action_info,
@@ -12,7 +13,7 @@ from Script.Modules.domains import (
     h_meters,
 )
 from Script.Modules.domains import h_state, identity, inventory, modes, prison
-from Script.Modules.domains import scene_state, work
+from Script.Modules.domains import work
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -3621,13 +3622,13 @@ def handle_scene_have_over_two_chara_have_sex_toy(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    count = 0
-    for chara_cid in scene_state.room_occupants(character_id):
-        if handle_self_have_sex_toy(chara_cid):
-            count += 1
-            if count >= 2:
-                return 1
-    return 0
+    return (
+        1
+        if state_views.room_sex_toy_summary(state_views.room_of(character_id))[
+            0
+        ]
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.SCENE_HAVE_OVER_ONE_CHARA_SEX_TOY_OFF)
@@ -3639,12 +3640,13 @@ def handle_scene_have_over_one_chara_sex_toy_off(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for chara_cid in scene_state.room_occupants(character_id):
-        if handle_self_have_sex_toy(chara_cid) and handle_self_now_sex_toy_off(
-            chara_cid
-        ):
-            return 1
-    return 0
+    return (
+        1
+        if state_views.room_sex_toy_summary(state_views.room_of(character_id))[
+            1
+        ]
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.SCENE_HAVE_OVER_ONE_CHARA_SEX_TOY_ON)
@@ -3656,12 +3658,13 @@ def handle_scene_have_over_one_chara_sex_toy_on(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for chara_cid in scene_state.room_occupants(character_id):
-        if handle_self_have_sex_toy(chara_cid) and handle_self_now_sex_toy_on(
-            chara_cid
-        ):
-            return 1
-    return 0
+    return (
+        1
+        if state_views.room_sex_toy_summary(state_views.room_of(character_id))[
+            2
+        ]
+        else 0
+    )
 
 
 @add_premise(
@@ -3675,12 +3678,13 @@ def handle_scene_have_over_one_chara_sex_toy_not_weak(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for chara_cid in scene_state.room_occupants(character_id):
-        if handle_self_have_sex_toy(
-            chara_cid
-        ) and not handle_self_now_sex_toy_weak(chara_cid):
-            return 1
-    return 0
+    return (
+        1
+        if state_views.room_sex_toy_summary(state_views.room_of(character_id))[
+            3
+        ]
+        else 0
+    )
 
 
 @add_premise(
@@ -3696,13 +3700,13 @@ def handle_scene_have_over_one_chara_sex_toy_weak_or_strong(
     Return arguments:
     int -- 权重
     """
-    for chara_cid in scene_state.room_occupants(character_id):
-        if handle_self_have_sex_toy(chara_cid) and (
-            handle_self_now_sex_toy_weak(chara_cid)
-            or handle_self_now_sex_toy_strong(chara_cid)
-        ):
-            return 1
-    return 0
+    return (
+        1
+        if state_views.room_sex_toy_summary(state_views.room_of(character_id))[
+            4
+        ]
+        else 0
+    )
 
 
 @add_premise(
@@ -3718,13 +3722,13 @@ def handle_scene_have_over_one_chara_sex_toy_weak_or_middle(
     Return arguments:
     int -- 权重
     """
-    for chara_cid in scene_state.room_occupants(character_id):
-        if handle_self_have_sex_toy(chara_cid) and (
-            handle_self_now_sex_toy_weak(chara_cid)
-            or handle_self_now_sex_toy_middle(chara_cid)
-        ):
-            return 1
-    return 0
+    return (
+        1
+        if state_views.room_sex_toy_summary(state_views.room_of(character_id))[
+            5
+        ]
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.HAVE_MILKING_MACHINE)

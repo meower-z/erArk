@@ -14,7 +14,7 @@ from Script.Modules.domains import chara_profile, facility, flags, growth
 from Script.Modules.domains import history, modes, needs, physical_exam
 from Script.Modules.domains import player_ability, player_collection, pregnancy
 from Script.Modules.domains import npc_template, relations, status, visitor
-from Script.Modules.domains import identity, scene_state
+from Script.Modules.domains import identity
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -927,13 +927,15 @@ def handle_position_in_nursery_and_flag_baby_exist(character_id: int) -> int:
     int -- 权重
     """
 
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
+    now_scene_str = map_handle.get_map_system_path_str_for_list(
+        activity.position(character_id)
+    )
     now_scene_data = constant.scene_data[now_scene_str]
     if "Nursery" in now_scene_data.scene_tag:
-        for chara_id in scene_state.occupants(now_scene_str):
-            if abilities.talent(chara_id)[101]:
-                return 1
+        from Script.Design.handle_premise import state_views
+
+        if state_views.room_baby_ids(now_scene_str):
+            return 1
 
     return 0
 

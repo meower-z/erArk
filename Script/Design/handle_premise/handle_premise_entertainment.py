@@ -2,6 +2,7 @@
 
 from Script.Core import constant_promise
 from Script.Design import game_time
+from Script.Design.handle_premise import state_views
 from Script.Design.handle_premise.premise_registry import add_premise
 from Script.Modules.domains import chara_life, scene_state
 
@@ -423,17 +424,18 @@ def handle_scene_someone_entertainment_is_bathhouse_type(
     int -- 权重
     """
 
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) > 1:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) > 1:
         i = game_time.judge_entertainment_time(character_id)
         if not i:
             return 0
-        i -= 1
-        for chara_id in occupants:
-            if chara_id != character_id and chara_life.entertainment_type(
-                chara_id
-            )[i] in {171, 172, 173, 174}:
-                return 1
+        if any(
+            cid != character_id
+            for cid in state_views.room_bathhouse_entertainment_npcs(
+                room, i - 1
+            )
+        ):
+            return 1
 
     return 0
 

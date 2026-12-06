@@ -128,6 +128,8 @@ def get_weight_from_premise_dict(
     calculated_premise_dict: dict[str, float],
     weight_all_to_1_flag: bool = False,
     unconscious_pass_flag: bool = False,
+    *,
+    presorted: bool = False,
 ) -> tuple[float, dict[str, float]]:
     """
     遍历前提字典，计算总权重
@@ -195,8 +197,11 @@ def get_weight_from_premise_dict(
     ):
         return 0, now_premise_data
 
-    # 遍历前提字典。按前提id排序后判断，使判断前提时抽的随机数不随集合的遍历顺序变化。
-    for premise in sorted(talk_premise_dict):
+    # 遍历前提字典。按前提id升序判断，使抽随机数不随集合遍历顺序变化；已预排序时免去重排。
+    ordered_premises = (
+        talk_premise_dict if presorted else sorted(talk_premise_dict)
+    )
+    for premise in ordered_premises:
         # 判断是否为权重类空白前提
         if premise[:5] == "high_":
             high_flag = True

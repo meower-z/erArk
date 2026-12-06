@@ -18,7 +18,8 @@ from Script.Design import game_time, map_handle
 from Script.System.Education_System import education_constant
 from typing import TYPE_CHECKING
 from Script.Modules.domains import activity, chara_life, education, facility
-from Script.Modules.domains import flags, growth, roster, identity, scene_state
+from Script.Design.handle_premise import state_views
+from Script.Modules.domains import flags, growth, roster, identity
 
 if TYPE_CHECKING:
     import datetime
@@ -672,10 +673,10 @@ def get_intern_mentor(character_id: int, work_type_id: int) -> int:
     )
     if scene_path_str not in constant.scene_data:
         return -1
-    for other_id in scene_state.occupants(scene_path_str):
-        if other_id == character_id:
-            continue
-        if chara_life.work_type(other_id) == work_type_id:
+    for other_id in state_views.room_work_type_witnesses(scene_path_str).get(
+        work_type_id, ()
+    ):
+        if other_id != character_id:
             return other_id
     return -1
 
@@ -732,11 +733,10 @@ def get_course_place(now_course: dict) -> list[str]:
     if course_type == education_constant.COURSE_TYPE_INTERN:
         work_type_id = now_course["target"]
         for scene_path_str in scene_list:
-            for other_id in scene_state.occupants(scene_path_str):
-                if chara_life.work_type(other_id) == work_type_id:
-                    return map_handle.get_map_system_path_for_str(
-                        scene_path_str
-                    )
+            if work_type_id in state_views.room_work_type_witnesses(
+                scene_path_str
+            ):
+                return map_handle.get_map_system_path_for_str(scene_path_str)
         work_place = game_config.config_work_type[work_type_id].place
         for scene_path_str in scene_list:
             if constant.scene_data[

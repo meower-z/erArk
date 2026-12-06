@@ -13,6 +13,7 @@ from Script.Core import (
 )
 from Script.Design import attr_calculation, character_move, game_time
 from Script.Design import handle_premise, map_handle
+from Script.Design.handle_premise import state_views
 from Script.Config import game_config
 from Script.Modules.domains import abilities, action_info, activity, chara_life
 from Script.Modules.domains import entertainment, facility, flags, hypnosis
@@ -543,13 +544,13 @@ def search_target(
             target_data.setdefault(1, set())
             target_data[1].add(target)
             continue
-        target_premise_list = game_config.config_target_premise_data[target]
+        target_premise_list = game_config.sorted_target_premises(target)
         now_weight: float = 0
         now_target_pass_judge = 0
         now_target_data: dict[float, set[str]] = {}
         premise_judge: float = 1
-        # 按前提id排序后判断，使判断前提时抽的随机数不随集合的遍历顺序变化。
-        for premise in sorted(target_premise_list):
+        # 复用载入时预排序的前提元组，免去每次遍历重排，同时保持抽随机数顺序确定。
+        for premise in target_premise_list:
             premise_judge = 0
             if premise in premise_data:
                 premise_judge = premise_data[premise]
@@ -977,44 +978,69 @@ def get_chara_entertainment(character_id: int) -> None:
 def _iter_free_characters(
     character_id: int, *, ordered: bool = False
 ) -> Iterator[int]:
-    """逐一产出同场景内除自己外可交互的空闲角色 id；ordered=True 时复用惰性缓存升序"""
-    occupants = (
-        scene_state.room_occupants_sorted(character_id)
-        if ordered
-        else scene_state.room_occupants(character_id)
+    """逐一产出同场景内除自己外可交互的空闲角色 id；ordered=True 时保持升序。"""
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) <= 1:
+        return
+    start_time = activity.behavior(character_id).start_time
+    uncond, _, busy_by_partner = state_views.room_free_candidates(
+        room, start_time
     )
-    start_time: datetime.datetime | None = None
-    for chara_id in occupants:
-        if chara_id == character_id:
-            continue
-        if flags.get(chara_id, "is_h"):
-            continue
-        if handle_premise.handle_action_move(chara_id):
-            continue
-        if handle_premise.handle_action_sleep(chara_id):
-            continue
-        if handle_premise.handle_hidden_sex_mode_4(chara_id):
-            continue
-        if chara_id == 0 and handle_premise.handle_hidden_sex_mode_3(chara_id):
-            continue
-        if chara_id != 0 and handle_premise.handle_hidden_sex_mode_2(chara_id):
-            continue
-        end_info = action_info.get(chara_id, "interacting_character_end_info")
-        if end_info[0] != -1 and end_info[0] != character_id:
-            if start_time is None:
-                start_time = activity.behavior(character_id).start_time
-            if (
-                end_info[1] is not None
-                and game_time.judge_date_big_or_small(start_time, end_info[1])
-                == 0
-            ):
-                continue
-        yield chara_id
+    extra = busy_by_partner.get(character_id)
+    if not extra:
+        for cid in uncond:
+            if cid != character_id:
+                yield cid
+        return
+    if ordered:
+        i = 0
+        j = 0
+        n_u = len(uncond)
+        n_e = len(extra)
+        while i < n_u and j < n_e:
+            u = uncond[i]
+            e = extra[j]
+            if u < e:
+                i += 1
+                if u != character_id:
+                    yield u
+            else:
+                j += 1
+                if e != character_id:
+                    yield e
+        while i < n_u:
+            u = uncond[i]
+            i += 1
+            if u != character_id:
+                yield u
+        while j < n_e:
+            e = extra[j]
+            j += 1
+            if e != character_id:
+                yield e
+        return
+    for cid in uncond:
+        if cid != character_id:
+            yield cid
+    for cid in extra:
+        if cid != character_id:
+            yield cid
 
 
 def has_free_character(character_id: int) -> bool:
-    """判断同场景内是否存在除自己外可交互的空闲角色，命中首位即短路返回"""
-    return next(_iter_free_characters(character_id), None) is not None
+    """判断同场景内是否存在除自己外可交互的空闲角色，依托纯房间视角 O(1) 判定。"""
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) <= 1:
+        return False
+    start_time = activity.behavior(character_id).start_time
+    uncond, uncond_set, busy_by_partner = state_views.room_free_candidates(
+        room, start_time
+    )
+    if len(uncond) > (1 if character_id in uncond_set else 0):
+        return True
+    return any(
+        cid != character_id for cid in busy_by_partner.get(character_id, ())
+    )
 
 
 def select_random_free_character(character_id: int) -> int:
@@ -1025,6 +1051,19 @@ def select_random_free_character(character_id: int) -> int:
     Return arguments:
     int -- 对方的角色id
     """
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) <= 1:
+        return -1
+    start_time = activity.behavior(character_id).start_time
+    uncond, uncond_set, busy_by_partner = state_views.room_free_candidates(
+        room, start_time
+    )
+    if not busy_by_partner.get(character_id):
+        if character_id not in uncond_set:
+            return random.choice(uncond) if uncond else -1
+        if len(uncond) <= 1:
+            return -1
+        return random.choice([cid for cid in uncond if cid != character_id])
     available_characters = list(
         _iter_free_characters(character_id, ordered=True)
     )

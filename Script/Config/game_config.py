@@ -1,7 +1,7 @@
 """游戏配置数据的存放与载入：从 data.json 等 json 文件读取各类配置，整理成按 cid 及各种分类索引的字典"""
 
 import os
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from Script.Config import config_def
 from Script.Core import json_handle, get_text, game_type
 
@@ -296,6 +296,8 @@ config_talk_data_by_chara_adv: dict[str, dict] = {}
 """ 角色行为对应口上集合再根据角色adv分类 状态id:角色adv:口上id列表 """
 config_talk_premise_data: dict[str, set] = {}
 """ 口上前提配置数据 """
+_config_talk_premise_sorted: dict[str, tuple[set, tuple[str, ...]]] = {}
+""" 口上前提预排序缓存：cid -> (原始集合引用, 升序元组) """
 _talk_load_listeners: list[Callable[[], object]] = []
 """ 口上配置载入或重载完成后的通用通知回调列表 """
 config_talk_common_data: dict[str, config_def.Talk_Common] = {}
@@ -308,10 +310,14 @@ config_talk_common_action_part_type_set: set[str] = set()
 """ 动作类分段通用口上的类型名集合（即action_part_*，用于区分部位短词body_part_*） """
 config_talk_common_premise_data: dict[str, set] = {}
 """ 通用口上前提配置数据 """
+_config_talk_common_premise_sorted: dict[str, tuple[set, tuple[str, ...]]] = {}
+""" 通用口上前提预排序缓存：cid -> (原始集合引用, 升序元组) """
 config_target: dict[str, config_def.Target] = {}
 """ 目标配置数据 """
 config_target_premise_data: dict[str, set] = {}
 """ 目标前提配置数据 """
+_config_target_premise_sorted: dict[str, tuple[set, tuple[str, ...]]] = {}
+""" 目标前提预排序缓存：cid -> (原始集合引用, 升序元组) """
 config_target_type_index: dict[int, list] = {}
 """ 目标配置数据的种类索引 """
 config_target_type: dict[int, config_def.Target_Type] = {}
@@ -1555,6 +1561,52 @@ def unregister_talk_load_listener(listener: Callable[[], object]) -> None:
         _talk_load_listeners.remove(listener)
 
 
+def _rebuild_sorted_premises(
+    table: dict[str, set],
+    cache: dict[str, tuple[set, tuple[str, ...]]],
+) -> None:
+    """将静态前提集合表预排序并缓存为升序元组。"""
+    cache.clear()
+    for cid, premises in table.items():
+        cache[cid] = (premises, tuple(sorted(premises)))
+
+
+def _sorted_premises(
+    table: dict[str, set],
+    cache: dict[str, tuple[set, tuple[str, ...]]],
+    cid: str,
+) -> Sequence[str]:
+    """取 cid 预排序的前提序列；若集合被外部替换或改写则回退现排。"""
+    raw = table[cid]
+    hit = cache.get(cid)
+    if hit is not None and hit[0] is raw and len(hit[1]) == len(raw):
+        return hit[1]
+    return sorted(raw)
+
+
+def sorted_target_premises(target_cid: str) -> Sequence[str]:
+    """返回目标 target_cid 预排序的前提序列。"""
+    return _sorted_premises(
+        config_target_premise_data, _config_target_premise_sorted, target_cid
+    )
+
+
+def sorted_talk_premises(talk_cid: str) -> Sequence[str]:
+    """返回口上 talk_cid 预排序的前提序列。"""
+    return _sorted_premises(
+        config_talk_premise_data, _config_talk_premise_sorted, talk_cid
+    )
+
+
+def sorted_talk_common_premises(talk_common_cid: str) -> Sequence[str]:
+    """返回通用口上 talk_common_cid 预排序的前提序列。"""
+    return _sorted_premises(
+        config_talk_common_premise_data,
+        _config_talk_common_premise_sorted,
+        talk_common_cid,
+    )
+
+
 def load_talk() -> None:
     """载入口上配置"""
     global character_talk_data
@@ -1575,6 +1627,9 @@ def load_talk() -> None:
         config_talk_premise_data.setdefault(now_tem.cid, set()).update(
             now_tem.premise.split("&")
         )
+    _rebuild_sorted_premises(
+        config_talk_premise_data, _config_talk_premise_sorted
+    )
     for listener in tuple(_talk_load_listeners):
         listener()
 
@@ -1615,6 +1670,9 @@ def load_talk_common() -> None:
             premise_list = now_tem.premise.split("&")
             for premise in premise_list:
                 config_talk_common_premise_data[now_tem.cid].add(premise)
+    _rebuild_sorted_premises(
+        config_talk_common_premise_data, _config_talk_common_premise_sorted
+    )
 
 
 def load_target() -> None:
@@ -1639,6 +1697,9 @@ def load_target() -> None:
         # 目标种类数据
         config_target_type_index.setdefault(now_tem.type, list())
         config_target_type_index[now_tem.type].append(now_tem.cid)
+    _rebuild_sorted_premises(
+        config_target_premise_data, _config_target_premise_sorted
+    )
 
 
 def load_target_type() -> None:

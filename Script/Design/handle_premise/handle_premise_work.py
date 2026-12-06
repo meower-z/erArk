@@ -10,7 +10,7 @@ from Script.Modules.domains import (
     recruit,
     warehouse,
 )
-from Script.Modules.domains import abilities, work, chara_life, identity
+from Script.Modules.domains import work, chara_life, identity
 from Script.Modules.domains import scene_state
 
 
@@ -782,9 +782,10 @@ def handle_nursery_have_work_to_do(character_id: int) -> int:
     scene_path_str = map_handle.get_map_system_path_str_for_list(
         activity.position(character_id)
     )
-    for chara_id in scene_state.occupants(scene_path_str):
-        if chara_id and abilities.talent(chara_id)[101]:
-            return 1
+    from Script.Design.handle_premise import state_views
+
+    if any(cid != 0 for cid in state_views.room_baby_ids(scene_path_str)):
+        return 1
     return 0
 
 

@@ -6,16 +6,14 @@ from Script.Core import constant, constant_promise, get_text
 from Script.Design import map_handle
 from Script.Config import game_config
 from Script.Modules.domains import bookmarks, maintenance, identity, modes
+from Script.Design.handle_premise import state_views
 from Script.Design.handle_premise.premise_registry import add_premise
 from Script.Modules.domains import action_info, activity, chara_life
-from Script.Modules.domains import entertainment, flags, location, relations
-from Script.Modules.domains import scene_state, wardrobe
+from Script.Modules.domains import entertainment, location, relations
+from Script.Modules.domains import scene_state
 
 _: FunctionType = get_text._
 """ 翻译api """
-
-_handle_hidden_sex_mode_0 = None
-""" handle_hidden_sex_mode_0 前提函数的延迟导入缓存（规避包内循环导入，同时消除高频前提每次调用的导入开销） """
 
 
 def common_place_judge_by_SceneName(
@@ -274,17 +272,14 @@ def handle_scene_someone_is_h(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import handle_self_is_h
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) <= 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) <= 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == character_id or chara_id == 0:
-            continue
-        if handle_self_is_h(chara_id):
-            return 999
-    return 0
+    return (
+        999
+        if any(cid != character_id for cid in state_views.room_h_npcs(room))
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_H_BUT_NOT_HIDDEN_SEX)
@@ -296,23 +291,17 @@ def handle_scene_someone_h_but_not_hidden_sex(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    global _handle_hidden_sex_mode_0
-    if _handle_hidden_sex_mode_0 is None:
-        from Script.Design.handle_premise import (
-            handle_hidden_sex_mode_0 as _hidden_mode_0_func,
-        )
-
-        _handle_hidden_sex_mode_0 = _hidden_mode_0_func
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) <= 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) <= 2:
         return 0
-    for chara_id in occupants:
-        if chara_id != character_id and chara_id != 0:
-            if flags.get(chara_id, "is_h") and _handle_hidden_sex_mode_0(
-                chara_id
-            ):
-                return 999
-    return 0
+    return (
+        999
+        if any(
+            cid != character_id
+            for cid in state_views.room_non_hidden_h_npcs(room)
+        )
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_NO_FALL)
@@ -324,19 +313,10 @@ def handle_scene_someone_no_fall(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_self_not_fall,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_self_not_fall(chara_id):
-            return 999
-    return 0
+    return 999 if state_views.room_fall_summary(room)[0] else 0
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_HP_1)
@@ -348,19 +328,10 @@ def handle_scene_someone_hp_1(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_self_exhausted,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_self_exhausted(chara_id):
-            return 1
-    return 0
+    return 1 if state_views.room_has_exhausted_npc(room) else 0
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_UNCONSCIOUS)
@@ -372,19 +343,10 @@ def handle_scene_someone_unconscious(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_unconscious_flag_ge_1,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_unconscious_flag_ge_1(chara_id):
-            return 1
-    return 0
+    return 1 if state_views.room_unconscious_flags(room)[0] else 0
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_SLEEPING)
@@ -396,17 +358,10 @@ def handle_scene_someone_sleeping(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import handle_action_sleep
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_action_sleep(chara_id):
-            return 1
-    return 0
+    return 1 if state_views.room_has_sleeping_npc(room) else 0
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_NOT_UNCONSCIOUS)
@@ -418,19 +373,10 @@ def handle_scene_someone_not_unconscious(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_unconscious_flag_0,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_unconscious_flag_0(chara_id):
-            return 1
-    return 0
+    return 1 if state_views.room_unconscious_flags(room)[1] else 0
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_NOT_IN_HIDDEN_AND_CONSCIOUS)
@@ -442,22 +388,10 @@ def handle_place_someone_not_in_hidden_and_conscious(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_unconscious_flag_0,
-        handle_hidden_sex_mode_0,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_hidden_sex_mode_0(chara_id) and handle_unconscious_flag_0(
-            chara_id
-        ):
-            return 1
-    return 0
+    return 1 if state_views.room_unconscious_flags(room)[2] else 0
 
 
 @add_premise(constant_promise.Premise.SCENE_ALL_UNCONSCIOUS)
@@ -469,19 +403,10 @@ def handle_scene_all_unconscious(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_unconscious_flag_0,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_unconscious_flag_0(chara_id):
-            return 0
-    return 1
+    return 0 if state_views.room_unconscious_flags(room)[1] else 1
 
 
 @add_premise(constant_promise.Premise.SCENE_ALL_UNCONSCIOUS_OR_SLEEP)
@@ -493,23 +418,10 @@ def handle_scene_all_unconscious_or_sleep(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_action_sleep,
-        handle_unconscious_flag_ge_1,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_unconscious_flag_ge_1(chara_id):
-            continue
-        if handle_action_sleep(chara_id):
-            continue
-        return 0
-    return 1
+    return 0 if state_views.room_conscious_awake_npcs(room) else 1
 
 
 @add_premise(constant_promise.Premise.SCENE_ALL_OTHERS_UNCONSCIOUS_OR_SLEEP)
@@ -521,24 +433,18 @@ def handle_scene_all_others_unconscious_or_sleep(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_action_sleep,
-        handle_unconscious_flag_ge_1,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
     target_id = activity.target(character_id)
-    for chara_id in occupants:
-        if chara_id == character_id or chara_id == target_id or chara_id == 0:
-            continue
-        if handle_unconscious_flag_ge_1(chara_id):
-            continue
-        if handle_action_sleep(chara_id):
-            continue
-        return 0
-    return 1
+    return (
+        0
+        if any(
+            cid != character_id and cid != target_id
+            for cid in state_views.room_conscious_awake_npcs(room)
+        )
+        else 1
+    )
 
 
 @add_premise(constant_promise.Premise.SCENE_OTHERS_CONSCIOUS)
@@ -550,23 +456,18 @@ def handle_scene_others_conscious(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_action_sleep,
-        handle_unconscious_flag_0,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
     target_id = activity.target(character_id)
-    for chara_id in occupants:
-        if chara_id == character_id or chara_id == target_id or chara_id == 0:
-            continue
-        if handle_unconscious_flag_0(chara_id) and not handle_action_sleep(
-            chara_id
-        ):
-            return 1
-    return 0
+    return (
+        1
+        if any(
+            cid != character_id and cid != target_id
+            for cid in state_views.room_conscious_awake_npcs(room)
+        )
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_IS_MASTUREBATE)
@@ -578,18 +479,17 @@ def handle_scene_someone_is_masturebate(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == character_id or chara_id == 0:
-            continue
-        if (
-            activity.behavior(chara_id).behavior_id
-            == constant.Behavior.MASTUREBATE
-        ):
-            return 1
-    return 0
+    return (
+        1
+        if any(
+            cid != character_id
+            for cid in state_views.room_masturbating_npcs(room)
+        )
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.SCENE_HAVE_ASSISTANT)
@@ -617,20 +517,10 @@ def handle_scene_someone_fall_le_1(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_self_not_fall,
-        handle_self_fall_1,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_self_not_fall(chara_id) or handle_self_fall_1(chara_id):
-            return 1
-    return 0
+    return 1 if state_views.room_fall_summary(room)[1] else 0
 
 
 @add_premise(constant_promise.Premise.SCENE_ALL_FALL_GE_2)
@@ -642,20 +532,10 @@ def handle_scene_all_fall_ge_2(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_self_not_fall,
-        handle_self_fall_1,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_self_not_fall(chara_id) or handle_self_fall_1(chara_id):
-            return 0
-    return 1
+    return 0 if state_views.room_fall_summary(room)[1] else 1
 
 
 @add_premise(constant_promise.Premise.SCENE_ALL_NOT_TIRED)
@@ -667,19 +547,10 @@ def handle_scene_all_not_tired(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_self_exhausted,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_self_exhausted(chara_id):
-            return 0
-    return 1
+    return 0 if state_views.room_has_exhausted_npc(room) else 1
 
 
 @add_premise(constant_promise.Premise.SCENE_ALL_NOT_H)
@@ -691,17 +562,10 @@ def handle_scene_all_not_h(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import handle_self_is_h
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_self_is_h(chara_id):
-            return 0
-    return 1
+    return 0 if state_views.room_h_npcs(room) else 1
 
 
 @add_premise(constant_promise.Premise.SCENE_HAVE_MULTI_MASTUREBATE_TO_PL_CHARA)
@@ -713,20 +577,10 @@ def handle_scene_have_multi_masturebate_to_pl_chara(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import handle_masturebate_to_pl_flag_1
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    count = 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_masturebate_to_pl_flag_1(chara_id):
-            count += 1
-            if count >= 2:
-                return 1
-    return 0
+    return 1 if state_views.room_has_multi_masturbate_to_pl(room) else 0
 
 
 @add_premise(constant_promise.Premise.STUDENT_NOT_STUDY_IN_CLASSROOM)
@@ -766,20 +620,10 @@ def handle_scene_someone_not_massage_therapist(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    from Script.Design.handle_premise import (
-        handle_work_is_massage_therapist,
-    )
-
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0:
-            continue
-        if handle_work_is_massage_therapist(chara_id):
-            continue
-        return 1
-    return 0
+    return 1 if state_views.room_has_non_massage_therapist(room) else 0
 
 
 @add_premise(constant_promise.Premise.PLACE_EXPOSED)
@@ -4461,16 +4305,12 @@ def handle_move_to_someone_masturebate(character_id: int) -> int:
     if activity.behavior(character_id).move_target == activity.position(
         character_id
     ):
-        occupants = scene_state.room_occupants(character_id)
-        if len(occupants) >= 2:
-            for chara_id in occupants:
-                if (
-                    chara_id != character_id
-                    and chara_id != 0
-                    and activity.behavior(chara_id).behavior_id
-                    == constant.Behavior.MASTUREBATE
-                ):
-                    return 1
+        room = state_views.room_of(character_id)
+        if len(scene_state.occupants_view(room)) >= 2 and any(
+            cid != character_id
+            for cid in state_views.room_masturbating_npcs(room)
+        ):
+            return 1
     return 0
 
 
@@ -4511,15 +4351,17 @@ def handle_scene_someone_wear_pan(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0 or chara_id == character_id:
-            continue
-        if len(wardrobe.of(chara_id).cloth_wear[9]):
-            return 1
-    return 0
+    return (
+        1
+        if any(
+            cid != character_id
+            for cid in state_views.room_underwear_wearers(room)[0]
+        )
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_WEAR_SOCKS)
@@ -4531,12 +4373,14 @@ def handle_scene_someone_wear_socks(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    occupants = scene_state.room_occupants(character_id)
-    if len(occupants) < 2:
+    room = state_views.room_of(character_id)
+    if len(scene_state.occupants_view(room)) < 2:
         return 0
-    for chara_id in occupants:
-        if chara_id == 0 or chara_id == character_id:
-            continue
-        if len(wardrobe.of(chara_id).cloth_wear[10]):
-            return 1
-    return 0
+    return (
+        1
+        if any(
+            cid != character_id
+            for cid in state_views.room_underwear_wearers(room)[1]
+        )
+        else 0
+    )

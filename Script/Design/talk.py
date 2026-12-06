@@ -227,11 +227,12 @@ def handle_talk_sub(
         talk_premise_set = game_config.config_talk_premise_data[talk_id]
         now_weight, calculated_premise_dict = (
             handle_premise.get_weight_from_premise_dict(
-                talk_premise_set,
+                game_config.sorted_talk_premises(talk_id),
                 character_id,
                 calculated_premise_dict,
                 weight_all_to_1_flag=True,
                 unconscious_pass_flag=unconscious_pass_flag,
+                presorted=True,
             )
         )
         if now_weight:
@@ -698,11 +699,11 @@ def talk_common_judge_one_pass(now_talk: str, character_id: int) -> str:
                         now_talk_data: dict = {}
                         talk_common_cid_list = part_dict[part]
                         for talk_common_cid in talk_common_cid_list:
-                            # 读取前提配置
-                            premise_set = (
-                                game_config.config_talk_common_premise_data[
+                            # 读取预排序前提配置
+                            premise_seq = (
+                                game_config.sorted_talk_common_premises(
                                     talk_common_cid
-                                ]
+                                )
                             )
                             # 判断是部位类还是动作类，部位类则跳过无意识判断
                             body_part_flag = True
@@ -714,11 +715,12 @@ def talk_common_judge_one_pass(now_talk: str, character_id: int) -> str:
                             # 计算权重
                             weight, calculated_premise_dict = (
                                 handle_premise.get_weight_from_premise_dict(
-                                    premise_set,
+                                    premise_seq,
                                     pl_character_id,
                                     calculated_premise_dict,
                                     weight_all_to_1_flag=True,
                                     unconscious_pass_flag=body_part_flag,
+                                    presorted=True,
                                 )
                             )
                             if weight:
@@ -753,10 +755,10 @@ def talk_common_judge_one_pass(now_talk: str, character_id: int) -> str:
                 # 构建权重字典：weight -> set(cid)
                 now_talk_data: dict = {}
                 for talk_common_cid in cid_list:
-                    # 读取前提配置
-                    premise_set = game_config.config_talk_common_premise_data[
+                    # 读取预排序前提配置
+                    premise_seq = game_config.sorted_talk_common_premises(
                         talk_common_cid
-                    ]
+                    )
                     # 判断是部位类还是动作类，部位类则跳过无意识判断
                     body_part_flag = True
                     type_id = game_config.config_talk_common_data[
@@ -767,11 +769,12 @@ def talk_common_judge_one_pass(now_talk: str, character_id: int) -> str:
                     # 计算权重
                     weight, calculated_premise_dict = (
                         handle_premise.get_weight_from_premise_dict(
-                            premise_set,
+                            premise_seq,
                             pl_character_id,
                             calculated_premise_dict,
                             weight_all_to_1_flag=True,
                             unconscious_pass_flag=body_part_flag,
+                            presorted=True,
                         )
                     )
                     if weight:
