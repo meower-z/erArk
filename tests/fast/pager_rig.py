@@ -232,8 +232,10 @@ def _label(op: RenderOp) -> str:
             return f"<{asset}>"
         case ImageBatchOp(asset_ids=assets):
             return "".join(f"<{asset}>" for asset in assets)
-        case BarOp(bar_id=bar_id, width=width, value=value, max_value=top):
-            return f"<bar:{bar_id}:{width}:{value}/{top}>"
+        case BarOp(
+            fill_asset=fill_asset, width=width, value=value, max_value=top
+        ):
+            return f"<bar:{fill_asset}:{width}:{value}/{top}>"
         case StyleDefOp(name=name):
             return f"<style {name}>"
     return f"<{type(op).__name__}>"

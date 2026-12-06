@@ -8,6 +8,8 @@ from PIL.ImageTk import PhotoImage
 from Script.Config import game_config
 from Script.Core import constant, get_text, perf_hook
 from Script.Frontend.Tk.bar_render import (
+    DEFAULT_FILL_RGB,
+    DEFAULT_TRACK_RGB,
     bar_dimensions,
     bar_metrics,
     render_bar_pil,
@@ -111,11 +113,11 @@ def warm_up(window: Window, family: str, size: int) -> None:
     for tag, variant in zip(tags[1:], VARIANTS, strict=True):
         textbox.tag_configure(tag, font=(family, size, *variant))
         textbox.insert("end", VARIANT_SAMPLE + "\n", (tag,))
-    char_w, height_px = bar_metrics(getattr(window, "normal_font", None))
-    w_px, h_px, fill_px = bar_dimensions(
-        "HitPointbar", 10, 5, 10, char_w, height_px
+    char_w, height_px = bar_metrics(window.normal_font)
+    w_px, h_px, fill_px = bar_dimensions(10, 5, 10, char_w, height_px)
+    sample_bar = PhotoImage(
+        render_bar_pil(DEFAULT_FILL_RGB, DEFAULT_TRACK_RGB, w_px, h_px, fill_px)
     )
-    sample_bar = PhotoImage(render_bar_pil("HitPointbar", w_px, h_px, fill_px))
     textbox.image_create("end", image=sample_bar)
     textbox.insert("end", "\n")
     start = time.perf_counter()

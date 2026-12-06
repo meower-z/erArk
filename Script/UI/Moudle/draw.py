@@ -163,30 +163,22 @@ class BarDraw:
     """比例条绘制"""
 
     def __init__(self) -> None:
-        """初始化绘制对象"""
+        """初始化比例条绘制对象。参数：无；返回值类型：None。"""
         self.width: int = 0
-        """ 比例条最大长度 """
         self.bar_id: str = ""
-        """ 比例条类型id """
+        self.fill_asset: str = ""
+        self.track_asset: str = ""
         self.value: int = 0
-        """ 当前数值 """
         self.max_value: int = 0
-        """ 最大数值 """
         self._active: bool = False
 
     def set(self, bar_id: str, max_value: int, value: int) -> None:
-        """
-        设置比例条数据。
-
-        参数：
-        bar_id (str) -- 比例条id
-        max_value (int) -- 最大数值
-        value (int) -- 当前数值
-
-        返回值类型：None
-        """
+        """按 `BarConfig` 查找比例条资源并设置数值。参数：bar_id/max_value/value；返回：None。"""
         if self.width > 0:
+            style = game_config.config_bar[game_config.config_bar_data[bar_id]]
             self.bar_id = bar_id
+            self.fill_asset = style.ture_bar
+            self.track_asset = style.null_bar
             self.max_value = max_value
             self.value = value
             self._active = True
@@ -197,17 +189,15 @@ class BarDraw:
         """绘制比例条，向端口发送单条 `BarOp` 渲染指令。参数：无；返回值类型：None。"""
         if self._active and self.width > 0:
             io_init.bar_print(
-                self.bar_id, self.width, self.value, self.max_value
+                self.fill_asset,
+                self.track_asset,
+                self.width,
+                self.value,
+                self.max_value,
             )
 
     def __len__(self) -> int:
-        """
-        获取比例条长度。
-
-        参数：无
-
-        返回值类型：int -- 比例条占用的宽度格数，未激活或宽度不大于 0 时返回 0
-        """
+        """返回比例条占用的字符列数，未激活或宽度不大于 0 时返回 0。参数：无；返回：int。"""
         return self.width if self._active and self.width > 0 else 0
 
 

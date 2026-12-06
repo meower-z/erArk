@@ -38,7 +38,7 @@ GO = ButtonOp("go", "cmd-go")
 ICON = ImageButtonOp("icon", "cmd-icon")
 PICTURE = ImageOp("portrait")
 GALLERY = ImageBatchOp(("a", "b"))
-BAR = BarOp("HitPointbar", 10, 5, 10)
+BAR = BarOp("hpbar_true", "hpbar_null", 10, 5, 10)
 SHADE = BgColorOp("#222")
 NARRATIVE_OPS: tuple[NarrativeOp, ...] = (
     TextOp("story"),

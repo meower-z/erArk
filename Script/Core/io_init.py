@@ -284,13 +284,20 @@ def image_list_print(image_name_list: list[str]) -> None:
     _emit(ImageBatchOp(tuple(image_name_list)), "flow.msg_image_batch")
 
 
-def bar_print(bar_id: str, width: int, value: int, max_value: int) -> None:
+def bar_print(
+    fill_asset: str,
+    track_asset: str,
+    width: int,
+    value: int,
+    max_value: int,
+) -> None:
     """
     向端口发送单条比例条渲染操作，width 不大于 0 时直接返回
 
     参数：
-    bar_id (str) -- 比例条样式标识
-    width (int) -- 比例条宽度格数
+    fill_asset (str) -- 进度填充色来源资源名
+    track_asset (str) -- 背景底轨色来源资源名
+    width (int) -- 比例条字符列宽
     value (int) -- 当前数值
     max_value (int) -- 最大数值
 
@@ -298,7 +305,10 @@ def bar_print(bar_id: str, width: int, value: int, max_value: int) -> None:
     """
     if width <= 0:
         return
-    _emit(BarOp(bar_id, width, value, max_value), "flow.msg_bar")
+    _emit(
+        BarOp(fill_asset, track_asset, width, value, max_value),
+        "flow.msg_bar",
+    )
 
 
 def clear_screen() -> None:

@@ -426,9 +426,9 @@ class Renderer:
         img = self._bars.get(op)
         if img is None:
             return
-        vline = _line(self._textbox.index("end-1c")) + self._bar_bias
+        line, col = parse_index(self._textbox.index("end-1c"))
         self._textbox.image_create("end", image=img)
-        self._bars.pin(vline, img)
+        self._bars.pin(line + self._bar_bias, col, img)
 
     def _style(self, op: StyleDefOp, tag: str) -> None:
         mods = [n for n in ("bold", "underline", "italic") if getattr(op, n)]
@@ -463,10 +463,8 @@ class Renderer:
                 perf_hook.hook_count("gui.line_trim_delete")
             tb.delete("1.0", f"{last + 1}.0")
             self._drop_hovered(*self._spans.trim_top(last))
-            bars = getattr(self, "_bars", None)
-            if bars is not None:
-                self._bar_bias = getattr(self, "_bar_bias", 0) + last
-                bars.drop_top_lines(self._bar_bias + 1)
+            self._bar_bias += last
+            self._bars.drop_top_lines(self._bar_bias + 1)
         if perf:
             _timed("gui.line_trim_scan", start)
 
