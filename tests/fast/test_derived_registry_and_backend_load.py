@@ -232,12 +232,12 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
             offstage = game.data.get(working.OFFSTAGE)
             in_offstage = isinstance(offstage, Mapping) and "1" in offstage
             self.assertFalse(in_offstage)
-            return core.with_value(game, None, "demo.derived", char_val)
+            return core.with_index(game, "demo.derived", char_val)
 
         def fake_settle_target() -> None:
             trace.append("settle_player_target")
             seen_at_settle.append(
-                core.value(working._reading().game(), None, "demo.derived")
+                core.index_value(working._reading().game(), "demo.derived")
             )
 
         self.enterContext(
@@ -287,7 +287,7 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
         self.assertEqual(trace, ["rebuild_derived", "settle_player_target"])
         self.assertEqual(seen_at_settle, ["reconciled"])
         self.assertEqual(
-            core.value(core.state(), None, "demo.derived"), "reconciled"
+            core.index_value(core.state(), "demo.derived"), "reconciled"
         )
 
         for cause, why, expect_run in (

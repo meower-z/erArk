@@ -71,19 +71,40 @@ def _build_active_sorted(game: core.GameState) -> tuple[int, ...]:
 def _apply_roster_delta(
     base: tuple[int, ...], changes: Iterable[tuple[int, bool]]
 ) -> tuple[int, ...]:
-    items = list(base)
-    changed = False
+    added: set[int] = set()
+    removed: set[int] = set()
     for cid, present in changes:
-        pos = bisect.bisect_left(items, cid)
-        exists = pos < len(items) and items[pos] == cid
         if present:
-            if not exists:
-                items.insert(pos, cid)
-                changed = True
-        elif exists:
-            del items[pos]
-            changed = True
-    return tuple(items) if changed else base
+            removed.discard(cid)
+            added.add(cid)
+        else:
+            added.discard(cid)
+            removed.add(cid)
+    if not added and not removed:
+        return base
+    if len(added) + len(removed) == 1:
+        if added:
+            cid = next(iter(added))
+            pos = bisect.bisect_left(base, cid)
+            if pos < len(base) and base[pos] == cid:
+                return base
+            return (*base[:pos], cid, *base[pos:])
+        cid = next(iter(removed))
+        pos = bisect.bisect_left(base, cid)
+        if pos >= len(base) or base[pos] != cid:
+            return base
+        return (*base[:pos], *base[pos + 1 :])
+    kept = (
+        [cid for cid in base if cid not in removed] if removed else list(base)
+    )
+    if added:
+        existing = set(kept)
+        new_ids = [cid for cid in added if cid not in existing]
+        if new_ids:
+            kept.extend(new_ids)
+            kept.sort()
+    updated = tuple(kept)
+    return base if updated == base else updated
 
 
 def rebuild_state(game: core.GameState) -> core.GameState:

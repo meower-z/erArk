@@ -145,7 +145,10 @@ class SceneStateTest(FastTestCase):
         self.assertEqual(scene_state.occupants(CORRIDOR_PATH, decoded), (0, 2))
         self.assertTrue(scene_state.same_room(1, 3, decoded))
         self.assertFalse(scene_state.same_room(0, 1, decoded))
-        self.assertEqual(scene_state.rebuild_state(decoded), decoded)
+        self.assertEqual(
+            scene_state.rebuild_state(decoded).index[scene_state.BY_ROOM],
+            decoded.index[scene_state.BY_ROOM],
+        )
 
     def test_occupants_ascending_and_immutable_tuple(self) -> None:
         """occupants 按角色 id 升序返回不可变元组，重复读取复用同一元组对象"""

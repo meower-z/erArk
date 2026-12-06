@@ -454,17 +454,3 @@ def with_map_updates(
     if not changed:
         return game
     return with_value(game, who, fixed_key, updated_map)
-
-
-def with_index_updates(
-    game: GameState, key: str, updates: MapUpdate
-) -> GameState:
-    """以 O(k log M) 对派生索引表 GameState.index 中的一层持久化映射做子键局部更新"""
-    if not updates:
-        return game
-    fixed_key = _frozen_key(key)
-    current = game.index.get(fixed_key)
-    updated_map, _, changed = apply_map_updates(current, updates)
-    if not changed:
-        return game
-    return with_index(game, fixed_key, updated_map)

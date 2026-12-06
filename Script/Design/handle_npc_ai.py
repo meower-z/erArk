@@ -974,10 +974,17 @@ def get_chara_entertainment(character_id: int) -> None:
                 )  # 从列表中去掉该娱乐活动，防止重复
 
 
-def _iter_free_characters(character_id: int) -> Iterator[int]:
-    """零拷贝逐一产出同场景内除自己外可交互的空闲角色 id"""
+def _iter_free_characters(
+    character_id: int, *, ordered: bool = False
+) -> Iterator[int]:
+    """逐一产出同场景内除自己外可交互的空闲角色 id；ordered=True 时复用惰性缓存升序"""
+    occupants = (
+        scene_state.room_occupants_sorted(character_id)
+        if ordered
+        else scene_state.room_occupants(character_id)
+    )
     start_time: datetime.datetime | None = None
-    for chara_id in scene_state.room_occupants(character_id):
+    for chara_id in occupants:
         if chara_id == character_id:
             continue
         if flags.get(chara_id, "is_h"):
@@ -1014,7 +1021,9 @@ def select_random_free_character(character_id: int) -> int:
     Return arguments:
     int -- 对方的角色id
     """
-    available_characters = sorted(_iter_free_characters(character_id))
+    available_characters = list(
+        _iter_free_characters(character_id, ordered=True)
+    )
     if not available_characters:
         return -1
     return random.choice(available_characters)
