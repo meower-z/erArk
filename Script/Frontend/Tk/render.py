@@ -56,12 +56,12 @@ class Renderer:
         """当前活跃命令编号到 Tk 文本框按钮标签名的映射。"""
 
     def render(self, op: RenderOp) -> None:
-        """执行单条协议渲染操作，包含换行输出时调用 trim 检查行数上限。"""
+        """执行单条协议渲染操作，含换行时调用 trim。参数：op (RenderOp)；返回：None。"""
         if self._apply(op):
             self.trim()
 
     def render_batch(self, ops: Sequence[RenderOp]) -> None:
-        """批量执行一组协议渲染操作，仅在批次含换行输出时于末尾调用一次 trim。"""
+        """批量执行协议渲染操作，仅在含换行时于末尾调用一次 trim。参数：ops (Sequence[RenderOp])；返回：None。"""
         has_newline = False
         for op in ops:
             if self._apply(op):
@@ -144,7 +144,7 @@ class Renderer:
                 textbox.tag_delete(*styles.values())
 
     def clear_range(self, start: str, end: str) -> None:
-        """清除全部按钮绑定、删除文本框指定范围内容并清理失效悬停提示标签。"""
+        """清除全部按钮绑定、删除 [start, end) 范围内容并清理失效提示标签。参数：start/end (str)；返回：None。"""
         self.clear_buttons(None)
         self._textbox.delete(start, end)
         self._tooltip.drop_stale_tags()

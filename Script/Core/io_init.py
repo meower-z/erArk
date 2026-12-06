@@ -91,9 +91,16 @@ def is_panel_channel() -> bool:
     return _channel == "panel"
 
 
-def begin_panel_frame() -> None:
-    """通知端口下一帧面板采用整帧覆写，丢弃缓冲中过期的非样式面板指令。"""
-    _port.begin_panel_frame()
+def begin_panel_frame(*, discard_buffered: bool = True) -> None:
+    """
+    通知端口下一帧面板采用整帧覆写。
+
+    参数：
+    discard_buffered (bool) -- 为真时丢弃缓冲中过期的非样式面板指令，为假时保留已缓冲反馈，默认为 True
+
+    返回值类型：None
+    """
+    _port.begin_panel_frame(discard_buffered=discard_buffered)
 
 
 def _emit(op: NarrativeOp, kind: str = "") -> None:

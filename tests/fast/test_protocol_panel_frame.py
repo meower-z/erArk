@@ -297,3 +297,16 @@ class ProjectionActivePanelTest(FastTestCase):
         self.assertLessEqual(len(proj[0].ops), RETAINED_TEXT_OPS)
         port2.clear("screen")
         self.assertEqual(port2.attach(TOKEN).projection, ())
+
+        port3 = ThreadedUiPort(TOKEN, session_id="s")
+        small_hist = tuple(TextOp(f"keep-{i}\n") for i in range(10))
+        port3.emit_summary(small_hist)
+        port3.begin_panel_frame()
+        for i in range(RETAINED_TEXT_OPS * 2 + 20):
+            port3.emit_panel(TextOp(f"p{i}\n"))
+        port3.flush()
+        proj3 = port3.attach(TOKEN).projection
+        self.assertIsInstance(proj3[0], SummaryPacket)
+        self.assertEqual(proj3[0].ops, small_hist)
+        self.assertIsInstance(proj3[1], PanelChunk)
+        self.assertEqual(len(proj3[1].ops), RETAINED_TEXT_OPS * 2 + 20)

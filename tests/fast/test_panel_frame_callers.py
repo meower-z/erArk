@@ -66,16 +66,17 @@ from Script.UI.Panel import (
     see_instruct_panel,
 )
 
-port = ScriptedUiPort(script("leave"), session_id="s")
+port = ScriptedUiPort(script("stay", "leave"), session_id="s")
 io_init.configure(port)
 view.now_panel_id = constant.Panel.IN_SCENE
 
 class ManyInstructs:
     def __init__(self, width):
-        self.return_list = ["leave"]
+        self.return_list = ["stay", "leave"]
     def draw(self):
         for idx in range(270):
             io_init.era_print(f"cmd-{idx}\\n")
+        flow_handle.print_cmd("停留", "stay", lambda: None)
         flow_handle.print_cmd("离开", "leave", self._leave)
     def _leave(self):
         view.now_panel_id = constant.Panel.TITLE
@@ -162,7 +163,6 @@ class PanelFrameCallersTest(FastTestCase):
             py_cmd.clr_cmd()
             flow_handle.print_cmd("重绘", "2")
             second = flow_handle.askfor_all(["2"])
-        port.flush()
 
         self.assertEqual((first, second), ("1", "2"))
         panels = [ev for ev in port.events if isinstance(ev, PanelChunk)]
@@ -185,8 +185,36 @@ class PanelFrameCallersTest(FastTestCase):
         self.assertIn(ButtonOp("重绘", "2"), panels[3].ops)
         self.assertTrue(any(isinstance(ev, Pause) for ev in port.events))
 
+    def test_askfor_all_preserves_unpaused_callback_feedback(self) -> None:
+        """验证回调通过普通绘制输出反馈但不停顿时，askfor_all 返回不会丢弃该反馈，并随下一帧 replace=True 一起送出。"""
+        port = ScriptedUiPort(script("1", "2"), session_id="s")
+        self.enterContext(mock.patch.object(io_init, "_port", port))
+
+        def claim_bonus() -> None:
+            io_init.era_print("解锁成功\n")
+
+        with io_init.channel("panel"):
+            io_init.begin_panel_frame()
+            flow_handle.print_cmd("领取", "1", claim_bonus)
+            flow_handle.print_cmd("返回", "2")
+            first = flow_handle.askfor_all(["1", "2"])
+            py_cmd.clr_cmd()
+            flow_handle.print_cmd("重绘", "2")
+            second = flow_handle.askfor_all(["2"])
+
+        self.assertEqual((first, second), ("1", "2"))
+        panels = [ev for ev in port.events if isinstance(ev, PanelChunk)]
+        self.assertEqual([ev.replace for ev in panels], [True, True])
+        self.assertTrue(
+            any(
+                isinstance(op, TextOp) and "解锁成功" in op.text
+                for op in panels[1].ops
+            )
+        )
+        self.assertIn(ButtonOp("重绘", "2"), panels[1].ops)
+
     def test_askfor_int_and_narrative_channel_behavior(self) -> None:
-        """验证 askfor_int 在面板通道返回前开启整帧覆写，而在叙事通道不丢弃回显也不触发面板覆写。"""
+        """验证 askfor_int 在面板通道返回前标记下一帧覆写且保留合法选择回显，在叙事通道不触发面板覆写。"""
         panel_port = ScriptedUiPort(script("99", "1"), session_id="s")
         with mock.patch.object(io_init, "_port", panel_port):
             with io_init.channel("panel"):
@@ -198,7 +226,7 @@ class PanelFrameCallersTest(FastTestCase):
         self.assertEqual(picked, "1")
         chunks = [ev for ev in panel_port.events if isinstance(ev, PanelChunk)]
         self.assertEqual([c.replace for c in chunks], [True, False, True])
-        self.assertEqual(chunks[2].ops, (TextOp("next\n"),))
+        self.assertEqual(chunks[2].ops, (TextOp("1\n\n"), TextOp("next\n")))
 
         narr_port = ScriptedUiPort(script("1"), session_id="s")
         with mock.patch.object(io_init, "_port", narr_port):
@@ -226,11 +254,22 @@ class PanelFrameCallersTest(FastTestCase):
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         summary = json.loads(result.stdout.splitlines()[-1])
         self.assertEqual(
-            [row[0] for row in summary], ["SkipPauses", "PanelChunk", "Choose"]
+            [row[0] for row in summary],
+            [
+                "SkipPauses",
+                "PanelChunk",
+                "Choose",
+                "SkipPauses",
+                "PanelChunk",
+                "Choose",
+            ],
         )
         self.assertEqual(summary[0][3], False)
         self.assertEqual(summary[1][1], True)
         self.assertGreater(summary[1][2], 270)
+        self.assertEqual(summary[3][3], False)
+        self.assertEqual(summary[4][1], True)
+        self.assertGreater(summary[4][2], 270)
 
     def test_round_and_start_frame_begin_panel_frame_after_clr_cmd(
         self,

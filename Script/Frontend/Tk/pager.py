@@ -346,7 +346,8 @@ class Pager:
 
     def _line(self, item: Line) -> bool:
         surface = self._surface
-        surface.dismiss_panel()
+        if any(not isinstance(op, StyleDefOp | BgColorOp) for op in item.ops):
+            surface.dismiss_panel()
         height = surface.height()
         if height is not None:
             if not surface.visible():
@@ -384,7 +385,8 @@ class Pager:
             self._live = False
             return True
         surface = self._surface
-        surface.dismiss_panel()
+        if any(not isinstance(op, StyleDefOp | BgColorOp) for op in item.ops):
+            surface.dismiss_panel()
         height = surface.height()
         if height is not None:
             if not surface.visible():

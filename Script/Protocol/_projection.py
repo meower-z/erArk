@@ -136,7 +136,7 @@ class Projection:
                 shown.seq,
                 (*prev.segments, *shown.segments),
             )
-            self._tally(shown.ops)
+            self._tally_history(shown.ops)
         else:
             self._add_history(shown)
         self._trim()
@@ -222,7 +222,7 @@ class Projection:
     def _clear_panel(self) -> None:
         if self._panel:
             self._panel.clear()
-            self._count()
+            self._recount_buttons()
 
     def _trim(self) -> None:
         if self._texts > 2 * RETAINED_TEXT_OPS:
@@ -231,7 +231,7 @@ class Projection:
             excess = self._controls - RETAINED_CONTROL_OPS
             self._drop_oldest(_is_control, excess)
 
-    def _tally(self, ops: tuple[RenderOp, ...]) -> None:
+    def _tally_history(self, ops: tuple[RenderOp, ...]) -> None:
         texts = sum(map(_is_text, ops))
         self._texts += texts
         self._controls += len(ops) - texts
@@ -240,11 +240,11 @@ class Projection:
     def _add_history(self, entry: Entry | None) -> None:
         if entry is not None:
             self._history.append(entry)
-            self._tally(entry.ops)
+            self._tally_history(entry.ops)
 
     def _add_panel(self, chunk: PanelChunk) -> None:
         self._panel.append(chunk)
-        self._tally(chunk.ops)
+        self._buttons.update(_button_ids(chunk.ops))
 
     def _drop_buttons(self, command_ids: tuple[str, ...] | None) -> None:
         stale = set(self._buttons if command_ids is None else command_ids)
@@ -255,7 +255,6 @@ class Projection:
             chunk = self._panel[index]
             ops, dropped = _strip_buttons(chunk.ops, stale)
             left -= dropped
-            self._controls -= dropped
             if not ops:
                 del self._panel[index]
             elif dropped:
@@ -292,13 +291,20 @@ class Projection:
         self._history = [entry for entry in history if entry is not None]
         self._count()
 
+    def _recount_buttons(self) -> None:
+        self._buttons = Counter(
+            _button_ids(
+                op
+                for entry in (*self._history, *self._panel)
+                for op in entry.ops
+            )
+        )
+
     def _count(self) -> None:
-        ops = [
-            op for entry in (*self._history, *self._panel) for op in entry.ops
-        ]
-        self._texts = sum(map(_is_text, ops))
-        self._controls = len(ops) - self._texts
-        self._buttons = Counter(_button_ids(ops))
+        history_ops = [op for entry in self._history for op in entry.ops]
+        self._texts = sum(map(_is_text, history_ops))
+        self._controls = len(history_ops) - self._texts
+        self._recount_buttons()
 
 
 def _filtered(entry: Entry, keep: Callable[[RenderOp], bool]) -> Entry | None:

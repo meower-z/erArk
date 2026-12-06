@@ -10,6 +10,7 @@ import sys
 
 from Script.Protocol import (
     AttachmentSnapshot,
+    BgColorOp,
     PanelChunk,
     RenderChunk,
     SkipPauses,
@@ -331,6 +332,11 @@ class PagerPanelSlotTest(FastTestCase):
         self.assertEqual(
             live.surface.log.count("dismiss_panel"), dismisses_before
         )
+
+        looks_only = Rig().send(panel(1, replace=True))
+        looks_only.send(SummaryPacket("s", 2, (BgColorOp("#111"),)))
+        self.assertEqual(looks_only.surface.panel_start, 0)
+        self.assertNotIn("dismiss_panel", looks_only.surface.log)
 
     def test_attach_replays_panel_into_slot_and_single_show_per_frame(
         self,

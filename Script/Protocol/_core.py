@@ -196,16 +196,17 @@ class PortCore(UiPort):
         self._buffer(PanelChunk, op)
 
     @override
-    def begin_panel_frame(self) -> None:
+    def begin_panel_frame(self, *, discard_buffered: bool = True) -> None:
         with self._cond:
             self._require_open()
             if self._carrier is PanelChunk and self._ops:
-                self._ops = [
-                    op
-                    for op in self._ops
-                    if isinstance(op, StyleDefOp | BgColorOp)
-                ]
-                self._ops_bytes = sum(op_bytes(op) for op in self._ops)
+                if discard_buffered:
+                    self._ops = [
+                        op
+                        for op in self._ops
+                        if isinstance(op, StyleDefOp | BgColorOp)
+                    ]
+                    self._ops_bytes = sum(op_bytes(op) for op in self._ops)
             elif self._ops:
                 self._flush()
             self._carrier = PanelChunk
