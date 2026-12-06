@@ -143,6 +143,9 @@ class TkFrontend:
     def _teardown(self) -> None:
         self._port.detach(self._epoch)
         self._tooltip.hide()
+        close_renderer = getattr(self.renderer, "close", None)
+        if close_renderer is not None:
+            close_renderer()
         self.window.root.destroy()
 
     def _pump(self) -> None:
@@ -161,6 +164,10 @@ class TkFrontend:
                 break
             count += len(events)
             self.pager.receive(events)
+        if not self._closed:
+            poll = getattr(self.renderer, "poll_images", None)
+            if poll is not None:
+                poll()
         if perf and count:
             perf_hook.hook_time("gui.drain_batch", time.perf_counter() - start)
             perf_hook.hook_count("gui.msg_total", count)

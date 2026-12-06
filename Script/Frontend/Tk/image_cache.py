@@ -1,19 +1,43 @@
-"""Tk 前端按需解码、按字体比例缩放并缓存 `PhotoImage` 的图片缓存模块。"""
+"""Tk 前端按需解码、有界 LRU 缓存与异步预热 `PhotoImage` 的图片缓存模块。"""
 
-import threading
+from typing import Any
 
 from PIL import Image
 from PIL.ImageTk import PhotoImage
 
 from Script.Core import image_catalog
+from Script.Frontend.Tk.image_loader import (
+    DEFAULT_IMAGE_CACHE_MAXSIZE,
+    AsyncImageLoader,
+)
 
 _font_scaling: float | None = None
-_image_load_lock = threading.Lock()
+
+
+def _current_scaling() -> float:
+    return 1.0 if _font_scaling is None else _font_scaling
+
+
+def _lookup_path(asset_id: str) -> str | None:
+    return image_catalog.image_path_data.get(asset_id)
+
+
+def _make_photo(pil_image: Image.Image) -> PhotoImage:
+    return PhotoImage(pil_image)
+
+
+loader = AsyncImageLoader(
+    path_lookup=_lookup_path,
+    photo_factory=_make_photo,
+    maxsize=DEFAULT_IMAGE_CACHE_MAXSIZE,
+    scaling_provider=_current_scaling,
+)
+"""全局 Tk 前端异步图片解码、等尺寸占位图与有界 LRU 缓存加载器实例。"""
 
 
 def set_font_scaling(scaling: float) -> None:
     """
-    设置解码图片时应用的字体缩放比例
+    设置解码图片时应用的字体缩放比例并同步刷新有界图片缓存
 
     参数：
     scaling (float) -- 图片缩放系数
@@ -22,47 +46,38 @@ def set_font_scaling(scaling: float) -> None:
     """
     global _font_scaling
     _font_scaling = scaling
+    loader.set_font_scaling(scaling)
 
 
-def _decode_image(image_name: str) -> PhotoImage | None:
-    image_file_path = image_catalog.image_path_data[image_name]
-    font_scaling = 1.0 if _font_scaling is None else _font_scaling
-    try:
-        with Image.open(image_file_path) as img:
-            old_width, old_height = img.size
-            now_width = int(old_width * font_scaling)
-            now_height = int(old_height * font_scaling)
-            resized_img = img.resize(
-                (now_width, now_height), Image.Resampling.BILINEAR
-            )
-        return PhotoImage(resized_img)
-    except Exception as e:
-        print(f"  加载图片失败: {image_file_path} - {e}")
-        return None
+def shutdown() -> None:
+    """
+    停止后台图片解码线程并清理非直注缓存与占位图
+
+    参数：无
+
+    返回值类型：None
+    """
+    loader.shutdown()
 
 
 class _LazyImageDict(dict):
-    """首次按键读取时加锁解码、缩放并缓存 `PhotoImage` 的字典子类，解码失败时缓存 1x1 透明占位图。"""
+    """基于 `AsyncImageLoader` 的字典适配器，兼容同步按需解码、直注覆盖与零文件打开的成员检查。"""
 
     def __getitem__(self, key: str) -> PhotoImage:
-        if super().__contains__(key):
-            return super().__getitem__(key)
-        if key not in self:
+        return loader.get_sync(key)
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        loader.set_cached(key, value)
+
+    def __delitem__(self, key: str) -> None:
+        if not loader.remove_cached(key):
             raise KeyError(key)
 
-        with _image_load_lock:
-            if super().__contains__(key):
-                return super().__getitem__(key)
-            photo_image = _decode_image(key)
-            if photo_image is None:
-                photo_image = PhotoImage(
-                    Image.new("RGBA", (1, 1), (0, 0, 0, 0))
-                )
-            super().__setitem__(key, photo_image)
-            return photo_image
-
     def __contains__(self, key: object) -> bool:
-        return super().__contains__(key) or key in image_catalog.image_path_data
+        return loader.contains(key)
+
+    def clear(self) -> None:
+        loader.clear_all()
 
     def get(self, key: str, default: object = None) -> object:
         try:
@@ -72,4 +87,4 @@ class _LazyImageDict(dict):
 
 
 image_data = _LazyImageDict()
-"""全局按需解码的 Tk `PhotoImage` 图片缓存字典实例。"""
+"""全局按需解码与有界 LRU 管理的 Tk `PhotoImage` 图片缓存字典实例。"""

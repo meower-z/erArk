@@ -10,6 +10,7 @@ from typing import Literal, get_args
 
 from Script.Protocol.bar_op import BarOp
 from Script.Protocol.narrative_events import SegmentKind, _merged
+from Script.Protocol.preload_op import PreloadImagesOp
 
 type ClearTarget = Literal["screen", "input", "buttons"]
 type PanelMode = Literal["pre_game", "pick", "settle"]
@@ -97,6 +98,7 @@ type RenderOp = (
     | ImageBatchOp
     | ImageButtonOp
     | BarOp
+    | PreloadImagesOp
     | StyleDefOp
     | BgColorOp
     | ClearButtonsOp
