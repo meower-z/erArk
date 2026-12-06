@@ -12,6 +12,7 @@ import os
 import statistics
 import time
 from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import cast
 from unittest import mock
 
@@ -365,6 +366,29 @@ class SceneStateTest(FastTestCase):
         with kernel_data.writing():
             scene_state.adopt_old_save({})
         self.assertEqual(scene_state.closed(), Map({ROOM_PATH: 2}))
+
+    def test_adopt_old_save_promotes_legacy_v33_proxy_closed_to_map(
+        self,
+    ) -> None:
+        """adopt_old_save 在旧 v33 档 scene.closed 解码为 MappingProxyType 且路径均合法或为空时也提升为 Map"""
+        for entries in ({}, {ROOM_PATH: 1}):
+            with self.subTest(entries=entries):
+                raw: Mapping[str, core.JSON] = MappingProxyType(entries)
+                with kernel_data.writing():
+                    working.put(None, scene_state.CLOSED, raw)
+                self.assertIsInstance(
+                    core.state().data[scene_state.CLOSED], MappingProxyType
+                )
+                with kernel_data.writing():
+                    scene_state.adopt_old_save({})
+                promoted = core.state().data[scene_state.CLOSED]
+                self.assertIsInstance(promoted, Map)
+                self.assertEqual(promoted, Map(entries))
+                encoded = kernel_state.encode(core.state())
+                self.assertIn(
+                    ["data", scene_state.CLOSED],
+                    encoded[kernel_state.MAP_PATHS],
+                )
 
     def test_snapshot_lists_occupied_and_locked_scenes(self) -> None:
         """build_snapshot 的 scene_data 只列出有角色或已关门的场景，并附升序 character_list 与 close_flag"""
