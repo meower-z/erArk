@@ -5,6 +5,11 @@
 本包保持无界面，不依赖任何 Tk 或 UI 模块。
 """
 
+from Script.Modules.plugins.builtins import (
+    STATIC_CHECK_MODULE,
+    STATIC_CHECK_PLUGIN_ID,
+    STATIC_CHECK_SPEC,
+)
 from Script.Modules.plugins.registry import (
     REGISTRY,
     SLOT_RANK,
@@ -40,6 +45,9 @@ __all__ = [
     "SCHEMA_VERSION",
     "SESSION",
     "SLOT_RANK",
+    "STATIC_CHECK_MODULE",
+    "STATIC_CHECK_PLUGIN_ID",
+    "STATIC_CHECK_SPEC",
     "STORE",
     "dump_selection",
     "parse_selection",

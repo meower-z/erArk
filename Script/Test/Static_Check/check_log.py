@@ -202,22 +202,23 @@ def _build_entry_header_lines(
     return lines
 
 
-def write_error_log(
+def record_error_log(
     failures: list[CheckFailure],
     context: dict | None = None,
     *,
     game: core.GameState | None = None,
     recent_inputs: Sequence[str] | None = None,
-) -> bool:
+) -> tuple[CheckFailure, ...]:
     """
     按检查级去重将本版本首次失败写入 static_check_error.log 并附涉事角色快照。
     传入 game 与 recent_inputs 时全程只读不可变快照，绝不触碰实时全局状态。
+    返回本轮新写入日志的失败记录元组（每个新 check_id 一条）；未写入或超上限时返回空元组。
     """
     if not failures:
-        return False
+        return ()
     _init_if_needed()
     if _log_size_exceeded():
-        return False
+        return ()
     assert _seen_check_ids is not None
 
     new_failures: dict[str, CheckFailure] = {}
@@ -228,7 +229,7 @@ def write_error_log(
         ):
             new_failures[failure.check_id] = failure
     if not new_failures:
-        return False
+        return ()
 
     now_text = datetime.datetime.now().isoformat()
     lines = _build_entry_header_lines(
@@ -265,28 +266,27 @@ def write_error_log(
 
     _seen_check_ids.update(new_failures.keys())
     _save_seen_state(_seen_check_ids)
-    return True
+    return tuple(new_failures.values())
 
 
-def write_repair_log(repair_records: list[dict]) -> None:
-    """将载入存档自动修复记录逐条追加写入日志。"""
-    if not repair_records:
-        return
-    _init_if_needed()
-    if _log_size_exceeded():
-        return
-    now_text = datetime.datetime.now().isoformat()
-    lines = _build_entry_header_lines(now_text)
-    lines.append(
-        f"载入存档自动修复 {len(repair_records)} 项（旧值→新值均已留痕）:"
-    )
-    for record in repair_records:
-        lines.append(
-            f"  * [{record.get('check_id', '?')}] {record.get('target', '?')} 字段={record.get('field', '?')} "
-            f"旧值={record.get('old_value')!r} 新值={record.get('new_value')!r}"
+def write_error_log(
+    failures: list[CheckFailure],
+    context: dict | None = None,
+    *,
+    game: core.GameState | None = None,
+    recent_inputs: Sequence[str] | None = None,
+) -> bool:
+    """
+    按检查级去重将本版本首次失败写入 static_check_error.log，返回本轮是否新增写入。
+    """
+    return bool(
+        record_error_log(
+            failures,
+            context,
+            game=game,
+            recent_inputs=recent_inputs,
         )
-    with open(LOG_PATH, "a", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    )
 
 
 def write_self_error_log(exc: Exception) -> None:
