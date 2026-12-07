@@ -51,9 +51,9 @@ __all__ = [
 
 ## 可选插件接入与异步工作线程
 
-本包在 `Script/Modules/plugins/builtins.py` 中以纯字符串模块名注册为内置可选插件 `static_check`（`modules=("Script.Test.Static_Check.plugin",)`、`default_enabled=False`、`slot="outermost"`）。未启用时仅存在静态清单，`Script.Test` 严格零导入。
+本包在 `Script/Modules/plugins/builtins.py` 中以纯字符串模块名注册为内置可选插件 `static_check`（`modules=("Script.Test.Static_Check.plugin",)`、`default_enabled=False`、`slot="before_outer"`、`before=("Script.Modules.gameplay_resolution.player_reactions",)`）。未启用时仅存在静态清单，`Script.Test` 严格零导入。
 
-玩家在主菜单“插件管理”启用该插件并进入对局时，`PluginSession` 将 `Script.Test.Static_Check.plugin` 组装进内核加载顺序：
+玩家在主菜单“插件管理”启用该插件并进入对局时，`PluginSession` 将 `Script.Test.Static_Check.plugin` 组装进内核加载顺序（位于 `player_reactions` 内侧与 `tk_ui.player_hook` 外侧，因此待续强制转换在 `player_reactions` 截断，仅在真实玩家决策边界与状态重置后触发检查）：
 
 - `on_plugin_load` / `on_plugin_unload`：管理单个 `StaticCheckWorker` 后台守护线程的启动与回收（并注册 `atexit` 兜底停机）。
 - `@core.output_hook(core.reset)`：提交带 `reset_engine=True` 的快照检查任务，始终原样返回 `game`。

@@ -7,7 +7,11 @@
 
 from __future__ import annotations
 
-from Script.Modules.plugins.registry import OptionalPluginSpec, register
+from Script.Modules.plugins.registry import (
+    REGISTRY,
+    OptionalPluginSpec,
+    register,
+)
 
 STATIC_CHECK_PLUGIN_ID = "static_check"
 """ 内置游戏状态静态自检可选插件的唯一标识 """
@@ -15,14 +19,29 @@ STATIC_CHECK_PLUGIN_ID = "static_check"
 STATIC_CHECK_MODULE = "Script.Test.Static_Check.plugin"
 """ 内置游戏状态静态自检可选插件的延迟导入模块全名 """
 
+PLAYER_REACTIONS_MODULE = "Script.Modules.gameplay_resolution.player_reactions"
+""" 玩家待续强制转换拦截模块全名；静态自检排在其内侧以避免误检过渡中间态 """
+
 STATIC_CHECK_SPEC = OptionalPluginSpec(
     plugin_id=STATIC_CHECK_PLUGIN_ID,
     display_name="游戏状态静态自检",
     description="后台增量校验逻辑契约，发现异常写入日志并弹出右下角提示",
     modules=(STATIC_CHECK_MODULE,),
     default_enabled=False,
-    slot="outermost",
+    slot="before_outer",
+    before=(PLAYER_REACTIONS_MODULE,),
 )
 """ 内置游戏状态静态自检可选插件的静态清单 """
 
-register(STATIC_CHECK_SPEC)
+BUILTIN_SPECS: tuple[OptionalPluginSpec, ...] = (STATIC_CHECK_SPEC,)
+""" 所有随游戏内置登记的可选插件静态清单元组 """
+
+
+def register_builtins() -> None:
+    """幂等登记全部内置可选插件静态清单，绝不触发任何插件实现导入。"""
+    for spec in BUILTIN_SPECS:
+        if REGISTRY.get(spec.plugin_id) is None:
+            register(spec)
+
+
+register_builtins()
