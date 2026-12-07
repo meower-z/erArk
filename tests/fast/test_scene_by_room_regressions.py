@@ -120,6 +120,7 @@ class SceneByRoomKernelRegressionTest(KernelTestCase):
             scope="per-protagonist",
             order_key=int,
         )
+        @toy.own
         def on_target_left(who: str) -> core.Effects:
             fired.append(f"left_{who}")
             return (core.StateChange(None, f"ack_left_{who}", None, True),)

@@ -32,6 +32,11 @@ from Script.Kernel.effects import (
     is_effect as _is_effect,
 )
 from Script.Kernel.hooks import HookTable, IndexedHooks
+from Script.Kernel.plugins import (
+    EventTable,
+    LifecycleCallback as LifecycleCallback,
+    PluginLifecycle,
+)
 from Script.Kernel.read_track import (
     Slot,
     StateBatch as StateBatch,
@@ -110,6 +115,13 @@ _commit_hooks = CommitHookTable(
     on_loaded_change=lambda: _context.triggers.invalidate()
 )
 on_commit = _commit_hooks.on_commit
+_event_table = EventTable(
+    on_loaded_change=lambda: _context.triggers.invalidate()
+)
+_lifecycle = PluginLifecycle(__name__)
+on_load = _lifecycle.add_load
+on_unload = _lifecycle.add_unload
+loaded_plugins = _lifecycle.loaded
 _dispatch = _hooks.dispatch
 _hook_only: set[str] = set()
 _actions: set[str] = set()
@@ -168,13 +180,7 @@ class Export[*Ts, R](HookOnly[*Ts, R]):
     """可以直接调用的钩子点句柄：调用时依次经过输入钩子、本体与输出钩子"""
 
     def __call__(self, *args: *Ts) -> R:
-        """
-        经各模块的钩子调用这个钩子点，钩子点登记为只由内核循环调用时报错
-        Keyword arguments:
-        args -- 调用参数
-        Return arguments:
-        R -- 经输出钩子处理后的结果
-        """
+        """经各模块的钩子调用这个钩子点，钩子点登记为只由内核循环调用时报错"""
         if self.name in _hook_only:
             raise RuntimeError(f"{self.name} is called only by the kernel loop")
         return cast(R, _send(self.name, tuple(args)))
@@ -183,13 +189,7 @@ class Export[*Ts, R](HookOnly[*Ts, R]):
 def export[*Ts, R](
     name: str,
 ) -> Callable[[Callable[[*Ts], R]], Export[*Ts, R]]:
-    """
-    装饰器：把函数登记为钩子点 name 的本体，返回可以直接调用的句柄 Export
-    Keyword arguments:
-    name -- 钩子点名
-    Return arguments:
-    Callable -- 装饰器
-    """
+    """装饰器：把函数登记为钩子点 name 的本体，返回可以直接调用的句柄 Export"""
 
     def register(fn: Callable[[*Ts], R]) -> Export[*Ts, R]:
         _bodies[name] = fn
@@ -201,13 +201,7 @@ def export[*Ts, R](
 def hook_only[*Ts, R](
     name: str,
 ) -> Callable[[Callable[[*Ts], R]], HookOnly[*Ts, R]]:
-    """
-    装饰器：把函数登记为钩子点 name 的本体，这个钩子点只由内核循环调用，返回句柄 HookOnly
-    Keyword arguments:
-    name -- 钩子点名
-    Return arguments:
-    Callable -- 装饰器
-    """
+    """装饰器：把函数登记为只由内核循环调用的钩子点 name，返回句柄 HookOnly"""
 
     def register(fn: Callable[[*Ts], R]) -> HookOnly[*Ts, R]:
         _bodies[name] = fn
@@ -292,20 +286,12 @@ def _swap_read_view(
 
 
 def instant() -> tuple[int, int]:
-    """
-    当前时刻
-    Return arguments:
-    tuple -- (分钟, 这一分钟里的第几步)
-    """
+    """返回当前时刻 (分钟, 这一分钟里的第几步)"""
     return (_context.boundary.clock, _context.sub)
 
 
 def in_settlement() -> bool:
-    """
-    是否在结算阶段：一步的结算部分或 reset_state 运行中
-    Return arguments:
-    bool -- 在结算阶段时为 True
-    """
+    """是否在结算阶段：一步的结算部分或 reset_state 运行中"""
     return _context.phase == "settle"
 
 
@@ -389,13 +375,7 @@ def has_end(act: Action) -> bool:
 
 @action("kernel.Idle")
 def idle(act: Action) -> Effects:
-    """
-    kernel.Idle 行动的开始：什么也不做
-    Keyword arguments:
-    act -- 行动
-    Return arguments:
-    Effects -- 空
-    """
+    """kernel.Idle 行动的开始：什么也不做"""
     return ()
 
 
@@ -537,14 +517,7 @@ def apply_effects(effects: Effects) -> bool:
 
 @hook_only("kernel.Reset")
 def reset(new: GameState, why: Data) -> GameState:
-    """
-    钩子点 kernel.Reset：换入整个游戏状态时修整换入的状态，本体原样返回
-    Keyword arguments:
-    new -- 换入的状态
-    why -- 换入的原因
-    Return arguments:
-    GameState -- 修整后的状态
-    """
+    """钩子点 kernel.Reset：换入整个游戏状态时修整换入的状态，本体原样返回"""
     return new
 
 
@@ -557,6 +530,8 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
     new -- 换入的状态
     why -- 换入的原因，交给 Reset 钩子
     """
+    if _lifecycle.in_transition:
+        raise RuntimeError("reset_state() inside a lifecycle callback")
     if _context.phase == "settle":
         raise RuntimeError("reset_state is forbidden during settlement")
     in_pick, _context.phase = _context.phase == "pick", "settle"
@@ -602,8 +577,8 @@ class Event[D](HookOnly[D, Effects]):
 
 type Trigger[D] = Callable[[GameState], D | None]
 type ProtagonistTrigger[D] = Callable[[GameState, str], D | None]
-_events: list[str] = []
-_event_specs: dict[str, EventSpec] = {}
+_events: list[str] = _event_table.active
+_event_specs: dict[str, EventSpec] = _event_table.specs
 
 
 class EventStillTrue(RuntimeError):
@@ -659,22 +634,14 @@ def event[D](
     def register(fn: Callable[[D], Effects]) -> Event[D]:
         hook_only(f"{name}.trigger")(cast(Callable[..., Any], trigger))
         hook_only(name)(fn)
-        _event_specs[name] = EventSpec(name, scope, order_key)
-        _events.append(name)
-        _context.triggers.invalidate()
+        _event_table.add(name, fn.__module__, EventSpec(name, scope, order_key))
         return Event(name)
 
     return register
 
 
 def trigger[D](ev: Event[D]) -> HookOnly[*tuple[Any, ...], D | None]:
-    """
-    事件触发函数的钩子点句柄，用来给触发函数挂钩子
-    Keyword arguments:
-    ev -- 事件的句柄
-    Return arguments:
-    HookOnly -- 钩子点 "<事件名>.trigger" 的句柄
-    """
+    """返回事件触发函数的钩子点句柄 "<事件名>.trigger" """
     return HookOnly(f"{ev.name}.trigger")
 
 
@@ -770,18 +737,32 @@ def _end_one() -> bool:
     return True
 
 
-def load(load_order: Sequence[ModuleType]) -> None:
-    """
-    定下插件模块的顺序：内核自己排第一，其后依次是 load_order。在一步之内调用时报错
-    Keyword arguments:
-    load_order -- 插件模块
-    """
-    if _context.phase != "idle":
-        raise RuntimeError("load() inside a step")
-    plugins = (__name__, *(m.__name__ for m in load_order))
+def _activate_plugins(plugins: tuple[str, ...]) -> None:
     _hooks.load(plugins)
     _commit_hooks.load(plugins)
+    _event_table.load(plugins)
     _context.triggers.invalidate()
+    _context.scheduler.invalidate()
+
+
+def load(load_order: Sequence[ModuleType]) -> None:
+    """定下插件模块的顺序（内核排第一），在一步或生命周期回调内调用时报错"""
+    if _context.phase != "idle":
+        raise RuntimeError("load() inside a step")
+    if _lifecycle.in_transition:
+        raise RuntimeError("load() inside a lifecycle callback")
+    _lifecycle.transition(
+        (__name__, *(m.__name__ for m in load_order)), _activate_plugins
+    )
+
+
+def unload() -> None:
+    """卸载全部插件并回到仅含内核的状态，在一步或生命周期回调内调用时报错"""
+    if _context.phase != "idle":
+        raise RuntimeError("unload() inside a step")
+    if _lifecycle.in_transition:
+        raise RuntimeError("unload() inside a lifecycle callback")
+    _lifecycle.transition((__name__,), _activate_plugins)
 
 
 @hook_only("kernel.StepFailed")
@@ -790,9 +771,11 @@ def step_failed() -> None:
 
 
 def step() -> None:
-    """走一步（见 _step），在一步之内调用时报错。一步抛出异常时恢复这一步之前的状态，调用 kernel.StepFailed，再抛出"""
+    """走一步（见 _step），在一步或生命周期回调内调用时报错。一步抛出异常时恢复这一步之前的状态，调用 kernel.StepFailed，再抛出"""
     if _context.phase != "idle":
         raise RuntimeError("step() inside a step")
+    if _lifecycle.in_transition:
+        raise RuntimeError("step() inside a lifecycle callback")
     before = _context.boundary = _context.state
     try:
         _step()

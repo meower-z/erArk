@@ -131,8 +131,12 @@ class EventsTiredChainTest(SlowTestCase):
         Return arguments:
         无
         """
+        from types import ModuleType
+        from unittest import mock
+
         from Script.Core import constant
         from Script.Kernel import core
+        from Script.Modules import load_order
 
         kernel_data.put(
             kernel_data.domain("flags").set, self.pl.cid, is_h=False
@@ -153,20 +157,33 @@ class EventsTiredChainTest(SlowTestCase):
             """事件 B 的触发：flip 为假"""
             return None if flip["a"] else True
 
-        @core.event("tests.CycleA", a_holds)
+        cycle_mod = ModuleType("tests.slow._cycle_plugin")
+
         def cycle_a(_due: bool) -> core.Effects:
             """事件 A：让 B 成立"""
             flip["a"] = False
             return ()
 
-        @core.event("tests.CycleB", b_holds)
         def cycle_b(_due: bool) -> core.Effects:
             """事件 B：让 A 成立"""
             flip["a"] = True
             return ()
 
-        with self.assertRaises(core.EventCycle):
-            self.instruct(constant.Instruct.WAIT)
+        cycle_a.__module__ = cycle_mod.__name__
+        cycle_b.__module__ = cycle_mod.__name__
+        core.event("tests.CycleA", a_holds)(cycle_a)
+        core.event("tests.CycleB", b_holds)(cycle_b)
+
+        try:
+            with mock.patch.object(
+                load_order,
+                "LOAD_ORDER",
+                (*load_order.LOAD_ORDER, cycle_mod),
+            ):
+                with self.assertRaises(core.EventCycle):
+                    self.instruct(constant.Instruct.WAIT)
+        finally:
+            core.load(load_order.LOAD_ORDER)
 
     def test_player_spent_not_when_other_end_queued(self) -> None:
         """
