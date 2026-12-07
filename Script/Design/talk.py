@@ -5,7 +5,6 @@
 
 from contextlib import nullcontext
 import random
-import re
 from types import FunctionType
 
 from Script.Core import constant, game_type, get_text
@@ -20,6 +19,7 @@ from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import (
     library_service,
     narrative_hooks,
+    talk_common_pools,
     talk_pools,
     talk_special_bonus,
     ui_hooks,
@@ -561,15 +561,15 @@ def special_code_judge(now_talk: str) -> tuple[str, list[bool]]:
     return now_talk, special_code
 
 
-TALK_COMMON_MAX_PASS = 10
+TALK_COMMON_MAX_PASS = talk_common_pools.TALK_COMMON_MAX_PASS
 """ 通用占位符最多替换的遍数：最坏顺序下嵌套几层就需要几遍，上限防止数据里出现循环嵌套时死循环 """
 
 
 def talk_common_judge(now_talk: str, character_id: int) -> str:
     """
     转换文本中的通用占位符为对应文本
-    通用文本里会嵌套其他通用占位符（例如 m_orgasm_* 插入 {mouth}），而替换一遍只按加载顺序把每个占位符看一次，
-    所以重复替换一遍，直到文本不再变化（最多 TALK_COMMON_MAX_PASS 遍）
+    通用文本里会嵌套其他通用占位符（例如 m_orgasm_* 插入 {mouth}），
+    使用预编译占位符单遍扫描、跨遍共享前提缓存与惰性三级索引重复展开直到收敛（最多 TALK_COMMON_MAX_PASS 遍）
     文本中有占位符时，可能把玩家的交互对象改为 character_id（由调用方 code_text_to_draw_text 还原）
     参数:
         now_talk (str): 原始文本，包含 {key} 占位符
@@ -577,17 +577,12 @@ def talk_common_judge(now_talk: str, character_id: int) -> str:
     返回:
         str: 转换后的文本
     """
-    for _pass in range(TALK_COMMON_MAX_PASS):
-        new_talk = talk_common_judge_one_pass(now_talk, character_id)
-        if new_talk == now_talk:
-            break
-        now_talk = new_talk
-    return now_talk
+    return talk_common_pools.expand_talk_common(now_talk, character_id)
 
 
 def talk_common_judge_one_pass(now_talk: str, character_id: int) -> str:
     """
-    按 config_talk_common_cid_list_by_type 的顺序把每种通用占位符处理一遍：部位占位符总是替换（无候选时为空串），
+    对文本中出现的已知通用占位符执行单遍预编译扫描替换：部位占位符总是替换（无候选时为空串），
     非部位占位符有候选文本时替换同种占位符的所有出现
     文本中有占位符时，可能把玩家的交互对象改为 character_id（由调用方 code_text_to_draw_text 还原）
     参数:
@@ -596,214 +591,7 @@ def talk_common_judge_one_pass(now_talk: str, character_id: int) -> str:
     返回:
         str: 替换一遍后的文本
     """
-    # 固定为玩家触发
-    pl_character_id = 0
-    # 已计算过的前提字典
-    calculated_premise_dict: dict[str, float] = {}
-    # 遍历所有通用占位符的 key 和对应的 cid 集合
-    for (
-        key,
-        cid_list,
-    ) in game_config.config_talk_common_cid_list_by_type.items():
-        # 构造匹配 "{key}" 的正则表达式
-        pattern = re.compile(r"\{" + re.escape(key) + r"\}")
-        # 如果文本中存在该占位符
-        if pattern.search(now_talk):
-            # print(f"debug 在纸娃娃地文中处理通用占位符 {key}，角色ID: {character_id}")
-            # 该角色非玩家，非玩家交互对象，与玩家在同一地点，则将玩家的交互对象设置为该角色
-            if (
-                character_id != 0
-                and activity.target(0) != character_id
-                and handle_premise.handle_in_player_scene(character_id)
-            ):
-                activity.set_target(0, character_id)
-                # 交互对象已变更，前提均是针对交互对象求值的，缓存结论全部失效，需清空以免跨角色误用
-                calculated_premise_dict = {}
-            # 如果该key存在于部位列表中
-            if key in game_config.config_talk_common_cid_list_by_part:
-                # 获取对应的部位字典
-                part_dict = game_config.config_talk_common_cid_list_by_part[key]
-                # 如果是部位的短词，则把通用A也加到A键里
-                # 此处必须用endswith而非in，否则a_orgasm_small等含"_s"子串的高潮类key会被误判为部位短词
-                if (
-                    key.endswith("_s")
-                    and "penis" not in key
-                    and "hair" not in key
-                ):
-                    common_s_A_list = (
-                        game_config.config_talk_common_cid_list_by_part[
-                            "common_s"
-                        ]["A"]
-                    )
-                    if "A" in part_dict:
-                        part_dict = {**part_dict, "A": part_dict["A"].copy()}
-                        part_dict["A"] += common_s_A_list
-
-                # 定义替换函数：每次匹配都随机挑选每个部位一条文本进行拼接
-                def _part_replacer(
-                    match: re.Match[str],
-                    part_dict: dict = part_dict,
-                    key: str = key,
-                ) -> str:
-                    """
-                    部位占位符替换函数，每次匹配都随机挑选每个部位一条文本进行拼接
-                    参数:
-                        match: 正则匹配对象（未使用）
-                        part_dict (dict): 部位字典，以默认参数固化当前循环的取值，避免闭包晚绑定
-                        key (str): 当前占位符的类型名，以默认参数固化当前循环的取值，避免闭包晚绑定
-                    返回:
-                        str: 替换后的文本
-                    """
-                    nonlocal calculated_premise_dict  # 声明使用外部变量
-                    part_str = ""
-                    # 待拼接的分段列表，部位短词(body_part_*)保持原样全段拼接
-                    draw_part_list = list(part_dict)
-                    # 纸娃娃地文详细程度分档：仅对动作类(action_part_*)生效
-                    if (
-                        key
-                        in game_config.config_talk_common_action_part_type_set
-                    ):
-                        # 显式指定A→B→C的顺序，不依赖part_dict的插入序
-                        draw_part_list = [
-                            part
-                            for part in ("A", "B", "C")
-                            if part in part_dict
-                        ]
-                        detail_level = (
-                            normal_config.system_setting.draw_setting.get(20, 1)
-                        )
-                        # 低档：A/B/C三段中等概率随机只取一段
-                        if detail_level == 0:
-                            draw_part_list = (
-                                [random.choice(draw_part_list)]
-                                if draw_part_list
-                                else []
-                            )
-                        # 中档：整体动作段A + B/C中等概率随机取一段
-                        elif detail_level == 1:
-                            extra_part_list = [
-                                part
-                                for part in draw_part_list
-                                if part in ("B", "C")
-                            ]
-                            draw_part_list = [
-                                part for part in draw_part_list if part == "A"
-                            ]
-                            if extra_part_list:
-                                draw_part_list.append(
-                                    random.choice(extra_part_list)
-                                )
-                        # 高档：不做裁剪，保持三段全出
-                    for part in draw_part_list:
-                        now_talk_data: dict = {}
-                        talk_common_cid_list = part_dict[part]
-                        for talk_common_cid in talk_common_cid_list:
-                            # 读取预排序前提配置
-                            premise_seq = (
-                                game_config.sorted_talk_common_premises(
-                                    talk_common_cid
-                                )
-                            )
-                            # 判断是部位类还是动作类，部位类则跳过无意识判断
-                            body_part_flag = True
-                            type_id = game_config.config_talk_common_data[
-                                talk_common_cid
-                            ].type_id
-                            if "action" in type_id:
-                                body_part_flag = False
-                            # 计算权重
-                            weight, calculated_premise_dict = (
-                                handle_premise.get_weight_from_premise_dict(
-                                    premise_seq,
-                                    pl_character_id,
-                                    calculated_premise_dict,
-                                    weight_all_to_1_flag=True,
-                                    unconscious_pass_flag=body_part_flag,
-                                    presorted=True,
-                                )
-                            )
-                            if weight:
-                                now_talk_data.setdefault(weight, []).append(
-                                    talk_common_cid
-                                )
-                        # 如果有可替换的候选文本
-                        if now_talk_data:
-                            w = value_handle.get_rand_value_for_value_region(
-                                list(now_talk_data.keys())
-                            )
-                            cid = random.choice(now_talk_data[w])
-                            part_str += game_config.config_talk_common_data[
-                                cid
-                            ].context
-                            # 如果是动作类，则添加换行符
-                            if (
-                                "action"
-                                in game_config.config_talk_common_data[
-                                    cid
-                                ].type_id
-                            ):
-                                part_str += "\n"
-                        else:
-                            part_str += ""
-                    return part_str
-
-                # 使用 sub 回调逐个替换相同的占位符
-                now_talk = pattern.sub(_part_replacer, now_talk)
-            # 否则为非部位占位符
-            else:
-                # 构建权重字典：weight -> set(cid)
-                now_talk_data: dict = {}
-                for talk_common_cid in cid_list:
-                    # 读取预排序前提配置
-                    premise_seq = game_config.sorted_talk_common_premises(
-                        talk_common_cid
-                    )
-                    # 判断是部位类还是动作类，部位类则跳过无意识判断
-                    body_part_flag = True
-                    type_id = game_config.config_talk_common_data[
-                        talk_common_cid
-                    ].type_id
-                    if "action" in type_id:
-                        body_part_flag = False
-                    # 计算权重
-                    weight, calculated_premise_dict = (
-                        handle_premise.get_weight_from_premise_dict(
-                            premise_seq,
-                            pl_character_id,
-                            calculated_premise_dict,
-                            weight_all_to_1_flag=True,
-                            unconscious_pass_flag=body_part_flag,
-                            presorted=True,
-                        )
-                    )
-                    if weight:
-                        now_talk_data.setdefault(weight, []).append(
-                            talk_common_cid
-                        )
-                # 如果有可替换的候选文本
-                if now_talk_data:
-                    # 定义替换函数：每次匹配都随机挑选一条文本
-                    def _replacer(
-                        match: re.Match[str],
-                        now_talk_data: dict = now_talk_data,
-                    ) -> str:
-                        """
-                        非部位占位符替换函数，每次匹配都随机挑选一条文本
-                        参数:
-                            match: 正则匹配对象（未使用）
-                            now_talk_data (dict): 权重->cid列表，以默认参数固化当前循环的取值，避免闭包晚绑定
-                        返回:
-                            str: 替换后的文本
-                        """
-                        w = value_handle.get_rand_value_for_value_region(
-                            list(now_talk_data.keys())
-                        )
-                        cid = random.choice(now_talk_data[w])
-                        return game_config.config_talk_common_data[cid].context
-
-                    # 使用 sub 回调逐个替换相同的占位符
-                    now_talk = pattern.sub(_replacer, now_talk)
-    return now_talk
+    return talk_common_pools.expand_one_pass(now_talk, character_id)
 
 
 def code_text_to_draw_text(
