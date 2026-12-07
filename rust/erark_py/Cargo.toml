@@ -10,5 +10,7 @@ test = false
 
 [dependencies]
 erark_core = { path = "../erark_core" }
+erark_expr = { path = "../erark_expr" }
+erark_gate = { path = "../erark_gate" }
 num-bigint = "0.4"
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }

@@ -11,6 +11,10 @@ from collections.abc import Callable, Hashable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from Script.Kernel._native import load_native
+
+_rust = load_native()
+
 __all__ = [
     "AttrContains",
     "AttrEq",
@@ -136,19 +140,65 @@ def _build_cluster_node[T](groups: list[_GroupedItem[T]]) -> _ClusterNode[T]:
     )
 
 
+def _build_rust_filter[T](
+    rust_mod: Any, items: Iterable[tuple[Iterable[Gate], T]]
+) -> tuple[Any, int]:
+    """将门控条目编码为规格表并构建 Rust 聚类筛选索引。"""
+    gate_ids: dict[Gate, int] = {}
+    specs: list[tuple[int, str, int, GateSortKey]] = []
+    values: list[Any] = []
+    encoded_items: list[tuple[list[int], int]] = []
+    payloads: list[T] = []
+    for gates, payload in items:
+        pid = len(payloads)
+        payloads.append(payload)
+        gids: list[int] = []
+        for g in gates:
+            gid = gate_ids.get(g)
+            if gid is None:
+                gid = len(specs)
+                gate_ids[g] = gid
+                if isinstance(g, Pred):
+                    specs.append((2, g.name, 0, g.sort_key()))
+                else:
+                    vid = len(values)
+                    values.append(g.value)
+                    kind = 0 if isinstance(g, AttrEq) else 1
+                    specs.append((kind, g.attr, vid, g.sort_key()))
+            gids.append(gid)
+        encoded_items.append((gids, pid))
+    if not payloads:
+        return (None, 0)
+    return (
+        rust_mod.RustGateFilter(specs, values, encoded_items, payloads),
+        len(payloads),
+    )
+
+
 class GateFilter[T]:
     """领域无关的声明式门控自适应筛选索引。"""
 
-    __slots__ = ("_root", "_size")
+    __slots__ = ("_root", "_rust_filter", "_size")
 
-    def __init__(self, root: _ClusterNode[T], size: int) -> None:
-        """使用已构建的聚类根节点与载荷总数初始化筛选索引。"""
+    def __init__(
+        self,
+        root: _ClusterNode[T] | None,
+        size: int,
+        rust_filter: Any = None,
+    ) -> None:
+        """使用已构建的聚类根节点或原生筛选器与载荷总数初始化筛选索引。"""
         self._root = root
+        self._rust_filter = rust_filter
         self._size = size
 
     @classmethod
     def build(cls, items: Iterable[tuple[Iterable[Gate], T]]) -> GateFilter[T]:
         """按门控集合合并载荷并构建自适应递归聚类筛选索引。"""
+        if _rust is not None:
+            rust_filter, size = _build_rust_filter(_rust, items)
+            if size == 0:
+                return cls(_ClusterNode((), (), (), (), ()), 0)
+            return cls(None, size, rust_filter=rust_filter)
         grouped: dict[frozenset[Gate], list[T]] = defaultdict(list)
         size = 0
         for gates, payload in items:
@@ -167,6 +217,8 @@ class GateFilter[T]:
 
     def __len__(self) -> int:
         """返回索引内已登记载荷的总数量。"""
+        if self._rust_filter is not None:
+            return int(len(self._rust_filter))
         return self._size
 
     def match[S](
@@ -180,6 +232,14 @@ class GateFilter[T]:
         """带单次查询属性与谓词缓存地遍历聚类树，返回全部命中载荷。"""
         if self._size == 0:
             return []
+        if self._rust_filter is not None:
+            return self._rust_filter.match(
+                snapshot,
+                predicate_eval,
+                attr_cache=attr_cache,
+                pred_cache=pred_cache,
+            )
+        assert self._root is not None
         a_cache: dict[str, Any] = {} if attr_cache is None else attr_cache
         p_cache: dict[str, bool] = {} if pred_cache is None else pred_cache
 

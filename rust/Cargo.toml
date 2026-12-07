@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "erark_macros",
     "erark_core",
+    "erark_gate",
+    "erark_expr",
     "erark_py",
 ]
 

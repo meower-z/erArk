@@ -1,3 +1,5 @@
+mod expr_bridge;
+mod gate_bridge;
 mod runtime_bridge;
 mod state_bridge;
 
@@ -17,6 +19,8 @@ use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 
+use crate::expr_bridge::{PyRustBoolExpr, PyRustFormulaExpr};
+use crate::gate_bridge::PyRustGateFilter;
 use crate::runtime_bridge::{
     PyActionSchedulerCore, PyEventTableCore, PyHookIndex, PyPluginLifecycleCore,
     PyTriggerTrackerCore,
@@ -25,7 +29,7 @@ use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 2, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 3, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
@@ -44,7 +48,7 @@ static BASE_MAP_NEW: GILOnceCell<Py<PyAny>> = GILOnceCell::new();
 static INTERN_TABLE: GILOnceCell<Py<PyAny>> = GILOnceCell::new();
 static EMPTY_PY_MAP: GILOnceCell<Py<PyAny>> = GILOnceCell::new();
 
-fn fraction_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn fraction_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     let cell = FRACTION_CLS.get_or_try_init(py, || -> PyResult<Py<PyType>> {
         let m = py.import("fractions")?;
         let cls = m.getattr("Fraction")?.downcast_into::<PyType>()?;
@@ -98,7 +102,7 @@ fn enum_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     Ok(cell.bind(py))
 }
 
-fn builtins_int(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
+pub(crate) fn builtins_int(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     let cell = BUILTINS_INT.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
         let m = py.import("builtins")?;
         Ok(m.getattr("int")?.unbind())
@@ -106,7 +110,7 @@ fn builtins_int(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     Ok(cell.bind(py))
 }
 
-fn int_dunder_int(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
+pub(crate) fn int_dunder_int(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     let cell = INT_DUNDER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
         let m = py.import("builtins")?;
         let int_cls = m.getattr("int")?;
@@ -115,7 +119,7 @@ fn int_dunder_int(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     Ok(cell.bind(py))
 }
 
-fn str_dunder_str(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
+pub(crate) fn str_dunder_str(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     let cell = STR_DUNDER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
         let m = py.import("builtins")?;
         let str_cls = m.getattr("str")?;
@@ -1152,6 +1156,9 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTriggerTrackerCore>()?;
     m.add_class::<PyEventTableCore>()?;
     m.add_class::<PyPluginLifecycleCore>()?;
+    m.add_class::<PyRustGateFilter>()?;
+    m.add_class::<PyRustBoolExpr>()?;
+    m.add_class::<PyRustFormulaExpr>()?;
     m.add_function(wrap_pyfunction!(apply_map_updates, m)?)?;
     m.add_function(wrap_pyfunction!(diff_map_keys, m)?)?;
     m.add_function(wrap_pyfunction!(backend_info, m)?)?;
