@@ -61,6 +61,9 @@ class CountingText:
     def mark_names(self):
         return tuple(self.marks.keys())
 
+    def winfo_viewable(self):
+        return 1
+
     def tag_configure(self, tag, **kwargs):
         self.known_tags.add(tag)
 
@@ -92,11 +95,20 @@ class CountingText:
                 if pos > (r1, c1):
                     self.marks[name] = (r1, c1)
             return
-        r2, _ = self._parse(last)
-        dropped = r2 - 1
-        self.lines = self.lines[dropped:] or [""]
-        for name, (mr, mc) in list(self.marks.items()):
-            self.marks[name] = (max(1, mr - dropped), mc)
+        r2, c2 = self._parse(last)
+        self.lines[r1 - 1 : r2] = [
+            self.lines[r1 - 1][:c1] + self.lines[r2 - 1][c2:]
+        ]
+        delta = r2 - r1
+        for name, pos in list(self.marks.items()):
+            if (r1, c1) < pos <= (r2, c2):
+                self.marks[name] = (r1, c1)
+            elif pos > (r2, c2):
+                self.marks[name] = (
+                    (r1, c1 + pos[1] - c2)
+                    if pos[0] == r2
+                    else (pos[0] - delta, pos[1])
+                )
 
 
 tb = CountingText()
@@ -106,6 +118,8 @@ win = NS(
     top=None,
     order=NS(set=lambda v: None),
     root=NS(after_idle=lambda fn, *a: fn(*a)),
+    inner=lambda: 60,
+    pixels=lambda a, b: max(0, tb._parse(b)[0] - tb._parse(a)[0]) * 10,
     set_view=lambda m: None,
     show_cue=lambda on: None,
     apply_viewport=lambda: None,

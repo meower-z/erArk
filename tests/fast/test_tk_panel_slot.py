@@ -128,11 +128,20 @@ class SlotText:
                 if rng and rng[0] >= (r1, c1):
                     self.tags[t] = ()
             return
-        r2, _ = self._parse(last)
-        dropped = r2 - 1
-        self.lines = self.lines[dropped:] or [""]
-        for name, (mr, mc) in list(self.marks.items()):
-            self.marks[name] = (max(1, mr - dropped), mc)
+        r2, c2 = self._parse(last)
+        self.lines[r1 - 1 : r2] = [
+            self.lines[r1 - 1][:c1] + self.lines[r2 - 1][c2:]
+        ]
+        delta = r2 - r1
+        for name, pos in list(self.marks.items()):
+            if (r1, c1) < pos <= (r2, c2):
+                self.marks[name] = (r1, c1)
+            elif pos > (r2, c2):
+                self.marks[name] = (
+                    (r1, c1 + pos[1] - c2)
+                    if pos[0] == r2
+                    else (pos[0] - delta, pos[1])
+                )
     def get(self, first, last):
         r1, c1 = self._parse(first)
         r2, c2 = self._parse(last)
@@ -224,10 +233,10 @@ check(
 
 surface.dismiss_panel()
 check(
-    "dismiss_panel removes panel and unsets PANEL_START",
-    text.content() == "hist 1\\nhist 2\\n"
+    "dismiss_panel removes panel, inserts viewport spacer, and unsets PANEL_START",
+    text.content() == "hist 1\\nhist 2\\n" + "\\n" * 20
     and PANEL_START not in text.marks
-    and text.marks[UNREAD] == (3, 0)
+    and text.marks[UNREAD] == (23, 0)
     and renderer.button_spans() == {},
     (repr(text.content()), text.marks, renderer.button_spans()),
 )
