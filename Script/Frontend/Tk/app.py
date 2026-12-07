@@ -7,6 +7,7 @@ from typing import Literal
 from Script.Config import normal_config
 from Script.Core import perf_hook
 from Script.Frontend.Tk import image_cache, warmup
+from Script.Frontend.Tk.diagnostic_overlay import DiagnosticOverlay
 from Script.Frontend.Tk.gate import InputGate
 from Script.Frontend.Tk.history import InputHistory
 from Script.Frontend.Tk.pager import Pager
@@ -16,7 +17,9 @@ from Script.Frontend.Tk.tooltip import Tooltip
 from Script.Frontend.Tk.window import Window
 from Script.Protocol import (
     AttentionProjection,
+    BackendEvent,
     Cancel,
+    DiagnosticNotice,
     FrontendInitConfig,
     SessionPort,
 )
@@ -27,6 +30,8 @@ DRAIN_BATCH = 256
 
 class TkFrontend:
     """Tk 前端应用控制器，负责驱动窗口、渲染器、悬停提示、输入历史及与会话端口的事件交互。"""
+
+    _overlay: DiagnosticOverlay | None = None
 
     def __init__(self, port: SessionPort, auth_token: str) -> None:
         """
@@ -44,6 +49,9 @@ class TkFrontend:
         self.init_config: FrontendInitConfig = self.window.config
         """主窗口按实际屏幕分辨率算出的前端初始配置。"""
         self._tooltip = Tooltip(
+            self.window.textbox, normal.font, self.init_config.font_size
+        )
+        self._overlay = DiagnosticOverlay(
             self.window.textbox, normal.font, self.init_config.font_size
         )
         self.renderer = Renderer(self.window, self._tooltip, self._press)
@@ -143,8 +151,20 @@ class TkFrontend:
     def _teardown(self) -> None:
         self._port.detach(self._epoch)
         self._tooltip.hide()
+        if self._overlay is not None:
+            self._overlay.destroy()
         self.renderer.close()
         self.window.root.destroy()
+
+    def _show_diagnostic(self, notice: DiagnosticNotice) -> None:
+        if self._overlay is not None and not self._closed:
+            self._overlay.show(notice)
+
+    def _drain_diagnostics(self) -> int:
+        notices = self._port.drain_diagnostics(self._epoch, DRAIN_BATCH)
+        for notice in notices:
+            self._show_diagnostic(notice)
+        return len(notices)
 
     def _pump(self) -> None:
         if self._closed:
@@ -156,12 +176,20 @@ class TkFrontend:
         start = time.perf_counter() if perf else 0.0
         count = 0
         self.pager.tick()
+        count += self._drain_diagnostics()
         while not self._closed and (room := self.pager.room()) > 0:
             events = self._port.drain(self._epoch, min(DRAIN_BATCH, room))
             if not events:
                 break
             count += len(events)
-            self.pager.receive(events)
+            inband: list[BackendEvent] = []
+            for event in events:
+                if isinstance(event, DiagnosticNotice):
+                    self._show_diagnostic(event)
+                else:
+                    inband.append(event)
+            if inband:
+                self.pager.receive(inband)
         if not self._closed:
             self.renderer.poll_images()
         if perf and count:
@@ -199,6 +227,8 @@ class TkFrontend:
         perf_hook.clear_mark("flow.screen_first_msg")
 
     def _left_click(self, event: Event) -> None:
+        if self._overlay is not None and self._overlay.owns(event.widget):
+            return
         window = self.window
         if event.widget is window.scrollbar:
             return
@@ -217,6 +247,8 @@ class TkFrontend:
         self.pager.proceed()
 
     def _right_click(self, event: Event) -> None:
+        if self._overlay is not None and self._overlay.owns(event.widget):
+            return
         self.window.follow()
         self.pager.skip()
 

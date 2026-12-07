@@ -28,6 +28,7 @@ from Script.Protocol import (
     BgColorOp,
     Clear,
     Continue,
+    DiagnosticNotice,
     Exit,
     NarrativeChunk,
     PanelChunk,
@@ -120,6 +121,8 @@ class Pager:
                 case Exit():
                     self.close()
                     return
+                case DiagnosticNotice():
+                    continue
                 case NarrativeChunk():
                     self._queue.extend(units(event.ops))
                 case StoryPreview():
