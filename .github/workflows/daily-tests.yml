@@ -72,11 +72,55 @@ jobs:
           path: test-reports/
           retention-days: 7
 
-  fast-and-verify:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.test_path == '' }}
+  build-rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Run Rust workspace tests
+        timeout-minutes: 10
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/rust/target
+        run: cargo test --manifest-path rust/Cargo.toml --workspace --locked
+
+      - name: Build Rust PyO3 extension
+        timeout-minutes: 10
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/rust/target
+        run: python tools/build_rust.py --locked
+
+      - name: Upload Rust extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: erark-rust-ext
+          path: Script/Kernel/_erark_rust.abi3.so
+          if-no-files-found: error
+          retention-days: 1
+
+  fast-and-verify:
+    needs: [build-rust]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.test_path == '' }}
+    runs-on: ubuntu-latest
+    env:
+      ERARK_REQUIRE_RUST: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download Rust extension artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: erark-rust-ext
+          path: Script/Kernel
 
       - uses: actions/setup-python@v7
         with:
@@ -110,14 +154,23 @@ jobs:
           retention-days: 7
 
   slow:
+    needs: [build-rust]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.test_path == '' }}
     runs-on: ubuntu-latest
+    env:
+      ERARK_REQUIRE_RUST: "1"
     strategy:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
+
+      - name: Download Rust extension artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: erark-rust-ext
+          path: Script/Kernel
 
       - uses: actions/setup-python@v7
         with:
@@ -169,10 +222,19 @@ jobs:
           retention-days: 7
 
   education:
+    needs: [build-rust]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.test_path == '' }}
     runs-on: ubuntu-latest
+    env:
+      ERARK_REQUIRE_RUST: "1"
     steps:
       - uses: actions/checkout@v7
+
+      - name: Download Rust extension artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: erark-rust-ext
+          path: Script/Kernel
 
       - uses: actions/setup-python@v7
         with:
@@ -215,10 +277,19 @@ jobs:
           retention-days: 7
 
   targeted:
+    needs: [build-rust]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_path != '' }}
     runs-on: ubuntu-latest
+    env:
+      ERARK_REQUIRE_RUST: "1"
     steps:
       - uses: actions/checkout@v7
+
+      - name: Download Rust extension artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: erark-rust-ext
+          path: Script/Kernel
 
       - uses: actions/setup-python@v7
         with:
@@ -284,13 +355,14 @@ jobs:
           retention-days: 7
 
   tests:
-    needs: [static, fast-and-verify, slow, education, targeted]
+    needs: [build-rust, static, fast-and-verify, slow, education, targeted]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Check test jobs
         shell: bash
         env:
+          BUILD_RUST: ${{ needs.build-rust.result }}
           STATIC: ${{ needs.static.result }}
           FAST_AND_VERIFY: ${{ needs.fast-and-verify.result }}
           SLOW: ${{ needs.slow.result }}
@@ -298,7 +370,7 @@ jobs:
           TARGETED: ${{ needs.targeted.result }}
         run: |
           ran=0
-          for job in STATIC FAST_AND_VERIFY SLOW EDUCATION TARGETED; do
+          for job in BUILD_RUST STATIC FAST_AND_VERIFY SLOW EDUCATION TARGETED; do
             result=${!job}
             echo "$job: $result"
             case "$result" in

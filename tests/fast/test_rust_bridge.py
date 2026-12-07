@@ -1,0 +1,237 @@
+"""
+Rust 原生扩展加载器与 PyO3 桥接层的快速层单元测试
+================================================
+覆盖 _native 加载器的可选回退与 ERARK_REQUIRE_RUST=1 强制守卫，
+以及 _erark_rust 的持久化映射结构共享、精确 Fraction 与 $frac JSON 编解码、
+递归 SchemaRegistry 校验和 #[erark_plugin] 宏插件清单往返。
+"""
+
+import importlib
+import json
+import os
+from enum import StrEnum
+from fractions import Fraction
+from types import MappingProxyType, ModuleType
+from unittest import mock
+
+from Script.Kernel import _native
+from tests.fast.base import FastTestCase
+
+
+class _SampleKey(StrEnum):
+    """用于测试 StrEnum 键归一化的示例字符串枚举"""
+
+    ALPHA = "alpha"
+
+
+class NativeLoaderTest(FastTestCase):
+    """测试 Script.Kernel._native 加载与 ERARK_REQUIRE_RUST 强制守卫"""
+
+    def test_missing_extension_returns_none_when_optional(self) -> None:
+        """未设置 ERARK_REQUIRE_RUST 时，缺少原生扩展应返回 None 且 has_native 为假"""
+        with (
+            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.object(
+                importlib,
+                "import_module",
+                side_effect=ModuleNotFoundError("Script.Kernel._erark_rust"),
+            ),
+        ):
+            os.environ.pop(_native.REQUIRE_RUST_ENV, None)
+            self.assertIsNone(_native.load_native())
+            self.assertFalse(_native.has_native())
+            with self.assertRaises(ImportError):
+                _native.require_native()
+
+    def test_missing_extension_raises_when_required(self) -> None:
+        """设置 ERARK_REQUIRE_RUST=1 时，缺少原生扩展应立即抛 ImportError"""
+        with (
+            mock.patch.dict(os.environ, {_native.REQUIRE_RUST_ENV: "1"}),
+            mock.patch.object(
+                importlib,
+                "import_module",
+                side_effect=ModuleNotFoundError("Script.Kernel._erark_rust"),
+            ),
+        ):
+            with self.assertRaises(ImportError):
+                _native.load_native()
+            with self.assertRaises(ImportError):
+                _native.require_native()
+
+
+class RustBridgeTest(FastTestCase):
+    """测试编译后的 _erark_rust 原生扩展全部核心接口"""
+
+    def _native_mod(self) -> ModuleType:
+        """获取已加载的原生扩展模块，未编译且非强制环境时跳过测试"""
+        mod = _native.load_native()
+        if mod is None:
+            self.skipTest("Script.Kernel._erark_rust extension is not built")
+        return mod
+
+    def test_backend_info_and_abi_version(self) -> None:
+        """校验 ABI_VERSION 与 backend_info 元数据字段"""
+        mod = self._native_mod()
+        self.assertEqual(mod.ABI_VERSION, (0, 1, 0))
+        info = mod.backend_info()
+        self.assertEqual(info["backend"], "rust")
+        self.assertEqual(info["abi_version"], "0.1.0")
+        self.assertEqual(info["abi3"], "py312")
+
+    def test_persistent_map_structural_sharing_and_identity(self) -> None:
+        """验证 PersistentMap 的空表共享、O(1) 结构共享与不可变更新语义"""
+        mod = self._native_mod()
+        empty_a = mod.PersistentMap()
+        empty_b = mod.PersistentMap({})
+        self.assertEqual(len(empty_a), 0)
+        self.assertEqual(empty_a.identity_id(), empty_b.identity_id())
+
+        nested = mod.PersistentMap({"leaf": 7})
+        base = mod.PersistentMap({"nested": nested, "count": 1})
+        updated = base.set("count", 2)
+
+        self.assertNotEqual(base.identity_id(), updated.identity_id())
+        self.assertEqual(base["count"], 1)
+        self.assertEqual(updated["count"], 2)
+        self.assertEqual(
+            base["nested"].identity_id(), updated["nested"].identity_id()
+        )
+        self.assertEqual(base["nested"].identity_id(), nested.identity_id())
+        self.assertEqual(updated.keys(), ["count", "nested"])
+        self.assertIn("count", updated)
+        self.assertNotIn("missing", updated)
+        self.assertNotIn(123, updated)
+        self.assertEqual(updated.get("missing", "fallback"), "fallback")
+        self.assertEqual(updated.to_dict(), {"count": 2, "nested": {"leaf": 7}})
+
+        shrunk = updated.delete("count").delete("nested")
+        self.assertEqual(len(shrunk), 0)
+        self.assertEqual(shrunk.identity_id(), empty_a.identity_id())
+        with self.assertRaises(KeyError):
+            shrunk.delete("absent")
+
+    def test_exact_fraction_and_frac_json_codec(self) -> None:
+        """验证大小整数与精确 Fraction 的冻结、JSON/$frac 往返及单键 $frac 拒绝"""
+        mod = self._native_mod()
+        big_int = 10**40 + 123456789
+        big_frac = Fraction(10**40 + 1, 10**39 + 7)
+        min_i64_frac = Fraction(-(2**63), 1)
+        payload = {
+            "none": None,
+            "flag": True,
+            "small_int": 1,
+            "big_int": big_int,
+            "flt": 1.5,
+            "frac_small": Fraction(3, 4),
+            "frac_int": Fraction(5, 1),
+            "frac_neg": Fraction(-7, 3),
+            "frac_min": min_i64_frac,
+            "frac_big": big_frac,
+            "seq": [1, Fraction(2, 5), "ok"],
+            "nested": MappingProxyType({_SampleKey.ALPHA: "v"}),
+        }
+        frozen = mod.freeze_value(payload)
+        self.assertIsInstance(frozen, mod.PersistentMap)
+        self.assertIs(frozen["flag"], True)
+        self.assertIs(type(frozen["small_int"]), int)
+        self.assertEqual(frozen["big_int"], big_int)
+        self.assertEqual(frozen["frac_small"], Fraction(3, 4))
+        self.assertEqual(frozen["frac_int"], Fraction(5, 1))
+        self.assertEqual(frozen["frac_min"], min_i64_frac)
+        self.assertEqual(frozen["frac_big"], big_frac)
+        self.assertEqual(frozen["seq"], (1, Fraction(2, 5), "ok"))
+        self.assertEqual(frozen["nested"]["alpha"], "v")
+
+        encoded = mod.encode_json_value(frozen)
+        parsed_raw = json.loads(encoded)
+        self.assertEqual(parsed_raw["frac_small"], {"$frac": "3/4"})
+        self.assertEqual(parsed_raw["frac_int"], {"$frac": "5"})
+        self.assertEqual(parsed_raw["frac_neg"], {"$frac": "-7/3"})
+        self.assertEqual(parsed_raw["frac_big"], {"$frac": str(big_frac)})
+
+        decoded = mod.decode_json_value(encoded, tagged=True)
+        self.assertEqual(decoded, frozen)
+
+        untagged = mod.decode_json_value('{"$frac":"1/2"}', tagged=False)
+        self.assertIsInstance(untagged, mod.PersistentMap)
+        self.assertEqual(untagged["$frac"], "1/2")
+
+        with self.assertRaises(TypeError):
+            mod.encode_json_value({"$frac": "1/2"})
+        with self.assertRaises(TypeError):
+            mod.freeze_value({1: "non-str-key"})
+
+        multi_raw = mod.encode_json_value({"$frac": "1/2", "extra": 1})
+        multi_decoded = mod.decode_json_value(multi_raw, tagged=True)
+        self.assertEqual(multi_decoded.to_dict(), {"$frac": "1/2", "extra": 1})
+
+    def test_schema_registry_recursive_validation(self) -> None:
+        """验证 SchemaRegistry 的作用域隔离、递归类型校验、JsonTree 与拒绝错误默认值"""
+        mod = self._native_mod()
+        reg = mod.SchemaRegistry()
+        reg.register_key("zeta", "global", "int", 0)
+        reg.register_key(
+            "alpha",
+            "global",
+            {
+                "record": {
+                    "id": "str",
+                    "ratio": {"optional": "rational"},
+                    "pair": {"tuple": ["int", {"list": "str"}]},
+                    "scores": {"typed_map": "float"},
+                    "tree": "json_tree",
+                }
+            },
+            {
+                "id": "init",
+                "ratio": None,
+                "pair": (1, ["x"]),
+                "scores": {"a": 1.0},
+                "tree": {"l1": {"l2": [None, True, Fraction(1, 2)]}},
+            },
+            has_rule=True,
+        )
+        reg.register_key("alpha", "character", "bool", False)
+
+        self.assertEqual(reg.keys("global"), ["alpha", "zeta"])
+        self.assertEqual(reg.slot_of("global", "alpha"), 0)
+        self.assertEqual(reg.slot_of("global", "zeta"), 1)
+        self.assertEqual(reg.slot_of("character", "alpha"), 0)
+        self.assertIsNone(reg.slot_of("character", "zeta"))
+        self.assertEqual(reg.default_of("global", "zeta"), 0)
+
+        reg.validate("global", "zeta", 42)
+        with self.assertRaises(ValueError):
+            reg.validate("global", "zeta", True)
+        with self.assertRaises(ValueError):
+            reg.register_key("zeta", "global", "int", 1)
+        with self.assertRaises(ValueError):
+            reg.register_key("bad_default", "global", "int", "not-an-int")
+        with self.assertRaises(KeyError):
+            reg.validate("global", "unknown", 1)
+
+    def test_sample_macro_plugin_manifest(self) -> None:
+        """验证 #[erark_plugin] 宏生成的插件清单可跨 Rust->Python 边界完整返回"""
+        mod = self._native_mod()
+        manifest = mod.sample_macro_plugin_manifest()
+        self.assertEqual(manifest["name"], "sample_bridge_plugin")
+        self.assertEqual(len(manifest["schemas"]), 2)
+        self.assertEqual(manifest["schemas"][0]["name"], "sample.ticks")
+        self.assertEqual(manifest["schemas"][1]["default"], Fraction(1, 1))
+        hook_kinds = [entry["kind"] for entry in manifest["hooks"]]
+        self.assertEqual(
+            hook_kinds,
+            [
+                "action",
+                "action_end",
+                "input_hook",
+                "output_hook",
+                "state_rule",
+                "index_maintainer",
+                "kernel_event",
+            ],
+        )
+        self.assertEqual(
+            manifest["hooks"][5]["metadata"],
+            {"scope": "character", "watches": "sample.weight"},
+        )
