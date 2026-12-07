@@ -13,6 +13,7 @@ import tkinter
 
 from tests.slow import remove_parent_guard
 from tests.slow.base import SlowTestCase
+from tests.tk_paging import page_lines
 from tests.tk_session import _Session
 from tests.world import FullWorld
 
@@ -36,7 +37,7 @@ class TkDiagnosticOverlayRealTest(SlowTestCase):
         from Script.Protocol import Continue, DiagnosticLevel
 
         with _Session() as s:
-            s.write(60, "line")
+            s.write(max(60, 3 * page_lines(s)), "line")
             s.ask(lambda port: port.pause())
             s.wheel(-5)
             s.settle(lambda: s.window.view == "browsing", "browsing mode")
