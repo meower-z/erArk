@@ -156,14 +156,13 @@ def _check_hgroup_01_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     "HGROUP-01",
     "群交模式蕴含玩家在H",
     deps=_deps(
-        S.PER_CHARACTER,
-        U.PLAYER,
+        S.CROSS_CHARACTER,
+        U.LIVE,
         (_FLG, _BEH, activity.STATE, _POS, _HS),
         (_GS, _LOG, _ID),
         roster=True,
         ident=True,
     ),
-    per_char=_check_hgroup_01_char,
 )
 def check_hgroup_01(ctx: CheckContext | None = None) -> list[CheckFailure]:
     """校验 modes.group_sex() 为真时玩家必然带 is_h 标记。"""
@@ -927,9 +926,8 @@ def _check_hgroup_17_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     "HGROUP-17",
     "隐奸与群交互斥（玩家侧）",
     deps=_deps(
-        S.PER_CHARACTER, U.PLAYER, (_FLG, _BEH), (_GS, _LOG, _ID), roster=True
+        S.CROSS_CHARACTER, U.LIVE, (_FLG, _BEH), (_GS, _LOG, _ID), roster=True
     ),
-    per_char=_check_hgroup_17_char,
 )
 def check_hgroup_17(ctx: CheckContext | None = None) -> list[CheckFailure]:
     """校验玩家不能同时处于隐奸与群交。"""
@@ -1160,7 +1158,7 @@ def check_hgroup_22(ctx: CheckContext | None = None) -> list[CheckFailure]:
     "玩家在H时场内必须有在H的NPC",
     deps=_deps(
         S.CROSS_CHARACTER,
-        U.LIVE,
+        U.ALL,
         (_FLG, _POS),
         (_GS, _TS, _LOG, _ID),
         player=(_FLG, _POS, _BEH, activity.TARGET),
@@ -1460,13 +1458,13 @@ def _check_hgroup_30_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     "HGROUP-30",
     "体位字段的值域与「仅博士持有」",
     deps=_deps(
-        S.PER_CHARACTER,
-        U.LIVE,
+        S.CROSS_CHARACTER,
+        U.ALL,
         (_HS, activity.TARGET, _BEH, activity.LAST),
         (_ID,),
+        roster=True,
         ident=True,
     ),
-    per_char=_check_hgroup_30_char,
 )
 def check_hgroup_30(ctx: CheckContext | None = None) -> list[CheckFailure]:
     """校验体位三字段在玩家侧值域合法且在所有在编 NPC 侧保持默认值 (-1,-1,0)。"""

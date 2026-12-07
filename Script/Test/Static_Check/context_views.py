@@ -14,11 +14,8 @@ from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import (
     activity,
     dirty_codec,
-    growth,
     h_state_codec,
-    hypnosis,
     identity,
-    pregnancy,
     roster,
     scene_state,
     wardrobe,
@@ -92,43 +89,6 @@ def decode_h_state_view(raw: core.JSON) -> game_type.BODY_H_STATE:
     return h_state_codec.decode(cast(Mapping[str, Any], raw))
 
 
-def decode_growth_view(raw: core.JSON) -> game_type.CHILD_GROWTH | None:
-    """将 growth.child 原始映射解码为 CHILD_GROWTH 对象，缺失时返回 None。"""
-    if raw is None or not isinstance(raw, Mapping):
-        return None
-    return growth._decode(cast(Mapping[str, core.JSON], raw))
-
-
-def decode_pregnancy_view(raw: core.JSON) -> game_type.PREGNANCY:
-    """将 body.pregnancy 原始映射解码为 PREGNANCY 对象，不触碰 pregnancy._open。"""
-    return pregnancy._decode_fields(cast(Mapping[str, core.JSON], raw))
-
-
-def decode_hypnosis_view(raw: core.JSON) -> game_type.HYPNOSIS:
-    """将 mind.hypnosis 原始映射解码为 HYPNOSIS 对象。"""
-    stored = cast(Mapping[str, Any], raw)
-    out = game_type.HYPNOSIS()
-    if not stored:
-        return out
-    out.hypnosis_degree = stored.get(
-        "hypnosis_degree", hypnosis.DEFAULT["hypnosis_degree"]
-    )
-    out.increase_body_sensitivity = stored.get(
-        "increase_body_sensitivity",
-        hypnosis.DEFAULT["increase_body_sensitivity"],
-    )
-    out.force_ovulation = stored.get(
-        "force_ovulation", hypnosis.DEFAULT["force_ovulation"]
-    )
-    out.blockhead = stored.get("blockhead", hypnosis.DEFAULT["blockhead"])
-    out.active_h = stored.get("active_h", hypnosis.DEFAULT["active_h"])
-    out.roleplay = list(stored.get("roleplay", hypnosis.DEFAULT["roleplay"]))
-    out.pain_as_pleasure = stored.get(
-        "pain_as_pleasure", hypnosis.DEFAULT["pain_as_pleasure"]
-    )
-    return out
-
-
 def decode_behavior(raw: core.JSON) -> Behavior:
     """将 activity.behavior 原始映射包装为只读 Behavior。"""
     return Behavior(cast(Mapping[str, Any], raw))
@@ -137,12 +97,6 @@ def decode_behavior(raw: core.JSON) -> Behavior:
 def decode_second_behaviors(raw: core.JSON) -> Mapping[str, int]:
     """将 activity.second_behavior 原始映射解码为按配置排序的只读映射。"""
     return activity._second_view(raw)
-
-
-def registered_default(key: str) -> core.JSON:
-    """读取领域键在 working 中登记的冻结默认值，未登记时返回 None。"""
-    spec = working._keys.get(key)
-    return None if spec is None else spec.default
 
 
 def _overlay_roster_and_pending(
@@ -160,6 +114,7 @@ def _overlay_roster_and_pending(
     off_dirty = False
     data_batch = kernel_state.MapBatch(base.data)
     data_dirty = False
+    forgotten_set = frozenset(buf.forgotten)
 
     for who, joining in buf.roster_ops.items():
         if joining:
@@ -185,12 +140,9 @@ def _overlay_roster_and_pending(
             if who in chars_mut:
                 old_char = chars_mut[who]
                 del chars_mut[who]
-                off_batch[who] = old_char.data
-                off_dirty = True
-
-    for who in buf.forgotten:
-        if off_batch.pop(who, None) is not None:
-            off_dirty = True
+                if who not in forgotten_set:
+                    off_batch[who] = old_char.data
+                    off_dirty = True
 
     for (who, key), hit in buf.pending.items():
         if not hit.written:
@@ -204,7 +156,7 @@ def _overlay_roster_and_pending(
             chars_mut[who] = replace(
                 ch, data=kernel_state.map_set(ch.data, key, hit.value)
             )
-        else:
+        elif who not in forgotten_set:
             existing = off_batch.get(who)
             base_rec = (
                 cast(Mapping[str, core.JSON], existing)
@@ -212,6 +164,10 @@ def _overlay_roster_and_pending(
                 else kernel_state.EMPTY_DATA
             )
             off_batch[who] = kernel_state.map_set(base_rec, key, hit.value)
+            off_dirty = True
+
+    for who in forgotten_set:
+        if off_batch.pop(who, None) is not None:
             off_dirty = True
 
     if off_dirty:

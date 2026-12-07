@@ -262,7 +262,11 @@ def check_door_type_and_flag_enum_valid(
     return failures
 
 
-@register_check("PLACE-11", "房间容量档位枚举合法", deps=_deps(S.STATIC))
+@register_check(
+    "PLACE-11",
+    "房间容量档位枚举合法",
+    deps=_deps(S.GLOBAL, scene=True),
+)
 def check_room_area_enum_valid(
     ctx: CheckContext | None = None,
 ) -> list[CheckFailure]:
@@ -449,7 +453,7 @@ def check_target_character_id_exists(
     "H状态角色的交互对象必须同场",
     deps=_deps(
         S.CROSS_CHARACTER,
-        U.LIVE,
+        U.ALL,
         (_FLG, activity.TARGET, _POS, _BEH),
         (_ID,),
         player=(_FLG,),

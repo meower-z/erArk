@@ -1109,12 +1109,8 @@ def check_sleep_plan_time_shape(
     raw = ctx.action_info_raw(cid)
     if "plan_to_sleep_time" not in raw and "plan_to_wake_time" not in raw:
         return []
-    sleep_t = raw.get(
-        "plan_to_sleep_time", action_info._DEFAULTS["plan_to_sleep_time"]
-    )
-    wake_t = raw.get(
-        "plan_to_wake_time", action_info._DEFAULTS["plan_to_wake_time"]
-    )
+    sleep_t = action_info.get(cid, "plan_to_sleep_time", ctx.game)
+    wake_t = action_info.get(cid, "plan_to_wake_time", ctx.game)
     if _time_hm_ok(sleep_t) and _time_hm_ok(wake_t):
         return []
     return _warn(

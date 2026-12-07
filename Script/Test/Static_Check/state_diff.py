@@ -134,10 +134,17 @@ def compute_diff(
     roster_index_changed = not _same_val(prev_ros_idx, curr_ros_idx) or (
         curr_ros_idx is None and prev.characters is not curr.characters
     )
+    prev_off = _extract_offstage(prev)
+    curr_off = _extract_offstage(curr)
     prev_sc_idx = prev.index.get(scene_state.BY_ROOM)
     curr_sc_idx = curr.index.get(scene_state.BY_ROOM)
     scene_index_changed = (prev_sc_idx is not curr_sc_idx) or (
-        curr_sc_idx is None and prev.characters is not curr.characters
+        curr_sc_idx is None
+        and (
+            prev.characters is not curr.characters
+            or roster_index_changed
+            or prev_off is not curr_off
+        )
     )
     dirty_global = frozenset(_diff_map_keys(prev.data, curr.data))
 
@@ -162,8 +169,6 @@ def compute_diff(
     removed_live = prev_live - curr_live
     roster_changed = bool(added_active or removed_active)
 
-    prev_off = _extract_offstage(prev)
-    curr_off = _extract_offstage(curr)
     prev_chars = prev.characters
     curr_chars = curr.characters
 

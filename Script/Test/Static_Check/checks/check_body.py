@@ -77,34 +77,40 @@ _PER = reg.CheckScope.PER_CHARACTER
 _CROSS = reg.CheckScope.CROSS_CHARACTER
 
 _WARDROBE_DEPS = reg.CheckDeps(
-    scope=_PER, universe=_ALL, char_keys=frozenset({wardrobe.KEY})
-)
-_WARDROBE_ID_DEPS = reg.CheckDeps(
     scope=_PER,
     universe=_ALL,
     char_keys=frozenset({wardrobe.KEY}),
     reads_identity_fields=True,
 )
+_WARDROBE_ID_DEPS = _WARDROBE_DEPS
 _DIRTY_DEPS = reg.CheckDeps(
-    scope=_PER, universe=_ALL, char_keys=frozenset({dirty_domain.KEY})
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({dirty_domain.KEY}),
+    reads_identity_fields=True,
 )
 _DIRTY_WARDROBE_DEPS = reg.CheckDeps(
     scope=_PER,
     universe=_ALL,
     char_keys=frozenset({dirty_domain.KEY, wardrobe.KEY}),
+    reads_identity_fields=True,
 )
 _TALENT_DEPS = reg.CheckDeps(
-    scope=_PER, universe=_ALL, char_keys=frozenset({abilities.TALENT})
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({abilities.TALENT}),
+    reads_identity_fields=True,
 )
 
-_cfg_sig: tuple[object, ...] | None = None
-_cfg_val: tuple[
+_CfgSets = tuple[
     frozenset[int] | None, frozenset[int] | None, dict[int, Any] | None
-] = (None, None, None)
-_talent_sig: tuple[object, int] | None = None
-_talent_val: tuple[frozenset[str], frozenset[int]] | None = None
-_semen_level_loaded = False
-_semen_level_fn: Callable[[Any, int, int], int] | None = None
+]
+_cfg_cache: tuple[tuple[object, ...], _CfgSets] | None = None
+_talent_cache: (
+    tuple[tuple[object, int], tuple[frozenset[str], frozenset[int]]] | None
+) = None
+_UNSET = object()
+_semen_level_fn: Any = _UNSET
 
 
 def _fail(
@@ -156,11 +162,9 @@ def _get_game_config() -> Any | None:
         return None
 
 
-def _get_config_sets() -> (
-    tuple[frozenset[int] | None, frozenset[int] | None, dict[int, Any] | None]
-):
+def _get_config_sets() -> _CfgSets:
     """统一缓存并获取服装部位、身体部位与服装模板三张静态配置表。"""
-    global _cfg_sig, _cfg_val
+    global _cfg_cache
     gc = _get_game_config()
     if gc is None:
         return None, None, None
@@ -175,20 +179,21 @@ def _get_config_sets() -> (
         id(raw_tem),
         len(raw_tem) if raw_tem else 0,
     )
-    if _cfg_sig == sig:
-        return _cfg_val
-    _cfg_sig = sig
-    _cfg_val = (
+    cached = _cfg_cache
+    if cached is not None and cached[0] == sig:
+        return cached[1]
+    val: _CfgSets = (
         frozenset(raw_ct) if raw_ct else None,
         frozenset(raw_bp) if raw_bp else None,
         raw_tem if raw_tem else None,
     )
-    return _cfg_val
+    _cfg_cache = (sig, val)
+    return val
 
 
 def _get_talent_keys() -> tuple[frozenset[str], frozenset[int]] | None:
     """缓存 config_talent 的字符串键集合与整数键集合。"""
-    global _talent_sig, _talent_val
+    global _talent_cache
     gc = _get_game_config()
     talent_config = (
         getattr(gc, "config_talent", None) if gc is not None else None
@@ -196,32 +201,30 @@ def _get_talent_keys() -> tuple[frozenset[str], frozenset[int]] | None:
     if not talent_config:
         return None
     sig = (talent_config, len(talent_config))
-    if (
-        _talent_sig is not None
-        and _talent_sig[0] is sig[0]
-        and _talent_sig[1] == sig[1]
-    ):
-        return _talent_val
-    _talent_sig = sig
-    _talent_val = (
+    cached = _talent_cache
+    if cached is not None and cached[0][0] is sig[0] and cached[0][1] == sig[1]:
+        return cached[1]
+    val = (
         frozenset(str(k) for k in talent_config),
         frozenset(talent_config),
     )
-    return _talent_val
+    _talent_cache = (sig, val)
+    return val
 
 
 def _get_semen_level_fn() -> Callable[[Any, int, int], int] | None:
     """懒加载并缓存 get_semen_now_level 纯函数。"""
-    global _semen_level_loaded, _semen_level_fn
-    if not _semen_level_loaded:
-        _semen_level_loaded = True
+    global _semen_level_fn
+    fn = _semen_level_fn
+    if fn is _UNSET:
         try:
             from Script.Design import attr_calculation
 
-            _semen_level_fn = attr_calculation.get_semen_now_level
+            fn = attr_calculation.get_semen_now_level
         except Exception:
-            _semen_level_fn = None
-    return _semen_level_fn
+            fn = None
+        _semen_level_fn = fn
+    return fn
 
 
 def _cloth_locs(
@@ -660,21 +663,30 @@ def check_semen_non_negative(
     return run_per_char_check(ctx, _ALL, _check_semen_non_negative_char)
 
 
-def _check_semen_total_ge_current_char(
-    ctx: CheckContext, cid: int
+_BODY_12_DEPS = reg.CheckDeps(
+    scope=_CROSS, universe=_ALL, char_keys=frozenset({dirty_domain.KEY})
+)
+
+
+@reg.register_check("BODY-12", _NAMES["BODY-12"], deps=_BODY_12_DEPS)
+def check_semen_total_ge_current(
+    ctx: CheckContext | None = None,
 ) -> list[CheckFailure]:
-    raw_dirty = ctx.dirty_raw(cid)
-    if not raw_dirty:
-        return []
+    """校验累计精液量不小于当前量（聚合至多一条 warning）。"""
+    resolved = resolve_ctx(ctx)
     hits: list[tuple[int, str, object, object, object]] = []
-    for table_name in _SEMEN_TABLES:
-        raw_sub = raw_dirty.get(table_name)
-        if not raw_sub or not isinstance(raw_sub, Mapping):
+    for cid in resolved.all_cids:
+        raw_dirty = resolved.dirty_raw(cid)
+        if not raw_dirty:
             continue
-        for k_str, entry in raw_sub.items():
-            if _raw_semen_ok(entry) and entry[2] < entry[0]:
-                p = int(k_str) if _is_int_str(k_str) else k_str
-                hits.append((cid, table_name, p, entry[0], entry[2]))
+        for table_name in _SEMEN_TABLES:
+            raw_sub = raw_dirty.get(table_name)
+            if not raw_sub or not isinstance(raw_sub, Mapping):
+                continue
+            for k_str, entry in raw_sub.items():
+                if _raw_semen_ok(entry) and entry[2] < entry[0]:
+                    p = int(k_str) if _is_int_str(k_str) else k_str
+                    hits.append((cid, table_name, p, entry[0], entry[2]))
     if not hits:
         return []
     sample = "; ".join(
@@ -684,15 +696,7 @@ def _check_semen_total_ge_current_char(
         f"共{len(hits)}处累计量小于当前量(已知衣柜并回路径缺陷的特征): "
         f"{sample}{' ...' if len(hits) > 5 else ''}"
     )
-    return [_fail("BODY-12", msg, [cid], True)]
-
-
-@_reg("BODY-12", _DIRTY_DEPS, _check_semen_total_ge_current_char)
-def check_semen_total_ge_current(
-    ctx: CheckContext | None = None,
-) -> list[CheckFailure]:
-    """校验累计精液量不小于当前量（warning）。"""
-    return run_per_char_check(ctx, _ALL, _check_semen_total_ge_current_char)
+    return [_fail("BODY-12", msg, sorted({h[0] for h in hits}), True)]
 
 
 def _check_semen_level_sync_char(
@@ -773,6 +777,7 @@ _BODY_15_DEPS = reg.CheckDeps(
     scope=_PER,
     universe=_ALL,
     char_keys=frozenset({dirty_domain.KEY, abilities.TALENT}),
+    reads_identity_fields=True,
 )
 
 
@@ -977,7 +982,10 @@ def _check_reproduction_period_char(
 
 
 _BODY_21_DEPS = reg.CheckDeps(
-    scope=_PER, universe=_ALL, char_keys=frozenset({pregnancy.KEY})
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({pregnancy.KEY}),
+    reads_identity_fields=True,
 )
 
 
@@ -1072,6 +1080,7 @@ _BODY_24_DEPS = reg.CheckDeps(
     universe=_ALL,
     char_keys=frozenset({abilities.TALENT, pregnancy.KEY}),
     reads_clock=True,
+    reads_identity_fields=True,
 )
 
 
@@ -1101,6 +1110,7 @@ _BODY_25_DEPS = reg.CheckDeps(
     universe=_ALL,
     char_keys=frozenset({abilities.TALENT}),
     global_keys=frozenset({modes.DEBUG}),
+    reads_identity_fields=True,
 )
 
 
@@ -1124,7 +1134,10 @@ def _check_milk_bounds_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 
 
 _BODY_26_DEPS = reg.CheckDeps(
-    scope=_PER, universe=_ALL, char_keys=frozenset({needs.KEY, pregnancy.KEY})
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({needs.KEY, pregnancy.KEY}),
+    reads_identity_fields=True,
 )
 
 
@@ -1149,6 +1162,7 @@ _BODY_27_DEPS = reg.CheckDeps(
     scope=_PER,
     universe=_ALL,
     char_keys=frozenset({pregnancy.KEY, abilities.TALENT}),
+    reads_identity_fields=True,
 )
 
 
@@ -1225,6 +1239,7 @@ _BODY_30_DEPS = reg.CheckDeps(
     scope=_PER,
     universe=_ALL,
     char_keys=frozenset({relations.father_id.key, abilities.TALENT}),
+    reads_identity_fields=True,
 )
 
 
@@ -1272,26 +1287,37 @@ def check_talent_dict_shape(
     return run_per_char_check(ctx, _ALL, _check_talent_dict_shape_char)
 
 
-def _check_semen_flow_source_container_char(
-    ctx: CheckContext, cid: int
+_BODY_32_DEPS = reg.CheckDeps(
+    scope=_CROSS,
+    universe=_ALL,
+    char_keys=frozenset({dirty_domain.KEY, wardrobe.KEY}),
+)
+
+
+@reg.register_check("BODY-32", _NAMES["BODY-32"], deps=_BODY_32_DEPS)
+def check_semen_flow_source_container(
+    ctx: CheckContext | None = None,
 ) -> list[CheckFailure]:
-    if not ctx.dirty_raw(cid).get("semen_flow"):
-        return []
-    flow = getattr(ctx.dirty_view(cid), "semen_flow", None)
-    wear = getattr(ctx.cloth_view(cid), "cloth_wear", None)
-    if not isinstance(flow, list) or not isinstance(wear, Mapping):
-        return []
+    """校验semen_flow服装源槽位当前仍有衣服（聚合至多一条 warning）。"""
+    resolved = resolve_ctx(ctx)
     hits: list[tuple[int, int]] = []
-    for f in flow:
-        if not isinstance(f, dict) or not isinstance(f.get("source"), dict):
+    for cid in resolved.all_cids:
+        if not resolved.dirty_raw(cid).get("semen_flow"):
             continue
-        src = f["source"]
-        if src.get("type") == 1:
-            src_id = src.get("id")
-            if type(src_id) is int:
-                slot = wear.get(src_id)
-                if isinstance(slot, (list, tuple)) and len(slot) == 0:
-                    hits.append((cid, src_id))
+        flow = getattr(resolved.dirty_view(cid), "semen_flow", None)
+        wear = getattr(resolved.cloth_view(cid), "cloth_wear", None)
+        if not isinstance(flow, list) or not isinstance(wear, Mapping):
+            continue
+        for f in flow:
+            if not isinstance(f, dict) or not isinstance(f.get("source"), dict):
+                continue
+            src = f["source"]
+            if src.get("type") == 1:
+                src_id = src.get("id")
+                if type(src_id) is int:
+                    slot = wear.get(src_id)
+                    if isinstance(slot, (list, tuple)) and len(slot) == 0:
+                        hits.append((cid, src_id))
     if not hits:
         return []
     sample = "; ".join(f"cid={h[0]} 源槽位{h[1]}" for h in hits[:5])
@@ -1299,17 +1325,7 @@ def _check_semen_flow_source_container_char(
         f"共{len(hits)}条流通的服装源槽位已无衣服(扣量将落空、凭空复制): "
         f"{sample}{' ...' if len(hits) > 5 else ''}"
     )
-    return [_fail("BODY-32", msg, [cid], True)]
-
-
-@_reg("BODY-32", _DIRTY_WARDROBE_DEPS, _check_semen_flow_source_container_char)
-def check_semen_flow_source_container(
-    ctx: CheckContext | None = None,
-) -> list[CheckFailure]:
-    """校验semen_flow服装源槽位当前仍有衣服（warning）。"""
-    return run_per_char_check(
-        ctx, _ALL, _check_semen_flow_source_container_char
-    )
+    return [_fail("BODY-32", msg, sorted({h[0] for h in hits}), True)]
 
 
 def _check_mechanical_pregnancy_char(

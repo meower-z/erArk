@@ -158,8 +158,22 @@ class IncrementalEquivalenceTest(FastTestCase):
         g14 = replace(g13, index=bad_idx)
         verify(g14, "corrupted_scene_index")
 
+        g15 = set_char_key(g13, 1, flags.KEY, {"is_h": True})
+        g15 = set_char_key(g15, 1, activity.TARGET, 6)
+        verify(g15, "h_target_offstage_same_pos")
+
+        off_map = cast(Mapping[str, core.JSON], g15.data[working.OFFSTAGE])
+        off6 = cast(Mapping[str, core.JSON], off_map["6"])
+        off_moved = kernel_state.map_set(
+            off_map,
+            "6",
+            kernel_state.map_set(off6, activity.POSITION, ("中枢", "控制中枢")),
+        )
+        g16 = core.with_value(g15, None, working.OFFSTAGE, off_moved)
+        verify(g16, "h_target_offstage_moved_pos")
+
         engine.reset()
-        rep_reset = verify(g14, "after_reset")
+        rep_reset = verify(g16, "after_reset")
         self.assertFalse(rep_reset.incremental)
 
 

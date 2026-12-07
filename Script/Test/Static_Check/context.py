@@ -31,7 +31,6 @@ from .context_views import (
     DecodeCache,
     decode_identity,
     materialize_live_game,
-    registered_default,
 )
 
 _EMPTY_MAP: Mapping[str, Any] = kernel_state.EMPTY_DATA
@@ -57,6 +56,7 @@ class CheckContext(CharViewsMixin):
         "_active_cids",
         "_active_set",
         "_live_cids",
+        "_scene_by_room_fallback",
         "_scene_membership",
         "_scene_name_index",
         "_dorm_residents",
@@ -93,6 +93,9 @@ class CheckContext(CharViewsMixin):
         self._active_cids: tuple[int, ...] | None = None
         self._active_set: frozenset[int] | None = None
         self._live_cids: tuple[int, ...] | None = None
+        self._scene_by_room_fallback: Mapping[str, Mapping[str, int]] | None = (
+            None
+        )
         self._scene_membership: Mapping[int, tuple[str, ...]] | None = None
         self._scene_name_index: Mapping[str, tuple[str, ...]] | None = None
         self._dorm_residents: frozenset[int] | None = None
@@ -119,7 +122,7 @@ class CheckContext(CharViewsMixin):
     def global_raw(self, key: str) -> core.JSON:
         """读取 game.data 键，缺失时返回 working 登记的冻结默认值。"""
         val = self.game.data.get(key)
-        return registered_default(key) if val is None else val
+        return working.get(None, key, self.game) if val is None else val
 
     def index_raw(self, key: str) -> core.JSON:
         """读取 GameState.index 派生索引原始值。"""
@@ -142,7 +145,7 @@ class CheckContext(CharViewsMixin):
     def char_raw(self, cid: int, key: str) -> core.JSON:
         """读取角色键，缺失时返回 working 登记的冻结默认值。"""
         val = self.char_stored(cid, key)
-        return registered_default(key) if val is None else val
+        return working.get(str(cid), key, self.game) if val is None else val
 
     def _char_mapping(self, cid: int, key: str) -> Mapping[str, Any]:
         val = self.char_stored(cid, key)
@@ -287,14 +290,13 @@ class CheckContext(CharViewsMixin):
         raw = self.game.index.get(scene_state.BY_ROOM)
         if isinstance(raw, Mapping):
             return cast(Mapping[str, Mapping[str, int]], raw)
-        return self._cache.get_or_build(
-            "scene_by_room_fallback",
-            self.game.characters,
-            lambda: cast(
+        if self._scene_by_room_fallback is None:
+            rebuilt = scene_state.rebuild_state(self.game)
+            self._scene_by_room_fallback = cast(
                 Mapping[str, Mapping[str, int]],
-                scene_state._build_by_room(self.game),
-            ),
-        )
+                rebuilt.index.get(scene_state.BY_ROOM, _EMPTY_MAP),
+            )
+        return self._scene_by_room_fallback
 
     def room_occupants(self, path: str) -> tuple[int, ...]:
         room_map = self.scene_by_room.get(path)

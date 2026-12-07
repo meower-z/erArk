@@ -17,6 +17,7 @@ from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import (
     abilities,
     activity,
+    dirty,
     flags,
     identity,
     modes,
@@ -38,6 +39,7 @@ from Script.Test.Static_Check import (
     get_all_checks,
     get_check_specs,
 )
+from Script.Test.Static_Check.context_views import materialize_live_game
 from tests.fast.base import FastTestCase
 
 RETIRED_IDS = (
@@ -315,3 +317,50 @@ class PureContractAndSeverityTest(FastTestCase):
             futs = [pool.submit(worker, i) for i in range(4)]
             for fut in futs:
                 fut.result()
+
+    def test_body_12_and_32_aggregate_single_warning(self) -> None:
+        """BODY-12 与 BODY-32 多角色命中时均聚合为至多一条 warning。"""
+        clock = game_time.minutes(datetime.datetime(2020, 9, 10, 10, 0))
+        base = build_bulk_game(clock, active_count=3, offstage_count=0)
+        flow: tuple[core.JSON, ...] = (
+            {
+                "source": {"type": 1, "id": 1},
+                "targets": ({"type": 2, "id": 0, "remaining_volume": 10},),
+            },
+        )
+        dirty_bad = kernel_state.frozen_data(
+            {
+                "body_semen": {"1": (20, 1, 5)},
+                "semen_flow": flow,
+            }
+        )
+        base_cloth = cast(
+            Mapping[str, core.JSON], base.characters["1"].data[wardrobe.KEY]
+        )
+        cloth_empty = kernel_state.map_set(
+            base_cloth, "cloth_wear", kernel_state.frozen_data({"1": ()})
+        )
+        g = set_char_key(base, 1, dirty.KEY, dirty_bad)
+        g = set_char_key(g, 1, wardrobe.KEY, cloth_empty)
+        g = set_char_key(g, 2, dirty.KEY, dirty_bad)
+        g = set_char_key(g, 2, wardrobe.KEY, cloth_empty)
+        rep = check_state(g, check_ids=("BODY-12", "BODY-32"))
+        self.assertTrue(rep.ok)
+        self.assertEqual(
+            [w.check_id for w in rep.warnings], ["BODY-12", "BODY-32"]
+        )
+        self.assertEqual(rep.warnings[0].involved_character_ids, [1, 2])
+        self.assertEqual(rep.warnings[1].involved_character_ids, [1, 2])
+
+    def test_materialize_live_game_drops_forgotten_pending(self) -> None:
+        """materialize_live_game 对先写 pending 再 forget 的离场角色应保持已删除。"""
+        clock = game_time.minutes(datetime.datetime(2020, 9, 10, 10, 0))
+        base = build_bulk_game(clock, active_count=2, offstage_count=2)
+        with working.based_on(base):
+            working.put("3", activity.TARGET, 1)
+            working.forget(3)
+            snap = materialize_live_game()
+        self.assertNotIn("3", snap.characters)
+        off = snap.data.get(working.OFFSTAGE)
+        self.assertIsInstance(off, Mapping)
+        self.assertNotIn("3", cast(Mapping[str, object], off))

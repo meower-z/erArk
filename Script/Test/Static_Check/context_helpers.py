@@ -39,10 +39,7 @@ from .context_views import (
     decode_behavior,
     decode_cloth_view,
     decode_dirty_view,
-    decode_growth_view,
     decode_h_state_view,
-    decode_hypnosis_view,
-    decode_pregnancy_view,
     decode_second_behaviors,
 )
 
@@ -311,7 +308,7 @@ class CharViewsMixin:
     def hypnosis_view(self: Any, cid: int) -> game_type.HYPNOSIS:
         raw = self.hypnosis_raw(cid)
         return self._cache.get_or_build(
-            "hypnosis_view", raw, lambda: decode_hypnosis_view(raw)
+            "hypnosis_view", raw, lambda: hypnosis.view(cid, self.game)
         )
 
     def pregnancy_raw(self: Any, cid: int) -> Mapping[str, core.JSON]:
@@ -320,7 +317,7 @@ class CharViewsMixin:
     def pregnancy_view(self: Any, cid: int) -> game_type.PREGNANCY:
         raw = self.pregnancy_raw(cid)
         return self._cache.get_or_build(
-            "pregnancy_view", raw, lambda: decode_pregnancy_view(raw)
+            "pregnancy_view", raw, lambda: pregnancy.of(cid, self.game)
         )
 
     def growth_raw(self: Any, cid: int) -> core.JSON:
@@ -331,7 +328,7 @@ class CharViewsMixin:
         if raw is None:
             return None
         return self._cache.get_or_build(
-            "growth_view", raw, lambda: decode_growth_view(raw)
+            "growth_view", raw, lambda: growth.of(cid, self.game)
         )
 
     def favorability_raw(self: Any, cid: int) -> Mapping[str, Any]:
@@ -388,13 +385,7 @@ class CharViewsMixin:
         return self._char_mapping(0, player_ability.KEY)
 
     def player_ability_get(self: Any, name: str) -> Any:
-        raw = self.player_ability_raw()
-        val = raw.get(name, player_ability._DEFAULTS[name])
-        return (
-            list(val)
-            if name == "air_hypnosis_position" and isinstance(val, tuple)
-            else val
-        )
+        return player_ability.get(0, cast(Any, name), self.game)
 
     def player_collection_raw(self: Any) -> Mapping[str, Any]:
         return self._char_mapping(0, player_collection.KEY)
