@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import tomllib
 
+from Script.Core import game_path_config
 from Script.Modules.plugins.registry import (
     REGISTRY,
     SLOT_RANK,
@@ -27,8 +28,14 @@ from Script.Modules.plugins.registry import (
 MANIFEST_FILENAME = "plugin.toml"
 """ 单个插件子目录中的声明式清单文件名 """
 
-DEFAULT_PLUGINS_DIR = Path(__file__).resolve().parents[3] / "plugins"
-""" 仓库默认顶层插件目录路径 """
+DEFAULT_PLUGINS_DIRNAME = "plugins"
+""" 位于游戏根目录下的默认顶层插件目录名 """
+
+
+def default_plugins_dir() -> Path:
+    """按游戏根目录（兼容源码与打包环境）返回默认顶层插件目录路径。"""
+    return Path(game_path_config.game_path) / DEFAULT_PLUGINS_DIRNAME
+
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
 _CRATE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -137,13 +144,11 @@ def _require_str(
     table: Mapping[str, object],
     key: str,
     source: Path,
-    *,
-    allow_empty: bool = False,
 ) -> str:
     value = table.get(key)
     if not isinstance(value, str):
         raise PluginManifestError(f"{source}: 字段 {key} 必须为字符串")
-    if value != value.strip() or (not allow_empty and not value):
+    if not value or value != value.strip():
         raise PluginManifestError(
             f"{source}: 字段 {key} 必须为不含首尾空白的非空字符串"
         )
@@ -325,90 +330,162 @@ def _scan_manifest_files(root: Path) -> list[Path]:
 
 
 def _sort_by_dependencies(
-    manifests: Mapping[str, PluginManifest],
+    manifests: Mapping[str, PluginManifest], *, strict: bool
 ) -> tuple[PluginManifest, ...]:
-    in_degree: dict[str, int] = {pid: 0 for pid in manifests}
-    dependents: dict[str, list[str]] = {pid: [] for pid in manifests}
-    for pid, manifest in manifests.items():
+    active: dict[str, PluginManifest] = dict(manifests)
+    if strict:
+        for pid, manifest in active.items():
+            for dep in manifest.dependencies:
+                if dep not in active:
+                    raise PluginManifestError(
+                        f"插件 {pid!r} 依赖的插件 {dep!r} 未在插件目录中发现"
+                    )
+    else:
+        while True:
+            drop = [
+                pid
+                for pid, m in active.items()
+                if any(dep not in active for dep in m.dependencies)
+            ]
+            if not drop:
+                break
+            for pid in drop:
+                del active[pid]
+
+    in_degree: dict[str, int] = {
+        pid: len(m.dependencies) for pid, m in active.items()
+    }
+    dependents: dict[str, list[str]] = {pid: [] for pid in active}
+    for pid, manifest in active.items():
         for dep in manifest.dependencies:
-            if dep not in manifests:
-                raise PluginManifestError(
-                    f"插件 {pid!r} 依赖的插件 {dep!r} 未在插件目录中发现"
-                )
             dependents[dep].append(pid)
-            in_degree[pid] += 1
 
     ready = [pid for pid, deg in in_degree.items() if deg == 0]
     heapq.heapify(ready)
     ordered: list[PluginManifest] = []
     while ready:
         pid = heapq.heappop(ready)
-        ordered.append(manifests[pid])
+        ordered.append(active[pid])
         for child in dependents[pid]:
             in_degree[child] -= 1
             if in_degree[child] == 0:
                 heapq.heappush(ready, child)
 
-    if len(ordered) != len(manifests):
+    if strict and len(ordered) != len(active):
         cycle_nodes = sorted(pid for pid, deg in in_degree.items() if deg > 0)
         raise PluginManifestError(f"插件依赖存在环路: {', '.join(cycle_nodes)}")
     return tuple(ordered)
 
 
+def _collect_manifests(
+    root: Path, *, strict: bool
+) -> dict[str, PluginManifest]:
+    by_id: dict[str, PluginManifest] = {}
+    conflicted: set[str] = set()
+    for manifest_file in _scan_manifest_files(root):
+        try:
+            manifest = load_manifest(manifest_file)
+        except PluginManifestError:
+            if strict:
+                raise
+            continue
+        if manifest.id in conflicted:
+            continue
+        existing = by_id.get(manifest.id)
+        if existing is not None:
+            if strict:
+                raise PluginManifestError(
+                    f"重复插件 id {manifest.id!r}: "
+                    f"{existing.root} 与 {manifest.root}"
+                )
+            del by_id[manifest.id]
+            conflicted.add(manifest.id)
+            continue
+        by_id[manifest.id] = manifest
+    return by_id
+
+
 def discover_plugins(
-    root: Path | str = DEFAULT_PLUGINS_DIR,
+    root: Path | str | None = None,
     *,
     validate_deps: bool = True,
 ) -> tuple[PluginManifest, ...]:
     """
     递归扫描插件根目录下的全部 plugin.toml，校验唯一性与依赖关系并返回有序清单。
     Keyword arguments:
-    root -- 待扫描的顶层插件目录路径，默认指向仓库根目录下的 plugins/
+    root -- 待扫描的顶层插件目录路径，缺省指向游戏根目录下的 plugins/
     validate_deps -- 为真时校验依赖完整性与无环性并按依赖拓扑序返回
     Return arguments:
     tuple[PluginManifest, ...] -- 发现并校验通过的插件清单元组
     """
-    base = Path(root)
+    base = default_plugins_dir() if root is None else Path(root)
     if not base.is_dir():
         return ()
-
-    by_id: dict[str, PluginManifest] = {}
-    for manifest_file in _scan_manifest_files(base):
-        manifest = load_manifest(manifest_file)
-        existing = by_id.get(manifest.id)
-        if existing is not None:
-            raise PluginManifestError(
-                f"重复插件 id {manifest.id!r}: "
-                f"{existing.root} 与 {manifest.root}"
-            )
-        by_id[manifest.id] = manifest
-
+    by_id = _collect_manifests(base, strict=True)
     if validate_deps:
-        return _sort_by_dependencies(by_id)
+        return _sort_by_dependencies(by_id, strict=True)
     return tuple(by_id[pid] for pid in sorted(by_id))
 
 
 def register_discovered_plugins(
-    root: Path | str = DEFAULT_PLUGINS_DIR,
+    root: Path | str | None = None,
     registry: PluginRegistry = REGISTRY,
+    *,
+    strict: bool = True,
 ) -> tuple[OptionalPluginSpec, ...]:
     """
-    从插件目录发现声明了 [python.optional] 的插件并幂等登记到注册表，零实现导入。
+    从插件目录发现声明了 [python.optional] 的插件并原子登记到注册表，零实现导入。
     Keyword arguments:
-    root -- 待扫描的顶层插件目录路径
+    root -- 待扫描的顶层插件目录路径，缺省指向游戏根目录下的 plugins/
     registry -- 目标可选插件注册表，默认使用全局 REGISTRY
+    strict -- 为真时遇任何非法清单或冲突抛出 PluginManifestError，否则跳过坏项
     Return arguments:
     tuple[OptionalPluginSpec, ...] -- 本次发现并存在于注册表的可选插件清单元组
     """
-    registered: list[OptionalPluginSpec] = []
-    for manifest in discover_plugins(root):
+    base = default_plugins_dir() if root is None else Path(root)
+    if not base.is_dir():
+        return ()
+    by_id = _collect_manifests(base, strict=strict)
+    manifests = _sort_by_dependencies(by_id, strict=strict)
+    claimed_modules: dict[str, str] = {
+        mod: spec.plugin_id for spec in registry.specs() for mod in spec.modules
+    }
+    to_register: list[OptionalPluginSpec] = []
+    result: list[OptionalPluginSpec] = []
+    for manifest in manifests:
         spec = manifest.to_optional_spec()
         if spec is None:
             continue
         existing = registry.get(spec.plugin_id)
-        if existing is None:
-            registry.register(spec)
-            registered.append(spec)
-        else:
-            registered.append(existing)
-    return tuple(registered)
+        if existing is not None:
+            if existing != spec:
+                if strict:
+                    raise PluginManifestError(
+                        f"发现的插件 id {spec.plugin_id!r} 与已登记清单冲突"
+                    )
+                continue
+            result.append(existing)
+            continue
+        overlap = next(
+            (
+                (mod, claimed_modules[mod])
+                for mod in spec.modules
+                if mod in claimed_modules
+            ),
+            None,
+        )
+        if overlap is not None:
+            if strict:
+                raise PluginManifestError(
+                    f"插件 {spec.plugin_id!r} 的模块 {overlap[0]!r} "
+                    f"已被插件 {overlap[1]!r} 声明"
+                )
+            continue
+        for mod in spec.modules:
+            claimed_modules[mod] = spec.plugin_id
+        to_register.append(spec)
+        result.append(spec)
+
+    for spec in to_register:
+        registry.register(spec)
+    return tuple(result)

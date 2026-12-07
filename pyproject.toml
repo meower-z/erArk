@@ -3,7 +3,7 @@
 [tool.black]
 line-length = 80
 # 只格式化根目录与下列顶层目录里的 .py；其他顶层目录（例如本机另放的仓库）不碰，新增含代码的顶层目录时加进来
-include = '^/((mod|profiling|Script|tests|tools)/.*)?[^/]+\.pyi?$'
+include = '^/((mod|plugins|profiling|Script|tests|tools)/.*)?[^/]+\.pyi?$'
 # config_def.py 由 buildconfig.py 生成
 force-exclude = '^/Script/Config/config_def\.py$'
 

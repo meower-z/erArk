@@ -43,7 +43,7 @@ def register_builtins() -> None:
     for spec in BUILTIN_SPECS:
         if REGISTRY.get(spec.plugin_id) is None:
             register(spec)
-    register_discovered_plugins()
+    register_discovered_plugins(strict=False)
 
 
 register_builtins()

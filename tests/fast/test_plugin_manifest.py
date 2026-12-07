@@ -10,15 +10,18 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 import tempfile
+from unittest import mock
 
+from Script.Core import game_path_config
 from Script.Modules.plugins import (
-    DEFAULT_PLUGINS_DIR,
     MANIFEST_FILENAME,
     OptionalPluginConfig,
+    OptionalPluginSpec,
     PluginManifestError,
     PluginRegistry,
     PythonComponent,
     RustComponent,
+    default_plugins_dir,
     discover_plugins,
     load_manifest,
     register_discovered_plugins,
@@ -269,7 +272,67 @@ class PluginManifestTest(FastTestCase):
             self.assertIsNotNone(reg.get("opt_demo"))
             self.assertNotIn(fake_mod, sys.modules)
 
-    def test_default_plugins_dir_exists_and_discovers_cleanly(self) -> None:
-        """验证仓库默认顶层 plugins/ 目录存在且可正常扫描。"""
-        self.assertTrue(DEFAULT_PLUGINS_DIR.is_dir())
-        discover_plugins(DEFAULT_PLUGINS_DIR)
+    def test_register_atomic_on_id_and_module_conflicts(self) -> None:
+        """验证严格模式下 id 冲突或模块重叠原子拒绝且不遗留部分登记状态。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_manifest(
+                root / "good_a",
+                'id = "good_a"\nversion = "0.1.0"\ndisplay_name = "A"\n'
+                '[python]\npackage = "p.a"\n[python.optional]\n'
+                'modules = ["p.a.plugin"]\n',
+            )
+            _write_manifest(
+                root / "overlap_b",
+                'id = "overlap_b"\nversion = "0.1.0"\ndisplay_name = "B"\n'
+                '[python]\npackage = "p.b"\n[python.optional]\n'
+                'modules = ["p.a.plugin"]\n',
+            )
+            reg = PluginRegistry()
+            with self.assertRaises(PluginManifestError):
+                register_discovered_plugins(root, reg, strict=True)
+            self.assertEqual(reg.specs(), ())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_manifest(
+                root / "clash",
+                'id = "existing_id"\nversion = "0.1.0"\ndisplay_name = "新"\n'
+                '[python]\npackage = "p.new"\n[python.optional]\n'
+                'modules = ["p.new.plugin"]\n',
+            )
+            reg = PluginRegistry()
+            reg.register(
+                OptionalPluginSpec(
+                    plugin_id="existing_id",
+                    display_name="旧",
+                    modules=("p.old.plugin",),
+                )
+            )
+            with self.assertRaises(PluginManifestError):
+                register_discovered_plugins(root, reg, strict=True)
+            self.assertEqual(len(reg.specs()), 1)
+
+    def test_tolerant_registration_skips_broken_manifests(self) -> None:
+        """验证容错模式跳过损坏清单但仍登记目录中的合法可选插件。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_manifest(root / "broken", "not valid toml = [")
+            _write_manifest(
+                root / "healthy",
+                'id = "healthy"\nversion = "0.1.0"\ndisplay_name = "健康"\n'
+                '[python]\npackage = "p.ok"\n[python.optional]\n'
+                'modules = ["p.ok.plugin"]\n',
+            )
+            reg = PluginRegistry()
+            registered = register_discovered_plugins(root, reg, strict=False)
+            self.assertEqual([s.plugin_id for s in registered], ["healthy"])
+            self.assertIsNotNone(reg.get("healthy"))
+
+    def test_default_plugins_dir_tracks_game_path_config(self) -> None:
+        """验证默认插件目录跟随 game_path_config.game_path（兼容打包环境）。"""
+        self.assertTrue(default_plugins_dir().is_dir())
+        discover_plugins()
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(game_path_config, "game_path", tmp):
+                self.assertEqual(default_plugins_dir(), Path(tmp) / "plugins")
