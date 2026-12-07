@@ -7,9 +7,7 @@ from collections.abc import Callable
 from fractions import Fraction
 from unittest import mock
 
-from immutables import Map
-
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules.domains import (
     abilities,
     body_manage,
@@ -162,20 +160,20 @@ class MapOperandReplayTest(FastTestCase):
             self.assertNotIn("plugin.transient_map", loaded.data)
             self.assertNotIn("plugin.formerly_persisted", loaded.data)
             rebuilt = loaded.index["plugin.formerly_persisted"]
-            self.assertIs(type(rebuilt), Map)
-            assert isinstance(rebuilt, Map)
+            self.assertIs(type(rebuilt), kernel_state_mod.PersistentMap)
+            assert kernel_state_mod.is_persistent_map(rebuilt)
             self.assertEqual(dict(rebuilt), {"rebuilt": 1})
             kept = loaded.data["plugin.kept_map"]
-            self.assertIs(type(kept), Map)
-            assert isinstance(kept, Map)
+            self.assertIs(type(kept), kernel_state_mod.PersistentMap)
+            assert kernel_state_mod.is_persistent_map(kept)
             self.assertEqual(dict(kept), {"keep": 7})
 
             absent_doc = json.loads(json.dumps(saved_doc))
             absent_doc["data"].pop("plugin.formerly_persisted")
             decoded_absent = kernel_state.decode(absent_doc, tagged=True)
             rebuilt_absent = decoded_absent.index["plugin.formerly_persisted"]
-            self.assertIs(type(rebuilt_absent), Map)
-            assert isinstance(rebuilt_absent, Map)
+            self.assertIs(type(rebuilt_absent), kernel_state_mod.PersistentMap)
+            assert kernel_state_mod.is_persistent_map(rebuilt_absent)
             self.assertEqual(dict(rebuilt_absent), {"rebuilt": 1})
 
     def test_v33_upgrade_to_future_version_keeps_uniform_maps(self) -> None:
@@ -233,14 +231,15 @@ class MapOperandReplayTest(FastTestCase):
                 loaded.characters["0"].action,
                 saved_state.characters["0"].action,
             )
+            pm_cls = kernel_state_mod.PersistentMap
             self.assertIs(
-                type(loaded.characters["0"].data["custom.char_map"]), Map
+                type(loaded.characters["0"].data["custom.char_map"]), pm_cls
             )
             got_global = loaded.data["custom.global_map"]
-            self.assertIs(type(got_global), Map)
-            assert isinstance(got_global, Map)
-            self.assertIs(type(got_global["nested"]), Map)
-            self.assertIs(type(loaded.data["custom.plain"]), Map)
+            self.assertIs(type(got_global), pm_cls)
+            assert kernel_state_mod.is_persistent_map(got_global)
+            self.assertIs(type(got_global["nested"]), pm_cls)
+            self.assertIs(type(loaded.data["custom.plain"]), pm_cls)
 
             v30_doc = json.loads(json.dumps(v33_doc))
             v30_doc["version"] = 30

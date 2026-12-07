@@ -138,8 +138,10 @@ class PersistentStateSemanticsTest(KernelTestCase):
         """角色表、全局数据与角色数据均为 immutables.Map 且拒绝原地赋值"""
         state = _build_world(5, n_keys=6, n_global=6)
         self.assertIsInstance(state.characters, Map)
-        self.assertIsInstance(state.data, Map)
-        self.assertIsInstance(state.characters["0"].data, Map)
+        self.assertTrue(kernel_state.is_persistent_map(state.data))
+        self.assertTrue(
+            kernel_state.is_persistent_map(state.characters["0"].data)
+        )
         for mapping in (
             state.characters,
             state.data,
@@ -256,20 +258,20 @@ class PersistentStateSemanticsTest(KernelTestCase):
         )
         reconciled = working.reconcile(non_empty)
         active_talent = core.value(reconciled, "0", abilities.TALENT)
-        self.assertIs(type(active_talent), Map)
-        assert isinstance(active_talent, Map)
+        self.assertIs(type(active_talent), kernel_state.PersistentMap)
+        assert kernel_state.is_persistent_map(active_talent)
         self.assertEqual(dict(active_talent), {"5": 2})
         self.assertEqual(core.value(reconciled, "0", "note"), "moved")
         offstage = core.value(reconciled, None, working.OFFSTAGE)
-        self.assertIs(type(offstage), Map)
-        assert isinstance(offstage, Map)
+        self.assertIs(type(offstage), kernel_state.PersistentMap)
+        assert kernel_state.is_persistent_map(offstage)
         self.assertEqual(set(offstage), {"7"})
         entry = offstage["7"]
-        self.assertIs(type(entry), Map)
-        assert isinstance(entry, Map)
+        self.assertIs(type(entry), kernel_state.PersistentMap)
+        assert kernel_state.is_persistent_map(entry)
         parked_status = entry[status.KEY]
-        self.assertIs(type(parked_status), Map)
-        assert isinstance(parked_status, Map)
+        self.assertIs(type(parked_status), kernel_state.PersistentMap)
+        assert kernel_state.is_persistent_map(parked_status)
         self.assertEqual((dict(parked_status), entry["k"]), ({"0": 3}, 1))
 
         duplicate = replace(
@@ -288,7 +290,8 @@ class PersistentStateSemanticsTest(KernelTestCase):
         )
         reconciled_empty = working.reconcile(empty_proxy)
         self.assertIs(
-            type(core.value(reconciled_empty, None, working.OFFSTAGE)), Map
+            type(core.value(reconciled_empty, None, working.OFFSTAGE)),
+            kernel_state.PersistentMap,
         )
 
 
@@ -380,14 +383,16 @@ class StepCommitScalingTest(KernelTestCase):
             t0 = time.process_time()
             for i in range(rounds):
                 inner = kernel_state.MapBatch(
-                    base_map["0"] if isinstance(base_map["0"], Map) else {}
+                    base_map["0"]
+                    if kernel_state.is_persistent_map(base_map["0"])
+                    else {}
                 )
                 inner["f0"] = i + 1
                 outer = kernel_state.MapBatch(base_map)
                 outer["0"] = inner.finish()
                 updated = core.with_value(state, None, "idx", outer.finish())
                 stored = core.value(updated, None, "idx")
-                assert isinstance(stored, Map)
+                assert kernel_state.is_persistent_map(stored)
                 assert stored["1"] is base_map["1"]
             return time.process_time() - t0
 

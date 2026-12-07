@@ -68,7 +68,11 @@ class DomainLocalOpsTest(FastTestCase):
         relations.set_favor(1, 2, 35)
         self.assertEqual(relations.favor(1, 2), 35)
         self.assertEqual(relations.favor(1, 0), 0)
-        self.assertIsInstance(working.get("1", relations.favorability.key), Map)
+        self.assertTrue(
+            kernel_state.is_persistent_map(
+                working.get("1", relations.favorability.key)
+            )
+        )
 
         self.assertEqual(relations.add_favor(1, 2, 99990, cap=100000), 100000)
         self.assertEqual(relations.favor(1, 2), 100000)
@@ -101,7 +105,7 @@ class DomainLocalOpsTest(FastTestCase):
         library.set_holder(first_book, 5)
         library.set_holder(second_book, 0)
         stored = cast(Mapping[str, int], working.get(None, library.HOLDERS))
-        self.assertIsInstance(stored, Map)
+        self.assertTrue(kernel_state.is_persistent_map(stored))
         self.assertEqual(
             dict(stored), {str(first_book): 5, str(second_book): 0}
         )
@@ -168,8 +172,12 @@ class DomainLocalOpsTest(FastTestCase):
         """history.trigger / trigger_today 产出持久化 Map 且重复触发跳过写入"""
         history.trigger("ev_a")
         history.trigger_today("ev_a")
-        self.assertIsInstance(working.get(None, history.TRIGGERED), Map)
-        self.assertIsInstance(working.get(None, history.TODAY), Map)
+        self.assertTrue(
+            kernel_state.is_persistent_map(working.get(None, history.TRIGGERED))
+        )
+        self.assertTrue(
+            kernel_state.is_persistent_map(working.get(None, history.TODAY))
+        )
         with mock.patch.object(working, "put", wraps=working.put) as put:
             history.trigger("ev_a")
             history.trigger_today("ev_a")
@@ -200,7 +208,9 @@ class DomainLocalOpsTest(FastTestCase):
             maintenance.REPAIRS,
             maintenance.SETTING,
         ):
-            self.assertIsInstance(working.get(None, key), Map)
+            self.assertTrue(
+                kernel_state.is_persistent_map(working.get(None, key))
+            )
 
         with mock.patch.object(working, "put", wraps=working.put) as put:
             maintenance.set_damage("区域A", 2)
@@ -228,9 +238,9 @@ class DomainLocalOpsTest(FastTestCase):
         before = cast(
             Mapping[str, Mapping[str, object]], working.get(None, kitchen.KEY)
         )
-        self.assertIsInstance(before, Map)
-        self.assertIsInstance(before["1"], Map)
-        self.assertIsInstance(before["2"], Map)
+        self.assertTrue(kernel_state.is_persistent_map(before))
+        self.assertTrue(kernel_state.is_persistent_map(before["1"]))
+        self.assertTrue(kernel_state.is_persistent_map(before["2"]))
 
         third = _make_food("甲餐二号", 1)
         kitchen.stock("1", third)
@@ -252,7 +262,7 @@ class DomainLocalOpsTest(FastTestCase):
         empty_shelf = cast(
             Mapping[str, Mapping[str, object]], working.get(None, kitchen.KEY)
         )
-        self.assertIsInstance(empty_shelf["1"], Map)
+        self.assertTrue(kernel_state.is_persistent_map(empty_shelf["1"]))
         self.assertEqual(empty_shelf["1"], Map())
         self.assertIs(empty_shelf["2"], before["2"])
 
@@ -271,10 +281,10 @@ class DomainLocalOpsTest(FastTestCase):
             Mapping[str, Mapping[str, Mapping[str, int]]],
             working.get(None, economy.SHELVES),
         )
-        self.assertIsInstance(before, Map)
-        self.assertIsInstance(before["1"], Map)
-        self.assertIsInstance(before["1"][recipe_b], Map)
-        self.assertIsInstance(before[economy.STALL], Map)
+        self.assertTrue(kernel_state.is_persistent_map(before))
+        self.assertTrue(kernel_state.is_persistent_map(before["1"]))
+        self.assertTrue(kernel_state.is_persistent_map(before["1"][recipe_b]))
+        self.assertTrue(kernel_state.is_persistent_map(before[economy.STALL]))
 
         taken = economy.take(1, recipe_a, uid_a)
         assert taken is not None
@@ -286,7 +296,7 @@ class DomainLocalOpsTest(FastTestCase):
         )
         self.assertIs(after[economy.STALL], before[economy.STALL])
         self.assertIs(after["1"][recipe_b], before["1"][recipe_b])
-        self.assertIsInstance(after["1"][recipe_a], Map)
+        self.assertTrue(kernel_state.is_persistent_map(after["1"][recipe_a]))
         self.assertEqual(after["1"][recipe_a], Map())
 
         with mock.patch.object(working, "put", wraps=working.put) as put:

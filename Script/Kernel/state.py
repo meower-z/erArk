@@ -12,15 +12,32 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum, StrEnum
 from fractions import Fraction
-from typing import Any
+from typing import Any, TypeGuard, cast
 
 from immutables import Map, MapMutation
+
+from Script.Kernel._native import load_native
 
 type _Scalar = None | bool | int | float | Fraction | str
 type JSON = _Scalar | tuple[JSON, ...] | Mapping[str, JSON]
 type Data = Mapping[str, JSON]
 type StateData = Map[str, JSON]
 type Characters = Map[str, Character]
+
+_rust = load_native()
+_RUST_MAP: type[Any] | None = None if _rust is None else _rust.PersistentMap
+PersistentMap: type[Any] = Map if _RUST_MAP is None else _RUST_MAP
+""" 内核当前生效的持久化映射实现（加载 Rust 扩展时为 _erark_rust.PersistentMap，否则为 immutables.Map） """
+PERSISTENT_MAP_TYPES: tuple[type[Any], ...] = (
+    (Map,) if _RUST_MAP is None else (_RUST_MAP, Map)
+)
+""" 内核识别为不可变持久化映射的类型元组 """
+
+
+def is_persistent_map(value: object) -> TypeGuard[Map[str, Any]]:
+    """判断给定对象是否为内核持久化映射实例（Rust PersistentMap 或 immutables.Map）"""
+    kind = type(value)
+    return kind is Map or (_RUST_MAP is not None and kind is _RUST_MAP)
 
 
 class _DeleteSentinel:
@@ -60,6 +77,8 @@ class _MapRef(weakref.ref[Map[Any, Any]]):
 
 
 def _mark_verified(mapping: StateData) -> StateData:
+    if _RUST_MAP is not None and type(mapping) is _RUST_MAP:
+        return mapping
     ident = id(mapping)
     ref = _VERIFIED_MAPS.get(ident)
     if ref is None or ref() is not mapping:
@@ -68,6 +87,8 @@ def _mark_verified(mapping: StateData) -> StateData:
 
 
 def _is_verified_map(value: object) -> bool:
+    if _RUST_MAP is not None and type(value) is _RUST_MAP:
+        return True
     if type(value) is not Map:
         return False
     ref = _VERIFIED_MAPS.get(id(value))
@@ -75,10 +96,16 @@ def _is_verified_map(value: object) -> bool:
 
 
 def _inherit_verified(base: StateData, updated: StateData) -> StateData:
+    if _RUST_MAP is not None and type(updated) is _RUST_MAP:
+        return updated
     return _mark_verified(updated) if _is_verified_map(base) else updated
 
 
-EMPTY_DATA: StateData = _mark_verified(Map())
+EMPTY_DATA: StateData = (
+    cast(StateData, _RUST_MAP())
+    if _RUST_MAP is not None
+    else _mark_verified(Map())
+)
 """ 空持久化数据表 """
 EMPTY_CHARACTERS: Characters = Map()
 """ 空持久化角色表 """
@@ -205,28 +232,25 @@ def frozen(value: JSON) -> JSON:
     kind = type(value)
     if kind in _ATOMS:
         return value
-    if kind is Map:
-        raw_map: Any = value
-        ref = _VERIFIED_MAPS.get(id(raw_map))
-        if ref is not None and ref() is raw_map:
-            return raw_map
-        return frozen_data(raw_map)
-    if kind is dict:
-        raw_dict: Any = value
-        return frozen_data(raw_dict)
+    if _RUST_MAP is not None:
+        if kind is _RUST_MAP:
+            return value
+        if kind is dict or kind is Map:
+            return cast(JSON, _RUST_MAP(value))
+    elif kind is Map or kind is dict:
+        return frozen_data(cast(Mapping[str, JSON], value))
     if kind is tuple:
         raw_tuple: Any = value
-        for item in raw_tuple:
-            if type(item) not in _ATOMS:
-                out = tuple(frozen(x) for x in raw_tuple)
-                for a, b in zip(out, raw_tuple, strict=True):
-                    if a is not b:
-                        return out
-                return raw_tuple
-        return raw_tuple
+        if all(type(item) in _ATOMS for item in raw_tuple):
+            return raw_tuple
+        out = tuple(frozen(x) for x in raw_tuple)
+        return (
+            out
+            if any(a is not b for a, b in zip(out, raw_tuple, strict=True))
+            else raw_tuple
+        )
     if kind is list:
-        raw_list: Any = value
-        return tuple(frozen(item) for item in raw_list)
+        return tuple(frozen(item) for item in cast(list[JSON], value))
     if isinstance(value, Mapping):
         return frozen_data(value)
     if isinstance(value, tuple | list):
@@ -242,6 +266,8 @@ def frozen(value: JSON) -> JSON:
 def frozen_data(data: Mapping[str, JSON]) -> StateData:
     """将键为字符串的映射递归冻结为已校验持久化 Map；空映射返回 EMPTY_DATA，已校验持久化 Map O(1) 原样沿用"""
     kind = type(data)
+    if _RUST_MAP is not None:
+        return cast(StateData, data if kind is _RUST_MAP else _RUST_MAP(data))
     if kind is Map:
         raw: Any = data
         ref = _VERIFIED_MAPS.get(id(raw))
@@ -254,22 +280,17 @@ def frozen_data(data: Mapping[str, JSON]) -> StateData:
             fixed_key = key if type(key) is str else _frozen_key(key)
             fixed = item if type(item) in _ATOMS else frozen(item)
             if fixed_key is not key or fixed is not item:
-                if mut is None:
-                    mut = raw.mutate()
+                mut = raw.mutate() if mut is None else mut
                 if fixed_key is not key:
                     del mut[key]
                 mut[fixed_key] = fixed
         return _mark_verified(raw if mut is None else mut.finish())
     if not data:
         return EMPTY_DATA
-    if kind is dict:
-        all_atoms = True
-        for key, item in data.items():
-            if type(key) is not str or type(item) not in _ATOMS:
-                all_atoms = False
-                break
-        if all_atoms:
-            return _mark_verified(Map(data))
+    if kind is dict and all(
+        type(k) is str and type(v) in _ATOMS for k, v in data.items()
+    ):
+        return _mark_verified(Map(data))
     mut = EMPTY_DATA.mutate()
     for key, item in data.items():
         mut[key if type(key) is str else _frozen_key(key)] = (
@@ -281,6 +302,8 @@ def frozen_data(data: Mapping[str, JSON]) -> StateData:
 def map_set(base: Mapping[str, JSON], key: str, value: JSON) -> StateData:
     """返回更新持久化映射单键后的已校验 StateData"""
     verified = frozen_data(base)
+    if _RUST_MAP is not None:
+        return verified.set(key, value)
     return _mark_verified(verified.set(_frozen_key(key), frozen(value)))
 
 
@@ -320,6 +343,9 @@ class MapBatch:
         return self._current().get(key, default)
 
     def __setitem__(self, key: str, value: JSON) -> None:
+        if _RUST_MAP is not None:
+            self._writable()[key] = value
+            return
         self._writable()[_frozen_key(key)] = frozen(value)
 
     def pop(self, key: str, default: JSON = None) -> JSON:
@@ -421,11 +447,13 @@ def apply_map_updates(
     current: JSON, updates: MapUpdate
 ) -> tuple[StateData, tuple[str, ...], bool]:
     """以 O(k log M) 对持久化映射做一层子键局部更新，返回 (新映射, 改动子键, 是否变更)"""
+    if _rust is not None:
+        return cast(
+            tuple[StateData, tuple[str, ...], bool],
+            _rust.apply_map_updates(current, updates, DELETE),
+        )
     was_map = type(current) is Map
-    if isinstance(current, Mapping):
-        base = frozen_data(current)
-    else:
-        base = EMPTY_DATA
+    base = frozen_data(current) if isinstance(current, Mapping) else EMPTY_DATA
     if not updates:
         return base, (), False
     mut: MapMutation[str, JSON] | None = None
@@ -433,24 +461,22 @@ def apply_map_updates(
     for raw_sub, val in updates.items():
         sub = _frozen_key(raw_sub)
         if isinstance(val, _DeleteSentinel):
-            view: StateData | MapMutation[str, JSON] = (
-                mut if mut is not None else base
-            )
-            if sub in view:
-                if mut is None:
-                    mut = base.mutate()
+            if sub in (mut if mut is not None else base):
+                mut = base.mutate() if mut is None else mut
                 del mut[sub]
                 touched.append(sub)
         else:
             item = frozen(val)
-            if mut is None:
-                mut = base.mutate()
+            mut = base.mutate() if mut is None else mut
             mut[sub] = item
             touched.append(sub)
     if was_map and mut is None:
         return base, (), False
-    updated = base if mut is None else _mark_verified(mut.finish())
-    return updated, tuple(touched), True
+    return (
+        base if mut is None else _mark_verified(mut.finish()),
+        tuple(touched),
+        True,
+    )
 
 
 def with_map_updates(

@@ -15,11 +15,9 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, cast
 
-from immutables import Map
-
 from Script.Config import game_config
 from Script.Core import game_type
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import counts, identity
 from Script.Modules.gameplay_resolution import readonly, working
 from Script.Modules.save_load import reset
@@ -34,7 +32,7 @@ _FIELD_SET = frozenset(FIELDS)
 """ 允许写入的 CLOTH 属性名集合 """
 _ATOMS = frozenset((int, bool, float, str, type(None)))
 """ 编解码时原样交回的值的类型 """
-_MAPS = frozenset((dict, MappingProxyType, Map))
+_MAPS = frozenset((dict, MappingProxyType, *kernel_state.PERSISTENT_MAP_TYPES))
 """ 解码与比对时不用再查 Mapping 的映射类型 """
 
 
@@ -42,7 +40,7 @@ def _encoded(value: Any) -> core.JSON:
     kind = type(value)
     if kind in _ATOMS:
         return cast(core.JSON, value)
-    if kind is dict or kind is MappingProxyType or kind is Map:
+    if kind in _MAPS:
         return {
             str(k): v if type(v) in _ATOMS else _encoded(v)
             for k, v in value.items()
@@ -75,7 +73,7 @@ def _encoded_frozen(value: Any) -> core.JSON:
         return tuple(
             x if type(x) in _ATOMS else _encoded_frozen(x) for x in value
         )
-    if kind is dict or kind is MappingProxyType or kind is Map:
+    if kind in _MAPS:
         return MappingProxyType(
             {
                 str(k): v if type(v) in _ATOMS else _encoded_frozen(v)
@@ -109,7 +107,7 @@ def _same(a: object, b: object) -> bool:
         return len(sa) == len(sb) and all(
             _same(x, y) for x, y in zip(sa, sb, strict=True)
         )
-    if ka is Map or kb is Map:
+    if kernel_state.is_persistent_map(a) or kernel_state.is_persistent_map(b):
         return working.same(a, b)
     if (ka in _MAPS or isinstance(a, Mapping)) and (
         kb in _MAPS or isinstance(b, Mapping)

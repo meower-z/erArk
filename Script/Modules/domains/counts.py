@@ -9,8 +9,6 @@ body.status（status）、inventory.items（inventory）与 body.manage（body_m
 from collections.abc import Iterator, Mapping
 from typing import Any, cast
 
-from immutables import Map
-
 from Script.Core.num import Num
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.gameplay_resolution import working
@@ -156,7 +154,7 @@ def stored(table: Mapping[int, Num]) -> core.StateData:
     Return arguments:
     core.StateData -- id的字符串到数值的已校验持久化映射
     """
-    if isinstance(table, Table) and type(table._raw) is Map:
+    if isinstance(table, Table) and kernel_state.is_persistent_map(table._raw):
         return kernel_state.frozen_data(
             cast(Mapping[str, core.JSON], table._raw)
         )

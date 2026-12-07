@@ -276,14 +276,18 @@ class KernelSubMapTrackingTest(KernelTestCase):
 
         core.step()
         core.step()
-        self.assertIsInstance(core.value(core.state(), None, key), Map)
+        self.assertTrue(
+            kernel_state.is_persistent_map(core.value(core.state(), None, key))
+        )
 
         core.step()
         core.step()
         evals.clear()
         core.step()
         self.assertEqual(fired, ["sub", "sub"])
-        self.assertIsInstance(core.value(core.state(), None, key), Map)
+        self.assertTrue(
+            kernel_state.is_persistent_map(core.value(core.state(), None, key))
+        )
 
         core.step()
         core.step()
@@ -346,7 +350,7 @@ class KernelSubMapTrackingTest(KernelTestCase):
         core.step()
         self.assertEqual(fired, [3])
         bag = core.value(core.state(), "a", key)
-        self.assertIsInstance(bag, Map)
+        self.assertTrue(kernel_state.is_persistent_map(bag))
         self.assertTrue(kernel_state._is_verified_map(bag))
         self.assertEqual(bag, Map({"keep": 2}))
 
@@ -395,10 +399,10 @@ class KernelSubMapTrackingTest(KernelTestCase):
             core.step()
         self.assertEqual(len(seen), 1)
         first, box = seen[0]
-        self.assertIs(type(first), Map)
+        self.assertTrue(kernel_state.is_persistent_map(first))
         self.assertEqual(first, raw)
         assert isinstance(box, dict)
-        self.assertIs(type(box["nested"][0]), Map)
+        self.assertTrue(kernel_state.is_persistent_map(box["nested"][0]))
 
     def test_unsubscribe_and_character_removal_clean_empty_subslot_buckets(
         self,

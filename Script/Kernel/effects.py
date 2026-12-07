@@ -9,9 +9,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from immutables import Map
-
-from Script.Kernel.commit_hooks import CommitHookTable, run_maintainers
+from Script.Kernel.commit_hooks import CommitHookTable, transition_snapshot
 from Script.Kernel.read_track import Slot, TrackedStateBatch, run_rule_all
 from Script.Kernel.state import (
     EMPTY_DATA,
@@ -22,6 +20,7 @@ from Script.Kernel.state import (
     _frozen_key,
     frozen,
     frozen_game,
+    is_persistent_map,
 )
 
 
@@ -172,7 +171,7 @@ def apply_round(
             current = batch.value(e.who, e.key)
             if current != e.old and (
                 not isinstance(e.old, Mapping)
-                or type(e.old) is Map
+                or is_persistent_map(e.old)
                 or current != frozen(e.old)
             ):
                 raise RuntimeError(f"{e} does not follow {current!r}")
@@ -245,16 +244,16 @@ def apply_round(
                 roster_touched.add(e.who)
     after = batch.finish()
     if commit_hooks is not None and has_maintainers:
-        after, needs_rebuild, trig_needs_rebuild = run_maintainers(
+        after, needs_rebuild, trig_needs_rebuild = transition_snapshot(
             commit_hooks,
             round_before,
             after,
             changed_slots,
             roster_touched,
-            needs_rebuild,
-            trig_needs_rebuild,
-            track,
-            track,
+            needs_rebuild=needs_rebuild,
+            trig_needs_rebuild=trig_needs_rebuild,
+            track_sched=track,
+            track_writes=track,
         )
     return (
         after,

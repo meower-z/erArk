@@ -12,7 +12,7 @@ from unittest import mock
 from immutables import Map
 
 from Script.Core import constant, py_cmd
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules import load_order
 from Script.Modules.gameplay_resolution import actions, intent
 from Script.Modules.tk_ui import player_hook, player_pick
@@ -26,7 +26,7 @@ _started: list[tuple[str, int]] = []
 @core.action(intent.KIND_PREFIX + "PickBackProbe")
 def _probe(act: core.Action) -> core.Effects:
     """测试行动的开始：记下行为id与开始的分钟"""
-    assert isinstance(act.action_data, Map)
+    assert kernel_state.is_persistent_map(act.action_data)
     _started.append((str(act.action_data["behavior_id"]), act.start))
     return ()
 

@@ -190,8 +190,8 @@ class SubtableScalingAndParityTest(KernelTestCase):
                     write_fn(999)
                     after = core.preview(large, buf.effects())
                 stored = core.value(after, "1", key)
-                self.assertIs(type(stored), Map)
-                assert isinstance(stored, Map)
+                self.assertIs(type(stored), kernel_state_mod.PersistentMap)
+                assert kernel_state_mod.is_persistent_map(stored)
                 self.assertEqual((stored["0"], stored["249"]), (999, 249))
 
     def test_migrated_rules_fold_once_with_zero_flush_replay(self) -> None:
@@ -319,7 +319,7 @@ class SubtableScalingAndParityTest(KernelTestCase):
             src = core.value(after, "1", key)
             dst = core.value(after, "0", key)
             self.assertIs(dst, src)
-            self.assertIs(type(dst), Map)
+            self.assertIs(type(dst), kernel_state_mod.PersistentMap)
         with working.based_on(after) as buf:
             abilities.talent(0)[0] = 77
             diverged = core.preview(after, buf.effects())
@@ -369,17 +369,21 @@ class SubtableScalingAndParityTest(KernelTestCase):
 
         for who, key_set in (("1", _CHAR_MAP_KEYS), (None, _GLOBAL_MAP_KEYS)):
             for key in key_set:
-                self.assertIs(type(core.value(reconciled, who, key)), Map, key)
+                self.assertIs(
+                    type(core.value(reconciled, who, key)),
+                    kernel_state_mod.PersistentMap,
+                    key,
+                )
 
         fridge_raw = cast(
             Mapping[str, core.JSON], core.value(reconciled, None, fridge.KEY)
         )
         self.assertEqual(
             (type(fridge_raw[fridge.MILK]), type(fridge_raw[fridge.URINE])),
-            (Map, Map),
+            (kernel_state_mod.PersistentMap, kernel_state_mod.PersistentMap),
         )
         shelf = economy.shelf(5, reconciled)
-        self.assertIsInstance(shelf, Map)
+        self.assertTrue(kernel_state_mod.is_persistent_map(shelf))
         self.assertEqual(
             {r: dict(row) for r, row in shelf.items()},
             {"10": {"u2": 6, "u1": 4}, "2": {"u3": 5}},

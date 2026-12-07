@@ -8,14 +8,12 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any, TypeGuard
 
-from immutables import Map
-
 from Script.Config import game_config
 from Script.Core import game_type, num
 from Script.Core.num import Num
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 
-MAPS = frozenset((dict, MappingProxyType, Map))
+MAPS = frozenset((dict, MappingProxyType, *kernel_state.PERSISTENT_MAP_TYPES))
 """ 编解码与比对时跳过 Mapping 抽象基类检查的映射类型 """
 
 FIELD_ORDER: tuple[str, ...] = (

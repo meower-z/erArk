@@ -351,7 +351,9 @@ class WorkingTest(KernelTestCase):
             {"2": {self.plain: "parked"}, "3": {self.plain: "other"}}
         )
         start = game(0, {"1": 9}, {"1": {"go": True}})
-        state = replace(start, data=start.data.set(working.OFFSTAGE, offstage))
+        state = replace(
+            start, data=Map(start.data.items()).set(working.OFFSTAGE, offstage)
+        )
         given = (core.StateChange("1", "go", True, False),)
         with working.based_on(state) as buffer:
             self.assertEqual(buffer.effects(), ())

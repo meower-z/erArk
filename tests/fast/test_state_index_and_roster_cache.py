@@ -17,10 +17,13 @@ from collections.abc import Mapping
 from typing import cast
 from unittest import mock
 
-from immutables import Map
-
 from Script.Design import map_handle
-from Script.Kernel import core, read_views, triggers
+from Script.Kernel import (
+    core,
+    read_views,
+    state as kernel_state_mod,
+    triggers,
+)
 from Script.Modules.domains import activity, roster, scene_state
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import kernel_state
@@ -51,7 +54,9 @@ class GameStateIndexKernelTest(KernelTestCase):
             dict(cast(Mapping[str, core.JSON], with_idx.index["demo.idx"])),
             {"a": 1},
         )
-        self.assertIsInstance(with_idx.index["demo.idx"], Map)
+        self.assertTrue(
+            kernel_state_mod.is_persistent_map(with_idx.index["demo.idx"])
+        )
 
         batch = core.StateBatch(with_idx)
         batch.set_value("0", "k", 2)
@@ -222,8 +227,10 @@ class RoomPersistentSetAndRosterIndexTest(FastTestCase):
             by_room = cast(
                 Mapping[str, core.JSON], state.index[scene_state.BY_ROOM]
             )
-            self.assertIsInstance(by_room, Map)
-            self.assertIsInstance(by_room[ROOM_C_PATH], Map)
+            self.assertTrue(kernel_state_mod.is_persistent_map(by_room))
+            self.assertTrue(
+                kernel_state_mod.is_persistent_map(by_room[ROOM_C_PATH])
+            )
             view = scene_state.occupants_view(ROOM_C_PATH, state)
             self.assertEqual(len(view), 100)
             self.assertIn(10, view)

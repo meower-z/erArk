@@ -14,7 +14,7 @@ from unittest import mock
 
 from immutables import Map
 
-from Script.Kernel import core, read_track, triggers
+from Script.Kernel import core, read_track, state as kernel_state, triggers
 from Script.Modules.gameplay_resolution import working
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
@@ -237,7 +237,7 @@ class TriggerTrackerFollowupsTest(KernelTestCase):
             if isinstance(val, tuple | list | frozenset):
                 for part in val:
                     check_no_proxy(part)
-            elif isinstance(val, dict | Map):
+            elif isinstance(val, (dict, *kernel_state.PERSISTENT_MAP_TYPES)):
                 for k, v in val.items():
                     check_no_proxy(k)
                     check_no_proxy(v)

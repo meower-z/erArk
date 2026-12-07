@@ -8,8 +8,6 @@ with_map_updates 与 TrackedStateBatch 写入的全部状态槽，绕过标准�
 
 from collections.abc import Callable, Iterable, Mapping
 
-from immutables import Map
-
 from Script.Kernel.read_views import (
     CLOCK as CLOCK,
     GLOBAL_ALL as GLOBAL_ALL,
@@ -34,6 +32,7 @@ from Script.Kernel.state import (
     MapUpdate,
     _frozen_key,
     apply_map_updates as _apply_map_updates,
+    is_persistent_map,
     with_action as _state_with_action,
     with_data as _state_with_data,
     with_index as _state_with_index,
@@ -186,7 +185,7 @@ def with_map_updates(
         if who is None
         else raw.characters[who].data.get(fixed_key)
     )
-    was_map = type(current) is Map
+    was_map = is_persistent_map(current)
     updated_map, subkeys, changed = _apply_map_updates(current, updates)
     if not changed:
         return raw
@@ -224,7 +223,7 @@ def with_index_updates(
         return raw
     fixed_key = _frozen_key(key)
     current = raw.index.get(fixed_key)
-    was_map = type(current) is Map
+    was_map = is_persistent_map(current)
     updated_map, subkeys, changed = _apply_map_updates(current, updates)
     if not changed:
         return raw

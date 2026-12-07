@@ -20,7 +20,7 @@ from immutables import Map
 
 from Script.Core import constant, game_type
 from Script.Design import character_behavior
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules.domains import (
     activity,
     identity,
@@ -83,7 +83,7 @@ class SceneStateTest(FastTestCase):
         kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 1)
         first = core.state()
         raw_first = first.data[scene_state.CLOSED]
-        self.assertIsInstance(raw_first, Map)
+        self.assertTrue(kernel_state_mod.is_persistent_map(raw_first))
         self.assertIs(scene_state.closed(first), raw_first)
         self.assertIs(scene_state.closed(), raw_first)
 
@@ -102,7 +102,7 @@ class SceneStateTest(FastTestCase):
         kernel_data.put(scene_state.set_close_flag, CORRIDOR_PATH, 2)
         second = core.state()
         raw_second = second.data[scene_state.CLOSED]
-        self.assertIsInstance(raw_second, Map)
+        self.assertTrue(kernel_state_mod.is_persistent_map(raw_second))
         self.assertEqual(
             scene_state.closed(second), Map({ROOM_PATH: 1, CORRIDOR_PATH: 2})
         )
@@ -110,7 +110,9 @@ class SceneStateTest(FastTestCase):
 
         kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 0)
         third = core.state()
-        self.assertIsInstance(third.data[scene_state.CLOSED], Map)
+        self.assertTrue(
+            kernel_state_mod.is_persistent_map(third.data[scene_state.CLOSED])
+        )
         self.assertEqual(scene_state.closed(third), Map({CORRIDOR_PATH: 2}))
         self.assertEqual(
             scene_state.closed(second), Map({ROOM_PATH: 1, CORRIDOR_PATH: 2})
@@ -127,11 +129,17 @@ class SceneStateTest(FastTestCase):
 
         encoded["data"][scene_state.BY_ROOM] = {"脏路径": [999]}
         decoded = kernel_state.decode(encoded, tagged=True)
-        self.assertIsInstance(decoded.data[scene_state.CLOSED], Map)
+        self.assertTrue(
+            kernel_state_mod.is_persistent_map(decoded.data[scene_state.CLOSED])
+        )
         self.assertEqual(scene_state.close_flag(ROOM_PATH, decoded), 2)
         legacy_with_map_paths = {**encoded, "map_paths": []}
         legacy_decoded = kernel_state.decode(legacy_with_map_paths, tagged=True)
-        self.assertIsInstance(legacy_decoded.data[scene_state.CLOSED], Map)
+        self.assertTrue(
+            kernel_state_mod.is_persistent_map(
+                legacy_decoded.data[scene_state.CLOSED]
+            )
+        )
         self.assertEqual(
             scene_state.closed(legacy_decoded), Map({ROOM_PATH: 2})
         )
@@ -238,8 +246,10 @@ class SceneStateTest(FastTestCase):
             before_idx = cast(
                 Mapping[str, core.JSON], state.index[scene_state.BY_ROOM]
             )
-            self.assertIsInstance(before_idx, Map)
-            self.assertIsInstance(before_idx[paths[0]], Map)
+            self.assertTrue(kernel_state_mod.is_persistent_map(before_idx))
+            self.assertTrue(
+                kernel_state_mod.is_persistent_map(before_idx[paths[0]])
+            )
             untouched_occ = scene_state.occupants(paths[0], state)
             with (
                 mock.patch.object(
@@ -272,7 +282,7 @@ class SceneStateTest(FastTestCase):
             after_idx = cast(
                 Mapping[str, core.JSON], moved.index[scene_state.BY_ROOM]
             )
-            self.assertIsInstance(after_idx, Map)
+            self.assertTrue(kernel_state_mod.is_persistent_map(after_idx))
             self.assertIs(after_idx[paths[0]], before_idx[paths[0]])
             self.assertNotIn(1, scene_state.occupants(paths[1], moved))
             self.assertIn(1, scene_state.occupants(paths[2], moved))
@@ -358,7 +368,11 @@ class SceneStateTest(FastTestCase):
         )
         with kernel_data.writing():
             scene_state.adopt_old_save({})
-        self.assertIsInstance(core.state().data[scene_state.CLOSED], Map)
+        self.assertTrue(
+            kernel_state_mod.is_persistent_map(
+                core.state().data[scene_state.CLOSED]
+            )
+        )
         self.assertEqual(scene_state.closed(), Map({ROOM_PATH: 1}))
 
     def test_adopt_old_save_keeps_local_flag_over_foreign_duplicate(
@@ -382,7 +396,7 @@ class SceneStateTest(FastTestCase):
                 with kernel_data.writing():
                     working.put(None, scene_state.CLOSED, raw)
                 stored = scene_state.closed()
-                self.assertIsInstance(stored, Map)
+                self.assertTrue(kernel_state_mod.is_persistent_map(stored))
                 self.assertEqual(stored, Map(entries))
                 encoded = kernel_state.encode(core.state())
                 self.assertNotIn("map_paths", encoded)

@@ -218,7 +218,7 @@ def offstage_map(raw: core.JSON) -> Map[str, core.StateData]:
     """将原始离场表值转为已校验的持久化 Map[str, StateData]，已校验时 O(1) 原样沿用"""
     if raw is None:
         return EMPTY_OFFSTAGE
-    if type(raw) is Map:
+    if kernel_state.is_persistent_map(raw):
         return cast(Map[str, core.StateData], kernel_state.frozen_data(raw))
     table = cast(Mapping[str, Mapping[str, core.JSON]], raw)
     batch = kernel_state.MapBatch()
@@ -231,7 +231,7 @@ def ensure_empty_offstage(
     game: core.GameState, key: str, stored: core.JSON
 ) -> core.GameState:
     """空离场表仍为非持久化映射时归一化为空 Map，已是 None 或 Map 时原样返回"""
-    if stored is None or type(stored) is Map:
+    if stored is None or kernel_state.is_persistent_map(stored):
         return game
     return core.with_value(game, None, key, EMPTY_OFFSTAGE)
 

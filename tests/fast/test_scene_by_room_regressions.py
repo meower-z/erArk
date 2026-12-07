@@ -17,7 +17,7 @@ from immutables import Map
 
 from Script.Core import save_handle
 from Script.Design import character_behavior
-from Script.Kernel import core, triggers
+from Script.Kernel import core, state as kernel_state_mod, triggers
 from Script.Modules import load_order
 from Script.Modules.domains import activity, flags, identity, roster
 from Script.Modules.domains import scene_state
@@ -39,14 +39,13 @@ ROOM_C_PATH = os.sep.join(ROOM_C)
 
 def _by_room(state: core.GameState) -> Mapping[str, core.JSON]:
     raw = state.index[scene_state.BY_ROOM]
-    assert isinstance(raw, Map)
+    assert kernel_state_mod.is_persistent_map(raw)
     return raw
 
 
 HEADLESS_SCENE_ROUND_TRIP = """
 import os
-from immutables import Map
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules import backend_load_order
 from Script.Modules.domains import activity, roster, scene_state
 from Script.Modules.gameplay_resolution import working
@@ -67,9 +66,11 @@ encoded = kernel_state.encode(state)
 payload["omitted_on_encode"] = scene_state.BY_ROOM not in encoded["data"]
 encoded["data"][scene_state.BY_ROOM] = {"脏房间": [999]}
 decoded = kernel_state.decode(encoded, tagged=True)
-payload["decoded_is_map"] = type(decoded.index.get(scene_state.BY_ROOM)) is Map
-payload["decoded_room_is_map"] = (
-    type(decoded.index[scene_state.BY_ROOM][path_a]) is Map
+payload["decoded_is_map"] = kernel_state_mod.is_persistent_map(
+    decoded.index.get(scene_state.BY_ROOM)
+)
+payload["decoded_room_is_map"] = kernel_state_mod.is_persistent_map(
+    decoded.index[scene_state.BY_ROOM][path_a]
 )
 payload["decoded_occ_a"] = list(scene_state.occupants(path_a, decoded))
 payload["decoded_occ_b"] = list(scene_state.occupants(path_b, decoded))
@@ -78,7 +79,9 @@ with working.based_on(decoded) as buf:
     roster.remove(2)
     after_effects = buf.effects()
 after = core.preview(decoded, after_effects)
-payload["after_is_map"] = type(after.index.get(scene_state.BY_ROOM)) is Map
+payload["after_is_map"] = kernel_state_mod.is_persistent_map(
+    after.index.get(scene_state.BY_ROOM)
+)
 payload["after_occ_a"] = list(scene_state.occupants(path_a, after))
 payload["after_occ_b"] = list(scene_state.occupants(path_b, after))
 """
