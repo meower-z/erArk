@@ -1,14 +1,13 @@
-"""
-通信协议消息与异常定义模块。
-包含游戏逻辑侧发出的渲染指令、叙事包与后端事件、前端返回的响应、重连快照、
-注意力投影（AttentionProjection、Attention、RequestKind）、
-前端初始化配置以及取消异常 SessionCancelled。
-"""
+"""通信协议消息与异常定义模块，包含渲染指令、叙事包、后端事件、前端响应、快照、注意力投影、初始化配置与 SessionCancelled。"""
 
 from dataclasses import dataclass
 from typing import Literal, get_args
 
 from Script.Protocol.bar_op import BarOp
+from Script.Protocol.diagnostic_events import (
+    DiagnosticLevel as DiagnosticLevel,
+    DiagnosticNotice,
+)
 from Script.Protocol.narrative_events import SegmentKind, _merged
 
 type ClearTarget = Literal["screen", "input", "buttons"]
@@ -393,6 +392,7 @@ type BackendEvent = (
     | SyncPanel
     | UiRequest
     | SkipPauses
+    | DiagnosticNotice
     | Exit
 )
 

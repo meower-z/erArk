@@ -4,6 +4,10 @@
 跨线程端口 ThreadedUiPort 以及同线程测试端口 ScriptedUiPort 和应答辅助函数。
 """
 
+from Script.Protocol.diagnostic_events import (
+    DiagnosticLevel,
+    DiagnosticNotice,
+)
 from Script.Protocol.messages import (
     AttachmentSnapshot,
     Attention,
@@ -72,6 +76,8 @@ __all__ = [
     "ClearButtonsOp",
     "ClearTarget",
     "Continue",
+    "DiagnosticLevel",
+    "DiagnosticNotice",
     "Exit",
     "ExitReason",
     "FrontendInitConfig",

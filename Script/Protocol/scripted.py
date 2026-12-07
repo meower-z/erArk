@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from typing import override
 
 from Script.Protocol._core import Phase, PortCore
+from Script.Protocol.diagnostic_events import DiagnosticNotice
 from Script.Protocol.messages import (
     BackendEvent,
     Choose,
@@ -161,6 +162,10 @@ class ScriptedUiPort(PortCore):
             self.events.append(event)
         else:
             self._listener(event)
+
+    @override
+    def _deliver_oob(self, notice: DiagnosticNotice) -> None:
+        self._deliver(notice)
 
     @override
     def _wait_answer(self) -> None:

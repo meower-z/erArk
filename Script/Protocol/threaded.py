@@ -9,6 +9,7 @@ from collections import deque
 from typing import override
 
 from Script.Protocol._core import Phase, PortCore
+from Script.Protocol.diagnostic_events import DiagnosticNotice
 from Script.Protocol.messages import (
     AttachmentSnapshot,
     BackendEvent,
@@ -17,6 +18,9 @@ from Script.Protocol.messages import (
     UiResponse,
 )
 from Script.Protocol.ports import SessionPort
+
+OOB_CAPACITY = 64
+"""带外诊断通知有界队列的最大容量，超出后丢弃最旧未读通知。"""
 
 
 class ThreadedUiPort(PortCore, SessionPort):
@@ -49,6 +53,7 @@ class ThreadedUiPort(PortCore, SessionPort):
         self._auth_token = auth_token.encode("utf-8")
         self._capacity = capacity
         self._out: deque[BackendEvent] = deque()
+        self._oob: deque[DiagnosticNotice] = deque(maxlen=OOB_CAPACITY)
         self._watermark = 0
 
     @override
@@ -62,6 +67,7 @@ class ThreadedUiPort(PortCore, SessionPort):
             self._attached = True
             self._watermark = self._seq
             self._out.clear()
+            self._oob.clear()
             if self._pending is not None:
                 self._pending = dataclasses.replace(
                     self._pending, controller_epoch=self._epoch
@@ -86,6 +92,7 @@ class ThreadedUiPort(PortCore, SessionPort):
             if self._attached and controller_epoch == self._epoch:
                 self._attached = False
                 self._out.clear()
+                self._oob.clear()
                 self._cond.notify_all()
 
     @override
@@ -93,13 +100,27 @@ class ThreadedUiPort(PortCore, SessionPort):
         self, controller_epoch: int, max_events: int = 64
     ) -> list[BackendEvent]:
         with self._cond:
-            if not self.controls(controller_epoch):
+            if not self.controls(controller_epoch) or max_events <= 0:
                 return []
-            count = min(max_events, len(self._out))
-            events = [self._out.popleft() for _ in range(count)]
-            if events:
+            oob_count = min(max_events, len(self._oob))
+            events: list[BackendEvent] = [
+                self._oob.popleft() for _ in range(oob_count)
+            ]
+            out_count = min(max_events - oob_count, len(self._out))
+            if out_count:
+                events.extend(self._out.popleft() for _ in range(out_count))
                 self._cond.notify_all()
             return events
+
+    @override
+    def drain_diagnostics(
+        self, controller_epoch: int, max_events: int = 64
+    ) -> list[DiagnosticNotice]:
+        with self._cond:
+            if not self.controls(controller_epoch) or max_events <= 0:
+                return []
+            count = min(max_events, len(self._oob))
+            return [self._oob.popleft() for _ in range(count)]
 
     @override
     def receive(
@@ -108,11 +129,16 @@ class ThreadedUiPort(PortCore, SessionPort):
         with self._cond:
             self._cond.wait_for(
                 lambda: not self.controls(controller_epoch)
+                or bool(self._oob)
                 or bool(self._out)
                 or self._phase is Phase.CLOSED,
                 timeout,
             )
-            if not self.controls(controller_epoch) or not self._out:
+            if not self.controls(controller_epoch):
+                return None
+            if self._oob:
+                return self._oob.popleft()
+            if not self._out:
                 return None
             event = self._out.popleft()
             self._cond.notify_all()
@@ -150,6 +176,12 @@ class ThreadedUiPort(PortCore, SessionPort):
             self._cond.notify_all()
 
     @override
+    def _deliver_oob(self, notice: DiagnosticNotice) -> None:
+        if self._attached:
+            self._oob.append(notice)
+            self._cond.notify_all()
+
+    @override
     def _wait_answer(self) -> None:
         self._cond.wait_for(
             lambda: self._answer is not None or self._phase is not Phase.OPEN
@@ -158,5 +190,6 @@ class ThreadedUiPort(PortCore, SessionPort):
     @override
     def _cancelled(self, exit_event: Exit) -> None:
         self._out.clear()
+        self._oob.clear()
         if self._attached:
             self._out.append(exit_event)

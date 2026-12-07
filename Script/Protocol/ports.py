@@ -8,6 +8,10 @@ from collections.abc import Sequence
 from typing import Protocol, Unpack
 
 from Script.Protocol.delta_events import DeltaEntry
+from Script.Protocol.diagnostic_events import (
+    DiagnosticLevel,
+    DiagnosticNotice,
+)
 from Script.Protocol.messages import (
     AttachmentSnapshot,
     BackendEvent,
@@ -225,6 +229,20 @@ class UiPort(Protocol):
         返回值：SubmitText -- 前端返回的文本输入响应
         """
 
+    def emit_diagnostic(
+        self,
+        level: DiagnosticLevel,
+        summary: str,
+        *,
+        detail: str = "",
+        source: str = "",
+        count: int = 1,
+    ) -> None:
+        """
+        向带外通道发送一条诊断通知，不刷出已缓冲指令、不写入屏幕投影且不阻塞于主事件队列容量。
+        非法 level、空白 summary 或负数 count 抛 ValueError；会话非开放态时静默返回，不抛 SessionCancelled。
+        """
+
     def finish(self, reason: ExitReason, save_slot: str | None = None) -> None:
         """
         打包已缓冲的渲染指令并生成保存 Exit 事件，随后发布末尾渲染块（若有）与 Exit 事件，
@@ -304,6 +322,14 @@ class SessionPort(Protocol):
         max_events (int) -- 本次最多取出的事件条数，默认为 64
 
         返回值：list[BackendEvent] -- 先进先出取出的事件列表，无权读取或队空时返回空列表
+        """
+
+    def drain_diagnostics(
+        self, controller_epoch: int, max_events: int = 64
+    ) -> list[DiagnosticNotice]:
+        """
+        非阻塞地从带外诊断队列头部取出最多 max_events 条诊断通知，不消费主事件队列且不抛 SessionCancelled。
+        未接入、代次不匹配或 max_events <= 0 时返回空列表。
         """
 
     def receive(

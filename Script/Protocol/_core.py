@@ -43,6 +43,11 @@ from Script.Protocol.messages import (
     UiResponse,
 )
 from Script.Protocol._projection import Projection
+from Script.Protocol.diagnostic_events import (
+    DiagnosticLevel,
+    DiagnosticNotice,
+    validate_diagnostic,
+)
 from Script.Protocol.narrative_events import _merged
 from Script.Protocol.ports import UiPort
 
@@ -63,14 +68,7 @@ def _payload_bytes(value: object) -> int:
 
 
 def op_bytes(op: RenderOp) -> int:
-    """
-    估算单条渲染指令的负载字节数，用于判断是否触发 RenderChunk 刷新阈值。
-
-    参数：
-    op (RenderOp) -- 待估算的渲染指令
-
-    返回值：int -- 按字段累计的估算字节数，字符串取 UTF-8 字节长，元组按元素递归求和，其余类型按 8 字节计
-    """
+    """估算单条渲染指令的 UTF-8 与字段负载字节数，用于判断是否触发分块刷新阈值。"""
     return sum(
         _payload_bytes(getattr(op, field.name))
         for field in dataclasses.fields(op)
@@ -78,10 +76,7 @@ def op_bytes(op: RenderOp) -> int:
 
 
 class Phase(enum.Enum):
-    """
-    会话生命周期阶段枚举。
-    包含开放中的 OPEN、已正常结束的 FINISHED 与已关闭或取消的 CLOSED。
-    """
+    """会话生命周期阶段枚举：开放中 OPEN、已正常结束 FINISHED 与已关闭或取消 CLOSED。"""
 
     OPEN = enum.auto()
     FINISHED = enum.auto()
@@ -117,6 +112,10 @@ class PortCore(UiPort):
 
     @abstractmethod
     def _deliver(self, event: BackendEvent) -> None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def _deliver_oob(self, notice: DiagnosticNotice) -> None:
         raise NotImplementedError
 
     @abstractmethod
@@ -315,6 +314,31 @@ class PortCore(UiPort):
                 allow_empty,
             )
             return self._ask(request, SubmitText)
+
+    @override
+    def emit_diagnostic(
+        self,
+        level: DiagnosticLevel,
+        summary: str,
+        *,
+        detail: str = "",
+        source: str = "",
+        count: int = 1,
+    ) -> None:
+        validate_diagnostic(level, summary, count)
+        with self._cond:
+            if self._phase is not Phase.OPEN or self._exit is not None:
+                return
+            notice = DiagnosticNotice(
+                self._session_id,
+                self._next_seq(),
+                level,
+                summary,
+                detail,
+                source,
+                count,
+            )
+            self._deliver_oob(notice)
 
     @override
     def finish(self, reason: ExitReason, save_slot: str | None = None) -> None:
