@@ -10,6 +10,7 @@
   并拒绝任意自定义标量子类与非标量 Enum。
 """
 
+from collections import namedtuple
 from enum import Enum, IntEnum, StrEnum
 from fractions import Fraction
 from typing import Any
@@ -18,7 +19,7 @@ from unittest import mock
 from immutables import Map
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import working, working_values
 from tests.fast.kernel_toys import KernelTestCase, game
 
 
@@ -304,3 +305,48 @@ class KernelStateFreezeTest(KernelTestCase):
             self.assertEqual(committed_plain["a"], 1)
             self.assertEqual(committed_plain["b"], "x")
             self.assertTrue(all(type(k) is str for k in committed_plain))
+
+    def test_frozen_fast_paths_preserve_identity_and_normalize_subclasses(
+        self,
+    ) -> None:
+        """已校验 Map、纯标量/已冻结元组原样保同一，嵌套可变容器与元组子类归一化，same_fast 短元组区分类型"""
+        verified = kernel_state.frozen_data({"a": 1, "b": "ok"})
+        self.assertIs(kernel_state.frozen(verified), verified)
+        self.assertIs(kernel_state.frozen_data(verified), verified)
+        self.assertIs(kernel_state.frozen({}), kernel_state.EMPTY_DATA)
+        self.assertIs(kernel_state.frozen(Map()), kernel_state.EMPTY_DATA)
+
+        atom_tuple = (1, "x", True, None, Fraction(1, 2))
+        self.assertIs(kernel_state.frozen(atom_tuple), atom_tuple)
+
+        nested_frozen_tuple = (verified, atom_tuple)
+        self.assertIs(
+            kernel_state.frozen(nested_frozen_tuple), nested_frozen_tuple
+        )
+
+        nested_dirty_tuple: Any = (verified, [1, 2], {"k": _DemoIntEnum.LEVEL})
+        cleaned = kernel_state.frozen(nested_dirty_tuple)
+        self.assertIsNot(cleaned, nested_dirty_tuple)
+        self.assertEqual(cleaned, (verified, (1, 2), Map({"k": 3})))
+
+        pair_cls = namedtuple("Pair", ("x", "y"))
+        pair_val: Any = pair_cls(1, 2)
+        cleaned_pair = kernel_state.frozen(pair_val)
+        self.assertIs(type(cleaned_pair), tuple)
+        self.assertEqual(cleaned_pair, (1, 2))
+
+        self.assertTrue(
+            working_values.same_fast(tuple([1, "a", 2]), tuple([1, "a", 2]))
+        )
+        self.assertFalse(
+            working_values.same_fast(tuple([1, "a"]), tuple([True, "a"]))
+        )
+        self.assertFalse(
+            working_values.same_fast(
+                tuple([1, 2, 3, 4, 5]), tuple([1, 2, 3, 4, 5])
+            )
+        )
+        self.assertFalse(working_values.same_fast(pair_cls(1, 2), (1, 2)))
+        self.assertTrue(working_values.same_fast((verified,), (verified,)))
+        other_map = kernel_state.frozen_data({"a": 1, "b": "ok"})
+        self.assertFalse(working_values.same_fast((verified,), (other_map,)))

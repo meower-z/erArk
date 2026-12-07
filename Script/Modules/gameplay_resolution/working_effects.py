@@ -6,7 +6,7 @@
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution.working_values import (
@@ -14,6 +14,93 @@ from Script.Modules.gameplay_resolution.working_values import (
     same_fast,
     settle_offstage,
 )
+
+
+def stored_offstage(
+    game: core.GameState, offstage_key: str, who: str, key: str
+) -> core.JSON:
+    """从全局离场表读取离场角色的单个键，缺失时返回 None"""
+    offstage: Any = game.data.get(offstage_key)
+    if not offstage:
+        return None
+    entry = offstage.get(who)
+    return None if entry is None else entry.get(key)
+
+
+def entry_changed(
+    defaults: Mapping[str, core.JSON], key: str, hit: "PendingEntry"
+) -> bool:
+    """O(1) 判断待提交条目相对基线逻辑值（缺失按默认值计）是否存在有效变化"""
+    if not hit.written:
+        return False
+    baseline = defaults[key] if hit.raw is None else hit.raw
+    return not same_fast(hit.value, baseline)
+
+
+def buffer_has_effective_write(
+    pending: Mapping[tuple[str | None, str], "PendingEntry"],
+    roster_ops: Mapping[str, bool],
+    forgotten: Sequence[str],
+    defaults: Mapping[str, core.JSON],
+) -> bool:
+    """判断缓冲区是否存在实际写入、名册进出或离场遗忘，过滤净空写"""
+    return bool(
+        roster_ops
+        or forgotten
+        or any(
+            entry_changed(defaults, key, hit)
+            for (_, key), hit in pending.items()
+        )
+    )
+
+
+class KeyTable[K: "KeySpec"](dict[str, K]):
+    """同步维护键规格表与平铺默认值表，保证直接修改或 patch 键表时默认值表一致"""
+
+    def __init__(self, defaults: dict[str, core.JSON]) -> None:
+        super().__init__()
+        self._defaults = defaults
+
+    def __setitem__(self, key: str, value: K) -> None:
+        super().__setitem__(key, value)
+        self._defaults[key] = value.default
+
+    def __delitem__(self, key: str) -> None:
+        super().__delitem__(key)
+        self._defaults.pop(key, None)
+
+    def pop(self, key: str, *args: Any) -> Any:
+        self._defaults.pop(key, None)
+        return super().pop(key, *args)
+
+    def popitem(self) -> tuple[str, K]:
+        key, spec = super().popitem()
+        self._defaults.pop(key, None)
+        return key, spec
+
+    def setdefault(self, key: str, default: Any = None) -> Any:
+        if key not in self:
+            super().__setitem__(key, default)
+            self._defaults[key] = default.default
+            return default
+        return self[key]
+
+    def clear(self) -> None:
+        super().clear()
+        self._defaults.clear()
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        super().update(*args, **kwargs)
+        self._defaults.clear()
+        for key, spec in self.items():
+            self._defaults[key] = spec.default
+
+    def __ior__(self, other: Any) -> "KeyTable[K]":
+        result = super().__ior__(other)
+        self._defaults.clear()
+        for key, spec in self.items():
+            self._defaults[key] = spec.default
+        return result
 
 
 class PendingEntry(Protocol):

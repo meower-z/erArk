@@ -27,16 +27,13 @@ from Script.Modules.gameplay_resolution.derived_registry import (
     rebuild_derived as rebuild_derived,
     register_derived as register_derived,
 )
-from Script.Modules.gameplay_resolution import working_values as _wv
-from Script.Modules.gameplay_resolution.working_effects import (
-    PendingEntry as _PendingEntry,
-    build_effects as _build_effects,
-    carried_entries as _carried_entries,
-    replay_carried as _replay_carried,
+from Script.Modules.gameplay_resolution import (
+    working_effects as _we,
+    working_values as _wv,
 )
 
 same = _wv.same
-_frozen = _wv.frozen
+_frozen = core.frozen
 
 OFFSTAGE = "roster.offstage"
 """ 不在 GameState.characters 里的角色的数据：角色键到持久化数据表 """
@@ -47,14 +44,16 @@ type Fold = Callable[[core.JSON, str, core.JSON], core.JSON]
 """ 规则的一次操作：(旧值, 操作名, 操作数) -> 新值 """
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Key:
     default: core.JSON
     fold: Fold | None
     direct_commit: bool = False
 
 
-_keys: dict[str, _Key] = {}
+_defaults: dict[str, core.JSON] = {}
+""" 平铺的键默认值表，与 _keys 同步维护以消除读路径二次属性访问 """
+_keys: dict[str, _Key] = _we.KeyTable(_defaults)
 
 
 def register(
@@ -115,17 +114,16 @@ def apply_folded(game: core.GameState, change: core.Change) -> core.GameState:
 
 
 def _stored(game: core.GameState, who: str | None, key: str) -> core.JSON:
-    if who is None or who in game.characters:
-        return core.value(game, who, key)
-    offstage = cast(
-        Mapping[str, Mapping[str, core.JSON]],
-        core.value(game, None, OFFSTAGE) or _wv.EMPTY_OFFSTAGE,
-    )
-    entry = offstage.get(who)
-    return None if entry is None else entry.get(key)
+    """直接从 GameState 读取全局、在编角色或离场角色的原始存值"""
+    if who is None:
+        return game.data.get(key)
+    char = game.characters.get(who)
+    if char is not None:
+        return char.data.get(key)
+    return _we.stored_offstage(game, OFFSTAGE, who, key)
 
 
-@dataclass
+@dataclass(slots=True)
 class _Pending:
     raw: core.JSON
     value: core.JSON
@@ -133,7 +131,7 @@ class _Pending:
     written: bool = False
 
 
-@dataclass
+@dataclass(slots=True)
 class _Buffer:
     base: core.GameState | None
     pick: bool = False
@@ -167,24 +165,28 @@ class _Buffer:
             )
 
     def read(self, who: str | None, key: str) -> core.JSON:
-        hit = self.pending.get((who, key))
-        if hit is not None:
-            return hit.value
-        return _stored(self.game(), who, key)
+        pending = self.pending
+        if pending:
+            hit = pending.get((who, key))
+            if hit is not None:
+                return hit.value
+        base = self.base
+        return _stored(core.read_state() if base is None else base, who, key)
 
     def put(self, who: str | None, key: str, new: core.JSON) -> None:
         spec = _keys[key]
         if spec.fold is not None:
             raise RuntimeError(f"{key} changes only by its rule")
         frozen_new = _frozen(new)
-        hit = self.pending.get((who, key))
+        pending = self.pending
+        hit = pending.get((who, key)) if pending else None
         raw = _stored(self.game(), who, key) if hit is None else hit.raw
         base = raw if hit is None else hit.value
         current = spec.default if base is None else base
         if _wv.same_fast(frozen_new, current):
             return
         if hit is None:
-            hit = self.pending[(who, key)] = _Pending(raw, raw)
+            hit = pending[(who, key)] = _Pending(raw, raw)
         hit.value = frozen_new
         hit.written = True
         self.revisions[key] = self.revisions.get(key, 0) + 1
@@ -195,7 +197,8 @@ class _Buffer:
         spec = _keys[key]
         if spec.fold is None:
             raise RuntimeError(f"{key} has no fold")
-        hit = self.pending.get((who, key))
+        pending = self.pending
+        hit = pending.get((who, key)) if pending else None
         raw = _stored(self.game(), who, key) if hit is None else hit.raw
         base = raw if hit is None else hit.value
         current = spec.default if base is None else base
@@ -205,7 +208,7 @@ class _Buffer:
         if unchanged and not keeps_ops:
             return
         if hit is None:
-            hit = self.pending[(who, key)] = _Pending(raw, raw)
+            hit = pending[(who, key)] = _Pending(raw, raw)
         if keeps_ops:
             hit.ops.append((op, operand))
         if unchanged:
@@ -218,7 +221,7 @@ class _Buffer:
         self.interrupts[who] = None
 
     def carried(self) -> tuple[core.JSON, ...]:
-        return _carried_entries(
+        return _we.carried_entries(
             self.pending,
             self.roster_ops,
             self.forgotten,
@@ -244,7 +247,7 @@ class _Buffer:
         return self.read(None, identity.KEY)
 
     def effects(self, given: core.Effects = ()) -> core.Effects:
-        return _build_effects(
+        return _we.build_effects(
             self.game(),
             OFFSTAGE,
             given,
@@ -288,11 +291,16 @@ def _reading() -> _Buffer:
 
 def revision(*keys: str) -> tuple[object, core.GameState, tuple[int, ...]]:
     """返回当前读取缓冲区的版本标识 (缓冲区, 基准 GameState, 各键累计写入次数)"""
-    buffer = _reading()
+    buffer = _stack[-1] if _stack else _step
+    base = buffer.base
+    game = core.read_state() if base is None else base
+    revs = buffer.revisions
+    if not revs:
+        return (buffer, game, (0,) * len(keys))
     return (
         buffer,
-        buffer.game(),
-        tuple(buffer.revisions.get(k, 0) for k in keys),
+        game,
+        tuple(revs.get(k, 0) for k in keys),
     )
 
 
@@ -300,12 +308,25 @@ def get(
     who: str | None, key: str, game: core.GameState | None = None
 ) -> core.JSON:
     """读一项数据（game 缺省读当前缓冲区，不在花名册读 roster.offstage，缺失返回默认值）"""
-    value = (
-        _stored(game, who, key)
-        if game is not None
-        else _reading().read(who, key)
-    )
-    return _keys[key].default if value is None else value
+    if game is None:
+        buf = _stack[-1] if _stack else _step
+        pending = buf.pending
+        if pending:
+            hit = pending.get((who, key))
+            if hit is not None:
+                val = hit.value
+                return _defaults[key] if val is None else val
+        base = buf.base
+        game = core.read_state() if base is None else base
+    if who is None:
+        value = game.data.get(key)
+    else:
+        char = game.characters.get(who)
+        if char is not None:
+            value = char.data.get(key)
+        else:
+            value = _we.stored_offstage(game, OFFSTAGE, who, key)
+    return _defaults[key] if value is None else value
 
 
 def put(who: str | None, key: str, new: core.JSON) -> None:
@@ -402,36 +423,14 @@ def open_pick() -> _Buffer:
     return buffer
 
 
-def _entry_changed(key: str, hit: _PendingEntry) -> bool:
-    """
-    O(1) 判断待提交条目相对基线逻辑值（缺失按默认值计）是否存在有效变化
-    Keyword arguments:
-    key -- 数据键名
-    hit -- 缓冲区中的待提交写入条目
-    Return arguments:
-    bool -- 存在有效变化时返回 True
-    """
-    if not hit.written:
-        return False
-    baseline = _keys[key].default if hit.raw is None else hit.raw
-    return not _wv.same_fast(hit.value, baseline)
+def _entry_changed(key: str, hit: _we.PendingEntry) -> bool:
+    return _we.entry_changed(_defaults, key, hit)
 
 
 def has_effective_write(buffer: _Buffer) -> bool:
-    """
-    判断缓冲区是否存在实际写入、名册进出或离场遗忘；
-    仅含无变化操作记录或改回基线的净空写时返回 False
-    Keyword arguments:
-    buffer -- 待检查的工作集缓冲区
-    Return arguments:
-    bool -- 存在实际生效变更时为 True
-    """
-    return bool(
-        buffer.roster_ops
-        or buffer.forgotten
-        or any(
-            _entry_changed(key, hit) for (_, key), hit in buffer.pending.items()
-        )
+    """判断缓冲区是否存在实际写入、名册进出或离场遗忘，净空写返回 False"""
+    return _we.buffer_has_effective_write(
+        buffer.pending, buffer.roster_ops, buffer.forgotten, _defaults
     )
 
 
@@ -454,7 +453,7 @@ def replay(
     carried: Sequence[core.JSON], interrupts: Sequence[str] = ()
 ) -> None:
     """行动开始时把选择里的写入、角色进出、遗忘与打断重放到当前缓冲区，基线不符时报 RuntimeError"""
-    _replay_carried(_active(), carried, interrupts)
+    _we.replay_carried(_active(), carried, interrupts)
 
 
 def _clear() -> None:
