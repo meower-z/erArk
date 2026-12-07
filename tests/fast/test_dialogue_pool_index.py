@@ -229,7 +229,7 @@ class DialoguePoolIndexEdgeTest(FastTestCase):
         )
         self.assertIsNotNone(pool._index)
         assert pool._index is not None
-        grp = pool._index.leaf_groups[0][1]
+        grp = pool._index.match(_Snap(mode=1))[0]
         self.assertIsNone(grp.single_const_subgroup)
         self.assertEqual(len(grp.subgroups), 4)
         self.assertEqual(
