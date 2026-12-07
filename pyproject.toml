@@ -192,7 +192,6 @@ test_globs = [
     "tests/fast/test_mod_load_state.py",
     "tests/fast/test_mod_loader.py",
     "tests/fast/test_offline_bit_self_is_baby.py",
-    "tests/fast/test_repair_reregister_same_function.py",
     "tests/fast/test_same_name_image_pick.py",
     "tests/fast/test_trainee_not_child.py",
     "tests/fast/test_unnormal_bits_same_meaning.py",

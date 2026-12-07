@@ -10,7 +10,6 @@ from collections.abc import Mapping
 from typing import cast
 from unittest import mock
 
-from Script.Config import normal_config
 from Script.Core import flow_handle, save_handle
 from Script.Design import basement, character_behavior, map_handle
 from Script.Kernel import core
@@ -129,7 +128,7 @@ class LoadTest(FastTestCase):
     """测试读档时的按等级开线、香薰疗愈次数补填与保留"""
 
     def setUp(self) -> None:
-        """创建博士，打桩装档、精确值、投影与交互对象，关闭状态自检并载入模块"""
+        """创建博士，打桩装档、精确值、投影与交互对象并载入模块"""
         super().setUp()
         self.world.chara(0, "博士")
         for module, name in (
@@ -141,8 +140,6 @@ class LoadTest(FastTestCase):
         self.enterContext(
             mock.patch.object(actions, "project", lambda game: game)
         )
-        settings = normal_config.system_setting.base_setting
-        self.enterContext(mock.patch.dict(settings, {14: 0}))
         core.load(load_order.LOAD_ORDER)
 
     def load(self) -> None:

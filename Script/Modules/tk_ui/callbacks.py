@@ -4,7 +4,7 @@ Tk 界面向后端登记的回调函数
 load_order 导入本模块时完成以下登记，本模块不登记内核钩子：
 - save_load.reset：panel 界面实现。
 - save_load.style_hooks：文本样式初始化（io_style.init_style）。
-- ui_hooks：图片、清理按钮、面板切换、
+- ui_hooks：图片、带外诊断通知、清理按钮、面板切换、
   隐奸非H开关查询、文本AI处理与主角寻路首段选定。
 - choice_prompts：确认提示、忍耐提问、H中被发现选择、普通子事件与多层嵌套子事件的选项渲染。
 图片回调在 io_init.channel("narrative") 作用域内绘制。
@@ -24,6 +24,7 @@ from Script.Modules.tk_ui import (
     choice_prompts,
     player_pick,
 )
+from Script.Protocol.diagnostic_events import DiagnosticLevel
 from Script.Protocol.modal_prompts import ChoicePrompt
 from Script.Protocol.narrative_payloads import (
     Piece,
@@ -55,6 +56,35 @@ def draw_image(img_name: str) -> None:
     None -- 无返回值
     """
     draw.ImageDraw(img_name).draw()
+
+
+@ui_hooks.on_diagnostic
+def publish_diagnostic(
+    level: DiagnosticLevel,
+    summary: str,
+    *,
+    detail: str = "",
+    source: str = "",
+    count: int = 1,
+) -> None:
+    """
+    将后端发出的带外诊断通知转发给 io_init.emit_diagnostic。
+    Keyword arguments:
+    level -- DiagnosticLevel，诊断级别
+    summary -- str，非空诊断摘要
+    detail -- str，可选附加详情，默认为空
+    source -- str，可选来源标识，默认为空
+    count -- int，非负诊断计数，默认为 1
+    Return arguments:
+    None -- 无返回值
+    """
+    io_init.emit_diagnostic(
+        level,
+        summary,
+        detail=detail,
+        source=source,
+        count=count,
+    )
 
 
 style_hooks.on_styles_changed(io_style.init_style)

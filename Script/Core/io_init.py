@@ -14,6 +14,7 @@ from Script.Protocol import (
     BgColorOp,
     ButtonOp,
     ClearButtonsOp,
+    DiagnosticLevel,
     ExitReason,
     FrontendInitConfig,
     ImageBatchOp,
@@ -254,6 +255,36 @@ def emit_summary(ops: Sequence[NarrativeOp]) -> None:
     """
     _port.emit_summary(ops)
     _count("flow.msg_summary")
+
+
+def emit_diagnostic(
+    level: DiagnosticLevel,
+    summary: str,
+    *,
+    detail: str = "",
+    source: str = "",
+    count: int = 1,
+) -> None:
+    """
+    向当前端口的带外通道发送一条诊断通知，不刷出缓冲也不受当前输出通道影响。
+
+    参数：
+    level (DiagnosticLevel) -- 诊断级别（"info"、"warning" 或 "error"）
+    summary (str) -- 非空诊断摘要
+    detail (str) -- 可选附加详情，默认为空
+    source (str) -- 可选来源标识，默认为空
+    count (int) -- 非负诊断计数，默认为 1
+
+    返回值类型：None
+    """
+    port = _port
+    port.emit_diagnostic(
+        level,
+        summary,
+        detail=detail,
+        source=source,
+        count=count,
+    )
 
 
 def image_print(image_name: str, tooltip: str = "") -> None:

@@ -10,7 +10,7 @@
   每个干员都能判定借不借得到书、照常走娱乐读书，读的书都在书籍配置里；
   - 干员借着它、存档时正读着它：读档后她手上没有它，正读着的书号归零，她读完配置里所有书时判定借不到书；
   推进时间到她读满这一段的时长、停下来，她再走娱乐读书时读的是书籍配置里的书，借书卡上它记为已还；
-  - 同上，另有阅读推荐与图书馆展示列表里的类型 43，打开游戏状态自检（系统设置 14）：读档后借书一致性自检 ISLAND-21
+  - 同上，另有阅读推荐与图书馆展示列表里的类型 43：读档后领域修补自动清理，借书一致性自检 ISLAND-21
   通过，存档里没有对它们的引用。
 - 用户存档 99（不入库，装在 save/99 时才跑，没装时报跳过）：读档后借阅表里没有书籍配置里没有的书，其余每项仍在、
 借阅者不变或读档时还了书；再存再读一次借阅表不变。
@@ -48,8 +48,6 @@ READ_MINUTES = 30
 """ 读一次书的分钟数 """
 ON_LOAN_TEXT = "仍在借阅中"
 """ 借书卡上没还的书的还书时间 """
-SELF_CHECK_SETTING = 14
-""" 系统设置里「游戏状态自检」的编号：打开时读档后跑载入修复，主界面每轮跑全部自检 """
 USER_SAVE_ID = "99"
 """ 用户存档的存档id（不入库，装在 save/99） """
 
@@ -374,13 +372,11 @@ class Book43RemovedTest(SlowTestCase):
         return character_id
 
     def test_old_save_loaned_book_passes_island_21(self) -> None:
-        """干员借着、正读着 43 号书，阅读推荐与图书馆展示列表里有它：打开游戏状态自检时读档，借书一致性自检 ISLAND-21
+        """干员借着、正读着 43 号书，阅读推荐与图书馆展示列表里有它：读档后借书一致性自检 ISLAND-21
         随即通过，存档里没有对 43 号书与类型 43 的引用；再存再读一次，借阅表不变"""
-        from Script.Config import normal_config
         from Script.Modules.domains import chara_life, library
         from Script.Test.Static_Check.checks import check_island
 
-        normal_config.system_setting.base_setting[SELF_CHECK_SETTING] = 1
         self.lend_and_read_book()
         recommended = library.recommended() | {BOOK_TYPE}
         kernel_data.put(library.set_recommended, recommended)

@@ -4,7 +4,7 @@
 本测试模块在独立子进程中验证静态检查日志的无界面运行与读档复位不再导入静态检查包。
 CheckLogUiFreeTest 在启用默认导入拦截的子进程中运行 check_log，验证其未触碰受拦截模块并写出含末尾 10 条
 输入的日志。SaveLoadDecoupledFromStaticCheckTest 在仅拦截 Script.Test 的子进程中运行读档复位流程，
-验证无论系统设置第 14 项开启还是关闭，读档复位均不会加载或尝试导入 Script.Test。
+验证默认设置及旧设置残留键 14 下，读档复位均不会加载或尝试导入 Script.Test。
 """
 
 from typing import Any, cast
@@ -70,18 +70,18 @@ with (
     mock.patch.object(character_behavior, "settle_player_target", lambda: None),
 ):
     core.load(backend_load_order.BACKEND_LOAD_ORDER)
-    settings[14] = 0
+    settings.pop(14, None)
     core.reset_state(base, {"cause": "load", "save": "1"})
-    payload["off"] = sorted(
+    payload["default"] = sorted(
         name for name in sys.modules if name.startswith("Script.Test")
     )
     settings[14] = 1
     core.reset_state(base, {"cause": "load", "save": "1"})
-    payload["on"] = sorted(
+    payload["legacy_key_14"] = sorted(
         name for name in sys.modules if name.startswith("Script.Test")
     )
 """
-"""在拦截 Script.Test 的子进程中分别关闭与开启系统设置第 14 项，并运行读档复位的代码片段。"""
+"""在拦截 Script.Test 的子进程中分别以默认设置与残留旧键 14 运行读档复位的代码片段。"""
 
 
 CHILD_TABLES = {
@@ -130,14 +130,14 @@ class SaveLoadDecoupledFromStaticCheckTest(FastTestCase):
         )
         cls.payload = cast(dict[str, Any], cls.child.payload)
 
-    def test_switch_off_leaves_package_unloaded(self) -> None:
-        """断言系统设置 14 关闭时读档复位未加载也未尝试导入任何 Script.Test 模块。"""
-        self.assertEqual(self.payload["off"], [])
+    def test_default_settings_leave_package_unloaded(self) -> None:
+        """断言默认设置下读档复位未加载也未尝试导入任何 Script.Test 模块。"""
+        self.assertEqual(self.payload["default"], [])
         self.assertEqual(self.child.loaded, [])
         self.assertEqual(self.child.attempted, [])
 
-    def test_switch_on_leaves_package_unloaded(self) -> None:
-        """断言系统设置 14 开启时读档复位同样不导入 Script.Test。"""
-        self.assertEqual(self.payload["on"], [])
+    def test_legacy_key_14_leaves_package_unloaded(self) -> None:
+        """断言旧设置残留键 14 时读档复位同样不导入 Script.Test。"""
+        self.assertEqual(self.payload["legacy_key_14"], [])
         self.assertEqual(self.child.loaded, [])
         self.assertEqual(self.child.attempted, [])

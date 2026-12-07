@@ -113,7 +113,6 @@ Script/Test/Static_Check/checks/check_numeric.py	<module>	module-lines	lines=117
 Script/Test/Static_Check/checks/check_observable.py	<module>	module-lines	lines=811
 Script/Test/Static_Check/checks/check_place.py	<module>	module-lines	lines=1087
 Script/Test/Static_Check/checks/check_roster.py	<module>	module-lines	lines=1692
-Script/Test/Static_Check/repair.py	<module>	module-lines	lines=501
 Script/UI/Flow/creator_character_flow.py	<module>	module-lines	lines=1433
 Script/UI/Flow/normal_flow.py	<module>	module-lines	lines=520
 Script/UI/Moudle/draw.py	<module>	module-lines	lines=1105

@@ -5,6 +5,7 @@
 本包保持无界面，不依赖任何 Tk 或 UI 模块。
 """
 
+from Script.Modules.plugins.builtins import register_builtins
 from Script.Modules.plugins.registry import (
     REGISTRY,
     SLOT_RANK,
@@ -25,6 +26,8 @@ from Script.Modules.plugins.store import (
     dump_selection,
     parse_selection,
 )
+
+register_builtins()
 
 __all__ = [
     "DEFAULT_FILENAME",

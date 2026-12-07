@@ -8,7 +8,7 @@
 - settings.json 来回：写出的设置（含玩家的面板选择）在新进程（全局对象还没建）里装回来时完全一样；
   还没有这个文件时，第一次装取 normal_config 上此刻的设置。
 - 读档交来存档里的面板选择：settings.json 里还没有面板选择时收下一次，之后读别的存档不改；文件里已有时不收。
-- 停用的 19 号绘制项不出现在界面与默认设置中。旧设置文件与旧存档中的该值仍能载入保留。
+- 停用的 19 号绘制项与 14 号基础项不出现在界面与默认设置中，旧数据保留。
 - 调试面板改时钟只调用一次 reset_state：时钟、ticked 换成新时刻；往后跳过 0 点时 settled_day 不变（新的一天还要结算），
   往前跳时 settled_day 是新时刻的那一天。
 """
@@ -16,6 +16,7 @@
 import datetime
 import json
 import os
+from pathlib import Path
 import tempfile
 from unittest import mock
 
@@ -35,6 +36,8 @@ START = game_time.to_game_time(datetime.datetime(2020, 12, 22, 10, 0))
 """ 起始游戏时间 """
 RETIRED_DRAW = 19
 """ 停用的结算停顿绘制设置编号（19），可能仍存于旧设置文件与旧存档 """
+RETIRED_STATIC_CHECK_BASE = 14
+""" 停用的游戏状态自检基础设置编号（14），可能仍存于旧设置文件与旧存档 """
 
 
 def empty_game(clock: int = 0) -> core.GameState:
@@ -423,6 +426,32 @@ class RetiredPauseSetting(SettingsTestCase):
             normal_config.system_setting.draw_setting,
             {**default, RETIRED_DRAW: 1},
         )
+
+    def test_retired_static_check_base_setting_14(self) -> None:
+        """停用的基础设置 14 不出现在配置表、界面与默认设置中，旧文件与旧存档中的该值静默保留"""
+        cid = RETIRED_STATIC_CHECK_BASE
+        base_kind = system_setting_service.Kind.BASE
+        self.assertNotIn(cid, game_config.config_system_setting)
+        rows = system_setting_service.option_rows(base_kind)
+        self.assertNotIn(cid, [row.cid for row in rows])
+        default = attr_calculation.get_system_setting_zero().base_setting
+        self.assertNotIn(cid, default)
+        settings.install()
+        from_save = attr_calculation.get_system_setting_zero()
+        from_save.base_setting[cid] = 1
+        settings.adopt(from_save, {})
+        self.assertEqual(
+            normal_config.system_setting.base_setting, {**default, cid: 1}
+        )
+        settings.save()
+        written = Path(self.path).read_text(encoding="utf-8")
+        self.fresh_process()
+        settings.install()
+        self.assertEqual(normal_config.system_setting.base_setting[cid], 1)
+        system_setting_service.option_rows(base_kind)
+        settings._saved = None
+        settings.save()
+        self.assertEqual(Path(self.path).read_text(encoding="utf-8"), written)
 
 
 class DebugClockEdit(SettingsTestCase):
