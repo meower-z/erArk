@@ -80,7 +80,7 @@ class ScriptedDiagnosticNoticeTest(FastTestCase):
     """验证 ScriptedUiPort 的带外诊断投递、缓冲隔离与关闭后静默行为。"""
 
     def test_delivers_without_flushing_panel_frame(self) -> None:
-        """验证 emit_diagnostic 交付到 events 与 listener 时均不提前刷出进行中的整帧面板。"""
+        """验证 emit_diagnostic 交付到 diagnostics 与 diagnostic_listener 时不混入主事件流也不刷出面板帧。"""
         port = ScriptedUiPort(default_first_option(), session_id="s")
         port.begin_panel_frame()
         port.emit_panel(TextOp("header\n"))
@@ -88,32 +88,40 @@ class ScriptedDiagnosticNoticeTest(FastTestCase):
             "warning", "cache miss", detail="key=42", source="cache", count=3
         )
         port.emit_panel(TextOp("body\n"))
-        self.assertEqual(len(port.events), 1)
-        self.assertIsInstance(port.events[0], DiagnosticNotice)
-        port.flush()
-        self.assertEqual(len(port.events), 2)
-        notice, panel = port.events
+        self.assertEqual(port.events, [])
         self.assertEqual(
-            notice,
-            DiagnosticNotice(
-                "s", 1, "warning", "cache miss", "key=42", "cache", 3
-            ),
+            port.diagnostics,
+            [
+                DiagnosticNotice(
+                    "s", 1, "warning", "cache miss", "key=42", "cache", 3
+                )
+            ],
         )
+        port.flush()
         self.assertEqual(
-            panel,
-            PanelChunk(
-                "s", 2, (TextOp("header\n"), TextOp("body\n")), replace=True
-            ),
+            port.events,
+            [
+                PanelChunk(
+                    "s", 2, (TextOp("header\n"), TextOp("body\n")), replace=True
+                )
+            ],
         )
 
-        seen: list[BackendEvent] = []
+        seen_inband: list[BackendEvent] = []
+        seen_diag: list[DiagnosticNotice] = []
         listened = ScriptedUiPort(
-            default_first_option(), session_id="l", listener=seen.append
+            default_first_option(),
+            session_id="l",
+            listener=seen_inband.append,
+            diagnostic_listener=seen_diag.append,
         )
         listened.emit_diagnostic("info", "ready", source="boot")
         self.assertEqual(listened.events, [])
+        self.assertEqual(listened.diagnostics, [])
+        self.assertEqual(seen_inband, [])
         self.assertEqual(
-            seen, [DiagnosticNotice("l", 1, "info", "ready", "", "boot", 1)]
+            seen_diag,
+            [DiagnosticNotice("l", 1, "info", "ready", "", "boot", 1)],
         )
 
     def test_silent_noop_after_finish_and_close(self) -> None:
@@ -123,12 +131,14 @@ class ScriptedDiagnosticNoticeTest(FastTestCase):
         before = list(finished.events)
         finished.emit_diagnostic("error", "late notice")
         self.assertEqual(finished.events, before)
+        self.assertEqual(finished.diagnostics, [])
 
         closed = ScriptedUiPort(default_first_option(), session_id="c")
         closed.close("done")
         before_closed = list(closed.events)
         closed.emit_diagnostic("warning", "after close")
         self.assertEqual(closed.events, before_closed)
+        self.assertEqual(closed.diagnostics, [])
 
 
 class ThreadedDiagnosticNoticeTest(FastTestCase):
@@ -181,10 +191,11 @@ class ThreadedDiagnosticNoticeTest(FastTestCase):
             self.assertFalse(thread.is_alive())
         self.assertEqual(errors, [])
 
+        notices = port.drain_diagnostics(epoch, 512)
         drained = port.drain(epoch, 512)
-        notices = [ev for ev in drained if isinstance(ev, DiagnosticNotice)]
         panels = [ev for ev in drained if isinstance(ev, PanelChunk)]
         self.assertEqual(len(notices), 45)
+        self.assertEqual(len(drained), 12)
         self.assertEqual(len(panels), 12)
         for frame, panel in enumerate(panels):
             self.assertTrue(panel.replace)
@@ -192,8 +203,10 @@ class ThreadedDiagnosticNoticeTest(FastTestCase):
                 panel.ops,
                 (TextOp(f"frame-{frame}-a\n"), TextOp(f"frame-{frame}-b\n")),
             )
-        seqs = sorted(ev.seq for ev in drained)
-        self.assertEqual(seqs, list(range(1, len(drained) + 1)))
+        all_seqs = sorted(
+            [*(ev.seq for ev in notices), *(ev.seq for ev in drained)]
+        )
+        self.assertEqual(all_seqs, list(range(1, len(all_seqs) + 1)))
         self.assertEqual(
             [ev.seq for ev in notices], sorted(ev.seq for ev in notices)
         )
@@ -202,14 +215,13 @@ class ThreadedDiagnosticNoticeTest(FastTestCase):
         )
 
         snapshot = port.attach(TOKEN)
-        self.assertFalse(
-            any(isinstance(ev, DiagnosticNotice) for ev in snapshot.projection)
-        )
+        self.assertEqual(len(snapshot.projection), 1)
+        self.assertIsInstance(snapshot.projection[0], PanelChunk)
 
-    def test_nonblocking_when_main_queue_full_priority_and_bounded_oob(
+    def test_nonblocking_when_main_queue_full_and_bounded_oob(
         self,
     ) -> None:
-        """验证主队列满载时 emit_diagnostic 不阻塞、读取优先返回带外事件且超出容量丢弃最旧未读通知。"""
+        """验证主队列满载时 emit_diagnostic 不阻塞、独立于主队列读写且超出容量丢弃最旧未读通知。"""
         port = ThreadedUiPort(TOKEN, session_id="s", capacity=1)
         epoch = port.attach(TOKEN).controller_epoch
         port.emit_op(TextOp("full\n"))
@@ -222,27 +234,25 @@ class ThreadedDiagnosticNoticeTest(FastTestCase):
 
         self.assertEqual(port.drain_diagnostics(epoch, 0), [])
         self.assertEqual(port.drain(epoch, 0), [])
-        first = port.receive(epoch, timeout=0.2)
-        self.assertIsInstance(first, DiagnosticNotice)
-        assert isinstance(first, DiagnosticNotice)
-        self.assertEqual(first.summary, "urgent-1")
+        first_inband = port.receive(epoch, timeout=0.2)
+        self.assertIsInstance(first_inband, RenderChunk)
 
-        rest_diag = port.drain_diagnostics(epoch, 10)
-        self.assertEqual([d.summary for d in rest_diag], ["urgent-2"])
+        diag_batch = port.drain_diagnostics(epoch, 10)
+        self.assertEqual(
+            [d.summary for d in diag_batch], ["urgent-1", "urgent-2"]
+        )
 
+        port.emit_op(TextOp("second\n"))
+        port.flush()
         for idx in range(OOB_CAPACITY + 10):
             port.emit_diagnostic("info", f"n-{idx}")
-        mixed = port.drain(epoch, OOB_CAPACITY + 5)
-        self.assertEqual(len(mixed), OOB_CAPACITY + 1)
-        self.assertTrue(
-            all(isinstance(ev, DiagnosticNotice) for ev in mixed[:-1])
-        )
-        self.assertIsInstance(mixed[-1], RenderChunk)
-        summaries = [
-            ev.summary for ev in mixed if isinstance(ev, DiagnosticNotice)
-        ]
-        self.assertEqual(summaries[0], "n-10")
-        self.assertEqual(summaries[-1], f"n-{OOB_CAPACITY + 9}")
+        inband = port.drain(epoch, 1)
+        self.assertEqual(len(inband), 1)
+        self.assertIsInstance(inband[0], RenderChunk)
+        bounded = port.drain_diagnostics(epoch, OOB_CAPACITY + 5)
+        self.assertEqual(len(bounded), OOB_CAPACITY)
+        self.assertEqual(bounded[0].summary, "n-10")
+        self.assertEqual(bounded[-1].summary, f"n-{OOB_CAPACITY + 9}")
 
     def test_reconnect_and_detach_isolate_epochs(self) -> None:
         """验证接入前、断连期间与旧代次的诊断通知不跨代次泄漏，新接入后仅新代次可读。"""

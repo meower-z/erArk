@@ -53,6 +53,7 @@ class Rig:
         w.root = NS(after_idle=lambda f, *a: f(*a), after=lambda *a: None, destroy=lambda: None)
         f = s.front = TkFrontend.__new__(TkFrontend)
         f.window, f.gate, f._epoch, f._tooltip = w, InputGate(1), 1, NS(hide=lambda: None)
+        f._overlay = NS(show=lambda n: None, destroy=lambda: None, owns=lambda w: False)
         f.history = InputHistory()
         f._port = NS(submit=lambda r: s.sent.append(r) or True, drain=s.drain, drain_diagnostics=lambda e, limit=64: [])
         f._port.controls, f._port.detach = lambda e: True, lambda e: None

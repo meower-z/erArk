@@ -102,13 +102,9 @@ class ThreadedUiPort(PortCore, SessionPort):
         with self._cond:
             if not self.controls(controller_epoch) or max_events <= 0:
                 return []
-            oob_count = min(max_events, len(self._oob))
-            events: list[BackendEvent] = [
-                self._oob.popleft() for _ in range(oob_count)
-            ]
-            out_count = min(max_events - oob_count, len(self._out))
-            if out_count:
-                events.extend(self._out.popleft() for _ in range(out_count))
+            count = min(max_events, len(self._out))
+            events = [self._out.popleft() for _ in range(count)]
+            if events:
                 self._cond.notify_all()
             return events
 
@@ -129,16 +125,11 @@ class ThreadedUiPort(PortCore, SessionPort):
         with self._cond:
             self._cond.wait_for(
                 lambda: not self.controls(controller_epoch)
-                or bool(self._oob)
                 or bool(self._out)
                 or self._phase is Phase.CLOSED,
                 timeout,
             )
-            if not self.controls(controller_epoch):
-                return None
-            if self._oob:
-                return self._oob.popleft()
-            if not self._out:
+            if not self.controls(controller_epoch) or not self._out:
                 return None
             event = self._out.popleft()
             self._cond.notify_all()
@@ -179,7 +170,6 @@ class ThreadedUiPort(PortCore, SessionPort):
     def _deliver_oob(self, notice: DiagnosticNotice) -> None:
         if self._attached:
             self._oob.append(notice)
-            self._cond.notify_all()
 
     @override
     def _wait_answer(self) -> None:

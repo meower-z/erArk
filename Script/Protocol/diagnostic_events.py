@@ -27,6 +27,18 @@ class DiagnosticNotice:
     count: int = 1
 
 
+def prepare_diagnostic(
+    level: DiagnosticLevel,
+    summary: str,
+    detail: str,
+    source: str,
+    count: int,
+) -> DiagnosticNotice:
+    """校验并预构造带外诊断通知草稿，供端口加锁写入会话标识与序号。"""
+    validate_diagnostic(level, summary, count)
+    return DiagnosticNotice("", 0, level, summary, detail, source, count)
+
+
 def validate_diagnostic(
     level: DiagnosticLevel, summary: str, count: int
 ) -> None:

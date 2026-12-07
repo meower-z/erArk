@@ -1,7 +1,7 @@
 """
 Tk 前端带外诊断浮层单元测试。
-验证标题格式化、视口换行宽度、`Pager.receive` 忽略诊断事件，以及无窗口子进程中
-`TkFrontend._pump` 在各类门控阶段、满队与浏览态下的直通展示、点击隔离和销毁清理。
+验证标题格式化、视口换行宽度，以及无窗口子进程中 `TkFrontend._pump` 在各类门控阶段、
+满队与浏览态下的直通展示、点击隔离和销毁清理。
 """
 
 import os
@@ -12,10 +12,8 @@ from Script.Frontend.Tk.diagnostic_overlay import (
     format_heading,
     overlay_wraplength,
 )
-from Script.Frontend.Tk.gate import Armed, HoldPage, Settling, Streaming
 from Script.Protocol import DiagnosticNotice
 from tests.fast.base import FastTestCase
-from tests.fast.pager_rig import CHOOSE, PAUSE, TEXT, Rig, armed, holding
 from tests.world import ROOT
 
 CHILD = """
@@ -221,9 +219,11 @@ check(
 )
 
 rig = Rig()
-rig.pump_inband(n1, RenderChunk("s", 2, (TextOp("hi"),)))
+rig.oob.append(n1)
+rig.queue.append(RenderChunk("s", 2, (TextOp("hi"),)))
+rig.front._pump()
 check(
-    "mixed drain splits diagnostic from inband",
+    "oob and inband pump independently",
     rig.overlay.current == n1 and rig.drawn == [TextOp("hi")],
 )
 
@@ -266,7 +266,7 @@ check("teardown destroys overlay", rig.overlay.destroyed == 1 and not rig.overla
 
 
 class DiagnosticOverlayHelpersTest(FastTestCase):
-    """验证诊断浮层纯函数与 Pager 忽略 DiagnosticNotice 的无界面单元测试。"""
+    """验证诊断浮层纯函数的无界面单元测试。"""
 
     def test_format_heading_covers_levels_source_and_count(self) -> None:
         """验证标题格式化正确拼接级别中文标签、可选来源与大于 1 的重复次数。"""
@@ -312,47 +312,6 @@ class DiagnosticOverlayHelpersTest(FastTestCase):
         self.assertEqual(overlay_wraplength(300), 240)
         self.assertEqual(overlay_wraplength(960), 320)
         self.assertEqual(overlay_wraplength(1920), 460)
-
-    def test_pager_receive_ignores_diagnostic_notice_in_every_phase(
-        self,
-    ) -> None:
-        """验证 Pager.receive 直接忽略 DiagnosticNotice，不入队也不改动门控与画布。"""
-        notice = DiagnosticNotice("s", 9, "warning", "ignored")
-        streaming = Rig()
-        before = streaming.gate.attention
-        streaming.send(notice)
-        self.assertEqual(streaming.gate.phase, Streaming())
-        self.assertEqual(streaming.queued(), 0)
-        self.assertEqual(streaming.surface.shown(), [])
-        self.assertIs(streaming.gate.attention, before)
-
-        settling = Rig()
-        settling.send(PAUSE)
-        before_settle = settling.gate.attention
-        settling.send(notice)
-        self.assertIsInstance(settling.gate.phase, Settling)
-        self.assertEqual(settling.queued(), 0)
-        self.assertIs(settling.gate.attention, before_settle)
-
-        for req in (PAUSE, CHOOSE, TEXT):
-            rig = armed(req)
-            before_armed = rig.gate.attention
-            shown = rig.surface.shown()
-            rig.send(notice)
-            self.assertEqual(rig.gate.phase, Armed(req))
-            self.assertEqual(rig.queued(), 0)
-            self.assertEqual(rig.surface.shown(), shown)
-            self.assertIs(rig.gate.attention, before_armed)
-
-        hold = holding()
-        before_hold = hold.gate.attention
-        shown_hold = hold.surface.shown()
-        queued_hold = hold.queued()
-        hold.send(notice)
-        self.assertEqual(hold.gate.phase, Armed(HoldPage()))
-        self.assertEqual(hold.queued(), queued_hold)
-        self.assertEqual(hold.surface.shown(), shown_hold)
-        self.assertIs(hold.gate.attention, before_hold)
 
 
 class TkFrontendDiagnosticOverlayTest(FastTestCase):

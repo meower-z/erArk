@@ -119,6 +119,7 @@ class ScriptedUiPort(PortCore):
         *,
         session_id: str = "scripted",
         listener: Callable[[BackendEvent], None] | None = None,
+        diagnostic_listener: Callable[[DiagnosticNotice], None] | None = None,
     ) -> None:
         """
         初始化同线程脚本驱动端口。
@@ -126,16 +127,19 @@ class ScriptedUiPort(PortCore):
         参数：
         responder (Responder) -- 接收 UiRequest 并同步返回 UiResponse 的应答回调
         session_id (str) -- 写入后端事件的会话标识，默认为 "scripted"
-        listener (Callable[[BackendEvent], None] | None) -- 接收后端事件的回调，默认为 None
+        listener (Callable[[BackendEvent], None] | None) -- 接收常规后端事件的回调，默认为 None
+        diagnostic_listener (Callable[[DiagnosticNotice], None] | None) -- 接收带外诊断通知的回调，默认为 None
 
         返回值：None
         """
         super().__init__(session_id)
         self._responder = responder
         self._listener = listener
+        self._diagnostic_listener = diagnostic_listener
         self._epoch = 1
         self._attached = True
         self.events: list[BackendEvent] = []
+        self.diagnostics: list[DiagnosticNotice] = []
 
     @override
     def _buffer(self, carrier: type[RenderChunk], op: RenderOp) -> None:
@@ -165,7 +169,10 @@ class ScriptedUiPort(PortCore):
 
     @override
     def _deliver_oob(self, notice: DiagnosticNotice) -> None:
-        self._deliver(notice)
+        if self._diagnostic_listener is None:
+            self.diagnostics.append(notice)
+        else:
+            self._diagnostic_listener(notice)
 
     @override
     def _wait_answer(self) -> None:
