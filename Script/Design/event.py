@@ -1,60 +1,308 @@
-"""状态触发事件：按行为建立事件预索引，处理角色事件触发并构建与显示事件文本。"""
+"""状态触发事件：按行为建立声明式门控预筛索引，处理角色事件触发并构建与显示事件文本。"""
 
-import random
+from collections.abc import Mapping
 from dataclasses import dataclass
+import os
+import random
+from typing import Any
 
 from Script.Config import game_config
+from Script.Core import constant, game_type
 from Script.Design import talk
-from Script.Modules.domains import activity, history
-from Script.Modules.domains import identity
+from Script.Modules.domains import (
+    activity,
+    flags,
+    h_state,
+    history,
+    identity,
+    relations,
+    scene_state,
+)
 from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Modules.gameplay_resolution.gate_filter import (
+    AttrContains,
+    AttrEq,
+    Gate,
+    GateFilter,
+)
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _handle_premise = None
 """ handle_premise 模块的延迟导入缓存（规避循环导入，同时消除每次事件判定重复导入的开销） """
-_event_index: dict[str, dict] = {}
-""" 事件预索引缓存：behavior_id -> 按角色专属性分桶的事件id列表（配置在游戏运行期不变，惰性构建一次） """
+
+_TRIG_IN = 1
+_TRIG_NOT_IN = 2
+_TRIG_TODAY_IN = 4
+_TRIG_TODAY_NOT_IN = 8
+
+_EVENT_PREMISE_GATES: dict[str, Gate] = {
+    "sys_0": AttrEq("is_player", True),
+    "sys_1": AttrEq("is_player", False),
+    "option_son": AttrEq("allow_option_son", True),
+    "place_0": AttrEq("in_player_scene", True),
+    "place_1": AttrEq("in_player_scene", False),
+    "place_10": AttrEq("room_occupant_count", 2),
+    "place_over_one": AttrEq("room_has_others", True),
+    "help_buy_food_flag_3": AttrEq("flag_help_buy_food", 3),
+    "help_make_food_flag_2": AttrEq("flag_help_make_food", 2),
+    "masturebate_to_pl_flag_1": AttrEq("bool_npc_masturebate_for_player", True),
+    "move_to_ladies_only": AttrEq("move_to_ladies_only", True),
+    "move_to_someone_masturebate": AttrEq("arrived_move_target", True),
+    "is_follow": AttrEq("bool_is_follow", True),
+    "is_assistant": AttrEq("is_assistant", True),
+    "t_is_assistant": AttrEq("target_is_assistant", True),
+    "not_h": AttrEq("not_h", True),
+    "h_in_bathroom": AttrEq("h_in_bathroom", True),
+    "in_dr_room": AttrContains("scene_tags", "Dr_room"),
+    "in_bar": AttrContains("scene_tags", "Bar"),
+    "in_gym_room": AttrContains("scene_tags", "Gym"),
+}
+""" 已核验的纯声明式事件必要门控表：仅做初筛，不替代后续精细前提计权 """
 
 
-def _get_event_index(behavior_id: str) -> dict:
-    """
-    获取指定行为的事件预索引（惰性构建并缓存）
-    参数:
-        behavior_id (str) -- 行为id
-    返回值类型：dict -- {"universal": [事件id], "sys0": {adv: [事件id]}, "sys1": {adv: [事件id]},
-                        "both": {adv: [事件id]}, "any": {adv: [事件id]}}
-    功能描述：约九成事件是角色专属事件（adv_id 非空），原实现每次事件判定都要遍历该行为的
-              全部事件逐个做 adv 过滤。此处按 adv 过滤规则一次性分桶：
-              universal -- 非角色专属，任何角色都是候选
-              sys0 -- 前提含 sys_0（玩家触发）：仅当交互对象 adv 匹配时是候选
-              sys1 -- 前提含 sys_1（NPC触发）：仅当自己 adv 匹配时是候选
-              both -- 前提同时含 sys_0 与 sys_1：仅当自己与交互对象 adv 都匹配时是候选（沿用原过滤链语义）
-              any -- 前提不含 sys_0/sys_1：自己或交互对象 adv 匹配时是候选
-    """
-    index = _event_index.get(behavior_id)
-    if index is None:
-        index = {"universal": [], "sys0": {}, "sys1": {}, "both": {}, "any": {}}
-        for event_id in game_config.config_event_status_data.get(
-            behavior_id, ()
-        ):
-            event_config = game_config.config_event[event_id]
-            if event_config.adv_id in {"", "0", 0}:
-                index["universal"].append(event_id)
-                continue
-            event_adv_id = int(event_config.adv_id)
-            has_sys0 = "sys_0" in event_config.premise
-            has_sys1 = "sys_1" in event_config.premise
-            if has_sys0 and has_sys1:
-                bucket = "both"
-            elif has_sys0:
-                bucket = "sys0"
-            elif has_sys1:
-                bucket = "sys1"
-            else:
-                bucket = "any"
-            index[bucket].setdefault(event_adv_id, []).append(event_id)
-        _event_index[behavior_id] = index
-    return index
+@dataclass(frozen=True, slots=True)
+class _EventEntry:
+    """事件预筛索引中的单条事件载荷，保存确定性排序元数据、预排序前提与触发记录掩码。"""
+
+    event_id: str
+    bucket: int
+    index: int
+    event_adv_id: int
+    sorted_premises: tuple[str, ...]
+    trig_mask: int
+
+
+class _EventSnapshot:
+    """单次事件筛选查询的惰性属性快照，配合 GateFilter 的 attr_cache 按需计算并缓存。"""
+
+    __slots__ = (
+        "character_id",
+        "event_before_instrust_flag",
+        "_behavior",
+        "_flags",
+        "_self_adv",
+        "_target_adv",
+    )
+
+    def __init__(
+        self,
+        character_id: int,
+        event_before_instrust_flag: bool,
+        behavior: activity.Behavior,
+    ) -> None:
+        """构造单次事件查询的惰性快照。"""
+        self.character_id = character_id
+        self.event_before_instrust_flag = event_before_instrust_flag
+        self._behavior = behavior
+        self._flags: Mapping[str, bool | int] | None = None
+        self._self_adv: int | None = None
+        self._target_adv: int | None = None
+
+    def _get_flags(self) -> Mapping[str, bool | int]:
+        """惰性读取并缓存本角色的标记映射。"""
+        if self._flags is None:
+            self._flags = flags.of(self.character_id)
+        return self._flags
+
+    def __getattr__(self, name: str) -> Any:
+        """动态提供 flag_/bool_ 标记门控属性，由 GateFilter 的 attr_cache 缓存。"""
+        if name.startswith("flag_"):
+            return int(self._get_flags().get(name[5:], 0))
+        if name.startswith("bool_"):
+            return bool(self._get_flags().get(name[5:], 0))
+        raise AttributeError(name)
+
+    @property
+    def is_player(self) -> bool:
+        """返回角色是否为玩家（cid == 0）。"""
+        return self.character_id == 0
+
+    @property
+    def allow_option_son(self) -> bool:
+        """常规状态触发入口恒不放行 option_son 子事件（handle_option_son 恒返回 0）。"""
+        return False
+
+    @property
+    def self_adv(self) -> int:
+        """返回角色自身的 adv 编号（单次查询内缓存）。"""
+        if self._self_adv is None:
+            self._self_adv = identity.of(self.character_id).adv
+        return self._self_adv
+
+    @property
+    def target_adv(self) -> int:
+        """返回角色当前交互对象的 adv 编号（单次查询内缓存）。"""
+        if self._target_adv is None:
+            self._target_adv = identity.of(
+                activity.target(self.character_id)
+            ).adv
+        return self._target_adv
+
+    @property
+    def participant_advs(self) -> tuple[int, ...]:
+        """返回自身与交互对象的 adv 编号元组，供 any 桶包含门控匹配。"""
+        s, t = self.self_adv, self.target_adv
+        return (s,) if s == t else (s, t)
+
+    @property
+    def in_player_scene(self) -> bool:
+        """返回角色是否与玩家处于同一场景。"""
+        return activity.position_tuple(
+            self.character_id
+        ) == activity.position_tuple(0)
+
+    @property
+    def room_occupant_count(self) -> int:
+        """返回角色所在房间的总人数。"""
+        return len(scene_state.room_occupants(self.character_id))
+
+    @property
+    def room_has_others(self) -> bool:
+        """返回角色所在房间是否存在除自己以外的其他角色。"""
+        return len(scene_state.room_occupants(self.character_id)) > 1
+
+    @property
+    def is_assistant(self) -> bool:
+        """返回角色是否为当前助理干员。"""
+        return (
+            self.character_id != 0
+            and relations.assistant_character_id(0) == self.character_id
+        )
+
+    @property
+    def target_is_assistant(self) -> bool:
+        """返回交互对象是否为当前助理干员。"""
+        tid = activity.target(self.character_id)
+        return tid != 0 and relations.assistant_character_id(0) == tid
+
+    @property
+    def not_h(self) -> bool:
+        """返回玩家与玩家交互对象是否均不处于 H 模式。"""
+        return not (
+            flags.get(0, "is_h") or flags.get(activity.target(0), "is_h")
+        )
+
+    @property
+    def h_in_bathroom(self) -> bool:
+        """返回角色是否正在浴室中 H。"""
+        return bool(h_state.get(self.character_id, "h_in_bathroom"))
+
+    @property
+    def arrived_move_target(self) -> bool:
+        """返回角色当前位置是否已抵达本步移动目标。"""
+        return self._behavior.move_target == activity.position(
+            self.character_id
+        )
+
+    @property
+    def scene_tags(self) -> list[str] | tuple[str, ...]:
+        """返回角色当前所在场景的标签集合。"""
+        scene_path = os.sep.join(activity.position(self.character_id))
+        return constant.scene_data[scene_path].scene_tag
+
+    @property
+    def move_to_ladies_only(self) -> bool:
+        """返回角色是否已抵达女士止步场景。"""
+        return self.arrived_move_target and "Ladies_Only" in self.scene_tags
+
+
+_event_index: dict[
+    str, tuple[object, int, object, int, GateFilter[_EventEntry]]
+] = {}
+""" 事件预筛索引缓存：behavior_id -> (事件id列表引用, 长度, 配置表引用, 长度, GateFilter) """
+
+
+def _build_event_gates(
+    event_config: game_type.Event,
+) -> tuple[list[Gate], int, int]:
+    """为单条事件配置抽取全部保证必要的声明式门控及专属性分桶信息。"""
+    gates: list[Gate] = []
+    premise = event_config.premise
+    if event_config.type == 1:
+        gates.append(AttrEq("event_before_instrust_flag", False))
+
+    adv_id = event_config.adv_id
+    if adv_id in {"", "0", 0}:
+        bucket, event_adv_id = 0, 0
+    else:
+        event_adv_id = int(adv_id)
+        has_sys0, has_sys1 = "sys_0" in premise, "sys_1" in premise
+        if has_sys0 and has_sys1:
+            bucket = 5
+            gates.append(AttrEq("self_adv", event_adv_id))
+            gates.append(AttrEq("target_adv", event_adv_id))
+        elif has_sys0:
+            bucket = 1
+            gates.append(AttrEq("target_adv", event_adv_id))
+        elif has_sys1:
+            bucket = 2
+            gates.append(AttrEq("self_adv", event_adv_id))
+        else:
+            bucket = 3
+            gates.append(AttrContains("participant_advs", event_adv_id))
+
+    for prem in premise:
+        if (gate := _EVENT_PREMISE_GATES.get(prem)) is not None:
+            gates.append(gate)
+    return gates, bucket, event_adv_id
+
+
+def _get_event_index(behavior_id: str) -> GateFilter[_EventEntry]:
+    """获取指定行为的事件 GateFilter 预筛索引（惰性构建并缓存，底层配置变更时自动重建）。"""
+    event_ids = game_config.config_event_status_data.get(behavior_id, ())
+    config_table = game_config.config_event
+    cached = _event_index.get(behavior_id)
+    if (
+        cached is not None
+        and cached[0] is event_ids
+        and cached[1] == len(event_ids)
+        and cached[2] is config_table
+        and cached[3] == len(config_table)
+    ):
+        return cached[4]
+
+    items: list[tuple[list[Gate], _EventEntry]] = []
+    for idx, event_id in enumerate(event_ids):
+        event_config = config_table[event_id]
+        gates, bucket, event_adv_id = _build_event_gates(event_config)
+        premise = event_config.premise
+        trig_mask = (
+            (_TRIG_IN if "this_event_in_triggered_record" in premise else 0)
+            | (
+                _TRIG_NOT_IN
+                if "this_event_not_in_triggered_record" in premise
+                else 0
+            )
+            | (
+                _TRIG_TODAY_IN
+                if "this_event_in_today_triggered_record" in premise
+                else 0
+            )
+            | (
+                _TRIG_TODAY_NOT_IN
+                if "this_event_not_in_today_triggered_record" in premise
+                else 0
+            )
+        )
+        entry = _EventEntry(
+            event_id=event_id,
+            bucket=bucket,
+            index=idx,
+            event_adv_id=event_adv_id,
+            sorted_premises=tuple(sorted(premise)) if premise else (),
+            trig_mask=trig_mask,
+        )
+        items.append((gates, entry))
+
+    gate_filter = GateFilter.build(items)
+    _event_index[behavior_id] = (
+        event_ids,
+        len(event_ids),
+        config_table,
+        len(config_table),
+        gate_filter,
+    )
+    return gate_filter
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,35 +310,16 @@ class EventText:
     """不可变的事件文本结果，保存待显示的文本、样式与事件元数据。"""
 
     event_id: str
-    """ 事件编号，在自定义事件切换生效时为角色当前记录的事件编号 """
     character_id: int
-    """ 触发事件的角色编号 """
     event_type: int
-    """ 传入的事件类型编号 """
     text: str
-    """ 待显示的事件正文，无需显示时为空字符串 """
     style: str
-    """ 绘制事件正文使用的文本样式名，默认值为 "standard" """
 
 
 def build_event_text(
     event_id: str, character_id: int, event_type: int
 ) -> EventText:
-    """
-    构建事件文本，按序执行位置检查、自定义事件切换、分段截取、代码词展开与样式判定。
-    玩家不在角色位置或移动目标时，返回空文本与 "standard" 样式。
-    启用 chara_diy_event_flag 时取用角色记录的事件。
-    该事件文本少于两个 "|" 时返回空文本且不清除标记，否则清除标记。
-    含 "|" 的子事件取第二段，自定义事件取第三段，其余取全文，段首加换行符。
-    随后调用 talk.code_text_to_draw_text 展开代码词。
-    角色专属事件按 text_color 依次取角色名或交互对象名，否则为 "standard"。
-    Keyword arguments:
-    event_id -- str，事件编号
-    character_id -- int，角色编号
-    event_type -- int，事件类型，原样写入结果
-    Return arguments:
-    EventText -- 构建后的事件文本对象
-    """
+    """构建事件文本，按序执行位置检查、自定义事件切换、分段截取、代码词展开与样式判定。"""
     text = ""
     style = "standard"
     if activity.position(0) not in (
@@ -127,15 +356,7 @@ def build_event_text(
 
 
 def show_event_text(event_text: EventText) -> None:
-    """
-    在事件文本非空时整理换行，并把事件正文按事件样式与配置文本宽度发成一个纯剧情载荷。
-    文本含反斜杠加 n 时将其全部转为真实换行并在末尾补一个换行。
-    不含反斜杠加 n 时按行拆分并为每行补一个换行。空文本时不触发回调。
-    Keyword arguments:
-    event_text -- EventText，待显示的事件文本对象
-    Return arguments:
-    None -- 无返回值
-    """
+    """在事件文本非空时整理换行，并按样式与配置宽度发成纯剧情载荷。"""
     text = event_text.text
     if text:
         lines = (
@@ -154,89 +375,76 @@ def show_event_text(event_text: EventText) -> None:
 def handle_event(
     character_id: int, event_before_instrust_flag: bool = False
 ) -> EventText | None:
-    """
-    处理状态触发事件
-    Keyword arguments:
-    character_id -- 角色id
-    event_before_instrust_flag -- 是否是事件在前，指令在后（或跳过指令）
-    Return arguments:
-    EventText -- 触发事件时为对应的事件文本对象，未触发事件时为 None
-    """
-    # 延迟导入并缓存，避免循环导入且不在热路径反复执行导入机制
+    """处理状态触发事件：先经 GateFilter 声明式初筛，再对存活候选精确计权与抽签。"""
+    behavior = activity.behavior(character_id)
+    behavior_id = behavior.behavior_id
+    if behavior_id not in game_config.config_event_status_data:
+        return None
+    event_filter = _get_event_index(behavior_id)
+    snapshot = _EventSnapshot(
+        character_id, event_before_instrust_flag, behavior
+    )
+    matched = event_filter.match(snapshot)
+    if not matched:
+        return None
+    if len(matched) > 1:
+        self_adv = snapshot.self_adv
+        matched.sort(
+            key=lambda entry: (
+                (
+                    (3 if entry.event_adv_id == self_adv else 4)
+                    if entry.bucket == 3
+                    else entry.bucket
+                ),
+                entry.index,
+            )
+        )
     global _handle_premise
     if _handle_premise is None:
         from Script.Design import handle_premise as _handle_premise_module
 
         _handle_premise = _handle_premise_module
     handle_premise = _handle_premise
-    character_data: identity.Identity = identity.of(character_id)
-    target_character_id = activity.target(character_id)
-    target_character_data = identity.of(target_character_id)
-    behavior_id = activity.behavior(character_id).behavior_id
     weighted_event_ids: list[str] = []
     weighted_values: list[float] = []
-    # 已计算过的前提字典
     calculated_premise_dict: dict[str, float] = {}
-    if behavior_id in game_config.config_event_status_data:
-        # 从预索引中直接取出本角色/交互对象相关的候选事件，
-        # 替代原先"遍历该行为全部事件后逐个做 adv 过滤"（约九成事件是其他角色的专属事件）
-        event_index = _get_event_index(behavior_id)
-        self_adv = character_data.adv
-        target_adv = target_character_data.adv
-        candidate_event_ids = list(event_index["universal"])
-        candidate_event_ids += event_index["sys0"].get(target_adv, ())
-        candidate_event_ids += event_index["sys1"].get(self_adv, ())
-        candidate_event_ids += event_index["any"].get(self_adv, ())
-        if target_adv != self_adv:
-            candidate_event_ids += event_index["any"].get(target_adv, ())
-        # both桶要求自己与交互对象的adv同时匹配（沿用原过滤链对 sys_0+sys_1 并存事件的语义）
-        if self_adv == target_adv:
-            candidate_event_ids += event_index["both"].get(self_adv, ())
-        for event_id in candidate_event_ids:
-            now_weight = 1
-            event_config = game_config.config_event[event_id]
-            # 如果是事件在前，指令在后，判断是否需要跳过
-            if event_before_instrust_flag:
-                if event_config.type == 1:
-                    continue
-            # 和触发记录相关的前提
-            if "this_event_in_triggered_record" in event_config.premise:
-                if not history.triggered(event_id):
-                    continue
-            if "this_event_not_in_triggered_record" in event_config.premise:
-                if history.triggered(event_id):
-                    continue
-            if "this_event_in_today_triggered_record" in event_config.premise:
-                if not history.triggered_today(event_id):
-                    continue
-            if (
-                "this_event_not_in_today_triggered_record"
-                in event_config.premise
+    for entry in matched:
+        event_id = entry.event_id
+        trig_mask = entry.trig_mask
+        if trig_mask:
+            if trig_mask & _TRIG_IN and not history.triggered(event_id):
+                continue
+            if trig_mask & _TRIG_NOT_IN and history.triggered(event_id):
+                continue
+            if trig_mask & _TRIG_TODAY_IN and not history.triggered_today(
+                event_id
             ):
-                if history.triggered_today(event_id):
-                    continue
-            if len(event_config.premise):
-                # 计算前提字典的总权重
-                premise_dict = event_config.premise
-                now_weight, calculated_premise_dict = (
-                    handle_premise.get_weight_from_premise_dict(
-                        premise_dict,
-                        character_id,
-                        calculated_premise_dict,
-                        unconscious_pass_flag=True,
-                    )
+                continue
+            if trig_mask & _TRIG_TODAY_NOT_IN and history.triggered_today(
+                event_id
+            ):
+                continue
+        if entry.sorted_premises:
+            now_weight, calculated_premise_dict = (
+                handle_premise.get_weight_from_premise_dict(
+                    entry.sorted_premises,
+                    character_id,
+                    calculated_premise_dict,
+                    unconscious_pass_flag=True,
+                    presorted=True,
                 )
-            if now_weight:
-                weighted_event_ids.append(event_id)
-                weighted_values.append(now_weight)
+            )
+        else:
+            now_weight = 1
+        if now_weight:
+            weighted_event_ids.append(event_id)
+            weighted_values.append(now_weight)
     if weighted_event_ids:
         now_event_id = random.choices(
             weighted_event_ids, weights=weighted_values, k=1
         )[0]
         event_config = game_config.config_event[now_event_id]
-        # 如果是事件前置指令后置类型，则判断是否存在跳过口上的结算
         if event_config.type == 2 and "10012" in event_config.effect:
             activity.update_event(character_id, skip_instruct_talk=True)
-        # print(f"debug now_event_id:{now_event_id}")
         return build_event_text(now_event_id, character_id, event_config.type)
     return None
