@@ -207,9 +207,17 @@ class PluginRegistry:
         self._specs: dict[str, OptionalPluginSpec] = {}
 
     def register(self, spec: OptionalPluginSpec) -> OptionalPluginSpec:
-        """登记一个可选插件清单；重复 plugin_id 抛出 ValueError"""
+        """登记一个可选插件清单；重复 plugin_id 或模块名已被占用时抛出 ValueError"""
         if spec.plugin_id in self._specs:
             raise ValueError(f"可选插件已登记: {spec.plugin_id}")
+        spec_mods = set(spec.modules)
+        for existing in self._specs.values():
+            overlap = spec_mods & set(existing.modules)
+            if overlap:
+                dup = ", ".join(sorted(overlap))
+                raise ValueError(
+                    f"可选插件 {spec.plugin_id} 与 {existing.plugin_id} 声明了重复模块: {dup}"
+                )
         self._specs[spec.plugin_id] = spec
         return spec
 
@@ -278,6 +286,13 @@ class PluginRegistry:
             return base
 
         base_index = {name: idx for idx, name in enumerate(base)}
+        for spec in active:
+            overlap = [m for m in spec.modules if m in base_index]
+            if overlap:
+                dup = ", ".join(overlap)
+                raise PluginOrderError(
+                    f"可选插件 {spec.plugin_id} 声明的模块已存在于基础加载顺序中: {dup}"
+                )
         anchors = _base_anchors(base)
         active_by_id = {spec.plugin_id: spec for spec in active}
         succs, preds = _build_active_graph(active)

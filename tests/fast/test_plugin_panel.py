@@ -17,17 +17,14 @@ from types import ModuleType
 from typing import Any
 from unittest import mock
 
-from Script.Config import normal_config
-from Script.Core import constant, flow_handle, io_init, save_handle
+from Script.Core import constant, flow_handle, io_init
 from Script.Modules import plugins
-from Script.Modules.domains import country, playthrough
 from Script.Modules.plugins import (
     OptionalPluginSpec,
     PluginRegistry,
     PluginSelection,
     PluginStore,
 )
-from Script.Modules.save_load import index
 from Script.Protocol import (
     BackendEvent,
     ButtonOp,
@@ -41,7 +38,6 @@ from Script.Protocol import (
 )
 from Script.UI.Moudle import draw, view
 from Script.UI.Panel import plugin_panel, see_save_info_panel
-from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 from tests.world import ROOT
 
@@ -255,74 +251,82 @@ class PluginPanelTest(FastTestCase):
         self.assertIn("插件管理", plugin_text)
         self.assertIn("顺序约束警告", plugin_text)
 
-    def test_save_list_panel_before_load_and_on_load_failed_hooks(self) -> None:
-        """SeeSaveListPanel 在读档前调用 before_load，出错阻止读档；SaveRefused 后调用 on_load_failed"""
-        self.enterContext(npc_templates.only(npc_templates.template()))
-        folder = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
+    def test_title_load_entry_mounts_before_save_list_and_cleans_up_on_cancel(
+        self,
+    ) -> None:
+        """标题界面选择读档前挂载插件；失败阻止进存档列表，取消返回标题卸载，成功进场景保留"""
+        title_flow = self._load_title_flow()
         self.enterContext(
-            mock.patch.object(
-                save_handle,
-                "_get_save_info_path",
-                lambda: str(Path(folder) / "save_info.json"),
-            )
+            mock.patch.object(view, "now_panel_id", constant.Panel.TITLE)
         )
-        self.enterContext(
-            mock.patch.object(normal_config.config_normal, "max_save", 3)
-        )
-        self.enterContext(
-            mock.patch.object(normal_config.config_normal, "save_page", 3)
-        )
-        self.enterContext(mock.patch.object(view, "back_save_panel", False))
-        self.world.chara(0, "博士")
-        kernel_data.written(country.fill)
-        kernel_data.written(playthrough.reset_difficulty_and_birth)
-        save_handle.establish_save("0")
-        save_handle.establish_save("auto")
-
-        waits: list[str] = []
-        self.enterContext(
-            mock.patch.object(
-                draw.WaitDraw,
-                "draw",
-                autospec=True,
-                side_effect=lambda widget: waits.append(widget.text),
-            )
-        )
-
         events_log: list[str] = []
-        self.answers = ["0", "0", "0", "返回"]
-        with mock.patch.object(save_handle, "input_load_save") as load_spy:
-            see_save_info_panel.SeeSaveListPanel(
-                WIDTH,
-                False,
-                before_load=lambda: "插件冲突测试原因",
-                on_load_failed=lambda: events_log.append("cleanup"),
-            ).draw()
-        load_spy.assert_not_called()
-        self.assertEqual(events_log, [])
-        self.assertEqual(len(waits), 1)
-        self.assertIn("插件冲突测试原因", waits[0])
 
-        waits.clear()
-        self.answers = ["auto", "0", "0", "返回"]
-        with mock.patch.object(
-            save_handle,
-            "input_load_save",
-            side_effect=index.SaveRefused("测试损坏"),
+        self.enterContext(
+            mock.patch.object(
+                plugin_panel,
+                "leave_session_after_failed_load",
+                side_effect=lambda: events_log.append("leave"),
+            )
+        )
+
+        self.answers = ["1"]
+        with (
+            mock.patch.object(
+                plugin_panel,
+                "enter_session_or_abort",
+                return_value=False,
+            ),
+            mock.patch.object(
+                see_save_info_panel.SeeSaveListPanel, "draw"
+            ) as draw_spy,
         ):
-            see_save_info_panel.SeeSaveListPanel(
-                WIDTH,
-                False,
-                before_load=lambda: (events_log.append("before_auto"), None)[1],
-                on_load_failed=lambda: events_log.append("failed_auto"),
-            ).draw()
-        self.assertEqual(events_log, ["before_auto", "failed_auto"])
-        self.assertEqual(len(waits), 1)
-        self.assertIn("测试损坏", waits[0])
+            title_flow.title_panel()
+        draw_spy.assert_not_called()
+        self.assertEqual(events_log, [])
 
-    def test_enter_session_or_abort_handles_order_and_load_errors(self) -> None:
-        """enter_session_or_abort 在插件顺序冲突或导入失败时回退基础插件并切回标题面板"""
+        self.answers = ["1"]
+        with (
+            mock.patch.object(
+                plugin_panel,
+                "enter_session_or_abort",
+                side_effect=lambda _w: (events_log.append("enter"), True)[1],
+            ),
+            mock.patch.object(
+                see_save_info_panel.SeeSaveListPanel,
+                "draw",
+                side_effect=lambda: events_log.append("save_list"),
+            ),
+        ):
+            title_flow.title_panel()
+        self.assertEqual(events_log, ["enter", "save_list", "leave"])
+
+        events_log.clear()
+        self.answers = ["1"]
+
+        def fake_load_success() -> None:
+            events_log.append("save_loaded")
+            view.now_panel_id = constant.Panel.IN_SCENE
+
+        with (
+            mock.patch.object(
+                plugin_panel,
+                "enter_session_or_abort",
+                side_effect=lambda _w: (events_log.append("enter"), True)[1],
+            ),
+            mock.patch.object(
+                see_save_info_panel.SeeSaveListPanel,
+                "draw",
+                side_effect=fake_load_success,
+            ),
+        ):
+            title_flow.title_panel()
+        self.assertEqual(events_log, ["enter", "save_loaded"])
+        self.assertEqual(view.now_panel_id, constant.Panel.IN_SCENE)
+
+    def test_enter_session_or_abort_handles_order_load_and_on_load_errors(
+        self,
+    ) -> None:
+        """enter_session_or_abort 在顺序冲突、导入失败与 on_load 异常时均回退基础插件并切回标题"""
         waits: list[str] = []
         self.enterContext(
             mock.patch.object(
@@ -362,3 +366,14 @@ class PluginPanelTest(FastTestCase):
         self.assertEqual(view.now_panel_id, constant.Panel.TITLE)
         self.assertEqual(leave_spy.call_count, 2)
         self.assertIn("bad_p", waits[-1])
+
+        view.now_panel_id = constant.Panel.CREATOR_CHARACTER
+        with mock.patch.object(
+            plugins.SESSION,
+            "enter_session",
+            side_effect=RuntimeError("on_load boom"),
+        ):
+            self.assertFalse(plugin_panel.enter_session_or_abort(WIDTH))
+        self.assertEqual(view.now_panel_id, constant.Panel.TITLE)
+        self.assertEqual(leave_spy.call_count, 3)
+        self.assertIn("on_load boom", waits[-1])

@@ -61,6 +61,19 @@ class PluginSession:
         )
         return modules, active_ids
 
+    def _sync_from_kernel(self, base_order: Sequence[ModuleType]) -> None:
+        loaded = set(core.loaded_plugins())
+        base_names = {mod.__name__ for mod in base_order}
+        remaining = tuple(
+            spec.plugin_id
+            for spec in self._registry.specs()
+            if any(
+                mod in loaded and mod not in base_names for mod in spec.modules
+            )
+        )
+        self._active_optional_ids = remaining
+        self._session_active = bool(remaining)
+
     def enter_session(
         self,
         base_order: Sequence[ModuleType],
@@ -72,7 +85,11 @@ class PluginSession:
         modules, active_ids = self.assemble(
             base_order, selection, importer=importer
         )
-        core.load(modules)
+        try:
+            core.load(modules)
+        except BaseException:
+            self._sync_from_kernel(base_order)
+            raise
         self._session_active = True
         self._active_optional_ids = active_ids
         return active_ids
@@ -87,9 +104,11 @@ class PluginSession:
 
     def leave_session(self, base_order: Sequence[ModuleType]) -> None:
         """在空闲态切回基础模块集合以卸载离开的可选插件，并重置会话标记"""
-        core.load(base_order)
-        self._session_active = False
-        self._active_optional_ids = ()
+        try:
+            core.load(base_order)
+        finally:
+            self._session_active = False
+            self._active_optional_ids = ()
 
 
 SESSION = PluginSession()

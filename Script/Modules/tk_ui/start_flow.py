@@ -18,11 +18,6 @@ def start_frame() -> None:
     try:
         while True:
             if view.now_panel_id in player_pick.PRE_GAME_PANELS:
-                if (
-                    view.now_panel_id == constant.Panel.TITLE
-                    and plugins.SESSION.is_active
-                ):
-                    plugins.SESSION.leave_session(load_order.LOAD_ORDER)
                 py_cmd.clr_cmd()
                 io_init.begin_panel_frame()
                 constant.panel_data[view.now_panel_id]()

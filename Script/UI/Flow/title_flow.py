@@ -71,29 +71,20 @@ def title_panel() -> None:
     if now_key == now_list[0]:
         view.now_panel_id = constant.Panel.CREATOR_CHARACTER
     elif now_key == now_list[1]:
-        now_panel: (
-            see_save_info_panel.SeeSaveListPanel
-            | system_setting.Game_Basic_Settings_Panel
-            | plugin_panel.PluginManagePanel
-            | mod_panel.ModManagePanel
-        ) = see_save_info_panel.SeeSaveListPanel(
-            width,
-            False,
-            before_load=plugin_panel.enter_session_for_load,
-            on_load_failed=plugin_panel.leave_session_after_failed_load,
-        )
-        now_panel.draw()
+        if plugin_panel.enter_session_or_abort(width):
+            try:
+                see_save_info_panel.SeeSaveListPanel(width, False).draw()
+            finally:
+                if view.now_panel_id == constant.Panel.TITLE:
+                    plugin_panel.leave_session_after_failed_load()
     elif now_key == now_list[2]:
-        now_panel = system_setting.Game_Basic_Settings_Panel(width)
-        now_panel.draw()
+        system_setting.Game_Basic_Settings_Panel(width).draw()
     elif now_key == now_list[3]:
-        now_panel = plugin_panel.PluginManagePanel(
+        plugin_panel.PluginManagePanel(
             width, base_modules=_base_module_names()
-        )
-        now_panel.draw()
+        ).draw()
     elif now_key == now_list[4]:
-        now_panel = mod_panel.ModManagePanel(width)
-        now_panel.draw()
+        mod_panel.ModManagePanel(width).draw()
     elif now_key == now_list[5]:
         io_init.end_session()
 

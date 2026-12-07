@@ -3,9 +3,7 @@
 """
 
 import datetime
-from collections.abc import Callable, Sequence
 from types import FunctionType
-from typing import Any
 from Script.Core import (
     get_text,
     save_handle,
@@ -28,35 +26,6 @@ line_feed.text = "\n"
 line_feed.width = 1
 
 
-def _bound_save_draw(
-    before_load: Callable[[], str | None] | None,
-    on_load_failed: Callable[[], None] | None,
-) -> type["SaveInfoDraw"]:
-    if before_load is None and on_load_failed is None:
-        return SaveInfoDraw
-
-    class _BoundSaveInfoDraw(SaveInfoDraw):
-        def __init__(
-            self,
-            text: Sequence[Any],
-            width: int,
-            is_button: bool,
-            num_button: bool,
-            button_id: int,
-        ) -> None:
-            super().__init__(
-                text,
-                width,
-                is_button,
-                num_button,
-                button_id,
-                before_load=before_load,
-                on_load_failed=on_load_failed,
-            )
-
-    return _BoundSaveInfoDraw
-
-
 class SeeSaveListPanel:
     """
     查看存档列表面板
@@ -64,14 +33,7 @@ class SeeSaveListPanel:
     write_save -- 是否存储存档
     """
 
-    def __init__(
-        self,
-        width: int,
-        write_save: bool = True,
-        *,
-        before_load: Callable[[], str | None] | None = None,
-        on_load_failed: Callable[[], None] | None = None,
-    ) -> None:
+    def __init__(self, width: int, write_save: bool = True) -> None:
         """初始化绘制对象"""
         self.width: int = width
         """ 最大绘制宽度 """
@@ -79,16 +41,12 @@ class SeeSaveListPanel:
         """ 当前面板监听的按钮列表 """
         self.back_to_main: bool = write_save
         """ 是否返回主菜单 """
-        self.before_load: Callable[[], str | None] | None = before_load
-        """ 读档前回调；返回非空文本时中止读档并展示该原因 """
-        self.on_load_failed: Callable[[], None] | None = on_load_failed
-        """ 读档因 SaveRefused 失败后的清理回调 """
         now_list = [
             (i, write_save) for i in range(normal_config.config_normal.max_save)
         ]
         self.handle_panel = panel.PageHandlePanel(
             now_list,
-            _bound_save_draw(before_load, on_load_failed),
+            SaveInfoDraw,
             normal_config.config_normal.save_page,
             1,
             width,
@@ -116,13 +74,7 @@ class SeeSaveListPanel:
             title_draw.draw()
             self.return_list = []
             auto_save_draw = SaveInfoDraw(
-                ["auto", 0],
-                self.width,
-                True,
-                False,
-                0,
-                before_load=self.before_load,
-                on_load_failed=self.on_load_failed,
+                ["auto", 0], self.width, True, False, 0
             )
             auto_save_draw.draw()
             line_feed.draw()
@@ -157,14 +109,11 @@ class SaveInfoDraw:
 
     def __init__(
         self,
-        text: Sequence[Any],
+        text: list,
         width: int,
         is_button: bool,
         num_button: bool,
         button_id: int,
-        *,
-        before_load: Callable[[], str | None] | None = None,
-        on_load_failed: Callable[[], None] | None = None,
     ) -> None:
         """
         初始化存档槽位绘制对象；已占用槽位校验存档头摘要，无法读取时记录拒绝原因并展示降级文案。
@@ -177,12 +126,8 @@ class SaveInfoDraw:
         """
         self.text: str = str(text[0])
         """ 存档id """
-        self.write_save: bool = bool(text[1])
+        self.write_save: bool = text[1]
         """ 是否存储存档 """
-        self.before_load: Callable[[], str | None] | None = before_load
-        """ 读档前回调 """
-        self.on_load_failed: Callable[[], None] | None = on_load_failed
-        """ 读档被拒绝后的清理回调 """
         self.draw_text: str = ""
         """ 存档信息绘制文本 """
         self.width: int = width
@@ -369,15 +314,11 @@ class SaveInfoDraw:
         # 在游戏里读档成功时，读档中止玩家这次选行动，不回到这里。在标题画面读档成功时回到这里，存档列表随之退出
         # 存档被拒绝（index.SaveRefused）时回到这里，显示原因，留在存档列表
         reason = self.refusal_reason
-        if reason is None and self.before_load is not None:
-            reason = self.before_load()
         if reason is None:
             try:
                 save_handle.input_load_save(str(self.text))
             except index.SaveRefused as refused:
                 reason = str(refused)
-                if self.on_load_failed is not None:
-                    self.on_load_failed()
             else:
                 view.back_save_panel = True
                 return

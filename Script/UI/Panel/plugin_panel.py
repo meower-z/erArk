@@ -41,6 +41,9 @@ def enter_session_for_load() -> str | None:
             plugin_id=exc.plugin_id,
             module_name=exc.module_name,
         )
+    except Exception as exc:
+        plugins.SESSION.leave_session(load_order.LOAD_ORDER)
+        return _("可选插件初始化失败：{reason}").format(reason=exc)
     return None
 
 
