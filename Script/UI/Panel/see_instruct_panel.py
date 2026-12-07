@@ -63,8 +63,6 @@ class SeeInstructPanel:
         """ 最大绘制宽度 """
         self.return_list: list[str] = []
         """ 监听的按钮列表 """
-        self.filter_return_list: list[str] = []
-        """ 监听的指令分类过滤按钮列表 """
 
         instruct_filter.fill_filter_defaults()
 
@@ -74,7 +72,6 @@ class SeeInstructPanel:
             int(normal_config.system_setting.draw_setting[11]) + 1
         )  # 单行显示的指令数量
         self.return_list = []
-        self.filter_return_list = []
 
         # 根据是否是显示H指令，进行指令类型过滤相关变量的区分
         now_instruct_config: (
@@ -133,7 +130,6 @@ class SeeInstructPanel:
                 )
             now_button.width = int(self.width / (instruct_type_len - 1))
             self.return_list.append(now_button.return_text)
-            self.filter_return_list.append(now_button.return_text)
             now_button.draw()
 
         line_feed.draw()

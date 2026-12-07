@@ -1,8 +1,8 @@
 """
 领域读档复位修补集成测试
 ========================
-验证原挂在静态检查系统下的全部 10 条保守读档修补已迁入对应领域模块，并在系统设置 14 关闭时
-随读档复位（core.reset_state(..., {"cause": "load", ...})）自动执行、幂等收敛，且修复后的状态
+验证原挂在静态检查系统下的全部 10 条保守读档修补已迁入对应领域模块，并在读档复位
+（core.reset_state(..., {"cause": "load", ...})）中自动执行、幂等收敛，且修复后的状态
 通过对应静态检查项；同时验证数值与群交自慰修补保留 debug 模式豁免，结构损坏修补无条件执行。
 """
 
@@ -10,7 +10,7 @@ from fractions import Fraction
 from typing import Any, cast
 from unittest import mock
 
-from Script.Config import game_config, normal_config
+from Script.Config import game_config
 from Script.Core import save_handle
 from Script.Design import character_behavior
 from Script.Kernel import core
@@ -54,13 +54,10 @@ class LoadResetRepairsTest(FastTestCase):
     """验证 10 条迁移后的领域读档修补经读档复位运行、幂等并满足静态检查契约"""
 
     def setUp(self) -> None:
-        """建立基础测试角色并配置无界面读档复位管线，强制关闭系统设置 14"""
+        """建立基础测试角色并配置无界面读档复位管线"""
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
-        self.enterContext(
-            mock.patch.dict(normal_config.system_setting.base_setting, {14: 0})
-        )
         self.enterContext(
             mock.patch.dict(reset._frontend, {"panel": lambda new, _why: new})
         )

@@ -4,69 +4,72 @@
 
 ```text
 Script/Test/Static_Check/
-  ├─ __init__.py ─────────── 唯一公开门面；就绪守卫、总兜底
-  ├─ check_registry.py ───── CheckFailure、检查注册表、register_check / make_failure
+  ├─ __init__.py ─────────── 公开门面；纯函数契约入口与同步运行入口
+  ├─ check_registry.py ───── Severity、CheckFailure、CheckReport、CheckDeps、注册表
+  ├─ context.py ──────────── 面向不可变 GameState 的只读检查上下文
+  ├─ context_views.py ────── 视图与私有解码缓存、实时缓冲区物化
+  ├─ state_diff.py ───────── 基于不可变 Map 对象标识的增量差分
+  ├─ engine.py ───────────── 无状态冷全扫 check_state 与方向 A 增量引擎
   ├─ checks/__init__.py ──── 逐模块 try/except 导入 checks/check_*.py
   ├─ checks/check_*.py ───── 只读检查，按领域分模块
-  ├─ check_log.py ────────── 日志轮转、检查级去重、落盘
-  ├─ snapshot.py ─────────── cache → JSON 安全快照
-  └─ repair.py ───────────── 修复规则与执行器
+  ├─ check_log.py ────────── 日志轮转、检查级去重、落盘（record_error_log / write_error_log）
+  ├─ snapshot.py ─────────── 不可变 GameState → JSON 安全快照
+  ├─ worker.py ───────────── 后台守护线程、有界队列、增量评估与带外诊断通知
+  └─ plugin.py ───────────── 正式可选内核插件入口（on_load / on_unload / 钩子）
 ```
 
 `checks/__init__.py` 对每个检查模块单独 `try/except` 导入：一个模块导入失败不影响其余模块注册。这些 import 写成显式的静态 import，PyInstaller 才能收集到这些模块。
 
-分层判据是输出给谁看：面向玩家的提示由游戏侧绘制，面向开发者的日志由检查包写盘。检查包不导入游戏 UI 层，在包目录执行 `rg "Script\.UI" --glob "*.py" .` 应为零命中。
+分层判据是输出给谁看：检查包与后台线程严格保持无界面，不导入任何 UI、Tk 或 `io_init` 模块；面向玩家的带外诊断通知通过 `Script.Modules.gameplay_resolution.ui_hooks.emit_diagnostic` 桥接到协议层 `DiagnosticNotice`，面向开发者的详细日志由 `check_log.py` 写盘。
 
-状态语义按层区分：检查层只读，同一状态可重复计算；日志层刻意保留跨回合、跨进程的去重记忆；修复层会写 cache。
-
-读取状态的方式统一经领域模块：检查函数在函数体内通过 `Script/Modules/domains/` 下的领域模块只读接口读取当前 `GameState`（见 [writing-checks.md](writing-checks.md)）；`snapshot.py` 与 `repair.py` 同样通过领域模块读写，门面入口用 `identity.table()` 与 `identity.exists(0)` 做就绪守卫。
+状态语义按层区分：检查层与增量引擎严格只读不可变 `GameState` 快照，同一状态可重复计算；日志层保留跨回合、跨进程的去重记忆；所有读档数据修补均已由对应领域模块在 `save_load.reset` 中直接完成。
 
 ## 公开接口
 
 ```python
-__all__ = ["run_turn_check", "run_load_repair", "run_all_checks", "LOG_PATH"]
+__all__ = [
+    "run_all_checks",
+    "check_state",
+    "IncrementalContractEngine",
+    "CheckContext",
+    "CheckFailure",
+    "CheckReport",
+    "CheckDeps",
+    "CheckScope",
+    "CharacterUniverse",
+    "Severity",
+    "get_all_checks",
+    "get_check_specs",
+    "LOG_PATH",
+]
 ```
 
-- `run_turn_check() -> bool`：由调用方在确认开关打开后调用。cache 未就绪时返回 `False`；否则运行全部检查，并记录本版本尚未记录的失败。返回值只表示“本轮是否追加了失败记录”，不表示“是否发现失败”。
-- `run_load_repair() -> List[dict]`：由调用方在确认开关打开后调用。返回全部实际修复记录；修复日志写入失败时返回空列表，已做的修改保留。游戏侧可忽略，验证脚本据此断言。
-- `run_all_checks() -> List[CheckFailure]`：只运行全部检查并返回失败列表，不写日志。单条检查抛异常时转成 `CheckFailure(check_id, "检查异常(<检查名>)", traceback, [])`，其余检查继续。
-- `LOG_PATH`：从 `check_log` 再导出，供游戏侧警告文案引用。
+- `check_state(game, ...)`：无状态纯函数逻辑契约入口，对给定不可变 `GameState` 执行冷全扫并返回 `CheckReport`。
+- `IncrementalContractEngine`：方向 A 增量评估引擎，按不可变 Map 对象标识跳过未变域与未变角色，结果与冷全扫严格等价。
+- `run_all_checks(game=None) -> list[CheckFailure]`：同步运行全部已注册检查并返回失败列表，不写日志。单条检查抛异常时转成 `CheckFailure(check_id, "检查异常(<检查名>)", traceback, [])`，其余检查继续。
+- `LOG_PATH`：从 `check_log` 再导出，表示失败日志路径。
 
-`check_log.write_error_log`、`snapshot.build_snapshot`、`repair.apply_all_repairs` 等是内部接口。玩家提示与开关判断由游戏侧完成，检查包不负责。
+## 可选插件接入与异步工作线程
 
-## 游戏挂钩与开关
+本包在 `Script/Modules/plugins/builtins.py` 中以纯字符串模块名注册为内置可选插件 `static_check`（`modules=("Script.Test.Static_Check.plugin",)`、`default_enabled=False`、`slot="outermost"`）。未启用时仅存在静态清单，`Script.Test` 严格零导入。
 
-总开关是系统设置“基础”类的 cid 14“是否开启游戏状态自检”，默认关闭。三处挂钩形式相同：先读开关，开关打开时才在 `if` 内部导入本包并调用接口；开关关闭时本包不会被导入。
+玩家在主菜单“插件管理”启用该插件并进入对局时，`PluginSession` 将 `Script.Test.Static_Check.plugin` 组装进内核加载顺序：
 
-```python
-if normal_config.system_setting.base_setting.get(14, 0):
-    from Script.Test import Static_Check as static_check_system
-    ...
-```
-
-读开关必须用 `.get` 带默认值 0，不能用裸下标。旧存档的设置补齐只在键数量变化时逐键补，存在键数相同而键集合不同的存档，对这类存档裸下标可能抛 `KeyError`。
-
-- Tk：`Script/UI/Panel/in_scene_panel.py` 主场景 `askfor_all(ask_list)` 之前按需调用 `run_turn_check()`；返回 `True` 时用 `io_init.era_print(..., "warning")` 提示玩家提交日志。
-- 读档：`Script/Core/save_handle.py` 的 `input_load_save` 末尾，存档已写入 cache 之后调用 `run_load_repair()`。
-
-回合检查只在进入主场景（初次进入、从其他面板返回、读档后）或执行实际游戏行动（时间推进、玩家指令、角色自定义指令等，含时停与 0 分钟指令）后等待输入前执行，纯 UI 重绘（切换交互对象头像或姓名、展开/收起面板栏、切换指令分类过滤、翻页场景角色列表）跳过本次检查；检查级去重保证日志和提示不随之增长。完整迁移后的 354 角色真实存档上，一次 `run_all_checks()` 约 160ms；60 角色约 20ms。若检查集增长，应把共享配置查表移到角色循环外。
-
-检查与修复同开同关。门面在两个入口各做三道就绪守卫：cache 未初始化、角色表为空、玩家（id 0）不在角色表里，任一条成立就直接跳过。
+- `on_plugin_load` / `on_plugin_unload`：管理单个 `StaticCheckWorker` 后台守护线程的启动与回收（并注册 `atexit` 兜底停机）。
+- `@core.output_hook(core.reset)`：提交带 `reset_engine=True` 的快照检查任务，始终原样返回 `game`。
+- `@core.input_hook(core.pick_next_action)`：仅在 `who == actions.PLAYER` 时提交当前不可变 `core.state()` 快照与最近输入，始终原样放行 `(who,)`。
+- `StaticCheckWorker`：O(1) 非阻塞入队，对连续相同快照做同帧去重；队列满（默认上限 16）时淘汰最旧项并保留其 `reset_engine` 标记。后台线程独占一个 `IncrementalContractEngine`，当 `identity.KEY` 缺失或不含玩家 `"0"` 时自动重置引擎并跳过。若 `stop()` 在评估完成前被调用，过期结果直接丢弃，不写日志也不发通知。
+- 发现新失败且落盘后，通过 `ui_hooks.emit_diagnostic` 发布带外 `DiagnosticNotice`（含 `error` 或 `warning` 级别、最多 3 个检查编号预览、首项名称与日志路径，来源 `"静态自检"`）。
 
 ## 异常边界
 
-只有三层，各负责一件事：
-
-1. `run_all_checks()` 逐检查隔离，把单条检查异常转成失败记录。
-2. `run_turn_check()` 与 `run_load_repair()` 各有一个入口总兜底，覆盖就绪守卫、惰性导入和内部调用。
-3. `check_log.write_self_error_log(exc)` 是日志终点，自身在任何情况下都不抛出。
-
-修复执行器只做逐修复隔离，不重复总兜底；日志调用点不套第二层 `try/except`。游戏侧调用点不需要 `try/except`。
+1. 引擎逐检查隔离，单条检查异常转为 `ERROR` 级别 `CheckFailure`，其余检查继续。
+2. 插件生命周期回调与钩子、后台工作线程的任务执行、日志落盘与通知发布均包在异常隔离层内，任何异常仅尝试写入 `check_log.write_self_error_log(exc)`，绝不逃逸到内核或杀死工作线程。
+3. `check_log.write_self_error_log(exc)` 自身在任何情况下都不抛出。
 
 ## 验收标准
 
-1. 先完成 `normal_config.init_normal_config()` 与 `game_config.init()` 再导入门面，注册表为 281 条、修复表为 11 条、检查异常为 0。裸导入（跳过初始化）时部分检查模块会因配置缺失导入失败，不能用裸导入的注册数代替验收。
-2. 用完整迁移的真实存档复跑，跑之前先调 `map_config.init_map_data()`，否则迁移会把所有人挪到 0/0 并产生大量误报。四项判据：既有检查的失败集合与修复数量不变；每条新出现的命中逐条对照写这份状态的代码来判定；注册了修复的检查在修复后全部通过；检查前后 cache 的 pickle 哈希一致。
-3. 日志格式固定项不变：头部写实际注册数、不输出空 context 行、版本轮转、检查级去重、50MB 上限。
-4. 开关关闭时，三处挂钩零调用、零写入，本包未被导入。
-5. `rg "Script\.UI" --glob "*.py" .` 零命中；框架层与检查层全部通过领域模块读取 `GameState`。
+1. 完成基础配置初始化后导入门面，已注册检查可正常执行且无检查异常。
+2. 未启用 `static_check` 可选插件时，导入 `Script.Modules.plugins` 与进出对局均对 `Script.Test` 零导入。
+3. 启用 `static_check` 后可在无界面环境正常进出对局并执行异步增量检查、日志去重写盘与带外 `DiagnosticNotice` 投递；重复进出对局零线程泄漏。
+4. `tests/static/test_backend_ui_boundary_guard.py` 守卫通过，`Script/Test/Static_Check/` 与 `Script/Modules/plugins/` 保持严格无界面。

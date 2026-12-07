@@ -266,7 +266,7 @@ class BackendUiBoundaryGuardTest(StaticTestCase):
                 b"    return Static_Check\n"
             ),
             f"{SAVE_LOAD_DIR}/reset.py": (
-                b"import Script.Test.Static_Check.repair\n"
+                b"import Script.Test.Static_Check.plugin\n"
             ),
         }
         with sources.planted(planted):
@@ -274,6 +274,6 @@ class BackendUiBoundaryGuardTest(StaticTestCase):
                 save_load_static_check_imports(),
                 [
                     f"{SAVE_HANDLE_PATH}:2: Script.Test",
-                    f"{SAVE_LOAD_DIR}/reset.py:1: Script.Test.Static_Check.repair",
+                    f"{SAVE_LOAD_DIR}/reset.py:1: Script.Test.Static_Check.plugin",
                 ],
             )

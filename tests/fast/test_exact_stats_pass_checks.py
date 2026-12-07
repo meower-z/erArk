@@ -8,7 +8,6 @@
 
 from fractions import Fraction
 
-from Script.Config import normal_config
 from Script.Kernel import core
 from Script.Modules.domains import h_meters, needs, status
 from Script.Modules.gameplay_resolution import working
@@ -91,8 +90,7 @@ class ExactStatsPassChecksTest(FastTestCase):
         self.assertEqual(self.failures(), whole)
 
     def test_load_repair_keeps_fractions(self) -> None:
-        """读档修补步骤不改带零头的数值，即使系统设置 14 关闭也照常运行"""
-        normal_config.system_setting.base_setting[14] = 0
+        """读档修补步骤不改带零头的数值并照常运行"""
         self.set_stats(THIRD)
         repairs = next(step for step in reset.STEPS if step.name == "repairs")
         repairs.run(core.state(), {"cause": "load"})
