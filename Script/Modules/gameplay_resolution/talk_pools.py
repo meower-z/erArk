@@ -2,17 +2,15 @@
 行为与事件口上池桥接（talk_pools）
 ==================================
 持有归属各行为与事件钩子的全局 DialogueRegistry（ACTION_POOLS），
-通过向 game_config 登记口上载入监听钩子，将口上配置行拆解为声明式门控与
-常权或驻留共享权重函数接入三级自适应索引；运行期以 O(buckets) 指纹校验与
-只读 TalkSnapshot 完成抽样和纸娃娃地文回退，同时允许外部插件并存登记条目。
+通过向 game_config 登记口上载入监听钩子，将口上配置行与纸娃娃地文统一拆解为
+声明式门控、优先级分层与多标签条目；运行期以 O(buckets) 指纹校验与只读
+TalkSnapshot 执行最小熵 50% 饱和上限平衡抽样，并允许外部插件并存登记。
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-import random
-from typing import Protocol
 
 from Script.Config import game_config, normal_config
 from Script.Core import constant
@@ -24,18 +22,24 @@ from Script.Modules.gameplay_resolution.dialogue_pool import (
     DialoguePool,
     DialogueRegistry,
     Gate,
+    PriorityLayer,
     RenderFn,
     WeightedRng,
     WeightFn,
 )
 from Script.Modules.gameplay_resolution.talk_pool_decompose import (
+    CONFIG_TALK_SOURCE as CONFIG_TALK_SOURCE,
+    PAPER_DOLL_SOURCE as PAPER_DOLL_SOURCE,
     SPECIAL_GROUP_BITS,
     behavior_fingerprint,
-    decompose_config_talk,
+    iter_decomposed_behavior_talks,
+    register_paper_doll_entries,
+    register_talk_tags,
+    static_render,
 )
 
-CONFIG_TALK_SOURCE = "config_talk"
-""" 内置配置表口上条目的登记来源标识，重载配置时仅替换该来源条目。 """
+DEFAULT_MAX_SINGLE_PROB = 0.5
+""" 平衡多标签抽样的默认单句硬饱和上限。 """
 
 _GAG_EXEMPT_BEHAVIORS: frozenset[str] = frozenset(
     (
@@ -45,16 +49,12 @@ _GAG_EXEMPT_BEHAVIORS: frozenset[str] = frozenset(
     )
 )
 
-
-class TalkRng(WeightedRng, Protocol):
-    """支持口上池抽样与纸娃娃概率判定的随机源协议。"""
-
-    def randint(self, a: int, b: int) -> int: ...
+type TalkRng = WeightedRng
 
 
 @dataclass(frozen=True, slots=True)
 class TalkSnapshot:
-    """运行期传给口上权重与渲染函数的只读状态快照，含单次抽样内的纯前提求值记忆表。"""
+    """运行期传给口上权重、标签与渲染函数的只读状态快照，含单次抽样内前提缓存。"""
 
     character_id: int
     target_id: int
@@ -70,6 +70,7 @@ class TalkSnapshot:
     unconscious_pass_flag: bool
     _premise_cache_box: list[dict[str, float]]
     _special_groups_box: list[tuple[frozenset[str], ...]]
+    paper_doll_rate: int = 3
     _special_mask_box: list[int] = field(default_factory=list)
 
     @property
@@ -177,13 +178,13 @@ ACTION_POOLS: DialogueRegistry[TalkSnapshot, str] = DialogueRegistry(
 )
 """ 按行为或事件钩子标识索引的全局口上池注册表。 """
 
+register_talk_tags(ACTION_POOLS)
+
 _synced_behaviors: dict[str, tuple[object, tuple[object, ...]]] = {}
 """ 已同步配置口上表的行为快照指纹：behavior_id -> (adv_map, fingerprint)。 """
 
-
-def _static_render(text: str) -> RenderFn[TalkSnapshot, str]:
-    """构造仅在条目中选时返回固定口上文本的纯渲染闭包。"""
-    return lambda _snapshot: text
+_synced_paper_doll: dict[str, bool] = {}
+""" 已同步纸娃娃地文条目的行为状态：behavior_id -> 是否已登记纸娃娃条目。 """
 
 
 def pool(hook_id: str) -> DialoguePool[TalkSnapshot, str]:
@@ -204,22 +205,52 @@ def register(
     entry_id: str = "",
     source: str = "",
     gates: Iterable[Gate] = (),
+    layer: int = PriorityLayer.NORMAL,
+    tags: Iterable[str] = (),
+    full_saturation: bool = False,
 ) -> DialogueEntry[TalkSnapshot, str]:
-    """向指定行为或事件钩子的口上池登记一条条目（支持常权、纯函数与门控）并返回句柄。"""
+    """向指定行为或事件钩子的口上池登记一条条目（支持门控、分层与标签）并返回句柄。"""
     return ACTION_POOLS.pool(hook_id).register(
-        weight, render, entry_id=entry_id, source=source, gates=gates
+        weight,
+        render,
+        entry_id=entry_id,
+        source=source,
+        gates=gates,
+        layer=layer,
+        tags=tags,
+        full_saturation=full_saturation,
     )
 
 
 def invalidate(behavior_id: str | None = None) -> None:
-    """使配置口上同步缓存失效并移除对应配置条目，保留外部插件条目。"""
+    """使配置口上与纸娃娃同步缓存失效并移除对应条目，保留外部插件条目。"""
     if behavior_id is None:
         ACTION_POOLS.unregister_source(CONFIG_TALK_SOURCE)
+        ACTION_POOLS.unregister_source(PAPER_DOLL_SOURCE)
         _synced_behaviors.clear()
+        _synced_paper_doll.clear()
         return
     _synced_behaviors.pop(behavior_id, None)
+    _synced_paper_doll.pop(behavior_id, None)
     if (existing := ACTION_POOLS.get(behavior_id)) is not None:
         existing.unregister_source(CONFIG_TALK_SOURCE)
+        existing.unregister_source(PAPER_DOLL_SOURCE)
+
+
+def _sync_paper_doll(behavior_id: str) -> None:
+    """按通用纸娃娃地文配置同步行为池中的常态与回退纸娃娃条目。"""
+    has_common = behavior_id in game_config.config_talk_common_cid_list_by_type
+    prev = _synced_paper_doll.get(behavior_id)
+    existing = ACTION_POOLS.get(behavior_id)
+    if prev is has_common and (not has_common or existing is not None):
+        return
+    if has_common:
+        register_paper_doll_entries(ACTION_POOLS.pool(behavior_id), behavior_id)
+        _synced_paper_doll[behavior_id] = True
+    else:
+        if existing is not None:
+            existing.unregister_source(PAPER_DOLL_SOURCE)
+        _synced_paper_doll[behavior_id] = False
 
 
 def _sync_single_behavior(
@@ -229,64 +260,50 @@ def _sync_single_behavior(
     """用 game_config 中单个行为的口上行刷新该行为池内的配置条目，保留外部插件条目。"""
     action_pool = ACTION_POOLS.pool(behavior_id)
     action_pool.unregister_source(CONFIG_TALK_SOURCE)
-    config_talk = game_config.config_talk
-    premise_table = game_config.config_talk_premise_data
-    seen: set[str] = set()
     added = 0
-
-    def _register_bucket(ver_key: int, cid_list: Sequence[str]) -> None:
-        nonlocal added
-        for cid in cid_list:
-            if cid in seen:
-                continue
-            seen.add(cid)
-            talk_cfg = config_talk[cid]
-            gates, weight = decompose_config_talk(
-                int(talk_cfg.adv_id), ver_key, frozenset(premise_table[cid])
-            )
-            action_pool.register(
-                weight,
-                _static_render(talk_cfg.context),
-                entry_id=cid,
-                source=CONFIG_TALK_SOURCE,
-                gates=gates,
-            )
-            added += 1
-
-    if generic_list := adv_map.get(0, {}).get(1):
-        _register_bucket(1, generic_list)
-    for adv_key, version_map in adv_map.items():
-        if adv_key:
-            for ver_key, cid_list in version_map.items():
-                if ver_key > 0 and cid_list:
-                    _register_bucket(int(ver_key), cid_list)
-
+    for cid, context, dec in iter_decomposed_behavior_talks(adv_map):
+        action_pool.register(
+            dec.weight,
+            static_render(context),
+            entry_id=cid,
+            source=CONFIG_TALK_SOURCE,
+            gates=dec.gates,
+            layer=dec.layer,
+            tags=dec.tags,
+        )
+        added += 1
     _synced_behaviors[behavior_id] = (adv_map, behavior_fingerprint(adv_map))
     return added
 
 
 def register_config_talks() -> int:
-    """启动或重载口上配置后，将 game_config 口上行按行为登记到对应口上池并返回总数。"""
+    """启动或重载口上配置后，同步全部配置口上行与纸娃娃条目并返回配置口上总数。"""
     invalidate()
     by_adv = game_config.config_talk_data_by_chara_adv
-    return sum(_sync_single_behavior(bid, am) for bid, am in by_adv.items())
+    total = sum(_sync_single_behavior(bid, am) for bid, am in by_adv.items())
+    for bid in set(by_adv.keys()) | set(
+        game_config.config_talk_common_cid_list_by_type.keys()
+    ):
+        _sync_paper_doll(bid)
+    return total
 
 
 def _ensure_behavior_synced(behavior_id: str) -> None:
-    """在 O(buckets) 指纹校验内确保 behavior_id 的配置口上条目与当前 game_config 保持同步。"""
+    """在 O(buckets) 指纹校验内确保 behavior_id 的配置口上与纸娃娃条目保持同步。"""
     adv_map = game_config.config_talk_data_by_chara_adv.get(behavior_id)
     prev = _synced_behaviors.get(behavior_id)
     if adv_map is None:
         if prev is not None:
-            invalidate(behavior_id)
-        return
-    if (
+            _synced_behaviors.pop(behavior_id, None)
+            if (existing := ACTION_POOLS.get(behavior_id)) is not None:
+                existing.unregister_source(CONFIG_TALK_SOURCE)
+    elif not (
         prev is not None
         and prev[0] is adv_map
         and prev[1] == behavior_fingerprint(adv_map)
     ):
-        return
-    _sync_single_behavior(behavior_id, adv_map)
+        _sync_single_behavior(behavior_id, adv_map)
+    _sync_paper_doll(behavior_id)
 
 
 def build_talk_snapshot(
@@ -318,17 +335,8 @@ def build_talk_snapshot(
         unconscious_pass_flag,
         [cache],
         [],
+        paper_doll_rate=ds.get(13, 3),
     )
-
-
-def _fallback_common_talk(behavior_id: str) -> tuple[str, str, str | None]:
-    """无命中口上时，按通用纸娃娃地文配置返回回退文本或空结果。"""
-    if (
-        behavior_id in game_config.config_talk_common_cid_list_by_type
-        and normal_config.system_setting.draw_setting.get(2, 1) == 1
-    ):
-        return "{" + behavior_id + "}", "", behavior_id
-    return "", "", None
 
 
 def sample_talk(
@@ -339,12 +347,12 @@ def sample_talk(
     unconscious_pass_flag: bool = False,
     rng: TalkRng | None = None,
 ) -> tuple[str, str, str | None, dict[str, float]]:
-    """从行为或事件专属口上池抽样一句口上并按需回退纸娃娃地文，返回文本、ID、地文ID与缓存。"""
+    """按多标签最小熵平衡模型抽样一句口上或纸娃娃地文，返回文本、ID、地文ID与缓存。"""
     _ensure_behavior_synced(behavior_id)
     cache = {} if calculated_premise_dict is None else calculated_premise_dict
     action_pool = ACTION_POOLS.get(behavior_id)
     if action_pool is None or len(action_pool) == 0:
-        return (*_fallback_common_talk(behavior_id), cache)
+        return "", "", None, cache
 
     snapshot = build_talk_snapshot(
         character_id,
@@ -352,31 +360,19 @@ def sample_talk(
         cache,
         unconscious_pass_flag=unconscious_pass_flag,
     )
-    match = action_pool.sample_match(snapshot, rng=rng, tiered=True)
+    match = action_pool.sample_balanced_match(
+        snapshot, rng=rng, max_single_prob=DEFAULT_MAX_SINGLE_PROB
+    )
     if match is None:
-        return (*_fallback_common_talk(behavior_id), snapshot.premise_cache)
-
-    talk_text, now_talk_id = match.text, match.entry_id
-    common_behavior_id: str | None = None
-    if match.source == CONFIG_TALK_SOURCE:
-        talk_cfg = game_config.config_talk.get(now_talk_id)
-        unusual = talk_cfg.adv_id if talk_cfg is not None else 0
-        ds = normal_config.system_setting.draw_setting
-        if (
-            (not unusual or match.weight < 100)
-            and behavior_id in game_config.config_talk_common_cid_list_by_type
-            and ds.get(2, 1) == 1
-        ):
-            randint_fn = random.randint if rng is None else rng.randint
-            if randint_fn(1, 100) <= ds.get(13, 3) * 10:
-                talk_text, now_talk_id, common_behavior_id = (
-                    "{" + behavior_id + "}",
-                    "",
-                    behavior_id,
-                )
-    return talk_text, now_talk_id, common_behavior_id, snapshot.premise_cache
+        return "", "", None, snapshot.premise_cache
+    if match.source == PAPER_DOLL_SOURCE:
+        return match.text, "", behavior_id, snapshot.premise_cache
+    return match.text, match.entry_id, None, snapshot.premise_cache
 
 
 game_config.register_talk_load_listener(register_config_talks)
-if game_config.config_talk_data_by_chara_adv:
+if (
+    game_config.config_talk_data_by_chara_adv
+    or game_config.config_talk_common_cid_list_by_type
+):
     register_config_talks()

@@ -6,16 +6,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable
 import random
-from typing import Protocol
 
 from Script.Modules.gameplay_resolution.dialogue_pool_index import (
     AttrContains,
     AttrEq,
     DialogueEntry,
-    EntryKey,
     Gate,
     GateSortKey,
     Pred,
@@ -24,15 +21,30 @@ from Script.Modules.gameplay_resolution.dialogue_pool_index import (
     WeightFn,
     _build_cluster_node,
     _build_gate_groups,
+    _build_linear,
     _ClusterNode,
     _collect_matching_groups,
     _EqualWeightSubgroup,
+    _LinearRow,
     _SubgroupSequence,
+)
+from Script.Modules.gameplay_resolution.dialogue_pool_sampler import (
+    BalancedItem,
+    BucketStats,
+    PriorityLayer,
+    SampledDialogue,
+    TagRegistry,
+    TagWeightFn,
+    WeightedRng,
+    compute_bucket_probabilities,
+    sample_balanced_items,
+    sample_linear_rows,
 )
 
 __all__ = [
     "AttrContains",
     "AttrEq",
+    "BucketStats",
     "DialogueEntry",
     "DialoguePool",
     "DialogueRegistry",
@@ -40,112 +52,62 @@ __all__ = [
     "GateSortKey",
     "Pred",
     "PredicateEvalFn",
+    "PriorityLayer",
     "RenderFn",
     "SampledDialogue",
+    "TagRegistry",
+    "TagWeightFn",
     "WeightFn",
     "WeightedRng",
+    "compute_bucket_probabilities",
 ]
 
 type _ActiveSg[S, R] = tuple[_EqualWeightSubgroup[S, R], float]
-type _KeyedEntry[S, R] = tuple[EntryKey, DialogueEntry[S, R]]
-type _LinearRow[S, R] = tuple[EntryKey, WeightFn[S], DialogueEntry[S, R]]
-
-
-class WeightedRng(Protocol):
-    """支持按权重抽样与等权抽取的随机源协议。"""
-
-    def choices[T](
-        self,
-        population: Sequence[T],
-        weights: Sequence[float] | None = None,
-        *,
-        k: int = 1,
-    ) -> list[T]: ...
-
-    def choice[T](self, seq: Sequence[T]) -> T: ...
-
-
-@dataclass(frozen=True, slots=True)
-class SampledDialogue[R]:
-    """一次池抽样命中结果，含条目编号、有效权重、渲染文本与来源标识。"""
-
-    entry_id: str
-    weight: float
-    text: R
-    source: str = ""
-
-
-def _build_linear[S, R](
-    entries: list[DialogueEntry[S, R]],
-) -> tuple[_LinearRow[S, R], ...] | None:
-    """全无门控且各条目使用独立可调用权重时返回零开销线性快路径表。"""
-    seen: set[int] = set()
-    rows: list[_LinearRow[S, R]] = []
-    for idx, e in enumerate(entries):
-        if e.gates or isinstance(e.weight, float):
-            return None
-        wid = id(e.weight)
-        if wid in seen:
-            return None
-        seen.add(wid)
-        rows.append(((e.entry_id, idx), e.weight, e))
-    return tuple(rows)
-
-
-def _sample_linear[S, R](
-    rows: tuple[_LinearRow[S, R], ...],
-    snapshot: S,
-    rng: WeightedRng | None,
-    tiered: bool,
-) -> SampledDialogue[R] | None:
-    """无门控独立函数池的直接线性抽样快路径，与原扫描保持零额外开销。"""
-    choices = random.choices if rng is None else rng.choices
-    if not tiered:
-        ae: list[DialogueEntry[S, R]] = []
-        aw: list[float] = []
-        for _, fn, e in rows:
-            if (w := fn(snapshot)) > 0:
-                ae.append(e)
-                aw.append(w)
-        if not ae:
-            return None
-        i = choices(range(len(ae)), weights=aw, k=1)[0]
-        chosen, chosen_w = ae[i], aw[i]
-    else:
-        tiers: dict[float, list[_KeyedEntry[S, R]]] = {}
-        for k, fn, e in rows:
-            if (w := fn(snapshot)) > 0:
-                if (bucket := tiers.get(w)) is None:
-                    tiers[w] = [(k, e)]
-                else:
-                    bucket.append((k, e))
-        if not tiers:
-            return None
-        choice = random.choice if rng is None else rng.choice
-        tw = list(tiers.keys())
-        chosen_w = choices(tw, weights=tw, k=1)[0]
-        bucket = tiers[chosen_w]
-        bucket.sort(key=lambda item: item[0])
-        chosen = choice(bucket)[1]
-    return SampledDialogue(
-        chosen.entry_id, chosen_w, chosen.render(snapshot), chosen.source
-    )
 
 
 class DialoguePool[S, R]:
     """归属单个行为或事件钩子的口上池，内置惰性三级筛选索引与整子组抽样。"""
 
-    __slots__ = ("_name", "_entries", "_predicate_eval", "_index", "_linear")
+    __slots__ = (
+        "_name",
+        "_entries",
+        "_predicate_eval",
+        "_tag_registry",
+        "_index",
+        "_linear",
+    )
 
     def __init__(
-        self, name: str, *, predicate_eval: PredicateEvalFn[S] | None = None
+        self,
+        name: str,
+        *,
+        predicate_eval: PredicateEvalFn[S] | None = None,
+        tag_registry: TagRegistry[S] | None = None,
     ) -> None:
-        """创建绑定到钩子名称的空口上池，可选提供命名谓词求值器。"""
+        """创建绑定到钩子名称的空口上池，可选提供命名谓词求值器与标签注册表。"""
         self._name = name
         self._entries: list[DialogueEntry[S, R]] = []
         self._predicate_eval = predicate_eval
+        self._tag_registry = (
+            TagRegistry() if tag_registry is None else tag_registry
+        )
         self._index: _ClusterNode[S, R] | None = None
         self._linear: tuple[_LinearRow[S, R], ...] | None = None
+
+    @property
+    def tag_registry(self) -> TagRegistry[S]:
+        """返回本池绑定的标签权重注册表（由 DialogueRegistry 创建的池共享同一实例）。"""
+        return self._tag_registry
+
+    def register_tag(
+        self, tag: str, weight: TagWeightFn[S] | float | int
+    ) -> None:
+        """向当前绑定的标签注册表登记或更新标签倍率（共享注册表时影响同表全部池）。"""
+        self._tag_registry.register(tag, weight)
+
+    def unregister_tag(self, tag: str) -> bool:
+        """从当前绑定的标签注册表移除标签（共享注册表时影响同表全部池）并返回是否存在。"""
+        return self._tag_registry.unregister(tag)
 
     @property
     def name(self) -> str:
@@ -169,15 +131,21 @@ class DialoguePool[S, R]:
         entry_id: str = "",
         source: str = "",
         gates: Iterable[Gate] = (),
+        layer: int = PriorityLayer.NORMAL,
+        tags: Iterable[str] = (),
+        full_saturation: bool = False,
     ) -> DialogueEntry[S, R]:
-        """登记口上条目并返回句柄，规范化整数权重与门控并使索引失效。"""
+        """登记口上条目并返回句柄，规范化权重、门控与标签并使索引失效。"""
         w: WeightFn[S] | float = (
             float(weight) if isinstance(weight, (int, float)) else weight
         )
         g: tuple[Gate, ...] = ()
         if gates:
             g = tuple(sorted(set(gates), key=lambda x: x.sort_key()))
-        entry = DialogueEntry(w, render, entry_id, source, g)
+        t = tags if isinstance(tags, frozenset) else frozenset(tags)
+        entry = DialogueEntry(
+            w, render, entry_id, source, g, layer, t, full_saturation
+        )
         self._entries.append(entry)
         self._index = self._linear = None
         return entry
@@ -225,6 +193,16 @@ class DialoguePool[S, R]:
             active.sort(key=lambda item: item[0].first_reg_index)
         return active
 
+    def _ensure_plan(self) -> None:
+        """惰性构建无门控线性快路径表或三级自适应门控索引。"""
+        if self._index is None and self._linear is None:
+            if (lin := _build_linear(self._entries)) is not None:
+                self._linear = lin
+            else:
+                self._index = _build_cluster_node(
+                    _build_gate_groups(self._entries), frozenset()
+                )
+
     def sample_match(
         self,
         snapshot: S,
@@ -235,15 +213,9 @@ class DialoguePool[S, R]:
         """通过自适应索引与整子组抽样命中一条口上，仅对中选条目执行 render。"""
         if not self._entries:
             return None
-        if self._index is None and self._linear is None:
-            if (lin := _build_linear(self._entries)) is not None:
-                self._linear = lin
-            else:
-                self._index = _build_cluster_node(
-                    _build_gate_groups(self._entries), frozenset()
-                )
+        self._ensure_plan()
         if self._linear is not None:
-            return _sample_linear(self._linear, snapshot, rng, tiered)
+            return sample_linear_rows(self._linear, snapshot, rng, tiered)
         if self._index is None or not (
             active := self._evaluate_active(self._index, snapshot)
         ):
@@ -293,24 +265,95 @@ class DialoguePool[S, R]:
         m = self.sample_match(snapshot, rng, tiered=tiered)
         return None if m is None else m.text
 
+    def sample_balanced_match(
+        self,
+        snapshot: S,
+        rng: WeightedRng | None = None,
+        *,
+        max_single_prob: float = 0.5,
+    ) -> SampledDialogue[R] | None:
+        """按优先级分层、多标签分桶与最小熵饱和上限抽样命中一条口上。"""
+        if not self._entries:
+            return None
+        self._ensure_plan()
+        items: list[BalancedItem[S, R]]
+        if self._linear is not None:
+            items = [
+                BalancedItem((e,), w, e.layer, e.tags, e.full_saturation)
+                for _, fn, e in self._linear
+                if (w := fn(snapshot)) > 0.0
+            ]
+        elif self._index is not None:
+            items = [
+                BalancedItem(
+                    sg.entries, w, sg.layer, sg.tags, sg.full_saturation
+                )
+                for sg, w in self._evaluate_active(self._index, snapshot)
+            ]
+        else:
+            return None
+        return sample_balanced_items(
+            items,
+            snapshot,
+            self._tag_registry,
+            rng,
+            max_single_prob=max_single_prob,
+        )
+
+    def sample_balanced(
+        self,
+        snapshot: S,
+        rng: WeightedRng | None = None,
+        *,
+        max_single_prob: float = 0.5,
+    ) -> R | None:
+        """按平衡多标签模型抽中一条生效口上并仅对中选条目执行 render。"""
+        m = self.sample_balanced_match(
+            snapshot, rng, max_single_prob=max_single_prob
+        )
+        return None if m is None else m.text
+
 
 class DialogueRegistry[S, R]:
     """按行为或事件钩子标识管理多个独立 DialoguePool 的注册表。"""
 
-    __slots__ = ("_pools", "_predicate_eval")
+    __slots__ = ("_pools", "_predicate_eval", "_tag_registry")
 
     def __init__(
-        self, *, predicate_eval: PredicateEvalFn[S] | None = None
+        self,
+        *,
+        predicate_eval: PredicateEvalFn[S] | None = None,
+        tag_registry: TagRegistry[S] | None = None,
     ) -> None:
-        """初始化空的口上池注册表，并将可选谓词求值器透传给新建池。"""
+        """初始化空的口上池注册表，并将谓词求值器与共享标签注册表透传给新建池。"""
         self._pools: dict[str, DialoguePool[S, R]] = {}
         self._predicate_eval = predicate_eval
+        self._tag_registry = (
+            TagRegistry() if tag_registry is None else tag_registry
+        )
+
+    @property
+    def tag_registry(self) -> TagRegistry[S]:
+        """返回注册表持有的共享标签权重注册表。"""
+        return self._tag_registry
+
+    def register_tag(
+        self, tag: str, weight: TagWeightFn[S] | float | int
+    ) -> None:
+        """在共享标签注册表中登记或更新标签倍率。"""
+        self._tag_registry.register(tag, weight)
+
+    def unregister_tag(self, tag: str) -> bool:
+        """从共享标签注册表移除标签并返回是否存在。"""
+        return self._tag_registry.unregister(tag)
 
     def pool(self, hook_id: str) -> DialoguePool[S, R]:
         """获取绑定到 hook_id 的口上池，不存在时按需创建。"""
         if (p := self._pools.get(hook_id)) is None:
             p = self._pools[hook_id] = DialoguePool(
-                hook_id, predicate_eval=self._predicate_eval
+                hook_id,
+                predicate_eval=self._predicate_eval,
+                tag_registry=self._tag_registry,
             )
         return p
 

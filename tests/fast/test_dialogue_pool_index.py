@@ -16,6 +16,7 @@ from Script.Modules.gameplay_resolution.dialogue_pool import (
     AttrEq,
     DialoguePool,
     Pred,
+    PriorityLayer,
 )
 from tests.fast.base import FastTestCase
 
@@ -197,3 +198,94 @@ class DialoguePoolIndexEdgeTest(FastTestCase):
         snap_u = _Snap(mode=_MultiEqUnhashable({3, 17}))
         seen = {pool_u.sample(snap_u, random.Random(s)) for s in range(30)}
         self.assertEqual(seen, {"m3", "m17"})
+
+    def test_subgroup_key_separates_layer_tags_and_full_saturation(
+        self,
+    ) -> None:
+        """同门控组同权条目仅在分层、标签集与饱和标记全一致时合并等权子组。"""
+        pool: DialoguePool[_Snap, str] = DialoguePool("sg_split")
+        g = (AttrEq("mode", 1),)
+        pool.register(2.0, lambda _s: "a1", entry_id="a1", gates=g, tags=("x",))
+        pool.register(2.0, lambda _s: "a2", entry_id="a2", gates=g, tags=("x",))
+        pool.register(2.0, lambda _s: "b1", entry_id="b1", gates=g, tags=("y",))
+        pool.register(
+            2.0,
+            lambda _s: "fs",
+            entry_id="fs",
+            gates=g,
+            tags=("x",),
+            full_saturation=True,
+        )
+        pool.register(
+            2.0,
+            lambda _s: "fb",
+            entry_id="fb",
+            gates=g,
+            tags=("x",),
+            layer=PriorityLayer.FALLBACK,
+        )
+        self.assertIsNotNone(
+            pool.sample_balanced(_Snap(mode=1), random.Random(1))
+        )
+        self.assertIsNotNone(pool._index)
+        assert pool._index is not None
+        grp = pool._index.leaf_groups[0][1]
+        self.assertIsNone(grp.single_const_subgroup)
+        self.assertEqual(len(grp.subgroups), 4)
+        self.assertEqual(
+            sorted(len(sg.entries) for sg in grp.subgroups), [1, 1, 1, 2]
+        )
+
+    def test_balanced_linear_and_indexed_exact_equivalence(self) -> None:
+        """线性快路径与自适应索引路径在 sample_balanced_match 下逐种子完全等价。"""
+        linear_pool: DialoguePool[_Snap, str] = DialoguePool("bal_lin")
+        indexed_pool: DialoguePool[_Snap, str] = DialoguePool("bal_idx")
+
+        specs: tuple[tuple[str, float, int, tuple[str, ...], bool], ...] = (
+            ("e0", 1.0, PriorityLayer.NORMAL, ("ex",), False),
+            ("e1", 5.0, PriorityLayer.NORMAL, ("ex", "sp"), False),
+            ("e2", 2.0, PriorityLayer.NORMAL, (), False),
+            ("e3", 1.0, PriorityLayer.NORMAL, ("pd",), True),
+            ("e4", 3.0, PriorityLayer.NORMAL, ("off",), False),
+            ("e5", 1.0, PriorityLayer.FALLBACK, (), True),
+            ("e6", 10.0, PriorityLayer.INTERCEPT, ("int_flag",), False),
+        )
+
+        for p in (linear_pool, indexed_pool):
+            p.register_tag("ex", 10.0)
+            p.register_tag("sp", lambda s: 5.0 if s.mode == 1 else None)
+            p.register_tag("pd", lambda s: 0.5 if s.mode != 2 else 0.0)
+            p.register_tag("off", lambda _s: 0.0)
+            p.register_tag("int_flag", lambda s: 1.0 if s.mode == 3 else 0.0)
+            for eid, w, layer, tags, fs in specs:
+                p.register(
+                    lambda _s, val=w: val,
+                    lambda _s, out=eid: out,
+                    entry_id=eid,
+                    source="s",
+                    layer=layer,
+                    tags=tags,
+                    full_saturation=fs,
+                )
+
+        indexed_pool.register(
+            1.0,
+            lambda _s: "never",
+            entry_id="never",
+            gates=(AttrEq("mode", 999),),
+        )
+
+        for mode in (0, 1, 2, 3):
+            snap = _Snap(mode=mode)
+            for seed in range(20):
+                m_lin = linear_pool.sample_balanced_match(
+                    snap, random.Random(seed)
+                )
+                m_idx = indexed_pool.sample_balanced_match(
+                    snap, random.Random(seed)
+                )
+                self.assertEqual(m_lin, m_idx)
+        self.assertIsNotNone(linear_pool._linear)
+        self.assertIsNone(linear_pool._index)
+        self.assertIsNone(indexed_pool._linear)
+        self.assertIsNotNone(indexed_pool._index)

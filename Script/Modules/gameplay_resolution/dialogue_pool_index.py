@@ -13,6 +13,10 @@ from dataclasses import dataclass
 from itertools import accumulate
 from typing import Any, overload
 
+from Script.Modules.gameplay_resolution.dialogue_pool_sampler import (
+    PriorityLayer,
+)
+
 type WeightFn[S] = Callable[[S], float]
 type RenderFn[S, R] = Callable[[S], R]
 type PredicateEvalFn[S] = Callable[[S, str], bool]
@@ -20,7 +24,8 @@ type GateSortKey = tuple[int, str, str, str]
 type EntryKey = tuple[str, int]
 type _AttrMap[S, R] = tuple[tuple[str, dict[Hashable, _ClusterNode[S, R]]], ...]
 type _KeyedEntry[S, R] = tuple[EntryKey, DialogueEntry[S, R]]
-type _SgKey = tuple[float | None, int]
+type _LinearRow[S, R] = tuple[EntryKey, WeightFn[S], DialogueEntry[S, R]]
+type _SgKey = tuple[float | None, int, int, frozenset[str], bool]
 
 _LEAF_GROUP_THRESHOLD = 16
 _MISSING = object()
@@ -68,18 +73,21 @@ type Gate = AttrEq | AttrContains | Pred
 
 @dataclass(frozen=True, slots=True)
 class DialogueEntry[S, R]:
-    """口上池单条不可变条目，支持常权、纯函数权重与可选门控。"""
+    """口上池单条不可变条目，支持常权、纯函数权重、门控、分层与标签。"""
 
     weight: WeightFn[S] | float
     render: RenderFn[S, R]
     entry_id: str = ""
     source: str = ""
     gates: tuple[Gate, ...] = ()
+    layer: int = PriorityLayer.NORMAL
+    tags: frozenset[str] = frozenset()
+    full_saturation: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class _EqualWeightSubgroup[S, R]:
-    """第三级索引：同门控组内共享相同正数常权或同一权重函数对象的等权子组。"""
+    """第三级索引：同门控组内共享相同权重、分层、标签与饱和标记的等权子组。"""
 
     weight: WeightFn[S] | float
     entries: tuple[DialogueEntry[S, R], ...]
@@ -87,6 +95,9 @@ class _EqualWeightSubgroup[S, R]:
     min_key: EntryKey
     max_key: EntryKey
     first_reg_index: int
+    layer: int
+    tags: frozenset[str]
+    full_saturation: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +153,23 @@ class _SubgroupSequence[S, R](Sequence[DialogueEntry[S, R]]):
         return self._sgs[sg_i].entries[idx - prev]
 
 
+def _build_linear[S, R](
+    entries: list[DialogueEntry[S, R]],
+) -> tuple[_LinearRow[S, R], ...] | None:
+    """全无门控且各条目使用独立可调用权重时返回零开销线性快路径表。"""
+    seen: set[int] = set()
+    rows: list[_LinearRow[S, R]] = []
+    for idx, e in enumerate(entries):
+        if e.gates or isinstance(e.weight, float):
+            return None
+        wid = id(e.weight)
+        if wid in seen:
+            return None
+        seen.add(wid)
+        rows.append(((e.entry_id, idx), e.weight, e))
+    return tuple(rows)
+
+
 def _build_gate_groups[S, R](
     entries: list[DialogueEntry[S, R]],
 ) -> list[_GateGroup[S, R]]:
@@ -154,18 +182,41 @@ def _build_gate_groups[S, R](
         buckets: dict[_SgKey, list[_KeyedEntry[S, R]]] = defaultdict(list)
         for key, e in items:
             if not isinstance(e.weight, float):
-                buckets[(None, id(e.weight))].append((key, e))
+                sg_key: _SgKey = (
+                    None,
+                    id(e.weight),
+                    e.layer,
+                    e.tags,
+                    e.full_saturation,
+                )
+                buckets[sg_key].append((key, e))
             elif e.weight > 0.0:
-                buckets[(e.weight, 0)].append((key, e))
+                sg_key = (
+                    e.weight,
+                    0,
+                    e.layer,
+                    e.tags,
+                    e.full_saturation,
+                )
+                buckets[sg_key].append((key, e))
         if not buckets:
             continue
         sgs: list[_EqualWeightSubgroup[S, R]] = []
         for keyed in buckets.values():
             keyed.sort(key=lambda item: item[0])
             ks, es = zip(*keyed, strict=True)
+            e0 = es[0]
             sgs.append(
                 _EqualWeightSubgroup(
-                    es[0].weight, es, ks, ks[0], ks[-1], min(k[1] for k in ks)
+                    e0.weight,
+                    es,
+                    ks,
+                    ks[0],
+                    ks[-1],
+                    min(k[1] for k in ks),
+                    e0.layer,
+                    e0.tags,
+                    e0.full_saturation,
                 )
             )
         sgs.sort(key=lambda sg: sg.first_reg_index)
