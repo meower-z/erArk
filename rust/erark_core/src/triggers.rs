@@ -26,13 +26,31 @@ pub enum OrderMode {
 }
 
 /// Sort key stored in candidate heap entries, matching Python tuple sort ordering.
+///
+/// Python `bool` values (`False == 0`, `True == 1`) normalize into `SortKey::Int`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SortKey {
     Global,
-    Bool(bool),
     Int(IntVal),
     Str(Arc<str>),
     Tuple(Vec<SortKey>),
+}
+
+impl SortKey {
+    /// Returns true if two sort keys have Python-compatible comparison types
+    /// (same scalar kind, or tuples whose corresponding prefix elements are compatible).
+    pub fn is_compatible(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Global, Self::Global) => true,
+            (Self::Int(_), Self::Int(_)) => true,
+            (Self::Str(_), Self::Str(_)) => true,
+            (Self::Tuple(a), Self::Tuple(b)) => a
+                .iter()
+                .zip(b.iter())
+                .all(|(x, y)| x.is_compatible(y)),
+            _ => false,
+        }
+    }
 }
 
 /// Configuration for a single active event entry inside `TriggerTrackerCore`.
@@ -70,6 +88,8 @@ impl CheckId {
 pub enum TriggerError {
     InvalidEventIndex(usize),
     InvalidIntOrderKey(String),
+    UnsupportedIntOrderKey(String),
+    IncompatibleSortKey { event_idx: usize },
     MissingExternalSortKey { event_idx: usize, who: String },
 }
 
@@ -81,6 +101,12 @@ impl fmt::Display for TriggerError {
             }
             TriggerError::InvalidIntOrderKey(who) => {
                 write!(f, "invalid literal for int() with base 10: {who:?}")
+            }
+            TriggerError::UnsupportedIntOrderKey(who) => {
+                write!(f, "non-ASCII int order key requires host fallback: {who:?}")
+            }
+            TriggerError::IncompatibleSortKey { event_idx } => {
+                write!(f, "incompatible external sort key types for event {event_idx}")
             }
             TriggerError::MissingExternalSortKey { event_idx, who } => {
                 write!(
@@ -103,12 +129,47 @@ struct HeapEntry {
     version: u64,
 }
 
+fn is_valid_python_ascii_int(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let body = match bytes.first() {
+        Some(b'+' | b'-') => &bytes[1..],
+        _ => bytes,
+    };
+    if body.is_empty() || body[0] == b'_' || body[body.len() - 1] == b'_' {
+        return false;
+    }
+    let mut prev_underscore = false;
+    for &b in body {
+        if b == b'_' {
+            if prev_underscore {
+                return false;
+            }
+            prev_underscore = true;
+        } else if b.is_ascii_digit() {
+            prev_underscore = false;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
 fn parse_int_sort_key(who: &str) -> Result<SortKey, TriggerError> {
     let trimmed = who.trim();
+    if !trimmed.is_ascii() {
+        return Err(TriggerError::UnsupportedIntOrderKey(who.to_string()));
+    }
     if let Ok(small) = trimmed.parse::<i64>() {
         return Ok(SortKey::Int(IntVal::Small(small)));
     }
-    if let Ok(big) = BigInt::from_str(trimmed) {
+    if !is_valid_python_ascii_int(trimmed) {
+        return Err(TriggerError::InvalidIntOrderKey(who.to_string()));
+    }
+    let clean: String = trimmed.chars().filter(|&c| c != '_').collect();
+    if let Ok(small) = clean.parse::<i64>() {
+        return Ok(SortKey::Int(IntVal::Small(small)));
+    }
+    if let Ok(big) = BigInt::from_str(&clean) {
         return Ok(SortKey::Int(IntVal::from_bigint(big)));
     }
     Err(TriggerError::InvalidIntOrderKey(who.to_string()))
@@ -186,13 +247,24 @@ impl TriggerTrackerCore {
         &self.always
     }
 
+    pub fn candidates(&self) -> &HashMap<CheckId, u64> {
+        &self.candidates
+    }
+
     pub fn set_external_sort_key(
         &mut self,
         event_idx: usize,
         who: impl Into<Arc<str>>,
         key: SortKey,
-    ) {
-        self.external_keys.insert((event_idx, who.into()), key);
+    ) -> Result<(), TriggerError> {
+        let who_arc: Arc<str> = who.into();
+        for ((idx, existing_who), existing_key) in &self.external_keys {
+            if *idx == event_idx && existing_who != &who_arc && !existing_key.is_compatible(&key) {
+                return Err(TriggerError::IncompatibleSortKey { event_idx });
+            }
+        }
+        self.external_keys.insert((event_idx, who_arc), key);
+        Ok(())
     }
 
     fn resolve_sort_key(&self, event_idx: usize, who: Option<&Arc<str>>) -> Result<SortKey, TriggerError> {
@@ -243,6 +315,16 @@ impl TriggerTrackerCore {
             })
             .collect();
         self.configs = configs;
+        let mut sample_keys: HashMap<usize, &SortKey> = HashMap::new();
+        for ((idx, _), key) in &external_keys {
+            if let Some(sample) = sample_keys.get(idx) {
+                if !sample.is_compatible(key) {
+                    return Err(TriggerError::IncompatibleSortKey { event_idx: *idx });
+                }
+            } else {
+                sample_keys.insert(*idx, key);
+            }
+        }
         self.external_keys = external_keys;
 
         let mut heap_vec: Vec<Reverse<HeapEntry>> = Vec::new();
@@ -476,17 +558,23 @@ impl TriggerTrackerCore {
         }
     }
 
-    pub fn drop_check(&mut self, check_id: &CheckId) {
+    fn drop_check_inner(&mut self, check_id: &CheckId, keep_external_key: bool) {
         self.candidates.remove(check_id);
         self.always.remove(check_id);
-        if let Some(who) = &check_id.who {
-            self.external_keys.remove(&(check_id.event_idx, who.clone()));
+        if !keep_external_key {
+            if let Some(who) = &check_id.who {
+                self.external_keys.remove(&(check_id.event_idx, who.clone()));
+            }
         }
         if let Some(old) = self.deps.remove(check_id) {
             for slot in &old {
                 self.unsub_slot(slot, check_id);
             }
         }
+    }
+
+    pub fn drop_check(&mut self, check_id: &CheckId) {
+        self.drop_check_inner(check_id, false);
     }
 
     pub fn update_deps<I>(&mut self, check_id: CheckId, new_slots: I) -> Result<(), TriggerError>
@@ -651,7 +739,10 @@ impl TriggerTrackerCore {
                 self.mark_slot(&Slot::CharAll(who.clone()))?;
                 if *existed_before {
                     for &idx in &per_p {
-                        self.drop_check(&CheckId::per_protagonist(idx, who.clone()));
+                        self.drop_check_inner(
+                            &CheckId::per_protagonist(idx, who.clone()),
+                            *exists_after,
+                        );
                     }
                 }
                 if *exists_after {
@@ -902,5 +993,66 @@ mod tests {
         assert!(tracker.heap_len() <= 64);
         assert_eq!(tracker.pop_candidate(), Some(g));
         assert_eq!(tracker.pop_candidate(), None);
+    }
+
+    #[test]
+    fn roster_replace_in_same_batch_preserves_external_sort_key() {
+        let mut tracker = TriggerTrackerCore::new();
+        let configs = vec![EventConfig {
+            scope: TriggerEventScope::PerProtagonist,
+            order_mode: OrderMode::External,
+        }];
+        let mut ext = HashMap::new();
+        ext.insert((0, Arc::from("a")), SortKey::Int(IntVal::Small(1)));
+        tracker.rebuild_configured(configs, ["a"], ext).unwrap();
+        let _ = tracker.pop_candidate();
+
+        tracker
+            .set_external_sort_key(0, "a", SortKey::Int(IntVal::Small(2)))
+            .unwrap();
+        tracker
+            .apply_delta_with_roster(&[], &[(Arc::from("a"), true, true)], false)
+            .unwrap();
+        assert_eq!(
+            tracker.pop_candidate(),
+            Some(CheckId::per_protagonist(0, "a"))
+        );
+    }
+
+    #[test]
+    fn sort_key_compatibility_and_strict_int_parsing() {
+        let mut tracker = TriggerTrackerCore::new();
+        let configs = vec![EventConfig {
+            scope: TriggerEventScope::PerProtagonist,
+            order_mode: OrderMode::External,
+        }];
+        let mut ext = HashMap::new();
+        ext.insert((0, Arc::from("a")), SortKey::Int(IntVal::Small(1)));
+        tracker.rebuild_configured(configs, ["a"], ext).unwrap();
+        assert!(matches!(
+            tracker.set_external_sort_key(0, "b", SortKey::Str(Arc::from("x"))),
+            Err(TriggerError::IncompatibleSortKey { event_idx: 0 })
+        ));
+
+        assert!(matches!(
+            parse_int_sort_key("1_000"),
+            Ok(SortKey::Int(IntVal::Small(1000)))
+        ));
+        assert!(matches!(
+            parse_int_sort_key("1_"),
+            Err(TriggerError::InvalidIntOrderKey(_))
+        ));
+        assert!(matches!(
+            parse_int_sort_key("_1"),
+            Err(TriggerError::InvalidIntOrderKey(_))
+        ));
+        assert!(matches!(
+            parse_int_sort_key("1__0"),
+            Err(TriggerError::InvalidIntOrderKey(_))
+        ));
+        assert!(matches!(
+            parse_int_sort_key("\u{ff11}\u{ff10}"),
+            Err(TriggerError::UnsupportedIntOrderKey(_))
+        ));
     }
 }

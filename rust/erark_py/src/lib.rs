@@ -25,8 +25,8 @@ use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 1, 0);
-const MAX_RECURSION_DEPTH: usize = 256;
+const ABI_VERSION: (u32, u32, u32) = (0, 2, 0);
+pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
 static MAPPING_ABC: GILOnceCell<Py<PyType>> = GILOnceCell::new();

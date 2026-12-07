@@ -11,6 +11,8 @@ from types import ModuleType
 
 REQUIRE_RUST_ENV = "ERARK_REQUIRE_RUST"
 """ 强制要求加载 Rust 原生扩展的环境变量名 """
+EXPECTED_ABI_VERSION: tuple[int, int, int] = (0, 2, 0)
+""" 当前 Python 内核期望的 Rust 原生扩展 ABI 版本号 """
 _EXTENSION_MODULE = "Script.Kernel._erark_rust"
 """ 原生扩展模块的完整导入路径 """
 _TRUTHY_VALUES = frozenset(("1", "true", "yes", "on"))
@@ -38,7 +40,7 @@ def load_native() -> ModuleType | None:
     ModuleType | None -- 加载成功返回模块对象，未强制且缺失时返回 None
     """
     try:
-        return importlib.import_module(_EXTENSION_MODULE)
+        mod = importlib.import_module(_EXTENSION_MODULE)
     except ImportError as exc:
         if _require_rust_enabled():
             raise ImportError(
@@ -46,6 +48,16 @@ def load_native() -> ModuleType | None:
                 "run `python tools/build_rust.py` to build it"
             ) from exc
         return None
+    actual_abi = getattr(mod, "ABI_VERSION", None)
+    if actual_abi != EXPECTED_ABI_VERSION:
+        if _require_rust_enabled():
+            raise ImportError(
+                f"{_EXTENSION_MODULE} ABI_VERSION mismatch: expected "
+                f"{EXPECTED_ABI_VERSION}, got {actual_abi!r}; "
+                "run `python tools/build_rust.py` to rebuild it"
+            )
+        return None
+    return mod
 
 
 def has_native() -> bool:

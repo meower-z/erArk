@@ -3,18 +3,23 @@ use std::sync::Arc;
 
 use erark_core::{
     ActionMeta, ActionSchedulerCore, CheckId, CompiledHookChain, EventConfig, EventTableCore,
-    HookIndex, LifecycleError, OrderMode, PluginLifecycleCore, Slot, SortKey, TriggerError,
+    HookIndex, IntVal, LifecycleError, OrderMode, PluginLifecycleCore, Slot, SortKey, TriggerError,
     TriggerEventScope, TriggerTrackerCore,
 };
-use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyRecursionError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyInt, PyList, PySet, PyString, PyTuple};
 
 use crate::state_bridge::slot_to_py;
-use crate::{extract_str_key, py_int_to_intval};
+use crate::{MAX_RECURSION_DEPTH, extract_str_key, py_int_to_intval};
 
 fn trigger_err_to_py(err: TriggerError) -> PyErr {
-    PyValueError::new_err(err.to_string())
+    match err {
+        TriggerError::IncompatibleSortKey { .. } | TriggerError::UnsupportedIntOrderKey(_) => {
+            PyTypeError::new_err(err.to_string())
+        }
+        _ => PyValueError::new_err(err.to_string()),
+    }
 }
 
 fn lifecycle_err_to_py(err: LifecycleError) -> PyErr {
@@ -98,8 +103,22 @@ fn py_to_slots(obj: &Bound<'_, PyAny>) -> PyResult<Vec<Slot>> {
 }
 
 fn py_to_sort_key(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<SortKey> {
+    py_to_sort_key_depth(py, obj, 0)
+}
+
+fn py_to_sort_key_depth(
+    py: Python<'_>,
+    obj: &Bound<'_, PyAny>,
+    depth: usize,
+) -> PyResult<SortKey> {
+    if depth >= MAX_RECURSION_DEPTH {
+        return Err(PyRecursionError::new_err(
+            "maximum recursion depth exceeded while converting sort key",
+        ));
+    }
     if obj.is_exact_instance_of::<PyBool>() {
-        return Ok(SortKey::Bool(obj.extract::<bool>()?));
+        let b = obj.extract::<bool>()?;
+        return Ok(SortKey::Int(IntVal::Small(i64::from(b))));
     }
     if obj.is_exact_instance_of::<PyInt>() {
         return Ok(SortKey::Int(py_int_to_intval(py, obj)?));
@@ -108,10 +127,11 @@ fn py_to_sort_key(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<SortKey> {
         let s: &str = obj.extract()?;
         return Ok(SortKey::Str(Arc::from(s)));
     }
-    if let Ok(tup) = obj.downcast::<PyTuple>() {
+    if obj.is_exact_instance_of::<PyTuple>() {
+        let tup = obj.downcast::<PyTuple>()?;
         let mut items = Vec::with_capacity(tup.len());
         for item in tup.iter() {
-            items.push(py_to_sort_key(py, &item)?);
+            items.push(py_to_sort_key_depth(py, &item, depth + 1)?);
         }
         return Ok(SortKey::Tuple(items));
     }
@@ -341,14 +361,6 @@ impl PyHookIndex {
         }
     }
 
-    fn compile_one(&mut self, py: Python<'_>, name: String) -> PyResult<Option<PyObject>> {
-        let key: Arc<str> = Arc::from(name);
-        match self.inner.compile_one(&key) {
-            Some(chain) => Ok(Some(compiled_chain_to_py(py, chain)?)),
-            None => Ok(None),
-        }
-    }
-
     fn is_loaded(&self, module: &str) -> bool {
         self.inner.is_loaded(module)
     }
@@ -370,36 +382,6 @@ impl PyTriggerTrackerCore {
 
     fn invalidate(&mut self) {
         self.inner.invalidate();
-    }
-
-    fn candidate_count(&self) -> usize {
-        self.inner.candidate_count()
-    }
-
-    fn heap_len(&self) -> usize {
-        self.inner.heap_len()
-    }
-
-    fn rebuild(
-        &mut self,
-        py: Python<'_>,
-        event_count: usize,
-        global_events: &Bound<'_, PyAny>,
-        char_events: &Bound<'_, PyAny>,
-        whos: &Bound<'_, PyAny>,
-    ) -> PyResult<()> {
-        let mut globals = Vec::new();
-        for item in global_events.try_iter()? {
-            globals.push(item?.extract::<usize>()?);
-        }
-        let mut chars = Vec::new();
-        for item in char_events.try_iter()? {
-            chars.push(item?.extract::<usize>()?);
-        }
-        let roster = extract_str_vec(py, whos)?;
-        self.inner
-            .rebuild(event_count, &globals, &chars, roster)
-            .map_err(trigger_err_to_py)
     }
 
     #[pyo3(signature = (configs, whos, external_keys=None))]
@@ -465,18 +447,9 @@ impl PyTriggerTrackerCore {
         key: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         let sk = py_to_sort_key(py, key)?;
-        self.inner.set_external_sort_key(event_idx, who, sk);
-        Ok(())
-    }
-
-    fn mark_slot(&mut self, slot: &Bound<'_, PyAny>) -> PyResult<()> {
-        let parsed = py_to_slot(slot)?;
-        self.inner.mark_slot(&parsed).map_err(trigger_err_to_py)
-    }
-
-    fn mark_slots(&mut self, slots: &Bound<'_, PyAny>) -> PyResult<()> {
-        let parsed = py_to_slots(slots)?;
-        self.inner.mark_slots(&parsed).map_err(trigger_err_to_py)
+        self.inner
+            .set_external_sort_key(event_idx, who, sk)
+            .map_err(trigger_err_to_py)
     }
 
     #[pyo3(signature = (event_idx, who, new_slots))]
@@ -494,33 +467,6 @@ impl PyTriggerTrackerCore {
         self.inner
             .update_deps(cid, parsed)
             .map_err(trigger_err_to_py)
-    }
-
-    #[pyo3(signature = (event_idx, who))]
-    fn drop_check(&mut self, event_idx: usize, who: Option<String>) {
-        let cid = CheckId {
-            event_idx,
-            who: who.map(Arc::from),
-        };
-        self.inner.drop_check(&cid);
-    }
-
-    #[pyo3(signature = (event_idx, who))]
-    fn enqueue(&mut self, event_idx: usize, who: Option<String>) -> PyResult<()> {
-        let cid = CheckId {
-            event_idx,
-            who: who.map(Arc::from),
-        };
-        self.inner.enqueue(cid).map_err(trigger_err_to_py)
-    }
-
-    #[pyo3(signature = (event_idx, who))]
-    fn discard_candidate(&mut self, event_idx: usize, who: Option<String>) {
-        let cid = CheckId {
-            event_idx,
-            who: who.map(Arc::from),
-        };
-        self.inner.discard_candidate(&cid);
     }
 
     fn enqueue_always(&mut self) -> PyResult<()> {
@@ -546,23 +492,6 @@ impl PyTriggerTrackerCore {
     ) -> PyResult<()> {
         self.inner
             .on_action_change(who, prev_exists, next_exists)
-            .map_err(trigger_err_to_py)
-    }
-
-    #[pyo3(signature = (changed_slots, added_whos, removed_whos, clock_changed=false))]
-    fn apply_delta(
-        &mut self,
-        py: Python<'_>,
-        changed_slots: &Bound<'_, PyAny>,
-        added_whos: &Bound<'_, PyAny>,
-        removed_whos: &Bound<'_, PyAny>,
-        clock_changed: bool,
-    ) -> PyResult<()> {
-        let slots = py_to_slots(changed_slots)?;
-        let added = extract_str_vec(py, added_whos)?;
-        let removed = extract_str_vec(py, removed_whos)?;
-        self.inner
-            .apply_delta(&slots, added, removed, clock_changed)
             .map_err(trigger_err_to_py)
     }
 
@@ -640,6 +569,14 @@ impl PyTriggerTrackerCore {
         }
         Ok(out.unbind())
     }
+
+    fn snapshot_candidates(&self, py: Python<'_>) -> PyResult<Py<PySet>> {
+        let out = PySet::empty(py)?;
+        for cid in self.inner.candidates().keys() {
+            out.add(check_id_to_py(py, cid)?)?;
+        }
+        Ok(out.unbind())
+    }
 }
 
 #[pyclass(name = "EventTableCore")]
@@ -658,20 +595,6 @@ impl PyEventTableCore {
 
     fn add(&mut self, name: String, module: String) -> bool {
         self.inner.add(name, module)
-    }
-
-    fn add_strict(&mut self, name: String, module: String) -> PyResult<bool> {
-        self.inner
-            .add_strict(name, module)
-            .map_err(lifecycle_err_to_py)
-    }
-
-    fn contains(&self, name: &str) -> bool {
-        self.inner.contains(name)
-    }
-
-    fn owner_of(&self, name: &str) -> Option<String> {
-        self.inner.owner_of(name).map(|s| s.to_string())
     }
 
     fn load(&mut self, py: Python<'_>, plugins: &Bound<'_, PyAny>) -> PyResult<Py<PyList>> {
@@ -716,28 +639,6 @@ impl PyPluginLifecycleCore {
         Ok(PyTuple::new(py, strs)?.unbind())
     }
 
-    fn plugins(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
-        let strs: Vec<&str> = self.inner.plugins().iter().map(|s| s.as_ref()).collect();
-        Ok(PyTuple::new(py, strs)?.unbind())
-    }
-
-    fn plan_transition(
-        &self,
-        py: Python<'_>,
-        target: &Bound<'_, PyAny>,
-    ) -> PyResult<(Py<PyTuple>, Py<PyTuple>, Py<PyTuple>)> {
-        let mods = extract_str_vec(py, target)?;
-        let plan = self.inner.plan_transition(mods);
-        let dep: Vec<&str> = plan.departing.iter().map(|s| s.as_ref()).collect();
-        let arr: Vec<&str> = plan.arriving.iter().map(|s| s.as_ref()).collect();
-        let ret: Vec<&str> = plan.retained.iter().map(|s| s.as_ref()).collect();
-        Ok((
-            PyTuple::new(py, dep)?.unbind(),
-            PyTuple::new(py, arr)?.unbind(),
-            PyTuple::new(py, ret)?.unbind(),
-        ))
-    }
-
     fn begin_transition(
         &mut self,
         py: Python<'_>,
@@ -768,18 +669,5 @@ impl PyPluginLifecycleCore {
 
     fn finish_transition(&mut self) {
         self.inner.finish_transition();
-    }
-
-    fn commit_transition(&mut self) -> PyResult<()> {
-        self.inner.commit_transition().map_err(lifecycle_err_to_py)
-    }
-
-    fn rollback_transition(&mut self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
-        let retained = self
-            .inner
-            .rollback_transition()
-            .map_err(lifecycle_err_to_py)?;
-        let strs: Vec<&str> = retained.iter().map(|s| s.as_ref()).collect();
-        Ok(PyTuple::new(py, strs)?.unbind())
     }
 }

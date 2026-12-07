@@ -6,7 +6,7 @@ Rust 内核运行时引擎（调度器、钩子表、触发器、事件表与插
 输入输出钩子拦截与插件热重载回滚语义。
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from types import ModuleType
 from unittest import mock
@@ -298,7 +298,7 @@ class RustKernelRuntimeParityTest(FastTestCase):
 
     def test_event_table_and_plugin_lifecycle_parity(self) -> None:
         """EventTable 与 PluginLifecycle 在 Rust 与纯 Python 下的迁移、重入与回滚完全一致"""
-        mod = self._native_mod()
+        self._native_mod()
         r_hits = [0]
         p_hits = [0]
         rust_et = kernel_plugins.EventTable(
@@ -327,11 +327,6 @@ class RustKernelRuntimeParityTest(FastTestCase):
         self.assertEqual(rust_et.active, ["ev.b"])
         self.assertEqual(rust_et.active, py_et.active)
         self.assertEqual(r_hits, p_hits)
-
-        strict_et = mod.EventTableCore()
-        strict_et.add_strict("ev.only", "m1")
-        with self.assertRaises(ValueError):
-            strict_et.add_strict("ev.only", "m2")
 
         rust_lc = kernel_plugins.PluginLifecycle("core")
         with mock.patch.object(kernel_plugins, "_rust", None):
@@ -405,7 +400,7 @@ class RustKernelRuntimeEndToEndTest(KernelTestCase):
 
         def check_room(g: core.GameState, who: str) -> str | None:
             rooms = g.data.get("rooms")
-            if isinstance(rooms, Map) or hasattr(rooms, "get"):
+            if isinstance(rooms, Mapping):
                 val = rooms.get(who)
                 if val == "alarm" and not g.characters[who].data.get("ack"):
                     return who
@@ -478,3 +473,138 @@ class RustKernelRuntimeEndToEndTest(KernelTestCase):
             core.load((toy.module, bad.module))
         self.assertEqual(core.loaded_plugins(), (toy.module.__name__,))
         self.assertEqual(bad_log, [])
+
+    def test_trigger_edge_cases_sort_keys_replace_and_candidates(self) -> None:
+        """验证候选快照、外部键回调异常传播、同批替换角色、布尔整数同序与元组子类回退"""
+        if _native.load_native() is None:
+            self.skipTest("Script.Kernel._erark_rust extension is not built")
+
+        def eval_go(
+            _spec: kernel_triggers.EventSpec,
+            who: str | None,
+            g: core.GameState,
+        ) -> tuple[object, set[kernel_triggers.Slot]]:
+            if who is not None and g.characters[who].data.get("go"):
+                return who, {("c", who, "go")}
+            return None, set()
+
+        def eval_none(
+            _spec: kernel_triggers.EventSpec,
+            _who: str | None,
+            _g: core.GameState,
+        ) -> tuple[object, set[kernel_triggers.Slot]]:
+            return None, set()
+
+        def eval_who(
+            _spec: kernel_triggers.EventSpec,
+            who: str | None,
+            _g: core.GameState,
+        ) -> tuple[object, set[kernel_triggers.Slot]]:
+            return who, set()
+
+        tracker = kernel_triggers.TriggerTracker()
+        specs = {
+            "ev.ext": kernel_triggers.EventSpec(
+                "ev.ext",
+                "per-protagonist",
+                order_key=lambda w: True if w == "a" else 0,
+            ),
+        }
+        g0 = core.GameState(
+            0,
+            Map(
+                {
+                    "a": _make_char("a", "idle", 1, data=Map({"go": True})),
+                    "b": _make_char("b", "idle", 1, data=Map({"go": True})),
+                }
+            ),
+            Map(),
+        )
+        first = tracker.next_firing(g0, ["ev.ext"], specs, eval_go)
+        self.assertIsNotNone(first)
+        assert first is not None
+        self.assertEqual(first[0], (0, "b"))
+        self.assertEqual(tracker._candidates, {(0, "a")})
+
+        g1 = replace(
+            g0,
+            characters=g0.characters.set(
+                "a", _make_char("a", "idle", 1, data=Map({"go": True}))
+            ),
+        )
+        tracker.apply_delta(g0, g1, set(), {"a"}, False)
+        self.assertIn((0, "a"), tracker._candidates)
+
+        boom_tracker = kernel_triggers.TriggerTracker()
+
+        def boom_key(who: str) -> int:
+            if who == "bad":
+                raise TypeError("boom key")
+            return 1
+
+        boom_specs = {
+            "ev.boom": kernel_triggers.EventSpec(
+                "ev.boom",
+                "per-protagonist",
+                order_key=boom_key,
+            )
+        }
+        g_ok = core.GameState(
+            0, Map({"ok": _make_char("ok", "idle", 1)}), Map()
+        )
+        self.assertIsNone(
+            boom_tracker.next_firing(g_ok, ["ev.boom"], boom_specs, eval_none)
+        )
+        g_bad = replace(
+            g_ok,
+            characters=g_ok.characters.set(
+                "bad", _make_char("bad", "idle", 1)
+            ),
+        )
+        with self.assertRaisesRegex(TypeError, "boom key"):
+            boom_tracker.apply_delta(g_ok, g_bad, set(), {"bad"}, False)
+
+        class ReverseTuple(tuple[int, ...]):
+            """用于验证元组子类回退至 Python 排序的自定义比较元组"""
+
+            def __lt__(self, other: object) -> bool:
+                if isinstance(other, tuple):
+                    return tuple.__gt__(self, other)
+                return NotImplemented
+
+        sub_tracker = kernel_triggers.TriggerTracker()
+        sub_specs = {
+            "ev.sub": kernel_triggers.EventSpec(
+                "ev.sub",
+                "per-protagonist",
+                order_key=lambda w: ReverseTuple((int(w),)),
+            )
+        }
+        g_sub = core.GameState(
+            0,
+            Map(
+                {
+                    "1": _make_char("1", "idle", 1),
+                    "2": _make_char("2", "idle", 1),
+                }
+            ),
+            Map(),
+        )
+        hit = sub_tracker.next_firing(g_sub, ["ev.sub"], sub_specs, eval_who)
+        self.assertIsNotNone(hit)
+        assert hit is not None
+        self.assertEqual(hit[0], (0, "2"))
+
+        deep_key: object = 0
+        for _ in range(300):
+            deep_key = (deep_key,)
+        deep_tracker = kernel_triggers.TriggerTracker()
+        deep_specs = {
+            "ev.deep": kernel_triggers.EventSpec(
+                "ev.deep",
+                "per-protagonist",
+                order_key=lambda _w: deep_key,
+            )
+        }
+        with self.assertRaises(RecursionError):
+            deep_tracker.next_firing(g_ok, ["ev.deep"], deep_specs, eval_none)

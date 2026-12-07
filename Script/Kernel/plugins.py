@@ -118,57 +118,13 @@ class PluginLifecycle:
         self._on_unload.setdefault(fn.__module__, []).append(fn)
         return fn
 
-    def transition(
-        self,
-        plugins: tuple[str, ...],
-        activate: Callable[[tuple[str, ...]], None],
-    ) -> None:
-        """切换到目标插件元组：先卸载离场模块，再激活目标集合，最后运行入场模块回调"""
-        if self._core is not None:
-            departing, arriving, retained = self._core.begin_transition(plugins)
-            try:
-                if departing:
-                    activate(retained)
-                    self._core.set_retained()
-                    errors: list[Exception] = []
-                    for mod in departing:
-                        for cb in reversed(self._on_unload.get(mod, ())):
-                            try:
-                                cb()
-                            except Exception as exc:
-                                errors.append(exc)
-                    if errors:
-                        if len(errors) == 1:
-                            raise errors[0]
-                        raise ExceptionGroup("plugin unload failed", errors)
-                activate(plugins)
-                self._core.set_target()
-                if arriving:
-                    mounted: list[str] = []
-                    for mod in arriving:
-                        try:
-                            for cb in self._on_load.get(mod, ()):
-                                cb()
-                        except BaseException:
-                            activate(retained)
-                            self._core.set_retained()
-                            for done_mod in reversed(mounted):
-                                for cb in reversed(
-                                    self._on_unload.get(done_mod, ())
-                                ):
-                                    try:
-                                        cb()
-                                    except Exception:
-                                        pass
-                            raise
-                        mounted.append(mod)
-            finally:
-                self._core.finish_transition()
-            return
+    def _plan_py(
+        self, plugins: tuple[str, ...]
+    ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
         prev = self._plugins
         prev_set = set(prev)
         new_set = set(plugins)
-        departing_py: list[str] = []
+        departing: list[str] = []
         seen_dep: set[str] = set()
         for mod in reversed(prev):
             if (
@@ -177,8 +133,8 @@ class PluginLifecycle:
                 and mod not in seen_dep
             ):
                 seen_dep.add(mod)
-                departing_py.append(mod)
-        arriving_py: list[str] = []
+                departing.append(mod)
+        arriving: list[str] = []
         seen_arr: set[str] = set()
         for mod in plugins:
             if (
@@ -187,36 +143,62 @@ class PluginLifecycle:
                 and mod not in seen_arr
             ):
                 seen_arr.add(mod)
-                arriving_py.append(mod)
-        retained_py = tuple(m for m in prev if m in new_set)
-        self._in_transition = True
+                arriving.append(mod)
+        retained = tuple(m for m in prev if m in new_set)
+        return tuple(departing), tuple(arriving), retained
+
+    def transition(
+        self,
+        plugins: tuple[str, ...],
+        activate: Callable[[tuple[str, ...]], None],
+    ) -> None:
+        """切换到目标插件元组：先卸载离场模块，再激活目标集合，最后运行入场模块回调"""
+        core = self._core
+        if core is not None:
+            departing, arriving, retained = core.begin_transition(plugins)
+        else:
+            departing, arriving, retained = self._plan_py(plugins)
+            self._in_transition = True
+
+        def _mark_retained() -> None:
+            if core is not None:
+                core.set_retained()
+            else:
+                self._plugins = retained
+
+        def _mark_target() -> None:
+            if core is not None:
+                core.set_target()
+            else:
+                self._plugins = plugins
+
         try:
-            if departing_py:
-                activate(retained_py)
-                self._plugins = retained_py
-                errors_py: list[Exception] = []
-                for mod in departing_py:
+            if departing:
+                activate(retained)
+                _mark_retained()
+                errors: list[Exception] = []
+                for mod in departing:
                     for cb in reversed(self._on_unload.get(mod, ())):
                         try:
                             cb()
                         except Exception as exc:
-                            errors_py.append(exc)
-                if errors_py:
-                    if len(errors_py) == 1:
-                        raise errors_py[0]
-                    raise ExceptionGroup("plugin unload failed", errors_py)
+                            errors.append(exc)
+                if errors:
+                    if len(errors) == 1:
+                        raise errors[0]
+                    raise ExceptionGroup("plugin unload failed", errors)
             activate(plugins)
-            self._plugins = plugins
-            if arriving_py:
-                mounted_py: list[str] = []
-                for mod in arriving_py:
+            _mark_target()
+            if arriving:
+                mounted: list[str] = []
+                for mod in arriving:
                     try:
                         for cb in self._on_load.get(mod, ()):
                             cb()
                     except BaseException:
-                        activate(retained_py)
-                        self._plugins = retained_py
-                        for done_mod in reversed(mounted_py):
+                        activate(retained)
+                        _mark_retained()
+                        for done_mod in reversed(mounted):
                             for cb in reversed(
                                 self._on_unload.get(done_mod, ())
                             ):
@@ -225,6 +207,9 @@ class PluginLifecycle:
                                 except Exception:
                                     pass
                         raise
-                    mounted_py.append(mod)
+                    mounted.append(mod)
         finally:
-            self._in_transition = False
+            if core is not None:
+                core.finish_transition()
+            else:
+                self._in_transition = False
