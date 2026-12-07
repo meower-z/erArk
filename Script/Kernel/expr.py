@@ -25,7 +25,7 @@ from Script.Kernel._expr_py import (
     validate_formula_spec,
 )
 from Script.Kernel._native import load_native
-from Script.Modules.gameplay_resolution.gate_filter import (
+from Script.Kernel.gate_filter import (
     AttrContains,
     AttrEq,
     Gate,

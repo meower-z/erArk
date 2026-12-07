@@ -10,7 +10,7 @@ from fractions import Fraction
 import operator
 from typing import Any, Literal
 
-from Script.Modules.gameplay_resolution.gate_filter import (
+from Script.Kernel.gate_filter import (
     AttrContains,
     AttrEq,
     Gate,
@@ -52,9 +52,15 @@ _CMP_FUNCS: dict[str, Callable[[Fraction, Fraction], bool]] = {
 
 
 def check_scalar(value: Any) -> ScalarValue:
-    """校验并返回合法标量值（None、bool、int、str）。"""
-    if value is None or isinstance(value, (bool, int, str)):
-        return value
+    """校验并规范化合法标量值（None、bool、int、str），将 int/str 子类归一化为基类型。"""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return bool(value)
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, str):
+        return str(value)
     raise TypeError(f"expected scalar value, got {type(value).__name__}")
 
 
@@ -69,27 +75,6 @@ def to_fraction(value: Any) -> Fraction:
     raise TypeError(
         f"formula value must be int or Fraction, got {type(value).__name__}"
     )
-
-
-def scalar_eq(actual: Any, target: ScalarValue) -> bool:
-    """按 Python 等值规则比较运行时属性与标量常量，非标量一律返回 False。"""
-    if actual is None:
-        return target is None
-    if isinstance(actual, bool):
-        return (
-            actual is target
-            if isinstance(target, bool)
-            else isinstance(target, int) and int(actual) == target
-        )
-    if isinstance(actual, int):
-        return (
-            actual == int(target)
-            if isinstance(target, bool)
-            else isinstance(target, int) and actual == target
-        )
-    if isinstance(actual, str):
-        return isinstance(target, str) and actual == target
-    return False
 
 
 def _expect_arity(spec: tuple[Any, ...], n: int, tag: str) -> None:
@@ -328,10 +313,10 @@ class PyEvaluator:
                 self.formula(spec[2]), self.formula(spec[3])
             )
         if tag == "attr_eq":
-            return scalar_eq(self._attr(spec[1]), spec[2])
+            return bool(self._attr(spec[1]) == spec[2])
         if tag == "attr_in":
             actual = self._attr(spec[1])
-            return any(scalar_eq(actual, c) for c in spec[2])
+            return any(bool(actual == c) for c in spec[2])
         if tag == "attr_contains":
             return bool(spec[2] in self._attr(spec[1]))
         return self._bool_cb(spec[1])

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 
 pub const LEAF_GROUP_THRESHOLD: usize = 16;
@@ -9,8 +9,6 @@ pub type GateSortKey = (u8, String, String, String);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GateError {
     InvalidGateId { gate_id: GateId, spec_count: usize },
-    MissingPredicateEvaluator(String),
-    ExternalError(String),
 }
 
 impl fmt::Display for GateError {
@@ -23,71 +21,11 @@ impl fmt::Display for GateError {
                 f,
                 "invalid gate id {gate_id}: only {spec_count} gate specs registered"
             ),
-            GateError::MissingPredicateEvaluator(name) => {
-                write!(f, "cannot evaluate predicate {name:?}: missing evaluator")
-            }
-            GateError::ExternalError(msg) => write!(f, "{msg}"),
         }
     }
 }
 
 impl std::error::Error for GateError {}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum GateValue {
-    Null,
-    Bool(bool),
-    Int(i64),
-    Str(String),
-    Tuple(Vec<GateValue>),
-}
-
-impl GateValue {
-    pub fn type_name(&self) -> &'static str {
-        match self {
-            GateValue::Null => "NoneType",
-            GateValue::Bool(_) => "bool",
-            GateValue::Int(_) => "int",
-            GateValue::Str(_) => "str",
-            GateValue::Tuple(_) => "tuple",
-        }
-    }
-
-    pub fn sort_repr(&self) -> String {
-        match self {
-            GateValue::Null => "None".to_string(),
-            GateValue::Bool(true) => "True".to_string(),
-            GateValue::Bool(false) => "False".to_string(),
-            GateValue::Int(n) => n.to_string(),
-            GateValue::Str(s) => format!("{s:?}"),
-            GateValue::Tuple(items) => {
-                let mut out = String::from("(");
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(", ");
-                    }
-                    out.push_str(&item.sort_repr());
-                }
-                if items.len() == 1 {
-                    out.push(',');
-                }
-                out.push(')');
-                out
-            }
-        }
-    }
-
-    pub fn contains_value(&self, needle: &GateValue) -> bool {
-        match self {
-            GateValue::Tuple(items) => items.iter().any(|item| item == needle),
-            GateValue::Str(haystack) => match needle {
-                GateValue::Str(sub) => haystack.contains(sub.as_str()),
-                _ => false,
-            },
-            _ => false,
-        }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum GateSpec {
@@ -343,601 +281,100 @@ impl GatePlan {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Gate {
-    AttrEq { attr: String, value: GateValue },
-    AttrContains { attr: String, value: GateValue },
-    Pred(String),
-}
-
-impl Gate {
-    pub fn sort_key(&self) -> GateSortKey {
-        match self {
-            Gate::AttrEq { attr, value } => (
-                0,
-                attr.clone(),
-                value.type_name().to_string(),
-                value.sort_repr(),
-            ),
-            Gate::AttrContains { attr, value } => (
-                1,
-                attr.clone(),
-                value.type_name().to_string(),
-                value.sort_repr(),
-            ),
-            Gate::Pred(name) => (2, name.clone(), String::new(), String::new()),
-        }
-    }
-}
-
-pub trait GateContext {
-    fn get_attr(&self, attr: &str) -> Option<GateValue>;
-    fn eval_predicate(&self, name: &str) -> Result<bool, GateError>;
-}
-
-#[derive(Clone, Debug)]
-struct NativeClusterMaps {
-    attr_eq: Vec<(String, HashMap<GateValue, usize>)>,
-    attr_contains: Vec<(String, HashMap<GateValue, usize>, Vec<(GateValue, usize)>)>,
-}
-
-#[derive(Clone, Debug)]
-pub struct GateFilter<P> {
-    plan: GatePlan,
-    values: Vec<GateValue>,
-    payloads: Vec<P>,
-    node_maps: Vec<NativeClusterMaps>,
-}
-
-impl<P> GateFilter<P> {
-    pub fn build<I, G>(items: I) -> Self
-    where
-        I: IntoIterator<Item = (G, P)>,
-        G: IntoIterator<Item = Gate>,
-    {
-        let mut gate_ids: HashMap<Gate, GateId> = HashMap::new();
-        let mut specs: Vec<GateSpec> = Vec::new();
-        let mut values: Vec<GateValue> = Vec::new();
-        let mut payloads: Vec<P> = Vec::new();
-        let mut encoded_items: Vec<(Vec<GateId>, u32)> = Vec::new();
-
-        for (gates, payload) in items {
-            let payload_id = payloads.len() as u32;
-            payloads.push(payload);
-            let mut gids = Vec::new();
-            for gate in gates {
-                let gid = if let Some(&existing) = gate_ids.get(&gate) {
-                    existing
-                } else {
-                    let next_gid = specs.len() as GateId;
-                    let sort_key = gate.sort_key();
-                    let spec = match &gate {
-                        Gate::AttrEq { attr, value } => {
-                            let val_id = values.len() as u32;
-                            values.push(value.clone());
-                            GateSpec::AttrEq {
-                                attr: attr.clone(),
-                                val_id,
-                                sort_key,
-                            }
-                        }
-                        Gate::AttrContains { attr, value } => {
-                            let val_id = values.len() as u32;
-                            values.push(value.clone());
-                            GateSpec::AttrContains {
-                                attr: attr.clone(),
-                                val_id,
-                                sort_key,
-                            }
-                        }
-                        Gate::Pred(name) => GateSpec::Pred {
-                            name: name.clone(),
-                            sort_key,
-                        },
-                    };
-                    specs.push(spec);
-                    gate_ids.insert(gate, next_gid);
-                    next_gid
-                };
-                gids.push(gid);
-            }
-            encoded_items.push((gids, payload_id));
-        }
-
-        let plan = GatePlan::build(specs, encoded_items)
-            .expect("locally assigned gate ids are always valid");
-
-        let node_maps = plan
-            .nodes
-            .iter()
-            .map(|node| {
-                let attr_eq = node
-                    .attr_eq_clusters
-                    .iter()
-                    .map(|(attr, entries)| {
-                        let map = entries
-                            .iter()
-                            .map(|&(vid, child)| (values[vid as usize].clone(), child))
-                            .collect();
-                        (attr.clone(), map)
-                    })
-                    .collect();
-                let attr_contains = node
-                    .attr_contains_clusters
-                    .iter()
-                    .map(|(attr, entries)| {
-                        let mut map = HashMap::with_capacity(entries.len());
-                        let mut list = Vec::with_capacity(entries.len());
-                        for &(vid, child) in entries {
-                            let val = values[vid as usize].clone();
-                            map.insert(val.clone(), child);
-                            list.push((val, child));
-                        }
-                        (attr.clone(), map, list)
-                    })
-                    .collect();
-                NativeClusterMaps {
-                    attr_eq,
-                    attr_contains,
-                }
-            })
-            .collect();
-
-        Self {
-            plan,
-            values,
-            payloads,
-            node_maps,
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        self.plan.size
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.plan.is_empty()
-    }
-
-    pub fn plan(&self) -> &GatePlan {
-        &self.plan
-    }
-
-    pub fn match_ctx(&self, ctx: &dyn GateContext) -> Result<Vec<&P>, GateError> {
-        let mut attr_cache = HashMap::new();
-        let mut pred_cache = HashMap::new();
-        self.match_ctx_with_caches(ctx, &mut attr_cache, &mut pred_cache)
-    }
-
-    pub fn match_ctx_with_caches(
-        &self,
-        ctx: &dyn GateContext,
-        attr_cache: &mut HashMap<String, Option<GateValue>>,
-        pred_cache: &mut HashMap<String, bool>,
-    ) -> Result<Vec<&P>, GateError> {
-        if self.plan.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut matched: Vec<&P> = Vec::new();
-        let mut stack: Vec<usize> = vec![0];
-
-        while let Some(node_idx) = stack.pop() {
-            let node = &self.plan.nodes[node_idx];
-            for &pid in &node.ready {
-                matched.push(&self.payloads[pid as usize]);
-            }
-
-            for (rem, leaf_payloads) in &node.leaves {
-                let mut all_ok = true;
-                for &gid in rem {
-                    let ok = match &self.plan.specs[gid as usize] {
-                        GateSpec::AttrEq { attr, val_id, .. } => {
-                            let actual = get_cached_attr(ctx, attr_cache, attr);
-                            actual.as_ref() == Some(&self.values[*val_id as usize])
-                        }
-                        GateSpec::AttrContains { attr, val_id, .. } => {
-                            let actual = get_cached_attr(ctx, attr_cache, attr);
-                            actual
-                                .as_ref()
-                                .is_some_and(|v| v.contains_value(&self.values[*val_id as usize]))
-                        }
-                        GateSpec::Pred { name, .. } => get_cached_pred(ctx, pred_cache, name)?,
-                    };
-                    if !ok {
-                        all_ok = false;
-                        break;
-                    }
-                }
-                if all_ok {
-                    for &pid in leaf_payloads {
-                        matched.push(&self.payloads[pid as usize]);
-                    }
-                }
-            }
-
-            let maps = &self.node_maps[node_idx];
-            for (attr, vmap) in &maps.attr_eq {
-                if let Some(val) = get_cached_attr(ctx, attr_cache, attr) {
-                    if let Some(&child) = vmap.get(val) {
-                        stack.push(child);
-                    }
-                }
-            }
-
-            for (attr, vmap, entries) in &maps.attr_contains {
-                if let Some(box_val) = get_cached_attr(ctx, attr_cache, attr) {
-                    match box_val {
-                        GateValue::Tuple(items) if items.len() <= vmap.len() => {
-                            let mut seen = HashSet::new();
-                            for item in items {
-                                if seen.insert(item) {
-                                    if let Some(&child) = vmap.get(item) {
-                                        stack.push(child);
-                                    }
-                                }
-                            }
-                        }
-                        other => {
-                            for (k, child) in entries {
-                                if other.contains_value(k) {
-                                    stack.push(*child);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            for (name, child) in &node.pred_clusters {
-                if get_cached_pred(ctx, pred_cache, name)? {
-                    stack.push(*child);
-                }
-            }
-        }
-
-        Ok(matched)
-    }
-}
-
-fn get_cached_attr<'a>(
-    ctx: &dyn GateContext,
-    cache: &'a mut HashMap<String, Option<GateValue>>,
-    attr: &str,
-) -> &'a Option<GateValue> {
-    if !cache.contains_key(attr) {
-        let val = ctx.get_attr(attr);
-        cache.insert(attr.to_string(), val);
-    }
-    cache.get(attr).expect("inserted above")
-}
-
-fn get_cached_pred(
-    ctx: &dyn GateContext,
-    cache: &mut HashMap<String, bool>,
-    name: &str,
-) -> Result<bool, GateError> {
-    if let Some(&cached) = cache.get(name) {
-        return Ok(cached);
-    }
-    let res = ctx.eval_predicate(name)?;
-    cache.insert(name.to_string(), res);
-    Ok(res)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
 
-    struct TestCtx {
-        attrs: HashMap<String, GateValue>,
-        preds: HashMap<String, bool>,
-        attr_reads: RefCell<HashMap<String, usize>>,
-        pred_reads: RefCell<Vec<String>>,
-    }
-
-    impl TestCtx {
-        fn new() -> Self {
-            Self {
-                attrs: HashMap::new(),
-                preds: HashMap::new(),
-                attr_reads: RefCell::new(HashMap::new()),
-                pred_reads: RefCell::new(Vec::new()),
-            }
+    fn eq_spec(attr: &str, val_id: u32, label: &str) -> GateSpec {
+        GateSpec::AttrEq {
+            attr: attr.to_string(),
+            val_id,
+            sort_key: (0, attr.to_string(), "str".to_string(), label.to_string()),
         }
     }
 
-    impl GateContext for TestCtx {
-        fn get_attr(&self, attr: &str) -> Option<GateValue> {
-            *self
-                .attr_reads
-                .borrow_mut()
-                .entry(attr.to_string())
-                .or_insert(0) += 1;
-            self.attrs.get(attr).cloned()
+    fn in_spec(attr: &str, val_id: u32, label: &str) -> GateSpec {
+        GateSpec::AttrContains {
+            attr: attr.to_string(),
+            val_id,
+            sort_key: (1, attr.to_string(), "str".to_string(), label.to_string()),
         }
+    }
 
-        fn eval_predicate(&self, name: &str) -> Result<bool, GateError> {
-            self.pred_reads.borrow_mut().push(name.to_string());
-            self.preds
-                .get(name)
-                .copied()
-                .ok_or_else(|| GateError::MissingPredicateEvaluator(name.to_string()))
+    fn pred_spec(name: &str) -> GateSpec {
+        GateSpec::Pred {
+            name: name.to_string(),
+            sort_key: (2, name.to_string(), String::new(), String::new()),
         }
     }
 
     #[test]
-    fn empty_and_ungated_filters() {
-        let empty: GateFilter<&str> = GateFilter::build(Vec::<(Vec<Gate>, &str)>::new());
+    fn empty_and_ungated_plan() {
+        let empty = GatePlan::build(Vec::new(), std::iter::empty()).unwrap();
         assert!(empty.is_empty());
-        assert_eq!(empty.len(), 0);
-        let ctx = TestCtx::new();
-        assert_eq!(empty.match_ctx(&ctx).unwrap(), Vec::<&&str>::new());
-        assert!(ctx.attr_reads.borrow().is_empty());
+        assert_eq!(empty.size, 0);
+        assert_eq!(empty.nodes.len(), 1);
+        assert!(empty.nodes[0].ready.is_empty());
 
-        let gf = GateFilter::build(vec![(vec![], "a"), (vec![], "b")]);
-        assert_eq!(gf.len(), 2);
-        assert_eq!(gf.match_ctx(&ctx).unwrap(), vec![&"a", &"b"]);
+        let ungated = GatePlan::build(Vec::new(), vec![(vec![], 10), (vec![], 20)]).unwrap();
+        assert_eq!(ungated.size, 2);
+        assert_eq!(ungated.nodes[0].ready, vec![10, 20]);
     }
 
     #[test]
-    fn duplicate_gate_sets_grouped_preserving_order() {
-        let gates = vec![
-            Gate::AttrEq {
-                attr: "code".to_string(),
-                value: GateValue::Int(7),
-            },
-            Gate::Pred("shared".to_string()),
-        ];
-        let items: Vec<(Vec<Gate>, usize)> = (0..25).map(|i| (gates.clone(), i)).collect();
-        let gf = GateFilter::build(items);
-        assert_eq!(gf.len(), 25);
-
-        let mut ctx = TestCtx::new();
-        ctx.attrs.insert("code".to_string(), GateValue::Int(7));
-        ctx.preds.insert("shared".to_string(), true);
-
-        let matched: Vec<usize> = gf.match_ctx(&ctx).unwrap().into_iter().copied().collect();
-        assert_eq!(matched, (0..25).collect::<Vec<_>>());
-        assert_eq!(*ctx.pred_reads.borrow(), vec!["shared".to_string()]);
-    }
-
-    #[test]
-    fn clustering_above_threshold_prunes_predicates_and_memoizes() {
-        let items: Vec<(Vec<Gate>, usize)> = (0..32)
-            .map(|i| {
-                (
-                    vec![
-                        Gate::AttrEq {
-                            attr: "zone".to_string(),
-                            value: GateValue::Str("TARGET".to_string()),
-                        },
-                        Gate::AttrContains {
-                            attr: "flags".to_string(),
-                            value: GateValue::Str(format!("f{i}")),
-                        },
-                        Gate::Pred(format!("p{i}")),
-                    ],
-                    i,
-                )
-            })
-            .collect();
-        let gf = GateFilter::build(items);
-
-        let mut ctx = TestCtx::new();
-        ctx.attrs
-            .insert("zone".to_string(), GateValue::Str("OTHER".to_string()));
-        ctx.attrs.insert(
-            "flags".to_string(),
-            GateValue::Tuple(vec![GateValue::Str("f0".to_string())]),
-        );
-
-        assert!(gf.match_ctx(&ctx).unwrap().is_empty());
-        assert_eq!(ctx.attr_reads.borrow().get("zone"), Some(&1));
-        assert!(ctx.pred_reads.borrow().is_empty());
-    }
-
-    #[test]
-    fn common_pred_short_circuits_above_threshold() {
-        let items: Vec<(Vec<Gate>, usize)> = (0..40)
-            .map(|i| {
-                (
-                    vec![
-                        Gate::Pred("gate_off".to_string()),
-                        Gate::Pred(format!("leaf_{i}")),
-                    ],
-                    i,
-                )
-            })
-            .collect();
-        let gf = GateFilter::build(items);
-
-        let mut ctx = TestCtx::new();
-        ctx.preds.insert("gate_off".to_string(), false);
-        assert!(gf.match_ctx(&ctx).unwrap().is_empty());
-        assert_eq!(*ctx.pred_reads.borrow(), vec!["gate_off".to_string()]);
-    }
-
-    #[test]
-    fn attr_contains_deduplicates_tuple_hits() {
-        let items: Vec<(Vec<Gate>, usize)> = (0..25)
-            .map(|i| {
-                (
-                    vec![Gate::AttrContains {
-                        attr: "tags".to_string(),
-                        value: GateValue::Str(format!("t{i}")),
-                    }],
-                    i,
-                )
-            })
-            .collect();
-        let gf = GateFilter::build(items);
-
-        let mut ctx = TestCtx::new();
-        ctx.attrs.insert(
-            "tags".to_string(),
-            GateValue::Tuple(vec![
-                GateValue::Str("t3".to_string()),
-                GateValue::Str("t3".to_string()),
-                GateValue::Str("t10".to_string()),
-            ]),
-        );
-
-        let mut hits: Vec<usize> = gf.match_ctx(&ctx).unwrap().into_iter().copied().collect();
-        hits.sort_unstable();
-        assert_eq!(hits, vec![3, 10]);
-    }
-
-    #[test]
-    fn shared_caches_reuse_reads_across_filters() {
-        let gf_a = GateFilter::build(vec![(
-            vec![
-                Gate::AttrEq {
-                    attr: "zone".to_string(),
-                    value: GateValue::Str("Z".to_string()),
-                },
-                Gate::Pred("ok".to_string()),
-            ],
-            "a",
-        )]);
-        let gf_b = GateFilter::build(vec![(
-            vec![
-                Gate::AttrEq {
-                    attr: "zone".to_string(),
-                    value: GateValue::Str("Z".to_string()),
-                },
-                Gate::AttrContains {
-                    attr: "flags".to_string(),
-                    value: GateValue::Str("x".to_string()),
-                },
-                Gate::Pred("ok".to_string()),
-            ],
-            "b",
-        )]);
-
-        let mut ctx = TestCtx::new();
-        ctx.attrs
-            .insert("zone".to_string(), GateValue::Str("Z".to_string()));
-        ctx.attrs.insert(
-            "flags".to_string(),
-            GateValue::Tuple(vec![GateValue::Str("x".to_string())]),
-        );
-        ctx.preds.insert("ok".to_string(), true);
-
-        let mut a_cache = HashMap::new();
-        let mut p_cache = HashMap::new();
-        assert_eq!(
-            gf_a.match_ctx_with_caches(&ctx, &mut a_cache, &mut p_cache)
-                .unwrap(),
-            vec![&"a"]
-        );
-        assert_eq!(
-            gf_b.match_ctx_with_caches(&ctx, &mut a_cache, &mut p_cache)
-                .unwrap(),
-            vec![&"b"]
-        );
-        assert_eq!(ctx.attr_reads.borrow().get("zone"), Some(&1));
-        assert_eq!(ctx.attr_reads.borrow().get("flags"), Some(&1));
-        assert_eq!(ctx.pred_reads.borrow().len(), 1);
-    }
-
-    #[test]
-    fn invalid_gate_id_is_rejected() {
-        let err = GatePlan::build(vec![], vec![(vec![0], 0)]).unwrap_err();
+    fn invalid_gate_id_returns_error() {
+        let err = GatePlan::build(vec![pred_spec("p0")], vec![(vec![3], 0)]).unwrap_err();
         assert_eq!(
             err,
             GateError::InvalidGateId {
-                gate_id: 0,
-                spec_count: 0
+                gate_id: 3,
+                spec_count: 1
             }
         );
     }
 
     #[test]
-    fn brute_force_parity_across_scales() {
-        let zones = ["Z0", "Z1", "Z2", "Z3"];
-        let flags = ["F0", "F1", "F2", "F3", "F4", "F5"];
-        let preds = ["P0", "P1", "P2", "P3"];
+    fn duplicate_gate_sets_merged_preserving_payload_order() {
+        let specs = vec![eq_spec("zone", 0, "'A'"), pred_spec("shared")];
+        let items: Vec<(Vec<GateId>, u32)> = (0..25)
+            .map(|i| (vec![1, 0, 0], i))
+            .collect();
+        let plan = GatePlan::build(specs, items).unwrap();
+        assert_eq!(plan.size, 25);
+        assert_eq!(plan.nodes[0].leaves.len(), 1);
+        assert_eq!(plan.nodes[0].leaves[0].0, vec![0, 1]);
+        assert_eq!(plan.nodes[0].leaves[0].1, (0..25).collect::<Vec<u32>>());
+    }
 
-        let mut seed: u64 = 0x5EED_CAFE_1234_5678;
-        let mut next_u64 = || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-
-        for count in [10usize, 36, 90] {
-            let mut items = Vec::with_capacity(count);
-            for idx in 0..count {
-                let mut gates = Vec::new();
-                if next_u64() % 10 < 7 {
-                    gates.push(Gate::AttrEq {
-                        attr: "zone".to_string(),
-                        value: GateValue::Str(zones[(next_u64() as usize) % zones.len()].to_string()),
-                    });
-                }
-                if next_u64() % 10 < 5 {
-                    gates.push(Gate::AttrEq {
-                        attr: "phase".to_string(),
-                        value: GateValue::Int((next_u64() % 3) as i64),
-                    });
-                }
-                if next_u64() % 10 < 6 {
-                    gates.push(Gate::AttrContains {
-                        attr: "flags".to_string(),
-                        value: GateValue::Str(flags[(next_u64() as usize) % flags.len()].to_string()),
-                    });
-                }
-                if next_u64() % 10 < 5 {
-                    gates.push(Gate::Pred(
-                        preds[(next_u64() as usize) % preds.len()].to_string(),
-                    ));
-                }
-                items.push((gates, idx));
-            }
-            let gf = GateFilter::build(items.clone());
-
-            for _ in 0..25 {
-                let mut ctx = TestCtx::new();
-                ctx.attrs.insert(
-                    "zone".to_string(),
-                    GateValue::Str(zones[(next_u64() as usize) % zones.len()].to_string()),
-                );
-                ctx.attrs.insert("phase".to_string(), GateValue::Int((next_u64() % 3) as i64));
-                let active_flags: Vec<GateValue> = flags
-                    .iter()
-                    .filter(|_| next_u64() % 3 == 0)
-                    .map(|f| GateValue::Str((*f).to_string()))
-                    .collect();
-                ctx.attrs
-                    .insert("flags".to_string(), GateValue::Tuple(active_flags));
-                for p in &preds {
-                    ctx.preds.insert((*p).to_string(), next_u64() % 2 == 0);
-                }
-
-                let mut expected: Vec<usize> = items
-                    .iter()
-                    .filter(|(gates, _)| {
-                        gates.iter().all(|g| match g {
-                            Gate::AttrEq { attr, value } => ctx.attrs.get(attr) == Some(value),
-                            Gate::AttrContains { attr, value } => ctx
-                                .attrs
-                                .get(attr)
-                                .is_some_and(|v| v.contains_value(value)),
-                            Gate::Pred(name) => ctx.preds.get(name).copied().unwrap_or(false),
-                        })
-                    })
-                    .map(|(_, idx)| *idx)
-                    .collect();
-                expected.sort_unstable();
-
-                let mut actual: Vec<usize> =
-                    gf.match_ctx(&ctx).unwrap().into_iter().copied().collect();
-                actual.sort_unstable();
-                assert_eq!(actual, expected);
-            }
+    #[test]
+    fn clustering_activates_above_leaf_threshold_and_prioritizes_attrs() {
+        let mut specs = vec![eq_spec("zone", 0, "'TARGET'")];
+        for i in 0..24 {
+            specs.push(in_spec("flags", i + 1, &format!("'f{i}'")));
+            specs.push(pred_spec(&format!("p{i}")));
         }
+        let items: Vec<(Vec<GateId>, u32)> = (0..24)
+            .map(|i| (vec![0, (1 + 2 * i) as u32, (2 + 2 * i) as u32], i as u32))
+            .collect();
+        let plan = GatePlan::build(specs, items).unwrap();
+        assert_eq!(plan.size, 24);
+        assert!(plan.nodes[0].leaves.is_empty());
+        assert_eq!(plan.nodes[0].attr_contains_clusters.len(), 1);
+        assert_eq!(plan.nodes[0].attr_contains_clusters[0].0, "flags");
+        assert!(plan.nodes[0].pred_clusters.is_empty());
+    }
+
+    #[test]
+    fn pred_clusters_prioritize_high_frequency_coarse_gate() {
+        let mut specs = vec![pred_spec("common_off")];
+        for i in 0..30 {
+            specs.push(pred_spec(&format!("leaf_{i}")));
+        }
+        let items: Vec<(Vec<GateId>, u32)> = (0..30)
+            .map(|i| (vec![0, (i + 1) as u32], i as u32))
+            .collect();
+        let plan = GatePlan::build(specs, items).unwrap();
+        assert_eq!(plan.nodes[0].pred_clusters.len(), 1);
+        assert_eq!(plan.nodes[0].pred_clusters[0].0, "common_off");
     }
 }

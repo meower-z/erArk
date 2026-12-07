@@ -314,6 +314,9 @@ pub enum ExtractedGate {
 pub trait ExprContext {
     fn get_scalar_attr(&self, attr: &str) -> Result<Option<ScalarValue>, ExprError>;
     fn get_rational_attr(&self, attr: &str) -> Result<Rational, ExprError>;
+    fn attr_eq_non_scalar(&self, _attr: &str, _value: &ScalarValue) -> Result<bool, ExprError> {
+        Ok(false)
+    }
     fn attr_contains(&self, attr: &str, value: &ScalarValue) -> Result<bool, ExprError>;
     fn eval_bool_callback(&self, name: &str) -> Result<bool, ExprError>;
     fn eval_formula_callback(&self, name: &str) -> Result<Rational, ExprError>;
@@ -591,13 +594,24 @@ impl BoolExpr {
             }
             BoolExpr::AttrEq { attr, value } => {
                 let actual = get_cached_scalar(ctx, cache, attr)?;
-                Ok(actual.as_ref().is_some_and(|a| a.py_eq(value)))
+                match actual {
+                    Some(a) => Ok(a.py_eq(value)),
+                    None => ctx.attr_eq_non_scalar(attr, value),
+                }
             }
             BoolExpr::AttrIn { attr, values } => {
                 let actual = get_cached_scalar(ctx, cache, attr)?;
-                Ok(actual
-                    .as_ref()
-                    .is_some_and(|a| values.iter().any(|v| a.py_eq(v))))
+                match actual {
+                    Some(a) => Ok(values.iter().any(|v| a.py_eq(v))),
+                    None => {
+                        for v in values {
+                            if ctx.attr_eq_non_scalar(attr, v)? {
+                                return Ok(true);
+                            }
+                        }
+                        Ok(false)
+                    }
+                }
             }
             BoolExpr::AttrContains { attr, value } => ctx.attr_contains(attr, value),
             BoolExpr::Callback(name) => {

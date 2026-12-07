@@ -72,18 +72,29 @@ fn py_to_scalar_strict(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Scala
     )))
 }
 
+fn getattr_optional<'py>(
+    obj: &Bound<'py, PyAny>,
+    name: &str,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    match obj.getattr(name) {
+        Ok(val) => Ok(Some(val)),
+        Err(err) if err.is_instance_of::<PyAttributeError>(obj.py()) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 fn py_to_scalar_optional(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Option<ScalarValue>> {
     if obj.is_none() {
         return Ok(Some(ScalarValue::Null));
     }
-    if obj.is_instance_of::<PyBool>() {
+    if obj.is_exact_instance_of::<PyBool>() {
         return Ok(Some(ScalarValue::Bool(obj.extract::<bool>()?)));
     }
-    if obj.is_instance_of::<PyInt>() {
+    if obj.is_exact_instance_of::<PyInt>() {
         return Ok(Some(ScalarValue::Int(py_int_to_bigint(py, obj)?)));
     }
-    if obj.is_instance_of::<PyString>() {
-        return Ok(Some(ScalarValue::Str(py_str_to_string(py, obj)?)));
+    if obj.is_exact_instance_of::<PyString>() {
+        return Ok(Some(ScalarValue::Str(obj.extract::<String>()?)));
     }
     Ok(None)
 }
@@ -638,6 +649,14 @@ impl ExprContext for PyExprContext<'_, '_> {
         py_to_rational(self.py, &obj).map_err(|e| self.record_err(e))
     }
 
+    fn attr_eq_non_scalar(&self, attr: &str, value: &ScalarValue) -> Result<bool, ExprError> {
+        let actual_obj = self.get_attr_py(attr).map_err(|e| self.record_err(e))?;
+        let py_val = scalar_to_py(self.py, value).map_err(|e| self.record_err(e))?;
+        actual_obj
+            .eq(py_val.bind(self.py))
+            .map_err(|e| self.record_err(e))
+    }
+
     fn attr_contains(&self, attr: &str, value: &ScalarValue) -> Result<bool, ExprError> {
         let box_obj = self.get_attr_py(attr).map_err(|e| self.record_err(e))?;
         let py_val = scalar_to_py(self.py, value).map_err(|e| self.record_err(e))?;
@@ -659,7 +678,8 @@ impl ExprContext for PyExprContext<'_, '_> {
                 .and_then(|v| v.is_truthy())
                 .map_err(|e| self.record_err(e))?
         } else {
-            let method = self.snapshot.getattr("eval_predicate").ok();
+            let method = getattr_optional(self.snapshot, "eval_predicate")
+                .map_err(|e| self.record_err(e))?;
             match method {
                 Some(m) if m.is_callable() => m
                     .call1((name,))
@@ -690,7 +710,8 @@ impl ExprContext for PyExprContext<'_, '_> {
             cb.call1((self.snapshot, name))
                 .map_err(|e| self.record_err(e))?
         } else {
-            let method = self.snapshot.getattr("eval_formula").ok();
+            let method = getattr_optional(self.snapshot, "eval_formula")
+                .map_err(|e| self.record_err(e))?;
             match method {
                 Some(m) if m.is_callable() => {
                     m.call1((name,)).map_err(|e| self.record_err(e))?

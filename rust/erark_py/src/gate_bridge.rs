@@ -1,16 +1,12 @@
 use std::collections::HashMap;
 
 use erark_gate::{GateError, GatePlan, GateSortKey, GateSpec};
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{PyAttributeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFrozenSet, PyInt, PyList, PySet, PyString, PyTuple};
 
 fn gate_err_to_py(err: GateError) -> PyErr {
-    match err {
-        GateError::InvalidGateId { .. } => PyValueError::new_err(err.to_string()),
-        GateError::MissingPredicateEvaluator(_) => PyTypeError::new_err(err.to_string()),
-        GateError::ExternalError(msg) => PyValueError::new_err(msg),
-    }
+    PyValueError::new_err(err.to_string())
 }
 
 fn extract_exact_i64(obj: &Bound<'_, PyAny>) -> PyResult<Option<i64>> {
@@ -416,10 +412,14 @@ fn eval_predicate_raw(
     if let Some(eval_fn) = predicate_eval {
         return eval_fn.call1((snapshot, name))?.is_truthy();
     }
-    if let Ok(method) = snapshot.getattr("eval_predicate") {
-        if method.is_callable() {
-            return method.call1((name,))?.is_truthy();
+    match snapshot.getattr("eval_predicate") {
+        Ok(method) => {
+            if method.is_callable() {
+                return method.call1((name,))?.is_truthy();
+            }
         }
+        Err(err) if err.is_instance_of::<PyAttributeError>(snapshot.py()) => {}
+        Err(err) => return Err(err),
     }
     Err(PyTypeError::new_err(format!(
         "cannot evaluate predicate {name:?}: missing predicate evaluator"

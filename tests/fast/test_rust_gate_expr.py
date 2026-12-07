@@ -10,21 +10,22 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import dataclass
+from enum import IntEnum, StrEnum
 from fractions import Fraction
 import random
 from typing import Any
 from unittest import mock
 
-from Script.Kernel import _native, expr as expr_mod
+from Script.Kernel import _native, expr as expr_mod, gate_filter as gf_mod
 from Script.Kernel.expr import BoolExpr, FormulaExpr, MAX_EXPR_DEPTH
-from Script.Modules.gameplay_resolution import gate_filter as gf_mod
-from Script.Modules.gameplay_resolution.gate_filter import (
+from Script.Kernel.gate_filter import (
     AttrContains,
     AttrEq,
     Gate,
     GateFilter,
     Pred,
 )
+from Script.Modules.gameplay_resolution import gate_filter as compat_gf_mod
 from tests.fast.base import FastTestCase
 
 
@@ -334,7 +335,8 @@ class RustGateExprParityTest(FastTestCase):
 
                 eq_one = BoolExpr.attr_eq("code", 1)
                 self.assertTrue(eq_one.eval(_Snap(code=True)))
-                self.assertFalse(eq_one.eval(_Snap(code=1.0)))
+                self.assertTrue(eq_one.eval(_Snap(code=1.0)))
+                self.assertFalse(eq_one.eval(_Snap(code=float("nan"))))
                 self.assertFalse(eq_one.eval(_Snap(code=[1])))
                 self.assertFalse(
                     BoolExpr.attr_in("code", (0, "x")).eval(_Snap(code=None))
@@ -452,3 +454,114 @@ class RustGateExprParityTest(FastTestCase):
                 ):
                     hits.add(idx)
             self.assertEqual(hits, direct)
+
+    def test_attr_eq_and_extract_gates_parity_for_non_scalar_numbers(
+        self,
+    ) -> None:
+        """验证 float、Fraction、NaN 与自定义等值对象在 attr_eq、attr_in 与提取门控下完全等价。"""
+        self.assertIs(compat_gf_mod.GateFilter, GateFilter)
+        self.assertIs(compat_gf_mod.AttrEq, AttrEq)
+
+        for use_rust in (True, False):
+            ctx = (
+                nullcontext()
+                if use_rust
+                else mock.patch.object(expr_mod, "_rust", None)
+            )
+            gf_ctx = (
+                nullcontext()
+                if use_rust
+                else mock.patch.object(gf_mod, "_rust", None)
+            )
+            with self.subTest(use_rust=use_rust), ctx, gf_ctx:
+                e_eq = BoolExpr.attr_eq("code", 1)
+                e_in_one = BoolExpr.attr_in("code", (1,))
+                e_in_two = BoolExpr.attr_in("code", (1, 2))
+                for val, expected in (
+                    (1, True),
+                    (True, True),
+                    (1.0, True),
+                    (Fraction(1, 1), True),
+                    (Fraction(3, 2), False),
+                    (float("nan"), False),
+                    ("1", False),
+                ):
+                    snap = _Snap(code=val)
+                    self.assertEqual(e_eq.eval(snap), expected)
+                    self.assertEqual(e_in_one.eval(snap), expected)
+                    self.assertEqual(e_in_two.eval(snap), expected)
+                    for expr in (e_eq, e_in_one):
+                        gates, residual = expr.extract_gates()
+                        gf = GateFilter.build([(gates, "hit")])
+                        ac: dict[str, Any] = {}
+                        hits = gf.match(snap, attr_cache=ac)
+                        passed = bool(hits) and (
+                            residual is None
+                            or residual.eval(snap, attr_cache=ac)
+                        )
+                        self.assertEqual(passed, expected)
+
+    def test_evaluator_property_errors_propagate_and_enum_dedup_parity(
+        self,
+    ) -> None:
+        """验证 eval_predicate/eval_formula 属性抛出的非 AttributeError 异常不吞错，且枚举去重一致。"""
+
+        class _BrokenSnap:
+            """属性访问抛出 RuntimeError 的测试快照。"""
+
+            @property
+            def eval_predicate(self) -> Any:
+                """模拟谓词求值器属性访问失败。"""
+                raise RuntimeError("pred_attr_boom")
+
+            @property
+            def eval_formula(self) -> Any:
+                """模拟公式求值器属性访问失败。"""
+                raise ValueError("formula_attr_boom")
+
+        class _CodeEnum(IntEnum):
+            """整数枚举标量测试类型。"""
+
+            ONE = 1
+
+        class _TagEnum(StrEnum):
+            """字符串枚举标量测试类型。"""
+
+            VIP = "vip"
+
+        broken = _BrokenSnap()
+        for use_rust in (True, False):
+            ctx = (
+                nullcontext()
+                if use_rust
+                else mock.patch.object(expr_mod, "_rust", None)
+            )
+            gf_ctx = (
+                nullcontext()
+                if use_rust
+                else mock.patch.object(gf_mod, "_rust", None)
+            )
+            with self.subTest(use_rust=use_rust), ctx, gf_ctx:
+                gf = GateFilter.build([((Pred("p"),), "hit")])
+                with self.assertRaisesRegex(RuntimeError, "pred_attr_boom"):
+                    gf.match(broken)
+                with self.assertRaisesRegex(RuntimeError, "pred_attr_boom"):
+                    BoolExpr.callback("p").eval(broken)
+                with self.assertRaisesRegex(ValueError, "formula_attr_boom"):
+                    FormulaExpr.callback("f").eval(broken)
+
+        expr_rust = BoolExpr.and_(
+            BoolExpr.attr_eq("code", 1),
+            BoolExpr.attr_eq("code", _CodeEnum.ONE),
+            BoolExpr.attr_contains("tags", "vip"),
+            BoolExpr.attr_contains("tags", _TagEnum.VIP),
+        )
+        with mock.patch.object(expr_mod, "_rust", None):
+            expr_py = BoolExpr.and_(
+                BoolExpr.attr_eq("code", 1),
+                BoolExpr.attr_eq("code", _CodeEnum.ONE),
+                BoolExpr.attr_contains("tags", "vip"),
+                BoolExpr.attr_contains("tags", _TagEnum.VIP),
+            )
+        self.assertEqual(expr_rust.extract_gates(), expr_py.extract_gates())
+        self.assertEqual(len(expr_rust.extract_gates()[0]), 2)
