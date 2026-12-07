@@ -4,16 +4,24 @@ from types import FunctionType
 from Script.Config import normal_config
 from Script.UI.Moudle import panel, draw, view
 from Script.UI.Panel import (
+    mod_panel,
+    plugin_panel,
     see_save_info_panel,
     system_setting,
-    mod_panel,
-)  # 新增导入
+)
 from Script.Design import handle_panel
 from Script.Core import constant, get_text, flow_handle, py_cmd, io_init
 
 config_normal = normal_config.config_normal
 _: FunctionType = get_text._
 """ 翻译api """
+
+
+def _base_module_names() -> tuple[str, ...]:
+    """返回完整客户端基础加载顺序中的模块全名元组"""
+    from Script.Modules import load_order
+
+    return tuple(mod.__name__ for mod in load_order.LOAD_ORDER)
 
 
 @handle_panel.add_panel(constant.Panel.TITLE)
@@ -49,6 +57,7 @@ def title_panel() -> None:
         _(" -【初次唤醒】-"),
         _(" -【神经重载】-"),
         _(" -【接入协议】-"),
+        _(" -【插件管理】-"),
         _(" -【模组管理】-"),
         _(" -【断开连接】-"),
     ]
@@ -62,19 +71,21 @@ def title_panel() -> None:
     if now_key == now_list[0]:
         view.now_panel_id = constant.Panel.CREATOR_CHARACTER
     elif now_key == now_list[1]:
-        now_panel: (
-            see_save_info_panel.SeeSaveListPanel
-            | system_setting.Game_Basic_Settings_Panel
-            | mod_panel.ModManagePanel
-        ) = see_save_info_panel.SeeSaveListPanel(width, False)
-        now_panel.draw()
+        if plugin_panel.enter_session_or_abort(width):
+            try:
+                see_save_info_panel.SeeSaveListPanel(width, False).draw()
+            finally:
+                if view.now_panel_id == constant.Panel.TITLE:
+                    plugin_panel.leave_session_after_failed_load()
     elif now_key == now_list[2]:
-        now_panel = system_setting.Game_Basic_Settings_Panel(width)
-        now_panel.draw()
+        system_setting.Game_Basic_Settings_Panel(width).draw()
     elif now_key == now_list[3]:
-        now_panel = mod_panel.ModManagePanel(width)
-        now_panel.draw()
+        plugin_panel.PluginManagePanel(
+            width, base_modules=_base_module_names()
+        ).draw()
     elif now_key == now_list[4]:
+        mod_panel.ModManagePanel(width).draw()
+    elif now_key == now_list[5]:
         io_init.end_session()
 
 

@@ -22,6 +22,7 @@ BACKEND_UI_FREE_DIRS = (
     "Script/Modules/domains",
     "Script/Modules/gameplay_resolution",
     "Script/Modules/npc_action_choice",
+    "Script/Modules/plugins",
     "Script/Modules/save_load",
     "Script/Protocol",
     "Script/Settle",

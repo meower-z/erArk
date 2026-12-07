@@ -14,7 +14,7 @@ from Script.Modules.domains import npc_template, warehouse, work
 from Script.Modules.gameplay_resolution import new_game_service, working
 from Script.Modules.save_load import kernel_state
 from Script.UI.Moudle import panel, draw, view
-from Script.UI.Panel import input_name_panel as name_input
+from Script.UI.Panel import input_name_panel as name_input, plugin_panel
 from Script.Config import normal_config, game_config
 from Script.Modules.domains.playthrough import FIRST_BONUS, WORLD
 from Script.Modules.domains import chara_key, chara_profile, relations
@@ -59,8 +59,10 @@ def creator_character_panel() -> None:
             identity.put(identity.Identity(0))
             abilities.clear(0)
             chara_key.reset(0)
-        view.now_panel_id = constant.Panel.IN_SCENE
         effects = buffer.effects()
+    if not plugin_panel.enter_session_or_abort(width):
+        return
+    view.now_panel_id = constant.Panel.IN_SCENE
     kernel_state.new_game(clock, effects)
 
 

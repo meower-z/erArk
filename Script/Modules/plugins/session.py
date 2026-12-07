@@ -1,0 +1,115 @@
+"""
+可选插件的对局会话组装与卸载生命周期
+====================================
+在内核处于 idle 阶段时负责组装基础模块与已启用可选插件并调用 core.load，
+在离开对局或退出主流程时卸载全部可选插件并恢复基础模块集合。
+"""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Callable, Sequence
+from types import ModuleType
+
+from Script.Kernel import core
+from Script.Modules.plugins.registry import (
+    REGISTRY,
+    PluginRegistry,
+    PluginSelection,
+)
+from Script.Modules.plugins.store import STORE, PluginStore
+
+
+class PluginSession:
+    """协调登记表、持久化选择与内核空闲态 core.load 的会话生命周期控制器"""
+
+    def __init__(
+        self,
+        registry: PluginRegistry = REGISTRY,
+        store: PluginStore = STORE,
+    ) -> None:
+        """初始化会话控制器，默认绑定全局登记表与全局存储"""
+        self._registry = registry
+        self._store = store
+        self._active_optional_ids: tuple[str, ...] = ()
+        self._session_active = False
+
+    @property
+    def is_active(self) -> bool:
+        """当前是否已进入对局并完成可选插件组装"""
+        return self._session_active
+
+    @property
+    def active_plugin_ids(self) -> tuple[str, ...]:
+        """返回本次对局已启用的可选插件 id 元组"""
+        return self._active_optional_ids
+
+    def assemble(
+        self,
+        base_order: Sequence[ModuleType],
+        selection: PluginSelection | None = None,
+        *,
+        importer: Callable[[str], ModuleType] = importlib.import_module,
+    ) -> tuple[tuple[ModuleType, ...], tuple[str, ...]]:
+        """按当前选择惰性解析并返回合并后的模块序列及已启用可选插件 id"""
+        effective = self._store.load() if selection is None else selection
+        modules = self._registry.resolve_modules(
+            base_order, effective, importer=importer
+        )
+        active_ids = tuple(
+            spec.plugin_id for spec in self._registry.enabled_specs(effective)
+        )
+        return modules, active_ids
+
+    def _sync_from_kernel(self, base_order: Sequence[ModuleType]) -> None:
+        loaded = set(core.loaded_plugins())
+        base_names = {mod.__name__ for mod in base_order}
+        remaining = tuple(
+            spec.plugin_id
+            for spec in self._registry.specs()
+            if any(
+                mod in loaded and mod not in base_names for mod in spec.modules
+            )
+        )
+        self._active_optional_ids = remaining
+        self._session_active = bool(remaining)
+
+    def enter_session(
+        self,
+        base_order: Sequence[ModuleType],
+        selection: PluginSelection | None = None,
+        *,
+        importer: Callable[[str], ModuleType] = importlib.import_module,
+    ) -> tuple[str, ...]:
+        """组装并经 core.load 挂载当前启用的可选插件，成功后标记对局已激活"""
+        modules, active_ids = self.assemble(
+            base_order, selection, importer=importer
+        )
+        try:
+            core.load(modules)
+        except BaseException:
+            self._sync_from_kernel(base_order)
+            raise
+        self._session_active = True
+        self._active_optional_ids = active_ids
+        return active_ids
+
+    def ensure_session_loaded(
+        self, base_order: Sequence[ModuleType]
+    ) -> tuple[str, ...]:
+        """若尚未进入对局则执行 enter_session，否则直接返回已激活的可选插件 id"""
+        if not self._session_active:
+            return self.enter_session(base_order)
+        return self._active_optional_ids
+
+    def leave_session(self, base_order: Sequence[ModuleType]) -> None:
+        """在空闲态切回基础模块集合以卸载离开的可选插件，并重置会话标记"""
+        try:
+            core.load(base_order)
+        finally:
+            self._session_active = False
+            self._active_optional_ids = ()
+
+
+SESSION = PluginSession()
+""" 全局默认可选插件会话控制器 """
