@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from Script.Modules.plugins.manifest import register_discovered_plugins
 from Script.Modules.plugins.registry import (
     REGISTRY,
     OptionalPluginSpec,
@@ -38,10 +39,11 @@ BUILTIN_SPECS: tuple[OptionalPluginSpec, ...] = (STATIC_CHECK_SPEC,)
 
 
 def register_builtins() -> None:
-    """幂等登记全部内置可选插件静态清单，绝不触发任何插件实现导入。"""
+    """幂等登记内置及 plugins/ 目录自动发现的可选插件清单，绝不触发实现导入。"""
     for spec in BUILTIN_SPECS:
         if REGISTRY.get(spec.plugin_id) is None:
             register(spec)
+    register_discovered_plugins()
 
 
 register_builtins()

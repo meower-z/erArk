@@ -6,6 +6,18 @@
 """
 
 from Script.Modules.plugins.builtins import register_builtins
+from Script.Modules.plugins.manifest import (
+    DEFAULT_PLUGINS_DIR,
+    MANIFEST_FILENAME,
+    OptionalPluginConfig,
+    PluginManifest,
+    PluginManifestError,
+    PythonComponent,
+    RustComponent,
+    discover_plugins,
+    load_manifest,
+    register_discovered_plugins,
+)
 from Script.Modules.plugins.registry import (
     REGISTRY,
     SLOT_RANK,
@@ -31,20 +43,30 @@ register_builtins()
 
 __all__ = [
     "DEFAULT_FILENAME",
+    "DEFAULT_PLUGINS_DIR",
+    "MANIFEST_FILENAME",
+    "OptionalPluginConfig",
     "OptionalPluginSpec",
     "PluginLoadError",
+    "PluginManifest",
+    "PluginManifestError",
     "PluginOrderError",
     "PluginRegistry",
     "PluginSelection",
     "PluginSession",
     "PluginSlot",
     "PluginStore",
+    "PythonComponent",
     "REGISTRY",
+    "RustComponent",
     "SCHEMA_VERSION",
     "SESSION",
     "SLOT_RANK",
     "STORE",
+    "discover_plugins",
     "dump_selection",
+    "load_manifest",
     "parse_selection",
     "register",
+    "register_discovered_plugins",
 ]
