@@ -17,6 +17,7 @@ from typing import Any, cast
 from Script.Kernel import core
 from Script.Modules.domains import medical_patient
 from Script.Modules.gameplay_resolution import working
+from Script.Modules.save_load import migrate_medical
 from Script.System.Medical_System import medical_constant as mc
 
 KEY = "base.medical"
@@ -310,20 +311,6 @@ def adopt_island(loaded_dict: dict[str, Any]) -> None:
         put_fields(found)
 
 
-def _legacy_ratio_to_percent(raw: object) -> int:
-    if isinstance(raw, bool) or raw is None:
-        return 0
-    if isinstance(raw, int | float | str):
-        try:
-            ratio = float(raw)
-        except ValueError:
-            return 0
-        if ratio <= 0:
-            return 0
-        return max(20, min(300, int(round(ratio * 100))))
-    return 0
-
-
 def put_fields(values: Mapping[str, Any]) -> None:
     """
     在 editing() 里把按旧属性名给出的值写进医疗部数据（读旧存档用）
@@ -332,8 +319,6 @@ def put_fields(values: Mapping[str, Any]) -> None:
     """
     with editing() as m:
         for old, given in values.items():
-            if old == "medical_inventory_accumulator":
-                continue
             value = given
             if old in OLD_TABLES:
                 value = {
@@ -341,7 +326,7 @@ def put_fields(values: Mapping[str, Any]) -> None:
                     for pid, p in given.items()
                 }
             elif old in ("medical_price_ratio", "new_medical_price_ratio"):
-                value = _legacy_ratio_to_percent(given)
+                value = migrate_medical.legacy_ratio_to_percent(given)
             elif OLD_NAMES[old] == "daily_counters" and given is not None:
                 value = mc.MedicalDailyCounters.from_mapping(given)
             setattr(m, OLD_NAMES[old], value)

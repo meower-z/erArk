@@ -679,14 +679,9 @@ def get_medical_price_ratio_percent() -> int:
     level_config = _current_level_config()
     raw = int(medical.state().price_ratio_percent or 0)
     if raw <= 0:
-        clamped = medical_pricing.clamp_price_percent(
+        return medical_pricing.clamp_price_percent(
             medical_pricing.DEFAULT_PRICE_RATIO_PERCENT, level_config
         )
-        try:
-            medical.state().price_ratio_percent = clamped
-        except RuntimeError:
-            pass
-        return clamped
     return medical_pricing.clamp_price_percent(raw, level_config)
 
 
@@ -724,19 +719,6 @@ def get_medical_price_ratio() -> float:
         float: 当前收费系数。
     """
     return medical_pricing.percent_to_ratio(get_medical_price_ratio_percent())
-
-
-def set_medical_price_ratio(price_ratio: float) -> None:
-    """设置待调整的医疗部收费系数，将在第二天结算时生效。
-
-    参数:
-        price_ratio (float): 新的收费倍率，第二天结算时生效。
-    返回:
-        None
-    """
-    set_medical_price_ratio_percent(
-        medical_pricing.ratio_to_percent(price_ratio)
-    )
 
 
 def get_new_medical_price_ratio() -> float:

@@ -8,16 +8,44 @@ save_load 医疗部存档升级（v34 -> v35）
 
 from typing import Any
 
-_MIN_PERCENT = 20
-_MAX_PERCENT = 300
-_DEFAULT_PERCENT = 100
+PRICE_RATIO_HARD_MIN_PERCENT: int = 20
+"""收费系数全局硬下限（百分点，20 代表 0.20 倍）。"""
+PRICE_RATIO_HARD_MAX_PERCENT: int = 300
+"""收费系数全局硬上限（百分点，300 代表 3.00 倍）。"""
+DEFAULT_PRICE_RATIO_PERCENT: int = 100
+"""默认收费系数（百分点，100 代表 1.00 倍）。"""
+
 _MAX_OPENED_MILLI = 999
 _MEDICAL_KEY = "base.medical"
 _PATIENT_TABLES = ("base.medical_clinic", "base.medical_ward")
 
 
 def _clamp_percent(value: int) -> int:
-    return max(_MIN_PERCENT, min(_MAX_PERCENT, value))
+    return max(
+        PRICE_RATIO_HARD_MIN_PERCENT,
+        min(PRICE_RATIO_HARD_MAX_PERCENT, value),
+    )
+
+
+def legacy_ratio_to_percent(raw: object) -> int:
+    """将旧存档浮点收费倍率转换为钳制在硬上下限内的整数百分点。
+
+    参数:
+        raw (object): 旧存档字段值，非正数或非法类型返回 0。
+    返回:
+        int: 处于硬上下限内的整数百分点，无效或非正数返回 0。
+    """
+    if isinstance(raw, bool) or raw is None:
+        return 0
+    if isinstance(raw, int | float | str):
+        try:
+            ratio = float(raw)
+        except ValueError:
+            return 0
+        if ratio <= 0:
+            return 0
+        return _clamp_percent(int(round(ratio * 100)))
+    return 0
 
 
 def _parse_percent(raw: object) -> int:
@@ -29,20 +57,6 @@ def _parse_percent(raw: object) -> int:
         except ValueError:
             return 0
         return _clamp_percent(value) if value > 0 else 0
-    return 0
-
-
-def _ratio_to_clamped_percent(raw: object) -> int:
-    if isinstance(raw, bool) or raw is None:
-        return 0
-    if isinstance(raw, int | float | str):
-        try:
-            ratio = float(raw)
-        except ValueError:
-            return 0
-        if ratio <= 0:
-            return 0
-        return _clamp_percent(int(round(ratio * 100)))
     return 0
 
 
@@ -67,7 +81,7 @@ def _migrate_patient(patient: dict[str, Any], fallback_percent: int) -> None:
     if "contract_price_percent" in patient:
         pct = _parse_percent(patient["contract_price_percent"])
     else:
-        pct = _ratio_to_clamped_percent(legacy_ratio)
+        pct = legacy_ratio_to_percent(legacy_ratio)
     patient["contract_price_percent"] = pct if pct > 0 else fallback_percent
 
     raw_missed = patient.get("missed_medicine_days", 0)
@@ -100,7 +114,7 @@ def migrate_v34_medical_pricing_and_dispenser(
     if not isinstance(state, dict):
         return data
 
-    fallback_percent = _DEFAULT_PERCENT
+    fallback_percent = DEFAULT_PRICE_RATIO_PERCENT
     med = state.get(_MEDICAL_KEY)
     if isinstance(med, dict):
         legacy_price = med.pop("price_ratio", None)
@@ -109,7 +123,7 @@ def migrate_v34_medical_pricing_and_dispenser(
                 med["price_ratio_percent"]
             )
         else:
-            med["price_ratio_percent"] = _ratio_to_clamped_percent(legacy_price)
+            med["price_ratio_percent"] = legacy_ratio_to_percent(legacy_price)
 
         legacy_new = med.pop("new_price_ratio", None)
         if "new_price_ratio_percent" in med:
@@ -117,9 +131,7 @@ def migrate_v34_medical_pricing_and_dispenser(
                 med["new_price_ratio_percent"]
             )
         else:
-            med["new_price_ratio_percent"] = _ratio_to_clamped_percent(
-                legacy_new
-            )
+            med["new_price_ratio_percent"] = legacy_ratio_to_percent(legacy_new)
 
         med.pop("accumulator", None)
         if "opened_milli" in med and isinstance(med["opened_milli"], dict):
@@ -141,4 +153,10 @@ def migrate_v34_medical_pricing_and_dispenser(
     return data
 
 
-__all__ = ["migrate_v34_medical_pricing_and_dispenser"]
+__all__ = [
+    "DEFAULT_PRICE_RATIO_PERCENT",
+    "PRICE_RATIO_HARD_MAX_PERCENT",
+    "PRICE_RATIO_HARD_MIN_PERCENT",
+    "legacy_ratio_to_percent",
+    "migrate_v34_medical_pricing_and_dispenser",
+]

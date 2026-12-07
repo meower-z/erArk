@@ -457,9 +457,7 @@ def _attempt_surgery_on_patient(
     next_config = game_config.config_medical_severity.get(new_severity)
     if next_config is not None:
         patient.severity_name = next_config.name
-        medical_service.refresh_patient_hospital_needs(
-            patient, next_config, reset_progress=True
-        )
+        medical_service.refresh_patient_hospital_needs(patient, next_config)
     else:
         patient.severity_name = ""
 

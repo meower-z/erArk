@@ -22,6 +22,7 @@ from Script.Modules.domains import (
 )
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import (
+    medical_diagnose_treatment as diagnose_tx,
     medical_management_service as mgmt,
 )
 from Script.Modules.gameplay_resolution import working
@@ -445,3 +446,47 @@ class MedicalRedesignTest(FastTestCase):
         self.assertTrue(plan.can_dispense)
         self.assertEqual(plan.bottles_to_open, {})
         self.assertEqual(plan.next_opened_milli[21], 50)
+
+    def test_diagnose_inventory_includes_opened_milli_and_discharge_clears_surgery(
+        self,
+    ) -> None:
+        """验证诊疗库存纳入调剂柜余量、读价格无副作用且出院清空手术医生绑定。"""
+        with medical.editing() as state:
+            state.price_ratio_percent = 0
+            state.opened_milli = {21: 700}
+        warehouse.set(21, 0)
+        self.assertEqual(medical_service.get_medical_price_ratio_percent(), 100)
+        self.assertEqual(medical.state().price_ratio_percent, 0)
+
+        inv = diagnose_tx.inventory()
+        self.assertAlmostEqual(inv[21], 0.7, places=3)
+        covered = medical_patient.MedicalPatient(
+            patient_id=301, severity_level=0, need_resources={21: 0.5}
+        )
+        self.assertEqual(diagnose_tx.shortage_lines(covered), [])
+        short = medical_patient.MedicalPatient(
+            patient_id=302, severity_level=0, need_resources={21: 1.0}
+        )
+        lines = diagnose_tx.shortage_lines(short)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("0.30", lines[0])
+        self.assertIn("0.70", lines[0])
+
+        doctor = self.doc_a
+        ward_p = medical_patient.MedicalPatient(
+            patient_id=303,
+            severity_level=2,
+            state=S.HOSPITALIZED,
+            assigned_hospital_doctor_id=doctor.cid,
+        )
+        with medical.editing() as state:
+            state.hospitalized = {303: ward_p}
+        chara_life.medical_patient_id.set(doctor.cid, 303)
+        chara_life.surgery_patient_id.set(doctor.cid, 303)
+        with medical.editing():
+            medical_service.discharge_patient(
+                ward_p, bonus_income=0, cured=False
+            )
+        self.assertEqual(chara_life.medical_patient_id(doctor.cid), 0)
+        self.assertEqual(chara_life.surgery_patient_id(doctor.cid), 0)
+        self.assertEqual(ward_p.assigned_hospital_doctor_id, 0)

@@ -74,9 +74,7 @@ def try_hospitalize(
     patient.severity_name = severity_config.name
     patient.surgery_blocked = False
 
-    refresh_patient_hospital_needs(
-        patient, severity_config, reset_progress=True
-    )
+    refresh_patient_hospital_needs(patient, severity_config)
     medical_core._bump_daily_counter("hospitalized_today", 1)
     return True
 
@@ -159,9 +157,7 @@ def process_single_hospitalized_patient(
         for rid in medical_constant.ALL_MEDICINE_RESOURCE_IDS
     )
     if not has_pending_needs:
-        refresh_patient_hospital_needs(
-            patient, severity_config, reset_progress=False
-        )
+        refresh_patient_hospital_needs(patient, severity_config)
 
     income_before = int(medical.state().income_today)
     success = consume_medicine(patient)
@@ -214,9 +210,7 @@ def process_single_hospitalized_patient(
             if new_severity < 2:
                 patient.need_surgery = False
                 patient.surgery_blocked = False
-            refresh_patient_hospital_needs(
-                patient, next_config, reset_progress=True
-            )
+            refresh_patient_hospital_needs(patient, next_config)
             result.update(
                 {
                     "result": "severity_decreased",
@@ -347,15 +341,12 @@ def try_consume_medicine(
 def refresh_patient_hospital_needs(
     patient: medical_patient.MedicalPatient,
     severity_config: config_def.Medical_Severity,
-    *,
-    reset_progress: bool,
 ) -> None:
     """刷新住院病人的当日用药需求。
 
     参数:
         patient (medical_patient.MedicalPatient): 待刷新需求的住院病人。
         severity_config (config_def.Medical_Severity): 对应病情等级配置。
-        reset_progress (bool): 兼容保留参数。
     返回:
         None
     """
@@ -365,7 +356,6 @@ def refresh_patient_hospital_needs(
         patient.need_resources[resource_id] = float(
             prescription.get(resource_id, 0.0)
         )
-    _ = reset_progress
 
 
 def _build_hospital_prescription(
@@ -454,6 +444,11 @@ def discharge_patient(
             == patient.patient_id
         ):
             chara_life.medical_patient_id.set(assigned_doctor_id, 0)
+        if (
+            chara_life.surgery_patient_id(assigned_doctor_id)
+            == patient.patient_id
+        ):
+            chara_life.surgery_patient_id.set(assigned_doctor_id, 0)
         patient.assigned_hospital_doctor_id = 0
     medical_core._bump_daily_counter("discharged_today", 1)
     if cured:

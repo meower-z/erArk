@@ -342,38 +342,6 @@ def _ensure_runtime_dict() -> None:
     medical.state().priority_mode = resolved_priority.value
 
 
-def _resolve_default_price_ratio() -> float:
-    """返回收费系数的默认值，默认 1.0。
-
-    返回:
-        float: 收费系数默认值。
-    """
-    return 1.0
-
-
-def clamp(
-    value: float, min_value: float | None, max_value: float | None
-) -> float:
-    """带上下限的数值夹取，None 表示不限制。
-
-    参数:
-        value (float): 原始数值。
-        min_value (Optional[float]): 允许的最小值，None 表示无下限。
-        max_value (Optional[float]): 允许的最大值，None 表示无上限。
-    返回:
-        float: 夹取后的结果。
-    """
-
-    # 按照下限约束数值。
-    result = value
-    if min_value is not None:
-        result = max(result, float(min_value))
-    # 再按上限约束数值。
-    if max_value is not None:
-        result = min(result, float(max_value))
-    return result
-
-
 def resolve_price_refresh_multiplier(price_ratio: float) -> float:
     """根据收费系数计算刷新倍率。
 
@@ -383,17 +351,6 @@ def resolve_price_refresh_multiplier(price_ratio: float) -> float:
         float: 刷新倍率。
     """
     return medical_pricing.refresh_multiplier(price_ratio)
-
-
-def resolve_price_income_multiplier(price_ratio: float) -> float:
-    """根据收费系数返回统一线性收入倍率。
-
-    参数:
-        price_ratio (float): 当前收费系数。
-    返回:
-        float: 线性收入倍率。
-    """
-    return medical_pricing.income_multiplier(price_ratio)
 
 
 def _migrate_legacy_income(rhodes_island: LegacyObject) -> None:

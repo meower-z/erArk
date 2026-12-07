@@ -6,12 +6,13 @@ import math
 
 from Script.Config import config_def
 from Script.Modules.domains import medical_patient
+from Script.Modules.save_load import migrate_medical
 
-PRICE_RATIO_HARD_MIN_PERCENT: int = 20
+PRICE_RATIO_HARD_MIN_PERCENT: int = migrate_medical.PRICE_RATIO_HARD_MIN_PERCENT
 """收费系数全局硬下限（百分点，20 代表 0.20 倍）。"""
-PRICE_RATIO_HARD_MAX_PERCENT: int = 300
+PRICE_RATIO_HARD_MAX_PERCENT: int = migrate_medical.PRICE_RATIO_HARD_MAX_PERCENT
 """收费系数全局硬上限（百分点，300 代表 3.00 倍）。"""
-DEFAULT_PRICE_RATIO_PERCENT: int = 100
+DEFAULT_PRICE_RATIO_PERCENT: int = migrate_medical.DEFAULT_PRICE_RATIO_PERCENT
 """默认收费系数（百分点，100 代表 1.00 倍）。"""
 DEMAND_DECAY_K: float = 1.65
 """收费系数变化对病人刷新数量的指数衰减斜率。"""

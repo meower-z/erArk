@@ -10,13 +10,16 @@ from typing import Any
 
 from Script.Config import game_config
 from Script.Core import get_text
-from Script.Modules.domains import medical_patient, warehouse
+from Script.Modules.domains import medical, medical_patient, warehouse
 from Script.Modules.gameplay_resolution import medical_diagnose_service as rules
 from Script.Modules.gameplay_resolution.medical_diagnose_view import (
     severity_text,
 )
-from Script.System.Medical_System import medical_constant
-from Script.System.Medical_System import medical_player_diagnose_function
+from Script.System.Medical_System import (
+    medical_constant,
+    medical_dispenser,
+    medical_player_diagnose_function,
+)
 
 _: FunctionType = get_text._
 """ 翻译函数 """
@@ -24,13 +27,22 @@ _: FunctionType = get_text._
 
 def inventory() -> dict[int, float]:
     """
-    读取仓库中各资源的当前库存并转为浮点数映射。
+    读取仓库整瓶库存与调剂柜已开封余量之和并转为浮点数映射。
     Return arguments:
-    dict[int, float] -- 按资源编号索引的当前库存量字典
+    dict[int, float] -- 按资源编号索引的当前可用药量字典
     """
-    return {
+    stock: dict[int, float] = {
         rid: float(value or 0.0) for rid, value in warehouse.stock().items()
     }
+    opened = medical_dispenser.normalize_opened_milli(
+        medical.state().opened_milli
+    )
+    for rid, milli in opened.items():
+        if milli > 0:
+            stock[rid] = round(
+                stock.get(rid, 0.0) + medical_dispenser.from_milli(milli), 3
+            )
+    return stock
 
 
 def shortage(rid: int, amount: float, stock: dict[int, float]) -> float:

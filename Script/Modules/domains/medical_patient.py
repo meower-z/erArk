@@ -17,6 +17,7 @@ from typing import Any, cast
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import working_values
+from Script.Modules.save_load import migrate_medical
 from Script.System.Medical_System import medical_constant as mc
 
 _MISSING = object()
@@ -311,18 +312,11 @@ def from_attrs(attrs: Mapping[str, object]) -> MedicalPatient:
     """
     filtered = {k: v for k, v in attrs.items() if k in _PATIENT}
     if "contract_price_percent" not in filtered and "price_ratio" in attrs:
-        raw_ratio = attrs["price_ratio"]
-        if not isinstance(raw_ratio, bool) and isinstance(
-            raw_ratio, int | float | str
-        ):
-            try:
-                ratio = float(raw_ratio)
-            except ValueError:
-                ratio = 0.0
-            if ratio > 0:
-                filtered["contract_price_percent"] = max(
-                    20, min(300, int(round(ratio * 100)))
-                )
+        converted = migrate_medical.legacy_ratio_to_percent(
+            attrs["price_ratio"]
+        )
+        if converted > 0:
+            filtered["contract_price_percent"] = converted
     return MedicalPatient(**filtered)
 
 

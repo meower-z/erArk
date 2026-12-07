@@ -95,8 +95,8 @@ Script/System/Field_Commission_System/field_commission_function.py	<module>	modu
 Script/System/Instruct_System/Instruct.py	<module>	module-lines	lines=868
 Script/System/Instruct_System/handle_instruct.py	<module>	module-lines	lines=4105
 Script/System/Medical_System/clinic_doctor_service.py	<module>	module-lines	lines=524
-Script/System/Medical_System/clinic_patient_management.py	<module>	module-lines	lines=884
-Script/System/Medical_System/hospital_doctor_service.py	<module>	module-lines	lines=523
+Script/System/Medical_System/clinic_patient_management.py	<module>	module-lines	lines=866
+Script/System/Medical_System/hospital_doctor_service.py	<module>	module-lines	lines=521
 Script/System/Medical_System/medical_constant.py	<module>	module-lines	lines=576
 Script/System/Medical_System/medical_constant.py	MedicalDailyCounters._coerce_float	pyrefly:bad-argument-type	count=1
 Script/System/Medical_System/medical_constant.py	MedicalDailyCounters._coerce_float	type-ignore	count=1

@@ -68,7 +68,6 @@ advance_diagnose = edits(clinic_patient_management.advance_diagnose)
 set_patient_state = clinic_patient_management.set_patient_state
 get_patient_table = clinic_patient_management.get_patient_table
 get_medical_price_ratio = clinic_patient_management.get_medical_price_ratio
-set_medical_price_ratio = clinic_patient_management.set_medical_price_ratio
 get_new_medical_price_ratio = (
     clinic_patient_management.get_new_medical_price_ratio
 )
