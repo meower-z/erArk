@@ -8,7 +8,7 @@ use erark_core::{
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
+use pyo3::types::{PyBool, PyDict, PyInt, PyString, PyTuple};
 
 use crate::{
     PyPersistentMap, extract_str_key, intern_persistent_map, parse_map_updates, py_to_value,
@@ -92,7 +92,7 @@ fn extract_optional_persistent_map(
 }
 
 fn extract_exact_i64(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<i64> {
-    if obj.is_instance_of::<PyBool>() {
+    if !obj.is_exact_instance_of::<PyInt>() {
         return Err(PyTypeError::new_err(format!("{field} must be exact int")));
     }
     obj.extract::<i64>()
@@ -176,7 +176,7 @@ pub struct PyRustAction {
 #[pymethods]
 impl PyRustAction {
     #[new]
-    #[pyo3(signature = (who, action_id, action_data, start, duration, status="in_progress", interrupted_at=None, end_settled=None))]
+    #[pyo3(signature = (who, action_id, action_data, start, duration, status="in_progress", interrupted_at=None, end_settled=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
@@ -187,19 +187,10 @@ impl PyRustAction {
         duration: &Bound<'_, PyAny>,
         status: &str,
         interrupted_at: Option<&Bound<'_, PyAny>>,
-        end_settled: Option<&Bound<'_, PyAny>>,
+        end_settled: bool,
     ) -> PyResult<Self> {
         let start_val = extract_exact_i64(start, "start")?;
         let duration_val = extract_exact_i64(duration, "duration")?;
-        let end_settled_val = match end_settled {
-            None => false,
-            Some(obj) => {
-                if !obj.is_instance_of::<PyBool>() {
-                    return Err(PyTypeError::new_err("end_settled must be a bool"));
-                }
-                obj.extract::<bool>()?
-            }
-        };
         let parsed_status = ActionStatus::parse(status).map_err(state_err_to_py)?;
         let parsed_interrupted = match interrupted_at {
             None => None,
@@ -207,16 +198,17 @@ impl PyRustAction {
             Some(obj) => Some(extract_exact_i64(obj, "interrupted_at")?),
         };
         let frozen_data = py_to_value(py, action_data)?;
-        let act = Action::new(
-            who,
-            action_id,
-            frozen_data,
-            start_val,
-            duration_val,
-            parsed_status,
-            parsed_interrupted,
-            end_settled_val,
-        )
+        let act = Action {
+            who: Arc::from(who),
+            action_id: Arc::from(action_id),
+            action_data: frozen_data,
+            start: start_val,
+            duration: duration_val,
+            status: parsed_status,
+            interrupted_at: parsed_interrupted,
+            end_settled,
+        }
+        .validated()
         .map_err(state_err_to_py)?;
         Ok(Self { inner: act })
     }
@@ -280,17 +272,7 @@ impl PyRustAction {
         let Ok(other_act) = other.downcast::<PyRustAction>() else {
             return Ok(py.NotImplemented());
         };
-        let eq = self.inner.who == other_act.get().inner.who
-            && self.inner.action_id == other_act.get().inner.action_id
-            && self.inner.start == other_act.get().inner.start
-            && self.inner.duration == other_act.get().inner.duration
-            && self.inner.status == other_act.get().inner.status
-            && self.inner.interrupted_at == other_act.get().inner.interrupted_at
-            && self.inner.end_settled == other_act.get().inner.end_settled
-            && self
-                .inner
-                .action_data
-                .py_eq(&other_act.get().inner.action_data);
+        let eq = self.inner.py_eq(&other_act.get().inner);
         match op {
             CompareOp::Eq => Ok(PyBool::new(py, eq).to_owned().into_any().unbind()),
             CompareOp::Ne => Ok(PyBool::new(py, !eq).to_owned().into_any().unbind()),
@@ -353,8 +335,7 @@ impl PyRustCharacter {
             return Ok(py.NotImplemented());
         };
         let eq = Arc::ptr_eq(&self.inner, &other_c.get().inner)
-            || (self.inner.action == other_c.get().inner.action
-                && self.inner.data.py_eq(&other_c.get().inner.data));
+            || self.inner.py_eq(&other_c.get().inner);
         match op {
             CompareOp::Eq => Ok(PyBool::new(py, eq).to_owned().into_any().unbind()),
             CompareOp::Ne => Ok(PyBool::new(py, !eq).to_owned().into_any().unbind()),
@@ -593,7 +574,7 @@ impl PyRustGameState {
         let Ok(other_s) = other.downcast::<PyRustGameState>() else {
             return Ok(py.NotImplemented());
         };
-        let eq = self.inner == other_s.get().inner;
+        let eq = self.inner.py_eq(&other_s.get().inner);
         match op {
             CompareOp::Eq => Ok(PyBool::new(py, eq).to_owned().into_any().unbind()),
             CompareOp::Ne => Ok(PyBool::new(py, !eq).to_owned().into_any().unbind()),

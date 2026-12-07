@@ -78,29 +78,29 @@ pub struct Action {
 }
 
 impl Action {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
+    pub fn in_progress(
         who: impl Into<Arc<str>>,
         action_id: impl Into<Arc<str>>,
         action_data: Value,
         start: i64,
         duration: i64,
-        status: ActionStatus,
-        interrupted_at: Option<i64>,
-        end_settled: bool,
     ) -> Result<Self, StateError> {
-        let act = Self {
+        Self {
             who: who.into(),
             action_id: action_id.into(),
             action_data,
             start,
             duration,
-            status,
-            interrupted_at,
-            end_settled,
-        };
-        act.validate()?;
-        Ok(act)
+            status: ActionStatus::InProgress,
+            interrupted_at: None,
+            end_settled: false,
+        }
+        .validated()
+    }
+
+    pub fn validated(self) -> Result<Self, StateError> {
+        self.validate()?;
+        Ok(self)
     }
 
     /// Validate time, status, interruption, and end-settlement invariants.
@@ -108,6 +108,9 @@ impl Action {
         if self.duration < 0 {
             return Err(StateError::InvalidDuration);
         }
+        let end = self.start.checked_add(self.duration).ok_or_else(|| {
+            StateError::InvalidActionState("start + duration overflows i64".to_string())
+        })?;
         match self.status {
             ActionStatus::InProgress => {
                 if self.interrupted_at.is_some() || self.end_settled {
@@ -129,8 +132,7 @@ impl Action {
                         "interrupted action requires int interrupted_at".to_string(),
                     ));
                 };
-                let end = (self.start as i128) + (self.duration as i128);
-                if at < self.start || (at as i128) >= end {
+                if at < self.start || at >= end {
                     return Err(StateError::InvalidActionState(
                         "interrupted_at must satisfy start <= interrupted_at < start + duration"
                             .to_string(),
@@ -147,11 +149,26 @@ impl Action {
                 return at;
             }
         }
-        self.start + self.duration
+        self.start
+            .checked_add(self.duration)
+            .expect("validated action start + duration fits in i64")
     }
 
     pub fn elapsed(&self) -> i64 {
-        self.end_time() - self.start
+        self.end_time()
+            .checked_sub(self.start)
+            .expect("validated action elapsed fits in i64")
+    }
+
+    pub fn py_eq(&self, other: &Self) -> bool {
+        self.who == other.who
+            && self.action_id == other.action_id
+            && self.start == other.start
+            && self.duration == other.duration
+            && self.status == other.status
+            && self.interrupted_at == other.interrupted_at
+            && self.end_settled == other.end_settled
+            && self.action_data.py_eq(&other.action_data)
     }
 }
 
@@ -165,6 +182,10 @@ pub struct Character {
 impl Character {
     pub fn new(action: Action, data: PersistentMap) -> Self {
         Self { action, data }
+    }
+
+    pub fn py_eq(&self, other: &Self) -> bool {
+        self.action.py_eq(&other.action) && self.data.py_eq(&other.data)
     }
 }
 
@@ -263,6 +284,20 @@ impl Characters {
         let mut entries: Vec<(&Arc<str>, &Arc<Character>)> = self.0.iter().collect();
         entries.sort_unstable_by(|(a, _), (b, _)| a.as_ref().cmp(b.as_ref()));
         entries
+    }
+
+    pub fn py_eq(&self, other: &Self) -> bool {
+        if self.ptr_eq(other) {
+            return true;
+        }
+        if self.len() != other.len() {
+            return false;
+        }
+        self.iter().all(|(who, ch)| {
+            other
+                .get(who.as_ref())
+                .is_some_and(|och| Arc::ptr_eq(ch, och) || ch.py_eq(och))
+        })
     }
 }
 
@@ -368,6 +403,12 @@ impl PartialEq for GameState {
 }
 
 impl GameState {
+    pub fn py_eq(&self, other: &Self) -> bool {
+        self.clock == other.clock
+            && self.characters.py_eq(&other.characters)
+            && self.data.py_eq(&other.data)
+    }
+
     pub fn new(
         clock: i64,
         characters: Characters,
@@ -827,17 +868,7 @@ mod tests {
     use super::*;
 
     fn idle_action(who: &str, start: i64, duration: i64) -> Action {
-        Action::new(
-            who,
-            "idle",
-            Value::Null,
-            start,
-            duration,
-            ActionStatus::InProgress,
-            None,
-            false,
-        )
-        .unwrap()
+        Action::in_progress(who, "idle", Value::Null, start, duration).unwrap()
     }
 
     #[test]
@@ -846,60 +877,126 @@ mod tests {
         assert_eq!(active.end_time(), 40);
         assert_eq!(active.elapsed(), 30);
 
-        let interrupted = Action::new(
-            "0",
-            "walk",
-            Value::Null,
-            10,
-            30,
-            ActionStatus::Interrupted,
-            Some(25),
-            false,
-        )
+        let interrupted = Action {
+            who: Arc::from("0"),
+            action_id: Arc::from("walk"),
+            action_data: Value::Null,
+            start: 10,
+            duration: 30,
+            status: ActionStatus::Interrupted,
+            interrupted_at: Some(25),
+            end_settled: false,
+        }
+        .validated()
         .unwrap();
         assert_eq!(interrupted.end_time(), 25);
         assert_eq!(interrupted.elapsed(), 15);
 
-        let finished = Action::new(
-            "0",
-            "walk",
-            Value::Null,
-            10,
-            0,
-            ActionStatus::Finished,
-            None,
-            true,
-        )
+        let finished = Action {
+            who: Arc::from("0"),
+            action_id: Arc::from("walk"),
+            action_data: Value::Null,
+            start: 10,
+            duration: 0,
+            status: ActionStatus::Finished,
+            interrupted_at: None,
+            end_settled: true,
+        }
+        .validated()
         .unwrap();
         assert_eq!(finished.end_time(), 10);
         assert_eq!(finished.elapsed(), 0);
 
         assert_eq!(
-            Action::new("0", "x", Value::Null, 0, -1, ActionStatus::InProgress, None, false),
+            Action::in_progress("0", "x", Value::Null, 0, -1),
             Err(StateError::InvalidDuration)
         );
         assert!(matches!(
-            Action::new("0", "x", Value::Null, 0, 10, ActionStatus::InProgress, Some(5), false),
+            Action::in_progress("0", "x", Value::Null, i64::MAX, 1),
             Err(StateError::InvalidActionState(_))
         ));
         assert!(matches!(
-            Action::new("0", "x", Value::Null, 0, 10, ActionStatus::InProgress, None, true),
+            Action {
+                who: Arc::from("0"),
+                action_id: Arc::from("x"),
+                action_data: Value::Null,
+                start: 0,
+                duration: 10,
+                status: ActionStatus::InProgress,
+                interrupted_at: Some(5),
+                end_settled: false,
+            }
+            .validated(),
             Err(StateError::InvalidActionState(_))
         ));
         assert!(matches!(
-            Action::new("0", "x", Value::Null, 0, 10, ActionStatus::Finished, Some(5), false),
+            Action {
+                who: Arc::from("0"),
+                action_id: Arc::from("x"),
+                action_data: Value::Null,
+                start: 0,
+                duration: 10,
+                status: ActionStatus::InProgress,
+                interrupted_at: None,
+                end_settled: true,
+            }
+            .validated(),
             Err(StateError::InvalidActionState(_))
         ));
         assert!(matches!(
-            Action::new("0", "x", Value::Null, 0, 10, ActionStatus::Interrupted, None, false),
+            Action {
+                who: Arc::from("0"),
+                action_id: Arc::from("x"),
+                action_data: Value::Null,
+                start: 0,
+                duration: 10,
+                status: ActionStatus::Finished,
+                interrupted_at: Some(5),
+                end_settled: false,
+            }
+            .validated(),
             Err(StateError::InvalidActionState(_))
         ));
         assert!(matches!(
-            Action::new("0", "x", Value::Null, 10, 10, ActionStatus::Interrupted, Some(9), false),
+            Action {
+                who: Arc::from("0"),
+                action_id: Arc::from("x"),
+                action_data: Value::Null,
+                start: 0,
+                duration: 10,
+                status: ActionStatus::Interrupted,
+                interrupted_at: None,
+                end_settled: false,
+            }
+            .validated(),
             Err(StateError::InvalidActionState(_))
         ));
         assert!(matches!(
-            Action::new("0", "x", Value::Null, 10, 10, ActionStatus::Interrupted, Some(20), false),
+            Action {
+                who: Arc::from("0"),
+                action_id: Arc::from("x"),
+                action_data: Value::Null,
+                start: 10,
+                duration: 10,
+                status: ActionStatus::Interrupted,
+                interrupted_at: Some(9),
+                end_settled: false,
+            }
+            .validated(),
+            Err(StateError::InvalidActionState(_))
+        ));
+        assert!(matches!(
+            Action {
+                who: Arc::from("0"),
+                action_id: Arc::from("x"),
+                action_data: Value::Null,
+                start: 10,
+                duration: 10,
+                status: ActionStatus::Interrupted,
+                interrupted_at: Some(20),
+                end_settled: false,
+            }
+            .validated(),
             Err(StateError::InvalidActionState(_))
         ));
     }

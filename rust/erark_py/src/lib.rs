@@ -1,8 +1,8 @@
 mod state_bridge;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::str::FromStr;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, OnceLock};
 
 use erark_core::{
     CodecError, FieldType, IntVal, KeyScope, KeySpec, MapUpdateOp, PersistentMap,
@@ -25,6 +25,9 @@ const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
 static MAPPING_ABC: GILOnceCell<Py<PyType>> = GILOnceCell::new();
+static KEYS_VIEW_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
+static VALUES_VIEW_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
+static ITEMS_VIEW_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
 static ENUM_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
 static BUILTINS_INT: GILOnceCell<Py<PyAny>> = GILOnceCell::new();
 static INT_DUNDER: GILOnceCell<Py<PyAny>> = GILOnceCell::new();
@@ -35,83 +38,6 @@ static PERSISTENT_MAP_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
 static BASE_MAP_NEW: GILOnceCell<Py<PyAny>> = GILOnceCell::new();
 static INTERN_TABLE: GILOnceCell<Py<PyAny>> = GILOnceCell::new();
 static EMPTY_PY_MAP: GILOnceCell<Py<PyAny>> = GILOnceCell::new();
-
-struct SeqInternCache {
-    entries: HashMap<usize, (Weak<[Value]>, Py<PyTuple>)>,
-    next_sweep: usize,
-}
-
-static SEQ_INTERN_CACHE: OnceLock<Mutex<SeqInternCache>> = OnceLock::new();
-
-fn seq_intern_cache() -> &'static Mutex<SeqInternCache> {
-    SEQ_INTERN_CACHE.get_or_init(|| {
-        Mutex::new(SeqInternCache {
-            entries: HashMap::new(),
-            next_sweep: 1024,
-        })
-    })
-}
-
-fn intern_seq(py: Python<'_>, items: &Arc<[Value]>) -> PyResult<PyObject> {
-    if items.is_empty() {
-        return Ok(PyTuple::empty(py).into_any().unbind());
-    }
-    let addr = Arc::as_ptr(items) as *const Value as usize;
-    {
-        let guard = seq_intern_cache()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some((weak, py_tup)) = guard.entries.get(&addr) {
-            if weak.upgrade().is_some_and(|strong| Arc::ptr_eq(&strong, items)) {
-                return Ok(py_tup.clone_ref(py).into_any());
-            }
-        }
-    }
-    let mut out = Vec::with_capacity(items.len());
-    for item in items.iter() {
-        out.push(value_to_py(py, item)?);
-    }
-    let created = PyTuple::new(py, out)?.unbind();
-    let mut dead: Vec<Py<PyTuple>> = Vec::new();
-    let result = {
-        let mut guard = seq_intern_cache()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some((weak, py_tup)) = guard.entries.get(&addr) {
-            if weak.upgrade().is_some_and(|strong| Arc::ptr_eq(&strong, items)) {
-                py_tup.clone_ref(py)
-            } else {
-                if let Some((_, old)) = guard
-                    .entries
-                    .insert(addr, (Arc::downgrade(items), created.clone_ref(py)))
-                {
-                    dead.push(old);
-                }
-                created
-            }
-        } else {
-            guard
-                .entries
-                .insert(addr, (Arc::downgrade(items), created.clone_ref(py)));
-            if guard.entries.len() >= guard.next_sweep {
-                let dead_keys: Vec<usize> = guard
-                    .entries
-                    .iter()
-                    .filter_map(|(&k, (w, _))| (w.strong_count() == 0).then_some(k))
-                    .collect();
-                for k in dead_keys {
-                    if let Some((_, old)) = guard.entries.remove(&k) {
-                        dead.push(old);
-                    }
-                }
-                guard.next_sweep = (guard.entries.len() * 2).max(1024);
-            }
-            created
-        }
-    };
-    drop(dead);
-    Ok(result.into_any())
-}
 
 fn fraction_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     let cell = FRACTION_CLS.get_or_try_init(py, || -> PyResult<Py<PyType>> {
@@ -126,6 +52,33 @@ fn mapping_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     let cell = MAPPING_ABC.get_or_try_init(py, || -> PyResult<Py<PyType>> {
         let m = py.import("collections.abc")?;
         let cls = m.getattr("Mapping")?.downcast_into::<PyType>()?;
+        Ok(cls.unbind())
+    })?;
+    Ok(cell.bind(py))
+}
+
+fn keys_view_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    let cell = KEYS_VIEW_CLS.get_or_try_init(py, || -> PyResult<Py<PyType>> {
+        let m = py.import("collections.abc")?;
+        let cls = m.getattr("KeysView")?.downcast_into::<PyType>()?;
+        Ok(cls.unbind())
+    })?;
+    Ok(cell.bind(py))
+}
+
+fn values_view_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    let cell = VALUES_VIEW_CLS.get_or_try_init(py, || -> PyResult<Py<PyType>> {
+        let m = py.import("collections.abc")?;
+        let cls = m.getattr("ValuesView")?.downcast_into::<PyType>()?;
+        Ok(cls.unbind())
+    })?;
+    Ok(cell.bind(py))
+}
+
+fn items_view_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    let cell = ITEMS_VIEW_CLS.get_or_try_init(py, || -> PyResult<Py<PyType>> {
+        let m = py.import("collections.abc")?;
+        let cls = m.getattr("ItemsView")?.downcast_into::<PyType>()?;
         Ok(cls.unbind())
     })?;
     Ok(cell.bind(py))
@@ -255,7 +208,7 @@ fn extract_optional_str_key(py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResult<
         let s: &str = key.extract()?;
         return Ok(Some(Arc::from(s)));
     }
-    if key.is_instance_of::<PyString>() && key.is_instance(enum_type(py)?)? {
+    if key.is_instance_of::<PyString>() {
         let raw = str_dunder_str(py)?.call1((key,))?;
         let s: &str = raw.extract()?;
         return Ok(Some(Arc::from(s)));
@@ -400,7 +353,17 @@ pub(crate) fn value_to_py(py: Python<'_>, value: &Value) -> PyResult<PyObject> {
         Value::Float(f) => Ok(f.into_pyobject(py)?.into_any().unbind()),
         Value::Rational(r) => rational_to_py(py, r),
         Value::Str(s) => Ok(PyString::new(py, s.as_ref()).into_any().unbind()),
-        Value::Seq(items) => intern_seq(py, items),
+        Value::Seq(items) => {
+            if items.is_empty() {
+                Ok(PyTuple::empty(py).into_any().unbind())
+            } else {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    out.push(value_to_py(py, item)?);
+                }
+                Ok(PyTuple::new(py, out)?.into_any().unbind())
+            }
+        }
         Value::Map(map) => intern_persistent_map(py, map.clone()),
     }
 }
@@ -506,7 +469,7 @@ impl PyPersistentMap {
 
     fn __getitem__(&self, py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResult<PyObject> {
         let Some(k) = extract_optional_str_key(py, key)? else {
-            return Err(PyKeyError::new_err(key.clone().unbind()));
+            return Err(PyKeyError::new_err((key.clone().unbind(),)));
         };
         if let Some(cache) = self.py_cache.get() {
             if let Some(hit) = cache.bind(py).get_item(k.as_ref())? {
@@ -540,35 +503,27 @@ impl PyPersistentMap {
         }
     }
 
-    fn keys(&self) -> Vec<String> {
-        self.inner
-            .sorted_entries()
-            .into_iter()
-            .map(|(k, _)| k.to_string())
-            .collect()
+    fn keys(slf: Bound<'_, Self>, py: Python<'_>) -> PyResult<PyObject> {
+        Ok(keys_view_type(py)?.call1((slf,))?.unbind())
     }
 
-    fn values(&self, py: Python<'_>) -> PyResult<Vec<PyObject>> {
-        let entries = self.inner.sorted_entries();
-        let mut out = Vec::with_capacity(entries.len());
-        for (k, v) in entries {
-            out.push(self.get_or_materialize(py, k.as_ref(), v)?);
-        }
-        Ok(out)
+    fn values(slf: Bound<'_, Self>, py: Python<'_>) -> PyResult<PyObject> {
+        Ok(values_view_type(py)?.call1((slf,))?.unbind())
     }
 
-    fn items(&self, py: Python<'_>) -> PyResult<Vec<(String, PyObject)>> {
-        let entries = self.inner.sorted_entries();
-        let mut out = Vec::with_capacity(entries.len());
-        for (k, v) in entries {
-            out.push((k.to_string(), self.get_or_materialize(py, k.as_ref(), v)?));
-        }
-        Ok(out)
+    fn items(slf: Bound<'_, Self>, py: Python<'_>) -> PyResult<PyObject> {
+        Ok(items_view_type(py)?.call1((slf,))?.unbind())
     }
 
     fn __iter__(&self, py: Python<'_>) -> PyResult<PyObject> {
-        let keys = PyList::new(py, self.keys())?;
-        Ok(keys.call_method0("__iter__")?.unbind())
+        let keys: Vec<String> = self
+            .inner
+            .sorted_entries()
+            .into_iter()
+            .map(|(k, _)| k.to_string())
+            .collect();
+        let py_keys = PyList::new(py, keys)?;
+        Ok(py_keys.call_method0("__iter__")?.unbind())
     }
 
     fn __richcmp__(
@@ -659,7 +614,7 @@ impl PyPersistentMap {
 
     fn delete(&self, py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResult<PyObject> {
         let Some(k) = extract_optional_str_key(py, key)? else {
-            return Err(PyKeyError::new_err(key.clone().unbind()));
+            return Err(PyKeyError::new_err((key.clone().unbind(),)));
         };
         if !self.inner.contains_key(k.as_ref()) {
             return Err(PyKeyError::new_err(k.to_string()));
@@ -718,7 +673,7 @@ impl PyPersistentMapMutation {
     fn __getitem__(&self, py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResult<PyObject> {
         let m = self.mut_ref()?;
         let Some(k) = extract_optional_str_key(py, key)? else {
-            return Err(PyKeyError::new_err(key.clone().unbind()));
+            return Err(PyKeyError::new_err((key.clone().unbind(),)));
         };
         match m.get(k.as_ref()) {
             Some(v) => value_to_py(py, v),
@@ -749,7 +704,7 @@ impl PyPersistentMapMutation {
 
     fn __delitem__(&mut self, py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResult<()> {
         let Some(k) = extract_optional_str_key(py, key)? else {
-            return Err(PyKeyError::new_err(key.clone().unbind()));
+            return Err(PyKeyError::new_err((key.clone().unbind(),)));
         };
         let m = self.mut_mut()?;
         if m.remove(k.as_ref()).is_none() {
@@ -796,7 +751,7 @@ impl PyPersistentMapMutation {
         let Some(k) = extract_optional_str_key(py, key)? else {
             return match default {
                 Some(d) => Ok(d),
-                None => Err(PyKeyError::new_err(key.clone().unbind())),
+                None => Err(PyKeyError::new_err((key.clone().unbind(),))),
             };
         };
         let m = self.mut_mut()?;
@@ -1113,6 +1068,31 @@ impl PySchemaRegistry {
 }
 
 #[pyfunction]
+fn diff_map_keys(
+    py: Python<'_>,
+    before: &PyPersistentMap,
+    after: &PyPersistentMap,
+) -> PyResult<Py<PyTuple>> {
+    if before.inner.ptr_eq(&after.inner) {
+        return Ok(PyTuple::empty(py).unbind());
+    }
+    let mut changed: Vec<&str> = Vec::new();
+    for (k, bv) in before.inner.iter() {
+        match after.inner.get(k.as_ref()) {
+            Some(av) if av == bv => {}
+            _ => changed.push(k.as_ref()),
+        }
+    }
+    for (k, _) in after.inner.iter() {
+        if !before.inner.contains_key(k.as_ref()) {
+            changed.push(k.as_ref());
+        }
+    }
+    changed.sort_unstable();
+    Ok(PyTuple::new(py, changed)?.unbind())
+}
+
+#[pyfunction]
 fn backend_info() -> BTreeMap<String, String> {
     let mut info = BTreeMap::new();
     info.insert("backend".to_string(), "rust".to_string());
@@ -1163,6 +1143,7 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustGameState>()?;
     m.add_class::<PyRustStateBatch>()?;
     m.add_function(wrap_pyfunction!(apply_map_updates, m)?)?;
+    m.add_function(wrap_pyfunction!(diff_map_keys, m)?)?;
     m.add_function(wrap_pyfunction!(backend_info, m)?)?;
     m.add_function(wrap_pyfunction!(freeze_value, m)?)?;
     m.add_function(wrap_pyfunction!(encode_json_value, m)?)?;

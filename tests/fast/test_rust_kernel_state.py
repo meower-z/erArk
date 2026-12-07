@@ -10,9 +10,9 @@ import copy
 import gc
 import math
 import weakref
-from collections.abc import Mapping
+from collections.abc import ItemsView, KeysView, Mapping, ValuesView
 from dataclasses import replace
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from fractions import Fraction
 from types import ModuleType
 from typing import Any
@@ -20,6 +20,7 @@ from typing import Any
 from immutables import Map
 
 from Script.Kernel import _native, commit_hooks, core, state as kernel_state
+from Script.Modules.domains import dirty_codec
 from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import KernelTestCase, game
 
@@ -28,6 +29,16 @@ class _KeyEnum(StrEnum):
     """用于测试 StrEnum 键归一化的示例枚举"""
 
     TAG = "tag"
+
+
+class _ValIntEnum(IntEnum):
+    """用于测试非精确整数枚举拒绝的示例枚举"""
+
+    ONE = 1
+
+
+class _PlainStrSub(str):
+    """非枚举字符串子类，用于验证只读查找与标准映射一致"""
 
 
 class RustPersistentMapTest(FastTestCase):
@@ -57,7 +68,9 @@ class RustPersistentMapTest(FastTestCase):
         after = before.set("count", 2)
         self.assertIs(after["2"], before["2"])
         self.assertIs(after["2"], nested)
-        self.assertIs(after["seq"], before["seq"])
+        self.assertEqual(after["seq"], before["seq"])
+        self.assertIs(after["seq"][2], nested)
+        self.assertIs(before["seq"], before["seq"])
         self.assertIn("'count': 2", repr(after))
         self.assertIs(pm(before), before)
         self.assertIs(copy.copy(before), before)
@@ -72,6 +85,14 @@ class RustPersistentMapTest(FastTestCase):
         del ephemeral
         gc.collect()
         self.assertIsNone(ref())
+
+        inner_seq_map = pm({"inner": 1})
+        seq_holder = pm({"seq": (inner_seq_map,)})
+        self.assertIs(seq_holder["seq"][0], inner_seq_map)
+        inner_ref = weakref.ref(inner_seq_map)
+        del inner_seq_map, seq_holder
+        gc.collect()
+        self.assertIsNone(inner_ref())
 
         bad_obj: Any = before
         with self.assertRaises(TypeError):
@@ -123,10 +144,11 @@ class RustPersistentMapTest(FastTestCase):
         self.assertFalse(nan_a == nan_b)
         self.assertTrue(nan_a != nan_b)
 
-        self.assertEqual(rust_m.keys(), ["a", "b", "z"])
+        self.assertEqual(list(rust_m.keys()), ["a", "b", "z"])
+        self.assertEqual(rust_m.keys(), {"a", "b", "z"})
         self.assertEqual(list(rust_m), ["a", "b", "z"])
         self.assertEqual(
-            rust_m.values(), [rust_m["a"], rust_m["b"], rust_m["z"]]
+            list(rust_m.values()), [rust_m["a"], rust_m["b"], rust_m["z"]]
         )
 
     def test_mutation_and_apply_map_updates(self) -> None:
@@ -161,14 +183,17 @@ class RustPersistentMapTest(FastTestCase):
         self.assertEqual(touched, ())
         self.assertFalse(changed)
 
+        updates: Any = {"tag": kernel_state.DELETE, "k": {"nested": [1]}}
         updated, touched2, changed2 = kernel_state.apply_map_updates(
-            built, {"tag": kernel_state.DELETE, "k": {"nested": [1]}}
+            built, updates
         )
         self.assertTrue(changed2)
         self.assertEqual(touched2, ("tag", "k"))
         self.assertNotIn("tag", updated)
-        self.assertIs(type(updated["k"]), pm)
-        self.assertEqual(updated["k"]["nested"], (1,))
+        nested = updated["k"]
+        self.assertIs(type(nested), pm)
+        assert isinstance(nested, Mapping)
+        self.assertEqual(nested["nested"], (1,))
 
         norm, touched3, changed3 = kernel_state.apply_map_updates(
             None, {"absent": kernel_state.DELETE}
@@ -345,3 +370,61 @@ class TransitionSnapshotTest(KernelTestCase):
             commit_hooks.transition_snapshot(
                 bad_table, before, after, {("g", "src")}, set()
             )
+
+    def test_mapping_views_lookup_parity_and_scan_fallback(self) -> None:
+        """验证 PersistentMap 视图协议、非枚举 str 子类查找、元组 KeyError、回退扫描与桥接校验"""
+        mod = _native.load_native()
+        if mod is None:
+            self.skipTest("Rust 扩展未构建，跳过原生视图与桥接回归检查")
+        pm = mod.PersistentMap({"a": 1, "b": {"c": "hello"}})
+        plain = {"a": 1, "b": {"c": "hello"}}
+        self.assertIsInstance(pm.keys(), KeysView)
+        self.assertIsInstance(pm.values(), ValuesView)
+        self.assertIsInstance(pm.items(), ItemsView)
+        self.assertEqual(pm.keys(), plain.keys())
+        self.assertEqual(pm.keys() & {"a", "z"}, {"a"})
+        self.assertTrue(dirty_codec.same_json(pm, plain))
+
+        sub_key = _PlainStrSub("a")
+        self.assertIn(sub_key, pm)
+        self.assertEqual(pm[sub_key], 1)
+        self.assertEqual(pm.get(sub_key), 1)
+        self.assertNotIn("a", pm.delete(sub_key))
+
+        bad_tuple: Any = (1, 2)
+        with self.assertRaises(KeyError) as ctx:
+            _ = pm[bad_tuple]
+        self.assertEqual(ctx.exception.args, ((1, 2),))
+
+        before = core.with_data(
+            game(5, {"0": 10}),
+            {
+                "txt": "unchanged_string",
+                "flt": 3.25,
+                "frac": Fraction(3, 7),
+                "big": 10**40,
+            },
+        )
+        after = core.with_value(before, None, "changed", 99)
+        delta = commit_hooks.build_delta(
+            before, after, set(), set(), scan_fallback=True
+        )
+        self.assertEqual(delta.global_keys, frozenset({"changed"}))
+
+        with self.assertRaises(ValueError):
+            mod.RustAction("0", "idle", None, (1 << 63) - 1, 1)
+        with self.assertRaises(TypeError):
+            mod.RustAction("0", "idle", None, _ValIntEnum.ONE, 5)
+        none_flag: Any = None
+        with self.assertRaises(TypeError):
+            mod.RustAction("0", "idle", None, 0, 5, end_settled=none_flag)
+
+        a1 = mod.RustAction("0", "idle", {"v": 1}, 0, 5)
+        a2 = mod.RustAction("0", "idle", {"v": Fraction(1, 1)}, 0, 5)
+        self.assertEqual(a1, a2)
+        c1 = mod.RustCharacter(a1, {"hp": 10})
+        c2 = mod.RustCharacter(a2, {"hp": 10.0})
+        self.assertEqual(c1, c2)
+        s1 = mod.RustGameState(0, {"0": c1}, {"g": 1})
+        s2 = mod.RustGameState(0, {"0": c2}, {"g": Fraction(1, 1)})
+        self.assertEqual(s1, s2)

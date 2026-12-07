@@ -359,23 +359,13 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{Action, ActionStatus, Character, Characters};
+    use crate::state::{Action, Character, Characters};
     use crate::value::{PersistentMap, Value};
     use std::sync::Mutex;
 
     fn mk_char(who: &str, data: PersistentMap) -> Arc<Character> {
         Arc::new(Character::new(
-            Action::new(
-                who,
-                "idle",
-                Value::Null,
-                0,
-                10,
-                ActionStatus::InProgress,
-                None,
-                false,
-            )
-            .unwrap(),
+            Action::in_progress(who, "idle", Value::Null, 0, 10).unwrap(),
             data,
         ))
     }

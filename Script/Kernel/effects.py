@@ -243,18 +243,17 @@ def apply_round(
             if collect_delta:
                 roster_touched.add(e.who)
     after = batch.finish()
-    if commit_hooks is not None and has_maintainers:
-        after, needs_rebuild, trig_needs_rebuild = transition_snapshot(
-            commit_hooks,
-            round_before,
-            after,
-            changed_slots,
-            roster_touched,
-            needs_rebuild=needs_rebuild,
-            trig_needs_rebuild=trig_needs_rebuild,
-            track_sched=track,
-            track_writes=track,
-        )
+    after, needs_rebuild, trig_needs_rebuild = transition_snapshot(
+        commit_hooks,
+        round_before,
+        after,
+        changed_slots,
+        roster_touched,
+        needs_rebuild=needs_rebuild,
+        trig_needs_rebuild=trig_needs_rebuild,
+        track_sched=track,
+        track_writes=track,
+    )
     return (
         after,
         touched,
