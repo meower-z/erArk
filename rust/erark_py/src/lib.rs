@@ -1,5 +1,7 @@
+mod calendar_bridge;
 mod expr_bridge;
 mod gate_bridge;
+mod map_bridge;
 mod runtime_bridge;
 mod state_bridge;
 
@@ -19,8 +21,12 @@ use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 
+use crate::calendar_bridge::PyRustCyclicCalendar;
 use crate::expr_bridge::{PyRustBoolExpr, PyRustFormulaExpr};
 use crate::gate_bridge::PyRustGateFilter;
+use crate::map_bridge::{
+    collapse_location_transitions, dijkstra_shortest_paths, hierarchical_next_hop,
+};
 use crate::runtime_bridge::{
     PyActionSchedulerCore, PyEventTableCore, PyHookIndex, PyPluginLifecycleCore,
     PyTriggerTrackerCore,
@@ -29,7 +35,7 @@ use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 3, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 4, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
@@ -1159,6 +1165,10 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustGateFilter>()?;
     m.add_class::<PyRustBoolExpr>()?;
     m.add_class::<PyRustFormulaExpr>()?;
+    m.add_class::<PyRustCyclicCalendar>()?;
+    m.add_function(wrap_pyfunction!(dijkstra_shortest_paths, m)?)?;
+    m.add_function(wrap_pyfunction!(hierarchical_next_hop, m)?)?;
+    m.add_function(wrap_pyfunction!(collapse_location_transitions, m)?)?;
     m.add_function(wrap_pyfunction!(apply_map_updates, m)?)?;
     m.add_function(wrap_pyfunction!(diff_map_keys, m)?)?;
     m.add_function(wrap_pyfunction!(backend_info, m)?)?;

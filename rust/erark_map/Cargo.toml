@@ -1,0 +1,6 @@
+[package]
+name = "erark_map"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

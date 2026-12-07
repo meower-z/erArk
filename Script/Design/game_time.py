@@ -9,11 +9,12 @@ import random
 import math
 import ephem
 from types import FunctionType
-from typing import overload
+from typing import Any, overload
 from dateutil import relativedelta
 from Script.Core import get_text
 from Script.Config import game_config
 from Script.Kernel import core
+from Script.Kernel._native import load_native
 from Script.Modules.domains import activity
 
 _: FunctionType = get_text._
@@ -32,6 +33,22 @@ YEAR_DAY = SEASON_DAY * len(SEASON_MONTH_LIST)
 """ 游戏一年的天数（120 天） """
 CALENDAR_ANCHOR = datetime.datetime(2019, 3, 1)
 """ 游戏日与公历日的对齐基准（默认开局日）：星期、月相从这一天起按游戏日连续推进，开局这一天与公历一致 """
+_rust = load_native()
+_CALENDAR: Any = (
+    None
+    if _rust is None
+    else _rust.RustCyclicCalendar(
+        SEASON_MONTH_LIST,
+        SEASON_DAY,
+        CALENDAR_ANCHOR.year,
+        CALENDAR_ANCHOR.month,
+        CALENDAR_ANCHOR.day,
+        CALENDAR_ANCHOR.weekday(),
+    )
+)
+_MIN_TD_MINUTES = -999_999_999 * 24 * 60
+_MAX_TD_MINUTES = 999_999_999 * 24 * 60 + 24 * 60 - 1
+_SAFE_I64_LIMIT = (1 << 62) - 1
 
 
 def get_play_time(date: datetime.datetime) -> datetime.timedelta:
@@ -43,6 +60,19 @@ def get_play_time(date: datetime.datetime) -> datetime.timedelta:
     datetime.timedelta -- 游戏日历上的绝对时长；
         不在游戏日历上的时间（被时钟跳过的非季月、季月的31日）按下一个季月的1日0时算
     """
+    if _CALENDAR is not None:
+        days, seconds, microseconds = _CALENDAR.to_play_parts(
+            date.year,
+            date.month,
+            date.day,
+            date.hour,
+            date.minute,
+            date.second,
+            date.microsecond,
+        )
+        return datetime.timedelta(
+            days=days, seconds=seconds, microseconds=microseconds
+        )
     season_month = get_season_month(date.month)
     day_index = (
         date.year * YEAR_DAY
@@ -91,6 +121,12 @@ class GameTime(datetime.datetime):
         Return arguments:
         GameTime -- 对应的游戏时间
         """
+        if _CALENDAR is not None:
+            return cls(
+                *_CALENDAR.from_play_parts(
+                    play_time.days, play_time.seconds, play_time.microseconds
+                )
+            )
         year, day_index = divmod(play_time.days, YEAR_DAY)
         season_index, day_index = divmod(day_index, SEASON_DAY)
         hour, second = divmod(play_time.seconds, 3600)
@@ -158,6 +194,10 @@ class GameTime(datetime.datetime):
         Return arguments:
         int -- 星期0~6（0为周一）
         """
+        if _CALENDAR is not None:
+            return int(
+                _CALENDAR.weekday_from_parts(self.year, self.month, self.day)
+            )
         return get_anchor_date(self).weekday()
 
 
@@ -195,7 +235,21 @@ def minutes(dt: datetime.datetime) -> int:
     Return arguments:
     int -- 游戏日历上的分钟数
     """
-    return int(get_play_time(dt) / datetime.timedelta(minutes=1))
+    if _CALENDAR is not None:
+        return int(
+            _CALENDAR.to_minutes(
+                dt.year,
+                dt.month,
+                dt.day,
+                dt.hour,
+                dt.minute,
+                dt.second,
+                dt.microsecond,
+            )
+        )
+    td = get_play_time(dt)
+    one_min = datetime.timedelta(minutes=1)
+    return td // one_min if td.days >= 0 else -((-td) // one_min)
 
 
 def at(m: int) -> datetime.datetime:
@@ -206,6 +260,13 @@ def at(m: int) -> datetime.datetime:
     Return arguments:
     datetime.datetime -- 那一分钟的游戏时间（GameTime）
     """
+    if (
+        _CALENDAR is not None
+        and isinstance(m, int)
+        and not isinstance(m, bool)
+        and _MIN_TD_MINUTES <= m <= _MAX_TD_MINUTES
+    ):
+        return GameTime(*_CALENDAR.minutes_to_date(m))
     return GameTime.from_play_time(datetime.timedelta(minutes=m))
 
 
@@ -217,6 +278,13 @@ def next_midnight(m: int) -> int:
     Return arguments:
     int -- m 之后（不含 m）最近的 0 点
     """
+    if (
+        _CALENDAR is not None
+        and isinstance(m, int)
+        and not isinstance(m, bool)
+        and -_SAFE_I64_LIMIT <= m <= _SAFE_I64_LIMIT
+    ):
+        return int(_CALENDAR.next_midnight(m))
     return (m // MINUTES_PER_DAY + 1) * MINUTES_PER_DAY
 
 
@@ -228,6 +296,13 @@ def day(m: int) -> int:
     Return arguments:
     int -- 游戏日序号
     """
+    if (
+        _CALENDAR is not None
+        and isinstance(m, int)
+        and not isinstance(m, bool)
+        and -_SAFE_I64_LIMIT <= m <= _SAFE_I64_LIMIT
+    ):
+        return int(_CALENDAR.day_index(m))
     return m // MINUTES_PER_DAY
 
 
@@ -239,6 +314,13 @@ def get_season_month(month: int) -> int:
     Return arguments:
     int -- 归并后的四季月份（3/6/9/12）
     """
+    if (
+        _CALENDAR is not None
+        and isinstance(month, int)
+        and not isinstance(month, bool)
+        and 1 <= month <= 12
+    ):
+        return int(_CALENDAR.season_month(month))
     if month in {1, 2}:
         return 3
     if month in {4, 5}:

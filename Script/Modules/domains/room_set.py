@@ -11,6 +11,9 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, state as kernel_state
+from Script.Kernel._native import load_native
+
+_rust = load_native()
 
 type RoomSet = Mapping[str, int]
 type RoomMap = Mapping[str, RoomSet]
@@ -114,26 +117,51 @@ def remove_occupant(occ: RoomSet, cid: int) -> RoomSet:
     )
 
 
+def _collapse_location_transitions_py(
+    transitions: Iterable[tuple[int, str | None, str | None]],
+) -> list[tuple[str, list[int], list[int]]]:
+    """纯 Python 回退：将一批角色房间迁移折叠为按房间排序的移除与加入列表"""
+    ops: dict[str, dict[int, bool]] = {}
+    for cid, old_room, new_room in transitions:
+        if old_room == new_room:
+            if new_room is not None:
+                ops.setdefault(new_room, {})[cid] = True
+            continue
+        if old_room is not None:
+            ops.setdefault(old_room, {})[cid] = False
+        if new_room is not None:
+            ops.setdefault(new_room, {})[cid] = True
+    collapsed: list[tuple[str, list[int], list[int]]] = []
+    for room in sorted(ops):
+        to_remove: list[int] = []
+        to_add: list[int] = []
+        for cid, is_add in sorted(ops[room].items()):
+            if is_add:
+                to_add.append(cid)
+            else:
+                to_remove.append(cid)
+        collapsed.append((room, to_remove, to_add))
+    return collapsed
+
+
 def apply_room_delta(
     base_map: RoomMap,
     transitions: Iterable[tuple[int, str | None, str | None]],
 ) -> dict[str, RoomSet]:
     """按单步角色迁移差量以 O(k log K) 仅更新受影响房间的持久化成员集合"""
+    collapsed = (
+        _rust.collapse_location_transitions(transitions)
+        if _rust is not None
+        else _collapse_location_transitions_py(transitions)
+    )
     room_occ: dict[str, RoomSet] = {}
-    for cid, old_room, new_room in transitions:
-        if old_room == new_room:
-            if new_room is not None:
-                occ = room_occ.get(
-                    new_room, base_map.get(new_room, EMPTY_ROOM_SET)
-                )
-                updated = add_occupant(occ, cid)
-                if updated is not occ:
-                    room_occ[new_room] = updated
-            continue
-        if old_room is not None:
-            occ = room_occ.get(old_room, base_map.get(old_room, EMPTY_ROOM_SET))
-            room_occ[old_room] = remove_occupant(occ, cid)
-        if new_room is not None:
-            occ = room_occ.get(new_room, base_map.get(new_room, EMPTY_ROOM_SET))
-            room_occ[new_room] = add_occupant(occ, cid)
+    for room, to_remove, to_add in collapsed:
+        base_occ = base_map.get(room, EMPTY_ROOM_SET)
+        occ = base_occ
+        for cid in to_remove:
+            occ = remove_occupant(occ, cid)
+        for cid in to_add:
+            occ = add_occupant(occ, cid)
+        if occ is not base_occ:
+            room_occ[room] = occ
     return room_occ

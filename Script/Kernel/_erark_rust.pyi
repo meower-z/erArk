@@ -428,6 +428,60 @@ class RustFormulaExpr:
         formula_cache: dict[str, int | Fraction] | None = None,
     ) -> Fraction: ...
 
+class RustCyclicCalendar:
+    """Rust 可配置 N 季月 × D 日循环日历运算引擎。"""
+
+    def __init__(
+        self,
+        season_months: Iterable[int],
+        days_per_season: int,
+        anchor_year: int,
+        anchor_month: int,
+        anchor_day: int,
+        anchor_weekday: int,
+    ) -> None: ...
+    def season_month(self, month: int) -> int: ...
+    def to_play_parts(
+        self,
+        year: int,
+        month: int,
+        day: int,
+        hour: int,
+        minute: int,
+        second: int,
+        microsecond: int,
+    ) -> tuple[int, int, int]: ...
+    def from_play_parts(
+        self, days: int, seconds: int, microseconds: int
+    ) -> tuple[int, int, int, int, int, int, int]: ...
+    def minutes_to_date(
+        self, total_minutes: int
+    ) -> tuple[int, int, int, int, int]: ...
+    def to_minutes(
+        self,
+        year: int,
+        month: int,
+        day: int,
+        hour: int,
+        minute: int,
+        second: int,
+        microsecond: int,
+    ) -> int: ...
+    def weekday_from_parts(self, year: int, month: int, day: int) -> int: ...
+    @staticmethod
+    def day_index(total_minutes: int) -> int: ...
+    @staticmethod
+    def next_midnight(total_minutes: int) -> int: ...
+
+def dijkstra_shortest_paths(
+    graph: dict[str, dict[str, int]], start: str
+) -> list[tuple[str, int | None, list[str], list[int]]]: ...
+def hierarchical_next_hop(
+    from_path: str, to_path: str, sep: str = "/"
+) -> tuple[str | None, int, int]: ...
+def collapse_location_transitions(
+    transitions: Iterable[tuple[int, str | None, str | None]],
+) -> list[tuple[str, list[int], list[int]]]: ...
 def apply_map_updates(
     current: Any,
     updates: Mapping[str, Any],
