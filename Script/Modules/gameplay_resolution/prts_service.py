@@ -15,6 +15,7 @@ from types import FunctionType
 from Script.Config import game_config, normal_config
 from Script.Core import get_text
 from Script.Modules.domains import identity
+from Script.Modules.save_load import settings
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -168,7 +169,7 @@ def version_options(adv_id: int) -> list[VersionOption]:
 
 def choose_version(adv_id: int, version_id: int) -> None:
     """
-    在内存系统设置中写入指定角色选用的文本版本编号，传入 0 表示不使用任何口上版本。
+    写入指定角色选用的文本版本编号并立即写盘，传入 0 表示不使用任何口上版本。
     Keyword arguments:
     adv_id -- int，角色剧情编号
     version_id -- int，目标文本版本编号（0 表示不使用版本）
@@ -176,3 +177,4 @@ def choose_version(adv_id: int, version_id: int) -> None:
     None -- 无返回值
     """
     normal_config.system_setting.character_text_version[adv_id] = version_id
+    settings.save()

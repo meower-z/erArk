@@ -212,12 +212,13 @@ def cook_mode(make_food_type: int) -> int:
 
 def set_cook_mode(make_food_type: int, mode: int) -> None:
     """
-    将指定制作入口的烹饪模式写入系统设置。
+    将指定制作入口的烹饪模式写入系统设置并写盘。
     Keyword arguments:
     make_food_type -- int，制作入口类型（0做饭、1泡咖啡、2调酒）
     mode -- int，要保存的烹饪模式（0标准、1精细）
     """
     normal_config.system_setting.makefood_cook_mode[make_food_type] = mode
+    settings.save()
 
 
 def check_cook_mode(make_food_type: int) -> None:
@@ -350,12 +351,13 @@ def start_count(make_food_type: int, limit: int) -> int:
 
 def remember_count(make_food_type: int, count: int) -> None:
     """
-    将指定制作入口本次确认的制作份数写入系统设置。
+    将指定制作入口本次确认的制作份数写入系统设置并写盘。
     Keyword arguments:
     make_food_type -- int，制作入口类型（0做饭、1泡咖啡、2调酒）
     count -- int，本次确认制作的份数
     """
     normal_config.system_setting.makefood_make_count[make_food_type] = count
+    settings.save()
 
 
 def confirm_plan(
