@@ -6,7 +6,7 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
-from typing import Any, cast
+from typing import cast
 
 from immutables import Map
 
@@ -445,12 +445,10 @@ def same_fast(a: object, b: object) -> bool:
         return False
     if ta in _ATOMS:
         return bool(a == b)
-    if ta is tuple:
-        a_t: Any = a
-        b_t: Any = b
-        if len(a_t) != len(b_t) or len(a_t) > 4:
+    if ta is tuple and isinstance(a, tuple) and isinstance(b, tuple):
+        if len(a) != len(b) or len(a) > 4:
             return False
-        for x, y in zip(a_t, b_t, strict=True):
+        for x, y in zip(a, b, strict=True):
             if x is y:
                 continue
             tx = type(x)
@@ -458,11 +456,6 @@ def same_fast(a: object, b: object) -> bool:
                 return False
         return True
     return False
-
-
-def frozen(value: core.JSON) -> core.JSON:
-    """将工作集写入值冻结为不可变表示，直接复用内核冻结校验与归一化语义"""
-    return kernel_state.frozen(value)
 
 
 def same(a: object, b: object) -> bool:

@@ -335,10 +335,18 @@ class KernelStateFreezeTest(KernelTestCase):
         self.assertIs(type(cleaned_pair), tuple)
         self.assertEqual(cleaned_pair, (1, 2))
 
-        self.assertTrue(working_values.same_fast((1, "a", 2), (1, "a", 2)))
-        self.assertFalse(working_values.same_fast((1, "a"), (True, "a")))
+        self.assertTrue(
+            working_values.same_fast(tuple([1, "a", 2]), tuple([1, "a", 2]))
+        )
         self.assertFalse(
-            working_values.same_fast((1, 2, 3, 4, 5), (1, 2, 3, 4, 5))
+            working_values.same_fast(tuple([1, "a"]), tuple([True, "a"]))
+        )
+        self.assertFalse(
+            working_values.same_fast(
+                tuple([1, 2, 3, 4, 5]), tuple([1, 2, 3, 4, 5])
+            )
         )
         self.assertFalse(working_values.same_fast(pair_cls(1, 2), (1, 2)))
-        self.assertFalse(working_values.same_fast((verified,), (verified,)))
+        self.assertTrue(working_values.same_fast((verified,), (verified,)))
+        other_map = kernel_state.frozen_data({"a": 1, "b": "ok"})
+        self.assertFalse(working_values.same_fast((verified,), (other_map,)))

@@ -66,7 +66,6 @@ class WorkingReadPathTest(KernelTestCase):
         )
         base = core.with_value(off_populated, None, self.plain, "global_val")
 
-        # 空 pending：在编、离场命中/缺失、全局与默认回退
         with working.based_on(base):
             self.assertEqual(working.get("1", self.plain), "active")
             self.assertEqual(working.get("1", self.count), 0)
@@ -75,7 +74,6 @@ class WorkingReadPathTest(KernelTestCase):
             self.assertEqual(working.get(None, self.plain), "global_val")
             self.assertEqual(working.get(None, self.count), 0)
 
-            # 非空 pending：命中缓冲、未命中回退到底表、显式 game 绕过缓冲
             working.put("1", self.plain, "buffered")
             working.put("2", self.plain, None)
             self.assertEqual(working.get("1", self.plain), "buffered")
@@ -84,12 +82,11 @@ class WorkingReadPathTest(KernelTestCase):
             self.assertEqual(working.get("2", self.plain, base), "parked")
             self.assertEqual(working.get(None, self.plain), "global_val")
 
-        # 空离场 Map 与缺离场键均回退默认值
         self.assertEqual(working.get("2", self.count, off_empty), 0)
         self.assertEqual(working.get("2", self.count, game(0, {"1": 9})), 0)
 
-        # mock.patch.dict(working._keys) 增改恢复时默认值表保持同步
         temp_key = self.toy.name("temp_default")
+        extra_key = self.toy.name("extra_default")
         with mock.patch.dict(working._keys):
             working.register(temp_key, 42)
             self.assertEqual(working.get("1", temp_key, base), 42)
@@ -97,6 +94,18 @@ class WorkingReadPathTest(KernelTestCase):
                 working._keys[temp_key], default=99
             )
             self.assertEqual(working.get("1", temp_key, base), 99)
+            working._keys.setdefault(
+                extra_key, replace(working._keys[temp_key], default=77)
+            )
+            self.assertEqual(working.get("1", extra_key, base), 77)
+            working._keys |= {
+                extra_key: replace(working._keys[temp_key], default=88)
+            }
+            self.assertEqual(working.get("1", extra_key, base), 88)
+            popped_key, _ = working._keys.popitem()
+            self.assertEqual(popped_key, extra_key)
+            with self.assertRaises(KeyError):
+                working.get("1", extra_key, base)
         with self.assertRaises(KeyError):
             working.get("1", temp_key, base)
 
@@ -118,7 +127,6 @@ class WorkingReadPathTest(KernelTestCase):
             Map({"2": Map({self.plain: "p"})}),
         )
 
-        # 显式传入 TrackedGameState 与隐式经 read_state() 读取记录相同读槽
         for implicit in (False, True):
             with self.subTest(implicit=implicit):
                 reads: set[read_track.Slot] = set()
@@ -137,7 +145,6 @@ class WorkingReadPathTest(KernelTestCase):
                 self.assertEqual(val, "a")
                 self.assertEqual(reads, {("e", "1"), ("c", "1", self.plain)})
 
-        # 全局标量与全局 Map 子表
         reads_g: set[read_track.Slot] = set()
         tracked_g = cast(
             core.GameState,
@@ -152,7 +159,6 @@ class WorkingReadPathTest(KernelTestCase):
             {("g", self.count), ("gp", map_key), ("gs", map_key, "sub")},
         )
 
-        # 离场三种形态（缺键、空 Map、非空 Map）
         for label, st, expected_val, expected_slots in (
             (
                 "absent",
@@ -193,7 +199,6 @@ class WorkingReadPathTest(KernelTestCase):
                 )
                 self.assertEqual(reads_o, expected_slots)
 
-        # 端到端触发器仅在订阅角色键变动时唤醒，无关角色写入不触发重评
         evals: list[str] = []
         fired: list[str] = []
 

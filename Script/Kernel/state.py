@@ -228,8 +228,7 @@ def frozen(value: JSON) -> JSON:
         raw_list: Any = value
         return tuple(frozen(item) for item in raw_list)
     if isinstance(value, Mapping):
-        other_map: Any = value
-        return frozen_data(other_map)
+        return frozen_data(value)
     if isinstance(value, tuple | list):
         return tuple(frozen(item) for item in value)
     if isinstance(value, Enum):
@@ -423,9 +422,8 @@ def apply_map_updates(
 ) -> tuple[StateData, tuple[str, ...], bool]:
     """以 O(k log M) 对持久化映射做一层子键局部更新，返回 (新映射, 改动子键, 是否变更)"""
     was_map = type(current) is Map
-    if was_map or isinstance(current, Mapping):
-        raw_cur: Any = current
-        base = frozen_data(raw_cur)
+    if isinstance(current, Mapping):
+        base = frozen_data(current)
     else:
         base = EMPTY_DATA
     if not updates:

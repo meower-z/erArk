@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any
+from typing import cast
 
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution.derived_registry import (
@@ -93,8 +93,7 @@ def fold_all(key: str, old: core.JSON, ops: Sequence[core.JSON]) -> core.JSON:
         raise RuntimeError(f"{key} has no fold")
     value = old
     for op in ops:
-        op_pair: Any = op
-        name, operand = op_pair
+        name, operand = cast(tuple[str, core.JSON], op)
         current = spec.default if value is None else value
         folded = spec.fold(current, name, operand)
         if folded is not current:

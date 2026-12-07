@@ -8,8 +8,6 @@
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Protocol, cast
 
-from immutables import Map
-
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution.working_values import (
     carried_roster_ops,
@@ -25,14 +23,8 @@ def stored_offstage(
     offstage: Any = game.data.get(offstage_key)
     if not offstage:
         return None
-    if type(offstage) is not Map and not isinstance(offstage, Mapping):
-        return None
     entry = offstage.get(who)
-    if entry is None:
-        return None
-    if type(entry) is Map or isinstance(entry, Mapping):
-        return entry.get(key)
-    return None
+    return None if entry is None else entry.get(key)
 
 
 def entry_changed(
@@ -81,6 +73,18 @@ class KeyTable[K: "KeySpec"](dict[str, K]):
         self._defaults.pop(key, None)
         return super().pop(key, *args)
 
+    def popitem(self) -> tuple[str, K]:
+        key, spec = super().popitem()
+        self._defaults.pop(key, None)
+        return key, spec
+
+    def setdefault(self, key: str, default: Any = None) -> Any:
+        if key not in self:
+            super().__setitem__(key, default)
+            self._defaults[key] = default.default
+            return default
+        return self[key]
+
     def clear(self) -> None:
         super().clear()
         self._defaults.clear()
@@ -90,6 +94,13 @@ class KeyTable[K: "KeySpec"](dict[str, K]):
         self._defaults.clear()
         for key, spec in self.items():
             self._defaults[key] = spec.default
+
+    def __ior__(self, other: Any) -> "KeyTable[K]":
+        result = super().__ior__(other)
+        self._defaults.clear()
+        for key, spec in self.items():
+            self._defaults[key] = spec.default
+        return result
 
 
 class PendingEntry(Protocol):
