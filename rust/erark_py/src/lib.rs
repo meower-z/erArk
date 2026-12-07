@@ -1,3 +1,4 @@
+mod runtime_bridge;
 mod state_bridge;
 
 use std::collections::BTreeMap;
@@ -16,6 +17,10 @@ use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 
+use crate::runtime_bridge::{
+    PyActionSchedulerCore, PyEventTableCore, PyHookIndex, PyPluginLifecycleCore,
+    PyTriggerTrackerCore,
+};
 use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
@@ -216,7 +221,7 @@ fn extract_optional_str_key(py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResult<
     Ok(None)
 }
 
-fn py_int_to_intval(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<IntVal> {
+pub(crate) fn py_int_to_intval(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<IntVal> {
     if let Ok(small) = obj.extract::<i64>() {
         return Ok(IntVal::Small(small));
     }
@@ -1142,6 +1147,11 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustCharacter>()?;
     m.add_class::<PyRustGameState>()?;
     m.add_class::<PyRustStateBatch>()?;
+    m.add_class::<PyActionSchedulerCore>()?;
+    m.add_class::<PyHookIndex>()?;
+    m.add_class::<PyTriggerTrackerCore>()?;
+    m.add_class::<PyEventTableCore>()?;
+    m.add_class::<PyPluginLifecycleCore>()?;
     m.add_function(wrap_pyfunction!(apply_map_updates, m)?)?;
     m.add_function(wrap_pyfunction!(diff_map_keys, m)?)?;
     m.add_function(wrap_pyfunction!(backend_info, m)?)?;
