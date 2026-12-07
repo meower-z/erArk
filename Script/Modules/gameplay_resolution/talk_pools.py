@@ -33,7 +33,6 @@ from Script.Modules.gameplay_resolution.talk_pool_decompose import (
     SPECIAL_GROUP_BITS,
     behavior_fingerprint,
     iter_decomposed_behavior_talks,
-    paper_doll_tag_weight as paper_doll_tag_weight,
     register_paper_doll_entries,
     register_talk_tags,
     static_render,

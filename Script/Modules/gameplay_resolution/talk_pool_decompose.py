@@ -232,11 +232,12 @@ def decompose_config_talk(
         if not group.isdisjoint(premises):
             tag_list.append(tag_name)
     tags = frozenset(tag_list)
-    layer = (
-        PriorityLayer.INTERCEPT
-        if "high_999" in premises or fixed >= INTERCEPT_WEIGHT_THRESHOLD
-        else PriorityLayer.NORMAL
+    is_intercept = (
+        fixed >= INTERCEPT_WEIGHT_THRESHOLD
+        if fixed > 0
+        else "high_999" in premises
     )
+    layer = PriorityLayer.INTERCEPT if is_intercept else PriorityLayer.NORMAL
 
     if bad_fixed is not None:
         return DecomposedTalk(

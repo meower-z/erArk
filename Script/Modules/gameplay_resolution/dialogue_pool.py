@@ -96,17 +96,17 @@ class DialoguePool[S, R]:
 
     @property
     def tag_registry(self) -> TagRegistry[S]:
-        """返回本口上池使用的标签权重注册表。"""
+        """返回本池绑定的标签权重注册表（由 DialogueRegistry 创建的池共享同一实例）。"""
         return self._tag_registry
 
     def register_tag(
         self, tag: str, weight: TagWeightFn[S] | float | int
     ) -> None:
-        """向本口上池的标签注册表登记或更新标签倍率。"""
+        """向当前绑定的标签注册表登记或更新标签倍率（共享注册表时影响同表全部池）。"""
         self._tag_registry.register(tag, weight)
 
     def unregister_tag(self, tag: str) -> bool:
-        """从本口上池的标签注册表移除标签并返回是否存在。"""
+        """从当前绑定的标签注册表移除标签（共享注册表时影响同表全部池）并返回是否存在。"""
         return self._tag_registry.unregister(tag)
 
     @property

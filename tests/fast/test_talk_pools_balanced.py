@@ -116,6 +116,23 @@ class TalkPoolsBalancedTest(FastTestCase):
             )
             self.assertAlmostEqual(ex_hits / 4000, 10.0 / 11.0, delta=0.025)
 
+        rows_override = (
+            talk_rows.row(
+                bid,
+                "降权覆写",
+                premise="high_999&sys_0&CVP_A1_Weight|0_E_10",
+                cid="low_ov",
+            ),
+            talk_rows.row(bid, "普通", premise="high_1&sys_0", cid="norm_g"),
+        )
+        with talk_rows.only(*rows_override):
+            rng = random.Random(13)
+            seen = {
+                talk_pools.sample_talk(0, bid, {}, rng=rng)[1]
+                for _ in range(200)
+            }
+            self.assertEqual(seen, {"low_ov", "norm_g"})
+
     def test_single_exclusive_capped_at_half_and_rich_exclusive_unpenalized(
         self,
     ) -> None:
