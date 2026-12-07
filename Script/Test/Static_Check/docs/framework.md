@@ -46,10 +46,10 @@ if normal_config.system_setting.base_setting.get(14, 0):
 
 读开关必须用 `.get` 带默认值 0，不能用裸下标。旧存档的设置补齐只在键数量变化时逐键补，存在键数相同而键集合不同的存档，对这类存档裸下标可能抛 `KeyError`。
 
-- Tk：`Script/UI/Panel/in_scene_panel.py` 主场景 `askfor_all(ask_list)` 之前调用 `run_turn_check()`；返回 `True` 时用 `io_init.era_print(..., "warning")` 提示玩家提交日志。
+- Tk：`Script/UI/Panel/in_scene_panel.py` 主场景 `askfor_all(ask_list)` 之前按需调用 `run_turn_check()`；返回 `True` 时用 `io_init.era_print(..., "warning")` 提示玩家提交日志。
 - 读档：`Script/Core/save_handle.py` 的 `input_load_save` 末尾，存档已写入 cache 之后调用 `run_load_repair()`。
 
-回合检查在每次主场景面板准备等待输入前执行，包括纯 UI 重绘造成的重复迭代；检查级去重保证日志和提示不随之增长。完整迁移后的 354 角色真实存档上，一次 `run_all_checks()` 约 160ms；60 角色约 20ms。若检查集增长，应把共享配置查表移到角色循环外，而不是降低挂钩频率。
+回合检查只在进入主场景（初次进入、从其他面板返回、读档后）或执行实际游戏行动（时间推进、玩家指令、角色自定义指令等，含时停与 0 分钟指令）后等待输入前执行，纯 UI 重绘（切换交互对象头像或姓名、展开/收起面板栏、切换指令分类过滤、翻页场景角色列表）跳过本次检查；检查级去重保证日志和提示不随之增长。完整迁移后的 354 角色真实存档上，一次 `run_all_checks()` 约 160ms；60 角色约 20ms。若检查集增长，应把共享配置查表移到角色循环外。
 
 检查与修复同开同关。门面在两个入口各做三道就绪守卫：cache 未初始化、角色表为空、玩家（id 0）不在角色表里，任一条成立就直接跳过。
 
