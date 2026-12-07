@@ -18,6 +18,7 @@ from Script.Kernel.read_track import (
     _collect_writes,
     begin_rule_writes,
     end_rule_writes,
+    unwrap_game,
 )
 from Script.Kernel.state import (
     GameState,
@@ -207,6 +208,23 @@ class CommitHookTable:
         if len(matched) == 1:
             return (self._loaded[next(iter(matched))],)
         return tuple(self._loaded[idx] for idx in sorted(matched))
+
+    def sync_snapshot(
+        self,
+        before: GameState,
+        after: GameState,
+        changed_slots: set[Slot],
+        roster_touched: set[str],
+    ) -> GameState:
+        """统一快照提交入口：解包前后状态并按改动槽与名册增量执行已载入的派生维护钩子"""
+        synced, _, _ = transition_snapshot(
+            self,
+            unwrap_game(before),
+            unwrap_game(after),
+            changed_slots,
+            roster_touched,
+        )
+        return synced
 
 
 def build_delta(
