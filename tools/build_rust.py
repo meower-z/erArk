@@ -1,7 +1,7 @@
 """
 构建 Rust PyO3 原生扩展并将产物安装到 Script/Kernel/
 ==================================================
-通过 cargo 编译 rust/erark_py（默认 release 模式，支持 --debug 与 --locked），
+通过 cargo 编译根目录工作区中的 rust/erark_py（默认 release 模式，支持 --debug 与 --locked），
 未设置 CARGO_TARGET_DIR 时自动指向系统临时目录，避免在工作树内生成 target/。
 """
 
@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 """ 仓库根目录路径 """
-MANIFEST = ROOT / "rust" / "Cargo.toml"
+MANIFEST = ROOT / "Cargo.toml"
 """ Rust 工作区清单路径 """
 DEST_DIR = ROOT / "Script" / "Kernel"
 """ 编译产物安装目录 """

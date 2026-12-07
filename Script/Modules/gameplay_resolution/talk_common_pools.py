@@ -20,8 +20,8 @@ from Script.Design import handle_premise
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution.dialogue_pool import (
     AttrEq,
+    Condition,
     DialoguePool,
-    Gate,
     Pred,
     WeightFn,
 )
@@ -157,10 +157,10 @@ def _deferred_bad_fixed_weight(raw_value: str) -> WeightFn[CommonTalkSnapshot]:
 
 def decompose_talk_common_row(
     type_id: str, premises: Iterable[str]
-) -> tuple[list[Gate], WeightFn[CommonTalkSnapshot] | float]:
+) -> tuple[list[Condition], WeightFn[CommonTalkSnapshot] | float]:
     """将通用口上行按 weight_all_to_1_flag=True 语义拆解为门控列表与常权或共享权重函数。"""
     prem_set = frozenset(premises)
-    gates: list[Gate] = []
+    gates: list[Condition] = []
     if "action" in type_id and not any("unconscious" in p for p in prem_set):
         gates.append(AttrEq("need_unconscious_premise", False))
     if "self_now_gag" not in prem_set:

@@ -1,0 +1,10 @@
+id = "graph"
+version = "0.1.0"
+display_name = "图算法"
+description = "提供通用图论数据结构与图算法服务（当前含有向非负权图单源最短路径与前驱路由），不绑定具体场景或地图数据"
+
+[rust]
+crate = "graph"
+
+[python]
+package = "plugins.graph"

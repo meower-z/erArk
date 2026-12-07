@@ -1,8 +1,8 @@
 """
-通用声明式门控自适应筛选引擎单元测试（test_gate_filter）
+通用声明式条件自适应筛选引擎单元测试（test_gate_filter）
 ======================================================
-独立验证 GateFilter 的领域无关门控原语、NaN 与不可哈希等值语义、
-快速容器与自定义子类包含语义、叶节点与聚类阈值上下一致性、重复门控组合并、
+独立验证 ConditionFilter 的领域无关条件原语、NaN 与不可哈希等值语义、
+快速容器与自定义子类包含语义、叶节点与聚类阈值上下一致性、重复条件组合并、
 单次查询属性/谓词记忆化与剪枝零求值以及与暴力参照实现的全量等价性。
 """
 
@@ -12,11 +12,11 @@ from dataclasses import dataclass
 import random
 from typing import Any
 
-from Script.Modules.gameplay_resolution.gate_filter import (
+from plugins.condition_filter import (
     AttrContains,
     AttrEq,
-    Gate,
-    GateFilter,
+    Condition,
+    ConditionFilter,
     Pred,
 )
 from tests.fast.base import FastTestCase
@@ -100,7 +100,7 @@ class _MultiEqUnhashable:
 
 
 def _brute_match[S, T](
-    items: list[tuple[tuple[Gate, ...], T]],
+    items: list[tuple[tuple[Condition, ...], T]],
     snap: S,
     pred_eval: Any,
 ) -> list[T]:
@@ -126,18 +126,18 @@ def _brute_match[S, T](
 
 
 class GateFilterUnitTest(FastTestCase):
-    """验证 GateFilter 作为通用门控引擎的正确性、边界语义与剪枝特性。"""
+    """验证 ConditionFilter 作为通用条件筛选引擎的正确性、边界语义与剪枝特性。"""
 
     def test_empty_and_ungated_filters(self) -> None:
-        """空索引返回空列表且不访问快照，无门控条目无条件命中。"""
-        empty: GateFilter[_RulePayload] = GateFilter.build(())
+        """空索引返回空列表且不访问快照，无条件条目无条件命中。"""
+        empty: ConditionFilter[_RulePayload] = ConditionFilter.build(())
         self.assertEqual(len(empty), 0)
         self.assertFalse(empty)
         self.assertEqual(empty.match(object()), [])
 
         p1 = _RulePayload("always_1", 1)
         p2 = _RulePayload("always_2", 2)
-        gf = GateFilter.build([((), p1), (frozenset(), p2)])
+        gf = ConditionFilter.build([((), p1), (frozenset(), p2)])
         self.assertEqual(len(gf), 2)
         self.assertTrue(gf)
         self.assertEqual(gf.match(object()), [p1, p2])
@@ -148,7 +148,7 @@ class GateFilterUnitTest(FastTestCase):
         r_in = _RulePayload("in", 2)
         r_pred = _RulePayload("pred", 3)
         r_all = _RulePayload("all", 4)
-        gf = GateFilter.build(
+        gf = ConditionFilter.build(
             [
                 ((AttrEq("zone", "B"),), r_eq),
                 ((AttrContains("flags", "vip"),), r_in),
@@ -176,12 +176,12 @@ class GateFilterUnitTest(FastTestCase):
             {r_eq, r_in},
         )
 
-        no_eval_gf = GateFilter.build([((Pred("need_eval"),), "hit")])
+        no_eval_gf = ConditionFilter.build([((Pred("need_eval"),), "hit")])
         with self.assertRaises(TypeError):
             no_eval_gf.match(_PlainState())
 
     def test_duplicate_gate_sets_grouped_and_evaluated_once(self) -> None:
-        """相同门控集合的多条载荷自动归并，保留插入序且单次查询仅求值一次。"""
+        """相同条件集合的多条载荷自动归并，保留插入序且单次查询仅求值一次。"""
         calls: list[str] = []
 
         def eval_pred(_s: _PlainState, name: str) -> bool:
@@ -190,7 +190,7 @@ class GateFilterUnitTest(FastTestCase):
 
         gates = (AttrEq("code", 7), Pred("shared"))
         payloads = [_RulePayload(f"r{i}", i) for i in range(25)]
-        gf = GateFilter.build([(gates, p) for p in payloads])
+        gf = ConditionFilter.build([(gates, p) for p in payloads])
         self.assertEqual(len(gf), 25)
 
         matched = gf.match(_PlainState(code=7), eval_pred)
@@ -202,18 +202,18 @@ class GateFilterUnitTest(FastTestCase):
         nan = float("nan")
         for extra in (0, 25):
             with self.subTest(case="nan", extra=extra):
-                items: list[tuple[tuple[Gate, ...], str]] = [
+                items: list[tuple[tuple[Condition, ...], str]] = [
                     ((AttrEq("code", nan),), "nan_hit")
                 ]
                 items.extend(
                     ((AttrEq("code", i),), f"v{i}") for i in range(extra)
                 )
-                gf = GateFilter.build(items)
+                gf = ConditionFilter.build(items)
                 self.assertEqual(gf.match(_PlainState(code=nan)), [])
 
         for total in (10, 30):
             with self.subTest(case="unhashable", total=total):
-                gf = GateFilter.build(
+                gf = ConditionFilter.build(
                     [((AttrEq("code", i),), i) for i in range(total)]
                 )
                 hits = gf.match(_PlainState(code=_MultiEqUnhashable({2, 8})))
@@ -223,7 +223,7 @@ class GateFilterUnitTest(FastTestCase):
         """验证 set/frozenset/dict/tuple/list 含重复或不可哈希项及自定义子类的包含语义。"""
         for extra in (0, 25):
             with self.subTest(extra=extra):
-                items: list[tuple[tuple[Gate, ...], str]] = [
+                items: list[tuple[tuple[Condition, ...], str]] = [
                     ((AttrContains("items", "A"),), "hit_a"),
                     ((AttrContains("items", "B"),), "hit_b"),
                 ]
@@ -231,7 +231,7 @@ class GateFilterUnitTest(FastTestCase):
                     ((AttrContains("items", f"K_{i}"),), f"k_{i}")
                     for i in range(extra)
                 )
-                gf = GateFilter.build(items)
+                gf = ConditionFilter.build(items)
 
                 for box in (
                     {"A"},
@@ -267,7 +267,7 @@ class GateFilterUnitTest(FastTestCase):
                     log.append(name)
                     return True
 
-                gf = GateFilter.build(
+                gf = ConditionFilter.build(
                     [
                         (
                             (
@@ -291,7 +291,7 @@ class GateFilterUnitTest(FastTestCase):
             pred_calls_common.append(name)
             return name != "gate_off"
 
-        gf_pred = GateFilter.build(
+        gf_pred = ConditionFilter.build(
             [((Pred("gate_off"), Pred(f"leaf_{i}")), i) for i in range(40)]
         )
         self.assertEqual(gf_pred.match(_PlainState(), eval_common), [])
@@ -307,8 +307,8 @@ class GateFilterUnitTest(FastTestCase):
             eval_count += 1
             return name == "ok"
 
-        gf_a = GateFilter.build([((AttrEq("zone", "Z"), Pred("ok")), "a")])
-        gf_b = GateFilter.build(
+        gf_a = ConditionFilter.build([((AttrEq("zone", "Z"), Pred("ok")), "a")])
+        gf_b = ConditionFilter.build(
             [
                 (
                     (
@@ -343,7 +343,7 @@ class GateFilterUnitTest(FastTestCase):
         self.assertEqual(eval_count, 1)
 
     def test_randomized_parity_with_brute_force_oracle(self) -> None:
-        """随机多门控组合在叶节点与多层聚类规模下与线性参照实现完全等价且确定。"""
+        """随机多条件组合在叶节点与多层聚类规模下与线性参照实现完全等价且确定。"""
         rng = random.Random(202612)
         zones = ("Z0", "Z1", "Z2", "Z3")
         phases = (0, 1, 2)
@@ -352,9 +352,9 @@ class GateFilterUnitTest(FastTestCase):
 
         for count in (12, 48, 120):
             with self.subTest(count=count):
-                items: list[tuple[tuple[Gate, ...], _RulePayload]] = []
+                items: list[tuple[tuple[Condition, ...], _RulePayload]] = []
                 for idx in range(count):
-                    gates: list[Gate] = []
+                    gates: list[Condition] = []
                     if rng.random() < 0.7:
                         gates.append(AttrEq("zone", rng.choice(zones)))
                     if rng.random() < 0.5:
@@ -369,10 +369,10 @@ class GateFilterUnitTest(FastTestCase):
                         gates.append(Pred(rng.choice(pred_pool)))
                     items.append((tuple(gates), _RulePayload(f"id_{idx}", idx)))
 
-                gf1 = GateFilter.build(items)
+                gf1 = ConditionFilter.build(items)
                 shuffled = list(items)
                 rng.shuffle(shuffled)
-                gf2 = GateFilter.build(shuffled)
+                gf2 = ConditionFilter.build(shuffled)
 
                 for _ in range(30):
                     pmap = {p: rng.random() < 0.5 for p in pred_pool}

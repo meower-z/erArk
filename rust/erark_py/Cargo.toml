@@ -9,10 +9,10 @@ crate-type = ["cdylib"]
 test = false
 
 [dependencies]
-erark_calendar = { path = "../erark_calendar" }
+condition_filter = { path = "../../plugins/condition_filter" }
 erark_core = { path = "../erark_core" }
-erark_expr = { path = "../erark_expr" }
-erark_gate = { path = "../erark_gate" }
-erark_map = { path = "../erark_map" }
+graph = { path = "../../plugins/graph" }
 num-bigint = "0.4"
+pure_expr = { path = "../../plugins/pure_expr" }
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }
+seasonal_calendar = { path = "../../plugins/seasonal_calendar" }

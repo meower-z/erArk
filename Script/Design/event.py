@@ -19,13 +19,13 @@ from Script.Modules.domains import (
     scene_state,
 )
 from Script.Modules.gameplay_resolution import narrative_hooks
-from Script.Modules.gameplay_resolution.gate_filter import (
+from Script.Protocol.narrative_payloads import StoryPayload, Text
+from plugins.condition_filter import (
     AttrContains,
     AttrEq,
-    Gate,
-    GateFilter,
+    Condition,
+    ConditionFilter,
 )
-from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 _handle_premise = None
 """ handle_premise 模块的延迟导入缓存（规避循环导入，同时消除每次事件判定重复导入的开销） """
@@ -35,7 +35,7 @@ _TRIG_NOT_IN = 2
 _TRIG_TODAY_IN = 4
 _TRIG_TODAY_NOT_IN = 8
 
-_EVENT_PREMISE_GATES: dict[str, Gate] = {
+_EVENT_PREMISE_GATES: dict[str, Condition] = {
     "sys_0": AttrEq("is_player", True),
     "sys_1": AttrEq("is_player", False),
     "option_son": AttrEq("allow_option_son", True),
@@ -73,7 +73,7 @@ class _EventEntry:
 
 
 class _EventSnapshot:
-    """单次事件筛选查询的惰性属性快照，配合 GateFilter 的 attr_cache 按需计算并缓存。"""
+    """单次事件筛选查询的惰性属性快照，配合 ConditionFilter 的 attr_cache 按需计算并缓存。"""
 
     __slots__ = (
         "character_id",
@@ -105,7 +105,7 @@ class _EventSnapshot:
         return self._flags
 
     def __getattr__(self, name: str) -> Any:
-        """动态提供 flag_/bool_ 标记门控属性，由 GateFilter 的 attr_cache 缓存。"""
+        """动态提供 flag_/bool_ 标记门控属性，由 ConditionFilter 的 attr_cache 缓存。"""
         if name.startswith("flag_"):
             return int(self._get_flags().get(name[5:], 0))
         if name.startswith("bool_"):
@@ -207,16 +207,16 @@ class _EventSnapshot:
 
 
 _event_index: dict[
-    str, tuple[object, int, object, int, GateFilter[_EventEntry]]
+    str, tuple[object, int, object, int, ConditionFilter[_EventEntry]]
 ] = {}
-""" 事件预筛索引缓存：behavior_id -> (事件id列表引用, 长度, 配置表引用, 长度, GateFilter) """
+""" 事件预筛索引缓存：behavior_id -> (事件id列表引用, 长度, 配置表引用, 长度, ConditionFilter) """
 
 
 def _build_event_gates(
     event_config: game_type.Event,
-) -> tuple[list[Gate], int, int]:
+) -> tuple[list[Condition], int, int]:
     """为单条事件配置抽取全部保证必要的声明式门控及专属性分桶信息。"""
-    gates: list[Gate] = []
+    gates: list[Condition] = []
     premise = event_config.premise
     if event_config.type == 1:
         gates.append(AttrEq("event_before_instrust_flag", False))
@@ -247,8 +247,8 @@ def _build_event_gates(
     return gates, bucket, event_adv_id
 
 
-def _get_event_index(behavior_id: str) -> GateFilter[_EventEntry]:
-    """获取指定行为的事件 GateFilter 预筛索引（惰性构建并缓存，底层配置变更时自动重建）。"""
+def _get_event_index(behavior_id: str) -> ConditionFilter[_EventEntry]:
+    """获取指定行为的事件 ConditionFilter 预筛索引（惰性构建并缓存，底层配置变更时自动重建）。"""
     event_ids = game_config.config_event_status_data.get(behavior_id, ())
     config_table = game_config.config_event
     cached = _event_index.get(behavior_id)
@@ -261,7 +261,7 @@ def _get_event_index(behavior_id: str) -> GateFilter[_EventEntry]:
     ):
         return cached[4]
 
-    items: list[tuple[list[Gate], _EventEntry]] = []
+    items: list[tuple[list[Condition], _EventEntry]] = []
     for idx, event_id in enumerate(event_ids):
         event_config = config_table[event_id]
         gates, bucket, event_adv_id = _build_event_gates(event_config)
@@ -294,15 +294,15 @@ def _get_event_index(behavior_id: str) -> GateFilter[_EventEntry]:
         )
         items.append((gates, entry))
 
-    gate_filter = GateFilter.build(items)
+    cond_filter = ConditionFilter.build(items)
     _event_index[behavior_id] = (
         event_ids,
         len(event_ids),
         config_table,
         len(config_table),
-        gate_filter,
+        cond_filter,
     )
-    return gate_filter
+    return cond_filter
 
 
 @dataclass(frozen=True, slots=True)

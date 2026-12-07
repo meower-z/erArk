@@ -1,0 +1,11 @@
+id = "pure_expr"
+version = "0.1.0"
+display_name = "纯表达式"
+description = "提供纯只读、无副作用、确定性的表达式树与求值服务（布尔逻辑与精确有理数运算），并可静态提取条件供 condition_filter 复用"
+dependencies = ["condition_filter"]
+
+[rust]
+crate = "pure_expr"
+
+[python]
+package = "plugins.pure_expr"
