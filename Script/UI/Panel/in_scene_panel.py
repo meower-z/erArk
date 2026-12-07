@@ -28,7 +28,9 @@ from Script.Design import (
 )
 from Script.Config import game_config, normal_config
 from Script.Modules.domains import activity, modes
-import logging, time
+from Script.Modules.save_load import settings
+import logging
+import time
 from Script.Modules.domains import identity
 
 _: FunctionType = get_text._
@@ -409,3 +411,4 @@ class InScenePanel:
             normal_config.system_setting.scene_panel_show[index] = (
                 not normal_config.system_setting.scene_panel_show[index]
             )
+        settings.save()

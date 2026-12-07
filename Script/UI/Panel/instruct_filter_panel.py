@@ -4,6 +4,7 @@ from types import FunctionType
 from Script.Core import get_text, flow_handle, constant, py_cmd
 from Script.UI.Moudle import draw, panel, view
 from Script.Config import normal_config
+from Script.Modules.save_load import settings
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -139,6 +140,7 @@ class HandleFilterButtonList:
         normal_config.system_setting.instruct_index_filter[self.index] = (
             not normal_config.system_setting.instruct_index_filter[self.index]
         )
+        settings.save()
 
     def draw(self) -> None:
         """绘制对象"""

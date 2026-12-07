@@ -12,7 +12,7 @@
 from pathlib import Path
 from unittest import mock
 
-from Script.Config import config_def, game_config
+from Script.Config import config_def, game_config, normal_config
 from Script.Core import constant, flow_handle, get_text
 from Script.Modules.domains import inventory
 from Script.System.Cooking_System import cooking
@@ -245,11 +245,15 @@ class PanelViewStateTest(RecipeCase):
             ("makefood_filter_type", [0, 1]),
             ("makefood_filter_difficulty", 0),
             ("makefood_filter_time", -1),
-            ("makefood_sort_type", 2),
-            ("makefood_sort_order", 1),
             ("now_panel_id", constant.Panel.MAKE_FOOD),
         ):
             self.enterContext(mock.patch.object(view, name, value))
+        setting = normal_config.system_setting
+        for name, value in (
+            ("makefood_sort_type", 2),
+            ("makefood_sort_order", 1),
+        ):
+            self.enterContext(mock.patch.object(setting, name, value))
 
     def expected(self, cids: list[int]) -> list[tuple[str, str, int, int, int]]:
         """按菜谱编号列表生成补齐至 50 项的面板按钮预期行列表。"""
@@ -274,7 +278,7 @@ class PanelViewStateTest(RecipeCase):
         self.assertEqual(panel.handle_panel.text_list, self.expected([]))
         view.makefood_filter_type.clear()
         view.makefood_filter_difficulty = -1
-        view.makefood_sort_type = 1
+        normal_config.system_setting.makefood_sort_type = 1
         panel.change_panel(_("零食"))
         self.assertEqual(panel.handle_panel.text_list, self.expected([4, 3]))
         view.makefood_filter_time = 2

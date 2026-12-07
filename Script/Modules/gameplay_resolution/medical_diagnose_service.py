@@ -12,6 +12,7 @@ from Script.Config import game_config, normal_config
 from Script.Core import get_text
 from Script.Modules.domains import abilities, activity, identity
 from Script.Modules.domains import medical_patient
+from Script.Modules.save_load import settings
 from Script.System.Medical_System import medical_constant
 
 _: FunctionType = get_text._
@@ -332,6 +333,7 @@ def next_hint(player: identity.Identity | None) -> str | None:
     position = allowed.index(value)
     setting = normal_config.system_setting.base_setting
     setting[HINT_SETTING_ID] = allowed[(position + 1) % len(allowed)]
+    settings.save()
     return None
 
 

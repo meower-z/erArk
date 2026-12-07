@@ -3,7 +3,7 @@ save_load 的全局设置
 ====================
 系统设置（System_Setting，不含本存档的难度与生殖方式）与文本生成 AI 设置（Ai_Setting）都是全局的，
 存在游戏根目录的 settings.json，不随存档。
-玩家面板持久选择（指令过滤、场景子面板开关、做饭模式与份数、干员位置移动方式）是 System_Setting 的字段。
+面板持久选择（指令过滤、场景开关、做饭模式/份数/排序、怀孕排序、干员移动方式）属 System_Setting。
 文本生成 AI 设置在有非默认改动或文件已有 "ai_setting" 段时写入 settings.json 的 "ai_setting" 键。
 未改动的默认 AI 设置（含读档补齐的 0 值选项）不写入文件。
 其中的 API 密钥随 AI 设置写进 settings.json，不进入存档。
@@ -18,7 +18,7 @@ kernel.Reset 的输出钩子在每次换 GameState（读档、新游戏、改时
 若 Reset 未换掉内核状态，它调用 drop_pending_ai 丢弃暂存的 AI 设置。
 当 settings.json 已有 "ai_setting" 段、玩家改过 AI 设置，或已收下含非默认值的存档 AI 设置时，
 后续读档不覆盖全局 AI 设置。
-本模块不注册退出钩子。没在设置面板里改的设置，到下一次存档或换 GameState 时写进文件。
+本模块不注册退出钩子。面板里改过的全局偏好立即写盘，其余改动到存档或换 GameState 时写入。
 本模块不登记行动、事件或规则。
 """
 
@@ -47,6 +47,9 @@ _INT_KEYED = (
 _SCALARS = (
     "line_before_main_update",
     "all_npc_position_panel_move_type",
+    "makefood_sort_type",
+    "makefood_sort_order",
+    "pregnancy_panel_sort_type",
 )
 """ System_Setting 里直接按原值读写到 JSON 的标量字段名 """
 PREFERENCES = (
@@ -57,6 +60,9 @@ PREFERENCES = (
     "makefood_cook_mode",
     "makefood_make_count",
     "all_npc_position_panel_move_type",
+    "makefood_sort_type",
+    "makefood_sort_order",
+    "pregnancy_panel_sort_type",
 )
 """ 玩家的面板选择：旧版本的游戏把它们存在存档里，读这样的存档时 adopt 收下一次 """
 _AI_INT_KEYED = ("ai_chat_setting", "send_data_flags")

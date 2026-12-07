@@ -137,14 +137,14 @@ class MakeFoodPanelTest(FastTestCase):
             ("makefood_filter_type", []),
             ("makefood_filter_difficulty", -1),
             ("makefood_filter_time", -1),
-            ("makefood_sort_type", 0),
-            ("makefood_sort_order", 0),
             ("now_panel_id", constant.Panel.MAKE_FOOD),
         ):
             self.enterContext(mock.patch.object(view, name, value))
         setting = normal_config.system_setting
         for name in ("makefood_cook_mode", "makefood_make_count"):
             self.enterContext(mock.patch.object(setting, name, {}))
+        for name in ("makefood_sort_type", "makefood_sort_order"):
+            self.enterContext(mock.patch.object(setting, name, 0))
         self.clicks = Clicks(self)
         """ 驱动面板按钮交互并记录页面的 Clicks 辅助对象。 """
         bind = self.clicks.bind
@@ -229,7 +229,10 @@ class MakeFoodPanelTest(FastTestCase):
             ],
         )
         self.assertEqual(
-            (view.makefood_filter_difficulty, view.makefood_sort_type),
+            (
+                view.makefood_filter_difficulty,
+                normal_config.system_setting.makefood_sort_type,
+            ),
             (-1, 0),
         )
         self.assertEqual(view.now_panel_id, constant.Panel.IN_SCENE)

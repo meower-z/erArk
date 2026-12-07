@@ -17,6 +17,7 @@ from Script.Modules.domains import activity, history
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import diy_instruct_service
 from Script.Modules.gameplay_resolution import instruct_filter
+from Script.Modules.save_load import settings
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -270,6 +271,7 @@ class SeeInstructPanel:
                 normal_config.system_setting.instruct_sex_type_filter[
                     constant.SexInstructSubType.ARTS
                 ] = normal_config.system_setting.instruct_type_filter[now_type]
+        settings.save()
 
     def handle_instruct(self, instruct_id_or_cid: str) -> None:
         """
