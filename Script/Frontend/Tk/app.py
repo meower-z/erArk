@@ -7,6 +7,7 @@ from typing import Literal
 from Script.Config import normal_config
 from Script.Core import perf_hook
 from Script.Frontend.Tk import image_cache, warmup
+from Script.Frontend.Tk.diagnostic_overlay import DiagnosticOverlay
 from Script.Frontend.Tk.gate import InputGate
 from Script.Frontend.Tk.history import InputHistory
 from Script.Frontend.Tk.pager import Pager
@@ -44,6 +45,9 @@ class TkFrontend:
         self.init_config: FrontendInitConfig = self.window.config
         """主窗口按实际屏幕分辨率算出的前端初始配置。"""
         self._tooltip = Tooltip(
+            self.window.textbox, normal.font, self.init_config.font_size
+        )
+        self._overlay = DiagnosticOverlay(
             self.window.textbox, normal.font, self.init_config.font_size
         )
         self.renderer = Renderer(self.window, self._tooltip, self._press)
@@ -143,8 +147,15 @@ class TkFrontend:
     def _teardown(self) -> None:
         self._port.detach(self._epoch)
         self._tooltip.hide()
+        self._overlay.destroy()
         self.renderer.close()
         self.window.root.destroy()
+
+    def _drain_diagnostics(self) -> int:
+        notices = self._port.drain_diagnostics(self._epoch, DRAIN_BATCH)
+        for notice in notices:
+            self._overlay.show(notice)
+        return len(notices)
 
     def _pump(self) -> None:
         if self._closed:
@@ -156,6 +167,7 @@ class TkFrontend:
         start = time.perf_counter() if perf else 0.0
         count = 0
         self.pager.tick()
+        count += self._drain_diagnostics()
         while not self._closed and (room := self.pager.room()) > 0:
             events = self._port.drain(self._epoch, min(DRAIN_BATCH, room))
             if not events:
@@ -199,6 +211,8 @@ class TkFrontend:
         perf_hook.clear_mark("flow.screen_first_msg")
 
     def _left_click(self, event: Event) -> None:
+        if self._overlay.owns(event.widget):
+            return
         window = self.window
         if event.widget is window.scrollbar:
             return
@@ -217,6 +231,8 @@ class TkFrontend:
         self.pager.proceed()
 
     def _right_click(self, event: Event) -> None:
+        if self._overlay.owns(event.widget):
+            return
         self.window.follow()
         self.pager.skip()
 

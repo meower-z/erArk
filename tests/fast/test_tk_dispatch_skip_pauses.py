@@ -26,6 +26,7 @@ def frontend(attachment=None):
     front._port = NS(submit=lambda response: front.sent.append(response) or True)
     front._attachment, front.init_config = attachment, NS(font_size=12)
     noop = lambda *args: None
+    front._overlay = NS(show=noop, destroy=noop, owns=lambda w: False)
     root = NS(after_idle=lambda f, *a: front.idle.append((f, a)), after=noop, bind=noop, mainloop=noop)
     text = NS(mark_set=noop, mark_gravity=noop, winfo_viewable=lambda: 0, compare=lambda *a: True)
     text.get, text.dump = lambda *a: "", lambda *a, **k: []

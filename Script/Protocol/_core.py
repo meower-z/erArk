@@ -43,6 +43,7 @@ from Script.Protocol.messages import (
     UiResponse,
 )
 from Script.Protocol._projection import Projection
+from Script.Protocol import diagnostic_events as diag
 from Script.Protocol.narrative_events import _merged
 from Script.Protocol.ports import UiPort
 
@@ -117,6 +118,10 @@ class PortCore(UiPort):
 
     @abstractmethod
     def _deliver(self, event: BackendEvent) -> None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def _deliver_oob(self, notice: diag.DiagnosticNotice) -> None:
         raise NotImplementedError
 
     @abstractmethod
@@ -315,6 +320,25 @@ class PortCore(UiPort):
                 allow_empty,
             )
             return self._ask(request, SubmitText)
+
+    @override
+    def emit_diagnostic(
+        self,
+        level: diag.DiagnosticLevel,
+        summary: str,
+        *,
+        detail: str = "",
+        source: str = "",
+        count: int = 1,
+    ) -> None:
+        draft = diag.prepare_diagnostic(level, summary, detail, source, count)
+        with self._cond:
+            if self._phase is not Phase.OPEN or self._exit is not None:
+                return
+            notice = dataclasses.replace(
+                draft, session_id=self._session_id, seq=self._next_seq()
+            )
+            self._deliver_oob(notice)
 
     @override
     def finish(self, reason: ExitReason, save_slot: str | None = None) -> None:
