@@ -3,7 +3,7 @@
 内核测试的玩具插件
 ==================
 每个 Toy 是一个新的模块，它登记的钩子、行动、事件与规则都记在这个模块名下，只有 core.load 载入它时才生效。
-KernelTestCase 每个测试换上空的事件表，游戏登记的事件不参与玩具世界的扫描。
+KernelTestCase 每个测试通过 core.load(()) 清空已载入插件，游戏登记的事件不参与玩具世界的扫描。
 """
 
 import itertools
@@ -11,7 +11,6 @@ import sys
 from collections.abc import Callable, Iterable, Mapping
 from types import ModuleType
 from typing import Any
-from unittest import mock
 
 from immutables import Map
 
@@ -128,6 +127,14 @@ class Toy:
         )
         return lambda fn: dec(self.own(fn))
 
+    def on_load(self, fn: core.LifecycleCallback) -> core.LifecycleCallback:
+        """登记这个插件的载入生命周期回调"""
+        return core.on_load(self.own(fn))
+
+    def on_unload(self, fn: core.LifecycleCallback) -> core.LifecycleCallback:
+        """登记这个插件的卸载生命周期回调"""
+        return core.on_unload(self.own(fn))
+
 
 def game(
     clock: int,
@@ -157,12 +164,12 @@ def game(
 
 
 class KernelTestCase(FastTestCase):
-    """内核测试的基类：每个测试只扫描它自己登记的事件"""
+    """内核测试的基类：每个测试只载入它自己声明的玩具插件"""
 
     def setUp(self) -> None:
-        """复原小世界，换上空的事件表"""
+        """复原小世界，卸载全部游戏插件"""
         super().setUp()
-        self.enterContext(mock.patch.object(core, "_events", []))
+        core.load(())
 
     def start(self, state: core.GameState, *toys: Toy) -> None:
         """
