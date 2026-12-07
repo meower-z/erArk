@@ -16,6 +16,7 @@ from Script.Frontend.Tk.spans import (
     TooltipSpan,
     parse_index,
 )
+from Script.Frontend.Tk.tag_batch import clear_button_tags
 from Script.Frontend.Tk.tooltip import Tooltip
 from Script.Frontend.Tk.window import PANEL_START, UNREAD, Window
 from Script.Protocol import (
@@ -221,22 +222,27 @@ class Renderer:
             _timed("gui.clear_screen_delete", start)
 
     def clear_buttons(self, command_ids: tuple[str, ...] | None) -> None:
-        """移除指定按钮的共享与样式标签并恢复 `standard` 样式。参数：command_ids (tuple[str, ...] | None)；返回：None。"""
+        """移除指定按钮的共享与样式标签并恢复文本按钮的 `standard` 样式。参数：command_ids (tuple[str, ...] | None)；返回：None。"""
         start = time.perf_counter()
+        hovered = self._hovered_button
+        if hovered is not None and (
+            command_ids is None or hovered in command_ids
+        ):
+            self._hovered_button = None
+            self._tooltip.hide()
         spans = (
             self._spans.pop_all_buttons()
             if command_ids is None
             else self._spans.remove_buttons(command_ids)
         )
-        tb = self._textbox
-        for span in spans:
-            first, last = self._spans.tk_range(span)
-            for tag in (BUTTON_TAG, *span.normal_tags, *span.hover_tags):
-                tb.tag_remove(tag, first, last)
-            tb.tag_add("standard", first, last)
-            if self._hovered_button == span.command_id:
-                self._hovered_button = None
-                self._tooltip.hide()
+        clear_button_tags(
+            self._textbox,
+            spans,
+            self._spans.tk_range,
+            BUTTON_TAG,
+            command_ids is None,
+            hovered,
+        )
         if perf_hook.enabled:
             _timed("gui.clear_cmd", start)
             perf_hook.hook_count("gui.clear_cmd_tags", len(spans))
