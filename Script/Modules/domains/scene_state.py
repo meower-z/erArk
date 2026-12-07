@@ -32,15 +32,6 @@ BY_ROOM = "scene.by_room"
 
 working.register(CLOSED, kernel_state.EMPTY_DATA)
 
-type _Overlay = tuple[
-    object,
-    core.GameState | None,
-    tuple[int, ...],
-    _RoomMap | None,
-    dict[str, _RoomSet],
-]
-_overlay: _Overlay = (None, None, (0, 0), None, {})
-
 
 def _parse_active_cid(who: str) -> int | None:
     if who == "0":
@@ -163,51 +154,9 @@ def _room_set_in_state(path: str, game: core.GameState) -> _RoomSet:
     return cast(_RoomSet, batch.finish())
 
 
-def _buffer_overlay(
-    buf: object,
-    base: core.GameState,
-    revs: tuple[int, ...],
-) -> tuple[_RoomMap | None, dict[str, _RoomSet]]:
-    global _overlay
-    if _overlay[0] is buf and _overlay[1] is base and _overlay[2] == revs:
-        return _overlay[3], _overlay[4]
-    pending_pos = working.pending_values(activity.POSITION)
-    pending_ros = working.pending_roster()
-    base_map = cast(_RoomMap | None, core.index_value(base, BY_ROOM))
-    if base_map is None:
-        overrides = _build_room_dict(None)
-    elif not pending_pos and not pending_ros:
-        overrides = {}
-    else:
-        touched = {
-            cid
-            for who in (*pending_pos, *pending_ros)
-            if isinstance(who, str)
-            and (cid := _parse_active_cid(who)) is not None
-        }
-        overrides = _apply_room_delta(
-            base_map,
-            ((cid, room_of(cid, base), room_of(cid)) for cid in touched),
-        )
-    _overlay = (buf, base, revs, base_map, overrides)
-    return base_map, overrides
-
-
 def _room_set(path: str, game: core.GameState | None = None) -> _RoomSet:
-    if game is not None:
-        return _room_set_in_state(path, game)
-    buf, base, revs = working.revision(
-        activity.POSITION, working.ROSTER_REVISION
-    )
-    if revs == (0, 0):
-        return _room_set_in_state(path, base)
-    base_map, overrides = _buffer_overlay(buf, base, revs)
-    if path in overrides:
-        return overrides[path]
-    return (
-        base_map.get(path, _EMPTY_ROOM_SET)
-        if base_map is not None
-        else _EMPTY_ROOM_SET
+    return _room_set_in_state(
+        path, working.snapshot() if game is None else game
     )
 
 
@@ -284,31 +233,7 @@ def _rooms_in_state(cid: int, game: core.GameState) -> tuple[str, ...]:
 
 def rooms_with(cid: int, game: core.GameState | None = None) -> tuple[str, ...]:
     """汇总正向位置与反向索引 scene.by_room 中包含角色 cid 的全部场景路径，用于核验无残留"""
-    if game is not None:
-        return _rooms_in_state(cid, game)
-    buf, base, revs = working.revision(
-        activity.POSITION, working.ROSTER_REVISION
-    )
-    if revs == (0, 0):
-        return _rooms_in_state(cid, base)
-    found: set[str] = set()
-    fwd = room_of(cid)
-    if fwd is not None:
-        found.add(fwd)
-    cid_key = str(cid)
-    base_map, overrides = _buffer_overlay(buf, base, revs)
-    for room, occ in overrides.items():
-        if cid_key in occ:
-            found.add(room)
-    if base_map is not None:
-        for room, occ in base_map.items():
-            if (
-                room not in overrides
-                and isinstance(occ, Mapping)
-                and cid_key in occ
-            ):
-                found.add(room)
-    return tuple(sorted(found))
+    return _rooms_in_state(cid, working.snapshot() if game is None else game)
 
 
 def _has_location_data(game: core.GameState) -> bool:

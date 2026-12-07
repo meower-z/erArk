@@ -1,17 +1,10 @@
 """
-gameplay_resolution 的工作集：旧的命令式代码经它读写 GameState 里的数据
-=======================================================================
-领域模块用 register 登记自己的键。代码用 get 读，用 put（整值替换）或 change（交给规则的一次操作）写。
-写入记在当前的缓冲区里。同一缓冲区里之后的 get 读得到这些写入，GameState 本身不变。缓冲区有三种：
-- 一步结算中（core.in_settlement）是这一步的缓冲区，kernel.ApplyEffects 的输入钩子 flush 把它换成效果。
-- 玩家选择块里（player_pick.drafting）是选择的缓冲区。finish_pick 交回的写入与打断随定下的行动走，
-  行动开始时 replay 把它们放进那一步的缓冲区。
-- based_on(game) 里是以 game 为底的缓冲区（Reset 的每一步）。调用方把它的 effects() 套到结果上。
-在别处写入或打断报 RuntimeError，干员选行动时也一样。
-角色在 GameState.characters 里时，这个角色的键存在角色数据里；
-不在时，键存在全局键 roster.offstage 里这个角色的一项下。
-角色加入或离开花名册时，flush 把这个角色的数据搬过去，并同步丢弃待离开角色的打断。
-缓冲区换成效果时只对本缓冲区停放、搬动或遗忘的角色用 same 比较新旧值。
+gameplay_resolution 的事务型工作集缓冲区适配器
+==============================================
+领域模块用 register 登记键；命令式代码用 get/put/change 与角色进出操作在缓冲区内暂存写入，
+GameState 本身不变。snapshot() 按脏集增量物化暂态快照并经 core.sync_snapshot 同步所有
+@core.on_commit 派生索引；flush/effects 将缓冲区统一折算为内核效果。
+erArk 历史离场资格/对齐与玩家选择草稿栈已拆至 working_legacy。
 """
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -29,6 +22,8 @@ from Script.Modules.gameplay_resolution.derived_registry import (
 )
 from Script.Modules.gameplay_resolution import (
     working_effects as _we,
+    working_legacy as _wl,
+    working_snapshot as _ws,
     working_values as _wv,
 )
 
@@ -143,9 +138,14 @@ class _Buffer:
     interrupts: dict[str, None] = field(default_factory=dict)
     acting: str | None = None
     revisions: dict[str, int] = field(default_factory=dict)
+    _snap: _ws.SnapshotCache = field(default_factory=_ws.SnapshotCache)
 
     def game(self) -> core.GameState:
         return core.read_state() if self.base is None else self.base
+
+    def snapshot(self) -> core.GameState:
+        """返回叠加本缓冲区暂存写入与名册变更并经内核同步派生索引后的不可变 GameState"""
+        return _ws.snapshot(self, OFFSTAGE, _is_reverted_put)
 
     def has_character(self, who: str) -> bool:
         staged = self.roster_ops.get(who)
@@ -163,6 +163,7 @@ class _Buffer:
             self.revisions[ROSTER_REVISION] = (
                 self.revisions.get(ROSTER_REVISION, 0) + 1
             )
+            self._snap.mark_roster(who)
 
     def read(self, who: str | None, key: str) -> core.JSON:
         pending = self.pending
@@ -190,6 +191,7 @@ class _Buffer:
         hit.value = frozen_new
         hit.written = True
         self.revisions[key] = self.revisions.get(key, 0) + 1
+        self._snap.mark_key((who, key))
 
     def change(
         self, who: str | None, key: str, op: str, operand: core.JSON
@@ -216,6 +218,7 @@ class _Buffer:
         hit.value = _frozen(folded)
         hit.written = True
         self.revisions[key] = self.revisions.get(key, 0) + 1
+        self._snap.mark_key((who, key))
 
     def interrupt(self, who: str) -> None:
         self.interrupts[who] = None
@@ -226,25 +229,18 @@ class _Buffer:
             self.roster_ops,
             self.forgotten,
             lambda key: _keys[key].fold is not None,
-            _entry_changed,
+            lambda key, hit: _we.entry_changed(_defaults, key, hit),
         )
 
     def _check_eligible(self, cid: int) -> None:
-        from Script.Modules.domains import roster
-
         pushed = _reading() is not self
         if pushed:
             _stack.append(self)
         try:
-            roster.require_eligible(cid)
+            _wl.require_eligible(cid)
         finally:
             if pushed:
                 _stack.remove(self)
-
-    def _read_identity(self) -> core.JSON:
-        from Script.Modules.domains import identity
-
-        return self.read(None, identity.KEY)
 
     def effects(self, given: core.Effects = ()) -> core.Effects:
         return _we.build_effects(
@@ -257,7 +253,7 @@ class _Buffer:
             self.interrupts,
             self.acting,
             lambda key: _keys[key],
-            self._read_identity,
+            lambda: _wl.read_identity(self.read),
             self._check_eligible,
         )
 
@@ -297,11 +293,12 @@ def revision(*keys: str) -> tuple[object, core.GameState, tuple[int, ...]]:
     revs = buffer.revisions
     if not revs:
         return (buffer, game, (0,) * len(keys))
-    return (
-        buffer,
-        game,
-        tuple(revs.get(k, 0) for k in keys),
-    )
+    return (buffer, game, tuple(revs.get(k, 0) for k in keys))
+
+
+def snapshot() -> core.GameState:
+    """返回当前读取缓冲区对应的不可变 GameState 快照（洁净时 O(1) 原样返回底层状态）"""
+    return _reading().snapshot()
 
 
 def get(
@@ -423,8 +420,8 @@ def open_pick() -> _Buffer:
     return buffer
 
 
-def _entry_changed(key: str, hit: _we.PendingEntry) -> bool:
-    return _we.entry_changed(_defaults, key, hit)
+def _is_reverted_put(key: str, hit: _we.PendingEntry) -> bool:
+    return _we.is_reverted_absent_put(hit, _keys[key])
 
 
 def has_effective_write(buffer: _Buffer) -> bool:
@@ -493,4 +490,4 @@ def drop_on_reset(game: core.GameState) -> core.GameState:
 
 def reconcile(game: core.GameState) -> core.GameState:
     """Reset 步骤用：把 roster.offstage 里在编角色数据搬入角色数据并丢弃无身份角色数据"""
-    return _wv.reconcile_offstage(game, OFFSTAGE)
+    return _wl.reconcile_offstage(game, OFFSTAGE)

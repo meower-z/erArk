@@ -225,7 +225,7 @@ def carried_entries(
     return tuple(out)
 
 
-def _is_reverted_absent_put(hit: PendingEntry, spec: KeySpec) -> bool:
+def is_reverted_absent_put(hit: PendingEntry, spec: KeySpec) -> bool:
     """判断缺键普通 put 条目是否已写回默认值，无须向离场表或状态发效果"""
     return (
         spec.fold is None
@@ -278,7 +278,7 @@ def build_effects(
             who is not None
             and hit.written
             and who not in game.characters
-            and not _is_reverted_absent_put(hit, lookup_key(key))
+            and not is_reverted_absent_put(hit, lookup_key(key))
             for (who, key), hit in pending.items()
         )
     )
@@ -286,7 +286,7 @@ def build_effects(
         pending_items = tuple(
             (who, key, hit.value)
             for (who, key), hit in pending.items()
-            if hit.written and not _is_reverted_absent_put(hit, lookup_key(key))
+            if hit.written and not is_reverted_absent_put(hit, lookup_key(key))
         )
         rewritten, moved, offstage_change = settle_offstage(
             game,

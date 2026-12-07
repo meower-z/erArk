@@ -5,19 +5,16 @@
 """
 
 from collections.abc import Callable, Mapping
-from dataclasses import replace
 import datetime
 from typing import Any, cast
 
 from Script.Core import game_type
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core
 from Script.Modules.domains import (
     activity,
     dirty_codec,
     h_state_codec,
     identity,
-    roster,
-    scene_state,
     wardrobe,
 )
 from Script.Modules.domains.activity_record import Behavior
@@ -99,99 +96,9 @@ def decode_second_behaviors(raw: core.JSON) -> Mapping[str, int]:
     return activity._second_view(raw)
 
 
-def _overlay_roster_and_pending(
-    base: core.GameState,
-    buf: working._Buffer,
-) -> core.GameState:
-    chars_mut = base.characters.mutate()
-    raw_off = base.data.get(working.OFFSTAGE)
-    off_base = (
-        cast(core.StateData, raw_off)
-        if isinstance(raw_off, Mapping)
-        else kernel_state.EMPTY_DATA
-    )
-    off_batch = kernel_state.MapBatch(off_base)
-    off_dirty = False
-    data_batch = kernel_state.MapBatch(base.data)
-    data_dirty = False
-    forgotten_set = frozenset(buf.forgotten)
-
-    for who, joining in buf.roster_ops.items():
-        if joining:
-            if who not in chars_mut:
-                parked = off_batch.pop(who, None)
-                off_dirty = off_dirty or parked is not None
-                char_data = (
-                    kernel_state.frozen_data(
-                        cast(Mapping[str, core.JSON], parked)
-                    )
-                    if isinstance(parked, Mapping)
-                    else kernel_state.EMPTY_DATA
-                )
-                act = core.Action(
-                    who=who,
-                    action_id="",
-                    action_data=None,
-                    start=base.clock,
-                    duration=0,
-                )
-                chars_mut[who] = core.Character(action=act, data=char_data)
-        else:
-            if who in chars_mut:
-                old_char = chars_mut[who]
-                del chars_mut[who]
-                if who not in forgotten_set:
-                    off_batch[who] = old_char.data
-                    off_dirty = True
-
-    for (who, key), hit in buf.pending.items():
-        if not hit.written:
-            continue
-        if who is None:
-            data_batch[key] = hit.value
-            data_dirty = True
-            continue
-        if who in chars_mut:
-            ch = chars_mut[who]
-            chars_mut[who] = replace(
-                ch, data=kernel_state.map_set(ch.data, key, hit.value)
-            )
-        elif who not in forgotten_set:
-            existing = off_batch.get(who)
-            base_rec = (
-                cast(Mapping[str, core.JSON], existing)
-                if isinstance(existing, Mapping)
-                else kernel_state.EMPTY_DATA
-            )
-            off_batch[who] = kernel_state.map_set(base_rec, key, hit.value)
-            off_dirty = True
-
-    for who in forgotten_set:
-        if off_batch.pop(who, None) is not None:
-            off_dirty = True
-
-    if off_dirty:
-        data_batch[working.OFFSTAGE] = off_batch.finish()
-        data_dirty = True
-
-    new_chars = chars_mut.finish()
-    new_data = data_batch.finish() if data_dirty else base.data
-    updated = replace(base, characters=new_chars, data=new_data)
-    if buf.roster_ops:
-        updated = roster.rebuild_state(updated)
-    pos_dirty = activity.POSITION in buf.revisions or bool(buf.roster_ops)
-    if pos_dirty:
-        updated = scene_state.rebuild_state(updated)
-    return updated
-
-
 def materialize_live_game() -> core.GameState:
     """
     仅供旧版无参同步入口使用：将当前 working 缓冲区（若有未提交写入）物化为纯 GameState 快照。
     缓冲区无未提交写入时 O(1) 直接返回底层不可变 GameState。
     """
-    buf = working._reading()
-    base = buf.game()
-    if not buf.pending and not buf.roster_ops and not buf.forgotten:
-        return base
-    return _overlay_roster_and_pending(base, buf)
+    return working.snapshot()
