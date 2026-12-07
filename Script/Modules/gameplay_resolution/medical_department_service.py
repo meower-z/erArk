@@ -10,8 +10,12 @@ from types import FunctionType
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Modules.domains import identity, medical, medical_patient
-from Script.System.Medical_System import medical_constant, medical_core
-from Script.System.Medical_System import medical_service
+from Script.System.Medical_System import (
+    medical_constant,
+    medical_core,
+    medical_dispenser,
+    medical_service,
+)
 
 _: FunctionType = get_text._
 """ 翻译函数 """
@@ -147,32 +151,45 @@ def detail_state_text() -> str:
 
 def overview_cache_text() -> str:
     """
-    生成经营概览页的药品扣除缓存文本，缓存为空时附带无记录提示。
+    生成经营概览页的药品调剂柜余量文本，空余量时附带无已开封提示。
     Return arguments:
-    str -- 按资源编号升序排列的药品扣除缓存文本
+    str -- 按资源编号升序排列的药品调剂柜余量文本
     """
-    text = _("药品扣除缓存：\n")
-    accumulator = medical.state().accumulator
-    if not accumulator:
-        return text + _("  暂无扣除记录\n")
-    for resource_id, progress in sorted(accumulator.items()):
+    text = _("药品调剂柜余量：\n")
+    opened = medical_dispenser.normalize_opened_milli(
+        medical.state().opened_milli
+    )
+    nonzero = [
+        (resource_id, milli)
+        for resource_id, milli in sorted(opened.items())
+        if milli > 0
+    ]
+    if not nonzero:
+        return text + _("  暂无已开封余量\n")
+    for resource_id, milli in nonzero:
         text += _("  {0}({1})：{2:.2f}\n").format(
-            resource_name(resource_id), resource_id, float(progress)
+            resource_name(resource_id),
+            resource_id,
+            medical_dispenser.from_milli(milli),
         )
     return text
 
 
 def detail_cache_text() -> str:
     """
-    生成医疗明细页的药品扣除缓存文本，缓存为空时仅输出标题行。
+    生成医疗明细页的药品调剂柜余量文本，无非零余量时仅输出标题行。
     Return arguments:
-    str -- 按资源编号升序排列的药品扣除缓存文本
+    str -- 按资源编号升序排列的药品调剂柜余量文本
     """
-    text = _("药品扣除缓存：\n")
-    for resource_id, progress in sorted(medical.state().accumulator.items()):
-        text += (
-            f"  {resource_name(resource_id)}({resource_id})：{progress:.2f}\n"
-        )
+    text = _("药品调剂柜余量：\n")
+    opened = medical_dispenser.normalize_opened_milli(
+        medical.state().opened_milli
+    )
+    for resource_id, milli in sorted(opened.items()):
+        if milli <= 0:
+            continue
+        units = medical_dispenser.from_milli(milli)
+        text += f"  {resource_name(resource_id)}({resource_id})：{units:.2f}\n"
     return text
 
 

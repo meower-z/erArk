@@ -99,8 +99,8 @@ def _format_medicine_consumption_details(
             shortage = medical_constant.MedicalDailyCounters._coerce_float(
                 info.get("shortage", 0)
             )
-            remain = medical_constant.MedicalDailyCounters._coerce_int(
-                info.get("remain", 0)
+            remain = medical_constant.MedicalDailyCounters._coerce_float(
+                info.get("remain", 0.0)
             )
             detail_map[safe_id] = {
                 "consumed": consumed,
@@ -183,25 +183,8 @@ def _format_medical_report_entry(
     medicine_consumption_map = _normalize_consumption_map(
         stage_stats.get("medicine_consumed", {})
     )
-
-    # 合并日常消耗与药品累计器中的剩余需求，确保展示的消耗量覆盖全部待扣资源
-    accumulator_map: dict[int, float] = {}
-    accumulator_source = medical.state().accumulator
-    if isinstance(accumulator_source, Mapping):
-        for resource_id, pending_units in accumulator_source.items():
-            try:
-                normalized_id = int(resource_id)
-                accumulator_map[normalized_id] = float(pending_units or 0.0)
-            except (TypeError, ValueError):
-                continue
-
-    combined_consumption_map: dict[int, float] = dict(medicine_consumption_map)
-    for resource_id, pending_units in accumulator_map.items():
-        combined_consumption_map[resource_id] = float(
-            combined_consumption_map.get(resource_id, 0.0) + pending_units
-        )
     medicine_consumed_total = sum(
-        float(amount) for amount in combined_consumption_map.values()
+        float(amount) for amount in medicine_consumption_map.values()
     )
     hospitalized_today = int(stats.get("hospitalized_today", 0) or 0)
     discharged_today = int(stats.get("discharged_today", 0) or 0)
@@ -260,39 +243,18 @@ def _format_medical_report_entry(
     inventory_detail_raw = entry.get("inventory_detail") or entry.get(
         "inventory"
     )
-    adjusted_inventory_detail: dict[int, dict[str, float]] | None = None
+    frozen_inventory_detail: dict[int, Mapping[str, object]] | None = None
     if isinstance(inventory_detail_raw, Mapping):
-        adjusted_inventory_detail = {}
+        frozen_inventory_detail = {}
         for resource_id, detail in inventory_detail_raw.items():
             try:
                 normalized_id = int(resource_id)
             except (TypeError, ValueError):
                 continue
-            detail_map = dict(detail) if isinstance(detail, Mapping) else {}
-            if accumulator_map:
-                extra_units = accumulator_map.get(normalized_id, 0.0)
-                if extra_units:
-                    consumed_units = (
-                        medical_constant.MedicalDailyCounters._coerce_float(
-                            detail_map.get("consumed", 0.0)
-                        )
-                    )
-                    detail_map["consumed"] = consumed_units + extra_units
-            adjusted_inventory_detail[normalized_id] = detail_map
-        if accumulator_map:
-            for resource_id, pending_units in accumulator_map.items():
-                adjusted_inventory_detail.setdefault(
-                    resource_id,
-                    {
-                        "consumed": pending_units,
-                        "shortage": 0.0,
-                        "remain": 0,
-                    },
-                )
-    else:
-        adjusted_inventory_detail = None
+            if isinstance(detail, Mapping):
+                frozen_inventory_detail[normalized_id] = dict(detail)
     medicine_detail_lines = _format_medicine_consumption_details(
-        combined_consumption_map, adjusted_inventory_detail
+        medicine_consumption_map, frozen_inventory_detail
     )
     if medicine_detail_lines:
         lines.extend(medicine_detail_lines)

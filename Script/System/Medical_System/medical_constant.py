@@ -391,29 +391,25 @@ class MedicalDailyCounters:
             None
         """
 
-        # --- 将外部输入转换为标准化的资源消耗映射 ---
         mapping = self._coerce_consumption_mapping(delta)
         if not mapping:
             return
-
-        # --- 检查是否全部为零增量，若是则无需进一步处理 ---
-        if all(self._coerce_int(amount) == 0 for amount in mapping.values()):
+        if not any(
+            abs(self._coerce_float(amount)) > FLOAT_EPSILON
+            for amount in mapping.values()
+        ):
             return
-
-        # --- 确保当前统计字段具备合法的字典结构 ---
         if not isinstance(self.medicine_consumed, dict):
             self.medicine_consumed = build_medicine_consumption_template()
-
-        # --- 累加每个资源 ID 的消耗值，并保留未知资源键 ---
         updated: dict[int, float] = dict(self.medicine_consumed)
         for resource_id, amount in mapping.items():
             safe_id = self._coerce_resource_id(resource_id)
             if safe_id is None:
                 continue
             current_total = float(updated.get(safe_id, 0.0) or 0.0)
-            updated[safe_id] = current_total + self._coerce_float(amount)
-
-        # --- 写回最新的药品消耗统计结果 ---
+            updated[safe_id] = round(
+                current_total + self._coerce_float(amount), 3
+            )
         self.medicine_consumed = updated
 
     @classmethod

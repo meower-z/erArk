@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any
 from types import FunctionType
 
@@ -23,6 +22,8 @@ from Script.System.Medical_System import (
     log_system,
     medical_constant,
     medical_core,
+    medical_dispenser,
+    medical_pricing,
 )
 from Script.Modules.domains import warehouse
 
@@ -70,6 +71,15 @@ get_medical_price_ratio = clinic_patient_management.get_medical_price_ratio
 set_medical_price_ratio = clinic_patient_management.set_medical_price_ratio
 get_new_medical_price_ratio = (
     clinic_patient_management.get_new_medical_price_ratio
+)
+get_medical_price_ratio_percent = (
+    clinic_patient_management.get_medical_price_ratio_percent
+)
+set_medical_price_ratio_percent = (
+    clinic_patient_management.set_medical_price_ratio_percent
+)
+get_new_medical_price_ratio_percent = (
+    clinic_patient_management.get_new_medical_price_ratio_percent
 )
 apply_new_medical_price_ratio = (
     clinic_patient_management.apply_new_medical_price_ratio
@@ -120,17 +130,14 @@ def init_medical_department_data(
         None: 将初始化结果写入医疗域的内核状态，无返回值。
     """
 
-    # 根据重置标记决定是否重新初始化所有运行期缓存字段。
     if reset_runtime:
-        # 全量刷新运行期容器，消除旧局面遗留的引用。
         medical.state().today = {}
         medical.state().hospitalized = {}
         medical.state().surgery_records = []
-        medical.state().accumulator = {
-            resource_id: 0.0
+        medical.state().opened_milli = {
+            resource_id: 0
             for resource_id in medical_constant.ALL_MEDICINE_RESOURCE_IDS
         }
-        # 重置收入、计数器与医生配置。
         medical.state().income_today = 0
         medical.state().income_total = 0
         medical.state().daily_counters = medical_constant.MedicalDailyCounters()
@@ -141,17 +148,23 @@ def init_medical_department_data(
         medical.state().player_patient_id = 0
         medical.state().doctor_specializations = {}
     else:
-        # 如果不重置则确保容器存在，并同步当前玩家诊疗状态。
         medical_core._ensure_runtime_dict()
         medical.state().player_patient_id = int(
             medical.state().player_patient_id or 0
         )
 
-    # 没有收费系数时写入默认值，防止后续计算出现零值。
-    if not medical.state().price_ratio or medical.state().price_ratio <= 0:
-        medical.state().price_ratio = (
-            medical_core._resolve_default_price_ratio()
-        )
+    level_config = medical_core._pick_hospital_level_config(
+        medical_core._get_medical_facility_level()
+    )
+    raw_percent = int(medical.state().price_ratio_percent or 0)
+    medical.state().price_ratio_percent = medical_pricing.clamp_price_percent(
+        (
+            raw_percent
+            if raw_percent > 0
+            else medical_pricing.DEFAULT_PRICE_RATIO_PERCENT
+        ),
+        level_config,
+    )
 
     # 若没有留存的病人数据则刷新今日病人列表。
     patient_table = medical.state().today
@@ -197,9 +210,8 @@ def settle_medical_department(
     counters = medical_core._obtain_daily_counters()
     stats: dict[str, int] = counters.as_dict()
 
-    # 拉取实收收入与收费系数，供结算描述使用。
     income_today = int(medical.state().income_today or 0)
-    price_ratio = float(medical.state().price_ratio or 1.0)
+    price_ratio = get_medical_price_ratio()
 
     # 统计队列中各状态人数，为日志与 UI 提供摘要。
     waiting_states = medical_constant.WAITING_QUEUE_STATE_SET
@@ -237,36 +249,46 @@ def settle_medical_department(
         "surgery_blocked": blocked_surgery_count,
     }
 
-    # 计算药品库存快照，便于日志输出消耗、缺口与库存
     inventory_snapshot: dict[int, dict[str, float]] = {}
     inventory_map = warehouse.stock()
-    accumulator_map = dict(medical.state().accumulator or {})
+    opened_map = medical_dispenser.normalize_opened_milli(
+        medical.state().opened_milli
+    )
     consumption_map = (
         medical_constant.MedicalDailyCounters._coerce_consumption_mapping(
             stats.get("medicine_consumed", {})
         )
     )
+    live_waiting_patients = [
+        patient
+        for patient in patients
+        if patient.state
+        == medical_constant.MedicalPatientState.WAITING_MEDICATION
+    ] + [
+        patient
+        for patient in hospitalized_patients
+        if int(getattr(patient, "missed_medicine_days", 0) or 0) > 0
+    ]
     resource_ids = set(medical_constant.ALL_MEDICINE_RESOURCE_IDS)
     resource_ids.update(consumption_map.keys())
-    resource_ids.update(accumulator_map.keys())
-    # 按资源ID排序输出，确保日志顺序稳定
+    resource_ids.update(opened_map.keys())
+    shortage_map = medical_dispenser.calculate_live_shortages(
+        live_waiting_patients, inventory_map, opened_map, resource_ids
+    )
     for resource_id in sorted(resource_ids):
-        # 今日消耗的药品数量
-        consumed_units = float(consumption_map.get(resource_id, 0.0) or 0.0)
-        # 当前库存剩余药品数量
-        stock_units = float(inventory_map.get(resource_id, 0) or 0)
-        # 今日累计待消耗药品总量
-        pending_total = float(accumulator_map.get(resource_id, 0.0) or 0.0)
-        # 实际需要消耗的药品数量（取整）
-        required_units = int(
-            math.floor(pending_total + medical_constant.FLOAT_EPSILON)
+        consumed_units = round(
+            float(consumption_map.get(resource_id, 0.0) or 0.0), 3
         )
-        # 药品缺口数量（需消耗但库存不足部分）
-        shortage_units = max(0.0, float(required_units) - stock_units)
+        stock_units = int(inventory_map.get(resource_id, 0) or 0)
+        remain_units = round(
+            float(stock_units)
+            + medical_dispenser.from_milli(opened_map.get(resource_id, 0)),
+            3,
+        )
         inventory_snapshot[resource_id] = {
-            "consumed": consumed_units,  # 今日消耗
-            "shortage": shortage_units,  # 缺口
-            "remain": float(stock_units),  # 剩余库存
+            "consumed": consumed_units,
+            "shortage": shortage_map.get(resource_id, 0.0),
+            "remain": remain_units,
         }
 
     # 将结算结果写入医疗经营日志，供 UI 与历史记录查看。

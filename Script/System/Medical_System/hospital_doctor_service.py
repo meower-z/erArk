@@ -13,7 +13,11 @@ from typing import Any
 
 from Script.Config import game_config
 from Script.Design import handle_ability
-from Script.System.Medical_System import medical_constant, medical_core
+from Script.System.Medical_System import (
+    medical_constant,
+    medical_core,
+    medical_pricing,
+)
 from Script.Design import game_time
 from Script.Modules.domains import medical, medical_patient, warehouse, identity
 from Script.Modules.domains import chara_life
@@ -249,11 +253,12 @@ def consume_surgery_resources(
         current_stock = int(inventory.get(resource_id, 0) or 0)
         warehouse.set(resource_id, current_stock - units)
         consumed_total += units
-        patient.medicine_consumed_units[resource_id] = (
-            int(patient.medicine_consumed_units.get(resource_id, 0) or 0)
-            + units
+        patient.medicine_consumed_units[resource_id] = round(
+            float(patient.medicine_consumed_units.get(resource_id, 0.0) or 0.0)
+            + float(units),
+            3,
         )
-        patient.last_consumed_units[resource_id] = units
+        patient.last_consumed_units[resource_id] = float(units)
 
     # 写入统计计数并清除阻塞标记，方便后续正常执行手术。
     if consumed_total:
@@ -294,11 +299,10 @@ def get_surgery_candidate_patient_ids(
             continue
         if getattr(patient, "surgery_blocked", False):
             continue
-        # 检查是否指定了医生
         assigned_doctor = int(
             getattr(patient, "assigned_hospital_doctor_id", 0) or 0
         )
-        if assigned_doctor and assigned_doctor != doctor_character:
+        if assigned_doctor and assigned_doctor != doctor_character.cid:
             continue
 
         # 进行完整的手术前置条件检查
@@ -339,11 +343,11 @@ def conduct_ward_round(
             target_patient, is_hospitalized=True
         )
 
-    # 执行单名病人的巡诊逻辑。
     outcome = medical_service.process_single_hospitalized_patient(
         patient,
         _consume,
         doctor=doctor_character,
+        is_daily_settlement=False,
     )
     outcome["patient"] = patient
 
@@ -403,52 +407,36 @@ def _attempt_surgery_on_patient(
         patient.last_surgery_result = "missing_config"
         return False
 
-    # 计算医生能力带来的倍率，用于后续收益结算。
     doctor_ability_level = int(medical_core.medical_level(doctor.cid) or 0)
-    price_ratio = float(medical.state().price_ratio or 1.0)
-    income_multiplier = medical_core.resolve_price_income_multiplier(
-        price_ratio
+    contract_ratio = medical_pricing.contract_price_ratio(
+        patient, medical_service.get_medical_price_ratio_percent()
     )
     doctor_adjust = float(
         handle_ability.get_ability_adjust(doctor_ability_level)
     )
-
-    # 根据病情配置计算本次手术的收入值。
     base_income = float(severity_config.diagnose_income)
     surgery_income_ratio = float(
         severity_config.hospital_success_income_ratio or 1.0
     )
     surgery_income = (
-        base_income
-        * surgery_income_ratio
-        * doctor_adjust
-        * price_ratio
-        * income_multiplier
+        base_income * surgery_income_ratio * doctor_adjust * contract_ratio
     )
     income_value = int(round(surgery_income))
 
-    # 在成功路径下重置病人手术阻塞标记，并准备更新病情等级。
     severity_before = patient.severity_level
     new_severity = patient.severity_level - 1
     patient.last_surgery_result = "success"
     patient.surgery_blocked = False
     patient.surgery_blocked_resource = None
 
-    # 写入手术收入，零值情况下跳过扣费流程。
     if income_value > 0:
         medical_core._apply_income_to_rhodes(income_value)
 
-    # 记录手术次数，为日报统计提供数据来源。
     medical_core._bump_daily_counter("surgeries_performed", 1)
 
-    # 病情已经低于零时直接触发出院流程并记录手术。
     if new_severity < 0:
         discharge_bonus = int(
-            round(
-                float(severity_config.discharge_bonus)
-                * price_ratio
-                * income_multiplier
-            )
+            round(float(severity_config.discharge_bonus) * contract_ratio)
         )
         medical_service.discharge_patient(patient, bonus_income=discharge_bonus)
         patient.need_surgery = False
