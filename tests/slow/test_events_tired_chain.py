@@ -132,6 +132,7 @@ class EventsTiredChainTest(SlowTestCase):
         无
         """
         from types import ModuleType
+        from unittest import mock
 
         from Script.Core import constant
         from Script.Kernel import core
@@ -173,10 +174,14 @@ class EventsTiredChainTest(SlowTestCase):
         core.event("tests.CycleA", a_holds)(cycle_a)
         core.event("tests.CycleB", b_holds)(cycle_b)
 
-        core.load((*load_order.LOAD_ORDER, cycle_mod))
         try:
-            with self.assertRaises(core.EventCycle):
-                self.instruct(constant.Instruct.WAIT)
+            with mock.patch.object(
+                load_order,
+                "LOAD_ORDER",
+                (*load_order.LOAD_ORDER, cycle_mod),
+            ):
+                with self.assertRaises(core.EventCycle):
+                    self.instruct(constant.Instruct.WAIT)
         finally:
             core.load(load_order.LOAD_ORDER)
 
