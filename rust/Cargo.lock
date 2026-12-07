@@ -36,6 +36,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "erark_expr"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+ "num-rational",
+ "num-traits",
+]
+
+[[package]]
+name = "erark_gate"
+version = "0.1.0"
+
+[[package]]
 name = "erark_macros"
 version = "0.1.0"
 dependencies = [
@@ -49,6 +62,8 @@ name = "erark_py"
 version = "0.1.0"
 dependencies = [
  "erark_core",
+ "erark_expr",
+ "erark_gate",
  "num-bigint",
  "pyo3",
 ]

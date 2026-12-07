@@ -7,6 +7,7 @@ Script.Kernel._erark_rust 原生扩展的类型存根
 """
 
 from collections.abc import (
+    Callable,
     ItemsView,
     Iterable,
     Iterator,
@@ -14,6 +15,7 @@ from collections.abc import (
     Mapping,
     ValuesView,
 )
+from fractions import Fraction
 from typing import Any, Self, overload
 
 ABI_VERSION: tuple[int, int, int]
@@ -369,6 +371,62 @@ class PluginLifecycleCore:
     def set_retained(self) -> None: ...
     def set_target(self) -> None: ...
     def finish_transition(self) -> None: ...
+
+class RustGateFilter:
+    """Rust 零先验选择性递归聚类门控筛选索引。"""
+
+    def __init__(
+        self,
+        specs: Iterable[tuple[int, str, int, tuple[int, str, str, str]]],
+        values: Iterable[Any],
+        items: Iterable[tuple[Iterable[int], int]],
+        payloads: Iterable[Any],
+    ) -> None: ...
+    def __len__(self) -> int: ...
+    def match(
+        self,
+        snapshot: Any,
+        predicate_eval: Callable[[Any, str], bool] | None = None,
+        *,
+        attr_cache: dict[str, Any] | None = None,
+        pred_cache: dict[str, bool] | None = None,
+    ) -> list[Any]: ...
+
+class RustBoolExpr:
+    """Rust 纯只读声明式布尔条件表达式。"""
+
+    @staticmethod
+    def from_spec(spec: tuple[Any, ...]) -> RustBoolExpr: ...
+    def eval(
+        self,
+        snapshot: Any,
+        bool_eval: Callable[[Any, str], bool] | None = None,
+        formula_eval: Callable[[Any, str], int | Fraction] | None = None,
+        attr_cache: dict[str, Any] | None = None,
+        bool_cache: dict[str, bool] | None = None,
+        formula_cache: dict[str, int | Fraction] | None = None,
+    ) -> bool: ...
+    def extract_gates(
+        self,
+    ) -> tuple[
+        tuple[tuple[int, str, Any], ...],
+        tuple[tuple[Any, ...], RustBoolExpr] | None,
+    ]: ...
+
+class RustFormulaExpr:
+    """Rust 纯只读精确有理数公式表达式。"""
+
+    @staticmethod
+    def from_spec(spec: tuple[Any, ...]) -> RustFormulaExpr: ...
+    def eval(
+        self,
+        snapshot: Any,
+        bool_eval: Callable[[Any, str], bool] | None = None,
+        formula_eval: Callable[[Any, str], int | Fraction] | None = None,
+        attr_cache: dict[str, Any] | None = None,
+        bool_cache: dict[str, bool] | None = None,
+        formula_cache: dict[str, int | Fraction] | None = None,
+    ) -> Fraction: ...
 
 def apply_map_updates(
     current: Any,
