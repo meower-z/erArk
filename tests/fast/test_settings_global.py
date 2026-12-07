@@ -64,7 +64,7 @@ class SettingsTestCase(FastTestCase):
         self.enterContext(mock.patch.object(settings, "_live", None))
         self.enterContext(mock.patch.object(settings, "_saved", None))
         self.enterContext(
-            mock.patch.object(settings, "_has_preferences", False)
+            mock.patch.object(settings, "_owned_preferences", set())
         )
         core.load((settings,))
 
@@ -72,7 +72,7 @@ class SettingsTestCase(FastTestCase):
         """像新进程一样：全局对象还没建，normal_config 上是一个空的设置对象"""
         settings._live = None
         settings._saved = None
-        settings._has_preferences = False
+        settings._owned_preferences = set()
         normal_config.system_setting = game_type.System_Setting()
 
 
@@ -138,6 +138,7 @@ class SettingsFileRoundTrip(SettingsTestCase):
         setting.scene_panel_show[1] = False
         setting.makefood_cook_mode[1] = 1
         setting.makefood_make_count[2] = 4
+        setting.all_npc_position_panel_move_type = 2
         settings.save()
         written = vars(setting)
         self.fresh_process()
@@ -210,6 +211,72 @@ class SettingsFileRoundTrip(SettingsTestCase):
         self.assertEqual(
             (setting.instruct_type_filter[1], setting.makefood_make_count[0]),
             (False, 3),
+        )
+
+    def test_partial_preferences_adopt_only_missing_key_once(self) -> None:
+        """
+        已有部分面板选择的 settings.json 缺新加的偏好键时，读档仅收下缺失键一次，不覆盖已有偏好。
+        收下之后（含重启后）再读别的存档，不再改写。
+        """
+        older = {
+            "instruct_type_filter": {"1": False},
+            "instruct_sex_type_filter": {},
+            "instruct_index_filter": {},
+            "scene_panel_show": [False, True, True, True, True],
+            "makefood_cook_mode": {"0": 1, "1": 0, "2": 0},
+            "makefood_make_count": {"0": 3, "1": 1, "2": 1},
+        }
+        with open(self.path, "w", encoding="utf-8") as setting_file:
+            json.dump(older, setting_file)
+        settings.install()
+        settings.adopt(
+            None,
+            {
+                "instruct_type_filter": {1: True},
+                "all_npc_position_panel_move_type": 2,
+            },
+        )
+        settings.adopt(None, {"all_npc_position_panel_move_type": 1})
+        self.fresh_process()
+        settings.install()
+        settings.adopt(None, {"all_npc_position_panel_move_type": 0})
+        setting = normal_config.system_setting
+        self.assertEqual(
+            (
+                setting.instruct_type_filter[1],
+                setting.all_npc_position_panel_move_type,
+            ),
+            (False, 2),
+        )
+
+    def test_partial_preferences_adopt_default_value_persists_ownership(
+        self,
+    ) -> None:
+        """已有旧 settings.json 缺该键、旧存档带默认值 0 时，收下后即落盘归属，后续读档不覆盖"""
+        older = {"instruct_type_filter": {"1": False}}
+        with open(self.path, "w", encoding="utf-8") as setting_file:
+            json.dump(older, setting_file)
+        settings.install()
+        settings.adopt(None, {"all_npc_position_panel_move_type": 0})
+        settings.adopt(None, {"all_npc_position_panel_move_type": 2})
+        self.fresh_process()
+        settings.install()
+        settings.adopt(None, {"all_npc_position_panel_move_type": 1})
+        self.assertEqual(
+            normal_config.system_setting.all_npc_position_panel_move_type, 0
+        )
+
+    def test_saving_before_adopt_claims_missing_preference(self) -> None:
+        """已有旧 settings.json 缺该键时，玩家先修改并保存后，再读旧存档不覆盖玩家选择"""
+        older = {"instruct_type_filter": {"1": False}}
+        with open(self.path, "w", encoding="utf-8") as setting_file:
+            json.dump(older, setting_file)
+        settings.install()
+        normal_config.system_setting.all_npc_position_panel_move_type = 1
+        settings.save()
+        settings.adopt(None, {"all_npc_position_panel_move_type": 2})
+        self.assertEqual(
+            normal_config.system_setting.all_npc_position_panel_move_type, 1
         )
 
     def test_first_install_takes_holder_settings(self) -> None:

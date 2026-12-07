@@ -3,7 +3,7 @@ save_load 的全局设置
 ====================
 系统设置（System_Setting，不含本存档的难度与生殖方式）与文本生成 AI 设置（Ai_Setting）都是全局的，
 存在游戏根目录的 settings.json，不随存档。
-玩家在面板上要长期保留的选择（指令过滤、场景面板的子面板开关、做饭的模式与份数）是 System_Setting 的字段。
+玩家面板持久选择（指令过滤、场景子面板开关、做饭模式与份数、干员位置移动方式）是 System_Setting 的字段。
 文本生成 AI 设置在有非默认改动或文件已有 "ai_setting" 段时写入 settings.json 的 "ai_setting" 键。
 未改动的默认 AI 设置（含读档补齐的 0 值选项）不写入文件。
 其中的 API 密钥随 AI 设置写进 settings.json，不进入存档。
@@ -44,6 +44,11 @@ _INT_KEYED = (
     "makefood_make_count",
 )
 """ 键是整数的设置字典，JSON 里存成字符串键 """
+_SCALARS = (
+    "line_before_main_update",
+    "all_npc_position_panel_move_type",
+)
+""" System_Setting 里直接按原值读写到 JSON 的标量字段名 """
 PREFERENCES = (
     "instruct_type_filter",
     "instruct_sex_type_filter",
@@ -51,6 +56,7 @@ PREFERENCES = (
     "scene_panel_show",
     "makefood_cook_mode",
     "makefood_make_count",
+    "all_npc_position_panel_move_type",
 )
 """ 玩家的面板选择：旧版本的游戏把它们存在存档里，读这样的存档时 adopt 收下一次 """
 _AI_INT_KEYED = ("ai_chat_setting", "send_data_flags")
@@ -67,8 +73,8 @@ _live_ai = game_type.Ai_Setting()
 """ 装好的全局 AI 设置对象，install 重建 _live 时一并新建 """
 _saved: tuple[str, str] | None = None
 """ 装好时或最近一次写出时的 (文件路径, 设置的紧凑 JSON)，路径与内容都没变就不再写 """
-_has_preferences = False
-""" 全局设置里已有玩家的面板选择：装好时 settings.json 里有它们，或已从存档收下过 """
+_owned_preferences: set[str] = set()
+""" 全局设置里已归属本地的面板选择字段名：装好时文件已有、已收下或已写盘 """
 _has_ai = False
 """ 全局 AI 设置已归属本地：装好时 settings.json 有 "ai_setting" 键，或 save 时 _owns_ai() 为真 """
 _pending_ai: game_type.Ai_Setting | None = None
@@ -87,7 +93,7 @@ def _dump(setting: game_type.System_Setting) -> dict[str, Any]:
         name: {str(k): v for k, v in getattr(setting, name).items()}
         for name in _INT_KEYED
     }
-    data["line_before_main_update"] = setting.line_before_main_update
+    data.update({name: getattr(setting, name) for name in _SCALARS})
     data["value_draw"] = dict(setting.value_draw)
     data["instruct_index_filter"] = dict(setting.instruct_index_filter)
     data["scene_panel_show"] = list(setting.scene_panel_show)
@@ -105,9 +111,8 @@ def _apply(setting: game_type.System_Setting, data: dict[str, Any]) -> None:
         getattr(setting, name).update(
             {int(k): v for k, v in data.get(name, {}).items()}
         )
-    setting.line_before_main_update = data.get(
-        "line_before_main_update", setting.line_before_main_update
-    )
+    for name in _SCALARS:
+        setattr(setting, name, data.get(name, getattr(setting, name)))
     setting.value_draw.update(data.get("value_draw", {}))
     setting.instruct_index_filter.update(data.get("instruct_index_filter", {}))
     setting.scene_panel_show = list(
@@ -232,19 +237,19 @@ def install() -> None:
     文件不存在或读不出时，函数取 normal_config 上此刻的两个设置对象的内容，不补全未改动的默认 AI 选项。
     装好后，在设置发生改动之前，save 不写文件。
     """
-    global _live, _live_ai, _saved, _has_preferences, _has_ai
+    global _live, _live_ai, _saved, _owned_preferences, _has_ai
     if _live is None:
         _live = attr_calculation.get_system_setting_zero()
         _live_ai = game_type.Ai_Setting()
         try:
             with open(path, encoding="utf-8") as setting_file:
                 data = json.load(setting_file)
-            _has_preferences = PREFERENCES[0] in data
+            _owned_preferences = {name for name in PREFERENCES if name in data}
             _has_ai = "ai_setting" in data
         except (OSError, ValueError):
             data = _dump(normal_config.system_setting)
             data["ai_setting"] = _dump_ai(normal_config.ai_setting)
-            _has_preferences = False
+            _owned_preferences = set()
             _has_ai = False
         _apply(_live, data)
         _apply_ai(_live_ai, data.get("ai_setting", {}))
@@ -268,6 +273,7 @@ def save() -> None:
     text = json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True)
     with open(path, "w", encoding="utf-8") as setting_file:
         setting_file.write(text)
+    _owned_preferences.update(PREFERENCES)
     _saved = snapshot
 
 
@@ -275,20 +281,26 @@ def adopt(setting: object | None, preferences: dict[str, Any]) -> None:
     """
     读档时交来存档里的系统设置与玩家的面板选择（旧版本的游戏把面板选择存在存档里）。
     还没有 settings.json 时（第一次读入旧存档），存档的设置盖到全局设置上；
-    全局设置里还没有面板选择、存档里有时，收下存档里的面板选择。收下一次之后，读档不再改面板选择
+    全局设置里尚未归属本地的面板选择、存档里有时，收下一次并写盘。收下或写盘之后，读档不再改这些面板选择
     Keyword arguments:
     setting -- 存档里的设置对象，存档里没有时为 None
     preferences -- 存档里的面板选择，PREFERENCES 里的名字到值，没有的不给
     """
-    global _has_preferences
+    global _saved
     fresh = not os.path.exists(path)
     install()
     assert _live is not None
     if fresh and setting is not None:
         _apply(_live, vars(setting))
-    if preferences and not _has_preferences:
-        _apply(_live, preferences)
-        _has_preferences = True
+    missing = {
+        name: value
+        for name, value in preferences.items()
+        if name in PREFERENCES and name not in _owned_preferences
+    }
+    if missing:
+        _apply(_live, missing)
+        _owned_preferences.update(missing)
+        _saved = None
     save()
 
 

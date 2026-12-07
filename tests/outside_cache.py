@@ -40,7 +40,7 @@ def fresh() -> None:
         os.remove(settings.path)
     settings._live = None
     settings._saved = None
-    settings._has_preferences = False
+    settings._owned_preferences = set()
     settings._has_ai = False
     settings._pending_ai = None
     normal_config.system_setting = game_type.System_Setting()

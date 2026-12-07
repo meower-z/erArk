@@ -1444,32 +1444,22 @@ class Country:
 
 
 class System_Setting:
-    """系统设置"""
+    """系统设置与持久化面板偏好"""
 
     def __init__(self) -> None:
         """初始化系统设置对象"""
         self.base_setting: dict[int, int] = {}
-        """ 基础系统设定，即base类 """
         self.draw_setting: dict[int, int] = {}
-        """ 绘制设定，即draw类 """
         self.line_before_main_update: int = 3
-        """ 主界面刷新前的行数 """
         self.value_draw: dict[str, bool] = {"pl": False, "npc": False}
-        """ 数值绘制 """
         self.character_text_version: dict[int, int] = {}
-        """ 角色文本版本，adv_id:版本id """
         self.instruct_type_filter: dict[int, bool] = {}
-        """ 玩家操作指令面板指令过滤状态数据 指令类型:是否展示"""
         self.instruct_sex_type_filter: dict[int, bool] = {}
-        """ 玩家操作指令面板中，H类的指令过滤状态数据 指令类型:是否展示"""
         self.instruct_index_filter: dict[str, bool] = {}
-        """ 玩家各编号指令过滤状态数据 指令编号:是否展示"""
         self.scene_panel_show: list[bool] = [True, True, True, True, True]
-        """ 场景面板中的子面板显示情况,0状态,1服装,2身体,3暂无,4图片 """
         self.makefood_cook_mode: dict[int, int] = {0: 0, 1: 0, 2: 0}
-        """ 做饭记忆：烹饪模式（0标准模式，1精细模式），键为做饭类型（0普通做饭/1泡咖啡/2调酒） """
         self.makefood_make_count: dict[int, int] = {0: 1, 1: 1, 2: 1}
-        """ 做饭记忆：制作数量，键为做饭类型（0普通做饭/1泡咖啡/2调酒） """
+        self.all_npc_position_panel_move_type: int = 0
 
 
 class Ai_Setting:

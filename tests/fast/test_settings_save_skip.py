@@ -33,7 +33,7 @@ class SettingsSaveSkip(FastTestCase):
         self.enterContext(mock.patch.object(settings, "_saved", None))
         self.enterContext(mock.patch.object(settings, "_has_ai", False))
         self.enterContext(
-            mock.patch.object(settings, "_has_preferences", False)
+            mock.patch.object(settings, "_owned_preferences", set())
         )
         settings.install()
         self.setting = normal_config.system_setting
