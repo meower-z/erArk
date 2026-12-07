@@ -189,31 +189,6 @@ def move_character_effect(
     return e
 
 
-def reconcile_offstage(
-    game: core.GameState, offstage_key: str
-) -> core.GameState:
-    """Reset 用：把离场表里在编角色数据搬入角色数据并丢弃无身份角色"""
-    from Script.Modules.domains import identity
-
-    stored = core.value(game, None, offstage_key)
-    raw = offstage_map(stored)
-    if not raw:
-        return ensure_empty_offstage(game, offstage_key, stored)
-    batch = core.StateBatch(game)
-    offstage_mut = kernel_state.MapBatch()
-    for who, data in raw.items():
-        if who in game.characters:
-            held = game.characters[who].data
-            if set(held) & set(data):
-                raise RuntimeError(f"{who}'s data is in two places")
-            for key, value in data.items():
-                batch.set_value(who, key, value)
-        elif identity.exists(int(who), game):
-            offstage_mut[who] = data
-    batch.set_value(None, offstage_key, offstage_mut.finish())
-    return batch.finish()
-
-
 def offstage_map(raw: core.JSON) -> Map[str, core.StateData]:
     """将原始离场表值转为已校验的持久化 Map[str, StateData]，已校验时 O(1) 原样沿用"""
     if raw is None:

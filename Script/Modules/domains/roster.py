@@ -39,13 +39,6 @@ PICKLED_TYPES: Mapping[str, type] = {
 working.register(FORBIDDEN, ())
 working.register(NAMES, ())
 
-_roster_overlay: tuple[object, core.GameState | None, int, tuple[int, ...]] = (
-    None,
-    None,
-    0,
-    (),
-)
-
 
 def _is_npc_key(who: str) -> bool:
     """
@@ -190,34 +183,7 @@ def active_sorted(game: core.GameState | None = None) -> tuple[int, ...]:
     Return arguments:
     tuple[int, ...] -- 升序唯一的角色 id 元组
     """
-    if game is not None:
-        return _active_sorted_in_state(game)
-    buf, base, revs = working.revision(working.ROSTER_REVISION)
-    rev = revs[0]
-    if rev == 0:
-        return _active_sorted_in_state(base)
-    global _roster_overlay
-    if (
-        _roster_overlay[0] is buf
-        and _roster_overlay[1] is base
-        and _roster_overlay[2] == rev
-    ):
-        return _roster_overlay[3]
-    pending = working.pending_roster()
-    base_sorted = _active_sorted_in_state(base)
-    if not pending:
-        updated = base_sorted
-    else:
-        updated = _apply_roster_delta(
-            base_sorted,
-            (
-                (cid, present)
-                for who, present in pending.items()
-                if (cid := _parse_npc_id(who)) is not None
-            ),
-        )
-    _roster_overlay = (buf, base, rev, updated)
-    return updated
+    return _active_sorted_in_state(working.snapshot() if game is None else game)
 
 
 def active(game: core.GameState | None = None) -> set[int]:
