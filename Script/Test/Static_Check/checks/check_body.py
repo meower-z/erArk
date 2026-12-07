@@ -1,46 +1,135 @@
 # -*- coding: UTF-8 -*-
 """
 静态检查系统 - 服装/污浊/妊娠/身体素质领域检查
-实现 BODY-01 ~ BODY-35 共35条不变式检查。
-本模块内的检查函数只读取快照状态，绝不修改任何游戏数据；所有字段访问均做防御式处理，
-即使存档结构异常也只会产生失败记录而不会抛出异常。
-排序约定：BODY-01/10/31 为形状前置条件，后续检查在形状不成立时跳过对应条目而非二次报错。
+实现 BODY-01 ~ BODY-35 共33条不变式检查（BODY-05 已退役）。
+本模块内的检查函数仅通过 CheckContext 读取不可变快照状态，绝不修改任何游戏数据。
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 import datetime
-import math
 from fractions import Fraction
-from typing import TypeGuard
+import math
+from typing import Any, TypeGuard
 
-from Script.Design import game_time
 from Script.Modules.domains import (
     abilities,
     dirty as dirty_domain,
+    identity,
+    modes,
     needs,
     pregnancy,
+    relations,
     wardrobe,
 )
-from ..check_registry import CheckFailure, register_check, make_failure
+from .. import check_registry as reg
+from ..check_registry import CheckFailure
+from ..context import CheckContext, resolve_ctx, run_per_char_check
 
-from typing import TYPE_CHECKING
-from Script.Modules.domains import relations, modes
-from Script.Modules.domains import identity
+_NAMES = {
+    "BODY-01": "服装四容器的部位键完整",
+    "BODY-02": "服装id有效且在正确槽位",
+    "BODY-03": "同一槽位内不得有重复服装id",
+    "BODY-04": "穿着与脱下不应相交",
+    "BODY-06": "角色专属服装不得出现在他人处",
+    "BODY-07": "内衣可见性字典形状",
+    "BODY-08": "装备情况数值有界",
+    "BODY-09": "装饰避孕套挂点合法",
+    "BODY-10": "精液记录表键集与条目形状",
+    "BODY-11": "精液量非负",
+    "BODY-12": "累计精液量不小于当前量",
+    "BODY-13": "精液等级与当前量同步",
+    "BODY-15": "兽部有精液则须有对应兽部素质",
+    "BODY-16": "灌肠状态与容量配对",
+    "BODY-17": "精液流通表结构合法",
+    "BODY-18": "玩家不应有精液流通",
+    "BODY-19": "无意识精液记录列表有效且去重",
+    "BODY-20": "阴茎污浊字典键值",
+    "BODY-21": "生理周期日为配置内合法值",
+    "BODY-22": "受精/妊娠/临盆三阶段互斥",
+    "BODY-23": "产后/育儿互斥且须有可追溯的孩子",
+    "BODY-24": "怀孕中须有有效受精时间",
+    "BODY-25": "孕肚素质与妊娠/临盆绑定",
+    "BODY-26": "乳汁量有界且上限为正",
+    "BODY-27": "涨奶标记蕴含泌乳素质",
+    "BODY-28": "罩杯素质有且只有一个",
+    "BODY-29": "臀/腿/足素质各组至多一个",
+    "BODY-30": "动态女儿年龄阶段素质有且只有一个",
+    "BODY-31": "素质字典完整且取值为0/1",
+    "BODY-32": "精液流通源须仍有可扣减的容器",
+    "BODY-33": "机械体妊娠须有生育模组",
+    "BODY-34": "产后/育儿所引用的孩子须有有效出生时间",
+    "BODY-35": "个人服装模板列表有效",
+}
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+_CLOTH_CONTAINERS = (
+    "cloth_wear",
+    "cloth_off",
+    "cloth_locker_in_shower",
+    "cloth_locker_in_dormitory",
+)
+_SEMEN_TABLES = ("body_semen", "cloth_semen", "cloth_locker_semen")
+
+_ALL = reg.CharacterUniverse.ALL
+_PLAYER = reg.CharacterUniverse.PLAYER
+_PER = reg.CheckScope.PER_CHARACTER
+_CROSS = reg.CheckScope.CROSS_CHARACTER
+
+_WARDROBE_DEPS = reg.CheckDeps(
+    scope=_PER, universe=_ALL, char_keys=frozenset({wardrobe.KEY})
+)
+_WARDROBE_ID_DEPS = reg.CheckDeps(
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({wardrobe.KEY}),
+    reads_identity_fields=True,
+)
+_DIRTY_DEPS = reg.CheckDeps(
+    scope=_PER, universe=_ALL, char_keys=frozenset({dirty_domain.KEY})
+)
+_DIRTY_WARDROBE_DEPS = reg.CheckDeps(
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({dirty_domain.KEY, wardrobe.KEY}),
+)
+_TALENT_DEPS = reg.CheckDeps(
+    scope=_PER, universe=_ALL, char_keys=frozenset({abilities.TALENT})
+)
+
+_cfg_sig: tuple[object, ...] | None = None
+_cfg_val: tuple[
+    frozenset[int] | None, frozenset[int] | None, dict[int, Any] | None
+] = (None, None, None)
+_talent_sig: tuple[object, int] | None = None
+_talent_val: tuple[frozenset[str], frozenset[int]] | None = None
+_semen_level_loaded = False
+_semen_level_fn: Callable[[Any, int, int], int] | None = None
 
 
-def _num(x: object) -> bool:
-    """
-    参数:
-        x: 任意值
-    返回值:
-        bool: x为有限的非bool数值时返回True
-    功能:
-        判断x是否为可安全参与大小比较的数值（排除bool与NaN/inf）
-    """
+def _fail(
+    check_id: str, message: str, ids: list[int], warn: bool = False
+) -> CheckFailure:
+    sev = reg.Severity.WARNING if warn else reg.Severity.ERROR
+    return reg.make_failure(
+        check_id, _NAMES[check_id], message, ids, severity=sev
+    )
+
+
+def _reg(
+    check_id: str,
+    deps: reg.CheckDeps,
+    per_char: Callable[[CheckContext, int], list[CheckFailure]],
+) -> Callable[
+    [Callable[..., list[CheckFailure]]], Callable[..., list[CheckFailure]]
+]:
+    return reg.register_check(
+        check_id, _NAMES[check_id], deps=deps, per_char=per_char
+    )
+
+
+def _num(x: object) -> TypeGuard[int | float | Fraction]:
+    """判断x是否为可安全参与大小比较的有限非bool数值。"""
     return (
         isinstance(x, (int, float, Fraction))
         and not isinstance(x, bool)
@@ -48,109 +137,114 @@ def _num(x: object) -> bool:
     )
 
 
-def _get_config_sets() -> tuple[set | None, set | None, dict | None]:
-    """
-    参数:
-        无
-    返回值:
-        Tuple[Optional[set], Optional[set], Optional[dict]]: (服装部位id集合CT, 身体部位id集合BP, 服装模板配置表TEM)，
-        配置未加载时对应项为None
-    功能:
-        统一获取本模块依赖的三张配置表；独立运行环境下配置可能未加载，此时相关检查退化为跳过
-    """
+def _is_int_str(k: object) -> bool:
+    """判断原始映射键是否为合法十进制整数字符串。"""
+    if type(k) is not str or not k:
+        return False
+    if k[0] == "-":
+        return len(k) > 1 and k[1:].isascii() and k[1:].isdigit()
+    return k.isascii() and k.isdigit()
+
+
+def _get_game_config() -> Any | None:
+    """安全获取 Script.Config.game_config，独立运行环境缺配置时返回 None。"""
     try:
         from Script.Config import game_config
+
+        return game_config
     except Exception:
+        return None
+
+
+def _get_config_sets() -> (
+    tuple[frozenset[int] | None, frozenset[int] | None, dict[int, Any] | None]
+):
+    """统一缓存并获取服装部位、身体部位与服装模板三张静态配置表。"""
+    global _cfg_sig, _cfg_val
+    gc = _get_game_config()
+    if gc is None:
         return None, None, None
-    ct = bp = tem = None
-    if getattr(game_config, "config_clothing_type", None):
-        ct = set(game_config.config_clothing_type)
-    if getattr(game_config, "config_body_part", None):
-        bp = set(game_config.config_body_part)
-    if getattr(game_config, "config_clothing_tem", None):
-        tem = game_config.config_clothing_tem
-    return ct, bp, tem
+    raw_ct = getattr(gc, "config_clothing_type", None)
+    raw_bp = getattr(gc, "config_body_part", None)
+    raw_tem = getattr(gc, "config_clothing_tem", None)
+    sig = (
+        id(raw_ct),
+        len(raw_ct) if raw_ct else 0,
+        id(raw_bp),
+        len(raw_bp) if raw_bp else 0,
+        id(raw_tem),
+        len(raw_tem) if raw_tem else 0,
+    )
+    if _cfg_sig == sig:
+        return _cfg_val
+    _cfg_sig = sig
+    _cfg_val = (
+        frozenset(raw_ct) if raw_ct else None,
+        frozenset(raw_bp) if raw_bp else None,
+        raw_tem if raw_tem else None,
+    )
+    return _cfg_val
 
 
-def _iter_charas() -> Iterator[tuple[int, identity.Identity]]:
-    """
-    参数:
-        无
-    返回值:
-        迭代器: 依次产出 (角色id, identity.Identity) 二元组
-    功能:
-        遍历身份表（identity.table()）中的全部角色
-    """
-    yield from identity.table().items()
-
-
-def _name(chara: object) -> str:
-    """
-    参数:
-        chara: 角色对象
-    返回值:
-        str: 角色名，取不到时返回"?"
-    功能:
-        防御式获取角色名用于拼接失败信息
-    """
-    return str(getattr(chara, "name", "?"))
-
-
-def _cloth_locs(cid: int) -> list[tuple[str, dict]] | None:
-    """
-    参数:
-        cid: 角色id
-    返回值:
-        Optional[List[Tuple[str, dict]]]: 角色服装（wardrobe.of）四个容器的 (容器名, 字典) 列表。有容器不是字典时为None
-    功能:
-        统一取出穿着/脱下/大浴场衣柜/宿舍衣柜四个容器，供各服装检查复用
-    """
-    cloth = wardrobe.clone_mutable_snapshot(cid)
-    locs = []
-    for attr_name in (
-        "cloth_wear",
-        "cloth_off",
-        "cloth_locker_in_shower",
-        "cloth_locker_in_dormitory",
+def _get_talent_keys() -> tuple[frozenset[str], frozenset[int]] | None:
+    """缓存 config_talent 的字符串键集合与整数键集合。"""
+    global _talent_sig, _talent_val
+    gc = _get_game_config()
+    talent_config = (
+        getattr(gc, "config_talent", None) if gc is not None else None
+    )
+    if not talent_config:
+        return None
+    sig = (talent_config, len(talent_config))
+    if (
+        _talent_sig is not None
+        and _talent_sig[0] is sig[0]
+        and _talent_sig[1] == sig[1]
     ):
+        return _talent_val
+    _talent_sig = sig
+    _talent_val = (
+        frozenset(str(k) for k in talent_config),
+        frozenset(talent_config),
+    )
+    return _talent_val
+
+
+def _get_semen_level_fn() -> Callable[[Any, int, int], int] | None:
+    """懒加载并缓存 get_semen_now_level 纯函数。"""
+    global _semen_level_loaded, _semen_level_fn
+    if not _semen_level_loaded:
+        _semen_level_loaded = True
+        try:
+            from Script.Design import attr_calculation
+
+            _semen_level_fn = attr_calculation.get_semen_now_level
+        except Exception:
+            _semen_level_fn = None
+    return _semen_level_fn
+
+
+def _cloth_locs(
+    ctx: CheckContext, cid: int
+) -> list[tuple[str, Mapping[int, Any]]] | None:
+    """从 ClothView 取出四个服装容器，任一容器非 Mapping 时返回 None。"""
+    cloth = ctx.cloth_view(cid)
+    locs: list[tuple[str, Mapping[int, Any]]] = []
+    for attr_name in _CLOTH_CONTAINERS:
         d = getattr(cloth, attr_name, None)
-        if not isinstance(d, dict):
+        if not isinstance(d, Mapping):
             return None
         locs.append((attr_name, d))
     return locs
 
 
-def _talent_get(chara: identity.Identity, talent_id: int) -> int:
-    """
-    参数:
-        chara: 角色对象
-        talent_id (int): 素质id
-    返回值:
-        int: 素质取值，结构异常时返回0
-    功能:
-        防御式读取素质值，避免素质表缺键时检查器自身抛KeyError
-    """
-    value = abilities.talent(chara.cid).get(talent_id, 0)
-    return (
-        value if isinstance(value, int) and not isinstance(value, bool) else 0
-    )
-
-
-def _dirty_tables(chara: object) -> list[tuple[str, dict]] | None:
-    """
-    参数:
-        chara: 角色对象
-    返回值:
-        Optional[List[Tuple[str, dict]]]: 三张污浊表的 (表名, 字典) 列表；dirty结构缺失时返回None
-    功能:
-        统一取出身体/在穿服装/衣柜服装三张精液记录表
-    """
-    cid = getattr(chara, "cid", None)
-    dirty = dirty_domain.view(cid) if isinstance(cid, int) else None
-    if dirty is None:
-        return None
-    tables = []
-    for attr_name in ("body_semen", "cloth_semen", "cloth_locker_semen"):
+def _dirty_tables(
+    ctx: CheckContext, cid: int
+) -> list[tuple[str, dict[Any, Any]]] | None:
+    """从 dirty_view 取出三张精液记录表，结构异常时返回 None。"""
+    dirty = ctx.dirty_view(cid)
+    tables: list[tuple[str, dict[Any, Any]]] = []
+    for attr_name in _SEMEN_TABLES:
         d = getattr(dirty, attr_name, None)
         if not isinstance(d, dict):
             return None
@@ -158,15 +252,8 @@ def _dirty_tables(chara: object) -> list[tuple[str, dict]] | None:
     return tables
 
 
-def _semen_entry_ok(v: object) -> TypeGuard[list]:
-    """
-    参数:
-        v: 污浊表条目
-    返回值:
-        bool: 条目为 [名字str, 当前量, 等级, 总量] 合法四元列表时返回True
-    功能:
-        校验单条精液记录的形状，供多个检查作为前置守卫复用
-    """
+def _semen_entry_ok(v: object) -> TypeGuard[list[Any]]:
+    """校验解码后的单条精液记录 [名字str, 当前量, 等级int, 总量] 形状。"""
     return (
         isinstance(v, list)
         and len(v) == 4
@@ -177,1327 +264,1167 @@ def _semen_entry_ok(v: object) -> TypeGuard[list]:
     )
 
 
-@register_check("BODY-01", "服装四容器的部位键完整")
-def check_cloth_container_keys() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表，四个服装容器键集完整且值均为list时为空
-    功能:
-        校验每个角色的穿着/脱下/大浴场衣柜/宿舍衣柜四表都按全部服装类型建键且值为list；
-        运行期到处裸下标访问这些表，缺键即KeyError。存档迁移只修三张表且完全不修cloth_off，
-        cloth_off是本条最主要的捕获目标
-    """
+def _raw_semen_ok(v: object) -> TypeGuard[tuple[Any, ...] | list[Any]]:
+    """校验稀疏存储的单条精液三元组 (当前量, 等级int, 总量) 形状。"""
+    return (
+        isinstance(v, (tuple, list))
+        and len(v) >= 3
+        and _num(v[0])
+        and type(v[1]) is int
+        and _num(v[2])
+    )
+
+
+def _check_cloth_container_keys_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
     ct, _, _ = _get_config_sets()
     if ct is None:
         return []
-    failures = []
-    for cid, chara in _iter_charas():
-        cloth = wardrobe.clone_mutable_snapshot(cid)
-        for attr_name in (
-            "cloth_wear",
-            "cloth_off",
-            "cloth_locker_in_shower",
-            "cloth_locker_in_dormitory",
+    cloth = ctx.cloth_view(cid)
+    failures: list[CheckFailure] = []
+    for attr_name in _CLOTH_CONTAINERS:
+        d = getattr(cloth, attr_name, None)
+        if not isinstance(d, Mapping):
+            msg = f"角色id={cid}({ctx.char_name(cid)})的{attr_name}不是dict: {type(d).__name__}"
+            failures.append(_fail("BODY-01", msg, [cid]))
+            continue
+        if (
+            len(d) == len(ct)
+            and ct.issubset(d)
+            and all(isinstance(lst, (list, tuple)) for lst in d.values())
         ):
-            d = getattr(cloth, attr_name, None)
-            if not isinstance(d, dict):
-                failures.append(
-                    make_failure(
-                        "BODY-01",
-                        "服装四容器的部位键完整",
-                        f"角色id={cid}({_name(chara)})的{attr_name}不是dict: {type(d).__name__}",
-                        [cid],
-                    )
-                )
-                continue
-            missing = ct - set(d)
-            extra = set(d) - ct
-            bad_values = [
-                t for t, lst in d.items() if not isinstance(lst, list)
-            ]
-            if missing or extra or bad_values:
-                failures.append(
-                    make_failure(
-                        "BODY-01",
-                        "服装四容器的部位键完整",
-                        (
-                            f"角色id={cid}({_name(chara)})的{attr_name}键集异常: 缺失{sorted(missing)} "
-                            f"多余{sorted(extra)} 非list值槽位{sorted(bad_values)}"
-                        ),
-                        [cid],
-                    )
-                )
+            continue
+        keys = set(d)
+        missing = ct - keys
+        extra = keys - ct
+        bad = [t for t, lst in d.items() if not isinstance(lst, (list, tuple))]
+        if missing or extra or bad:
+            msg = (
+                f"角色id={cid}({ctx.char_name(cid)})的{attr_name}键集异常: "
+                f"缺失{sorted(missing)} 多余{sorted(extra)} 非list值槽位{sorted(bad)}"
+            )
+            failures.append(_fail("BODY-01", msg, [cid]))
     return failures
 
 
-@register_check("BODY-02", "服装id有效且在正确槽位")
-def check_cloth_id_validity() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验四容器内所有元素都是配置中存在的服装模板id（非0占位），且模板的clothing_type等于所在槽位号。
-        服装模板id是载入期动态生成的，角色CSV增删服装列会让旧存档id指向另一件衣服，
-        「id仍在但部位变了」与「陈旧id藏在衣柜里」两种损坏都能存活过迁移，是本条的捕获目标
-    """
+@_reg("BODY-01", _WARDROBE_DEPS, _check_cloth_container_keys_char)
+def check_cloth_container_keys(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验四个服装容器按全部服装类型建键且槽位值为序列。"""
+    return run_per_char_check(ctx, _ALL, _check_cloth_container_keys_char)
+
+
+def _check_cloth_id_validity_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
     ct, _, tem = _get_config_sets()
     if ct is None or tem is None:
         return []
-    failures = []
-    for cid, chara in _iter_charas():
-        locs = _cloth_locs(cid)
-        if locs is None:
-            continue  # 形状问题由BODY-01负责报告
-        for attr_name, d in locs:
-            for t, lst in d.items():
-                if not isinstance(lst, list):
-                    continue
-                for c in lst:
-                    # 先判类型与存在性，再取模板属性，避免非法id让检查器自身KeyError
-                    if type(c) is not int or c == 0 or c not in tem:
-                        failures.append(
-                            make_failure(
-                                "BODY-02",
-                                "服装id有效且在正确槽位",
-                                f"角色id={cid}({_name(chara)})的{attr_name}[{t}]含非法服装id: {c!r}",
-                                [cid],
-                            )
-                        )
-                    elif getattr(tem[c], "clothing_type", None) != t:
-                        failures.append(
-                            make_failure(
-                                "BODY-02",
-                                "服装id有效且在正确槽位",
-                                (
-                                    f"角色id={cid}({_name(chara)})的{attr_name}[{t}]中服装id={c}("
-                                    f"{getattr(tem[c], 'name', '?')})的clothing_type="
-                                    f"{getattr(tem[c], 'clothing_type', None)}与槽位不符"
-                                ),
-                                [cid],
-                            )
-                        )
-    return failures
-
-
-@register_check("BODY-03", "同一槽位内不得有重复服装id")
-def check_cloth_slot_duplicates() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验同一容器同一槽位的列表内无重复模板id；重复说明某条穿戴路径重复append，
-        会造成重复显示、重复移除、特殊装备叠加
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        locs = _cloth_locs(cid)
-        if locs is None:
-            continue
-        for attr_name, d in locs:
-            for t, lst in d.items():
-                # 仅在元素全部可哈希（int）时判重，混入脏类型由BODY-02报告
-                if not isinstance(lst, list) or any(
-                    type(c) is not int for c in lst
-                ):
-                    continue
-                if len(lst) != len(set(lst)):
-                    dup = sorted({c for c in lst if lst.count(c) > 1})
-                    failures.append(
-                        make_failure(
-                            "BODY-03",
-                            "同一槽位内不得有重复服装id",
-                            f"角色id={cid}({_name(chara)})的{attr_name}[{t}]存在重复服装id{dup}: {lst}",
-                            [cid],
-                        )
-                    )
-    return failures
-
-
-@register_check("BODY-04", "穿着与脱下不应相交")
-def check_wear_off_disjoint() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验同一槽位的cloth_wear与cloth_off无交集。结算函数自身声明二者互斥，但其移除循环边迭代边remove会漏删；
-        另有合法可达的污染路径（get_npc_cloth重填在身服装但不触碰cloth_off），故降为warning
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        locs = _cloth_locs(cid)
-        if locs is None:
-            continue
-        loc_dict = dict(locs)
-        wear, off = loc_dict.get("cloth_wear", {}), loc_dict.get(
-            "cloth_off", {}
-        )
-        for t in wear:
-            lst_w, lst_o = wear.get(t), off.get(t)
-            if not isinstance(lst_w, list) or not isinstance(lst_o, list):
+    locs = _cloth_locs(ctx, cid)
+    if locs is None:
+        return []
+    failures: list[CheckFailure] = []
+    for attr_name, d in locs:
+        for t, lst in d.items():
+            if not isinstance(lst, (list, tuple)):
                 continue
-            if any(type(c) is not int for c in lst_w) or any(
-                type(c) is not int for c in lst_o
-            ):
-                continue
-            inter = set(lst_w) & set(lst_o)
-            if inter:
-                failures.append(
-                    make_failure(
-                        "BODY-04",
-                        "穿着与脱下不应相交",
-                        (
-                            f"[warning] 角色id={cid}({_name(chara)})槽位{t}的穿着与脱下同时含有{sorted(inter)}: "
-                            f"wear={lst_w} off={lst_o}"
-                        ),
-                        [cid],
+            for c in lst:
+                if type(c) is not int or c == 0 or c not in tem:
+                    msg = f"角色id={cid}({ctx.char_name(cid)})的{attr_name}[{t}]含非法服装id: {c!r}"
+                    failures.append(_fail("BODY-02", msg, [cid]))
+                elif getattr(tem[c], "clothing_type", None) != t:
+                    msg = (
+                        f"角色id={cid}({ctx.char_name(cid)})的{attr_name}[{t}]中服装id={c}"
+                        f"({getattr(tem[c], 'name', '?')})的clothing_type="
+                        f"{getattr(tem[c], 'clothing_type', None)}与槽位不符"
                     )
-                )
+                    failures.append(_fail("BODY-02", msg, [cid]))
     return failures
 
 
-# BODY-05（已退役，2026-08-28，含其修复一并撤除）：曾断言"同一服装id不得同时出现在穿着/大浴场衣柜/宿舍
-# 衣柜三处物理位置中的两处以上"。该断言在当前数据模型下不可判定（不是"同一件算正常"，
-# 而是数据结构本身不支持判断）：容器里存的是服装模板编号，不是每件实体的唯一UID，无法区分"同一件正在转移中
-# 途留痕"与"两件模板号相同的不同实体各自摆在两处"；且存在两条会产生模板号跨位置重复的合法生成路径——
-# 睡眠重掷（行为650→634）与get_npc_cloth的整套CSV驱动换装（RESTE_CLOTH效果）——双持在这个数据模型下是
-# 正常噪声而非错配信号。曾配套的修复"按 穿着>宿舍>浴场 优先级去重"已证明对携带CSV专属内衣的角色有害：
-# 从衣柜删掉"重复"项后，下次该角色重新换装会随机塞入替代服装，专属内衣永久丢失=内容损毁，故随检查一并
-# 撤除，不保留降级版本。BODY-03/BODY-06继续覆盖穿着/脱下相交、专属服装归属错位等真实可判定的异常。
+@_reg("BODY-02", _WARDROBE_DEPS, _check_cloth_id_validity_char)
+def check_cloth_id_validity(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验四容器内所有元素为有效服装模板id且clothing_type等于所在槽位号。"""
+    return run_per_char_check(ctx, _ALL, _check_cloth_id_validity_char)
 
 
-@register_check("BODY-06", "角色专属服装不得出现在他人处")
-def check_exclusive_cloth_owner() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验专属服装（模板npc字段非0）只出现在adv与之相符的角色身上或衣柜里。
-        玩家(cid 0)、动态新生儿、adv==0的角色语义不同，一律排除。
-        角色替换迁移是否同步改写adv尚未确认，故暂列warning
-    """
+def _check_cloth_slot_duplicates_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    locs = _cloth_locs(ctx, cid)
+    if locs is None:
+        return []
+    failures: list[CheckFailure] = []
+    for attr_name, d in locs:
+        for t, lst in d.items():
+            if not isinstance(lst, (list, tuple)) or len(lst) <= 1:
+                continue
+            if any(type(c) is not int for c in lst):
+                continue
+            if len(lst) != len(set(lst)):
+                dup = sorted({c for c in lst if lst.count(c) > 1})
+                msg = f"角色id={cid}({ctx.char_name(cid)})的{attr_name}[{t}]存在重复服装id{dup}: {list(lst)}"
+                failures.append(_fail("BODY-03", msg, [cid]))
+    return failures
+
+
+@_reg("BODY-03", _WARDROBE_DEPS, _check_cloth_slot_duplicates_char)
+def check_cloth_slot_duplicates(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验同一容器同一槽位内无重复服装模板id。"""
+    return run_per_char_check(ctx, _ALL, _check_cloth_slot_duplicates_char)
+
+
+def _check_wear_off_disjoint_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    locs = _cloth_locs(ctx, cid)
+    if locs is None:
+        return []
+    wear, off = locs[0][1], locs[1][1]
+    failures: list[CheckFailure] = []
+    for t, lst_w in wear.items():
+        lst_o = off.get(t)
+        if not lst_w or not lst_o:
+            continue
+        if not isinstance(lst_w, (list, tuple)) or not isinstance(
+            lst_o, (list, tuple)
+        ):
+            continue
+        if any(type(c) is not int for c in lst_w) or any(
+            type(c) is not int for c in lst_o
+        ):
+            continue
+        inter = set(lst_w) & set(lst_o)
+        if inter:
+            msg = (
+                f"角色id={cid}({ctx.char_name(cid)})槽位{t}的穿着与脱下同时含有"
+                f"{sorted(inter)}: wear={list(lst_w)} off={list(lst_o)}"
+            )
+            failures.append(_fail("BODY-04", msg, [cid], True))
+    return failures
+
+
+@_reg("BODY-04", _WARDROBE_DEPS, _check_wear_off_disjoint_char)
+def check_wear_off_disjoint(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验同一槽位的cloth_wear与cloth_off无交集（warning）。"""
+    return run_per_char_check(ctx, _ALL, _check_wear_off_disjoint_char)
+
+
+def _check_exclusive_cloth_owner_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    if cid == 0:
+        return []
+    rec = ctx.char_record(cid)
+    adv = rec.get("adv", 0) if rec is not None else 0
+    if type(adv) is not int or adv <= 0:
+        return []
     _, _, tem = _get_config_sets()
     if tem is None:
         return []
-    failures = []
-    for cid, chara in _iter_charas():
-        adv = getattr(chara, "adv", 0)
-        if cid == 0 or not isinstance(adv, int) or adv <= 0:
-            continue
-        locs = _cloth_locs(cid)
-        if locs is None:
-            continue
-        for attr_name, d in locs:
-            for t, lst in d.items():
-                if not isinstance(lst, list):
-                    continue
-                for c in lst:
-                    if type(c) is int and c in tem:
-                        owner = getattr(tem[c], "npc", 0)
-                        if owner not in (0, adv):
-                            failures.append(
-                                make_failure(
-                                    "BODY-06",
-                                    "角色专属服装不得出现在他人处",
-                                    (
-                                        f"[warning] 角色id={cid}({_name(chara)}, adv={adv})的{attr_name}[{t}]持有专属于"
-                                        f"npc={owner}的服装id={c}({getattr(tem[c], 'name', '?')})"
-                                    ),
-                                    [cid],
-                                )
-                            )
+    locs = _cloth_locs(ctx, cid)
+    if locs is None:
+        return []
+    failures: list[CheckFailure] = []
+    for attr_name, d in locs:
+        for t, lst in d.items():
+            if not isinstance(lst, (list, tuple)):
+                continue
+            for c in lst:
+                if type(c) is int and c in tem:
+                    owner = getattr(tem[c], "npc", 0)
+                    if owner not in (0, adv):
+                        msg = (
+                            f"角色id={cid}({ctx.char_name(cid)}, adv={adv})的{attr_name}[{t}]"
+                            f"持有专属于npc={owner}的服装id={c}({getattr(tem[c], 'name', '?')})"
+                        )
+                        failures.append(_fail("BODY-06", msg, [cid], True))
     return failures
 
 
-@register_check("BODY-07", "内衣可见性字典形状")
-def check_cloth_see_shape() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验cloth_see必须含6(胸衣)与9(内裤)两个被裸下标访问的键，偷袜子会合法加入10；键为int，值严格为bool。
-        下界{6,9}不能省，空dict虽能过宽松检查但保障不了裸下标访问
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        cloth = wardrobe.clone_mutable_snapshot(cid)
-        see = getattr(cloth, "cloth_see", None)
-        ok = (
-            isinstance(see, dict)
-            and {6, 9} <= set(see) <= {6, 9, 10}
-            and all(type(k) is int and type(v) is bool for k, v in see.items())
-        )
-        if not ok:
-            failures.append(
-                make_failure(
-                    "BODY-07",
-                    "内衣可见性字典形状",
-                    f"角色id={cid}({_name(chara)})的cloth_see形状异常: {see!r}",
-                    [cid],
-                )
-            )
-    return failures
+@_reg("BODY-06", _WARDROBE_ID_DEPS, _check_exclusive_cloth_owner_char)
+def check_exclusive_cloth_owner(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验专属服装只出现在adv与之相符的角色身上或衣柜里（warning）。"""
+    return run_per_char_check(ctx, _ALL, _check_exclusive_cloth_owner_char)
 
 
-@register_check("BODY-08", "装备情况数值有界")
-def check_equipment_condition_bound() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验equipment_condition为有限数值且在[-4, 2]内。下界-4来自6级委托的损坏概率表（该表必然产生-4），
-        不要从状况配置表推导下界；保养会产生小数，不得断言int
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        cloth = wardrobe.clone_mutable_snapshot(cid)
-        val = getattr(cloth, "equipment_condition", 0)
-        if not _num(val) or not (-4 <= val <= 2):
-            failures.append(
-                make_failure(
-                    "BODY-08",
-                    "装备情况数值有界",
-                    f"角色id={cid}({_name(chara)})的equipment_condition越界: {val!r} (合法范围[-4,2])",
-                    [cid],
-                )
-            )
-    return failures
+def _check_cloth_see_shape_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    see = getattr(ctx.cloth_view(cid), "cloth_see", None)
+    ok = (
+        isinstance(see, Mapping)
+        and {6, 9} <= set(see) <= {6, 9, 10}
+        and all(type(k) is int and type(v) is bool for k, v in see.items())
+    )
+    if not ok:
+        msg = f"角色id={cid}({ctx.char_name(cid)})的cloth_see形状异常: {see!r}"
+        return [_fail("BODY-07", msg, [cid])]
+    return []
 
 
-@register_check("BODY-09", "装饰避孕套挂点合法")
-def check_condom_decoration() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验condom_decoration的键为(部位类型,部位cid)二元组：类型0只允许头发(0,0)；类型1必须是合法服装部位
-        且该部位当前有衣服；值为非负数值列表（允许空列表）。脱衣函数漏调remove_cloth_decoration会稳定留下
-        悬空挂点，首轮命中应按bug处理，故降为warning
-    """
+@_reg("BODY-07", _WARDROBE_DEPS, _check_cloth_see_shape_char)
+def check_cloth_see_shape(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验cloth_see包含6与9且至多含10，键为int、值严格为bool。"""
+    return run_per_char_check(ctx, _ALL, _check_cloth_see_shape_char)
+
+
+def _check_equipment_condition_bound_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    raw_cloth = ctx.cloth_raw(cid)
+    val = (
+        raw_cloth.get("equipment_condition", 0)
+        if isinstance(raw_cloth, Mapping)
+        else 0
+    )
+    if not _num(val) or not (-4 <= val <= 2):
+        msg = f"角色id={cid}({ctx.char_name(cid)})的equipment_condition越界: {val!r} (合法范围[-4,2])"
+        return [_fail("BODY-08", msg, [cid])]
+    return []
+
+
+@_reg("BODY-08", _WARDROBE_DEPS, _check_equipment_condition_bound_char)
+def check_equipment_condition_bound(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验equipment_condition为有限数值且在[-4, 2]内。"""
+    return run_per_char_check(ctx, _ALL, _check_equipment_condition_bound_char)
+
+
+def _check_condom_decoration_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    if not ctx.dirty_raw(cid).get("condom_decoration"):
+        return []
     ct, _, _ = _get_config_sets()
     if ct is None:
         return []
-    failures = []
-    for cid, chara in _iter_charas():
-        dirty = dirty_domain.view(cid)
-        cloth = wardrobe.clone_mutable_snapshot(cid)
-        deco = getattr(dirty, "condom_decoration", None)
-        if deco is None:
-            continue
-        if not isinstance(deco, dict):
-            failures.append(
-                make_failure(
-                    "BODY-09",
-                    "装饰避孕套挂点合法",
-                    f"[warning] 角色id={cid}({_name(chara)})的condom_decoration不是dict: {type(deco).__name__}",
-                    [cid],
-                )
-            )
-            continue
-        wear = getattr(cloth, "cloth_wear", None)
-        for k, v in deco.items():
-            key_ok = (
-                isinstance(k, tuple)
-                and len(k) == 2
-                and type(k[0]) is int
-                and type(k[1]) is int
-            )
-            if key_ok:
-                if k == (0, 0):
-                    pos_ok = True
-                elif k[0] == 1 and k[1] in ct:
-                    pos_ok = (
-                        isinstance(wear, dict)
-                        and isinstance(wear.get(k[1]), list)
-                        and len(wear[k[1]]) > 0
-                    )
-                else:
-                    pos_ok = False
-            else:
-                pos_ok = False
-            value_ok = isinstance(v, list) and all(
-                _num(x) and x >= 0 for x in v
-            )
-            if not (key_ok and pos_ok and value_ok):
-                failures.append(
-                    make_failure(
-                        "BODY-09",
-                        "装饰避孕套挂点合法",
-                        f"[warning] 角色id={cid}({_name(chara)})的condom_decoration存在非法挂点: 键={k!r} 值={v!r}",
-                        [cid],
-                    )
-                )
+    deco = getattr(ctx.dirty_view(cid), "condom_decoration", None)
+    if deco is None:
+        return []
+    if not isinstance(deco, Mapping):
+        msg = f"角色id={cid}({ctx.char_name(cid)})的condom_decoration不是dict: {type(deco).__name__}"
+        return [_fail("BODY-09", msg, [cid], True)]
+    wear = getattr(ctx.cloth_view(cid), "cloth_wear", None)
+    failures: list[CheckFailure] = []
+    for k, v in deco.items():
+        key_ok = (
+            isinstance(k, tuple)
+            and len(k) == 2
+            and type(k[0]) is int
+            and type(k[1]) is int
+        )
+        if key_ok and k == (0, 0):
+            pos_ok = True
+        elif key_ok and k[0] == 1 and k[1] in ct:
+            slot = wear.get(k[1]) if isinstance(wear, Mapping) else None
+            pos_ok = isinstance(slot, (list, tuple)) and len(slot) > 0
+        else:
+            pos_ok = False
+        value_ok = isinstance(v, (list, tuple)) and all(
+            _num(x) and x >= 0 for x in v
+        )
+        if not (key_ok and pos_ok and value_ok):
+            msg = f"角色id={cid}({ctx.char_name(cid)})的condom_decoration存在非法挂点: 键={k!r} 值={v!r}"
+            failures.append(_fail("BODY-09", msg, [cid], True))
     return failures
 
 
-@register_check("BODY-10", "精液记录表键集与条目形状")
-def check_semen_table_shape() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验body_semen覆盖全部身体部位、cloth_semen覆盖全部服装部位（均被裸下标访问）；
-        cloth_locker_semen允许为空dict（新建角色在body.dirty中的合法基线，默认不初始化此表），
-        但非空时必须覆盖全部服装部位——半初始化才是危险状态。每个条目是[名字,当前量,等级,总量]四元list。
-        用>=而非==，容忍存档里的旧多余键
-    """
+@_reg("BODY-09", _DIRTY_WARDROBE_DEPS, _check_condom_decoration_char)
+def check_condom_decoration(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验condom_decoration挂点与对应在身服装合法（warning）。"""
+    return run_per_char_check(ctx, _ALL, _check_condom_decoration_char)
+
+
+def _check_semen_table_shape_fallback(
+    ctx: CheckContext, cid: int, ct: frozenset[int], bp: frozenset[int]
+) -> list[CheckFailure]:
+    tables = _dirty_tables(ctx, cid)
+    name = ctx.char_name(cid)
+    if tables is None:
+        return [
+            _fail(
+                "BODY-10",
+                f"角色id={cid}({name})的污浊表结构缺失或类型错误",
+                [cid],
+            )
+        ]
+    failures: list[CheckFailure] = []
+    td = dict(tables)
+    if not set(td["body_semen"]) >= bp:
+        msg = f"角色id={cid}({name})的body_semen缺失身体部位键{sorted(bp - set(td['body_semen']))}"
+        failures.append(_fail("BODY-10", msg, [cid]))
+    if not set(td["cloth_semen"]) >= ct:
+        msg = f"角色id={cid}({name})的cloth_semen缺失服装部位键{sorted(ct - set(td['cloth_semen']))}"
+        failures.append(_fail("BODY-10", msg, [cid]))
+    locker = td["cloth_locker_semen"]
+    if locker != {} and not set(locker) >= ct:
+        msg = (
+            f"角色id={cid}({name})的cloth_locker_semen半初始化"
+            f"(非空但缺键{sorted(ct - set(locker))})，裸下标访问会KeyError"
+        )
+        failures.append(_fail("BODY-10", msg, [cid]))
+    for table_name, d in tables:
+        for p, v in d.items():
+            if not _semen_entry_ok(v):
+                msg = f"角色id={cid}({name})的{table_name}[{p!r}]条目形状异常: {v!r}"
+                failures.append(_fail("BODY-10", msg, [cid]))
+    return failures
+
+
+def _check_semen_table_shape_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    raw_dirty = ctx.dirty_raw(cid)
+    if not raw_dirty:
+        return []
+    raw_bs = raw_dirty.get("body_semen")
+    raw_cs = raw_dirty.get("cloth_semen")
+    raw_ls = raw_dirty.get("cloth_locker_semen")
+    if not raw_bs and not raw_cs and not raw_ls:
+        return []
     ct, bp, _ = _get_config_sets()
     if ct is None or bp is None:
         return []
-    failures = []
-    for cid, chara in _iter_charas():
-        tables = _dirty_tables(chara)
-        if tables is None:
-            failures.append(
-                make_failure(
-                    "BODY-10",
-                    "精液记录表键集与条目形状",
-                    f"角色id={cid}({_name(chara)})的污浊表结构缺失或类型错误",
-                    [cid],
-                )
-            )
+    failures: list[CheckFailure] = []
+    for table_name, raw_sub in (
+        ("body_semen", raw_bs),
+        ("cloth_semen", raw_cs),
+        ("cloth_locker_semen", raw_ls),
+    ):
+        if not raw_sub:
             continue
-        table_dict = dict(tables)
-        if not set(table_dict["body_semen"]) >= bp:
-            failures.append(
-                make_failure(
-                    "BODY-10",
-                    "精液记录表键集与条目形状",
-                    (
-                        f"角色id={cid}({_name(chara)})的body_semen缺失身体部位键"
-                        f"{sorted(bp - set(table_dict['body_semen']))}"
-                    ),
-                    [cid],
-                )
-            )
-        if not set(table_dict["cloth_semen"]) >= ct:
-            failures.append(
-                make_failure(
-                    "BODY-10",
-                    "精液记录表键集与条目形状",
-                    (
-                        f"角色id={cid}({_name(chara)})的cloth_semen缺失服装部位键"
-                        f"{sorted(ct - set(table_dict['cloth_semen']))}"
-                    ),
-                    [cid],
-                )
-            )
-        locker = table_dict["cloth_locker_semen"]
-        if locker != {} and not set(locker) >= ct:
-            failures.append(
-                make_failure(
-                    "BODY-10",
-                    "精液记录表键集与条目形状",
-                    (
-                        f"角色id={cid}({_name(chara)})的cloth_locker_semen半初始化(非空但缺键{sorted(ct - set(locker))}"
-                        f")，裸下标访问会KeyError"
-                    ),
-                    [cid],
-                )
-            )
-        for table_name, d in tables:
-            for p, v in d.items():
-                if not _semen_entry_ok(v):
-                    failures.append(
-                        make_failure(
-                            "BODY-10",
-                            "精液记录表键集与条目形状",
-                            f"角色id={cid}({_name(chara)})的{table_name}[{p!r}]条目形状异常: {v!r}",
-                            [cid],
-                        )
-                    )
+        if not isinstance(raw_sub, Mapping):
+            return _check_semen_table_shape_fallback(ctx, cid, ct, bp)
+        for k_str, entry in raw_sub.items():
+            if not _is_int_str(k_str):
+                return _check_semen_table_shape_fallback(ctx, cid, ct, bp)
+            if not _raw_semen_ok(entry):
+                msg = f"角色id={cid}({ctx.char_name(cid)})的{table_name}[{int(k_str)!r}]条目形状异常: {entry!r}"
+                failures.append(_fail("BODY-10", msg, [cid]))
     return failures
 
 
-@register_check("BODY-11", "精液量非负")
-def check_semen_non_negative() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验三张污浊表的当前量[1]与累计量[3]均非负，以及累计吸收量非负。
-        形状异常条目由BODY-10负责，此处跳过；数值可能是float（灌肠结算写入浮点），不强制int
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        tables = _dirty_tables(chara)
-        if tables is None:
+@_reg("BODY-10", _DIRTY_DEPS, _check_semen_table_shape_char)
+def check_semen_table_shape(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验三张精液记录表键集与条目四元形状。"""
+    return run_per_char_check(ctx, _ALL, _check_semen_table_shape_char)
+
+
+def _check_semen_non_negative_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    raw_dirty = ctx.dirty_raw(cid)
+    if not raw_dirty:
+        return []
+    failures: list[CheckFailure] = []
+    for table_name in _SEMEN_TABLES:
+        raw_sub = raw_dirty.get(table_name)
+        if not raw_sub or not isinstance(raw_sub, Mapping):
             continue
-        for table_name, d in tables:
-            for p, v in d.items():
-                if _semen_entry_ok(v) and (v[1] < 0 or v[3] < 0):
-                    failures.append(
-                        make_failure(
-                            "BODY-11",
-                            "精液量非负",
-                            f"角色id={cid}({_name(chara)})的{table_name}[{p!r}]出现负量: 当前量={v[1]} 累计量={v[3]}",
-                            [cid],
-                        )
-                    )
-        absorbed = dirty_domain.get(cid, "absorbed_total_semen")
+        for k_str, entry in raw_sub.items():
+            if _raw_semen_ok(entry) and (entry[0] < 0 or entry[2] < 0):
+                p = int(k_str) if _is_int_str(k_str) else k_str
+                msg = f"角色id={cid}({ctx.char_name(cid)})的{table_name}[{p!r}]出现负量: 当前量={entry[0]} 累计量={entry[2]}"
+                failures.append(_fail("BODY-11", msg, [cid]))
+    if "absorbed_total_semen" in raw_dirty:
+        absorbed = raw_dirty["absorbed_total_semen"]
         if not (_num(absorbed) and absorbed >= 0):
-            failures.append(
-                make_failure(
-                    "BODY-11",
-                    "精液量非负",
-                    f"角色id={cid}({_name(chara)})的absorbed_total_semen非法: {absorbed!r}",
-                    [cid],
-                )
-            )
+            msg = f"角色id={cid}({ctx.char_name(cid)})的absorbed_total_semen非法: {absorbed!r}"
+            failures.append(_fail("BODY-11", msg, [cid]))
     return failures
 
 
-@register_check("BODY-12", "累计精液量不小于当前量")
-def check_semen_total_ge_current() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表（聚合为至多一条）
-    功能:
-        校验累计量[3]恒>=当前量[1]。已知缺陷：衣柜精液并回在穿服装时只加当前量不加累计量，
-        「脏衣服进浴场→再穿回」的常规循环会稳定违反本条，故降为warning并聚合上报避免逐角色刷屏
-    """
-    hits = []
-    for cid, chara in _iter_charas():
-        tables = _dirty_tables(chara)
-        if tables is None:
+@_reg("BODY-11", _DIRTY_DEPS, _check_semen_non_negative_char)
+def check_semen_non_negative(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验三张污浊表的当前量与累计量以及累计吸收量均非负。"""
+    return run_per_char_check(ctx, _ALL, _check_semen_non_negative_char)
+
+
+def _check_semen_total_ge_current_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    raw_dirty = ctx.dirty_raw(cid)
+    if not raw_dirty:
+        return []
+    hits: list[tuple[int, str, object, object, object]] = []
+    for table_name in _SEMEN_TABLES:
+        raw_sub = raw_dirty.get(table_name)
+        if not raw_sub or not isinstance(raw_sub, Mapping):
             continue
-        for table_name, d in tables:
-            for p, v in d.items():
-                if _semen_entry_ok(v) and v[3] < v[1]:
-                    hits.append((cid, table_name, p, v[1], v[3]))
+        for k_str, entry in raw_sub.items():
+            if _raw_semen_ok(entry) and entry[2] < entry[0]:
+                p = int(k_str) if _is_int_str(k_str) else k_str
+                hits.append((cid, table_name, p, entry[0], entry[2]))
     if not hits:
         return []
     sample = "; ".join(
         f"cid={h[0]} {h[1]}[{h[2]!r}] 当前{h[3]}>累计{h[4]}" for h in hits[:5]
     )
-    return [
-        make_failure(
-            "BODY-12",
-            "累计精液量不小于当前量",
-            (
-                f"[warning] 共{len(hits)}处累计量小于当前量(已知衣柜并回路径缺陷的特征): "
-                f"{sample}{' ...' if len(hits) > 5 else ''}"
-            ),
-            sorted({h[0] for h in hits}),
-        )
-    ]
+    msg = (
+        f"共{len(hits)}处累计量小于当前量(已知衣柜并回路径缺陷的特征): "
+        f"{sample}{' ...' if len(hits) > 5 else ''}"
+    )
+    return [_fail("BODY-12", msg, [cid], True)]
 
 
-@register_check("BODY-13", "精液等级与当前量同步")
-def check_semen_level_sync() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验等级[2]等于以当前量[1]重算的纯函数结果（get_semen_now_level），不一致说明某处改量未刷新等级，
-        会让描述文本、灌肠量、受精率算错。只遍历配置内的键（跳过存档残留旧键），part_type对衣柜表传1即可（结果等价）
-    """
+@_reg("BODY-12", _DIRTY_DEPS, _check_semen_total_ge_current_char)
+def check_semen_total_ge_current(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验累计精液量不小于当前量（warning）。"""
+    return run_per_char_check(ctx, _ALL, _check_semen_total_ge_current_char)
+
+
+def _check_semen_level_sync_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    raw_dirty = ctx.dirty_raw(cid)
+    if not raw_dirty:
+        return []
+    raw_bs = raw_dirty.get("body_semen")
+    raw_cs = raw_dirty.get("cloth_semen")
+    raw_ls = raw_dirty.get("cloth_locker_semen")
+    if not raw_bs and not raw_cs and not raw_ls:
+        return []
+    ct, bp, _ = _get_config_sets()
+    level_fn = _get_semen_level_fn()
+    if ct is None or bp is None or level_fn is None:
+        return []
+    failures: list[CheckFailure] = []
+    for table_name, raw_sub, key_set, part_type in (
+        ("body_semen", raw_bs, bp, 0),
+        ("cloth_semen", raw_cs, ct, 1),
+        ("cloth_locker_semen", raw_ls, ct, 1),
+    ):
+        if not raw_sub or not isinstance(raw_sub, Mapping):
+            continue
+        for k_str, entry in raw_sub.items():
+            if not _is_int_str(k_str) or not _raw_semen_ok(entry):
+                continue
+            p = int(k_str)
+            if p not in key_set or (entry[0] == 0 and entry[1] == 0):
+                continue
+            try:
+                expect = level_fn(entry[0], p, part_type)
+            except Exception:
+                continue
+            if entry[1] != expect:
+                msg = (
+                    f"角色id={cid}({ctx.char_name(cid)})的{table_name}[{p}]等级失步: "
+                    f"量={entry[0]} 记录等级={entry[1]} 期望等级={expect}"
+                )
+                failures.append(_fail("BODY-13", msg, [cid]))
+    return failures
+
+
+@_reg("BODY-13", _DIRTY_DEPS, _check_semen_level_sync_char)
+def check_semen_level_sync(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验三张污浊表的等级字段与按当前量重算结果一致。"""
+    return run_per_char_check(ctx, _ALL, _check_semen_level_sync_char)
+
+
+def _check_beast_part_semen_talent_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    raw_body = ctx.dirty_raw(cid).get("body_semen")
+    if not raw_body or not isinstance(raw_body, Mapping):
+        return []
+    failures: list[CheckFailure] = []
+    for part_str, part, talent_id in (
+        ("12", 12, 113),
+        ("13", 13, 112),
+        ("14", 14, 111),
+    ):
+        entry = raw_body.get(part_str)
+        if (
+            entry is not None
+            and _raw_semen_ok(entry)
+            and entry[0] > 0
+            and not ctx.talent_int(cid, talent_id)
+        ):
+            msg = f"角色id={cid}({ctx.char_name(cid)})的body_semen[{part}]有量{entry[0]}但缺少素质{talent_id}"
+            failures.append(_fail("BODY-15", msg, [cid]))
+    return failures
+
+
+_BODY_15_DEPS = reg.CheckDeps(
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({dirty_domain.KEY, abilities.TALENT}),
+)
+
+
+@_reg("BODY-15", _BODY_15_DEPS, _check_beast_part_semen_talent_char)
+def check_beast_part_semen_talent(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验尾巴/兽角/兽耳有当前精液量时持有对应兽部素质。"""
+    return run_per_char_check(ctx, _ALL, _check_beast_part_semen_talent_char)
+
+
+def _check_enema_state_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    raw_dirty = ctx.dirty_raw(cid)
+    if not raw_dirty or (
+        "a_clean" not in raw_dirty and "enema_capacity" not in raw_dirty
+    ):
+        return []
+    a_clean = raw_dirty.get("a_clean", 0)
+    capacity = raw_dirty.get("enema_capacity", 0)
+    ok = (
+        type(a_clean) is int
+        and 0 <= a_clean <= 4
+        and type(capacity) is int
+        and 0 <= capacity <= 6
+        and (capacity == 0 or a_clean in (1, 3))
+    )
+    if not ok:
+        msg = f"角色id={cid}({ctx.char_name(cid)})的灌肠状态非法: a_clean={a_clean!r} enema_capacity={capacity!r}"
+        return [_fail("BODY-16", msg, [cid])]
+    return []
+
+
+@_reg("BODY-16", _DIRTY_DEPS, _check_enema_state_char)
+def check_enema_state(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验a_clean与enema_capacity范围及进行态配对。"""
+    return run_per_char_check(ctx, _ALL, _check_enema_state_char)
+
+
+def _check_semen_flow_shape_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    if not ctx.dirty_raw(cid).get("semen_flow"):
+        return []
     ct, bp, _ = _get_config_sets()
     if ct is None or bp is None:
         return []
-    try:
-        from Script.Design import attr_calculation
-    except Exception:
-        return []  # 独立运行环境缺依赖时退化为跳过
-    failures = []
-    for cid, chara in _iter_charas():
-        tables = _dirty_tables(chara)
-        if tables is None:
-            continue
-        table_dict = dict(tables)
-        for table_name, key_set, part_type in (
-            ("body_semen", bp, 0),
-            ("cloth_semen", ct, 1),
-            ("cloth_locker_semen", ct, 1),
-        ):
-            d = table_dict[table_name]
-            for p, v in d.items():
-                if p not in key_set or not _semen_entry_ok(v):
-                    continue
-                try:
-                    expect = attr_calculation.get_semen_now_level(
-                        v[1], p, part_type
-                    )
-                except Exception:
-                    continue  # 配置不全时纯函数可能失败，跳过而非误报
-                if v[2] != expect:
-                    failures.append(
-                        make_failure(
-                            "BODY-13",
-                            "精液等级与当前量同步",
-                            (
-                                f"角色id={cid}({_name(chara)})的{table_name}[{p}]等级失步: 量={v[1]} 记录等级={v[2]} "
-                                f"期望等级={expect}"
-                            ),
-                            [cid],
-                        )
-                    )
-    return failures
-
-
-@register_check("BODY-15", "兽部有精液则须有对应兽部素质")
-def check_beast_part_semen_talent() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验尾巴12/兽角13/兽耳14的当前精液量非零时角色必须持有对应素质113/112/111
-        （射精入口按素质拦截，有量无素质说明数据被别的路径写脏）。用当前量而非累计量，避免历史残留误报
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        tables = _dirty_tables(chara)
-        if tables is None:
-            continue
-        body_semen = dict(tables)["body_semen"]
-        for part, talent_id in ((12, 113), (13, 112), (14, 111)):
-            v = body_semen.get(part)
-            if (
-                _semen_entry_ok(v)
-                and v[1] > 0
-                and not _talent_get(chara, talent_id)
-            ):
-                failures.append(
-                    make_failure(
-                        "BODY-15",
-                        "兽部有精液则须有对应兽部素质",
-                        f"角色id={cid}({_name(chara)})的body_semen[{part}]有量{v[1]}但缺少素质{talent_id}",
-                        [cid],
-                    )
-                )
-    return failures
-
-
-@register_check("BODY-16", "灌肠状态与容量配对")
-def check_enema_state() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验a_clean∈{0..4}、enema_capacity∈{0..6}（上界以代码封顶为准，注释的1~5不准确），
-        且正容量只应出现在「灌肠中1/精液灌肠中3」两个进行态。用type is int排除bool
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        dirty = dirty_domain.view(cid)
-        a_clean = getattr(dirty, "a_clean", 0)
-        capacity = getattr(dirty, "enema_capacity", 0)
+    flow: object = ctx.dirty_view(cid).semen_flow
+    if not isinstance(flow, list):
+        msg = f"角色id={cid}({ctx.char_name(cid)})的semen_flow不是list: {type(flow).__name__}"
+        return [_fail("BODY-17", msg, [cid])]
+    failures: list[CheckFailure] = []
+    for f in flow:
         ok = (
-            type(a_clean) is int
-            and 0 <= a_clean <= 4
-            and type(capacity) is int
-            and 0 <= capacity <= 6
-            and (capacity == 0 or a_clean in (1, 3))
+            isinstance(f, dict)
+            and set(f) == {"source", "targets"}
+            and isinstance(f.get("source"), dict)
+            and set(f["source"]) == {"type", "id"}
+            and (
+                (f["source"]["type"] == 0 and f["source"]["id"] in bp)
+                or (f["source"]["type"] == 1 and f["source"]["id"] in ct)
+            )
+            and isinstance(f.get("targets"), list)
+            and all(
+                isinstance(t, dict)
+                and set(t) == {"type", "id", "remaining_volume"}
+                and (
+                    (t["type"] == 0 and t["id"] in bp)
+                    or (t["type"] == 1 and t["id"] in ct)
+                    or (t["type"] == 2 and t["id"] == 0)
+                )
+                and type(t["remaining_volume"]) is int
+                and t["remaining_volume"] > 0
+                for t in f["targets"]
+            )
         )
         if not ok:
-            failures.append(
-                make_failure(
-                    "BODY-16",
-                    "灌肠状态与容量配对",
-                    f"角色id={cid}({_name(chara)})的灌肠状态非法: a_clean={a_clean!r} enema_capacity={capacity!r}",
-                    [cid],
-                )
-            )
+            msg = f"角色id={cid}({ctx.char_name(cid)})的semen_flow含非法条目: {f!r}"
+            failures.append(_fail("BODY-17", msg, [cid]))
     return failures
 
 
-@register_check("BODY-17", "精液流通表结构合法")
-def check_semen_flow_shape() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验semen_flow每项含source(type/id)与targets；源类型0身体/1服装，目标类型0/1/2（2为环境滴落，id恒0）；
-        remaining_volume为正整数。不得要求targets非空——流通表配置为「无」的部位会合法生成空targets条目，
-        清理只发生在下一次实时结算，快照可能落在两者之间
-    """
-    ct, bp, _ = _get_config_sets()
-    if ct is None or bp is None:
-        return []
-    failures = []
-    for cid, chara in _iter_charas():
-        flow: object = dirty_domain.view(cid).semen_flow
-        if not isinstance(flow, list):
-            failures.append(
-                make_failure(
-                    "BODY-17",
-                    "精液流通表结构合法",
-                    f"角色id={cid}({_name(chara)})的semen_flow不是list: {type(flow).__name__}",
-                    [cid],
-                )
-            )
-            continue
-        for f in flow:
-            ok = (
-                isinstance(f, dict)
-                and set(f) == {"source", "targets"}
-                and isinstance(f.get("source"), dict)
-                and set(f["source"]) == {"type", "id"}
-                and (
-                    (f["source"]["type"] == 0 and f["source"]["id"] in bp)
-                    or (f["source"]["type"] == 1 and f["source"]["id"] in ct)
-                )
-                and isinstance(f.get("targets"), list)
-                and all(
-                    isinstance(t, dict)
-                    and set(t) == {"type", "id", "remaining_volume"}
-                    and (
-                        (t["type"] == 0 and t["id"] in bp)
-                        or (t["type"] == 1 and t["id"] in ct)
-                        or (t["type"] == 2 and t["id"] == 0)
-                    )
-                    and type(t["remaining_volume"]) is int
-                    and t["remaining_volume"] > 0
-                    for t in f["targets"]
-                )
-            )
-            if not ok:
-                failures.append(
-                    make_failure(
-                        "BODY-17",
-                        "精液流通表结构合法",
-                        f"角色id={cid}({_name(chara)})的semen_flow含非法条目: {f!r}",
-                        [cid],
-                    )
-                )
-    return failures
+@_reg("BODY-17", _DIRTY_DEPS, _check_semen_flow_shape_char)
+def check_semen_flow_shape(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验semen_flow每项的source与targets结构合法。"""
+    return run_per_char_check(ctx, _ALL, _check_semen_flow_shape_char)
 
 
-@register_check("BODY-18", "玩家不应有精液流通")
-def check_player_no_semen_flow() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验玩家(cid 0)的semen_flow恒为空列表——流通构造与实时结算的玩家分支都不处理流通表，
-        玩家身上出现流通项说明写错了对象
-    """
-    if not identity.exists(0):
+def _check_player_no_semen_flow_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    if not ctx.dirty_raw(cid).get("semen_flow"):
         return []
-    flow: object = dirty_domain.view(0).semen_flow
+    flow: object = ctx.dirty_view(cid).semen_flow
     if isinstance(flow, list) and flow == []:
         return []
     return [
-        make_failure(
-            "BODY-18",
-            "玩家不应有精液流通",
-            f"玩家的semen_flow应为空列表，实际: {flow!r}",
-            [0],
-        )
+        _fail("BODY-18", f"玩家的semen_flow应为空列表，实际: {flow!r}", [cid])
     ]
 
 
-@register_check("BODY-19", "无意识精液记录列表有效且去重")
-def check_unconscious_semen_lists() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验body_semen_in_unconscious/cloth_semen_in_unconscious两列表元素为合法部位号int且无重复
-        （写入处用not in判重，重复即状态破损）。元素类型检查先于set()，避免不可哈希元素让检查器自身崩溃
-    """
+_BODY_18_DEPS = reg.CheckDeps(
+    scope=_PER, universe=_PLAYER, char_keys=frozenset({dirty_domain.KEY})
+)
+
+
+@_reg("BODY-18", _BODY_18_DEPS, _check_player_no_semen_flow_char)
+def check_player_no_semen_flow(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验玩家(cid 0)的semen_flow恒为空列表。"""
+    return run_per_char_check(ctx, _PLAYER, _check_player_no_semen_flow_char)
+
+
+def _check_unconscious_semen_lists_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    raw_dirty = ctx.dirty_raw(cid)
+    if not raw_dirty or (
+        "body_semen_in_unconscious" not in raw_dirty
+        and "cloth_semen_in_unconscious" not in raw_dirty
+    ):
+        return []
     ct, bp, _ = _get_config_sets()
     if ct is None or bp is None:
         return []
-    failures = []
-    for cid, chara in _iter_charas():
-        dirty = dirty_domain.view(cid)
-        for attr_name, key_set in (
-            ("body_semen_in_unconscious", bp),
-            ("cloth_semen_in_unconscious", ct),
+    failures: list[CheckFailure] = []
+    for attr_name, key_set in (
+        ("body_semen_in_unconscious", bp),
+        ("cloth_semen_in_unconscious", ct),
+    ):
+        if attr_name not in raw_dirty:
+            continue
+        lst = raw_dirty[attr_name]
+        if not isinstance(lst, (list, tuple)) or any(
+            type(x) is not int for x in lst
         ):
-            lst = getattr(dirty, attr_name)
-            if not isinstance(lst, list) or any(
-                type(x) is not int for x in lst
-            ):
-                failures.append(
-                    make_failure(
-                        "BODY-19",
-                        "无意识精液记录列表有效且去重",
-                        f"角色id={cid}({_name(chara)})的{attr_name}类型异常: {lst!r}",
-                        [cid],
-                    )
-                )
-                continue
-            if not set(lst) <= key_set or len(set(lst)) != len(lst):
-                failures.append(
-                    make_failure(
-                        "BODY-19",
-                        "无意识精液记录列表有效且去重",
-                        f"角色id={cid}({_name(chara)})的{attr_name}含越界或重复元素: {lst}",
-                        [cid],
-                    )
-                )
+            msg = f"角色id={cid}({ctx.char_name(cid)})的{attr_name}类型异常: {lst!r}"
+            failures.append(_fail("BODY-19", msg, [cid]))
+            continue
+        seen = set(lst)
+        if not seen <= key_set or len(seen) != len(lst):
+            msg = f"角色id={cid}({ctx.char_name(cid)})的{attr_name}含越界或重复元素: {list(lst)}"
+            failures.append(_fail("BODY-19", msg, [cid]))
     return failures
 
 
-@register_check("BODY-20", "阴茎污浊字典键值")
-def check_penis_dirty_dict() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验penis_dirty_dict的键仅为"semen"/"blood"，值严格为bool；默认空dict合法
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        d: object = dirty_domain.view(cid).penis_dirty_dict
-        ok = (
-            isinstance(d, dict)
-            and set(d) <= {"semen", "blood"}
-            and all(type(v) is bool for v in d.values())
-        )
-        if not ok:
-            failures.append(
-                make_failure(
-                    "BODY-20",
-                    "阴茎污浊字典键值",
-                    f"角色id={cid}({_name(chara)})的penis_dirty_dict形状异常: {d!r}",
-                    [cid],
-                )
-            )
-    return failures
+@_reg("BODY-19", _DIRTY_DEPS, _check_unconscious_semen_lists_char)
+def check_unconscious_semen_lists(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验无意识精液记录列表元素为有效部位号int且无重复。"""
+    return run_per_char_check(ctx, _ALL, _check_unconscious_semen_lists_char)
 
 
-@register_check("BODY-21", "生理周期日为配置内合法值")
-def check_reproduction_period() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验reproduction_period是int且存在于config_reproduction_period（该值被直接当配置下标，越界即KeyError）。
-        用配置成员判断而非range(7)，既跟随配置又避免True被判合法
-    """
-    try:
-        from Script.Config import game_config
-    except Exception:
+def _check_penis_dirty_dict_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    raw_dirty = ctx.dirty_raw(cid)
+    if "penis_dirty_dict" not in raw_dirty:
         return []
-    period_config = getattr(game_config, "config_reproduction_period", None)
+    d: object = raw_dirty["penis_dirty_dict"]
+    ok = (
+        isinstance(d, Mapping)
+        and set(d) <= {"semen", "blood"}
+        and all(type(v) is bool for v in d.values())
+    )
+    if not ok:
+        msg = f"角色id={cid}({ctx.char_name(cid)})的penis_dirty_dict形状异常: {d!r}"
+        return [_fail("BODY-20", msg, [cid])]
+    return []
+
+
+@_reg("BODY-20", _DIRTY_DEPS, _check_penis_dirty_dict_char)
+def check_penis_dirty_dict(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验penis_dirty_dict的键仅为semen/blood且值严格为bool。"""
+    return run_per_char_check(ctx, _ALL, _check_penis_dirty_dict_char)
+
+
+def _check_reproduction_period_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    gc = _get_game_config()
+    period_config = (
+        getattr(gc, "config_reproduction_period", None)
+        if gc is not None
+        else None
+    )
     if not period_config:
         return []
-    failures = []
-    for cid, chara in _iter_charas():
-        period = pregnancy.of(cid).reproduction_period
-        if type(period) is not int or period not in period_config:
-            failures.append(
-                make_failure(
-                    "BODY-21",
-                    "生理周期日为配置内合法值",
-                    (
-                        f"角色id={cid}({_name(chara)})的reproduction_period非法: {period!r} "
-                        f"(配置键{sorted(period_config)})"
-                    ),
-                    [cid],
-                )
-            )
-    return failures
+    period = ctx.pregnancy_raw(cid).get("reproduction_period", 0)
+    if type(period) is not int or period not in period_config:
+        msg = (
+            f"角色id={cid}({ctx.char_name(cid)})的reproduction_period非法: "
+            f"{period!r} (配置键{sorted(period_config)})"
+        )
+        return [_fail("BODY-21", msg, [cid])]
+    return []
 
 
-@register_check("BODY-22", "受精/妊娠/临盆三阶段互斥")
-def check_pregnancy_stage_exclusive() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验素质20受精/21妊娠/22临盆至多持有一个（单向迁移，每次先清旧再置新，同持两个即状态机破裂）。
-        育儿24不纳入：代码显式允许育儿中再次受精
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        stages = [i for i in (20, 21, 22) if _talent_get(chara, i)]
-        if len(stages) > 1:
-            failures.append(
-                make_failure(
-                    "BODY-22",
-                    "受精/妊娠/临盆三阶段互斥",
-                    f"角色id={cid}({_name(chara)})同时持有妊娠阶段素质{stages}",
-                    [cid],
-                )
-            )
-    return failures
+_BODY_21_DEPS = reg.CheckDeps(
+    scope=_PER, universe=_ALL, char_keys=frozenset({pregnancy.KEY})
+)
 
 
-@register_check("BODY-23", "产后/育儿互斥且须有可追溯的孩子")
-def check_postpartum_child() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验素质23产后与24育儿互斥。两者任一成立时，child_id_list须为非空list且末位id存在于身份表
-        （identity.characters），因为推进函数直接取child_id_list[-1]并调用identity.of，空列表或悬空id会崩溃。
-        [-1]取值写在长度判断之后，避免检查器自身IndexError
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        t23, t24 = _talent_get(chara, 23), _talent_get(chara, 24)
+@_reg("BODY-21", _BODY_21_DEPS, _check_reproduction_period_char)
+def check_reproduction_period(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验reproduction_period为配置表内的合法整数键。"""
+    return run_per_char_check(ctx, _ALL, _check_reproduction_period_char)
+
+
+def _check_pregnancy_stage_exclusive_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    stages = [i for i in (20, 21, 22) if ctx.talent_int(cid, i)]
+    if len(stages) > 1:
+        msg = f"角色id={cid}({ctx.char_name(cid)})同时持有妊娠阶段素质{stages}"
+        return [_fail("BODY-22", msg, [cid])]
+    return []
+
+
+@_reg("BODY-22", _TALENT_DEPS, _check_pregnancy_stage_exclusive_char)
+def check_pregnancy_stage_exclusive(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验素质20受精/21妊娠/22临盆至多持有一个。"""
+    return run_per_char_check(ctx, _ALL, _check_pregnancy_stage_exclusive_char)
+
+
+_BODY_23_DEPS = reg.CheckDeps(
+    scope=_CROSS,
+    universe=_ALL,
+    char_keys=frozenset({abilities.TALENT, relations.child_id_list.key}),
+    global_keys=frozenset({identity.KEY}),
+    reads_clock=True,
+)
+
+
+@reg.register_check("BODY-23", _NAMES["BODY-23"], deps=_BODY_23_DEPS)
+def check_postpartum_child(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验素质23产后与24育儿互斥且child_id_list末位id存在于身份表。"""
+    resolved = resolve_ctx(ctx)
+    failures: list[CheckFailure] = []
+    for cid in resolved.all_cids:
+        t23 = resolved.talent_int(cid, 23)
+        t24 = resolved.talent_int(cid, 24)
         if t23 and t24:
-            failures.append(
-                make_failure(
-                    "BODY-23",
-                    "产后/育儿互斥且须有可追溯的孩子",
-                    f"角色id={cid}({_name(chara)})同时持有产后23与育儿24",
-                    [cid],
-                )
+            msg = (
+                f"角色id={cid}({resolved.char_name(cid)})同时持有产后23与育儿24"
             )
+            failures.append(_fail("BODY-23", msg, [cid]))
         if t23 or t24:
-            child_list = relations.child_id_list(cid)
+            child_list = resolved.child_ids(cid)
             if not (
-                isinstance(child_list, list)
+                isinstance(child_list, (list, tuple))
                 and len(child_list) > 0
-                and identity.exists(child_list[-1])
+                and resolved.exists(child_list[-1])
             ):
-                failures.append(
-                    make_failure(
-                        "BODY-23",
-                        "产后/育儿互斥且须有可追溯的孩子",
-                        f"角色id={cid}({_name(chara)})处于产后/育儿阶段但child_id_list无效: {child_list!r} (崩溃级)",
-                        [cid],
-                    )
-                )
+                msg = f"角色id={cid}({resolved.char_name(cid)})处于产后/育儿阶段但child_id_list无效: {child_list!r} (崩溃级)"
+                failures.append(_fail("BODY-23", msg, [cid]))
     return failures
 
 
-@register_check("BODY-24", "怀孕中须有有效受精时间")
-def check_fertilization_time() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验处于素质20/21/22任一阶段的角色，其fertilization_time是有效datetime（非默认值年份1）且不晚于当前游戏时间
-        （阶段推进全靠该时间差，默认值或未来值会让角色瞬间跳到临盆或永远卡住）。未受精角色的默认值合法
-    """
-    now_time = game_time.now()
-    failures = []
-    for cid, chara in _iter_charas():
-        if not any(_talent_get(chara, i) for i in (20, 21, 22)):
-            continue
-        ft = pregnancy.of(cid).fertilization_time
-        if not (
-            isinstance(ft, datetime.datetime) and ft.year > 1 and ft <= now_time
-        ):
-            failures.append(
-                make_failure(
-                    "BODY-24",
-                    "怀孕中须有有效受精时间",
-                    f"角色id={cid}({_name(chara)})处于妊娠阶段但fertilization_time无效: {ft!r} (game_time={now_time})",
-                    [cid],
-                )
-            )
-    return failures
-
-
-@register_check("BODY-25", "孕肚素质与妊娠/临盆绑定")
-def check_pregnancy_belly_talent() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验素质26孕肚成立当且仅当角色处于21妊娠或22临盆（进入妊娠时授予、分娩时移除）。
-        debug面板可单独改素质造成失步，debug模式下跳过，故为warning
-    """
-    if modes.debug():
+def _check_fertilization_time_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    if not (
+        ctx.talent_int(cid, 20)
+        or ctx.talent_int(cid, 21)
+        or ctx.talent_int(cid, 22)
+    ):
         return []
-    failures = []
-    for cid, chara in _iter_charas():
-        belly = bool(_talent_get(chara, 26))
-        pregnant = bool(_talent_get(chara, 21) or _talent_get(chara, 22))
-        if belly != pregnant:
-            failures.append(
-                make_failure(
-                    "BODY-25",
-                    "孕肚素质与妊娠/临盆绑定",
-                    f"[warning] 角色id={cid}({_name(chara)})孕肚素质失步: talent26={belly} 妊娠/临盆={pregnant}",
-                    [cid],
-                )
-            )
-    return failures
+    raw_preg = ctx.pregnancy_raw(cid)
+    ft = (
+        ctx.pregnancy_view(cid).fertilization_time
+        if "fertilization_time" in raw_preg
+        else pregnancy.UNSET_TIME
+    )
+    now_time = ctx.now
+    if not (
+        isinstance(ft, datetime.datetime) and ft.year > 1 and ft <= now_time
+    ):
+        msg = f"角色id={cid}({ctx.char_name(cid)})处于妊娠阶段但fertilization_time无效: {ft!r} (game_time={now_time})"
+        return [_fail("BODY-24", msg, [cid])]
+    return []
 
 
-@register_check("BODY-26", "乳汁量有界且上限为正")
-def check_milk_bounds() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验body.needs的milk与乳汁上限（pregnancy.milk_max）是有限非bool数值，上限>0（它作分母），且0<=milk<=上限。
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        milk = needs.of(cid)["milk"]
-        milk_max = pregnancy.milk_max(cid)
-        if not (
-            _num(milk)
-            and _num(milk_max)
-            and milk_max > 0
-            and 0 <= milk <= milk_max
-        ):
-            failures.append(
-                make_failure(
-                    "BODY-26",
-                    "乳汁量有界且上限为正",
-                    f"角色id={cid}({_name(chara)})乳汁量非法: milk={milk!r} milk_max={milk_max!r}",
-                    [cid],
-                )
-            )
-    return failures
+_BODY_24_DEPS = reg.CheckDeps(
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({abilities.TALENT, pregnancy.KEY}),
+    reads_clock=True,
+)
 
 
-@register_check("BODY-27", "涨奶标记蕴含泌乳素质")
-def check_lactation_flag() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验lactation_flag为真时素质27必为1。素质27被关掉后既无法清flag也无法缩回罩杯，
-        该永久残留可由合法操作（礼物面板关素质）触发，正是要抓的漏洞，故保留但标为warning
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        flag = pregnancy.of(cid).lactation_flag
-        if flag and _talent_get(chara, 27) != 1:
-            failures.append(
-                make_failure(
-                    "BODY-27",
-                    "涨奶标记蕴含泌乳素质",
-                    f"[warning] 角色id={cid}({_name(chara)})的lactation_flag残留但素质27已失去",
-                    [cid],
-                )
-            )
-    return failures
+@_reg("BODY-24", _BODY_24_DEPS, _check_fertilization_time_char)
+def check_fertilization_time(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验处于妊娠三阶段的角色持有有效且不晚于当前时间的受精时间。"""
+    return run_per_char_check(ctx, _ALL, _check_fertilization_time_char)
 
 
-@register_check("BODY-28", "罩杯素质有且只有一个")
-def check_cup_talent_unique() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验非玩家、非机械体角色的罩杯素质121~125恰好持有一个（胸部成长函数假定必有其一，
-        缺失会UnboundLocalError，崩溃级）。玩家与机械体(race==2)模板无罩杯素质，必须排除
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        if cid == 0 or getattr(chara, "race", 0) == 2:
-            continue
-        hit = [i for i in range(121, 126) if _talent_get(chara, i)]
-        if len(hit) != 1:
-            failures.append(
-                make_failure(
-                    "BODY-28",
-                    "罩杯素质有且只有一个",
-                    f"角色id={cid}({_name(chara)})罩杯素质数异常: 命中{hit} (崩溃级)",
-                    [cid],
-                )
-            )
-    return failures
-
-
-@register_check("BODY-29", "臀/腿/足素质各组至多一个")
-def check_body_part_talent_groups() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验126-128(臀)、129-130(腿)、131-132(足)三组互斥档位各至多持有一个。
-        用<=1而非==1：成长函数对全0有兜底，机械模板全0合法
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        for group in ((126, 127, 128), (129, 130), (131, 132)):
-            hit = [i for i in group if _talent_get(chara, i)]
-            if len(hit) > 1:
-                failures.append(
-                    make_failure(
-                        "BODY-29",
-                        "臀/腿/足素质各组至多一个",
-                        f"角色id={cid}({_name(chara)})互斥素质组{group}同时命中{hit}",
-                        [cid],
-                    )
-                )
-    return failures
-
-
-@register_check("BODY-30", "动态女儿年龄阶段素质有且只有一个")
-def check_age_stage_talent() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验动态女儿（cid!=0且relationship.father_id==0，即父亲为玩家的新生角色）的年龄阶段素质101~107
-        恰好持有一个（108长生者可叠加体质不参与）。范围必须收窄到动态女儿：静态干员模板存在同持两档或
-        全无年龄档的情况，全域检查会稳定误报；father_id默认-1，动态出生时才写0
-    """
-    failures = []
-    for cid, chara in _iter_charas():
-        if cid == 0 or relations.father_id(cid) != 0:
-            continue
-        hit = [i for i in range(101, 108) if _talent_get(chara, i)]
-        if len(hit) != 1:
-            failures.append(
-                make_failure(
-                    "BODY-30",
-                    "动态女儿年龄阶段素质有且只有一个",
-                    f"角色id={cid}({_name(chara)})年龄阶段素质数异常: 命中{hit}",
-                    [cid],
-                )
-            )
-    return failures
-
-
-@register_check("BODY-31", "素质字典完整且取值为0/1")
-def check_talent_dict_shape() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验talent字典覆盖config_talent全部键（全库大量裸下标访问，缺键即KeyError），键为int、值为int且取值0/1。
-        必须是配置⊆存档方向：迁移补缺失键，删除的废弃键只有素质6、7；type is int排除True/False。
-        本条是BODY-22/28/29/30的前置条件；迁移的len()守卫在多余键数恰好等于缺失键数时不修复，本条正好能报出这类存档
-    """
-    try:
-        from Script.Config import game_config
-    except Exception:
+def _check_pregnancy_belly_talent_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    if ctx.debug_mode:
         return []
-    talent_config = getattr(game_config, "config_talent", None)
-    if not talent_config:
+    belly = bool(ctx.talent_int(cid, 26))
+    pregnant = bool(ctx.talent_int(cid, 21) or ctx.talent_int(cid, 22))
+    if belly != pregnant:
+        msg = f"角色id={cid}({ctx.char_name(cid)})孕肚素质失步: talent26={belly} 妊娠/临盆={pregnant}"
+        return [_fail("BODY-25", msg, [cid], True)]
+    return []
+
+
+_BODY_25_DEPS = reg.CheckDeps(
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({abilities.TALENT}),
+    global_keys=frozenset({modes.DEBUG}),
+)
+
+
+@_reg("BODY-25", _BODY_25_DEPS, _check_pregnancy_belly_talent_char)
+def check_pregnancy_belly_talent(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验素质26孕肚与21妊娠/22临盆绑定（debug模式跳过，warning）。"""
+    return run_per_char_check(ctx, _ALL, _check_pregnancy_belly_talent_char)
+
+
+def _check_milk_bounds_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    milk = ctx.needs_raw(cid).get("milk")
+    milk_max = ctx.pregnancy_raw(cid).get("milk_max", 200)
+    if not (
+        _num(milk) and _num(milk_max) and milk_max > 0 and 0 <= milk <= milk_max
+    ):
+        msg = f"角色id={cid}({ctx.char_name(cid)})乳汁量非法: milk={milk!r} milk_max={milk_max!r}"
+        return [_fail("BODY-26", msg, [cid])]
+    return []
+
+
+_BODY_26_DEPS = reg.CheckDeps(
+    scope=_PER, universe=_ALL, char_keys=frozenset({needs.KEY, pregnancy.KEY})
+)
+
+
+@_reg("BODY-26", _BODY_26_DEPS, _check_milk_bounds_char)
+def check_milk_bounds(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验body.needs的milk与乳汁上限有界且上限为正。"""
+    return run_per_char_check(ctx, _ALL, _check_milk_bounds_char)
+
+
+def _check_lactation_flag_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    if not ctx.pregnancy_raw(cid).get("lactation_flag"):
         return []
-    config_keys = set(talent_config)
-    failures = []
-    for cid, chara in _iter_charas():
-        talent = abilities.talent(cid)
-        missing = config_keys - set(talent)
-        bad = [
-            (k, v)
-            for k, v in talent.items()
-            if type(k) is not int or type(v) is not int or v not in (0, 1)
-        ]
-        if missing or bad:
-            failures.append(
-                make_failure(
-                    "BODY-31",
-                    "素质字典完整且取值为0/1",
-                    f"角色id={cid}({_name(chara)})素质表异常: 缺失键{sorted(missing)} 非法键值{bad[:10]}",
-                    [cid],
-                )
-            )
+    if ctx.talent_int(cid, 27) != 1:
+        msg = f"角色id={cid}({ctx.char_name(cid)})的lactation_flag残留但素质27已失去"
+        return [_fail("BODY-27", msg, [cid], True)]
+    return []
+
+
+_BODY_27_DEPS = reg.CheckDeps(
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({pregnancy.KEY, abilities.TALENT}),
+)
+
+
+@_reg("BODY-27", _BODY_27_DEPS, _check_lactation_flag_char)
+def check_lactation_flag(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验lactation_flag为真时素质27必为1（warning）。"""
+    return run_per_char_check(ctx, _ALL, _check_lactation_flag_char)
+
+
+def _check_cup_talent_unique_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    if cid == 0:
+        return []
+    rec = ctx.char_record(cid)
+    if rec is not None and rec.get("race", 0) == 2:
+        return []
+    hit = [i for i in range(121, 126) if ctx.talent_int(cid, i)]
+    if len(hit) != 1:
+        msg = f"角色id={cid}({ctx.char_name(cid)})罩杯素质数异常: 命中{hit} (崩溃级)"
+        return [_fail("BODY-28", msg, [cid])]
+    return []
+
+
+_BODY_28_DEPS = reg.CheckDeps(
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({abilities.TALENT}),
+    reads_identity_fields=True,
+)
+
+
+@_reg("BODY-28", _BODY_28_DEPS, _check_cup_talent_unique_char)
+def check_cup_talent_unique(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验非玩家、非机械体角色的罩杯素质121~125恰好持有一个。"""
+    return run_per_char_check(ctx, _ALL, _check_cup_talent_unique_char)
+
+
+def _check_body_part_talent_groups_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    failures: list[CheckFailure] = []
+    for group in ((126, 127, 128), (129, 130), (131, 132)):
+        hit = [i for i in group if ctx.talent_int(cid, i)]
+        if len(hit) > 1:
+            msg = f"角色id={cid}({ctx.char_name(cid)})互斥素质组{group}同时命中{hit}"
+            failures.append(_fail("BODY-29", msg, [cid]))
     return failures
 
 
-@register_check("BODY-32", "精液流通源须仍有可扣减的容器")
-def check_semen_flow_source_container() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表（聚合为至多一条）
-    功能:
-        校验semen_flow中源为服装部位(类型1)的条目，其源槽位当前必须有衣服——结算先给目标加量再对源扣量，
-        源槽已无衣服时扣量函数提前return，导致凭空复制精液。H过程中脱衣即可产生该状态，命中较频繁，
-        聚合统计上报，每次命中都对应一次真实的量凭空增加
-    """
-    hits = []
-    for cid, _chara in _iter_charas():
-        dirty = dirty_domain.view(cid)
-        cloth = wardrobe.clone_mutable_snapshot(cid)
-        flow = getattr(dirty, "semen_flow", None)
-        wear = getattr(cloth, "cloth_wear", None)
-        if not isinstance(flow, list) or not isinstance(wear, dict):
+@_reg("BODY-29", _TALENT_DEPS, _check_body_part_talent_groups_char)
+def check_body_part_talent_groups(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验臀/腿/足三组互斥档位各至多持有一个。"""
+    return run_per_char_check(ctx, _ALL, _check_body_part_talent_groups_char)
+
+
+def _check_age_stage_talent_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    if cid == 0 or ctx.father_id(cid) != 0:
+        return []
+    hit = [i for i in range(101, 108) if ctx.talent_int(cid, i)]
+    if len(hit) != 1:
+        msg = f"角色id={cid}({ctx.char_name(cid)})年龄阶段素质数异常: 命中{hit}"
+        return [_fail("BODY-30", msg, [cid])]
+    return []
+
+
+_BODY_30_DEPS = reg.CheckDeps(
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({relations.father_id.key, abilities.TALENT}),
+)
+
+
+@_reg("BODY-30", _BODY_30_DEPS, _check_age_stage_talent_char)
+def check_age_stage_talent(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验动态女儿的年龄阶段素质101~107恰好持有一个。"""
+    return run_per_char_check(ctx, _ALL, _check_age_stage_talent_char)
+
+
+def _check_talent_dict_shape_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    keys_pair = _get_talent_keys()
+    if keys_pair is None:
+        return []
+    str_keys, int_keys = keys_pair
+    raw_talent = ctx.talent_raw(cid)
+    matched = 0
+    bad: list[tuple[object, object]] = []
+    for k, v in raw_talent.items():
+        if k in str_keys:
+            matched += 1
+            if type(v) is not int or (v != 0 and v != 1):
+                bad.append((k, v))
+        elif not _is_int_str(k) or type(v) is not int or (v != 0 and v != 1):
+            bad.append((k, v))
+    if matched == len(str_keys) and not bad:
+        return []
+    missing = (
+        sorted(k for k in int_keys if str(k) not in raw_talent)
+        if matched < len(str_keys)
+        else []
+    )
+    msg = f"角色id={cid}({ctx.char_name(cid)})素质表异常: 缺失键{missing} 非法键值{bad[:10]}"
+    return [_fail("BODY-31", msg, [cid])]
+
+
+@_reg("BODY-31", _TALENT_DEPS, _check_talent_dict_shape_char)
+def check_talent_dict_shape(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """单趟校验素质字典覆盖config_talent全部键且键值合法（0/1整数）。"""
+    return run_per_char_check(ctx, _ALL, _check_talent_dict_shape_char)
+
+
+def _check_semen_flow_source_container_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    if not ctx.dirty_raw(cid).get("semen_flow"):
+        return []
+    flow = getattr(ctx.dirty_view(cid), "semen_flow", None)
+    wear = getattr(ctx.cloth_view(cid), "cloth_wear", None)
+    if not isinstance(flow, list) or not isinstance(wear, Mapping):
+        return []
+    hits: list[tuple[int, int]] = []
+    for f in flow:
+        if not isinstance(f, dict) or not isinstance(f.get("source"), dict):
             continue
-        for f in flow:
-            if not isinstance(f, dict) or not isinstance(f.get("source"), dict):
-                continue  # 结构问题由BODY-17负责
-            src = f["source"]
-            if src.get("type") == 1:
-                slot = wear.get(src.get("id"))
-                if isinstance(slot, list) and len(slot) == 0:
-                    hits.append((cid, src.get("id")))
+        src = f["source"]
+        if src.get("type") == 1:
+            src_id = src.get("id")
+            if type(src_id) is int:
+                slot = wear.get(src_id)
+                if isinstance(slot, (list, tuple)) and len(slot) == 0:
+                    hits.append((cid, src_id))
     if not hits:
         return []
     sample = "; ".join(f"cid={h[0]} 源槽位{h[1]}" for h in hits[:5])
-    return [
-        make_failure(
-            "BODY-32",
-            "精液流通源须仍有可扣减的容器",
-            (
-                f"[warning] 共{len(hits)}条流通的服装源槽位已无衣服(扣量将落空、凭空复制): "
-                f"{sample}{' ...' if len(hits) > 5 else ''}"
-            ),
-            sorted({h[0] for h in hits}),
-        )
-    ]
+    msg = (
+        f"共{len(hits)}条流通的服装源槽位已无衣服(扣量将落空、凭空复制): "
+        f"{sample}{' ...' if len(hits) > 5 else ''}"
+    )
+    return [_fail("BODY-32", msg, [cid], True)]
 
 
-@register_check("BODY-33", "机械体妊娠须有生育模组")
-def check_mechanical_pregnancy() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验机械体(race==2)角色处于素质20/21/22/26任一阶段时必须持有素质171生育模组
-        （受精入口对无模组机械体显式拦截并清零受精率，无正常产生路径）。
-        素质171可能被通用素质开关授予后又关掉，构成合法误报，且debug存档常见，故为warning且debug模式跳过
-    """
-    if modes.debug():
+@_reg("BODY-32", _DIRTY_WARDROBE_DEPS, _check_semen_flow_source_container_char)
+def check_semen_flow_source_container(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验semen_flow服装源槽位当前仍有衣服（warning）。"""
+    return run_per_char_check(
+        ctx, _ALL, _check_semen_flow_source_container_char
+    )
+
+
+def _check_mechanical_pregnancy_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
+    if ctx.debug_mode:
         return []
-    failures = []
-    for cid, chara in _iter_charas():
-        if getattr(chara, "race", 0) != 2 or _talent_get(chara, 171):
-            continue
-        hit = [i for i in (20, 21, 22, 26) if _talent_get(chara, i)]
-        if hit:
-            failures.append(
-                make_failure(
-                    "BODY-33",
-                    "机械体妊娠须有生育模组",
-                    f"[warning] 机械体角色id={cid}({_name(chara)})无素质171却处于妊娠相关阶段{hit}",
-                    [cid],
-                )
-            )
-    return failures
+    rec = ctx.char_record(cid)
+    if rec is None or rec.get("race", 0) != 2 or ctx.talent_int(cid, 171):
+        return []
+    hit = [i for i in (20, 21, 22, 26) if ctx.talent_int(cid, i)]
+    if hit:
+        msg = f"机械体角色id={cid}({ctx.char_name(cid)})无素质171却处于妊娠相关阶段{hit}"
+        return [_fail("BODY-33", msg, [cid], True)]
+    return []
 
 
-@register_check("BODY-34", "产后/育儿所引用的孩子须有有效出生时间")
-def check_child_born_time() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验处于素质23/24阶段的角色，其末位孩子的born_time是有效datetime（非默认年份1）且不晚于当前游戏时间
-        （阶段推进直接用该时间算天数，默认值会让状态瞬间跨过阈值）。
-        仅在BODY-23的孩子引用有效时才评估，避免空列表/悬空id让检查器自身崩溃；
-        debug面板会改写born_time推进育儿，故为warning
-    """
-    now_time = game_time.now()
-    failures = []
-    for cid, chara in _iter_charas():
-        if not (_talent_get(chara, 23) or _talent_get(chara, 24)):
+_BODY_33_DEPS = reg.CheckDeps(
+    scope=_PER,
+    universe=_ALL,
+    char_keys=frozenset({abilities.TALENT}),
+    global_keys=frozenset({modes.DEBUG}),
+    reads_identity_fields=True,
+)
+
+
+@_reg("BODY-33", _BODY_33_DEPS, _check_mechanical_pregnancy_char)
+def check_mechanical_pregnancy(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验机械体处于妊娠相关阶段时持有素质171生育模组（debug模式跳过，warning）。"""
+    return run_per_char_check(ctx, _ALL, _check_mechanical_pregnancy_char)
+
+
+_BODY_34_DEPS = reg.CheckDeps(
+    scope=_CROSS,
+    universe=_ALL,
+    char_keys=frozenset(
+        {abilities.TALENT, relations.child_id_list.key, pregnancy.KEY}
+    ),
+    global_keys=frozenset({identity.KEY}),
+    reads_clock=True,
+)
+
+
+@reg.register_check("BODY-34", _NAMES["BODY-34"], deps=_BODY_34_DEPS)
+def check_child_born_time(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验产后/育儿角色末位孩子的born_time有效且不晚于当前时间（warning）。"""
+    resolved = resolve_ctx(ctx)
+    failures: list[CheckFailure] = []
+    for cid in resolved.all_cids:
+        if not (resolved.talent_int(cid, 23) or resolved.talent_int(cid, 24)):
             continue
-        child_list = relations.child_id_list(cid)
-        # BODY-23前置条件：孩子引用必须有效，否则由BODY-23报告，此处跳过
+        child_list = resolved.child_ids(cid)
         if not (
-            isinstance(child_list, list)
+            isinstance(child_list, (list, tuple))
             and len(child_list) > 0
-            and identity.exists(child_list[-1])
+            and resolved.exists(child_list[-1])
         ):
             continue
-        child = identity.of(child_list[-1])
-        born_time = pregnancy.of(child_list[-1]).born_time
+        child_id = child_list[-1]
+        raw_preg = resolved.pregnancy_raw(child_id)
+        born_time = (
+            resolved.pregnancy_view(child_id).born_time
+            if "born_time" in raw_preg
+            else pregnancy.UNSET_TIME
+        )
+        now_time = resolved.now
         if not (
             isinstance(born_time, datetime.datetime)
             and born_time.year > 1
             and born_time <= now_time
         ):
-            failures.append(
-                make_failure(
-                    "BODY-34",
-                    "产后/育儿所引用的孩子须有有效出生时间",
-                    (
-                        f"[warning] 角色id={cid}({_name(chara)})的末位孩子id={child_list[-1]}({_name(child)})的born_tim"
-                        f"e无效: {born_time!r} (game_time={now_time})"
-                    ),
-                    [cid, child_list[-1]],
-                )
+            msg = (
+                f"角色id={cid}({resolved.char_name(cid)})的末位孩子id={child_id}"
+                f"({resolved.char_name(child_id)})的born_time无效: {born_time!r} (game_time={now_time})"
             )
+            failures.append(_fail("BODY-34", msg, [cid, child_id], True))
     return failures
 
 
-@register_check("BODY-35", "个人服装模板列表有效")
-def check_clothing_tem_list() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验clothing_tem为有效服装模板id组成的list。本条近乎空转（该字段写入后无改动路径），
-        级别为最低优先级warning；不做去重要求（无证据表明模板列表会去重）
-    """
+def _check_clothing_tem_list_char(
+    ctx: CheckContext, cid: int
+) -> list[CheckFailure]:
     _, _, tem = _get_config_sets()
     if tem is None:
         return []
-    failures = []
-    for cid, chara in _iter_charas():
-        lst: object = wardrobe.clone_mutable_snapshot(cid).clothing_tem
-        if lst is None:
-            continue
-        if not isinstance(lst, list) or any(
-            type(x) is not int or x not in tem for x in lst
-        ):
-            bad = (
-                lst
-                if not isinstance(lst, list)
-                else [x for x in lst if type(x) is not int or x not in tem]
-            )
-            failures.append(
-                make_failure(
-                    "BODY-35",
-                    "个人服装模板列表有效",
-                    (
-                        f"[warning] 角色id={cid}({_name(chara)}, adv={getattr(chara, 'adv', '?')})的clothing_tem含无效"
-                        f"项: {bad!r}"
-                    ),
-                    [cid],
-                )
-            )
-    return failures
+    raw_cloth = ctx.cloth_raw(cid)
+    lst: object = (
+        raw_cloth.get("clothing_tem")
+        if isinstance(raw_cloth, Mapping)
+        else None
+    )
+    if lst is None:
+        return []
+    if not isinstance(lst, (list, tuple)) or any(
+        type(x) is not int or x not in tem for x in lst
+    ):
+        bad = (
+            lst
+            if not isinstance(lst, (list, tuple))
+            else [x for x in lst if type(x) is not int or x not in tem]
+        )
+        rec = ctx.char_record(cid)
+        adv = rec.get("adv", "?") if rec is not None else "?"
+        msg = f"角色id={cid}({ctx.char_name(cid)}, adv={adv})的clothing_tem含无效项: {bad!r}"
+        return [_fail("BODY-35", msg, [cid], True)]
+    return []
+
+
+@_reg("BODY-35", _WARDROBE_ID_DEPS, _check_clothing_tem_list_char)
+def check_clothing_tem_list(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验clothing_tem为有效服装模板id组成的序列（warning）。"""
+    return run_per_char_check(ctx, _ALL, _check_clothing_tem_list_char)

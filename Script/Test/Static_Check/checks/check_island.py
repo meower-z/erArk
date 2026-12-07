@@ -1,55 +1,89 @@
 # -*- coding: UTF-8 -*-
 """
 静态检查系统 - 基建/宿舍/岗位/资源/娱乐经营域检查
-覆盖 ISLAND-01…ISLAND-33，校验罗德岛基建域数据（GameState 中相关全局键，含设施等级与开放表、
-资源仓储、生产/农业/招募/交易线、宿舍管理员、图书借阅、派对排期、动力区、外勤委托、监狱、访客与
-外交官映射等）的内部一致性。
-
-全域前提（详见需求文档"约定与全域前提"一节，各检查函数按需复用）：
-- 离线判定只能读 sp_flag.field_commission / escaping / be_bagged / in_diplomatic_visit，
-  绝不能用"是否在 roster.active() 里"或"position == ['0','0']"判断角色是否离线在场。
-  外勤、越狱、被绑架、外派外交官都会使角色脱离在编名册但保留其岗位/槽位数据。
-- 岗位名册（work.rosters）与生产线工人名单（production.workers）均按在编名册与角色岗位实时派生，
-  不落盘。
-- 本文件所有检查函数只读 cache 与内核领域模块，不做任何写入。访问角色字段时用
-  getattr/.get 加默认值，避免老存档缺字段时检查函数自身抛出未被期望的异常掩盖真实问题。
+覆盖 ISLAND-01…ISLAND-33 共 27 条纯快照不变量检查，校验设施等级与开放表、资源仓储、
+生产/农业/招募/交易线、宿舍管理员、图书借阅、派对排期、动力区、外勤委托、监狱、访客与外交官映射等一致性。
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable
 from typing import Any
 
-from Script.Core import constant
 from Script.Config import game_config
-from Script.Modules.domains import commission, diplomacy, dormitory, economy
-from Script.Modules.domains import entertainment, facility, flags, library
-from Script.Modules.domains import location, maintenance, power, prison
-from Script.Modules.domains import production, recruit, roster, visitor
-from Script.Modules.domains import modes, warehouse, work
-from Script.System.Dormitory_System import common as dorm_common
-from ..check_registry import CheckFailure, register_check, make_failure
-from Script.Design import game_time
-from Script.Modules.domains import chara_life
-from Script.Modules.domains import identity
+from Script.Core import constant
+from Script.Modules.domains import (
+    abilities,
+    chara_life,
+    commission,
+    diplomacy,
+    dormitory,
+    economy,
+    entertainment,
+    facility,
+    flags,
+    identity,
+    library,
+    location,
+    maintenance,
+    modes,
+    power,
+    prison,
+    production,
+    recruit,
+    visitor,
+    warehouse,
+    work,
+)
+from .. import context_helpers
+from ..check_registry import (
+    CharacterUniverse as U,
+    CheckDeps,
+    CheckFailure,
+    CheckScope as S,
+    Severity,
+    make_failure,
+    register_check,
+)
+from ..context import CheckContext, resolve_ctx, run_per_char_check
+
+_WARN = Severity.WARNING
+_ID = identity.KEY
+_FLG = flags.KEY
+_WT = chara_life.work_type.key
+_DORM = chara_life.dormitory.key
+_PDORM = chara_life.permanent_dormitory.key
 
 
-def _eff(facility_cid: int) -> int | None:
-    """
-    参数:
-        facility_cid (int): 设施配置cid（config_facility的键）
-    返回值:
-        int|None: 该设施在其当前等级下的效果数值(config_facility_effect.effect)，任何一环缺失/越界时返回None
-    功能:
-        对应需求文档中的 _eff(fid) 帮助函数：config_facility_effect[config_facility_effect_data[名字][等级]].effect，
-        全程防御式访问，供多条检查复用，任一层级配置/存档字段缺失都安全地返回None而不抛异常
-    """
+def _deps(
+    scope: S,
+    universe: U = U.ALL,
+    char: Iterable[str] = (),
+    glob: Iterable[str] = (),
+    *,
+    clock: bool = False,
+    roster: bool = False,
+    ident: bool = False,
+) -> CheckDeps:
+    return CheckDeps(
+        scope=scope,
+        universe=universe,
+        char_keys=frozenset(char),
+        global_keys=frozenset(glob),
+        reads_clock=clock,
+        reads_roster=roster,
+        reads_identity_fields=ident,
+    )
+
+
+def _eff(ctx: CheckContext, facility_cid: int) -> int | None:
+    """防御式读取设施在当前快照等级下的效果数值，缺失或越界时返回 None。"""
     try:
         facility_data = game_config.config_facility.get(facility_cid)
         if facility_data is None:
             return None
-        level = facility.levels().get(facility_cid)
+        level = facility.levels(ctx.game).get(facility_cid)
         if type(level) is not int:
             return None
         effect_data = game_config.config_facility_effect_data.get(
@@ -57,65 +91,42 @@ def _eff(facility_cid: int) -> int | None:
         )
         if effect_data is None or not (0 <= level < len(effect_data)):
             return None
-        effect_cid = effect_data[level]
-        effect = game_config.config_facility_effect.get(effect_cid)
-        if effect is None:
-            return None
-        return effect.effect
+        effect = game_config.config_facility_effect.get(effect_data[level])
+        return effect.effect if effect is not None else None
     except Exception:
         return None
 
 
-def _chara_name(cd: Mapping[int, Any], cid: int) -> str:
-    """
-    参数:
-        cd (Mapping[int, Any]): 角色身份表（identity.table()）
-        cid: 待查询的角色id
-    返回值:
-        str: 角色名字，角色不存在时返回"(不存在)"
-    功能:
-        安全获取角色名字，供各失败消息拼接使用
-    """
-    ch = cd.get(cid)
-    return getattr(ch, "name", "?") if ch is not None else "(不存在)"
+def _chara_name(ctx: CheckContext, cid: Any) -> str:
+    """安全获取角色名字，角色不存在时返回 '(不存在)'。"""
+    return ctx.char_name(cid) if ctx.exists(cid) else "(不存在)"
 
 
-def _sp_flag_brief(ch: Any) -> str:
-    """
-    参数:
-        ch: 角色对象
-    返回值:
-        str: 该角色离线相关标记的简要描述，形如 "field_commission=3,escaping=False,be_bagged=False,
-        in_diplomatic_visit=0"
-    功能:
-        统一提取全域前提中约定的四个离线来源标记，供失败消息展示，用于判断"离线残留"还是"真实联动缺陷"
-    """
-    cid = getattr(ch, "cid", None)
-    if cid is None:
+def _sp_flag_brief(ctx: CheckContext, cid: Any) -> str:
+    """提取四个离线来源标记的简要描述，供失败消息展示。"""
+    if not ctx.exists(cid):
         return "field_commission=?,escaping=?,be_bagged=?,in_diplomatic_visit=?"
     return (
-        f"field_commission={flags.get(cid, 'field_commission')},"
-        f"escaping={flags.get(cid, 'escaping')},"
-        f"be_bagged={flags.get(cid, 'be_bagged')},"
-        f"in_diplomatic_visit={flags.get(cid, 'in_diplomatic_visit')}"
+        f"field_commission={ctx.flag(cid, 'field_commission')},"
+        f"escaping={ctx.flag(cid, 'escaping')},"
+        f"be_bagged={ctx.flag(cid, 'be_bagged')},"
+        f"in_diplomatic_visit={ctx.flag(cid, 'in_diplomatic_visit')}"
     )
 
 
-@register_check("ISLAND-01", "干员名单引用完整性")
-def check_island_01_npc_id_got_ref() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验在编名单（roster.active()）中的每个id都存在于角色身份表（identity.characters），且0号玩家存在。
-        核心循环按名单id直接查询角色数据，缺失会引发异常。本条应先于本域其余检查运行，
-        避免ISLAND-07/09/19等在缺失角色时抛出检查器异常
-    """
-    cd = identity.table()
-    failures = []
-    if 0 not in cd:
+@register_check(
+    "ISLAND-01",
+    "干员名单引用完整性",
+    deps=_deps(S.CROSS_CHARACTER, U.ALL, glob=(_ID,), roster=True),
+)
+def check_island_01_npc_id_got_ref(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验在编名单中每个 id 均存在于身份表，且 0 号玩家存在。"""
+    c = resolve_ctx(ctx)
+    failures: list[CheckFailure] = []
+    has_player = c.exists(0)
+    if not has_player:
         failures.append(
             make_failure(
                 "ISLAND-01",
@@ -124,150 +135,114 @@ def check_island_01_npc_id_got_ref() -> list[CheckFailure]:
                 [],
             )
         )
-    ghost_ids = [cid for cid in roster.active() if cid not in cd]
+    ghost_ids = [cid for cid in c.active_cids if not c.exists(cid)]
     if ghost_ids:
+        msg = (
+            f"npc_id_got中存在幽灵cid列表={ghost_ids}，len(npc_id_got)={len(c.active_cids)}，"
+            f"len(character_data)={len(c.all_cids)}，0 in character_data={has_player}"
+        )
         failures.append(
-            make_failure(
-                "ISLAND-01",
-                "干员名单引用完整性",
-                f"npc_id_got中存在幽灵cid列表={ghost_ids}，len(npc_id_got)={roster.count()}，"
-                f"len(character_data)={len(cd)}，0 in character_data={0 in cd}",
-                ghost_ids,
-            )
+            make_failure("ISLAND-01", "干员名单引用完整性", msg, ghost_ids)
         )
     return failures
 
 
-@register_check("ISLAND-02", "设施等级键完整且落在配置区间")
-def check_island_02_facility_level_range() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验当前配置的每个设施都在facility_level中有等级记录，且等级是int、落在该设施效果表的合法下标区间。
-        缺键或越界会让config_facility_effect_data[name][level]直接下标失败。用<=而非==比较键集：读档只补当前
-        配置缺键、从不删旧键，csv删设施后旧档会留多余键，多余键单独作迁移告警，不对多余键取config_facility[fid]
-    """
-    facility_level = facility.levels()
-    failures = []
-    missing = [
-        fid for fid in game_config.config_facility if fid not in facility_level
-    ]
+@register_check(
+    "ISLAND-02",
+    "设施等级键完整且落在配置区间",
+    deps=_deps(S.GLOBAL, glob=(facility.LEVEL,)),
+)
+def check_island_02_facility_level_range(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验当前配置的每个设施在 facility_level 中有合法的整数等级。"""
+    c = resolve_ctx(ctx)
+    fl = facility.levels(c.game)
+    missing = [fid for fid in game_config.config_facility if fid not in fl]
     violations = []
-    for fid, facility_data in game_config.config_facility.items():
-        if fid not in facility_level:
+    for fid, fd in game_config.config_facility.items():
+        if fid not in fl:
             continue
-        lv = facility_level[fid]
-        effect_data = game_config.config_facility_effect_data.get(
-            facility_data.name, []
-        )
-        if type(lv) is not int or not (1 <= lv < len(effect_data)):
-            violations.append(
-                (fid, facility_data.name, lv, len(effect_data) - 1)
-            )
-    extra_keys = sorted(set(facility_level) - set(game_config.config_facility))
-    if missing or violations:
-        failures.append(
-            make_failure(
-                "ISLAND-02",
-                "设施等级键完整且落在配置区间",
-                f"缺失的fac_cid列表={missing}，违规(fac_cid,设施名,lv,该设施最高级)={violations}，"
-                f"历史多余键={extra_keys}",
-                [],
-            )
-        )
-    return failures
-
-
-@register_check("ISLAND-03", "非控制中枢设施等级不超过中枢等级+1")
-def check_island_03_facility_level_vs_core() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验除控制中枢(cid 0)自身外，任一设施等级不得高于控制中枢等级+1。唯一升级写点的门槛正是如此约束，
-        豁免范围恰好只有控制中枢自身
-    """
-    facility_level = facility.levels()
-    if 0 not in facility_level:
+        lv = fl[fid]
+        eff_data = game_config.config_facility_effect_data.get(fd.name, [])
+        if type(lv) is not int or not (1 <= lv < len(eff_data)):
+            violations.append((fid, fd.name, lv, len(eff_data) - 1))
+    extra = sorted(set(fl) - set(game_config.config_facility))
+    if not (missing or violations):
         return []
-    core_lv = facility_level[0]
+    msg = (
+        f"缺失的fac_cid列表={missing}，违规(fac_cid,设施名,lv,该设施最高级)={violations}，"
+        f"历史多余键={extra}"
+    )
+    return [make_failure("ISLAND-02", "设施等级键完整且落在配置区间", msg, [])]
+
+
+@register_check(
+    "ISLAND-03",
+    "非控制中枢设施等级不超过中枢等级+1",
+    deps=_deps(S.GLOBAL, glob=(facility.LEVEL,)),
+)
+def check_island_03_facility_level_vs_core(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验除控制中枢(cid 0)外，任一设施等级不得高于控制中枢等级+1。"""
+    c = resolve_ctx(ctx)
+    fl = facility.levels(c.game)
+    if 0 not in fl:
+        return []
+    core_lv = fl[0]
     violations = [
-        (fid, game_config.config_facility[fid].name, facility_level[fid])
+        (fid, game_config.config_facility[fid].name, fl[fid])
         for fid in game_config.config_facility
-        if fid != 0
-        and fid in facility_level
-        and facility_level[fid] > core_lv + 1
+        if fid != 0 and fid in fl and fl[fid] > core_lv + 1
     ]
-    if violations:
-        return [
-            make_failure(
-                "ISLAND-03",
-                "非控制中枢设施等级不超过中枢等级+1",
-                f"控制中枢等级facility_level[0]={core_lv}，违规(fac_cid,设施名,lv)={violations}",
-                [],
-            )
-        ]
-    return []
+    if not violations:
+        return []
+    msg = f"控制中枢等级facility_level[0]={core_lv}，违规(fac_cid,设施名,lv)={violations}"
+    return [
+        make_failure("ISLAND-03", "非控制中枢设施等级不超过中枢等级+1", msg, [])
+    ]
 
 
-@register_check("ISLAND-04", "设施开放表键完整、值为0/1语义")
-def check_island_04_facility_open_values() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验当前配置的每个可开放设施都在facility_open中有开放记录，值必须是True/False或语义等价的1/0。
-        不能写type(v) is bool——debug面板"设施全满级、全开放"写的是整数1，一旦用过全表都变int
-    """
-    facility_open = facility.opens()
-    missing = [
-        oid
-        for oid in game_config.config_facility_open
-        if oid not in facility_open
-    ]
+@register_check(
+    "ISLAND-04",
+    "设施开放表键完整、值为0/1语义",
+    deps=_deps(S.GLOBAL, glob=(facility.OPEN,)),
+)
+def check_island_04_facility_open_values(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验每个可开放设施在 facility_open 中均有 True/False/1/0 语义值。"""
+    c = resolve_ctx(ctx)
+    fo = facility.opens(c.game)
+    missing = [oid for oid in game_config.config_facility_open if oid not in fo]
     illegal = [
         (
             oid,
             game_config.config_facility_open[oid].name,
-            repr(facility_open[oid]),
-            type(facility_open[oid]).__name__,
+            repr(fo[oid]),
+            type(fo[oid]).__name__,
         )
         for oid in game_config.config_facility_open
-        if oid in facility_open
-        and facility_open[oid] not in (True, False, 0, 1)
+        if oid in fo and fo[oid] not in (True, False, 0, 1)
     ]
-    if missing or illegal:
-        return [
-            make_failure(
-                "ISLAND-04",
-                "设施开放表键完整、值为0/1语义",
-                f"缺失的open_cid列表={missing}，非法值的(open_cid,设施名,repr(value),type)={illegal}",
-                [],
-            )
-        ]
-    return []
+    if not (missing or illegal):
+        return []
+    msg = f"缺失的open_cid列表={missing}，非法值的(open_cid,设施名,repr(value),type)={illegal}"
+    return [make_failure("ISLAND-04", "设施开放表键完整、值为0/1语义", msg, [])]
 
 
-@register_check("ISLAND-05", "资源表键完整且库存为非负整数")
-def check_island_05_resource_stock() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验当前Resource.csv的每种资源都在base.stock中有库存记录，值必须是非负int。负库存意味着某处扣减漏了余额检查。
-        同样用<=比较键集：读档只补缺的配置资源，不删已下线的资源id。已知合法误报源：debug面板可以把资源1、2、4
-        的库存设成任意整数（含负数）。失败上下文附带mode.debug供排查时参考，但不作硬豁免
-    """
-    materials = warehouse.stock()
+@register_check(
+    "ISLAND-05",
+    "资源表键完整且库存为非负整数",
+    deps=_deps(S.GLOBAL, glob=(warehouse.KEY, modes.DEBUG)),
+)
+def check_island_05_resource_stock(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验当前 Resource.csv 的每种资源在 base.stock 中为非负整数。"""
+    c = resolve_ctx(ctx)
+    materials = warehouse.stock(c.game)
     missing = [
         rid for rid in game_config.config_resouce if rid not in materials
     ]
@@ -282,86 +257,69 @@ def check_island_05_resource_stock() -> list[CheckFailure]:
         if rid in materials
         and not (type(materials[rid]) is int and materials[rid] >= 0)
     ]
-    extra_keys = sorted(set(materials) - set(game_config.config_resouce))
-    if missing or violations:
-        return [
-            make_failure(
-                "ISLAND-05",
-                "资源表键完整且库存为非负整数",
-                f"缺失的rid列表={missing}，违规(rid,资源名,数量,type)={violations}，历史多余键={extra_keys}，"
-                f"mode.debug={modes.debug()}",
-                [],
-            )
-        ]
-    return []
-
-
-@register_check("ISLAND-07", "已招募干员的岗位id必须合法")
-def check_island_07_work_type_valid() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验每个在编非玩家干员的 work.work_type 存在于 WorkType.csv。岗位名册按在编干员与岗位
-        实时派生，非法值会直接进入派生名册。cid in cd 的守卫交给 ISLAND-01，这里再判一次防止本条
-        自身抛异常
-    """
-    cd = identity.table()
-    valid_work_types = set(game_config.config_work_type)
-    failures = []
-    for cid in roster.active():
-        if cid == 0 or cid not in cd:
-            continue
-        work_type = chara_life.work_type(cid)
-        if work_type not in valid_work_types:
-            failures.append(
-                make_failure(
-                    "ISLAND-07",
-                    "已招募干员的岗位id必须合法",
-                    f"角色cid={cid}({cd[cid].name})的work.work_type={work_type}不在合法岗位集合"
-                    f"{sorted(valid_work_types)}中",
-                    [cid],
-                )
-            )
-    return failures
-
-
-@register_check("ISLAND-13", "流水线结构、数量与配方id合法")
-def check_island_13_assembly_line() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验制造加工区(cid 12)等级N恰好开放0..N-1号流水线。流水线从 base.production 读。
-        每条线的生产配方id在配方表里，上次结算的小时是 0..23 的 int
-    """
-    assembly_line = production.lines("assembly")
-    facility_level = facility.levels()
-    if 12 not in facility_level:
+    extra = sorted(set(materials) - set(game_config.config_resouce))
+    if not (missing or violations):
         return []
-    failures = []
-    expected_keys = set(range(facility_level[12]))
-    actual_keys = set(assembly_line)
-    if expected_keys != actual_keys:
+    msg = (
+        f"缺失的rid列表={missing}，违规(rid,资源名,数量,type)={violations}，"
+        f"历史多余键={extra}，mode.debug={c.debug_mode}"
+    )
+    return [make_failure("ISLAND-05", "资源表键完整且库存为非负整数", msg, [])]
+
+
+def _check_island_07_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    if cid == 0 or not ctx.exists(cid):
+        return []
+    wt = ctx.work_type(cid)
+    if wt in game_config.config_work_type:
+        return []
+    msg = (
+        f"角色cid={cid}({ctx.char_name(cid)})的work.work_type={wt}不在合法岗位集合"
+        f"{sorted(game_config.config_work_type)}中"
+    )
+    return [make_failure("ISLAND-07", "已招募干员的岗位id必须合法", msg, [cid])]
+
+
+@register_check(
+    "ISLAND-07",
+    "已招募干员的岗位id必须合法",
+    deps=_deps(S.PER_CHARACTER, U.ACTIVE_NPCS, (_WT,), (_ID,), ident=True),
+    per_char=_check_island_07_char,
+)
+def check_island_07_work_type_valid(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验每个在编非玩家干员的 work.work_type 存在于 WorkType.csv。"""
+    return run_per_char_check(ctx, U.ACTIVE_NPCS, _check_island_07_char)
+
+
+@register_check(
+    "ISLAND-13",
+    "流水线结构、数量与配方id合法",
+    deps=_deps(S.GLOBAL, glob=(production.KEY, facility.LEVEL)),
+)
+def check_island_13_assembly_line(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验制造加工区等级 N 恰好开放 0..N-1 号流水线且配方与结算小时合法。"""
+    c = resolve_ctx(ctx)
+    assembly_line = production.lines("assembly", c.game)
+    fl = facility.levels(c.game)
+    if 12 not in fl:
+        return []
+    failures: list[CheckFailure] = []
+    expected = set(range(fl[12]))
+    actual = set(assembly_line)
+    if expected != actual:
+        msg = f"facility_level[12]={fl[12]}，实际线号集合={sorted(actual)}，期望线号集合={sorted(expected)}"
         failures.append(
-            make_failure(
-                "ISLAND-13",
-                "流水线结构、数量与配方id合法",
-                f"facility_level[12]={facility_level[12]}，实际线号集合={sorted(actual_keys)}，"
-                f"期望线号集合={sorted(expected_keys)}",
-                [],
-            )
+            make_failure("ISLAND-13", "流水线结构、数量与配方id合法", msg, [])
         )
     violations = []
     for line_id, v in assembly_line.items():
         if v["product"] not in game_config.config_productformula:
             violations.append((line_id, dict(v)))
-            continue
-        if type(v["hour"]) is not int or not (0 <= v["hour"] <= 23):
+        elif type(v["hour"]) is not int or not (0 <= v["hour"] <= 23):
             violations.append((line_id, dict(v)))
     if violations:
         failures.append(
@@ -375,586 +333,542 @@ def check_island_13_assembly_line() -> list[CheckFailure]:
     return failures
 
 
-@register_check("ISLAND-14", "农业线结构、种植类型合法")
-def check_island_14_agriculture_line_structure() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验药田线与温室线（从 base.production 读）的种植类型是0(停种)或该线允许的资源，药田为11，温室为16。
-        这两种资源取自种植面板 select_agriculture_line_produce 的候选
-    """
-    failures = []
-
-    def _check_line(field: str, allowed_types: tuple[int, ...]) -> None:
+@register_check(
+    "ISLAND-14",
+    "农业线结构、种植类型合法",
+    deps=_deps(S.GLOBAL, glob=(production.KEY,)),
+)
+def check_island_14_agriculture_line_structure(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验药田线与温室线的种植类型为停种(0)或该线允许的资源 id。"""
+    c = resolve_ctx(ctx)
+    failures: list[CheckFailure] = []
+    for field, allowed in (("herb_garden", (0, 11)), ("green_house", (0, 16))):
         violations = [
-            (line_id, dict(v))
-            for line_id, v in production.lines(field).items()
-            if v["product"] not in allowed_types
+            (lid, dict(v))
+            for lid, v in production.lines(field, c.game).items()
+            if v["product"] not in allowed
         ]
         if violations:
+            msg = f"线{field}：违规line_id与整条记录={violations}，允许的种植类型v[0]={allowed}"
             failures.append(
-                make_failure(
-                    "ISLAND-14",
-                    "农业线结构、种植类型合法",
-                    f"线{field}：违规line_id与整条记录={violations}，允许的种植类型v[0]={allowed_types}",
-                    [],
-                )
+                make_failure("ISLAND-14", "农业线结构、种植类型合法", msg, [])
             )
-
-    _check_line("herb_garden", (0, 11))
-    _check_line("green_house", (0, 16))
     return failures
 
 
 @register_check(
-    "ISLAND-15", "各生产/招募/交易线主负责人有效、岗位匹配、同类不重复"
+    "ISLAND-15",
+    "各生产/招募/交易线主负责人有效、岗位匹配、同类不重复",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        (_WT, _FLG),
+        (production.KEY, recruit.LINES, economy.TRADERS, _ID, location.KEY),
+        roster=True,
+        ident=True,
+    ),
 )
-def check_island_15_line_main_operator() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验流水线(岗位121)、药田(161)、温室(162)、招募线(71)的主负责人与各资源类型主交易员(111)有效。
-        四类线的非零主负责人须为 int 且 work.lead_state 不为 GONE，同类线内一人不得主理两条。
-        base.main_traders 的非零主交易员须满足 work.lead_state 不为 GONE。
-        可返舰离舰状态（AWAY）合法，不要求主负责人位于派生工人列表或 npc_id_got 中。
-    """
-    cd = identity.table()
-    failures = []
-    main_list = {
-        **{wid: production.workers(k) for k, wid in production.KINDS.items()},
-        71: work.roster(work.HR_WORK),
-    }
+def check_island_15_line_main_operator(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验生产/招募/交易线主负责人非 GONE 且同类线内不重复占用。"""
+    c = resolve_ctx(ctx)
+    failures: list[CheckFailure] = []
+    title = "各生产/招募/交易线主负责人有效、岗位匹配、同类不重复"
     slots = {
-        kind: (wid, [(i, v["main"]) for i, v in production.lines(kind).items()])
+        kind: (
+            wid,
+            [(i, v["main"]) for i, v in production.lines(kind, c.game).items()],
+        )
         for kind, wid in production.KINDS.items()
     }
-    recruit_mains = [(i, v["main"]) for i, v in recruit.lines().items()]
-    slots["recruit_line"] = (71, recruit_mains)
+    slots["recruit_line"] = (
+        71,
+        [(i, v["main"]) for i, v in recruit.lines(c.game).items()],
+    )
     for line_name, (wid, pairs) in slots.items():
-        mains = [(line_id, m) for line_id, m in pairs if m]
-        occupant_count = Counter(m for _lid, m in mains)
-        dup = {m for m, cnt in occupant_count.items() if cnt > 1}
+        mains = [(lid, m) for lid, m in pairs if m]
+        dup = {
+            m for m, cnt in Counter(m for _lid, m in mains).items() if cnt > 1
+        }
         illegal = [
-            (line_id, m)
-            for line_id, m in mains
-            if work.lead_state(m, wid) is work.LeadState.GONE
+            (lid, m)
+            for lid, m in mains
+            if c.work_lead_state(m, wid) is work.LeadState.GONE
         ]
         if dup or illegal:
-            dup_lines = sorted(line_id for line_id, m in mains if m in dup)
+            dup_lines = sorted(lid for lid, m in mains if m in dup)
+            roster_list = (
+                work.roster(work.HR_WORK, c.game)
+                if wid == 71
+                else production.workers(line_name, c.game)
+            )
             detail = [
-                (
-                    f"line_id={lid},m={m},{_chara_name(cd, m)},"
-                    f"work_type={chara_life.work_type(m) if m in cd else None},"
-                    f"{_sp_flag_brief(cd.get(m))}"
-                )
+                f"line_id={lid},m={m},{_chara_name(c, m)},work_type={c.work_type(m) if c.exists(m) else None},{_sp_flag_brief(c, m)}"
                 for lid, m in illegal
             ]
+            msg = (
+                f"线{line_name}：重复占用的line_id列表={dup_lines}，非法槽位明细(line_id,槽位值)={illegal}，"
+                f"详情={detail}，岗位列表={roster_list}"
+            )
             failures.append(
                 make_failure(
                     "ISLAND-15",
-                    "各生产/招募/交易线主负责人有效、岗位匹配、同类不重复",
-                    f"线{line_name}：重复占用的line_id列表={dup_lines}，非法槽位明细(line_id,槽位值)={illegal}，"
-                    f"详情={detail}，岗位列表={main_list.get(wid)}",
+                    title,
+                    msg,
                     [m for _lid, m in illegal if type(m) is int],
                 )
             )
     illegal_traders = [
-        (rtype, m)
-        for rtype, m in economy.main_traders().items()
-        if m and work.lead_state(m, economy.TRADER_WORK) is work.LeadState.GONE
+        (rt, m)
+        for rt, m in economy.main_traders(c.game).items()
+        if m
+        and c.work_lead_state(m, economy.TRADER_WORK) is work.LeadState.GONE
     ]
     if illegal_traders:
         detail = [
-            f"type={t},m={m},{_chara_name(cd, m)},work_type={chara_life.work_type(m) if m in cd else None}"
+            f"type={t},m={m},{_chara_name(c, m)},work_type={c.work_type(m) if c.exists(m) else None}"
             for t, m in illegal_traders
         ]
+        msg = f"{economy.TRADERS}非法槽位={illegal_traders}，详情={detail}"
         failures.append(
             make_failure(
                 "ISLAND-15",
-                "各生产/招募/交易线主负责人有效、岗位匹配、同类不重复",
-                f"{economy.TRADERS}非法槽位={illegal_traders}，详情={detail}",
-                [m for _t, m in illegal_traders],
+                title,
+                msg,
+                [m for _t, m in illegal_traders if type(m) is int],
             )
         )
     return failures
 
 
-@register_check("ISLAND-16", "宿舍管理员表结构与引用合法")
-def check_island_16_dormitory_managers_structure() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验dormitory.managers()的键只能是1..9层；值是0(未任命)或一名存在的角色；同一人不得同时管理两层。
-        用<=而非==range(1,10)：旧档若存在残缺字典不会被修复；缺层
-        不会崩溃，全部消费点都用.get(layer,0)。不要求管理员在npc_id_got（舍管可被派外勤）
-    """
-    cd = identity.table()
-    dormitory_managers = dormitory.managers()
-    illegal_layers = [
-        layer for layer in dormitory_managers if layer not in range(1, 10)
+@register_check(
+    "ISLAND-16",
+    "宿舍管理员表结构与引用合法",
+    deps=_deps(S.CROSS_CHARACTER, U.ALL, glob=(dormitory.KEY, _ID)),
+)
+def check_island_16_dormitory_managers_structure(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验 dormitory.managers() 键为 1..9 层、值为 0 或现存角色且不重复兼管。"""
+    c = resolve_ctx(ctx)
+    dm = dormitory.managers(c.game)
+    bad_layers = [layer for layer in dm if layer not in range(1, 10)]
+    bad_vals = [
+        (layer, m) for layer, m in dm.items() if not (type(m) is int and m >= 0)
     ]
-    illegal_values = [
-        (layer, m)
-        for layer, m in dormitory_managers.items()
-        if not (type(m) is int and m >= 0)
+    non_zero = [(layer, m) for layer, m in dm.items() if m]
+    mids = [m for _l, m in non_zero]
+    dups = [m for m, cnt in Counter(mids).items() if cnt > 1]
+    ghosts = [(layer, m) for layer, m in non_zero if not c.exists(m)]
+    if not (bad_layers or bad_vals or dups or ghosts):
+        return []
+    dup_info = [(m, [n for n, mm in non_zero if mm == m]) for m in dups]
+    msg = (
+        f"dormitory_managers全量={dm}，非法层键={bad_layers}，非法值={bad_vals}，"
+        f"重复管理员及其层号={dup_info}，不存在的cid={ghosts}"
+    )
+    ids = [m for m in mids if m in dups] + [
+        m for _l, m in ghosts if type(m) is int
     ]
-    non_zero = [(layer, m) for layer, m in dormitory_managers.items() if m]
-    manager_ids = [m for _layer, m in non_zero]
-    dup_managers = [m for m, cnt in Counter(manager_ids).items() if cnt > 1]
-    ghost_ids = [(layer, m) for layer, m in non_zero if m not in cd]
-    if illegal_layers or illegal_values or dup_managers or ghost_ids:
-        return [
-            make_failure(
-                "ISLAND-16",
-                "宿舍管理员表结构与引用合法",
-                (
-                    f"dormitory_managers全量={dormitory_managers}，非法层键={illegal_layers}，"
-                    f"非法值={illegal_values}，"
-                    f"重复管理员及其层号={[(m, [n for n, mm in non_zero if mm == m]) for m in dup_managers]}，"
-                    f"不存在的cid={ghost_ids}"
-                ),
-                [m for m in manager_ids if m in dup_managers]
-                + [m for _l, m in ghost_ids],
-            )
-        ]
-    return []
+    return [make_failure("ISLAND-16", "宿舍管理员表结构与引用合法", msg, ids)]
 
 
-@register_check("ISLAND-17", "宿舍管理员岗位联动与层键覆盖")
-def check_island_17_dormitory_manager_work_type_and_layers() -> (
-    list[CheckFailure]
-):
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        [warning] 校验每个被任命的管理员的work.work_type应为31，且1..9层键应齐全。前者失败指向一处真实的
-        联动缺失（select_new_work把现任舍管改派成别的岗位时只改work.work_type，不碰各层管理员），
-        后者指向旧档迁移残缺
-    """
-    cd = identity.table()
-    dormitory_managers = dormitory.managers()
-    failures = []
-    missing_layers = sorted(set(range(1, 10)) - set(dormitory_managers))
+@register_check(
+    "ISLAND-17",
+    "宿舍管理员岗位联动与层键覆盖",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        (_WT,),
+        (dormitory.KEY, _ID),
+        roster=True,
+        ident=True,
+    ),
+)
+def check_island_17_dormitory_manager_work_type_and_layers(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验被任命管理员的岗位为 31 且 1..9 层键齐全（warning）。"""
+    c = resolve_ctx(ctx)
+    dm = dormitory.managers(c.game)
+    failures: list[CheckFailure] = []
+    missing_layers = sorted(set(range(1, 10)) - set(dm))
     if missing_layers:
         failures.append(
             make_failure(
                 "ISLAND-17",
                 "宿舍管理员岗位联动与层键覆盖",
-                f"[warning] dormitory_managers缺失的层键={missing_layers}",
+                f"dormitory_managers缺失的层键={missing_layers}",
                 [],
+                severity=_WARN,
             )
         )
     mismatched = [
-        (layer, m, _chara_name(cd, m), chara_life.work_type(m))
-        for layer, m in dormitory_managers.items()
-        if m and m in cd and chara_life.work_type(m) != 31
+        (layer, m, _chara_name(c, m), c.work_type(m))
+        for layer, m in dm.items()
+        if m and c.exists(m) and c.work_type(m) != 31
     ]
     if mismatched:
+        msg = (
+            f"管理员岗位不为31的(layer,manager_id,name,实际work_type)={mismatched}，"
+            f"work.roster(31)={work.roster(31, c.game)}"
+        )
         failures.append(
             make_failure(
                 "ISLAND-17",
                 "宿舍管理员岗位联动与层键覆盖",
-                f"[warning] 管理员岗位不为31的(layer,manager_id,name,实际work_type)={mismatched}，"
-                f"work.roster(31)={work.roster(31)}",
-                [m for _layer, m, _n, _w in mismatched],
+                msg,
+                [m for _l, m, _n, _w in mismatched],
+                severity=_WARN,
             )
         )
     return failures
 
 
-@register_check("ISLAND-18", "已关闭楼层不得保留管理员")
-def check_island_18_closed_layer_no_manager() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验层号高于当前宿舍区等级理论开放上限的层，其管理员必须为0。低优先级、近乎恒真的守卫；
-        任命入口只对open_layers出按钮，实际只能抓存档编辑/mod
-    """
-    cd = identity.table()
-    dormitory_managers = dormitory.managers()
+@register_check(
+    "ISLAND-18",
+    "已关闭楼层不得保留管理员",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        glob=(dormitory.KEY, facility.LEVEL, _ID),
+        ident=True,
+    ),
+)
+def check_island_18_closed_layer_no_manager(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验层号高于宿舍区理论开放上限的楼层管理员必须为 0。"""
+    c = resolve_ctx(ctx)
+    dm = dormitory.managers(c.game)
     try:
-        max_open_layer = dorm_common.get_dormitory_max_open_layer()
+        max_layer = c.dormitory_max_open_layer()
     except Exception:
         return []
     violations = [
-        (layer, mid, _chara_name(cd, mid))
-        for layer, mid in dormitory_managers.items()
-        if not (layer <= max_open_layer or mid == 0)
+        (layer, mid, _chara_name(c, mid))
+        for layer, mid in dm.items()
+        if not (layer <= max_layer or mid == 0)
     ]
-    if violations:
-        return [
-            make_failure(
-                "ISLAND-18",
-                "已关闭楼层不得保留管理员",
-                f"facility_level[4]={facility.levels().get(4)}，"
-                f"get_dormitory_max_open_layer()={max_open_layer}，违规(layer,manager_id,name)={violations}",
-                [v[1] for v in violations],
-            )
-        ]
-    return []
-
-
-@register_check("ISLAND-19", "已招募干员的宿舍路径必须是合法场景")
-def check_island_19_dormitory_path_valid() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验每个在编非玩家干员的 dormitory 必须非空且是 constant.scene_data 的合法键，不得残留 "" 或模板值 "无"。
-        面板是模态阻塞的，回合快照看不到面板中途状态，不因"可能在编辑面板内"而抑制本条
-    """
-    cd = identity.table()
-    failures = []
-    for cid in roster.active():
-        if cid == 0 or cid not in cd:
-            continue
-        ch = cd[cid]
-        dormitory = chara_life.dormitory(cid)
-        if dormitory and dormitory in constant.scene_data:
-            continue
-        failures.append(
-            make_failure(
-                "ISLAND-19",
-                "已招募干员的宿舍路径必须是合法场景",
-                f"角色cid={cid}({ch.name})的dormitory={dormitory!r}非法（务必区分''/'无'/其他非法路径），"
-                f"permanent_dormitory={chara_life.permanent_dormitory(cid)!r}，work.work_type={chara_life.work_type(cid)}",
-                [cid],
-            )
+    if not violations:
+        return []
+    msg = (
+        f"facility_level[4]={facility.levels(c.game).get(4)}，"
+        f"get_dormitory_max_open_layer()={max_layer}，违规(layer,manager_id,name)={violations}"
+    )
+    return [
+        make_failure(
+            "ISLAND-18",
+            "已关闭楼层不得保留管理员",
+            msg,
+            [v[1] for v in violations],
         )
-    return failures
+    ]
 
 
-@register_check("ISLAND-20", "普通宿舍房间不超过2人")
-def check_island_20_dormitory_room_capacity() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        [warning] 校验普通宿舍房设计容量2人；超员说明分配逻辑或特殊搬迁把人塞进了满房。永不判失败——代码自身
-        容忍超员（max(2,实际人数)撑容量），超员可以合法持续到玩家升级宿舍；本函数仅在确有超员时给出经营告警
-    """
-    cd = identity.table()
+def _check_island_19_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    if cid == 0 or not ctx.exists(cid):
+        return []
+    dorm = ctx.dormitory(cid)
+    if dorm and dorm in constant.scene_data:
+        return []
+    msg = (
+        f"角色cid={cid}({ctx.char_name(cid)})的dormitory={dorm!r}非法（务必区分''/'无'/其他非法路径），"
+        f"permanent_dormitory={ctx.permanent_dormitory(cid)!r}，work.work_type={ctx.work_type(cid)}"
+    )
+    return [
+        make_failure(
+            "ISLAND-19", "已招募干员的宿舍路径必须是合法场景", msg, [cid]
+        )
+    ]
+
+
+@register_check(
+    "ISLAND-19",
+    "已招募干员的宿舍路径必须是合法场景",
+    deps=_deps(
+        S.PER_CHARACTER, U.ACTIVE_NPCS, (_DORM, _PDORM, _WT), (_ID,), ident=True
+    ),
+    per_char=_check_island_19_char,
+)
+def check_island_19_dormitory_path_valid(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验每个在编非玩家干员的 dormitory 非空且是 constant.scene_data 合法键。"""
+    return run_per_char_check(ctx, U.ACTIVE_NPCS, _check_island_19_char)
+
+
+@register_check(
+    "ISLAND-20",
+    "普通宿舍房间不超过2人",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        (_DORM, _PDORM, _WT, _FLG, abilities.TALENT),
+        (facility.LEVEL, facility.OPEN, _ID, location.KEY),
+        roster=True,
+        ident=True,
+    ),
+)
+def check_island_20_dormitory_room_capacity(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验普通宿舍房间入住人数不超过设计容量 2 人（warning）。"""
+    c = resolve_ctx(ctx)
     try:
-        resident_ids = dorm_common.get_dormitory_resident_id_set()
+        resident_ids = c.dormitory_resident_ids()
     except Exception:
         return []
     occ: dict[str, list[int]] = {}
-    for cid in resident_ids:
-        ch = cd.get(cid)
-        if ch is None:
-            continue
-        occ.setdefault(chara_life.dormitory(ch.cid), []).append(cid)
-    failures = []
+    for cid in sorted(resident_ids):
+        if c.exists(cid):
+            occ.setdefault(c.dormitory(cid), []).append(cid)
+    failures: list[CheckFailure] = []
     for path, cids in occ.items():
-        try:
-            layer = dorm_common.get_layer_by_dormitory_path(path)
-        except Exception:
-            layer = 0
+        layer = context_helpers.dorm_room_no(path) // 100
         if not layer or len(cids) <= 2:
             continue
-        residents = [
-            (cid, cd[cid].name, chara_life.work_type(cid)) for cid in cids
-        ]
-        scene_name = (
+        residents = [(cid, c.char_name(cid), c.work_type(cid)) for cid in cids]
+        sname = (
             getattr(constant.scene_data.get(path), "name", path)
             if path in constant.scene_data
             else path
         )
+        msg = (
+            f"房间路径={path}(场景名={sname})，层号={layer}，人数={len(cids)}，住户={residents}，"
+            f"materials_resouce仅供参考不代表空床数"
+        )
         failures.append(
             make_failure(
-                "ISLAND-20",
-                "普通宿舍房间不超过2人",
-                f"[warning] 房间路径={path}(场景名={scene_name})，层号={layer}，人数={len(cids)}，住户={residents}，"
-                f"materials_resouce仅供参考不代表空床数",
-                cids,
+                "ISLAND-20", "普通宿舍房间不超过2人", msg, cids, severity=_WARN
             )
         )
     return failures
 
 
-@register_check("ISLAND-21", "借书记录双向一致且不超借阅上限")
-def check_island_21_book_borrow_consistency() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验library.holders()[book]=借阅者id(-1未借出，0为玩家)与角色的entertainment.borrow_book_id_set必须
-        互为反向索引；书籍id必须合法；单人持书不超过3本。两处状态必须成对更新，是典型易漏点；书籍id合法性
-        不是冗余——自动借书直接索引config_book[book_id]，失效键会崩
-    """
-    cd = identity.table()
-    book_borrow_dict = library.holders()
-    failures = []
-    for book, holder in book_borrow_dict.items():
+@register_check(
+    "ISLAND-21",
+    "借书记录双向一致且不超借阅上限",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        (chara_life.borrow_book_id_set.key,),
+        (library.HOLDERS, _ID),
+        ident=True,
+    ),
+)
+def check_island_21_book_borrow_consistency(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验 library.holders 与角色 borrow_book_id_set 双向一致、书籍合法且单人不超过 3 本。"""
+    c = resolve_ctx(ctx)
+    holders = library.holders(c.game)
+    failures: list[CheckFailure] = []
+    title = "借书记录双向一致且不超借阅上限"
+    for book, holder in holders.items():
         if book not in game_config.config_book:
             failures.append(
                 make_failure(
                     "ISLAND-21",
-                    "借书记录双向一致且不超借阅上限",
+                    title,
                     f"book_id={book}不在config_book中，holder={holder}",
                     [],
                 )
             )
             continue
-        book_name = game_config.config_book[book].name
         if holder == -1:
             continue
-        if holder not in cd or book not in chara_life.borrow_book_id_set(
-            holder
-        ):
-            failures.append(
-                make_failure(
-                    "ISLAND-21",
-                    "借书记录双向一致且不超借阅上限",
-                    (
-                        f"book_id={book}({book_name})记录holder={holder}({_chara_name(cd, holder)})，"
-                        f"但其borrow_book_id_set="
-                        f"{chara_life.borrow_book_id_set(holder) if holder in cd else '(角色不存在)'}中不含该书"
-                    ),
-                    [holder] if holder in cd else [],
-                )
+        has_h = c.exists(holder)
+        if not has_h or book not in c.borrow_books(holder):
+            hbooks = set(c.borrow_books(holder)) if has_h else "(角色不存在)"
+            bname = game_config.config_book[book].name
+            msg = (
+                f"book_id={book}({bname})记录holder={holder}({_chara_name(c, holder)})，"
+                f"但其borrow_book_id_set={hbooks}中不含该书"
             )
-    for cid, ch in cd.items():
-        borrow_set = chara_life.borrow_book_id_set(ch.cid)
-        if len(borrow_set) > 3:
             failures.append(
-                make_failure(
-                    "ISLAND-21",
-                    "借书记录双向一致且不超借阅上限",
-                    f"角色cid={cid}({ch.name})持书数={len(borrow_set)}超过上限3，borrow_book_id_set={borrow_set}",
-                    [cid],
-                )
+                make_failure("ISLAND-21", title, msg, [holder] if has_h else [])
             )
-        mismatched = [b for b in borrow_set if book_borrow_dict.get(b) != cid]
+    for cid in c.all_cids:
+        bset = c.borrow_books(cid)
+        if not bset:
+            continue
+        if len(bset) > 3:
+            msg = f"角色cid={cid}({c.char_name(cid)})持书数={len(bset)}超过上限3，borrow_book_id_set={set(bset)}"
+            failures.append(make_failure("ISLAND-21", title, msg, [cid]))
+        mismatched = [b for b in bset if holders.get(b) != cid]
         if mismatched:
-            failures.append(
-                make_failure(
-                    "ISLAND-21",
-                    "借书记录双向一致且不超借阅上限",
-                    f"角色cid={cid}({ch.name})的borrow_book_id_set中book_id={mismatched}在book_borrow_dict里未指回该角色，"
-                    f"反向不一致明细={[(b, book_borrow_dict.get(b)) for b in mismatched]}",
-                    [cid],
-                )
+            msg = (
+                f"角色cid={cid}({c.char_name(cid)})的borrow_book_id_set中book_id={mismatched}在book_borrow_dict里未指回该角色，"
+                f"反向不一致明细={[(b, holders.get(b)) for b in mismatched]}"
             )
+            failures.append(make_failure("ISLAND-21", title, msg, [cid]))
     return failures
 
 
-@register_check("ISLAND-22", "一周派对排期键值合法且同一娱乐不占两天")
-def check_island_22_party_day_of_week() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验一周派对排期（entertainment.party_days()）的键恰为0..6，值为合法娱乐id(0表示无活动)，
-        且同一非零娱乐id不得同时占据两天
-    """
-    party_day_of_week = entertainment.party_days()
-    failures = []
-    key_set = set(party_day_of_week)
+@register_check(
+    "ISLAND-22",
+    "一周派对排期键值合法且同一娱乐不占两天",
+    deps=_deps(S.GLOBAL, glob=(entertainment.PARTY,), clock=True),
+)
+def check_island_22_party_day_of_week(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验一周派对排期键为 0..6、值为合法娱乐 id 且非零娱乐不重复占两天。"""
+    c = resolve_ctx(ctx)
+    party = entertainment.party_days(c.game)
+    failures: list[CheckFailure] = []
+    title = "一周派对排期键值合法且同一娱乐不占两天"
+    key_set = set(party)
     if key_set != set(range(7)):
-        failures.append(
-            make_failure(
-                "ISLAND-22",
-                "一周派对排期键值合法且同一娱乐不占两天",
-                f"party_day_of_week全量={party_day_of_week}，缺失键={sorted(set(range(7)) - key_set)}，"
-                f"多余键={sorted(key_set - set(range(7)))}",
-                [],
-            )
+        msg = (
+            f"party_day_of_week全量={party}，缺失键={sorted(set(range(7)) - key_set)}，"
+            f"多余键={sorted(key_set - set(range(7)))}"
         )
-    illegal_values = [
-        (day, v)
-        for day, v in party_day_of_week.items()
+        failures.append(make_failure("ISLAND-22", title, msg, []))
+    bad_vals = [
+        (d, v)
+        for d, v in party.items()
         if not (type(v) is int and v in game_config.config_entertainment)
     ]
-    if illegal_values:
+    if bad_vals:
         failures.append(
             make_failure(
-                "ISLAND-22",
-                "一周派对排期键值合法且同一娱乐不占两天",
-                f"非法娱乐id的(day,v)={illegal_values}",
-                [],
+                "ISLAND-22", title, f"非法娱乐id的(day,v)={bad_vals}", []
             )
         )
-    non_zero_vals = [
-        v for v in party_day_of_week.values() if type(v) is int and v
+    nz = [v for v in party.values() if type(v) is int and v]
+    dups = {v for v, cnt in Counter(nz).items() if cnt > 1}
+    if dups:
+        dup_days = {v: [d for d, vv in party.items() if vv == v] for v in dups}
+        msg = f"重复出现的娱乐id与对应天={dup_days}，当前weekday={c.now.weekday()}"
+        failures.append(make_failure("ISLAND-22", title, msg, []))
+    return failures
+
+
+def _check_island_23_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    et = ctx.entertainment_type(cid)
+    if (
+        isinstance(et, (list, tuple))
+        and len(et) == 3
+        and all(
+            type(e) is int and e in game_config.config_entertainment for e in et
+        )
+    ):
+        return []
+    et_shown = list(et) if isinstance(et, tuple) else et
+    bad = (
+        [
+            e
+            for e in et
+            if not (type(e) is int and e in game_config.config_entertainment)
+        ]
+        if isinstance(et, (list, tuple))
+        else et
+    )
+    msg = (
+        f"角色cid={cid}({ctx.char_name(cid)})的entertainment_type={et_shown!r}不合法，非法项={bad}，"
+        f"mode.debug={ctx.debug_mode}"
+    )
+    return [
+        make_failure("ISLAND-23", "干员娱乐安排固定三项且id合法", msg, [cid])
     ]
-    dup_vals = {v for v, cnt in Counter(non_zero_vals).items() if cnt > 1}
-    if dup_vals:
-        dup_days = {
-            v: [d for d, vv in party_day_of_week.items() if vv == v]
-            for v in dup_vals
-        }
-        failures.append(
-            make_failure(
-                "ISLAND-22",
-                "一周派对排期键值合法且同一娱乐不占两天",
-                (
-                    f"重复出现的娱乐id与对应天={dup_days}，"
-                    f"当前weekday={getattr(game_time.now(), 'weekday', lambda: '?')()}"
-                ),
-                [],
-            )
-        )
-    return failures
 
 
-@register_check("ISLAND-23", "干员娱乐安排固定三项且id合法")
-def check_island_23_entertainment_type() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验每个角色的entertainment.entertainment_type必须是长度恰为3的list，每项都是Entertainment.csv中的
-        合法cid(0=无)。会真实崩溃的非法态——无保护索引config_entertainment[…]。检查范围取全部角色而非在编
-        名单：该字段是角色自带属性，离线角色归队后同样会被AI读取。已知合法误报源：debug面板允许输入任意三元组
-    """
-    cd = identity.table()
-    failures = []
-    for cid, ch in cd.items():
-        et = chara_life.entertainment_type(ch.cid)
-        if (
-            isinstance(et, list)
-            and len(et) == 3
-            and all(
-                type(e) is int and e in game_config.config_entertainment
-                for e in et
-            )
-        ):
-            continue
-        illegal_items = (
-            [
-                e
-                for e in et
-                if not (
-                    isinstance(et, list)
-                    and type(e) is int
-                    and e in game_config.config_entertainment
-                )
-            ]
-            if isinstance(et, list)
-            else et
-        )
-        failures.append(
-            make_failure(
-                "ISLAND-23",
-                "干员娱乐安排固定三项且id合法",
-                f"角色cid={cid}({ch.name})的entertainment_type={et!r}不合法，非法项={illegal_items}，"
-                f"mode.debug={modes.debug()}",
-                [cid],
-            )
-        )
-    return failures
+@register_check(
+    "ISLAND-23",
+    "干员娱乐安排固定三项且id合法",
+    deps=_deps(
+        S.PER_CHARACTER,
+        U.ALL,
+        (chara_life.entertainment_type.key,),
+        (modes.DEBUG,),
+        ident=True,
+    ),
+    per_char=_check_island_23_char,
+)
+def check_island_23_entertainment_type(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验每个角色的 entertainment_type 为长度 3 且每项均为合法娱乐配置 id。"""
+    return run_per_char_check(ctx, U.ALL, _check_island_23_char)
 
 
-@register_check("ISLAND-24", "自动交易设置键与阈值合法")
-def check_island_24_auto_trade_setting() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验base.auto_trade里的自动交易设置键与阈值合法。每个资源id必须存在于资源配置。
-        设置字典必须含六个标准键。库存阈值在0..仓库容量，价格百分比在0..300，开关是0/1或True/False。
-        开关不能写type(...) is bool：economy.auto_trade把设置过的资源缺的键读成整数0，面板改设置时连这个0一起存回
-    """
-    keys_required = set(economy.AUTO_TRADE_KEYS)
-    warehouse_capacity = warehouse.capacity()
-    failures = []
-    for rid, s in economy.auto_trade_table().items():
+@register_check(
+    "ISLAND-24",
+    "自动交易设置键与阈值合法",
+    deps=_deps(
+        S.GLOBAL, glob=(economy.AUTO_TRADE, facility.LEVEL, warehouse.MODULES)
+    ),
+)
+def check_island_24_auto_trade_setting(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验 base.auto_trade 中自动交易设置的资源 id、标准键、开关与阈值范围。"""
+    c = resolve_ctx(ctx)
+    req = set(economy.AUTO_TRADE_KEYS)
+    cap = warehouse.capacity(c.game)
+    failures: list[CheckFailure] = []
+    title = "自动交易设置键与阈值合法"
+    for rid, s in economy.auto_trade_table(c.game).items():
         if (
             rid not in game_config.config_resouce
             or not isinstance(s, dict)
-            or not (keys_required <= set(s))
+            or not (req <= set(s))
         ):
-            failures.append(
-                make_failure(
-                    "ISLAND-24",
-                    "自动交易设置键与阈值合法",
-                    (
-                        f"resource_id={rid}("
-                        f"{game_config.config_resouce[rid].name if rid in game_config.config_resouce else '不存在'})，"
-                        f"完整setting字典={s}，"
-                        f"缺失的键={sorted(keys_required - set(s)) if isinstance(s, dict) else '(非dict)'}"
-                    ),
-                    [],
-                )
+            rname = (
+                game_config.config_resouce[rid].name
+                if rid in game_config.config_resouce
+                else "不存在"
             )
+            miss = sorted(req - set(s)) if isinstance(s, dict) else "(非dict)"
+            msg = f"resource_id={rid}({rname})，完整setting字典={s}，缺失的键={miss}"
+            failures.append(make_failure("ISLAND-24", title, msg, []))
             continue
-        out_of_range = []
-        if s["buy_on"] not in (True, False, 0, 1):
-            out_of_range.append(("buy_on", s["buy_on"]))
-        if s["sell_on"] not in (True, False, 0, 1):
-            out_of_range.append(("sell_on", s["sell_on"]))
-        if not (0 <= s["buy_stock"] <= warehouse_capacity):
-            out_of_range.append(("buy_stock", s["buy_stock"]))
-        if not (0 <= s["sell_stock"] <= warehouse_capacity):
-            out_of_range.append(("sell_stock", s["sell_stock"]))
-        if not (0 <= s["buy_price_percent"] <= 300):
-            out_of_range.append(("buy_price_percent", s["buy_price_percent"]))
-        if not (0 <= s["sell_price_percent"] <= 300):
-            out_of_range.append(("sell_price_percent", s["sell_price_percent"]))
-        if out_of_range:
-            failures.append(
-                make_failure(
-                    "ISLAND-24",
-                    "自动交易设置键与阈值合法",
-                    f"resource_id={rid}({game_config.config_resouce[rid].name})，完整setting字典={s}，"
-                    f"warehouse.capacity()={warehouse_capacity}，越界字段={out_of_range}",
-                    [],
-                )
+        oor = []
+        for k in ("buy_on", "sell_on"):
+            if s[k] not in (True, False, 0, 1):
+                oor.append((k, s[k]))
+        for k in ("buy_stock", "sell_stock"):
+            if not (0 <= s[k] <= cap):
+                oor.append((k, s[k]))
+        for k in ("buy_price_percent", "sell_price_percent"):
+            if not (0 <= s[k] <= 300):
+                oor.append((k, s[k]))
+        if oor:
+            msg = (
+                f"resource_id={rid}({game_config.config_resouce[rid].name})，完整setting字典={s}，"
+                f"warehouse.capacity()={cap}，越界字段={oor}"
             )
+            failures.append(make_failure("ISLAND-24", title, msg, []))
     return failures
 
 
-@register_check("ISLAND-25", "载具在外数量与进行中委托占用一致")
-def check_island_25_vehicle_usage_consistency() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验base.vehicles里每种载具的记录是两个int(拥有数,外勤中数)，满足0<=外勤中数<=拥有数，
-        外勤中数等于所有进行中委托派出该型载具的台数之和，委托派出的载具型号必须同时存在于配置与载具表。
-        先扫委托再扫载具表，因为只遍历载具表会漏掉"委托引用了不在载具表里的型号"这一类
-    """
-    vehicles = commission.vehicles()
-    failures = []
+@register_check(
+    "ISLAND-25",
+    "载具在外数量与进行中委托占用一致",
+    deps=_deps(S.GLOBAL, glob=(commission.VEHICLES, commission.KEY)),
+)
+def check_island_25_vehicle_usage_consistency(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验 base.vehicles 外勤中数量与进行中委托派出的载具总数严格守恒。"""
+    c = resolve_ctx(ctx)
+    vehicles = commission.vehicles(c.game)
+    failures: list[CheckFailure] = []
+    title = "载具在外数量与进行中委托占用一致"
     used: Counter[int] = Counter()
     used_by: dict[int, list[int]] = {}
-    for com_id, c in commission.ongoing().items():
-        for vid in c.vehicles:
+    for com_id, rec in commission.ongoing(c.game).items():
+        for vid in rec.vehicles:
             if vid not in game_config.config_vehicle or vid not in vehicles:
                 failures.append(
                     make_failure(
                         "ISLAND-25",
-                        "载具在外数量与进行中委托占用一致",
+                        title,
                         f"委托com_id={com_id}引用的载具vid={vid}不在config_vehicle或vehicles中",
                         [],
                     )
@@ -963,7 +877,7 @@ def check_island_25_vehicle_usage_consistency() -> list[CheckFailure]:
             used[vid] += 1
             used_by.setdefault(vid, []).append(com_id)
     for vid, v in vehicles.items():
-        vehicle_name = (
+        vname = (
             game_config.config_vehicle[vid].name
             if vid in game_config.config_vehicle
             else "?"
@@ -972,61 +886,62 @@ def check_island_25_vehicle_usage_consistency() -> list[CheckFailure]:
             failures.append(
                 make_failure(
                     "ISLAND-25",
-                    "载具在外数量与进行中委托占用一致",
-                    f"vid={vid}({vehicle_name})的记录类型非法：{v!r}",
+                    title,
+                    f"vid={vid}({vname})的记录类型非法：{v!r}",
                     [],
                 )
             )
             continue
         total, out = v
-        used_count = used.get(vid, 0)
-        if not (0 <= out <= total) or out != used_count:
-            failures.append(
-                make_failure(
-                    "ISLAND-25",
-                    "载具在外数量与进行中委托占用一致",
-                    f"vid={vid}({vehicle_name})，total={total}，out={out}，实际委托占用used={used_count}，"
-                    f"占用该载具的委托id列表={used_by.get(vid, [])}",
-                    [],
-                )
+        ucnt = used.get(vid, 0)
+        if not (0 <= out <= total) or out != ucnt:
+            msg = (
+                f"vid={vid}({vname})，total={total}，out={out}，实际委托占用used={ucnt}，"
+                f"占用该载具的委托id列表={used_by.get(vid, [])}"
             )
+            failures.append(make_failure("ISLAND-25", title, msg, []))
     return failures
 
 
-@register_check("ISLAND-26", "外勤派遣名单与干员外勤标记一致")
-def check_island_26_field_commission_flag_consistency() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验每个进行中委托的id必须合法，成员必须是身份表里存在的角色、不被两个委托同时派遣、
-        且sp_flag.field_commission等于该委托id。反过来，field_commission!=0的角色都必须恰好出现在对应委托名单里。
-        反向检查须遍历身份表（identity.table()）而非在编名单，因为外勤成员不在在编名单里
-    """
-    cd = identity.table()
-    failures = []
-    seen = set()
-    for com_id, c in commission.ongoing().items():
+@register_check(
+    "ISLAND-26",
+    "外勤派遣名单与干员外勤标记一致",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        (_FLG,),
+        (commission.KEY, _ID),
+        roster=True,
+        ident=True,
+    ),
+)
+def check_island_26_field_commission_flag_consistency(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验进行中委托名单与角色 sp_flag.field_commission 双向一致且成员不重复。"""
+    c = resolve_ctx(ctx)
+    failures: list[CheckFailure] = []
+    title = "外勤派遣名单与干员外勤标记一致"
+    seen: set[int] = set()
+    for com_id, rec in commission.ongoing(c.game).items():
         if com_id not in game_config.config_commission:
             failures.append(
                 make_failure(
                     "ISLAND-26",
-                    "外勤派遣名单与干员外勤标记一致",
+                    title,
                     f"委托com_id={com_id}不在config_commission中",
                     [],
                 )
             )
             continue
-        commission_name = game_config.config_commission[com_id].name
-        for cid in c.team:
-            if cid not in cd:
+        cname = game_config.config_commission[com_id].name
+        for cid in rec.team:
+            if not c.exists(cid):
                 failures.append(
                     make_failure(
                         "ISLAND-26",
-                        "外勤派遣名单与干员外勤标记一致",
-                        f"委托com_id={com_id}({commission_name})名单中的cid={cid}在character_data中不存在",
+                        title,
+                        f"委托com_id={com_id}({cname})名单中的cid={cid}在character_data中不存在",
                         [],
                     )
                 )
@@ -1035,57 +950,46 @@ def check_island_26_field_commission_flag_consistency() -> list[CheckFailure]:
                 failures.append(
                     make_failure(
                         "ISLAND-26",
-                        "外勤派遣名单与干员外勤标记一致",
-                        f"重复派遣的cid={cid}({cd[cid].name})同时出现在多个委托名单中",
+                        title,
+                        f"重复派遣的cid={cid}({c.char_name(cid)})同时出现在多个委托名单中",
                         [cid],
                     )
                 )
                 continue
             seen.add(cid)
-            ch = cd[cid]
-            if flags.get(ch.cid, "field_commission") != com_id:
-                failures.append(
-                    make_failure(
-                        "ISLAND-26",
-                        "外勤派遣名单与干员外勤标记一致",
-                        f"委托com_id={com_id}({commission_name})名单含cid={cid}({ch.name})，但其"
-                        f"sp_flag.field_commission={flags.get(ch.cid, 'field_commission')}，与委托id不符，"
-                        f"roster.has(cid)={roster.has(cid)}",
-                        [cid],
-                    )
+            fc = c.flag(cid, "field_commission")
+            if fc != com_id:
+                msg = (
+                    f"委托com_id={com_id}({cname})名单含cid={cid}({c.char_name(cid)})，但其"
+                    f"sp_flag.field_commission={fc}，与委托id不符，roster.has(cid)={c.in_roster(cid)}"
                 )
-    for cid, ch in cd.items():
+                failures.append(make_failure("ISLAND-26", title, msg, [cid]))
+    for cid in c.all_cids:
         if cid == 0:
             continue
-        if flags.get(ch.cid, "field_commission") != 0 and cid not in seen:
-            failures.append(
-                make_failure(
-                    "ISLAND-26",
-                    "外勤派遣名单与干员外勤标记一致",
-                    f"角色cid={cid}({ch.name})的sp_flag.field_commission="
-                    f"{flags.get(ch.cid, 'field_commission')}(悬空标记)，"
-                    f"但未出现在任何进行中委托名单里",
-                    [cid],
-                )
+        fc = c.flag(cid, "field_commission")
+        if fc != 0 and cid not in seen:
+            msg = (
+                f"角色cid={cid}({c.char_name(cid)})的sp_flag.field_commission={fc}(悬空标记)，"
+                f"但未出现在任何进行中委托名单里"
             )
+            failures.append(make_failure("ISLAND-26", title, msg, [cid]))
     return failures
 
 
-@register_check("ISLAND-27", "储能与供能设施结构、绝对范围合法")
-def check_island_27_power_structure_and_range() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验 base.power_storage 在[0, 最大储能]内、clean 与 batteries 各有 3 项、副反应炉与各设施数量都是非负整数。
-        不加"设施数<=基础位+当前模块库存"等上界断言。交易卖出不看已建设施，可把模块库存卖到低于已建设施的需求。
-        这类上界只适合做经营告警
-    """
-    plant = power.plant()
-    stored, top = power.storage(), power.storage_max()
-    problems = []
+@register_check(
+    "ISLAND-27",
+    "储能与供能设施结构、绝对范围合法",
+    deps=_deps(S.GLOBAL, glob=(power.PLANT, power.STORAGE)),
+)
+def check_island_27_power_structure_and_range(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验 base.power_storage 在 [0, 最大储能] 内且供能设施计数均为非负整数。"""
+    c = resolve_ctx(ctx)
+    plant = power.plant(c.game)
+    stored, top = power.storage(c.game), c.power_storage_max()
+    problems: list[str] = []
     if not 0 <= stored <= top:
         problems.append(
             f"base.power_storage={stored}，最大储能={top}，超出[0, max]范围"
@@ -1102,24 +1006,29 @@ def check_island_27_power_structure_and_range() -> list[CheckFailure]:
             f"供能设施中存在非法数量={bad}，base.power={dict(plant)}"
         )
     return [
-        make_failure("ISLAND-27", "储能与供能设施结构、绝对范围合法", text, [])
-        for text in problems
+        make_failure("ISLAND-27", "储能与供能设施结构、绝对范围合法", t, [])
+        for t in problems
     ]
 
 
-@register_check("ISLAND-28", "主供能调控员槽位有效且不重复")
-def check_island_28_main_power_operator_slots() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验 base.power 的 main_operators 是火/水/风/光 4 槽、每个非0值是 work.work_type==11 的现有角色、4 槽互不重复。
-        不要求角色在 npc_id_got 里，派外勤的调控员保留岗位与槽位
-    """
-    cd = identity.table()
-    slots = power.plant()["main_operators"]
+@register_check(
+    "ISLAND-28",
+    "主供能调控员槽位有效且不重复",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        (_WT, _FLG),
+        (power.PLANT, _ID),
+        roster=True,
+        ident=True,
+    ),
+)
+def check_island_28_main_power_operator_slots(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验 base.power.main_operators 为 4 槽、非零槽位岗位为 11 且互不重复。"""
+    c = resolve_ctx(ctx)
+    slots = power.plant(c.game)["main_operators"]
     if len(slots) != 4:
         return [
             make_failure(
@@ -1129,229 +1038,216 @@ def check_island_28_main_power_operator_slots() -> list[CheckFailure]:
                 [],
             )
         ]
-    non_zero = [m for m in slots if m]
-    dup = {m for m, cnt in Counter(non_zero).items() if cnt > 1}
-    illegal = [
-        m for m in non_zero if not (m in cd and chara_life.work_type(m) == 11)
+    nz = [m for m in slots if m]
+    dup = {m for m, cnt in Counter(nz).items() if cnt > 1}
+    illegal = [m for m in nz if not (c.exists(m) and c.work_type(m) == 11)]
+    if not (dup or illegal):
+        return []
+    affected = sorted(set(dup) | set(illegal))
+    detail = [
+        f"cid={m},{_chara_name(c, m)},work_type={c.work_type(m) if c.exists(m) else None},{_sp_flag_brief(c, m)}"
+        for m in affected
     ]
-    if dup or illegal:
-        detail = [
-            (
-                f"cid={m},{_chara_name(cd, m)},work_type={chara_life.work_type(m) if m in cd else None},"
-                f"{_sp_flag_brief(cd.get(m))}"
-            )
-            for m in sorted(set(dup) | set(illegal))
-        ]
-        return [
-            make_failure(
-                "ISLAND-28",
-                "主供能调控员槽位有效且不重复",
-                f"四槽全量={slots}，重复占用cid={sorted(dup)}，非法槽位cid={illegal}，明细={detail}，"
-                f"work.roster(11)={work.roster(11)}",
-                sorted(set(dup) | set(illegal)),
-            )
-        ]
-    return []
+    msg = (
+        f"四槽全量={slots}，重复占用cid={sorted(dup)}，非法槽位cid={illegal}，明细={detail}，"
+        f"work.roster(11)={work.roster(11, c.game)}"
+    )
+    return [
+        make_failure("ISLAND-28", "主供能调控员槽位有效且不重复", msg, affected)
+    ]
 
 
-@register_check("ISLAND-29", "监狱长引用与囚犯数据自洽")
-def check_island_29_warden_and_prisoners() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验监狱长（work.warden）为0或指向一名存在的、work.work_type==191的角色；每个囚犯id必须存在，逃脱概率
-        落在0..100。去掉了"在npc_id_got"子句——监狱长可能被关押或逃脱而离线，此时work_type仍是191，引用合法
-    """
-    cd = identity.table()
-    failures = []
-    warden_id = work.warden()
-    if warden_id != 0 and not (
-        warden_id in cd and chara_life.work_type(warden_id) == 191
-    ):
-        actual_wardens = [c for c in cd if chara_life.work_type(c) == 191]
-        ch = cd.get(warden_id)
+@register_check(
+    "ISLAND-29",
+    "监狱长引用与囚犯数据自洽",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        (_WT, _FLG),
+        (work.WARDEN, prison.PRISONERS, _ID),
+        ident=True,
+    ),
+)
+def check_island_29_warden_and_prisoners(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验监狱长引用岗位为 191 且囚犯记录中角色存在、逃脱概率落在 0..100。"""
+    c = resolve_ctx(ctx)
+    failures: list[CheckFailure] = []
+    title = "监狱长引用与囚犯数据自洽"
+    wid = work.warden(c.game)
+    if wid != 0 and not (c.exists(wid) and c.work_type(wid) == 191):
+        actual = [cid for cid in c.all_cids if c.work_type(cid) == 191]
+        msg = (
+            f"work.warden()={wid}({_chara_name(c, wid)})不是合法监狱长引用，"
+            f"实际work_type={c.work_type(wid) if c.exists(wid) else None}，{_sp_flag_brief(c, wid)}，"
+            f"实际work_type==191的角色列表={actual}"
+        )
         failures.append(
             make_failure(
-                "ISLAND-29",
-                "监狱长引用与囚犯数据自洽",
-                f"work.warden()={warden_id}({_chara_name(cd, warden_id)})不是合法监狱长引用，"
-                f"实际work_type={chara_life.work_type(warden_id) if ch is not None else None}，{_sp_flag_brief(ch)}，"
-                f"实际work_type==191的角色列表={actual_wardens}",
-                [warden_id],
+                "ISLAND-29", title, msg, [wid] if type(wid) is int else []
             )
         )
-    current_prisoners = prison.prisoners()
     illegal = [
         (p, v)
-        for p, v in current_prisoners.items()
+        for p, v in prison.prisoners(c.game).items()
         if not (
-            p in cd and isinstance(v, list) and len(v) >= 2 and 0 <= v[1] <= 100
+            c.exists(p)
+            and isinstance(v, list)
+            and len(v) >= 2
+            and 0 <= v[1] <= 100
         )
     ]
     if illegal:
         failures.append(
             make_failure(
                 "ISLAND-29",
-                "监狱长引用与囚犯数据自洽",
+                title,
                 f"base.prisoners中的违规(囚犯id,记录)={illegal}",
-                [p for p, _v in illegal if p in cd],
+                [p for p, _v in illegal if c.exists(p)],
             )
         )
     return failures
 
 
-@register_check("ISLAND-30", "设施损坏数据与检修分派自洽")
-def check_island_30_facility_damage_and_maintenance() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验设施损坏表与检修地点表：损坏表的键是合法场景路径、值是正整数，检修地点表的键是存在的、work.work_type==21的
-        角色、值是合法场景路径。两张表由 maintenance.damage 与 maintenance.places 读出。不要求检修工程师在npc_id_got
-        （外勤中的工程师留着检修地点）。不要求检修目标当前仍有损坏记录（无损坏时会随机选目标）
-    """
-    cd = identity.table()
-    failures = []
-    illegal_damage = [
+@register_check(
+    "ISLAND-30",
+    "设施损坏数据与检修分派自洽",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        (_WT, _FLG),
+        (maintenance.DAMAGE, maintenance.PLACES, _ID),
+        ident=True,
+    ),
+)
+def check_island_30_facility_damage_and_maintenance(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验设施损坏表与检修分派表键路径、数量与检修工程师岗位(21)自洽。"""
+    c = resolve_ctx(ctx)
+    failures: list[CheckFailure] = []
+    title = "设施损坏数据与检修分派自洽"
+    bad_dmg = [
         (p, v)
-        for p, v in maintenance.damage().items()
+        for p, v in maintenance.damage(c.game).items()
         if not (p in constant.scene_data and type(v) is int and v >= 1)
     ]
-    if illegal_damage:
+    if bad_dmg:
         failures.append(
             make_failure(
                 "ISLAND-30",
-                "设施损坏数据与检修分派自洽",
-                f"facility_damage_data非法键/值明细={illegal_damage}",
+                title,
+                f"facility_damage_data非法键/值明细={bad_dmg}",
                 [],
             )
         )
-    illegal_maintenance = [
+    bad_mnt = [
         (cid, place)
-        for cid, place in maintenance.places().items()
+        for cid, place in maintenance.places(c.game).items()
         if not (
-            cid in cd
-            and chara_life.work_type(cid) == 21
+            c.exists(cid)
+            and c.work_type(cid) == 21
             and place in constant.scene_data
         )
     ]
-    if illegal_maintenance:
+    if bad_mnt:
         detail = [
-            f"cid={cid},{_chara_name(cd, cid)},work_type={chara_life.work_type(cid) if cid in cd else None},"
-            f"{_sp_flag_brief(cd.get(cid))},place_in_scene_data={place in constant.scene_data}"
-            for cid, place in illegal_maintenance
+            f"cid={cid},{_chara_name(c, cid)},work_type={c.work_type(cid) if c.exists(cid) else None},"
+            f"{_sp_flag_brief(c, cid)},place_in_scene_data={place in constant.scene_data}"
+            for cid, place in bad_mnt
         ]
+        msg = f"maintenance_place非法明细={bad_mnt}，涉及角色详情={detail}"
         failures.append(
             make_failure(
                 "ISLAND-30",
-                "设施损坏数据与检修分派自洽",
-                f"maintenance_place非法明细={illegal_maintenance}，涉及角色详情={detail}",
-                [cid for cid, _place in illegal_maintenance if cid in cd],
+                title,
+                msg,
+                [cid for cid, _p in bad_mnt if c.exists(cid)],
             )
         )
     return failures
 
 
-@register_check("ISLAND-31", "访客集合与待确认招募集合合法")
-def check_island_31_visitor_and_recruited_id() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验base.visitor里的访客都是存在的角色，访客数不超过按已开放客房数算出的访客上限(visitor.capacity())，
-        待确认招募名单recruit.pending()不含0、成员均存在、与已招募名单不相交。
-        不断言"访客必须在npc_id_got"（可能被绑架而离线）。
-        不断言"干员数<=people_max"（访客计入名单但只受客房数约束，属设计内流程，不在本条硬检查范围）
-    """
-    cd = identity.table()
-    failures = []
-    visitors = visitor.visitors()
-    ghost_visitors = [v for v in visitors if v not in cd]
-    if ghost_visitors or len(visitors) > visitor.capacity():
+@register_check(
+    "ISLAND-31",
+    "访客集合与待确认招募集合合法",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        glob=(visitor.KEY, facility.OPEN, recruit.PENDING, _ID),
+        roster=True,
+        ident=True,
+    ),
+)
+def check_island_31_visitor_and_recruited_id(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验访客集合存在且不超客房上限，待确认招募不含 0、成员存在且与在编名单不相交。"""
+    c = resolve_ctx(ctx)
+    failures: list[CheckFailure] = []
+    title = "访客集合与待确认招募集合合法"
+    visitors = visitor.visitors(c.game)
+    cap = visitor.capacity(c.game)
+    ghost_v = [v for v in visitors if not c.exists(v)]
+    if ghost_v or len(visitors) > cap:
+        msg = f"访客数={len(visitors)}，访客上限={cap}，幽灵访客id={ghost_v}"
+        failures.append(make_failure("ISLAND-31", title, msg, ghost_v))
+    recruited = recruit.pending(c.game)
+    conflict = recruited & c.active_set
+    ghost_r = [r for r in recruited if not c.exists(r)]
+    if 0 in recruited or ghost_r or conflict:
+        detail = [(r, _chara_name(c, r)) for r in conflict]
+        msg = f"recruited_id含0={0 in recruited}，幽灵成员={ghost_r}，recruited_id与npc_id_got交集={detail}"
         failures.append(
-            make_failure(
-                "ISLAND-31",
-                "访客集合与待确认招募集合合法",
-                f"访客数={len(visitors)}，访客上限={visitor.capacity()}，幽灵访客id={ghost_visitors}",
-                ghost_visitors,
-            )
-        )
-    recruited_id = recruit.pending()
-    conflict = recruited_id & roster.active()
-    ghost_recruited = [r for r in recruited_id if r not in cd]
-    if 0 in recruited_id or ghost_recruited or conflict:
-        conflict_detail = [(r, _chara_name(cd, r)) for r in conflict]
-        failures.append(
-            make_failure(
-                "ISLAND-31",
-                "访客集合与待确认招募集合合法",
-                f"recruited_id含0={0 in recruited_id}，幽灵成员={ghost_recruited}，"
-                f"recruited_id与npc_id_got交集={conflict_detail}",
-                list(conflict) + ghost_recruited,
-            )
+            make_failure("ISLAND-31", title, msg, list(conflict) + ghost_r)
         )
     return failures
 
 
-@register_check("ISLAND-32", "贸易子设施列表与开放表一致、不超上限、无重复")
-def check_island_32_shop_open_list() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验已开放商店名(base.shops_open)无重名、长度不超过贸易区(cid 11)当前等级效果值，且其中每个名称都
-        对应一个贸易区可建设施且该设施已开放。反向不成立、禁止加：贸易区5级会经zone_cid规则自动开放全部151-168号
-        子设施而不调economy.open_shop，"facility_open为真⇒名字在base.shops_open里"是必现误报
-    """
-    shop_open_list = economy.shops_open()
-    eff11 = _eff(11)
+@register_check(
+    "ISLAND-32",
+    "贸易子设施列表与开放表一致、不超上限、无重复",
+    deps=_deps(S.GLOBAL, glob=(economy.SHOPS, facility.LEVEL, facility.OPEN)),
+)
+def check_island_32_shop_open_list(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验已开放商店名无重名、不超贸易区等级效果上限且均在开放表中已开放。"""
+    c = resolve_ctx(ctx)
+    shops = economy.shops_open(c.game)
+    eff11 = _eff(c, 11)
     trade_open = {
         o.name: oid
         for oid, o in game_config.config_facility_open.items()
         if 111 <= o.zone_cid <= 115
     }
-    facility_open = facility.opens()
-    failures = []
-    dup_names = [n for n, cnt in Counter(shop_open_list).items() if cnt > 1]
-    if dup_names:
+    fo = facility.opens(c.game)
+    failures: list[CheckFailure] = []
+    title = "贸易子设施列表与开放表一致、不超上限、无重复"
+    dups = [n for n, cnt in Counter(shops).items() if cnt > 1]
+    if dups:
         failures.append(
             make_failure(
                 "ISLAND-32",
-                "贸易子设施列表与开放表一致、不超上限、无重复",
-                f"shop_open_list重复名={dup_names}，全量={shop_open_list}",
+                title,
+                f"shop_open_list重复名={dups}，全量={shops}",
                 [],
             )
         )
-    if eff11 is not None and len(shop_open_list) > eff11:
-        failures.append(
-            make_failure(
-                "ISLAND-32",
-                "贸易子设施列表与开放表一致、不超上限、无重复",
-                f"len(shop_open_list)={len(shop_open_list)}超过_eff(11)={eff11}，"
-                f"facility_level[11]={facility.levels().get(11)}",
-                [],
-            )
-        )
+    if eff11 is not None and len(shops) > eff11:
+        msg = f"len(shop_open_list)={len(shops)}超过_eff(11)={eff11}，facility_level[11]={facility.levels(c.game).get(11)}"
+        failures.append(make_failure("ISLAND-32", title, msg, []))
     unmatched = [
         (name, trade_open.get(name))
-        for name in shop_open_list
-        if name not in trade_open
-        or not facility_open.get(trade_open[name], False)
+        for name in shops
+        if name not in trade_open or not fo.get(trade_open[name], False)
     ]
     if unmatched:
         failures.append(
             make_failure(
                 "ISLAND-32",
-                "贸易子设施列表与开放表一致、不超上限、无重复",
+                title,
                 f"在列表中但facility_open为假(或未匹配到设施)的设施名与open_cid={unmatched}",
                 [],
             )
@@ -1359,79 +1255,70 @@ def check_island_32_shop_open_list() -> list[CheckFailure]:
     return failures
 
 
-@register_check("ISLAND-33", "外交官映射、岗位与外派标记三方一致")
-def check_island_33_diplomat_mapping_consistency() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        [warning] 校验diplomacy.table()[国家]["diplomat"]的非零角色必须存在、sp_flag.in_diplomatic_visit等于该国家、
-        work.work_type==131，且一人不得同时负责两国；反过来任何in_diplomatic_visit!=0的角色都必须正是该国
-        映射所指的人。定为告警是因为有UI可达的破坏路径（改派现任外交官为别的岗位、任命候选表不排除已负责
-        他国的角色），都是设计缺陷而非数据损坏
-    """
-    cd = identity.table()
-    failures = []
+@register_check(
+    "ISLAND-33",
+    "外交官映射、岗位与外派标记三方一致",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        (_FLG, _WT),
+        (diplomacy.KEY, _ID, location.KEY),
+        ident=True,
+    ),
+)
+def check_island_33_diplomat_mapping_consistency(
+    ctx: CheckContext | None = None,
+) -> list[CheckFailure]:
+    """校验外交官映射、岗位(131)与 sp_flag.in_diplomatic_visit 三方一致（warning）。"""
+    c = resolve_ctx(ctx)
+    failures: list[CheckFailure] = []
+    title = "外交官映射、岗位与外派标记三方一致"
     seen: dict[int, int] = {}
-    for country, post in diplomacy.table().items():
+    for country, post in diplomacy.table(c.game).items():
         did = post["diplomat"]
         if not did:
             continue
-        if did not in cd:
+        if not c.exists(did):
             failures.append(
                 make_failure(
                     "ISLAND-33",
-                    "外交官映射、岗位与外派标记三方一致",
-                    f"[warning] country_id={country}指向的diplomat_id={did}在character_data中不存在",
+                    title,
+                    f"country_id={country}指向的diplomat_id={did}在character_data中不存在",
                     [],
+                    severity=_WARN,
                 )
             )
             continue
         if did in seen:
+            msg = (
+                f"diplomat_id={did}({c.char_name(did)})同时被country_id={seen[did]}与country_id={country}"
+                f"两国映射引用，一人负责的全部国家列表={[seen[did], country]}"
+            )
             failures.append(
-                make_failure(
-                    "ISLAND-33",
-                    "外交官映射、岗位与外派标记三方一致",
-                    f"[warning] diplomat_id={did}({cd[did].name})同时被country_id={seen[did]}与country_id={country}"
-                    f"两国映射引用，一人负责的全部国家列表={[seen[did], country]}",
-                    [did],
-                )
+                make_failure("ISLAND-33", title, msg, [did], severity=_WARN)
             )
             continue
         seen[did] = country
-        ch = cd[did]
-        if (
-            flags.get(ch.cid, "in_diplomatic_visit") != country
-            or chara_life.work_type(ch.cid) != 131
-        ):
-            location_head = location.country()
-            failures.append(
-                make_failure(
-                    "ISLAND-33",
-                    "外交官映射、岗位与外派标记三方一致",
-                    f"[warning] country_id={country}，diplomat_id={did}({ch.name})，"
-                    f"实际work.work_type={chara_life.work_type(ch.cid)}(期望131)，"
-                    f"实际sp_flag.in_diplomatic_visit={flags.get(ch.cid, "in_diplomatic_visit")}(期望{country})，"
-                    f"所在国家={location_head}",
-                    [did],
-                )
+        visit, wtype = c.flag(did, "in_diplomatic_visit"), c.work_type(did)
+        if visit != country or wtype != 131:
+            msg = (
+                f"country_id={country}，diplomat_id={did}({c.char_name(did)})，"
+                f"实际work.work_type={wtype}(期望131)，"
+                f"实际sp_flag.in_diplomatic_visit={visit}(期望{country})，所在国家={c.current_country()}"
             )
-    for cid, ch in cd.items():
-        if cid and flags.get(ch.cid, "in_diplomatic_visit"):
-            if seen.get(cid) != flags.get(ch.cid, "in_diplomatic_visit"):
-                failures.append(
-                    make_failure(
-                        "ISLAND-33",
-                        "外交官映射、岗位与外派标记三方一致",
-                        (
-                            f"[warning] 角色cid={cid}({ch.name})的sp_flag.in_diplomatic_visit="
-                            f"{flags.get(ch.cid, "in_diplomatic_visit")}，"
-                            f"但diplomacy.table()[{flags.get(ch.cid, "in_diplomatic_visit")}]未指回该角色"
-                            f"(实际映射到seen.get(cid)={seen.get(cid)})"
-                        ),
-                        [cid],
-                    )
-                )
+            failures.append(
+                make_failure("ISLAND-33", title, msg, [did], severity=_WARN)
+            )
+    for cid in c.all_cids:
+        if not cid:
+            continue
+        visit = c.flag(cid, "in_diplomatic_visit")
+        if visit and seen.get(cid) != visit:
+            msg = (
+                f"角色cid={cid}({c.char_name(cid)})的sp_flag.in_diplomatic_visit={visit}，"
+                f"但diplomacy.table()[{visit}]未指回该角色(实际映射到seen.get(cid)={seen.get(cid)})"
+            )
+            failures.append(
+                make_failure("ISLAND-33", title, msg, [cid], severity=_WARN)
+            )
     return failures
