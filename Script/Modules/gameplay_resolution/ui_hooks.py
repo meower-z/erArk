@@ -1,13 +1,12 @@
 """
 玩法结算界面回调（ui_hooks）
 ============================
-本模块提供七类回调的登记与调用入口，另提供经 modal_hooks 派发的确认提问入口 emit_confirm。
-七类回调用于输出数值变化与图片，
+本模块提供八类回调的登记与调用入口，另提供经 modal_hooks 派发的确认提问入口 emit_confirm。
+八类回调用于输出数值变化、图片与带外诊断通知，
 以及清理按钮、切换面板、查询隐奸中显示非H指令开关、调用文本AI处理与主角寻路首段选定。
 本模块不直接导入界面、Tk 或输入输出模块。
-未登记回调时，emit_delta、emit_image、clear_buttons、switch_panel 与 choose_route_leg 不执行操作。
-未登记回调时，hidden_sex_show_non_h 返回 False。
-未登记回调时，apply_text_ai 原样返回包含传入富文本片段的单元素元组。
+未登记回调时，emit_delta、emit_image、emit_diagnostic、clear_buttons、switch_panel 与 choose_route_leg 不执行操作。
+未登记回调时，hidden_sex_show_non_h 返回 False，apply_text_ai 返回 (original,)。
 未在 modal_hooks 登记选择处理函数时，emit_confirm 抛出 RuntimeError。
 """
 
@@ -17,6 +16,7 @@ from typing import Protocol, Unpack
 from Script.Core import get_text
 from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
 from Script.Protocol.delta_events import DeltaEntry
+from Script.Protocol.diagnostic_events import DiagnosticLevel
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.narrative_events import EventFacts
 from Script.Protocol.narrative_payloads import Piece, RichText
@@ -51,6 +51,31 @@ class TextAi(Protocol):
         """
 
 
+class DiagnosticEmitter(Protocol):
+    """带外诊断通知回调的函数签名协议。"""
+
+    def __call__(
+        self,
+        level: DiagnosticLevel,
+        summary: str,
+        *,
+        detail: str = "",
+        source: str = "",
+        count: int = 1,
+    ) -> None:
+        """
+        向带外诊断通道发送一条诊断通知。
+        Keyword arguments:
+        level -- DiagnosticLevel，诊断级别
+        summary -- str，非空诊断摘要
+        detail -- str，可选附加详情，默认为空
+        source -- str，可选来源标识，默认为空
+        count -- int，非负诊断计数，默认为 1
+        Return arguments:
+        None -- 无返回值
+        """
+
+
 type PanelSwitch = Callable[[int], None]
 """ 面板切换回调函数类型，接收目标面板编号。 """
 _deltas: list[Delta] = []
@@ -59,6 +84,8 @@ type Image = Callable[[str], None]
 """ 图片绘制回调函数类型，接收图片名。 """
 _images: list[Image] = []
 """ 按登记顺序保存的图片绘制回调列表。 """
+_diagnostics: list[DiagnosticEmitter] = []
+""" 按登记顺序保存的带外诊断通知回调列表。 """
 type ButtonClear = Callable[[], None]
 """ 按钮清理回调函数类型，不接收参数且无返回值。 """
 _button_clears: list[ButtonClear] = []
@@ -303,3 +330,38 @@ def choose_route_leg(
     """
     for fn in _route_legs:
         fn(behavior_id, minutes, state, fields, args)
+
+
+def on_diagnostic(fn: DiagnosticEmitter) -> DiagnosticEmitter:
+    """
+    登记一个带外诊断通知回调，可作为装饰器使用。
+    Keyword arguments:
+    fn -- DiagnosticEmitter，要登记的诊断通知回调函数
+    Return arguments:
+    DiagnosticEmitter -- 原样返回传入的 fn
+    """
+    _diagnostics.append(fn)
+    return fn
+
+
+def emit_diagnostic(
+    level: DiagnosticLevel,
+    summary: str,
+    *,
+    detail: str = "",
+    source: str = "",
+    count: int = 1,
+) -> None:
+    """
+    按当前快照顺序调用已登记的带外诊断通知回调，未登记时不执行操作。
+    Keyword arguments:
+    level -- DiagnosticLevel，诊断级别
+    summary -- str，非空诊断摘要
+    detail -- str，可选附加详情，默认为空
+    source -- str，可选来源标识，默认为空
+    count -- int，非负诊断计数，默认为 1
+    Return arguments:
+    None -- 无返回值
+    """
+    for fn in tuple(_diagnostics):
+        fn(level, summary, detail=detail, source=source, count=count)
