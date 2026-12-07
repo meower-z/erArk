@@ -39,29 +39,3 @@ def dijkstra(
         path_data.path_times = [0, *reversed(sp.edge_weights)]
         paths_data[node_id] = path_data
     return paths_data
-
-
-def get_path_and_times(
-    previous_nodes: dict[str, str | None],
-    graph: dict[str, dict[str, int]],
-    vertex: str,
-) -> tuple[list[str], list[int]]:
-    """
-    根据前驱节点字典构建到指定节点的路径和时间列表。
-    Keyword arguments:
-    previous_nodes -- 存储每个节点的前一个节点的字典。
-    graph -- 表示加权图的字典。
-    vertex -- 目标节点。
-    Return arguments:
-    Tuple[List[str], List[str]]从起始节点到目标节点的路径和时间列表。
-    """
-    path: list[str] = []
-    path_times = [0]
-    current: str | None = vertex
-    while current is not None:
-        path.append(current)
-        previous = previous_nodes[current]
-        if previous is not None:
-            path_times.append(graph[previous][current])
-        current = previous
-    return path[::-1], path_times
