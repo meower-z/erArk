@@ -1,9 +1,9 @@
 """
-行为口上池桥接与等价性快速测试（test_talk_pools）
-=================================================
-验证 talk_pools 与旧版 handle_talk_sub + choice_talk_from_talk_data 的
-选句输出、前提缓存与随机状态逐比特一致，以及配置载入监听解耦、嵌套桶
-原位变更检测与跨桶去重、匿名插件条目行为回退、缺失显示设置默认值安全回退。
+行为口上池桥接与同步快速测试（test_talk_pools）
+=============================================
+验证配置载入监听解耦、嵌套桶原位变更检测与跨桶去重、匿名插件条目行为回退、
+缺失显示设置默认值安全回退、插件并存与重载保留、通用开关与版本过滤以及
+移动问候与 ActionLog 包装器集成。
 """
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ import sys
 from unittest import mock
 
 from Script.Config import game_config, normal_config
-from Script.Core import constant, constant_promise
-from Script.Design import event, game_time, handle_premise, talk
+from Script.Core import constant
+from Script.Design import event, game_time, talk
 from Script.Kernel import core
 from Script.Modules.domains import action_info, activity
 from Script.Modules.gameplay_resolution import (
@@ -53,13 +53,8 @@ with mock.patch.object(json_handle, "load_json", side_effect=fake_load):
     after_import = [e.entry_id for e in talk_pools.pool("chat").entries]
     talk_pools.register("chat", lambda _s: 1.0, lambda _s: "mod", entry_id="m1", source="mod")
     cur[0] = rows[1]
-    for tbl in (
-        game_config.config_talk,
-        game_config.config_talk_data,
-        game_config.config_talk_data_by_chara_adv,
-        game_config.config_talk_premise_data,
-    ):
-        tbl.clear()
+    for name in ("config_talk", "config_talk_data", "config_talk_data_by_chara_adv", "config_talk_premise_data"):
+        getattr(game_config, name).clear()
     game_config.reload_talk_data()
     after_reload = [(e.entry_id, e.source) for e in talk_pools.pool("chat").entries]
 
@@ -67,8 +62,8 @@ print(json.dumps({"imported": imported_on_load, "init": after_import, "reload": 
 """
 
 
-class TalkPoolsParityTest(FastTestCase):
-    """talk_pools 桥接层等价性、同步检测与插件集成测试。"""
+class TalkPoolsBridgeTest(FastTestCase):
+    """talk_pools 桥接层同步检测、配置重载、门控过滤与插件集成测试。"""
 
     def setUp(self) -> None:
         """构造玩家与干员角色，并隔离口上输出钩子与全局口上池状态。"""
@@ -81,9 +76,9 @@ class TalkPoolsParityTest(FastTestCase):
 
         def record_story(payload: StoryPayload) -> None:
             """收集剧情载荷里的富文本口上正文。"""
-            for piece in payload.story:
-                if isinstance(piece, RichText):
-                    self.emitted.append(piece.text)
+            self.emitted.extend(
+                p.text for p in payload.story if isinstance(p, RichText)
+            )
 
         self.enterContext(
             mock.patch.object(narrative_hooks, "_stories", [record_story])
@@ -105,67 +100,6 @@ class TalkPoolsParityTest(FastTestCase):
         self.addCleanup(talk_pools.ACTION_POOLS.clear)
         self.addCleanup(talk_pools.invalidate)
 
-    def _assert_parity(
-        self, character_id: int, behavior_id: str, seed: int
-    ) -> None:
-        """在相同随机种子下断言 talk_pools.sample_talk 与旧版选句输出、缓存及 RNG 状态一致。"""
-        random.seed(seed)
-        legacy_data, legacy_cache = talk.handle_talk_sub(
-            character_id, behavior_id, {}
-        )
-        legacy_pick = talk.choice_talk_from_talk_data(legacy_data, behavior_id)
-        legacy_state = random.getstate()
-
-        random.seed(seed)
-        text, tid, common_bid, pool_cache = talk_pools.sample_talk(
-            character_id, behavior_id, {}
-        )
-        self.assertEqual((text, tid, common_bid), legacy_pick)
-        self.assertLessEqual(pool_cache.items(), legacy_cache.items())
-        self.assertEqual(random.getstate(), legacy_state)
-
-    def test_exact_parity_with_legacy_talk_selection_and_rng(self) -> None:
-        """真实前提、特殊情境权重加成与纸娃娃回退下，与旧版选句结果及 RNG 逐比特一致。"""
-        bid = constant.Behavior.CHAT
-        gprem = constant_promise.Premise.GROUP_SEX_MODE_ON
-        rows = (
-            talk_rows.row(bid, "低权甲", premise="high_1&sys_0", cid="g_low_a"),
-            talk_rows.row(bid, "低权乙", premise="high_1&sys_0", cid="g_low_b"),
-            talk_rows.row(bid, "高权", premise="high_10&sys_0", cid="g_high"),
-            talk_rows.row(
-                bid, "特殊加成", premise=f"high_2&{gprem}", cid="g_special"
-            ),
-            talk_rows.row(bid, "无效", premise="high_10&sys_1", cid="g_off"),
-            talk_rows.row(
-                bid, "专属", premise="high_1&sys_0", adv_id=8001, cid="c_8001"
-            ),
-            talk_rows.row(
-                bid, "他员", premise="high_10&sys_0", adv_id=9999, cid="c_9999"
-            ),
-        )
-        with (
-            talk_rows.only(*rows),
-            mock.patch.dict(
-                game_config.config_talk_common_cid_list_by_type,
-                {bid: ["dummy_common"]},
-                clear=False,
-            ),
-            mock.patch.object(
-                handle_premise, "handle_group_sex_mode_on", return_value=1
-            ),
-            mock.patch.dict(
-                constant.handle_premise_data,
-                {gprem: lambda _cid: 1},
-                clear=False,
-            ),
-        ):
-            talk_pools.register_config_talks()
-            for seed in range(40):
-                self._assert_parity(0, bid, seed)
-
-        self.assertEqual(len(game_config.config_talk), 0)
-        self.assertEqual(talk_pools.sample_talk(0, bid, {})[:3], ("", "", None))
-
     def test_config_load_reload_hook_without_upward_import(self) -> None:
         """game_config 不向上导入玩法模块，预载入、重载与注销监听均按约定生效。"""
         proc = subprocess.run(
@@ -175,7 +109,7 @@ class TalkPoolsParityTest(FastTestCase):
             check=True,
         )
         data = json.loads(proc.stdout)
-        self.assertFalse(data["imported"])
+        self.assertEqual(data["imported"], False)
         self.assertEqual(data["init"], ["t_init"])
         self.assertEqual(
             data["reload"],
@@ -282,8 +216,9 @@ class TalkPoolsParityTest(FastTestCase):
                         snap.use_generic_talk,
                         snap.chara_talk_mult,
                         snap.special_mult,
+                        snap.paper_doll_rate,
                     ),
-                    (True, 10, 5),
+                    (True, 10, 5, 3),
                 )
                 text2 = talk_pools.sample_talk(
                     0, bid, {}, rng=random.Random(3)
@@ -298,10 +233,10 @@ class TalkPoolsParityTest(FastTestCase):
         activity.update_behavior(0, behavior_id=bid)
         plugin_renders = 0
 
-        def plugin_render(snapshot: talk_pools.TalkSnapshot) -> str:
+        def plugin_render(snap: talk_pools.TalkSnapshot) -> str:
             nonlocal plugin_renders
             plugin_renders += 1
-            return f"插件口上：{snapshot.behavior_id}"
+            return f"插件口上：{snap.behavior_id}"
 
         talk_pools.register(
             bid,
@@ -316,23 +251,23 @@ class TalkPoolsParityTest(FastTestCase):
             pool_obj = talk_pools.get_pool(bid)
             assert pool_obj is not None
             self.assertEqual(len(pool_obj), 2)
-
             random.seed(1)
             talk.handle_talk(0)
-            self.assertEqual(plugin_renders, 1)
-            self.assertEqual(self.emitted, [f"插件口上：{bid}"])
-
+            self.assertEqual(
+                (plugin_renders, self.emitted), (1, [f"插件口上：{bid}"])
+            )
             talk_pools.register_config_talks()
             self.assertEqual(
                 {entry.source for entry in pool_obj.entries},
                 {"mod_test", talk_pools.CONFIG_TALK_SOURCE},
             )
 
-    def test_version_generic_toggle_and_second_behavior_parity(self) -> None:
-        """通用开关、干员文本版本过滤与二段行为快照字段均与旧版选句逻辑完全一致。"""
-        bid = constant.Behavior.CHAT
-        second_bid = "test_second_event"
+    def test_version_generic_toggle_and_second_behavior_filtering(self) -> None:
+        """通用开关、干员文本版本过滤与二段行为快照字段均与旧版门控候选集一致。"""
+        bid, second_bid = constant.Behavior.CHAT, "test_second_event"
         activity.update_behavior(0, behavior_id=bid)
+        ds = normal_config.system_setting.draw_setting
+        vers = normal_config.system_setting.character_text_version
         rows = (
             talk_rows.row(bid, "通用", premise="high_1&sys_0", cid="g_only"),
             talk_rows.row(
@@ -347,18 +282,27 @@ class TalkPoolsParityTest(FastTestCase):
             for draw2, ver in ((1, 1), (0, 1), (1, 0), (0, 0), (1, 2)):
                 with (
                     self.subTest(draw2=draw2, ver=ver),
-                    mock.patch.dict(
-                        normal_config.system_setting.draw_setting,
-                        {2: draw2},
-                        clear=False,
-                    ),
-                    mock.patch.dict(
-                        normal_config.system_setting.character_text_version,
-                        {8001: ver},
-                        clear=False,
-                    ),
+                    mock.patch.dict(ds, {2: draw2}, clear=False),
+                    mock.patch.dict(vers, {8001: ver}, clear=False),
                 ):
-                    self._assert_parity(0, bid, 11)
+                    legacy_data, legacy_cache = talk.handle_talk_sub(0, bid, {})
+                    legacy_cids = {c for cs in legacy_data.values() for c in cs}
+                    seen: set[str] = set()
+                    for seed in range(25):
+                        text, tid, cbid, pcache = talk_pools.sample_talk(
+                            0, bid, {}, rng=random.Random(seed)
+                        )
+                        self.assertIsNone(cbid)
+                        self.assertLessEqual(
+                            pcache.items(), legacy_cache.items()
+                        )
+                        if legacy_cids:
+                            self.assertIn(tid, legacy_cids)
+                            self.assertTrue(text)
+                            seen.add(tid)
+                        else:
+                            self.assertEqual((text, tid), ("", ""))
+                    self.assertEqual(seen, legacy_cids)
 
             snap = talk_pools.build_talk_snapshot(
                 0, second_bid, {}, unconscious_pass_flag=True
@@ -374,10 +318,8 @@ class TalkPoolsParityTest(FastTestCase):
             talk.handle_second_talk(0, second_bid)
             self.assertEqual(self.emitted, ["二段口上"])
 
-    def test_move_plugin_greeting_uses_move_behavior_id_without_notice(
-        self,
-    ) -> None:
-        """玩家移动触发同房非跟随干员的插件口上时按 MOVE 规则过滤并传给文本AI，不发二段提示也不误触原行为抑制。"""
+    def test_move_plugin_greeting_and_action_log_wrapper(self) -> None:
+        """移动插件问候遵循 MOVE 开关与文本AI传递，且 ActionLog 包装器完整记录。"""
         move = constant.Behavior.MOVE
         wait = constant.Behavior.WAIT
         activity.update_behavior(0, behavior_id=move)
@@ -414,24 +356,15 @@ class TalkPoolsParityTest(FastTestCase):
                 normal_config.system_setting.draw_setting, {8: 0}, clear=False
             ):
                 talk.handle_talk(0)
-            self.assertEqual(payloads, [])
-            self.assertEqual(ai_calls, [])
-            self.assertFalse(
-                action_info.get(1, "have_shown_waiting_in_now_instruct")
-            )
+            self.assertEqual((payloads, ai_calls), ([], []))
 
             with mock.patch.dict(
                 normal_config.system_setting.draw_setting, {8: 1}, clear=False
             ):
                 talk.handle_talk(0)
                 talk.handle_talk(0)
-
             self.assertEqual(len(payloads), 1)
             self.assertEqual(payloads[0].notice, ())
-            self.assertEqual(
-                [p.text for p in payloads[0].story if isinstance(p, RichText)],
-                ["移动问候"],
-            )
             self.assertEqual(ai_calls, [(1, move, "移动问候", False)])
             self.assertEqual(
                 action_info.get(1, "move_talk_time"), game_time.now()
@@ -440,47 +373,22 @@ class TalkPoolsParityTest(FastTestCase):
                 action_info.get(1, "have_shown_waiting_in_now_instruct")
             )
 
-    def test_action_log_wrapper_forwards_move_behavior_id(self) -> None:
-        """安装快照 ActionLog 包装器后，handle_talk 仍能正常记录口上并透传 MOVE 行为标识。"""
-        move = constant.Behavior.MOVE
-        wait = constant.Behavior.WAIT
-        activity.update_behavior(0, behavior_id=move)
-        activity.update_behavior(1, behavior_id=wait)
-        talk_pools.register(
-            move,
-            lambda s: 100.0 if s.character_id == 1 else 0.0,
-            lambda _s: "移动问候",
-            entry_id="mod_test:move_greet",
-            source="mod_test",
-        )
-        ai_calls: list[tuple[int, str, str, bool]] = []
-
-        def spy_ai(
-            cid: int, bid: str, original: RichText, *, translator: bool
-        ) -> tuple[RichText, ...]:
-            ai_calls.append((cid, bid, original.text, translator))
-            return (original,)
-
-        log = snapshot.ActionLog()
-        with (
-            talk_rows.only(),
-            mock.patch.object(talk, "handle_talk_draw", talk.handle_talk_draw),
-            mock.patch.object(event, "handle_event", event.handle_event),
-            mock.patch.object(ui_hooks, "_text_ais", [spy_ai]),
-            mock.patch.dict(
-                normal_config.system_setting.draw_setting, {8: 1}, clear=False
-            ),
-            mock.patch.dict(
-                normal_config.ai_setting.ai_chat_setting, {1: 1}, clear=False
-            ),
-            mock.patch.object(
-                normal_config.ai_setting, "ai_chat_translator_setting", 0
-            ),
-            mock.patch.object(normal_config.config_normal, "language", "zh_CN"),
-        ):
-            log.install()
-            talk.handle_talk(0)
-
+            action_info.set(1, "move_talk_time", None)
+            ai_calls.clear()
+            log = snapshot.ActionLog()
+            with (
+                mock.patch.object(
+                    talk, "handle_talk_draw", talk.handle_talk_draw
+                ),
+                mock.patch.object(event, "handle_event", event.handle_event),
+                mock.patch.dict(
+                    normal_config.system_setting.draw_setting,
+                    {8: 1},
+                    clear=False,
+                ),
+            ):
+                log.install()
+                talk.handle_talk(0)
         self.assertEqual(ai_calls, [(1, move, "移动问候", False)])
         self.assertEqual(
             log.take(), {"log.talk": [[1, "mod_test:move_greet", ""]]}

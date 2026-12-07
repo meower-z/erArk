@@ -1,13 +1,14 @@
 """
 配置口上行门控拆解与桶指纹辅助（talk_pool_decompose）
 ===================================================
-将配置口上行拆解为声明式门控与常权或驻留共享权重函数，
-并提供用于检测嵌套桶原位改动的 O(buckets) 轻量指纹。
+将配置口上行拆解为声明式门控、纯叶基础权重、优先级分层与语义标签，
+提供纸娃娃条目登记、全局标签倍率注册及 O(buckets) 嵌套桶指纹。
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from functools import cache
 from typing import Protocol
 
@@ -16,10 +17,32 @@ from Script.Modules.gameplay_resolution import talk_special_bonus
 from Script.Modules.gameplay_resolution.dialogue_pool import (
     AttrContains,
     AttrEq,
+    DialoguePool,
+    DialogueRegistry,
     Gate,
     Pred,
+    PriorityLayer,
+    RenderFn,
+    TagWeightFn,
     WeightFn,
 )
+
+CONFIG_TALK_SOURCE = "config_talk"
+PAPER_DOLL_SOURCE = "paper_doll"
+EXCLUSIVE_TAG = "exclusive"
+PAPER_DOLL_TAG = "paper_doll"
+SPECIAL_TALK_TAGS: tuple[str, ...] = (
+    "special:time_stop",
+    "special:daughter",
+    "special:love_hotel",
+    "special:bathroom",
+    "special:npc_active_h",
+    "special:hidden_sex",
+    "special:exhibitionism",
+    "special:group_sex",
+    "special:imprisonment",
+)
+INTERCEPT_WEIGHT_THRESHOLD = 999
 
 _KNOWN_HIGH_WEIGHTS: dict[str, int] = {
     "high_1": 1,
@@ -35,10 +58,14 @@ SPECIAL_GROUP_BITS: dict[frozenset[str], int] = {
 
 
 class TalkWeightSnapshot(Protocol):
-    """配置口上权重函数所需的只读快照协议。"""
+    """配置口上动态基础权重函数所需的只读快照协议。"""
 
     @property
     def premise_cache(self) -> dict[str, float]: ...
+
+
+class TalkTagSnapshot(Protocol):
+    """全局口上标签倍率函数所需的只读快照协议。"""
 
     @property
     def chara_talk_mult(self) -> float: ...
@@ -46,30 +73,82 @@ class TalkWeightSnapshot(Protocol):
     @property
     def special_mult(self) -> float: ...
 
+    @property
+    def paper_doll_rate(self) -> int: ...
+
     def active_special_mask(self) -> int: ...
 
 
-def _apply_multipliers(
-    snapshot: TalkWeightSnapshot, w: float, is_chara: bool, special_mask: int
-) -> float:
-    """按专属倍率与生效特殊加成组掩码累乘配置口上权重。"""
-    if is_chara:
-        w *= snapshot.chara_talk_mult
-    if special_mask and w:
-        hits = (snapshot.active_special_mask() & special_mask).bit_count()
-        if hits:
-            mult = snapshot.special_mult
-            for _ in range(hits):
-                w *= mult
-    return w
+@dataclass(frozen=True, slots=True)
+class DecomposedTalk:
+    """配置口上行拆解结果：声明式门控、纯叶基础权重、优先级分层与语义标签。"""
+
+    gates: tuple[Gate, ...]
+    weight: WeightFn[TalkWeightSnapshot] | float
+    layer: PriorityLayer
+    tags: frozenset[str]
 
 
-@cache
-def _intern_talk_weight(
-    base_weight: float, is_chara: bool, special_mask: int
-) -> WeightFn[TalkWeightSnapshot]:
-    """按参数驻留共享的配置口上动态权重闭包，复用同一对象身份以合并等权子组。"""
-    return lambda s: _apply_multipliers(s, base_weight, is_chara, special_mask)
+def paper_doll_tag_weight(rate: int) -> float:
+    """将 0~10 的纸娃娃地文出现档位换算为多标签桶的目标权重倍率。"""
+    if rate <= 0:
+        return 0.0
+    if rate >= 10:
+        return 1000.0
+    return rate / (10.0 - rate)
+
+
+def _make_special_tag_fn[S: TalkTagSnapshot](bit: int) -> TagWeightFn[S]:
+    """构造按 9 位特殊情境掩码判定激活态的标签权重函数。"""
+    return lambda s: (
+        float(s.special_mult) if (s.active_special_mask() & bit) else None
+    )
+
+
+def register_talk_tags[S: TalkTagSnapshot, R](
+    registry: DialogueRegistry[S, R],
+) -> None:
+    """向口上池注册表登记专属、纸娃娃与九类特殊情境标签权重函数。"""
+    registry.register_tag(EXCLUSIVE_TAG, lambda s: float(s.chara_talk_mult))
+    registry.register_tag(
+        PAPER_DOLL_TAG, lambda s: paper_doll_tag_weight(s.paper_doll_rate)
+    )
+    for idx, tag_name in enumerate(SPECIAL_TALK_TAGS):
+        registry.register_tag(tag_name, _make_special_tag_fn(1 << idx))
+
+
+def static_render[S](text: str) -> RenderFn[S, str]:
+    """构造仅在条目中选时返回固定口上文本的纯渲染闭包。"""
+    return lambda _snapshot: text
+
+
+def register_paper_doll_entries[S](
+    action_pool: DialoguePool[S, str], behavior_id: str
+) -> None:
+    """在指定行为池中刷新纸娃娃地文的常态层与回退层条目。"""
+    action_pool.unregister_source(PAPER_DOLL_SOURCE)
+    render: RenderFn[S, str] = static_render("{" + behavior_id + "}")
+    gates = (AttrEq("use_generic_talk", True),)
+    action_pool.register(
+        1.0,
+        render,
+        entry_id="",
+        source=PAPER_DOLL_SOURCE,
+        gates=gates,
+        layer=PriorityLayer.NORMAL,
+        tags=(PAPER_DOLL_TAG,),
+        full_saturation=True,
+    )
+    action_pool.register(
+        1.0,
+        render,
+        entry_id="",
+        source=PAPER_DOLL_SOURCE,
+        gates=gates,
+        layer=PriorityLayer.FALLBACK,
+        tags=(),
+        full_saturation=True,
+    )
 
 
 @cache
@@ -77,21 +156,15 @@ def _intern_dynamic_high_weight(
     base_weight: int,
     fixed_weight: int,
     dynamic_highs: tuple[str, ...],
-    is_chara: bool,
-    special_mask: int,
 ) -> WeightFn[TalkWeightSnapshot]:
-    """按参数驻留含未内置 high_* 前提的共享动态权重闭包。"""
+    """按参数驻留含未内置 high_* 前提的共享动态纯叶权重闭包。"""
 
     def _weight(snapshot: TalkWeightSnapshot) -> float:
         cache_map = snapshot.premise_cache
         w: float = base_weight + sum(cache_map[name] for name in dynamic_highs)
         if w > 0 and fixed_weight > 0:
             w = float(fixed_weight)
-        return (
-            0.0
-            if w <= 0
-            else _apply_multipliers(snapshot, w, is_chara, special_mask)
-        )
+        return 0.0 if w <= 0 else float(w)
 
     return _weight
 
@@ -108,8 +181,8 @@ def _deferred_bad_fixed_weight(raw_value: str) -> WeightFn[TalkWeightSnapshot]:
 
 def decompose_config_talk(
     adv_id: int, ver_key: int, premises: frozenset[str]
-) -> tuple[list[Gate], WeightFn[TalkWeightSnapshot] | float]:
-    """将配置口上行拆解为声明式门控列表与常权或驻留共享权重函数。"""
+) -> DecomposedTalk:
+    """将配置口上行拆解为声明式门控、纯叶权重、优先级分层与语义标签集合。"""
     is_generic = adv_id == 0 and ver_key == 1
     gates: list[Gate] = [
         (
@@ -150,25 +223,66 @@ def decompose_config_talk(
             gates.append(Pred(p))
             base += 1
 
-    if bad_fixed is not None:
-        return gates, _deferred_bad_fixed_weight(bad_fixed)
-
-    smask = sum(
-        1 << idx
-        for idx, group in enumerate(talk_special_bonus.SPECIAL_TALK_GROUPS)
-        if not group.isdisjoint(premises)
+    tag_list: list[str] = []
+    if not is_generic:
+        tag_list.append(EXCLUSIVE_TAG)
+    for tag_name, group in zip(
+        SPECIAL_TALK_TAGS, talk_special_bonus.SPECIAL_TALK_GROUPS, strict=True
+    ):
+        if not group.isdisjoint(premises):
+            tag_list.append(tag_name)
+    tags = frozenset(tag_list)
+    layer = (
+        PriorityLayer.INTERCEPT
+        if "high_999" in premises or fixed >= INTERCEPT_WEIGHT_THRESHOLD
+        else PriorityLayer.NORMAL
     )
-    is_chara = not is_generic
+
+    if bad_fixed is not None:
+        return DecomposedTalk(
+            tuple(gates), _deferred_bad_fixed_weight(bad_fixed), layer, tags
+        )
     if dyn:
-        return gates, _intern_dynamic_high_weight(
-            base, fixed, tuple(dyn), is_chara, smask
+        return DecomposedTalk(
+            tuple(gates),
+            _intern_dynamic_high_weight(base, fixed, tuple(dyn)),
+            layer,
+            tags,
         )
     eff = fixed if base > 0 and fixed > 0 else base
-    if eff <= 0:
-        return gates, 0.0
-    if not is_chara and smask == 0:
-        return gates, float(eff)
-    return gates, _intern_talk_weight(float(eff), is_chara, smask)
+    return DecomposedTalk(
+        tuple(gates), float(eff) if eff > 0 else 0.0, layer, tags
+    )
+
+
+def iter_decomposed_behavior_talks(
+    adv_map: Mapping[int, Mapping[int, Sequence[str]]],
+) -> Iterator[tuple[str, str, DecomposedTalk]]:
+    """按通用与各角色版本顺序去重迭代并拆解单个行为的全部配置口上行。"""
+    config_talk = game_config.config_talk
+    premise_table = game_config.config_talk_premise_data
+    seen: set[str] = set()
+
+    def _yield_bucket(
+        ver_key: int, cid_list: Sequence[str]
+    ) -> Iterator[tuple[str, str, DecomposedTalk]]:
+        for cid in cid_list:
+            if cid in seen:
+                continue
+            seen.add(cid)
+            talk_cfg = config_talk[cid]
+            dec = decompose_config_talk(
+                int(talk_cfg.adv_id), ver_key, frozenset(premise_table[cid])
+            )
+            yield cid, talk_cfg.context, dec
+
+    if generic_list := adv_map.get(0, {}).get(1):
+        yield from _yield_bucket(1, generic_list)
+    for adv_key, version_map in adv_map.items():
+        if adv_key:
+            for ver_key, cid_list in version_map.items():
+                if ver_key > 0 and cid_list:
+                    yield from _yield_bucket(int(ver_key), cid_list)
 
 
 def behavior_fingerprint(
