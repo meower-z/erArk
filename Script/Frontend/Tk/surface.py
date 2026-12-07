@@ -2,9 +2,11 @@
 
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
+from typing import Literal
 
 from Script.Frontend.Tk import image_cache
 from Script.Frontend.Tk.render import Renderer
+from Script.Frontend.Tk.spans import parse_index
 from Script.Frontend.Tk.window import PANEL_START, UNREAD, Window
 from Script.Protocol import (
     BarOp,
@@ -19,6 +21,10 @@ from Script.Protocol import (
 )
 
 _BODY_END = "unread_body"
+_SPACER_START = "spacer_start"
+_SPACER_END = "spacer_end"
+
+type SlotState = Literal["idle", "panel", "spacer"]
 
 
 class TextSurface:
@@ -47,7 +53,7 @@ class TextSurface:
         self._shown: tuple[int | None, bool] | None = (None, False)
         self._has_visible = False
         self._body_dirty = False
-        self._panel_open = False
+        self._slot: SlotState = "idle"
         self._text.mark_set(UNREAD, "end-1c")
         self._text.mark_gravity(UNREAD, "left")
 
@@ -195,7 +201,7 @@ class TextSurface:
 
     def draw_panel(self, ops: Sequence[RenderOp], *, replace: bool) -> None:
         """
-        将面板操作批量写入文本框尾部的活跃面板槽位，replace 为真时先覆写已有活跃面板。
+        将面板操作批量写入文本框尾部的活跃面板槽位，同帧收起未收起的叙事隔断空白，replace 为真时先覆写已有活跃面板。
 
         参数：
         ops (Sequence[RenderOp]) -- 要绘制的面板协议渲染操作序列
@@ -203,38 +209,76 @@ class TextSurface:
 
         返回值类型：None
         """
-        if replace and self._panel_open:
+        if self._slot == "spacer":
+            self._collapse_spacer()
+        if replace and self._slot == "panel":
             self._renderer.clear_range(PANEL_START, "end-1c")
-            self._panel_open = False
-        if not self._panel_open:
+            self._slot = "idle"
+        if self._slot == "idle":
             self._text.mark_set(PANEL_START, "end-1c")
             self._text.mark_gravity(PANEL_START, "left")
-            self._panel_open = True
+            self._slot = "panel"
         self._renderer.render_batch(ops)
         self._shown = None
 
     def dismiss_panel(self) -> None:
         """
-        清除文本框尾部的活跃面板槽位及其按钮绑定，并将未读标记重置至历史末尾。
+        清除文本框尾部的活跃面板槽位及其按钮绑定，前方有历史时插入视口等高空白隔断，并将未读标记重置至末尾。
 
         参数：无
 
         返回值类型：None
         """
-        if not self._panel_open:
+        if self._slot != "panel":
             return
         self._renderer.clear_range(PANEL_START, "end-1c")
         self._text.mark_unset(PANEL_START)
-        self._panel_open = False
+        self._slot = "idle"
+        self._open_spacer()
         self._text.mark_set(UNREAD, "end-1c")
         self._has_visible = False
         self._body_dirty = False
         self._shown = None
 
+    def _open_spacer(self) -> None:
+        text = self._text
+        end_idx = text.index("end-1c")
+        if end_idx == "1.0":
+            return
+        if parse_index(end_idx)[1] > 0:
+            text.insert("end", "\n", ("standard",))
+        text.mark_set(_SPACER_START, "end-1c")
+        text.mark_gravity(_SPACER_START, "left")
+        text.insert("end", "\n", ("standard",))
+        height = self.height()
+        if height is not None:
+            line_px = self._window.pixels(_SPACER_START, "end-1c")
+            if line_px > 0:
+                extra = -(-height // line_px) - 1
+                if extra > 0:
+                    text.insert("end", "\n" * extra, ("standard",))
+        text.mark_set(_SPACER_END, "end-1c")
+        text.mark_gravity(_SPACER_END, "left")
+        self._slot = "spacer"
+
+    def _collapse_spacer(self) -> None:
+        text = self._text
+        start_line, _ = parse_index(text.index(_SPACER_START))
+        end_line, _ = parse_index(text.index(_SPACER_END))
+        has_history = start_line > 1
+        has_narrative = text.compare(_SPACER_END, "<", "end-1c")
+        keep = 1 if has_history and has_narrative else 0
+        delete_start = start_line + keep
+        if delete_start < end_line:
+            self._renderer.clear_range(f"{delete_start}.0", f"{end_line}.0")
+        text.mark_unset(_SPACER_START)
+        text.mark_unset(_SPACER_END)
+        self._slot = "idle"
+
     def clear(self, target: ClearTarget) -> None:
         """
         按清除目标清空屏幕、命令按钮或输入框。
-        清屏时会清空展示缓存、关闭活跃面板槽位、将未读标记重置到 `"1.0"` 并将视口切回 `"follow"`。
+        清屏时会清空展示缓存、关闭活跃面板或隔断空白、将未读标记重置到 `"1.0"` 并将视口切回 `"follow"`。
 
         参数：
         target (ClearTarget) -- 清除目标，可为 "screen"、"buttons" 或 "input"
@@ -246,9 +290,12 @@ class TextSurface:
                 self._shown = None
                 self._has_visible = False
                 self._body_dirty = False
-                if self._panel_open:
+                if self._slot == "panel":
                     self._text.mark_unset(PANEL_START)
-                    self._panel_open = False
+                elif self._slot == "spacer":
+                    self._text.mark_unset(_SPACER_START)
+                    self._text.mark_unset(_SPACER_END)
+                self._slot = "idle"
                 self._renderer.clear_screen()
                 self._text.mark_set(UNREAD, "1.0")
                 self._window.set_view("follow")
