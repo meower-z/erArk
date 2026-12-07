@@ -34,6 +34,7 @@ line = draw.LineDraw("=", width)
 @handle_panel.add_panel(constant.Panel.CREATOR_CHARACTER)
 def creator_character_panel() -> None:
     """创建角色面板。建角色写的 GameState 数据记在以当前状态为底的缓冲区里，换成效果后交给 kernel_state.new_game"""
+    from Script.Modules import load_order, plugins
     from Script.System.Medical_System import medical_service
 
     # 时钟回到开局：建角色时读到的游戏时间都是开局时刻
@@ -59,8 +60,9 @@ def creator_character_panel() -> None:
             identity.put(identity.Identity(0))
             abilities.clear(0)
             chara_key.reset(0)
-        view.now_panel_id = constant.Panel.IN_SCENE
         effects = buffer.effects()
+    plugins.SESSION.enter_session(load_order.LOAD_ORDER)
+    view.now_panel_id = constant.Panel.IN_SCENE
     kernel_state.new_game(clock, effects)
 
 

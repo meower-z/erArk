@@ -7,21 +7,30 @@ from Script.UI.Moudle import view
 
 def start_frame() -> None:
     """
-    游戏主流程：加载内核的模块一次，然后不在游戏里时显示当前面板，在游戏里时推进内核一步。
-    玩家的选择在内核的一步里跑主面板（tk_ui 的 player_hook）；回到标题时它抛出 LeftGame，在这里接住
+    游戏主流程：空闲菜单态加载基础插件，进入对局前按当前选择挂载可选插件，
+    离开对局回到标题或退出主流程时退回基础插件集合并触发可选插件卸载钩子
     """
     from Script.Kernel import core
-    from Script.Modules import load_order
+    from Script.Modules import load_order, plugins
     from Script.Modules.tk_ui import player_pick
 
-    core.load(load_order.LOAD_ORDER)
-    while True:
-        if view.now_panel_id in player_pick.PRE_GAME_PANELS:
-            py_cmd.clr_cmd()
-            io_init.begin_panel_frame()
-            constant.panel_data[view.now_panel_id]()
-            continue
-        try:
-            core.step()
-        except player_pick.LeftGame:
-            pass
+    plugins.SESSION.leave_session(load_order.LOAD_ORDER)
+    try:
+        while True:
+            if view.now_panel_id in player_pick.PRE_GAME_PANELS:
+                if (
+                    view.now_panel_id == constant.Panel.TITLE
+                    and plugins.SESSION.is_active
+                ):
+                    plugins.SESSION.leave_session(load_order.LOAD_ORDER)
+                py_cmd.clr_cmd()
+                io_init.begin_panel_frame()
+                constant.panel_data[view.now_panel_id]()
+                continue
+            plugins.SESSION.ensure_session_loaded(load_order.LOAD_ORDER)
+            try:
+                core.step()
+            except player_pick.LeftGame:
+                plugins.SESSION.leave_session(load_order.LOAD_ORDER)
+    finally:
+        plugins.SESSION.leave_session(load_order.LOAD_ORDER)
