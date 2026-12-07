@@ -269,6 +269,30 @@ class DialoguePoolSamplerTest(FastTestCase):
         empty_pool: DialoguePool[_Snap, str] = DialoguePool("empty")
         self.assertIsNone(empty_pool.sample_balanced(_Snap(), random.Random(1)))
 
+        p_int_tag: DialoguePool[_Snap, str] = DialoguePool("int_tags")
+        p_int_tag.register_tag("ex", 10.0)
+        p_int_tag.register(
+            1.0,
+            lambda _s: "ex_int",
+            entry_id="ex_int",
+            layer=PriorityLayer.INTERCEPT,
+            tags=("ex",),
+        )
+        for i in range(5):
+            p_int_tag.register(
+                1.0,
+                lambda _s: "gen_int",
+                entry_id=f"g_int_{i}",
+                layer=PriorityLayer.INTERCEPT,
+            )
+        rng = random.Random(708)
+        int_tag_hits = Counter(
+            p_int_tag.sample_balanced(_Snap(), rng) for _ in range(4000)
+        )
+        self.assertAlmostEqual(
+            int_tag_hits["ex_int"] / 4000, 10.0 / 11.0, delta=0.025
+        )
+
     def test_dynamic_tag_semantics_caching_lazy_render_and_registry(
         self,
     ) -> None:

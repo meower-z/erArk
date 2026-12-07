@@ -98,6 +98,24 @@ class TalkPoolsBalancedTest(FastTestCase):
                         )
                         self.assertEqual((text, tid, cbid), ("拦截", cid, None))
 
+        rows_collide = (
+            talk_rows.row(
+                bid,
+                "专属拦截",
+                premise="high_999&sys_0",
+                adv_id=8001,
+                cid="ex9",
+            ),
+            talk_rows.row(bid, "通用拦截", premise="high_999&sys_0", cid="g9"),
+        )
+        with talk_rows.only(*rows_collide):
+            rng = random.Random(12)
+            ex_hits = sum(
+                talk_pools.sample_talk(0, bid, {}, rng=rng)[1] == "ex9"
+                for _ in range(4000)
+            )
+            self.assertAlmostEqual(ex_hits / 4000, 10.0 / 11.0, delta=0.025)
+
     def test_single_exclusive_capped_at_half_and_rich_exclusive_unpenalized(
         self,
     ) -> None:

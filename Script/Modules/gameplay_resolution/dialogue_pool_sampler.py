@@ -233,6 +233,8 @@ def sample_balanced_items[S, R](
     """对候选单元执行标签禁用过滤、最高层截断与最小熵分桶平衡抽样。"""
     if not items:
         return None
+    if max_single_prob <= 0.0:
+        raise ValueError("max_single_prob 必须大于 0")
 
     tag_cache: dict[str, float | None] = {}
     by_layer: dict[int, list[BalancedItem[S, R]]] = {}
@@ -263,8 +265,7 @@ def sample_balanced_items[S, R](
         if not kept:
             continue
 
-        if layer >= PriorityLayer.INTERCEPT:
-            return _pick_from_items([it for it, _, _ in kept], snapshot, rng)
+        layer_cap = 1.0 if layer >= PriorityLayer.INTERCEPT else max_single_prob
 
         bucket_items: dict[frozenset[str], list[BalancedItem[S, R]]] = {}
         bucket_target: dict[frozenset[str], float] = {}
@@ -300,7 +301,7 @@ def sample_balanced_items[S, R](
                 for k in ordered_keys
             ]
             probs = compute_bucket_probabilities(
-                stats, max_single_prob=max_single_prob
+                stats, max_single_prob=layer_cap
             )
             choices = random.choices if rng is None else rng.choices
             chosen_key = choices(ordered_keys, weights=probs, k=1)[0]
