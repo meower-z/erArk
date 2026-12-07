@@ -26,7 +26,7 @@ with working.based_on(core.state()):
         identity.put(identity.Identity(cid, name=name))
     medical_service.init_medical_department_data()
     with medical.editing() as m:
-        m.today, m.hospitalized, m.accumulator, m.surgery_records = {}, {}, {}, []
+        m.today, m.hospitalized, m.opened_milli, m.surgery_records = {}, {}, {}, []
     texts = [dept.recent_reports_text(), dept.overview_cache_text(), dept.pending_text(),
         dept.surgery_text(), dept.surgery_record_text(), mgmt.doctor_text()]
     roster.set_active({1, 2})
@@ -37,10 +37,10 @@ with working.based_on(core.state()):
             need_resources={7: 1.0})}
         m.hospitalized = {2: medical_patient.MedicalPatient(patient_id=2, severity_level=2, state=S.HOSPITALIZED,
             need_surgery=True, need_resources={7: 2.0})}
-        m.accumulator = {7: 0.5}
+        m.opened_milli = {7: 500}
         m.surgery_records = [{"doctor_id": 2, "patient_id": 2, "status": "ok"}]
         m.daily_counters = mc.MedicalDailyCounters.from_mapping({"medicine_consumed": {7: 1.0, 3: 0.0}})
-        m.new_price_ratio = 1.2
+        m.new_price_ratio_percent = 120
     medical_service.append_medical_report({"title": "t", "income": 1})
     facility.set_level(mc.MEDICAL_FACILITY_ID, 3)
     texts += [dept.overview_text(), dept.overview_state_text(), dept.detail_state_text(),
@@ -55,7 +55,7 @@ with working.based_on(core.state()):
     texts += [mgmt.assign_prompt(target), mgmt.assign_doctor(target, 1), mgmt.assign_doctor(target, 5),
         mgmt.adjust_price_ratio(-200), mgmt.reset_price_ratio()]
     with medical.editing() as m:
-        m.new_price_ratio = 0.0
+        m.new_price_ratio_percent = 0
         m.daily_counters = mc.MedicalDailyCounters()
     texts += [mgmt.adjust_price_ratio(5), mgmt.price_text(), dept.finance_text()]
     payload["hours"] = mgmt.estimate_remaining_hours()

@@ -216,16 +216,17 @@ class MapOperandReplayTest(FastTestCase):
         self.assertEqual(v33_doc["version"], upgrade.CURRENT)
         self.assertNotIn("map_paths", v33_doc)
 
+        future_ver = upgrade.CURRENT + 1
         future_steps = {
             **upgrade.STEPS,
-            33: lambda d: {**d, "version": 34},
+            upgrade.CURRENT: lambda d: {**d, "version": future_ver},
         }
         with (
-            mock.patch.object(upgrade, "CURRENT", 34),
+            mock.patch.object(upgrade, "CURRENT", future_ver),
             mock.patch.object(upgrade, "STEPS", future_steps),
         ):
             loaded, version = kernel_state.read(SAVE_ID)
-            self.assertEqual(version, 34)
+            self.assertEqual(version, future_ver)
             self.assertEqual(loaded, saved_state)
             assert loaded is not None
             self.assertEqual(
@@ -251,7 +252,7 @@ class MapOperandReplayTest(FastTestCase):
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(v30_doc, f, ensure_ascii=False)
             loaded_v30, version_v30 = kernel_state.read(SAVE_ID)
-            self.assertEqual(version_v30, 34)
+            self.assertEqual(version_v30, future_ver)
             assert loaded_v30 is not None
             self.assertNotIn("1", loaded_v30.characters)
 

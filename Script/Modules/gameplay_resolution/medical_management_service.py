@@ -13,8 +13,12 @@ from Script.Core import get_text
 from Script.Design import attr_calculation, handle_ability
 from Script.Modules.domains import facility, identity
 from Script.Modules.gameplay_resolution import medical_department_service
-from Script.System.Medical_System import medical_constant, medical_core
-from Script.System.Medical_System import medical_service
+from Script.System.Medical_System import (
+    medical_constant,
+    medical_core,
+    medical_pricing,
+    medical_service,
+)
 
 _: FunctionType = get_text._
 """ 翻译函数 """
@@ -22,8 +26,6 @@ HOSPITAL_SPECIALTY_LEVEL = 3
 """ 解锁住院医生分科展示所需的最低医疗设施等级（3）。 """
 MIN_DOCTOR_SPEED = 0.25
 """ 单名门诊医生诊疗速度及总速度的下限值（0.25）。 """
-MIN_PRICE_RATIO = 0.10
-""" 收费系数调整允许的最低下限值（0.10）。 """
 
 
 @dataclass(frozen=True)
@@ -286,28 +288,34 @@ def price_text() -> str:
 @medical_service.edits
 def adjust_price_ratio(delta_percent: int) -> str:
     """
-    以待生效系数或当前系数为基准按百分比增减并下限钳制后写入新值。
+    以待生效系数或当前系数为基准按整数百分点增减，按设施等级与硬边界钳制后写入新值。
     Keyword arguments:
     delta_percent -- int，收费系数调整的百分点增量
     Return arguments:
     str -- 告知新收费系数将于明天生效的反馈文本
     """
-    pending = medical_service.get_new_medical_price_ratio()
-    if pending > 0:
-        base = pending
-    else:
-        base = medical_service.get_medical_price_ratio()
-    ratio = max(base + delta_percent / 100.0, MIN_PRICE_RATIO)
-    medical_service.set_medical_price_ratio(ratio)
+    pending = medical_service.get_new_medical_price_ratio_percent()
+    base = (
+        pending
+        if pending > 0
+        else medical_service.get_medical_price_ratio_percent()
+    )
+    clamped = medical_service.set_medical_price_ratio_percent(
+        base + int(delta_percent)
+    )
+    ratio = medical_pricing.percent_to_ratio(clamped)
     return _("已调整收费系数至 {0:.2f} 倍，明天生效").format(ratio)
 
 
 @medical_service.edits
 def reset_price_ratio() -> str:
     """
-    将明日生效的待调整收费系数重置为 1.0 倍并返回提示文本。
+    将明日生效的待调整收费系数重置为 1.00 倍并返回提示文本。
     Return arguments:
     str -- 告知收费系数已重置为 1.00 倍并于明天生效的反馈文本
     """
-    medical_service.set_medical_price_ratio(1.0)
-    return _("收费系数已重置为 1.00 倍，明天生效")
+    clamped = medical_service.set_medical_price_ratio_percent(
+        medical_pricing.DEFAULT_PRICE_RATIO_PERCENT
+    )
+    ratio = medical_pricing.percent_to_ratio(clamped)
+    return _("收费系数已重置为 {0:.2f} 倍，明天生效").format(ratio)

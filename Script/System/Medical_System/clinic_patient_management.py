@@ -16,7 +16,11 @@ from Script.Config import config_def, game_config
 from Script.Core import get_text, value_handle
 from Script.Design import handle_ability
 from Script.Modules.domains import abilities, economy, medical, medical_patient
-from Script.System.Medical_System import medical_constant, medical_core
+from Script.System.Medical_System import (
+    medical_constant,
+    medical_core,
+    medical_pricing,
+)
 from Script.Modules.domains import warehouse, identity
 from Script.Modules.domains import chara_life
 
@@ -159,10 +163,9 @@ def generate_patient(
             resource_id, 0.0
         ) + float(amount) * (1 + medicine_bonus)
 
-    # 记录病情标签与当前收费系数，便于后续展示。
     if not patient.severity_name:
         patient.severity_name = severity_config.name
-    patient.price_ratio = float(medical.state().price_ratio or 1.0)
+    patient.contract_price_percent = get_medical_price_ratio_percent()
     return patient
 
 
@@ -450,22 +453,23 @@ def select_triage_candidate(
                 return target
         return candidates[0]
 
-    # 轻症优先策略：继续按严重度升序、诊疗进度与编号排序
     if mode == medical_constant.MedicalPatientPriority.FOCUS_MILD:
-        key_func = lambda target: (
-            int(getattr(target, "severity_level", 0) or 0),
-            float(getattr(target, "diagnose_progress", 0.0) or 0.0),
-            target.patient_id,
+        return min(
+            candidates,
+            key=lambda target: (
+                int(getattr(target, "severity_level", 0) or 0),
+                float(getattr(target, "diagnose_progress", 0.0) or 0.0),
+                target.patient_id,
+            ),
         )
-        return min(candidates, key=key_func)
-
-    # 其他策略（默认兼容重症优先）继续采用严重度降序的旧排序逻辑
-    key_func = lambda target: (
-        -int(getattr(target, "severity_level", 0) or 0),
-        -float(getattr(target, "diagnose_progress", 0.0) or 0.0),
-        target.patient_id,
+    return min(
+        candidates,
+        key=lambda target: (
+            -int(getattr(target, "severity_level", 0) or 0),
+            -float(getattr(target, "diagnose_progress", 0.0) or 0.0),
+            target.patient_id,
+        ),
     )
-    return min(candidates, key=key_func)
 
 
 def estimate_patient_diagnose_income(
@@ -479,28 +483,21 @@ def estimate_patient_diagnose_income(
     返回:
         int: 诊疗阶段的预期收入，若缺失返回 0。
     """
-    # 缺少病人对象时直接返回失败结果
     if patient is None:
         return 0
-    # 获取病情配置
     severity_config = game_config.config_medical_severity.get(
         patient.severity_level
     )
     if severity_config is None:
         return 0
-    # 读取收费倍率与收入加成后计算诊疗收入，收入会加上玩家检查的次数乘以病情等级
-    price_ratio = get_medical_price_ratio()
-    income_multiplier = medical_core.resolve_price_income_multiplier(
-        price_ratio
+    contract_ratio = medical_pricing.contract_price_ratio(
+        patient, get_medical_price_ratio_percent()
     )
     diagnose_income = (
         severity_config.diagnose_income
         + patient.player_used_checks * 1000 * patient.severity_level
     )
-    diagnose_income = int(
-        round(float(diagnose_income or 0) * income_multiplier)
-    )
-    # 确保返回非负值
+    diagnose_income = int(round(float(diagnose_income or 0) * contract_ratio))
     return max(diagnose_income, 0)
 
 
@@ -516,33 +513,22 @@ def advance_diagnose(
     返回:
         None
     """
-    # 没有医生对象时无法推进诊疗
     if doctor_character is None:
         return
-
-    # 查找病人信息，并确认是否仍属于门诊流程
     patient, hospitalized = medical_core._locate_patient(patient_id)
     if patient is None or hospitalized:
         return
-
-    # 将医生与当前病人绑定，便于后续查询
     chara_life.medical_patient_id.set(doctor_character.cid, patient.patient_id)
-
-    # 检查病人状态是否仍需要诊疗，若已进入后续流程则解除绑定
     if patient.state in (
         medical_constant.MedicalPatientState.WAITING_MEDICATION,
         medical_constant.MedicalPatientState.MEDICINE_GRANTED,
         medical_constant.MedicalPatientState.HOSPITALIZED,
         medical_constant.MedicalPatientState.DISCHARGED,
     ):
-        # 病人已不在诊疗队列中，解除医生绑定后直接返回
         if getattr(patient, "assigned_doctor_id", 0) == doctor_character.cid:
             patient.assigned_doctor_id = 0
-        # 解除医生与病人绑定
         chara_life.medical_patient_id.set(doctor_character.cid, 0)
         return
-
-    # 读取病情配置，若缺失则终止诊疗并清理状态
     severity_config = game_config.config_medical_severity.get(
         patient.severity_level
     )
@@ -550,20 +536,14 @@ def advance_diagnose(
         chara_life.medical_patient_id.set(doctor_character.cid, 0)
         patient.assigned_doctor_id = 0
         return
-
-    # 根据配置计算所需诊疗时长，并在异常时直接转入结算阶段
     base_hours = float(severity_config.base_hours)
     if base_hours <= 0:
         finalize_patient_after_diagnose(patient)
-
-    # 依据医生能力计算单次推进的进度值
     ability_level = abilities.ability(doctor_character.cid).get(
         medical_constant.MEDICAL_ABILITY_ID, 0
     )
     ability_adjust = float(handle_ability.get_ability_adjust(ability_level))
     progress_increment = max(ability_adjust, 0.25)
-
-    # 写入病人元数据并累加诊疗进度
     patient.assigned_doctor_id = doctor_character.cid
     set_patient_state(
         patient, medical_constant.MedicalPatientState.IN_TREATMENT
@@ -571,12 +551,8 @@ def advance_diagnose(
     patient.diagnose_progress = min(
         patient.diagnose_progress + progress_increment, base_hours
     )
-
-    # 诊疗尚未完成时仅同步计数并等待下一次推进
     if patient.diagnose_progress < base_hours:
         return
-
-    # 调用诊疗完成后的结算逻辑
     finalize_patient_after_diagnose(patient)
 
 
@@ -593,50 +569,36 @@ def finalize_patient_after_diagnose(
     """
     from Script.System.Medical_System import medical_service
 
-    # 校验对象
     if patient is None:
         return {"success": False, "reason": "no_patient"}
-
     severity_config = game_config.config_medical_severity.get(
         patient.severity_level
     )
     if severity_config is None:
         return {"success": False, "reason": "no_severity_config"}
-
-    # 病人诊疗进度推进到完成状态
     base_hours = float(severity_config.base_hours)
     patient.diagnose_progress = base_hours
-
-    # 记录诊疗完成统计，区分门诊总量与细分来源
     medical_core._bump_daily_counter("diagnose_completed_outpatient", 1)
-
-    # 解除医生与病人绑定
     doctor_chara_id = patient.assigned_doctor_id
     chara_life.medical_patient_id.set(doctor_chara_id, 0)
     patient.assigned_doctor_id = 0
-
-    # 诊疗收入结算
     diagnose_income = estimate_patient_diagnose_income(patient)
     if diagnose_income > 0:
         medical.state().income_today += diagnose_income
         medical.state().income_total += diagnose_income
         economy.add_income(diagnose_income)
         warehouse.set(1, warehouse.stock().get(1, 0) + diagnose_income)
-
-    # 判断是否需要住院
     hospitalized_success = False
     if getattr(severity_config, "require_hospitalization", 0) == 1:
         hospitalized_success = medical_service.try_hospitalize(
             patient.patient_id
         )
-
-    # 药物结算（仅门诊流程且未住院时）
     medicine_income = 0
     medicine_success = False
     if not hospitalized_success:
+        income_before = int(medical.state().income_today)
         medicine_success = medical_service.try_consume_medicine(patient)
-
-    # 更新病人状态，优先级：住院 > 发药成功 > 等待用药
+        medicine_income = int(medical.state().income_today) - income_before
     if hospitalized_success:
         set_patient_state(
             patient, medical_constant.MedicalPatientState.HOSPITALIZED
@@ -646,7 +608,6 @@ def finalize_patient_after_diagnose(
             patient, medical_constant.MedicalPatientState.MEDICINE_GRANTED
         )
         medical_core._bump_daily_counter("medicine_completed_outpatient", 1)
-        # 依据病情等级累加加权治疗量
         medical.state().weekly_weighted_treatment += patient.severity_level
     else:
         set_patient_state(
@@ -703,60 +664,84 @@ def get_patient_table(
     )
 
 
+def _current_level_config() -> config_def.Medical_Hospital_Level | None:
+    return medical_core._pick_hospital_level_config(
+        medical_core._get_medical_facility_level()
+    )
+
+
+def get_medical_price_ratio_percent() -> int:
+    """读取当前医疗部收费系数百分点，未初始化时按当前等级钳制默认值。
+
+    返回:
+        int: 当前收费系数百分点（20..300）。
+    """
+    level_config = _current_level_config()
+    raw = int(medical.state().price_ratio_percent or 0)
+    if raw <= 0:
+        return medical_pricing.clamp_price_percent(
+            medical_pricing.DEFAULT_PRICE_RATIO_PERCENT, level_config
+        )
+    return medical_pricing.clamp_price_percent(raw, level_config)
+
+
+def get_new_medical_price_ratio_percent() -> int:
+    """读取待生效的收费系数百分点，0 表示未调整。
+
+    返回:
+        int: 待生效的收费系数百分点，0 表示未设置。
+    """
+    raw = int(medical.state().new_price_ratio_percent or 0)
+    if raw <= 0:
+        return 0
+    return medical_pricing.clamp_price_percent(raw, _current_level_config())
+
+
+def set_medical_price_ratio_percent(percent: int) -> int:
+    """按当前医院等级上下限钳制并写入明日生效的收费系数百分点。
+
+    参数:
+        percent (int): 目标收费系数百分点。
+    返回:
+        int: 实际写入的钳制后百分点。
+    """
+    clamped = medical_pricing.clamp_price_percent(
+        int(percent), _current_level_config()
+    )
+    medical.state().new_price_ratio_percent = clamped
+    return clamped
+
+
 def get_medical_price_ratio() -> float:
     """读取当前医疗部收费系数，若未初始化则返回默认值。
 
     返回:
         float: 当前收费系数。
     """
-
-    # 解析收费系数，必要时写入默认值。
-    ratio = float(medical.state().price_ratio or 0)
-    if ratio <= 0:
-        ratio = medical_core._resolve_default_price_ratio()
-        medical.state().price_ratio = ratio
-    return ratio
-
-
-def set_medical_price_ratio(
-    price_ratio: float,
-) -> None:
-    """设置待调整的医疗部收费系数，将在第二天结算时生效。
-
-    参数:
-        price_ratio (float): 新的收费倍率，第二天结算时生效。
-    返回:
-        None
-    """
-
-    # 设置待调整的收费系数，将在第二天结算时生效。
-    medical.state().new_price_ratio = max(float(price_ratio), 0.1)
+    return medical_pricing.percent_to_ratio(get_medical_price_ratio_percent())
 
 
 def get_new_medical_price_ratio() -> float:
-    """读取待调整的医疗部收费系数，若未设置则返回0。
+    """读取待调整的医疗部收费系数，若未设置则返回 0.0。
 
     返回:
-        float: 待调整的收费系数，0表示未设置。
+        float: 待调整的收费系数，0.0 表示未设置。
     """
-
-    return float(medical.state().new_price_ratio or 0.0)
+    pending = get_new_medical_price_ratio_percent()
+    return medical_pricing.percent_to_ratio(pending) if pending > 0 else 0.0
 
 
 def apply_new_medical_price_ratio() -> bool:
     """应用待调整的收费系数，将其设置为当前收费系数并清空待调整值。
 
     返回:
-        bool: 是否进行了更新，True表示已更新，False表示无待调整值。
+        bool: 是否进行了更新，True 表示已更新，False 表示无待调整值。
     """
-
-    new_ratio = float(medical.state().new_price_ratio or 0.0)
-    if new_ratio <= 0:
+    pending = get_new_medical_price_ratio_percent()
+    if pending <= 0:
         return False
-
-    # 将待调整的收费系数应用为当前收费系数。
-    medical.state().price_ratio = new_ratio
-    medical.state().new_price_ratio = 0.0
+    medical.state().price_ratio_percent = pending
+    medical.state().new_price_ratio_percent = 0
     return True
 
 
@@ -811,41 +796,28 @@ def predict_medical_patient_refresh(
         Dict[str, float]: 包含倍率、基数与预测刷新数量的摘要。
     """
 
-    # 决定使用的收费系数与医疗部等级。
-    resolved_ratio = float(
-        price_ratio if price_ratio is not None else get_medical_price_ratio()
-    )
     resolved_level = int(
         level
         if level is not None
         else medical_core._get_medical_facility_level()
     )
     level_config = medical_core._pick_hospital_level_config(resolved_level)
-
-    # 计算基础数量与倍率，求得最终预测值。
+    raw_ratio = float(
+        price_ratio if price_ratio is not None else get_medical_price_ratio()
+    )
+    resolved_ratio = medical_pricing.clamp_price_ratio(raw_ratio, level_config)
     base_count = float(getattr(level_config, "daily_patient_base", 0) or 0)
-    safe_ratio = max(resolved_ratio, 0.01)
-    penalty = 1.0 / safe_ratio
-    if level_config:
-        penalty = medical_core.clamp(
-            penalty, level_config.ratio_min, level_config.ratio_max
-        )
-
-    refresh_multiplier = medical_core.resolve_price_refresh_multiplier(
-        resolved_ratio
-    )
-    predicted_value = base_count * penalty * refresh_multiplier
+    refresh_multiplier = medical_pricing.refresh_multiplier(resolved_ratio)
+    income_multiplier = medical_pricing.income_multiplier(resolved_ratio)
+    infection_ratio = medical_core._current_infection_ratio()
+    predicted_value = base_count * refresh_multiplier * infection_ratio
     predicted_count = max(int(math.floor(predicted_value)), 0)
-    income_multiplier = medical_core.resolve_price_income_multiplier(
-        resolved_ratio
-    )
-
     return {
         "price_ratio": resolved_ratio,
         "base_count": base_count,
-        "penalty": penalty,
         "refresh_multiplier": refresh_multiplier,
         "income_multiplier": income_multiplier,
+        "infection_ratio": infection_ratio,
         "predicted_count": float(predicted_count),
     }
 

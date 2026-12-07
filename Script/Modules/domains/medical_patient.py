@@ -17,6 +17,7 @@ from typing import Any, cast
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import working_values
+from Script.Modules.save_load import migrate_medical
 from Script.System.Medical_System import medical_constant as mc
 
 _MISSING = object()
@@ -114,6 +115,7 @@ _PATIENT: dict[str, _Field] = {
     "state": _enum(mc.MedicalPatientState, mc.MedicalPatientState.REFRESHED),
     "clinic_waiting_days": _scalar(0),
     "stay_days": _scalar(0),
+    "missed_medicine_days": _scalar(0),
     "need_surgery": _scalar(False),
     "surgery_blocked": _scalar(False),
     "personality_type": _enum(
@@ -124,7 +126,7 @@ _PATIENT: dict[str, _Field] = {
     "assigned_doctor_id": _scalar(0),
     "assigned_hospital_doctor_id": _scalar(0),
     "severity_name": _scalar(""),
-    "price_ratio": _scalar(1.0),
+    "contract_price_percent": _scalar(100),
     "complication_trace": _list(),
     "system_keys": _list(),
     "player_session_active": _scalar(False),
@@ -136,8 +138,6 @@ _PATIENT: dict[str, _Field] = {
     "last_surgery_result": _scalar(""),
     "surgery_blocked_resource": _scalar(None),
     "state_label": _scalar(""),
-    "medicine_recorded": _int_dict(),
-    "medicine_progress": _int_dict(),
     "medicine_consumed_units": _int_dict(),
     "last_consumed_units": _int_dict(),
 }
@@ -166,6 +166,8 @@ class MedicalPatient:
     """已门诊等待天数"""
     stay_days: int
     """已住院天数"""
+    missed_medicine_days: int
+    """住院连续缺药结算天数"""
     need_surgery: bool
     """是否需要手术治疗"""
     surgery_blocked: bool
@@ -182,8 +184,8 @@ class MedicalPatient:
     """当前绑定的住院医生编号（0 表示未绑定）"""
     severity_name: str
     """病情等级对应的名称标签，用于 UI 展示"""
-    price_ratio: float
-    """刷新/接诊时记录的收费系数快照"""
+    contract_price_percent: int
+    """刷新/接诊时锁定的收费系数百分点"""
     complication_trace: list[dict[str, Any]]
     """并发症追踪记录，包含系统/部位等辅助信息"""
     system_keys: list[str]
@@ -206,13 +208,9 @@ class MedicalPatient:
     """导致手术阻塞的药物资源 ID，None 表示不存在阻塞"""
     state_label: str
     """调试用途的最新状态字符串"""
-    medicine_recorded: dict[int, float]
-    """累计登记但尚未扣除的药品需求量"""
-    medicine_progress: dict[int, float]
-    """住院每日用药进度缓存"""
-    medicine_consumed_units: dict[int, int]
+    medicine_consumed_units: dict[int, float]
     """历史累计消耗的药物单位数"""
-    last_consumed_units: dict[int, int]
+    last_consumed_units: dict[int, float]
     """最近一次用药操作实际消耗的资源记录"""
 
     def __init__(self, **values: object) -> None:
@@ -312,7 +310,14 @@ def from_attrs(attrs: Mapping[str, object]) -> MedicalPatient:
     Return arguments:
     MedicalPatient -- 新病人
     """
-    return MedicalPatient(**{k: v for k, v in attrs.items() if k in _PATIENT})
+    filtered = {k: v for k, v in attrs.items() if k in _PATIENT}
+    if "contract_price_percent" not in filtered and "price_ratio" in attrs:
+        converted = migrate_medical.legacy_ratio_to_percent(
+            attrs["price_ratio"]
+        )
+        if converted > 0:
+            filtered["contract_price_percent"] = converted
+    return MedicalPatient(**filtered)
 
 
 def patients(value: core.JSON) -> dict[int, MedicalPatient]:
@@ -368,7 +373,7 @@ def _counters(value: core.JSON) -> mc.MedicalDailyCounters | None:
 
 
 SMALL_DECODE: dict[str, Callable[[Any], Any]] = {
-    "accumulator": _int_keys,
+    "opened_milli": _int_keys,
     "surgery_records": lambda v: [_timed(e) for e in v],
     "daily_counters": _counters,
     "recent_reports": lambda v: [_report(e) for e in v],

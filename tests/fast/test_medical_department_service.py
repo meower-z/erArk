@@ -62,11 +62,11 @@ class MedicalCase(FastTestCase):
         self.edit(
             today={},
             hospitalized={},
-            accumulator={},
+            opened_milli={},
             surgery_records=[],
             recent_reports=[],
-            new_price_ratio=0.0,
-            price_ratio=1.0,
+            new_price_ratio_percent=0,
+            price_ratio_percent=100,
         )
 
     @staticmethod
@@ -89,6 +89,7 @@ class ReportTextTest(MedicalCase):
 
     def test_overview_counts_queue_beds_and_staff(self) -> None:
         """验证经营概览文本正确统计收费策略、医生能力、排队、床位与今日收入。"""
+        facility.set_level(mc.MEDICAL_FACILITY_ID, 2)
         self.edit(
             today={
                 1: patient(1, S.REFRESHED),
@@ -100,7 +101,7 @@ class ReportTextTest(MedicalCase):
             hospitalized={5: patient(5, S.HOSPITALIZED)},
             bed_modules=1,
             income_today=120,
-            price_ratio=1.5,
+            price_ratio_percent=150,
             priority_mode=mc.MedicalPatientPriority.FOCUS_CRITICAL.value,
         )
         self.hire({1: (61, 4), 2: (61, 3), 3: (62, 2)})
@@ -135,15 +136,15 @@ class ReportTextTest(MedicalCase):
         )
 
     def test_medicine_cache_lists_sorted_resources(self) -> None:
-        """验证两处药品扣除缓存的空态差异、编号升序与未知资源回退。"""
+        """验证两处药品调剂柜余量的空态差异、编号升序与未知资源回退。"""
         self.assertEqual(
             lines(dept.overview_cache_text()),
-            ["药品扣除缓存：", "  暂无扣除记录"],
+            ["药品调剂柜余量：", "  暂无已开封余量"],
         )
-        self.assertEqual(lines(dept.detail_cache_text()), ["药品扣除缓存："])
-        self.edit(accumulator={7: 0.5, 3: 1.25})
+        self.assertEqual(lines(dept.detail_cache_text()), ["药品调剂柜余量："])
+        self.edit(opened_milli={7: 500, 3: 250})
         name = {rid: dept.resource_name(rid) for rid in (3, 7)}
-        body = [f"  {name[3]}(3)：1.25", f"  {name[7]}(7)：0.50"]
+        body = [f"  {name[3]}(3)：0.25", f"  {name[7]}(7)：0.50"]
         self.assertEqual(lines(dept.overview_cache_text())[1:], body)
         self.assertEqual(lines(dept.detail_cache_text())[1:], body)
         self.assertEqual(dept.resource_name(-5), "-5")
@@ -376,8 +377,9 @@ class ManagementTest(MedicalCase):
         )
 
     def test_price_text_and_adjustments(self) -> None:
-        """验证收费文本显示、待生效系数增减、0.10 下限钳制与重置为 1.0。"""
-        self.edit(price_ratio=1.5)
+        """验证收费文本显示、待生效系数增减、等级上下限钳制与重置为 1.00。"""
+        facility.set_level(mc.MEDICAL_FACILITY_ID, 3)
+        self.edit(price_ratio_percent=150)
         text = lines(mgmt.price_text())
         self.assertEqual(text[0], "当前收费系数：1.50 倍 (150%)")
         self.assertFalse(any("待调整" in line for line in text))
@@ -394,11 +396,15 @@ class ManagementTest(MedicalCase):
             mgmt.adjust_price_ratio(-5), "已调整收费系数至 1.55 倍，明天生效"
         )
         self.assertEqual(
-            mgmt.adjust_price_ratio(-500), "已调整收费系数至 0.10 倍，明天生效"
+            mgmt.adjust_price_ratio(-500), "已调整收费系数至 0.50 倍，明天生效"
         )
-        self.assertAlmostEqual(medical.state().new_price_ratio, 0.1)
+        self.assertEqual(medical.state().new_price_ratio_percent, 50)
+        self.assertEqual(
+            mgmt.adjust_price_ratio(500), "已调整收费系数至 2.00 倍，明天生效"
+        )
+        self.assertEqual(medical.state().new_price_ratio_percent, 200)
         self.assertEqual(
             mgmt.reset_price_ratio(), "收费系数已重置为 1.00 倍，明天生效"
         )
-        self.assertEqual(medical.state().new_price_ratio, 1.0)
-        self.assertEqual(medical.state().price_ratio, 1.5)
+        self.assertEqual(medical.state().new_price_ratio_percent, 100)
+        self.assertEqual(medical.state().price_ratio_percent, 150)

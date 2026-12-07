@@ -13,7 +13,7 @@ from Script.Config import game_config
 from Script.Core import get_text
 from Script.System.Medical_System import (
     medical_constant,
-    medical_core,
+    medical_pricing,
     medical_service,
 )
 from Script.Modules.domains import chara_life, medical, medical_patient
@@ -449,32 +449,22 @@ def estimate_patient_treatment_summary(
         Dict[str, object]: 汇总后的收益、倍率与资源需求数据。
     """
 
-    # 缺少病人对象时直接返回失败结果
     if patient is None:
         return {"success": False, "reason": "no_patient"}
-
-    # 获取病情配置
     severity_config = game_config.config_medical_severity.get(
         patient.severity_level
     )
     if severity_config is None:
         return {"success": False, "reason": "no_severity_config"}
-
-    # 计算诊疗收益
     diagnose_income = medical_service.estimate_patient_diagnose_income(patient)
-
-    # 计算潜在药费收益与资源需求摘要
-    # 收费系数
-    price_ratio = medical_service.get_medical_price_ratio()
-    # 收入倍率
-    income_multiplier = medical_core.resolve_price_income_multiplier(
-        price_ratio
+    contract_ratio = medical_pricing.contract_price_ratio(
+        patient, medical_service.get_medical_price_ratio_percent()
     )
-    # 当前病情的的药费收益系数
+    price_ratio = contract_ratio
+    income_multiplier = contract_ratio
     medicine_income_ratio = float(severity_config.medicine_income_ratio or 0.0)
     predicted_medicine_income = 0.0
     resource_summary: list[dict[str, object]] = []
-    # 遍历病人所需的药物资源，计算潜在收益并构造摘要
     for resource_id, amount in patient.need_resources.items():
         need_value = float(amount or 0.0)
         if need_value <= 0:

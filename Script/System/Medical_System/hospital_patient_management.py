@@ -7,12 +7,22 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 
 from Script.Config import config_def, game_config
-from Script.System.Medical_System import medical_constant, medical_core
-from Script.Modules.domains import medical, medical_patient, warehouse, identity
+from Script.Modules.domains import (
+    chara_life,
+    identity,
+    medical,
+    medical_patient,
+    warehouse,
+)
+from Script.System.Medical_System import (
+    medical_constant,
+    medical_core,
+    medical_dispenser,
+    medical_pricing,
+)
 
 
 def try_hospitalize(
@@ -56,12 +66,15 @@ def try_hospitalize(
         patient, medical_constant.MedicalPatientState.HOSPITALIZED
     )
     patient.stay_days = 0
+    patient.missed_medicine_days = 0
+    if int(getattr(patient, "contract_price_percent", 0) or 0) <= 0:
+        patient.contract_price_percent = (
+            medical_service.get_medical_price_ratio_percent()
+        )
     patient.severity_name = severity_config.name
     patient.surgery_blocked = False
 
-    refresh_patient_hospital_needs(
-        patient, severity_config, reset_progress=True
-    )
+    refresh_patient_hospital_needs(patient, severity_config)
     medical_core._bump_daily_counter("hospitalized_today", 1)
     return True
 
@@ -94,16 +107,19 @@ def process_single_hospitalized_patient(
     consume_medicine: Callable[[medical_patient.MedicalPatient], bool],
     *,
     doctor: identity.Identity | None = None,
+    is_daily_settlement: bool = True,
 ) -> dict[str, object]:
-    """对单名住院病人执行一次巡诊流程。
+    """对单名住院病人执行一次日结算或日间查房流程。
 
     参数:
         patient (Optional[medical_patient.MedicalPatient]): 目标病人，若 None 则直接跳过。
         consume_medicine (Callable[[medical_patient.MedicalPatient], bool]): 用于扣药的回调。
         doctor (Optional[identity.Identity]): 记录巡诊医生信息的角色对象。
+        is_daily_settlement (bool): 是否为每日结算，False 表示日间查房。
     返回:
         Dict[str, object]: 巡诊结果与收益统计。
     """
+    from Script.System.Medical_System import medical_service
 
     result: dict[str, object] = {
         "handled": False,
@@ -113,46 +129,48 @@ def process_single_hospitalized_patient(
         "patient_id": getattr(patient, "patient_id", 0),
         "income_delta": 0,
     }
-
-    # 缺少病人对象时返回默认结果。
     if patient is None:
         return result
 
-    # 获取病人当前病情配置，缺失时直接安排出院。
     severity_before = int(getattr(patient, "severity_level", 0) or 0)
     severity_config = game_config.config_medical_severity.get(
         patient.severity_level
     )
     if severity_config is None:
-        discharge_patient(patient, bonus_income=0)
+        discharge_patient(patient, bonus_income=0, cured=False)
         result.update(
             {"handled": True, "discharged": True, "result": "missing_config"}
         )
         return result
 
-    # 计算当前收费系数对应的收入倍率。
-    price_ratio = float(medical.state().price_ratio or 1.0)
-    income_multiplier = medical_core.resolve_price_income_multiplier(
-        price_ratio
+    contract_ratio = medical_pricing.contract_price_ratio(
+        patient, medical_service.get_medical_price_ratio_percent()
     )
-
     if patient.need_surgery:
         patient.surgery_blocked = False
+    if is_daily_settlement:
+        patient.stay_days += 1
 
-    # 住院天数 +1 并刷新当日用药需求。
-    patient.stay_days += 1
-    refresh_patient_hospital_needs(
-        patient, severity_config, reset_progress=False
+    has_pending_needs = any(
+        float(patient.need_resources.get(rid, 0.0) or 0.0)
+        > medical_constant.FLOAT_EPSILON
+        for rid in medical_constant.ALL_MEDICINE_RESOURCE_IDS
     )
+    if not has_pending_needs:
+        refresh_patient_hospital_needs(patient, severity_config)
 
-    # 执行扣药回调并统计收入变化。
     income_before = int(medical.state().income_today)
     success = consume_medicine(patient)
 
-    # --- 汇总病人本次用药的各类药剂消耗量，用于统计与日志展示 ---
-    consumed_units = dict(getattr(patient, "last_consumed_units", {}) or {})
-    consumed_total = sum(int(value) for value in consumed_units.values())
-    if consumed_total:
+    consumed_units = (
+        dict(getattr(patient, "last_consumed_units", {}) or {})
+        if success
+        else {}
+    )
+    consumed_total = round(
+        sum(float(value or 0.0) for value in consumed_units.values()), 3
+    )
+    if consumed_total > medical_constant.FLOAT_EPSILON:
         medical_core._bump_daily_counter("medicine_consumed", consumed_units)
 
     result.update(
@@ -163,23 +181,22 @@ def process_single_hospitalized_patient(
             "severity_before": severity_before,
         }
     )
-
-    # 记录诊疗完成次数，便于与后续用药完成分开统计。
     medical_core._bump_daily_counter("diagnose_completed_hospital", 1)
 
     if success:
-        # 仅在用药成功时统计完成治疗的住院病人。
+        patient.missed_medicine_days = 0
         medical_core._bump_daily_counter("medicine_completed_hospital", 1)
         new_severity = severity_before - 1
-        if new_severity < 0:
+        next_config = (
+            game_config.config_medical_severity.get(new_severity)
+            if new_severity >= 0
+            else None
+        )
+        if new_severity < 0 or next_config is None:
             discharge_bonus = int(
-                round(
-                    float(severity_config.discharge_bonus)
-                    * price_ratio
-                    * income_multiplier
-                )
+                round(float(severity_config.discharge_bonus) * contract_ratio)
             )
-            discharge_patient(patient, bonus_income=discharge_bonus)
+            discharge_patient(patient, bonus_income=discharge_bonus, cured=True)
             result.update(
                 {
                     "discharged": True,
@@ -189,53 +206,51 @@ def process_single_hospitalized_patient(
             )
         else:
             patient.severity_level = new_severity
-            next_config = game_config.config_medical_severity.get(new_severity)
-            if next_config is None:
-                discharge_bonus = int(
-                    round(
-                        float(severity_config.discharge_bonus)
-                        * price_ratio
-                        * income_multiplier
-                    )
-                )
-                discharge_patient(patient, bonus_income=discharge_bonus)
+            patient.severity_name = next_config.name
+            if new_severity < 2:
+                patient.need_surgery = False
+                patient.surgery_blocked = False
+            refresh_patient_hospital_needs(patient, next_config)
+            result.update(
+                {
+                    "result": "severity_decreased",
+                    "severity_after": new_severity,
+                }
+            )
+    else:
+        medical_core._bump_daily_counter("hospital_waiting_medicine", 1)
+        if is_daily_settlement:
+            patient.missed_medicine_days += 1
+            max_missed = int(severity_before) + 3
+            if patient.missed_medicine_days > max_missed:
+                discharge_patient(patient, bonus_income=0, cured=False)
                 result.update(
                     {
                         "discharged": True,
-                        "result": "discharged",
-                        "severity_after": -1,
+                        "result": "transferred_shortage",
+                        "severity_after": severity_before,
                     }
                 )
             else:
-                patient.severity_name = next_config.name
-                if new_severity < 2:
-                    patient.need_surgery = False
-                    patient.surgery_blocked = False
-                refresh_patient_hospital_needs(
-                    patient, next_config, reset_progress=True
+                base_income = int(
+                    round(
+                        float(severity_config.hospital_base_income)
+                        * contract_ratio
+                    )
                 )
+                if base_income > 0:
+                    medical_core._apply_income_to_rhodes(base_income)
                 result.update(
                     {
-                        "result": "severity_decreased",
-                        "severity_after": new_severity,
+                        "result": "pending",
+                        "severity_after": patient.severity_level,
                     }
                 )
-    else:
-        medical_core._bump_daily_counter("hospital_waiting_medicine", 1)
-        base_income = int(
-            round(
-                float(severity_config.hospital_base_income)
-                * price_ratio
-                * income_multiplier
+        else:
+            result.update(
+                {"result": "pending", "severity_after": patient.severity_level}
             )
-        )
-        if base_income > 0:
-            medical_core._apply_income_to_rhodes(base_income)
-        result.update(
-            {"result": "pending", "severity_after": patient.severity_level}
-        )
 
-    # 记录本次处理的收入增量。
     income_after = int(medical.state().income_today)
     result["income_delta"] = income_after - income_before
     result.setdefault("severity_after", patient.severity_level)
@@ -247,7 +262,7 @@ def try_consume_medicine(
     *,
     is_hospitalized: bool = False,
 ) -> bool:
-    """尝试为病人扣除药物并结算药费。
+    """尝试为病人原子配药并按实际用量结算药费。
 
     参数:
         patient (medical_patient.MedicalPatient): 等待扣药的病人对象。
@@ -255,103 +270,53 @@ def try_consume_medicine(
     返回:
         bool: 药物是否全部满足需求。
     """
+    from Script.System.Medical_System import medical_service
 
-    # 无病人对象时无法扣药。
     if patient is None:
         return False
-
     severity_config = game_config.config_medical_severity.get(
         patient.severity_level
     )
     if severity_config is None:
         return False
 
-    # 准备运行期缓存，包括药品累加器与进度记录。
-    accumulator = medical.state().accumulator
+    stock = warehouse.stock()
+    plan = medical_dispenser.plan_atomic_dispense(
+        patient.need_resources,
+        stock,
+        medical.state().opened_milli,
+        medical_constant.ALL_MEDICINE_RESOURCE_IDS,
+    )
+    if not plan.can_dispense:
+        patient.last_consumed_units = {}
+        return False
 
-    recorded_map = patient.medicine_recorded
-    progress_map = patient.medicine_progress
-    consumed_history = patient.medicine_consumed_units
+    for resource_id, bottles in plan.bottles_to_open.items():
+        current_stock = int(stock.get(resource_id, 0) or 0)
+        warehouse.set(resource_id, current_stock - bottles)
+    medical.state().opened_milli = plan.next_opened_milli
 
-    resource_success: dict[int, bool] = {}
-    consumed_units: dict[int, int] = {}
-
-    # 遍历所有药品资源，根据需求累加库存并扣减。
     for resource_id in medical_constant.ALL_MEDICINE_RESOURCE_IDS:
-        need_total = float(patient.need_resources.get(resource_id, 0.0) or 0.0)
-        accumulator_value = float(accumulator.get(resource_id, 0.0) or 0.0)
-        recorded = float(recorded_map.get(resource_id, 0.0) or 0.0)
-
-        if need_total <= medical_constant.FLOAT_EPSILON:
-            recorded_map[resource_id] = 0.0
-            progress_map[resource_id] = 0.0
-            consumed_units[resource_id] = 0
-            resource_success[resource_id] = True
-            accumulator[resource_id] = accumulator_value
-            continue
-
-        if recorded < 0:
-            recorded = 0.0
-        if recorded > need_total:
-            recorded = need_total
-
-        previous_accumulator = accumulator_value
-        previous_recorded = recorded
-
-        to_record = need_total - recorded
-        if to_record > medical_constant.FLOAT_EPSILON:
-            accumulator_value += to_record
-            recorded += to_record
-
-        # 计算应扣除的整数单位。
-        required_units = int(
-            math.floor(accumulator_value + medical_constant.FLOAT_EPSILON)
-        )
-        stock = int(warehouse.stock().get(resource_id, 0) or 0)
-
-        # 如果从零开始累计且库存不足 1 单位，则视为扣除失败。
-        starting_fresh = (
-            previous_accumulator <= medical_constant.FLOAT_EPSILON
-            and previous_recorded <= medical_constant.FLOAT_EPSILON
-            and to_record > medical_constant.FLOAT_EPSILON
-        )
-        if starting_fresh and stock < 1:
-            accumulator[resource_id] = previous_accumulator
-            recorded_map[resource_id] = previous_recorded
-            consumed_units[resource_id] = 0
-            resource_success[resource_id] = False
-            continue
-
-        if required_units > 0 and stock < required_units:
-            accumulator[resource_id] = accumulator_value
-            recorded_map[resource_id] = recorded
-            consumed_units[resource_id] = 0
-            resource_success[resource_id] = False
-            continue
-
-        consumed_now = required_units
-        if consumed_now > 0:
-            warehouse.set(resource_id, stock - consumed_now)
-            accumulator_value -= consumed_now
-
-        accumulator[resource_id] = accumulator_value
-        recorded_map[resource_id] = recorded
-        progress_map[resource_id] = need_total
-        consumed_units[resource_id] = consumed_now
-        resource_success[resource_id] = True
         patient.need_resources[resource_id] = 0.0
 
-    # 判断所有药品是否全部满足需求。
-    overall_success = all(
-        resource_success.get(res_id, True)
-        for res_id in medical_constant.ALL_MEDICINE_RESOURCE_IDS
-    )
+    dispensed = {
+        resource_id: medical_dispenser.from_milli(milli)
+        for resource_id, milli in plan.needed_milli.items()
+    }
+    patient.last_consumed_units = dispensed
+    consumed_history = patient.medicine_consumed_units
+    for resource_id, amount in dispensed.items():
+        prev = float(consumed_history.get(resource_id, 0.0) or 0.0)
+        consumed_history[resource_id] = round(prev + amount, 3)
 
-    # 计算用药收入并写入历史记录。
-    price_ratio = float(medical.state().price_ratio or 1.0)
-    income_multiplier = medical_core.resolve_price_income_multiplier(
-        price_ratio
-    )
+    unit_prices: dict[int, float] = {}
+    for resource_id in plan.needed_milli:
+        resource_config = game_config.config_resouce.get(resource_id)
+        unit_prices[resource_id] = (
+            float(getattr(resource_config, "price", 0.0) or 0.0)
+            if resource_config
+            else 0.0
+        )
     medicine_ratio = float(
         (
             severity_config.hospital_success_income_ratio
@@ -361,76 +326,36 @@ def try_consume_medicine(
         or severity_config.medicine_income_ratio
         or 0.0
     )
-
-    total_income = 0
-    for resource_id, used_units in consumed_units.items():
-        if used_units <= 0:
-            continue
-        resource_config = game_config.config_resouce.get(resource_id)
-        unit_price = (
-            float(getattr(resource_config, "price", 0))
-            if resource_config
-            else 0.0
-        )
-        consumed_history[resource_id] = (
-            int(consumed_history.get(resource_id, 0) or 0) + used_units
-        )
-        resource_income = (
-            unit_price
-            * used_units
-            * medicine_ratio
-            * price_ratio
-            * income_multiplier
-        )
-        if resource_income <= 0:
-            continue
-        income_value = int(round(resource_income))
-        if income_value <= 0:
-            continue
-        total_income += income_value
-
+    contract_ratio = medical_pricing.contract_price_ratio(
+        patient, medical_service.get_medical_price_ratio_percent()
+    )
+    total_income = medical_dispenser.calculate_medicine_income(
+        plan.needed_milli, unit_prices, medicine_ratio, contract_ratio
+    )
     medical_core._apply_income_to_rhodes(total_income)
-
-    if overall_success:
-        patient.medicine_recorded = {}
-        patient.medicine_progress = {}
-
-    # --- 将门诊病人的药剂消耗以明细形式写入当日统计 ---
-    consumed_total_units = sum(int(value) for value in consumed_units.values())
-    if not is_hospitalized and consumed_total_units:
-        medical_core._bump_daily_counter("medicine_consumed", consumed_units)
-
-    patient.last_consumed_units = consumed_units
-
-    return overall_success
+    if not is_hospitalized and dispensed:
+        medical_core._bump_daily_counter("medicine_consumed", dispensed)
+    return True
 
 
 def refresh_patient_hospital_needs(
     patient: medical_patient.MedicalPatient,
     severity_config: config_def.Medical_Severity,
-    *,
-    reset_progress: bool,
 ) -> None:
     """刷新住院病人的当日用药需求。
 
     参数:
         patient (medical_patient.MedicalPatient): 待刷新需求的住院病人。
         severity_config (config_def.Medical_Severity): 对应病情等级配置。
-        reset_progress (bool): 是否重置用药记录与进度。
     返回:
         None
     """
-
-    # 依据病情模板刷新每日处方。
     prescription = _build_hospital_prescription(severity_config)
     patient.ensure_resource_keys()
     for resource_id in medical_constant.ALL_MEDICINE_RESOURCE_IDS:
         patient.need_resources[resource_id] = float(
             prescription.get(resource_id, 0.0)
         )
-    if reset_progress:
-        patient.medicine_recorded = {}
-        patient.medicine_progress = {}
 
 
 def _build_hospital_prescription(
@@ -492,24 +417,40 @@ def discharge_patient(
     patient: medical_patient.MedicalPatient,
     *,
     bonus_income: int,
+    cured: bool = True,
 ) -> None:
-    """处理病人出院并入账奖励。
+    """处理病人出院或转院，释放医生绑定并按治愈标记入账奖励。
 
     参数:
         patient (medical_patient.MedicalPatient): 即将出院的病人。
         bonus_income (int): 出院奖励的货币收益。
+        cured (bool): True 表示治愈出院并计入治疗量与奖励，False 表示缺药转院。
     返回:
         None
     """
     from Script.System.Medical_System import medical_service
 
-    # 将病人从住院表移除并标记出院状态。
     hospital_table = medical_service.get_patient_table(hospitalized=True)
     hospital_table.pop(patient.patient_id, None)
     medical_service.set_patient_state(
         patient, medical_constant.MedicalPatientState.DISCHARGED
     )
-    # 记录出院奖励与治疗加权量。
-    medical.state().weekly_weighted_treatment += patient.severity_level
+    assigned_doctor_id = int(
+        getattr(patient, "assigned_hospital_doctor_id", 0) or 0
+    )
+    if assigned_doctor_id:
+        if (
+            chara_life.medical_patient_id(assigned_doctor_id)
+            == patient.patient_id
+        ):
+            chara_life.medical_patient_id.set(assigned_doctor_id, 0)
+        if (
+            chara_life.surgery_patient_id(assigned_doctor_id)
+            == patient.patient_id
+        ):
+            chara_life.surgery_patient_id.set(assigned_doctor_id, 0)
+        patient.assigned_hospital_doctor_id = 0
     medical_core._bump_daily_counter("discharged_today", 1)
-    medical_core._apply_income_to_rhodes(bonus_income)
+    if cured:
+        medical.state().weekly_weighted_treatment += patient.severity_level
+        medical_core._apply_income_to_rhodes(bonus_income)

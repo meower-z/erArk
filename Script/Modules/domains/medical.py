@@ -17,6 +17,7 @@ from typing import Any, cast
 from Script.Kernel import core
 from Script.Modules.domains import medical_patient
 from Script.Modules.gameplay_resolution import working
+from Script.Modules.save_load import migrate_medical
 from Script.System.Medical_System import medical_constant as mc
 
 KEY = "base.medical"
@@ -26,10 +27,10 @@ CLINIC = "base.medical_clinic"
 WARD = "base.medical_ward"
 """ 住院病人表在全局数据里的键 """
 SMALL: Mapping[str, core.JSON] = {
-    "price_ratio": 0.0,
-    "new_price_ratio": 0.0,
+    "price_ratio_percent": 0,
+    "new_price_ratio_percent": 0,
     "bed_modules": 0,
-    "accumulator": {},
+    "opened_milli": {},
     "surgery_records": (),
     "income_today": 0,
     "income_total": 0,
@@ -45,10 +46,9 @@ SMALL: Mapping[str, core.JSON] = {
 OLD_NAMES = {
     "medical_patients_today": "today",
     "medical_hospitalized": "hospitalized",
-    "medical_price_ratio": "price_ratio",
-    "new_medical_price_ratio": "new_price_ratio",
+    "medical_price_ratio": "price_ratio_percent",
+    "new_medical_price_ratio": "new_price_ratio_percent",
     "used_hospital_bed_modules": "bed_modules",
-    "medical_inventory_accumulator": "accumulator",
     "medical_surgery_records": "surgery_records",
     "medical_income_today": "income_today",
     "medical_income_total": "income_total",
@@ -73,6 +73,7 @@ DEAD_FIELDS = (
     "medical_clinic_doctor_power",
     "medical_hospital_doctor_ids",
     "medical_hospital_doctor_power",
+    "medical_inventory_accumulator",
 )
 """ 旧存档罗德岛对象上不导入的旧病人计数与医疗配员、床位属性，读档时删掉 """
 working.register(KEY, cast(core.JSON, SMALL))
@@ -87,14 +88,14 @@ class Medical:
     """今日门诊病人，病人id:病人"""
     hospitalized: dict[int, medical_patient.MedicalPatient]
     """住院病人，病人id:病人"""
-    price_ratio: float
-    """当前收费系数，0 表示尚未初始化"""
-    new_price_ratio: float
-    """下次日结算时生效的收费系数，0 表示未调整"""
+    price_ratio_percent: int
+    """当前收费系数百分点，0 表示尚未初始化，其余为 20..300"""
+    new_price_ratio_percent: int
+    """下次日结算时生效的收费系数百分点，0 表示未调整，其余为 20..300"""
     bed_modules: int
     """已使用的住院病房基建模块数量"""
-    accumulator: dict[int, float]
-    """药物扣除累计器，资源id:累计小数"""
+    opened_milli: dict[int, int]
+    """调剂柜已开封余量，资源id:0..999 毫单位"""
     surgery_records: list[dict[str, Any]]
     """今日手术记录列表"""
     income_today: int
@@ -324,6 +325,8 @@ def put_fields(values: Mapping[str, Any]) -> None:
                     pid: medical_patient.from_attrs(vars(p))
                     for pid, p in given.items()
                 }
+            elif old in ("medical_price_ratio", "new_medical_price_ratio"):
+                value = migrate_medical.legacy_ratio_to_percent(given)
             elif OLD_NAMES[old] == "daily_counters" and given is not None:
                 value = mc.MedicalDailyCounters.from_mapping(given)
             setattr(m, OLD_NAMES[old], value)

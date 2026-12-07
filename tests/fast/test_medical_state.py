@@ -49,6 +49,7 @@ def full_patient(pid: int) -> medical_patient.MedicalPatient:
         state=mc.MedicalPatientState.HOSPITALIZED,
         clinic_waiting_days=1,
         stay_days=4,
+        missed_medicine_days=2,
         need_surgery=True,
         surgery_blocked=True,
         personality_type=mc.MedicalPatientPersonality.RATIONAL,
@@ -57,7 +58,7 @@ def full_patient(pid: int) -> medical_patient.MedicalPatient:
         assigned_doctor_id=11,
         assigned_hospital_doctor_id=12,
         severity_name="中度",
-        price_ratio=1.25,
+        contract_price_percent=125,
         complication_trace=[{"system": "呼吸", "part": "肺", "id": 3}],
         system_keys=["呼吸"],
         player_session_active=True,
@@ -69,10 +70,8 @@ def full_patient(pid: int) -> medical_patient.MedicalPatient:
         last_surgery_result="ok",
         surgery_blocked_resource=7,
         state_label="住院",
-        medicine_recorded={7: 0.5},
-        medicine_progress={7: 0.25},
-        medicine_consumed_units={7: 3},
-        last_consumed_units={7: 1},
+        medicine_consumed_units={7: 3.0},
+        last_consumed_units={7: 1.5},
     )
 
 
@@ -144,25 +143,27 @@ class MedicalStateTest(FastTestCase):
         counters = mc.MedicalDailyCounters(
             hospitalized_today=2, medicine_consumed={7: 1.5}
         )
-        price = medical.state().price_ratio
+        price = medical.state().price_ratio_percent
         with medical.editing() as m:
             m.recent_reports = [report]
             m.surgery_records = [
                 {"time": when, "patient_id": 3, "result": "ok"}
             ]
             m.daily_counters = counters
-            m.accumulator = {7: 0.25}
+            m.opened_milli = {7: 250}
             m.doctor_specializations = {"clinic": {"呼吸": [11, 12]}}
             m.income_total = 120
         view = medical.state()
         self.assertEqual(typed(view.recent_reports), typed([report]))
         self.assertEqual(view.surgery_records[0]["time"], when)
         self.assertEqual(view.daily_counters, counters)
-        self.assertEqual(typed(view.accumulator), typed({7: 0.25}))
+        self.assertEqual(typed(view.opened_milli), typed({7: 250}))
         self.assertEqual(
             view.doctor_specializations, {"clinic": {"呼吸": [11, 12]}}
         )
-        self.assertEqual((view.income_total, view.price_ratio), (120, price))
+        self.assertEqual(
+            (view.income_total, view.price_ratio_percent), (120, price)
+        )
 
     def test_untouched_patients_keep_stored_mapping(self) -> None:
         """扫过所有病人、读过容器字段的块什么也不写；改一个病人时，另一个病人存的映射原样沿用"""
