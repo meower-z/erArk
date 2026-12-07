@@ -17,10 +17,6 @@ makefood_filter_difficulty: int = -1
 """ 做饭筛选：难度档位（-1不限，0简单0-3，1中等4-6，2困难7+） """
 makefood_filter_time: int = -1
 """ 做饭筛选：时间档位（-1不限，0快速0-30，1中等31-60，2耗时61+） """
-makefood_sort_type: int = 0
-""" 做饭排序：排序维度（0无，1难度，2时间，3类型） """
-makefood_sort_order: int = 0
-""" 做饭排序：排序顺序（0升序，1降序） """
 makefood_data: dict[str, int] = {}
 """
 做饭区可制作的菜谱数据（延迟创建：仅记录可制作的菜谱id，食物对象在制作时才创建）
@@ -34,7 +30,5 @@ npc_image_index: int = 0
 """ 当前绘制人物列表的开始值 """
 all_npc_position_panel_select_type: int = 0
 """ 所有npc位置面板筛选类型 """
-pregnancy_panel_sort_type: int = 0
-""" 怀孕总览面板排序类型（0按阶段降序，1按阶段升序） """
 pregnancy_panel_filter_type: int = 0
 """ 怀孕总览面板筛选类型（0全部，其余为阶段枚举值） """

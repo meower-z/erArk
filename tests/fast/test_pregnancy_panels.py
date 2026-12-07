@@ -10,6 +10,7 @@ PregnancyOverviewPanelTest 覆盖怀孕总览面板的排序、阶段筛选与�
 from pathlib import Path
 from unittest import mock
 
+from Script.Config import normal_config
 from Script.Core import constant, flow_handle
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import working
@@ -148,11 +149,15 @@ class PregnancyOverviewPanelTest(PanelCase):
         """
         super().setUp()
         for name, value in (
-            ("pregnancy_panel_sort_type", 0),
             ("pregnancy_panel_filter_type", 0),
             ("now_panel_id", constant.Panel.PREGNANCY_OVERVIEW),
         ):
             self.enterContext(mock.patch.object(view, name, value))
+        self.enterContext(
+            mock.patch.object(
+                normal_config.system_setting, "pregnancy_panel_sort_type", 0
+            )
+        )
         self.world.chara(1, "甲")
         self.world.chara(2, "乙")
         self.enterContext(working.based_on(core.state()))
@@ -175,7 +180,9 @@ class PregnancyOverviewPanelTest(PanelCase):
         self.assertEqual(
             rows, [["2_乙", "1_甲"], ["1_甲", "2_乙"], ["2_乙"], []]
         )
-        self.assertEqual(view.pregnancy_panel_sort_type, 1)
+        self.assertEqual(
+            normal_config.system_setting.pregnancy_panel_sort_type, 1
+        )
         self.assertEqual(
             view.pregnancy_panel_filter_type,
             pregnancy_constant.STAGE_PREGNANCY,

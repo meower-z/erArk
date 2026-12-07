@@ -14,6 +14,7 @@ from Script.Config import game_config, normal_config
 from Script.Core import constant, get_text
 from Script.Design import basement, handle_premise
 from Script.Modules.domains import inventory, modes
+from Script.Modules.save_load import settings
 from Script.System.Cooking_System import cooking
 
 _: FunctionType = get_text._
@@ -26,6 +27,10 @@ FINE_BONUS = 4
 """ 精细模式在品质预测中相对基础品质最多增加的点数。 """
 LEISURE_ZONE = 5
 """ 生活娱乐区设施编号（5），其设施效率用于换算制作耗时。 """
+SORT_TYPES = (0, 1, 2, 3)
+""" 菜谱列表允许的排序维度编号。 """
+SORT_ORDERS = (0, 1)
+""" 菜谱列表允许的排序顺序编号。 """
 ButtonRow = tuple[str, str, int, int, int]
 """ 菜谱按钮行元组类型，依次含菜谱编号、菜名、调味、模式与入口类型。 """
 Grade = Literal["right", "worst", "other"]
@@ -221,8 +226,44 @@ def check_cook_mode(make_food_type: int) -> None:
     Keyword arguments:
     make_food_type -- int，制作入口类型（0做饭、1泡咖啡、2调酒）
     """
-    if cook_mode(make_food_type) not in {0, 1}:
+    raw = cook_mode(make_food_type)
+    if type(raw) is not int or raw not in {0, 1}:
         set_cook_mode(make_food_type, 0)
+
+
+def sort_type() -> int:
+    """读取做饭排序维度，非法值回退为 0。"""
+    raw = normal_config.system_setting.makefood_sort_type
+    return raw if type(raw) is int and raw in SORT_TYPES else 0
+
+
+def sort_order() -> int:
+    """读取做饭排序顺序，非法值回退为 0。"""
+    raw = normal_config.system_setting.makefood_sort_order
+    return raw if type(raw) is int and raw in SORT_ORDERS else 0
+
+
+def set_sort_type(value: int) -> None:
+    """保存做饭排序维度（非法值回退为 0）并写盘。"""
+    normal_config.system_setting.makefood_sort_type = (
+        value if type(value) is int and value in SORT_TYPES else 0
+    )
+    settings.save()
+
+
+def set_sort_order(value: int) -> None:
+    """保存做饭排序顺序（非法值回退为 0）并写盘。"""
+    normal_config.system_setting.makefood_sort_order = (
+        value if type(value) is int and value in SORT_ORDERS else 0
+    )
+    settings.save()
+
+
+def reset_sort() -> None:
+    """将做饭排序维度与顺序重置为 0 并写盘。"""
+    normal_config.system_setting.makefood_sort_type = 0
+    normal_config.system_setting.makefood_sort_order = 0
+    settings.save()
 
 
 def quality_range(base: int, fine: bool) -> tuple[int, int]:

@@ -58,11 +58,15 @@ class UiStateOutsideSaveTest(FastTestCase):
         """存档后只改界面状态与面板选择再存一次，两份存档去掉 head 后状态相同"""
         save_handle.establish_save(FIRST)
         view.now_panel_id = constant.Panel.SEE_MAP
-        view.makefood_sort_type = 2
+        view.makefood_filter_difficulty = 1
         view.pregnancy_panel_filter_type = 3
-        normal_config.system_setting.instruct_type_filter[2] = False
-        normal_config.system_setting.scene_panel_show[0] = False
-        normal_config.system_setting.all_npc_position_panel_move_type = 2
+        setting = normal_config.system_setting
+        setting.makefood_sort_type = 2
+        setting.makefood_sort_order = 1
+        setting.pregnancy_panel_sort_type = 1
+        setting.instruct_type_filter[2] = False
+        setting.scene_panel_show[0] = False
+        setting.all_npc_position_panel_move_type = 2
         save_handle.establish_save(SECOND)
         self.assertTrue(saved_state(FIRST) == saved_state(SECOND))
 
@@ -70,27 +74,36 @@ class UiStateOutsideSaveTest(FastTestCase):
         """存档后改界面状态与面板选择，再读档：都还是改过的，面板回到场景面板"""
         save_handle.establish_save(FIRST)
         view.now_panel_id = constant.Panel.SEE_MAP
-        view.makefood_sort_type = 2
-        normal_config.system_setting.instruct_type_filter[2] = False
-        normal_config.system_setting.makefood_make_count[0] = 4
-        normal_config.system_setting.all_npc_position_panel_move_type = 2
+        view.makefood_filter_difficulty = 1
+        view.pregnancy_panel_filter_type = 3
+        setting = normal_config.system_setting
+        setting.makefood_sort_type = 2
+        setting.makefood_sort_order = 1
+        setting.pregnancy_panel_sort_type = 1
+        setting.instruct_type_filter[2] = False
+        setting.makefood_make_count[0] = 4
+        setting.all_npc_position_panel_move_type = 2
         save_handle.input_load_save(FIRST)
         setting = normal_config.system_setting
         self.assertEqual(
             (
                 view.now_panel_id,
-                view.makefood_sort_type,
+                view.makefood_filter_difficulty,
+                view.pregnancy_panel_filter_type,
+                setting.makefood_sort_type,
+                setting.makefood_sort_order,
+                setting.pregnancy_panel_sort_type,
                 setting.instruct_type_filter[2],
                 setting.makefood_make_count[0],
                 setting.all_npc_position_panel_move_type,
             ),
-            (constant.Panel.IN_SCENE, 2, False, 4, 2),
+            (constant.Panel.IN_SCENE, 1, 3, 2, 1, 1, False, 4, 2),
         )
 
     def test_older_build_save(self) -> None:
         """
         旧存档带着界面状态、面板选择与旧 game_type 鼠标对象：
-        尚无 settings.json 时面板选择成为全局设置，界面状态保持不变
+        尚无 settings.json 时面板选择（含排序）成为全局设置，临时筛选状态保持不变
         """
         save_handle.establish_save(FIRST)
         old_mouse = type("WFrameMouse", (), {"__module__": game_type.__name__})
@@ -101,10 +114,14 @@ class UiStateOutsideSaveTest(FastTestCase):
             scene_panel_show=[False, True, True, True, True],
             all_npc_position_panel_move_type=2,
             all_npc_position_panel_select_type=4,
+            pregnancy_panel_sort_type=1,
+            pregnancy_panel_filter_type=2,
             is_collection=True,
             rhodes_island=legacy_save.old(
                 "Rhodes_Island",
                 makefood_sort_type=3,
+                makefood_sort_order=1,
+                makefood_filter_difficulty=2,
                 makefood_make_count={0: 5, 1: 1, 2: 1},
                 reader_now=7,
             ),
@@ -114,8 +131,9 @@ class UiStateOutsideSaveTest(FastTestCase):
             game_type, "WFrameMouse", old_mouse, create=True
         ):
             legacy_save.to_legacy(FIRST, older)
-        view.makefood_sort_type = 1
         view.all_npc_position_panel_select_type = 1
+        view.makefood_filter_difficulty = 0
+        view.pregnancy_panel_filter_type = 1
         self.assertFalse(os.path.exists(settings.path))
         save_handle.input_load_save(FIRST)
         setting = normal_config.system_setting
@@ -125,10 +143,14 @@ class UiStateOutsideSaveTest(FastTestCase):
                 setting.scene_panel_show[0],
                 setting.makefood_make_count[0],
                 setting.all_npc_position_panel_move_type,
-                view.makefood_sort_type,
+                setting.makefood_sort_type,
+                setting.makefood_sort_order,
+                setting.pregnancy_panel_sort_type,
                 view.all_npc_position_panel_select_type,
+                view.makefood_filter_difficulty,
+                view.pregnancy_panel_filter_type,
             ),
-            (False, False, 5, 2, 1, 1),
+            (False, False, 5, 2, 3, 1, 1, 1, 0, 1),
         )
 
 

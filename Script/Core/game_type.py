@@ -1460,6 +1460,9 @@ class System_Setting:
         self.makefood_cook_mode: dict[int, int] = {0: 0, 1: 0, 2: 0}
         self.makefood_make_count: dict[int, int] = {0: 1, 1: 1, 2: 1}
         self.all_npc_position_panel_move_type: int = 0
+        self.makefood_sort_type: int = 0
+        self.makefood_sort_order: int = 0
+        self.pregnancy_panel_sort_type: int = 0
 
 
 class Ai_Setting:
@@ -1468,19 +1471,12 @@ class Ai_Setting:
     def __init__(self) -> None:
         """初始化AI设置对象"""
         self.ai_chat_setting: dict[int, Any] = {}
-        """ ai聊天设定，见Ai_Chat_Setting.csv """
         self.ai_chat_api_key: dict[str, str] = {}
-        """ ai聊天api key """
         self.now_ai_chat_model: str = ""
-        """ 当前使用的ai聊天模型 """
         self.now_ai_chat_base_url: str = ""
-        """ 当前使用的自定义base url """
         self.now_ai_chat_proxy: list = ["", ""]
-        """ 当前使用的代理，[0代理ip,1代理端口] """
         self.ai_chat_translator_setting: int = 0
-        """ 是否开启ai聊天翻译功能，0不开启，1仅翻译地文，2翻译地文和口上 """
         self.send_data_flags: dict[int, bool] = {}
-        """ 记录向AI发送哪些数据 """
 
 
 class TargetChange:

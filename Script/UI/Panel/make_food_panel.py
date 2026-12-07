@@ -54,8 +54,8 @@ def current_filter() -> service.ListFilter:
         tuple(view.makefood_filter_type),
         view.makefood_filter_difficulty,
         view.makefood_filter_time,
-        view.makefood_sort_type,
-        view.makefood_sort_order,
+        service.sort_type(),
+        service.sort_order(),
     )
 
 
@@ -182,7 +182,7 @@ class Make_food_Panel:
         option_row(
             return_list,
             service.sort_type_labels(),
-            {view.makefood_sort_type},
+            {service.sort_type()},
             MARKED,
             "sort_type",
             width,
@@ -193,7 +193,7 @@ class Make_food_Panel:
         option_row(
             return_list,
             service.sort_order_labels(),
-            {view.makefood_sort_order},
+            {service.sort_order()},
             MARKED,
             "sort_order",
             width,
@@ -405,13 +405,12 @@ class Make_food_Panel:
     def clear_filter_and_sort(self) -> None:
         """清除筛选和排序"""
         self.clear_filter()
-        view.makefood_sort_type = 0
-        view.makefood_sort_order = 0
+        service.reset_sort()
 
     def set_sort_type(self, sort_type: int) -> None:
         """设置排序维度"""
-        view.makefood_sort_type = sort_type
+        service.set_sort_type(sort_type)
 
     def set_sort_order(self, sort_order: int) -> None:
         """设置排序顺序"""
-        view.makefood_sort_order = sort_order
+        service.set_sort_order(sort_order)

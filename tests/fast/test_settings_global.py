@@ -139,6 +139,9 @@ class SettingsFileRoundTrip(SettingsTestCase):
         setting.makefood_cook_mode[1] = 1
         setting.makefood_make_count[2] = 4
         setting.all_npc_position_panel_move_type = 2
+        setting.makefood_sort_type = 2
+        setting.makefood_sort_order = 1
+        setting.pregnancy_panel_sort_type = 1
         settings.save()
         written = vars(setting)
         self.fresh_process()
@@ -234,19 +237,51 @@ class SettingsFileRoundTrip(SettingsTestCase):
             {
                 "instruct_type_filter": {1: True},
                 "all_npc_position_panel_move_type": 2,
+                "makefood_sort_type": 0,
+                "makefood_sort_order": 1,
+                "pregnancy_panel_sort_type": 0,
             },
         )
-        settings.adopt(None, {"all_npc_position_panel_move_type": 1})
+        with open(self.path, encoding="utf-8") as setting_file:
+            on_disk = json.load(setting_file)
+        self.assertEqual(
+            (
+                on_disk["makefood_sort_type"],
+                on_disk["makefood_sort_order"],
+                on_disk["pregnancy_panel_sort_type"],
+            ),
+            (0, 1, 0),
+        )
+        settings.adopt(
+            None,
+            {
+                "all_npc_position_panel_move_type": 1,
+                "makefood_sort_type": 3,
+                "makefood_sort_order": 0,
+                "pregnancy_panel_sort_type": 1,
+            },
+        )
         self.fresh_process()
         settings.install()
-        settings.adopt(None, {"all_npc_position_panel_move_type": 0})
+        settings.adopt(
+            None,
+            {
+                "all_npc_position_panel_move_type": 0,
+                "makefood_sort_type": 2,
+                "makefood_sort_order": 0,
+                "pregnancy_panel_sort_type": 1,
+            },
+        )
         setting = normal_config.system_setting
         self.assertEqual(
             (
                 setting.instruct_type_filter[1],
                 setting.all_npc_position_panel_move_type,
+                setting.makefood_sort_type,
+                setting.makefood_sort_order,
+                setting.pregnancy_panel_sort_type,
             ),
-            (False, 2),
+            (False, 2, 0, 1, 0),
         )
 
     def test_partial_preferences_adopt_default_value_persists_ownership(
@@ -257,13 +292,40 @@ class SettingsFileRoundTrip(SettingsTestCase):
         with open(self.path, "w", encoding="utf-8") as setting_file:
             json.dump(older, setting_file)
         settings.install()
-        settings.adopt(None, {"all_npc_position_panel_move_type": 0})
-        settings.adopt(None, {"all_npc_position_panel_move_type": 2})
+        settings.adopt(
+            None,
+            {
+                "all_npc_position_panel_move_type": 0,
+                "makefood_sort_type": 0,
+                "pregnancy_panel_sort_type": 0,
+            },
+        )
+        settings.adopt(
+            None,
+            {
+                "all_npc_position_panel_move_type": 2,
+                "makefood_sort_type": 3,
+                "pregnancy_panel_sort_type": 1,
+            },
+        )
         self.fresh_process()
         settings.install()
-        settings.adopt(None, {"all_npc_position_panel_move_type": 1})
+        settings.adopt(
+            None,
+            {
+                "all_npc_position_panel_move_type": 1,
+                "makefood_sort_type": 2,
+                "pregnancy_panel_sort_type": 1,
+            },
+        )
+        setting = normal_config.system_setting
         self.assertEqual(
-            normal_config.system_setting.all_npc_position_panel_move_type, 0
+            (
+                setting.all_npc_position_panel_move_type,
+                setting.makefood_sort_type,
+                setting.pregnancy_panel_sort_type,
+            ),
+            (0, 0, 0),
         )
 
     def test_saving_before_adopt_claims_missing_preference(self) -> None:
@@ -273,10 +335,26 @@ class SettingsFileRoundTrip(SettingsTestCase):
             json.dump(older, setting_file)
         settings.install()
         normal_config.system_setting.all_npc_position_panel_move_type = 1
+        normal_config.system_setting.makefood_sort_type = 2
         settings.save()
-        settings.adopt(None, {"all_npc_position_panel_move_type": 2})
+        settings.adopt(
+            None,
+            {
+                "all_npc_position_panel_move_type": 2,
+                "makefood_sort_type": 3,
+                "makefood_sort_order": 1,
+                "pregnancy_panel_sort_type": 1,
+            },
+        )
+        setting = normal_config.system_setting
         self.assertEqual(
-            normal_config.system_setting.all_npc_position_panel_move_type, 1
+            (
+                setting.all_npc_position_panel_move_type,
+                setting.makefood_sort_type,
+                setting.makefood_sort_order,
+                setting.pregnancy_panel_sort_type,
+            ),
+            (1, 2, 0, 0),
         )
 
     def test_first_install_takes_holder_settings(self) -> None:

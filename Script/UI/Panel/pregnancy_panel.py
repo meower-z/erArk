@@ -11,6 +11,7 @@ from Script.Core import get_text, flow_handle, constant, py_cmd, text_handle
 from Script.UI.Moudle import draw, view
 from Script.Config import normal_config
 from Script.Modules.gameplay_resolution import pregnancy_overview_service
+from Script.Modules.save_load import settings
 from Script.System.Pregnancy_System import family_tree_draw, pregnancy_constant
 
 _: FunctionType = get_text._
@@ -31,6 +32,12 @@ def get_date_text(now_time: datetime.datetime) -> str:
     str -- 格式化文本
     """
     return pregnancy_constant.format_season_date(now_time)
+
+
+def _saved_sort_type() -> int:
+    """读取怀孕总览排序设置，非法值回退为 0。"""
+    raw = normal_config.system_setting.pregnancy_panel_sort_type
+    return raw if type(raw) is int and raw in (0, 1) else 0
 
 
 class Pregnancy_Overview_Panel:
@@ -115,9 +122,8 @@ class Pregnancy_Overview_Panel:
         info_draw = draw.NormalDraw()
         info_draw.text = _("排序方式：")
         info_draw.draw()
-        sort_text = pregnancy_overview_service.sort_button_text(
-            view.pregnancy_panel_sort_type
-        )
+        sort_type = _saved_sort_type()
+        sort_text = pregnancy_overview_service.sort_button_text(sort_type)
         sort_draw = draw.LeftButton(
             sort_text,
             _("切换排序"),
@@ -157,7 +163,7 @@ class Pregnancy_Overview_Panel:
         line_feed.draw()
 
         chara_stage_list = pregnancy_overview_service.overview_rows(
-            view.pregnancy_panel_filter_type, view.pregnancy_panel_sort_type
+            view.pregnancy_panel_filter_type, sort_type
         )
         if not len(chara_stage_list):
             info_draw = draw.NormalDraw()
@@ -293,8 +299,11 @@ class Pregnancy_Overview_Panel:
         self.now_page = page_id
 
     def change_sort_type(self) -> None:
-        """切换总览页的排序方向"""
-        view.pregnancy_panel_sort_type = 1 - view.pregnancy_panel_sort_type
+        """切换总览页的排序方向并写盘"""
+        normal_config.system_setting.pregnancy_panel_sort_type = (
+            1 - _saved_sort_type()
+        )
+        settings.save()
 
     def change_filter_type(self, stage_id: int) -> None:
         """
