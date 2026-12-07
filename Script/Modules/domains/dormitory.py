@@ -9,7 +9,9 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from Script.Kernel import core
+from Script.Modules.domains import chara_life, identity
 from Script.Modules.gameplay_resolution import working
+from Script.Modules.save_load import reset
 
 KEY = "base.dormitory_managers"
 """ 各层宿舍管理员在全局数据里的键 """
@@ -65,3 +67,36 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     if not working.same(stored, working.get(None, KEY)):
         working.put(None, KEY, stored)
     return 0
+
+
+@reset.repair
+def repair_overcrowded_rooms() -> None:
+    """读档时将普通宿舍中超员的常规住户按既有选房规则重分配到开放普通宿舍"""
+    from Script.System.Dormitory_System import common as dormitory_common
+
+    room_residents: dict[str, list[int]] = {}
+    for cid in sorted(dormitory_common.get_dormitory_resident_id_set()):
+        if not identity.exists(cid):
+            continue
+        room_residents.setdefault(chara_life.dormitory(cid), []).append(cid)
+    for room_path in sorted(room_residents):
+        cids = room_residents[room_path]
+        if len(cids) <= 2 or not dormitory_common.get_layer_by_dormitory_path(
+            room_path
+        ):
+            continue
+        normal_cids = [
+            cid
+            for cid in cids
+            if dormitory_common.get_residence_type(cid) == "dormitory"
+        ]
+        for cid in normal_cids[2:]:
+            room_occupancy = (
+                dormitory_common.get_open_dormitory_room_occupancy()
+            )
+            if not room_occupancy:
+                break
+            new_room = dormitory_common.pick_dormitory_room(room_occupancy)
+            if new_room == room_path:
+                continue
+            chara_life.dormitory.set(cid, new_room)

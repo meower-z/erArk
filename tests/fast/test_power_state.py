@@ -19,7 +19,6 @@ from Script.Modules.domains import power, power_supply, warehouse
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import reset, upgrade
 from Script.System.Official_Event_System import ri_value
-from Script.Test.Static_Check import repair
 from Script.Test.Static_Check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase
 from Script.Modules.domains import chara_life
@@ -193,7 +192,7 @@ class PowerStateTest(FastTestCase):
         self.assertFalse(self.flagged("ISLAND-28"))
         power.set_plant(main_operators=(1, 9999, 0, 0))
         self.assertTrue(self.flagged("ISLAND-28"))
-        repair.repair_main_power_operator_slots()
+        power.repair_main_operators()
         self.assertEqual(power.plant()["main_operators"], (1, 0, 0, 0))
 
     def test_official_event_power(self) -> None:

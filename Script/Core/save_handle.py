@@ -847,17 +847,6 @@ def exact_stats() -> None:
     return
 
 
-def repair_installed() -> None:
-    """
-    读档的 Reset 步骤，在角色投影之后：游戏状态自检（系统设置14号，默认关闭）对载入后的存档做保守修复，
-    包在开关关闭时不会被导入；修复经这一步的缓冲区读写 GameState
-    """
-    if normal_config.system_setting.base_setting.get(14, 0):
-        from Script.Test import Static_Check as static_check_system
-
-        static_check_system.run_load_repair()
-
-
 def update_dict_with_default(
     loaded_dict: dict[str, Any], default_dict: dict[str, Any]
 ) -> int:

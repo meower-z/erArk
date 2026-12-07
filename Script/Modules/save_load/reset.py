@@ -123,16 +123,6 @@ def _project(
     return actions.project(new)
 
 
-def _repair_installed(
-    new: core.GameState, why: Mapping[str, core.JSON]
-) -> core.GameState:
-    """读档时，系统设置 14（是否开启游戏状态自检）开着就运行读档修复（run_load_repair）"""
-    from Script.Core import save_handle
-
-    save_handle.repair_installed()
-    return new
-
-
 def _repairs_registered(
     new: core.GameState, why: Mapping[str, core.JSON]
 ) -> core.GameState:
@@ -176,7 +166,6 @@ STEPS: tuple[ResetStep, ...] = (
     ResetStep(
         "reconcile_projected", frozenset({"load"}), _reconcile_roster_data
     ),
-    ResetStep("repair_installed", frozenset({"load"}), _repair_installed),
     ResetStep("repairs", frozenset({"load"}), _repairs_registered),
     ResetStep(
         "reconcile_roster_data",

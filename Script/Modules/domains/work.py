@@ -29,6 +29,8 @@ DIPLOMAT_WORK = 131
 """ 外交官的岗位id """
 ENVOY_WORK = 132
 """ 邀请专员的岗位id """
+WARDEN_WORK = 191
+""" 监狱长的岗位id """
 
 working.register(WARDEN, 0)
 
@@ -182,3 +184,23 @@ def repair_legacy_diplomats() -> None:
             chara_life.work_type.set(cid, ENVOY_WORK)
         elif country:
             flags.set(cid, in_diplomatic_visit=country)
+
+
+@reset.repair
+def repair_warden() -> None:
+    """读档时修正指向不存在角色或非监狱长岗位的监狱长引用"""
+    warden_id = warden()
+    if warden_id == 0:
+        return
+    if (
+        type(warden_id) is int
+        and identity.exists(warden_id)
+        and chara_life.work_type(warden_id) == WARDEN_WORK
+    ):
+        return
+    actual = [
+        cid
+        for cid in identity.ids()
+        if chara_life.work_type(cid) == WARDEN_WORK
+    ]
+    set_warden(actual[0] if len(actual) == 1 else 0)

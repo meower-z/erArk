@@ -15,7 +15,6 @@ from fractions import Fraction
 from Script.Kernel import core
 from Script.Modules.domains import needs, pregnancy
 from Script.Modules.gameplay_resolution import working
-from Script.Test.Static_Check import repair
 from Script.Test.Static_Check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase
 from tests import kernel_data
@@ -77,15 +76,15 @@ class NeedsChecksTest(FastTestCase):
         self.assertTrue(self.flagged("BODY-26"))
 
     def test_repair_pulls_angry_back(self) -> None:
-        """SUPP-05 的修复把愤怒 -3 拉回 0，写进 body.needs"""
+        """SUPP-05 对应的领域读档修补把愤怒 -3 拉回 0，写进 body.needs"""
         needs.set(1, angry=-3)
-        repair.repair_angry_point_lower_bound()
+        needs.repair_angry_lower_bound()
         self.assertEqual(needs.of(1)["angry"], 0)
 
     def test_repair_pulls_tired_back(self) -> None:
-        """NUM-27 的修复把越界的疲劳拉回 160，饥饿不动"""
+        """NUM-27 对应的领域读档修补把越界的疲劳拉回 160，饥饿不动"""
         needs.set(1, tired=Fraction(321, 2), hunger=Fraction(7, 3))
-        repair.repair_fatigue_family_range()
+        needs.repair_need_bounds()
         stats = needs.of(1)
         self.assertEqual(
             (stats["tired"], stats["hunger"]), (160, Fraction(7, 3))

@@ -320,7 +320,6 @@ class RepairFollowFlagTest(FastTestCase):
         for module, name in (
             (save_handle, "install_save"),
             (save_handle, "exact_stats"),
-            (save_handle, "repair_installed"),
         ):
             self.enterContext(mock.patch.object(module, name))
         self.enterContext(

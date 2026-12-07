@@ -274,7 +274,6 @@ class SceneByRoomWorldRegressionTest(FastTestCase):
         for mod, attr, fn in (
             (save_handle, "install_save", lambda *_a: None),
             (save_handle, "exact_stats", lambda *_a: None),
-            (save_handle, "repair_installed", lambda *_a: None),
             (actions, "project", lambda g: g),
             (
                 character_behavior,
