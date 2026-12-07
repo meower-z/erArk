@@ -111,10 +111,9 @@ _EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
 _context = _RunContext(_EMPTY, _EMPTY)
 _bodies: dict[str, Callable[..., Any]] = {}
 _hooks = HookTable()
-_commit_hooks = CommitHookTable(
-    on_loaded_change=lambda: _context.triggers.invalidate()
-)
+_commit_hooks = CommitHookTable(lambda: _context.triggers.invalidate())
 on_commit = _commit_hooks.on_commit
+sync_snapshot = _commit_hooks.sync_snapshot
 _event_table = EventTable(
     on_loaded_change=lambda: _context.triggers.invalidate()
 )
