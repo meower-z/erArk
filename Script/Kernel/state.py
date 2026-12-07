@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum, StrEnum
 from fractions import Fraction
-from typing import Any, cast
+from typing import Any
 
 from immutables import Map, MapMutation
 
@@ -38,8 +38,6 @@ type MapUpdate = Mapping[str, JSON | _DeleteSentinel]
 
 _ATOMS = frozenset((type(None), bool, int, float, Fraction, str))
 """ 冻结时原样沿用的标量类型 """
-_STR_ONLY = frozenset((str,))
-""" 字典快速路径允许的原生键类型 """
 _VERIFIED_MAPS: dict[int, weakref.ref[Map[Any, Any]]] = {}
 """ 已通过递归键与值冻结校验的持久化 Map 弱引用登记表，对象回收时自动移除 """
 
@@ -207,17 +205,33 @@ def frozen(value: JSON) -> JSON:
     kind = type(value)
     if kind in _ATOMS:
         return value
+    if kind is Map:
+        raw_map: Any = value
+        ref = _VERIFIED_MAPS.get(id(raw_map))
+        if ref is not None and ref() is raw_map:
+            return raw_map
+        return frozen_data(raw_map)
+    if kind is dict:
+        raw_dict: Any = value
+        return frozen_data(raw_dict)
+    if kind is tuple:
+        raw_tuple: Any = value
+        for item in raw_tuple:
+            if type(item) not in _ATOMS:
+                out = tuple(frozen(x) for x in raw_tuple)
+                for a, b in zip(out, raw_tuple, strict=True):
+                    if a is not b:
+                        return out
+                return raw_tuple
+        return raw_tuple
+    if kind is list:
+        raw_list: Any = value
+        return tuple(frozen(item) for item in raw_list)
     if isinstance(value, Mapping):
-        return frozen_data(cast(Mapping[str, JSON], value))
+        other_map: Any = value
+        return frozen_data(other_map)
     if isinstance(value, tuple | list):
-        if kind is tuple and all(type(item) in _ATOMS for item in value):
-            return value
-        out = tuple(frozen(item) for item in value)
-        if kind is tuple and all(
-            a is b for a, b in zip(out, value, strict=True)
-        ):
-            return value
-        return out
+        return tuple(frozen(item) for item in value)
     if isinstance(value, Enum):
         if isinstance(value, str):
             return str.__str__(value)
@@ -230,34 +244,38 @@ def frozen_data(data: Mapping[str, JSON]) -> StateData:
     """将键为字符串的映射递归冻结为已校验持久化 Map；空映射返回 EMPTY_DATA，已校验持久化 Map O(1) 原样沿用"""
     kind = type(data)
     if kind is Map:
-        if _is_verified_map(data):
-            return cast(StateData, data)
-        if not data:
+        raw: Any = data
+        ref = _VERIFIED_MAPS.get(id(raw))
+        if ref is not None and ref() is raw:
+            return raw
+        if not raw:
             return EMPTY_DATA
         mut: MapMutation[str, JSON] | None = None
-        for key, item in data.items():
-            fixed_key = _frozen_key(key)
-            fixed = frozen(item)
+        for key, item in raw.items():
+            fixed_key = key if type(key) is str else _frozen_key(key)
+            fixed = item if type(item) in _ATOMS else frozen(item)
             if fixed_key is not key or fixed is not item:
                 if mut is None:
-                    mut = cast(StateData, data).mutate()
+                    mut = raw.mutate()
                 if fixed_key is not key:
                     del mut[key]
                 mut[fixed_key] = fixed
-        return _mark_verified(
-            cast(StateData, data) if mut is None else mut.finish()
-        )
+        return _mark_verified(raw if mut is None else mut.finish())
     if not data:
         return EMPTY_DATA
-    if (
-        kind is dict
-        and set(map(type, data)) <= _STR_ONLY
-        and set(map(type, data.values())) <= _ATOMS
-    ):
-        return _mark_verified(Map(data))
+    if kind is dict:
+        all_atoms = True
+        for key, item in data.items():
+            if type(key) is not str or type(item) not in _ATOMS:
+                all_atoms = False
+                break
+        if all_atoms:
+            return _mark_verified(Map(data))
     mut = EMPTY_DATA.mutate()
     for key, item in data.items():
-        mut[_frozen_key(key)] = frozen(item)
+        mut[key if type(key) is str else _frozen_key(key)] = (
+            item if type(item) in _ATOMS else frozen(item)
+        )
     return _mark_verified(mut.finish())
 
 
@@ -405,10 +423,9 @@ def apply_map_updates(
 ) -> tuple[StateData, tuple[str, ...], bool]:
     """以 O(k log M) 对持久化映射做一层子键局部更新，返回 (新映射, 改动子键, 是否变更)"""
     was_map = type(current) is Map
-    if was_map:
-        base = frozen_data(cast(StateData, current))
-    elif isinstance(current, Mapping):
-        base = frozen_data(cast(Mapping[str, JSON], current))
+    if was_map or isinstance(current, Mapping):
+        raw_cur: Any = current
+        base = frozen_data(raw_cur)
     else:
         base = EMPTY_DATA
     if not updates:

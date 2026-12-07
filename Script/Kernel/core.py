@@ -127,7 +127,7 @@ _hook_only: set[str] = set()
 _actions: set[str] = set()
 
 
-def _send(name: str, args: tuple[object, ...]) -> object:
+def _send(name: str, args: tuple[object, ...]) -> Any:
     chain = _dispatch.get(name)
     if chain is None:
         return _tracked(_bodies[name](*args))
@@ -183,7 +183,7 @@ class Export[*Ts, R](HookOnly[*Ts, R]):
         """经各模块的钩子调用这个钩子点，钩子点登记为只由内核循环调用时报错"""
         if self.name in _hook_only:
             raise RuntimeError(f"{self.name} is called only by the kernel loop")
-        return cast(R, _send(self.name, tuple(args)))
+        return _send(self.name, tuple(args))
 
 
 def export[*Ts, R](
@@ -212,7 +212,7 @@ def hook_only[*Ts, R](
 
 
 def _loop_calls[*Ts, R](fn: HookOnly[*Ts, R], *args: *Ts) -> R:
-    return cast(R, _send(fn.name, tuple(args)))
+    return _send(fn.name, tuple(args))
 
 
 type InputHook[*Ts, R] = Callable[[*Ts], tuple[*Ts] | Intercept[R]]
@@ -273,8 +273,8 @@ def state() -> GameState:
 
 def read_state() -> GameState:
     """供工作集读取当前状态；处于事件触发器求值期间返回自动读追踪视图"""
-    view = _context.read_view
-    return _context.boundary if view is None else cast(GameState, view)
+    view: Any = _context.read_view
+    return _context.boundary if view is None else view
 
 
 def _swap_read_view(
@@ -415,7 +415,7 @@ def start_action(act: Action) -> Effects:
         raise RuntimeError(f"{act.action_id} cannot start with {act.status}")
     act = _frozen_action(replace(act, start=_context.state.clock))
     _set_action(act.who, act)
-    return cast(Effects, _send(act.action_id, (act,)))
+    return _send(act.action_id, (act,))
 
 
 @hook_only("kernel.EndAction")
@@ -427,7 +427,7 @@ def end_action(act: Action) -> Effects:
     Return arguments:
     Effects -- 结束函数返回的效果
     """
-    return cast(Effects, _send(f"{act.action_id}.end", (act,)))
+    return _send(f"{act.action_id}.end", (act,))
 
 
 @hook_only("kernel.TimeElapse")

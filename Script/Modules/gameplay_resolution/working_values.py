@@ -6,7 +6,7 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
-from typing import cast
+from typing import Any, cast
 
 from immutables import Map
 
@@ -446,13 +446,17 @@ def same_fast(a: object, b: object) -> bool:
     if ta in _ATOMS:
         return bool(a == b)
     if ta is tuple:
-        a_t = cast(tuple[object, ...], a)
-        b_t = cast(tuple[object, ...], b)
-        if len(a_t) == len(b_t) <= 4:
-            return all(
-                x is y or (type(x) is type(y) and type(x) in _ATOMS and x == y)
-                for x, y in zip(a_t, b_t, strict=True)
-            )
+        a_t: Any = a
+        b_t: Any = b
+        if len(a_t) != len(b_t) or len(a_t) > 4:
+            return False
+        for x, y in zip(a_t, b_t, strict=True):
+            if x is y:
+                continue
+            tx = type(x)
+            if tx is not type(y) or tx not in _ATOMS or x != y:
+                return False
+        return True
     return False
 
 
