@@ -18,14 +18,6 @@ from .context import CheckContext
 _EMPTY_MAP: Mapping[str, core.JSON] = kernel_state.EMPTY_DATA
 
 
-def _same_val(a: object, b: object) -> bool:
-    if a is b:
-        return True
-    return (
-        type(a) is type(b) and isinstance(a, (bool, int, float, str)) and a == b
-    )
-
-
 def _diff_map_keys(
     prev_map: Mapping[str, core.JSON] | None,
     curr_map: Mapping[str, core.JSON] | None,
@@ -34,14 +26,7 @@ def _diff_map_keys(
         return set()
     pm = prev_map if prev_map is not None else _EMPTY_MAP
     cm = curr_map if curr_map is not None else _EMPTY_MAP
-    changed: set[str] = set()
-    for k, cv in cm.items():
-        if k not in pm or not _same_val(pm[k], cv):
-            changed.add(k)
-    for k in pm:
-        if k not in cm:
-            changed.add(k)
-    return changed
+    return set(kernel_state.diff_map_keys(pm, cm))
 
 
 def _extract_offstage(
@@ -129,16 +114,15 @@ def compute_diff(
 ) -> StateDiff:
     """以 O(变更条目数) 计算两份不可变 GameState 之间的精准差分。"""
     clock_changed = prev.clock != curr.clock
-    prev_ros_idx = prev.index.get(roster.ACTIVE_INDEX)
+    diff_index = _diff_map_keys(prev.index, curr.index)
     curr_ros_idx = curr.index.get(roster.ACTIVE_INDEX)
-    roster_index_changed = not _same_val(prev_ros_idx, curr_ros_idx) or (
+    roster_index_changed = (roster.ACTIVE_INDEX in diff_index) or (
         curr_ros_idx is None and prev.characters is not curr.characters
     )
     prev_off = _extract_offstage(prev)
     curr_off = _extract_offstage(curr)
-    prev_sc_idx = prev.index.get(scene_state.BY_ROOM)
     curr_sc_idx = curr.index.get(scene_state.BY_ROOM)
-    scene_index_changed = (prev_sc_idx is not curr_sc_idx) or (
+    scene_index_changed = (scene_state.BY_ROOM in diff_index) or (
         curr_sc_idx is None
         and (
             prev.characters is not curr.characters

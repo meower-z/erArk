@@ -23,42 +23,11 @@ from Script.Kernel.state import (
     GameState,
     _frozen_key,
     begin_data_only_scope,
+    diff_map_keys,
     end_data_only_scope,
 )
 
 _rust = load_native()
-_RUST_MAP_TYPE = _rust.PersistentMap if _rust is not None else None
-_RUST_DIFF_MAP_KEYS = _rust.diff_map_keys if _rust is not None else None
-_MISSING = object()
-
-
-def _same_entry(before_val: object, after_val: object) -> bool:
-    if before_val is after_val:
-        return True
-    if before_val is _MISSING or after_val is _MISSING:
-        return False
-    return type(before_val) is type(after_val) and before_val == after_val
-
-
-def _diff_mapping_keys(
-    before_map: Mapping[str, object], after_map: Mapping[str, object]
-) -> Iterable[str]:
-    if before_map is after_map:
-        return ()
-    if (
-        _RUST_MAP_TYPE is not None
-        and _RUST_DIFF_MAP_KEYS is not None
-        and type(before_map) is _RUST_MAP_TYPE
-        and type(after_map) is _RUST_MAP_TYPE
-    ):
-        return _RUST_DIFF_MAP_KEYS(before_map, after_map)
-    return (
-        key
-        for key in set(before_map) | set(after_map)
-        if not _same_entry(
-            before_map.get(key, _MISSING), after_map.get(key, _MISSING)
-        )
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,10 +235,10 @@ def build_delta(
                 before_c = before_chars.get(who)
                 if before_c is None or before_c.data is after_c.data:
                     continue
-                for key in _diff_mapping_keys(before_c.data, after_c.data):
+                for key in diff_map_keys(before_c.data, after_c.data):
                     char_map.setdefault(key, set()).add(who)
         if before.data is not after.data:
-            global_set.update(_diff_mapping_keys(before.data, after.data))
+            global_set.update(diff_map_keys(before.data, after.data))
     frozen_chars: Mapping[str, frozenset[str]] = MappingProxyType(
         {key: frozenset(whos) for key, whos in char_map.items()}
     )

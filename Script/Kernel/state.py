@@ -26,6 +26,8 @@ type Characters = Map[str, Character]
 
 _rust = load_native()
 _RUST_MAP: type[Any] | None = None if _rust is None else _rust.PersistentMap
+_RUST_DIFF_MAP_KEYS: Any = None if _rust is None else _rust.diff_map_keys
+_MISSING = object()
 PersistentMap: type[Any] = Map if _RUST_MAP is None else _RUST_MAP
 """ 内核当前生效的持久化映射实现（加载 Rust 扩展时为 _erark_rust.PersistentMap，否则为 immutables.Map） """
 PERSISTENT_MAP_TYPES: tuple[type[Any], ...] = (
@@ -476,6 +478,41 @@ def apply_map_updates(
         base if mut is None else _mark_verified(mut.finish()),
         tuple(touched),
         True,
+    )
+
+
+def _same_entry(before_val: object, after_val: object) -> bool:
+    if before_val is after_val:
+        return True
+    if before_val is _MISSING or after_val is _MISSING:
+        return False
+    if type(before_val) is not type(after_val):
+        return False
+    if isinstance(before_val, tuple) and isinstance(after_val, tuple):
+        return len(before_val) == len(after_val) and all(
+            _same_entry(a, b)
+            for a, b in zip(before_val, after_val, strict=True)
+        )
+    return bool(before_val == after_val)
+
+
+def diff_map_keys(
+    before: Mapping[str, Any], after: Mapping[str, Any]
+) -> tuple[str, ...]:
+    """返回两份映射之间增删或值变更的顶层键元组，双方均为 Rust PersistentMap 时走原生快速路径"""
+    if before is after:
+        return ()
+    if (
+        _RUST_MAP is not None
+        and _RUST_DIFF_MAP_KEYS is not None
+        and type(before) is _RUST_MAP
+        and type(after) is _RUST_MAP
+    ):
+        return cast(tuple[str, ...], _RUST_DIFF_MAP_KEYS(before, after))
+    return tuple(
+        key
+        for key in set(before) | set(after)
+        if not _same_entry(before.get(key, _MISSING), after.get(key, _MISSING))
     )
 
 
