@@ -1,317 +1,269 @@
 # -*- coding: UTF-8 -*-
 """
 静态检查系统 - H系统/群交/逆推/隐奸领域检查
-本模块实现 HGROUP-01 ~ HGROUP-31 共31条不变量检查，来源为
-final_invariants_h_group.md（H-xx + HS-xx 不变式清单）。
-
-约定与踩坑说明（写在此处，避免散落在各检查函数注释里重复）：
-1. `cid == 0` 恒为玩家角色(博士)。`NPCS = roster.active() - {0}`，`ALL = roster.active() | {0}`：
-   统一用这两个集合而不是 `identity.table()`——只有"已获得"角色会被结算逻辑写入，
-   未获得角色可能带初始化/迁移残留数据。
-2. "同场景" = `activity.position(cid) == activity.position(0)`（位置为List[str]）。
-3. 隐奸模式1/2会主动把玩家is_h置False（hidden_sex_panel.py:439-441），凡以"玩家在H"为前提的
-   检查都排除hidden_sex_mode!=0的情形；`ask_hidden_sex`效果链不含462，"隐奸模式3/4⇒玩家is_h"
-   是假命题，本模块不实现该子句。
-4. 交互对象（`activity.target`）可在H中被UI自由切换（无H守卫），任何条目都不把它当H绑定关系使用，
-   只作为失败上下文里的诊断线索出现。
-5. 时停回合完全跳过NPC结算（character_behavior.py NPC循环在time_stop_mode为真时break），
-   凡依赖"NPC AI每回合自愈"的检查都用`not mode.time_stop`守住。
-6. 时停会把ALL全员(含玩家)的unconscious_h改写为3，关闭时全员写0，凡以unconscious_h为条件的
-   检查在时停回合都换了语义，相关条目已加时停守卫或把该值放进失败上下文供triage。
-7. 六九式(en_name sixty_nine)合法地同时占用mouth槽与侍奉槽，分类表把它归入"侍奉"组，
-   HGROUP-09对mouth槽显式放行sixty_nine。
-8. HGROUP-02/14/15使用警示级别(severity=warning)，消息前缀"[warning] "；HGROUP-02只诊断模式与人数不一致，
-   不预设具体效果链成因，性技实操课允许仅1名学生。
-9. 所有字段访问一律使用getattr/dict.get加默认值防御，绝不能因为老存档缺字段或类型不符而让
-   检查器自身抛异常——异常本身会被框架转成"检查异常"记录，但这会掩盖真正的不变量证据。
+实现 HGROUP-01 ~ HGROUP-31 共 31 条纯快照不变量检查，覆盖群交模板与人数、隐奸/露出双向一致、
+逆推、催眠互斥、无意识 H、时停、装睡、自慰互斥、体位所有权与脱离 H 残留清理。
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
+
 from Script.Core import num
-from Script.Design import game_time
 from Script.Modules.domains import (
     abilities,
     activity,
     flags,
     h_state,
+    h_state_codec,
     history,
     hypnosis,
+    identity,
+    modes,
+    needs,
 )
-from Script.Modules.domains import modes, needs, roster
-from ..check_registry import CheckFailure, register_check, make_failure
-
-from typing import TYPE_CHECKING
-from Script.Modules.domains import identity
+from ..check_registry import (
+    CharacterUniverse as U,
+    CheckDeps,
+    CheckFailure,
+    CheckScope as S,
+    Severity,
+    make_failure,
+    register_check,
+)
+from ..context import CheckContext, resolve_ctx, run_per_char_check
 
 if TYPE_CHECKING:
     from types import ModuleType
     from Script.Config import config_def
-    from typing import Any
 
 game_config: ModuleType | None
 try:
     from Script.Config import game_config as _game_config_module
 
     game_config = _game_config_module
-except Exception:  # pragma: no cover - 独立运行环境下Config包本身也可能不可导入
+except Exception:
     game_config = None
 
-
-# ---------------------------------------------------------------------------
-# 公共辅助函数
-# ---------------------------------------------------------------------------
-
-
-def _pl() -> identity.Identity | None:
-    """
-    返回值: 玩家角色对象(cid=0)，cache未初始化或0号角色不存在时返回None
-    功能: 统一获取玩家角色对象
-    """
-    return identity.get(0)
-
-
-def _npcs() -> set[int]:
-    """
-    返回值: Set[int] 已获得的非玩家角色id集合，即npc_id_got - {0}
-    功能: 提供不变式清单约定的NPCS集合，供各检查复用，避免每个检查函数各自求一遍差集
-    """
-    got = roster.active()
-    if not got:
-        return set()
-    return set(got) - {0}
+_WARN = Severity.WARNING
+_VALID_SEX_POSITIONS = frozenset(range(1, 13)) | frozenset({-1})
+_TEMPLATE_PARTS = frozenset({"mouth", "L_hand", "R_hand", "penis", "anal"})
+_FLG = flags.KEY
+_POS = activity.POSITION
+_BEH = activity.BEHAVIOR
+_HS = h_state.KEY
+_HYP = hypnosis.KEY
+_GS = modes.GROUP_SEX
+_TS = modes.TIME_STOP
+_LOG = history.LOG
+_ID = identity.KEY
 
 
-def _all() -> set[int]:
-    """
-    返回值: Set[int] 已获得的全部角色id集合(含玩家)，即npc_id_got | {0}
-    功能: 提供不变式清单约定的ALL集合，供各检查复用
-    """
-    got = roster.active()
-    base = set(got) if got else set()
-    return base | {0}
+def _deps(
+    scope: S,
+    universe: U = U.LIVE,
+    char: Iterable[str] = (),
+    glob: Iterable[str] = (),
+    *,
+    clock: bool = False,
+    roster: bool = False,
+    player: Iterable[str] = (),
+    ident: bool = False,
+) -> CheckDeps:
+    return CheckDeps(
+        scope=scope,
+        universe=universe,
+        char_keys=frozenset(char),
+        global_keys=frozenset(glob),
+        reads_clock=clock,
+        reads_roster=roster,
+        reads_player_keys=frozenset(player),
+        reads_identity_fields=ident,
+    )
 
 
-def _name(chara: object) -> str:
-    """
-    参数: chara 角色对象
-    返回值: str 角色名，取不到时返回"?"
-    功能: 防御式获取角色名用于拼接失败信息
-    """
-    return str(getattr(chara, "name", "?"))
+def _here(ctx: CheckContext, cid: int) -> bool:
+    """判断角色与 0 号玩家同场景。"""
+    return ctx.position_tuple(cid) == ctx.position_tuple(0)
 
 
-_pos = activity.position
+def _behavior_id(ctx: CheckContext, cid: int) -> str | None:
+    """防御式读取角色当前行为 id。"""
+    return getattr(ctx.behavior(cid), "behavior_id", None)
 
 
-def _here(cid: int) -> bool:
-    """角色与玩家同场景"""
-    return _pos(cid) == _pos(0)
+def _pre_instr(ctx: CheckContext) -> list[str]:
+    """获取最近 3 条玩家行为指令 id 列表。"""
+    return list(ctx.history_recent()[-3:])
 
 
-def _behavior_id(chara: identity.Identity | None) -> str | None:
-    """
-    参数: chara 角色对象，允许为None
-    返回值: Optional[str] 角色当前行为的behavior_id，取不到时返回None
-    功能: 防御式获取角色当前行为id，用于失败上下文定位"上一条玩家/NPC指令"
-    """
-    if chara is None:
+def _h_scalar(ctx: CheckContext, cid: int, field: str) -> Any:
+    """零解码 O(1) 读取 h.state 标量字段。"""
+    return ctx.h_state_raw(cid).get(field, h_state_codec.SCALAR_DEFAULTS[field])
+
+
+def _hyp_get(ctx: CheckContext, cid: int, field: str) -> Any:
+    """零解码 O(1) 读取 mind.hypnosis 字段。"""
+    defaults: Any = hypnosis.DEFAULT
+    val = ctx.hypnosis_raw(cid).get(field, defaults[field])
+    return list(val) if field == "roleplay" else val
+
+
+def _tpl_dict(ctx: CheckContext, cid: int = 0) -> dict[str, list[Any]] | None:
+    """若存在非默认群交模板则解码返回，否则 O(1) 返回 None。"""
+    if "group_sex_body_template_dict" not in ctx.h_state_raw(cid):
         return None
-    b = activity.behavior(chara.cid)
-    return getattr(b, "behavior_id", None) if b is not None else None
-
-
-def _pre_instr() -> list:
-    """
-    返回值: list 最近3条玩家行为指令(id)，字段缺失或非list时返回空列表
-    功能: 防御式获取history.recent()（全局键log.instructions）末尾3条，用于失败上下文定位"上一条玩家指令"
-    """
-    return history.recent()[-3:]
-
-
-def _tpl_dict(pl: object) -> dict[str, list[Any]] | None:
-    """
-    参数: pl 玩家角色对象
-    返回值: 玩家h_state.group_sex_body_template_dict，结构异常(非dict)时返回None
-    功能: 统一取出玩家群交模板字典入口，供HGROUP-03~10共用，减少重复的getattr链
-    """
-    if pl is None:
-        return None
-    tpls = h_state.view(0).group_sex_body_template_dict
+    tpls = ctx.h_state_view(cid).group_sex_body_template_dict
     return tpls if isinstance(tpls, dict) else None
 
 
 def _group_sex_body_part_groups() -> tuple[
-    dict[str, list] | None,
+    dict[str, list[Any]] | None,
     dict[str, config_def.Behavior_Data] | None,
 ]:
-    """
-    参数: 无
-    返回值: (分组表, 行为配置表) 二元组；game_config包不可导入或对应数据未载入(独立脚本环境)时返回(None, None)
-    功能: 统一获取HGROUP-09依赖的两张配置表，供该检查降级为跳过时判断
-    """
+    """获取 HGROUP-09 依赖的群交分组表与行为配置表，未加载时返回 (None, None)。"""
     if game_config is None:
         return None, None
     g = getattr(
         game_config, "config_behavior_id_list_of_group_sex_body_part", None
     )
     cb = getattr(game_config, "config_behavior", None)
-    if not g or not cb:
-        return None, None
-    return g, cb
+    return (g, cb) if g and cb else (None, None)
 
 
-# ---------------------------------------------------------------------------
-# 一、群交
-# ---------------------------------------------------------------------------
-
-
-@register_check("HGROUP-01", "群交模式蕴含玩家在H")
-def check_hgroup_01() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验modes.group_sex()为真时玩家必然带is_h标记：所有真正开启群交的效果链都同时给玩家挂462；
-        若同时命中HGROUP-02，还存在群交模式与同场景在H的NPC人数不一致；本条不推断具体退出路径
-    """
-    pl = _pl()
-    if pl is None:
+def _check_hgroup_01_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    if not ctx.group_sex or ctx.flag(cid, "is_h"):
         return []
-    if not modes.group_sex():
-        return []
-    if flags.get(pl.cid, "is_h"):
-        return []
-    npcs = _npcs()
     same_scene_h = [
-        cid
-        for cid in npcs
-        if identity.exists(cid) and _here(cid) and flags.get(cid, "is_h")
+        npc_id
+        for npc_id in ctx.active_cids
+        if ctx.exists(npc_id)
+        and _here(ctx, npc_id)
+        and ctx.flag(npc_id, "is_h")
     ]
     msg = (
-        f"mode.group_sex=True但玩家(cid=0,{_name(pl)})sp_flag.is_h=False；behavior_id={_behavior_id(pl)} "
-        f"state={activity.state(pl.cid)} 最近指令={_pre_instr()} "
-        f"group_sex_body_template_dict={h_state.view(0).group_sex_body_template_dict!r} "
+        f"mode.group_sex=True但玩家(cid=0,{ctx.char_name(cid)})sp_flag.is_h=False；behavior_id={_behavior_id(ctx, cid)} "
+        f"state={ctx.state(cid)} 最近指令={_pre_instr(ctx)} "
+        f"group_sex_body_template_dict={ctx.h_state_view(cid).group_sex_body_template_dict!r} "
         f"同场景在H角色id={same_scene_h}；"
         f"请同时查看HGROUP-02，确认同场景在H的NPC人数是否满足当前模式要求"
     )
     return [make_failure("HGROUP-01", "群交模式蕴含玩家在H", msg, [0])]
 
 
-@register_check("HGROUP-02", "群交模式需满足场内在H的NPC人数")
-def check_hgroup_02() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        [warning] 普通群交需同场景至少2名在H的NPC；性技实操课使用群交模式，但允许仅1名学生。
-        模式开启而人数不足时报告当前状态，不把人数不足归因于某条效果链；两种模式下0名均不合法。
-        时停守卫必需：时停回合玩家可离场且NPC不结算，按玩家当前场景计数会合法得到0
-    """
-    pl = _pl()
-    if pl is None:
+@register_check(
+    "HGROUP-01",
+    "群交模式蕴含玩家在H",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.LIVE,
+        (_FLG, _BEH, activity.STATE, _POS, _HS),
+        (_GS, _LOG, _ID),
+        roster=True,
+        ident=True,
+    ),
+)
+def check_hgroup_01(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验 modes.group_sex() 为真时玩家必然带 is_h 标记。"""
+    return run_per_char_check(ctx, U.PLAYER, _check_hgroup_01_char)
+
+
+@register_check(
+    "HGROUP-02",
+    "群交模式需满足场内在H的NPC人数",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.LIVE,
+        (_FLG, _POS, _BEH, needs.KEY, _HS),
+        (_GS, _TS, modes.SEX_CLASS, _LOG, _ID),
+        roster=True,
+        ident=True,
+    ),
+)
+def check_hgroup_02(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验非时停群交模式下同场景在 H 的 NPC 人数满足普通(>=2)或实操课(>=1)下限（warning）。"""
+    c = resolve_ctx(ctx)
+    if not c.exists(0) or not c.group_sex or c.time_stop:
         return []
-    if not modes.group_sex() or modes.time_stop():
-        return []
-    npcs = _npcs()
-    in_h = []
-    for cid in npcs:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        if flags.get(c.cid, "is_h") and _here(c.cid):
-            in_h.append(c)
-    sex_class_mode = modes.sex_class()
+    in_h = [
+        cid
+        for cid in c.active_cids
+        if c.exists(cid) and c.flag(cid, "is_h") and _here(c, cid)
+    ]
+    sex_class_mode = c.sex_class
     minimum = 1 if sex_class_mode else 2
     if len(in_h) >= minimum:
         return []
     detail = [
         (
-            f"cid={c.cid} name={_name(c)} is_h={flags.get(c.cid, "is_h")} behavior_id={_behavior_id(c)} "
-            f"hit_point={num.shown(needs.of(c.cid)['hit'])}"
+            f"cid={cid} name={c.char_name(cid)} is_h={c.flag(cid, 'is_h')} behavior_id={_behavior_id(c, cid)} "
+            f"hit_point={num.shown(c.needs_raw(cid).get('hit', 0))}"
         )
-        for c in in_h
+        for cid in in_h
     ]
     msg = (
-        f"[warning] mode.group_sex=True但同场景在H的NPC数={len(in_h)}<{minimum}；"
+        f"mode.group_sex=True但同场景在H的NPC数={len(in_h)}<{minimum}；"
         f"sex_class_mode={sex_class_mode!r}；明细={detail}；"
-        f"group_sex_body_template_dict={h_state.view(0).group_sex_body_template_dict!r} "
-        f"behavior_id={_behavior_id(pl)} 最近指令={_pre_instr()}"
+        f"group_sex_body_template_dict={c.h_state_view(0).group_sex_body_template_dict!r} "
+        f"behavior_id={_behavior_id(c, 0)} 最近指令={_pre_instr(c)}"
     )
     return [
         make_failure(
             "HGROUP-02",
             "群交模式需满足场内在H的NPC人数",
             msg,
-            [0] + [c.cid for c in in_h],
+            [0] + in_h,
+            severity=_WARN,
         )
     ]
 
 
-@register_check("HGROUP-03", "非群交时玩家群交模板必须为空")
-def check_hgroup_03() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验群交模式关闭时玩家A/B两套群交模板均已清空。群交结束会重置场景内全员h_state(含模板)，
-        模式已关而模板非空说明某条退出路径漏了清理
-    """
-    pl = _pl()
-    if pl is None or modes.group_sex():
+def _check_hgroup_03_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    if ctx.group_sex:
         return []
-    tpls = _tpl_dict(pl)
+    tpls = _tpl_dict(ctx, cid)
     if tpls is None:
         return []
-    failures = []
+    failures: list[CheckFailure] = []
     for k in ("A", "B"):
-        T = tpls.get(k)
-        if not (isinstance(T, list) and len(T) == 2):
-            continue  # 结构问题由HGROUP-04负责报告
-        slots, serve = T
+        tpl = tpls.get(k)
+        if not (isinstance(tpl, list) and len(tpl) == 2):
+            continue
+        slots, serve = tpl
         if not isinstance(slots, dict):
             continue
         dirty_slots = {p: v for p, v in slots.items() if v != [-1, -1]}
-        dirty_serve = serve != [[-1], -1]
-        if dirty_slots or dirty_serve:
+        if dirty_slots or serve != [[-1], -1]:
+            msg = (
+                f"mode.group_sex=False但玩家模板{k}未清空：单槽残留={dirty_slots} 侍奉={serve!r}；"
+                f"完整模板={tpls!r} behavior_id={_behavior_id(ctx, cid)} 最近指令={_pre_instr(ctx)} "
+                f"group_sex_lock_flag={_h_scalar(ctx, cid, 'group_sex_lock_flag')} "
+                f"all_group_sex_temple_run={_h_scalar(ctx, cid, 'all_group_sex_temple_run')}"
+            )
             failures.append(
                 make_failure(
-                    "HGROUP-03",
-                    "非群交时玩家群交模板必须为空",
-                    (
-                        f"mode.group_sex=False但玩家模板{k}未清空：单槽残留={dirty_slots} 侍奉={serve!r}；"
-                        f"完整模板={tpls!r} "
-                        f"behavior_id={_behavior_id(pl)} 最近指令={_pre_instr()} "
-                        f"group_sex_lock_flag={h_state.get(0, 'group_sex_lock_flag')} "
-                        f"all_group_sex_temple_run={h_state.get(0, 'all_group_sex_temple_run')}"
-                    ),
-                    [0],
+                    "HGROUP-03", "非群交时玩家群交模板必须为空", msg, [0]
                 )
             )
     return failures
 
 
-@register_check("HGROUP-04", "群交模板结构固定")
-def check_hgroup_04() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验玩家群交模板字典恰含A/B两键，每套为[单槽字典,侍奉项]，单槽字典恰含5个部位键、每个单槽
-        是长度2的列表，侍奉项是[list,state_id]。恒真型结构哨兵，成本极低，主要捕获旧存档迁移残留
-    """
-    pl = _pl()
-    if pl is None:
+@register_check(
+    "HGROUP-03",
+    "非群交时玩家群交模板必须为空",
+    deps=_deps(S.PER_CHARACTER, U.PLAYER, (_HS, _BEH), (_GS, _LOG)),
+    per_char=_check_hgroup_03_char,
+)
+def check_hgroup_03(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验群交模式关闭时玩家 A/B 两套群交模板均已清空。"""
+    return run_per_char_check(ctx, U.PLAYER, _check_hgroup_03_char)
+
+
+def _check_hgroup_04_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    if "group_sex_body_template_dict" not in ctx.h_state_raw(cid):
         return []
-    tpls: object = h_state.view(0).group_sex_body_template_dict
+    tpls: object = ctx.h_state_view(cid).group_sex_body_template_dict
     if not isinstance(tpls, dict):
         return [
             make_failure(
@@ -321,21 +273,15 @@ def check_hgroup_04() -> list[CheckFailure]:
                 [0],
             )
         ]
-    problems = []
+    problems: list[str] = []
     if set(tpls) != {"A", "B"}:
         problems.append(f"键集={sorted(tpls)}应为['A','B']")
-    for k, T in tpls.items():
-        if not (isinstance(T, list) and len(T) == 2):
-            problems.append(f"模板{k}不是长度2的list: {T!r}")
+    for k, tpl in tpls.items():
+        if not (isinstance(tpl, list) and len(tpl) == 2):
+            problems.append(f"模板{k}不是长度2的list: {tpl!r}")
             continue
-        slots, serve = T
-        if not isinstance(slots, dict) or set(slots) != {
-            "mouth",
-            "L_hand",
-            "R_hand",
-            "penis",
-            "anal",
-        }:
+        slots, serve = tpl
+        if not isinstance(slots, dict) or set(slots) != _TEMPLATE_PARTS:
             problems.append(f"模板{k}单槽字典键集异常: {slots!r}")
         else:
             for p, v in slots.items():
@@ -347,154 +293,147 @@ def check_hgroup_04() -> list[CheckFailure]:
             and isinstance(serve[0], list)
         ):
             problems.append(f"模板{k}侍奉项结构异常: {serve!r}")
-    if problems:
-        return [
-            make_failure(
-                "HGROUP-04",
-                "群交模板结构固定",
-                "; ".join(problems) + f"；完整模板={tpls!r}",
-                [0],
-            )
-        ]
-    return []
-
-
-@register_check("HGROUP-05", "模板槽位不得半填")
-def check_hgroup_05() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验单槽[对象id,指令id]不允许只填一半，侍奉项同理(有指令⇔列表不是[-1])。裁到"A + 启用时的B"：
-        reset_unfinish_select只遍历A、B仅在all_group_sex_temple_run为真时才遍历，未启用的B可能长期
-        留存半填槽
-    """
-    pl = _pl()
-    if pl is None:
+    if not problems:
         return []
-    tpls = _tpl_dict(pl)
+    return [
+        make_failure(
+            "HGROUP-04",
+            "群交模板结构固定",
+            "; ".join(problems) + f"；完整模板={tpls!r}",
+            [0],
+        )
+    ]
+
+
+@register_check(
+    "HGROUP-04",
+    "群交模板结构固定",
+    deps=_deps(S.PER_CHARACTER, U.PLAYER, (_HS,)),
+    per_char=_check_hgroup_04_char,
+)
+def check_hgroup_04(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验玩家群交模板字典恰含 A/B 两键及固定的 5 单槽与侍奉项结构。"""
+    return run_per_char_check(ctx, U.PLAYER, _check_hgroup_04_char)
+
+
+def _check_hgroup_05_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    tpls = _tpl_dict(ctx, cid)
     if tpls is None:
         return []
-    keys = ["A"]
-    if h_state.get(0, "all_group_sex_temple_run"):
-        keys.append("B")
-    failures = []
-    for k in keys:
-        T = tpls.get(k)
-        if not (isinstance(T, list) and len(T) == 2):
+    run_all = _h_scalar(ctx, cid, "all_group_sex_temple_run")
+    failures: list[CheckFailure] = []
+    for k in ("A", "B") if run_all else ("A",):
+        tpl = tpls.get(k)
+        if not (isinstance(tpl, list) and len(tpl) == 2):
             continue
-        slots, serve = T
-        ctx = (
-            f"group_sex_lock_flag={h_state.get(0, 'group_sex_lock_flag')} "
-            f"all_group_sex_temple_run={h_state.get(0, 'all_group_sex_temple_run')}"
-        )
+        slots, serve = tpl
+        detail = f"group_sex_lock_flag={_h_scalar(ctx, cid, 'group_sex_lock_flag')} all_group_sex_temple_run={run_all}"
         if isinstance(slots, dict):
             for p, v in slots.items():
-                if not (isinstance(v, list) and len(v) == 2):
-                    continue
-                obj_id, state_id = v
-                if (obj_id == -1) != (state_id == -1):
+                if (
+                    isinstance(v, list)
+                    and len(v) == 2
+                    and (v[0] == -1) != (v[1] == -1)
+                ):
                     failures.append(
                         make_failure(
                             "HGROUP-05",
                             "模板槽位不得半填",
-                            f"模板{k}部位{p}半填: {v!r}；{ctx}",
+                            f"模板{k}部位{p}半填: {v!r}；{detail}",
                             [0],
                         )
                     )
-        if isinstance(serve, list) and len(serve) == 2:
-            ids, state_id = serve
-            if (state_id == -1) != (ids == [-1]):
-                failures.append(
-                    make_failure(
-                        "HGROUP-05",
-                        "模板槽位不得半填",
-                        f"模板{k}侍奉项半填: {serve!r}；{ctx}",
-                        [0],
-                    )
-                )
-    return failures
-
-
-@register_check("HGROUP-06", "阴茎插入与侍奉互斥")
-def check_hgroup_06() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验同一模板内penis槽与侍奉槽不能同时被占用。三条写入路径都维持互斥；六九式不是例外——
-        它落在"侍奉"分组，走先清penis的分支，特例代码之后也没再动penis
-    """
-    pl = _pl()
-    if pl is None:
-        return []
-    tpls = _tpl_dict(pl)
-    if tpls is None:
-        return []
-    failures = []
-    for k in ("A", "B"):
-        T = tpls.get(k)
-        if not (isinstance(T, list) and len(T) == 2):
-            continue
-        slots, serve = T
-        if not isinstance(slots, dict) or not (
-            isinstance(serve, list) and len(serve) == 2
+        if (
+            isinstance(serve, list)
+            and len(serve) == 2
+            and (serve[1] == -1) != (serve[0] == [-1])
         ):
-            continue
-        penis = slots.get("penis")
-        if not (isinstance(penis, list) and len(penis) == 2):
-            continue
-        if penis[1] != -1 and serve[1] != -1:
             failures.append(
                 make_failure(
-                    "HGROUP-06",
-                    "阴茎插入与侍奉互斥",
-                    (
-                        f"模板{k}同时占用penis={penis!r}与侍奉={serve!r}；behavior_id={_behavior_id(pl)} "
-                        f"group_sex_lock_flag={h_state.get(0, 'group_sex_lock_flag')}"
-                    ),
+                    "HGROUP-05",
+                    "模板槽位不得半填",
+                    f"模板{k}侍奉项半填: {serve!r}；{detail}",
                     [0],
                 )
             )
     return failures
 
 
-@register_check("HGROUP-07", "侍奉槽结构与去重（不含人数上限）")
-def check_hgroup_07() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验侍奉项要么是占位态[[-1],-1]，要么是"≥1个互不重复、均非-1的角色id + 非-1指令id"。
-        绝不加回len(ids)<=4：4人上限只是UI约束，自动记录路径group_sex_settle对同一侍奉指令的
-        新对象只做append且没有任何上限，5人以上群交可合法得到长度5
-    """
-    pl = _pl()
-    if pl is None:
-        return []
-    tpls = _tpl_dict(pl)
+@register_check(
+    "HGROUP-05",
+    "模板槽位不得半填",
+    deps=_deps(S.PER_CHARACTER, U.PLAYER, (_HS,)),
+    per_char=_check_hgroup_05_char,
+)
+def check_hgroup_05(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验启用中的群交模板单槽与侍奉槽不得半填。"""
+    return run_per_char_check(ctx, U.PLAYER, _check_hgroup_05_char)
+
+
+def _check_hgroup_06_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    tpls = _tpl_dict(ctx, cid)
     if tpls is None:
         return []
-    keys = ["A"]
-    if h_state.get(0, "all_group_sex_temple_run"):
-        keys.append("B")
-    failures = []
-    for k in keys:
-        T = tpls.get(k)
-        if not (isinstance(T, list) and len(T) == 2):
+    failures: list[CheckFailure] = []
+    for k in ("A", "B"):
+        tpl = tpls.get(k)
+        if not (isinstance(tpl, list) and len(tpl) == 2):
             continue
-        _, serve = T
-        if not (isinstance(serve, list) and len(serve) == 2):
+        slots, serve = tpl
+        if not isinstance(slots, dict) or not (
+            isinstance(serve, list) and len(serve) == 2
+        ):
+            continue
+        penis = slots.get("penis")
+        if (
+            isinstance(penis, list)
+            and len(penis) == 2
+            and penis[1] != -1
+            and serve[1] != -1
+        ):
+            msg = (
+                f"模板{k}同时占用penis={penis!r}与侍奉={serve!r}；behavior_id={_behavior_id(ctx, cid)} "
+                f"group_sex_lock_flag={_h_scalar(ctx, cid, 'group_sex_lock_flag')}"
+            )
+            failures.append(
+                make_failure("HGROUP-06", "阴茎插入与侍奉互斥", msg, [0])
+            )
+    return failures
+
+
+@register_check(
+    "HGROUP-06",
+    "阴茎插入与侍奉互斥",
+    deps=_deps(S.PER_CHARACTER, U.PLAYER, (_HS, _BEH)),
+    per_char=_check_hgroup_06_char,
+)
+def check_hgroup_06(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验同一模板内 penis 槽与侍奉槽不得同时被占用。"""
+    return run_per_char_check(ctx, U.PLAYER, _check_hgroup_06_char)
+
+
+def _check_hgroup_07_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    tpls = _tpl_dict(ctx, cid)
+    if tpls is None:
+        return []
+    keys = (
+        ("A", "B")
+        if _h_scalar(ctx, cid, "all_group_sex_temple_run")
+        else ("A",)
+    )
+    failures: list[CheckFailure] = []
+    for k in keys:
+        tpl = tpls.get(k)
+        if not (isinstance(tpl, list) and len(tpl) == 2):
+            continue
+        _, serve = tpl
+        if not (
+            isinstance(serve, list)
+            and len(serve) == 2
+            and isinstance(serve[0], list)
+        ):
             continue
         ids, state = serve
-        if not isinstance(ids, list):
-            continue
         ok_empty = ids == [-1] and state == -1
         ok_filled = (
             len(ids) >= 1
@@ -503,128 +442,107 @@ def check_hgroup_07() -> list[CheckFailure]:
             and state != -1
         )
         if not (ok_empty or ok_filled):
+            msg = (
+                f"模板{k}侍奉项非法: {serve!r}；mode.group_sex={ctx.group_sex} "
+                f"npc_ai_type_in_group_sex={_h_scalar(ctx, cid, 'npc_ai_type_in_group_sex')} "
+                f"group_sex_lock_flag={_h_scalar(ctx, cid, 'group_sex_lock_flag')}"
+            )
             failures.append(
                 make_failure(
-                    "HGROUP-07",
-                    "侍奉槽结构与去重（不含人数上限）",
-                    (
-                        f"模板{k}侍奉项非法: {serve!r}；mode.group_sex={modes.group_sex()} "
-                        f"npc_ai_type_in_group_sex={h_state.get(0, 'npc_ai_type_in_group_sex')} "
-                        f"group_sex_lock_flag={h_state.get(0, 'group_sex_lock_flag')}"
-                    ),
-                    [0],
+                    "HGROUP-07", "侍奉槽结构与去重（不含人数上限）", msg, [0]
                 )
             )
     return failures
 
 
-@register_check("HGROUP-08", "模板中的角色必须是已获得NPC、在H、且同场景")
-def check_hgroup_08() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验A/B模板中出现的每个非-1角色id，必须是已获得的非玩家角色，且正处于H并与玩家同场景。
-        模板会被直接用于生成结算目标，残留已退场角色会让settle_behavior对不在场角色结算H行为。
-        已知可命中的真泄漏：NPC离场清理只清is_h，不清模板，群交成员被弄出场景会留下陈旧id
-    """
-    pl = _pl()
-    if pl is None:
+@register_check(
+    "HGROUP-07",
+    "侍奉槽结构与去重（不含人数上限）",
+    deps=_deps(S.PER_CHARACTER, U.PLAYER, (_HS,), (_GS,)),
+    per_char=_check_hgroup_07_char,
+)
+def check_hgroup_07(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验侍奉项为占位态 [[-1],-1] 或去重非 -1 角色列表配非 -1 指令。"""
+    return run_per_char_check(ctx, U.PLAYER, _check_hgroup_07_char)
+
+
+@register_check(
+    "HGROUP-08",
+    "模板中的角色必须是已获得NPC、在H、且同场景",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.LIVE,
+        (_FLG, _POS, _BEH),
+        (_TS, _GS, _ID),
+        roster=True,
+        player=(_HS, _POS),
+        ident=True,
+    ),
+)
+def check_hgroup_08(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验 A/B 模板引用的每个非 -1 角色均为已获得 NPC、在 H 且(非时停时)同场景。"""
+    c = resolve_ctx(ctx)
+    if not c.exists(0):
         return []
-    tpls = _tpl_dict(pl)
+    tpls = _tpl_dict(c, 0)
     if tpls is None:
         return []
-    npc_id_got = roster.active()
-    time_stop = modes.time_stop()
-    ids = set()
+    time_stop = c.time_stop
+    ids: set[int] = set()
     for k in ("A", "B"):
-        T = tpls.get(k)
-        if not (isinstance(T, list) and len(T) == 2):
+        tpl = tpls.get(k)
+        if not (isinstance(tpl, list) and len(tpl) == 2):
             continue
-        slots, serve = T
+        slots, serve = tpl
         if isinstance(slots, dict):
-            for v in slots.values():
-                if isinstance(v, list) and len(v) == 2 and v[0] != -1:
-                    ids.add(v[0])
+            ids.update(
+                v[0]
+                for v in slots.values()
+                if isinstance(v, list) and len(v) == 2 and v[0] != -1
+            )
         if (
             isinstance(serve, list)
             and len(serve) == 2
             and isinstance(serve[0], list)
         ):
-            for c in serve[0]:
-                if c != -1:
-                    ids.add(c)
-    failures = []
-    for c in ids:
-        if c == 0 or c not in npc_id_got or not identity.exists(c):
+            ids.update(cid for cid in serve[0] if cid != -1)
+    failures: list[CheckFailure] = []
+    title = "模板中的角色必须是已获得NPC、在H、且同场景"
+    for cid in ids:
+        if cid == 0 or not c.in_roster(cid) or not c.exists(cid):
+            msg = (
+                f"模板引用角色id={cid}不是已获得的非玩家角色(npc_id_got成员={c.in_roster(cid)}, "
+                f"character_data成员={c.exists(cid)})；完整模板={tpls!r} mode.group_sex={c.group_sex} "
+                f"pl.position={c.position(0)}"
+            )
             failures.append(
                 make_failure(
-                    "HGROUP-08",
-                    "模板中的角色必须是已获得NPC、在H、且同场景",
-                    (
-                        f"模板引用角色id={c}不是已获得的非玩家角色(npc_id_got成员={c in npc_id_got}, "
-                        f"character_data成员={identity.exists(c)})；"
-                        f"完整模板={tpls!r} mode.group_sex={modes.group_sex()} "
-                        f"pl.position={activity.position(pl.cid)}"
-                    ),
-                    [c] if c != 0 else [0],
+                    "HGROUP-08", title, msg, [cid] if cid != 0 else [0]
                 )
             )
             continue
-        chara = identity.of(c)
-        if not flags.get(chara.cid, "is_h"):
-            failures.append(
-                make_failure(
-                    "HGROUP-08",
-                    "模板中的角色必须是已获得NPC、在H、且同场景",
-                    (
-                        f"模板引用角色cid={c}({_name(chara)})不在H(is_h=False)；position={_pos(chara.cid)} "
-                        f"behavior_id={_behavior_id(chara)}；"
-                        f"完整模板={tpls!r} mode.group_sex={modes.group_sex()}"
-                    ),
-                    [c],
-                )
+        if not c.flag(cid, "is_h"):
+            msg = (
+                f"模板引用角色cid={cid}({c.char_name(cid)})不在H(is_h=False)；position={c.position(cid)} "
+                f"behavior_id={_behavior_id(c, cid)}；完整模板={tpls!r} mode.group_sex={c.group_sex}"
             )
-        if not time_stop and not _here(chara.cid):
-            failures.append(
-                make_failure(
-                    "HGROUP-08",
-                    "模板中的角色必须是已获得NPC、在H、且同场景",
-                    (
-                        f"模板引用角色cid={c}({_name(chara)})不与玩家同场景: position={activity.position(chara.cid)} "
-                        f"pl.position={activity.position(pl.cid)}；is_h={flags.get(chara.cid, "is_h")} "
-                        f"behavior_id={_behavior_id(chara)}；完整模板={tpls!r} "
-                        f"mode.group_sex={modes.group_sex()}"
-                    ),
-                    [c],
-                )
+            failures.append(make_failure("HGROUP-08", title, msg, [cid]))
+        if not time_stop and not _here(c, cid):
+            msg = (
+                f"模板引用角色cid={cid}({c.char_name(cid)})不与玩家同场景: position={c.position(cid)} "
+                f"pl.position={c.position(0)}；is_h={c.flag(cid, 'is_h')} "
+                f"behavior_id={_behavior_id(c, cid)}；完整模板={tpls!r} mode.group_sex={c.group_sex}"
             )
+            failures.append(make_failure("HGROUP-08", title, msg, [cid]))
     return failures
 
 
-@register_check("HGROUP-09", "模板指令id必须存在且匹配所占部位")
-def check_hgroup_09() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验每个非-1的指令id必须存在于game_config.config_behavior，且属于该槽位对应的分组：
-        mouth→口、L_hand/R_hand→手、penis→插入、anal→肛、侍奉槽→侍奉；mouth额外放行六九式(sixty_nine)，
-        因其tag先命中"侍奉"被分类为侍奉组，但特例代码把它写进mouth槽。config表未载入(独立脚本环境)时降级为跳过
-    """
-    pl = _pl()
-    if pl is None:
+def _check_hgroup_09_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    tpls = _tpl_dict(ctx, cid)
+    if tpls is None:
         return []
     g, cb = _group_sex_body_part_groups()
-    # 辅助函数只会同时返回两个None或两个非空表，两者任一为None都表示配置未加载
     if g is None or cb is None:
-        return []  # 配置未加载，降级为跳过
-    tpls = _tpl_dict(pl)
-    if tpls is None:
         return []
     allowed = {
         "mouth": set(g.get("口", [])) | {"sixty_nine"},
@@ -634,1249 +552,978 @@ def check_hgroup_09() -> list[CheckFailure]:
         "anal": set(g.get("肛", [])),
     }
     serve_allowed = set(g.get("侍奉", []))
-    failures = []
+    failures: list[CheckFailure] = []
+    title = "模板指令id必须存在且匹配所占部位"
     for k in ("A", "B"):
-        T = tpls.get(k)
-        if not (isinstance(T, list) and len(T) == 2):
+        tpl = tpls.get(k)
+        if not (isinstance(tpl, list) and len(tpl) == 2):
             continue
-        slots, serve = T
+        slots, serve = tpl
         if isinstance(slots, dict):
             for p, v in slots.items():
-                if not (isinstance(v, list) and len(v) == 2):
+                if not (isinstance(v, list) and len(v) == 2) or v[1] == -1:
                     continue
                 s = v[1]
-                if s == -1:
-                    continue
                 exists = s in cb
-                in_group = exists and s in allowed.get(p, set())
-                if not (exists and in_group):
+                if not (exists and s in allowed.get(p, set())):
                     tag = getattr(cb.get(s), "tag", None) if exists else None
                     name = getattr(cb.get(s), "name", None) if exists else None
-                    failures.append(
-                        make_failure(
-                            "HGROUP-09",
-                            "模板指令id必须存在且匹配所占部位",
-                            (
-                                f"模板{k}部位{p}指令id={s!r}: 存在于config_behavior={exists}, tag={tag!r}, "
-                                f"name={name!r}, 期望分组={p}；完整模板={tpls!r}"
-                            ),
-                            [0],
-                        )
-                    )
-        if isinstance(serve, list) and len(serve) == 2:
+                    msg = f"模板{k}部位{p}指令id={s!r}: 存在于config_behavior={exists}, tag={tag!r}, name={name!r}, 期望分组={p}；完整模板={tpls!r}"
+                    failures.append(make_failure("HGROUP-09", title, msg, [0]))
+        if isinstance(serve, list) and len(serve) == 2 and serve[1] != -1:
             s = serve[1]
-            if s != -1:
-                exists = s in cb
-                in_group = exists and s in serve_allowed
-                if not (exists and in_group):
-                    tag = getattr(cb.get(s), "tag", None) if exists else None
-                    name = getattr(cb.get(s), "name", None) if exists else None
-                    failures.append(
-                        make_failure(
-                            "HGROUP-09",
-                            "模板指令id必须存在且匹配所占部位",
-                            (
-                                f"模板{k}侍奉槽指令id={s!r}: 存在于config_behavior={exists}, tag={tag!r}, "
-                                f"name={name!r}, 期望分组=侍奉；完整模板={tpls!r}"
-                            ),
-                            [0],
-                        )
-                    )
+            exists = s in cb
+            if not (exists and s in serve_allowed):
+                tag = getattr(cb.get(s), "tag", None) if exists else None
+                name = getattr(cb.get(s), "name", None) if exists else None
+                msg = f"模板{k}侍奉槽指令id={s!r}: 存在于config_behavior={exists}, tag={tag!r}, name={name!r}, 期望分组=侍奉；完整模板={tpls!r}"
+                failures.append(make_failure("HGROUP-09", title, msg, [0]))
     return failures
 
 
-@register_check("HGROUP-10", "群交控制字段的值域与所有权")
-def check_hgroup_10() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验三个群交全局开关只从玩家身上读写：玩家npc_ai_type_in_group_sex只能是0..3，两个flag必须是
-        bool，NPC身上必须保持默认值。属于串写哨兵，正常游戏中恒真——若将来真给NPC侧加了写入，本条会先报
-    """
-    pl = _pl()
-    if pl is None:
+@register_check(
+    "HGROUP-09",
+    "模板指令id必须存在且匹配所占部位",
+    deps=_deps(S.PER_CHARACTER, U.PLAYER, (_HS,)),
+    per_char=_check_hgroup_09_char,
+)
+def check_hgroup_09(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验模板中每个非 -1 指令 id 存在于配置表且匹配槽位分组。"""
+    return run_per_char_check(ctx, U.PLAYER, _check_hgroup_09_char)
+
+
+def _check_hgroup_10_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    raw = ctx.h_state_raw(cid)
+    if not raw:
         return []
-    h = h_state.view(0)
-    failures = []
-    ai = getattr(h, "npc_ai_type_in_group_sex", None)
-    if ai not in (0, 1, 2, 3):
-        failures.append(
-            make_failure(
-                "HGROUP-10",
-                "群交控制字段的值域与所有权",
-                (
-                    f"玩家npc_ai_type_in_group_sex={ai!r}越界(应为0..3)；"
-                    f"mode.group_sex={modes.group_sex()} behavior_id={_behavior_id(pl)}"
-                ),
-                [0],
-            )
-        )
-    lock = getattr(h, "group_sex_lock_flag", None)
-    run = getattr(h, "all_group_sex_temple_run", None)
-    if type(lock) is not bool or type(run) is not bool:
-        failures.append(
-            make_failure(
-                "HGROUP-10",
-                "群交控制字段的值域与所有权",
-                f"玩家group_sex_lock_flag={lock!r}(type={type(lock).__name__})或all_group_sex_temple_run={run!r}(type={type(run).__name__})不是bool",
-                [0],
-            )
-        )
-    npcs = _npcs()
-    for cid in npcs:
-        c = identity.get(cid)
-        if c is None:
+    ai = raw.get("npc_ai_type_in_group_sex", 0)
+    lock = raw.get("group_sex_lock_flag", False)
+    run = raw.get("all_group_sex_temple_run", False)
+    failures: list[CheckFailure] = []
+    title = "群交控制字段的值域与所有权"
+    if cid == 0:
+        if ai not in (0, 1, 2, 3):
+            msg = f"玩家npc_ai_type_in_group_sex={ai!r}越界(应为0..3)；mode.group_sex={ctx.group_sex} behavior_id={_behavior_id(ctx, cid)}"
+            failures.append(make_failure("HGROUP-10", title, msg, [0]))
+        if type(lock) is not bool or type(run) is not bool:
+            msg = f"玩家group_sex_lock_flag={lock!r}(type={type(lock).__name__})或all_group_sex_temple_run={run!r}(type={type(run).__name__})不是bool"
+            failures.append(make_failure("HGROUP-10", title, msg, [0]))
+        return failures
+    bad: list[str] = []
+    if ai != 0:
+        bad.append(f"npc_ai_type_in_group_sex={ai!r}")
+    if run is not False:
+        bad.append(f"all_group_sex_temple_run={run!r}")
+    if lock is not False:
+        bad.append(f"group_sex_lock_flag={lock!r}")
+    if bad:
+        msg = f"NPC cid={cid}({ctx.char_name(cid)})的群交控制字段偏离默认值: {'; '.join(bad)}；mode.group_sex={ctx.group_sex}"
+        failures.append(make_failure("HGROUP-10", title, msg, [cid]))
+    return failures
+
+
+@register_check(
+    "HGROUP-10",
+    "群交控制字段的值域与所有权",
+    deps=_deps(S.PER_CHARACTER, U.LIVE, (_HS, _BEH), (_GS,), ident=True),
+    per_char=_check_hgroup_10_char,
+)
+def check_hgroup_10(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验三个群交全局开关在玩家侧值域合法且在 NPC 侧保持默认值。"""
+    return run_per_char_check(ctx, U.LIVE, _check_hgroup_10_char)
+
+
+def _check_hgroup_11_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    tpls = _tpl_dict(ctx, cid)
+    if tpls is None:
+        return []
+    failures: list[CheckFailure] = []
+    for k, tpl in tpls.items():
+        if not (isinstance(tpl, list) and len(tpl) == 2):
             continue
-        hs = h_state.view(cid)
-        bad = []
-        if getattr(hs, "npc_ai_type_in_group_sex", 0) != 0:
-            bad.append(
-                f"npc_ai_type_in_group_sex={hs.npc_ai_type_in_group_sex!r}"
-            )
-        if getattr(hs, "all_group_sex_temple_run", False) is not False:
-            bad.append(
-                f"all_group_sex_temple_run={hs.all_group_sex_temple_run!r}"
-            )
-        if getattr(hs, "group_sex_lock_flag", False) is not False:
-            bad.append(f"group_sex_lock_flag={hs.group_sex_lock_flag!r}")
-        if bad:
+        slots, serve = tpl
+        dirty_slots = isinstance(slots, dict) and any(
+            v != [-1, -1] for v in slots.values()
+        )
+        if dirty_slots or serve != [[-1], -1]:
+            msg = f"NPC cid={cid}({ctx.char_name(cid)})模板{k}非空: {tpl!r}；is_h={ctx.flag(cid, 'is_h')} mode.group_sex={ctx.group_sex}"
             failures.append(
                 make_failure(
-                    "HGROUP-10",
-                    "群交控制字段的值域与所有权",
-                    (
-                        f"NPC cid={cid}({_name(c)})的群交控制字段偏离默认值: {'; '.join(bad)}；"
-                        f"mode.group_sex={modes.group_sex()}"
-                    ),
-                    [cid],
+                    "HGROUP-11", "NPC自身的群交模板必须为空", msg, [cid]
                 )
             )
     return failures
 
 
-@register_check("HGROUP-11", "NPC自身的群交模板必须为空")
-def check_hgroup_11() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验群交模板虽挂在所有角色h_state上，但业务上只读写玩家(cid=0)的模板；NPC模板出现非空槽
-        即为串写或旧状态未清。串写哨兵，成本低，唯一潜在写入者是旧存档迁移
-    """
-    npcs = _npcs()
-    failures = []
-    for cid in npcs:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        tpls: object = h_state.view(cid).group_sex_body_template_dict
-        if not isinstance(tpls, dict):
-            continue
-        for k, T in tpls.items():
-            if not (isinstance(T, list) and len(T) == 2):
-                continue
-            slots, serve = T
-            dirty_slots = isinstance(slots, dict) and any(
-                v != [-1, -1] for v in slots.values()
-            )
-            dirty_serve = serve != [[-1], -1]
-            if dirty_slots or dirty_serve:
-                failures.append(
-                    make_failure(
-                        "HGROUP-11",
-                        "NPC自身的群交模板必须为空",
-                        (
-                            f"NPC cid={cid}({_name(c)})模板{k}非空: {T!r}；is_h={flags.get(c.cid, "is_h")} "
-                            f"mode.group_sex={modes.group_sex()}"
-                        ),
-                        [cid],
-                    )
-                )
-    return failures
+@register_check(
+    "HGROUP-11",
+    "NPC自身的群交模板必须为空",
+    deps=_deps(S.PER_CHARACTER, U.ACTIVE_NPCS, (_HS, _FLG), (_GS,), ident=True),
+    per_char=_check_hgroup_11_char,
+)
+def check_hgroup_11(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验所有在编 NPC 的群交模板均为空。"""
+    return run_per_char_check(ctx, U.ACTIVE_NPCS, _check_hgroup_11_char)
 
 
-@register_check("HGROUP-12", "「群交自慰」标记的成立条件")
-def check_hgroup_12() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验sp_flag.masturebate==3只能出现在群交开启、在H、与玩家同场景的非玩家角色身上。三处置位点
-        全在群交AI内且前置is_h==False或群交模式关则return。已知可命中的真泄漏：群交中有人从无意识
-        恢复时先关group_sex_mode再清理其余角色，但清理函数不清masturebate⇒关群交后3值残留
-    """
-    pl = _pl()
-    if pl is None:
+@register_check(
+    "HGROUP-12",
+    "「群交自慰」标记的成立条件",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.LIVE,
+        (_FLG, _POS, _BEH),
+        (_GS, _TS),
+        player=(_POS, _HS),
+        ident=True,
+    ),
+)
+def check_hgroup_12(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验 sp_flag.masturebate==3 仅出现在群交开启、在 H 且(非时停时)同场景的 NPC 身上。"""
+    c = resolve_ctx(ctx)
+    if not c.exists(0):
         return []
-    all_ids = _all()
-    time_stop = modes.time_stop()
-    failures = []
-    for cid in all_ids:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        if flags.get(c.cid, "masturebate") != 3:
+    time_stop, group_sex = c.time_stop, c.group_sex
+    failures: list[CheckFailure] = []
+    title = "「群交自慰」标记的成立条件"
+    for cid in c.live_cids:
+        if c.flag(cid, "masturebate") != 3:
             continue
         if cid == 0:
-            failures.append(
-                make_failure(
-                    "HGROUP-12",
-                    "「群交自慰」标记的成立条件",
-                    (
-                        f"玩家(cid=0)自身masturebate=3，该值只应出现在NPC身上；"
-                        f"mode.group_sex={modes.group_sex()}"
-                    ),
-                    [0],
-                )
-            )
+            msg = f"玩家(cid=0)自身masturebate=3，该值只应出现在NPC身上；mode.group_sex={group_sex}"
+            failures.append(make_failure("HGROUP-12", title, msg, [0]))
             continue
-        bad = []
-        if not modes.group_sex():
+        bad: list[str] = []
+        if not group_sex:
             bad.append("mode.group_sex=False")
-        if not flags.get(c.cid, "is_h"):
+        if not c.flag(cid, "is_h"):
             bad.append("is_h=False")
-        if not time_stop and not _here(c.cid):
-            bad.append(f"position={_pos(c.cid)}!=pl.position={_pos(0)}")
-        if bad:
-            failures.append(
-                make_failure(
-                    "HGROUP-12",
-                    "「群交自慰」标记的成立条件",
-                    (
-                        f"NPC cid={cid}({_name(c)})masturebate=3但{'; '.join(bad)}；"
-                        f"npc_ai_type_in_group_sex={h_state.get(0, 'npc_ai_type_in_group_sex')} "
-                        f"behavior_id={_behavior_id(c)}"
-                    ),
-                    [cid],
-                )
+        if not time_stop and not _here(c, cid):
+            bad.append(
+                f"position={c.position(cid)}!=pl.position={c.position(0)}"
             )
+        if bad:
+            msg = (
+                f"NPC cid={cid}({c.char_name(cid)})masturebate=3但{'; '.join(bad)}；"
+                f"npc_ai_type_in_group_sex={_h_scalar(c, 0, 'npc_ai_type_in_group_sex')} "
+                f"behavior_id={_behavior_id(c, cid)}"
+            )
+            failures.append(make_failure("HGROUP-12", title, msg, [cid]))
     return failures
 
 
-@register_check("HGROUP-13", "玩家不得带有「前往参与群交」标记")
-def check_hgroup_13() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验玩家sp_flag.go_to_join_group_sex恒为False：该标记是给"被邀请、正从远处赶来"的NPC用的，
-        置位点只有群交邀请面板与SELF_JOIN_GROUP_SEX_ON，都作用在被邀请的NPC上，玩家自己永远不该带
-    """
-    pl = _pl()
-    if pl is None:
+def _check_hgroup_13_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    if not ctx.flag(cid, "go_to_join_group_sex"):
         return []
-    if flags.get(pl.cid, "go_to_join_group_sex"):
-        return [
-            make_failure(
-                "HGROUP-13",
-                "玩家不得带有「前往参与群交」标记",
-                (
-                    f"玩家(cid=0)sp_flag.go_to_join_group_sex=True；behavior_id={_behavior_id(pl)} "
-                    f"mode.group_sex={modes.group_sex()} 最近指令={_pre_instr()}"
-                ),
-                [0],
-            )
-        ]
-    return []
+    msg = (
+        f"玩家(cid=0)sp_flag.go_to_join_group_sex=True；behavior_id={_behavior_id(ctx, cid)} "
+        f"mode.group_sex={ctx.group_sex} 最近指令={_pre_instr(ctx)}"
+    )
+    return [
+        make_failure("HGROUP-13", "玩家不得带有「前往参与群交」标记", msg, [0])
+    ]
 
 
-@register_check("HGROUP-14", "「前往参与群交」标记的生命周期")
-def check_hgroup_14() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        [warning已知泄漏探测器] 带go_to_join_group_sex标记的NPC应处在"群交仍开着、自己尚未进入H、
-        尚未到达玩家场景"的途中状态。已知泄漏：group_sex_end的407只覆盖玩家所在场景的角色，仍在路上
-        的受邀NPC不在场景内，会带着该标记残留而group_sex_mode已为False——"提前结束群交"是常见操作，
-        故频次高、定为warning
-    """
-    pl = _pl()
-    if pl is None:
+@register_check(
+    "HGROUP-13",
+    "玩家不得带有「前往参与群交」标记",
+    deps=_deps(S.PER_CHARACTER, U.PLAYER, (_FLG, _BEH), (_GS, _LOG)),
+    per_char=_check_hgroup_13_char,
+)
+def check_hgroup_13(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验 0 号玩家 sp_flag.go_to_join_group_sex 恒为 False。"""
+    return run_per_char_check(ctx, U.PLAYER, _check_hgroup_13_char)
+
+
+@register_check(
+    "HGROUP-14",
+    "「前往参与群交」标记的生命周期",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.LIVE,
+        (_FLG, _POS, _BEH, activity.STATE, activity.SECOND),
+        (_GS, _TS, _ID),
+        clock=True,
+        player=(_POS,),
+        ident=True,
+    ),
+)
+def check_hgroup_14(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验带 go_to_join_group_sex 的 NPC 处于群交中、未进 H 且未到达玩家场景（warning）。"""
+    c = resolve_ctx(ctx)
+    if not c.exists(0):
         return []
-    time_stop = modes.time_stop()
-    npcs = _npcs()
-    failures = []
-    for cid in npcs:
-        c = identity.get(cid)
-        if c is None:
+    time_stop, group_sex = c.time_stop, c.group_sex
+    failures: list[CheckFailure] = []
+    for cid in c.active_cids:
+        if not c.exists(cid) or not c.flag(cid, "go_to_join_group_sex"):
             continue
-        if not flags.get(c.cid, "go_to_join_group_sex"):
-            continue
-        bad = []
-        if not modes.group_sex():
+        bad: list[str] = []
+        if not group_sex:
             bad.append(
                 "mode.group_sex=False(已知bug: group_sex_end的407只清玩家所在场景成员，途中受邀NPC残留标记)"
             )
-        if flags.get(c.cid, "is_h"):
+        if c.flag(cid, "is_h"):
             bad.append("is_h=True")
-        if not time_stop and _here(c.cid):
+        if not time_stop and _here(c, cid):
             bad.append("position==pl.position(已到场未清)")
         if bad:
-            invited = activity.second_behavior(
-                c.cid, "be_invited_join_group_sex"
+            invited = c.second_behaviors(cid).get(
+                "be_invited_join_group_sex", 0
+            )
+            msg = (
+                f"NPC cid={cid}({c.char_name(cid)})go_to_join_group_sex=True但{'; '.join(bad)}；"
+                f"position={c.position(cid)} pl.position={c.position(0)} "
+                f"behavior_id={_behavior_id(c, cid)} state={c.state(cid)} "
+                f"be_invited_join_group_sex={invited} game_time={c.now}"
             )
             failures.append(
                 make_failure(
                     "HGROUP-14",
                     "「前往参与群交」标记的生命周期",
-                    (
-                        f"[warning] NPC cid={cid}({_name(c)})go_to_join_group_sex=True但{'; '.join(bad)}；"
-                        f"position={activity.position(c.cid)} pl.position={activity.position(pl.cid)} "
-                        f"behavior_id={_behavior_id(c)} state={activity.state(c.cid)} "
-                        f"be_invited_join_group_sex={invited} game_time={game_time.now()}"
-                    ),
+                    msg,
                     [cid],
+                    severity=_WARN,
                 )
             )
     return failures
 
 
-# ---------------------------------------------------------------------------
-# 二、隐奸与露出
-# ---------------------------------------------------------------------------
-
-
-@register_check("HGROUP-15", "隐奸模式必须双向一致且至多一对")
-def check_hgroup_15() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        [warning已知bug探测器] 进入隐奸时玩家与对象被写入同一个hidden_sex_mode值，隐奸恒为"玩家+
-        恰好一名NPC"的对称状态。已知泄漏：settle_discovered只清调用者(玩家)一侧的hidden_sex_mode，
-        被发现面板的"[1]用花言巧语支开对方"分支判定通过后直接结束流程，NPC的hidden_sex_mode永久
-        残留而玩家已归0。不得把"隐奸NPC必须等于activity.target(0)"加回来：切换交互对象是无H
-        守卫的自由UI动作
-    """
-    pl = _pl()
-    if pl is None:
+@register_check(
+    "HGROUP-15",
+    "隐奸模式必须双向一致且至多一对",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.LIVE,
+        (_FLG, _POS, _BEH),
+        (_TS, _LOG, _ID),
+        player=(_FLG, _POS, _BEH, _HS),
+        ident=True,
+    ),
+)
+def check_hgroup_15(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验隐奸模式在玩家与至多一名同场景 NPC 间双向一致（warning）。"""
+    c = resolve_ctx(ctx)
+    if not c.exists(0):
         return []
-    m = flags.get(pl.cid, "hidden_sex_mode")
-    npcs = _npcs()
-    hidden = []
-    for cid in npcs:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        if flags.get(c.cid, "hidden_sex_mode") > 0:
-            hidden.append(c)
+    m = c.flag(0, "hidden_sex_mode")
+    hidden = [
+        cid
+        for cid in c.active_cids
+        if c.exists(cid) and c.flag(cid, "hidden_sex_mode") > 0
+    ]
+    title = "隐奸模式必须双向一致且至多一对"
 
-    def _ctx() -> str:
-        detail = [
-            (
-                f"cid={h.cid} name={_name(h)} position={_pos(h.cid)} mode={flags.get(h.cid, "hidden_sex_mode")} "
-                f"is_h={flags.get(h.cid, "is_h")} behavior_id={_behavior_id(h)}"
-            )
-            for h in hidden
+    def _detail() -> str:
+        items = [
+            f"cid={cid} name={c.char_name(cid)} position={c.position(cid)} mode={c.flag(cid, 'hidden_sex_mode')} is_h={c.flag(cid, 'is_h')} behavior_id={_behavior_id(c, cid)}"
+            for cid in hidden
         ]
         return (
-            f"pl.hidden_sex_mode={m} 明细={detail} pl.position={activity.position(pl.cid)} "
-            f"hidden_sex_discovery_dregree={h_state.get(0, 'hidden_sex_discovery_dregree')} "
-            f"behavior_id={_behavior_id(pl)} 最近指令={_pre_instr()}；"
+            f"pl.hidden_sex_mode={m} 明细={items} pl.position={c.position(0)} "
+            f"hidden_sex_discovery_dregree={_h_scalar(c, 0, 'hidden_sex_discovery_dregree')} "
+            f"behavior_id={_behavior_id(c, 0)} 最近指令={_pre_instr(c)}；"
             "可观察后果：玩家模式为3/4（男隐/双隐）且场内无任何隐奸对象时，"
             "指令面板对每个指令类型执行continue；当前对象非隐奸对象时整类指令被跳过"
         )
 
-    failures = []
+    failures: list[CheckFailure] = []
     known_bug = "已知bug探测(settle_discovered只清玩家一侧hidden_sex_mode，『用花言巧语支开对方』分支未收口NPC侧)"
     if len(hidden) > 1:
-        failures.append(
-            make_failure(
-                "HGROUP-15",
-                "隐奸模式必须双向一致且至多一对",
-                f"[warning] {known_bug}：同时有{len(hidden)}名NPC带hidden_sex_mode>0，应至多1名；{_ctx()}",
-                [c.cid for c in hidden],
-            )
-        )
-        return failures
+        msg = f"{known_bug}：同时有{len(hidden)}名NPC带hidden_sex_mode>0，应至多1名；{_detail()}"
+        return [make_failure("HGROUP-15", title, msg, hidden, severity=_WARN)]
     if m > 0:
         if len(hidden) != 1:
+            msg = f"{known_bug}：玩家hidden_sex_mode={m}>0但同场景带对应模式的NPC数={len(hidden)}!=1；{_detail()}"
             failures.append(
-                make_failure(
-                    "HGROUP-15",
-                    "隐奸模式必须双向一致且至多一对",
-                    (
-                        f"[warning] {known_bug}：玩家hidden_sex_mode={m}>0但同场景带对应模式的NPC数={len(hidden)}!=1；"
-                        f"{_ctx()}"
-                    ),
-                    [0],
-                )
+                make_failure("HGROUP-15", title, msg, [0], severity=_WARN)
             )
         else:
-            t = hidden[0]
-            if flags.get(t.cid, "hidden_sex_mode") != m:
+            tid = hidden[0]
+            tmode = c.flag(tid, "hidden_sex_mode")
+            if tmode != m:
+                msg = f"隐奸模式不对称：玩家={m} NPC cid={tid}({c.char_name(tid)})={tmode}；{_detail()}"
                 failures.append(
                     make_failure(
-                        "HGROUP-15",
-                        "隐奸模式必须双向一致且至多一对",
-                        (
-                            f"[warning] 隐奸模式不对称：玩家={m} NPC "
-                            f"cid={t.cid}({_name(t)})={flags.get(t.cid, "hidden_sex_mode")}；{_ctx()}"
-                        ),
-                        [0, t.cid],
+                        "HGROUP-15", title, msg, [0, tid], severity=_WARN
                     )
                 )
-            if not modes.time_stop() and not _here(t.cid):
+            if not c.time_stop and not _here(c, tid):
+                msg = f"隐奸对象不同场景：cid={tid}({c.char_name(tid)}) position={c.position(tid)} pl.position={c.position(0)}；{_detail()}"
                 failures.append(
                     make_failure(
-                        "HGROUP-15",
-                        "隐奸模式必须双向一致且至多一对",
-                        (
-                            f"[warning] 隐奸对象不同场景：cid={t.cid}({_name(t)}) position={activity.position(t.cid)} "
-                            f"pl.position={activity.position(pl.cid)}；{_ctx()}"
-                        ),
-                        [0, t.cid],
+                        "HGROUP-15", title, msg, [0, tid], severity=_WARN
                     )
                 )
     elif hidden:
+        msg = f"{known_bug}：玩家hidden_sex_mode=0但存在带该模式的NPC；{_detail()}"
         failures.append(
-            make_failure(
-                "HGROUP-15",
-                "隐奸模式必须双向一致且至多一对",
-                f"[warning] {known_bug}：玩家hidden_sex_mode=0但存在带该模式的NPC；{_ctx()}",
-                [c.cid for c in hidden],
-            )
+            make_failure("HGROUP-15", title, msg, hidden, severity=_WARN)
         )
     return failures
 
 
-@register_check("HGROUP-16", "隐奸对象在H；模式1/2时玩家不在H")
-def check_hgroup_16() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验ask_hidden_sex带464使对象进入H；选择模式1/2(博士不隐藏)时面板会主动清掉玩家自己的H
-        标记。"模式3/4⇒玩家is_h"已被证伪，不实现该子句。已知可达的误报路径(登记为已知可触发，不因此
-        删条)：隐奸模式1/2下玩家is_h=False，切换交互对象到非H第三者后NOT_H成立，ask_exhibitionism_sex
-        可用，其效果链带462⇒玩家重新is_h=True而隐奸模式仍是1/2，命中时先看exhibitionism_sex_mode
-        是否非0来区分
-    """
-    pl = _pl()
-    if pl is None:
+@register_check(
+    "HGROUP-16",
+    "隐奸对象在H；模式1/2时玩家不在H",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.LIVE,
+        (_FLG, _BEH),
+        (_LOG, _ID),
+        player=(_FLG, _BEH, activity.TARGET),
+        ident=True,
+    ),
+)
+def check_hgroup_16(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验隐奸对象均处于 H 且模式 1/2 时玩家不带 is_h。"""
+    c = resolve_ctx(ctx)
+    if not c.exists(0):
         return []
-    m = flags.get(pl.cid, "hidden_sex_mode")
+    m = c.flag(0, "hidden_sex_mode")
     if m <= 0:
         return []
-    npcs = _npcs()
-    failures = []
-    for cid in npcs:
-        c = identity.get(cid)
-        if c is None:
+    failures: list[CheckFailure] = []
+    title = "隐奸对象在H；模式1/2时玩家不在H"
+    for cid in c.active_cids:
+        if not c.exists(cid):
             continue
-        if flags.get(c.cid, "hidden_sex_mode") > 0 and not flags.get(
-            c.cid, "is_h"
-        ):
-            failures.append(
-                make_failure(
-                    "HGROUP-16",
-                    "隐奸对象在H；模式1/2时玩家不在H",
-                    (
-                        f"隐奸模式={m}下NPC cid={cid}({_name(c)})"
-                        f"hidden_sex_mode={flags.get(c.cid, 'hidden_sex_mode')}"
-                        f"但is_h=False；behavior_id={_behavior_id(c)} "
-                        f"最近指令={_pre_instr()}"
-                    ),
-                    [cid],
-                )
+        hm = c.flag(cid, "hidden_sex_mode")
+        if hm > 0 and not c.flag(cid, "is_h"):
+            msg = (
+                f"隐奸模式={m}下NPC cid={cid}({c.char_name(cid)})hidden_sex_mode={hm}"
+                f"但is_h=False；behavior_id={_behavior_id(c, cid)} 最近指令={_pre_instr(c)}"
             )
-    if m in (1, 2) and flags.get(pl.cid, "is_h"):
-        exhib = flags.get(pl.cid, "exhibitionism_sex_mode")
-        failures.append(
-            make_failure(
-                "HGROUP-16",
-                "隐奸对象在H；模式1/2时玩家不在H",
-                (
-                    f"隐奸模式={m}(博士不隐藏)下玩家is_h=True，应已被清空；"
-                    f"exhibitionism_sex_mode={exhib}(若非0，疑为切换对象后走"
-                    f"ask_exhibitionism_sex重新进H，属已知可达误报路径，非本条描述的泄漏)；"
-                    f"behavior_id={_behavior_id(pl)} target_character_id={activity.target(pl.cid)} "
-                    f"最近指令={_pre_instr()}"
-                ),
-                [0],
-            )
+            failures.append(make_failure("HGROUP-16", title, msg, [cid]))
+    if m in (1, 2) and c.flag(0, "is_h"):
+        msg = (
+            f"隐奸模式={m}(博士不隐藏)下玩家is_h=True，应已被清空；"
+            f"exhibitionism_sex_mode={c.flag(0, 'exhibitionism_sex_mode')}(若非0，疑为切换对象后走"
+            f"ask_exhibitionism_sex重新进H，属已知可达误报路径，非本条描述的泄漏)；"
+            f"behavior_id={_behavior_id(c, 0)} target_character_id={c.target(0)} 最近指令={_pre_instr(c)}"
         )
+        failures.append(make_failure("HGROUP-16", title, msg, [0]))
     return failures
 
 
-@register_check("HGROUP-17", "隐奸与群交互斥（玩家侧）")
-def check_hgroup_17() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验玩家不能同时处于隐奸和群交。守卫是双向的：ask_group_sex前提带HIDDEN_SEX_MODE_0，被发现
-        后从隐奸转群交先由settle_discovered清玩家隐奸、再由效果473清双方。有意只查玩家侧：NPC侧残留
-        已由HGROUP-15的对称性覆盖，避免同一已知bug报两条
-    """
-    pl = _pl()
-    if pl is None:
+def _check_hgroup_17_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    m = ctx.flag(cid, "hidden_sex_mode")
+    if not (m > 0 and ctx.group_sex):
         return []
-    m = flags.get(pl.cid, "hidden_sex_mode")
-    if m > 0 and modes.group_sex():
-        npcs = _npcs()
-        scene_hidden = {
-            cid: flags.get(cid, "hidden_sex_mode")
-            for cid in npcs
-            if identity.exists(cid) and flags.get(cid, "hidden_sex_mode") > 0
-        }
-        return [
-            make_failure(
-                "HGROUP-17",
-                "隐奸与群交互斥（玩家侧）",
-                (
-                    f"玩家同时hidden_sex_mode={m}>0且mode.group_sex=True；behavior_id={_behavior_id(pl)} "
-                    f"最近指令={_pre_instr()} 场景各角色hidden_sex_mode={scene_hidden}"
-                ),
-                [0],
-            )
-        ]
-    return []
+    scene_hidden = {
+        nid: ctx.flag(nid, "hidden_sex_mode")
+        for nid in ctx.active_cids
+        if ctx.exists(nid) and ctx.flag(nid, "hidden_sex_mode") > 0
+    }
+    msg = (
+        f"玩家同时hidden_sex_mode={m}>0且mode.group_sex=True；behavior_id={_behavior_id(ctx, cid)} "
+        f"最近指令={_pre_instr(ctx)} 场景各角色hidden_sex_mode={scene_hidden}"
+    )
+    return [make_failure("HGROUP-17", "隐奸与群交互斥（玩家侧）", msg, [0])]
 
 
-@register_check("HGROUP-18", "隐奸发现度：0..100，且只有玩家可能非0")
-def check_hgroup_18() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验隐蔽值只对角色0结算并被夹在[0,100]，NPC身上出现非0值即为错误写入。唯一写入点显式
-        min/max夹紧，字段名的拼写dregree与真实定义一致，不要"顺手修正"
-    """
-    pl = _pl()
-    if pl is None:
+@register_check(
+    "HGROUP-17",
+    "隐奸与群交互斥（玩家侧）",
+    deps=_deps(
+        S.CROSS_CHARACTER, U.LIVE, (_FLG, _BEH), (_GS, _LOG, _ID), roster=True
+    ),
+)
+def check_hgroup_17(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验玩家不能同时处于隐奸与群交。"""
+    return run_per_char_check(ctx, U.PLAYER, _check_hgroup_17_char)
+
+
+@register_check(
+    "HGROUP-18",
+    "隐奸发现度：0..100，且只有玩家可能非0",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.LIVE,
+        (_HS, _FLG, abilities.ABILITY, _BEH),
+        (_ID,),
+        ident=True,
+    ),
+)
+def check_hgroup_18(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验隐奸发现度在玩家侧为 0..100，在所有在编 NPC 侧恒为 0。"""
+    c = resolve_ctx(ctx)
+    if not c.exists(0):
         return []
-    failures = []
-    d = h_state.get(0, "hidden_sex_discovery_dregree")
+    failures: list[CheckFailure] = []
+    title = "隐奸发现度：0..100，且只有玩家可能非0"
+    d = _h_scalar(c, 0, "hidden_sex_discovery_dregree")
     if not (
         isinstance(d, (int, float))
         and not isinstance(d, bool)
         and 0 <= d <= 100
     ):
-        failures.append(
-            make_failure(
-                "HGROUP-18",
-                "隐奸发现度：0..100，且只有玩家可能非0",
-                (
-                    f"玩家hidden_sex_discovery_dregree={d!r}越界(应为0..100)；"
-                    f"hidden_sex_mode={flags.get(pl.cid, "hidden_sex_mode")} "
-                    f"is_h={flags.get(pl.cid, "is_h")}"
-                ),
-                [0],
-            )
+        msg = (
+            f"玩家hidden_sex_discovery_dregree={d!r}越界(应为0..100)；"
+            f"hidden_sex_mode={c.flag(0, 'hidden_sex_mode')} is_h={c.flag(0, 'is_h')}"
         )
-    npcs = _npcs()
-    for cid in npcs:
-        c = identity.get(cid)
-        if c is None:
+        failures.append(make_failure("HGROUP-18", title, msg, [0]))
+    for cid in c.active_cids:
+        if not c.exists(cid):
             continue
-        v = h_state.get(cid, "hidden_sex_discovery_dregree")
+        raw = c.h_state_raw(cid)
+        if not raw:
+            continue
+        v = raw.get("hidden_sex_discovery_dregree", 0)
         if v != 0:
-            ability_90 = abilities.ability(cid).get(90)
-            behavior = activity.behavior(c.cid)
-            failures.append(
-                make_failure(
-                    "HGROUP-18",
-                    "隐奸发现度：0..100，且只有玩家可能非0",
-                    (
-                        f"NPC cid={cid}({_name(c)})hidden_sex_discovery_dregree={v!r}应为0；"
-                        f"hidden_sex_mode={flags.get(c.cid, "hidden_sex_mode")} "
-                        f"is_h={flags.get(c.cid, "is_h")} ability[90]={ability_90} "
-                        f"behavior_id={_behavior_id(c)} duration={getattr(behavior, 'duration', None)}"
-                    ),
-                    [cid],
-                )
+            b = c.behavior(cid)
+            msg = (
+                f"NPC cid={cid}({c.char_name(cid)})hidden_sex_discovery_dregree={v!r}应为0；"
+                f"hidden_sex_mode={c.flag(cid, 'hidden_sex_mode')} is_h={c.flag(cid, 'is_h')} "
+                f"ability[90]={c.ability_raw(cid).get('90')} "
+                f"behavior_id={getattr(b, 'behavior_id', None)} duration={getattr(b, 'duration', None)}"
             )
+            failures.append(make_failure("HGROUP-18", title, msg, [cid]))
     return failures
 
 
-@register_check("HGROUP-19", "露出模式必须双向一致且至多一对")
-def check_hgroup_19() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验选择露出模式时双方被写入同一个值，且入口效果链让双方都进入H；露出恒为"玩家+至多一名
-        NPC"的对称状态，与隐奸不同，露出侧"双方is_h"是真命题。"至多一对"的依据是ask_exhibitionism_sex
-        前提含EXHIBITIONISM_SEX_MODE_0(玩家自己)，无法在露出中再邀请第二人
-    """
-    pl = _pl()
-    if pl is None:
+@register_check(
+    "HGROUP-19",
+    "露出模式必须双向一致且至多一对",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.LIVE,
+        (_FLG, _POS),
+        (_TS, _ID),
+        player=(_FLG, _POS, _BEH),
+        ident=True,
+    ),
+)
+def check_hgroup_19(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验露出模式在玩家与至多一名同场景 NPC 间双向一致且双方在 H。"""
+    c = resolve_ctx(ctx)
+    if not c.exists(0):
         return []
-    e = flags.get(pl.cid, "exhibitionism_sex_mode")
-    npcs = _npcs()
-    ex = []
-    for cid in npcs:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        if flags.get(c.cid, "exhibitionism_sex_mode") > 0:
-            ex.append(c)
+    e = c.flag(0, "exhibitionism_sex_mode")
+    ex = [
+        cid
+        for cid in c.active_cids
+        if c.exists(cid) and c.flag(cid, "exhibitionism_sex_mode") > 0
+    ]
+    title = "露出模式必须双向一致且至多一对"
 
-    def _ctx() -> str:
-        detail = [
-            (
-                f"cid={x.cid} name={_name(x)} position={_pos(x.cid)} "
-                f"mode={flags.get(x.cid, "exhibitionism_sex_mode")} "
-                f"is_h={flags.get(x.cid, "is_h")}"
-            )
-            for x in ex
+    def _detail() -> str:
+        items = [
+            f"cid={cid} name={c.char_name(cid)} position={c.position(cid)} mode={c.flag(cid, 'exhibitionism_sex_mode')} is_h={c.flag(cid, 'is_h')}"
+            for cid in ex
         ]
         return (
-            f"pl.exhibitionism_sex_mode={e} 明细={detail} pl.position={activity.position(pl.cid)} "
-            f"hidden_sex_mode={flags.get(pl.cid, "hidden_sex_mode")} behavior_id={_behavior_id(pl)}"
+            f"pl.exhibitionism_sex_mode={e} 明细={items} pl.position={c.position(0)} "
+            f"hidden_sex_mode={c.flag(0, 'hidden_sex_mode')} behavior_id={_behavior_id(c, 0)}"
         )
 
-    failures = []
     if len(ex) > 1:
-        failures.append(
-            make_failure(
-                "HGROUP-19",
-                "露出模式必须双向一致且至多一对",
-                f"同时有{len(ex)}名NPC带exhibitionism_sex_mode>0，应至多1名；{_ctx()}",
-                [c.cid for c in ex],
-            )
-        )
-        return failures
-    if e > 0:
-        if len(ex) != 1:
-            failures.append(
-                make_failure(
-                    "HGROUP-19",
-                    "露出模式必须双向一致且至多一对",
-                    f"玩家exhibitionism_sex_mode={e}>0但同场景带对应模式的NPC数={len(ex)}!=1；{_ctx()}",
-                    [0],
-                )
-            )
-        else:
-            t = ex[0]
-            probs = []
-            if flags.get(t.cid, "exhibitionism_sex_mode") != e:
-                probs.append(
-                    f"NPC模式{flags.get(t.cid, "exhibitionism_sex_mode")}!=玩家模式{e}"
-                )
-            if not flags.get(t.cid, "is_h"):
-                probs.append("NPC is_h=False")
-            if not flags.get(pl.cid, "is_h"):
-                probs.append("玩家is_h=False")
-            if not modes.time_stop() and not _here(t.cid):
-                probs.append(f"position不同场景: {_pos(t.cid)}!={_pos(0)}")
-            if probs:
-                failures.append(
-                    make_failure(
-                        "HGROUP-19",
-                        "露出模式必须双向一致且至多一对",
-                        f"NPC cid={t.cid}({_name(t)})：{'; '.join(probs)}；{_ctx()}",
-                        [0, t.cid],
-                    )
-                )
-    else:
-        if ex:
-            failures.append(
-                make_failure(
-                    "HGROUP-19",
-                    "露出模式必须双向一致且至多一对",
-                    f"玩家exhibitionism_sex_mode=0但存在带该模式的NPC；{_ctx()}",
-                    [c.cid for c in ex],
-                )
-            )
-    return failures
-
-
-@register_check("HGROUP-20", "露出与群交互斥（玩家侧）")
-def check_hgroup_20() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验玩家不能同时处于露出和群交。ask_group_sex前提含SCENE_ALL_NOT_H而露出中双方都是is_h⇒
-        群交邀请不可见；被发现后转群交的效果链带476先清双方露出再开群交。有意只查玩家侧：NPC侧残留
-        由HGROUP-19的对称性覆盖
-    """
-    pl = _pl()
-    if pl is None:
-        return []
-    e = flags.get(pl.cid, "exhibitionism_sex_mode")
-    if modes.group_sex() and e > 0:
         return [
             make_failure(
-                "HGROUP-20",
-                "露出与群交互斥（玩家侧）",
-                (
-                    f"玩家同时mode.group_sex=True且exhibitionism_sex_mode={e}>0；behavior_id={_behavior_id(pl)} "
-                    f"最近指令={_pre_instr()}"
-                ),
-                [0],
+                "HGROUP-19",
+                title,
+                f"同时有{len(ex)}名NPC带exhibitionism_sex_mode>0，应至多1名；{_detail()}",
+                ex,
+            )
+        ]
+    if e > 0:
+        if len(ex) != 1:
+            return [
+                make_failure(
+                    "HGROUP-19",
+                    title,
+                    f"玩家exhibitionism_sex_mode={e}>0但同场景带对应模式的NPC数={len(ex)}!=1；{_detail()}",
+                    [0],
+                )
+            ]
+        tid = ex[0]
+        probs: list[str] = []
+        tmode = c.flag(tid, "exhibitionism_sex_mode")
+        if tmode != e:
+            probs.append(f"NPC模式{tmode}!=玩家模式{e}")
+        if not c.flag(tid, "is_h"):
+            probs.append("NPC is_h=False")
+        if not c.flag(0, "is_h"):
+            probs.append("玩家is_h=False")
+        if not c.time_stop and not _here(c, tid):
+            probs.append(
+                f"position不同场景: {c.position(tid)}!={c.position(0)}"
+            )
+        if probs:
+            return [
+                make_failure(
+                    "HGROUP-19",
+                    title,
+                    f"NPC cid={tid}({c.char_name(tid)})：{'; '.join(probs)}；{_detail()}",
+                    [0, tid],
+                )
+            ]
+    elif ex:
+        return [
+            make_failure(
+                "HGROUP-19",
+                title,
+                f"玩家exhibitionism_sex_mode=0但存在带该模式的NPC；{_detail()}",
+                ex,
             )
         ]
     return []
 
 
-@register_check("HGROUP-21", "隐奸/露出模式值域")
-def check_hgroup_21() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验hidden_sex_mode与exhibitionism_sex_mode都只能是0..4。近乎恒真的哨兵，只能抓存档损坏/
-        mod写入/迁移越界；成本极低故保留
-    """
-    all_ids = _all()
-    failures = []
-    for cid in all_ids:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        hm = flags.get(c.cid, "hidden_sex_mode")
-        em = flags.get(c.cid, "exhibitionism_sex_mode")
-        bad = []
-        if hm not in (0, 1, 2, 3, 4):
-            bad.append(f"hidden_sex_mode={hm!r}")
-        if em not in (0, 1, 2, 3, 4):
-            bad.append(f"exhibitionism_sex_mode={em!r}")
-        if bad:
-            failures.append(
-                make_failure(
-                    "HGROUP-21",
-                    "隐奸/露出模式值域",
-                    (
-                        f"角色cid={cid}({_name(c)}) {'; '.join(bad)}越界(应为0..4)；"
-                        f"is_h={flags.get(c.cid, "is_h")} position={activity.position(c.cid)} "
-                        f"behavior_id={_behavior_id(c)}"
-                    ),
-                    [cid],
-                )
-            )
-    return failures
-
-
-# ---------------------------------------------------------------------------
-# 三、H通用状态、逆推、无意识H
-# ---------------------------------------------------------------------------
-
-
-@register_check("HGROUP-22", "在H的NPC必须与玩家同场景")
-def check_hgroup_22() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验本作所有H都以玩家为中心，离开玩家场景的NPC会在NPC行为循环里被强制退出H。时停守卫必需：
-        隐奸模式1/2下玩家is_h=False时切换交互对象到非H第三者，move的NOT_H前提成立，配合中级时停放行，
-        玩家可在时停中带着在H的NPC离场，而NPC自愈循环被跳过；非时停时该路径同样可发生，但NPC循环会
-        在快照前清干净
-    """
-    pl = _pl()
-    if pl is None or modes.time_stop():
+def _check_hgroup_20_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    e = ctx.flag(cid, "exhibitionism_sex_mode")
+    if not (ctx.group_sex and e > 0):
         return []
-    npcs = _npcs()
-    failures = []
-    for cid in npcs:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        if flags.get(c.cid, "is_h") and not _here(c.cid):
+    msg = f"玩家同时mode.group_sex=True且exhibitionism_sex_mode={e}>0；behavior_id={_behavior_id(ctx, cid)} 最近指令={_pre_instr(ctx)}"
+    return [make_failure("HGROUP-20", "露出与群交互斥（玩家侧）", msg, [0])]
+
+
+@register_check(
+    "HGROUP-20",
+    "露出与群交互斥（玩家侧）",
+    deps=_deps(S.PER_CHARACTER, U.PLAYER, (_FLG, _BEH), (_GS, _LOG)),
+    per_char=_check_hgroup_20_char,
+)
+def check_hgroup_20(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验玩家不能同时处于露出与群交。"""
+    return run_per_char_check(ctx, U.PLAYER, _check_hgroup_20_char)
+
+
+def _check_hgroup_21_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    hm = ctx.flag(cid, "hidden_sex_mode")
+    em = ctx.flag(cid, "exhibitionism_sex_mode")
+    bad: list[str] = []
+    if hm not in (0, 1, 2, 3, 4):
+        bad.append(f"hidden_sex_mode={hm!r}")
+    if em not in (0, 1, 2, 3, 4):
+        bad.append(f"exhibitionism_sex_mode={em!r}")
+    if not bad:
+        return []
+    msg = (
+        f"角色cid={cid}({ctx.char_name(cid)}) {'; '.join(bad)}越界(应为0..4)；"
+        f"is_h={ctx.flag(cid, 'is_h')} position={ctx.position(cid)} behavior_id={_behavior_id(ctx, cid)}"
+    )
+    return [make_failure("HGROUP-21", "隐奸/露出模式值域", msg, [cid])]
+
+
+@register_check(
+    "HGROUP-21",
+    "隐奸/露出模式值域",
+    deps=_deps(S.PER_CHARACTER, U.LIVE, (_FLG, _POS, _BEH), ident=True),
+    per_char=_check_hgroup_21_char,
+)
+def check_hgroup_21(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验 LIVE 域角色 hidden_sex_mode 与 exhibitionism_sex_mode 均落在 0..4。"""
+    return run_per_char_check(ctx, U.LIVE, _check_hgroup_21_char)
+
+
+@register_check(
+    "HGROUP-22",
+    "在H的NPC必须与玩家同场景",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.LIVE,
+        (_FLG, _POS, _BEH, activity.STATE),
+        (_TS, _GS, _ID),
+        player=(_POS,),
+        ident=True,
+    ),
+)
+def check_hgroup_22(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验非时停回合在 H 的在编 NPC 必须与玩家同场景。"""
+    c = resolve_ctx(ctx)
+    if not c.exists(0) or c.time_stop:
+        return []
+    failures: list[CheckFailure] = []
+    for cid in c.active_cids:
+        if c.exists(cid) and c.flag(cid, "is_h") and not _here(c, cid):
+            msg = (
+                f"NPC cid={cid}({c.char_name(cid)})is_h=True但position={c.position(cid)}!=pl.position={c.position(0)}；"
+                f"behavior_id={_behavior_id(c, cid)} state={c.state(cid)} "
+                f"unconscious_h={c.flag(cid, 'unconscious_h')} "
+                f"hidden_sex_mode={c.flag(cid, 'hidden_sex_mode')} "
+                f"exhibitionism_sex_mode={c.flag(cid, 'exhibitionism_sex_mode')} "
+                f"mode.group_sex={c.group_sex} mode.time_stop={c.time_stop}"
+            )
             failures.append(
                 make_failure(
-                    "HGROUP-22",
-                    "在H的NPC必须与玩家同场景",
-                    (
-                        f"NPC cid={cid}({_name(c)})is_h=True但position={_pos(c.cid)}!=pl.position={_pos(0)}；"
-                        f"behavior_id={_behavior_id(c)} state={activity.state(c.cid)} "
-                        f"unconscious_h={flags.get(c.cid, "unconscious_h")} "
-                        f"hidden_sex_mode={flags.get(c.cid, "hidden_sex_mode")} "
-                        f"exhibitionism_sex_mode={flags.get(c.cid, "exhibitionism_sex_mode")} "
-                        f"mode.group_sex={modes.group_sex()} "
-                        f"mode.time_stop={modes.time_stop()}"
-                    ),
-                    [cid],
+                    "HGROUP-22", "在H的NPC必须与玩家同场景", msg, [cid]
                 )
             )
     return failures
 
 
-@register_check("HGROUP-23", "玩家在H时场内必须有在H的NPC")
-def check_hgroup_23() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验普通H(非群交、非隐奸、非时停)中玩家的H标记必然伴随至少一名同场景的在H NPC——所有给玩家
-        挂462的行为都同时给对象挂464。原H-02断言"activity.target(0)指向的角色在H且同场景"已拆除：
-        交互对象可在H中被自由切换，它只保留在失败上下文里当线索。已知可命中的真泄漏：
-        NPC在H中被弄出玩家场景时，离场清理把NPC的交互对象改成它自己再转END_H，玩家的is_h
-        无人清理
-    """
-    pl = _pl()
-    if pl is None:
+@register_check(
+    "HGROUP-23",
+    "玩家在H时场内必须有在H的NPC",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        (_FLG, _POS),
+        (_GS, _TS, _LOG, _ID),
+        player=(_FLG, _POS, _BEH, activity.TARGET),
+    ),
+)
+def check_hgroup_23(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验普通 H(非群交/非隐奸/非时停)下玩家在 H 时同场景必有在 H 的 NPC。"""
+    c = resolve_ctx(ctx)
+    if not c.exists(0):
         return []
     if not (
-        flags.get(pl.cid, "is_h")
-        and not modes.group_sex()
-        and flags.get(pl.cid, "hidden_sex_mode") == 0
-        and not modes.time_stop()
+        c.flag(0, "is_h")
+        and not c.group_sex
+        and c.flag(0, "hidden_sex_mode") == 0
+        and not c.time_stop
     ):
         return []
-    npcs = _npcs()
-    same_scene_h = []
-    scene_list = []
-    for cid in npcs:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        if activity.position(c.cid) == activity.position(pl.cid):
+    pl_pos = c.position_tuple(0)
+    scene_list: list[int] = []
+    for cid in c.active_cids:
+        if c.exists(cid) and c.position_tuple(cid) == pl_pos:
             scene_list.append(cid)
-            if flags.get(c.cid, "is_h"):
-                same_scene_h.append(cid)
-    if same_scene_h:
-        return []
-    target = activity.target(pl.cid)
-    tinfo = "无"
-    if target and identity.exists(target):
-        tinfo = f"cid={target} is_h={flags.get(target, "is_h")} position={activity.position(target)}"
-    return [
-        make_failure(
-            "HGROUP-23",
-            "玩家在H时场内必须有在H的NPC",
-            (
-                f"玩家is_h=True(非群交/非隐奸/非时停)但同场景无任何在H的NPC；pl.position={activity.position(pl.cid)} "
-                f"behavior_id={_behavior_id(pl)} "
-                f"exhibitionism_sex_mode={flags.get(pl.cid, "exhibitionism_sex_mode")} "
-                f"unconscious_h={flags.get(pl.cid, "unconscious_h")} "
-                f"target_character_id线索={tinfo} 同场景NPC列表={scene_list} 最近指令={_pre_instr()}"
-            ),
-            [0],
-        )
-    ]
+            if c.flag(cid, "is_h"):
+                return []
+    target = c.target(0)
+    tinfo = (
+        f"cid={target} is_h={c.flag(target, 'is_h')} position={c.position(target)}"
+        if target and c.exists(target)
+        else "无"
+    )
+    msg = (
+        f"玩家is_h=True(非群交/非隐奸/非时停)但同场景无任何在H的NPC；pl.position={c.position(0)} "
+        f"behavior_id={_behavior_id(c, 0)} "
+        f"exhibitionism_sex_mode={c.flag(0, 'exhibitionism_sex_mode')} "
+        f"unconscious_h={c.flag(0, 'unconscious_h')} "
+        f"target_character_id线索={tinfo} 同场景NPC列表={scene_list} 最近指令={_pre_instr(c)}"
+    )
+    return [make_failure("HGROUP-23", "玩家在H时场内必须有在H的NPC", msg, [0])]
 
 
-@register_check("HGROUP-24", "逆推标记必须在H、同场景、且不在群交中")
-def check_hgroup_24() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验h_state.npc_active_h(NPC主动逆推)是H内局部状态，只可能出现在非玩家、在H、非群交、
-        (非时停时)同场景的角色身上。target绑定已拆除。已知可命中的真泄漏：离场清理只清is_h不重建
-        h_state，npc_active_h可能残留在已退场角色身上
-    """
-    pl = _pl()
-    if pl is None:
+@register_check(
+    "HGROUP-24",
+    "逆推标记必须在H、同场景、且不在群交中",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.LIVE,
+        (_HS, _FLG, _POS, _BEH, _HYP),
+        (_GS, _TS, _ID),
+        player=(_POS, activity.TARGET),
+        ident=True,
+    ),
+)
+def check_hgroup_24(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验 h_state.npc_active_h 只出现在非玩家、在 H、非群交且(非时停时)同场景的角色。"""
+    c = resolve_ctx(ctx)
+    if not c.exists(0):
         return []
-    all_ids = _all()
-    time_stop = modes.time_stop()
-    failures = []
-    for cid in all_ids:
-        c = identity.get(cid)
-        if c is None:
+    time_stop, group_sex = c.time_stop, c.group_sex
+    failures: list[CheckFailure] = []
+    for cid in c.live_cids:
+        raw = c.h_state_raw(cid)
+        if not raw or not raw.get("npc_active_h", False):
             continue
-        if not h_state.get(cid, "npc_active_h"):
-            continue
-        bad = []
+        bad: list[str] = []
         if cid == 0:
             bad.append("cid==0(玩家不应带此标记)")
-        if not flags.get(c.cid, "is_h"):
+        if not c.flag(cid, "is_h"):
             bad.append("is_h=False")
-        if modes.group_sex():
+        if group_sex:
             bad.append("mode.group_sex=True")
-        if not time_stop and not _here(c.cid):
-            bad.append(f"position={_pos(c.cid)}!=pl.position={_pos(0)}")
+        if not time_stop and not _here(c, cid):
+            bad.append(
+                f"position={c.position(cid)}!=pl.position={c.position(0)}"
+            )
         if bad:
+            msg = (
+                f"角色cid={cid}({c.char_name(cid)})npc_active_h=True但{'; '.join(bad)}；"
+                f"hypnosis.active_h={_hyp_get(c, cid, 'active_h')} "
+                f"hypnosis.blockhead={_hyp_get(c, cid, 'blockhead')} "
+                f"unconscious_h={c.flag(cid, 'unconscious_h')} "
+                f"target_character_id(玩家)={c.target(0)} behavior_id={_behavior_id(c, cid)}"
+            )
             failures.append(
                 make_failure(
                     "HGROUP-24",
                     "逆推标记必须在H、同场景、且不在群交中",
-                    (
-                        f"角色cid={cid}({_name(c)})npc_active_h=True但{'; '.join(bad)}；"
-                        f"hypnosis.active_h={hypnosis.get(cid, 'active_h')} "
-                        f"hypnosis.blockhead={hypnosis.get(cid, 'blockhead')} "
-                        f"unconscious_h={flags.get(c.cid, 'unconscious_h')} "
-                        f"target_character_id(玩家)={activity.target(pl.cid)} behavior_id={_behavior_id(c)}"
-                    ),
+                    msg,
                     [cid],
                 )
             )
     return failures
 
 
-@register_check("HGROUP-25", "催眠行为模式互斥（木头人/逆推）")
-def check_hgroup_25() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验每次开启某个催眠行为模式前都会先clear_hypnosis_behavior_mode复位全部模式，木头人与逆推
-        不可能同时为真。普通H结束不动hypnosis结构，也造不出二者同真
-    """
-    all_ids = _all()
-    failures = []
-    for cid in all_ids:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        if hypnosis.get(cid, "blockhead") and hypnosis.get(cid, "active_h"):
-            failures.append(
-                make_failure(
-                    "HGROUP-25",
-                    "催眠行为模式互斥（木头人/逆推）",
-                    (
-                        f"角色cid={cid}({_name(c)})hypnosis.blockhead与hypnosis.active_h同时为True；"
-                        f"roleplay={hypnosis.roleplay(cid)} "
-                        f"unconscious_h={flags.get(c.cid, 'unconscious_h')} "
-                        f"is_h={flags.get(c.cid, 'is_h')}"
-                    ),
-                    [cid],
-                )
-            )
-    return failures
-
-
-@register_check("HGROUP-26", "无意识H档位值域")
-def check_hgroup_26() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验unconscious_h取值只能是0..7([0否,1睡眠,2醉酒,3时停,4平然,5空气,6体控,7心控])。恒真型
-        哨兵，主要防debug面板与存档迁移写入越界值
-    """
-    all_ids = _all()
-    failures = []
-    for cid in all_ids:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        v = flags.get(c.cid, "unconscious_h")
-        if v not in range(0, 8):
-            failures.append(
-                make_failure(
-                    "HGROUP-26",
-                    "无意识H档位值域",
-                    (
-                        f"角色cid={cid}({_name(c)})unconscious_h={v!r}越界(应为0..7)；"
-                        f"hypnosis.blockhead={hypnosis.get(cid, 'blockhead')} "
-                        f"hypnosis.active_h={hypnosis.get(cid, 'active_h')} "
-                        f"is_h={flags.get(c.cid, 'is_h')} behavior_id={_behavior_id(c)}"
-                    ),
-                    [cid],
-                )
-            )
-    return failures
-
-
-@register_check("HGROUP-27", "时停开关与unconscious_h==3双向一致")
-def check_hgroup_27() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验开启时停会给ALL全员(含玩家自己)写unconscious_h=3，关闭时全员写0，除时停外没有第二处写3。
-        本条是其余条目时停守卫的根状态验证：先确认时停标记本身没断链，才能放心把位置类误报归因于时停。
-        迭代范围必须正好是roster.active() | {0}，与写入侧的集合一致
-    """
-    all_ids = _all()
-    ts = modes.time_stop()
-    pl_behavior_id = _behavior_id(identity.get(0))
-    failures = []
-    for cid in all_ids:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        v = flags.get(c.cid, "unconscious_h")
-        if ts and v != 3:
-            failures.append(
-                make_failure(
-                    "HGROUP-27",
-                    "时停开关与unconscious_h==3双向一致",
-                    (
-                        f"mode.time_stop=True但角色cid={cid}({_name(c)})unconscious_h={v!r}!=3；"
-                        f"position={activity.position(c.cid)} is_h={flags.get(c.cid, "is_h")} "
-                        f"game_time={game_time.now()} pl.behavior_id={pl_behavior_id}"
-                    ),
-                    [cid],
-                )
-            )
-        elif not ts and v == 3:
-            failures.append(
-                make_failure(
-                    "HGROUP-27",
-                    "时停开关与unconscious_h==3双向一致",
-                    (
-                        f"mode.time_stop=False但角色cid={cid}({_name(c)})unconscious_h=3(未随时停关闭写回)；"
-                        f"position={activity.position(c.cid)} "
-                        f"is_h={flags.get(c.cid, "is_h")} game_time={game_time.now()} "
-                        f"pl.behavior_id={pl_behavior_id}"
-                    ),
-                    [cid],
-                )
-            )
-    return failures
-
-
-@register_check("HGROUP-28", "装睡必须建立在睡奸醒来状态上")
-def check_hgroup_28() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验h_state.pretend_sleep=True必须同时满足sp_flag.sleep_h_awake=True、
-        sp_flag.unconscious_h==1、sp_flag.is_h=True。唯一置真点一次性写全三项。唯一已知例外是时停：
-        handle_time_stop_on会把该NPC的unconscious_h覆盖成3，若装睡期间开时停，本条会误报——命中时
-        先核对modes.time_stop()再判定，故失败上下文附带该值供triage，不在检查体内加时停豁免
-        (原始不变式给出的检查体本身未加该豁免)
-    """
-    all_ids = _all()
-    failures = []
-    for cid in all_ids:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        if not h_state.get(cid, "pretend_sleep"):
-            continue
-        awake = flags.get(c.cid, "sleep_h_awake")
-        uh = flags.get(c.cid, "unconscious_h")
-        ih = flags.get(c.cid, "is_h")
-        if not (awake and uh == 1 and ih):
-            failures.append(
-                make_failure(
-                    "HGROUP-28",
-                    "装睡必须建立在睡奸醒来状态上",
-                    (
-                        f"角色cid={cid}({_name(c)})pretend_sleep=True但sleep_h_awake={awake} "
-                        f"unconscious_h={uh!r}(应为1) is_h={ih}；"
-                        f"behavior_id={_behavior_id(c)} sleep_point={num.shown(needs.of(cid)['sleep'])} "
-                        f"mode.time_stop={modes.time_stop()}(若为True，"
-                        f"已知会因HGROUP-27的时停覆写而误报，请先排除)"
-                    ),
-                    [cid],
-                )
-            )
-    return failures
-
-
-@register_check("HGROUP-29", "「为玩家逆推而自慰」与去洗手间/宿舍自慰互斥")
-def check_hgroup_29() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验状态机在"去找玩家逆推"和"找地方自慰"之间二选一，两者不能同时成立。不写成masturebate!=0：
-        值3(群交自慰)是完全独立的写入链，不检查npc_masturebate_for_player，真正的二选一只在
-        StateMachine/default.py的if/else上，对应值1/2
-    """
-    all_ids = _all()
-    failures = []
-    for cid in all_ids:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        mfp = flags.get(c.cid, "npc_masturebate_for_player")
-        mb = flags.get(c.cid, "masturebate")
-        if mfp and mb in (1, 2):
-            failures.append(
-                make_failure(
-                    "HGROUP-29",
-                    "「为玩家逆推而自慰」与去洗手间/宿舍自慰互斥",
-                    (
-                        f"角色cid={cid}({_name(c)})npc_masturebate_for_player=True且masturebate={mb}(应二选一)；"
-                        f"target_character_id={activity.target(c.cid)} "
-                        f"behavior_id={_behavior_id(c)} follow_wait_time={getattr(c, 'follow_wait_time', None)} "
-                        f"mode.group_sex={modes.group_sex()}"
-                    ),
-                    [cid],
-                )
-            )
-    return failures
-
-
-@register_check("HGROUP-30", "体位字段的值域与「仅博士持有」")
-def check_hgroup_30() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验玩家current_sex_position/pre_sex_position只能是-1或1..12，current_womb_sex_position只能
-        是0..2。所有NPC这三个仅博士持有的数据必须保持默认值-1/-1/0。相关效果函数无视传入的
-        character_id、硬编码写入角色0的h_state，本条作为回归探针防止误写到其他角色
-    """
-    pl = _pl()
-    if pl is None:
+def _check_hgroup_25_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    raw = ctx.hypnosis_raw(cid)
+    if not raw or not (
+        raw.get("blockhead", False) and raw.get("active_h", False)
+    ):
         return []
-    h = h_state.view(0)
-    failures = []
-    cur = getattr(h, "current_sex_position", None)
-    pre = getattr(h, "pre_sex_position", None)
-    womb = getattr(h, "current_womb_sex_position", None)
-    valid_pos = set(range(1, 13)) | {-1}
-    if cur not in valid_pos:
-        failures.append(
-            make_failure(
-                "HGROUP-30",
-                "体位字段的值域与「仅博士持有」",
-                (
-                    f"玩家current_sex_position={cur!r}越界(应为-1或1..12)；target_character_id={activity.target(pl.cid)}"
-                    f" behavior_id={_behavior_id(pl)}"
-                ),
-                [0],
-            )
+    msg = (
+        f"角色cid={cid}({ctx.char_name(cid)})hypnosis.blockhead与hypnosis.active_h同时为True；"
+        f"roleplay={_hyp_get(ctx, cid, 'roleplay')} "
+        f"unconscious_h={ctx.flag(cid, 'unconscious_h')} is_h={ctx.flag(cid, 'is_h')}"
+    )
+    return [
+        make_failure("HGROUP-25", "催眠行为模式互斥（木头人/逆推）", msg, [cid])
+    ]
+
+
+@register_check(
+    "HGROUP-25",
+    "催眠行为模式互斥（木头人/逆推）",
+    deps=_deps(S.PER_CHARACTER, U.LIVE, (_HYP, _FLG), ident=True),
+    per_char=_check_hgroup_25_char,
+)
+def check_hgroup_25(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验催眠行为模式木头人与逆推不得同时为真。"""
+    return run_per_char_check(ctx, U.LIVE, _check_hgroup_25_char)
+
+
+def _check_hgroup_26_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    v = ctx.flag(cid, "unconscious_h")
+    if v in range(0, 8):
+        return []
+    msg = (
+        f"角色cid={cid}({ctx.char_name(cid)})unconscious_h={v!r}越界(应为0..7)；"
+        f"hypnosis.blockhead={_hyp_get(ctx, cid, 'blockhead')} "
+        f"hypnosis.active_h={_hyp_get(ctx, cid, 'active_h')} "
+        f"is_h={ctx.flag(cid, 'is_h')} behavior_id={_behavior_id(ctx, cid)}"
+    )
+    return [make_failure("HGROUP-26", "无意识H档位值域", msg, [cid])]
+
+
+@register_check(
+    "HGROUP-26",
+    "无意识H档位值域",
+    deps=_deps(S.PER_CHARACTER, U.LIVE, (_FLG, _HYP, _BEH), ident=True),
+    per_char=_check_hgroup_26_char,
+)
+def check_hgroup_26(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验 LIVE 域角色 unconscious_h 落在 0..7。"""
+    return run_per_char_check(ctx, U.LIVE, _check_hgroup_26_char)
+
+
+def _check_hgroup_27_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    ts = ctx.time_stop
+    v = ctx.flag(cid, "unconscious_h")
+    if (ts and v == 3) or (not ts and v != 3):
+        return []
+    pl_bid = _behavior_id(ctx, 0) if ctx.exists(0) else None
+    head = (
+        f"mode.time_stop=True但角色cid={cid}({ctx.char_name(cid)})unconscious_h={v!r}!=3；"
+        if ts
+        else f"mode.time_stop=False但角色cid={cid}({ctx.char_name(cid)})unconscious_h=3(未随时停关闭写回)；"
+    )
+    msg = f"{head}position={ctx.position(cid)} is_h={ctx.flag(cid, 'is_h')} game_time={ctx.now} pl.behavior_id={pl_bid}"
+    return [
+        make_failure(
+            "HGROUP-27", "时停开关与unconscious_h==3双向一致", msg, [cid]
         )
-    if pre not in valid_pos:
-        failures.append(
-            make_failure(
-                "HGROUP-30",
-                "体位字段的值域与「仅博士持有」",
-                (
-                    f"玩家pre_sex_position={pre!r}越界(应为-1或1..12)；target_character_id={activity.target(pl.cid)} "
-                    f"behavior_id={_behavior_id(pl)}"
-                ),
-                [0],
-            )
+    ]
+
+
+@register_check(
+    "HGROUP-27",
+    "时停开关与unconscious_h==3双向一致",
+    deps=_deps(
+        S.PER_CHARACTER,
+        U.LIVE,
+        (_FLG, _POS),
+        (_TS,),
+        clock=True,
+        player=(_BEH,),
+        ident=True,
+    ),
+    per_char=_check_hgroup_27_char,
+)
+def check_hgroup_27(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验 mode.time_stop 与 LIVE 域全员 unconscious_h==3 双向一致。"""
+    return run_per_char_check(ctx, U.LIVE, _check_hgroup_27_char)
+
+
+def _check_hgroup_28_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    raw = ctx.h_state_raw(cid)
+    if not raw or not raw.get("pretend_sleep", False):
+        return []
+    awake, uh, ih = (
+        ctx.flag(cid, "sleep_h_awake"),
+        ctx.flag(cid, "unconscious_h"),
+        ctx.flag(cid, "is_h"),
+    )
+    if awake and uh == 1 and ih:
+        return []
+    msg = (
+        f"角色cid={cid}({ctx.char_name(cid)})pretend_sleep=True但sleep_h_awake={awake} "
+        f"unconscious_h={uh!r}(应为1) is_h={ih}；"
+        f"behavior_id={_behavior_id(ctx, cid)} sleep_point={num.shown(ctx.needs_raw(cid).get('sleep', 0))} "
+        f"mode.time_stop={ctx.time_stop}(若为True，已知会因HGROUP-27的时停覆写而误报，请先排除)"
+    )
+    return [
+        make_failure("HGROUP-28", "装睡必须建立在睡奸醒来状态上", msg, [cid])
+    ]
+
+
+@register_check(
+    "HGROUP-28",
+    "装睡必须建立在睡奸醒来状态上",
+    deps=_deps(
+        S.PER_CHARACTER,
+        U.LIVE,
+        (_HS, _FLG, _BEH, needs.KEY),
+        (_TS,),
+        ident=True,
+    ),
+    per_char=_check_hgroup_28_char,
+)
+def check_hgroup_28(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验 pretend_sleep=True 时同时满足 sleep_h_awake、unconscious_h==1 与 is_h。"""
+    return run_per_char_check(ctx, U.LIVE, _check_hgroup_28_char)
+
+
+def _check_hgroup_29_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    if not ctx.flag(cid, "npc_masturebate_for_player"):
+        return []
+    mb = ctx.flag(cid, "masturebate")
+    if mb not in (1, 2):
+        return []
+    msg = (
+        f"角色cid={cid}({ctx.char_name(cid)})npc_masturebate_for_player=True且masturebate={mb}(应二选一)；"
+        f"target_character_id={ctx.target(cid)} behavior_id={_behavior_id(ctx, cid)} "
+        f"follow_wait_time=None mode.group_sex={ctx.group_sex}"
+    )
+    return [
+        make_failure(
+            "HGROUP-29",
+            "「为玩家逆推而自慰」与去洗手间/宿舍自慰互斥",
+            msg,
+            [cid],
         )
-    if womb not in (0, 1, 2):
-        failures.append(
-            make_failure(
-                "HGROUP-30",
-                "体位字段的值域与「仅博士持有」",
-                (
-                    f"玩家current_womb_sex_position={womb!r}越界(应为0..2)；"
-                    f"target_character_id={activity.target(pl.cid)} behavior_id={_behavior_id(pl)}"
-                ),
-                [0],
-            )
+    ]
+
+
+@register_check(
+    "HGROUP-29",
+    "「为玩家逆推而自慰」与去洗手间/宿舍自慰互斥",
+    deps=_deps(
+        S.PER_CHARACTER,
+        U.LIVE,
+        (_FLG, activity.TARGET, _BEH),
+        (_GS,),
+        ident=True,
+    ),
+    per_char=_check_hgroup_29_char,
+)
+def check_hgroup_29(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验 npc_masturebate_for_player 与 masturebate in (1, 2) 互斥。"""
+    return run_per_char_check(ctx, U.LIVE, _check_hgroup_29_char)
+
+
+def _check_hgroup_30_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    raw = ctx.h_state_raw(cid)
+    if not raw:
+        return []
+    cur = raw.get("current_sex_position", -1)
+    pre = raw.get("pre_sex_position", -1)
+    womb = raw.get("current_womb_sex_position", 0)
+    failures: list[CheckFailure] = []
+    title = "体位字段的值域与「仅博士持有」"
+    if cid == 0:
+        if cur not in _VALID_SEX_POSITIONS:
+            msg = f"玩家current_sex_position={cur!r}越界(应为-1或1..12)；target_character_id={ctx.target(0)} behavior_id={_behavior_id(ctx, 0)}"
+            failures.append(make_failure("HGROUP-30", title, msg, [0]))
+        if pre not in _VALID_SEX_POSITIONS:
+            msg = f"玩家pre_sex_position={pre!r}越界(应为-1或1..12)；target_character_id={ctx.target(0)} behavior_id={_behavior_id(ctx, 0)}"
+            failures.append(make_failure("HGROUP-30", title, msg, [0]))
+        if womb not in (0, 1, 2):
+            msg = f"玩家current_womb_sex_position={womb!r}越界(应为0..2)；target_character_id={ctx.target(0)} behavior_id={_behavior_id(ctx, 0)}"
+            failures.append(make_failure("HGROUP-30", title, msg, [0]))
+        return failures
+    vals = (cur, pre, womb)
+    if vals != (-1, -1, 0):
+        tid = ctx.target(cid)
+        ins = (
+            _h_scalar(ctx, tid, "insert_position") if ctx.exists(tid) else None
         )
-    npcs = _npcs()
-    for cid in npcs:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        hs = h_state.view(cid)
-        vals = (
-            getattr(hs, "current_sex_position", None),
-            getattr(hs, "pre_sex_position", None),
-            getattr(hs, "current_womb_sex_position", None),
+        msg = (
+            f"NPC cid={cid}({ctx.char_name(cid)})(current_sex_position,pre_sex_position,"
+            f"current_womb_sex_position)={vals}应为(-1,-1,0)；"
+            f"target_character_id={tid} 其insert_position={ins} "
+            f"behavior_id={_behavior_id(ctx, cid)} last_behavior_id_list={list(ctx.last_behaviors(cid))}"
         )
-        if vals != (-1, -1, 0):
-            target_id = activity.target(c.cid)
-            t = identity.get(target_id) if target_id is not None else None
-            insert_pos = (
-                h_state.get(target_id, "insert_position")
-                if t is not None and isinstance(target_id, int)
-                else None
-            )
-            failures.append(
-                make_failure(
-                    "HGROUP-30",
-                    "体位字段的值域与「仅博士持有」",
-                    (
-                        f"NPC cid={cid}({_name(c)})(current_sex_position,pre_sex_position,"
-                        f"current_womb_sex_position)={vals}应为(-1,-1,0)；"
-                        f"target_character_id={activity.target(c.cid)} 其insert_position={insert_pos} "
-                        f"behavior_id={_behavior_id(c)} "
-                        f"last_behavior_id_list={activity.last_behaviors(c.cid)}"
-                    ),
-                    [cid],
-                )
-            )
+        failures.append(make_failure("HGROUP-30", title, msg, [cid]))
     return failures
 
 
-@register_check("HGROUP-31", "完全脱离H的角色不应残留H局部状态")
-def check_hgroup_31() -> list[CheckFailure]:
-    """
-    参数:
-        无
-    返回值:
-        List[CheckFailure]: 失败记录列表
-    功能:
-        校验既不在H、也不在隐奸/露出/无意识H中的角色，其插入位置、逆推标记、性爱助手、装睡、寸止、绳缚等H内局部
-        字段必须已归零；寸止徽章与绳缚描述会直接显示在角色标签/身体面板，绳缚残留还会持续参与每回合结算。go_to_join_group_sex不在本条字段集内：该字段是给"不在H、正在从远处赶来"的NPC用
-        的，纳入本条会在群交期间必然误报，其生命周期由HGROUP-13/14单独负责。副作用提示：时停回合全员
-        unconscious_h==3，本条在时停回合自动静默，无需额外守卫
-    """
-    all_ids = _all()
-    failures = []
-    for cid in all_ids:
-        c = identity.get(cid)
-        if c is None:
-            continue
-        if not (
-            flags.get(cid, "is_h")
-            or flags.get(cid, "hidden_sex_mode") != 0
-            or flags.get(cid, "exhibitionism_sex_mode") != 0
-            or flags.get(cid, "unconscious_h") != 0
-        ):
-            hs = h_state.view(cid)
-            bad = []
-            if getattr(hs, "insert_position", -1) != -1:
-                bad.append(f"insert_position={hs.insert_position!r}")
-            if getattr(hs, "npc_active_h", False) is not False:
-                bad.append(f"npc_active_h={hs.npc_active_h!r}")
-            if getattr(hs, "sex_assist", False) is not False:
-                bad.append(f"sex_assist={hs.sex_assist!r}")
-            if getattr(hs, "pretend_sleep", False) is not False:
-                bad.append(f"pretend_sleep={hs.pretend_sleep!r}")
-            if getattr(hs, "orgasm_edge", 0) != 0:
-                bad.append(f"orgasm_edge={getattr(hs, 'orgasm_edge', None)!r}")
-            if getattr(hs, "bondage", 0) != 0:
-                bad.append(f"bondage={getattr(hs, 'bondage', None)!r}")
-            if bad:
-                failures.append(
-                    make_failure(
-                        "HGROUP-31",
-                        "完全脱离H的角色不应残留H局部状态",
-                        (
-                            f"角色cid={cid}({_name(c)}, position={_pos(c.cid)})已完全脱离H但残留: {'; '.join(bad)}；"
-                            f"behavior_id={_behavior_id(c)} "
-                            f"last_behavior_id_list={activity.last_behaviors(c.cid)} "
-                            f"mode.group_sex={modes.group_sex()} "
-                            f"mode.time_stop={modes.time_stop()} "
-                            f"hypnosis.active_h={hypnosis.get(cid, 'active_h')}"
-                        ),
-                        [cid],
-                    )
-                )
-    return failures
+@register_check(
+    "HGROUP-30",
+    "体位字段的值域与「仅博士持有」",
+    deps=_deps(
+        S.CROSS_CHARACTER,
+        U.ALL,
+        (_HS, activity.TARGET, _BEH, activity.LAST),
+        (_ID,),
+        roster=True,
+        ident=True,
+    ),
+)
+def check_hgroup_30(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验体位三字段在玩家侧值域合法且在所有在编 NPC 侧保持默认值 (-1,-1,0)。"""
+    return run_per_char_check(ctx, U.LIVE, _check_hgroup_30_char)
+
+
+def _check_hgroup_31_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
+    raw = ctx.h_state_raw(cid)
+    if not raw:
+        return []
+    if (
+        ctx.flag(cid, "is_h")
+        or ctx.flag(cid, "hidden_sex_mode") != 0
+        or ctx.flag(cid, "exhibitionism_sex_mode") != 0
+        or ctx.flag(cid, "unconscious_h") != 0
+    ):
+        return []
+    bad: list[str] = []
+    for field, default in (
+        ("insert_position", -1),
+        ("npc_active_h", False),
+        ("sex_assist", False),
+        ("pretend_sleep", False),
+        ("orgasm_edge", 0),
+        ("bondage", 0),
+    ):
+        val = raw.get(field, default)
+        if isinstance(default, bool):
+            if val is not default:
+                bad.append(f"{field}={val!r}")
+        elif val != default:
+            bad.append(f"{field}={val!r}")
+    if not bad:
+        return []
+    msg = (
+        f"角色cid={cid}({ctx.char_name(cid)}, position={ctx.position(cid)})已完全脱离H但残留: {'; '.join(bad)}；"
+        f"behavior_id={_behavior_id(ctx, cid)} last_behavior_id_list={list(ctx.last_behaviors(cid))} "
+        f"mode.group_sex={ctx.group_sex} mode.time_stop={ctx.time_stop} "
+        f"hypnosis.active_h={_hyp_get(ctx, cid, 'active_h')}"
+    )
+    return [
+        make_failure(
+            "HGROUP-31", "完全脱离H的角色不应残留H局部状态", msg, [cid]
+        )
+    ]
+
+
+@register_check(
+    "HGROUP-31",
+    "完全脱离H的角色不应残留H局部状态",
+    deps=_deps(
+        S.PER_CHARACTER,
+        U.LIVE,
+        (_HS, _FLG, _POS, _BEH, activity.LAST, _HYP),
+        (_GS, _TS),
+        ident=True,
+    ),
+    per_char=_check_hgroup_31_char,
+)
+def check_hgroup_31(ctx: CheckContext | None = None) -> list[CheckFailure]:
+    """校验完全脱离 H 的 LIVE 域角色不残留插入/逆推/助手/装睡/寸止/绳缚等局部状态。"""
+    return run_per_char_check(ctx, U.LIVE, _check_hgroup_31_char)
