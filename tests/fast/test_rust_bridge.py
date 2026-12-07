@@ -12,6 +12,7 @@ import os
 from enum import Enum, StrEnum
 from fractions import Fraction
 from types import MappingProxyType, ModuleType
+from typing import Any
 from unittest import mock
 
 from Script.Kernel import _native
@@ -76,6 +77,19 @@ class NativeLoaderTest(FastTestCase):
             with self.assertRaises(ImportError):
                 _native.require_native()
 
+    def test_abi_mismatch_falls_back_or_raises(self) -> None:
+        """扩展 ABI_VERSION 不匹配时，非强制模式回退 None，强制模式抛 ImportError"""
+        stale: Any = ModuleType("Script.Kernel._erark_rust")
+        stale.ABI_VERSION = (0, 1, 0)
+        with mock.patch.object(importlib, "import_module", return_value=stale):
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop(_native.REQUIRE_RUST_ENV, None)
+                self.assertIsNone(_native.load_native())
+                self.assertFalse(_native.has_native())
+            with mock.patch.dict(os.environ, {_native.REQUIRE_RUST_ENV: "1"}):
+                with self.assertRaisesRegex(ImportError, "ABI_VERSION"):
+                    _native.load_native()
+
 
 class RustBridgeTest(FastTestCase):
     """测试编译后的 _erark_rust 原生扩展全部核心接口"""
@@ -90,10 +104,10 @@ class RustBridgeTest(FastTestCase):
     def test_backend_info_and_abi_version(self) -> None:
         """校验 ABI_VERSION 与 backend_info 元数据字段"""
         mod = self._native_mod()
-        self.assertEqual(mod.ABI_VERSION, (0, 1, 0))
+        self.assertEqual(mod.ABI_VERSION, (0, 2, 0))
         info = mod.backend_info()
         self.assertEqual(info["backend"], "rust")
-        self.assertEqual(info["abi_version"], "0.1.0")
+        self.assertEqual(info["abi_version"], "0.2.0")
         self.assertEqual(info["abi3"], "py312")
 
     def test_persistent_map_structural_sharing_and_identity(self) -> None:

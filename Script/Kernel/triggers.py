@@ -7,6 +7,7 @@
 2. _subs：状态槽 -> 订阅了该槽的检查项集合，字段变动时 O(1) 标脏受影响检查项；
 3. _candidates：统一的待查候选集（配最小堆按事件登记序与主角序出队），无独立已触发缓存表。
 所有追踪结构均只存在于运行时上下文，绝不写入不可变 GameState 快照或存档。
+存在原生扩展时将三表索引与候选堆委托给 Rust TriggerTrackerCore。
 """
 
 from collections.abc import Callable, Mapping
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from heapq import heapify, heappop, heappush
 from typing import Any, Literal
 
+from Script.Kernel._native import load_native
 from Script.Kernel.read_track import (
     CLOCK,
     GLOBAL_ALL,
@@ -25,6 +27,8 @@ from Script.Kernel.read_track import (
     unwrap_value,
 )
 from Script.Kernel.state import GameState
+
+_rust = load_native()
 
 type SendFn = Callable[[str, tuple[object, ...]], object]
 type EventScope = Literal["global", "per-protagonist"]
@@ -94,11 +98,14 @@ class TriggerTracker:
     """三表惰性自动读追踪事件触发器引擎，仅存于内核运行时上下文"""
 
     __slots__ = (
-        "_deps",
-        "_subs",
-        "_sub_slots",
+        "_core",
+        "_use_core",
+        "_ext_order_events",
+        "_py_deps",
+        "_py_subs",
+        "_py_sub_slots",
         "_index_sub_slots",
-        "_candidates",
+        "_py_candidates",
         "_heap",
         "_always",
         "_synced_state",
@@ -109,11 +116,16 @@ class TriggerTracker:
 
     def __init__(self) -> None:
         """初始化空的三表追踪器，待首次找事件时按当前状态与事件表构建"""
-        self._deps: dict[CheckId, set[Slot]] = {}
-        self._subs: dict[Slot, set[CheckId]] = {}
-        self._sub_slots: dict[str, set[Slot]] = {}
+        self._core: Any = None if _rust is None else _rust.TriggerTrackerCore()
+        self._use_core: bool = self._core is not None
+        self._ext_order_events: tuple[tuple[int, Callable[[str], Any]], ...] = (
+            ()
+        )
+        self._py_deps: dict[CheckId, set[Slot]] = {}
+        self._py_subs: dict[Slot, set[CheckId]] = {}
+        self._py_sub_slots: dict[str, set[Slot]] = {}
         self._index_sub_slots: dict[str, set[Slot]] = {}
-        self._candidates: set[CheckId] = set()
+        self._py_candidates: set[CheckId] = set()
         self._heap: list[tuple[int, Any, str, CheckId]] = []
         self._always: set[CheckId] = set()
         self._synced_state: GameState | None = None
@@ -121,13 +133,45 @@ class TriggerTracker:
         self._specs: tuple[EventSpec, ...] = ()
         self._per_protagonist: tuple[int, ...] = ()
 
+    @property
+    def _deps(self) -> dict[CheckId, set[Slot]]:
+        """返回检查项到已读槽位集合的依赖表快照"""
+        if self._core is not None and self._use_core:
+            return self._core.snapshot_deps()
+        return self._py_deps
+
+    @property
+    def _subs(self) -> dict[Slot, set[CheckId]]:
+        """返回状态槽到订阅检查项集合的反查表快照"""
+        if self._core is not None and self._use_core:
+            return self._core.snapshot_subs()
+        return self._py_subs
+
+    @property
+    def _sub_slots(self) -> dict[str, set[Slot]]:
+        """返回全局键到活跃细槽集合的分组索引快照"""
+        if self._core is not None and self._use_core:
+            return self._core.snapshot_sub_slots()
+        return self._py_sub_slots
+
+    @property
+    def _candidates(self) -> set[CheckId]:
+        """返回当前待查候选检查项集合快照"""
+        if self._core is not None and self._use_core:
+            return self._core.snapshot_candidates()
+        return self._py_candidates
+
     def invalidate(self) -> None:
         """清空三表与同步标记，强制下次求值按当前状态重建"""
-        self._deps.clear()
-        self._subs.clear()
-        self._sub_slots.clear()
+        if self._core is not None:
+            self._core.invalidate()
+        self._use_core = self._core is not None
+        self._ext_order_events = ()
+        self._py_deps.clear()
+        self._py_subs.clear()
+        self._py_sub_slots.clear()
         self._index_sub_slots.clear()
-        self._candidates.clear()
+        self._py_candidates.clear()
         self._heap.clear()
         self._always.clear()
         self._synced_state = None
@@ -152,9 +196,9 @@ class TriggerTracker:
         return who if key_fn is None else key_fn(who)
 
     def _enqueue(self, check_id: CheckId) -> None:
-        if check_id in self._candidates:
+        if check_id in self._py_candidates:
             return
-        self._candidates.add(check_id)
+        self._py_candidates.add(check_id)
         event_idx, who = check_id
         heappush(
             self._heap,
@@ -168,7 +212,7 @@ class TriggerTracker:
 
     def _pop_candidate(self) -> CheckId | None:
         heap = self._heap
-        candidates = self._candidates
+        candidates = self._py_candidates
         while heap:
             _, _, _, check_id = heappop(heap)
             if check_id in candidates:
@@ -177,7 +221,7 @@ class TriggerTracker:
         return None
 
     def _maybe_compact(self) -> None:
-        if len(self._heap) > max(64, len(self._candidates) * 4):
+        if len(self._heap) > max(64, len(self._py_candidates) * 4):
             self._heap = [
                 (
                     cid[0],
@@ -185,30 +229,30 @@ class TriggerTracker:
                     "" if cid[1] is None else cid[1],
                     cid,
                 )
-                for cid in self._candidates
+                for cid in self._py_candidates
             ]
             heapify(self._heap)
 
     def _mark_slot(self, slot: Slot) -> None:
-        subs = self._subs.get(slot)
+        subs = self._py_subs.get(slot)
         if not subs:
             return
         for check_id in subs:
             self._enqueue(check_id)
 
     def _unsub_slot(self, slot: Slot, check_id: CheckId) -> None:
-        bucket = self._subs.get(slot)
+        bucket = self._py_subs.get(slot)
         if bucket is None:
             return
         bucket.discard(check_id)
         if not bucket:
-            del self._subs[slot]
+            del self._py_subs[slot]
             if slot[0] == "gs":
-                group = self._sub_slots.get(slot[1])
+                group = self._py_sub_slots.get(slot[1])
                 if group is not None:
                     group.discard(slot)
                     if not group:
-                        del self._sub_slots[slot[1]]
+                        del self._py_sub_slots[slot[1]]
             elif slot[0] == "is":
                 group = self._index_sub_slots.get(slot[1])
                 if group is not None:
@@ -217,9 +261,9 @@ class TriggerTracker:
                         del self._index_sub_slots[slot[1]]
 
     def _drop_check(self, check_id: CheckId) -> None:
-        self._candidates.discard(check_id)
+        self._py_candidates.discard(check_id)
         self._always.discard(check_id)
-        old = self._deps.pop(check_id, None)
+        old = self._py_deps.pop(check_id, None)
         if old is None:
             return
         for slot in old:
@@ -235,10 +279,10 @@ class TriggerTracker:
                 new_reads = set()
         else:
             self._always.discard(check_id)
-        old = self._deps.get(check_id)
+        old = self._py_deps.get(check_id)
         if old == new_reads:
             return
-        subs = self._subs
+        subs = self._py_subs
         if old is not None:
             for slot in old - new_reads:
                 self._unsub_slot(slot, check_id)
@@ -251,9 +295,9 @@ class TriggerTracker:
                 subs[slot] = {check_id}
                 if slot[0] == "gs":
                     key = slot[1]
-                    group = self._sub_slots.get(key)
+                    group = self._py_sub_slots.get(key)
                     if group is None:
-                        self._sub_slots[key] = {slot}
+                        self._py_sub_slots[key] = {slot}
                     else:
                         group.add(slot)
                 elif slot[0] == "is":
@@ -265,7 +309,7 @@ class TriggerTracker:
                         group.add(slot)
             else:
                 bucket.add(check_id)
-        self._deps[check_id] = set(new_reads)
+        self._py_deps[check_id] = set(new_reads)
 
     def rebuild(
         self,
@@ -274,11 +318,11 @@ class TriggerTracker:
         specs: Mapping[str, EventSpec],
     ) -> None:
         """从完整 GameState 与当前事件表重建三表并将全部检查项置入候选集"""
-        self._deps.clear()
-        self._subs.clear()
-        self._sub_slots.clear()
+        self._py_deps.clear()
+        self._py_subs.clear()
+        self._py_sub_slots.clear()
         self._index_sub_slots.clear()
-        self._candidates.clear()
+        self._py_candidates.clear()
         self._always.clear()
         snapshot = tuple(events)
         resolved = tuple(
@@ -292,9 +336,42 @@ class TriggerTracker:
         self._events_snapshot = snapshot
         self._specs = resolved
         self._per_protagonist = per_p
-        heap: list[tuple[int, Any, str, CheckId]] = []
-        candidates = self._candidates
         chars = game.characters
+        if self._core is not None:
+            configs: list[tuple[str, str]] = []
+            ext_events: list[tuple[int, Callable[[str], Any]]] = []
+            for idx, spec in enumerate(resolved):
+                if spec.scope == "global":
+                    configs.append(("global", "global"))
+                elif spec.order_key is None:
+                    configs.append(("per-protagonist", "lex"))
+                elif spec.order_key is int:
+                    configs.append(("per-protagonist", "int"))
+                else:
+                    configs.append(("per-protagonist", "external"))
+                    ext_events.append((idx, spec.order_key))
+            ext_keys: list[tuple[int, str, Any]] | None = None
+            if ext_events:
+                ext_keys = [
+                    (idx, who, key_fn(who))
+                    for idx, key_fn in ext_events
+                    for who in chars
+                ]
+            try:
+                self._core.rebuild_configured(configs, chars, ext_keys)
+            except TypeError:
+                self._use_core = False
+                self._ext_order_events = ()
+            else:
+                self._use_core = True
+                self._ext_order_events = tuple(ext_events)
+                self._heap = []
+                self._synced_state = game
+                return
+        self._use_core = False
+        self._ext_order_events = ()
+        heap: list[tuple[int, Any, str, CheckId]] = []
+        candidates = self._py_candidates
         for idx, spec in enumerate(resolved):
             if spec.scope == "global":
                 cid: CheckId = (idx, None)
@@ -319,7 +396,10 @@ class TriggerTracker:
             self._synced_state = None
             return
         if after.clock != before.clock:
-            self._mark_slot(CLOCK)
+            if self._core is not None and self._use_core:
+                self._core.on_clock_change()
+            else:
+                self._mark_slot(CLOCK)
         self._synced_state = after
 
     def on_action_change(
@@ -329,7 +409,10 @@ class TriggerTracker:
         if self._synced_state is not before:
             self._synced_state = None
             return
-        self._mark_slot(("a", who))
+        if self._core is not None and self._use_core:
+            self._core.on_action_change(who, True, True)
+        else:
+            self._mark_slot(("a", who))
         self._synced_state = after
 
     def apply_delta(
@@ -347,6 +430,34 @@ class TriggerTracker:
         if not changed_slots and not roster_touched:
             self._synced_state = after
             return
+        if self._core is not None and self._use_core:
+            roster_changes: list[tuple[str, bool, bool]] = []
+            if roster_touched:
+                before_chars = before.characters
+                after_chars = after.characters
+                for who in roster_touched:
+                    in_before = who in before_chars
+                    in_after = who in after_chars
+                    roster_changes.append((who, in_before, in_after))
+                    if in_after and self._ext_order_events:
+                        for idx, key_fn in self._ext_order_events:
+                            raw_key = key_fn(who)
+                            try:
+                                self._core.set_external_sort_key(
+                                    idx, who, raw_key
+                                )
+                            except TypeError:
+                                self._synced_state = None
+                                return
+            try:
+                self._core.apply_delta_roster(
+                    changed_slots, roster_changes, False
+                )
+            except TypeError:
+                self._synced_state = None
+                return
+            self._synced_state = after
+            return
         global_dirty = False
         index_dirty = False
         char_all_dirty: set[str] = set()
@@ -357,7 +468,7 @@ class TriggerTracker:
                 key = slot[1]
                 global_dirty = True
                 self._mark_slot(("gp", key))
-                sub_slots = self._sub_slots.get(key)
+                sub_slots = self._py_sub_slots.get(key)
                 if sub_slots:
                     for sub_slot in sub_slots:
                         self._mark_slot(sub_slot)
@@ -412,6 +523,19 @@ class TriggerTracker:
         """按优先级逐个惰性求值候选集；假则移出，真则立刻停手返回待触发事件"""
         if not self._is_synced(game, events):
             self.rebuild(game, events, specs)
+        if self._core is not None and self._use_core:
+            core_engine = self._core
+            core_engine.enqueue_always()
+            while True:
+                check_id = core_engine.pop_candidate()
+                if check_id is None:
+                    return None
+                event_idx, who = check_id
+                spec = self._specs[event_idx]
+                data, reads = eval_check(spec, who, game)
+                core_engine.update_deps(event_idx, who, reads)
+                if data is not None:
+                    return check_id, spec, data
         if self._always:
             for check_id in tuple(self._always):
                 self._enqueue(check_id)
@@ -442,8 +566,13 @@ class TriggerTracker:
             and check_id[1] not in post_game.characters
         ):
             return
+        if self._core is not None and self._use_core:
+            self._core.after_fire(
+                check_id[0], check_id[1], post_data is not None, post_reads
+            )
+            return
         self._update_deps(check_id, spec.scope, post_reads)
         if post_data is None:
-            self._candidates.discard(check_id)
+            self._py_candidates.discard(check_id)
         else:
             self._enqueue(check_id)

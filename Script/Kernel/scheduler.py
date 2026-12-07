@@ -6,13 +6,15 @@
 - _ready_end：按 (who, version) 排序，存放已到期且登记了结束函数的角色；
 - _ready_pick：按 (who, version) 排序，存放已到期且可直接选行动的角色。
 所有平手顺序均严格按角色键字符串字典序；状态换入、读档或异常回滚时基于 GameState 重建，
-从不写入不可变 GameState 快照或存档。
+从不写入不可变 GameState 快照或存档。存在原生扩展时委托给 Rust ActionSchedulerCore。
 """
 
 from collections.abc import Callable
 from dataclasses import replace
 from heapq import heapify, heappop, heappush
+from typing import Any
 
+from Script.Kernel._native import load_native
 from Script.Kernel.state import (
     Action,
     ActionStatus,
@@ -20,6 +22,8 @@ from Script.Kernel.state import (
     begin_data_only_scope,
     end_data_only_scope,
 )
+
+_rust = load_native()
 
 
 def run_rule_tracked(
@@ -102,9 +106,10 @@ class ActionScheduler:
     """基于最小堆与版本号懒删除的纯内核行动调度器，仅存于运行时上下文"""
 
     __slots__ = (
-        "_future",
-        "_ready_end",
-        "_ready_pick",
+        "_core",
+        "_py_future",
+        "_py_ready_end",
+        "_py_ready_pick",
         "_versions",
         "_seq",
         "_clock",
@@ -115,9 +120,10 @@ class ActionScheduler:
 
     def __init__(self) -> None:
         """初始化空的调度器，待首次查询或换入状态时从 GameState 构建"""
-        self._future: list[tuple[int, str, int]] = []
-        self._ready_end: list[tuple[str, int]] = []
-        self._ready_pick: list[tuple[str, int]] = []
+        self._core: Any = None if _rust is None else _rust.ActionSchedulerCore()
+        self._py_future: list[tuple[int, str, int]] = []
+        self._py_ready_end: list[tuple[str, int]] = []
+        self._py_ready_pick: list[tuple[str, int]] = []
         self._versions: dict[str, int] = {}
         self._seq: int = 0
         self._clock: int = 0
@@ -125,11 +131,34 @@ class ActionScheduler:
         self._ends_ref: set[str] | None = None
         self._ends_len: int = 0
 
+    @property
+    def _future(self) -> list[tuple[int, str, int]]:
+        """返回未来堆条目快照，供调试与压缩断言使用"""
+        if self._core is not None:
+            return self._core.future_entries()
+        return self._py_future
+
+    @property
+    def _ready_end(self) -> list[tuple[str, int]]:
+        """返回待收尾堆条目快照，供调试与压缩断言使用"""
+        if self._core is not None:
+            return self._core.ready_end_entries()
+        return self._py_ready_end
+
+    @property
+    def _ready_pick(self) -> list[tuple[str, int]]:
+        """返回待选行动堆条目快照，供调试与压缩断言使用"""
+        if self._core is not None:
+            return self._core.ready_pick_entries()
+        return self._py_ready_pick
+
     def invalidate(self) -> None:
         """清空堆与同步标记，强制下次查询按当前 GameState 重新构建"""
-        self._future.clear()
-        self._ready_end.clear()
-        self._ready_pick.clear()
+        if self._core is not None:
+            self._core.invalidate()
+        self._py_future.clear()
+        self._py_ready_end.clear()
+        self._py_ready_pick.clear()
         self._versions.clear()
         self._seq = 0
         self._synced_state = None
@@ -144,6 +173,23 @@ class ActionScheduler:
         ends -- 已登记结束函数的行动名集合
         """
         clock = game.clock
+        if self._core is not None:
+            actions = [
+                (
+                    who,
+                    character.action.action_id,
+                    character.action.end_time,
+                    character.action.end_settled,
+                    character.action.status is ActionStatus.IN_PROGRESS,
+                )
+                for who, character in game.characters.items()
+            ]
+            self._core.rebuild(clock, ends, actions)
+            self._clock = clock
+            self._synced_state = game
+            self._ends_ref = ends
+            self._ends_len = len(ends)
+            return
         future: list[tuple[int, str, int]] = []
         ready_end: list[tuple[str, int]] = []
         ready_pick: list[tuple[str, int]] = []
@@ -165,9 +211,9 @@ class ActionScheduler:
             heapify(ready_end)
         if ready_pick:
             heapify(ready_pick)
-        self._future = future
-        self._ready_end = ready_end
-        self._ready_pick = ready_pick
+        self._py_future = future
+        self._py_ready_end = ready_end
+        self._py_ready_pick = ready_pick
         self._versions = versions
         self._seq = 1
         self._clock = clock
@@ -191,16 +237,20 @@ class ActionScheduler:
         self._seq = ver
         self._versions[who] = ver
         if act.end_settled:
-            heappush(self._ready_pick, (who, ver))
+            heappush(self._py_ready_pick, (who, ver))
         elif act.end_time > self._clock:
-            heappush(self._future, (act.end_time, who, ver))
+            heappush(self._py_future, (act.end_time, who, ver))
         elif act.action_id in ends:
-            heappush(self._ready_end, (who, ver))
+            heappush(self._py_ready_end, (who, ver))
         else:
-            heappush(self._ready_pick, (who, ver))
+            heappush(self._py_ready_pick, (who, ver))
 
     def _maybe_compact(self, game: GameState, ends: set[str]) -> None:
-        total = len(self._future) + len(self._ready_end) + len(self._ready_pick)
+        total = (
+            len(self._py_future)
+            + len(self._py_ready_end)
+            + len(self._py_ready_pick)
+        )
         if total > max(64, len(self._versions) * 4):
             self.rebuild(game, ends)
 
@@ -214,7 +264,9 @@ class ActionScheduler:
         str | None -- 字典序最小的待收尾角色键，或 None
         """
         self._ensure(game, ends)
-        heap = self._ready_end
+        if self._core is not None:
+            return self._core.peek_ready_end()
+        heap = self._py_ready_end
         versions = self._versions
         while heap:
             who, ver = heap[0]
@@ -233,7 +285,9 @@ class ActionScheduler:
         str | None -- 字典序最小的待选行动角色键，或 None
         """
         self._ensure(game, ends)
-        heap = self._ready_pick
+        if self._core is not None:
+            return self._core.peek_ready_pick()
+        heap = self._py_ready_pick
         versions = self._versions
         while heap:
             who, ver = heap[0]
@@ -252,7 +306,12 @@ class ActionScheduler:
         int -- 最早结束分钟数
         """
         self._ensure(game, ends)
-        heap = self._future
+        if self._core is not None:
+            nxt = self._core.next_end()
+            if nxt is None:
+                raise ValueError("min() iterable argument is empty")
+            return int(nxt)
+        heap = self._py_future
         versions = self._versions
         while heap:
             end_time, who, ver = heap[0]
@@ -281,10 +340,20 @@ class ActionScheduler:
         if not self._is_synced(before, ends):
             self._synced_state = None
             return
-        if self._ready_end and self._ready_end[0][0] == who:
-            heappop(self._ready_end)
-        elif self._ready_pick and self._ready_pick[0][0] == who:
-            heappop(self._ready_pick)
+        if self._core is not None:
+            self._core.on_action_change(
+                who,
+                act.action_id,
+                act.end_time,
+                act.end_settled,
+                act.status is ActionStatus.IN_PROGRESS,
+            )
+            self._synced_state = after
+            return
+        if self._py_ready_end and self._py_ready_end[0][0] == who:
+            heappop(self._py_ready_end)
+        elif self._py_ready_pick and self._py_ready_pick[0][0] == who:
+            heappop(self._py_ready_pick)
         self._push(who, act, ends)
         self._synced_state = after
         self._maybe_compact(after, ends)
@@ -309,13 +378,31 @@ class ActionScheduler:
             self.rebuild(after, ends)
             return after, []
         self._clock = end
-        future = self._future
-        ready_end = self._ready_end
-        ready_pick = self._ready_pick
+        if self._core is not None:
+            expired_no_end: list[str] = self._core.on_clock_change(end)
+            if expired_no_end:
+                chars = after.characters
+                mut = chars.mutate()
+                for who in expired_no_end:
+                    char = chars[who]
+                    mut[who] = replace(
+                        char,
+                        action=replace(
+                            char.action,
+                            status=ActionStatus.FINISHED,
+                            end_settled=True,
+                        ),
+                    )
+                after = replace(after, characters=mut.finish())
+            self._synced_state = after
+            return after, expired_no_end
+        future = self._py_future
+        ready_end = self._py_ready_end
+        ready_pick = self._py_ready_pick
         versions = self._versions
         chars = after.characters
         mut = None
-        expired_no_end: list[str] = []
+        expired_no_end = []
         while future and future[0][0] <= end:
             _, who, ver = heappop(future)
             if versions.get(who) != ver:
@@ -370,6 +457,27 @@ class ActionScheduler:
             self._synced_state = after
             return
         chars = after.characters
+        if self._core is not None:
+            changed: list[tuple[str, str, int, bool, bool]] = []
+            removed: list[str] = []
+            for who in touched:
+                character = chars.get(who)
+                if character is None:
+                    removed.append(who)
+                else:
+                    act = character.action
+                    changed.append(
+                        (
+                            who,
+                            act.action_id,
+                            act.end_time,
+                            act.end_settled,
+                            act.status is ActionStatus.IN_PROGRESS,
+                        )
+                    )
+            self._core.apply_delta(changed, removed, None)
+            self._synced_state = after
+            return
         versions = self._versions
         for who in touched:
             character = chars.get(who)

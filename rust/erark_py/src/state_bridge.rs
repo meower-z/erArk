@@ -27,7 +27,7 @@ pub(crate) fn state_err_to_py(err: StateError) -> PyErr {
     }
 }
 
-fn slot_to_py(py: Python<'_>, slot: &Slot) -> PyResult<PyObject> {
+pub(crate) fn slot_to_py(py: Python<'_>, slot: &Slot) -> PyResult<PyObject> {
     let tup = match slot {
         Slot::Clock => PyTuple::new(py, ["clock"])?,
         Slot::Roster => PyTuple::new(py, ["roster"])?,
