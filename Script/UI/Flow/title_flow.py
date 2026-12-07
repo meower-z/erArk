@@ -17,27 +17,11 @@ _: FunctionType = get_text._
 """ 翻译api """
 
 
-def _enter_session_for_load() -> str | None:
-    """在标题界面读档前按当前插件选择挂载可选插件，失败时返回可读错误原因"""
-    from Script.Modules import load_order, plugins
+def _base_module_names() -> tuple[str, ...]:
+    """返回完整客户端基础加载顺序中的模块全名元组"""
+    from Script.Modules import load_order
 
-    try:
-        plugins.SESSION.enter_session(load_order.LOAD_ORDER)
-    except plugins.PluginOrderError as exc:
-        return _("插件加载顺序冲突：{reason}").format(reason=exc)
-    except plugins.PluginLoadError as exc:
-        return _("可选插件 {plugin_id} 加载失败（{module_name}）").format(
-            plugin_id=exc.plugin_id,
-            module_name=exc.module_name,
-        )
-    return None
-
-
-def _leave_session_after_failed_load() -> None:
-    """标题界面读档被拒绝后卸载已挂载的可选插件，回到基础插件集合"""
-    from Script.Modules import load_order, plugins
-
-    plugins.SESSION.leave_session(load_order.LOAD_ORDER)
+    return tuple(mod.__name__ for mod in load_order.LOAD_ORDER)
 
 
 @handle_panel.add_panel(constant.Panel.TITLE)
@@ -95,15 +79,17 @@ def title_panel() -> None:
         ) = see_save_info_panel.SeeSaveListPanel(
             width,
             False,
-            before_load=_enter_session_for_load,
-            on_load_failed=_leave_session_after_failed_load,
+            before_load=plugin_panel.enter_session_for_load,
+            on_load_failed=plugin_panel.leave_session_after_failed_load,
         )
         now_panel.draw()
     elif now_key == now_list[2]:
         now_panel = system_setting.Game_Basic_Settings_Panel(width)
         now_panel.draw()
     elif now_key == now_list[3]:
-        now_panel = plugin_panel.PluginManagePanel(width)
+        now_panel = plugin_panel.PluginManagePanel(
+            width, base_modules=_base_module_names()
+        )
         now_panel.draw()
     elif now_key == now_list[4]:
         now_panel = mod_panel.ModManagePanel(width)

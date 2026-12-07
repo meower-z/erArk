@@ -7,9 +7,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from types import FunctionType
 
-from Script.Core import flow_handle, get_text, py_cmd
+from Script.Core import constant, flow_handle, get_text, py_cmd
 from Script.Modules import plugins
 from Script.Modules.plugins import (
     OptionalPluginSpec,
@@ -19,10 +20,48 @@ from Script.Modules.plugins import (
     PluginSlot,
     PluginStore,
 )
-from Script.UI.Moudle import draw
+from Script.UI.Moudle import draw, view
 
 _: FunctionType = get_text._
 """ 翻译api """
+
+
+def enter_session_for_load() -> str | None:
+    """按当前可选插件配置挂载对局插件，失败时回退基础插件并返回可读错误原因"""
+    from Script.Modules import load_order
+
+    try:
+        plugins.SESSION.enter_session(load_order.LOAD_ORDER)
+    except plugins.PluginOrderError as exc:
+        plugins.SESSION.leave_session(load_order.LOAD_ORDER)
+        return _("插件加载顺序冲突：{reason}").format(reason=exc)
+    except plugins.PluginLoadError as exc:
+        plugins.SESSION.leave_session(load_order.LOAD_ORDER)
+        return _("可选插件 {plugin_id} 加载失败（{module_name}）").format(
+            plugin_id=exc.plugin_id,
+            module_name=exc.module_name,
+        )
+    return None
+
+
+def leave_session_after_failed_load() -> None:
+    """标题界面读档被拒绝后卸载已挂载的可选插件，回到基础插件集合"""
+    from Script.Modules import load_order
+
+    plugins.SESSION.leave_session(load_order.LOAD_ORDER)
+
+
+def enter_session_or_abort(width: int) -> bool:
+    """进入新游戏前挂载对局插件；若失败则提示原因并回到标题面板"""
+    reason = enter_session_for_load()
+    if reason is None:
+        return True
+    err_draw = draw.WaitDraw()
+    err_draw.text = f"\n{reason}\n"
+    err_draw.width = width
+    err_draw.draw()
+    view.now_panel_id = constant.Panel.TITLE
+    return False
 
 
 def _slot_label(slot: PluginSlot) -> str:
@@ -73,14 +112,16 @@ class PluginManagePanel:
         *,
         registry: PluginRegistry | None = None,
         store: PluginStore | None = None,
+        base_modules: Sequence[str] = (),
         page_size: int = 8,
     ) -> None:
-        """初始化插件管理面板并绑定登记表、存储与分页大小"""
+        """初始化插件管理面板并绑定登记表、存储、基础模块序与分页大小"""
         self.width = width
         self.registry: PluginRegistry = (
             registry if registry is not None else plugins.REGISTRY
         )
         self.store: PluginStore = store if store is not None else plugins.STORE
+        self.base_modules: tuple[str, ...] = tuple(base_modules)
         self.page_size = max(1, page_size)
         self.current_page = 0
 
@@ -185,7 +226,7 @@ class PluginManagePanel:
 
             order_error: str | None = None
             try:
-                self.registry.plan_order((), selection)
+                self.registry.plan_order(self.base_modules, selection)
             except PluginOrderError as exc:
                 order_error = str(exc)
             if order_error is not None:

@@ -320,3 +320,45 @@ class PluginPanelTest(FastTestCase):
         self.assertEqual(events_log, ["before_auto", "failed_auto"])
         self.assertEqual(len(waits), 1)
         self.assertIn("测试损坏", waits[0])
+
+    def test_enter_session_or_abort_handles_order_and_load_errors(self) -> None:
+        """enter_session_or_abort 在插件顺序冲突或导入失败时回退基础插件并切回标题面板"""
+        waits: list[str] = []
+        self.enterContext(
+            mock.patch.object(
+                draw.WaitDraw,
+                "draw",
+                autospec=True,
+                side_effect=lambda widget: waits.append(widget.text),
+            )
+        )
+        self.enterContext(
+            mock.patch.object(
+                view, "now_panel_id", constant.Panel.CREATOR_CHARACTER
+            )
+        )
+        leave_spy = mock.Mock()
+        self.enterContext(
+            mock.patch.object(plugins.SESSION, "leave_session", leave_spy)
+        )
+
+        with mock.patch.object(
+            plugins.SESSION,
+            "enter_session",
+            side_effect=plugins.PluginOrderError("环路测试"),
+        ):
+            self.assertFalse(plugin_panel.enter_session_or_abort(WIDTH))
+        self.assertEqual(view.now_panel_id, constant.Panel.TITLE)
+        self.assertEqual(leave_spy.call_count, 1)
+        self.assertIn("环路测试", waits[-1])
+
+        view.now_panel_id = constant.Panel.CREATOR_CHARACTER
+        with mock.patch.object(
+            plugins.SESSION,
+            "enter_session",
+            side_effect=plugins.PluginLoadError("bad_p", "opt.bad_p"),
+        ):
+            self.assertFalse(plugin_panel.enter_session_or_abort(WIDTH))
+        self.assertEqual(view.now_panel_id, constant.Panel.TITLE)
+        self.assertEqual(leave_spy.call_count, 2)
+        self.assertIn("bad_p", waits[-1])
