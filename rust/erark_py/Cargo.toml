@@ -6,9 +6,9 @@ edition.workspace = true
 [lib]
 name = "_erark_rust"
 crate-type = ["cdylib"]
+test = false
 
 [dependencies]
 erark_core = { path = "../erark_core" }
-erark_macros = { path = "../erark_macros" }
 num-bigint = "0.4"
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }

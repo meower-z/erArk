@@ -10,7 +10,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,16 +22,26 @@ DEST_DIR = ROOT / "Script" / "Kernel"
 
 def resolve_target_dir() -> Path:
     """
-    确定 Cargo 构建输出目录，优先使用环境变量 CARGO_TARGET_DIR。
+    确定 Cargo 构建输出目录，优先使用解析后的 CARGO_TARGET_DIR，
+    缺省使用当前用户私有的缓存目录。
     Keyword arguments:
     无
     Return arguments:
-    Path -- Cargo 目标目录路径
+    Path -- Cargo 目标目录绝对路径
     """
     configured = os.environ.get("CARGO_TARGET_DIR", "").strip()
     if configured:
-        return Path(configured)
-    return Path(tempfile.gettempdir()) / "erark-cargo-target"
+        return Path(configured).expanduser().resolve()
+    if sys.platform == "win32":
+        base = Path(
+            os.environ.get("LOCALAPPDATA", "") or (Path.home() / ".cache")
+        )
+        target = base / "erark" / "cargo-target"
+        target.mkdir(parents=True, exist_ok=True)
+        return target.resolve()
+    target = Path.home() / ".cache" / "erark" / "cargo-target"
+    target.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return target.resolve()
 
 
 def artifact_names(platform: str) -> tuple[str, str]:
@@ -60,9 +69,10 @@ def build_extension(*, release: bool = True, locked: bool = False) -> Path:
     Path -- 安装后的原生扩展文件路径
     """
     target_dir = resolve_target_dir()
+    subcmd = "rustc" if sys.platform == "darwin" else "build"
     cmd = [
         "cargo",
-        "build",
+        subcmd,
         "--manifest-path",
         str(MANIFEST),
         "-p",
@@ -72,9 +82,20 @@ def build_extension(*, release: bool = True, locked: bool = False) -> Path:
         cmd.append("--release")
     if locked:
         cmd.append("--locked")
+    if sys.platform == "darwin":
+        cmd.extend(
+            [
+                "--",
+                "-C",
+                "link-arg=-undefined",
+                "-C",
+                "link-arg=dynamic_lookup",
+            ]
+        )
 
     env = dict(os.environ)
     env["CARGO_TARGET_DIR"] = str(target_dir)
+    env.setdefault("PYO3_PYTHON", sys.executable)
     subprocess.run(cmd, cwd=ROOT, env=env, check=True)
 
     profile = "release" if release else "debug"

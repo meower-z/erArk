@@ -3,22 +3,23 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use erark_core::{
-    CallbackTarget, CodecError, FieldType, IntVal, KeyScope, KeySpec, PersistentMap,
-    PluginRegistry, Rational, SchemaError, SchemaRegistry, Value, decode_json, encode_json,
+    CodecError, FieldType, IntVal, KeyScope, KeySpec, PersistentMap, Rational, SchemaError,
+    SchemaRegistry, Value, decode_json, encode_json,
 };
-use erark_macros::erark_plugin;
 use num_bigint::BigInt;
-use pyo3::exceptions::{PyKeyError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyKeyError, PyRecursionError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 
 const ABI_VERSION: (u32, u32, u32) = (0, 1, 0);
+const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
 static MAPPING_ABC: GILOnceCell<Py<PyType>> = GILOnceCell::new();
 static ENUM_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
 static BUILTINS_INT: GILOnceCell<Py<PyAny>> = GILOnceCell::new();
+static INT_DUNDER: GILOnceCell<Py<PyAny>> = GILOnceCell::new();
 static STR_DUNDER: GILOnceCell<Py<PyAny>> = GILOnceCell::new();
 
 fn fraction_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
@@ -52,6 +53,15 @@ fn builtins_int(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     let cell = BUILTINS_INT.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
         let m = py.import("builtins")?;
         Ok(m.getattr("int")?.unbind())
+    })?;
+    Ok(cell.bind(py))
+}
+
+fn int_dunder_int(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
+    let cell = INT_DUNDER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        let m = py.import("builtins")?;
+        let int_cls = m.getattr("int")?;
+        Ok(int_cls.getattr("__int__")?.unbind())
     })?;
     Ok(cell.bind(py))
 }
@@ -94,27 +104,41 @@ fn extract_optional_str_key(py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResult<
     Ok(None)
 }
 
-fn py_int_to_intval(obj: &Bound<'_, PyAny>) -> PyResult<IntVal> {
+fn py_int_to_intval(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<IntVal> {
     if let Ok(small) = obj.extract::<i64>() {
         return Ok(IntVal::Small(small));
     }
-    let text = obj.str()?.extract::<String>()?;
+    let exact_int = if obj.is_exact_instance_of::<PyInt>() {
+        obj.clone()
+    } else {
+        int_dunder_int(py)?.call1((obj,))?
+    };
+    let text = exact_int.str()?.extract::<String>()?;
     let big = BigInt::from_str(&text)
         .map_err(|e| PyValueError::new_err(format!("invalid integer {text:?}: {e}")))?;
     Ok(IntVal::from_bigint(big))
 }
 
 fn py_to_value(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Value> {
+    py_to_value_depth(py, obj, 0)
+}
+
+fn py_to_value_depth(py: Python<'_>, obj: &Bound<'_, PyAny>, depth: usize) -> PyResult<Value> {
+    if depth >= MAX_RECURSION_DEPTH {
+        return Err(PyRecursionError::new_err(
+            "maximum recursion depth exceeded while freezing value",
+        ));
+    }
     if obj.is_none() {
         return Ok(Value::Null);
     }
-    if obj.is_instance_of::<PyBool>() {
+    if obj.is_exact_instance_of::<PyBool>() {
         return Ok(Value::Bool(obj.extract::<bool>()?));
     }
-    if obj.is_instance_of::<PyInt>() {
-        return Ok(Value::Int(py_int_to_intval(obj)?));
+    if obj.is_exact_instance_of::<PyInt>() {
+        return Ok(Value::Int(py_int_to_intval(py, obj)?));
     }
-    if obj.is_instance_of::<PyFloat>() {
+    if obj.is_exact_instance_of::<PyFloat>() {
         return Ok(Value::Float(obj.extract::<f64>()?));
     }
     if obj.is_exact_instance_of::<PyString>() {
@@ -130,33 +154,43 @@ fn py_to_value(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Value> {
         }
         let mut entries = Vec::with_capacity(dict.len());
         for (k, v) in dict.iter() {
-            entries.push((extract_str_key(py, &k)?, py_to_value(py, &v)?));
+            entries.push((
+                extract_str_key(py, &k)?,
+                py_to_value_depth(py, &v, depth + 1)?,
+            ));
         }
         return Ok(Value::Map(PersistentMap::from_entries(entries)));
     }
     if let Ok(tup) = obj.downcast::<PyTuple>() {
         let mut items = Vec::with_capacity(tup.len());
         for item in tup.iter() {
-            items.push(py_to_value(py, &item)?);
+            items.push(py_to_value_depth(py, &item, depth + 1)?);
         }
         return Ok(Value::Seq(items.into()));
     }
     if let Ok(list) = obj.downcast::<PyList>() {
         let mut items = Vec::with_capacity(list.len());
         for item in list.iter() {
-            items.push(py_to_value(py, &item)?);
+            items.push(py_to_value_depth(py, &item, depth + 1)?);
         }
         return Ok(Value::Seq(items.into()));
     }
-    if obj.is_instance(fraction_type(py)?)? {
+    if obj.get_type().is(fraction_type(py)?) {
         let num_obj = obj.getattr("numerator")?;
         let den_obj = obj.getattr("denominator")?;
-        let rational = match (py_int_to_intval(&num_obj)?, py_int_to_intval(&den_obj)?) {
+        let rational = match (
+            py_int_to_intval(py, &num_obj)?,
+            py_int_to_intval(py, &den_obj)?,
+        ) {
             (IntVal::Small(n), IntVal::Small(d)) => Rational::new(n, d),
             (n, d) => Rational::from_big_parts(n.to_bigint(), d.to_bigint()),
         }
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Value::Rational(rational));
+    }
+    if obj.is_instance_of::<PyInt>() && obj.is_instance(enum_type(py)?)? {
+        let raw = int_dunder_int(py)?.call1((obj,))?;
+        return Ok(Value::Int(py_int_to_intval(py, &raw)?));
     }
     if obj.is_instance_of::<PyString>() && obj.is_instance(enum_type(py)?)? {
         let raw = str_dunder_str(py)?.call1((obj,))?;
@@ -169,7 +203,10 @@ fn py_to_value(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Value> {
         for pair in items.try_iter()? {
             let pair = pair?;
             let (k, v): (Bound<'_, PyAny>, Bound<'_, PyAny>) = pair.extract()?;
-            entries.push((extract_str_key(py, &k)?, py_to_value(py, &v)?));
+            entries.push((
+                extract_str_key(py, &k)?,
+                py_to_value_depth(py, &v, depth + 1)?,
+            ));
         }
         return Ok(Value::Map(PersistentMap::from_entries(entries)));
     }
@@ -381,6 +418,19 @@ impl PyPersistentMap {
 }
 
 fn parse_field_type(py: Python<'_>, spec: &Bound<'_, PyAny>) -> PyResult<FieldType> {
+    parse_field_type_depth(py, spec, 0)
+}
+
+fn parse_field_type_depth(
+    py: Python<'_>,
+    spec: &Bound<'_, PyAny>,
+    depth: usize,
+) -> PyResult<FieldType> {
+    if depth >= MAX_RECURSION_DEPTH {
+        return Err(PyRecursionError::new_err(
+            "maximum recursion depth exceeded while parsing type_spec",
+        ));
+    }
     if let Ok(name) = spec.extract::<&str>() {
         return match name {
             "null" => Ok(FieldType::Null),
@@ -404,18 +454,30 @@ fn parse_field_type(py: Python<'_>, spec: &Bound<'_, PyAny>) -> PyResult<FieldTy
         let (k_obj, v_obj) = dict.iter().next().expect("checked len == 1");
         let tag = extract_str_key(py, &k_obj)?;
         return match tag.as_ref() {
-            "list" => Ok(FieldType::List(Box::new(parse_field_type(py, &v_obj)?))),
-            "typed_map" => Ok(FieldType::TypedMap(Box::new(parse_field_type(py, &v_obj)?))),
-            "optional" => Ok(FieldType::Optional(Box::new(parse_field_type(py, &v_obj)?))),
+            "list" => Ok(FieldType::List(Box::new(parse_field_type_depth(
+                py,
+                &v_obj,
+                depth + 1,
+            )?))),
+            "typed_map" => Ok(FieldType::TypedMap(Box::new(parse_field_type_depth(
+                py,
+                &v_obj,
+                depth + 1,
+            )?))),
+            "optional" => Ok(FieldType::Optional(Box::new(parse_field_type_depth(
+                py,
+                &v_obj,
+                depth + 1,
+            )?))),
             "tuple" => {
                 let mut elems = Vec::new();
                 if let Ok(list) = v_obj.downcast::<PyList>() {
                     for item in list.iter() {
-                        elems.push(parse_field_type(py, &item)?);
+                        elems.push(parse_field_type_depth(py, &item, depth + 1)?);
                     }
                 } else if let Ok(tup) = v_obj.downcast::<PyTuple>() {
                     for item in tup.iter() {
-                        elems.push(parse_field_type(py, &item)?);
+                        elems.push(parse_field_type_depth(py, &item, depth + 1)?);
                     }
                 } else {
                     return Err(PyTypeError::new_err(
@@ -433,7 +495,7 @@ fn parse_field_type(py: Python<'_>, spec: &Bound<'_, PyAny>) -> PyResult<FieldTy
                 let mut fields = BTreeMap::new();
                 for (fk, fv) in fields_dict.iter() {
                     let fname = extract_str_key(py, &fk)?;
-                    fields.insert(fname, parse_field_type(py, &fv)?);
+                    fields.insert(fname, parse_field_type_depth(py, &fv, depth + 1)?);
                 }
                 Ok(FieldType::Record(fields))
             }
@@ -563,103 +625,6 @@ fn decode_json_value(py: Python<'_>, raw_json: &str, tagged: bool) -> PyResult<P
     value_to_py(py, &val)
 }
 
-#[erark_plugin("sample_bridge_plugin")]
-mod sample_bridge_plugin {
-    use erark_core::{FieldType, Rational, Value};
-
-    #[state_schema(
-        scope = "global",
-        key = "sample.ticks",
-        field_type = FieldType::Int,
-        default = Value::from(0i64),
-        has_rule = true
-    )]
-    pub const SAMPLE_TICKS: &str = "sample.ticks";
-
-    #[state_schema(
-        scope = "character",
-        key = "sample.weight",
-        field_type = FieldType::Rational,
-        default = Value::Rational(Rational::one())
-    )]
-    pub const SAMPLE_WEIGHT: &str = "sample.weight";
-
-    #[action("sample.noop", priority = 1)]
-    pub fn on_noop() {}
-
-    #[action_end("sample.noop")]
-    pub fn on_noop_end() {}
-
-    #[input_hook("kernel.step_in")]
-    pub fn on_step_in() {}
-
-    #[output_hook("kernel.step_out")]
-    pub fn on_step_out() {}
-
-    #[state_rule("sample.ticks")]
-    pub fn on_ticks_rule() {}
-
-    #[index_maintainer("sample.by_weight", scope = "character", watches = ["sample.weight"])]
-    pub fn on_weight_index() {}
-
-    #[kernel_event("kernel.reset")]
-    pub fn on_reset() {}
-}
-
-#[pyfunction]
-fn sample_macro_plugin_manifest(py: Python<'_>) -> PyResult<Py<PyDict>> {
-    let _ = (sample_bridge_plugin::SAMPLE_TICKS, sample_bridge_plugin::SAMPLE_WEIGHT);
-    sample_bridge_plugin::on_noop();
-    sample_bridge_plugin::on_noop_end();
-    sample_bridge_plugin::on_step_in();
-    sample_bridge_plugin::on_step_out();
-    sample_bridge_plugin::on_ticks_rule();
-    sample_bridge_plugin::on_weight_index();
-    sample_bridge_plugin::on_reset();
-
-    let manifest = sample_bridge_plugin::plugin_manifest();
-    let mut registry = PluginRegistry::new();
-    registry
-        .load(manifest.clone())
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-
-    let root = PyDict::new(py);
-    root.set_item("name", manifest.name.as_ref())?;
-
-    let schemas_list = PyList::empty(py);
-    for spec in &manifest.schemas {
-        let row = PyDict::new(py);
-        row.set_item("name", spec.name.as_ref())?;
-        row.set_item("scope", spec.scope.as_str())?;
-        row.set_item("has_rule", spec.has_rule)?;
-        row.set_item("default", value_to_py(py, &spec.default)?)?;
-        schemas_list.append(row)?;
-    }
-    root.set_item("schemas", schemas_list)?;
-
-    let hooks_list = PyList::empty(py);
-    for hook in &manifest.hooks {
-        let row = PyDict::new(py);
-        row.set_item("kind", hook.kind.as_str())?;
-        row.set_item("target", hook.target_name.as_ref())?;
-        row.set_item("priority", hook.priority)?;
-        let callback_str = match &hook.callback {
-            CallbackTarget::RustNative(sym) => format!("rust:{sym}"),
-            CallbackTarget::ExternalHandle(id) => format!("ext:{id}"),
-        };
-        row.set_item("callback", callback_str)?;
-        let meta = PyDict::new(py);
-        for (mk, mv) in &hook.metadata {
-            meta.set_item(mk.as_ref(), mv.as_ref())?;
-        }
-        row.set_item("metadata", meta)?;
-        hooks_list.append(row)?;
-    }
-    root.set_item("hooks", hooks_list)?;
-
-    Ok(root.unbind())
-}
-
 #[pymodule]
 fn _erark_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ABI_VERSION", ABI_VERSION)?;
@@ -669,6 +634,5 @@ fn _erark_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(freeze_value, m)?)?;
     m.add_function(wrap_pyfunction!(encode_json_value, m)?)?;
     m.add_function(wrap_pyfunction!(decode_json_value, m)?)?;
-    m.add_function(wrap_pyfunction!(sample_macro_plugin_manifest, m)?)?;
     Ok(())
 }

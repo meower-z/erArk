@@ -409,7 +409,7 @@ fn write_json_value(value: &Value, out: &mut String) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// Canonical JSON + `$frac` encoder matching `Script/Modules/save_load/kernel_values.py`.
+/// Canonical strict-RFC-8259 JSON + `$frac` encoder (finite floats only; rejects `NaN`/`Infinity`).
 pub fn encode_json(value: &Value) -> Result<String, CodecError> {
     let mut out = String::new();
     write_json_value(value, &mut out)?;

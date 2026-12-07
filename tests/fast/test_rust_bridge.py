@@ -3,13 +3,13 @@ Rust 原生扩展加载器与 PyO3 桥接层的快速层单元测试
 ================================================
 覆盖 _native 加载器的可选回退与 ERARK_REQUIRE_RUST=1 强制守卫，
 以及 _erark_rust 的持久化映射结构共享、精确 Fraction 与 $frac JSON 编解码、
-递归 SchemaRegistry 校验和 #[erark_plugin] 宏插件清单往返。
+标量精确类型约束、循环容器递归保护以及递归 SchemaRegistry 校验。
 """
 
 import importlib
 import json
 import os
-from enum import StrEnum
+from enum import Enum, StrEnum
 from fractions import Fraction
 from types import MappingProxyType, ModuleType
 from unittest import mock
@@ -22,6 +22,24 @@ class _SampleKey(StrEnum):
     """用于测试 StrEnum 键归一化的示例字符串枚举"""
 
     ALPHA = "alpha"
+
+
+class _BigIntEnum(int, Enum):
+    """用于测试超出 i64 范围的 (int, Enum) 归一化"""
+
+    HUGE = 10**30 + 7
+
+
+class _IntSub(int):
+    """用于测试拒绝非 Enum 标量子类的示例整数子类"""
+
+
+class _FloatSub(float):
+    """用于测试拒绝非 Enum 标量子类的示例浮点子类"""
+
+
+class _FracSub(Fraction):
+    """用于测试拒绝非 Enum 标量子类的示例分数子类"""
 
 
 class NativeLoaderTest(FastTestCase):
@@ -210,28 +228,28 @@ class RustBridgeTest(FastTestCase):
         with self.assertRaises(KeyError):
             reg.validate("global", "unknown", 1)
 
-    def test_sample_macro_plugin_manifest(self) -> None:
-        """验证 #[erark_plugin] 宏生成的插件清单可跨 Rust->Python 边界完整返回"""
+    def test_exact_scalar_subclasses_and_recursion_guards(self) -> None:
+        """验证拒绝非 Enum 标量子类、归一化超大整数枚举，以及拦截循环容器递归"""
         mod = self._native_mod()
-        manifest = mod.sample_macro_plugin_manifest()
-        self.assertEqual(manifest["name"], "sample_bridge_plugin")
-        self.assertEqual(len(manifest["schemas"]), 2)
-        self.assertEqual(manifest["schemas"][0]["name"], "sample.ticks")
-        self.assertEqual(manifest["schemas"][1]["default"], Fraction(1, 1))
-        hook_kinds = [entry["kind"] for entry in manifest["hooks"]]
-        self.assertEqual(
-            hook_kinds,
-            [
-                "action",
-                "action_end",
-                "input_hook",
-                "output_hook",
-                "state_rule",
-                "index_maintainer",
-                "kernel_event",
-            ],
-        )
-        self.assertEqual(
-            manifest["hooks"][5]["metadata"],
-            {"scope": "character", "watches": "sample.weight"},
-        )
+        self.assertEqual(mod.freeze_value(_BigIntEnum.HUGE), 10**30 + 7)
+        self.assertIs(type(mod.freeze_value(_BigIntEnum.HUGE)), int)
+
+        for bad in (_IntSub(1), _FloatSub(1.5), _FracSub(1, 2)):
+            with self.assertRaises(TypeError):
+                mod.freeze_value(bad)
+
+        cyclic_list: list[object] = []
+        cyclic_list.append(cyclic_list)
+        with self.assertRaises(RecursionError):
+            mod.freeze_value(cyclic_list)
+
+        cyclic_dict: dict[str, object] = {}
+        cyclic_dict["self"] = cyclic_dict
+        with self.assertRaises(RecursionError):
+            mod.freeze_value(cyclic_dict)
+
+        cyclic_spec: dict[str, object] = {}
+        cyclic_spec["list"] = cyclic_spec
+        reg = mod.SchemaRegistry()
+        with self.assertRaises(RecursionError):
+            reg.register_key("loop", "global", cyclic_spec, [])

@@ -257,11 +257,18 @@ class DailyTestsWorkflow(unittest.TestCase):
         self.assertIn("inputs.test_path != ''", condition)
 
     def test_summary_job_waits_for_every_test_job(self) -> None:
-        """检查汇总作业 tests 依赖五个测试作业并带 always() 条件。"""
+        """检查汇总作业 tests 依赖构建与五个测试作业并带 always() 条件。"""
         summary = self.jobs["tests"]
         self.assertEqual(
             summary["needs"],
-            ["static", "fast-and-verify", "slow", "education", "targeted"],
+            [
+                "build-rust",
+                "static",
+                "fast-and-verify",
+                "slow",
+                "education",
+                "targeted",
+            ],
         )
         self.assertIn("always()", summary["if"])
 

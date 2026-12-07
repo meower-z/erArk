@@ -306,26 +306,7 @@ fn validate_at(field_type: &FieldType, value: &Value, path: &str) -> Result<(), 
                 validate_at(inner, value, path)
             }
         }
-        FieldType::JsonTree => match value {
-            Value::Null
-            | Value::Bool(_)
-            | Value::Int(_)
-            | Value::Float(_)
-            | Value::Rational(_)
-            | Value::Str(_) => Ok(()),
-            Value::Seq(items) => {
-                for (idx, item) in items.iter().enumerate() {
-                    validate_at(&FieldType::JsonTree, item, &format!("{path}[{idx}]"))?;
-                }
-                Ok(())
-            }
-            Value::Map(map) => {
-                for (k, v) in map.sorted_entries() {
-                    validate_at(&FieldType::JsonTree, v, &format!("{path}.{k}"))?;
-                }
-                Ok(())
-            }
-        },
+        FieldType::JsonTree => Ok(()),
     }
 }
 

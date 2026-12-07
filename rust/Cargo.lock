@@ -29,7 +29,6 @@ version = "0.1.0"
 dependencies = [
  "erark_macros",
  "num-bigint",
- "num-integer",
  "num-rational",
  "num-traits",
  "rpds",
@@ -50,7 +49,6 @@ name = "erark_py"
 version = "0.1.0"
 dependencies = [
  "erark_core",
- "erark_macros",
  "num-bigint",
  "pyo3",
 ]

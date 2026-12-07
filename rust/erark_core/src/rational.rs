@@ -5,9 +5,8 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 use std::str::FromStr;
 
 use num_bigint::BigInt;
-use num_integer::Integer;
 use num_rational::BigRational;
-use num_traits::{Signed, ToPrimitive, Zero};
+use num_traits::{ToPrimitive, Zero};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RationalError {
@@ -407,26 +406,6 @@ impl FromStr for Rational {
             }
         }
     }
-}
-
-/// Normalize helper exposed for internal consistency assertions.
-#[allow(dead_code)]
-pub(crate) fn normalize_big_parts(num: BigInt, den: BigInt) -> Result<(BigInt, BigInt), RationalError> {
-    if den.is_zero() {
-        return Err(RationalError::ZeroDenominator);
-    }
-    if num.is_zero() {
-        return Ok((BigInt::zero(), BigInt::from(1)));
-    }
-    let (mut n, mut d) = if den.is_negative() {
-        (-num, -den)
-    } else {
-        (num, den)
-    };
-    let g = n.gcd(&d);
-    n /= &g;
-    d /= &g;
-    Ok((n, d))
 }
 
 #[cfg(test)]
