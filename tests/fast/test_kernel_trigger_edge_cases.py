@@ -6,6 +6,7 @@
 core.event 纯度契约文档、已载入插件动态钩子缓存失效，以及链式规则写入 O(N) 线性复杂度。
 """
 
+import gc
 import inspect
 import tracemalloc
 from collections.abc import Callable, Mapping
@@ -467,6 +468,7 @@ class TriggerTrackerFollowupsTest(KernelTestCase):
         self.assertEqual(fired, [19])
 
         def measure_peak(n: int) -> int:
+            gc.collect()
             g0 = core.GameState(0)
             tracemalloc.start()
             frame = read_track.begin_rule_writes(g0)
