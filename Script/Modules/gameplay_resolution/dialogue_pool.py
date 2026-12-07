@@ -10,21 +10,13 @@ from collections.abc import Iterable
 import random
 
 from Script.Modules.gameplay_resolution.dialogue_pool_index import (
-    AttrContains,
-    AttrEq,
     DialogueEntry,
-    Gate,
-    GateSortKey,
-    Pred,
-    PredicateEvalFn,
     RenderFn,
     WeightFn,
-    _build_cluster_node,
     _build_gate_groups,
     _build_linear,
-    _ClusterNode,
-    _collect_matching_groups,
     _EqualWeightSubgroup,
+    _GateGroup,
     _LinearRow,
     _SubgroupSequence,
 )
@@ -39,6 +31,15 @@ from Script.Modules.gameplay_resolution.dialogue_pool_sampler import (
     compute_bucket_probabilities,
     sample_balanced_items,
     sample_linear_rows,
+)
+from Script.Modules.gameplay_resolution.gate_filter import (
+    AttrContains,
+    AttrEq,
+    Gate,
+    GateFilter,
+    GateSortKey,
+    Pred,
+    PredicateEvalFn,
 )
 
 __all__ = [
@@ -91,7 +92,7 @@ class DialoguePool[S, R]:
         self._tag_registry = (
             TagRegistry() if tag_registry is None else tag_registry
         )
-        self._index: _ClusterNode[S, R] | None = None
+        self._index: GateFilter[_GateGroup[S, R]] | None = None
         self._linear: tuple[_LinearRow[S, R], ...] | None = None
 
     @property
@@ -173,13 +174,11 @@ class DialoguePool[S, R]:
         self._index = self._linear = None
 
     def _evaluate_active(
-        self, root: _ClusterNode[S, R], snapshot: S
+        self, index: GateFilter[_GateGroup[S, R]], snapshot: S
     ) -> list[_ActiveSg[S, R]]:
         """筛选命中组并评估各子组正权重，按登记序返回。"""
         active: list[_ActiveSg[S, R]] = []
-        for grp in _collect_matching_groups(
-            root, snapshot, self._predicate_eval
-        ):
+        for grp in index.match(snapshot, self._predicate_eval):
             s = grp.single_const_subgroup
             if s is not None and isinstance(s.weight, float):
                 active.append((s, s.weight))
@@ -199,8 +198,9 @@ class DialoguePool[S, R]:
             if (lin := _build_linear(self._entries)) is not None:
                 self._linear = lin
             else:
-                self._index = _build_cluster_node(
-                    _build_gate_groups(self._entries), frozenset()
+                self._index = GateFilter.build(
+                    (grp.gates, grp)
+                    for grp in _build_gate_groups(self._entries)
                 )
 
     def sample_match(
