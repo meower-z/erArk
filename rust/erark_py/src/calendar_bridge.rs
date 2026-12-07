@@ -1,6 +1,13 @@
-use erark_calendar::CyclicCalendar;
-use pyo3::exceptions::PyValueError;
+use erark_calendar::{CalendarError, CyclicCalendar};
+use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
+
+fn calendar_err_to_py(err: CalendarError) -> PyErr {
+    match err {
+        CalendarError::Overflow => PyOverflowError::new_err(err.to_string()),
+        _ => PyValueError::new_err(err.to_string()),
+    }
+}
 
 #[pyclass(frozen, name = "RustCyclicCalendar")]
 pub(crate) struct PyRustCyclicCalendar {
@@ -26,12 +33,8 @@ impl PyRustCyclicCalendar {
             anchor_day,
             anchor_weekday,
         )
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        .map_err(calendar_err_to_py)?;
         Ok(Self { inner })
-    }
-
-    fn season_month(&self, month: u8) -> u8 {
-        self.inner.season_month(month)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -44,9 +47,10 @@ impl PyRustCyclicCalendar {
         minute: u8,
         second: u8,
         microsecond: u32,
-    ) -> (i64, u32, u32) {
+    ) -> PyResult<(i64, u32, u32)> {
         self.inner
             .to_play_parts(year, month, day, hour, minute, second, microsecond)
+            .map_err(calendar_err_to_py)
     }
 
     fn from_play_parts(
@@ -54,12 +58,16 @@ impl PyRustCyclicCalendar {
         days: i64,
         seconds: u32,
         microseconds: u32,
-    ) -> (i32, u8, u8, u8, u8, u8, u32) {
-        self.inner.from_play_parts(days, seconds, microseconds)
+    ) -> PyResult<(i32, u8, u8, u8, u8, u8, u32)> {
+        self.inner
+            .from_play_parts(days, seconds, microseconds)
+            .map_err(calendar_err_to_py)
     }
 
-    fn minutes_to_date(&self, total_minutes: i64) -> (i32, u8, u8, u8, u8) {
-        self.inner.minutes_to_date(total_minutes)
+    fn minutes_to_date(&self, total_minutes: i64) -> PyResult<(i32, u8, u8, u8, u8)> {
+        self.inner
+            .minutes_to_date(total_minutes)
+            .map_err(calendar_err_to_py)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -72,22 +80,15 @@ impl PyRustCyclicCalendar {
         minute: u8,
         second: u8,
         microsecond: u32,
-    ) -> i64 {
+    ) -> PyResult<i64> {
         self.inner
             .to_minutes(year, month, day, hour, minute, second, microsecond)
+            .map_err(calendar_err_to_py)
     }
 
-    fn weekday_from_parts(&self, year: i32, month: u8, day: u8) -> u8 {
-        self.inner.weekday_from_parts(year, month, day)
-    }
-
-    #[staticmethod]
-    fn day_index(total_minutes: i64) -> i64 {
-        CyclicCalendar::day_index(total_minutes)
-    }
-
-    #[staticmethod]
-    fn next_midnight(total_minutes: i64) -> i64 {
-        CyclicCalendar::next_midnight(total_minutes)
+    fn weekday_from_parts(&self, year: i32, month: u8, day: u8) -> PyResult<u8> {
+        self.inner
+            .weekday_from_parts(year, month, day)
+            .map_err(calendar_err_to_py)
     }
 }

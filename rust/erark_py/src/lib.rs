@@ -24,9 +24,7 @@ use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyT
 use crate::calendar_bridge::PyRustCyclicCalendar;
 use crate::expr_bridge::{PyRustBoolExpr, PyRustFormulaExpr};
 use crate::gate_bridge::PyRustGateFilter;
-use crate::map_bridge::{
-    collapse_location_transitions, dijkstra_shortest_paths, hierarchical_next_hop,
-};
+use crate::map_bridge::dijkstra_shortest_paths;
 use crate::runtime_bridge::{
     PyActionSchedulerCore, PyEventTableCore, PyHookIndex, PyPluginLifecycleCore,
     PyTriggerTrackerCore,
@@ -1167,8 +1165,6 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustFormulaExpr>()?;
     m.add_class::<PyRustCyclicCalendar>()?;
     m.add_function(wrap_pyfunction!(dijkstra_shortest_paths, m)?)?;
-    m.add_function(wrap_pyfunction!(hierarchical_next_hop, m)?)?;
-    m.add_function(wrap_pyfunction!(collapse_location_transitions, m)?)?;
     m.add_function(wrap_pyfunction!(apply_map_updates, m)?)?;
     m.add_function(wrap_pyfunction!(diff_map_keys, m)?)?;
     m.add_function(wrap_pyfunction!(backend_info, m)?)?;

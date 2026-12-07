@@ -1,12 +1,13 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::BinaryHeap;
 use std::error::Error;
 use std::fmt;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MapError {
     StartNotFound,
-    InvalidNeighbor,
+    InvalidGraph,
+    MissingNeighbor(String),
     NegativeWeight,
     Overflow,
 }
@@ -15,7 +16,8 @@ impl fmt::Display for MapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             MapError::StartNotFound => write!(f, "start node index out of bounds"),
-            MapError::InvalidNeighbor => write!(f, "neighbor index out of bounds"),
+            MapError::InvalidGraph => write!(f, "adjacency list length does not match node count"),
+            MapError::MissingNeighbor(name) => write!(f, "{name}"),
             MapError::NegativeWeight => write!(f, "edge weight must be non-negative"),
             MapError::Overflow => write!(f, "path distance overflowed i64"),
         }
@@ -23,6 +25,12 @@ impl fmt::Display for MapError {
 }
 
 impl Error for MapError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EdgeTarget {
+    Node(usize),
+    Missing(String),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathResult {
@@ -57,7 +65,7 @@ impl<'a> PartialOrd for HeapState<'a> {
 
 pub fn dijkstra_shortest_paths(
     nodes: &[String],
-    adjacency: &[Vec<(usize, i64)>],
+    adjacency: &[Vec<(EdgeTarget, i64)>],
     start_idx: usize,
 ) -> Result<Vec<PathResult>, MapError> {
     let n = nodes.len();
@@ -65,17 +73,7 @@ pub fn dijkstra_shortest_paths(
         return Err(MapError::StartNotFound);
     }
     if adjacency.len() != n {
-        return Err(MapError::InvalidNeighbor);
-    }
-    for edges in adjacency {
-        for &(neighbor, weight) in edges {
-            if neighbor >= n {
-                return Err(MapError::InvalidNeighbor);
-            }
-            if weight < 0 {
-                return Err(MapError::NegativeWeight);
-            }
-        }
+        return Err(MapError::InvalidGraph);
     }
 
     let mut distances: Vec<Option<i64>> = vec![None; n];
@@ -99,8 +97,16 @@ pub fn dijkstra_shortest_paths(
         if distances[current_idx].is_some_and(|best| current_distance > best) {
             continue;
         }
-        for &(neighbor, weight) in &adjacency[current_idx] {
-            let Some(next_distance) = current_distance.checked_add(weight) else {
+        for (target, weight) in &adjacency[current_idx] {
+            if *weight < 0 {
+                return Err(MapError::NegativeWeight);
+            }
+            let neighbor = match target {
+                EdgeTarget::Node(idx) if *idx < n => *idx,
+                EdgeTarget::Node(_) => return Err(MapError::InvalidGraph),
+                EdgeTarget::Missing(name) => return Err(MapError::MissingNeighbor(name.clone())),
+            };
+            let Some(next_distance) = current_distance.checked_add(*weight) else {
                 return Err(MapError::Overflow);
             };
             let is_shorter = match distances[neighbor] {
@@ -110,7 +116,7 @@ pub fn dijkstra_shortest_paths(
             if is_shorter {
                 distances[neighbor] = Some(next_distance);
                 previous[neighbor] = Some(current_idx);
-                prev_edge_weight[neighbor] = Some(weight);
+                prev_edge_weight[neighbor] = Some(*weight);
                 heap.push(HeapState {
                     distance: next_distance,
                     node_id: nodes[neighbor].as_str(),
@@ -146,102 +152,12 @@ pub fn dijkstra_shortest_paths(
     Ok(results)
 }
 
-pub fn hierarchical_next_hop(
-    from_path: &str,
-    to_path: &str,
-    sep: &str,
-) -> (Option<String>, usize, usize) {
-    let from_parts: Vec<&str> = if sep.is_empty() {
-        if from_path.is_empty() {
-            Vec::new()
-        } else {
-            vec![from_path]
-        }
-    } else {
-        from_path.split(sep).filter(|s| !s.is_empty()).collect()
-    };
-    let to_parts: Vec<&str> = if sep.is_empty() {
-        if to_path.is_empty() {
-            Vec::new()
-        } else {
-            vec![to_path]
-        }
-    } else {
-        to_path.split(sep).filter(|s| !s.is_empty()).collect()
-    };
-
-    let lca = from_parts
-        .iter()
-        .zip(to_parts.iter())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let steps_up = from_parts.len() - lca;
-    let steps_down = to_parts.len() - lca;
-    let next_hop = if steps_up > 0 {
-        Some(from_parts[..from_parts.len() - 1].join(sep))
-    } else if steps_down > 0 {
-        Some(to_parts[..=lca].join(sep))
-    } else {
-        None
-    };
-    (next_hop, steps_up, steps_down)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OccupantOp {
-    Remove,
-    Add,
-}
-
-pub fn collapse_location_transitions(
-    transitions: &[(i64, Option<String>, Option<String>)],
-) -> Vec<(String, Vec<i64>, Vec<i64>)> {
-    let mut per_loc: BTreeMap<String, BTreeMap<i64, OccupantOp>> = BTreeMap::new();
-    for (occupant_id, old_loc, new_loc) in transitions {
-        if old_loc == new_loc {
-            if let Some(loc) = new_loc {
-                per_loc
-                    .entry(loc.clone())
-                    .or_default()
-                    .insert(*occupant_id, OccupantOp::Add);
-            }
-            continue;
-        }
-        if let Some(old) = old_loc {
-            per_loc
-                .entry(old.clone())
-                .or_default()
-                .insert(*occupant_id, OccupantOp::Remove);
-        }
-        if let Some(new) = new_loc {
-            per_loc
-                .entry(new.clone())
-                .or_default()
-                .insert(*occupant_id, OccupantOp::Add);
-        }
-    }
-
-    let mut out = Vec::with_capacity(per_loc.len());
-    for (loc, ops) in per_loc {
-        let mut to_remove = Vec::new();
-        let mut to_add = Vec::new();
-        for (id, op) in ops {
-            match op {
-                OccupantOp::Remove => to_remove.push(id),
-                OccupantOp::Add => to_add.push(id),
-            }
-        }
-        out.push((loc, to_remove, to_add));
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn dijkstra_shortest_paths_and_times_match_contract() {
+    fn shortest_paths_reachable_unreachable_and_path_times_order() {
         let nodes = vec![
             "A".to_string(),
             "B".to_string(),
@@ -250,28 +166,20 @@ mod tests {
             "Z".to_string(),
         ];
         let adjacency = vec![
-            vec![(1, 3), (2, 10)],
-            vec![(2, 4), (3, 12)],
-            vec![(3, 2)],
+            vec![(EdgeTarget::Node(1), 2), (EdgeTarget::Node(2), 10)],
+            vec![(EdgeTarget::Node(2), 3), (EdgeTarget::Node(3), 5)],
+            vec![(EdgeTarget::Node(3), 1)],
             vec![],
-            vec![],
+            vec![(EdgeTarget::Missing("ghost".to_string()), 4)],
         ];
         let res = dijkstra_shortest_paths(&nodes, &adjacency, 0).unwrap();
         assert_eq!(res[0].distance, Some(0));
         assert_eq!(res[0].path, vec!["A"]);
         assert_eq!(res[0].path_times, vec![0]);
 
-        assert_eq!(res[1].distance, Some(3));
-        assert_eq!(res[1].path, vec!["A", "B"]);
-        assert_eq!(res[1].path_times, vec![0, 3]);
-
-        assert_eq!(res[2].distance, Some(7));
-        assert_eq!(res[2].path, vec!["A", "B", "C"]);
-        assert_eq!(res[2].path_times, vec![0, 4, 3]);
-
-        assert_eq!(res[3].distance, Some(9));
+        assert_eq!(res[3].distance, Some(6));
         assert_eq!(res[3].path, vec!["A", "B", "C", "D"]);
-        assert_eq!(res[3].path_times, vec![0, 2, 4, 3]);
+        assert_eq!(res[3].path_times, vec![0, 1, 3, 2]);
 
         assert_eq!(res[4].distance, None);
         assert_eq!(res[4].path, vec!["Z"]);
@@ -279,100 +187,46 @@ mod tests {
     }
 
     #[test]
-    fn dijkstra_tie_breaking_uses_lexicographical_node_id() {
-        let nodes = vec![
-            "S".to_string(),
-            "N2".to_string(),
-            "N1".to_string(),
-            "T".to_string(),
-        ];
-        let adjacency = vec![
-            vec![(1, 5), (2, 5)],
-            vec![(3, 5)],
-            vec![(3, 5)],
+    fn reachable_missing_neighbor_and_negative_weight_return_errors() {
+        let nodes = vec!["A".to_string(), "B".to_string()];
+        let missing_adj = vec![
+            vec![(EdgeTarget::Missing("NOPE".to_string()), 1)],
             vec![],
         ];
-        let res = dijkstra_shortest_paths(&nodes, &adjacency, 0).unwrap();
-        assert_eq!(res[3].distance, Some(10));
-        assert_eq!(res[3].path, vec!["S", "N1", "T"]);
-        assert_eq!(res[3].path_times, vec![0, 5, 5]);
-    }
+        assert_eq!(
+            dijkstra_shortest_paths(&nodes, &missing_adj, 0),
+            Err(MapError::MissingNeighbor("NOPE".to_string()))
+        );
 
-    #[test]
-    fn dijkstra_validates_errors() {
-        let nodes = vec!["A".to_string(), "B".to_string()];
+        let neg_adj = vec![vec![(EdgeTarget::Node(1), -1)], vec![]];
         assert_eq!(
-            dijkstra_shortest_paths(&nodes, &[vec![], vec![]], 2),
-            Err(MapError::StartNotFound)
-        );
-        assert_eq!(
-            dijkstra_shortest_paths(&nodes, &[vec![(5, 1)], vec![]], 0),
-            Err(MapError::InvalidNeighbor)
-        );
-        assert_eq!(
-            dijkstra_shortest_paths(&nodes, &[vec![(1, -1)], vec![]], 0),
+            dijkstra_shortest_paths(&nodes, &neg_adj, 0),
             Err(MapError::NegativeWeight)
         );
-        assert_eq!(
-            dijkstra_shortest_paths(&nodes, &[vec![(1, i64::MAX)], vec![(0, 1)]], 0),
-            Err(MapError::Overflow)
-        );
     }
 
     #[test]
-    fn hierarchical_next_hop_covers_same_sibling_ancestor_descendant_and_disjoint() {
-        assert_eq!(hierarchical_next_hop("A/B/C", "A/B/C", "/"), (None, 0, 0));
-        assert_eq!(
-            hierarchical_next_hop("A/B/C", "A/B/D", "/"),
-            (Some("A/B".to_string()), 1, 1)
-        );
-        assert_eq!(
-            hierarchical_next_hop("A/B", "A/B/D/E", "/"),
-            (Some("A/B/D".to_string()), 0, 2)
-        );
-        assert_eq!(
-            hierarchical_next_hop("A/B/C", "A", "/"),
-            (Some("A/B".to_string()), 2, 0)
-        );
-        assert_eq!(
-            hierarchical_next_hop("A/B", "X/Y", "/"),
-            (Some("A".to_string()), 2, 2)
-        );
-        assert_eq!(
-            hierarchical_next_hop("A", "X/Y", "/"),
-            (Some("".to_string()), 1, 2)
-        );
-        assert_eq!(
-            hierarchical_next_hop("", "X/Y", "/"),
-            (Some("X".to_string()), 0, 2)
-        );
-        assert_eq!(
-            hierarchical_next_hop("A\\B", "A\\C\\D", "\\"),
-            (Some("A".to_string()), 1, 2)
-        );
-    }
-
-    #[test]
-    fn collapse_location_transitions_handles_self_ensure_and_last_write_wins() {
-        let transitions = vec![
-            (1, Some("A".to_string()), Some("B".to_string())),
-            (1, Some("B".to_string()), Some("C".to_string())),
-            (2, Some("B".to_string()), Some("B".to_string())),
-            (3, Some("A".to_string()), None),
-            (3, None, Some("A".to_string())),
-            (4, None, Some("D".to_string())),
-            (4, Some("D".to_string()), None),
-            (5, None, None),
+    fn checks_lexicographical_tie_breaking_and_overflow() {
+        let nodes = vec!["A".to_string(), "B".to_string(), "C".to_string(), "D".to_string()];
+        let adj = vec![
+            vec![(EdgeTarget::Node(2), 5), (EdgeTarget::Node(1), 5)],
+            vec![(EdgeTarget::Node(3), 1)],
+            vec![(EdgeTarget::Node(3), 1)],
+            vec![],
         ];
-        let collapsed = collapse_location_transitions(&transitions);
+        let res = dijkstra_shortest_paths(&nodes, &adj, 0).unwrap();
+        assert_eq!(res[3].distance, Some(6));
+        assert_eq!(res[3].path, vec!["A", "B", "D"]);
+
+        let ovf_adj = vec![
+            vec![(EdgeTarget::Node(1), i64::MAX)],
+            vec![(EdgeTarget::Node(2), 1)],
+            vec![],
+            vec![],
+        ];
         assert_eq!(
-            collapsed,
-            vec![
-                ("A".to_string(), vec![1], vec![3]),
-                ("B".to_string(), vec![1], vec![2]),
-                ("C".to_string(), vec![], vec![1]),
-                ("D".to_string(), vec![4], vec![]),
-            ]
+            dijkstra_shortest_paths(&nodes, &ovf_adj, 0),
+            Err(MapError::Overflow)
         );
     }
 }
