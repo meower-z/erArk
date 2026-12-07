@@ -38,12 +38,14 @@ class ResetStepsTest(FastTestCase):
         for module, name in (
             (save_handle, "install_save"),
             (save_handle, "exact_stats"),
-            (save_handle, "repair_installed"),
             (actions, "project"),
             (character_behavior, "settle_player_target"),
             (new_round_inherit_service, "build"),
         ):
             self.enterContext(mock.patch.object(module, name, record(name)))
+        self.enterContext(
+            mock.patch.object(reset, "_repairs", [record("repairs")])
+        )
         core.load(load_order.LOAD_ORDER)
 
     def run_cause(self, why: core.Data) -> list[str]:
@@ -70,7 +72,7 @@ class ResetStepsTest(FastTestCase):
                     "install_save",
                     "exact_stats",
                     "project",
-                    "repair_installed",
+                    "repairs",
                     "settle_player_target",
                 ],
             ),

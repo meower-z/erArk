@@ -193,24 +193,24 @@ class LoadIsResetTest(SlowTestCase):
         self.assertIsInstance(loaded.data.get(actions.SETTLED_DAY), int)
         self.assertEqual(self.resets[0][:2], (saved.clock, saved.clock))
 
-    def test_old_save_with_self_check(self) -> None:
+    def test_old_save_runs_domain_repairs_at_saved_clock(self) -> None:
         """
-        系统设置 14 打开时读旧存档：修复跑一次，跑时游戏时间已是存档的；之后的静态检查没有 BEHAV-02 的失败
+        系统设置 14 关闭时读旧存档：领域读档修补（reset.repair）照常跑一次，跑时游戏时间已是存档的；
+        之后的静态检查没有 BEHAV-02 的失败
         """
         from Script.Config import normal_config
 
+        reset = game("Script.Modules.save_load.reset")
         static_check = game("Script.Test.Static_Check")
         game_time = game("Script.Design.game_time")
-        run_load_repair = static_check.run_load_repair
         repair_clocks: list[int] = []
 
-        def repair() -> list[dict]:
+        def probe() -> None:
             repair_clocks.append(game_time.minutes(game_time.now()))
-            return run_load_repair()
 
-        normal_config.system_setting.base_setting[14] = 1
+        normal_config.system_setting.base_setting[14] = 0
         saved = self.save(old=True)
-        with mock.patch.object(static_check, "run_load_repair", repair):
+        with mock.patch.object(reset, "_repairs", [*reset._repairs, probe]):
             self.load()
         self.assertEqual(repair_clocks, [saved.clock])
         failed = [

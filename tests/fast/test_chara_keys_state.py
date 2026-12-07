@@ -37,6 +37,7 @@ from Script.Modules.domains import (
 from Script.Modules.domains import relations
 from Script.Modules import load_order
 from Script.Modules.gameplay_resolution import actions, working
+from Script.Modules.save_load import reset
 from tests import chara_key_projection, kernel_data
 from tests.fast.base import FastTestCase
 
@@ -349,14 +350,14 @@ class LoadStepsTest(FastTestCase):
         for module, name, fn in (
             (save_handle, "install_save", install),
             (save_handle, "exact_stats", lambda: None),
-            (
-                save_handle,
-                "repair_installed",
-                lambda: seen.append(relations.trust(1)),
-            ),
             (actions, "project", project),
         ):
             self.enterContext(mock.patch.object(module, name, fn))
+        self.enterContext(
+            mock.patch.object(
+                reset, "_repairs", [lambda: seen.append(relations.trust(1))]
+            )
+        )
         core.load(load_order.LOAD_ORDER)
         empty = core.GameState(core.state().clock)
         core.reset_state(empty, {"cause": "load", "save": "1"})

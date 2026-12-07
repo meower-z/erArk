@@ -243,22 +243,22 @@ class TestOldSaveAgeAndBodyType(SlowTestCase):
         #    她身上有快感、催眠、待触发事件与必须结算的二段行为
         kd.put(h_state.set, 0, insert_position=2)
         kd.put(kd.domain("scene_state").set_close_flag, scene_of(0), 1)
-        clothing_type = min(game_config.config_clothing_type)
         cloth = kd.domain("wardrobe").clone_mutable_snapshot(child.cid)
-        cloth.cloth_wear[clothing_type] = []
-        cloth.cloth_off[clothing_type] = [min(game_config.config_clothing_tem)]
+        tem = game_config.config_clothing_tem
+        wear = cloth.cloth_wear
+        cloth_id = min(c for c in tem if c and tem[c].clothing_type in wear)
+        clothing_type = tem[cloth_id].clothing_type
+        wear[clothing_type] = []
+        cloth.cloth_off[clothing_type] = [cloth_id]
         kd.put(kd.domain("wardrobe").put, child.cid, cloth)
         behave(mother.cid, "wait")
-        pleasure_state = min(
-            state_id
-            for state_id, state in game_config.config_character_state.items()
-            if state.type == 0
-        )
+        states = game_config.config_character_state
+        pleasure_state = min(s for s, st in states.items() if st.type == 0)
         kd.put(kd.domain("status").set, child.cid, pleasure_state, 500)
         kd.put(hypnosis.set, child_id, hypnosis_degree=50)
         kernel_data.put(activity.update_event, child.cid, event_id="test_event")
         kd.put(activity.set_must_settle, child.cid, ["test_second_behavior"])
-        id_dict["cloth"] = (clothing_type, min(game_config.config_clothing_tem))
+        id_dict["cloth"] = (clothing_type, cloth_id)
         id_dict["pleasure_state"] = pleasure_state
         id_dict["commission"] = commission_id
         id_dict["book"] = book_id

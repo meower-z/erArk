@@ -1,10 +1,10 @@
 """
-静态检查日志无界面与开关测试
-============================
-本测试模块在独立子进程中验证静态检查日志的无界面运行与自检开关的按需导入。
+静态检查日志无界面与读档解耦测试
+================================
+本测试模块在独立子进程中验证静态检查日志的无界面运行与读档复位不再导入静态检查包。
 CheckLogUiFreeTest 在启用默认导入拦截的子进程中运行 check_log，验证其未触碰受拦截模块并写出含末尾 10 条
-输入的日志。StaticCheckSwitchTest 在仅拦截 Script.Test 的子进程中运行 save_handle.repair_installed，
-验证系统设置第 14 项（游戏状态自检开关）关闭时不加载 Script.Test、开启时尝试导入该包。
+输入的日志。SaveLoadDecoupledFromStaticCheckTest 在仅拦截 Script.Test 的子进程中运行读档复位流程，
+验证无论系统设置第 14 项开启还是关闭，读档复位均不会加载或尝试导入 Script.Test。
 """
 
 from typing import Any, cast
@@ -38,22 +38,50 @@ with tempfile.TemporaryDirectory() as folder:
         os.chdir(home)
 """
 """在无界面子进程切入临时目录后再导入模块、写 12 条输入并调用 check_log.write_error_log 回传结果的片段。"""
-CHILD_SWITCH = """
+CHILD_LOAD_RESET = """
 import sys
+from unittest import mock
+
 from Script.Config import normal_config
-from Script.Core import flow_handle, save_handle
+from Script.Core import save_handle
+from Script.Design import character_behavior
+from Script.Kernel import core
+from Script.Modules import backend_load_order
+from Script.Modules.domains import facility
+from Script.Modules.gameplay_resolution import actions
+from Script.Modules.save_load import reset
 
 settings = normal_config.system_setting.base_setting
-settings[14] = 0
-save_handle.repair_installed()
-payload["off"] = sorted(name for name in sys.modules if name.startswith("Script.Test"))
-settings[14] = 1
-try:
-    save_handle.repair_installed()
-except ImportError as error:
-    payload["on"] = error.name
+base = core.GameState(
+    0,
+    data=core.frozen_data(
+        {
+            facility.LEVEL: {
+                str(cid): 1 for cid, _, _ in facility.LINE_LEVELS
+            }
+        }
+    ),
+)
+with (
+    mock.patch.dict(reset._frontend, {"panel": lambda new, _why: new}),
+    mock.patch.object(save_handle, "install_save", lambda *_a: None),
+    mock.patch.object(save_handle, "exact_stats", lambda *_a: None),
+    mock.patch.object(actions, "project", lambda new: new),
+    mock.patch.object(character_behavior, "settle_player_target", lambda: None),
+):
+    core.load(backend_load_order.BACKEND_LOAD_ORDER)
+    settings[14] = 0
+    core.reset_state(base, {"cause": "load", "save": "1"})
+    payload["off"] = sorted(
+        name for name in sys.modules if name.startswith("Script.Test")
+    )
+    settings[14] = 1
+    core.reset_state(base, {"cause": "load", "save": "1"})
+    payload["on"] = sorted(
+        name for name in sys.modules if name.startswith("Script.Test")
+    )
 """
-"""在拦截 Script.Test 的子进程中分别关闭与开启系统设置第 14 项，并调用 save_handle.repair_installed 的代码片段。"""
+"""在拦截 Script.Test 的子进程中分别关闭与开启系统设置第 14 项，并运行读档复位的代码片段。"""
 
 
 CHILD_TABLES = {
@@ -89,25 +117,27 @@ class CheckLogUiFreeTest(FastTestCase):
         )
 
 
-class StaticCheckSwitchTest(FastTestCase):
-    """系统设置第 14 项（游戏状态自检开关）控制 Script.Test 按需导入的子进程测试。"""
+class SaveLoadDecoupledFromStaticCheckTest(FastTestCase):
+    """读档复位与 Script.Test 完全解耦的子进程测试。"""
 
     @classmethod
     def setUpClass(cls) -> None:
-        """在仅拦截 Script.Test 的子进程中执行 CHILD_SWITCH 并缓存结果。子进程失败时抛出 RuntimeError。"""
+        """在仅拦截 Script.Test 的子进程中执行 CHILD_LOAD_RESET 并缓存结果。子进程失败时抛出 RuntimeError。"""
         super().setUpClass()
         cls.child = run_ui_free(
-            CHILD_SWITCH,
+            CHILD_LOAD_RESET,
             blocked=frozenset({"Script.Test"}),
         )
         cls.payload = cast(dict[str, Any], cls.child.payload)
 
     def test_switch_off_leaves_package_unloaded(self) -> None:
-        """断言游戏状态自检开关关闭时未加载任何 Script.Test 模块，且子进程结束时受拦截加载列表为空。"""
+        """断言系统设置 14 关闭时读档复位未加载也未尝试导入任何 Script.Test 模块。"""
         self.assertEqual(self.payload["off"], [])
         self.assertEqual(self.child.loaded, [])
+        self.assertEqual(self.child.attempted, [])
 
-    def test_switch_on_imports_package(self) -> None:
-        """断言游戏状态自检开关开启时触发对 Script.Test 的导入尝试，且唯一被拦截的模块为 Script.Test。"""
-        self.assertEqual(self.payload["on"], "Script.Test")
-        self.assertEqual(self.child.attempted, ["Script.Test"])
+    def test_switch_on_leaves_package_unloaded(self) -> None:
+        """断言系统设置 14 开启时读档复位同样不导入 Script.Test。"""
+        self.assertEqual(self.payload["on"], [])
+        self.assertEqual(self.child.loaded, [])
+        self.assertEqual(self.child.attempted, [])

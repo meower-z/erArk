@@ -9,12 +9,14 @@
 """
 
 from collections.abc import Mapping
+from fractions import Fraction
 from typing import Any, TypedDict, cast
 
 from Script.Core.num import Num
 from Script.Kernel import core, state as kernel_state
+from Script.Modules.domains import identity, modes
 from Script.Modules.gameplay_resolution import working
-from Script.Modules.save_load import pickled
+from Script.Modules.save_load import pickled, reset
 
 KEY = "body.needs"
 """ 生理需求在角色数据里的键 """
@@ -265,3 +267,53 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     if found and noise_woken() != found["noise_woken"]:
         _put_woken(found["noise_woken"])
     return count
+
+
+_NEED_UPPER_BOUNDS: tuple[tuple[str, int], ...] = (
+    ("tired", 160),
+    ("hunger", 240),
+    ("sleep", 100),
+    ("drunk", 100),
+)
+""" 读档修补检查的生理需求项及其上界 """
+
+
+@reset.repair
+def repair_need_bounds() -> None:
+    """读档时把疲劳、饥饿、熟睡、醉酒拉回各自合法区间，非数值与布尔值归零；debug 模式跳过"""
+    if modes.debug():
+        return
+    for cid in identity.ids():
+        stats = cast(Mapping[str, object], of(cid))
+        if not isinstance(stats, Mapping):
+            continue
+        updates: dict[str, Num] = {}
+        for field, upper in _NEED_UPPER_BOUNDS:
+            if field not in stats:
+                continue
+            value = stats[field]
+            if isinstance(value, int | Fraction) and not isinstance(
+                value, bool
+            ):
+                if 0 <= value <= upper:
+                    continue
+                updates[field] = min(max(value, 0), upper)
+            else:
+                updates[field] = 0
+        if updates:
+            set(cid, **updates)
+
+
+@reset.repair
+def repair_angry_lower_bound() -> None:
+    """读档时把非整数或负值的愤怒值拉回 0；debug 模式跳过"""
+    if modes.debug():
+        return
+    for cid in identity.ids():
+        stats = cast(Mapping[str, object], of(cid))
+        if not isinstance(stats, Mapping) or "angry" not in stats:
+            continue
+        value = stats["angry"]
+        if type(value) is int and value >= 0:
+            continue
+        set(cid, angry=0)

@@ -9,6 +9,7 @@ put 整值替换；set、set_fields、set_part、append、remove 直接按字段
 后三者遇未知字段抛 AttributeError。
 """
 
+import builtins
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -16,10 +17,12 @@ from typing import Any, cast
 
 from immutables import Map
 
+from Script.Config import game_config
 from Script.Core import game_type
 from Script.Kernel import core
-from Script.Modules.domains import counts
+from Script.Modules.domains import counts, identity
 from Script.Modules.gameplay_resolution import readonly, working
+from Script.Modules.save_load import reset
 
 KEY = "body.cloth"
 """ 服装在角色数据里的键 """
@@ -368,4 +371,110 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
     for cid, pickled in counts.taken(loaded_dict, PICKLED):
         cloth = game_type.CLOTH()
         vars(cloth).update(vars(pickled))
+        put(cid, cloth)
+
+
+_CLOTH_CONTAINERS: tuple[str, ...] = (
+    "cloth_wear",
+    "cloth_off",
+    "cloth_locker_in_shower",
+    "cloth_locker_in_dormitory",
+)
+""" 读档修补检查的四个服装容器属性名 """
+
+
+def _cloth_needs_repair(view: ClothView, tem: Mapping[int, Any] | None) -> bool:
+    if tem and isinstance(view.clothing_tem, tuple | list):
+        for item in view.clothing_tem:
+            if type(item) is not int or item not in tem:
+                return True
+    for attr in _CLOTH_CONTAINERS:
+        container = getattr(view, attr, None)
+        if not isinstance(container, Mapping):
+            continue
+        for slot, items in container.items():
+            if not isinstance(items, tuple | list):
+                continue
+            if tem:
+                for item in items:
+                    if (
+                        type(item) is not int
+                        or item == 0
+                        or item not in tem
+                        or getattr(tem[item], "clothing_type", None) != slot
+                    ):
+                        return True
+            if all(type(item) is int for item in items) and len(items) != len(
+                builtins.set(items)
+            ):
+                return True
+    return False
+
+
+@reset.repair
+def repair_clothing() -> None:
+    """读档时清除非法与重复的服装编号，把错位服装归入对应槽位，并清理无效的个人服装模板编号"""
+    tem = cast(
+        Mapping[int, Any] | None,
+        getattr(game_config, "config_clothing_tem", None),
+    )
+    for cid in identity.ids():
+        if not _cloth_needs_repair(of(cid), tem):
+            continue
+        cloth = clone_mutable_snapshot(cid)
+        if tem:
+            for attr in _CLOTH_CONTAINERS:
+                container = getattr(cloth, attr, None)
+                if not isinstance(container, dict):
+                    continue
+                for slot, lst in list(container.items()):
+                    if not isinstance(lst, list):
+                        continue
+                    kept: list[int] = []
+                    misplaced: list[int] = []
+                    for item in lst:
+                        if (
+                            type(item) is not int
+                            or item == 0
+                            or item not in tem
+                        ):
+                            continue
+                        if getattr(tem[item], "clothing_type", None) != slot:
+                            misplaced.append(item)
+                        else:
+                            kept.append(item)
+                    if len(kept) != len(lst):
+                        lst[:] = kept
+                        for item in misplaced:
+                            target = getattr(tem[item], "clothing_type", None)
+                            if (
+                                isinstance(target, int)
+                                and target in container
+                                and isinstance(container[target], list)
+                                and item not in container[target]
+                            ):
+                                container[target].append(item)
+        for attr in _CLOTH_CONTAINERS:
+            container = getattr(cloth, attr, None)
+            if not isinstance(container, dict):
+                continue
+            for lst in container.values():
+                if not isinstance(lst, list) or any(
+                    type(item) is not int for item in lst
+                ):
+                    continue
+                seen: builtins.set[int] = builtins.set()
+                deduped: list[int] = []
+                for item in lst:
+                    if item not in seen:
+                        seen.add(item)
+                        deduped.append(item)
+                if len(deduped) != len(lst):
+                    lst[:] = deduped
+        if tem and isinstance(cloth.clothing_tem, list):
+            cloth.clothing_tem[:] = [
+                item
+                for item in cloth.clothing_tem
+                if type(item) is int and item in tem
+            ]
         put(cid, cloth)

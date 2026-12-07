@@ -10,7 +10,9 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Literal, cast, overload
 
 from Script.Kernel import core, state as kernel_state
+from Script.Modules.domains import identity, modes
 from Script.Modules.gameplay_resolution import working
+from Script.Modules.save_load import reset as save_reset
 
 KEY = "chara.flags"
 """ 角色特殊状态标记在角色数据里的键 """
@@ -307,3 +309,13 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
                     batch.finish() if has_any else kernel_state.EMPTY_DATA,
                 )
         vars(character).pop("sp_flag", None)
+
+
+@save_reset.repair
+def repair_stale_group_masturbate() -> None:
+    """读档时清理非群交且非 H 状态下残留的群交自慰标记；debug 模式跳过"""
+    if modes.debug() or modes.group_sex():
+        return
+    for cid in identity.ids():
+        if get(cid, "masturebate") == 3 and not get(cid, "is_h"):
+            set(cid, masturebate=0)

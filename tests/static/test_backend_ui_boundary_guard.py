@@ -55,6 +55,12 @@ KERNEL_STATE_PATH = "Script/Modules/save_load/kernel_state.py"
 """ 禁止导入 working 的存档内核编解码模块路径 """
 WORKING_MODULE = "Script.Modules.gameplay_resolution.working"
 """ 禁止 save_load.kernel_state 导入的工作集模块全名 """
+SAVE_LOAD_DIR = "Script/Modules/save_load"
+""" 禁止导入 Script.Test 的存档复位与读档目录 """
+SAVE_HANDLE_PATH = "Script/Core/save_handle.py"
+""" 禁止导入 Script.Test 的存档处理模块路径 """
+STATIC_CHECK_PACKAGE = "Script.Test"
+""" 禁止存档读档模块依赖的静态检查包全名 """
 
 
 def guarded_files() -> list[str]:
@@ -105,6 +111,42 @@ def kernel_state_working_imports() -> list[tuple[int, str]]:
         for name in names:
             if name == WORKING_MODULE or name.startswith(WORKING_MODULE + "."):
                 found.append((node.lineno, name))
+    return sorted(found)
+
+
+def save_load_static_check_imports() -> list[str]:
+    """
+    检查 Script/Modules/save_load 下全部模块与 Script/Core/save_handle.py 是否导入了 Script.Test
+    Return arguments:
+    list -- 形如 "相对路径:行号: 模块全名" 的违规记录列表
+    """
+    targets = [
+        path.relative_to(ROOT).as_posix()
+        for path in sorted((ROOT / SAVE_LOAD_DIR).rglob("*.py"))
+    ]
+    targets.append(SAVE_HANDLE_PATH)
+    found: list[str] = []
+    for relative in targets:
+        package = ".".join(PurePosixPath(relative).parent.parts)
+        for node in ast.walk(sources.import_tree(relative)):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = resolve_name(
+                    "." * node.level + (node.module or ""), package
+                )
+                names = [
+                    base,
+                    *(f"{base}.{alias.name}" for alias in node.names),
+                ]
+            else:
+                continue
+            for name in names:
+                if name == STATIC_CHECK_PACKAGE or name.startswith(
+                    STATIC_CHECK_PACKAGE + "."
+                ):
+                    found.append(f"{relative}:{node.lineno}: {name}")
+                    break
     return sorted(found)
 
 
@@ -210,5 +252,27 @@ class BackendUiBoundaryGuardTest(StaticTestCase):
                     (3, WORKING_MODULE),
                     (3, f"{WORKING_MODULE}.normalize_value"),
                     (4, WORKING_MODULE),
+                ],
+            )
+
+    def test_save_load_does_not_import_static_check(self) -> None:
+        """断言 save_load 与 save_handle 不导入 Script.Test，且函数内延迟导入也能检出"""
+        self.assertEqual(save_load_static_check_imports(), [])
+        planted = {
+            SAVE_HANDLE_PATH: (
+                b"def f():\n"
+                b"    from Script.Test import Static_Check\n"
+                b"    return Static_Check\n"
+            ),
+            f"{SAVE_LOAD_DIR}/reset.py": (
+                b"import Script.Test.Static_Check.repair\n"
+            ),
+        }
+        with sources.planted(planted):
+            self.assertEqual(
+                save_load_static_check_imports(),
+                [
+                    f"{SAVE_HANDLE_PATH}:2: Script.Test",
+                    f"{SAVE_LOAD_DIR}/reset.py:1: Script.Test.Static_Check.repair",
                 ],
             )

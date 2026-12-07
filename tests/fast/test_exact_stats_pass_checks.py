@@ -2,19 +2,19 @@
 """
 分数数值通过游戏状态自检与读档修复
 ================================
-随时间结算的连续数值（num.Num）可以是 Fraction。系统设置 14 打开时，读档先跑读档修复，回合开始再跑自检：
-两者都要把 n + 1/3 当作合法数值，与整数 n 判得一样，修复也不能把分数改掉。
+随时间结算的连续数值（num.Num）可以是 Fraction。读档先跑读档修补步骤（reset.STEPS 的 repairs），
+回合开始再跑自检：两者都要把 n + 1/3 当作合法数值，与整数 n 判得一样，修复也不能把分数改掉。
 """
 
 from fractions import Fraction
 
-from Script.Core import save_handle
+from Script.Config import normal_config
 from Script.Kernel import core
 from Script.Modules.domains import h_meters, needs, status
 from Script.Modules.gameplay_resolution import working
+from Script.Modules.save_load import reset
 from Script.Test.Static_Check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase
-from Script.Config import normal_config
 from tests import kernel_data
 
 THIRD = Fraction(1, 3)
@@ -91,10 +91,11 @@ class ExactStatsPassChecksTest(FastTestCase):
         self.assertEqual(self.failures(), whole)
 
     def test_load_repair_keeps_fractions(self) -> None:
-        """读档修复不改带零头的数值"""
-        normal_config.system_setting.base_setting[14] = 1
+        """读档修补步骤不改带零头的数值，即使系统设置 14 关闭也照常运行"""
+        normal_config.system_setting.base_setting[14] = 0
         self.set_stats(THIRD)
-        save_handle.repair_installed()
+        repairs = next(step for step in reset.STEPS if step.name == "repairs")
+        repairs.run(core.state(), {"cause": "load"})
         for chara in self.charas:
             with self.subTest(chara=chara.cid):
                 meters = h_meters.of(chara.cid).items()

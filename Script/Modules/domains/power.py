@@ -16,7 +16,13 @@ from typing import TypedDict, cast
 from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import working
-from Script.Modules.domains import facility, warehouse, work
+from Script.Modules.domains import (
+    chara_life,
+    facility,
+    identity,
+    warehouse,
+    work,
+)
 from Script.Modules.save_load import reset
 
 KEY = "base.power_strategy"
@@ -214,6 +220,35 @@ def fix_aux_reactors() -> None:
     """动力区低于 2 级时将副源石反应炉数量设为 3 台，登记为读档修补（reset.repair）"""
     if main_reactor_level() < 2:
         set_plant(aux_reactors=3)
+
+
+@reset.repair
+def repair_main_operators() -> None:
+    """读档时清空指向不存在角色、非供能调控员或重复占槽的主调控员槽位"""
+    current = plant()
+    if not isinstance(current, Mapping):
+        return
+    raw_slots = current.get("main_operators")
+    if not isinstance(raw_slots, tuple | list) or len(raw_slots) != 4:
+        return
+    slots = list(raw_slots)
+    seen: set[int] = set()
+    changed = False
+    for idx, cid in enumerate(slots):
+        if type(cid) is int and cid == 0:
+            continue
+        if (
+            type(cid) is not int
+            or cid in seen
+            or not identity.exists(cid)
+            or chara_life.work_type(cid) != OPERATOR_WORK
+        ):
+            slots[idx] = 0
+            changed = True
+        else:
+            seen.add(cid)
+    if changed:
+        set_plant(main_operators=tuple(slots))
 
 
 def operator_ids() -> list[int]:

@@ -800,3 +800,13 @@ reads = "Script/Modules/save_load/kernel_state.py 中的全部 import 与 from .
 used_for = "测试：Script/Modules/save_load/kernel_state.py 不导入 Script.Modules.gameplay_resolution.working 及其成员"
 when = "test"
 capture = "suite"
+
+[[reader]]
+id = "R102"
+file = "tests/static/test_backend_ui_boundary_guard.py"
+symbol = "save_load_static_check_imports"
+mechanism = "ast"
+reads = "Script/Modules/save_load 下全部 .py 文件与 Script/Core/save_handle.py 中的全部 import 与 from ... import 语句（经 sources.import_tree）"
+used_for = "测试：读档与复位模块不导入 Script.Test 及其子模块"
+when = "test"
+capture = "suite"

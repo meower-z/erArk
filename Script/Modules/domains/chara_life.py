@@ -14,8 +14,9 @@ from typing import Any, cast
 
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.domains import chara_key
+from Script.Modules.domains import chara_key, identity
 from Script.Modules.domains.chara_key import CharaKey
+from Script.Modules.save_load import reset
 
 TIMES = ("borrow_time", "return_time")
 """ 借书历史的一条记录里存游戏时间的项 """
@@ -152,3 +153,12 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
     loaded_dict -- 存档缓存的属性表
     """
     chara_key.adopt(loaded_dict, KEYS)
+
+
+@reset.repair
+def repair_permanent_dormitory() -> None:
+    """读档时清空与当前宿舍相同的登记宿舍"""
+    for cid in identity.ids():
+        registered = permanent_dormitory(cid)
+        if registered != "" and registered == dormitory(cid):
+            permanent_dormitory.set(cid, "")
