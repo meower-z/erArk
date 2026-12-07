@@ -1,5 +1,6 @@
 """场景互动界面面板"""
 
+from collections.abc import Mapping
 from types import FunctionType
 from Script.UI.Moudle import draw, panel, view
 from Script.UI.Panel import (
@@ -27,7 +28,9 @@ from Script.Design import (
     handle_premise,
 )
 from Script.Config import game_config, normal_config
+from Script.Kernel import core
 from Script.Modules.domains import activity, modes
+from Script.Modules.gameplay_resolution import edits
 from Script.Modules.save_load import settings
 import logging
 import time
@@ -39,6 +42,45 @@ line_feed = draw.NormalDraw()
 """ 换行绘制对象 """
 line_feed.text = "\n"
 line_feed.width = 1
+_TARGET_SWITCH_ORIGINS: frozenset[str] = frozenset(
+    {"portrait target", "scene target"}
+)
+""" 仅切换玩家交互对象的 0 分钟 Edit 来源标识集合，重入主场景时不重复触发静态自检。 """
+_last_checked_instant: tuple[int, int] | None = None
+""" 主场景最近一次完成（或确认跳过）回合静态自检时的内核时刻 (clock, sub)。 """
+
+
+def _is_pure_target_switch_reentry() -> bool:
+    """
+    判断本次进入 InScenePanel.draw() 是否仅由切换交互对象的 0 分钟 Edit 重入引起。
+    参数:
+        无
+    返回:
+        bool: 仅执行了单步 portrait target / scene target 编辑且无打断与具名编辑时返回 True
+    功能:
+        通过比对内核时刻步进与玩家当前行动数据，区分纯切换目标重入与其他游戏行动/读档/切面板返回
+    """
+    if _last_checked_instant is None:
+        return False
+    clock, sub = core.instant()
+    last_clock, last_sub = _last_checked_instant
+    if clock != last_clock or sub != last_sub + 1:
+        return False
+    player = core.state().characters.get("0")
+    if player is None:
+        return False
+    act = player.action
+    if (
+        act.action_id != edits.EDIT
+        or act.duration != 0
+        or not isinstance(act.action_data, Mapping)
+    ):
+        return False
+    return (
+        act.action_data.get("origin") in _TARGET_SWITCH_ORIGINS
+        and not act.action_data.get("interrupts")
+        and "edit" not in act.action_data
+    )
 
 
 class InScenePanel:
@@ -55,6 +97,7 @@ class InScenePanel:
 
     def draw(self) -> None:
         """绘制对象"""
+        global _last_checked_instant
         title_draw = draw.TitleLineDraw(_("场景"), self.width)
         # 场景角色数据
         character_handle_panel = panel.PageHandlePanel(
@@ -67,8 +110,15 @@ class InScenePanel:
             False,
             999,
         )
+        # 仅由切换交互对象的 0 分钟 Edit 重入主场景时沿用上一次检查结论，跳过重复自检
+        if _is_pure_target_switch_reentry():
+            _last_checked_instant = core.instant()
+            need_check = False
+        else:
+            need_check = True
         while 1:
             if view.now_panel_id != constant.Panel.IN_SCENE:
+                _last_checked_instant = None
                 break
             io_init.begin_panel_frame()
             flow_handle.set_skip_pauses(False)
@@ -122,11 +172,14 @@ class InScenePanel:
 
             # 开始绘制主界面标题栏
             ask_list = []
+            # 记录当前帧纯 UI 交互按钮的返回值（切换目标、折叠栏、翻页、指令分类过滤）
+            ui_only_orders: set[str] = set()
             if len(character_list):
                 meet_draw.draw()
                 character_handle_panel.update()
                 character_handle_panel.draw()
                 ask_list.extend(character_handle_panel.return_list)
+                ui_only_orders.update(character_handle_panel.return_list)
                 line_draw = draw.LineDraw("-.-", self.width)
                 line_draw.draw()
 
@@ -135,22 +188,27 @@ class InScenePanel:
                     0, _("收起状态栏"), _("展开状态栏")
                 )
                 ask_list.append(return_text)
+                ui_only_orders.add(return_text)
                 return_text = self.draw_show_and_hide_button(
                     1, _("收起服装栏"), _("展开服装栏")
                 )
                 ask_list.append(return_text)
+                ui_only_orders.add(return_text)
                 return_text = self.draw_show_and_hide_button(
                     2, _("收起身体栏"), _("展开身体栏")
                 )
                 ask_list.append(return_text)
+                ui_only_orders.add(return_text)
                 return_text = self.draw_show_and_hide_button(
                     4, _("收起图片栏"), _("展开图片栏")
                 )
                 ask_list.append(return_text)
+                ui_only_orders.add(return_text)
                 return_text = self.draw_show_and_hide_button(
                     5, _("收起详细污浊"), _("展开详细污浊")
                 )
                 ask_list.append(return_text)
+                ui_only_orders.add(return_text)
                 line_feed.draw()
                 line_draw = draw.LineDraw(".--", self.width)
                 line_draw.draw()
@@ -317,6 +375,7 @@ class InScenePanel:
                 )
                 character_image_list_draw.draw()
                 ask_list.extend(character_image_list_draw.return_list)
+                ui_only_orders.update(character_image_list_draw.return_list)
                 """
                 character_image_list=character_list
                 character_image_list.reverse()
@@ -334,10 +393,15 @@ class InScenePanel:
             instruct_panel = see_instruct_panel.SeeInstructPanel(self.width)
             instruct_panel.draw()
             ask_list.extend(instruct_panel.return_list)
+            ui_only_orders.update(
+                getattr(instruct_panel, "filter_return_list", ())
+            )
             logging.debug("————————")
             logging.debug(f"指令外，ask_list = {ask_list}")
-            # 游戏状态自检（系统设置14号，默认关闭）：等待输入前检查一次游戏状态，发现异常只提示不中断
-            if normal_config.system_setting.base_setting.get(14, 0):
+            # 游戏状态自检（系统设置14号，默认关闭）：仅在进入主场景或实际行动后检查一次，纯 UI 重绘跳过
+            if need_check and normal_config.system_setting.base_setting.get(
+                14, 0
+            ):
                 from Script.Test import Static_Check as static_check_system
 
                 if static_check_system.run_turn_check():
@@ -347,7 +411,15 @@ class InScenePanel:
                         ).format(static_check_system.LOG_PATH),
                         "warning",
                     )
-            flow_handle.askfor_all(ask_list)
+                _last_checked_instant = core.instant()
+                need_check = False
+            clock_before = core.state().clock
+            chosen_order = flow_handle.askfor_all(ask_list)
+            if (
+                chosen_order not in ui_only_orders
+                or core.state().clock != clock_before
+            ):
+                need_check = True
             mid_3_draw = time.time()
             logging.debug("————————")
             logging.debug(
