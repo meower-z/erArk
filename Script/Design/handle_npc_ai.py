@@ -5,6 +5,7 @@ import os
 import random
 from collections.abc import Iterator
 from types import FunctionType
+from typing import Any
 from Script.Core import (
     game_path_config,
     game_type,
@@ -13,7 +14,7 @@ from Script.Core import (
     get_text,
 )
 from Script.Design import attr_calculation, character_move, game_time
-from Script.Design import handle_premise, map_handle
+from Script.Design import handle_premise, map_handle, npc_ai_target_filter
 from Script.Config import game_config
 from Script.Modules.domains import abilities, action_info, activity, chara_life
 from Script.Modules.domains import entertainment, facility, flags, hypnosis
@@ -226,11 +227,6 @@ def choose_state_machine(character_id: int) -> int | None:
     Return arguments:
     int | None -- 状态机id；角色在H中、是木头人或没有可做的行动时为 None
     """
-    all_target_list = list(game_config.config_target.keys())
-    premise_data: dict[str, float] = {}
-    target_weight_data: dict[str, float] = {}
-    null_target_set: set[str] = set()
-
     # 体控催眠的木头人不赋予新活动，原地等着（睡眠、时停等6异常时例外）
     if hypnosis.of(character_id)[
         "blockhead"
@@ -247,180 +243,116 @@ def choose_state_machine(character_id: int) -> int | None:
         else:
             return None
 
+    premise_data: dict[str, float] = {}
+    target_weight_data: dict[str, float] = {}
+    null_target_set: set[str] = set()
+    searched_tiers: set[int] = set()
+    # 跨优先级分层共享属性与谓词缓存，同一决策内每个属性与谓词最多求值一次
+    snapshot = npc_ai_target_filter.TargetSnapshot(character_id, premise_data)
+    attr_cache: dict[str, Any] = {}
+    pred_cache: dict[str, bool] = {}
+
+    def _try_tier(
+        tier: int | None, *, get_first_only: bool = False
+    ) -> tuple[str, int]:
+        nonlocal premise_data
+        candidates = npc_ai_target_filter.match_target_tier(
+            tier,
+            snapshot,
+            attr_cache,
+            pred_cache,
+            searched_tiers,
+            null_target_set,
+        )
+        if not candidates:
+            if tier is not None:
+                searched_tiers.add(tier)
+            return "", 0
+        picked, __, hit, premise_data = search_target(
+            character_id,
+            candidates,
+            null_target_set,
+            premise_data,
+            target_weight_data,
+            get_first_only=get_first_only,
+        )
+        snapshot.premise_data = premise_data
+        if tier is not None:
+            searched_tiers.add(tier)
+        return picked, hit
+
+    def _try_auto(move_flag: bool, work_flag: bool) -> int:
+        nonlocal premise_data
+        sm, premise_data = npc_auto_work_or_entertainment(
+            character_id,
+            premise_data,
+            move_flag=move_flag,
+            work_flag=work_flag,
+        )
+        snapshot.premise_data = premise_data
+        return sm
+
     # 首先判定是否有高优先级的行动
-    type_0_target_list = game_config.config_target_type_index[0]
-    target, __, judge, new_premise_data = search_target(
-        character_id,
-        type_0_target_list,
-        null_target_set,
-        premise_data,
-        target_weight_data,
-    )
-    # 将行动列表加到null_target中，将新的前提数据加到premise_data中
-    null_target_set.update(type_0_target_list)
-    premise_data = new_premise_data
+    target, judge = _try_tier(0)
     # 然后判断需求，先判断需求链中的需求，再判断非链中的需求，最后判断是否需要进入需求链
     if judge == 0 and not handle_premise.handle_normal_1(character_id):
-        now_target_list = game_config.config_target_type_index[12]
-        target, __, judge, new_premise_data = search_target(
-            character_id,
-            now_target_list,
-            null_target_set,
-            premise_data,
-            target_weight_data,
-            get_first_only=True,
-        )
-        null_target_set.update(now_target_list)
-        premise_data = new_premise_data
+        target, judge = _try_tier(12, get_first_only=True)
     # 非链中的需求
     if judge == 0 and handle_premise.handle_unnormal_27(character_id):
-        now_target_list = game_config.config_target_type_index[13]
-        target, __, judge, new_premise_data = search_target(
-            character_id,
-            now_target_list,
-            null_target_set,
-            premise_data,
-            target_weight_data,
-            get_first_only=True,
-        )
-        null_target_set.update(now_target_list)
-        premise_data = new_premise_data
+        target, judge = _try_tier(13, get_first_only=True)
     # 进入需求链
     if judge == 0:
-        now_target_list = game_config.config_target_type_index[11]
-        target, __, judge, new_premise_data = search_target(
-            character_id,
-            now_target_list,
-            null_target_set,
-            premise_data,
-            target_weight_data,
-            get_first_only=True,
-        )
-        null_target_set.update(now_target_list)
-        premise_data = new_premise_data
+        target, judge = _try_tier(11, get_first_only=True)
     # 然后判断助理，先判断助理服务链，再判断非链中的助理服务，最后判断是否要进入助理服务链
     if judge == 0 and handle_premise.handle_is_assistant(character_id):
         # 是否正在助理服务链中
-        if (
-            judge == 0
-            and handle_premise.handle_assistant_salutation_of_ai_disable(
-                character_id
-            )
+        if handle_premise.handle_assistant_salutation_of_ai_disable(
+            character_id
         ):
-            now_target_list = game_config.config_target_type_index[42]
-            target, __, judge, new_premise_data = search_target(
-                character_id,
-                now_target_list,
-                null_target_set,
-                premise_data,
-                target_weight_data,
-            )
-            null_target_set.update(now_target_list)
-            premise_data = new_premise_data
+            target, judge = _try_tier(42)
         # 是否进行非链的助理服务
         if judge == 0:
-            now_target_list = game_config.config_target_type_index[43]
-            target, __, judge, new_premise_data = search_target(
-                character_id,
-                now_target_list,
-                null_target_set,
-                premise_data,
-                target_weight_data,
-            )
-            null_target_set.update(now_target_list)
-            premise_data = new_premise_data
+            target, judge = _try_tier(43)
         # 是否进入助理服务链
         if judge == 0:
-            now_target_list = game_config.config_target_type_index[41]
-            target, __, judge, new_premise_data = search_target(
-                character_id,
-                now_target_list,
-                null_target_set,
-                premise_data,
-                target_weight_data,
-            )
-            null_target_set.update(now_target_list)
-            premise_data = new_premise_data
+            target, judge = _try_tier(41)
     if judge == 0 and handle_premise.handle_have_work(character_id):
         # 当前工作数据
-        work_type_id = chara_life.work_type(character_id)
-        work_type_data = game_config.config_work_type[work_type_id]
+        work_type_data = game_config.config_work_type[
+            chara_life.work_type(character_id)
+        ]
         # 进行工作
-        if judge == 0:
-            # 判断是否存在自动ai工作流程
-            if work_type_data.auto_ai and (
-                handle_premise.common_place_judge_by_SceneName(
-                    character_id, work_type_data.place
-                )
-                or handle_premise.common_place_judge_by_SceneTag(
-                    character_id, work_type_data.place_tag
-                )
-            ):
-                state_machine_id, new_premise_data = (
-                    npc_auto_work_or_entertainment(
-                        character_id,
-                        premise_data,
-                        move_flag=False,
-                        work_flag=True,
-                    )
-                )
-                premise_data = new_premise_data
-                if state_machine_id:
-                    judge = state_machine_id
-            # 没有的话则正常寻找
-            else:
-                now_target_list = game_config.config_target_type_index[22]
-                target, __, judge, new_premise_data = search_target(
-                    character_id,
-                    now_target_list,
-                    null_target_set,
-                    premise_data,
-                    target_weight_data,
-                )
-                null_target_set.update(now_target_list)
-                premise_data = new_premise_data
+        if work_type_data.auto_ai and (
+            handle_premise.common_place_judge_by_SceneName(
+                character_id, work_type_data.place
+            )
+            or handle_premise.common_place_judge_by_SceneTag(
+                character_id, work_type_data.place_tag
+            )
+        ):
+            judge = _try_auto(False, True)
+        else:
+            target, judge = _try_tier(22)
         # 工作准备
         if judge == 0:
-            # 判断是否存在自动ai工作流程
             if work_type_data.auto_ai:
-                state_machine_id, new_premise_data = (
-                    npc_auto_work_or_entertainment(
-                        character_id,
-                        premise_data,
-                        move_flag=True,
-                        work_flag=True,
-                    )
-                )
-                premise_data = new_premise_data
-                if state_machine_id:
-                    judge = state_machine_id
-            # 没有的话则正常寻找
+                judge = _try_auto(True, True)
             else:
-                now_target_list = game_config.config_target_type_index[21]
-                target, __, judge, new_premise_data = search_target(
-                    character_id,
-                    now_target_list,
-                    null_target_set,
-                    premise_data,
-                    target_weight_data,
-                )
-                null_target_set.update(now_target_list)
-                premise_data = new_premise_data
+                target, judge = _try_tier(21)
     # 然后判断娱乐，需要在娱乐时间
-    if judge == 0 and handle_premise.handle_all_entertainment_time(
-        character_id
-    ):
-        # 当前娱乐数据
-        enter_time = game_time.judge_entertainment_time(character_id) - 1
-        entertainment_type_id = chara_life.entertainment_type(character_id)[
-            enter_time
-        ]
-        entertainment_type_data = game_config.config_entertainment[
-            entertainment_type_id
-        ]
-        # 进行娱乐
-        if judge == 0:
-            # 判断是否存在自动ai娱乐流程
+    if judge == 0:
+        ent_time_weight = handle_premise.handle_all_entertainment_time(
+            character_id
+        )
+        premise_data["all_entertainment_time"] = max(ent_time_weight, 0)
+        pred_cache["all_entertainment_time"] = bool(ent_time_weight > 0)
+        if ent_time_weight:
+            # 当前娱乐数据
+            enter_time = game_time.judge_entertainment_time(character_id) - 1
+            entertainment_type_data = game_config.config_entertainment[
+                chara_life.entertainment_type(character_id)[enter_time]
+            ]
+            # 进行娱乐
             if entertainment_type_data.auto_ai and (
                 handle_premise.common_place_judge_by_SceneName(
                     character_id, entertainment_type_data.place
@@ -429,78 +361,22 @@ def choose_state_machine(character_id: int) -> int | None:
                     character_id, entertainment_type_data.place_tag
                 )
             ):
-                state_machine_id, new_premise_data = (
-                    npc_auto_work_or_entertainment(
-                        character_id,
-                        premise_data,
-                        move_flag=False,
-                        work_flag=False,
-                    )
-                )
-                premise_data = new_premise_data
-                if state_machine_id:
-                    judge = state_machine_id
-            # 没有的话则正常寻找
+                judge = _try_auto(False, False)
             else:
-                now_target_list = game_config.config_target_type_index[32]
-                target, __, judge, new_premise_data = search_target(
-                    character_id,
-                    now_target_list,
-                    null_target_set,
-                    premise_data,
-                    target_weight_data,
-                )
-                null_target_set.update(now_target_list)
-                premise_data = new_premise_data
-        # 娱乐后处理
-        if judge == 0:
-            now_target_list = game_config.config_target_type_index[33]
-            target, __, judge, new_premise_data = search_target(
-                character_id,
-                now_target_list,
-                null_target_set,
-                premise_data,
-                target_weight_data,
-            )
-            null_target_set.update(now_target_list)
-            premise_data = new_premise_data
-        # 娱乐准备
-        if judge == 0:
-            # 判断是否存在自动ai娱乐流程
-            if entertainment_type_data.auto_ai:
-                state_machine_id, new_premise_data = (
-                    npc_auto_work_or_entertainment(
-                        character_id,
-                        premise_data,
-                        move_flag=True,
-                        work_flag=False,
-                    )
-                )
-                premise_data = new_premise_data
-                if state_machine_id:
-                    judge = state_machine_id
-            # 没有的话则正常寻找
-            else:
-                now_target_list = game_config.config_target_type_index[31]
-                target, __, judge, new_premise_data = search_target(
-                    character_id,
-                    now_target_list,
-                    null_target_set,
-                    premise_data,
-                    target_weight_data,
-                )
-                null_target_set.update(now_target_list)
-                premise_data = new_premise_data
+                target, judge = _try_tier(32)
+            # 娱乐后处理
+            if judge == 0:
+                target, judge = _try_tier(33)
+            # 娱乐准备
+            if judge == 0:
+                if entertainment_type_data.auto_ai:
+                    judge = _try_auto(True, False)
+                else:
+                    target, judge = _try_tier(31)
 
-    # 如果以上都没有，则遍历所有大类的目标行动
+    # 如果以上都没有，则经全目标 GateFilter 兜底筛选未检索大类的目标行动
     if judge == 0:
-        target, __, judge, new_premise_data = search_target(
-            character_id,
-            all_target_list,
-            null_target_set,
-            premise_data,
-            target_weight_data,
-        )
+        target, judge = _try_tier(None)
     if not judge:
         return None
     # judge 为 1 时选中的是目标，否则是ai自动补完的工作或娱乐行动的状态机
