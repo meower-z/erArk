@@ -5,6 +5,8 @@ members = [
     "erark_core",
     "erark_gate",
     "erark_expr",
+    "erark_calendar",
+    "erark_map",
     "erark_py",
 ]
 

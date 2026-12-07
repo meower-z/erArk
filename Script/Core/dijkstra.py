@@ -2,6 +2,10 @@
 
 import heapq
 
+from Script.Kernel._native import load_native
+
+_rust = load_native()
+
 
 class SortedPathData:
     """最短路径数据"""
@@ -18,23 +22,23 @@ class SortedPathData:
         """ 通往本节点的路径中各节点路程列表 """
 
 
-def dijkstra(
+def _dijkstra_py(
     graph: dict[str, dict[str, int]], start: str
 ) -> dict[str, SortedPathData]:
     """
-    使用Dijkstra算法指定节点到其他节点的最短路径
+    纯 Python 实现的 Dijkstra 最短路径算法，用于原生扩展不可用或非常规权重回退
     Keyword arguments:
     graph -- 加权图 {节点id:{可以通往的节点id:路程}}
     start -- 路径起点
     Return arguments:
-    Dict[str, SortedPathData] -- 从起点到各个节点的最短路径数据
+    dict[str, SortedPathData] -- 从起点到各个节点的最短路径数据
     """
     distances: dict[str, float] = {
         vertex: float("infinity") for vertex in graph
     }
     previous_nodes: dict[str, str | None] = {vertex: None for vertex in graph}
     distances[start] = 0
-    priority_queue = [(0, start)]
+    priority_queue: list[tuple[float, str]] = [(0, start)]
     while priority_queue:
         current_distance, current_vertex = heapq.heappop(priority_queue)
         if current_distance > distances[current_vertex]:
@@ -55,6 +59,36 @@ def dijkstra(
         )
         paths_data[vertex] = path_data
     return paths_data
+
+
+def dijkstra(
+    graph: dict[str, dict[str, int]], start: str
+) -> dict[str, SortedPathData]:
+    """
+    使用Dijkstra算法指定节点到其他节点的最短路径
+    Keyword arguments:
+    graph -- 加权图 {节点id:{可以通往的节点id:路程}}
+    start -- 路径起点
+    Return arguments:
+    Dict[str, SortedPathData] -- 从起点到各个节点的最短路径数据
+    """
+    if _rust is not None and type(graph) is dict and type(start) is str:
+        try:
+            rows = _rust.dijkstra_shortest_paths(graph, start)
+        except (TypeError, ValueError, OverflowError):
+            return _dijkstra_py(graph, start)
+        paths_data: dict[str, SortedPathData] = {}
+        for node_id, distance, path, path_times in rows:
+            path_data = SortedPathData()
+            path_data.node_id = node_id
+            path_data.distance = (
+                float("infinity") if distance is None else distance
+            )
+            path_data.path = path
+            path_data.path_times = path_times
+            paths_data[node_id] = path_data
+        return paths_data
+    return _dijkstra_py(graph, start)
 
 
 def get_path_and_times(
