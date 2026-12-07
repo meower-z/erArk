@@ -62,6 +62,7 @@ class UiStateOutsideSaveTest(FastTestCase):
         view.pregnancy_panel_filter_type = 3
         normal_config.system_setting.instruct_type_filter[2] = False
         normal_config.system_setting.scene_panel_show[0] = False
+        normal_config.system_setting.all_npc_position_panel_move_type = 2
         save_handle.establish_save(SECOND)
         self.assertTrue(saved_state(FIRST) == saved_state(SECOND))
 
@@ -72,6 +73,7 @@ class UiStateOutsideSaveTest(FastTestCase):
         view.makefood_sort_type = 2
         normal_config.system_setting.instruct_type_filter[2] = False
         normal_config.system_setting.makefood_make_count[0] = 4
+        normal_config.system_setting.all_npc_position_panel_move_type = 2
         save_handle.input_load_save(FIRST)
         setting = normal_config.system_setting
         self.assertEqual(
@@ -80,8 +82,9 @@ class UiStateOutsideSaveTest(FastTestCase):
                 view.makefood_sort_type,
                 setting.instruct_type_filter[2],
                 setting.makefood_make_count[0],
+                setting.all_npc_position_panel_move_type,
             ),
-            (constant.Panel.IN_SCENE, 2, False, 4),
+            (constant.Panel.IN_SCENE, 2, False, 4, 2),
         )
 
     def test_older_build_save(self) -> None:
@@ -96,6 +99,8 @@ class UiStateOutsideSaveTest(FastTestCase):
             now_panel_id=constant.Panel.SEE_MAP,
             instruct_type_filter={0: True, 1: False},
             scene_panel_show=[False, True, True, True, True],
+            all_npc_position_panel_move_type=2,
+            all_npc_position_panel_select_type=4,
             is_collection=True,
             rhodes_island=legacy_save.old(
                 "Rhodes_Island",
@@ -110,6 +115,7 @@ class UiStateOutsideSaveTest(FastTestCase):
         ):
             legacy_save.to_legacy(FIRST, older)
         view.makefood_sort_type = 1
+        view.all_npc_position_panel_select_type = 1
         self.assertFalse(os.path.exists(settings.path))
         save_handle.input_load_save(FIRST)
         setting = normal_config.system_setting
@@ -118,9 +124,11 @@ class UiStateOutsideSaveTest(FastTestCase):
                 setting.instruct_type_filter[1],
                 setting.scene_panel_show[0],
                 setting.makefood_make_count[0],
+                setting.all_npc_position_panel_move_type,
                 view.makefood_sort_type,
+                view.all_npc_position_panel_select_type,
             ),
-            (False, False, 5, 1),
+            (False, False, 5, 2, 1, 1),
         )
 
 

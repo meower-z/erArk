@@ -8,6 +8,7 @@ from Script.Config import game_config, normal_config
 from Script.Modules.domains import activity, chara_profile, roster, visitor
 from Script.Modules.domains import identity, modes
 from Script.Modules.gameplay_resolution import follow_service
+from Script.Modules.save_load import settings
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -17,6 +18,13 @@ line_feed.text = "\n"
 line_feed.width = 1
 window_width: int = normal_config.config_normal.text_width
 """ 窗体宽度 """
+
+
+def _saved_move_type() -> int:
+    """从全局设置读取当前模式允许的召集/移动方式，非法值或非 debug 下的 3 回退为 0"""
+    raw = normal_config.system_setting.all_npc_position_panel_move_type
+    valid = (0, 1, 2, 3) if modes.debug() else (0, 1, 2)
+    return raw if type(raw) is int and raw in valid else 0
 
 
 class All_Npc_Position_Panel:
@@ -69,9 +77,8 @@ class All_Npc_Position_Panel:
             _("debug用对方智能跟随"),
         ]
         self.break_flag = False
-        # 读取缓存中的筛选与移动类型
         self.select_type = view.all_npc_position_panel_select_type
-        self.move_type = view.all_npc_position_panel_move_type
+        self.move_type = _saved_move_type()
         while 1:
             title_draw.draw()
             py_cmd.clr_cmd()
@@ -92,7 +99,6 @@ class All_Npc_Position_Panel:
             info_text = _("选择人员筛选方式：")
             info_draw = draw.NormalDraw()
             info_draw.text = info_text
-            # info_draw.width = self.width
             info_draw.draw()
             for select_type_id in range(len(select_type_list)):
                 # 每五个换行
@@ -100,7 +106,6 @@ class All_Npc_Position_Panel:
                     line_feed.draw()
                     empty_draw = draw.NormalDraw()
                     empty_draw.text = "  " * len(info_text)
-                    # empty_draw.width = self.width
                     empty_draw.draw()
                 # 已选中的为高亮显示
                 if select_type_id == self.select_type:
@@ -112,7 +117,6 @@ class All_Npc_Position_Panel:
                     now_draw = draw.NormalDraw()
                     now_draw.text = select_type_text
                     now_draw.style = "gold_enrod"
-                    # now_draw.width = self.width / 3
                     now_draw.draw()
                 # 未选中的为按钮
                 else:
@@ -133,7 +137,6 @@ class All_Npc_Position_Panel:
             info_text = _("选择召集/移动方式：")
             info_draw = draw.NormalDraw()
             info_draw.text = info_text
-            # info_draw.width = self.width
             info_draw.draw()
             for move_type_id in range(len(move_type_list)):
                 # 仅在debug模式下显示debug用对方智能跟随
@@ -145,7 +148,6 @@ class All_Npc_Position_Panel:
                     now_draw = draw.NormalDraw()
                     now_draw.text = move_type_text
                     now_draw.style = "gold_enrod"
-                    # now_draw.width = self.width / 3
                     now_draw.draw()
                 else:
                     draw_text = f"  {move_type_text}  "
@@ -241,7 +243,8 @@ class All_Npc_Position_Panel:
     def move_type_change(self, new_type: int) -> None:
         """移动类型切换"""
         self.move_type = new_type
-        view.all_npc_position_panel_move_type = new_type
+        normal_config.system_setting.all_npc_position_panel_move_type = new_type
+        settings.save()
 
     def select_type_change(self, new_type: int) -> None:
         """筛选类型切换"""
@@ -385,7 +388,6 @@ class MoveSonPanel:
                 now_draw.text = character_data.name + _(
                     "收到了博士的信息，开始智能跟随\n"
                 )
-            # now_draw.width = 1
             now_draw.draw()
         # 博士前往干员位置的情况：寻路的各段在玩家下一次选行动时接着走，她走开了就跟过去，到达时她是交互对象
         elif activity.position(character_id) != activity.position(0):

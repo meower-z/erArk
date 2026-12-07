@@ -34,8 +34,6 @@ npc_image_index: int = 0
 """ 当前绘制人物列表的开始值 """
 all_npc_position_panel_select_type: int = 0
 """ 所有npc位置面板筛选类型 """
-all_npc_position_panel_move_type: int = 0
-""" 所有npc位置面板移动类型 """
 pregnancy_panel_sort_type: int = 0
 """ 怀孕总览面板排序类型（0按阶段降序，1按阶段升序） """
 pregnancy_panel_filter_type: int = 0
