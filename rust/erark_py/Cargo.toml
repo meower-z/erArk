@@ -1,0 +1,14 @@
+[package]
+name = "erark_py"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "_erark_rust"
+crate-type = ["cdylib"]
+test = false
+
+[dependencies]
+erark_core = { path = "../erark_core" }
+num-bigint = "0.4"
+pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }

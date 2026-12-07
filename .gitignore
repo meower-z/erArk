@@ -75,3 +75,9 @@ data/po/zh_CN/
 settings.json
 plugins.json
 config.local.ini
+
+# Rust 构建产物
+rust/target/
+Script/Kernel/_erark_rust*.so
+Script/Kernel/_erark_rust*.pyd
+Script/Kernel/_erark_rust*.dll

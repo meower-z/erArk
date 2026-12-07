@@ -1,0 +1,76 @@
+"""
+内核 Rust 原生扩展加载器
+=======================
+统一加载 Script.Kernel._erark_rust 原生扩展，并在设置环境变量
+ERARK_REQUIRE_RUST=1 时强制要求扩展可用。
+"""
+
+import importlib
+import os
+from types import ModuleType
+
+REQUIRE_RUST_ENV = "ERARK_REQUIRE_RUST"
+""" 强制要求加载 Rust 原生扩展的环境变量名 """
+_EXTENSION_MODULE = "Script.Kernel._erark_rust"
+""" 原生扩展模块的完整导入路径 """
+_TRUTHY_VALUES = frozenset(("1", "true", "yes", "on"))
+""" 视为启用强制模式的环境变量取值集合 """
+
+
+def _require_rust_enabled() -> bool:
+    """
+    判断环境变量 ERARK_REQUIRE_RUST 是否处于强制开启状态。
+    Keyword arguments:
+    无
+    Return arguments:
+    bool -- 强制要求原生扩展时返回 True
+    """
+    raw = os.environ.get(REQUIRE_RUST_ENV, "").strip().lower()
+    return raw in _TRUTHY_VALUES
+
+
+def load_native() -> ModuleType | None:
+    """
+    尝试加载 Rust 原生扩展模块；缺失时按 ERARK_REQUIRE_RUST 决定抛错或返回 None。
+    Keyword arguments:
+    无
+    Return arguments:
+    ModuleType | None -- 加载成功返回模块对象，未强制且缺失时返回 None
+    """
+    try:
+        return importlib.import_module(_EXTENSION_MODULE)
+    except ImportError as exc:
+        if _require_rust_enabled():
+            raise ImportError(
+                f"{_EXTENSION_MODULE} is required when {REQUIRE_RUST_ENV}=1; "
+                "run `python tools/build_rust.py` to build it"
+            ) from exc
+        return None
+
+
+def has_native() -> bool:
+    """
+    检查 Rust 原生扩展是否可成功加载。
+    Keyword arguments:
+    无
+    Return arguments:
+    bool -- 可加载时为 True，否则为 False
+    """
+    return load_native() is not None
+
+
+def require_native() -> ModuleType:
+    """
+    要求并返回已加载的 Rust 原生扩展模块，不可用时抛出 ImportError。
+    Keyword arguments:
+    无
+    Return arguments:
+    ModuleType -- 已加载的原生扩展模块
+    """
+    mod = load_native()
+    if mod is None:
+        raise ImportError(
+            f"{_EXTENSION_MODULE} is not built; "
+            "run `python tools/build_rust.py` to build it"
+        )
+    return mod
