@@ -10,9 +10,7 @@
 
 from typing import Any
 
-from immutables import Map
-
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from tests.fast.kernel_toys import KernelTestCase, Toy, flag, game
 
 
@@ -40,7 +38,7 @@ class RosterTest(KernelTestCase):
         core.step()
         added = core.state().characters["c"]
         self.assertEqual(dict(added.data), {"from": "a"})
-        self.assertIsInstance(added.data, Map)
+        self.assertTrue(kernel_state.is_persistent_map(added.data))
         core.step()
         self.assertEqual(picked, [("c", 30)])
         self.assertEqual(core.state().characters["c"].action.start, 30)

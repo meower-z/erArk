@@ -11,8 +11,6 @@ import os
 from collections.abc import Collection, Mapping
 from typing import Any, cast
 
-from immutables import Map
-
 from Script.Core import constant
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import activity, roster
@@ -370,7 +368,7 @@ def _maintain_by_room(
     if not touched:
         return after
     raw = after.index.get(BY_ROOM)
-    if type(raw) is not Map:
+    if not kernel_state.is_persistent_map(raw):
         return core.with_index(after, BY_ROOM, _build_by_room(after))
     current = cast(_RoomMap, raw)
     room_occ = _apply_room_delta(

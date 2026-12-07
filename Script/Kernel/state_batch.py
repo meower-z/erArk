@@ -7,7 +7,7 @@
 
 from collections.abc import Mapping
 
-from immutables import Map, MapMutation
+from immutables import MapMutation
 
 from Script.Kernel.state import (
     JSON,
@@ -23,6 +23,7 @@ from Script.Kernel.state import (
     apply_map_updates,
     frozen,
     frozen_data,
+    is_persistent_map,
 )
 
 
@@ -102,7 +103,7 @@ class StateBatch:
         if not updates:
             return fixed_key, False, False, ()
         current = self.value(who, fixed_key)
-        was_map = type(current) is Map
+        was_map = is_persistent_map(current)
         updated_map, subkeys, changed = apply_map_updates(current, updates)
         if not changed:
             return fixed_key, False, was_map, ()

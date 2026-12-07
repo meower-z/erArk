@@ -136,7 +136,9 @@ class FridgeJsonOpsTest(KernelTestCase):
                 decoded = _round_trip(saved)
                 self.assertEqual(decoded.characters["0"].action, act)
                 self.assertEqual(decoded, saved)
-                self.assertIsInstance(act.action_data, Map)
+                self.assertTrue(
+                    kernel_state_mod.is_persistent_map(act.action_data)
+                )
                 self.assertEqual(fridge.table(fridge.MILK, decoded), want_milk)
                 self.assertEqual(
                     fridge.table(fridge.URINE, decoded), want_urine
@@ -145,10 +147,11 @@ class FridgeJsonOpsTest(KernelTestCase):
                     Mapping[str, core.JSON],
                     core.value(saved, None, fridge.KEY),
                 )
-                self.assertIs(type(raw), Map)
+                pm_cls = kernel_state_mod.PersistentMap
+                self.assertIs(type(raw), pm_cls)
                 self.assertEqual(
                     (type(raw[fridge.MILK]), type(raw[fridge.URINE])),
-                    (Map, Map),
+                    (pm_cls, pm_cls),
                 )
 
                 decoded_data = cast(
@@ -230,10 +233,11 @@ class FridgeJsonOpsTest(KernelTestCase):
             with self.subTest(fast_path=name):
                 self.assertIs(kernel_state_mod.frozen(table), table)
 
+        pm_cls = kernel_state_mod.PersistentMap
         unverified_valid = Map({fridge.MILK: Map({"1": 10})})
         checked = kernel_state_mod.frozen(unverified_valid)
-        self.assertIs(type(checked), Map)
-        assert isinstance(checked, Map)
+        self.assertIs(type(checked), pm_cls)
+        assert kernel_state_mod.is_persistent_map(checked)
         self.assertTrue(kernel_state_mod._is_verified_map(checked))
         self.assertTrue(kernel_state_mod._is_verified_map(checked[fridge.MILK]))
         with self.assertRaises(TypeError):
@@ -244,8 +248,8 @@ class FridgeJsonOpsTest(KernelTestCase):
         nested = kernel_state_mod.frozen(
             {fridge.MILK: {"1": 10}, fridge.URINE: {"2": 5}}
         )
-        self.assertIs(type(nested), Map)
-        assert isinstance(nested, Map)
-        self.assertIs(type(nested[fridge.MILK]), Map)
-        self.assertIs(type(nested[fridge.URINE]), Map)
+        self.assertIs(type(nested), pm_cls)
+        assert kernel_state_mod.is_persistent_map(nested)
+        self.assertIs(type(nested[fridge.MILK]), pm_cls)
+        self.assertIs(type(nested[fridge.URINE]), pm_cls)
         self.assertTrue(kernel_state_mod._is_verified_map(nested[fridge.URINE]))

@@ -81,21 +81,21 @@ class KernelStateFreezeTest(KernelTestCase):
         nested: Any = Map({"a": inner_dict, "b": Map({"c": [3, 4]})})
         after = core.with_value(state, "0", "nested", nested)
         stored = core.value(after, "0", "nested")
-        assert isinstance(stored, Map)
-        self.assertIsInstance(stored["a"], Map)
+        assert kernel_state.is_persistent_map(stored)
+        self.assertTrue(kernel_state.is_persistent_map(stored["a"]))
         self.assertEqual(stored["a"]["items"], (1, 2))
-        self.assertIsInstance(stored["b"], Map)
+        self.assertTrue(kernel_state.is_persistent_map(stored["b"]))
         self.assertEqual(stored["b"]["c"], (3, 4))
         inner_dict["items"].append(99)
         self.assertEqual(stored["a"]["items"], (1, 2))
         raw_stored: Any = stored
-        untrusted_key_ext: Any = raw_stored.set(1, "oops")
         with self.assertRaises(TypeError):
+            untrusted_key_ext: Any = raw_stored.set(1, "oops")
             core.with_value(after, "0", "nested", untrusted_key_ext)
         untrusted_val_ext: Any = raw_stored.set("fresh", [5, 6])
         after_ext = core.with_value(after, "0", "nested", untrusted_val_ext)
         stored_ext = core.value(after_ext, "0", "nested")
-        assert isinstance(stored_ext, Map)
+        assert kernel_state.is_persistent_map(stored_ext)
         self.assertEqual(stored_ext["fresh"], (5, 6))
         self.assertIs(stored_ext["b"], stored["b"])
 
@@ -170,7 +170,7 @@ class KernelStateFreezeTest(KernelTestCase):
             },
         )
         payload = core.value(after, "0", "enum_payload")
-        assert isinstance(payload, Map)
+        assert kernel_state.is_persistent_map(payload)
         self.assertEqual(payload["mode"], _DemoStrEnum.TAG)
         self.assertEqual(payload["level"], _DemoIntEnum.LEVEL)
         self.assertEqual(payload["tag"], 1)
@@ -180,7 +180,7 @@ class KernelStateFreezeTest(KernelTestCase):
         enum_map_in: Any = Map({_DemoStrEnum.TAG: _DemoIntEnum.LEVEL})
         after_map = core.with_value(state, "0", "enum_map", enum_map_in)
         stored_map = core.value(after_map, "0", "enum_map")
-        assert isinstance(stored_map, Map)
+        assert kernel_state.is_persistent_map(stored_map)
         self.assertTrue(all(type(k) is str for k in stored_map))
         self.assertIs(type(stored_map["tag"]), int)
         act = core.Action(
@@ -191,7 +191,7 @@ class KernelStateFreezeTest(KernelTestCase):
             1,
         )
         frozen_act = kernel_state.frozen_action(act)
-        assert isinstance(frozen_act.action_data, Map)
+        assert kernel_state.is_persistent_map(frozen_act.action_data)
         self.assertEqual(frozen_act.action_data["mode"], _DemoStrEnum.TAG)
         self.assertEqual(frozen_act.action_data["rank"], _DemoIntEnum.LEVEL)
         self.assertIs(type(frozen_act.action_data["mode"]), str)
@@ -262,7 +262,7 @@ class KernelStateFreezeTest(KernelTestCase):
                 after_atom = core.preview(state, buf_atom.effects())
             committed_atom = core.value(after_atom, "0", "test.freeze.mapping")
             for view in (buffered_atom, committed_atom):
-                assert isinstance(view, Map)
+                assert kernel_state.is_persistent_map(view)
                 self.assertEqual(view["tag"], 1)
                 self.assertEqual(view["plain"], "v")
                 self.assertTrue(all(type(k) is str for k in view))
@@ -281,14 +281,14 @@ class KernelStateFreezeTest(KernelTestCase):
                 after_nested, "0", "test.freeze.mapping"
             )
             for view in (buffered_nested, committed_nested):
-                assert isinstance(view, Map)
+                assert kernel_state.is_persistent_map(view)
                 self.assertTrue(all(type(k) is str for k in view))
                 items = view["tag"]
                 assert isinstance(items, tuple)
                 self.assertEqual(items, (1, 3))
                 self.assertIs(type(items[1]), int)
                 inner = view["inner"]
-                assert isinstance(inner, Map)
+                assert kernel_state.is_persistent_map(inner)
                 self.assertTrue(all(type(k) is str for k in inner))
                 self.assertEqual(inner["tag"], 3)
                 self.assertIs(type(inner["tag"]), int)
@@ -301,7 +301,7 @@ class KernelStateFreezeTest(KernelTestCase):
             committed_plain = core.value(
                 after_plain, "0", "test.freeze.mapping"
             )
-            assert isinstance(committed_plain, Map)
+            assert kernel_state.is_persistent_map(committed_plain)
             self.assertEqual(committed_plain["a"], 1)
             self.assertEqual(committed_plain["b"], "x")
             self.assertTrue(all(type(k) is str for k in committed_plain))

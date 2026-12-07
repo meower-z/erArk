@@ -38,7 +38,7 @@ def _sync_tag_index(
     if not touched:
         return after
     raw = after.data.get(idx_key)
-    if type(raw) is not Map:
+    if not kernel_state.is_persistent_map(raw):
         return core.with_value(
             after, None, idx_key, _index_by_tag(after, tag_key)
         )

@@ -178,6 +178,18 @@ impl PersistentMap {
         }
     }
 
+    pub fn from_trie(inner: HashTrieMapSync<Arc<str>, Value>) -> Self {
+        if inner.is_empty() {
+            Self::empty()
+        } else {
+            Self(Arc::new(inner))
+        }
+    }
+
+    pub fn as_trie(&self) -> &HashTrieMapSync<Arc<str>, Value> {
+        &self.0
+    }
+
     pub fn identity_id(&self) -> usize {
         Arc::as_ptr(&self.0) as usize
     }
@@ -235,6 +247,91 @@ impl PersistentMap {
     pub fn is_frac_object(&self) -> bool {
         self.len() == 1 && matches!(self.get(FRAC_TAG), Some(Value::Str(_)))
     }
+
+    /// Create a transient builder sharing unchanged trie nodes with `self`.
+    pub fn mutate(&self) -> PersistentMapMutation {
+        PersistentMapMutation {
+            base: self.clone(),
+            mut_trie: None,
+        }
+    }
+
+    /// Python-semantic equality (`1 == 1.0 == Fraction(1, 1) == True`, `NaN != NaN`).
+    pub fn py_eq(&self, other: &Self) -> bool {
+        if self.ptr_eq(other) {
+            return true;
+        }
+        if self.len() != other.len() {
+            return false;
+        }
+        self.iter()
+            .all(|(k, v)| other.get(k.as_ref()).is_some_and(|ov| v.py_eq(ov)))
+    }
+}
+
+/// Transient mutation builder for `PersistentMap`.
+///
+/// Unmodified builders return the exact `base` `Arc` on `finish()`.
+#[derive(Clone, Debug)]
+pub struct PersistentMapMutation {
+    base: PersistentMap,
+    mut_trie: Option<HashTrieMapSync<Arc<str>, Value>>,
+}
+
+impl PersistentMapMutation {
+    pub fn len(&self) -> usize {
+        match &self.mut_trie {
+            Some(m) => m.size(),
+            None => self.base.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match &self.mut_trie {
+            Some(m) => m.is_empty(),
+            None => self.base.is_empty(),
+        }
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        match &self.mut_trie {
+            Some(m) => m.contains_key(key),
+            None => self.base.contains_key(key),
+        }
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        match &self.mut_trie {
+            Some(m) => m.get(key),
+            None => self.base.get(key),
+        }
+    }
+
+    pub fn set(&mut self, key: impl Into<Arc<str>>, value: Value) {
+        let m = self
+            .mut_trie
+            .get_or_insert_with(|| self.base.as_trie().clone());
+        m.insert_mut(key.into(), value);
+    }
+
+    pub fn remove(&mut self, key: &str) -> Option<Value> {
+        if !self.contains_key(key) {
+            return None;
+        }
+        let m = self
+            .mut_trie
+            .get_or_insert_with(|| self.base.as_trie().clone());
+        let old = m.get(key).cloned();
+        m.remove_mut(key);
+        old
+    }
+
+    pub fn finish(self) -> PersistentMap {
+        match self.mut_trie {
+            None => self.base,
+            Some(m) => PersistentMap::from_trie(m),
+        }
+    }
 }
 
 impl Default for PersistentMap {
@@ -280,6 +377,140 @@ impl PartialEq for Value {
             (Self::Str(a), Self::Str(b)) => a == b,
             (Self::Seq(a), Self::Seq(b)) => Arc::ptr_eq(a, b) || a.as_ref() == b.as_ref(),
             (Self::Map(a), Self::Map(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// Decompose a finite non-zero `f64` into exact `(-1)^neg * odd_mantissa * 2^shift`.
+fn decompose_finite_nonzero_f64(f: f64) -> (bool, u64, i32) {
+    let bits = f.to_bits();
+    let neg = (bits >> 63) != 0;
+    let exp_bits = ((bits >> 52) & 0x7ff) as i32;
+    let frac_bits = bits & 0x000f_ffff_ffff_ffff;
+    let (mantissa, exp) = if exp_bits == 0 {
+        (frac_bits, -1074)
+    } else {
+        ((1u64 << 52) | frac_bits, exp_bits - 1075)
+    };
+    let tz = mantissa.trailing_zeros() as i32;
+    (neg, mantissa >> tz, exp + tz)
+}
+
+fn float_eq_int(f: f64, i: &IntVal) -> bool {
+    if !f.is_finite() {
+        return false;
+    }
+    if f == 0.0 {
+        return matches!(i, IntVal::Small(0));
+    }
+    let (neg, odd, shift) = decompose_finite_nonzero_f64(f);
+    if shift < 0 {
+        return false;
+    }
+    if shift < 64 {
+        let shifted = (odd as u128) << (shift as u32);
+        let signed = if neg {
+            -(shifted as i128)
+        } else {
+            shifted as i128
+        };
+        if let Ok(small) = i64::try_from(signed) {
+            return matches!(i, IntVal::Small(n) if *n == small);
+        }
+        return matches!(i, IntVal::Big(b) if *b == BigInt::from(signed));
+    }
+    let mut mag = BigInt::from(odd) << (shift as usize);
+    if neg {
+        mag = -mag;
+    }
+    matches!(i, IntVal::Big(b) if *b == mag)
+}
+
+fn rational_eq_int(r: &Rational, i: &IntVal) -> bool {
+    match (r, i) {
+        (Rational::Small(n, 1), IntVal::Small(iv)) => n == iv,
+        (Rational::Big(br), IntVal::Big(ib)) => br.is_integer() && br.numer() == ib,
+        _ => false,
+    }
+}
+
+fn float_eq_rational(f: f64, r: &Rational) -> bool {
+    if !f.is_finite() {
+        return false;
+    }
+    if f == 0.0 {
+        return r.is_zero();
+    }
+    let (neg, odd, shift) = decompose_finite_nonzero_f64(f);
+    if shift >= 0 {
+        if !r.is_integer() {
+            return false;
+        }
+        if shift < 64 {
+            let shifted = (odd as u128) << (shift as u32);
+            let signed = if neg {
+                -(shifted as i128)
+            } else {
+                shifted as i128
+            };
+            if let Ok(small) = i64::try_from(signed) {
+                return matches!(r, Rational::Small(n, 1) if *n == small);
+            }
+            return matches!(r, Rational::Big(br) if br.numer() == &BigInt::from(signed));
+        }
+        let mut mag = BigInt::from(odd) << (shift as usize);
+        if neg {
+            mag = -mag;
+        }
+        return matches!(r, Rational::Big(br) if br.numer() == &mag);
+    }
+    let den_pow = (-shift) as u32;
+    let signed_odd = if neg { -(odd as i64) } else { odd as i64 };
+    match r {
+        Rational::Small(n, d) => den_pow < 63 && *d == (1i64 << den_pow) && *n == signed_odd,
+        Rational::Big(br) => {
+            if den_pow < 63 {
+                return false;
+            }
+            let expected_den = BigInt::from(1u8) << (den_pow as usize);
+            let expected_num = BigInt::from(signed_odd);
+            br.denom() == &expected_den && br.numer() == &expected_num
+        }
+    }
+}
+
+impl Value {
+    /// Python-semantic equality (`1 == 1.0 == Fraction(1, 1) == True`, `NaN != NaN`, `-0.0 == 0.0`).
+    pub fn py_eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Null, Self::Null) => true,
+            (Self::Str(a), Self::Str(b)) => a == b,
+            (Self::Bool(a), Self::Bool(b)) => a == b,
+            (Self::Bool(b), Self::Int(i)) | (Self::Int(i), Self::Bool(b)) => {
+                matches!(i, IntVal::Small(n) if *n == i64::from(*b))
+            }
+            (Self::Bool(b), Self::Float(f)) | (Self::Float(f), Self::Bool(b)) => {
+                *f == if *b { 1.0 } else { 0.0 }
+            }
+            (Self::Bool(b), Self::Rational(r)) | (Self::Rational(r), Self::Bool(b)) => {
+                matches!(r, Rational::Small(n, 1) if *n == i64::from(*b))
+            }
+            (Self::Int(a), Self::Int(b)) => a == b,
+            (Self::Int(i), Self::Float(f)) | (Self::Float(f), Self::Int(i)) => float_eq_int(*f, i),
+            (Self::Int(i), Self::Rational(r)) | (Self::Rational(r), Self::Int(i)) => {
+                rational_eq_int(r, i)
+            }
+            (Self::Float(a), Self::Float(b)) => a == b,
+            (Self::Float(f), Self::Rational(r)) | (Self::Rational(r), Self::Float(f)) => {
+                float_eq_rational(*f, r)
+            }
+            (Self::Rational(a), Self::Rational(b)) => a == b,
+            (Self::Seq(a), Self::Seq(b)) => {
+                Arc::ptr_eq(a, b)
+                    || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.py_eq(y)))
+            }
+            (Self::Map(a), Self::Map(b)) => a.py_eq(b),
             _ => false,
         }
     }
@@ -585,5 +816,66 @@ mod tests {
         assert_ne!(Value::from(1i64), Value::Float(1.0));
         assert_ne!(Value::from(1i64), Value::Rational(Rational::one()));
         assert_ne!(Value::Float(1.0), Value::Rational(Rational::one()));
+    }
+
+    #[test]
+    fn py_eq_matches_python_semantics() {
+        let v_true = Value::Bool(true);
+        let v_false = Value::Bool(false);
+        let v_one = Value::from(1i64);
+        let v_zero = Value::from(0i64);
+        let v_f1 = Value::Float(1.0);
+        let v_f0 = Value::Float(0.0);
+        let v_neg0 = Value::Float(-0.0);
+        let v_r1 = Value::Rational(Rational::one());
+        let v_r0 = Value::Rational(Rational::zero());
+
+        assert!(v_true.py_eq(&v_one));
+        assert!(v_one.py_eq(&v_f1));
+        assert!(v_f1.py_eq(&v_r1));
+        assert!(v_true.py_eq(&v_r1));
+        assert!(v_true.py_eq(&v_f1));
+        assert!(v_false.py_eq(&v_zero));
+        assert!(v_zero.py_eq(&v_neg0));
+        assert!(v_f0.py_eq(&v_neg0));
+        assert!(v_neg0.py_eq(&v_r0));
+        assert!(v_false.py_eq(&v_r0));
+
+        assert!(!Value::Float(f64::NAN).py_eq(&Value::Float(f64::NAN)));
+        assert!(Value::Float(f64::INFINITY).py_eq(&Value::Float(f64::INFINITY)));
+        assert!(!Value::Float(f64::INFINITY).py_eq(&Value::from(1i64)));
+        assert!(!Value::Float(f64::INFINITY).py_eq(&Value::Rational(Rational::one())));
+
+        assert!(Value::Float(0.5).py_eq(&Value::Rational(Rational::new(1, 2).unwrap())));
+        assert!(Value::Float(-0.75).py_eq(&Value::Rational(Rational::new(-3, 4).unwrap())));
+        assert!(!Value::Float(1.0 / 3.0).py_eq(&Value::Rational(Rational::new(1, 3).unwrap())));
+
+        // Precision boundaries around 2^53 and i64::MAX / i64::MIN.
+        let pow53 = 1i64 << 53;
+        assert!(Value::from(pow53).py_eq(&Value::Float(pow53 as f64)));
+        assert!(!Value::from(pow53 + 1).py_eq(&Value::Float(pow53 as f64)));
+        assert!(Value::from(i64::MIN).py_eq(&Value::Float(i64::MIN as f64)));
+        assert!(!Value::from(i64::MAX).py_eq(&Value::Float(i64::MAX as f64)));
+        assert!(Value::from(BigInt::from(1u8) << 63).py_eq(&Value::Float(i64::MAX as f64)));
+        assert!(Value::from(BigInt::from(1u8) << 100).py_eq(&Value::Float(2.0f64.powi(100))));
+        assert!(
+            Value::Rational(Rational::from_bigint(BigInt::from(1u8) << 100))
+                .py_eq(&Value::Float(2.0f64.powi(100)))
+        );
+
+        // Subnormal f64 exact rational equality: 2^-1074.
+        let min_sub = f64::from_bits(1);
+        let sub_rat = Rational::from_big_parts(BigInt::from(1u8), BigInt::from(1u8) << 1074).unwrap();
+        assert!(Value::Float(min_sub).py_eq(&Value::Rational(sub_rat)));
+
+        // Recursive containers.
+        let m1 = PersistentMap::empty()
+            .insert("a", Value::from(1i64))
+            .insert("b", Value::from(vec![Value::Rational(Rational::new(1, 2).unwrap())]));
+        let m2 = PersistentMap::empty()
+            .insert("a", Value::Float(1.0))
+            .insert("b", Value::from(vec![Value::Float(0.5)]));
+        assert!(m1.py_eq(&m2));
+        assert_ne!(m1, m2);
     }
 }

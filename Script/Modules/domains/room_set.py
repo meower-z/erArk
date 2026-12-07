@@ -10,8 +10,6 @@ import weakref
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import Any, cast
 
-from immutables import Map
-
 from Script.Kernel import core, state as kernel_state
 
 type RoomSet = Mapping[str, int]
@@ -50,42 +48,44 @@ EMPTY_OCCUPANTS: Collection[int] = RoomOccupants(EMPTY_ROOM_SET)
 """ 空房间的零拷贝只读成员集合视图 """
 
 _SORTED_ROOM_CACHE: dict[
-    int, tuple[weakref.ref[Map[Any, Any]], tuple[int, ...]]
+    int, tuple[weakref.ref[Mapping[Any, Any]], tuple[int, ...]]
 ] = {}
-""" 不可变单房间 Map 到升序角色 id 元组的弱引用惰性缓存，仅在请求有序视图时按需填充 """
+""" 不可变单房间持久化映射至升序角色 id 元组的弱引用惰性缓存，仅在请求有序视图时按需填充 """
 
 
-def _drop_sorted_room(ref: weakref.ref[Map[Any, Any]]) -> None:
+def _drop_sorted_room(ref: weakref.ref[Mapping[Any, Any]]) -> None:
     if isinstance(ref, _SortedRoomRef):
         entry = _SORTED_ROOM_CACHE.get(ref.ident)
         if entry is not None and entry[0] is ref:
             _SORTED_ROOM_CACHE.pop(ref.ident, None)
 
 
-class _SortedRoomRef(weakref.ref[Map[Any, Any]]):
-    """带对象标识的单房间持久化 Map 弱引用，避免回收回调分配闭包"""
+class _SortedRoomRef(weakref.ref[Mapping[Any, Any]]):
+    """带对象标识的单房间持久化映射弱引用，避免回收回调分配闭包"""
 
     __slots__ = ("ident",)
     ident: int
 
-    def __new__(cls, mapping: Map[Any, Any], ident: int) -> "_SortedRoomRef":
+    def __new__(
+        cls, mapping: Mapping[Any, Any], ident: int
+    ) -> "_SortedRoomRef":
         ref = super().__new__(cls, mapping, _drop_sorted_room)
         ref.ident = ident
         return ref
 
 
 def sorted_room_set(room_set: RoomSet) -> tuple[int, ...]:
-    """返回单房间成员的确定性升序元组，对不可变持久化 Map 以弱引用惰性缓存结果"""
+    """返回单房间成员的确定性升序元组，对不可变持久化映射以弱引用惰性缓存结果"""
     if not room_set:
         return ()
-    if type(room_set) is Map:
+    if kernel_state.is_persistent_map(room_set):
         ident = id(room_set)
         entry = _SORTED_ROOM_CACHE.get(ident)
         if entry is not None and entry[0]() is room_set:
             return entry[1]
         ordered = tuple(sorted(room_set.values()))
         _SORTED_ROOM_CACHE[ident] = (
-            _SortedRoomRef(cast(Map[Any, Any], room_set), ident),
+            _SortedRoomRef(room_set, ident),
             ordered,
         )
         return ordered

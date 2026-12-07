@@ -13,11 +13,13 @@ from immutables import Map
 
 from Script.Kernel.state import (
     JSON,
+    PERSISTENT_MAP_TYPES,
     Action,
     Character,
     Characters,
     GameState,
     StateData,
+    is_persistent_map,
 )
 
 type Slot = tuple[str, ...]
@@ -96,7 +98,7 @@ class _TrackedSubMap(Mapping[str, JSON]):
         if isinstance(other, _TrackedSubMap):
             other._reads.add((other._coarse_tag, other._key))
             return self._raw == other._raw
-        if isinstance(other, Map):
+        if isinstance(other, PERSISTENT_MAP_TYPES):
             return self._raw == other
         return NotImplemented
 
@@ -143,11 +145,11 @@ class _TrackedGlobalMap(Mapping[str, JSON]):
         if val is _MISSING:
             self._reads.add((self._coarse_tag, fixed))
             raise KeyError(key)
-        if type(val) is Map:
+        if is_persistent_map(val):
             self._reads.add((self._present_tag, fixed))
             return _TrackedSubMap(
                 fixed,
-                cast(StateData, val),
+                val,
                 self._reads,
                 self._coarse_tag,
                 self._sub_tag,
@@ -163,11 +165,11 @@ class _TrackedGlobalMap(Mapping[str, JSON]):
         if val is _MISSING:
             self._reads.add((self._coarse_tag, fixed))
             return default
-        if type(val) is Map:
+        if is_persistent_map(val):
             self._reads.add((self._present_tag, fixed))
             return _TrackedSubMap(
                 fixed,
-                cast(StateData, val),
+                val,
                 self._reads,
                 self._coarse_tag,
                 self._sub_tag,
@@ -185,7 +187,7 @@ class _TrackedGlobalMap(Mapping[str, JSON]):
             return False
         self._reads.add(
             (self._present_tag, fixed)
-            if type(val) is Map
+            if is_persistent_map(val)
             else (self._coarse_tag, fixed)
         )
         return True
@@ -438,7 +440,9 @@ def unwrap_value(val: object) -> object:
         if cls is list:
             return out
         return tuple(out) if cls is tuple else frozenset(out)
-    if isinstance(val, dict | Map) and cls in (dict, Map):
+    if is_persistent_map(val):
+        if cls is not Map:
+            return val
         pairs: list[tuple[object, object]] = []
         changed = False
         for k, v in val.items():
@@ -447,7 +451,15 @@ def unwrap_value(val: object) -> object:
             if uk is not k or uv is not v:
                 changed = True
             pairs.append((uk, uv))
-        if not changed:
-            return val
-        return dict(pairs) if cls is dict else Map(pairs)
+        return val if not changed else Map(pairs)
+    if cls is dict and isinstance(val, dict):
+        pairs = []
+        changed = False
+        for k, v in val.items():
+            uk = unwrap_value(k)
+            uv = unwrap_value(v)
+            if uk is not k or uv is not v:
+                changed = True
+            pairs.append((uk, uv))
+        return val if not changed else dict(pairs)
     return val

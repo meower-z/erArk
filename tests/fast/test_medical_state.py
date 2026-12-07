@@ -21,7 +21,6 @@ from typing import cast
 from unittest import mock
 
 from Script.Design import game_time
-from immutables import Map
 
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import medical, medical_patient
@@ -208,7 +207,7 @@ class MedicalStateTest(FastTestCase):
         inner = kernel_state.frozen_data({"a": 1})
         game = core.with_value(core.state(), None, medical.WARD, {"1": inner})
         stored = game.data[medical.WARD]
-        assert isinstance(stored, Map)
+        assert kernel_state.is_persistent_map(stored)
         self.assertIs(stored["1"], inner)
 
     def test_old_island_moves_into_state(self) -> None:

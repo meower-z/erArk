@@ -10,7 +10,9 @@
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Any
 
+from Script.Kernel._native import load_native
 from Script.Kernel.read_track import (
     Slot,
     _collect_writes,
@@ -21,10 +23,11 @@ from Script.Kernel.state import (
     GameState,
     _frozen_key,
     begin_data_only_scope,
+    diff_map_keys,
     end_data_only_scope,
 )
 
-_MISSING = object()
+_rust = load_native()
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,14 +85,20 @@ class CommitHookTable:
         self._by_char_key: dict[str, tuple[int, ...]] = {}
         self._by_global_key: dict[str, tuple[int, ...]] = {}
         self._by_roster: tuple[int, ...] = ()
+        self._router: Any = None if _rust is None else _rust.CommitRouter()
+        self._callbacks: list[CommitMaintainer] = []
         self._on_loaded_change = on_loaded_change
 
     def has_loaded(self) -> bool:
         """当前已载入模块中是否存在至少一个提交期维护钩子"""
+        if self._router is not None:
+            return bool(self._router.has_loaded())
         return bool(self._loaded)
 
     def is_loaded(self, module: str) -> bool:
         """模块名是否处于当前载入列表中"""
+        if self._router is not None:
+            return bool(self._router.is_loaded(module))
         return module in self._plugins
 
     def add(
@@ -106,6 +115,19 @@ class CommitHookTable:
         self._by_module.setdefault(module, []).append(
             _Registration(fn, ck, gk, watch_roster)
         )
+        if self._router is not None:
+            callback_id = len(self._callbacks)
+            self._callbacks.append(fn)
+            self._router.add_host(
+                module,
+                callback_id,
+                char_keys=ck,
+                global_keys=gk,
+                roster=watch_roster,
+            )
+            if self._router.is_loaded(module) and self._on_loaded_change:
+                self._on_loaded_change()
+            return fn
         if module in self._plugins:
             self._compile()
             if self._on_loaded_change is not None:
@@ -128,6 +150,9 @@ class CommitHookTable:
     def load(self, plugins: tuple[str, ...]) -> None:
         """按由内到外的模块名顺序重编稀疏监听索引，只收录已载入模块的维护钩子"""
         self._plugins = plugins
+        if self._router is not None:
+            self._router.load(plugins)
+            return
         self._compile()
 
     def _compile(self) -> None:
@@ -155,6 +180,15 @@ class CommitHookTable:
 
     def match(self, delta: CommitDelta) -> tuple[CommitMaintainer, ...]:
         """按本轮变更摘要查稀疏索引，返回按载入与登记序去重后的命中维护函数"""
+        if self._router is not None:
+            if not self._router.has_loaded():
+                return ()
+            ids = self._router.match_delta(
+                delta.char_keys, delta.global_keys, delta.roster_touched
+            )
+            if not ids:
+                return ()
+            return tuple(self._callbacks[idx] for idx in ids)
         if not self._loaded:
             return ()
         matched: set[int] = set()
@@ -201,17 +235,10 @@ def build_delta(
                 before_c = before_chars.get(who)
                 if before_c is None or before_c.data is after_c.data:
                     continue
-                for key in set(before_c.data) | set(after_c.data):
-                    if before_c.data.get(key, _MISSING) is not after_c.data.get(
-                        key, _MISSING
-                    ):
-                        char_map.setdefault(key, set()).add(who)
+                for key in diff_map_keys(before_c.data, after_c.data):
+                    char_map.setdefault(key, set()).add(who)
         if before.data is not after.data:
-            for key in set(before.data) | set(after.data):
-                if before.data.get(key, _MISSING) is not after.data.get(
-                    key, _MISSING
-                ):
-                    global_set.add(key)
+            global_set.update(diff_map_keys(before.data, after.data))
     frozen_chars: Mapping[str, frozenset[str]] = MappingProxyType(
         {key: frozenset(whos) for key, whos in char_map.items()}
     )
@@ -277,3 +304,31 @@ def run_maintainers(
                 changed_slots.update(_collect_writes(hit[1]))
         current = nxt
     return current, needs_rebuild, trig_needs_rebuild
+
+
+def transition_snapshot(
+    table: CommitHookTable | None,
+    before: GameState,
+    after: GameState,
+    changed_slots: set[Slot],
+    roster_touched: set[str],
+    *,
+    needs_rebuild: bool = False,
+    trig_needs_rebuild: bool = False,
+    track_sched: bool = False,
+    track_writes: bool = False,
+) -> tuple[GameState, bool, bool]:
+    """统一快照提交入口：按改动槽与名册增量执行已载入派生维护钩子并同步写槽与调度标记"""
+    if table is None or not table.has_loaded():
+        return after, needs_rebuild, trig_needs_rebuild
+    return run_maintainers(
+        table,
+        before,
+        after,
+        changed_slots,
+        roster_touched,
+        needs_rebuild,
+        trig_needs_rebuild,
+        track_sched,
+        track_writes,
+    )

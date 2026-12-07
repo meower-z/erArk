@@ -113,7 +113,7 @@ class SaveCodecTest(FastTestCase):
         self.assertTrue(loaded == saved, "读回的状态与写下的相等")
         assert loaded is not None
         needs = loaded.characters["0"].data["body.needs"]
-        assert isinstance(needs, Map)
+        assert kernel_state_mod.is_persistent_map(needs)
         self.assertEqual(
             {k: type(v) for k, v in needs.items()},
             {"tired": Fraction, "urine": Fraction, "hunger": int},
@@ -168,8 +168,8 @@ class SaveCodecTest(FastTestCase):
         added = dict.fromkeys(upgrade.PICKLED_NEEDS.values(), 0)
         player = loaded.characters["0"].data["body.needs"]
         offstage = loaded.data["roster.offstage"]
-        assert isinstance(player, Map)
-        assert isinstance(offstage, Map)
+        assert kernel_state_mod.is_persistent_map(player)
+        assert kernel_state_mod.is_persistent_map(offstage)
         self.assertEqual(
             dict(player),
             {**added, "tired": BIG, "urine": Fraction(3, 1), "hunger": 12},
@@ -191,7 +191,7 @@ class SaveCodecTest(FastTestCase):
         self.assertEqual(loaded, saved)
         assert loaded is not None
         field = loaded.characters["0"].data["roster.offstage"]
-        self.assertIsInstance(field, Map)
+        self.assertTrue(kernel_state_mod.is_persistent_map(field))
         self.assertEqual(dict(field), {"note": "kept"})
 
     def test_register_derived_omits_strips_and_rebuilds_in_order(self) -> None:
@@ -272,20 +272,20 @@ class SaveCodecTest(FastTestCase):
         assert loaded is not None
 
         got_hashable = loaded.data["hashable"]
-        assert isinstance(got_hashable, Map)
+        assert kernel_state_mod.is_persistent_map(got_hashable)
         self.assertEqual(hash(got_hashable), hash(hashable))
         self.assertTrue(kernel_state_mod._is_verified_map(got_hashable))
         self.assertIs(kernel_state_mod.frozen(got_hashable), got_hashable)
         self.assertIs(kernel_state_mod.frozen_data(got_hashable), got_hashable)
 
         got_mixed = loaded.data["mixed"]
-        assert isinstance(got_mixed, Map)
+        assert kernel_state_mod.is_persistent_map(got_mixed)
         self.assertTrue(kernel_state_mod._is_verified_map(got_mixed))
         inner_map = got_mixed["z"]
-        assert isinstance(inner_map, Map)
+        assert kernel_state_mod.is_persistent_map(inner_map)
         self.assertTrue(kernel_state_mod._is_verified_map(inner_map))
         inner_child = inner_map["inner"]
-        assert isinstance(inner_child, Map)
+        assert kernel_state_mod.is_persistent_map(inner_child)
         self.assertTrue(kernel_state_mod._is_verified_map(inner_child))
         self.assertEqual(dict(inner_child), {"b": 2, "a": 1})
 
@@ -299,7 +299,9 @@ class SaveCodecTest(FastTestCase):
             dict(cast(Map[str, Any], got_mixed["m"])["$map"]),
             {"x": 1},
         )
-        self.assertIs(type(loaded.data["map_tag"]), Map)
+        self.assertIs(
+            type(loaded.data["map_tag"]), kernel_state_mod.PersistentMap
+        )
 
     def test_encode_omits_map_paths_and_derived_keys(self) -> None:
         """存档编码不再写出 map_paths，GameState.index 天然不落盘；解码将所有 JSON 对象统一还原为持久化 Map"""
@@ -321,7 +323,9 @@ class SaveCodecTest(FastTestCase):
             self.assertNotIn("map_paths", encoded)
             self.assertNotIn("plugin.map", encoded["data"])
             decoded = kernel_state.decode(encoded, tagged=True)
-        self.assertIs(type(decoded.data["plain"]), Map)
+        self.assertIs(
+            type(decoded.data["plain"]), kernel_state_mod.PersistentMap
+        )
         self.assertTrue(
             kernel_state_mod._is_verified_map(decoded.data["plain"])
         )
@@ -417,13 +421,14 @@ class SaveCodecTest(FastTestCase):
                 self.assertEqual(version, upgrade.CURRENT)
                 assert loaded is not None
                 cdata = loaded.characters["0"].data
+                pm_cls = kernel_state_mod.PersistentMap
                 for key in (*char_keys, "custom"):
-                    self.assertIs(type(cdata[key]), Map, key)
+                    self.assertIs(type(cdata[key]), pm_cls, key)
                 for key in (*global_keys, "unknown_global"):
-                    self.assertIs(type(loaded.data[key]), Map, key)
+                    self.assertIs(type(loaded.data[key]), pm_cls, key)
                 shelves = cast(Map[str, Any], loaded.data[economy.SHELVES])
-                self.assertIs(type(shelves["5"]), Map)
-                self.assertIs(type(shelves["5"]["10"]), Map)
+                self.assertIs(type(shelves["5"]), pm_cls)
+                self.assertIs(type(shelves["5"]["10"]), pm_cls)
                 got_fridge = cast(Map[str, Any], loaded.data[fridge.KEY])
                 self.assertEqual(
                     (
@@ -431,10 +436,10 @@ class SaveCodecTest(FastTestCase):
                         type(got_fridge[fridge.MILK]),
                         type(got_fridge[fridge.URINE]),
                     ),
-                    (Map, Map, Map),
+                    (pm_cls, pm_cls, pm_cls),
                 )
                 self.assertIs(
-                    type(loaded.characters["0"].action.action_data), Map
+                    type(loaded.characters["0"].action.action_data), pm_cls
                 )
 
     def test_v33_upgrade_preserves_food_bag_and_commission_order(self) -> None:

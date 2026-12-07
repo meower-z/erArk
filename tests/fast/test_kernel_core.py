@@ -20,7 +20,7 @@ from typing import Any
 from immutables import Map
 
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules.save_load import kernel_state
 from tests.fast.kernel_toys import KernelTestCase, Toy, flag, game
 
@@ -485,7 +485,7 @@ class ResetHookTest(KernelTestCase):
         core.reset_state(game(5, {"a": 5}), why)
         self.assertEqual(got[-1]["cause"], "load")
         self.assertEqual(got[-1]["inherit"], Map({"keys": (1, 2)}))
-        self.assertIsInstance(got[-1], Map)
+        self.assertTrue(kernel_state_mod.is_persistent_map(got[-1]))
         with self.assertRaises(TypeError):
             not_json: Any = object()
             core.reset_state(game(5, {"a": 5}), {"cause": not_json})
