@@ -1,0 +1,10 @@
+id = "sampling"
+version = "0.1.0"
+display_name = "随机采样"
+description = "提供领域无关的确定性伪随机数生成器（SplitMix64 + Xoshiro256**）与离散加权分布采样原语，不绑定任何游戏状态"
+
+[rust]
+crate = "sampling"
+
+[python]
+package = "plugins.sampling"

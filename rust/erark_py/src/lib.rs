@@ -8,6 +8,7 @@ mod expr_symbols_bridge;
 mod graph_bridge;
 mod pure_expr_bridge;
 mod runtime_bridge;
+mod sampling_bridge;
 mod seasonal_calendar_bridge;
 mod state_bridge;
 
@@ -58,12 +59,13 @@ use crate::runtime_bridge::{
     PyActionSchedulerCore, PyEventTableCore, PyHookIndex, PyPluginLifecycleCore,
     PyTriggerTrackerCore,
 };
+use crate::sampling_bridge::{PyRustSamplingRng, PyRustWeightedDistribution};
 use crate::seasonal_calendar_bridge::PyRustSeasonalCalendar;
 use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 12, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 13, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
@@ -1195,6 +1197,8 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustFormulaExpr>()?;
     m.add_class::<PyRustSymbolEngine>()?;
     m.add_class::<PyRustSymbolQuery>()?;
+    m.add_class::<PyRustSamplingRng>()?;
+    m.add_class::<PyRustWeightedDistribution>()?;
     m.add_class::<PyRustSeasonalCalendar>()?;
     m.add_function(wrap_pyfunction!(clock_timers_next_stop, m)?)?;
     m.add_function(wrap_pyfunction!(clock_timers_clamp, m)?)?;

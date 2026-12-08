@@ -9,6 +9,7 @@ members = [
     "plugins/expr_symbols",
     "plugins/seasonal_calendar",
     "plugins/graph",
+    "plugins/sampling",
     "plugins/clock_timers",
     "plugins/character_location",
     "plugins/action_history",
