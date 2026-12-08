@@ -339,6 +339,7 @@ class PluginManifestTest(FastTestCase):
             set(ids),
             {
                 "action_history",
+                "action_state_deltas",
                 "character_activation_status",
                 "character_location",
                 "clock_timers",
@@ -365,6 +366,7 @@ class PluginManifestTest(FastTestCase):
         by_id = {m.id: m for m in discovered}
         for plugin_id in (
             "action_history",
+            "action_state_deltas",
             "character_activation_status",
             "character_location",
             "clock_timers",
