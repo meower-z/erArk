@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from typing import Any
 from unittest import mock
 
 from Script.Kernel import core
@@ -145,15 +146,16 @@ class PluginCharacterActivationStatusEdgesTest(KernelTestCase):
                 core.reset_state(base)
                 s0 = core.state()
                 for who in ("1", "5"):
+                    bad_list: Any = ["a", "b"]
                     with self.assertRaises(RuntimeError):
                         core.preview(
                             s0,
                             cas.translate_write(
-                                s0, who, "tags", ["a", "b"], ("c",)
+                                s0, who, "tags", bad_list, ("c",)
                             ),
                         )
+                    bad_old: Any = object()
                     with self.assertRaises(RuntimeError):
-                        bad_old: object = object()
                         core.preview(
                             s0,
                             cas.translate_write(
