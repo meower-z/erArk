@@ -93,6 +93,7 @@ fn extract_commit_delta(
     py: Python<'_>,
     char_keys_touched: &Bound<'_, PyAny>,
     global_keys_touched: &Bound<'_, PyAny>,
+    roster_touched_obj: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<CommitDelta> {
     let mut char_keys: BTreeMap<Arc<str>, BTreeSet<Arc<str>>> = BTreeMap::new();
     let pairs_iter = if char_keys_touched.is_exact_instance_of::<PyDict>()
@@ -122,11 +123,15 @@ fn extract_commit_delta(
         .into_iter()
         .map(Arc::<str>::from)
         .collect();
+    let roster_touched: BTreeSet<Arc<str>> = extract_optional_str_vec(py, roster_touched_obj)?
+        .into_iter()
+        .map(Arc::<str>::from)
+        .collect();
 
     Ok(CommitDelta {
         char_keys,
         global_keys,
-        roster_touched: BTreeSet::new(),
+        roster_touched,
     })
 }
 
@@ -292,6 +297,8 @@ pub(crate) fn action_state_deltas_filter_window(
 }
 
 #[pyfunction]
+#[pyo3(signature = (before, after, char_keys_touched, global_keys_touched, char_whitelist, global_whitelist, roster_touched=None))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn action_state_deltas_diff_commit_state(
     py: Python<'_>,
     before: &PyRustGameState,
@@ -300,8 +307,9 @@ pub(crate) fn action_state_deltas_diff_commit_state(
     global_keys_touched: &Bound<'_, PyAny>,
     char_whitelist: &Bound<'_, PyAny>,
     global_whitelist: &Bound<'_, PyAny>,
+    roster_touched: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<PyObject> {
-    let delta = extract_commit_delta(py, char_keys_touched, global_keys_touched)?;
+    let delta = extract_commit_delta(py, char_keys_touched, global_keys_touched, roster_touched)?;
     let whitelist = build_whitelist(py, char_whitelist, global_whitelist)?;
     let win = diff_from_commit_delta(&before.inner, &after.inner, &delta, &whitelist);
     match win.to_persistent_map() {
@@ -311,6 +319,8 @@ pub(crate) fn action_state_deltas_diff_commit_state(
 }
 
 #[pyfunction]
+#[pyo3(signature = (before, after, char_keys_touched, global_keys_touched, char_whitelist, global_whitelist, roster_touched=None))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn action_state_deltas_apply_commit_state(
     py: Python<'_>,
     before: &PyRustGameState,
@@ -319,8 +329,9 @@ pub(crate) fn action_state_deltas_apply_commit_state(
     global_keys_touched: &Bound<'_, PyAny>,
     char_whitelist: &Bound<'_, PyAny>,
     global_whitelist: &Bound<'_, PyAny>,
+    roster_touched: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<PyRustGameState> {
-    let delta = extract_commit_delta(py, char_keys_touched, global_keys_touched)?;
+    let delta = extract_commit_delta(py, char_keys_touched, global_keys_touched, roster_touched)?;
     let whitelist = build_whitelist(py, char_whitelist, global_whitelist)?;
     let next = apply_commit_to_state(&before.inner, &after.inner, &delta, &whitelist)
         .map_err(delta_err_to_py)?;

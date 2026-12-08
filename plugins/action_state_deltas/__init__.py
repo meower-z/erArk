@@ -9,11 +9,8 @@ time_elapse 排斥、可见性短路以及在 summary_cleanup 优先级冲刷摘
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
 
 from Script.Kernel import core
-from Script.Kernel.read_track import has_rule_frames, record_write, unwrap_game
-from Script.Kernel.state import map_delete
 from plugins.action_state_deltas import _registry
 from plugins.action_state_deltas._model import (
     EMPTY_WINDOW,
@@ -74,17 +71,28 @@ IS_VISIBLE_HOOK = "action_state_deltas.IsVisible"
 CLEANUP_PRIORITY = resolve_cleanup_priority()
 """ 变动窗口清理事件使用的静态内核整数优先级 """
 
-_in_time_elapse: bool = False
+_time_elapse_clock: tuple[int, int] | None = None
+_live_apply_depth: int = 0
 
 
 def _clear_window_in_state(game: core.GameState) -> core.GameState:
-    raw = unwrap_game(game)
-    if WINDOW_KEY not in raw.data:
-        return raw
-    updated = replace(raw, data=map_delete(raw.data, WINDOW_KEY))
-    if has_rule_frames():
-        record_write(raw, updated, ("g", WINDOW_KEY))
-    return updated
+    if core.value(game, None, WINDOW_KEY) is None:
+        return game
+    return core.with_value(game, None, WINDOW_KEY, None)
+
+
+def _is_time_elapse_commit(before: core.GameState) -> bool:
+    global _time_elapse_clock
+    if _live_apply_depth <= 0:
+        return False
+    boundary_clock = core.state().clock
+    if boundary_clock != before.clock:
+        return True
+    if _time_elapse_clock is not None:
+        if _time_elapse_clock == (boundary_clock, before.clock):
+            return True
+        _time_elapse_clock = None
+    return False
 
 
 def _wire_commit_keys(
@@ -100,7 +108,7 @@ def _wire_commit_keys(
         delta: core.CommitDelta,
     ) -> core.GameState:
         """按本批白名单键的 CommitDelta 差量更新或清理行动变动窗口。"""
-        if _in_time_elapse:
+        if _is_time_elapse_commit(before):
             return after
         active_chars = (
             new_char_keys & _registry._char_specs.keys()
@@ -129,9 +137,11 @@ def _wire_commit_keys(
         return core.with_value(after, None, WINDOW_KEY, new_window)
 
     _maintain_window.__module__ = __name__
-    core.on_commit(char_keys=new_char_keys, global_keys=new_global_keys)(
-        _maintain_window
-    )
+    core.on_commit(
+        char_keys=new_char_keys,
+        global_keys=new_global_keys,
+        roster=bool(new_char_keys),
+    )(_maintain_window)
     _registry._wired_char_keys.update(new_char_keys)
     _registry._wired_global_keys.update(new_global_keys)
 
@@ -212,41 +222,53 @@ def is_visible(state: core.GameState, target: str | None) -> bool:
 def mark_time_elapse_output(
     result: tuple[int, core.Effects],
 ) -> tuple[int, core.Effects]:
-    """标记时间流逝效果即将提交，使按分钟自然演化不打开行动变动窗口。"""
-    global _in_time_elapse
-    _in_time_elapse = True
+    """记录时间流逝起止时钟对，使按分钟自然演化不打开行动变动窗口。"""
+    global _time_elapse_clock
+    _time_elapse_clock = (core.state().clock, result[0])
     return result
+
+
+@core.input_hook(core.apply_effects)
+def enter_live_apply_effects(effects: core.Effects) -> tuple[core.Effects]:
+    """标记进入实时效果提交作用域，与无副作用 preview 预演区分。"""
+    global _live_apply_depth
+    _live_apply_depth += 1
+    return (effects,)
 
 
 @core.output_hook(core.apply_effects)
 def clear_time_elapse_after_apply(result: bool) -> bool:
-    """效果提交结束后复位时间流逝排斥标记。"""
-    global _in_time_elapse
-    _in_time_elapse = False
+    """退出实时效果提交作用域并复位时间流逝时钟对。"""
+    global _time_elapse_clock, _live_apply_depth
+    _live_apply_depth = max(0, _live_apply_depth - 1)
+    _time_elapse_clock = None
     return result
 
 
 @core.input_hook(core.step_failed)
 def clear_time_elapse_on_failure() -> tuple[()]:
-    """单步异常回滚时复位时间流逝排斥标记。"""
-    global _in_time_elapse
-    _in_time_elapse = False
+    """单步异常回滚时复位时间流逝与实时提交追踪状态。"""
+    global _time_elapse_clock, _live_apply_depth
+    _time_elapse_clock = None
+    _live_apply_depth = 0
     return ()
 
 
 @core.output_hook(core.reset)
 def clear_time_elapse_on_reset(game: core.GameState) -> core.GameState:
-    """状态换入时复位时间流逝排斥标记并原样返回状态。"""
-    global _in_time_elapse
-    _in_time_elapse = False
+    """状态换入时复位时间流逝与实时提交追踪状态并原样返回状态。"""
+    global _time_elapse_clock, _live_apply_depth
+    _time_elapse_clock = None
+    _live_apply_depth = 0
     return game
 
 
 @core.on_unload
 def clear_runtime_on_unload() -> None:
-    """插件卸载时复位时间流逝排斥标记。"""
-    global _in_time_elapse
-    _in_time_elapse = False
+    """插件卸载时复位时间流逝与实时提交追踪状态。"""
+    global _time_elapse_clock, _live_apply_depth
+    _time_elapse_clock = None
+    _live_apply_depth = 0
 
 
 @core.rule(WINDOW_KEY)
@@ -344,6 +366,7 @@ __all__ = [
     "diff_commit",
     "diff_game_states",
     "emit_summary_payload",
+    "enter_live_apply_effects",
     "global_delta",
     "global_numeric_delta",
     "has_open_window",

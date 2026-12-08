@@ -105,8 +105,8 @@ class ActionStateDeltasCoreTest(KernelTestCase):
             q.append(core.new_action(act, "alice", 5))
         core.step()
 
-    def test_ast_zero_coupling_and_unfrozen_priority_table(self) -> None:
-        """验证零领域导入、零顶层可选插件导入、零硬依赖及不冻结 DEFAULT_TABLE。"""
+    def test_ast_zero_coupling_and_priority_table_contract(self) -> None:
+        """验证零领域导入、零顶层可选插件导入、零硬依赖及遵循 DEFAULT_TABLE 冻结契约。"""
         files = sorted(PLUGIN_DIR.rglob("*.py"))
         bad_dom = [
             f"{p.name}:{n}"
@@ -126,29 +126,28 @@ class ActionStateDeltasCoreTest(KernelTestCase):
         manifests = {m.id: m for m in discover_plugins()}
         self.assertEqual(manifests[asd.PLUGIN_ID].dependencies, ())
         fresh = ept.PriorityTierTable()
-        exp_prio = fresh.compile().resolve(ept.SUMMARY_CLEANUP)
-        self.assertEqual(asd.resolve_cleanup_priority(), exp_prio)
-        self.assertFalse(fresh.frozen or ept.DEFAULT_TABLE.frozen)
+        self.assertEqual(
+            asd.resolve_cleanup_priority(), fresh.resolve(ept.SUMMARY_CLEANUP)
+        )
+        self.assertTrue(fresh.frozen and ept.DEFAULT_TABLE.frozen)
         mod = "plugins.action_state_deltas"
-        hook_names = (
+        for name in (
             "clear_runtime_on_unload",
             "clear_time_elapse_after_apply",
             "clear_time_elapse_on_failure",
             "clear_time_elapse_on_reset",
+            "enter_live_apply_effects",
             "mark_time_elapse_output",
-        )
-        for name in hook_names:
+        ):
             self.assertEqual(getattr(asd, name).__module__, mod)
-        body_keys = (
+        for key in (
             f"apply {asd.WINDOW_KEY}",
             asd.SUMMARY_FLUSH_HOOK,
             asd.IS_VISIBLE_HOOK,
             asd.CLEANUP_EVENT_NAME,
             f"{asd.CLEANUP_EVENT_NAME}.trigger",
-        )
-        self.assertTrue(
-            all(core._bodies[k].__module__ == mod for k in body_keys)
-        )
+        ):
+            self.assertEqual(core._bodies[key].__module__, mod)
         self.assertEqual(core._owners[asd.WINDOW_KEY], mod)
 
     def test_whitelist_self_exclusion_and_ownership(self) -> None:
@@ -329,7 +328,7 @@ class ActionStateDeltasCoreTest(KernelTestCase):
         self.assertEqual(asd.affected_characters(mid), ("alice",))
         self.assertEqual(asd.global_numeric_delta(mid, "gold"), 15)
         core.step()
-        self.assertNotIn(asd.WINDOW_KEY, core.state().data)
+        self.assertIsNone(core.value(core.state(), None, asd.WINDOW_KEY))
         c_idx = core._events.index(asd.CLEANUP_EVENT_NAME)
         deps = core._context.triggers._deps.get((c_idx, None), set())
         self.assertNotIn(UNTRACKED, deps)
@@ -337,12 +336,11 @@ class ActionStateDeltasCoreTest(KernelTestCase):
         summary = stream.flush().payloads[0]
         assert isinstance(summary, nsp.DeltaSummaryPayload)
         self.assertEqual(summary.title, "行动变动")
-        rows = [
-            (e.target, e.attribute, e.before, e.after, e.label, e.unit)
-            for e in summary.entries
-        ]
         self.assertEqual(
-            rows,
+            [
+                (e.target, e.attribute, e.before, e.after, e.label, e.unit)
+                for e in summary.entries
+            ],
             [
                 ("alice", "hp", 100, 60, "体力", "点"),
                 ("alice", "mark", None, "scar", "印记", ""),
@@ -363,7 +361,7 @@ class ActionStateDeltasCoreTest(KernelTestCase):
         self._run_one(toy_rev, st_rev, bump)
         self.assertTrue(asd.has_open_window(core.state()))
         core.step()
-        self.assertNotIn(asd.WINDOW_KEY, core.state().data)
+        self.assertFalse(asd.has_open_window(core.state()))
         self.assertEqual(stream.pending(), ())
 
     def test_markov_reset_state_mid_window_resumability(self) -> None:
@@ -377,11 +375,10 @@ class ActionStateDeltasCoreTest(KernelTestCase):
         seen: list[int | float | Fraction | None] = []
 
         def _after_trig(st: core.GameState) -> str | None:
-            ok = (
-                asd.char_numeric_delta(st, "alice", "hp") == -30
-                and core.value(st, "alice", "checked") is None
-            )
-            return "alice" if ok else None
+            hit_ok = asd.char_numeric_delta(st, "alice", "hp") == -30
+            if hit_ok and core.value(st, "alice", "checked") is None:
+                return "alice"
+            return None
 
         @toy.event("after_hit", _after_trig, priority=prio)
         def _after(who: str) -> core.Effects:
@@ -394,6 +391,6 @@ class ActionStateDeltasCoreTest(KernelTestCase):
         core.reset_state(kernel_state.decode(raw_save, True))
         _step_until(lambda st: not asd.has_open_window(st), 10)
         self.assertEqual(seen, [-30])
-        self.assertNotIn(asd.WINDOW_KEY, core.state().data)
+        self.assertIsNone(core.value(core.state(), None, asd.WINDOW_KEY))
         self.assertTrue(core.value(core.state(), "alice", "checked"))
         self.assertEqual(len(stream.flush().payloads), 1)

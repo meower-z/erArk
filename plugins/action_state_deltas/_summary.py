@@ -2,7 +2,7 @@
 行动状态变动可选优先级解析与叙事流摘要适配
 ==========================================
 以惰性局部导入对接可选外环插件 event_priority_tiers（#1）与 narrative_stream_protocol（#6），
-保证导入本包零硬依赖、不冻结 DEFAULT_TABLE，且空窗口或全不可见窗口在导入 #6 前立即短路。
+保证导入本包零硬依赖，解析共享层级表时遵循其冻结契约，且空窗口或全不可见窗口在导入 #6 前立即短路。
 """
 
 from __future__ import annotations
@@ -27,14 +27,14 @@ _SUMMARY_CLEANUP_TIER = "summary_cleanup"
 
 
 def resolve_cleanup_priority(tiers: Any = None) -> int:
-    """解析 summary_cleanup 优先级，缺省经 compile() 读取共享表且不冻结 DEFAULT_TABLE。"""
+    """解析 summary_cleanup 优先级，存在 event_priority_tiers 时通过公开 resolve 冻结并返回，否则回退静态值。"""
     if tiers is not None:
         return int(tiers.resolve(_SUMMARY_CLEANUP_TIER))
     try:
         mod = importlib.import_module(_PRIORITY_TIERS_MODULE)
     except ImportError:
         return FALLBACK_CLEANUP_PRIORITY
-    return int(mod.DEFAULT_TABLE.compile().resolve(mod.SUMMARY_CLEANUP))
+    return int(mod.resolve(mod.SUMMARY_CLEANUP))
 
 
 def coerce_delta_value(

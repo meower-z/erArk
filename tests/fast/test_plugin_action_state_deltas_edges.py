@@ -12,7 +12,7 @@ from fractions import Fraction
 from typing import Any
 from unittest import mock
 
-from Script.Kernel import _native, core
+from Script.Kernel import core
 from plugins import action_state_deltas as asd
 from plugins import event_priority_tiers as ept
 from plugins import narrative_stream_protocol as nsp
@@ -106,8 +106,35 @@ class ActionStateDeltasEdgesTest(KernelTestCase):
         core.reset_state(game(0, {"alice": 2}, {"alice": {"fatigue": 5}}))
         with self.assertRaisesRegex(RuntimeError, "elapse boom"):
             core.step()
-        self.assertFalse(asd._in_time_elapse)
+        self.assertIsNone(asd._time_elapse_clock)
+        self.assertEqual(asd._live_apply_depth, 0)
 
+        outer = Toy()
+        outer_mode = {"hit_elapse": True, "hit_apply": False}
+
+        @outer.input_hook(core.time_elapse)
+        def _cut_elapse(
+            s: int, e: int
+        ) -> tuple[int, int] | core.Intercept[tuple[int, core.Effects]]:
+            if not outer_mode["hit_elapse"]:
+                return (s, e)
+            return core.Intercept((e, (SC("alice", "fatigue", 5, 11),)))
+
+        @outer.input_hook(core.apply_effects)
+        def _cut_apply(
+            effs: core.Effects,
+        ) -> tuple[core.Effects] | core.Intercept[bool]:
+            return core.Intercept(True) if outer_mode["hit_apply"] else (effs,)
+
+        core.load((toy.module, asd, outer.module))
+        core.reset_state(game(0, {"alice": 2}, {"alice": {"fatigue": 5}}))
+        core.step()
+        self.assertEqual(core.value(core.state(), "alice", "fatigue"), 11)
+        self.assertFalse(asd.has_open_window(core.state()))
+        outer_mode.update(hit_elapse=False, hit_apply=True)
+        core.reset_state(game(0, {"alice": 2}, {"alice": {"fatigue": 5}}))
+        core.step()
+        outer_mode["hit_apply"] = False
         core.reset_state(game(0, {"alice": 0}, {"alice": {"fatigue": 5}}))
         q.append(core.new_action(work, "alice", 4))
         core.step()
@@ -176,17 +203,16 @@ class ActionStateDeltasEdgesTest(KernelTestCase):
             ),
         ):
             core.step()
-        self.assertNotIn(asd.WINDOW_KEY, core.state().data)
+        self.assertFalse(asd.has_open_window(core.state()))
         self.assertEqual(stream.pending(), ())
 
         vis_mode["hide"] = False
         asd.set_visibility_predicate(lambda st, who: who == "alice")
         core.reset_state(init_st)
         q.append(core.new_action(act_both, "alice", 5))
-        core.step()
-        core.step()
-        core.step()
-        self.assertNotIn(asd.WINDOW_KEY, core.state().data)
+        for _ in range(3):
+            core.step()
+        self.assertIsNone(core.value(core.state(), None, asd.WINDOW_KEY))
         summary = stream.flush().payloads[0]
         assert isinstance(summary, nsp.DeltaSummaryPayload)
         rows = [
@@ -221,7 +247,7 @@ class ActionStateDeltasEdgesTest(KernelTestCase):
         q.append(core.new_action(act_chg, "alice", 5))
         core.step()
         core.step()
-        self.assertNotIn(asd.WINDOW_KEY, core.state().data)
+        self.assertIsNone(core.value(core.state(), None, asd.WINDOW_KEY))
         summary = stream.flush().payloads[0]
         assert isinstance(summary, nsp.DeltaSummaryPayload)
         self.assertEqual(
@@ -233,8 +259,10 @@ class ActionStateDeltasEdgesTest(KernelTestCase):
         q.append(core.new_action(act_chg, "alice", 5))
         core.step()
         core.step()
-        self.assertNotIn(asd.WINDOW_KEY, core.state().data)
-        self.assertEqual(stream.pending(), ())
+        self.assertEqual(
+            (core.value(core.state(), None, asd.WINDOW_KEY), stream.pending()),
+            (None, ()),
+        )
         asd.set_summary_enabled(True)
 
         blk_nsp = _make_import_blocker("plugins.narrative_stream_protocol")
@@ -244,8 +272,13 @@ class ActionStateDeltasEdgesTest(KernelTestCase):
             q.append(core.new_action(act_chg, "alice", 5))
             core.step()
             core.step()
-            self.assertNotIn(asd.WINDOW_KEY, core.state().data)
-            self.assertFalse(asd.emit_summary_payload(object()))
+            self.assertEqual(
+                (
+                    core.value(core.state(), None, asd.WINDOW_KEY),
+                    asd.emit_summary_payload(object()),
+                ),
+                (None, False),
+            )
 
         blk_ept = _make_import_blocker("plugins.event_priority_tiers")
         with mock.patch.object(importlib, "import_module", side_effect=blk_ept):
@@ -314,7 +347,7 @@ class ActionStateDeltasEdgesTest(KernelTestCase):
                 ),
                 asd.plugin_info(),
                 open_win,
-                asd.WINDOW_KEY not in core.state().data,
+                core.value(core.state(), None, asd.WINDOW_KEY) is None,
                 stream.flush().plain_text,
             )
 
@@ -325,53 +358,3 @@ class ActionStateDeltasEdgesTest(KernelTestCase):
             stale_out = _run_all()
         self.assertEqual(rust_out, py_out)
         self.assertEqual(rust_out, stale_out)
-
-    def test_rust_state_bridge_and_malformed_window_errors(self) -> None:
-        """验证原生 RustGameState 热路径接口、损坏窗口双后端报错及批量注册校验。"""
-        with self.assertRaises(TypeError):
-            asd.register_attributes(char_keys="hp")
-        with self.assertRaises(ValueError):
-            asd.register_attributes(
-                char_keys=(asd.AttributeSpec("gold", asd.DeltaScope.GLOBAL),)
-            )
-
-        bad_windows: list[Any] = [
-            42,
-            {"chars": {}, "globals": {}, "extra": 1},
-            {"chars": {}},
-            {"globals": {}},
-            {"chars": {"alice": {}}, "globals": {}},
-            {"chars": {"alice": {"hp": (5, 5)}}, "globals": {}},
-            {"chars": {"alice": {"hp": (5,)}}, "globals": {}},
-            {"chars": {}, "globals": {asd.WINDOW_KEY: (1, 2)}},
-        ]
-        for patch_val in (_model._rust, None):
-            with mock.patch.object(_model, "_rust", patch_val):
-                for raw in bad_windows:
-                    self.assertRaises(ValueError, _model.decode_window, raw)
-                    self.assertRaises(
-                        ValueError, _model.filter_raw_window, raw, ("alice",)
-                    )
-
-        rust: Any = _native.load_native()
-        if rust is None:
-            self.skipTest("Script.Kernel._erark_rust extension is not built")
-
-        a0 = rust.RustCharacter(
-            rust.RustAction("alice", "kernel.Idle", None, 0, 1), {"hp": 100}
-        )
-        a1 = rust.RustCharacter(
-            rust.RustAction("alice", "kernel.Idle", None, 0, 1), {"hp": 80}
-        )
-        r0 = rust.RustGameState(0, {"alice": a0}, {"gold": 1})
-        r1 = rust.RustGameState(0, {"alice": a1}, {"gold": 4})
-        raw_win = rust.action_state_deltas_diff_commit_state(
-            r0, r1, {"hp": ["alice"]}, ["gold"], ["hp"], ["gold"]
-        )
-        decoded = _model.decode_window(raw_win)
-        self.assertEqual(decoded.char_delta("alice", "hp"), DP(100, 80))
-        self.assertEqual(decoded.global_delta("gold"), DP(1, 4))
-        r2 = rust.action_state_deltas_apply_commit_state(
-            r0, r1, {"hp": ["alice"]}, ["gold"], ["hp"], ["gold"]
-        )
-        self.assertEqual(_model.decode_window(r2.data[asd.WINDOW_KEY]), decoded)

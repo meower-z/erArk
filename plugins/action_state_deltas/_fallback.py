@@ -334,11 +334,18 @@ def fallback_plugin_info() -> dict[str, Any]:
             {
                 "name": WINDOW_KEY,
                 "scope": "global",
-                "has_rule": False,
+                "has_rule": True,
                 "default": None,
             }
         ],
         "hooks": [
+            {
+                "kind": "state_rule",
+                "target": WINDOW_KEY,
+                "priority": 0,
+                "callback_kind": "rust_native",
+                "callback": "action_state_deltas::apply_window_rule",
+            },
             {
                 "kind": "index_maintainer",
                 "target": WINDOW_KEY,
@@ -348,7 +355,7 @@ def fallback_plugin_info() -> dict[str, Any]:
             },
             {
                 "kind": "kernel_event",
-                "target": "action_state_deltas.cleanup",
+                "target": "action_state_deltas.SummaryCleanup",
                 "priority": FALLBACK_CLEANUP_PRIORITY,
                 "callback_kind": "rust_native",
                 "callback": "action_state_deltas::on_cleanup_window",

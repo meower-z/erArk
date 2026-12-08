@@ -681,8 +681,9 @@ def action_state_deltas_diff_commit_state(
     global_keys_touched: Iterable[str],
     char_whitelist: Iterable[str],
     global_whitelist: Iterable[str],
+    roster_touched: Iterable[str] | None = None,
 ) -> PersistentMap | None:
-    """仅遍历 CommitDelta 触达白名单键计算原生 RustGameState 差量窗口。"""
+    """仅遍历 CommitDelta 触达白名单键与名册变动计算原生 RustGameState 差量窗口。"""
 
 def action_state_deltas_apply_commit_state(
     before: RustGameState,
@@ -693,6 +694,7 @@ def action_state_deltas_apply_commit_state(
     global_keys_touched: Iterable[str],
     char_whitelist: Iterable[str],
     global_whitelist: Iterable[str],
+    roster_touched: Iterable[str] | None = None,
 ) -> RustGameState:
     """将原生 RustGameState 提交期白名单差量合并写回或清理窗口键。"""
 

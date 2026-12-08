@@ -11,9 +11,13 @@ use num_traits::ToPrimitive;
 pub const PLUGIN_ID: &str = "action_state_deltas";
 pub const WINDOW_KEY: &str = "action_state_deltas.window";
 pub const RESERVED_PREFIX: &str = "action_state_deltas.";
+pub const CLEANUP_EVENT_NAME: &str = "action_state_deltas.SummaryCleanup";
 pub const FALLBACK_CLEANUP_PRIORITY: i64 = 100;
 pub const FIELD_CHARS: &str = "chars";
 pub const FIELD_GLOBALS: &str = "globals";
+
+pub type CharMapEntry<'a> = (&'a str, Option<&'a PersistentMap>, Option<&'a PersistentMap>);
+pub type CharKeyBatch<'a> = (&'a str, Vec<CharMapEntry<'a>>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeltaError {
@@ -513,6 +517,30 @@ pub fn diff_from_commit_delta(
                 });
             }
         }
+        for who in &delta.roster_touched {
+            let before_c = before.characters.get(who.as_ref());
+            let after_c = after.characters.get(who.as_ref());
+            if let (Some(bc), Some(ac)) = (before_c, after_c) {
+                if Arc::ptr_eq(bc, ac) || bc.data.ptr_eq(&ac.data) {
+                    continue;
+                }
+            }
+            for attr in &whitelist.char_keys {
+                let before_ref = before_c
+                    .and_then(|c| c.data.get(attr.as_ref()))
+                    .unwrap_or(&Value::Null);
+                let after_ref = after_c
+                    .and_then(|c| c.data.get(attr.as_ref()))
+                    .unwrap_or(&Value::Null);
+                record_pair_if_changed(before_ref, after_ref, |pair| {
+                    window
+                        .chars
+                        .entry(who.clone())
+                        .or_default()
+                        .insert(attr.clone(), pair);
+                });
+            }
+        }
     }
 
     if !whitelist.global_keys.is_empty() && !before.data.ptr_eq(&after.data) {
@@ -601,10 +629,9 @@ pub fn diff_snapshots_whitelisted(
     window
 }
 
-#[allow(clippy::type_complexity)]
 pub fn apply_commit_to_window_maps(
     existing_window: Option<&PersistentMap>,
-    char_key_batches: &[(&str, Vec<(&str, Option<&PersistentMap>, Option<&PersistentMap>)>)],
+    char_key_batches: &[CharKeyBatch<'_>],
     before_global: Option<&PersistentMap>,
     after_global: Option<&PersistentMap>,
     touched_global_keys: &[&str],
@@ -669,7 +696,7 @@ pub fn apply_commit_to_window_maps(
 }
 
 pub fn diff_maps_whitelisted(
-    char_entries: &[(&str, Option<&PersistentMap>, Option<&PersistentMap>)],
+    char_entries: &[CharMapEntry<'_>],
     char_whitelist: &[&str],
     before_global: Option<&PersistentMap>,
     after_global: Option<&PersistentMap>,
@@ -772,9 +799,14 @@ pub mod plugin {
         key = "action_state_deltas.window",
         field_type = super::window_field_type(),
         default = Value::Null,
-        has_rule = false
+        has_rule = true
     )]
     pub const WINDOW_SCHEMA_KEY: &str = super::WINDOW_KEY;
+
+    #[state_rule("action_state_deltas.window")]
+    pub fn apply_window_rule(game: &GameState) -> GameState {
+        clear_window_in_state(game)
+    }
 
     #[index_maintainer("action_state_deltas.window")]
     pub fn on_commit_window(
@@ -786,13 +818,13 @@ pub mod plugin {
         apply_commit_to_state(before, after, delta, whitelist)
     }
 
-    #[kernel_event("action_state_deltas.cleanup", priority = 100)]
+    #[kernel_event("action_state_deltas.SummaryCleanup", priority = 100)]
     pub fn on_cleanup_window(game: &GameState) -> GameState {
         clear_window_in_state(game)
     }
 }
 
-pub use plugin::{on_cleanup_window, on_commit_window, plugin_manifest};
+pub use plugin::{apply_window_rule, on_cleanup_window, on_commit_window, plugin_manifest};
 
 #[cfg(test)]
 mod tests {
@@ -1349,13 +1381,13 @@ mod tests {
         let manifest = plugin_manifest();
         assert_eq!(manifest.name.as_ref(), PLUGIN_ID);
         assert_eq!(manifest.schemas.len(), 1);
-        assert_eq!(manifest.hooks.len(), 2);
+        assert_eq!(manifest.hooks.len(), 3);
 
         let mut reg = PluginRegistry::new();
         reg.load(manifest).unwrap();
         let spec = reg.schemas().spec_of(KeyScope::Global, WINDOW_KEY).unwrap();
         assert_eq!(spec.default, Value::Null);
-        assert!(!spec.has_rule);
+        assert!(spec.has_rule);
 
         // Validate both empty (Null) and populated window against schema.
         reg.schemas()
@@ -1370,6 +1402,14 @@ mod tests {
             .validate(KeyScope::Global, WINDOW_KEY, &win.to_value().unwrap())
             .unwrap();
 
+        let rules = reg.hooks_by_kind(HookKind::StateRule);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].1.target_name.as_ref(), WINDOW_KEY);
+        assert_eq!(
+            rules[0].1.callback,
+            CallbackTarget::RustNative(Arc::from("action_state_deltas::apply_window_rule"))
+        );
+
         let maintainers = reg.hooks_by_kind(HookKind::IndexMaintainer);
         assert_eq!(maintainers.len(), 1);
         assert_eq!(maintainers[0].1.target_name.as_ref(), WINDOW_KEY);
@@ -1380,14 +1420,59 @@ mod tests {
 
         let events = reg.hooks_by_kind(HookKind::KernelEvent);
         assert_eq!(events.len(), 1);
-        assert_eq!(
-            events[0].1.target_name.as_ref(),
-            "action_state_deltas.cleanup"
-        );
+        assert_eq!(events[0].1.target_name.as_ref(), CLEANUP_EVENT_NAME);
         assert_eq!(events[0].1.priority, FALLBACK_CLEANUP_PRIORITY as i32);
         assert_eq!(
             events[0].1.callback,
             CallbackTarget::RustNative(Arc::from("action_state_deltas::on_cleanup_window"))
         );
+    }
+
+    #[test]
+    fn diff_from_commit_delta_tracks_roster_add_and_remove() {
+        let mut wl = WhitelistSpec::new();
+        wl.register_char_key("hp").unwrap();
+        wl.register_char_key("mood").unwrap();
+
+        let before = make_game(
+            &[(
+                "bob",
+                PersistentMap::empty().insert("hp", Value::from(40i64)),
+            )],
+            PersistentMap::empty(),
+        );
+        let after = make_game(
+            &[(
+                "alice",
+                PersistentMap::empty()
+                    .insert("hp", Value::from(100i64))
+                    .insert("secret", Value::from(99i64)),
+            )],
+            PersistentMap::empty(),
+        );
+        let delta = CommitDelta {
+            char_keys: BTreeMap::new(),
+            global_keys: BTreeSet::new(),
+            roster_touched: BTreeSet::from([Arc::from("alice"), Arc::from("bob")]),
+        };
+
+        let commit_win = diff_from_commit_delta(&before, &after, &delta, &wl);
+        let snap_win = diff_snapshots_whitelisted(&before, &after, &wl);
+        assert_eq!(commit_win, snap_win);
+        assert_eq!(
+            commit_win.char_delta("alice", "hp"),
+            Some(&DeltaPair {
+                before: Value::Null,
+                after: Value::from(100i64),
+            })
+        );
+        assert_eq!(
+            commit_win.char_delta("bob", "hp"),
+            Some(&DeltaPair {
+                before: Value::from(40i64),
+                after: Value::Null,
+            })
+        );
+        assert!(commit_win.char_delta("alice", "secret").is_none());
     }
 }

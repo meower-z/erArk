@@ -123,8 +123,21 @@ def merge_commit_into_window(
     """仅遍历 CommitDelta 触达的白名单键计算差量并合并至窗口，无净变动返回 (False, None)。"""
     char_batches: list[CharBatch] = []
     if watched_char_keys and before.characters is not after.characters:
-        for attr, whos in delta.char_keys.items():
-            if attr not in watched_char_keys or not whos:
+        roster = delta.roster_touched
+        candidate_attrs = (
+            watched_char_keys
+            if roster
+            else tuple(k for k in delta.char_keys if k in watched_char_keys)
+        )
+        for attr in candidate_attrs:
+            touched = delta.char_keys.get(attr)
+            if roster and touched:
+                whos: Collection[str] = touched | roster
+            elif roster:
+                whos = roster
+            elif touched:
+                whos = touched
+            else:
                 continue
             entries: list[CharEntry] = []
             for who in whos:
