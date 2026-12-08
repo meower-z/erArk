@@ -50,26 +50,6 @@ class ManifestCatalog:
         self._manifests[manifest.id] = manifest
         return manifest
 
-    def unregister(self, plugin_id: str) -> bool:
-        """按 plugin_id 注销已缓存清单，返回是否实际移除了条目。"""
-        return self._manifests.pop(plugin_id, None) is not None
-
-    def clear(self) -> None:
-        """清空目录内全部已缓存插件清单。"""
-        self._manifests.clear()
-
-    def replace(self, manifests: Iterable[PluginManifest]) -> None:
-        """先校验新清单集合无冲突再原子替换目录快照。"""
-        fresh: dict[str, PluginManifest] = {}
-        for manifest in manifests:
-            existing = fresh.get(manifest.id)
-            if existing is not None and existing != manifest:
-                raise PluginManifestError(
-                    f"替换目录时发现冲突的插件清单 id {manifest.id!r}"
-                )
-            fresh[manifest.id] = manifest
-        self._manifests = fresh
-
     def get(self, plugin_id: str) -> PluginManifest | None:
         """按 plugin_id 查询已缓存的插件清单，不存在时返回 None。"""
         return self._manifests.get(plugin_id)

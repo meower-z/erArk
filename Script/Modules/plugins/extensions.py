@@ -2,17 +2,16 @@
 插件清单自定义扩展段校验与只读冻结
 ==================================
 纯标准库实现，负责校验 plugin.toml 中 [extensions.<target_plugin_id>] 的键名与表结构，
-将任意嵌套表、数组与标量递归冻结为不可变纯数据对象，绝不导入或执行任何插件代码。
+将任意嵌套表、数组与标量递归冻结为不可变且可哈希的纯数据对象，绝不导入或执行任何插件代码。
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 import datetime
 from pathlib import Path
 import re
-from types import MappingProxyType
 
 PLUGIN_ID_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
 """ 插件逻辑标识格式：小写下划线分段，允许点号命名空间 """
@@ -31,7 +30,49 @@ type ExtensionValue = (
 type ExtensionSection = Mapping[str, ExtensionValue]
 type ExtensionMap = Mapping[str, ExtensionSection]
 
-EMPTY_EXTENSIONS: ExtensionMap = MappingProxyType({})
+
+class FrozenMapping[V](Mapping[str, V]):
+    """不可变且可哈希的字符串键只读映射。"""
+
+    __slots__ = ("_data", "_hash")
+
+    def __init__(self, data: dict[str, V]) -> None:
+        """以内部字典包装构造只读映射，调用方不得再修改传入字典。"""
+        self._data = data
+        self._hash: int | None = None
+
+    def __getitem__(self, key: str) -> V:
+        """按键读取只读值。"""
+        return self._data[key]
+
+    def __iter__(self) -> Iterator[str]:
+        """按插入顺序迭代所有键。"""
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        """返回键值对数量。"""
+        return len(self._data)
+
+    def __hash__(self) -> int:
+        """按按键排序的键值对元组计算并缓存稳定哈希值。"""
+        if self._hash is None:
+            self._hash = hash(
+                tuple(sorted(self._data.items(), key=lambda pair: pair[0]))
+            )
+        return self._hash
+
+    def __repr__(self) -> str:
+        """返回便于调试阅读的字符串表示。"""
+        return f"FrozenMapping({self._data!r})"
+
+
+class _FrozenExtensionMap(FrozenMapping[ExtensionSection]):
+    """经 parse_extensions 校验并冻结的顶层扩展映射，用于 O(1) 避免重复冻结。"""
+
+    __slots__ = ()
+
+
+EMPTY_EXTENSIONS: ExtensionMap = _FrozenExtensionMap({})
 """ 空扩展段只读映射单例 """
 
 
@@ -77,24 +118,33 @@ def validate_plugin_id(
     return plugin_id
 
 
+def _freeze_mapping(
+    raw: Mapping[object, object],
+    *,
+    path: str,
+    source: Path | None = None,
+) -> FrozenMapping[ExtensionValue]:
+    frozen: dict[str, ExtensionValue] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str):
+            raise PluginManifestError(
+                _format_error(source, f"{path} 的键必须为字符串")
+            )
+        frozen[key] = freeze_extension_value(
+            value, path=f"{path}.{key}", source=source
+        )
+    return FrozenMapping(frozen)
+
+
 def freeze_extension_value(
     raw: object,
     *,
     path: str,
     source: Path | None = None,
 ) -> ExtensionValue:
-    """将扩展段内的原始值递归校验并冻结为只读纯数据对象。"""
+    """将扩展段内的原始值递归校验并冻结为只读且可哈希的纯数据对象。"""
     if isinstance(raw, Mapping):
-        frozen: dict[str, ExtensionValue] = {}
-        for key, value in raw.items():
-            if not isinstance(key, str):
-                raise PluginManifestError(
-                    _format_error(source, f"{path} 的键必须为字符串")
-                )
-            frozen[key] = freeze_extension_value(
-                value, path=f"{path}.{key}", source=source
-            )
-        return MappingProxyType(frozen)
+        return _freeze_mapping(raw, path=path, source=source)
     if isinstance(raw, (list, tuple)):
         return tuple(
             freeze_extension_value(item, path=f"{path}[{idx}]", source=source)
@@ -123,8 +173,8 @@ def freeze_extension_value(
 
 def parse_extensions(raw: object, source: Path | None = None) -> ExtensionMap:
     """校验并冻结 [extensions.<target_plugin_id>] 命名空间下的全部扩展表。"""
-    if raw is EMPTY_EXTENSIONS:
-        return EMPTY_EXTENSIONS
+    if isinstance(raw, _FrozenExtensionMap):
+        return raw
     if not isinstance(raw, Mapping):
         raise PluginManifestError(
             _format_error(source, "[extensions] 段必须为表")
@@ -141,12 +191,7 @@ def parse_extensions(raw: object, source: Path | None = None) -> ExtensionMap:
             raise PluginManifestError(
                 _format_error(source, f"{section_path} 段必须为表")
             )
-        frozen_section = freeze_extension_value(
+        frozen_sections[valid_target] = _freeze_mapping(
             raw_section, path=section_path, source=source
         )
-        if not isinstance(frozen_section, Mapping):
-            raise PluginManifestError(
-                _format_error(source, f"{section_path} 段必须为表")
-            )
-        frozen_sections[valid_target] = frozen_section
-    return MappingProxyType(frozen_sections)
+    return _FrozenExtensionMap(frozen_sections)

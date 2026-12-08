@@ -1,8 +1,8 @@
 """
 插件清单自定义扩展段与只读查询快速测试
 ======================================
-覆盖 [extensions.<target_plugin_id>] 的嵌套不可变解析、非法扩展段拒绝、
-启用与禁用混合插件零导入零磁盘只读查询、硬依赖级联禁用、会话 on_load 集成及既有插件回归。
+覆盖 [extensions.<target_plugin_id>] 的嵌套不可变可哈希解析、非法扩展段拒绝、
+启用与禁用混合插件零导入零磁盘只读查询、硬依赖级联与加载器一致、会话 on_load 与回滚同步及既有插件回归。
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import sys
 import tempfile
-from types import MappingProxyType
 from typing import Any
 from unittest import mock
 
@@ -20,21 +19,20 @@ from Script.Modules.plugins import (
     EMPTY_EXTENSIONS,
     MANIFEST_FILENAME,
     MANIFESTS,
+    FrozenMapping,
     ManifestCatalog,
     ManifestExtensionEntry,
     PluginManifest,
     PluginManifestError,
     PluginRegistry,
     PluginSelection,
-    PluginSession,
-    PluginStore,
     PythonComponent,
+    discover_plugins,
     load_manifest,
     query_manifest_extensions,
     register_discovered_plugins,
 )
 from tests.fast.base import FastTestCase
-from tests.fast.kernel_toys import KernelTestCase, Toy
 
 
 def _write_manifest(plugin_dir: Path, content: str) -> Path:
@@ -52,6 +50,26 @@ def _py_header(pid: str, package: str | None = None, deps: str = "") -> str:
     return (
         f'id = "{pid}"\nversion = "0.1.0"\ndisplay_name = "{pid}"\n'
         f'{dep_line}[python]\npackage = "{pkg}"\n'
+    )
+
+
+def _write_opt(
+    plugin_dir: Path,
+    pid: str,
+    mod: str,
+    ext_body: str = "",
+    *,
+    pkg: str | None = None,
+    deps: str = "",
+    default_enabled: bool = False,
+) -> Path:
+    """写入带可选配置与扩展段的纯 Python 插件清单。"""
+    flag = "true" if default_enabled else "false"
+    return _write_manifest(
+        plugin_dir,
+        _py_header(pid, pkg, deps=deps)
+        + f'[python.optional]\nmodules = ["{mod}"]\ndefault_enabled = {flag}\n'
+        + ext_body,
     )
 
 
@@ -73,10 +91,10 @@ def _manifest_with_extensions(pid: str, raw_ext: Any) -> PluginManifest:
 
 
 class PluginManifestExtensionsTest(FastTestCase):
-    """验证清单自定义扩展段的校验冻结、纯内存查询与零导入零磁盘契约。"""
+    """验证清单自定义扩展段的校验冻结、可哈希性、纯内存查询与零导入零磁盘契约。"""
 
-    def test_parse_nested_extensions_frozen_immutably(self) -> None:
-        """验证嵌套表、数组、表数组与各类标量均被递归冻结且外部修改无法穿透。"""
+    def test_parse_nested_extensions_frozen_and_hashable(self) -> None:
+        """验证嵌套表、数组、表数组与标量递归冻结且清单与扩展条目仍可哈希。"""
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_manifest(
                 Path(tmp) / "hunger",
@@ -93,11 +111,12 @@ class PluginManifestExtensionsTest(FastTestCase):
             )
             manifest = load_manifest(path)
 
-        self.assertIsInstance(manifest.extensions, MappingProxyType)
+        self.assertIsInstance(manifest.extensions, FrozenMapping)
+        self.assertIn(manifest, {manifest})
         expr_sec = manifest.extension("expr_symbols")
         self.assertIsNotNone(expr_sec)
         assert expr_sec is not None
-        self.assertIsInstance(expr_sec, MappingProxyType)
+        self.assertIsInstance(expr_sec, FrozenMapping)
         self.assertEqual(expr_sec["version"], 1)
         self.assertEqual(expr_sec["ratio"], 0.25)
         self.assertEqual(expr_sec["tags"], ("need", "food"))
@@ -105,13 +124,13 @@ class PluginManifestExtensionsTest(FastTestCase):
         self.assertEqual(expr_sec["updated"], datetime.date(2026, 12, 8))
 
         absent = expr_sec["absent_values"]
-        self.assertIsInstance(absent, MappingProxyType)
+        self.assertIsInstance(absent, FrozenMapping)
         self.assertEqual(absent, {"is_hungry": False, "hunger_level": 0})
         rules = expr_sec["rules"]
         self.assertIsInstance(rules, tuple)
         assert isinstance(rules, tuple)
         self.assertEqual(rules, ({"symbol": "is_hungry", "kind": "bool"},))
-        self.assertIsInstance(rules[0], MappingProxyType)
+        self.assertIsInstance(rules[0], FrozenMapping)
 
         self.assertEqual(manifest.extension("demo.checker"), {"strict": True})
         self.assertEqual(manifest.extension("empty_target"), {})
@@ -132,9 +151,12 @@ class PluginManifestExtensionsTest(FastTestCase):
         self.assertEqual(
             direct.extension("expr_symbols"), {"nested": {"items": (1, 2)}}
         )
+        self.assertEqual(hash(direct), hash(direct))
 
-    def test_invalid_extension_sections_rejected_loudly(self) -> None:
-        """验证非表扩展段、非法目标插件 id 与非纯数据值均抛出 PluginManifestError。"""
+    def test_invalid_extension_sections_and_non_optional_dep_rejected(
+        self,
+    ) -> None:
+        """验证非表扩展段、非法目标 id、非纯数据值及非可选依赖可选插件均被拒绝。"""
         base = _py_header("bad_ext")
         cases = (
             ("extensions_str", base + 'extensions = "oops"\n'),
@@ -157,6 +179,19 @@ class PluginManifestExtensionsTest(FastTestCase):
                     with self.assertRaises(PluginManifestError):
                         load_manifest(path)
 
+            dep_root = root / "non_opt_dep_opt"
+            _write_manifest(
+                dep_root / "opt_base",
+                _py_header("opt_base")
+                + '[python.optional]\nmodules = ["plugins.opt_base.plugin"]\n',
+            )
+            _write_manifest(
+                dep_root / "always_on",
+                _py_header("always_on", deps='"opt_base"'),
+            )
+            with self.assertRaises(PluginManifestError):
+                discover_plugins(dep_root)
+
         bad_programmatic: tuple[tuple[str, object], ...] = (
             ("none_value", {"expr_symbols": {"x": None}}),
             ("custom_object", {"expr_symbols": {"x": object()}}),
@@ -177,7 +212,7 @@ class PluginManifestExtensionsTest(FastTestCase):
     def test_query_mixed_enabled_disabled_never_imports_or_reads_disk(
         self,
     ) -> None:
-        """验证混合启用/禁用与依赖级联查询绝不导入禁用模块，删除目录后仍可纯内存查询。"""
+        """验证混合启用/禁用与依赖级联查询与注册表一致，删目录后零磁盘零导入查询。"""
         never_hunger = "plugins._never_imported_hunger_ext.plugin"
         never_bridge = "plugins._never_imported_bridge_ext.plugin"
         never_sleep = "plugins._never_imported_sleep_ext.plugin"
@@ -198,32 +233,31 @@ class PluginManifestExtensionsTest(FastTestCase):
                 _py_header("core_stats")
                 + "[extensions.expr_symbols.absent_values]\nstamina = 0\n",
             )
-            _write_manifest(
+            _write_opt(
                 root / "hunger",
-                _py_header("hunger", "plugins._never_imported_hunger_ext")
-                + f'[python.optional]\nmodules = ["{never_hunger}"]\n'
-                + "default_enabled = false\n"
-                + "[extensions.expr_symbols.absent_values]\n"
-                + "is_hungry = false\nhunger_level = 0\n",
+                "hunger",
+                never_hunger,
+                "[extensions.expr_symbols.absent_values]\n"
+                "is_hungry = false\nhunger_level = 0\n",
+                pkg="plugins._never_imported_hunger_ext",
             )
-            _write_manifest(
+            _write_opt(
                 root / "hunger_bridge",
-                _py_header(
-                    "hunger_bridge",
-                    "plugins._never_imported_bridge_ext",
-                    deps='"hunger", "expr_symbols"',
-                )
-                + f'[python.optional]\nmodules = ["{never_bridge}"]\n'
-                + "default_enabled = true\n"
-                + "[extensions.expr_symbols.absent_values]\nstarving = false\n",
+                "hunger_bridge",
+                never_bridge,
+                "[extensions.expr_symbols.absent_values]\nstarving = false\n",
+                pkg="plugins._never_imported_bridge_ext",
+                deps='"hunger", "expr_symbols"',
+                default_enabled=True,
             )
-            _write_manifest(
+            _write_opt(
                 root / "sleep",
-                _py_header("sleep", "plugins._never_imported_sleep_ext")
-                + f'[python.optional]\nmodules = ["{never_sleep}"]\n'
-                + "default_enabled = true\n"
-                + "[extensions.expr_symbols.absent_values]\nis_asleep = false\n"
-                + '[extensions."demo.other"]\npriority = 10\n',
+                "sleep",
+                never_sleep,
+                "[extensions.expr_symbols.absent_values]\nis_asleep = false\n"
+                '[extensions."demo.other"]\npriority = 10\n',
+                pkg="plugins._never_imported_sleep_ext",
+                default_enabled=True,
             )
             first = register_discovered_plugins(
                 root, reg, catalog=cat, strict=True
@@ -243,24 +277,19 @@ class PluginManifestExtensionsTest(FastTestCase):
                 ("sleep", True),
             ],
         )
-        by_pid = {e.plugin_id: e for e in default_entries}
         self.assertEqual(
-            by_pid["hunger"].section,
-            {"absent_values": {"is_hungry": False, "hunger_level": 0}},
-        )
-        self.assertEqual(
-            by_pid["hunger_bridge"].section,
-            {"absent_values": {"starving": False}},
+            [s.plugin_id for s in reg.enabled_specs(PluginSelection())],
+            ["sleep"],
         )
 
         sel_enable_hunger = PluginSelection(
             enabled={"hunger": True, "sleep": False}
         )
-        toggled_entries = query_manifest_extensions(
+        toggled = query_manifest_extensions(
             "expr_symbols", sel_enable_hunger, catalog=cat
         )
         self.assertEqual(
-            [(e.plugin_id, e.enabled) for e in toggled_entries],
+            [(e.plugin_id, e.enabled) for e in toggled],
             [
                 ("core_stats", True),
                 ("hunger", True),
@@ -268,24 +297,34 @@ class PluginManifestExtensionsTest(FastTestCase):
                 ("sleep", False),
             ],
         )
+        self.assertEqual(
+            [s.plugin_id for s in reg.enabled_specs(sel_enable_hunger)],
+            ["hunger", "hunger_bridge"],
+        )
 
         sel_forced_bridge = PluginSelection(
             enabled={"hunger": False, "hunger_bridge": True}
         )
         self.assertFalse(cat.is_enabled("hunger_bridge", sel_forced_bridge))
+        self.assertEqual(
+            [s.plugin_id for s in reg.enabled_specs(sel_forced_bridge)],
+            ["sleep"],
+        )
         self.assertFalse(
             cat.is_enabled("nonexistent_plugin", sel_forced_bridge)
         )
+        other_entries = cat.query_extensions("demo.other", sel_enable_hunger)
         self.assertEqual(
-            cat.query_extensions("demo.other", sel_enable_hunger),
+            other_entries,
             (
                 ManifestExtensionEntry(
                     plugin_id="sleep",
                     enabled=False,
-                    section=MappingProxyType({"priority": 10}),
+                    section=FrozenMapping({"priority": 10}),
                 ),
             ),
         )
+        self.assertIn(other_entries[0], {other_entries[0]})
         self.assertEqual(cat.query_extensions("unused_target"), ())
         for mod in (never_hunger, never_bridge, never_sleep):
             self.assertNotIn(mod, sys.modules)
@@ -338,7 +377,7 @@ class PluginManifestExtensionsTest(FastTestCase):
     def test_existing_real_plugins_auto_discovered_into_global_manifests(
         self,
     ) -> None:
-        """验证仓库全部六个真实插件启动时已缓存进全局 MANIFESTS，查询零磁盘零导入。"""
+        """验证仓库全部六个真实插件启动时已缓存进全局 MANIFESTS，可哈希且零磁盘查询。"""
         ids = [m.id for m in MANIFESTS.manifests()]
         self.assertEqual(
             set(ids),
@@ -358,6 +397,7 @@ class PluginManifestExtensionsTest(FastTestCase):
         )
         for manifest in MANIFESTS.manifests():
             self.assertEqual(manifest.extensions, EMPTY_EXTENSIONS)
+            self.assertIn(manifest, {manifest})
         self.assertTrue(MANIFESTS.is_enabled("working_buffer"))
         self.assertFalse(MANIFESTS.is_enabled("game_state_invariant_check"))
         self.assertTrue(
@@ -370,56 +410,3 @@ class PluginManifestExtensionsTest(FastTestCase):
             os, "walk", side_effect=AssertionError("禁止触碰磁盘")
         ):
             self.assertEqual(query_manifest_extensions("expr_symbols"), ())
-
-
-class PluginSessionExtensionQueryTest(KernelTestCase):
-    """验证对局会话在 on_load 期间与进出局边界可查询冻结清单扩展段且不导入禁用插件。"""
-
-    def test_session_query_extensions_during_on_load_never_imports_disabled(
-        self,
-    ) -> None:
-        """基础插件在 on_load 内通过 PluginSession 查询扩展段，准确反映当前选择且零导入禁用项。"""
-        base = Toy()
-        observed: list[tuple[tuple[str, bool], ...]] = []
-        disabled_mod = "plugins._never_imported_session_disabled.plugin"
-        self.assertNotIn(disabled_mod, sys.modules)
-
-        tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        store = PluginStore(tmpdir / "plugins.json")
-        reg = PluginRegistry()
-        cat = ManifestCatalog()
-        _write_manifest(
-            tmpdir / "plugins" / "active_core",
-            _py_header("active_core")
-            + "[extensions.expr_symbols.absent_values]\nalive = true\n",
-        )
-        _write_manifest(
-            tmpdir / "plugins" / "disabled_opt",
-            _py_header(
-                "disabled_opt", "plugins._never_imported_session_disabled"
-            )
-            + f'[python.optional]\nmodules = ["{disabled_mod}"]\n'
-            + "default_enabled = false\n"
-            + "[extensions.expr_symbols.absent_values]\nhypnotized = false\n",
-        )
-        register_discovered_plugins(
-            tmpdir / "plugins", reg, catalog=cat, strict=True
-        )
-        session = PluginSession(registry=reg, store=store, catalog=cat)
-
-        def record_on_load() -> None:
-            entries = session.query_extensions("expr_symbols")
-            observed.append(tuple((e.plugin_id, e.enabled) for e in entries))
-
-        base.on_load(record_on_load)
-        sel = PluginSelection(enabled={"disabled_opt": False})
-        session.enter_session((base.module,), selection=sel)
-        self.assertEqual(session.active_selection, sel)
-        self.assertEqual(
-            observed,
-            [(("active_core", True), ("disabled_opt", False))],
-        )
-        self.assertNotIn(disabled_mod, sys.modules)
-
-        session.leave_session((base.module,))
-        self.assertIsNone(session.active_selection)

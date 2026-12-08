@@ -17,6 +17,7 @@ from Script.Modules.plugins.extensions import (
     ExtensionMap,
     ExtensionSection,
     ExtensionValue,
+    FrozenMapping,
     ManifestExtensionEntry,
     PluginManifestError,
 )
@@ -61,6 +62,7 @@ __all__ = [
     "ExtensionMap",
     "ExtensionSection",
     "ExtensionValue",
+    "FrozenMapping",
     "MANIFESTS",
     "MANIFEST_FILENAME",
     "ManifestCatalog",

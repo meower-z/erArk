@@ -139,6 +139,7 @@ class PluginManifest:
             slot=opt.slot,
             before=opt.before,
             after=opt.after,
+            dependencies=self.dependencies,
         )
 
 
@@ -362,12 +363,23 @@ def _sort_by_dependencies(
                     raise PluginManifestError(
                         f"插件 {pid!r} 依赖的插件 {dep!r} 未在插件目录中发现"
                     )
+                if (
+                    manifest.optional is None
+                    and active[dep].optional is not None
+                ):
+                    raise PluginManifestError(
+                        f"非可选插件 {pid!r} 不能硬依赖可选插件 {dep!r}"
+                    )
     else:
         while True:
             drop = [
                 pid
                 for pid, m in active.items()
-                if any(dep not in active for dep in m.dependencies)
+                if any(
+                    dep not in active
+                    or (m.optional is None and active[dep].optional is not None)
+                    for dep in m.dependencies
+                )
             ]
             if not drop:
                 break

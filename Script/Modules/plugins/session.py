@@ -85,7 +85,11 @@ class PluginSession:
         )
         return modules, active_ids
 
-    def _sync_from_kernel(self, base_order: Sequence[ModuleType]) -> None:
+    def _sync_from_kernel(
+        self,
+        base_order: Sequence[ModuleType],
+        base_selection: PluginSelection | None = None,
+    ) -> None:
         loaded = set(core.loaded_plugins())
         base_names = {mod.__name__ for mod in base_order}
         remaining = tuple(
@@ -97,6 +101,18 @@ class PluginSession:
         )
         self._active_optional_ids = remaining
         self._session_active = bool(remaining)
+        if not remaining:
+            self._active_selection = None
+        else:
+            remaining_set = set(remaining)
+            synced_enabled = {
+                spec.plugin_id: (spec.plugin_id in remaining_set)
+                for spec in self._registry.specs()
+            }
+            order = () if base_selection is None else base_selection.order
+            self._active_selection = PluginSelection(
+                enabled=synced_enabled, order=order
+            )
 
     def enter_session(
         self,
@@ -115,10 +131,7 @@ class PluginSession:
         try:
             core.load(modules)
         except BaseException:
-            self._sync_from_kernel(base_order)
-            self._active_selection = (
-                previous_selection if self._session_active else None
-            )
+            self._sync_from_kernel(base_order, previous_selection)
             raise
         self._session_active = True
         self._active_optional_ids = active_ids

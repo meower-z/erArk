@@ -83,6 +83,7 @@ class OptionalPluginSpec:
     slot: PluginSlot = "outermost"
     before: tuple[str, ...] = ()
     after: tuple[str, ...] = ()
+    dependencies: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """校验清单字段合法性、插槽枚举与约束无自引用冲突"""
@@ -106,6 +107,11 @@ class OptionalPluginSpec:
             raise ValueError(f"无效的插件插槽: {self.slot!r}")
         _validate_token_tuple(self.before, "before", allow_empty=True)
         _validate_token_tuple(self.after, "after", allow_empty=True)
+        _validate_token_tuple(
+            self.dependencies, "dependencies", allow_empty=True
+        )
+        if self.plugin_id in self.dependencies:
+            raise ValueError(f"可选插件 {self.plugin_id} 不能依赖自身")
         self_targets = {self.plugin_id, *self.modules}
         if self_targets & (set(self.before) | set(self.after)):
             raise ValueError(f"可选插件 {self.plugin_id} 不能约束自身顺序")
@@ -253,11 +259,30 @@ class PluginRegistry:
     def enabled_specs(
         self, selection: PluginSelection
     ) -> tuple[OptionalPluginSpec, ...]:
-        """按 ordered_specs 顺序返回当前启用的可选插件清单"""
+        """按 ordered_specs 顺序返回当前启用且硬依赖已满足的可选插件清单"""
+        resolved: dict[str, bool] = {}
+        visiting: set[str] = set()
+
+        def is_effective(plugin_id: str) -> bool:
+            cached = resolved.get(plugin_id)
+            if cached is not None:
+                return cached
+            spec = self._specs.get(plugin_id)
+            if spec is None:
+                return True
+            if plugin_id in visiting or not selection.is_enabled(spec):
+                resolved[plugin_id] = False
+                return False
+            visiting.add(plugin_id)
+            deps_ok = all(is_effective(dep) for dep in spec.dependencies)
+            visiting.remove(plugin_id)
+            resolved[plugin_id] = deps_ok
+            return deps_ok
+
         return tuple(
             spec
             for spec in self.ordered_specs(selection)
-            if selection.is_enabled(spec)
+            if is_effective(spec.plugin_id)
         )
 
     def move(
