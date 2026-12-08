@@ -11,6 +11,7 @@ members = [
     "plugins/clock_timers",
     "plugins/character_location",
     "plugins/action_history",
+    "plugins/character_activation_status",
 ]
 
 [workspace.package]

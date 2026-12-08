@@ -1,4 +1,5 @@
 mod action_history_bridge;
+mod character_activation_status_bridge;
 mod character_location_bridge;
 mod clock_timers_bridge;
 mod condition_filter_bridge;
@@ -33,6 +34,10 @@ use crate::action_history_bridge::{
     action_history_recent_ids_from_data, action_history_recent_ids_state,
     action_history_recent_state, action_history_record_state,
 };
+use crate::character_activation_status_bridge::{
+    cas_apply_active_delta, cas_check_single_location, cas_sort_character_keys,
+    cas_update_archived_field,
+};
 use crate::character_location_bridge::{
     character_location_apply_delta, character_location_build_index,
 };
@@ -49,7 +54,7 @@ use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 9, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 10, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
@@ -77,7 +82,7 @@ pub(crate) fn fraction_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     Ok(cell.bind(py))
 }
 
-fn mapping_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn mapping_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     let cell = MAPPING_ABC.get_or_try_init(py, || -> PyResult<Py<PyType>> {
         let m = py.import("collections.abc")?;
         let cls = m.getattr("Mapping")?.downcast_into::<PyType>()?;
@@ -1184,6 +1189,10 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(clock_timers_clamp, m)?)?;
     m.add_function(wrap_pyfunction!(character_location_build_index, m)?)?;
     m.add_function(wrap_pyfunction!(character_location_apply_delta, m)?)?;
+    m.add_function(wrap_pyfunction!(cas_sort_character_keys, m)?)?;
+    m.add_function(wrap_pyfunction!(cas_apply_active_delta, m)?)?;
+    m.add_function(wrap_pyfunction!(cas_update_archived_field, m)?)?;
+    m.add_function(wrap_pyfunction!(cas_check_single_location, m)?)?;
     m.add_function(wrap_pyfunction!(dijkstra_shortest_paths, m)?)?;
     m.add_function(wrap_pyfunction!(action_history_on_end_action, m)?)?;
     m.add_function(wrap_pyfunction!(action_history_record_state, m)?)?;
