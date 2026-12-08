@@ -2,89 +2,58 @@
 角色所在地点插件（character_location）
 ======================================
 维护活跃角色到地点标识的多对一空间映射（character_location.location），
-以纯函数形式暴露标准内核洋葱钩子点 relocate 及 O(1) 显式快照空间查询接口，
-并通过 @core.on_commit 与 core.reset 输出钩子在 GameState.index 中增量维护不落盘反向在场索引。
-本插件仅依赖内核，不包含地图拓扑、路径移动、容量或门锁语义。
+提供标准内核洋葱钩子点 relocate、O(1) 显式快照空间查询与不落盘反向在场索引，
+并内置零图拓扑依赖的静态地点目录子模块（LocationSpec / LocationCatalog）
+及完全可选的 expr_symbols 查询符号绑定。
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import cast
-
 from Script.Kernel import core, state as kernel_state
+from plugins.character_location._catalog import EMPTY_CATALOG, LocationCatalog
+from plugins.character_location._spec import (
+    CatalogFrozenError,
+    DuplicateLocationError,
+    LocationCatalogError,
+    LocationMeta,
+    LocationSpec,
+)
+from plugins.character_location._expr_symbols import (
+    EXPR_SYMBOL_ABSENT_VALUES,
+    LOCATION_SYMBOL_NAMES,
+    SYM_CAPACITY,
+    SYM_HEADCOUNT,
+    SYM_IS_FULL,
+    SYM_LOCATION,
+    SYM_REGION,
+    SYM_REMAINING_CAPACITY,
+    SYM_TAGS,
+    SYMBOL_PREFIX,
+    bind_expr_symbols,
+    declare_expr_symbol_fallbacks,
+    location_symbol_name,
+)
 from plugins.character_location._index import (
+    INDEX_KEY,
+    LOCATION_KEY,
     apply_occupancy_delta,
     build_by_location,
+    headcount,
+    location_of,
+    norm_location,
+    occupants,
+    same_location,
 )
 
-LOCATION_KEY = "character_location.location"
-""" 存放在活跃角色 data 中的所在地点标识键 """
-INDEX_KEY = "character_location.by_location"
-""" 存放在 GameState.index 中的非持久化反向在场索引键 """
 RELOCATE_HOOK = "character_location.Relocate"
 """ 原子地点迁移原语的标准内核洋葱钩子点名 """
-
-
-def _norm_location(raw: object) -> str | None:
-    if type(raw) is str:
-        return raw if raw else None
-    if isinstance(raw, str):
-        text = str.__str__(raw)
-        return text if text else None
-    return None
-
-
-def location_of(state: core.GameState, who: str) -> str | None:
-    """在显式快照上以 O(1) 查询活跃角色所在地点标识，不在场或未定位时返回 None。"""
-    if not isinstance(who, str):
-        return None
-    char = state.characters.get(who)
-    if char is None:
-        return None
-    return _norm_location(char.data.get(LOCATION_KEY))
-
-
-def occupants(state: core.GameState, location_id: str) -> tuple[str, ...]:
-    """在显式快照上以 O(1) 查询指定地点的活跃角色升序元组，未建索引时自动扫描回退。"""
-    if not isinstance(location_id, str) or not location_id:
-        return ()
-    by_loc = core.index_value(state, INDEX_KEY)
-    if isinstance(by_loc, Mapping):
-        bucket = by_loc.get(location_id)
-        if isinstance(bucket, tuple):
-            return cast(tuple[str, ...], bucket)
-        return ()
-    return tuple(
-        sorted(
-            who
-            for who, char in state.characters.items()
-            if _norm_location(char.data.get(LOCATION_KEY)) == location_id
-        )
-    )
-
-
-def headcount(state: core.GameState, location_id: str) -> int:
-    """在显式快照上以 O(1) 返回指定地点当前的活跃角色人数。"""
-    return len(occupants(state, location_id))
-
-
-def same_location(state: core.GameState, who_a: str, who_b: str) -> bool:
-    """在显式快照上以 O(1) 判断两名活跃角色是否位于同一有效地点。"""
-    loc_a = location_of(state, who_a)
-    if loc_a is None:
-        return False
-    if who_a == who_b:
-        return True
-    loc_b = location_of(state, who_b)
-    return loc_b is not None and loc_a == loc_b
 
 
 def rebuild_index(state: core.GameState) -> core.GameState:
     """基于给定快照的活跃角色正向地点映射确定性重建反向在场索引并返回新快照。"""
     pairs: list[tuple[str, str]] = []
     for who, char in state.characters.items():
-        loc = _norm_location(char.data.get(LOCATION_KEY))
+        loc = norm_location(char.data.get(LOCATION_KEY))
         if loc is not None:
             pairs.append((who, loc))
     return core.with_index(state, INDEX_KEY, build_by_location(pairs))
@@ -172,11 +141,31 @@ def _rebuild_on_reset(game: core.GameState) -> core.GameState:
 
 
 __all__ = [
+    "CatalogFrozenError",
+    "DuplicateLocationError",
+    "EMPTY_CATALOG",
+    "EXPR_SYMBOL_ABSENT_VALUES",
     "INDEX_KEY",
     "LOCATION_KEY",
+    "LOCATION_SYMBOL_NAMES",
+    "LocationCatalog",
+    "LocationCatalogError",
+    "LocationMeta",
+    "LocationSpec",
     "RELOCATE_HOOK",
+    "SYMBOL_PREFIX",
+    "SYM_CAPACITY",
+    "SYM_HEADCOUNT",
+    "SYM_IS_FULL",
+    "SYM_LOCATION",
+    "SYM_REGION",
+    "SYM_REMAINING_CAPACITY",
+    "SYM_TAGS",
+    "bind_expr_symbols",
+    "declare_expr_symbol_fallbacks",
     "headcount",
     "location_of",
+    "location_symbol_name",
     "occupants",
     "rebuild_index",
     "relocate",

@@ -1,7 +1,7 @@
 id = "character_location"
 version = "0.1.0"
 display_name = "角色所在地点"
-description = "维护活跃角色到地点标识的多对一空间映射、不可变迁移钩子点与基于内核提交路由的非持久化反向在场索引，不依赖图拓扑或移动规则"
+description = "维护活跃角色到地点标识的多对一空间映射、静态地点目录元数据、不可变迁移钩子点与基于内核提交路由的非持久化反向在场索引，不依赖图拓扑或移动规则"
 
 [rust]
 crate = "character_location"
