@@ -104,7 +104,7 @@ class RustBridgeTest(FastTestCase):
     def test_backend_info_and_abi_version(self) -> None:
         """校验 ABI_VERSION 与 backend_info 元数据字段"""
         mod = self._native_mod()
-        self.assertEqual(mod.ABI_VERSION, (0, 9, 0))
+        self.assertEqual(mod.ABI_VERSION, (0, 10, 0))
         info = mod.backend_info()
         self.assertEqual(info["backend"], "rust")
         self.assertEqual(info["abi_version"], "0.9.0")

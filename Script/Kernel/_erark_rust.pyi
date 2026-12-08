@@ -478,6 +478,23 @@ def character_location_apply_delta(
     transitions: Iterable[tuple[str, str | None, str | None]],
     delete_sentinel: object,
 ) -> dict[str, Any]: ...
+def cas_sort_character_keys(keys: Iterable[str]) -> tuple[str, ...]: ...
+def cas_apply_active_delta(
+    base: Iterable[str],
+    added: Iterable[str],
+    removed: Iterable[str],
+) -> tuple[str, ...]: ...
+def cas_update_archived_field(
+    char_data: Mapping[str, Any] | PersistentMap,
+    who: str,
+    key: str,
+    old: Any,
+    new: Any,
+) -> PersistentMap: ...
+def cas_check_single_location(
+    active_keys: Iterable[str],
+    offstage: Mapping[str, Any] | PersistentMap | None,
+) -> None: ...
 def dijkstra_shortest_paths(
     graph: dict[str, dict[str, int]], start: str
 ) -> list[tuple[str, int | None, list[str], list[int]]]: ...
