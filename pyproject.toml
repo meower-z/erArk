@@ -112,7 +112,7 @@ select = ["F", "E4", "E7", "E9", "B", "PLE"]
 # 被导入的模块在载入时构建游戏数据，或者注册面板、检查、官方事件的提供函数与状态机。
 "game.py" = ["F401"]
 "Script/System/Official_Event_System/official_event_handle.py" = ["F401"]
-"Script/Test/Static_Check/__init__.py" = ["F401"]
+"plugins/game_state_invariant_check/__init__.py" = ["F401"]
 "tests/fast/test_game_clock_passes_checks.py" = ["F401"]
 "tests/slow/test_foot_cloth_fills_locker_semen.py" = ["F401"]
 "tests/slow/test_lint_target_csv_full_check.py" = ["F401"]

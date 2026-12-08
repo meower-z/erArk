@@ -19,9 +19,11 @@ from Script.Kernel import core
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import ui_hooks
 from Script.Protocol.diagnostic_events import DiagnosticLevel
-from Script.Test.Static_Check import check_log
-from Script.Test.Static_Check.check_registry import CheckFailure
-from Script.Test.Static_Check.engine import IncrementalContractEngine
+from plugins.game_state_invariant_check import check_log
+from plugins.game_state_invariant_check.check_registry import CheckFailure
+from plugins.game_state_invariant_check.engine import (
+    IncrementalContractEngine,
+)
 
 NOTICE_SOURCE = "静态自检"
 """ 后台静态检查发出带外诊断通知时使用的来源标识。 """

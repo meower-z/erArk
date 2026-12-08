@@ -375,7 +375,7 @@ class Book43RemovedTest(SlowTestCase):
         """干员借着、正读着 43 号书，阅读推荐与图书馆展示列表里有它：读档后借书一致性自检 ISLAND-21
         随即通过，存档里没有对 43 号书与类型 43 的引用；再存再读一次，借阅表不变"""
         from Script.Modules.domains import chara_life, library
-        from Script.Test.Static_Check.checks import check_island
+        from plugins.game_state_invariant_check.checks import check_island
 
         self.lend_and_read_book()
         recommended = library.recommended() | {BOOK_TYPE}

@@ -168,7 +168,7 @@ class GrowthEventsMatchStageTest(SlowTestCase):
         from Script.UI.Panel import growth_panel
         from Script.Modules.domains import growth, official
         from Script.System.Official_Event_System import official_event_handle
-        from Script.Test.Static_Check.checks import check_official
+        from plugins.game_state_invariant_check.checks import check_official
 
         self.assertNotIn(
             UNKNOWN_EVENT_UID,

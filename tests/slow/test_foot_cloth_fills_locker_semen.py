@@ -85,9 +85,11 @@ class FootClothFillsLockerSemenTest(SlowTestCase):
         """脱鞋袜进衣柜后：鞋袜与鞋上的精液进了衣柜，衣柜精液表覆盖全部服装部位，BODY-10 不报告失败"""
         from Script.Modules.domains import wardrobe
 
-        import Script.Test.Static_Check  # noqa: F401  导入即注册全部检查
+        import plugins.game_state_invariant_check  # noqa: F401  导入即注册全部检查
         from Script.Config import game_config
-        from Script.Test.Static_Check.check_registry import get_all_checks
+        from plugins.game_state_invariant_check.check_registry import (
+            get_all_checks,
+        )
 
         cd, socks, shoes = self.foot_cloth_to_locker()
         self.assertEqual(

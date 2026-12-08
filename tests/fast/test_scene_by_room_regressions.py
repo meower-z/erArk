@@ -22,7 +22,7 @@ from Script.Modules import load_order
 from Script.Modules.domains import activity, flags, identity, roster
 from Script.Modules.domains import scene_state
 from Script.Modules.gameplay_resolution import actions, working
-from Script.Test.Static_Check.checks import check_place
+from plugins.game_state_invariant_check.checks import check_place
 from tests import kernel_data, kernel_project
 from tests.education._outside_step import outside_step_keys
 from tests.fast.base import FastTestCase

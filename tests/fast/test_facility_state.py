@@ -18,7 +18,7 @@ from Script.Modules.domains import facility, official
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import upgrade
 from Script.System.Official_Event_System import ri_value
-from Script.Test.Static_Check.check_registry import get_all_checks
+from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 

@@ -21,7 +21,7 @@ from Script.Kernel import core
 from Script.Modules.domains import facility, production, roster, warehouse
 from Script.Modules.gameplay_resolution import assembly_service, working
 from Script.Modules.save_load import upgrade
-from Script.Test.Static_Check.check_registry import get_all_checks
+from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from Script.Modules.domains import chara_life

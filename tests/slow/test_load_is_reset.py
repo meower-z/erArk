@@ -199,7 +199,7 @@ class LoadIsResetTest(SlowTestCase):
         之后的静态检查没有 BEHAV-02 的失败
         """
         reset = game("Script.Modules.save_load.reset")
-        static_check = game("Script.Test.Static_Check")
+        static_check = game("plugins.game_state_invariant_check")
         game_time = game("Script.Design.game_time")
         repair_clocks: list[int] = []
 

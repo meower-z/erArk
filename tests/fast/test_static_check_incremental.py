@@ -28,7 +28,7 @@ from Script.Modules.domains import (
     scene_state,
 )
 from Script.Modules.gameplay_resolution import working
-from Script.Test.Static_Check import (
+from plugins.game_state_invariant_check import (
     CheckReport,
     IncrementalContractEngine,
     check_state,

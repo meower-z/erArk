@@ -31,7 +31,7 @@ from Script.Modules.domains import (
     wardrobe,
 )
 from Script.Modules.gameplay_resolution import readonly, working
-from Script.Test.Static_Check import (
+from plugins.game_state_invariant_check import (
     CheckFailure,
     IncrementalContractEngine,
     Severity,
@@ -39,7 +39,9 @@ from Script.Test.Static_Check import (
     get_all_checks,
     get_check_specs,
 )
-from Script.Test.Static_Check.context_views import materialize_live_game
+from plugins.game_state_invariant_check.context_views import (
+    materialize_live_game,
+)
 from tests.fast.base import FastTestCase
 
 RETIRED_IDS = (

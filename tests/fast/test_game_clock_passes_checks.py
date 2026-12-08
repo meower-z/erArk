@@ -11,9 +11,9 @@ BEHAV-10/11/12/22 与 BEHAV-07 共用同一个类型判定，类型判定通过�
 import datetime
 from typing import TYPE_CHECKING
 
-import Script.Test.Static_Check  # noqa: F401  导入即注册全部检查
+import plugins.game_state_invariant_check  # noqa: F401  导入即注册全部检查
 from Script.Design import game_time
-from Script.Test.Static_Check.check_registry import get_all_checks
+from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase
 from tests import world
 from tests import kernel_data
@@ -21,7 +21,7 @@ from tests.chara_activity import behave
 from Script.Modules.domains import activity
 
 if TYPE_CHECKING:
-    from Script.Test.Static_Check.check_registry import CheckFailure
+    from plugins.game_state_invariant_check.check_registry import CheckFailure
 
 
 def run(check_id: str) -> "list[CheckFailure]":

@@ -18,7 +18,7 @@ from Script.Design import basement
 from Script.Kernel import core
 from Script.Modules.domains import country, fridge, warehouse
 from Script.Modules.gameplay_resolution import working
-from Script.Test.Static_Check.check_registry import get_all_checks
+from plugins.game_state_invariant_check.check_registry import get_all_checks
 from Script.UI.Moudle import draw
 from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase

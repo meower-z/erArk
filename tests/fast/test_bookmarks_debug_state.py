@@ -20,7 +20,7 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, bookmarks, country, history, modes
 from Script.Modules.save_load import index, kernel_state
 from Script.System.Medical_System import medical_service
-from Script.Test.Static_Check import check_log
+from plugins.game_state_invariant_check import check_log
 from Script.UI.Moudle import draw
 from tests import kernel_data, legacy_save, npc_templates
 from tests.fast.base import FastTestCase

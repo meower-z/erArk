@@ -23,7 +23,7 @@ from Script.Kernel import core
 from Script.Modules.domains import identity, needs, roster
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import index
-from Script.Test.Static_Check import snapshot
+from plugins.game_state_invariant_check import snapshot
 from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 from Script.Modules.save_load.legacy_pickle import LegacyObject

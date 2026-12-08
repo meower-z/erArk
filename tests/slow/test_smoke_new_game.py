@@ -4,8 +4,8 @@
 ================================================================================
 开新游戏（开局时间为 tests.world.START_TIME，10:00）后，博士在原地反复用「等待五分钟」，主循环推进 HOURS 个小时，
 其间至少一名干员吃饭；每一步结束都记一份行为快照（tests/snapshot.py）。
-开局时和此后每个整点各跑一遍全部静态自检（Script.Test.Static_Check.run_all_checks，
-可选插件 static_check 启用时通过后台工作线程异步增量校验），
+开局与每个整点各跑一遍全部静态自检（plugins.game_state_invariant_check.run_all_checks，
+启用该可选插件时由后台线程异步增量校验），
 任何一条失败都让测试失败，失败信息写明整点与检查编号。
 
 快照写到 LAST_RUN；与提交在仓库里的基准比较：
@@ -39,8 +39,8 @@ class SmokeNewGameTest(SlowTestCase):
         from Script.Design import game_time
 
         from Script.Core import constant
-        from Script.Test import Static_Check
-        from Script.Test.Static_Check import checks
+        from plugins import game_state_invariant_check
+        from plugins.game_state_invariant_check import checks
         from tests.snapshot import ActionLog, Recorder, capture
 
         checks_dir = os.path.dirname(checks.__file__)
@@ -68,7 +68,7 @@ class SmokeNewGameTest(SlowTestCase):
             from Script.Design import game_time
 
             hour = game_time.now().strftime("%m-%d %H:%M")
-            for f in Static_Check.run_all_checks():
+            for f in game_state_invariant_check.run_all_checks():
                 failures.append(
                     f"{hour} {f.check_id} {f.check_name}: {f.message[:300]}"
                 )

@@ -17,7 +17,7 @@ from Script.Core import save_handle
 from Script.Kernel import core
 from Script.Modules.domains import activity, country
 from Script.Modules.save_load import index
-from Script.Test.Static_Check.checks.check_observable import (
+from plugins.game_state_invariant_check.checks.check_observable import (
     check_observable_05,
 )
 from tests import kernel_data, legacy_save, npc_templates

@@ -34,7 +34,7 @@ from Script.Modules.domains import (
 from Script.Modules.gameplay_resolution import actions, time_hooks
 from Script.Modules.npc_action_choice import choice, choose
 from Script.System.Education_System import sex_class_handle
-from Script.Test.Static_Check.checks import check_observable
+from plugins.game_state_invariant_check.checks import check_observable
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 
