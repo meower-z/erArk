@@ -14,6 +14,7 @@ members = [
     "plugins/action_history",
     "plugins/action_state_deltas",
     "plugins/character_activation_status",
+    "tools/launcher",
 ]
 
 [workspace.package]

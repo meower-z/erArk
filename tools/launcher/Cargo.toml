@@ -1,0 +1,10 @@
+[package]
+name = "erark_launcher"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "erArk"
+path = "src/main.rs"
+
+[dependencies]
