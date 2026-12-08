@@ -104,10 +104,10 @@ class RustBridgeTest(FastTestCase):
     def test_backend_info_and_abi_version(self) -> None:
         """校验 ABI_VERSION 与 backend_info 元数据字段"""
         mod = self._native_mod()
-        self.assertEqual(mod.ABI_VERSION, (0, 14, 0))
+        self.assertEqual(mod.ABI_VERSION, (0, 15, 0))
         info = mod.backend_info()
         self.assertEqual(info["backend"], "rust")
-        self.assertEqual(info["abi_version"], "0.14.0")
+        self.assertEqual(info["abi_version"], "0.15.0")
         self.assertEqual(info["abi3"], "py312")
 
     def test_persistent_map_structural_sharing_and_identity(self) -> None:
@@ -379,3 +379,75 @@ class RustBridgeTest(FastTestCase):
             mod.RustWeightedDistribution([1.0, float("nan")])
         with self.assertRaises(ValueError):
             dist.select_unit(1.0)
+
+    def test_player_context_bridge(self) -> None:
+        """验证 player_context PyO3 桥接索引构建、差量更新与映射往返。"""
+        mod = self._native_mod()
+        empty = mod.RustPlayerContextIndex.empty()
+        self.assertIsNone(empty.protagonist)
+        self.assertIsNone(empty.location)
+        self.assertEqual(empty.same_room_characters(), ())
+        self.assertEqual(empty.same_room_characters(True), ())
+        self.assertFalse(empty.in_same_room("alice"))
+        self.assertIsNone(empty.default_room_target())
+        self.assertFalse(empty.can_see("alice"))
+
+        idx = mod.RustPlayerContextIndex.build(
+            "alice",
+            "bridge",
+            [("charlie", "bridge"), ("bob", "dorm"), ("alice", "bridge")],
+        )
+        self.assertEqual(idx.protagonist, "alice")
+        self.assertEqual(idx.location, "bridge")
+        self.assertEqual(idx.same_room_characters(), ("charlie",))
+        self.assertEqual(idx.same_room_characters(True), ("alice", "charlie"))
+        self.assertTrue(idx.in_same_room("alice"))
+        self.assertTrue(idx.in_same_room("charlie"))
+        self.assertFalse(idx.in_same_room("bob"))
+        self.assertEqual(idx.default_room_target(), "charlie")
+        self.assertTrue(idx.can_see("charlie"))
+        self.assertFalse(idx.can_see("bob"))
+
+        pm = idx.to_persistent_map()
+        decoded = mod.RustPlayerContextIndex.from_persistent_map(pm)
+        self.assertIsNotNone(decoded)
+        assert decoded is not None
+        self.assertEqual(
+            decoded.same_room_characters(True), ("alice", "charlie")
+        )
+
+        updated = idx.apply_delta([("bob", True), ("charlie", False)])
+        self.assertEqual(updated.same_room_characters(), ("bob",))
+        self.assertEqual(updated.default_room_target(), "bob")
+
+        from_bucket = mod.RustPlayerContextIndex.from_room_bucket(
+            "alice", "bridge", ["bob", "alice"]
+        )
+        self.assertEqual(
+            from_bucket.same_room_characters(True), ("alice", "bob")
+        )
+
+        built_map = mod.player_context_build_index(
+            "alice", "bridge", [("charlie", "bridge"), ("bob", "dorm")]
+        )
+        self.assertEqual(built_map["others"], ("charlie",))
+        bucket_map = mod.player_context_build_from_bucket(
+            "alice", "bridge", ["charlie", "alice"]
+        )
+        self.assertEqual(bucket_map, built_map)
+
+        sentinel = object()
+        self.assertEqual(
+            mod.player_context_apply_delta(
+                built_map, [("bob", False)], sentinel
+            ),
+            {},
+        )
+        delta = mod.player_context_apply_delta(
+            built_map, [("bob", True), ("charlie", False)], sentinel
+        )
+        self.assertEqual(delta["others"], ("bob",))
+        self.assertEqual(delta["all"], ("alice", "bob"))
+        self.assertEqual(delta["default_target"], "bob")
+        self.assertTrue(delta["members"]["bob"])
+        self.assertNotIn("charlie", delta["members"])

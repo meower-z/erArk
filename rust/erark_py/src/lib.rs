@@ -6,6 +6,7 @@ mod clock_timers_bridge;
 mod condition_filter_bridge;
 mod expr_bridge;
 mod graph_bridge;
+mod player_context_bridge;
 mod runtime_bridge;
 mod sampling_bridge;
 mod seasonal_calendar_bridge;
@@ -55,6 +56,10 @@ use crate::expr_bridge::{
     PyRustBoolExpr, PyRustFormulaExpr, PyRustSymbolEngine, PyRustSymbolQuery,
 };
 use crate::graph_bridge::dijkstra_shortest_paths;
+use crate::player_context_bridge::{
+    PyRustPlayerContextIndex, player_context_apply_delta, player_context_build_from_bucket,
+    player_context_build_index,
+};
 use crate::runtime_bridge::{
     PyActionSchedulerCore, PyEventTableCore, PyHookIndex, PyPluginLifecycleCore,
     PyTriggerTrackerCore,
@@ -65,7 +70,7 @@ use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 14, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 15, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
@@ -1200,10 +1205,14 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustSamplingRng>()?;
     m.add_class::<PyRustWeightedDistribution>()?;
     m.add_class::<PyRustSeasonalCalendar>()?;
+    m.add_class::<PyRustPlayerContextIndex>()?;
     m.add_function(wrap_pyfunction!(clock_timers_next_stop, m)?)?;
     m.add_function(wrap_pyfunction!(clock_timers_clamp, m)?)?;
     m.add_function(wrap_pyfunction!(character_location_build_index, m)?)?;
     m.add_function(wrap_pyfunction!(character_location_apply_delta, m)?)?;
+    m.add_function(wrap_pyfunction!(player_context_build_index, m)?)?;
+    m.add_function(wrap_pyfunction!(player_context_build_from_bucket, m)?)?;
+    m.add_function(wrap_pyfunction!(player_context_apply_delta, m)?)?;
     m.add_function(wrap_pyfunction!(cas_sort_character_keys, m)?)?;
     m.add_function(wrap_pyfunction!(cas_apply_active_delta, m)?)?;
     m.add_function(wrap_pyfunction!(cas_update_archived_field, m)?)?;

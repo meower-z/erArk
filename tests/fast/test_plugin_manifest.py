@@ -353,6 +353,7 @@ class PluginManifestTest(FastTestCase):
                 "game_state_invariant_check",
                 "working_buffer",
                 "narrative_stream_protocol",
+                "player_context",
             },
         )
         self.assertLess(ids.index("condition_filter"), ids.index("expr"))
@@ -376,6 +377,7 @@ class PluginManifestTest(FastTestCase):
             "seasonal_calendar",
             "graph",
             "sampling",
+            "player_context",
         ):
             manifest = by_id[plugin_id]
             self.assertEqual(manifest.rust, RustComponent(crate=plugin_id))
@@ -385,6 +387,7 @@ class PluginManifestTest(FastTestCase):
             )
         self.assertEqual(by_id["character_location"].dependencies, ())
         self.assertEqual(by_id["sampling"].dependencies, ())
+        self.assertEqual(by_id["player_context"].dependencies, ())
         avail_manifest = by_id["character_availability_flag_registry"]
         self.assertEqual(avail_manifest.dependencies, ("expr",))
         self.assertIsNone(avail_manifest.rust)
