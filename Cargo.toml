@@ -8,6 +8,7 @@ members = [
     "plugins/pure_expr",
     "plugins/seasonal_calendar",
     "plugins/graph",
+    "plugins/clock_timers",
 ]
 
 [workspace.package]
