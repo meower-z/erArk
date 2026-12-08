@@ -3,8 +3,9 @@
 ============================
 提供 NarrativeStream 协议实例：
 - 在同行动/作用域内缓冲所有结构化叙事载荷，冲刷时保持主叙事顺序并将里程碑后置；
-- 模态提问前自动冲刷已缓冲叙事文本，并校验前端返回值符合选项约束；
-- 通过 flush_hook 与 ask_modal_hook 两个标准洋葱钩子点实现依赖倒置，
+- 嵌套作用域正常退出归并到外层，异常退出仅回滚该层未冲刷片段；
+- 模态提问前自动冲刷已缓冲叙事文本，并按生效提问校验前端返回值；
+- 通过 flush_hook 与 ask_modal_hook 两个独立洋葱钩子点实现依赖倒置，
   无前端挂载时默认静默丢弃冲刷载荷并返回模态提问的 default_answer。
 """
 
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any
 
 from plugins.narrative_stream_protocol._hooks import OnionHookPoint
@@ -32,6 +34,13 @@ def _default_ask_modal[T](prompt: ModalPrompt[T]) -> T:
     return prompt.default_answer
 
 
+@dataclass(frozen=True, slots=True)
+class _ScopeFrame:
+    scope_id: str | None
+    entry_len: int
+    entry_epoch: int
+
+
 class NarrativeStream:
     """
     行动与事件结算期叙事流协议对象。
@@ -41,7 +50,8 @@ class NarrativeStream:
     def __init__(self) -> None:
         """初始化空缓冲与无头默认行为的 flush / ask_modal 洋葱钩子点。"""
         self._buffer: list[NarrativePayload] = []
-        self._scope_stack: list[str | None] = []
+        self._scope_stack: list[_ScopeFrame] = []
+        self._flush_epoch = 0
         self._flush_hook: OnionHookPoint[NarrativeBatch, NarrativeBatch] = (
             OnionHookPoint("narrative_stream_protocol.flush", _default_flush)
         )
@@ -66,7 +76,7 @@ class NarrativeStream:
         """返回当前最外层行动作用域标识，未处于作用域中时返回 None。"""
         if not self._scope_stack:
             return None
-        return self._scope_stack[0]
+        return self._scope_stack[0].scope_id
 
     @property
     def in_scope(self) -> bool:
@@ -93,6 +103,7 @@ class NarrativeStream:
         """清空当前缓冲区并以排序后的元组形式返回被丢弃的载荷。"""
         dropped = order_payloads(self._buffer)
         self._buffer.clear()
+        self._flush_epoch += 1
         return dropped
 
     def flush(self) -> NarrativeBatch:
@@ -106,6 +117,7 @@ class NarrativeStream:
             return NarrativeBatch(payloads=(), scope_id=scope_id)
         ordered = order_payloads(self._buffer)
         self._buffer.clear()
+        self._flush_epoch += 1
         batch = NarrativeBatch(payloads=ordered, scope_id=scope_id)
         return self._flush_hook(batch)
 
@@ -114,7 +126,8 @@ class NarrativeStream:
         self, scope_id: str | None = None
     ) -> Generator[NarrativeStream, None, None]:
         """
-        开启同行动叙事缓冲作用域：嵌套进入时合并到最外层，正常退出自动冲刷，异常退出清空残余缓冲。
+        开启同行动叙事缓冲作用域：嵌套进入时归并到最外层，正常退出自动冲刷，
+        任意层级异常退出均回滚本层尚未冲刷的片段；期间若调用 reset() 亦安全退出。
         Keyword arguments:
         scope_id -- 可选非空行动作用域标识
         Return arguments:
@@ -127,31 +140,44 @@ class NarrativeStream:
         is_outermost = not self._scope_stack
         if is_outermost and self._buffer:
             self.flush()
-        self._scope_stack.append(scope_id)
+        frame = _ScopeFrame(
+            scope_id=scope_id,
+            entry_len=len(self._buffer),
+            entry_epoch=self._flush_epoch,
+        )
+        self._scope_stack.append(frame)
         succeeded = False
         try:
             yield self
             succeeded = True
         finally:
-            self._scope_stack.pop()
-            if is_outermost:
+            if any(item is frame for item in self._scope_stack):
+                while self._scope_stack:
+                    popped = self._scope_stack.pop()
+                    if popped is frame:
+                        break
                 if succeeded:
-                    if self._buffer:
+                    if is_outermost and self._buffer:
                         ordered = order_payloads(self._buffer)
                         self._buffer.clear()
+                        self._flush_epoch += 1
                         self._flush_hook(
                             NarrativeBatch(payloads=ordered, scope_id=scope_id)
                         )
                 else:
-                    self._buffer.clear()
+                    if self._flush_epoch == frame.entry_epoch:
+                        del self._buffer[frame.entry_len :]
+                    else:
+                        self._buffer.clear()
 
     def ask_modal[T](self, prompt: ModalPrompt[T]) -> T:
         """
         执行模态提问：先自动冲刷全部已缓冲叙事文本，再经 ask_modal_hook 询问前端或回退至 default_answer。
+        返回值按输入钩子流转后的生效 ModalPrompt 校验选项合法性。
         Keyword arguments:
         prompt -- 声明了无头默认答案的 ModalPrompt 实例
         Return arguments:
-        T -- 前端返回的答案或无前端时的 prompt.default_answer
+        T -- 前端返回的答案或无前端时的生效 default_answer
         """
         if not isinstance(prompt, ModalPrompt):
             raise TypeError(
@@ -159,8 +185,12 @@ class NarrativeStream:
             )
         if self._buffer:
             self.flush()
-        answer = self._ask_modal_hook(prompt)
-        prompt.validate_answer(answer)
+        answer, final_args = self._ask_modal_hook.call_with_effective_args(
+            prompt
+        )
+        if len(final_args) != 1 or not isinstance(final_args[0], ModalPrompt):
+            raise TypeError("ask_modal_hook 输入钩子必须传递单个 ModalPrompt")
+        final_args[0].validate_answer(answer)
         return answer
 
     def uninstall_owner(self, owner: str) -> int:
@@ -179,5 +209,6 @@ class NarrativeStream:
         """清空缓冲、作用域栈与全部已挂载钩子，恢复干净初始状态。"""
         self._buffer.clear()
         self._scope_stack.clear()
+        self._flush_epoch += 1
         self._flush_hook.clear_hooks()
         self._ask_modal_hook.clear_hooks()

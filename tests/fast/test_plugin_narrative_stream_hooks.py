@@ -231,12 +231,68 @@ class FrontendOnionHookTest(FastTestCase):
 
         removed = stream.uninstall_owner("web_ui")
         self.assertEqual(removed, 2)
+        self.assertFalse(h_flush.active)
+        self.assertFalse(h_ask.active)
         self.assertFalse(stream.flush_hook.has_hooks)
         self.assertFalse(stream.ask_modal_hook.has_hooks)
         self.assertEqual(stream.ask_modal(prompt), "accept")
 
         self.assertFalse(h_flush.uninstall())
         self.assertFalse(h_ask.uninstall())
+
+    def test_handle_active_tracks_clear_hooks_reset_and_anonymous_isolation(
+        self,
+    ) -> None:
+        """句柄活性实时反映 clear_hooks/reset，且匿名钩子与显式 owner 命名空间隔离。"""
+        stream = NarrativeStream()
+        h_anon = stream.flush_hook.add_output_hook(lambda batch: batch)
+        h_named = stream.flush_hook.add_output_hook(
+            lambda batch: batch, owner="__anon_0"
+        )
+        self.assertTrue(h_anon.active)
+        self.assertTrue(h_named.active)
+
+        self.assertEqual(stream.flush_hook.remove_owner("__anon_0"), 1)
+        self.assertFalse(h_named.active)
+        self.assertTrue(h_anon.active)
+
+        stream.reset()
+        self.assertFalse(h_anon.active)
+        self.assertFalse(h_anon.uninstall())
+
+    def test_ask_modal_validates_against_transformed_prompt(self) -> None:
+        """输入钩子改写 ModalPrompt 后，返回值按生效提问而非原始提问校验选项。"""
+        stream = NarrativeStream()
+        original = ModalPrompt(
+            prompt_id="choice_x",
+            text="原始提问",
+            default_answer="a",
+            options=(
+                ModalOption("a", "甲", enabled=True),
+                ModalOption("b", "乙", enabled=False),
+            ),
+        )
+        expanded = ModalPrompt(
+            prompt_id="choice_x",
+            text="扩展后提问",
+            default_answer="c",
+            options=(
+                ModalOption("a", "甲", enabled=False),
+                ModalOption("c", "丙", enabled=True),
+            ),
+        )
+        with stream.ask_modal_hook.add_input_hook(
+            lambda _prompt: (expanded,), owner="rewriter"
+        ):
+            self.assertEqual(stream.ask_modal(original), "c")
+        with stream.ask_modal_hook.add_input_hook(
+            lambda _prompt: Intercept("a"), owner="stale_ui"
+        ):
+            with stream.ask_modal_hook.add_input_hook(
+                lambda _prompt: (expanded,), owner="rewriter_outer"
+            ):
+                with self.assertRaises(ValueError):
+                    stream.ask_modal(original)
 
     def test_frontend_invalid_modal_answer_raises_value_error(self) -> None:
         """前端返回不在可用选项内的答案时在协议边界立即报错。"""

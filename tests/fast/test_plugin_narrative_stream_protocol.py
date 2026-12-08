@@ -296,6 +296,52 @@ class NarrativeBufferingAndOrderingTest(FastTestCase):
         self.assertEqual(stream.pending(), ())
         self.assertFalse(stream.in_scope)
 
+    def test_nested_scope_exception_rolls_back_only_inner_payloads(
+        self,
+    ) -> None:
+        """嵌套作用域抛异常被外层捕获时，仅丢弃失败内层片段并保留外层已缓冲片段。"""
+        stream = NarrativeStream()
+        received: list[NarrativeBatch] = []
+        stream.flush_hook.add_output_hook(
+            lambda batch: (received.append(batch), batch)[1],
+            owner="recorder",
+        )
+
+        outer_before = StoryPayload("外层前段")
+        inner_bad = StoryPayload("失败内层残余")
+        outer_after = StoryPayload("外层恢复后继续")
+
+        with stream.action_scope("outer"):
+            stream.emit(outer_before)
+            try:
+                with stream.action_scope("inner"):
+                    stream.emit(inner_bad)
+                    raise ValueError("inner fail")
+            except ValueError:
+                pass
+            stream.emit(outer_after)
+
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0].scope_id, "outer")
+        self.assertEqual(received[0].payloads, (outer_before, outer_after))
+
+    def test_reset_inside_active_scope_does_not_raise_or_mask_error(
+        self,
+    ) -> None:
+        """活跃作用域内调用 reset() 正常退出不报 IndexError，异常退出也不掩盖原异常。"""
+        stream = NarrativeStream()
+        with stream.action_scope("reset_ok"):
+            stream.emit(StoryPayload("会被重置清空"))
+            stream.reset()
+        self.assertFalse(stream.in_scope)
+        self.assertEqual(stream.pending(), ())
+
+        with self.assertRaisesRegex(RuntimeError, "original"):
+            with stream.action_scope("reset_err"):
+                stream.reset()
+                raise RuntimeError("original")
+        self.assertFalse(stream.in_scope)
+
     def test_merge_batches_and_order_payloads(self) -> None:
         """纯函数 order_payloads 与 merge_batches 保持主序并稳定后置里程碑。"""
         m1 = MilestonePayload("M1")
