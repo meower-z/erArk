@@ -71,6 +71,7 @@ dependencies = [
 name = "erark_py"
 version = "0.1.0"
 dependencies = [
+ "action_history",
  "character_location",
  "clock_timers",
  "condition_filter",

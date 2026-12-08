@@ -481,6 +481,52 @@ def character_location_apply_delta(
 def dijkstra_shortest_paths(
     graph: dict[str, dict[str, int]], start: str
 ) -> list[tuple[str, int | None, list[str], list[int]]]: ...
+def action_history_on_end_action(
+    state: RustGameState, action: RustAction
+) -> RustGameState: ...
+def action_history_record_state(
+    state: RustGameState, action: RustAction
+) -> RustGameState: ...
+def action_history_append_from_data(
+    char_data: PersistentMap,
+    action_id: str,
+    action_data: Any,
+    start: int,
+    duration: int,
+    status: str,
+    interrupted_at: int | None = None,
+) -> tuple[PersistentMap, ...]: ...
+def action_history_recent_state(
+    state: RustGameState, who: str
+) -> tuple[tuple[str, Any, int, int, str, int | None], ...]: ...
+def action_history_recent_from_data(
+    char_data: PersistentMap,
+) -> tuple[tuple[str, Any, int, int, str, int | None], ...]: ...
+def action_history_last_state(
+    state: RustGameState, who: str
+) -> tuple[str, Any, int, int, str, int | None] | None: ...
+def action_history_last_from_data(
+    char_data: PersistentMap,
+) -> tuple[str, Any, int, int, str, int | None] | None: ...
+def action_history_recent_ids_state(
+    state: RustGameState, who: str
+) -> tuple[str, ...]: ...
+def action_history_recent_ids_from_data(
+    char_data: PersistentMap,
+) -> tuple[str, ...]: ...
+def action_history_has_recent_state(
+    state: RustGameState, who: str, action_id: str
+) -> bool: ...
+def action_history_has_recent_in_data(
+    char_data: PersistentMap, action_id: str
+) -> bool: ...
+def action_history_count_recent_state(
+    state: RustGameState, who: str, action_id: str
+) -> int: ...
+def action_history_count_recent_in_data(
+    char_data: PersistentMap, action_id: str
+) -> int: ...
+def action_history_plugin_info() -> dict[str, Any]: ...
 def apply_map_updates(
     current: Any,
     updates: Mapping[str, Any],
