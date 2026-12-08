@@ -103,8 +103,7 @@ class ActionStateDeltasEdgesTest(KernelTestCase):
         core.reset_state(game(0, {"alice": 2}, {"alice": {"fatigue": 5}}))
         with self.assertRaisesRegex(RuntimeError, "elapse boom"):
             core.step()
-        self.assertIsNone(asd._time_elapse_clock)
-        self.assertEqual(asd._live_apply_depth, 0)
+        self.assertFalse(asd.has_open_window(core.state()))
 
         outer = Toy()
         outer_mode = {"hit_elapse": True, "hit_apply": False}

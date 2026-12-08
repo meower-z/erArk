@@ -206,28 +206,21 @@ def _send(name: str, args: tuple[object, ...]) -> Any:
     if chain is None:
         return _tracked(_bodies[name](*args))
     inputs, outputs = chain
-    owner = _active_seals.get(name) if _active_seals else None
     for order, hook in inputs:
-        if owner is not None:
-            _check_seal_owner(name, owner, hook.__module__)
         args = hook(*args)
         if isinstance(args, Intercept):
-            return _outputs_of(outputs, args.value, order, name, owner)
-    return _outputs_of(outputs, _bodies[name](*args), -1, name, owner)
+            return _outputs_of(outputs, args.value, order)
+    return _outputs_of(outputs, _bodies[name](*args), -1)
 
 
 def _outputs_of(
     outputs: IndexedHooks,
     result: object,
     after_order: int,
-    name: str = "",
-    owner: str | None = None,
 ) -> object:
     result = _tracked(result)
     for order, hook in outputs:
         if order > after_order:
-            if owner is not None:
-                _check_seal_owner(name, owner, hook.__module__)
             result = _tracked(hook(result))
     return result
 

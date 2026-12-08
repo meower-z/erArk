@@ -445,8 +445,8 @@ class KernelHookSealTest(KernelTestCase):
         self.assertEqual(point("hi"), "<body(hi>ok)>")
         self.assertEqual(point("cut"), "owner_cut")
 
-    def test_late_registration_late_seal_and_runtime_send_guard(self) -> None:
-        """已载入非所有者动态补挂、载入后封口冲突及运行期 _send 均抛 HookSealed"""
+    def test_late_registration_and_late_seal_guard(self) -> None:
+        """已载入非所有者动态补挂及载入后封口冲突均抛 HookSealed"""
         owner, other = Toy(), Toy()
         point = self.make_export(owner, "Late")
         core.seal(point, owner.module.__name__)
@@ -468,19 +468,6 @@ class KernelHookSealTest(KernelTestCase):
         self.assertEqual(
             core._hooks.loaded_modules_for(point.name), frozenset()
         )
-
-        forged_in = other.own(lambda text: core.Intercept("forged"))
-        forged_out = other.own(lambda res: f"forged:{res}")
-        with mock.patch.dict(
-            core._dispatch, {point.name: (((2, forged_in),), ())}
-        ):
-            with self.assertRaises(core.HookSealed):
-                point("x")
-        with mock.patch.dict(
-            core._dispatch, {point.name: ((), ((2, forged_out),))}
-        ):
-            with self.assertRaises(core.HookSealed):
-                point("x")
 
         point2 = self.make_export(owner, "LateSeal")
 

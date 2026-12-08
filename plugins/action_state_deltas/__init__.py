@@ -71,28 +71,11 @@ IS_VISIBLE_HOOK = "action_state_deltas.IsVisible"
 CLEANUP_PRIORITY = resolve_cleanup_priority()
 """ 变动窗口清理事件使用的静态内核整数优先级 """
 
-_time_elapse_clock: tuple[int, int] | None = None
-_live_apply_depth: int = 0
-
 
 def _clear_window_in_state(game: core.GameState) -> core.GameState:
     if core.value(game, None, WINDOW_KEY) is None:
         return game
     return core.with_value(game, None, WINDOW_KEY, None)
-
-
-def _is_time_elapse_commit(before: core.GameState) -> bool:
-    global _time_elapse_clock
-    if _live_apply_depth <= 0:
-        return False
-    boundary_clock = core.state().clock
-    if boundary_clock != before.clock:
-        return True
-    if _time_elapse_clock is not None:
-        if _time_elapse_clock == (boundary_clock, before.clock):
-            return True
-        _time_elapse_clock = None
-    return False
 
 
 def _wire_commit_keys(
@@ -108,7 +91,7 @@ def _wire_commit_keys(
         delta: core.CommitDelta,
     ) -> core.GameState:
         """按本批白名单键的 CommitDelta 差量更新或清理行动变动窗口。"""
-        if _is_time_elapse_commit(before):
+        if delta.cause == "time_elapse":
             return after
         active_chars = (
             new_char_keys & _registry._char_specs.keys()
@@ -218,57 +201,6 @@ def is_visible(state: core.GameState, target: str | None) -> bool:
     return pred(state, target) if pred is not None else True
 
 
-@core.output_hook(core.clamp_time_elapse)
-def mark_time_elapse_output(result: int) -> int:
-    """记录时间流逝起止时钟对，使按分钟自然演化不打开行动变动窗口。"""
-    global _time_elapse_clock
-    _time_elapse_clock = (core.state().clock, result)
-    return result
-
-
-@core.input_hook(core.apply_effects)
-def enter_live_apply_effects(effects: core.Effects) -> tuple[core.Effects]:
-    """标记进入实时效果提交作用域，与无副作用 preview 预演区分。"""
-    global _live_apply_depth
-    _live_apply_depth += 1
-    return (effects,)
-
-
-@core.output_hook(core.apply_effects)
-def clear_time_elapse_after_apply(result: bool) -> bool:
-    """退出实时效果提交作用域并复位时间流逝时钟对。"""
-    global _time_elapse_clock, _live_apply_depth
-    _live_apply_depth = max(0, _live_apply_depth - 1)
-    _time_elapse_clock = None
-    return result
-
-
-@core.input_hook(core.step_failed)
-def clear_time_elapse_on_failure() -> tuple[()]:
-    """单步异常回滚时复位时间流逝与实时提交追踪状态。"""
-    global _time_elapse_clock, _live_apply_depth
-    _time_elapse_clock = None
-    _live_apply_depth = 0
-    return ()
-
-
-@core.output_hook(core.reset)
-def clear_time_elapse_on_reset(game: core.GameState) -> core.GameState:
-    """状态换入时复位时间流逝与实时提交追踪状态并原样返回状态。"""
-    global _time_elapse_clock, _live_apply_depth
-    _time_elapse_clock = None
-    _live_apply_depth = 0
-    return game
-
-
-@core.on_unload
-def clear_runtime_on_unload() -> None:
-    """插件卸载时复位时间流逝与实时提交追踪状态。"""
-    global _time_elapse_clock, _live_apply_depth
-    _time_elapse_clock = None
-    _live_apply_depth = 0
-
-
 @core.rule(WINDOW_KEY)
 def apply_window_change(
     game: core.GameState, change: core.Change
@@ -355,21 +287,15 @@ __all__ = [
     "char_delta",
     "char_deltas",
     "char_numeric_delta",
-    "clear_runtime_on_unload",
-    "clear_time_elapse_after_apply",
-    "clear_time_elapse_on_failure",
-    "clear_time_elapse_on_reset",
     "clear_whitelist",
     "current_window",
     "diff_commit",
     "diff_game_states",
     "emit_summary_payload",
-    "enter_live_apply_effects",
     "global_delta",
     "global_numeric_delta",
     "has_open_window",
     "is_visible",
-    "mark_time_elapse_output",
     "numeric_delta",
     "on_summary_flush",
     "peek_action_deltas",
