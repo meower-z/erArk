@@ -345,6 +345,7 @@ class PluginManifestTest(FastTestCase):
                 "pure_expr",
                 "seasonal_calendar",
                 "graph",
+                "event_priority_tiers",
                 "game_state_invariant_check",
                 "working_buffer",
                 "narrative_stream_protocol",
@@ -372,6 +373,16 @@ class PluginManifestTest(FastTestCase):
                 PythonComponent(package=f"plugins.{plugin_id}", optional=None),
             )
         self.assertEqual(by_id["character_location"].dependencies, ())
+        tiers_manifest = by_id["event_priority_tiers"]
+        self.assertEqual(tiers_manifest.dependencies, ())
+        self.assertIsNone(tiers_manifest.rust)
+        self.assertEqual(
+            tiers_manifest.python,
+            PythonComponent(
+                package="plugins.event_priority_tiers", optional=None
+            ),
+        )
+        self.assertIsNone(tiers_manifest.optional)
         working_manifest = by_id["working_buffer"]
         self.assertIsNone(working_manifest.rust)
         self.assertEqual(
