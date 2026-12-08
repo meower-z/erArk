@@ -92,6 +92,7 @@ class _RunContext:
     sub: int = 0
     unsettled: int = 0
     commit_cause: CommitCause = "direct"
+    current_action: Action | None = None
     scheduler: ActionScheduler = field(default_factory=ActionScheduler)
     triggers: TriggerTracker = field(default_factory=TriggerTracker)
 
@@ -380,6 +381,11 @@ def in_settlement() -> bool:
     return _context.phase == "settle"
 
 
+def current_action() -> Action | None:
+    """返回当前正在结算开始或结束的行动；不在行动结算期时返回 None"""
+    return _context.current_action
+
+
 class Start(HookOnly[Action, Effects]):
     """行动的句柄：钩子点的参数是行动，结果是行动开始时的效果"""
 
@@ -499,6 +505,7 @@ def start_action(act: Action) -> Effects:
     if act.status is not ActionStatus.IN_PROGRESS:
         raise RuntimeError(f"{act.action_id} cannot start with {act.status}")
     act = _frozen_action(replace(act, start=_context.state.clock))
+    _context.current_action = act
     _set_action(act.who, act)
     return _send(act.action_id, (act,))
 
@@ -512,6 +519,7 @@ def end_action(act: Action) -> Effects:
     Return arguments:
     Effects -- 结束函数返回的效果
     """
+    _context.current_action = act
     return _send(f"{act.action_id}.end", (act,))
 
 
@@ -815,8 +823,12 @@ def _step() -> None:
         _context.phase = "settle"
         if not isinstance(act, Action) or act.who != ready_who:
             raise RuntimeError(f"{ready_who}'s pick returned {act!r}")
-        _apply_effects(_resolve(start_action, act), "action_start")
-        _finish_no_end(ready_who)
+        _context.current_action = act
+        try:
+            _apply_effects(_resolve(start_action, act), "action_start")
+            _finish_no_end(ready_who)
+        finally:
+            _context.current_action = None
         return
     next_end = _context.scheduler.next_end(game, _ends)
     end, elapsed = _resolve(time_elapse, game.clock, next_end)
@@ -845,9 +857,13 @@ def _end_one() -> bool:
     act = game.characters[ready_who].action
     if act.status is not ActionStatus.INTERRUPTED:
         act = replace(act, status=ActionStatus.FINISHED)
-    effects = _resolve(end_action, act)
-    _set_action(ready_who, replace(act, end_settled=True))
-    _apply_effects(effects, "action_end")
+    _context.current_action = act
+    try:
+        effects = _resolve(end_action, act)
+        _set_action(ready_who, replace(act, end_settled=True))
+        _apply_effects(effects, "action_end")
+    finally:
+        _context.current_action = None
     return True
 
 

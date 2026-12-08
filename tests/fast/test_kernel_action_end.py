@@ -286,3 +286,128 @@ class EventCycleTest(KernelTestCase):
         with self.assertRaises(core.EventCycle):
             for _ in range(core.CYCLE_LIMIT + 2):
                 core.step()
+
+
+class CurrentActionContextTest(KernelTestCase):
+    """验证 core.current_action() 在行动起止结算期可读，其余阶段为 None"""
+
+    def test_current_action_lifetime_across_hooks_commits_and_failure(
+        self,
+    ) -> None:
+        """start_action/end_action 全链路可见当前行动，pick/event/elapse/fail/idle 均为 None"""
+        toy = Toy()
+        mark = toy.name("mark")
+        observed: list[tuple[str, str | None, core.ActionStatus | None]] = []
+        fail_end = [False]
+        picked = [False]
+
+        def snap(where: str) -> None:
+            cur = core.current_action()
+            observed.append(
+                (
+                    where,
+                    None if cur is None else cur.action_id,
+                    None if cur is None else cur.status,
+                )
+            )
+
+        @toy.action("Work")
+        def work(act: core.Action) -> core.Effects:
+            snap("start_body")
+            return (core.StateChange(None, mark, None, "start"),)
+
+        @core.action_end(work)
+        @toy.own
+        def work_end(act: core.Action) -> core.Effects:
+            snap("end_body")
+            if fail_end[0]:
+                fail_end[0] = False
+                raise RuntimeError("end_boom")
+            return (core.StateChange(None, mark, "start", "end"),)
+
+        @toy.input_hook(core.pick_next_action)
+        def pick(who: str) -> tuple[str] | core.Intercept[core.Action]:
+            snap("pick")
+            if not picked[0]:
+                picked[0] = True
+                return core.Intercept(core.new_action(work, who, 2))
+            return (who,)
+
+        @toy.input_hook(core.start_action)
+        def start_in(act: core.Action) -> tuple[core.Action]:
+            snap("start_in")
+            return (act,)
+
+        @toy.output_hook(core.start_action)
+        def start_out(effs: core.Effects) -> core.Effects:
+            snap("start_out")
+            return effs
+
+        @toy.input_hook(core.end_action)
+        def end_in(act: core.Action) -> tuple[core.Action]:
+            snap("end_in")
+            return (act,)
+
+        @toy.output_hook(core.end_action)
+        def end_out(effs: core.Effects) -> core.Effects:
+            snap("end_out")
+            return effs
+
+        @toy.on_commit(global_keys=(mark,))
+        def on_mark(
+            _b: core.GameState, after: core.GameState, delta: core.CommitDelta
+        ) -> core.GameState:
+            snap(f"commit:{delta.cause}")
+            return after
+
+        @toy.event("Ping", flag("ping"))
+        def on_ping(who: str) -> core.Effects:
+            snap("event")
+            return (core.StateChange(who, "ping", True, False),)
+
+        @toy.input_hook(core.time_elapse)
+        def on_elapse(start: int, end: int) -> tuple[int, int]:
+            snap("elapse")
+            return (start, end)
+
+        @toy.input_hook(core.step_failed)
+        def on_fail() -> tuple[()]:
+            snap("step_failed")
+            return ()
+
+        self.assertIsNone(core.current_action())
+        self.start(game(0, {"A": 0}, {"A": {"ping": True}}), toy)
+        self.assertIsNone(core.current_action())
+
+        core.step()
+        core.step()
+        core.step()
+        fail_end[0] = True
+        with self.assertRaisesRegex(RuntimeError, "end_boom"):
+            core.step()
+        self.assertIsNone(core.current_action())
+
+        core.step()
+        self.assertIsNone(core.current_action())
+
+        in_prog = core.ActionStatus.IN_PROGRESS
+        fin = core.ActionStatus.FINISHED
+        self.assertEqual(
+            observed,
+            [
+                ("event", None, None),
+                ("pick", None, None),
+                ("start_in", work.name, in_prog),
+                ("start_body", work.name, in_prog),
+                ("start_out", work.name, in_prog),
+                ("commit:action_start", work.name, in_prog),
+                ("elapse", None, None),
+                ("end_in", work.name, fin),
+                ("end_body", work.name, fin),
+                ("step_failed", None, None),
+                ("end_in", work.name, fin),
+                ("end_body", work.name, fin),
+                ("end_out", work.name, fin),
+                ("commit:action_end", work.name, fin),
+            ],
+        )
