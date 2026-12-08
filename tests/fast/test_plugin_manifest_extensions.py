@@ -377,19 +377,11 @@ class PluginManifestExtensionsTest(FastTestCase):
     def test_existing_real_plugins_auto_discovered_into_global_manifests(
         self,
     ) -> None:
-        """验证仓库全部六个真实插件启动时已缓存进全局 MANIFESTS，可哈希且零磁盘查询。"""
+        """验证仓库全部真实插件启动时已缓存进全局 MANIFESTS，可哈希且零磁盘查询。"""
         ids = [m.id for m in MANIFESTS.manifests()]
-        self.assertEqual(
-            set(ids),
-            {
-                "condition_filter",
-                "pure_expr",
-                "seasonal_calendar",
-                "graph",
-                "game_state_invariant_check",
-                "working_buffer",
-            },
-        )
+        expected_ids = [m.id for m in discover_plugins()]
+        self.assertEqual(ids, expected_ids)
+        self.assertIn("character_location", ids)
         self.assertLess(ids.index("condition_filter"), ids.index("pure_expr"))
         self.assertLess(
             ids.index("working_buffer"),
