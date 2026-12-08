@@ -14,9 +14,8 @@ from typing import Any
 from Script.Kernel import core, state as kernel_state
 from Script.Kernel._native import load_native
 
-_rust: Any = load_native()
+_rust = load_native()
 type _Transition = tuple[str, str | None, str | None]
-type _DeltaMap = dict[str, core.JSON | kernel_state._DeleteSentinel]
 
 
 def _normalize_loc(loc: str | None) -> str | None:
@@ -68,16 +67,14 @@ def _build_by_location_py(
 def build_by_location(pairs: Iterable[tuple[str, str]]) -> core.StateData:
     """将 (角色键, 地点标识) 对全量构建为按角色键升序排列的持久化反向在场索引映射。"""
     if _rust is not None:
-        native_build = getattr(_rust, "character_location_build_index", None)
-        if native_build is not None:
-            return native_build(pairs)
+        return _rust.character_location_build_index(pairs)
     return _build_by_location_py(pairs)
 
 
 def _apply_occupancy_delta_py(
     current: Mapping[str, core.JSON],
     transitions: Sequence[_Transition],
-) -> _DeltaMap:
+) -> kernel_state.MapUpdate:
     if not transitions:
         return {}
     touched_buckets: dict[str, list[str]] = {}
@@ -109,7 +106,7 @@ def _apply_occupancy_delta_py(
                 touched_buckets[new_loc] = bucket
             _insert_sorted(bucket, who)
 
-    updates: _DeltaMap = {}
+    updates: dict[str, Any] = {}
     for loc, bucket in touched_buckets.items():
         if not bucket:
             if loc in current:
@@ -124,12 +121,12 @@ def _apply_occupancy_delta_py(
 def apply_occupancy_delta(
     current: Mapping[str, core.JSON],
     transitions: Sequence[_Transition],
-) -> _DeltaMap:
+) -> kernel_state.MapUpdate:
     """按单轮角色迁移差量增量计算反向在场索引更新表，空房间标记删除。"""
     if not transitions:
         return {}
     if _rust is not None and type(current) is _rust.PersistentMap:
-        native_delta = getattr(_rust, "character_location_apply_delta", None)
-        if native_delta is not None:
-            return native_delta(current, transitions, core.DELETE)
+        return _rust.character_location_apply_delta(
+            current, transitions, core.DELETE
+        )
     return _apply_occupancy_delta_py(current, transitions)

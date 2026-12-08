@@ -180,27 +180,22 @@ class CharacterLocationPluginTest(KernelTestCase):
             observed.append((who, old_loc, target_location, old_count))
             if target_location in veto_target:
                 return core.Intercept(())
-            if target_location == "alias_room":
-                return (state, who, "canonical_room")
-            return (state, who, target_location)
+            target = (
+                "canonical_room"
+                if target_location == "alias_room"
+                else target_location
+            )
+            return (state, who, target)
 
         @lock_plugin.output_hook(character_location.relocate)
         def unlock_when_empty(effects: core.Effects) -> core.Effects:
-            extra: list[core.Effect] = []
-            for eff in effects:
-                if (
-                    isinstance(eff, core.StateChange)
-                    and eff.key == LOC_KEY
-                    and isinstance(eff.old, str)
-                ):
-                    extra.append(
-                        core.StateChange(
-                            None,
-                            f"unlocked.{eff.old}",
-                            None,
-                            True,
-                        )
-                    )
+            extra = [
+                core.StateChange(None, f"unlocked.{eff.old}", None, True)
+                for eff in effects
+                if isinstance(eff, core.StateChange)
+                and eff.key == LOC_KEY
+                and isinstance(eff.old, str)
+            ]
             return (*effects, *extra) if extra else effects
 
         driver_plugin = Toy()
@@ -225,10 +220,7 @@ class CharacterLocationPluginTest(KernelTestCase):
             character_location.relocate(core.state(), "alice", "blocked_room"),
             (),
         )
-        self.assertEqual(
-            observed[-1],
-            ("alice", "room_a", "blocked_room", 1),
-        )
+        self.assertEqual(observed[-1], ("alice", "room_a", "blocked_room", 1))
 
         core.step()
         after = core.state()
@@ -237,10 +229,7 @@ class CharacterLocationPluginTest(KernelTestCase):
             character_location.location_of(after, "alice"), "canonical_room"
         )
         self.assertTrue(core.value(after, None, "unlocked.room_a"))
-        self.assertEqual(
-            observed[-1],
-            ("alice", "room_a", "alias_room", 1),
-        )
+        self.assertEqual(observed[-1], ("alice", "room_a", "alias_room", 1))
 
     def test_queries_on_unindexed_snapshot_working_buffer_and_fine_triggers(
         self,
@@ -274,8 +263,8 @@ class CharacterLocationPluginTest(KernelTestCase):
         self.assertEqual(committed, unindexed)
         _assert_index_matches_truth(self, committed)
 
-        if LOC_KEY not in working._keys:
-            working.register(LOC_KEY, None)
+        self.enterContext(mock.patch.dict(working._keys))
+        working.register(LOC_KEY, None)
         with working.based_on(committed):
             working.put("bob", LOC_KEY, "bridge")
             working.remove_character("charlie")
@@ -339,15 +328,26 @@ class CharacterLocationPluginTest(KernelTestCase):
         core.reset_state(trigger_init)
 
         core.step()
-        evals_after_unrelated = len(bridge_evals)
-        self.assertEqual(evals_after_unrelated, 1)
+        self.assertEqual(
+            character_location.location_of(core.state(), "bob"), "lab"
+        )
+        self.assertEqual(bridge_evals, [2])
         self.assertEqual(fired, [])
 
         core.step()
+        self.assertEqual(bridge_evals, [2])
+        self.assertEqual(fired, [])
+
         core.step()
+        self.assertEqual(
+            character_location.location_of(core.state(), "bob"), "bridge"
+        )
+        self.assertEqual(bridge_evals, [2])
+        self.assertEqual(fired, [])
+
         core.step()
         self.assertEqual(fired, [3])
-        self.assertGreater(len(bridge_evals), evals_after_unrelated)
+        self.assertEqual(bridge_evals, [2, 3, 3])
 
     def test_validation_zero_graph_dependency_and_manifest_discovery(
         self,
