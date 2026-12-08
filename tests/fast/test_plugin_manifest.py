@@ -331,7 +331,7 @@ class PluginManifestTest(FastTestCase):
             self.assertIsNotNone(reg.get("healthy"))
 
     def test_default_plugins_dir_tracks_game_path_config(self) -> None:
-        """验证默认插件目录跟随 game_path_config.game_path 且完整发现全部六个真实插件。"""
+        """验证默认插件目录跟随 game_path_config.game_path 且完整发现全部真实插件。"""
         self.assertTrue(default_plugins_dir().is_dir())
         discovered = discover_plugins()
         ids = [m.id for m in discovered]
@@ -344,6 +344,7 @@ class PluginManifestTest(FastTestCase):
                 "graph",
                 "game_state_invariant_check",
                 "working_buffer",
+                "narrative_stream_protocol",
             },
         )
         self.assertLess(ids.index("condition_filter"), ids.index("pure_expr"))
@@ -371,6 +372,16 @@ class PluginManifestTest(FastTestCase):
             PythonComponent(package="plugins.working_buffer", optional=None),
         )
         self.assertIsNone(working_manifest.optional)
+        narrative_manifest = by_id["narrative_stream_protocol"]
+        self.assertEqual(narrative_manifest.dependencies, ())
+        self.assertIsNone(narrative_manifest.rust)
+        self.assertEqual(
+            narrative_manifest.python,
+            PythonComponent(
+                package="plugins.narrative_stream_protocol", optional=None
+            ),
+        )
+        self.assertIsNone(narrative_manifest.optional)
         invariant_manifest = by_id["game_state_invariant_check"]
         self.assertEqual(invariant_manifest.dependencies, ("working_buffer",))
         self.assertIsNone(invariant_manifest.rust)
