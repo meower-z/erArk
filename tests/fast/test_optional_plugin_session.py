@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
@@ -15,11 +16,14 @@ from Script.Core import constant, io_init
 from Script.Kernel import core
 from Script.Modules import load_order, plugins
 from Script.Modules.plugins import (
+    MANIFEST_FILENAME,
+    ManifestCatalog,
     OptionalPluginSpec,
     PluginRegistry,
     PluginSelection,
     PluginSession,
     PluginStore,
+    register_discovered_plugins,
 )
 from Script.Modules.tk_ui import player_pick, start_flow
 from Script.Protocol import SessionCancelled
@@ -214,3 +218,132 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         self.assertEqual(
             log, ["opt_load", "opt_unload", "opt_load", "opt_unload"]
         )
+
+    def test_session_on_load_cascade_disable_and_partial_rollback_sync(
+        self,
+    ) -> None:
+        """验证禁用依赖阻止桥接导入、on_load 查询准确、切换失败回滚后扩展查询与内核一致"""
+        base, opt_keep, opt_drop, opt_boom = Toy(), Toy(), Toy(), Toy()
+        observed: list[tuple[tuple[str, bool], ...]] = []
+        never_hunger = "plugins._never_imported_session_hunger.plugin"
+        never_bridge = "plugins._never_imported_session_bridge.plugin"
+        for mod in (never_hunger, never_bridge):
+            self.assertNotIn(mod, sys.modules)
+
+        def boom_load() -> None:
+            raise RuntimeError("arriving boom")
+
+        opt_boom.on_load(boom_load)
+
+        tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        pdir = tmpdir / "plugins"
+
+        def write_opt(
+            pid: str,
+            mod: str,
+            ext: str,
+            *,
+            pkg: str | None = None,
+            deps: str = "",
+            default_enabled: bool = False,
+        ) -> None:
+            folder = pdir / pid
+            folder.mkdir(parents=True, exist_ok=True)
+            dep_line = f"dependencies = [{deps}]\n" if deps else ""
+            flag = "true" if default_enabled else "false"
+            (folder / MANIFEST_FILENAME).write_text(
+                f'id = "{pid}"\nversion = "0.1.0"\ndisplay_name = "{pid}"\n'
+                f'{dep_line}[python]\npackage = "{pkg or pid}"\n'
+                f'[python.optional]\nmodules = ["{mod}"]\n'
+                f"default_enabled = {flag}\n{ext}",
+                encoding="utf-8",
+            )
+
+        write_opt(
+            "keep_opt",
+            opt_keep.module.__name__,
+            "[extensions.expr_symbols]\nk = 1\n",
+        )
+        write_opt(
+            "drop_opt",
+            opt_drop.module.__name__,
+            "[extensions.expr_symbols]\nd = 1\n",
+        )
+        write_opt(
+            "boom_opt",
+            opt_boom.module.__name__,
+            "[extensions.expr_symbols]\nb = 1\n",
+        )
+        write_opt(
+            "hunger",
+            never_hunger,
+            "[extensions.expr_symbols]\nh = false\n",
+            pkg="plugins._never_imported_session_hunger",
+        )
+        write_opt(
+            "hunger_bridge",
+            never_bridge,
+            "[extensions.expr_symbols]\nhb = false\n",
+            pkg="plugins._never_imported_session_bridge",
+            deps='"hunger"',
+            default_enabled=True,
+        )
+        store = PluginStore(tmpdir / "plugins.json")
+        reg = PluginRegistry()
+        cat = ManifestCatalog()
+        register_discovered_plugins(pdir, reg, catalog=cat, strict=True)
+        session = PluginSession(registry=reg, store=store, catalog=cat)
+
+        base.on_load(
+            lambda: observed.append(
+                tuple(
+                    (e.plugin_id, e.enabled)
+                    for e in session.query_extensions("expr_symbols")
+                )
+            )
+        )
+        sel1 = PluginSelection(
+            enabled={
+                "keep_opt": True,
+                "drop_opt": True,
+                "hunger": False,
+                "hunger_bridge": True,
+            }
+        )
+        active = session.enter_session((base.module,), selection=sel1)
+        self.assertEqual(set(active), {"keep_opt", "drop_opt"})
+        self.assertEqual(
+            dict(observed[-1]),
+            {
+                "keep_opt": True,
+                "drop_opt": True,
+                "boom_opt": False,
+                "hunger": False,
+                "hunger_bridge": False,
+            },
+        )
+        for mod in (never_hunger, never_bridge):
+            self.assertNotIn(mod, sys.modules)
+
+        sel2 = PluginSelection(
+            enabled={"keep_opt": True, "drop_opt": False, "boom_opt": True}
+        )
+        with self.assertRaises(RuntimeError):
+            session.enter_session((base.module,), selection=sel2)
+        self.assertTrue(session.is_active)
+        self.assertEqual(session.active_plugin_ids, ("keep_opt",))
+        self.assertEqual(
+            {
+                e.plugin_id: e.enabled
+                for e in session.query_extensions("expr_symbols")
+            },
+            {
+                "keep_opt": True,
+                "drop_opt": False,
+                "boom_opt": False,
+                "hunger": False,
+                "hunger_bridge": False,
+            },
+        )
+        session.leave_session((base.module,))
+        self.assertIsNone(session.active_selection)

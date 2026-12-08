@@ -5,18 +5,32 @@
 本包保持无界面，不依赖任何 Tk 或 UI 模块。
 """
 
+from Script.Modules.plugins.catalog import (
+    MANIFESTS,
+    ManifestCatalog,
+    query_manifest_extensions,
+    register_discovered_plugins,
+)
+from Script.Modules.plugins.extensions import (
+    EMPTY_EXTENSIONS,
+    PLUGIN_ID_RE,
+    ExtensionMap,
+    ExtensionSection,
+    ExtensionValue,
+    FrozenMapping,
+    ManifestExtensionEntry,
+    PluginManifestError,
+)
 from Script.Modules.plugins.manifest import (
     DEFAULT_PLUGINS_DIRNAME,
     MANIFEST_FILENAME,
     OptionalPluginConfig,
     PluginManifest,
-    PluginManifestError,
     PythonComponent,
     RustComponent,
     default_plugins_dir,
     discover_plugins,
     load_manifest,
-    register_discovered_plugins,
 )
 from Script.Modules.plugins.registry import (
     REGISTRY,
@@ -44,9 +58,18 @@ register_discovered_plugins(strict=False)
 __all__ = [
     "DEFAULT_FILENAME",
     "DEFAULT_PLUGINS_DIRNAME",
+    "EMPTY_EXTENSIONS",
+    "ExtensionMap",
+    "ExtensionSection",
+    "ExtensionValue",
+    "FrozenMapping",
+    "MANIFESTS",
     "MANIFEST_FILENAME",
+    "ManifestCatalog",
+    "ManifestExtensionEntry",
     "OptionalPluginConfig",
     "OptionalPluginSpec",
+    "PLUGIN_ID_RE",
     "PluginLoadError",
     "PluginManifest",
     "PluginManifestError",
@@ -68,6 +91,7 @@ __all__ = [
     "dump_selection",
     "load_manifest",
     "parse_selection",
+    "query_manifest_extensions",
     "register",
     "register_discovered_plugins",
 ]

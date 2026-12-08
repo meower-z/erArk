@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import heapq
 import os
 from pathlib import Path
@@ -17,11 +17,18 @@ import re
 import tomllib
 
 from Script.Core import game_path_config
+from Script.Modules.plugins.extensions import (
+    EMPTY_EXTENSIONS,
+    PLUGIN_ID_RE,
+    ExtensionMap,
+    ExtensionSection,
+    PluginManifestError,
+    parse_extensions,
+    validate_plugin_id,
+)
 from Script.Modules.plugins.registry import (
-    REGISTRY,
     SLOT_RANK,
     OptionalPluginSpec,
-    PluginRegistry,
     PluginSlot,
 )
 
@@ -37,7 +44,7 @@ def default_plugins_dir() -> Path:
     return Path(game_path_config.game_path) / DEFAULT_PLUGINS_DIRNAME
 
 
-_ID_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
+_ID_RE = PLUGIN_ID_RE
 _CRATE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _MODULE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
 _SKIP_DIRS = frozenset(("__pycache__", "target", "node_modules"))
@@ -50,6 +57,7 @@ _TOP_KEYS = frozenset(
         "dependencies",
         "rust",
         "python",
+        "extensions",
     )
 )
 _RUST_KEYS = frozenset(("crate",))
@@ -57,10 +65,6 @@ _PYTHON_KEYS = frozenset(("package", "optional"))
 _OPTIONAL_KEYS = frozenset(
     ("modules", "default_enabled", "slot", "before", "after")
 )
-
-
-class PluginManifestError(ValueError):
-    """插件清单缺失、字段非法、标识冲突或依赖存在缺口与环路时抛出。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +105,18 @@ class PluginManifest:
     dependencies: tuple[str, ...] = ()
     rust: RustComponent | None = None
     python: PythonComponent | None = None
+    extensions: ExtensionMap = field(default_factory=lambda: EMPTY_EXTENSIONS)
+
+    def __post_init__(self) -> None:
+        """冻结并校验自定义扩展段，保证清单对象深层不可变。"""
+        object.__setattr__(
+            self, "extensions", parse_extensions(self.extensions)
+        )
+
+    def extension(self, target_plugin_id: str) -> ExtensionSection | None:
+        """按目标插件 id 查询本清单声明的只读扩展表，未声明时返回 None。"""
+        valid_target = validate_plugin_id(target_plugin_id, field="目标插件 id")
+        return self.extensions.get(valid_target)
 
     @property
     def optional(self) -> OptionalPluginConfig | None:
@@ -123,6 +139,7 @@ class PluginManifest:
             slot=opt.slot,
             before=opt.before,
             after=opt.after,
+            dependencies=self.dependencies,
         )
 
 
@@ -298,6 +315,11 @@ def load_manifest(path: Path | str) -> PluginManifest:
         raise PluginManifestError(
             f"{manifest_file}: 插件至少必须声明 [rust] 或 [python] 段之一"
         )
+    extensions = (
+        EMPTY_EXTENSIONS
+        if "extensions" not in data
+        else parse_extensions(data["extensions"], manifest_file)
+    )
 
     manifest = PluginManifest(
         id=plugin_id,
@@ -308,6 +330,7 @@ def load_manifest(path: Path | str) -> PluginManifest:
         dependencies=dependencies,
         rust=rust,
         python=python,
+        extensions=extensions,
     )
     if manifest.optional is not None:
         try:
@@ -340,12 +363,23 @@ def _sort_by_dependencies(
                     raise PluginManifestError(
                         f"插件 {pid!r} 依赖的插件 {dep!r} 未在插件目录中发现"
                     )
+                if (
+                    manifest.optional is None
+                    and active[dep].optional is not None
+                ):
+                    raise PluginManifestError(
+                        f"非可选插件 {pid!r} 不能硬依赖可选插件 {dep!r}"
+                    )
     else:
         while True:
             drop = [
                 pid
                 for pid, m in active.items()
-                if any(dep not in active for dep in m.dependencies)
+                if any(
+                    dep not in active
+                    or (m.optional is None and active[dep].optional is not None)
+                    for dep in m.dependencies
+                )
             ]
             if not drop:
                 break
@@ -425,67 +459,3 @@ def discover_plugins(
     if validate_deps:
         return _sort_by_dependencies(by_id, strict=True)
     return tuple(by_id[pid] for pid in sorted(by_id))
-
-
-def register_discovered_plugins(
-    root: Path | str | None = None,
-    registry: PluginRegistry = REGISTRY,
-    *,
-    strict: bool = True,
-) -> tuple[OptionalPluginSpec, ...]:
-    """
-    从插件目录发现声明了 [python.optional] 的插件并原子登记到注册表，零实现导入。
-    Keyword arguments:
-    root -- 待扫描的顶层插件目录路径，缺省指向游戏根目录下的 plugins/
-    registry -- 目标可选插件注册表，默认使用全局 REGISTRY
-    strict -- 为真时遇任何非法清单或冲突抛出 PluginManifestError，否则跳过坏项
-    Return arguments:
-    tuple[OptionalPluginSpec, ...] -- 本次发现并存在于注册表的可选插件清单元组
-    """
-    base = default_plugins_dir() if root is None else Path(root)
-    if not base.is_dir():
-        return ()
-    by_id = _collect_manifests(base, strict=strict)
-    manifests = _sort_by_dependencies(by_id, strict=strict)
-    claimed_modules: dict[str, str] = {
-        mod: spec.plugin_id for spec in registry.specs() for mod in spec.modules
-    }
-    to_register: list[OptionalPluginSpec] = []
-    result: list[OptionalPluginSpec] = []
-    for manifest in manifests:
-        spec = manifest.to_optional_spec()
-        if spec is None:
-            continue
-        existing = registry.get(spec.plugin_id)
-        if existing is not None:
-            if existing != spec:
-                if strict:
-                    raise PluginManifestError(
-                        f"发现的插件 id {spec.plugin_id!r} 与已登记清单冲突"
-                    )
-                continue
-            result.append(existing)
-            continue
-        overlap = next(
-            (
-                (mod, claimed_modules[mod])
-                for mod in spec.modules
-                if mod in claimed_modules
-            ),
-            None,
-        )
-        if overlap is not None:
-            if strict:
-                raise PluginManifestError(
-                    f"插件 {spec.plugin_id!r} 的模块 {overlap[0]!r} "
-                    f"已被插件 {overlap[1]!r} 声明"
-                )
-            continue
-        for mod in spec.modules:
-            claimed_modules[mod] = spec.plugin_id
-        to_register.append(spec)
-        result.append(spec)
-
-    for spec in to_register:
-        registry.register(spec)
-    return tuple(result)
