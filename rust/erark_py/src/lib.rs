@@ -12,6 +12,7 @@ mod runtime_bridge;
 mod sampling_bridge;
 mod seasonal_calendar_bridge;
 mod state_bridge;
+mod walking_movement_bridge;
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -76,8 +77,9 @@ use crate::seasonal_calendar_bridge::PyRustSeasonalCalendar;
 use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
+use crate::walking_movement_bridge::{PyWalkingRoutingTable, walking_movement_plugin_info};
 
-const ABI_VERSION: (u32, u32, u32) = (0, 16, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 17, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
@@ -1213,6 +1215,8 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustWeightedDistribution>()?;
     m.add_class::<PyRustSeasonalCalendar>()?;
     m.add_class::<PyRustPlayerContextIndex>()?;
+    m.add_class::<PyWalkingRoutingTable>()?;
+    m.add_function(wrap_pyfunction!(walking_movement_plugin_info, m)?)?;
     m.add_function(wrap_pyfunction!(clock_timers_next_stop, m)?)?;
     m.add_function(wrap_pyfunction!(clock_timers_clamp, m)?)?;
     m.add_function(wrap_pyfunction!(character_location_build_index, m)?)?;
