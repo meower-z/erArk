@@ -590,6 +590,7 @@ def event[D](
     trigger: Trigger[D],
     *,
     scope: Literal["global"] = "global",
+    priority: int = 0,
 ) -> Callable[[Callable[[D], Effects]], Event[D]]: ...
 
 
@@ -600,6 +601,7 @@ def event[D](
     *,
     scope: Literal["per-protagonist"],
     order_key: Callable[[str], Any] | None = None,
+    priority: int = 0,
 ) -> Callable[[Callable[[D], Effects]], Event[D]]: ...
 
 
@@ -609,10 +611,11 @@ def event[D](
     *,
     scope: EventScope = "global",
     order_key: Callable[[str], Any] | None = None,
+    priority: int = 0,
 ) -> Callable[[Callable[[D], Effects]], Event[D]]:
     """
     把函数登记为事件 name 的处理函数，trigger 返回数据（成立）或 None（不成立）。
-    同时成立的事件先后无保证，前置依赖写入触发函数。事件须遵守纯度契约：
+    静态整数 priority 越大越先结算并稳定到静默，同优先级先后无保证，前置依赖写入触发函数。事件须遵守纯度契约：
     (a) 触发函数只读状态，不写外部状态、不抽随机数
     (b) 结算后不得再交回同样数据，否则抛 EventStillTrue
     (c) 处理函数只改游戏状态（可绘文字），不写文件、不请求存档、不让玩家选择、不改模块计数
@@ -622,18 +625,16 @@ def event[D](
     trigger -- global 收 (state,)，per-protagonist 收 (state, who)
     scope -- "global" 或 "per-protagonist"
     order_key -- per-protagonist 平手排序键，缺省按字典序
+    priority -- 静态整数优先级（缺省 0），数值越大越先触发
     Return arguments:
     Callable -- 装饰器
     """
-    if scope not in ("global", "per-protagonist"):
-        raise ValueError(f"unknown event scope {scope!r}")
-    if order_key is not None and scope != "per-protagonist":
-        raise ValueError("order_key is only valid for per-protagonist events")
+    spec = EventSpec(name, scope, order_key, priority)
 
     def register(fn: Callable[[D], Effects]) -> Event[D]:
         hook_only(f"{name}.trigger")(cast(Callable[..., Any], trigger))
         hook_only(name)(fn)
-        _event_table.add(name, fn.__module__, EventSpec(name, scope, order_key))
+        _event_table.add(name, fn.__module__, spec)
         return Event(name)
 
     return register

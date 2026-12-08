@@ -102,6 +102,16 @@ fn py_to_slots(obj: &Bound<'_, PyAny>) -> PyResult<Vec<Slot>> {
     Ok(out)
 }
 
+fn py_to_exact_intval(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<IntVal> {
+    if !obj.is_exact_instance_of::<PyInt>() {
+        return Err(PyTypeError::new_err(format!(
+            "event priority must be int, got {}",
+            obj.get_type().name()?
+        )));
+    }
+    py_int_to_intval(py, obj)
+}
+
 fn py_to_sort_key(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<SortKey> {
     py_to_sort_key_depth(py, obj, 0)
 }
@@ -395,7 +405,28 @@ impl PyTriggerTrackerCore {
         let mut parsed_configs: Vec<EventConfig> = Vec::new();
         for item in configs.try_iter()? {
             let item = item?;
-            let (scope_s, mode_s): (String, String) = item.extract()?;
+            let tup = item.downcast::<PyTuple>().map_err(|_| {
+                PyTypeError::new_err(
+                    "configs entries must be (scope, order_mode) or (scope, order_mode, priority)",
+                )
+            })?;
+            let (scope_s, mode_s, priority): (String, String, IntVal) = match tup.len() {
+                2 => (
+                    tup.get_item(0)?.extract()?,
+                    tup.get_item(1)?.extract()?,
+                    IntVal::Small(0),
+                ),
+                3 => (
+                    tup.get_item(0)?.extract()?,
+                    tup.get_item(1)?.extract()?,
+                    py_to_exact_intval(py, &tup.get_item(2)?)?,
+                ),
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "configs entry must have 2 or 3 items, got {other}"
+                    )));
+                }
+            };
             let scope = match scope_s.as_str() {
                 "global" => TriggerEventScope::Global,
                 "per-protagonist" => TriggerEventScope::PerProtagonist,
@@ -416,7 +447,11 @@ impl PyTriggerTrackerCore {
                     )));
                 }
             };
-            parsed_configs.push(EventConfig { scope, order_mode });
+            parsed_configs.push(EventConfig {
+                scope,
+                order_mode,
+                priority,
+            });
         }
         let roster = extract_str_vec(py, whos)?;
         let mut ext_map: HashMap<(usize, Arc<str>), SortKey> = HashMap::new();
@@ -593,8 +628,19 @@ impl PyEventTableCore {
         }
     }
 
-    fn add(&mut self, name: String, module: String) -> bool {
-        self.inner.add(name, module)
+    #[pyo3(signature = (name, module, priority=None))]
+    fn add(
+        &mut self,
+        py: Python<'_>,
+        name: String,
+        module: String,
+        priority: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<bool> {
+        let prio = match priority {
+            Some(obj) => py_to_exact_intval(py, obj)?,
+            None => IntVal::Small(0),
+        };
+        Ok(self.inner.add_with_priority(name, module, prio))
     }
 
     fn load(&mut self, py: Python<'_>, plugins: &Bound<'_, PyAny>) -> PyResult<Py<PyList>> {
