@@ -338,6 +338,7 @@ class PluginManifestTest(FastTestCase):
         self.assertEqual(
             set(ids),
             {
+                "character_location",
                 "clock_timers",
                 "condition_filter",
                 "pure_expr",
@@ -355,6 +356,7 @@ class PluginManifestTest(FastTestCase):
         )
         by_id = {m.id: m for m in discovered}
         for plugin_id in (
+            "character_location",
             "clock_timers",
             "condition_filter",
             "pure_expr",
@@ -367,6 +369,7 @@ class PluginManifestTest(FastTestCase):
                 manifest.python,
                 PythonComponent(package=f"plugins.{plugin_id}", optional=None),
             )
+        self.assertEqual(by_id["character_location"].dependencies, ())
         working_manifest = by_id["working_buffer"]
         self.assertIsNone(working_manifest.rust)
         self.assertEqual(

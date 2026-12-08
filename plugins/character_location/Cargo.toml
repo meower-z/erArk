@@ -1,0 +1,8 @@
+[package]
+name = "character_location"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+erark_core = { path = "../../rust/erark_core" }

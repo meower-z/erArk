@@ -1,3 +1,4 @@
+mod character_location_bridge;
 mod clock_timers_bridge;
 mod condition_filter_bridge;
 mod graph_bridge;
@@ -22,6 +23,9 @@ use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 
+use crate::character_location_bridge::{
+    character_location_apply_delta, character_location_build_index,
+};
 use crate::clock_timers_bridge::{clock_timers_clamp, clock_timers_next_stop};
 use crate::condition_filter_bridge::PyRustConditionFilter;
 use crate::graph_bridge::dijkstra_shortest_paths;
@@ -35,7 +39,7 @@ use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 7, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 8, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
@@ -1168,6 +1172,8 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustSeasonalCalendar>()?;
     m.add_function(wrap_pyfunction!(clock_timers_next_stop, m)?)?;
     m.add_function(wrap_pyfunction!(clock_timers_clamp, m)?)?;
+    m.add_function(wrap_pyfunction!(character_location_build_index, m)?)?;
+    m.add_function(wrap_pyfunction!(character_location_apply_delta, m)?)?;
     m.add_function(wrap_pyfunction!(dijkstra_shortest_paths, m)?)?;
     m.add_function(wrap_pyfunction!(apply_map_updates, m)?)?;
     m.add_function(wrap_pyfunction!(diff_map_keys, m)?)?;
