@@ -1,0 +1,10 @@
+id = "action_history"
+version = "0.1.0"
+display_name = "行动历史"
+description = "挂接内核行动结束钩子，在不可变 GameState 中按角色维护最近 5 条已完成行动记录并提供纯函数查询"
+
+[rust]
+crate = "action_history"
+
+[python]
+package = "plugins.action_history"

@@ -338,6 +338,7 @@ class PluginManifestTest(FastTestCase):
         self.assertEqual(
             set(ids),
             {
+                "action_history",
                 "character_location",
                 "clock_timers",
                 "condition_filter",
@@ -356,6 +357,7 @@ class PluginManifestTest(FastTestCase):
         )
         by_id = {m.id: m for m in discovered}
         for plugin_id in (
+            "action_history",
             "character_location",
             "clock_timers",
             "condition_filter",
