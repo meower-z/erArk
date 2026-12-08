@@ -94,7 +94,7 @@ class ClockTimersPluginTest(KernelTestCase):
         self.assertIsNone(get_timer(s0, "alarm"))
         self.assertEqual(all_timers(s0), {})
         self.assertIsNone(next_stop_after(s0, 10))
-        self.assertEqual(cancel(s0, "alarm"), ())
+        self.assertIs(core.preview(s0, cancel(s0, "alarm")), s0)
 
         effs = (
             set_oneshot(s0, "past", 5)
@@ -117,8 +117,27 @@ class ClockTimersPluginTest(KernelTestCase):
                 "daily": PeriodicTimer(1440, 360),
             },
         )
-        self.assertEqual(set_oneshot(s1, "alarm", 23), ())
-        self.assertEqual(set_periodic(s1, "beat", 15, anchor=0), ())
+        self.assertIs(core.preview(s1, set_oneshot(s1, "alarm", 23)), s1)
+        self.assertIs(
+            core.preview(s1, set_periodic(s1, "beat", 15, anchor=0)), s1
+        )
+
+        composed_cancel = core.preview(
+            s0, set_oneshot(s0, "tmp", 30) + cancel(s0, "tmp")
+        )
+        self.assertIsNone(get_timer(composed_cancel, "tmp"))
+        composed_rearm = core.preview(
+            s1, cancel(s1, "alarm") + set_oneshot(s1, "alarm", 23)
+        )
+        self.assertEqual(get_timer(composed_rearm, "alarm"), OneShotTimer(23))
+        composed_revert = core.preview(
+            s1,
+            set_periodic(s1, "beat", 30, anchor=0)
+            + set_periodic(s1, "beat", 15, anchor=0),
+        )
+        self.assertEqual(
+            get_timer(composed_revert, "beat"), PeriodicTimer(15, 0)
+        )
 
         for now, end, expected_next, expected_clamp in (
             (10, 100, 15, 15),
@@ -164,22 +183,16 @@ class ClockTimersPluginTest(KernelTestCase):
     def test_validation_errors_match_across_backends(self) -> None:
         """验证非法标识、非正周期、布尔伪整数与坏规则操作数在双后端均报错。"""
         s0 = game(0, {"a": 10})
-        with self.assertRaises(ValueError):
-            PeriodicTimer(0)
-        with self.assertRaises(ValueError):
-            PeriodicTimer(-5)
-        with self.assertRaises(TypeError):
-            OneShotTimer(True)
-        with self.assertRaises(TypeError):
-            PeriodicTimer(True)
-        with self.assertRaises(ValueError):
-            set_oneshot(s0, "", 10)
-        with self.assertRaises(TypeError):
-            next_stop_after(s0, True)
-        with self.assertRaises(ValueError):
-            core.preview(s0, (core.Change("a", KEY, "cancel", {"id": "x"}),))
-        with self.assertRaises(ValueError):
-            core.preview(s0, (core.Change(None, KEY, "bogus", {"id": "x"}),))
+        self.assertRaises(ValueError, PeriodicTimer, 0)
+        self.assertRaises(ValueError, PeriodicTimer, -5)
+        self.assertRaises(TypeError, OneShotTimer, True)
+        self.assertRaises(TypeError, PeriodicTimer, True)
+        self.assertRaises(ValueError, set_oneshot, s0, "", 10)
+        self.assertRaises(TypeError, next_stop_after, s0, True)
+        bad_who = (core.Change("a", KEY, "cancel", {"id": "x"}),)
+        bad_op = (core.Change(None, KEY, "bogus", {"id": "x"}),)
+        self.assertRaises(ValueError, core.preview, s0, bad_who)
+        self.assertRaises(ValueError, core.preview, s0, bad_op)
 
         bad_entries: tuple[tuple[dict[str, Any], type[Exception]], ...] = (
             ({"kind": "mystery"}, ValueError),

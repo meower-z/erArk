@@ -200,17 +200,15 @@ def clamp_end(state: core.GameState, start: int, end: int) -> int:
 def _set_timer_effects(
     state: core.GameState, timer_id: str, entry: TimerEntry
 ) -> core.Effects:
-    """构造登记或更新单条定时器的不可变内核效果；与快照现值相同时返回空元组。"""
+    """构造登记或更新单条定时器的不可变内核效果，由规则层保障幂等与同批组合语义。"""
     tid = _require_timer_id(timer_id)
+    _raw_table(state)
     encoded = encode_entry(entry)
-    table = _raw_table(state)
-    if table is not None and tid in table and decode_entry(table[tid]) == entry:
-        return ()
     return (core.Change(None, KEY, "set", {"id": tid, "entry": encoded}),)
 
 
 def set_oneshot(state: core.GameState, timer_id: str, at: int) -> core.Effects:
-    """生成登记或更新命名一次性定时器的不可变内核效果；配置未变时返回空元组。"""
+    """生成登记或更新命名一次性定时器的不可变内核效果。"""
     return _set_timer_effects(state, timer_id, OneShotTimer(at=at))
 
 
@@ -220,18 +218,16 @@ def set_periodic(
     interval: int,
     anchor: int = 0,
 ) -> core.Effects:
-    """生成登记或修改命名周期定时器的不可变内核效果；配置未变时返回空元组。"""
+    """生成登记或修改命名周期定时器的不可变内核效果。"""
     return _set_timer_effects(
         state, timer_id, PeriodicTimer(interval=interval, anchor=anchor)
     )
 
 
 def cancel(state: core.GameState, timer_id: str) -> core.Effects:
-    """生成取消命名定时器的不可变内核效果；定时器不存在时返回空元组。"""
+    """生成取消命名定时器的不可变内核效果，由规则层保障缺失键幂等与同批组合语义。"""
     tid = _require_timer_id(timer_id)
-    table = _raw_table(state)
-    if table is None or tid not in table:
-        return ()
+    _raw_table(state)
     return (core.Change(None, KEY, "cancel", {"id": tid}),)
 
 
