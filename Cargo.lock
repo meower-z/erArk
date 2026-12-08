@@ -24,6 +24,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "character_location"
+version = "0.1.0"
+dependencies = [
+ "erark_core",
+]
+
+[[package]]
 name = "clock_timers"
 version = "0.1.0"
 
@@ -56,6 +63,7 @@ dependencies = [
 name = "erark_py"
 version = "0.1.0"
 dependencies = [
+ "character_location",
  "clock_timers",
  "condition_filter",
  "erark_core",

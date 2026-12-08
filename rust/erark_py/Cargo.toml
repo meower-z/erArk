@@ -9,6 +9,7 @@ crate-type = ["cdylib"]
 test = false
 
 [dependencies]
+character_location = { path = "../../plugins/character_location" }
 clock_timers = { path = "../../plugins/clock_timers" }
 condition_filter = { path = "../../plugins/condition_filter" }
 erark_core = { path = "../erark_core" }
