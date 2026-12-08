@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from dataclasses import dataclass
 import json
 import os
@@ -48,7 +49,6 @@ LITE_KEEP_IMAGE_FILES: tuple[str, ...] = ("场景/宿舍_白天.png",)
 IGNORE_DIR_NAMES: frozenset[str] = frozenset(
     (
         "__pycache__",
-        "target",
         ".pytest_cache",
         ".mypy_cache",
         ".ruff_cache",
@@ -60,6 +60,7 @@ IGNORE_DIR_NAMES: frozenset[str] = frozenset(
         "图标素材",
     )
 )
+PLUGIN_IGNORE_DIR_NAMES: frozenset[str] = frozenset(("target",))
 IGNORE_FILE_NAMES: frozenset[str] = frozenset(
     (
         "mod_config.json",
@@ -76,21 +77,6 @@ IGNORE_SUFFIXES: tuple[str, ...] = (".pyc", ".pyo")
 
 _ZIP_TIME = (2024, 1, 1, 0, 0, 0)
 _ICON_SIZES = [(s, s) for s in (16, 24, 32, 48, 64, 128, 256)]
-
-
-@dataclass(frozen=True, slots=True)
-class BundleManifest:
-    """便携发布包文件白名单与裁剪规则。"""
-
-    full_files: tuple[str, ...] = FULL_FILES
-    full_dirs: tuple[str, ...] = FULL_DIRS
-    excluded_top_level: frozenset[str] = EXCLUDED_TOP_LEVEL
-    lite_remove_image_dirs: tuple[str, ...] = LITE_REMOVE_IMAGE_DIRS
-    lite_remove_image_files: tuple[str, ...] = LITE_REMOVE_IMAGE_FILES
-    lite_keep_image_files: tuple[str, ...] = LITE_KEEP_IMAGE_FILES
-    ignore_dir_names: frozenset[str] = IGNORE_DIR_NAMES
-    ignore_file_names: frozenset[str] = IGNORE_FILE_NAMES
-    ignore_suffixes: tuple[str, ...] = IGNORE_SUFFIXES
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,19 +166,28 @@ def validate_native_extension(repo_root: Path, platform: str) -> Path:
     return ext
 
 
-def _game_tree_ignore(dirpath: str, names: list[str]) -> set[str]:
-    base = Path(dirpath)
-    return {
-        n
-        for n in names
-        if n in IGNORE_FILE_NAMES
-        or n.endswith(IGNORE_SUFFIXES)
-        or (n in IGNORE_DIR_NAMES and (base / n).is_dir())
-    }
+def _make_tree_ignore(
+    extra_dir_names: frozenset[str] = frozenset(),
+) -> Callable[[str, list[str]], set[str]]:
+    ignored_dirs = IGNORE_DIR_NAMES | extra_dir_names
+
+    def _ignore(dirpath: str, names: list[str]) -> set[str]:
+        base = Path(dirpath)
+        return {
+            n
+            for n in names
+            if n in IGNORE_FILE_NAMES
+            or n.endswith(IGNORE_SUFFIXES)
+            or (n in ignored_dirs and (base / n).is_dir())
+        }
+
+    return _ignore
 
 
 def _clean_dir(path: Path) -> None:
-    if path.exists() or path.is_symlink():
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
         shutil.rmtree(path)
 
 
@@ -226,7 +221,10 @@ def stage_full_bundle(spec: BundleSpec, stage_dir: Path) -> Path:
         src = spec.repo_root / rel_dir
         if not src.is_dir():
             raise FileNotFoundError(f"required release dir missing: {src}")
-        shutil.copytree(src, stage_dir / rel_dir, ignore=_game_tree_ignore)
+        extra = PLUGIN_IGNORE_DIR_NAMES if rel_dir == "plugins" else frozenset()
+        shutil.copytree(
+            src, stage_dir / rel_dir, ignore=_make_tree_ignore(extra)
+        )
 
     for forbidden in EXCLUDED_TOP_LEVEL:
         if (stage_dir / forbidden).exists():

@@ -46,9 +46,10 @@ mods = registry.REGISTRY.resolve_modules(
 )
 core.load(mods)
 assert mod_name in core.loaded_plugins()
-assert vars(mods[0])[attr] == json.loads(loaded_j)
+probe_mod = next(m for m in mods if m.__name__ == mod_name)
+assert vars(probe_mod)[attr] == json.loads(loaded_j)
 core.unload()
-assert vars(mods[0])[attr] == json.loads(unloaded_j)
+assert vars(probe_mod)[attr] == json.loads(unloaded_j)
 print("PLUGIN_PROBE_OK")
 """
 
@@ -123,11 +124,12 @@ def _run_probe(launcher: Path, code: str, extra: list[str]) -> str:
             os.environ,
             PYTHONHOME="/nonexistent/erark_pythonhome",
             PYTHONPATH="/nonexistent/erark_pythonpath",
+            PYTHONDONTWRITEBYTECODE="1",
             ERARK_LAUNCHER_NO_DIALOG="1",
         )
         env.pop("ERARK_REQUIRE_RUST", None)
         proc = subprocess.run(
-            [str(launcher), "--python", "-c", code, *extra],
+            [str(launcher), "--python", "-B", "-c", code, *extra],
             cwd=outside,
             env=env,
             capture_output=True,

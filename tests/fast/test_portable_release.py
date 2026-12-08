@@ -80,6 +80,7 @@ def _make_synthetic_repo(root: Path, platform: str) -> Path:
     _write_file(root / "plugins" / "demo" / "target" / "build.out", b"t")
     _write_file(root / "profiling" / "p.py", "")
     _write_file(root / "data" / "base.json", "{}")
+    _write_file(root / "data" / "target" / "default" / "target.csv", "id\n")
     _write_file(root / "data" / "settings.json", "{}")
     _write_file(root / "data" / "plugins.json", "{}")
     _write_file(root / "static" / "app.css", "")
@@ -182,6 +183,7 @@ class PortableReleaseTest(FastTestCase):
             self.assertIn("erArk.exe", full_files)
             self.assertIn("runtime/python/pythonw.exe", full_files)
             self.assertIn("Script/Kernel/_erark_rust.pyd", full_files)
+            self.assertIn("data/target/default/target.csv", full_files)
             self.assertIn("image/场景/宿舍_白天.png", full_files)
             self.assertIn("image/场景/大厅.png", full_files)
             self.assertIn("image/断面图/sec.png", full_files)
@@ -259,6 +261,12 @@ class PortableReleaseTest(FastTestCase):
             )
             mode = stat.S_IMODE((unix_full / "erArk").stat().st_mode)
             self.assertTrue(bool(mode & stat.S_IXUSR))
+
+            sym_stage = base / "sym_stage"
+            sym_stage.symlink_to(unix_full)
+            package_release.stage_full_bundle(unix_spec, sym_stage)
+            self.assertFalse(sym_stage.is_symlink())
+            self.assertTrue((sym_stage / "erArk").is_file())
 
     def test_drop_in_external_python_plugin_discovery_and_lifecycle(
         self,

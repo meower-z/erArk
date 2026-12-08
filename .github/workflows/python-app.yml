@@ -5,7 +5,7 @@ on:
     tags:
       - "v*"
   pull_request:
-    branches: [main]
+    branches: [main, master]
     paths:
       - ".github/workflows/python-app.yml"
       - "tools/package_release.py"
@@ -40,12 +40,19 @@ jobs:
       game_version: ${{ steps.versions.outputs.game_version }}
       image_version: ${{ steps.versions.outputs.image_version }}
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target
-      UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}/erark-uv-python
       UV_PYTHON_PREFERENCE: only-managed
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Configure runner build paths
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $cargoTarget = Join-Path "${{ github.workspace }}" "target"
+          $uvPythonDir = Join-Path "${{ runner.temp }}" "erark-uv-python"
+          "CARGO_TARGET_DIR=$cargoTarget" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "UV_PYTHON_INSTALL_DIR=$uvPythonDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -179,6 +186,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.release_tag }}
