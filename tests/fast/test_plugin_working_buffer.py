@@ -9,6 +9,7 @@ working_buffer 插件边界与无领域独立运行测试
 """
 
 import ast
+from collections.abc import Mapping
 from importlib.util import resolve_name
 from pathlib import Path
 from unittest import mock
@@ -135,8 +136,8 @@ class PluginWorkingBufferTest(KernelTestCase):
         reconciled = working_buffer.reconcile(base)
         self.assertEqual(reconciled.characters["1"].data.get("migrated"), 7)
         offstage_after = reconciled.data.get(working_buffer.OFFSTAGE)
-        self.assertIsInstance(offstage_after, Map)
-        assert isinstance(offstage_after, Map)
+        self.assertIsInstance(offstage_after, Mapping)
+        assert isinstance(offstage_after, Mapping)
         self.assertIn("99", offstage_after)
 
         with working_buffer.based_on(reconciled) as buf:
@@ -189,10 +190,14 @@ class PluginWorkingBufferTest(KernelTestCase):
                 rejected.append(cid)
                 raise ValueError("disallowed")
 
+        def has_identity(who: str, game: core.GameState) -> bool:
+            identities = game.data.get(id_key)
+            return isinstance(identities, Mapping) and who in identities
+
         working_buffer.set_eligibility_guard(guard)
         working_buffer.set_identity_hooks(
             read_identity=lambda read_key: read_key(None, id_key),
-            has_identity=lambda who, game: who in (game.data.get(id_key) or ()),
+            has_identity=has_identity,
         )
 
         char_1 = core.Character(
@@ -229,11 +234,16 @@ class PluginWorkingBufferTest(KernelTestCase):
             and e.who is None
             and e.key == working_buffer.OFFSTAGE
         )
-        assert isinstance(offstage_change.new, Map)
-        self.assertEqual(offstage_change.new["1"][key], 42)
+        self.assertIsInstance(offstage_change.new, Mapping)
+        assert isinstance(offstage_change.new, Mapping)
+        parked_1 = offstage_change.new["1"]
+        self.assertIsInstance(parked_1, Mapping)
+        assert isinstance(parked_1, Mapping)
+        self.assertEqual(parked_1[key], 42)
 
         reconciled = working_buffer.reconcile(base)
         reconciled_offstage = reconciled.data.get(working_buffer.OFFSTAGE)
-        assert isinstance(reconciled_offstage, Map)
+        self.assertIsInstance(reconciled_offstage, Mapping)
+        assert isinstance(reconciled_offstage, Mapping)
         self.assertIn("2", reconciled_offstage)
         self.assertNotIn("3", reconciled_offstage)
