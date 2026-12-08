@@ -1,0 +1,11 @@
+id = "expr_symbols"
+version = "0.1.0"
+display_name = "表达式符号"
+description = "表达式符号注册、启动期常量折叠、开放联合条件、公式调节槽位、角色槽位与只读运行时求值桥接。"
+dependencies = ["pure_expr", "condition_filter"]
+
+[rust]
+crate = "expr_symbols"
+
+[python]
+package = "plugins.expr_symbols"
