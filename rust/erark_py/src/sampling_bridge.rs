@@ -42,25 +42,36 @@ fn extract_real_f64(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<f64> {
     )))
 }
 
+fn extract_weight(obj: &Bound<'_, PyAny>) -> PyResult<f64> {
+    let w = extract_real_f64(obj, "weight")?;
+    if !w.is_finite() {
+        return Err(PyValueError::new_err("weight must be finite"));
+    }
+    if w < 0.0 {
+        return Err(PyValueError::new_err("weight must be non-negative"));
+    }
+    Ok(w)
+}
+
 fn extract_weights(weights: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
     if let Ok(list) = weights.downcast::<PyList>() {
         let mut out = Vec::with_capacity(list.len());
         for item in list.iter() {
-            out.push(extract_real_f64(&item, "weight")?);
+            out.push(extract_weight(&item)?);
         }
         return Ok(out);
     }
     if let Ok(tup) = weights.downcast::<PyTuple>() {
         let mut out = Vec::with_capacity(tup.len());
         for item in tup.iter() {
-            out.push(extract_real_f64(&item, "weight")?);
+            out.push(extract_weight(&item)?);
         }
         return Ok(out);
     }
     let mut out = Vec::new();
     for item in weights.try_iter()? {
         let item = item?;
-        out.push(extract_real_f64(&item, "weight")?);
+        out.push(extract_weight(&item)?);
     }
     Ok(out)
 }
@@ -150,9 +161,13 @@ impl PyRustSamplingRng {
         Ok(Some(idx))
     }
 
-    fn weighted_index(&mut self, weights: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+    fn weighted_index(
+        slf: &Bound<'_, Self>,
+        weights: &Bound<'_, PyAny>,
+    ) -> PyResult<Option<usize>> {
         let raw = extract_weights(weights)?;
-        self.inner
+        slf.borrow_mut()
+            .inner
             .weighted_index(&raw)
             .map_err(sampling_err_to_py)
     }

@@ -162,15 +162,42 @@ class SamplingPluginTest(FastTestCase):
                 self.assertEqual(c_rust, di_rust)
                 self.assertEqual(di_rust, di_py)
 
-                rng_mix_a = SamplingRng(777)
-                with _backend_ctx(False):
-                    rng_mix_b = SamplingRng(777)
-                for _ in range(32):
-                    self.assertEqual(
-                        dist_py.sample_index(rng_mix_a),
-                        dist_rust.sample_index(rng_mix_b),
-                    )
-                self.assertEqual(rng_mix_a.state, rng_mix_b.state)
+    def test_lazy_weights_inline_validation_and_reentrant_rng_read(
+        self,
+    ) -> None:
+        """验证惰性权重迭代在双后端逐项即时校验且允许读取同一生成器状态。"""
+        bad_mixed_a: Any = [-1.0, "bad"]
+        bad_mixed_b: Any = [float("nan"), None]
+        for use_rust in (True, False):
+            with self.subTest(use_rust=use_rust), _backend_ctx(use_rust):
+                rng = SamplingRng(123)
+                with self.assertRaises(ValueError):
+                    WeightedDistribution(bad_mixed_a)
+                with self.assertRaises(ValueError):
+                    rng.weighted_index(bad_mixed_b)
+
+                def _unbounded_bad() -> Any:
+                    yield 1.0
+                    yield -1.0
+                    while True:
+                        yield 1.0
+
+                with self.assertRaises(ValueError):
+                    WeightedDistribution(_unbounded_bad())
+
+                seen_states: list[tuple[int, int, int, int]] = []
+
+                def _lazy_reads_rng(
+                    target_rng: SamplingRng = rng,
+                    log: list[tuple[int, int, int, int]] = seen_states,
+                ) -> Any:
+                    log.append(target_rng.state)
+                    yield 1.0
+                    yield 3.0
+
+                idx = rng.weighted_index(_lazy_reads_rng())
+                self.assertIn(idx, (0, 1))
+                self.assertEqual(len(seen_states), 1)
 
     def test_empty_and_all_zero_weights_return_none_without_advancing_rng(
         self,
@@ -199,13 +226,6 @@ class SamplingPluginTest(FastTestCase):
                 self.assertIsNone(zero_dist.sample_index(rng))
                 self.assertIsNone(zero_dist.sample_item(rng, ("a", "b", "c")))
                 self.assertEqual(rng.state, before)
-
-        dist_rust_zero = WeightedDistribution((0.0, 0.0))
-        with _backend_ctx(False):
-            rng_py = SamplingRng(55)
-            before_py = rng_py.state
-            self.assertIsNone(dist_rust_zero.sample_index(rng_py))
-            self.assertEqual(rng_py.state, before_py)
 
     def test_validation_errors_match_across_backends(self) -> None:
         """验证非法种子、状态、区间、权重与长度失配在双后端抛出一致异常。"""

@@ -18,31 +18,28 @@ _rust = load_native()
 class SamplingRng:
     """确定性伪随机数生成器（SplitMix64 播种 + Xoshiro256**），Rust 与 Python 逐位一致。"""
 
-    __slots__ = ("_impl", "_is_native")
+    __slots__ = ("_impl",)
 
     def __init__(self, seed: int = 0) -> None:
         """使用 64 位无符号整数种子初始化确定性随机数生成器。"""
         if _rust is not None:
             self._impl: Any = _rust.RustSamplingRng(seed)
-            self._is_native = True
         else:
             self._impl = PySamplingRng(seed)
-            self._is_native = False
 
     @classmethod
-    def _wrap(cls, impl: Any, is_native: bool) -> SamplingRng:
+    def _wrap(cls, impl: Any) -> SamplingRng:
         """由底层后端对象构造门面包装实例。"""
         inst = cls.__new__(cls)
         inst._impl = impl
-        inst._is_native = is_native
         return inst
 
     @classmethod
     def from_state(cls, state: Iterable[int]) -> SamplingRng:
         """从 4 个非全零 uint64 状态字还原生成器。"""
         if _rust is not None:
-            return cls._wrap(_rust.RustSamplingRng.from_state(state), True)
-        return cls._wrap(PySamplingRng.from_state(state), False)
+            return cls._wrap(_rust.RustSamplingRng.from_state(state))
+        return cls._wrap(PySamplingRng.from_state(state))
 
     @property
     def state(self) -> tuple[int, int, int, int]:
@@ -51,7 +48,7 @@ class SamplingRng:
 
     def copy(self) -> SamplingRng:
         """返回当前状态下的独立副本。"""
-        return SamplingRng._wrap(self._impl.copy(), self._is_native)
+        return SamplingRng._wrap(self._impl.copy())
 
     def next_u64(self) -> int:
         """推进状态并返回下一个 [0, 2**64 - 1] 随机整数。"""
@@ -112,16 +109,14 @@ class SamplingRng:
 class WeightedDistribution:
     """预编译离散加权分布累积表，校验非负有限权重并支持 O(log n) 重复采样。"""
 
-    __slots__ = ("_impl", "_is_native")
+    __slots__ = ("_impl",)
 
     def __init__(self, weights: Iterable[float]) -> None:
         """校验全部权重（拒绝负值、NaN、无穷与总权重溢出）并构建累积表。"""
         if _rust is not None:
             self._impl: Any = _rust.RustWeightedDistribution(weights)
-            self._is_native = True
         else:
             self._impl = PyWeightedDistribution(weights)
-            self._is_native = False
 
     def __len__(self) -> int:
         """返回分布中的权重条目数量。"""
@@ -136,11 +131,7 @@ class WeightedDistribution:
         """按预编译分布抽取索引；总权重为 0 时返回 None 且不推进 rng 状态。"""
         if not isinstance(rng, SamplingRng):
             raise TypeError("rng must be a SamplingRng")
-        if self._is_native == rng._is_native:
-            return self._impl.sample_index(rng._impl)
-        if self._impl.total_weight == 0.0:
-            return None
-        return self._impl.select_unit(rng.uniform_float())
+        return self._impl.sample_index(rng._impl)
 
     def sample_item[T](self, rng: SamplingRng, items: Sequence[T]) -> T | None:
         """按预编译分布从等长序列抽取元素；长度不等抛 ValueError。"""
