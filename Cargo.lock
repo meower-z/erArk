@@ -11,6 +11,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "action_state_deltas"
+version = "0.1.0"
+dependencies = [
+ "erark_core",
+ "erark_macros",
+ "num-bigint",
+ "num-traits",
+]
+
+[[package]]
 name = "archery"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -79,6 +89,7 @@ name = "erark_py"
 version = "0.1.0"
 dependencies = [
  "action_history",
+ "action_state_deltas",
  "character_activation_status",
  "character_location",
  "clock_timers",

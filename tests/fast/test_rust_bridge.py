@@ -268,3 +268,83 @@ class RustBridgeTest(FastTestCase):
         reg = mod.SchemaRegistry()
         with self.assertRaises(RecursionError):
             reg.register_key("loop", "global", cyclic_spec, [])
+
+    def test_action_state_deltas_bridge(self) -> None:
+        """验证 action_state_deltas PyO3 桥接键校验、差量合并、过滤与状态更新"""
+        mod = self._native_mod()
+        self.assertEqual(mod.action_state_deltas_validate_key("hp"), "hp")
+        with self.assertRaises(ValueError):
+            mod.action_state_deltas_validate_key("   ")
+        with self.assertRaises(ValueError):
+            mod.action_state_deltas_validate_key("action_state_deltas.window")
+        with self.assertRaises(ValueError):
+            mod.action_state_deltas_validate_key("action_state_deltas.extra")
+
+        self.assertEqual(mod.action_state_deltas_numeric_delta(10, 15), 5)
+        self.assertEqual(
+            mod.action_state_deltas_numeric_delta(1, Fraction(3, 2)),
+            Fraction(1, 2),
+        )
+        self.assertIsNone(mod.action_state_deltas_numeric_delta(True, False))
+        self.assertIsNone(
+            mod.action_state_deltas_numeric_delta(float("nan"), 1.0)
+        )
+
+        a0 = mod.PersistentMap({"hp": 100})
+        a1 = a0.set("hp", 80)
+        a2 = a1.set("hp", 100)
+        g0 = mod.PersistentMap({"day": 1})
+        g1 = g0.set("day", 2)
+
+        changed0, win0 = mod.action_state_deltas_merge_commit_maps(
+            None, [("hp", [("alice", a0, a0)])], g0, g0, ["day"]
+        )
+        self.assertFalse(changed0)
+        self.assertIsNone(win0)
+
+        changed1, win1 = mod.action_state_deltas_merge_commit_maps(
+            None, [("hp", [("alice", a0, a1)])], g0, g1, ["day"]
+        )
+        self.assertTrue(changed1)
+        self.assertEqual(win1["chars"]["alice"]["hp"], (100, 80))
+        self.assertEqual(win1["globals"]["day"], (1, 2))
+
+        filtered = mod.action_state_deltas_filter_window(
+            win1, ["bob"], include_globals=False
+        )
+        self.assertIsNone(filtered)
+        filtered_g = mod.action_state_deltas_filter_window(
+            win1, ["bob"], include_globals=True
+        )
+        self.assertEqual(filtered_g["globals"]["day"], (1, 2))
+
+        changed2, win2 = mod.action_state_deltas_merge_commit_maps(
+            win1, [("hp", [("alice", a1, a2)])], g1, g0, ["day"]
+        )
+        self.assertTrue(changed2)
+        self.assertIsNone(win2)
+
+        diffed = mod.action_state_deltas_diff_maps(
+            [("alice", a0, a1)], ["hp"], g0, g1, ["day"]
+        )
+        self.assertEqual(diffed["chars"]["alice"]["hp"], (100, 80))
+        self.assertEqual(diffed["globals"]["day"], (1, 2))
+
+        act = mod.RustAction("alice", "kernel.Idle", None, 0, 1)
+        s0 = mod.RustGameState(
+            0, {"alice": mod.RustCharacter(act, a0)}, g0, None
+        )
+        s1 = s0.with_value("alice", "hp", 80)
+        win_state = mod.action_state_deltas_diff_commit_state(
+            s0, s1, {"hp": ["alice"]}, [], ["hp"], ["day"]
+        )
+        self.assertEqual(win_state["chars"]["alice"]["hp"], (100, 80))
+        s1_applied = mod.action_state_deltas_apply_commit_state(
+            s0, s1, {"hp": ["alice"]}, [], ["hp"], ["day"]
+        )
+        self.assertIn("action_state_deltas.window", s1_applied.data)
+
+        pinfo = mod.action_state_deltas_plugin_info()
+        self.assertEqual(pinfo["name"], "action_state_deltas")
+        self.assertEqual(pinfo["window_key"], "action_state_deltas.window")
+        self.assertEqual(pinfo["fallback_cleanup_priority"], 100)

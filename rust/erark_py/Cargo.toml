@@ -10,6 +10,7 @@ test = false
 
 [dependencies]
 action_history = { path = "../../plugins/action_history" }
+action_state_deltas = { path = "../../plugins/action_state_deltas" }
 character_activation_status = { path = "../../plugins/character_activation_status" }
 character_location = { path = "../../plugins/character_location" }
 clock_timers = { path = "../../plugins/clock_timers" }

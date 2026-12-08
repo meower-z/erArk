@@ -632,6 +632,73 @@ def action_history_count_recent_in_data(
     char_data: PersistentMap, action_id: str
 ) -> int: ...
 def action_history_plugin_info() -> dict[str, Any]: ...
+def action_state_deltas_validate_key(key: str) -> str:
+    """校验行动状态变动白名单键，拒绝空键与 action_state_deltas.* 自排斥保留键。"""
+
+def action_state_deltas_numeric_delta(
+    before: Any, after: Any
+) -> int | float | Fraction | None:
+    """计算前后数值差量，严格排除布尔与非有限浮点，不支持时返回 None。"""
+
+def action_state_deltas_merge_commit_maps(
+    existing_window: PersistentMap | None,
+    char_batches: Iterable[
+        tuple[
+            str,
+            Iterable[tuple[str, PersistentMap | None, PersistentMap | None]],
+        ]
+    ],
+    before_global: PersistentMap | None = None,
+    after_global: PersistentMap | None = None,
+    touched_global_keys: Iterable[str] | None = None,
+) -> tuple[bool, PersistentMap | None]:
+    """按触达白名单键计算差量并合并至现有窗口，无改动时返回 (False, None)。"""
+
+def action_state_deltas_diff_maps(
+    char_entries: Iterable[
+        tuple[str, PersistentMap | None, PersistentMap | None]
+    ],
+    char_whitelist: Iterable[str],
+    before_global: PersistentMap | None = None,
+    after_global: PersistentMap | None = None,
+    global_whitelist: Iterable[str] | None = None,
+) -> PersistentMap | None:
+    """基于指针短路对角色与全局持久化映射执行白名单差量对比。"""
+
+def action_state_deltas_filter_window(
+    window: PersistentMap,
+    visible_chars: Iterable[str],
+    include_globals: bool = True,
+) -> PersistentMap | None:
+    """按可见角色集合与全局开关过滤变动窗口，过滤为空时返回 None。"""
+
+def action_state_deltas_diff_commit_state(
+    before: RustGameState,
+    after: RustGameState,
+    char_keys_touched: (
+        Mapping[str, Iterable[str]] | Iterable[tuple[str, Iterable[str]]]
+    ),
+    global_keys_touched: Iterable[str],
+    char_whitelist: Iterable[str],
+    global_whitelist: Iterable[str],
+) -> PersistentMap | None:
+    """仅遍历 CommitDelta 触达白名单键计算原生 RustGameState 差量窗口。"""
+
+def action_state_deltas_apply_commit_state(
+    before: RustGameState,
+    after: RustGameState,
+    char_keys_touched: (
+        Mapping[str, Iterable[str]] | Iterable[tuple[str, Iterable[str]]]
+    ),
+    global_keys_touched: Iterable[str],
+    char_whitelist: Iterable[str],
+    global_whitelist: Iterable[str],
+) -> RustGameState:
+    """将原生 RustGameState 提交期白名单差量合并写回或清理窗口键。"""
+
+def action_state_deltas_plugin_info() -> dict[str, Any]:
+    """返回 action_state_deltas Rust 插件清单与常量元数据。"""
+
 def apply_map_updates(
     current: Any,
     updates: Mapping[str, Any],
