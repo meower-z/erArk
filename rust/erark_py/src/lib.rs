@@ -1,4 +1,5 @@
 mod action_history_bridge;
+mod action_state_deltas_bridge;
 mod character_activation_status_bridge;
 mod character_location_bridge;
 mod clock_timers_bridge;
@@ -35,6 +36,12 @@ use crate::action_history_bridge::{
     action_history_recent_ids_from_data, action_history_recent_ids_state,
     action_history_recent_state, action_history_record_state,
 };
+use crate::action_state_deltas_bridge::{
+    action_state_deltas_apply_commit_state, action_state_deltas_diff_commit_state,
+    action_state_deltas_diff_maps, action_state_deltas_filter_window,
+    action_state_deltas_merge_commit_maps, action_state_deltas_numeric_delta,
+    action_state_deltas_plugin_info, action_state_deltas_validate_key,
+};
 use crate::character_activation_status_bridge::{
     cas_apply_active_delta, cas_check_single_location, cas_sort_character_keys,
     cas_update_archived_field,
@@ -56,7 +63,7 @@ use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 11, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 12, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
@@ -1214,6 +1221,14 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(action_history_count_recent_state, m)?)?;
     m.add_function(wrap_pyfunction!(action_history_count_recent_in_data, m)?)?;
     m.add_function(wrap_pyfunction!(action_history_plugin_info, m)?)?;
+    m.add_function(wrap_pyfunction!(action_state_deltas_validate_key, m)?)?;
+    m.add_function(wrap_pyfunction!(action_state_deltas_numeric_delta, m)?)?;
+    m.add_function(wrap_pyfunction!(action_state_deltas_merge_commit_maps, m)?)?;
+    m.add_function(wrap_pyfunction!(action_state_deltas_diff_maps, m)?)?;
+    m.add_function(wrap_pyfunction!(action_state_deltas_filter_window, m)?)?;
+    m.add_function(wrap_pyfunction!(action_state_deltas_diff_commit_state, m)?)?;
+    m.add_function(wrap_pyfunction!(action_state_deltas_apply_commit_state, m)?)?;
+    m.add_function(wrap_pyfunction!(action_state_deltas_plugin_info, m)?)?;
     m.add_function(wrap_pyfunction!(apply_map_updates, m)?)?;
     m.add_function(wrap_pyfunction!(diff_map_keys, m)?)?;
     m.add_function(wrap_pyfunction!(backend_info, m)?)?;
