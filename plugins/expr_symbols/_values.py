@@ -21,8 +21,8 @@ from plugins.expr_symbols._types import (
     SymbolValue,
 )
 
-_ROLE_RE = re.compile(r"^[a-z][a-z0-9_]*$", re.ASCII)
-_SYMBOL_RE = re.compile(r"^[A-Za-z0-9_.]+$", re.ASCII)
+_ROLE_RE = re.compile(r"^[a-z][a-z0-9_]*\Z", re.ASCII)
+_SYMBOL_RE = re.compile(r"^[A-Za-z0-9_.]+\Z", re.ASCII)
 
 _ACTION_DEFAULT_KIND: dict[str, SymbolKind] = {
     "who": "scalar",
@@ -139,8 +139,18 @@ def check_scalar_strict(val: Any) -> ScalarValue:
     )
 
 
+def _scalar_sort_key(val: ScalarValue) -> tuple[int, Any]:
+    if val is None:
+        return (0, 0)
+    if isinstance(val, bool):
+        return (1, int(val))
+    if isinstance(val, int):
+        return (2, val)
+    return (3, val)
+
+
 def normalize_symbol_value(value: Any) -> SymbolValue:
-    """规范化符号值，严格拒绝 float 与嵌套非标量容器。"""
+    """规范化符号值，严格拒绝 float 与嵌套非标量容器，无序集合按确定性顺序规整。"""
     if value is None:
         return None
     if isinstance(value, bool):
@@ -155,8 +165,12 @@ def normalize_symbol_value(value: Any) -> SymbolValue:
         return str.__str__(value)
     if isinstance(value, Fraction):
         return Fraction(value.numerator, value.denominator)
-    if isinstance(value, (tuple, list, set, frozenset)):
+    if isinstance(value, (tuple, list)):
         return tuple(check_scalar_strict(item) for item in value)
+    if isinstance(value, (set, frozenset)):
+        items = [check_scalar_strict(item) for item in value]
+        items.sort(key=_scalar_sort_key)
+        return tuple(items)
     raise TypeError(f"unsupported symbol value type {type(value).__name__}")
 
 

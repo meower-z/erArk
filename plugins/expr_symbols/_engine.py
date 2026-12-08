@@ -64,6 +64,7 @@ class SymbolEngine:
     """不可变已编译表达式符号引擎，支持启动期折叠、规则建索引与只读状态查询。"""
 
     __slots__ = (
+        "_known_symbols",
         "_manifest_symbols",
         "_native",
         "_py",
@@ -93,6 +94,9 @@ class SymbolEngine:
         self._registered_symbols = registered_symbols
         self._manifest_symbols: Mapping[str, ManifestSymbolInfo] = (
             MappingProxyType(dict(manifest_symbols or {}))
+        )
+        self._known_symbols: frozenset[str] = frozenset(registered_symbols) | (
+            frozenset(self._manifest_symbols.keys())
         )
 
     def fold_bool(
@@ -220,9 +224,16 @@ class SymbolEngine:
 
         if self._native is not None:
             native_q = call_rust(self._native.query, game_state, eff_roles)
-            return SymbolQuery(native=native_q, rust_mod=self._rust_mod)
+            return SymbolQuery(
+                native=native_q,
+                rust_mod=self._rust_mod,
+                known_symbols=self._known_symbols,
+            )
         assert self._py is not None
-        return SymbolQuery(py_query=self._py.query(game_state, eff_roles))
+        return SymbolQuery(
+            py_query=self._py.query(game_state, eff_roles),
+            known_symbols=self._known_symbols,
+        )
 
     def tracked_callbacks(self) -> tuple[TrackedCallbackInfo, ...]:
         """返回全部已登记的受追踪 Python 回调元数据元组。"""

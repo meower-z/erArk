@@ -5,9 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use num_bigint::BigInt;
 use pure_expr::{BoolExpr, ExprContext, ExprError, FormulaExpr, Rational, ScalarValue};
 
-use crate::fold::{
-    FoldEnv, fold_bool_expr, fold_formula_expr, rebind_bool_role, rebind_formula_role,
-};
+use crate::fold::{FoldEnv, fold_bool_expr, fold_formula_expr};
 use crate::{
     ActionField, AdjusterMode, DEFAULT_ROLE, RoleSlotSpec, RoleSource, SymbolError, SymbolKind,
     SymbolScope, SymbolSource, SymbolValue, canonical_key, parse_symbol_ref, validate_role_name,
@@ -312,12 +310,9 @@ impl SymbolRegistryBuilder {
         let mut folded_consts: HashMap<String, SymbolValue> = HashMap::new();
 
         for name in sub_expr_order {
-            let source = self
-                .symbols
-                .get(&name)
-                .expect("name from self.symbols")
-                .source
-                .clone();
+            let sym_entry = self.symbols.get(&name).expect("name from self.symbols");
+            let preserve_actor = sym_entry.scope == SymbolScope::Character;
+            let source = sym_entry.source.clone();
             let env = FoldEnv {
                 roles: &self.roles,
                 symbols: &self.symbols,
@@ -325,6 +320,7 @@ impl SymbolRegistryBuilder {
                 manifest_decls: &self.manifest_decls,
                 base_fallbacks: &self.fallbacks,
                 call_fallbacks: None,
+                preserve_explicit_default_role: preserve_actor,
             };
             match source {
                 SymbolSource::BoolSubExpr(expr) => {
@@ -360,6 +356,7 @@ impl SymbolRegistryBuilder {
             manifest_decls: &self.manifest_decls,
             base_fallbacks: &self.fallbacks,
             call_fallbacks: None,
+            preserve_explicit_default_role: false,
         };
 
         let mut raw_unions = HashMap::with_capacity(self.unions.len());
@@ -753,6 +750,7 @@ impl CompiledSymbolEngine {
             manifest_decls: &self.manifest_decls,
             base_fallbacks: &self.fallbacks,
             call_fallbacks,
+            preserve_explicit_default_role: false,
         }
     }
 
@@ -862,18 +860,6 @@ impl CompiledSymbolEngine {
             return decl.scope;
         }
         None
-    }
-
-    pub fn rebind_bool_role(&self, expr: &BoolExpr, role: &str) -> BoolExpr {
-        rebind_bool_role(expr, role, &|name| {
-            self.symbol_scope(name) == Some(SymbolScope::Character)
-        })
-    }
-
-    pub fn rebind_formula_role(&self, expr: &FormulaExpr, role: &str) -> FormulaExpr {
-        rebind_formula_role(expr, role, &|name| {
-            self.symbol_scope(name) == Some(SymbolScope::Character)
-        })
     }
 }
 
@@ -2482,53 +2468,138 @@ mod tests {
             owner_plugin: None,
         })
         .unwrap();
-        let engine = b.compile().unwrap();
-
-        let expr = BoolExpr::And(vec![
-            BoolExpr::Cmp {
+        b.register_symbol(SymbolDef {
+            name: "stronger_than_actor".to_string(),
+            kind: SymbolKind::Bool,
+            scope: SymbolScope::Character,
+            absent_value: SymbolValue::Bool(false),
+            source: SymbolSource::BoolSubExpr(BoolExpr::Cmp {
                 op: CmpOp::Gt,
                 lhs: Box::new(FormulaExpr::Attr("hp".to_string())),
-                rhs: Box::new(FormulaExpr::Attr("protagonist:hp".to_string())),
-            },
-            BoolExpr::Cmp {
-                op: CmpOp::Ge,
-                lhs: Box::new(FormulaExpr::Attr("world_lvl".to_string())),
-                rhs: Box::new(FormulaExpr::Const(Rational::from_i64(1))),
-            },
-        ]);
-        let rebound = engine.rebind_bool_role(&expr, "target");
-        assert_eq!(
-            rebound,
-            BoolExpr::And(vec![
-                BoolExpr::Cmp {
-                    op: CmpOp::Gt,
-                    lhs: Box::new(FormulaExpr::Attr("target:hp".to_string())),
-                    rhs: Box::new(FormulaExpr::Attr("protagonist:hp".to_string())),
-                },
-                BoolExpr::Cmp {
-                    op: CmpOp::Ge,
-                    lhs: Box::new(FormulaExpr::Attr("world_lvl".to_string())),
-                    rhs: Box::new(FormulaExpr::Const(Rational::from_i64(1))),
-                },
-            ])
-        );
+                rhs: Box::new(FormulaExpr::Attr("actor:hp".to_string())),
+            }),
+            owner_plugin: None,
+        })
+        .unwrap();
+        let engine = b.compile().unwrap();
 
-        // Non-existent character ID in snapshot respects allow_missing
+        // Explicit actor:hp inside character sub-expr stays pinned to actor under target:
         let mut snap = MockSnapshot::default();
         snap.add_char("alice");
+        snap.set_char("alice", &["hp"], SymbolValue::from_i64(40));
+        snap.add_char("bob");
+        snap.set_char("bob", &["hp"], SymbolValue::from_i64(90));
         let cbs = MockCallbacks::default();
         let mut explicit = HashMap::new();
-        explicit.insert("target".to_string(), Some("ghost".to_string()));
-        explicit.insert("protagonist".to_string(), Some("ghost".to_string()));
+        explicit.insert("actor".to_string(), Some("alice".to_string()));
+        explicit.insert("target".to_string(), Some("bob".to_string()));
         let sess = EvalSession::new(&engine, &snap, &cbs, &explicit).unwrap();
-        assert_eq!(sess.resolve_role("target").unwrap(), None);
+        assert!(sess.resolve_bool("target:stronger_than_actor").unwrap());
+        assert!(!sess.resolve_bool("stronger_than_actor").unwrap());
+
+        // Non-existent character ID in snapshot respects allow_missing
+        let mut explicit_ghost = HashMap::new();
+        explicit_ghost.insert("target".to_string(), Some("ghost".to_string()));
+        explicit_ghost.insert("protagonist".to_string(), Some("ghost".to_string()));
+        let sess_ghost = EvalSession::new(&engine, &snap, &cbs, &explicit_ghost).unwrap();
+        assert_eq!(sess_ghost.resolve_role("target").unwrap(), None);
         assert_eq!(
-            sess.resolve_number("target:hp").unwrap(),
+            sess_ghost.resolve_number("target:hp").unwrap(),
             Rational::from_i64(0)
         );
         assert_eq!(
-            sess.resolve_role("protagonist").unwrap_err().code(),
+            sess_ghost.resolve_role("protagonist").unwrap_err().code(),
             Some("missing_role")
+        );
+    }
+
+    #[test]
+    fn totality_preserves_role_callbacks_scalar_formulas_and_left_to_right_short_circuit() {
+        let mut b = SymbolRegistryBuilder::new();
+        b.register_role(RoleSlotSpec {
+            name: "dyn_role".to_string(),
+            source: RoleSource::Callback {
+                callback_name: "pick_dyn".to_string(),
+            },
+            allow_missing: false,
+        })
+        .unwrap();
+        b.register_symbol(char_rational("hp", "hp", 0)).unwrap();
+        b.register_symbol(SymbolDef {
+            name: "mood".to_string(),
+            kind: SymbolKind::Scalar,
+            scope: SymbolScope::Character,
+            absent_value: SymbolValue::Str("calm".to_string()),
+            source: SymbolSource::CharData {
+                path: vec!["mood".to_string()],
+                default: None,
+            },
+            owner_plugin: None,
+        })
+        .unwrap();
+        b.register_symbol(SymbolDef {
+            name: "guard_cb".to_string(),
+            kind: SymbolKind::Bool,
+            scope: SymbolScope::Character,
+            absent_value: SymbolValue::Bool(false),
+            source: SymbolSource::BoolCallback {
+                callback_name: "guard_cb".to_string(),
+            },
+            owner_plugin: None,
+        })
+        .unwrap();
+        b.add_manifest_decl(
+            "off_flag".to_string(),
+            ManifestSymbolDecl {
+                plugin_id: "off".to_string(),
+                enabled: false,
+                absent_value: SymbolValue::Bool(false),
+                scope: None,
+            },
+        )
+        .unwrap();
+        let engine = b.compile().unwrap();
+
+        let mul_role_cb = FormulaExpr::Mul(vec![
+            FormulaExpr::Const(Rational::zero()),
+            FormulaExpr::Attr("dyn_role:hp".to_string()),
+        ]);
+        assert_ne!(
+            engine.fold_formula(&mul_role_cb, None).unwrap(),
+            FormulaExpr::Const(Rational::zero())
+        );
+
+        let mul_scalar = FormulaExpr::Mul(vec![
+            FormulaExpr::Const(Rational::zero()),
+            FormulaExpr::Attr("mood".to_string()),
+        ]);
+        assert_ne!(
+            engine.fold_formula(&mul_scalar, None).unwrap(),
+            FormulaExpr::Const(Rational::zero())
+        );
+
+        let and_cb_then_false = BoolExpr::And(vec![
+            BoolExpr::Callback("guard_cb".to_string()),
+            BoolExpr::Callback("off_flag".to_string()),
+        ]);
+        assert_eq!(
+            engine.fold_bool(&and_cb_then_false, None).unwrap(),
+            BoolExpr::And(vec![
+                BoolExpr::Callback("guard_cb".to_string()),
+                BoolExpr::Const(false),
+            ])
+        );
+
+        let or_cb_then_true = BoolExpr::Or(vec![
+            BoolExpr::Callback("guard_cb".to_string()),
+            BoolExpr::Not(Box::new(BoolExpr::Callback("off_flag".to_string()))),
+        ]);
+        assert_eq!(
+            engine.fold_bool(&or_cb_then_true, None).unwrap(),
+            BoolExpr::Or(vec![
+                BoolExpr::Callback("guard_cb".to_string()),
+                BoolExpr::Const(true),
+            ])
         );
     }
 }

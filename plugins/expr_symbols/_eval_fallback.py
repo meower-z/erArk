@@ -46,18 +46,18 @@ __all__ = ["_PySymbolEngine", "_PySymbolQuery"]
 
 
 class _ScopedSnapshot:
-    """向 pure_expr 暴露指定活跃角色上下文的极简属性代理。"""
+    """向 pure_expr 暴露指定活跃角色上下文的无碰撞属性代理。"""
 
     __slots__ = ("_query", "_role")
 
     def __init__(self, query: _PySymbolQuery, role: str) -> None:
-        self._query = query
-        self._role = role
+        object.__setattr__(self, "_query", query)
+        object.__setattr__(self, "_role", role)
 
-    def __getattr__(self, name: str) -> Any:
-        if len(name) >= 4 and name.startswith("__") and name.endswith("__"):
-            raise AttributeError(name)
-        return self._query.resolve_in_role(name, self._role)
+    def __getattribute__(self, name: str) -> Any:
+        query = object.__getattribute__(self, "_query")
+        role = object.__getattribute__(self, "_role")
+        return query.resolve_in_role(name, role)
 
 
 class _PySymbolQuery:

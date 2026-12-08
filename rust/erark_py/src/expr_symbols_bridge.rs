@@ -47,6 +47,24 @@ fn record_py_err(slot: &RefCell<Option<PyErr>>, err: PyErr) -> SymbolError {
     SymbolError::ExternalError(msg)
 }
 
+fn scalar_sort_cmp(a: &ScalarValue, b: &ScalarValue) -> std::cmp::Ordering {
+    fn rank(v: &ScalarValue) -> u8 {
+        match v {
+            ScalarValue::Null => 0,
+            ScalarValue::Bool(_) => 1,
+            ScalarValue::Int(_) => 2,
+            ScalarValue::Str(_) => 3,
+        }
+    }
+    rank(a).cmp(&rank(b)).then_with(|| match (a, b) {
+        (ScalarValue::Null, ScalarValue::Null) => std::cmp::Ordering::Equal,
+        (ScalarValue::Bool(x), ScalarValue::Bool(y)) => x.cmp(y),
+        (ScalarValue::Int(x), ScalarValue::Int(y)) => x.cmp(y),
+        (ScalarValue::Str(x), ScalarValue::Str(y)) => x.cmp(y),
+        _ => std::cmp::Ordering::Equal,
+    })
+}
+
 fn py_to_symbol_value(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<SymbolValue> {
     if obj.is_none() {
         return Ok(SymbolValue::Null);
@@ -87,6 +105,7 @@ fn py_to_symbol_value(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Symbol
         for item in set.iter() {
             items.push(py_to_scalar_strict(py, &item)?);
         }
+        items.sort_by(scalar_sort_cmp);
         return Ok(SymbolValue::Seq(items));
     }
     if let Ok(fset) = obj.downcast::<PyFrozenSet>() {
@@ -94,6 +113,7 @@ fn py_to_symbol_value(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Symbol
         for item in fset.iter() {
             items.push(py_to_scalar_strict(py, &item)?);
         }
+        items.sort_by(scalar_sort_cmp);
         return Ok(SymbolValue::Seq(items));
     }
     Err(PyTypeError::new_err(format!(

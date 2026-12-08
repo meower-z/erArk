@@ -22,8 +22,6 @@ from plugins.expr_symbols._fold_validate import (
     exact_spec_key,
     is_total_bool,
     is_total_formula,
-    rebind_bool_role,
-    rebind_formula_role,
     resolve_ref,
     validate_dead_bool,
     validate_dead_formula,
@@ -39,8 +37,6 @@ __all__ = [
     "FoldEnv",
     "fold_bool_spec",
     "fold_formula_spec",
-    "rebind_bool_role",
-    "rebind_formula_role",
 ]
 
 _CMP_FUNCS: dict[str, Callable[[Fraction, Fraction], bool]] = {
@@ -113,7 +109,10 @@ def _fold_bool_inner(spec: tuple[Any, ...], env: FoldEnv) -> tuple[Any, ...]:
         short = [False]
         _fold_logic_terms(spec[1], env, is_and, out, seen, short)
         if short[0]:
-            return ("const", not is_and)
+            if all(is_total_bool(item, env) for item in out):
+                return ("const", not is_and)
+            out.append(("const", not is_and))
+            return (tag, tuple(out))
         if not out:
             return ("const", is_and)
         return out[0] if len(out) == 1 else (tag, tuple(out))

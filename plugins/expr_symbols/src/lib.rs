@@ -12,9 +12,7 @@ pub use crate::engine::{
     AdjusterTerm, CallbackHost, CompiledSymbolEngine, EvalMemo, EvalSession, ManifestSymbolDecl,
     QueryStats, StateSnapshot, SymbolDef, SymbolRegistryBuilder, UnionClause,
 };
-pub use crate::fold::{
-    FoldEnv, fold_bool_expr, fold_formula_expr, rebind_bool_role, rebind_formula_role,
-};
+pub use crate::fold::{FoldEnv, fold_bool_expr, fold_formula_expr};
 
 pub const DEFAULT_ROLE: &str = "actor";
 

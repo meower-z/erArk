@@ -67,32 +67,46 @@ class CompiledRuleIndex[T]:
         return self.rule_count
 
 
-class _QuerySnapshotView:
-    """供 ConditionFilter 与 pure_expr 复用的极简只读快照代理，避免方法名冲突。"""
+class _AttrOnlySnapshotView:
+    """供 match_rules 传入 ConditionFilter 的纯属性代理，彻底消除属性与方法名碰撞。"""
 
     __slots__ = ("_query",)
 
     def __init__(self, query: SymbolQuery) -> None:
-        self._query = query
+        object.__setattr__(self, "_query", query)
 
-    def __getattr__(self, name: str) -> Any:
-        if len(name) >= 4 and name.startswith("__") and name.endswith("__"):
-            raise AttributeError(name)
-        return self._query.resolve(name)
+    def __getattribute__(self, name: str) -> Any:
+        query = object.__getattribute__(self, "_query")
+        return query.resolve(name)
 
-    def eval_predicate(self, name: str) -> bool:
-        """响应 Pred 与布尔回调求值请求。"""
-        return self._query.resolve_bool(name)
 
-    def eval_formula(self, name: str) -> Fraction:
-        """响应公式回调求值请求。"""
-        return self._query.resolve_number(name)
+class _QuerySnapshotView:
+    """供 ConditionFilter 与 pure_expr 复用的只读快照代理，避免内部槽位与双下划线碰撞。"""
+
+    __slots__ = ("_known_symbols", "_query")
+
+    def __init__(
+        self, query: SymbolQuery, known_symbols: frozenset[str]
+    ) -> None:
+        object.__setattr__(self, "_query", query)
+        object.__setattr__(self, "_known_symbols", known_symbols)
+
+    def __getattribute__(self, name: str) -> Any:
+        query = object.__getattribute__(self, "_query")
+        known = object.__getattribute__(self, "_known_symbols")
+        if name == "eval_predicate" and name not in known:
+            return query.resolve_bool
+        if name == "eval_formula" and name not in known:
+            return query.resolve_number
+        if name == "__class__" and name not in known:
+            return object.__getattribute__(self, "__class__")
+        return query.resolve(name)
 
 
 class SymbolQuery:
     """单次只读状态查询会话，跨表达式与规则筛选共享符号与角色记忆化缓存。"""
 
-    __slots__ = ("_native", "_py", "_rust_mod", "_snapshot")
+    __slots__ = ("_known_symbols", "_native", "_py", "_rust_mod", "_snapshot")
 
     def __init__(
         self,
@@ -100,18 +114,20 @@ class SymbolQuery:
         native: Any = None,
         py_query: _PySymbolQuery | None = None,
         rust_mod: Any = None,
+        known_symbols: frozenset[str] = frozenset(),
     ) -> None:
         """使用原生或纯 Python 查询后端初始化会话。"""
         self._native = native
         self._py = py_query
         self._rust_mod = rust_mod
+        self._known_symbols = known_symbols
         self._snapshot: _QuerySnapshotView | None = None
 
     @property
     def snapshot(self) -> _QuerySnapshotView:
         """返回与本查询共享缓存的只读快照视图，可直接传入 ConditionFilter.match。"""
         if self._snapshot is None:
-            self._snapshot = _QuerySnapshotView(self)
+            self._snapshot = _QuerySnapshotView(self, self._known_symbols)
         return self._snapshot
 
     def eval_bool(self, expr: BoolExpr) -> bool:
@@ -182,7 +198,10 @@ class SymbolQuery:
 
     def match_rules[T](self, rule_index: CompiledRuleIndex[T]) -> list[T]:
         """先经 ConditionFilter 粗筛再对残余条件求值，全程复用单查询符号缓存。"""
-        candidates = rule_index.condition_filter.match(self.snapshot)
+        candidates = rule_index.condition_filter.match(
+            _AttrOnlySnapshotView(self),
+            predicate_eval=lambda _snap, name: self.resolve_bool(name),
+        )
         return [
             payload
             for payload, residual in candidates

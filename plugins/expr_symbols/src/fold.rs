@@ -4,8 +4,8 @@ use pure_expr::{BoolExpr, ExprError, FormulaExpr, Rational};
 
 use crate::engine::{ManifestSymbolDecl, SymbolDef};
 use crate::{
-    DEFAULT_ROLE, RoleSlotSpec, SymbolError, SymbolKind, SymbolScope, SymbolSource, SymbolValue,
-    canonical_key, parse_symbol_ref,
+    DEFAULT_ROLE, RoleSlotSpec, RoleSource, SymbolError, SymbolKind, SymbolScope, SymbolSource,
+    SymbolValue, canonical_key, parse_symbol_ref,
 };
 
 pub struct FoldEnv<'a> {
@@ -15,6 +15,7 @@ pub struct FoldEnv<'a> {
     pub manifest_decls: &'a HashMap<String, ManifestSymbolDecl>,
     pub base_fallbacks: &'a HashMap<String, SymbolValue>,
     pub call_fallbacks: Option<&'a HashMap<String, SymbolValue>>,
+    pub preserve_explicit_default_role: bool,
 }
 
 enum RefResolution {
@@ -51,8 +52,16 @@ fn resolve_ref(raw: &str, env: &FoldEnv<'_>) -> Result<RefResolution, SymbolErro
         if let Some(v) = env.folded_consts.get(name) {
             return Ok(RefResolution::Const(v.clone()));
         }
+        let key = if env.preserve_explicit_default_role
+            && sym.scope == SymbolScope::Character
+            && role == Some(DEFAULT_ROLE)
+        {
+            format!("{DEFAULT_ROLE}:{name}")
+        } else {
+            canonical_key(sym.scope, role, name)
+        };
         return Ok(RefResolution::Active {
-            canonical_key: canonical_key(sym.scope, role, name),
+            canonical_key: key,
             kind: sym.kind,
         });
     }
@@ -92,19 +101,46 @@ fn resolve_ref(raw: &str, env: &FoldEnv<'_>) -> Result<RefResolution, SymbolErro
     Err(SymbolError::UnknownSymbol(name.to_string()))
 }
 
-fn is_symbol_ref_total(raw: &str, env: &FoldEnv<'_>) -> bool {
-    let Ok((_, name)) = parse_symbol_ref(raw) else {
+fn is_role_total(role: &str, env: &FoldEnv<'_>, depth: usize) -> bool {
+    if depth > 64 {
+        return false;
+    }
+    let Some(spec) = env.roles.get(role) else {
+        return false;
+    };
+    match &spec.source {
+        RoleSource::Callback { .. } => false,
+        RoleSource::CharField { from_role, .. } => is_role_total(from_role, env, depth + 1),
+        RoleSource::Explicit | RoleSource::GlobalField { .. } | RoleSource::IndexField { .. } => {
+            true
+        }
+    }
+}
+
+fn is_symbol_ref_total(raw: &str, env: &FoldEnv<'_>, require_numeric: bool) -> bool {
+    let Ok((role, name)) = parse_symbol_ref(raw) else {
         return false;
     };
     match env.symbols.get(name) {
-        Some(sym) => match &sym.source {
-            SymbolSource::BoolCallback { .. }
-            | SymbolSource::FormulaCallback { .. }
-            | SymbolSource::ValueCallback { .. } => false,
-            SymbolSource::BoolSubExpr(e) => is_total_bool(e, env),
-            SymbolSource::FormulaSubExpr(e) => is_total_formula(e, env),
-            _ => true,
-        },
+        Some(sym) => {
+            if sym.scope == SymbolScope::Character {
+                let eff_role = role.unwrap_or(DEFAULT_ROLE);
+                if !is_role_total(eff_role, env, 0) {
+                    return false;
+                }
+            }
+            if require_numeric && sym.kind != SymbolKind::Rational {
+                return false;
+            }
+            match &sym.source {
+                SymbolSource::BoolCallback { .. }
+                | SymbolSource::FormulaCallback { .. }
+                | SymbolSource::ValueCallback { .. } => false,
+                SymbolSource::BoolSubExpr(e) => is_total_bool(e, env),
+                SymbolSource::FormulaSubExpr(e) => is_total_formula(e, env),
+                _ => true,
+            }
+        }
         None => true,
     }
 }
@@ -118,7 +154,7 @@ fn is_total_bool(expr: &BoolExpr, env: &FoldEnv<'_>) -> bool {
         }
         BoolExpr::Cmp { lhs, rhs, .. } => is_total_formula(lhs, env) && is_total_formula(rhs, env),
         BoolExpr::AttrEq { attr, .. } | BoolExpr::AttrIn { attr, .. } => {
-            is_symbol_ref_total(attr, env)
+            is_symbol_ref_total(attr, env, false)
         }
         BoolExpr::AttrContains { .. } | BoolExpr::Callback(_) => false,
     }
@@ -127,7 +163,7 @@ fn is_total_bool(expr: &BoolExpr, env: &FoldEnv<'_>) -> bool {
 fn is_total_formula(expr: &FormulaExpr, env: &FoldEnv<'_>) -> bool {
     match expr {
         FormulaExpr::Const(_) => true,
-        FormulaExpr::Attr(name) => is_symbol_ref_total(name, env),
+        FormulaExpr::Attr(name) => is_symbol_ref_total(name, env, true),
         FormulaExpr::Callback(_) | FormulaExpr::Div(_, _) | FormulaExpr::Clamp { .. } => false,
         FormulaExpr::Neg(inner) | FormulaExpr::Abs(inner) => is_total_formula(inner, env),
         FormulaExpr::Add(items)
@@ -375,7 +411,11 @@ fn fold_bool_inner(expr: &BoolExpr, env: &FoldEnv<'_>) -> Result<BoolExpr, Symbo
             let mut short_circuited = false;
             fold_and_terms(terms, env, &mut out, &mut short_circuited)?;
             if short_circuited {
-                return Ok(BoolExpr::Const(false));
+                if out.iter().all(|item| is_total_bool(item, env)) {
+                    return Ok(BoolExpr::Const(false));
+                }
+                out.push(BoolExpr::Const(false));
+                return Ok(BoolExpr::And(out));
             }
             match out.len() {
                 0 => Ok(BoolExpr::Const(true)),
@@ -388,7 +428,11 @@ fn fold_bool_inner(expr: &BoolExpr, env: &FoldEnv<'_>) -> Result<BoolExpr, Symbo
             let mut short_circuited = false;
             fold_or_terms(terms, env, &mut out, &mut short_circuited)?;
             if short_circuited {
-                return Ok(BoolExpr::Const(true));
+                if out.iter().all(|item| is_total_bool(item, env)) {
+                    return Ok(BoolExpr::Const(true));
+                }
+                out.push(BoolExpr::Const(true));
+                return Ok(BoolExpr::Or(out));
             }
             match out.len() {
                 0 => Ok(BoolExpr::Const(false)),
@@ -756,137 +800,5 @@ fn fold_formula_inner(expr: &FormulaExpr, env: &FoldEnv<'_>) -> Result<FormulaEx
                 }
             }
         }
-    }
-}
-
-fn rebind_ref(raw: &str, role: &str, is_char_scoped: &dyn Fn(&str) -> bool) -> String {
-    if role == DEFAULT_ROLE || raw.contains(':') {
-        return raw.to_string();
-    }
-    if is_char_scoped(raw) {
-        format!("{role}:{raw}")
-    } else {
-        raw.to_string()
-    }
-}
-
-pub fn rebind_bool_role(
-    expr: &BoolExpr,
-    role: &str,
-    is_char_scoped: &dyn Fn(&str) -> bool,
-) -> BoolExpr {
-    if role == DEFAULT_ROLE {
-        return expr.clone();
-    }
-    match expr {
-        BoolExpr::Const(b) => BoolExpr::Const(*b),
-        BoolExpr::Not(inner) => BoolExpr::Not(Box::new(rebind_bool_role(
-            inner,
-            role,
-            is_char_scoped,
-        ))),
-        BoolExpr::And(items) => BoolExpr::And(
-            items
-                .iter()
-                .map(|i| rebind_bool_role(i, role, is_char_scoped))
-                .collect(),
-        ),
-        BoolExpr::Or(items) => BoolExpr::Or(
-            items
-                .iter()
-                .map(|i| rebind_bool_role(i, role, is_char_scoped))
-                .collect(),
-        ),
-        BoolExpr::Cmp { op, lhs, rhs } => BoolExpr::Cmp {
-            op: *op,
-            lhs: Box::new(rebind_formula_role(lhs, role, is_char_scoped)),
-            rhs: Box::new(rebind_formula_role(rhs, role, is_char_scoped)),
-        },
-        BoolExpr::AttrEq { attr, value } => BoolExpr::AttrEq {
-            attr: rebind_ref(attr, role, is_char_scoped),
-            value: value.clone(),
-        },
-        BoolExpr::AttrIn { attr, values } => BoolExpr::AttrIn {
-            attr: rebind_ref(attr, role, is_char_scoped),
-            values: values.clone(),
-        },
-        BoolExpr::AttrContains { attr, value } => BoolExpr::AttrContains {
-            attr: rebind_ref(attr, role, is_char_scoped),
-            value: value.clone(),
-        },
-        BoolExpr::Callback(name) => BoolExpr::Callback(rebind_ref(name, role, is_char_scoped)),
-    }
-}
-
-pub fn rebind_formula_role(
-    expr: &FormulaExpr,
-    role: &str,
-    is_char_scoped: &dyn Fn(&str) -> bool,
-) -> FormulaExpr {
-    if role == DEFAULT_ROLE {
-        return expr.clone();
-    }
-    match expr {
-        FormulaExpr::Const(r) => FormulaExpr::Const(r.clone()),
-        FormulaExpr::Attr(name) => FormulaExpr::Attr(rebind_ref(name, role, is_char_scoped)),
-        FormulaExpr::Callback(name) => {
-            FormulaExpr::Callback(rebind_ref(name, role, is_char_scoped))
-        }
-        FormulaExpr::Neg(inner) => FormulaExpr::Neg(Box::new(rebind_formula_role(
-            inner,
-            role,
-            is_char_scoped,
-        ))),
-        FormulaExpr::Abs(inner) => FormulaExpr::Abs(Box::new(rebind_formula_role(
-            inner,
-            role,
-            is_char_scoped,
-        ))),
-        FormulaExpr::Add(items) => FormulaExpr::Add(
-            items
-                .iter()
-                .map(|i| rebind_formula_role(i, role, is_char_scoped))
-                .collect(),
-        ),
-        FormulaExpr::Sub(lhs, rhs) => FormulaExpr::Sub(
-            Box::new(rebind_formula_role(lhs, role, is_char_scoped)),
-            Box::new(rebind_formula_role(rhs, role, is_char_scoped)),
-        ),
-        FormulaExpr::Mul(items) => FormulaExpr::Mul(
-            items
-                .iter()
-                .map(|i| rebind_formula_role(i, role, is_char_scoped))
-                .collect(),
-        ),
-        FormulaExpr::Div(lhs, rhs) => FormulaExpr::Div(
-            Box::new(rebind_formula_role(lhs, role, is_char_scoped)),
-            Box::new(rebind_formula_role(rhs, role, is_char_scoped)),
-        ),
-        FormulaExpr::Min(items) => FormulaExpr::Min(
-            items
-                .iter()
-                .map(|i| rebind_formula_role(i, role, is_char_scoped))
-                .collect(),
-        ),
-        FormulaExpr::Max(items) => FormulaExpr::Max(
-            items
-                .iter()
-                .map(|i| rebind_formula_role(i, role, is_char_scoped))
-                .collect(),
-        ),
-        FormulaExpr::Clamp { value, lo, hi } => FormulaExpr::Clamp {
-            value: Box::new(rebind_formula_role(value, role, is_char_scoped)),
-            lo: Box::new(rebind_formula_role(lo, role, is_char_scoped)),
-            hi: Box::new(rebind_formula_role(hi, role, is_char_scoped)),
-        },
-        FormulaExpr::IfElse {
-            cond,
-            then_expr,
-            else_expr,
-        } => FormulaExpr::IfElse {
-            cond: Box::new(rebind_bool_role(cond, role, is_char_scoped)),
-            then_expr: Box::new(rebind_formula_role(then_expr, role, is_char_scoped)),
-            else_expr: Box::new(rebind_formula_role(else_expr, role, is_char_scoped)),
-        },
     }
 }

@@ -169,7 +169,9 @@ class _PySymbolEngine:
     def _fold_sub_exprs(self) -> None:
         for sub_name in topo_sort_sub_exprs(self.symbols):
             sym = self.symbols[sub_name]
-            env = self._fold_env(None)
+            env = self._fold_env(
+                None, preserve_explicit_default_role=(sym.scope == "character")
+            )
             if sym.source[0] == "bool_sub_expr":
                 folded = fold_bool_spec(sym.source[1], env)
                 if folded[0] == "const":
@@ -244,7 +246,10 @@ class _PySymbolEngine:
             self._raw_adjusters[valid_a] = (eff_mode, terms)
 
     def _fold_env(
-        self, call_fallbacks: Mapping[str, SymbolValue] | None
+        self,
+        call_fallbacks: Mapping[str, SymbolValue] | None,
+        *,
+        preserve_explicit_default_role: bool = False,
     ) -> FoldEnv:
         return FoldEnv(
             roles=self.roles,
@@ -253,6 +258,7 @@ class _PySymbolEngine:
             manifest_decls=self.manifest_decls,
             base_fallbacks=self.fallbacks,
             call_fallbacks=call_fallbacks,
+            preserve_explicit_default_role=preserve_explicit_default_role,
         )
 
     def fold_bool(

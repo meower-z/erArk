@@ -97,7 +97,6 @@ name = "expr_symbols"
 version = "0.1.0"
 dependencies = [
  "num-bigint",
- "num-traits",
  "pure_expr",
 ]
 

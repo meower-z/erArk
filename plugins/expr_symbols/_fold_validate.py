@@ -1,11 +1,11 @@
 """
-常量折叠环境、死分支校验、全函数判定与角色重绑定（_fold_validate）：
-与 Rust plugins/expr_symbols/src/fold.rs 中的环境解析、死分支验证及角色重绑定逻辑保持严格一致。
+常量折叠环境、死分支校验与全函数判定（_fold_validate）：
+与 Rust plugins/expr_symbols/src/fold.rs 中的环境解析、死分支验证及全函数判定逻辑保持严格一致。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -38,6 +38,7 @@ class FoldEnv:
     manifest_decls: Mapping[str, ManifestSymbolInfo]
     base_fallbacks: Mapping[str, SymbolValue]
     call_fallbacks: Mapping[str, SymbolValue] | None = None
+    preserve_explicit_default_role: bool = False
 
 
 def exact_spec_key(obj: Any) -> Any:
@@ -73,7 +74,15 @@ def resolve_ref(
             return ("const", sym.source[1])
         if name in env.folded_consts:
             return ("const", env.folded_consts[name])
-        return ("active", canonical_key(sym.scope, role, name), sym.kind)
+        if (
+            env.preserve_explicit_default_role
+            and sym.scope == "character"
+            and role == DEFAULT_ROLE
+        ):
+            key = f"{DEFAULT_ROLE}:{name}"
+        else:
+            key = canonical_key(sym.scope, role, name)
+        return ("active", key, sym.kind)
 
     decl = env.manifest_decls.get(name)
     if decl is not None:
@@ -101,14 +110,36 @@ def resolve_ref(
     return ("const", val)
 
 
-def _is_symbol_ref_total(raw: str, env: FoldEnv) -> bool:
+def _is_role_total(role: str, env: FoldEnv, depth: int = 0) -> bool:
+    if depth > 64:
+        return False
+    spec = env.roles.get(role)
+    if spec is None:
+        return False
+    src = spec.source
+    if src[0] == "callback":
+        return False
+    if src[0] == "char_field":
+        return _is_role_total(src[1], env, depth + 1)
+    return True
+
+
+def _is_symbol_ref_total(
+    raw: str, env: FoldEnv, *, require_numeric: bool
+) -> bool:
     try:
-        _, name = parse_symbol_ref(raw)
+        role, name = parse_symbol_ref(raw)
     except (TypeError, ValueError):
         return False
     sym = env.symbols.get(name)
     if sym is None:
         return True
+    if sym.scope == "character":
+        eff_role = DEFAULT_ROLE if role is None else role
+        if not _is_role_total(eff_role, env):
+            return False
+    if require_numeric and sym.kind != "rational":
+        return False
     tag = sym.source[0]
     if tag in ("bool_callback", "formula_callback", "value_callback"):
         return False
@@ -131,7 +162,7 @@ def is_total_bool(spec: tuple[Any, ...], env: FoldEnv) -> bool:
     if tag == "cmp":
         return is_total_formula(spec[2], env) and is_total_formula(spec[3], env)
     if tag in ("attr_eq", "attr_in"):
-        return _is_symbol_ref_total(spec[1], env)
+        return _is_symbol_ref_total(spec[1], env, require_numeric=False)
     return False
 
 
@@ -141,7 +172,7 @@ def is_total_formula(spec: tuple[Any, ...], env: FoldEnv) -> bool:
     if tag == "const":
         return True
     if tag == "attr":
-        return _is_symbol_ref_total(spec[1], env)
+        return _is_symbol_ref_total(spec[1], env, require_numeric=True)
     if tag in ("callback", "div", "clamp"):
         return False
     if tag in ("neg", "abs"):
@@ -224,76 +255,3 @@ def validate_dead_formula(spec: tuple[Any, ...], env: FoldEnv) -> None:
         validate_dead_bool(spec[1], env)
         validate_dead_formula(spec[2], env)
         validate_dead_formula(spec[3], env)
-
-
-def _rebind_ref(
-    raw: str, role: str, is_char_scoped: Callable[[str], bool]
-) -> str:
-    if role == DEFAULT_ROLE or ":" in raw:
-        return raw
-    return f"{role}:{raw}" if is_char_scoped(raw) else raw
-
-
-def rebind_bool_role(
-    spec: tuple[Any, ...], role: str, is_char_scoped: Callable[[str], bool]
-) -> tuple[Any, ...]:
-    """递归将布尔表达式中的默认角色引用重绑定至指定角色。"""
-    if role == DEFAULT_ROLE or spec[0] == "const":
-        return spec
-    tag = spec[0]
-    if tag == "not":
-        return ("not", rebind_bool_role(spec[1], role, is_char_scoped))
-    if tag in ("and", "or"):
-        return (
-            tag,
-            tuple(rebind_bool_role(i, role, is_char_scoped) for i in spec[1]),
-        )
-    if tag == "cmp":
-        return (
-            "cmp",
-            spec[1],
-            rebind_formula_role(spec[2], role, is_char_scoped),
-            rebind_formula_role(spec[3], role, is_char_scoped),
-        )
-    if tag in ("attr_eq", "attr_in", "attr_contains"):
-        return (tag, _rebind_ref(spec[1], role, is_char_scoped), spec[2])
-    return ("callback", _rebind_ref(spec[1], role, is_char_scoped))
-
-
-def rebind_formula_role(
-    spec: tuple[Any, ...], role: str, is_char_scoped: Callable[[str], bool]
-) -> tuple[Any, ...]:
-    """递归将公式表达式中的默认角色引用重绑定至指定角色。"""
-    if role == DEFAULT_ROLE or spec[0] == "const":
-        return spec
-    tag = spec[0]
-    if tag in ("attr", "callback"):
-        return (tag, _rebind_ref(spec[1], role, is_char_scoped))
-    if tag in ("neg", "abs"):
-        return (tag, rebind_formula_role(spec[1], role, is_char_scoped))
-    if tag in ("add", "mul", "min", "max"):
-        return (
-            tag,
-            tuple(
-                rebind_formula_role(i, role, is_char_scoped) for i in spec[1]
-            ),
-        )
-    if tag in ("sub", "div"):
-        return (
-            tag,
-            rebind_formula_role(spec[1], role, is_char_scoped),
-            rebind_formula_role(spec[2], role, is_char_scoped),
-        )
-    if tag == "clamp":
-        return (
-            "clamp",
-            rebind_formula_role(spec[1], role, is_char_scoped),
-            rebind_formula_role(spec[2], role, is_char_scoped),
-            rebind_formula_role(spec[3], role, is_char_scoped),
-        )
-    return (
-        "if_else",
-        rebind_bool_role(spec[1], role, is_char_scoped),
-        rebind_formula_role(spec[2], role, is_char_scoped),
-        rebind_formula_role(spec[3], role, is_char_scoped),
-    )
