@@ -349,7 +349,7 @@ class PluginManifestTest(FastTestCase):
                 "expr_symbols",
                 "seasonal_calendar",
                 "graph",
-                "event_priority_tiers",
+                "event_priority_tier_registry",
                 "game_state_invariant_check",
                 "working_buffer",
                 "narrative_stream_protocol",
@@ -418,13 +418,13 @@ class PluginManifestTest(FastTestCase):
             avail_ext["scopes"],
             {sym: "character" for sym in expected_avail_syms},
         )
-        tiers_manifest = by_id["event_priority_tiers"]
+        tiers_manifest = by_id["event_priority_tier_registry"]
         self.assertEqual(tiers_manifest.dependencies, ())
         self.assertIsNone(tiers_manifest.rust)
         self.assertEqual(
             tiers_manifest.python,
             PythonComponent(
-                package="plugins.event_priority_tiers", optional=None
+                package="plugins.event_priority_tier_registry", optional=None
             ),
         )
         self.assertIsNone(tiers_manifest.optional)

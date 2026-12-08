@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable
 from typing import Any, Literal, overload
 
 from Script.Kernel import core
-from plugins.event_priority_tiers._tiers import (
+from plugins.event_priority_tier_registry._tiers import (
     ACTION_CHAIN,
     DAY_ROLLOVER,
     DEFAULT_PRIORITY_STEP,

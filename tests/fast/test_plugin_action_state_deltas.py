@@ -20,7 +20,7 @@ from Script.Kernel.read_views import UNTRACKED
 from Script.Modules.plugins import discover_plugins
 from Script.Modules.save_load import kernel_state
 from plugins import action_state_deltas as asd
-from plugins import event_priority_tiers as ept
+from plugins import event_priority_tier_registry as ept
 from plugins import narrative_stream_protocol as nsp
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 from tests.world import ROOT
@@ -30,7 +30,7 @@ FORBIDDEN = tuple(
     f"Script.{s}" for s in ("Modules", "Design", "Settle", "System", "UI")
 )
 LAZY_ONLY = (
-    "plugins.event_priority_tiers",
+    "plugins.event_priority_tier_registry",
     "plugins.narrative_stream_protocol",
 )
 SC = core.StateChange

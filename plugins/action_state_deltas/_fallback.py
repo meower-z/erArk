@@ -26,7 +26,7 @@ RESERVED_PREFIX = "action_state_deltas."
 GLOBAL_TARGET = "global"
 """ 全局属性变动在摘要载荷中使用的主体标识 """
 FALLBACK_CLEANUP_PRIORITY = 100
-""" 未加载 event_priority_tiers 时清理事件的默认优先级 """
+""" 未加载 event_priority_tier_registry 时清理事件的默认优先级 """
 FIELD_CHARS = "chars"
 """ 变动窗口中角色变动分桶的字段名 """
 FIELD_GLOBALS = "globals"
