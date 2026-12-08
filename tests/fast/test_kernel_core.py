@@ -57,12 +57,12 @@ class StepTest(KernelTestCase):
             trace.append(("pick", who))
             return core.Intercept(core.new_action(work, who, 3))
 
-        @toy.output_hook(core.time_elapse)
-        def elapse(result: tuple[int, core.Effects]) -> Any:
-            trace.append(("elapse", str(result[0])))
-            if result[0] >= 6:
+        @toy.output_hook(core.clamp_time_elapse)
+        def elapse(end: int) -> int:
+            trace.append(("elapse", str(end)))
+            if end >= 6:
                 raise StopRun
-            return result
+            return end
 
         return toy
 
@@ -582,3 +582,78 @@ class ResetHookTest(KernelTestCase):
         """
         character = core.Character(act)
         return core.GameState(0, Map({"a": character}))
+
+
+class TwoStepTimeElapseTest(KernelTestCase):
+    """验证两步时间推进（clamp_time_elapse 边界校验 + time_elapse 效果应用）"""
+
+    def test_clamp_then_elapse_passes_clamped_interval_and_applies_effects(
+        self,
+    ) -> None:
+        """clamp_time_elapse 夹紧终点后，time_elapse 收到精确的 [start, clamped_end] 并应用效果"""
+        toy = Toy()
+        intervals: list[tuple[int, int]] = []
+        causes: list[core.CommitCause] = []
+
+        @toy.input_hook(core.clamp_time_elapse)
+        def clamp(start: int, end: int) -> tuple[int, int]:
+            return (start, min(end, start + 4))
+
+        @toy.input_hook(core.time_elapse)
+        def evolve(
+            start: int, end: int
+        ) -> tuple[int, int] | core.Intercept[core.Effects]:
+            intervals.append((start, end))
+            cur = core.value(core.state(), "a", "energy")
+            assert isinstance(cur, int)
+            return core.Intercept(
+                (core.StateChange("a", "energy", cur, cur + (end - start)),)
+            )
+
+        @toy.on_commit(char_keys=("energy",))
+        def spy_commit(
+            _b: core.GameState, after: core.GameState, delta: core.CommitDelta
+        ) -> core.GameState:
+            causes.append(delta.cause)
+            return after
+
+        self.start(game(10, {"a": 20}, {"a": {"energy": 0}}), toy)
+        core.step()
+        self.assertEqual(core.state().clock, 14)
+        self.assertEqual(core.value(core.state(), "a", "energy"), 4)
+        self.assertEqual(intervals, [(10, 14)])
+        self.assertEqual(causes, ["time_elapse"])
+
+        core.step()
+        self.assertEqual(core.state().clock, 18)
+        self.assertEqual(core.value(core.state(), "a", "energy"), 8)
+        self.assertEqual(intervals, [(10, 14), (14, 18)])
+
+    def test_clamp_zero_delta_is_allowed_and_invalid_bounds_raise(
+        self,
+    ) -> None:
+        """clamp_time_elapse 允许返回 start，越界或非整型返回值抛 RuntimeError 并回滚"""
+        toy = Toy()
+        bad_val: list[Any] = [10]
+        seen: list[tuple[int, int]] = []
+
+        @toy.input_hook(core.clamp_time_elapse)
+        def override(start: int, end: int) -> core.Intercept[int]:
+            return core.Intercept(bad_val[0])
+
+        @toy.input_hook(core.time_elapse)
+        def record(start: int, end: int) -> tuple[int, int]:
+            seen.append((start, end))
+            return (start, end)
+
+        self.start(game(10, {"a": 20}), toy)
+        core.step()
+        self.assertEqual(core.state().clock, 10)
+        self.assertEqual(seen, [(10, 10)])
+
+        for invalid in (9, 21, True, False, "15", None):
+            bad_val[0] = invalid
+            before = core.state()
+            with self.assertRaisesRegex(RuntimeError, "clamp_time_elapse"):
+                core.step()
+            self.assertIs(core.state(), before)

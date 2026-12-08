@@ -6,8 +6,8 @@
 """
 
 from collections.abc import Mapping
-from dataclasses import replace
-from typing import cast
+from dataclasses import FrozenInstanceError, replace
+from typing import Any, cast
 from unittest import mock
 
 from immutables import Map
@@ -404,3 +404,111 @@ class KernelOnCommitTest(KernelTestCase):
             core.preview(
                 game(0, {"a": 1}), (core.StateChange(None, "x", None, 1),)
             )
+
+    def test_commit_delta_cause_propagation_and_router_parity(self) -> None:
+        """验证 action_start/action_end/event/time_elapse/direct 精确传播及 Rust/Python 路由等价"""
+        default_delta = core.CommitDelta({}, frozenset(), frozenset())
+        self.assertEqual(default_delta.cause, "direct")
+        with self.assertRaises(FrozenInstanceError):
+            cast(Any, default_delta).cause = "event"
+
+        def run_sequence() -> list[tuple[core.CommitCause, object]]:
+            toy = Toy()
+            mark = toy.name("mark")
+            seen: list[tuple[core.CommitCause, object]] = []
+            picked = [False]
+            elapsed_once = [False]
+
+            @toy.on_commit(global_keys=(mark,))
+            def record(
+                _b: core.GameState,
+                after: core.GameState,
+                delta: core.CommitDelta,
+            ) -> core.GameState:
+                seen.append((delta.cause, after.data.get(mark)))
+                return after
+
+            @toy.action("Work")
+            def work(_act: core.Action) -> core.Effects:
+                cur = core.state()
+                core.preview(
+                    cur,
+                    (
+                        core.StateChange(
+                            None, mark, cur.data.get(mark), "inner_preview"
+                        ),
+                    ),
+                )
+                return (
+                    core.StateChange(None, mark, cur.data.get(mark), "started"),
+                )
+
+            @core.action_end(work)
+            @toy.own
+            def work_end(_act: core.Action) -> core.Effects:
+                cur = core.state()
+                return (
+                    core.StateChange(None, mark, cur.data.get(mark), "ended"),
+                )
+
+            @toy.event("Ping", lambda g: "go" if g.data.get("ping") else None)
+            def on_ping(_v: str) -> core.Effects:
+                cur = core.state()
+                return (
+                    core.StateChange(None, "ping", True, False),
+                    core.StateChange(None, mark, cur.data.get(mark), "ev"),
+                )
+
+            @toy.input_hook(core.pick_next_action)
+            def pick(who: str) -> tuple[str] | core.Intercept[core.Action]:
+                if not picked[0]:
+                    picked[0] = True
+                    return core.Intercept(core.new_action(work, who, 2))
+                return (who,)
+
+            @toy.output_hook(core.time_elapse)
+            def on_elapse(effects: core.Effects) -> core.Effects:
+                if not elapsed_once[0]:
+                    elapsed_once[0] = True
+                    cur = core.state()
+                    return (
+                        *effects,
+                        core.StateChange(
+                            None, mark, cur.data.get(mark), "elapsed"
+                        ),
+                    )
+                return effects
+
+            init = core.with_value(game(0, {"a": 0}), None, "ping", True)
+            core.load((toy.module,))
+            core.reset_state(init)
+
+            core.preview(init, (core.StateChange(None, mark, None, "preview"),))
+            synced_after = core.with_value(init, None, mark, "snapshot")
+            core.sync_snapshot(init, synced_after, {("g", mark)}, set())
+            core._loop_calls(
+                core.apply_effects,
+                (core.StateChange(None, mark, None, "direct_apply"),),
+            )
+            core.reset_state(init)
+
+            for _ in range(4):
+                core.step()
+            return seen
+
+        rust_seen = run_sequence()
+        with mock.patch.object(core._commit_hooks, "_router", None):
+            py_seen = run_sequence()
+
+        expected: list[tuple[core.CommitCause, object]] = [
+            ("direct", "preview"),
+            ("direct", "snapshot"),
+            ("direct", "direct_apply"),
+            ("event", "ev"),
+            ("direct", "inner_preview"),
+            ("action_start", "started"),
+            ("time_elapse", "elapsed"),
+            ("action_end", "ended"),
+        ]
+        self.assertEqual(rust_seen, expected)
+        self.assertEqual(py_seen, expected)

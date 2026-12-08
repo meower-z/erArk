@@ -73,16 +73,13 @@ class ActionStateDeltasEdgesTest(KernelTestCase):
         flags = {"fail": False}
 
         @toy.output_hook(core.time_elapse)
-        def _tick(
-            res: tuple[int, core.Effects],
-        ) -> tuple[int, core.Effects]:
-            end, effs = res
+        def _tick(effs: core.Effects) -> core.Effects:
             if flags["fail"]:
                 flags["fail"] = False
                 raise RuntimeError("elapse boom")
             cur = core.value(core.state(), "alice", "fatigue")
             assert isinstance(cur, int)
-            return (end, (*effs, SC("alice", "fatigue", cur, cur + 5)))
+            return (*effs, SC("alice", "fatigue", cur, cur + 5))
 
         work = toy.action("work")(
             lambda a: (
@@ -106,8 +103,7 @@ class ActionStateDeltasEdgesTest(KernelTestCase):
         core.reset_state(game(0, {"alice": 2}, {"alice": {"fatigue": 5}}))
         with self.assertRaisesRegex(RuntimeError, "elapse boom"):
             core.step()
-        self.assertIsNone(asd._time_elapse_clock)
-        self.assertEqual(asd._live_apply_depth, 0)
+        self.assertFalse(asd.has_open_window(core.state()))
 
         outer = Toy()
         outer_mode = {"hit_elapse": True, "hit_apply": False}
@@ -115,10 +111,10 @@ class ActionStateDeltasEdgesTest(KernelTestCase):
         @outer.input_hook(core.time_elapse)
         def _cut_elapse(
             s: int, e: int
-        ) -> tuple[int, int] | core.Intercept[tuple[int, core.Effects]]:
+        ) -> tuple[int, int] | core.Intercept[core.Effects]:
             if not outer_mode["hit_elapse"]:
                 return (s, e)
-            return core.Intercept((e, (SC("alice", "fatigue", 5, 11),)))
+            return core.Intercept((SC("alice", "fatigue", 5, 11),))
 
         @outer.input_hook(core.apply_effects)
         def _cut_apply(

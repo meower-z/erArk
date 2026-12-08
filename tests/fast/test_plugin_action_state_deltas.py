@@ -131,15 +131,6 @@ class ActionStateDeltasCoreTest(KernelTestCase):
         )
         self.assertTrue(fresh.frozen and ept.DEFAULT_TABLE.frozen)
         mod = "plugins.action_state_deltas"
-        for name in (
-            "clear_runtime_on_unload",
-            "clear_time_elapse_after_apply",
-            "clear_time_elapse_on_failure",
-            "clear_time_elapse_on_reset",
-            "enter_live_apply_effects",
-            "mark_time_elapse_output",
-        ):
-            self.assertEqual(getattr(asd, name).__module__, mod)
         for key in (
             f"apply {asd.WINDOW_KEY}",
             asd.SUMMARY_FLUSH_HOOK,

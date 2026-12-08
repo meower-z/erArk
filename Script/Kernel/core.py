@@ -12,6 +12,7 @@ from types import ModuleType
 from typing import Any, Literal, NoReturn, cast, overload
 
 from Script.Kernel.commit_hooks import (
+    CommitCause as CommitCause,
     CommitDelta as CommitDelta,
     CommitHookTable,
     CommitMaintainer as CommitMaintainer,
@@ -90,6 +91,8 @@ class _RunContext:
     dead: list[tuple[object, ...]] = field(default_factory=list)
     sub: int = 0
     unsettled: int = 0
+    commit_cause: CommitCause = "direct"
+    current_action: Action | None = None
     scheduler: ActionScheduler = field(default_factory=ActionScheduler)
     triggers: TriggerTracker = field(default_factory=TriggerTracker)
 
@@ -104,6 +107,10 @@ class _PickAborted(BaseException):
 
 class EventCycle(RuntimeError):
     """两次行动开始或时间流逝之间结算的事件与收尾步数超过 CYCLE_LIMIT 时抛出"""
+
+
+class HookSealed(RuntimeError):
+    """试图重复封口或由非所有者模块挂接已封口钩子点时抛出"""
 
 
 CYCLE_LIMIT = 2000
@@ -124,6 +131,74 @@ loaded_plugins = _lifecycle.loaded
 _dispatch = _hooks.dispatch
 _hook_only: set[str] = set()
 _actions: set[str] = set()
+_sealed: dict[str, str] = {}
+_active_seals: dict[str, str] = {}
+
+
+def _check_seal_owner(name: str, owner: str, module: str) -> None:
+    if module != owner:
+        raise HookSealed(
+            f"{name} is sealed by {owner}; {module} cannot hook it"
+        )
+
+
+def _validate_seals(plugins: tuple[str, ...]) -> None:
+    if not _sealed:
+        return
+    loaded = set(plugins)
+    for name, owner in _sealed.items():
+        if owner not in loaded:
+            continue
+        offenders = sorted((_hooks.modules_for(name) & loaded) - {owner})
+        if offenders:
+            raise HookSealed(
+                f"{name} is sealed by {owner}; "
+                f"loaded module(s) {offenders} cannot hook it"
+            )
+
+
+def seal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
+    """
+    把钩子点 target 封口给单一所有者模块 owner（同 owner 重复封口幂等，不同 owner 抛 HookSealed）
+    owner 处于已载入插件集合时，任何其他已载入模块挂接或拦截 target 都会在载入期与运行期抛出 HookSealed
+    Keyword arguments:
+    target -- 钩子点句柄
+    owner -- 拥有该钩子点的模块名
+    """
+    if not isinstance(target, HookOnly):
+        raise TypeError(f"seal target must be a HookOnly, got {target!r}")
+    if not isinstance(owner, str) or not owner:
+        raise ValueError("seal owner must be a non-empty module name")
+    existing = _sealed.get(target.name)
+    if existing is not None and existing != owner:
+        raise HookSealed(f"{target.name} is already sealed by {existing}")
+    if _hooks.is_loaded(owner):
+        offenders = sorted(_hooks.loaded_modules_for(target.name) - {owner})
+        if offenders:
+            raise HookSealed(
+                f"{target.name} is sealed by {owner}; "
+                f"loaded module(s) {offenders} cannot hook it"
+            )
+        _active_seals[target.name] = owner
+    _sealed[target.name] = owner
+
+
+def unseal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
+    """
+    解除 owner 对钩子点 target 的封口；未封口时无操作，非当前封口所有者调用时抛 HookSealed
+    Keyword arguments:
+    target -- 钩子点句柄
+    owner -- 登记封口时的所有者模块名
+    """
+    if not isinstance(target, HookOnly):
+        raise TypeError(f"unseal target must be a HookOnly, got {target!r}")
+    existing = _sealed.get(target.name)
+    if existing is None:
+        return
+    if existing != owner:
+        raise HookSealed(f"{target.name} is sealed by {existing}, not {owner}")
+    _sealed.pop(target.name, None)
+    _active_seals.pop(target.name, None)
 
 
 def _send(name: str, args: tuple[object, ...]) -> Any:
@@ -139,7 +214,9 @@ def _send(name: str, args: tuple[object, ...]) -> Any:
 
 
 def _outputs_of(
-    outputs: IndexedHooks, result: object, after_order: int
+    outputs: IndexedHooks,
+    result: object,
+    after_order: int,
 ) -> object:
     result = _tracked(result)
     for order, hook in outputs:
@@ -221,6 +298,9 @@ type OutputHook[R] = Callable[[R], R]
 def _add_hook[F: Callable[..., Any]](
     add: Callable[[str, F], F], name: str, fn: F
 ) -> F:
+    owner = _active_seals.get(name)
+    if owner is not None and _hooks.is_loaded(fn.__module__):
+        _check_seal_owner(name, owner, fn.__module__)
     add(name, fn)
     if _hooks.is_loaded(fn.__module__):
         _context.triggers.invalidate()
@@ -292,6 +372,11 @@ def instant() -> tuple[int, int]:
 def in_settlement() -> bool:
     """是否在结算阶段：一步的结算部分或 reset_state 运行中"""
     return _context.phase == "settle"
+
+
+def current_action() -> Action | None:
+    """返回当前正在结算开始或结束的行动；不在行动结算期时返回 None"""
+    return _context.current_action
 
 
 class Start(HookOnly[Action, Effects]):
@@ -413,6 +498,7 @@ def start_action(act: Action) -> Effects:
     if act.status is not ActionStatus.IN_PROGRESS:
         raise RuntimeError(f"{act.action_id} cannot start with {act.status}")
     act = _frozen_action(replace(act, start=_context.state.clock))
+    _context.current_action = act
     _set_action(act.who, act)
     return _send(act.action_id, (act,))
 
@@ -426,21 +512,36 @@ def end_action(act: Action) -> Effects:
     Return arguments:
     Effects -- 结束函数返回的效果
     """
+    _context.current_action = act
     return _send(f"{act.action_id}.end", (act,))
 
 
-@hook_only("kernel.TimeElapse")
-def time_elapse(start: int, end: int) -> tuple[int, Effects]:
+@hook_only("kernel.ClampTimeElapse")
+def clamp_time_elapse(start: int, end: int) -> int:
     """
-    钩子点 kernel.TimeElapse：没有事件、也没有角色要选行动时推进时间
-    本体直接走到 end，不产生效果
+    钩子点 kernel.ClampTimeElapse：没有事件、也没有角色要选行动时，在推进时钟前夹紧目标终点
+    本体原样返回 end；钩子可将终点缩短至 [start, end] 内的更早截止分钟
     Keyword arguments:
     start -- 当前分钟
     end -- 最早结束的行动的结束分钟
     Return arguments:
-    tuple -- (推进后的分钟, 推进中产生的效果)
+    int -- 夹紧后的终点分钟（须满足 start <= clamped_end <= end）
     """
-    return (end, ())
+    return end
+
+
+@hook_only("kernel.TimeElapse")
+def time_elapse(start: int, end: int) -> Effects:
+    """
+    钩子点 kernel.TimeElapse：时钟推进到夹紧后的 [start, end] 后运行，产出该时段连续演化效果
+    本体不产生效果
+    Keyword arguments:
+    start -- 流逝前的分钟
+    end -- 夹紧后的终点分钟
+    Return arguments:
+    Effects -- 推进中产生的效果
+    """
+    return ()
 
 
 type Rule = Callable[[GameState, Change], GameState]
@@ -466,10 +567,20 @@ def rule(key: str) -> Callable[[Rule], HookOnly[GameState, Change, GameState]]:
 
 
 def _round_tracked(
-    game: GameState, effects: Effects, track: bool = False
+    game: GameState,
+    effects: Effects,
+    track: bool = False,
+    cause: CommitCause = "direct",
 ) -> tuple[GameState, set[str], bool, set[Slot], set[str], bool]:
     return _apply_round(
-        game, effects, _owners, idle.name, _send, track, _commit_hooks
+        game,
+        effects,
+        _owners,
+        idle.name,
+        _send,
+        track,
+        _commit_hooks,
+        cause=cause,
     )
 
 
@@ -485,11 +596,20 @@ def preview(game: GameState, effects: Effects) -> GameState:
     raw = unwrap_game(game)
     track = has_rule_frames()
     after, _, _, changed_slots, roster_touched, trig_rebuilt = _round_tracked(
-        raw, effects, track=track
+        raw, effects, track=track, cause="direct"
     )
     if track and not trig_rebuilt and not roster_touched:
         record_writes(raw, after, changed_slots)
     return after
+
+
+def _apply_effects(effects: Effects, cause: CommitCause) -> None:
+    prev = _context.commit_cause
+    _context.commit_cause = cause
+    try:
+        _loop_calls(apply_effects, effects)
+    finally:
+        _context.commit_cause = prev
 
 
 @hook_only("kernel.ApplyEffects")
@@ -502,15 +622,24 @@ def apply_effects(effects: Effects) -> bool:
     bool -- 本体返回 True
     """
     before = _context.state
-    after, touched, needs_rebuild, changed, roster, trig_rebuild = (
-        _round_tracked(before, effects, track=True)
-    )
-    _context.state = after
-    _context.scheduler.apply_delta(before, after, touched, needs_rebuild, _ends)
-    _context.triggers.apply_delta(before, after, changed, roster, trig_rebuild)
-    for e in effects:
-        if isinstance(e, Notice):
-            _loop_calls(e.port, *e.args)
+    cause = _context.commit_cause
+    _context.commit_cause = "direct"
+    try:
+        after, touched, needs_rebuild, changed, roster, trig_rebuild = (
+            _round_tracked(before, effects, track=True, cause=cause)
+        )
+        _context.state = after
+        _context.scheduler.apply_delta(
+            before, after, touched, needs_rebuild, _ends
+        )
+        _context.triggers.apply_delta(
+            before, after, changed, roster, trig_rebuild
+        )
+        for e in effects:
+            if isinstance(e, Notice):
+                _loop_calls(e.port, *e.args)
+    finally:
+        _context.commit_cause = cause
     return True
 
 
@@ -662,7 +791,7 @@ def _fire_event() -> bool:
     if found is None:
         return False
     check_id, spec, data = found
-    _loop_calls(apply_effects, _resolve(Event[object](spec.name), data))
+    _apply_effects(_resolve(Event[object](spec.name), data), "event")
     post_game = _context.state
     if (
         spec.scope == "per-protagonist"
@@ -701,20 +830,32 @@ def _step() -> None:
         _context.phase = "settle"
         if not isinstance(act, Action) or act.who != ready_who:
             raise RuntimeError(f"{ready_who}'s pick returned {act!r}")
-        _loop_calls(apply_effects, _resolve(start_action, act))
-        _finish_no_end(ready_who)
+        _context.current_action = act
+        try:
+            _apply_effects(_resolve(start_action, act), "action_start")
+            _finish_no_end(ready_who)
+        finally:
+            _context.current_action = None
         return
     next_end = _context.scheduler.next_end(game, _ends)
-    end, elapsed = _resolve(time_elapse, game.clock, next_end)
+    clamped_end = _resolve(clamp_time_elapse, game.clock, next_end)
+    if type(clamped_end) is not int or not (
+        game.clock <= clamped_end <= next_end
+    ):
+        raise RuntimeError(
+            f"clamp_time_elapse returned {clamped_end!r}, "
+            f"expected int in [{game.clock}, {next_end}]"
+        )
     before_elapse = _context.state
-    after_clock = replace(before_elapse, clock=end)
+    after_clock = replace(before_elapse, clock=clamped_end)
     _context.state, expired = _context.scheduler.on_clock_change(
         before_elapse, after_clock, _ends
     )
     _context.triggers.on_clock_change(before_elapse, _context.state)
     for who in expired:
         _context.triggers.on_action_change(_context.state, _context.state, who)
-    _loop_calls(apply_effects, elapsed)
+    elapsed = _resolve(time_elapse, game.clock, clamped_end)
+    _apply_effects(elapsed, "time_elapse")
 
 
 def _finish_no_end(who: str) -> None:
@@ -731,9 +872,13 @@ def _end_one() -> bool:
     act = game.characters[ready_who].action
     if act.status is not ActionStatus.INTERRUPTED:
         act = replace(act, status=ActionStatus.FINISHED)
-    effects = _resolve(end_action, act)
-    _set_action(ready_who, replace(act, end_settled=True))
-    _loop_calls(apply_effects, effects)
+    _context.current_action = act
+    try:
+        effects = _resolve(end_action, act)
+        _set_action(ready_who, replace(act, end_settled=True))
+        _apply_effects(effects, "action_end")
+    finally:
+        _context.current_action = None
     return True
 
 
@@ -741,6 +886,11 @@ def _activate_plugins(plugins: tuple[str, ...]) -> None:
     _hooks.load(plugins)
     _commit_hooks.load(plugins)
     _event_table.load(plugins)
+    loaded = set(plugins)
+    _active_seals.clear()
+    _active_seals.update(
+        {name: owner for name, owner in _sealed.items() if owner in loaded}
+    )
     _context.triggers.invalidate()
     _context.scheduler.invalidate()
 
@@ -751,9 +901,9 @@ def load(load_order: Sequence[ModuleType]) -> None:
         raise RuntimeError("load() inside a step")
     if _lifecycle.in_transition:
         raise RuntimeError("load() inside a lifecycle callback")
-    _lifecycle.transition(
-        (__name__, *(m.__name__ for m in load_order)), _activate_plugins
-    )
+    plugins = (__name__, *(m.__name__ for m in load_order))
+    _validate_seals(plugins)
+    _lifecycle.transition(plugins, _activate_plugins)
 
 
 def unload() -> None:

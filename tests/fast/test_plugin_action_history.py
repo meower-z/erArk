@@ -132,14 +132,8 @@ class PluginActionHistoryTest(KernelTestCase):
         ]
         self.assertEqual(bad, [])
         mod = "plugins.action_history"
-        for name in (
-            "capture_ended_action",
-            "append_history_effect",
-            "clear_pending_on_failure",
-            "clear_pending_on_reset",
-            "clear_pending_on_unload",
-        ):
-            self.assertEqual(getattr(ah, name).__module__, mod)
+        self.assertEqual(ah.append_history_effect.__module__, mod)
+        self.assertFalse(hasattr(ah, "_pending_ended"))
         rule = core._bodies[f"apply {ah.HISTORY_KEY}"]
         self.assertEqual(core._owners[ah.HISTORY_KEY], mod)
         self.assertEqual(rule.__module__, mod)
@@ -222,7 +216,8 @@ class PluginActionHistoryTest(KernelTestCase):
                     break
                 raise
         self.assertTrue(saw_fail)
-        self.assertEqual((ah._pending_ended, core.state()), ([], before_fail))
+        self.assertIsNone(core.current_action())
+        self.assertEqual(core.state(), before_fail)
         _step_until(
             lambda st: (la := ah.last_action(st, "a")) is not None
             and _data_map(la).get("k") == "fail_target",
@@ -239,7 +234,7 @@ class PluginActionHistoryTest(KernelTestCase):
         self.assertEqual(ah.recent_actions(core.state(), "a"), ())
 
         core.load((toy.module,))
-        self.assertEqual(ah._pending_ended, [])
+        self.assertIsNone(core.current_action())
         core.reset_state(game(0, {"a": 0}))
         plan["a"].append(("alt", 5, {"unloaded": True}))
         _step_until(lambda st: st.clock >= 5, 20)

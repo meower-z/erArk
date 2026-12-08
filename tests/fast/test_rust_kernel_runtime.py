@@ -420,25 +420,22 @@ class RustKernelRuntimeEndToEndTest(KernelTestCase):
                 core.Interrupt(who),
             )
 
-        @toy.output_hook(core.time_elapse)
+        @toy.input_hook(core.time_elapse)
         def fire_alarm(
-            result: tuple[int, core.Effects],
-        ) -> tuple[int, core.Effects]:
-            end, effects = result
+            start: int, end: int
+        ) -> tuple[int, int] | core.Intercept[core.Effects]:
             if end == 3:
-                return (
-                    end,
+                return core.Intercept(
                     (
-                        *effects,
                         core.StateChange(
                             None,
                             "rooms",
                             core.value(core.state(), None, "rooms"),
                             Map({"2": "alarm", "10": "alarm"}),
                         ),
-                    ),
+                    )
                 )
-            return result
+            return (start, end)
 
         chars = Map(
             {
@@ -557,9 +554,7 @@ class RustKernelRuntimeEndToEndTest(KernelTestCase):
         )
         g_bad = replace(
             g_ok,
-            characters=g_ok.characters.set(
-                "bad", _make_char("bad", "idle", 1)
-            ),
+            characters=g_ok.characters.set("bad", _make_char("bad", "idle", 1)),
         )
         with self.assertRaisesRegex(TypeError, "boom key"):
             boom_tracker.apply_delta(g_ok, g_bad, set(), {"bad"}, False)

@@ -1,6 +1,6 @@
 """
-gameplay_resolution 的时钟：5 分钟一次的 Tick、0 点的 NewDay，以及 TimeElapse 的输入钩子
-==========================================================================================
+gameplay_resolution 时钟：5 分钟 Tick、0 点 NewDay 与 ClampTimeElapse 输入钩子
+==============================================================================
 游戏只有一个时钟，就是内核的 clock（游戏日历上的分钟数，game_time.now() 读它）。
 随时间变化的数值不在 TimeElapse 里结算（那里 state().clock 还是旧的），而在两种事件里：
 - Tick：时钟比 ticked 晚 5 分钟、或跨进了 ticked 之后的一天时，把每个角色从 ticked 结算到此刻，
@@ -8,7 +8,7 @@ gameplay_resolution 的时钟：5 分钟一次的 Tick、0 点的 NewDay，以�
   5 分钟只是结算的间隔：怎样切段，合计都一样；没有经过时间的一段什么也不写，所以同一时刻再结算一次不改任何值。
   结算里掷骰被吵醒的角色（needs.sleep_noise）在同一步里醒来（_wake_the_woken）。
 - NewDay：时钟进了 settled_day 之后的一天时跑新一天的结算，settled_day 记成今天。
-TimeElapse 的输入钩子让时钟最多走到下一次 Tick 与下一个 0 点，所以新一天的结算在 0 点、任何人选行动之前。
+ClampTimeElapse 钩子让时钟最多走到下一次 Tick 与下一个 0 点，所以新一天的结算在 0 点、任何人选行动之前。
 一个行为结束时（actions.wrap_up）由 tick_one 把这个角色结算到此刻，Tick 只从 ticked 算起，同一段不会算两遍。
 本模块不在顶层导入 gameplay_resolution 的模块：actions 在登记 TargetLeft 之前导入本模块，
 Tick、NewDay 因此排在事件表的最前面。
@@ -220,7 +220,7 @@ def clock_settled(game: core.GameState) -> bool:
     return _tick_due(game) is None and _new_day_due(game) is None
 
 
-@core.input_hook(core.time_elapse)
+@core.input_hook(core.clamp_time_elapse)
 def stop_at_tick(start: int, end: int) -> tuple[int, int]:
     """
     时钟最多走到下一次 Tick 与下一个 0 点
