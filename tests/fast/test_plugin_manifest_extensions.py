@@ -413,10 +413,48 @@ class PluginManifestExtensionsTest(FastTestCase):
                 ),
             }
         )
+        expected_loc_ext = FrozenMapping(
+            {
+                "absent_values": FrozenMapping(
+                    {
+                        "character_location.location": FrozenMapping(
+                            {"null": True}
+                        ),
+                        "character_location.region": FrozenMapping(
+                            {"null": True}
+                        ),
+                        "character_location.tags": (),
+                        "character_location.capacity": FrozenMapping(
+                            {"null": True}
+                        ),
+                        "character_location.headcount": 0,
+                        "character_location.remaining_capacity": FrozenMapping(
+                            {"null": True}
+                        ),
+                        "character_location.is_full": False,
+                    }
+                ),
+                "scopes": FrozenMapping(
+                    {
+                        "character_location.location": "character",
+                        "character_location.region": "character",
+                        "character_location.tags": "character",
+                        "character_location.capacity": "character",
+                        "character_location.headcount": "character",
+                        "character_location.remaining_capacity": "character",
+                        "character_location.is_full": "character",
+                    }
+                ),
+            }
+        )
         for manifest in MANIFESTS.manifests():
             if manifest.id == "character_availability_flag_registry":
                 self.assertEqual(
                     manifest.extension("expr_symbols"), expected_avail_ext
+                )
+            elif manifest.id == "character_location":
+                self.assertEqual(
+                    manifest.extension("expr_symbols"), expected_loc_ext
                 )
             else:
                 self.assertEqual(manifest.extensions, EMPTY_EXTENSIONS)
@@ -435,6 +473,11 @@ class PluginManifestExtensionsTest(FastTestCase):
             self.assertEqual(
                 query_manifest_extensions("expr_symbols"),
                 (
+                    ManifestExtensionEntry(
+                        plugin_id="character_location",
+                        enabled=True,
+                        section=expected_loc_ext,
+                    ),
                     ManifestExtensionEntry(
                         plugin_id="character_availability_flag_registry",
                         enabled=True,

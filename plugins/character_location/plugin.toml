@@ -8,3 +8,21 @@ crate = "character_location"
 
 [python]
 package = "plugins.character_location"
+
+[extensions.expr_symbols.absent_values]
+"character_location.location" = { null = true }
+"character_location.region" = { null = true }
+"character_location.tags" = []
+"character_location.capacity" = { null = true }
+"character_location.headcount" = 0
+"character_location.remaining_capacity" = { null = true }
+"character_location.is_full" = false
+
+[extensions.expr_symbols.scopes]
+"character_location.location" = "character"
+"character_location.region" = "character"
+"character_location.tags" = "character"
+"character_location.capacity" = "character"
+"character_location.headcount" = "character"
+"character_location.remaining_capacity" = "character"
+"character_location.is_full" = "character"

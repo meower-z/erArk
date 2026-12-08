@@ -8,17 +8,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 from unittest import mock
 
 from Script.Kernel import _native
 from Script.Kernel.read_views import Slot, TrackedGameState
-from Script.Modules.plugins import MANIFESTS
+from Script.Modules.plugins import MANIFESTS, ManifestExtensionEntry
 from plugins import character_location
 from plugins.character_location import (
     EMPTY_CATALOG,
-    EXPR_SYMBOL_ABSENT_VALUES,
     LOCATION_KEY,
     LOCATION_SYMBOL_NAMES,
     SYM_CAPACITY,
@@ -28,8 +28,9 @@ from plugins.character_location import (
     SYM_REGION,
     SYM_REMAINING_CAPACITY,
     SYM_TAGS,
+    LocationCatalog,
+    LocationSpec,
     bind_expr_symbols,
-    declare_expr_symbol_fallbacks,
     location_symbol_name,
 )
 from plugins.expr_symbols import SymbolEngine, SymbolRegistryBuilder
@@ -134,11 +135,9 @@ class CharacterLocationExprSymbolsTest(KernelTestCase):
                         )
                         for who, ch in py_state.characters.items()
                     }
-                    rust_idx = {
-                        character_location.INDEX_KEY: dict(
-                            py_state.index[character_location.INDEX_KEY]
-                        )
-                    }
+                    raw_idx = py_state.index[character_location.INDEX_KEY]
+                    assert isinstance(raw_idx, Mapping)
+                    rust_idx = {character_location.INDEX_KEY: dict(raw_idx)}
                     carriers.append(
                         (
                             "rust",
@@ -208,10 +207,14 @@ class CharacterLocationExprSymbolsTest(KernelTestCase):
                 self.assertTrue(reads)
 
     def test_expr_symbols_fallbacks_none_catalog_and_validation(self) -> None:
-        """验证无目录绑定、消费侧静态回退折叠与非法绑定参数校验。"""
-        self.assertEqual(
-            set(EXPR_SYMBOL_ABSENT_VALUES.keys()), set(LOCATION_SYMBOL_NAMES)
-        )
+        """验证无目录绑定、清单驱动静态回退折叠、非ASCII地点编码与非法参数校验。"""
+        manifest = MANIFESTS.get("character_location")
+        assert manifest is not None
+        ext = manifest.extension("expr_symbols")
+        assert ext is not None
+        absent_vals = ext["absent_values"]
+        assert isinstance(absent_vals, Mapping)
+        self.assertEqual(set(absent_vals.keys()), set(LOCATION_SYMBOL_NAMES))
 
         b_none = bind_expr_symbols(SymbolRegistryBuilder(), None)
         eng_none = b_none.compile()
@@ -225,7 +228,15 @@ class CharacterLocationExprSymbolsTest(KernelTestCase):
         self.assertEqual(q_none.resolve(SYM_HEADCOUNT), 1)
         self.assertFalse(q_none.resolve(SYM_IS_FULL))
 
-        b_fb = declare_expr_symbol_fallbacks(SymbolRegistryBuilder())
+        b_fb = SymbolRegistryBuilder().load_manifest_extensions(
+            (
+                ManifestExtensionEntry(
+                    plugin_id="character_location",
+                    enabled=False,
+                    section=ext,
+                ),
+            )
+        )
         eng_fb = b_fb.compile()
         self.assertEqual(
             eng_fb.fold_bool(BoolExpr.callback(SYM_IS_FULL)),
@@ -243,13 +254,54 @@ class CharacterLocationExprSymbolsTest(KernelTestCase):
             eng_fb.fold_formula(FormulaExpr.attr(SYM_HEADCOUNT)),
             FormulaExpr.const(0),
         )
+        b_enabled = bind_expr_symbols(
+            SymbolRegistryBuilder().load_manifest_extensions(
+                (
+                    ManifestExtensionEntry(
+                        plugin_id="character_location",
+                        enabled=True,
+                        section=ext,
+                    ),
+                )
+            ),
+            EMPTY_CATALOG,
+        )
+        self.assertIsNotNone(b_enabled.compile())
+
+        unicode_cat = LocationCatalog.from_specs(
+            (
+                LocationSpec("客厅", "住宅区", frozenset(("lounge",)), 2),
+                LocationSpec("north-hall", "wing_a", frozenset(("corridor",))),
+                LocationSpec("floor1.room2", "wing_a", frozenset(("dorm",)), 1),
+                LocationSpec("u_raw", "wing_b", frozenset(("lab",)), 3),
+            )
+        )
+        b_uni = bind_expr_symbols(
+            SymbolRegistryBuilder(), unicode_cat, include_locations=True
+        )
+        eng_uni = b_uni.compile()
+        st_uni = character_location.rebuild_index(
+            game(0, {"alice": 10}, {"alice": {LOCATION_KEY: "客厅"}})
+        )
+        q_uni = eng_uni.query(st_uni, actor="alice")
+        self.assertEqual(
+            q_uni.resolve(location_symbol_name("客厅", "region")), "住宅区"
+        )
+        self.assertEqual(
+            q_uni.resolve(location_symbol_name("客厅", "headcount")), 1
+        )
+        self.assertEqual(
+            q_uni.resolve(location_symbol_name("floor1.room2", "capacity")), 1
+        )
+        self.assertNotEqual(
+            location_symbol_name("u_raw", "region"),
+            location_symbol_name("客厅", "region"),
+        )
 
         b_err = SymbolRegistryBuilder()
         bad_any: Any = "not_a_builder"
         with self.assertRaises(TypeError):
             bind_expr_symbols(bad_any, EMPTY_CATALOG)
-        with self.assertRaises(TypeError):
-            declare_expr_symbol_fallbacks(bad_any)
         with self.assertRaises(TypeError):
             bind_expr_symbols(b_err, bad_any)
         with self.assertRaises(TypeError):
@@ -258,3 +310,9 @@ class CharacterLocationExprSymbolsTest(KernelTestCase):
             bind_expr_symbols(
                 b_err, EMPTY_CATALOG, include_locations=("no_such_room",)
             )
+        with self.assertRaises(ValueError):
+            location_symbol_name("room_a", "bad.field")
+        for bad_falsy in ("", b"", bytearray(), 0, False, None):
+            bad_specs: Any = bad_falsy
+            with self.assertRaises(TypeError):
+                LocationCatalog(bad_specs)

@@ -10,8 +10,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from types import MappingProxyType
+import re
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from plugins.character_location._catalog import EMPTY_CATALOG, LocationCatalog
@@ -54,42 +54,26 @@ LOCATION_SYMBOL_NAMES: tuple[str, ...] = (
 )
 """ character_location 默认向 expr_symbols 注册的全部角色作用域符号名 """
 
-EXPR_SYMBOL_ABSENT_VALUES: Mapping[str, Any] = MappingProxyType(
-    {
-        SYM_LOCATION: None,
-        SYM_REGION: None,
-        SYM_TAGS: (),
-        SYM_CAPACITY: None,
-        SYM_HEADCOUNT: 0,
-        SYM_REMAINING_CAPACITY: None,
-        SYM_IS_FULL: False,
-    }
-)
-""" character_location 角色作用域符号在未绑定时的静态缺省值表 """
-
-
-def declare_expr_symbol_fallbacks(
-    builder: SymbolRegistryBuilder,
-) -> SymbolRegistryBuilder:
-    """向 SymbolRegistryBuilder 声明 character_location 默认符号的消费侧静态回退缺省值。"""
-    from plugins.expr_symbols import SymbolRegistryBuilder as _Builder
-
-    if not isinstance(builder, _Builder):
-        raise TypeError(
-            f"expected SymbolRegistryBuilder, got {type(builder).__name__}"
-        )
-    for sym_name, absent_val in EXPR_SYMBOL_ABSENT_VALUES.items():
-        builder.declare_fallback(sym_name, absent_val)
-    return builder
+_PLAIN_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
 
 def location_symbol_name(location_id: str, field: str) -> str:
-    """构造特定地点全局符号名（character_location.loc.<location_id>.<field>）。"""
+    """构造特定地点全局符号名；非 ASCII 或含点号等标识以单射 u_<utf8_hex> 编码保证合法。"""
     if not isinstance(location_id, str) or not location_id:
         raise ValueError("location_id must be a non-empty string")
-    if not isinstance(field, str) or not field:
-        raise ValueError("field must be a non-empty string")
-    return f"{SYMBOL_PREFIX}loc.{location_id}.{field}"
+    if (
+        not isinstance(field, str)
+        or not field
+        or not _PLAIN_SEGMENT_RE.fullmatch(field)
+    ):
+        raise ValueError("field must be a non-empty ASCII identifier segment")
+    if _PLAIN_SEGMENT_RE.fullmatch(location_id) and not location_id.startswith(
+        "u_"
+    ):
+        encoded = location_id
+    else:
+        encoded = f"u_{location_id.encode('utf-8').hex()}"
+    return f"{SYMBOL_PREFIX}loc.{encoded}.{field}"
 
 
 def _resolve_selected_locations(

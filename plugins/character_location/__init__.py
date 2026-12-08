@@ -19,7 +19,6 @@ from plugins.character_location._spec import (
     LocationSpec,
 )
 from plugins.character_location._expr_symbols import (
-    EXPR_SYMBOL_ABSENT_VALUES,
     LOCATION_SYMBOL_NAMES,
     SYM_CAPACITY,
     SYM_HEADCOUNT,
@@ -30,7 +29,6 @@ from plugins.character_location._expr_symbols import (
     SYM_TAGS,
     SYMBOL_PREFIX,
     bind_expr_symbols,
-    declare_expr_symbol_fallbacks,
     location_symbol_name,
 )
 from plugins.character_location._index import (
@@ -144,7 +142,6 @@ __all__ = [
     "CatalogFrozenError",
     "DuplicateLocationError",
     "EMPTY_CATALOG",
-    "EXPR_SYMBOL_ABSENT_VALUES",
     "INDEX_KEY",
     "LOCATION_KEY",
     "LOCATION_SYMBOL_NAMES",
@@ -162,7 +159,6 @@ __all__ = [
     "SYM_REMAINING_CAPACITY",
     "SYM_TAGS",
     "bind_expr_symbols",
-    "declare_expr_symbol_fallbacks",
     "headcount",
     "location_of",
     "location_symbol_name",

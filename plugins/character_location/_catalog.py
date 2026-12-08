@@ -54,7 +54,9 @@ class LocationCatalog:
         """初始化静态地点目录，可批量登记初始规格并按需立即冻结。"""
         if not isinstance(frozen, bool):
             raise TypeError(f"frozen must be bool, got {type(frozen).__name__}")
-        self._specs: Mapping[str, LocationSpec] = {}
+        self._specs: (
+            dict[str, LocationSpec] | MappingProxyType[str, LocationSpec]
+        ) = {}
         self._by_region: Mapping[str, tuple[str, ...]] = {}
         self._by_tag: Mapping[str, tuple[str, ...]] = {}
         self._sorted_tags: Mapping[str, tuple[str, ...]] = {}
@@ -63,8 +65,7 @@ class LocationCatalog:
         self._tags: tuple[str, ...] = ()
         self._indexes_dirty = False
         self._frozen = False
-        if specs:
-            self.register_many(specs)
+        self.register_many(specs)
         if frozen:
             self.freeze()
 
@@ -79,9 +80,9 @@ class LocationCatalog:
         return self._frozen
 
     def _ensure_mutable(self) -> dict[str, LocationSpec]:
-        if self._frozen:
+        if self._frozen or not isinstance(self._specs, dict):
             raise CatalogFrozenError("location catalog is frozen")
-        return cast(dict[str, LocationSpec], self._specs)
+        return self._specs
 
     def _ensure_indexes(self) -> None:
         if not self._indexes_dirty:

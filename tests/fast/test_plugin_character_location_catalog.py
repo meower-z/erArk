@@ -390,6 +390,7 @@ class CharacterLocationCatalogTest(KernelTestCase):
         )
         proc = subprocess.run(
             [sys.executable, "-c", snippet],
+            cwd=str(Path(__file__).resolve().parents[2]),
             check=True,
             capture_output=True,
             text=True,
