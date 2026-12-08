@@ -9,7 +9,11 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from Script.Kernel.commit_hooks import CommitHookTable, transition_snapshot
+from Script.Kernel.commit_hooks import (
+    CommitCause,
+    CommitHookTable,
+    transition_snapshot,
+)
 from Script.Kernel.read_track import Slot, TrackedStateBatch, run_rule_all
 from Script.Kernel.state import (
     EMPTY_DATA,
@@ -151,6 +155,8 @@ def apply_round(
     send: Callable[[str, tuple[object, ...]], object],
     track: bool = False,
     commit_hooks: CommitHookTable | None = None,
+    *,
+    cause: CommitCause = "direct",
 ) -> tuple[GameState, set[str], bool, set[Slot], set[str], bool]:
     """将一批效果应用到不可变 GameState 上，执行命中的提交期维护钩子并收集追踪增量"""
     if not effects:
@@ -253,6 +259,7 @@ def apply_round(
         trig_needs_rebuild=trig_needs_rebuild,
         track_sched=track,
         track_writes=track,
+        cause=cause,
     )
     return (
         after,

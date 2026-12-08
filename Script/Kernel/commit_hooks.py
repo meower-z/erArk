@@ -10,7 +10,7 @@
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Literal
 
 from Script.Kernel._native import load_native
 from Script.Kernel.read_track import (
@@ -31,6 +31,15 @@ from Script.Kernel.state import (
 _rust = load_native()
 
 
+type CommitCause = Literal[
+    "action_start",
+    "action_end",
+    "event",
+    "time_elapse",
+    "direct",
+]
+
+
 @dataclass(frozen=True, slots=True)
 class CommitDelta:
     """单轮效果应用后交给派生维护钩子的不可变变更摘要"""
@@ -41,6 +50,8 @@ class CommitDelta:
     """ 本轮改动的顶层全局数据键集合 """
     roster_touched: frozenset[str]
     """ 本轮经 AddCharacter / RemoveCharacter 触碰的角色键集合 """
+    cause: CommitCause = "direct"
+    """ 触发本轮提交的内核来源（action_start / action_end / event / time_elapse / direct） """
 
 
 type CommitMaintainer = Callable[[GameState, GameState, CommitDelta], GameState]
@@ -215,6 +226,8 @@ class CommitHookTable:
         after: GameState,
         changed_slots: set[Slot],
         roster_touched: set[str],
+        *,
+        cause: CommitCause = "direct",
     ) -> GameState:
         """统一快照提交入口：解包前后状态并按改动槽与名册增量执行已载入的派生维护钩子"""
         synced, _, _ = transition_snapshot(
@@ -223,6 +236,7 @@ class CommitHookTable:
             unwrap_game(after),
             changed_slots,
             roster_touched,
+            cause=cause,
         )
         return synced
 
@@ -233,6 +247,8 @@ def build_delta(
     changed_slots: set[Slot],
     roster_touched: set[str],
     scan_fallback: bool,
+    *,
+    cause: CommitCause = "direct",
 ) -> CommitDelta:
     """从本轮追踪写入槽与名册触碰集构造不可变 CommitDelta，绕过规则时回退比对状态差异"""
     char_map: dict[str, set[str]] = {}
@@ -261,7 +277,7 @@ def build_delta(
         {key: frozenset(whos) for key, whos in char_map.items()}
     )
     return CommitDelta(
-        frozen_chars, frozenset(global_set), frozenset(roster_set)
+        frozen_chars, frozenset(global_set), frozenset(roster_set), cause=cause
     )
 
 
@@ -275,12 +291,19 @@ def run_maintainers(
     trig_needs_rebuild: bool,
     track_sched: bool,
     track_writes: bool,
+    *,
+    cause: CommitCause = "direct",
 ) -> tuple[GameState, bool, bool]:
     """在效果轮次末尾依次运行命中的已载入派生维护钩子，并把其写入槽合并进 changed_slots"""
     if not table.has_loaded():
         return after, needs_rebuild, trig_needs_rebuild
     delta = build_delta(
-        before, after, changed_slots, roster_touched, trig_needs_rebuild
+        before,
+        after,
+        changed_slots,
+        roster_touched,
+        trig_needs_rebuild,
+        cause=cause,
     )
     maintainers = table.match(delta)
     if not maintainers:
@@ -335,6 +358,7 @@ def transition_snapshot(
     trig_needs_rebuild: bool = False,
     track_sched: bool = False,
     track_writes: bool = False,
+    cause: CommitCause = "direct",
 ) -> tuple[GameState, bool, bool]:
     """统一快照提交入口：按改动槽与名册增量执行已载入派生维护钩子并同步写槽与调度标记"""
     if table is None or not table.has_loaded():
@@ -349,4 +373,5 @@ def transition_snapshot(
         trig_needs_rebuild,
         track_sched,
         track_writes,
+        cause=cause,
     )

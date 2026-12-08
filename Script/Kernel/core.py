@@ -12,6 +12,7 @@ from types import ModuleType
 from typing import Any, Literal, NoReturn, cast, overload
 
 from Script.Kernel.commit_hooks import (
+    CommitCause as CommitCause,
     CommitDelta as CommitDelta,
     CommitHookTable,
     CommitMaintainer as CommitMaintainer,
@@ -90,6 +91,7 @@ class _RunContext:
     dead: list[tuple[object, ...]] = field(default_factory=list)
     sub: int = 0
     unsettled: int = 0
+    commit_cause: CommitCause = "direct"
     scheduler: ActionScheduler = field(default_factory=ActionScheduler)
     triggers: TriggerTracker = field(default_factory=TriggerTracker)
 
@@ -550,10 +552,20 @@ def rule(key: str) -> Callable[[Rule], HookOnly[GameState, Change, GameState]]:
 
 
 def _round_tracked(
-    game: GameState, effects: Effects, track: bool = False
+    game: GameState,
+    effects: Effects,
+    track: bool = False,
+    cause: CommitCause = "direct",
 ) -> tuple[GameState, set[str], bool, set[Slot], set[str], bool]:
     return _apply_round(
-        game, effects, _owners, idle.name, _send, track, _commit_hooks
+        game,
+        effects,
+        _owners,
+        idle.name,
+        _send,
+        track,
+        _commit_hooks,
+        cause=cause,
     )
 
 
@@ -569,11 +581,20 @@ def preview(game: GameState, effects: Effects) -> GameState:
     raw = unwrap_game(game)
     track = has_rule_frames()
     after, _, _, changed_slots, roster_touched, trig_rebuilt = _round_tracked(
-        raw, effects, track=track
+        raw, effects, track=track, cause="direct"
     )
     if track and not trig_rebuilt and not roster_touched:
         record_writes(raw, after, changed_slots)
     return after
+
+
+def _apply_effects(effects: Effects, cause: CommitCause) -> None:
+    prev = _context.commit_cause
+    _context.commit_cause = cause
+    try:
+        _loop_calls(apply_effects, effects)
+    finally:
+        _context.commit_cause = prev
 
 
 @hook_only("kernel.ApplyEffects")
@@ -586,15 +607,24 @@ def apply_effects(effects: Effects) -> bool:
     bool -- 本体返回 True
     """
     before = _context.state
-    after, touched, needs_rebuild, changed, roster, trig_rebuild = (
-        _round_tracked(before, effects, track=True)
-    )
-    _context.state = after
-    _context.scheduler.apply_delta(before, after, touched, needs_rebuild, _ends)
-    _context.triggers.apply_delta(before, after, changed, roster, trig_rebuild)
-    for e in effects:
-        if isinstance(e, Notice):
-            _loop_calls(e.port, *e.args)
+    cause = _context.commit_cause
+    _context.commit_cause = "direct"
+    try:
+        after, touched, needs_rebuild, changed, roster, trig_rebuild = (
+            _round_tracked(before, effects, track=True, cause=cause)
+        )
+        _context.state = after
+        _context.scheduler.apply_delta(
+            before, after, touched, needs_rebuild, _ends
+        )
+        _context.triggers.apply_delta(
+            before, after, changed, roster, trig_rebuild
+        )
+        for e in effects:
+            if isinstance(e, Notice):
+                _loop_calls(e.port, *e.args)
+    finally:
+        _context.commit_cause = cause
     return True
 
 
@@ -746,7 +776,7 @@ def _fire_event() -> bool:
     if found is None:
         return False
     check_id, spec, data = found
-    _loop_calls(apply_effects, _resolve(Event[object](spec.name), data))
+    _apply_effects(_resolve(Event[object](spec.name), data), "event")
     post_game = _context.state
     if (
         spec.scope == "per-protagonist"
@@ -785,7 +815,7 @@ def _step() -> None:
         _context.phase = "settle"
         if not isinstance(act, Action) or act.who != ready_who:
             raise RuntimeError(f"{ready_who}'s pick returned {act!r}")
-        _loop_calls(apply_effects, _resolve(start_action, act))
+        _apply_effects(_resolve(start_action, act), "action_start")
         _finish_no_end(ready_who)
         return
     next_end = _context.scheduler.next_end(game, _ends)
@@ -798,7 +828,7 @@ def _step() -> None:
     _context.triggers.on_clock_change(before_elapse, _context.state)
     for who in expired:
         _context.triggers.on_action_change(_context.state, _context.state, who)
-    _loop_calls(apply_effects, elapsed)
+    _apply_effects(elapsed, "time_elapse")
 
 
 def _finish_no_end(who: str) -> None:
@@ -817,7 +847,7 @@ def _end_one() -> bool:
         act = replace(act, status=ActionStatus.FINISHED)
     effects = _resolve(end_action, act)
     _set_action(ready_who, replace(act, end_settled=True))
-    _loop_calls(apply_effects, effects)
+    _apply_effects(effects, "action_end")
     return True
 
 
