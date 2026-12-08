@@ -17,7 +17,7 @@ from types import TracebackType
 from typing import Any, Self
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import autosave
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import view

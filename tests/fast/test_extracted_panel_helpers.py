@@ -26,8 +26,8 @@ from Script.Modules.gameplay_resolution import (
     npc_reactions,
     panel_starters,
     training_prep,
-    working,
 )
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Cooking_System import cooking
 from tests import chara_abilities as ca

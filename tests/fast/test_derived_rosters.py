@@ -30,7 +30,8 @@ from Script.Modules.gameplay_resolution import basement_overview_service
 from Script.Modules.gameplay_resolution import resource_exchange_service
 from Script.Modules.gameplay_resolution import roster_lifecycle_service
 from Script.Modules.gameplay_resolution import trade_service, visitor_service
-from Script.Modules.gameplay_resolution import work_assignment_service, working
+from Script.Modules.gameplay_resolution import work_assignment_service
+from plugins import working_buffer as working
 from Script.Modules.save_load import index
 from Script.UI.Panel import agriculture_production_panel as agriculture
 from Script.UI.Panel import manage_assembly_line_panel as assembly

@@ -79,7 +79,7 @@ class OfflineTargetActionsTest(SlowTestCase):
         from Script.UI.Moudle import view
         from Script.Core import constant
         from Script.Kernel import core
-        from Script.Modules.gameplay_resolution import working
+        from plugins import working_buffer as working
         from tests import world
 
         baby_id = self.offline_chara()

@@ -16,7 +16,8 @@ from Script.Design import game_time
 from Script.Design.handle_premise import handle_premise_place
 from Script.Kernel import core
 from Script.Modules.domains import location, visitor
-from Script.Modules.gameplay_resolution import navigation_service, working
+from Script.Modules.gameplay_resolution import navigation_service
+from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 
 AEGIR = 1

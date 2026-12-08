@@ -18,11 +18,8 @@ from Script.Design import (
 from Script.Kernel import core
 from Script.Modules import backend_load_order
 from Script.Modules.domains import activity, flags, modes, npc_constraints
-from Script.Modules.gameplay_resolution import (
-    hidden_sex_service,
-    npc_reactions,
-    working,
-)
+from Script.Modules.gameplay_resolution import hidden_sex_service, npc_reactions
+from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choose, goals, npc_hook
 from tests import kernel_data
 from tests.fast.base import FastTestCase

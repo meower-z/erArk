@@ -35,7 +35,8 @@ from Script.Modules.domains.activity_record import (
     Event,
     record,
 )
-from Script.Modules.gameplay_resolution import readonly, working
+from Script.Modules.gameplay_resolution import readonly
+from plugins import working_buffer as working
 
 STATE = "activity.state"
 LAST = "activity.last_behaviors"

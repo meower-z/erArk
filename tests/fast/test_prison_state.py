@@ -15,7 +15,7 @@ from Script.Config import game_config
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import flags, prison, roster
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, upgrade
 from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase

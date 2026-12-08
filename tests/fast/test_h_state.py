@@ -17,7 +17,8 @@ from Script.Design import game_time, handle_npc_ai_in_h, handle_premise
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import flags, h_state
-from Script.Modules.gameplay_resolution import group_sex_service, working
+from Script.Modules.gameplay_resolution import group_sex_service
+from plugins import working_buffer as working
 from Script.Settle import default as settle_default
 from tests import kernel_data
 from tests.fast.base import FastTestCase

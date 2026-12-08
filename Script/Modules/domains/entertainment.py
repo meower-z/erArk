@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 PARTY = "base.party_days"
 """ 一周派对排期在全局数据里的键 """

@@ -13,7 +13,7 @@ from Script.Config import config_def, game_config
 from Script.Kernel import core
 from Script.Modules.domains import abilities, relations
 from Script.Modules.gameplay_resolution import talent_up_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import talent_up_panel
 from tests.fast.base import FastTestCase

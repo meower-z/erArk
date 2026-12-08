@@ -13,7 +13,7 @@ from unittest import mock
 from Script.Config import normal_config
 from Script.Core import constant, flow_handle
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.System.Pregnancy_System import pregnancy_constant
 from Script.UI.Moudle import draw, view
 from Script.UI.Panel import pregnancy_panel

@@ -42,10 +42,10 @@ from Script.Modules.gameplay_resolution import (
     start_gate,
     starts,
     time_hooks,
-    working,
 )
 from Script.Modules.npc_action_choice import choose, npc_hook
 from Script.Modules.save_load import autosave, reset, settings
+from plugins import working_buffer
 
 INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     medical,
@@ -121,7 +121,7 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
 """ 位于界面模块内侧的由内到外后端模块元组 """
 
 OUTER_BACKEND_ORDER: tuple[ModuleType, ...] = (
-    working,
+    working_buffer,
     cloth_see,
     player_reactions,
     settings,

@@ -18,7 +18,7 @@ from Script.Modules.domains import (
     wardrobe,
 )
 from Script.Modules.domains.activity_record import Behavior
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 _MAX_CACHE_ENTRIES = 8192
 

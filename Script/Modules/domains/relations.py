@@ -11,7 +11,7 @@ from typing import Any, cast
 from Script.Kernel import core
 from Script.Modules.domains import chara_key
 from Script.Modules.domains.chara_key import CharaKey
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 favorability: CharaKey[dict[int, int]] = CharaKey(
     "social.favorability",

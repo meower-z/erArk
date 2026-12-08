@@ -17,11 +17,8 @@ from Script.Design import handle_chat_ai, talk
 from Script.Frontend.Tk.paging import block
 from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, modes
-from Script.Modules.gameplay_resolution import (
-    instruct_hooks,
-    narrative_hooks,
-    working,
-)
+from Script.Modules.gameplay_resolution import instruct_hooks, narrative_hooks
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import narrative_callbacks
 from Script.Protocol import (
     NarrativeOp,

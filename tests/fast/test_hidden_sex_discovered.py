@@ -19,8 +19,8 @@ from Script.Modules.gameplay_resolution import (
     modal_hooks,
     npc_reactions,
     player_reactions,
-    working,
 )
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import callbacks, choice_prompts
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult
@@ -50,7 +50,8 @@ from Script.Kernel import core
 from Script.Modules.domains import flags, identity
 from Script.Modules.gameplay_resolution import hidden_sex_discovered as found
 from Script.Modules.gameplay_resolution import modal_hooks, npc_reactions
-from Script.Modules.gameplay_resolution import narrative_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks
+from plugins import working_buffer as working
 from Script.Protocol.modal_prompts import ChoiceResult
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place

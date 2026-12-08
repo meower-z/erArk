@@ -14,7 +14,7 @@ from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import activity, dirty
 from Script.Modules.domains import flags, identity, wardrobe
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default_cloth, item_effect
 from tests.fast.base import FastTestCase

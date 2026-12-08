@@ -20,7 +20,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, dirty, flags
 from Script.Modules.domains import h_state, player_ability, status, wardrobe
 from Script.Modules.gameplay_resolution import cloth_see, narrative_hooks
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default as settle_default
 from Script.Settle import default_cloth, orgasm_settle

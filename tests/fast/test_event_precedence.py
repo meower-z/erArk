@@ -25,7 +25,7 @@ from Script.Design import handle_premise
 from Script.Kernel import core
 from Script.Modules.domains import activity, flags, modes, needs
 from Script.Modules.gameplay_resolution import actions, events, time_hooks
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Settle import realtime_settle
 from tests.fast.base import FastTestCase
 from tests import kernel_data

@@ -14,7 +14,8 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, h_state, modes
 from Script.Modules.gameplay_resolution import ejaculation_service
 from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import ui_hooks
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import ejaculation_callbacks
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult

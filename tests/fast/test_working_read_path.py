@@ -15,7 +15,7 @@ from unittest import mock
 from immutables import Map
 
 from Script.Kernel import core, read_track
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 

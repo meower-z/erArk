@@ -22,8 +22,8 @@ from Script.Modules.domains import abilities, identity
 from Script.Modules.gameplay_resolution import (
     medical_diagnose_service,
     prts_service,
-    working,
 )
+from plugins import working_buffer as working
 from Script.Modules.save_load import settings
 from Script.Modules.tk_ui import player_pick
 from Script.System.Medical_System import medical_constant

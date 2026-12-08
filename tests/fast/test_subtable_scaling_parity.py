@@ -25,7 +25,7 @@ from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules.domains import abilities, body_manage, economy, flags
 from Script.Modules.domains import fridge, h_meters, identity, inventory
 from Script.Modules.domains import needs, status, tallies, warehouse
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from tests.fast.kernel_toys import KernelTestCase
 

@@ -1,7 +1,7 @@
 """
-工作集缓冲区的增量暂态快照引擎
-==============================
-将 working._Buffer 暂存的名册进出、键值写入与离场遗忘增量叠加到不可变 GameState 上，
+工作缓冲区的增量暂态快照引擎
+============================
+将缓冲区暂存的名册进出、键值写入与离场遗忘增量叠加到不可变 GameState 上，
 并经内核统一入口 core.sync_snapshot 同步全部已载入的 @core.on_commit 派生索引。
 洁净缓冲区 O(1) 原样返回底层状态，未变脏的已缓存缓冲区 O(1) 复用暂态快照。
 """
@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from typing import Protocol, cast
 
 from Script.Kernel import core, read_track, state as kernel_state
-from Script.Modules.gameplay_resolution.working_effects import PendingEntry
+from plugins.working_buffer._effects import PendingEntry
 
 
 @dataclass(slots=True)

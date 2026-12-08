@@ -31,7 +31,7 @@ from Script.Modules.domains import npc_template
 from Script.Modules.domains import relations, roster
 from Script.Modules.gameplay_resolution import new_round_inherit_service as inh
 from Script.Modules.gameplay_resolution import new_round_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time

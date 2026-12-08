@@ -16,7 +16,8 @@ from immutables import Map
 
 from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules.domains import fridge
-from Script.Modules.gameplay_resolution import edits, working
+from Script.Modules.gameplay_resolution import edits
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 

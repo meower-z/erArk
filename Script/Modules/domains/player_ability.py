@@ -13,7 +13,7 @@ from typing import Any, Literal, cast, overload
 from Script.Core import num
 from Script.Core.num import Num
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "player.ability"
 """ 玩家特殊能力在角色数据里的键 """

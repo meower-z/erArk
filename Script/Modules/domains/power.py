@@ -15,7 +15,7 @@ from typing import TypedDict, cast
 
 from Script.Config import game_config
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.domains import (
     chara_life,
     facility,

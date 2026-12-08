@@ -25,7 +25,8 @@ BACKEND_RUN = """
 from Script.Config import normal_config
 from Script.Kernel import core
 from Script.Modules.domains import identity
-from Script.Modules.gameplay_resolution import prts_service, working
+from Script.Modules.gameplay_resolution import prts_service
+from plugins import working_buffer as working
 adv = 1
 versions = normal_config.system_setting.character_text_version
 with working.based_on(core.state()):

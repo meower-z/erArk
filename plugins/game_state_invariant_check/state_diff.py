@@ -11,7 +11,7 @@ from typing import cast
 
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import identity, roster, scene_state
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from .check_registry import CharacterUniverse
 from .context import CheckContext
 

@@ -15,7 +15,8 @@ from Script.Core import get_text, io_init
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import activity, flags, prison, roster, work
-from Script.Modules.gameplay_resolution import prison_service, working
+from Script.Modules.gameplay_resolution import prison_service
+from plugins import working_buffer as working
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
 from Script.Protocol.narrative_payloads import StoryPayload, Text

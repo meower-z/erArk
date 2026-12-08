@@ -19,12 +19,8 @@ from typing import Any, NoReturn, cast
 from Script.Core import constant, io_init, py_cmd
 from Script.Design import handle_panel
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import (
-    edits,
-    intent,
-    pick_hooks,
-    working,
-)
+from Script.Modules.gameplay_resolution import edits, intent, pick_hooks
+from plugins import working_buffer as working
 from Script.UI.Moudle import view
 
 PRE_GAME_PANELS = (constant.Panel.TITLE, constant.Panel.CREATOR_CHARACTER)

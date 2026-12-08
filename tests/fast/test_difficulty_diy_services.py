@@ -20,7 +20,8 @@ from Script.Design import handle_premise
 from Script.Kernel import core
 from Script.Modules.domains import activity, flags
 from Script.Modules.gameplay_resolution import difficulty_service
-from Script.Modules.gameplay_resolution import diy_instruct_service, working
+from Script.Modules.gameplay_resolution import diy_instruct_service
+from plugins import working_buffer as working
 from Script.Settle import common_default
 from Script.UI.Panel import event_option_panel, see_instruct_panel
 from Script.UI.Panel import system_setting

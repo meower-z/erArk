@@ -24,7 +24,7 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Kernel import core
 from Script.Modules.domains import identity
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import aim, place
 from tests.world import DEFAULT_SCENE, start_time

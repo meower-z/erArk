@@ -9,7 +9,7 @@ plan.sleep_save 为 True 时玩家睡觉了，行动收尾时要自动存档。
 from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import pickled
 
 ROUTE = "plan.route"

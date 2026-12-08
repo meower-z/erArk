@@ -13,7 +13,7 @@ from Script.Core import constant_promise
 from Script.Design import handle_premise
 from Script.Kernel import core
 from Script.Modules.domains import needs
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.UI.Panel import gift_panel
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase

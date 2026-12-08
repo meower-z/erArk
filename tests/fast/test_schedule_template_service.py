@@ -15,7 +15,7 @@ from Script.Core import game_type
 from Script.Kernel import core
 from Script.Modules.domains import growth
 from Script.Modules.gameplay_resolution import schedule_template_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.System.Education_System import education_constant as E
 from Script.System.Education_System import schedule_template_handle as handle
 from tests.fast.base import FastTestCase
@@ -30,7 +30,7 @@ from unittest import mock
 from Script.Kernel import core
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import schedule_template_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.System.Education_System import schedule_template_handle as handle
 from Script.Modules.save_load import kernel_state
 from Script.Config import game_config

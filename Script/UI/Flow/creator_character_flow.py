@@ -11,7 +11,8 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, modes
 from Script.Modules.domains import player_ability, playthrough, roster
 from Script.Modules.domains import npc_template, warehouse, work
-from Script.Modules.gameplay_resolution import new_game_service, working
+from Script.Modules.gameplay_resolution import new_game_service
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from Script.UI.Moudle import panel, draw, view
 from Script.UI.Panel import input_name_panel as name_input, plugin_panel

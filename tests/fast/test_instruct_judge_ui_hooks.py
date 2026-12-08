@@ -18,7 +18,8 @@ from Script.Core import flow_handle, get_text
 from Script.Design import instuct_judege
 from Script.Kernel import core
 from Script.Modules.domains import abilities, modes
-from Script.Modules.gameplay_resolution import modal_hooks, ui_hooks, working
+from Script.Modules.gameplay_resolution import modal_hooks, ui_hooks
+from plugins import working_buffer as working
 from Script.Protocol.modal_prompts import (
     ChoiceOption,
     ChoicePrompt,

@@ -314,7 +314,7 @@ def handle_unconscious_h_response(
         然后打断她当前的行动。
     """
     from Script.Modules.domains import player_pending
-    from Script.Modules.gameplay_resolution import working
+    from plugins import working_buffer as working
     from Script.Settle import default, default_cloth
 
     # 先结束目标的无意识与H状态，再按监禁、实行值与陷落程度裁决后续分支
@@ -432,7 +432,7 @@ def wake_by_noise(character_id: int, target_character_id: int) -> None:
     target_character_id -- 被吵醒的角色id\n
     """
     from Script.Modules.domains import npc_constraints, player_pending
-    from Script.Modules.gameplay_resolution import working
+    from plugins import working_buffer as working
 
     now_character_data: identity.Identity = identity.of(character_id)
     target_data: identity.Identity = identity.of(target_character_id)

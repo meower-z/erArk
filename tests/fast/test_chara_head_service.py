@@ -21,7 +21,7 @@ from Script.Modules.gameplay_resolution import chara_head_service as head
 from Script.Modules.gameplay_resolution import class_tip_service as tips
 from Script.Modules.gameplay_resolution import hypnosis_service
 from Script.Modules.gameplay_resolution import status_tag_service as tags
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.System.Education_System import education_constant as edu
 from Script.UI.Panel import character_info_head as panel
 from tests.chara_activity import behave
@@ -39,7 +39,8 @@ from Script.Modules.domains import h_meters, h_state, hypnosis, identity
 from Script.Modules.domains import inventory, needs, relations
 from Script.Modules.gameplay_resolution import chara_head_service
 from Script.Modules.gameplay_resolution import class_tip_service
-from Script.Modules.gameplay_resolution import status_tag_service, working
+from Script.Modules.gameplay_resolution import status_tag_service
+from plugins import working_buffer as working
 from Script.System.Education_System import education_constant as edu
 from types import MappingProxyType
 start = game_time.minutes(game_time.to_game_time(datetime.datetime(2020, 12, 22, 10)))

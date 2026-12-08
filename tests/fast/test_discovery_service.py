@@ -13,7 +13,7 @@ from Script.Kernel import core
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import hidden_sex_service, intent
 from Script.Modules.gameplay_resolution import npc_reactions, npc_starters
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free

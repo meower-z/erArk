@@ -22,7 +22,7 @@ from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, flags
 from Script.Modules.domains import identity, relations, roster, status, wardrobe
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import class_schedule_service as svc
 from Script.Modules.gameplay_resolution import sex_class_plan_service as plan
 from Script.Modules.save_load import kernel_state

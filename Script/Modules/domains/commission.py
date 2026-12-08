@@ -17,7 +17,7 @@ from typing import Any, NamedTuple, cast
 from Script.Config import game_config
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "base.commission"
 """ 外勤委托在全局数据里的键 """

@@ -24,7 +24,8 @@ from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Pregnancy_System import pregnancy_constant
 from Script.Config import game_config
 from Script.Modules.domains import activity, dirty, h_state, hypnosis
-from Script.Modules.gameplay_resolution import born_service, working
+from Script.Modules.gameplay_resolution import born_service
+from plugins import working_buffer as working
 from Script.Modules.domains import abilities, chara_life, growth, npc_template
 from Script.Modules.domains import pregnancy, relations, roster, work
 from Script.Modules.domains import identity

@@ -15,7 +15,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import derived_registry
+from plugins import working_buffer as working
 
 type Step = Callable[[core.GameState, Mapping[str, core.JSON]], core.GameState]
 type Repair = Callable[[], None]
@@ -142,8 +143,8 @@ def _reconcile_roster_data(
 def _rebuild_derived(
     new: core.GameState, why: Mapping[str, core.JSON]
 ) -> core.GameState:
-    """按登记顺序重建全部运行态派生全局键（working.rebuild_derived）"""
-    return working.rebuild_derived(new)
+    """按登记顺序重建全部运行态派生全局键（derived_registry.rebuild_derived）"""
+    return derived_registry.rebuild_derived(new)
 
 
 def _settle_player_target(

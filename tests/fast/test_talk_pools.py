@@ -24,8 +24,8 @@ from Script.Modules.gameplay_resolution import (
     narrative_hooks,
     talk_pools,
     ui_hooks,
-    working,
 )
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import RichText, StoryPayload
 from tests import snapshot, talk_rows
 from tests.fast.base import FastTestCase

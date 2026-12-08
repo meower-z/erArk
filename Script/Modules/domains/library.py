@@ -14,7 +14,7 @@ from typing import Any, cast
 
 from Script.Config import game_config
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 HOLDERS = "base.book_holders"
 """ 借阅表在全局数据里的键 """

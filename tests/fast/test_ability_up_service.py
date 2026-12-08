@@ -11,7 +11,8 @@ from Script.Modules.domains import abilities, achievement, activity
 from Script.Modules.domains import facility, flags, identity, modes
 from Script.Modules.gameplay_resolution import ability_up_service as svc
 from Script.Modules.gameplay_resolution import mark_change_service as marks
-from Script.Modules.gameplay_resolution import narrative_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
@@ -29,7 +30,7 @@ from Script.Modules.domains import abilities, activity, facility, flags
 from Script.Modules.domains import identity, warehouse
 from Script.Modules.gameplay_resolution import ability_up_service as svc
 from Script.Modules.gameplay_resolution import mark_change_service as marks
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 import datetime
 from types import MappingProxyType
 from Script.Design import attr_calculation, game_time

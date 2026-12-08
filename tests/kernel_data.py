@@ -47,7 +47,7 @@ def writing() -> Iterator[None]:
     Iterator -- with 块
     """
     from Script.Kernel import core
-    from Script.Modules.gameplay_resolution import working
+    from plugins import working_buffer as working
 
     with working.based_on(core.state()) as buffer:
         yield
@@ -74,7 +74,7 @@ def batched[**P, T](fn: Callable[P, T]) -> Callable[P, T]:
 
     @functools.wraps(fn)
     def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
-        from Script.Modules.gameplay_resolution import working
+        from plugins import working_buffer as working
 
         if working.active():
             return fn(*args, **kwargs)
@@ -273,7 +273,8 @@ def reprojected(game: core.GameState) -> core.GameState:
     from immutables import Map
 
     from Script.Kernel import core
-    from Script.Modules.gameplay_resolution import actions, working
+    from Script.Modules.gameplay_resolution import actions
+    from plugins import working_buffer as working
 
     fresh = actions.state_from_cache(game.clock)
     kept = Map(

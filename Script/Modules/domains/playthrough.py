@@ -14,7 +14,7 @@ from typing import Any, cast
 from Script.Core import get_text
 from Script.Design import attr_calculation
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import pickled
 
 _: FunctionType = get_text._

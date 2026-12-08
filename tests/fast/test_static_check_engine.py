@@ -30,7 +30,8 @@ from Script.Modules.domains import (
     warehouse,
     wardrobe,
 )
-from Script.Modules.gameplay_resolution import readonly, working
+from Script.Modules.gameplay_resolution import readonly
+from plugins import working_buffer as working
 from plugins.game_state_invariant_check import (
     CheckFailure,
     IncrementalContractEngine,

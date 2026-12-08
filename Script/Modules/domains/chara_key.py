@@ -14,7 +14,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 _MISSING = object()
 """ 旧属性路径上缺了的属性 """

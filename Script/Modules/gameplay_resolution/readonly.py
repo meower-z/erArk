@@ -14,7 +14,7 @@ from collections.abc import Callable
 from typing import cast
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 LIMIT = 4096
 """ 视图缓存最多保留的槽位条目数 """

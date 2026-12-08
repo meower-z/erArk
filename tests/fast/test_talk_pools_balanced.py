@@ -17,11 +17,8 @@ from Script.Core import constant, constant_promise
 from Script.Design import handle_premise
 from Script.Kernel import core
 from Script.Modules.domains import activity
-from Script.Modules.gameplay_resolution import (
-    talk_pools,
-    talk_special_bonus,
-    working,
-)
+from Script.Modules.gameplay_resolution import talk_pools, talk_special_bonus
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution.dialogue_pool import PriorityLayer
 from Script.Modules.gameplay_resolution.talk_pool_decompose import (
     SPECIAL_TALK_TAGS,

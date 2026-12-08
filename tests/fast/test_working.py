@@ -1,6 +1,6 @@
 # -*- coding: UTF-8 -*-
 """
-工作集（gameplay_resolution.working）的测试，用玩具插件（tests/fast/kernel_toys.py）
+工作集（plugins.working_buffer）的测试，用玩具插件（tests/fast/kernel_toys.py）
 ====================================================================================
 - 事件里写两次、中间读：读到自己的写入，这一步每个 (角色, 键) 只交给内核一个效果。
 - 一开始没有的键 put 两次：只有一个 old 为 None 的 StateChange，内核接受。
@@ -19,7 +19,8 @@ from unittest import mock
 from immutables import Map
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import edits, working
+from Script.Modules.gameplay_resolution import edits
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import player_pick
 from Script.Modules.domains import identity
 from tests.fast import kernel_toys

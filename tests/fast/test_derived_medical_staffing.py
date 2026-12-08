@@ -31,7 +31,8 @@ from Script.Modules.gameplay_resolution import (
 )
 from Script.Modules.gameplay_resolution import nation_diplomacy_service
 from Script.Modules.gameplay_resolution import roster_lifecycle_service
-from Script.Modules.gameplay_resolution import visitor_service, working
+from Script.Modules.gameplay_resolution import visitor_service
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import work_assignment_service as jobs
 from Script.Modules.save_load import index
 from Script.System.Medical_System import medical_constant as mc

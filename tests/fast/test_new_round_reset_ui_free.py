@@ -27,7 +27,8 @@ from Script.Modules.domains import identity, npc_template, playthrough
 from Script.Modules.domains import relations, roster
 from Script.Modules.gameplay_resolution import new_round_inherit_service as inh
 from Script.Modules.gameplay_resolution import new_round_service as svc
-from Script.Modules.gameplay_resolution import actions, starts, working
+from Script.Modules.gameplay_resolution import actions, starts
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, reset
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place

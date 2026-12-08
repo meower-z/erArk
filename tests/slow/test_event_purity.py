@@ -37,7 +37,7 @@ class EventPurityTest(SlowTestCase):
         core = game("Script.Kernel.core")
         constant = game("Script.Core.constant")
         pick_guard = game("tests.pick_guard")
-        working = game("Script.Modules.gameplay_resolution.working")
+        working = game("plugins.working_buffer")
         autosave = game("Script.Modules.save_load.autosave")
         player_pick = game("Script.Modules.tk_ui.player_pick")
         snapshot_states = game("tests.snapshot_states")

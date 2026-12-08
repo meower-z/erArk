@@ -13,7 +13,8 @@ from collections.abc import Collection, Iterable, Mapping
 from typing import Any, NewType, cast
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import derived_registry
+from plugins import working_buffer as working
 
 ActiveNpcId = NewType("ActiveNpcId", int)
 """ 通过成长阶段边界校验、允许进入在编名册的角色 id """
@@ -36,8 +37,16 @@ PICKLED_TYPES: Mapping[str, type] = {
 }
 """ 版本 18 之前的存档里，旧缓存上三项名册属性名与应有类型 """
 
+
+def _check_eligible(who: str) -> None:
+    """供工作缓冲区回调的动态资格校验入口：跳过玩家 0 与非 ASCII 数字键，便于测试 patch require_eligible"""
+    if who.isascii() and who.isdigit() and int(who) != 0:
+        require_eligible(int(who))
+
+
 working.register(FORBIDDEN, ())
 working.register(NAMES, ())
+working.set_eligibility_guard(_check_eligible)
 
 
 def _is_npc_key(who: str) -> bool:
@@ -105,7 +114,7 @@ def rebuild_state(game: core.GameState) -> core.GameState:
     return core.with_index(game, ACTIVE_INDEX, _build_active_sorted(game))
 
 
-working.register_derived(ACTIVE_INDEX, rebuild_state)
+derived_registry.register_derived(ACTIVE_INDEX, rebuild_state)
 
 
 @core.on_commit(roster=True)

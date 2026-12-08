@@ -16,7 +16,7 @@ from Script.Config import game_config
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import commission
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import upgrade
 from Script.System.Field_Commission_System import field_commission_function
 from tests.fast.base import FastTestCase

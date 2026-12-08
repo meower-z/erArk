@@ -2,6 +2,7 @@ id = "game_state_invariant_check"
 version = "0.1.0"
 display_name = "游戏状态不变量检查"
 description = "后台增量校验游戏状态不变量与逻辑契约，发现异常写入日志，只读不阻断游戏逻辑"
+dependencies = ["working_buffer"]
 
 [python]
 package = "plugins.game_state_invariant_check"

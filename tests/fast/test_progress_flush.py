@@ -24,11 +24,8 @@ from Script.Protocol import (
     default_first_option,
 )
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import (
-    chat_ai_service,
-    narrative_hooks,
-    working,
-)
+from Script.Modules.gameplay_resolution import chat_ai_service, narrative_hooks
+from plugins import working_buffer as working
 from Script.Modules.save_load import index
 from Script.Modules.tk_ui import orders
 from Script.Settle import past_day_settle, sleep_settle

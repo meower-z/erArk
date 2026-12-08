@@ -17,7 +17,8 @@ from Script.Design import game_time, handle_ability, handle_talent
 from Script.Design import second_behavior
 from Script.Kernel import core
 from Script.Modules.domains import abilities, h_state, pregnancy, relations
-from Script.Modules.gameplay_resolution import achievement_service, working
+from Script.Modules.gameplay_resolution import achievement_service
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Pregnancy_System import pregnancy_constant, pregnancy_handle
 from tests.fast.base import FastTestCase

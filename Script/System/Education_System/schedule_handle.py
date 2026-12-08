@@ -21,7 +21,8 @@ from Script.Modules.domains import activity, chara_life, education, facility
 from collections.abc import Mapping
 from types import MappingProxyType
 from Script.Modules.domains import flags, growth, roster, identity, scene_state
-from Script.Modules.gameplay_resolution import view_cache, working
+from Script.Modules.gameplay_resolution import view_cache
+from plugins import working_buffer as working
 
 if TYPE_CHECKING:
     import datetime

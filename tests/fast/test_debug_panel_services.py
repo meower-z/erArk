@@ -21,7 +21,7 @@ from Script.Modules.gameplay_resolution import debug_chara_edit as edit_svc
 from Script.Modules.gameplay_resolution import debug_chara_view as view_svc
 from Script.Modules.gameplay_resolution import debug_world_service as world
 from Script.Modules.gameplay_resolution import talk_test_service as talk_test
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import npc_templates
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase

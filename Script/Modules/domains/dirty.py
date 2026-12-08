@@ -19,7 +19,7 @@ from Script.Core import game_type
 from Script.Core.num import Num
 from Script.Kernel import core
 from Script.Modules.domains import dirty_codec
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "body.dirty"
 """ 污浊数据在角色数据里的键 """

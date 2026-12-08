@@ -19,7 +19,8 @@ from Script.Config import game_config
 from Script.Core import game_type
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import counts, identity
-from Script.Modules.gameplay_resolution import readonly, working
+from Script.Modules.gameplay_resolution import readonly
+from plugins import working_buffer as working
 from Script.Modules.save_load import reset
 
 KEY = "body.cloth"

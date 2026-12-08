@@ -15,7 +15,7 @@ from typing import Any, TypedDict, cast
 from Script.Core.num import Num
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import identity, modes
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import pickled, reset
 
 KEY = "body.needs"

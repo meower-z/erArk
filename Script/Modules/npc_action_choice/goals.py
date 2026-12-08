@@ -10,7 +10,8 @@ from typing import cast
 
 from Script.Core import constant
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import intent, working
+from Script.Modules.gameplay_resolution import intent
+from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choice
 
 KEY = "npc_ai.goal"

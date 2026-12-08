@@ -17,11 +17,8 @@ from Script.Core import constant
 from Script.Design import game_time, handle_npc_ai
 from Script.Kernel import core
 from Script.Modules.domains import identity
-from Script.Modules.gameplay_resolution import (
-    edits,
-    time_hooks,
-    working,
-)
+from Script.Modules.gameplay_resolution import edits, time_hooks
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import player_pick
 from Script.Settle import realtime_settle
 from Script.System.Education_System import class_ai

@@ -10,7 +10,8 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import cast
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import intent, working
+from Script.Modules.gameplay_resolution import intent
+from plugins import working_buffer as working
 
 EDIT = intent.KIND_PREFIX + "Edit"
 """ Edit 的 action_id """

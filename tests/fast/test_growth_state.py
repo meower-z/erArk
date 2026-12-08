@@ -12,7 +12,7 @@ from Script.Core import game_type
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import growth, pregnancy, roster
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.System.Education_System import growth_handle
 from plugins.game_state_invariant_check.check_registry import get_all_checks

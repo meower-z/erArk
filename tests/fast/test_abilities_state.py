@@ -14,7 +14,7 @@ from unittest import mock
 
 from Script.Kernel import core
 from Script.Modules.domains import abilities, roster
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 

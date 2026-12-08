@@ -19,7 +19,7 @@ from Script.Design import game_time, handle_premise
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import dirty
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Settle import default as settle_default
 from tests.fast.base import FastTestCase
 from Script.Modules.save_load.legacy_pickle import LegacyObject

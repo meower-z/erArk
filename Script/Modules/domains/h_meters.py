@@ -14,7 +14,7 @@ from typing import Any, TypedDict, cast
 from Script.Core import num
 from Script.Core.num import Num
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "h.meters"
 """ 射精与精液数值在角色数据里的键 """

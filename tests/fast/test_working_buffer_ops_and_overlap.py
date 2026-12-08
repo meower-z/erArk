@@ -17,7 +17,8 @@ from immutables import Map
 
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import activity, economy, needs
-from Script.Modules.gameplay_resolution import edits, working
+from Script.Modules.gameplay_resolution import edits
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import player_pick
 from tests.fast.base import FastTestCase
 

@@ -11,7 +11,7 @@ from typing import Any, Literal, cast, overload
 
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import identity, modes
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import reset as save_reset
 
 KEY = "chara.flags"

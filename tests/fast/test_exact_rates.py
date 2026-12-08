@@ -14,7 +14,7 @@ from Script.Core import constant
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import activity, needs
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Settle import realtime_settle
 from tests.fast.base import FastTestCase
 from Script.Modules.domains import identity

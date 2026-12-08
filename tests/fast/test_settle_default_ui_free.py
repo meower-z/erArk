@@ -35,7 +35,7 @@ from Script.Modules.domains import abilities, chara_life, flags, hypnosis
 from Script.Modules.domains import identity, inventory, needs, playthrough
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import narrative_hooks, player_reactions
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Settle import default
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, behave, place

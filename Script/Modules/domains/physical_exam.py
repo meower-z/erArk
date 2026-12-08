@@ -14,7 +14,7 @@ from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 SETTING = "base.exam_setting"
 """ 体检设置的全局键 """

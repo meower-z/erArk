@@ -17,7 +17,7 @@ from Script.Modules.domains import production, warehouse
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import agriculture_service
 from Script.Modules.gameplay_resolution import assembly_service
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import SummaryPayload, Text
 from Script.System.Medical_System import medical_core
 from tests import chara_abilities as ca

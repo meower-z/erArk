@@ -14,7 +14,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, location, power, power_supply
 from Script.Modules.domains import chara_life, roster, warehouse
 from Script.Modules.gameplay_resolution import power_panel_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import manage_power_system_panel
 from tests import kernel_data
@@ -31,7 +31,7 @@ from Script.Kernel import core
 from Script.Modules.domains import chara_life, facility, identity, location
 from Script.Modules.domains import power, roster, warehouse, work
 from Script.Modules.gameplay_resolution import power_panel_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 start = game_time.minutes(datetime.datetime(2020, 5, 3))
 core.reset_state(core.GameState(start, MappingProxyType({}), MappingProxyType({})))
 out = {}

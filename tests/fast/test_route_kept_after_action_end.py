@@ -10,7 +10,7 @@ from Script.Core import constant
 from Script.Design import character_behavior, character_move
 from Script.Kernel import core
 from Script.Modules.domains import activity, plan, player_pending
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests.chara_activity import behave
 from tests.fast.base import FastTestCase
 

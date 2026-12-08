@@ -18,7 +18,8 @@ from uuid import UUID
 from Script.Core import game_type
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import counts, kitchen
-from Script.Modules.gameplay_resolution import readonly, working
+from Script.Modules.gameplay_resolution import readonly
+from plugins import working_buffer as working
 
 ITEMS = "inventory.items"
 """ 道具在角色数据里的键 """

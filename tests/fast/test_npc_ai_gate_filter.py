@@ -31,7 +31,7 @@ from Script.Modules.domains import (
     needs,
     relations,
 )
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import kernel_data
 from tests.chara_activity import aim, place, stand
 from tests.fast.base import FastTestCase

@@ -19,7 +19,8 @@ from Script.Config import game_config
 from Script.Design import basement, game_time
 from Script.Kernel import core
 from Script.Modules.domains import facility, production, roster, warehouse
-from Script.Modules.gameplay_resolution import assembly_service, working
+from Script.Modules.gameplay_resolution import assembly_service
+from plugins import working_buffer as working
 from Script.Modules.save_load import upgrade
 from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests import kernel_data

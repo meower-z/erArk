@@ -14,7 +14,7 @@ from uuid import UUID
 
 from Script.Core import game_type
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "base.dining_hall"
 """ 食堂货架在全局数据里的键 """

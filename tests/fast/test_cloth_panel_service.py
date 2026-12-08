@@ -16,7 +16,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, dirty, flags, modes
 from Script.Modules.domains import player_ability, wardrobe
 from Script.Modules.gameplay_resolution import cloth_panel_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import cloth_panel
 from tests import kernel_data

@@ -29,7 +29,7 @@ from Script.Modules.domains import (
     wardrobe,
 )
 from Script.Modules.gameplay_resolution import body_dirty_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import dirty_panel
 from tests.fast.base import FastTestCase

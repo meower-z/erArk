@@ -16,7 +16,7 @@ from Script.Modules.domains import activity, chara_life, chara_profile
 from Script.Modules.domains import identity, player_collection, playthrough
 from Script.Modules.domains import pregnancy, roster
 from Script.Modules.gameplay_resolution import system_setting_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from Script.System.Pregnancy_System import pregnancy_constant
 from Script.UI.Moudle import draw
@@ -34,7 +34,7 @@ from Script.Config import game_config, normal_config
 from Script.Modules.domains import activity, chara_life, chara_profile
 from Script.Modules.domains import pregnancy, roster, playthrough
 from Script.Modules.gameplay_resolution import system_setting_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from Script.Kernel import core
 core.reset_state(kernel_state.decode(given["state"], True))

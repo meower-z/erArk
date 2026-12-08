@@ -31,7 +31,7 @@ from Script.Modules.domains import (
     player_pending,
     playthrough,
 )
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import draw

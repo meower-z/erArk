@@ -84,9 +84,7 @@ class InstructColumnsHideTest(SlowTestCase):
 
         core = importlib.import_module("Script.Kernel.core")
         needs = importlib.import_module("Script.Modules.domains.needs")
-        working = importlib.import_module(
-            "Script.Modules.gameplay_resolution.working"
-        )
+        working = importlib.import_module("plugins.working_buffer")
         self.enterContext(working.based_on(core.state()))
         needs.set(0, tired=TIRED_POINT)
         listed = self.listed_columns()

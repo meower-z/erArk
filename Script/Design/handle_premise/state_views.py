@@ -22,7 +22,8 @@ from Script.Modules.domains import (
     scene_state,
     wardrobe,
 )
-from Script.Modules.gameplay_resolution import view_cache, working
+from Script.Modules.gameplay_resolution import view_cache
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution.view_cache import (
     cached_query as _cached_query,
     clear_cache as clear_cache,

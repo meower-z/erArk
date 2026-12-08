@@ -15,7 +15,7 @@ from Script.Core import game_type
 from Script.Design import character_behavior, event, settle_behavior
 from Script.Kernel import core
 from Script.Modules.domains import activity, identity
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from tests import kernel_data
 from tests.chara_activity import aim, place, stand
@@ -59,7 +59,8 @@ from Script.Core import game_type
 from Script.Design import event
 from Script.Kernel import core
 from Script.Modules.domains import activity, identity
-from Script.Modules.gameplay_resolution import narrative_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks
+from plugins import working_buffer as working
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place, stand
 from tests.world import DEFAULT_SCENE, start_time

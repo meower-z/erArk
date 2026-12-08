@@ -15,7 +15,8 @@ from Script.Kernel import core
 from Script.Modules.domains import chara_life, history, library, location
 from Script.Modules.domains import modes, warehouse
 from Script.Modules.gameplay_resolution import library_service
-from Script.Modules.gameplay_resolution import navigation_service, working
+from Script.Modules.gameplay_resolution import navigation_service
+from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -30,7 +31,7 @@ from Script.Modules.domains import chara_life, history, identity, library
 from Script.Modules.domains import location, warehouse
 from Script.Modules.gameplay_resolution import library_service as lib
 from Script.Modules.gameplay_resolution import navigation_service as nav
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 core.reset_state(core.GameState(kernel_state.first_clock(), {}, {}))
 with working.based_on(core.state()):

@@ -16,7 +16,8 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, diplomacy, dirty, flags, h_state
 from Script.Modules.domains import location, needs, prison, relations, roster
 from Script.Modules.domains import status
-from Script.Modules.gameplay_resolution import navigation_service, working
+from Script.Modules.gameplay_resolution import navigation_service
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import prison_service
 from Script.Modules.gameplay_resolution import roster_lifecycle_service as svc
 from Script.System.Field_Commission_System import field_commission_function

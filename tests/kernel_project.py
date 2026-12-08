@@ -51,7 +51,7 @@ def auto_commit_outside_step(keys: Collection[str]) -> None:
     Keyword arguments:
     keys -- 允许在一步之外自动套用的键集合
     """
-    from Script.Modules.gameplay_resolution import working
+    from plugins import working_buffer as working
     from tests import kernel_data
 
     allowed = frozenset(keys)

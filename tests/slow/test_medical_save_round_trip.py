@@ -51,7 +51,7 @@ class MedicalSaveRoundTripTest(SlowTestCase):
 
         constant = game("Script.Core.constant")
         save_handle = game("Script.Core.save_handle")
-        working = game("Script.Modules.gameplay_resolution.working")
+        working = game("plugins.working_buffer")
         medical = game("Script.Modules.domains.medical")
         medical_patient = game("Script.Modules.domains.medical_patient")
         medical_service = game("Script.System.Medical_System.medical_service")

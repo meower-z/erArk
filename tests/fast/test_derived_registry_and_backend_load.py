@@ -2,9 +2,9 @@
 共享派生登记表、Reset 重建步骤与无界面后端加载顺序测试
 ====================================================
 - 无界面子进程拦截全部 UI 与 Tk 模块后导入 backend_load_order 并 core.load(BACKEND_LOAD_ORDER)，
-  验证零界面导入、scene.by_room 已随领域导入自动登记，且经 working.register_derived 登记的派生键
+  验证零界面导入、scene.by_room 已随领域导入自动登记，且经 derived_registry.register_derived 登记的派生键
   在无界面编解码往返中正常跳过、剥离并重建。
-- working 与 save_load.kernel_state 共用同一份派生状态登记表；working 的待提交写入与
+- derived_registry 与 save_load.kernel_state 共用同一份派生状态登记表；working_buffer 的待提交写入与
   名册暂存查询返回只读快照，不跨键或跨缓冲区泄漏。
 - save_load.reset 在 reconcile_roster_data 之后、settle_player_target 之前执行
   rebuild_derived，使派生重建总能读到已对齐的离场与名册数据。
@@ -25,9 +25,9 @@ from Script.Modules.gameplay_resolution import (
     actions,
     derived_registry,
     new_round_inherit_service,
-    working,
 )
 from Script.Modules.save_load import kernel_state, reset
+from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import Toy
 from tests.ui_free_subprocess import run_ui_free
@@ -36,12 +36,13 @@ HEADLESS_BACKEND_LOAD = """
 from Script.Kernel import core
 from Script.Modules import backend_load_order
 from Script.Modules.domains import roster, scene_state
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import derived_registry
 from Script.Modules.save_load import kernel_state, reset
 
 core.load(backend_load_order.BACKEND_LOAD_ORDER)
 payload["scene_by_room_registered"] = (
-    working.derived_keys() == frozenset({roster.ACTIVE_INDEX, scene_state.BY_ROOM})
+    derived_registry.derived_keys()
+    == frozenset({roster.ACTIVE_INDEX, scene_state.BY_ROOM})
     and frozenset(kernel_state._derived)
     == frozenset({roster.ACTIVE_INDEX, scene_state.BY_ROOM})
 )
@@ -50,7 +51,7 @@ payload["reset_is_last"] = backend_load_order.BACKEND_LOAD_ORDER[-1] is reset
 def rebuild_summary(game: core.GameState) -> core.GameState:
     return core.with_index(game, "plugin.summary", len(game.characters))
 
-working.register_derived("plugin.summary", rebuild_summary)
+derived_registry.register_derived("plugin.summary", rebuild_summary)
 char = core.Character(
     core.Action("0", core.idle.name, None, 10, 1), core.EMPTY_DATA
 )
@@ -120,12 +121,13 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
             return core.with_index(game, "p.b", game.index.get("p.a"))
 
         with mock.patch.dict(derived_registry._derived, {}, clear=True):
-            self.assertEqual(working.derived_keys(), frozenset())
-            working.register_derived("p.drop")
-            working.register_derived("p.a", build_a)
+            self.assertEqual(derived_registry.derived_keys(), frozenset())
+            derived_registry.register_derived("p.drop")
+            derived_registry.register_derived("p.a", build_a)
             kernel_state.register_derived("p.b", build_b)
             self.assertEqual(
-                working.derived_keys(), frozenset({"p.drop", "p.a", "p.b"})
+                derived_registry.derived_keys(),
+                frozenset({"p.drop", "p.a", "p.b"}),
             )
             self.assertIs(kernel_state._derived, derived_registry._derived)
 
@@ -243,7 +245,7 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
         self.enterContext(
             mock.patch.dict(derived_registry._derived, {}, clear=True)
         )
-        working.register_derived("demo.derived", rebuild_demo)
+        derived_registry.register_derived("demo.derived", rebuild_demo)
         for mod, attr, fn in (
             (save_handle, "install_save", lambda *_a: None),
             (save_handle, "exact_stats", lambda *_a: None),

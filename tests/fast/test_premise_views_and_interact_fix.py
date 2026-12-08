@@ -27,7 +27,7 @@ from Script.Modules.domains import (
     roster,
     scene_state,
 )
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.System.Education_System import education_constant, schedule_handle
 from tests import chara_abilities as ca
 from tests import kernel_data

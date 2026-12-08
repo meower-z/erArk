@@ -54,8 +54,8 @@ BACKEND_UI_FREE_FILES = (
 """ 禁止导入界面与输入输出模块的单个后端文件 """
 KERNEL_STATE_PATH = "Script/Modules/save_load/kernel_state.py"
 """ 禁止导入 working 的存档内核编解码模块路径 """
-WORKING_MODULE = "Script.Modules.gameplay_resolution.working"
-""" 禁止 save_load.kernel_state 导入的工作集模块全名 """
+WORKING_MODULE = "plugins.working_buffer"
+""" 禁止 save_load.kernel_state 导入的工作缓冲区插件模块全名 """
 SAVE_LOAD_DIR = "Script/Modules/save_load"
 """ 禁止导入 plugins.game_state_invariant_check 的存档复位与读档目录 """
 SAVE_HANDLE_PATH = "Script/Core/save_handle.py"
@@ -237,13 +237,13 @@ class BackendUiBoundaryGuardTest(StaticTestCase):
         )
 
     def test_save_load_kernel_state_does_not_import_working(self) -> None:
-        """断言 save_load.kernel_state 不导入 working，且绝对与相对导入均能被检出"""
+        """断言 save_load.kernel_state 不导入 plugins.working_buffer，同时放行 derived_registry"""
         self.assertEqual(kernel_state_working_imports(), [])
         planted = (
             b"from Script.Modules.gameplay_resolution import derived_registry\n"
-            b"from Script.Modules.gameplay_resolution import working\n"
-            b"from ..gameplay_resolution.working import normalize_value\n"
-            b"import Script.Modules.gameplay_resolution.working\n"
+            b"from plugins import working_buffer\n"
+            b"from plugins.working_buffer import snapshot\n"
+            b"import plugins.working_buffer\n"
         )
         with sources.planted({KERNEL_STATE_PATH: planted}):
             self.assertEqual(
@@ -251,7 +251,7 @@ class BackendUiBoundaryGuardTest(StaticTestCase):
                 [
                     (2, WORKING_MODULE),
                     (3, WORKING_MODULE),
-                    (3, f"{WORKING_MODULE}.normalize_value"),
+                    (3, f"{WORKING_MODULE}.snapshot"),
                     (4, WORKING_MODULE),
                 ],
             )

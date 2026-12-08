@@ -23,7 +23,7 @@ from Script.Core import input_cache, save_handle
 from Script.Design import handle_premise
 from Script.Kernel import core
 from Script.Modules.domains import country, history
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import index, kernel_state
 from Script.Modules.tk_ui import orders
 from Script.Protocol import ScriptedUiPort, script

@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "base.location"
 """ 罗德岛所在位置在全局数据里的键 """

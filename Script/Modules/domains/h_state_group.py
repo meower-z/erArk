@@ -10,7 +10,7 @@ from typing import Any, cast
 
 from Script.Core import game_type
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 
 def _valid_tpl(tpl: Any) -> bool:

@@ -13,7 +13,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, identity, location
 from Script.Modules.domains import recruit, relations, work
 from Script.Modules.gameplay_resolution import recruit_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
@@ -28,7 +28,8 @@ from Script.Core import get_text
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, identity
 from Script.Modules.domains import recruit, roster, work
-from Script.Modules.gameplay_resolution import recruit_service as svc, working
+from Script.Modules.gameplay_resolution import recruit_service as svc
+from plugins import working_buffer as working
 core.reset_state(core.GameState(0, MappingProxyType({}), MappingProxyType({})))
 out = {}
 with working.based_on(core.state()):

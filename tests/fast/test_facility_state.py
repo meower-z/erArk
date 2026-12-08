@@ -15,7 +15,7 @@ from Script.Config import game_config
 from Script.Design import basement
 from Script.Kernel import core
 from Script.Modules.domains import facility, official
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import upgrade
 from Script.System.Official_Event_System import ri_value
 from plugins.game_state_invariant_check.check_registry import get_all_checks

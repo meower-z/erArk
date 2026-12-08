@@ -15,7 +15,7 @@ from Script.Core import flow_handle, get_text
 from Script.Design import character
 from Script.Kernel import core
 from Script.Modules.domains import chara_profile, identity, inventory, roster
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import character_setting, input_name_panel
 from Script.UI.Panel import see_item_info_panel

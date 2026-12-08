@@ -11,7 +11,7 @@ from typing import Any, cast
 
 from Script.Core.num import Num
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 
 class Table[V: Num](Mapping[int, V]):

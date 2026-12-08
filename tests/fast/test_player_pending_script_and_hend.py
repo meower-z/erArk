@@ -27,8 +27,8 @@ from Script.Modules.gameplay_resolution import (
     instruct_plan_service,
     player_reactions,
     time_hooks,
-    working,
 )
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from Script.Settle import realtime_settle
 from Script.System.Instruct_System import handle_instruct

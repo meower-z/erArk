@@ -22,7 +22,8 @@ from Script.Modules.domains import identity, location, modes, relations, roster
 from Script.Modules.domains import wardrobe, warehouse
 from Script.Modules.gameplay_resolution import commission_roster_service as view
 from Script.Modules.gameplay_resolution import field_commission_service as fc
-from Script.Modules.gameplay_resolution import narrative_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks
+from plugins import working_buffer as working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time

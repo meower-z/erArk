@@ -27,7 +27,7 @@ from Script.Modules.domains import (
     roster,
     scene_state,
 )
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, upgrade
 from plugins.game_state_invariant_check import snapshot
 from tests import kernel_data, kernel_project

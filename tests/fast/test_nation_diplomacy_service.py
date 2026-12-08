@@ -15,7 +15,7 @@ from Script.Modules.domains import abilities, activity, chara_life, country
 from Script.Modules.domains import diplomacy, flags, location, relations
 from Script.Modules.domains import roster
 from Script.Modules.gameplay_resolution import nation_diplomacy_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import BLOCKED, run_ui_free
@@ -57,7 +57,8 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, country, diplomacy, facility
 from Script.Modules.domains import flags, identity, relations, roster, wardrobe
 from Script.Modules.gameplay_resolution import nation_diplomacy_service as svc
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import ui_hooks
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 normal_config.system_setting = attr_calculation.get_system_setting_zero()
 ai = []

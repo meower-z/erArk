@@ -12,7 +12,7 @@ from Script.Modules.domains import abilities, achievement, action_info
 from Script.Modules.domains import first_record, flags, hypnosis, physical_exam
 from Script.Modules.gameplay_resolution import physical_exam_report as report
 from Script.Modules.gameplay_resolution import physical_exam_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
@@ -35,7 +35,7 @@ from Script.Modules.domains import abilities, activity, first_record, identity
 from Script.Modules.domains import inventory, physical_exam, roster, warehouse
 from Script.Modules.gameplay_resolution import physical_exam_report as report
 from Script.Modules.gameplay_resolution import physical_exam_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import kernel_data
 from tests.world import DEFAULT_SCENE, start_time
 from Script.Config import game_config

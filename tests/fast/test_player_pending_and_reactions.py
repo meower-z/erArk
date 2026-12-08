@@ -40,8 +40,8 @@ from Script.Modules.gameplay_resolution import (
     player_reactions,
     player_starters,
     start_gate,
-    working,
 )
+from plugins import working_buffer as working
 from Script.Modules.save_load import index, kernel_state, upgrade
 from Script.Settle import default as settle_default, realtime_settle
 from Script.System.Instruct_System import handle_instruct

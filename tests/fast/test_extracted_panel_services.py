@@ -19,7 +19,8 @@ from Script.Modules.gameplay_resolution import dirty_queries
 from Script.Modules.gameplay_resolution import equipment_service
 from Script.Modules.gameplay_resolution import instruct_filter
 from Script.Modules.gameplay_resolution import prison_service
-from Script.Modules.gameplay_resolution import vehicle_service, working
+from Script.Modules.gameplay_resolution import vehicle_service
+from plugins import working_buffer as working
 from Script.Modules.save_load import reset
 from tests import chara_abilities as ca
 from tests.fast.base import FastTestCase

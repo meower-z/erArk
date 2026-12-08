@@ -375,7 +375,7 @@ def init_game_environment(
     # 内核加载各模块：新游戏与读档的 Reset 步骤是 save_load.reset 的钩子，须在第一次换 GameState 之前加载
     from Script.Kernel import core
     from Script.Modules import load_order
-    from Script.Modules.gameplay_resolution import working
+    from plugins import working_buffer as working
     from Script.Modules.save_load import kernel_state
 
     core.load(load_order.LOAD_ORDER)

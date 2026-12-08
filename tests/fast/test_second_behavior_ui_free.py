@@ -37,7 +37,7 @@ from Script.Core import game_type
 from Script.Design import second_behavior as sb, talk
 from Script.Kernel import core
 from Script.Modules.domains import activity, first_record
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 settle_id = game_config.config_behavior_must_settle_cid_list[0]
 show_id = game_config.config_behavior_must_show_cid_list[0]
 def records():

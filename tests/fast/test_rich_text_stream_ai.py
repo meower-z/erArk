@@ -16,11 +16,8 @@ from Script.Core import constant, io_init
 from Script.Design import handle_chat_ai, talk
 from Script.Kernel import core
 from Script.Modules.domains import activity, identity
-from Script.Modules.gameplay_resolution import (
-    narrative_hooks,
-    ui_hooks,
-    working,
-)
+from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import callbacks, narrative_callbacks
 from Script.Protocol import (
     ScriptedUiPort,

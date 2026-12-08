@@ -18,7 +18,7 @@ from Script.Modules.domains import player_collection, warehouse
 from Script.Modules.gameplay_resolution import collection_service
 from Script.Modules.gameplay_resolution import item_shop_service as shop
 from Script.Modules.gameplay_resolution import item_use_service as use
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import reset
 from Script.UI.Panel import collection_panel
 from tests.fast.base import FastTestCase

@@ -24,7 +24,8 @@ from Script.Modules.domains import (
     wardrobe,
     work,
 )
-from Script.Modules.gameplay_resolution import actions, working
+from Script.Modules.gameplay_resolution import actions
+from plugins import working_buffer as working
 from Script.Modules.save_load import reset
 from Script.System.Dormitory_System import common as dormitory_common
 from plugins.game_state_invariant_check.check_registry import get_all_checks

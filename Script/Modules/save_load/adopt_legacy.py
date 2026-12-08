@@ -15,7 +15,7 @@ from Script.Modules.domains import (
     pregnancy,
     work,
 )
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import settings
 
 V0_NEEDS = {

@@ -18,7 +18,8 @@ from Script.Config import game_config
 from Script.Core import constant, flow_handle
 from Script.Kernel import core
 from Script.Modules.domains import flags, identity, tallies, warehouse
-from Script.Modules.gameplay_resolution import aromatherapy_query, working
+from Script.Modules.gameplay_resolution import aromatherapy_query
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import player_pick
 from Script.Protocol import boundary_snapshot as bs
 from Script.UI.Moudle import draw

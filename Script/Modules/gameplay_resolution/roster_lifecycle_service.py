@@ -13,7 +13,7 @@ from Script.Core import constant
 from Script.Design import attr_calculation
 from Script.Modules.domains import activity, dirty, flags, h_state, needs
 from Script.Modules.domains import relations, roster, status
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 
 def clear_assistant(character_id: int) -> None:

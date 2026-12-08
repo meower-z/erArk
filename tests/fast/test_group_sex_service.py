@@ -18,7 +18,8 @@ from Script.Core import constant, game_type, get_text
 from Script.Design import handle_npc_ai_in_h
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, flags, h_state, modes
-from Script.Modules.gameplay_resolution import group_sex_service, working
+from Script.Modules.gameplay_resolution import group_sex_service
+from plugins import working_buffer as working
 from Script.Settle import default as settle_default
 from Script.System.Instruct_System import handle_instruct
 from Script.UI.Panel import group_sex_panel
@@ -368,7 +369,7 @@ from Script.Config import map_config
 from Script.Core import constant
 from Script.Kernel import core
 from Script.Modules.domains import identity, modes, roster
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import group_sex_service as s
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place

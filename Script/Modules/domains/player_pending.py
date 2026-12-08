@@ -12,7 +12,7 @@ from typing import cast
 
 from Script.Core import constant
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 ARTS_HYPNOSIS_CANCEL = "player.arts_hypnosis_cancel"
 """ 玩家理智耗尽待执行的解除催眠槽位键名 """

@@ -1,19 +1,25 @@
 """
-工作集缓冲区的效果组装、打断去重与选择重放
-==========================================
-将 working._Buffer 里暂存的键值写入、名册进出、离场遗忘与打断请求统一组装为内核效果，
-或编码为随玩家选择行动携带的 JSON 条目，并在行动开始时重放回当前缓冲区。
+工作缓冲区的效果组装、打断去重、离场对齐与选择重放
+==================================================
+将缓冲区内暂存的键值写入、名册进出、离场遗忘与打断请求统一组装为内核效果，
+编码/重放选择携带条目，并在 Reset 时按身份判定回调对齐离场表。
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from types import MappingProxyType
 from typing import Any, Protocol, cast
 
-from Script.Kernel import core
-from Script.Modules.gameplay_resolution.working_values import (
+from Script.Kernel import core, state as kernel_state
+from plugins.working_buffer._values import (
     carried_roster_ops,
+    ensure_empty_offstage,
+    offstage_map,
     same_fast,
     settle_offstage,
 )
+
+EMPTY_PENDING_VALUES: Mapping[str | None, core.JSON] = MappingProxyType({})
+EMPTY_PENDING_ROSTER: Mapping[str, bool] = MappingProxyType({})
 
 
 def stored_offstage(
@@ -25,6 +31,41 @@ def stored_offstage(
         return None
     entry = offstage.get(who)
     return None if entry is None else entry.get(key)
+
+
+def stored_value(
+    game: core.GameState, offstage_key: str, who: str | None, key: str
+) -> core.JSON:
+    """直接从 GameState 读取全局、在编角色或离场角色的原始存值"""
+    if who is None:
+        return game.data.get(key)
+    char = game.characters.get(who)
+    if char is not None:
+        return char.data.get(key)
+    return stored_offstage(game, offstage_key, who, key)
+
+
+def pending_values_view(
+    revisions: Mapping[str, int],
+    pending: Mapping[tuple[str | None, str], "PendingEntry"],
+    key: str,
+) -> Mapping[str | None, core.JSON]:
+    """构建指定键的只读待提交写入快照"""
+    if key not in revisions or not pending:
+        return EMPTY_PENDING_VALUES
+    out = {
+        who: hit.value
+        for (who, pending_key), hit in pending.items()
+        if pending_key == key and hit.written
+    }
+    return MappingProxyType(out) if out else EMPTY_PENDING_VALUES
+
+
+def pending_roster_view(ops: Mapping[str, bool]) -> Mapping[str, bool]:
+    """构建暂存角色进出名册的只读快照"""
+    if not ops:
+        return EMPTY_PENDING_ROSTER
+    return MappingProxyType({who: on for who, on in ops.items()})
 
 
 def entry_changed(
@@ -244,8 +285,8 @@ def build_effects(
     interrupts: Mapping[str, None],
     acting: str | None,
     lookup_key: Callable[[str], KeySpec],
-    read_identity: Callable[[], core.JSON],
-    check_eligible: Callable[[int], object],
+    read_identity: Callable[[], core.JSON] | None,
+    check_eligible: Callable[[str], object] | None,
 ) -> core.Effects:
     """
     把缓冲区里的暂存写入、角色进出、离场遗忘与打断请求合并到 given 上，返回最终效果元组
@@ -259,8 +300,8 @@ def build_effects(
     interrupts -- 按排入顺序去重后的待打断角色键映射
     acting -- 本步正在开始行动的角色键
     lookup_key -- 按键名查询已登记键规格的回调
-    read_identity -- 读取当前身份表的回调
-    check_eligible -- 校验正整数干员资格的回调
+    read_identity -- 读取当前身份表的回调；为 None 时默认保留离场数据
+    check_eligible -- 校验待加入角色键资格的回调；为 None 时跳过校验
     Return arguments:
     core.Effects -- 合并后的完整效果元组
     """
@@ -380,3 +421,37 @@ def replay_carried(
         buffer.put(who, key, entry["new"])
     for who in interrupts:
         buffer.interrupt(str(who))
+
+
+def reconcile_offstage(
+    game: core.GameState,
+    offstage_key: str,
+    has_identity: Callable[[str, core.GameState], bool] | None = None,
+) -> core.GameState:
+    """
+    Reset 用：把离场表里已在编的角色数据搬入角色数据，并按身份回调保留或丢弃其余离场项；
+    未登记身份回调时默认保留全部未在编离场项
+    Keyword arguments:
+    game -- 待对齐的 GameState
+    offstage_key -- 离场表在全局数据中的键名
+    has_identity -- 判断离场角色是否仍具身份的回调，缺省为 None
+    Return arguments:
+    core.GameState -- 对齐后的 GameState
+    """
+    stored = core.value(game, None, offstage_key)
+    raw = offstage_map(stored)
+    if not raw:
+        return ensure_empty_offstage(game, offstage_key, stored)
+    batch = core.StateBatch(game)
+    offstage_mut = kernel_state.MapBatch()
+    for who, data in raw.items():
+        if who in game.characters:
+            held = game.characters[who].data
+            if set(held) & set(data):
+                raise RuntimeError(f"{who}'s data is in two places")
+            for key, value in data.items():
+                batch.set_value(who, key, value)
+        elif has_identity is None or has_identity(who, game):
+            offstage_mut[who] = data
+    batch.set_value(None, offstage_key, offstage_mut.finish())
+    return batch.finish()

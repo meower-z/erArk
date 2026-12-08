@@ -9,7 +9,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 _MISSING = object()
 _cached_game: core.GameState | None = None

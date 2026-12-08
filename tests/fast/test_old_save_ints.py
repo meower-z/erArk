@@ -31,7 +31,7 @@ from Script.Modules.domains import (
     pregnancy,
     status,
 )
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import upgrade
 from Script.Settle import realtime_settle
 from tests import kernel_data

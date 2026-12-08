@@ -14,7 +14,7 @@ from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import hypnosis
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Settle import default as settle_default
 from Script.Modules.gameplay_resolution import hypnosis_service
 from tests.chara_activity import aim

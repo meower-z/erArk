@@ -16,7 +16,7 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, flags, h_state
 from Script.Modules.domains import modes
 from Script.Modules.gameplay_resolution import group_sex_editor_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.System.Education_System import education_constant
 from tests import kernel_data
 from tests.fast.base import FastTestCase

@@ -41,8 +41,8 @@ from Script.Modules.gameplay_resolution import (
     narrative_hooks,
     starts,
     training_prep,
-    working,
 )
+from plugins import working_buffer as working
 from Script.System.Cooking_System import cooking
 from Script.System.Sex_System import drunk_sex_common
 from Script.Modules.domains import kitchen, needs, warehouse

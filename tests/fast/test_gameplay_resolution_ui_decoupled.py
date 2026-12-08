@@ -16,7 +16,7 @@ from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import achievement
 from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
 from Script.Protocol.narrative_payloads import StoryPayload, Text

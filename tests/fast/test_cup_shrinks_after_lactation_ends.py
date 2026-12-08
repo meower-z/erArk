@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING
 from Script.Design import handle_talent
 from Script.Kernel import core
 from Script.Modules.domains import needs, pregnancy
-from Script.Modules.gameplay_resolution import drug_service, working
+from Script.Modules.gameplay_resolution import drug_service
+from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 from tests import chara_abilities as ca, kernel_data
 

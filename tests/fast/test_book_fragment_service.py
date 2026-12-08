@@ -17,7 +17,8 @@ from Script.Core import constant
 from Script.Design import talk
 from Script.Kernel import core
 from Script.Modules.domains import activity
-from Script.Modules.gameplay_resolution import library_service, working
+from Script.Modules.gameplay_resolution import library_service
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import RichText, StoryPayload, Text
 from Script.UI import Panel
 from tests.fast.base import FastTestCase

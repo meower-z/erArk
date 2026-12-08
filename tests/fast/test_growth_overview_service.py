@@ -15,7 +15,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, growth, official, pregnancy
 from Script.Modules.domains import relations
 from Script.Modules.gameplay_resolution import growth_overview_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import student_select
 from Script.System.Education_System import education_constant as ec
 from Script.UI.Panel import growth_panel

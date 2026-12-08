@@ -29,11 +29,8 @@ from Script.Modules.domains import (
     roster,
     scene_state,
 )
-from Script.Modules.gameplay_resolution import (
-    actions,
-    edits,
-    working,
-)
+from Script.Modules.gameplay_resolution import actions, edits
+from plugins import working_buffer as working
 from Script.Modules.save_load import index, upgrade
 from Script.Modules.tk_ui import player_pick
 from tests import chara_projection, kernel_data, legacy_save, npc_templates

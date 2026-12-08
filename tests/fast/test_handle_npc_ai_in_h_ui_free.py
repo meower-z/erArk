@@ -24,7 +24,7 @@ from Script.Design import attr_calculation, handle_npc_ai_in_h, virgin_break_gat
 from Script.Kernel import core
 from Script.Modules.domains import activity, dirty, flags, h_state, identity
 from Script.Modules.domains import inventory, npc_constraints
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place
 from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time

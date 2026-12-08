@@ -13,7 +13,8 @@ from Script.Config import game_config
 from Script.Core import flow_handle
 from Script.Kernel import core
 from Script.Modules.domains import action_info, chara_profile, flags, roster
-from Script.Modules.gameplay_resolution import assistant_service, working
+from Script.Modules.gameplay_resolution import assistant_service
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import follow_service
 from Script.UI.Panel import assistant_panel
 from tests import chara_abilities as ca
@@ -37,7 +38,7 @@ from Script.Modules.domains import action_info, chara_profile, flags, identity
 from Script.Modules.domains import relations, roster
 from Script.Design import attr_calculation
 from Script.Modules.gameplay_resolution import assistant_service, follow_service
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import chara_abilities, chara_data
 from tests.chara_activity import aim
 with working.based_on(core.state()):

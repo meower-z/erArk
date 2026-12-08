@@ -15,7 +15,7 @@ from typing import Any, Literal, cast, overload
 
 from Script.Core import game_type
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "growth.child"
 """ 角色生长养成数据在角色数据里的键 """

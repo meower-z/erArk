@@ -16,7 +16,7 @@ from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import first_record
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 

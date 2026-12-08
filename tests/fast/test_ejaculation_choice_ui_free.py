@@ -12,7 +12,7 @@ from Script.Config import map_config, normal_config
 from Script.Kernel import core
 from Script.Modules.domains import h_state, identity
 from Script.Modules.gameplay_resolution import ejaculation_service as service
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place
 from tests.world import DEFAULT_SCENE, start_time
