@@ -16,7 +16,7 @@ from unittest import mock
 from immutables import Map
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests.fast.kernel_toys import KernelTestCase, Toy, flag
 from tests.fast.test_working import game
 

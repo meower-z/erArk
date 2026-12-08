@@ -17,7 +17,7 @@ from Script.Modules.domains import player_collection
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import canteen_service
 from Script.Modules.gameplay_resolution import collection_service
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
 from Script.Protocol.narrative_payloads import StoryPayload, Text

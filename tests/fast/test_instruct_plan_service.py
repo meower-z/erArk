@@ -28,8 +28,8 @@ from Script.Modules.gameplay_resolution import (
     npc_reactions,
     player_reactions,
     start_gate,
-    working,
 )
+from plugins import working_buffer as working
 from Script.System.Instruct_System import handle_instruct
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT

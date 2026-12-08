@@ -17,7 +17,8 @@ from Script.Core import constant, game_type, get_text, io_init
 from Script.Design import map_handle, talk, talk_notice
 from Script.Kernel import core
 from Script.Modules.domains import activity, facility, identity, scene_state
-from Script.Modules.gameplay_resolution import narrative_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import narrative_callbacks
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option

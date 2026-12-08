@@ -16,7 +16,7 @@ from typing import Any, cast
 
 from Script.Kernel import core
 from Script.Modules.domains import medical_patient
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import migrate_medical
 from Script.System.Medical_System import medical_constant as mc
 

@@ -20,7 +20,8 @@ from Script.Modules.domains import abilities, action_info, activity, chara_life
 from Script.Modules.domains import entertainment, facility, flags, hypnosis
 from Script.Modules.domains import needs, npc_constraints, roster, identity
 from Script.Modules.domains import scene_state
-from Script.Modules.gameplay_resolution import view_cache, working
+from Script.Modules.gameplay_resolution import view_cache
+from plugins import working_buffer as working
 
 game_path = game_path_config.game_path
 _: FunctionType = get_text._

@@ -17,7 +17,7 @@ from Script.Modules.domains import identity, modes, player_collection, status
 from Script.Modules.domains import visitor
 from Script.Modules.gameplay_resolution import character_info_service as svc
 from Script.Modules.gameplay_resolution import player_ability_service as pas
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
 
@@ -37,7 +37,7 @@ from Script.Modules.domains import identity, player_collection, relations
 from Script.Modules.domains import roster, status, visitor, wardrobe
 from Script.Modules.gameplay_resolution import character_info_service as svc
 from Script.Modules.gameplay_resolution import player_ability_service as pas
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 core.reset_state(core.GameState(kernel_state.first_clock(), {}, {}))
 with working.based_on(core.state()):

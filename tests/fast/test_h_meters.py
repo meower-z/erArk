@@ -14,7 +14,7 @@ from fractions import Fraction
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import h_meters
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import upgrade
 from tests.fast.base import FastTestCase
 from Script.Modules.save_load.legacy_pickle import LegacyObject

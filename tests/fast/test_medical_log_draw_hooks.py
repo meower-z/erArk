@@ -13,7 +13,7 @@ from unittest import mock
 from Script.Config import normal_config
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import achievement_service
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import SummaryPayload, Text
 from Script.System.Medical_System import log_system, medical_service
 from Script.UI.Moudle import draw

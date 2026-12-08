@@ -34,7 +34,7 @@ SLOT_RANK: Mapping[PluginSlot, int] = MappingProxyType(
 """ 插槽由内到外的排序权重 """
 
 _RESET_MODULE = "Script.Modules.save_load.reset"
-_WORKING_MODULE = "Script.Modules.gameplay_resolution.working"
+_WORKING_MODULE = "plugins.working_buffer"
 _TK_UI_PREFIX = "Script.Modules.tk_ui."
 
 

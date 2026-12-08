@@ -17,7 +17,7 @@ from Script.Config import game_config
 from Script.Core import game_type
 from Script.Kernel import core
 from Script.Modules.domains import h_state_codec, h_state_group
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "h.state"
 """ H 状态在角色数据里的键 """

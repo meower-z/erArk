@@ -19,7 +19,8 @@ from unittest import mock
 from immutables import Map
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.gameplay_resolution import working, working_values
+from plugins import working_buffer as working
+from plugins.working_buffer import _values as working_values
 from tests.fast.kernel_toys import KernelTestCase, game
 
 

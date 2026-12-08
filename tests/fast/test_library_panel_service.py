@@ -11,7 +11,7 @@ from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.domains import chara_life, entertainment, library
 from Script.Modules.gameplay_resolution import library_panel_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import manage_library
 from tests.fast.base import FastTestCase
@@ -22,7 +22,7 @@ from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.domains import chara_life, entertainment, identity, library
 from Script.Modules.gameplay_resolution import library_panel_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 book = next(iter(game_config.config_book_type_data[11]))
 with working.based_on(core.state()):
     identity.put(identity.Identity(1, name="A"))

@@ -13,7 +13,7 @@
 
 from Script.Design import basement
 from Script.Modules.domains import chara_life, work
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import upgrade
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from plugins.game_state_invariant_check.check_registry import get_all_checks

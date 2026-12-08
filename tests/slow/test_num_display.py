@@ -69,9 +69,7 @@ class NumDisplayTest(SlowTestCase):
         )
         ca.talent(self.player)[309] = 1
         core = importlib.import_module("Script.Kernel.core")
-        working = importlib.import_module(
-            "Script.Modules.gameplay_resolution.working"
-        )
+        working = importlib.import_module("plugins.working_buffer")
         self.enterContext(working.based_on(core.state()))
 
     def set_values(self, extra: Fraction) -> None:

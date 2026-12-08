@@ -13,7 +13,7 @@ from Script.Modules.domains import abilities, activity, body_manage, chara_life
 from Script.Modules.domains import hypnosis, identity, inventory, modes
 from Script.Modules.domains import player_collection, work
 from Script.Modules.gameplay_resolution import body_manage_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
@@ -31,7 +31,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, body_manage, chara_life
 from Script.Modules.domains import hypnosis, identity, inventory, modes, roster
 from Script.Modules.gameplay_resolution import body_manage_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 with working.based_on(core.state()):
     for cid, name in ((0, "doctor"), (1, "patient")):
         identity.put(identity.Identity(cid, name=name))

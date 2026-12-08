@@ -6,7 +6,8 @@ StartAction 输入钩子（在开始门之外）在对应私有目标开始时�
 """
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import actions, working
+from Script.Modules.gameplay_resolution import actions
+from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choose, goals
 
 

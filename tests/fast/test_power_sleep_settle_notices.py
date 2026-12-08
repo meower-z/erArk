@@ -15,7 +15,7 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, h_meters, needs, player_ability
 from Script.Modules.domains import power_supply
 from Script.Modules.gameplay_resolution import achievement_service
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import SummaryPayload, Text
 from Script.Settle import power_settle, sleep_settle
 from tests.fast.base import FastTestCase

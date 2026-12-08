@@ -20,7 +20,7 @@ from unittest import mock
 from Script.Core import save_handle
 from Script.Kernel import core
 from Script.Modules.domains import country, dirty, needs, playthrough
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import index, upgrade
 from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
@@ -31,7 +31,7 @@ import json
 import random
 from Script.Kernel import core
 from Script.Modules.domains import roster
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 cids = (1, 9, 17, 25, 33, 41, 49, 57)
 mut = core.EMPTY_CHARACTERS.mutate()

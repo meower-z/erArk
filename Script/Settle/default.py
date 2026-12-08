@@ -3085,7 +3085,7 @@ def handle_interrupt_target_activity(
                 old_date=activity.behavior(target_data.cid).start_time,
             )
             if target_end_time >= activity.behavior(character_id).start_time:
-                from Script.Modules.gameplay_resolution import working
+                from plugins import working_buffer as working
 
                 # 对方的行为在她自己的结束函数（actions.wrap_up）里收尾
                 working.interrupt(target_data.cid)

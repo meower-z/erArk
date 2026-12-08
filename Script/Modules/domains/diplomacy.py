@@ -10,7 +10,7 @@ from typing import Any, TypedDict, cast
 
 from Script.Kernel import core
 from Script.Modules.domains import recruit
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "base.diplomats"
 """ 各势力的外交官与外交方针在全局数据里的键 """

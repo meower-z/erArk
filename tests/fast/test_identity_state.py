@@ -21,7 +21,7 @@ from unittest import mock
 from Script.Core import game_type, save_handle
 from Script.Kernel import core
 from Script.Modules.domains import identity, needs, roster
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import index
 from plugins.game_state_invariant_check import snapshot
 from tests import kernel_data, npc_templates

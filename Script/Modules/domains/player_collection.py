@@ -15,7 +15,7 @@ from Script.Config import game_config
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import npc_template
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "player.collection"
 """ 玩家收藏品在角色数据里的键 """

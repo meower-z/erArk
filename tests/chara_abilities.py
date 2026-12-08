@@ -108,7 +108,7 @@ def auto_commit_outside_step() -> None:
     别的键原样走 working.change
     """
     from Script.Modules.domains import abilities
-    from Script.Modules.gameplay_resolution import working
+    from plugins import working_buffer as working
 
     keys = frozenset(abilities.PICKLED.values())
     raw_change = working.change
@@ -129,7 +129,7 @@ def project(state: dict[str, object]) -> None:
     state -- 快照，原地补上
     """
     from Script.Modules.domains import abilities
-    from Script.Modules.gameplay_resolution import working
+    from plugins import working_buffer as working
     from tests.snapshot import flatten
 
     for cid in identity.table():

@@ -10,7 +10,7 @@ from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "base.fridge"
 """ 冰箱在全局数据里的键 """

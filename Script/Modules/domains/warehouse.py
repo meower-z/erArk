@@ -16,7 +16,7 @@ from Script.Config import game_config
 from Script.Core import get_text
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import facility
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "base.stock"
 """ 资源库存在全局数据里的键 """

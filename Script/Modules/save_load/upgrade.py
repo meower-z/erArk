@@ -15,7 +15,7 @@ from typing import Any, cast
 
 from Script.Core.num import Num
 from Script.Modules.domains import needs, production
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import index
 from Script.Modules.save_load.adopt_legacy import (
     ISLAND_UI_FIELDS,

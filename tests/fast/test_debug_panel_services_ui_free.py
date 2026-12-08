@@ -22,7 +22,8 @@ from Script.Modules.gameplay_resolution import debug_chara_edit as edit_svc
 from Script.Modules.gameplay_resolution import debug_chara_view as view_svc
 from Script.Modules.gameplay_resolution import debug_world_service as world
 from Script.Modules.gameplay_resolution import talk_test_service as talk_test
-from Script.Modules.gameplay_resolution import actions, working
+from Script.Modules.gameplay_resolution import actions
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, settings
 with contextlib.redirect_stdout(io.StringIO()):
     map_config.init_map_data(edges=False)

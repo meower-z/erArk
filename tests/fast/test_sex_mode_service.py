@@ -47,7 +47,7 @@ from Script.Kernel import core
 from Script.Modules.domains import flags, identity, modes
 from Script.Modules.gameplay_resolution import modal_hooks, pick_hooks
 from Script.Modules.gameplay_resolution import narrative_hooks, player_reactions
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import sex_mode_service as service
 from Script.Protocol.modal_prompts import ChoiceResult
 from tests import chara_abilities, chara_data, kernel_data

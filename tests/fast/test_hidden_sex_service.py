@@ -17,7 +17,8 @@ from Script.Core import constant, game_type
 from Script.Kernel import core
 from Script.Modules.domains import activity, flags, h_state
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
-from Script.Modules.gameplay_resolution import hidden_sex_service, working
+from Script.Modules.gameplay_resolution import hidden_sex_service
+from plugins import working_buffer as working
 from Script.Settle import Second_effect
 from Script.UI.Panel import hidden_sex_panel
 from tests import chara_abilities

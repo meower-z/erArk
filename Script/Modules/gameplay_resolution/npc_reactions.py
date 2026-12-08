@@ -15,8 +15,8 @@ from Script.Modules.gameplay_resolution import (
     actions,
     hidden_sex_service,
     intent,
-    working,
 )
+from plugins import working_buffer as working
 
 
 def action_for(

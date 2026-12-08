@@ -20,11 +20,8 @@ from Script.Core import constant
 from Script.Design import talk
 from Script.Kernel import core
 from Script.Modules.domains import activity
-from Script.Modules.gameplay_resolution import (
-    narrative_hooks,
-    ui_hooks,
-    working,
-)
+from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import callbacks
 from Script.Protocol.narrative_payloads import (
     Piece,
@@ -76,7 +73,7 @@ from Script.Design import attr_calculation, map_handle, talk
 from Script.Kernel import core
 from Script.Modules.domains import activity, identity, wardrobe
 from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import Piece, RichText, Text
 ai = normal_config.ai_setting
 ai.ai_chat_translator_setting = 2

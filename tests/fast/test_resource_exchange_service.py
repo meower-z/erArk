@@ -8,7 +8,8 @@ from Script.Kernel import core
 from Script.Modules.domains import chara_life, economy, location, roster
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import resource_exchange_service as svc
-from Script.Modules.gameplay_resolution import trade_service, working
+from Script.Modules.gameplay_resolution import trade_service
+from plugins import working_buffer as working
 from tests import chara_abilities as ca
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
@@ -29,7 +30,7 @@ from Script.Kernel import core
 from Script.Modules.domains import chara_life, economy, identity, roster
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import resource_exchange_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import chara_abilities, kernel_data
 from tests.world import start_time
 kernel_data.reset_clock(start_time(), {})

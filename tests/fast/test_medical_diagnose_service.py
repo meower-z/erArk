@@ -17,7 +17,7 @@ from Script.Modules.gameplay_resolution import (
     medical_diagnose_treatment as cure,
 )
 from Script.Modules.gameplay_resolution import medical_diagnose_view as view
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.System.Medical_System import medical_constant as mc
 from Script.System.Medical_System import medical_player_diagnose_function
 from Script.System.Medical_System import medical_service

@@ -35,7 +35,8 @@ from Script.Design import attr_calculation, map_handle
 from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, flags, identity, modes
 from Script.Modules.domains import relations, roster
-from Script.Modules.gameplay_resolution import assistant_service as svc, working
+from Script.Modules.gameplay_resolution import assistant_service as svc
+from plugins import working_buffer as working
 from Script.Modules.save_load import reset
 from tests import chara_abilities
 from tests.chara_activity import aim

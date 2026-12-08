@@ -17,7 +17,8 @@ from Script.Core import constant, io_init
 from Script.Design import cross_section_image, talk, talk_image
 from Script.Kernel import core
 from Script.Modules.domains import activity, dirty, h_state, pregnancy
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import ui_hooks
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import callbacks
 from Script.Protocol.narrative_payloads import Image, RichText, StoryPayload
 from Script.Protocol.narrative_payloads import Text

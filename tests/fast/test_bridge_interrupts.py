@@ -24,8 +24,8 @@ from Script.Modules.gameplay_resolution import (
     npc_reactions,
     player_reactions,
     time_hooks,
-    working,
 )
+from plugins import working_buffer as working
 from Script.Settle import realtime_settle
 from Script.Modules.load_order import LOAD_ORDER
 from tests.fast.base import FastTestCase

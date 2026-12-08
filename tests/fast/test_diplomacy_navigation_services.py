@@ -24,7 +24,8 @@ from Script.Modules.domains import visitor
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import diplomacy_service
 from Script.Modules.gameplay_resolution import navigation_service
-from Script.Modules.gameplay_resolution import ui_hooks, working
+from Script.Modules.gameplay_resolution import ui_hooks
+from plugins import working_buffer as working
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
 from Script.Protocol.delta_events import DeltaEntry

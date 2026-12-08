@@ -19,7 +19,8 @@ from Script.Design import attr_calculation, clothing, second_behavior
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, dirty, dirty_codec
 from Script.Modules.domains import flags, h_state, status, wardrobe
-from Script.Modules.gameplay_resolution import cloth_see, working
+from Script.Modules.gameplay_resolution import cloth_see
+from plugins import working_buffer as working
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.Settle import orgasm_settle
 from tests import kernel_data

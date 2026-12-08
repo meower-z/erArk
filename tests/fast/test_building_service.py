@@ -13,7 +13,7 @@ from Script.Kernel import core
 from Script.Modules.domains import economy, facility, recruit, tallies
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import building_service as building
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free

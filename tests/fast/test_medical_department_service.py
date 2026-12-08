@@ -18,7 +18,7 @@ from Script.Modules.gameplay_resolution import (
 from Script.Modules.gameplay_resolution import (
     medical_management_service as mgmt,
 )
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.System.Medical_System import medical_constant as mc
 from Script.System.Medical_System import medical_service
 from tests.fast.base import FastTestCase

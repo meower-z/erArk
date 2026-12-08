@@ -29,7 +29,8 @@ from Script.Modules.domains import (
     pregnancy,
     roster,
 )
-from Script.Modules.gameplay_resolution import actions, working
+from Script.Modules.gameplay_resolution import actions
+from plugins import working_buffer as working
 from Script.Modules.save_load import upgrade
 from tests.fast.base import FastTestCase
 from Script.Modules.domains import identity

@@ -307,7 +307,7 @@ from Script.Design import map_handle
 from Script.Kernel import core
 from Script.Modules.domains import activity, bookmarks, chara_life, identity
 from Script.Modules.domains import roster, scene_state
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import world_view_service as svc
 dorm = ["宿舍", "1区"]
 start = dorm + ["101"]

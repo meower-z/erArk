@@ -1,30 +1,20 @@
 """
-gameplay_resolution 的事务型工作集缓冲区适配器
-==============================================
-领域模块用 register 登记键；命令式代码用 get/put/change 与角色进出操作在缓冲区内暂存写入，
-GameState 本身不变。snapshot() 按脏集增量物化暂态快照并经 core.sync_snapshot 同步所有
-@core.on_commit 派生索引；flush/effects 将缓冲区统一折算为内核效果。
-erArk 历史离场资格/对齐与玩家选择草稿栈已拆至 working_legacy。
+事务工作缓冲区插件
+==================
+在纯函数内核与持久化数据结构之上提供工作段内的命令式状态缓冲读写、增量暂态快照与提交效果折算；
+离场资格校验与身份表判定通过通用策略钩子由外部领域按需注册，本身不依赖任何业务模块。
 """
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import cast
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution.derived_registry import (
-    DerivedRebuilder as DerivedRebuilder,
-    derived_keys as derived_keys,
-    rebuild_derived as rebuild_derived,
-    register_derived as register_derived,
-)
-from Script.Modules.gameplay_resolution import (
-    working_effects as _we,
-    working_legacy as _wl,
-    working_snapshot as _ws,
-    working_values as _wv,
+from plugins.working_buffer import (
+    _effects as _we,
+    _snapshot as _ws,
+    _values as _wv,
 )
 
 same = _wv.same
@@ -37,6 +27,35 @@ ROSTER_REVISION = "roster.active"
 
 type Fold = Callable[[core.JSON, str, core.JSON], core.JSON]
 """ 规则的一次操作：(旧值, 操作名, 操作数) -> 新值 """
+type EligibilityGuard = Callable[[int], None]
+""" 校验待加入正整数角色 id 的资格钩子 """
+type IdentityReader = Callable[
+    [Callable[[str | None, str], core.JSON]], core.JSON
+]
+""" 通过缓冲读回调获取当前身份映射的钩子 """
+type IdentityChecker = Callable[[str, core.GameState], bool]
+""" 判断离场角色键在给定状态中是否仍具身份的钩子 """
+
+_eligibility_guard: EligibilityGuard | None = None
+_read_identity: IdentityReader | None = None
+_has_identity: IdentityChecker | None = None
+
+
+def set_eligibility_guard(guard: EligibilityGuard | None) -> None:
+    """登记或清空待加入名册角色的资格校验钩子；为 None 时不做额外校验"""
+    global _eligibility_guard
+    _eligibility_guard = guard
+
+
+def set_identity_hooks(
+    *,
+    read_identity: IdentityReader | None = None,
+    has_identity: IdentityChecker | None = None,
+) -> None:
+    """登记或清空离场数据停放与对齐所需的身份表读写钩子"""
+    global _read_identity, _has_identity
+    _read_identity = read_identity
+    _has_identity = has_identity
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,14 +77,7 @@ def register(
     *,
     direct_commit: bool = False,
 ) -> None:
-    """
-    登记一个键并冻结默认值后存入。给了 fold 时这个键由规则拥有，只能 change。没有 fold 时只能 put
-    Keyword arguments:
-    key -- 键名，登记过的键或 roster.offstage 报 RuntimeError
-    default -- 没有这一项时读到的值
-    fold -- 规则的一次操作：(旧值, 操作名, 操作数) -> 新值
-    direct_commit -- 为 True 时缓冲区直接提交折叠后的不可变值，无 fold 时报 RuntimeError
-    """
+    """登记键并冻结默认值；给 fold 时只能 change，否则只能 put；重复登记或无 fold 开 direct_commit 报 RuntimeError"""
     if key in _keys or key == OFFSTAGE:
         raise RuntimeError(f"{key} is registered twice")
     if direct_commit and fold is None:
@@ -74,15 +86,7 @@ def register(
 
 
 def fold_all(key: str, old: core.JSON, ops: Sequence[core.JSON]) -> core.JSON:
-    """
-    把一串操作依次套到 old 上，每步当前值为 None 时按登记的默认值参与折叠，无变化时保持原值。规则与缓冲区都用它
-    Keyword arguments:
-    key -- 键名，登记时没有 fold 的键报 RuntimeError
-    old -- 当前存的值
-    ops -- (操作名, 操作数) 的序列
-    Return arguments:
-    JSON -- 新值
-    """
+    """把一串 (操作名, 操作数) 依次折叠到 old 上，当前值为 None 时按登记默认值参与折叠，返回新值"""
     spec = _keys[key]
     if spec.fold is None:
         raise RuntimeError(f"{key} has no fold")
@@ -97,25 +101,8 @@ def fold_all(key: str, old: core.JSON, ops: Sequence[core.JSON]) -> core.JSON:
 
 
 def apply_folded(game: core.GameState, change: core.Change) -> core.GameState:
-    """
-    规则套用缓冲区发出的 Change：commit 时校验旧值并直接写入，ops 时回退到 fold_all
-    Keyword arguments:
-    game -- 当前 GameState
-    change -- 缓冲区或外部发出的 Change 效果
-    Return arguments:
-    core.GameState -- 更新后的 GameState
-    """
+    """规则套用缓冲区发出的 Change：commit 校验旧值直写，ops 回退到 fold_all，返回更新后的 GameState"""
     return _wv.apply_folded_change(game, change, fold_all)
-
-
-def _stored(game: core.GameState, who: str | None, key: str) -> core.JSON:
-    """直接从 GameState 读取全局、在编角色或离场角色的原始存值"""
-    if who is None:
-        return game.data.get(key)
-    char = game.characters.get(who)
-    if char is not None:
-        return char.data.get(key)
-    return _we.stored_offstage(game, OFFSTAGE, who, key)
 
 
 @dataclass(slots=True)
@@ -172,7 +159,9 @@ class _Buffer:
             if hit is not None:
                 return hit.value
         base = self.base
-        return _stored(core.read_state() if base is None else base, who, key)
+        return _we.stored_value(
+            core.read_state() if base is None else base, OFFSTAGE, who, key
+        )
 
     def put(self, who: str | None, key: str, new: core.JSON) -> None:
         spec = _keys[key]
@@ -181,7 +170,11 @@ class _Buffer:
         frozen_new = _frozen(new)
         pending = self.pending
         hit = pending.get((who, key)) if pending else None
-        raw = _stored(self.game(), who, key) if hit is None else hit.raw
+        raw = (
+            _we.stored_value(self.game(), OFFSTAGE, who, key)
+            if hit is None
+            else hit.raw
+        )
         base = raw if hit is None else hit.value
         current = spec.default if base is None else base
         if _wv.same_fast(frozen_new, current):
@@ -201,7 +194,11 @@ class _Buffer:
             raise RuntimeError(f"{key} has no fold")
         pending = self.pending
         hit = pending.get((who, key)) if pending else None
-        raw = _stored(self.game(), who, key) if hit is None else hit.raw
+        raw = (
+            _we.stored_value(self.game(), OFFSTAGE, who, key)
+            if hit is None
+            else hit.raw
+        )
         base = raw if hit is None else hit.value
         current = spec.default if base is None else base
         folded = spec.fold(current, op, operand)
@@ -233,14 +230,20 @@ class _Buffer:
         )
 
     def _check_eligible(self, cid: int) -> None:
+        guard = _eligibility_guard
+        if guard is None:
+            return
         pushed = _reading() is not self
         if pushed:
             _stack.append(self)
         try:
-            _wl.require_eligible(cid)
+            guard(cid)
         finally:
             if pushed:
                 _stack.remove(self)
+
+    def _identity_for_buffer(self) -> core.JSON:
+        return None if _read_identity is None else _read_identity(self.read)
 
     def effects(self, given: core.Effects = ()) -> core.Effects:
         return _we.build_effects(
@@ -253,15 +256,13 @@ class _Buffer:
             self.interrupts,
             self.acting,
             lambda key: _keys[key],
-            lambda: _wl.read_identity(self.read),
+            self._identity_for_buffer,
             self._check_eligible,
         )
 
 
 _stack: list[_Buffer] = []
 _step = _Buffer(None)
-_EMPTY_PENDING_VALUES: Mapping[str | None, core.JSON] = MappingProxyType({})
-_EMPTY_PENDING_ROSTER: Mapping[str, bool] = MappingProxyType({})
 
 
 def active() -> bool:
@@ -374,22 +375,12 @@ def pending_interrupts() -> tuple[str, ...]:
 def pending_values(key: str) -> Mapping[str | None, core.JSON]:
     """只读返回当前读取缓冲区内指定键的待提交写入快照（角色键或 None -> 新值）"""
     buffer = _reading()
-    if key not in buffer.revisions or not buffer.pending:
-        return _EMPTY_PENDING_VALUES
-    out = {
-        who: hit.value
-        for (who, pending_key), hit in buffer.pending.items()
-        if pending_key == key and hit.written
-    }
-    return MappingProxyType(out) if out else _EMPTY_PENDING_VALUES
+    return _we.pending_values_view(buffer.revisions, buffer.pending, key)
 
 
 def pending_roster() -> Mapping[str, bool]:
     """只读返回当前读取缓冲区内暂存的角色进出名册快照（True 加入，False 离开）"""
-    ops = _reading().roster_ops
-    if not ops:
-        return _EMPTY_PENDING_ROSTER
-    return MappingProxyType({who: on for who, on in ops.items()})
+    return _we.pending_roster_view(_reading().roster_ops)
 
 
 def forget(cid: int) -> None:
@@ -489,5 +480,5 @@ def drop_on_reset(game: core.GameState) -> core.GameState:
 
 
 def reconcile(game: core.GameState) -> core.GameState:
-    """Reset 步骤用：把 roster.offstage 里在编角色数据搬入角色数据并丢弃无身份角色数据"""
-    return _wl.reconcile_offstage(game, OFFSTAGE)
+    """Reset 步骤用：把 roster.offstage 里在编角色数据搬入角色数据并按身份钩子处理离场项"""
+    return _we.reconcile_offstage(game, OFFSTAGE, _has_identity)

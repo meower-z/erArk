@@ -23,7 +23,8 @@ from Script.Modules.domains.room_set import (
     apply_room_delta as _apply_room_delta,
     sorted_room_set as _sorted_room_set,
 )
-from Script.Modules.gameplay_resolution import working
+from Script.Modules.gameplay_resolution import derived_registry
+from plugins import working_buffer as working
 
 CLOSED = "scene.closed"
 """ 全局键：已关门场景到门锁状态的映射 """
@@ -262,7 +263,7 @@ def rebuild_for_decode(game: core.GameState) -> core.GameState:
     return rebuild_state(game)
 
 
-working.register_derived(BY_ROOM, rebuild_for_decode)
+derived_registry.register_derived(BY_ROOM, rebuild_for_decode)
 
 
 @core.on_commit(

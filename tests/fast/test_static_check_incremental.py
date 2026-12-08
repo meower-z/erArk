@@ -27,7 +27,7 @@ from Script.Modules.domains import (
     roster,
     scene_state,
 )
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from plugins.game_state_invariant_check import (
     CheckReport,
     IncrementalContractEngine,

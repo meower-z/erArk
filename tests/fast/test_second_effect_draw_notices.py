@@ -14,7 +14,8 @@ from Script.Core import game_type, get_text
 from Script.Kernel import core
 from Script.Modules.domains import activity, fridge, h_state, identity, needs
 from Script.Modules.domains import player_collection, status
-from Script.Modules.gameplay_resolution import narrative_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import Second_effect
 from tests.fast.base import FastTestCase

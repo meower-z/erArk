@@ -41,7 +41,7 @@ class TestOldSaveMissingVehicle(SlowTestCase):
         from Script.Config import game_config
         from Script.Core import constant, save_handle
         from Script.Modules.domains import commission
-        from Script.Modules.gameplay_resolution import working
+        from plugins import working_buffer as working
         from tests import kernel_data
 
         vehicle_ids = sorted(game_config.config_vehicle)

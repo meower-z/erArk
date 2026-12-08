@@ -24,7 +24,7 @@ UI_FREE_RUN = """
 from Script.Kernel import core
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import student_select_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 out = payload
 
 

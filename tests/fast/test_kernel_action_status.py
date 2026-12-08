@@ -19,12 +19,8 @@ from Script.Design import character_behavior, game_time
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import activity
-from Script.Modules.gameplay_resolution import (
-    actions,
-    edits,
-    time_hooks,
-    working,
-)
+from Script.Modules.gameplay_resolution import actions, edits, time_hooks
+from plugins import working_buffer as working
 from tests import kernel_data, world
 from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import KernelTestCase, Toy, flag, game

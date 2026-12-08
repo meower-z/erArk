@@ -23,7 +23,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, country, diplomacy, location
 from Script.Modules.domains import medical
 from Script.Modules.gameplay_resolution import diplomacy_service, ui_hooks
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import narrative_callbacks
 from Script.Protocol import (
     BackendEvent,

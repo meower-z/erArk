@@ -13,7 +13,7 @@ from Script.Core import get_text
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import action_info, entertainment, identity
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import realtime_settle
 from Script.System.Education_System import sex_class_handle

@@ -9,7 +9,8 @@ GameState 由缓存投影出来（actions.state_from_cache，同读档、开新�
 
 from Script.Kernel import core
 from Script.Modules.domains import roster
-from Script.Modules.gameplay_resolution import actions, working
+from Script.Modules.gameplay_resolution import actions
+from plugins import working_buffer as working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 

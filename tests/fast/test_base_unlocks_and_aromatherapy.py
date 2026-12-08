@@ -18,7 +18,7 @@ from Script.Modules.domains import chara_life, country, facility
 from Script.Modules.domains import maintenance, production, recruit, roster
 from Script.Modules.domains import tallies, warehouse
 from Script.Modules.gameplay_resolution import actions, debug_world_service
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.UI.Panel import agriculture_production_panel, building_panel
 from Script.UI.Panel import class_schedule_panel, recruit_panel

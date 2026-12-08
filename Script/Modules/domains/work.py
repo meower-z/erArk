@@ -18,7 +18,7 @@ from Script.Kernel import core
 from Script.Modules.domains import chara_life, diplomacy, flags, identity
 from Script.Modules.domains import location
 from Script.Modules.domains import roster as crew
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import reset
 
 WARDEN = "base.warden"

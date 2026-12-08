@@ -88,7 +88,7 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
         """当前存档：新id的体力与气力上限取模板，醉酒为 0，其余各项等于旧角色的"""
         core = game("Script.Kernel.core")
         needs = game("Script.Modules.domains.needs")
-        working = game("Script.Modules.gameplay_resolution.working")
+        working = game("plugins.working_buffer")
         with working.based_on(core.state()):
             needs.set(self.old, **NEEDS)
             self.replace()
@@ -102,7 +102,7 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
         game_type = game("Script.Core.game_type")
         needs = game("Script.Modules.domains.needs")
         upgrade = game("Script.Modules.save_load.upgrade")
-        working = game("Script.Modules.gameplay_resolution.working")
+        working = game("plugins.working_buffer")
         old = self.loaded["character_data"][self.old]
         vars(old)["pregnancy"] = game_type.PREGNANCY()
         for name, stat in upgrade.PICKLED_NEEDS.items():
@@ -120,7 +120,7 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
         """主调控员是旧角色时，角色替换后主调控员是新id"""
         core = game("Script.Kernel.core")
         power = game("Script.Modules.domains.power")
-        working = game("Script.Modules.gameplay_resolution.working")
+        working = game("plugins.working_buffer")
         with working.based_on(core.state()):
             power.set_plant(main_operators=(0, self.old, 0, 0))
             self.replace()
@@ -131,7 +131,7 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
         """监狱长是旧角色时，角色替换后 base.warden 中的监狱长同步更新为新id"""
         core = game("Script.Kernel.core")
         work = game("Script.Modules.domains.work")
-        working = game("Script.Modules.gameplay_resolution.working")
+        working = game("plugins.working_buffer")
         with working.based_on(core.state()):
             work.set_warden(self.old)
             self.replace()
@@ -142,7 +142,7 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
         """旧存档：旧角色对象上的属性抄到新角色对象上"""
         core = game("Script.Kernel.core")
         upgrade = game("Script.Modules.save_load.upgrade")
-        working = game("Script.Modules.gameplay_resolution.working")
+        working = game("plugins.working_buffer")
         old = self.loaded["character_data"][self.old]
         for name, stat in upgrade.V0_NEEDS.items():
             setattr(old, name, NEEDS[stat])

@@ -21,7 +21,7 @@ from Script.Design import attr_calculation, game_time, map_handle
 from Script.Kernel import core
 from Script.Modules.domains import abilities, identity, player_collection
 from Script.Modules.domains import pregnancy, relations, roster, status
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import pregnancy_overview_service as svc
 from Script.Modules.save_load import kernel_state
 from Script.System.Pregnancy_System import egg_handle

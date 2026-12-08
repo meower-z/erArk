@@ -40,8 +40,8 @@ from Script.Modules.gameplay_resolution import (
     panel_starters,
     player_reactions,
     prison_service,
-    working,
 )
+from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choose, goals
 from Script.Modules.save_load import kernel_state
 from Script.StateMachine import default as state_machines

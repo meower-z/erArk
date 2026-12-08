@@ -22,7 +22,8 @@ from Script.Design import clothing, handle_premise
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, inventory, kitchen
 from Script.Modules.domains import player_collection, wardrobe
-from Script.Modules.gameplay_resolution import readonly, working
+from Script.Modules.gameplay_resolution import readonly
+from plugins import working_buffer as working
 from Script.Settle import common_default
 from Script.System.Cooking_System import cooking
 from Script.UI.Moudle import draw

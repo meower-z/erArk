@@ -12,7 +12,7 @@ from typing import Any, TypedDict, cast
 
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.domains import work
 
 KEY = "base.production"

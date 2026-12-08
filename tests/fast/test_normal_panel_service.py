@@ -20,7 +20,7 @@ from Script.Modules.domains import entertainment, fridge, inventory
 from Script.Modules.domains import playthrough, warehouse
 from Script.Modules.gameplay_resolution import instruct_hooks, modal_hooks
 from Script.Modules.gameplay_resolution import normal_panel_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import draw
 from Script.UI.Panel import normal_panel
@@ -52,7 +52,7 @@ from Script.Kernel import core
 from Script.Modules.domains import action_info, activity, entertainment
 from Script.Modules.domains import fridge, identity, inventory, warehouse
 from Script.Modules.gameplay_resolution import normal_panel_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 start = game_time.minutes(datetime.datetime(2020, 5, 3)) + 9 * 60 + 41
 core.reset_state(core.GameState(start, MappingProxyType({}), MappingProxyType({})))
 scene = next(k for k, v in constant.scene_data.items() if v.close_type == 0)

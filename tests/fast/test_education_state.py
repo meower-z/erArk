@@ -16,7 +16,7 @@ from immutables import Map
 from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.domains import education, growth
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.System.Education_System import schedule_template_handle
 from plugins.game_state_invariant_check.check_registry import get_all_checks

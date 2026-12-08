@@ -11,7 +11,7 @@ from Script.Core import get_text
 from Script.Design import clothing, handle_npc_ai_in_h
 from Script.Kernel import core
 from Script.Modules.domains import activity, flags, wardrobe
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase

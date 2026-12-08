@@ -38,7 +38,7 @@ from Script.Core import constant, game_type
 from Script.Modules.domains import body_manage, flags, inventory, kitchen, modes
 from Script.Modules.domains import player_ability, player_collection
 from Script.Modules.domains import status, wardrobe
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import player_pick
 from Script.Modules.save_load import kernel_state
 from Script.System.Cooking_System import cooking

@@ -32,7 +32,7 @@ class NeedsFollowRosterTest(SlowTestCase):
         core = game("Script.Kernel.core")
         needs = game("Script.Modules.domains.needs")
         roster = game("Script.Modules.domains.roster")
-        working = game("Script.Modules.gameplay_resolution.working")
+        working = game("plugins.working_buffer")
         self.cid = min(cid for cid in roster.active() if cid != 0)
         self.wait()
         with working.based_on(core.state()) as buffer:
@@ -53,7 +53,7 @@ class NeedsFollowRosterTest(SlowTestCase):
         core = game("Script.Kernel.core")
         needs = game("Script.Modules.domains.needs")
         roster = game("Script.Modules.domains.roster")
-        working = game("Script.Modules.gameplay_resolution.working")
+        working = game("plugins.working_buffer")
         from tests import kernel_data
 
         who = str(self.cid)
@@ -77,7 +77,7 @@ class NeedsFollowRosterTest(SlowTestCase):
         default = game("Script.Settle.default")
         game_time = game("Script.Design.game_time")
         needs = game("Script.Modules.domains.needs")
-        working = game("Script.Modules.gameplay_resolution.working")
+        working = game("plugins.working_buffer")
         with working.based_on(core.state()):
             needs.set(self.cid, tired=50, urine=60)
             default.handle_chara_on_line(

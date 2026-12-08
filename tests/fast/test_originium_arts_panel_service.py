@@ -14,7 +14,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, modes
 from Script.Modules.gameplay_resolution import originium_arts_panel_service
 from Script.Modules.gameplay_resolution import originium_arts_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.UI.Moudle import draw, view
 from Script.UI.Panel import originium_arts
 from tests import world

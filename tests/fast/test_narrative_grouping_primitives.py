@@ -18,8 +18,8 @@ from Script.Modules.gameplay_resolution import (
     modal_hooks,
     narrative_hooks,
     ui_hooks,
-    working,
 )
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import callbacks, narrative_callbacks
 from Script.Protocol import (
     BackendEvent,

@@ -23,7 +23,8 @@ from Script.Modules.gameplay_resolution import agriculture_service
 from Script.Modules.gameplay_resolution import assembly_service
 from Script.Modules.gameplay_resolution import daily_base_service
 from Script.Modules.gameplay_resolution import prison_service
-from Script.Modules.gameplay_resolution import trade_service, working
+from Script.Modules.gameplay_resolution import trade_service
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import visitor_service
 from Script.Protocol.narrative_payloads import Text
 from Script.UI.Moudle import draw

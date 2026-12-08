@@ -14,7 +14,7 @@ from Script.Config import character_config, game_config
 from Script.Core import io_init, save_handle
 from Script.Kernel import core
 from Script.Modules.domains import country
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import index
 from Script.Protocol import (
     RenderChunk,
@@ -45,7 +45,8 @@ if payload["error"] is None:
     from Script.Config import character_config, map_config
     from Script.Kernel import core
     from Script.Modules.domains import country
-    from Script.Modules.gameplay_resolution import narrative_hooks, working
+    from Script.Modules.gameplay_resolution import narrative_hooks
+    from plugins import working_buffer as working
     from Script.Modules.save_load import index, settings
     from tests import kernel_data, legacy_save, npc_templates
     from tests.world import start_time

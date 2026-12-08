@@ -20,7 +20,7 @@ from uuid import UUID
 from Script.Core import game_type
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import work
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Config import game_config
 
 INCOME = "base.income_today"

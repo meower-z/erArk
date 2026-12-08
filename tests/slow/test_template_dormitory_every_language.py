@@ -40,7 +40,7 @@ character_config.init_character_tem_data()
 map_config.init_map_data()
 from Script.Kernel import core
 from Script.Modules.domains import chara_life, identity, roster
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.System.Dormitory_System import common
 from Script.Core import constant
 

@@ -152,7 +152,7 @@ def move_character_effect(
     game -- 基准 GameState
     e -- 待处理效果
     pending_updates -- 按角色键返回本缓冲区待提交 (键, 值) 的回调
-    read_identity -- 读取当前身份表（identity.characters）的回调
+    read_identity -- 读取当前身份表的回调
     offstage -- 当前瞬态离场表批量修改器
     parked -- 离场角色待提交写入的瞬态映射
     moved -- 本步已搬动数据的角色键集合

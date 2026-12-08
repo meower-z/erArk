@@ -13,8 +13,8 @@ from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load.legacy_pickle import LegacyObject
+from plugins import working_buffer as working
 
 KEY = "identity.characters"
 """ 角色身份表在全局数据里的键 """
@@ -33,6 +33,10 @@ PICKLED_TYPES: Mapping[str, type] = {
 """ 版本 24 之前的存档里，旧角色对象上身份属性名与期望类型 """
 
 working.register(KEY, {})
+working.set_identity_hooks(
+    read_identity=lambda read_key: read_key(None, KEY),
+    has_identity=lambda who, game: exists(int(who), game),
+)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

@@ -15,7 +15,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, flags, identity
 from Script.Modules.domains import inventory, pregnancy
 from Script.Modules.gameplay_resolution import gift_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.System.Pregnancy_System import egg_handle, pregnancy_constant
 from Script.System.Pregnancy_System import pregnancy_handle
 from Script.UI.Panel import gift_panel
@@ -27,7 +27,8 @@ BACKEND_RUN = """
 from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.domains import abilities, identity, inventory
-from Script.Modules.gameplay_resolution import gift_service, working
+from Script.Modules.gameplay_resolution import gift_service
+from plugins import working_buffer as working
 target = identity.Identity(1, name="甲")
 with working.based_on(core.state()):
     for gift in game_config.config_gift_items.values():

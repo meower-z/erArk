@@ -23,7 +23,8 @@ from Script.Modules.domains import abilities, activity, growth, identity
 from Script.Modules.domains import pregnancy, relations, roster
 from Script.Modules.gameplay_resolution import achievement_service, born_service
 from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
-from Script.Modules.gameplay_resolution import pregnancy_hooks, working
+from Script.Modules.gameplay_resolution import pregnancy_hooks
+from plugins import working_buffer as working
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult
 from Script.Protocol.narrative_payloads import Divider, Piece, StoryPayload

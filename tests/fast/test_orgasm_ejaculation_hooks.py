@@ -16,7 +16,8 @@ from unittest import mock
 from Script.Core import game_type, get_text
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, h_meters, h_state
-from Script.Modules.gameplay_resolution import ejaculation_service, working
+from Script.Modules.gameplay_resolution import ejaculation_service
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import common_default, orgasm_settle
 from Script.UI.Moudle import draw

@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 DAMAGE = "base.facility_damage"
 """ 设施损坏的全局键 """

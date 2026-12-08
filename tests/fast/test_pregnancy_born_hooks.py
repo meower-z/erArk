@@ -20,7 +20,8 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, identity, needs, pregnancy
 from Script.Modules.domains import relations
 from Script.Modules.gameplay_resolution import achievement_service, modal_hooks
-from Script.Modules.gameplay_resolution import pregnancy_hooks, working
+from Script.Modules.gameplay_resolution import pregnancy_hooks
+from plugins import working_buffer as working
 from Script.Protocol.modal_prompts import ChoicePrompt, ChoiceResult
 from Script.System.Pregnancy_System import egg_handle
 from Script.System.Pregnancy_System import pregnancy_constant, pregnancy_handle

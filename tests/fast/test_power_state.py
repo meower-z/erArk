@@ -16,7 +16,7 @@
 
 from Script.Kernel import core
 from Script.Modules.domains import power, power_supply, warehouse
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import reset, upgrade
 from Script.System.Official_Event_System import ri_value
 from plugins.game_state_invariant_check.check_registry import get_all_checks

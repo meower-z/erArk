@@ -18,7 +18,7 @@ from collections.abc import (
 from typing import Any, cast
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 ABILITY = "abilities.ability"
 """ 能力表的键名 """

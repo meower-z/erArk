@@ -11,7 +11,7 @@ from types import FunctionType
 from Script.Core import get_text
 from Script.Design import handle_premise
 from Script.Modules.domains import activity, flags, identity, modes, roster
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 _: FunctionType = get_text._
 """ 翻译函数。 """

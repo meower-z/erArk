@@ -33,7 +33,7 @@ class WorldMiscSaveRoundTripTest(SlowTestCase):
         constant = game("Script.Core.constant")
         core = game("Script.Kernel.core")
         save_handle = game("Script.Core.save_handle")
-        working = game("Script.Modules.gameplay_resolution.working")
+        working = game("plugins.working_buffer")
         playthrough = game("Script.Modules.domains.playthrough")
         country = game("Script.Modules.domains.country")
         modes = game("Script.Modules.domains.modes")

@@ -16,9 +16,9 @@ from typing import Any, cast
 
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working_values
 from Script.Modules.save_load import migrate_medical
 from Script.System.Medical_System import medical_constant as mc
+from plugins import working_buffer
 
 _MISSING = object()
 
@@ -68,14 +68,14 @@ def plain(value: object) -> core.JSON:
 
 def same(a: object, b: object) -> bool:
     """
-    两个 JSON 值相同：直接复用 working_values.same 的 JSON 无序映射与类型一致比较
+    两个 JSON 值相同：直接复用 working_buffer.same 的 JSON 无序映射与类型一致比较
     Keyword arguments:
     a -- 值
     b -- 值
     Return arguments:
     bool -- 相同时为 True
     """
-    return working_values.same(a, b)
+    return working_buffer.same(a, b)
 
 
 def _int_keys(value: core.JSON) -> dict[int, Any]:

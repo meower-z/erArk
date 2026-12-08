@@ -26,7 +26,8 @@ from Script.Design import character_handle, game_time
 from Script.Kernel import core
 from Script.Modules.domains import action_info, activity, flags, player_ability
 from Script.Modules.domains import player_collection
-from Script.Modules.gameplay_resolution import events, starts, working
+from Script.Modules.gameplay_resolution import events, starts
+from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choice
 from Script.Modules.save_load import kernel_state
 from tests import kernel_data

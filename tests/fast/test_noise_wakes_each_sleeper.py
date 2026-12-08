@@ -12,7 +12,8 @@ from unittest import mock
 from Script.Design import handle_npc_ai_in_h
 from Script.Kernel import core
 from Script.Modules.domains import needs
-from Script.Modules.gameplay_resolution import time_hooks, working
+from Script.Modules.gameplay_resolution import time_hooks
+from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 from tests import kernel_data
 

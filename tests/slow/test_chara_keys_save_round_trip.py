@@ -55,7 +55,7 @@ class CharaKeysSaveRoundTripTest(SlowTestCase):
 
         constant = game("Script.Core.constant")
         save_handle = game("Script.Core.save_handle")
-        working = game("Script.Modules.gameplay_resolution.working")
+        working = game("plugins.working_buffer")
         relations = game("Script.Modules.domains.relations")
         chara_life = game("Script.Modules.domains.chara_life")
         chara_profile = game("Script.Modules.domains.chara_profile")

@@ -16,7 +16,8 @@ from Script.Modules.domains import (
     inventory,
     status,
 )
-from Script.Modules.gameplay_resolution import derived_registry, edits, working
+from Script.Modules.gameplay_resolution import derived_registry, edits
+from plugins import working_buffer as working
 from Script.Modules.save_load import index, kernel_state, upgrade
 from tests.fast.base import FastTestCase
 from tests.fast.test_save_load_kernel_state import game

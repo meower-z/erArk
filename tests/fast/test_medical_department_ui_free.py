@@ -15,7 +15,7 @@ from Script.Kernel import core
 from Script.Modules.domains import chara_life, facility, identity, medical, medical_patient, roster
 from Script.Modules.gameplay_resolution import medical_department_service as dept
 from Script.Modules.gameplay_resolution import medical_management_service as mgmt
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.System.Medical_System import medical_constant as mc
 from Script.System.Medical_System import medical_service
 from Script.Modules.save_load import kernel_state

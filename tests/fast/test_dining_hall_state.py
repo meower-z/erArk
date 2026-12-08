@@ -15,7 +15,8 @@ from types import SimpleNamespace
 from Script.Core import game_type
 from Script.Kernel import core
 from Script.Modules.domains import activity, inventory, kitchen, roster
-from Script.Modules.gameplay_resolution import intent, npc_starters, working
+from Script.Modules.gameplay_resolution import intent, npc_starters
+from plugins import working_buffer as working
 from Script.System.Cooking_System import cooking
 from tests.fast.base import FastTestCase
 from Script.Config import game_config

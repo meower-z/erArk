@@ -18,7 +18,7 @@ from Script.Modules.domains import activity, chara_life, dirty
 from Script.Modules.domains import player_collection, wardrobe
 from Script.Modules.gameplay_resolution import edits, ejaculation_service
 from Script.Modules.gameplay_resolution import locker_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Panel import check_locker_panel
 from tests.fast.base import FastTestCase
@@ -50,7 +50,7 @@ from Script.Modules.domains import dirty, h_meters, identity, player_collection
 from Script.Modules.domains import roster, wardrobe, warehouse
 from Script.Modules.gameplay_resolution import edits, narrative_hooks
 from Script.Modules.gameplay_resolution import locker_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 room = ["宿舍", "1区", "101"]
 core.reset_state(core.GameState(0, MappingProxyType({}), MappingProxyType({})))
 with working.based_on(core.state()):

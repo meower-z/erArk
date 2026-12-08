@@ -18,7 +18,7 @@ from Script.Modules.gameplay_resolution import assembly_service
 from Script.Modules.gameplay_resolution import daily_base_service
 from Script.Modules.gameplay_resolution import prison_service, trade_service
 from Script.Modules.gameplay_resolution import visitor_service
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, SummaryPayload
 from Script.Protocol.narrative_payloads import Text
 from Script.Settle import power_settle

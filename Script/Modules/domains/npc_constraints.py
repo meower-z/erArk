@@ -11,7 +11,7 @@ from typing import cast
 
 from Script.Core import constant
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "npc.constraint"
 """ 干员强制玩法约束在角色数据里的键名 """

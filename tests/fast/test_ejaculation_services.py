@@ -26,7 +26,7 @@ from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import ejaculation_service
 from Script.Modules.gameplay_resolution import locker_service
 from Script.Modules.gameplay_resolution import semen_dirty_service
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Settle import default as settle_default
 from Script.Settle import realtime_settle
 from Script.System.Cooking_System import cooking

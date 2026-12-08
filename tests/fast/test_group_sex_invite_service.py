@@ -16,7 +16,7 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, flags, modes, npc_constraints
 from Script.Modules.gameplay_resolution import group_sex_editor_service as svc
 from Script.Modules.gameplay_resolution import group_sex_invite_service as inv
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choice, choose, goals
 from Script.System.Education_System import sex_class_handle
 from tests import kernel_data
@@ -36,7 +36,7 @@ from Script.Modules.domains import chara_life, flags, h_state, identity, modes
 from Script.Modules.domains import relations, roster
 from Script.Modules.gameplay_resolution import group_sex_editor_service as svc
 from Script.Modules.gameplay_resolution import group_sex_invite_service as inv
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choice
 from Script.System.Education_System import education_constant
 from tests import chara_abilities, chara_data, kernel_data

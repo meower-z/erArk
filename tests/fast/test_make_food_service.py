@@ -29,7 +29,7 @@ from Script.Design import map_handle
 from Script.Kernel import core
 from Script.Modules.domains import identity, inventory, modes
 from Script.Modules.gameplay_resolution import make_food_service as service
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time

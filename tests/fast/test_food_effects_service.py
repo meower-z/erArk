@@ -30,7 +30,8 @@ from Script.Config import config_def, game_config
 from Script.Core import game_type
 from Script.Kernel import core
 from Script.Modules.domains import activity
-from Script.Modules.gameplay_resolution import food_effects, working
+from Script.Modules.gameplay_resolution import food_effects
+from plugins import working_buffer as working
 recipe = config_def.Recipes()
 recipe.difficulty, recipe.time = 2, 999
 game_config.config_recipes[7] = recipe

@@ -36,7 +36,8 @@ from Script.Modules.domains import (
 )
 from Script.Modules.domains import relations
 from Script.Modules import load_order
-from Script.Modules.gameplay_resolution import actions, working
+from Script.Modules.gameplay_resolution import actions
+from plugins import working_buffer as working
 from Script.Modules.save_load import reset
 from tests import chara_key_projection, kernel_data
 from tests.fast.base import FastTestCase

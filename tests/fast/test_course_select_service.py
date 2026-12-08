@@ -21,7 +21,7 @@ from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, growth
 from Script.Modules.domains import identity, relations, roster, status, wardrobe
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import course_select_service as svc
 from Script.Modules.save_load import kernel_state
 from Script.System.Education_System import education_constant as E

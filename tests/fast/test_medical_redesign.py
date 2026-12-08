@@ -25,7 +25,7 @@ from Script.Modules.gameplay_resolution import (
     medical_diagnose_treatment as diagnose_tx,
     medical_management_service as mgmt,
 )
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import migrate_medical, upgrade
 from Script.System.Medical_System import (
     log_system,

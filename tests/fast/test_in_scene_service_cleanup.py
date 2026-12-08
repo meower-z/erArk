@@ -22,7 +22,7 @@ from Script.Modules.gameplay_resolution import body_dirty_service as dirty_svc
 from Script.Modules.gameplay_resolution import (
     character_info_service as info_svc,
 )
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 
 NPC = 1

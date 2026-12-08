@@ -11,7 +11,7 @@ from typing import Any, cast
 
 from Script.Core import game_type
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import pickled
 
 KEY = "world.achievement"

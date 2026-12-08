@@ -13,7 +13,7 @@ from Script.Core import flow_handle, get_text
 from Script.Kernel import core
 from Script.Modules.domains import abilities, h_meters, h_state
 from Script.Modules.gameplay_resolution import ejaculation_service, modal_hooks
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import choice_prompts
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult

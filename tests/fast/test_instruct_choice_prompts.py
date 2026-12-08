@@ -26,7 +26,8 @@ from Script.Design import map_handle
 from Script.Kernel import core
 from Script.Modules.domains import action_info, activity, identity
 from Script.Modules.gameplay_resolution import instruct_hooks, modal_hooks
-from Script.Modules.gameplay_resolution import pick_hooks, working
+from Script.Modules.gameplay_resolution import pick_hooks
+from plugins import working_buffer as working
 from Script.Protocol.modal_prompts import ChoiceResult
 map_config.init_map_data(edges=False)
 state = ExitStack()

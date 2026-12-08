@@ -15,7 +15,7 @@ from Script.Modules import load_order
 from Script.Modules.domains import activity, chara_life, flags, modes
 from Script.Modules.domains import relations, roster, visitor, work
 from Script.Modules.gameplay_resolution import actions, assistant_service
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import Divider, StoryPayload, Text
 from tests import chara_abilities as ca
 from tests import kernel_data

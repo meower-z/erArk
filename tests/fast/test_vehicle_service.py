@@ -9,7 +9,7 @@ from Script.Core import get_text
 from Script.Kernel import core
 from Script.Modules.domains import commission, facility, warehouse
 from Script.Modules.gameplay_resolution import vehicle_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
@@ -24,7 +24,7 @@ ISOLATED_RUN = """
 from Script.Kernel import core
 from Script.Modules.domains import commission, facility, warehouse
 from Script.Modules.gameplay_resolution import vehicle_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 with working.based_on(core.state()):
     warehouse.start({1: 200000})
     facility.set_level(14, 3)

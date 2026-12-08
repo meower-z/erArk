@@ -20,7 +20,7 @@ from Script.Core import constant, game_type
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import activity
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, upgrade
 from tests.fast.base import FastTestCase
 

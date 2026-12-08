@@ -16,7 +16,7 @@ from Script.Kernel import core
 from Script.Modules.domains import achievement, commission, inventory
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import achievement_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import achievement_panel, manage_vehicle_panel
 from tests.fast.base import FastTestCase

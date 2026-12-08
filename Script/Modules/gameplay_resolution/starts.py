@@ -24,8 +24,8 @@ from Script.Modules.gameplay_resolution import (
     intent,
     narrative_hooks,
     ui_hooks,
-    working,
 )
+from plugins import working_buffer as working
 
 type Extra = Callable[[int, intent.Intent], None]
 """ 一种行动自己的开始代码：角色id、意图 """

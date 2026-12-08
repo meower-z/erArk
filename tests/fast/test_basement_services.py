@@ -51,7 +51,7 @@ from Script.Modules.domains import recruit, roster, wardrobe, warehouse, work
 from Script.Modules.gameplay_resolution import basement_overview_service as overview
 from Script.Modules.gameplay_resolution import operator_list_service as roster_view
 from Script.Modules.gameplay_resolution import work_assignment_service as assignment
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time

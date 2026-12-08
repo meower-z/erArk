@@ -21,11 +21,8 @@ from Script.Modules.domains import (
     roster,
     scene_state,
 )
-from Script.Modules.gameplay_resolution import (
-    actions,
-    follow_service,
-    working,
-)
+from Script.Modules.gameplay_resolution import actions, follow_service
+from plugins import working_buffer as working
 from Script.Settle import default as settle_default
 from Script.System.Cooking_System import cooking
 from tests.fast.base import FastTestCase

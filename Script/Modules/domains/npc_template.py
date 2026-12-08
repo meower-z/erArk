@@ -16,7 +16,7 @@ from Script.Config import character_config
 from Script.Core import game_type
 from Script.Kernel import core
 from Script.Modules.domains import abilities
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "roster.npc_templates"
 """ 局内生成的角色模板在全局数据里的键 """

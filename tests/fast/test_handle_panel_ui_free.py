@@ -13,7 +13,8 @@ from Script.Core import constant
 from Script.Design import handle_panel
 from Script.Kernel import core
 from Script.Modules.domains import inventory
-from Script.Modules.gameplay_resolution import edits, working
+from Script.Modules.gameplay_resolution import edits
+from plugins import working_buffer as working
 from Script.Modules.tk_ui import player_pick
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free

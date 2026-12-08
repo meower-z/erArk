@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 from Script.Kernel import core
 from Script.Modules.domains import maintenance, physical_exam
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 
 FOREIGN = "\\" if os.sep == "/" else "/"

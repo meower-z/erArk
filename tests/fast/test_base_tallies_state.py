@@ -26,7 +26,7 @@ from Script.Modules.domains import (
     fridge,
 )
 from Script.Modules.domains import chara_life, roster, tallies, warehouse
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.System.Medical_System import medical_constant, medical_core
 from Script.System.Medical_System import medical_service
 from Script.UI.Moudle import draw

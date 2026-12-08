@@ -14,7 +14,7 @@ from Script.Modules.domains import abilities, dirty, hypnosis, modes
 from Script.Modules.domains import player_ability, player_collection
 from Script.Modules.domains import relations, status, warehouse
 from Script.Modules.gameplay_resolution import originium_arts_service as svc
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import originium_arts
 from tests.fast.base import FastTestCase
@@ -26,7 +26,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, modes
 from Script.Modules.gameplay_resolution import originium_arts_panel_service
 from Script.Modules.gameplay_resolution import originium_arts_service
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 with working.based_on(core.state()):
     for talent_id in (304, 305, 306, 307, 308, 309, 310, 311, 312,
             316, 317, 318, 331, 332, 333, 334):

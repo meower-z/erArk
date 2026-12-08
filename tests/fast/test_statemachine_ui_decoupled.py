@@ -14,7 +14,8 @@ from Script.Core import constant, get_text
 from Script.Design import map_handle
 from Script.Kernel import core
 from Script.Modules.domains import activity
-from Script.Modules.gameplay_resolution import intent, starts, working
+from Script.Modules.gameplay_resolution import intent, starts
+from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import goals, npc_hook
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.StateMachine import default

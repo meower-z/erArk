@@ -25,7 +25,7 @@ from Script.Config import game_config
 from Script.Design import basement
 from Script.Kernel import core
 from Script.Modules.domains import economy, roster, warehouse
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.System.Cooking_System import cooking
 from Script.System.Medical_System import medical_core

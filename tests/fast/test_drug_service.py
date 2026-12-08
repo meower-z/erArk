@@ -16,7 +16,8 @@ from Script.Design import game_time, handle_talent
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, inventory, pregnancy
 from Script.Modules.gameplay_resolution import achievement_service
-from Script.Modules.gameplay_resolution import drug_service, working
+from Script.Modules.gameplay_resolution import drug_service
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Pregnancy_System import egg_handle, pregnancy_constant
 from Script.System.Pregnancy_System import pregnancy_handle

@@ -14,7 +14,7 @@ from Script.Design import character_behavior, event, game_time, settle_behavior
 from Script.Kernel import core
 from Script.Modules.domains import commission
 from Script.Modules.gameplay_resolution import achievement_service, settle_hooks
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Field_Commission_System import field_commission_function
 from Script.UI.Moudle import draw

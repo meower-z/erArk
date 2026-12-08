@@ -14,7 +14,8 @@ from Script.Design import handle_talent
 from Script.Kernel import core
 from Script.Modules.domains import achievement, hypnosis, power_supply
 from Script.Modules.domains import warehouse
-from Script.Modules.gameplay_resolution import achievement_service, working
+from Script.Modules.gameplay_resolution import achievement_service
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import power_settle
 from Script.System.Medical_System import medical_service

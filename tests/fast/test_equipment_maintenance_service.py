@@ -17,7 +17,8 @@ from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, achievement, activity, chara_life
 from Script.Modules.domains import maintenance, wardrobe
-from Script.Modules.gameplay_resolution import equipment_service, working
+from Script.Modules.gameplay_resolution import equipment_service
+from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default as settle_default
 from Script.UI.Moudle import draw
@@ -321,7 +322,8 @@ from Script.Config import map_config
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, identity, maintenance
 from Script.Modules.domains import roster, wardrobe, warehouse
-from Script.Modules.gameplay_resolution import narrative_hooks, working
+from Script.Modules.gameplay_resolution import narrative_hooks
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import equipment_service
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place

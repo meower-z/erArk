@@ -16,7 +16,8 @@ from Script.Core import constant, constant_promise
 from Script.Design import handle_premise, talk
 from Script.Kernel import core
 from Script.Modules.domains import activity
-from Script.Modules.gameplay_resolution import talk_pools, working
+from Script.Modules.gameplay_resolution import talk_pools
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution.dialogue_pool import (
     AttrEq,
     DialoguePool,

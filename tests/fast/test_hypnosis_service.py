@@ -18,7 +18,8 @@ from Script.Modules.domains import abilities, activity, flags, hypnosis
 from Script.Modules.domains import identity, player_ability, scene_state
 from Script.Modules.gameplay_resolution import first_record_text
 from Script.Modules.gameplay_resolution import hypnosis_service
-from Script.Modules.gameplay_resolution import status_tag_service, working
+from Script.Modules.gameplay_resolution import status_tag_service
+from plugins import working_buffer as working
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
 from Script.Protocol.narrative_payloads import StoryPayload, Text

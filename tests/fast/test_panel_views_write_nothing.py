@@ -16,7 +16,7 @@ from Script.Kernel import core
 from Script.Design import attr_calculation
 from Script.Modules.domains import achievement, body_manage, h_state
 from Script.Modules.domains import inventory, power
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from Script.UI.Panel import group_sex_panel, manage_power_system_panel
 from Script.UI.Panel import physical_check_and_manage
 from tests import kernel_data

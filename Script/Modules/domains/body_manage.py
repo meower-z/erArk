@@ -11,7 +11,7 @@ from typing import Any, cast
 
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import counts
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 
 KEY = "body.manage"
 """ 身体管理在角色数据里的键 """

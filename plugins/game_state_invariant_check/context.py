@@ -23,7 +23,7 @@ from Script.Modules.domains import (
     status,
     work,
 )
-from Script.Modules.gameplay_resolution import working
+from plugins import working_buffer as working
 from . import context_helpers
 from .check_registry import CharacterUniverse, CheckFailure
 from .context_helpers import CharViewsMixin
