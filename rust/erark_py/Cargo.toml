@@ -15,6 +15,7 @@ character_location = { path = "../../plugins/character_location" }
 clock_timers = { path = "../../plugins/clock_timers" }
 condition_filter = { path = "../../plugins/condition_filter" }
 erark_core = { path = "../erark_core" }
+expr_symbols = { path = "../../plugins/expr_symbols" }
 graph = { path = "../../plugins/graph" }
 num-bigint = "0.4"
 pure_expr = { path = "../../plugins/pure_expr" }

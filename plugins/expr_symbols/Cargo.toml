@@ -1,0 +1,10 @@
+[package]
+name = "expr_symbols"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+num-bigint = "0.4"
+num-traits = "0.2"
+pure_expr = { path = "../pure_expr" }

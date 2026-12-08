@@ -84,11 +84,21 @@ dependencies = [
  "clock_timers",
  "condition_filter",
  "erark_core",
+ "expr_symbols",
  "graph",
  "num-bigint",
  "pure_expr",
  "pyo3",
  "seasonal_calendar",
+]
+
+[[package]]
+name = "expr_symbols"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+ "num-traits",
+ "pure_expr",
 ]
 
 [[package]]

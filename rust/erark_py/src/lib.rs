@@ -3,6 +3,7 @@ mod character_activation_status_bridge;
 mod character_location_bridge;
 mod clock_timers_bridge;
 mod condition_filter_bridge;
+mod expr_symbols_bridge;
 mod graph_bridge;
 mod pure_expr_bridge;
 mod runtime_bridge;
@@ -43,6 +44,7 @@ use crate::character_location_bridge::{
 };
 use crate::clock_timers_bridge::{clock_timers_clamp, clock_timers_next_stop};
 use crate::condition_filter_bridge::PyRustConditionFilter;
+use crate::expr_symbols_bridge::{PyRustSymbolEngine, PyRustSymbolQuery};
 use crate::graph_bridge::dijkstra_shortest_paths;
 use crate::pure_expr_bridge::{PyRustBoolExpr, PyRustFormulaExpr};
 use crate::runtime_bridge::{
@@ -54,7 +56,7 @@ use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 10, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 11, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
@@ -164,7 +166,7 @@ fn immutables_map_type(py: Python<'_>) -> Option<&Bound<'_, PyType>> {
     cell.as_ref().map(|cls| cls.bind(py))
 }
 
-fn missing_sentinel(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
+pub(crate) fn missing_sentinel(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     let cell = MISSING_SENTINEL.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
         let obj = py.import("builtins")?.getattr("object")?.call0()?;
         Ok(obj.unbind())
@@ -1184,6 +1186,8 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustConditionFilter>()?;
     m.add_class::<PyRustBoolExpr>()?;
     m.add_class::<PyRustFormulaExpr>()?;
+    m.add_class::<PyRustSymbolEngine>()?;
+    m.add_class::<PyRustSymbolQuery>()?;
     m.add_class::<PyRustSeasonalCalendar>()?;
     m.add_function(wrap_pyfunction!(clock_timers_next_stop, m)?)?;
     m.add_function(wrap_pyfunction!(clock_timers_clamp, m)?)?;
