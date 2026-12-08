@@ -149,16 +149,14 @@ class SchedulerLazyDeletionTest(KernelTestCase):
             picked.append((who, core.instant()[0]))
             return core.Intercept(core.new_action(hold, who, 40))
 
-        @toy.output_hook(core.time_elapse)
+        @toy.input_hook(core.time_elapse)
         def trigger_cut(
-            result: tuple[int, core.Effects],
-        ) -> tuple[int, core.Effects]:
-            end, effects = result
+            start: int, end: int
+        ) -> tuple[int, int] | core.Intercept[core.Effects]:
             if end != 5:
-                return result
-            return (
-                end,
-                (*effects, core.StateChange("driver", "cut", False, True)),
+                return (start, end)
+            return core.Intercept(
+                (core.StateChange("driver", "cut", False, True),)
             )
 
         chars = Map(
@@ -191,16 +189,15 @@ class SchedulerLazyDeletionTest(KernelTestCase):
             picked.append((who, core.instant()[0]))
             return core.Intercept(core.new_action(work, who, 50))
 
-        @toy.output_hook(core.time_elapse)
+        @toy.input_hook(core.time_elapse)
         def churn(
-            result: tuple[int, core.Effects],
-        ) -> tuple[int, core.Effects]:
-            end, effects = result
+            start: int, end: int
+        ) -> tuple[int, int] | core.Intercept[core.Effects]:
             if end == 2:
-                return (end, (*effects, core.RemoveCharacter("x")))
+                return core.Intercept((core.RemoveCharacter("x"),))
             if end == 4:
-                return (end, (*effects, core.AddCharacter("x")))
-            return result
+                return core.Intercept((core.AddCharacter("x"),))
+            return (start, end)
 
         chars = Map(
             {
@@ -347,26 +344,32 @@ class SchedulerIsolationAndRecoveryTest(KernelTestCase):
         self.assertNotIn("ghost", core.state().characters)
 
     def test_backward_clock_elapse_and_late_action_end_rebuild(self) -> None:
-        """时间流逝钩子把时钟拨回或换态后才登记 action_end 时，调度器自动重建"""
+        """clamp_time_elapse 拒绝时钟倒拨，调度器对时钟倒拨与延迟登记 action_end 自动重建"""
         toy = Toy()
         ended: list[str] = []
         jumped = [False]
         work = toy.action("Work")(_noop)
 
-        @toy.input_hook(core.time_elapse)
+        @toy.input_hook(core.clamp_time_elapse)
         def rewind(
             start: int, end: int
-        ) -> tuple[int, int] | core.Intercept[tuple[int, core.Effects]]:
+        ) -> tuple[int, int] | core.Intercept[int]:
             if jumped[0]:
                 return (start, end)
             jumped[0] = True
-            return core.Intercept((start - 5, ()))
+            return core.Intercept(start - 5)
 
-        self.start(
-            core.GameState(10, Map({"a": _char("a", work.name, 5, 10)})), toy
+        init = core.GameState(10, Map({"a": _char("a", work.name, 5, 10)}))
+        self.start(init, toy)
+        with self.assertRaisesRegex(RuntimeError, "clamp_time_elapse"):
+            core.step()
+        self.assertEqual(core.state().clock, 10)
+
+        rewound, expired = core._context.scheduler.on_clock_change(
+            init, dataclasses.replace(init, clock=5), core._ends
         )
-        core.step()
-        self.assertEqual(core.state().clock, 5)
+        self.assertEqual((rewound.clock, expired), (5, []))
+        core.reset_state(rewound)
         core.action_end(work)(
             toy.own(lambda act: (ended.append(act.who), ())[1])
         )

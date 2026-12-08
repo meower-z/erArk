@@ -467,23 +467,17 @@ class KernelOnCommitTest(KernelTestCase):
                 return (who,)
 
             @toy.output_hook(core.time_elapse)
-            def on_elapse(
-                result: tuple[int, core.Effects],
-            ) -> tuple[int, core.Effects]:
-                end, effects = result
+            def on_elapse(effects: core.Effects) -> core.Effects:
                 if not elapsed_once[0]:
                     elapsed_once[0] = True
                     cur = core.state()
                     return (
-                        end,
-                        (
-                            *effects,
-                            core.StateChange(
-                                None, mark, cur.data.get(mark), "elapsed"
-                            ),
+                        *effects,
+                        core.StateChange(
+                            None, mark, cur.data.get(mark), "elapsed"
                         ),
                     )
-                return result
+                return effects
 
             init = core.with_value(game(0, {"a": 0}), None, "ping", True)
             core.load((toy.module,))

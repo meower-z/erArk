@@ -523,18 +523,32 @@ def end_action(act: Action) -> Effects:
     return _send(f"{act.action_id}.end", (act,))
 
 
-@hook_only("kernel.TimeElapse")
-def time_elapse(start: int, end: int) -> tuple[int, Effects]:
+@hook_only("kernel.ClampTimeElapse")
+def clamp_time_elapse(start: int, end: int) -> int:
     """
-    钩子点 kernel.TimeElapse：没有事件、也没有角色要选行动时推进时间
-    本体直接走到 end，不产生效果
+    钩子点 kernel.ClampTimeElapse：没有事件、也没有角色要选行动时，在推进时钟前夹紧目标终点
+    本体原样返回 end；钩子可将终点缩短至 [start, end] 内的更早截止分钟
     Keyword arguments:
     start -- 当前分钟
     end -- 最早结束的行动的结束分钟
     Return arguments:
-    tuple -- (推进后的分钟, 推进中产生的效果)
+    int -- 夹紧后的终点分钟（须满足 start <= clamped_end <= end）
     """
-    return (end, ())
+    return end
+
+
+@hook_only("kernel.TimeElapse")
+def time_elapse(start: int, end: int) -> Effects:
+    """
+    钩子点 kernel.TimeElapse：时钟推进到夹紧后的 [start, end] 后运行，产出该时段连续演化效果
+    本体不产生效果
+    Keyword arguments:
+    start -- 流逝前的分钟
+    end -- 夹紧后的终点分钟
+    Return arguments:
+    Effects -- 推进中产生的效果
+    """
+    return ()
 
 
 type Rule = Callable[[GameState, Change], GameState]
@@ -831,15 +845,23 @@ def _step() -> None:
             _context.current_action = None
         return
     next_end = _context.scheduler.next_end(game, _ends)
-    end, elapsed = _resolve(time_elapse, game.clock, next_end)
+    clamped_end = _resolve(clamp_time_elapse, game.clock, next_end)
+    if type(clamped_end) is not int or not (
+        game.clock <= clamped_end <= next_end
+    ):
+        raise RuntimeError(
+            f"clamp_time_elapse returned {clamped_end!r}, "
+            f"expected int in [{game.clock}, {next_end}]"
+        )
     before_elapse = _context.state
-    after_clock = replace(before_elapse, clock=end)
+    after_clock = replace(before_elapse, clock=clamped_end)
     _context.state, expired = _context.scheduler.on_clock_change(
         before_elapse, after_clock, _ends
     )
     _context.triggers.on_clock_change(before_elapse, _context.state)
     for who in expired:
         _context.triggers.on_action_change(_context.state, _context.state, who)
+    elapsed = _resolve(time_elapse, game.clock, clamped_end)
     _apply_effects(elapsed, "time_elapse")
 
 

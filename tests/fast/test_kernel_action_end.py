@@ -139,11 +139,13 @@ class ActionEndTest(KernelTestCase):
         toy, log, ended = self.toy_world(3)
         core.step()
 
+        @toy.input_hook(core.clamp_time_elapse)
+        def stop_clock(begin: int, end: int) -> tuple[int, int]:
+            return (begin, 11)
+
         @toy.input_hook(core.time_elapse)
-        def stop(
-            begin: int, end: int
-        ) -> core.Intercept[tuple[int, core.Effects]]:
-            return core.Intercept((11, (core.Interrupt("A"),)))
+        def stop(begin: int, end: int) -> core.Intercept[core.Effects]:
+            return core.Intercept((core.Interrupt("A"),))
 
         core.step()
         core.step()

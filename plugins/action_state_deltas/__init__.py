@@ -218,13 +218,11 @@ def is_visible(state: core.GameState, target: str | None) -> bool:
     return pred(state, target) if pred is not None else True
 
 
-@core.output_hook(core.time_elapse)
-def mark_time_elapse_output(
-    result: tuple[int, core.Effects],
-) -> tuple[int, core.Effects]:
+@core.output_hook(core.clamp_time_elapse)
+def mark_time_elapse_output(result: int) -> int:
     """记录时间流逝起止时钟对，使按分钟自然演化不打开行动变动窗口。"""
     global _time_elapse_clock
-    _time_elapse_clock = (core.state().clock, result[0])
+    _time_elapse_clock = (core.state().clock, result)
     return result
 
 
