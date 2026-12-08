@@ -16,7 +16,9 @@ from unittest import mock
 from Script.Kernel import core, read_views, triggers
 from Script.Modules.domains import activity, roster, scene_state
 from Script.Modules.gameplay_resolution import working
-from Script.Test.Static_Check.context_views import materialize_live_game
+from plugins.game_state_invariant_check.context_views import (
+    materialize_live_game,
+)
 from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 

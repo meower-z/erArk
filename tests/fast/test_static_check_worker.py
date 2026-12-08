@@ -22,13 +22,13 @@ from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import actions, ui_hooks
 from Script.Modules.tk_ui import callbacks
 from Script.Protocol import ScriptedUiPort, default_first_option
-from Script.Test.Static_Check import check_log, plugin as sc_plugin
-from Script.Test.Static_Check.check_registry import (
+from plugins.game_state_invariant_check import check_log, plugin as sc_plugin
+from plugins.game_state_invariant_check.check_registry import (
     CheckFailure,
     CheckReport,
     Severity,
 )
-from Script.Test.Static_Check.worker import (
+from plugins.game_state_invariant_check.worker import (
     NOTICE_SOURCE,
     CheckTask,
     StaticCheckWorker,

@@ -14,8 +14,11 @@ import threading
 from Script.Core import input_cache
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import actions
-from Script.Test.Static_Check import check_log
-from Script.Test.Static_Check.worker import CheckTask, StaticCheckWorker
+from plugins.game_state_invariant_check import check_log
+from plugins.game_state_invariant_check.worker import (
+    CheckTask,
+    StaticCheckWorker,
+)
 
 _lock = threading.Lock()
 _worker: StaticCheckWorker | None = None

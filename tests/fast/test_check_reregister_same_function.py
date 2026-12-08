@@ -8,8 +8,8 @@
 
 from typing import TYPE_CHECKING
 
-from Script.Test.Static_Check import check_registry
-from Script.Test.Static_Check.check_registry import (
+from plugins.game_state_invariant_check import check_registry
+from plugins.game_state_invariant_check.check_registry import (
     get_all_checks,
     register_check,
 )
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
 
-    from Script.Test.Static_Check.check_registry import CheckFailure
+    from plugins.game_state_invariant_check.check_registry import CheckFailure
 
 CHECK_ID = "TEST-REREG-01"
 """ 本测试注册的检查项id，不与真实检查项重复 """

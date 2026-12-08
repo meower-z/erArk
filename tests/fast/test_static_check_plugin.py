@@ -24,17 +24,16 @@ from Script.Modules import backend_load_order, load_order, plugins
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import actions, player_reactions
 from Script.Modules.plugins import PluginSelection, PluginSession, PluginStore
-from Script.Modules.plugins.builtins import (
-    PLAYER_REACTIONS_MODULE,
-    STATIC_CHECK_MODULE,
-    STATIC_CHECK_PLUGIN_ID,
-    STATIC_CHECK_SPEC,
-)
-from Script.Test.Static_Check import check_log, plugin as sc_plugin
-from Script.Test.Static_Check.worker import CheckTask
+from plugins.game_state_invariant_check import check_log, plugin as sc_plugin
+from plugins.game_state_invariant_check.worker import CheckTask
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import BLOCKED, run_ui_free
 from tests.world import start_time
+
+PLUGIN_ID = "game_state_invariant_check"
+PLUGIN_PACKAGE = "plugins.game_state_invariant_check"
+PLUGIN_MODULE = "plugins.game_state_invariant_check.plugin"
+PLAYER_REACTIONS_MODULE = "Script.Modules.gameplay_resolution.player_reactions"
 
 BASE_CLOCK = game_time.minutes(start_time())
 
@@ -43,13 +42,12 @@ import sys, tempfile
 from pathlib import Path
 from types import ModuleType
 from Script.Modules import plugins
-from Script.Modules.plugins import builtins as plugin_builtins
 
-spec = plugins.REGISTRY.get(plugin_builtins.STATIC_CHECK_PLUGIN_ID)
-assert spec is plugin_builtins.STATIC_CHECK_SPEC and not spec.default_enabled
+spec = plugins.REGISTRY.get("game_state_invariant_check")
+assert spec is not None and not spec.default_enabled
 assert spec.slot == "before_outer"
-assert spec.before == (plugin_builtins.PLAYER_REACTIONS_MODULE,)
-assert spec.modules == ("Script.Test.Static_Check.plugin",)
+assert spec.before == ("Script.Modules.gameplay_resolution.player_reactions",)
+assert spec.modules == ("plugins.game_state_invariant_check.plugin",)
 base = (ModuleType("fake.base.unselected"),)
 with tempfile.TemporaryDirectory() as tmp:
     sess = plugins.PluginSession(
@@ -59,7 +57,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert sess.assemble(base, plugins.PluginSelection()) == (base, ())
     assert sess.enter_session(base, plugins.PluginSelection()) == ()
     sess.leave_session(base)
-payload["test_mods"] = [n for n in sys.modules if n.startswith("Script.Test")]
+payload["plugin_mods"] = [
+    n
+    for n in sys.modules
+    if n == "plugins.game_state_invariant_check"
+    or n.startswith("plugins.game_state_invariant_check.")
+]
 """
 
 ENABLED_UI_FREE_SCRIPT = """
@@ -70,19 +73,16 @@ from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules import backend_load_order, plugins
 from Script.Modules.domains import needs
-from Script.Modules.plugins import builtins as plugin_builtins
 
 with tempfile.TemporaryDirectory() as tmp:
     sess = plugins.PluginSession(
         registry=plugins.REGISTRY,
         store=plugins.PluginStore(Path(tmp) / "plugins.json"),
     )
-    sel = plugins.PluginSelection(
-        enabled={plugin_builtins.STATIC_CHECK_PLUGIN_ID: True}
-    )
+    sel = plugins.PluginSelection(enabled={"game_state_invariant_check": True})
     active = sess.enter_session(backend_load_order.BACKEND_LOAD_ORDER, sel)
-    assert active == (plugin_builtins.STATIC_CHECK_PLUGIN_ID,)
-    from Script.Test.Static_Check import plugin as sc
+    assert active == ("game_state_invariant_check",)
+    from plugins.game_state_invariant_check import plugin as sc
 
     worker = sc.active_worker()
     assert worker is not None and worker.is_alive()
@@ -116,10 +116,12 @@ def _ready_game(clock: int = 0) -> core.GameState:
 class StaticCheckPluginSubprocessTest(FastTestCase):
     """验证内置登记清单、未启用零导入与启用后无界面子进程完整会话执行。"""
 
-    def test_builtin_registration_and_unselected_zero_import(self) -> None:
-        """内置清单默认关闭且排在 player_reactions 内侧；未启用时绝不导入 Script.Test。"""
-        spec = plugins.REGISTRY.get(STATIC_CHECK_PLUGIN_ID)
-        self.assertIs(spec, STATIC_CHECK_SPEC)
+    def test_autodiscovered_registration_and_unselected_zero_import(
+        self,
+    ) -> None:
+        """自动发现清单默认关闭且排在 player_reactions 内侧；未启用时绝不导入插件包。"""
+        spec = plugins.REGISTRY.get(PLUGIN_ID)
+        self.assertIsNotNone(spec)
         assert spec is not None
         self.assertEqual(
             (
@@ -130,40 +132,40 @@ class StaticCheckPluginSubprocessTest(FastTestCase):
                 spec.modules,
             ),
             (
-                "static_check",
+                PLUGIN_ID,
                 False,
                 "before_outer",
                 (PLAYER_REACTIONS_MODULE,),
-                (STATIC_CHECK_MODULE,),
+                (PLUGIN_MODULE,),
             ),
         )
-        sel = PluginSelection(enabled={STATIC_CHECK_PLUGIN_ID: True})
+        sel = PluginSelection(enabled={PLUGIN_ID: True})
         full_names = plugins.REGISTRY.plan_order(
             [m.__name__ for m in load_order.LOAD_ORDER], sel
         )
         self.assertLess(
             full_names.index("Script.Modules.tk_ui.player_hook"),
-            full_names.index(STATIC_CHECK_MODULE),
+            full_names.index(PLUGIN_MODULE),
         )
         self.assertLess(
-            full_names.index(STATIC_CHECK_MODULE),
+            full_names.index(PLUGIN_MODULE),
             full_names.index(PLAYER_REACTIONS_MODULE),
         )
         backend_names = plugins.REGISTRY.plan_order(
             [m.__name__ for m in backend_load_order.BACKEND_LOAD_ORDER], sel
         )
         self.assertLess(
-            backend_names.index(STATIC_CHECK_MODULE),
+            backend_names.index(PLUGIN_MODULE),
             backend_names.index(PLAYER_REACTIONS_MODULE),
         )
         child = run_ui_free(
-            UNSELECTED_SCRIPT, blocked=frozenset({"Script.Test"})
+            UNSELECTED_SCRIPT, blocked=frozenset({PLUGIN_PACKAGE})
         )
-        self.assertEqual(cast(dict[str, Any], child.payload)["test_mods"], [])
+        self.assertEqual(cast(dict[str, Any], child.payload)["plugin_mods"], [])
         self.assertEqual((child.loaded, child.attempted), ([], []))
 
     def test_enabled_ui_free_backend_order(self) -> None:
-        """启用 static_check 在无界面子进程组装进 BACKEND_LOAD_ORDER 并完成进出对局零泄漏。"""
+        """启用 game_state_invariant_check 在无界面子进程组装进 BACKEND_LOAD_ORDER 并零泄漏。"""
         child = run_ui_free(
             ENABLED_UI_FREE_SCRIPT, blocked=BLOCKED - {"Script.Settle"}
         )
@@ -195,12 +197,12 @@ class StaticCheckPluginLifecycleTest(FastTestCase):
         store = PluginStore(self.tmpdir / "plugins.json")
         session = PluginSession(registry=plugins.REGISTRY, store=store)
         base = (ModuleType("test.static_check.base_cycle"),)
-        on = PluginSelection(enabled={STATIC_CHECK_PLUGIN_ID: True})
-        off = PluginSelection(enabled={STATIC_CHECK_PLUGIN_ID: False})
+        on = PluginSelection(enabled={PLUGIN_ID: True})
+        off = PluginSelection(enabled={PLUGIN_ID: False})
         for idx in range(5):
             if idx % 2 == 0:
                 got = session.enter_session(base, on)
-                self.assertEqual(got, (STATIC_CHECK_PLUGIN_ID,))
+                self.assertEqual(got, (PLUGIN_ID,))
                 w = sc_plugin.active_worker()
                 self.assertTrue(w is not None and w.is_alive())
             else:
@@ -216,7 +218,7 @@ class StaticCheckPluginLifecycleTest(FastTestCase):
         store = PluginStore(self.tmpdir / "plugins.json")
         session = PluginSession(registry=plugins.REGISTRY, store=store)
         base = (player_reactions,)
-        sel = PluginSelection(enabled={STATIC_CHECK_PLUGIN_ID: True})
+        sel = PluginSelection(enabled={PLUGIN_ID: True})
         self.addCleanup(session.leave_session, base)
         session.enter_session(base, sel)
         submitted: list[CheckTask] = []

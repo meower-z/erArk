@@ -27,7 +27,7 @@ from Script.Modules.domains import (
 from Script.Modules.gameplay_resolution import actions, working
 from Script.Modules.save_load import reset
 from Script.System.Dormitory_System import common as dormitory_common
-from Script.Test.Static_Check.check_registry import get_all_checks
+from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 

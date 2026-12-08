@@ -3,7 +3,7 @@
 静态检查系统（位置无关包）
 这是随游戏发布的运行时自检代码，不可从发行包裁剪。提供纯函数契约入口 check_state(game)、
 方向 A 增量引擎 IncrementalContractEngine 与同步检查入口 run_all_checks()，
-运行期接入通过可选插件 Script.Test.Static_Check.plugin 的后台工作线程完成。
+运行期接入通过可选插件 plugins.game_state_invariant_check.plugin 的后台工作线程完成。
 """
 
 from Script.Kernel import core

@@ -27,7 +27,7 @@ from Script.Modules.gameplay_resolution import roster_lifecycle_service
 from Script.Modules.gameplay_resolution import system_setting_service
 from Script.Modules.gameplay_resolution import trade_service, visitor_service
 from Script.Modules.gameplay_resolution import working
-from Script.Test.Static_Check.check_registry import get_all_checks
+from plugins.game_state_invariant_check.check_registry import get_all_checks
 from Script.UI.Panel import recruit_panel
 from tests import chara_abilities as ca
 from tests import kernel_data, npc_templates

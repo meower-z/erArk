@@ -28,7 +28,6 @@ BACKEND_UI_FREE_DIRS = (
     "Script/Settle",
     "Script/StateMachine",
     "Script/System",
-    "Script/Test",
     "plugins",
 )
 """ 禁止导入界面与输入输出模块的后端目录 """
@@ -58,10 +57,10 @@ KERNEL_STATE_PATH = "Script/Modules/save_load/kernel_state.py"
 WORKING_MODULE = "Script.Modules.gameplay_resolution.working"
 """ 禁止 save_load.kernel_state 导入的工作集模块全名 """
 SAVE_LOAD_DIR = "Script/Modules/save_load"
-""" 禁止导入 Script.Test 的存档复位与读档目录 """
+""" 禁止导入 plugins.game_state_invariant_check 的存档复位与读档目录 """
 SAVE_HANDLE_PATH = "Script/Core/save_handle.py"
-""" 禁止导入 Script.Test 的存档处理模块路径 """
-STATIC_CHECK_PACKAGE = "Script.Test"
+""" 禁止导入 plugins.game_state_invariant_check 的存档处理模块路径 """
+STATIC_CHECK_PACKAGE = "plugins.game_state_invariant_check"
 """ 禁止存档读档模块依赖的静态检查包全名 """
 
 
@@ -118,7 +117,7 @@ def kernel_state_working_imports() -> list[tuple[int, str]]:
 
 def save_load_static_check_imports() -> list[str]:
     """
-    检查 Script/Modules/save_load 下全部模块与 Script/Core/save_handle.py 是否导入了 Script.Test
+    检查 Script/Modules/save_load 下全部模块与 Script/Core/save_handle.py 是否导入了 plugins.game_state_invariant_check
     Return arguments:
     list -- 形如 "相对路径:行号: 模块全名" 的违规记录列表
     """
@@ -258,23 +257,26 @@ class BackendUiBoundaryGuardTest(StaticTestCase):
             )
 
     def test_save_load_does_not_import_static_check(self) -> None:
-        """断言 save_load 与 save_handle 不导入 Script.Test，且函数内延迟导入也能检出"""
+        """断言 save_load 与 save_handle 不导入 plugins.game_state_invariant_check，且函数内延迟导入也能检出"""
         self.assertEqual(save_load_static_check_imports(), [])
         planted = {
             SAVE_HANDLE_PATH: (
                 b"def f():\n"
-                b"    from Script.Test import Static_Check\n"
-                b"    return Static_Check\n"
+                b"    from plugins import game_state_invariant_check\n"
+                b"    return game_state_invariant_check\n"
             ),
             f"{SAVE_LOAD_DIR}/reset.py": (
-                b"import Script.Test.Static_Check.plugin\n"
+                b"import plugins.game_state_invariant_check.plugin\n"
             ),
         }
         with sources.planted(planted):
             self.assertEqual(
                 save_load_static_check_imports(),
                 [
-                    f"{SAVE_HANDLE_PATH}:2: Script.Test",
-                    f"{SAVE_LOAD_DIR}/reset.py:1: Script.Test.Static_Check.plugin",
+                    f"{SAVE_HANDLE_PATH}:2: plugins.game_state_invariant_check",
+                    (
+                        f"{SAVE_LOAD_DIR}/reset.py:1: "
+                        "plugins.game_state_invariant_check.plugin"
+                    ),
                 ],
             )

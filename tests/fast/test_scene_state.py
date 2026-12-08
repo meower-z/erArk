@@ -29,7 +29,7 @@ from Script.Modules.domains import (
 )
 from Script.Modules.gameplay_resolution import working
 from Script.Modules.save_load import kernel_state, upgrade
-from Script.Test.Static_Check import snapshot
+from plugins.game_state_invariant_check import snapshot
 from tests import kernel_data, kernel_project
 from tests.education._outside_step import outside_step_keys
 from tests.fast.base import FastTestCase

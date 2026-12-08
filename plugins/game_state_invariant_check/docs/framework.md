@@ -3,7 +3,8 @@
 ## 包结构
 
 ```text
-Script/Test/Static_Check/
+plugins/game_state_invariant_check/
+  ├─ plugin.toml ─────────── 声明式插件清单（自动发现并登记为可选插件）
   ├─ __init__.py ─────────── 公开门面；纯函数契约入口与同步运行入口
   ├─ check_registry.py ───── Severity、CheckFailure、CheckReport、CheckDeps、注册表
   ├─ context.py ──────────── 面向不可变 GameState 的只读检查上下文
@@ -51,9 +52,9 @@ __all__ = [
 
 ## 可选插件接入与异步工作线程
 
-本包在 `Script/Modules/plugins/builtins.py` 中以纯字符串模块名注册为内置可选插件 `static_check`（`modules=("Script.Test.Static_Check.plugin",)`、`default_enabled=False`、`slot="before_outer"`、`before=("Script.Modules.gameplay_resolution.player_reactions",)`）。未启用时仅存在静态清单，`Script.Test` 严格零导入。
+本包通过 `plugins/game_state_invariant_check/plugin.toml` 自动发现并以纯字符串模块名注册为可选插件 `game_state_invariant_check`（`modules=("plugins.game_state_invariant_check.plugin",)`、`default_enabled=False`、`slot="before_outer"`、`before=("Script.Modules.gameplay_resolution.player_reactions",)`）。未启用时仅存在静态清单，`plugins.game_state_invariant_check` 严格零导入。
 
-玩家在主菜单“插件管理”启用该插件并进入对局时，`PluginSession` 将 `Script.Test.Static_Check.plugin` 组装进内核加载顺序（位于 `player_reactions` 内侧与 `tk_ui.player_hook` 外侧，因此待续强制转换在 `player_reactions` 截断，仅在真实玩家决策边界与状态重置后触发检查）：
+玩家在主菜单“插件管理”启用该插件并进入对局时，`PluginSession` 将 `plugins.game_state_invariant_check.plugin` 组装进内核加载顺序（位于 `player_reactions` 内侧与 `tk_ui.player_hook` 外侧，因此待续强制转换在 `player_reactions` 截断，仅在真实玩家决策边界与状态重置后触发检查）：
 
 - `on_plugin_load` / `on_plugin_unload`：管理单个 `StaticCheckWorker` 后台守护线程的启动与回收（并注册 `atexit` 兜底停机）。
 - `@core.output_hook(core.reset)`：提交带 `reset_engine=True` 的快照检查任务，始终原样返回 `game`。
@@ -70,6 +71,6 @@ __all__ = [
 ## 验收标准
 
 1. 完成基础配置初始化后导入门面，已注册检查可正常执行且无检查异常。
-2. 未启用 `static_check` 可选插件时，导入 `Script.Modules.plugins` 与进出对局均对 `Script.Test` 零导入。
-3. 启用 `static_check` 后可在无界面环境正常进出对局并执行异步增量检查、日志去重写盘与带外 `DiagnosticNotice` 投递；重复进出对局零线程泄漏。
-4. `tests/static/test_backend_ui_boundary_guard.py` 守卫通过，`Script/Test/Static_Check/` 与 `Script/Modules/plugins/` 保持严格无界面。
+2. 未启用 `game_state_invariant_check` 可选插件时，导入 `Script.Modules.plugins` 与进出对局均对 `plugins.game_state_invariant_check` 零导入。
+3. 启用 `game_state_invariant_check` 后可在无界面环境正常进出对局并执行异步增量检查、日志去重写盘与带外 `DiagnosticNotice` 投递；重复进出对局零线程泄漏。
+4. `tests/static/test_backend_ui_boundary_guard.py` 守卫通过，`plugins/game_state_invariant_check/` 与 `Script/Modules/plugins/` 保持严格无界面。

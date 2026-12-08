@@ -213,7 +213,7 @@ class RosterStateTest(FastTestCase):
 
     def test_init_and_roster_02_keep_player_out_of_roster(self) -> None:
         """开局初始化位置与娱乐不把玩家 0 加入名册，仍迁移玩家位置，ROSTER-02 首回合无豁免即报错误"""
-        from Script.Test.Static_Check.checks import check_roster
+        from plugins.game_state_invariant_check.checks import check_roster
 
         room = ["中枢", "博士房间"]
         chara_life.dormitory.set(

@@ -5,7 +5,6 @@
 本包保持无界面，不依赖任何 Tk 或 UI 模块。
 """
 
-from Script.Modules.plugins import builtins as _builtins
 from Script.Modules.plugins.manifest import (
     DEFAULT_PLUGINS_DIRNAME,
     MANIFEST_FILENAME,
@@ -40,7 +39,7 @@ from Script.Modules.plugins.store import (
     parse_selection,
 )
 
-del _builtins
+register_discovered_plugins(strict=False)
 
 __all__ = [
     "DEFAULT_FILENAME",

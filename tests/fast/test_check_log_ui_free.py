@@ -3,8 +3,8 @@
 ================================
 本测试模块在独立子进程中验证静态检查日志的无界面运行与读档复位不再导入静态检查包。
 CheckLogUiFreeTest 在启用默认导入拦截的子进程中运行 check_log，验证其未触碰受拦截模块并写出含末尾 10 条
-输入的日志。SaveLoadDecoupledFromStaticCheckTest 在仅拦截 Script.Test 的子进程中运行读档复位流程，
-验证默认设置及旧设置残留键 14 下，读档复位均不会加载或尝试导入 Script.Test。
+输入的日志。SaveLoadDecoupledFromStaticCheckTest 在仅拦截 plugins.game_state_invariant_check 的子进程中运行读档复位流程，
+验证默认设置及旧设置残留键 14 下，读档复位均不会加载或尝试导入该插件包。
 """
 
 from typing import Any, cast
@@ -22,8 +22,10 @@ with tempfile.TemporaryDirectory() as folder:
     os.chdir(folder)
     try:
         from Script.Core import input_cache
-        from Script.Test.Static_Check import check_log
-        from Script.Test.Static_Check.check_registry import CheckFailure
+        from plugins.game_state_invariant_check import check_log
+        from plugins.game_state_invariant_check.check_registry import (
+            CheckFailure,
+        )
         from tests import kernel_data
         from tests.world import start_time
 
@@ -73,15 +75,21 @@ with (
     settings.pop(14, None)
     core.reset_state(base, {"cause": "load", "save": "1"})
     payload["default"] = sorted(
-        name for name in sys.modules if name.startswith("Script.Test")
+        name
+        for name in sys.modules
+        if name == "plugins.game_state_invariant_check"
+        or name.startswith("plugins.game_state_invariant_check.")
     )
     settings[14] = 1
     core.reset_state(base, {"cause": "load", "save": "1"})
     payload["legacy_key_14"] = sorted(
-        name for name in sys.modules if name.startswith("Script.Test")
+        name
+        for name in sys.modules
+        if name == "plugins.game_state_invariant_check"
+        or name.startswith("plugins.game_state_invariant_check.")
     )
 """
-"""在拦截 Script.Test 的子进程中分别以默认设置与残留旧键 14 运行读档复位的代码片段。"""
+"""在拦截 plugins.game_state_invariant_check 的子进程中分别以默认设置与残留旧键 14 运行读档复位的代码片段。"""
 
 
 CHILD_TABLES = {
@@ -118,26 +126,26 @@ class CheckLogUiFreeTest(FastTestCase):
 
 
 class SaveLoadDecoupledFromStaticCheckTest(FastTestCase):
-    """读档复位与 Script.Test 完全解耦的子进程测试。"""
+    """读档复位与 plugins.game_state_invariant_check 完全解耦的子进程测试。"""
 
     @classmethod
     def setUpClass(cls) -> None:
-        """在仅拦截 Script.Test 的子进程中执行 CHILD_LOAD_RESET 并缓存结果。子进程失败时抛出 RuntimeError。"""
+        """在仅拦截 plugins.game_state_invariant_check 的子进程中执行 CHILD_LOAD_RESET 并缓存结果。"""
         super().setUpClass()
         cls.child = run_ui_free(
             CHILD_LOAD_RESET,
-            blocked=frozenset({"Script.Test"}),
+            blocked=frozenset({"plugins.game_state_invariant_check"}),
         )
         cls.payload = cast(dict[str, Any], cls.child.payload)
 
     def test_default_settings_leave_package_unloaded(self) -> None:
-        """断言默认设置下读档复位未加载也未尝试导入任何 Script.Test 模块。"""
+        """断言默认设置下读档复位未加载也未尝试导入任何 plugins.game_state_invariant_check 模块。"""
         self.assertEqual(self.payload["default"], [])
         self.assertEqual(self.child.loaded, [])
         self.assertEqual(self.child.attempted, [])
 
     def test_legacy_key_14_leaves_package_unloaded(self) -> None:
-        """断言旧设置残留键 14 时读档复位同样不导入 Script.Test。"""
+        """断言旧设置残留键 14 时读档复位同样不导入 plugins.game_state_invariant_check。"""
         self.assertEqual(self.payload["legacy_key_14"], [])
         self.assertEqual(self.child.loaded, [])
         self.assertEqual(self.child.attempted, [])
