@@ -54,10 +54,11 @@ impl SortKey {
 }
 
 /// Configuration for a single active event entry inside `TriggerTrackerCore`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventConfig {
     pub scope: TriggerEventScope,
     pub order_mode: OrderMode,
+    pub priority: IntVal,
 }
 
 /// Identifier of an individual trigger check `(event_idx, who)`.
@@ -122,6 +123,7 @@ impl std::error::Error for TriggerError {}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct HeapEntry {
+    priority: Reverse<IntVal>,
     event_idx: usize,
     who_is_some: bool,
     sort_key: SortKey,
@@ -330,11 +332,13 @@ impl TriggerTrackerCore {
         let mut heap_vec: Vec<Reverse<HeapEntry>> = Vec::new();
         self.seq = 1;
         for (idx, cfg) in self.configs.iter().enumerate() {
+            let prio = Reverse(cfg.priority.clone());
             match cfg.scope {
                 TriggerEventScope::Global => {
                     let cid = CheckId::global(idx);
                     self.candidates.insert(cid, 1);
                     heap_vec.push(Reverse(HeapEntry {
+                        priority: prio,
                         event_idx: idx,
                         who_is_some: false,
                         sort_key: SortKey::Global,
@@ -348,6 +352,7 @@ impl TriggerTrackerCore {
                         let cid = CheckId::per_protagonist(idx, who.clone());
                         self.candidates.insert(cid, 1);
                         heap_vec.push(Reverse(HeapEntry {
+                            priority: prio.clone(),
                             event_idx: idx,
                             who_is_some: true,
                             sort_key: sk,
@@ -378,6 +383,7 @@ impl TriggerTrackerCore {
             EventConfig {
                 scope: TriggerEventScope::Global,
                 order_mode: OrderMode::Global,
+                priority: IntVal::Small(0),
             };
             event_count
         ];
@@ -388,6 +394,7 @@ impl TriggerTrackerCore {
             configs[idx] = EventConfig {
                 scope: TriggerEventScope::Global,
                 order_mode: OrderMode::Global,
+                priority: IntVal::Small(0),
             };
         }
         for &idx in char_events {
@@ -397,6 +404,7 @@ impl TriggerTrackerCore {
             configs[idx] = EventConfig {
                 scope: TriggerEventScope::PerProtagonist,
                 order_mode: OrderMode::Lex,
+                priority: IntVal::Small(0),
             };
         }
         self.rebuild_configured(configs, whos, HashMap::new())
@@ -406,6 +414,12 @@ impl TriggerTrackerCore {
         if self.candidates.contains_key(&check_id) {
             return Ok(());
         }
+        let priority = self
+            .configs
+            .get(check_id.event_idx)
+            .ok_or(TriggerError::InvalidEventIndex(check_id.event_idx))?
+            .priority
+            .clone();
         let sort_key = self.resolve_sort_key(check_id.event_idx, check_id.who.as_ref())?;
         self.seq = self.seq.wrapping_add(1);
         if self.seq == 0 {
@@ -422,6 +436,7 @@ impl TriggerTrackerCore {
         let event_idx = check_id.event_idx;
         self.candidates.insert(check_id, ver);
         self.heap.push(Reverse(HeapEntry {
+            priority: Reverse(priority),
             event_idx,
             who_is_some,
             sort_key,
@@ -469,12 +484,19 @@ impl TriggerTrackerCore {
         let mut keys: Vec<CheckId> = self.candidates.keys().cloned().collect();
         self.seq = 1;
         for cid in keys.drain(..) {
+            let priority = self
+                .configs
+                .get(cid.event_idx)
+                .ok_or(TriggerError::InvalidEventIndex(cid.event_idx))?
+                .priority
+                .clone();
             let sk = self.resolve_sort_key(cid.event_idx, cid.who.as_ref())?;
             let who_is_some = cid.who.is_some();
             let who_str = cid.who.clone().unwrap_or_else(|| self.empty_str.clone());
             let event_idx = cid.event_idx;
             self.candidates.insert(cid, 1);
             heap_vec.push(Reverse(HeapEntry {
+                priority: Reverse(priority),
                 event_idx,
                 who_is_some,
                 sort_key: sk,
@@ -823,14 +845,17 @@ mod tests {
                     EventConfig {
                         scope: TriggerEventScope::PerProtagonist,
                         order_mode: OrderMode::Int,
+                        priority: IntVal::Small(0),
                     },
                     EventConfig {
                         scope: TriggerEventScope::PerProtagonist,
                         order_mode: OrderMode::Lex,
+                        priority: IntVal::Small(0),
                     },
                     EventConfig {
                         scope: TriggerEventScope::Global,
                         order_mode: OrderMode::Global,
+                        priority: IntVal::Small(0),
                     },
                 ],
                 ["10", "2"],
@@ -1001,6 +1026,7 @@ mod tests {
         let configs = vec![EventConfig {
             scope: TriggerEventScope::PerProtagonist,
             order_mode: OrderMode::External,
+            priority: IntVal::Small(0),
         }];
         let mut ext = HashMap::new();
         ext.insert((0, Arc::from("a")), SortKey::Int(IntVal::Small(1)));
@@ -1025,6 +1051,7 @@ mod tests {
         let configs = vec![EventConfig {
             scope: TriggerEventScope::PerProtagonist,
             order_mode: OrderMode::External,
+            priority: IntVal::Small(0),
         }];
         let mut ext = HashMap::new();
         ext.insert((0, Arc::from("a")), SortKey::Int(IntVal::Small(1)));
@@ -1054,5 +1081,79 @@ mod tests {
             parse_int_sort_key("\u{ff11}\u{ff10}"),
             Err(TriggerError::UnsupportedIntOrderKey(_))
         ));
+    }
+
+    #[test]
+    fn static_priority_bands_extreme_ints_and_re_enqueue_preemption() {
+        let mut tracker = TriggerTrackerCore::new();
+        let huge = IntVal::from_bigint(BigInt::from(10u64).pow(30));
+        let neg_huge = IntVal::from_bigint(-BigInt::from(10u64).pow(30));
+        tracker
+            .rebuild_configured(
+                vec![
+                    EventConfig {
+                        scope: TriggerEventScope::Global,
+                        order_mode: OrderMode::Global,
+                        priority: neg_huge,
+                    },
+                    EventConfig {
+                        scope: TriggerEventScope::Global,
+                        order_mode: OrderMode::Global,
+                        priority: IntVal::Small(i64::MIN),
+                    },
+                    EventConfig {
+                        scope: TriggerEventScope::PerProtagonist,
+                        order_mode: OrderMode::Lex,
+                        priority: IntVal::Small(0),
+                    },
+                    EventConfig {
+                        scope: TriggerEventScope::Global,
+                        order_mode: OrderMode::Global,
+                        priority: IntVal::Small(0),
+                    },
+                    EventConfig {
+                        scope: TriggerEventScope::Global,
+                        order_mode: OrderMode::Global,
+                        priority: IntVal::Small(100),
+                    },
+                    EventConfig {
+                        scope: TriggerEventScope::Global,
+                        order_mode: OrderMode::Global,
+                        priority: IntVal::Small(i64::MAX),
+                    },
+                    EventConfig {
+                        scope: TriggerEventScope::Global,
+                        order_mode: OrderMode::Global,
+                        priority: huge,
+                    },
+                ],
+                ["b", "a"],
+                HashMap::new(),
+            )
+            .unwrap();
+
+        // Highest priority pops first; re-enqueueing it preempts all lower bands.
+        assert_eq!(tracker.pop_candidate(), Some(CheckId::global(6)));
+        tracker
+            .after_fire(CheckId::global(6), true, [Slot::global("x")])
+            .unwrap();
+        assert_eq!(tracker.pop_candidate(), Some(CheckId::global(6)));
+
+        let mut rest = Vec::new();
+        while let Some(cid) = tracker.pop_candidate() {
+            rest.push((cid.event_idx, cid.who.map(|w| w.to_string())));
+        }
+        assert_eq!(
+            rest,
+            vec![
+                (5, None),
+                (4, None),
+                (2, Some("a".to_string())),
+                (2, Some("b".to_string())),
+                (3, None),
+                (1, None),
+                (0, None),
+            ]
+        );
     }
 }

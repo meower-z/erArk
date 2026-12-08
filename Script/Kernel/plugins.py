@@ -37,7 +37,7 @@ class EventTable:
         """在 module 名下登记或更新事件规格，涉及已载入模块时立刻重编并通知失效"""
         self.specs[name] = spec
         if self._core is not None:
-            if self._core.add(name, module):
+            if self._core.add(name, module, spec.priority):
                 self.active[:] = self._core.active()
                 if self._on_loaded_change is not None:
                     self._on_loaded_change()
@@ -78,6 +78,7 @@ class EventTable:
                 if name not in seen:
                     seen.add(name)
                     compiled.append(name)
+        compiled.sort(key=lambda name: self.specs[name].priority, reverse=True)
         self.active[:] = compiled
 
 

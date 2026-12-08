@@ -84,17 +84,20 @@ class Toy:
         return lambda fn: core.action(self.name(suffix))(self.own(fn))
 
     def event(
-        self, suffix: str, trigger: core.Trigger[Any]
+        self, suffix: str, trigger: core.Trigger[Any], *, priority: int = 0
     ) -> Callable[..., Any]:
         """
         这个插件的事件
         Keyword arguments:
         suffix -- 事件名的后半
         trigger -- 事件的触发函数
+        priority -- 静态整数优先级，缺省 0
         Return arguments:
         Callable -- 装饰器
         """
-        return lambda fn: core.event(self.name(suffix), trigger)(self.own(fn))
+        return lambda fn: core.event(
+            self.name(suffix), trigger, priority=priority
+        )(self.own(fn))
 
     def rule(self, suffix: str) -> Callable[..., Any]:
         """

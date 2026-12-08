@@ -87,11 +87,25 @@ def eval_event(
 
 @dataclass(frozen=True, slots=True)
 class EventSpec:
-    """单条内核事件的元数据：事件名、作用域与主角平手排序键"""
+    """单条内核事件的元数据：事件名、作用域、主角平手排序键与静态整数优先级"""
 
     name: str
     scope: EventScope
     order_key: Callable[[str], Any] | None = None
+    priority: int = 0
+
+    def __post_init__(self) -> None:
+        """校验作用域、平手排序键与精确整数优先级"""
+        if self.scope not in ("global", "per-protagonist"):
+            raise ValueError(f"unknown event scope {self.scope!r}")
+        if self.order_key is not None and self.scope != "per-protagonist":
+            raise ValueError(
+                "order_key is only valid for per-protagonist events"
+            )
+        if type(self.priority) is not int:
+            raise TypeError(
+                f"event priority must be int, got {type(self.priority).__name__}"
+            )
 
 
 class TriggerTracker:
@@ -126,7 +140,7 @@ class TriggerTracker:
         self._py_sub_slots: dict[str, set[Slot]] = {}
         self._index_sub_slots: dict[str, set[Slot]] = {}
         self._py_candidates: set[CheckId] = set()
-        self._heap: list[tuple[int, Any, str, CheckId]] = []
+        self._heap: list[tuple[int, int, Any, str, CheckId]] = []
         self._always: set[CheckId] = set()
         self._synced_state: GameState | None = None
         self._events_snapshot: tuple[str, ...] = ()
@@ -203,6 +217,7 @@ class TriggerTracker:
         heappush(
             self._heap,
             (
+                -self._specs[event_idx].priority,
                 event_idx,
                 self._sort_key(event_idx, who),
                 "" if who is None else who,
@@ -214,7 +229,7 @@ class TriggerTracker:
         heap = self._heap
         candidates = self._py_candidates
         while heap:
-            _, _, _, check_id = heappop(heap)
+            _, _, _, _, check_id = heappop(heap)
             if check_id in candidates:
                 candidates.remove(check_id)
                 return check_id
@@ -224,6 +239,7 @@ class TriggerTracker:
         if len(self._heap) > max(64, len(self._py_candidates) * 4):
             self._heap = [
                 (
+                    -self._specs[cid[0]].priority,
                     cid[0],
                     self._sort_key(cid[0], cid[1]),
                     "" if cid[1] is None else cid[1],
@@ -338,17 +354,19 @@ class TriggerTracker:
         self._per_protagonist = per_p
         chars = game.characters
         if self._core is not None:
-            configs: list[tuple[str, str]] = []
+            configs: list[tuple[str, str, int]] = []
             ext_events: list[tuple[int, Callable[[str], Any]]] = []
             for idx, spec in enumerate(resolved):
                 if spec.scope == "global":
-                    configs.append(("global", "global"))
+                    configs.append(("global", "global", spec.priority))
                 elif spec.order_key is None:
-                    configs.append(("per-protagonist", "lex"))
+                    configs.append(("per-protagonist", "lex", spec.priority))
                 elif spec.order_key is int:
-                    configs.append(("per-protagonist", "int"))
+                    configs.append(("per-protagonist", "int", spec.priority))
                 else:
-                    configs.append(("per-protagonist", "external"))
+                    configs.append(
+                        ("per-protagonist", "external", spec.priority)
+                    )
                     ext_events.append((idx, spec.order_key))
             ext_keys: list[tuple[int, str, Any]] | None = None
             if ext_events:
@@ -370,20 +388,27 @@ class TriggerTracker:
                 return
         self._use_core = False
         self._ext_order_events = ()
-        heap: list[tuple[int, Any, str, CheckId]] = []
+        heap: list[tuple[int, int, Any, str, CheckId]] = []
         candidates = self._py_candidates
         for idx, spec in enumerate(resolved):
+            neg_prio = -spec.priority
             if spec.scope == "global":
                 cid: CheckId = (idx, None)
                 candidates.add(cid)
-                heap.append((idx, 0, "", cid))
+                heap.append((neg_prio, idx, 0, "", cid))
             else:
                 key_fn = spec.order_key
                 for who in chars:
                     cid = (idx, who)
                     candidates.add(cid)
                     heap.append(
-                        (idx, who if key_fn is None else key_fn(who), who, cid)
+                        (
+                            neg_prio,
+                            idx,
+                            who if key_fn is None else key_fn(who),
+                            who,
+                            cid,
+                        )
                     )
         if heap:
             heapify(heap)

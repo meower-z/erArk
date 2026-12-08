@@ -2,6 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
+use crate::value::IntVal;
+
 /// Errors raised by kernel event table and plugin lifecycle state machines.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LifecycleError {
@@ -28,16 +30,18 @@ impl fmt::Display for LifecycleError {
 
 impl std::error::Error for LifecycleError {}
 
-/// Pure-Rust module-indexed event table that compiles active events in plugin load order.
+/// Pure-Rust module-indexed event table that compiles active events by descending priority,
+/// tie-breaking in plugin load order and per-module registration order.
 ///
 /// Mirrors `Script/Kernel/plugins.py::EventTable`:
-/// - Tracks per-module registration order and event ownership.
-/// - Re-registering an event under a new module migrates ownership cleanly.
-/// - Recompiles active events in plugin order, deduplicating repeated modules.
+/// - Tracks per-module registration order, event ownership, and static integer priority.
+/// - Re-registering an event under a new module or priority migrates/updates it cleanly.
+/// - Recompiles active events in descending priority order, preserving plugin/registration order on ties.
 #[derive(Clone, Debug, Default)]
 pub struct EventTableCore {
     by_module: HashMap<Arc<str>, Vec<Arc<str>>>,
     owners: HashMap<Arc<str>, Arc<str>>,
+    priorities: HashMap<Arc<str>, IntVal>,
     plugins: Vec<Arc<str>>,
     loaded_set: HashSet<Arc<str>>,
     active: Vec<Arc<str>>,
@@ -48,13 +52,27 @@ impl EventTableCore {
         Self::default()
     }
 
-    /// Register or transfer ownership of `name` under `module`.
+    /// Register or transfer ownership of `name` under `module` with default priority `0`.
     ///
     /// Returns `true` if either `module` or the previous owner is currently loaded
     /// (meaning `active` was recompiled and dependent caches should be invalidated).
     pub fn add(&mut self, name: impl Into<Arc<str>>, module: impl Into<Arc<str>>) -> bool {
+        self.add_with_priority(name, module, IntVal::Small(0))
+    }
+
+    /// Register or transfer ownership of `name` under `module` with static integer `priority`.
+    ///
+    /// Higher `priority` values compile earlier; equal priorities preserve plugin load order
+    /// and per-module registration order.
+    pub fn add_with_priority(
+        &mut self,
+        name: impl Into<Arc<str>>,
+        module: impl Into<Arc<str>>,
+        priority: impl Into<IntVal>,
+    ) -> bool {
         let name_arc: Arc<str> = name.into();
         let mod_arc: Arc<str> = module.into();
+        let prio: IntVal = priority.into();
         let prev_owner = self.owners.get(name_arc.as_ref()).cloned();
         if let Some(prev) = &prev_owner {
             if prev.as_ref() != mod_arc.as_ref() {
@@ -64,6 +82,7 @@ impl EventTableCore {
             }
         }
         self.owners.insert(name_arc.clone(), mod_arc.clone());
+        self.priorities.insert(name_arc.clone(), prio);
         let bucket = self.by_module.entry(mod_arc.clone()).or_default();
         if !bucket.iter().any(|item| item.as_ref() == name_arc.as_ref()) {
             bucket.push(name_arc);
@@ -102,6 +121,10 @@ impl EventTableCore {
         self.owners.get(name).map(|s| s.as_ref())
     }
 
+    pub fn priority_of(&self, name: &str) -> Option<&IntVal> {
+        self.priorities.get(name)
+    }
+
     pub fn load<S, I>(&mut self, plugins: I) -> &[Arc<str>]
     where
         S: Into<Arc<str>>,
@@ -133,6 +156,12 @@ impl EventTableCore {
                 }
             }
         }
+        let zero = IntVal::Small(0);
+        compiled.sort_by(|a, b| {
+            let pa = self.priorities.get(a).unwrap_or(&zero);
+            let pb = self.priorities.get(b).unwrap_or(&zero);
+            pb.cmp(pa)
+        });
         self.active = compiled;
     }
 }
@@ -357,6 +386,36 @@ mod tests {
         assert_eq!(
             table.active().iter().map(|s| s.as_ref()).collect::<Vec<_>>(),
             vec!["ev_a", "ev_b"]
+        );
+    }
+
+    #[test]
+    fn event_table_sorts_by_descending_priority_and_preserves_ties() {
+        let mut table = EventTableCore::new();
+        assert!(!table.add_with_priority("low", "mod_a", -10));
+        assert!(!table.add_with_priority("def_a1", "mod_a", 0));
+        assert!(!table.add_with_priority("def_a2", "mod_a", 0));
+        assert!(!table.add_with_priority("def_b", "mod_b", 0));
+        assert!(!table.add_with_priority("high_b", "mod_b", 100));
+        assert!(!table.add_with_priority("min_p", "mod_a", i64::MIN));
+        assert!(!table.add_with_priority("max_p", "mod_b", i64::MAX));
+
+        let active: Vec<&str> = table
+            .load(["core", "mod_a", "mod_b"])
+            .iter()
+            .map(|s| s.as_ref())
+            .collect();
+        assert_eq!(
+            active,
+            vec!["max_p", "high_b", "def_a1", "def_a2", "def_b", "low", "min_p"]
+        );
+        assert_eq!(table.priority_of("high_b"), Some(&IntVal::Small(100)));
+
+        // Re-registering on loaded module with new priority recompiles immediately.
+        assert!(table.add_with_priority("low", "mod_a", 100));
+        assert_eq!(
+            table.active().iter().map(|s| s.as_ref()).collect::<Vec<_>>(),
+            vec!["max_p", "low", "high_b", "def_a1", "def_a2", "def_b", "min_p"]
         );
     }
 
