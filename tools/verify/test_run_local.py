@@ -1,4 +1,9 @@
-"""测试 tools/run_local.py 的更新自重启、增量依赖、Rust 构建、缓存失效与启动逻辑。"""
+"""
+测试 tools/run_local.py 的更新自重启、增量依赖、Rust 构建与强制原生启动。
+
+用法：
+    python -m unittest tools.verify.test_run_local
+"""
 
 from collections.abc import Mapping
 import json
@@ -197,8 +202,8 @@ class TestGitUpdateAndReexec(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
 
 
-class TestDepsRustCachesAndLaunch(unittest.TestCase):
-    """验证 Python 依赖、Rust 构建、数据缓存失效、启动强制与状态容错。"""
+class TestDepsRustAndLaunch(unittest.TestCase):
+    """验证 Python 依赖隔离、Rust 增量构建、启动强制与状态容错。"""
 
     def setUp(self) -> None:
         """准备独立临时仓库、缓存目录与伪造 cargo 目录。"""
@@ -215,8 +220,8 @@ class TestDepsRustCachesAndLaunch(unittest.TestCase):
             return []
         return [json.loads(ln) for ln in log.read_text("utf-8").splitlines()]
 
-    def test_incremental_python_deps_and_fallback(self) -> None:
-        """验证依赖安装、指纹跳过、已满足跳过、强制重装与无 packaging 降级。"""
+    def test_incremental_python_deps_and_venv_symlink_isolation(self) -> None:
+        """验证依赖安装、指纹跳过、强制重装与同底座符号链接虚拟环境隔离。"""
         pip_log = self.tmp / "pip.jsonl"
         fake_py = _make_fake_python(self.tmp, pip_log)
         req = self.root / "requirements.txt"
@@ -233,28 +238,31 @@ class TestDepsRustCachesAndLaunch(unittest.TestCase):
             self.root, st, python_exe=fake_py, force=True
         )
         self.assertTrue(ran)
-        req.write_text("# comment only\n\n", encoding="utf-8")
-        st_sat, ran = run_local.sync_python_deps(
-            self.root, run_local.LocalState(), python_exe=fake_py, force=False
+        req.write_text("erark-nonexistent-pkg>=2.0.0\n", encoding="utf-8")
+        st, ran = run_local.sync_python_deps(
+            self.root, st, python_exe=fake_py, force=False
         )
-        self.assertFalse(ran)
-        self.assertTrue(st_sat.pip_fingerprints)
-        self.assertEqual(len(pip_log.read_text("utf-8").splitlines()), 2)
-        no_pkg = {
-            "packaging": None,
-            "packaging.requirements": None,
-            "packaging.version": None,
-        }
-        req.write_text("demo-pkg>=1.2.0\n", encoding="utf-8")
-        with mock.patch.dict(sys.modules, no_pkg):
-            for ver, expected in (("1.2.0.post1", True), ("1.2.0a1", False)):
-                with mock.patch("importlib.metadata.version", return_value=ver):
-                    self.assertIs(
-                        run_local.requirements_satisfied(req), expected
-                    )
-            req.write_text("demo-pkg==1.2.0\n", encoding="utf-8")
-            with mock.patch("importlib.metadata.version", return_value="1.2.0"):
-                self.assertFalse(run_local.requirements_satisfied(req))
+        self.assertTrue(ran)
+        expected_calls = 3
+        if sys.platform != "win32":
+            venv_a = self.tmp / "venv_a" / "python"
+            venv_b = self.tmp / "venv_b" / "python"
+            venv_a.parent.mkdir()
+            venv_b.parent.mkdir()
+            venv_a.symlink_to(fake_py)
+            venv_b.symlink_to(fake_py)
+            st, ran_a = run_local.sync_python_deps(
+                self.root, st, python_exe=str(venv_a), force=False
+            )
+            st, ran_b = run_local.sync_python_deps(
+                self.root, st, python_exe=str(venv_b), force=False
+            )
+            self.assertTrue(ran_a)
+            self.assertTrue(ran_b)
+            expected_calls += 2
+        self.assertEqual(
+            len(pip_log.read_text("utf-8").splitlines()), expected_calls
+        )
 
     def test_incremental_rust_rebuild_triggers_and_probe_guard(self) -> None:
         """验证 Rust 缺失/源码/清单/模式/探针/强制触发重建、缺 cargo 与失败拦截。"""
@@ -321,57 +329,6 @@ class TestDepsRustCachesAndLaunch(unittest.TestCase):
         )
         self.assertEqual(p.returncode, 1)
         self.assertFalse((self.root / "game_run.json").exists())
-
-    def test_incremental_data_cache_invalidation(self) -> None:
-        """验证数据缓存首次失效、未变保留、忽略 talk/ai、精准失效与强制失效。"""
-        srcs = {
-            "data/talk/a.txt": "v1",
-            "data/talk/ai/prompt.txt": "ai1",
-            "data/talk_common/c.txt": "c1",
-            "data/map/m.txt": "m1",
-        }
-        for rel, body in srcs.items():
-            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
-            (self.root / rel).write_text(body, encoding="utf-8")
-        outs = (
-            "data/Character_Talk.json",
-            "data/Talk_Common.json",
-            "data/SceneData",
-            "data/MapData",
-            "data/PlaceData",
-        )
-
-        def seed() -> None:
-            """写入全部预置生成缓存文件。"""
-            for rel in outs:
-                (self.root / rel).write_text("cached", encoding="utf-8")
-
-        inv_fn = run_local.invalidate_stale_data_caches
-        seed()
-        st, inv = inv_fn(self.root, run_local.LocalState(), force=False)
-        self.assertEqual(inv, ("talk", "talk_common", "map"))
-        self.assertTrue(all(not (self.root / o).exists() for o in outs))
-        seed()
-        st, inv = inv_fn(self.root, st, force=False)
-        self.assertEqual(inv, ())
-        (self.root / "data/talk/ai/prompt.txt").write_text("ai2-more", "utf-8")
-        st, inv = inv_fn(self.root, st, force=False)
-        self.assertEqual(inv, ())
-        (self.root / "data/talk/a.txt").write_text("v2-more", "utf-8")
-        st, inv = inv_fn(self.root, st, force=False)
-        self.assertEqual(inv, ("talk",))
-        self.assertFalse((self.root / "data/Character_Talk.json").exists())
-        self.assertTrue((self.root / "data/Talk_Common.json").exists())
-        self.assertTrue((self.root / "data/SceneData").exists())
-        seed()
-        (self.root / "data/map/m.txt").write_text("m2-more", "utf-8")
-        st, inv = inv_fn(self.root, st, force=False)
-        self.assertEqual(inv, ("map",))
-        self.assertTrue((self.root / "data/Character_Talk.json").exists())
-        self.assertFalse((self.root / "data/MapData").exists())
-        seed()
-        _, inv = inv_fn(self.root, st, force=True)
-        self.assertEqual(inv, ("talk", "talk_common", "map"))
 
     def test_launch_enforcement_no_launch_and_corrupt_state(self) -> None:
         """验证启动透传退出码与 ERARK_REQUIRE_RUST=1、--no-launch 及状态容错。"""

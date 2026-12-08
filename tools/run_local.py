@@ -5,11 +5,10 @@ import argparse
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 import hashlib
-from importlib import import_module, metadata
+from importlib import import_module
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 from subprocess import run
 import sys
@@ -18,9 +17,6 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE_VERSION = 1
-_REQ_RE = re.compile(
-    r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\s*>=\s*([0-9]+(?:\.[0-9]+)*))?$"
-)
 
 
 @dataclass(frozen=True)
@@ -33,38 +29,16 @@ class RunOptions:
     locked: bool = False
     force_rust: bool = False
     force_deps: bool = False
-    force_data: bool = False
-
-
-@dataclass(frozen=True)
-class DataCacheGroup:
-    """一组由源目录派生的数据缓存文件及其遍历排除规则。"""
-
-    name: str
-    source_dir: str
-    exclude_top_dirs: tuple[str, ...]
-    output_files: tuple[str, ...]
-
-
-_MAP_OUT = ("data/SceneData", "data/MapData", "data/PlaceData")
-DATA_CACHE_GROUPS: tuple[DataCacheGroup, ...] = (
-    DataCacheGroup("talk", "data/talk", ("ai",), ("data/Character_Talk.json",)),
-    DataCacheGroup(
-        "talk_common", "data/talk_common", (), ("data/Talk_Common.json",)
-    ),
-    DataCacheGroup("map", "data/map", (), _MAP_OUT),
-)
 
 
 @dataclass(frozen=True)
 class LocalState:
-    """单个仓库副本的增量构建与缓存指纹状态快照。"""
+    """单个仓库副本的增量依赖与 Rust 构建指纹快照。"""
 
     version: int = STATE_VERSION
     pip_fingerprints: dict[str, str] = field(default_factory=dict)
     rust_fingerprint: str | None = None
     rust_artifact_sha256: str | None = None
-    data_fingerprints: dict[str, str] = field(default_factory=dict)
 
 
 class LocalRunnerError(RuntimeError):
@@ -100,20 +74,16 @@ def load_state(path: Path) -> LocalState:
         return LocalState()
     if not isinstance(d, dict) or type(d.get("version")) is not int:
         return LocalState()
-    p, dt = d.get("pip_fingerprints"), d.get("data_fingerprints")
+    p = d.get("pip_fingerprints")
     rf, rs = d.get("rust_fingerprint"), d.get("rust_artifact_sha256")
     if d["version"] != STATE_VERSION or not (
         isinstance(p, dict)
-        and isinstance(dt, dict)
         and isinstance(rf, str | None)
         and isinstance(rs, str | None)
-        and all(
-            isinstance(k, str) and isinstance(v, str)
-            for k, v in (*p.items(), *dt.items())
-        )
+        and all(isinstance(k, str) and isinstance(v, str) for k, v in p.items())
     ):
         return LocalState()
-    return LocalState(STATE_VERSION, dict(p), rf, rs, dict(dt))
+    return LocalState(STATE_VERSION, dict(p), rf, rs)
 
 
 def save_state(path: Path, state: LocalState) -> None:
@@ -159,60 +129,27 @@ def pull_latest(root: Path) -> bool:
     return before != git(["rev-parse", "HEAD"], "读取 HEAD 失败")
 
 
-def requirements_satisfied(req_path: Path) -> bool:
-    """检查当前环境已安装包是否满足 requirements.txt 声明。"""
-    if not req_path.is_file():
-        return False
-    try:
-        req_cls = import_module("packaging.requirements").Requirement
-        ver_cls = import_module("packaging.version").Version
-    except ImportError:
-        req_cls = ver_cls = None
-    ver_pat = r"^([0-9]+(?:\.[0-9]+)*)(?:\.post[0-9]+)?$"
-    for raw in req_path.read_text(encoding="utf-8").splitlines():
-        if not (line := raw.split("#", 1)[0].strip()):
-            continue
-        if line.startswith("-"):
-            return False
-        try:
-            if req_cls and ver_cls:
-                req = req_cls(line)
-                if req.marker and not req.marker.evaluate():
-                    continue
-                ver = ver_cls(metadata.version(req.name))
-                if not req.specifier.contains(ver):
-                    return False
-            elif not (m := _REQ_RE.match(line)):
-                return False
-            elif min_v := m.group(2):
-                vm = re.match(ver_pat, metadata.version(m.group(1)).strip())
-                if not vm:
-                    return False
-                a, b = (
-                    [int(x) for x in s.split(".")] for s in (vm.group(1), min_v)
-                )
-                n = max(len(a), len(b))
-                if a + [0] * (n - len(a)) < b + [0] * (n - len(b)):
-                    return False
-            else:
-                metadata.version(m.group(1))
-        except (metadata.PackageNotFoundError, ValueError):
-            return False
-    return True
+def python_env_key(python_exe: str) -> str:
+    """返回不解引用符号链接的解释器绝对路径，隔离同底座的不同虚拟环境。"""
+    return os.path.abspath(python_exe)
 
 
 def sync_python_deps(
     root: Path, state: LocalState, *, python_exe: str, force: bool
 ) -> tuple[LocalState, bool]:
-    """按 requirements.txt 指纹与已装包状态增量同步 Python 依赖。"""
+    """按解释器路径与 requirements.txt 哈希增量同步 Python 依赖。"""
     req = root / "requirements.txt"
     if not req.is_file():
         raise LocalRunnerError(f"未找到依赖清单：{req}")
-    h, key = fingerprint_file(req), str(Path(python_exe).resolve())
+    h, key = fingerprint_file(req), python_env_key(python_exe)
     if not force and state.pip_fingerprints.get(key) == h:
         return state, False
     fps = {**state.pip_fingerprints, key: h}
-    if not force and requirements_satisfied(req):
+    has_reqs = any(
+        ln.split("#", 1)[0].strip()
+        for ln in req.read_text(encoding="utf-8").splitlines()
+    )
+    if not force and not has_reqs:
         return replace(state, pip_fingerprints=fps), False
     print("[run_local] 同步 Python 依赖 (requirements.txt)...")
     cmd = [python_exe, "-m", "pip", "install", "-r", str(req)]
@@ -316,48 +253,6 @@ def sync_rust_extension(
     return replace(state, rust_fingerprint=fp, rust_artifact_sha256=sha), True
 
 
-def fingerprint_tree(
-    base_dir: Path, *, exclude_top_dirs: tuple[str, ...] = ()
-) -> str:
-    """基于 os.scandir 收集目录文件元数据并计算 SHA-256 指纹。"""
-    h = hashlib.sha256()
-    if not base_dir.is_dir():
-        return h.hexdigest()
-    excl, recs, stack = set(exclude_top_dirs), [], [(base_dir, "", True)]
-    while stack:
-        cur, pref, top = stack.pop()
-        with os.scandir(cur) as it:
-            for e in it:
-                rel = f"{pref}/{e.name}" if pref else e.name
-                if e.is_dir(follow_symlinks=False):
-                    if not (top and e.name in excl):
-                        stack.append((Path(e.path), rel, False))
-                elif e.is_file(follow_symlinks=False):
-                    st = e.stat(follow_symlinks=False)
-                    recs.append((rel, st.st_size, st.st_mtime_ns))
-    for rel, sz, mt in sorted(recs):
-        h.update(f"{rel}\0{sz}\0{mt}\n".encode())
-    return h.hexdigest()
-
-
-def invalidate_stale_data_caches(
-    root: Path, state: LocalState, *, force: bool
-) -> tuple[LocalState, tuple[str, ...]]:
-    """按源目录指纹删除过期数据缓存文件，触发游戏启动时重建。"""
-    fps, removed = dict(state.data_fingerprints), []
-    for g in DATA_CACHE_GROUPS:
-        src = root / g.source_dir
-        cur = fingerprint_tree(src, exclude_top_dirs=g.exclude_top_dirs)
-        if force or fps.get(g.name) != cur:
-            outs = [p for o in g.output_files if (p := root / o).is_file()]
-            for p in outs:
-                p.unlink(missing_ok=True)
-            if outs:
-                removed.append(g.name)
-            fps[g.name] = cur
-    return replace(state, data_fingerprints=fps), tuple(removed)
-
-
 def launch_game(
     root: Path, *, python_exe: str, env: Mapping[str, str] | None = None
 ) -> int:
@@ -373,7 +268,7 @@ def run_local(
     raw_argv: Sequence[str] = (),
     python_exe: str = sys.executable,
 ) -> int:
-    """按序执行拉取自重启、依赖同步、Rust 构建、缓存失效与游戏启动。"""
+    """按序执行拉取自重启、依赖同步、Rust 构建与强制原生启动。"""
     o, py, env = options, python_exe, os.environ
     if (
         o.pull
@@ -401,10 +296,6 @@ def run_local(
     save_state(sp, st)
     if not built:
         print("[run_local] Rust 原生扩展已是最新，跳过构建。")
-    st, inv = invalidate_stale_data_caches(root, st, force=o.force_data)
-    save_state(sp, st)
-    if inv:
-        print(f"[run_local] 已清理过期数据缓存：{', '.join(inv)}")
     if not o.launch:
         return 0
     print("[run_local] 启动游戏 (ERARK_REQUIRE_RUST=1)...")
@@ -425,7 +316,6 @@ def build_parser() -> argparse.ArgumentParser:
         ("locked", "传 --locked 给 cargo"),
         ("force-rust", "强制重编 Rust 扩展"),
         ("force-deps", "强制重装 Python 依赖"),
-        ("force-data", "强制清理生成数据缓存"),
     ):
         p.add_argument(f"--{flag}", action="store_true", help=h)
     return p
