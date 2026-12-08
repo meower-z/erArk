@@ -6,7 +6,6 @@ pure_expr 表达式构造辅助以及基于 expr_symbols.SymbolEngine 的只读�
 
 from plugins.character_availability_flags._compiled import (
     CompiledAvailabilityFlags,
-    compile_availability_flags,
 )
 from plugins.character_availability_flags._registry import (
     AvailabilityFlagRegistry,
@@ -28,6 +27,7 @@ from plugins.character_availability_flags._types import (
     FlagContribution,
     FlagKind,
     FlagSpec,
+    FlagSpecSource,
     InvalidFlagNameError,
     UnknownFlagError,
     all_flags_expr,
@@ -49,6 +49,7 @@ __all__ = (
     "FlagContribution",
     "FlagKind",
     "FlagSpec",
+    "FlagSpecSource",
     "HIGH_PRIORITY_ERRAND",
     "IMMOBILIZED",
     "IMPAIRED_CONSCIOUSNESS",
@@ -62,7 +63,6 @@ __all__ = (
     "UnknownFlagError",
     "all_flags_expr",
     "any_flag_expr",
-    "compile_availability_flags",
     "flag_expr",
     "flag_ref",
     "flag_symbol",

@@ -351,10 +351,29 @@ class CharacterAvailabilityFlagsEdgeTest(FastTestCase):
                     UNCONSCIOUS, BoolExpr.callback("flag_on"), plugin_id="p"
                 )
                 r2.bind_to_builder(b)
+                b.contribute_union(
+                    "availability.off_island",
+                    BoolExpr.const(True),
+                    plugin_id="external_union",
+                )
                 eng = self._compile_engine(b, mode)
                 compiled = CompiledAvailabilityFlags.from_engine(r2, eng)
 
                 st = _tiny_state()
+                self.assertEqual(
+                    compiled.compiled_expr(OFF_ISLAND), BoolExpr.const(False)
+                )
+                self.assertFalse(compiled.is_flagged(st, "a", OFF_ISLAND))
+                self.assertTrue(compiled.is_always_false(OFF_ISLAND))
+                from_iter = CompiledAvailabilityFlags.from_engine(
+                    r2.specs(), eng
+                )
+                self.assertTrue(from_iter.is_flagged(st, "a", UNCONSCIOUS))
+                with self.assertRaises(FlagConflictError):
+                    CompiledAvailabilityFlags.from_engine(
+                        (compiled.spec(OFF_ISLAND), compiled.spec(OFF_ISLAND)),
+                        eng,
+                    )
                 with self.assertRaises(UnknownFlagError):
                     compiled.is_flagged(st, "a", "typo_flag")
                 with self.assertRaises(UnknownFlagError):

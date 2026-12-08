@@ -8,28 +8,25 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from plugins.expr_symbols import (
     CompiledRuleIndex,
     SymbolEngine,
     SymbolQuery,
-    SymbolRegistryBuilder,
     validate_role_name,
 )
 from plugins.pure_expr import BoolExpr
 
 from plugins.character_availability_flags._types import (
     AvailabilityFlagError,
+    FlagConflictError,
     FlagSpec,
+    FlagSpecSource,
     UnknownFlagError,
     flag_expr,
+    flag_raw_expr,
 )
-
-if TYPE_CHECKING:
-    from plugins.character_availability_flags._registry import (
-        AvailabilityFlagRegistry,
-    )
 
 
 def _coerce_flag_iterable(
@@ -81,17 +78,20 @@ class CompiledAvailabilityFlags:
     @classmethod
     def from_engine(
         cls,
-        registry: AvailabilityFlagRegistry,
+        source: FlagSpecSource | Iterable[FlagSpec],
         engine: SymbolEngine,
     ) -> CompiledAvailabilityFlags:
         """从已绑定的共享 SymbolEngine 构建不可变可用性标记门面并预折叠全部标记 AST。"""
-        from plugins.character_availability_flags._registry import (
-            AvailabilityFlagRegistry as _Registry,
-        )
-
-        if not isinstance(registry, _Registry):
+        if isinstance(source, FlagSpecSource):
+            raw_specs: Iterable[FlagSpec] = source.specs()
+        elif isinstance(source, Iterable) and not isinstance(
+            source, (str, bytes, bytearray)
+        ):
+            raw_specs = source
+        else:
             raise TypeError(
-                f"expected AvailabilityFlagRegistry, got {type(registry).__name__}"
+                f"expected FlagSpecSource or Iterable[FlagSpec], "
+                f"got {type(source).__name__}"
             )
         if not isinstance(engine, SymbolEngine):
             raise TypeError(
@@ -103,7 +103,11 @@ class CompiledAvailabilityFlags:
         symbol_exprs: dict[str, BoolExpr] = {}
         open_names: list[str] = []
         derived_names: list[str] = []
-        for spec in registry.specs():
+        for spec in raw_specs:
+            if not isinstance(spec, FlagSpec):
+                raise TypeError(f"expected FlagSpec, got {type(spec).__name__}")
+            if spec.name in specs:
+                raise FlagConflictError(f"duplicate flag spec: {spec.name!r}")
             if spec.symbol not in registered:
                 raise AvailabilityFlagError(
                     f"flag {spec.name!r} ({spec.symbol!r}) is not bound in SymbolEngine"
@@ -111,11 +115,9 @@ class CompiledAvailabilityFlags:
             specs[spec.name] = spec
             if spec.kind == "open":
                 open_names.append(spec.name)
-                compiled_exprs[spec.name] = engine.compile_union(spec.symbol)
             else:
-                assert spec.derived_expr is not None
                 derived_names.append(spec.name)
-                compiled_exprs[spec.name] = engine.fold_bool(spec.derived_expr)
+            compiled_exprs[spec.name] = engine.fold_bool(flag_raw_expr(spec))
             symbol_exprs[spec.name] = engine.fold_bool(flag_expr(spec.name))
         return cls(
             engine=engine,
@@ -379,19 +381,3 @@ class CompiledAvailabilityFlags:
     def __iter__(self) -> Iterator[str]:
         """按登记顺序迭代全部已编译标记短名。"""
         return iter(self._specs)
-
-
-def compile_availability_flags(
-    registry: AvailabilityFlagRegistry,
-    builder: SymbolRegistryBuilder | None = None,
-) -> CompiledAvailabilityFlags:
-    """将给定角色可用性标记注册表绑定并编译为不可变 CompiledAvailabilityFlags 门面。"""
-    from plugins.character_availability_flags._registry import (
-        AvailabilityFlagRegistry as _Registry,
-    )
-
-    if not isinstance(registry, _Registry):
-        raise TypeError(
-            f"expected AvailabilityFlagRegistry, got {type(registry).__name__}"
-        )
-    return registry.compile(builder)

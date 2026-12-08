@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import re
-from typing import Any, Literal
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from plugins.expr_symbols import validate_role_name, validate_symbol_name
 from plugins.pure_expr import BoolExpr
@@ -275,6 +275,27 @@ class FlagSpec:
                 raise FlagConflictError(
                     f"derived flag {valid_name!r} cannot have open contributions"
                 )
+
+
+@runtime_checkable
+class FlagSpecSource(Protocol):
+    """提供不可变可用性标记规格元组的只读协议。"""
+
+    def specs(self) -> tuple[FlagSpec, ...]:
+        """按登记顺序返回全部标记的不可变 FlagSpec 元组。"""
+        ...
+
+
+def flag_raw_expr(spec: FlagSpec) -> BoolExpr:
+    """将单个 FlagSpec 转为未折叠的原始 BoolExpr（开放标记取优先级排序析取，派生标记取派生表达式）。"""
+    if spec.kind == "open":
+        if not spec.contributions:
+            return BoolExpr.const(False)
+        if len(spec.contributions) == 1:
+            return spec.contributions[0].clause
+        return BoolExpr.or_(*(item.clause for item in spec.contributions))
+    assert spec.derived_expr is not None
+    return spec.derived_expr
 
 
 def _preset_spec(name: str, display_name: str, description: str) -> FlagSpec:

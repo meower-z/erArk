@@ -24,6 +24,7 @@ from plugins.character_availability_flags._types import (
     FlagContribution,
     FlagKind,
     FlagSpec,
+    flag_raw_expr,
     validate_flag_name,
     validate_plugin_id,
     validate_text_field,
@@ -71,17 +72,6 @@ class _MutableFlagEntry:
             contributions=ordered,
             derived_expr=self.derived_expr,
         )
-
-
-def _combine_open_clauses(
-    contributions: tuple[FlagContribution, ...],
-) -> BoolExpr:
-    """将已按优先级排序的开放子句合并为逻辑析取 BoolExpr，空集返回恒假。"""
-    if not contributions:
-        return BoolExpr.const(False)
-    if len(contributions) == 1:
-        return contributions[0].clause
-    return BoolExpr.or_(*(item.clause for item in contributions))
 
 
 class AvailabilityFlagRegistry:
@@ -274,38 +264,20 @@ class AvailabilityFlagRegistry:
     def bind_to_builder(
         self, builder: SymbolRegistryBuilder
     ) -> SymbolRegistryBuilder:
-        """将全部开放标记（联合槽位 + 角色布尔子表达式）与派生标记绑定到 SymbolRegistryBuilder。"""
+        """将全部开放与派生可用性标记以单一角色布尔子表达式绑定到 SymbolRegistryBuilder。"""
         if not isinstance(builder, SymbolRegistryBuilder):
             raise TypeError(
                 f"expected SymbolRegistryBuilder, got {type(builder).__name__}"
             )
         for spec in self.specs():
             owner = spec.owners[0] if spec.owners else PLUGIN_ID
-            if spec.kind == "open":
-                builder.declare_union(spec.symbol)
-                for contrib in spec.contributions:
-                    builder.contribute_union(
-                        spec.symbol,
-                        contrib.clause,
-                        priority=contrib.priority,
-                        plugin_id=contrib.plugin_id,
-                    )
-                builder.register_bool_expr(
-                    spec.symbol,
-                    _combine_open_clauses(spec.contributions),
-                    scope="character",
-                    absent_value=False,
-                    owner_plugin=owner,
-                )
-            else:
-                assert spec.derived_expr is not None
-                builder.register_bool_expr(
-                    spec.symbol,
-                    spec.derived_expr,
-                    scope="character",
-                    absent_value=False,
-                    owner_plugin=owner,
-                )
+            builder.register_bool_expr(
+                spec.symbol,
+                flag_raw_expr(spec),
+                scope="character",
+                absent_value=False,
+                owner_plugin=owner,
+            )
         return builder
 
     def compile(

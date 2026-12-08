@@ -38,7 +38,6 @@ from plugins.character_availability_flags import (
     CompiledAvailabilityFlags,
     all_flags_expr,
     any_flag_expr,
-    compile_availability_flags,
     flag_expr,
     flag_symbol,
     none_flags_expr,
@@ -241,7 +240,7 @@ class CharacterAvailabilityFlagsTest(FastTestCase):
         mode: str,
     ) -> CompiledAvailabilityFlags:
         with self._mode_ctx(mode):
-            compiled = compile_availability_flags(reg, builder)
+            compiled = reg.compile(builder)
         if mode == "rust":
             self.assertIsNotNone(compiled.engine._native)
         else:
