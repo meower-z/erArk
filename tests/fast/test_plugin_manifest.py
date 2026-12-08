@@ -349,6 +349,7 @@ class PluginManifestTest(FastTestCase):
                 "expr_symbols",
                 "seasonal_calendar",
                 "graph",
+                "sampling",
                 "event_priority_tier_registry",
                 "game_state_invariant_check",
                 "working_buffer",
@@ -380,6 +381,7 @@ class PluginManifestTest(FastTestCase):
             "expr_symbols",
             "seasonal_calendar",
             "graph",
+            "sampling",
         ):
             manifest = by_id[plugin_id]
             self.assertEqual(manifest.rust, RustComponent(crate=plugin_id))
@@ -388,6 +390,7 @@ class PluginManifestTest(FastTestCase):
                 PythonComponent(package=f"plugins.{plugin_id}", optional=None),
             )
         self.assertEqual(by_id["character_location"].dependencies, ())
+        self.assertEqual(by_id["sampling"].dependencies, ())
         avail_manifest = by_id["character_availability_flag_registry"]
         self.assertEqual(avail_manifest.dependencies, ("expr_symbols",))
         self.assertIsNone(avail_manifest.rust)

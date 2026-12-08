@@ -104,10 +104,10 @@ class RustBridgeTest(FastTestCase):
     def test_backend_info_and_abi_version(self) -> None:
         """校验 ABI_VERSION 与 backend_info 元数据字段"""
         mod = self._native_mod()
-        self.assertEqual(mod.ABI_VERSION, (0, 12, 0))
+        self.assertEqual(mod.ABI_VERSION, (0, 13, 0))
         info = mod.backend_info()
         self.assertEqual(info["backend"], "rust")
-        self.assertEqual(info["abi_version"], "0.12.0")
+        self.assertEqual(info["abi_version"], "0.13.0")
         self.assertEqual(info["abi3"], "py312")
 
     def test_persistent_map_structural_sharing_and_identity(self) -> None:
@@ -348,3 +348,34 @@ class RustBridgeTest(FastTestCase):
         self.assertEqual(pinfo["name"], "action_state_deltas")
         self.assertEqual(pinfo["window_key"], "action_state_deltas.window")
         self.assertEqual(pinfo["fallback_cleanup_priority"], 100)
+
+    def test_sampling_bridge(self) -> None:
+        """验证 RustSamplingRng 与 RustWeightedDistribution PyO3 桥接行为"""
+        mod = self._native_mod()
+        rng_a = mod.RustSamplingRng(42)
+        rng_b = mod.RustSamplingRng(42)
+        self.assertEqual(rng_a.state, rng_b.state)
+        self.assertEqual(rng_a.next_u64(), rng_b.next_u64())
+        restored = mod.RustSamplingRng.from_state(rng_a.state)
+        self.assertEqual(rng_a.uniform_float(), restored.uniform_float())
+        self.assertEqual(rng_a.rand_below(10), restored.rand_below(10))
+        self.assertEqual(rng_a.randint(-3, 7), restored.randint(-3, 7))
+        self.assertIsNone(rng_a.choice_index(0))
+
+        dist = mod.RustWeightedDistribution([0.0, 2.0, 0.0, 3.0, 0.0])
+        self.assertEqual(len(dist), 5)
+        self.assertEqual(dist.total_weight, 5.0)
+        self.assertEqual(dist.select_unit(0.0), 1)
+        self.assertEqual(dist.select_unit(0.4), 3)
+        self.assertEqual(dist.sample_index(rng_a), dist.sample_index(restored))
+
+        zero_dist = mod.RustWeightedDistribution([0.0, 0.0])
+        self.assertIsNone(zero_dist.sample_index(rng_a))
+        with self.assertRaises(ValueError):
+            mod.RustSamplingRng.from_state((0, 0, 0, 0))
+        with self.assertRaises(ValueError):
+            mod.RustWeightedDistribution([1.0, -0.5])
+        with self.assertRaises(ValueError):
+            mod.RustWeightedDistribution([1.0, float("nan")])
+        with self.assertRaises(ValueError):
+            dist.select_unit(1.0)
