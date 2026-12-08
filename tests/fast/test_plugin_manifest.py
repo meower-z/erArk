@@ -339,6 +339,7 @@ class PluginManifestTest(FastTestCase):
             set(ids),
             {
                 "action_history",
+                "action_picker",
                 "action_state_deltas",
                 "character_activation_status",
                 "character_availability_flag_registry",
@@ -432,6 +433,14 @@ class PluginManifestTest(FastTestCase):
             ),
         )
         self.assertIsNone(tiers_manifest.optional)
+        picker_manifest = by_id["action_picker"]
+        self.assertEqual(picker_manifest.dependencies, ())
+        self.assertIsNone(picker_manifest.rust)
+        self.assertEqual(
+            picker_manifest.python,
+            PythonComponent(package="plugins.action_picker", optional=None),
+        )
+        self.assertIsNone(picker_manifest.optional)
         working_manifest = by_id["working_buffer"]
         self.assertIsNone(working_manifest.rust)
         self.assertEqual(

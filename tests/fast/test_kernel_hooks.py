@@ -484,6 +484,10 @@ class KernelHookSealTest(KernelTestCase):
     ) -> None:
         """封口所有者卸载后不污染其他测试，重载恢复封口；内核自有封口在任意载入下生效"""
         owner, intruder = Toy(), Toy()
+        prev_owner = core._sealed.get(core.pick_next_action.name)
+        if prev_owner is not None:
+            core.unseal(core.pick_next_action, prev_owner)
+            self.addCleanup(core.seal, core.pick_next_action, prev_owner)
         core.seal(core.pick_next_action, owner.module.__name__)
         self.addCleanup(
             core.unseal, core.pick_next_action, owner.module.__name__

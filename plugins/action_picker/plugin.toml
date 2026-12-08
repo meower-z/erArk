@@ -1,0 +1,8 @@
+id = "action_picker"
+version = "0.1.0"
+display_name = "行动选择器"
+description = "单所有者封口 kernel.PickNextAction 的纯 Python 门控分发器，提供固定阶段流水线、按插件加载顺序覆盖、主角/NPC 通道隔离与选定后只读观察者"
+dependencies = []
+
+[python]
+package = "plugins.action_picker"
