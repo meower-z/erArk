@@ -383,14 +383,43 @@ class PluginManifestExtensionsTest(FastTestCase):
         self.assertEqual(ids, expected_ids)
         self.assertIn("character_location", ids)
         self.assertIn("expr_symbols", ids)
+        self.assertIn("character_availability_flags", ids)
         self.assertLess(ids.index("condition_filter"), ids.index("pure_expr"))
         self.assertLess(ids.index("pure_expr"), ids.index("expr_symbols"))
+        self.assertLess(
+            ids.index("expr_symbols"),
+            ids.index("character_availability_flags"),
+        )
         self.assertLess(
             ids.index("working_buffer"),
             ids.index("game_state_invariant_check"),
         )
+        expected_avail_syms = (
+            "availability.physiological_needs",
+            "availability.immobilized",
+            "availability.high_priority_errand",
+            "availability.abnormal_attire",
+            "availability.impaired_consciousness",
+            "availability.unconscious",
+            "availability.off_island",
+        )
+        expected_avail_ext = FrozenMapping(
+            {
+                "absent_values": FrozenMapping(
+                    {sym: False for sym in expected_avail_syms}
+                ),
+                "scopes": FrozenMapping(
+                    {sym: "character" for sym in expected_avail_syms}
+                ),
+            }
+        )
         for manifest in MANIFESTS.manifests():
-            self.assertEqual(manifest.extensions, EMPTY_EXTENSIONS)
+            if manifest.id == "character_availability_flags":
+                self.assertEqual(
+                    manifest.extension("expr_symbols"), expected_avail_ext
+                )
+            else:
+                self.assertEqual(manifest.extensions, EMPTY_EXTENSIONS)
             self.assertIn(manifest, {manifest})
         self.assertTrue(MANIFESTS.is_enabled("working_buffer"))
         self.assertFalse(MANIFESTS.is_enabled("game_state_invariant_check"))
@@ -403,4 +432,13 @@ class PluginManifestExtensionsTest(FastTestCase):
         with mock.patch.object(
             os, "walk", side_effect=AssertionError("禁止触碰磁盘")
         ):
-            self.assertEqual(query_manifest_extensions("expr_symbols"), ())
+            self.assertEqual(
+                query_manifest_extensions("expr_symbols"),
+                (
+                    ManifestExtensionEntry(
+                        plugin_id="character_availability_flags",
+                        enabled=True,
+                        section=expected_avail_ext,
+                    ),
+                ),
+            )

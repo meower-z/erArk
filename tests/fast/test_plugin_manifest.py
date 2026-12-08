@@ -340,6 +340,7 @@ class PluginManifestTest(FastTestCase):
             {
                 "action_history",
                 "character_activation_status",
+                "character_availability_flags",
                 "character_location",
                 "clock_timers",
                 "condition_filter",
@@ -358,6 +359,10 @@ class PluginManifestTest(FastTestCase):
             ids.index("condition_filter"), ids.index("expr_symbols")
         )
         self.assertLess(ids.index("pure_expr"), ids.index("expr_symbols"))
+        self.assertLess(
+            ids.index("expr_symbols"),
+            ids.index("character_availability_flags"),
+        )
         self.assertLess(
             ids.index("working_buffer"),
             ids.index("game_state_invariant_check"),
@@ -381,6 +386,36 @@ class PluginManifestTest(FastTestCase):
                 PythonComponent(package=f"plugins.{plugin_id}", optional=None),
             )
         self.assertEqual(by_id["character_location"].dependencies, ())
+        avail_manifest = by_id["character_availability_flags"]
+        self.assertEqual(avail_manifest.dependencies, ("expr_symbols",))
+        self.assertIsNone(avail_manifest.rust)
+        self.assertEqual(
+            avail_manifest.python,
+            PythonComponent(
+                package="plugins.character_availability_flags", optional=None
+            ),
+        )
+        self.assertIsNone(avail_manifest.optional)
+        avail_ext = avail_manifest.extension("expr_symbols")
+        self.assertIsNotNone(avail_ext)
+        assert avail_ext is not None
+        expected_avail_syms = (
+            "availability.physiological_needs",
+            "availability.immobilized",
+            "availability.high_priority_errand",
+            "availability.abnormal_attire",
+            "availability.impaired_consciousness",
+            "availability.unconscious",
+            "availability.off_island",
+        )
+        self.assertEqual(
+            avail_ext["absent_values"],
+            {sym: False for sym in expected_avail_syms},
+        )
+        self.assertEqual(
+            avail_ext["scopes"],
+            {sym: "character" for sym in expected_avail_syms},
+        )
         tiers_manifest = by_id["event_priority_tiers"]
         self.assertEqual(tiers_manifest.dependencies, ())
         self.assertIsNone(tiers_manifest.rust)
