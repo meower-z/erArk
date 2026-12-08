@@ -1,7 +1,7 @@
 """
-event_priority_tiers 内核端到端集成测试
-======================================
-验证通过 event_priority_tiers 登记的事件零包装保留 fn.__module__、精确整数进入内核事件表，
+event_priority_tier_registry 内核端到端集成测试
+==============================================
+验证通过 event_priority_tier_registry 登记的事件零包装保留 fn.__module__、精确整数进入内核事件表，
 跨插件通过共享 DEFAULT_TABLE 保持统一优先级空间，并在真实 core.load 与 core.step 中严格按层级触发。
 """
 
@@ -11,8 +11,8 @@ from unittest import mock
 from immutables import Map
 
 from Script.Kernel import core
-from plugins import event_priority_tiers as tiers_mod
-from plugins.event_priority_tiers import (
+from plugins import event_priority_tier_registry as tiers_mod
+from plugins.event_priority_tier_registry import (
     ACTION_CHAIN,
     DAY_ROLLOVER,
     GENERAL_REACTIONS,
@@ -27,8 +27,8 @@ from plugins.event_priority_tiers import (
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
-class EventPriorityTiersKernelIntegrationTest(KernelTestCase):
-    """验证 event_priority_tiers 与真实内核 @core.event、load 与 step 的端到端契约。"""
+class EventPriorityTierRegistryKernelIntegrationTest(KernelTestCase):
+    """验证 event_priority_tier_registry 与真实内核 @core.event、load 与 step 的端到端契约。"""
 
     def test_zero_wrapper_owner_preservation_and_firing_order(self) -> None:
         """验证零包装保留 fn.__module__、精确整数入表及跨插件无视载入序按层级触发。"""
@@ -71,7 +71,9 @@ class EventPriorityTiersKernelIntegrationTest(KernelTestCase):
         compiled = t.compile()
         for (ev, fn), tier in bound:
             self.assertIs(core._bodies[ev.name], fn)
-            self.assertNotEqual(fn.__module__, "plugins.event_priority_tiers")
+            self.assertNotEqual(
+                fn.__module__, "plugins.event_priority_tier_registry"
+            )
             prio = core._event_specs[ev.name].priority
             self.assertIs(type(prio), int)
             self.assertEqual(prio, compiled.resolve(tier))

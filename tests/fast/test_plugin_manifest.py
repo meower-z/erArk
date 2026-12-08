@@ -341,7 +341,7 @@ class PluginManifestTest(FastTestCase):
                 "action_history",
                 "action_state_deltas",
                 "character_activation_status",
-                "character_availability_flags",
+                "character_availability_flag_registry",
                 "character_location",
                 "clock_timers",
                 "condition_filter",
@@ -349,7 +349,7 @@ class PluginManifestTest(FastTestCase):
                 "expr_symbols",
                 "seasonal_calendar",
                 "graph",
-                "event_priority_tiers",
+                "event_priority_tier_registry",
                 "game_state_invariant_check",
                 "working_buffer",
                 "narrative_stream_protocol",
@@ -362,7 +362,7 @@ class PluginManifestTest(FastTestCase):
         self.assertLess(ids.index("pure_expr"), ids.index("expr_symbols"))
         self.assertLess(
             ids.index("expr_symbols"),
-            ids.index("character_availability_flags"),
+            ids.index("character_availability_flag_registry"),
         )
         self.assertLess(
             ids.index("working_buffer"),
@@ -388,13 +388,14 @@ class PluginManifestTest(FastTestCase):
                 PythonComponent(package=f"plugins.{plugin_id}", optional=None),
             )
         self.assertEqual(by_id["character_location"].dependencies, ())
-        avail_manifest = by_id["character_availability_flags"]
+        avail_manifest = by_id["character_availability_flag_registry"]
         self.assertEqual(avail_manifest.dependencies, ("expr_symbols",))
         self.assertIsNone(avail_manifest.rust)
         self.assertEqual(
             avail_manifest.python,
             PythonComponent(
-                package="plugins.character_availability_flags", optional=None
+                package="plugins.character_availability_flag_registry",
+                optional=None,
             ),
         )
         self.assertIsNone(avail_manifest.optional)
@@ -418,13 +419,13 @@ class PluginManifestTest(FastTestCase):
             avail_ext["scopes"],
             {sym: "character" for sym in expected_avail_syms},
         )
-        tiers_manifest = by_id["event_priority_tiers"]
+        tiers_manifest = by_id["event_priority_tier_registry"]
         self.assertEqual(tiers_manifest.dependencies, ())
         self.assertIsNone(tiers_manifest.rust)
         self.assertEqual(
             tiers_manifest.python,
             PythonComponent(
-                package="plugins.event_priority_tiers", optional=None
+                package="plugins.event_priority_tier_registry", optional=None
             ),
         )
         self.assertIsNone(tiers_manifest.optional)

@@ -14,7 +14,7 @@ from unittest import mock
 
 from Script.Kernel import core
 from plugins import action_state_deltas as asd
-from plugins import event_priority_tiers as ept
+from plugins import event_priority_tier_registry as ept
 from plugins import narrative_stream_protocol as nsp
 from plugins.action_state_deltas import _model, _summary
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
@@ -280,7 +280,7 @@ class ActionStateDeltasEdgesTest(KernelTestCase):
                 (None, False),
             )
 
-        blk_ept = _make_import_blocker("plugins.event_priority_tiers")
+        blk_ept = _make_import_blocker("plugins.event_priority_tier_registry")
         with mock.patch.object(importlib, "import_module", side_effect=blk_ept):
             self.assertEqual(
                 asd.resolve_cleanup_priority(), asd.FALLBACK_CLEANUP_PRIORITY

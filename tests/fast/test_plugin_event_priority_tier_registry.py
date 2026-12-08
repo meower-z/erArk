@@ -1,6 +1,6 @@
 """
-event_priority_tiers 插件单元测试
-================================
+event_priority_tier_registry 插件单元测试
+========================================
 验证零业务层边界、预设层级与间隔整数、偏序插入与登记序平手、幂等与冲突、
 约束校验、必选/可选锚点、环检测及编译与冻结保护契约。
 """
@@ -12,8 +12,8 @@ import sys
 from typing import Any
 from unittest import mock
 
-from plugins import event_priority_tiers as tiers_mod
-from plugins.event_priority_tiers import (
+from plugins import event_priority_tier_registry as tiers_mod
+from plugins.event_priority_tier_registry import (
     ACTION_CHAIN,
     DAY_ROLLOVER,
     DEFAULT_PRIORITY_STEP,
@@ -37,7 +37,7 @@ from plugins.event_priority_tiers import (
 from tests.fast.base import FastTestCase
 from tests.world import ROOT
 
-PLUGIN_DIR = Path(ROOT) / "plugins" / "event_priority_tiers"
+PLUGIN_DIR = Path(ROOT) / "plugins" / "event_priority_tier_registry"
 FORBIDDEN = (
     "Script.Modules",
     "Script.Design",
@@ -69,19 +69,24 @@ def _imported_modules(path: Path) -> list[tuple[int, str]]:
 def _is_allowed_import(name: str) -> bool:
     if name.split(".", 1)[0] in sys.stdlib_module_names:
         return True
-    ok = ("Script", "Script.Kernel", "plugins", "plugins.event_priority_tiers")
+    ok = (
+        "Script",
+        "Script.Kernel",
+        "plugins",
+        "plugins.event_priority_tier_registry",
+    )
     return (
         name in ok
         or name.startswith("Script.Kernel.")
-        or name.startswith("plugins.event_priority_tiers.")
+        or name.startswith("plugins.event_priority_tier_registry.")
     )
 
 
-class EventPriorityTiersUnitTest(FastTestCase):
+class EventPriorityTierRegistryUnitTest(FastTestCase):
     """验证命名事件优先级层级表的边界、偏序编译、校验与冻结语义。"""
 
     def test_plugin_sources_import_only_kernel_and_stdlib(self) -> None:
-        """plugins/event_priority_tiers 下全部 .py 仅导入 stdlib、Kernel 与自身。"""
+        """plugins/event_priority_tier_registry 下全部 .py 仅导入 stdlib、Kernel 与自身。"""
         files = sorted(PLUGIN_DIR.rglob("*.py"))
         self.assertEqual([p.name for p in files], ["__init__.py", "_tiers.py"])
         bad = [

@@ -18,7 +18,7 @@ from plugins.expr_symbols import (
 )
 from plugins.pure_expr import BoolExpr
 
-from plugins.character_availability_flags._types import (
+from plugins.character_availability_flag_registry._types import (
     AvailabilityFlagError,
     FlagConflictError,
     FlagSpec,

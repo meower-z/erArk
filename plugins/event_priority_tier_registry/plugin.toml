@@ -1,7 +1,7 @@
-id = "event_priority_tiers"
+id = "event_priority_tier_registry"
 version = "0.1.0"
 display_name = "事件优先级层级"
 description = "提供启动与登记期的命名事件优先级层级表、偏序拓扑求解与确定性间隔整数映射，零运行时开销桥接内核事件登记"
 
 [python]
-package = "plugins.event_priority_tiers"
+package = "plugins.event_priority_tier_registry"

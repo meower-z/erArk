@@ -1,6 +1,6 @@
 """
-角色可用性标记插件（plugins.character_availability_flags）清单折叠与边界守卫测试
-=============================================================================
+角色可用性标记插件（plugins.character_availability_flag_registry）清单折叠与边界守卫测试
+=====================================================================================
 在 Rust 原生与纯 Python 回退双路径下验证：
 1. 真实 plugin.toml 清单扩展与全局 MANIFESTS 零冲突绑定；
 2. 贡献插件禁用或本插件自身禁用时，下游引用零导入零磁盘自动折叠为恒假；
@@ -36,7 +36,7 @@ from Script.Modules.plugins import (
     register_discovered_plugins,
 )
 from immutables import Map
-from plugins.character_availability_flags import (
+from plugins.character_availability_flag_registry import (
     ABNORMAL_ATTIRE,
     IMMOBILIZED,
     OFF_ISLAND,
@@ -94,7 +94,7 @@ def _tiny_state() -> GameState:
     )
 
 
-class CharacterAvailabilityFlagsEdgeTest(FastTestCase):
+class CharacterAvailabilityFlagRegistryEdgeTest(FastTestCase):
     """验证禁用折叠、真实清单零冲突集成以及边界校验与对抗用例。"""
 
     def _modes(self) -> tuple[str, ...]:
@@ -126,11 +126,11 @@ class CharacterAvailabilityFlagsEdgeTest(FastTestCase):
         real_toml = (
             Path(__file__).resolve().parents[2]
             / "plugins"
-            / "character_availability_flags"
+            / "character_availability_flag_registry"
             / MANIFEST_FILENAME
         ).read_text(encoding="utf-8")
         opt_avail_toml = real_toml.replace(
-            'package = "plugins.character_availability_flags"',
+            'package = "plugins.character_availability_flag_registry"',
             'package = "plugins._never_imported_avail_plugin"\n'
             "[python.optional]\n"
             f'modules = ["{never_avail_mod}"]\n'
@@ -147,7 +147,7 @@ class CharacterAvailabilityFlagsEdgeTest(FastTestCase):
                 '[python]\npackage = "plugins.expr_symbols"\n',
             )
             _write_manifest(
-                root / "character_availability_flags", opt_avail_toml
+                root / "character_availability_flag_registry", opt_avail_toml
             )
             _write_manifest(
                 root / "sleep_contrib",
@@ -222,7 +222,7 @@ class CharacterAvailabilityFlagsEdgeTest(FastTestCase):
                     AvailabilityFlagRegistry().bind_to_builder(b_bad)
 
                 sel_avail_on = PluginSelection(
-                    enabled={"character_availability_flags": True}
+                    enabled={"character_availability_flag_registry": True}
                 )
                 b_contrib_off = SymbolRegistryBuilder.from_catalog(
                     cat, sel_avail_on

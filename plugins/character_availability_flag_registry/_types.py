@@ -12,7 +12,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from plugins.expr_symbols import validate_role_name, validate_symbol_name
 from plugins.pure_expr import BoolExpr
 
-PLUGIN_ID = "character_availability_flags"
+PLUGIN_ID = "character_availability_flag_registry"
 """ 角色可用性标记插件逻辑标识 """
 
 FLAG_SYMBOL_PREFIX = "availability."
