@@ -341,7 +341,7 @@ class PluginManifestTest(FastTestCase):
                 "action_history",
                 "action_state_deltas",
                 "character_activation_status",
-                "character_availability_flags",
+                "character_availability_flag_registry",
                 "character_location",
                 "clock_timers",
                 "condition_filter",
@@ -362,7 +362,7 @@ class PluginManifestTest(FastTestCase):
         self.assertLess(ids.index("pure_expr"), ids.index("expr_symbols"))
         self.assertLess(
             ids.index("expr_symbols"),
-            ids.index("character_availability_flags"),
+            ids.index("character_availability_flag_registry"),
         )
         self.assertLess(
             ids.index("working_buffer"),
@@ -388,13 +388,14 @@ class PluginManifestTest(FastTestCase):
                 PythonComponent(package=f"plugins.{plugin_id}", optional=None),
             )
         self.assertEqual(by_id["character_location"].dependencies, ())
-        avail_manifest = by_id["character_availability_flags"]
+        avail_manifest = by_id["character_availability_flag_registry"]
         self.assertEqual(avail_manifest.dependencies, ("expr_symbols",))
         self.assertIsNone(avail_manifest.rust)
         self.assertEqual(
             avail_manifest.python,
             PythonComponent(
-                package="plugins.character_availability_flags", optional=None
+                package="plugins.character_availability_flag_registry",
+                optional=None,
             ),
         )
         self.assertIsNone(avail_manifest.optional)

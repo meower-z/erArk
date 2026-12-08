@@ -4,13 +4,13 @@
 pure_expr 表达式构造辅助以及基于 expr_symbols.SymbolEngine 的只读已编译查询门面。
 """
 
-from plugins.character_availability_flags._compiled import (
+from plugins.character_availability_flag_registry._compiled import (
     CompiledAvailabilityFlags,
 )
-from plugins.character_availability_flags._registry import (
+from plugins.character_availability_flag_registry._registry import (
     AvailabilityFlagRegistry,
 )
-from plugins.character_availability_flags._types import (
+from plugins.character_availability_flag_registry._types import (
     ABNORMAL_ATTIRE,
     FLAG_SYMBOL_PREFIX,
     HIGH_PRIORITY_ERRAND,

@@ -1,6 +1,6 @@
 """
-角色可用性标记插件（plugins.character_availability_flags）核心语义与双后端测试
-==========================================================================
+角色可用性标记插件（plugins.character_availability_flag_registry）核心语义与双后端测试
+==================================================================================
 在 Rust 原生与纯 Python 回退双路径下验证：
 1. 7 个 erArk 内置预设标记始终有效且无贡献者时启动期折叠为恒假；
 2. 开放无冲突多插件共登与逻辑 OR 合并、多标记独立同时成立（非单调优先级层级）；
@@ -24,7 +24,7 @@ from Script.Kernel.state import (
     frozen_game,
 )
 from immutables import Map
-from plugins.character_availability_flags import (
+from plugins.character_availability_flag_registry import (
     ABNORMAL_ATTIRE,
     HIGH_PRIORITY_ERRAND,
     IMMOBILIZED,
@@ -218,7 +218,7 @@ def _build_demo_registry() -> AvailabilityFlagRegistry:
     )
 
 
-class CharacterAvailabilityFlagsTest(FastTestCase):
+class CharacterAvailabilityFlagRegistryTest(FastTestCase):
     """验证角色可用性标记预设折叠、开放共登、派生组合、多载体与规则索引在双后端的一致性。"""
 
     def _modes(self) -> tuple[str, ...]:

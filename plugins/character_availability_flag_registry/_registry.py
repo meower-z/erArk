@@ -13,10 +13,10 @@ from typing import Self
 from plugins.expr_symbols import SymbolRegistryBuilder
 from plugins.pure_expr import BoolExpr
 
-from plugins.character_availability_flags._compiled import (
+from plugins.character_availability_flag_registry._compiled import (
     CompiledAvailabilityFlags,
 )
-from plugins.character_availability_flags._types import (
+from plugins.character_availability_flag_registry._types import (
     FLAG_SYMBOL_PREFIX,
     PLUGIN_ID,
     PRESET_FLAGS,

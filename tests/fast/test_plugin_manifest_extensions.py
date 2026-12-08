@@ -383,12 +383,12 @@ class PluginManifestExtensionsTest(FastTestCase):
         self.assertEqual(ids, expected_ids)
         self.assertIn("character_location", ids)
         self.assertIn("expr_symbols", ids)
-        self.assertIn("character_availability_flags", ids)
+        self.assertIn("character_availability_flag_registry", ids)
         self.assertLess(ids.index("condition_filter"), ids.index("pure_expr"))
         self.assertLess(ids.index("pure_expr"), ids.index("expr_symbols"))
         self.assertLess(
             ids.index("expr_symbols"),
-            ids.index("character_availability_flags"),
+            ids.index("character_availability_flag_registry"),
         )
         self.assertLess(
             ids.index("working_buffer"),
@@ -414,7 +414,7 @@ class PluginManifestExtensionsTest(FastTestCase):
             }
         )
         for manifest in MANIFESTS.manifests():
-            if manifest.id == "character_availability_flags":
+            if manifest.id == "character_availability_flag_registry":
                 self.assertEqual(
                     manifest.extension("expr_symbols"), expected_avail_ext
                 )
@@ -436,7 +436,7 @@ class PluginManifestExtensionsTest(FastTestCase):
                 query_manifest_extensions("expr_symbols"),
                 (
                     ManifestExtensionEntry(
-                        plugin_id="character_availability_flags",
+                        plugin_id="character_availability_flag_registry",
                         enabled=True,
                         section=expected_avail_ext,
                     ),
