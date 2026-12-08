@@ -8,6 +8,7 @@
 - 稀疏派发表只收录活跃模块里实际挂了回调的钩子点，与总模块数无关。
 """
 
+from typing import Any
 from unittest import mock
 
 from Script.Kernel import core
@@ -362,3 +363,193 @@ class KernelHookDispatchTest(KernelTestCase):
         ):
             self.assertEqual(unhooked("v"), "spy(v)")
             self.assertEqual(hooked("v"), "[spy(v)]")
+
+
+class KernelHookSealTest(KernelTestCase):
+    """验证 core.seal / core.unseal 单一所有者封口与 HookSealed 护栏"""
+
+    def make_export(self, owner: Toy, suffix: str) -> core.Export[str, str]:
+        """登记一个归属 owner 的导出钩子点"""
+
+        @owner.own
+        def body(text: str) -> str:
+            return f"body({text})"
+
+        return core.export(owner.name(suffix))(body)
+
+    def test_seal_single_owner_idempotency_and_validation(self) -> None:
+        """同所有者重复封口幂等，不同所有者抛 HookSealed，非法参数抛类型或值错误"""
+        owner, other = Toy(), Toy()
+        point = self.make_export(owner, "Sealed")
+        self.addCleanup(core.unseal, point, owner.module.__name__)
+
+        core.seal(point, owner.module.__name__)
+        core.seal(point, owner.module.__name__)
+        with self.assertRaises(core.HookSealed):
+            core.seal(point, other.module.__name__)
+        with self.assertRaises(core.HookSealed):
+            core.unseal(point, other.module.__name__)
+
+        core.unseal(point, owner.module.__name__)
+        core.unseal(point, owner.module.__name__)
+        core.seal(point, other.module.__name__)
+        self.addCleanup(core.unseal, point, other.module.__name__)
+
+        bad_target: Any = "not_a_hook"
+        with self.assertRaises(TypeError):
+            core.seal(bad_target, owner.module.__name__)
+        with self.assertRaises(TypeError):
+            core.unseal(bad_target, owner.module.__name__)
+        with self.assertRaises(ValueError):
+            core.seal(point, "")
+
+    def test_load_rejects_non_owner_hooks_atomically_and_allows_owner(
+        self,
+    ) -> None:
+        """载入期发现非所有者输入/输出钩子立即抛 HookSealed 且保持原载入态，所有者可正常拦截"""
+        owner, bad_in, bad_out, baseline = Toy(), Toy(), Toy(), Toy()
+        point = self.make_export(owner, "Gate")
+        core.seal(point, owner.module.__name__)
+        self.addCleanup(core.unseal, point, owner.module.__name__)
+
+        @owner.input_hook(point)
+        def owner_in(text: str) -> tuple[str] | core.Intercept[str]:
+            if text == "cut":
+                return core.Intercept("owner_cut")
+            return (f"{text}>ok",)
+
+        @owner.output_hook(point)
+        def owner_out(res: str) -> str:
+            return f"<{res}>"
+
+        @bad_in.input_hook(point)
+        def rogue_in(text: str) -> tuple[str]:
+            return (text,)
+
+        @bad_out.output_hook(point)
+        def rogue_out(res: str) -> str:
+            return res
+
+        events: list[str] = []
+        baseline.on_unload(lambda: events.append("baseline_unload"))
+        owner.on_load(lambda: events.append("owner_load"))
+
+        core.load((baseline.module,))
+        for bad in (bad_in, bad_out):
+            with self.assertRaises(core.HookSealed):
+                core.load((owner.module, bad.module))
+            self.assertEqual(core.loaded_plugins(), (baseline.module.__name__,))
+            self.assertEqual(events, [])
+
+        core.load((owner.module,))
+        self.assertEqual(point("hi"), "<body(hi>ok)>")
+        self.assertEqual(point("cut"), "owner_cut")
+
+    def test_late_registration_late_seal_and_runtime_send_guard(self) -> None:
+        """已载入非所有者动态补挂、载入后封口冲突及运行期 _send 均抛 HookSealed"""
+        owner, other = Toy(), Toy()
+        point = self.make_export(owner, "Late")
+        core.seal(point, owner.module.__name__)
+        self.addCleanup(core.unseal, point, owner.module.__name__)
+
+        core.load((owner.module, other.module))
+        with self.assertRaises(core.HookSealed):
+
+            @other.input_hook(point)
+            def late_in(text: str) -> tuple[str]:
+                return (text,)
+
+        with self.assertRaises(core.HookSealed):
+
+            @other.output_hook(point)
+            def late_out(res: str) -> str:
+                return res
+
+        self.assertEqual(
+            core._hooks.loaded_modules_for(point.name), frozenset()
+        )
+
+        forged_in = other.own(lambda text: core.Intercept("forged"))
+        forged_out = other.own(lambda res: f"forged:{res}")
+        with mock.patch.dict(
+            core._dispatch, {point.name: (((2, forged_in),), ())}
+        ):
+            with self.assertRaises(core.HookSealed):
+                point("x")
+        with mock.patch.dict(
+            core._dispatch, {point.name: ((), ((2, forged_out),))}
+        ):
+            with self.assertRaises(core.HookSealed):
+                point("x")
+
+        point2 = self.make_export(owner, "LateSeal")
+
+        @other.input_hook(point2)
+        def existing_in(text: str) -> tuple[str]:
+            return (text,)
+
+        with self.assertRaises(core.HookSealed):
+            core.seal(point2, owner.module.__name__)
+        self.assertNotIn(point2.name, core._sealed)
+
+    def test_unload_isolation_reload_reactivation_and_kernel_owner(
+        self,
+    ) -> None:
+        """封口所有者卸载后不污染其他测试，重载恢复封口；内核自有封口在任意载入下生效"""
+        owner, intruder = Toy(), Toy()
+        core.seal(core.pick_next_action, owner.module.__name__)
+        self.addCleanup(
+            core.unseal, core.pick_next_action, owner.module.__name__
+        )
+
+        @intruder.input_hook(core.pick_next_action)
+        def rogue_pick(who: str) -> tuple[str]:
+            return (who,)
+
+        with self.assertRaises(core.HookSealed):
+            core.load((owner.module, intruder.module))
+
+        core.unload()
+        core.load((intruder.module,))
+        core.reset_state(game(0, {"a": 0}))
+        core.step()
+        self.assertEqual(
+            core.state().characters["a"].action.action_id, core.idle.name
+        )
+
+        with self.assertRaises(core.HookSealed):
+            core.load((owner.module, intruder.module))
+
+        kpoint = self.make_export(owner, "KernelOwned")
+        core.seal(kpoint, core.__name__)
+        self.addCleanup(core.unseal, kpoint, core.__name__)
+        core.unload()
+        intruder.output_hook(kpoint)(lambda s: s)
+        with self.assertRaises(core.HookSealed):
+            core.load((intruder.module,))
+
+    def test_hook_table_modules_for_python_fallback_parity(self) -> None:
+        """HookTable.modules_for / loaded_modules_for 在纯 Python 回退下与 Rust 一致"""
+        from Script.Kernel import hooks as hooks_mod
+
+        with mock.patch.object(hooks_mod, "_rust", None):
+            table = HookTable()
+
+            def in_a(x: int) -> tuple[int]:
+                return (x,)
+
+            def out_b(x: int) -> int:
+                return x
+
+            in_a.__module__ = "mod_a"
+            out_b.__module__ = "mod_b"
+            table.add_input("pt", in_a)
+            table.add_output("pt", out_b)
+            self.assertEqual(
+                table.modules_for("pt"), frozenset({"mod_a", "mod_b"})
+            )
+            self.assertEqual(table.loaded_modules_for("pt"), frozenset())
+            table.load(("core", "mod_a"))
+            self.assertEqual(
+                table.loaded_modules_for("pt"), frozenset({"mod_a"})
+            )

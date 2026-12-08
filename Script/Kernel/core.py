@@ -106,6 +106,10 @@ class EventCycle(RuntimeError):
     """两次行动开始或时间流逝之间结算的事件与收尾步数超过 CYCLE_LIMIT 时抛出"""
 
 
+class HookSealed(RuntimeError):
+    """试图重复封口或由非所有者模块挂接已封口钩子点时抛出"""
+
+
 CYCLE_LIMIT = 2000
 _EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
 _context = _RunContext(_EMPTY, _EMPTY)
@@ -124,6 +128,74 @@ loaded_plugins = _lifecycle.loaded
 _dispatch = _hooks.dispatch
 _hook_only: set[str] = set()
 _actions: set[str] = set()
+_sealed: dict[str, str] = {}
+_active_seals: dict[str, str] = {}
+
+
+def _check_seal_owner(name: str, owner: str, module: str) -> None:
+    if module != owner:
+        raise HookSealed(
+            f"{name} is sealed by {owner}; {module} cannot hook it"
+        )
+
+
+def _validate_seals(plugins: tuple[str, ...]) -> None:
+    if not _sealed:
+        return
+    loaded = set(plugins)
+    for name, owner in _sealed.items():
+        if owner not in loaded:
+            continue
+        offenders = sorted((_hooks.modules_for(name) & loaded) - {owner})
+        if offenders:
+            raise HookSealed(
+                f"{name} is sealed by {owner}; "
+                f"loaded module(s) {offenders} cannot hook it"
+            )
+
+
+def seal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
+    """
+    把钩子点 target 封口给单一所有者模块 owner（同 owner 重复封口幂等，不同 owner 抛 HookSealed）
+    owner 处于已载入插件集合时，任何其他已载入模块挂接或拦截 target 都会在载入期与运行期抛出 HookSealed
+    Keyword arguments:
+    target -- 钩子点句柄
+    owner -- 拥有该钩子点的模块名
+    """
+    if not isinstance(target, HookOnly):
+        raise TypeError(f"seal target must be a HookOnly, got {target!r}")
+    if not isinstance(owner, str) or not owner:
+        raise ValueError("seal owner must be a non-empty module name")
+    existing = _sealed.get(target.name)
+    if existing is not None and existing != owner:
+        raise HookSealed(f"{target.name} is already sealed by {existing}")
+    if _hooks.is_loaded(owner):
+        offenders = sorted(_hooks.loaded_modules_for(target.name) - {owner})
+        if offenders:
+            raise HookSealed(
+                f"{target.name} is sealed by {owner}; "
+                f"loaded module(s) {offenders} cannot hook it"
+            )
+        _active_seals[target.name] = owner
+    _sealed[target.name] = owner
+
+
+def unseal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
+    """
+    解除 owner 对钩子点 target 的封口；未封口时无操作，非当前封口所有者调用时抛 HookSealed
+    Keyword arguments:
+    target -- 钩子点句柄
+    owner -- 登记封口时的所有者模块名
+    """
+    if not isinstance(target, HookOnly):
+        raise TypeError(f"unseal target must be a HookOnly, got {target!r}")
+    existing = _sealed.get(target.name)
+    if existing is None:
+        return
+    if existing != owner:
+        raise HookSealed(f"{target.name} is sealed by {existing}, not {owner}")
+    _sealed.pop(target.name, None)
+    _active_seals.pop(target.name, None)
 
 
 def _send(name: str, args: tuple[object, ...]) -> Any:
@@ -131,19 +203,28 @@ def _send(name: str, args: tuple[object, ...]) -> Any:
     if chain is None:
         return _tracked(_bodies[name](*args))
     inputs, outputs = chain
+    owner = _active_seals.get(name) if _active_seals else None
     for order, hook in inputs:
+        if owner is not None:
+            _check_seal_owner(name, owner, hook.__module__)
         args = hook(*args)
         if isinstance(args, Intercept):
-            return _outputs_of(outputs, args.value, order)
-    return _outputs_of(outputs, _bodies[name](*args), -1)
+            return _outputs_of(outputs, args.value, order, name, owner)
+    return _outputs_of(outputs, _bodies[name](*args), -1, name, owner)
 
 
 def _outputs_of(
-    outputs: IndexedHooks, result: object, after_order: int
+    outputs: IndexedHooks,
+    result: object,
+    after_order: int,
+    name: str = "",
+    owner: str | None = None,
 ) -> object:
     result = _tracked(result)
     for order, hook in outputs:
         if order > after_order:
+            if owner is not None:
+                _check_seal_owner(name, owner, hook.__module__)
             result = _tracked(hook(result))
     return result
 
@@ -221,6 +302,9 @@ type OutputHook[R] = Callable[[R], R]
 def _add_hook[F: Callable[..., Any]](
     add: Callable[[str, F], F], name: str, fn: F
 ) -> F:
+    owner = _active_seals.get(name)
+    if owner is not None and _hooks.is_loaded(fn.__module__):
+        _check_seal_owner(name, owner, fn.__module__)
     add(name, fn)
     if _hooks.is_loaded(fn.__module__):
         _context.triggers.invalidate()
@@ -741,6 +825,11 @@ def _activate_plugins(plugins: tuple[str, ...]) -> None:
     _hooks.load(plugins)
     _commit_hooks.load(plugins)
     _event_table.load(plugins)
+    loaded = set(plugins)
+    _active_seals.clear()
+    _active_seals.update(
+        {name: owner for name, owner in _sealed.items() if owner in loaded}
+    )
     _context.triggers.invalidate()
     _context.scheduler.invalidate()
 
@@ -751,9 +840,9 @@ def load(load_order: Sequence[ModuleType]) -> None:
         raise RuntimeError("load() inside a step")
     if _lifecycle.in_transition:
         raise RuntimeError("load() inside a lifecycle callback")
-    _lifecycle.transition(
-        (__name__, *(m.__name__ for m in load_order)), _activate_plugins
-    )
+    plugins = (__name__, *(m.__name__ for m in load_order))
+    _validate_seals(plugins)
+    _lifecycle.transition(plugins, _activate_plugins)
 
 
 def unload() -> None:

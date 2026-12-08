@@ -28,6 +28,7 @@ class HookTable:
         self._callbacks: list[Callable[..., Any]] = []
         self._inputs: _ModuleHooks = {}
         self._outputs: _ModuleHooks = {}
+        self._hook_modules: dict[str, set[str]] = {}
         self._plugins: tuple[str, ...] = ()
         self.dispatch: dict[str, HookChain] = {}
 
@@ -40,6 +41,7 @@ class HookTable:
         Return arguments:
         F -- 同一个函数
         """
+        self._hook_modules.setdefault(name, set()).add(fn.__module__)
         if self._index is not None:
             cb_id = len(self._callbacks)
             self._callbacks.append(fn)
@@ -57,6 +59,7 @@ class HookTable:
         Return arguments:
         F -- 同一个函数
         """
+        self._hook_modules.setdefault(name, set()).add(fn.__module__)
         if self._index is not None:
             cb_id = len(self._callbacks)
             self._callbacks.append(fn)
@@ -116,6 +119,17 @@ class HookTable:
         if self._index is not None:
             return bool(self._index.is_loaded(module))
         return module in self._plugins
+
+    def modules_for(self, name: str) -> frozenset[str]:
+        """返回在钩子点 name 上登记过输入或输出钩子的模块名集合"""
+        return frozenset(self._hook_modules.get(name, ()))
+
+    def loaded_modules_for(self, name: str) -> frozenset[str]:
+        """返回当前已载入且在钩子点 name 上挂有输入或输出钩子的模块名集合"""
+        mods = self._hook_modules.get(name)
+        if not mods:
+            return frozenset()
+        return frozenset(m for m in mods if self.is_loaded(m))
 
     def _sync_one(self, name: str) -> None:
         pair = self._index.get(name)
