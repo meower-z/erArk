@@ -121,6 +121,34 @@ PRESET_TIERS: tuple[TierSpec, ...] = (
 )
 
 
+def _bind_event[D](
+    binder: "_EventBinder",
+    name: str,
+    trigger: _Trig[D],
+    *,
+    tier: str,
+    scope: core.EventScope = "global",
+    order_key: _OrderKey = None,
+) -> _EventDec[D]:
+    if scope not in ("global", "per-protagonist"):
+        raise ValueError(f"unknown event scope {scope!r}")
+    if scope == "global":
+        if order_key is not None:
+            raise ValueError(
+                "order_key is only valid for per-protagonist events"
+            )
+        prio = binder.resolve(tier)
+        return core.event(name, cast(core.Trigger[D], trigger), priority=prio)
+    prio = binder.resolve(tier)
+    return core.event(
+        name,
+        cast(core.ProtagonistTrigger[D], trigger),
+        scope="per-protagonist",
+        order_key=order_key,
+        priority=prio,
+    )
+
+
 class _EventBinder:
     __slots__ = ()
 
@@ -158,24 +186,8 @@ class _EventBinder:
         order_key: _OrderKey = None,
     ) -> _EventDec[D]:
         """解析层级优先级并直接返回 @core.event 装饰器，不包装处理函数。"""
-        if scope not in ("global", "per-protagonist"):
-            raise ValueError(f"unknown event scope {scope!r}")
-        if scope == "global":
-            if order_key is not None:
-                raise ValueError(
-                    "order_key is only valid for per-protagonist events"
-                )
-            prio = self.resolve(tier)
-            return core.event(
-                name, cast(core.Trigger[D], trigger), priority=prio
-            )
-        prio = self.resolve(tier)
-        return core.event(
-            name,
-            cast(core.ProtagonistTrigger[D], trigger),
-            scope="per-protagonist",
-            order_key=order_key,
-            priority=prio,
+        return _bind_event(
+            self, name, trigger, tier=tier, scope=scope, order_key=order_key
         )
 
 

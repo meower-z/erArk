@@ -10,13 +10,14 @@ from importlib.util import resolve_name
 from pathlib import Path
 import sys
 from typing import Any
+from unittest import mock
 
 from plugins import event_priority_tiers as tiers_mod
 from plugins.event_priority_tiers import (
     ACTION_CHAIN,
     DAY_ROLLOVER,
     DEFAULT_PRIORITY_STEP,
-    DEFAULT_TIERS,
+    DEFAULT_TABLE,
     GENERAL_REACTIONS,
     PRESET_TIERS,
     STATE_CALIBRATION,
@@ -103,15 +104,17 @@ class EventPriorityTiersUnitTest(FastTestCase):
             (GENERAL_REACTIONS, "一般反应"),
         )
         names = tuple(n for n, _ in expected)
-        self.assertIsInstance(DEFAULT_TIERS, CompiledPriorityTiers)
-        self.assertEqual(DEFAULT_TIERS.ordered_names, names)
-        self.assertEqual(tuple(DEFAULT_TIERS), names)
-        self.assertEqual(len(DEFAULT_TIERS), 6)
-        self.assertEqual(DEFAULT_TIERS.step, DEFAULT_PRIORITY_STEP)
+        compiled = compile_tiers(PRESET_TIERS)
+        self.assertIsInstance(DEFAULT_TABLE, PriorityTierTable)
+        self.assertIsInstance(compiled, CompiledPriorityTiers)
+        self.assertEqual(compiled.ordered_names, names)
+        self.assertEqual(tuple(compiled), names)
+        self.assertEqual(len(compiled), 6)
+        self.assertEqual(compiled.step, DEFAULT_PRIORITY_STEP)
         for n, disp in expected:
-            self.assertIn(n, DEFAULT_TIERS)
-            self.assertEqual(DEFAULT_TIERS.specs[n].display_name, disp)
-        prios = [tiers_mod.resolve(n) for n in names]
+            self.assertIn(n, compiled)
+            self.assertEqual(compiled.specs[n].display_name, disp)
+        prios = [tiers_mod.resolve(n, tiers=compiled) for n in names]
         self.assertEqual(prios, [500, 400, 300, 200, 100, 0])
         self.assertTrue(all(type(p) is int for p in prios))
 
@@ -125,8 +128,8 @@ class EventPriorityTiersUnitTest(FastTestCase):
         for bad_tier in ("nonexistent", 123):
             t_any: Any = bad_tier
             with self.assertRaises(UnknownTierError):
-                DEFAULT_TIERS.resolve(t_any)
-        self.assertNotIn(123, DEFAULT_TIERS)
+                compiled.resolve(t_any)
+        self.assertNotIn(123, compiled)
 
         for bad in (0, -10, True, False, 1.5, "100", None, _IntSubclass(10)):
             s_any: Any = bad
@@ -149,7 +152,10 @@ class EventPriorityTiersUnitTest(FastTestCase):
             DAY_ROLLOVER,
             "weather",
             "buff",
-            *DEFAULT_TIERS.ordered_names[2:],
+            STATE_CALIBRATION,
+            ACTION_CHAIN,
+            SUMMARY_CLEANUP,
+            GENERAL_REACTIONS,
             "late",
         )
         self.assertEqual(c.ordered_names, expected)
@@ -242,18 +248,25 @@ class EventPriorityTiersUnitTest(FastTestCase):
             raw_spec("x", before=["time_sync"])
         with self.assertRaises(TierConstraintError):
             raw_spec("x", after="time_sync")
-        for ev_fn in (DEFAULT_TIERS.event, tiers_mod.event):
+        compiled = compile_tiers(PRESET_TIERS)
+        for ev_fn in (compiled.event, tiers_mod.event):
             fn_any: Any = ev_fn
-            with self.assertRaises(ValueError):
-                fn_any("bad.s", lambda _g: None, tier=TIME_SYNC, scope="other")
-            with self.assertRaises(ValueError):
-                fn_any(
-                    "bad.k",
-                    lambda _g: None,
-                    tier=TIME_SYNC,
-                    scope="global",
-                    order_key=int,
-                )
+            with mock.patch.object(
+                tiers_mod, "DEFAULT_TABLE", PriorityTierTable()
+            ):
+                with self.assertRaises(ValueError):
+                    fn_any(
+                        "bad.s", lambda _g: None, tier=TIME_SYNC, scope="other"
+                    )
+                with self.assertRaises(ValueError):
+                    fn_any(
+                        "bad.k",
+                        lambda _g: None,
+                        tier=TIME_SYNC,
+                        scope="global",
+                        order_key=int,
+                    )
+                self.assertFalse(tiers_mod.DEFAULT_TABLE.frozen)
 
     def test_required_and_optional_anchor_semantics(self) -> None:
         """必选锚点缺失抛 MissingTierAnchorError；可选锚点缺失静默忽略、存在时生效。"""
@@ -338,20 +351,13 @@ class EventPriorityTiersUnitTest(FastTestCase):
 
         with self.assertRaises(UnknownTierError):
             t.resolve("nonexistent")
-        self.assertFalse(t.frozen)
         t_ev: Any = t.event
         with self.assertRaises(ValueError):
             t_ev("bad.s", lambda _g: None, tier=TIME_SYNC, scope="other")
-        self.assertFalse(t.frozen)
         mod_ev: Any = tiers_mod.event
         with self.assertRaises(ValueError):
             mod_ev(
-                "bad.k",
-                lambda _g: None,
-                tier=TIME_SYNC,
-                scope="global",
-                order_key=int,
-                tiers=t,
+                "bad.k", lambda _g: None, tier=TIME_SYNC, order_key=int, tiers=t
             )
         self.assertFalse(t.frozen)
 
@@ -369,3 +375,19 @@ class EventPriorityTiersUnitTest(FastTestCase):
         cloned.register("after_copy", after=(GENERAL_REACTIONS,))
         self.assertIn("after_copy", cloned.compile())
         self.assertNotIn("after_copy", t)
+
+        with mock.patch.object(tiers_mod, "DEFAULT_TABLE", PriorityTierTable()):
+            tiers_mod.register(
+                "mid", after=(DAY_ROLLOVER,), before=(STATE_CALIBRATION,)
+            )
+            tiers_mod.register_spec(
+                TierSpec("tail", after=(GENERAL_REACTIONS,))
+            )
+            d, m, c = (
+                tiers_mod.resolve(DAY_ROLLOVER),
+                tiers_mod.resolve("mid"),
+                tiers_mod.resolve(STATE_CALIBRATION),
+            )
+            self.assertTrue(d > m > c and tiers_mod.DEFAULT_TABLE.frozen)
+            with self.assertRaises(TierTableFrozenError):
+                tiers_mod.register("too_late", after=(GENERAL_REACTIONS,))
