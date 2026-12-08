@@ -428,6 +428,88 @@ class RustFormulaExpr:
         formula_cache: dict[str, int | Fraction] | None = None,
     ) -> Fraction: ...
 
+class RustSymbolQuery:
+    """单次只读符号求值会话，在重复求值间共享角色与符号记忆化缓存。"""
+
+    def eval_bool(self, expr: RustBoolExpr) -> bool: ...
+    def eval_formula(self, expr: RustFormulaExpr) -> Fraction: ...
+    def resolve(self, symbol_ref: str) -> Any: ...
+    def resolve_bool(self, symbol_ref: str) -> bool: ...
+    def resolve_number(self, symbol_ref: str) -> Fraction: ...
+    def resolve_role(self, role: str) -> str | None: ...
+    def eval_union(self, name: str) -> bool: ...
+    def eval_adjuster(self, name: str) -> Fraction: ...
+    def stats(self) -> tuple[int, int, int, int]: ...
+    def callback_counts(self) -> dict[str, int]: ...
+
+class RustSymbolEngine:
+    """已编译表达式符号引擎，负责常量折叠、开放联合、调节槽位与只读会话创建。"""
+
+    def __init__(
+        self,
+        manifest_decls: (
+            Iterable[tuple[str, str, bool, Any, str | None]] | None
+        ) = None,
+        roles: Iterable[tuple[str, tuple[Any, ...], bool]] | None = None,
+        symbols: (
+            Iterable[tuple[str, str, str, Any, tuple[Any, ...], str | None]]
+            | None
+        ) = None,
+        fallbacks: Mapping[str, Any] | None = None,
+        unions: (
+            Iterable[tuple[str, Iterable[tuple[RustBoolExpr, int, str | None]]]]
+            | None
+        ) = None,
+        adjusters: (
+            Iterable[
+                tuple[
+                    str,
+                    str | None,
+                    Iterable[
+                        tuple[RustFormulaExpr, str | None, int, str | None]
+                    ],
+                ]
+            ]
+            | None
+        ) = None,
+        bool_callbacks: (
+            Mapping[str, Callable[[Any, str | None], bool]] | None
+        ) = None,
+        formula_callbacks: (
+            Mapping[str, Callable[[Any, str | None], int | Fraction]] | None
+        ) = None,
+        value_callbacks: (
+            Mapping[str, Callable[[Any, str | None], Any]] | None
+        ) = None,
+        role_callbacks: Mapping[str, Callable[[Any], str | None]] | None = None,
+    ) -> None: ...
+    def fold_bool(
+        self,
+        expr: RustBoolExpr,
+        fallbacks: Mapping[str, Any] | None = None,
+    ) -> tuple[tuple[Any, ...], RustBoolExpr]: ...
+    def fold_formula(
+        self,
+        expr: RustFormulaExpr,
+        fallbacks: Mapping[str, Any] | None = None,
+    ) -> tuple[tuple[Any, ...], RustFormulaExpr]: ...
+    def compile_union(
+        self,
+        name: str,
+        fallbacks: Mapping[str, Any] | None = None,
+    ) -> tuple[tuple[Any, ...], RustBoolExpr]: ...
+    def compile_adjuster(
+        self,
+        name: str,
+        mode: str | None = None,
+        fallbacks: Mapping[str, Any] | None = None,
+    ) -> tuple[tuple[Any, ...], RustFormulaExpr]: ...
+    def query(
+        self,
+        game_state: Any,
+        roles: Mapping[str, str | None] | None = None,
+    ) -> RustSymbolQuery: ...
+
 class RustSeasonalCalendar:
     """Rust 可配置 N 季月 × D 日季节历法运算引擎。"""
 

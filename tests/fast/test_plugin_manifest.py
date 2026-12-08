@@ -344,6 +344,7 @@ class PluginManifestTest(FastTestCase):
                 "clock_timers",
                 "condition_filter",
                 "pure_expr",
+                "expr_symbols",
                 "seasonal_calendar",
                 "graph",
                 "event_priority_tiers",
@@ -353,6 +354,10 @@ class PluginManifestTest(FastTestCase):
             },
         )
         self.assertLess(ids.index("condition_filter"), ids.index("pure_expr"))
+        self.assertLess(
+            ids.index("condition_filter"), ids.index("expr_symbols")
+        )
+        self.assertLess(ids.index("pure_expr"), ids.index("expr_symbols"))
         self.assertLess(
             ids.index("working_buffer"),
             ids.index("game_state_invariant_check"),
@@ -365,6 +370,7 @@ class PluginManifestTest(FastTestCase):
             "clock_timers",
             "condition_filter",
             "pure_expr",
+            "expr_symbols",
             "seasonal_calendar",
             "graph",
         ):

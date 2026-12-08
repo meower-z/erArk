@@ -14,7 +14,7 @@ use pyo3::types::{PyBool, PyDict, PyInt, PyList, PyString, PyTuple};
 
 use crate::{builtins_int, fraction_type, int_dunder_int, str_dunder_str};
 
-fn expr_err_to_py(err: ExprError, py_err: Option<PyErr>) -> PyErr {
+pub(crate) fn expr_err_to_py(err: ExprError, py_err: Option<PyErr>) -> PyErr {
     if let Some(orig) = py_err {
         return orig;
     }
@@ -31,7 +31,7 @@ fn expr_err_to_py(err: ExprError, py_err: Option<PyErr>) -> PyErr {
     }
 }
 
-fn py_int_to_bigint(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<BigInt> {
+pub(crate) fn py_int_to_bigint(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<BigInt> {
     if let Ok(small) = obj.extract::<i64>() {
         return Ok(BigInt::from(small));
     }
@@ -45,7 +45,7 @@ fn py_int_to_bigint(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<BigInt> 
         .map_err(|e| PyValueError::new_err(format!("invalid integer {text:?}: {e}")))
 }
 
-fn py_str_to_string(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<String> {
+pub(crate) fn py_str_to_string(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<String> {
     if obj.is_exact_instance_of::<PyString>() {
         return obj.extract::<String>();
     }
@@ -53,7 +53,7 @@ fn py_str_to_string(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<String> 
     raw.extract::<String>()
 }
 
-fn py_to_scalar_strict(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<ScalarValue> {
+pub(crate) fn py_to_scalar_strict(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<ScalarValue> {
     if obj.is_none() {
         return Ok(ScalarValue::Null);
     }
@@ -99,7 +99,7 @@ fn py_to_scalar_optional(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Opt
     Ok(None)
 }
 
-fn scalar_to_py(py: Python<'_>, val: &ScalarValue) -> PyResult<PyObject> {
+pub(crate) fn scalar_to_py(py: Python<'_>, val: &ScalarValue) -> PyResult<PyObject> {
     match val {
         ScalarValue::Null => Ok(py.None()),
         ScalarValue::Bool(b) => Ok(PyBool::new(py, *b).to_owned().into_any().unbind()),
@@ -108,14 +108,14 @@ fn scalar_to_py(py: Python<'_>, val: &ScalarValue) -> PyResult<PyObject> {
     }
 }
 
-fn bigint_to_py(py: Python<'_>, big: &BigInt) -> PyResult<PyObject> {
+pub(crate) fn bigint_to_py(py: Python<'_>, big: &BigInt) -> PyResult<PyObject> {
     if let Ok(small) = i64::try_from(big) {
         return Ok(small.into_pyobject(py)?.into_any().unbind());
     }
     Ok(builtins_int(py)?.call1((big.to_string(),))?.unbind())
 }
 
-fn py_to_rational(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Rational> {
+pub(crate) fn py_to_rational(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Rational> {
     if obj.is_instance_of::<PyBool>() {
         return Err(PyTypeError::new_err(
             "formula numeric value must be exact int or Fraction, not bool",
@@ -136,7 +136,7 @@ fn py_to_rational(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Rational> 
     )))
 }
 
-fn rational_to_py(py: Python<'_>, r: &Rational) -> PyResult<PyObject> {
+pub(crate) fn rational_to_py(py: Python<'_>, r: &Rational) -> PyResult<PyObject> {
     let cls = fraction_type(py)?;
     let py_n = bigint_to_py(py, r.numer())?;
     let py_d = bigint_to_py(py, r.denom())?;
@@ -439,7 +439,7 @@ fn ensure_arity(tup: &Bound<'_, PyTuple>, expected: usize, tag: &str) -> PyResul
     Ok(())
 }
 
-fn formula_expr_to_spec(py: Python<'_>, expr: &FormulaExpr) -> PyResult<PyObject> {
+pub(crate) fn formula_expr_to_spec(py: Python<'_>, expr: &FormulaExpr) -> PyResult<PyObject> {
     match expr {
         FormulaExpr::Const(r) => {
             let py_n = bigint_to_py(py, r.numer())?;
@@ -511,7 +511,7 @@ fn formula_list_to_spec(py: Python<'_>, items: &[FormulaExpr]) -> PyResult<Py<Py
     Ok(PyTuple::new(py, out)?.unbind())
 }
 
-fn bool_expr_to_spec(py: Python<'_>, expr: &BoolExpr) -> PyResult<PyObject> {
+pub(crate) fn bool_expr_to_spec(py: Python<'_>, expr: &BoolExpr) -> PyResult<PyObject> {
     match expr {
         BoolExpr::Const(b) => Ok(("const", *b).into_pyobject(py)?.into_any().unbind()),
         BoolExpr::Not(inner) => {
@@ -735,7 +735,7 @@ impl ExprContext for PyExprContext<'_, '_> {
 
 #[pyclass(frozen, name = "RustBoolExpr")]
 pub(crate) struct PyRustBoolExpr {
-    inner: BoolExpr,
+    pub(crate) inner: BoolExpr,
 }
 
 #[pymethods]
@@ -814,7 +814,7 @@ impl PyRustBoolExpr {
 
 #[pyclass(frozen, name = "RustFormulaExpr")]
 pub(crate) struct PyRustFormulaExpr {
-    inner: FormulaExpr,
+    pub(crate) inner: FormulaExpr,
 }
 
 #[pymethods]

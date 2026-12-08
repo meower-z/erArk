@@ -382,7 +382,9 @@ class PluginManifestExtensionsTest(FastTestCase):
         expected_ids = [m.id for m in discover_plugins()]
         self.assertEqual(ids, expected_ids)
         self.assertIn("character_location", ids)
+        self.assertIn("expr_symbols", ids)
         self.assertLess(ids.index("condition_filter"), ids.index("pure_expr"))
+        self.assertLess(ids.index("pure_expr"), ids.index("expr_symbols"))
         self.assertLess(
             ids.index("working_buffer"),
             ids.index("game_state_invariant_check"),
