@@ -27,7 +27,8 @@ use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyT
 use crate::action_history_bridge::{
     action_history_append_from_data, action_history_count_recent_in_data,
     action_history_count_recent_state, action_history_has_recent_in_data,
-    action_history_has_recent_state, action_history_last_from_data, action_history_last_state,
+    action_history_has_recent_state, action_history_last_from_data,
+    action_history_last_id_from_data, action_history_last_id_state, action_history_last_state,
     action_history_on_end_action, action_history_plugin_info, action_history_recent_from_data,
     action_history_recent_ids_from_data, action_history_recent_ids_state,
     action_history_recent_state, action_history_record_state,
@@ -1191,6 +1192,8 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(action_history_recent_from_data, m)?)?;
     m.add_function(wrap_pyfunction!(action_history_last_state, m)?)?;
     m.add_function(wrap_pyfunction!(action_history_last_from_data, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_last_id_state, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_last_id_from_data, m)?)?;
     m.add_function(wrap_pyfunction!(action_history_recent_ids_state, m)?)?;
     m.add_function(wrap_pyfunction!(action_history_recent_ids_from_data, m)?)?;
     m.add_function(wrap_pyfunction!(action_history_has_recent_state, m)?)?;

@@ -49,14 +49,15 @@ def _build_demo_toy() -> tuple[Toy, dict[str, Any]]:
     """构造含多种行动、打断事件与可触发失败/离场的玩具插件。"""
     toy = Toy()
     plan: dict[str, list[tuple[str, int, core.JSON]]] = {"a": [], "b": []}
-    flags: dict[str, Any] = {
-        "fail": False,
-        "rm": None,
-        "intr_at": None,
-        "intr_done": False,
-    }
+    flags: dict[str, Any] = {"fail": False, "rm": None, "intr_at": None}
+    flags["intr_done"] = False
     task_start = toy.action("task")(lambda act: ())
     alt_start = toy.action("alt")(lambda act: ())
+    starts = {
+        "task": task_start,
+        "alt": alt_start,
+        "no_end": toy.action("no_end")(lambda act: ()),
+    }
     core.action_end(alt_start)(lambda act: ())
 
     @core.action_end(task_start)
@@ -90,8 +91,9 @@ def _build_demo_toy() -> tuple[Toy, dict[str, Any]]:
     def pick(who: str) -> tuple[str] | core.Intercept[core.Action]:
         if queue := plan.get(who):
             kind, dur, payload = queue.pop(0)
-            fn = task_start if kind == "task" else alt_start
-            return core.Intercept(core.new_action(fn, who, dur, payload))
+            return core.Intercept(
+                core.new_action(starts[kind], who, dur, payload)
+            )
         return (who,)
 
     ctx = {"plan": plan, "flags": flags, "task": task_start, "alt": alt_start}
@@ -123,23 +125,24 @@ class PluginActionHistoryTest(KernelTestCase):
             [p.name for p in files], ["__init__.py", "_records.py"]
         )
         bad = [
-            f"{path.relative_to(ROOT).as_posix()}:{ln}: {name}"
-            for path in files
-            for ln, name in _imported_modules(path)
-            if any(name == p or name.startswith(p + ".") for p in FORBIDDEN)
+            f"{p.relative_to(ROOT).as_posix()}:{ln}: {n}"
+            for p in files
+            for ln, n in _imported_modules(p)
+            if any(n == x or n.startswith(x + ".") for x in FORBIDDEN)
         ]
         self.assertEqual(bad, [])
-        for fn in (
-            ah.capture_ended_action,
-            ah.append_history_effect,
-            ah.clear_pending_on_failure,
-            ah.clear_pending_on_reset,
-            ah.clear_pending_on_unload,
+        mod = "plugins.action_history"
+        for name in (
+            "capture_ended_action",
+            "append_history_effect",
+            "clear_pending_on_failure",
+            "clear_pending_on_reset",
+            "clear_pending_on_unload",
         ):
-            self.assertEqual(fn.__module__, "plugins.action_history")
-        self.assertEqual(core._owners[ah.HISTORY_KEY], "plugins.action_history")
-        rule_body = core._bodies[f"apply {ah.HISTORY_KEY}"]
-        self.assertEqual(rule_body.__module__, "plugins.action_history")
+            self.assertEqual(getattr(ah, name).__module__, mod)
+        rule = core._bodies[f"apply {ah.HISTORY_KEY}"]
+        self.assertEqual(core._owners[ah.HISTORY_KEY], mod)
+        self.assertEqual(rule.__module__, mod)
 
     def test_kernel_e2e_fifo_interrupt_isolation_and_resumability(self) -> None:
         """覆盖 7 步 FIFO、打断、多角色隔离、离场、卸载、回滚、读档续跑与 preview。"""
@@ -178,7 +181,6 @@ class PluginActionHistoryTest(KernelTestCase):
         )
         self.assertEqual(ah.recent_actions(st7, "b"), ())
         self.assertIs(st7.characters["b"].data, snap_b_data)
-
         p_rec = ah.ActionRecord(
             "preview.act", {"p": 1}, 70, 5, core.ActionStatus.FINISHED
         )
@@ -186,7 +188,6 @@ class PluginActionHistoryTest(KernelTestCase):
         pv = core.preview(st7, (chg,))
         self.assertEqual(ah.last_action_id(pv, "a"), "preview.act")
         self.assertNotEqual(ah.last_action_id(core.state(), "a"), "preview.act")
-
         core.reset_state(kernel_state.decode(kernel_state.encode(st7), True))
         self.assertEqual(ah.recent_actions(core.state(), "a"), recs)
 
@@ -205,12 +206,9 @@ class PluginActionHistoryTest(KernelTestCase):
         )
         intr = ah.last_action(core.state(), "a")
         assert intr is not None
-        self.assertEqual(
-            (intr.action_id, intr.duration, intr.interrupted_at),
-            (task_id, 20, t0 + 7),
-        )
+        got = (intr.action_id, intr.duration, intr.interrupted_at)
+        self.assertEqual(got, (task_id, 20, t0 + 7))
         self.assertEqual((intr.end_time, intr.elapsed), (t0 + 7, 7))
-
         plan["a"].append(("task", 4, {"k": "fail_target"}))
         flags["fail"] = True
         before_fail, saw_fail = core.state(), False
@@ -230,7 +228,11 @@ class PluginActionHistoryTest(KernelTestCase):
             and _data_map(la).get("k") == "fail_target",
             20,
         )
-
+        plan["a"].append(("no_end", 3, {"skip": True}))
+        snap_no_end = ah.recent_actions(core.state(), "a")
+        t_no_end = core.state().clock
+        _step_until(lambda st: st.clock >= t_no_end + 4, 20)
+        self.assertEqual(ah.recent_actions(core.state(), "a"), snap_no_end)
         plan["a"].append(("task", 3, {"k": "leave"}))
         flags["rm"] = "a"
         _step_until(lambda st: "a" not in st.characters, 25)
@@ -263,14 +265,9 @@ class PluginActionHistoryTest(KernelTestCase):
                 and _data_map(la).get("i") == 6,
                 80,
             )
+            intr_st = core.ActionStatus.INTERRUPTED
             manual = core.Action(
-                "b",
-                alt_id,
-                {"m": Fraction(3, 4)},
-                10,
-                12,
-                core.ActionStatus.INTERRUPTED,
-                15,
+                "b", alt_id, {"m": Fraction(3, 4)}, 10, 12, intr_st, 15
             )
             st2 = ah.record_completed_action(core.state(), manual)
             return (
@@ -375,23 +372,25 @@ class PluginActionHistoryTest(KernelTestCase):
         self.assertRaises(ValueError, core.preview, base, (bad_global,))
         self.assertRaises(ValueError, core.preview, base, (bad_op,))
 
-        self.assertEqual(
-            (
-                ah.recent_actions(base, "ghost"),
-                ah.recent_action_ids(base, "ghost"),
-                ah.last_action(base, "ghost"),
-                ah.last_action_id(base, "ghost"),
-                ah.has_recent_action(base, "ghost", "x"),
-                ah.recent_action_count(base, "ghost", "x"),
-            ),
-            ((), (), None, None, False, 0),
-        )
-        ghost = core.Action(
-            "ghost", core.idle.name, None, 0, 5, core.ActionStatus.FINISHED
-        )
+        for k, v in (
+            ("recent_actions", ()),
+            ("recent_action_ids", ()),
+            ("last_action", None),
+            ("last_action_id", None),
+        ):
+            self.assertEqual(getattr(ah, k)(base, "ghost"), v)
+        self.assertFalse(ah.has_recent_action(base, "ghost", "x"))
+        self.assertEqual(ah.recent_action_count(base, "ghost", "x"), 0)
+        fin = core.ActionStatus.FINISHED
+        ghost = core.Action("ghost", core.idle.name, None, 0, 5, fin)
         malformed = core.with_value(base, "a", ah.HISTORY_KEY, 999)
-        self.assertRaises(ValueError, ah.recent_actions, malformed, "a")
-        self.assertRaises(KeyError, ah.record_completed_action, base, ghost)
-        with mock.patch.object(_records, "_rust", None):
-            self.assertRaises(ValueError, ah.recent_actions, malformed, "a")
-            self.assertRaises(KeyError, ah.record_completed_action, base, ghost)
+        rec_fn = ah.record_completed_action
+        for patch_val in (_records._rust, object(), None):
+            with mock.patch.object(_records, "_rust", patch_val):
+                self.assertRaises(ValueError, ah.recent_actions, malformed, "a")
+                self.assertRaises(KeyError, rec_fn, base, ghost)
+        with mock.patch.object(_records, "_rust", object()):
+            rec = core.Action("a", core.idle.name, None, 0, 5, fin)
+            st_stale = ah.record_completed_action(base, rec)
+            self.assertEqual(ah.last_action_id(st_stale, "a"), core.idle.name)
+            self.assertIsNone(ah.plugin_info())

@@ -2,8 +2,8 @@
 行动历史值模型与纯函数状态查询
 ==============================
 定义不可变已完成行动记录 ActionRecord、最近 5 条 FIFO 有界更新函数以及
-面向 GameState / RustGameState 的纯函数查询接口；原生扩展可用时优先走
-Rust 热路径，缺失时退回严格等价的纯 Python 实现。
+面向 GameState / RustGameState 的纯函数查询接口（记录经 kernel.EndAction 收尾的行动）；
+原生扩展符号齐全时优先走 Rust 热路径，缺失或版本不完整时退回严格等价的纯 Python 实现。
 """
 
 from __future__ import annotations
@@ -32,6 +32,21 @@ _RECORD_FIELDS = frozenset(
         "interrupted_at",
     )
 )
+_NATIVE_EXPORTS = (
+    "action_history_append_from_data",
+    "action_history_last_id_from_data",
+    "action_history_plugin_info",
+)
+
+
+def _active_rust() -> Any:
+    """返回具备行动历史原生导出的 _erark_rust 模块，缺失或符号不全时返回 None。"""
+    rust = _rust
+    if rust is not None and all(hasattr(rust, n) for n in _NATIVE_EXPORTS):
+        return rust
+    return None
+
+
 _rust = load_native()
 
 
@@ -40,16 +55,10 @@ def _parse_completed_status(raw: object) -> core.ActionStatus:
     if type(raw) is core.ActionStatus:
         status = raw
     elif type(raw) is str:
-        if raw == core.ActionStatus.FINISHED.value:
-            status = core.ActionStatus.FINISHED
-        elif raw == core.ActionStatus.INTERRUPTED.value:
-            status = core.ActionStatus.INTERRUPTED
-        elif raw == core.ActionStatus.IN_PROGRESS.value:
-            raise ValueError(
-                "action_history only records finished or interrupted actions"
-            )
-        else:
-            raise ValueError(f"unknown action status {raw!r}")
+        try:
+            status = core.ActionStatus(raw)
+        except ValueError as exc:
+            raise ValueError(f"unknown action status {raw!r}") from exc
     else:
         raise TypeError("status must be an ActionStatus or str")
     if status is core.ActionStatus.IN_PROGRESS:
@@ -225,7 +234,7 @@ def append_history_value(
     interrupted_at: int | None = None,
 ) -> tuple[core.JSON, ...]:
     """在角色数据上追加一条已完成记录并返回裁剪至最多 5 条的冻结记录元组。"""
-    rust: Any = _rust
+    rust = _active_rust()
     status_enum = _parse_completed_status(status)
     if rust is not None and isinstance(char_data, rust.PersistentMap):
         return cast(
@@ -255,7 +264,7 @@ def append_history_value(
 
 def record_completed_action(game: Any, act: Any) -> Any:
     """严格记录一条已完成行动并返回新快照；角色不存在或行动未完成时报错。"""
-    rust: Any = _rust
+    rust = _active_rust()
     if rust is not None and isinstance(game, rust.RustGameState):
         if not isinstance(act, rust.RustAction):
             raise TypeError("RustGameState requires RustAction")
@@ -278,7 +287,7 @@ def record_completed_action(game: Any, act: Any) -> Any:
 
 def recent_actions(game: Any, who: str) -> tuple[ActionRecord, ...]:
     """按时间先后返回角色最近最多 5 条已完成行动记录，缺失角色或键时返回空元组。"""
-    rust: Any = _rust
+    rust = _active_rust()
     if rust is not None and isinstance(game, rust.RustGameState):
         raw = rust.action_history_recent_state(game, who)
         return tuple(_record_from_tuple(item) for item in raw)
@@ -293,7 +302,7 @@ def recent_actions(game: Any, who: str) -> tuple[ActionRecord, ...]:
 
 def recent_action_ids(game: Any, who: str) -> tuple[str, ...]:
     """按时间先后返回角色最近最多 5 条已完成行动的 action_id 元组。"""
-    rust: Any = _rust
+    rust = _active_rust()
     if rust is not None and isinstance(game, rust.RustGameState):
         return cast(
             tuple[str, ...], rust.action_history_recent_ids_state(game, who)
@@ -312,7 +321,7 @@ def recent_action_ids(game: Any, who: str) -> tuple[str, ...]:
 
 def last_action(game: Any, who: str) -> ActionRecord | None:
     """返回角色最近一次已完成行动记录，无记录或角色不存在时返回 None。"""
-    rust: Any = _rust
+    rust = _active_rust()
     if rust is not None and isinstance(game, rust.RustGameState):
         raw = rust.action_history_last_state(game, who)
         return None if raw is None else _record_from_tuple(raw)
@@ -328,23 +337,23 @@ def last_action(game: Any, who: str) -> ActionRecord | None:
 
 def last_action_id(game: Any, who: str) -> str | None:
     """返回角色最近一次已完成行动的 action_id，无记录或角色不存在时返回 None。"""
-    rust: Any = _rust
+    rust = _active_rust()
     if rust is not None and isinstance(game, rust.RustGameState):
-        raw = rust.action_history_last_state(game, who)
-        return None if raw is None else cast(str, raw[0])
+        return cast(str | None, rust.action_history_last_id_state(game, who))
     char = game.characters.get(who)
     if char is None:
         return None
     if rust is not None and isinstance(char.data, rust.PersistentMap):
-        raw = rust.action_history_last_from_data(char.data)
-        return None if raw is None else cast(str, raw[0])
+        return cast(
+            str | None, rust.action_history_last_id_from_data(char.data)
+        )
     recs = _parse_history_py(char.data.get(HISTORY_KEY))
     return recs[-1].action_id if recs else None
 
 
 def has_recent_action(game: Any, who: str, action_id: str) -> bool:
     """判断角色最近最多 5 条已完成行动中是否包含指定 action_id。"""
-    rust: Any = _rust
+    rust = _active_rust()
     if rust is not None and isinstance(game, rust.RustGameState):
         return bool(rust.action_history_has_recent_state(game, who, action_id))
     char = game.characters.get(who)
@@ -362,7 +371,7 @@ def has_recent_action(game: Any, who: str, action_id: str) -> bool:
 
 def recent_action_count(game: Any, who: str, action_id: str) -> int:
     """统计角色最近最多 5 条已完成行动中指定 action_id 出现的次数。"""
-    rust: Any = _rust
+    rust = _active_rust()
     if rust is not None and isinstance(game, rust.RustGameState):
         return int(rust.action_history_count_recent_state(game, who, action_id))
     char = game.characters.get(who)
@@ -381,7 +390,7 @@ def recent_action_count(game: Any, who: str, action_id: str) -> int:
 
 def plugin_info() -> dict[str, Any] | None:
     """返回 Rust action_history 插件清单元数据，未加载原生扩展时返回 None。"""
-    rust = _rust
+    rust = _active_rust()
     return (
         None
         if rust is None

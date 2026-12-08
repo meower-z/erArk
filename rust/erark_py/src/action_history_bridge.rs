@@ -1,9 +1,9 @@
 use action_history::{
     ActionHistoryError, ActionRecord, CompletionStatus, HISTORY_KEY, MAX_HISTORY,
     append_record_value, has_recent_action, has_recent_action_in_map, last_action,
-    last_action_in_map, on_end_action, plugin_manifest, recent_action_count,
-    recent_action_count_in_map, recent_action_ids, recent_action_ids_in_map, recent_actions,
-    recent_actions_in_map, record_completed_action,
+    last_action_id, last_action_id_in_map, last_action_in_map, on_end_action, plugin_manifest,
+    recent_action_count, recent_action_count_in_map, recent_action_ids, recent_action_ids_in_map,
+    recent_actions, recent_actions_in_map, record_completed_action,
 };
 use erark_core::CallbackTarget;
 use pyo3::exceptions::{PyKeyError, PyTypeError, PyValueError};
@@ -169,6 +169,25 @@ pub(crate) fn action_history_last_from_data(
         Some(rec) => Ok(record_to_py_tuple(py, &rec)?.into_any()),
         None => Ok(py.None()),
     }
+}
+
+#[pyfunction]
+pub(crate) fn action_history_last_id_state(
+    state: &PyRustGameState,
+    who: &str,
+) -> PyResult<Option<String>> {
+    Ok(last_action_id(&state.inner, who)
+        .map_err(action_history_err_to_py)?
+        .map(|s| s.to_string()))
+}
+
+#[pyfunction]
+pub(crate) fn action_history_last_id_from_data(
+    char_data: &PyPersistentMap,
+) -> PyResult<Option<String>> {
+    Ok(last_action_id_in_map(&char_data.inner)
+        .map_err(action_history_err_to_py)?
+        .map(|s| s.to_string()))
 }
 
 #[pyfunction]

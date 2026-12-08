@@ -2,8 +2,8 @@
 行动历史外环基础设施插件
 ========================
 挂接内核 kernel.EndAction 输入/输出钩子与 action_history.recent 所有者规则，
-在不可变 GameState 中按角色维护最近 5 条已完成（FINISHED / INTERRUPTED）行动记录，
-并导出面向显式状态快照的纯函数查询接口，不依赖任何领域或 UI 模块。
+在不可变 GameState 中按角色维护最近 5 条经 kernel.EndAction 收尾（FINISHED / INTERRUPTED）
+的行动记录（无 action_end 的行动如 kernel.Idle 不经收尾且不入史），并导出显式快照纯函数查询。
 """
 
 from __future__ import annotations

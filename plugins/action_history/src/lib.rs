@@ -331,11 +331,24 @@ pub fn empty_history_value() -> Value {
     Value::Seq(Arc::from([]))
 }
 
+fn append_to_character(
+    game: &GameState,
+    who: &str,
+    record: &ActionRecord,
+) -> Result<GameState, ActionHistoryError> {
+    let Some(character) = game.characters.get(who) else {
+        return Err(ActionHistoryError::CharacterNotFound(who.to_string()));
+    };
+    let updated = append_record_value(character.data.get(HISTORY_KEY), record)?;
+    game.with_value(Some(who), HISTORY_KEY, updated)
+        .map_err(ActionHistoryError::from)
+}
+
 #[erark_plugin("action_history")]
 pub mod plugin {
     use erark_core::{Action, GameState};
 
-    use crate::{ActionHistoryError, ActionRecord, HISTORY_KEY, append_record_value};
+    use crate::{ActionHistoryError, ActionRecord, append_to_character};
 
     #[state_schema(
         scope = "character",
@@ -346,6 +359,12 @@ pub mod plugin {
     )]
     pub const HISTORY_SCHEMA_KEY: &str = super::HISTORY_KEY;
 
+    /// Declarative Rust-native end-action state transition registered in `PluginRegistry`.
+    ///
+    /// Records every completed or interrupted action settled through `kernel.EndAction`
+    /// (actions with a registered `action_end`; no-end actions such as `kernel.Idle` bypass
+    /// `kernel.EndAction`). Because `erark_core` does not yet expose Rust `Effects`/`Change`
+    /// dispatcher types, this entry operates directly on `&GameState` and `&Action`.
     #[output_hook("kernel.EndAction")]
     pub fn on_end_action(
         game: &GameState,
@@ -355,18 +374,18 @@ pub mod plugin {
         apply_history_rule(game, act.who.as_ref(), &record)
     }
 
+    /// Declarative Rust-native state rule for `action_history.recent`.
     #[state_rule("action_history.recent")]
     pub fn apply_history_rule(
         game: &GameState,
         who: &str,
         record: &ActionRecord,
     ) -> Result<GameState, ActionHistoryError> {
-        let Some(character) = game.characters.get(who) else {
-            return Ok(game.clone());
-        };
-        let updated = append_record_value(character.data.get(HISTORY_KEY), record)?;
-        game.with_value(Some(who), HISTORY_KEY, updated)
-            .map_err(ActionHistoryError::from)
+        match append_to_character(game, who, record) {
+            Ok(next) => Ok(next),
+            Err(ActionHistoryError::CharacterNotFound(_)) => Ok(game.clone()),
+            Err(err) => Err(err),
+        }
     }
 }
 
@@ -377,13 +396,7 @@ pub fn record_completed_action(
     act: &Action,
 ) -> Result<GameState, ActionHistoryError> {
     let record = ActionRecord::from_action(act)?;
-    let who = act.who.as_ref();
-    let Some(character) = game.characters.get(who) else {
-        return Err(ActionHistoryError::CharacterNotFound(who.to_string()));
-    };
-    let updated = append_record_value(character.data.get(HISTORY_KEY), &record)?;
-    game.with_value(Some(who), HISTORY_KEY, updated)
-        .map_err(ActionHistoryError::from)
+    append_to_character(game, act.who.as_ref(), &record)
 }
 
 pub fn append_record_value(
