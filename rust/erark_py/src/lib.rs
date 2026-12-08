@@ -1,3 +1,4 @@
+mod action_history_bridge;
 mod character_location_bridge;
 mod clock_timers_bridge;
 mod condition_filter_bridge;
@@ -23,6 +24,15 @@ use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 
+use crate::action_history_bridge::{
+    action_history_append_from_data, action_history_count_recent_in_data,
+    action_history_count_recent_state, action_history_has_recent_in_data,
+    action_history_has_recent_state, action_history_last_from_data,
+    action_history_last_id_from_data, action_history_last_id_state, action_history_last_state,
+    action_history_on_end_action, action_history_plugin_info, action_history_recent_from_data,
+    action_history_recent_ids_from_data, action_history_recent_ids_state,
+    action_history_recent_state, action_history_record_state,
+};
 use crate::character_location_bridge::{
     character_location_apply_delta, character_location_build_index,
 };
@@ -39,7 +49,7 @@ use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 8, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 9, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
@@ -1175,6 +1185,22 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(character_location_build_index, m)?)?;
     m.add_function(wrap_pyfunction!(character_location_apply_delta, m)?)?;
     m.add_function(wrap_pyfunction!(dijkstra_shortest_paths, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_on_end_action, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_record_state, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_append_from_data, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_recent_state, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_recent_from_data, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_last_state, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_last_from_data, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_last_id_state, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_last_id_from_data, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_recent_ids_state, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_recent_ids_from_data, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_has_recent_state, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_has_recent_in_data, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_count_recent_state, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_count_recent_in_data, m)?)?;
+    m.add_function(wrap_pyfunction!(action_history_plugin_info, m)?)?;
     m.add_function(wrap_pyfunction!(apply_map_updates, m)?)?;
     m.add_function(wrap_pyfunction!(diff_map_keys, m)?)?;
     m.add_function(wrap_pyfunction!(backend_info, m)?)?;
