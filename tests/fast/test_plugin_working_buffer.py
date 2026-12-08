@@ -144,12 +144,14 @@ class PluginWorkingBufferTest(KernelTestCase):
             working_buffer.put(None, plain_key, "updated")
             working_buffer.change("1", count_key, "add", 5)
             working_buffer.add_character("101")
+            working_buffer.add_character("\u00b2")
             working_buffer.remove_character("1")
 
             self.assertEqual(working_buffer.get(None, plain_key), "updated")
             self.assertEqual(working_buffer.get("1", count_key), 5)
             snap = working_buffer.snapshot()
             self.assertIn("101", snap.characters)
+            self.assertIn("\u00b2", snap.characters)
             self.assertNotIn("1", snap.characters)
             effects = buf.effects()
 
@@ -161,18 +163,31 @@ class PluginWorkingBufferTest(KernelTestCase):
         )
         self.assertTrue(
             any(
+                isinstance(e, core.AddCharacter) and e.who == "\u00b2"
+                for e in effects
+            )
+        )
+        self.assertTrue(
+            any(
                 isinstance(e, core.RemoveCharacter) and e.who == "1"
                 for e in effects
             )
         )
-        offstage_changes = [
+        offstage_change = next(
             e
             for e in effects
             if isinstance(e, core.StateChange)
             and e.who is None
             and e.key == working_buffer.OFFSTAGE
-        ]
-        self.assertEqual(offstage_changes, [])
+        )
+        self.assertIsInstance(offstage_change.new, Mapping)
+        assert isinstance(offstage_change.new, Mapping)
+        parked_1 = offstage_change.new["1"]
+        self.assertIsInstance(parked_1, Mapping)
+        assert isinstance(parked_1, Mapping)
+        self.assertEqual(parked_1[plain_key], "held")
+        self.assertEqual(parked_1["migrated"], 7)
+        self.assertEqual(parked_1[count_key], 5)
 
     def test_custom_policy_hooks_enforce_eligibility_and_identity(self) -> None:
         """自定义资格与身份钩子在 AddCharacter、RemoveCharacter 与 reconcile 中按契约生效"""
@@ -183,11 +198,11 @@ class PluginWorkingBufferTest(KernelTestCase):
         working_buffer.register(key, 0)
         working_buffer.register(id_key, {})
 
-        rejected: list[int] = []
+        seen: list[str] = []
 
-        def guard(cid: int) -> None:
-            if cid == 101:
-                rejected.append(cid)
+        def guard(who: str) -> None:
+            seen.append(who)
+            if who == "101":
                 raise ValueError("disallowed")
 
         def has_identity(who: str, game: core.GameState) -> bool:
@@ -219,10 +234,16 @@ class PluginWorkingBufferTest(KernelTestCase):
         )
 
         with working_buffer.based_on(base) as buf:
+            working_buffer.add_character("0")
+            working_buffer.add_character("hero")
+            buf.effects()
+        self.assertEqual(seen, ["0", "hero"])
+
+        with working_buffer.based_on(base) as buf:
             working_buffer.add_character("101")
             with self.assertRaises(ValueError):
                 buf.effects()
-        self.assertEqual(rejected, [101])
+        self.assertEqual(seen, ["0", "hero", "101"])
 
         with working_buffer.based_on(base) as buf:
             working_buffer.remove_character("1")

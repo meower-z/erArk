@@ -35,7 +35,7 @@ PICKLED_TYPES: Mapping[str, type] = {
 working.register(KEY, {})
 working.set_identity_hooks(
     read_identity=lambda read_key: read_key(None, KEY),
-    has_identity=lambda who, game: exists(int(who), game),
+    has_identity=lambda who, game: who in _stored(game),
 )
 
 

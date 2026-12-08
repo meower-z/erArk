@@ -140,11 +140,11 @@ def move_character_effect(
     game: core.GameState,
     e: core.Effect,
     pending_updates: Callable[[str], Iterable[tuple[str, core.JSON]]],
-    read_identity: Callable[[], core.JSON],
+    read_identity: Callable[[], core.JSON] | None,
     offstage: kernel_state.MapBatch,
     parked: dict[str, kernel_state.MapBatch],
     moved: set[str],
-    check_eligible: Callable[[int], object],
+    check_eligible: Callable[[str], object] | None,
 ) -> core.Effect:
     """
     处理单个 AddCharacter / RemoveCharacter 效果的资格校验与离场数据搬动
@@ -152,17 +152,17 @@ def move_character_effect(
     game -- 基准 GameState
     e -- 待处理效果
     pending_updates -- 按角色键返回本缓冲区待提交 (键, 值) 的回调
-    read_identity -- 读取当前身份表的回调
+    read_identity -- 读取当前身份表的回调；为 None 时默认将离场角色数据停放到离场表
     offstage -- 当前瞬态离场表批量修改器
     parked -- 离场角色待提交写入的瞬态映射
     moved -- 本步已搬动数据的角色键集合
-    check_eligible -- 校验正整数干员资格的回调
+    check_eligible -- 校验待加入角色键资格的回调；为 None 时跳过校验
     Return arguments:
     core.Effect -- 搬动数据后的效果
     """
     if isinstance(e, core.AddCharacter):
-        if e.who.isdigit() and int(e.who) != 0:
-            check_eligible(int(e.who))
+        if check_eligible is not None:
+            check_eligible(e.who)
         if e.who in offstage or e.who in parked:
             if e.data:
                 raise RuntimeError(f"{e.who} joins with data and parked data")
@@ -183,8 +183,10 @@ def move_character_effect(
             game.characters[e.who].data, pending_updates(e.who)
         )
         moved.add(e.who)
-        present = read_identity() or {}
-        if kept and e.who in cast(Mapping[str, core.JSON], present):
+        if kept and (
+            read_identity is None
+            or e.who in cast(Mapping[str, core.JSON], read_identity() or {})
+        ):
             offstage[e.who] = kept
     return e
 
@@ -313,8 +315,8 @@ def settle_offstage(
     roster_ops: Mapping[str, bool],
     pending_items: Sequence[tuple[str | None, str, core.JSON]],
     forgotten: Iterable[str],
-    read_identity: Callable[[], core.JSON],
-    check_eligible: Callable[[int], object],
+    read_identity: Callable[[], core.JSON] | None,
+    check_eligible: Callable[[str], object] | None,
 ) -> tuple[list[core.Effect], set[str], core.Effect | None]:
     """
     收口含离场或名册进出的本步效果：合并暂存名册变更、搬动进出角色数据并计算离场表增量
@@ -325,8 +327,8 @@ def settle_offstage(
     roster_ops -- 暂存的角色进出映射
     pending_items -- 待提交的 (角色键, 数据键, 新值) 三元组序列
     forgotten -- 本步遗忘的角色键
-    read_identity -- 读取当前身份表的回调
-    check_eligible -- 校验正整数干员资格的回调
+    read_identity -- 读取当前身份表的回调；为 None 时默认保留离场数据
+    check_eligible -- 校验待加入角色键资格的回调；为 None 时跳过校验
     Return arguments:
     tuple -- (改写后的效果列表, 已搬动角色键集合, 离场表 StateChange 或 None)
     """

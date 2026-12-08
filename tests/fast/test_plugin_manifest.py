@@ -347,6 +347,10 @@ class PluginManifestTest(FastTestCase):
             },
         )
         self.assertLess(ids.index("condition_filter"), ids.index("pure_expr"))
+        self.assertLess(
+            ids.index("working_buffer"),
+            ids.index("game_state_invariant_check"),
+        )
         by_id = {m.id: m for m in discovered}
         for plugin_id in (
             "condition_filter",
@@ -368,6 +372,7 @@ class PluginManifestTest(FastTestCase):
         )
         self.assertIsNone(working_manifest.optional)
         invariant_manifest = by_id["game_state_invariant_check"]
+        self.assertEqual(invariant_manifest.dependencies, ("working_buffer",))
         self.assertIsNone(invariant_manifest.rust)
         expected_optional = OptionalPluginConfig(
             modules=("plugins.game_state_invariant_check.plugin",),

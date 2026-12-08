@@ -27,8 +27,8 @@ ROSTER_REVISION = "roster.active"
 
 type Fold = Callable[[core.JSON, str, core.JSON], core.JSON]
 """ 规则的一次操作：(旧值, 操作名, 操作数) -> 新值 """
-type EligibilityGuard = Callable[[int], None]
-""" 校验待加入正整数角色 id 的资格钩子 """
+type EligibilityGuard = Callable[[str], None]
+""" 校验待加入角色键的资格钩子 """
 type IdentityReader = Callable[
     [Callable[[str | None, str], core.JSON]], core.JSON
 ]
@@ -229,7 +229,7 @@ class _Buffer:
             lambda key, hit: _we.entry_changed(_defaults, key, hit),
         )
 
-    def _check_eligible(self, cid: int) -> None:
+    def _check_eligible(self, who: str) -> None:
         guard = _eligibility_guard
         if guard is None:
             return
@@ -237,7 +237,7 @@ class _Buffer:
         if pushed:
             _stack.append(self)
         try:
-            guard(cid)
+            guard(who)
         finally:
             if pushed:
                 _stack.remove(self)
@@ -256,8 +256,8 @@ class _Buffer:
             self.interrupts,
             self.acting,
             lambda key: _keys[key],
-            self._identity_for_buffer,
-            self._check_eligible,
+            None if _read_identity is None else self._identity_for_buffer,
+            None if _eligibility_guard is None else self._check_eligible,
         )
 
 

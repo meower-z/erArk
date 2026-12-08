@@ -38,9 +38,10 @@ PICKLED_TYPES: Mapping[str, type] = {
 """ 版本 18 之前的存档里，旧缓存上三项名册属性名与应有类型 """
 
 
-def _check_eligible(cid: int) -> None:
-    """供工作缓冲区回调的动态资格校验入口，便于测试 patch require_eligible"""
-    require_eligible(cid)
+def _check_eligible(who: str) -> None:
+    """供工作缓冲区回调的动态资格校验入口：跳过玩家 0 与非 ASCII 数字键，便于测试 patch require_eligible"""
+    if who.isascii() and who.isdigit() and int(who) != 0:
+        require_eligible(int(who))
 
 
 working.register(FORBIDDEN, ())

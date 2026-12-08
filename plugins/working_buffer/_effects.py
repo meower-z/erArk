@@ -285,8 +285,8 @@ def build_effects(
     interrupts: Mapping[str, None],
     acting: str | None,
     lookup_key: Callable[[str], KeySpec],
-    read_identity: Callable[[], core.JSON],
-    check_eligible: Callable[[int], object],
+    read_identity: Callable[[], core.JSON] | None,
+    check_eligible: Callable[[str], object] | None,
 ) -> core.Effects:
     """
     把缓冲区里的暂存写入、角色进出、离场遗忘与打断请求合并到 given 上，返回最终效果元组
@@ -300,8 +300,8 @@ def build_effects(
     interrupts -- 按排入顺序去重后的待打断角色键映射
     acting -- 本步正在开始行动的角色键
     lookup_key -- 按键名查询已登记键规格的回调
-    read_identity -- 读取当前身份表的回调
-    check_eligible -- 校验正整数干员资格的回调
+    read_identity -- 读取当前身份表的回调；为 None 时默认保留离场数据
+    check_eligible -- 校验待加入角色键资格的回调；为 None 时跳过校验
     Return arguments:
     core.Effects -- 合并后的完整效果元组
     """
