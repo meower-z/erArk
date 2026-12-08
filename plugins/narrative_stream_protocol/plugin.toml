@@ -1,0 +1,7 @@
+id = "narrative_stream_protocol"
+version = "0.1.0"
+display_name = "叙事流协议"
+description = "行动与事件结算期间唯一的后端到前端结构化叙事流协议，提供载荷类型、同行动缓冲与里程碑后置排序、带无头默认答案的模态提问及标准洋葱钩子点"
+
+[python]
+package = "plugins.narrative_stream_protocol"
