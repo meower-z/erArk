@@ -107,7 +107,7 @@ class RustBridgeTest(FastTestCase):
         self.assertEqual(mod.ABI_VERSION, (0, 10, 0))
         info = mod.backend_info()
         self.assertEqual(info["backend"], "rust")
-        self.assertEqual(info["abi_version"], "0.9.0")
+        self.assertEqual(info["abi_version"], "0.10.0")
         self.assertEqual(info["abi3"], "py312")
 
     def test_persistent_map_structural_sharing_and_identity(self) -> None:

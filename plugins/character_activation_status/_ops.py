@@ -14,9 +14,10 @@ from typing import Any, cast
 
 from Script.Kernel import core
 from Script.Kernel._native import load_native
-from Script.Kernel.state import is_persistent_map, map_set
+from Script.Kernel.state import apply_map_updates, is_persistent_map, map_set
 
 _rust = load_native()
+_EMPTY_PROBE = core.GameState(0)
 
 OFFSTAGE_KEY = "character_activation_status.offstage"
 """ 全局 GameState.data 中存放休眠角色冻结数据表的键名 """
@@ -271,10 +272,19 @@ def apply_offstage_unpark(
     return core.with_map_updates(game, None, OFFSTAGE_KEY, {who: core.DELETE})
 
 
+def _ensure_not_rule_owned(key: str) -> None:
+    """借助内核 StateChange 校验路径确认 key 未被 @core.rule 独占拥有。"""
+    try:
+        core.preview(_EMPTY_PROBE, (core.StateChange(None, key, False, False),))
+    except RuntimeError as exc:
+        if "changes only by its owner's rule" in str(exc):
+            raise
+
+
 def apply_offstage_set_field(
     game: core.GameState, operand: core.JSON
 ) -> core.GameState:
-    """校验期望旧值并原地细粒度更新离场档案中单个角色的字段。"""
+    """校验规则归属与期望旧值，并原地细粒度更新离场档案中单个角色的字段。"""
     if not isinstance(operand, tuple) or len(operand) != 4:
         raise RuntimeError(
             "offstage set_field operand must be (who, key, old, new)"
@@ -282,6 +292,7 @@ def apply_offstage_set_field(
     who = validate_character_key(operand[0])
     key = validate_field_key(operand[1])
     old, new = operand[2], operand[3]
+    _ensure_not_rule_owned(key)
     if who in game.characters:
         raise SingleLocationError(
             f"character {who!r} exists in both active table "
@@ -295,10 +306,21 @@ def apply_offstage_set_field(
     return core.with_map_updates(game, None, OFFSTAGE_KEY, {who: updated_char})
 
 
+def _same_other_characters(
+    before: core.Characters, after: core.Characters, skip: str
+) -> bool:
+    if len(after) != len(before) + 1:
+        return False
+    for who, char in before.items():
+        if who != skip and after.get(who) is not char:
+            return False
+    return True
+
+
 def apply_offstage_change(
     game: core.GameState, operand: core.JSON
 ) -> core.GameState:
-    """通过临时无副作用预览调用目标键归属规则，将结果写回离场档案对应角色。"""
+    """在满足单点存留不变量的临时快照上执行目标键归属规则，并无损合回全部状态更新。"""
     if not isinstance(operand, tuple) or len(operand) != 5:
         raise RuntimeError(
             "offstage apply_change operand must be "
@@ -332,15 +354,39 @@ def apply_offstage_change(
         interrupted_at=None,
         end_settled=True,
     )
+    unparked_archive, _, _ = apply_map_updates(
+        game.data.get(OFFSTAGE_KEY), {who: core.DELETE}
+    )
+    temp_data = map_set(game.data, OFFSTAGE_KEY, unparked_archive)
     temp_chars = game.characters.set(
         who, core.Character(placeholder, char_data)
     )
-    temp_game = core.GameState(game.clock, temp_chars, game.data, game.index)
+    temp_game = core.GameState(game.clock, temp_chars, temp_data, game.index)
     after_temp = core.preview(
         temp_game,
         (core.Change(who, key, inner_op, operand[3], operand[4]),),
     )
+    if who not in after_temp.characters:
+        raise RuntimeError(
+            f"offstage rule for {key!r} removed character {who!r}"
+        )
     updated_char = after_temp.characters[who].data
-    if updated_char is char_data:
-        return game
-    return core.with_map_updates(game, None, OFFSTAGE_KEY, {who: updated_char})
+    fast_path = (
+        after_temp.data is temp_data
+        and after_temp.index is game.index
+        and _same_other_characters(game.characters, after_temp.characters, who)
+    )
+    if fast_path:
+        if updated_char is char_data:
+            return game
+        return core.with_map_updates(
+            game, None, OFFSTAGE_KEY, {who: updated_char}
+        )
+    restored_chars = after_temp.characters.delete(who)
+    restored_archive, _, _ = apply_map_updates(
+        after_temp.data.get(OFFSTAGE_KEY), {who: updated_char}
+    )
+    restored_data = map_set(after_temp.data, OFFSTAGE_KEY, restored_archive)
+    return core.GameState(
+        after_temp.clock, restored_chars, restored_data, after_temp.index
+    )

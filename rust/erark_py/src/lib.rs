@@ -82,7 +82,7 @@ pub(crate) fn fraction_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     Ok(cell.bind(py))
 }
 
-fn mapping_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn mapping_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     let cell = MAPPING_ABC.get_or_try_init(py, || -> PyResult<Py<PyType>> {
         let m = py.import("collections.abc")?;
         let cls = m.getattr("Mapping")?.downcast_into::<PyType>()?;

@@ -1,14 +1,15 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use character_activation_status::{
-    ActivationError, apply_active_delta, sort_character_keys, update_archived_field,
+    ActivationError, apply_active_delta, check_archive_disjoint, sort_character_keys,
 };
 use erark_core::{PersistentMap, Value};
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 
-use crate::{PyPersistentMap, intern_persistent_map, py_to_value};
+use crate::{PyPersistentMap, intern_persistent_map, mapping_type, py_to_value, value_to_py};
 
 fn extract_str_vec(obj: &Bound<'_, PyAny>, reject_bare_str: bool) -> PyResult<Vec<String>> {
     if reject_bare_str && obj.is_instance_of::<PyString>() {
@@ -34,8 +35,6 @@ fn activation_err_to_py(err: ActivationError) -> PyErr {
         ActivationError::SingleLocationViolation(_)
         | ActivationError::InvalidOffstageArchive(_)
         | ActivationError::StateValueMismatch { .. }
-        | ActivationError::CharacterAlreadyExists(_)
-        | ActivationError::CharacterNotHibernated(_)
         | ActivationError::KernelState(_) => PyRuntimeError::new_err(err.to_string()),
     }
 }
@@ -84,11 +83,25 @@ pub(crate) fn cas_update_archived_field(
     new: &Bound<'_, PyAny>,
 ) -> PyResult<PyObject> {
     let map = extract_persistent_map(py, char_data)?;
-    let old_val = py_to_value(py, old)?;
+    let current = map.get(key).unwrap_or(&Value::Null);
+    let current_py = value_to_py(py, current)?;
+    let mut matches = current_py.bind(py).eq(old)?;
+    if !matches && !old.is_instance_of::<PyPersistentMap>() {
+        let is_mapping = old.is_instance(mapping_type(py)?)?;
+        if is_mapping {
+            if let Ok(old_frozen) = py_to_value(py, old) {
+                matches = current.py_eq(&old_frozen);
+            }
+        }
+    }
+    if !matches {
+        return Err(activation_err_to_py(ActivationError::StateValueMismatch {
+            who: who.to_string(),
+            key: key.to_string(),
+        }));
+    }
     let new_val = py_to_value(py, new)?;
-    let updated = update_archived_field(&map, who, key, &old_val, new_val)
-        .map_err(activation_err_to_py)?;
-    intern_persistent_map(py, updated)
+    intern_persistent_map(py, map.insert(Arc::<str>::from(key), new_val))
 }
 
 #[pyfunction]
@@ -102,17 +115,5 @@ pub(crate) fn cas_check_single_location(
     }
     let archive = extract_persistent_map(py, offstage)?;
     let active_set: HashSet<String> = extract_str_vec(active_keys, true)?.into_iter().collect();
-    for (who, entry) in archive.iter() {
-        if !matches!(entry, Value::Map(_)) {
-            return Err(PyRuntimeError::new_err(format!(
-                "invalid offstage archive: entry for {who:?} must be a map"
-            )));
-        }
-        if active_set.contains(who.as_ref()) {
-            return Err(PyRuntimeError::new_err(
-                ActivationError::SingleLocationViolation(who.to_string()).to_string(),
-            ));
-        }
-    }
-    Ok(())
+    check_archive_disjoint(&active_set, &archive).map_err(activation_err_to_py)
 }
