@@ -29,6 +29,7 @@ BACKEND_UI_FREE_DIRS = (
     "Script/StateMachine",
     "Script/System",
     "Script/Test",
+    "plugins",
 )
 """ 禁止导入界面与输入输出模块的后端目录 """
 BACKEND_UI_FREE_FILES = (

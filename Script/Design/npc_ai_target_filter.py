@@ -1,4 +1,4 @@
-"""NPC 目标规则 GateFilter 初筛索引：按大类惰性构建声明式门控索引并在单次决策内跨层复用快照与缓存。"""
+"""NPC 目标规则 ConditionFilter 初筛索引：按大类惰性构建声明式条件索引并在单次决策内跨层复用快照与缓存。"""
 
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -19,10 +19,10 @@ from Script.Modules.domains import (
     relations,
     scene_state,
 )
-from Script.Modules.gameplay_resolution.gate_filter import (
+from plugins.condition_filter import (
     AttrEq,
-    Gate,
-    GateFilter,
+    Condition,
+    ConditionFilter,
     Pred,
 )
 
@@ -137,9 +137,9 @@ _SHARED_PRED_PREMISES = (
 )
 
 
-def _init_target_premise_gates() -> dict[str, Gate]:
-    """构建已核验的 NPC 目标规则声明式必要门控映射表。"""
-    gates: dict[str, Gate] = {
+def _init_target_premise_gates() -> dict[str, Condition]:
+    """构建已核验的 NPC 目标规则声明式必要条件映射表。"""
+    gates: dict[str, Condition] = {
         "tired_100": AttrEq("tired_ge_100", True),
         "tired_ge_85": AttrEq("tired_ge_85", True),
         "tired_l_100": AttrEq("tired_ge_100", False),
@@ -209,13 +209,14 @@ def _init_target_premise_gates() -> dict[str, Gate]:
     return gates
 
 
-_TARGET_PREMISE_GATES: dict[str, Gate] = _init_target_premise_gates()
-""" 已核验的 NPC 目标规则声明式必要门控表（仅用于 GateFilter 初筛） """
+_TARGET_PREMISE_GATES: dict[str, Condition] = _init_target_premise_gates()
+""" 已核验的 NPC 目标规则声明式必要条件表（仅用于 ConditionFilter 初筛） """
 
 _target_tier_filters: dict[
-    int | None, tuple[object, int, object, int, GateFilter[tuple[int, str]]]
+    int | None,
+    tuple[object, int, object, int, ConditionFilter[tuple[int, str]]],
 ] = {}
-""" 按目标大类（None 表示全目标兜底）缓存的 GateFilter 索引与来源引用快照 """
+""" 按目标大类（None 表示全目标兜底）缓存的 ConditionFilter 索引与来源引用快照 """
 
 
 class TargetSnapshot:
@@ -258,7 +259,7 @@ class TargetSnapshot:
         return self._behavior
 
     def __getattr__(self, name: str) -> Any:
-        """按需分派标记、生理需求与行为类门控属性，由 GateFilter 的 attr_cache 缓存。"""
+        """按需分派标记、生理需求与行为类条件属性，由 ConditionFilter 的 attr_cache 缓存。"""
         if name.startswith("flag_") and (key := name[5:]) in _INT_FLAG_KEYS:
             return int(self._get_flags().get(key, 0))
         if name.startswith("bool_") and (key := name[5:]) in _BOOL_FLAG_KEYS:
@@ -365,12 +366,12 @@ def eval_target_pred(snapshot: TargetSnapshot, name: str) -> bool:
     return bool(value)
 
 
-def _build_target_gates(target_id: str) -> list[Gate]:
-    """从单个目标规则的前提集合抽取全部保证必要的声明式门控。"""
+def _build_target_gates(target_id: str) -> list[Condition]:
+    """从单个目标规则的前提集合抽取全部保证必要的声明式条件。"""
     premises = game_config.config_target_premise_data.get(target_id)
     if not premises:
         return []
-    gates: list[Gate] = []
+    gates: list[Condition] = []
     for prem in premises:
         gate = _TARGET_PREMISE_GATES.get(prem)
         if gate is not None:
@@ -390,8 +391,8 @@ def _build_target_gates(target_id: str) -> list[Gate]:
     return gates
 
 
-def get_target_filter(tier: int | None) -> GateFilter[tuple[int, str]]:
-    """获取指定大类（或 None 对应的全目标兜底）的惰性 GateFilter，底层表变更时自动重建。"""
+def get_target_filter(tier: int | None) -> ConditionFilter[tuple[int, str]]:
+    """获取指定大类（或 None 对应的全目标兜底）的惰性 ConditionFilter，底层表变更时自动重建。"""
     if tier is None:
         source: object = game_config.config_target
         source_len = len(game_config.config_target)
@@ -416,7 +417,7 @@ def get_target_filter(tier: int | None) -> GateFilter[tuple[int, str]]:
         if tier is None
         else game_config.config_target_type_index[tier]
     )
-    gate_filter = GateFilter.build(
+    cond_filter = ConditionFilter.build(
         (_build_target_gates(tid), (idx, tid))
         for idx, tid in enumerate(target_ids)
     )
@@ -425,9 +426,9 @@ def get_target_filter(tier: int | None) -> GateFilter[tuple[int, str]]:
         source_len,
         premise_table,
         premise_len,
-        gate_filter,
+        cond_filter,
     )
-    return gate_filter
+    return cond_filter
 
 
 def match_target_tier(
@@ -438,7 +439,7 @@ def match_target_tier(
     searched_tiers: set[int],
     null_target_set: set[str],
 ) -> list[str]:
-    """用对应大类的 GateFilter 初筛候选目标，按配置原始顺序返回待精确计权的目标id列表。"""
+    """用对应大类的 ConditionFilter 初筛候选目标，按配置原始顺序返回待精确计权的目标id列表。"""
     matched = get_target_filter(tier).match(
         snapshot,
         eval_target_pred,

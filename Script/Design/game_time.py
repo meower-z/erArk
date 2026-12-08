@@ -14,8 +14,8 @@ from dateutil import relativedelta
 from Script.Core import get_text
 from Script.Config import game_config
 from Script.Kernel import core
-from Script.Kernel.calendar import CyclicCalendar
 from Script.Modules.domains import activity
+from plugins import seasonal_calendar as _sc
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -33,14 +33,21 @@ YEAR_DAY = SEASON_DAY * len(SEASON_MONTH_LIST)
 """ 游戏一年的天数（120 天） """
 CALENDAR_ANCHOR = datetime.datetime(2019, 3, 1)
 """ 游戏日与公历日的对齐基准（默认开局日）：星期、月相从这一天起按游戏日连续推进，开局这一天与公历一致 """
-_CALENDAR = CyclicCalendar(
+_CALENDAR = _sc.SeasonalCalendar(
     SEASON_MONTH_LIST,
     SEASON_DAY,
-    CALENDAR_ANCHOR.year,
-    CALENDAR_ANCHOR.month,
-    CALENDAR_ANCHOR.day,
+    _sc.SeasonalDate(
+        CALENDAR_ANCHOR.year, CALENDAR_ANCHOR.month, CALENDAR_ANCHOR.day
+    ),
     CALENDAR_ANCHOR.weekday(),
 )
+
+
+def _to_sd(d: datetime.datetime) -> _sc.SeasonalDate:
+    """将 datetime 拆解为季月历法日期值。"""
+    return _sc.SeasonalDate(
+        d.year, d.month, d.day, d.hour, d.minute, d.second, d.microsecond
+    )
 
 
 def get_play_time(date: datetime.datetime) -> datetime.timedelta:
@@ -52,7 +59,8 @@ def get_play_time(date: datetime.datetime) -> datetime.timedelta:
     datetime.timedelta -- 游戏日历上的绝对时长；
         不在游戏日历上的时间（被时钟跳过的非季月、季月的31日）按下一个季月的1日0时算
     """
-    return _CALENDAR.to_play_time(date)
+    e = _CALENDAR.to_elapsed(_to_sd(date))
+    return datetime.timedelta(e.days, e.seconds, e.microseconds)
 
 
 def to_game_time(date: datetime.datetime) -> GameTime:
@@ -85,7 +93,10 @@ class GameTime(datetime.datetime):
         Return arguments:
         GameTime -- 对应的游戏时间
         """
-        return cls(*_CALENDAR.from_play_time(play_time))
+        e = _sc.SeasonalDuration(
+            play_time.days, play_time.seconds, play_time.microseconds
+        )
+        return cls(*_CALENDAR.from_elapsed(e).as_tuple())
 
     def __add__(self, other: object) -> GameTime:
         """
@@ -141,7 +152,7 @@ class GameTime(datetime.datetime):
         Return arguments:
         int -- 星期0~6（0为周一）
         """
-        return _CALENDAR.weekday(self)
+        return _CALENDAR.weekday(_to_sd(self))
 
 
 def get_anchor_date(date: datetime.datetime) -> datetime.datetime:
@@ -178,7 +189,7 @@ def minutes(dt: datetime.datetime) -> int:
     Return arguments:
     int -- 游戏日历上的分钟数
     """
-    return _CALENDAR.to_minutes(dt)
+    return _CALENDAR.to_minutes(_to_sd(dt))
 
 
 def at(m: int) -> datetime.datetime:
@@ -189,7 +200,7 @@ def at(m: int) -> datetime.datetime:
     Return arguments:
     datetime.datetime -- 那一分钟的游戏时间（GameTime）
     """
-    return GameTime(*_CALENDAR.minutes_to_date(m))
+    return GameTime(*_CALENDAR.from_minutes(m).as_tuple())
 
 
 def next_midnight(m: int) -> int:

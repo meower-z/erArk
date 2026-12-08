@@ -18,10 +18,10 @@ from Script.Design import handle_premise
 from Script.Modules.domains import activity, identity
 from Script.Modules.gameplay_resolution import talk_special_bonus
 from Script.Modules.gameplay_resolution.dialogue_pool import (
+    Condition,
     DialogueEntry,
     DialoguePool,
     DialogueRegistry,
-    Gate,
     PriorityLayer,
     RenderFn,
     WeightedRng,
@@ -204,7 +204,7 @@ def register(
     *,
     entry_id: str = "",
     source: str = "",
-    gates: Iterable[Gate] = (),
+    gates: Iterable[Condition] = (),
     layer: int = PriorityLayer.NORMAL,
     tags: Iterable[str] = (),
     full_saturation: bool = False,

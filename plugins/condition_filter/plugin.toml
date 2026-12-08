@@ -1,0 +1,10 @@
+id = "condition_filter"
+version = "0.1.0"
+display_name = "条件筛选"
+description = "将一批候选项的前置条件编译为共享索引树，按当前状态做纯布尔批量筛选（不含权重与随机）"
+
+[rust]
+crate = "condition_filter"
+
+[python]
+package = "plugins.condition_filter"

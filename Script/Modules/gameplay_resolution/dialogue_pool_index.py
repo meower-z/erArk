@@ -1,7 +1,7 @@
 """
 口上池内部条目分组与序列视图（dialogue_pool_index）：
 负责口上条目数据结构、无门控线性快路径构建、门控组与等权子组归并，
-底层门控聚类与缓存匹配统一委托给 gate_filter 模块。
+底层条件聚类与缓存匹配统一委托给 plugins.condition_filter 插件。
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import overload
 from Script.Modules.gameplay_resolution.dialogue_pool_sampler import (
     PriorityLayer,
 )
-from Script.Modules.gameplay_resolution.gate_filter import Gate
+from plugins.condition_filter import Condition
 
 type WeightFn[S] = Callable[[S], float]
 type RenderFn[S, R] = Callable[[S], R]
@@ -34,7 +34,7 @@ class DialogueEntry[S, R]:
     render: RenderFn[S, R]
     entry_id: str = ""
     source: str = ""
-    gates: tuple[Gate, ...] = ()
+    gates: tuple[Condition, ...] = ()
     layer: int = PriorityLayer.NORMAL
     tags: frozenset[str] = frozenset()
     full_saturation: bool = False
@@ -59,7 +59,7 @@ class _EqualWeightSubgroup[S, R]:
 class _GateGroup[S, R]:
     """共享完全相同门控集合的口上条目分组。"""
 
-    gates: frozenset[Gate]
+    gates: frozenset[Condition]
     subgroups: tuple[_EqualWeightSubgroup[S, R], ...]
     first_reg_index: int
     single_const_subgroup: _EqualWeightSubgroup[S, R] | None
@@ -121,7 +121,9 @@ def _build_gate_groups[S, R](
     entries: list[DialogueEntry[S, R]],
 ) -> list[_GateGroup[S, R]]:
     """按门控集合分组，组内合并等权子组并剔除常数非正权条目。"""
-    by_g: dict[frozenset[Gate], list[_KeyedEntry[S, R]]] = defaultdict(list)
+    by_g: dict[frozenset[Condition], list[_KeyedEntry[S, R]]] = defaultdict(
+        list
+    )
     for idx, e in enumerate(entries):
         by_g[frozenset(e.gates)].append(((e.entry_id, idx), e))
     groups: list[_GateGroup[S, R]] = []

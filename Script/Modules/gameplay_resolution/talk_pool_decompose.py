@@ -17,9 +17,9 @@ from Script.Modules.gameplay_resolution import talk_special_bonus
 from Script.Modules.gameplay_resolution.dialogue_pool import (
     AttrContains,
     AttrEq,
+    Condition,
     DialoguePool,
     DialogueRegistry,
-    Gate,
     Pred,
     PriorityLayer,
     RenderFn,
@@ -83,7 +83,7 @@ class TalkTagSnapshot(Protocol):
 class DecomposedTalk:
     """配置口上行拆解结果：声明式门控、纯叶基础权重、优先级分层与语义标签。"""
 
-    gates: tuple[Gate, ...]
+    gates: tuple[Condition, ...]
     weight: WeightFn[TalkWeightSnapshot] | float
     layer: PriorityLayer
     tags: frozenset[str]
@@ -184,7 +184,7 @@ def decompose_config_talk(
 ) -> DecomposedTalk:
     """将配置口上行拆解为声明式门控、纯叶权重、优先级分层与语义标签集合。"""
     is_generic = adv_id == 0 and ver_key == 1
-    gates: list[Gate] = [
+    gates: list[Condition] = [
         (
             AttrEq("use_generic_talk", True)
             if is_generic

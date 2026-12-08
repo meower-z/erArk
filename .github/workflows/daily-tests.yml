@@ -84,19 +84,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "rust -> target"
 
       - name: Run Rust workspace tests
         timeout-minutes: 10
         env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/rust/target
-        run: cargo test --manifest-path rust/Cargo.toml --workspace --locked
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: cargo test --workspace --locked
 
       - name: Build Rust PyO3 extension
         timeout-minutes: 10
         env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/rust/target
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: python tools/build_rust.py --locked
 
       - name: Upload Rust extension artifact

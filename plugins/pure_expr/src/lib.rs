@@ -1,0 +1,1000 @@
+use std::collections::HashMap;
+use std::fmt;
+use std::ops::{Add, Mul, Neg, Sub};
+
+pub use num_bigint::BigInt;
+pub use num_rational::BigRational;
+use num_traits::{Signed, Zero};
+
+pub const MAX_EXPR_DEPTH: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExprError {
+    MaxDepthExceeded { max: usize },
+    EmptyVariadic(&'static str),
+    DivisionByZero,
+    InvalidBounds,
+    ZeroDenominator,
+    MissingAttr(String),
+    MissingCallback(String),
+    TypeError(String),
+    ExternalError(String),
+}
+
+impl fmt::Display for ExprError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ExprError::MaxDepthExceeded { max } => {
+                write!(f, "expression depth exceeds maximum limit {max}")
+            }
+            ExprError::EmptyVariadic(op) => {
+                write!(f, "variadic expression {op:?} requires at least one operand")
+            }
+            ExprError::DivisionByZero => write!(f, "division by zero in formula expression"),
+            ExprError::InvalidBounds => write!(f, "clamp lower bound exceeds upper bound"),
+            ExprError::ZeroDenominator => write!(f, "rational denominator cannot be zero"),
+            ExprError::MissingAttr(name) => write!(f, "missing attribute {name:?}"),
+            ExprError::MissingCallback(name) => write!(f, "missing callback {name:?}"),
+            ExprError::TypeError(msg) => write!(f, "{msg}"),
+            ExprError::ExternalError(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl std::error::Error for ExprError {}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Rational(BigRational);
+
+impl Rational {
+    pub fn zero() -> Self {
+        Self(BigRational::zero())
+    }
+
+    pub fn one() -> Self {
+        Self(BigRational::from_integer(BigInt::from(1)))
+    }
+
+    pub fn from_i64(n: i64) -> Self {
+        Self(BigRational::from_integer(BigInt::from(n)))
+    }
+
+    pub fn from_bigint(n: BigInt) -> Self {
+        Self(BigRational::from_integer(n))
+    }
+
+    pub fn from_ratio(num: BigInt, den: BigInt) -> Result<Self, ExprError> {
+        if den.is_zero() {
+            return Err(ExprError::ZeroDenominator);
+        }
+        Ok(Self(BigRational::new(num, den)))
+    }
+
+    pub fn numer(&self) -> &BigInt {
+        self.0.numer()
+    }
+
+    pub fn denom(&self) -> &BigInt {
+        self.0.denom()
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.0.is_zero()
+    }
+
+    pub fn abs(&self) -> Self {
+        Self(self.0.abs())
+    }
+
+    pub fn checked_div(&self, rhs: &Self) -> Result<Self, ExprError> {
+        if rhs.is_zero() {
+            return Err(ExprError::DivisionByZero);
+        }
+        Ok(Self(&self.0 / &rhs.0))
+    }
+
+    pub fn as_big_rational(&self) -> &BigRational {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> BigRational {
+        self.0
+    }
+}
+
+impl From<BigRational> for Rational {
+    fn from(value: BigRational) -> Self {
+        Self(value)
+    }
+}
+
+impl Neg for Rational {
+    type Output = Self;
+
+    fn neg(self) -> Self::Output {
+        Self(-self.0)
+    }
+}
+
+impl Neg for &Rational {
+    type Output = Rational;
+
+    fn neg(self) -> Self::Output {
+        Rational(-&self.0)
+    }
+}
+
+impl Add for Rational {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self::Output {
+        Self(self.0 + rhs.0)
+    }
+}
+
+impl Add<&Rational> for &Rational {
+    type Output = Rational;
+
+    fn add(self, rhs: &Rational) -> Self::Output {
+        Rational(&self.0 + &rhs.0)
+    }
+}
+
+impl Sub for Rational {
+    type Output = Self;
+
+    fn sub(self, rhs: Self) -> Self::Output {
+        Self(self.0 - rhs.0)
+    }
+}
+
+impl Sub<&Rational> for &Rational {
+    type Output = Rational;
+
+    fn sub(self, rhs: &Rational) -> Self::Output {
+        Rational(&self.0 - &rhs.0)
+    }
+}
+
+impl Mul for Rational {
+    type Output = Self;
+
+    fn mul(self, rhs: Self) -> Self::Output {
+        Self(self.0 * rhs.0)
+    }
+}
+
+impl Mul<&Rational> for &Rational {
+    type Output = Rational;
+
+    fn mul(self, rhs: &Rational) -> Self::Output {
+        Rational(&self.0 * &rhs.0)
+    }
+}
+
+impl fmt::Display for Rational {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ScalarValue {
+    Null,
+    Bool(bool),
+    Int(BigInt),
+    Str(String),
+}
+
+impl ScalarValue {
+    pub fn from_i64(n: i64) -> Self {
+        Self::Int(BigInt::from(n))
+    }
+
+    pub fn py_eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (ScalarValue::Null, ScalarValue::Null) => true,
+            (ScalarValue::Bool(a), ScalarValue::Bool(b)) => a == b,
+            (ScalarValue::Int(a), ScalarValue::Int(b)) => a == b,
+            (ScalarValue::Bool(b), ScalarValue::Int(i))
+            | (ScalarValue::Int(i), ScalarValue::Bool(b)) => {
+                let b_int = if *b { 1u8 } else { 0u8 };
+                *i == BigInt::from(b_int)
+            }
+            (ScalarValue::Str(a), ScalarValue::Str(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CmpOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl CmpOp {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CmpOp::Eq => "eq",
+            CmpOp::Ne => "ne",
+            CmpOp::Lt => "lt",
+            CmpOp::Le => "le",
+            CmpOp::Gt => "gt",
+            CmpOp::Ge => "ge",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "eq" | "==" => Some(CmpOp::Eq),
+            "ne" | "!=" => Some(CmpOp::Ne),
+            "lt" | "<" => Some(CmpOp::Lt),
+            "le" | "<=" => Some(CmpOp::Le),
+            "gt" | ">" => Some(CmpOp::Gt),
+            "ge" | ">=" => Some(CmpOp::Ge),
+            _ => None,
+        }
+    }
+
+    pub fn apply(&self, lhs: &Rational, rhs: &Rational) -> bool {
+        match self {
+            CmpOp::Eq => lhs == rhs,
+            CmpOp::Ne => lhs != rhs,
+            CmpOp::Lt => lhs < rhs,
+            CmpOp::Le => lhs <= rhs,
+            CmpOp::Gt => lhs > rhs,
+            CmpOp::Ge => lhs >= rhs,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FormulaExpr {
+    Const(Rational),
+    Attr(String),
+    Callback(String),
+    Neg(Box<FormulaExpr>),
+    Abs(Box<FormulaExpr>),
+    Add(Vec<FormulaExpr>),
+    Sub(Box<FormulaExpr>, Box<FormulaExpr>),
+    Mul(Vec<FormulaExpr>),
+    Div(Box<FormulaExpr>, Box<FormulaExpr>),
+    Min(Vec<FormulaExpr>),
+    Max(Vec<FormulaExpr>),
+    Clamp {
+        value: Box<FormulaExpr>,
+        lo: Box<FormulaExpr>,
+        hi: Box<FormulaExpr>,
+    },
+    IfElse {
+        cond: Box<BoolExpr>,
+        then_expr: Box<FormulaExpr>,
+        else_expr: Box<FormulaExpr>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BoolExpr {
+    Const(bool),
+    Not(Box<BoolExpr>),
+    And(Vec<BoolExpr>),
+    Or(Vec<BoolExpr>),
+    Cmp {
+        op: CmpOp,
+        lhs: Box<FormulaExpr>,
+        rhs: Box<FormulaExpr>,
+    },
+    AttrEq {
+        attr: String,
+        value: ScalarValue,
+    },
+    AttrIn {
+        attr: String,
+        values: Vec<ScalarValue>,
+    },
+    AttrContains {
+        attr: String,
+        value: ScalarValue,
+    },
+    Callback(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ExtractedCondition {
+    AttrEq { attr: String, value: ScalarValue },
+    AttrContains { attr: String, value: ScalarValue },
+    Pred(String),
+}
+
+pub trait ExprContext {
+    fn get_scalar_attr(&self, attr: &str) -> Result<Option<ScalarValue>, ExprError>;
+    fn get_rational_attr(&self, attr: &str) -> Result<Rational, ExprError>;
+    fn attr_eq_non_scalar(&self, _attr: &str, _value: &ScalarValue) -> Result<bool, ExprError> {
+        Ok(false)
+    }
+    fn attr_contains(&self, attr: &str, value: &ScalarValue) -> Result<bool, ExprError>;
+    fn eval_bool_callback(&self, name: &str) -> Result<bool, ExprError>;
+    fn eval_formula_callback(&self, name: &str) -> Result<Rational, ExprError>;
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EvalCache {
+    pub scalar_attrs: HashMap<String, Option<ScalarValue>>,
+    pub rational_attrs: HashMap<String, Rational>,
+    pub bool_callbacks: HashMap<String, bool>,
+    pub formula_callbacks: HashMap<String, Rational>,
+}
+
+impl EvalCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl FormulaExpr {
+    pub fn validate(&self) -> Result<(), ExprError> {
+        self.validate_depth(1)
+    }
+
+    fn validate_depth(&self, depth: usize) -> Result<(), ExprError> {
+        if depth > MAX_EXPR_DEPTH {
+            return Err(ExprError::MaxDepthExceeded {
+                max: MAX_EXPR_DEPTH,
+            });
+        }
+        match self {
+            FormulaExpr::Const(_) | FormulaExpr::Attr(_) | FormulaExpr::Callback(_) => Ok(()),
+            FormulaExpr::Neg(inner) | FormulaExpr::Abs(inner) => inner.validate_depth(depth + 1),
+            FormulaExpr::Add(items) | FormulaExpr::Mul(items) => {
+                for item in items {
+                    item.validate_depth(depth + 1)?;
+                }
+                Ok(())
+            }
+            FormulaExpr::Sub(lhs, rhs) | FormulaExpr::Div(lhs, rhs) => {
+                lhs.validate_depth(depth + 1)?;
+                rhs.validate_depth(depth + 1)
+            }
+            FormulaExpr::Min(items) => {
+                if items.is_empty() {
+                    return Err(ExprError::EmptyVariadic("min"));
+                }
+                for item in items {
+                    item.validate_depth(depth + 1)?;
+                }
+                Ok(())
+            }
+            FormulaExpr::Max(items) => {
+                if items.is_empty() {
+                    return Err(ExprError::EmptyVariadic("max"));
+                }
+                for item in items {
+                    item.validate_depth(depth + 1)?;
+                }
+                Ok(())
+            }
+            FormulaExpr::Clamp { value, lo, hi } => {
+                value.validate_depth(depth + 1)?;
+                lo.validate_depth(depth + 1)?;
+                hi.validate_depth(depth + 1)
+            }
+            FormulaExpr::IfElse {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                cond.validate_depth(depth + 1)?;
+                then_expr.validate_depth(depth + 1)?;
+                else_expr.validate_depth(depth + 1)
+            }
+        }
+    }
+
+    pub fn eval(&self, ctx: &dyn ExprContext) -> Result<Rational, ExprError> {
+        let mut cache = EvalCache::new();
+        self.eval_cached(ctx, &mut cache)
+    }
+
+    pub fn eval_cached(
+        &self,
+        ctx: &dyn ExprContext,
+        cache: &mut EvalCache,
+    ) -> Result<Rational, ExprError> {
+        self.validate()?;
+        self.eval_unchecked(ctx, cache)
+    }
+
+    fn eval_unchecked(
+        &self,
+        ctx: &dyn ExprContext,
+        cache: &mut EvalCache,
+    ) -> Result<Rational, ExprError> {
+        match self {
+            FormulaExpr::Const(r) => Ok(r.clone()),
+            FormulaExpr::Attr(name) => {
+                if let Some(cached) = cache.rational_attrs.get(name) {
+                    return Ok(cached.clone());
+                }
+                let val = ctx.get_rational_attr(name)?;
+                cache.rational_attrs.insert(name.clone(), val.clone());
+                Ok(val)
+            }
+            FormulaExpr::Callback(name) => {
+                if let Some(cached) = cache.formula_callbacks.get(name) {
+                    return Ok(cached.clone());
+                }
+                let val = ctx.eval_formula_callback(name)?;
+                cache.formula_callbacks.insert(name.clone(), val.clone());
+                Ok(val)
+            }
+            FormulaExpr::Neg(inner) => Ok(-inner.eval_unchecked(ctx, cache)?),
+            FormulaExpr::Abs(inner) => Ok(inner.eval_unchecked(ctx, cache)?.abs()),
+            FormulaExpr::Add(items) => {
+                let mut acc = Rational::zero();
+                for item in items {
+                    let val = item.eval_unchecked(ctx, cache)?;
+                    acc = acc + val;
+                }
+                Ok(acc)
+            }
+            FormulaExpr::Sub(lhs, rhs) => {
+                let a = lhs.eval_unchecked(ctx, cache)?;
+                let b = rhs.eval_unchecked(ctx, cache)?;
+                Ok(a - b)
+            }
+            FormulaExpr::Mul(items) => {
+                let mut acc = Rational::one();
+                for item in items {
+                    let val = item.eval_unchecked(ctx, cache)?;
+                    acc = acc * val;
+                }
+                Ok(acc)
+            }
+            FormulaExpr::Div(lhs, rhs) => {
+                let a = lhs.eval_unchecked(ctx, cache)?;
+                let b = rhs.eval_unchecked(ctx, cache)?;
+                a.checked_div(&b)
+            }
+            FormulaExpr::Min(items) => {
+                let mut iter = items.iter();
+                let Some(first) = iter.next() else {
+                    return Err(ExprError::EmptyVariadic("min"));
+                };
+                let mut best = first.eval_unchecked(ctx, cache)?;
+                for item in iter {
+                    let candidate = item.eval_unchecked(ctx, cache)?;
+                    if candidate < best {
+                        best = candidate;
+                    }
+                }
+                Ok(best)
+            }
+            FormulaExpr::Max(items) => {
+                let mut iter = items.iter();
+                let Some(first) = iter.next() else {
+                    return Err(ExprError::EmptyVariadic("max"));
+                };
+                let mut best = first.eval_unchecked(ctx, cache)?;
+                for item in iter {
+                    let candidate = item.eval_unchecked(ctx, cache)?;
+                    if candidate > best {
+                        best = candidate;
+                    }
+                }
+                Ok(best)
+            }
+            FormulaExpr::Clamp { value, lo, hi } => {
+                let v = value.eval_unchecked(ctx, cache)?;
+                let l = lo.eval_unchecked(ctx, cache)?;
+                let h = hi.eval_unchecked(ctx, cache)?;
+                if l > h {
+                    return Err(ExprError::InvalidBounds);
+                }
+                if v < l {
+                    Ok(l)
+                } else if v > h {
+                    Ok(h)
+                } else {
+                    Ok(v)
+                }
+            }
+            FormulaExpr::IfElse {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                if cond.eval_unchecked(ctx, cache)? {
+                    then_expr.eval_unchecked(ctx, cache)
+                } else {
+                    else_expr.eval_unchecked(ctx, cache)
+                }
+            }
+        }
+    }
+}
+
+impl BoolExpr {
+    pub fn validate(&self) -> Result<(), ExprError> {
+        self.validate_depth(1)
+    }
+
+    fn validate_depth(&self, depth: usize) -> Result<(), ExprError> {
+        if depth > MAX_EXPR_DEPTH {
+            return Err(ExprError::MaxDepthExceeded {
+                max: MAX_EXPR_DEPTH,
+            });
+        }
+        match self {
+            BoolExpr::Const(_)
+            | BoolExpr::AttrEq { .. }
+            | BoolExpr::AttrIn { .. }
+            | BoolExpr::AttrContains { .. }
+            | BoolExpr::Callback(_) => Ok(()),
+            BoolExpr::Not(inner) => inner.validate_depth(depth + 1),
+            BoolExpr::And(items) | BoolExpr::Or(items) => {
+                for item in items {
+                    item.validate_depth(depth + 1)?;
+                }
+                Ok(())
+            }
+            BoolExpr::Cmp { lhs, rhs, .. } => {
+                lhs.validate_depth(depth + 1)?;
+                rhs.validate_depth(depth + 1)
+            }
+        }
+    }
+
+    pub fn eval(&self, ctx: &dyn ExprContext) -> Result<bool, ExprError> {
+        let mut cache = EvalCache::new();
+        self.eval_cached(ctx, &mut cache)
+    }
+
+    pub fn eval_cached(
+        &self,
+        ctx: &dyn ExprContext,
+        cache: &mut EvalCache,
+    ) -> Result<bool, ExprError> {
+        self.validate()?;
+        self.eval_unchecked(ctx, cache)
+    }
+
+    fn eval_unchecked(
+        &self,
+        ctx: &dyn ExprContext,
+        cache: &mut EvalCache,
+    ) -> Result<bool, ExprError> {
+        match self {
+            BoolExpr::Const(b) => Ok(*b),
+            BoolExpr::Not(inner) => Ok(!inner.eval_unchecked(ctx, cache)?),
+            BoolExpr::And(items) => {
+                for item in items {
+                    if !item.eval_unchecked(ctx, cache)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            BoolExpr::Or(items) => {
+                for item in items {
+                    if item.eval_unchecked(ctx, cache)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            BoolExpr::Cmp { op, lhs, rhs } => {
+                let a = lhs.eval_unchecked(ctx, cache)?;
+                let b = rhs.eval_unchecked(ctx, cache)?;
+                Ok(op.apply(&a, &b))
+            }
+            BoolExpr::AttrEq { attr, value } => {
+                let actual = get_cached_scalar(ctx, cache, attr)?;
+                match actual {
+                    Some(a) => Ok(a.py_eq(value)),
+                    None => ctx.attr_eq_non_scalar(attr, value),
+                }
+            }
+            BoolExpr::AttrIn { attr, values } => {
+                let actual = get_cached_scalar(ctx, cache, attr)?;
+                match actual {
+                    Some(a) => Ok(values.iter().any(|v| a.py_eq(v))),
+                    None => {
+                        for v in values {
+                            if ctx.attr_eq_non_scalar(attr, v)? {
+                                return Ok(true);
+                            }
+                        }
+                        Ok(false)
+                    }
+                }
+            }
+            BoolExpr::AttrContains { attr, value } => ctx.attr_contains(attr, value),
+            BoolExpr::Callback(name) => {
+                if let Some(&cached) = cache.bool_callbacks.get(name) {
+                    return Ok(cached);
+                }
+                let res = ctx.eval_bool_callback(name)?;
+                cache.bool_callbacks.insert(name.clone(), res);
+                Ok(res)
+            }
+        }
+    }
+
+    pub fn extract_conditions(&self) -> (Vec<ExtractedCondition>, Option<BoolExpr>) {
+        let mut terms: Vec<&BoolExpr> = Vec::new();
+        flatten_and(self, &mut terms);
+
+        let mut conditions: Vec<ExtractedCondition> = Vec::new();
+        let mut residual: Vec<BoolExpr> = Vec::new();
+
+        for term in terms {
+            match term {
+                BoolExpr::Const(false) => {
+                    return (Vec::new(), Some(BoolExpr::Const(false)));
+                }
+                BoolExpr::Const(true) => {}
+                BoolExpr::AttrEq { attr, value } => {
+                    push_unique_condition(
+                        &mut conditions,
+                        ExtractedCondition::AttrEq {
+                            attr: attr.clone(),
+                            value: value.clone(),
+                        },
+                    );
+                }
+                BoolExpr::AttrContains { attr, value } => {
+                    push_unique_condition(
+                        &mut conditions,
+                        ExtractedCondition::AttrContains {
+                            attr: attr.clone(),
+                            value: value.clone(),
+                        },
+                    );
+                }
+                BoolExpr::AttrIn { attr, values } if values.len() == 1 => {
+                    push_unique_condition(
+                        &mut conditions,
+                        ExtractedCondition::AttrEq {
+                            attr: attr.clone(),
+                            value: values[0].clone(),
+                        },
+                    );
+                }
+                BoolExpr::Callback(name) => {
+                    push_unique_condition(&mut conditions, ExtractedCondition::Pred(name.clone()));
+                }
+                other => residual.push(other.clone()),
+            }
+        }
+
+        let residual_expr = match residual.len() {
+            0 => None,
+            1 => residual.into_iter().next(),
+            _ => Some(BoolExpr::And(residual)),
+        };
+
+        (conditions, residual_expr)
+    }
+}
+
+fn flatten_and<'a>(expr: &'a BoolExpr, out: &mut Vec<&'a BoolExpr>) {
+    match expr {
+        BoolExpr::And(items) => {
+            for item in items {
+                flatten_and(item, out);
+            }
+        }
+        other => out.push(other),
+    }
+}
+
+fn push_unique_condition(conditions: &mut Vec<ExtractedCondition>, cond: ExtractedCondition) {
+    if !conditions.contains(&cond) {
+        conditions.push(cond);
+    }
+}
+
+fn get_cached_scalar<'a>(
+    ctx: &dyn ExprContext,
+    cache: &'a mut EvalCache,
+    attr: &str,
+) -> Result<&'a Option<ScalarValue>, ExprError> {
+    if !cache.scalar_attrs.contains_key(attr) {
+        let val = ctx.get_scalar_attr(attr)?;
+        cache.scalar_attrs.insert(attr.to_string(), val);
+    }
+    Ok(cache.scalar_attrs.get(attr).expect("inserted above"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    struct TestExprCtx {
+        scalars: HashMap<String, Option<ScalarValue>>,
+        rationals: HashMap<String, Rational>,
+        containers: HashMap<String, Vec<ScalarValue>>,
+        bool_cbs: HashMap<String, bool>,
+        formula_cbs: HashMap<String, Rational>,
+        calls: RefCell<Vec<String>>,
+    }
+
+    impl TestExprCtx {
+        fn new() -> Self {
+            Self {
+                scalars: HashMap::new(),
+                rationals: HashMap::new(),
+                containers: HashMap::new(),
+                bool_cbs: HashMap::new(),
+                formula_cbs: HashMap::new(),
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl ExprContext for TestExprCtx {
+        fn get_scalar_attr(&self, attr: &str) -> Result<Option<ScalarValue>, ExprError> {
+            self.calls.borrow_mut().push(format!("scalar:{attr}"));
+            self.scalars
+                .get(attr)
+                .cloned()
+                .ok_or_else(|| ExprError::MissingAttr(attr.to_string()))
+        }
+
+        fn get_rational_attr(&self, attr: &str) -> Result<Rational, ExprError> {
+            self.calls.borrow_mut().push(format!("rational:{attr}"));
+            self.rationals
+                .get(attr)
+                .cloned()
+                .ok_or_else(|| ExprError::MissingAttr(attr.to_string()))
+        }
+
+        fn attr_contains(&self, attr: &str, value: &ScalarValue) -> Result<bool, ExprError> {
+            self.calls.borrow_mut().push(format!("contains:{attr}"));
+            let box_vals = self
+                .containers
+                .get(attr)
+                .ok_or_else(|| ExprError::MissingAttr(attr.to_string()))?;
+            Ok(box_vals.iter().any(|v| v.py_eq(value)))
+        }
+
+        fn eval_bool_callback(&self, name: &str) -> Result<bool, ExprError> {
+            self.calls.borrow_mut().push(format!("bool:{name}"));
+            self.bool_cbs
+                .get(name)
+                .copied()
+                .ok_or_else(|| ExprError::MissingCallback(name.to_string()))
+        }
+
+        fn eval_formula_callback(&self, name: &str) -> Result<Rational, ExprError> {
+            self.calls.borrow_mut().push(format!("formula:{name}"));
+            self.formula_cbs
+                .get(name)
+                .cloned()
+                .ok_or_else(|| ExprError::MissingCallback(name.to_string()))
+        }
+    }
+
+    #[test]
+    fn rational_exact_arithmetic_and_zero_den() {
+        assert_eq!(
+            Rational::from_ratio(BigInt::from(1), BigInt::from(0)),
+            Err(ExprError::ZeroDenominator)
+        );
+        let a = Rational::from_ratio(BigInt::from(1), BigInt::from(3)).unwrap();
+        let b = Rational::from_ratio(BigInt::from(1), BigInt::from(6)).unwrap();
+        let sum = a.clone() + b.clone();
+        assert_eq!(
+            sum,
+            Rational::from_ratio(BigInt::from(1), BigInt::from(2)).unwrap()
+        );
+        assert_eq!(
+            a.checked_div(&Rational::zero()),
+            Err(ExprError::DivisionByZero)
+        );
+    }
+
+    #[test]
+    fn scalar_py_eq_semantics() {
+        assert!(ScalarValue::Null.py_eq(&ScalarValue::Null));
+        assert!(!ScalarValue::Null.py_eq(&ScalarValue::Bool(false)));
+        assert!(!ScalarValue::Null.py_eq(&ScalarValue::from_i64(0)));
+        assert!(ScalarValue::Bool(false).py_eq(&ScalarValue::from_i64(0)));
+        assert!(ScalarValue::Bool(true).py_eq(&ScalarValue::from_i64(1)));
+        assert!(!ScalarValue::Bool(true).py_eq(&ScalarValue::from_i64(2)));
+        assert!(!ScalarValue::Str("1".to_string()).py_eq(&ScalarValue::from_i64(1)));
+        assert!(ScalarValue::Str("a".to_string()).py_eq(&ScalarValue::Str("a".to_string())));
+    }
+
+    #[test]
+    fn formula_operations_and_short_circuit_if_else() {
+        let mut ctx = TestExprCtx::new();
+        ctx.rationals.insert("x".to_string(), Rational::from_i64(10));
+        ctx.rationals.insert(
+            "y".to_string(),
+            Rational::from_ratio(BigInt::from(3), BigInt::from(2)).unwrap(),
+        );
+        ctx.formula_cbs
+            .insert("bonus".to_string(), Rational::from_i64(5));
+        ctx.bool_cbs.insert("use_then".to_string(), true);
+
+        let expr = FormulaExpr::Clamp {
+            value: Box::new(FormulaExpr::IfElse {
+                cond: Box::new(BoolExpr::Callback("use_then".to_string())),
+                then_expr: Box::new(FormulaExpr::Add(vec![
+                    FormulaExpr::Attr("x".to_string()),
+                    FormulaExpr::Mul(vec![
+                        FormulaExpr::Attr("y".to_string()),
+                        FormulaExpr::Const(Rational::from_i64(2)),
+                    ]),
+                    FormulaExpr::Callback("bonus".to_string()),
+                    FormulaExpr::Callback("bonus".to_string()),
+                ])),
+                else_expr: Box::new(FormulaExpr::Div(
+                    Box::new(FormulaExpr::Const(Rational::from_i64(1))),
+                    Box::new(FormulaExpr::Const(Rational::zero())),
+                )),
+            }),
+            lo: Box::new(FormulaExpr::Const(Rational::from_i64(0))),
+            hi: Box::new(FormulaExpr::Const(Rational::from_i64(20))),
+        };
+
+        let res = expr.eval(&ctx).unwrap();
+        assert_eq!(res, Rational::from_i64(20));
+        assert_eq!(
+            ctx.calls
+                .borrow()
+                .iter()
+                .filter(|c| c.as_str() == "formula:bonus")
+                .count(),
+            1
+        );
+
+        let bad_clamp = FormulaExpr::Clamp {
+            value: Box::new(FormulaExpr::Const(Rational::from_i64(5))),
+            lo: Box::new(FormulaExpr::Const(Rational::from_i64(10))),
+            hi: Box::new(FormulaExpr::Const(Rational::from_i64(2))),
+        };
+        assert_eq!(bad_clamp.eval(&ctx), Err(ExprError::InvalidBounds));
+
+        let neg_abs = FormulaExpr::Abs(Box::new(FormulaExpr::Neg(Box::new(
+            FormulaExpr::Sub(
+                Box::new(FormulaExpr::Const(Rational::from_i64(9))),
+                Box::new(FormulaExpr::Const(Rational::from_i64(2))),
+            ),
+        ))));
+        assert_eq!(neg_abs.eval(&ctx).unwrap(), Rational::from_i64(7));
+
+        let min_max = FormulaExpr::Min(vec![
+            FormulaExpr::Max(vec![
+                FormulaExpr::Const(Rational::from_i64(1)),
+                FormulaExpr::Const(Rational::from_i64(4)),
+            ]),
+            FormulaExpr::Const(Rational::from_i64(3)),
+        ]);
+        assert_eq!(min_max.eval(&ctx).unwrap(), Rational::from_i64(3));
+    }
+
+    #[test]
+    fn bool_short_circuit_and_memoization() {
+        let mut ctx = TestExprCtx::new();
+        ctx.bool_cbs.insert("a".to_string(), false);
+        ctx.bool_cbs.insert("b".to_string(), true);
+
+        let and_expr = BoolExpr::And(vec![
+            BoolExpr::Callback("a".to_string()),
+            BoolExpr::Callback("never_called".to_string()),
+        ]);
+        assert!(!and_expr.eval(&ctx).unwrap());
+        assert_eq!(*ctx.calls.borrow(), vec!["bool:a".to_string()]);
+
+        ctx.calls.borrow_mut().clear();
+        let or_expr = BoolExpr::Or(vec![
+            BoolExpr::Callback("b".to_string()),
+            BoolExpr::Callback("never_called".to_string()),
+        ]);
+        assert!(or_expr.eval(&ctx).unwrap());
+        assert_eq!(*ctx.calls.borrow(), vec!["bool:b".to_string()]);
+    }
+
+    #[test]
+    fn depth_and_empty_variadic_validation() {
+        assert_eq!(
+            FormulaExpr::Min(vec![]).validate(),
+            Err(ExprError::EmptyVariadic("min"))
+        );
+        assert_eq!(
+            FormulaExpr::Max(vec![]).validate(),
+            Err(ExprError::EmptyVariadic("max"))
+        );
+
+        let mut expr = BoolExpr::Const(true);
+        for _ in 0..(MAX_EXPR_DEPTH - 1) {
+            expr = BoolExpr::Not(Box::new(expr));
+        }
+        assert!(expr.validate().is_ok());
+
+        let too_deep = BoolExpr::Not(Box::new(expr));
+        assert_eq!(
+            too_deep.validate(),
+            Err(ExprError::MaxDepthExceeded {
+                max: MAX_EXPR_DEPTH
+            })
+        );
+    }
+
+    #[test]
+    fn extract_conditions_flattens_and_simplifies() {
+        let cmp = BoolExpr::Cmp {
+            op: CmpOp::Ge,
+            lhs: Box::new(FormulaExpr::Attr("score".to_string())),
+            rhs: Box::new(FormulaExpr::Const(Rational::from_i64(10))),
+        };
+        let multi_in = BoolExpr::AttrIn {
+            attr: "phase".to_string(),
+            values: vec![ScalarValue::from_i64(1), ScalarValue::from_i64(2)],
+        };
+        let expr = BoolExpr::And(vec![
+            BoolExpr::Const(true),
+            BoolExpr::AttrEq {
+                attr: "zone".to_string(),
+                value: ScalarValue::Str("A".to_string()),
+            },
+            BoolExpr::And(vec![
+                BoolExpr::AttrContains {
+                    attr: "tags".to_string(),
+                    value: ScalarValue::Str("vip".to_string()),
+                },
+                BoolExpr::AttrIn {
+                    attr: "rank".to_string(),
+                    values: vec![ScalarValue::from_i64(3)],
+                },
+                BoolExpr::Callback("ready".to_string()),
+                cmp.clone(),
+            ]),
+            multi_in.clone(),
+        ]);
+
+        let (conditions, residual) = expr.extract_conditions();
+        assert_eq!(
+            conditions,
+            vec![
+                ExtractedCondition::AttrEq {
+                    attr: "zone".to_string(),
+                    value: ScalarValue::Str("A".to_string()),
+                },
+                ExtractedCondition::AttrContains {
+                    attr: "tags".to_string(),
+                    value: ScalarValue::Str("vip".to_string()),
+                },
+                ExtractedCondition::AttrEq {
+                    attr: "rank".to_string(),
+                    value: ScalarValue::from_i64(3),
+                },
+                ExtractedCondition::Pred("ready".to_string()),
+            ]
+        );
+        assert_eq!(residual, Some(BoolExpr::And(vec![cmp, multi_in])));
+
+        let false_expr = BoolExpr::And(vec![
+            BoolExpr::AttrEq {
+                attr: "zone".to_string(),
+                value: ScalarValue::Str("A".to_string()),
+            },
+            BoolExpr::And(vec![BoolExpr::Const(false)]),
+        ]);
+        assert_eq!(
+            false_expr.extract_conditions(),
+            (vec![], Some(BoolExpr::Const(false)))
+        );
+
+        let true_only = BoolExpr::And(vec![BoolExpr::Const(true)]);
+        assert_eq!(true_only.extract_conditions(), (vec![], None));
+    }
+}

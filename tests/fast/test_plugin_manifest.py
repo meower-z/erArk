@@ -330,9 +330,28 @@ class PluginManifestTest(FastTestCase):
             self.assertIsNotNone(reg.get("healthy"))
 
     def test_default_plugins_dir_tracks_game_path_config(self) -> None:
-        """验证默认插件目录跟随 game_path_config.game_path（兼容打包环境）。"""
+        """验证默认插件目录跟随 game_path_config.game_path 且完整发现四个内圈插件。"""
         self.assertTrue(default_plugins_dir().is_dir())
-        discover_plugins()
+        discovered = discover_plugins()
+        ids = [m.id for m in discovered]
+        self.assertEqual(
+            set(ids),
+            {"condition_filter", "pure_expr", "seasonal_calendar", "graph"},
+        )
+        self.assertLess(ids.index("condition_filter"), ids.index("pure_expr"))
+        by_id = {m.id: m for m in discovered}
+        for plugin_id in (
+            "condition_filter",
+            "pure_expr",
+            "seasonal_calendar",
+            "graph",
+        ):
+            manifest = by_id[plugin_id]
+            self.assertEqual(manifest.rust, RustComponent(crate=plugin_id))
+            self.assertEqual(
+                manifest.python,
+                PythonComponent(package=f"plugins.{plugin_id}", optional=None),
+            )
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.object(game_path_config, "game_path", tmp):
                 self.assertEqual(default_plugins_dir(), Path(tmp) / "plugins")

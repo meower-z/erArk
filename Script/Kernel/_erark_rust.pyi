@@ -372,8 +372,8 @@ class PluginLifecycleCore:
     def set_target(self) -> None: ...
     def finish_transition(self) -> None: ...
 
-class RustGateFilter:
-    """Rust 零先验选择性递归聚类门控筛选索引。"""
+class RustConditionFilter:
+    """Rust 零先验选择性递归聚类条件筛选索引。"""
 
     def __init__(
         self,
@@ -406,7 +406,7 @@ class RustBoolExpr:
         bool_cache: dict[str, bool] | None = None,
         formula_cache: dict[str, int | Fraction] | None = None,
     ) -> bool: ...
-    def extract_gates(
+    def extract_conditions(
         self,
     ) -> tuple[
         tuple[tuple[int, str, Any], ...],
@@ -428,8 +428,8 @@ class RustFormulaExpr:
         formula_cache: dict[str, int | Fraction] | None = None,
     ) -> Fraction: ...
 
-class RustCyclicCalendar:
-    """Rust 可配置 N 季月 × D 日循环日历运算引擎。"""
+class RustSeasonalCalendar:
+    """Rust 可配置 N 季月 × D 日季节历法运算引擎。"""
 
     def __init__(
         self,
@@ -440,7 +440,7 @@ class RustCyclicCalendar:
         anchor_day: int,
         anchor_weekday: int,
     ) -> None: ...
-    def to_play_parts(
+    def to_elapsed_parts(
         self,
         year: int,
         month: int,
@@ -450,10 +450,10 @@ class RustCyclicCalendar:
         second: int,
         microsecond: int,
     ) -> tuple[int, int, int]: ...
-    def from_play_parts(
+    def from_elapsed_parts(
         self, days: int, seconds: int, microseconds: int
     ) -> tuple[int, int, int, int, int, int, int]: ...
-    def minutes_to_date(
+    def from_minutes(
         self, total_minutes: int
     ) -> tuple[int, int, int, int, int]: ...
     def to_minutes(
@@ -466,7 +466,7 @@ class RustCyclicCalendar:
         second: int,
         microsecond: int,
     ) -> int: ...
-    def weekday_from_parts(self, year: int, month: int, day: int) -> int: ...
+    def weekday(self, year: int, month: int, day: int) -> int: ...
 
 def dijkstra_shortest_paths(
     graph: dict[str, dict[str, int]], start: str

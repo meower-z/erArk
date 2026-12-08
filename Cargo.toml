@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "rust/erark_macros",
+    "rust/erark_core",
+    "rust/erark_py",
+    "plugins/condition_filter",
+    "plugins/pure_expr",
+    "plugins/seasonal_calendar",
+    "plugins/graph",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"

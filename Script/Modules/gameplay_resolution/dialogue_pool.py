@@ -32,12 +32,12 @@ from Script.Modules.gameplay_resolution.dialogue_pool_sampler import (
     sample_balanced_items,
     sample_linear_rows,
 )
-from Script.Modules.gameplay_resolution.gate_filter import (
+from plugins.condition_filter import (
     AttrContains,
     AttrEq,
-    Gate,
-    GateFilter,
-    GateSortKey,
+    Condition,
+    ConditionFilter,
+    ConditionSortKey,
     Pred,
     PredicateEvalFn,
 )
@@ -46,11 +46,11 @@ __all__ = [
     "AttrContains",
     "AttrEq",
     "BucketStats",
+    "Condition",
+    "ConditionSortKey",
     "DialogueEntry",
     "DialoguePool",
     "DialogueRegistry",
-    "Gate",
-    "GateSortKey",
     "Pred",
     "PredicateEvalFn",
     "PriorityLayer",
@@ -92,7 +92,7 @@ class DialoguePool[S, R]:
         self._tag_registry = (
             TagRegistry() if tag_registry is None else tag_registry
         )
-        self._index: GateFilter[_GateGroup[S, R]] | None = None
+        self._index: ConditionFilter[_GateGroup[S, R]] | None = None
         self._linear: tuple[_LinearRow[S, R], ...] | None = None
 
     @property
@@ -131,7 +131,7 @@ class DialoguePool[S, R]:
         *,
         entry_id: str = "",
         source: str = "",
-        gates: Iterable[Gate] = (),
+        gates: Iterable[Condition] = (),
         layer: int = PriorityLayer.NORMAL,
         tags: Iterable[str] = (),
         full_saturation: bool = False,
@@ -140,7 +140,7 @@ class DialoguePool[S, R]:
         w: WeightFn[S] | float = (
             float(weight) if isinstance(weight, (int, float)) else weight
         )
-        g: tuple[Gate, ...] = ()
+        g: tuple[Condition, ...] = ()
         if gates:
             g = tuple(sorted(set(gates), key=lambda x: x.sort_key()))
         t = tags if isinstance(tags, frozenset) else frozenset(tags)
@@ -174,7 +174,7 @@ class DialoguePool[S, R]:
         self._index = self._linear = None
 
     def _evaluate_active(
-        self, index: GateFilter[_GateGroup[S, R]], snapshot: S
+        self, index: ConditionFilter[_GateGroup[S, R]], snapshot: S
     ) -> list[_ActiveSg[S, R]]:
         """筛选命中组并评估各子组正权重，按登记序返回。"""
         active: list[_ActiveSg[S, R]] = []
@@ -198,7 +198,7 @@ class DialoguePool[S, R]:
             if (lin := _build_linear(self._entries)) is not None:
                 self._linear = lin
             else:
-                self._index = GateFilter.build(
+                self._index = ConditionFilter.build(
                     (grp.gates, grp)
                     for grp in _build_gate_groups(self._entries)
                 )

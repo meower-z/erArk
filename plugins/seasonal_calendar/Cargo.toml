@@ -1,0 +1,7 @@
+[package]
+name = "seasonal_calendar"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
