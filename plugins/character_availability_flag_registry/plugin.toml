@@ -1,13 +1,13 @@
 id = "character_availability_flag_registry"
 version = "0.1.0"
 display_name = "角色可用性标记"
-description = "独立非线性的角色可用性布尔标记注册表，启动期编译折叠为 expr_symbols / pure_expr 表达式供条件筛选与只读运行时求值。"
-dependencies = ["expr_symbols"]
+description = "独立非线性的角色可用性布尔标记注册表，启动期编译折叠为 expr 表达式供条件筛选与只读运行时求值。"
+dependencies = ["expr"]
 
 [python]
 package = "plugins.character_availability_flag_registry"
 
-[extensions.expr_symbols.absent_values]
+[extensions.expr.absent_values]
 "availability.physiological_needs" = false
 "availability.immobilized" = false
 "availability.high_priority_errand" = false
@@ -16,7 +16,7 @@ package = "plugins.character_availability_flag_registry"
 "availability.unconscious" = false
 "availability.off_island" = false
 
-[extensions.expr_symbols.scopes]
+[extensions.expr.scopes]
 "availability.physiological_needs" = "character"
 "availability.immobilized" = "character"
 "availability.high_priority_errand" = "character"

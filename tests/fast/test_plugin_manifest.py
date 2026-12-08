@@ -46,19 +46,19 @@ class PluginManifestTest(FastTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             hybrid = _write_manifest(
-                root / "pure_expr",
+                root / "expr",
                 (
-                    'id = "pure_expr"\n'
+                    'id = "expr"\n'
                     'version = "0.1.0"\n'
-                    'display_name = "纯表达式"\n'
+                    'display_name = "表达式与符号"\n'
                     'description = "纯只读表达式求值"\n'
                     'dependencies = ["condition_filter"]\n'
                     "\n"
                     "[rust]\n"
-                    'crate = "pure_expr"\n'
+                    'crate = "expr"\n'
                     "\n"
                     "[python]\n"
-                    'package = "plugins.pure_expr"\n'
+                    'package = "plugins.expr"\n'
                 ),
             )
             rust_only = _write_manifest(
@@ -91,12 +91,12 @@ class PluginManifestTest(FastTestCase):
             )
 
             m_hybrid = load_manifest(hybrid.parent)
-            self.assertEqual(m_hybrid.id, "pure_expr")
+            self.assertEqual(m_hybrid.id, "expr")
             self.assertEqual(m_hybrid.dependencies, ("condition_filter",))
-            self.assertEqual(m_hybrid.rust, RustComponent(crate="pure_expr"))
+            self.assertEqual(m_hybrid.rust, RustComponent(crate="expr"))
             self.assertEqual(
                 m_hybrid.python,
-                PythonComponent(package="plugins.pure_expr", optional=None),
+                PythonComponent(package="plugins.expr", optional=None),
             )
             self.assertIsNone(m_hybrid.to_optional_spec())
 
@@ -345,8 +345,7 @@ class PluginManifestTest(FastTestCase):
                 "character_location",
                 "clock_timers",
                 "condition_filter",
-                "pure_expr",
-                "expr_symbols",
+                "expr",
                 "seasonal_calendar",
                 "graph",
                 "sampling",
@@ -356,13 +355,9 @@ class PluginManifestTest(FastTestCase):
                 "narrative_stream_protocol",
             },
         )
-        self.assertLess(ids.index("condition_filter"), ids.index("pure_expr"))
+        self.assertLess(ids.index("condition_filter"), ids.index("expr"))
         self.assertLess(
-            ids.index("condition_filter"), ids.index("expr_symbols")
-        )
-        self.assertLess(ids.index("pure_expr"), ids.index("expr_symbols"))
-        self.assertLess(
-            ids.index("expr_symbols"),
+            ids.index("expr"),
             ids.index("character_availability_flag_registry"),
         )
         self.assertLess(
@@ -377,8 +372,7 @@ class PluginManifestTest(FastTestCase):
             "character_location",
             "clock_timers",
             "condition_filter",
-            "pure_expr",
-            "expr_symbols",
+            "expr",
             "seasonal_calendar",
             "graph",
             "sampling",
@@ -392,7 +386,7 @@ class PluginManifestTest(FastTestCase):
         self.assertEqual(by_id["character_location"].dependencies, ())
         self.assertEqual(by_id["sampling"].dependencies, ())
         avail_manifest = by_id["character_availability_flag_registry"]
-        self.assertEqual(avail_manifest.dependencies, ("expr_symbols",))
+        self.assertEqual(avail_manifest.dependencies, ("expr",))
         self.assertIsNone(avail_manifest.rust)
         self.assertEqual(
             avail_manifest.python,
@@ -402,7 +396,7 @@ class PluginManifestTest(FastTestCase):
             ),
         )
         self.assertIsNone(avail_manifest.optional)
-        avail_ext = avail_manifest.extension("expr_symbols")
+        avail_ext = avail_manifest.extension("expr")
         self.assertIsNotNone(avail_ext)
         assert avail_ext is not None
         expected_avail_syms = (

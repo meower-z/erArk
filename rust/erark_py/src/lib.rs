@@ -4,9 +4,8 @@ mod character_activation_status_bridge;
 mod character_location_bridge;
 mod clock_timers_bridge;
 mod condition_filter_bridge;
-mod expr_symbols_bridge;
+mod expr_bridge;
 mod graph_bridge;
-mod pure_expr_bridge;
 mod runtime_bridge;
 mod sampling_bridge;
 mod seasonal_calendar_bridge;
@@ -52,9 +51,10 @@ use crate::character_location_bridge::{
 };
 use crate::clock_timers_bridge::{clock_timers_clamp, clock_timers_next_stop};
 use crate::condition_filter_bridge::PyRustConditionFilter;
-use crate::expr_symbols_bridge::{PyRustSymbolEngine, PyRustSymbolQuery};
+use crate::expr_bridge::{
+    PyRustBoolExpr, PyRustFormulaExpr, PyRustSymbolEngine, PyRustSymbolQuery,
+};
 use crate::graph_bridge::dijkstra_shortest_paths;
-use crate::pure_expr_bridge::{PyRustBoolExpr, PyRustFormulaExpr};
 use crate::runtime_bridge::{
     PyActionSchedulerCore, PyEventTableCore, PyHookIndex, PyPluginLifecycleCore,
     PyTriggerTrackerCore,

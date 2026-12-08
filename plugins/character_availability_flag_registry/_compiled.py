@@ -1,6 +1,6 @@
 """
 不可变已编译角色可用性标记门面（_compiled）：
-包装已编译的 expr_symbols.SymbolEngine，缓存启动期折叠后的展开 AST 与符号引用 AST，
+包装已编译的 expr.SymbolEngine，缓存启动期折叠后的展开 AST 与符号引用 AST，
 提供纯只读 (GameState, character) -> bool 谓词、多角色 SymbolQuery 复用及 ConditionFilter 索引桥接。
 """
 
@@ -10,13 +10,13 @@ from collections.abc import Iterable, Iterator, Mapping
 from types import MappingProxyType
 from typing import Any
 
-from plugins.expr_symbols import (
+from plugins.expr import (
+    BoolExpr,
     CompiledRuleIndex,
     SymbolEngine,
     SymbolQuery,
     validate_role_name,
 )
-from plugins.pure_expr import BoolExpr
 
 from plugins.character_availability_flag_registry._types import (
     AvailabilityFlagError,
@@ -42,7 +42,7 @@ def _coerce_flag_iterable(
 
 
 class CompiledAvailabilityFlags:
-    """不可变已编译角色可用性标记门面，基于 expr_symbols.SymbolEngine 提供纯只读求值与索引。"""
+    """不可变已编译角色可用性标记门面，基于 expr.SymbolEngine 提供纯只读求值与索引。"""
 
     __slots__ = (
         "_compiled_exprs",
@@ -130,7 +130,7 @@ class CompiledAvailabilityFlags:
 
     @property
     def engine(self) -> SymbolEngine:
-        """返回底层不可变 expr_symbols.SymbolEngine。"""
+        """返回底层不可变 expr.SymbolEngine。"""
         return self._engine
 
     @property

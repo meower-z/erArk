@@ -1,7 +1,7 @@
 """
 启动期角色可用性标记注册构建器（_registry）：
 收集内置预设与下游扩展的开放联合标记子句及派生组合标记，
-并绑定至 expr_symbols.SymbolRegistryBuilder 供启动期常量折叠与编译。
+并绑定至 expr.SymbolRegistryBuilder 供启动期常量折叠与编译。
 """
 
 from __future__ import annotations
@@ -10,8 +10,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Self
 
-from plugins.expr_symbols import SymbolRegistryBuilder
-from plugins.pure_expr import BoolExpr
+from plugins.expr import BoolExpr, SymbolRegistryBuilder
 
 from plugins.character_availability_flag_registry._compiled import (
     CompiledAvailabilityFlags,

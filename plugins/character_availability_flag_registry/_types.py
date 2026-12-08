@@ -1,6 +1,6 @@
 """
 角色可用性标记核心常量、异常、不可变规格与表达式辅助（_types）：
-定义 7 个 erArk 预设可用性标记、名称边界校验、冻结规格数据类与 pure_expr 引用构造器。
+定义 7 个 erArk 预设可用性标记、名称边界校验、冻结规格数据类与 BoolExpr 引用构造器。
 """
 
 from __future__ import annotations
@@ -9,14 +9,13 @@ from dataclasses import dataclass
 import re
 from typing import Any, Literal, Protocol, runtime_checkable
 
-from plugins.expr_symbols import validate_role_name, validate_symbol_name
-from plugins.pure_expr import BoolExpr
+from plugins.expr import BoolExpr, validate_role_name, validate_symbol_name
 
 PLUGIN_ID = "character_availability_flag_registry"
 """ 角色可用性标记插件逻辑标识 """
 
 FLAG_SYMBOL_PREFIX = "availability."
-""" 角色可用性标记在 expr_symbols 中的统一符号命名空间前缀 """
+""" 角色可用性标记在 expr 中的统一符号命名空间前缀 """
 
 PHYSIOLOGICAL_NEEDS = "physiological_needs"
 """ 预设标记：生理需求（如进食、排泄、急迫生理状态等） """
@@ -114,7 +113,7 @@ def validate_text_field(value: Any, *, field: str) -> str:
 
 
 def flag_symbol(name: str) -> str:
-    """将校验后的可用性标记短名映射为 expr_symbols 完整符号名。"""
+    """将校验后的可用性标记短名映射为 expr 完整符号名。"""
     return f"{FLAG_SYMBOL_PREFIX}{validate_flag_name(name)}"
 
 
@@ -127,7 +126,7 @@ def flag_ref(name: str, *, role: str | None = None) -> str:
 
 
 def flag_expr(name: str, *, role: str | None = None) -> BoolExpr:
-    """构造引用指定可用性标记的 pure_expr 布尔表达式，支持可选角色前缀。"""
+    """构造引用指定可用性标记的 BoolExpr 布尔表达式，支持可选角色前缀。"""
     return BoolExpr.callback(flag_ref(name, role=role))
 
 
