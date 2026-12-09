@@ -30,6 +30,7 @@ from tests.slow.base import SlowTestCase
 from tests.kernel_project import activity
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from Script.Kernel import core
 
 SAVE_ID = "test_save_load_kernel_state"
@@ -110,7 +111,7 @@ class SaveLoadKernelStateTest(SlowTestCase):
         等待一次，每个行动至多收尾一次。收尾的行动是读档时还在进行的干员行为或读档后开始的，前者此后结束的都收尾了
         """
         kernel = game("Script.Kernel.core")
-        actions = game("Script.Modules.gameplay_resolution.actions")
+        intent = game("Script.Modules.gameplay_resolution.intent")
         save_handle = game("Script.Core.save_handle")
         index = game("Script.Modules.save_load.index")
         self.wait(3)
@@ -128,7 +129,7 @@ class SaveLoadKernelStateTest(SlowTestCase):
                 act = c["action"]
                 opened = (
                     who != PLAYER
-                    and act["action_id"] == actions.behave.name
+                    and act["action_id"].startswith(intent.KIND_PREFIX)
                     and act["start"] + act["duration"] > clock
                 )
                 c["data"]["open"] = True if opened else None
@@ -152,19 +153,29 @@ class SaveLoadKernelStateTest(SlowTestCase):
             {
                 who
                 for who, c in loaded.characters.items()
-                if c.action.action_id == actions.behave.name
+                if who != PLAYER
+                and c.action.action_id.startswith(intent.KIND_PREFIX)
+                and c.action.start + c.action.duration > loaded.clock
             },
             running,
         )
         ends: list[tuple[str, int, int]] = []
-        name = actions.behave.name + ".end"
-        saved = kernel._bodies[name]
 
-        def spy(act: "core.Action") -> "core.Effects":
-            ends.append((act.who, act.start, act.duration))
-            return saved(act)
+        def _make_spy(
+            orig: "Callable[[core.Action], core.Effects]",
+        ) -> "Callable[[core.Action], core.Effects]":
+            def spy(act: "core.Action") -> "core.Effects":
+                ends.append((act.who, act.start, act.duration))
+                return orig(act)
 
-        with mock.patch.dict(kernel._bodies, {name: spy}):
+            return spy
+
+        spies = {
+            name: _make_spy(fn)
+            for name, fn in kernel._bodies.items()
+            if name.startswith(intent.KIND_PREFIX) and name.endswith(".end")
+        }
+        with mock.patch.dict(kernel._bodies, spies):
             self.wait()
         now = kernel.state().clock
         self.assertEqual(len(ends), len(set(ends)), "每个行动至多收尾一次")
