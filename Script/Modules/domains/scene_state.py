@@ -305,7 +305,7 @@ def _maintain_by_room(
     for room, occ in room_occ.items():
         prev_occ = current.get(room)
         if occ:
-            if occ is not prev_occ:
+            if not kernel_state.same_map(occ, prev_occ):
                 updates[room] = cast(core.JSON, occ)
         elif prev_occ is not None:
             updates[room] = core.DELETE

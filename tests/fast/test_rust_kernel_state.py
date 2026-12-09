@@ -15,7 +15,7 @@ from dataclasses import replace
 from enum import IntEnum, StrEnum
 from fractions import Fraction
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 from immutables import Map
 
@@ -393,6 +393,32 @@ class TransitionSnapshotTest(KernelTestCase):
         self.assertEqual(pm.keys(), plain.keys())
         self.assertEqual(pm.keys() & {"a", "z"}, {"a"})
         self.assertEqual({"a", "z"} - pm.keys(), {"z"})
+
+        iter_calls = 0
+
+        class _OneShotIterable:
+            """仅允许迭代一次的测试可迭代对象"""
+
+            def __iter__(self) -> Any:
+                nonlocal iter_calls
+                iter_calls += 1
+                if iter_calls > 1:
+                    raise AssertionError("set view invoked __iter__ twice")
+                return iter(("a", "z"))
+
+        self.assertEqual(pm.keys() & _OneShotIterable(), {"a"})
+        self.assertEqual(iter_calls, 1)
+
+        class _BoomIterable:
+            """迭代时抛出非 TypeError 异常的测试对象"""
+
+            def __iter__(self) -> Any:
+                raise RuntimeError("boom in __iter__")
+
+        with self.assertRaisesRegex(RuntimeError, "boom in __iter__"):
+            _ = pm.keys() & _BoomIterable()
+        with self.assertRaises(TypeError):
+            _ = pm.keys() & cast(Any, 123)
         iv = pm.items()
         self.assertEqual(list(iv), [("a", 1), ("b", pm["b"])])
         self.assertEqual(list(iv), [("a", 1), ("b", pm["b"])])

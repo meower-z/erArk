@@ -172,6 +172,32 @@ class ViewCacheTest(FastTestCase):
             with self.assertRaises(TypeError):
                 _assign(table, "c", 0)
 
+    def test_distinct_maps_with_cross_type_equal_values_do_not_false_hit(
+        self,
+    ) -> None:
+        """不同映射即便数值相等但值类型不同（如 1 与 True/1.0），也不得误命中只读视图缓存"""
+        calls = 0
+
+        def decode_types(raw: core.JSON) -> tuple[tuple[str, type], ...]:
+            nonlocal calls
+            calls += 1
+            table = raw if isinstance(raw, Mapping) else {}
+            return tuple((k, type(table[k])) for k in sorted(table))
+
+        g_int = _with({"a": 1})
+        g_bool = _with({"a": True})
+        g_float = _with({"a": 1.0})
+        self.assertEqual(
+            readonly.view(None, TABLE, decode_types, g_int), (("a", int),)
+        )
+        self.assertEqual(
+            readonly.view(None, TABLE, decode_types, g_bool), (("a", bool),)
+        )
+        self.assertEqual(
+            readonly.view(None, TABLE, decode_types, g_float), (("a", float),)
+        )
+        self.assertEqual(calls, 3)
+
 
 class DomainViewTest(FastTestCase):
     """验证服装、食物背包、二段行为的只读视图与热路径读写次数"""

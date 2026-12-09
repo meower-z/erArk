@@ -30,17 +30,27 @@ class DecodeCache:
 
     def __init__(self, max_entries: int = _MAX_CACHE_ENTRIES) -> None:
         """构造空缓存实例。"""
-        self._entries: dict[tuple[str, int], tuple[object, Any]] = {}
+        self._entries: dict[tuple[object, ...], tuple[object, Any]] = {}
         self._max_entries = max_entries
 
     def get_or_build[T](
         self, tag: str, raw: object, builder: Callable[[], T]
     ) -> T:
-        """按 (tag, id(raw)) 查找缓存，对象标识一致时直接复用，否则构造并缓存。"""
-        key = (tag, kernel_state.map_identity(raw))
-        hit = self._entries.get(key)
-        if hit is not None and kernel_state.same_map(hit[0], raw):
-            return cast(T, hit[1])
+        """按底层结构标识或可哈希元组值查找缓存，命中时直接复用，否则构造并缓存。"""
+        key: tuple[object, ...]
+        if type(raw) is tuple:
+            try:
+                key = (tag, raw, tuple(map(type, raw)))
+                hit = self._entries.get(key)
+            except TypeError:
+                return builder()
+            if hit is not None:
+                return cast(T, hit[1])
+        else:
+            key = (tag, kernel_state.map_identity(raw))
+            hit = self._entries.get(key)
+            if hit is not None and kernel_state.same_map(hit[0], raw):
+                return cast(T, hit[1])
         built = builder()
         if len(self._entries) >= self._max_entries:
             drop_count = self._max_entries // 2

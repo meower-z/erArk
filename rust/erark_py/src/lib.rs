@@ -453,12 +453,16 @@ fn set_view_cmp(py: Python<'_>, map: &PersistentMap, with_values: bool, other: &
 }
 
 fn set_view_op(py: Python<'_>, map: &PersistentMap, with_values: bool, other: &Bound<'_, PyAny>, method: &str) -> PyResult<PyObject> {
-    if other.try_iter().is_err() { return Ok(py.NotImplemented()); }
+    let iter = match other.try_iter() {
+        Ok(it) => it,
+        Err(err) if err.is_instance_of::<PyTypeError>(py) => return Ok(py.NotImplemented()),
+        Err(err) => return Err(err),
+    };
     let lhs = map_view_to_set(py, map, with_values)?;
     if method == "rdifference" {
-        return Ok(py.get_type::<PySet>().call1((other,))?.call_method1("difference", (&lhs,))?.unbind());
+        return Ok(py.get_type::<PySet>().call1((&iter,))?.call_method1("difference", (&lhs,))?.unbind());
     }
-    Ok(lhs.call_method1(method, (other,))?.unbind())
+    Ok(lhs.call_method1(method, (&iter,))?.unbind())
 }
 
 macro_rules! define_set_view {
