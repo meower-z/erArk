@@ -141,6 +141,7 @@ fn main() {
     match output {
         Ok(out) if out.status.success() && res_path.is_file() => {
             println!("cargo:rustc-link-arg-bin=erArk={}", res_path.display());
+            println!("cargo:rustc-link-arg-bin=erArk-dev={}", res_path.display());
         }
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
