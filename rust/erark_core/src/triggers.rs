@@ -189,6 +189,8 @@ pub struct TriggerTrackerCore {
     subs: HashMap<Slot, HashSet<CheckId>>,
     sub_slots: HashMap<Arc<str>, HashSet<Slot>>,
     index_sub_slots: HashMap<Arc<str>, HashSet<Slot>>,
+    char_key_subs: HashMap<Arc<str>, usize>,
+    char_all_subs: usize,
     candidates: HashMap<CheckId, u64>,
     heap: BinaryHeap<Reverse<HeapEntry>>,
     always: HashSet<CheckId>,
@@ -212,6 +214,8 @@ impl TriggerTrackerCore {
         self.subs.clear();
         self.sub_slots.clear();
         self.index_sub_slots.clear();
+        self.char_key_subs.clear();
+        self.char_all_subs = 0;
         self.candidates.clear();
         self.heap.clear();
         self.always.clear();
@@ -575,6 +579,21 @@ impl TriggerTrackerCore {
                         self.index_sub_slots.remove(key);
                     }
                 }
+                Slot::Char(_, key) => {
+                    let remove_key = match self.char_key_subs.get_mut(key) {
+                        Some(cnt) => {
+                            *cnt = cnt.saturating_sub(1);
+                            *cnt == 0
+                        }
+                        None => false,
+                    };
+                    if remove_key {
+                        self.char_key_subs.remove(key);
+                    }
+                }
+                Slot::CharAll(_) => {
+                    self.char_all_subs = self.char_all_subs.saturating_sub(1);
+                }
                 _ => {}
             }
         }
@@ -658,6 +677,12 @@ impl TriggerTrackerCore {
                             .or_default()
                             .insert(slot.clone());
                     }
+                    Slot::Char(_, key) => {
+                        *self.char_key_subs.entry(key.clone()).or_insert(0) += 1;
+                    }
+                    Slot::CharAll(_) => {
+                        self.char_all_subs += 1;
+                    }
                     _ => {}
                 }
             }
@@ -702,10 +727,24 @@ impl TriggerTrackerCore {
         }
         let mut global_dirty = false;
         let mut index_dirty = false;
+        let track_char_all = self.char_all_subs > 0;
         let mut char_all_dirty: HashSet<Arc<str>> = HashSet::new();
 
         for slot in changed_slots {
-            self.mark_slot(slot)?;
+            match slot {
+                Slot::Char(who, key) => {
+                    if self.char_key_subs.contains_key(key) {
+                        self.mark_slot(slot)?;
+                    }
+                    if track_char_all {
+                        char_all_dirty.insert(who.clone());
+                    }
+                    continue;
+                }
+                _ => {
+                    self.mark_slot(slot)?;
+                }
+            }
             match slot {
                 Slot::Global(key) => {
                     global_dirty = true;
@@ -734,9 +773,6 @@ impl TriggerTrackerCore {
                 Slot::IndexSub(key, _) => {
                     index_dirty = true;
                     self.mark_slot(&Slot::Index(key.clone()))?;
-                }
-                Slot::Char(who, _) => {
-                    char_all_dirty.insert(who.clone());
                 }
                 _ => {}
             }

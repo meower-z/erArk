@@ -267,6 +267,18 @@ impl CommitRouter {
             .collect()
     }
 
+    pub fn is_char_key_watched(&self, key: &str) -> bool {
+        self.by_char_key.contains_key(key)
+    }
+
+    pub fn is_global_key_watched(&self, key: &str) -> bool {
+        self.by_global_key.contains_key(key)
+    }
+
+    pub fn is_roster_watched(&self) -> bool {
+        !self.by_roster.is_empty()
+    }
+
     /// Fast host-ID query for PyO3 bindings without constructing a full `CommitDelta`.
     pub fn match_host_ids<'a, C, G>(
         &self,
