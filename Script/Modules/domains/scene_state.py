@@ -277,34 +277,22 @@ def _maintain_by_room(
     delta: core.CommitDelta,
 ) -> core.GameState:
     """提交期增量维护 GameState.index[BY_ROOM]：按本轮位置与名册差量以 O(k log K) 仅更新受影响房间"""
-    pos_touched = delta.char_keys.get(activity.POSITION)
-    roster_touched = delta.roster_touched
-    if not pos_touched and not roster_touched:
-        if (
-            "0" in after.characters
-            or working.OFFSTAGE not in delta.global_keys
-            or _offstage_pos_raw(before, "0") == _offstage_pos_raw(after, "0")
-        ):
-            return after
-        touched = {0}
-    else:
-        touched = set()
-        if pos_touched:
-            for who in pos_touched:
-                if (cid := _parse_active_cid(who)) is not None:
-                    touched.add(cid)
-        if roster_touched:
-            for who in roster_touched:
-                if (cid := _parse_active_cid(who)) is not None:
-                    touched.add(cid)
-        if (
-            working.OFFSTAGE in delta.global_keys
-            and "0" not in after.characters
-            and _offstage_pos_raw(before, "0") != _offstage_pos_raw(after, "0")
-        ):
-            touched.add(0)
-        if not touched:
-            return after
+    touched = {
+        cid
+        for who in (
+            *delta.char_keys.get(activity.POSITION, ()),
+            *delta.roster_touched,
+        )
+        if (cid := _parse_active_cid(who)) is not None
+    }
+    if (
+        working.OFFSTAGE in delta.global_keys
+        and "0" not in after.characters
+        and _offstage_pos_raw(before, "0") != _offstage_pos_raw(after, "0")
+    ):
+        touched.add(0)
+    if not touched:
+        return after
     raw = after.index.get(BY_ROOM)
     if not kernel_state.is_persistent_map(raw):
         return core.with_index(after, BY_ROOM, _build_by_room(after))

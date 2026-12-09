@@ -1,14 +1,10 @@
 """
 常规日常行为拆分与全局钩子治理守卫测试
 ======================================
-锁定两项重构不变量，防止回退：
-1. 常规日常行为（MOVE、SHARE_BLANKLY、REST、WAIT 及 ROUTINE_BEHAVIOR_KINDS 全集）
-   经 intent.behavior_action 解析为各自独立的 gameplay_resolution.<kind> 行动，
-   不再落回通用 gameplay_resolution.Behavior，且各自登记独立的 <action_id>.end 结束钩子；
-   显式覆盖非通用 kind（如 move_leg、sleep、Instruct）时仍按显式种类分派，
-   未拆分行为与历史存档中的 gameplay_resolution.Behavior 保持兼容。
-2. cloth_see 不再直接挂接 core.apply_effects，改为经 @core.on_commit 仅监听相关键；
-   与 H / 服装 / 交互对象 / 透视无关的常规提交不触发 cloth_see 维护钩子。
+锁定两项重构不变量：
+1. ROUTINE_BEHAVIOR_KINDS 常规行为经 intent.behavior_action 解析为独立 gameplay_resolution.<kind>
+   行动并登记各自 <action_id>.end 钩子；显式非通用 kind 优先，旧 gameplay_resolution.Behavior 兼容。
+2. cloth_see 不挂接 core.apply_effects，改为经 @core.on_commit 监听相关键，无关提交不触发。
 """
 
 from types import MappingProxyType

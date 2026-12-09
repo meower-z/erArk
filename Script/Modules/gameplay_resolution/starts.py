@@ -43,6 +43,43 @@ _checks: dict[str, Check] = {}
 """ action_id 到它开始前的复查 """
 
 
+def _register_action(
+    kind: str,
+    extra: Extra | None = None,
+    *,
+    after_end: EndHook | None = None,
+) -> core.Start:
+    """
+    统一登记一种行动的开始与结束钩子：内核开始 gameplay_resolution.<kind> 时调用 behave，
+    用完时间时调用 actions.wrap_up；若指定 after_end，则在 wrap_up 后追加调用。
+    Keyword arguments:
+    kind -- 行动的种类
+    extra -- 本种类自己的开始代码，为 None 时直接登记 behave
+    after_end -- 通用收尾后运行的附加收尾钩子，为 None 时直接登记 actions.wrap_up
+    Return arguments:
+    Start -- 已登记的行动句柄
+    """
+    if extra is None:
+        handle = core.action(intent.KIND_PREFIX + kind)(behave)
+    else:
+
+        def start(act: core.Action) -> core.Effects:
+            return behave(act, extra)
+
+        handle = core.action(intent.KIND_PREFIX + kind)(start)
+    if after_end is None:
+        core.action_end(handle)(actions.wrap_up)
+    else:
+
+        def end(act: core.Action) -> core.Effects:
+            actions.wrap_up(act)
+            after_end(int(act.who), act)
+            return ()
+
+        core.action_end(handle)(end)
+    return handle
+
+
 def starter(
     kind: str, *, after_end: EndHook | None = None
 ) -> Callable[[Extra], Extra]:
@@ -58,20 +95,7 @@ def starter(
     """
 
     def register(fn: Extra) -> Extra:
-        def start(act: core.Action) -> core.Effects:
-            return behave(act, fn)
-
-        handle = core.action(intent.KIND_PREFIX + kind)(start)
-        if after_end is None:
-            core.action_end(handle)(actions.wrap_up)
-        else:
-
-            def end(act: core.Action) -> core.Effects:
-                actions.wrap_up(act)
-                after_end(int(act.who), act)
-                return ()
-
-            core.action_end(handle)(end)
+        _register_action(kind, fn, after_end=after_end)
         return fn
 
     return register
@@ -234,46 +258,20 @@ def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
 
     working.note_actor(act)
     who = int(act.who)
-    raw_data = act.action_data
-    if not isinstance(raw_data, Mapping):
+    if not isinstance(act.action_data, Mapping):
         raise TypeError(f"{act.action_id} 的行动数据不是 Intent")
-    chosen = (
-        cast(intent.Intent, raw_data)
-        if extra is None
-        else cast(intent.Intent, dict(raw_data))
-    )
-    carried_effects = chosen.get("effects")
-    carried_interrupts = chosen.get("interrupts")
-    if carried_effects or carried_interrupts:
-        working.replay(carried_effects or (), carried_interrupts or ())
+    chosen = cast(intent.Intent, dict(act.action_data))
+    working.replay(chosen.get("effects", ()), chosen.get("interrupts", ()))
     begin(who, act, chosen)
     if extra is not None:
         extra(who, chosen)
-    args = chosen.get("args")
-    if args and behavior_effects.EFFECTS in args:
-        with behavior_effects.carrying(who, chosen):
-            character_behavior.settle_start(who, act.duration)
-    else:
+    with behavior_effects.carrying(who, chosen):
         character_behavior.settle_start(who, act.duration)
     return ()
 
 
-def _register_routine(kind: str) -> core.Start:
-    """
-    登记无附加开始代码的常规行为种类：内核开始 gameplay_resolution.<kind> 时直接调用 behave，
-    用完时间时调用 actions.wrap_up，拥有独立的 <action_id>.end 钩子点
-    Keyword arguments:
-    kind -- 行动的种类
-    Return arguments:
-    Start -- 已登记的行动句柄
-    """
-    handle = core.action(intent.KIND_PREFIX + kind)(behave)
-    core.action_end(handle)(actions.wrap_up)
-    return handle
-
-
 for _routine_kind in dict.fromkeys(intent.ROUTINE_BEHAVIOR_KINDS.values()):
-    _register_routine(_routine_kind)
+    _register_action(_routine_kind)
 
 
 @starter(intent.GENERIC_KIND)

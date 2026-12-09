@@ -1,7 +1,7 @@
 """
 服装单字段更新、衣柜批量转移与二段无操作跳过测试
 ==============================================
-- cloth_see.look：H 模式下可见性未变零写入；外层脱下或透视变化时准确更新一次，重复调用零写入。
+- cloth_see._maintain_cloth_see：H 模式下可见性未变零写入；外层脱下或透视变化时准确更新一次，重复触发零写入。
 - wardrobe：单字段写入保留完整存储结构并复用未改动字段对象，无变化零写入，越界/缺失报错与旧语义一致。
 - default_cloth / clothing / dirty：进出浴场与宿舍衣柜合并为单次服装与污浊写入，干净角色洗浴重置零写入且有污浊时按比例保留。
 - orgasm_judge / mark_effect：零快感与未达阈值时跳过 h_state 解码/编辑与空提示发射，常规绝顶、额外绝顶、饮精绝顶与各类刻印边界完全等价。
@@ -61,35 +61,59 @@ class WardrobeAndNoopSettleTest(FastTestCase):
     def test_cloth_see_skips_unchanged_and_updates_on_visibility_change(
         self,
     ) -> None:
-        """H 模式下内衣可见性不变时零写入；外层脱下后仅写入一次，再调 look 零写入。"""
+        """H 模式下内衣可见性不变时零写入；外层脱下或开启透视后仅更新一次，重复触发零写入。"""
+        delta = core.CommitDelta(
+            char_keys={},
+            global_keys=frozenset(),
+            roster_touched=frozenset(),
+            cause="action_start",
+        )
         with working.based_on(core.state()):
+            working.add_character("0")
             activity.set_target(0, 1)
             flags.set(0, is_h=1)
             flags.set(1, is_h=1)
-            with mock.patch.object(
-                working, "put", wraps=working.put
-            ) as put_spy:
-                cloth_see.look(())
-                self.assertEqual(put_spy.call_count, 0)
+            state = working.snapshot()
+        with mock.patch.object(
+            wardrobe, "with_field", wraps=wardrobe.with_field
+        ) as write_spy:
+            unchanged = cloth_see._maintain_cloth_see(state, state, delta)
+            self.assertIs(unchanged, state)
+            self.assertEqual(write_spy.call_count, 0)
+
+            with working.based_on(state):
                 wardrobe.set_part(1, "cloth_wear", 5, [])
-                put_spy.reset_mock()
-                cloth_see.look(())
-                self.assertEqual(put_spy.call_count, 1)
-                self.assertEqual(
-                    dict(wardrobe.of(1).cloth_see), {6: True, 9: False}
-                )
-                cloth_see.look(())
-                self.assertEqual(put_spy.call_count, 1)
+                stripped = working.snapshot()
+            write_spy.reset_mock()
+            after_strip = cloth_see._maintain_cloth_see(state, stripped, delta)
+            self.assertEqual(write_spy.call_count, 1)
+            self.assertEqual(
+                dict(wardrobe.of(1, after_strip).cloth_see),
+                {6: True, 9: False},
+            )
+            self.assertIs(
+                cloth_see._maintain_cloth_see(after_strip, after_strip, delta),
+                after_strip,
+            )
+            self.assertEqual(write_spy.call_count, 1)
+
+            with working.based_on(after_strip):
                 player_ability.set(0, visual=1)
                 abilities.talent(0)[307] = 1
-                put_spy.reset_mock()
-                cloth_see.look(())
-                self.assertEqual(put_spy.call_count, 1)
-                self.assertEqual(
-                    dict(wardrobe.of(1).cloth_see), {6: True, 9: True}
-                )
-                cloth_see.look(())
-                self.assertEqual(put_spy.call_count, 1)
+                xray_state = working.snapshot()
+            write_spy.reset_mock()
+            after_xray = cloth_see._maintain_cloth_see(
+                after_strip, xray_state, delta
+            )
+            self.assertEqual(write_spy.call_count, 1)
+            self.assertEqual(
+                dict(wardrobe.of(1, after_xray).cloth_see), {6: True, 9: True}
+            )
+            self.assertIs(
+                cloth_see._maintain_cloth_see(after_xray, after_xray, delta),
+                after_xray,
+            )
+            self.assertEqual(write_spy.call_count, 1)
 
     def test_wardrobe_single_field_updates_share_untouched_fields_and_skip_noop(
         self,
@@ -320,11 +344,19 @@ class WardrobeAndNoopSettleTest(FastTestCase):
     ) -> None:
         """批量重复调用 cloth_see、单字段服装写入、非 H 高潮与刻印检测时零多余写入与全表克隆。"""
         change = game_type.CharacterStatusChange()
+        delta = core.CommitDelta(
+            char_keys={},
+            global_keys=frozenset(),
+            roster_touched=frozenset(),
+            cause="action_start",
+        )
         with working.based_on(core.state()):
+            working.add_character("0")
             activity.set_target(0, 1)
             flags.set(0, is_h=1)
             flags.set(1, is_h=1)
-            cloth_see.look(())
+            h_snap = working.snapshot()
+            h_snap = cloth_see._maintain_cloth_see(h_snap, h_snap, delta)
             with (
                 mock.patch.object(
                     wardrobe,
@@ -338,9 +370,16 @@ class WardrobeAndNoopSettleTest(FastTestCase):
                     h_state, "view", wraps=h_state.view
                 ) as view_spy,
                 mock.patch.object(working, "put", wraps=working.put) as put_spy,
+                mock.patch.object(
+                    wardrobe, "with_field", wraps=wardrobe.with_field
+                ) as write_spy,
             ):
                 for _ in range(200):
-                    cloth_see.look(())
+                    self.assertIs(
+                        cloth_see._maintain_cloth_see(h_snap, h_snap, delta),
+                        h_snap,
+                    )
+                self.assertEqual(write_spy.call_count, 0)
                 self.assertEqual(put_spy.call_count, 0)
 
                 for step in range(200):
