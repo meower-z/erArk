@@ -259,6 +259,28 @@ def set(cid: int, field: str, value: Any) -> None:
     working.put(who, KEY, MappingProxyType(updated))
 
 
+def with_cloth_see(
+    game: core.GameState, cid: int, cloth_see: Mapping[int, bool]
+) -> core.GameState:
+    """
+    在给定不可变 GameState 上返回更新角色 cloth_see 后的新状态，未变化时原样返回
+    Keyword arguments:
+    game -- 不可变 GameState 快照
+    cid -- 角色id
+    cloth_see -- 新的内衣可见性映射
+    Return arguments:
+    GameState -- 更新后的 GameState（未变化时为原对象）
+    """
+    who = str(cid)
+    stored = cast(Mapping[str, core.JSON], working.get(who, KEY, game))
+    encoded = _encoded_frozen(cloth_see)
+    if "cloth_see" in stored and _same(stored["cloth_see"], encoded):
+        return game
+    return core.with_value(
+        game, who, KEY, kernel_state.map_set(stored, "cloth_see", encoded)
+    )
+
+
 def set_fields(cid: int, **fields: Any) -> None:
     """
     一次更新服装的多个属性并写进当前缓冲区，所有给出的属性均未变化时不写
