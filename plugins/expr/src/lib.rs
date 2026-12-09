@@ -10,7 +10,8 @@ pub use crate::ast::{
     FormulaExpr, MAX_EXPR_DEPTH, Rational, ScalarValue,
 };
 pub use crate::callbacks::{
-    CoercedNumber, CompiledChangeRule, RoundMode, RuleMode, RuleScope, coerce_rational,
+    CoercedNumber, CompiledChangeRule, FastCoerced, RoundMode, RuleMode, RuleScope,
+    coerce_rational, coerce_rational_fast,
 };
 
 pub use crate::engine::{
@@ -193,8 +194,8 @@ impl SymbolValue {
             SymbolValue::Null => Some(ScalarValue::Null),
             SymbolValue::Bool(b) => Some(ScalarValue::Bool(*b)),
             SymbolValue::Int(n) => Some(ScalarValue::Int(n.clone())),
-            SymbolValue::Rational(r) if *r.denom() == BigInt::from(1) => {
-                Some(ScalarValue::Int(r.numer().clone()))
+            SymbolValue::Rational(r) if r.is_integer() => {
+                Some(ScalarValue::Int(r.numer_bigint()))
             }
             SymbolValue::Str(s) => Some(ScalarValue::Str(s.clone())),
             SymbolValue::Rational(_) | SymbolValue::Seq(_) => None,
@@ -243,7 +244,7 @@ impl SymbolValue {
         match (self, other) {
             (SymbolValue::Int(a), SymbolValue::Rational(b))
             | (SymbolValue::Rational(b), SymbolValue::Int(a)) => {
-                *b.denom() == BigInt::from(1) && b.numer() == a
+                b.is_integer() && b.numer_bigint() == *a
             }
             _ => self == other,
         }

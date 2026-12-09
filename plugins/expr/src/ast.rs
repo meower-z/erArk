@@ -1,10 +1,12 @@
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::ops::{Add, Mul, Neg, Sub};
 
 pub use num_bigint::BigInt;
 pub use num_rational::BigRational;
-use num_traits::{Signed, Zero};
+use num_traits::{Signed, ToPrimitive, Zero};
 
 pub const MAX_EXPR_DEPTH: usize = 64;
 
@@ -43,81 +45,246 @@ impl fmt::Display for ExprError {
 
 impl std::error::Error for ExprError {}
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Rational(BigRational);
+fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+/// Exact rational number with inline `i64/i64` fast path and `BigRational` fallback.
+/// Invariant: `Small(n, d)` always has `d > 0`, `gcd(|n|, d) == 1`, and if `n == 0` then `d == 1`.
+#[derive(Clone, Debug)]
+pub enum Rational {
+    Small(i64, i64),
+    Big(BigRational),
+}
 
 impl Rational {
     pub fn zero() -> Self {
-        Self(BigRational::zero())
+        Self::Small(0, 1)
     }
 
     pub fn one() -> Self {
-        Self(BigRational::from_integer(BigInt::from(1)))
+        Self::Small(1, 1)
     }
 
     pub fn from_i64(n: i64) -> Self {
-        Self(BigRational::from_integer(BigInt::from(n)))
+        Self::Small(n, 1)
+    }
+
+    pub fn from_i128_parts(mut num: i128, mut den: i128) -> Result<Self, ExprError> {
+        if den == 0 {
+            return Err(ExprError::ZeroDenominator);
+        }
+        if num == 0 {
+            return Ok(Self::Small(0, 1));
+        }
+        if den < 0 {
+            match (num.checked_neg(), den.checked_neg()) {
+                (Some(nn), Some(nd)) => {
+                    num = nn;
+                    den = nd;
+                }
+                _ => {
+                    return Ok(Self::from_big(BigRational::new(
+                        BigInt::from(num),
+                        BigInt::from(den),
+                    )));
+                }
+            }
+        }
+        let g = gcd_u128(num.unsigned_abs(), den.unsigned_abs()) as i128;
+        num /= g;
+        den /= g;
+        if let (Ok(n), Ok(d)) = (i64::try_from(num), i64::try_from(den)) {
+            Ok(Self::Small(n, d))
+        } else {
+            Ok(Self::Big(BigRational::new_raw(
+                BigInt::from(num),
+                BigInt::from(den),
+            )))
+        }
     }
 
     pub fn from_bigint(n: BigInt) -> Self {
-        Self(BigRational::from_integer(n))
+        if let Some(small) = n.to_i64() {
+            Self::Small(small, 1)
+        } else {
+            Self::Big(BigRational::from_integer(n))
+        }
     }
 
     pub fn from_ratio(num: BigInt, den: BigInt) -> Result<Self, ExprError> {
         if den.is_zero() {
             return Err(ExprError::ZeroDenominator);
         }
-        Ok(Self(BigRational::new(num, den)))
+        if let (Some(n), Some(d)) = (num.to_i128(), den.to_i128()) {
+            return Self::from_i128_parts(n, d);
+        }
+        Ok(Self::from_big(BigRational::new(num, den)))
     }
 
-    pub fn numer(&self) -> &BigInt {
-        self.0.numer()
+    pub fn from_big(r: BigRational) -> Self {
+        if let (Some(n), Some(d)) = (r.numer().to_i64(), r.denom().to_i64()) {
+            Self::Small(n, d)
+        } else {
+            Self::Big(r)
+        }
     }
 
-    pub fn denom(&self) -> &BigInt {
-        self.0.denom()
+    pub fn to_small_pair(&self) -> Option<(i64, i64)> {
+        match self {
+            Self::Small(n, d) => Some((*n, *d)),
+            Self::Big(_) => None,
+        }
+    }
+
+    pub fn is_integer(&self) -> bool {
+        match self {
+            Self::Small(_, d) => *d == 1,
+            Self::Big(r) => *r.denom() == BigInt::from(1),
+        }
+    }
+
+    pub fn numer_bigint(&self) -> BigInt {
+        match self {
+            Self::Small(n, _) => BigInt::from(*n),
+            Self::Big(r) => r.numer().clone(),
+        }
+    }
+
+    pub fn denom_bigint(&self) -> BigInt {
+        match self {
+            Self::Small(_, d) => BigInt::from(*d),
+            Self::Big(r) => r.denom().clone(),
+        }
     }
 
     pub fn is_zero(&self) -> bool {
-        self.0.is_zero()
+        match self {
+            Self::Small(n, _) => *n == 0,
+            Self::Big(r) => r.is_zero(),
+        }
     }
 
     pub fn abs(&self) -> Self {
-        Self(self.0.abs())
+        match self {
+            Self::Small(n, d) => match n.checked_abs() {
+                Some(an) => Self::Small(an, *d),
+                None => Self::from_big(self.to_big_rational().abs()),
+            },
+            Self::Big(r) => Self::from_big(r.abs()),
+        }
     }
 
     pub fn checked_div(&self, rhs: &Self) -> Result<Self, ExprError> {
         if rhs.is_zero() {
             return Err(ExprError::DivisionByZero);
         }
-        Ok(Self(&self.0 / &rhs.0))
+        if let (Self::Small(a, b), Self::Small(c, d)) = (self, rhs) {
+            if let (Some(num), Some(den)) = (
+                (*a as i128).checked_mul(*d as i128),
+                (*b as i128).checked_mul(*c as i128),
+            ) {
+                return Self::from_i128_parts(num, den);
+            }
+        }
+        Ok(Self::from_big(self.to_big_rational() / rhs.to_big_rational()))
     }
 
-    pub fn as_big_rational(&self) -> &BigRational {
-        &self.0
+    pub fn to_big_rational(&self) -> BigRational {
+        match self {
+            Self::Small(n, d) => BigRational::new_raw(BigInt::from(*n), BigInt::from(*d)),
+            Self::Big(r) => r.clone(),
+        }
     }
 
     pub fn into_inner(self) -> BigRational {
-        self.0
+        match self {
+            Self::Small(n, d) => BigRational::new_raw(BigInt::from(n), BigInt::from(d)),
+            Self::Big(r) => r,
+        }
+    }
+
+    pub fn floor_int_small(&self) -> Option<i64> {
+        let Self::Small(n, d) = self else {
+            return None;
+        };
+        if *d == 1 {
+            return Some(*n);
+        }
+        let n128 = *n as i128;
+        let d128 = *d as i128;
+        let q = n128.div_euclid(d128);
+        i64::try_from(q).ok()
     }
 
     pub fn floor_int(&self) -> BigInt {
-        self.0.floor().to_integer()
+        if let Some(q) = self.floor_int_small() {
+            return BigInt::from(q);
+        }
+        self.to_big_rational().floor().to_integer()
+    }
+
+    pub fn trunc_int_small(&self) -> Option<i64> {
+        let Self::Small(n, d) = self else {
+            return None;
+        };
+        if *d == 1 {
+            return Some(*n);
+        }
+        i64::try_from((*n as i128) / (*d as i128)).ok()
     }
 
     pub fn trunc_int(&self) -> BigInt {
-        self.0.trunc().to_integer()
+        if let Some(q) = self.trunc_int_small() {
+            return BigInt::from(q);
+        }
+        self.to_big_rational().trunc().to_integer()
+    }
+
+    pub fn round_half_to_even_small(&self) -> Option<i64> {
+        let Self::Small(n, d) = self else {
+            return None;
+        };
+        if *d == 1 {
+            return Some(*n);
+        }
+        let n128 = *n as i128;
+        let d128 = *d as i128;
+        let q = n128.div_euclid(d128);
+        let r = n128.rem_euclid(d128);
+        let two_r = r * 2;
+        let rounded = match two_r.cmp(&d128) {
+            Ordering::Less => q,
+            Ordering::Greater => q + 1,
+            Ordering::Equal => {
+                if q & 1 == 0 {
+                    q
+                } else {
+                    q + 1
+                }
+            }
+        };
+        i64::try_from(rounded).ok()
     }
 
     pub fn round_half_to_even(&self) -> BigInt {
-        let floor_rat = self.0.floor();
+        if let Some(q) = self.round_half_to_even_small() {
+            return BigInt::from(q);
+        }
+        let big = self.to_big_rational();
+        let floor_rat = big.floor();
         let floor = floor_rat.to_integer();
-        let frac = &self.0 - &floor_rat;
+        let frac = &big - &floor_rat;
         let half = BigRational::new(BigInt::from(1), BigInt::from(2));
         match frac.cmp(&half) {
-            std::cmp::Ordering::Less => floor,
-            std::cmp::Ordering::Greater => floor + BigInt::from(1),
-            std::cmp::Ordering::Equal => {
+            Ordering::Less => floor,
+            Ordering::Greater => floor + BigInt::from(1),
+            Ordering::Equal => {
                 if (&floor % BigInt::from(2)).is_zero() {
                     floor
                 } else {
@@ -128,9 +295,57 @@ impl Rational {
     }
 }
 
+impl PartialEq for Rational {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Small(a, b), Self::Small(c, d)) => a == c && b == d,
+            (Self::Big(a), Self::Big(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Rational {}
+
+impl PartialOrd for Rational {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Rational {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if let (Self::Small(a, b), Self::Small(c, d)) = (self, other) {
+            if b == d {
+                return a.cmp(c);
+            }
+            let lhs = (*a as i128) * (*d as i128);
+            let rhs = (*c as i128) * (*b as i128);
+            return lhs.cmp(&rhs);
+        }
+        self.to_big_rational().cmp(&other.to_big_rational())
+    }
+}
+
+impl Hash for Rational {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Small(n, d) => {
+                0u8.hash(state);
+                n.hash(state);
+                d.hash(state);
+            }
+            Self::Big(r) => {
+                1u8.hash(state);
+                r.hash(state);
+            }
+        }
+    }
+}
+
 impl From<BigRational> for Rational {
     fn from(value: BigRational) -> Self {
-        Self(value)
+        Self::from_big(value)
     }
 }
 
@@ -138,7 +353,13 @@ impl Neg for Rational {
     type Output = Self;
 
     fn neg(self) -> Self::Output {
-        Self(-self.0)
+        match self {
+            Self::Small(n, d) => match n.checked_neg() {
+                Some(nn) => Self::Small(nn, d),
+                None => Self::from_big(-self.to_big_rational()),
+            },
+            Self::Big(r) => Self::from_big(-r),
+        }
     }
 }
 
@@ -146,15 +367,13 @@ impl Neg for &Rational {
     type Output = Rational;
 
     fn neg(self) -> Self::Output {
-        Rational(-&self.0)
-    }
-}
-
-impl Add for Rational {
-    type Output = Self;
-
-    fn add(self, rhs: Self) -> Self::Output {
-        Self(self.0 + rhs.0)
+        match self {
+            Rational::Small(n, d) => match n.checked_neg() {
+                Some(nn) => Rational::Small(nn, *d),
+                None => Rational::from_big(-self.to_big_rational()),
+            },
+            Rational::Big(r) => Rational::from_big(-r),
+        }
     }
 }
 
@@ -162,15 +381,37 @@ impl Add<&Rational> for &Rational {
     type Output = Rational;
 
     fn add(self, rhs: &Rational) -> Self::Output {
-        Rational(&self.0 + &rhs.0)
+        if let (Rational::Small(a, b), Rational::Small(c, d)) = (self, rhs) {
+            if *b == 1 && *d == 1 {
+                if let Some(s) = a.checked_add(*c) {
+                    return Rational::Small(s, 1);
+                }
+            }
+            let a128 = *a as i128;
+            let b128 = *b as i128;
+            let c128 = *c as i128;
+            let d128 = *d as i128;
+            if let (Some(ad), Some(cb), Some(bd)) = (
+                a128.checked_mul(d128),
+                c128.checked_mul(b128),
+                b128.checked_mul(d128),
+            ) {
+                if let Some(num) = ad.checked_add(cb) {
+                    if let Ok(r) = Rational::from_i128_parts(num, bd) {
+                        return r;
+                    }
+                }
+            }
+        }
+        Rational::from_big(self.to_big_rational() + rhs.to_big_rational())
     }
 }
 
-impl Sub for Rational {
+impl Add for Rational {
     type Output = Self;
 
-    fn sub(self, rhs: Self) -> Self::Output {
-        Self(self.0 - rhs.0)
+    fn add(self, rhs: Self) -> Self::Output {
+        &self + &rhs
     }
 }
 
@@ -178,15 +419,37 @@ impl Sub<&Rational> for &Rational {
     type Output = Rational;
 
     fn sub(self, rhs: &Rational) -> Self::Output {
-        Rational(&self.0 - &rhs.0)
+        if let (Rational::Small(a, b), Rational::Small(c, d)) = (self, rhs) {
+            if *b == 1 && *d == 1 {
+                if let Some(s) = a.checked_sub(*c) {
+                    return Rational::Small(s, 1);
+                }
+            }
+            let a128 = *a as i128;
+            let b128 = *b as i128;
+            let c128 = *c as i128;
+            let d128 = *d as i128;
+            if let (Some(ad), Some(cb), Some(bd)) = (
+                a128.checked_mul(d128),
+                c128.checked_mul(b128),
+                b128.checked_mul(d128),
+            ) {
+                if let Some(num) = ad.checked_sub(cb) {
+                    if let Ok(r) = Rational::from_i128_parts(num, bd) {
+                        return r;
+                    }
+                }
+            }
+        }
+        Rational::from_big(self.to_big_rational() - rhs.to_big_rational())
     }
 }
 
-impl Mul for Rational {
+impl Sub for Rational {
     type Output = Self;
 
-    fn mul(self, rhs: Self) -> Self::Output {
-        Self(self.0 * rhs.0)
+    fn sub(self, rhs: Self) -> Self::Output {
+        &self - &rhs
     }
 }
 
@@ -194,13 +457,40 @@ impl Mul<&Rational> for &Rational {
     type Output = Rational;
 
     fn mul(self, rhs: &Rational) -> Self::Output {
-        Rational(&self.0 * &rhs.0)
+        if let (Rational::Small(a, b), Rational::Small(c, d)) = (self, rhs) {
+            if *b == 1 && *d == 1 {
+                if let Some(p) = a.checked_mul(*c) {
+                    return Rational::Small(p, 1);
+                }
+            }
+            if let (Some(num), Some(den)) = (
+                (*a as i128).checked_mul(*c as i128),
+                (*b as i128).checked_mul(*d as i128),
+            ) {
+                if let Ok(r) = Rational::from_i128_parts(num, den) {
+                    return r;
+                }
+            }
+        }
+        Rational::from_big(self.to_big_rational() * rhs.to_big_rational())
+    }
+}
+
+impl Mul for Rational {
+    type Output = Self;
+
+    fn mul(self, rhs: Self) -> Self::Output {
+        &self * &rhs
     }
 }
 
 impl fmt::Display for Rational {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
+        match self {
+            Self::Small(n, 1) => write!(f, "{n}"),
+            Self::Small(n, d) => write!(f, "{n}/{d}"),
+            Self::Big(r) => write!(f, "{r}"),
+        }
     }
 }
 
@@ -340,6 +630,9 @@ pub enum ExtractedCondition {
 pub trait ExprContext {
     fn get_scalar_attr(&self, attr: &str) -> Result<Option<ScalarValue>, ExprError>;
     fn get_rational_attr(&self, attr: &str) -> Result<Rational, ExprError>;
+    fn attr_eq_str(&self, _attr: &str, _expected: &str) -> Result<Option<bool>, ExprError> {
+        Ok(None)
+    }
     fn attr_eq_non_scalar(&self, _attr: &str, _value: &ScalarValue) -> Result<bool, ExprError> {
         Ok(false)
     }
@@ -441,6 +734,92 @@ impl FormulaExpr {
         cache: &mut EvalCache,
     ) -> Result<Rational, ExprError> {
         self.eval_unchecked(ctx, cache)
+    }
+
+    pub fn eval_validated_uncached(&self, ctx: &dyn ExprContext) -> Result<Rational, ExprError> {
+        match self {
+            FormulaExpr::Const(r) => Ok(r.clone()),
+            FormulaExpr::Attr(name) => ctx.get_rational_attr(name),
+            FormulaExpr::Callback(name) => ctx.eval_formula_callback(name),
+            FormulaExpr::Neg(inner) => Ok(-inner.eval_validated_uncached(ctx)?),
+            FormulaExpr::Abs(inner) => Ok(inner.eval_validated_uncached(ctx)?.abs()),
+            FormulaExpr::Add(items) => {
+                let mut acc = Rational::zero();
+                for item in items {
+                    acc = acc + item.eval_validated_uncached(ctx)?;
+                }
+                Ok(acc)
+            }
+            FormulaExpr::Sub(lhs, rhs) => {
+                Ok(lhs.eval_validated_uncached(ctx)? - rhs.eval_validated_uncached(ctx)?)
+            }
+            FormulaExpr::Mul(items) => {
+                let mut acc = Rational::one();
+                for item in items {
+                    acc = acc * item.eval_validated_uncached(ctx)?;
+                }
+                Ok(acc)
+            }
+            FormulaExpr::Div(lhs, rhs) => {
+                let a = lhs.eval_validated_uncached(ctx)?;
+                let b = rhs.eval_validated_uncached(ctx)?;
+                a.checked_div(&b)
+            }
+            FormulaExpr::Min(items) => {
+                let mut iter = items.iter();
+                let Some(first) = iter.next() else {
+                    return Err(ExprError::EmptyVariadic("min"));
+                };
+                let mut best = first.eval_validated_uncached(ctx)?;
+                for item in iter {
+                    let c = item.eval_validated_uncached(ctx)?;
+                    if c < best {
+                        best = c;
+                    }
+                }
+                Ok(best)
+            }
+            FormulaExpr::Max(items) => {
+                let mut iter = items.iter();
+                let Some(first) = iter.next() else {
+                    return Err(ExprError::EmptyVariadic("max"));
+                };
+                let mut best = first.eval_validated_uncached(ctx)?;
+                for item in iter {
+                    let c = item.eval_validated_uncached(ctx)?;
+                    if c > best {
+                        best = c;
+                    }
+                }
+                Ok(best)
+            }
+            FormulaExpr::Clamp { value, lo, hi } => {
+                let v = value.eval_validated_uncached(ctx)?;
+                let l = lo.eval_validated_uncached(ctx)?;
+                let h = hi.eval_validated_uncached(ctx)?;
+                if l > h {
+                    return Err(ExprError::InvalidBounds);
+                }
+                if v < l {
+                    Ok(l)
+                } else if v > h {
+                    Ok(h)
+                } else {
+                    Ok(v)
+                }
+            }
+            FormulaExpr::IfElse {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                if cond.eval_validated_uncached(ctx)? {
+                    then_expr.eval_validated_uncached(ctx)
+                } else {
+                    else_expr.eval_validated_uncached(ctx)
+                }
+            }
+        }
     }
 
     pub fn has_callbacks(&self) -> bool {
@@ -626,6 +1005,58 @@ impl BoolExpr {
         cache: &mut EvalCache,
     ) -> Result<bool, ExprError> {
         self.eval_unchecked(ctx, cache)
+    }
+
+    pub fn eval_validated_uncached(&self, ctx: &dyn ExprContext) -> Result<bool, ExprError> {
+        match self {
+            BoolExpr::Const(b) => Ok(*b),
+            BoolExpr::Not(inner) => Ok(!inner.eval_validated_uncached(ctx)?),
+            BoolExpr::And(items) => {
+                for item in items {
+                    if !item.eval_validated_uncached(ctx)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            BoolExpr::Or(items) => {
+                for item in items {
+                    if item.eval_validated_uncached(ctx)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            BoolExpr::Cmp { op, lhs, rhs } => {
+                let a = lhs.eval_validated_uncached(ctx)?;
+                let b = rhs.eval_validated_uncached(ctx)?;
+                Ok(op.apply(&a, &b))
+            }
+            BoolExpr::AttrEq { attr, value } => {
+                if let ScalarValue::Str(expected) = value {
+                    if let Some(hit) = ctx.attr_eq_str(attr, expected)? {
+                        return Ok(hit);
+                    }
+                }
+                match ctx.get_scalar_attr(attr)? {
+                    Some(a) => Ok(a.py_eq(value)),
+                    None => ctx.attr_eq_non_scalar(attr, value),
+                }
+            }
+            BoolExpr::AttrIn { attr, values } => match ctx.get_scalar_attr(attr)? {
+                Some(a) => Ok(values.iter().any(|v| a.py_eq(v))),
+                None => {
+                    for v in values {
+                        if ctx.attr_eq_non_scalar(attr, v)? {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
+                }
+            },
+            BoolExpr::AttrContains { attr, value } => ctx.attr_contains(attr, value),
+            BoolExpr::Callback(name) => ctx.eval_bool_callback(name),
+        }
     }
 
     pub fn has_callbacks(&self) -> bool {
@@ -1074,5 +1505,19 @@ mod tests {
 
         let true_only = BoolExpr::And(vec![BoolExpr::Const(true)]);
         assert_eq!(true_only.extract_conditions(), (vec![], None));
+    }
+
+    #[test]
+    fn rational_from_i128_min_negative_denom_no_recursion() {
+        let r1 = Rational::from_i128_parts(1, i128::MIN).expect("1 / i128::MIN");
+        assert_eq!(r1.numer_bigint(), BigInt::from(-1));
+        assert_eq!(r1.denom_bigint(), -BigInt::from(i128::MIN));
+
+        let r2 = Rational::from_i128_parts(i128::MIN, -1).expect("i128::MIN / -1");
+        assert_eq!(r2.numer_bigint(), -BigInt::from(i128::MIN));
+        assert_eq!(r2.denom_bigint(), BigInt::from(1));
+
+        let r3 = Rational::from_i128_parts(i128::MIN, i128::MIN).expect("i128::MIN / i128::MIN");
+        assert_eq!(r3, Rational::from_i64(1));
     }
 }

@@ -88,6 +88,13 @@ def protagonist(game: core.GameState) -> str | None:
 
 def is_protagonist(game: core.GameState, who: str) -> bool:
     """在显式快照上以 O(1) 判断给定角色键是否为当前活跃主角。"""
+    if type(who) is str:
+        if not who:
+            return False
+        raw = game.data.get(PROTAGONIST_KEY)
+        if type(raw) is str:
+            return raw == who and who in game.characters
+        return protagonist(game) == who
     if not isinstance(who, str) or not who:
         return False
     return protagonist(game) == who
@@ -230,7 +237,7 @@ def _rebuild_for_protagonist(
     return core.with_index(after, SAME_ROOM_INDEX_KEY, built)
 
 
-@core.export(CAN_SEE_HOOK)
+@core.export(CAN_SEE_HOOK, native_id="player_context.can_see")
 def can_see(game: core.GameState, who: str) -> bool:
     """标准可见性导出通道：主角存在且目标与主角同房（或无地点定位）时为真，支持外部钩子覆写。"""
     return in_same_room(game, who)
@@ -247,7 +254,7 @@ def request_player_action(who: str) -> core.Action:
     return core.new_action(core.idle, who_key, 1)
 
 
-@core.rule(PROTAGONIST_KEY)
+@core.rule(PROTAGONIST_KEY, native_id="player_context.apply_protagonist")
 def apply_protagonist(
     game: core.GameState, change: core.Change
 ) -> core.GameState:
@@ -276,6 +283,7 @@ def apply_protagonist(
     char_keys=(LOCATION_KEY,),
     global_keys=(PROTAGONIST_KEY,),
     roster=True,
+    native_id="player_context.maintain_same_room",
 )
 def _maintain_same_room(
     _before: core.GameState,
@@ -333,7 +341,7 @@ def _maintain_same_room(
     return core.with_index_updates(current, SAME_ROOM_INDEX_KEY, updates)
 
 
-@core.output_hook(core.reset)
+@core.output_hook(core.reset, native_id="player_context.rebuild_on_reset")
 def _rebuild_on_reset(game: core.GameState) -> core.GameState:
     """换入 GameState 后清理悬空主角键并确定性重建非持久化同房索引。"""
     current = game
@@ -345,7 +353,9 @@ def _rebuild_on_reset(game: core.GameState) -> core.GameState:
     return rebuild_index(current)
 
 
-@core.input_hook(core.pick_next_action)
+@core.input_hook(
+    core.pick_next_action, native_id="player_context.route_protagonist_pick"
+)
 def _route_protagonist_pick(
     who: str,
 ) -> tuple[str] | core.Intercept[core.Action]:

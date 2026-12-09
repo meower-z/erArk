@@ -10,7 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyInt, PyString, PyTuple};
 
 use crate::PyPersistentMap;
-use crate::engine_bridge::{KernelBindings, NativeCallbackRegistry};
+use crate::engine_bridge::{NativeCallbackRegistry, PyKernelEngine};
 
 const CLOCK_TIMERS_KEY: &str = "clock_timers.table";
 const CLAMP_TIME_ELAPSE_NATIVE_ID: &str = "clock_timers.clamp_time_elapse";
@@ -195,7 +195,7 @@ pub(crate) fn clock_timers_clamp(
 
 fn run_native_clock_timers_clamp<'py>(
     py: Python<'py>,
-    bindings: &KernelBindings,
+    engine: &PyKernelEngine,
     args: &Bound<'py, PyTuple>,
 ) -> PyResult<Option<PyObject>> {
     if args.len() != 2 {
@@ -214,12 +214,7 @@ fn run_native_clock_timers_clamp<'py>(
     };
 
     // Match core.state(): if read_view is set, mark_untracked() before reading boundary.
-    let ctx = bindings.context(py);
-    let read_view = ctx.getattr("read_view")?;
-    if !read_view.is_none() {
-        read_view.call_method0("mark_untracked")?;
-    }
-    let boundary = ctx.getattr("boundary")?;
+    let boundary = engine.read_boundary(py)?;
     let data = boundary.getattr("data")?;
     let Ok(pm) = data.downcast::<PyPersistentMap>() else {
         return Ok(None);

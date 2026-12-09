@@ -401,6 +401,11 @@ def set_map_graph(
     )
     _cached_table = table
     _cached_topology = topology
+    if _rust is not None:
+        if isinstance(table._backend, _rust.WalkingRoutingTable):
+            _rust.walking_movement_set_active_table(table._backend, False)
+        else:
+            _rust.walking_movement_set_active_table(None, True)
     return table
 
 
@@ -414,6 +419,8 @@ def clear_map_graph() -> None:
     global _cached_table, _cached_topology
     _cached_table = None
     _cached_topology = None
+    if _rust is not None:
+        _rust.walking_movement_set_active_table(None, False)
 
 
 def plugin_info() -> dict[str, Any]:

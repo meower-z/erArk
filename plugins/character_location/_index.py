@@ -59,7 +59,7 @@ def read_occupants(state: Any, location_id: str) -> tuple[str, ...]:
         if callable(index_fn)
         else core.index_value(state, INDEX_KEY)
     )
-    if isinstance(by_loc, Mapping):
+    if kernel_state.is_persistent_map(by_loc) or isinstance(by_loc, Mapping):
         bucket = by_loc.get(location_id)
         if isinstance(bucket, tuple):
             return cast(tuple[str, ...], bucket)

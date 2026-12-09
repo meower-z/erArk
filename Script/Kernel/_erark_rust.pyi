@@ -376,6 +376,18 @@ class KernelEngine:
     """Rust 托管内核步进引擎，支持 Native/Host 混合钩子派发、效果应用、封口校验与四阶段步进循环。"""
 
     def __init__(self, bindings: dict[str, Any]) -> None: ...
+    def bind_native_body(
+        self,
+        name: str,
+        body_fn: Callable[..., Any],
+        native_id: str | None = None,
+    ) -> bool: ...
+    def bind_native_trigger(
+        self,
+        event_name: str,
+        trigger_fn: Callable[..., Any],
+        native_id: str | None = None,
+    ) -> bool: ...
     def add_input(
         self,
         module: str,
@@ -403,6 +415,7 @@ class KernelEngine:
     def unseal(self, name: str, owner: str) -> None: ...
     def validate_seals(self, plugins: Iterable[str]) -> None: ...
     def activate_plugins(self, plugins: Iterable[str]) -> None: ...
+    def has_active_hooks(self, name: str) -> bool: ...
     def send(self, name: str, args: tuple[Any, ...]) -> Any: ...
     def resolve(self, name: str, args: tuple[Any, ...]) -> Any: ...
     def apply_round(
@@ -426,6 +439,18 @@ class KernelEngine:
     def reset_stats(self) -> None: ...
     @staticmethod
     def supported_native_ids() -> dict[str, tuple[str, ...]]: ...
+
+class NativeEffectBatch:
+    """Rust 原生不可变效果批次，在内核热路径内零拷贝传递并仅在 Python 观察时惰性物化。"""
+
+    @property
+    def has_notices(self) -> bool: ...
+    def __len__(self) -> int: ...
+    def __bool__(self) -> bool: ...
+    def __iter__(self) -> Iterator[Any]: ...
+    def __getitem__(self, index: int | slice) -> Any: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
 
 class RustConditionFilter:
     """Rust 零先验选择性递归聚类条件筛选索引。"""
@@ -894,6 +919,7 @@ def interaction_target_holders_remove_many(
 def interaction_target_compute_hold_duration(
     clock: int, holder_end_times: Iterable[int]
 ) -> int: ...
+def interaction_target_clear_pending() -> None: ...
 
 class WalkingRoutingTable:
     """不可变全点对步行路由表（Rust 原生后端），支持 O(1) 下一跳与最短距离查询。"""
@@ -921,6 +947,26 @@ class WalkingRoutingTable:
 def walking_movement_plugin_info() -> dict[str, Any]:
     """返回 walking_movement Rust 插件常量与后端元数据。"""
 
+def walking_movement_set_active_table(
+    table: WalkingRoutingTable | None = None,
+    python_fallback: bool = False,
+) -> None: ...
+def walking_movement_clear_pending() -> None: ...
+def walking_movement_continuation_action_fast(
+    engine: KernelEngine,
+    game: Any,
+    who_obj: Any,
+    fallback_sentinel: Any,
+) -> Any: ...
+def walking_movement_make_walk_action_fast(
+    engine: KernelEngine,
+    game: Any,
+    who_obj: Any,
+    to_loc_obj: Any,
+    destination: Any = None,
+    duration: Any = None,
+    fallback_sentinel: Any = None,
+) -> Any: ...
 def apply_map_updates(
     current: Any,
     updates: Mapping[str, Any],

@@ -57,7 +57,7 @@ def rebuild_index(state: core.GameState) -> core.GameState:
     return core.with_index(state, INDEX_KEY, build_by_location(pairs))
 
 
-@core.export(RELOCATE_HOOK)
+@core.export(RELOCATE_HOOK, native_id="character_location.relocate")
 def relocate(
     state: core.GameState,
     who: str,
