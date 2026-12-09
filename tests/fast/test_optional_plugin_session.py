@@ -262,28 +262,28 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         write_opt(
             "keep_opt",
             opt_keep.module.__name__,
-            "[extensions.expr_symbols]\nk = 1\n",
+            "[extensions.expr]\nk = 1\n",
         )
         write_opt(
             "drop_opt",
             opt_drop.module.__name__,
-            "[extensions.expr_symbols]\nd = 1\n",
+            "[extensions.expr]\nd = 1\n",
         )
         write_opt(
             "boom_opt",
             opt_boom.module.__name__,
-            "[extensions.expr_symbols]\nb = 1\n",
+            "[extensions.expr]\nb = 1\n",
         )
         write_opt(
             "hunger",
             never_hunger,
-            "[extensions.expr_symbols]\nh = false\n",
+            "[extensions.expr]\nh = false\n",
             pkg="plugins._never_imported_session_hunger",
         )
         write_opt(
             "hunger_bridge",
             never_bridge,
-            "[extensions.expr_symbols]\nhb = false\n",
+            "[extensions.expr]\nhb = false\n",
             pkg="plugins._never_imported_session_bridge",
             deps='"hunger"',
             default_enabled=True,
@@ -298,7 +298,7 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
             lambda: observed.append(
                 tuple(
                     (e.plugin_id, e.enabled)
-                    for e in session.query_extensions("expr_symbols")
+                    for e in session.query_extensions("expr")
                 )
             )
         )
@@ -333,10 +333,7 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         self.assertTrue(session.is_active)
         self.assertEqual(session.active_plugin_ids, ("keep_opt",))
         self.assertEqual(
-            {
-                e.plugin_id: e.enabled
-                for e in session.query_extensions("expr_symbols")
-            },
+            {e.plugin_id: e.enabled for e in session.query_extensions("expr")},
             {
                 "keep_opt": True,
                 "drop_opt": False,

@@ -99,12 +99,12 @@ class PluginManifestExtensionsTest(FastTestCase):
             path = _write_manifest(
                 Path(tmp) / "hunger",
                 _py_header("hunger")
-                + "[extensions.expr_symbols]\n"
+                + "[extensions.expr]\n"
                 + "version = 1\nratio = 0.25\n"
                 + 'tags = ["need", "food"]\nupdated = 2026-12-08\n'
-                + "[extensions.expr_symbols.absent_values]\n"
+                + "[extensions.expr.absent_values]\n"
                 + "is_hungry = false\nhunger_level = 0\n"
-                + "[[extensions.expr_symbols.rules]]\n"
+                + "[[extensions.expr.rules]]\n"
                 + 'symbol = "is_hungry"\nkind = "bool"\n'
                 + '[extensions."demo.checker"]\nstrict = true\n'
                 + "[extensions.empty_target]\n",
@@ -113,7 +113,7 @@ class PluginManifestExtensionsTest(FastTestCase):
 
         self.assertIsInstance(manifest.extensions, FrozenMapping)
         self.assertIn(manifest, {manifest})
-        expr_sec = manifest.extension("expr_symbols")
+        expr_sec = manifest.extension("expr")
         self.assertIsNotNone(expr_sec)
         assert expr_sec is not None
         self.assertIsInstance(expr_sec, FrozenMapping)
@@ -145,11 +145,11 @@ class PluginManifestExtensionsTest(FastTestCase):
 
         inner_list = [1, 2]
         direct = _manifest_with_extensions(
-            "direct_demo", {"expr_symbols": {"nested": {"items": inner_list}}}
+            "direct_demo", {"expr": {"nested": {"items": inner_list}}}
         )
         inner_list.append(3)
         self.assertEqual(
-            direct.extension("expr_symbols"), {"nested": {"items": (1, 2)}}
+            direct.extension("expr"), {"nested": {"items": (1, 2)}}
         )
         self.assertEqual(hash(direct), hash(direct))
 
@@ -161,15 +161,15 @@ class PluginManifestExtensionsTest(FastTestCase):
         cases = (
             ("extensions_str", base + 'extensions = "oops"\n'),
             ("extensions_list", base + "extensions = [1, 2]\n"),
-            ("target_scalar", base + '[extensions]\nexpr_symbols = "nope"\n'),
-            ("target_int", base + "[extensions]\nexpr_symbols = 42\n"),
-            ("target_list", base + "[extensions]\nexpr_symbols = [1, 2]\n"),
-            ("target_aot", base + "[[extensions.expr_symbols]]\na = 1\n"),
-            ("upper_target", base + "[extensions.ExprSymbols]\na = 1\n"),
+            ("target_scalar", base + '[extensions]\nexpr = "nope"\n'),
+            ("target_int", base + "[extensions]\nexpr = 42\n"),
+            ("target_list", base + "[extensions]\nexpr = [1, 2]\n"),
+            ("target_aot", base + "[[extensions.expr]]\na = 1\n"),
+            ("upper_target", base + "[extensions.Expr]\na = 1\n"),
             ("empty_target_id", base + '[extensions.""]\na = 1\n'),
-            ("space_target_id", base + '[extensions." expr_symbols"]\na = 1\n'),
+            ("space_target_id", base + '[extensions." expr"]\na = 1\n'),
             ("double_dot_target", base + '[extensions."a..b"]\na = 1\n'),
-            ("hyphen_target", base + '[extensions."expr-symbols"]\na = 1\n'),
+            ("hyphen_target", base + '[extensions."expr-plugin"]\na = 1\n'),
         )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -193,9 +193,9 @@ class PluginManifestExtensionsTest(FastTestCase):
                 discover_plugins(dep_root)
 
         bad_programmatic: tuple[tuple[str, object], ...] = (
-            ("none_value", {"expr_symbols": {"x": None}}),
-            ("custom_object", {"expr_symbols": {"x": object()}}),
-            ("non_str_key", {"expr_symbols": {1: "v"}}),
+            ("none_value", {"expr": {"x": None}}),
+            ("custom_object", {"expr": {"x": object()}}),
+            ("non_str_key", {"expr": {1: "v"}}),
             ("bad_target", {"BadId": {"x": 1}}),
         )
         for name, raw_ext in bad_programmatic:
@@ -224,20 +224,20 @@ class PluginManifestExtensionsTest(FastTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_manifest(
-                root / "expr_symbols",
-                'id = "expr_symbols"\nversion = "0.1.0"\n'
-                'display_name = "表达式符号"\n[rust]\ncrate = "expr_symbols"\n',
+                root / "expr",
+                'id = "expr"\nversion = "0.1.0"\n'
+                'display_name = "表达式与符号"\n[rust]\ncrate = "expr"\n',
             )
             _write_manifest(
                 root / "core_stats",
                 _py_header("core_stats")
-                + "[extensions.expr_symbols.absent_values]\nstamina = 0\n",
+                + "[extensions.expr.absent_values]\nstamina = 0\n",
             )
             _write_opt(
                 root / "hunger",
                 "hunger",
                 never_hunger,
-                "[extensions.expr_symbols.absent_values]\n"
+                "[extensions.expr.absent_values]\n"
                 "is_hungry = false\nhunger_level = 0\n",
                 pkg="plugins._never_imported_hunger_ext",
             )
@@ -245,16 +245,16 @@ class PluginManifestExtensionsTest(FastTestCase):
                 root / "hunger_bridge",
                 "hunger_bridge",
                 never_bridge,
-                "[extensions.expr_symbols.absent_values]\nstarving = false\n",
+                "[extensions.expr.absent_values]\nstarving = false\n",
                 pkg="plugins._never_imported_bridge_ext",
-                deps='"hunger", "expr_symbols"',
+                deps='"hunger", "expr"',
                 default_enabled=True,
             )
             _write_opt(
                 root / "sleep",
                 "sleep",
                 never_sleep,
-                "[extensions.expr_symbols.absent_values]\nis_asleep = false\n"
+                "[extensions.expr.absent_values]\nis_asleep = false\n"
                 '[extensions."demo.other"]\npriority = 10\n',
                 pkg="plugins._never_imported_sleep_ext",
                 default_enabled=True,
@@ -267,7 +267,7 @@ class PluginManifestExtensionsTest(FastTestCase):
             )
             self.assertEqual(first, second)
 
-        default_entries = cat.query_extensions("expr_symbols")
+        default_entries = cat.query_extensions("expr")
         self.assertEqual(
             [(e.plugin_id, e.enabled) for e in default_entries],
             [
@@ -286,7 +286,7 @@ class PluginManifestExtensionsTest(FastTestCase):
             enabled={"hunger": True, "sleep": False}
         )
         toggled = query_manifest_extensions(
-            "expr_symbols", sel_enable_hunger, catalog=cat
+            "expr", sel_enable_hunger, catalog=cat
         )
         self.assertEqual(
             [(e.plugin_id, e.enabled) for e in toggled],
@@ -357,18 +357,18 @@ class PluginManifestExtensionsTest(FastTestCase):
             _write_manifest(
                 root / "bad_ext",
                 _py_header("bad_ext", "p.bad")
-                + '[extensions]\nexpr_symbols = "not_a_table"\n',
+                + '[extensions]\nexpr = "not_a_table"\n',
             )
             _write_manifest(
                 root / "good_ext",
                 _py_header("good_ext", "p.good")
-                + "[extensions.expr_symbols]\nflag = false\n",
+                + "[extensions.expr]\nflag = false\n",
             )
             reg = PluginRegistry()
             cat = ManifestCatalog()
             register_discovered_plugins(root, reg, catalog=cat, strict=False)
             self.assertEqual([m.id for m in cat.manifests()], ["good_ext"])
-            entries = cat.query_extensions("expr_symbols")
+            entries = cat.query_extensions("expr")
             self.assertEqual(
                 [(e.plugin_id, e.enabled) for e in entries],
                 [("good_ext", True)],
@@ -382,12 +382,11 @@ class PluginManifestExtensionsTest(FastTestCase):
         expected_ids = [m.id for m in discover_plugins()]
         self.assertEqual(ids, expected_ids)
         self.assertIn("character_location", ids)
-        self.assertIn("expr_symbols", ids)
+        self.assertIn("expr", ids)
         self.assertIn("character_availability_flag_registry", ids)
-        self.assertLess(ids.index("condition_filter"), ids.index("pure_expr"))
-        self.assertLess(ids.index("pure_expr"), ids.index("expr_symbols"))
+        self.assertLess(ids.index("condition_filter"), ids.index("expr"))
         self.assertLess(
-            ids.index("expr_symbols"),
+            ids.index("expr"),
             ids.index("character_availability_flag_registry"),
         )
         self.assertLess(
@@ -449,13 +448,9 @@ class PluginManifestExtensionsTest(FastTestCase):
         )
         for manifest in MANIFESTS.manifests():
             if manifest.id == "character_availability_flag_registry":
-                self.assertEqual(
-                    manifest.extension("expr_symbols"), expected_avail_ext
-                )
+                self.assertEqual(manifest.extension("expr"), expected_avail_ext)
             elif manifest.id == "character_location":
-                self.assertEqual(
-                    manifest.extension("expr_symbols"), expected_loc_ext
-                )
+                self.assertEqual(manifest.extension("expr"), expected_loc_ext)
             else:
                 self.assertEqual(manifest.extensions, EMPTY_EXTENSIONS)
             self.assertIn(manifest, {manifest})
@@ -471,7 +466,7 @@ class PluginManifestExtensionsTest(FastTestCase):
             os, "walk", side_effect=AssertionError("禁止触碰磁盘")
         ):
             self.assertEqual(
-                query_manifest_extensions("expr_symbols"),
+                query_manifest_extensions("expr"),
                 (
                     ManifestExtensionEntry(
                         plugin_id="character_location",

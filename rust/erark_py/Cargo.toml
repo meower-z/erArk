@@ -16,10 +16,9 @@ character_location = { path = "../../plugins/character_location" }
 clock_timers = { path = "../../plugins/clock_timers" }
 condition_filter = { path = "../../plugins/condition_filter" }
 erark_core = { path = "../erark_core" }
-expr_symbols = { path = "../../plugins/expr_symbols" }
+expr = { path = "../../plugins/expr" }
 graph = { path = "../../plugins/graph" }
 num-bigint = "0.4"
-pure_expr = { path = "../../plugins/pure_expr" }
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }
 sampling = { path = "../../plugins/sampling" }
 seasonal_calendar = { path = "../../plugins/seasonal_calendar" }

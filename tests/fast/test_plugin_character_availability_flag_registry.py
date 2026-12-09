@@ -43,13 +43,14 @@ from plugins.character_availability_flag_registry import (
     none_flags_expr,
 )
 from plugins.condition_filter import ConditionFilter
-from plugins.expr_symbols import (
+from plugins.expr import (
+    BoolExpr,
     CyclicSymbolError,
+    FormulaExpr,
     RoleResolver,
     SymbolRegistryBuilder,
 )
-from plugins.expr_symbols import _engine as es_engine
-from plugins.pure_expr import BoolExpr, FormulaExpr
+from plugins.expr import _engine as es_engine
 from tests.fast.base import FastTestCase
 
 _CHAR_FIELDS = (

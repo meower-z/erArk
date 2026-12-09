@@ -99,21 +99,21 @@ dependencies = [
  "clock_timers",
  "condition_filter",
  "erark_core",
- "expr_symbols",
+ "expr",
  "graph",
  "num-bigint",
- "pure_expr",
  "pyo3",
  "sampling",
  "seasonal_calendar",
 ]
 
 [[package]]
-name = "expr_symbols"
+name = "expr"
 version = "0.1.0"
 dependencies = [
  "num-bigint",
- "pure_expr",
+ "num-rational",
+ "num-traits",
 ]
 
 [[package]]
@@ -220,15 +220,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "pure_expr"
-version = "0.1.0"
-dependencies = [
- "num-bigint",
- "num-rational",
- "num-traits",
 ]
 
 [[package]]

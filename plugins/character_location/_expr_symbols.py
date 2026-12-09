@@ -1,8 +1,8 @@
 """
-角色所在地点插件的可选 expr_symbols 集成子模块（_expr_symbols）
-==============================================================
-仅在调用 bind_expr_symbols 时延迟导入 plugins.expr_symbols，
-使 character_location 在未启用 expr_symbols 时保持零运行时依赖。
+角色所在地点插件的可选 expr 集成子模块（_expr_symbols）
+======================================================
+仅在调用 bind_expr_symbols 时延迟导入 plugins.expr，
+使 character_location 在未启用 expr 时保持零运行时依赖。
 基于冻结后的 LocationCatalog 快照与显式状态在场查询，
 向 SymbolRegistryBuilder 暴露角色当前地点、区域、标签、人数、容量与满员查询符号，
 并支持按需绑定特定地点的全局静态折叠与动态在场查询符号。
@@ -22,12 +22,12 @@ from plugins.character_location._index import (
 )
 
 if TYPE_CHECKING:
-    from plugins.expr_symbols import SymbolRegistryBuilder
+    from plugins.expr import SymbolRegistryBuilder
 
 _PLUGIN_ID = "character_location"
 
 SYMBOL_PREFIX = "character_location."
-""" character_location 在 expr_symbols 中的统一符号命名空间前缀 """
+""" character_location 在 expr 中的统一符号命名空间前缀 """
 SYM_LOCATION = "character_location.location"
 """ 角色当前所在地点标识符号（scalar，character 作用域，缺省 None） """
 SYM_REGION = "character_location.region"
@@ -52,7 +52,7 @@ LOCATION_SYMBOL_NAMES: tuple[str, ...] = (
     SYM_REMAINING_CAPACITY,
     SYM_IS_FULL,
 )
-""" character_location 默认向 expr_symbols 注册的全部角色作用域符号名 """
+""" character_location 默认向 expr 注册的全部角色作用域符号名 """
 
 _PLAIN_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
@@ -205,8 +205,8 @@ def bind_expr_symbols(
     *,
     include_locations: bool | Iterable[str] = False,
 ) -> SymbolRegistryBuilder:
-    """将地点与静态目录查询符号绑定至 expr_symbols.SymbolRegistryBuilder（完全可选）。"""
-    from plugins.expr_symbols import SymbolRegistryBuilder as _Builder
+    """将地点与静态目录查询符号绑定至 expr.SymbolRegistryBuilder（完全可选）。"""
+    from plugins.expr import SymbolRegistryBuilder as _Builder
 
     if not isinstance(builder, _Builder):
         raise TypeError(

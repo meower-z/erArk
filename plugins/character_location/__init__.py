@@ -4,7 +4,7 @@
 维护活跃角色到地点标识的多对一空间映射（character_location.location），
 提供标准内核洋葱钩子点 relocate、O(1) 显式快照空间查询与不落盘反向在场索引，
 并内置零图拓扑依赖的静态地点目录子模块（LocationSpec / LocationCatalog）
-及完全可选的 expr_symbols 查询符号绑定。
+及完全可选的 expr 查询符号绑定。
 """
 
 from __future__ import annotations

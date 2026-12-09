@@ -27,7 +27,7 @@ from plugins.character_location._spec import (
 )
 
 if TYPE_CHECKING:
-    from plugins.expr_symbols import SymbolRegistryBuilder
+    from plugins.expr import SymbolRegistryBuilder
 
 
 class LocationCatalog:
@@ -381,7 +381,7 @@ class LocationCatalog:
         *,
         include_locations: bool | Iterable[str] = False,
     ) -> SymbolRegistryBuilder:
-        """可选绑定至 expr_symbols.SymbolRegistryBuilder，注册地点元数据与满员查询符号。"""
+        """可选绑定至 expr.SymbolRegistryBuilder，注册地点元数据与满员查询符号。"""
         from plugins.character_location._expr_symbols import (
             bind_expr_symbols as _bind,
         )

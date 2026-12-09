@@ -1,7 +1,7 @@
 """
-角色所在地点插件可选 expr_symbols 集成测试（test_plugin_character_location_expr_symbols）
-====================================================================================
-验证 plugins.character_location 在启用 expr_symbols 时的字符作用域/特定地点全局符号绑定、
+角色所在地点插件可选 expr 集成测试（test_plugin_character_location_expr_symbols）
+================================================================================
+验证 plugins.character_location 在启用 expr 时的字符作用域/特定地点全局符号绑定、
 双后端（Rust/Python）与三类状态载体（GameState/TrackedGameState/RustGameState）等价求值、
 启动期静态折叠、冻结快照隔离、消费侧回退缺省值与边界参数校验。
 """
@@ -33,9 +33,13 @@ from plugins.character_location import (
     bind_expr_symbols,
     location_symbol_name,
 )
-from plugins.expr_symbols import SymbolEngine, SymbolRegistryBuilder
-from plugins.expr_symbols import _engine as es_engine
-from plugins.pure_expr import BoolExpr, FormulaExpr
+from plugins.expr import (
+    BoolExpr,
+    FormulaExpr,
+    SymbolEngine,
+    SymbolRegistryBuilder,
+)
+from plugins.expr import _engine as es_engine
 from tests.fast.kernel_toys import KernelTestCase, game
 from tests.fast.test_plugin_character_location_catalog import (
     build_sample_catalog,
@@ -43,7 +47,7 @@ from tests.fast.test_plugin_character_location_catalog import (
 
 
 class CharacterLocationExprSymbolsTest(KernelTestCase):
-    """验证 character_location 可选 expr_symbols 集成在双后端与三类状态载体上的正确性。"""
+    """验证 character_location 可选 expr 集成在双后端与三类状态载体上的正确性。"""
 
     def test_expr_symbols_integration_across_backends_and_state_carriers(
         self,
@@ -210,7 +214,7 @@ class CharacterLocationExprSymbolsTest(KernelTestCase):
         """验证无目录绑定、清单驱动静态回退折叠、非ASCII地点编码与非法参数校验。"""
         manifest = MANIFESTS.get("character_location")
         assert manifest is not None
-        ext = manifest.extension("expr_symbols")
+        ext = manifest.extension("expr")
         assert ext is not None
         absent_vals = ext["absent_values"]
         assert isinstance(absent_vals, Mapping)

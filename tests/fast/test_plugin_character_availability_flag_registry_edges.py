@@ -57,15 +57,15 @@ from plugins.character_availability_flag_registry import (
     none_flags_expr,
     validate_flag_name,
 )
-from plugins.expr_symbols import (
+from plugins.expr import (
+    BoolExpr,
     DuplicateSymbolError,
     SymbolEngine,
     SymbolRegistryBuilder,
     UnknownRoleError,
     UnknownSymbolError,
 )
-from plugins.expr_symbols import _engine as es_engine
-from plugins.pure_expr import BoolExpr
+from plugins.expr import _engine as es_engine
 from tests.fast.base import FastTestCase
 
 
@@ -142,9 +142,9 @@ class CharacterAvailabilityFlagRegistryEdgeTest(FastTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_manifest(
-                root / "expr_symbols",
-                'id = "expr_symbols"\nversion = "0.1.0"\ndisplay_name = "ES"\n'
-                '[python]\npackage = "plugins.expr_symbols"\n',
+                root / "expr",
+                'id = "expr"\nversion = "0.1.0"\ndisplay_name = "ES"\n'
+                '[python]\npackage = "plugins.expr"\n',
             )
             _write_manifest(
                 root / "character_availability_flag_registry", opt_avail_toml
@@ -154,9 +154,9 @@ class CharacterAvailabilityFlagRegistryEdgeTest(FastTestCase):
                 'id = "sleep_contrib"\nversion = "0.1.0"\ndisplay_name = "Sleep"\n'
                 '[python]\npackage = "plugins._never_imported_sleep_contrib"\n'
                 f'[python.optional]\nmodules = ["{never_sleep_mod}"]\ndefault_enabled = false\n'
-                "[extensions.expr_symbols.absent_values]\n"
+                "[extensions.expr.absent_values]\n"
                 "sleep_deep = false\n"
-                "[extensions.expr_symbols.scopes]\n"
+                "[extensions.expr.scopes]\n"
                 'sleep_deep = "character"\n',
             )
             _write_manifest(
@@ -164,9 +164,9 @@ class CharacterAvailabilityFlagRegistryEdgeTest(FastTestCase):
                 'id = "hypno_custom"\nversion = "0.1.0"\ndisplay_name = "Hypno"\n'
                 '[python]\npackage = "plugins._never_imported_hypno_custom"\n'
                 f'[python.optional]\nmodules = ["{never_hypno_mod}"]\ndefault_enabled = false\n'
-                "[extensions.expr_symbols.absent_values]\n"
+                "[extensions.expr.absent_values]\n"
                 '"availability.hypnosis.trance" = false\n'
-                "[extensions.expr_symbols.scopes]\n"
+                "[extensions.expr.scopes]\n"
                 '"availability.hypnosis.trance" = "character"\n',
             )
             register_discovered_plugins(root, reg_opt, catalog=cat, strict=True)

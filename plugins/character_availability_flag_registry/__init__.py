@@ -1,7 +1,7 @@
 """
 角色可用性标记插件公开入口：
 提供 7 个 erArk 预设可用性标记、开放无冲突共登与逻辑 OR 贡献注册表、派生组合标记、
-pure_expr 表达式构造辅助以及基于 expr_symbols.SymbolEngine 的只读已编译查询门面。
+BoolExpr 表达式构造辅助以及基于 expr.SymbolEngine 的只读已编译查询门面。
 """
 
 from plugins.character_availability_flag_registry._compiled import (
