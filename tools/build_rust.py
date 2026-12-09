@@ -1,15 +1,18 @@
 """
-构建 Rust PyO3 原生扩展并将产物安装到 Script/Kernel/
-==================================================
-通过 cargo 编译根目录工作区中的 rust/erark_py（默认 release 模式，支持 --debug 与 --locked），
-未设置 CARGO_TARGET_DIR 时自动指向系统临时目录，避免在工作树内生成 target/。
+构建 Rust PyO3 原生扩展或本地开发启动器
+======================================
+通过 cargo 编译根目录工作区中的 rust/erark_py（默认安装到 Script/Kernel/）
+或 erark_launcher 的 erArk-dev 启动器（--dev-launcher，安装到仓库根目录），
+未设置 CARGO_TARGET_DIR 时自动指向用户缓存目录，避免在工作树内生成 target/。
 """
 
 import argparse
+import contextlib
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,6 +60,28 @@ def artifact_names(platform: str) -> tuple[str, str]:
     if platform == "darwin":
         return ("lib_erark_rust.dylib", "_erark_rust.abi3.so")
     return ("lib_erark_rust.so", "_erark_rust.abi3.so")
+
+
+def dev_launcher_filename(platform: str) -> str:
+    """根据目标平台返回本地开发启动器文件名。"""
+    return "erArk-dev.exe" if platform == "win32" else "erArk-dev"
+
+
+def resolve_cargo_executable(env: dict[str, str]) -> str:
+    """解析 cargo 可执行文件绝对路径，并将补充目录前置到 env PATH。"""
+    found = shutil.which("cargo", path=env.get("PATH", ""))
+    if found:
+        return found
+    cargo_home = env.get("CARGO_HOME", "").strip()
+    cargo_bin = (
+        Path(cargo_home).expanduser() if cargo_home else Path.home() / ".cargo"
+    ) / "bin"
+    found = shutil.which("cargo", path=str(cargo_bin))
+    if not found:
+        raise FileNotFoundError(f"cargo not found in PATH or {cargo_bin}")
+    prev = env.get("PATH", "")
+    env["PATH"] = f"{cargo_bin}{os.pathsep}{prev}" if prev else str(cargo_bin)
+    return found
 
 
 def build_extension(*, release: bool = True, locked: bool = False) -> Path:
@@ -118,16 +143,89 @@ def build_extension(*, release: bool = True, locked: bool = False) -> Path:
     return dst_path
 
 
+def build_dev_launcher(
+    *,
+    release: bool = True,
+    locked: bool = False,
+    output_dir: Path | None = None,
+    platform: str | None = None,
+) -> Path:
+    """编译 erArk-dev 本地开发启动器并原子安装到目标目录。"""
+    plat = sys.platform if platform is None else platform
+    target_dir = resolve_target_dir()
+    env = dict(os.environ)
+    env["CARGO_TARGET_DIR"] = str(target_dir)
+    cargo_exe = resolve_cargo_executable(env)
+    cmd = [
+        cargo_exe,
+        "build",
+        "--manifest-path",
+        str(MANIFEST),
+        "-p",
+        "erark_launcher",
+        "--bin",
+        "erArk-dev",
+    ]
+    if release:
+        cmd.append("--release")
+    if locked:
+        cmd.append("--locked")
+
+    with contextlib.ExitStack() as stack:
+        logo_png = ROOT / "image" / "logo.png"
+        if (
+            plat == "win32"
+            and not env.get("ERARK_LAUNCHER_ICON_ICO", "").strip()
+            and logo_png.is_file()
+        ):
+            try:
+                if str(ROOT) not in sys.path:
+                    sys.path.insert(0, str(ROOT))
+                from tools.package_release import generate_icon_ico
+
+                ico_dir = Path(
+                    stack.enter_context(
+                        tempfile.TemporaryDirectory(prefix="erark-dev-icon-")
+                    )
+                )
+                ico_path = generate_icon_ico(
+                    logo_png, ico_dir / "erArk-dev.ico"
+                )
+                env["ERARK_LAUNCHER_ICON_ICO"] = str(ico_path)
+            except ImportError:
+                print(
+                    "[build_rust] Pillow 未安装，跳过 Windows 启动器图标嵌入。",
+                    file=sys.stderr,
+                )
+        subprocess.run(cmd, cwd=ROOT, env=env, check=True)
+
+    profile = "release" if release else "debug"
+    bin_name = dev_launcher_filename(plat)
+    src_path = target_dir / profile / bin_name
+    if not src_path.is_file():
+        raise FileNotFoundError(
+            f"expected dev launcher artifact not found: {src_path}"
+        )
+
+    dest_dir = ROOT if output_dir is None else output_dir
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dst_path = dest_dir / bin_name
+    tmp_path = dest_dir / f".{bin_name}.tmp.{os.getpid()}"
+    try:
+        shutil.copy2(src_path, tmp_path)
+        if plat != "win32":
+            tmp_path.chmod(0o755)
+        os.replace(tmp_path, dst_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
+    return dst_path
+
+
 def main(argv: list[str] | None = None) -> int:
-    """
-    解析命令行参数并构建安装 erark_py 原生扩展。
-    Keyword arguments:
-    argv -- 可选命令行参数列表
-    Return arguments:
-    int -- 进程退出码
-    """
+    """解析命令行参数并构建安装原生扩展或本地开发启动器。"""
     parser = argparse.ArgumentParser(
-        description="Build and install erArk Rust PyO3 native extension."
+        description="Build and install erArk Rust extension or dev launcher."
     )
     parser.add_argument(
         "--debug",
@@ -139,7 +237,18 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Pass --locked to cargo build.",
     )
+    parser.add_argument(
+        "--dev-launcher",
+        action="store_true",
+        help="Build and install erArk-dev local developer launcher.",
+    )
     args = parser.parse_args(argv)
+    if args.dev_launcher:
+        installed = build_dev_launcher(
+            release=not args.debug, locked=args.locked
+        )
+        print(f"Installed dev launcher: {installed}")
+        return 0
     installed = build_extension(release=not args.debug, locked=args.locked)
     print(f"Installed Rust extension: {installed}")
     return 0

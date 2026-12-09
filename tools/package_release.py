@@ -41,7 +41,16 @@ FULL_DIRS: tuple[str, ...] = (
     "example",
 )
 EXCLUDED_TOP_LEVEL: frozenset[str] = frozenset(
-    ("image_inactive", ".git", "tests", "rust", "target", "save")
+    (
+        "image_inactive",
+        ".git",
+        "tests",
+        "rust",
+        "target",
+        "save",
+        "erArk-dev",
+        "erArk-dev.exe",
+    )
 )
 LITE_REMOVE_IMAGE_DIRS: tuple[str, ...] = ("场景", "断面图", "立绘")
 LITE_REMOVE_IMAGE_FILES: tuple[str, ...] = ("package.json",)

@@ -118,7 +118,7 @@ jobs:
           $env:PYO3_PYTHON = $env:PORTABLE_PYTHON
           cargo test --workspace --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --release --locked -p erark_launcher
+          cargo build --release --locked -p erark_launcher --bin erArk
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $env:PORTABLE_PYTHON tools/build_rust.py --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,3 +1,5 @@
+pub mod dev;
+
 use std::env;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};

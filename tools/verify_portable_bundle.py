@@ -155,7 +155,7 @@ def _install_probe(plugin_dir: Path, pid: str, pkg: str, body: str) -> None:
 
 
 def verify_layout(bundle_dir: Path, *, platform: str | None = None) -> Path:
-    """校验发布包目录布局完整且不包含 image_inactive。"""
+    """校验发布包目录布局完整且不包含禁用顶层路径。"""
     plat = sys.platform if platform is None else platform
     root = bundle_dir.resolve()
     launcher = root / ("erArk.exe" if plat == "win32" else "erArk")
@@ -172,8 +172,9 @@ def verify_layout(bundle_dir: Path, *, platform: str | None = None) -> Path:
     for path in (root / "runtime" / "python", root / "data"):
         if not path.is_dir():
             raise FileNotFoundError(f"missing required bundle dir: {path}")
-    if (root / "image_inactive").exists():
-        raise RuntimeError(f"forbidden image_inactive found in {root}")
+    for forbidden in ("image_inactive", "erArk-dev", "erArk-dev.exe"):
+        if (root / forbidden).exists():
+            raise RuntimeError(f"forbidden {forbidden} found in {root}")
     return launcher
 
 

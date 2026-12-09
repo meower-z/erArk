@@ -21,7 +21,7 @@ from Script.Modules.plugins import manifest
 from Script.Modules.plugins.catalog import register_discovered_plugins
 from Script.Modules.plugins.registry import PluginRegistry, PluginSelection
 from tests.fast.base import FastTestCase
-from tools import package_release
+from tools import package_release, verify_portable_bundle
 
 
 def _write_file(path: Path, content: str | bytes = "x") -> Path:
@@ -106,6 +106,8 @@ def _make_synthetic_repo(root: Path, platform: str) -> Path:
     _write_file(root / "rust" / "lib.rs", "")
     _write_file(root / "target" / "release" / "bin", b"no")
     _write_file(root / "save" / "0", b"save")
+    _write_file(root / "erArk-dev", b"ELF-dev")
+    _write_file(root / "erArk-dev.exe", b"MZ-dev")
     return root
 
 
@@ -205,8 +207,14 @@ class PortableReleaseTest(FastTestCase):
                 "data/plugins.json",
                 "mod/mod_config.json",
                 "image/原图/source.psd",
+                "erArk-dev",
+                "erArk-dev.exe",
             ):
                 self.assertNotIn(forbidden, full_files)
+
+            for dev_bin in ("erArk-dev", "erArk-dev.exe"):
+                self.assertNotIn(dev_bin, lite_files)
+                self.assertNotIn(dev_bin, images_files)
 
             self.assertIn("image/场景/宿舍_白天.png", lite_files)
             self.assertIn("image/logo.png", lite_files)
@@ -267,6 +275,42 @@ class PortableReleaseTest(FastTestCase):
             package_release.stage_full_bundle(unix_spec, sym_stage)
             self.assertFalse(sym_stage.is_symlink())
             self.assertTrue((sym_stage / "erArk").is_file())
+
+    def test_verify_layout_rejects_dev_launcher_binaries(self) -> None:
+        """发布包布局校验应拒绝包含 erArk-dev 或 erArk-dev.exe 的目录"""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            repo = _make_synthetic_repo(base / "repo", "win32")
+            runtime = _make_runtime(base / "runtime", "win32")
+            launcher = _write_file(base / "bin" / "erArk.exe", b"MZ-launcher")
+            spec = package_release.BundleSpec(
+                repo_root=repo,
+                launcher_bin=launcher,
+                runtime_root=runtime,
+                output_dir=base / "dist",
+                platform="win32",
+                game_version="2026.9.28",
+                image_version="2026.7.31",
+            )
+            full_dir = package_release.stage_full_bundle(
+                spec, base / "stage" / "erArk"
+            )
+            self.assertEqual(
+                verify_portable_bundle.verify_layout(
+                    full_dir, platform="win32"
+                ),
+                full_dir.resolve() / "erArk.exe",
+            )
+
+            for dev_bin in ("erArk-dev", "erArk-dev.exe"):
+                planted = _write_file(full_dir / dev_bin, b"dev")
+                try:
+                    with self.assertRaisesRegex(RuntimeError, dev_bin):
+                        verify_portable_bundle.verify_layout(
+                            full_dir, platform="win32"
+                        )
+                finally:
+                    planted.unlink()
 
     def test_drop_in_external_python_plugin_discovery_and_lifecycle(
         self,
