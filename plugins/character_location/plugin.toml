@@ -9,7 +9,7 @@ crate = "character_location"
 [python]
 package = "plugins.character_location"
 
-[extensions.expr_symbols.absent_values]
+[extensions.expr.absent_values]
 "character_location.location" = { null = true }
 "character_location.region" = { null = true }
 "character_location.tags" = []
@@ -18,7 +18,7 @@ package = "plugins.character_location"
 "character_location.remaining_capacity" = { null = true }
 "character_location.is_full" = false
 
-[extensions.expr_symbols.scopes]
+[extensions.expr.scopes]
 "character_location.location" = "character"
 "character_location.region" = "character"
 "character_location.tags" = "character"

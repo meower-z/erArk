@@ -3,7 +3,7 @@
 ====================================================================
 覆盖 LocationSpec/LocationMeta 不可变校验与哈希、LocationCatalog 登记/原子批量/冻结/快照、
 O(1) 正向与区域/标签反向索引、显式快照配对容量与区域纯函数查询，
-以及零图拓扑/零 working_buffer/零 expr_symbols 强依赖契约。
+以及零图拓扑/零 working_buffer/零 expr 强依赖契约。
 """
 
 from __future__ import annotations
@@ -366,8 +366,8 @@ class CharacterLocationCatalogTest(KernelTestCase):
                 )
                 self.assertEqual(cat.headcount_in_region(s1, "central"), 0)
 
-    def test_zero_graph_working_buffer_and_expr_symbols_coupling(self) -> None:
-        """验证插件零 graph/walking_movement/working_buffer 依赖及独立导入零 expr_symbols 耦合。"""
+    def test_zero_graph_working_buffer_and_expr_coupling(self) -> None:
+        """验证插件零 graph/walking_movement/working_buffer 依赖及独立导入零 expr 耦合。"""
         plugin_dir = Path(character_location.__file__).resolve().parent
         banned = ("graph", "walking_movement", "working_buffer")
         for py_file in sorted(plugin_dir.glob("*.py")):
@@ -386,7 +386,7 @@ class CharacterLocationCatalogTest(KernelTestCase):
             "import sys, plugins.character_location as cl; "
             "c = cl.LocationCatalog.from_specs([cl.LocationSpec('r1', 'z1', "
             "frozenset(('dorm',)), 1)]); assert c.has_tag('r1', 'dorm'); "
-            "assert 'plugins.expr_symbols' not in sys.modules"
+            "assert 'plugins.expr' not in sys.modules"
         )
         proc = subprocess.run(
             [sys.executable, "-c", snippet],
