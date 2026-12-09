@@ -177,13 +177,13 @@ class MedicalStateTest(FastTestCase):
                     p.need_resources,
                     p.complication_trace,
                 )
-        self.assertIs(stored(medical.CLINIC), before)
+        self.assertTrue(kernel_state.same_map(stored(medical.CLINIC), before))
         with medical.editing() as m:
             patient = m.today[1]
             patient.need_resources[7] += 1.0
         after = stored(medical.CLINIC)
-        self.assertIsNot(after, before)
-        self.assertIs(after["2"], before["2"])
+        self.assertFalse(kernel_state.same_map(after, before))
+        self.assertTrue(kernel_state.same_map(after["2"], before["2"]))
         self.assertEqual(medical.state().today[1].need_resources[7], 3.5)
 
     def test_block_exits(self) -> None:
@@ -208,7 +208,7 @@ class MedicalStateTest(FastTestCase):
         game = core.with_value(core.state(), None, medical.WARD, {"1": inner})
         stored = game.data[medical.WARD]
         assert kernel_state.is_persistent_map(stored)
-        self.assertIs(stored["1"], inner)
+        self.assertTrue(kernel_state.same_map(stored["1"], inner))
 
     def test_old_island_moves_into_state(self) -> None:
         """旧存档的罗德岛对象带着医疗部属性与旧病人计数。值写进 GameState，这些属性从对象上删掉"""

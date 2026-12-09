@@ -10,7 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 
 use crate::engine_bridge::{KernelBindings, NativeCallbackRegistry, NativeMaintainerArgs};
-use crate::{PyPersistentMap, extract_str_key, intern_persistent_map, value_to_py};
+use crate::{PyPersistentMap, extract_str_key, value_to_py, wrap_persistent_map};
 
 const REBUILD_ON_RESET_NATIVE_ID: &str = "character_location.rebuild_on_reset";
 const MAINTAIN_BY_LOCATION_NATIVE_ID: &str = "character_location.maintain_by_location";
@@ -76,7 +76,7 @@ fn rebuild_character_location_index_py<'py>(
         .borrow()
         .inner
         .insert(LOC_INDEX_KEY, Value::Map(built));
-    let py_index = intern_persistent_map(py, new_index)?;
+    let py_index = wrap_persistent_map(py, new_index)?;
     let next_state = bindings.new_game_state(
         py,
         state.getattr("clock")?,
@@ -131,7 +131,7 @@ fn run_native_character_location_maintainer<'py>(
                 return Ok(Some(args.after.clone().unbind()));
             }
             let new_index = idx_map.insert(LOC_INDEX_KEY, Value::Map(updated_by_loc));
-            let py_index = intern_persistent_map(py, new_index)?;
+            let py_index = wrap_persistent_map(py, new_index)?;
             let next_state = bindings.new_game_state(
                 py,
                 args.after.getattr("clock")?,
@@ -185,7 +185,7 @@ pub(crate) fn character_location_build_index(
         entries.push((who, loc));
     }
     let built = build_by_location_from_pairs(entries);
-    intern_persistent_map(py, built)
+    wrap_persistent_map(py, built)
 }
 
 #[pyfunction]

@@ -11,8 +11,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyInt, PyString, PyTuple};
 
 use crate::{
-    PyPersistentMap, extract_str_key, intern_persistent_map, parse_map_updates, py_to_value,
-    value_to_py,
+    PyPersistentMap, extract_str_key, parse_map_updates, py_to_value, value_to_py,
+    wrap_persistent_map,
 };
 
 pub(crate) fn state_err_to_py(err: StateError) -> PyErr {
@@ -322,7 +322,7 @@ impl PyRustCharacter {
 
     #[getter]
     fn data(&self, py: Python<'_>) -> PyResult<PyObject> {
-        intern_persistent_map(py, self.inner.data.clone())
+        wrap_persistent_map(py, self.inner.data.clone())
     }
 
     fn __richcmp__(
@@ -413,12 +413,12 @@ impl PyRustGameState {
 
     #[getter]
     fn data(&self, py: Python<'_>) -> PyResult<PyObject> {
-        intern_persistent_map(py, self.inner.data.clone())
+        wrap_persistent_map(py, self.inner.data.clone())
     }
 
     #[getter]
     fn index(&self, py: Python<'_>) -> PyResult<PyObject> {
-        intern_persistent_map(py, self.inner.index.clone())
+        wrap_persistent_map(py, self.inner.index.clone())
     }
 
     #[getter]

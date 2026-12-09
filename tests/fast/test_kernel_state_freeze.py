@@ -98,7 +98,7 @@ class KernelStateFreezeTest(KernelTestCase):
         stored_ext = core.value(after_ext, "0", "nested")
         assert kernel_state.is_persistent_map(stored_ext)
         self.assertEqual(stored_ext["fresh"], (5, 6))
-        self.assertIs(stored_ext["b"], stored["b"])
+        self.assertTrue(kernel_state.same_map(stored_ext["b"], stored["b"]))
 
     def test_map_batch_updates_and_gc_releases_verified_entries(self) -> None:
         """MapBatch 校验增改键值、支持 pop 与无改原样返回，临时表回收后弱引用表自动释放"""

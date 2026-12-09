@@ -9,7 +9,7 @@ use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 
-use crate::{PyPersistentMap, intern_persistent_map, mapping_type, py_to_value, value_to_py};
+use crate::{PyPersistentMap, mapping_type, py_to_value, value_to_py, wrap_persistent_map};
 
 fn extract_str_vec(obj: &Bound<'_, PyAny>, reject_bare_str: bool) -> PyResult<Vec<String>> {
     if reject_bare_str && obj.is_instance_of::<PyString>() {
@@ -101,7 +101,7 @@ pub(crate) fn cas_update_archived_field(
         }));
     }
     let new_val = py_to_value(py, new)?;
-    intern_persistent_map(py, map.insert(Arc::<str>::from(key), new_val))
+    wrap_persistent_map(py, map.insert(Arc::<str>::from(key), new_val))
 }
 
 #[pyfunction]

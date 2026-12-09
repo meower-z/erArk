@@ -17,6 +17,7 @@ from Script.Config import game_config
 from Script.Core import game_type
 from Script.Design import attr_calculation, clothing, second_behavior
 from Script.Kernel import core
+from Script.Kernel.state import same_map
 from Script.Modules.domains import abilities, activity, dirty, dirty_codec
 from Script.Modules.domains import flags, h_state, status, wardrobe
 from Script.Modules.gameplay_resolution import cloth_see
@@ -69,7 +70,7 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
                 wardrobe.append(1, "cloth_wear_typo", 5, 501)
             with self.assertRaises(AttributeError):
                 wardrobe.remove(1, "cloth_wear_typo", 5, 501)
-            self.assertIs(working.get("1", wardrobe.KEY), before)
+            self.assertTrue(same_map(working.get("1", wardrobe.KEY), before))
 
     def test_dirty_fast_writers_preserve_canonical_payload(self) -> None:
         """dirty 快路径写入与旧档迁移均保持与 dirty_codec.encode 等价的稀疏持久化载荷（#854）。"""

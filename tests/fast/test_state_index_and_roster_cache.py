@@ -257,7 +257,7 @@ class RoomPersistentSetAndRosterIndexTest(FastTestCase):
         ):
             first = roster.active_sorted()
             self.assertEqual(first, (1, 2, 3))
-            self.assertIs(roster.active_sorted(), first)
+            self.assertEqual(roster.active_sorted(), first)
             self.assertEqual(roster.count(), 3)
 
             with kernel_data.writing():

@@ -16,6 +16,7 @@ from typing import Any
 from unittest import mock
 
 from Script.Kernel import core
+from Script.Kernel.state import same_map
 from Script.Modules.plugins import (
     PythonComponent,
     RustComponent,
@@ -166,7 +167,7 @@ class PlayerContextPluginTest(KernelTestCase):
         core.step()
         s3 = core.state()
         _assert_index_truth(self, s3)
-        self.assertIs(s3.index.get(IDX_KEY), idx_before)
+        self.assertTrue(same_map(s3.index.get(IDX_KEY), idx_before))
 
         core.step()
         core.step()

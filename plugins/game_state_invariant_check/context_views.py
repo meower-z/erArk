@@ -9,7 +9,7 @@ import datetime
 from typing import Any, cast
 
 from Script.Core import game_type
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import (
     activity,
     dirty_codec,
@@ -37,9 +37,9 @@ class DecodeCache:
         self, tag: str, raw: object, builder: Callable[[], T]
     ) -> T:
         """按 (tag, id(raw)) 查找缓存，对象标识一致时直接复用，否则构造并缓存。"""
-        key = (tag, id(raw))
+        key = (tag, kernel_state.map_identity(raw))
         hit = self._entries.get(key)
-        if hit is not None and hit[0] is raw:
+        if hit is not None and kernel_state.same_map(hit[0], raw):
             return cast(T, hit[1])
         built = builder()
         if len(self._entries) >= self._max_entries:

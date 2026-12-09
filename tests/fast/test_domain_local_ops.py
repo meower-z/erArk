@@ -247,14 +247,14 @@ class DomainLocalOpsTest(FastTestCase):
         after_stock = cast(
             Mapping[str, Mapping[str, object]], working.get(None, kitchen.KEY)
         )
-        self.assertIs(after_stock["2"], before["2"])
+        self.assertTrue(kernel_state.same_map(after_stock["2"], before["2"]))
 
         taken = kitchen.take("1", str(first.uid))
         self.assertEqual(taken.uid, first.uid)
         after_take = cast(
             Mapping[str, Mapping[str, object]], working.get(None, kitchen.KEY)
         )
-        self.assertIs(after_take["2"], before["2"])
+        self.assertTrue(kernel_state.same_map(after_take["2"], before["2"]))
         self.assertNotIn(str(first.uid), after_take["1"])
         self.assertIn(str(third.uid), after_take["1"])
 
@@ -264,7 +264,7 @@ class DomainLocalOpsTest(FastTestCase):
         )
         self.assertTrue(kernel_state.is_persistent_map(empty_shelf["1"]))
         self.assertEqual(empty_shelf["1"], Map())
-        self.assertIs(empty_shelf["2"], before["2"])
+        self.assertTrue(kernel_state.same_map(empty_shelf["2"], before["2"]))
 
     def test_economy_shelves_three_level_structural_sharing(self) -> None:
         """商店货架 take 仅更新目标商店与目标食谱两层，未改动商店与未改动食谱保持同一 Map 对象"""
@@ -294,8 +294,12 @@ class DomainLocalOpsTest(FastTestCase):
             Mapping[str, Mapping[str, Mapping[str, int]]],
             working.get(None, economy.SHELVES),
         )
-        self.assertIs(after[economy.STALL], before[economy.STALL])
-        self.assertIs(after["1"][recipe_b], before["1"][recipe_b])
+        self.assertTrue(
+            kernel_state.same_map(after[economy.STALL], before[economy.STALL])
+        )
+        self.assertTrue(
+            kernel_state.same_map(after["1"][recipe_b], before["1"][recipe_b])
+        )
         self.assertTrue(kernel_state.is_persistent_map(after["1"][recipe_a]))
         self.assertEqual(after["1"][recipe_a], Map())
 

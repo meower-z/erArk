@@ -13,7 +13,7 @@ decode 必须返回不可原地修改的视图对象。
 from collections.abc import Callable
 from typing import cast
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from plugins import working_buffer as working
 
 LIMIT = 4096
@@ -23,6 +23,16 @@ type Slot = tuple[str | None, str, Callable[[core.JSON], object]]
 """ 视图缓存的槽位键：(角色键或 None, 键名, 解码函数) """
 
 _views: dict[Slot, tuple[core.JSON, object]] = {}
+
+
+def _same_raw(a: object, b: object) -> bool:
+    if a is b or kernel_state.same_map(a, b):
+        return True
+    if type(a) is tuple and type(b) is tuple:
+        return len(a) == len(b) and all(
+            _same_raw(x, y) for x, y in zip(a, b, strict=True)
+        )
+    return type(a) is type(b) and a == b
 
 
 def view[V](
@@ -44,7 +54,7 @@ def view[V](
     raw = working.get(who, key, game)
     slot: Slot = (who, key, decode)
     hit = _views.pop(slot, None)
-    if hit is None or hit[0] is not raw:
+    if hit is None or not _same_raw(hit[0], raw):
         hit = (raw, decode(raw))
     _views[slot] = hit
     if len(_views) > LIMIT:

@@ -9,7 +9,7 @@ use interaction_target::{
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 
-use crate::{PyPersistentMap, extract_str_key, intern_persistent_map, value_to_py};
+use crate::{PyPersistentMap, extract_str_key, value_to_py, wrap_persistent_map};
 
 fn extract_optional_str(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Option<Arc<str>>> {
     if obj.is_none() {
@@ -56,7 +56,7 @@ pub(crate) fn interaction_target_build_targeted_by(
         entries.push((who, target));
     }
     let built = build_targeted_by_from_pairs(entries);
-    intern_persistent_map(py, built)
+    wrap_persistent_map(py, built)
 }
 
 #[pyfunction]
@@ -97,7 +97,7 @@ pub(crate) fn interaction_target_build_holding(
         entries.push((target, holders));
     }
     let built = build_holding_from_pairs(entries);
-    intern_persistent_map(py, built)
+    wrap_persistent_map(py, built)
 }
 
 #[pyfunction]

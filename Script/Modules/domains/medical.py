@@ -14,7 +14,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import medical_patient
 from plugins import working_buffer as working
 from Script.Modules.save_load import migrate_medical
@@ -222,7 +222,7 @@ def state() -> Medical:
     if _open:
         return _open[-1]
     sources = tuple(working.get(None, key) for key in (KEY, CLINIC, WARD))
-    if _view and all(map(lambda a, b: a is b, _view[0].sources(), sources)):
+    if _view and all(map(kernel_state.same_map, _view[0].sources(), sources)):
         return _view[0]
     _view[:] = [Medical()]
     return _view[0]

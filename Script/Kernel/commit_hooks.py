@@ -26,6 +26,7 @@ from Script.Kernel.state import (
     begin_data_only_scope,
     diff_map_keys,
     end_data_only_scope,
+    same_map,
 )
 
 _rust = load_native()
@@ -295,11 +296,11 @@ def build_delta(
             roster_set.update(set(before_chars) ^ set(after_chars))
             for who, after_c in after_chars.items():
                 before_c = before_chars.get(who)
-                if before_c is None or before_c.data is after_c.data:
+                if before_c is None or same_map(before_c.data, after_c.data):
                     continue
                 for key in diff_map_keys(before_c.data, after_c.data):
                     char_map.setdefault(key, set()).add(who)
-        if before.data is not after.data:
+        if not same_map(before.data, after.data):
             global_set.update(diff_map_keys(before.data, after.data))
     frozen_chars: Mapping[str, frozenset[str]] = MappingProxyType(
         {key: frozenset(whos) for key, whos in char_map.items()}

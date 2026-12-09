@@ -318,7 +318,7 @@ class SubtableScalingAndParityTest(KernelTestCase):
         for key in abilities.PICKLED.values():
             src = core.value(after, "1", key)
             dst = core.value(after, "0", key)
-            self.assertIs(dst, src)
+            self.assertTrue(kernel_state_mod.same_map(dst, src))
             self.assertIs(type(dst), kernel_state_mod.PersistentMap)
         with working.based_on(after) as buf:
             abilities.talent(0)[0] = 77

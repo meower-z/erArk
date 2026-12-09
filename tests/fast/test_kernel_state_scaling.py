@@ -393,7 +393,7 @@ class StepCommitScalingTest(KernelTestCase):
                 updated = core.with_value(state, None, "idx", outer.finish())
                 stored = core.value(updated, None, "idx")
                 assert kernel_state.is_persistent_map(stored)
-                assert stored["1"] is base_map["1"]
+                assert kernel_state.same_map(stored["1"], base_map["1"])
             return time.process_time() - t0
 
         cpu_s = statistics.median(
