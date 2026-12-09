@@ -55,13 +55,28 @@ class DevLauncherBuildAndIgnoreTest(unittest.TestCase):
                 built.write_bytes(b"ELF-DEV-BIN")
                 return subprocess.CompletedProcess(cmd, 0)
 
-            clean_env = {"PATH": "/usr/bin"}
+            cargo_bin = base / "cargo-home" / "bin"
+            fake_cargo = str(cargo_bin / "cargo")
+            clean_env = {
+                "PATH": "/usr/bin",
+                "HOME": str(base),
+                "USERPROFILE": str(base),
+                "CARGO_HOME": str(base / "cargo-home"),
+            }
+
+            def fake_which(name: str, path: str | None = None) -> str | None:
+                if name == "cargo" and path == str(cargo_bin):
+                    return fake_cargo
+                return None
+
             with (
                 mock.patch.dict(os.environ, clean_env, clear=True),
                 mock.patch.object(
                     build_rust, "resolve_target_dir", return_value=target_dir
                 ),
-                mock.patch.object(build_rust.shutil, "which", return_value=""),
+                mock.patch.object(
+                    build_rust.shutil, "which", side_effect=fake_which
+                ),
                 mock.patch.object(
                     build_rust.subprocess, "run", side_effect=fake_run
                 ),
@@ -81,7 +96,7 @@ class DevLauncherBuildAndIgnoreTest(unittest.TestCase):
             self.assertEqual(
                 recorded["cmd"],
                 [
-                    "cargo",
+                    fake_cargo,
                     "build",
                     "--manifest-path",
                     str(build_rust.MANIFEST),
@@ -100,7 +115,22 @@ class DevLauncherBuildAndIgnoreTest(unittest.TestCase):
             self.assertEqual(env_map["CARGO_TARGET_DIR"], str(target_dir))
             self.assertNotIn("PYO3_PYTHON", env_map)
             self.assertNotIn("ERARK_LAUNCHER_ICON_ICO", env_map)
-            self.assertIn(str(Path.home() / ".cargo" / "bin"), env_map["PATH"])
+            self.assertTrue(
+                env_map["PATH"].startswith(f"{cargo_bin}{os.pathsep}")
+            )
+
+    def test_resolve_cargo_executable_missing_raises(self) -> None:
+        """PATH 与 CARGO_HOME 均无 cargo 时抛出清晰的 FileNotFoundError。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "PATH": "",
+                "CARGO_HOME": str(Path(tmp) / "missing-cargo"),
+            }
+            with mock.patch.object(
+                build_rust.shutil, "which", return_value=None
+            ):
+                with self.assertRaises(FileNotFoundError):
+                    build_rust.resolve_cargo_executable(env)
 
     def test_build_dev_launcher_windows_icon_wiring(self) -> None:
         """Windows 未预设图标环境变量时应自动生成临时 .ico 并透传给 cargo。"""
@@ -133,10 +163,18 @@ class DevLauncherBuildAndIgnoreTest(unittest.TestCase):
                 built.write_bytes(b"MZ-DEV-BIN")
                 return subprocess.CompletedProcess(cmd, 0)
 
+            base_env = {
+                "PATH": "/usr/bin",
+                "HOME": str(base),
+                "USERPROFILE": str(base),
+            }
             with (
-                mock.patch.dict(os.environ, {"PATH": "/usr/bin"}, clear=True),
+                mock.patch.dict(os.environ, base_env, clear=True),
                 mock.patch.object(
                     build_rust, "resolve_target_dir", return_value=target_dir
+                ),
+                mock.patch.object(
+                    build_rust.shutil, "which", return_value="/usr/bin/cargo"
                 ),
                 mock.patch(
                     "tools.package_release.generate_icon_ico",
@@ -179,10 +217,18 @@ class DevLauncherBuildAndIgnoreTest(unittest.TestCase):
                 built.write_bytes(b"MZ-NO-ICON")
                 return subprocess.CompletedProcess(cmd, 0)
 
+            base_env = {
+                "PATH": "/usr/bin",
+                "HOME": str(base),
+                "USERPROFILE": str(base),
+            }
             with (
-                mock.patch.dict(os.environ, {"PATH": "/usr/bin"}, clear=True),
+                mock.patch.dict(os.environ, base_env, clear=True),
                 mock.patch.object(
                     build_rust, "resolve_target_dir", return_value=target_dir
+                ),
+                mock.patch.object(
+                    build_rust.shutil, "which", return_value="/usr/bin/cargo"
                 ),
                 mock.patch(
                     "tools.package_release.generate_icon_ico",
@@ -223,14 +269,23 @@ class DevLauncherBuildAndIgnoreTest(unittest.TestCase):
                 built.write_bytes(b"MZ-PRESET")
                 return subprocess.CompletedProcess(cmd, 0)
 
+            preset_env = {
+                "PATH": "/usr/bin",
+                "HOME": str(base),
+                "USERPROFILE": str(base),
+                "ERARK_LAUNCHER_ICON_ICO": preset,
+            }
             with (
                 mock.patch.dict(
                     os.environ,
-                    {"PATH": "/usr/bin", "ERARK_LAUNCHER_ICON_ICO": preset},
+                    preset_env,
                     clear=True,
                 ),
                 mock.patch.object(
                     build_rust, "resolve_target_dir", return_value=target_dir
+                ),
+                mock.patch.object(
+                    build_rust.shutil, "which", return_value="/usr/bin/cargo"
                 ),
                 mock.patch(
                     "tools.package_release.generate_icon_ico"

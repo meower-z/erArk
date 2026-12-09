@@ -150,18 +150,58 @@ fn find_repo_root_in_ancestors(start: &Path) -> Option<PathBuf> {
     None
 }
 
+fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{unc}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
+fn absolutize_without_deref(path: &Path, base_dir: Option<&Path>) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    match base_dir {
+        Some(base) if !base.as_os_str().is_empty() => base.join(path),
+        _ => path.to_path_buf(),
+    }
+}
+
+fn join_components(root: &Path, parts: &[&str]) -> PathBuf {
+    let mut path = root.to_path_buf();
+    for part in parts {
+        path.push(part);
+    }
+    path
+}
+
 pub fn resolve_repo_root(
     exe_path: Option<&Path>,
     cwd: Option<&Path>,
 ) -> Result<PathBuf, DevLaunchError> {
     if let Some(exe) = exe_path {
-        let exe_parent = exe.parent();
+        let abs_exe = absolutize_without_deref(exe, cwd);
+        let exe_parent = abs_exe.parent();
         if let Some(parent) = exe_parent {
             if let Some(root) = find_repo_root_in_ancestors(parent) {
                 return Ok(root);
             }
         }
-        if let Ok(canonical) = fs::canonicalize(exe) {
+        if let Ok(canonical) = fs::canonicalize(&abs_exe) {
+            let canonical = strip_windows_verbatim_prefix(canonical);
             if let Some(canon_parent) = canonical.parent() {
                 if exe_parent != Some(canon_parent) {
                     if let Some(root) = find_repo_root_in_ancestors(canon_parent) {
@@ -220,24 +260,32 @@ fn is_path_candidate_usable(path: &Path, is_windows: bool) -> bool {
 fn find_in_path_env(
     name: &OsStr,
     path_env: Option<&OsStr>,
+    cwd: Option<&Path>,
     is_windows: bool,
 ) -> Option<PathBuf> {
     let path_var = path_env?;
-    let mut names = vec![name.to_os_string()];
+    let mut names = Vec::with_capacity(2);
     if is_windows {
         let lower = name.to_string_lossy().to_ascii_lowercase();
-        if !lower.ends_with(".exe") {
+        if !lower.ends_with(".exe")
+            && !lower.ends_with(".cmd")
+            && !lower.ends_with(".bat")
+            && !lower.ends_with(".com")
+        {
             let mut with_exe = name.to_os_string();
             with_exe.push(".exe");
             names.push(with_exe);
         }
     }
+    names.push(name.to_os_string());
 
-    for dir in env::split_paths(path_var) {
-        if dir.as_os_str().is_empty() {
-            continue;
-        }
-        for candidate_name in &names {
+    let dirs: Vec<PathBuf> = env::split_paths(path_var)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| absolutize_without_deref(&dir, cwd))
+        .collect();
+
+    for candidate_name in &names {
+        for dir in &dirs {
             let candidate = dir.join(candidate_name);
             if is_path_candidate_usable(&candidate, is_windows) {
                 return Some(candidate);
@@ -250,6 +298,7 @@ fn find_in_path_env(
 fn find_all_in_path_env(
     names: &[&str],
     path_env: Option<&OsStr>,
+    cwd: Option<&Path>,
     is_windows: bool,
 ) -> Vec<PathBuf> {
     let Some(path_var) = path_env else {
@@ -260,8 +309,9 @@ fn find_all_in_path_env(
         if dir.as_os_str().is_empty() {
             continue;
         }
+        let abs_dir = absolutize_without_deref(&dir, cwd);
         for name in names {
-            let candidate = dir.join(name);
+            let candidate = abs_dir.join(name);
             if is_path_candidate_usable(&candidate, is_windows) {
                 found.push(candidate);
             }
@@ -272,6 +322,7 @@ fn find_all_in_path_env(
 
 pub fn resolve_python_command(
     repo_root: &Path,
+    cwd: Option<&Path>,
     is_windows: bool,
     env_lookup: &dyn Fn(&str) -> Option<OsString>,
     probe: &dyn Fn(&PythonCommand) -> bool,
@@ -280,51 +331,60 @@ pub fn resolve_python_command(
 
     if let Some(configured) = non_empty_env(env_lookup, ENV_DEV_PYTHON) {
         if has_path_separator(&configured) {
-            let path = PathBuf::from(&configured);
-            if path.is_file() {
+            let path = absolutize_without_deref(Path::new(&configured), cwd);
+            if is_path_candidate_usable(&path, is_windows) {
                 return Ok(PythonCommand::new(path));
             }
-        } else if let Some(found) = find_in_path_env(&configured, path_env.as_deref(), is_windows) {
+        } else if let Some(found) =
+            find_in_path_env(&configured, path_env.as_deref(), cwd, is_windows)
+        {
             return Ok(PythonCommand::new(found));
         }
         return Err(DevLaunchError::ConfiguredPythonNotFound { configured });
     }
 
-    let local_venv_candidates: &[&str] = if is_windows {
-        &[".venv/Scripts/python.exe", "venv/Scripts/python.exe"]
+    let local_venv_candidates: &[&[&str]] = if is_windows {
+        &[
+            &[".venv", "Scripts", "python.exe"],
+            &["venv", "Scripts", "python.exe"],
+        ]
     } else {
         &[
-            ".venv/bin/python",
-            ".venv/bin/python3",
-            "venv/bin/python",
-            "venv/bin/python3",
+            &[".venv", "bin", "python"],
+            &[".venv", "bin", "python3"],
+            &["venv", "bin", "python"],
+            &["venv", "bin", "python3"],
         ]
     };
-    for rel in local_venv_candidates {
-        let candidate = repo_root.join(rel);
-        if candidate.is_file() {
+    for parts in local_venv_candidates {
+        let candidate = join_components(repo_root, parts);
+        if is_path_candidate_usable(&candidate, is_windows) {
             return Ok(PythonCommand::new(candidate));
         }
     }
 
     if let Some(venv_raw) = non_empty_env(env_lookup, "VIRTUAL_ENV") {
-        let venv_root = PathBuf::from(venv_raw);
-        let active_venv_candidates: &[&str] = if is_windows {
-            &["Scripts/python.exe"]
+        let venv_root = absolutize_without_deref(Path::new(&venv_raw), cwd);
+        let active_venv_candidates: &[&[&str]] = if is_windows {
+            &[&["Scripts", "python.exe"]]
         } else {
-            &["bin/python", "bin/python3"]
+            &[&["bin", "python"], &["bin", "python3"]]
         };
-        for rel in active_venv_candidates {
-            let candidate = venv_root.join(rel);
-            if candidate.is_file() {
+        for parts in active_venv_candidates {
+            let candidate = join_components(&venv_root, parts);
+            if is_path_candidate_usable(&candidate, is_windows) {
                 return Ok(PythonCommand::new(candidate));
             }
         }
     }
 
     if let Some(path_var) = path_env.as_deref() {
+        let dirs: Vec<PathBuf> = env::split_paths(path_var)
+            .filter(|d| !d.as_os_str().is_empty())
+            .map(|d| absolutize_without_deref(&d, cwd))
+            .collect();
         if is_windows {
-            let py_launchers = find_all_in_path_env(&["py.exe", "py"], Some(path_var), true);
+            let py_launchers = find_all_in_path_env(&["py.exe", "py"], Some(path_var), cwd, true);
             for flag in ["-3.12", "-3"] {
                 for py_bin in &py_launchers {
                     let cmd = PythonCommand::with_prefix_args(py_bin.clone(), [flag]);
@@ -334,9 +394,6 @@ pub fn resolve_python_command(
                 }
             }
 
-            let dirs: Vec<PathBuf> = env::split_paths(path_var)
-                .filter(|d| !d.as_os_str().is_empty())
-                .collect();
             for name in ["python3.12.exe", "python.exe", "python3.exe"] {
                 for dir in &dirs {
                     let candidate = dir.join(name);
@@ -349,9 +406,6 @@ pub fn resolve_python_command(
                 }
             }
         } else {
-            let dirs: Vec<PathBuf> = env::split_paths(path_var)
-                .filter(|d| !d.as_os_str().is_empty())
-                .collect();
             for name in ["python3.12", "python3", "python"] {
                 for dir in &dirs {
                     let candidate = dir.join(name);
@@ -389,7 +443,7 @@ pub fn build_dev_launch_plan(
     probe: &dyn Fn(&PythonCommand) -> bool,
 ) -> Result<DevLaunchPlan, DevLaunchError> {
     let repo_root = resolve_repo_root(exe_path, cwd)?;
-    let python = resolve_python_command(&repo_root, cfg!(windows), env_lookup, probe)?;
+    let python = resolve_python_command(&repo_root, cwd, cfg!(windows), env_lookup, probe)?;
     let script = repo_root.join("tools").join("run_local.py");
     Ok(DevLaunchPlan {
         repo_root,
@@ -558,12 +612,12 @@ mod tests {
 
         let env_path_only = env_lookup_from(vec![("PATH", joined_path.clone())]);
         let resolved =
-            resolve_python_command(&repo, false, &env_path_only, &accept_all).unwrap();
+            resolve_python_command(&repo, None, false, &env_path_only, &accept_all).unwrap();
         assert_eq!(resolved, PythonCommand::new(path_py312.clone()));
 
         let skip_py312 = |cmd: &PythonCommand| cmd.program != path_py312;
         let resolved =
-            resolve_python_command(&repo, false, &env_path_only, &skip_py312).unwrap();
+            resolve_python_command(&repo, None, false, &env_path_only, &skip_py312).unwrap();
         assert_eq!(resolved, PythonCommand::new(path_py3.clone()));
 
         let env_with_venv = env_lookup_from(vec![
@@ -571,19 +625,19 @@ mod tests {
             ("VIRTUAL_ENV", active_venv.clone().into_os_string()),
         ]);
         let resolved =
-            resolve_python_command(&repo, false, &env_with_venv, &accept_all).unwrap();
+            resolve_python_command(&repo, None, false, &env_with_venv, &accept_all).unwrap();
         assert_eq!(resolved, PythonCommand::new(active_py.clone()));
 
         let repo_venv_py = repo.join("venv").join("bin").join("python3");
         write_executable(&repo_venv_py, b"");
         let resolved =
-            resolve_python_command(&repo, false, &env_with_venv, &accept_all).unwrap();
+            resolve_python_command(&repo, None, false, &env_with_venv, &accept_all).unwrap();
         assert_eq!(resolved, PythonCommand::new(repo_venv_py.clone()));
 
         let repo_dotvenv_py = repo.join(".venv").join("bin").join("python");
         write_executable(&repo_dotvenv_py, b"");
         let resolved =
-            resolve_python_command(&repo, false, &env_with_venv, &accept_all).unwrap();
+            resolve_python_command(&repo, None, false, &env_with_venv, &accept_all).unwrap();
         assert_eq!(resolved, PythonCommand::new(repo_dotvenv_py.clone()));
 
         let custom_py = base.join("custom").join("python3.12");
@@ -594,7 +648,7 @@ mod tests {
             ("VIRTUAL_ENV", active_venv.clone().into_os_string()),
         ]);
         let resolved =
-            resolve_python_command(&repo, false, &env_override, &accept_all).unwrap();
+            resolve_python_command(&repo, None, false, &env_override, &accept_all).unwrap();
         assert_eq!(resolved, PythonCommand::new(custom_py));
 
         let env_missing_override = env_lookup_from(vec![
@@ -605,7 +659,8 @@ mod tests {
             ("PATH", joined_path),
         ]);
         let err =
-            resolve_python_command(&repo, false, &env_missing_override, &accept_all).unwrap_err();
+            resolve_python_command(&repo, None, false, &env_missing_override, &accept_all)
+                .unwrap_err();
         assert!(matches!(
             err,
             DevLaunchError::ConfiguredPythonNotFound { .. }
@@ -636,7 +691,7 @@ mod tests {
         let probe_312 = |cmd: &PythonCommand| {
             cmd.program == py_exe && cmd.prefix_args == vec![OsString::from("-3.12")]
         };
-        let resolved = resolve_python_command(&repo, true, &lookup, &probe_312).unwrap();
+        let resolved = resolve_python_command(&repo, None, true, &lookup, &probe_312).unwrap();
         assert_eq!(
             resolved,
             PythonCommand::with_prefix_args(py_exe.clone(), ["-3.12"])
@@ -645,18 +700,19 @@ mod tests {
         let probe_3_only = |cmd: &PythonCommand| {
             cmd.program == py_exe && cmd.prefix_args == vec![OsString::from("-3")]
         };
-        let resolved = resolve_python_command(&repo, true, &lookup, &probe_3_only).unwrap();
+        let resolved = resolve_python_command(&repo, None, true, &lookup, &probe_3_only).unwrap();
         assert_eq!(
             resolved,
             PythonCommand::with_prefix_args(py_exe.clone(), ["-3"])
         );
 
         let probe_skip_stub = |cmd: &PythonCommand| cmd.program == real_python;
-        let resolved = resolve_python_command(&repo, true, &lookup, &probe_skip_stub).unwrap();
+        let resolved =
+            resolve_python_command(&repo, None, true, &lookup, &probe_skip_stub).unwrap();
         assert_eq!(resolved, PythonCommand::new(real_python.clone()));
 
         let reject_all = |_: &PythonCommand| false;
-        let err = resolve_python_command(&repo, true, &lookup, &reject_all).unwrap_err();
+        let err = resolve_python_command(&repo, None, true, &lookup, &reject_all).unwrap_err();
         assert_eq!(err, DevLaunchError::PythonNotFound);
 
         let active_venv = base.join("win_venv");
@@ -666,12 +722,14 @@ mod tests {
             ("PATH", path_with_py),
             ("VIRTUAL_ENV", active_venv.into_os_string()),
         ]);
-        let resolved = resolve_python_command(&repo, true, &lookup_venv, &reject_all).unwrap();
+        let resolved =
+            resolve_python_command(&repo, None, true, &lookup_venv, &reject_all).unwrap();
         assert_eq!(resolved, PythonCommand::new(active_py));
 
         let repo_venv = repo.join(".venv").join("Scripts").join("python.exe");
         write_file(&repo_venv, b"");
-        let resolved = resolve_python_command(&repo, true, &lookup_venv, &reject_all).unwrap();
+        let resolved =
+            resolve_python_command(&repo, None, true, &lookup_venv, &reject_all).unwrap();
         assert_eq!(resolved, PythonCommand::new(repo_venv));
 
         let _ = fs::remove_dir_all(&base);
@@ -695,9 +753,86 @@ mod tests {
 
         let empty_env = env_lookup_from(Vec::new());
         let resolved =
-            resolve_python_command(&repo, false, &empty_env, &|_| false).unwrap();
+            resolve_python_command(&repo, None, false, &empty_env, &|_| false).unwrap();
         assert_eq!(resolved.program, venv_py);
         assert_ne!(resolved.program, real_py);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_python_absolutizes_relative_overrides_and_prefers_windows_exe_over_shim() {
+        let base = make_temp_dir("rel-and-shim");
+        let repo = base.join("repo");
+        let caller_cwd = base.join("caller");
+        create_mock_repo(&repo, false);
+
+        let rel_override_py = caller_cwd.join("rel_py").join("python3");
+        write_executable(&rel_override_py, b"");
+        let lookup_rel_override = env_lookup_from(vec![(
+            ENV_DEV_PYTHON,
+            OsString::from("rel_py/python3"),
+        )]);
+        let resolved = resolve_python_command(
+            &repo,
+            Some(&caller_cwd),
+            false,
+            &lookup_rel_override,
+            &|_| true,
+        )
+        .unwrap();
+        assert_eq!(resolved.program, rel_override_py);
+
+        let rel_venv_py = caller_cwd.join("myvenv").join("bin").join("python");
+        write_executable(&rel_venv_py, b"");
+        let lookup_rel_venv =
+            env_lookup_from(vec![("VIRTUAL_ENV", OsString::from("myvenv"))]);
+        let resolved = resolve_python_command(
+            &repo,
+            Some(&caller_cwd),
+            false,
+            &lookup_rel_venv,
+            &|_| true,
+        )
+        .unwrap();
+        assert_eq!(resolved.program, rel_venv_py);
+
+        let rel_path_py = caller_cwd.join("rel_bin").join("python3.12");
+        write_executable(&rel_path_py, b"");
+        let lookup_rel_path = env_lookup_from(vec![("PATH", OsString::from("rel_bin"))]);
+        let resolved = resolve_python_command(
+            &repo,
+            Some(&caller_cwd),
+            false,
+            &lookup_rel_path,
+            &|_| true,
+        )
+        .unwrap();
+        assert_eq!(resolved.program, rel_path_py);
+
+        let shim_dir = base.join("shims");
+        let real_win_dir = base.join("win_py");
+        let shim_file = shim_dir.join("python");
+        let exe_file = real_win_dir.join("python.exe");
+        write_file(&shim_file, b"#!/bin/sh\n");
+        write_file(&exe_file, b"MZ");
+        let win_path = env::join_paths([&shim_dir, &real_win_dir]).unwrap();
+        let lookup_win_bare = env_lookup_from(vec![
+            (ENV_DEV_PYTHON, OsString::from("python")),
+            ("PATH", win_path),
+        ]);
+        let resolved =
+            resolve_python_command(&repo, None, true, &lookup_win_bare, &|_| true).unwrap();
+        assert_eq!(resolved.program, exe_file);
+
+        assert_eq!(
+            strip_windows_verbatim_prefix(PathBuf::from(r"\\?\C:\erArk")),
+            PathBuf::from(r"C:\erArk")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share\erArk")),
+            PathBuf::from(r"\\server\share\erArk")
+        );
 
         let _ = fs::remove_dir_all(&base);
     }

@@ -101,6 +101,8 @@ fn main() {{
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let status = Command::new(rustc)
         .arg("--edition=2021")
+        .arg("--crate-name")
+        .arg("mock_python")
         .arg(&src_path)
         .arg("-o")
         .arg(exe_path)

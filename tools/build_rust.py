@@ -67,26 +67,21 @@ def dev_launcher_filename(platform: str) -> str:
     return "erArk-dev.exe" if platform == "win32" else "erArk-dev"
 
 
-def _cargo_env(
-    target_dir: Path, *, include_pyo3_python: bool
-) -> dict[str, str]:
-    """构造 Cargo 构建环境变量，补充 cargo 搜索路径并按需设置 PYO3_PYTHON。"""
-    env = dict(os.environ)
-    env["CARGO_TARGET_DIR"] = str(target_dir)
-    if not shutil.which("cargo", path=env.get("PATH", "")):
-        cargo_home = env.get("CARGO_HOME", "").strip()
-        cargo_bin = (
-            Path(cargo_home).expanduser()
-            if cargo_home
-            else Path.home() / ".cargo"
-        ) / "bin"
-        prev = env.get("PATH", "")
-        env["PATH"] = (
-            f"{prev}{os.pathsep}{cargo_bin}" if prev else str(cargo_bin)
-        )
-    if include_pyo3_python:
-        env.setdefault("PYO3_PYTHON", sys.executable)
-    return env
+def resolve_cargo_executable(env: dict[str, str]) -> str:
+    """解析 cargo 可执行文件绝对路径，并将补充目录前置到 env PATH。"""
+    found = shutil.which("cargo", path=env.get("PATH", ""))
+    if found:
+        return found
+    cargo_home = env.get("CARGO_HOME", "").strip()
+    cargo_bin = (
+        Path(cargo_home).expanduser() if cargo_home else Path.home() / ".cargo"
+    ) / "bin"
+    found = shutil.which("cargo", path=str(cargo_bin))
+    if not found:
+        raise FileNotFoundError(f"cargo not found in PATH or {cargo_bin}")
+    prev = env.get("PATH", "")
+    env["PATH"] = f"{cargo_bin}{os.pathsep}{prev}" if prev else str(cargo_bin)
+    return found
 
 
 def build_extension(*, release: bool = True, locked: bool = False) -> Path:
@@ -123,7 +118,9 @@ def build_extension(*, release: bool = True, locked: bool = False) -> Path:
             ]
         )
 
-    env = _cargo_env(target_dir, include_pyo3_python=True)
+    env = dict(os.environ)
+    env["CARGO_TARGET_DIR"] = str(target_dir)
+    env.setdefault("PYO3_PYTHON", sys.executable)
     subprocess.run(cmd, cwd=ROOT, env=env, check=True)
 
     profile = "release" if release else "debug"
@@ -156,8 +153,11 @@ def build_dev_launcher(
     """编译 erArk-dev 本地开发启动器并原子安装到目标目录。"""
     plat = sys.platform if platform is None else platform
     target_dir = resolve_target_dir()
+    env = dict(os.environ)
+    env["CARGO_TARGET_DIR"] = str(target_dir)
+    cargo_exe = resolve_cargo_executable(env)
     cmd = [
-        "cargo",
+        cargo_exe,
         "build",
         "--manifest-path",
         str(MANIFEST),
@@ -171,7 +171,6 @@ def build_dev_launcher(
     if locked:
         cmd.append("--locked")
 
-    env = _cargo_env(target_dir, include_pyo3_python=False)
     with contextlib.ExitStack() as stack:
         logo_png = ROOT / "image" / "logo.png"
         if (
