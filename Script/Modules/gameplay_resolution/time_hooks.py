@@ -204,8 +204,8 @@ def clock_settled(game: core.GameState) -> bool:
 @core.input_hook(core.clamp_time_elapse)
 def stop_at_boundary(start: int, end: int) -> tuple[int, int]:
     """
-    时钟最多走到下一个 0 点与最早到期的进行中外勤委托，保证 NewDay 在 0 点、
-    任何人选行动之前运行，且外勤委托在到期时刻准时结算
+    时钟最多走到下一个 0 点、最早到期的进行中外勤委托以及最早的已知 NPC 提前结束时刻
+    （学生上课退场、助理早安问候），保证 NewDay、外勤委托与上课退场准时触发
     Keyword arguments:
     start -- 流逝前的时钟
     end -- 流逝到的时钟（内核里最早的行动结束）
@@ -216,6 +216,12 @@ def stop_at_boundary(start: int, end: int) -> tuple[int, int]:
     due = commission.next_end_after(start)
     if due is not None and due < bound:
         bound = due
+    if bound > start + 1:
+        from Script.Design import handle_npc_ai
+
+        early = handle_npc_ai.next_early_end_after(core.state(), start, bound)
+        if early is not None and early < bound:
+            bound = early
     return (start, bound)
 
 
