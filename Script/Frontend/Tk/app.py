@@ -18,6 +18,7 @@ from Script.Frontend.Tk.window import Window
 from Script.Protocol import (
     AttentionProjection,
     Cancel,
+    FrontendBootstrap,
     FrontendInitConfig,
     SessionPort,
 )
@@ -41,19 +42,29 @@ class TkFrontend:
     _pump_id: str | None = None
     _pump_delay: int | None = None
     _active_until: float = 0.0
+    _bootstrap: FrontendBootstrap = FrontendBootstrap()
 
-    def __init__(self, port: SessionPort, auth_token: str) -> None:
+    def __init__(
+        self,
+        port: SessionPort,
+        auth_token: str,
+        bootstrap: FrontendBootstrap | None = None,
+    ) -> None:
         """
         创建主窗口、提示浮窗、渲染器与输入历史，设置图片字体缩放并附着到会话端口
 
         参数：
         port (SessionPort) -- 前端侧会话端口
         auth_token (str) -- 附着端口所用的鉴权令牌
+        bootstrap (FrontendBootstrap | None) -- 后端准备的前端启动引导数据
 
         返回值类型：None
         """
         normal = normal_config.config_normal
-        self.window = Window(normal)
+        self._bootstrap = (
+            FrontendBootstrap() if bootstrap is None else bootstrap
+        )
+        self.window = Window(normal, self._bootstrap)
         """当前前端持有的 Tk 主窗口实例。"""
         self.init_config: FrontendInitConfig = self.window.config
         """主窗口按实际屏幕分辨率算出的前端初始配置。"""
@@ -69,6 +80,7 @@ class TkFrontend:
         self.history = InputHistory()
         """前端输入框使用的本地输入历史管理器。"""
         image_cache.set_font_scaling(self.window.normal_font.measure("A") / 11)
+        image_cache.image_paths()
         self._port = port
         self._attachment = port.attach(auth_token)
         self._epoch = self._attachment.controller_epoch
@@ -92,6 +104,7 @@ class TkFrontend:
             self.window,
             normal_config.config_normal.font,
             self.init_config.font_size,
+            self._bootstrap.warmup_lines,
         )
         root = self.window.root
         root.bind("<ButtonPress-1>", self._left_click)

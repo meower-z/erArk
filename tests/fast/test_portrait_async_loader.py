@@ -177,12 +177,9 @@ with tempfile.TemporaryDirectory() as tmp:
     ren.close()
     check("close discards pending slots cleanly", ren._image_slots.pinned_count() == 0 and ren._image_slots.pending_count() == 0 and tb.configured == [])
 
-image_catalog = ModuleType("Script.Core.image_catalog")
-image_catalog.image_path_data = {}
-image_catalog.image_data_index_by_chara = {}
-sys.modules["Script.Core.image_catalog"] = image_catalog
 del sys.modules["Script.Frontend.Tk.image_cache"]
 from Script.Frontend.Tk import image_cache as real_cache
+check("importing image_cache does not load image_catalog", "Script.Core.image_catalog" not in sys.modules)
 d = real_cache.image_data
 d.clear()
 d.update({"k1": "v1"})
@@ -356,7 +353,7 @@ class AsyncImageLoaderTest(FastTestCase):
     def test_renderer_async_backfill_and_lazy_dict_in_subprocess(
         self,
     ) -> None:
-        """断言子进程中 `Renderer` 异步回填、二次获取回填、保活清理及 `_LazyImageDict` 映射行为的 10 项检查全部通过。"""
+        """断言子进程中 `Renderer` 异步回填、二次获取回填、保活清理及 `_LazyImageDict` 映射行为的 11 项检查全部通过。"""
         result = subprocess.run(
             [sys.executable, "-c", RENDERER_AND_PANEL_CHILD],
             cwd=ROOT,
@@ -373,4 +370,4 @@ class AsyncImageLoaderTest(FastTestCase):
             if line.startswith(("ok ", "BAD "))
         ]
         self.assertEqual([c for c in checks if c.startswith("BAD ")], [])
-        self.assertEqual(len(checks), 10, result.stdout)
+        self.assertEqual(len(checks), 11, result.stdout)

@@ -125,6 +125,7 @@ def main() -> None:
     ui_perf_patch.apply_flow_draw_patches()
 
     from Script.Core import constant, flow_handle, io_init, io_style
+    from Script.Core.frontend_bootstrap import build_frontend_bootstrap
     from Script.Config import normal_config
     from Script.Frontend.Tk import warmup
     from Script.Frontend.Tk.app import TkFrontend
@@ -278,7 +279,7 @@ def main() -> None:
 
     token = secrets.token_hex(16)
     port = ThreadedUiPort(token)
-    frontend = TkFrontend(port, token)
+    frontend = TkFrontend(port, token, build_frontend_bootstrap())
     io_init.configure(port)
     io_init.apply_frontend_config(frontend.init_config)
     session = BenchmarkSession(

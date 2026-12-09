@@ -67,9 +67,10 @@ def bar_dimensions(
 
 
 def _default_path_lookup(asset_id: str) -> str | None:
-    from Script.Core import image_catalog
+    from Script.Frontend.Tk import image_cache
 
-    return image_catalog.image_path_data.get(asset_id)
+    lookup = getattr(image_cache, "lookup_path", None)
+    return None if lookup is None else lookup(asset_id)
 
 
 def sample_asset_rgb(path: str | None, fallback: Rgb) -> Rgb:

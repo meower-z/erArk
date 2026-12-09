@@ -18,12 +18,11 @@ from tkinter import (
     font,
     ttk,
 )
-from typing import Literal
+from typing import Any, Literal, Protocol
+from unicodedata import east_asian_width
 
-from Script.Config import game_config
-from Script.Core import game_type, get_text, text_handle
 from Script.Frontend.Tk import fonts, screen
-from Script.Protocol import FrontendInitConfig
+from Script.Protocol import FrontendBootstrap, FrontendInitConfig, InputBoxStyle
 
 CURSOR_TEXT = "~$"
 """指令输入框左侧显示的命令提示符文本。"""
@@ -35,6 +34,22 @@ PANEL_START = "panel_start"
 """文本框内标记尾部活跃面板槽位起点的 Tk 文本标记名称。"""
 
 type ViewMode = Literal["follow", "browsing"]
+
+
+class WindowConfig(screen.ScreenConfig, Protocol):
+    """创建主窗口与输入控件所需的最小配置协议。"""
+
+    game_name: str
+    verson: str
+    textbox_width: int
+    textbox_hight: int
+    inputbox_width: int
+    font: str
+
+
+def _display_width(text: str) -> int:
+    """按东亚字符宽度计算文本显示列数。"""
+    return sum(2 if east_asian_width(c) in "FW" else 1 for c in text)
 
 
 def _enable_dpi_awareness() -> None:
@@ -50,15 +65,18 @@ def _enable_dpi_awareness() -> None:
             pass
 
 
-def _order_font(normal: game_type.NormalConfig, font_size: int) -> dict:
-    standard = game_config.config_font[0].__dict__
-    order = game_config.config_font[1].__dict__
-    style = {**standard, **order}
-    if not order.get("font"):
-        style["font"] = normal.font
-    if "font_size" not in order:
-        style["font_size"] = font_size - 2
-    return style
+def _resolve_input_style(
+    default_font: str, font_size: int, style: InputBoxStyle
+) -> dict[str, Any]:
+    """结合默认字体和钳制后的字号，解析指令输入框最终样式。"""
+    size = font_size - 2 if style.font_size is None else style.font_size
+    return {
+        "foreground": style.foreground,
+        "background": style.background,
+        "selectbackground": style.selectbackground,
+        "font": style.font or default_font,
+        "font_size": size,
+    }
 
 
 def _fixed_label(
@@ -83,16 +101,13 @@ def _fixed_label(
 class Window:
     """封装 Tk 根窗口、文本框、滚动条、指令输入框以及视口跟随与浏览状态的主窗口类。"""
 
-    def __init__(self, normal: game_type.NormalConfig) -> None:
-        """
-        仅在 Windows（`sys.platform == "win32"`）下启用 DPI 感知，创建并最大化 Tk 根窗口，加载本地字体、
-        计算初始配置与缩放并装配控件
-
-        参数：
-        normal (game_type.NormalConfig) -- 游戏基础配置对象
-
-        返回值类型：None
-        """
+    def __init__(
+        self, normal: WindowConfig, bootstrap: FrontendBootstrap | None = None
+    ) -> None:
+        """启用 Windows DPI 感知，创建并最大化 Tk 根窗口，加载字体并按引导数据装配控件。"""
+        self._bootstrap = (
+            FrontendBootstrap() if bootstrap is None else bootstrap
+        )
         _enable_dpi_awareness()
         self.root = Tk()
         fonts.load_local_fonts(self.root)
@@ -124,7 +139,9 @@ class Window:
             True, PhotoImage(file=fonts.resource_path("image/logo.png"))
         )
         self.textbox = self._textbox(frame, normal)
-        order_style = _order_font(normal, self.config.font_size)
+        order_style = _resolve_input_style(
+            normal.font, self.config.font_size, self._bootstrap.input_style
+        )
         self.order = StringVar()
         self.inputbox = self._inputbox(frame, normal, order_style)
         self.normal_font = font.Font(
@@ -139,9 +156,7 @@ class Window:
         self.root.bind("<Prior>", lambda event: self._page(-1))
         self.root.bind("<Next>", lambda event: self._page(1))
 
-    def _textbox(
-        self, frame: ttk.Frame, normal: game_type.NormalConfig
-    ) -> Text:
+    def _textbox(self, frame: ttk.Frame, normal: WindowConfig) -> Text:
         textbox = Text(
             frame,
             width=normal.textbox_width,
@@ -185,7 +200,7 @@ class Window:
         return textbox
 
     def _inputbox(
-        self, frame: ttk.Frame, normal: game_type.NormalConfig, style: dict
+        self, frame: ttk.Frame, normal: WindowConfig, style: dict
     ) -> Entry:
         holder = Text(
             frame,
@@ -197,7 +212,7 @@ class Window:
         holder.columnconfigure(1, weight=1)
         cursor = Text(
             holder,
-            width=text_handle.get_text_index(CURSOR_TEXT),
+            width=_display_width(CURSOR_TEXT),
             height=1,
             highlightbackground=style["background"],
             background=style["background"],
@@ -221,14 +236,14 @@ class Window:
             width=normal.inputbox_width,
         )
         inputbox.grid(column=1, row=0, sticky=(N, W, E, S))
-        self._badge_text = get_text._("↓最新")
+        self._badge_text = self._bootstrap.scroll_bottom_label
         self._badge_fg = style["foreground"]
         self._badge_bg = style["background"]
         self.badge = _fixed_label(
             holder, self._badge_text, entry_font, style, 2
         )
-        """位于输入行右侧、采用固定宽度并在浏览模式显示 get_text._("↓最新") 的回底标签。"""
-        self._cue_text = get_text._("▼继续")
+        """位于输入行右侧、采用固定宽度并在浏览模式显示回底提示文本的回底标签。"""
+        self._cue_text = self._bootstrap.continue_label
         self.cue = _fixed_label(holder, self._cue_text, entry_font, style, 3)
         """位于输入行最右侧、采用固定宽度显示翻页继续提示的标签控件。"""
         return inputbox
@@ -237,24 +252,11 @@ class Window:
         self.inputbox.focus_set()
 
     def on_close(self, handler: Callable[[], None]) -> None:
-        """
-        为窗口管理器关闭事件 `WM_DELETE_WINDOW` 绑定处理函数
-
-        参数：
-        handler (Callable[[], None]) -- 点击关闭按钮时调用的无参回调
-
-        返回值类型：None
-        """
+        """为窗口管理器关闭事件 `WM_DELETE_WINDOW` 绑定无参关闭回调。"""
         self.root.protocol("WM_DELETE_WINDOW", handler)
 
     def focus_input(self) -> None:
-        """
-        尝试将输入焦点切至指令输入框，异常时静默返回
-
-        参数：无
-
-        返回值类型：None
-        """
+        """尝试将输入焦点切至指令输入框，异常时静默返回。"""
         try:
             self.inputbox.focus_force()
         except Exception:

@@ -820,3 +820,13 @@ reads = "plugins/working_buffer/ 下全部 .py 文件的语法树，提取全部
 used_for = "测试：plugins/working_buffer 不导入任何 Script.Modules/Design/Settle/System/UI 业务层模块"
 when = "test"
 capture = "suite"
+
+[[reader]]
+id = "R104"
+file = "tests/static/test_frontend_boundary_guard.py"
+symbol = "frontend_violations"
+mechanism = "ast"
+reads = "Script/Frontend/Tk 下全部 .py 文件的导入语句（经 sources.import_tree）"
+used_for = "测试：Tk 前端仅导入标准库、Tk/PIL、协议层、前端自身及允许的纯辅助与临时开发模块"
+when = "test"
+capture = "suite"

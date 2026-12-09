@@ -39,12 +39,13 @@ class FontConfigFlagsReachTkTagsTest(SlowTestCase):
         remove_parent_guard()
         self.world = FullWorld.load()
         from Script.Core import io_init, io_style
+        from Script.Core.frontend_bootstrap import build_frontend_bootstrap
         from Script.Frontend.Tk.app import TkFrontend
         from Script.Protocol import RenderChunk, ThreadedUiPort
 
         port = ThreadedUiPort(TOKEN)
         try:
-            frontend = TkFrontend(port, TOKEN)
+            frontend = TkFrontend(port, TOKEN, build_frontend_bootstrap())
         except tkinter.TclError as error:
             self.skipTest(f"没有可用的显示，无法创建 Tk 窗口：{error}")
         epoch = port.attach(TOKEN).controller_epoch
