@@ -3,8 +3,9 @@ gameplay_resolution 时钟：两步 TimeElapse 连续演化、0 点 NewDay 与�
 ==============================================================================
 游戏只有一个时钟，就是内核的 clock（游戏日历上的分钟数，game_time.now() 读它）。
 随时间变化的数值直接由两步时间流逝结算：
-- ClampTimeElapse（stop_at_boundary）：把推进终点夹紧到下一个 0 点与最早到期的进行中委托，
-  保证 NewDay 在 0 点、任何人选行动之前运行，外勤委托准时结算。
+- ClampTimeElapse（stop_at_boundary）：无条件将单步时间推进夹紧至最多 5 分钟，同时夹紧到
+  下一个 0 点、最早到期的进行中委托与已知 NPC 提前结束时刻，保证休息/睡觉/淋浴等中途检查
+  至少每 5 分钟执行一次，且 NewDay、外勤委托与预约时刻准时触发。
 - TimeElapse（evolve_time）：clock 更新后，将每个在编存活角色从 ticked 连续演化到此刻，
   到点该提前结束的干员发 Interrupt，刷新外勤委托，让被吵醒的角色（needs.sleep_noise）
   同一步醒来（_wake_the_woken），更新 ticked，以 CommitDelta.cause == "time_elapse" 提交；
@@ -29,6 +30,8 @@ from Script.Modules.domains import (
     needs,
 )
 
+PERIODIC_STOP_MINUTES = 5
+""" 单步时间流逝的最大分钟数：无论场上是否安静，至少每 5 分钟止钟一次做连续演化与中途提前结束检查 """
 TICKED = "ticked"
 """ GameState 的全局键：上一次连续时间演化结算到的时钟（同 actions.TICKED） """
 SETTLED_DAY = "settled_day"
@@ -204,15 +207,18 @@ def clock_settled(game: core.GameState) -> bool:
 @core.input_hook(core.clamp_time_elapse)
 def stop_at_boundary(start: int, end: int) -> tuple[int, int]:
     """
-    时钟最多走到下一个 0 点、最早到期的进行中外勤委托以及最早的已知 NPC 提前结束时刻
-    （学生上课退场、助理早安问候），保证 NewDay、外勤委托与上课退场准时触发
+    时钟单步最多推进 PERIODIC_STOP_MINUTES（5 分钟），并夹紧到下一个 0 点、
+    最早到期的进行中外勤委托以及最早的已知 NPC 提前结束时刻（学生上课退场、助理早安问候），
+    保证中途提前结束检查至少每 5 分钟执行一次，且 NewDay、外勤委托与已知时刻准时触发
     Keyword arguments:
     start -- 流逝前的时钟
     end -- 流逝到的时钟（内核里最早的行动结束）
     Return arguments:
     tuple -- 交给内层的 (start, 终点)
     """
-    bound = min(end, game_time.next_midnight(start))
+    bound = min(
+        end, start + PERIODIC_STOP_MINUTES, game_time.next_midnight(start)
+    )
     due = commission.next_end_after(start)
     if due is not None and due < bound:
         bound = due
