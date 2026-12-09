@@ -298,14 +298,11 @@ class IpcBackendLifecycleRacesTest(FastTestCase):
         b2 = P.IpcBackendPort(TOKEN, session_id="leak-fin")
         self.addCleanup(b2.close)
         accepted2: list[socket.socket] = []
-        got_conn = threading.Event()
-        _hook_listener(
-            self, b2, lambda c: (accepted2.append(c), got_conn.set(), c)[2]
-        )
+        _hook_listener(self, b2, lambda c: (accepted2.append(c), c)[1])
         acc2 = _worker(self, lambda: b2.accept(timeout=2.0), b2.close)
         cli2 = socket.create_connection(b2.address, timeout=2.0)
         self.addCleanup(_ipc.shutdown_and_close, cli2)
-        self.assertTrue(got_conn.wait(timeout=1.0))
+        _wait(lambda: b2._handshaking_sock is not None, timeout=1.0)
         b2.finish("normal")
         _send(cli2, P.HelloEnvelope(TOKEN, _CFG))
 
