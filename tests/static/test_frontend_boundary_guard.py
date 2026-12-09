@@ -28,9 +28,9 @@ FRONTEND_ALLOWED_HELPER_PREFIXES = (
     "Script.Core.game_path_config",
     "Script.Core.image_path_index",
 )
-"""Tk 前端允许导入的纯标准库辅助模块前缀元组。"""
+"""Tk 前端允许直接导入的轻量配置、路径与图片索引模块前缀元组。"""
 FRONTEND_TEMP_DEV_PREFIXES = ("Script.Core.perf_hook",)
-"""Tk 前端临时允许导入的开发期性能埋点模块前缀，将在 PR 4 移除。"""
+"""Tk 前端临时允许导入的开发期性能埋点模块前缀，仅在单进程性能分析模式下使用。"""
 
 
 def absolute_module(node: ast.ImportFrom, package: str) -> str:

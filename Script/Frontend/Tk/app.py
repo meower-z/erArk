@@ -80,6 +80,7 @@ class TkFrontend:
         self.history = InputHistory()
         """前端输入框使用的本地输入历史管理器。"""
         image_cache.set_font_scaling(self.window.normal_font.measure("A") / 11)
+        image_cache.image_paths()
         self._port = port
         self._attachment = port.attach(auth_token)
         self._epoch = self._attachment.controller_epoch
