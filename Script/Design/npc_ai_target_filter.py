@@ -19,6 +19,7 @@ from Script.Modules.domains import (
     relations,
     scene_state,
 )
+from plugins import working_buffer as working
 from plugins.condition_filter import (
     AttrEq,
     Condition,
@@ -282,6 +283,13 @@ class TargetSnapshot:
     @property
     def not_woken_today(self) -> bool:
         """返回角色今日是否尚未起床（与 handle_have_not_wake_up 同口径）。"""
+        raw_info = working.get(str(self.character_id), action_info.KEY)
+        if isinstance(raw_info, Mapping):
+            wake_raw = raw_info.get("wake_time")
+            if type(wake_raw) is int:
+                _, base, _ = working.revision()
+                if wake_raw // 1440 == base.clock // 1440:
+                    return False
         now_time = game_time.now()
         wake_up_time = action_info.get(self.character_id, "wake_time")
         return (
@@ -292,6 +300,8 @@ class TargetSnapshot:
     @property
     def scene_has_other_non_hidden_h(self) -> bool:
         """返回同房间是否有除自己外正在非隐奸 H 的角色且房间人数大于 2。"""
+        if not state_views.has_any_h_npc():
+            return False
         room = state_views.room_of(self.character_id)
         if len(scene_state.occupants_view(room)) <= 2:
             return False

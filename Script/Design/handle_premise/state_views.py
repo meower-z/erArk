@@ -11,6 +11,7 @@ from collections.abc import Callable
 from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import attr_calculation, game_time
+from Script.Kernel import core
 from Script.Modules.domains import (
     abilities,
     activity,
@@ -22,8 +23,8 @@ from Script.Modules.domains import (
     scene_state,
     wardrobe,
 )
-from Script.Modules.gameplay_resolution import view_cache
-from plugins import working_buffer as working
+from Script.Modules.gameplay_resolution import time_hooks, view_cache
+from plugins import character_predicate_index, working_buffer as working
 from Script.Modules.gameplay_resolution.view_cache import (
     cached_query as _cached_query,
     clear_cache as clear_cache,
@@ -62,8 +63,38 @@ def _collect_witnesses(
     return tuple(found)
 
 
+def _sparse_global_members(
+    pred_name: str, watched_key: str
+) -> tuple[str, ...] | None:
+    """当 watched_key 与名册在当前缓冲区均未脏且索引已建时，以 O(1) 返回全局稀疏激活角色键元组。"""
+    _, base, revs = working.revision(watched_key, working.ROSTER_REVISION)
+    if type(base) is not core.GameState or revs[0] or revs[1]:
+        return None
+    return character_predicate_index.members(base, pred_name)
+
+
+def has_any_h_npc() -> bool:
+    """以 O(1) 判断全局是否存在任意处于 H 状态的非玩家干员。"""
+    active = _sparse_global_members(time_hooks.PRED_IS_H_NPC, flags.KEY)
+    if active is not None:
+        return bool(active)
+    return True
+
+
 def room_h_npcs(room: str) -> tuple[int, ...]:
     """返回房间内处于 H 状态的非玩家干员见证者（最多 2 人）。"""
+    active = _sparse_global_members(time_hooks.PRED_IS_H_NPC, flags.KEY)
+    if active is not None:
+        if not active:
+            return ()
+        found: list[int] = []
+        for who in active:
+            cid = int(who)
+            if scene_state.room_of(cid) == room:
+                found.append(cid)
+                if len(found) == 2:
+                    break
+        return tuple(found)
     return _cached_query(
         _DEPS_ROOM_FLAGS,
         ("room_h", room),
@@ -75,6 +106,21 @@ def room_h_npcs(room: str) -> tuple[int, ...]:
 
 def room_non_hidden_h_npcs(room: str) -> tuple[int, ...]:
     """返回房间内处于非隐奸 H 状态的非玩家干员见证者（最多 2 人）。"""
+    active = _sparse_global_members(time_hooks.PRED_IS_H_NPC, flags.KEY)
+    if active is not None:
+        if not active:
+            return ()
+        found: list[int] = []
+        for who in active:
+            cid = int(who)
+            if (
+                scene_state.room_of(cid) == room
+                and flags.get(cid, "hidden_sex_mode") == 0
+            ):
+                found.append(cid)
+                if len(found) == 2:
+                    break
+        return tuple(found)
     return _cached_query(
         _DEPS_ROOM_FLAGS,
         ("room_non_hidden_h", room),
@@ -90,17 +136,40 @@ def room_non_hidden_h_npcs(room: str) -> tuple[int, ...]:
 
 def room_conscious_awake_npcs(room: str) -> tuple[int, ...]:
     """返回房间内有意识且未睡眠的非玩家干员见证者（最多 3 人）。"""
-    sleep_id = constant.Behavior.SLEEP
-    return _cached_query(
-        _DEPS_ROOM_CONSCIOUS,
-        ("room_conscious_awake", room),
-        lambda: _collect_witnesses(
+
+    def compute() -> tuple[int, ...]:
+        unc = _sparse_global_members(time_hooks.PRED_UNCONSCIOUS_NPC, flags.KEY)
+        slp = _sparse_global_members(
+            time_hooks.PRED_SLEEPING_NPC, activity.BEHAVIOR
+        )
+        if unc is not None and slp is not None:
+            if not unc and not slp:
+                found: list[int] = []
+                for cid in scene_state.occupants_view(room):
+                    if cid != 0:
+                        found.append(cid)
+                        if len(found) == 3:
+                            break
+                return tuple(found)
+            excluded = {int(k) for k in unc} | {int(k) for k in slp}
+            found = []
+            for cid in scene_state.occupants_view(room):
+                if cid != 0 and cid not in excluded:
+                    found.append(cid)
+                    if len(found) == 3:
+                        break
+            return tuple(found)
+        sleep_id = constant.Behavior.SLEEP
+        return _collect_witnesses(
             room,
             3,
             lambda cid: cid != 0
             and not flags.get(cid, "unconscious_h")
             and activity.behavior(cid).behavior_id != sleep_id,
-        ),
+        )
+
+    return _cached_query(
+        _DEPS_ROOM_CONSCIOUS, ("room_conscious_awake", room), compute
     )
 
 
@@ -108,6 +177,17 @@ def room_unconscious_flags(room: str) -> tuple[bool, bool, bool]:
     """汇总房间内非玩家干员状态：(有人无意识, 有人清醒, 有人非隐奸且清醒)。"""
 
     def compute() -> tuple[bool, bool, bool]:
+        unc = _sparse_global_members(time_hooks.PRED_UNCONSCIOUS_NPC, flags.KEY)
+        if unc is not None and not unc:
+            has_conscious = has_visible = False
+            for cid in scene_state.occupants_view(room):
+                if cid == 0:
+                    continue
+                has_conscious = True
+                if flags.get(cid, "hidden_sex_mode") == 0:
+                    has_visible = True
+                    break
+            return (False, has_conscious, has_visible)
         has_unconscious = has_conscious = has_visible = False
         for cid in scene_state.occupants_view(room):
             if cid == 0:
@@ -129,6 +209,16 @@ def room_unconscious_flags(room: str) -> tuple[bool, bool, bool]:
 
 def room_has_sleeping_npc(room: str) -> bool:
     """判断房间内是否存在正在睡眠的非玩家干员。"""
+    slp = _sparse_global_members(
+        time_hooks.PRED_SLEEPING_NPC, activity.BEHAVIOR
+    )
+    if slp is not None:
+        if not slp:
+            return False
+        if len(slp) <= 8:
+            return any(scene_state.room_of(int(who)) == room for who in slp)
+        slp_ids = {int(who) for who in slp}
+        return any(cid in slp_ids for cid in scene_state.occupants_view(room))
     sleep_id = constant.Behavior.SLEEP
     return _cached_query(
         _DEPS_ROOM_BEHAVIOR,
@@ -142,6 +232,20 @@ def room_has_sleeping_npc(room: str) -> bool:
 
 def room_masturbating_npcs(room: str) -> tuple[int, ...]:
     """返回房间内正在自慰的非玩家干员见证者（最多 2 人）。"""
+    mast = _sparse_global_members(
+        time_hooks.PRED_MASTURBATING_NPC, activity.BEHAVIOR
+    )
+    if mast is not None:
+        if not mast:
+            return ()
+        found: list[int] = []
+        for who in mast:
+            cid = int(who)
+            if scene_state.room_of(cid) == room:
+                found.append(cid)
+                if len(found) == 2:
+                    break
+        return tuple(found)
     mast_id = constant.Behavior.MASTUREBATE
     return _cached_query(
         _DEPS_ROOM_BEHAVIOR,

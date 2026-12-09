@@ -283,6 +283,14 @@ PRED_ORPHAN_TARGET = "time_hooks.orphan_target"
 """ 稀疏谓词：当前交互对象不在角色身份表中的干员 """
 PRED_SPECIAL_TALENT_DUE = "time_hooks.special_talent_due"
 """ 稀疏谓词：满足任一项随时自动特殊素质结算条件的活跃角色 """
+PRED_IS_H_NPC = "time_hooks.is_h_npc"
+""" 稀疏谓词：当前处于 H 模式的非玩家干员 """
+PRED_UNCONSCIOUS_NPC = "time_hooks.unconscious_npc"
+""" 稀疏谓词：当前处于无意识状态的非玩家干员 """
+PRED_SLEEPING_NPC = "time_hooks.sleeping_npc"
+""" 稀疏谓词：当前正在睡眠的非玩家干员 """
+PRED_MASTURBATING_NPC = "time_hooks.masturbating_npc"
+""" 稀疏谓词：当前正在自慰的非玩家干员 """
 
 _TIME_HOOKS_PREDICATES: tuple[str, ...] = (
     PRED_SLOW_NEEDS_BEH,
@@ -293,6 +301,10 @@ _TIME_HOOKS_PREDICATES: tuple[str, ...] = (
     PRED_EARLY_END,
     PRED_ORPHAN_TARGET,
     PRED_SPECIAL_TALENT_DUE,
+    PRED_IS_H_NPC,
+    PRED_UNCONSCIOUS_NPC,
+    PRED_SLEEPING_NPC,
+    PRED_MASTURBATING_NPC,
 )
 """ time_hooks 自身注册的全部稀疏谓词名，用于校验当前快照代次是否齐全 """
 
@@ -559,6 +571,40 @@ def _pred_special_talent_due(
     return False
 
 
+def _pred_is_h_npc(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    ch_flags = ch.data.get(flags.KEY)
+    return isinstance(ch_flags, Mapping) and bool(ch_flags.get("is_h"))
+
+
+def _pred_unconscious_npc(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    ch_flags = ch.data.get(flags.KEY)
+    return isinstance(ch_flags, Mapping) and bool(ch_flags.get("unconscious_h"))
+
+
+def _pred_sleeping_npc(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    beh = ch.data.get(activity.BEHAVIOR)
+    return (
+        isinstance(beh, Mapping)
+        and beh.get("behavior_id") == constant.Behavior.SLEEP
+    )
+
+
+def _pred_masturbating_npc(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    beh = ch.data.get(activity.BEHAVIOR)
+    return (
+        isinstance(beh, Mapping)
+        and beh.get("behavior_id") == constant.Behavior.MASTUREBATE
+    )
+
+
 character_predicate_index.register_group(
     (
         character_predicate_index.PredicateSpec(
@@ -626,6 +672,34 @@ character_predicate_index.register_group(
                 needs.KEY,
                 pregnancy.KEY,
             ),
+            order_key=int,
+        ),
+        character_predicate_index.PredicateSpec(
+            name=PRED_IS_H_NPC,
+            predicate=_pred_is_h_npc,
+            char_keys=(flags.KEY,),
+            exclude_ids=("0",),
+            order_key=int,
+        ),
+        character_predicate_index.PredicateSpec(
+            name=PRED_UNCONSCIOUS_NPC,
+            predicate=_pred_unconscious_npc,
+            char_keys=(flags.KEY,),
+            exclude_ids=("0",),
+            order_key=int,
+        ),
+        character_predicate_index.PredicateSpec(
+            name=PRED_SLEEPING_NPC,
+            predicate=_pred_sleeping_npc,
+            char_keys=(activity.BEHAVIOR,),
+            exclude_ids=("0",),
+            order_key=int,
+        ),
+        character_predicate_index.PredicateSpec(
+            name=PRED_MASTURBATING_NPC,
+            predicate=_pred_masturbating_npc,
+            char_keys=(activity.BEHAVIOR,),
+            exclude_ids=("0",),
             order_key=int,
         ),
     )
