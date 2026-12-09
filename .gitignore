@@ -82,3 +82,7 @@ rust/target/
 Script/Kernel/_erark_rust*.so
 Script/Kernel/_erark_rust*.pyd
 Script/Kernel/_erark_rust*.dll
+/erArk
+/erArk.exe
+/erArk-dev
+/erArk-dev.exe
