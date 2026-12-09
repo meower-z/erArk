@@ -652,27 +652,27 @@ def get_character_fall_level(
     Return arguments:\n
     int -- 攻略等级
     """
-    from Script.Design import handle_premise
-
-    # 如果是玩家自己，则返回0
     if character_id == 0:
         return 0
-
-    # 如果是npc，则根据npc的陷落素质计算攻略等级
+    raw_tal = abilities.talent_snapshot(character_id)
+    if not raw_tal:
+        return 0
     now_level = 0
-    if handle_premise.handle_self_fall_1(character_id):
+    if raw_tal.get("201") or raw_tal.get("211"):
         now_level = 1
-    elif handle_premise.handle_self_fall_2(character_id):
+    elif raw_tal.get("202") or raw_tal.get("212"):
         now_level = 2
-    elif handle_premise.handle_self_fall_3(character_id):
+    elif raw_tal.get("203") or raw_tal.get("213"):
         now_level = 3
-    elif handle_premise.handle_self_fall_4(character_id):
+    elif raw_tal.get("204") or raw_tal.get("214"):
         now_level = 4
-
-    # 对隶属系输出为负数
-    if minus_flag and handle_premise.handle_self_fall_obey(character_id):
+    if minus_flag and (
+        raw_tal.get("211")
+        or raw_tal.get("212")
+        or raw_tal.get("213")
+        or raw_tal.get("214")
+    ):
         now_level = -now_level
-
     return now_level
 
 

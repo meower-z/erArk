@@ -854,13 +854,16 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
         _common_default.base_chara_state_common_settle, exact=True
     )
     now_char_ability = abilities.ability(character_id)
+    ch_flags = flags.of(character_id)
+    is_h = bool(ch_flags.get("is_h"))
+    hidden_sex_mode = int(ch_flags.get("hidden_sex_mode", 0))
+    exhib_mode = int(ch_flags.get("exhibitionism_sex_mode", 0))
+    imprisonment = int(ch_flags.get("imprisonment", 0))
     scene_chara_count = len(scene_state.room_occupants(character_id))
     others_count = scene_chara_count - 2
     other_chara_count_adjust = min(Fraction(others_count, 10), 2)
     if scene_chara_count > 2:
-        if handle_premise.handle_group_sex_mode_on(
-            character_id
-        ) and handle_premise.handle_self_is_h(character_id):
+        if is_h and modes.group_sex():
             base_chara_state_common_settle(
                 character_id,
                 add_time=true_add_time,
@@ -879,21 +882,18 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
                 extra_adjust=other_chara_count_adjust,
                 tenths_add=False,
             )
-        underwear_shame = handle_premise.handle_not_wear_bra_or_pan(
-            character_id
-        ) and handle_premise.handle_normal_2(character_id)
-        hidden_sex_shame = handle_premise.handle_hidden_sex_mode_ge_1(
-            character_id
+        wear_bra, wear_pan = wardrobe.wearing_underwear(character_id)
+        not_bra = not wear_bra
+        not_pan = not wear_pan
+        underwear_shame = (not_bra or not_pan) and bool(
+            handle_premise.handle_normal_2(character_id)
         )
+        hidden_sex_shame = hidden_sex_mode > 0
         if (
             underwear_shame or hidden_sex_shame
         ) and handle_premise.handle_scene_others_conscious(character_id):
             if underwear_shame:
-                extra = 0
-                if handle_premise.handle_not_wear_bra(character_id):
-                    extra += 1
-                if handle_premise.handle_not_wear_pan(character_id):
-                    extra += 2
+                extra = (1 if not_bra else 0) + (2 if not_pan else 0)
                 base_chara_state_common_settle(
                     character_id,
                     add_time=true_add_time,
@@ -904,7 +904,6 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
                     tenths_add=False,
                 )
             if hidden_sex_shame:
-                hidden_sex_mode = flags.get(character_id, "hidden_sex_mode")
                 extra_add = 4 - hidden_sex_mode + Fraction(others_count, 10)
                 base_chara_state_common_settle(
                     character_id,
@@ -924,8 +923,7 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
                     extra_adjust=extra_add,
                     tenths_add=False,
                 )
-    # 露出中增加羞耻和心理快感
-    if handle_premise.handle_exhibitionism_sex_mode_ge_1(character_id):
+    if exhib_mode > 0:
         base_chara_state_common_settle(
             character_id,
             add_time=true_add_time * 3,
@@ -944,10 +942,7 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
             extra_adjust=other_chara_count_adjust,
             tenths_add=False,
         )
-    # 女儿与自己H时增加欲情和心理快感
-    if handle_premise.handle_self_is_player_daughter(
-        character_id
-    ) and handle_premise.handle_self_is_h(character_id):
+    if is_h and handle_premise.handle_self_is_player_daughter(character_id):
         base_chara_state_common_settle(
             character_id,
             add_time=true_add_time * 5,
@@ -966,8 +961,7 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
             extra_adjust=5,
             tenths_add=False,
         )
-    # 灌肠苦痛增加
-    if handle_premise.handle_enema(character_id):
+    if dirty.get(character_id, "a_clean") in (1, 3):
         extra = dirty.enema_capacity(character_id)
         base_chara_state_common_settle(
             character_id,
@@ -978,9 +972,8 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
             extra_adjust=extra,
             tenths_add=False,
         )
-    # 捆绑时欲情、羞耻、苦痛
-    if handle_premise.handle_self_now_bondage(character_id):
-        bond_id = h_state.get(character_id, "bondage")
+    bond_id, in_bathroom = h_state.bondage_and_bathroom(character_id)
+    if bond_id > 0:
         data = game_config.config_bondage[bond_id]
         adjust = Fraction(data.level, 2)
         for sid in (12, 16, 17):
@@ -995,17 +988,21 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
                 extra_adjust=adjust,
                 tenths_add=False,
             )
-    # 破处下增加苦痛
     first_sex_adjust = 0
-    if character_id != 0 and handle_premise.handle_first_sex_in_today(
-        character_id
+    has_p6, has_p8, has_p9, has_p7 = first_record.part_sex_present(
+        character_id, 6, 8, 9, 7
+    )
+    if (
+        character_id != 0
+        and has_p6
+        and handle_premise.handle_first_sex_in_today(character_id)
     ):
         first_sex_adjust += 3
-    if handle_premise.handle_first_a_sex_in_today(character_id):
+    if has_p8 and handle_premise.handle_first_a_sex_in_today(character_id):
         first_sex_adjust += 3
-    if handle_premise.handle_first_u_sex_in_today(character_id):
+    if has_p9 and handle_premise.handle_first_u_sex_in_today(character_id):
         first_sex_adjust += 10
-    if handle_premise.handle_first_w_sex_in_today(character_id):
+    if has_p7 and handle_premise.handle_first_w_sex_in_today(character_id):
         first_sex_adjust += 5
     if first_sex_adjust > 0:
         base_chara_state_common_settle(
@@ -1017,8 +1014,7 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
             extra_adjust=first_sex_adjust,
             tenths_add=False,
         )
-    # 被监禁状态下持续增长屈服和恐怖
-    if handle_premise.handle_imprisonment_1(character_id):
+    if imprisonment == 1:
         base_chara_state_common_settle(
             character_id,
             add_time=true_add_time * 5,
@@ -1037,8 +1033,7 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
             extra_adjust=3,
             tenths_add=False,
         )
-    # 浴室中增加润滑
-    if handle_premise.handle_h_in_bathroom(character_id):
+    if in_bathroom:
         base_chara_state_common_settle(
             character_id,
             add_time=true_add_time * 10,

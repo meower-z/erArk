@@ -206,20 +206,42 @@ class _EventSnapshot:
         return self.arrived_move_target and "Ladies_Only" in self.scene_tags
 
 
+@dataclass(frozen=True, slots=True)
+class _EventSlot:
+    """按 (before_flag, is_player) 切分后的事件分桶筛选索引。"""
+
+    generic_other: ConditionFilter[_EventEntry] | None
+    generic_in_player_scene: ConditionFilter[_EventEntry] | None
+    by_self_adv: Mapping[int, ConditionFilter[_EventEntry]]
+    by_target_adv: Mapping[int, ConditionFilter[_EventEntry]]
+    by_any_adv: Mapping[int, ConditionFilter[_EventEntry]]
+    need_target_adv: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _BehaviorEventIndex:
+    """单个 behavior_id 的四象限事件分区索引：(before=False/True) × (is_player=False/True)。"""
+
+    slots: tuple[
+        _EventSlot | None,
+        _EventSlot | None,
+        _EventSlot | None,
+        _EventSlot | None,
+    ]
+
+
 _event_index: dict[
-    str, tuple[object, int, object, int, ConditionFilter[_EventEntry]]
+    str, tuple[object, int, object, int, _BehaviorEventIndex]
 ] = {}
-""" 事件预筛索引缓存：behavior_id -> (事件id列表引用, 长度, 配置表引用, 长度, ConditionFilter) """
+""" 事件预筛索引缓存：behavior_id -> (事件id列表引用, 长度, 配置表引用, 长度, 分区索引) """
 
 
 def _build_event_gates(
     event_config: game_type.Event,
 ) -> tuple[list[Condition], int, int]:
-    """为单条事件配置抽取全部保证必要的声明式门控及专属性分桶信息。"""
+    """为单条事件配置抽取分区后剩余的声明式门控及专属性分桶信息。"""
     gates: list[Condition] = []
     premise = event_config.premise
-    if event_config.type == 1:
-        gates.append(AttrEq("event_before_instrust_flag", False))
 
     adv_id = event_config.adv_id
     if adv_id in {"", "0", 0}:
@@ -227,28 +249,84 @@ def _build_event_gates(
     else:
         event_adv_id = int(adv_id)
         has_sys0, has_sys1 = "sys_0" in premise, "sys_1" in premise
-        if has_sys0 and has_sys1:
-            bucket = 5
-            gates.append(AttrEq("self_adv", event_adv_id))
-            gates.append(AttrEq("target_adv", event_adv_id))
-        elif has_sys0:
+        if has_sys0:
             bucket = 1
-            gates.append(AttrEq("target_adv", event_adv_id))
         elif has_sys1:
             bucket = 2
-            gates.append(AttrEq("self_adv", event_adv_id))
         else:
             bucket = 3
-            gates.append(AttrContains("participant_advs", event_adv_id))
 
     for prem in premise:
+        if prem in {"sys_0", "sys_1", "option_son"}:
+            continue
+        if bucket == 0 and prem == "place_0":
+            continue
         if (gate := _EVENT_PREMISE_GATES.get(prem)) is not None:
             gates.append(gate)
     return gates, bucket, event_adv_id
 
 
-def _get_event_index(behavior_id: str) -> ConditionFilter[_EventEntry]:
-    """获取指定行为的事件 ConditionFilter 预筛索引（惰性构建并缓存，底层配置变更时自动重建）。"""
+def _build_slot(
+    raw_entries: list[tuple[list[Condition], _EventEntry, bool]],
+) -> _EventSlot | None:
+    if not raw_entries:
+        return None
+    generic_other_items: list[tuple[list[Condition], _EventEntry]] = []
+    generic_pl_items: list[tuple[list[Condition], _EventEntry]] = []
+    self_adv_items: dict[int, list[tuple[list[Condition], _EventEntry]]] = {}
+    target_adv_items: dict[int, list[tuple[list[Condition], _EventEntry]]] = {}
+    any_adv_items: dict[int, list[tuple[list[Condition], _EventEntry]]] = {}
+    for gates, entry, req_in_pl in raw_entries:
+        b = entry.bucket
+        if b == 0:
+            if req_in_pl:
+                generic_pl_items.append((gates, entry))
+            else:
+                generic_other_items.append((gates, entry))
+        elif b == 1:
+            target_adv_items.setdefault(entry.event_adv_id, []).append(
+                (gates, entry)
+            )
+        elif b == 2:
+            self_adv_items.setdefault(entry.event_adv_id, []).append(
+                (gates, entry)
+            )
+        elif b == 3:
+            any_adv_items.setdefault(entry.event_adv_id, []).append(
+                (gates, entry)
+            )
+    by_self = {
+        adv: ConditionFilter.build(items)
+        for adv, items in self_adv_items.items()
+    }
+    by_target = {
+        adv: ConditionFilter.build(items)
+        for adv, items in target_adv_items.items()
+    }
+    by_any = {
+        adv: ConditionFilter.build(items)
+        for adv, items in any_adv_items.items()
+    }
+    return _EventSlot(
+        generic_other=(
+            ConditionFilter.build(generic_other_items)
+            if generic_other_items
+            else None
+        ),
+        generic_in_player_scene=(
+            ConditionFilter.build(generic_pl_items)
+            if generic_pl_items
+            else None
+        ),
+        by_self_adv=by_self,
+        by_target_adv=by_target,
+        by_any_adv=by_any,
+        need_target_adv=bool(by_target or by_any),
+    )
+
+
+def _get_event_index(behavior_id: str) -> _BehaviorEventIndex:
+    """获取指定行为的事件分区预筛索引（按前/后置、玩家/NPC 与 adv_id 哈希分桶）。"""
     event_ids = game_config.config_event_status_data.get(behavior_id, ())
     config_table = game_config.config_event
     cached = _event_index.get(behavior_id)
@@ -261,11 +339,22 @@ def _get_event_index(behavior_id: str) -> ConditionFilter[_EventEntry]:
     ):
         return cached[4]
 
-    items: list[tuple[list[Condition], _EventEntry]] = []
+    buckets: tuple[
+        list[tuple[list[Condition], _EventEntry, bool]],
+        list[tuple[list[Condition], _EventEntry, bool]],
+        list[tuple[list[Condition], _EventEntry, bool]],
+        list[tuple[list[Condition], _EventEntry, bool]],
+    ] = ([], [], [], [])
     for idx, event_id in enumerate(event_ids):
         event_config = config_table[event_id]
-        gates, bucket, event_adv_id = _build_event_gates(event_config)
         premise = event_config.premise
+        if "option_son" in premise:
+            continue
+        has_sys0 = "sys_0" in premise
+        has_sys1 = "sys_1" in premise
+        if has_sys0 and has_sys1:
+            continue
+        gates, bucket, event_adv_id = _build_event_gates(event_config)
         trig_mask = (
             (_TRIG_IN if "this_event_in_triggered_record" in premise else 0)
             | (
@@ -292,17 +381,36 @@ def _get_event_index(behavior_id: str) -> ConditionFilter[_EventEntry]:
             sorted_premises=tuple(sorted(premise)) if premise else (),
             trig_mask=trig_mask,
         )
-        items.append((gates, entry))
+        req_in_pl = bucket == 0 and "place_0" in premise
+        allow_before = event_config.type != 1
+        allow_player = not has_sys1
+        allow_npc = not has_sys0
+        item = (gates, entry, req_in_pl)
+        if allow_npc:
+            buckets[0].append(item)
+            if allow_before:
+                buckets[2].append(item)
+        if allow_player:
+            buckets[1].append(item)
+            if allow_before:
+                buckets[3].append(item)
 
-    cond_filter = ConditionFilter.build(items)
+    idx_obj = _BehaviorEventIndex(
+        slots=(
+            _build_slot(buckets[0]),
+            _build_slot(buckets[1]),
+            _build_slot(buckets[2]),
+            _build_slot(buckets[3]),
+        )
+    )
     _event_index[behavior_id] = (
         event_ids,
         len(event_ids),
         config_table,
         len(config_table),
-        cond_filter,
+        idx_obj,
     )
-    return cond_filter
+    return idx_obj
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,24 +483,78 @@ def show_event_text(event_text: EventText) -> None:
 def handle_event(
     character_id: int, event_before_instrust_flag: bool = False
 ) -> EventText | None:
-    """处理状态触发事件：先经 GateFilter 声明式初筛，再对存活候选精确计权与抽签。"""
+    """处理状态触发事件：按前/后置、玩家/NPC 与 adv_id O(1) 分桶初筛，再对存活候选精确计权与抽签。"""
     behavior = activity.behavior(character_id)
     behavior_id = behavior.behavior_id
     if behavior_id not in game_config.config_event_status_data:
         return None
-    event_filter = _get_event_index(behavior_id)
+    part = _get_event_index(behavior_id)
+    is_player = character_id == 0
+    slot = part.slots[(2 if event_before_instrust_flag else 0) | int(is_player)]
+    if slot is None:
+        return None
+
+    filters: list[ConditionFilter[_EventEntry]] = []
+    if slot.generic_other is not None:
+        filters.append(slot.generic_other)
+    if slot.generic_in_player_scene is not None and (
+        is_player
+        or activity.position_tuple(character_id) == activity.position_tuple(0)
+    ):
+        filters.append(slot.generic_in_player_scene)
+
+    self_adv: int | None = None
+    target_adv: int | None = None
+    if slot.by_self_adv or slot.need_target_adv:
+        if slot.by_self_adv or slot.by_any_adv:
+            self_adv = identity.of(character_id).adv
+            f_self = slot.by_self_adv.get(self_adv)
+            if f_self is not None:
+                filters.append(f_self)
+            f_any_self = slot.by_any_adv.get(self_adv)
+            if f_any_self is not None:
+                filters.append(f_any_self)
+        if slot.need_target_adv:
+            tid = activity.target(character_id)
+            target_adv = (
+                self_adv
+                if (tid == character_id and self_adv is not None)
+                else identity.of(tid).adv
+            )
+            f_tgt = slot.by_target_adv.get(target_adv)
+            if f_tgt is not None:
+                filters.append(f_tgt)
+            if target_adv != self_adv:
+                f_any_tgt = slot.by_any_adv.get(target_adv)
+                if f_any_tgt is not None:
+                    filters.append(f_any_tgt)
+
+    if not filters:
+        return None
+
     snapshot = _EventSnapshot(
         character_id, event_before_instrust_flag, behavior
     )
-    matched = event_filter.match(snapshot)
+    if self_adv is not None:
+        snapshot._self_adv = self_adv
+    if target_adv is not None:
+        snapshot._target_adv = target_adv
+
+    if len(filters) == 1:
+        matched = filters[0].match(snapshot)
+    else:
+        attr_cache: dict[str, Any] = {}
+        matched = []
+        for f in filters:
+            matched.extend(f.match(snapshot, attr_cache=attr_cache))
     if not matched:
         return None
     if len(matched) > 1:
-        self_adv = snapshot.self_adv
+        resolved_self_adv = snapshot.self_adv
         matched.sort(
             key=lambda entry: (
                 (
-                    (3 if entry.event_adv_id == self_adv else 4)
+                    (3 if entry.event_adv_id == resolved_self_adv else 4)
                     if entry.bucket == 3
                     else entry.bucket
                 ),

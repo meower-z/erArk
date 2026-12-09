@@ -192,7 +192,25 @@ def active_sorted(game: core.GameState | None = None) -> tuple[int, ...]:
     Return arguments:
     tuple[int, ...] -- 升序唯一的角色 id 元组
     """
-    return _active_sorted_in_state(working.snapshot() if game is None else game)
+    if game is not None:
+        return _active_sorted_in_state(game)
+    _, base, revs = working.revision(working.ROSTER_REVISION)
+    if type(base) is not core.GameState:
+        return _active_sorted_in_state(working.snapshot())
+    if not revs[0]:
+        return _active_sorted_in_state(base)
+    pending_roster = working.pending_roster()
+    if not pending_roster:
+        return _active_sorted_in_state(base)
+    base_sorted = _active_sorted_in_state(base)
+    return _apply_roster_delta(
+        base_sorted,
+        (
+            (cid, present)
+            for who, present in pending_roster.items()
+            if (cid := _parse_npc_id(who)) is not None
+        ),
+    )
 
 
 def active(game: core.GameState | None = None) -> set[int]:

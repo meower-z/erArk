@@ -11,7 +11,7 @@ from typing import Any, Literal, cast, overload
 
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import identity, modes
-from plugins import working_buffer as working
+from plugins import character_predicate_index, working_buffer as working
 from Script.Modules.save_load import reset as save_reset
 
 KEY = "chara.flags"
@@ -255,6 +255,71 @@ def snapshot(
     return {
         name: stored.get(name, default) for name, default in DEFAULTS.items()
     }
+
+
+PRED_IS_H_NPC = "flags.is_h_npc"
+""" 稀疏谓词：当前处于 H 状态的非玩家干员 """
+PRED_UNCONSCIOUS_NPC = "flags.unconscious_npc"
+""" 稀疏谓词：当前处于无意识状态的非玩家干员 """
+
+
+def _pred_is_h_npc(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    ch_flags = ch.data.get(KEY)
+    return isinstance(ch_flags, Mapping) and bool(ch_flags.get("is_h"))
+
+
+def _pred_unconscious_npc(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    ch_flags = ch.data.get(KEY)
+    return isinstance(ch_flags, Mapping) and bool(ch_flags.get("unconscious_h"))
+
+
+character_predicate_index.register_group(
+    (
+        character_predicate_index.PredicateSpec(
+            name=PRED_IS_H_NPC,
+            predicate=_pred_is_h_npc,
+            char_keys=(KEY,),
+            exclude_ids=("0",),
+            order_key=int,
+        ),
+        character_predicate_index.PredicateSpec(
+            name=PRED_UNCONSCIOUS_NPC,
+            predicate=_pred_unconscious_npc,
+            char_keys=(KEY,),
+            exclude_ids=("0",),
+            order_key=int,
+        ),
+    )
+)
+
+
+def _sparse_members(pred_name: str) -> tuple[str, ...] | None:
+    _, base, revs = working.revision(KEY, working.ROSTER_REVISION)
+    if type(base) is not core.GameState or revs[0] or revs[1]:
+        return None
+    return character_predicate_index.members(base, pred_name)
+
+
+def is_h_npcs() -> tuple[str, ...] | None:
+    """当 flags 与名册均未脏且索引已建时，以 O(1) 返回当前处于 H 状态的非玩家干员键元组。"""
+    return _sparse_members(PRED_IS_H_NPC)
+
+
+def has_any_h_npc() -> bool:
+    """以 O(1) 判断全局是否存在任意处于 H 状态的非玩家干员。"""
+    active = _sparse_members(PRED_IS_H_NPC)
+    if active is not None:
+        return bool(active)
+    return True
+
+
+def unconscious_npcs() -> tuple[str, ...] | None:
+    """当 flags 与名册均未脏且索引已建时，以 O(1) 返回当前处于无意识状态的非玩家干员键元组。"""
+    return _sparse_members(PRED_UNCONSCIOUS_NPC)
 
 
 def copy_to(old_id: int, new_id: int) -> None:
