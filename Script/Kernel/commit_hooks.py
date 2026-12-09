@@ -88,7 +88,9 @@ class CommitHookTable:
     """按模块名登记提交期派生维护钩子，载入模块顺序后预编译稀疏监听索引"""
 
     def __init__(
-        self, on_loaded_change: Callable[[], None] | None = None
+        self,
+        on_loaded_change: Callable[[], None] | None = None,
+        get_engine: Callable[[], Any] | None = None,
     ) -> None:
         """初始化空的维护钩子登记表与稀疏监听索引"""
         self._by_module: dict[str, list[_Registration]] = {}
@@ -100,6 +102,7 @@ class CommitHookTable:
         self._router: Any = None if _rust is None else _rust.CommitRouter()
         self._callbacks: list[CommitMaintainer] = []
         self._on_loaded_change = on_loaded_change
+        self._get_engine = get_engine
 
     def has_loaded(self) -> bool:
         """当前已载入模块中是否存在至少一个提交期维护钩子"""
@@ -120,6 +123,7 @@ class CommitHookTable:
         char_keys: Iterable[str] = (),
         global_keys: Iterable[str] = (),
         roster: bool = False,
+        native_id: str | None = None,
     ) -> CommitMaintainer:
         """在 fn.__module__ 名下登记提交期派生维护钩子，模块已载入时立刻重编索引"""
         ck, gk, watch_roster = _parse_watch(char_keys, global_keys, roster)
@@ -127,6 +131,16 @@ class CommitHookTable:
         self._by_module.setdefault(module, []).append(
             _Registration(fn, ck, gk, watch_roster)
         )
+        engine = None if self._get_engine is None else self._get_engine()
+        if engine is not None:
+            engine.add_commit_maintainer(
+                module,
+                fn,
+                char_keys=ck,
+                global_keys=gk,
+                roster=watch_roster,
+                native_id=native_id,
+            )
         if self._router is not None:
             callback_id = len(self._callbacks)
             self._callbacks.append(fn)
@@ -152,11 +166,16 @@ class CommitHookTable:
         char_keys: Iterable[str] = (),
         global_keys: Iterable[str] = (),
         roster: bool = False,
+        native_id: str | None = None,
     ) -> Callable[[CommitMaintainer], CommitMaintainer]:
         """装饰器：登记提交期派生维护钩子，监听指定角色键、全局键或名册增删"""
         ck, gk, watch_roster = _parse_watch(char_keys, global_keys, roster)
         return lambda fn: self.add(
-            fn, char_keys=ck, global_keys=gk, roster=watch_roster
+            fn,
+            char_keys=ck,
+            global_keys=gk,
+            roster=watch_roster,
+            native_id=native_id,
         )
 
     def load(self, plugins: tuple[str, ...]) -> None:
@@ -230,6 +249,15 @@ class CommitHookTable:
         cause: CommitCause = "direct",
     ) -> GameState:
         """统一快照提交入口：解包前后状态并按改动槽与名册增量执行已载入的派生维护钩子"""
+        engine = None if self._get_engine is None else self._get_engine()
+        if engine is not None and self._router is not None:
+            return engine.sync_snapshot(
+                unwrap_game(before),
+                unwrap_game(after),
+                changed_slots,
+                roster_touched,
+                cause=cause,
+            )
         synced, _, _ = transition_snapshot(
             self,
             unwrap_game(before),

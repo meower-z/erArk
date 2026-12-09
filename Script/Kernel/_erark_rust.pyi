@@ -372,6 +372,61 @@ class PluginLifecycleCore:
     def set_target(self) -> None: ...
     def finish_transition(self) -> None: ...
 
+class KernelEngine:
+    """Rust 托管内核步进引擎，支持 Native/Host 混合钩子派发、效果应用、封口校验与四阶段步进循环。"""
+
+    def __init__(self, bindings: dict[str, Any]) -> None: ...
+    def add_input(
+        self,
+        module: str,
+        name: str,
+        callback: Callable[..., Any],
+        native_id: str | None = None,
+    ) -> bool: ...
+    def add_output(
+        self,
+        module: str,
+        name: str,
+        callback: Callable[..., Any],
+        native_id: str | None = None,
+    ) -> bool: ...
+    def add_commit_maintainer(
+        self,
+        module: str,
+        callback: Callable[..., Any],
+        char_keys: Iterable[str] | None = None,
+        global_keys: Iterable[str] | None = None,
+        roster: bool = False,
+        native_id: str | None = None,
+    ) -> bool: ...
+    def seal(self, name: str, owner: str) -> None: ...
+    def unseal(self, name: str, owner: str) -> None: ...
+    def validate_seals(self, plugins: Iterable[str]) -> None: ...
+    def activate_plugins(self, plugins: Iterable[str]) -> None: ...
+    def send(self, name: str, args: tuple[Any, ...]) -> Any: ...
+    def resolve(self, name: str, args: tuple[Any, ...]) -> Any: ...
+    def apply_round(
+        self,
+        game: Any,
+        effects: Iterable[Any],
+        owners: Mapping[str, str],
+        track: bool = False,
+        cause: str = "direct",
+    ) -> tuple[Any, set[str], bool, set[tuple[str, ...]], set[str], bool]: ...
+    def sync_snapshot(
+        self,
+        before: Any,
+        after: Any,
+        changed_slots: set[tuple[str, ...]],
+        roster_touched: set[str],
+        cause: str = "direct",
+    ) -> Any: ...
+    def step(self) -> None: ...
+    def stats(self) -> dict[str, int]: ...
+    def reset_stats(self) -> None: ...
+    @staticmethod
+    def supported_native_ids() -> dict[str, tuple[str, ...]]: ...
+
 class RustConditionFilter:
     """Rust 零先验选择性递归聚类条件筛选索引。"""
 

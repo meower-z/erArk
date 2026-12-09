@@ -1454,6 +1454,7 @@ mod tests {
             char_keys: BTreeMap::new(),
             global_keys: BTreeSet::new(),
             roster_touched: BTreeSet::from([Arc::from("alice"), Arc::from("bob")]),
+            cause: erark_core::CommitCause::Direct,
         };
 
         let commit_win = diff_from_commit_delta(&before, &after, &delta, &wl);

@@ -4,6 +4,7 @@ mod character_activation_status_bridge;
 mod character_location_bridge;
 mod clock_timers_bridge;
 mod condition_filter_bridge;
+mod engine_bridge;
 mod expr_bridge;
 mod graph_bridge;
 mod interaction_target_bridge;
@@ -54,6 +55,7 @@ use crate::character_location_bridge::{
 };
 use crate::clock_timers_bridge::{clock_timers_clamp, clock_timers_next_stop};
 use crate::condition_filter_bridge::PyRustConditionFilter;
+use crate::engine_bridge::PyKernelEngine;
 use crate::expr_bridge::{
     PyRustBoolExpr, PyRustFormulaExpr, PyRustSymbolEngine, PyRustSymbolQuery,
 };
@@ -79,7 +81,7 @@ use crate::state_bridge::{
 };
 use crate::walking_movement_bridge::{PyWalkingRoutingTable, walking_movement_plugin_info};
 
-const ABI_VERSION: (u32, u32, u32) = (0, 17, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 18, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
@@ -1191,6 +1193,14 @@ fn decode_json_value(py: Python<'_>, raw_json: &str, tagged: bool) -> PyResult<P
 
 #[pymodule]
 fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
+    {
+        let mut registry = engine_bridge::native_callback_registry()
+            .write()
+            .expect("native callback registry lock poisoned");
+        character_location_bridge::register_native_callbacks(&mut registry);
+        clock_timers_bridge::register_native_callbacks(&mut registry);
+    }
+
     m.add("ABI_VERSION", ABI_VERSION)?;
     m.add_class::<PyMapInit>()?;
     m.add_class::<PyPersistentMap>()?;
@@ -1206,6 +1216,7 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTriggerTrackerCore>()?;
     m.add_class::<PyEventTableCore>()?;
     m.add_class::<PyPluginLifecycleCore>()?;
+    m.add_class::<PyKernelEngine>()?;
     m.add_class::<PyRustConditionFilter>()?;
     m.add_class::<PyRustBoolExpr>()?;
     m.add_class::<PyRustFormulaExpr>()?;

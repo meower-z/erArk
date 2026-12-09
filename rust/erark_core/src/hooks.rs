@@ -23,6 +23,7 @@ pub struct CompiledHookChain {
 pub struct HookIndex {
     inputs: HashMap<Arc<str>, HashMap<Arc<str>, Vec<u64>>>,
     outputs: HashMap<Arc<str>, HashMap<Arc<str>, Vec<u64>>>,
+    hook_modules: HashMap<Arc<str>, HashSet<Arc<str>>>,
     plugins: Vec<Arc<str>>,
     loaded_set: HashSet<Arc<str>>,
     compiled: HashMap<Arc<str>, CompiledHookChain>,
@@ -44,6 +45,10 @@ impl HookIndex {
     ) -> bool {
         let mod_arc: Arc<str> = module.into();
         let name_arc: Arc<str> = name.into();
+        self.hook_modules
+            .entry(name_arc.clone())
+            .or_default()
+            .insert(mod_arc.clone());
         self.inputs
             .entry(mod_arc.clone())
             .or_default()
@@ -68,6 +73,10 @@ impl HookIndex {
     ) -> bool {
         let mod_arc: Arc<str> = module.into();
         let name_arc: Arc<str> = name.into();
+        self.hook_modules
+            .entry(name_arc.clone())
+            .or_default()
+            .insert(mod_arc.clone());
         self.outputs
             .entry(mod_arc.clone())
             .or_default()
@@ -135,6 +144,28 @@ impl HookIndex {
 
     pub fn is_loaded(&self, module: &str) -> bool {
         self.loaded_set.contains(module)
+    }
+
+    pub fn loaded_plugins(&self) -> &[Arc<str>] {
+        &self.plugins
+    }
+
+    /// Return all module names that registered any input or output hook on `name`.
+    pub fn modules_for(&self, name: &str) -> HashSet<Arc<str>> {
+        self.hook_modules.get(name).cloned().unwrap_or_default()
+    }
+
+    /// Return currently loaded module names that registered any input or output hook on `name`.
+    pub fn loaded_modules_for(&self, name: &str) -> HashSet<Arc<str>> {
+        self.hook_modules
+            .get(name)
+            .map(|mods| {
+                mods.iter()
+                    .filter(|m| self.loaded_set.contains(m.as_ref()))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub fn get(&self, name: &str) -> Option<&CompiledHookChain> {

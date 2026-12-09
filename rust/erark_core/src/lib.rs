@@ -1,4 +1,5 @@
 pub mod commit;
+pub mod engine;
 pub mod hooks;
 pub mod lifecycle;
 pub mod plugin;
@@ -11,8 +12,17 @@ pub mod triggers;
 pub mod value;
 
 pub use commit::{
-    CommitDelta, CommitRouter, MaintainerEntry, NativeMaintainer, WatchSpec, apply_transition,
-    build_delta,
+    CommitCause, CommitDelta, CommitRouter, MaintainerEntry, NativeMaintainer, TransitionInput,
+    WatchSpec, apply_transition, apply_transition_with_cause, build_delta, build_delta_with_cause,
+};
+pub use engine::{
+    ApplyRoundResult, BodyCallback, CYCLE_LIMIT, ChangePayload, Effect, EngineError,
+    EventSpecCore, HOOK_APPLY_EFFECTS, HOOK_CLAMP_TIME_ELAPSE, HOOK_END_ACTION,
+    HOOK_PICK_NEXT_ACTION, HOOK_RESET, HOOK_START_ACTION, HOOK_STEP_FAILED, HOOK_TIME_ELAPSE,
+    HookValue, IDLE_ACTION, InputCallback, InputOutcome, KernelEngine, KernelHost, KernelView,
+    LifecycleCallbackEntry, NativeBody, NativeInputHook, NativeLifecycle, NativeOutputHook,
+    NativePluginRegistrar, NativeTrigger, NoopHost, OutputCallback, SealTable, StepPhase,
+    TrackedState, TriggerCallback, diff_state_delta,
 };
 pub use hooks::{CompiledHookChain, HookIndex};
 pub use lifecycle::{EventTableCore, LifecycleError, PluginLifecycleCore, TransitionPlan};
