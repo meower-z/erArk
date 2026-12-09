@@ -18,6 +18,7 @@ condition_filter = { path = "../../plugins/condition_filter" }
 erark_core = { path = "../erark_core" }
 expr = { path = "../../plugins/expr" }
 graph = { path = "../../plugins/graph" }
+interaction_target = { path = "../../plugins/interaction_target" }
 num-bigint = "0.4"
 player_context = { path = "../../plugins/player_context" }
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }

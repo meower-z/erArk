@@ -780,6 +780,34 @@ def action_state_deltas_apply_commit_state(
 def action_state_deltas_plugin_info() -> dict[str, Any]:
     """返回 action_state_deltas Rust 插件清单与常量元数据。"""
 
+def interaction_target_build_targeted_by(
+    pairs: Iterable[tuple[str, str]],
+) -> PersistentMap: ...
+def interaction_target_apply_targeted_by_delta(
+    current: PersistentMap,
+    transitions: Iterable[tuple[str, str | None, str | None]],
+    delete_sentinel: object,
+) -> dict[str, Any]: ...
+def interaction_target_build_holding(
+    pairs: Iterable[tuple[str, Iterable[str]]],
+) -> PersistentMap: ...
+def interaction_target_apply_holding_delta(
+    current: PersistentMap,
+    transitions: Iterable[tuple[str, Iterable[str], Iterable[str]]],
+    delete_sentinel: object,
+) -> dict[str, Any]: ...
+def interaction_target_holders_add(
+    current: Iterable[str], initiator: str
+) -> tuple[str, ...]: ...
+def interaction_target_holders_remove(
+    current: Iterable[str], initiator: str
+) -> tuple[str, ...]: ...
+def interaction_target_holders_remove_many(
+    current: Iterable[str], initiators: Iterable[str]
+) -> tuple[str, ...]: ...
+def interaction_target_compute_hold_duration(
+    clock: int, holder_end_times: Iterable[int]
+) -> int: ...
 def apply_map_updates(
     current: Any,
     updates: Mapping[str, Any],
