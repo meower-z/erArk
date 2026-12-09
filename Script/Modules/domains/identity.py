@@ -12,7 +12,7 @@ import datetime
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from plugins import working_buffer as working
 
@@ -89,7 +89,7 @@ _built: dict[int, tuple[Mapping[str, Any], Identity]] = {}
 
 def _identity(cid: int, record: Mapping[str, Any]) -> Identity:
     hit = _built.get(cid)
-    if hit is not None and hit[0] is record:
+    if hit is not None and kernel_state.same_map(hit[0], record):
         return hit[1]
     year, month, day = record["birthday"]
     one = Identity(

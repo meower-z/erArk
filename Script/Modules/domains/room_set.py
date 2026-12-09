@@ -2,11 +2,10 @@
 单房间持久化成员集合与惰性排序视图
 ==================================
 封装 scene.by_room 单房间内部的持久化无序映射（immutables.Map[str, int]，{str(cid): cid}），
-提供 O(log K) 单人增删、零拷贝无序只读视图（RoomOccupants）以及按不可变 Map 弱引用惰性缓存的
+提供 O(log K) 单人增删、零拷贝无序只读视图（RoomOccupants）以及按底层不可变 Map 标识惰性缓存的
 确定性升序元组（sorted_room_set）。
 """
 
-import weakref
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import Any, cast
 
@@ -47,47 +46,24 @@ class RoomOccupants(Collection[int]):
 EMPTY_OCCUPANTS: Collection[int] = RoomOccupants(EMPTY_ROOM_SET)
 """ 空房间的零拷贝只读成员集合视图 """
 
-_SORTED_ROOM_CACHE: dict[
-    int, tuple[weakref.ref[Mapping[Any, Any]], tuple[int, ...]]
-] = {}
-""" 不可变单房间持久化映射至升序角色 id 元组的弱引用惰性缓存，仅在请求有序视图时按需填充 """
-
-
-def _drop_sorted_room(ref: weakref.ref[Mapping[Any, Any]]) -> None:
-    if isinstance(ref, _SortedRoomRef):
-        entry = _SORTED_ROOM_CACHE.get(ref.ident)
-        if entry is not None and entry[0] is ref:
-            _SORTED_ROOM_CACHE.pop(ref.ident, None)
-
-
-class _SortedRoomRef(weakref.ref[Mapping[Any, Any]]):
-    """带对象标识的单房间持久化映射弱引用，避免回收回调分配闭包"""
-
-    __slots__ = ("ident",)
-    ident: int
-
-    def __new__(
-        cls, mapping: Mapping[Any, Any], ident: int
-    ) -> "_SortedRoomRef":
-        ref = super().__new__(cls, mapping, _drop_sorted_room)
-        ref.ident = ident
-        return ref
+_SORTED_ROOM_CACHE_LIMIT = 256
+_SORTED_ROOM_CACHE: dict[int, tuple[Mapping[Any, Any], tuple[int, ...]]] = {}
+""" 不可变单房间持久化映射至升序角色 id 元组的有界惰性缓存，按底层映射标识索引并保活底表防地址复用 """
 
 
 def sorted_room_set(room_set: RoomSet) -> tuple[int, ...]:
-    """返回单房间成员的确定性升序元组，对不可变持久化映射以弱引用惰性缓存结果"""
+    """返回单房间成员的确定性升序元组，对不可变持久化映射按底层标识惰性缓存结果"""
     if not room_set:
         return ()
     if kernel_state.is_persistent_map(room_set):
-        ident = id(room_set)
+        ident = kernel_state.map_identity(room_set)
         entry = _SORTED_ROOM_CACHE.get(ident)
-        if entry is not None and entry[0]() is room_set:
+        if entry is not None and type(entry[0]) is type(room_set):
             return entry[1]
         ordered = tuple(sorted(room_set.values()))
-        _SORTED_ROOM_CACHE[ident] = (
-            _SortedRoomRef(room_set, ident),
-            ordered,
-        )
+        if len(_SORTED_ROOM_CACHE) >= _SORTED_ROOM_CACHE_LIMIT:
+            _SORTED_ROOM_CACHE.pop(next(iter(_SORTED_ROOM_CACHE)))
+        _SORTED_ROOM_CACHE[ident] = (room_set, ordered)
         return ordered
     return tuple(sorted(room_set.values()))
 

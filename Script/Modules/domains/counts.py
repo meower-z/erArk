@@ -61,7 +61,7 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     """
     table = cast(Mapping[str, Num], old)
     if op == "replace":
-        if operand is old:
+        if kernel_state.same_map(operand, old):
             return old
         target = cast(Mapping[str, Num], operand)
         if len(table) == len(target) and all(

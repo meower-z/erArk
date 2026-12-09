@@ -17,6 +17,7 @@ from Script.Config import game_config
 from Script.Core import game_type
 from Script.Design import attr_calculation, second_behavior
 from Script.Kernel import core
+from Script.Kernel.state import same_map
 from Script.Modules.domains import abilities, activity, dirty, flags
 from Script.Modules.domains import h_state, player_ability, status, wardrobe
 from Script.Modules.gameplay_resolution import cloth_see, narrative_hooks
@@ -149,7 +150,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
                 self.assertEqual(set(after.keys()), set(wardrobe.FIELDS))
                 for field in wardrobe.FIELDS:
                     if field != "cloth_see":
-                        self.assertIs(after[field], before[field])
+                        self.assertTrue(same_map(after[field], before[field]))
 
                 wardrobe.append(1, "cloth_wear", 5, top_extra)
                 self.assertIn(top_extra, wardrobe.of(1).cloth_wear[5])

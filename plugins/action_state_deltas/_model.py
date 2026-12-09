@@ -14,6 +14,7 @@ from types import MappingProxyType
 from typing import Any, cast
 
 from Script.Kernel import core
+from Script.Kernel.state import same_map
 from Script.Kernel._native import load_native
 from plugins.action_state_deltas._fallback import (
     EMPTY_WINDOW as EMPTY_WINDOW,
@@ -145,7 +146,11 @@ def merge_commit_into_window(
                 ac = after.characters.get(who)
                 if bc is ac:
                     continue
-                if bc is not None and ac is not None and bc.data is ac.data:
+                if (
+                    bc is not None
+                    and ac is not None
+                    and same_map(bc.data, ac.data)
+                ):
                     continue
                 entries.append(
                     (
@@ -158,7 +163,7 @@ def merge_commit_into_window(
                 char_batches.append((attr, entries))
     touched_globals = (
         [k for k in delta.global_keys if k in watched_global_keys]
-        if watched_global_keys and before.data is not after.data
+        if watched_global_keys and not same_map(before.data, after.data)
         else []
     )
     if not char_batches and not touched_globals:
@@ -234,13 +239,13 @@ def diff_snapshots(
     if char_wl and before.characters is not after.characters:
         for who, ac in after.characters.items():
             bc = before.characters.get(who)
-            if bc is ac or (bc is not None and bc.data is ac.data):
+            if bc is ac or (bc is not None and same_map(bc.data, ac.data)):
                 continue
             char_entries.append((who, None if bc is None else bc.data, ac.data))
         for who, bc in before.characters.items():
             if who not in after.characters:
                 char_entries.append((who, bc.data, None))
-    globals_changed = bool(global_wl) and before.data is not after.data
+    globals_changed = bool(global_wl) and not same_map(before.data, after.data)
     if not char_entries and not globals_changed:
         return EMPTY_WINDOW
     rust = _active_rust()

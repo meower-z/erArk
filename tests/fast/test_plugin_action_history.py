@@ -17,6 +17,7 @@ from typing import Any
 from unittest import mock
 
 from Script.Kernel import _native, core
+from Script.Kernel.state import same_map
 from Script.Modules.save_load import kernel_state
 from plugins import action_history as ah
 from plugins.action_history import _records
@@ -354,7 +355,9 @@ class PluginActionHistoryTest(KernelTestCase):
             ),
             ("r.8", True, False, 1),
         )
-        self.assertIs(cur.character("b").data, base.character("b").data)
+        self.assertTrue(
+            same_map(cur.character("b").data, base.character("b").data)
+        )
 
     def test_error_and_boundary_validation(self) -> None:
         """验证进行中行动被拒绝、损坏历史抛 ValueError 以及未知角色的查询与写入边界。"""

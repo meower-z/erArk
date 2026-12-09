@@ -19,6 +19,7 @@ from unittest import mock
 from immutables import Map
 
 from Script.Kernel import core
+from Script.Kernel.state import same_map
 from Script.Modules.gameplay_resolution import edits
 from plugins import working_buffer as working
 from Script.Modules.tk_ui import player_pick
@@ -401,8 +402,11 @@ class WorkingTest(KernelTestCase):
             if isinstance(e, core.StateChange) and e.key == working.OFFSTAGE
         ]
         self.assertEqual(offstage_effects, [])
-        self.assertIs(
-            core.value(core.state(), None, working.OFFSTAGE), before_offstage
+        self.assertTrue(
+            same_map(
+                core.value(core.state(), None, working.OFFSTAGE),
+                before_offstage,
+            )
         )
         self.assertEqual(core.value(core.state(), "1", self.plain), 2)
         self.assertEqual(core.value(core.state(), "1", self.count), 3)

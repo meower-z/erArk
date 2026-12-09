@@ -415,7 +415,7 @@ def same_fast(a: object, b: object) -> bool:
     Return arguments:
     bool -- 可在 O(1) 内判定相同时为 True
     """
-    if a is b:
+    if a is b or kernel_state.same_map(a, b):
         return True
     ta = type(a)
     if ta is not type(b):
@@ -445,7 +445,7 @@ def same(a: object, b: object) -> bool:
     Return arguments:
     bool -- 相同时为 True
     """
-    if a is b:
+    if a is b or kernel_state.same_map(a, b):
         return True
     if type(a) is type(b) and type(a) in _ATOMS:
         return a == b

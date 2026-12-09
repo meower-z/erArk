@@ -42,6 +42,25 @@ def is_persistent_map(value: object) -> TypeGuard[Map[str, Any]]:
     return kind is Map or (_RUST_MAP is not None and kind is _RUST_MAP)
 
 
+def map_identity(mapping: object) -> int:
+    """返回持久化映射底层结构的唯一标识（Rust 走 identity_id，其余走对象 id）"""
+    if _RUST_MAP is not None and type(mapping) is _RUST_MAP:
+        return int(mapping.identity_id())
+    return id(mapping)
+
+
+def same_map(left: object, right: object) -> bool:
+    """O(1) 判断两个持久化映射是否共享同一底层不可变结构"""
+    if left is right:
+        return True
+    return (
+        _RUST_MAP is not None
+        and type(left) is _RUST_MAP
+        and type(right) is _RUST_MAP
+        and bool(left.identity_id() == right.identity_id())
+    )
+
+
 class _DeleteSentinel:
     """持久化映射局部更新时表示删除指定子键的哨兵类型"""
 
@@ -104,8 +123,8 @@ def _inherit_verified(base: StateData, updated: StateData) -> StateData:
 
 
 EMPTY_DATA: StateData = (
-    cast(StateData, _RUST_MAP())
-    if _RUST_MAP is not None
+    cast(StateData, _rust.freeze_value({}))
+    if _rust is not None
     else _mark_verified(Map())
 )
 """ 空持久化数据表 """
@@ -238,7 +257,7 @@ def frozen(value: JSON) -> JSON:
         if kind is _RUST_MAP:
             return value
         if kind is dict or kind is Map:
-            return cast(JSON, _RUST_MAP(value))
+            return EMPTY_DATA if not value else cast(JSON, _RUST_MAP(value))
     elif kind is Map or kind is dict:
         return frozen_data(cast(Mapping[str, JSON], value))
     if kind is tuple:
@@ -269,7 +288,9 @@ def frozen_data(data: Mapping[str, JSON]) -> StateData:
     """将键为字符串的映射递归冻结为已校验持久化 Map；空映射返回 EMPTY_DATA，已校验持久化 Map O(1) 原样沿用"""
     kind = type(data)
     if _RUST_MAP is not None:
-        return cast(StateData, data if kind is _RUST_MAP else _RUST_MAP(data))
+        if kind is _RUST_MAP:
+            return cast(StateData, data)
+        return EMPTY_DATA if not data else cast(StateData, _RUST_MAP(data))
     if kind is Map:
         raw: Any = data
         ref = _VERIFIED_MAPS.get(id(raw))
@@ -488,6 +509,8 @@ def _same_entry(before_val: object, after_val: object) -> bool:
         return False
     if type(before_val) is not type(after_val):
         return False
+    if same_map(before_val, after_val):
+        return True
     if isinstance(before_val, tuple) and isinstance(after_val, tuple):
         return len(before_val) == len(after_val) and all(
             _same_entry(a, b)

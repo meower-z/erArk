@@ -8,7 +8,7 @@ use player_context::{
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 
-use crate::{PyPersistentMap, extract_str_key, intern_persistent_map, value_to_py};
+use crate::{PyPersistentMap, extract_str_key, value_to_py, wrap_persistent_map};
 
 fn extract_optional_str(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Option<Arc<str>>> {
     if obj.is_none() {
@@ -102,7 +102,7 @@ impl PyRustPlayerContextIndex {
     }
 
     fn to_persistent_map(&self, py: Python<'_>) -> PyResult<PyObject> {
-        intern_persistent_map(py, self.inner.to_persistent_map())
+        wrap_persistent_map(py, self.inner.to_persistent_map())
     }
 
     fn apply_delta(&self, py: Python<'_>, transitions: &Bound<'_, PyAny>) -> PyResult<Self> {
@@ -156,7 +156,7 @@ pub(crate) fn player_context_build_index(
 ) -> PyResult<PyObject> {
     let rust_entries = extract_entries(py, entries)?;
     let built = build_same_room_index_map(protagonist, location, rust_entries);
-    intern_persistent_map(py, built)
+    wrap_persistent_map(py, built)
 }
 
 #[pyfunction]
@@ -168,7 +168,7 @@ pub(crate) fn player_context_build_from_bucket(
 ) -> PyResult<PyObject> {
     let members = extract_bucket(py, bucket)?;
     let built = build_same_room_from_bucket_map(protagonist, location, members);
-    intern_persistent_map(py, built)
+    wrap_persistent_map(py, built)
 }
 
 #[pyfunction]

@@ -13,7 +13,7 @@ use pyo3::types::{PyDict, PyList, PyString};
 
 use crate::state_bridge::PyRustGameState;
 use crate::{
-    PyPersistentMap, extract_str_key, intern_persistent_map, mapping_type, py_to_value, value_to_py,
+    PyPersistentMap, extract_str_key, mapping_type, py_to_value, value_to_py, wrap_persistent_map,
 };
 
 fn delta_err_to_py(err: DeltaError) -> PyErr {
@@ -223,7 +223,7 @@ pub(crate) fn action_state_deltas_merge_commit_maps<'py>(
     .map_err(delta_err_to_py)?;
 
     let py_map = match maybe_map {
-        Some(m) => intern_persistent_map(py, m)?,
+        Some(m) => wrap_persistent_map(py, m)?,
         None => py.None(),
     };
     Ok((changed, py_map))
@@ -271,7 +271,7 @@ pub(crate) fn action_state_deltas_diff_maps<'py>(
         &global_wl_refs,
     );
     match win.to_persistent_map() {
-        Some(m) => intern_persistent_map(py, m),
+        Some(m) => wrap_persistent_map(py, m),
         None => Ok(py.None()),
     }
 }
@@ -292,7 +292,7 @@ pub(crate) fn action_state_deltas_filter_window(
         .collect();
     let filtered = decoded.filter_targets(&visible_set, include_globals);
     match filtered.to_persistent_map() {
-        Some(m) => intern_persistent_map(py, m),
+        Some(m) => wrap_persistent_map(py, m),
         None => Ok(py.None()),
     }
 }
@@ -314,7 +314,7 @@ pub(crate) fn action_state_deltas_diff_commit_state(
     let whitelist = build_whitelist(py, char_whitelist, global_whitelist)?;
     let win = diff_from_commit_delta(&before.inner, &after.inner, &delta, &whitelist);
     match win.to_persistent_map() {
-        Some(m) => intern_persistent_map(py, m),
+        Some(m) => wrap_persistent_map(py, m),
         None => Ok(py.None()),
     }
 }

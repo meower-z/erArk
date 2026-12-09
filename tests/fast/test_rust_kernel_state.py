@@ -1,7 +1,7 @@
 """
 Rust 内核持久化状态、批量提交与提交期路由的快速层单元测试
 ======================================================
-覆盖 Rust PersistentMap 的弱驻留对象同一性、Mapping 协议、immutables.Map
+覆盖 Rust PersistentMap 的结构共享标识、Mapping 协议、immutables.Map
 跨类型判等与哈希一致性、PersistentMapMutation 与 apply_map_updates、
 CommitRouter 与 transition_snapshot，以及 RustGameState / RustStateBatch 桥接类型。
 """
@@ -15,7 +15,7 @@ from dataclasses import replace
 from enum import IntEnum, StrEnum
 from fractions import Fraction
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 from immutables import Map
 
@@ -42,7 +42,7 @@ class _PlainStrSub(str):
 
 
 class RustPersistentMapTest(FastTestCase):
-    """验证 Rust PersistentMap 弱驻留同一性、Mapping 协议、判等与哈希及瞬态修改器"""
+    """验证 Rust PersistentMap 结构共享标识、Mapping 协议、判等与哈希及瞬态修改器"""
 
     def _native_mod(self) -> ModuleType:
         """获取已加载的原生扩展模块，未编译且非强制环境时跳过测试"""
@@ -51,14 +51,17 @@ class RustPersistentMapTest(FastTestCase):
             self.skipTest("Script.Kernel._erark_rust extension is not built")
         return mod
 
-    def test_weak_interned_identity_and_zero_leak(self) -> None:
-        """相同 Arc 根始终返回同一 Python 对象，空表全局单例，临时表 GC 后无泄漏"""
+    def test_structural_identity_and_zero_leak(self) -> None:
+        """相同 Arc 根共享底层 identity_id，空表返回全局单例，临时表 GC 后无泄漏"""
         mod = self._native_mod()
         pm = mod.PersistentMap
 
-        self.assertIs(kernel_state.EMPTY_DATA, pm())
-        self.assertIs(pm(), pm({}))
-        self.assertIs(pm({"x": 1}).delete("x"), pm())
+        self.assertEqual(
+            kernel_state.map_identity(kernel_state.EMPTY_DATA),
+            pm().identity_id(),
+        )
+        self.assertEqual(pm().identity_id(), pm({}).identity_id())
+        self.assertIs(pm({"x": 1}).delete("x"), kernel_state.EMPTY_DATA)
         self.assertIs(type(pm()), pm)
         self.assertIsInstance(pm(), Mapping)
         self.assertFalse(bool(pm()))
@@ -66,15 +69,15 @@ class RustPersistentMapTest(FastTestCase):
         nested = pm({"leaf": 7})
         before = pm({"2": nested, "seq": (1, "a", nested), "count": 1})
         after = before.set("count", 2)
-        self.assertIs(after["2"], before["2"])
-        self.assertIs(after["2"], nested)
+        self.assertTrue(kernel_state.same_map(after["2"], before["2"]))
+        self.assertTrue(kernel_state.same_map(after["2"], nested))
         self.assertEqual(after["seq"], before["seq"])
-        self.assertIs(after["seq"][2], nested)
-        self.assertIs(before["seq"], before["seq"])
+        self.assertTrue(kernel_state.same_map(after["seq"][2], nested))
+        self.assertEqual(before["seq"], (1, "a", nested))
         self.assertIn("'count': 2", repr(after))
-        self.assertIs(pm(before), before)
+        self.assertTrue(kernel_state.same_map(pm(before), before))
         self.assertIs(copy.copy(before), before)
-        self.assertIs(before.mutate().finish(), before)
+        self.assertTrue(kernel_state.same_map(before.mutate().finish(), before))
 
         batch = kernel_state.MapBatch(before)
         self.assertIs(batch.finish(), before)
@@ -88,7 +91,9 @@ class RustPersistentMapTest(FastTestCase):
 
         inner_seq_map = pm({"inner": 1})
         seq_holder = pm({"seq": (inner_seq_map,)})
-        self.assertIs(seq_holder["seq"][0], inner_seq_map)
+        self.assertTrue(
+            kernel_state.same_map(seq_holder["seq"][0], inner_seq_map)
+        )
         inner_ref = weakref.ref(inner_seq_map)
         del inner_seq_map, seq_holder
         gc.collect()
@@ -268,7 +273,7 @@ class RustPersistentMapTest(FastTestCase):
         self.assertEqual(
             clean_out.characters_identity_id, gs.characters_identity_id
         )
-        self.assertIs(clean_out.data, gs.data)
+        self.assertTrue(kernel_state.same_map(clean_out.data, gs.data))
 
         batch = gs.batch()
         batch.set_value("0", "hp", 80)
@@ -278,7 +283,11 @@ class RustPersistentMapTest(FastTestCase):
         after_data = batch.finish()
         self.assertTrue(batch.data_only)
         self.assertEqual(batch.changed_slots, [("c", "0", "hp")])
-        self.assertIs(after_data.character("1").data, gs.character("1").data)
+        self.assertTrue(
+            kernel_state.same_map(
+                after_data.character("1").data, gs.character("1").data
+            )
+        )
 
         batch2 = after_data.batch()
         self.assertTrue(
@@ -383,6 +392,42 @@ class TransitionSnapshotTest(KernelTestCase):
         self.assertIsInstance(pm.items(), ItemsView)
         self.assertEqual(pm.keys(), plain.keys())
         self.assertEqual(pm.keys() & {"a", "z"}, {"a"})
+        self.assertEqual({"a", "z"} - pm.keys(), {"z"})
+
+        iter_calls = 0
+
+        class _OneShotIterable:
+            """仅允许迭代一次的测试可迭代对象"""
+
+            def __iter__(self) -> Any:
+                nonlocal iter_calls
+                iter_calls += 1
+                if iter_calls > 1:
+                    raise AssertionError("set view invoked __iter__ twice")
+                return iter(("a", "z"))
+
+        self.assertEqual(pm.keys() & _OneShotIterable(), {"a"})
+        self.assertEqual(iter_calls, 1)
+
+        class _BoomIterable:
+            """迭代时抛出非 TypeError 异常的测试对象"""
+
+            def __iter__(self) -> Any:
+                raise RuntimeError("boom in __iter__")
+
+        with self.assertRaisesRegex(RuntimeError, "boom in __iter__"):
+            _ = pm.keys() & _BoomIterable()
+        with self.assertRaises(TypeError):
+            _ = pm.keys() & cast(Any, 123)
+        iv = pm.items()
+        self.assertEqual(list(iv), [("a", 1), ("b", pm["b"])])
+        self.assertEqual(list(iv), [("a", 1), ("b", pm["b"])])
+        self.assertIn(("a", 1), iv)
+        self.assertNotIn(("a", 2), iv)
+        self.assertEqual(iv, {("a", 1), ("b", pm["b"])})
+        self.assertTrue(iv.isdisjoint({("z", 9)}))
+        self.assertIn(1, pm.values())
+        self.assertNotIn(99, pm.values())
         self.assertTrue(dirty_codec.same_json(pm, plain))
 
         sub_key = _PlainStrSub("a")

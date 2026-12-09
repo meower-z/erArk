@@ -22,7 +22,7 @@ def _diff_map_keys(
     prev_map: Mapping[str, core.JSON] | None,
     curr_map: Mapping[str, core.JSON] | None,
 ) -> set[str]:
-    if prev_map is curr_map:
+    if kernel_state.same_map(prev_map, curr_map):
         return set()
     pm = prev_map if prev_map is not None else _EMPTY_MAP
     cm = curr_map if curr_map is not None else _EMPTY_MAP
@@ -127,14 +127,14 @@ def compute_diff(
         and (
             prev.characters is not curr.characters
             or roster_index_changed
-            or prev_off is not curr_off
+            or not kernel_state.same_map(prev_off, curr_off)
         )
     )
     dirty_global = frozenset(_diff_map_keys(prev.data, curr.data))
 
     prev_ident = _extract_identity(prev)
     curr_ident = _extract_identity(curr)
-    identity_map_changed = prev_ident is not curr_ident
+    identity_map_changed = not kernel_state.same_map(prev_ident, curr_ident)
     dirty_ident_cids: set[int] = set()
     if identity_map_changed:
         for who in _diff_map_keys(prev_ident, curr_ident):
@@ -169,7 +169,7 @@ def compute_diff(
             old_data = (
                 old_char.data if old_char is not None else prev_off.get(who)
             )
-            if old_data is char.data:
+            if kernel_state.same_map(old_data, char.data):
                 continue
             changed = _diff_map_keys(old_data, char.data)
             if changed:
@@ -182,7 +182,7 @@ def compute_diff(
                 continue
             handled_whos.add(who)
             new_data = curr_off.get(who)
-            if old_char.data is new_data:
+            if kernel_state.same_map(old_char.data, new_data):
                 continue
             changed = _diff_map_keys(old_char.data, new_data)
             if changed:
@@ -191,12 +191,12 @@ def compute_diff(
                     dirty_char_keys[cid] = frozenset(changed)
                     all_dirty_keys.update(changed)
 
-    if prev_off is not curr_off:
+    if not kernel_state.same_map(prev_off, curr_off):
         for who, new_data in curr_off.items():
             if who in handled_whos or who in curr_chars:
                 continue
             old_data = prev_off.get(who)
-            if old_data is new_data:
+            if kernel_state.same_map(old_data, new_data):
                 continue
             changed = _diff_map_keys(old_data, new_data)
             if changed:

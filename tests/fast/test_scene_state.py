@@ -21,6 +21,7 @@ from immutables import Map
 from Script.Core import constant, game_type
 from Script.Design import character_behavior
 from Script.Kernel import core, state as kernel_state_mod
+from Script.Kernel.state import same_map
 from Script.Modules.domains import (
     activity,
     identity,
@@ -84,8 +85,8 @@ class SceneStateTest(FastTestCase):
         first = core.state()
         raw_first = first.data[scene_state.CLOSED]
         self.assertTrue(kernel_state_mod.is_persistent_map(raw_first))
-        self.assertIs(scene_state.closed(first), raw_first)
-        self.assertIs(scene_state.closed(), raw_first)
+        self.assertTrue(same_map(scene_state.closed(first), raw_first))
+        self.assertTrue(same_map(scene_state.closed(), raw_first))
 
         with (
             kernel_data.writing(),
@@ -283,7 +284,7 @@ class SceneStateTest(FastTestCase):
                 Mapping[str, core.JSON], moved.index[scene_state.BY_ROOM]
             )
             self.assertTrue(kernel_state_mod.is_persistent_map(after_idx))
-            self.assertIs(after_idx[paths[0]], before_idx[paths[0]])
+            self.assertTrue(same_map(after_idx[paths[0]], before_idx[paths[0]]))
             self.assertNotIn(1, scene_state.occupants(paths[1], moved))
             self.assertIn(1, scene_state.occupants(paths[2], moved))
             self.assertEqual(scene_state.room_of(1, moved), paths[2])

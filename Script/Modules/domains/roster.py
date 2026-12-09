@@ -186,7 +186,7 @@ def require_eligible(
 
 def active_sorted(game: core.GameState | None = None) -> tuple[int, ...]:
     """
-    按角色 id 升序排列的在编名单只读元组，优先以 O(1) 读取 GameState.index 派生索引
+    按角色 id 升序排列的在编名单只读元组，优先直接读取 GameState.index 派生索引避免重扫排序
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
@@ -222,7 +222,7 @@ def has(cid: int, game: core.GameState | None = None) -> bool:
 
 def count(game: core.GameState | None = None) -> int:
     """
-    在编名单人数（不含 0 号玩家），优先以 O(1) 读取 GameState.index 派生索引长度
+    在编名单人数（不含 0 号玩家），优先直接读取 GameState.index 派生索引长度
     Keyword arguments:
     game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:

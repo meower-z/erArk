@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import cast
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from plugins.working_buffer import (
     _effects as _we,
     _snapshot as _ws,
@@ -95,7 +95,7 @@ def fold_all(key: str, old: core.JSON, ops: Sequence[core.JSON]) -> core.JSON:
         name, operand = cast(tuple[str, core.JSON], op)
         current = spec.default if value is None else value
         folded = spec.fold(current, name, operand)
-        if folded is not current:
+        if not kernel_state.same_map(folded, current):
             value = folded
     return value
 
@@ -203,7 +203,7 @@ class _Buffer:
         current = spec.default if base is None else base
         folded = spec.fold(current, op, operand)
         keeps_ops = self.pick or not spec.direct_commit
-        unchanged = folded is current
+        unchanged = kernel_state.same_map(folded, current)
         if unchanged and not keeps_ops:
             return
         if hit is None:

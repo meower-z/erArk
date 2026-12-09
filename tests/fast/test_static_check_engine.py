@@ -41,6 +41,7 @@ from plugins.game_state_invariant_check import (
     get_check_specs,
 )
 from plugins.game_state_invariant_check.context_views import (
+    DecodeCache,
     materialize_live_game,
 )
 from tests.fast.base import FastTestCase
@@ -367,3 +368,34 @@ class PureContractAndSeverityTest(FastTestCase):
         off = snap.data.get(working.OFFSTAGE)
         self.assertIsInstance(off, Mapping)
         self.assertNotIn("3", cast(Mapping[str, object], off))
+
+    def test_decode_cache_reuses_equal_tuples_without_dead_entry_growth(
+        self,
+    ) -> None:
+        """DecodeCache 对等值新元组应命中复用、区分元素类型且不为不可哈希元组堆积死条目。"""
+        cache = DecodeCache(max_entries=16)
+        calls = 0
+
+        def build(val: tuple[object, ...]) -> tuple[object, ...]:
+            nonlocal calls
+            calls += 1
+            return tuple((x, type(x)) for x in val)
+
+        t1 = tuple([1, 2, 3])
+        t2 = tuple([1, 2, 3])
+        self.assertIsNot(t1, t2)
+        first = cache.get_or_build("active_set", t1, lambda: build(t1))
+        second = cache.get_or_build("active_set", t2, lambda: build(t2))
+        self.assertIs(second, first)
+        self.assertEqual(calls, 1)
+        self.assertEqual(len(cache._entries), 1)
+
+        t_bool = (True, 2, 3)
+        third = cache.get_or_build("active_set", t_bool, lambda: build(t_bool))
+        self.assertNotEqual(third, first)
+        self.assertEqual(calls, 2)
+
+        unhashable = ({"k": 1},)
+        res = cache.get_or_build("unhashable", unhashable, lambda: "ok")
+        self.assertEqual(res, "ok")
+        self.assertEqual(len(cache._entries), 2)

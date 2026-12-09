@@ -15,7 +15,7 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 
 PLUGIN_ID = "action_state_deltas"
 """ 行动状态变动插件逻辑标识 """
@@ -55,7 +55,7 @@ def validate_key_py(key: str) -> str:
 
 def strict_same_value(a: core.JSON, b: core.JSON) -> bool:
     """按严格类型语义比较两份状态值：NaN 自反相等，映射与元组递归比对，不混淆 1 与 True。"""
-    if a is b:
+    if a is b or kernel_state.same_map(a, b):
         return True
     if isinstance(a, Mapping) and isinstance(b, Mapping):
         if len(a) != len(b):

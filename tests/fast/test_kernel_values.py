@@ -13,6 +13,7 @@ from fractions import Fraction
 from typing import cast
 
 from Script.Kernel import core
+from Script.Kernel.state import same_map
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
@@ -68,9 +69,11 @@ class ValueTest(KernelTestCase):
         """改一项时，同一角色别的项是原来的对象"""
         state = game(0, {"a": 0}, {"a": {"big": {"n": (1, 2)}}})
         after = core.with_value(state, "a", "x", 1)
-        self.assertIs(
-            after.characters["a"].data["big"],
-            state.characters["a"].data["big"],
+        self.assertTrue(
+            same_map(
+                after.characters["a"].data["big"],
+                state.characters["a"].data["big"],
+            )
         )
 
     def test_state_change_checks_a_fraction_old(self) -> None:

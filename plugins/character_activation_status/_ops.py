@@ -14,7 +14,12 @@ from typing import Any, cast
 
 from Script.Kernel import core
 from Script.Kernel._native import load_native
-from Script.Kernel.state import apply_map_updates, is_persistent_map, map_set
+from Script.Kernel.state import (
+    apply_map_updates,
+    is_persistent_map,
+    map_set,
+    same_map,
+)
 
 _rust = load_native()
 _EMPTY_PROBE = core.GameState(0)
@@ -372,12 +377,12 @@ def apply_offstage_change(
         )
     updated_char = after_temp.characters[who].data
     fast_path = (
-        after_temp.data is temp_data
-        and after_temp.index is game.index
+        same_map(after_temp.data, temp_data)
+        and same_map(after_temp.index, game.index)
         and _same_other_characters(game.characters, after_temp.characters, who)
     )
     if fast_path:
-        if updated_char is char_data:
+        if same_map(updated_char, char_data):
             return game
         return core.with_map_updates(
             game, None, OFFSTAGE_KEY, {who: updated_char}

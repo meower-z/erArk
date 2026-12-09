@@ -1,7 +1,7 @@
 """
 Script.Kernel._erark_rust 原生扩展的类型存根
 ==========================================
-声明 Rust PyO3 扩展导出的 ABI 版本、弱驻留持久化映射与瞬态修改器、
+声明 Rust PyO3 扩展导出的 ABI 版本、持久化映射与瞬态修改器、
 提交期路由表、原生状态桥接类型、内核运行时引擎（调度器、钩子表、触发器、事件表、生命周期）
 及模式注册表与值冻结编解码接口。
 """
@@ -48,7 +48,7 @@ class PersistentMapMutation:
     ) -> bool: ...
 
 class PersistentMap(Mapping[str, Any]):
-    """结构共享、弱驻留且满足 Mapping 协议的不可变字符串键持久化映射。"""
+    """结构共享且满足 Mapping 协议的不可变字符串键持久化映射。"""
 
     def __new__(
         cls, mapping: Mapping[str, Any] | PersistentMap | None = None
