@@ -173,9 +173,9 @@ def is_total_formula(spec: tuple[Any, ...], env: FoldEnv) -> bool:
         return True
     if tag == "attr":
         return _is_symbol_ref_total(spec[1], env, require_numeric=True)
-    if tag in ("callback", "div", "clamp"):
+    if tag in ("callback", "div", "clamp", "jitter", "map_attr"):
         return False
-    if tag in ("neg", "abs"):
+    if tag in ("neg", "abs", "floor", "trunc"):
         return is_total_formula(spec[1], env)
     if tag in ("add", "mul", "min", "max"):
         return all(is_total_formula(item, env) for item in spec[1])
@@ -211,6 +211,11 @@ def validate_dead_bool(spec: tuple[Any, ...], env: FoldEnv) -> None:
             raise TypeError(
                 f"symbol {spec[1]!r} of kind {res[2]!r} does not support contains"
             )
+    elif tag in ("map_eq", "map_in", "map_present"):
+        if not spec[2]:
+            raise ValueError("map path must be non-empty")
+    elif tag == "map_has_attr_key":
+        return
     else:
         res = resolve_ref(spec[1], env)
         if res[0] == "const":
@@ -234,8 +239,15 @@ def validate_dead_formula(spec: tuple[Any, ...], env: FoldEnv) -> None:
             raise TypeError(
                 f"formula symbol {spec[1]!r} cannot have kind {res[2]!r}"
             )
-    elif tag in ("neg", "abs"):
+    elif tag in ("neg", "abs", "floor", "trunc"):
         validate_dead_formula(spec[1], env)
+    elif tag == "jitter":
+        if spec[2] > spec[3]:
+            raise ValueError("clamp lower bound exceeds upper bound")
+        validate_dead_formula(spec[1], env)
+    elif tag == "map_attr":
+        if not spec[2]:
+            raise ValueError("map_attr path must be non-empty")
     elif tag in ("add", "mul"):
         for item in spec[1]:
             validate_dead_formula(item, env)

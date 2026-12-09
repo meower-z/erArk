@@ -156,6 +156,16 @@ pub(crate) type NativeTriggerFn = Arc<
         + Sync,
 >;
 
+pub(crate) type NativeBatchRuleFn = Arc<
+    dyn for<'py> Fn(
+            Python<'py>,
+            &mut RustCommitBatch<'py>,
+            &ChangePayload,
+        ) -> Option<PyResult<bool>>
+        + Send
+        + Sync,
+>;
+
 #[derive(Default)]
 pub(crate) struct NativeCallbackRegistry {
     input_hooks: BTreeMap<String, NativeInputFn>,
@@ -163,6 +173,7 @@ pub(crate) struct NativeCallbackRegistry {
     commit_maintainers: BTreeMap<String, NativeMaintainerFn>,
     bodies: BTreeMap<String, NativeBodyFn>,
     triggers: BTreeMap<String, NativeTriggerFn>,
+    batch_rules: BTreeMap<String, NativeBatchRuleFn>,
 }
 
 impl NativeCallbackRegistry {
@@ -202,6 +213,18 @@ impl NativeCallbackRegistry {
         self.triggers.insert(event_name.into(), callback);
     }
 
+    pub(crate) fn register_batch_rule(
+        &mut self,
+        native_id: impl Into<String>,
+        callback: NativeBatchRuleFn,
+    ) {
+        self.batch_rules.insert(native_id.into(), callback);
+    }
+
+    pub(crate) fn unregister_batch_rule(&mut self, native_id: &str) -> bool {
+        self.batch_rules.remove(native_id).is_some()
+    }
+
     #[allow(dead_code)]
     pub(crate) fn unregister_input_hook(&mut self, native_id: &str) -> bool {
         self.input_hooks.remove(native_id).is_some()
@@ -237,6 +260,10 @@ impl NativeCallbackRegistry {
         self.triggers.get(event_name).cloned()
     }
 
+    fn get_batch_rule(&self, native_id: &str) -> Option<NativeBatchRuleFn> {
+        self.batch_rules.get(native_id).cloned()
+    }
+
     fn input_hook_ids(&self) -> Vec<&str> {
         self.input_hooks.keys().map(String::as_str).collect()
     }
@@ -255,6 +282,10 @@ impl NativeCallbackRegistry {
 
     fn trigger_ids(&self) -> Vec<&str> {
         self.triggers.keys().map(String::as_str).collect()
+    }
+
+    fn batch_rule_ids(&self) -> Vec<&str> {
+        self.batch_rules.keys().map(String::as_str).collect()
     }
 }
 
@@ -357,6 +388,12 @@ struct RegisteredNativeBody {
     name_py: Py<PyString>,
 }
 
+struct RegisteredNativeBatchRule {
+    func: NativeBatchRuleFn,
+    orig_body: Py<PyAny>,
+    name_py: Py<PyString>,
+}
+
 struct RegisteredNativeTrigger {
     func: NativeTriggerFn,
     orig_trigger: Py<PyAny>,
@@ -374,6 +411,7 @@ struct EngineState {
     maintainer_entries: Vec<PyMaintainerEntry>,
     native_bodies: HashMap<String, RegisteredNativeBody>,
     native_rule_bodies: HashMap<String, RegisteredNativeBody>,
+    native_batch_rules: HashMap<String, RegisteredNativeBatchRule>,
     native_triggers: HashMap<String, RegisteredNativeTrigger>,
     stats: EngineStats,
 }
@@ -2992,6 +3030,37 @@ impl PyKernelEngine {
         Ok((current, needs_rebuild, trig_needs_rebuild))
     }
 
+    fn lookup_native_batch_rule(
+        &self,
+        py: Python<'_>,
+        key_str: &str,
+    ) -> PyResult<Option<NativeBatchRuleFn>> {
+        let entry_opt = {
+            let state = self.state_ref(py);
+            state.native_batch_rules.get(key_str).and_then(|nb| {
+                let rule_name_s = nb.name_py.bind(py).to_str().ok()?;
+                if !state.cached_chains.contains_key(rule_name_s) {
+                    Some((
+                        nb.func.clone(),
+                        nb.orig_body.clone_ref(py),
+                        nb.name_py.clone_ref(py),
+                    ))
+                } else {
+                    None
+                }
+            })
+        };
+        let Some((func, orig_body, name_py)) = entry_opt else {
+            return Ok(None);
+        };
+        let cur_body = self.bindings.bodies.bind(py).get_item(name_py.bind(py))?;
+        if cur_body.is(orig_body.bind(py)) {
+            Ok(Some(func))
+        } else {
+            Ok(None)
+        }
+    }
+
     fn apply_change_rule<'py>(
         &self,
         py: Python<'py>,
@@ -3138,6 +3207,47 @@ impl PyKernelEngine {
                 key_owned = key_obj.str()?.extract()?;
                 &key_owned
             };
+            if let Some(batch_rule_fn) = self.lookup_native_batch_rule(py, key_ref)? {
+                let op_obj = e.getattr(intern!(py, "op"))?;
+                if op_obj.is_exact_instance_of::<PyString>() {
+                    let op_s: &str = op_obj.extract()?;
+                    let who_obj = e.getattr(intern!(py, "who"))?;
+                    let who_arc: Option<Arc<str>> = if who_obj.is_none() {
+                        None
+                    } else {
+                        Some(extract_str_key(py, &who_obj)?)
+                    };
+                    let key_arc: Arc<str> = Arc::from(key_ref);
+                    let operand_obj = e.getattr(intern!(py, "operand"))?;
+                    let operand_val = py_to_value(py, &operand_obj)?;
+                    let payload = ChangePayload {
+                        who: who_arc.clone(),
+                        key: key_arc.clone(),
+                        op: Arc::from(op_s),
+                        operand: operand_val,
+                        reason: Value::Null,
+                    };
+                    let b = match batch {
+                        Some(b) => b,
+                        None => batch.insert(RustCommitBatch::new(py, cur_game.clone())?),
+                    };
+                    if let Some(res) = batch_rule_fn(py, b, &payload) {
+                        let changed = res?;
+                        {
+                            let mut st = self.state_mut(py);
+                            st.stats.sends += 1;
+                            st.stats.native_body_hits += 1;
+                        }
+                        if changed && collect_delta {
+                            match who_arc {
+                                None => changed_slots.push(Slot::Global(key_arc)),
+                                Some(w) => changed_slots.push(Slot::Char(w, key_arc)),
+                            }
+                        }
+                        return Ok(());
+                    }
+                }
+            }
             let finished = match batch.take() {
                 Some(b) => b.finish(py, &self.bindings, changed_slots, roster_touched)?,
                 None => cur_game.clone(),
@@ -3426,6 +3536,9 @@ impl PyKernelEngine {
             // Small linear caches (typically 1-6 unique keys per batch): zero heap HashMap/HashSet.
             let mut char_key_watched_cache: Vec<(&str, bool)> = Vec::new();
             let mut unowned_keys_cache: Vec<&str> = Vec::new();
+            let mut owned_keys_cache: Vec<&str> = Vec::new();
+            let mut batch_rule_cache: Vec<(&str, Option<NativeBatchRuleFn>)> = Vec::new();
+            let mut native_batch_hits: u64 = 0;
             let owners_empty = !owners.is_truthy()?;
             let char_cap = if nb_ref.effects().len() >= 16 { 64 } else { 0 };
             for eff in nb_ref.effects() {
@@ -3486,31 +3599,95 @@ impl PyKernelEngine {
                             }
                         }
                     }
-                    Effect::Change(ChangePayload { key, .. }) => {
-                        if !owners.contains(key.as_ref())? {
-                            return Err(PyRuntimeError::new_err(format!(
-                                "{key} has no owner's rule"
-                            )));
-                        }
-                        let py_change = nb_ref.classes().effect_to_py(py, eff)?.into_bound(py);
-                        let finished = match batch.take() {
-                            Some(b) => {
-                                b.finish(py, &self.bindings, &changed_slots, &roster_touched)?
+                    Effect::Change(payload) => {
+                        let k_str = payload.key.as_ref();
+                        if !owned_keys_cache.iter().any(|&k| k == k_str) {
+                            if !owners.contains(k_str)? {
+                                return Err(PyRuntimeError::new_err(format!(
+                                    "{} has no owner's rule",
+                                    payload.key
+                                )));
                             }
-                            None => cur_game.clone(),
+                            owned_keys_cache.push(k_str);
+                        }
+                        let batch_rule_opt = if let Some((_, cached)) =
+                            batch_rule_cache.iter().find(|&&(k, _)| k == k_str)
+                        {
+                            cached.clone()
+                        } else {
+                            let looked = self.lookup_native_batch_rule(py, k_str)?;
+                            batch_rule_cache.push((k_str, looked.clone()));
+                            looked
                         };
-                        let next_game = self.apply_change_rule(
-                            py,
-                            finished,
-                            key.as_ref(),
-                            py_change,
-                            track,
-                            collect_delta,
-                            &mut needs_rebuild,
-                            &mut trig_needs_rebuild,
-                            &mut changed_slots,
-                        )?;
-                        cur_game = next_game;
+                        let mut handled_native = false;
+                        if let Some(ref func) = batch_rule_opt {
+                            let b = match batch {
+                                Some(ref mut b) => b,
+                                None => batch.insert(RustCommitBatch::new_with_cap(
+                                    py,
+                                    cur_game.clone(),
+                                    char_cap,
+                                )?),
+                            };
+                            if let Some(res) = func(py, b, payload) {
+                                let changed = res?;
+                                native_batch_hits += 1;
+                                if changed && collect_delta {
+                                    match &payload.who {
+                                        None => {
+                                            changed_slots.push(Slot::Global(payload.key.clone()))
+                                        }
+                                        Some(w) => {
+                                            let push_slot = if !can_filter_char_slots {
+                                                true
+                                            } else if let Some(&(_, w_flag)) =
+                                                char_key_watched_cache
+                                                    .iter()
+                                                    .find(|&&(k, _)| k == k_str)
+                                            {
+                                                w_flag
+                                            } else {
+                                                let in_trig = trig_core_for_filter
+                                                    .as_ref()
+                                                    .is_some_and(|c| {
+                                                        c.borrow().inner.is_char_key_watched(k_str)
+                                                    });
+                                                char_key_watched_cache.push((k_str, in_trig));
+                                                in_trig
+                                            };
+                                            if push_slot {
+                                                changed_slots.push(Slot::Char(
+                                                    w.clone(),
+                                                    payload.key.clone(),
+                                                ));
+                                            }
+                                        }
+                                    }
+                                }
+                                handled_native = true;
+                            }
+                        }
+                        if !handled_native {
+                            let py_change = nb_ref.classes().effect_to_py(py, eff)?.into_bound(py);
+                            let finished = match batch.take() {
+                                Some(b) => {
+                                    b.finish(py, &self.bindings, &changed_slots, &roster_touched)?
+                                }
+                                None => cur_game.clone(),
+                            };
+                            let next_game = self.apply_change_rule(
+                                py,
+                                finished,
+                                k_str,
+                                py_change,
+                                track,
+                                collect_delta,
+                                &mut needs_rebuild,
+                                &mut trig_needs_rebuild,
+                                &mut changed_slots,
+                            )?;
+                            cur_game = next_game;
+                        }
                     }
                     Effect::Interrupt { who } => {
                         let b = match batch {
@@ -3548,6 +3725,11 @@ impl PyKernelEngine {
                     }
                     Effect::Notice { .. } => {}
                 }
+            }
+            if native_batch_hits > 0 {
+                let mut st = self.state_mut(py);
+                st.stats.sends += native_batch_hits;
+                st.stats.native_body_hits += native_batch_hits;
             }
             }
         } else if let Ok(tup) = effects.downcast::<PyTuple>() {
@@ -4694,6 +4876,7 @@ impl PyKernelEngine {
                 maintainer_entries: Vec::new(),
                 native_bodies: HashMap::new(),
                 native_rule_bodies: HashMap::new(),
+                native_batch_rules: HashMap::new(),
                 native_triggers: HashMap::new(),
                 stats: EngineStats::default(),
             })),
@@ -4730,36 +4913,52 @@ impl PyKernelEngine {
         native_id: Option<&str>,
     ) -> bool {
         let lookup_id = native_id.unwrap_or(name.as_str());
-        let func = native_callback_registry()
-            .read()
-            .expect("native callback registry lock poisoned")
-            .get_body(lookup_id);
-        match func {
-            Some(func) => {
+        let (func, batch_rule_fn) = {
+            let reg = native_callback_registry()
+                .read()
+                .expect("native callback registry lock poisoned");
+            (reg.get_body(lookup_id), reg.get_batch_rule(lookup_id))
+        };
+        let mut bound = false;
+        if let Some(batch_fn) = batch_rule_fn {
+            if let Some(rule_key) = name.strip_prefix("apply ") {
                 let name_py = PyString::new(py, &name).unbind();
                 let mut state = self.state_mut(py);
-                if let Some(rule_key) = name.strip_prefix("apply ") {
-                    state.native_rule_bodies.insert(
-                        rule_key.to_string(),
-                        RegisteredNativeBody {
-                            func: func.clone(),
-                            orig_body: body_fn.clone_ref(py),
-                            name_py: name_py.clone_ref(py),
-                        },
-                    );
-                }
-                state.native_bodies.insert(
-                    name,
-                    RegisteredNativeBody {
-                        func,
-                        orig_body: body_fn,
+                state.native_batch_rules.insert(
+                    rule_key.to_string(),
+                    RegisteredNativeBatchRule {
+                        func: batch_fn,
+                        orig_body: body_fn.clone_ref(py),
                         name_py,
                     },
                 );
-                true
+                bound = true;
             }
-            None => false,
         }
+        if let Some(func) = func {
+            let name_py = PyString::new(py, &name).unbind();
+            let mut state = self.state_mut(py);
+            if let Some(rule_key) = name.strip_prefix("apply ") {
+                state.native_rule_bodies.insert(
+                    rule_key.to_string(),
+                    RegisteredNativeBody {
+                        func: func.clone(),
+                        orig_body: body_fn.clone_ref(py),
+                        name_py: name_py.clone_ref(py),
+                    },
+                );
+            }
+            state.native_bodies.insert(
+                name,
+                RegisteredNativeBody {
+                    func,
+                    orig_body: body_fn,
+                    name_py,
+                },
+            );
+            bound = true;
+        }
+        bound
     }
 
     #[pyo3(signature = (event_name, trigger_fn, native_id=None))]
@@ -5190,6 +5389,7 @@ impl PyKernelEngine {
         )?;
         out.set_item("bodies", PyTuple::new(py, reg.body_ids())?)?;
         out.set_item("triggers", PyTuple::new(py, reg.trigger_ids())?)?;
+        out.set_item("batch_rules", PyTuple::new(py, reg.batch_rule_ids())?)?;
         Ok(out.unbind())
     }
 }

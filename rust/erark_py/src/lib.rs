@@ -60,8 +60,8 @@ use crate::condition_filter_bridge::PyRustConditionFilter;
 use crate::engine_bridge::{PyKernelEngine, PyRunContext};
 use crate::expr_bridge::{
     PyRustBoolExpr, PyRustCharacterPredicate, PyRustCompiledHook, PyRustFormulaExpr,
-    PyRustSymbolEngine, PyRustSymbolQuery, expr_register_action_end_hook,
-    expr_register_time_elapse_hook,
+    PyRustMapPatchRule, PyRustSymbolEngine, PyRustSymbolQuery, expr_register_action_end_hook,
+    expr_register_map_patch_rule, expr_register_time_elapse_hook,
 };
 use crate::graph_bridge::dijkstra_shortest_paths;
 use crate::interaction_target_bridge::{
@@ -92,7 +92,7 @@ use crate::walking_movement_bridge::{
     walking_movement_plugin_info, walking_movement_set_active_table,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 23, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 24, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 struct PyRefs {
@@ -1207,11 +1207,13 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustBoolExpr>()?;
     m.add_class::<PyRustFormulaExpr>()?;
     m.add_class::<PyRustCompiledHook>()?;
+    m.add_class::<PyRustMapPatchRule>()?;
     m.add_class::<PyRustCharacterPredicate>()?;
     m.add_class::<PyRustSymbolEngine>()?;
     m.add_class::<PyRustSymbolQuery>()?;
     m.add_function(wrap_pyfunction!(expr_register_action_end_hook, m)?)?;
     m.add_function(wrap_pyfunction!(expr_register_time_elapse_hook, m)?)?;
+    m.add_function(wrap_pyfunction!(expr_register_map_patch_rule, m)?)?;
     m.add_class::<PyRustSamplingRng>()?;
     m.add_class::<PyRustWeightedDistribution>()?;
     m.add_class::<PyRustSeasonalCalendar>()?;

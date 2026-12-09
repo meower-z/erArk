@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use erark_core::{
@@ -24,8 +24,8 @@ use pyo3::types::{
     PyBool, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PySet, PyString, PyTuple,
 };
 
-use crate::commit_batch::PyNativeEffectBatch;
-use crate::engine_bridge::{PyKernelEngine, native_callback_registry};
+use crate::commit_batch::{PyNativeEffectBatch, RustCommitBatch};
+use crate::engine_bridge::{NativeBatchRuleFn, PyKernelEngine, native_callback_registry};
 use crate::state_bridge::{PyRustAction, PyRustCharacter, PyRustGameState};
 use crate::{
     PyPersistentMap, builtins_int, fraction_type, int_dunder_int, missing_sentinel, py_to_value,
@@ -244,6 +244,83 @@ fn parse_formula_spec(
                 depth + 1,
             )?)))
         }
+        "floor" => {
+            ensure_arity(tup, 2, "floor")?;
+            Ok(FormulaExpr::Floor(Box::new(parse_formula_spec(
+                py,
+                &tup.get_item(1)?,
+                depth + 1,
+            )?)))
+        }
+        "trunc" => {
+            ensure_arity(tup, 2, "trunc")?;
+            Ok(FormulaExpr::Trunc(Box::new(parse_formula_spec(
+                py,
+                &tup.get_item(1)?,
+                depth + 1,
+            )?)))
+        }
+        "jitter" => {
+            ensure_arity(tup, 5, "jitter")?;
+            let base = Box::new(parse_formula_spec(py, &tup.get_item(1)?, depth + 1)?);
+            let low_obj = tup.get_item(2)?;
+            let high_obj = tup.get_item(3)?;
+            if low_obj.is_instance_of::<PyBool>() || high_obj.is_instance_of::<PyBool>() {
+                return Err(PyTypeError::new_err(
+                    "jitter low and high bounds must be int, not bool",
+                ));
+            }
+            if !low_obj.is_instance_of::<PyInt>() || !high_obj.is_instance_of::<PyInt>() {
+                return Err(PyTypeError::new_err(
+                    "jitter low and high bounds must be int",
+                ));
+            }
+            let low: i64 = low_obj.extract()?;
+            let high: i64 = high_obj.extract()?;
+            if low > high {
+                return Err(expr_err_to_py(ExprError::InvalidBounds, None));
+            }
+            let salt: String = tup.get_item(4)?.extract()?;
+            Ok(FormulaExpr::Jitter {
+                base,
+                low,
+                high,
+                salt,
+            })
+        }
+        "map_attr" => {
+            if tup.len() != 4 && tup.len() != 5 {
+                return Err(PyValueError::new_err(
+                    "map_attr formula spec expects 4 or 5 elements",
+                ));
+            }
+            let root_attr: String = tup.get_item(1)?.extract()?;
+            let path = parse_non_empty_str_path(&tup.get_item(2)?, "map_attr")?;
+            let default = if tup.len() == 4 {
+                py_to_rational(py, &tup.get_item(3)?)?
+            } else {
+                let num_obj = tup.get_item(3)?;
+                let den_obj = tup.get_item(4)?;
+                if num_obj.is_instance_of::<PyBool>() || den_obj.is_instance_of::<PyBool>() {
+                    return Err(PyTypeError::new_err(
+                        "rational numerator and denominator must be int, not bool",
+                    ));
+                }
+                if !num_obj.is_instance_of::<PyInt>() || !den_obj.is_instance_of::<PyInt>() {
+                    return Err(PyTypeError::new_err(
+                        "rational numerator and denominator must be int",
+                    ));
+                }
+                let num = py_int_to_bigint(py, &num_obj)?;
+                let den = py_int_to_bigint(py, &den_obj)?;
+                Rational::from_ratio(num, den).map_err(|e| expr_err_to_py(e, None))?
+            };
+            Ok(FormulaExpr::MapAttr {
+                root_attr,
+                path,
+                default,
+            })
+        }
         "add" => {
             ensure_arity(tup, 2, "add")?;
             Ok(FormulaExpr::Add(parse_formula_list(
@@ -424,6 +501,48 @@ fn parse_bool_spec(py: Python<'_>, spec: &Bound<'_, PyAny>, depth: usize) -> PyR
                 value: py_to_scalar_strict(py, &tup.get_item(2)?)?,
             })
         }
+        "map_eq" => {
+            ensure_arity(tup, 4, "map_eq")?;
+            let root_attr: String = tup.get_item(1)?.extract()?;
+            let path = parse_non_empty_str_path(&tup.get_item(2)?, "map_eq")?;
+            let value = py_to_scalar_strict(py, &tup.get_item(3)?)?;
+            Ok(BoolExpr::MapEq {
+                root_attr,
+                path,
+                value,
+            })
+        }
+        "map_in" => {
+            ensure_arity(tup, 4, "map_in")?;
+            let root_attr: String = tup.get_item(1)?.extract()?;
+            let path = parse_non_empty_str_path(&tup.get_item(2)?, "map_in")?;
+            let vals_obj = tup.get_item(3)?;
+            let mut values = Vec::new();
+            for item in vals_obj.try_iter()? {
+                let item = item?;
+                values.push(py_to_scalar_strict(py, &item)?);
+            }
+            Ok(BoolExpr::MapIn {
+                root_attr,
+                path,
+                values,
+            })
+        }
+        "map_present" => {
+            ensure_arity(tup, 3, "map_present")?;
+            let root_attr: String = tup.get_item(1)?.extract()?;
+            let path = parse_non_empty_str_path(&tup.get_item(2)?, "map_present")?;
+            Ok(BoolExpr::MapPresent { root_attr, path })
+        }
+        "map_has_attr_key" => {
+            ensure_arity(tup, 3, "map_has_attr_key")?;
+            let root_attr: String = tup.get_item(1)?.extract()?;
+            let key_attr: String = tup.get_item(2)?.extract()?;
+            Ok(BoolExpr::MapHasAttrKey {
+                root_attr,
+                key_attr,
+            })
+        }
         "callback" => {
             ensure_arity(tup, 2, "callback")?;
             Ok(BoolExpr::Callback(tup.get_item(1)?.extract::<String>()?))
@@ -459,6 +578,36 @@ fn parse_bool_list(
     ))
 }
 
+fn parse_non_empty_str_path(obj: &Bound<'_, PyAny>, tag: &str) -> PyResult<Vec<String>> {
+    if obj.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(format!(
+            "{tag} path must be a tuple or list of str, not str"
+        )));
+    }
+    let mut out = Vec::new();
+    if let Ok(tup) = obj.downcast::<PyTuple>() {
+        out.reserve(tup.len());
+        for item in tup.iter() {
+            out.push(item.extract::<String>()?);
+        }
+    } else if let Ok(list) = obj.downcast::<PyList>() {
+        out.reserve(list.len());
+        for item in list.iter() {
+            out.push(item.extract::<String>()?);
+        }
+    } else {
+        return Err(PyTypeError::new_err(format!(
+            "{tag} path must be a tuple or list of str"
+        )));
+    }
+    if out.is_empty() {
+        return Err(PyValueError::new_err(format!(
+            "{tag} path must be non-empty"
+        )));
+    }
+    Ok(out)
+}
+
 fn ensure_arity(tup: &Bound<'_, PyTuple>, expected: usize, tag: &str) -> PyResult<()> {
     if tup.len() != expected {
         return Err(PyValueError::new_err(format!(
@@ -490,6 +639,45 @@ fn formula_expr_to_spec(py: Python<'_>, expr: &FormulaExpr) -> PyResult<PyObject
         FormulaExpr::Abs(inner) => {
             let child = formula_expr_to_spec(py, inner)?;
             Ok(("abs", child).into_pyobject(py)?.into_any().unbind())
+        }
+        FormulaExpr::Floor(inner) => {
+            let child = formula_expr_to_spec(py, inner)?;
+            Ok(("floor", child).into_pyobject(py)?.into_any().unbind())
+        }
+        FormulaExpr::Trunc(inner) => {
+            let child = formula_expr_to_spec(py, inner)?;
+            Ok(("trunc", child).into_pyobject(py)?.into_any().unbind())
+        }
+        FormulaExpr::Jitter {
+            base,
+            low,
+            high,
+            salt,
+        } => {
+            let child = formula_expr_to_spec(py, base)?;
+            Ok(("jitter", child, *low, *high, salt.as_str())
+                .into_pyobject(py)?
+                .into_any()
+                .unbind())
+        }
+        FormulaExpr::MapAttr {
+            root_attr,
+            path,
+            default,
+        } => {
+            let py_path = PyTuple::new(py, path.iter().map(String::as_str))?;
+            if let Some((n, d)) = default.to_small_pair() {
+                return Ok(("map_attr", root_attr.as_str(), py_path, n, d)
+                    .into_pyobject(py)?
+                    .into_any()
+                    .unbind());
+            }
+            let py_n = bigint_to_py(py, &default.numer_bigint())?;
+            let py_d = bigint_to_py(py, &default.denom_bigint())?;
+            Ok(("map_attr", root_attr.as_str(), py_path, py_n, py_d)
+                .into_pyobject(py)?
+                .into_any()
+                .unbind())
         }
         FormulaExpr::Add(items) => {
             let children = formula_list_to_spec(py, items)?;
@@ -592,6 +780,48 @@ fn bool_expr_to_spec(py: Python<'_>, expr: &BoolExpr) -> PyResult<PyObject> {
                 .into_any()
                 .unbind())
         }
+        BoolExpr::MapEq {
+            root_attr,
+            path,
+            value,
+        } => {
+            let py_path = PyTuple::new(py, path.iter().map(String::as_str))?;
+            let v = scalar_to_py(py, value)?;
+            Ok(("map_eq", root_attr.as_str(), py_path, v)
+                .into_pyobject(py)?
+                .into_any()
+                .unbind())
+        }
+        BoolExpr::MapIn {
+            root_attr,
+            path,
+            values,
+        } => {
+            let py_path = PyTuple::new(py, path.iter().map(String::as_str))?;
+            let mut vals = Vec::with_capacity(values.len());
+            for v in values {
+                vals.push(scalar_to_py(py, v)?);
+            }
+            let py_vals = PyTuple::new(py, vals)?;
+            Ok(("map_in", root_attr.as_str(), py_path, py_vals)
+                .into_pyobject(py)?
+                .into_any()
+                .unbind())
+        }
+        BoolExpr::MapPresent { root_attr, path } => {
+            let py_path = PyTuple::new(py, path.iter().map(String::as_str))?;
+            Ok(("map_present", root_attr.as_str(), py_path)
+                .into_pyobject(py)?
+                .into_any()
+                .unbind())
+        }
+        BoolExpr::MapHasAttrKey {
+            root_attr,
+            key_attr,
+        } => Ok(("map_has_attr_key", root_attr.as_str(), key_attr.as_str())
+            .into_pyobject(py)?
+            .into_any()
+            .unbind()),
         BoolExpr::Callback(name) => {
             Ok(("callback", name.as_str()).into_pyobject(py)?.into_any().unbind())
         }
@@ -669,6 +899,95 @@ impl<'a, 'py> PyExprContext<'a, 'py> {
             .insert(attr.to_string(), val.clone().unbind());
         Ok(val)
     }
+}
+
+fn walk_core_map<'a>(val: &'a Value, path: &[String]) -> Option<&'a Value> {
+    let mut cur = val;
+    for seg in path {
+        match cur {
+            Value::Map(m) => {
+                cur = m.get(seg.as_str())?;
+            }
+            _ => return None,
+        }
+    }
+    Some(cur)
+}
+
+fn core_value_is_truthy(val: &Value) -> bool {
+    match val {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Int(IntVal::Small(n)) => *n != 0,
+        Value::Int(IntVal::Big(b)) => b.sign() != num_bigint::Sign::NoSign,
+        Value::Float(f) => *f != 0.0,
+        Value::Rational(CoreRational::Small(n, _)) => *n != 0,
+        Value::Rational(CoreRational::Big(r)) => r.numer().sign() != num_bigint::Sign::NoSign,
+        Value::Str(s) => !s.is_empty(),
+        Value::Seq(items) => !items.is_empty(),
+        Value::Map(m) => !m.is_empty(),
+    }
+}
+
+fn walk_py_map<'py>(
+    py: Python<'py>,
+    root: &Bound<'py, PyAny>,
+    path: &[String],
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    if let Ok(pm) = root.downcast::<PyPersistentMap>() {
+        return match walk_core_map(&Value::Map(pm.get().inner.clone()), path) {
+            Some(v) => Ok(Some(value_to_py(py, v)?.into_bound(py))),
+            None => Ok(None),
+        };
+    }
+    let sentinel = missing_sentinel(py)?;
+    let mut cur = root.clone();
+    for seg in path {
+        if cur.is_none() {
+            return Ok(None);
+        }
+        if let Ok(pm) = cur.downcast::<PyPersistentMap>() {
+            match pm.get().inner.get(seg.as_str()) {
+                Some(v) => {
+                    cur = value_to_py(py, v)?.into_bound(py);
+                    continue;
+                }
+                None => return Ok(None),
+            }
+        }
+        if let Ok(d) = cur.downcast::<PyDict>() {
+            match d.get_item(seg.as_str())? {
+                Some(v) => {
+                    cur = v;
+                    continue;
+                }
+                None => return Ok(None),
+            }
+        }
+        let get_fn = match getattr_optional(&cur, "get")? {
+            Some(f) if f.is_callable() => f,
+            _ => return Ok(None),
+        };
+        let nxt = get_fn.call1((seg.as_str(), sentinel))?;
+        if nxt.is(sentinel) {
+            return Ok(None);
+        }
+        cur = nxt;
+    }
+    Ok(Some(cur))
+}
+
+fn py_obj_to_map_scalar(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Option<ScalarValue>> {
+    if let Some(s) = py_to_scalar_optional(py, obj)? {
+        return Ok(Some(s));
+    }
+    if obj.is_instance(fraction_type(py)?)? {
+        let r = py_to_rational(py, obj)?;
+        if r.is_integer() {
+            return Ok(Some(ScalarValue::Int(r.numer_bigint())));
+        }
+    }
+    Ok(None)
 }
 
 impl ExprContext for PyExprContext<'_, '_> {
@@ -763,6 +1082,80 @@ impl ExprContext for PyExprContext<'_, '_> {
                 .map_err(|e| self.record_err(e))?;
         }
         Ok(r)
+    }
+
+    fn get_map_rational(
+        &self,
+        root_attr: &str,
+        path: &[String],
+    ) -> Result<Option<Rational>, ExprError> {
+        let root = self.get_attr_py(root_attr).map_err(|e| self.record_err(e))?;
+        if let Ok(pm) = root.downcast::<PyPersistentMap>() {
+            return match walk_core_map(&Value::Map(pm.get().inner.clone()), path) {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) => Ok(Some(core_value_to_rational(v)?)),
+            };
+        }
+        match walk_py_map(self.py, &root, path).map_err(|e| self.record_err(e))? {
+            None => Ok(None),
+            Some(leaf) if leaf.is_none() => Ok(None),
+            Some(leaf) => Ok(Some(
+                py_to_rational(self.py, &leaf).map_err(|e| self.record_err(e))?,
+            )),
+        }
+    }
+
+    fn get_map_attr(
+        &self,
+        root_attr: &str,
+        path: &[String],
+    ) -> Result<Option<ScalarValue>, ExprError> {
+        let root = self.get_attr_py(root_attr).map_err(|e| self.record_err(e))?;
+        if let Ok(pm) = root.downcast::<PyPersistentMap>() {
+            return Ok(match walk_core_map(&Value::Map(pm.get().inner.clone()), path) {
+                None | Some(Value::Null) => Some(ScalarValue::Null),
+                Some(v) => core_value_to_scalar(v),
+            });
+        }
+        match walk_py_map(self.py, &root, path).map_err(|e| self.record_err(e))? {
+            None => Ok(Some(ScalarValue::Null)),
+            Some(leaf) => py_obj_to_map_scalar(self.py, &leaf).map_err(|e| self.record_err(e)),
+        }
+    }
+
+    fn has_map_present(&self, root_attr: &str, path: &[String]) -> Result<bool, ExprError> {
+        let root = self.get_attr_py(root_attr).map_err(|e| self.record_err(e))?;
+        if let Ok(pm) = root.downcast::<PyPersistentMap>() {
+            return Ok(
+                match walk_core_map(&Value::Map(pm.get().inner.clone()), path) {
+                    None => false,
+                    Some(v) => core_value_is_truthy(v),
+                },
+            );
+        }
+        match walk_py_map(self.py, &root, path).map_err(|e| self.record_err(e))? {
+            None => Ok(false),
+            Some(leaf) => leaf.is_truthy().map_err(|e| self.record_err(e)),
+        }
+    }
+
+    fn map_has_attr_key(&self, root_attr: &str, key_attr: &str) -> Result<bool, ExprError> {
+        let key_obj = self.get_attr_py(key_attr).map_err(|e| self.record_err(e))?;
+        let Ok(key_str) = key_obj.extract::<String>() else {
+            return Ok(false);
+        };
+        let root = self.get_attr_py(root_attr).map_err(|e| self.record_err(e))?;
+        if let Ok(pm) = root.downcast::<PyPersistentMap>() {
+            return Ok(matches!(
+                pm.get().inner.get(key_str.as_str()),
+                Some(v) if !matches!(v, Value::Null)
+            ));
+        }
+        let seg = [key_str];
+        match walk_py_map(self.py, &root, &seg).map_err(|e| self.record_err(e))? {
+            None => Ok(false),
+            Some(leaf) => Ok(!leaf.is_none()),
+        }
     }
 }
 
@@ -2231,12 +2624,14 @@ struct NativeRuleEntry {
     rule: NativeChangeRule,
     key_arc: Arc<str>,
     op_arc: Option<Arc<str>>,
+    field_arc: Option<Arc<str>>,
 }
 
 struct CompiledActionEndSpec {
     action_ids: Option<BTreeSet<String>>,
     rules: Vec<NativeRuleEntry>,
     has_dup_targets: bool,
+    enabled: Arc<AtomicBool>,
 }
 
 struct CompiledTimeElapseSpec {
@@ -2245,6 +2640,7 @@ struct CompiledTimeElapseSpec {
     has_dup_char_targets: bool,
     has_dup_global_targets: bool,
     all_char_rules_unfiltered: bool,
+    enabled: Arc<AtomicBool>,
 }
 
 enum CompiledHookSpec {
@@ -2253,9 +2649,13 @@ enum CompiledHookSpec {
 }
 
 fn has_duplicate_rule_keys(rules: &[NativeRuleEntry]) -> bool {
-    let mut seen: HashSet<(RuleScope, &str)> = HashSet::with_capacity(rules.len());
+    let mut seen: HashSet<(RuleScope, &str, Option<&str>)> = HashSet::with_capacity(rules.len());
     for entry in rules {
-        if !seen.insert((entry.rule.scope, entry.rule.key.as_str())) {
+        if !seen.insert((
+            entry.rule.scope,
+            entry.rule.key.as_str(),
+            entry.rule.field.as_deref(),
+        )) {
             return true;
         }
     }
@@ -2927,6 +3327,223 @@ impl ExprContext for StateExprContext<'_, '_> {
     fn eval_formula_callback(&self, name: &str) -> Result<Rational, ExprError> {
         Err(ExprError::MissingCallback(name.to_string()))
     }
+
+    fn jitter_context(&self) -> (i64, i64, i64, &str) {
+        let clock = self.rust_clock.unwrap_or_else(|| {
+            self.get_clock()
+                .ok()
+                .and_then(|c| match c {
+                    IntVal::Small(n) => Some(n),
+                    IntVal::Big(b) => i64::try_from(&b).ok(),
+                })
+                .unwrap_or(0)
+        });
+        let (start, end) = match self.time_window {
+            Some(TimeWindow::Small(s, e, _)) => (*s, *e),
+            Some(TimeWindow::Big(s, e, _)) => {
+                (i64::try_from(s).unwrap_or(0), i64::try_from(e).unwrap_or(0))
+            }
+            None => (0, 0),
+        };
+        (clock, start, end, self.who.unwrap_or(""))
+    }
+
+    fn get_map_rational(
+        &self,
+        root_attr: &str,
+        path: &[String],
+    ) -> Result<Option<Rational>, ExprError> {
+        // Zero-clone fast path on preloaded Rust PersistentMap
+        if let Some(sub) = root_attr.strip_prefix("char.") {
+            if let Some(pm) = self.preloaded_char_pm {
+                let Some(root) = pm.get(sub) else {
+                    return Ok(None);
+                };
+                return match walk_core_map(root, path) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(v) => Ok(Some(core_value_to_rational(v)?)),
+                };
+            }
+        } else if let Some(sub) = root_attr.strip_prefix("global.") {
+            if let Some(pm) = self.preloaded_global_pm {
+                let Some(root) = pm.get(sub) else {
+                    return Ok(None);
+                };
+                return match walk_core_map(root, path) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(v) => Ok(Some(core_value_to_rational(v)?)),
+                };
+            }
+        }
+        let val = self.resolve_attr(root_attr).map_err(|e| self.record_err(e))?;
+        match val {
+            LookupVal::Missing => Ok(None),
+            LookupVal::Core(v) => match walk_core_map(&v, path) {
+                None | Some(Value::Null) => Ok(None),
+                Some(leaf) => Ok(Some(core_value_to_rational(leaf)?)),
+            },
+            LookupVal::Py(obj) => {
+                if obj.is_none() {
+                    return Ok(None);
+                }
+                match walk_py_map(self.py, &obj, path).map_err(|e| self.record_err(e))? {
+                    None => Ok(None),
+                    Some(leaf) if leaf.is_none() => Ok(None),
+                    Some(leaf) => Ok(Some(
+                        py_to_rational(self.py, &leaf).map_err(|e| self.record_err(e))?,
+                    )),
+                }
+            }
+        }
+    }
+
+    fn get_map_attr(
+        &self,
+        root_attr: &str,
+        path: &[String],
+    ) -> Result<Option<ScalarValue>, ExprError> {
+        if let Some(sub) = root_attr.strip_prefix("char.") {
+            if let Some(pm) = self.preloaded_char_pm {
+                let Some(root) = pm.get(sub) else {
+                    return Ok(Some(ScalarValue::Null));
+                };
+                return Ok(match walk_core_map(root, path) {
+                    None | Some(Value::Null) => Some(ScalarValue::Null),
+                    Some(v) => core_value_to_scalar(v),
+                });
+            }
+        } else if let Some(sub) = root_attr.strip_prefix("global.") {
+            if let Some(pm) = self.preloaded_global_pm {
+                let Some(root) = pm.get(sub) else {
+                    return Ok(Some(ScalarValue::Null));
+                };
+                return Ok(match walk_core_map(root, path) {
+                    None | Some(Value::Null) => Some(ScalarValue::Null),
+                    Some(v) => core_value_to_scalar(v),
+                });
+            }
+        }
+        let val = self.resolve_attr(root_attr).map_err(|e| self.record_err(e))?;
+        match val {
+            LookupVal::Missing => Ok(Some(ScalarValue::Null)),
+            LookupVal::Core(v) => Ok(match walk_core_map(&v, path) {
+                None | Some(Value::Null) => Some(ScalarValue::Null),
+                Some(leaf) => core_value_to_scalar(leaf),
+            }),
+            LookupVal::Py(obj) => {
+                if obj.is_none() {
+                    return Ok(Some(ScalarValue::Null));
+                }
+                match walk_py_map(self.py, &obj, path).map_err(|e| self.record_err(e))? {
+                    None => Ok(Some(ScalarValue::Null)),
+                    Some(leaf) => {
+                        py_obj_to_map_scalar(self.py, &leaf).map_err(|e| self.record_err(e))
+                    }
+                }
+            }
+        }
+    }
+
+    fn has_map_present(&self, root_attr: &str, path: &[String]) -> Result<bool, ExprError> {
+        if let Some(sub) = root_attr.strip_prefix("char.") {
+            if let Some(pm) = self.preloaded_char_pm {
+                let Some(root) = pm.get(sub) else {
+                    return Ok(false);
+                };
+                return Ok(match walk_core_map(root, path) {
+                    None => false,
+                    Some(v) => core_value_is_truthy(v),
+                });
+            }
+        } else if let Some(sub) = root_attr.strip_prefix("global.") {
+            if let Some(pm) = self.preloaded_global_pm {
+                let Some(root) = pm.get(sub) else {
+                    return Ok(false);
+                };
+                return Ok(match walk_core_map(root, path) {
+                    None => false,
+                    Some(v) => core_value_is_truthy(v),
+                });
+            }
+        }
+        let val = self.resolve_attr(root_attr).map_err(|e| self.record_err(e))?;
+        match val {
+            LookupVal::Missing => Ok(false),
+            LookupVal::Core(v) => Ok(match walk_core_map(&v, path) {
+                None => false,
+                Some(leaf) => core_value_is_truthy(leaf),
+            }),
+            LookupVal::Py(obj) => {
+                if obj.is_none() {
+                    return Ok(false);
+                }
+                match walk_py_map(self.py, &obj, path).map_err(|e| self.record_err(e))? {
+                    None => Ok(false),
+                    Some(leaf) => leaf.is_truthy().map_err(|e| self.record_err(e)),
+                }
+            }
+        }
+    }
+
+    fn map_has_attr_key(&self, root_attr: &str, key_attr: &str) -> Result<bool, ExprError> {
+        // Ultra-fast path for global map keyed by `who`
+        if key_attr == "who" {
+            let Some(w) = self.who else {
+                return Ok(false);
+            };
+            if let Some(sub) = root_attr.strip_prefix("global.") {
+                if let Some(pm) = self.preloaded_global_pm {
+                    return Ok(match pm.get(sub) {
+                        Some(Value::Map(m)) => {
+                            matches!(m.get(w), Some(v) if !matches!(v, Value::Null))
+                        }
+                        _ => false,
+                    });
+                }
+            }
+        }
+        let key_opt = self.get_scalar_attr(key_attr)?;
+        let Some(ScalarValue::Str(key_str)) = key_opt else {
+            return Ok(false);
+        };
+        if let Some(sub) = root_attr.strip_prefix("char.") {
+            if let Some(pm) = self.preloaded_char_pm {
+                return Ok(match pm.get(sub) {
+                    Some(Value::Map(m)) => {
+                        matches!(m.get(key_str.as_str()), Some(v) if !matches!(v, Value::Null))
+                    }
+                    _ => false,
+                });
+            }
+        } else if let Some(sub) = root_attr.strip_prefix("global.") {
+            if let Some(pm) = self.preloaded_global_pm {
+                return Ok(match pm.get(sub) {
+                    Some(Value::Map(m)) => {
+                        matches!(m.get(key_str.as_str()), Some(v) if !matches!(v, Value::Null))
+                    }
+                    _ => false,
+                });
+            }
+        }
+        let val = self.resolve_attr(root_attr).map_err(|e| self.record_err(e))?;
+        match val {
+            LookupVal::Missing => Ok(false),
+            LookupVal::Core(Value::Map(m)) => {
+                Ok(matches!(m.get(key_str.as_str()), Some(v) if !matches!(v, Value::Null)))
+            }
+            LookupVal::Core(_) => Ok(false),
+            LookupVal::Py(obj) => {
+                if obj.is_none() {
+                    return Ok(false);
+                }
+                let seg = [key_str];
+                match walk_py_map(self.py, &obj, &seg).map_err(|e| self.record_err(e))? {
+                    None => Ok(false),
+                    Some(leaf) => Ok(!leaf.is_none()),
+                }
+            }
+        }
+    }
 }
 
 fn extract_optional_action_ids(
@@ -2977,9 +3594,9 @@ fn parse_change_rule_tuple(
     let tup = item
         .downcast::<PyTuple>()
         .map_err(|_| PyTypeError::new_err("compiled rule entry must be a tuple"))?;
-    if tup.len() != 13 {
+    if tup.len() != 14 {
         return Err(PyValueError::new_err(format!(
-            "compiled rule entry expects 13 fields, got {}",
+            "compiled rule entry expects 14 fields, got {}",
             tup.len()
         )));
     }
@@ -3021,9 +3638,16 @@ fn parse_change_rule_tuple(
     };
     let reason_obj = tup.get_item(12)?;
     let reason = py_to_value(py, &reason_obj)?;
+    let field_obj = tup.get_item(13)?;
+    let field = if field_obj.is_none() {
+        None
+    } else {
+        Some(field_obj.extract::<String>()?)
+    };
 
     let key_arc: Arc<str> = Arc::from(key.as_str());
     let op_arc: Option<Arc<str>> = op.as_deref().map(Arc::from);
+    let field_arc: Option<Arc<str>> = field.as_deref().map(Arc::from);
 
     let rule = CompiledChangeRule {
         key,
@@ -3039,13 +3663,166 @@ fn parse_change_rule_tuple(
         skip_zero,
         op,
         reason,
+        field,
     };
     rule.validate().map_err(PyValueError::new_err)?;
     Ok(NativeRuleEntry {
         rule,
         key_arc,
         op_arc,
+        field_arc,
     })
+}
+
+struct PendingFieldPatch {
+    who: Option<Arc<str>>,
+    key: Arc<str>,
+    reason: Value,
+    updates: Vec<(Arc<str>, Value)>,
+    emitted_idx: usize,
+}
+
+fn eval_field_rule_native<'py>(
+    py: Python<'py>,
+    entry: &NativeRuleEntry,
+    field_arc: &Arc<str>,
+    target_who: Option<&Arc<str>>,
+    ctx: &StateExprContext<'_, 'py>,
+    pending_patches: &mut Vec<PendingFieldPatch>,
+    emitted: &mut Vec<Effect>,
+) -> PyResult<()> {
+    let rule = &entry.rule;
+    if !rule
+        .eval_condition_uncached(ctx)
+        .map_err(|e| expr_err_to_py(e, ctx.take_err()))?
+    {
+        return Ok(());
+    }
+
+    let need_current = rule.mode == RuleMode::Add || rule.skip_unchanged;
+    let current_rat: Option<Rational> = if need_current {
+        let mut from_pending: Option<Option<Rational>> = None;
+        for patch in pending_patches.iter() {
+            if patch.key.as_ref() == entry.key_arc.as_ref()
+                && patch.who.as_deref() == target_who.map(Arc::as_ref)
+            {
+                if let Some((_, prev_val)) = patch
+                    .updates
+                    .iter()
+                    .find(|(f, _)| f.as_ref() == field_arc.as_ref())
+                {
+                    from_pending = Some(match prev_val {
+                        Value::Null => None,
+                        v => Some(core_value_to_rational(v).map_err(|e| expr_err_to_py(e, None))?),
+                    });
+                }
+                break;
+            }
+        }
+        if let Some(hit) = from_pending {
+            hit
+        } else if let Some(pm) = match rule.scope {
+            RuleScope::Character => ctx.preloaded_char_pm,
+            RuleScope::Global => ctx.preloaded_global_pm,
+        } {
+            match pm.get(&rule.key) {
+                Some(Value::Map(inner)) => match inner.get(field_arc.as_ref()) {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Int(IntVal::Small(n))) => Some(Rational::from_i64(*n)),
+                    Some(v) => {
+                        Some(core_value_to_rational(v).map_err(|e| expr_err_to_py(e, None))?)
+                    }
+                },
+                _ => None,
+            }
+        } else {
+            let lookup = match rule.scope {
+                RuleScope::Character => ctx.lookup_char_data(&rule.key)?,
+                RuleScope::Global => ctx.lookup_global_data(&rule.key)?,
+            };
+            match lookup {
+                LookupVal::Missing => None,
+                LookupVal::Core(Value::Map(inner)) => match inner.get(field_arc.as_ref()) {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Int(IntVal::Small(n))) => Some(Rational::from_i64(*n)),
+                    Some(v) => {
+                        Some(core_value_to_rational(v).map_err(|e| expr_err_to_py(e, None))?)
+                    }
+                },
+                LookupVal::Core(_) => None,
+                LookupVal::Py(obj) => {
+                    if obj.is_none() {
+                        None
+                    } else {
+                        let seg = [field_arc.to_string()];
+                        match walk_py_map(py, &obj, &seg)? {
+                            None => None,
+                            Some(leaf) if leaf.is_none() => None,
+                            Some(leaf) => Some(py_to_rational(py, &leaf)?),
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        None
+    };
+
+    let Some(coerced) = rule
+        .compute_value_fast_after_condition_uncached(current_rat.as_ref(), None, ctx)
+        .map_err(|e| expr_err_to_py(e, ctx.take_err()))?
+    else {
+        return Ok(());
+    };
+    let new_core = fast_coerced_to_core_value(&coerced);
+
+    if let Some(patch) = pending_patches.iter_mut().find(|p| {
+        p.key.as_ref() == entry.key_arc.as_ref() && p.who.as_deref() == target_who.map(Arc::as_ref)
+    }) {
+        if let Some(slot) = patch
+            .updates
+            .iter_mut()
+            .find(|(f, _)| f.as_ref() == field_arc.as_ref())
+        {
+            slot.1 = new_core;
+        } else {
+            patch.updates.push((Arc::clone(field_arc), new_core));
+        }
+    } else {
+        let emitted_idx = emitted.len();
+        // Reserve slot in `emitted` to preserve exact first-appearance rule order.
+        emitted.push(Effect::Notice {
+            port: Arc::from(""),
+        });
+        pending_patches.push(PendingFieldPatch {
+            who: target_who.cloned(),
+            key: Arc::clone(&entry.key_arc),
+            reason: rule.reason.clone(),
+            updates: vec![(Arc::clone(field_arc), new_core)],
+            emitted_idx,
+        });
+    }
+    Ok(())
+}
+
+fn flush_pending_field_patches(
+    pending_patches: &mut Vec<PendingFieldPatch>,
+    emitted: &mut [Effect],
+) {
+    for patch in pending_patches.drain(..) {
+        let mut map_mut = PersistentMap::empty().mutate();
+        for (f, v) in patch.updates {
+            map_mut.set(f, v);
+        }
+        let patch_map = map_mut.finish();
+        emitted[patch.emitted_idx] = Effect::Change(ChangePayload {
+            who: patch.who,
+            key: patch.key,
+            op: Arc::from("patch"),
+            operand: Value::Map(patch_map),
+            reason: patch.reason,
+        });
+    }
 }
 
 fn eval_single_rule_native<'py>(
@@ -3200,6 +3977,9 @@ fn run_compiled_action_end<'py>(
     spec: &CompiledActionEndSpec,
     effects: &Bound<'py, PyAny>,
 ) -> PyResult<PyObject> {
+    if !spec.enabled.load(Ordering::Relaxed) {
+        return Ok(effects.clone().unbind());
+    }
     let bindings = engine.bindings();
     let cur_act = bindings.ctx_current_action(py)?;
     if cur_act.is_none() {
@@ -3247,6 +4027,7 @@ fn run_compiled_action_end<'py>(
                 None
             };
             let mut emitted: Vec<Effect> = Vec::new();
+            let mut pending_patches: Vec<PendingFieldPatch> = Vec::new();
             for entry in &spec.rules {
                 if !entry.rule.matches_action_id(Some(act_id)) {
                     continue;
@@ -3256,7 +4037,17 @@ fn run_compiled_action_end<'py>(
                         if ch_opt.is_none() {
                             continue;
                         }
-                        if let Some(eff) = eval_single_rule_native(
+                        if let Some(ref field_arc) = entry.field_arc {
+                            eval_field_rule_native(
+                                py,
+                                entry,
+                                field_arc,
+                                Some(who_arc),
+                                &char_ctx,
+                                &mut pending_patches,
+                                &mut emitted,
+                            )?;
+                        } else if let Some(eff) = eval_single_rule_native(
                             py,
                             entry,
                             Some(who_arc),
@@ -3267,7 +4058,17 @@ fn run_compiled_action_end<'py>(
                         }
                     }
                     RuleScope::Global => {
-                        if let Some(eff) = eval_single_rule_native(
+                        if let Some(ref field_arc) = entry.field_arc {
+                            eval_field_rule_native(
+                                py,
+                                entry,
+                                field_arc,
+                                None,
+                                &global_ctx,
+                                &mut pending_patches,
+                                &mut emitted,
+                            )?;
+                        } else if let Some(eff) = eval_single_rule_native(
                             py,
                             entry,
                             None,
@@ -3278,6 +4079,9 @@ fn run_compiled_action_end<'py>(
                         }
                     }
                 }
+            }
+            if !pending_patches.is_empty() {
+                flush_pending_field_patches(&mut pending_patches, &mut emitted);
             }
             return PyNativeEffectBatch::append_native(
                 py,
@@ -3335,6 +4139,7 @@ fn run_compiled_action_end<'py>(
         None
     };
     let mut emitted: Vec<Effect> = Vec::new();
+    let mut pending_patches: Vec<PendingFieldPatch> = Vec::new();
 
     for entry in &spec.rules {
         if !entry.rule.matches_action_id(Some(act_id)) {
@@ -3345,7 +4150,17 @@ fn run_compiled_action_end<'py>(
                 if char_ref.is_none() {
                     continue;
                 }
-                if let Some(eff) = eval_single_rule_native(
+                if let Some(ref field_arc) = entry.field_arc {
+                    eval_field_rule_native(
+                        py,
+                        entry,
+                        field_arc,
+                        Some(&who_arc),
+                        &char_ctx,
+                        &mut pending_patches,
+                        &mut emitted,
+                    )?;
+                } else if let Some(eff) = eval_single_rule_native(
                     py,
                     entry,
                     Some(&who_arc),
@@ -3356,7 +4171,17 @@ fn run_compiled_action_end<'py>(
                 }
             }
             RuleScope::Global => {
-                if let Some(eff) = eval_single_rule_native(
+                if let Some(ref field_arc) = entry.field_arc {
+                    eval_field_rule_native(
+                        py,
+                        entry,
+                        field_arc,
+                        None,
+                        &global_ctx,
+                        &mut pending_patches,
+                        &mut emitted,
+                    )?;
+                } else if let Some(eff) = eval_single_rule_native(
                     py,
                     entry,
                     None,
@@ -3367,6 +4192,9 @@ fn run_compiled_action_end<'py>(
                 }
             }
         }
+    }
+    if !pending_patches.is_empty() {
+        flush_pending_field_patches(&mut pending_patches, &mut emitted);
     }
 
     PyNativeEffectBatch::append_native(
@@ -3384,6 +4212,9 @@ fn run_compiled_time_elapse<'py>(
     spec: &CompiledTimeElapseSpec,
     effects: &Bound<'py, PyAny>,
 ) -> PyResult<PyObject> {
+    if !spec.enabled.load(Ordering::Relaxed) {
+        return Ok(effects.clone().unbind());
+    }
     let bindings = engine.bindings();
     let win_obj = bindings.ctx_current_time_window(py)?;
     if win_obj.is_none() {
@@ -3444,11 +4275,22 @@ fn run_compiled_time_elapse<'py>(
                 if let Some(ov) = char_overrides.as_mut() {
                     ov.clear();
                 }
+                let mut pending_patches: Vec<PendingFieldPatch> = Vec::new();
                 for entry in &spec.char_rules {
                     if !spec.all_char_rules_unfiltered && !entry.rule.matches_action_id(act_id) {
                         continue;
                     }
-                    if let Some(eff) = eval_single_rule_native(
+                    if let Some(ref field_arc) = entry.field_arc {
+                        eval_field_rule_native(
+                            py,
+                            entry,
+                            field_arc,
+                            Some(who_arc),
+                            &char_ctx,
+                            &mut pending_patches,
+                            &mut emitted,
+                        )?;
+                    } else if let Some(eff) = eval_single_rule_native(
                         py,
                         entry,
                         Some(who_arc),
@@ -3457,6 +4299,9 @@ fn run_compiled_time_elapse<'py>(
                     )? {
                         emitted.push(eff);
                     }
+                }
+                if !pending_patches.is_empty() {
+                    flush_pending_field_patches(&mut pending_patches, &mut emitted);
                 }
             }
         }
@@ -3478,8 +4323,19 @@ fn run_compiled_time_elapse<'py>(
             } else {
                 None
             };
+            let mut pending_patches: Vec<PendingFieldPatch> = Vec::new();
             for entry in &spec.global_rules {
-                if let Some(eff) = eval_single_rule_native(
+                if let Some(ref field_arc) = entry.field_arc {
+                    eval_field_rule_native(
+                        py,
+                        entry,
+                        field_arc,
+                        None,
+                        &global_ctx,
+                        &mut pending_patches,
+                        &mut emitted,
+                    )?;
+                } else if let Some(eff) = eval_single_rule_native(
                     py,
                     entry,
                     None,
@@ -3488,6 +4344,9 @@ fn run_compiled_time_elapse<'py>(
                 )? {
                     emitted.push(eff);
                 }
+            }
+            if !pending_patches.is_empty() {
+                flush_pending_field_patches(&mut pending_patches, &mut emitted);
             }
         }
 
@@ -3574,11 +4433,22 @@ fn run_compiled_time_elapse<'py>(
             if let Some(ov) = char_overrides.as_mut() {
                 ov.clear();
             }
+            let mut pending_patches: Vec<PendingFieldPatch> = Vec::new();
             for entry in &spec.char_rules {
                 if !entry.rule.matches_action_id(cached_act_id) {
                     continue;
                 }
-                if let Some(eff) = eval_single_rule_native(
+                if let Some(ref field_arc) = entry.field_arc {
+                    eval_field_rule_native(
+                        py,
+                        entry,
+                        field_arc,
+                        Some(who_arc),
+                        &char_ctx,
+                        &mut pending_patches,
+                        &mut emitted,
+                    )?;
+                } else if let Some(eff) = eval_single_rule_native(
                     py,
                     entry,
                     Some(who_arc),
@@ -3587,6 +4457,9 @@ fn run_compiled_time_elapse<'py>(
                 )? {
                     emitted.push(eff);
                 }
+            }
+            if !pending_patches.is_empty() {
+                flush_pending_field_patches(&mut pending_patches, &mut emitted);
             }
         }
     }
@@ -3609,8 +4482,19 @@ fn run_compiled_time_elapse<'py>(
         } else {
             None
         };
+        let mut pending_patches: Vec<PendingFieldPatch> = Vec::new();
         for entry in &spec.global_rules {
-            if let Some(eff) = eval_single_rule_native(
+            if let Some(ref field_arc) = entry.field_arc {
+                eval_field_rule_native(
+                    py,
+                    entry,
+                    field_arc,
+                    None,
+                    &global_ctx,
+                    &mut pending_patches,
+                    &mut emitted,
+                )?;
+            } else if let Some(eff) = eval_single_rule_native(
                 py,
                 entry,
                 None,
@@ -3619,6 +4503,9 @@ fn run_compiled_time_elapse<'py>(
             )? {
                 emitted.push(eff);
             }
+        }
+        if !pending_patches.is_empty() {
+            flush_pending_field_patches(&mut pending_patches, &mut emitted);
         }
     }
 
@@ -3635,6 +4522,7 @@ fn run_compiled_time_elapse<'py>(
 pub(crate) struct PyRustCompiledHook {
     native_id: String,
     slot: Arc<RwLock<Option<Arc<CompiledHookSpec>>>>,
+    enabled: Arc<AtomicBool>,
 }
 
 impl PyRustCompiledHook {
@@ -3678,6 +4566,15 @@ impl PyRustCompiledHook {
             .is_some()
     }
 
+    #[getter]
+    fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
+    }
+
     fn unregister(&self) -> bool {
         self.unregister_inner()
     }
@@ -3698,10 +4595,12 @@ pub(crate) fn expr_register_action_end_hook(
         parsed_rules.push(parse_change_rule_tuple(py, &item)?);
     }
     let has_dup_targets = has_duplicate_rule_keys(&parsed_rules);
+    let enabled = Arc::new(AtomicBool::new(true));
     let spec = Arc::new(CompiledHookSpec::ActionEnd(CompiledActionEndSpec {
         action_ids: top_action_ids,
         rules: parsed_rules,
         has_dup_targets,
+        enabled: Arc::clone(&enabled),
     }));
 
     let native_id = allocate_native_id("action_end", name);
@@ -3738,7 +4637,11 @@ pub(crate) fn expr_register_action_end_hook(
         reg.register_output_hook(native_id.clone(), callback);
     }
 
-    Ok(PyRustCompiledHook { native_id, slot })
+    Ok(PyRustCompiledHook {
+        native_id,
+        slot,
+        enabled,
+    })
 }
 
 #[pyfunction]
@@ -3768,12 +4671,14 @@ pub(crate) fn expr_register_time_elapse_hook(
     let has_dup_char_targets = has_duplicate_rule_keys(&char_rules);
     let has_dup_global_targets = has_duplicate_rule_keys(&global_rules);
     let all_char_rules_unfiltered = char_rules.iter().all(|r| r.rule.action_ids.is_none());
+    let enabled = Arc::new(AtomicBool::new(true));
     let spec = Arc::new(CompiledHookSpec::TimeElapse(CompiledTimeElapseSpec {
         char_rules,
         global_rules,
         has_dup_char_targets,
         has_dup_global_targets,
         all_char_rules_unfiltered,
+        enabled: Arc::clone(&enabled),
     }));
 
     let native_id = allocate_native_id("time_elapse", name);
@@ -3810,7 +4715,206 @@ pub(crate) fn expr_register_time_elapse_hook(
         reg.register_output_hook(native_id.clone(), callback);
     }
 
-    Ok(PyRustCompiledHook { native_id, slot })
+    Ok(PyRustCompiledHook {
+        native_id,
+        slot,
+        enabled,
+    })
+}
+
+fn value_exact_same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Float(x), Value::Float(y)) => x == y,
+        (Value::Rational(x), Value::Rational(y)) => x == y,
+        (Value::Str(x), Value::Str(y)) => x == y,
+        (Value::Seq(xs), Value::Seq(ys)) => {
+            xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys.iter())
+                    .all(|(x, y)| value_exact_same(x, y))
+        }
+        (Value::Map(xm), Value::Map(ym)) => {
+            if xm.ptr_eq(ym) {
+                return true;
+            }
+            if xm.len() != ym.len() {
+                return false;
+            }
+            for (k, xv) in xm.iter() {
+                match ym.get(k.as_ref()) {
+                    Some(yv) if value_exact_same(xv, yv) => {}
+                    _ => return false,
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+#[pyclass(frozen, name = "RustMapPatchRule")]
+pub(crate) struct PyRustMapPatchRule {
+    native_id: String,
+    active: Arc<AtomicBool>,
+}
+
+impl PyRustMapPatchRule {
+    fn unregister_inner(&self) -> bool {
+        let was_active = self.active.swap(false, Ordering::Relaxed);
+        let removed = {
+            let mut reg = native_callback_registry()
+                .write()
+                .expect("native callback registry lock poisoned");
+            reg.unregister_batch_rule(&self.native_id)
+        };
+        was_active || removed
+    }
+}
+
+impl Drop for PyRustMapPatchRule {
+    fn drop(&mut self) {
+        let _ = self.unregister_inner();
+    }
+}
+
+#[pymethods]
+impl PyRustMapPatchRule {
+    #[getter]
+    fn native_id(&self) -> Option<String> {
+        if self.active.load(Ordering::Relaxed) {
+            Some(self.native_id.clone())
+        } else {
+            None
+        }
+    }
+
+    #[getter]
+    fn active(&self) -> bool {
+        self.active.load(Ordering::Relaxed)
+    }
+
+    fn unregister(&self) -> bool {
+        self.unregister_inner()
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (key, defaults))]
+pub(crate) fn expr_register_map_patch_rule(
+    py: Python<'_>,
+    key: &str,
+    defaults: &Bound<'_, PyAny>,
+) -> PyResult<PyRustMapPatchRule> {
+    if key.is_empty() {
+        return Err(PyValueError::new_err(
+            "map patch rule key must be a non-empty string",
+        ));
+    }
+    let default_map = match py_to_value(py, defaults)? {
+        Value::Map(m) => m,
+        _ => {
+            return Err(PyTypeError::new_err(
+                "map patch rule defaults must be a mapping",
+            ));
+        }
+    };
+    let native_id = allocate_native_id("map_patch_rule", Some(key));
+    let active = Arc::new(AtomicBool::new(true));
+    let active_cb = Arc::clone(&active);
+
+    let callback: NativeBatchRuleFn = Arc::new(
+        move |py: Python<'_>,
+              batch: &mut RustCommitBatch<'_>,
+              payload: &ChangePayload|
+              -> Option<PyResult<bool>> {
+            if !active_cb.load(Ordering::Relaxed) {
+                return None;
+            }
+            match payload.op.as_ref() {
+                "patch" => {
+                    let Value::Map(patch_map) = &payload.operand else {
+                        return None;
+                    };
+                    let cur_opt = match batch.get_value(py, payload.who.as_ref(), payload.key.as_ref()) {
+                        Ok(v) => v,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    let base_map: &PersistentMap = match cur_opt.as_ref() {
+                        None | Some(Value::Null) => &default_map,
+                        Some(Value::Map(m)) => m,
+                        Some(_) => return None,
+                    };
+                    let mut changed_any = false;
+                    for (field_k, new_v) in patch_map.iter() {
+                        match base_map.get(field_k.as_ref()) {
+                            Some(cur_v) if value_exact_same(cur_v, new_v) => {}
+                            _ => {
+                                changed_any = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !changed_any {
+                        return Some(Ok(false));
+                    }
+                    let mut map_mut = base_map.mutate();
+                    for (field_k, new_v) in patch_map.iter() {
+                        if let Some(cur_v) = base_map.get(field_k.as_ref()) {
+                            if value_exact_same(cur_v, new_v) {
+                                continue;
+                            }
+                        }
+                        map_mut.set(field_k.clone(), new_v.clone());
+                    }
+                    let updated = map_mut.finish();
+                    if let Err(e) =
+                        batch.set_value(py, payload.who.as_ref(), &payload.key, Value::Map(updated))
+                    {
+                        return Some(Err(e));
+                    }
+                    Some(Ok(true))
+                }
+                "commit" => {
+                    let Value::Seq(items) = &payload.operand else {
+                        return None;
+                    };
+                    if items.len() != 2 {
+                        return None;
+                    }
+                    let expected_old = &items[0];
+                    let new_val = &items[1];
+                    let cur_opt = match batch.get_value(py, payload.who.as_ref(), payload.key.as_ref()) {
+                        Ok(v) => v,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    let cur_val = cur_opt.unwrap_or(Value::Null);
+                    if !value_exact_same(&cur_val, expected_old) {
+                        return None;
+                    }
+                    if let Err(e) =
+                        batch.set_value(py, payload.who.as_ref(), &payload.key, new_val.clone())
+                    {
+                        return Some(Err(e));
+                    }
+                    Some(Ok(true))
+                }
+                _ => None,
+            }
+        },
+    );
+
+    {
+        let mut reg = native_callback_registry()
+            .write()
+            .expect("native callback registry lock poisoned");
+        reg.register_batch_rule(native_id.clone(), callback);
+    }
+
+    Ok(PyRustMapPatchRule { native_id, active })
 }
 
 #[pyclass(frozen, name = "RustCharacterPredicate")]

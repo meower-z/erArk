@@ -15,7 +15,7 @@ from typing import Any, TypedDict, cast
 from Script.Core.num import Num
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import identity, modes
-from plugins import working_buffer as working
+from plugins import expr, working_buffer as working
 from Script.Modules.save_load import pickled, reset
 
 KEY = "body.needs"
@@ -134,17 +134,27 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
 working.register(KEY, _DEFAULT_MAP, fold, direct_commit=True)
 working.register(NOISE, kernel_state.EMPTY_DATA)
 
+_MAP_RULE = expr.compile_map_patch_rule(KEY, DEFAULT)
+""" body.needs 的原生映射补丁/提交批处理规则句柄 """
 
-@core.rule(KEY)
+
+@core.rule(KEY, native_id=_MAP_RULE.native_id)
 def apply(game: core.GameState, change: core.Change) -> core.GameState:
     """
-    body.needs 的规则：经 working.apply_folded 直接提交折叠值或重放操作
+    body.needs 的规则：支持 patch 局部字段合并，其余经 working.apply_folded 提交折叠值或重放操作
     Keyword arguments:
     game -- 状态
-    change -- working.flush 给的 Change
+    change -- working.flush 或编译时间演化规则给的 Change
     Return arguments:
     GameState -- 新状态
     """
+    if change.op == "patch":
+        current = core.value(game, change.who, change.key)
+        base = _DEFAULT_MAP if current is None else current
+        updated = fold(base, "set", change.operand)
+        if updated is base:
+            return game
+        return core.with_value(game, change.who, change.key, updated)
     return working.apply_folded(game, change)
 
 

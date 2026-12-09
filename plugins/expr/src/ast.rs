@@ -576,6 +576,19 @@ pub enum FormulaExpr {
     Callback(String),
     Neg(Box<FormulaExpr>),
     Abs(Box<FormulaExpr>),
+    Floor(Box<FormulaExpr>),
+    Trunc(Box<FormulaExpr>),
+    Jitter {
+        base: Box<FormulaExpr>,
+        low: i64,
+        high: i64,
+        salt: String,
+    },
+    MapAttr {
+        root_attr: String,
+        path: Vec<String>,
+        default: Rational,
+    },
     Add(Vec<FormulaExpr>),
     Sub(Box<FormulaExpr>, Box<FormulaExpr>),
     Mul(Vec<FormulaExpr>),
@@ -617,6 +630,24 @@ pub enum BoolExpr {
         attr: String,
         value: ScalarValue,
     },
+    MapEq {
+        root_attr: String,
+        path: Vec<String>,
+        value: ScalarValue,
+    },
+    MapIn {
+        root_attr: String,
+        path: Vec<String>,
+        values: Vec<ScalarValue>,
+    },
+    MapPresent {
+        root_attr: String,
+        path: Vec<String>,
+    },
+    MapHasAttrKey {
+        root_attr: String,
+        key_attr: String,
+    },
     Callback(String),
 }
 
@@ -625,6 +656,54 @@ pub enum ExtractedCondition {
     AttrEq { attr: String, value: ScalarValue },
     AttrContains { attr: String, value: ScalarValue },
     Pred(String),
+}
+
+#[inline]
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h
+}
+
+#[inline]
+fn splitmix64(x: u64) -> u64 {
+    let mut z = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// Deterministic unbiased integer draw in `[low, high]` keyed by `(clock, start, end, who, salt)`.
+pub fn deterministic_jitter_factor(
+    clock: i64,
+    start: i64,
+    end: i64,
+    who: &str,
+    salt: &str,
+    low: i64,
+    high: i64,
+) -> i64 {
+    debug_assert!(low <= high);
+    let mut s = splitmix64(clock as u64);
+    s = splitmix64(s ^ (start as u64));
+    s = splitmix64(s ^ (end as u64));
+    s = splitmix64(s ^ fnv1a_64(who.as_bytes()));
+    s = splitmix64(s ^ fnv1a_64(salt.as_bytes()));
+    let span128 = (high as i128) - (low as i128) + 1;
+    if span128 == 1 {
+        low
+    } else if let Ok(span) = u64::try_from(span128) {
+        let threshold = 0u64.wrapping_sub(span) % span;
+        while s < threshold {
+            s = splitmix64(s);
+        }
+        ((low as i128) + ((s % span) as i128)) as i64
+    } else {
+        s as i64
+    }
 }
 
 pub trait ExprContext {
@@ -639,6 +718,29 @@ pub trait ExprContext {
     fn attr_contains(&self, attr: &str, value: &ScalarValue) -> Result<bool, ExprError>;
     fn eval_bool_callback(&self, name: &str) -> Result<bool, ExprError>;
     fn eval_formula_callback(&self, name: &str) -> Result<Rational, ExprError>;
+    fn jitter_context(&self) -> (i64, i64, i64, &str) {
+        (0, 0, 0, "")
+    }
+    fn get_map_rational(
+        &self,
+        _root_attr: &str,
+        _path: &[String],
+    ) -> Result<Option<Rational>, ExprError> {
+        Ok(None)
+    }
+    fn get_map_attr(
+        &self,
+        _root_attr: &str,
+        _path: &[String],
+    ) -> Result<Option<ScalarValue>, ExprError> {
+        Ok(Some(ScalarValue::Null))
+    }
+    fn has_map_present(&self, _root_attr: &str, _path: &[String]) -> Result<bool, ExprError> {
+        Ok(false)
+    }
+    fn map_has_attr_key(&self, _root_attr: &str, _key_attr: &str) -> Result<bool, ExprError> {
+        Ok(false)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -668,7 +770,24 @@ impl FormulaExpr {
         }
         match self {
             FormulaExpr::Const(_) | FormulaExpr::Attr(_) | FormulaExpr::Callback(_) => Ok(()),
-            FormulaExpr::Neg(inner) | FormulaExpr::Abs(inner) => inner.validate_depth(depth + 1),
+            FormulaExpr::MapAttr { path, .. } => {
+                if path.is_empty() {
+                    return Err(ExprError::EmptyVariadic("map_attr"));
+                }
+                Ok(())
+            }
+            FormulaExpr::Neg(inner)
+            | FormulaExpr::Abs(inner)
+            | FormulaExpr::Floor(inner)
+            | FormulaExpr::Trunc(inner) => inner.validate_depth(depth + 1),
+            FormulaExpr::Jitter {
+                base, low, high, ..
+            } => {
+                if low > high {
+                    return Err(ExprError::InvalidBounds);
+                }
+                base.validate_depth(depth + 1)
+            }
             FormulaExpr::Add(items) | FormulaExpr::Mul(items) => {
                 for item in items {
                     item.validate_depth(depth + 1)?;
@@ -743,6 +862,42 @@ impl FormulaExpr {
             FormulaExpr::Callback(name) => ctx.eval_formula_callback(name),
             FormulaExpr::Neg(inner) => Ok(-inner.eval_validated_uncached(ctx)?),
             FormulaExpr::Abs(inner) => Ok(inner.eval_validated_uncached(ctx)?.abs()),
+            FormulaExpr::Floor(inner) => {
+                let v = inner.eval_validated_uncached(ctx)?;
+                Ok(match v.floor_int_small() {
+                    Some(n) => Rational::from_i64(n),
+                    None => Rational::from_bigint(v.floor_int()),
+                })
+            }
+            FormulaExpr::Trunc(inner) => {
+                let v = inner.eval_validated_uncached(ctx)?;
+                Ok(match v.trunc_int_small() {
+                    Some(n) => Rational::from_i64(n),
+                    None => Rational::from_bigint(v.trunc_int()),
+                })
+            }
+            FormulaExpr::Jitter {
+                base,
+                low,
+                high,
+                salt,
+            } => {
+                if low > high {
+                    return Err(ExprError::InvalidBounds);
+                }
+                let base_val = base.eval_validated_uncached(ctx)?;
+                let (clock, start, end, who) = ctx.jitter_context();
+                let k = deterministic_jitter_factor(clock, start, end, who, salt, *low, *high);
+                let factor = Rational::from_i128_parts(k as i128, 100)?;
+                Ok(base_val * factor)
+            }
+            FormulaExpr::MapAttr {
+                root_attr,
+                path,
+                default,
+            } => Ok(ctx
+                .get_map_rational(root_attr, path)?
+                .unwrap_or_else(|| default.clone())),
             FormulaExpr::Add(items) => {
                 let mut acc = Rational::zero();
                 for item in items {
@@ -825,8 +980,12 @@ impl FormulaExpr {
     pub fn has_callbacks(&self) -> bool {
         match self {
             FormulaExpr::Callback(_) => true,
-            FormulaExpr::Const(_) | FormulaExpr::Attr(_) => false,
-            FormulaExpr::Neg(inner) | FormulaExpr::Abs(inner) => inner.has_callbacks(),
+            FormulaExpr::Const(_) | FormulaExpr::Attr(_) | FormulaExpr::MapAttr { .. } => false,
+            FormulaExpr::Neg(inner)
+            | FormulaExpr::Abs(inner)
+            | FormulaExpr::Floor(inner)
+            | FormulaExpr::Trunc(inner) => inner.has_callbacks(),
+            FormulaExpr::Jitter { base, .. } => base.has_callbacks(),
             FormulaExpr::Add(items)
             | FormulaExpr::Mul(items)
             | FormulaExpr::Min(items)
@@ -870,6 +1029,42 @@ impl FormulaExpr {
             }
             FormulaExpr::Neg(inner) => Ok(-inner.eval_unchecked(ctx, cache)?),
             FormulaExpr::Abs(inner) => Ok(inner.eval_unchecked(ctx, cache)?.abs()),
+            FormulaExpr::Floor(inner) => {
+                let v = inner.eval_unchecked(ctx, cache)?;
+                Ok(match v.floor_int_small() {
+                    Some(n) => Rational::from_i64(n),
+                    None => Rational::from_bigint(v.floor_int()),
+                })
+            }
+            FormulaExpr::Trunc(inner) => {
+                let v = inner.eval_unchecked(ctx, cache)?;
+                Ok(match v.trunc_int_small() {
+                    Some(n) => Rational::from_i64(n),
+                    None => Rational::from_bigint(v.trunc_int()),
+                })
+            }
+            FormulaExpr::Jitter {
+                base,
+                low,
+                high,
+                salt,
+            } => {
+                if low > high {
+                    return Err(ExprError::InvalidBounds);
+                }
+                let base_val = base.eval_unchecked(ctx, cache)?;
+                let (clock, start, end, who) = ctx.jitter_context();
+                let k = deterministic_jitter_factor(clock, start, end, who, salt, *low, *high);
+                let factor = Rational::from_i128_parts(k as i128, 100)?;
+                Ok(base_val * factor)
+            }
+            FormulaExpr::MapAttr {
+                root_attr,
+                path,
+                default,
+            } => Ok(ctx
+                .get_map_rational(root_attr, path)?
+                .unwrap_or_else(|| default.clone())),
             FormulaExpr::Add(items) => {
                 let mut acc = Rational::zero();
                 for item in items {
@@ -970,7 +1165,16 @@ impl BoolExpr {
             | BoolExpr::AttrEq { .. }
             | BoolExpr::AttrIn { .. }
             | BoolExpr::AttrContains { .. }
+            | BoolExpr::MapHasAttrKey { .. }
             | BoolExpr::Callback(_) => Ok(()),
+            BoolExpr::MapEq { path, .. }
+            | BoolExpr::MapIn { path, .. }
+            | BoolExpr::MapPresent { path, .. } => {
+                if path.is_empty() {
+                    return Err(ExprError::EmptyVariadic("map_path"));
+                }
+                Ok(())
+            }
             BoolExpr::Not(inner) => inner.validate_depth(depth + 1),
             BoolExpr::And(items) | BoolExpr::Or(items) => {
                 for item in items {
@@ -1055,6 +1259,27 @@ impl BoolExpr {
                 }
             },
             BoolExpr::AttrContains { attr, value } => ctx.attr_contains(attr, value),
+            BoolExpr::MapEq {
+                root_attr,
+                path,
+                value,
+            } => match ctx.get_map_attr(root_attr, path)? {
+                Some(a) => Ok(a.py_eq(value)),
+                None => Ok(false),
+            },
+            BoolExpr::MapIn {
+                root_attr,
+                path,
+                values,
+            } => match ctx.get_map_attr(root_attr, path)? {
+                Some(a) => Ok(values.iter().any(|v| a.py_eq(v))),
+                None => Ok(false),
+            },
+            BoolExpr::MapPresent { root_attr, path } => ctx.has_map_present(root_attr, path),
+            BoolExpr::MapHasAttrKey {
+                root_attr,
+                key_attr,
+            } => ctx.map_has_attr_key(root_attr, key_attr),
             BoolExpr::Callback(name) => ctx.eval_bool_callback(name),
         }
     }
@@ -1065,7 +1290,11 @@ impl BoolExpr {
             BoolExpr::Const(_)
             | BoolExpr::AttrEq { .. }
             | BoolExpr::AttrIn { .. }
-            | BoolExpr::AttrContains { .. } => false,
+            | BoolExpr::AttrContains { .. }
+            | BoolExpr::MapEq { .. }
+            | BoolExpr::MapIn { .. }
+            | BoolExpr::MapPresent { .. }
+            | BoolExpr::MapHasAttrKey { .. } => false,
             BoolExpr::Not(inner) => inner.has_callbacks(),
             BoolExpr::And(items) | BoolExpr::Or(items) => items.iter().any(BoolExpr::has_callbacks),
             BoolExpr::Cmp { lhs, rhs, .. } => lhs.has_callbacks() || rhs.has_callbacks(),
@@ -1123,6 +1352,27 @@ impl BoolExpr {
                 }
             }
             BoolExpr::AttrContains { attr, value } => ctx.attr_contains(attr, value),
+            BoolExpr::MapEq {
+                root_attr,
+                path,
+                value,
+            } => match ctx.get_map_attr(root_attr, path)? {
+                Some(a) => Ok(a.py_eq(value)),
+                None => Ok(false),
+            },
+            BoolExpr::MapIn {
+                root_attr,
+                path,
+                values,
+            } => match ctx.get_map_attr(root_attr, path)? {
+                Some(a) => Ok(values.iter().any(|v| a.py_eq(v))),
+                None => Ok(false),
+            },
+            BoolExpr::MapPresent { root_attr, path } => ctx.has_map_present(root_attr, path),
+            BoolExpr::MapHasAttrKey {
+                root_attr,
+                key_attr,
+            } => ctx.map_has_attr_key(root_attr, key_attr),
             BoolExpr::Callback(name) => {
                 if let Some(&cached) = cache.bool_callbacks.get(name) {
                     return Ok(cached);
@@ -1519,5 +1769,51 @@ mod tests {
 
         let r3 = Rational::from_i128_parts(i128::MIN, i128::MIN).expect("i128::MIN / i128::MIN");
         assert_eq!(r3, Rational::from_i64(1));
+    }
+
+    #[test]
+    fn floor_trunc_and_jitter_semantics() {
+        let ctx = TestExprCtx::new();
+        let neg_frac = FormulaExpr::Const(Rational::from_i128_parts(-5, 2).unwrap());
+        let pos_frac = FormulaExpr::Const(Rational::from_i128_parts(7, 2).unwrap());
+        assert_eq!(
+            FormulaExpr::Floor(Box::new(neg_frac.clone())).eval(&ctx).unwrap(),
+            Rational::from_i64(-3)
+        );
+        assert_eq!(
+            FormulaExpr::Trunc(Box::new(neg_frac)).eval(&ctx).unwrap(),
+            Rational::from_i64(-2)
+        );
+        assert_eq!(
+            FormulaExpr::Floor(Box::new(pos_frac.clone())).eval(&ctx).unwrap(),
+            Rational::from_i64(3)
+        );
+        assert_eq!(
+            FormulaExpr::Trunc(Box::new(pos_frac)).eval(&ctx).unwrap(),
+            Rational::from_i64(3)
+        );
+
+        // low == high
+        assert_eq!(
+            deterministic_jitter_factor(100, 95, 100, "1", "urine", 100, 100),
+            100
+        );
+        // invalid bounds
+        let bad = FormulaExpr::Jitter {
+            base: Box::new(FormulaExpr::Const(Rational::one())),
+            low: 120,
+            high: 80,
+            salt: "s".to_string(),
+        };
+        assert_eq!(bad.validate(), Err(ExprError::InvalidBounds));
+
+        // clock == end must NOT cancel out to identical draws across different clock values
+        let mut distinct = std::collections::HashSet::new();
+        for t in 1000..1200 {
+            let k = deterministic_jitter_factor(t, t - 5, t, "1", "urine", 80, 120);
+            assert!((80..=120).contains(&k));
+            distinct.insert(k);
+        }
+        assert!(distinct.len() >= 25, "expected varied draws, got {}", distinct.len());
     }
 }

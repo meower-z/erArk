@@ -482,6 +482,75 @@ impl<'py> RustCommitBatch<'py> {
         Ok(&mut self.last_char.as_mut().expect("last_char").2)
     }
 
+    pub(crate) fn get_value(
+        &mut self,
+        py: Python<'py>,
+        who: Option<&Arc<str>>,
+        key: &str,
+    ) -> PyResult<Option<Value>> {
+        match who {
+            None => {
+                if let Some(ref dm) = self.data_mut {
+                    return Ok(dm.get(key).cloned());
+                }
+                if let Some(ref rs) = self.base_rust {
+                    return Ok(rs.data.get(key).cloned());
+                }
+                if let Some(ref pm) = self.base_data_pm {
+                    return Ok(pm.get(key).cloned());
+                }
+                let dm = self.ensure_global_mut(py)?;
+                Ok(dm.get(key).cloned())
+            }
+            Some(w) => {
+                if self.base_rust.is_some() {
+                    if let Some((lw, _, pm_mut)) = &self.last_char_native {
+                        if lw.as_ref() == w.as_ref() {
+                            return Ok(pm_mut.get(key).cloned());
+                        }
+                    }
+                    if !self.removed_chars.is_empty()
+                        && self.removed_chars.contains(w.as_ref())
+                        && !self.added_chars.contains(w.as_ref())
+                    {
+                        return Err(PyRuntimeError::new_err(format!("{w} is not in the game")));
+                    }
+                    if let Some((_, pm_mut)) = self.char_data_muts_native.get(w) {
+                        return Ok(pm_mut.get(key).cloned());
+                    }
+                    let ch = self
+                        .base_rust
+                        .as_ref()
+                        .expect("base_rust")
+                        .characters
+                        .get(w.as_ref())
+                        .ok_or_else(|| {
+                            PyRuntimeError::new_err(format!("{w} is not in the game"))
+                        })?;
+                    return Ok(ch.data.get(key).cloned());
+                }
+                let map_mut = self.ensure_char_mut(py, w)?;
+                Ok(map_mut.get(key).cloned())
+            }
+        }
+    }
+
+    pub(crate) fn set_value(
+        &mut self,
+        py: Python<'py>,
+        who: Option<&Arc<str>>,
+        key: &Arc<str>,
+        value: Value,
+    ) -> PyResult<()> {
+        let map_mut = match who {
+            None => self.ensure_global_mut(py)?,
+            Some(w) => self.ensure_char_mut(py, w)?,
+        };
+        map_mut.set(key.clone(), value);
+        self.dirty = true;
+        Ok(())
+    }
+
     pub(crate) fn apply_native_state_change(
         &mut self,
         py: Python<'py>,

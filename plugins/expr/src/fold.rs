@@ -156,7 +156,12 @@ fn is_total_bool(expr: &BoolExpr, env: &FoldEnv<'_>) -> bool {
         BoolExpr::AttrEq { attr, .. } | BoolExpr::AttrIn { attr, .. } => {
             is_symbol_ref_total(attr, env, false)
         }
-        BoolExpr::AttrContains { .. } | BoolExpr::Callback(_) => false,
+        BoolExpr::AttrContains { .. }
+        | BoolExpr::MapEq { .. }
+        | BoolExpr::MapIn { .. }
+        | BoolExpr::MapPresent { .. }
+        | BoolExpr::MapHasAttrKey { .. }
+        | BoolExpr::Callback(_) => false,
     }
 }
 
@@ -164,8 +169,15 @@ fn is_total_formula(expr: &FormulaExpr, env: &FoldEnv<'_>) -> bool {
     match expr {
         FormulaExpr::Const(_) => true,
         FormulaExpr::Attr(name) => is_symbol_ref_total(name, env, true),
-        FormulaExpr::Callback(_) | FormulaExpr::Div(_, _) | FormulaExpr::Clamp { .. } => false,
-        FormulaExpr::Neg(inner) | FormulaExpr::Abs(inner) => is_total_formula(inner, env),
+        FormulaExpr::Callback(_)
+        | FormulaExpr::Div(_, _)
+        | FormulaExpr::Clamp { .. }
+        | FormulaExpr::Jitter { .. }
+        | FormulaExpr::MapAttr { .. } => false,
+        FormulaExpr::Neg(inner)
+        | FormulaExpr::Abs(inner)
+        | FormulaExpr::Floor(inner)
+        | FormulaExpr::Trunc(inner) => is_total_formula(inner, env),
         FormulaExpr::Add(items)
         | FormulaExpr::Mul(items)
         | FormulaExpr::Min(items)
@@ -216,6 +228,15 @@ fn validate_dead_bool(expr: &BoolExpr, env: &FoldEnv<'_>) -> Result<(), SymbolEr
                 Ok(())
             }
         },
+        BoolExpr::MapEq { path, .. }
+        | BoolExpr::MapIn { path, .. }
+        | BoolExpr::MapPresent { path, .. } => {
+            if path.is_empty() {
+                return Err(SymbolError::Expr(ExprError::EmptyVariadic("map_path")));
+            }
+            Ok(())
+        }
+        BoolExpr::MapHasAttrKey { .. } => Ok(()),
         BoolExpr::Callback(raw) => match resolve_ref(raw, env)? {
             RefResolution::Const(v) => {
                 let _ = v.as_bool()?;
@@ -252,7 +273,24 @@ fn validate_dead_formula(expr: &FormulaExpr, env: &FoldEnv<'_>) -> Result<(), Sy
                 Ok(())
             }
         },
-        FormulaExpr::Neg(inner) | FormulaExpr::Abs(inner) => validate_dead_formula(inner, env),
+        FormulaExpr::Neg(inner)
+        | FormulaExpr::Abs(inner)
+        | FormulaExpr::Floor(inner)
+        | FormulaExpr::Trunc(inner) => validate_dead_formula(inner, env),
+        FormulaExpr::Jitter {
+            base, low, high, ..
+        } => {
+            if low > high {
+                return Err(SymbolError::Expr(ExprError::InvalidBounds));
+            }
+            validate_dead_formula(base, env)
+        }
+        FormulaExpr::MapAttr { path, .. } => {
+            if path.is_empty() {
+                return Err(SymbolError::Expr(ExprError::EmptyVariadic("map_attr")));
+            }
+            Ok(())
+        }
         FormulaExpr::Add(items) | FormulaExpr::Mul(items) => {
             for item in items {
                 validate_dead_formula(item, env)?;
@@ -501,6 +539,10 @@ fn fold_bool_inner(expr: &BoolExpr, env: &FoldEnv<'_>) -> Result<BoolExpr, Symbo
                 })
             }
         },
+        BoolExpr::MapEq { .. }
+        | BoolExpr::MapIn { .. }
+        | BoolExpr::MapPresent { .. }
+        | BoolExpr::MapHasAttrKey { .. } => Ok(expr.clone()),
         BoolExpr::Callback(raw) => match resolve_ref(raw, env)? {
             RefResolution::Const(v) => Ok(BoolExpr::Const(v.as_bool()?)),
             RefResolution::Active {
@@ -635,6 +677,46 @@ fn fold_formula_inner(expr: &FormulaExpr, env: &FoldEnv<'_>) -> Result<FormulaEx
             FormulaExpr::Abs(inner_abs) => Ok(FormulaExpr::Abs(inner_abs)),
             other => Ok(FormulaExpr::Abs(Box::new(other))),
         },
+        FormulaExpr::Floor(inner) => match fold_formula_inner(inner, env)? {
+            FormulaExpr::Const(r) => {
+                let floored = match r.floor_int_small() {
+                    Some(n) => Rational::from_i64(n),
+                    None => Rational::from_bigint(r.floor_int()),
+                };
+                Ok(FormulaExpr::Const(floored))
+            }
+            FormulaExpr::Floor(inner_floor) => Ok(FormulaExpr::Floor(inner_floor)),
+            other => Ok(FormulaExpr::Floor(Box::new(other))),
+        },
+        FormulaExpr::Trunc(inner) => match fold_formula_inner(inner, env)? {
+            FormulaExpr::Const(r) => {
+                let truncated = match r.trunc_int_small() {
+                    Some(n) => Rational::from_i64(n),
+                    None => Rational::from_bigint(r.trunc_int()),
+                };
+                Ok(FormulaExpr::Const(truncated))
+            }
+            FormulaExpr::Trunc(inner_trunc) => Ok(FormulaExpr::Trunc(inner_trunc)),
+            other => Ok(FormulaExpr::Trunc(Box::new(other))),
+        },
+        FormulaExpr::Jitter {
+            base,
+            low,
+            high,
+            salt,
+        } => {
+            if low > high {
+                return Err(SymbolError::Expr(ExprError::InvalidBounds));
+            }
+            let folded_base = fold_formula_inner(base, env)?;
+            Ok(FormulaExpr::Jitter {
+                base: Box::new(folded_base),
+                low: *low,
+                high: *high,
+                salt: salt.clone(),
+            })
+        }
+        FormulaExpr::MapAttr { .. } => Ok(expr.clone()),
         FormulaExpr::Add(terms) => {
             let mut const_sum = Rational::zero();
             let mut dynamic = Vec::new();

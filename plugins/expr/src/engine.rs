@@ -615,6 +615,10 @@ fn collect_bool_deps(expr: &BoolExpr, out: &mut Vec<String>) -> Result<(), Symbo
             collect_formula_deps(lhs, out)?;
             collect_formula_deps(rhs, out)
         }
+        BoolExpr::MapEq { .. }
+        | BoolExpr::MapIn { .. }
+        | BoolExpr::MapPresent { .. }
+        | BoolExpr::MapHasAttrKey { .. } => Ok(()),
         BoolExpr::AttrEq { attr, .. }
         | BoolExpr::AttrIn { attr, .. }
         | BoolExpr::AttrContains { attr, .. }
@@ -628,13 +632,17 @@ fn collect_bool_deps(expr: &BoolExpr, out: &mut Vec<String>) -> Result<(), Symbo
 
 fn collect_formula_deps(expr: &FormulaExpr, out: &mut Vec<String>) -> Result<(), SymbolError> {
     match expr {
-        FormulaExpr::Const(_) => Ok(()),
+        FormulaExpr::Const(_) | FormulaExpr::MapAttr { .. } => Ok(()),
         FormulaExpr::Attr(raw) | FormulaExpr::Callback(raw) => {
             let (_, name) = parse_symbol_ref(raw)?;
             out.push(name.to_string());
             Ok(())
         }
-        FormulaExpr::Neg(inner) | FormulaExpr::Abs(inner) => collect_formula_deps(inner, out),
+        FormulaExpr::Neg(inner)
+        | FormulaExpr::Abs(inner)
+        | FormulaExpr::Floor(inner)
+        | FormulaExpr::Trunc(inner) => collect_formula_deps(inner, out),
+        FormulaExpr::Jitter { base, .. } => collect_formula_deps(base, out),
         FormulaExpr::Add(items)
         | FormulaExpr::Mul(items)
         | FormulaExpr::Min(items)

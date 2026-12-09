@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from fractions import Fraction
+import math
 import operator
 from typing import Any
 
@@ -150,6 +151,8 @@ def _fold_bool_inner(spec: tuple[Any, ...], env: FoldEnv) -> tuple[Any, ...]:
                 f"symbol {spec[1]!r} of kind {res[2]!r} does not support contains"
             )
         return ("attr_contains", res[1], spec[2])
+    if tag in ("map_eq", "map_in", "map_present", "map_has_attr_key"):
+        return spec
     res = resolve_ref(spec[1], env)
     if res[0] == "const":
         return ("const", as_bool_value(res[1]))
@@ -228,6 +231,32 @@ def _fold_formula_inner(spec: tuple[Any, ...], env: FoldEnv) -> tuple[Any, ...]:
         if inner[0] == "const":
             return _const_spec(abs(Fraction(inner[1], inner[2])))
         return inner if inner[0] == "abs" else ("abs", inner)
+    if tag == "floor":
+        inner = _fold_formula_inner(spec[1], env)
+        if inner[0] == "const":
+            return _const_spec(
+                Fraction(math.floor(Fraction(inner[1], inner[2])), 1)
+            )
+        return inner if inner[0] == "floor" else ("floor", inner)
+    if tag == "trunc":
+        inner = _fold_formula_inner(spec[1], env)
+        if inner[0] == "const":
+            return _const_spec(
+                Fraction(math.trunc(Fraction(inner[1], inner[2])), 1)
+            )
+        return inner if inner[0] == "trunc" else ("trunc", inner)
+    if tag == "jitter":
+        if spec[2] > spec[3]:
+            raise ValueError("clamp lower bound exceeds upper bound")
+        return (
+            "jitter",
+            _fold_formula_inner(spec[1], env),
+            spec[2],
+            spec[3],
+            spec[4],
+        )
+    if tag == "map_attr":
+        return spec
     if tag == "add":
         acc = [Fraction(0, 1)]
         dyn: list[tuple[Any, ...]] = []
