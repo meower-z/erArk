@@ -1,7 +1,7 @@
 """Tk 前端主控模块，连接 `SessionPort` 消费后端渲染与控制事件并将键鼠操作回传为协议应答。"""
 
 import time
-from tkinter import Event
+from tkinter import Event, TclError
 from typing import Literal
 
 from Script.Config import normal_config
@@ -25,9 +25,22 @@ from Script.Protocol import (
 DRAIN_BATCH = 256
 """事件泵每次调用 `port.drain` 最多拉取的后端事件条数。"""
 
+ACTIVE_POLL_MS = 1
+"""活跃阶段（收到事件、回填图片或刚提交输入后）的事件泵轮询间隔（毫秒）。"""
+
+IDLE_POLL_MS = 16
+"""空闲阶段按约 60 FPS 限频的事件泵轮询间隔（毫秒）。"""
+
+ACTIVE_HOLD_SECONDS = 0.1
+"""最近一次活跃或玩家输入后维持活跃轮询的短窗口时长（秒）。"""
+
 
 class TkFrontend:
     """Tk 前端应用控制器，负责驱动窗口、渲染器、悬停提示、输入历史及与会话端口的事件交互。"""
+
+    _pump_id: str | None = None
+    _pump_delay: int | None = None
+    _active_until: float = 0.0
 
     def __init__(self, port: SessionPort, auth_token: str) -> None:
         """
@@ -88,7 +101,8 @@ class TkFrontend:
         root.bind("<Up>", self._older)
         root.bind("<Down>", self._newer)
         self.pager.attach(self._attachment)
-        root.after(1, self._pump)
+        self._active_until = time.monotonic() + ACTIVE_HOLD_SECONDS
+        self._schedule_pump(ACTIVE_POLL_MS)
         root.mainloop()
 
     @property
@@ -143,13 +157,45 @@ class TkFrontend:
         self.history.remember(text)
         self.window.order.set("")
         self.window.follow()
+        self._wake_pump()
 
     def _teardown(self) -> None:
+        self._cancel_pump()
         self._port.detach(self._epoch)
         self._tooltip.hide()
         self._overlay.destroy()
         self.renderer.close()
         self.window.root.destroy()
+
+    def _cancel_pump(self) -> None:
+        pump_id = self._pump_id
+        self._pump_id = None
+        self._pump_delay = None
+        if pump_id is None:
+            return
+        cancel = getattr(self.window.root, "after_cancel", None)
+        if cancel is None:
+            return
+        try:
+            cancel(pump_id)
+        except TclError:
+            pass
+
+    def _schedule_pump(self, delay_ms: int) -> None:
+        if self._closed:
+            return
+        self._cancel_pump()
+        self._pump_delay = delay_ms
+        self._pump_id = self.window.root.after(delay_ms, self._pump)
+
+    def _wake_pump(self) -> None:
+        self._active_until = time.monotonic() + ACTIVE_HOLD_SECONDS
+        if (
+            not self._closed
+            and self._pump_id is not None
+            and self._pump_delay != ACTIVE_POLL_MS
+        ):
+            self._schedule_pump(ACTIVE_POLL_MS)
 
     def _drain_diagnostics(self) -> int:
         notices = self._port.drain_diagnostics(self._epoch, DRAIN_BATCH)
@@ -158,6 +204,8 @@ class TkFrontend:
         return len(notices)
 
     def _pump(self) -> None:
+        self._pump_id = None
+        self._pump_delay = None
         if self._closed:
             return
         if not self._port.controls(self._epoch):
@@ -174,13 +222,22 @@ class TkFrontend:
                 break
             count += len(events)
             self.pager.receive(events)
+        images = 0
         if not self._closed:
-            self.renderer.poll_images()
+            images = self.renderer.poll_images()
         if perf and count:
             perf_hook.hook_time("gui.drain_batch", time.perf_counter() - start)
             perf_hook.hook_count("gui.msg_total", count)
         if not self._closed:
-            self.window.root.after(1, self._pump)
+            now = time.monotonic()
+            if count or images:
+                self._active_until = now + ACTIVE_HOLD_SECONDS
+                delay = ACTIVE_POLL_MS
+            elif now < self._active_until:
+                delay = ACTIVE_POLL_MS
+            else:
+                delay = IDLE_POLL_MS
+            self._schedule_pump(delay)
 
     def _settled(self, gen: int) -> None:
         if self.pager.settled(gen):
@@ -228,13 +285,15 @@ class TkFrontend:
         if not self.gate.armed:
             return
         window.focus_input()
-        self.pager.proceed()
+        if self.pager.proceed():
+            self._wake_pump()
 
     def _right_click(self, event: Event) -> None:
         if self._overlay.owns(event.widget):
             return
         self.window.follow()
         self.pager.skip()
+        self._wake_pump()
 
     def _enter(self, event: Event | None = None) -> None:
         if self.window.view == "browsing" and not self.window.order.get():
