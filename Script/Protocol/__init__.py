@@ -4,6 +4,11 @@
 跨线程端口 ThreadedUiPort 以及同线程测试端口 ScriptedUiPort 和应答辅助函数。
 """
 
+from Script.Protocol._ipc import (
+    LOOPBACK_HOST,
+    DisconnectKind,
+    IpcHandshakeError,
+)
 from Script.Protocol.bootstrap import FrontendBootstrap, InputBoxStyle
 from Script.Protocol.codec import (
     ENVELOPE_TAGS,
@@ -37,6 +42,8 @@ from Script.Protocol.framing import (
     read_frame,
     write_frame,
 )
+from Script.Protocol.ipc_backend import IpcBackendPort
+from Script.Protocol.ipc_frontend import IpcFrontendPort
 from Script.Protocol.messages import (
     AttachmentSnapshot,
     Attention,
@@ -110,6 +117,7 @@ __all__ = [
     "DiagnosticEnvelope",
     "DiagnosticLevel",
     "DiagnosticNotice",
+    "DisconnectKind",
     "ENVELOPE_TAGS",
     "ENVELOPE_TYPES",
     "EventEnvelope",
@@ -126,6 +134,10 @@ __all__ = [
     "ImageOp",
     "InputBoxStyle",
     "InputText",
+    "IpcBackendPort",
+    "IpcFrontendPort",
+    "IpcHandshakeError",
+    "LOOPBACK_HOST",
     "NarrativeChunk",
     "NarrativeOp",
     "NarrativePacket",
