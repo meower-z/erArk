@@ -19,7 +19,6 @@ NewDay、ArtsBreak、OrphanClass 为全局事件；先后由条件写明：别�
 
 from collections.abc import Mapping
 from fractions import Fraction
-import os
 from types import FunctionType
 from typing import Any, cast
 
@@ -30,7 +29,6 @@ from Script.Modules.domains import (
     activity,
     commission,
     dirty,
-    first_record,
     flags,
     h_state,
     identity,
@@ -38,9 +36,8 @@ from Script.Modules.domains import (
     needs,
     playthrough,
     scene_state,
-    wardrobe,
 )
-from plugins import expr
+from plugins import expr, working_buffer as working
 
 PERIODIC_STOP_MINUTES = 5
 """ 单步时间流逝的最大分钟数：无论场上是否安静，至少每 5 分钟止钟一次做连续演化与中途提前结束检查 """
@@ -53,8 +50,6 @@ _TIRED_PER_MINUTE_NPC = Fraction(7, 72)
 _URINE_PER_MINUTE = Fraction(4, 5)
 _HUNGER_PER_MINUTE = Fraction(3, 4)
 _MILK_PER_MINUTE = Fraction(3, 8)
-_FIRST_PART_SEX_KEYS = ("6", "7", "8", "9")
-_SHOWER_HOURS = frozenset((20, 21, 22, 23))
 
 _BEH_START = expr.FormulaExpr.map_attr(
     "char.activity.behavior", ("start_time",), 0
@@ -273,8 +268,6 @@ _orig_true_add_time: Any = None
 _orig_persistent_state: Any = None
 _orig_early_end: Any = None
 _orig_student_leave: Any = None
-_work_or_ent_behaviors: frozenset[str] | None = None
-_student_work_type: int | None = None
 
 
 def _is_orig_fn(fn: Any, module: str, qualname: str) -> bool:
@@ -293,76 +286,6 @@ def _has_urine_difficulty_setting(global_data: Mapping[str, Any]) -> bool:
     if not isinstance(diff_tbl, Mapping):
         return False
     return diff_tbl.get("11") is not None
-
-
-def _get_work_or_ent_behaviors() -> frozenset[str]:
-    global _work_or_ent_behaviors
-    if _work_or_ent_behaviors is None:
-        from Script.Config import game_config
-
-        _work_or_ent_behaviors = frozenset(
-            bid
-            for bid, bdata in game_config.config_behavior.items()
-            if "工作" in bdata.tag or "娱乐" in bdata.tag
-        )
-    return _work_or_ent_behaviors
-
-
-def _get_student_work_type() -> int:
-    global _student_work_type
-    if _student_work_type is None:
-        from Script.System.Education_System import class_ai
-
-        _student_work_type = int(class_ai.STUDENT_WORK_TYPE)
-    return _student_work_type
-
-
-def _may_need_conscious_continuous(
-    ch_data: Mapping[str, Any],
-    ch_flags: Mapping[str, Any] | None,
-    ch_dirty: Mapping[str, Any] | None,
-    ch_h_state: Mapping[str, Any] | None,
-    today: int,
-    by_room: Mapping[str, Any] | None,
-) -> bool:
-    """O(1) 必要条件预筛：仅当 settle_conscious_continuous 的任一触发条件可能为真时返回 True"""
-    if ch_flags:
-        if (
-            ch_flags.get("exhibitionism_sex_mode", 0) > 0
-            or ch_flags.get("imprisonment")
-            or ch_flags.get("is_h")
-            or ch_flags.get("hidden_sex_mode", 0) > 0
-        ):
-            return True
-    if ch_dirty and ch_dirty.get("a_clean") in (1, 3):
-        return True
-    if ch_h_state and (
-        ch_h_state.get("bondage", 0) > 0 or ch_h_state.get("h_in_bathroom")
-    ):
-        return True
-    ch_first = ch_data.get(first_record.KEY)
-    if ch_first:
-        fpsd = ch_first.get("first_part_sex_dict")
-        if fpsd:
-            for part_k in _FIRST_PART_SEX_KEYS:
-                rec = fpsd.get(part_k)
-                if rec is not None:
-                    t = rec.get("time")
-                    if isinstance(t, int) and game_time.day(t) == today:
-                        return True
-    if by_room is None:
-        return True
-    pos = ch_data.get(activity.POSITION)
-    room_key = os.sep.join(pos) if pos is not None else os.sep.join(("0", "0"))
-    occ = by_room.get(room_key)
-    if occ is not None and len(occ) > 2:
-        ch_cloth = ch_data.get(wardrobe.KEY)
-        if ch_cloth is None:
-            return True
-        cw = ch_cloth.get("cloth_wear")
-        if cw is None or not cw.get("6") or not cw.get("9"):
-            return True
-    return False
 
 
 @core.output_hook(core.reset)
@@ -530,23 +453,45 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     by_room: Mapping[str, Any] | None = (
         by_room_raw if isinstance(by_room_raw, Mapping) else None
     )
-    today = game_time.day(clock)
-    work_or_ent = _get_work_or_ent_behaviors()
-    student_work_type = _get_student_work_type()
 
     now_dt = game_time.at(clock)
     since_dt = game_time.at(since)
     stops: list[core.Effect] = []
+    fast_npcs: list[tuple[str, int, int, bool]] = []
+    mid_loop_fallback = False
     characters = game.characters
     for key in sorted(characters, key=int):
         if key not in identity_table:
             continue
         ch = characters[key]
         ch_data = cast(Mapping[str, Any], ch.data)
-        if ch_data.get(activity.DEAD, False):
+        pending_dead = working.pending_values(activity.DEAD)
+        if (
+            pending_dead[key]
+            if key in pending_dead
+            else ch_data.get(activity.DEAD, False)
+        ):
             continue
         character_id = int(key)
-        beh_map = cast(Mapping[str, Any] | None, ch_data.get(activity.BEHAVIOR))
+        pending_beh = working.pending_values(activity.BEHAVIOR)
+        pending_flags = working.pending_values(flags.KEY)
+        pending_h_state = working.pending_values(h_state.KEY)
+        pending_needs = working.pending_values(needs.KEY)
+        pending_dirty = working.pending_values(dirty.KEY)
+        mid_loop_mutated = (
+            key in pending_needs
+            or key in pending_beh
+            or key in pending_dirty
+            or key in pending_flags
+        )
+        beh_map = cast(
+            Mapping[str, Any] | None,
+            (
+                pending_beh[key]
+                if key in pending_beh
+                else ch_data.get(activity.BEHAVIOR)
+            ),
+        )
         beh_start = beh_map.get("start_time") if beh_map is not None else None
         beh_dur = beh_map.get("duration", 0) if beh_map is not None else 0
         beh_id = (
@@ -554,10 +499,24 @@ def evolve_time(effects: core.Effects) -> core.Effects:
             if beh_map is not None
             else "share_blankly"
         )
-        ch_flags = cast(Mapping[str, Any] | None, ch_data.get(flags.KEY))
-        ch_h_state = cast(Mapping[str, Any] | None, ch_data.get(h_state.KEY))
+        ch_flags = cast(
+            Mapping[str, Any] | None,
+            (
+                pending_flags[key]
+                if key in pending_flags
+                else ch_data.get(flags.KEY)
+            ),
+        )
+        ch_h_state = cast(
+            Mapping[str, Any] | None,
+            (
+                pending_h_state[key]
+                if key in pending_h_state
+                else ch_data.get(h_state.KEY)
+            ),
+        )
 
-        if global_fast_ok and character_id != 0:
+        if global_fast_ok and character_id != 0 and not mid_loop_mutated:
             if beh_start is None:
                 true_add_time = 0
             else:
@@ -596,23 +555,29 @@ def evolve_time(effects: core.Effects) -> core.Effects:
                     target_id = ch_data.get(activity.TARGET, 0)
                     if str(target_id) not in identity_table:
                         activity.set_target(character_id, character_id)
-                    if _may_need_conscious_continuous(
-                        ch_data, ch_flags, ch_dirty, ch_h_state, today, by_room
-                    ) and (
-                        handle_premise.handle_unconscious_flag_0(character_id)
-                        and handle_premise.handle_normal_1(character_id)
-                        and handle_premise.handle_normal_5(character_id)
-                        and handle_premise.handle_normal_6(character_id)
-                    ):
-                        realtime_settle.settle_conscious_continuous(
-                            character_id, true_add_time
+                    may_conscious = (
+                        realtime_settle.may_need_conscious_continuous(
+                            ch_data,
+                            ch_flags,
+                            ch_dirty,
+                            ch_h_state,
+                            clock,
+                            by_room,
                         )
+                    )
+                    fast_npcs.append(
+                        (key, character_id, true_add_time, may_conscious)
+                    )
                 else:
                     aotu_fn(character_id, now_dt, since_dt)
         else:
+            if global_fast_ok and character_id != 0 and mid_loop_mutated:
+                mid_loop_fallback = True
             aotu_fn(character_id, now_dt, since_dt)
 
-        if patched_persistent or (ch_h_state and ch_h_state.get("body_item")):
+        if patched_persistent or realtime_settle.may_need_persistent_state(
+            ch_h_state
+        ):
             pers_fn(character_id)
 
         if character_id:
@@ -621,27 +586,46 @@ def evolve_time(effects: core.Effects) -> core.Effects:
                 act.status is core.ActionStatus.IN_PROGRESS
                 and act.end_time > clock
             ):
-                if patched_early_end:
+                if patched_early_end or mid_loop_mutated:
                     if early_fn(character_id):
                         stops.append(core.Interrupt(key))
-                elif beh_start is None or clock > beh_start:
-                    need_early = (
-                        beh_id == constant.Behavior.REST
-                        or beh_id == constant.Behavior.SLEEP
-                        or ch_data.get("life.work_type", 0) == student_work_type
-                        or (
-                            beh_id in work_or_ent
-                            and not (ch_flags and ch_flags.get("shower"))
-                            and (
-                                beh_start is None
-                                or ((beh_start // 60) % 24) in _SHOWER_HOURS
-                            )
-                        )
-                    )
-                    if need_early and early_fn(character_id):
-                        stops.append(core.Interrupt(key))
+                elif handle_npc_ai.may_need_early_end(
+                    ch_data, beh_id, beh_start, ch_flags, clock
+                ) and early_fn(character_id):
+                    stops.append(core.Interrupt(key))
+
     field_commission_function.update_field_commission()
     _wake_the_woken()
+
+    if mid_loop_fallback or fast_npcs:
+        post_needs = working.pending_values(needs.KEY)
+        post_beh = working.pending_values(activity.BEHAVIOR)
+        post_dead = working.pending_values(activity.DEAD)
+        post_dirty = working.pending_values(dirty.KEY)
+        post_flags = working.pending_values(flags.KEY)
+        has_conflict = mid_loop_fallback or any(
+            k in post_needs
+            or k in post_beh
+            or k in post_dead
+            or k in post_dirty
+            or k in post_flags
+            for k, _, _, _ in fast_npcs
+        )
+        if has_conflict:
+            _FAST_NEEDS_HOOK.set_enabled(False)
+            for _, character_id, _, _ in fast_npcs:
+                aotu_fn(character_id, now_dt, since_dt)
+        else:
+            for _, character_id, true_add_time, may_conscious in fast_npcs:
+                if may_conscious and (
+                    handle_premise.handle_unconscious_flag_0(character_id)
+                    and handle_premise.handle_normal_1(character_id)
+                    and handle_premise.handle_normal_5(character_id)
+                    and handle_premise.handle_normal_6(character_id)
+                ):
+                    realtime_settle.settle_conscious_continuous(
+                        character_id, true_add_time
+                    )
     return (*effects, *stops, core.StateChange(None, TICKED, since, clock))
 
 

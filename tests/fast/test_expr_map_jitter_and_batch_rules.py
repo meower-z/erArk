@@ -2,9 +2,8 @@
 plugins.expr 映射路径、取整、确定性抖动、field 合并与批处理规则双后端差分测试
 ==========================================================================
 验证 floor / trunc / jitter / map_attr / map_eq / map_in / map_present /
-map_has_attr_key、ChangeRule.field 同目标 patch 合并、compile_map_patch_rule
-原位提交/补丁/回退以及 PyNativeEffectBatch.has_roster_ops/append_py 在
-Rust 原生与纯 Python 回退间的逐位等价性。
+map_has_attr_key、ChangeRule.field 同目标 patch 合并以及
+compile_map_patch_rule 原位提交/补丁/回退在 Rust 原生与纯 Python 回退间的逐位等价性。
 """
 
 from __future__ import annotations
@@ -273,7 +272,7 @@ class ExprMapJitterAndBatchRulesTest(KernelTestCase):
             ],
         )
 
-    def test_field_coalescing_map_patch_rule_and_native_batch_append_py(
+    def test_field_coalescing_and_map_patch_rule(
         self,
     ) -> None:
         """ChangeRule.field 同目标合并为单条 patch Change，经 compile_map_patch_rule 原位执行。"""

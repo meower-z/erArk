@@ -1,12 +1,13 @@
 """随行为时间推进的实时结算：玩家实时数据、角色随时间自动变化的数值、精液流动与吸收、疲劳、休息与睡眠等"""
 
+from collections.abc import Mapping
 import os
 import random
 import datetime
 import functools
 from fractions import Fraction
 from types import FunctionType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from Script.Core import game_path_config, constant, get_text, num
 from Script.Design import (
     basement,
@@ -19,10 +20,16 @@ from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Modules.gameplay_resolution import semen_dirty_service
 from Script.Config import game_config
 from Script.Modules.domains import abilities, action_info, activity, dirty
-from Script.Modules.domains import entertainment, facility, flags, h_meters
+from Script.Modules.domains import (
+    entertainment,
+    facility,
+    first_record,
+    flags,
+    h_meters,
+)
 from Script.Modules.domains import h_state, modes, needs, player_ability
 from Script.Modules.domains import playthrough, pregnancy, prison, identity
-from Script.Modules.domains import scene_state
+from Script.Modules.domains import scene_state, wardrobe
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 
 if TYPE_CHECKING:
@@ -386,6 +393,62 @@ def semen_absorb(character_id: int, true_add_time: int, body_part: int) -> None:
         d.body_semen[body_part][2] = attr_calculation.get_semen_now_level(
             d.body_semen[body_part][1], body_part, 0
         )
+
+
+_FIRST_PART_SEX_KEYS = ("6", "7", "8", "9")
+
+
+def may_need_persistent_state(ch_h_state: Mapping[str, Any] | None) -> bool:
+    """O(1) 必要条件预筛：仅当角色存在待检查的身体佩戴道具时返回 True。"""
+    return bool(ch_h_state and ch_h_state.get("body_item"))
+
+
+def may_need_conscious_continuous(
+    ch_data: Mapping[str, Any],
+    ch_flags: Mapping[str, Any] | None,
+    ch_dirty: Mapping[str, Any] | None,
+    ch_h_state: Mapping[str, Any] | None,
+    clock: int,
+    by_room: Mapping[str, Any] | None,
+) -> bool:
+    """O(1) 必要条件预筛：仅当 settle_conscious_continuous 任一触发条件可能为真时返回 True。"""
+    if ch_flags:
+        if (
+            ch_flags.get("exhibitionism_sex_mode", 0) > 0
+            or ch_flags.get("imprisonment")
+            or ch_flags.get("is_h")
+            or ch_flags.get("hidden_sex_mode", 0) > 0
+        ):
+            return True
+    if ch_dirty and ch_dirty.get("a_clean") in (1, 3):
+        return True
+    if ch_h_state and (
+        ch_h_state.get("bondage", 0) > 0 or ch_h_state.get("h_in_bathroom")
+    ):
+        return True
+    ch_first = ch_data.get(first_record.KEY)
+    if ch_first:
+        fpsd = ch_first.get("first_part_sex_dict")
+        if fpsd:
+            for part_k in _FIRST_PART_SEX_KEYS:
+                rec = fpsd.get(part_k)
+                if rec is not None:
+                    t = rec.get("time")
+                    if isinstance(t, int) and 0 <= clock - t < 1440:
+                        return True
+    if by_room is None:
+        return True
+    pos = ch_data.get(activity.POSITION)
+    room_key = os.sep.join(pos) if pos is not None else os.sep.join(("0", "0"))
+    occ = by_room.get(room_key)
+    if occ is not None and len(occ) > 2:
+        ch_cloth = ch_data.get(wardrobe.KEY)
+        if ch_cloth is None:
+            return True
+        cw = ch_cloth.get("cloth_wear")
+        if cw is None or not cw.get("6") or not cw.get("9"):
+            return True
+    return False
 
 
 def change_character_persistent_state(character_id: int) -> None:

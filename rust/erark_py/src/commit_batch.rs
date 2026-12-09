@@ -25,7 +25,6 @@ pub(crate) struct EffectClasses {
     pub(crate) interrupt_cls: Py<PyAny>,
     pub(crate) add_character_cls: Py<PyAny>,
     pub(crate) remove_character_cls: Py<PyAny>,
-    pub(crate) notice_cls: Py<PyAny>,
 }
 
 impl EffectClasses {
@@ -94,17 +93,9 @@ pub(crate) struct BatchTrackState {
 pub(crate) struct PyNativeEffectBatch {
     effects: Vec<Effect>,
     py_effects: Vec<Py<PyAny>>,
-    tail_py_effects: Vec<Py<PyAny>>,
     has_notices: bool,
-    has_roster_ops: bool,
     track: Arc<BatchTrackState>,
     classes: Arc<EffectClasses>,
-}
-
-fn native_effects_have_roster_ops(effects: &[Effect]) -> bool {
-    effects
-        .iter()
-        .any(|e| matches!(e, Effect::AddCharacter { .. } | Effect::RemoveCharacter { .. }))
 }
 
 impl PyNativeEffectBatch {
@@ -114,41 +105,10 @@ impl PyNativeEffectBatch {
         has_notices: bool,
         classes: Arc<EffectClasses>,
     ) -> Self {
-        Self::new_with_tail(effects, py_effects, Vec::new(), has_notices, false, classes)
-    }
-
-    pub(crate) fn new_with_flags(
-        effects: Vec<Effect>,
-        py_effects: Vec<Py<PyAny>>,
-        has_notices: bool,
-        has_roster_ops: bool,
-        classes: Arc<EffectClasses>,
-    ) -> Self {
-        Self::new_with_tail(
-            effects,
-            py_effects,
-            Vec::new(),
-            has_notices,
-            has_roster_ops,
-            classes,
-        )
-    }
-
-    pub(crate) fn new_with_tail(
-        effects: Vec<Effect>,
-        py_effects: Vec<Py<PyAny>>,
-        tail_py_effects: Vec<Py<PyAny>>,
-        has_notices: bool,
-        has_roster_ops: bool,
-        classes: Arc<EffectClasses>,
-    ) -> Self {
-        let roster = has_roster_ops || native_effects_have_roster_ops(&effects);
         Self {
             effects,
             py_effects,
-            tail_py_effects,
             has_notices,
-            has_roster_ops: roster,
             track: Arc::new(BatchTrackState {
                 settled: AtomicBool::new(false),
                 materialized: Mutex::new(None),
@@ -158,7 +118,7 @@ impl PyNativeEffectBatch {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.py_effects.is_empty() && self.effects.is_empty() && self.tail_py_effects.is_empty()
+        self.py_effects.is_empty() && self.effects.is_empty()
     }
 
     pub(crate) fn mark_settled(&self) {
@@ -175,10 +135,6 @@ impl PyNativeEffectBatch {
 
     pub(crate) fn py_effects(&self) -> &[Py<PyAny>] {
         &self.py_effects
-    }
-
-    pub(crate) fn tail_py_effects(&self) -> &[Py<PyAny>] {
-        &self.tail_py_effects
     }
 
     pub(crate) fn has_notices_flag(&self) -> bool {
@@ -200,16 +156,13 @@ impl PyNativeEffectBatch {
                 return Ok(cached.bind(py).clone());
             }
         }
-        let total = self.py_effects.len() + self.effects.len() + self.tail_py_effects.len();
+        let total = self.py_effects.len() + self.effects.len();
         let mut out: Vec<PyObject> = Vec::with_capacity(total);
         for obj in &self.py_effects {
             out.push(obj.clone_ref(py));
         }
         for eff in &self.effects {
             out.push(self.classes.effect_to_py(py, eff)?);
-        }
-        for obj in &self.tail_py_effects {
-            out.push(obj.clone_ref(py));
         }
         let tup = PyTuple::new(py, out)?;
         let mut guard = self
@@ -231,54 +184,32 @@ impl PyNativeEffectBatch {
         if emitted.is_empty() {
             return Ok(existing.clone().unbind());
         }
-        let add_cls = classes.add_character_cls.bind(py);
-        let rem_cls = classes.remove_character_cls.bind(py);
         if let Ok(batch) = existing.downcast::<PyNativeEffectBatch>() {
             let b = batch.get();
             b.mark_settled();
-            if b.tail_py_effects.is_empty() {
-                let mut combined_py = Vec::with_capacity(b.py_effects.len());
-                for obj in &b.py_effects {
-                    combined_py.push(obj.clone_ref(py));
-                }
-                let mut combined_native = Vec::with_capacity(b.effects.len() + emitted.len());
-                combined_native.extend(b.effects.iter().cloned());
-                combined_native.extend(emitted);
-                let next = PyNativeEffectBatch::new_with_flags(
-                    combined_native,
-                    combined_py,
-                    b.has_notices,
-                    b.has_roster_ops,
-                    classes,
-                );
-                return Ok(Py::new(py, next)?.into_any());
+            let mut combined_py = Vec::with_capacity(b.py_effects.len());
+            for obj in &b.py_effects {
+                combined_py.push(obj.clone_ref(py));
             }
-            let tup = b.materialize_tuple(py)?;
-            let mut combined_py = Vec::with_capacity(tup.len());
-            for item in tup.iter() {
-                combined_py.push(item.unbind());
-            }
-            let next = PyNativeEffectBatch::new_with_flags(
-                emitted,
+            let mut combined_native = Vec::with_capacity(b.effects.len() + emitted.len());
+            combined_native.extend(b.effects.iter().cloned());
+            combined_native.extend(emitted);
+            let next = PyNativeEffectBatch::new(
+                combined_native,
                 combined_py,
                 b.has_notices,
-                b.has_roster_ops,
                 classes,
             );
             return Ok(Py::new(py, next)?.into_any());
         }
         let mut py_effects: Vec<Py<PyAny>> = Vec::new();
         let mut has_notices = false;
-        let mut has_roster_ops = false;
         if let Ok(tup) = existing.downcast::<PyTuple>() {
             if !tup.is_empty() {
                 py_effects.reserve(tup.len());
                 for item in tup.iter() {
                     if item.is_instance(notice_cls)? {
                         has_notices = true;
-                    }
-                    if item.is_instance(add_cls)? || item.is_instance(rem_cls)? {
-                        has_roster_ops = true;
                     }
                     py_effects.push(item.unbind());
                 }
@@ -289,19 +220,10 @@ impl PyNativeEffectBatch {
                 if item.is_instance(notice_cls)? {
                     has_notices = true;
                 }
-                if item.is_instance(add_cls)? || item.is_instance(rem_cls)? {
-                    has_roster_ops = true;
-                }
                 py_effects.push(item.unbind());
             }
         }
-        let next = PyNativeEffectBatch::new_with_flags(
-            emitted,
-            py_effects,
-            has_notices,
-            has_roster_ops,
-            classes,
-        );
+        let next = PyNativeEffectBatch::new(emitted, py_effects, has_notices, classes);
         Ok(Py::new(py, next)?.into_any())
     }
 }
@@ -313,78 +235,8 @@ impl PyNativeEffectBatch {
         self.has_notices
     }
 
-    #[getter]
-    fn has_roster_ops(&self) -> bool {
-        self.has_roster_ops
-    }
-
-    fn append_py(&self, py: Python<'_>, extra: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-        let mut extra_items: Vec<Py<PyAny>> = Vec::new();
-        let mut extra_notices = false;
-        let mut extra_roster = false;
-        let notice_cls = self.classes.notice_cls.bind(py);
-        let add_cls = self.classes.add_character_cls.bind(py);
-        let rem_cls = self.classes.remove_character_cls.bind(py);
-        if let Ok(list) = extra.downcast::<PyList>() {
-            if list.is_empty() {
-                return Ok(PyNativeEffectBatch::new_with_tail(
-                    self.effects.clone(),
-                    self.py_effects.iter().map(|o| o.clone_ref(py)).collect(),
-                    self.tail_py_effects.iter().map(|o| o.clone_ref(py)).collect(),
-                    self.has_notices,
-                    self.has_roster_ops,
-                    Arc::clone(&self.classes),
-                )
-                .into_pyobject(py)?
-                .into_any()
-                .unbind());
-            }
-            extra_items.reserve(list.len());
-            for item in list.iter() {
-                if item.is_instance(notice_cls)? {
-                    extra_notices = true;
-                }
-                if item.is_instance(add_cls)? || item.is_instance(rem_cls)? {
-                    extra_roster = true;
-                }
-                extra_items.push(item.unbind());
-            }
-        } else {
-            for item in extra.try_iter()? {
-                let item = item?;
-                if item.is_instance(notice_cls)? {
-                    extra_notices = true;
-                }
-                if item.is_instance(add_cls)? || item.is_instance(rem_cls)? {
-                    extra_roster = true;
-                }
-                extra_items.push(item.unbind());
-            }
-        }
-        self.mark_settled();
-        let mut combined_py = Vec::with_capacity(self.py_effects.len());
-        for obj in &self.py_effects {
-            combined_py.push(obj.clone_ref(py));
-        }
-        let mut combined_tail =
-            Vec::with_capacity(self.tail_py_effects.len() + extra_items.len());
-        for obj in &self.tail_py_effects {
-            combined_tail.push(obj.clone_ref(py));
-        }
-        combined_tail.extend(extra_items);
-        let next = PyNativeEffectBatch::new_with_tail(
-            self.effects.clone(),
-            combined_py,
-            combined_tail,
-            self.has_notices || extra_notices,
-            self.has_roster_ops || extra_roster,
-            Arc::clone(&self.classes),
-        );
-        Ok(Py::new(py, next)?.into_any())
-    }
-
     fn __len__(&self) -> usize {
-        self.py_effects.len() + self.effects.len() + self.tail_py_effects.len()
+        self.py_effects.len() + self.effects.len()
     }
 
     fn __bool__(&self) -> bool {

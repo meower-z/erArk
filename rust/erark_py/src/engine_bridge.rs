@@ -221,7 +221,6 @@ impl NativeCallbackRegistry {
         self.batch_rules.insert(native_id.into(), callback);
     }
 
-    #[allow(dead_code)]
     pub(crate) fn unregister_batch_rule(&mut self, native_id: &str) -> bool {
         self.batch_rules.remove(native_id).is_some()
     }
@@ -3212,42 +3211,40 @@ impl PyKernelEngine {
                 let op_obj = e.getattr(intern!(py, "op"))?;
                 if op_obj.is_exact_instance_of::<PyString>() {
                     let op_s: &str = op_obj.extract()?;
-                    if op_s == "patch" || op_s == "commit" {
-                        let who_obj = e.getattr(intern!(py, "who"))?;
-                        let who_arc: Option<Arc<str>> = if who_obj.is_none() {
-                            None
-                        } else {
-                            Some(extract_str_key(py, &who_obj)?)
-                        };
-                        let key_arc: Arc<str> = Arc::from(key_ref);
-                        let operand_obj = e.getattr(intern!(py, "operand"))?;
-                        let operand_val = py_to_value(py, &operand_obj)?;
-                        let payload = ChangePayload {
-                            who: who_arc.clone(),
-                            key: key_arc.clone(),
-                            op: Arc::from(op_s),
-                            operand: operand_val,
-                            reason: Value::Null,
-                        };
-                        let b = match batch {
-                            Some(b) => b,
-                            None => batch.insert(RustCommitBatch::new(py, cur_game.clone())?),
-                        };
-                        if let Some(res) = batch_rule_fn(py, b, &payload) {
-                            let changed = res?;
-                            {
-                                let mut st = self.state_mut(py);
-                                st.stats.sends += 1;
-                                st.stats.native_body_hits += 1;
-                            }
-                            if changed && collect_delta {
-                                match who_arc {
-                                    None => changed_slots.push(Slot::Global(key_arc)),
-                                    Some(w) => changed_slots.push(Slot::Char(w, key_arc)),
-                                }
-                            }
-                            return Ok(());
+                    let who_obj = e.getattr(intern!(py, "who"))?;
+                    let who_arc: Option<Arc<str>> = if who_obj.is_none() {
+                        None
+                    } else {
+                        Some(extract_str_key(py, &who_obj)?)
+                    };
+                    let key_arc: Arc<str> = Arc::from(key_ref);
+                    let operand_obj = e.getattr(intern!(py, "operand"))?;
+                    let operand_val = py_to_value(py, &operand_obj)?;
+                    let payload = ChangePayload {
+                        who: who_arc.clone(),
+                        key: key_arc.clone(),
+                        op: Arc::from(op_s),
+                        operand: operand_val,
+                        reason: Value::Null,
+                    };
+                    let b = match batch {
+                        Some(b) => b,
+                        None => batch.insert(RustCommitBatch::new(py, cur_game.clone())?),
+                    };
+                    if let Some(res) = batch_rule_fn(py, b, &payload) {
+                        let changed = res?;
+                        {
+                            let mut st = self.state_mut(py);
+                            st.stats.sends += 1;
+                            st.stats.native_body_hits += 1;
                         }
+                        if changed && collect_delta {
+                            match who_arc {
+                                None => changed_slots.push(Slot::Global(key_arc)),
+                                Some(w) => changed_slots.push(Slot::Char(w, key_arc)),
+                            }
+                        }
+                        return Ok(());
                     }
                 }
             }
@@ -3381,7 +3378,6 @@ impl PyKernelEngine {
                 && collect_delta
                 && !py_router_is_none
                 && nb_ref.py_effects().is_empty()
-                && nb_ref.tail_py_effects().is_empty()
                 && !self.bindings.has_rule_frames(py)?
             {
                 let state = self.state_ref(py);
@@ -3410,34 +3406,9 @@ impl PyKernelEngine {
                                     break;
                                 }
                             }
-                            Effect::Change(ChangePayload { who, key, .. }) => {
-                                let k_str = key.as_ref();
-                                let has_native_batch = state
-                                    .native_batch_rules
-                                    .get(k_str)
-                                    .and_then(|nb| nb.name_py.bind(py).to_str().ok())
-                                    .is_some_and(|rn| !state.cached_chains.contains_key(rn));
-                                if !has_native_batch {
-                                    hit = true;
-                                    break;
-                                }
-                                match who {
-                                    Some(_) => {
-                                        if !seen_unwatched_char.iter().any(|&k| k == k_str) {
-                                            if state.commit_router.is_char_key_watched(k_str) {
-                                                hit = true;
-                                                break;
-                                            }
-                                            seen_unwatched_char.push(k_str);
-                                        }
-                                    }
-                                    None => {
-                                        if state.commit_router.is_global_key_watched(k_str) {
-                                            hit = true;
-                                            break;
-                                        }
-                                    }
-                                }
+                            Effect::Change(_) => {
+                                hit = true;
+                                break;
                             }
                             Effect::AddCharacter { .. } | Effect::RemoveCharacter { .. } => {
                                 if state.commit_router.is_roster_watched() {
@@ -3489,7 +3460,6 @@ impl PyKernelEngine {
             // Ultra-fast path for single-effect StateChange on PyRustGameState: zero RustCommitBatch / HashMap alloc.
             let mut handled_single_sc = false;
             if nb_ref.py_effects().is_empty()
-                && nb_ref.tail_py_effects().is_empty()
                 && nb_ref.effects().len() == 1
                 && !self.bindings.has_data_only_frames(py)?
                 && !self.bindings.has_rule_frames(py)?
@@ -3761,22 +3731,6 @@ impl PyKernelEngine {
                 st.stats.sends += native_batch_hits;
                 st.stats.native_body_hits += native_batch_hits;
             }
-            }
-            for item in nb_ref.tail_py_effects() {
-                self.apply_py_effect_item(
-                    py,
-                    item.bind(py),
-                    owners,
-                    &mut batch,
-                    &mut cur_game,
-                    &mut touched,
-                    &mut changed_slots,
-                    &mut roster_touched,
-                    &mut needs_rebuild,
-                    &mut trig_needs_rebuild,
-                    track,
-                    collect_delta,
-                )?;
             }
         } else if let Ok(tup) = effects.downcast::<PyTuple>() {
             for e in tup.iter() {
@@ -4781,7 +4735,6 @@ impl PyKernelEngine {
             interrupt_cls: get_req(bindings_dict, "Interrupt")?,
             add_character_cls: get_req(bindings_dict, "AddCharacter")?,
             remove_character_cls: get_req(bindings_dict, "RemoveCharacter")?,
-            notice_cls: get_req(bindings_dict, "Notice")?,
         });
 
         let py = bindings_dict.py();
