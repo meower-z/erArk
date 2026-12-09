@@ -483,6 +483,37 @@ class RustFormulaExpr:
         formula_cache: dict[str, int | Fraction] | None = None,
     ) -> Fraction: ...
 
+class RustCompiledHook:
+    """Rust 动态注册的按需编译原生内核钩子句柄。"""
+
+    @property
+    def native_id(self) -> str | None: ...
+    @property
+    def active(self) -> bool: ...
+    def unregister(self) -> bool: ...
+
+class RustCharacterPredicate:
+    """Rust 编译的角色布尔谓词求值器，支持单角色与批量匹配。"""
+
+    @staticmethod
+    def compile(
+        expr: RustBoolExpr | tuple[Any, ...], name: str | None = None
+    ) -> RustCharacterPredicate: ...
+    @property
+    def name(self) -> str | None: ...
+    def evaluate(self, game: Any, who: str) -> bool: ...
+    def evaluate_all(self, game: Any) -> tuple[str, ...]: ...
+
+def expr_register_action_end_hook(
+    rules: Iterable[tuple[Any, ...]],
+    action_ids: Iterable[str] | None = None,
+    name: str | None = None,
+) -> RustCompiledHook: ...
+def expr_register_time_elapse_hook(
+    rules: Iterable[tuple[Any, ...]],
+    name: str | None = None,
+) -> RustCompiledHook: ...
+
 class RustSymbolQuery:
     """单次只读符号求值会话，在重复求值间共享角色与符号记忆化缓存。"""
 
@@ -889,6 +920,7 @@ class WalkingRoutingTable:
 
 def walking_movement_plugin_info() -> dict[str, Any]:
     """返回 walking_movement Rust 插件常量与后端元数据。"""
+
 def apply_map_updates(
     current: Any,
     updates: Mapping[str, Any],

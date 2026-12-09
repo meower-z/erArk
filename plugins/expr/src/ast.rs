@@ -100,6 +100,32 @@ impl Rational {
     pub fn into_inner(self) -> BigRational {
         self.0
     }
+
+    pub fn floor_int(&self) -> BigInt {
+        self.0.floor().to_integer()
+    }
+
+    pub fn trunc_int(&self) -> BigInt {
+        self.0.trunc().to_integer()
+    }
+
+    pub fn round_half_to_even(&self) -> BigInt {
+        let floor_rat = self.0.floor();
+        let floor = floor_rat.to_integer();
+        let frac = &self.0 - &floor_rat;
+        let half = BigRational::new(BigInt::from(1), BigInt::from(2));
+        match frac.cmp(&half) {
+            std::cmp::Ordering::Less => floor,
+            std::cmp::Ordering::Greater => floor + BigInt::from(1),
+            std::cmp::Ordering::Equal => {
+                if (&floor % BigInt::from(2)).is_zero() {
+                    floor
+                } else {
+                    floor + BigInt::from(1)
+                }
+            }
+        }
+    }
 }
 
 impl From<BigRational> for Rational {
@@ -409,6 +435,37 @@ impl FormulaExpr {
         self.eval_unchecked(ctx, cache)
     }
 
+    pub fn eval_validated(
+        &self,
+        ctx: &dyn ExprContext,
+        cache: &mut EvalCache,
+    ) -> Result<Rational, ExprError> {
+        self.eval_unchecked(ctx, cache)
+    }
+
+    pub fn has_callbacks(&self) -> bool {
+        match self {
+            FormulaExpr::Callback(_) => true,
+            FormulaExpr::Const(_) | FormulaExpr::Attr(_) => false,
+            FormulaExpr::Neg(inner) | FormulaExpr::Abs(inner) => inner.has_callbacks(),
+            FormulaExpr::Add(items)
+            | FormulaExpr::Mul(items)
+            | FormulaExpr::Min(items)
+            | FormulaExpr::Max(items) => items.iter().any(FormulaExpr::has_callbacks),
+            FormulaExpr::Sub(lhs, rhs) | FormulaExpr::Div(lhs, rhs) => {
+                lhs.has_callbacks() || rhs.has_callbacks()
+            }
+            FormulaExpr::Clamp { value, lo, hi } => {
+                value.has_callbacks() || lo.has_callbacks() || hi.has_callbacks()
+            }
+            FormulaExpr::IfElse {
+                cond,
+                then_expr,
+                else_expr,
+            } => cond.has_callbacks() || then_expr.has_callbacks() || else_expr.has_callbacks(),
+        }
+    }
+
     fn eval_unchecked(
         &self,
         ctx: &dyn ExprContext,
@@ -561,6 +618,27 @@ impl BoolExpr {
     ) -> Result<bool, ExprError> {
         self.validate()?;
         self.eval_unchecked(ctx, cache)
+    }
+
+    pub fn eval_validated(
+        &self,
+        ctx: &dyn ExprContext,
+        cache: &mut EvalCache,
+    ) -> Result<bool, ExprError> {
+        self.eval_unchecked(ctx, cache)
+    }
+
+    pub fn has_callbacks(&self) -> bool {
+        match self {
+            BoolExpr::Callback(_) => true,
+            BoolExpr::Const(_)
+            | BoolExpr::AttrEq { .. }
+            | BoolExpr::AttrIn { .. }
+            | BoolExpr::AttrContains { .. } => false,
+            BoolExpr::Not(inner) => inner.has_callbacks(),
+            BoolExpr::And(items) | BoolExpr::Or(items) => items.iter().any(BoolExpr::has_callbacks),
+            BoolExpr::Cmp { lhs, rhs, .. } => lhs.has_callbacks() || rhs.has_callbacks(),
+        }
     }
 
     fn eval_unchecked(

@@ -57,7 +57,9 @@ use crate::clock_timers_bridge::{clock_timers_clamp, clock_timers_next_stop};
 use crate::condition_filter_bridge::PyRustConditionFilter;
 use crate::engine_bridge::PyKernelEngine;
 use crate::expr_bridge::{
-    PyRustBoolExpr, PyRustFormulaExpr, PyRustSymbolEngine, PyRustSymbolQuery,
+    PyRustBoolExpr, PyRustCharacterPredicate, PyRustCompiledHook, PyRustFormulaExpr,
+    PyRustSymbolEngine, PyRustSymbolQuery, expr_register_action_end_hook,
+    expr_register_time_elapse_hook,
 };
 use crate::graph_bridge::dijkstra_shortest_paths;
 use crate::interaction_target_bridge::{
@@ -81,7 +83,7 @@ use crate::state_bridge::{
 };
 use crate::walking_movement_bridge::{PyWalkingRoutingTable, walking_movement_plugin_info};
 
-const ABI_VERSION: (u32, u32, u32) = (0, 19, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 20, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
@@ -1220,8 +1222,12 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustConditionFilter>()?;
     m.add_class::<PyRustBoolExpr>()?;
     m.add_class::<PyRustFormulaExpr>()?;
+    m.add_class::<PyRustCompiledHook>()?;
+    m.add_class::<PyRustCharacterPredicate>()?;
     m.add_class::<PyRustSymbolEngine>()?;
     m.add_class::<PyRustSymbolQuery>()?;
+    m.add_function(wrap_pyfunction!(expr_register_action_end_hook, m)?)?;
+    m.add_function(wrap_pyfunction!(expr_register_time_elapse_hook, m)?)?;
     m.add_class::<PyRustSamplingRng>()?;
     m.add_class::<PyRustWeightedDistribution>()?;
     m.add_class::<PyRustSeasonalCalendar>()?;

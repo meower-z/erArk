@@ -1,15 +1,17 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 
 use erark_core::{Action, IntVal, PersistentMap, Rational as CoreRational, Value};
 use expr::{
-    ActionField, AdjusterMode, BigInt, BoolExpr, CallbackHost, CmpOp, CompiledSymbolEngine,
-    EvalCache, EvalMemo, EvalSession, ExprContext, ExprError, ExtractedCondition, FormulaExpr,
-    MAX_EXPR_DEPTH, ManifestSymbolDecl, Rational, RoleSlotSpec, RoleSource, ScalarValue,
-    StateSnapshot, SymbolDef, SymbolError, SymbolKind, SymbolRegistryBuilder, SymbolScope,
-    SymbolSource, SymbolValue,
+    ActionField, AdjusterMode, BigInt, BoolExpr, CallbackHost, CmpOp, CoercedNumber,
+    CompiledChangeRule, CompiledSymbolEngine, EvalCache, EvalMemo, EvalSession, ExprContext,
+    ExprError, ExtractedCondition, FormulaExpr, MAX_EXPR_DEPTH, ManifestSymbolDecl, Rational,
+    RoleSlotSpec, RoleSource, RoundMode, RuleMode, RuleScope, ScalarValue, StateSnapshot,
+    SymbolDef, SymbolError, SymbolKind, SymbolRegistryBuilder, SymbolScope, SymbolSource,
+    SymbolValue,
 };
 use pyo3::exceptions::{
     PyAttributeError, PyRuntimeError, PyTypeError, PyValueError, PyZeroDivisionError,
@@ -19,9 +21,11 @@ use pyo3::types::{
     PyBool, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PySet, PyString, PyTuple,
 };
 
+use crate::engine_bridge::{KernelBindings, native_callback_registry};
 use crate::state_bridge::{PyRustAction, PyRustCharacter, PyRustGameState};
 use crate::{
-    PyPersistentMap, builtins_int, fraction_type, int_dunder_int, missing_sentinel, str_dunder_str,
+    PyPersistentMap, builtins_int, fraction_type, int_dunder_int, missing_sentinel, py_to_value,
+    str_dunder_str, value_to_py,
 };
 
 fn expr_err_to_py(err: ExprError, py_err: Option<PyErr>) -> PyErr {
@@ -2185,5 +2189,1289 @@ impl PyRustSymbolQuery {
 
     fn callback_counts(&self) -> HashMap<String, usize> {
         self.memo.borrow().callback_counts.clone()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// On-demand native-callback packaging layer (action_end, time_elapse, predicate)
+// ---------------------------------------------------------------------------
+
+static NEXT_NATIVE_CALLBACK_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn allocate_native_id(kind: &str, name: Option<&str>) -> String {
+    let seq = NEXT_NATIVE_CALLBACK_SEQ.fetch_add(1, Ordering::Relaxed);
+    match name {
+        Some(label) if !label.is_empty() => format!("expr.{kind}.{label}.{seq}"),
+        _ => format!("expr.{kind}.{seq}"),
+    }
+}
+
+type NativeChangeRule = CompiledChangeRule<Value>;
+
+struct CompiledActionEndSpec {
+    action_ids: Option<BTreeSet<String>>,
+    rules: Vec<NativeChangeRule>,
+    has_dup_targets: bool,
+}
+
+struct CompiledTimeElapseSpec {
+    char_rules: Vec<NativeChangeRule>,
+    global_rules: Vec<NativeChangeRule>,
+    has_dup_char_targets: bool,
+    has_dup_global_targets: bool,
+}
+
+enum CompiledHookSpec {
+    ActionEnd(CompiledActionEndSpec),
+    TimeElapse(CompiledTimeElapseSpec),
+}
+
+fn has_duplicate_rule_keys(rules: &[NativeChangeRule]) -> bool {
+    let mut seen: HashSet<(RuleScope, &str)> = HashSet::with_capacity(rules.len());
+    for rule in rules {
+        if !seen.insert((rule.scope, rule.key.as_str())) {
+            return true;
+        }
+    }
+    false
+}
+
+fn coerced_to_py(py: Python<'_>, val: &CoercedNumber) -> PyResult<PyObject> {
+    match val {
+        CoercedNumber::Exact(r) => rational_to_py(py, r),
+        CoercedNumber::Int(n) => bigint_to_py(py, n),
+    }
+}
+
+fn core_value_type_name(val: &Value) -> &'static str {
+    match val {
+        Value::Null => "NoneType",
+        Value::Bool(_) => "bool",
+        Value::Int(_) => "int",
+        Value::Float(_) => "float",
+        Value::Rational(_) => "Fraction",
+        Value::Str(_) => "str",
+        Value::Seq(_) => "tuple",
+        Value::Map(_) => "PersistentMap",
+    }
+}
+
+fn core_value_to_rational(val: &Value) -> Result<Rational, ExprError> {
+    match val {
+        Value::Null => Ok(Rational::zero()),
+        Value::Int(IntVal::Small(n)) => Ok(Rational::from_i64(*n)),
+        Value::Int(IntVal::Big(b)) => Ok(Rational::from_bigint(b.clone())),
+        Value::Rational(CoreRational::Small(n, d)) => {
+            Rational::from_ratio(BigInt::from(*n), BigInt::from(*d))
+        }
+        Value::Rational(CoreRational::Big(b)) => Ok(Rational::from(b.clone())),
+        Value::Bool(_) => Err(ExprError::TypeError(
+            "formula numeric value must be exact int or Fraction, not bool".to_string(),
+        )),
+        other => Err(ExprError::TypeError(format!(
+            "formula numeric value must be exact int or Fraction, got {}",
+            core_value_type_name(other)
+        ))),
+    }
+}
+
+fn core_value_to_scalar(val: &Value) -> Option<ScalarValue> {
+    match val {
+        Value::Null => Some(ScalarValue::Null),
+        Value::Bool(b) => Some(ScalarValue::Bool(*b)),
+        Value::Int(IntVal::Small(n)) => Some(ScalarValue::Int(BigInt::from(*n))),
+        Value::Int(IntVal::Big(b)) => Some(ScalarValue::Int(b.clone())),
+        Value::Str(s) => Some(ScalarValue::Str(s.to_string())),
+        Value::Rational(CoreRational::Small(n, d)) if *d == 1 => {
+            Some(ScalarValue::Int(BigInt::from(*n)))
+        }
+        Value::Rational(CoreRational::Big(b)) if *b.denom() == BigInt::from(1) => {
+            Some(ScalarValue::Int(b.numer().clone()))
+        }
+        Value::Float(_) | Value::Rational(_) | Value::Seq(_) | Value::Map(_) => None,
+    }
+}
+
+fn core_value_contains(
+    py: Python<'_>,
+    val: &Value,
+    needle: &ScalarValue,
+) -> Result<bool, ExprError> {
+    match val {
+        Value::Null => Ok(false),
+        Value::Seq(items) => {
+            for item in items.iter() {
+                if let Some(s) = core_value_to_scalar(item) {
+                    if s.py_eq(needle) {
+                        return Ok(true);
+                    }
+                } else if matches!(item, Value::Float(_)) {
+                    let py_item = value_to_py(py, item)
+                        .map_err(|e| ExprError::ExternalError(e.to_string()))?;
+                    let py_needle = scalar_to_py(py, needle)
+                        .map_err(|e| ExprError::ExternalError(e.to_string()))?;
+                    if py_item
+                        .bind(py)
+                        .eq(py_needle.bind(py))
+                        .map_err(|e| ExprError::ExternalError(e.to_string()))?
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+            Ok(false)
+        }
+        Value::Map(map) => match needle {
+            ScalarValue::Str(s) => Ok(map.contains_key(s.as_str())),
+            _ => Ok(false),
+        },
+        Value::Str(s) => match needle {
+            ScalarValue::Str(sub) => Ok(s.contains(sub.as_str())),
+            _ => Err(ExprError::TypeError(
+                "in <string> requires string as left operand".to_string(),
+            )),
+        },
+        other => Err(ExprError::TypeError(format!(
+            "argument of type '{}' is not iterable",
+            core_value_type_name(other)
+        ))),
+    }
+}
+
+enum MapSource<'py> {
+    Persistent(PersistentMap),
+    PyObj(Bound<'py, PyAny>),
+}
+
+impl<'py> MapSource<'py> {
+    fn from_py(obj: Bound<'py, PyAny>) -> Self {
+        if let Ok(pm) = obj.downcast::<PyPersistentMap>() {
+            MapSource::Persistent(pm.get().inner.clone())
+        } else {
+            MapSource::PyObj(obj)
+        }
+    }
+
+    fn get_key(&self, py: Python<'py>, key: &str) -> PyResult<LookupVal<'py>> {
+        match self {
+            MapSource::Persistent(pm) => match pm.get(key) {
+                Some(v) => Ok(LookupVal::Core(v.clone())),
+                None => Ok(LookupVal::Missing),
+            },
+            MapSource::PyObj(obj) => {
+                let missing = missing_sentinel(py)?;
+                let raw = obj.call_method1("get", (key, missing))?;
+                if raw.is(missing) {
+                    Ok(LookupVal::Missing)
+                } else {
+                    Ok(LookupVal::Py(raw))
+                }
+            }
+        }
+    }
+}
+
+enum LookupVal<'py> {
+    Missing,
+    Core(Value),
+    Py(Bound<'py, PyAny>),
+}
+
+impl<'py> LookupVal<'py> {
+    fn to_old_py(&self, py: Python<'py>) -> PyResult<PyObject> {
+        match self {
+            LookupVal::Missing => Ok(py.None()),
+            LookupVal::Core(v) => value_to_py(py, v),
+            LookupVal::Py(obj) => Ok(obj.clone().unbind()),
+        }
+    }
+
+    fn to_current_rational(&self, py: Python<'py>) -> PyResult<Option<Rational>> {
+        match self {
+            LookupVal::Missing => Ok(None),
+            LookupVal::Core(Value::Null) => Ok(None),
+            LookupVal::Core(v) => core_value_to_rational(v)
+                .map(Some)
+                .map_err(|e| expr_err_to_py(e, None)),
+            LookupVal::Py(obj) => {
+                if obj.is_none() {
+                    Ok(None)
+                } else {
+                    Ok(Some(py_to_rational(py, obj)?))
+                }
+            }
+        }
+    }
+
+    fn to_exact_coerced(&self, py: Python<'py>) -> PyResult<Option<CoercedNumber>> {
+        match self {
+            LookupVal::Missing => Ok(None),
+            LookupVal::Core(v) => match v {
+                Value::Int(IntVal::Small(n)) => Ok(Some(CoercedNumber::Int(BigInt::from(*n)))),
+                Value::Int(IntVal::Big(b)) => Ok(Some(CoercedNumber::Int(b.clone()))),
+                Value::Rational(CoreRational::Small(n, d)) => {
+                    let r = Rational::from_ratio(BigInt::from(*n), BigInt::from(*d))
+                        .map_err(|e| expr_err_to_py(e, None))?;
+                    Ok(Some(CoercedNumber::Exact(r)))
+                }
+                Value::Rational(CoreRational::Big(b)) => {
+                    Ok(Some(CoercedNumber::Exact(Rational::from(b.clone()))))
+                }
+                _ => Ok(None),
+            },
+            LookupVal::Py(obj) => {
+                if obj.is_exact_instance_of::<PyInt>() {
+                    Ok(Some(CoercedNumber::Int(py_int_to_bigint(py, obj)?)))
+                } else if obj.get_type().is(fraction_type(py)?) {
+                    Ok(Some(CoercedNumber::Exact(py_to_rational(py, obj)?)))
+                } else {
+                    Ok(None)
+                }
+            }
+        }
+    }
+}
+
+struct StateExprContext<'a, 'py> {
+    py: Python<'py>,
+    game: &'a Bound<'py, PyAny>,
+    scope: RuleScope,
+    who: Option<&'a str>,
+    char_obj: Option<&'a Bound<'py, PyAny>>,
+    explicit_action: Option<&'a Bound<'py, PyAny>>,
+    preloaded_global: Option<&'a MapSource<'py>>,
+    time_window: Option<&'a (BigInt, BigInt, BigInt)>,
+    char_data_cache: RefCell<Option<Option<MapSource<'py>>>>,
+    global_data_cache: RefCell<Option<MapSource<'py>>>,
+    char_action_cache: RefCell<Option<Option<Bound<'py, PyAny>>>>,
+    clock_cache: RefCell<Option<BigInt>>,
+    last_err: RefCell<Option<PyErr>>,
+}
+
+impl<'a, 'py> StateExprContext<'a, 'py> {
+    fn new(
+        py: Python<'py>,
+        game: &'a Bound<'py, PyAny>,
+        scope: RuleScope,
+        who: Option<&'a str>,
+        char_obj: Option<&'a Bound<'py, PyAny>>,
+        explicit_action: Option<&'a Bound<'py, PyAny>>,
+        preloaded_global: Option<&'a MapSource<'py>>,
+        time_window: Option<&'a (BigInt, BigInt, BigInt)>,
+    ) -> Self {
+        Self {
+            py,
+            game,
+            scope,
+            who,
+            char_obj,
+            explicit_action,
+            preloaded_global,
+            time_window,
+            char_data_cache: RefCell::new(None),
+            global_data_cache: RefCell::new(None),
+            char_action_cache: RefCell::new(None),
+            clock_cache: RefCell::new(None),
+            last_err: RefCell::new(None),
+        }
+    }
+
+    fn record_err(&self, err: PyErr) -> ExprError {
+        let msg = err.to_string();
+        let mut slot = self.last_err.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(err);
+        }
+        ExprError::ExternalError(msg)
+    }
+
+    fn take_err(&self) -> Option<PyErr> {
+        self.last_err.borrow_mut().take()
+    }
+
+    fn get_clock(&self) -> PyResult<BigInt> {
+        if let Some(c) = self.clock_cache.borrow().as_ref() {
+            return Ok(c.clone());
+        }
+        let clock_obj = self.game.getattr("clock")?;
+        let val = py_int_to_bigint(self.py, &clock_obj)?;
+        *self.clock_cache.borrow_mut() = Some(val.clone());
+        Ok(val)
+    }
+
+    fn lookup_char_data(&self, key: &str) -> PyResult<LookupVal<'py>> {
+        let mut cache = self.char_data_cache.borrow_mut();
+        if cache.is_none() {
+            let loaded = match self.char_obj {
+                Some(ch) => Some(MapSource::from_py(ch.getattr("data")?)),
+                None => None,
+            };
+            *cache = Some(loaded);
+        }
+        match cache.as_ref().and_then(|o| o.as_ref()) {
+            Some(src) => src.get_key(self.py, key),
+            None => Ok(LookupVal::Missing),
+        }
+    }
+
+    fn lookup_global_data(&self, key: &str) -> PyResult<LookupVal<'py>> {
+        if let Some(src) = self.preloaded_global {
+            return src.get_key(self.py, key);
+        }
+        let mut cache = self.global_data_cache.borrow_mut();
+        if cache.is_none() {
+            *cache = Some(MapSource::from_py(self.game.getattr("data")?));
+        }
+        cache
+            .as_ref()
+            .expect("global_data_cache initialized")
+            .get_key(self.py, key)
+    }
+
+    fn get_action_obj(&self) -> PyResult<Option<Bound<'py, PyAny>>> {
+        if let Some(act) = self.explicit_action {
+            return Ok(if act.is_none() {
+                None
+            } else {
+                Some(act.clone())
+            });
+        }
+        let mut cache = self.char_action_cache.borrow_mut();
+        if cache.is_none() {
+            let loaded = match self.char_obj {
+                Some(ch) => {
+                    let act = ch.getattr("action")?;
+                    if act.is_none() { None } else { Some(act) }
+                }
+                None => None,
+            };
+            *cache = Some(loaded);
+        }
+        Ok(cache.as_ref().and_then(|o| o.clone()))
+    }
+
+    fn lookup_action_field(&self, attr: &str) -> PyResult<LookupVal<'py>> {
+        let Some(act) = self.get_action_obj()? else {
+            return Ok(LookupVal::Missing);
+        };
+        let raw = match attr {
+            "action_id" => act.getattr("action_id")?,
+            "action_status" => {
+                let status = act.getattr("status")?;
+                if status.is_none() {
+                    return Ok(LookupVal::Missing);
+                }
+                if let Ok(val) = status.getattr("value") {
+                    val
+                } else {
+                    status
+                }
+            }
+            "action_duration" => act.getattr("duration")?,
+            "action_elapsed" => act.getattr("elapsed")?,
+            "action_start" => act.getattr("start")?,
+            "action_end_time" => act.getattr("end_time")?,
+            _ => return Ok(LookupVal::Missing),
+        };
+        Ok(LookupVal::Py(raw))
+    }
+
+    fn resolve_attr(&self, attr: &str) -> PyResult<LookupVal<'py>> {
+        if let Some(sub) = attr.strip_prefix("char.") {
+            return self.lookup_char_data(sub);
+        }
+        if let Some(sub) = attr.strip_prefix("global.") {
+            return self.lookup_global_data(sub);
+        }
+        match attr {
+            "clock" => {
+                let c = self.get_clock()?;
+                return Ok(LookupVal::Core(Value::Int(IntVal::from_bigint(c))));
+            }
+            "who" => {
+                return Ok(match self.who {
+                    Some(w) => LookupVal::Core(Value::Str(Arc::from(w))),
+                    None => LookupVal::Missing,
+                });
+            }
+            "delta" => {
+                if let Some((_, _, delta)) = self.time_window {
+                    return Ok(LookupVal::Core(Value::Int(IntVal::from_bigint(
+                        delta.clone(),
+                    ))));
+                }
+            }
+            "start" => {
+                if let Some((start, _, _)) = self.time_window {
+                    return Ok(LookupVal::Core(Value::Int(IntVal::from_bigint(
+                        start.clone(),
+                    ))));
+                }
+            }
+            "end" => {
+                if let Some((_, end, _)) = self.time_window {
+                    return Ok(LookupVal::Core(Value::Int(IntVal::from_bigint(
+                        end.clone(),
+                    ))));
+                }
+            }
+            "action_id" | "action_status" | "action_duration" | "action_elapsed"
+            | "action_start" | "action_end_time" => {
+                return self.lookup_action_field(attr);
+            }
+            _ => {}
+        }
+        match self.scope {
+            RuleScope::Character => {
+                let hit = self.lookup_char_data(attr)?;
+                if !matches!(hit, LookupVal::Missing) {
+                    return Ok(hit);
+                }
+                self.lookup_global_data(attr)
+            }
+            RuleScope::Global => self.lookup_global_data(attr),
+        }
+    }
+}
+
+impl ExprContext for StateExprContext<'_, '_> {
+    fn get_scalar_attr(&self, attr: &str) -> Result<Option<ScalarValue>, ExprError> {
+        let val = self.resolve_attr(attr).map_err(|e| self.record_err(e))?;
+        match val {
+            LookupVal::Missing => Ok(Some(ScalarValue::Null)),
+            LookupVal::Core(v) => Ok(core_value_to_scalar(&v)),
+            LookupVal::Py(obj) => {
+                if obj.is_instance(fraction_type(self.py).map_err(|e| self.record_err(e))?)
+                    .map_err(|e| self.record_err(e))?
+                {
+                    let r = py_to_rational(self.py, &obj).map_err(|e| self.record_err(e))?;
+                    if *r.denom() == BigInt::from(1) {
+                        return Ok(Some(ScalarValue::Int(r.numer().clone())));
+                    }
+                    return Ok(None);
+                }
+                py_to_scalar_optional(self.py, &obj).map_err(|e| self.record_err(e))
+            }
+        }
+    }
+
+    fn get_rational_attr(&self, attr: &str) -> Result<Rational, ExprError> {
+        let val = self.resolve_attr(attr).map_err(|e| self.record_err(e))?;
+        match val {
+            LookupVal::Missing => Ok(Rational::zero()),
+            LookupVal::Core(v) => core_value_to_rational(&v),
+            LookupVal::Py(obj) => {
+                if obj.is_none() {
+                    Ok(Rational::zero())
+                } else {
+                    py_to_rational(self.py, &obj).map_err(|e| self.record_err(e))
+                }
+            }
+        }
+    }
+
+    fn attr_eq_non_scalar(&self, attr: &str, value: &ScalarValue) -> Result<bool, ExprError> {
+        let val = self.resolve_attr(attr).map_err(|e| self.record_err(e))?;
+        let py_target = scalar_to_py(self.py, value).map_err(|e| self.record_err(e))?;
+        match val {
+            LookupVal::Missing => Ok(matches!(value, ScalarValue::Null)),
+            LookupVal::Core(v) => {
+                let py_actual = value_to_py(self.py, &v).map_err(|e| self.record_err(e))?;
+                py_actual
+                    .bind(self.py)
+                    .eq(py_target.bind(self.py))
+                    .map_err(|e| self.record_err(e))
+            }
+            LookupVal::Py(obj) => obj
+                .eq(py_target.bind(self.py))
+                .map_err(|e| self.record_err(e)),
+        }
+    }
+
+    fn attr_contains(&self, attr: &str, value: &ScalarValue) -> Result<bool, ExprError> {
+        let val = self.resolve_attr(attr).map_err(|e| self.record_err(e))?;
+        match val {
+            LookupVal::Missing => Ok(false),
+            LookupVal::Core(v) => core_value_contains(self.py, &v, value),
+            LookupVal::Py(obj) => {
+                if obj.is_none() {
+                    return Ok(false);
+                }
+                let py_val = scalar_to_py(self.py, value).map_err(|e| self.record_err(e))?;
+                obj.contains(py_val.bind(self.py))
+                    .map_err(|e| self.record_err(e))
+            }
+        }
+    }
+
+    fn eval_bool_callback(&self, name: &str) -> Result<bool, ExprError> {
+        Err(ExprError::MissingCallback(name.to_string()))
+    }
+
+    fn eval_formula_callback(&self, name: &str) -> Result<Rational, ExprError> {
+        Err(ExprError::MissingCallback(name.to_string()))
+    }
+}
+
+fn extract_optional_action_ids(
+    obj: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Option<BTreeSet<String>>> {
+    let Some(val) = obj else {
+        return Ok(None);
+    };
+    if val.is_none() {
+        return Ok(None);
+    }
+    if val.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(
+            "action_ids must be an iterable of str, not str",
+        ));
+    }
+    let mut set = BTreeSet::new();
+    for item in val.try_iter()? {
+        let item = item?;
+        let s: String = item.extract()?;
+        set.insert(s);
+    }
+    Ok(Some(set))
+}
+
+fn extract_formula_expr(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<FormulaExpr> {
+    if let Ok(rust_expr) = obj.downcast::<PyRustFormulaExpr>() {
+        return Ok(rust_expr.get().inner.clone());
+    }
+    let parsed = parse_formula_spec(py, obj, 1)?;
+    parsed.validate().map_err(|e| expr_err_to_py(e, None))?;
+    Ok(parsed)
+}
+
+fn extract_bool_expr(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<BoolExpr> {
+    if let Ok(rust_expr) = obj.downcast::<PyRustBoolExpr>() {
+        return Ok(rust_expr.get().inner.clone());
+    }
+    let parsed = parse_bool_spec(py, obj, 1)?;
+    parsed.validate().map_err(|e| expr_err_to_py(e, None))?;
+    Ok(parsed)
+}
+
+fn parse_change_rule_tuple(
+    py: Python<'_>,
+    item: &Bound<'_, PyAny>,
+) -> PyResult<NativeChangeRule> {
+    let tup = item
+        .downcast::<PyTuple>()
+        .map_err(|_| PyTypeError::new_err("compiled rule entry must be a tuple"))?;
+    if tup.len() != 13 {
+        return Err(PyValueError::new_err(format!(
+            "compiled rule entry expects 13 fields, got {}",
+            tup.len()
+        )));
+    }
+    let key: String = tup.get_item(0)?.extract()?;
+    let formula = extract_formula_expr(py, &tup.get_item(1)?)?;
+    let cond_obj = tup.get_item(2)?;
+    let condition = if cond_obj.is_none() {
+        None
+    } else {
+        Some(extract_bool_expr(py, &cond_obj)?)
+    };
+    let scope_raw: String = tup.get_item(3)?.extract()?;
+    let scope = RuleScope::parse(&scope_raw).map_err(PyValueError::new_err)?;
+    let mode_raw: String = tup.get_item(4)?.extract()?;
+    let mode = RuleMode::parse(&mode_raw).map_err(PyValueError::new_err)?;
+    let round_raw: String = tup.get_item(5)?.extract()?;
+    let round_mode = RoundMode::parse(&round_raw).map_err(PyValueError::new_err)?;
+    let min_obj = tup.get_item(6)?;
+    let min_value = if min_obj.is_none() {
+        None
+    } else {
+        Some(py_to_rational(py, &min_obj)?)
+    };
+    let max_obj = tup.get_item(7)?;
+    let max_value = if max_obj.is_none() {
+        None
+    } else {
+        Some(py_to_rational(py, &max_obj)?)
+    };
+    let action_ids_obj = tup.get_item(8)?;
+    let action_ids = extract_optional_action_ids(Some(&action_ids_obj))?;
+    let skip_unchanged: bool = tup.get_item(9)?.extract()?;
+    let skip_zero: bool = tup.get_item(10)?.extract()?;
+    let op_obj = tup.get_item(11)?;
+    let op = if op_obj.is_none() {
+        None
+    } else {
+        Some(op_obj.extract::<String>()?)
+    };
+    let reason_obj = tup.get_item(12)?;
+    let reason = py_to_value(py, &reason_obj)?;
+
+    let rule = CompiledChangeRule {
+        key,
+        formula,
+        condition,
+        scope,
+        mode,
+        round_mode,
+        min_value,
+        max_value,
+        action_ids,
+        skip_unchanged,
+        skip_zero,
+        op,
+        reason,
+    };
+    rule.validate().map_err(PyValueError::new_err)?;
+    Ok(rule)
+}
+
+fn read_kernel_boundary<'py>(
+    py: Python<'py>,
+    bindings: &KernelBindings,
+) -> PyResult<Bound<'py, PyAny>> {
+    let ctx = bindings.context(py);
+    let read_view = ctx.getattr("read_view")?;
+    if !read_view.is_none() {
+        read_view.call_method0("mark_untracked")?;
+    }
+    ctx.getattr("boundary")
+}
+
+fn append_effects<'py>(
+    py: Python<'py>,
+    existing: &Bound<'py, PyAny>,
+    emitted: Vec<PyObject>,
+) -> PyResult<PyObject> {
+    if emitted.is_empty() {
+        return Ok(existing.clone().unbind());
+    }
+    if let Ok(tup) = existing.downcast::<PyTuple>() {
+        let mut combined = Vec::with_capacity(tup.len() + emitted.len());
+        for item in tup.iter() {
+            combined.push(item.unbind());
+        }
+        combined.extend(emitted);
+        return Ok(PyTuple::new(py, combined)?.into_any().unbind());
+    }
+    let mut combined = Vec::new();
+    for item in existing.try_iter()? {
+        combined.push(item?.unbind());
+    }
+    combined.extend(emitted);
+    Ok(PyTuple::new(py, combined)?.into_any().unbind())
+}
+
+fn eval_single_rule<'py>(
+    py: Python<'py>,
+    bindings: &KernelBindings,
+    rule: &NativeChangeRule,
+    target_who: Option<&str>,
+    ctx: &StateExprContext<'_, 'py>,
+    cache: &mut EvalCache,
+    mut overrides: Option<&mut HashMap<(Option<String>, String), CoercedNumber>>,
+) -> PyResult<Option<PyObject>> {
+    if !rule
+        .eval_condition(ctx, cache)
+        .map_err(|e| expr_err_to_py(e, ctx.take_err()))?
+    {
+        return Ok(None);
+    }
+
+    let override_key = overrides
+        .as_ref()
+        .map(|_| (target_who.map(ToOwned::to_owned), rule.key.clone()));
+
+    let need_current = rule.mode == RuleMode::Add || rule.op.is_none();
+    let need_exact_old =
+        rule.mode == RuleMode::Value && rule.op.is_none() && rule.skip_unchanged;
+    let (old_py_opt, current_rat, old_coerced): (
+        Option<PyObject>,
+        Option<Rational>,
+        Option<CoercedNumber>,
+    ) = if need_current {
+        let override_hit = overrides
+            .as_ref()
+            .and_then(|map| map.get(override_key.as_ref().expect("override key")))
+            .cloned();
+        if let Some(prev) = override_hit {
+            let old_py = if rule.op.is_none() {
+                Some(coerced_to_py(py, &prev)?)
+            } else {
+                None
+            };
+            let cur_rat = if rule.mode == RuleMode::Add {
+                Some(prev.as_rational())
+            } else {
+                None
+            };
+            let exact_old = if need_exact_old { Some(prev) } else { None };
+            (old_py, cur_rat, exact_old)
+        } else {
+            let lookup = match rule.scope {
+                RuleScope::Character => ctx.lookup_char_data(&rule.key)?,
+                RuleScope::Global => ctx.lookup_global_data(&rule.key)?,
+            };
+            let exact_old = if need_exact_old {
+                lookup.to_exact_coerced(py)?
+            } else {
+                None
+            };
+            let old_py = if rule.op.is_none() {
+                Some(lookup.to_old_py(py)?)
+            } else {
+                None
+            };
+            let cur_rat = if rule.mode == RuleMode::Add {
+                lookup.to_current_rational(py)?
+            } else {
+                None
+            };
+            (old_py, cur_rat, exact_old)
+        }
+    } else {
+        (None, None, None)
+    };
+
+    let Some(coerced) = rule
+        .compute_value_after_condition(current_rat.as_ref(), old_coerced.as_ref(), ctx, cache)
+        .map_err(|e| expr_err_to_py(e, ctx.take_err()))?
+    else {
+        return Ok(None);
+    };
+
+    let new_py = coerced_to_py(py, &coerced)?;
+
+    let effect = match &rule.op {
+        None => {
+            let old_py = old_py_opt.unwrap_or_else(|| py.None());
+            bindings
+                .new_state_change(py, target_who, &rule.key, old_py, new_py)?
+                .unbind()
+        }
+        Some(op_str) => {
+            let reason_py = value_to_py(py, &rule.reason)?;
+            bindings
+                .new_change(py, target_who, &rule.key, op_str, new_py, reason_py)?
+                .unbind()
+        }
+    };
+
+    if let (Some(map), Some(key)) = (overrides.as_deref_mut(), override_key) {
+        if rule.op.is_none() {
+            map.insert(key, coerced);
+        }
+    }
+
+    Ok(Some(effect))
+}
+
+fn run_compiled_action_end<'py>(
+    py: Python<'py>,
+    bindings: &KernelBindings,
+    spec: &CompiledActionEndSpec,
+    effects: &Bound<'py, PyAny>,
+) -> PyResult<PyObject> {
+    let ctx = bindings.context(py);
+    let cur_act = ctx.getattr("current_action")?;
+    if cur_act.is_none() {
+        return Ok(effects.clone().unbind());
+    }
+    let act_id_obj = cur_act.getattr("action_id")?;
+    let act_id: String = act_id_obj.extract()?;
+    if let Some(allowed) = &spec.action_ids {
+        if !allowed.contains(&act_id) {
+            return Ok(effects.clone().unbind());
+        }
+    }
+    let game = read_kernel_boundary(py, bindings)?;
+    let who_obj = cur_act.getattr("who")?;
+    let who: String = who_obj.extract()?;
+    let chars = game.getattr("characters")?;
+    let ch_obj = chars.call_method1("get", (&who_obj,))?;
+    let char_ref = if ch_obj.is_none() { None } else { Some(&ch_obj) };
+
+    let global_src = MapSource::from_py(game.getattr("data")?);
+    let mut char_cache = EvalCache::new();
+    let mut global_cache = EvalCache::new();
+    let char_ctx = StateExprContext::new(
+        py,
+        &game,
+        RuleScope::Character,
+        Some(&who),
+        char_ref,
+        Some(&cur_act),
+        Some(&global_src),
+        None,
+    );
+    let global_ctx = StateExprContext::new(
+        py,
+        &game,
+        RuleScope::Global,
+        None,
+        char_ref,
+        Some(&cur_act),
+        Some(&global_src),
+        None,
+    );
+
+    let mut overrides = if spec.has_dup_targets {
+        Some(HashMap::new())
+    } else {
+        None
+    };
+    let mut emitted: Vec<PyObject> = Vec::new();
+
+    for rule in &spec.rules {
+        if !rule.matches_action_id(Some(&act_id)) {
+            continue;
+        }
+        match rule.scope {
+            RuleScope::Character => {
+                if char_ref.is_none() {
+                    continue;
+                }
+                if let Some(eff) = eval_single_rule(
+                    py,
+                    bindings,
+                    rule,
+                    Some(&who),
+                    &char_ctx,
+                    &mut char_cache,
+                    overrides.as_mut(),
+                )? {
+                    emitted.push(eff);
+                }
+            }
+            RuleScope::Global => {
+                if let Some(eff) = eval_single_rule(
+                    py,
+                    bindings,
+                    rule,
+                    None,
+                    &global_ctx,
+                    &mut global_cache,
+                    overrides.as_mut(),
+                )? {
+                    emitted.push(eff);
+                }
+            }
+        }
+    }
+
+    append_effects(py, effects, emitted)
+}
+
+fn run_compiled_time_elapse<'py>(
+    py: Python<'py>,
+    bindings: &KernelBindings,
+    spec: &CompiledTimeElapseSpec,
+    effects: &Bound<'py, PyAny>,
+) -> PyResult<PyObject> {
+    let ctx = bindings.context(py);
+    let win_obj = ctx.getattr("current_time_window")?;
+    if win_obj.is_none() {
+        return Ok(effects.clone().unbind());
+    }
+    let win_tup = win_obj
+        .downcast::<PyTuple>()
+        .map_err(|_| PyTypeError::new_err("current_time_window must be a 2-tuple of ints"))?;
+    if win_tup.len() != 2 {
+        return Err(PyValueError::new_err(
+            "current_time_window must contain exactly 2 ints",
+        ));
+    }
+    let start = py_int_to_bigint(py, &win_tup.get_item(0)?)?;
+    let end = py_int_to_bigint(py, &win_tup.get_item(1)?)?;
+    let delta = &end - &start;
+    if delta <= BigInt::from(0) {
+        return Ok(effects.clone().unbind());
+    }
+
+    let game = read_kernel_boundary(py, bindings)?;
+    let global_src = MapSource::from_py(game.getattr("data")?);
+    let time_window = (start, end, delta);
+    let mut emitted: Vec<PyObject> = Vec::new();
+
+    if !spec.char_rules.is_empty() {
+        let chars = game.getattr("characters")?;
+        let items = chars.call_method0("items")?;
+        let mut sorted_chars: Vec<(String, Bound<'py, PyAny>)> = Vec::new();
+        for pair in items.try_iter()? {
+            let pair = pair?;
+            let (who_obj, ch_obj): (Bound<'_, PyAny>, Bound<'_, PyAny>) = pair.extract()?;
+            let who_str: String = who_obj.extract()?;
+            sorted_chars.push((who_str, ch_obj));
+        }
+        sorted_chars.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let any_action_filter = spec.char_rules.iter().any(|r| r.action_ids.is_some());
+        let mut char_overrides = if spec.has_dup_char_targets {
+            Some(HashMap::new())
+        } else {
+            None
+        };
+
+        for (who, ch_obj) in &sorted_chars {
+            let cached_act_id: Option<String> = if any_action_filter {
+                let act = ch_obj.getattr("action")?;
+                if act.is_none() {
+                    None
+                } else {
+                    let aid = act.getattr("action_id")?;
+                    if aid.is_none() {
+                        None
+                    } else {
+                        Some(aid.extract::<String>()?)
+                    }
+                }
+            } else {
+                None
+            };
+
+            let mut any_match = false;
+            for rule in &spec.char_rules {
+                if rule.matches_action_id(cached_act_id.as_deref()) {
+                    any_match = true;
+                    break;
+                }
+            }
+            if !any_match {
+                continue;
+            }
+
+            let char_ctx = StateExprContext::new(
+                py,
+                &game,
+                RuleScope::Character,
+                Some(who.as_str()),
+                Some(ch_obj),
+                None,
+                Some(&global_src),
+                Some(&time_window),
+            );
+            let mut cache = EvalCache::new();
+            if let Some(ov) = char_overrides.as_mut() {
+                ov.clear();
+            }
+            for rule in &spec.char_rules {
+                if !rule.matches_action_id(cached_act_id.as_deref()) {
+                    continue;
+                }
+                if let Some(eff) = eval_single_rule(
+                    py,
+                    bindings,
+                    rule,
+                    Some(who.as_str()),
+                    &char_ctx,
+                    &mut cache,
+                    char_overrides.as_mut(),
+                )? {
+                    emitted.push(eff);
+                }
+            }
+        }
+    }
+
+    if !spec.global_rules.is_empty() {
+        let global_ctx = StateExprContext::new(
+            py,
+            &game,
+            RuleScope::Global,
+            None,
+            None,
+            None,
+            Some(&global_src),
+            Some(&time_window),
+        );
+        let mut cache = EvalCache::new();
+        let mut global_overrides = if spec.has_dup_global_targets {
+            Some(HashMap::new())
+        } else {
+            None
+        };
+        for rule in &spec.global_rules {
+            if let Some(eff) = eval_single_rule(
+                py,
+                bindings,
+                rule,
+                None,
+                &global_ctx,
+                &mut cache,
+                global_overrides.as_mut(),
+            )? {
+                emitted.push(eff);
+            }
+        }
+    }
+
+    append_effects(py, effects, emitted)
+}
+
+#[pyclass(frozen, name = "RustCompiledHook")]
+pub(crate) struct PyRustCompiledHook {
+    native_id: String,
+    slot: Arc<RwLock<Option<Arc<CompiledHookSpec>>>>,
+}
+
+impl PyRustCompiledHook {
+    fn unregister_inner(&self) -> bool {
+        let removed_slot = {
+            let mut guard = self.slot.write().expect("compiled hook slot lock poisoned");
+            guard.take().is_some()
+        };
+        let removed_reg = {
+            let mut reg = native_callback_registry()
+                .write()
+                .expect("native callback registry lock poisoned");
+            reg.unregister_output_hook(&self.native_id)
+        };
+        removed_slot || removed_reg
+    }
+}
+
+impl Drop for PyRustCompiledHook {
+    fn drop(&mut self) {
+        let _ = self.unregister_inner();
+    }
+}
+
+#[pymethods]
+impl PyRustCompiledHook {
+    #[getter]
+    fn native_id(&self) -> Option<String> {
+        if self.active() {
+            Some(self.native_id.clone())
+        } else {
+            None
+        }
+    }
+
+    #[getter]
+    fn active(&self) -> bool {
+        self.slot
+            .read()
+            .expect("compiled hook slot lock poisoned")
+            .is_some()
+    }
+
+    fn unregister(&self) -> bool {
+        self.unregister_inner()
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (rules, action_ids=None, name=None))]
+pub(crate) fn expr_register_action_end_hook(
+    py: Python<'_>,
+    rules: &Bound<'_, PyAny>,
+    action_ids: Option<&Bound<'_, PyAny>>,
+    name: Option<&str>,
+) -> PyResult<PyRustCompiledHook> {
+    let top_action_ids = extract_optional_action_ids(action_ids)?;
+    let mut parsed_rules = Vec::new();
+    for item in rules.try_iter()? {
+        let item = item?;
+        parsed_rules.push(parse_change_rule_tuple(py, &item)?);
+    }
+    let has_dup_targets = has_duplicate_rule_keys(&parsed_rules);
+    let spec = Arc::new(CompiledHookSpec::ActionEnd(CompiledActionEndSpec {
+        action_ids: top_action_ids,
+        rules: parsed_rules,
+        has_dup_targets,
+    }));
+
+    let native_id = allocate_native_id("action_end", name);
+    let slot = Arc::new(RwLock::new(Some(spec)));
+    let slot_cb = Arc::clone(&slot);
+
+    let callback = Arc::new(
+        move |py: Python<'_>,
+              bindings: &KernelBindings,
+              effects: &Bound<'_, PyAny>|
+              -> PyResult<Option<PyObject>> {
+            let active_spec = {
+                slot_cb
+                    .read()
+                    .expect("compiled hook slot lock poisoned")
+                    .clone()
+            };
+            let Some(spec) = active_spec else {
+                return Ok(None);
+            };
+            match spec.as_ref() {
+                CompiledHookSpec::ActionEnd(ae) => {
+                    run_compiled_action_end(py, bindings, ae, effects).map(Some)
+                }
+                CompiledHookSpec::TimeElapse(_) => Ok(None),
+            }
+        },
+    );
+
+    {
+        let mut reg = native_callback_registry()
+            .write()
+            .expect("native callback registry lock poisoned");
+        reg.register_output_hook(native_id.clone(), callback);
+    }
+
+    Ok(PyRustCompiledHook { native_id, slot })
+}
+
+#[pyfunction]
+#[pyo3(signature = (rules, name=None))]
+pub(crate) fn expr_register_time_elapse_hook(
+    py: Python<'_>,
+    rules: &Bound<'_, PyAny>,
+    name: Option<&str>,
+) -> PyResult<PyRustCompiledHook> {
+    let mut char_rules = Vec::new();
+    let mut global_rules = Vec::new();
+    for item in rules.try_iter()? {
+        let item = item?;
+        let rule = parse_change_rule_tuple(py, &item)?;
+        match rule.scope {
+            RuleScope::Character => char_rules.push(rule),
+            RuleScope::Global => {
+                if rule.action_ids.is_some() {
+                    return Err(PyValueError::new_err(
+                        "global-scoped ChangeRule in time_elapse cannot specify action_ids",
+                    ));
+                }
+                global_rules.push(rule);
+            }
+        }
+    }
+    let has_dup_char_targets = has_duplicate_rule_keys(&char_rules);
+    let has_dup_global_targets = has_duplicate_rule_keys(&global_rules);
+    let spec = Arc::new(CompiledHookSpec::TimeElapse(CompiledTimeElapseSpec {
+        char_rules,
+        global_rules,
+        has_dup_char_targets,
+        has_dup_global_targets,
+    }));
+
+    let native_id = allocate_native_id("time_elapse", name);
+    let slot = Arc::new(RwLock::new(Some(spec)));
+    let slot_cb = Arc::clone(&slot);
+
+    let callback = Arc::new(
+        move |py: Python<'_>,
+              bindings: &KernelBindings,
+              effects: &Bound<'_, PyAny>|
+              -> PyResult<Option<PyObject>> {
+            let active_spec = {
+                slot_cb
+                    .read()
+                    .expect("compiled hook slot lock poisoned")
+                    .clone()
+            };
+            let Some(spec) = active_spec else {
+                return Ok(None);
+            };
+            match spec.as_ref() {
+                CompiledHookSpec::TimeElapse(te) => {
+                    run_compiled_time_elapse(py, bindings, te, effects).map(Some)
+                }
+                CompiledHookSpec::ActionEnd(_) => Ok(None),
+            }
+        },
+    );
+
+    {
+        let mut reg = native_callback_registry()
+            .write()
+            .expect("native callback registry lock poisoned");
+        reg.register_output_hook(native_id.clone(), callback);
+    }
+
+    Ok(PyRustCompiledHook { native_id, slot })
+}
+
+#[pyclass(frozen, name = "RustCharacterPredicate")]
+pub(crate) struct PyRustCharacterPredicate {
+    expr: BoolExpr,
+    name: Option<String>,
+}
+
+#[pymethods]
+impl PyRustCharacterPredicate {
+    #[staticmethod]
+    #[pyo3(signature = (expr, name=None))]
+    fn compile(
+        py: Python<'_>,
+        expr: &Bound<'_, PyAny>,
+        name: Option<String>,
+    ) -> PyResult<Self> {
+        let parsed = extract_bool_expr(py, expr)?;
+        if parsed.has_callbacks() {
+            return Err(PyValueError::new_err(
+                "compiled character predicate does not support dynamic callback nodes",
+            ));
+        }
+        Ok(Self { expr: parsed, name })
+    }
+
+    #[getter]
+    fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    fn evaluate(&self, py: Python<'_>, game: &Bound<'_, PyAny>, who: &str) -> PyResult<bool> {
+        let chars = game.getattr("characters")?;
+        let ch = chars.call_method1("get", (who,))?;
+        if ch.is_none() {
+            return Ok(false);
+        }
+        let ctx = StateExprContext::new(
+            py,
+            game,
+            RuleScope::Character,
+            Some(who),
+            Some(&ch),
+            None,
+            None,
+            None,
+        );
+        let mut cache = EvalCache::new();
+        self.expr
+            .eval_validated(&ctx, &mut cache)
+            .map_err(|e| expr_err_to_py(e, ctx.take_err()))
+    }
+
+    fn evaluate_all(&self, py: Python<'_>, game: &Bound<'_, PyAny>) -> PyResult<Py<PyTuple>> {
+        let chars = game.getattr("characters")?;
+        let items = chars.call_method0("items")?;
+        let mut sorted_chars: Vec<(String, Bound<'_, PyAny>)> = Vec::new();
+        for pair in items.try_iter()? {
+            let pair = pair?;
+            let (who_obj, ch_obj): (Bound<'_, PyAny>, Bound<'_, PyAny>) = pair.extract()?;
+            let who_str: String = who_obj.extract()?;
+            sorted_chars.push((who_str, ch_obj));
+        }
+        sorted_chars.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let global_src = MapSource::from_py(game.getattr("data")?);
+        let mut matched: Vec<String> = Vec::new();
+        for (who, ch_obj) in &sorted_chars {
+            let ctx = StateExprContext::new(
+                py,
+                game,
+                RuleScope::Character,
+                Some(who.as_str()),
+                Some(ch_obj),
+                None,
+                Some(&global_src),
+                None,
+            );
+            let mut cache = EvalCache::new();
+            let hit = self
+                .expr
+                .eval_validated(&ctx, &mut cache)
+                .map_err(|e| expr_err_to_py(e, ctx.take_err()))?;
+            if hit {
+                matched.push(who.clone());
+            }
+        }
+        Ok(PyTuple::new(py, matched)?.unbind())
     }
 }
