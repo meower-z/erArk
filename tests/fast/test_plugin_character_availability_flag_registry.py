@@ -18,6 +18,7 @@ from Script.Kernel import _native
 from Script.Kernel.read_views import Slot, TrackedGameState
 from Script.Kernel.state import (
     Action,
+    ActionStatus,
     Character,
     GameState,
     frozen_data,
@@ -114,7 +115,9 @@ def _make_rust_state(mod: Any) -> Any:
         360,
         {
             who: mod.RustCharacter(
-                mod.RustAction(who, act, None, start, dur, "in_progress"),
+                mod.RustAction(
+                    who, act, None, start, dur, ActionStatus.IN_PROGRESS
+                ),
                 dict(data),
             )
             for who, (act, start, dur, data) in _SAMPLE_CHARS.items()

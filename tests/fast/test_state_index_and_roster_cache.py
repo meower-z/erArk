@@ -61,7 +61,9 @@ class GameStateIndexKernelTest(KernelTestCase):
         batch = core.StateBatch(with_idx)
         batch.set_value("0", "k", 2)
         committed = batch.finish()
-        self.assertIs(committed.index, with_idx.index)
+        self.assertTrue(
+            kernel_state_mod.same_map(committed.index, with_idx.index)
+        )
         self.assertEqual(core.value(committed, "0", "k"), 2)
 
         encoded = kernel_state.encode(committed)

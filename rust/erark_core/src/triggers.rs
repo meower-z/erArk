@@ -7,7 +7,10 @@ use std::sync::Arc;
 use num_bigint::BigInt;
 
 use crate::slot::Slot;
-use crate::value::IntVal;
+use crate::value::{FxBuildHasher, IntVal};
+
+type FxMap<K, V> = HashMap<K, V, FxBuildHasher>;
+type FxSet<T> = HashSet<T, FxBuildHasher>;
 
 /// Scope of a kernel event trigger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -185,18 +188,18 @@ fn parse_int_sort_key(who: &str) -> Result<SortKey, TriggerError> {
 /// 3. `candidates` + `heap`: unified priority queue with lazy versioning and compaction
 #[derive(Clone, Debug, Default)]
 pub struct TriggerTrackerCore {
-    deps: HashMap<CheckId, HashSet<Slot>>,
-    subs: HashMap<Slot, HashSet<CheckId>>,
-    sub_slots: HashMap<Arc<str>, HashSet<Slot>>,
-    index_sub_slots: HashMap<Arc<str>, HashSet<Slot>>,
-    char_key_subs: HashMap<Arc<str>, usize>,
+    deps: FxMap<CheckId, FxSet<Slot>>,
+    subs: FxMap<Slot, FxSet<CheckId>>,
+    sub_slots: FxMap<Arc<str>, FxSet<Slot>>,
+    index_sub_slots: FxMap<Arc<str>, FxSet<Slot>>,
+    char_key_subs: FxMap<Arc<str>, usize>,
     char_all_subs: usize,
-    candidates: HashMap<CheckId, u64>,
+    candidates: FxMap<CheckId, u64>,
     heap: BinaryHeap<Reverse<HeapEntry>>,
-    always: HashSet<CheckId>,
+    always: FxSet<CheckId>,
     configs: Vec<EventConfig>,
     per_protagonist: Vec<usize>,
-    external_keys: HashMap<(usize, Arc<str>), SortKey>,
+    external_keys: FxMap<(usize, Arc<str>), SortKey>,
     seq: u64,
     empty_str: Arc<str>,
 }
@@ -241,27 +244,27 @@ impl TriggerTrackerCore {
         self.heap.len()
     }
 
-    pub fn deps(&self) -> &HashMap<CheckId, HashSet<Slot>> {
+    pub fn deps(&self) -> &FxMap<CheckId, FxSet<Slot>> {
         &self.deps
     }
 
-    pub fn subs(&self) -> &HashMap<Slot, HashSet<CheckId>> {
+    pub fn subs(&self) -> &FxMap<Slot, FxSet<CheckId>> {
         &self.subs
     }
 
-    pub fn sub_slots(&self) -> &HashMap<Arc<str>, HashSet<Slot>> {
+    pub fn sub_slots(&self) -> &FxMap<Arc<str>, FxSet<Slot>> {
         &self.sub_slots
     }
 
-    pub fn index_sub_slots(&self) -> &HashMap<Arc<str>, HashSet<Slot>> {
+    pub fn index_sub_slots(&self) -> &FxMap<Arc<str>, FxSet<Slot>> {
         &self.index_sub_slots
     }
 
-    pub fn always_checks(&self) -> &HashSet<CheckId> {
+    pub fn always_checks(&self) -> &FxSet<CheckId> {
         &self.always
     }
 
-    pub fn candidates(&self) -> &HashMap<CheckId, u64> {
+    pub fn candidates(&self) -> &FxMap<CheckId, u64> {
         &self.candidates
     }
 
@@ -339,7 +342,7 @@ impl TriggerTrackerCore {
                 sample_keys.insert(*idx, key);
             }
         }
-        self.external_keys = external_keys;
+        self.external_keys = external_keys.into_iter().collect();
 
         let mut heap_vec: Vec<Reverse<HeapEntry>> = Vec::new();
         self.seq = 1;
@@ -636,7 +639,7 @@ impl TriggerTrackerCore {
             .map(|c| c.scope)
             .ok_or(TriggerError::InvalidEventIndex(check_id.event_idx))?;
 
-        let mut new_reads: HashSet<Slot> = new_slots.into_iter().collect();
+        let mut new_reads: FxSet<Slot> = new_slots.into_iter().collect();
         let untracked = new_reads.contains(&Slot::Untracked);
         if untracked || (scope == TriggerEventScope::Global && new_reads.is_empty()) {
             self.always.insert(check_id.clone());
@@ -736,7 +739,7 @@ impl TriggerTrackerCore {
         let mut global_dirty = false;
         let mut index_dirty = false;
         let track_char_all = self.char_all_subs > 0;
-        let mut char_all_dirty: HashSet<Arc<str>> = HashSet::new();
+        let mut char_all_dirty: FxSet<Arc<str>> = FxSet::default();
 
         for slot in changed_slots {
             match slot {

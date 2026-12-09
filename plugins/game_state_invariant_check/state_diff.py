@@ -117,7 +117,8 @@ def compute_diff(
     diff_index = _diff_map_keys(prev.index, curr.index)
     curr_ros_idx = curr.index.get(roster.ACTIVE_INDEX)
     roster_index_changed = (roster.ACTIVE_INDEX in diff_index) or (
-        curr_ros_idx is None and prev.characters is not curr.characters
+        curr_ros_idx is None
+        and not kernel_state.same_map(prev.characters, curr.characters)
     )
     prev_off = _extract_offstage(prev)
     curr_off = _extract_offstage(curr)
@@ -125,7 +126,7 @@ def compute_diff(
     scene_index_changed = (scene_state.BY_ROOM in diff_index) or (
         curr_sc_idx is None
         and (
-            prev.characters is not curr.characters
+            not kernel_state.same_map(prev.characters, curr.characters)
             or roster_index_changed
             or not kernel_state.same_map(prev_off, curr_off)
         )
@@ -160,10 +161,10 @@ def compute_diff(
     all_dirty_keys: set[str] = set()
     handled_whos: set[str] = set()
 
-    if prev_chars is not curr_chars:
+    if not kernel_state.same_map(prev_chars, curr_chars):
         for who, char in curr_chars.items():
             old_char = prev_chars.get(who)
-            if old_char is char:
+            if kernel_state.same_character(old_char, char):
                 continue
             handled_whos.add(who)
             old_data = (

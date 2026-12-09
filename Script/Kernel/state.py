@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum, StrEnum
 from fractions import Fraction
-from typing import Any, TypeGuard, cast
+from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
 from immutables import Map, MapMutation
 
@@ -26,6 +26,12 @@ type Characters = Map[str, Character]
 
 _rust = load_native()
 _RUST_MAP: type[Any] | None = None if _rust is None else _rust.PersistentMap
+_RUST_CHARACTERS: type[Any] | None = (
+    None if _rust is None else _rust.PersistentCharacters
+)
+_RUST_ACTION: type[Any] | None = None if _rust is None else _rust.Action
+_RUST_CHARACTER: type[Any] | None = None if _rust is None else _rust.Character
+_RUST_GAME_STATE: type[Any] | None = None if _rust is None else _rust.GameState
 _RUST_DIFF_MAP_KEYS: Any = None if _rust is None else _rust.diff_map_keys
 _MISSING = object()
 PersistentMap: type[Any] = Map if _RUST_MAP is None else _RUST_MAP
@@ -42,23 +48,53 @@ def is_persistent_map(value: object) -> TypeGuard[Map[str, Any]]:
     return kind is Map or (_RUST_MAP is not None and kind is _RUST_MAP)
 
 
+def is_characters_map(value: object) -> bool:
+    """判断给定对象是否为内核持久化角色表实例（Rust PersistentCharacters 或 immutables.Map）"""
+    kind = type(value)
+    return kind is Map or (
+        _RUST_CHARACTERS is not None and kind is _RUST_CHARACTERS
+    )
+
+
 def map_identity(mapping: object) -> int:
-    """返回持久化映射底层结构的唯一标识（Rust 走 identity_id，其余走对象 id）"""
-    if _RUST_MAP is not None and type(mapping) is _RUST_MAP:
-        return int(mapping.identity_id())
+    """返回持久化映射底层结构的唯一标识（Rust 映射/角色表走 identity_id，其余走对象 id）"""
+    kind = type(mapping)
+    if (_RUST_MAP is not None and kind is _RUST_MAP) or (
+        _RUST_CHARACTERS is not None and kind is _RUST_CHARACTERS
+    ):
+        return int(cast(Any, mapping).identity_id())
     return id(mapping)
 
 
 def same_map(left: object, right: object) -> bool:
-    """O(1) 判断两个持久化映射是否共享同一底层不可变结构"""
+    """O(1) 判断两个持久化映射或角色表是否共享同一底层不可变结构"""
     if left is right:
         return True
-    return (
-        _RUST_MAP is not None
-        and type(left) is _RUST_MAP
-        and type(right) is _RUST_MAP
-        and bool(left.identity_id() == right.identity_id())
-    )
+    lk = type(left)
+    if lk is not type(right):
+        return False
+    if (_RUST_MAP is not None and lk is _RUST_MAP) or (
+        _RUST_CHARACTERS is not None and lk is _RUST_CHARACTERS
+    ):
+        return bool(
+            cast(Any, left).identity_id() == cast(Any, right).identity_id()
+        )
+    return False
+
+
+def same_character(left: object, right: object) -> bool:
+    """O(1) 判断两个角色快照是否共享同一底层不可变结构"""
+    if left is right:
+        return True
+    if (
+        _RUST_CHARACTER is not None
+        and type(left) is _RUST_CHARACTER
+        and type(right) is _RUST_CHARACTER
+    ):
+        return bool(
+            cast(Any, left).identity_id() == cast(Any, right).identity_id()
+        )
+    return False
 
 
 class _DeleteSentinel:
@@ -128,7 +164,11 @@ EMPTY_DATA: StateData = (
     else _mark_verified(Map())
 )
 """ 空持久化数据表 """
-EMPTY_CHARACTERS: Characters = Map()
+EMPTY_CHARACTERS: Characters = (
+    cast(Characters, _RUST_CHARACTERS())
+    if _RUST_CHARACTERS is not None
+    else Map()
+)
 """ 空持久化角色表 """
 
 _data_only_frames: list[dict[int, Characters]] = []
@@ -137,7 +177,7 @@ _data_only_frames: list[dict[int, Characters]] = []
 def _record_data_only_chars(
     old_chars: Characters, new_chars: Characters
 ) -> None:
-    old_id, new_id = id(old_chars), id(new_chars)
+    old_id, new_id = map_identity(old_chars), map_identity(new_chars)
     for frame in _data_only_frames:
         if old_id in frame:
             frame[new_id] = new_chars
@@ -145,7 +185,7 @@ def _record_data_only_chars(
 
 def begin_data_only_scope(characters: Characters) -> dict[int, Characters]:
     """开启纯数据角色表谱系追踪作用域，返回以起点角色表初始化的映射"""
-    frame: dict[int, Characters] = {id(characters): characters}
+    frame: dict[int, Characters] = {map_identity(characters): characters}
     _data_only_frames.append(frame)
     return frame
 
@@ -238,6 +278,20 @@ class GameState:
     characters: Characters = EMPTY_CHARACTERS
     data: StateData = EMPTY_DATA
     index: StateData = field(default=EMPTY_DATA, compare=False)
+
+    def __post_init__(self) -> None:
+        if type(self.clock) is not int:
+            raise TypeError("clock must be exact int")
+
+
+_PyAction = Action
+_PyCharacter = Character
+_PyGameState = GameState
+if not TYPE_CHECKING and _rust is not None:
+    _rust.register_action_status_type(ActionStatus)
+    Action = _rust.Action
+    Character = _rust.Character
+    GameState = _rust.GameState
 
 
 def _frozen_key(key: object) -> str:
@@ -386,12 +440,16 @@ class MapBatch:
 
 def frozen_action(act: Action) -> Action:
     """冻结行动的数据字段并返回行动副本"""
+    if _RUST_ACTION is not None and type(act) is _RUST_ACTION:
+        return act
     item = frozen(act.action_data)
     return act if item is act.action_data else replace(act, action_data=item)
 
 
 def frozen_game(game: GameState) -> GameState:
     """将整份 GameState 的角色表、各角色行动与数据、全局数据与派生索引表冻结为持久化表示"""
+    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
+        return game
     mut = EMPTY_CHARACTERS.mutate()
     for who, char in game.characters.items():
         act = frozen_action(char.action)
@@ -422,6 +480,8 @@ def index_value(game: GameState, key: str) -> JSON:
 
 def with_index(game: GameState, key: str, new: JSON) -> GameState:
     """返回更新一项运行态派生索引后的新状态，仅冻结 new 并按路径共享更新 index 映射"""
+    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
+        return cast(GameState, cast(Any, game).with_index(key, new))
     fixed_key = _frozen_key(key)
     item = frozen(new)
     updated = _inherit_verified(game.index, game.index.set(fixed_key, item))
@@ -432,6 +492,14 @@ def with_value(
     game: GameState, who: str | None, key: str, new: JSON
 ) -> GameState:
     """返回改了一项数据的新状态，仅冻结 new 并按路径共享更新持久化映射"""
+    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
+        rust_game: Any = game
+        if who is not None and not rust_game.contains_character(who):
+            raise KeyError(who)
+        next_game = cast(GameState, rust_game.with_value(who, key, new))
+        if who is not None and _data_only_frames:
+            _record_data_only_chars(game.characters, next_game.characters)
+        return next_game
     fixed_key = _frozen_key(key)
     item = frozen(new)
     if who is None:
@@ -447,6 +515,11 @@ def with_value(
 
 def with_action(game: GameState, who: str, act: Action) -> GameState:
     """返回更新单个角色当前行动的新状态，同步冻结行动载荷"""
+    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
+        rust_game: Any = game
+        if not rust_game.contains_character(who):
+            raise KeyError(who)
+        return cast(GameState, rust_game.with_action(who, act))
     doer = game.characters[who]
     return replace(
         game,
@@ -460,6 +533,8 @@ def with_data(game: GameState, updates: Mapping[str, JSON]) -> GameState:
     """以瞬态批量写入更新多项全局数据并返回新状态"""
     if not updates:
         return game
+    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
+        return cast(GameState, cast(Any, game).with_data(updates))
     mut = game.data.mutate()
     for key, item in updates.items():
         mut[_frozen_key(key)] = frozen(item)

@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType, ModuleType
-from typing import Any, Literal, NoReturn, cast, overload
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast, overload
 
 from Script.Kernel._native import load_native
 from Script.Kernel.commit_hooks import (
@@ -96,7 +96,7 @@ from Script.Kernel.triggers import (
 type Phase = Literal["idle", "pick", "settle"]
 
 
-@dataclass
+@dataclass(slots=True)
 class _RunContext:
     state: GameState
     boundary: GameState
@@ -135,7 +135,13 @@ _NATIVE_EFFECT_BATCH: type[Any] | None = (
 )
 _engine: Any = None
 _EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
-_context = _RunContext(_EMPTY, _EMPTY)
+_context: _RunContext
+if not TYPE_CHECKING and _rust is not None:
+    _context = _rust.RunContext(
+        _EMPTY, _EMPTY, ActionScheduler(), TriggerTracker()
+    )
+else:
+    _context = _RunContext(_EMPTY, _EMPTY)
 _bodies: dict[str, Callable[..., Any]] = {}
 _hooks = HookTable()
 _commit_hooks = CommitHookTable(
@@ -295,7 +301,7 @@ class Export[*Ts, R](HookOnly[*Ts, R]):
         """经各模块的钩子调用这个钩子点，钩子点登记为只由内核循环调用时报错"""
         if self.name in _hook_only:
             raise RuntimeError(f"{self.name} is called only by the kernel loop")
-        return _send(self.name, tuple(args))
+        return _send(self.name, args)
 
 
 def export[*Ts, R](
@@ -1093,11 +1099,7 @@ def _build_rust_engine() -> Any:
             "context": _context,
             "bodies": _bodies,
             "actions": _actions,
-            "ends": _ends,
             "lifecycle": _lifecycle,
-            "events": _events,
-            "event_specs": _event_specs,
-            "owners": _owners,
             "orig_fire_event": _fire_event,
             "GameState": GameState,
             "Character": Character,

@@ -175,7 +175,7 @@ class PluginActionHistoryTest(KernelTestCase):
             (core.ActionStatus.FINISHED, 70, 10, None),
         )
         self.assertEqual(ah.recent_actions(st7, "b"), ())
-        self.assertIs(st7.characters["b"].data, snap_b_data)
+        self.assertTrue(same_map(st7.characters["b"].data, snap_b_data))
         p_rec = ah.ActionRecord(
             "preview.act", {"p": 1}, 70, 5, core.ActionStatus.FINISHED
         )
@@ -328,9 +328,12 @@ class PluginActionHistoryTest(KernelTestCase):
         cur = base
         for i in range(1, 9):
             kw: dict[str, Any] = (
-                {"status": "interrupted", "interrupted_at": i * 10 + 3}
+                {
+                    "status": core.ActionStatus.INTERRUPTED,
+                    "interrupted_at": i * 10 + 3,
+                }
                 if i == 7
-                else {"status": "finished"}
+                else {"status": core.ActionStatus.FINISHED}
             )
             act = rust.RustAction(
                 "a", f"r.{i}", {"i": i, "f": Fraction(1, i)}, i * 10, 8, **kw

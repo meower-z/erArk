@@ -113,8 +113,8 @@ class TriggerTracker:
 
     __slots__ = (
         "_core",
-        "_use_core",
-        "_ext_order_events",
+        "_py_use_core",
+        "_py_ext_order_events",
         "_py_deps",
         "_py_subs",
         "_py_sub_slots",
@@ -122,19 +122,19 @@ class TriggerTracker:
         "_py_candidates",
         "_heap",
         "_always",
-        "_synced_state",
-        "_events_snapshot",
-        "_specs",
+        "_py_synced_state",
+        "_py_events_snapshot",
+        "_py_specs",
         "_per_protagonist",
     )
 
     def __init__(self) -> None:
         """初始化空的三表追踪器，待首次找事件时按当前状态与事件表构建"""
         self._core: Any = None if _rust is None else _rust.TriggerTrackerCore()
-        self._use_core: bool = self._core is not None
-        self._ext_order_events: tuple[tuple[int, Callable[[str], Any]], ...] = (
-            ()
-        )
+        self._py_use_core: bool = self._core is not None
+        self._py_ext_order_events: tuple[
+            tuple[int, Callable[[str], Any]], ...
+        ] = ()
         self._py_deps: dict[CheckId, set[Slot]] = {}
         self._py_subs: dict[Slot, set[CheckId]] = {}
         self._py_sub_slots: dict[str, set[Slot]] = {}
@@ -142,10 +142,76 @@ class TriggerTracker:
         self._py_candidates: set[CheckId] = set()
         self._heap: list[tuple[int, int, Any, str, CheckId]] = []
         self._always: set[CheckId] = set()
-        self._synced_state: GameState | None = None
-        self._events_snapshot: tuple[str, ...] = ()
-        self._specs: tuple[EventSpec, ...] = ()
+        self._py_synced_state: GameState | None = None
+        self._py_events_snapshot: tuple[str, ...] = ()
+        self._py_specs: tuple[EventSpec, ...] = ()
         self._per_protagonist: tuple[int, ...] = ()
+
+    @property
+    def _use_core(self) -> bool:
+        if self._core is not None:
+            return bool(self._core.use_core)
+        return self._py_use_core
+
+    @_use_core.setter
+    def _use_core(self, value: bool) -> None:
+        if self._core is not None:
+            self._core.use_core = value
+        self._py_use_core = value
+
+    @property
+    def _synced_state(self) -> GameState | None:
+        if self._core is not None:
+            return self._core.synced_state
+        return self._py_synced_state
+
+    @_synced_state.setter
+    def _synced_state(self, value: GameState | None) -> None:
+        if self._core is not None:
+            self._core.synced_state = value
+        else:
+            self._py_synced_state = value
+
+    @property
+    def _events_snapshot(self) -> tuple[str, ...]:
+        if self._core is not None:
+            return self._core.events_snapshot
+        return self._py_events_snapshot
+
+    @_events_snapshot.setter
+    def _events_snapshot(self, value: tuple[str, ...]) -> None:
+        if self._core is not None:
+            self._core.events_snapshot = value
+        else:
+            self._py_events_snapshot = value
+
+    @property
+    def _specs(self) -> tuple[EventSpec, ...]:
+        if self._core is not None:
+            return self._core.specs
+        return self._py_specs
+
+    @_specs.setter
+    def _specs(self, value: tuple[EventSpec, ...]) -> None:
+        if self._core is not None:
+            self._core.specs = value
+        else:
+            self._py_specs = value
+
+    @property
+    def _ext_order_events(self) -> tuple[tuple[int, Callable[[str], Any]], ...]:
+        if self._core is not None:
+            return self._core.ext_order_events
+        return self._py_ext_order_events
+
+    @_ext_order_events.setter
+    def _ext_order_events(
+        self, value: tuple[tuple[int, Callable[[str], Any]], ...]
+    ) -> None:
+        if self._core is not None:
+            self._core.ext_order_events = value
+        else:
+            self._py_ext_order_events = value
 
     @property
     def _deps(self) -> dict[CheckId, set[Slot]]:

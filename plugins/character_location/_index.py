@@ -15,6 +15,8 @@ from Script.Kernel import core, state as kernel_state
 from Script.Kernel._native import load_native
 
 _rust = load_native()
+_RUST_GAME_STATE = _rust.GameState if _rust is not None else None
+_RUST_PERSISTENT_MAP = _rust.PersistentMap if _rust is not None else None
 type _Transition = tuple[str, str | None, str | None]
 
 LOCATION_KEY = "character_location.location"
@@ -35,6 +37,13 @@ def norm_location(raw: object) -> str | None:
 
 def read_location_of(state: Any, who: str) -> str | None:
     """在 GameState、TrackedGameState 或 RustGameState 快照上 O(1) 查询角色地点。"""
+    if _RUST_GAME_STATE is not None and type(state) is _RUST_GAME_STATE:
+        if type(who) is str:
+            raw = state.char_value(who, LOCATION_KEY)
+            return raw if type(raw) is str and raw else norm_location(raw)
+        if not isinstance(who, str):
+            return None
+        return norm_location(state.char_value(str.__str__(who), LOCATION_KEY))
     if not isinstance(who, str):
         return None
     chars = getattr(state, "characters", None)
@@ -51,6 +60,15 @@ def read_location_of(state: Any, who: str) -> str | None:
 
 def read_occupants(state: Any, location_id: str) -> tuple[str, ...]:
     """在任意支持快照载体上 O(1) 查询地点在场活跃角色升序元组，未建索引时回退扫描。"""
+    if _RUST_GAME_STATE is not None and type(state) is _RUST_GAME_STATE:
+        if type(location_id) is str:
+            if not location_id:
+                return ()
+            bucket = state.index_subvalue(INDEX_KEY, location_id)
+            if type(bucket) is tuple:
+                return bucket
+            if state.index_value(INDEX_KEY) is not None:
+                return ()
     if not isinstance(location_id, str) or not location_id:
         return ()
     index_fn = getattr(state, "index_value", None)

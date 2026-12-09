@@ -15,6 +15,7 @@ from unittest import mock
 
 from Script.Kernel import _native
 from Script.Kernel.read_views import Slot, TrackedGameState
+from Script.Kernel.state import ActionStatus
 from Script.Modules.plugins import MANIFESTS, ManifestExtensionEntry
 from plugins import character_location
 from plugins.character_location import (
@@ -133,7 +134,12 @@ class CharacterLocationExprSymbolsTest(KernelTestCase):
                     rust_chars = {
                         who: native_mod.RustCharacter(
                             native_mod.RustAction(
-                                who, "kernel.Idle", None, 0, 10, "in_progress"
+                                who,
+                                "kernel.Idle",
+                                None,
+                                0,
+                                10,
+                                ActionStatus.IN_PROGRESS,
                             ),
                             dict(ch.data),
                         )

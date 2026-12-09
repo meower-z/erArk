@@ -21,7 +21,7 @@ use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
 
 use erark_core::{
-    CodecError, FieldType, IntVal, KeyScope, KeySpec, MapUpdateOp, PersistentMap,
+    Characters, CodecError, FieldType, IntVal, KeyScope, KeySpec, MapUpdateOp, PersistentMap,
     PersistentMapMutation, Rational, SchemaError, SchemaRegistry, Value,
     apply_map_updates_with_base, decode_json, encode_json,
 };
@@ -57,7 +57,7 @@ use crate::character_location_bridge::{
 use crate::clock_timers_bridge::{clock_timers_clamp, clock_timers_next_stop};
 use crate::commit_batch::PyNativeEffectBatch;
 use crate::condition_filter_bridge::PyRustConditionFilter;
-use crate::engine_bridge::PyKernelEngine;
+use crate::engine_bridge::{PyKernelEngine, PyRunContext};
 use crate::expr_bridge::{
     PyRustBoolExpr, PyRustCharacterPredicate, PyRustCompiledHook, PyRustFormulaExpr,
     PyRustSymbolEngine, PyRustSymbolQuery, expr_register_action_end_hook,
@@ -82,7 +82,9 @@ use crate::runtime_bridge::{
 use crate::sampling_bridge::{PyRustSamplingRng, PyRustWeightedDistribution};
 use crate::seasonal_calendar_bridge::PyRustSeasonalCalendar;
 use crate::state_bridge::{
-    PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
+    PyCharacters, PyCharactersItemsView, PyCharactersIter, PyCharactersKeysView,
+    PyCharactersMutation, PyCharactersValuesView, PyCommitRouter, PyRustAction, PyRustCharacter,
+    PyRustGameState, PyRustStateBatch, register_action_status_type,
 };
 use crate::walking_movement_bridge::{
     PyWalkingRoutingTable, walking_movement_clear_pending,
@@ -90,7 +92,7 @@ use crate::walking_movement_bridge::{
     walking_movement_plugin_info, walking_movement_set_active_table,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 22, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 23, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 struct PyRefs {
@@ -105,6 +107,7 @@ struct PyRefs {
     immutables_map: Option<Py<PyType>>,
     missing: Py<PyAny>,
     empty_map: Py<PyPersistentMap>,
+    empty_characters: Py<PyCharacters>,
 }
 
 static PY_REFS: GILOnceCell<PyRefs> = GILOnceCell::new();
@@ -136,12 +139,17 @@ fn py_refs(py: Python<'_>) -> PyResult<&'static PyRefs> {
                 .map(Bound::unbind),
             missing: builtins.getattr("object")?.call0()?.unbind(),
             empty_map: Py::new(py, PyPersistentMap::from_inner(PersistentMap::empty()))?,
+            empty_characters: Py::new(py, PyCharacters::from_inner(Characters::empty()))?,
         })
     })
 }
 
 pub(crate) fn fraction_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> { Ok(py_refs(py)?.fraction.bind(py)) }
 pub(crate) fn mapping_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> { Ok(py_refs(py)?.mapping.bind(py)) }
+pub(crate) fn set_abc_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> { Ok(py_refs(py)?.set_abc.bind(py)) }
+pub(crate) fn immutables_map_type(py: Python<'_>) -> PyResult<Option<&Bound<'_, PyType>>> {
+    Ok(py_refs(py)?.immutables_map.as_ref().map(|t| t.bind(py)))
+}
 pub(crate) fn builtins_int(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> { Ok(py_refs(py)?.builtins_int.bind(py)) }
 pub(crate) fn int_dunder_int(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> { Ok(py_refs(py)?.int_dunder.bind(py)) }
 pub(crate) fn str_dunder_str(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> { Ok(py_refs(py)?.str_dunder.bind(py)) }
@@ -152,6 +160,13 @@ pub(crate) fn wrap_persistent_map(py: Python<'_>, map: PersistentMap) -> PyResul
         return Ok(py_refs(py)?.empty_map.clone_ref(py).into_any());
     }
     Ok(Py::new(py, PyPersistentMap::from_inner(map))?.into_any())
+}
+
+pub(crate) fn wrap_characters(py: Python<'_>, chars: Characters) -> PyResult<PyObject> {
+    if chars.is_empty() {
+        return Ok(py_refs(py)?.empty_characters.clone_ref(py).into_any());
+    }
+    Ok(Py::new(py, PyCharacters::from_inner(chars))?.into_any())
 }
 
 pub(crate) fn extract_str_key(py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResult<Arc<str>> {
@@ -170,7 +185,7 @@ pub(crate) fn extract_str_key(py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResul
 }
 
 #[inline]
-fn lookup_str_key<'a>(key: &'a Bound<'a, PyAny>) -> PyResult<Option<&'a str>> {
+pub(crate) fn lookup_str_key<'a>(key: &'a Bound<'a, PyAny>) -> PyResult<Option<&'a str>> {
     match key.downcast::<PyString>() {
         Ok(s) => Ok(Some(s.to_str()?)),
         Err(_) => Ok(None),
@@ -178,7 +193,7 @@ fn lookup_str_key<'a>(key: &'a Bound<'a, PyAny>) -> PyResult<Option<&'a str>> {
 }
 
 #[inline]
-fn key_err(key: &Bound<'_, PyAny>) -> PyErr {
+pub(crate) fn key_err(key: &Bound<'_, PyAny>) -> PyErr {
     PyKeyError::new_err((key.clone().unbind(),))
 }
 
@@ -353,7 +368,7 @@ fn map_to_py_dict(py: Python<'_>, map: &PersistentMap) -> PyResult<Py<PyDict>> {
 }
 
 #[inline]
-fn shuffle_hash_bits(h: usize) -> usize {
+pub(crate) fn shuffle_hash_bits(h: usize) -> usize {
     ((h ^ 89869747usize) ^ h.wrapping_shl(16)).wrapping_mul(3644798167usize)
 }
 
@@ -1164,11 +1179,21 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPersistentMapValuesView>()?;
     m.add_class::<PyPersistentMapItemsView>()?;
     m.add_class::<PyPersistentMapMutation>()?;
+    m.add_class::<PyCharacters>()?;
+    m.add_class::<PyCharactersIter>()?;
+    m.add_class::<PyCharactersKeysView>()?;
+    m.add_class::<PyCharactersValuesView>()?;
+    m.add_class::<PyCharactersItemsView>()?;
+    m.add_class::<PyCharactersMutation>()?;
     m.add_class::<PySchemaRegistry>()?;
     m.add_class::<PyCommitRouter>()?;
     m.add_class::<PyRustAction>()?;
     m.add_class::<PyRustCharacter>()?;
     m.add_class::<PyRustGameState>()?;
+    m.add("RustAction", m.getattr("Action")?)?;
+    m.add("RustCharacter", m.getattr("Character")?)?;
+    m.add("RustGameState", m.getattr("GameState")?)?;
+    m.add_function(wrap_pyfunction!(register_action_status_type, m)?)?;
     m.add_class::<PyRustStateBatch>()?;
     m.add_class::<PyActionSchedulerCore>()?;
     m.add_class::<PyHookIndex>()?;
@@ -1176,6 +1201,7 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyEventTableCore>()?;
     m.add_class::<PyPluginLifecycleCore>()?;
     m.add_class::<PyKernelEngine>()?;
+    m.add_class::<PyRunContext>()?;
     m.add_class::<PyNativeEffectBatch>()?;
     m.add_class::<PyRustConditionFilter>()?;
     m.add_class::<PyRustBoolExpr>()?;
@@ -1268,14 +1294,24 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     let collections_abc = py.import("collections.abc")?;
     mapping_type(py)?.call_method1("register", (m.getattr("PersistentMap")?,))?;
+    mapping_type(py)?.call_method1("register", (m.getattr("PersistentCharacters")?,))?;
     collections_abc
         .getattr("KeysView")?
         .call_method1("register", (m.getattr("_PersistentMapKeysView")?,))?;
     collections_abc
+        .getattr("KeysView")?
+        .call_method1("register", (m.getattr("_PersistentCharactersKeysView")?,))?;
+    collections_abc
         .getattr("ValuesView")?
         .call_method1("register", (m.getattr("_PersistentMapValuesView")?,))?;
     collections_abc
+        .getattr("ValuesView")?
+        .call_method1("register", (m.getattr("_PersistentCharactersValuesView")?,))?;
+    collections_abc
         .getattr("ItemsView")?
         .call_method1("register", (m.getattr("_PersistentMapItemsView")?,))?;
+    collections_abc
+        .getattr("ItemsView")?
+        .call_method1("register", (m.getattr("_PersistentCharactersItemsView")?,))?;
     Ok(())
 }

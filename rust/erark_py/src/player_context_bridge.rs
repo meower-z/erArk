@@ -15,6 +15,7 @@ use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
 
 use crate::character_location_bridge::{extract_norm_location_from_char, location_of_py};
 use crate::engine_bridge::{NativeCallbackRegistry, NativeMaintainerArgs, PyKernelEngine};
+use crate::state_bridge::PyRustGameState;
 use crate::{PyPersistentMap, extract_str_key, value_to_py, wrap_persistent_map};
 
 const ROUTE_PROTAGONIST_PICK_NATIVE_ID: &str = "player_context.route_protagonist_pick";
@@ -224,6 +225,17 @@ fn raw_protagonist_is_some(py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<
 }
 
 fn protagonist_of_py(py: Python<'_>, game: &Bound<'_, PyAny>) -> PyResult<Option<Arc<str>>> {
+    if let Ok(rs) = game.downcast::<PyRustGameState>() {
+        let core_g = &rs.get().inner;
+        let Some(who) = norm_non_empty_val(core_g.data.get(PROTAGONIST_KEY)) else {
+            return Ok(None);
+        };
+        return Ok(if core_g.characters.contains_key(who.as_ref()) {
+            Some(who)
+        } else {
+            None
+        });
+    }
     let data = game.getattr(intern!(py, "data"))?;
     let raw_opt: Option<Arc<str>> = if let Ok(pm) = data.downcast::<PyPersistentMap>() {
         norm_non_empty_val(pm.borrow().inner.get(PROTAGONIST_KEY))
@@ -441,6 +453,152 @@ fn native_maintain_same_room<'py>(
     engine: &PyKernelEngine,
     args: &mut NativeMaintainerArgs<'_, 'py>,
 ) -> PyResult<Option<PyObject>> {
+    if let Ok(rs) = args.after.downcast::<PyRustGameState>() {
+        let core_orig = &rs.get().inner;
+        let raw_protag_val = core_orig.data.get(PROTAGONIST_KEY);
+        let raw_protag = norm_non_empty_val(raw_protag_val);
+        let after_protag = raw_protag
+            .as_ref()
+            .filter(|w| core_orig.characters.contains_key(w.as_ref()))
+            .cloned();
+        let raw_is_some = !matches!(raw_protag_val, None | Some(Value::Null));
+        let mutated_core: Option<erark_core::GameState> = if raw_is_some && after_protag.is_none() {
+            if args.track_writes {
+                args.changed_slots
+                    .push(Slot::Global(Arc::from(PROTAGONIST_KEY)));
+            }
+            Some(erark_core::GameState::new(
+                core_orig.clock,
+                core_orig.characters.clone(),
+                core_orig.data.insert(PROTAGONIST_KEY, Value::Null),
+                core_orig.index.clone(),
+            ))
+        } else {
+            None
+        };
+        let core_cur = mutated_core.as_ref().unwrap_or(core_orig);
+
+        if let Some(Value::Map(raw_idx)) = core_cur.index.get(SAME_ROOM_INDEX_KEY) {
+            if is_valid_same_room_pm(raw_idx) {
+                let idx_protag = norm_non_empty_val(raw_idx.get(FIELD_PROTAGONIST));
+                let idx_loc = norm_non_empty_val(raw_idx.get(FIELD_LOCATION));
+                if let Some(protag_who) = after_protag {
+                    let after_loc = core_cur.characters.get(protag_who.as_ref()).and_then(|ch| {
+                        match ch.data.get(LOCATION_KEY) {
+                            Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+                            _ => None,
+                        }
+                    });
+                    if idx_protag.as_deref() == Some(protag_who.as_ref()) && idx_loc == after_loc {
+                        let members_opt = match raw_idx.get(FIELD_MEMBERS) {
+                            Some(Value::Map(m)) => Some(m),
+                            _ => None,
+                        };
+                        let mut transitions: Vec<(Arc<str>, bool)> = Vec::new();
+                        if args.roster_set.is_empty() {
+                            if let Some(whos) = args.char_map.get(LOCATION_KEY) {
+                                for who in whos {
+                                    if who.as_ref() == protag_who.as_ref() {
+                                        continue;
+                                    }
+                                    let in_room = match core_cur.characters.get(who.as_ref()) {
+                                        None => false,
+                                        Some(_) if after_loc.is_none() => true,
+                                        Some(ch) => {
+                                            let loc = match ch.data.get(LOCATION_KEY) {
+                                                Some(Value::Str(s)) if !s.is_empty() => {
+                                                    Some(s.as_ref())
+                                                }
+                                                _ => None,
+                                            };
+                                            loc == after_loc.as_deref()
+                                        }
+                                    };
+                                    if let Some(members) = members_opt {
+                                        if members.contains_key(who.as_ref()) == in_room {
+                                            continue;
+                                        }
+                                    }
+                                    transitions.push((who.clone(), in_room));
+                                }
+                            }
+                        } else {
+                            let mut touched: BTreeSet<Arc<str>> = BTreeSet::new();
+                            if let Some(whos) = args.char_map.get(LOCATION_KEY) {
+                                for who in whos {
+                                    if who.as_ref() != protag_who.as_ref() {
+                                        touched.insert(who.clone());
+                                    }
+                                }
+                            }
+                            for who in args.roster_set {
+                                if who.as_ref() != protag_who.as_ref() {
+                                    touched.insert(who.clone());
+                                }
+                            }
+                            for who in touched {
+                                let in_room = match core_cur.characters.get(who.as_ref()) {
+                                    None => false,
+                                    Some(_) if after_loc.is_none() => true,
+                                    Some(ch) => {
+                                        let loc = match ch.data.get(LOCATION_KEY) {
+                                            Some(Value::Str(s)) if !s.is_empty() => {
+                                                Some(s.as_ref())
+                                            }
+                                            _ => None,
+                                        };
+                                        loc == after_loc.as_deref()
+                                    }
+                                };
+                                if let Some(members) = members_opt {
+                                    if members.contains_key(who.as_ref()) == in_room {
+                                        continue;
+                                    }
+                                }
+                                transitions.push((who, in_room));
+                            }
+                        }
+                        if transitions.is_empty() {
+                            return Ok(Some(if let Some(mc) = mutated_core {
+                                Py::new(py, PyRustGameState::from_inner(mc))?.into_any()
+                            } else {
+                                args.after.clone().unbind()
+                            }));
+                        }
+                        let updates = apply_same_room_map_delta(raw_idx, &transitions);
+                        if updates.is_empty() {
+                            return Ok(Some(if let Some(mc) = mutated_core {
+                                Py::new(py, PyRustGameState::from_inner(mc))?.into_any()
+                            } else {
+                                args.after.clone().unbind()
+                            }));
+                        }
+                        let (updated_same_room, subkeys, changed) =
+                            apply_map_updates_with_base(raw_idx, true, &updates);
+                        if !changed {
+                            return Ok(Some(if let Some(mc) = mutated_core {
+                                Py::new(py, PyRustGameState::from_inner(mc))?.into_any()
+                            } else {
+                                args.after.clone().unbind()
+                            }));
+                        }
+                        let next_core = core_cur
+                            .with_index(Arc::from(SAME_ROOM_INDEX_KEY), Value::Map(updated_same_room));
+                        if args.track_writes {
+                            for sub in subkeys {
+                                args.changed_slots
+                                    .push(Slot::IndexSub(Arc::from(SAME_ROOM_INDEX_KEY), sub));
+                            }
+                        }
+                        return Ok(Some(
+                            Py::new(py, PyRustGameState::from_inner(next_core))?.into_any(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     let mut current = args.after.clone();
     let cur_data = current.getattr(intern!(py, "data"))?;
     let after_protag = protagonist_of_py(py, &current)?;

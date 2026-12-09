@@ -509,8 +509,10 @@ class ResetHookTest(KernelTestCase):
         half: Any = 0.5
         self.assertRaises(TypeError, replace, idle, start=half)
         self.assertRaises(ValueError, replace, idle, duration=-1)
+        self.assertRaises(TypeError, replace, game(0, {"a": 0}), clock=half)
+        not_game: Any = "not-a-game"
         bad: list[tuple[str, core.GameState]] = [
-            ("clock", replace(game(0, {"a": 0}), clock=half)),
+            ("not_game", not_game),
             ("who", self.with_action(replace(idle, who="b"))),
             ("unregistered", self.with_action(replace(idle, action_id="x"))),
         ]

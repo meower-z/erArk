@@ -101,9 +101,11 @@ def _make_py_state() -> GameState:
 
 
 def _make_rust_state(mod: Any) -> Any:
-    a_act = mod.RustAction("alice", "study", None, 200, 60, "in_progress")
+    a_act = mod.RustAction(
+        "alice", "study", None, 200, 60, ActionStatus.IN_PROGRESS
+    )
     b_act = mod.RustAction(
-        "bob", "rest", None, 210, 40, "interrupted", 230, True
+        "bob", "rest", None, 210, 40, ActionStatus.INTERRUPTED, 230, True
     )
     return mod.RustGameState(
         240,

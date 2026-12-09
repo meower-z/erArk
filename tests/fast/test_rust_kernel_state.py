@@ -245,7 +245,7 @@ class RustPersistentMapTest(FastTestCase):
             None,
             10,
             20,
-            status="interrupted",
+            status=core.ActionStatus.INTERRUPTED,
             interrupted_at=18,
         )
         self.assertEqual(interrupted.end_time, 18)
@@ -255,7 +255,13 @@ class RustPersistentMapTest(FastTestCase):
             mod.RustAction("0", "bad", None, 0, -1)
         with self.assertRaises(ValueError):
             mod.RustAction(
-                "0", "bad", None, 10, 5, status="interrupted", interrupted_at=15
+                "0",
+                "bad",
+                None,
+                10,
+                5,
+                status=core.ActionStatus.INTERRUPTED,
+                interrupted_at=15,
             )
 
         ch0 = mod.RustCharacter(act0, {"hp": 100})
@@ -473,3 +479,134 @@ class TransitionSnapshotTest(KernelTestCase):
         s1 = mod.RustGameState(0, {"0": c1}, {"g": 1})
         s2 = mod.RustGameState(0, {"0": c2}, {"g": Fraction(1, 1)})
         self.assertEqual(s1, s2)
+
+    def test_rust_snapshot_carriers_run_context_and_engine_regressions(
+        self,
+    ) -> None:
+        """验证 Rust 原生快照载体、RunContext 与 #1504/#1505/#1507 回归语义。"""
+        from dataclasses import is_dataclass, replace
+        import sys
+        from types import ModuleType
+        from Script.Kernel._native import load_native
+        import plugins.character_location as character_location
+        import plugins.walking_movement as walking_movement
+
+        mod = load_native()
+        if mod is None:
+            self.skipTest("Rust native extension not built")
+
+        act = core.Action("c0", core.idle.name, None, 0, 5)
+        self.assertIs(type(act), mod.Action)
+        self.assertTrue(is_dataclass(act))
+        act2 = replace(act, duration=12)
+        self.assertEqual(act2.duration, 12)
+        self.assertEqual(act2.end_time, 12)
+
+        ch = core.Character(act, core.frozen_data({"hp": 42}))
+        self.assertIs(type(ch), mod.Character)
+        self.assertTrue(is_dataclass(ch))
+        gs = mod.GameState(
+            10,
+            kernel_state.EMPTY_CHARACTERS.set("c0", ch),
+            core.frozen_data({"g": "v"}),
+            core.frozen_data({"idx": {"sub": ("c0",)}}),
+        )
+        self.assertIs(type(gs), core.GameState)
+        self.assertEqual(gs.char_value("c0", "hp"), 42)
+        self.assertIsNone(gs.char_value("c0", "missing"))
+        self.assertIsNone(gs.char_value("missing_char", "hp"))
+        self.assertEqual(gs.index_subvalue("idx", "sub"), ("c0",))
+        self.assertIsNone(gs.index_subvalue("idx", "missing"))
+        self.assertEqual(gs.index_subvalue("missing_idx", "sub", ()), ())
+
+        rc = mod.RunContext(
+            gs, gs, core._context.scheduler, core._context.triggers
+        )
+        self.assertIs(rc.state, gs)
+        self.assertEqual(rc.phase, "idle")
+        rc.phase = "pick"
+        self.assertEqual(rc.phase, "pick")
+        rc.phase = "settle"
+        self.assertEqual(rc.phase, "settle")
+        rc.sub = 7
+        rc.unsettled = 3
+        self.assertEqual(rc.sub, 7)
+        self.assertEqual(rc.unsettled, 3)
+
+        g0 = core.with_value(
+            game(0, {"c0": 0}),
+            "c0",
+            character_location.LOCATION_KEY,
+            "room_a",
+        )
+        resolved = core._resolve(
+            character_location.relocate, g0, "c0", "room_b"
+        )
+        self.assertIsInstance(resolved, tuple)
+        self.assertEqual(len(resolved), 1)
+        self.assertIsInstance(resolved[0], core.StateChange)
+
+        seen_types: list[type[object]] = []
+        hook_mod_name = "test_rust_kernel_state_apply_hook_1505"
+        hook_mod = ModuleType(hook_mod_name)
+        sys.modules[hook_mod_name] = hook_mod
+        prev_loaded = tuple(
+            sys.modules[n]
+            for n in core.loaded_plugins()
+            if n != core.__name__ and n in sys.modules
+        )
+        prev_state = core.state()
+        try:
+
+            def _watch_apply(effects: core.Effects) -> tuple[core.Effects]:
+                seen_types.append(type(effects))
+                return (effects,)
+
+            _watch_apply.__module__ = hook_mod_name
+            core.input_hook(core.apply_effects)(_watch_apply)
+            core.load((character_location, walking_movement, hook_mod))
+            walking_movement.set_map_graph(
+                {"room_a": {"room_b": 2}, "room_b": {"room_a": 2}}
+            )
+            g_dest = core.with_value(
+                g0,
+                "c0",
+                walking_movement.DESTINATION_KEY,
+                "room_b",
+            )
+            core.reset_state(g_dest)
+            core.step()
+            self.assertTrue(seen_types)
+            self.assertTrue(
+                all(
+                    issubclass(t, tuple) and t is not mod.NativeEffectBatch
+                    for t in seen_types
+                )
+            )
+        finally:
+            walking_movement.clear_map_graph()
+            core.load(prev_loaded)
+            core.reset_state(prev_state)
+            sys.modules.pop(hook_mod_name, None)
+
+        try:
+            core.load((character_location, walking_movement))
+            walking_movement.set_map_graph(
+                {"room_a": {"room_b": 2}, "room_b": {"room_a": 2}}
+            )
+            mod.walking_movement_set_active_table(None, True)
+            g_dest = core.with_value(
+                g0,
+                "c0",
+                walking_movement.DESTINATION_KEY,
+                "room_b",
+            )
+            core.reset_state(g_dest)
+            core.step()
+            self.assertIsNone(
+                walking_movement.destination_of(core.state(), "c0")
+            )
+        finally:
+            walking_movement.clear_map_graph()
+            core.load(prev_loaded)
+            core.reset_state(prev_state)

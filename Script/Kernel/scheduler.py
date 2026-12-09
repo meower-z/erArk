@@ -21,6 +21,7 @@ from Script.Kernel.state import (
     GameState,
     begin_data_only_scope,
     end_data_only_scope,
+    map_identity,
 )
 
 _rust = load_native()
@@ -53,7 +54,10 @@ def run_rule_tracked(
         end_data_only_scope(frame)
     preserved = isinstance(result, GameState) and (
         result is game
-        or (result.clock == game.clock and id(result.characters) in frame)
+        or (
+            result.clock == game.clock
+            and map_identity(result.characters) in frame
+        )
     )
     return result, not preserved
 
@@ -112,10 +116,10 @@ class ActionScheduler:
         "_py_ready_pick",
         "_versions",
         "_seq",
-        "_clock",
-        "_synced_state",
-        "_ends_ref",
-        "_ends_len",
+        "_py_clock",
+        "_py_synced_state",
+        "_py_ends_ref",
+        "_py_ends_len",
     )
 
     def __init__(self) -> None:
@@ -126,10 +130,59 @@ class ActionScheduler:
         self._py_ready_pick: list[tuple[str, int]] = []
         self._versions: dict[str, int] = {}
         self._seq: int = 0
-        self._clock: int = 0
-        self._synced_state: GameState | None = None
-        self._ends_ref: set[str] | None = None
-        self._ends_len: int = 0
+        self._py_clock: int = 0
+        self._py_synced_state: GameState | None = None
+        self._py_ends_ref: set[str] | None = None
+        self._py_ends_len: int = 0
+
+    @property
+    def _clock(self) -> int:
+        if self._core is not None:
+            return int(self._core.clock)
+        return self._py_clock
+
+    @_clock.setter
+    def _clock(self, value: int) -> None:
+        self._py_clock = value
+
+    @property
+    def _synced_state(self) -> GameState | None:
+        if self._core is not None:
+            return self._core.synced_state
+        return self._py_synced_state
+
+    @_synced_state.setter
+    def _synced_state(self, value: GameState | None) -> None:
+        if self._core is not None:
+            self._core.synced_state = value
+        else:
+            self._py_synced_state = value
+
+    @property
+    def _ends_ref(self) -> set[str] | None:
+        if self._core is not None:
+            return self._core.ends_ref
+        return self._py_ends_ref
+
+    @_ends_ref.setter
+    def _ends_ref(self, value: set[str] | None) -> None:
+        if self._core is not None:
+            self._core.ends_ref = value
+        else:
+            self._py_ends_ref = value
+
+    @property
+    def _ends_len(self) -> int:
+        if self._core is not None:
+            return int(self._core.ends_len)
+        return self._py_ends_len
+
+    @_ends_len.setter
+    def _ends_len(self, value: int) -> None:
+        if self._core is not None:
+            self._core.ends_len = value
+        else:
+            self._py_ends_len = value
 
     @property
     def _future(self) -> list[tuple[int, str, int]]:

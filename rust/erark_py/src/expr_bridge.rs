@@ -2244,6 +2244,7 @@ struct CompiledTimeElapseSpec {
     global_rules: Vec<NativeRuleEntry>,
     has_dup_char_targets: bool,
     has_dup_global_targets: bool,
+    all_char_rules_unfiltered: bool,
 }
 
 enum CompiledHookSpec {
@@ -2520,8 +2521,11 @@ struct StateExprContext<'a, 'py> {
     who: Option<&'a str>,
     char_obj: Option<&'a Bound<'py, PyAny>>,
     explicit_action: Option<&'a Bound<'py, PyAny>>,
+    rust_action: Option<&'a erark_core::Action>,
+    rust_clock: Option<i64>,
     cached_act_id: Option<&'a str>,
     preloaded_char_pm: Option<&'a PersistentMap>,
+    preloaded_global_pm: Option<&'a PersistentMap>,
     preloaded_global: Option<&'a MapSource<'py>>,
     time_window: Option<&'a TimeWindow>,
     char_data_cache: RefCell<Option<Option<MapSource<'py>>>>,
@@ -2552,9 +2556,47 @@ impl<'a, 'py> StateExprContext<'a, 'py> {
             who,
             char_obj,
             explicit_action,
+            rust_action: None,
+            rust_clock: None,
             cached_act_id,
             preloaded_char_pm,
+            preloaded_global_pm: None,
             preloaded_global,
+            time_window,
+            char_data_cache: RefCell::new(None),
+            global_data_cache: RefCell::new(None),
+            char_action_cache: RefCell::new(None),
+            clock_cache: RefCell::new(None),
+            last_err: RefCell::new(None),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_native(
+        py: Python<'py>,
+        game: &'a Bound<'py, PyAny>,
+        scope: RuleScope,
+        who: Option<&'a str>,
+        rust_clock: i64,
+        rust_action: Option<&'a erark_core::Action>,
+        preloaded_char_pm: Option<&'a PersistentMap>,
+        preloaded_global_pm: &'a PersistentMap,
+        time_window: Option<&'a TimeWindow>,
+    ) -> Self {
+        let cached_act_id = rust_action.map(|a| a.action_id.as_ref());
+        Self {
+            py,
+            game,
+            scope,
+            who,
+            char_obj: None,
+            explicit_action: None,
+            rust_action,
+            rust_clock: Some(rust_clock),
+            cached_act_id,
+            preloaded_char_pm,
+            preloaded_global_pm: Some(preloaded_global_pm),
+            preloaded_global: None,
             time_window,
             char_data_cache: RefCell::new(None),
             global_data_cache: RefCell::new(None),
@@ -2578,6 +2620,9 @@ impl<'a, 'py> StateExprContext<'a, 'py> {
     }
 
     fn get_clock(&self) -> PyResult<IntVal> {
+        if let Some(c) = self.rust_clock {
+            return Ok(IntVal::Small(c));
+        }
         if let Some(c) = self.clock_cache.borrow().as_ref() {
             return Ok(c.clone());
         }
@@ -2613,6 +2658,12 @@ impl<'a, 'py> StateExprContext<'a, 'py> {
     }
 
     fn lookup_global_data(&self, key: &str) -> PyResult<LookupVal<'py>> {
+        if let Some(pm) = self.preloaded_global_pm {
+            return Ok(match pm.get(key) {
+                Some(v) => LookupVal::Core(v.clone()),
+                None => LookupVal::Missing,
+            });
+        }
         if let Some(src) = self.preloaded_global {
             return src.get_key(self.py, key);
         }
@@ -2649,6 +2700,18 @@ impl<'a, 'py> StateExprContext<'a, 'py> {
     }
 
     fn lookup_action_field(&self, attr: &str) -> PyResult<LookupVal<'py>> {
+        if let Some(act) = self.rust_action {
+            let val = match attr {
+                "action_id" => Value::Str(act.action_id.clone()),
+                "action_status" => Value::Str(Arc::from(act.status.as_str())),
+                "action_duration" => Value::Int(IntVal::Small(act.duration)),
+                "action_elapsed" => Value::Int(IntVal::Small(act.elapsed())),
+                "action_start" => Value::Int(IntVal::Small(act.start)),
+                "action_end_time" => Value::Int(IntVal::Small(act.end_time())),
+                _ => return Ok(LookupVal::Missing),
+            };
+            return Ok(LookupVal::Core(val));
+        }
         let Some(act) = self.get_action_obj()? else {
             return Ok(LookupVal::Missing);
         };
@@ -3029,6 +3092,44 @@ fn eval_single_rule_native<'py>(
             };
             let exact_old = if need_exact_old { Some(prev) } else { None };
             (old_val, cur_rat, exact_old)
+        } else if let Some(pm) = match rule.scope {
+            RuleScope::Character => ctx.preloaded_char_pm,
+            RuleScope::Global => ctx.preloaded_global_pm,
+        } {
+            let val_opt = pm.get(&rule.key);
+            let exact_old = if need_exact_old {
+                match val_opt {
+                    Some(Value::Int(IntVal::Small(n))) => Some(FastCoerced::SmallInt(*n)),
+                    Some(Value::Int(IntVal::Big(b))) => Some(FastCoerced::BigInt(b.clone())),
+                    Some(Value::Rational(CoreRational::Small(n, d))) => {
+                        Some(FastCoerced::Exact(Rational::Small(*n, *d)))
+                    }
+                    Some(Value::Rational(CoreRational::Big(b))) => {
+                        Some(FastCoerced::Exact(Rational::from(b.clone())))
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let old_val = if rule.op.is_none() {
+                Some(match val_opt {
+                    Some(v) => v.clone(),
+                    None => Value::Null,
+                })
+            } else {
+                None
+            };
+            let cur_rat = if rule.mode == RuleMode::Add {
+                match val_opt {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Int(IntVal::Small(n))) => Some(Rational::from_i64(*n)),
+                    Some(v) => Some(core_value_to_rational(v).map_err(|e| expr_err_to_py(e, None))?),
+                }
+            } else {
+                None
+            };
+            (old_val, cur_rat, exact_old)
         } else {
             let lookup = match rule.scope {
                 RuleScope::Character => ctx.lookup_char_data(&rule.key)?,
@@ -3100,10 +3201,92 @@ fn run_compiled_action_end<'py>(
     effects: &Bound<'py, PyAny>,
 ) -> PyResult<PyObject> {
     let bindings = engine.bindings();
-    let ctx = bindings.context(py);
-    let cur_act = ctx.getattr(intern!(py, "current_action"))?;
+    let cur_act = bindings.ctx_current_action(py)?;
     if cur_act.is_none() {
         return Ok(effects.clone().unbind());
+    }
+    if let Ok(rust_act) = cur_act.downcast::<PyRustAction>() {
+        let act_inner = &rust_act.get().inner;
+        let act_id = act_inner.action_id.as_ref();
+        if let Some(allowed) = &spec.action_ids {
+            if !allowed.contains(act_id) {
+                return Ok(effects.clone().unbind());
+            }
+        }
+        let game = engine.read_boundary(py)?;
+        if let Ok(rust_game) = game.downcast::<PyRustGameState>() {
+            let rs = &rust_game.get().inner;
+            let who_arc = &act_inner.who;
+            let ch_opt = rs.characters.get(who_arc.as_ref());
+            let ch_pm = ch_opt.map(|c| &c.data);
+            let char_ctx = StateExprContext::new_native(
+                py,
+                &game,
+                RuleScope::Character,
+                Some(who_arc.as_ref()),
+                rs.clock,
+                Some(act_inner),
+                ch_pm,
+                &rs.data,
+                None,
+            );
+            let global_ctx = StateExprContext::new_native(
+                py,
+                &game,
+                RuleScope::Global,
+                None,
+                rs.clock,
+                Some(act_inner),
+                ch_pm,
+                &rs.data,
+                None,
+            );
+            let mut overrides = if spec.has_dup_targets {
+                Some(HashMap::new())
+            } else {
+                None
+            };
+            let mut emitted: Vec<Effect> = Vec::new();
+            for entry in &spec.rules {
+                if !entry.rule.matches_action_id(Some(act_id)) {
+                    continue;
+                }
+                match entry.rule.scope {
+                    RuleScope::Character => {
+                        if ch_opt.is_none() {
+                            continue;
+                        }
+                        if let Some(eff) = eval_single_rule_native(
+                            py,
+                            entry,
+                            Some(who_arc),
+                            &char_ctx,
+                            overrides.as_mut(),
+                        )? {
+                            emitted.push(eff);
+                        }
+                    }
+                    RuleScope::Global => {
+                        if let Some(eff) = eval_single_rule_native(
+                            py,
+                            entry,
+                            None,
+                            &global_ctx,
+                            overrides.as_mut(),
+                        )? {
+                            emitted.push(eff);
+                        }
+                    }
+                }
+            }
+            return PyNativeEffectBatch::append_native(
+                py,
+                effects,
+                emitted,
+                bindings.effect_classes(),
+                bindings.notice_cls(py),
+            );
+        }
     }
     let act_id_obj = cur_act.getattr(intern!(py, "action_id"))?;
     let act_id: &str = act_id_obj.extract()?;
@@ -3202,8 +3385,7 @@ fn run_compiled_time_elapse<'py>(
     effects: &Bound<'py, PyAny>,
 ) -> PyResult<PyObject> {
     let bindings = engine.bindings();
-    let ctx = bindings.context(py);
-    let win_obj = ctx.getattr(intern!(py, "current_time_window"))?;
+    let win_obj = bindings.ctx_current_time_window(py)?;
     if win_obj.is_none() {
         return Ok(effects.clone().unbind());
     }
@@ -3222,6 +3404,102 @@ fn run_compiled_time_elapse<'py>(
     };
 
     let game = engine.read_boundary(py)?;
+    if let Ok(rust_game) = game.downcast::<PyRustGameState>() {
+        let rs = &rust_game.get().inner;
+        let mut emitted: Vec<Effect> =
+            Vec::with_capacity(spec.global_rules.len() + spec.char_rules.len() * rs.characters.len());
+
+        if !spec.char_rules.is_empty() {
+            let sorted_chars = rs.characters.sorted_entries();
+            let mut char_overrides = if spec.has_dup_char_targets {
+                Some(HashMap::new())
+            } else {
+                None
+            };
+            for (who_arc, ch_arc) in sorted_chars {
+                let act_id = Some(ch_arc.action.action_id.as_ref());
+                if !spec.all_char_rules_unfiltered {
+                    let mut any_match = false;
+                    for entry in &spec.char_rules {
+                        if entry.rule.matches_action_id(act_id) {
+                            any_match = true;
+                            break;
+                        }
+                    }
+                    if !any_match {
+                        continue;
+                    }
+                }
+                let char_ctx = StateExprContext::new_native(
+                    py,
+                    &game,
+                    RuleScope::Character,
+                    Some(who_arc.as_ref()),
+                    rs.clock,
+                    Some(&ch_arc.action),
+                    Some(&ch_arc.data),
+                    &rs.data,
+                    Some(&time_window),
+                );
+                if let Some(ov) = char_overrides.as_mut() {
+                    ov.clear();
+                }
+                for entry in &spec.char_rules {
+                    if !spec.all_char_rules_unfiltered && !entry.rule.matches_action_id(act_id) {
+                        continue;
+                    }
+                    if let Some(eff) = eval_single_rule_native(
+                        py,
+                        entry,
+                        Some(who_arc),
+                        &char_ctx,
+                        char_overrides.as_mut(),
+                    )? {
+                        emitted.push(eff);
+                    }
+                }
+            }
+        }
+
+        if !spec.global_rules.is_empty() {
+            let global_ctx = StateExprContext::new_native(
+                py,
+                &game,
+                RuleScope::Global,
+                None,
+                rs.clock,
+                None,
+                None,
+                &rs.data,
+                Some(&time_window),
+            );
+            let mut global_overrides = if spec.has_dup_global_targets {
+                Some(HashMap::new())
+            } else {
+                None
+            };
+            for entry in &spec.global_rules {
+                if let Some(eff) = eval_single_rule_native(
+                    py,
+                    entry,
+                    None,
+                    &global_ctx,
+                    global_overrides.as_mut(),
+                )? {
+                    emitted.push(eff);
+                }
+            }
+        }
+
+        return PyNativeEffectBatch::append_native(
+            py,
+            effects,
+            emitted,
+            bindings.effect_classes(),
+            bindings.notice_cls(py),
+        );
+    }
+
     let global_src = MapSource::from_py(game.getattr(intern!(py, "data"))?);
     let mut emitted: Vec<Effect> = Vec::with_capacity(
         spec.global_rules.len() + spec.char_rules.len() * 64,
@@ -3489,11 +3767,13 @@ pub(crate) fn expr_register_time_elapse_hook(
     }
     let has_dup_char_targets = has_duplicate_rule_keys(&char_rules);
     let has_dup_global_targets = has_duplicate_rule_keys(&global_rules);
+    let all_char_rules_unfiltered = char_rules.iter().all(|r| r.rule.action_ids.is_none());
     let spec = Arc::new(CompiledHookSpec::TimeElapse(CompiledTimeElapseSpec {
         char_rules,
         global_rules,
         has_dup_char_targets,
         has_dup_global_targets,
+        all_char_rules_unfiltered,
     }));
 
     let native_id = allocate_native_id("time_elapse", name);

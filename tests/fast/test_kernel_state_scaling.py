@@ -137,7 +137,7 @@ class PersistentStateSemanticsTest(KernelTestCase):
     def test_state_maps_are_persistent_and_immutable(self) -> None:
         """角色表、全局数据与角色数据均为 immutables.Map 且拒绝原地赋值"""
         state = _build_world(5, n_keys=6, n_global=6)
-        self.assertIsInstance(state.characters, Map)
+        self.assertTrue(kernel_state.is_characters_map(state.characters))
         self.assertTrue(kernel_state.is_persistent_map(state.data))
         self.assertTrue(
             kernel_state.is_persistent_map(state.characters["0"].data)
@@ -165,7 +165,11 @@ class PersistentStateSemanticsTest(KernelTestCase):
         self.assertEqual(core.value(after, None, "g0"), 42)
         for cid in range(1, 20):
             who = str(cid)
-            self.assertIs(after.characters[who], state.characters[who])
+            self.assertTrue(
+                kernel_state.same_character(
+                    after.characters[who], state.characters[who]
+                )
+            )
         rebuilt = core.with_value(
             core.with_value(
                 core.with_value(state, "0", "k0", 99), "0", "k1", 100

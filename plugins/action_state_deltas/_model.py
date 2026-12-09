@@ -14,7 +14,7 @@ from types import MappingProxyType
 from typing import Any, cast
 
 from Script.Kernel import core
-from Script.Kernel.state import same_map
+from Script.Kernel.state import same_character, same_map
 from Script.Kernel._native import load_native
 from plugins.action_state_deltas._fallback import (
     EMPTY_WINDOW as EMPTY_WINDOW,
@@ -123,7 +123,7 @@ def merge_commit_into_window(
 ) -> tuple[bool, core.JSON]:
     """仅遍历 CommitDelta 触达的白名单键计算差量并合并至窗口，无净变动返回 (False, None)。"""
     char_batches: list[CharBatch] = []
-    if watched_char_keys and before.characters is not after.characters:
+    if watched_char_keys and not same_map(before.characters, after.characters):
         roster = delta.roster_touched
         candidate_attrs = (
             watched_char_keys
@@ -144,7 +144,7 @@ def merge_commit_into_window(
             for who in whos:
                 bc = before.characters.get(who)
                 ac = after.characters.get(who)
-                if bc is ac:
+                if same_character(bc, ac):
                     continue
                 if (
                     bc is not None
@@ -236,10 +236,12 @@ def diff_snapshots(
     if (not char_wl and not global_wl) or before is after:
         return EMPTY_WINDOW
     char_entries: list[CharEntry] = []
-    if char_wl and before.characters is not after.characters:
+    if char_wl and not same_map(before.characters, after.characters):
         for who, ac in after.characters.items():
             bc = before.characters.get(who)
-            if bc is ac or (bc is not None and same_map(bc.data, ac.data)):
+            if same_character(bc, ac) or (
+                bc is not None and same_map(bc.data, ac.data)
+            ):
                 continue
             char_entries.append((who, None if bc is None else bc.data, ac.data))
         for who, bc in before.characters.items():

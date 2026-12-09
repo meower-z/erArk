@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use rpds::HashTrieMapSync;
 
 use crate::slot::Slot;
-use crate::value::{PersistentMap, Value};
+use crate::value::{FxBuildHasher, PersistentMap, PersistentMapMutation, Value, fx_hash_str};
 
 /// Errors produced by persistent kernel state and transition operations.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,16 +189,122 @@ impl Character {
     }
 }
 
-/// Structurally-shared persistent roster mapping character keys to `Arc<Character>`.
+const SMALL_CHARS_MAX: usize = 16;
+const BUCKETED_CHARS_BUCKETS: usize = 16;
+const BUCKETED_CHARS_MAX: usize = 256;
+
 #[derive(Clone, Debug)]
-pub struct Characters(Arc<HashTrieMapSync<Arc<str>, Arc<Character>>>);
+struct BucketedCharacters {
+    buckets: [Arc<[(Arc<str>, Arc<Character>)]>; BUCKETED_CHARS_BUCKETS],
+    len: usize,
+}
+
+#[derive(Clone, Debug)]
+enum CharactersRepr {
+    Small(Arc<[(Arc<str>, Arc<Character>)]>),
+    Bucketed(Arc<BucketedCharacters>),
+    Large(Arc<HashTrieMapSync<Arc<str>, Arc<Character>, FxBuildHasher>>),
+}
+
+enum TriIter<A, B, C> {
+    A(A),
+    B(B),
+    C(C),
+}
+
+impl<A, B, C, T> Iterator for TriIter<A, B, C>
+where
+    A: Iterator<Item = T>,
+    B: Iterator<Item = T>,
+    C: Iterator<Item = T>,
+{
+    type Item = T;
+
+    #[inline]
+    fn next(&mut self) -> Option<T> {
+        match self {
+            Self::A(a) => a.next(),
+            Self::B(b) => b.next(),
+            Self::C(c) => c.next(),
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::A(a) => a.size_hint(),
+            Self::B(b) => b.size_hint(),
+            Self::C(c) => c.size_hint(),
+        }
+    }
+}
+
+#[inline]
+fn char_bucket_idx(who: &str) -> usize {
+    (fx_hash_str(who) as usize) & (BUCKETED_CHARS_BUCKETS - 1)
+}
+
+#[inline]
+fn char_slice_find(slice: &[(Arc<str>, Arc<Character>)], who: &str) -> Result<usize, usize> {
+    slice.binary_search_by(|(k, _)| k.as_ref().cmp(who))
+}
+
+fn empty_char_slice() -> Arc<[(Arc<str>, Arc<Character>)]> {
+    static EMPTY_SLICE: OnceLock<Arc<[(Arc<str>, Arc<Character>)]>> = OnceLock::new();
+    EMPTY_SLICE.get_or_init(|| Arc::from([])).clone()
+}
+
+fn slice_to_bucketed(entries: &[(Arc<str>, Arc<Character>)]) -> BucketedCharacters {
+    let mut vecs: [Vec<(Arc<str>, Arc<Character>)>; BUCKETED_CHARS_BUCKETS] =
+        std::array::from_fn(|_| Vec::new());
+    for (k, v) in entries {
+        let bi = char_bucket_idx(k.as_ref());
+        let b = &mut vecs[bi];
+        match char_slice_find(b, k.as_ref()) {
+            Ok(idx) => b[idx].1 = v.clone(),
+            Err(pos) => b.insert(pos, (k.clone(), v.clone())),
+        }
+    }
+    let len: usize = vecs.iter().map(Vec::len).sum();
+    let empty = empty_char_slice();
+    let buckets = std::array::from_fn(|i| {
+        if vecs[i].is_empty() {
+            empty.clone()
+        } else {
+            Arc::from(std::mem::take(&mut vecs[i]))
+        }
+    });
+    BucketedCharacters { buckets, len }
+}
+
+fn bucketed_to_large(
+    b: &BucketedCharacters,
+) -> HashTrieMapSync<Arc<str>, Arc<Character>, FxBuildHasher> {
+    let mut trie = HashTrieMapSync::new_with_hasher_and_ptr_kind(FxBuildHasher);
+    for bucket in &b.buckets {
+        for (k, v) in bucket.iter() {
+            trie.insert_mut(k.clone(), v.clone());
+        }
+    }
+    trie
+}
+
+/// Structurally-shared persistent roster mapping character keys to `Arc<Character>`.
+///
+/// Uses a sorted flat `Arc` slice for tiny rosters (`<= 16`), a 16-bucket structurally-shared
+/// persistent table for typical rosters (`17..=256`, cloning only 1 bucket of ~4 entries per
+/// single-character write), and promotes seamlessly to `HashTrieMapSync` with `FxBuildHasher`
+/// for larger worlds.
+#[derive(Clone, Debug)]
+pub struct Characters(CharactersRepr);
 
 static EMPTY_CHARACTERS: OnceLock<Characters> = OnceLock::new();
 
 impl Characters {
+    #[inline]
     pub fn empty() -> Self {
         EMPTY_CHARACTERS
-            .get_or_init(|| Self(Arc::new(HashTrieMapSync::new_sync())))
+            .get_or_init(|| Self(CharactersRepr::Small(empty_char_slice())))
             .clone()
     }
 
@@ -207,83 +313,293 @@ impl Characters {
         K: Into<Arc<str>>,
         I: IntoIterator<Item = (K, Arc<Character>)>,
     {
-        let mut inner = HashTrieMapSync::new_sync();
-        let mut count = 0usize;
-        for (k, v) in entries {
-            inner.insert_mut(k.into(), v);
-            count += 1;
+        let iter = entries.into_iter();
+        let (low, _) = iter.size_hint();
+        if low > BUCKETED_CHARS_MAX {
+            let mut trie = HashTrieMapSync::new_with_hasher_and_ptr_kind(FxBuildHasher);
+            let mut count = 0usize;
+            for (k, v) in iter {
+                trie.insert_mut(k.into(), v);
+                count += 1;
+            }
+            return if count == 0 {
+                Self::empty()
+            } else {
+                Self(CharactersRepr::Large(Arc::new(trie)))
+            };
         }
-        if count == 0 {
-            Self::empty()
-        } else {
-            Self(Arc::new(inner))
+        let mut collected: Vec<(Arc<str>, Arc<Character>)> = Vec::with_capacity(low);
+        for (k, v) in iter {
+            collected.push((k.into(), v));
         }
+        if collected.is_empty() {
+            return Self::empty();
+        }
+        if collected.len() <= SMALL_CHARS_MAX {
+            let mut vec: Vec<(Arc<str>, Arc<Character>)> = Vec::with_capacity(collected.len());
+            for (k, v) in collected {
+                match char_slice_find(&vec, k.as_ref()) {
+                    Ok(idx) => vec[idx].1 = v,
+                    Err(pos) => vec.insert(pos, (k, v)),
+                }
+            }
+            return Self(CharactersRepr::Small(Arc::from(vec)));
+        }
+        if collected.len() <= BUCKETED_CHARS_MAX {
+            let mut vecs: [Vec<(Arc<str>, Arc<Character>)>; BUCKETED_CHARS_BUCKETS] =
+                std::array::from_fn(|_| Vec::new());
+            for (k, v) in collected {
+                let bi = char_bucket_idx(k.as_ref());
+                let b = &mut vecs[bi];
+                match char_slice_find(b, k.as_ref()) {
+                    Ok(idx) => b[idx].1 = v,
+                    Err(pos) => b.insert(pos, (k, v)),
+                }
+            }
+            let len: usize = vecs.iter().map(Vec::len).sum();
+            let empty = empty_char_slice();
+            let buckets = std::array::from_fn(|i| {
+                if vecs[i].is_empty() {
+                    empty.clone()
+                } else {
+                    Arc::from(std::mem::take(&mut vecs[i]))
+                }
+            });
+            return Self(CharactersRepr::Bucketed(Arc::new(BucketedCharacters {
+                buckets,
+                len,
+            })));
+        }
+        let mut trie = HashTrieMapSync::new_with_hasher_and_ptr_kind(FxBuildHasher);
+        for (k, v) in collected {
+            trie.insert_mut(k, v);
+        }
+        Self(CharactersRepr::Large(Arc::new(trie)))
     }
 
-    pub(crate) fn from_trie(inner: HashTrieMapSync<Arc<str>, Arc<Character>>) -> Self {
-        if inner.is_empty() {
-            Self::empty()
-        } else {
-            Self(Arc::new(inner))
-        }
-    }
-
-    pub(crate) fn as_trie(&self) -> &HashTrieMapSync<Arc<str>, Arc<Character>> {
-        &self.0
-    }
-
+    #[inline]
     pub fn identity_id(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
+        match &self.0 {
+            CharactersRepr::Small(a) => Arc::as_ptr(a) as *const () as usize,
+            CharactersRepr::Bucketed(a) => Arc::as_ptr(a) as usize,
+            CharactersRepr::Large(a) => Arc::as_ptr(a) as usize,
+        }
     }
 
+    #[inline]
     pub fn ptr_eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        match (&self.0, &other.0) {
+            (CharactersRepr::Small(a), CharactersRepr::Small(b)) => Arc::ptr_eq(a, b),
+            (CharactersRepr::Bucketed(a), CharactersRepr::Bucketed(b)) => Arc::ptr_eq(a, b),
+            (CharactersRepr::Large(a), CharactersRepr::Large(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 
+    #[inline]
     pub fn get(&self, who: &str) -> Option<&Arc<Character>> {
-        self.0.get(who)
+        match &self.0 {
+            CharactersRepr::Small(a) => match char_slice_find(a, who) {
+                Ok(idx) => Some(&a[idx].1),
+                Err(_) => None,
+            },
+            CharactersRepr::Bucketed(b) => {
+                let bucket = &b.buckets[char_bucket_idx(who)];
+                for (k, v) in bucket.iter() {
+                    if k.as_ref() == who {
+                        return Some(v);
+                    }
+                }
+                None
+            }
+            CharactersRepr::Large(a) => a.get(who),
+        }
     }
 
     pub fn insert(&self, who: impl Into<Arc<str>>, character: Arc<Character>) -> Self {
-        Self(Arc::new(self.0.insert(who.into(), character)))
+        let who: Arc<str> = who.into();
+        match &self.0 {
+            CharactersRepr::Small(a) => match char_slice_find(a, who.as_ref()) {
+                Ok(idx) => {
+                    if Arc::ptr_eq(&a[idx].1, &character) {
+                        return self.clone();
+                    }
+                    let mut vec = a.to_vec();
+                    vec[idx].1 = character;
+                    Self(CharactersRepr::Small(Arc::from(vec)))
+                }
+                Err(pos) => {
+                    if a.len() < SMALL_CHARS_MAX {
+                        let mut vec = Vec::with_capacity(a.len() + 1);
+                        vec.extend_from_slice(&a[..pos]);
+                        vec.push((who, character));
+                        vec.extend_from_slice(&a[pos..]);
+                        Self(CharactersRepr::Small(Arc::from(vec)))
+                    } else {
+                        let mut b = slice_to_bucketed(a);
+                        let bi = char_bucket_idx(who.as_ref());
+                        let mut bv = b.buckets[bi].to_vec();
+                        match char_slice_find(&bv, who.as_ref()) {
+                            Ok(idx) => bv[idx].1 = character,
+                            Err(p) => {
+                                bv.insert(p, (who, character));
+                                b.len += 1;
+                            }
+                        }
+                        b.buckets[bi] = Arc::from(bv);
+                        Self(CharactersRepr::Bucketed(Arc::new(b)))
+                    }
+                }
+            },
+            CharactersRepr::Bucketed(b) => {
+                let bi = char_bucket_idx(who.as_ref());
+                let old_bucket = &b.buckets[bi];
+                match char_slice_find(old_bucket, who.as_ref()) {
+                    Ok(idx) => {
+                        if Arc::ptr_eq(&old_bucket[idx].1, &character) {
+                            return self.clone();
+                        }
+                        let mut new_b = (**b).clone();
+                        let mut bv = old_bucket.to_vec();
+                        bv[idx].1 = character;
+                        new_b.buckets[bi] = Arc::from(bv);
+                        Self(CharactersRepr::Bucketed(Arc::new(new_b)))
+                    }
+                    Err(pos) => {
+                        if b.len < BUCKETED_CHARS_MAX {
+                            let mut new_b = (**b).clone();
+                            let mut bv = Vec::with_capacity(old_bucket.len() + 1);
+                            bv.extend_from_slice(&old_bucket[..pos]);
+                            bv.push((who, character));
+                            bv.extend_from_slice(&old_bucket[pos..]);
+                            new_b.buckets[bi] = Arc::from(bv);
+                            new_b.len += 1;
+                            Self(CharactersRepr::Bucketed(Arc::new(new_b)))
+                        } else {
+                            let mut trie = bucketed_to_large(b);
+                            trie.insert_mut(who, character);
+                            Self(CharactersRepr::Large(Arc::new(trie)))
+                        }
+                    }
+                }
+            }
+            CharactersRepr::Large(a) => {
+                Self(CharactersRepr::Large(Arc::new(a.insert(who, character))))
+            }
+        }
     }
 
     pub fn remove(&self, who: &str) -> Self {
-        if !self.0.contains_key(who) {
-            return self.clone();
-        }
-        let next = self.0.remove(who);
-        if next.is_empty() {
-            Self::empty()
-        } else {
-            Self(Arc::new(next))
+        match &self.0 {
+            CharactersRepr::Small(a) => match char_slice_find(a, who) {
+                Err(_) => self.clone(),
+                Ok(idx) => {
+                    if a.len() == 1 {
+                        return Self::empty();
+                    }
+                    let mut vec = Vec::with_capacity(a.len() - 1);
+                    vec.extend_from_slice(&a[..idx]);
+                    vec.extend_from_slice(&a[idx + 1..]);
+                    Self(CharactersRepr::Small(Arc::from(vec)))
+                }
+            },
+            CharactersRepr::Bucketed(b) => {
+                let bi = char_bucket_idx(who);
+                let old_bucket = &b.buckets[bi];
+                match char_slice_find(old_bucket, who) {
+                    Err(_) => self.clone(),
+                    Ok(idx) => {
+                        if b.len == 1 {
+                            return Self::empty();
+                        }
+                        let mut new_b = (**b).clone();
+                        if old_bucket.len() == 1 {
+                            new_b.buckets[bi] = empty_char_slice();
+                        } else {
+                            let mut bv = Vec::with_capacity(old_bucket.len() - 1);
+                            bv.extend_from_slice(&old_bucket[..idx]);
+                            bv.extend_from_slice(&old_bucket[idx + 1..]);
+                            new_b.buckets[bi] = Arc::from(bv);
+                        }
+                        new_b.len -= 1;
+                        Self(CharactersRepr::Bucketed(Arc::new(new_b)))
+                    }
+                }
+            }
+            CharactersRepr::Large(a) => {
+                if !a.contains_key(who) {
+                    return self.clone();
+                }
+                let next = a.remove(who);
+                if next.is_empty() {
+                    Self::empty()
+                } else {
+                    Self(CharactersRepr::Large(Arc::new(next)))
+                }
+            }
         }
     }
 
+    #[inline]
     pub fn contains_key(&self, who: &str) -> bool {
-        self.0.contains_key(who)
+        self.get(who).is_some()
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
-        self.0.size()
+        match &self.0 {
+            CharactersRepr::Small(a) => a.len(),
+            CharactersRepr::Bucketed(b) => b.len,
+            CharactersRepr::Large(a) => a.size(),
+        }
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.len() == 0
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&Arc<str>, &Arc<Character>)> {
-        self.0.iter()
+        match &self.0 {
+            CharactersRepr::Small(a) => TriIter::A(a.iter().map(|(k, v)| (k, v))),
+            CharactersRepr::Bucketed(b) => TriIter::B(
+                b.buckets
+                    .iter()
+                    .flat_map(|bucket| bucket.iter().map(|(k, v)| (k, v))),
+            ),
+            CharactersRepr::Large(a) => TriIter::C(a.iter()),
+        }
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &Arc<str>> {
-        self.0.keys()
+        match &self.0 {
+            CharactersRepr::Small(a) => TriIter::A(a.iter().map(|(k, _)| k)),
+            CharactersRepr::Bucketed(b) => TriIter::B(
+                b.buckets
+                    .iter()
+                    .flat_map(|bucket| bucket.iter().map(|(k, _)| k)),
+            ),
+            CharactersRepr::Large(a) => TriIter::C(a.keys()),
+        }
     }
 
     pub fn sorted_entries(&self) -> Vec<(&Arc<str>, &Arc<Character>)> {
-        let mut entries: Vec<(&Arc<str>, &Arc<Character>)> = self.0.iter().collect();
-        entries.sort_unstable_by(|(a, _), (b, _)| a.as_ref().cmp(b.as_ref()));
-        entries
+        match &self.0 {
+            CharactersRepr::Small(a) => a.iter().map(|(k, v)| (k, v)).collect(),
+            _ => {
+                let mut entries: Vec<(&Arc<str>, &Arc<Character>)> = self.iter().collect();
+                entries.sort_unstable_by(|(a, _), (b, _)| a.as_ref().cmp(b.as_ref()));
+                entries
+            }
+        }
+    }
+
+    #[inline]
+    pub fn mutate(&self) -> CharactersMutation {
+        CharactersMutation {
+            base: self.clone(),
+            mut_state: CharactersMutState::Unmodified,
+        }
     }
 
     pub fn py_eq(&self, other: &Self) -> bool {
@@ -298,6 +614,206 @@ impl Characters {
                 .get(who.as_ref())
                 .is_some_and(|och| Arc::ptr_eq(ch, och) || ch.py_eq(och))
         })
+    }
+}
+
+#[derive(Clone, Debug)]
+enum CharactersMutState {
+    Unmodified,
+    Small(Vec<(Arc<str>, Arc<Character>)>),
+    Bucketed {
+        base: Arc<BucketedCharacters>,
+        dirty: [Option<Vec<(Arc<str>, Arc<Character>)>>; BUCKETED_CHARS_BUCKETS],
+        len: usize,
+    },
+    Large(HashTrieMapSync<Arc<str>, Arc<Character>, FxBuildHasher>),
+}
+
+/// Transient builder for batch-updating a `Characters` map before freezing it back to `Characters`.
+#[derive(Clone, Debug)]
+pub struct CharactersMutation {
+    base: Characters,
+    mut_state: CharactersMutState,
+}
+
+impl CharactersMutation {
+    #[inline]
+    pub fn len(&self) -> usize {
+        match &self.mut_state {
+            CharactersMutState::Unmodified => self.base.len(),
+            CharactersMutState::Small(v) => v.len(),
+            CharactersMutState::Bucketed { len, .. } => *len,
+            CharactersMutState::Large(m) => m.size(),
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    pub fn contains_key(&self, who: &str) -> bool {
+        self.get(who).is_some()
+    }
+
+    #[inline]
+    pub fn get(&self, who: &str) -> Option<&Arc<Character>> {
+        match &self.mut_state {
+            CharactersMutState::Unmodified => self.base.get(who),
+            CharactersMutState::Small(v) => match char_slice_find(v, who) {
+                Ok(idx) => Some(&v[idx].1),
+                Err(_) => None,
+            },
+            CharactersMutState::Bucketed { base, dirty, .. } => {
+                let bi = char_bucket_idx(who);
+                let slice: &[(Arc<str>, Arc<Character>)] = match &dirty[bi] {
+                    Some(v) => v.as_slice(),
+                    None => base.buckets[bi].as_ref(),
+                };
+                for (k, v) in slice {
+                    if k.as_ref() == who {
+                        return Some(v);
+                    }
+                }
+                None
+            }
+            CharactersMutState::Large(m) => m.get(who),
+        }
+    }
+
+    fn ensure_mutable(&mut self) {
+        if matches!(self.mut_state, CharactersMutState::Unmodified) {
+            self.mut_state = match &self.base.0 {
+                CharactersRepr::Small(a) => CharactersMutState::Small(a.to_vec()),
+                CharactersRepr::Bucketed(b) => CharactersMutState::Bucketed {
+                    base: b.clone(),
+                    dirty: std::array::from_fn(|_| None),
+                    len: b.len,
+                },
+                CharactersRepr::Large(a) => CharactersMutState::Large((**a).clone()),
+            };
+        }
+    }
+
+    pub fn set(&mut self, who: Arc<str>, character: Arc<Character>) {
+        self.ensure_mutable();
+        match &mut self.mut_state {
+            CharactersMutState::Small(v) => match char_slice_find(v, who.as_ref()) {
+                Ok(idx) => v[idx].1 = character,
+                Err(pos) => {
+                    if v.len() < SMALL_CHARS_MAX {
+                        v.insert(pos, (who, character));
+                    } else {
+                        let b = Arc::new(slice_to_bucketed(v));
+                        let len = b.len;
+                        self.mut_state = CharactersMutState::Bucketed {
+                            base: b,
+                            dirty: std::array::from_fn(|_| None),
+                            len,
+                        };
+                        self.set(who, character);
+                    }
+                }
+            },
+            CharactersMutState::Bucketed { base, dirty, len } => {
+                let bi = char_bucket_idx(who.as_ref());
+                let bucket = dirty[bi].get_or_insert_with(|| base.buckets[bi].to_vec());
+                match char_slice_find(bucket, who.as_ref()) {
+                    Ok(idx) => bucket[idx].1 = character,
+                    Err(pos) => {
+                        if *len < BUCKETED_CHARS_MAX {
+                            bucket.insert(pos, (who, character));
+                            *len += 1;
+                        } else {
+                            let mut trie = HashTrieMapSync::new_with_hasher_and_ptr_kind(FxBuildHasher);
+                            for i in 0..BUCKETED_CHARS_BUCKETS {
+                                let slice: &[(Arc<str>, Arc<Character>)] = match &dirty[i] {
+                                    Some(v) => v.as_slice(),
+                                    None => base.buckets[i].as_ref(),
+                                };
+                                for (k, v) in slice {
+                                    trie.insert_mut(k.clone(), v.clone());
+                                }
+                            }
+                            trie.insert_mut(who, character);
+                            self.mut_state = CharactersMutState::Large(trie);
+                        }
+                    }
+                }
+            }
+            CharactersMutState::Large(m) => {
+                m.insert_mut(who, character);
+            }
+            CharactersMutState::Unmodified => unreachable!(),
+        }
+    }
+
+    pub fn remove(&mut self, who: &str) -> Option<Arc<Character>> {
+        if !self.contains_key(who) {
+            return None;
+        }
+        self.ensure_mutable();
+        match &mut self.mut_state {
+            CharactersMutState::Small(v) => match char_slice_find(v, who) {
+                Ok(idx) => Some(v.remove(idx).1),
+                Err(_) => None,
+            },
+            CharactersMutState::Bucketed { base, dirty, len } => {
+                let bi = char_bucket_idx(who);
+                let bucket = dirty[bi].get_or_insert_with(|| base.buckets[bi].to_vec());
+                match char_slice_find(bucket, who) {
+                    Ok(idx) => {
+                        *len -= 1;
+                        Some(bucket.remove(idx).1)
+                    }
+                    Err(_) => None,
+                }
+            }
+            CharactersMutState::Large(m) => {
+                let existing = m.get(who).cloned();
+                if existing.is_some() {
+                    m.remove_mut(who);
+                }
+                existing
+            }
+            CharactersMutState::Unmodified => unreachable!(),
+        }
+    }
+
+    pub fn finish(self) -> Characters {
+        match self.mut_state {
+            CharactersMutState::Unmodified => self.base,
+            CharactersMutState::Small(v) => {
+                if v.is_empty() {
+                    Characters::empty()
+                } else {
+                    Characters(CharactersRepr::Small(Arc::from(v)))
+                }
+            }
+            CharactersMutState::Bucketed { base, mut dirty, len } => {
+                if len == 0 {
+                    return Characters::empty();
+                }
+                let empty = empty_char_slice();
+                let buckets = std::array::from_fn(|i| match dirty[i].take() {
+                    Some(v) if v.is_empty() => empty.clone(),
+                    Some(v) => Arc::from(v),
+                    None => base.buckets[i].clone(),
+                });
+                Characters(CharactersRepr::Bucketed(Arc::new(BucketedCharacters {
+                    buckets,
+                    len,
+                })))
+            }
+            CharactersMutState::Large(m) => {
+                if m.is_empty() {
+                    Characters::empty()
+                } else {
+                    Characters(CharactersRepr::Large(Arc::new(m)))
+                }
+            }
+        }
     }
 }
 
@@ -342,34 +858,34 @@ pub fn apply_map_updates_with_base(
     if updates.is_empty() {
         return (base.clone(), Vec::new(), false);
     }
-    let mut mut_trie: Option<HashTrieMapSync<Arc<str>, Value>> = None;
+    let mut map_mut: Option<PersistentMapMutation> = None;
     let mut touched: Vec<Arc<str>> = Vec::with_capacity(updates.len());
     for (sub, op) in updates {
         match op {
             MapUpdateOp::Delete => {
-                let present = match &mut_trie {
+                let present = match &map_mut {
                     Some(m) => m.contains_key(sub.as_ref()),
                     None => base.contains_key(sub.as_ref()),
                 };
                 if present {
-                    let m = mut_trie.get_or_insert_with(|| base.as_trie().clone());
-                    m.remove_mut(sub.as_ref());
+                    let m = map_mut.get_or_insert_with(|| base.mutate());
+                    m.remove(sub.as_ref());
                     touched.push(sub.clone());
                 }
             }
             MapUpdateOp::Set(val) => {
-                let m = mut_trie.get_or_insert_with(|| base.as_trie().clone());
-                m.insert_mut(sub.clone(), val.clone());
+                let m = map_mut.get_or_insert_with(|| base.mutate());
+                m.set(sub.clone(), val.clone());
                 touched.push(sub.clone());
             }
         }
     }
-    if was_map && mut_trie.is_none() {
+    if was_map && map_mut.is_none() {
         return (base.clone(), Vec::new(), false);
     }
-    let updated = match mut_trie {
+    let updated = match map_mut {
         None => base.clone(),
-        Some(m) => PersistentMap::from_trie(m),
+        Some(m) => m.finish(),
     };
     (updated, touched, true)
 }
@@ -517,14 +1033,14 @@ impl GameState {
         if iter.peek().is_none() {
             return self.clone();
         }
-        let mut trie = self.data.as_trie().clone();
+        let mut data_mut = self.data.mutate();
         for (k, v) in iter {
-            trie.insert_mut(k.into(), v);
+            data_mut.set(k.into(), v);
         }
         Self {
             clock: self.clock,
             characters: self.characters.clone(),
-            data: PersistentMap::from_trie(trie),
+            data: data_mut.finish(),
             index: self.index.clone(),
         }
     }
@@ -597,9 +1113,9 @@ pub struct BatchCommit {
 #[derive(Clone, Debug)]
 pub struct StateBatch {
     base: GameState,
-    chars_mut: Option<HashTrieMapSync<Arc<str>, Arc<Character>>>,
-    data_mut: Option<HashTrieMapSync<Arc<str>, Value>>,
-    char_data_muts: BTreeMap<Arc<str>, HashTrieMapSync<Arc<str>, Value>>,
+    chars_mut: Option<CharactersMutation>,
+    data_mut: Option<PersistentMapMutation>,
+    char_data_muts: BTreeMap<Arc<str>, PersistentMapMutation>,
     char_actions: BTreeMap<Arc<str>, Action>,
     changed_slots: Vec<Slot>,
     roster_touched: BTreeSet<Arc<str>>,
@@ -685,22 +1201,20 @@ impl StateBatch {
         let key_arc: Arc<str> = key.into();
         match who {
             None => {
-                let m = self
-                    .data_mut
-                    .get_or_insert_with(|| self.base.data.as_trie().clone());
-                m.insert_mut(key_arc.clone(), new);
+                let m = self.data_mut.get_or_insert_with(|| self.base.data.mutate());
+                m.set(key_arc.clone(), new);
                 self.changed_slots.push(Slot::Global(key_arc));
             }
             Some(w) => {
                 let who_arc: Arc<str> = Arc::from(w);
                 if !self.char_data_muts.contains_key(w) {
-                    let trie = self.base_character(w)?.data.as_trie().clone();
-                    self.char_data_muts.insert(who_arc.clone(), trie);
+                    let pm_mut = self.base_character(w)?.data.mutate();
+                    self.char_data_muts.insert(who_arc.clone(), pm_mut);
                 }
                 self.char_data_muts
                     .get_mut(w)
                     .expect("inserted above")
-                    .insert_mut(key_arc.clone(), new);
+                    .set(key_arc.clone(), new);
                 self.changed_slots.push(Slot::Char(who_arc, key_arc));
             }
         }
@@ -728,10 +1242,8 @@ impl StateBatch {
         }
         match who {
             None => {
-                let m = self
-                    .data_mut
-                    .get_or_insert_with(|| self.base.data.as_trie().clone());
-                m.insert_mut(key_arc.clone(), Value::Map(updated_map));
+                let m = self.data_mut.get_or_insert_with(|| self.base.data.mutate());
+                m.set(key_arc.clone(), Value::Map(updated_map));
                 if was_map {
                     for sub in subkeys {
                         self.changed_slots
@@ -744,13 +1256,13 @@ impl StateBatch {
             Some(w) => {
                 let who_arc: Arc<str> = Arc::from(w);
                 if !self.char_data_muts.contains_key(w) {
-                    let trie = self.base_character(w)?.data.as_trie().clone();
-                    self.char_data_muts.insert(who_arc.clone(), trie);
+                    let pm_mut = self.base_character(w)?.data.mutate();
+                    self.char_data_muts.insert(who_arc.clone(), pm_mut);
                 }
                 self.char_data_muts
                     .get_mut(w)
                     .expect("inserted above")
-                    .insert_mut(key_arc.clone(), Value::Map(updated_map));
+                    .set(key_arc.clone(), Value::Map(updated_map));
                 self.changed_slots.push(Slot::Char(who_arc, key_arc));
             }
         }
@@ -779,8 +1291,8 @@ impl StateBatch {
         }
         let m = self
             .chars_mut
-            .get_or_insert_with(|| self.base.characters.as_trie().clone());
-        m.insert_mut(who_arc.clone(), Arc::new(Character { action: act, data }));
+            .get_or_insert_with(|| self.base.characters.mutate());
+        m.set(who_arc.clone(), Arc::new(Character { action: act, data }));
         self.roster_touched.insert(who_arc);
         Ok(())
     }
@@ -790,8 +1302,8 @@ impl StateBatch {
         let who_arc: Arc<str> = Arc::from(who);
         let m = self
             .chars_mut
-            .get_or_insert_with(|| self.base.characters.as_trie().clone());
-        m.remove_mut(who);
+            .get_or_insert_with(|| self.base.characters.mutate());
+        m.remove(who);
         self.char_data_muts.remove(who);
         self.char_actions.remove(who);
         self.roster_touched.insert(who_arc);
@@ -818,7 +1330,7 @@ impl StateBatch {
         if !touched.is_empty() {
             let chars_mut = self
                 .chars_mut
-                .get_or_insert_with(|| self.base.characters.as_trie().clone());
+                .get_or_insert_with(|| self.base.characters.mutate());
             for who in touched {
                 let cur = chars_mut
                     .get(who.as_ref())
@@ -831,18 +1343,18 @@ impl StateBatch {
                 let data = self
                     .char_data_muts
                     .remove(who.as_ref())
-                    .map(PersistentMap::from_trie)
+                    .map(PersistentMapMutation::finish)
                     .unwrap_or_else(|| cur.data.clone());
-                chars_mut.insert_mut(who, Arc::new(Character { action: act, data }));
+                chars_mut.set(who, Arc::new(Character { action: act, data }));
             }
         }
         let characters = match self.chars_mut {
             None => self.base.characters,
-            Some(m) => Characters::from_trie(m),
+            Some(m) => m.finish(),
         };
         let data = match self.data_mut {
             None => self.base.data,
-            Some(m) => PersistentMap::from_trie(m),
+            Some(m) => m.finish(),
         };
         BatchCommit {
             state: GameState {
@@ -1121,5 +1633,64 @@ mod tests {
         assert!(res.roster_touched.contains("1"));
         assert!(res.state.characters.contains_key("2"));
         assert!(!res.state.characters.contains_key("1"));
+    }
+
+    #[test]
+    fn hybrid_characters_small_bucketed_large_tiers_and_structural_sharing() {
+        let make_ch = |id: &str, hp: i64| {
+            Arc::new(Character::new(
+                idle_action(id, 0, 10),
+                PersistentMap::empty().insert("hp", Value::from(hp)),
+            ))
+        };
+
+        // Small tier (<= 16).
+        let mut chars = Characters::empty();
+        for i in 0..16i64 {
+            let id = format!("c{i:03}");
+            chars = chars.insert(id.clone(), make_ch(&id, i));
+        }
+        assert_eq!(chars.len(), 16);
+        let unchanged_small = chars.insert("c003", chars.get("c003").unwrap().clone());
+        assert!(unchanged_small.ptr_eq(&chars));
+
+        // Promote Small -> Bucketed (17..=256).
+        for i in 16..64i64 {
+            let id = format!("c{i:03}");
+            chars = chars.insert(id.clone(), make_ch(&id, i));
+        }
+        assert_eq!(chars.len(), 64);
+        let unchanged_bucketed = chars.insert("c042", chars.get("c042").unwrap().clone());
+        assert!(unchanged_bucketed.ptr_eq(&chars));
+
+        let sorted = chars.sorted_entries();
+        assert_eq!(sorted.len(), 64);
+        for (idx, (k, ch)) in sorted.iter().enumerate() {
+            assert_eq!(k.as_ref(), format!("c{idx:03}"));
+            assert_eq!(ch.data.get("hp"), Some(&Value::from(idx as i64)));
+        }
+
+        // Batch mutation across Bucketed -> Large (> 256).
+        let mut cm = chars.mutate();
+        for i in 64..270i64 {
+            let id = format!("c{i:03}");
+            cm.set(Arc::from(id.as_str()), make_ch(&id, i));
+        }
+        let large = cm.finish();
+        assert_eq!(large.len(), 270);
+        assert_eq!(
+            large.get("c269").unwrap().data.get("hp"),
+            Some(&Value::from(269i64))
+        );
+
+        // Removing down to 64 matches Bucketed equality.
+        let mut cm2 = large.mutate();
+        for i in 64..270i64 {
+            let id = format!("c{i:03}");
+            cm2.remove(&id);
+        }
+        let back_to_64 = cm2.finish();
+        assert_eq!(back_to_64.len(), 64);
+        assert_eq!(back_to_64, chars);
     }
 }
