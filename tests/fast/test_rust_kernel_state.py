@@ -574,7 +574,7 @@ class TransitionSnapshotTest(KernelTestCase):
         self.assertIsInstance(resolved[0], core.StateChange)
 
         seen_types: list[type[object]] = []
-        relocate_seen: list[tuple[str, str]] = []
+        relocate_seen: list[tuple[str, str | None]] = []
         hook_mod_name = "test_rust_kernel_state_apply_hook_1505"
         hook_mod = ModuleType(hook_mod_name)
         sys.modules[hook_mod_name] = hook_mod
@@ -591,8 +591,8 @@ class TransitionSnapshotTest(KernelTestCase):
                 return (effects,)
 
             def _watch_relocate(
-                state: core.GameState, who: str, to: str
-            ) -> tuple[core.GameState, str, str]:
+                state: core.GameState, who: str, to: str | None
+            ) -> tuple[core.GameState, str, str | None]:
                 relocate_seen.append((who, to))
                 return (state, who, to)
 
