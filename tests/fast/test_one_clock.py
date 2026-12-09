@@ -2,7 +2,7 @@
 """
 一个时钟：内核的 clock 就是游戏时间
 ===================================
-- 两步时间流逝（clamp_time_elapse + time_elapse）：时钟夹紧到下一个 0 点，
+- 两步时间流逝（clamp_time_elapse + time_elapse）：时钟单步最多推进 5 分钟并夹紧到下一个 0 点，
   time_elapse 在 clock 已更新后将全部在编存活角色从 ticked 连续演化到此刻，
   以 CommitDelta.cause == "time_elapse" 提交；跨进新一天时先结算到 0 点，
   NewDay 在 0 点、任何人选行动之前只跑一次。
@@ -135,21 +135,27 @@ class OneClockTest(FastTestCase):
             )
 
     def test_time_elapse_clamps_at_midnight_and_runs_new_day(self) -> None:
-        """23:50 起：第一步夹紧到 0 点并在 time_elapse 里结算 [23:50, 00:00]，第二步跑 NewDay，第三步直达行动结束"""
+        """23:50 起：按 5 分钟步进并在 0 点停靠，先结算至 0 点再跑 NewDay，随后按 5 分钟继续推进"""
         day = game_time.day(game_time.minutes(datetime.datetime(2019, 3, 1)))
         midnight = (day + 1) * game_time.MINUTES_PER_DAY
         self.start(midnight - 10)
-        self.run_steps(3)
+        self.run_steps(4)
         self.assertEqual(
             [entry for entry in self.trace if entry[0] == "NewDay"],
             [("NewDay", midnight, None)],
         )
         clocks = [clock for kind, clock, _ in self.trace if kind == "step"]
-        self.assertEqual(clocks, [midnight, midnight, midnight + 590])
+        self.assertEqual(
+            clocks, [midnight - 5, midnight, midnight, midnight + 5]
+        )
         intervals = sorted({(since, now) for _, since, now in self.settled})
         self.assertEqual(
             intervals,
-            [(midnight - 10, midnight), (midnight, midnight + 590)],
+            [
+                (midnight - 10, midnight - 5),
+                (midnight - 5, midnight),
+                (midnight, midnight + 5),
+            ],
         )
         self.assertEqual(
             sorted(cid for cid, since, _ in self.settled if since == midnight),
@@ -172,7 +178,7 @@ class OneClockTest(FastTestCase):
             [entry[1] for entry in self.trace if entry[0] == "NewDay"],
             [midnight],
         )
-        self.assertEqual(game_time.now(), game_time.at(midnight + 597))
+        self.assertEqual(game_time.now(), game_time.at(midnight + 5))
         self.assertEqual(game_time.now().month, 9)
         self.assertEqual(game_time.now().day, 1)
 
@@ -214,8 +220,8 @@ class ContinuousEvolutionContractTest(FastTestCase):
         causes: list[core.CommitCause] = []
 
         @spy.input_hook(core.clamp_time_elapse)
-        def clamp_chunk(start: int, end: int) -> tuple[int, int]:
-            return (start, min(end, start + chunk_minutes))
+        def clamp_chunk(start: int, end: int) -> core.Intercept[int]:
+            return core.Intercept(min(end, start + chunk_minutes))
 
         @spy.on_commit(global_keys=(time_hooks.TICKED,))
         def on_ticked(
@@ -395,6 +401,9 @@ class ContinuousEvolutionContractTest(FastTestCase):
             sex_class_handle, "settle_orphan_class", fake_orphan
         ):
             core.step()
+            self.assertEqual(core.state().clock, base + 5)
+            self.assertGreater(needs.of(0)["sanity"], 0)
+            core.step()
             self.assertEqual(core.state().clock, base + 10)
             self.assertEqual(needs.of(0)["sanity"], 0)
             core.step()
@@ -484,8 +493,15 @@ class ContinuousEvolutionContractTest(FastTestCase):
             mock.patch.object(handle_npc_ai, "early_end", return_value=False),
         ):
             core.step()
+            core.step()
             self.assertEqual(
-                calls, [(0, base, base + 10), (npc_id, base, base + 10)]
+                calls,
+                [
+                    (0, base, base + 5),
+                    (npc_id, base, base + 5),
+                    (0, base + 5, base + 10),
+                    (npc_id, base + 5, base + 10),
+                ],
             )
             calls.clear()
             core.step()

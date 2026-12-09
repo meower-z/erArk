@@ -68,9 +68,13 @@ class CommissionTickTest(FastTestCase):
         self.action = action
 
     def test_due_commission_finishes_at_exact_expiry(self) -> None:
-        """8 分钟后到期：第 1 步夹紧到 base + 8 并准时完成，玩家的睡觉行动没有结束、没有选择"""
+        """8 分钟后到期：第 1 步先在 +5 分钟止钟且未到期，第 2 步夹紧到 base + 8 准时完成，玩家睡觉不受影响"""
         end = game_time.at(self.base) + datetime.timedelta(minutes=8)
         kernel_data.written(commission.start, COMMISSION, [], end, [])
+        core.step()
+        self.assertEqual(core.state().clock, self.base + 5)
+        self.assertIn(COMMISSION, commission.ongoing())
+        self.assertNotIn(COMMISSION, commission.finished())
         core.step()
         self.assertEqual(core.state().clock, self.base + 8)
         self.assertNotIn(COMMISSION, commission.ongoing())
@@ -78,6 +82,8 @@ class CommissionTickTest(FastTestCase):
         self.assertEqual(core.state().characters["0"].action, self.action)
         core.step()
         expected_next = min(
-            self.base + 600, game_time.next_midnight(self.base + 8)
+            self.base + 8 + time_hooks.PERIODIC_STOP_MINUTES,
+            self.base + 600,
+            game_time.next_midnight(self.base + 8),
         )
         self.assertEqual(core.state().clock, expected_next)
