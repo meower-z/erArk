@@ -11,7 +11,7 @@ from types import ModuleType
 
 REQUIRE_RUST_ENV = "ERARK_REQUIRE_RUST"
 """ 强制要求加载 Rust 原生扩展的环境变量名 """
-EXPECTED_ABI_VERSION: tuple[int, int, int] = (0, 18, 0)
+EXPECTED_ABI_VERSION: tuple[int, int, int] = (0, 19, 0)
 """ 当前 Python 内核期望的 Rust 原生扩展 ABI 版本号 """
 _EXTENSION_MODULE = "Script.Kernel._erark_rust"
 """ 原生扩展模块的完整导入路径 """

@@ -76,6 +76,21 @@ impl NativeCallbackRegistry {
         self.commit_maintainers.insert(native_id.into(), callback);
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn unregister_input_hook(&mut self, native_id: &str) -> bool {
+        self.input_hooks.remove(native_id).is_some()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn unregister_output_hook(&mut self, native_id: &str) -> bool {
+        self.output_hooks.remove(native_id).is_some()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn unregister_commit_maintainer(&mut self, native_id: &str) -> bool {
+        self.commit_maintainers.remove(native_id).is_some()
+    }
+
     fn get_input_hook(&self, native_id: &str) -> Option<NativeInputFn> {
         self.input_hooks.get(native_id).cloned()
     }
@@ -233,6 +248,33 @@ impl KernelBindings {
         self.game_state_cls
             .bind(py)
             .call1((clock, characters, data, index))
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn new_state_change<'py>(
+        &self,
+        py: Python<'py>,
+        who: Option<&str>,
+        key: &str,
+        old: PyObject,
+        new: PyObject,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.state_change_cls.bind(py).call1((who, key, old, new))
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn new_change<'py>(
+        &self,
+        py: Python<'py>,
+        who: Option<&str>,
+        key: &str,
+        op: &str,
+        operand: PyObject,
+        reason: PyObject,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.change_cls
+            .bind(py)
+            .call1((who, key, op, operand, reason))
     }
 }
 
@@ -480,9 +522,12 @@ impl PyKernelEngine {
         let phase: &str = phase_obj.extract()?;
         if phase != "settle" {
             let prev_action = ctx.getattr("current_action")?;
+            let prev_window = ctx.getattr("current_time_window")?;
             let res = f();
-            let restore_res = ctx.setattr("current_action", &prev_action);
-            restore_res?;
+            let restore_action = ctx.setattr("current_action", &prev_action);
+            let restore_window = ctx.setattr("current_time_window", &prev_window);
+            restore_action?;
+            restore_window?;
             return res;
         }
         f()
@@ -1004,8 +1049,14 @@ impl PyKernelEngine {
         ctx.setattr("boundary", &new_state)?;
 
         let elapse_args = PyTuple::new(py, [start_clock.unbind(), clamped_end.unbind()])?;
-        let elapsed = self.resolve_internal(py, HOOK_TIME_ELAPSE, &elapse_args)?;
-        self.apply_effects_internal(py, &elapsed, "time_elapse")
+        ctx.setattr("current_time_window", &elapse_args)?;
+        let res = (|| -> PyResult<()> {
+            let elapsed = self.resolve_internal(py, HOOK_TIME_ELAPSE, &elapse_args)?;
+            self.apply_effects_internal(py, &elapsed, "time_elapse")
+        })();
+        let clear_res = ctx.setattr("current_time_window", py.None());
+        clear_res?;
+        res
     }
 }
 

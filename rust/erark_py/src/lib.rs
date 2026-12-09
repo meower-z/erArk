@@ -81,7 +81,7 @@ use crate::state_bridge::{
 };
 use crate::walking_movement_bridge::{PyWalkingRoutingTable, walking_movement_plugin_info};
 
-const ABI_VERSION: (u32, u32, u32) = (0, 18, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 19, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 static FRACTION_CLS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
