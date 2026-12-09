@@ -1,190 +1,232 @@
-name: Build Windows Game
+name: Build Portable Windows Release
 
 on:
   push:
-    branches: [ master ]
+    tags:
+      - "v*"
   pull_request:
-    branches: [ master ]
+    branches: [main, master]
+    paths:
+      - ".github/workflows/python-app.yml"
+      - "tools/package_release.py"
+      - "tools/verify_portable_bundle.py"
+      - "tools/build_rust.py"
+      - "tools/launcher/**"
+      - "requirements.txt"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish GitHub Release with packaged ZIP assets"
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: "Optional GitHub Release tag (defaults to package.json version)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
-  build-windows:
+  package-windows:
     runs-on: windows-latest
+    outputs:
+      game_version: ${{ steps.versions.outputs.game_version }}
+      image_version: ${{ steps.versions.outputs.image_version }}
+    env:
+      UV_PYTHON_PREFERENCE: only-managed
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
-        with:
-          fetch-depth: 0  # 确保获取完整的提交历史
+        uses: actions/checkout@v7
 
-      - name: Install Python
-        uses: actions/setup-python@v1
-        with:
-          python-version: 3.12
-
-      - name: Install requirements
-        run: |
-          python -m pip install --upgrade pip
-          pip install pyinstaller
-          pip install -r requirements.txt
-
-      - name: Run PyInstaller
-        run: |
-          $env:PYTHONPATH="${{ github.workspace }}"
-          pyinstaller -F game.py --icon=image/logo.png
-
-      - name: Build Game Config
-        run: |
-          $env:PYTHONIOENCODING="utf-8"
-          python buildconfig.py
-
-      - name: Build Game Cache
-        run: |
-          $env:PYTHONIOENCODING="utf-8"
-          python init_data.py
-
-      - name: Copy Game Files
-        run: |
-          Copy-Item data dist/ -Recurse
-          Copy-Item config.ini dist/
-          Copy-Item LICENSE dist/
-          Copy-Item README.md dist/
-          Copy-Item image dist/ -Recurse
-          Copy-Item update.log dist/
-          Copy-Item "todo list.txt" dist/
-          Copy-Item package.json dist/
-          Copy-Item example dist/ -Recurse
-          Copy-Item static dist/ -Recurse
-          Copy-Item mod dist/ -Recurse
-          Rename-Item dist erArk
-
-      - name: Pack Game Files (Full Version)
-        run: |
-          Compress-Archive -Path erArk\* -DestinationPath erArk.zip
-
-      - name: Pack Images Only
-        run: |
-          # 创建图片资源包目录
-          New-Item -ItemType Directory -Force erArk_Images
-          # 复制整个 image 文件夹
-          Copy-Item erArk/image erArk_Images/ -Recurse
-          # 打包图片资源
-          Compress-Archive -Path erArk_Images\* -DestinationPath erArk_Images.zip
-
-      - name: Pack Game Files (Lite Version)
-        run: |
-          # 创建轻量版目录
-          Copy-Item erArk erArk_Lite -Recurse
-          # 删除轻量版中的大图片文件夹（保留状态条和根目录图片）
-          Remove-Item erArk_Lite/image/场景 -Recurse -Force -ErrorAction SilentlyContinue
-          Remove-Item erArk_Lite/image/断面图 -Recurse -Force -ErrorAction SilentlyContinue
-          Remove-Item erArk_Lite/image/立绘 -Recurse -Force -ErrorAction SilentlyContinue
-          # 删除轻量版中的图片版本文件
-          Remove-Item erArk_Lite/image/package.json -Force -ErrorAction SilentlyContinue
-          # 先创建场景文件夹
-          New-Item -ItemType Directory -Force erArk_Lite/image/场景
-          # 保留场景的基础图片
-          Copy-Item erArk/image/场景/宿舍_白天.png erArk_Lite/image/场景/ -Force
-          # 打包轻量版
-          Compress-Archive -Path erArk_Lite\* -DestinationPath erArk_Lite.zip
-
-      - name: Get the last merged commit SHA from the master branch
-        run: |
-          $LAST_MERGED_SHA = git rev-parse origin/master
-          echo "Last merged commit SHA: $LAST_MERGED_SHA"
-          echo "LAST_MERGED_SHA=$LAST_MERGED_SHA" >> $env:GITHUB_ENV
-          $SECOND_LAST_MERGED_SHA = git rev-list --merges -n 2 origin/master | Select-Object -Last 1
-          echo "Second last merged commit SHA: $SECOND_LAST_MERGED_SHA"
-          echo "SECOND_LAST_MERGED_SHA=$SECOND_LAST_MERGED_SHA" >> $env:GITHUB_ENV
+      - name: Configure runner build paths
         shell: pwsh
-
-      - name: Get current PR commit SHA
-        id: commits
         run: |
-          $CURRENT_SHA = "${{ github.sha }}"
-          echo "Current PR commit SHA: $CURRENT_SHA"
-          echo "CURRENT_SHA=$CURRENT_SHA" >> $env:GITHUB_ENV
-        shell: pwsh
+          $ErrorActionPreference = "Stop"
+          $cargoTarget = Join-Path "${{ github.workspace }}" "target"
+          $uvPythonDir = Join-Path "${{ runner.temp }}" "erark-uv-python"
+          "CARGO_TARGET_DIR=$cargoTarget" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "UV_PYTHON_INSTALL_DIR=$uvPythonDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Output commits for verification
-        id: get_commit_logs
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install portable CPython 3.12 and game dependencies
+        shell: pwsh
         run: |
-          echo "Commits between $env:LAST_MERGED_SHA and $env:CURRENT_SHA"
-          $COMMIT_LOGS = $(git log --oneline $env:LAST_MERGED_SHA..$env:CURRENT_SHA)
-          echo "COMMIT_LOGS : $COMMIT_LOGS"
-          echo "COMMIT_LOGS=$COMMIT_LOGS" >> $env:GITHUB_ENV
+          $ErrorActionPreference = "Stop"
+          uv python install 3.12
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pyExe = (uv python find --no-project 3.12)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pyExe = ($pyExe | Select-Object -First 1).Trim()
+          if (-not (Test-Path -LiteralPath $pyExe)) {
+            throw "Managed portable Python executable not found: $pyExe"
+          }
+          $pyRoot = Split-Path -Parent $pyExe
+          $extManaged = Join-Path $pyRoot "Lib\EXTERNALLY-MANAGED"
+          if (Test-Path -LiteralPath $extManaged) {
+            Remove-Item -LiteralPath $extManaged -Force
+          }
+          uv pip install --python $pyExe --system --break-system-packages -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PORTABLE_PYTHON=$pyExe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PORTABLE_PYTHON_ROOT=$pyRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Read release versions
+        id: versions
         shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $gameVer = (Get-Content -Raw -Encoding utf8 package.json | ConvertFrom-Json).version
+          $imgVer = (Get-Content -Raw -Encoding utf8 image/package.json | ConvertFrom-Json).version
+          if (-not $gameVer -or -not $imgVer) {
+            throw "Failed to read versions from package.json or image/package.json"
+          }
+          "game_version=$gameVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "image_version=$imgVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-      - uses: actions/upload-artifact@master
-        with:
-          name: Windows
-          path: erArk.zip
+      - name: Generate Windows launcher icon
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $icoPath = Join-Path "${{ runner.temp }}" "erArk.ico"
+          & $env:PORTABLE_PYTHON tools/package_release.py --make-icon $icoPath
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Read Version
-        id: version
-        uses: ashley-taylor/read-json-property-action@v1.0
-        with:
-          path: package.json
-          property: version
-
-      - name: Read Image Version
-        id: image_version
-        uses: ashley-taylor/read-json-property-action@v1.0
-        with:
-          path: image/package.json
-          property: version
-
-      - name: Create Release
-        id: create_release
-        uses: actions/create-release@0cb9c9b65d5d1901c1f53e5e66eaf4afd303e70e  # v1
+      - name: Test Rust workspace and build launcher + PyO3 extension
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{steps.version.outputs.value}}
-          release_name: ${{steps.version.outputs.value}}
-          body: |
-            游戏本体（完整版） - erArk_版本号.zip
-            游戏本体（轻量版，不含角色立绘与场景图的图片资源） - erArk_Lite_版本号.zip
-            图片资源包（角色立绘、场景图等，路径为游戏根目录下的image文件夹） - erArk_Images_版本号.zip
+          ERARK_LAUNCHER_ICON_ICO: ${{ runner.temp }}\erArk.ico
+          ERARK_LAUNCHER_REQUIRE_ICON: "1"
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:PYO3_PYTHON = $env:PORTABLE_PYTHON
+          cargo test --workspace --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked -p erark_launcher
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:PORTABLE_PYTHON tools/build_rust.py --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-            —————— 轻量版+图片资源包 = 完整版 ——————
-            —————— 一般玩家下载完整版即可 ——————
-            —————— 以下为口上作者/魔改开发用 ——————
-            
-            源代码 - Source code
-          
-            ${{ env.COMMIT_LOGS }}
-          draft: false
-          prerelease: false
-
-      - name: Upload Release Asset
-        id: upload-release-asset
-        uses: actions/upload-release-asset@e8f9f06c4b078e705bd2ea027f0926603fc9b4d5  # v1
+      - name: Pre-build game config and data caches
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ${{ github.workspace }}/erArk.zip
-          asset_name: erArk_${{steps.version.outputs.value}}.zip
-          asset_content_type: application/zip
+          PYTHONIOENCODING: "utf-8"
+          ERARK_REQUIRE_RUST: "1"
+        run: |
+          $ErrorActionPreference = "Stop"
+          & $env:PORTABLE_PYTHON buildconfig.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:PORTABLE_PYTHON init_data.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload Lite Version Asset
-        id: upload-lite-asset
-        uses: actions/upload-release-asset@e8f9f06c4b078e705bd2ea027f0926603fc9b4d5  # v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ${{ github.workspace }}/erArk_Lite.zip
-          asset_name: erArk_Lite_${{steps.version.outputs.value}}.zip
-          asset_content_type: application/zip
+      - name: Assemble and verify Full / Lite / Images release bundles
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $distDir = Join-Path "${{ runner.temp }}" "release-dist"
+          $stageDir = Join-Path "${{ runner.temp }}" "release-stage"
+          $launcherBin = Join-Path $env:CARGO_TARGET_DIR "release\erArk.exe"
+          & $env:PORTABLE_PYTHON tools/package_release.py `
+            --runtime-dir $env:PORTABLE_PYTHON_ROOT `
+            --launcher-bin $launcherBin `
+            --output-dir $distDir `
+            --stage-dir $stageDir `
+            --verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload Images Asset
-        id: upload-images-asset
-        uses: actions/upload-release-asset@e8f9f06c4b078e705bd2ea027f0926603fc9b4d5  # v1
+      - name: Extract Full ZIP outside workspace and verify end-to-end
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GAME_VERSION: ${{ steps.versions.outputs.game_version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zipPath = Join-Path "${{ runner.temp }}" "release-dist\erArk_$($env:GAME_VERSION).zip"
+          $extractDir = Join-Path "${{ runner.temp }}" "extracted-full"
+          if (Test-Path -LiteralPath $extractDir) {
+            Remove-Item -LiteralPath $extractDir -Recurse -Force
+          }
+          & $env:PORTABLE_PYTHON -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" $zipPath $extractDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:PORTABLE_PYTHON tools/verify_portable_bundle.py $extractDir --test-native-plugin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload packaged release ZIP artifacts
+        uses: actions/upload-artifact@v7
         with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ${{ github.workspace }}/erArk_Images.zip
-          asset_name: erArk_Images_${{steps.image_version.outputs.value}}.zip
-          asset_content_type: application/zip
-  
+          name: erark-windows-release
+          path: |
+            ${{ runner.temp }}/release-dist/erArk_${{ steps.versions.outputs.game_version }}.zip
+            ${{ runner.temp }}/release-dist/erArk_Lite_${{ steps.versions.outputs.game_version }}.zip
+            ${{ runner.temp }}/release-dist/erArk_Images_${{ steps.versions.outputs.image_version }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    needs: [package-windows]
+    if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download packaged release ZIP artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: erark-windows-release
+          path: release-dist
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          GAME_VERSION: ${{ needs.package-windows.outputs.game_version }}
+          IMAGE_VERSION: ${{ needs.package-windows.outputs.image_version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$GAME_VERSION"
+          fi
+
+          cat > release_notes.md <<EOF
+          解压后直接双击目录中的 \`erArk.exe\` 即可开始游戏（已内置便携 Python 3.12 运行时与预编译 Rust 加速模块，支持直接放入外部 Python / Rust 插件）。
+
+          游戏本体（完整版） - erArk_${GAME_VERSION}.zip
+          游戏本体（轻量版，不含角色立绘与场景图的图片资源） - erArk_Lite_${GAME_VERSION}.zip
+          图片资源包（角色立绘、场景图等，路径为游戏根目录下的 image 文件夹） - erArk_Images_${IMAGE_VERSION}.zip
+
+          —————— 轻量版+图片资源包 = 完整版 ——————
+          —————— 一般玩家下载完整版即可 ——————
+          —————— 以下为口上作者/魔改开发用 ——————
+
+          源代码 - Source code
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file release_notes.md
+            gh release upload "$TAG" --clobber release-dist/*.zip
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file release_notes.md release-dist/*.zip
+          fi
