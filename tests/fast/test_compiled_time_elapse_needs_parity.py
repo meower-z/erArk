@@ -324,7 +324,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         self.assertGreater(needs.of(2, after)["tired"], 10)
 
     def test_active_semen_absorb_indexed_and_falls_back_cleanly(self) -> None:
-        """部位 8 存在大于 0 精液量时命中 active_semen_absorb 桶并完整执行吸收与饥饿抵扣。"""
+        """部位 8 存在大于 0 精液量时命中 active_semen 桶并完整执行吸收与饥饿抵扣。"""
         base = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
         self._setup_world_state(base, npc_ids=(1, 2), duration=20)
         with working.based_on(core.state()) as buf:
@@ -335,7 +335,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         from plugins import character_predicate_index as cpi
 
         self.assertEqual(
-            cpi.members(core.state(), time_hooks.PRED_SEMEN_ABSORB), ("2",)
+            cpi.members(core.state(), time_hooks.PRED_ACTIVE_SEMEN), ("2",)
         )
         from Script.Design import handle_npc_ai
 
@@ -345,6 +345,60 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         self.assertLess(dirty.body_semen_amount(2, 8, after), 20)
         self.assertGreater(needs.of(1, after)["tired"], 10)
         self.assertGreater(needs.of(2, after)["tired"], 10)
+
+    def test_semen_flow_into_part_15_triggers_same_tick_absorb_parity(
+        self,
+    ) -> None:
+        """精液从部位 2 流入空部位 15 时命中 active_semen，同拍执行流动与吸收并与基准一致。"""
+        base = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
+        self._setup_world_state(base, npc_ids=(1, 2), duration=20)
+        kernel_data.set_needs(2, hunger=100)
+        with working.based_on(core.state()) as buf:
+            with dirty.editing(2) as d:
+                d.body_semen[2] = ["口", 10, 1, 10]
+                d.semen_flow = [
+                    {
+                        "source": {"id": 2, "type": 0},
+                        "targets": [
+                            {"id": 15, "type": 0, "remaining_volume": 10}
+                        ],
+                    }
+                ]
+            core.reset_state(core.preview(core.state(), buf.effects()))
+
+        snapshot = core.state()
+        end = base + 5
+        from plugins import character_predicate_index as cpi
+
+        self.assertEqual(
+            cpi.members(snapshot, time_hooks.PRED_ACTIVE_SEMEN), ("2",)
+        )
+        with (
+            working.based_on(replace(snapshot, clock=end)),
+            mock.patch("random.randint", return_value=100),
+        ):
+            realtime_settle.character_aotu_change_value(
+                2, game_time.at(end), game_time.at(base)
+            )
+            expected_npc2 = dict(needs.of(2))
+            expected_absorbed = dirty.view(2).absorbed_total_semen
+            expected_part15 = dirty.body_semen_amount(2, 15)
+
+        from Script.Design import handle_npc_ai
+
+        with (
+            mock.patch.object(handle_npc_ai, "early_end", return_value=False),
+            mock.patch("random.randint", return_value=100),
+        ):
+            core.step()
+        after = core.state()
+        self.assertEqual(dict(needs.of(2, after)), expected_npc2)
+        self.assertEqual(
+            dirty.view(2, after).absorbed_total_semen, expected_absorbed
+        )
+        self.assertEqual(dirty.body_semen_amount(2, 15, after), expected_part15)
+        self.assertGreater(dirty.view(2, after).absorbed_total_semen, 0)
+        self.assertLess(dirty.body_semen_amount(2, 15, after), 10)
 
     def test_may_need_early_end_cross_midnight_shower_window(self) -> None:
         """20:00~23:59 开始的工作/娱乐行为跨过午夜后，may_need_early_end 与静态索引仍返回 True。"""

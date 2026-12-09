@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import cast
 
 from Script.Kernel import core
 from Script.Modules.plugins import load_manifest
@@ -58,8 +59,8 @@ class CharacterPredicateIndexTest(FastTestCase):
             ) as h_flag,
             cpi.register(
                 "test.cpi.above_threshold",
-                predicate=lambda _w, ch, g: int(ch.data.get("score", 0))
-                >= int(g.data.get("threshold", 10)),
+                predicate=lambda _w, ch, g: cast(int, ch.data.get("score", 0))
+                >= cast(int, g.data.get("threshold", 10)),
                 char_keys=("score",),
                 global_keys=("threshold",),
                 order_key=int,
@@ -93,6 +94,7 @@ class CharacterPredicateIndexTest(FastTestCase):
 
             encoded = kernel_state.encode(st)
             self.assertNotIn(cpi.INDEX_KEY, encoded["data"])
+            self.assertNotIn(cpi.BUILT_KEY, encoded["data"])
 
             st2 = core.preview(
                 st, (core.StateChange("10", "flag", False, True),)
@@ -188,3 +190,92 @@ class CharacterPredicateIndexTest(FastTestCase):
         finally:
             for h in handles:
                 h.unregister()
+
+    def test_late_registration_and_reregistration_generation_isolation(
+        self,
+    ) -> None:
+        """
+        验证后登记谓词不误判为空桶且首笔提交补全存量成员，
+        以及注销隐藏非空视图、同名重登不复读旧代次残留桶。
+        """
+        core.load((cpi,))
+        core.reset_state(
+            _make_state(
+                {
+                    "1": {"flag": True, "score": 1},
+                    "2": {"flag": False, "score": 20},
+                }
+            )
+        )
+        base_st = core.state()
+        self.assertTrue(cpi.is_indexed(base_st))
+
+        with cpi.register(
+            "test.cpi.late",
+            predicate=lambda _w, ch, _g: bool(ch.data.get("flag")),
+            char_keys=("flag",),
+            order_key=int,
+            owner=cpi.__name__,
+        ) as h_first:
+            self.assertFalse(cpi.is_indexed(base_st, "test.cpi.late"))
+            self.assertIsNone(cpi.members(base_st, "test.cpi.late"))
+            self.assertEqual(
+                cpi.active_members(base_st, "test.cpi.late"), ("1",)
+            )
+            st_after = core.preview(
+                base_st, (core.StateChange("2", "flag", False, True),)
+            )
+            self.assertTrue(cpi.is_indexed(st_after, "test.cpi.late"))
+            self.assertEqual(cpi.members(st_after, "test.cpi.late"), ("1", "2"))
+            non_empty = cpi.non_empty_buckets(st_after)
+            assert non_empty is not None
+            self.assertEqual(non_empty.get("test.cpi.late"), ("1", "2"))
+
+        self.assertFalse(h_first.active)
+        non_empty_after_unreg = cpi.non_empty_buckets(st_after)
+        assert non_empty_after_unreg is not None
+        self.assertNotIn("test.cpi.late", non_empty_after_unreg)
+
+        with cpi.register(
+            "test.cpi.late",
+            predicate=lambda _w, ch, _g: cast(int, ch.data.get("score", 0))
+            >= 10,
+            char_keys=("score",),
+            order_key=int,
+            owner=cpi.__name__,
+        ):
+            self.assertFalse(cpi.is_indexed(st_after, "test.cpi.late"))
+            self.assertIsNone(cpi.members(st_after, "test.cpi.late"))
+            self.assertEqual(
+                cpi.active_members(st_after, "test.cpi.late"), ("2",)
+            )
+            st_rebuilt = core.preview(
+                st_after, (core.StateChange("1", "score", 1, 2),)
+            )
+            self.assertTrue(cpi.is_indexed(st_rebuilt, "test.cpi.late"))
+            self.assertEqual(cpi.members(st_rebuilt, "test.cpi.late"), ("2",))
+
+    def test_bare_string_keys_rejected_with_type_error(self) -> None:
+        """char_keys / global_keys / exclude_ids 传入裸字符串或字节串时必须抛 TypeError。"""
+        core.load((cpi,))
+        with self.assertRaises(TypeError):
+            cpi.register(
+                "test.cpi.bad_ck",
+                predicate=lambda _w, _ch, _g: False,
+                char_keys="body.dirty",
+                owner=cpi.__name__,
+            )
+        with self.assertRaises(TypeError):
+            cpi.register(
+                "test.cpi.bad_gk",
+                predicate=lambda _w, _ch, _g: False,
+                global_keys="world.key",
+                owner=cpi.__name__,
+            )
+        with self.assertRaises(TypeError):
+            cpi.register(
+                "test.cpi.bad_excl",
+                predicate=lambda _w, _ch, _g: False,
+                exclude_ids="0",
+                owner=cpi.__name__,
+            )

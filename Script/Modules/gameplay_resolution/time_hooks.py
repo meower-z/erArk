@@ -271,10 +271,8 @@ PRED_SLOW_NEEDS_BEH = "time_hooks.slow_needs_beh"
 """ 稀疏谓词：处于休息/睡眠等需走 Python 慢路径行为的干员 """
 PRED_SLOW_NEEDS_DRUNK = "time_hooks.slow_needs_drunk"
 """ 稀疏谓词：处于醉酒或体力/气力上限异常需走 Python 慢路径的干员 """
-PRED_SEMEN_ABSORB = "time_hooks.active_semen_absorb"
-""" 稀疏谓词：口腔（8）或肠道（15）存在大于 0 待吸收精液的干员 """
-PRED_SEMEN_FLOW = "time_hooks.active_semen_flow"
-""" 稀疏谓词：存在待结算精液流动列表的干员 """
+PRED_ACTIVE_SEMEN = "time_hooks.active_semen"
+""" 稀疏谓词：存在待结算精液流动，或口腔（8）/肠道（15）存在大于 0 待吸收精液的干员 """
 PRED_CONSCIOUS = "time_hooks.conscious_candidate"
 """ 稀疏谓词：静态满足有意识连续结算候选条件的干员 """
 PRED_PERSISTENT = "time_hooks.persistent_state"
@@ -284,9 +282,23 @@ PRED_EARLY_END = "time_hooks.early_end_candidate"
 PRED_ORPHAN_TARGET = "time_hooks.orphan_target"
 """ 稀疏谓词：当前交互对象不在角色身份表中的干员 """
 
-_FIRST_PART_SEX_KEYS = ("6", "7", "8", "9")
-_SHOWER_HOURS = frozenset((20, 21, 22, 23))
-_STUDENT_WORK_TYPE_ID = 152
+_TIME_HOOKS_PREDICATES: tuple[str, ...] = (
+    PRED_SLOW_NEEDS_BEH,
+    PRED_SLOW_NEEDS_DRUNK,
+    PRED_ACTIVE_SEMEN,
+    PRED_CONSCIOUS,
+    PRED_PERSISTENT,
+    PRED_EARLY_END,
+    PRED_ORPHAN_TARGET,
+)
+""" time_hooks 自身注册的全部稀疏谓词名，用于校验当前快照代次是否齐全 """
+
+_FIRST_PART_SEX_KEYS_FALLBACK = ("6", "7", "8", "9")
+""" UI-free 内核子进程无法导入 Script.Settle 时使用的破处部位键回退常量 """
+_SHOWER_HOURS_FALLBACK = frozenset((20, 21, 22, 23))
+""" UI-free 内核子进程无法导入 Script.Design 时使用的洗澡提前结束时段回退常量 """
+_STUDENT_WORK_TYPE_FALLBACK = 152
+""" UI-free 内核子进程无法导入 education_constant 时使用的学生工作类型回退常量 """
 _work_or_ent_cache: tuple[int, frozenset[str]] | None = None
 
 
@@ -314,12 +326,14 @@ def _pred_slow_needs_drunk(
     )
 
 
-def _pred_semen_absorb(
+def _pred_active_semen(
     _who: str, ch: core.Character, _game: core.GameState
 ) -> bool:
     ch_dirty = ch.data.get(dirty.KEY)
     if not isinstance(ch_dirty, Mapping):
         return False
+    if ch_dirty.get("semen_flow"):
+        return True
     bs = ch_dirty.get("body_semen")
     if not isinstance(bs, Mapping):
         return False
@@ -340,16 +354,10 @@ def _pred_semen_absorb(
     )
 
 
-def _pred_semen_flow(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    ch_dirty = ch.data.get(dirty.KEY)
-    return isinstance(ch_dirty, Mapping) and bool(ch_dirty.get("semen_flow"))
-
-
 def _pred_conscious(
     _who: str, ch: core.Character, _game: core.GameState
 ) -> bool:
+    """UI-free 静态预筛：已载入 realtime_settle 时复用其部位键定义，未载入时使用回退常量。"""
     ch_data = ch.data
     ch_flags = ch_data.get(flags.KEY)
     if isinstance(ch_flags, Mapping):
@@ -373,7 +381,11 @@ def _pred_conscious(
     if isinstance(ch_first, Mapping):
         fpsd = ch_first.get("first_part_sex_dict")
         if isinstance(fpsd, Mapping):
-            for part_k in _FIRST_PART_SEX_KEYS:
+            rs_mod = sys.modules.get("Script.Settle.realtime_settle")
+            part_keys = getattr(
+                rs_mod, "_FIRST_PART_SEX_KEYS", _FIRST_PART_SEX_KEYS_FALLBACK
+            )
+            for part_k in part_keys:
                 if fpsd.get(part_k) is not None:
                     return True
     ch_cloth = ch_data.get(wardrobe.KEY)
@@ -404,9 +416,19 @@ def _pred_persistent(
 def _pred_early_end(
     _who: str, ch: core.Character, _game: core.GameState
 ) -> bool:
+    """
+    UI-free 静态预筛：优先复用已载入的 education_constant 与 handle_npc_ai 定义，
+    仅在 UI-free 内核测试未载入上层模块时保守回退至本地常量与配置查询。
+    """
     global _work_or_ent_cache
     ch_data = ch.data
-    if ch_data.get(chara_life.work_type.key, 0) == _STUDENT_WORK_TYPE_ID:
+    ec_mod = sys.modules.get(
+        "Script.System.Education_System.education_constant"
+    )
+    student_work_type = getattr(
+        ec_mod, "STUDENT_WORK_TYPE", _STUDENT_WORK_TYPE_FALLBACK
+    )
+    if ch_data.get(chara_life.work_type.key, 0) == student_work_type:
         return True
     beh_map = ch_data.get(activity.BEHAVIOR)
     if not isinstance(beh_map, Mapping):
@@ -417,12 +439,23 @@ def _pred_early_end(
     ch_flags = ch_data.get(flags.KEY)
     if isinstance(ch_flags, Mapping) and ch_flags.get("shower"):
         return False
+    ai_mod = sys.modules.get("Script.Design.handle_npc_ai")
+    shower_hours = getattr(ai_mod, "_SHOWER_HOURS", _SHOWER_HOURS_FALLBACK)
     beh_start = beh_map.get("start_time")
     if (
         not isinstance(beh_start, int)
-        or ((beh_start // 60) % 24) not in _SHOWER_HOURS
+        or ((beh_start // 60) % 24) not in shower_hours
     ):
         return False
+    get_work_or_ent = (
+        getattr(ai_mod, "_get_work_or_ent_behaviors", None)
+        if ai_mod is not None
+        else None
+    )
+    if callable(get_work_or_ent):
+        work_or_ent = cast(frozenset[str], get_work_or_ent())
+        if work_or_ent:
+            return beh_id in work_or_ent
     gc_mod = sys.modules.get("Script.Config.game_config")
     cfg_beh = (
         getattr(gc_mod, "config_behavior", None) if gc_mod is not None else None
@@ -469,15 +502,8 @@ character_predicate_index.register_group(
             order_key=int,
         ),
         character_predicate_index.PredicateSpec(
-            name=PRED_SEMEN_ABSORB,
-            predicate=_pred_semen_absorb,
-            char_keys=(dirty.KEY,),
-            exclude_ids=("0",),
-            order_key=int,
-        ),
-        character_predicate_index.PredicateSpec(
-            name=PRED_SEMEN_FLOW,
-            predicate=_pred_semen_flow,
+            name=PRED_ACTIVE_SEMEN,
+            predicate=_pred_active_semen,
             char_keys=(dirty.KEY,),
             exclude_ids=("0",),
             order_key=int,
@@ -717,7 +743,10 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     )
 
     window = core.current_time_window()
-    indexed = character_predicate_index.is_indexed(game)
+    indexed = all(
+        character_predicate_index.is_indexed(game, name)
+        for name in _TIME_HOOKS_PREDICATES
+    )
     use_sparse_fast = (
         not patched_settle
         and indexed
@@ -742,19 +771,19 @@ def evolve_time(effects: core.Effects) -> core.Effects:
         )
         slow_set.update(slow_beh)
         slow_set.update(slow_drunk)
-        absorb_keys = (
-            character_predicate_index.members(game, PRED_SEMEN_ABSORB) or ()
+        active_semen_keys = (
+            character_predicate_index.members(game, PRED_ACTIVE_SEMEN) or ()
         )
-        if absorb_keys:
-            for key in absorb_keys:
+        if active_semen_keys:
+            for key in active_semen_keys:
                 if key in slow_set or key not in identity_table:
                     continue
                 ch = characters.get(key)
                 if ch is None:
                     continue
-                ch_data = cast(Mapping[str, Any], ch.data)
-                if ch_data.get(activity.DEAD, False):
+                if activity.dead(int(key)):
                     continue
+                ch_data = cast(Mapping[str, Any], ch.data)
                 if _true_add_time_for_char(ch_data, since, clock) > 0:
                     use_sparse_fast = False
                     break
@@ -823,7 +852,6 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     orphan_keys = (
         character_predicate_index.members(game, PRED_ORPHAN_TARGET) or ()
     )
-    flow_keys = character_predicate_index.members(game, PRED_SEMEN_FLOW) or ()
     conscious_keys = (
         character_predicate_index.members(game, PRED_CONSCIOUS) or ()
     )
@@ -834,21 +862,23 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     early_set: set[str] = set(early_keys)
 
     if "0" in characters and "0" in identity_table:
-        ch0_data = cast(Mapping[str, Any], characters["0"].data)
-        if not ch0_data.get(activity.DEAD, False):
+        if not activity.dead(0):
             aotu_fn(0, now_dt, since_dt)
-            if patched_persistent or "0" in pers_set:
+            ch0_h_state = cast(
+                Mapping[str, Any] | None, working.get("0", h_state.KEY)
+            )
+            if patched_persistent or realtime_settle.may_need_persistent_state(
+                ch0_h_state
+            ):
                 pers_fn(0)
 
     for key in orphan_keys:
         if key in slow_set or key not in identity_table:
             continue
-        ch = characters.get(key)
-        if ch is None:
+        if key not in characters:
             continue
-        ch_data = cast(Mapping[str, Any], ch.data)
-        if not ch_data.get(activity.DEAD, False):
-            cid = int(key)
+        cid = int(key)
+        if not activity.dead(cid):
             activity.set_target(cid, cid)
 
     npc_work = (
@@ -863,77 +893,69 @@ def evolve_time(effects: core.Effects) -> core.Effects:
             ch = characters.get(key)
             if ch is None:
                 continue
-            ch_data = cast(Mapping[str, Any], ch.data)
-            if ch_data.get(activity.DEAD, False):
-                continue
             cid = int(key)
+            if activity.dead(cid):
+                continue
+            ch_data = cast(Mapping[str, Any], ch.data)
             if key in slow_set:
                 aotu_fn(cid, now_dt, since_dt)
-            if patched_persistent or key in pers_set:
+            ch_h_state = cast(
+                Mapping[str, Any] | None, working.get(key, h_state.KEY)
+            )
+            if patched_persistent or realtime_settle.may_need_persistent_state(
+                ch_h_state
+            ):
                 pers_fn(cid)
-            if patched_early_end or key in early_set:
-                act = ch.action
-                if (
-                    act.status is core.ActionStatus.IN_PROGRESS
-                    and act.end_time > clock
-                ):
-                    if patched_early_end:
-                        if early_fn(cid):
-                            stops.append(core.Interrupt(key))
-                    else:
-                        beh_map = cast(
-                            Mapping[str, Any] | None,
-                            (
-                                working.get(key, activity.BEHAVIOR)
-                                if key in slow_set
-                                else ch_data.get(activity.BEHAVIOR)
-                            ),
-                        )
-                        beh_start = (
-                            beh_map.get("start_time")
-                            if beh_map is not None
-                            else None
-                        )
-                        beh_id = (
-                            beh_map.get("behavior_id", "share_blankly")
-                            if beh_map is not None
-                            else "share_blankly"
-                        )
-                        ch_flags = cast(
-                            Mapping[str, Any] | None,
-                            (
-                                working.get(key, flags.KEY)
-                                if key in slow_set
-                                else ch_data.get(flags.KEY)
-                            ),
-                        )
-                        if handle_npc_ai.may_need_early_end(
-                            ch_data, beh_id, beh_start, ch_flags, clock
-                        ) and early_fn(cid):
-                            stops.append(core.Interrupt(key))
+            act = ch.action
+            if (
+                act.status is core.ActionStatus.IN_PROGRESS
+                and act.end_time > clock
+            ):
+                if patched_early_end:
+                    if early_fn(cid):
+                        stops.append(core.Interrupt(key))
+                else:
+                    beh_map = cast(
+                        Mapping[str, Any] | None,
+                        working.get(key, activity.BEHAVIOR),
+                    )
+                    beh_start = (
+                        beh_map.get("start_time")
+                        if beh_map is not None
+                        else None
+                    )
+                    beh_id = (
+                        beh_map.get("behavior_id", "share_blankly")
+                        if beh_map is not None
+                        else "share_blankly"
+                    )
+                    ch_flags = cast(
+                        Mapping[str, Any] | None,
+                        working.get(key, flags.KEY),
+                    )
+                    if handle_npc_ai.may_need_early_end(
+                        ch_data, beh_id, beh_start, ch_flags, clock
+                    ) and early_fn(cid):
+                        stops.append(core.Interrupt(key))
 
     field_commission_function.update_field_commission()
     _wake_the_woken()
 
-    post_needs = working.pending_values(needs.KEY)
-    post_beh = working.pending_values(activity.BEHAVIOR)
-    post_dead = working.pending_values(activity.DEAD)
-    post_flags = working.pending_values(flags.KEY)
-    post_preg = working.pending_values(pregnancy.KEY)
-    post_talent = working.pending_values(abilities.TALENT)
-    post_h_state = working.pending_values(h_state.KEY)
-
     mutated_fast: set[str] = set()
-    for pending_map in (
-        post_needs,
-        post_beh,
-        post_dead,
-        post_flags,
-        post_preg,
-        post_talent,
-        post_h_state,
+    for watched_key in (
+        needs.KEY,
+        activity.BEHAVIOR,
+        activity.DEAD,
+        activity.POSITION,
+        flags.KEY,
+        pregnancy.KEY,
+        abilities.TALENT,
+        h_state.KEY,
+        dirty.KEY,
+        wardrobe.KEY,
+        first_record.KEY,
     ):
-        for k in pending_map:
+        for k in working.pending_values(watched_key):
             if (
                 k is not None
                 and k != "0"
@@ -951,62 +973,49 @@ def evolve_time(effects: core.Effects) -> core.Effects:
         for key in sorted(characters, key=int):
             if key == "0" or key in slow_set or key not in identity_table:
                 continue
-            if activity.dead(int(key)):
-                continue
             cid = int(key)
+            if activity.dead(cid):
+                continue
             aotu_fn(cid, now_dt, since_dt)
-            if key in mutated_fast:
-                if key not in pers_set:
-                    ch_h = cast(
-                        Mapping[str, Any] | None, working.get(key, h_state.KEY)
+            if not patched_persistent:
+                ch_h = cast(
+                    Mapping[str, Any] | None, working.get(key, h_state.KEY)
+                )
+                if realtime_settle.may_need_persistent_state(ch_h):
+                    pers_fn(cid)
+            if not patched_early_end and key not in stopped_keys:
+                act = characters[key].action
+                if (
+                    act.status is core.ActionStatus.IN_PROGRESS
+                    and act.end_time > clock
+                ):
+                    beh_map = cast(
+                        Mapping[str, Any] | None,
+                        working.get(key, activity.BEHAVIOR),
                     )
-                    if realtime_settle.may_need_persistent_state(ch_h):
-                        pers_fn(cid)
-                if key not in early_set and key not in stopped_keys:
-                    act = characters[key].action
-                    if (
-                        act.status is core.ActionStatus.IN_PROGRESS
-                        and act.end_time > clock
-                    ):
-                        beh_map = cast(
-                            Mapping[str, Any] | None,
-                            working.get(key, activity.BEHAVIOR),
-                        )
-                        beh_start = (
-                            beh_map.get("start_time")
-                            if beh_map is not None
-                            else None
-                        )
-                        beh_id = (
-                            beh_map.get("behavior_id", "share_blankly")
-                            if beh_map is not None
-                            else "share_blankly"
-                        )
-                        ch_flags = cast(
-                            Mapping[str, Any] | None,
-                            working.get(key, flags.KEY),
-                        )
-                        if handle_npc_ai.may_need_early_end(
-                            cast(Mapping[str, Any], characters[key].data),
-                            beh_id,
-                            beh_start,
-                            ch_flags,
-                            clock,
-                        ) and early_fn(cid):
-                            stops.append(core.Interrupt(key))
+                    beh_start = (
+                        beh_map.get("start_time")
+                        if beh_map is not None
+                        else None
+                    )
+                    beh_id = (
+                        beh_map.get("behavior_id", "share_blankly")
+                        if beh_map is not None
+                        else "share_blankly"
+                    )
+                    ch_flags = cast(
+                        Mapping[str, Any] | None,
+                        working.get(key, flags.KEY),
+                    )
+                    if handle_npc_ai.may_need_early_end(
+                        cast(Mapping[str, Any], characters[key].data),
+                        beh_id,
+                        beh_start,
+                        ch_flags,
+                        clock,
+                    ) and early_fn(cid):
+                        stops.append(core.Interrupt(key))
     else:
-        for key in flow_keys:
-            if key in slow_set or key not in identity_table:
-                continue
-            ch = characters.get(key)
-            if ch is None:
-                continue
-            ch_data = cast(Mapping[str, Any], ch.data)
-            if ch_data.get(activity.DEAD, False):
-                continue
-            true_add_time = _true_add_time_for_char(ch_data, since, clock)
-            if true_add_time > 0:
-                realtime_settle.settle_semen_flow(int(key), true_add_time)
         conscious_iter = (
             conscious_keys
             if by_room is not None

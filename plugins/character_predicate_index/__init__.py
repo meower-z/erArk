@@ -23,6 +23,9 @@ from Script.Kernel import core, state as kernel_state
 INDEX_KEY = "character_predicate_index.buckets"
 """ 存放在 GameState.index 中的非持久化稀疏谓词桶映射键 """
 
+BUILT_KEY = "character_predicate_index.built"
+""" 存放在 GameState.index 中的已建桶谓词注册代次映射键（非持久化） """
+
 type PredicateFn = Callable[[str, core.Character, core.GameState], bool]
 """ 角色谓词函数签名：(角色键, Character 快照, GameState 快照) -> 是否激活 """
 
@@ -51,11 +54,27 @@ class _Entry:
     exclude_ids: frozenset[str]
     owner: str
     order_key: OrderKeyFn | None
+    generation: int
     active: bool = True
 
 
 _entries: dict[str, _Entry] = {}
 """ 已登记的活跃谓词条目表，按唯一谓词名索引 """
+
+_next_generation: int = 0
+""" 递增注册代次计数器，用于区分同名注销后的重新注册 """
+
+
+def _alloc_generation() -> int:
+    global _next_generation
+    _next_generation += 1
+    return _next_generation
+
+
+def _is_map(raw: Any) -> bool:
+    return raw is not None and (
+        kernel_state.is_persistent_map(raw) or isinstance(raw, Mapping)
+    )
 
 
 def _caller_module(depth: int = 2) -> str:
@@ -93,6 +112,10 @@ def _evaluate_full(entry: _Entry, game: core.GameState) -> tuple[str, ...]:
 
 
 def _normalize_keys(keys: Iterable[str], label: str) -> tuple[str, ...]:
+    if isinstance(keys, (str, bytes)):
+        raise TypeError(
+            f"{label} must be an iterable of str, not {type(keys).__name__}"
+        )
     out: list[str] = []
     seen: set[str] = set()
     for raw in keys:
@@ -196,10 +219,23 @@ def _make_group_maintainer(
         delta: core.CommitDelta,
     ) -> core.GameState:
         raw = after.index.get(INDEX_KEY)
-        if not kernel_state.is_persistent_map(raw):
+        built = after.index.get(BUILT_KEY)
+        if not kernel_state.is_persistent_map(
+            raw
+        ) or not kernel_state.is_persistent_map(built):
             if any(e.active for e in entries):
                 return rebuild_all(after, loaded_only=True)
             return after
+        raw_map = cast(Mapping[str, Any], raw)
+        built_map = cast(Mapping[str, Any], built)
+        unbuilt: list[_Entry] = []
+        stale_inactive: list[_Entry] = []
+        for entry in entries:
+            if not entry.active:
+                if built_map.get(entry.name) == entry.generation:
+                    stale_inactive.append(entry)
+            elif built_map.get(entry.name) != entry.generation:
+                unbuilt.append(entry)
         if delta.roster_touched:
             candidates: Iterable[_Entry] = entries
         else:
@@ -214,17 +250,38 @@ def _make_group_maintainer(
                 if hit is not None:
                     for e in hit:
                         seen[e.name] = e
-            if not seen:
-                return after
             candidates = seen.values()
         updates: dict[str, Any] = {}
+        built_updates: dict[str, Any] = {}
+        for entry in stale_inactive:
+            built_updates[entry.name] = core.DELETE
+            if entry.name in raw_map:
+                updates[entry.name] = core.DELETE
+        unbuilt_names: set[str] = set()
+        for entry in unbuilt:
+            unbuilt_names.add(entry.name)
+            built_updates[entry.name] = entry.generation
+            new_bucket = _evaluate_full(entry, after)
+            if new_bucket:
+                updates[entry.name] = new_bucket
+            elif entry.name in raw_map:
+                updates[entry.name] = core.DELETE
         for entry in candidates:
-            did_change, val = _compute_entry_update(entry, raw, after, delta)
+            if not entry.active or entry.name in unbuilt_names:
+                continue
+            did_change, val = _compute_entry_update(
+                entry, raw_map, after, delta
+            )
             if did_change:
                 updates[entry.name] = val
-        if not updates:
-            return after
-        return core.with_index_updates(after, INDEX_KEY, updates)
+        next_state = after
+        if updates:
+            next_state = core.with_index_updates(next_state, INDEX_KEY, updates)
+        if built_updates:
+            next_state = core.with_index_updates(
+                next_state, BUILT_KEY, built_updates
+            )
+        return next_state
 
     _maintain.__module__ = owner
     _maintain.__name__ = f"maintain_predicate_group_{label}"
@@ -319,6 +376,7 @@ def register(
         exclude_ids=excl,
         owner=owner_mod,
         order_key=order_key,
+        generation=_alloc_generation(),
     )
     _entries[name] = entry
     maintainer = _make_maintainer(entry)
@@ -369,6 +427,7 @@ def register_group(
                 exclude_ids=excl,
                 owner=owner_mod,
                 order_key=spec.order_key,
+                generation=_alloc_generation(),
             )
         )
     for entry in entries:
@@ -387,15 +446,16 @@ def rebuild_all(
     game: core.GameState, *, loaded_only: bool = False
 ) -> core.GameState:
     """
-    基于给定 GameState 确定性全量重建 GameState.index[INDEX_KEY] 中所有活跃谓词的非空桶。
+    基于给定 GameState 确定性全量重建 GameState.index 中所有活跃谓词的非空桶与代次记录。
     Keyword arguments:
     game -- 待重建索引的 GameState
     loaded_only -- 为真时仅重建归属模块已载入内核（或归属本插件）的谓词
     Return arguments:
-    GameState -- 写入新稀疏谓词桶映射的 GameState
+    GameState -- 写入新稀疏谓词桶映射与已建代次映射的 GameState
     """
     loaded = core.loaded_plugins() if loaded_only else None
-    batch = kernel_state.MapBatch()
+    buckets_batch = kernel_state.MapBatch()
+    built_batch = kernel_state.MapBatch()
     for entry in _entries.values():
         if not entry.active:
             continue
@@ -405,34 +465,44 @@ def rebuild_all(
             and entry.owner not in loaded
         ):
             continue
+        built_batch[entry.name] = entry.generation
         bucket = _evaluate_full(entry, game)
         if bucket:
-            batch[entry.name] = bucket
-    return core.with_index(game, INDEX_KEY, batch.finish())
+            buckets_batch[entry.name] = bucket
+    next_game = core.with_index(game, INDEX_KEY, buckets_batch.finish())
+    return core.with_index(next_game, BUILT_KEY, built_batch.finish())
 
 
-def is_indexed(game: core.GameState) -> bool:
-    """O(1) 判断给定 GameState 是否已建立稀疏谓词索引。"""
+def is_indexed(game: core.GameState, name: str | None = None) -> bool:
+    """O(1) 判断给定 GameState 是否已建立稀疏谓词索引；指定 name 时同时校验当前注册代次。"""
     raw = core.index_value(game, INDEX_KEY)
-    return raw is not None and (
-        kernel_state.is_persistent_map(raw) or isinstance(raw, Mapping)
-    )
+    built = core.index_value(game, BUILT_KEY)
+    if not _is_map(raw) or not _is_map(built):
+        return False
+    if name is None:
+        return True
+    entry = _entries.get(name)
+    if entry is None or not entry.active:
+        return False
+    return cast(Mapping[str, Any], built).get(name) == entry.generation
 
 
 def members(game: core.GameState, name: str) -> tuple[str, ...] | None:
     """
     O(1) 读取指定谓词在 GameState.index 中的已索引激活角色元组；
-    当索引尚未建立时返回 None，索引已建立但桶为空（已被 core.DELETE 移除）或谓词未激活时返回 ()。
+    当索引尚未按该谓词当前注册代次建立时返回 None，
+    已建立但桶为空（已被 core.DELETE 移除）或谓词未激活时返回 ()。
     """
     entry = _entries.get(name)
     if entry is None or not entry.active:
         return ()
     raw = core.index_value(game, INDEX_KEY)
-    if raw is None or not (
-        kernel_state.is_persistent_map(raw) or isinstance(raw, Mapping)
-    ):
+    built = core.index_value(game, BUILT_KEY)
+    if not _is_map(raw) or not _is_map(built):
         return None
-    bucket = raw.get(name)
+    if cast(Mapping[str, Any], built).get(name) != entry.generation:
+        return None
+    bucket = cast(Mapping[str, Any], raw).get(name)
     if type(bucket) is tuple:
         return cast(tuple[str, ...], bucket)
     return ()
@@ -440,7 +510,7 @@ def members(game: core.GameState, name: str) -> tuple[str, ...] | None:
 
 def active_members(game: core.GameState, name: str) -> tuple[str, ...]:
     """
-    读取指定谓词的激活角色元组：索引已建立时 O(1) 返回；
+    读取指定谓词的激活角色元组：索引已按当前注册代次建立时 O(1) 返回；
     未建索引时透明回退至按已登记谓词现场求值，未登记时返回 ()。
     """
     hit = members(game, name)
@@ -455,19 +525,25 @@ def active_members(game: core.GameState, name: str) -> tuple[str, ...]:
 def non_empty_buckets(
     game: core.GameState,
 ) -> Mapping[str, tuple[str, ...]] | None:
-    """返回当前 GameState 中全部非空谓词桶的只读映射视图；未建索引时返回 None。"""
+    """返回当前 GameState 中全部已激活且代次匹配的非空谓词桶只读映射视图；未建索引时返回 None。"""
     raw = core.index_value(game, INDEX_KEY)
-    if raw is None or not (
-        kernel_state.is_persistent_map(raw) or isinstance(raw, Mapping)
-    ):
+    built = core.index_value(game, BUILT_KEY)
+    if not _is_map(raw) or not _is_map(built):
         return None
-    return MappingProxyType(
-        {
-            k: cast(tuple[str, ...], v)
-            for k, v in raw.items()
-            if isinstance(k, str) and type(v) is tuple and v
-        }
-    )
+    raw_map = cast(Mapping[str, Any], raw)
+    built_map = cast(Mapping[str, Any], built)
+    out: dict[str, tuple[str, ...]] = {}
+    for k, v in raw_map.items():
+        if not isinstance(k, str) or type(v) is not tuple or not v:
+            continue
+        entry = _entries.get(k)
+        if (
+            entry is not None
+            and entry.active
+            and built_map.get(k) == entry.generation
+        ):
+            out[k] = cast(tuple[str, ...], v)
+    return MappingProxyType(out)
 
 
 @core.output_hook(core.reset)
@@ -477,6 +553,7 @@ def _rebuild_on_reset(game: core.GameState) -> core.GameState:
 
 
 __all__ = [
+    "BUILT_KEY",
     "INDEX_KEY",
     "OrderKeyFn",
     "PredicateFn",
