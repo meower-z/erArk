@@ -953,7 +953,7 @@ fn native_trigger_stale_hold<'py>(
     }
 
     let bindings = engine.bindings();
-    let ends = bindings.ends(py);
+    let ends = bindings.ends(py)?;
     let in_progress = bindings.status_in_progress(py);
     let mut clock_opt: Option<i64> = None;
     let mut stale: Vec<Arc<str>> = Vec::new();

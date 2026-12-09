@@ -647,6 +647,9 @@ fn native_finalize_started_action<'py>(
     engine: &PyKernelEngine,
     effects: &Bound<'py, PyAny>,
 ) -> PyResult<Option<PyObject>> {
+    if snapshot_routing_table().is_none() {
+        return Ok(None);
+    }
     let pending_opt = pending_starts()
         .lock()
         .expect("walking_movement pending_starts lock poisoned")
@@ -755,6 +758,9 @@ fn native_clear_pending_on_failure<'py>(
     _args: &Bound<'py, PyTuple>,
 ) -> PyResult<Option<PyObject>> {
     walking_movement_clear_pending();
+    if snapshot_routing_table().is_none() {
+        return Ok(None);
+    }
     Ok(Some(PyTuple::empty(py).into_any().unbind()))
 }
 
@@ -764,6 +770,9 @@ fn native_clear_pending_on_reset<'py>(
     game: &Bound<'py, PyAny>,
 ) -> PyResult<Option<PyObject>> {
     walking_movement_clear_pending();
+    if snapshot_routing_table().is_none() {
+        return Ok(None);
+    }
     Ok(Some(game.clone().unbind()))
 }
 

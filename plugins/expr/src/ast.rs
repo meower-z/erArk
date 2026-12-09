@@ -89,7 +89,10 @@ impl Rational {
                     den = nd;
                 }
                 _ => {
-                    return Self::from_ratio(BigInt::from(num), BigInt::from(den));
+                    return Ok(Self::from_big(BigRational::new(
+                        BigInt::from(num),
+                        BigInt::from(den),
+                    )));
                 }
             }
         }
@@ -649,13 +652,6 @@ pub struct EvalCache {
 impl EvalCache {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn clear(&mut self) {
-        self.scalar_attrs.clear();
-        self.rational_attrs.clear();
-        self.bool_callbacks.clear();
-        self.formula_callbacks.clear();
     }
 }
 
@@ -1509,5 +1505,19 @@ mod tests {
 
         let true_only = BoolExpr::And(vec![BoolExpr::Const(true)]);
         assert_eq!(true_only.extract_conditions(), (vec![], None));
+    }
+
+    #[test]
+    fn rational_from_i128_min_negative_denom_no_recursion() {
+        let r1 = Rational::from_i128_parts(1, i128::MIN).expect("1 / i128::MIN");
+        assert_eq!(r1.numer_bigint(), BigInt::from(-1));
+        assert_eq!(r1.denom_bigint(), -BigInt::from(i128::MIN));
+
+        let r2 = Rational::from_i128_parts(i128::MIN, -1).expect("i128::MIN / -1");
+        assert_eq!(r2.numer_bigint(), -BigInt::from(i128::MIN));
+        assert_eq!(r2.denom_bigint(), BigInt::from(1));
+
+        let r3 = Rational::from_i128_parts(i128::MIN, i128::MIN).expect("i128::MIN / i128::MIN");
+        assert_eq!(r3, Rational::from_i64(1));
     }
 }

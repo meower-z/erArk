@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use num_traits::Zero;
+use num_traits::{ToPrimitive, Zero};
 
 use crate::ast::{BigInt, BoolExpr, EvalCache, ExprContext, ExprError, FormulaExpr, Rational};
 
@@ -70,6 +70,14 @@ pub enum FastCoerced {
 }
 
 impl FastCoerced {
+    #[inline]
+    pub fn from_bigint(n: BigInt) -> Self {
+        match n.to_i64() {
+            Some(small) => FastCoerced::SmallInt(small),
+            None => FastCoerced::BigInt(n),
+        }
+    }
+
     pub fn as_rational(&self) -> Rational {
         match self {
             FastCoerced::SmallInt(n) => Rational::from_i64(*n),
@@ -92,15 +100,15 @@ pub fn coerce_rational_fast(value: &Rational, mode: RoundMode) -> FastCoerced {
         RoundMode::Exact => FastCoerced::Exact(value.clone()),
         RoundMode::Int => match value.round_half_to_even_small() {
             Some(n) => FastCoerced::SmallInt(n),
-            None => FastCoerced::BigInt(value.round_half_to_even()),
+            None => FastCoerced::from_bigint(value.round_half_to_even()),
         },
         RoundMode::Floor => match value.floor_int_small() {
             Some(n) => FastCoerced::SmallInt(n),
-            None => FastCoerced::BigInt(value.floor_int()),
+            None => FastCoerced::from_bigint(value.floor_int()),
         },
         RoundMode::Trunc => match value.trunc_int_small() {
             Some(n) => FastCoerced::SmallInt(n),
-            None => FastCoerced::BigInt(value.trunc_int()),
+            None => FastCoerced::from_bigint(value.trunc_int()),
         },
     }
 }
@@ -203,54 +211,6 @@ impl<R> CompiledChangeRule<R> {
             Some(cond) => cond.eval_validated(ctx, cache),
             None => Ok(true),
         }
-    }
-
-    pub fn compute_value_fast_after_condition(
-        &self,
-        current_num: Option<&Rational>,
-        old_coerced: Option<&FastCoerced>,
-        ctx: &dyn ExprContext,
-        cache: &mut EvalCache,
-    ) -> Result<Option<FastCoerced>, ExprError> {
-        let computed = self.formula.eval_validated(ctx, cache)?;
-        let base_num = match self.mode {
-            RuleMode::Add => current_num.cloned().unwrap_or_else(Rational::zero),
-            RuleMode::Value => Rational::zero(),
-        };
-        let mut raw = match self.mode {
-            RuleMode::Add => &base_num + &computed,
-            RuleMode::Value => computed,
-        };
-        if let Some(lo) = &self.min_value {
-            if &raw < lo {
-                raw = lo.clone();
-            }
-        }
-        if let Some(hi) = &self.max_value {
-            if &raw > hi {
-                raw = hi.clone();
-            }
-        }
-        let coerced = coerce_rational_fast(&raw, self.round_mode);
-        match self.mode {
-            RuleMode::Add => {
-                if self.skip_unchanged && coerced.as_rational() == base_num {
-                    return Ok(None);
-                }
-            }
-            RuleMode::Value => {
-                if self.skip_zero && coerced.is_zero() {
-                    return Ok(None);
-                }
-                if self.op.is_none()
-                    && self.skip_unchanged
-                    && old_coerced.is_some_and(|old| old == &coerced)
-                {
-                    return Ok(None);
-                }
-            }
-        }
-        Ok(Some(coerced))
     }
 
     pub fn eval_condition_uncached(&self, ctx: &dyn ExprContext) -> Result<bool, ExprError> {

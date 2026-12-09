@@ -428,7 +428,7 @@ fn native_route_protagonist_pick<'py>(
     let game = engine.read_boundary(py)?;
     if let Some(protag) = protagonist_of_py(py, &game)? {
         if protag.as_ref() == who_s {
-            let act = engine.send_internal(py, REQUEST_PLAYER_ACTION_HOOK, args)?;
+            let act = engine.send_with_non_settle_guard(py, REQUEST_PLAYER_ACTION_HOOK, args)?;
             let intercepted = engine.bindings().intercept_cls(py).call1((act,))?;
             return Ok(Some(intercepted.unbind()));
         }

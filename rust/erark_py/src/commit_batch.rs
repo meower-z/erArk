@@ -260,10 +260,6 @@ impl PyNativeEffectBatch {
             if self.__len__() != ob.__len__() {
                 return Ok(false.into_pyobject(py)?.to_owned().into_any().unbind());
             }
-            if self.py_effects.is_empty() && ob.py_effects.is_empty() {
-                let eq = self.effects == ob.effects;
-                return Ok(eq.into_pyobject(py)?.to_owned().into_any().unbind());
-            }
             let a = self.materialize_tuple(py)?;
             let b = ob.materialize_tuple(py)?;
             let eq = a.eq(&b)?;
@@ -576,7 +572,7 @@ impl<'py> RustCommitBatch<'py> {
         if !self.char_exists(who.as_ref())? {
             return Err(PyRuntimeError::new_err(format!("{who} is not in the game")));
         }
-        let was_added = self.added_chars.remove(who);
+        self.added_chars.remove(who);
         if let Some((lw, _, _)) = &self.last_char {
             if lw.as_ref() == who.as_ref() {
                 self.last_char = None;
@@ -584,7 +580,7 @@ impl<'py> RustCommitBatch<'py> {
         }
         self.char_data_muts.remove(who);
         self.char_actions.remove(who);
-        if !was_added {
+        if self.base_chars.contains(who.as_ref())? {
             self.removed_chars.insert(who.clone());
         }
         self.dirty = true;

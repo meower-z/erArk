@@ -229,6 +229,14 @@ impl TriggerTrackerCore {
         self.candidates.len()
     }
 
+    pub fn has_char_all_subs(&self) -> bool {
+        self.char_all_subs > 0
+    }
+
+    pub fn is_char_key_watched(&self, key: &str) -> bool {
+        self.char_key_subs.contains_key(key)
+    }
+
     pub fn heap_len(&self) -> usize {
         self.heap.len()
     }

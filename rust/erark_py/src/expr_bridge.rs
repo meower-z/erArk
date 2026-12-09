@@ -3230,7 +3230,8 @@ fn run_compiled_time_elapse<'py>(
     if !spec.char_rules.is_empty() {
         let chars = game.getattr(intern!(py, "characters"))?;
         let items = chars.call_method0(intern!(py, "items"))?;
-        let mut sorted_chars: Vec<(Arc<str>, Bound<'py, PyAny>)> = Vec::new();
+        let mut sorted_chars: Vec<(Arc<str>, Bound<'py, PyAny>)> =
+            Vec::with_capacity(chars.len().unwrap_or(64));
         for pair in items.try_iter()? {
             let pair = pair?;
             let (who_obj, ch_obj): (Bound<'_, PyAny>, Bound<'_, PyAny>) = pair.extract()?;

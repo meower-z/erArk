@@ -1109,3 +1109,96 @@ class RustStepLoopParityTest(KernelTestCase):
         self.assertEqual(rust_out["notices"], [3])
         self.assertEqual(rust_out["final_energy"], 8)
         self.assertTrue(all(is_tup for is_tup, _ in rust_out["seen_types"]))
+
+    def test_review_regressions_relocate_tuple_commit_delta_remove_add_remove_and_events_patch(
+        self,
+    ) -> None:
+        """回归验证：relocate 返回 tuple、CommitDelta 包含全部改动键、同回合删增删角色与 patch _events 均双后端一致。"""
+        self._require_rust_engine()
+        toy = Toy()
+        seen_deltas: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+        fired: list[int] = []
+
+        @toy.on_commit(roster=True)
+        def watch_roster(
+            _before: core.GameState,
+            after: core.GameState,
+            delta: core.CommitDelta,
+        ) -> core.GameState:
+            seen_deltas.append(
+                (
+                    tuple(sorted(delta.char_keys.keys())),
+                    tuple(sorted(delta.roster_touched)),
+                )
+            )
+            return after
+
+        @toy.event(
+            "AlwaysPing",
+            lambda g: 1 if core.value(g, None, "ping") is True else None,
+        )
+        def on_ping(_v: int) -> core.Effects:
+            fired.append(1)
+            return (core.StateChange(None, "ping", True, False),)
+
+        def run_scenario(_use_rust: bool) -> dict[str, Any]:
+            seen_deltas.clear()
+            fired.clear()
+            core.load((character_location, toy.module))
+            init = game(
+                0,
+                {"a": 0, "b": 0},
+                {
+                    "a": {character_location.LOCATION_KEY: "dorm", "note": 1},
+                    "b": {character_location.LOCATION_KEY: "dorm"},
+                },
+            )
+            init = core.with_value(init, None, "ping", True)
+            core.reset_state(init)
+
+            rel = character_location.relocate(core.state(), "a", "lab")
+            is_tup = isinstance(rel, tuple)
+            concat_len = len(rel + ())
+
+            core._loop_calls(
+                core.apply_effects,
+                (
+                    core.StateChange("a", "note", 1, 2),
+                    core.AddCharacter("c", {}),
+                ),
+            )
+
+            after_rar = core.preview(
+                core.state(),
+                (
+                    core.RemoveCharacter("b"),
+                    core.AddCharacter("b", {"reborn": True}),
+                    core.RemoveCharacter("b"),
+                ),
+            )
+            b_exists = "b" in after_rar.characters
+
+            with mock.patch.object(core, "_events", []):
+                core.step()
+            fired_when_patched = list(fired)
+
+            core.step()
+            fired_after = list(fired)
+
+            return {
+                "is_tup": is_tup,
+                "concat_len": concat_len,
+                "seen_deltas": list(seen_deltas),
+                "b_exists": b_exists,
+                "fired_when_patched": fired_when_patched,
+                "fired_after": fired_after,
+            }
+
+        rust_out, py_out = self._run_dual(run_scenario)
+        self.assertEqual(rust_out, py_out)
+        self.assertTrue(rust_out["is_tup"])
+        self.assertEqual(rust_out["concat_len"], 1)
+        self.assertEqual(rust_out["seen_deltas"][0], (("note",), ("c",)))
+        self.assertFalse(rust_out["b_exists"])
+        self.assertEqual(rust_out["fired_when_patched"], [])
+        self.assertEqual(rust_out["fired_after"], [1])
