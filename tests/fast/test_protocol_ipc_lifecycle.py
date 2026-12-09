@@ -78,6 +78,15 @@ class IpcProtocolLifecycleTest(FastTestCase):
             lambda s: P.write_frame(s, b"{not-json"),
             lambda s: _send(s, P.EventEnvelope(P.Clear("s", 1, "input"))),
             lambda s: _send(s, P.HelloEnvelope(TOKEN, cfg, 99)),
+            lambda s: P.write_frame(
+                s,
+                (
+                    '{"envelope":"hello","protocol_version":1,'
+                    '"token":"\\ud800","config":{"type":"FrontendInitConfig",'
+                    '"window_width":800,"window_height":600,"text_width":80,'
+                    '"font_size":14,"background":"#000","capabilities":[]}}'
+                ).encode("ascii"),
+            ),
         )
         for fn in raws:
             with socket.create_connection(b.address, timeout=1.0) as sk:
@@ -85,7 +94,7 @@ class IpcProtocolLifecycleTest(FastTestCase):
                 sk.shutdown(socket.SHUT_WR)
                 self.assertEqual(sk.recv(16), b"")
 
-        _wait(lambda: b.rejected_handshakes == 6)
+        _wait(lambda: b.rejected_handshakes == 7)
         with P.IpcFrontendPort(b.host, b.port) as good:
             self.assertEqual(good.attach(TOKEN).controller_epoch, 1)
             self.assertIsNotNone(acc.result(timeout=2.0))
@@ -205,3 +214,67 @@ class IpcProtocolLifecycleTest(FastTestCase):
                         else (DK.PEER_EOF, DK.TRANSPORT_ERROR)
                     )
                     self.assertIn(fc.disconnect_kind, want)
+
+    def test_oversized_submit_and_stalled_handshake_interrupt(self) -> None:
+        """验证超限应答不破坏健康连接与挂起状态，以及慢速滴流握手受总时限约束且可被 close 中断。"""
+        b = P.IpcBackendPort(TOKEN, max_frame_bytes=4096)
+        self.addCleanup(b.close)
+        acc = _bg(self, lambda: b.accept(timeout=2.0))
+        f = P.IpcFrontendPort(b.host, b.port, max_frame_bytes=600)
+        self.addCleanup(f.close)
+        ep = f.attach(TOKEN).controller_epoch
+        acc.result(timeout=2.0)
+
+        w = _bg(self, lambda: b.input_text(800))
+        req = f.receive(ep, timeout=2.0)
+        assert isinstance(req, P.InputText)
+        self.assertFalse(f.submit(P.SubmitText(ep, req.request_id, "x" * 700)))
+        self.assertTrue(f.controls(ep))
+        self.assertFalse(f.peer_disconnected_unexpectedly)
+        self.assertTrue(f.submit(P.SubmitText(ep, req.request_id, "ok")))
+        self.assertEqual(w.result(timeout=2.0), P.SubmitText(ep, 1, "ok"))
+
+        b2 = P.IpcBackendPort(TOKEN, handshake_timeout=0.12)
+        self.addCleanup(b2.close)
+        acc2 = _bg(self, lambda: b2.accept(timeout=2.0))
+        with socket.create_connection(b2.address, timeout=1.0) as trickle:
+            trickle.sendall(b"\x00\x00\x01\x00")
+            for _ in range(5):
+                try:
+                    trickle.sendall(b"a")
+                except OSError:
+                    break
+                time.sleep(0.03)
+        _wait(lambda: b2.rejected_handshakes == 1)
+        with socket.create_connection(b2.address, timeout=1.0) as stall:
+            stall.sendall(b"\x00\x00\x00\x20")
+            time.sleep(0.02)
+            b2.close("abort")
+            with self.assertRaises(P.SessionCancelled):
+                acc2.result(timeout=2.0)
+
+    def test_oob_nonblocking_and_cancel_wakes_backpressured_deliver(
+        self,
+    ) -> None:
+        """验证写锁阻塞背压时 emit_diagnostic 立即返回不阻塞，且 Cancel 能中断阻塞写并唤醒后端。"""
+        b, f, s = _pair(self, cap=1)
+        ep = s.controller_epoch
+        big = P.TextOp("z" * 16384)
+        stalled = threading.Event()
+
+        def flood() -> None:
+            for _ in range(256):
+                b.emit_panel(big)
+                stalled.set()
+                b.flush()
+
+        w = _bg(self, flood)
+        self.assertTrue(stalled.wait(timeout=1.0))
+        _wait(lambda: b._write_lock.locked())
+        t0 = time.monotonic()
+        b.emit_diagnostic("warning", "under-backpressure")
+        self.assertLess(time.monotonic() - t0, 0.15)
+        self.assertTrue(f.submit(P.Cancel(ep, "cancel-backpressure")))
+        with self.assertRaises(P.SessionCancelled) as ctx:
+            w.result(timeout=2.0)
+        self.assertEqual(str(ctx.exception), "cancel-backpressure")

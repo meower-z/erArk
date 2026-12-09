@@ -16,11 +16,7 @@ from Script.Protocol import codec as _c
 from Script.Protocol import messages as _m
 from Script.Protocol.bootstrap import FrontendBootstrap
 from Script.Protocol.diagnostic_events import DiagnosticNotice
-from Script.Protocol.framing import (
-    DEFAULT_MAX_FRAME_BYTES,
-    FrameError,
-    write_frame,
-)
+from Script.Protocol.framing import DEFAULT_MAX_FRAME_BYTES, FrameError
 from Script.Protocol.ports import SessionPort
 from Script.Protocol.threaded import OOB_CAPACITY
 
@@ -131,8 +127,10 @@ class IpcFrontendPort(SessionPort):
 
     def connect(self, auth_token: str) -> FrontendBootstrap:
         """建立回环 TCP 连接并完成 hello/bootstrap 握手，启动后台读线程并返回引导配置。"""
-        if type(auth_token) is not str:
-            raise TypeError("auth_token must be a str")
+        try:
+            tok_bytes = _ipc.encode_token(auth_token, allow_empty=True)
+        except ValueError as exc:
+            raise PermissionError("auth token must be valid UTF-8") from exc
         with self._connect_lock:
             with self._cond:
                 if self._state is not _ClientState.DISCONNECTED:
@@ -145,11 +143,11 @@ class IpcFrontendPort(SessionPort):
                 init_config=self._init_config,
                 max_frame_bytes=self._max_frame_bytes,
             )
-            reader: threading.Thread | None = None
+            started = False
             with self._cond:
                 if self._state is _ClientState.DISCONNECTED:
                     self._sock = sock
-                    self._token_bytes = auth_token.encode("utf-8")
+                    self._token_bytes = tok_bytes
                     self._bootstrap, self._initial_snapshot = boot, snap
                     self._epoch = snap.controller_epoch
                     self._pending = snap.pending_request
@@ -160,23 +158,25 @@ class IpcFrontendPort(SessionPort):
                         name=f"erark-ipc-frontend-reader-{self._epoch}",
                         daemon=True,
                     )
+                    reader.start()
                     self._reader_thread = reader
-            if reader is None:
+                    started = True
+            if not started:
                 _ipc.shutdown_and_close(sock)
                 raise ConnectionError("IPC frontend port closed during connect")
-            reader.start()
             return boot
 
     @override
     def attach(self, auth_token: str) -> _m.AttachmentSnapshot:
         """按令牌接管会话控制权；若尚未连接则先执行握手，随后返回初始接入快照。"""
-        if type(auth_token) is not str:
-            raise TypeError("auth_token must be a str")
+        try:
+            tok = _ipc.encode_token(auth_token, allow_empty=True)
+        except ValueError as exc:
+            raise PermissionError("auth token must be valid UTF-8") from exc
         with self._cond:
             need_connect = self._state is _ClientState.DISCONNECTED
         if need_connect:
             self.connect(auth_token)
-        tok = auth_token.encode("utf-8")
         with self._cond:
             if self._token_bytes and not hmac.compare_digest(
                 tok, self._token_bytes
@@ -253,8 +253,11 @@ class IpcFrontendPort(SessionPort):
     @override
     def submit(self, response: _m.UiResponse) -> bool:
         try:
-            raw = _c.encode_envelope(_c.ResponseEnvelope(response))
-        except _c.WireCodecError:
+            frame = _ipc.encode_wire_frame(
+                _c.ResponseEnvelope(response),
+                max_frame_bytes=self._max_frame_bytes,
+            )
+        except (FrameError, _c.WireCodecError):
             return False
         with self._cond:
             if (
@@ -278,9 +281,9 @@ class IpcFrontendPort(SessionPort):
             return False
         try:
             with self._write_lock:
-                write_frame(sock, raw, max_frame_bytes=self._max_frame_bytes)
+                sock.sendall(frame)
             return True
-        except (OSError, FrameError) as exc:
+        except OSError as exc:
             self._close_lost(
                 sock, (_ipc.DisconnectKind.TRANSPORT_ERROR, str(exc))
             )

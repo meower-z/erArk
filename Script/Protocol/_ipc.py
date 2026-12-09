@@ -12,8 +12,14 @@ import time
 
 from Script.Protocol import codec as _c
 from Script.Protocol import messages as _m
+from Script.Protocol._core import _text_fits
 from Script.Protocol.bootstrap import FrontendBootstrap
-from Script.Protocol.framing import FrameError, read_frame, write_frame
+from Script.Protocol.framing import (
+    FrameError,
+    encode_frame,
+    read_frame,
+    write_frame,
+)
 
 LOOPBACK_HOST: str = "127.0.0.1"
 DEFAULT_HANDSHAKE_TIMEOUT: float = 10.0
@@ -36,6 +42,33 @@ class DisconnectKind(enum.Enum):
     PEER_EOF = "peer_eof"
     PROTOCOL_ERROR = "protocol_error"
     TRANSPORT_ERROR = "transport_error"
+
+
+class _DeadlineReader:
+    """按整帧墙钟截止时间限制 recv 超时的套接字包装器，防止慢速滴流绕过握手超时。"""
+
+    def __init__(self, sock: socket.socket, deadline: float) -> None:
+        self._sock = sock
+        self._deadline = deadline
+
+    def recv(self, size: int) -> bytes:
+        rem = self._deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError("IPC handshake frame deadline exceeded")
+        self._sock.settimeout(rem)
+        return self._sock.recv(size)
+
+
+def encode_token(token: str, *, allow_empty: bool) -> bytes:
+    """校验鉴权令牌为合法 UTF-8 字符串并返回字节串；非字符串抛 TypeError，空串或孤立代理抛 ValueError。"""
+    if type(token) is not str:
+        raise TypeError("auth_token must be a str")
+    if not allow_empty and not token:
+        raise ValueError("auth_token must be a non-empty string")
+    try:
+        return token.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("auth_token must be valid UTF-8") from exc
 
 
 def validate_loopback_host(host: str) -> str:
@@ -119,6 +152,15 @@ def bind_loopback_listener(
         raise
 
 
+def encode_wire_frame(
+    envelope: _c.WireEnvelope, *, max_frame_bytes: int
+) -> bytes:
+    """将协议信封编码为校验长度上限后的 4 字节大端长度前缀二进制帧。"""
+    return encode_frame(
+        _c.encode_envelope(envelope), max_frame_bytes=max_frame_bytes
+    )
+
+
 def send_envelope(
     sock: socket.socket, envelope: _c.WireEnvelope, *, max_frame_bytes: int
 ) -> None:
@@ -129,10 +171,10 @@ def send_envelope(
 
 
 def recv_envelope(
-    sock: socket.socket, *, max_frame_bytes: int
+    reader: object, *, max_frame_bytes: int
 ) -> _c.WireEnvelope | None:
-    """从 TCP 套接字读取一帧并解码为协议信封；遇到帧边界 EOF 时返回 None。"""
-    raw = read_frame(sock, max_frame_bytes=max_frame_bytes)
+    """从套接字或截止时间读取器读出一帧并解码为协议信封；帧边界 EOF 返回 None。"""
+    raw = read_frame(reader, max_frame_bytes=max_frame_bytes)
     return None if raw is None else _c.decode_envelope(raw)
 
 
@@ -144,18 +186,20 @@ def read_hello_envelope(
     handshake_timeout: float,
     deadline: float | None,
 ) -> _c.HelloEnvelope | None:
-    """读取并校验客户端首帧 HelloEnvelope；版本、令牌或帧异常返回 None，总超时抛 TimeoutError。"""
-    hs_timeout = handshake_timeout
+    """按整帧墙钟超时读取并校验首帧 HelloEnvelope；非法令牌、畸形编码或超时返回 None。"""
+    now = time.monotonic()
+    hs_deadline = now + handshake_timeout
     if deadline is not None:
-        rem = deadline - time.monotonic()
-        if rem <= 0:
+        if deadline <= now:
             shutdown_and_close(conn)
             raise TimeoutError("timed out waiting for IPC handshake")
-        hs_timeout = min(hs_timeout, rem)
+        hs_deadline = min(hs_deadline, deadline)
     try:
         configure_socket(conn)
-        conn.settimeout(hs_timeout)
-        env = recv_envelope(conn, max_frame_bytes=max_frame_bytes)
+        env = recv_envelope(
+            _DeadlineReader(conn, hs_deadline),
+            max_frame_bytes=max_frame_bytes,
+        )
         if (
             not isinstance(env, _c.HelloEnvelope)
             or env.protocol_version != _c.WIRE_PROTOCOL_VERSION
@@ -164,7 +208,7 @@ def read_hello_envelope(
             return None
         conn.settimeout(None)
         return env
-    except (FrameError, _c.WireCodecError, OSError):
+    except (FrameError, _c.WireCodecError, UnicodeEncodeError, OSError):
         return None
 
 
@@ -179,6 +223,7 @@ def client_handshake(
 ) -> tuple[socket.socket, FrontendBootstrap, _m.AttachmentSnapshot]:
     """发起回环 TCP 连接并完成 hello/bootstrap 握手，失败时自动关闭套接字。"""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    deadline = time.monotonic() + timeout
     try:
         sock.settimeout(timeout)
         sock.connect((host, port))
@@ -189,7 +234,10 @@ def client_handshake(
                 _c.HelloEnvelope(auth_token, init_config),
                 max_frame_bytes=max_frame_bytes,
             )
-            env = recv_envelope(sock, max_frame_bytes=max_frame_bytes)
+            env = recv_envelope(
+                _DeadlineReader(sock, deadline),
+                max_frame_bytes=max_frame_bytes,
+            )
         except (ConnectionResetError, BrokenPipeError) as exc:
             raise PermissionError("auth token rejected by backend") from exc
         except (FrameError, _c.WireCodecError) as exc:
@@ -215,22 +263,24 @@ def send_exit_and_shutdown_wr(
     max_frame_bytes: int,
 ) -> bool:
     """在写锁保护下可选发送终止 Exit 帧并关闭写半部，返回本次是否成功写出 Exit。"""
-    raw: bytes | None = None
+    frame: bytes | None = None
     if pending_exit is not None:
         try:
-            raw = _c.encode_envelope(_c.EventEnvelope(pending_exit))
-        except _c.WireCodecError:
-            raw = None
+            frame = encode_wire_frame(
+                _c.EventEnvelope(pending_exit), max_frame_bytes=max_frame_bytes
+            )
+        except (FrameError, _c.WireCodecError):
+            frame = None
     if not write_lock.acquire(timeout=DEFAULT_CLOSE_WRITE_TIMEOUT):
         return False
     sent_now = False
     try:
-        if raw is not None:
+        if frame is not None:
             try:
                 sock.settimeout(DEFAULT_CLOSE_WRITE_TIMEOUT)
-                write_frame(sock, raw, max_frame_bytes=max_frame_bytes)
+                sock.sendall(frame)
                 sent_now = True
-            except (OSError, FrameError):
+            except OSError:
                 pass
         try:
             sock.shutdown(socket.SHUT_WR)
@@ -242,15 +292,13 @@ def send_exit_and_shutdown_wr(
 
 
 def response_matches(request: _m.UiRequest, response: _m.UiResponse) -> bool:
-    """校验前端应答类型及文本长度约束是否与当前挂起请求匹配。"""
+    """复用 PortCore 的文本校验规则，检查前端应答与当前挂起请求是否匹配。"""
     match request, response:
         case _m.Pause(), _m.Continue():
             return True
         case _m.Choose(), _m.SubmitChoice():
             return True
         case _m.InputText(), _m.SubmitText():
-            return len(response.text) <= request.max_len and (
-                request.allow_empty or response.text != ""
-            )
+            return _text_fits(request, response)
         case _:
             return False
