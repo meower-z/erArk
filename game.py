@@ -79,13 +79,14 @@ if __name__ == "__main__":
             f"性能监控已开启，每屏渲染耗时将写入 {perf_hook.get_output_path()}"
         )
 
+    from Script.Core.frontend_bootstrap import build_frontend_bootstrap
     from Script.Frontend.Tk.app import TkFrontend
     from Script.Protocol import ThreadedUiPort
 
     token = secrets.token_hex(16)
     port = ThreadedUiPort(token)
     try:
-        frontend = TkFrontend(port, token)
+        frontend = TkFrontend(port, token, build_frontend_bootstrap())
         worker = game_init.start(
             start_flow.start_frame, port, frontend.init_config
         )

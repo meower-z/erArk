@@ -143,7 +143,7 @@ class DecodeOnFirstUseTest(SlowTestCase):
         with open(broken_path, "wb") as f:
             f.write(b"not a png")
         patcher = mock.patch.dict(
-            self.image_catalog.image_path_data, {"测试坏图": broken_path}
+            self.image_cache.image_paths(), {"测试坏图": broken_path}
         )
         patcher.start()
         self.addCleanup(patcher.stop)

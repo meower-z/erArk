@@ -1,25 +1,43 @@
 """Tk 前端按需解码、有界 LRU 缓存与异步预热 `PhotoImage` 的图片缓存模块。"""
 
+import os
+import threading
 from typing import Any
 
 from PIL import Image
 from PIL.ImageTk import PhotoImage
 
-from Script.Core import image_catalog
+from Script.Core import image_path_index
 from Script.Frontend.Tk.image_loader import (
     DEFAULT_IMAGE_CACHE_MAXSIZE,
     AsyncImageLoader,
 )
 
 _font_scaling: float | None = None
+_image_dir: str = os.path.join("image")
+_image_paths: dict[str, str] | None = None
+_paths_lock = threading.Lock()
 
 
 def _current_scaling() -> float:
     return 1.0 if _font_scaling is None else _font_scaling
 
 
-def _lookup_path(asset_id: str) -> str | None:
-    return image_catalog.image_path_data.get(asset_id)
+def image_paths() -> dict[str, str]:
+    """按需扫描本地图片目录并返回图片名到文件路径的懒加载映射。"""
+    global _image_paths
+    if _image_paths is None:
+        with _paths_lock:
+            if _image_paths is None:
+                _image_paths, _ = image_path_index.build_image_path_index(
+                    _image_dir
+                )
+    return _image_paths
+
+
+def lookup_path(asset_id: str) -> str | None:
+    """按资源名查询本地图片文件路径，未命中时返回 None。"""
+    return image_paths().get(asset_id)
 
 
 def _make_photo(pil_image: Image.Image) -> PhotoImage:
@@ -27,7 +45,7 @@ def _make_photo(pil_image: Image.Image) -> PhotoImage:
 
 
 loader = AsyncImageLoader(
-    path_lookup=_lookup_path,
+    path_lookup=lookup_path,
     photo_factory=_make_photo,
     maxsize=DEFAULT_IMAGE_CACHE_MAXSIZE,
     scaling_provider=_current_scaling,

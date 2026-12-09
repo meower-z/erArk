@@ -1,20 +1,30 @@
 """根据屏幕分辨率与配置计算前端窗口尺寸、字号及 Tk DPI 缩放系数的纯计算模块。"""
 
-from Script.Core import game_type
+from typing import Protocol
+
 from Script.Protocol import FrontendInitConfig
 
 SCREEN_MARGIN = 30
 """相对屏幕分辨率计算最大窗口宽高时预留的像素边距。"""
 
 
+class ScreenConfig(Protocol):
+    """计算前端窗口尺寸与字号所需的最小配置字段协议。"""
+
+    window_width: int
+    window_hight: int
+    text_width: int
+    background: str
+
+
 def init_config(
-    normal: game_type.NormalConfig, screen_width: int, screen_height: int
+    normal: ScreenConfig, screen_width: int, screen_height: int
 ) -> FrontendInitConfig:
     """
     将配置中的窗口尺寸钳制在屏幕可用范围内并计算字号，生成前端初始配置
 
     参数：
-    normal (game_type.NormalConfig) -- 游戏基础配置对象
+    normal (ScreenConfig) -- 窗口尺寸与文本宽度配置对象
     screen_width (int) -- 屏幕像素宽度
     screen_height (int) -- 屏幕像素高度
 

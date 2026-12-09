@@ -4,6 +4,7 @@
 跨线程端口 ThreadedUiPort 以及同线程测试端口 ScriptedUiPort 和应答辅助函数。
 """
 
+from Script.Protocol.bootstrap import FrontendBootstrap, InputBoxStyle
 from Script.Protocol.diagnostic_events import (
     DiagnosticLevel,
     DiagnosticNotice,
@@ -80,10 +81,12 @@ __all__ = [
     "DiagnosticNotice",
     "Exit",
     "ExitReason",
+    "FrontendBootstrap",
     "FrontendInitConfig",
     "ImageBatchOp",
     "ImageButtonOp",
     "ImageOp",
+    "InputBoxStyle",
     "InputText",
     "NarrativeChunk",
     "NarrativeOp",
