@@ -60,6 +60,133 @@ class _StateAttrProxy:
         return object.__getattribute__(self, "_resolve")(name)
 
 
+_GLOBAL_ONLY_ATTRS = frozenset(("clock", "start", "end", "delta"))
+_RULE_GLOBAL_IDS_CACHE: dict[tuple[int, ...], frozenset[int]] = {}
+
+
+def _is_global_attr_name(name: str) -> bool:
+    return name.startswith("global.") or name in _GLOBAL_ONLY_ATTRS
+
+
+def _collect_global_formula_ids(
+    spec: tuple[Any, ...],
+    out: set[int],
+) -> bool:
+    tag = spec[0]
+    if tag == "const":
+        return True
+    if tag == "attr":
+        return _is_global_attr_name(spec[1])
+    if tag == "map_attr":
+        if _is_global_attr_name(spec[1]):
+            out.add(id(spec))
+            return True
+        return False
+    if tag in ("callback", "jitter"):
+        return False
+    if tag in ("neg", "abs", "floor", "trunc"):
+        ok = _collect_global_formula_ids(spec[1], out)
+        if ok:
+            out.add(id(spec))
+        return ok
+    if tag in ("sub", "div"):
+        ok1 = _collect_global_formula_ids(spec[1], out)
+        ok2 = _collect_global_formula_ids(spec[2], out)
+        if ok1 and ok2:
+            out.add(id(spec))
+            return True
+        return False
+    if tag in ("add", "mul", "min", "max"):
+        all_ok = True
+        for child in spec[1]:
+            if not _collect_global_formula_ids(child, out):
+                all_ok = False
+        if all_ok:
+            out.add(id(spec))
+        return all_ok
+    if tag == "clamp":
+        ok1 = _collect_global_formula_ids(spec[1], out)
+        ok2 = _collect_global_formula_ids(spec[2], out)
+        ok3 = _collect_global_formula_ids(spec[3], out)
+        if ok1 and ok2 and ok3:
+            out.add(id(spec))
+            return True
+        return False
+    if tag == "if_else":
+        ok1 = _collect_global_bool_ids(spec[1], out)
+        ok2 = _collect_global_formula_ids(spec[2], out)
+        ok3 = _collect_global_formula_ids(spec[3], out)
+        if ok1 and ok2 and ok3:
+            out.add(id(spec))
+            return True
+        return False
+    return False
+
+
+def _collect_global_bool_ids(
+    spec: tuple[Any, ...],
+    out: set[int],
+) -> bool:
+    tag = spec[0]
+    if tag == "const":
+        return True
+    if tag == "not":
+        ok = _collect_global_bool_ids(spec[1], out)
+        if ok:
+            out.add(id(spec))
+        return ok
+    if tag in ("and", "or"):
+        all_ok = True
+        for child in spec[1]:
+            if not _collect_global_bool_ids(child, out):
+                all_ok = False
+        if all_ok:
+            out.add(id(spec))
+        return all_ok
+    if tag == "cmp":
+        ok1 = _collect_global_formula_ids(spec[2], out)
+        ok2 = _collect_global_formula_ids(spec[3], out)
+        if ok1 and ok2:
+            out.add(id(spec))
+            return True
+        return False
+    if tag in (
+        "attr_eq",
+        "attr_in",
+        "attr_contains",
+        "map_eq",
+        "map_in",
+        "map_present",
+    ):
+        if _is_global_attr_name(spec[1]):
+            out.add(id(spec))
+            return True
+        return False
+    if tag == "map_has_attr_key":
+        if _is_global_attr_name(spec[1]) and _is_global_attr_name(spec[2]):
+            out.add(id(spec))
+            return True
+        return False
+    return False
+
+
+def _global_ids_for_rules(rules: Sequence[ChangeRule]) -> frozenset[int]:
+    cache_key = tuple(id(r) for r in rules)
+    cached = _RULE_GLOBAL_IDS_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    out: set[int] = set()
+    for rule in rules:
+        if rule.condition is not None:
+            _collect_global_bool_ids(rule.condition.spec, out)
+        _collect_global_formula_ids(rule.formula.spec, out)
+    result = frozenset(out)
+    if len(_RULE_GLOBAL_IDS_CACHE) > 64:
+        _RULE_GLOBAL_IDS_CACHE.clear()
+    _RULE_GLOBAL_IDS_CACHE[cache_key] = result
+    return result
+
+
 class StateExprEvaluator:
     """面向 GameState/Character 的纯 Python 只读表达式求值器，复用 PyEvaluator。"""
 
@@ -90,6 +217,10 @@ class StateExprEvaluator:
         explicit_action: Any = None,
         preloaded_global: Mapping[str, Any] | None = None,
         time_window: tuple[int, int, int] | None = None,
+        shared_ids: frozenset[int] | None = None,
+        shared_bool_memo: dict[int, bool] | None = None,
+        shared_formula_memo: dict[int, int | Fraction] | None = None,
+        preloaded_clock: int | None = None,
     ) -> None:
         """初始化只读状态上下文，并构造委托 PyEvaluator 的无冲突代理。"""
         self._game = game
@@ -103,8 +234,8 @@ class StateExprEvaluator:
         self._char_data_loaded = False
         self._char_action_obj: Any = None
         self._char_action_loaded = False
-        self._clock: int = 0
-        self._clock_loaded = False
+        self._clock: int = 0 if preloaded_clock is None else preloaded_clock
+        self._clock_loaded = preloaded_clock is not None
         self._time_window = time_window
         self._py_eval = PyEvaluator(
             _StateAttrProxy(self._compute_raw),
@@ -115,6 +246,11 @@ class StateExprEvaluator:
             None,
             default_none=True,
             jitter_ctx=self._jitter_context,
+            bool_memo={},
+            formula_memo={},
+            shared_ids=shared_ids,
+            shared_bool_memo=shared_bool_memo,
+            shared_formula_memo=shared_formula_memo,
         )
 
     def _jitter_context(self) -> tuple[int, int, int, str]:
@@ -438,6 +574,10 @@ def eval_time_elapse_py(
     emitted: list[core.Effect | None] = []
     if char_rules:
         any_filter = any(r.action_ids is not None for r in char_rules)
+        clock_val = int(game.clock)
+        shared_ids = _global_ids_for_rules(char_rules)
+        shared_bool: dict[int, bool] = {}
+        shared_form: dict[int, int | Fraction] = {}
         for who in sorted(game.characters):
             ch = game.characters[who]
             act_id = (
@@ -458,6 +598,10 @@ def eval_time_elapse_py(
                 ch,
                 preloaded_global=global_data,
                 time_window=window,
+                shared_ids=shared_ids if shared_ids else None,
+                shared_bool_memo=shared_bool if shared_ids else None,
+                shared_formula_memo=shared_form if shared_ids else None,
+                preloaded_clock=clock_val,
             )
             overrides: dict[tuple[str | None, str], int | Fraction] | None = (
                 {} if has_dup_char else None
