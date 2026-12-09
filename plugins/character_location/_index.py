@@ -9,13 +9,111 @@ from __future__ import annotations
 
 import bisect
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from Script.Kernel import core, state as kernel_state
 from Script.Kernel._native import load_native
 
 _rust = load_native()
 type _Transition = tuple[str, str | None, str | None]
+
+LOCATION_KEY = "character_location.location"
+""" 存放在活跃角色 data 中的所在地点标识键 """
+INDEX_KEY = "character_location.by_location"
+""" 存放在 GameState.index 中的非持久化反向在场索引键 """
+
+
+def norm_location(raw: object) -> str | None:
+    """将原始地点字段归一化为非空精确字符串，非法或空串返回 None。"""
+    if type(raw) is str:
+        return raw if raw else None
+    if isinstance(raw, str):
+        text = str.__str__(raw)
+        return text if text else None
+    return None
+
+
+def read_location_of(state: Any, who: str) -> str | None:
+    """在 GameState、TrackedGameState 或 RustGameState 快照上 O(1) 查询角色地点。"""
+    if not isinstance(who, str):
+        return None
+    chars = getattr(state, "characters", None)
+    if chars is not None:
+        char = chars.get(who)
+        if char is None:
+            return None
+        return norm_location(char.data.get(LOCATION_KEY))
+    contains = getattr(state, "contains_character", None)
+    if callable(contains) and contains(who):
+        return norm_location(state.value(who, LOCATION_KEY))
+    return None
+
+
+def read_occupants(state: Any, location_id: str) -> tuple[str, ...]:
+    """在任意支持快照载体上 O(1) 查询地点在场活跃角色升序元组，未建索引时回退扫描。"""
+    if not isinstance(location_id, str) or not location_id:
+        return ()
+    index_fn = getattr(state, "index_value", None)
+    by_loc = (
+        index_fn(INDEX_KEY)
+        if callable(index_fn)
+        else core.index_value(state, INDEX_KEY)
+    )
+    if isinstance(by_loc, Mapping):
+        bucket = by_loc.get(location_id)
+        if isinstance(bucket, tuple):
+            return cast(tuple[str, ...], bucket)
+        return ()
+    chars = getattr(state, "characters", None)
+    if chars is not None:
+        return tuple(
+            sorted(
+                who
+                for who, char in chars.items()
+                if norm_location(char.data.get(LOCATION_KEY)) == location_id
+            )
+        )
+    char_ids = getattr(state, "character_ids", None)
+    if char_ids is not None:
+        return tuple(
+            sorted(
+                who
+                for who in char_ids
+                if norm_location(state.value(who, LOCATION_KEY)) == location_id
+            )
+        )
+    return ()
+
+
+def read_headcount(state: Any, location_id: str) -> int:
+    """在任意支持快照载体上 O(1) 返回指定地点当前的活跃角色人数。"""
+    return len(read_occupants(state, location_id))
+
+
+def location_of(state: core.GameState, who: str) -> str | None:
+    """在显式快照上以 O(1) 查询活跃角色所在地点标识，不在场或未定位时返回 None。"""
+    return read_location_of(state, who)
+
+
+def occupants(state: core.GameState, location_id: str) -> tuple[str, ...]:
+    """在显式快照上以 O(1) 查询指定地点的活跃角色升序元组，未建索引时自动扫描回退。"""
+    return read_occupants(state, location_id)
+
+
+def headcount(state: core.GameState, location_id: str) -> int:
+    """在显式快照上以 O(1) 返回指定地点当前的活跃角色人数。"""
+    return read_headcount(state, location_id)
+
+
+def same_location(state: core.GameState, who_a: str, who_b: str) -> bool:
+    """在显式快照上以 O(1) 判断两名活跃角色是否位于同一有效地点。"""
+    loc_a = read_location_of(state, who_a)
+    if loc_a is None:
+        return False
+    if who_a == who_b:
+        return True
+    loc_b = read_location_of(state, who_b)
+    return loc_b is not None and loc_a == loc_b
 
 
 def _normalize_loc(loc: str | None) -> str | None:
