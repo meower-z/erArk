@@ -104,11 +104,35 @@ class RustBridgeTest(FastTestCase):
     def test_backend_info_and_abi_version(self) -> None:
         """校验 ABI_VERSION 与 backend_info 元数据字段"""
         mod = self._native_mod()
-        self.assertEqual(mod.ABI_VERSION, (0, 16, 0))
+        self.assertEqual(mod.ABI_VERSION, (0, 17, 0))
         info = mod.backend_info()
         self.assertEqual(info["backend"], "rust")
-        self.assertEqual(info["abi_version"], "0.16.0")
+        self.assertEqual(info["abi_version"], "0.17.0")
         self.assertEqual(info["abi3"], "py312")
+
+    def test_walking_routing_table_bridge(self) -> None:
+        """校验 WalkingRoutingTable 与 walking_movement_plugin_info 原生桥接接口"""
+        mod = self._native_mod()
+        tbl = mod.WalkingRoutingTable(
+            {"A": {"C": 1, "B": 2}, "B": {"D": 2}, "C": {"D": 3}, "D": {}},
+            version=3,
+        )
+        self.assertEqual(tbl.version, 3)
+        self.assertEqual(tbl.node_count, 4)
+        self.assertEqual(tbl.edge_count, 4)
+        self.assertEqual(tbl.locations(), ("A", "B", "C", "D"))
+        self.assertEqual(tbl.next_hop("A", "D"), "B")
+        self.assertEqual(tbl.hop_duration("A", "B"), 2)
+        self.assertEqual(tbl.total_distance("A", "D"), 4)
+        self.assertEqual(tbl.route("A", "D"), ("B", "D"))
+        self.assertEqual(tbl.total_distance("A", "A"), 0)
+        self.assertEqual(tbl.route("A", "A"), ())
+        self.assertIsNone(tbl.total_distance("D", "A"))
+        with self.assertRaises(KeyError):
+            tbl.hop_duration("A", "D")
+        wm_info = mod.walking_movement_plugin_info()
+        self.assertEqual(wm_info["plugin_id"], "walking_movement")
+        self.assertEqual(wm_info["backend"], "rust")
 
     def test_persistent_map_structural_sharing_and_identity(self) -> None:
         """验证 PersistentMap 的空表共享、O(1) 结构共享与不可变更新语义"""

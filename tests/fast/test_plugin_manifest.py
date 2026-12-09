@@ -356,7 +356,12 @@ class PluginManifestTest(FastTestCase):
                 "working_buffer",
                 "narrative_stream_protocol",
                 "player_context",
+                "walking_movement",
             },
+        )
+        self.assertLess(ids.index("graph"), ids.index("walking_movement"))
+        self.assertLess(
+            ids.index("character_location"), ids.index("walking_movement")
         )
         self.assertLess(ids.index("condition_filter"), ids.index("expr"))
         self.assertLess(
@@ -385,6 +390,7 @@ class PluginManifestTest(FastTestCase):
             "sampling",
             "player_context",
             "interaction_target",
+            "walking_movement",
         ):
             manifest = by_id[plugin_id]
             self.assertEqual(manifest.rust, RustComponent(crate=plugin_id))
@@ -397,6 +403,10 @@ class PluginManifestTest(FastTestCase):
         self.assertEqual(by_id["player_context"].dependencies, ())
         self.assertEqual(
             by_id["interaction_target"].dependencies, ("character_location",)
+        )
+        self.assertEqual(
+            by_id["walking_movement"].dependencies,
+            ("graph", "character_location"),
         )
         avail_manifest = by_id["character_availability_flag_registry"]
         self.assertEqual(avail_manifest.dependencies, ("expr",))

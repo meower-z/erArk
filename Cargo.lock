@@ -107,6 +107,7 @@ dependencies = [
  "pyo3",
  "sampling",
  "seasonal_calendar",
+ "walking_movement",
 ]
 
 [[package]]
@@ -428,6 +429,13 @@ name = "unindent"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7264e107f553ccae879d21fbea1d6724ac785e8c3bfc762137959b5802826ef3"
+
+[[package]]
+name = "walking_movement"
+version = "0.1.0"
+dependencies = [
+ "graph",
+]
 
 [[package]]
 name = "zmij"

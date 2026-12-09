@@ -16,6 +16,7 @@ members = [
     "plugins/character_activation_status",
     "plugins/player_context",
     "plugins/interaction_target",
+    "plugins/walking_movement",
     "tools/launcher",
 ]
 

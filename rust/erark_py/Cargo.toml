@@ -24,3 +24,4 @@ player_context = { path = "../../plugins/player_context" }
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }
 sampling = { path = "../../plugins/sampling" }
 seasonal_calendar = { path = "../../plugins/seasonal_calendar" }
+walking_movement = { path = "../../plugins/walking_movement" }
