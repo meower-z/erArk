@@ -155,10 +155,65 @@ def _room_set_in_state(path: str, game: core.GameState) -> _RoomSet:
     return cast(_RoomSet, batch.finish())
 
 
+_room_overlay_cache: (
+    tuple[object, core.GameState, tuple[int, int], dict[str, _RoomSet]] | None
+) = None
+""" 单缓冲区内按 (buffer, base_state, (pos_rev, roster_rev)) 缓存的房间增量覆盖表 """
+
+
 def _room_set(path: str, game: core.GameState | None = None) -> _RoomSet:
-    return _room_set_in_state(
-        path, working.snapshot() if game is None else game
+    global _room_overlay_cache
+    if game is not None:
+        return _room_set_in_state(path, game)
+    buf, base, revs = working.revision(
+        activity.POSITION, working.ROSTER_REVISION, working.OFFSTAGE
     )
+    if type(base) is not core.GameState:
+        return _room_set_in_state(path, working.snapshot())
+    if not any(revs):
+        return _room_set_in_state(path, base)
+    if revs[2]:
+        return _room_set_in_state(path, working.snapshot())
+    by_room = core.index_value(base, BY_ROOM)
+    if by_room is None:
+        return _room_set_in_state(path, working.snapshot())
+    room_map = cast(_RoomMap, by_room)
+    rev_key = (revs[0], revs[1])
+    cached = _room_overlay_cache
+    if (
+        cached is not None
+        and cached[0] is buf
+        and cached[1] is base
+        and cached[2] == rev_key
+    ):
+        overlay = cached[3]
+    else:
+        pending_pos = (
+            working.pending_values(activity.POSITION) if revs[0] else ()
+        )
+        pending_roster = working.pending_roster() if revs[1] else ()
+        touched: set[int] = set()
+        for who in pending_pos:
+            if who is not None and (cid := _parse_active_cid(who)) is not None:
+                touched.add(cid)
+        for who in pending_roster:
+            if (cid := _parse_active_cid(who)) is not None:
+                touched.add(cid)
+        overlay = (
+            _apply_room_delta(
+                room_map,
+                (
+                    (cid, room_of(cid, base), room_of(cid, None))
+                    for cid in touched
+                ),
+            )
+            if touched
+            else {}
+        )
+        _room_overlay_cache = (buf, base, rev_key, overlay)
+    if overlay and path in overlay:
+        return overlay[path]
+    return room_map.get(path, _EMPTY_ROOM_SET)
 
 
 def occupants_view(
