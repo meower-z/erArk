@@ -9,11 +9,11 @@ Rust 原生与纯 Python 回退间的逐位等价性。
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from fractions import Fraction
 import statistics
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest import mock
 
 from Script.Kernel import _native, core, state as kernel_state
@@ -143,8 +143,8 @@ class ExprMapJitterAndBatchRulesTest(KernelTestCase):
                     st = core.state()
                     out.append(
                         (
-                            st.characters["1"].data["out"],
-                            st.characters["1"].data["fixed"],
+                            cast(int, st.characters["1"].data["out"]),
+                            cast(int, st.characters["1"].data["fixed"]),
                         )
                     )
                 return out
@@ -158,10 +158,8 @@ class ExprMapJitterAndBatchRulesTest(KernelTestCase):
             self.assertLessEqual(draw, 120)
             self.assertEqual(fixed, 95)
             draws_rust.append(draw)
-        # clock == end must NOT collapse to a constant value
         self.assertGreaterEqual(len(set(draws_rust)), 25)
 
-        # Statistical uniformity check over 4100 draws on [80, 120]
         from plugins.expr._fallback import deterministic_jitter_factor_py
 
         samples = [
@@ -181,7 +179,6 @@ class ExprMapJitterAndBatchRulesTest(KernelTestCase):
         mean = statistics.mean(samples)
         self.assertGreater(mean, 98.5)
         self.assertLess(mean, 101.5)
-        # Verify draws_py stayed empty (unused helper guard)
         self.assertEqual(draws_py, [])
 
     def test_map_attr_eq_in_present_and_has_attr_key_parity(self) -> None:
@@ -219,7 +216,6 @@ class ExprMapJitterAndBatchRulesTest(KernelTestCase):
         pred_zero_present = BoolExpr.map_present("char.nested", ("zero",))
         pred_none_eq = BoolExpr.map_eq("char.nested", ("none_v",), None)
         pred_missing_eq = BoolExpr.map_eq("char.nested", ("missing",), None)
-        # Non-scalar dict MUST NOT match None
         pred_dict_not_none = BoolExpr.map_eq("char.nested", ("c",), None)
         pred_in = BoolExpr.map_in("char.nested", ("b",), ("rest", "sleep"))
         pred_id = BoolExpr.map_has_attr_key("global.id_tbl", "who")
@@ -264,19 +260,16 @@ class ExprMapJitterAndBatchRulesTest(KernelTestCase):
         self.assertEqual(
             rust_res,
             [
-                ("1",),  # non-empty dict present
-                (),  # empty dict is falsy -> not present
-                (),  # 0 is falsy -> not present
-                ("1", "2", "3"),  # explicit None or missing == None
-                ("1", "2", "3"),  # missing == None
-                (
-                    "2",
-                    "3",
-                ),  # "1" has non-scalar dict c -> False; "2"/"3" missing -> True
-                ("1",),  # "sleep" in ("rest", "sleep")
-                ("1", "2"),  # "3" absent from global.id_tbl
-                ("1",),  # Fraction(7, 2)
-                ("3",),  # default 99
+                ("1",),
+                (),
+                (),
+                ("1", "2", "3"),
+                ("1", "2", "3"),
+                ("2", "3"),
+                ("1",),
+                ("1", "2"),
+                ("1",),
+                ("3",),
             ],
         )
 
@@ -302,13 +295,13 @@ class ExprMapJitterAndBatchRulesTest(KernelTestCase):
                 st: core.GameState, chg: core.Change
             ) -> core.GameState:
                 cur = core.value(st, chg.who, chg.key)
-                base_m = (
-                    kernel_state.frozen_data(defaults) if cur is None else cur
+                base_m: Mapping[str, core.JSON] = (
+                    kernel_state.frozen_data(defaults)
+                    if cur is None
+                    else cast(Mapping[str, core.JSON], cur)
                 )
                 if chg.op == "patch":
-                    assert isinstance(chg.operand, dict) or hasattr(
-                        chg.operand, "items"
-                    )
+                    assert isinstance(chg.operand, Mapping)
                     batch = kernel_state.MapBatch(base_m)
                     changed = False
                     for k, v in chg.operand.items():
@@ -327,14 +320,18 @@ class ExprMapJitterAndBatchRulesTest(KernelTestCase):
                         )
                     )
                 if chg.op == "commit":
+                    assert isinstance(chg.operand, tuple)
                     exp_old, new_v = chg.operand
                     if cur != exp_old:
                         raise RuntimeError(f"{chg} does not follow {cur!r}")
                     return core.with_value(st, chg.who, chg.key, new_v)
                 if chg.op == "ops":
+                    assert isinstance(chg.operand, tuple)
                     batch = kernel_state.MapBatch(base_m)
-                    for k, v in chg.operand:
-                        batch[k] = v
+                    for item in chg.operand:
+                        assert isinstance(item, tuple)
+                        k, v = item
+                        batch[cast(str, k)] = v
                     return core.with_value(st, chg.who, chg.key, batch.finish())
                 raise RuntimeError(f"unsupported op {chg.op!r}")
 
@@ -392,16 +389,19 @@ class ExprMapJitterAndBatchRulesTest(KernelTestCase):
                 )
                 body_hits = engine.stats()["native_body_hits"] if is_rust else 0
 
-                # Test commit match & mismatch + ops fallback
-                cur1 = st_after.characters["1"].data[map_key]
+                cur1 = cast(
+                    Mapping[str, core.JSON],
+                    st_after.characters["1"].data[map_key],
+                )
                 updated1 = kernel_state.map_set(cur1, "c", 99)
                 st_commit = core.preview(
                     st_after,
                     (core.Change("1", map_key, "commit", (cur1, updated1)),),
                 )
-                self.assertEqual(
-                    st_commit.characters["1"].data[map_key]["c"], 99
+                commit_bag = cast(
+                    Mapping[str, Any], st_commit.characters["1"].data[map_key]
                 )
+                self.assertEqual(commit_bag["c"], 99)
                 with self.assertRaisesRegex(RuntimeError, "does not follow"):
                     core.preview(
                         st_after,
@@ -415,9 +415,11 @@ class ExprMapJitterAndBatchRulesTest(KernelTestCase):
                     st_after,
                     (core.Change("1", map_key, "ops", (("c", 77),)),),
                 )
-                self.assertEqual(st_ops.characters["1"].data[map_key]["c"], 77)
+                ops_bag = cast(
+                    Mapping[str, Any], st_ops.characters["1"].data[map_key]
+                )
+                self.assertEqual(ops_bag["c"], 77)
 
-                # Test set_enabled(False) suppresses hook cleanly
                 hook.set_enabled(False)
                 g_dis = game(
                     10,
@@ -426,13 +428,15 @@ class ExprMapJitterAndBatchRulesTest(KernelTestCase):
                 )
                 core.reset_state(g_dis)
                 core.step()
-                self.assertEqual(
-                    core.state().characters["1"].data[map_key]["a"], 1
+                dis_bag = cast(
+                    Mapping[str, Any],
+                    core.state().characters["1"].data[map_key],
                 )
+                self.assertEqual(dis_bag["a"], 1)
                 hook.set_enabled(True)
 
                 snap = {
-                    who: dict(ch.data[map_key])
+                    who: dict(cast(Mapping[str, Any], ch.data[map_key]))
                     for who, ch in sorted(st_after.characters.items())
                 }
                 return (snap, out_hits, body_hits)

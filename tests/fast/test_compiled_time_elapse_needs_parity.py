@@ -10,9 +10,11 @@ ticked != start）、5 分钟周期止钟与 native_output_hits > 0。
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 import datetime
 from fractions import Fraction
+from typing import Any
 from unittest import mock
 
 from immutables import Map
@@ -114,7 +116,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         cid: int,
         start: int,
         end: int,
-    ) -> needs.Needs:
+    ) -> dict[str, Any]:
         """在指定基准状态上用与编译规则相同的确定性抖动因子运行 realtime_settle 参照实现。"""
         factors = [
             deterministic_jitter_factor_py(
@@ -143,7 +145,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             realtime_settle.character_aotu_change_value(
                 cid, game_time.at(end), game_time.at(start)
             )
-            return dict(needs.of(cid))  # type: ignore[return-value]
+            return dict(needs.of(cid))
 
     def test_compiled_fast_needs_matches_realtime_settle_across_scenarios(
         self,
@@ -154,32 +156,25 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         self._setup_world_state(
             base, npc_ids=(1, 2, 3, 4, 5, 6, 7, 8, 9), duration=20
         )
-        # 1: normal awake
-        # 2: aromatherapy=8 + lactating (talent 27) + milk_max=150 + fractional hit/mana
         kernel_data.put(flags.set, 2, aromatherapy=8)
         ca.talent(2)[27] = 1
         kernel_data.put(pregnancy.set_milk_max, 2, 150)
         kernel_data.set_needs(
             2, hit=Fraction(1501, 2), mana=Fraction(1199, 2), milk=149
         )
-        # 3: already at caps (tired=160, urine=300, hunger=240, milk=200)
         ca.talent(3)[27] = 1
         kernel_data.set_needs(3, tired=160, urine=300, hunger=240, milk=200)
-        # 4: dead -> skipped
         kernel_data.put(activity.set_dead, 4, True)
-        # 5: duration=0 -> true_add_time == 0 -> skipped
         behave(5, constant.Behavior.WAIT, start_time=start_dt, duration=0)
-        # 6: REST -> slow path
         behave(6, constant.Behavior.REST, start_time=start_dt, duration=20)
-        # 7: drunk > 0 -> slow path
         kernel_data.set_needs(7, drunk=10)
-        # 8: body_semen non-empty -> slow path
         with working.based_on(core.state()) as buf:
             with dirty.editing(8) as d:
                 d.body_semen[8] = ["腹", 20, 1, 20]
             core.reset_state(core.preview(core.state(), buf.effects()))
-        # 9: no identity entry despite hit_max > 0 -> must NEVER fire!
-        id_tbl = dict(core.value(core.state(), None, identity.KEY))
+        raw_id_tbl = core.value(core.state(), None, identity.KEY)
+        assert isinstance(raw_id_tbl, Mapping)
+        id_tbl = dict(raw_id_tbl)
         id_tbl.pop("9", None)
         core.reset_state(
             core.with_value(core.state(), None, identity.KEY, id_tbl)
@@ -188,7 +183,6 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         snapshot = core.state()
         end = base + 5
 
-        # Compare Rust native core.step() vs pure-Python fallback core.step()
         from Script.Design import handle_npc_ai
 
         with mock.patch.object(handle_npc_ai, "early_end", return_value=False):
@@ -203,13 +197,11 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
                 else {}
             )
 
-        # 5-minute periodic clock stop (#1473) stays intact!
         self.assertEqual(rust_state.clock, end)
         self.assertEqual(rust_state.data[time_hooks.TICKED], end)
         if mod is not None and core._engine is not None:
             self.assertGreater(rust_stats.get("native_output_hits", 0), 0)
 
-        # Exact parity against realtime_settle for fast-path NPCs 1, 2, 3
         for cid in (1, 2, 3):
             expected = self._run_py_reference(snapshot, cid, base, end)
             actual = dict(needs.of(cid, rust_state))
@@ -217,7 +209,6 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
                 actual, expected, f"mismatch for fast-path npc {cid}"
             )
 
-        # Dead (4), duration=0 (5), missing identity (9) untouched
         for cid in (4, 5, 9):
             self.assertEqual(
                 needs.of(cid, rust_state),
@@ -225,12 +216,10 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
                 f"expected untouched needs for npc {cid}",
             )
 
-        # Slow-path NPCs (6 REST, 7 drunk, 8 body_semen) still evolved via Python slow path
         self.assertGreater(needs.of(6, rust_state)["hit"], 800)
         self.assertLess(needs.of(7, rust_state)["drunk"], 10)
         self.assertLess(dirty.body_semen_amount(8, 8, rust_state), 20)
 
-        # Verify pure-Python fallback produces bit-for-bit identical fast-path needs
         core.reset_state(snapshot)
         with (
             mock.patch.object(core, "_engine", None),
@@ -238,7 +227,6 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             mock.patch.object(_expr, "_rust", None),
             mock.patch.object(handle_npc_ai, "early_end", return_value=False),
         ):
-            # Re-register fallback hook on pure-Python kernel path
             py_effects = time_hooks._FAST_NEEDS_HOOK.evaluate(
                 replace(snapshot, clock=end), base, end
             )
@@ -249,11 +237,8 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
                 needs.of(cid, rust_state),
                 f"Rust vs Python fallback mismatch for npc {cid}",
             )
-        # Slow-path chars (0, 6, 7, 8) must NOT receive any patch from _FAST_NEEDS_HOOK
         patched_whos = {e.who for e in py_effects if isinstance(e, core.Change)}
-        self.assertTrue(
-            patched_whos.issubset({"1", "2"})
-        )  # 3 is capped -> skipped!
+        self.assertTrue(patched_whos.issubset({"1", "2"}))
         self.assertNotIn("0", patched_whos)
         self.assertNotIn("6", patched_whos)
         self.assertNotIn("7", patched_whos)
