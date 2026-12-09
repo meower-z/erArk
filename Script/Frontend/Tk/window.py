@@ -98,24 +98,48 @@ def _fixed_label(
     return label
 
 
+def create_root(
+    normal: screen.ScreenConfig,
+) -> tuple[Tk, FrontendInitConfig]:
+    """启用 Windows DPI 感知，创建并隐藏 Tk 根窗口，加载本地字体并计算前端初始配置。"""
+    _enable_dpi_awareness()
+    root = Tk()
+    root.withdraw()
+    fonts.load_local_fonts(root)
+    config = screen.init_config(
+        normal,
+        root.winfo_screenwidth(),
+        root.winfo_screenheight(),
+    )
+    return root, config
+
+
 class Window:
     """封装 Tk 根窗口、文本框、滚动条、指令输入框以及视口跟随与浏览状态的主窗口类。"""
 
     def __init__(
-        self, normal: WindowConfig, bootstrap: FrontendBootstrap | None = None
+        self,
+        normal: WindowConfig,
+        bootstrap: FrontendBootstrap | None = None,
+        *,
+        root: Tk | None = None,
+        config: FrontendInitConfig | None = None,
     ) -> None:
-        """启用 Windows DPI 感知，创建并最大化 Tk 根窗口，加载字体并按引导数据装配控件。"""
+        """创建或复用已隐藏的 Tk 根窗口，设置缩放与最大化并按引导数据装配控件后显示。"""
         self._bootstrap = (
             FrontendBootstrap() if bootstrap is None else bootstrap
         )
-        _enable_dpi_awareness()
-        self.root = Tk()
-        fonts.load_local_fonts(self.root)
-        self.config: FrontendInitConfig = screen.init_config(
-            normal,
-            self.root.winfo_screenwidth(),
-            self.root.winfo_screenheight(),
-        )
+        if root is None:
+            root, computed = create_root(normal)
+            config = computed if config is None else config
+        elif config is None:
+            config = screen.init_config(
+                normal,
+                root.winfo_screenwidth(),
+                root.winfo_screenheight(),
+            )
+        self.root = root
+        self.config: FrontendInitConfig = config
         self.root.tk.call(
             "tk",
             "scaling",
@@ -124,11 +148,11 @@ class Window:
             ),
         )
         self.root.title(f"{normal.game_name} {normal.verson} -α测")
+        self.root.deiconify()
         if self.root.tk.call("tk", "windowingsystem") == "x11":
             self.root.attributes("-zoomed", True)
         else:
             self.root.state("zoomed")
-        self.root.deiconify()
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(0, weight=1)
         frame = ttk.Frame(self.root, borderwidth=2)
@@ -263,55 +287,24 @@ class Window:
             return
 
     def set_background(self, color: str) -> None:
-        """
-        设置文本框的背景色、选中背景色与光标背景色
-
-        参数：
-        color (str) -- 目标颜色字符串
-
-        返回值类型：None
-        """
+        """设置文本框的背景色、选中背景色与光标背景色。"""
         self.textbox.config(insertbackground=color)
         self.textbox.configure(background=color, selectbackground=color)
 
     def follow(self) -> None:
-        """
-        将视口模式切回 "follow" 并立即将文本框滚至底部最新行
-
-        参数：无
-
-        返回值类型：None
-        """
+        """将视口模式切回 "follow" 并立即将文本框滚至底部最新行。"""
         self.set_view("follow")
         self.apply_viewport()
 
     def player_scrolled(self, event: Event | None = None) -> None:
-        """
-        在玩家滚动后更新视口模式。
-        滚动到底部且未固定页偏移时调用 `follow` 将模式设为 `"follow"` 并重新应用跟随锚点。
-        其余情况将视口模式设为 `"browsing"`。
-
-        参数：
-        event (Event | None) -- Tk 滚轮或拖动事件对象，滚动条或翻页键调用时为 None
-
-        返回值类型：None
-        """
+        """玩家滚动后更新视口模式：滚至底部且未固定页偏移时切回 "follow"，否则切为 "browsing"。"""
         if self.textbox.yview()[1] >= 1.0 and self.top is None:
             self.follow()
         else:
             self.set_view("browsing")
 
     def apply_viewport(self) -> None:
-        """
-        仅在 `"follow"` 模式下更新文本框视口位置，浏览模式下直接返回。
-        更新时先滚至最底部，若文本框不可见或内部高度非正即停止。
-        设置 `top` 时将未读标记 `unread` 向下偏移 `top` 像素后的位置对齐视口顶部。
-        未设置 `top` 且文本以换行结尾时向上回滚末尾空行高度，使最后一行实际内容贴齐底部。
-
-        参数：无
-
-        返回值类型：None
-        """
+        """仅在 "follow" 模式下更新视口：优先按 unread+top 对齐顶部，否则将末行实际内容贴齐底部。"""
         if self.view != "follow":
             return
         text = self.textbox
@@ -326,48 +319,21 @@ class Window:
             text.yview_scroll(-self.pixels("end-1c", "end"), "pixels")
 
     def show_cue(self, shown: bool) -> None:
-        """
-        在输入行右侧的提示标签中显示或清空翻页继续提示文本。
-
-        参数：
-        shown (bool) -- 为 True 时显示翻页提示，为 False 时清空标签文本
-
-        返回值类型：None
-        """
+        """在输入行右侧提示标签中显示（shown 为 True）或清空翻页继续提示文本。"""
         self.cue.configure(text=self._cue_text if shown else "")
 
     def inner(self) -> int:
-        """
-        计算文本框扣除上下边框、焦点高亮边与纵向内边距后的内部像素高度。
-
-        参数：无
-
-        返回值类型：int -- 文本框内部可见区域的垂直像素高度
-        """
+        """计算文本框扣除上下边框、焦点高亮边与纵向内边距后的内部可见像素高度。"""
         text = self.textbox
         edges = ("borderwidth", "highlightthickness", "pady")
         return text.winfo_height() - 2 * sum(int(text.cget(k)) for k in edges)
 
     def end(self) -> str:
-        """
-        返回用于像素统计的有效末尾索引，跳过文本框末尾换行后附带的空行。
-
-        参数：无
-
-        返回值类型：str -- 末尾字符为换行符时返回 `"end-1c"`，否则返回 `"end"`
-        """
+        """返回用于像素统计的有效末尾索引：末尾为换行时返回 "end-1c"，否则返回 "end"。"""
         return "end-1c" if self.textbox.get("end-2c") == "\n" else "end"
 
     def pixels(self, first: str, last: str) -> int:
-        """
-        调用 Tk `count -update -ypixels` 测量文本框内两个索引之间的垂直像素距离。
-
-        参数：
-        first (str) -- 起始文本索引或标记名
-        last (str) -- 结束文本索引或标记名
-
-        返回值类型：int -- 两处位置之间的垂直像素差值
-        """
+        """调用 Tk `count -update -ypixels` 测量文本框内两个索引之间的垂直像素距离。"""
         text = self.textbox
         value = text.tk.call(text, "count", "-update", "-ypixels", first, last)
         return int(value[0] if isinstance(value, tuple) else value or 0)
@@ -377,15 +343,7 @@ class Window:
         self.player_scrolled()
 
     def set_view(self, view: ViewMode) -> None:
-        """
-        切换视口模式，更新输入行右侧固定占位回底标签的文本、配色与光标。
-        目标模式与当前相同时直接返回；切至 "follow" 后调用 on_follow 回调。
-
-        参数：
-        view (ViewMode) -- 目标视口模式，"follow" 或 "browsing"
-
-        返回值类型：None
-        """
+        """切换视口模式并更新回底标签样式；相同时直接返回，切至 "follow" 后触发 on_follow。"""
         if view == self.view:
             return
         self.view = view

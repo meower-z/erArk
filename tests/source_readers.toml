@@ -830,3 +830,13 @@ reads = "Script/Frontend/Tk 下全部 .py 文件的导入语句（经 sources.im
 used_for = "测试：Tk 前端仅导入标准库、Tk/PIL、协议层、前端自身及允许的纯辅助与临时开发模块"
 when = "test"
 capture = "suite"
+
+[[reader]]
+id = "R105"
+file = "tests/static/test_frontend_boundary_guard.py"
+symbol = "game_entry_violations"
+mechanism = "ast"
+reads = "顶层前端入口 game.py 的导入语句（经 sources.import_tree）"
+used_for = "测试：顶层前端入口 game.py 仅导入前端白名单内允许的轻量模块"
+when = "test"
+capture = "suite"

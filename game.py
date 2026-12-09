@@ -1,99 +1,143 @@
 #!/usr/bin/python3
 # -*- coding: UTF-8 -*-
 """
-游戏入口：作为主程序运行时构建数据，初始化配置、Mod、角色模板、地图与内核时钟，
-再以 Tk 窗口启动游戏
+轻量化 Tk 前端父进程入口：初始化轻量基础配置并拉起独立后端子进程，
+通过回环 TCP IPC 完成握手后运行 Tk 主窗口循环，并在退出或异常时按会话结果分类返回退出码。
 """
 
-import sys
+import contextlib
 import logging
-import secrets
-from types import FunctionType
+import os
+import signal
+import sys
+import threading
+from collections.abc import Generator
+from typing import Any
 
-WORKER_JOIN_SECONDS = 5
-"""Tk 主循环退出后主线程等待游戏流程线程结束的最长秒数。"""
+from Script.Config import normal_config
+from Script.Core import game_path_config
+from Script.Frontend.Tk.app import TkFrontend
+from Script.Frontend.Tk.window import create_root
+from Script.Protocol.ipc_process import (
+    BackendProcess,
+    BackendStartupError,
+    classify_session_outcome,
+)
 
-if __name__ == "__main__":
+WORKER_JOIN_SECONDS: float = 5.0
+"""Tk 主循环退出后父进程等待后端子进程优雅退出的最长秒数。"""
 
-    import auto_build_config
-    from Script.Config import normal_config
 
+def _backend_env(cwd: str) -> dict[str, str] | None:
+    game_root = os.path.abspath(game_path_config.game_path)
+    if os.path.normcase(game_root) == os.path.normcase(os.path.abspath(cwd)):
+        return None
+    env = os.environ.copy()
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (
+        f"{game_root}{os.pathsep}{existing}" if existing else game_root
+    )
+    return env
+
+
+def _safe_destroy(root: Any) -> None:
+    try:
+        root.destroy()
+    except Exception:
+        pass
+
+
+@contextlib.contextmanager
+def _posix_signal_guard(frontend: TkFrontend) -> Generator[None]:
+    if (
+        os.name != "posix"
+        or threading.current_thread() is not threading.main_thread()
+    ):
+        yield
+        return
+    signals = (signal.SIGINT, signal.SIGTERM)
+    previous: dict[int, Any] = {}
+
+    def _handle(_signum: int, _frame: Any) -> None:
+        frontend.request_close()
+
+    for sig in signals:
+        previous[sig] = signal.getsignal(sig)
+        signal.signal(sig, _handle)
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def _fail_startup(message: str, exc: BaseException) -> int:
+    detail = f"{message}: {exc}"
+    print(detail, file=sys.stderr, flush=True)
+    logging.error(detail, exc_info=True)
+    return 1
+
+
+def main() -> int:
+    """启动后端子进程、创建隐藏 Tk 根窗口完成 IPC 握手并运行前端主循环，返回进程退出码。"""
     logging.basicConfig(
         format="等级：%(levelname)s，函数名：%(funcName)s，信息为：%(message)s",
         level=logging.WARNING,
     )
-
-    # 初始化游戏基础配置数据
     normal_config.init_normal_config()
-
-    from Script.Core import get_text
-    from Script.Config import game_config, character_config
-
-    _: FunctionType = get_text._
-    """ 翻译api """
-
-    # 载入游戏配置
-    game_config.init()
-    # 初始化Mod系统
-    from Script.Core.mod_manager import init_mod_system
-
-    print("正在加载Mod...")
-    mod_load_success = init_mod_system()
-    if mod_load_success:
-        print("Mod加载完成")
-    else:
-        print("部分Mod加载失败，请检查mod文件夹")
-    # 初始化角色人物卡数据
-    character_config.init_character_tem_data()
-
-    # 载入地图数据
-    from Script.Config import map_config
-
-    map_config.init_map_data()
-
-    from Script.Modules.tk_ui import start_flow
-    import Script.Settle.all_effects
-    import Script.StateMachine
-    import Script.System.Medical_System
-    from Script.Core import game_init
-    import Script.UI.Flow
-
-    # 初始化游戏时间：内核时钟从开局时刻开始，新游戏或读档时再换掉内核的 GameState
-    from Script.Modules.save_load import kernel_state
-
-    kernel_state.reset_clock(kernel_state.first_clock())
-
-    # 性能监控开关：config.ini 中 perf_monitor = 1 时启用 TK 渲染性能埋点与排版补丁
     perf_monitor: int = getattr(normal_config.config_normal, "perf_monitor", 0)
     if perf_monitor:
         from Script.Core import perf_hook
 
         perf_hook.enabled = True
-        try:
-            from profiling import ui_perf_patch
-
-            ui_perf_patch.apply_flow_draw_patches()
-        except Exception as e:
-            print(f"警告：性能监控排版补丁加载失败: {e}")
         print(
             f"性能监控已开启，每屏渲染耗时将写入 {perf_hook.get_output_path()}"
         )
-
-    from Script.Core.frontend_bootstrap import build_frontend_bootstrap
-    from Script.Frontend.Tk.app import TkFrontend
-    from Script.Protocol import ThreadedUiPort
-
-    token = secrets.token_hex(16)
-    port = ThreadedUiPort(token)
+    cwd = os.getcwd()
+    command = [sys.executable, "-m", "Script.Core.backend_process"]
+    backend = BackendProcess()
     try:
-        frontend = TkFrontend(port, token, build_frontend_bootstrap())
-        worker = game_init.start(
-            start_flow.start_frame, port, frontend.init_config
-        )
-    except Exception as e:
-        print(f"游戏初始化失败: {e}")
-        logging.error(f"游戏初始化失败: {str(e)}", exc_info=True)
-        sys.exit(1)
-    frontend.run()
-    port.close("window closed")
-    worker.join(WORKER_JOIN_SECONDS)
+        backend.start(command, cwd=cwd, env=_backend_env(cwd))
+    except (BackendStartupError, Exception) as exc:
+        backend.shutdown(grace_seconds=0.0)
+        return _fail_startup("后端子进程启动失败", exc)
+    try:
+        root, init_config = create_root(normal_config.config_normal)
+    except Exception as exc:
+        backend.shutdown(grace_seconds=0.0)
+        return _fail_startup("Tk 窗口初始化失败", exc)
+    try:
+        port, bootstrap = backend.connect_frontend(init_config)
+    except Exception as exc:
+        _safe_destroy(root)
+        backend.shutdown(grace_seconds=0.0)
+        return _fail_startup("前后端 IPC 握手失败", exc)
+    frontend: TkFrontend | None = None
+    backend_rc: int | None = None
+    try:
+        try:
+            frontend = TkFrontend(
+                port,
+                backend.auth_token,
+                bootstrap,
+                root=root,
+                init_config=init_config,
+            )
+        except Exception as exc:
+            _safe_destroy(root)
+            return _fail_startup("Tk 前端装配失败", exc)
+        with _posix_signal_guard(frontend):
+            frontend.run()
+    finally:
+        port.close()
+        backend_rc = backend.shutdown(grace_seconds=WORKER_JOIN_SECONDS)
+    outcome = classify_session_outcome(
+        port, backend_rc, user_closed=frontend.user_closed
+    )
+    if outcome.exit_code != 0 and outcome.detail:
+        print(outcome.detail, file=sys.stderr, flush=True)
+    return outcome.exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,7 +1,7 @@
 """Tk 前端主控模块，连接 `SessionPort` 消费后端渲染与控制事件并将键鼠操作回传为协议应答。"""
 
 import time
-from tkinter import Event, TclError
+from tkinter import Event, TclError, Tk
 from typing import Literal
 
 from Script.Config import normal_config
@@ -43,20 +43,27 @@ class TkFrontend:
     _pump_delay: int | None = None
     _active_until: float = 0.0
     _bootstrap: FrontendBootstrap = FrontendBootstrap()
+    user_closed: bool = False
+    _close_requested: bool = False
 
     def __init__(
         self,
         port: SessionPort,
         auth_token: str,
         bootstrap: FrontendBootstrap | None = None,
+        *,
+        root: Tk | None = None,
+        init_config: FrontendInitConfig | None = None,
     ) -> None:
         """
-        创建主窗口、提示浮窗、渲染器与输入历史，设置图片字体缩放并附着到会话端口
+        创建或复用主窗口、提示浮窗、渲染器与输入历史，设置图片字体缩放并附着到会话端口
 
         参数：
         port (SessionPort) -- 前端侧会话端口
         auth_token (str) -- 附着端口所用的鉴权令牌
         bootstrap (FrontendBootstrap | None) -- 后端准备的前端启动引导数据
+        root (Tk | None) -- 可选的已预创建根窗口
+        init_config (FrontendInitConfig | None) -- 与预创建根窗口配套的前端初始配置
 
         返回值类型：None
         """
@@ -64,7 +71,12 @@ class TkFrontend:
         self._bootstrap = (
             FrontendBootstrap() if bootstrap is None else bootstrap
         )
-        self.window = Window(normal, self._bootstrap)
+        self.user_closed: bool = False
+        """是否由前端主动调用 close()（如关闭窗口或收到终止信号）结束会话。"""
+        self._close_requested: bool = False
+        self.window = Window(
+            normal, self._bootstrap, root=root, config=init_config
+        )
         """当前前端持有的 Tk 主窗口实例。"""
         self.init_config: FrontendInitConfig = self.window.config
         """主窗口按实际屏幕分辨率算出的前端初始配置。"""
@@ -133,6 +145,10 @@ class TkFrontend:
     def _closed(self) -> bool:
         return self.gate.attention.attention == "closed"
 
+    def request_close(self) -> None:
+        """以信号安全方式标记待关闭状态，由事件泵在下一次主线程周期执行完整关闭。"""
+        self._close_requested = True
+
     def close(self) -> None:
         """
         在窗口尚未关闭时提交窗口关闭取消应答，随后经统一关闭流程断开端口并销毁窗口。
@@ -143,6 +159,7 @@ class TkFrontend:
         返回值类型：None
         """
         if not self._closed:
+            self.user_closed = True
             self._port.submit(Cancel(self._epoch, "window closed"))
         self.pager.close()
 
@@ -220,6 +237,9 @@ class TkFrontend:
         self._pump_id = None
         self._pump_delay = None
         if self._closed:
+            return
+        if self._close_requested:
+            self.close()
             return
         if not self._port.controls(self._epoch):
             self.pager.close()
