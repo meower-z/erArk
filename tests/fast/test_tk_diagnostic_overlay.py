@@ -74,7 +74,8 @@ class Rig:
         w = self.window = Window.__new__(Window)
         w.view = "follow"
         w.scrollbar = object()
-        w.badge = NS(grid=lambda **k: None, grid_remove=lambda: None)
+        w.badge = NS(configure=lambda **k: None)
+        w._badge_text, w._badge_fg, w._badge_bg = "", "", ""
         w.order = Var()
         w.top = None
         w.cue = NS(configure=lambda **k: None)

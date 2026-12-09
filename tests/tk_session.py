@@ -124,16 +124,29 @@ class _Session:
 
     def badge(self) -> bool:
         self.root.update_idletasks()
-        return self.window.badge.winfo_ismapped()
+        badge = self.window.badge
+        return bool(
+            badge.winfo_ismapped()
+            and badge.cget("text")
+            and badge.cget("cursor") == "hand2"
+            and badge.cget("background") != self.window.cue.cget("background")
+        )
 
     def following(self) -> bool:
         last = self.text.dlineinfo("end-2c")
         keys = ("borderwidth", "highlightthickness", "pady")
         edge = sum(int(self.text.cget(key)) for key in keys)
         bottom = self.text.winfo_height() - edge
+        badge = self.window.badge
+        idle_badge = (
+            badge.winfo_ismapped()
+            and not badge.cget("text")
+            and badge.cget("cursor") == ""
+            and badge.cget("background") == self.window.cue.cget("background")
+        )
         return (
             self.window.view == "follow"
-            and not self.badge()
+            and idle_badge
             and last is not None
             and (last[1] + last[3] == bottom or self.text.yview() == (0.0, 1.0))
         )
