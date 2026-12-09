@@ -200,7 +200,7 @@ def validate_bool_spec(spec: Any, depth: int = 1) -> tuple[Any, ...]:
 class PyEvaluator:
     """纯 Python 回退求值上下文，负责单次查询缓存与短路递归求值。"""
 
-    __slots__ = ("_ac", "_bc", "_be", "_fc", "_fe", "_snap")
+    __slots__ = ("_ac", "_bc", "_be", "_default_none", "_fc", "_fe", "_snap")
 
     def __init__(
         self,
@@ -210,6 +210,8 @@ class PyEvaluator:
         ac: dict[str, Any] | None,
         bc: dict[str, bool] | None,
         fc: dict[str, int | Fraction] | None,
+        *,
+        default_none: bool = False,
     ) -> None:
         """初始化求值快照、回调与可选外部缓存。"""
         self._snap = snap
@@ -218,6 +220,7 @@ class PyEvaluator:
         self._ac: dict[str, Any] = {} if ac is None else ac
         self._bc: dict[str, bool] = {} if bc is None else bc
         self._fc: dict[str, int | Fraction] = {} if fc is None else fc
+        self._default_none = default_none
 
     def _attr(self, name: str) -> Any:
         val = self._ac.get(name, _MISSING)
@@ -261,7 +264,10 @@ class PyEvaluator:
         if tag == "const":
             return Fraction(spec[1], spec[2])
         if tag == "attr":
-            return to_fraction(self._attr(spec[1]))
+            raw = self._attr(spec[1])
+            if raw is None and self._default_none:
+                return Fraction(0, 1)
+            return to_fraction(raw)
         if tag == "callback":
             return self._formula_cb(spec[1])
         if tag == "neg":
@@ -318,7 +324,10 @@ class PyEvaluator:
             actual = self._attr(spec[1])
             return any(bool(actual == c) for c in spec[2])
         if tag == "attr_contains":
-            return bool(spec[2] in self._attr(spec[1]))
+            container = self._attr(spec[1])
+            if container is None and self._default_none:
+                return False
+            return bool(spec[2] in container)
         return self._bool_cb(spec[1])
 
 

@@ -1,4 +1,5 @@
 pub mod ast;
+pub mod callbacks;
 pub mod engine;
 pub mod fold;
 
@@ -7,6 +8,9 @@ use std::fmt;
 pub use crate::ast::{
     BigInt, BigRational, BoolExpr, CmpOp, EvalCache, ExprContext, ExprError, ExtractedCondition,
     FormulaExpr, MAX_EXPR_DEPTH, Rational, ScalarValue,
+};
+pub use crate::callbacks::{
+    CoercedNumber, CompiledChangeRule, RoundMode, RuleMode, RuleScope, coerce_rational,
 };
 
 pub use crate::engine::{
