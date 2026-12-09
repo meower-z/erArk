@@ -61,6 +61,25 @@ def _order_font(normal: game_type.NormalConfig, font_size: int) -> dict:
     return style
 
 
+def _fixed_label(
+    holder: Text, text: str, label_font: font.Font, style: dict, column: int
+) -> Label:
+    width = -(-label_font.measure(text) // label_font.measure("0"))
+    label = Label(
+        holder,
+        text="",
+        width=width,
+        foreground=style["foreground"],
+        background=style["background"],
+        font=label_font,
+        bd=0,
+        padx=4,
+        pady=0,
+    )
+    label.grid(column=column, row=0, sticky=(N, S))
+    return label
+
+
 class Window:
     """封装 Tk 根窗口、文本框、滚动条、指令输入框以及视口跟随与浏览状态的主窗口类。"""
 
@@ -202,34 +221,16 @@ class Window:
             width=normal.inputbox_width,
         )
         inputbox.grid(column=1, row=0, sticky=(N, W, E, S))
-        self.badge = Label(
-            holder,
-            text=get_text._("↓最新"),
-            foreground=style["background"],
-            background=style["foreground"],
-            font=entry_font,
-            bd=0,
-            padx=4,
-            pady=0,
-            cursor="hand2",
+        self._badge_text = get_text._("↓最新")
+        self._badge_fg = style["foreground"]
+        self._badge_bg = style["background"]
+        self.badge = _fixed_label(
+            holder, self._badge_text, entry_font, style, 2
         )
-        """浏览模式时显示在输入行右侧、展示 get_text._("↓最新") 且在输入框列先收缩时保持请求宽度的回底标签。"""
+        """位于输入行右侧、采用固定宽度并在浏览模式显示 get_text._("↓最新") 的回底标签。"""
         self._cue_text = get_text._("▼继续")
-        self.cue = Label(
-            holder,
-            text="",
-            width=-(
-                -entry_font.measure(self._cue_text) // entry_font.measure("0")
-            ),
-            foreground=style["foreground"],
-            background=style["background"],
-            font=entry_font,
-            bd=0,
-            padx=4,
-            pady=0,
-        )
+        self.cue = _fixed_label(holder, self._cue_text, entry_font, style, 3)
         """位于输入行最右侧、采用固定宽度显示翻页继续提示的标签控件。"""
-        self.cue.grid(column=3, row=0, sticky=(N, S))
         return inputbox
 
     def _return_focus(self, event: Event | None = None) -> None:
@@ -375,9 +376,8 @@ class Window:
 
     def set_view(self, view: ViewMode) -> None:
         """
-        切换视口模式，并在输入行右侧显示或隐藏回底提示标签。
-        目标模式与当前相同时直接返回。
-        切换至 "follow" 且隐藏标签后会调用 on_follow 回调。
+        切换视口模式，更新输入行右侧固定占位回底标签的文本、配色与光标。
+        目标模式与当前相同时直接返回；切至 "follow" 后调用 on_follow 回调。
 
         参数：
         view (ViewMode) -- 目标视口模式，"follow" 或 "browsing"
@@ -387,8 +387,12 @@ class Window:
         if view == self.view:
             return
         self.view = view
-        if view == "browsing":
-            self.badge.grid(column=2, row=0, sticky=(N, S))
-        else:
-            self.badge.grid_remove()
+        browsing = view == "browsing"
+        self.badge.configure(
+            text=self._badge_text if browsing else "",
+            foreground=self._badge_bg if browsing else self._badge_fg,
+            background=self._badge_fg if browsing else self._badge_bg,
+            cursor="hand2" if browsing else "",
+        )
+        if not browsing:
             self.on_follow()

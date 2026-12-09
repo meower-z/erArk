@@ -247,13 +247,24 @@ def _focus(s: _Session) -> None:
 
 def _badge(s: _Session, language: str) -> None:
     s.write(_LINES, "badge")
-    height, bottom = (
-        s.text.winfo_height(),
-        s.text.winfo_rooty() + s.text.winfo_height(),
-    )
-    s.wheel(-2)
     badge = s.window.badge
-    below = badge.winfo_rooty() >= bottom and s.text.winfo_height() == height
+    before = (
+        s.text.winfo_width(),
+        s.text.winfo_height(),
+        s.window.inputbox.winfo_width(),
+        badge.winfo_reqwidth(),
+        badge.winfo_reqheight(),
+    )
+    bottom = s.text.winfo_rooty() + s.text.winfo_height()
+    s.wheel(-2)
+    after = (
+        s.text.winfo_width(),
+        s.text.winfo_height(),
+        s.window.inputbox.winfo_width(),
+        badge.winfo_reqwidth(),
+        badge.winfo_reqheight(),
+    )
+    below = badge.winfo_rooty() >= bottom and after == before
     text = badge.cget("text") == _BADGE[language]
     s.expect(("flowing/follow", "scroll away"), s.browsing() and below and text)
 

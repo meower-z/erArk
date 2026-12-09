@@ -34,9 +34,16 @@ class Cue:
     text = ""
     def configure(s, text): s.text = text
 class Badge:
-    shown = False
-    def grid(s, **kw): s.shown = True
-    def grid_remove(s): s.shown = False
+    def __init__(s):
+        s.text, s.foreground, s.background, s.cursor = "", "#c8c8c8", "#000", ""
+    def configure(s, **kw):
+        for k, v in kw.items(): setattr(s, k, v)
+    @property
+    def shown(s):
+        return (s.text, s.foreground, s.background, s.cursor) == ("↓最新", "#000", "#c8c8c8", "hand2")
+    @property
+    def idle(s):
+        return (s.text, s.foreground, s.background, s.cursor) == ("", "#c8c8c8", "#000", "")
 class Var:
     value = ""
     def get(s): return s.value
@@ -47,6 +54,7 @@ class Rig:
         s.focused, s.trims = [], []
         w = s.window = Window.__new__(Window)
         w.textbox, w.badge, w.view, w.scrollbar, w.order = s.text, Badge(), "follow", object(), Var()
+        w._badge_text, w._badge_fg, w._badge_bg = "↓最新", "#c8c8c8", "#000"
         w.top, w.cue, w._cue_text = None, Cue(), "cue"
         w.focus_input = lambda: s.focused.append(1)
         w.on_follow = lambda: s.trims.append(1)
@@ -81,8 +89,10 @@ class Rig:
     def enter(s, text=""):
         s.window.order.set(text)
         s.front._enter()
-    def state(s): return s.window.view, s.window.badge.shown, s.text.moves
-FOLLOWED, KEPT = ("follow", False, 1), ("browsing", True, 0)
+    def state(s):
+        badge = "shown" if s.window.badge.shown else ("idle" if s.window.badge.idle else "corrupt")
+        return s.window.view, badge, s.text.moves
+FOLLOWED, KEPT = ("follow", "idle", 1), ("browsing", "shown", 0)
 def check(label, rig, view, sent=(), before=None, **attention):
     now = rig.front.attention
     same = now is before if before is not None and not attention else True
@@ -96,7 +106,7 @@ rig.arrive(chunk)
 check("follow output", rig, FOLLOWED)
 rig = Rig()
 rig.arrive(pause)
-check("follow no output", rig, ("follow", False, 0), attention="awaiting_backend")
+check("follow no output", rig, ("follow", "idle", 0), attention="awaiting_backend")
 for request in (None, pause):
     rig = Rig(request)
     before = rig.front.attention
@@ -158,9 +168,9 @@ for request, act in ((pause, Rig.click), (choose, Rig.enter), (text, Rig.enter))
     check(f"browsing continue {type(request).__name__}", rig, FOLLOWED, before=before)
 rig = Rig(pause)
 rig.click(rig.window.scrollbar)
-check("scrollbar click", rig, ("follow", False, 0), attention="awaiting_backend")
+check("scrollbar click", rig, ("follow", "idle", 0), attention="awaiting_backend")
 rig.click()
-check("continue in follow", rig, ("follow", False, 0), [Continue(1, 1)], attention="flowing")
+check("continue in follow", rig, ("follow", "idle", 0), [Continue(1, 1)], attention="flowing")
 rig = Rig()
 rig.browse()
 rig.arrive(Clear("s", 3, "screen"))
@@ -189,7 +199,7 @@ check("pinned page scrolled to the bottom", rig, KEPT)
 rig.scroll(0.6)
 check("pinned page scrolled away", rig, KEPT)
 rig.click()
-check("pinned page click back", rig, ("follow", False, 1))
+check("pinned page click back", rig, ("follow", "idle", 1))
 rig.window.show_cue(True)
 shown = rig.window.cue.text
 rig.window.show_cue(False)
