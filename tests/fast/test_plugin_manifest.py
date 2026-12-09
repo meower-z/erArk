@@ -344,6 +344,7 @@ class PluginManifestTest(FastTestCase):
                 "character_activation_status",
                 "character_availability_flag_registry",
                 "character_location",
+                "character_predicate_index",
                 "clock_timers",
                 "condition_filter",
                 "dialogue_registry",

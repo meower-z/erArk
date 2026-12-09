@@ -45,7 +45,7 @@ from Script.Modules.gameplay_resolution import (
 )
 from Script.Modules.npc_action_choice import choose, npc_hook
 from Script.Modules.save_load import autosave, reset, settings
-from plugins import working_buffer
+from plugins import character_predicate_index, working_buffer
 
 INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     medical,
@@ -122,6 +122,7 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
 
 OUTER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     working_buffer,
+    character_predicate_index,
     cloth_see,
     player_reactions,
     settings,

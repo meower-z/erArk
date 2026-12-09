@@ -399,8 +399,16 @@ _FIRST_PART_SEX_KEYS = ("6", "7", "8", "9")
 
 
 def may_need_persistent_state(ch_h_state: Mapping[str, Any] | None) -> bool:
-    """O(1) 必要条件预筛：仅当角色存在待检查的身体佩戴道具时返回 True。"""
-    return bool(ch_h_state and ch_h_state.get("body_item"))
+    """O(1) 必要条件预筛：仅当角色存在已启用且带截止时间的身体佩戴道具时返回 True。"""
+    if not ch_h_state:
+        return False
+    body_item = ch_h_state.get("body_item")
+    if not isinstance(body_item, Mapping):
+        return False
+    return any(
+        entry and entry[0] and entry[1] is not None
+        for entry in body_item.values()
+    )
 
 
 def may_need_conscious_continuous(
