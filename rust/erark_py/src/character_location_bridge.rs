@@ -5,15 +5,19 @@ use character_location::{
     INDEX_KEY as LOC_INDEX_KEY, LOCATION_KEY as LOC_KEY, apply_occupancy_delta,
     build_by_location_from_pairs,
 };
-use erark_core::{MapUpdateOp, Value, apply_map_updates_with_base};
+use erark_core::{Effect, MapUpdateOp, Slot, Value, apply_map_updates_with_base};
+use pyo3::exceptions::{PyKeyError, PyTypeError, PyValueError};
+use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyTuple};
+use pyo3::types::{PyDict, PyString, PyTuple};
 
-use crate::engine_bridge::{KernelBindings, NativeCallbackRegistry, NativeMaintainerArgs};
+use crate::commit_batch::PyNativeEffectBatch;
+use crate::engine_bridge::{NativeCallbackRegistry, NativeMaintainerArgs, PyKernelEngine};
 use crate::{PyPersistentMap, extract_str_key, value_to_py, wrap_persistent_map};
 
 const REBUILD_ON_RESET_NATIVE_ID: &str = "character_location.rebuild_on_reset";
 const MAINTAIN_BY_LOCATION_NATIVE_ID: &str = "character_location.maintain_by_location";
+const RELOCATE_NATIVE_ID: &str = "character_location.relocate";
 
 fn extract_optional_str(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Option<Arc<str>>> {
     if obj.is_none() {
@@ -22,15 +26,18 @@ fn extract_optional_str(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Opti
     Ok(Some(extract_str_key(py, obj)?))
 }
 
-fn extract_norm_location_from_char(char_obj: &Bound<'_, PyAny>) -> PyResult<Option<Arc<str>>> {
-    let data = char_obj.getattr("data")?;
+pub(crate) fn extract_norm_location_from_char(
+    char_obj: &Bound<'_, PyAny>,
+) -> PyResult<Option<Arc<str>>> {
+    let py = char_obj.py();
+    let data = char_obj.getattr(intern!(py, "data"))?;
     if let Ok(pm) = data.downcast::<PyPersistentMap>() {
         return Ok(match pm.borrow().inner.get(LOC_KEY) {
             Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
             _ => None,
         });
     }
-    let raw = data.call_method1("get", (LOC_KEY,))?;
+    let raw = data.call_method1(intern!(py, "get"), (LOC_KEY,))?;
     if raw.is_none() {
         return Ok(None);
     }
@@ -42,26 +49,137 @@ fn extract_norm_location_from_char(char_obj: &Bound<'_, PyAny>) -> PyResult<Opti
     Ok(None)
 }
 
-fn location_of_py(state: &Bound<'_, PyAny>, who: &str) -> PyResult<Option<Arc<str>>> {
-    let chars = state.getattr("characters")?;
-    let ch = chars.call_method1("get", (who,))?;
+pub(crate) fn location_of_py(
+    state: &Bound<'_, PyAny>,
+    who: &str,
+) -> PyResult<Option<Arc<str>>> {
+    let py = state.py();
+    let chars = state.getattr(intern!(py, "characters"))?;
+    let ch = chars.call_method1(intern!(py, "get"), (who,))?;
     if ch.is_none() {
         return Ok(None);
     }
     extract_norm_location_from_char(&ch)
 }
 
+fn native_body_relocate<'py>(
+    py: Python<'py>,
+    engine: &PyKernelEngine,
+    args: &Bound<'py, PyTuple>,
+) -> PyResult<Option<PyObject>> {
+    if args.len() != 3 {
+        return Ok(None);
+    }
+    let state = args.get_item(0)?;
+    let who_obj = args.get_item(1)?;
+    let target_obj = args.get_item(2)?;
+
+    if !who_obj.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(format!(
+            "who must be str, got {}",
+            who_obj.get_type().name()?
+        )));
+    }
+    let who_arc = extract_str_key(py, &who_obj)?;
+
+    let normalized: Option<Arc<str>> = if target_obj.is_none() {
+        None
+    } else if target_obj.is_instance_of::<PyString>() {
+        let norm = extract_str_key(py, &target_obj)?;
+        if norm.is_empty() {
+            return Err(PyValueError::new_err(
+                "target_location must be a non-empty string",
+            ));
+        }
+        Some(norm)
+    } else {
+        return Err(PyTypeError::new_err(format!(
+            "target_location must be str or None, got {}",
+            target_obj.get_type().name()?
+        )));
+    };
+
+    let chars = state.getattr(intern!(py, "characters"))?;
+    let ch = chars.call_method1(intern!(py, "get"), (who_arc.as_ref(),))?;
+    if ch.is_none() {
+        return Err(PyKeyError::new_err(who_arc.to_string()));
+    }
+    let data = ch.getattr(intern!(py, "data"))?;
+    let old_opt: Option<Arc<str>> = if let Ok(pm) = data.downcast::<PyPersistentMap>() {
+        match pm.borrow().inner.get(LOC_KEY) {
+            None | Some(Value::Null) => None,
+            Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+            Some(other) => {
+                let py_other = value_to_py(py, other)?;
+                return Err(PyValueError::new_err(format!(
+                    "stored location for {:?} is invalid: {}",
+                    who_arc.as_ref(),
+                    py_other.bind(py).repr()?
+                )));
+            }
+        }
+    } else {
+        let old_raw = data.call_method1(intern!(py, "get"), (LOC_KEY,))?;
+        if old_raw.is_none() {
+            None
+        } else if old_raw.is_instance_of::<PyString>() {
+            let s = extract_str_key(py, &old_raw)?;
+            if s.is_empty() {
+                return Err(PyValueError::new_err(format!(
+                    "stored location for {:?} is invalid: {}",
+                    who_arc.as_ref(),
+                    old_raw.repr()?
+                )));
+            }
+            Some(s)
+        } else {
+            return Err(PyValueError::new_err(format!(
+                "stored location for {:?} is invalid: {}",
+                who_arc.as_ref(),
+                old_raw.repr()?
+            )));
+        }
+    };
+
+    if old_opt == normalized {
+        return Ok(Some(PyTuple::empty(py).into_any().unbind()));
+    }
+
+    let old_val = match old_opt {
+        Some(s) => Value::Str(s),
+        None => Value::Null,
+    };
+    let new_val = match normalized {
+        Some(s) => Value::Str(s),
+        None => Value::Null,
+    };
+    let eff = Effect::StateChange {
+        who: Some(who_arc),
+        key: Arc::from(LOC_KEY),
+        old: old_val,
+        new: new_val,
+    };
+    let batch = PyNativeEffectBatch::new(
+        vec![eff],
+        Vec::new(),
+        false,
+        engine.bindings().effect_classes(),
+    );
+    Ok(Some(Py::new(py, batch)?.into_any()))
+}
+
 fn rebuild_character_location_index_py<'py>(
     py: Python<'py>,
-    bindings: &KernelBindings,
+    engine: &PyKernelEngine,
     state: &Bound<'py, PyAny>,
 ) -> PyResult<Option<PyObject>> {
-    let index_obj = state.getattr("index")?;
+    let bindings = engine.bindings();
+    let index_obj = state.getattr(intern!(py, "index"))?;
     let Ok(idx_pm) = index_obj.downcast::<PyPersistentMap>() else {
         return Ok(None);
     };
-    let chars = state.getattr("characters")?;
-    let items = chars.call_method0("items")?;
+    let chars = state.getattr(intern!(py, "characters"))?;
+    let items = chars.call_method0(intern!(py, "items"))?;
     let mut pairs: Vec<(Arc<str>, Arc<str>)> = Vec::new();
     for pair in items.try_iter()? {
         let pair = pair?;
@@ -79,9 +197,9 @@ fn rebuild_character_location_index_py<'py>(
     let py_index = wrap_persistent_map(py, new_index)?;
     let next_state = bindings.new_game_state(
         py,
-        state.getattr("clock")?,
+        state.getattr(intern!(py, "clock"))?,
         chars,
-        state.getattr("data")?,
+        state.getattr(intern!(py, "data"))?,
         py_index,
     )?;
     Ok(Some(next_state.unbind()))
@@ -89,9 +207,10 @@ fn rebuild_character_location_index_py<'py>(
 
 fn run_native_character_location_maintainer<'py>(
     py: Python<'py>,
-    bindings: &KernelBindings,
-    args: &NativeMaintainerArgs<'_, 'py>,
+    engine: &PyKernelEngine,
+    args: &mut NativeMaintainerArgs<'_, 'py>,
 ) -> PyResult<Option<PyObject>> {
+    let bindings = engine.bindings();
     let mut touched: BTreeSet<Arc<str>> = BTreeSet::new();
     if let Some(whos) = args.char_map.get(LOC_KEY) {
         for who in whos {
@@ -105,7 +224,7 @@ fn run_native_character_location_maintainer<'py>(
         return Ok(Some(args.after.clone().unbind()));
     }
 
-    let index_obj = args.after.getattr("index")?;
+    let index_obj = args.after.getattr(intern!(py, "index"))?;
     let Ok(idx_pm) = index_obj.downcast::<PyPersistentMap>() else {
         return Ok(None);
     };
@@ -134,26 +253,25 @@ fn run_native_character_location_maintainer<'py>(
             let py_index = wrap_persistent_map(py, new_index)?;
             let next_state = bindings.new_game_state(
                 py,
-                args.after.getattr("clock")?,
-                args.after.getattr("characters")?,
-                args.after.getattr("data")?,
+                args.after.getattr(intern!(py, "clock"))?,
+                args.after.getattr(intern!(py, "characters"))?,
+                args.after.getattr(intern!(py, "data"))?,
                 py_index,
             )?;
             if args.track_writes {
                 for sub in subkeys {
-                    let slot = PyTuple::new(py, ["is", LOC_INDEX_KEY, sub.as_ref()])?;
-                    args.changed_slots.add(slot)?;
+                    args.changed_slots
+                        .push(Slot::IndexSub(Arc::from(LOC_INDEX_KEY), sub));
                 }
             }
             Ok(Some(next_state.unbind()))
         }
         _ => {
-            let Some(rebuilt) = rebuild_character_location_index_py(py, bindings, args.after)? else {
+            let Some(rebuilt) = rebuild_character_location_index_py(py, engine, args.after)? else {
                 return Ok(None);
             };
             if args.track_writes {
-                let slot = PyTuple::new(py, ["i", LOC_INDEX_KEY])?;
-                args.changed_slots.add(slot)?;
+                args.changed_slots.push(Slot::Index(Arc::from(LOC_INDEX_KEY)));
             }
             Ok(Some(rebuilt))
         }
@@ -169,6 +287,7 @@ pub(crate) fn register_native_callbacks(registry: &mut NativeCallbackRegistry) {
         MAINTAIN_BY_LOCATION_NATIVE_ID,
         Arc::new(run_native_character_location_maintainer),
     );
+    registry.register_body(RELOCATE_NATIVE_ID, Arc::new(native_body_relocate));
 }
 
 #[pyfunction]

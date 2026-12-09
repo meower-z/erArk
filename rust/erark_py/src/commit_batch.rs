@@ -1,0 +1,756 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use erark_core::{
+    ChangePayload, Effect, PersistentMap, PersistentMapMutation, Slot, Value,
+};
+use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError};
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PySlice, PyString, PyTuple};
+
+use crate::engine_bridge::KernelBindings;
+use crate::state_bridge::slot_to_py;
+use crate::{PyPersistentMap, extract_str_key, wrap_persistent_map, py_to_value, value_to_py};
+
+pub(crate) struct EffectClasses {
+    pub(crate) state_change_cls: Py<PyAny>,
+    pub(crate) change_cls: Py<PyAny>,
+    pub(crate) interrupt_cls: Py<PyAny>,
+    pub(crate) add_character_cls: Py<PyAny>,
+    pub(crate) remove_character_cls: Py<PyAny>,
+}
+
+impl EffectClasses {
+    pub(crate) fn effect_to_py(&self, py: Python<'_>, eff: &Effect) -> PyResult<PyObject> {
+        match eff {
+            Effect::StateChange { who, key, old, new } => {
+                let old_py = value_to_py(py, old)?;
+                let new_py = value_to_py(py, new)?;
+                let obj = self.state_change_cls.bind(py).call1((
+                    who.as_deref(),
+                    key.as_ref(),
+                    old_py,
+                    new_py,
+                ))?;
+                Ok(obj.unbind())
+            }
+            Effect::Change(ChangePayload {
+                who,
+                key,
+                op,
+                operand,
+                reason,
+            }) => {
+                let op_py = value_to_py(py, operand)?;
+                let reason_py = value_to_py(py, reason)?;
+                let obj = self.change_cls.bind(py).call1((
+                    who.as_deref(),
+                    key.as_ref(),
+                    op.as_ref(),
+                    op_py,
+                    reason_py,
+                ))?;
+                Ok(obj.unbind())
+            }
+            Effect::Interrupt { who } => {
+                let obj = self.interrupt_cls.bind(py).call1((who.as_ref(),))?;
+                Ok(obj.unbind())
+            }
+            Effect::AddCharacter { who, data } => {
+                let py_data = wrap_persistent_map(py, data.clone())?;
+                let obj = self
+                    .add_character_cls
+                    .bind(py)
+                    .call1((who.as_ref(), py_data))?;
+                Ok(obj.unbind())
+            }
+            Effect::RemoveCharacter { who } => {
+                let obj = self.remove_character_cls.bind(py).call1((who.as_ref(),))?;
+                Ok(obj.unbind())
+            }
+            Effect::Notice { .. } => Err(PyTypeError::new_err(
+                "native Effect::Notice is not supported in NativeEffectBatch",
+            )),
+        }
+    }
+}
+
+/// Rust-native immutable effect batch that stays zero-copy inside `KernelEngine`
+/// and lazily materializes Python `StateChange`/`Change` objects only when inspected from Python.
+#[pyclass(frozen, name = "NativeEffectBatch")]
+pub(crate) struct PyNativeEffectBatch {
+    effects: Vec<Effect>,
+    py_effects: Vec<Py<PyAny>>,
+    has_notices: bool,
+    settled: Arc<AtomicBool>,
+    materialized: Arc<Mutex<Option<Py<PyTuple>>>>,
+    classes: Arc<EffectClasses>,
+}
+
+impl PyNativeEffectBatch {
+    pub(crate) fn new(
+        effects: Vec<Effect>,
+        py_effects: Vec<Py<PyAny>>,
+        has_notices: bool,
+        classes: Arc<EffectClasses>,
+    ) -> Self {
+        Self {
+            effects,
+            py_effects,
+            has_notices,
+            settled: Arc::new(AtomicBool::new(false)),
+            materialized: Arc::new(Mutex::new(None)),
+            classes,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.py_effects.is_empty() && self.effects.is_empty()
+    }
+
+    pub(crate) fn mark_settled(&self) {
+        self.settled.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn settled_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.settled)
+    }
+
+    pub(crate) fn materialized_cache(&self) -> Arc<Mutex<Option<Py<PyTuple>>>> {
+        Arc::clone(&self.materialized)
+    }
+
+    pub(crate) fn effects(&self) -> &[Effect] {
+        &self.effects
+    }
+
+    pub(crate) fn py_effects(&self) -> &[Py<PyAny>] {
+        &self.py_effects
+    }
+
+    pub(crate) fn has_notices_flag(&self) -> bool {
+        self.has_notices
+    }
+
+    pub(crate) fn classes(&self) -> &Arc<EffectClasses> {
+        &self.classes
+    }
+
+    pub(crate) fn materialize_tuple<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        {
+            let guard = self
+                .materialized
+                .lock()
+                .expect("NativeEffectBatch materialized lock poisoned");
+            if let Some(ref cached) = *guard {
+                return Ok(cached.bind(py).clone());
+            }
+        }
+        let total = self.py_effects.len() + self.effects.len();
+        let mut out: Vec<PyObject> = Vec::with_capacity(total);
+        for obj in &self.py_effects {
+            out.push(obj.clone_ref(py));
+        }
+        for eff in &self.effects {
+            out.push(self.classes.effect_to_py(py, eff)?);
+        }
+        let tup = PyTuple::new(py, out)?;
+        let mut guard = self
+            .materialized
+            .lock()
+            .expect("NativeEffectBatch materialized lock poisoned");
+        *guard = Some(tup.clone().unbind());
+        Ok(tup)
+    }
+
+    pub(crate) fn append_native(
+        py: Python<'_>,
+        existing: &Bound<'_, PyAny>,
+        emitted: Vec<Effect>,
+        classes: Arc<EffectClasses>,
+        notice_cls: &Bound<'_, PyAny>,
+    ) -> PyResult<PyObject> {
+        if emitted.is_empty() {
+            return Ok(existing.clone().unbind());
+        }
+        if let Ok(batch) = existing.downcast::<PyNativeEffectBatch>() {
+            let b = batch.get();
+            b.mark_settled();
+            let mut combined_py = Vec::with_capacity(b.py_effects.len());
+            for obj in &b.py_effects {
+                combined_py.push(obj.clone_ref(py));
+            }
+            let mut combined_native = Vec::with_capacity(b.effects.len() + emitted.len());
+            combined_native.extend(b.effects.iter().cloned());
+            combined_native.extend(emitted);
+            let next = PyNativeEffectBatch::new(
+                combined_native,
+                combined_py,
+                b.has_notices,
+                classes,
+            );
+            return Ok(Py::new(py, next)?.into_any());
+        }
+        let mut py_effects: Vec<Py<PyAny>> = Vec::new();
+        let mut has_notices = false;
+        if let Ok(tup) = existing.downcast::<PyTuple>() {
+            if !tup.is_empty() {
+                py_effects.reserve(tup.len());
+                for item in tup.iter() {
+                    if item.is_instance(notice_cls)? {
+                        has_notices = true;
+                    }
+                    py_effects.push(item.unbind());
+                }
+            }
+        } else {
+            for item in existing.try_iter()? {
+                let item = item?;
+                if item.is_instance(notice_cls)? {
+                    has_notices = true;
+                }
+                py_effects.push(item.unbind());
+            }
+        }
+        let next = PyNativeEffectBatch::new(emitted, py_effects, has_notices, classes);
+        Ok(Py::new(py, next)?.into_any())
+    }
+}
+
+#[pymethods]
+impl PyNativeEffectBatch {
+    #[getter]
+    fn has_notices(&self) -> bool {
+        self.has_notices
+    }
+
+    fn __len__(&self) -> usize {
+        self.py_effects.len() + self.effects.len()
+    }
+
+    fn __bool__(&self) -> bool {
+        !self.is_empty()
+    }
+
+    fn __iter__(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let tup = self.materialize_tuple(py)?;
+        Ok(tup.call_method0(intern!(py, "__iter__"))?.unbind())
+    }
+
+    fn __getitem__(&self, py: Python<'_>, index: &Bound<'_, PyAny>) -> PyResult<PyObject> {
+        if index.is_instance_of::<PySlice>() {
+            let tup = self.materialize_tuple(py)?;
+            return Ok(tup.as_any().get_item(index)?.unbind());
+        }
+        let raw_idx: isize = index.extract()?;
+        let total = self.__len__() as isize;
+        let idx = if raw_idx < 0 { raw_idx + total } else { raw_idx };
+        if idx < 0 || idx >= total {
+            return Err(PyIndexError::new_err("NativeEffectBatch index out of range"));
+        }
+        let tup = self.materialize_tuple(py)?;
+        Ok(tup.get_item(idx as usize)?.unbind())
+    }
+
+    fn __eq__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<PyObject> {
+        if let Ok(other_batch) = other.downcast::<PyNativeEffectBatch>() {
+            let ob = other_batch.get();
+            if self.__len__() != ob.__len__() {
+                return Ok(false.into_pyobject(py)?.to_owned().into_any().unbind());
+            }
+            if self.py_effects.is_empty() && ob.py_effects.is_empty() {
+                let eq = self.effects == ob.effects;
+                return Ok(eq.into_pyobject(py)?.to_owned().into_any().unbind());
+            }
+            let a = self.materialize_tuple(py)?;
+            let b = ob.materialize_tuple(py)?;
+            let eq = a.eq(&b)?;
+            return Ok(eq.into_pyobject(py)?.to_owned().into_any().unbind());
+        }
+        if other.is_instance_of::<PyTuple>() {
+            let tup = self.materialize_tuple(py)?;
+            let eq = tup.eq(other)?;
+            return Ok(eq.into_pyobject(py)?.to_owned().into_any().unbind());
+        }
+        Ok(py.NotImplemented())
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let tup = self.materialize_tuple(py)?;
+        tup.repr()?.extract()
+    }
+}
+
+fn extract_pm_from_py(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<PersistentMap> {
+    if let Ok(pm) = obj.downcast::<PyPersistentMap>() {
+        return Ok(pm.get().inner.clone());
+    }
+    match py_to_value(py, obj)? {
+        Value::Map(m) => Ok(m),
+        _ => Err(PyTypeError::new_err("expected a mapping for state data")),
+    }
+}
+
+/// Rust-native single-round state commit builder operating directly on `PyPersistentMap`
+/// without bouncing through Python `TrackedStateBatch` / `StateBatch` / `frozen` / `dataclasses.replace`.
+pub(crate) struct RustCommitBatch<'py> {
+    base_game: Bound<'py, PyAny>,
+    base_clock: i64,
+    base_chars: Bound<'py, PyAny>,
+    base_data_py: Bound<'py, PyAny>,
+    base_index_py: Bound<'py, PyAny>,
+    base_data_pm: Option<PersistentMap>,
+    data_mut: Option<PersistentMapMutation>,
+    last_char: Option<(Arc<str>, Option<Bound<'py, PyAny>>, PersistentMapMutation)>,
+    char_data_muts: HashMap<Arc<str>, (Option<Bound<'py, PyAny>>, PersistentMapMutation)>,
+    char_actions: HashMap<Arc<str>, Bound<'py, PyAny>>,
+    added_chars: HashSet<Arc<str>>,
+    removed_chars: HashSet<Arc<str>>,
+    dirty: bool,
+}
+
+impl<'py> RustCommitBatch<'py> {
+    pub(crate) fn new(py: Python<'py>, game: Bound<'py, PyAny>) -> PyResult<Self> {
+        let base_clock: i64 = game.getattr(intern!(py, "clock"))?.extract()?;
+        let base_chars = game.getattr(intern!(py, "characters"))?;
+        let base_data_py = game.getattr(intern!(py, "data"))?;
+        let base_index_py = game.getattr(intern!(py, "index"))?;
+        let base_data_pm = base_data_py
+            .downcast::<PyPersistentMap>()
+            .ok()
+            .map(|pm| pm.get().inner.clone());
+        Ok(Self {
+            base_game: game,
+            base_clock,
+            base_chars,
+            base_data_py,
+            base_index_py,
+            base_data_pm,
+            data_mut: None,
+            last_char: None,
+            char_data_muts: HashMap::new(),
+            char_actions: HashMap::new(),
+            added_chars: HashSet::new(),
+            removed_chars: HashSet::new(),
+            dirty: false,
+        })
+    }
+
+    fn ensure_global_mut(&mut self, py: Python<'py>) -> PyResult<&mut PersistentMapMutation> {
+        if self.data_mut.is_none() {
+            let base_pm = match &self.base_data_pm {
+                Some(pm) => pm.clone(),
+                None => extract_pm_from_py(py, &self.base_data_py)?,
+            };
+            self.data_mut = Some(base_pm.mutate());
+        }
+        Ok(self.data_mut.as_mut().expect("data_mut initialized"))
+    }
+
+    fn char_exists(&self, who: &str) -> PyResult<bool> {
+        if self.added_chars.contains(who) {
+            return Ok(true);
+        }
+        if self.removed_chars.contains(who) {
+            return Ok(false);
+        }
+        self.base_chars.contains(who)
+    }
+
+    fn base_char_obj(&self, who: &str) -> PyResult<Bound<'py, PyAny>> {
+        if self.removed_chars.contains(who) {
+            return Err(PyRuntimeError::new_err(format!("{who} is not in the game")));
+        }
+        match self.base_chars.get_item(who) {
+            Ok(ch) => Ok(ch),
+            Err(_) => Err(PyRuntimeError::new_err(format!("{who} is not in the game"))),
+        }
+    }
+
+    fn ensure_char_mut(
+        &mut self,
+        py: Python<'py>,
+        who: &Arc<str>,
+    ) -> PyResult<&mut PersistentMapMutation> {
+        if let Some((lw, _, _)) = &self.last_char {
+            if lw.as_ref() == who.as_ref() {
+                return Ok(&mut self.last_char.as_mut().expect("last_char").2);
+            }
+        }
+        if self.removed_chars.contains(who.as_ref()) && !self.added_chars.contains(who.as_ref()) {
+            return Err(PyRuntimeError::new_err(format!("{who} is not in the game")));
+        }
+        if let Some((prev_who, prev_ch, prev_mut)) = self.last_char.take() {
+            self.char_data_muts.insert(prev_who, (prev_ch, prev_mut));
+        }
+        if let Some((ch_opt, pm_mut)) = self.char_data_muts.remove(who) {
+            self.last_char = Some((who.clone(), ch_opt, pm_mut));
+            return Ok(&mut self.last_char.as_mut().expect("last_char").2);
+        }
+        let ch = self.base_char_obj(who.as_ref())?;
+        let data_obj = ch.getattr(intern!(py, "data"))?;
+        let pm = extract_pm_from_py(py, &data_obj)?;
+        self.last_char = Some((who.clone(), Some(ch), pm.mutate()));
+        Ok(&mut self.last_char.as_mut().expect("last_char").2)
+    }
+
+    pub(crate) fn apply_native_state_change(
+        &mut self,
+        py: Python<'py>,
+        bindings: &KernelBindings,
+        who: Option<&Arc<str>>,
+        key: &Arc<str>,
+        old: &Value,
+        new: &Value,
+    ) -> PyResult<()> {
+        let map_mut = match who {
+            None => self.ensure_global_mut(py)?,
+            Some(w) => self.ensure_char_mut(py, w)?,
+        };
+        let matches = match map_mut.get(key.as_ref()) {
+            Some(cur) => cur.py_eq(old),
+            None => matches!(old, Value::Null),
+        };
+        if !matches {
+            let current = map_mut.get(key.as_ref()).cloned().unwrap_or(Value::Null);
+            let cur_py = value_to_py(py, &current)?;
+            let old_py = value_to_py(py, old)?;
+            let new_py = value_to_py(py, new)?;
+            let sc =
+                bindings.new_state_change(py, who.map(Arc::as_ref), key.as_ref(), old_py, new_py)?;
+            return Err(PyRuntimeError::new_err(format!(
+                "{} does not follow {}",
+                sc.str()?,
+                cur_py.bind(py).repr()?
+            )));
+        }
+        map_mut.set(key.clone(), new.clone());
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub(crate) fn apply_py_state_change(
+        &mut self,
+        py: Python<'py>,
+        bindings: &KernelBindings,
+        e: &Bound<'py, PyAny>,
+        owners: &Bound<'py, PyAny>,
+    ) -> PyResult<(Option<Arc<str>>, Arc<str>)> {
+        let key_obj = e.getattr(intern!(py, "key"))?;
+        if owners.contains(&key_obj)? {
+            return Err(PyRuntimeError::new_err(format!(
+                "{} changes only by its owner's rule",
+                key_obj.str()?
+            )));
+        }
+        let who_obj = e.getattr(intern!(py, "who"))?;
+        let who_arc: Option<Arc<str>> = if who_obj.is_none() {
+            None
+        } else {
+            Some(extract_str_key(py, &who_obj)?)
+        };
+        let key_arc = extract_str_key(py, &key_obj)?;
+        let old_obj = e.getattr(intern!(py, "old"))?;
+        let new_obj = e.getattr(intern!(py, "new"))?;
+        let new_val = py_to_value(py, &new_obj)?;
+        let map_mut = match who_arc.as_ref() {
+            None => self.ensure_global_mut(py)?,
+            Some(w) => self.ensure_char_mut(py, w)?,
+        };
+        let cur_ref = map_mut.get(key_arc.as_ref());
+        let old_is_scalar_or_pm = old_obj.is_none()
+            || old_obj.is_instance_of::<PyBool>()
+            || old_obj.is_exact_instance_of::<PyInt>()
+            || old_obj.is_exact_instance_of::<PyFloat>()
+            || old_obj.is_exact_instance_of::<PyString>()
+            || old_obj.is_instance_of::<PyPersistentMap>();
+        let matches = if old_is_scalar_or_pm {
+            match py_to_value(py, &old_obj) {
+                Ok(old_val) => match cur_ref {
+                    Some(cur) => cur.py_eq(&old_val),
+                    None => matches!(old_val, Value::Null),
+                },
+                Err(_) => false,
+            }
+        } else {
+            let current = cur_ref.cloned().unwrap_or(Value::Null);
+            let cur_py = value_to_py(py, &current)?;
+            let mut eq = cur_py.bind(py).eq(&old_obj)?;
+            if !eq
+                && old_obj.is_instance(bindings.mapping_abc(py))?
+                && !bindings.is_persistent_map(py, &old_obj)?
+            {
+                let frozen_old = bindings.frozen(py, &old_obj)?;
+                eq = cur_py.bind(py).eq(&frozen_old)?;
+            }
+            eq
+        };
+        if !matches {
+            let current = cur_ref.cloned().unwrap_or(Value::Null);
+            let cur_py = value_to_py(py, &current)?;
+            return Err(PyRuntimeError::new_err(format!(
+                "{} does not follow {}",
+                e.str()?,
+                cur_py.bind(py).repr()?
+            )));
+        }
+        map_mut.set(key_arc.clone(), new_val);
+        self.dirty = true;
+        Ok((who_arc, key_arc))
+    }
+
+    pub(crate) fn apply_interrupt(
+        &mut self,
+        py: Python<'py>,
+        bindings: &KernelBindings,
+        who: &Arc<str>,
+    ) -> PyResult<bool> {
+        let act = if let Some(a) = self.char_actions.get(who) {
+            a.clone()
+        } else {
+            let ch = self.base_char_obj(who.as_ref())?;
+            ch.getattr(intern!(py, "action"))?
+        };
+        if !act
+            .getattr(intern!(py, "status"))?
+            .is(bindings.status_in_progress(py))
+        {
+            return Ok(false);
+        }
+        let start: i64 = act.getattr(intern!(py, "start"))?.extract()?;
+        let duration: i64 = act.getattr(intern!(py, "duration"))?.extract()?;
+        let end = start + duration;
+        if self.base_clock < start || self.base_clock >= end {
+            return Ok(false);
+        }
+        let interrupted = bindings.new_action(
+            py,
+            act.getattr(intern!(py, "who"))?,
+            act.getattr(intern!(py, "action_id"))?,
+            act.getattr(intern!(py, "action_data"))?,
+            start,
+            duration,
+            bindings.status_interrupted(py).clone(),
+            self.base_clock.into_pyobject(py)?.into_any(),
+            act.getattr(intern!(py, "end_settled"))?.extract::<bool>()?,
+        )?;
+        self.char_actions.insert(who.clone(), interrupted);
+        self.dirty = true;
+        Ok(true)
+    }
+
+    pub(crate) fn apply_add_character(
+        &mut self,
+        py: Python<'py>,
+        bindings: &KernelBindings,
+        who: &Arc<str>,
+        data_pm: PersistentMap,
+    ) -> PyResult<()> {
+        if self.char_exists(who.as_ref())? {
+            return Err(PyRuntimeError::new_err(format!(
+                "{who} is already in the game"
+            )));
+        }
+        let act = bindings.new_action(
+            py,
+            who.as_ref().into_pyobject(py)?.into_any(),
+            bindings.idle_name().into_pyobject(py)?.into_any(),
+            py.None().into_bound(py),
+            self.base_clock,
+            0,
+            bindings.status_finished(py).clone(),
+            py.None().into_bound(py),
+            true,
+        )?;
+        self.removed_chars.remove(who);
+        self.added_chars.insert(who.clone());
+        self.char_actions.insert(who.clone(), act);
+        self.char_data_muts.insert(who.clone(), (None, data_pm.mutate()));
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub(crate) fn apply_remove_character(&mut self, who: &Arc<str>) -> PyResult<()> {
+        if !self.char_exists(who.as_ref())? {
+            return Err(PyRuntimeError::new_err(format!("{who} is not in the game")));
+        }
+        let was_added = self.added_chars.remove(who);
+        if let Some((lw, _, _)) = &self.last_char {
+            if lw.as_ref() == who.as_ref() {
+                self.last_char = None;
+            }
+        }
+        self.char_data_muts.remove(who);
+        self.char_actions.remove(who);
+        if !was_added {
+            self.removed_chars.insert(who.clone());
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub(crate) fn finish(
+        mut self,
+        py: Python<'py>,
+        bindings: &KernelBindings,
+        slots: &[Slot],
+        roster_touched: &BTreeSet<Arc<str>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        if !self.dirty {
+            return Ok(self.base_game);
+        }
+        let single_char_data_only = self.added_chars.is_empty()
+            && self.removed_chars.is_empty()
+            && self.char_actions.is_empty()
+            && self.char_data_muts.is_empty()
+            && self.last_char.is_some();
+
+        if single_char_data_only {
+            let (who, orig_ch_opt, pm_mut) = self.last_char.take().expect("last_char");
+            let orig_ch = orig_ch_opt.expect("existing char");
+            let act = orig_ch.getattr(intern!(py, "action"))?;
+            let py_pm = wrap_persistent_map(py, pm_mut.finish())?.into_bound(py);
+            let new_ch = bindings.new_character(py, act, py_pm)?;
+            let new_chars = self
+                .base_chars
+                .call_method1(intern!(py, "set"), (who.as_ref(), new_ch))?;
+            if bindings.has_data_only_frames(py)? {
+                bindings.record_data_only_chars(py, &self.base_chars, &new_chars)?;
+            }
+            let new_data = match self.data_mut {
+                Some(dm) => wrap_persistent_map(py, dm.finish())?.into_bound(py),
+                None => self.base_data_py,
+            };
+            let new_game = bindings.new_game_state(
+                py,
+                self.base_clock.into_pyobject(py)?.into_any(),
+                new_chars,
+                new_data,
+                self.base_index_py.unbind(),
+            )?;
+            if roster_touched.is_empty() && !slots.is_empty() && bindings.has_rule_frames(py)? {
+                let py_slots = PyList::empty(py);
+                for slot in slots {
+                    py_slots.append(slot_to_py(py, slot)?)?;
+                }
+                bindings.record_writes(py, &self.base_game, &new_game, &py_slots)?;
+            }
+            return Ok(new_game);
+        }
+
+        if let Some((lw, ch_opt, pm_mut)) = self.last_char.take() {
+            self.char_data_muts.insert(lw, (ch_opt, pm_mut));
+        }
+
+        let data_only = self.added_chars.is_empty()
+            && self.removed_chars.is_empty()
+            && self.char_actions.is_empty()
+            && !self.char_data_muts.is_empty();
+
+        let chars_changed = !self.removed_chars.is_empty()
+            || !self.added_chars.is_empty()
+            || !self.char_data_muts.is_empty()
+            || !self.char_actions.is_empty();
+
+        let new_chars = if chars_changed {
+            let chars_mut = self.base_chars.call_method0(intern!(py, "mutate"))?;
+            if data_only {
+                for (who, (orig_ch_opt, pm_mut)) in self.char_data_muts.drain() {
+                    let orig_ch = orig_ch_opt.expect("existing char");
+                    let act_obj = orig_ch.getattr(intern!(py, "action"))?;
+                    let py_pm = wrap_persistent_map(py, pm_mut.finish())?.into_bound(py);
+                    let new_ch = bindings.new_character(py, act_obj, py_pm)?;
+                    chars_mut.set_item(who.as_ref(), new_ch)?;
+                }
+            } else {
+                for who in &self.removed_chars {
+                    chars_mut.del_item(who.as_ref())?;
+                }
+                // Collect all characters whose data or action changed (including newly added).
+                let mut touched_keys: Vec<Arc<str>> = Vec::with_capacity(
+                    self.char_data_muts.len() + self.char_actions.len(),
+                );
+                for who in self.char_data_muts.keys() {
+                    touched_keys.push(who.clone());
+                }
+                for who in self.char_actions.keys() {
+                    if !self.char_data_muts.contains_key(who) {
+                        touched_keys.push(who.clone());
+                    }
+                }
+                for who in touched_keys {
+                    let act_override = self.char_actions.remove(&who);
+                    let data_entry = self.char_data_muts.remove(&who);
+                    let (act_obj, data_obj) = match (act_override, data_entry) {
+                        (Some(act), Some((_, pm_mut))) => {
+                            let py_pm = wrap_persistent_map(py, pm_mut.finish())?;
+                            (act, py_pm.into_bound(py))
+                        }
+                        (None, Some((Some(orig_ch), pm_mut))) => {
+                            let act = orig_ch.getattr(intern!(py, "action"))?;
+                            let py_pm = wrap_persistent_map(py, pm_mut.finish())?;
+                            (act, py_pm.into_bound(py))
+                        }
+                        (Some(act), None) => {
+                            let orig_ch = self.base_chars.get_item(who.as_ref())?;
+                            let data = orig_ch.getattr(intern!(py, "data"))?;
+                            (act, data)
+                        }
+                        (None, Some((None, _))) | (None, None) => {
+                            unreachable!("added characters always have an action override")
+                        }
+                    };
+                    let new_ch = bindings.new_character(py, act_obj, data_obj)?;
+                    chars_mut.set_item(who.as_ref(), new_ch)?;
+                }
+            }
+            chars_mut.call_method0(intern!(py, "finish"))?
+        } else {
+            self.base_chars.clone()
+        };
+
+        if data_only && bindings.has_data_only_frames(py)? {
+            bindings.record_data_only_chars(py, &self.base_chars, &new_chars)?;
+        }
+
+        let new_data = match self.data_mut {
+            Some(dm) => wrap_persistent_map(py, dm.finish())?.into_bound(py),
+            None => self.base_data_py,
+        };
+
+        let new_game = bindings.new_game_state(
+            py,
+            self.base_clock.into_pyobject(py)?.into_any(),
+            new_chars,
+            new_data,
+            self.base_index_py.unbind(),
+        )?;
+
+        if roster_touched.is_empty() && !slots.is_empty() && bindings.has_rule_frames(py)? {
+            let py_slots = PyList::empty(py);
+            for slot in slots {
+                py_slots.append(slot_to_py(py, slot)?)?;
+            }
+            bindings.record_writes(py, &self.base_game, &new_game, &py_slots)?;
+        }
+
+        Ok(new_game)
+    }
+}
+
+pub(crate) fn extract_data_pm(py: Python<'_>, data_obj: &Bound<'_, PyAny>) -> PyResult<PersistentMap> {
+    if let Ok(pm) = data_obj.downcast::<PyPersistentMap>() {
+        return Ok(pm.get().inner.clone());
+    }
+    if let Ok(dict) = data_obj.downcast::<PyDict>() {
+        if dict.is_empty() {
+            return Ok(PersistentMap::empty());
+        }
+    }
+    match py_to_value(py, data_obj)? {
+        Value::Map(m) => Ok(m),
+        _ => Err(PyTypeError::new_err("AddCharacter.data must be a mapping")),
+    }
+}

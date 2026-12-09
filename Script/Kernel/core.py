@@ -45,8 +45,8 @@ from Script.Kernel.read_track import (
     Slot,
     StateBatch as StateBatch,
     TrackedGameState,
-    TrackedStateBatch,
     _collect_writes,
+    _rule_frames,
     begin_rule_writes,
     end_rule_writes,
     has_rule_frames,
@@ -73,7 +73,8 @@ from Script.Kernel.state import (
     Data as Data,
     GameState as GameState,
     StateData as StateData,
-    _frozen_key,
+    _data_only_frames,
+    _record_data_only_chars,
     begin_data_only_scope,
     diff_map_keys,
     end_data_only_scope,
@@ -129,6 +130,9 @@ class HookSealed(RuntimeError):
 
 CYCLE_LIMIT = 2000
 _rust = load_native()
+_NATIVE_EFFECT_BATCH: type[Any] | None = (
+    None if _rust is None else _rust.NativeEffectBatch
+)
 _engine: Any = None
 _EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
 _context = _RunContext(_EMPTY, _EMPTY)
@@ -296,11 +300,15 @@ class Export[*Ts, R](HookOnly[*Ts, R]):
 
 def export[*Ts, R](
     name: str,
+    *,
+    native_id: str | None = None,
 ) -> Callable[[Callable[[*Ts], R]], Export[*Ts, R]]:
     """装饰器：把函数登记为钩子点 name 的本体，返回可以直接调用的句柄 Export"""
 
     def register(fn: Callable[[*Ts], R]) -> Export[*Ts, R]:
         _bodies[name] = fn
+        if _engine is not None and native_id is not None:
+            _engine.bind_native_body(name, fn, native_id=native_id)
         return Export(name)
 
     return register
@@ -308,12 +316,16 @@ def export[*Ts, R](
 
 def hook_only[*Ts, R](
     name: str,
+    *,
+    native_id: str | None = None,
 ) -> Callable[[Callable[[*Ts], R]], HookOnly[*Ts, R]]:
     """装饰器：把函数登记为只由内核循环调用的钩子点 name，返回句柄 HookOnly"""
 
     def register(fn: Callable[[*Ts], R]) -> HookOnly[*Ts, R]:
         _bodies[name] = fn
         _hook_only.add(name)
+        if _engine is not None and native_id is not None:
+            _engine.bind_native_body(name, fn, native_id=native_id)
         return HookOnly(name)
 
     return register
@@ -457,12 +469,17 @@ class Start(HookOnly[Action, Effects]):
     """行动的句柄：钩子点的参数是行动，结果是行动开始时的效果"""
 
 
-def action(name: str) -> Callable[[Callable[[Action], Effects]], Start]:
+def action(
+    name: str,
+    *,
+    native_id: str | None = None,
+) -> Callable[[Callable[[Action], Effects]], Start]:
     """
     装饰器：把函数登记为行动 name 的开始函数，返回行动的句柄 Start
     开始函数收到的行动的 action_id 不是 name 时报错
     Keyword arguments:
     name -- 行动名
+    native_id -- 可选原生 Rust 回调标识
     Return arguments:
     Callable -- 装饰器
     """
@@ -473,7 +490,7 @@ def action(name: str) -> Callable[[Callable[[Action], Effects]], Start]:
                 raise RuntimeError(f"{name} got an action of {act.action_id}")
             return fn(act)
 
-        hook_only(name)(checked)
+        hook_only(name, native_id=native_id)(checked)
         _actions.add(name)
         return Start(name)
 
@@ -623,12 +640,17 @@ type Rule = Callable[[GameState, Change], GameState]
 _owners: dict[str, str] = {}
 
 
-def rule(key: str) -> Callable[[Rule], HookOnly[GameState, Change, GameState]]:
+def rule(
+    key: str,
+    *,
+    native_id: str | None = None,
+) -> Callable[[Rule], HookOnly[GameState, Change, GameState]]:
     """
     装饰器：把函数登记为数据项 key 的所有者规则，规则收到状态与 Change，返回新状态
     每个 key 只归一个模块，另一个模块再登记时报错。装饰后得到钩子点 "apply <key>" 的句柄
     Keyword arguments:
     key -- 数据项名
+    native_id -- 可选原生 Rust 回调标识
     Return arguments:
     Callable -- 装饰器
     """
@@ -636,7 +658,7 @@ def rule(key: str) -> Callable[[Rule], HookOnly[GameState, Change, GameState]]:
     def register(fn: Rule) -> HookOnly[GameState, Change, GameState]:
         if _owners.setdefault(key, fn.__module__) != fn.__module__:
             raise RuntimeError(f"{key} is owned by {_owners[key]}")
-        return hook_only(f"apply {key}")(fn)
+        return hook_only(f"apply {key}", native_id=native_id)(fn)
 
     return register
 
@@ -717,9 +739,14 @@ def apply_effects(effects: Effects) -> bool:
         _context.triggers.apply_delta(
             before, after, changed, roster, trig_rebuild
         )
-        for e in effects:
-            if isinstance(e, Notice):
-                _loop_calls(e.port, *e.args)
+        if (
+            _NATIVE_EFFECT_BATCH is None
+            or not isinstance(effects, _NATIVE_EFFECT_BATCH)
+            or effects.has_notices
+        ):
+            for e in effects:
+                if isinstance(e, Notice):
+                    _loop_calls(e.port, *e.args)
     finally:
         _context.commit_cause = cause
     return True
@@ -812,6 +839,8 @@ def event[D](
     *,
     scope: Literal["global"] = "global",
     priority: int = 0,
+    native_id: str | None = None,
+    trigger_native_id: str | None = None,
 ) -> Callable[[Callable[[D], Effects]], Event[D]]: ...
 
 
@@ -823,6 +852,8 @@ def event[D](
     scope: Literal["per-protagonist"],
     order_key: Callable[[str], Any] | None = None,
     priority: int = 0,
+    native_id: str | None = None,
+    trigger_native_id: str | None = None,
 ) -> Callable[[Callable[[D], Effects]], Event[D]]: ...
 
 
@@ -833,28 +864,35 @@ def event[D](
     scope: EventScope = "global",
     order_key: Callable[[str], Any] | None = None,
     priority: int = 0,
+    native_id: str | None = None,
+    trigger_native_id: str | None = None,
 ) -> Callable[[Callable[[D], Effects]], Event[D]]:
     """
-    把函数登记为事件 name 的处理函数，trigger 返回数据（成立）或 None（不成立）。
-    静态整数 priority 越大越先结算并稳定到静默，同优先级先后无保证，前置依赖写入触发函数。事件须遵守纯度契约：
-    (a) 触发函数只读状态，不写外部状态、不抽随机数
-    (b) 结算后不得再交回同样数据，否则抛 EventStillTrue
-    (c) 处理函数只改游戏状态（可绘文字），不写文件、不请求存档、不让玩家选择、不改模块计数
-    (d) 随机数只决定结果大小，不决定是否触发
+    把函数登记为事件 name 的处理函数，trigger 返回数据（成立）或 None。
+    静态 priority 越大越先结算，同优先级先后无保证。事件须遵守纯度契约：
+    (a) 触发只读状态不抽随机数
+    (b) 结算后不再交回同数据，否则抛 EventStillTrue
+    (c) 处理只改状态，不写文件/存档/交互
+    (d) 随机数只定结果大小，不定是否触发
     Keyword arguments:
     name -- 事件名
     trigger -- global 收 (state,)，per-protagonist 收 (state, who)
     scope -- "global" 或 "per-protagonist"
-    order_key -- per-protagonist 平手排序键，缺省按字典序
-    priority -- 静态整数优先级（缺省 0），数值越大越先触发
-    Return arguments:
-    Callable -- 装饰器
+    order_key -- per-protagonist 平手排序键
+    priority -- 静态整数优先级（缺省 0）
+    native_id / trigger_native_id -- 可选原生回调标识
     """
     spec = EventSpec(name, scope, order_key, priority)
 
     def register(fn: Callable[[D], Effects]) -> Event[D]:
         hook_only(f"{name}.trigger")(cast(Callable[..., Any], trigger))
-        hook_only(name)(fn)
+        hook_only(name, native_id=native_id)(fn)
+        if _engine is not None and trigger_native_id is not None:
+            _engine.bind_native_trigger(
+                name,
+                cast(Callable[..., Any], trigger),
+                native_id=trigger_native_id,
+            )
         _event_table.add(name, fn.__module__, spec)
         return Event(name)
 
@@ -1054,8 +1092,15 @@ def _build_rust_engine() -> Any:
             "core_module": sys.modules[__name__],
             "context": _context,
             "bodies": _bodies,
+            "actions": _actions,
+            "ends": _ends,
+            "lifecycle": _lifecycle,
+            "events": _events,
+            "event_specs": _event_specs,
+            "owners": _owners,
             "orig_fire_event": _fire_event,
             "GameState": GameState,
+            "Character": Character,
             "Action": Action,
             "IN_PROGRESS": ActionStatus.IN_PROGRESS,
             "FINISHED": ActionStatus.FINISHED,
@@ -1074,22 +1119,22 @@ def _build_rust_engine() -> Any:
             "EventStillTrue": EventStillTrue,
             "HookSealed": HookSealed,
             "_PickAborted": _PickAborted,
-            "TrackedStateBatch": TrackedStateBatch,
             "run_rule_all": run_rule_all,
             "begin_data_only_scope": begin_data_only_scope,
             "end_data_only_scope": end_data_only_scope,
+            "data_only_frames": _data_only_frames,
+            "record_data_only_chars": _record_data_only_chars,
             "begin_rule_writes": begin_rule_writes,
             "end_rule_writes": end_rule_writes,
+            "rule_frames": _rule_frames,
+            "record_writes": record_writes,
             "_collect_writes": _collect_writes,
             "frozen": frozen,
-            "_frozen_key": _frozen_key,
             "is_persistent_map": is_persistent_map,
             "diff_map_keys": diff_map_keys,
             "Mapping": Mapping,
             "MappingProxyType": MappingProxyType,
-            "replace": replace,
             "_eval_trigger_check": _eval_trigger_check,
-            "finished_no_end": finished_no_end,
             "transition_snapshot": _transition_snapshot,
             "_send": _send,
             "idle_name": idle.name,

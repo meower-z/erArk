@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from Script.Kernel import core, state as kernel_state
+from Script.Kernel._native import load_native
 from plugins import character_location
 from plugins.interaction_target._holds import (
     BUILD_HOLD_ACTION_HOOK as BUILD_HOLD_ACTION_HOOK,
@@ -52,6 +53,7 @@ IS_COLOCATION_EXEMPT_HOOK = "interaction_target.IsCoLocationExempt"
 TARGET_LEFT_EVENT = "interaction_target.TargetLeft"
 """ 非自身交互对象离场或失效时自动清目标并打断的内核事件名 """
 
+_rust = load_native()
 _pending_ended: list[core.Action] = []
 
 
@@ -130,7 +132,7 @@ def validate_target(game: core.GameState, who: str, target: str | None) -> bool:
     return bool(is_colocation_exempt(game, who_key, target_key))
 
 
-@core.action(HOLD_ACTION_ID)
+@core.action(HOLD_ACTION_ID, native_id="interaction_target.hold")
 def hold_action(act: core.Action) -> core.Effects:
     """默认被动等待行动本体：无副作用且无收尾函数。"""
     _ = act
@@ -170,7 +172,7 @@ def rebuild_indices(game: core.GameState) -> core.GameState:
     return rebuild_holding_index(rebuild_targeted_by_index(game))
 
 
-@core.rule(TARGET_KEY)
+@core.rule(TARGET_KEY, native_id="interaction_target.apply_target")
 def apply_target_change(
     game: core.GameState, change: core.Change
 ) -> core.GameState:
@@ -193,7 +195,7 @@ def apply_target_change(
     raise ValueError(f"unsupported {TARGET_KEY} op {change.op!r}")
 
 
-@core.rule(HELD_BY_KEY)
+@core.rule(HELD_BY_KEY, native_id="interaction_target.apply_held_by")
 def apply_held_by_change(
     game: core.GameState, change: core.Change
 ) -> core.GameState:
@@ -212,7 +214,12 @@ def _target_left_trigger(
     return (who, target)
 
 
-@core.event(TARGET_LEFT_EVENT, _target_left_trigger, scope="per-protagonist")
+@core.event(
+    TARGET_LEFT_EVENT,
+    _target_left_trigger,
+    scope="per-protagonist",
+    trigger_native_id="interaction_target.target_left_trigger",
+)
 def on_target_left(payload: tuple[str, str]) -> core.Effects:
     """非自身交互对象离场、休眠、移除或不再同地且未豁免时，清空目标并打断行动。"""
     who, _target = payload
@@ -225,7 +232,12 @@ def _stale_hold_trigger(
     return find_stale_holders(game, who)
 
 
-@core.event(STALE_HOLD_EVENT, _stale_hold_trigger, scope="per-protagonist")
+@core.event(
+    STALE_HOLD_EVENT,
+    _stale_hold_trigger,
+    scope="per-protagonist",
+    trigger_native_id="interaction_target.stale_hold_trigger",
+)
 def on_release_stale_holds(
     payload: tuple[str, tuple[str, ...]],
 ) -> core.Effects:
@@ -239,13 +251,17 @@ def on_release_stale_holds(
     return (change,)
 
 
-@core.input_hook(core.end_action)
+@core.input_hook(
+    core.end_action, native_id="interaction_target.capture_ended_action"
+)
 def _capture_ended_action(act: core.Action) -> tuple[core.Action]:
     _pending_ended.append(act)
     return (act,)
 
 
-@core.output_hook(core.end_action)
+@core.output_hook(
+    core.end_action, native_id="interaction_target.release_holds_on_end_action"
+)
 def _release_holds_on_end_action(effects: core.Effects) -> core.Effects:
     if not _pending_ended:
         return effects
@@ -253,7 +269,11 @@ def _release_holds_on_end_action(effects: core.Effects) -> core.Effects:
     return build_end_action_release_effects(core.state(), act.who, effects)
 
 
-@core.on_commit(char_keys=(TARGET_KEY,), roster=True)
+@core.on_commit(
+    char_keys=(TARGET_KEY,),
+    roster=True,
+    native_id="interaction_target.maintain_targeted_by",
+)
 def _maintain_targeted_by(
     before: core.GameState,
     after: core.GameState,
@@ -276,7 +296,11 @@ def _maintain_targeted_by(
     return core.with_index_updates(after, TARGETED_BY_INDEX_KEY, updates)
 
 
-@core.on_commit(char_keys=(HELD_BY_KEY,), roster=True)
+@core.on_commit(
+    char_keys=(HELD_BY_KEY,),
+    roster=True,
+    native_id="interaction_target.maintain_holding",
+)
 def _maintain_holding(
     before: core.GameState,
     after: core.GameState,
@@ -300,13 +324,15 @@ def _maintain_holding(
     return core.with_index_updates(after, HOLDING_INDEX_KEY, updates)
 
 
-@core.input_hook(core.step_failed)
+@core.input_hook(
+    core.step_failed, native_id="interaction_target.clear_pending_on_failure"
+)
 def _clear_pending_on_failure() -> tuple[()]:
     _pending_ended.clear()
     return ()
 
 
-@core.output_hook(core.reset)
+@core.output_hook(core.reset, native_id="interaction_target.rebuild_on_reset")
 def _on_reset(game: core.GameState) -> core.GameState:
     _pending_ended.clear()
     return rebuild_indices(game)
@@ -315,6 +341,8 @@ def _on_reset(game: core.GameState) -> core.GameState:
 @core.on_unload
 def _clear_pending_on_unload() -> None:
     _pending_ended.clear()
+    if _rust is not None:
+        _rust.interaction_target_clear_pending()
 
 
 __all__ = [

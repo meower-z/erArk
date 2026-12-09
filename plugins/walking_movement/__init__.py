@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from Script.Kernel import core
+from Script.Kernel._native import load_native
 from plugins import character_location
 from plugins.walking_movement._routing import (
     CHECK_PASSABILITY_HOOK as CHECK_PASSABILITY_HOOK,
@@ -42,6 +43,8 @@ class _PendingStart:
     verified_hop: tuple[str, str, str | None] | None
 
 
+_rust = load_native()
+_FALLBACK_SENTINEL = object()
 _pending_starts: list[_PendingStart] = []
 
 
@@ -97,7 +100,7 @@ def _clear_dest_in_state(game: core.GameState, who: str) -> core.GameState:
     return core.with_value(game, who, DESTINATION_KEY, None)
 
 
-@core.rule(DESTINATION_KEY)
+@core.rule(DESTINATION_KEY, native_id="walking_movement.apply_destination")
 def apply_destination_change(
     game: core.GameState, change: core.Change
 ) -> core.GameState:
@@ -123,7 +126,10 @@ def apply_destination_change(
     return core.with_value(game, who, DESTINATION_KEY, target)
 
 
-@core.on_commit(char_keys=(character_location.LOCATION_KEY,))
+@core.on_commit(
+    char_keys=(character_location.LOCATION_KEY,),
+    native_id="walking_movement.clear_destination_on_arrival",
+)
 def _clear_destination_on_arrival(
     _before: core.GameState,
     after: core.GameState,
@@ -178,6 +184,18 @@ def make_walk_action(
     duration: int | None = None,
 ) -> core.Action:
     """在显式快照上构造单步步行行动 walking_movement.walk，缺省耗时取全局路由表对应边权。"""
+    if _rust is not None and core._engine is not None:
+        fast = _rust.walking_movement_make_walk_action_fast(
+            core._engine,
+            game,
+            who,
+            to_loc,
+            destination,
+            duration,
+            _FALLBACK_SENTINEL,
+        )
+        if fast is not _FALLBACK_SENTINEL:
+            return fast
     who_key = _normalize_non_empty_str(who, "who")
     to_key = _normalize_non_empty_str(to_loc, "to_loc")
     payload: dict[str, core.JSON] = {"to": to_key}
@@ -207,7 +225,7 @@ def make_walk_action(
     )
 
 
-@core.action(WALK_ACTION_ID)
+@core.action(WALK_ACTION_ID, native_id="walking_movement.walk")
 def walk(act: core.Action) -> core.Effects:
     """单步步行行动开始函数：校验后立即迁至相邻地点，抵达真实目的地时由提交钩子清空目的地。"""
     state = core.state()
@@ -263,7 +281,9 @@ def walk(act: core.Action) -> core.Effects:
 _MAX_PASSABILITY_DETOURS = 4
 
 
-@core.input_hook(core.start_action)
+@core.input_hook(
+    core.start_action, native_id="walking_movement.prepare_started_action"
+)
 def _prepare_started_action(act: core.Action) -> tuple[core.Action]:
     """在行动开始前校验步行邻接与通行性（支持改道步行递归校验，遇阻则回退），并追踪非步行行动。"""
     if act.action_id != WALK_ACTION_ID:
@@ -384,7 +404,9 @@ def _prepare_started_action(act: core.Action) -> tuple[core.Action]:
     return (idle_act,)
 
 
-@core.output_hook(core.start_action)
+@core.output_hook(
+    core.start_action, native_id="walking_movement.finalize_started_action"
+)
 def _finalize_started_action(effects: core.Effects) -> core.Effects:
     """在非步行行动开始或步行受阻回退后自动清空残留目的地，且不覆盖行动自身新设的目的地。"""
     if not _pending_starts:
@@ -407,14 +429,18 @@ def _finalize_started_action(effects: core.Effects) -> core.Effects:
     )
 
 
-@core.input_hook(core.step_failed)
+@core.input_hook(
+    core.step_failed, native_id="walking_movement.clear_pending_on_failure"
+)
 def _clear_pending_on_failure() -> tuple[()]:
     """单步异常回滚时清空未配对的行动开始追踪栈。"""
     _pending_starts.clear()
     return ()
 
 
-@core.output_hook(core.reset)
+@core.output_hook(
+    core.reset, native_id="walking_movement.clear_pending_on_reset"
+)
 def _clear_pending_on_reset(game: core.GameState) -> core.GameState:
     """状态换入时清空行动开始追踪栈并原样返回状态。"""
     _pending_starts.clear()
@@ -425,6 +451,8 @@ def _clear_pending_on_reset(game: core.GameState) -> core.GameState:
 def _clear_pending_on_unload() -> None:
     """插件卸载时清空行动开始追踪栈。"""
     _pending_starts.clear()
+    if _rust is not None:
+        _rust.walking_movement_clear_pending()
 
 
 def continuation_action(
@@ -432,6 +460,12 @@ def continuation_action(
     who: str,
 ) -> core.Action | None:
     """纯快照续行助手：有未抵达目的地且无需交由决策器时，查全局路由表并校验通行后返回下一跳步行或替代行动。"""
+    if _rust is not None and core._engine is not None:
+        fast = _rust.walking_movement_continuation_action_fast(
+            core._engine, game, who, _FALLBACK_SENTINEL
+        )
+        if fast is not _FALLBACK_SENTINEL:
+            return fast
     if not isinstance(who, str) or not who:
         return None
     who_key = who if type(who) is str else str.__str__(who)

@@ -13,7 +13,7 @@ use pyo3::types::{PyBool, PyDict, PyInt, PyList, PySet, PyString, PyTuple};
 use crate::state_bridge::slot_to_py;
 use crate::{MAX_RECURSION_DEPTH, extract_str_key, py_int_to_intval};
 
-fn trigger_err_to_py(err: TriggerError) -> PyErr {
+pub(crate) fn trigger_err_to_py(err: TriggerError) -> PyErr {
     match err {
         TriggerError::IncompatibleSortKey { .. } | TriggerError::UnsupportedIntOrderKey(_) => {
             PyTypeError::new_err(err.to_string())
@@ -182,7 +182,7 @@ fn compiled_chain_to_py(py: Python<'_>, chain: &CompiledHookChain) -> PyResult<P
 
 #[pyclass(name = "ActionSchedulerCore")]
 pub struct PyActionSchedulerCore {
-    inner: ActionSchedulerCore,
+    pub(crate) inner: ActionSchedulerCore,
 }
 
 #[pymethods]
@@ -378,7 +378,7 @@ impl PyHookIndex {
 
 #[pyclass(name = "TriggerTrackerCore")]
 pub struct PyTriggerTrackerCore {
-    inner: TriggerTrackerCore,
+    pub(crate) inner: TriggerTrackerCore,
 }
 
 #[pymethods]
@@ -662,7 +662,7 @@ impl PyEventTableCore {
 
 #[pyclass(name = "PluginLifecycleCore")]
 pub struct PyPluginLifecycleCore {
-    inner: PluginLifecycleCore,
+    pub(crate) inner: PluginLifecycleCore,
 }
 
 #[pymethods]

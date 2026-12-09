@@ -3,6 +3,7 @@ mod action_state_deltas_bridge;
 mod character_activation_status_bridge;
 mod character_location_bridge;
 mod clock_timers_bridge;
+mod commit_batch;
 mod condition_filter_bridge;
 mod engine_bridge;
 mod expr_bridge;
@@ -54,6 +55,7 @@ use crate::character_location_bridge::{
     character_location_apply_delta, character_location_build_index,
 };
 use crate::clock_timers_bridge::{clock_timers_clamp, clock_timers_next_stop};
+use crate::commit_batch::PyNativeEffectBatch;
 use crate::condition_filter_bridge::PyRustConditionFilter;
 use crate::engine_bridge::PyKernelEngine;
 use crate::expr_bridge::{
@@ -65,8 +67,9 @@ use crate::graph_bridge::dijkstra_shortest_paths;
 use crate::interaction_target_bridge::{
     interaction_target_apply_holding_delta, interaction_target_apply_targeted_by_delta,
     interaction_target_build_holding, interaction_target_build_targeted_by,
-    interaction_target_compute_hold_duration, interaction_target_holders_add,
-    interaction_target_holders_remove, interaction_target_holders_remove_many,
+    interaction_target_clear_pending, interaction_target_compute_hold_duration,
+    interaction_target_holders_add, interaction_target_holders_remove,
+    interaction_target_holders_remove_many,
 };
 use crate::player_context_bridge::{
     PyRustPlayerContextIndex, player_context_apply_delta, player_context_build_from_bucket,
@@ -81,7 +84,11 @@ use crate::seasonal_calendar_bridge::PyRustSeasonalCalendar;
 use crate::state_bridge::{
     PyCommitRouter, PyRustAction, PyRustCharacter, PyRustGameState, PyRustStateBatch,
 };
-use crate::walking_movement_bridge::{PyWalkingRoutingTable, walking_movement_plugin_info};
+use crate::walking_movement_bridge::{
+    PyWalkingRoutingTable, walking_movement_clear_pending,
+    walking_movement_continuation_action_fast, walking_movement_make_walk_action_fast,
+    walking_movement_plugin_info, walking_movement_set_active_table,
+};
 
 const ABI_VERSION: (u32, u32, u32) = (0, 21, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
@@ -1142,8 +1149,12 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         let mut registry = engine_bridge::native_callback_registry()
             .write()
             .expect("native callback registry lock poisoned");
+        engine_bridge::register_kernel_native_callbacks(&mut registry);
         character_location_bridge::register_native_callbacks(&mut registry);
         clock_timers_bridge::register_native_callbacks(&mut registry);
+        player_context_bridge::register_native_callbacks(&mut registry);
+        interaction_target_bridge::register_native_callbacks(&mut registry);
+        walking_movement_bridge::register_native_callbacks(&mut registry);
     }
 
     m.add("ABI_VERSION", ABI_VERSION)?;
@@ -1165,6 +1176,7 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyEventTableCore>()?;
     m.add_class::<PyPluginLifecycleCore>()?;
     m.add_class::<PyKernelEngine>()?;
+    m.add_class::<PyNativeEffectBatch>()?;
     m.add_class::<PyRustConditionFilter>()?;
     m.add_class::<PyRustBoolExpr>()?;
     m.add_class::<PyRustFormulaExpr>()?;
@@ -1180,6 +1192,16 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustPlayerContextIndex>()?;
     m.add_class::<PyWalkingRoutingTable>()?;
     m.add_function(wrap_pyfunction!(walking_movement_plugin_info, m)?)?;
+    m.add_function(wrap_pyfunction!(walking_movement_set_active_table, m)?)?;
+    m.add_function(wrap_pyfunction!(walking_movement_clear_pending, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        walking_movement_continuation_action_fast,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        walking_movement_make_walk_action_fast,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(clock_timers_next_stop, m)?)?;
     m.add_function(wrap_pyfunction!(clock_timers_clamp, m)?)?;
     m.add_function(wrap_pyfunction!(character_location_build_index, m)?)?;
@@ -1207,6 +1229,7 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         interaction_target_compute_hold_duration,
         m
     )?)?;
+    m.add_function(wrap_pyfunction!(interaction_target_clear_pending, m)?)?;
     m.add_function(wrap_pyfunction!(cas_sort_character_keys, m)?)?;
     m.add_function(wrap_pyfunction!(cas_apply_active_delta, m)?)?;
     m.add_function(wrap_pyfunction!(cas_update_archived_field, m)?)?;

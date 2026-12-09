@@ -63,6 +63,49 @@ impl RuleMode {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FastCoerced {
+    SmallInt(i64),
+    BigInt(BigInt),
+    Exact(Rational),
+}
+
+impl FastCoerced {
+    pub fn as_rational(&self) -> Rational {
+        match self {
+            FastCoerced::SmallInt(n) => Rational::from_i64(*n),
+            FastCoerced::BigInt(n) => Rational::from_bigint(n.clone()),
+            FastCoerced::Exact(r) => r.clone(),
+        }
+    }
+
+    pub fn is_zero(&self) -> bool {
+        match self {
+            FastCoerced::SmallInt(n) => *n == 0,
+            FastCoerced::BigInt(n) => n.is_zero(),
+            FastCoerced::Exact(r) => r.is_zero(),
+        }
+    }
+}
+
+pub fn coerce_rational_fast(value: &Rational, mode: RoundMode) -> FastCoerced {
+    match mode {
+        RoundMode::Exact => FastCoerced::Exact(value.clone()),
+        RoundMode::Int => match value.round_half_to_even_small() {
+            Some(n) => FastCoerced::SmallInt(n),
+            None => FastCoerced::BigInt(value.round_half_to_even()),
+        },
+        RoundMode::Floor => match value.floor_int_small() {
+            Some(n) => FastCoerced::SmallInt(n),
+            None => FastCoerced::BigInt(value.floor_int()),
+        },
+        RoundMode::Trunc => match value.trunc_int_small() {
+            Some(n) => FastCoerced::SmallInt(n),
+            None => FastCoerced::BigInt(value.trunc_int()),
+        },
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CoercedNumber {
     Exact(Rational),
     Int(BigInt),
@@ -160,6 +203,108 @@ impl<R> CompiledChangeRule<R> {
             Some(cond) => cond.eval_validated(ctx, cache),
             None => Ok(true),
         }
+    }
+
+    pub fn compute_value_fast_after_condition(
+        &self,
+        current_num: Option<&Rational>,
+        old_coerced: Option<&FastCoerced>,
+        ctx: &dyn ExprContext,
+        cache: &mut EvalCache,
+    ) -> Result<Option<FastCoerced>, ExprError> {
+        let computed = self.formula.eval_validated(ctx, cache)?;
+        let base_num = match self.mode {
+            RuleMode::Add => current_num.cloned().unwrap_or_else(Rational::zero),
+            RuleMode::Value => Rational::zero(),
+        };
+        let mut raw = match self.mode {
+            RuleMode::Add => &base_num + &computed,
+            RuleMode::Value => computed,
+        };
+        if let Some(lo) = &self.min_value {
+            if &raw < lo {
+                raw = lo.clone();
+            }
+        }
+        if let Some(hi) = &self.max_value {
+            if &raw > hi {
+                raw = hi.clone();
+            }
+        }
+        let coerced = coerce_rational_fast(&raw, self.round_mode);
+        match self.mode {
+            RuleMode::Add => {
+                if self.skip_unchanged && coerced.as_rational() == base_num {
+                    return Ok(None);
+                }
+            }
+            RuleMode::Value => {
+                if self.skip_zero && coerced.is_zero() {
+                    return Ok(None);
+                }
+                if self.op.is_none()
+                    && self.skip_unchanged
+                    && old_coerced.is_some_and(|old| old == &coerced)
+                {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(coerced))
+    }
+
+    pub fn eval_condition_uncached(&self, ctx: &dyn ExprContext) -> Result<bool, ExprError> {
+        match &self.condition {
+            None => Ok(true),
+            Some(cond) => cond.eval_validated_uncached(ctx),
+        }
+    }
+
+    pub fn compute_value_fast_after_condition_uncached(
+        &self,
+        current_num: Option<&Rational>,
+        old_coerced: Option<&FastCoerced>,
+        ctx: &dyn ExprContext,
+    ) -> Result<Option<FastCoerced>, ExprError> {
+        let computed = self.formula.eval_validated_uncached(ctx)?;
+        let base_num = match self.mode {
+            RuleMode::Add => current_num.cloned().unwrap_or_else(Rational::zero),
+            RuleMode::Value => Rational::zero(),
+        };
+        let mut raw = match self.mode {
+            RuleMode::Add => &base_num + &computed,
+            RuleMode::Value => computed,
+        };
+        if let Some(lo) = &self.min_value {
+            if &raw < lo {
+                raw = lo.clone();
+            }
+        }
+        if let Some(hi) = &self.max_value {
+            if &raw > hi {
+                raw = hi.clone();
+            }
+        }
+        let coerced = coerce_rational_fast(&raw, self.round_mode);
+        match self.mode {
+            RuleMode::Add => {
+                if self.skip_unchanged && coerced.as_rational() == base_num {
+                    return Ok(None);
+                }
+            }
+            RuleMode::Value => {
+                if self.skip_zero && coerced.is_zero() {
+                    return Ok(None);
+                }
+                if self.op.is_none()
+                    && self.skip_unchanged
+                    && old_coerced.is_some_and(|old| old == &coerced)
+                {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(coerced))
     }
 
     pub fn compute_value_after_condition(
