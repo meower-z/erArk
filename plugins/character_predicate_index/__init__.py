@@ -1,0 +1,492 @@
+"""
+角色稀疏谓词索引插件（character_predicate_index）
+=================================================
+面向纯 Python 与原生混合后端提供领域无关的角色稀疏激活集合索引：
+- 调用方通过 register(...) 声明命名谓词及监听的角色数据键 / 全局数据键；
+- 每次提交由内核 @core.on_commit 稀疏键路由仅对受影响的少量角色增量重算桶成员，
+  桶清空时通过 core.DELETE 从 GameState.index 移除，零持久化落盘；
+- Reset 换入新状态时经 @core.output_hook(core.reset) 按已载入模块确定性全量重建；
+- 查询方通过 members(...) / active_members(...) / non_empty_buckets(...) 以 O(1)
+  只读读取非空激活角色集合，消除逐帧全员扫描。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+import sys
+from types import MappingProxyType, TracebackType
+from typing import Any, Self, cast
+
+from Script.Kernel import core, state as kernel_state
+
+INDEX_KEY = "character_predicate_index.buckets"
+""" 存放在 GameState.index 中的非持久化稀疏谓词桶映射键 """
+
+type PredicateFn = Callable[[str, core.Character, core.GameState], bool]
+""" 角色谓词函数签名：(角色键, Character 快照, GameState 快照) -> 是否激活 """
+
+type OrderKeyFn = Callable[[str], Any]
+""" 桶内角色键排序键函数签名 """
+
+
+@dataclass(frozen=True, slots=True)
+class PredicateSpec:
+    """批量登记稀疏角色谓词的不可变规格说明。"""
+
+    name: str
+    predicate: PredicateFn
+    char_keys: tuple[str, ...] = ()
+    global_keys: tuple[str, ...] = ()
+    exclude_ids: tuple[str, ...] = ()
+    order_key: OrderKeyFn | None = None
+
+
+@dataclass(slots=True)
+class _Entry:
+    name: str
+    predicate: PredicateFn
+    char_keys: tuple[str, ...]
+    global_keys: tuple[str, ...]
+    exclude_ids: frozenset[str]
+    owner: str
+    order_key: OrderKeyFn | None
+    active: bool = True
+
+
+_entries: dict[str, _Entry] = {}
+""" 已登记的活跃谓词条目表，按唯一谓词名索引 """
+
+
+def _caller_module(depth: int = 2) -> str:
+    """获取调用 register 的模块名，作为该谓词提交维护钩子的默认归属模块。"""
+    try:
+        frame = sys._getframe(depth)
+        mod = frame.f_globals.get("__name__")
+        if isinstance(mod, str) and mod:
+            return mod
+    except ValueError:
+        pass
+    return __name__
+
+
+def _sort_members(
+    members: Iterable[str], order_key: OrderKeyFn | None
+) -> tuple[str, ...]:
+    if order_key is None:
+        return tuple(sorted(members))
+    return tuple(sorted(members, key=order_key))
+
+
+def _evaluate_full(entry: _Entry, game: core.GameState) -> tuple[str, ...]:
+    matched: list[str] = []
+    excluded = entry.exclude_ids
+    pred = entry.predicate
+    for who, ch in game.characters.items():
+        if who in excluded:
+            continue
+        if pred(who, ch, game):
+            matched.append(who)
+    if not matched:
+        return ()
+    return _sort_members(matched, entry.order_key)
+
+
+def _normalize_keys(keys: Iterable[str], label: str) -> tuple[str, ...]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in keys:
+        if not isinstance(raw, str) or not raw:
+            raise ValueError(f"{label} must contain non-empty str, got {raw!r}")
+        if raw not in seen:
+            seen.add(raw)
+            out.append(raw)
+    return tuple(out)
+
+
+def _compute_entry_update(
+    entry: _Entry,
+    raw: Mapping[str, Any],
+    after: core.GameState,
+    delta: core.CommitDelta,
+) -> tuple[bool, Any]:
+    if not entry.active:
+        return (False, None)
+    existing_raw = raw.get(entry.name)
+    existing: tuple[str, ...] = (
+        cast(tuple[str, ...], existing_raw)
+        if type(existing_raw) is tuple
+        else ()
+    )
+    if entry.global_keys and any(
+        k in delta.global_keys for k in entry.global_keys
+    ):
+        new_bucket = _evaluate_full(entry, after)
+        if new_bucket == existing:
+            return (False, None)
+        if not new_bucket:
+            return (True, core.DELETE)
+        return (True, new_bucket)
+
+    touched: set[str] = set()
+    if delta.roster_touched:
+        touched.update(delta.roster_touched)
+    for key in entry.char_keys:
+        who_list = delta.char_keys.get(key)
+        if who_list:
+            touched.update(who_list)
+    if not touched:
+        return (False, None)
+
+    chars = after.characters
+    excluded = entry.exclude_ids
+    pred = entry.predicate
+    if not existing:
+        added: list[str] = []
+        for who in touched:
+            if who in excluded:
+                continue
+            ch = chars.get(who)
+            if ch is not None and pred(who, ch, after):
+                added.append(who)
+        if not added:
+            return (False, None)
+        return (True, _sort_members(added, entry.order_key))
+
+    member_set = set(existing)
+    changed = False
+    for who in touched:
+        if who in excluded:
+            if who in member_set:
+                member_set.remove(who)
+                changed = True
+            continue
+        ch = chars.get(who)
+        now_match = ch is not None and bool(pred(who, ch, after))
+        was_match = who in member_set
+        if now_match != was_match:
+            changed = True
+            if now_match:
+                member_set.add(who)
+            else:
+                member_set.remove(who)
+    if not changed:
+        return (False, None)
+    if not member_set:
+        return (True, core.DELETE)
+    return (True, _sort_members(member_set, entry.order_key))
+
+
+def _make_group_maintainer(
+    entries: tuple[_Entry, ...], owner: str, label: str
+) -> core.CommitMaintainer:
+    by_char: dict[str, list[_Entry]] = {}
+    by_global: dict[str, list[_Entry]] = {}
+    for entry in entries:
+        for key in entry.char_keys:
+            by_char.setdefault(key, []).append(entry)
+        for key in entry.global_keys:
+            by_global.setdefault(key, []).append(entry)
+    char_map = {k: tuple(v) for k, v in by_char.items()}
+    global_map = {k: tuple(v) for k, v in by_global.items()}
+
+    def _maintain(
+        _before: core.GameState,
+        after: core.GameState,
+        delta: core.CommitDelta,
+    ) -> core.GameState:
+        raw = after.index.get(INDEX_KEY)
+        if not kernel_state.is_persistent_map(raw):
+            if any(e.active for e in entries):
+                return rebuild_all(after, loaded_only=True)
+            return after
+        if delta.roster_touched:
+            candidates: Iterable[_Entry] = entries
+        else:
+            seen: dict[str, _Entry] = {}
+            for key in delta.char_keys:
+                hit = char_map.get(key)
+                if hit is not None:
+                    for e in hit:
+                        seen[e.name] = e
+            for key in delta.global_keys:
+                hit = global_map.get(key)
+                if hit is not None:
+                    for e in hit:
+                        seen[e.name] = e
+            if not seen:
+                return after
+            candidates = seen.values()
+        updates: dict[str, Any] = {}
+        for entry in candidates:
+            did_change, val = _compute_entry_update(entry, raw, after, delta)
+            if did_change:
+                updates[entry.name] = val
+        if not updates:
+            return after
+        return core.with_index_updates(after, INDEX_KEY, updates)
+
+    _maintain.__module__ = owner
+    _maintain.__name__ = f"maintain_predicate_group_{label}"
+    return _maintain
+
+
+def _make_maintainer(entry: _Entry) -> core.CommitMaintainer:
+    return _make_group_maintainer(
+        (entry,), entry.owner, entry.name.replace(".", "_")
+    )
+
+
+class PredicateHandle:
+    """已登记稀疏角色谓词的句柄，支持幂等注销与上下文管理。"""
+
+    __slots__ = ("_entry",)
+
+    def __init__(self, entry: _Entry) -> None:
+        self._entry = entry
+
+    @property
+    def name(self) -> str:
+        """返回本谓词的唯一注册名。"""
+        return self._entry.name
+
+    @property
+    def active(self) -> bool:
+        """返回本谓词当前是否仍处于激活状态。"""
+        return self._entry.active
+
+    def unregister(self) -> bool:
+        """注销本谓词（幂等安全），停用其提交维护回调并从登记表移除。"""
+        if not self._entry.active:
+            return False
+        self._entry.active = False
+        if _entries.get(self._entry.name) is self._entry:
+            del _entries[self._entry.name]
+        return True
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc_val: BaseException | None,
+        _exc_tb: TracebackType | None,
+    ) -> None:
+        self.unregister()
+
+
+def register(
+    name: str,
+    *,
+    predicate: PredicateFn,
+    char_keys: Iterable[str] = (),
+    global_keys: Iterable[str] = (),
+    exclude_ids: Iterable[str] = (),
+    order_key: OrderKeyFn | None = None,
+    owner: str | None = None,
+) -> PredicateHandle:
+    """
+    登记一个角色稀疏谓词并绑定对应的内核 @core.on_commit 稀疏键维护钩子。
+    Keyword arguments:
+    name -- 全局唯一的非空谓词标识名
+    predicate -- 纯只读谓词函数 (who, character, game) -> bool
+    char_keys -- 影响该谓词的角色数据键集合
+    global_keys -- 影响该谓词的全局数据键集合（变动时重算该桶）
+    exclude_ids -- 始终不收入该桶的角色键集合（如玩家 "0"）
+    order_key -- 可选桶内排序键函数；省略时按字符串字典序
+    owner -- 可选归属插件模块名；省略时默认取调用方模块名
+    Return arguments:
+    PredicateHandle -- 可查询状态与注销的谓词句柄
+    """
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"predicate name must be non-empty str, got {name!r}")
+    if name in _entries:
+        raise ValueError(f"predicate {name!r} is already registered")
+    if not callable(predicate):
+        raise TypeError("predicate must be callable")
+    ck = _normalize_keys(char_keys, "char_keys")
+    gk = _normalize_keys(global_keys, "global_keys")
+    excl = frozenset(_normalize_keys(exclude_ids, "exclude_ids"))
+    owner_mod = _caller_module() if owner is None else owner
+    if not isinstance(owner_mod, str) or not owner_mod:
+        raise ValueError(f"owner must be non-empty str, got {owner_mod!r}")
+    entry = _Entry(
+        name=name,
+        predicate=predicate,
+        char_keys=ck,
+        global_keys=gk,
+        exclude_ids=excl,
+        owner=owner_mod,
+        order_key=order_key,
+    )
+    _entries[name] = entry
+    maintainer = _make_maintainer(entry)
+    core.on_commit(char_keys=ck, global_keys=gk, roster=True)(maintainer)
+    return PredicateHandle(entry)
+
+
+def register_group(
+    specs: Iterable[PredicateSpec],
+    *,
+    owner: str | None = None,
+) -> tuple[PredicateHandle, ...]:
+    """
+    将一组角色稀疏谓词合并登记到单个内核 @core.on_commit 维护钩子中，
+    减少多键同时提交时的重复回调与索引合并次数。
+    """
+    spec_list = tuple(specs)
+    if not spec_list:
+        return ()
+    owner_mod = _caller_module() if owner is None else owner
+    if not isinstance(owner_mod, str) or not owner_mod:
+        raise ValueError(f"owner must be non-empty str, got {owner_mod!r}")
+    seen_names: set[str] = set()
+    entries: list[_Entry] = []
+    all_ck: list[str] = []
+    all_gk: list[str] = []
+    for spec in spec_list:
+        if not isinstance(spec.name, str) or not spec.name:
+            raise ValueError(
+                f"predicate name must be non-empty str, got {spec.name!r}"
+            )
+        if spec.name in _entries or spec.name in seen_names:
+            raise ValueError(f"predicate {spec.name!r} is already registered")
+        if not callable(spec.predicate):
+            raise TypeError("predicate must be callable")
+        seen_names.add(spec.name)
+        ck = _normalize_keys(spec.char_keys, "char_keys")
+        gk = _normalize_keys(spec.global_keys, "global_keys")
+        excl = frozenset(_normalize_keys(spec.exclude_ids, "exclude_ids"))
+        all_ck.extend(ck)
+        all_gk.extend(gk)
+        entries.append(
+            _Entry(
+                name=spec.name,
+                predicate=spec.predicate,
+                char_keys=ck,
+                global_keys=gk,
+                exclude_ids=excl,
+                owner=owner_mod,
+                order_key=spec.order_key,
+            )
+        )
+    for entry in entries:
+        _entries[entry.name] = entry
+    merged_ck = _normalize_keys(all_ck, "char_keys")
+    merged_gk = _normalize_keys(all_gk, "global_keys")
+    label = entries[0].name.replace(".", "_")
+    maintainer = _make_group_maintainer(tuple(entries), owner_mod, label)
+    core.on_commit(char_keys=merged_ck, global_keys=merged_gk, roster=True)(
+        maintainer
+    )
+    return tuple(PredicateHandle(e) for e in entries)
+
+
+def rebuild_all(
+    game: core.GameState, *, loaded_only: bool = False
+) -> core.GameState:
+    """
+    基于给定 GameState 确定性全量重建 GameState.index[INDEX_KEY] 中所有活跃谓词的非空桶。
+    Keyword arguments:
+    game -- 待重建索引的 GameState
+    loaded_only -- 为真时仅重建归属模块已载入内核（或归属本插件）的谓词
+    Return arguments:
+    GameState -- 写入新稀疏谓词桶映射的 GameState
+    """
+    loaded = core.loaded_plugins() if loaded_only else None
+    batch = kernel_state.MapBatch()
+    for entry in _entries.values():
+        if not entry.active:
+            continue
+        if (
+            loaded is not None
+            and entry.owner != __name__
+            and entry.owner not in loaded
+        ):
+            continue
+        bucket = _evaluate_full(entry, game)
+        if bucket:
+            batch[entry.name] = bucket
+    return core.with_index(game, INDEX_KEY, batch.finish())
+
+
+def is_indexed(game: core.GameState) -> bool:
+    """O(1) 判断给定 GameState 是否已建立稀疏谓词索引。"""
+    raw = core.index_value(game, INDEX_KEY)
+    return raw is not None and (
+        kernel_state.is_persistent_map(raw) or isinstance(raw, Mapping)
+    )
+
+
+def members(game: core.GameState, name: str) -> tuple[str, ...] | None:
+    """
+    O(1) 读取指定谓词在 GameState.index 中的已索引激活角色元组；
+    当索引尚未建立时返回 None，索引已建立但桶为空（已被 core.DELETE 移除）或谓词未激活时返回 ()。
+    """
+    entry = _entries.get(name)
+    if entry is None or not entry.active:
+        return ()
+    raw = core.index_value(game, INDEX_KEY)
+    if raw is None or not (
+        kernel_state.is_persistent_map(raw) or isinstance(raw, Mapping)
+    ):
+        return None
+    bucket = raw.get(name)
+    if type(bucket) is tuple:
+        return cast(tuple[str, ...], bucket)
+    return ()
+
+
+def active_members(game: core.GameState, name: str) -> tuple[str, ...]:
+    """
+    读取指定谓词的激活角色元组：索引已建立时 O(1) 返回；
+    未建索引时透明回退至按已登记谓词现场求值，未登记时返回 ()。
+    """
+    hit = members(game, name)
+    if hit is not None:
+        return hit
+    entry = _entries.get(name)
+    if entry is None or not entry.active:
+        return ()
+    return _evaluate_full(entry, game)
+
+
+def non_empty_buckets(
+    game: core.GameState,
+) -> Mapping[str, tuple[str, ...]] | None:
+    """返回当前 GameState 中全部非空谓词桶的只读映射视图；未建索引时返回 None。"""
+    raw = core.index_value(game, INDEX_KEY)
+    if raw is None or not (
+        kernel_state.is_persistent_map(raw) or isinstance(raw, Mapping)
+    ):
+        return None
+    return MappingProxyType(
+        {
+            k: cast(tuple[str, ...], v)
+            for k, v in raw.items()
+            if isinstance(k, str) and type(v) is tuple and v
+        }
+    )
+
+
+@core.output_hook(core.reset)
+def _rebuild_on_reset(game: core.GameState) -> core.GameState:
+    """Reset 换入 GameState 后确定性重建已载入模块的稀疏角色谓词索引。"""
+    return rebuild_all(game, loaded_only=True)
+
+
+__all__ = [
+    "INDEX_KEY",
+    "OrderKeyFn",
+    "PredicateFn",
+    "PredicateHandle",
+    "PredicateSpec",
+    "active_members",
+    "is_indexed",
+    "members",
+    "non_empty_buckets",
+    "rebuild_all",
+    "register",
+    "register_group",
+]

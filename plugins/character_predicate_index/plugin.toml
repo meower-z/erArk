@@ -1,0 +1,7 @@
+id = "character_predicate_index"
+version = "0.1.0"
+display_name = "角色稀疏谓词索引"
+description = "基于内核提交钩子增量维护 GameState.index 中的稀疏角色激活集合，支持空桶删除、Reset 自动重建与 O(1) 非空桶只读查询，不包含任何玩法逻辑"
+
+[python]
+package = "plugins.character_predicate_index"
