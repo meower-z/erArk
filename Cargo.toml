@@ -15,6 +15,7 @@ members = [
     "plugins/action_state_deltas",
     "plugins/character_activation_status",
     "plugins/player_context",
+    "plugins/interaction_target",
     "tools/launcher",
 ]
 

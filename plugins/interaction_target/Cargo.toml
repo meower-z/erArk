@@ -1,0 +1,11 @@
+[package]
+name = "interaction_target"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+erark_core = { path = "../../rust/erark_core" }
+
+[dev-dependencies]
+character_location = { path = "../character_location" }

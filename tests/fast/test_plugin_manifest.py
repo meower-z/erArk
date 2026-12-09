@@ -350,6 +350,7 @@ class PluginManifestTest(FastTestCase):
                 "seasonal_calendar",
                 "graph",
                 "sampling",
+                "interaction_target",
                 "event_priority_tier_registry",
                 "game_state_invariant_check",
                 "working_buffer",
@@ -361,6 +362,10 @@ class PluginManifestTest(FastTestCase):
         self.assertLess(
             ids.index("expr"),
             ids.index("character_availability_flag_registry"),
+        )
+        self.assertLess(
+            ids.index("character_location"),
+            ids.index("interaction_target"),
         )
         self.assertLess(
             ids.index("working_buffer"),
@@ -379,6 +384,7 @@ class PluginManifestTest(FastTestCase):
             "graph",
             "sampling",
             "player_context",
+            "interaction_target",
         ):
             manifest = by_id[plugin_id]
             self.assertEqual(manifest.rust, RustComponent(crate=plugin_id))
@@ -389,6 +395,9 @@ class PluginManifestTest(FastTestCase):
         self.assertEqual(by_id["character_location"].dependencies, ())
         self.assertEqual(by_id["sampling"].dependencies, ())
         self.assertEqual(by_id["player_context"].dependencies, ())
+        self.assertEqual(
+            by_id["interaction_target"].dependencies, ("character_location",)
+        )
         avail_manifest = by_id["character_availability_flag_registry"]
         self.assertEqual(avail_manifest.dependencies, ("expr",))
         self.assertIsNone(avail_manifest.rust)

@@ -101,6 +101,7 @@ dependencies = [
  "erark_core",
  "expr",
  "graph",
+ "interaction_target",
  "num-bigint",
  "player_context",
  "pyo3",
@@ -134,6 +135,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a37b2691796cffeb8a8cd305ac66e65841559f147f4e63231d0eafa4db5384d1"
 dependencies = [
  "rustversion",
+]
+
+[[package]]
+name = "interaction_target"
+version = "0.1.0"
+dependencies = [
+ "character_location",
+ "erark_core",
 ]
 
 [[package]]
