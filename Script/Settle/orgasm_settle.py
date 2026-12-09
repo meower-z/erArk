@@ -9,13 +9,49 @@ from Script.Config import game_config
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import ejaculation_service
 from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Modules.gameplay_resolution import time_hooks
 from Script.Design import game_time
+from Script.Kernel import core
 from Script.Modules.domains import abilities, achievement, activity, identity
 from Script.Modules.domains import first_record, h_meters, h_state, status
 from Script.Protocol.narrative_payloads import Piece
+from plugins import character_predicate_index, working_buffer as working
 
 _: FunctionType = get_text._
 """ 翻译api """
+
+_orgasm_state_ids_cache: tuple[object, int, tuple[int, ...]] | None = None
+
+
+def _orgasm_state_ids() -> tuple[int, ...]:
+    """惰性缓存 CharacterState.csv 中 type==0 且非 3 号的高潮部位编号元组。"""
+    global _orgasm_state_ids_cache
+    states = game_config.config_character_state
+    size = len(states)
+    cached = _orgasm_state_ids_cache
+    if cached is None or cached[0] is not states or cached[1] != size:
+        ids = tuple(
+            sid for sid, cfg in states.items() if cfg.type == 0 and sid != 3
+        )
+        cached = (states, size, ids)
+        _orgasm_state_ids_cache = cached
+    return cached[2]
+
+
+def _may_have_nonzero_status(character_id: int) -> bool:
+    """结合稀疏谓词索引与当前缓冲区脏键，以 O(1) 判断角色 body.status 是否可能含非零项。"""
+    _, base, revs = working.revision(status.KEY)
+    if type(base) is not core.GameState:
+        return True
+    who = str(character_id)
+    if revs[0] and who in working.pending_values(status.KEY):
+        return True
+    active = character_predicate_index.members(
+        base, time_hooks.PRED_NONZERO_STATUS
+    )
+    if active is None:
+        return True
+    return who in active
 
 
 def orgasm_judge(
@@ -57,12 +93,19 @@ def orgasm_judge(
             behavior_id: ejaculation_service.resolve_ejaculation(emit=False)
         }
     else:
+        if (
+            not h_state.has_open_edits()
+            and not working.get(str(character_id), h_state.KEY)
+            and not _may_have_nonzero_status(character_id)
+        ):
+            return {}
         char_status = status.of(character_id)
         pre_levels = h_state.orgasm_level_map(character_id)
         shoot_pos = h_state.get(character_id, "shoot_position_body")
         can_drink_semen = shoot_pos in (2, 15) and bool(
             abilities.talent(character_id)[31]
         )
+        orgasm_ids = _orgasm_state_ids()
         states = game_config.config_character_state
         need_extra = bool(pre_levels) and any(
             lv >= 10
@@ -79,9 +122,7 @@ def orgasm_judge(
         with (
             h_state.editing(character_id) if need_extra else nullcontext()
         ) as hs:
-            for orgasm, state_cfg in states.items():
-                if state_cfg.type != 0 or orgasm == 3:
-                    continue
+            for orgasm in orgasm_ids:
                 val = char_status[orgasm]
                 now_data = (
                     attr_calculation.get_status_level(val) if val > 0 else 0

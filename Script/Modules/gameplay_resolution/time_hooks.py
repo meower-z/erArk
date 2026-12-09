@@ -41,6 +41,7 @@ from Script.Modules.domains import (
     playthrough,
     pregnancy,
     scene_state,
+    status,
     wardrobe,
 )
 from plugins import (
@@ -291,6 +292,8 @@ PRED_SLEEPING_NPC = "time_hooks.sleeping_npc"
 """ 稀疏谓词：当前正在睡眠的非玩家干员 """
 PRED_MASTURBATING_NPC = "time_hooks.masturbating_npc"
 """ 稀疏谓词：当前正在自慰的非玩家干员 """
+PRED_NONZERO_STATUS = "time_hooks.nonzero_status"
+""" 稀疏谓词：body.status 中存在任意非零状态值的非玩家干员 """
 
 _TIME_HOOKS_PREDICATES: tuple[str, ...] = (
     PRED_SLOW_NEEDS_BEH,
@@ -305,6 +308,7 @@ _TIME_HOOKS_PREDICATES: tuple[str, ...] = (
     PRED_UNCONSCIOUS_NPC,
     PRED_SLEEPING_NPC,
     PRED_MASTURBATING_NPC,
+    PRED_NONZERO_STATUS,
 )
 """ time_hooks 自身注册的全部稀疏谓词名，用于校验当前快照代次是否齐全 """
 
@@ -605,6 +609,13 @@ def _pred_masturbating_npc(
     )
 
 
+def _pred_nonzero_status(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    st_raw = ch.data.get(status.KEY)
+    return isinstance(st_raw, Mapping) and any(bool(v) for v in st_raw.values())
+
+
 character_predicate_index.register_group(
     (
         character_predicate_index.PredicateSpec(
@@ -699,6 +710,13 @@ character_predicate_index.register_group(
             name=PRED_MASTURBATING_NPC,
             predicate=_pred_masturbating_npc,
             char_keys=(activity.BEHAVIOR,),
+            exclude_ids=("0",),
+            order_key=int,
+        ),
+        character_predicate_index.PredicateSpec(
+            name=PRED_NONZERO_STATUS,
+            predicate=_pred_nonzero_status,
+            char_keys=(status.KEY,),
             exclude_ids=("0",),
             order_key=int,
         ),

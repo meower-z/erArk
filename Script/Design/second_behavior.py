@@ -12,8 +12,14 @@ from typing import Any, TYPE_CHECKING
 from Script.Modules.domains import abilities, activity, identity
 from Script.Modules.domains import first_record as first_record_domain, flags
 from Script.Modules.domains import growth, h_state, status
-from Script.Modules.gameplay_resolution import narrative_hooks, orgasm_ids
+from Script.Kernel import core
+from Script.Modules.gameplay_resolution import (
+    narrative_hooks,
+    orgasm_ids,
+    time_hooks,
+)
 from Script.Protocol.narrative_payloads import Piece, StoryPayload, Text
+from plugins import character_predicate_index, working_buffer as working
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -23,6 +29,26 @@ _: FunctionType = get_text._
 
 _orgasm_settle = None
 """ orgasm_settle 模块的延迟导入缓存（规避与Script.Settle包的循环导入，同时消除热路径重复导入开销） """
+
+
+_LAY_SOFT_EGG_ID = "lay_soft_egg"
+""" 产软蛋二段行为编号缓存，避免热路径反复局部导入 pregnancy_constant """
+
+
+def _may_have_nonzero_status(character_id: int) -> bool:
+    """结合稀疏谓词索引与当前缓冲区脏键，以 O(1) 判断角色 body.status 是否可能含非零项。"""
+    _, base, revs = working.revision(status.KEY)
+    if type(base) is not core.GameState:
+        return True
+    who = str(character_id)
+    if revs[0] and who in working.pending_values(status.KEY):
+        return True
+    active = character_predicate_index.members(
+        base, time_hooks.PRED_NONZERO_STATUS
+    )
+    if active is None:
+        return True
+    return who in active
 
 
 def _get_orgasm_settle() -> ModuleType:
@@ -197,42 +223,38 @@ def check_second_effect(
         )
         _emit_remaining_notices(mark_notices)
 
-    # NPC自己检测自己
     if character_id != 0:
-        # 初见和每日招呼结算
-        judge_character_first_meet(character_id)
-        # 孩子见到玩家时的养成二段行为（Plan 22）
-        judge_child_growth_second_behavior(character_id)
-        # 阴茎位置结算
-        insert_position_effect(character_id, change_data)
-        # 道具结算
-        item_effect(character_id)
-        # 进行结算
-        second_behavior_effect(character_id, change_data)
-        # 高潮结算
-        orgasm_settle.orgasm_judge(character_id, change_data)
-        # 单独遍历结算高潮，按部位仅取最高绝顶程度触发口上
-        second_behavior_effect(
-            character_id, change_data, orgasm_list, orgasm_settle_flag=True
-        )
-        from Script.System.Pregnancy_System import pregnancy_constant
-
-        if activity.second_behavior(
-            character_id, pregnancy_constant.LAY_SOFT_EGG_SECOND_BEHAVIOR
+        if activity.position_tuple(character_id) == activity.position_tuple(0):
+            judge_character_first_meet(character_id)
+            judge_child_growth_second_behavior(character_id)
+        if h_state.has_open_edits() or working.get(
+            str(character_id), h_state.KEY
         ):
+            insert_position_effect(character_id, change_data)
+            item_effect(character_id)
+        if activity.second_behaviors(character_id):
+            second_behavior_effect(character_id, change_data)
+        orgasm_settle.orgasm_judge(character_id, change_data)
+        if activity.second_behaviors(character_id):
+            second_behavior_effect(
+                character_id, change_data, orgasm_list, orgasm_settle_flag=True
+            )
+            if activity.second_behavior(character_id, _LAY_SOFT_EGG_ID):
+                second_behavior_effect(
+                    character_id,
+                    change_data,
+                    [_LAY_SOFT_EGG_ID],
+                )
+        mark_notices = mark_effect(character_id, change_data)
+        if activity.second_behaviors(character_id):
             second_behavior_effect(
                 character_id,
                 change_data,
-                [pregnancy_constant.LAY_SOFT_EGG_SECOND_BEHAVIOR],
+                mark_list,
+                leading_notices=mark_notices,
             )
-
-        # 刻印结算
-        mark_notices = mark_effect(character_id, change_data)
-        # 单独遍历结算刻印
-        second_behavior_effect(
-            character_id, change_data, mark_list, leading_notices=mark_notices
-        )
-        _emit_remaining_notices(mark_notices)
+        if mark_notices:
+            _emit_remaining_notices(mark_notices)
 
 
 def second_behavior_effect(
@@ -405,7 +427,8 @@ def judge_character_first_meet(character_id: int) -> None:
     bool -- 本次update时间切片内活动是否已完成
     """
 
-    # 需要NPC状态6正常，且不是睡觉状态，玩家不在男隐或双隐的隐奸中，且没在睡觉
+    if activity.position_tuple(character_id) != activity.position_tuple(0):
+        return
     if (
         handle_premise.handle_normal_6(character_id)
         and handle_premise.handle_action_not_sleep(character_id)
@@ -457,11 +480,10 @@ def judge_child_growth_second_behavior(character_id: int) -> None:
     Return arguments:
     无
     """
+    if activity.position_tuple(character_id) != activity.position_tuple(0):
+        return
     growth_data = growth.of(character_id)
     if growth_data is None:
-        return
-    # 需要与玩家同场景，且双方都不在睡觉、玩家不在男隐或双隐的隐奸中，口径与初见判定一致
-    if activity.position(character_id) != activity.position(0):
         return
     if not handle_premise.handle_action_not_sleep(
         character_id
@@ -506,12 +528,16 @@ def insert_position_effect(
     character_id -- 角色id
     change_data: game_type.CharacterStatusChange,
     """
-    # 导入常用结算函数，避免循环导入
+    if not h_state.has_open_edits() and not working.get(
+        str(character_id), h_state.KEY
+    ):
+        return
+    insert_pos = h_state.get(character_id, "insert_position")
+    if insert_pos == -1:
+        return
     from Script.Settle.common_default import base_chara_experience_common_settle
 
-    # 当前不在H中，当前有阴茎插入，则重置插入
-    insert_pos = h_state.get(character_id, "insert_position")
-    if not handle_premise.handle_self_is_h(character_id) and insert_pos != -1:
+    if not handle_premise.handle_self_is_h(character_id):
         # 重置插入位置
         h_state.set(
             character_id,
@@ -694,14 +720,28 @@ def mark_effect(
     if character_id == 0:
         return {}
 
+    mark_up_fn = get_now_state_all_value_and_text_from_mark_up_data
+    delta_status = change_data.status_data
+    mark_cfg = game_config.config_mark_up_data
+    if (
+        mark_up_fn is _ORIG_MARK_UP_STATE
+        and not delta_status
+        and not h_state.has_open_edits()
+        and not working.get(str(character_id), h_state.KEY)
+        and not _may_have_nonzero_status(character_id)
+        and not handle_premise.handle_unconscious_flag_ge_1(character_id)
+        and _min_mark_threshold(mark_cfg, 10, 11, 12) > 0
+        and _min_mark_threshold(mark_cfg, 21, 22, 23) > 0
+        and _min_mark_threshold(mark_cfg, 41, 42, 43) > 0
+        and _min_mark_threshold(mark_cfg, 51, 52, 53) > 0
+    ):
+        return {}
+
     single_happy_count, all_happy_count = h_state.orgasm_count_totals(
         character_id
     )
     unconscious = handle_premise.handle_unconscious_flag_ge_1(character_id)
-    delta_status = change_data.status_data
-    mark_cfg = game_config.config_mark_up_data
 
-    mark_up_fn = get_now_state_all_value_and_text_from_mark_up_data
     if mark_up_fn is _ORIG_MARK_UP_STATE:
         char_status = status.of(character_id)
         yield_count = _mark_up_state_value(10, char_status)
@@ -854,16 +894,11 @@ def item_effect(character_id: int) -> None:
     character_id -- 角色id
     """
 
-    # NPC对自己进行道具结算
     if character_id != 0:
-
-        # 疑似没有用了，所以注释掉
-        # # 玩家在H中正在对该NPC进行交互时，仅计算一遍，避免二次结算
-        # if pl_to_npc:
-        #     pass
-        # elif pl_character_data.target_character_id == character_id and character_data.sp_flag.is_h:
-        #     return
-
+        if not h_state.has_open_edits() and not working.get(
+            str(character_id), h_state.KEY
+        ):
+            return
         for i, _end in h_state.active_body_items(character_id):
             # 事前避孕药的结算仅在每日问候的时候出现一起，其他时候不出现
             if (
