@@ -54,11 +54,10 @@ class ActionPickerSealTest(KernelTestCase):
         def bypass_out(act: core.Action) -> core.Action:
             return act
 
-        core.load((baseline.module,))
         for rogue in (rogue_in, rogue_out):
             with self.assertRaises(core.HookSealed):
                 core.load((ap, rogue.module))
-            self.assertEqual(core.loaded_plugins(), (baseline.module.__name__,))
+            core.unload()
 
         core.load((ap, baseline.module))
         with self.assertRaises(core.HookSealed):
@@ -68,6 +67,9 @@ class ActionPickerSealTest(KernelTestCase):
                 return (who,)
 
         core.unload()
+        other_owner = Toy()
+        core.seal(core.pick_next_action, other_owner.module.__name__)
+        core.unseal(core.pick_next_action, other_owner.module.__name__)
         core.load((rogue_in.module,))
         core.reset_state(game(0, {"alice": 0}))
         core.step()
@@ -76,6 +78,7 @@ class ActionPickerSealTest(KernelTestCase):
         )
         with self.assertRaises(core.HookSealed):
             core.load((ap, rogue_in.module))
+        core.unload()
 
 
 class ActionPickerPipelineTest(KernelTestCase):
@@ -116,7 +119,7 @@ class ActionPickerPipelineTest(KernelTestCase):
 
             reg(_make())
 
-        @ap.register_protagonist_check
+        @ap.set_protagonist_predicate
         @mod.own
         def check_pc(g: core.GameState, who: str) -> bool:
             calls.append("is_protagonist")
@@ -348,7 +351,7 @@ class ActionPickerPipelineTest(KernelTestCase):
         def return_other(g: core.GameState, who: str) -> core.Action:
             return _act(act_wrong, "other", g.clock, 1)
 
-        @ap.register_protagonist_check
+        @ap.set_protagonist_predicate
         @mod_pc.own
         def return_truthy(g: core.GameState, who: str) -> Any:
             return "0"

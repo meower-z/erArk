@@ -152,9 +152,7 @@ class ActionPicker:
             stage: {} for stage in DECISION_STAGES
         }
         self._observers: dict[str, list[_Entry[PickObserver]]] = {}
-        self._protagonist_checks: dict[
-            str, list[_Entry[ProtagonistPredicate]]
-        ] = {}
+        self._protagonist_checks: dict[str, _Entry[ProtagonistPredicate]] = {}
         self._compiled_for: tuple[str, ...] | None = None
         self._active_stages: dict[
             PickStage, tuple[_Entry[PickHandler], ...]
@@ -183,22 +181,12 @@ class ActionPicker:
         self._compiled_for = None
         return fn
 
-    def register_protagonist_check(
-        self, fn: ProtagonistPredicate
-    ) -> ProtagonistPredicate:
-        """登记主角判定谓词并记录其定义模块（同模块后登记优先），返回原函数。"""
-        entry = _extract_entry(fn, kind="protagonist predicate")
-        bucket = self._protagonist_checks.setdefault(entry.module, [])
-        _dedup_append(bucket, entry)
-        self._compiled_for = None
-        return fn
-
     def set_protagonist_predicate(
         self, fn: ProtagonistPredicate
     ) -> ProtagonistPredicate:
         """为 fn.__module__ 设置唯一主角判定谓词（替换同模块旧谓词），返回原函数。"""
         entry = _extract_entry(fn, kind="protagonist predicate")
-        self._protagonist_checks[entry.module] = [entry]
+        self._protagonist_checks[entry.module] = entry
         self._compiled_for = None
         return fn
 
@@ -236,9 +224,9 @@ class ActionPicker:
 
         active_pc: _Entry[ProtagonistPredicate] | None = None
         for module in reverse_modules:
-            pc_entries = self._protagonist_checks.get(module)
-            if pc_entries:
-                active_pc = pc_entries[-1]
+            pc_entry = self._protagonist_checks.get(module)
+            if pc_entry is not None:
+                active_pc = pc_entry
                 break
         self._active_protagonist = active_pc
         self._compiled_for = plugins

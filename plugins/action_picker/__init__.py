@@ -29,18 +29,18 @@ from plugins.action_picker._picker import (
 )
 
 DEFAULT_PICKER: ActionPicker = ActionPicker()
-""" 进程级默认行动选择器实例，由本模块封口并挂载至 core.pick_next_action。 """
-
-core.seal(core.pick_next_action, __name__)
+""" 进程级默认行动选择器实例，由本模块在载入期封口并挂载至 core.pick_next_action。 """
 
 
 @core.on_load
 def _on_load() -> None:
+    core.seal(core.pick_next_action, __name__)
     DEFAULT_PICKER.sync_loaded(core.loaded_plugins())
 
 
 @core.on_unload
 def _on_unload() -> None:
+    core.unseal(core.pick_next_action, __name__)
     DEFAULT_PICKER.clear_compiled()
 
 
@@ -94,17 +94,10 @@ def register_observer(fn: PickObserver) -> PickObserver:
     return DEFAULT_PICKER.register_observer(fn)
 
 
-def register_protagonist_check(
-    fn: ProtagonistPredicate,
-) -> ProtagonistPredicate:
-    """登记主角判定谓词（按模块载入逆序与同模块后登记优先），支持装饰器与直接调用。"""
-    return DEFAULT_PICKER.register_protagonist_check(fn)
-
-
 def set_protagonist_predicate(
     fn: ProtagonistPredicate,
 ) -> ProtagonistPredicate:
-    """为 fn.__module__ 设置唯一主角判定谓词（替换同模块旧谓词），支持装饰器与直接调用。"""
+    """为 fn.__module__ 设置唯一主角判定谓词（按模块载入逆序生效），支持装饰器与直接调用。"""
     return DEFAULT_PICKER.set_protagonist_predicate(fn)
 
 
@@ -157,7 +150,6 @@ __all__ = (
     "register_player_choice",
     "register_npc_choice",
     "register_observer",
-    "register_protagonist_check",
     "set_protagonist_predicate",
     "is_protagonist",
     "explain_pick",
