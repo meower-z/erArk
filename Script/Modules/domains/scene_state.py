@@ -172,6 +172,16 @@ def _room_set(path: str, game: core.GameState | None = None) -> _RoomSet:
         return _room_set_in_state(path, working.snapshot())
     if not any(revs):
         return _room_set_in_state(path, base)
+    snap_cache = getattr(buf, "_snap", None)
+    if (
+        snap_cache is not None
+        and snap_cache.state is not None
+        and snap_cache.base is base
+        and not snap_cache.dirty_keys
+        and not snap_cache.dirty_roster
+        and len(getattr(buf, "forgotten", ())) == snap_cache.forgotten_len
+    ):
+        return _room_set_in_state(path, snap_cache.state)
     if revs[2]:
         return _room_set_in_state(path, working.snapshot())
     by_room = core.index_value(base, BY_ROOM)
