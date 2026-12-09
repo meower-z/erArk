@@ -29,11 +29,12 @@ type _Call = Callable[["ThreadedUiPort"], object]
 
 class _Session:
     def __init__(self) -> None:
+        from Script.Core.frontend_bootstrap import build_frontend_bootstrap
         from Script.Frontend.Tk.app import TkFrontend
         from Script.Protocol import ThreadedUiPort
 
         self.port = ThreadedUiPort(_TOKEN)
-        self.front = TkFrontend(self.port, _TOKEN)
+        self.front = TkFrontend(self.port, _TOKEN, build_frontend_bootstrap())
         self.window = self.front.window
         self.text = self.window.textbox
         self.root = self.window.root

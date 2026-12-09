@@ -60,13 +60,14 @@ class TkSkipOwnerTest(SlowTestCase):
         Return arguments:
         无
         """
+        from Script.Core.frontend_bootstrap import build_frontend_bootstrap
         from Script.Frontend.Tk.app import TkFrontend
         from Script.Protocol import ThreadedUiPort
 
         self.port = ThreadedUiPort(TOKEN)
         if before_attach is not None:
             before_attach(self.port)
-        self.frontend = TkFrontend(self.port, TOKEN)
+        self.frontend = TkFrontend(self.port, TOKEN, build_frontend_bootstrap())
         self.root = self.frontend.window.root
         mainloop = mock.patch.object(self.root, "mainloop")
         mainloop.start()

@@ -44,9 +44,12 @@ class TkWindowMaximizedTest(SlowTestCase):
     def test_window_fills_screen_width(self) -> None:
         """实例化 Window 后，主窗口宽度在 SETTLE_SECONDS 秒内达到屏幕宽度"""
         from Script.Config import normal_config
+        from Script.Core.frontend_bootstrap import build_frontend_bootstrap
         from Script.Frontend.Tk.window import Window
 
-        root = Window(normal_config.config_normal).root
+        root = Window(
+            normal_config.config_normal, build_frontend_bootstrap()
+        ).root
         deadline = time.monotonic() + SETTLE_SECONDS
         root.update()
         while (
