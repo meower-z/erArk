@@ -234,6 +234,20 @@ def has_part_sex(
     return isinstance(parts, Mapping) and str(part_id) in parts
 
 
+def part_sex_present(
+    cid: int, *part_ids: int, game: core.GameState | None = None
+) -> tuple[bool, ...]:
+    """一次读取判断多个部位是否存在初次性交记录，兼顾 editing(cid) 块内修改。"""
+    if game is None and cid in _open:
+        open_parts = _open[cid].first_part_sex_dict
+        return tuple(pid in open_parts for pid in part_ids)
+    raw = working.get(str(cid), KEY, game)
+    parts = raw.get("first_part_sex_dict") if isinstance(raw, Mapping) else None
+    if not isinstance(parts, Mapping) or not parts:
+        return (False,) * len(part_ids)
+    return tuple(parts.get(str(pid)) is not None for pid in part_ids)
+
+
 def has_special(
     cid: int, special_id: int, game: core.GameState | None = None
 ) -> bool:

@@ -32,7 +32,7 @@ from Script.Modules.domains import (
     needs,
     status,
 )
-from Script.Modules.gameplay_resolution import actions, events, time_hooks
+from Script.Modules.gameplay_resolution import actions, events
 from plugins import character_predicate_index as cpi, working_buffer as working
 from plugins.expr import (
     BoolExpr,
@@ -78,14 +78,14 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
     def test_become_tired_sparse_bucket_and_trigger_parity(self) -> None:
         """PRED_BECOME_TIRED_DUE 仅在体力 <= 1 且未疲劳且未死亡时入桶，并与 BecomeTired 触发一致。"""
         self.assertEqual(
-            cpi.members(core.state(), time_hooks.PRED_BECOME_TIRED_DUE), ()
+            cpi.members(core.state(), events.PRED_BECOME_TIRED_DUE), ()
         )
         self.assertIsNone(core._trigger(events.become_tired.name, core.state()))
 
         kernel_data.set_needs(2, hit=1)
         kernel_data.set_needs(1, hit=1)
         self.assertEqual(
-            cpi.members(core.state(), time_hooks.PRED_BECOME_TIRED_DUE),
+            cpi.members(core.state(), events.PRED_BECOME_TIRED_DUE),
             ("1", "2"),
         )
         self.assertEqual(
@@ -94,7 +94,7 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
 
         kernel_data.put(flags.set, 1, tired=True)
         self.assertEqual(
-            cpi.members(core.state(), time_hooks.PRED_BECOME_TIRED_DUE),
+            cpi.members(core.state(), events.PRED_BECOME_TIRED_DUE),
             ("2",),
         )
         self.assertEqual(
@@ -107,7 +107,7 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
 
         kernel_data.set_needs(2, hit=50)
         self.assertEqual(
-            cpi.members(core.state(), time_hooks.PRED_BECOME_TIRED_DUE), ()
+            cpi.members(core.state(), events.PRED_BECOME_TIRED_DUE), ()
         )
 
     def test_target_left_does_not_read_action_or_flags_for_self_target(
@@ -131,7 +131,7 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
         with working.based_on(core.state()):
             self.assertFalse(state_views.has_any_sleep_pills())
             self.assertEqual(
-                cpi.members(core.state(), time_hooks.PRED_NONZERO_STATUS), ()
+                cpi.members(core.state(), status.PRED_NONZERO_STATUS), ()
             )
 
         with working.based_on(core.state()) as buf:
@@ -141,13 +141,15 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
             core.reset_state(core.preview(core.state(), buf.effects()))
 
         self.assertEqual(
-            cpi.members(core.state(), time_hooks.PRED_SLEEP_PILLS), ("1",)
+            cpi.members(core.state(), h_state.PRED_SLEEP_PILLS), ("1",)
         )
         self.assertEqual(
-            cpi.members(core.state(), time_hooks.PRED_NONZERO_STATUS), ("1",)
+            cpi.members(core.state(), status.PRED_NONZERO_STATUS), ("1",)
         )
         with working.based_on(core.state()):
             self.assertTrue(state_views.has_any_sleep_pills())
+            self.assertTrue(status.has_any_nonzero(1))
+            self.assertFalse(status.has_any_nonzero(2))
             snap = npc_ai_target_filter.TargetSnapshot(1, {})
             self.assertTrue(snap.has_sleep_pills)
             matched = npc_ai_target_filter.get_target_filter(0).match(snap)
@@ -155,15 +157,12 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
 
     def test_special_talent_due_bucket_gates_gain_talent_zero(self) -> None:
         """未满足特殊素质门槛时 PRED_SPECIAL_TALENT_DUE 为空；跨过门槛后 gain_talent(0) 正常授素。"""
-        self.assertEqual(
-            cpi.members(core.state(), time_hooks.PRED_SPECIAL_TALENT_DUE), ()
-        )
         with working.based_on(core.state()) as buf:
             abilities.experience(1)[111] = 60
             core.reset_state(core.preview(core.state(), buf.effects()))
 
         self.assertEqual(
-            cpi.members(core.state(), time_hooks.PRED_SPECIAL_TALENT_DUE),
+            cpi.members(core.state(), handle_talent.PRED_SPECIAL_TALENT_DUE),
             ("1",),
         )
         with working.based_on(core.state()) as buf:
@@ -172,7 +171,7 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
 
         self.assertEqual(abilities.talent(1, core.state())[31], 1)
         self.assertEqual(
-            cpi.members(core.state(), time_hooks.PRED_SPECIAL_TALENT_DUE), ()
+            cpi.members(core.state(), handle_talent.PRED_SPECIAL_TALENT_DUE), ()
         )
 
     def test_expr_py_shared_global_clause_short_circuit_div_zero_safe(

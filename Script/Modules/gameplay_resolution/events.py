@@ -16,6 +16,7 @@ HLeftBehind 等同一干员力竭的收场（tired_case）。
 """
 
 from collections.abc import Callable, Mapping
+from fractions import Fraction
 from types import FunctionType
 
 from Script.Core import constant, get_text, num
@@ -110,11 +111,38 @@ def tired_case(
     return None
 
 
+PRED_BECOME_TIRED_DUE = "events.become_tired_due"
+""" 稀疏谓词：非死亡、体力不大于 1 且尚未标记疲劳的非玩家干员 """
+
+
+def _pred_become_tired_due(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    ch_data = ch.data
+    if ch_data.get(activity.DEAD, False):
+        return False
+    raw_needs = ch_data.get(needs.KEY)
+    hit = raw_needs.get("hit", 0) if isinstance(raw_needs, Mapping) else 0
+    if isinstance(hit, (int, Fraction)) and hit > 1:
+        return False
+    raw_flags = ch_data.get(flags.KEY)
+    return not (
+        isinstance(raw_flags, Mapping) and bool(raw_flags.get("tired", False))
+    )
+
+
+character_predicate_index.register(
+    PRED_BECOME_TIRED_DUE,
+    predicate=_pred_become_tired_due,
+    char_keys=(needs.KEY, flags.KEY, activity.DEAD),
+    exclude_ids=("0",),
+    order_key=int,
+)
+
+
 def _become_tired_when(game: core.GameState) -> str | None:
     """BecomeTired 的全局稀疏触发：按整型角色 ID 优先选出体力到 1 且未疲劳、未死亡、不在时停且时钟已结算的干员"""
-    due = character_predicate_index.members(
-        game, time_hooks.PRED_BECOME_TIRED_DUE
-    )
+    due = character_predicate_index.members(game, PRED_BECOME_TIRED_DUE)
     if due is not None:
         if not due:
             return None

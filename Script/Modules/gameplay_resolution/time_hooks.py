@@ -41,7 +41,6 @@ from Script.Modules.domains import (
     playthrough,
     pregnancy,
     scene_state,
-    status,
     wardrobe,
 )
 from plugins import (
@@ -282,22 +281,6 @@ PRED_EARLY_END = "time_hooks.early_end_candidate"
 """ 稀疏谓词：静态满足提前结束检查候选条件的干员 """
 PRED_ORPHAN_TARGET = "time_hooks.orphan_target"
 """ 稀疏谓词：当前交互对象不在角色身份表中的干员 """
-PRED_SPECIAL_TALENT_DUE = "time_hooks.special_talent_due"
-""" 稀疏谓词：满足任一项随时自动特殊素质结算条件的活跃角色 """
-PRED_IS_H_NPC = "time_hooks.is_h_npc"
-""" 稀疏谓词：当前处于 H 模式的非玩家干员 """
-PRED_UNCONSCIOUS_NPC = "time_hooks.unconscious_npc"
-""" 稀疏谓词：当前处于无意识状态的非玩家干员 """
-PRED_SLEEPING_NPC = "time_hooks.sleeping_npc"
-""" 稀疏谓词：当前正在睡眠的非玩家干员 """
-PRED_MASTURBATING_NPC = "time_hooks.masturbating_npc"
-""" 稀疏谓词：当前正在自慰的非玩家干员 """
-PRED_NONZERO_STATUS = "time_hooks.nonzero_status"
-""" 稀疏谓词：body.status 中存在任意非零状态值的非玩家干员 """
-PRED_BECOME_TIRED_DUE = "time_hooks.become_tired_due"
-""" 稀疏谓词：非死亡、体力不大于 1 且尚未标记疲劳的非玩家干员 """
-PRED_SLEEP_PILLS = "time_hooks.sleep_pills"
-""" 稀疏谓词：当前存在安眠药生效状态的非玩家干员 """
 
 _TIME_HOOKS_PREDICATES: tuple[str, ...] = (
     PRED_SLOW_NEEDS_BEH,
@@ -307,14 +290,6 @@ _TIME_HOOKS_PREDICATES: tuple[str, ...] = (
     PRED_PERSISTENT,
     PRED_EARLY_END,
     PRED_ORPHAN_TARGET,
-    PRED_SPECIAL_TALENT_DUE,
-    PRED_IS_H_NPC,
-    PRED_UNCONSCIOUS_NPC,
-    PRED_SLEEPING_NPC,
-    PRED_MASTURBATING_NPC,
-    PRED_NONZERO_STATUS,
-    PRED_BECOME_TIRED_DUE,
-    PRED_SLEEP_PILLS,
 )
 """ time_hooks 自身注册的全部稀疏谓词名，用于校验当前快照代次是否齐全 """
 
@@ -510,147 +485,6 @@ def _pred_orphan_target(
     return str(target_id) not in id_tbl
 
 
-_CUMFLATION_PARTS = ("6", "7", "8", "15")
-
-
-def _pred_special_talent_due(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    """UI-free 稀疏预筛：仅当精液膨腹、饮精绝顶、涨奶罩杯或酒量素质可能触发变化时返回 True。"""
-    ch_data = ch.data
-    talent_raw = ch_data.get(abilities.TALENT)
-    talent: Mapping[str, Any] = (
-        talent_raw if isinstance(talent_raw, Mapping) else {}
-    )
-    exp_raw = ch_data.get(abilities.EXPERIENCE)
-    exp: Mapping[str, Any] = exp_raw if isinstance(exp_raw, Mapping) else {}
-
-    if not talent.get("31") and exp.get("111", 0) >= 50:
-        return True
-
-    drink_exp = exp.get("94", 0)
-    if drink_exp >= 30:
-        if talent.get("360"):
-            return True
-        if drink_exp >= 100 and talent.get("353"):
-            return True
-        if drink_exp >= 300 and not talent.get("354"):
-            return True
-
-    has_cumflation = bool(talent.get("32"))
-    abdomen_semen: int | Fraction = 0
-    ch_dirty = ch_data.get(dirty.KEY)
-    if isinstance(ch_dirty, Mapping):
-        bs = ch_dirty.get("body_semen")
-        if isinstance(bs, Mapping):
-            for part_key in _CUMFLATION_PARTS:
-                entry = bs.get(part_key)
-                if (
-                    isinstance(entry, (tuple, list))
-                    and entry
-                    and isinstance(entry[0], (int, Fraction))
-                ):
-                    abdomen_semen += entry[0]
-    if (abdomen_semen >= 6000) != has_cumflation:
-        return True
-
-    lactating = bool(talent.get("27"))
-    preg_raw = ch_data.get(pregnancy.KEY)
-    preg: Mapping[str, Any] = preg_raw if isinstance(preg_raw, Mapping) else {}
-    lact_flag = bool(preg.get("lactation_flag", False))
-    if lactating or lact_flag:
-        milk_max = preg.get("milk_max", 200)
-        if not isinstance(milk_max, (int, Fraction)) or milk_max <= 0:
-            milk_max = 200
-        needs_raw = ch_data.get(needs.KEY)
-        milk_raw = (
-            needs_raw.get("milk", 0) if isinstance(needs_raw, Mapping) else 0
-        )
-        milk: int | Fraction = (
-            milk_raw if isinstance(milk_raw, (int, Fraction)) else 0
-        )
-        if (
-            lactating
-            and not lact_flag
-            and milk > 0
-            and milk * 100 >= milk_max * 79
-        ):
-            return True
-        if lact_flag and (not lactating or milk * 100 <= milk_max * 80):
-            return True
-    return False
-
-
-def _pred_is_h_npc(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    ch_flags = ch.data.get(flags.KEY)
-    return isinstance(ch_flags, Mapping) and bool(ch_flags.get("is_h"))
-
-
-def _pred_unconscious_npc(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    ch_flags = ch.data.get(flags.KEY)
-    return isinstance(ch_flags, Mapping) and bool(ch_flags.get("unconscious_h"))
-
-
-def _pred_sleeping_npc(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    beh = ch.data.get(activity.BEHAVIOR)
-    return (
-        isinstance(beh, Mapping)
-        and beh.get("behavior_id") == constant.Behavior.SLEEP
-    )
-
-
-def _pred_masturbating_npc(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    beh = ch.data.get(activity.BEHAVIOR)
-    return (
-        isinstance(beh, Mapping)
-        and beh.get("behavior_id") == constant.Behavior.MASTUREBATE
-    )
-
-
-def _pred_nonzero_status(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    st_raw = ch.data.get(status.KEY)
-    return isinstance(st_raw, Mapping) and any(bool(v) for v in st_raw.values())
-
-
-def _pred_become_tired_due(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    ch_data = ch.data
-    if ch_data.get(activity.DEAD, False):
-        return False
-    raw_needs = ch_data.get(needs.KEY)
-    hit = raw_needs.get("hit", 0) if isinstance(raw_needs, Mapping) else 0
-    if isinstance(hit, (int, Fraction)) and hit > 1:
-        return False
-    raw_flags = ch_data.get(flags.KEY)
-    return not (
-        isinstance(raw_flags, Mapping) and bool(raw_flags.get("tired", False))
-    )
-
-
-def _pred_sleep_pills(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    ch_h = ch.data.get(h_state.KEY)
-    if not isinstance(ch_h, Mapping):
-        return False
-    bi = ch_h.get("body_item")
-    if not isinstance(bi, Mapping):
-        return False
-    entry = bi.get("9")
-    return isinstance(entry, (tuple, list)) and bool(entry) and bool(entry[0])
-
-
 character_predicate_index.register_group(
     (
         character_predicate_index.PredicateSpec(
@@ -705,67 +539,6 @@ character_predicate_index.register_group(
             predicate=_pred_orphan_target,
             char_keys=(activity.TARGET,),
             global_keys=(identity.KEY,),
-            exclude_ids=("0",),
-            order_key=int,
-        ),
-        character_predicate_index.PredicateSpec(
-            name=PRED_SPECIAL_TALENT_DUE,
-            predicate=_pred_special_talent_due,
-            char_keys=(
-                abilities.TALENT,
-                abilities.EXPERIENCE,
-                dirty.KEY,
-                needs.KEY,
-                pregnancy.KEY,
-            ),
-            order_key=int,
-        ),
-        character_predicate_index.PredicateSpec(
-            name=PRED_IS_H_NPC,
-            predicate=_pred_is_h_npc,
-            char_keys=(flags.KEY,),
-            exclude_ids=("0",),
-            order_key=int,
-        ),
-        character_predicate_index.PredicateSpec(
-            name=PRED_UNCONSCIOUS_NPC,
-            predicate=_pred_unconscious_npc,
-            char_keys=(flags.KEY,),
-            exclude_ids=("0",),
-            order_key=int,
-        ),
-        character_predicate_index.PredicateSpec(
-            name=PRED_SLEEPING_NPC,
-            predicate=_pred_sleeping_npc,
-            char_keys=(activity.BEHAVIOR,),
-            exclude_ids=("0",),
-            order_key=int,
-        ),
-        character_predicate_index.PredicateSpec(
-            name=PRED_MASTURBATING_NPC,
-            predicate=_pred_masturbating_npc,
-            char_keys=(activity.BEHAVIOR,),
-            exclude_ids=("0",),
-            order_key=int,
-        ),
-        character_predicate_index.PredicateSpec(
-            name=PRED_NONZERO_STATUS,
-            predicate=_pred_nonzero_status,
-            char_keys=(status.KEY,),
-            exclude_ids=("0",),
-            order_key=int,
-        ),
-        character_predicate_index.PredicateSpec(
-            name=PRED_BECOME_TIRED_DUE,
-            predicate=_pred_become_tired_due,
-            char_keys=(needs.KEY, flags.KEY, activity.DEAD),
-            exclude_ids=("0",),
-            order_key=int,
-        ),
-        character_predicate_index.PredicateSpec(
-            name=PRED_SLEEP_PILLS,
-            predicate=_pred_sleep_pills,
-            char_keys=(h_state.KEY,),
             exclude_ids=("0",),
             order_key=int,
         ),

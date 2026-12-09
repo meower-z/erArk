@@ -11,7 +11,6 @@ from collections.abc import Callable
 from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import attr_calculation, game_time
-from Script.Kernel import core
 from Script.Modules.domains import (
     abilities,
     activity,
@@ -23,8 +22,8 @@ from Script.Modules.domains import (
     scene_state,
     wardrobe,
 )
-from Script.Modules.gameplay_resolution import time_hooks, view_cache
-from plugins import character_predicate_index, working_buffer as working
+from Script.Modules.gameplay_resolution import view_cache
+from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution.view_cache import (
     cached_query as _cached_query,
     clear_cache as clear_cache,
@@ -63,37 +62,19 @@ def _collect_witnesses(
     return tuple(found)
 
 
-def _sparse_global_members(
-    pred_name: str, watched_key: str
-) -> tuple[str, ...] | None:
-    """当 watched_key 与名册在当前缓冲区均未脏且索引已建时，以 O(1) 返回全局稀疏激活角色键元组。"""
-    _, base, revs = working.revision(watched_key, working.ROSTER_REVISION)
-    if type(base) is not core.GameState or revs[0] or revs[1]:
-        return None
-    return character_predicate_index.members(base, pred_name)
-
-
 def has_any_h_npc() -> bool:
     """以 O(1) 判断全局是否存在任意处于 H 状态的非玩家干员。"""
-    active = _sparse_global_members(time_hooks.PRED_IS_H_NPC, flags.KEY)
-    if active is not None:
-        return bool(active)
-    return True
+    return flags.has_any_h_npc()
 
 
 def has_any_sleep_pills() -> bool:
     """以 O(1) 判断全局是否存在任意处于安眠药生效状态的非玩家干员。"""
-    if h_state.has_open_edits():
-        return True
-    active = _sparse_global_members(time_hooks.PRED_SLEEP_PILLS, h_state.KEY)
-    if active is not None:
-        return bool(active)
-    return True
+    return h_state.has_any_sleep_pills()
 
 
 def room_h_npcs(room: str) -> tuple[int, ...]:
     """返回房间内处于 H 状态的非玩家干员见证者（最多 2 人）。"""
-    active = _sparse_global_members(time_hooks.PRED_IS_H_NPC, flags.KEY)
+    active = flags.is_h_npcs()
     if active is not None:
         if not active:
             return ()
@@ -116,7 +97,7 @@ def room_h_npcs(room: str) -> tuple[int, ...]:
 
 def room_non_hidden_h_npcs(room: str) -> tuple[int, ...]:
     """返回房间内处于非隐奸 H 状态的非玩家干员见证者（最多 2 人）。"""
-    active = _sparse_global_members(time_hooks.PRED_IS_H_NPC, flags.KEY)
+    active = flags.is_h_npcs()
     if active is not None:
         if not active:
             return ()
@@ -148,10 +129,8 @@ def room_conscious_awake_npcs(room: str) -> tuple[int, ...]:
     """返回房间内有意识且未睡眠的非玩家干员见证者（最多 3 人）。"""
 
     def compute() -> tuple[int, ...]:
-        unc = _sparse_global_members(time_hooks.PRED_UNCONSCIOUS_NPC, flags.KEY)
-        slp = _sparse_global_members(
-            time_hooks.PRED_SLEEPING_NPC, activity.BEHAVIOR
-        )
+        unc = flags.unconscious_npcs()
+        slp = activity.sleeping_npcs()
         if unc is not None and slp is not None:
             if not unc and not slp:
                 found: list[int] = []
@@ -187,7 +166,7 @@ def room_unconscious_flags(room: str) -> tuple[bool, bool, bool]:
     """汇总房间内非玩家干员状态：(有人无意识, 有人清醒, 有人非隐奸且清醒)。"""
 
     def compute() -> tuple[bool, bool, bool]:
-        unc = _sparse_global_members(time_hooks.PRED_UNCONSCIOUS_NPC, flags.KEY)
+        unc = flags.unconscious_npcs()
         if unc is not None and not unc:
             has_conscious = has_visible = False
             for cid in scene_state.occupants_view(room):
@@ -219,9 +198,7 @@ def room_unconscious_flags(room: str) -> tuple[bool, bool, bool]:
 
 def room_has_sleeping_npc(room: str) -> bool:
     """判断房间内是否存在正在睡眠的非玩家干员。"""
-    slp = _sparse_global_members(
-        time_hooks.PRED_SLEEPING_NPC, activity.BEHAVIOR
-    )
+    slp = activity.sleeping_npcs()
     if slp is not None:
         if not slp:
             return False
@@ -242,9 +219,7 @@ def room_has_sleeping_npc(room: str) -> bool:
 
 def room_masturbating_npcs(room: str) -> tuple[int, ...]:
     """返回房间内正在自慰的非玩家干员见证者（最多 2 人）。"""
-    mast = _sparse_global_members(
-        time_hooks.PRED_MASTURBATING_NPC, activity.BEHAVIOR
-    )
+    mast = activity.masturbating_npcs()
     if mast is not None:
         if not mast:
             return ()

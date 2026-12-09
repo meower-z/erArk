@@ -61,7 +61,6 @@ class _StateAttrProxy:
 
 
 _GLOBAL_ONLY_ATTRS = frozenset(("clock", "start", "end", "delta"))
-_RULE_GLOBAL_IDS_CACHE: dict[tuple[int, ...], frozenset[int]] = {}
 
 
 def _is_global_attr_name(name: str) -> bool:
@@ -170,21 +169,14 @@ def _collect_global_bool_ids(
     return False
 
 
-def _global_ids_for_rules(rules: Sequence[ChangeRule]) -> frozenset[int]:
-    cache_key = tuple(id(r) for r in rules)
-    cached = _RULE_GLOBAL_IDS_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
+def global_ids_for_rules(rules: Sequence[ChangeRule]) -> frozenset[int]:
+    """静态收集规则集中纯全局子表达式规格元组的对象标识集合（须与规则同生命周期保存）。"""
     out: set[int] = set()
     for rule in rules:
         if rule.condition is not None:
             _collect_global_bool_ids(rule.condition.spec, out)
         _collect_global_formula_ids(rule.formula.spec, out)
-    result = frozenset(out)
-    if len(_RULE_GLOBAL_IDS_CACHE) > 64:
-        _RULE_GLOBAL_IDS_CACHE.clear()
-    _RULE_GLOBAL_IDS_CACHE[cache_key] = result
-    return result
+    return frozenset(out)
 
 
 class StateExprEvaluator:
@@ -564,6 +556,7 @@ def eval_time_elapse_py(
     global_rules: Sequence[ChangeRule],
     has_dup_char: bool,
     has_dup_global: bool,
+    shared_ids: frozenset[int] | None = None,
 ) -> tuple[core.Effect, ...]:
     """在纯 Python 回退路径上按 [start, end] 时间窗口批量求值角色与全局演化效果。"""
     delta = end - start
@@ -575,7 +568,11 @@ def eval_time_elapse_py(
     if char_rules:
         any_filter = any(r.action_ids is not None for r in char_rules)
         clock_val = int(game.clock)
-        shared_ids = _global_ids_for_rules(char_rules)
+        active_shared_ids = (
+            global_ids_for_rules(char_rules)
+            if shared_ids is None
+            else shared_ids
+        )
         shared_bool: dict[int, bool] = {}
         shared_form: dict[int, int | Fraction] = {}
         for who in sorted(game.characters):
@@ -598,9 +595,9 @@ def eval_time_elapse_py(
                 ch,
                 preloaded_global=global_data,
                 time_window=window,
-                shared_ids=shared_ids if shared_ids else None,
-                shared_bool_memo=shared_bool if shared_ids else None,
-                shared_formula_memo=shared_form if shared_ids else None,
+                shared_ids=active_shared_ids if active_shared_ids else None,
+                shared_bool_memo=shared_bool if active_shared_ids else None,
+                shared_formula_memo=shared_form if active_shared_ids else None,
                 preloaded_clock=clock_val,
             )
             overrides: dict[tuple[str | None, str], int | Fraction] | None = (

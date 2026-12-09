@@ -350,6 +350,16 @@ def talent(cid: int, game: core.GameState | None = None) -> Table:
     return Table(cid, TALENT, game)
 
 
+def talent_snapshot(
+    cid: int, game: core.GameState | None = None
+) -> Mapping[str, int]:
+    """零拷贝读取角色素质的底层只读映射（字符串键到整数值），供高频只读批量查询复用。"""
+    raw = working.get(str(cid), TALENT, game)
+    if isinstance(raw, Mapping):
+        return cast(Mapping[str, int], raw)
+    return {}
+
+
 def clear(cid: int) -> None:
     """
     把角色的四张表都换成空表，在当前缓冲区记操作。建角色时用它让四张表从空开始

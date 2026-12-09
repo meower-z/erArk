@@ -117,6 +117,18 @@ FIELDS: frozenset[str] = frozenset(_DEFAULTS)
 working.register(KEY, {})
 
 
+def wake_time_minutes(
+    cid: int, game: core.GameState | None = None
+) -> int | None:
+    """零拷贝读取角色最近起床时刻的整型分钟戳，未设置时返回 None。"""
+    raw = working.get(str(cid), KEY, game)
+    if isinstance(raw, Mapping):
+        wake_raw = raw.get("wake_time")
+        if type(wake_raw) is int:
+            return wake_raw
+    return None
+
+
 def _encode_dt(value: Any) -> int | None:
     if value is None:
         return None

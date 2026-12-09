@@ -166,24 +166,17 @@ def _room_set(path: str, game: core.GameState | None = None) -> _RoomSet:
     if game is not None:
         return _room_set_in_state(path, game)
     buf, base, revs = working.revision(
-        activity.POSITION, working.ROSTER_REVISION, working.OFFSTAGE
+        activity.POSITION, working.ROSTER_REVISION
     )
     if type(base) is not core.GameState:
         return _room_set_in_state(path, working.snapshot())
+    if working.has_forgotten():
+        return _room_set_in_state(path, working.snapshot())
     if not any(revs):
         return _room_set_in_state(path, base)
-    snap_cache = getattr(buf, "_snap", None)
-    if (
-        snap_cache is not None
-        and snap_cache.state is not None
-        and snap_cache.base is base
-        and not snap_cache.dirty_keys
-        and not snap_cache.dirty_roster
-        and len(getattr(buf, "forgotten", ())) == snap_cache.forgotten_len
-    ):
-        return _room_set_in_state(path, snap_cache.state)
-    if revs[2]:
-        return _room_set_in_state(path, working.snapshot())
+    cached_snap = working.cached_snapshot()
+    if cached_snap is not None:
+        return _room_set_in_state(path, cached_snap)
     by_room = core.index_value(base, BY_ROOM)
     if by_room is None:
         return _room_set_in_state(path, working.snapshot())

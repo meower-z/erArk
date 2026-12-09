@@ -52,6 +52,21 @@ class SnapshotBuffer(Protocol):
     def has_character(self, who: str) -> bool: ...
 
 
+def cached_snapshot(buf: SnapshotBuffer) -> core.GameState | None:
+    """若当前缓冲区已物化且仍与底层状态及脏集一致，则 O(1) 返回该暂态快照，否则返回 None。"""
+    cache = buf._snap
+    prev = cache.state
+    if (
+        prev is not None
+        and read_track.unwrap_game(buf.game()) is cache.base
+        and not cache.dirty_keys
+        and not cache.dirty_roster
+        and len(buf.forgotten) == cache.forgotten_len
+    ):
+        return prev
+    return None
+
+
 def snapshot(
     buf: SnapshotBuffer,
     offstage_key: str,

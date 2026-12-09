@@ -3,7 +3,6 @@
 以及按数值评定等级、宝珠、修正比例与等级文本等的计算函数
 """
 
-from collections.abc import Mapping
 import datetime
 import random
 from types import FunctionType
@@ -13,7 +12,6 @@ from Script.Design import game_time
 from Script.Config import game_config
 from Script.Modules.domains import abilities, facility, hypnosis, chara_life
 from Script.Modules.domains import npc_template, relations
-from plugins import working_buffer as working
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -656,8 +654,8 @@ def get_character_fall_level(
     """
     if character_id == 0:
         return 0
-    raw_tal = working.get(str(character_id), abilities.TALENT)
-    if not isinstance(raw_tal, Mapping):
+    raw_tal = abilities.talent_snapshot(character_id)
+    if not raw_tal:
         return 0
     now_level = 0
     if raw_tal.get("201") or raw_tal.get("211"):

@@ -27,8 +27,9 @@ from types import MappingProxyType
 from typing import Any, cast
 
 from Script.Config import game_config
-from Script.Core import game_type
+from Script.Core import constant, game_type
 from Script.Kernel import core
+from plugins import character_predicate_index
 from Script.Modules.domains.activity_record import (
     EVENT_DEFAULT,
     Behavior,
@@ -338,6 +339,69 @@ def target_as(cid: int, value: int) -> Iterator[None]:
             del _target_as[cid]
         else:
             _target_as[cid] = outer
+
+
+PRED_SLEEPING_NPC = "activity.sleeping_npc"
+""" 稀疏谓词：当前正在睡眠的非玩家干员 """
+PRED_MASTURBATING_NPC = "activity.masturbating_npc"
+""" 稀疏谓词：当前正在自慰的非玩家干员 """
+
+
+def _pred_sleeping_npc(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    beh = ch.data.get(BEHAVIOR)
+    return (
+        isinstance(beh, Mapping)
+        and beh.get("behavior_id") == constant.Behavior.SLEEP
+    )
+
+
+def _pred_masturbating_npc(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    beh = ch.data.get(BEHAVIOR)
+    return (
+        isinstance(beh, Mapping)
+        and beh.get("behavior_id") == constant.Behavior.MASTUREBATE
+    )
+
+
+character_predicate_index.register_group(
+    (
+        character_predicate_index.PredicateSpec(
+            name=PRED_SLEEPING_NPC,
+            predicate=_pred_sleeping_npc,
+            char_keys=(BEHAVIOR,),
+            exclude_ids=("0",),
+            order_key=int,
+        ),
+        character_predicate_index.PredicateSpec(
+            name=PRED_MASTURBATING_NPC,
+            predicate=_pred_masturbating_npc,
+            char_keys=(BEHAVIOR,),
+            exclude_ids=("0",),
+            order_key=int,
+        ),
+    )
+)
+
+
+def _sparse_behavior_members(pred_name: str) -> tuple[str, ...] | None:
+    _, base, revs = working.revision(BEHAVIOR, working.ROSTER_REVISION)
+    if type(base) is not core.GameState or revs[0] or revs[1]:
+        return None
+    return character_predicate_index.members(base, pred_name)
+
+
+def sleeping_npcs() -> tuple[str, ...] | None:
+    """当行为与名册均未脏且索引已建时，以 O(1) 返回当前正在睡眠的非玩家干员键元组。"""
+    return _sparse_behavior_members(PRED_SLEEPING_NPC)
+
+
+def masturbating_npcs() -> tuple[str, ...] | None:
+    """当行为与名册均未脏且索引已建时，以 O(1) 返回当前正在自慰的非玩家干员键元组。"""
+    return _sparse_behavior_members(PRED_MASTURBATING_NPC)
 
 
 def dead(cid: int, game: core.GameState | None = None) -> bool:

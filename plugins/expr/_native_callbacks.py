@@ -31,6 +31,7 @@ from plugins.expr._native_callbacks_py import (
     StateExprEvaluator,
     eval_action_end_py,
     eval_time_elapse_py,
+    global_ids_for_rules,
 )
 
 _rust = load_native()
@@ -200,6 +201,7 @@ class CompiledTimeElapseHook(_CompiledHookBase):
         self._global_rules = tuple(r for r in rules if r.scope == "global")
         self._has_dup_char_targets = has_dup_targets_py(self._char_rules)
         self._has_dup_global_targets = has_dup_targets_py(self._global_rules)
+        self._py_global_ids = global_ids_for_rules(self._char_rules)
 
     def evaluate(
         self, game: core.GameState, start: int, end: int
@@ -213,6 +215,7 @@ class CompiledTimeElapseHook(_CompiledHookBase):
             self._global_rules,
             self._has_dup_char_targets,
             self._has_dup_global_targets,
+            self._py_global_ids,
         )
 
     def __call__(self, effects: core.Effects) -> core.Effects:

@@ -238,14 +238,10 @@ _event_index: dict[
 
 def _build_event_gates(
     event_config: game_type.Event,
-    *,
-    drop_structural_gates: bool = False,
 ) -> tuple[list[Condition], int, int]:
-    """为单条事件配置抽取全部保证必要的声明式门控及专属性分桶信息。"""
+    """为单条事件配置抽取分区后剩余的声明式门控及专属性分桶信息。"""
     gates: list[Condition] = []
     premise = event_config.premise
-    if event_config.type == 1 and not drop_structural_gates:
-        gates.append(AttrEq("event_before_instrust_flag", False))
 
     adv_id = event_config.adv_id
     if adv_id in {"", "0", 0}:
@@ -253,28 +249,17 @@ def _build_event_gates(
     else:
         event_adv_id = int(adv_id)
         has_sys0, has_sys1 = "sys_0" in premise, "sys_1" in premise
-        if has_sys0 and has_sys1:
-            bucket = 5
-            if not drop_structural_gates:
-                gates.append(AttrEq("self_adv", event_adv_id))
-                gates.append(AttrEq("target_adv", event_adv_id))
-        elif has_sys0:
+        if has_sys0:
             bucket = 1
-            if not drop_structural_gates:
-                gates.append(AttrEq("target_adv", event_adv_id))
         elif has_sys1:
             bucket = 2
-            if not drop_structural_gates:
-                gates.append(AttrEq("self_adv", event_adv_id))
         else:
             bucket = 3
-            if not drop_structural_gates:
-                gates.append(AttrContains("participant_advs", event_adv_id))
 
     for prem in premise:
-        if drop_structural_gates and prem in {"sys_0", "sys_1", "option_son"}:
+        if prem in {"sys_0", "sys_1", "option_son"}:
             continue
-        if drop_structural_gates and bucket == 0 and prem == "place_0":
+        if bucket == 0 and prem == "place_0":
             continue
         if (gate := _EVENT_PREMISE_GATES.get(prem)) is not None:
             gates.append(gate)
@@ -369,9 +354,7 @@ def _get_event_index(behavior_id: str) -> _BehaviorEventIndex:
         has_sys1 = "sys_1" in premise
         if has_sys0 and has_sys1:
             continue
-        gates, bucket, event_adv_id = _build_event_gates(
-            event_config, drop_structural_gates=True
-        )
+        gates, bucket, event_adv_id = _build_event_gates(event_config)
         trig_mask = (
             (_TRIG_IN if "this_event_in_triggered_record" in premise else 0)
             | (

@@ -7,19 +7,14 @@ from types import FunctionType
 from Script.Core import constant, game_type, get_text, num
 from Script.Design import game_time, handle_premise, settle_behavior, talk
 from Script.System.First_Record_System import first_record_handle
+from Script.System.Pregnancy_System import pregnancy_constant
 from Script.Config import game_config
 from typing import Any, TYPE_CHECKING
 from Script.Modules.domains import abilities, activity, identity
 from Script.Modules.domains import first_record as first_record_domain, flags
 from Script.Modules.domains import growth, h_state, status
-from Script.Kernel import core
-from Script.Modules.gameplay_resolution import (
-    narrative_hooks,
-    orgasm_ids,
-    time_hooks,
-)
+from Script.Modules.gameplay_resolution import narrative_hooks, orgasm_ids
 from Script.Protocol.narrative_payloads import Piece, StoryPayload, Text
-from plugins import character_predicate_index, working_buffer as working
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -29,26 +24,6 @@ _: FunctionType = get_text._
 
 _orgasm_settle = None
 """ orgasm_settle 模块的延迟导入缓存（规避与Script.Settle包的循环导入，同时消除热路径重复导入开销） """
-
-
-_LAY_SOFT_EGG_ID = "lay_soft_egg"
-""" 产软蛋二段行为编号缓存，避免热路径反复局部导入 pregnancy_constant """
-
-
-def _may_have_nonzero_status(character_id: int) -> bool:
-    """结合稀疏谓词索引与当前缓冲区脏键，以 O(1) 判断角色 body.status 是否可能含非零项。"""
-    _, base, revs = working.revision(status.KEY)
-    if type(base) is not core.GameState:
-        return True
-    who = str(character_id)
-    if revs[0] and who in working.pending_values(status.KEY):
-        return True
-    active = character_predicate_index.members(
-        base, time_hooks.PRED_NONZERO_STATUS
-    )
-    if active is None:
-        return True
-    return who in active
 
 
 def _get_orgasm_settle() -> ModuleType:
@@ -227,32 +202,28 @@ def check_second_effect(
         if activity.position_tuple(character_id) == activity.position_tuple(0):
             judge_character_first_meet(character_id)
             judge_child_growth_second_behavior(character_id)
-        if h_state.has_open_edits() or working.get(
-            str(character_id), h_state.KEY
-        ):
+        if h_state.has_any_active(character_id):
             insert_position_effect(character_id, change_data)
             item_effect(character_id)
-        if activity.second_behaviors(character_id):
-            second_behavior_effect(character_id, change_data)
+        second_behavior_effect(character_id, change_data)
         orgasm_settle.orgasm_judge(character_id, change_data)
-        if activity.second_behaviors(character_id):
-            second_behavior_effect(
-                character_id, change_data, orgasm_list, orgasm_settle_flag=True
-            )
-            if activity.second_behavior(character_id, _LAY_SOFT_EGG_ID):
-                second_behavior_effect(
-                    character_id,
-                    change_data,
-                    [_LAY_SOFT_EGG_ID],
-                )
-        mark_notices = mark_effect(character_id, change_data)
-        if activity.second_behaviors(character_id):
+        second_behavior_effect(
+            character_id, change_data, orgasm_list, orgasm_settle_flag=True
+        )
+        lay_soft_egg_id = pregnancy_constant.LAY_SOFT_EGG_SECOND_BEHAVIOR
+        if activity.second_behavior(character_id, lay_soft_egg_id):
             second_behavior_effect(
                 character_id,
                 change_data,
-                mark_list,
-                leading_notices=mark_notices,
+                [lay_soft_egg_id],
             )
+        mark_notices = mark_effect(character_id, change_data)
+        second_behavior_effect(
+            character_id,
+            change_data,
+            mark_list,
+            leading_notices=mark_notices,
+        )
         if mark_notices:
             _emit_remaining_notices(mark_notices)
 
@@ -528,9 +499,7 @@ def insert_position_effect(
     character_id -- 角色id
     change_data: game_type.CharacterStatusChange,
     """
-    if not h_state.has_open_edits() and not working.get(
-        str(character_id), h_state.KEY
-    ):
+    if not h_state.has_any_active(character_id):
         return
     insert_pos = h_state.get(character_id, "insert_position")
     if insert_pos == -1:
@@ -726,9 +695,8 @@ def mark_effect(
     if (
         mark_up_fn is _ORIG_MARK_UP_STATE
         and not delta_status
-        and not h_state.has_open_edits()
-        and not working.get(str(character_id), h_state.KEY)
-        and not _may_have_nonzero_status(character_id)
+        and not h_state.has_any_active(character_id)
+        and not status.has_any_nonzero(character_id)
         and not handle_premise.handle_unconscious_flag_ge_1(character_id)
         and _min_mark_threshold(mark_cfg, 10, 11, 12) > 0
         and _min_mark_threshold(mark_cfg, 21, 22, 23) > 0
@@ -895,9 +863,7 @@ def item_effect(character_id: int) -> None:
     """
 
     if character_id != 0:
-        if not h_state.has_open_edits() and not working.get(
-            str(character_id), h_state.KEY
-        ):
+        if not h_state.has_any_active(character_id):
             return
         for i, _end in h_state.active_body_items(character_id):
             # 事前避孕药的结算仅在每日问候的时候出现一起，其他时候不出现

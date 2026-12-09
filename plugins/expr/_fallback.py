@@ -125,7 +125,6 @@ _CMP_ALIASES: dict[str, CmpOp] = {
     "ge": "ge",
     ">=": "ge",
 }
-_CONST_ZERO = Fraction(0, 1)
 _CMP_FUNCS: dict[str, Callable[[int | Fraction, int | Fraction], bool]] = {
     "eq": operator.eq,
     "ne": operator.ne,

@@ -7,6 +7,7 @@ from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import game_time, handle_premise
 from Script.Design.handle_premise import state_views
+from Script.Kernel import core
 from Script.Modules.domains import (
     action_info,
     activity,
@@ -19,7 +20,6 @@ from Script.Modules.domains import (
     relations,
     scene_state,
 )
-from plugins import working_buffer as working
 from plugins.condition_filter import (
     AttrEq,
     Condition,
@@ -283,13 +283,10 @@ class TargetSnapshot:
     @property
     def not_woken_today(self) -> bool:
         """返回角色今日是否尚未起床（与 handle_have_not_wake_up 同口径）。"""
-        raw_info = working.get(str(self.character_id), action_info.KEY)
-        if isinstance(raw_info, Mapping):
-            wake_raw = raw_info.get("wake_time")
-            if type(wake_raw) is int:
-                _, base, _ = working.revision()
-                if wake_raw // 1440 == base.clock // 1440:
-                    return False
+        wake_raw = action_info.wake_time_minutes(self.character_id)
+        if wake_raw is not None:
+            if wake_raw // 1440 == core.state().clock // 1440:
+                return False
         now_time = game_time.now()
         wake_up_time = action_info.get(self.character_id, "wake_time")
         return (

@@ -1,9 +1,7 @@
 """通用结算函数：体力与气力、状态与快感、好感与信赖、绝顶与经验的基础结算"""
 
-from collections.abc import Mapping
 from fractions import Fraction
 from types import FunctionType
-from typing import Any
 from Script.Design import attr_calculation, character_handle, game_time
 from Script.Design import handle_ability, handle_premise, map_handle
 from Script.System.First_Record_System import first_record_handle
@@ -24,7 +22,6 @@ from Script.Modules.domains import h_meters, h_state, history, hypnosis, modes
 from Script.Modules.domains import needs, player_ability, player_collection
 from Script.Modules.domains import playthrough, status, relations, identity
 from Script.Modules.domains import scene_state
-from plugins import working_buffer as working
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -492,8 +489,7 @@ def chara_base_state_adjust(
     else:
         feel_adjust = handle_ability.get_ability_adjust(ability_level)
     final_adjust += feel_adjust
-    raw_tal = working.get(str(character_id), abilities.TALENT)
-    tal: Mapping[str, Any] = raw_tal if isinstance(raw_tal, Mapping) else {}
+    tal = abilities.talent_snapshot(character_id)
     if state_id in (9, 14):
         if tal.get("271") == 1:
             final_adjust += 0.3

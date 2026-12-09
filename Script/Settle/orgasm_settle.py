@@ -9,13 +9,10 @@ from Script.Config import game_config
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import ejaculation_service
 from Script.Modules.gameplay_resolution import narrative_hooks
-from Script.Modules.gameplay_resolution import time_hooks
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, achievement, activity, identity
 from Script.Modules.domains import first_record, h_meters, h_state, status
 from Script.Protocol.narrative_payloads import Piece
-from plugins import character_predicate_index, working_buffer as working
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -36,22 +33,6 @@ def _orgasm_state_ids() -> tuple[int, ...]:
         cached = (states, size, ids)
         _orgasm_state_ids_cache = cached
     return cached[2]
-
-
-def _may_have_nonzero_status(character_id: int) -> bool:
-    """结合稀疏谓词索引与当前缓冲区脏键，以 O(1) 判断角色 body.status 是否可能含非零项。"""
-    _, base, revs = working.revision(status.KEY)
-    if type(base) is not core.GameState:
-        return True
-    who = str(character_id)
-    if revs[0] and who in working.pending_values(status.KEY):
-        return True
-    active = character_predicate_index.members(
-        base, time_hooks.PRED_NONZERO_STATUS
-    )
-    if active is None:
-        return True
-    return who in active
 
 
 def orgasm_judge(
@@ -93,11 +74,9 @@ def orgasm_judge(
             behavior_id: ejaculation_service.resolve_ejaculation(emit=False)
         }
     else:
-        if (
-            not h_state.has_open_edits()
-            and not working.get(str(character_id), h_state.KEY)
-            and not _may_have_nonzero_status(character_id)
-        ):
+        if not h_state.has_any_active(
+            character_id
+        ) and not status.has_any_nonzero(character_id):
             return {}
         char_status = status.of(character_id)
         pre_levels = h_state.orgasm_level_map(character_id)

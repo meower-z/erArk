@@ -31,7 +31,6 @@ from Script.Modules.domains import h_state, modes, needs, player_ability
 from Script.Modules.domains import playthrough, pregnancy, prison, identity
 from Script.Modules.domains import scene_state, wardrobe
 from Script.Protocol.narrative_payloads import StoryPayload, Text
-from plugins import working_buffer as working
 
 if TYPE_CHECKING:
     from Script.Kernel import core
@@ -854,7 +853,6 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
     base_chara_state_common_settle = functools.partial(
         _common_default.base_chara_state_common_settle, exact=True
     )
-    who_key = str(character_id)
     now_char_ability = abilities.ability(character_id)
     ch_flags = flags.of(character_id)
     is_h = bool(ch_flags.get("is_h"))
@@ -884,14 +882,9 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
                 extra_adjust=other_chara_count_adjust,
                 tenths_add=False,
             )
-        raw_wardrobe = working.get(who_key, wardrobe.KEY)
-        cw = (
-            raw_wardrobe.get("cloth_wear")
-            if isinstance(raw_wardrobe, Mapping)
-            else None
-        )
-        not_bra = not (isinstance(cw, Mapping) and cw.get("6"))
-        not_pan = not (isinstance(cw, Mapping) and cw.get("9"))
+        wear_bra, wear_pan = wardrobe.wearing_underwear(character_id)
+        not_bra = not wear_bra
+        not_pan = not wear_pan
         underwear_shame = (not_bra or not_pan) and bool(
             handle_premise.handle_normal_2(character_id)
         )
@@ -979,16 +972,7 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
             extra_adjust=extra,
             tenths_add=False,
         )
-    if character_id not in h_state._open:
-        raw_h = working.get(who_key, h_state.KEY)
-        bond_raw = raw_h.get("bondage", 0) if isinstance(raw_h, Mapping) else 0
-        bond_id = bond_raw if isinstance(bond_raw, int) else 0
-        in_bathroom = bool(
-            isinstance(raw_h, Mapping) and raw_h.get("h_in_bathroom")
-        )
-    else:
-        bond_id = int(h_state.get(character_id, "bondage"))
-        in_bathroom = bool(h_state.get(character_id, "h_in_bathroom"))
+    bond_id, in_bathroom = h_state.bondage_and_bathroom(character_id)
     if bond_id > 0:
         data = game_config.config_bondage[bond_id]
         adjust = Fraction(data.level, 2)
@@ -1005,49 +989,21 @@ def settle_conscious_continuous(character_id: int, true_add_time: int) -> None:
                 tenths_add=False,
             )
     first_sex_adjust = 0
-    if character_id in first_record._open:
-        if character_id != 0 and handle_premise.handle_first_sex_in_today(
-            character_id
-        ):
-            first_sex_adjust += 3
-        if handle_premise.handle_first_a_sex_in_today(character_id):
-            first_sex_adjust += 3
-        if handle_premise.handle_first_u_sex_in_today(character_id):
-            first_sex_adjust += 10
-        if handle_premise.handle_first_w_sex_in_today(character_id):
-            first_sex_adjust += 5
-    else:
-        raw_first = working.get(who_key, first_record.KEY)
-        fpsd = (
-            raw_first.get("first_part_sex_dict")
-            if isinstance(raw_first, Mapping)
-            else None
-        )
-        if isinstance(fpsd, Mapping) and fpsd:
-            if (
-                character_id != 0
-                and fpsd.get("6") is not None
-                and handle_premise.handle_first_sex_in_today(character_id)
-            ):
-                first_sex_adjust += 3
-            if fpsd.get(
-                "8"
-            ) is not None and handle_premise.handle_first_a_sex_in_today(
-                character_id
-            ):
-                first_sex_adjust += 3
-            if fpsd.get(
-                "9"
-            ) is not None and handle_premise.handle_first_u_sex_in_today(
-                character_id
-            ):
-                first_sex_adjust += 10
-            if fpsd.get(
-                "7"
-            ) is not None and handle_premise.handle_first_w_sex_in_today(
-                character_id
-            ):
-                first_sex_adjust += 5
+    has_p6, has_p8, has_p9, has_p7 = first_record.part_sex_present(
+        character_id, 6, 8, 9, 7
+    )
+    if (
+        character_id != 0
+        and has_p6
+        and handle_premise.handle_first_sex_in_today(character_id)
+    ):
+        first_sex_adjust += 3
+    if has_p8 and handle_premise.handle_first_a_sex_in_today(character_id):
+        first_sex_adjust += 3
+    if has_p9 and handle_premise.handle_first_u_sex_in_today(character_id):
+        first_sex_adjust += 10
+    if has_p7 and handle_premise.handle_first_w_sex_in_today(character_id):
+        first_sex_adjust += 5
     if first_sex_adjust > 0:
         base_chara_state_common_settle(
             character_id,
