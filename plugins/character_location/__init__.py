@@ -107,7 +107,11 @@ def relocate(
     return (core.StateChange(who_key, LOCATION_KEY, old, normalized),)
 
 
-@core.on_commit(char_keys=(LOCATION_KEY,), roster=True)
+@core.on_commit(
+    char_keys=(LOCATION_KEY,),
+    roster=True,
+    native_id="character_location.maintain_by_location",
+)
 def _maintain_by_location(
     before: core.GameState,
     after: core.GameState,
@@ -132,7 +136,7 @@ def _maintain_by_location(
     return core.with_index_updates(after, INDEX_KEY, updates)
 
 
-@core.output_hook(core.reset)
+@core.output_hook(core.reset, native_id="character_location.rebuild_on_reset")
 def _rebuild_on_reset(game: core.GameState) -> core.GameState:
     """换入 GameState 后确定性重建非持久化反向在场索引。"""
     return rebuild_index(game)

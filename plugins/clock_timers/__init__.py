@@ -31,7 +31,9 @@ def apply(game: core.GameState, change: core.Change) -> core.GameState:
     return apply_timer_change(game, change)
 
 
-@core.input_hook(core.clamp_time_elapse)
+@core.input_hook(
+    core.clamp_time_elapse, native_id="clock_timers.clamp_time_elapse"
+)
 def clamp_time_elapse(start: int, end: int) -> tuple[int, int]:
     """在内核推进时间前将目标终点夹紧到最早且严格大于 start 的定时器止钟分钟。"""
     return (start, clamp_end(core.state(), start, end))

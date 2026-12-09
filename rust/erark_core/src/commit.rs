@@ -4,6 +4,42 @@ use std::sync::Arc;
 use crate::slot::Slot;
 use crate::state::{GameState, StateError};
 
+/// Kernel source that triggered a commit-time transition.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CommitCause {
+    ActionStart,
+    ActionEnd,
+    Event,
+    TimeElapse,
+    #[default]
+    Direct,
+}
+
+impl CommitCause {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ActionStart => "action_start",
+            Self::ActionEnd => "action_end",
+            Self::Event => "event",
+            Self::TimeElapse => "time_elapse",
+            Self::Direct => "direct",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, StateError> {
+        match raw {
+            "action_start" => Ok(Self::ActionStart),
+            "action_end" => Ok(Self::ActionEnd),
+            "event" => Ok(Self::Event),
+            "time_elapse" => Ok(Self::TimeElapse),
+            "direct" => Ok(Self::Direct),
+            other => Err(StateError::InvalidWatchSpec(format!(
+                "unknown commit cause {other:?}"
+            ))),
+        }
+    }
+}
+
 /// Immutable delta summary passed to commit-time derived index maintainers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommitDelta {
@@ -13,6 +49,8 @@ pub struct CommitDelta {
     pub global_keys: BTreeSet<Arc<str>>,
     /// Character keys added or removed in this transition.
     pub roster_touched: BTreeSet<Arc<str>>,
+    /// Kernel source that triggered this commit.
+    pub cause: CommitCause,
 }
 
 impl CommitDelta {
@@ -205,12 +243,25 @@ impl CommitRouter {
 
     /// Return all matched maintainers deduplicated in load + registration order.
     pub fn match_delta(&self, delta: &CommitDelta) -> Vec<MaintainerEntry> {
-        let indices = self.matched_indices(
+        self.match_entries(
             delta.char_keys.keys().map(|k| k.as_ref()),
             delta.global_keys.iter().map(|k| k.as_ref()),
             !delta.roster_touched.is_empty(),
-        );
-        indices
+        )
+    }
+
+    /// Return all matched `Native | Host` maintainer entries from raw key iterators.
+    pub fn match_entries<'a, C, G>(
+        &self,
+        char_keys: C,
+        global_keys: G,
+        has_roster: bool,
+    ) -> Vec<MaintainerEntry>
+    where
+        C: IntoIterator<Item = &'a str>,
+        G: IntoIterator<Item = &'a str>,
+    {
+        self.matched_indices(char_keys, global_keys, has_roster)
             .into_iter()
             .map(|idx| self.loaded[idx].clone())
             .collect()
@@ -244,6 +295,25 @@ pub fn build_delta(
     changed_slots: &[Slot],
     roster_touched: &BTreeSet<Arc<str>>,
     scan_fallback: bool,
+) -> CommitDelta {
+    build_delta_with_cause(
+        before,
+        after,
+        changed_slots,
+        roster_touched,
+        scan_fallback,
+        CommitCause::Direct,
+    )
+}
+
+/// Construct a `CommitDelta` with an explicit `CommitCause`.
+pub fn build_delta_with_cause(
+    before: &GameState,
+    after: &GameState,
+    changed_slots: &[Slot],
+    roster_touched: &BTreeSet<Arc<str>>,
+    scan_fallback: bool,
+    cause: CommitCause,
 ) -> CommitDelta {
     let mut char_keys: BTreeMap<Arc<str>, BTreeSet<Arc<str>>> = BTreeMap::new();
     let mut global_keys: BTreeSet<Arc<str>> = BTreeSet::new();
@@ -315,7 +385,18 @@ pub fn build_delta(
         char_keys,
         global_keys,
         roster_touched: roster_set,
+        cause,
     }
+}
+
+/// Inputs describing a snapshot transition for commit-time maintainer routing.
+pub struct TransitionInput<'a> {
+    pub before: &'a GameState,
+    pub after: GameState,
+    pub changed_slots: &'a [Slot],
+    pub roster_touched: &'a BTreeSet<Arc<str>>,
+    pub scan_fallback: bool,
+    pub cause: CommitCause,
 }
 
 /// Unified snapshot-transition primitive executing matched native and host maintainers in order.
@@ -328,15 +409,59 @@ pub fn apply_transition<F>(
     changed_slots: &[Slot],
     roster_touched: &BTreeSet<Arc<str>>,
     scan_fallback: bool,
+    run_host: F,
+) -> Result<(GameState, CommitDelta), StateError>
+where
+    F: FnMut(u64, &GameState, &GameState, &CommitDelta) -> Result<GameState, StateError>,
+{
+    apply_transition_with_cause(
+        router,
+        TransitionInput {
+            before,
+            after,
+            changed_slots,
+            roster_touched,
+            scan_fallback,
+            cause: CommitCause::Direct,
+        },
+        run_host,
+    )
+}
+
+/// Unified snapshot-transition primitive with explicit `CommitCause`.
+pub fn apply_transition_with_cause<F>(
+    router: &CommitRouter,
+    input: TransitionInput<'_>,
     mut run_host: F,
 ) -> Result<(GameState, CommitDelta), StateError>
 where
     F: FnMut(u64, &GameState, &GameState, &CommitDelta) -> Result<GameState, StateError>,
 {
+    let TransitionInput {
+        before,
+        after,
+        changed_slots,
+        roster_touched,
+        scan_fallback,
+        cause,
+    } = input;
     if !router.has_loaded() {
-        return Ok((after, CommitDelta::default()));
+        return Ok((
+            after,
+            CommitDelta {
+                cause,
+                ..CommitDelta::default()
+            },
+        ));
     }
-    let delta = build_delta(before, &after, changed_slots, roster_touched, scan_fallback);
+    let delta = build_delta_with_cause(
+        before,
+        &after,
+        changed_slots,
+        roster_touched,
+        scan_fallback,
+        cause,
+    );
     let matched = router.match_delta(&delta);
     if matched.is_empty() {
         return Ok((after, delta));

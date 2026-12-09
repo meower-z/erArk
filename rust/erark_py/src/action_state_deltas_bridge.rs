@@ -132,6 +132,7 @@ fn extract_commit_delta(
         char_keys,
         global_keys,
         roster_touched,
+        cause: erark_core::CommitCause::Direct,
     })
 }
 

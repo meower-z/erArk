@@ -6,16 +6,19 @@ step() 每次结算一件事，次序见 _step。一步抛出异常时，step() 
 插件模块按 load() 的顺序给钩子点挂输入钩子与输出钩子。效果（Effects）由 kernel.ApplyEffects 应用到状态上。
 """
 
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from types import ModuleType
+from types import MappingProxyType, ModuleType
 from typing import Any, Literal, NoReturn, cast, overload
 
+from Script.Kernel._native import load_native
 from Script.Kernel.commit_hooks import (
     CommitCause as CommitCause,
     CommitDelta as CommitDelta,
     CommitHookTable,
     CommitMaintainer as CommitMaintainer,
+    transition_snapshot as _transition_snapshot,
 )
 from Script.Kernel.effects import (
     AddCharacter as AddCharacter,
@@ -42,8 +45,13 @@ from Script.Kernel.read_track import (
     Slot,
     StateBatch as StateBatch,
     TrackedGameState,
+    TrackedStateBatch,
+    _collect_writes,
+    begin_rule_writes,
+    end_rule_writes,
     has_rule_frames,
     record_writes,
+    run_rule_all,
     unwrap_game,
     with_action as with_action,
     with_data as with_data,
@@ -65,10 +73,15 @@ from Script.Kernel.state import (
     Data as Data,
     GameState as GameState,
     StateData as StateData,
+    _frozen_key,
+    begin_data_only_scope,
+    diff_map_keys,
+    end_data_only_scope,
     frozen as frozen,
     frozen_action as _frozen_action,
     frozen_data as frozen_data,
     index_value as index_value,
+    is_persistent_map,
     value as value,
 )
 from Script.Kernel.triggers import (
@@ -114,11 +127,16 @@ class HookSealed(RuntimeError):
 
 
 CYCLE_LIMIT = 2000
+_rust = load_native()
+_engine: Any = None
 _EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
 _context = _RunContext(_EMPTY, _EMPTY)
 _bodies: dict[str, Callable[..., Any]] = {}
 _hooks = HookTable()
-_commit_hooks = CommitHookTable(lambda: _context.triggers.invalidate())
+_commit_hooks = CommitHookTable(
+    lambda: _context.triggers.invalidate(),
+    get_engine=lambda: _engine,
+)
 on_commit = _commit_hooks.on_commit
 sync_snapshot = _commit_hooks.sync_snapshot
 _event_table = EventTable(
@@ -143,6 +161,9 @@ def _check_seal_owner(name: str, owner: str, module: str) -> None:
 
 
 def _validate_seals(plugins: tuple[str, ...]) -> None:
+    if _engine is not None:
+        _engine.validate_seals(plugins)
+        return
     if not _sealed:
         return
     loaded = set(plugins)
@@ -169,6 +190,12 @@ def seal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
         raise TypeError(f"seal target must be a HookOnly, got {target!r}")
     if not isinstance(owner, str) or not owner:
         raise ValueError("seal owner must be a non-empty module name")
+    if _engine is not None:
+        _engine.seal(target.name, owner)
+        if _hooks.is_loaded(owner):
+            _active_seals[target.name] = owner
+        _sealed[target.name] = owner
+        return
     existing = _sealed.get(target.name)
     if existing is not None and existing != owner:
         raise HookSealed(f"{target.name} is already sealed by {existing}")
@@ -192,6 +219,8 @@ def unseal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
     """
     if not isinstance(target, HookOnly):
         raise TypeError(f"unseal target must be a HookOnly, got {target!r}")
+    if _engine is not None:
+        _engine.unseal(target.name, owner)
     existing = _sealed.get(target.name)
     if existing is None:
         return
@@ -202,6 +231,8 @@ def unseal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
 
 
 def _send(name: str, args: tuple[object, ...]) -> Any:
+    if _engine is not None:
+        return _engine.send(name, args)
     chain = _dispatch.get(name)
     if chain is None:
         return _tracked(_bodies[name](*args))
@@ -288,6 +319,12 @@ def hook_only[*Ts, R](
 
 
 def _loop_calls[*Ts, R](fn: HookOnly[*Ts, R], *args: *Ts) -> R:
+    if _context.phase != "settle":
+        prev_action = _context.current_action
+        try:
+            return _send(fn.name, tuple(args))
+        finally:
+            _context.current_action = prev_action
     return _send(fn.name, tuple(args))
 
 
@@ -296,11 +333,22 @@ type OutputHook[R] = Callable[[R], R]
 
 
 def _add_hook[F: Callable[..., Any]](
-    add: Callable[[str, F], F], name: str, fn: F
+    add: Callable[[str, F], F],
+    name: str,
+    fn: F,
+    *,
+    is_input: bool,
+    native_id: str | None = None,
 ) -> F:
-    owner = _active_seals.get(name)
-    if owner is not None and _hooks.is_loaded(fn.__module__):
-        _check_seal_owner(name, owner, fn.__module__)
+    if _engine is not None:
+        if is_input:
+            _engine.add_input(fn.__module__, name, fn, native_id=native_id)
+        else:
+            _engine.add_output(fn.__module__, name, fn, native_id=native_id)
+    else:
+        owner = _active_seals.get(name)
+        if owner is not None and _hooks.is_loaded(fn.__module__):
+            _check_seal_owner(name, owner, fn.__module__)
     add(name, fn)
     if _hooks.is_loaded(fn.__module__):
         _context.triggers.invalidate()
@@ -309,6 +357,8 @@ def _add_hook[F: Callable[..., Any]](
 
 def input_hook[*Ts, R](
     target: HookOnly[*Ts, R],
+    *,
+    native_id: str | None = None,
 ) -> Callable[[InputHook[*Ts, R]], InputHook[*Ts, R]]:
     """
     装饰器：把函数登记为 target 的输入钩子，钩子属于函数所在的模块
@@ -316,14 +366,23 @@ def input_hook[*Ts, R](
     输入钩子收到参数，返回新的参数元组；返回 Intercept 时跳过本体与更里层的钩子
     Keyword arguments:
     target -- 钩子点的句柄
+    native_id -- 可选原生 Rust 回调标识，原生扩展可用时跳过 Python 边界直接执行
     Return arguments:
     Callable -- 装饰器
     """
-    return lambda fn: _add_hook(_hooks.add_input, target.name, fn)
+    return lambda fn: _add_hook(
+        _hooks.add_input,
+        target.name,
+        fn,
+        is_input=True,
+        native_id=native_id,
+    )
 
 
 def output_hook[*Ts, R](
     target: HookOnly[*Ts, R],
+    *,
+    native_id: str | None = None,
 ) -> Callable[[OutputHook[R]], OutputHook[R]]:
     """
     装饰器：把函数登记为 target 的输出钩子，钩子属于函数所在的模块
@@ -331,10 +390,17 @@ def output_hook[*Ts, R](
     输出钩子收到结果，返回新的结果
     Keyword arguments:
     target -- 钩子点的句柄
+    native_id -- 可选原生 Rust 回调标识，原生扩展可用时跳过 Python 边界直接执行
     Return arguments:
     Callable -- 装饰器
     """
-    return lambda fn: _add_hook(_hooks.add_output, target.name, fn)
+    return lambda fn: _add_hook(
+        _hooks.add_output,
+        target.name,
+        fn,
+        is_input=False,
+        native_id=native_id,
+    )
 
 
 def state() -> GameState:
@@ -572,6 +638,13 @@ def _round_tracked(
     track: bool = False,
     cause: CommitCause = "direct",
 ) -> tuple[GameState, set[str], bool, set[Slot], set[str], bool]:
+    if _engine is not None:
+        return cast(
+            tuple[GameState, set[str], bool, set[Slot], set[str], bool],
+            _engine.apply_round(
+                game, effects, _owners, track=track, cause=cause
+            ),
+        )
     return _apply_round(
         game,
         effects,
@@ -664,6 +737,8 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
         raise RuntimeError("reset_state is forbidden during settlement")
     in_pick, _context.phase = _context.phase == "pick", "settle"
     before = _context.state, _context.boundary
+    before_action = _context.current_action
+    _context.current_action = None
     try:
         incoming = _check_game(new, _actions)
         # Reset hooks read the incoming state and its clock through state()
@@ -675,9 +750,11 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
             raise RuntimeError("a Reset hook changed the clock")
     except BaseException:
         _context.state, _context.boundary = before
+        _context.current_action = before_action
         raise
     finally:
         _context.phase = "pick" if in_pick else "idle"
+    _context.current_action = None
     _context.state = _context.boundary = game
     _context.scheduler.rebuild(game, _ends)
     _context.triggers.invalidate()
@@ -689,6 +766,8 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
 
 
 def _resolve[*Ts, R](fn: HookOnly[*Ts, R], *args: *Ts) -> R:
+    if _engine is not None:
+        return cast(R, _engine.resolve(fn.name, tuple(args)))
     _context.dead = []
     result = _loop_calls(fn, *args)
     final = {id(e) for e in _items(result)}
@@ -887,6 +966,8 @@ def _activate_plugins(plugins: tuple[str, ...]) -> None:
     _hooks.load(plugins)
     _commit_hooks.load(plugins)
     _event_table.load(plugins)
+    if _engine is not None:
+        _engine.activate_plugins(plugins)
     loaded = set(plugins)
     _active_seals.clear()
     _active_seals.update(
@@ -923,6 +1004,9 @@ def step_failed() -> None:
 
 def step() -> None:
     """走一步（见 _step），在一步或生命周期回调内调用时报错。一步抛出异常时恢复这一步之前的状态，调用 kernel.StepFailed，再抛出"""
+    if _engine is not None:
+        _engine.step()
+        return
     if _context.phase != "idle":
         raise RuntimeError("step() inside a step")
     if _lifecycle.in_transition:
@@ -943,6 +1027,62 @@ def step() -> None:
     finally:
         _context.phase = "idle"
         _context.boundary = _context.state
+
+
+def _build_rust_engine() -> Any:
+    if _rust is None:
+        return None
+    engine = _rust.KernelEngine(
+        {
+            "core_module": sys.modules[__name__],
+            "context": _context,
+            "bodies": _bodies,
+            "orig_fire_event": _fire_event,
+            "GameState": GameState,
+            "Action": Action,
+            "IN_PROGRESS": ActionStatus.IN_PROGRESS,
+            "FINISHED": ActionStatus.FINISHED,
+            "INTERRUPTED": ActionStatus.INTERRUPTED,
+            "StateChange": StateChange,
+            "Change": Change,
+            "Interrupt": Interrupt,
+            "AddCharacter": AddCharacter,
+            "RemoveCharacter": RemoveCharacter,
+            "Notice": Notice,
+            "Intercept": Intercept,
+            "CommitDelta": CommitDelta,
+            "Changelist": Changelist,
+            "DroppedChanges": DroppedChanges,
+            "EventCycle": EventCycle,
+            "EventStillTrue": EventStillTrue,
+            "HookSealed": HookSealed,
+            "_PickAborted": _PickAborted,
+            "TrackedStateBatch": TrackedStateBatch,
+            "run_rule_all": run_rule_all,
+            "begin_data_only_scope": begin_data_only_scope,
+            "end_data_only_scope": end_data_only_scope,
+            "begin_rule_writes": begin_rule_writes,
+            "end_rule_writes": end_rule_writes,
+            "_collect_writes": _collect_writes,
+            "frozen": frozen,
+            "_frozen_key": _frozen_key,
+            "is_persistent_map": is_persistent_map,
+            "diff_map_keys": diff_map_keys,
+            "Mapping": Mapping,
+            "MappingProxyType": MappingProxyType,
+            "replace": replace,
+            "_eval_trigger_check": _eval_trigger_check,
+            "finished_no_end": finished_no_end,
+            "transition_snapshot": _transition_snapshot,
+            "_send": _send,
+            "idle_name": idle.name,
+            "cycle_limit": CYCLE_LIMIT,
+        }
+    )
+    return engine
+
+
+_engine = _build_rust_engine()
 
 
 def run(game: GameState, load_order: Sequence[ModuleType]) -> NoReturn:

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use clock_timers::{
     TimerError, TimerSpec, clamp_time_elapse as clamp_core,
     next_stop_after as next_stop_core,
@@ -5,9 +7,13 @@ use clock_timers::{
 use erark_core::{IntVal, PersistentMap, Value};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyInt, PyString};
+use pyo3::types::{PyDict, PyInt, PyString, PyTuple};
 
 use crate::PyPersistentMap;
+use crate::engine_bridge::{KernelBindings, NativeCallbackRegistry};
+
+const CLOCK_TIMERS_KEY: &str = "clock_timers.table";
+const CLAMP_TIME_ELAPSE_NATIVE_ID: &str = "clock_timers.clamp_time_elapse";
 
 fn timer_err_to_py(err: TimerError) -> PyErr {
     match err {
@@ -149,6 +155,21 @@ pub(crate) fn clock_timers_next_stop(
     next_stop_core(specs, now_i64).map_err(timer_err_to_py)
 }
 
+pub(crate) fn clamp_from_persistent_map(
+    map: &PersistentMap,
+    start: i64,
+    end: i64,
+) -> PyResult<i64> {
+    if end <= start {
+        return Ok(end);
+    }
+    let mut specs = Vec::with_capacity(map.len());
+    for (_, val) in map.iter() {
+        specs.push(parse_value_spec(val)?);
+    }
+    clamp_core(specs, start, end).map_err(timer_err_to_py)
+}
+
 #[pyfunction]
 pub(crate) fn clock_timers_clamp(
     table: &Bound<'_, PyAny>,
@@ -170,4 +191,70 @@ pub(crate) fn clock_timers_clamp(
     }
     let specs = collect_specs(table)?;
     clamp_core(specs, start_i64, end_i64).map_err(timer_err_to_py)
+}
+
+fn run_native_clock_timers_clamp<'py>(
+    py: Python<'py>,
+    bindings: &KernelBindings,
+    args: &Bound<'py, PyTuple>,
+) -> PyResult<Option<PyObject>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let start_obj = args.get_item(0)?;
+    let end_obj = args.get_item(1)?;
+    if !start_obj.is_exact_instance_of::<PyInt>() || !end_obj.is_exact_instance_of::<PyInt>() {
+        return Ok(None);
+    }
+    let Ok(start) = start_obj.extract::<i64>() else {
+        return Ok(None);
+    };
+    let Ok(end) = end_obj.extract::<i64>() else {
+        return Ok(None);
+    };
+
+    // Match core.state(): if read_view is set, mark_untracked() before reading boundary.
+    let ctx = bindings.context(py);
+    let read_view = ctx.getattr("read_view")?;
+    if !read_view.is_none() {
+        read_view.call_method0("mark_untracked")?;
+    }
+    let boundary = ctx.getattr("boundary")?;
+    let data = boundary.getattr("data")?;
+    let Ok(pm) = data.downcast::<PyPersistentMap>() else {
+        return Ok(None);
+    };
+    let clamped = match pm.borrow().inner.get(CLOCK_TIMERS_KEY) {
+        None | Some(Value::Null) => end,
+        Some(Value::Map(table_map)) => {
+            if end <= start {
+                end
+            } else {
+                match clamp_from_persistent_map(table_map, start, end) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(None),
+                }
+            }
+        }
+        Some(_) => {
+            return Err(PyTypeError::new_err(format!(
+                "{CLOCK_TIMERS_KEY} must be a mapping"
+            )));
+        }
+    };
+    let out = PyTuple::new(
+        py,
+        [
+            start.into_pyobject(py)?.into_any().unbind(),
+            clamped.into_pyobject(py)?.into_any().unbind(),
+        ],
+    )?;
+    Ok(Some(out.into_any().unbind()))
+}
+
+pub(crate) fn register_native_callbacks(registry: &mut NativeCallbackRegistry) {
+    registry.register_input_hook(
+        CLAMP_TIME_ELAPSE_NATIVE_ID,
+        Arc::new(run_native_clock_timers_clamp),
+    );
 }
