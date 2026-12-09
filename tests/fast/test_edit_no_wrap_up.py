@@ -13,7 +13,6 @@ from unittest import mock
 from Script.Design import character_behavior, update
 from Script.Kernel import core
 from Script.Modules import load_order
-from Script.Modules.gameplay_resolution import time_hooks
 from Script.Modules.tk_ui import player_pick
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -52,7 +51,6 @@ class EditNoWrapUpTest(FastTestCase):
             (player_pick, "chooser", chooser),
             (character_behavior, "end_action", end_action),
             (character_behavior, "player_after_end", lambda: None),
-            (time_hooks, "tick_one", lambda who: None),
         ):
             self.enterContext(mock.patch.object(target, name, fn))
 

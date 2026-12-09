@@ -38,7 +38,7 @@ def format_commission_reputation_for_display(value: float) -> str:
 
 def update_field_commission() -> None:
     """
-    刷新外勤委托的相关数据；由 time_hooks 的 Tick 每 5 分钟调用一次
+    刷新外勤委托的相关数据；由 time_hooks 在时间流逝（time_elapse）时调用
     """
     judge_field_commission_finish()
     find_nation_field_commission()

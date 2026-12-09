@@ -4,7 +4,7 @@
 ==============================================
 内核按 LOAD_ORDER 加上本模块跑，本模块的 PickNextAction 输入钩子在最外层，照脚本交回玩家与干员1的意图。
 玩家做 3 个等待（10、5、15 分钟），干员1先要对幼年阶段的干员2接吻（开始门换成 1 分钟的发呆），再等待 7 分钟。
-干员2不在脚本里，交给内层的选择。time_hooks.tick_one 换成记录调用的替身；脚本不过 0 点。
+干员2不在脚本里，交给内层的选择。本模块的 EndAction 输入钩子记录收尾；脚本不过 0 点。
 - 干员由缓存投影时行动已开始，此后一轮一轮地 收尾、选、开始；玩家先选、开始，之后也是这样一轮一轮。
   一轮里三件事在同一时钟。
 - 开始门拦下干员1的接吻：内核里是 1 分钟的发呆，缓存里也是，交互对象改回自己。
@@ -15,7 +15,6 @@
 import datetime
 import sys
 from collections.abc import Mapping
-from unittest import mock
 
 from Script.Design import update
 from Script.Core import constant
@@ -23,7 +22,7 @@ from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import roster
-from Script.Modules.gameplay_resolution import actions, intent, time_hooks
+from Script.Modules.gameplay_resolution import actions, intent
 from tests import chara_abilities as ca, world
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -81,6 +80,19 @@ def starting(act: core.Action) -> tuple[core.Action]:
     return (act,)
 
 
+@core.input_hook(core.end_action)
+def ending(act: core.Action) -> tuple[core.Action]:
+    """
+    EndAction 最外层的输入钩子：记下收尾
+    Keyword arguments:
+    act -- 要结束的行动
+    Return arguments:
+    tuple -- 原样交给内层
+    """
+    log.append(("over", act.who, core.state().clock))
+    return (act,)
+
+
 def wait(minutes: int) -> intent.Intent:
     """
     等待的意图
@@ -120,20 +132,9 @@ class ActionLifecycleTest(FastTestCase):
         script[str(AMIYA)] = [kiss, wait(7)] + [wait(30)] * 3
         core.load((*load_order.LOAD_ORDER, sys.modules[__name__]))
         core.reset_state(kernel_data.reprojected(core.state()))
-        ticks = mock.patch.object(time_hooks, "tick_one", side_effect=self.over)
-        ticks.start()
-        self.addCleanup(ticks.stop)
         self.drift: list[list[int]] = []
         self.gated: core.Action | None = None
         self.gated_cache: tuple = ()
-
-    def over(self, who: int) -> None:
-        """
-        tick_one 的替身：行为结束函数（actions.wrap_up）的第一件事，记下收尾
-        Keyword arguments:
-        who -- 角色id
-        """
-        log.append(("over", str(who), core.state().clock))
 
     def run_script(self) -> None:
         """一步一步跑到玩家的脚本走完，记下每一步之后的 drifted() 与干员1第一次开始的行动"""

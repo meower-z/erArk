@@ -339,8 +339,8 @@ def output_hook[*Ts, R](
 
 def state() -> GameState:
     """
-    这一步开始时的游戏状态，这一步里的改动到这一步结束才看得到
-    Reset 钩子运行时是换入的状态
+    这一步开始时的游戏状态（时间流逝步骤中在时钟推进到 clamped_end 后更新为推进后的状态），
+    这一步里的效果改动到这一步结束才看得到；Reset 钩子运行时是换入的状态
     Return arguments:
     GameState -- 游戏状态
     """
@@ -854,6 +854,7 @@ def _step() -> None:
     _context.triggers.on_clock_change(before_elapse, _context.state)
     for who in expired:
         _context.triggers.on_action_change(_context.state, _context.state, who)
+    _context.boundary = _context.state
     elapsed = _resolve(time_elapse, game.clock, clamped_end)
     _apply_effects(elapsed, "time_elapse")
 
@@ -934,7 +935,7 @@ def step() -> None:
     except _PickAborted:
         pass
     except BaseException:
-        _context.state = before
+        _context.state = _context.boundary = before
         _context.scheduler.invalidate()
         _context.triggers.invalidate()
         _loop_calls(step_failed)

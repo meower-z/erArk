@@ -9,7 +9,7 @@ gameplay_resolution 的事件
 每个条件都带"还没挂起"的检查，挂起之后不再成立。
 
 内核不保证同时成立的事件的先后，要先等另一个事件的，前提写在触发函数里：
-每个事件等这一分钟的 Tick 与 NewDay（time_hooks.clock_settled）；给玩家排结束的 PlayerSpent、HEnd、GroupExit
+每个事件等这一分钟的跨日结算（NewDay，time_hooks.clock_settled）；给玩家排结束的 PlayerSpent、HEnd、GroupExit
 等 ArtsBreak（time_hooks.arts_settled）；结束干员 H 的 HEnd、GroupExit、HLeftBehind
 等玩家力竭（PlayerSpent）；StopFollowing 等同一干员的 BecomeTired；
 HLeftBehind 等同一干员力竭的收场（tired_case）。

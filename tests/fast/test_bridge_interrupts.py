@@ -3,13 +3,13 @@
 结算途中的打断经计划队列在同一步交给内核
 ========================================
 内核载入游戏的插件表（LOAD_ORDER），GameState 里每个角色都在做一件 50 分钟前开始、120 分钟长的事。
-- 睡中被吵醒：Tick 的时间结算里掷骰吵醒了谁（结算换成只掷骰的替身），她在同一步排上"睡觉中被吵醒"，
+- 睡中被吵醒：time_elapse 的连续结算里掷骰吵醒了谁（结算换成只掷骰的替身），她在同一步排上"睡觉中被吵醒"，
   当前的行动在这一步就结束，被吵醒的名单清空；玩家也一样。
 - 群交中恢复意识：玩家的反应与结束无意识H只为交互对象排一次，其他成员只结束自己的行动。
 - 打断已被移除的角色不出错：这一步移除她，打断作废。
 """
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
 from unittest import mock
@@ -55,31 +55,47 @@ class BridgeInterruptsTest(FastTestCase):
         core.load(LOAD_ORDER)
         self._reset(("0", *(str(cid) for cid in roster.active_sorted())))
 
-    def _reset(self, roster_ids: tuple[str, ...], ticked: int = CLOCK) -> None:
+    def _reset(
+        self,
+        roster_ids: tuple[str, ...],
+        *,
+        clock: int = CLOCK,
+        ticked: int | None = None,
+        durations: dict[str, int] | None = None,
+    ) -> None:
         """
-        GameState 换成 roster_ids 里的角色各做一件 START 开始、120 分钟长的事。
+        GameState 换成 roster_ids 里的角色各做一件 START 开始、默认 120 分钟长的事。
         随后给这些角色写下置零的服装、状态值与身体管理，并穿上 STANDARD_OUTFIT
         这些角色的数据取自当前状态里的角色数据或 roster.offstage
         Keyword arguments:
         roster_ids -- 角色键
-        ticked -- 上一次 Tick 结算到的时钟
+        clock -- 内核时钟
+        ticked -- 上一次连续演化结算到的时钟，默认等于 clock
+        durations -- 可选，覆盖指定角色的行动时长
         """
         game = core.state()
         kept = {who: chara.data for who, chara in game.characters.items()}
+        dur_map = durations or {}
         characters = Map(
             {
                 who: core.Character(
-                    core.Action(who, core.idle.name, None, START, 120),
+                    core.Action(
+                        who,
+                        core.idle.name,
+                        None,
+                        START,
+                        dur_map.get(who, 120),
+                    ),
                     kept.get(who, core.EMPTY_DATA),
                 )
                 for who in roster_ids
             }
         )
         data = core.with_data(
-            core.GameState(CLOCK, characters, core.state().data),
+            core.GameState(clock, characters, core.state().data),
             {
-                time_hooks.TICKED: ticked,
-                time_hooks.SETTLED_DAY: game_time.day(CLOCK),
+                time_hooks.TICKED: clock if ticked is None else ticked,
+                time_hooks.SETTLED_DAY: game_time.day(clock),
             },
         )
         core.reset_state(working.reconcile(data))
@@ -87,9 +103,10 @@ class BridgeInterruptsTest(FastTestCase):
             chara_data.seed(int(who), STANDARD_OUTFIT)
 
     @contextmanager
-    def _noise(self, maker: int, sleeper: int) -> Iterator[None]:
+    def _noise(self, maker: int, sleeper: int) -> Generator[None]:
         """
-        Tick 到期，时间结算换成替身：结算到 maker 时对 sleeper 掷一次吵醒的骰子，骰子必中
+        时钟从 CLOCK - 5 经单步 time_elapse 推进到 CLOCK（由无关角色 3 在 CLOCK 结束驱动），
+        时间结算换成替身：结算到 maker 时对 sleeper 掷一次吵醒的骰子，骰子必中
         Keyword arguments:
         maker -- 弄出动静的角色id
         sleeper -- 浅睡的角色id
@@ -102,7 +119,9 @@ class BridgeInterruptsTest(FastTestCase):
 
         self._reset(
             ("0", *(str(cid) for cid in roster.active_sorted())),
-            ticked=CLOCK - time_hooks.TICK_MINUTES,
+            clock=CLOCK - 5,
+            ticked=CLOCK - 5,
+            durations={"3": CLOCK - START},
         )
         with (
             mock.patch.object(
@@ -125,7 +144,7 @@ class BridgeInterruptsTest(FastTestCase):
 
     def test_woken_npc_is_interrupted_in_the_same_step(self) -> None:
         """
-        Tick 的结算里玩家吵醒了干员2：这一步之后她排上"睡觉中被吵醒"，她的行动在此刻结束，
+        time_elapse 的结算里玩家吵醒了干员2：这一步之后她排上"睡觉中被吵醒"，她的行动在此刻结束，
         别人的不受影响，被吵醒的名单已清空
         Keyword arguments:
         无
@@ -134,8 +153,10 @@ class BridgeInterruptsTest(FastTestCase):
         """
         with self._noise(0, 2):
             core.step()
-        self.assertEqual(core.state().data[time_hooks.TICKED], CLOCK, "Tick")
-        self.assertEqual(core.state().clock, CLOCK, "事件那一步时间没走")
+        self.assertEqual(
+            core.state().data[time_hooks.TICKED], CLOCK, "time_elapse"
+        )
+        self.assertEqual(core.state().clock, CLOCK, "推进 5 分钟到达 CLOCK")
         self.assertEqual(needs.noise_woken(), {}, "名单清空")
         woke = npc_reactions.action_for(2)
         assert woke is not None

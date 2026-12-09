@@ -1,8 +1,9 @@
 # -*- coding: UTF-8 -*-
 """
-外勤委托在 5 分钟一次的 Tick 里结算
-==================================
-玩家睡着、没有任何选择时，到期的委托在到期时刻之后的第一次 Tick 完成，之前的 Tick 不完成它。
+外勤委托在 time_elapse 到期边界准时结算
+======================================
+玩家睡着、没有任何选择时，clamp_time_elapse 将推进终点夹紧到最早到期的进行中外勤委托，
+委托在到期那一刻的 time_elapse 里准时完成，玩家的睡觉行动不受影响。
 """
 
 import datetime
@@ -16,6 +17,7 @@ from Script.Kernel import core
 from Script.Modules.domains import commission
 from Script.Modules.gameplay_resolution import time_hooks
 from Script.Settle import realtime_settle
+from plugins import working_buffer as working
 from tests import kernel_data
 from tests.chara_activity import behave
 from tests.fast.base import FastTestCase
@@ -28,16 +30,13 @@ class CommissionTickTest(FastTestCase):
     """委托完成的时刻"""
 
     def setUp(self) -> None:
-        """玩家从开局时刻起睡 10 小时；只扫描 Tick 与 NewDay，逐角色的数值结算换成空操作"""
+        """玩家从开局时刻起睡 10 小时；只扫描 NewDay，逐角色的数值结算换成空操作"""
         super().setUp()
         self.enterContext(
             mock.patch.object(
                 core,
                 "_events",
-                [
-                    "gameplay_resolution.time_hooks.Tick",
-                    "gameplay_resolution.time_hooks.NewDay",
-                ],
+                ["gameplay_resolution.time_hooks.NewDay"],
             )
         )
         self.enterContext(
@@ -52,7 +51,7 @@ class CommissionTickTest(FastTestCase):
         behave(player.cid, constant.Behavior.SLEEP, duration=600)
         self.base = core.state().clock
         action = core.Action("0", core.idle.name, None, self.base, 600)
-        core.load((time_hooks,))
+        core.load((time_hooks, working))
         core.reset_state(
             core.with_data(
                 core.GameState(
@@ -68,20 +67,17 @@ class CommissionTickTest(FastTestCase):
         )
         self.action = action
 
-    def test_due_commission_finishes_in_next_tick(self) -> None:
-        """8 分钟后到期：第 5 分钟的 Tick 不完成，第 10 分钟的 Tick 完成，玩家的睡觉没有结束、没有选择"""
+    def test_due_commission_finishes_at_exact_expiry(self) -> None:
+        """8 分钟后到期：第 1 步夹紧到 base + 8 并准时完成，玩家的睡觉行动没有结束、没有选择"""
         end = game_time.at(self.base) + datetime.timedelta(minutes=8)
         kernel_data.written(commission.start, COMMISSION, [], end, [])
-        finished_at = None
-        clocks = []
-        for __ in range(6):
-            core.step()
-            clocks.append(core.state().clock)
-            if finished_at is None and COMMISSION not in commission.ongoing():
-                finished_at = core.state().clock
-        self.assertEqual(
-            clocks, [self.base + m for m in (5, 5, 10, 10, 15, 15)]
-        )
-        self.assertEqual(finished_at, self.base + 10)
+        core.step()
+        self.assertEqual(core.state().clock, self.base + 8)
+        self.assertNotIn(COMMISSION, commission.ongoing())
         self.assertIn(COMMISSION, commission.finished())
         self.assertEqual(core.state().characters["0"].action, self.action)
+        core.step()
+        expected_next = min(
+            self.base + 600, game_time.next_midnight(self.base + 8)
+        )
+        self.assertEqual(core.state().clock, expected_next)

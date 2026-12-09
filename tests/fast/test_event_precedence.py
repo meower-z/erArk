@@ -4,8 +4,7 @@
 ================================================================
 内核不保证同时成立的事件谁先结算，所以要等另一个事件的事件在自己的触发函数里写明前提。
 每个用例造一个让事件成立的现场，先让它要等的事件成立（触发交回 None），再让那个事件已结算（触发交回数据）。
-- NewDay 等 Tick 把每个角色结算到此刻（ticked 等于时钟）。
-- 别的事件等这一分钟的 Tick 与 NewDay（time_hooks.clock_settled）。
+- 别的事件等这一分钟的跨日结算（NewDay，time_hooks.clock_settled）。
 - PlayerSpent、HEnd、GroupExit 等 ArtsBreak（time_hooks.arts_settled）。
 - HEnd、GroupExit、HLeftBehind 等玩家力竭（PlayerSpent）。
 - StopFollowing 等同一干员的 BecomeTired。
@@ -81,13 +80,18 @@ def state(clock: int, ticked: int, settled_day: int) -> core.GameState:
 
 
 def settled() -> core.GameState:
-    """中午、Tick 与 NewDay 都已结算的 GameState，body.needs 取调用时内核状态里的值"""
+    """中午、跨日已结算的 GameState，body.needs 取调用时内核状态里的值"""
     return state(NOON, NOON, game_time.day(NOON))
 
 
-def tick_due() -> core.GameState:
-    """中午、Tick 还没结算的 GameState，body.needs 取调用时内核状态里的值"""
-    return state(NOON, NOON - 5, game_time.day(NOON))
+def new_day_due() -> core.GameState:
+    """0 点、NewDay 还没结算的 GameState，body.needs 取调用时内核状态里的值"""
+    return state(MIDNIGHT, MIDNIGHT, game_time.day(MIDNIGHT) - 1)
+
+
+def settled_midnight() -> core.GameState:
+    """0 点、NewDay 已结算的 GameState，body.needs 取调用时内核状态里的值"""
+    return state(MIDNIGHT, MIDNIGHT, game_time.day(MIDNIGHT))
 
 
 def _eval_event(ev: core.Event[Any]) -> Trigger:
@@ -133,18 +137,15 @@ class PrecedenceTest(FastTestCase):
         self.assertIsNone(trigger(before()), "前提不成立时不触发")
         self.assertEqual(trigger(after()), data, "前提成立时触发")
 
-    def test_new_day_waits_for_tick(self) -> None:
-        """0 点 ticked 还是 23:55：NewDay 不触发；ticked 到 0 点：交回今天"""
-        yesterday = game_time.day(MIDNIGHT) - 1
-        self.assert_waits(
-            time_hooks._new_day_due,
-            game_time.day(MIDNIGHT),
-            lambda: state(MIDNIGHT, MIDNIGHT - 5, yesterday),
-            lambda: state(MIDNIGHT, MIDNIGHT, yesterday),
+    def test_new_day_fires_until_settled_day_updates(self) -> None:
+        """0 点 settled_day 还是昨天：NewDay 交回今天；settled_day 记成今天后不再触发"""
+        self.assertEqual(
+            time_hooks._new_day_due(new_day_due()), game_time.day(MIDNIGHT)
         )
+        self.assertIsNone(time_hooks._new_day_due(settled_midnight()))
 
     def test_world_and_character_events_wait_for_the_clock(self) -> None:
-        """Tick 没结算时，OrphanClass、ArtsBreak、BecomeTired、TargetLeft、PlayerSpent 都不触发"""
+        """NewDay 没结算时，OrphanClass、ArtsBreak、BecomeTired、TargetLeft、PlayerSpent 都不触发"""
         kernel_data.set_world(modes.set_sex_class, True)
         kernel_data.set_needs(self.npc.cid, hit=1)
         self.arts_due = True
@@ -161,11 +162,14 @@ class PrecedenceTest(FastTestCase):
         )
         for label, trigger, data in cases:
             with self.subTest(label):
-                self.assert_waits(trigger, data, tick_due, settled)
+                self.assert_waits(trigger, data, new_day_due, settled_midnight)
         self.arts_due = False
         kernel_data.set_needs(self.player.cid, hit=1)
         self.assert_waits(
-            _eval_event(events.player_spent), "0", tick_due, settled
+            _eval_event(events.player_spent),
+            "0",
+            new_day_due,
+            settled_midnight,
         )
 
     def test_player_ends_wait_for_arts_break(self) -> None:

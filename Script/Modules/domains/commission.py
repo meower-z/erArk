@@ -81,6 +81,28 @@ def ongoing(game: core.GameState | None = None) -> dict[int, Ongoing]:
     }
 
 
+def next_end_after(
+    start: int, game: core.GameState | None = None
+) -> int | None:
+    """
+    进行中的委托里严格晚于 start 的最早返回分钟；没有符合条件的委托时返回 None
+    Keyword arguments:
+    start -- 起始时钟（分钟）
+    game -- 给出时只读这个状态，没有时读当前缓冲区
+    Return arguments:
+    int | None -- 最早返回分钟，或 None
+    """
+    raw = _stored(game)["ongoing"]
+    if not raw:
+        return None
+    earliest: int | None = None
+    for _, one in _ongoing_entries(raw):
+        end = cast(int, one["end"])
+        if end > start and (earliest is None or end < earliest):
+            earliest = end
+    return earliest
+
+
 def _entry(team: Iterable[int], end: int, vehicles: Iterable[int]) -> core.JSON:
     return {"team": tuple(team), "end": end, "vehicles": tuple(vehicles)}
 
