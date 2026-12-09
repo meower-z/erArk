@@ -281,6 +281,8 @@ PRED_EARLY_END = "time_hooks.early_end_candidate"
 """ 稀疏谓词：静态满足提前结束检查候选条件的干员 """
 PRED_ORPHAN_TARGET = "time_hooks.orphan_target"
 """ 稀疏谓词：当前交互对象不在角色身份表中的干员 """
+PRED_SPECIAL_TALENT_DUE = "time_hooks.special_talent_due"
+""" 稀疏谓词：满足任一项随时自动特殊素质结算条件的活跃角色 """
 
 _TIME_HOOKS_PREDICATES: tuple[str, ...] = (
     PRED_SLOW_NEEDS_BEH,
@@ -290,6 +292,7 @@ _TIME_HOOKS_PREDICATES: tuple[str, ...] = (
     PRED_PERSISTENT,
     PRED_EARLY_END,
     PRED_ORPHAN_TARGET,
+    PRED_SPECIAL_TALENT_DUE,
 )
 """ time_hooks 自身注册的全部稀疏谓词名，用于校验当前快照代次是否齐全 """
 
@@ -485,6 +488,77 @@ def _pred_orphan_target(
     return str(target_id) not in id_tbl
 
 
+_CUMFLATION_PARTS = ("6", "7", "8", "15")
+
+
+def _pred_special_talent_due(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    """UI-free 稀疏预筛：仅当精液膨腹、饮精绝顶、涨奶罩杯或酒量素质可能触发变化时返回 True。"""
+    ch_data = ch.data
+    talent_raw = ch_data.get(abilities.TALENT)
+    talent: Mapping[str, Any] = (
+        talent_raw if isinstance(talent_raw, Mapping) else {}
+    )
+    exp_raw = ch_data.get(abilities.EXPERIENCE)
+    exp: Mapping[str, Any] = exp_raw if isinstance(exp_raw, Mapping) else {}
+
+    if not talent.get("31") and exp.get("111", 0) >= 50:
+        return True
+
+    drink_exp = exp.get("94", 0)
+    if drink_exp >= 30:
+        if talent.get("360"):
+            return True
+        if drink_exp >= 100 and talent.get("353"):
+            return True
+        if drink_exp >= 300 and not talent.get("354"):
+            return True
+
+    has_cumflation = bool(talent.get("32"))
+    abdomen_semen: int | Fraction = 0
+    ch_dirty = ch_data.get(dirty.KEY)
+    if isinstance(ch_dirty, Mapping):
+        bs = ch_dirty.get("body_semen")
+        if isinstance(bs, Mapping):
+            for part_key in _CUMFLATION_PARTS:
+                entry = bs.get(part_key)
+                if (
+                    isinstance(entry, (tuple, list))
+                    and entry
+                    and isinstance(entry[0], (int, Fraction))
+                ):
+                    abdomen_semen += entry[0]
+    if (abdomen_semen >= 6000) != has_cumflation:
+        return True
+
+    lactating = bool(talent.get("27"))
+    preg_raw = ch_data.get(pregnancy.KEY)
+    preg: Mapping[str, Any] = preg_raw if isinstance(preg_raw, Mapping) else {}
+    lact_flag = bool(preg.get("lactation_flag", False))
+    if lactating or lact_flag:
+        milk_max = preg.get("milk_max", 200)
+        if not isinstance(milk_max, (int, Fraction)) or milk_max <= 0:
+            milk_max = 200
+        needs_raw = ch_data.get(needs.KEY)
+        milk_raw = (
+            needs_raw.get("milk", 0) if isinstance(needs_raw, Mapping) else 0
+        )
+        milk: int | Fraction = (
+            milk_raw if isinstance(milk_raw, (int, Fraction)) else 0
+        )
+        if (
+            lactating
+            and not lact_flag
+            and milk > 0
+            and milk * 100 >= milk_max * 79
+        ):
+            return True
+        if lact_flag and (not lactating or milk * 100 <= milk_max * 80):
+            return True
+    return False
+
+
 character_predicate_index.register_group(
     (
         character_predicate_index.PredicateSpec(
@@ -540,6 +614,18 @@ character_predicate_index.register_group(
             char_keys=(activity.TARGET,),
             global_keys=(identity.KEY,),
             exclude_ids=("0",),
+            order_key=int,
+        ),
+        character_predicate_index.PredicateSpec(
+            name=PRED_SPECIAL_TALENT_DUE,
+            predicate=_pred_special_talent_due,
+            char_keys=(
+                abilities.TALENT,
+                abilities.EXPERIENCE,
+                dirty.KEY,
+                needs.KEY,
+                pregnancy.KEY,
+            ),
             order_key=int,
         ),
     )
