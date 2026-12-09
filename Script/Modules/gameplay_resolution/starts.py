@@ -189,8 +189,10 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
     activity.set_state(who, chosen.get("state", chosen["behavior_id"]))
     if "target" in chosen:
         activity.set_target(who, chosen["target"])
-    for path, value in chosen.get("fields", {}).items():
-        write_field(who, path, value)
+    fields = chosen.get("fields")
+    if fields:
+        for path, value in fields.items():
+            write_field(who, path, value)
     move = chosen.get("move")
     if move is not None:
         from Script.StateMachine import default as state_machine_default
@@ -204,15 +206,16 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
         action_info.set(who, "last_move_time", start_time)
     say = chosen.get("say")
     if say is not None:
-        args = chosen.get("args", {})
-        style = args.get("say_style")
+        args = chosen.get("args")
+        style = args.get("say_style") if args else None
         narrative_hooks.emit_notice_text(
             say, style=style if isinstance(style, str) else None
         )
     if who == 0:
+        args = chosen.get("args")
         ui_hooks.switch_panel(
             constant.Panel.SEE_MAP
-            if chosen.get("args", {}).get(OPEN_MAP)
+            if args and args.get(OPEN_MAP)
             else constant.Panel.IN_SCENE
         )
 
@@ -220,7 +223,7 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
 def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
     """
     一个行动的开始：重放选择时的写入并排上打断，begin，本种类的开始代码，结算。
-    结算步骤在 behavior_effects.carrying 上下文中运行，使结算可读取行动携带的效果列表。
+    携带 behavior_effects 时在 behavior_effects.carrying 上下文中结算，使结算可读取行动携带的效果列表。
     Keyword arguments:
     act -- 开始的行动，action_data 是 Intent
     extra -- 本种类自己的开始代码，没有时为 None
@@ -231,19 +234,49 @@ def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
 
     working.note_actor(act)
     who = int(act.who)
-    if not isinstance(act.action_data, Mapping):
+    raw_data = act.action_data
+    if not isinstance(raw_data, Mapping):
         raise TypeError(f"{act.action_id} 的行动数据不是 Intent")
-    chosen = cast(intent.Intent, dict(act.action_data))
-    working.replay(chosen.get("effects", ()), chosen.get("interrupts", ()))
+    chosen = (
+        cast(intent.Intent, raw_data)
+        if extra is None
+        else cast(intent.Intent, dict(raw_data))
+    )
+    carried_effects = chosen.get("effects")
+    carried_interrupts = chosen.get("interrupts")
+    if carried_effects or carried_interrupts:
+        working.replay(carried_effects or (), carried_interrupts or ())
     begin(who, act, chosen)
     if extra is not None:
         extra(who, chosen)
-    with behavior_effects.carrying(who, chosen):
+    args = chosen.get("args")
+    if args and behavior_effects.EFFECTS in args:
+        with behavior_effects.carrying(who, chosen):
+            character_behavior.settle_start(who, act.duration)
+    else:
         character_behavior.settle_start(who, act.duration)
     return ()
 
 
-@starter("Behavior")
+def _register_routine(kind: str) -> core.Start:
+    """
+    登记无附加开始代码的常规行为种类：内核开始 gameplay_resolution.<kind> 时直接调用 behave，
+    用完时间时调用 actions.wrap_up，拥有独立的 <action_id>.end 钩子点
+    Keyword arguments:
+    kind -- 行动的种类
+    Return arguments:
+    Start -- 已登记的行动句柄
+    """
+    handle = core.action(intent.KIND_PREFIX + kind)(behave)
+    core.action_end(handle)(actions.wrap_up)
+    return handle
+
+
+for _routine_kind in dict.fromkeys(intent.ROUTINE_BEHAVIOR_KINDS.values()):
+    _register_routine(_routine_kind)
+
+
+@starter(intent.GENERIC_KIND)
 def general(who: int, chosen: intent.Intent) -> None:
     """
     通用种类 Behavior：没有自己的开始代码，begin 与结算就是全部

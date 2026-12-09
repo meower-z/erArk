@@ -7,12 +7,40 @@ duration 是流逝的分钟数，action_data 是这里的 Intent，只含 JSON �
 behavior_action 是造这种 Action 的唯一入口。
 """
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import NotRequired, TypedDict, cast
 
+from Script.Core import constant
 from Script.Kernel import core
 
 KIND_PREFIX = "gameplay_resolution."
 """ 行动种类的 action_id 前缀 """
+GENERIC_KIND = "Behavior"
+""" 未拆分到专用行动种类的通用行为种类名 """
+ROUTINE_BEHAVIOR_KINDS: Mapping[str, str] = MappingProxyType(
+    {
+        constant.Behavior.MOVE: "move",
+        constant.Behavior.SHARE_BLANKLY: "share_blankly",
+        constant.Behavior.REST: "rest",
+        constant.Behavior.WAIT: "wait",
+        constant.Behavior.FOLLOW: "follow",
+        constant.Behavior.SLEEP: "npc_sleep",
+        constant.Behavior.GET_UP: "get_up",
+        constant.Behavior.PEE: "pee",
+        constant.Behavior.TAKE_SHOWER: "take_shower",
+        constant.Behavior.SIMPLE_SHOWER: "simple_shower",
+        constant.Behavior.CHAT: "chat",
+        constant.Behavior.STROKE: "stroke",
+        constant.Behavior.OFFICIAL_WORK: "official_work",
+        constant.Behavior.TRAINING: "training",
+        constant.Behavior.EXERCISE: "exercise",
+        constant.Behavior.SELF_STUDY: "self_study",
+        constant.Behavior.CURE_PATIENT: "cure_patient",
+        constant.Behavior.WARD_ROUND: "ward_round",
+    }
+)
+""" 常规日常行为 id 到专用行动种类名的映射；未显式覆盖非通用种类时按此表分派 """
 
 
 class Move(TypedDict):
@@ -56,15 +84,43 @@ class Intent(TypedDict):
     """ 选择时对 GameState 的写入（working.close_pick 交回），开始时在 begin 前放进本步；判定未过时不放 """
 
 
+def default_kind(behavior_id: str) -> str:
+    """
+    返回行为 id 默认对应的行动种类名：常规日常行为映射到专用种类，其余回落通用种类 Behavior
+    Keyword arguments:
+    behavior_id -- 行为 id
+    Return arguments:
+    str -- 行动种类名
+    """
+    return ROUTINE_BEHAVIOR_KINDS.get(behavior_id, GENERIC_KIND)
+
+
+def action_id_for(behavior_id: str, kind: str | None = None) -> str:
+    """
+    返回行为与可选种类对应的完整内核 action_id；未显式覆盖非通用种类时自动映射常规日常行为
+    Keyword arguments:
+    behavior_id -- 行为 id
+    kind -- 显式行动种类；None 或 "Behavior" 时按 ROUTINE_BEHAVIOR_KINDS 解析
+    Return arguments:
+    str -- 完整内核 action_id（gameplay_resolution.<kind>）
+    """
+    resolved = (
+        default_kind(behavior_id)
+        if kind is None or kind == GENERIC_KIND
+        else kind
+    )
+    return KIND_PREFIX + resolved
+
+
 def behavior_action(
-    who: int, intent: Intent, kind: str = "Behavior"
+    who: int, intent: Intent, kind: str | None = None
 ) -> core.Action:
     """
     造一个从此刻开始的行动
     Keyword arguments:
     who -- 角色id
     intent -- 行动的意图
-    kind -- 行动的种类，action_id 为 gameplay_resolution.<kind>
+    kind -- 行动的种类，action_id 为 gameplay_resolution.<kind>；省略或为 "Behavior" 时常规日常行为自动映射到专用种类
     Return arguments:
     Action -- 时长为 intent 的分钟数；干员至少 1 分钟
     """
@@ -74,5 +130,9 @@ def behavior_action(
     # TypedDict 的值在 mypy 里是 object；Intent 的每个键都是 JSON 值，内核开始行动时还会冻结并检查一遍
     data = cast(core.JSON, dict(intent))
     return core.Action(
-        str(who), KIND_PREFIX + kind, data, core.state().clock, minutes
+        str(who),
+        action_id_for(intent["behavior_id"], kind),
+        data,
+        core.state().clock,
+        minutes,
     )

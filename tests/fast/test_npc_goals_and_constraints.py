@@ -130,7 +130,7 @@ class NpcConstraintsAndReactionsTest(FastTestCase):
         cases = (
             (
                 lambda: npc_constraints.hold_wait(AMIYA, 10, target=KALTSIT),
-                "gameplay_resolution.Behavior",
+                "gameplay_resolution.wait",
                 constant.Behavior.WAIT,
                 10,
                 KALTSIT,
