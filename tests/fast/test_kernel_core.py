@@ -671,3 +671,147 @@ class TwoStepTimeElapseTest(KernelTestCase):
             with self.assertRaisesRegex(RuntimeError, "clamp_time_elapse"):
                 core.step()
             self.assertIs(core.state(), before)
+
+    def test_current_time_window_lifetime_across_settlement_and_failures(
+        self,
+    ) -> None:
+        """current_time_window 仅在 time_elapse 及其效果结算期间为 (start, clamped_end)，其余时机与出错后均为 None"""
+        toy = Toy()
+        meter_key = toy.name("meter")
+        seen: list[tuple[str, tuple[int, int] | None]] = []
+        fail_stage: list[str | None] = [None]
+        fail_reset = [False]
+
+        def snap(where: str) -> None:
+            seen.append((where, core.current_time_window()))
+
+        @toy.own
+        def on_notice(tag: str) -> None:
+            snap(f"notice:{tag}")
+            if fail_stage[0] == "notice":
+                raise RuntimeError("notice_boom")
+
+        notice_port = core.hook_only(toy.name("ElapseNotice"))(on_notice)
+
+        @toy.rule("meter")
+        def apply_meter(
+            state: core.GameState, change: core.Change
+        ) -> core.GameState:
+            snap("rule")
+            if fail_stage[0] == "rule":
+                raise RuntimeError("rule_boom")
+            old = core.value(state, change.who, change.key)
+            base = old if isinstance(old, int) else 0
+            delta = change.operand if isinstance(change.operand, int) else 0
+            return core.with_value(state, change.who, change.key, base + delta)
+
+        @toy.action("Run")
+        def run_act(act: core.Action) -> core.Effects:
+            snap("action_start")
+            return (core.Change(act.who, meter_key, "add", 1),)
+
+        @core.action_end(run_act)
+        @toy.own
+        def run_end(act: core.Action) -> core.Effects:
+            snap("action_end")
+            return (core.Change(act.who, meter_key, "add", 1),)
+
+        @toy.input_hook(core.pick_next_action)
+        def pick(who: str) -> core.Intercept[core.Action]:
+            snap("pick")
+            return core.Intercept(core.new_action(run_act, who, 5))
+
+        @toy.input_hook(core.clamp_time_elapse)
+        def clamp(start: int, end: int) -> tuple[int, int]:
+            snap("clamp")
+            return (start, min(end, start + 3))
+
+        @toy.output_hook(core.time_elapse)
+        def on_elapse(effects: core.Effects) -> core.Effects:
+            snap("elapse_out")
+            if fail_stage[0] == "elapse":
+                raise RuntimeError("elapse_boom")
+            return (
+                *effects,
+                core.Change("a", meter_key, "add", 10),
+                core.Notice(notice_port, ("elapsed",)),
+            )
+
+        @toy.on_commit(char_keys=(meter_key,))
+        def on_meter(
+            _b: core.GameState, after: core.GameState, delta: core.CommitDelta
+        ) -> core.GameState:
+            snap(f"commit:{delta.cause}")
+            return after
+
+        @toy.input_hook(core.step_failed)
+        def on_step_failed() -> tuple[()]:
+            snap("step_failed")
+            return ()
+
+        @toy.output_hook(core.reset)
+        def spy_reset(st: core.GameState) -> core.GameState:
+            snap("reset")
+            if fail_reset[0]:
+                raise RuntimeError("reset_boom")
+            return st
+
+        self.assertIsNone(core.current_time_window())
+        self.start(game(10, {"a": 10}), toy)
+        self.assertIsNone(core.current_time_window())
+
+        core.step()
+        self.assertIsNone(core.current_time_window())
+
+        core.step()
+        self.assertIsNone(core.current_time_window())
+
+        for stage, err_text in (
+            ("elapse", "elapse_boom"),
+            ("rule", "rule_boom"),
+            ("notice", "notice_boom"),
+        ):
+            fail_stage[0] = stage
+            with self.assertRaisesRegex(RuntimeError, err_text):
+                core.step()
+            self.assertIsNone(core.current_time_window())
+
+        fail_stage[0] = None
+        core.step()
+        self.assertIsNone(core.current_time_window())
+
+        core.step()
+        self.assertIsNone(core.current_time_window())
+
+        seen_before_direct = len(seen)
+        core._loop_calls(core.time_elapse, 20, 24)
+        self.assertEqual(seen[seen_before_direct:], [("elapse_out", (20, 24))])
+        self.assertIsNone(core.current_time_window())
+
+        core._context.current_time_window = (7, 9)
+        fail_reset[0] = True
+        with self.assertRaisesRegex(RuntimeError, "reset_boom"):
+            core.reset_state(game(0, {"a": 0}))
+        self.assertEqual(core.current_time_window(), (7, 9))
+        fail_reset[0] = False
+        core.reset_state(game(0, {"a": 0}))
+        self.assertIsNone(core.current_time_window())
+
+        self.assertEqual(
+            seen[:10],
+            [
+                ("reset", None),
+                ("pick", None),
+                ("action_start", None),
+                ("rule", None),
+                ("commit:action_start", None),
+                ("clamp", None),
+                ("elapse_out", (10, 13)),
+                ("rule", (10, 13)),
+                ("commit:time_elapse", (10, 13)),
+                ("notice:elapsed", (10, 13)),
+            ],
+        )
+        self.assertIn(("step_failed", None), seen)
+        self.assertIn(("action_end", None), seen)
+        self.assertIn(("commit:action_end", None), seen)

@@ -106,6 +106,7 @@ class _RunContext:
     unsettled: int = 0
     commit_cause: CommitCause = "direct"
     current_action: Action | None = None
+    current_time_window: tuple[int, int] | None = None
     scheduler: ActionScheduler = field(default_factory=ActionScheduler)
     triggers: TriggerTracker = field(default_factory=TriggerTracker)
 
@@ -321,10 +322,12 @@ def hook_only[*Ts, R](
 def _loop_calls[*Ts, R](fn: HookOnly[*Ts, R], *args: *Ts) -> R:
     if _context.phase != "settle":
         prev_action = _context.current_action
+        prev_window = _context.current_time_window
         try:
             return _send(fn.name, tuple(args))
         finally:
             _context.current_action = prev_action
+            _context.current_time_window = prev_window
     return _send(fn.name, tuple(args))
 
 
@@ -443,6 +446,11 @@ def in_settlement() -> bool:
 def current_action() -> Action | None:
     """返回当前正在结算开始或结束的行动；不在行动结算期时返回 None"""
     return _context.current_action
+
+
+def current_time_window() -> tuple[int, int] | None:
+    """返回当前正在结算的时间流逝区间 (start, clamped_end)；不在时间流逝结算期时返回 None"""
+    return _context.current_time_window
 
 
 class Start(HookOnly[Action, Effects]):
@@ -607,6 +615,7 @@ def time_elapse(start: int, end: int) -> Effects:
     Return arguments:
     Effects -- 推进中产生的效果
     """
+    _context.current_time_window = (start, end)
     return ()
 
 
@@ -738,7 +747,9 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
     in_pick, _context.phase = _context.phase == "pick", "settle"
     before = _context.state, _context.boundary
     before_action = _context.current_action
+    before_window = _context.current_time_window
     _context.current_action = None
+    _context.current_time_window = None
     try:
         incoming = _check_game(new, _actions)
         # Reset hooks read the incoming state and its clock through state()
@@ -751,10 +762,12 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
     except BaseException:
         _context.state, _context.boundary = before
         _context.current_action = before_action
+        _context.current_time_window = before_window
         raise
     finally:
         _context.phase = "pick" if in_pick else "idle"
     _context.current_action = None
+    _context.current_time_window = None
     _context.state = _context.boundary = game
     _context.scheduler.rebuild(game, _ends)
     _context.triggers.invalidate()
@@ -934,8 +947,12 @@ def _step() -> None:
     for who in expired:
         _context.triggers.on_action_change(_context.state, _context.state, who)
     _context.boundary = _context.state
-    elapsed = _resolve(time_elapse, game.clock, clamped_end)
-    _apply_effects(elapsed, "time_elapse")
+    _context.current_time_window = (game.clock, clamped_end)
+    try:
+        elapsed = _resolve(time_elapse, game.clock, clamped_end)
+        _apply_effects(elapsed, "time_elapse")
+    finally:
+        _context.current_time_window = None
 
 
 def _finish_no_end(who: str) -> None:

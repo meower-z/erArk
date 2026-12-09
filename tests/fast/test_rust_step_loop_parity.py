@@ -661,3 +661,177 @@ class RustStepLoopParityTest(KernelTestCase):
                 "boundary_matches_state": True,
             },
         )
+
+    def test_current_time_window_lifecycle_and_error_recovery_parity(
+        self,
+    ) -> None:
+        """current_time_window 在时间流逝全链路、行动起止、直接调用、reset 与异常恢复中双后端完全一致。"""
+
+        def run_scenario(_use_rust: bool) -> dict[str, Any]:
+            toy = Toy()
+            meter_key = toy.name("meter")
+            trace: list[tuple[str, tuple[int, int] | None]] = []
+            fail_stage: list[str | None] = [None]
+            fail_reset = [False]
+
+            def snap(where: str) -> None:
+                trace.append((where, core.current_time_window()))
+
+            @toy.own
+            def on_notice(tag: str) -> None:
+                snap(f"notice:{tag}")
+                if fail_stage[0] == "notice":
+                    raise ValueError("notice_fail")
+
+            notice_port = core.hook_only(toy.name("WinNotice"))(on_notice)
+
+            @toy.rule("meter")
+            def apply_meter(
+                state: core.GameState, change: core.Change
+            ) -> core.GameState:
+                snap("rule")
+                if fail_stage[0] == "rule":
+                    raise ValueError("rule_fail")
+                old = core.value(state, change.who, change.key)
+                base = old if isinstance(old, int) else 0
+                delta = change.operand if isinstance(change.operand, int) else 0
+                return core.with_value(
+                    state, change.who, change.key, base + delta
+                )
+
+            @toy.action("Shift")
+            def shift(act: core.Action) -> core.Effects:
+                snap("start")
+                return (core.Change(act.who, meter_key, "add", 1),)
+
+            @core.action_end(shift)
+            @toy.own
+            def shift_end(act: core.Action) -> core.Effects:
+                snap("end")
+                return (core.Change(act.who, meter_key, "add", 1),)
+
+            @toy.input_hook(core.pick_next_action)
+            def pick(who: str) -> core.Intercept[core.Action]:
+                snap("pick")
+                return core.Intercept(core.new_action(shift, who, 6))
+
+            @toy.input_hook(core.clamp_time_elapse)
+            def clamp(start: int, end: int) -> tuple[int, int]:
+                snap("clamp")
+                return (start, min(end, start + 4))
+
+            @toy.output_hook(core.time_elapse)
+            def elapse_out(effects: core.Effects) -> core.Effects:
+                snap("elapse_out")
+                if fail_stage[0] == "elapse":
+                    raise ValueError("elapse_fail")
+                return (
+                    *effects,
+                    core.Change("a", meter_key, "add", 10),
+                    core.Notice(notice_port, ("tick",)),
+                )
+
+            @toy.on_commit(char_keys=(meter_key,))
+            def on_commit(
+                _b: core.GameState,
+                after: core.GameState,
+                delta: core.CommitDelta,
+            ) -> core.GameState:
+                snap(f"commit:{delta.cause}")
+                return after
+
+            @toy.input_hook(core.step_failed)
+            def on_fail() -> tuple[()]:
+                snap("step_failed")
+                return ()
+
+            @toy.output_hook(core.reset)
+            def on_reset(st: core.GameState) -> core.GameState:
+                snap("reset")
+                if fail_reset[0]:
+                    raise RuntimeError("reset_fail")
+                return st
+
+            core.load((toy.module,))
+            init = game(10, {"a": 10})
+            core.reset_state(init)
+            before_step = core.current_time_window()
+
+            core.step()
+            after_start = core.current_time_window()
+
+            core.step()
+            after_elapse = core.current_time_window()
+
+            caught: list[tuple[str, tuple[int, int] | None]] = []
+            for stage in ("elapse", "rule", "notice"):
+                fail_stage[0] = stage
+                try:
+                    core.step()
+                except ValueError as exc:
+                    caught.append((str(exc), core.current_time_window()))
+
+            fail_stage[0] = None
+            core.step()
+            core.step()
+            after_end = core.current_time_window()
+
+            core._loop_calls(core.time_elapse, 30, 35)
+            after_direct = core.current_time_window()
+
+            core._context.current_time_window = (3, 7)
+            fail_reset[0] = True
+            try:
+                core.reset_state(init)
+            except RuntimeError:
+                pass
+            after_failed_reset = core.current_time_window()
+
+            fail_reset[0] = False
+            core.reset_state(init)
+            after_ok_reset = core.current_time_window()
+
+            return {
+                "before_step": before_step,
+                "after_start": after_start,
+                "after_elapse": after_elapse,
+                "caught": caught,
+                "after_end": after_end,
+                "after_direct": after_direct,
+                "after_failed_reset": after_failed_reset,
+                "after_ok_reset": after_ok_reset,
+                "trace": trace,
+            }
+
+        rust_out, py_out = self._run_dual(run_scenario)
+        self.assertEqual(rust_out, py_out)
+        self.assertIsNone(rust_out["before_step"])
+        self.assertIsNone(rust_out["after_start"])
+        self.assertIsNone(rust_out["after_elapse"])
+        self.assertEqual(
+            rust_out["caught"],
+            [
+                ("elapse_fail", None),
+                ("rule_fail", None),
+                ("notice_fail", None),
+            ],
+        )
+        self.assertIsNone(rust_out["after_end"])
+        self.assertIsNone(rust_out["after_direct"])
+        self.assertEqual(rust_out["after_failed_reset"], (3, 7))
+        self.assertIsNone(rust_out["after_ok_reset"])
+        self.assertEqual(
+            rust_out["trace"][:10],
+            [
+                ("reset", None),
+                ("pick", None),
+                ("start", None),
+                ("rule", None),
+                ("commit:action_start", None),
+                ("clamp", None),
+                ("elapse_out", (10, 14)),
+                ("rule", (10, 14)),
+                ("commit:time_elapse", (10, 14)),
+                ("notice:tick", (10, 14)),
+            ],
+        )
