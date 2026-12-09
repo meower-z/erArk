@@ -6,15 +6,14 @@
 
 import contextlib
 import dataclasses
-import select
 import socket
 import threading
 import time
-from collections import deque
 from collections.abc import Generator
 from typing import override
 
 from Script.Protocol import _ipc
+from Script.Protocol import _ipc_oob
 from Script.Protocol import codec as _c
 from Script.Protocol import messages as _m
 from Script.Protocol._core import Phase, PortCore
@@ -67,7 +66,13 @@ class IpcBackendPort(PortCore):
         self._reader_thread: threading.Thread | None = None
         self._exit_sent = self._peer_lost = False
         self._pending_close_exit: _m.Exit | None = None
-        self._oob_pending: deque[bytes] = deque(maxlen=OOB_CAPACITY)
+        self._oob = _ipc_oob.OobDrainer(
+            self._cond,
+            self._write_lock,
+            OOB_CAPACITY,
+            f"erark-ipc-backend-oob-{self._session_id}",
+            self._oob_active,
+        )
         listener, self._host, self._port = _ipc.bind_loopback_listener(
             valid_host, valid_port
         )
@@ -148,24 +153,26 @@ class IpcBackendPort(PortCore):
 
     def _build_bootstrap_frame(self) -> tuple[int, bytes]:
         self._require_open()
-        self._epoch += 1
-        epoch = self._epoch
-        if self._pending is not None:
-            self._pending = dataclasses.replace(
-                self._pending, controller_epoch=epoch
-            )
+        epoch = self._epoch + 1
+        pending = (
+            None
+            if self._pending is None
+            else dataclasses.replace(self._pending, controller_epoch=epoch)
+        )
         snap = _m.AttachmentSnapshot(
             self._session_id,
             epoch,
             self._seq,
             self._projection.snapshot(),
-            self._pending,
+            pending,
             self._skip,
         )
-        return epoch, _ipc.encode_wire_frame(
+        frame = _ipc.encode_wire_frame(
             _c.BootstrapEnvelope(self._bootstrap, snap),
             max_frame_bytes=self._max_frame_bytes,
         )
+        self._epoch, self._pending = epoch, pending
+        return epoch, frame
 
     def _reject_conn(self, conn: socket.socket) -> None:
         _ipc.shutdown_and_close(conn)
@@ -173,15 +180,28 @@ class IpcBackendPort(PortCore):
             self._require_open()
             self._rejected_handshakes += 1
 
+    def _clear_unattached_locked(self, conn: socket.socket) -> None:
+        if self._sock is conn:
+            self._sock = None
+            self._oob.clear_locked()
+
+    def _oob_active(self, sock: socket.socket) -> bool:
+        return (
+            self._attached
+            and self._sock is sock
+            and self._phase is Phase.OPEN
+            and not self._exit_sent
+        )
+
     def _try_handshake(
         self, conn: socket.socket, deadline: float | None
     ) -> _m.FrontendInitConfig | None:
-        with self._cond:
-            if self._phase is not Phase.OPEN:
-                _ipc.shutdown_and_close(conn)
-                self._require_open()
-            self._handshaking_sock = conn
+        handed_off = closed = False
+        listener: socket.socket | None = None
         try:
+            with self._cond:
+                self._require_open()
+                self._handshaking_sock = conn
             env = _ipc.read_hello_envelope(
                 conn,
                 self._auth_token,
@@ -193,33 +213,37 @@ class IpcBackendPort(PortCore):
                 self._reject_conn(conn)
                 return None
 
-            with self._cond:
-                epoch, boot_frame = self._build_bootstrap_frame()
-            try:
-                with self._write_lock:
+            with self._write_lock:
+                with self._cond:
+                    epoch, boot_frame = self._build_bootstrap_frame()
+                    self._sock = conn
+                try:
                     conn.sendall(boot_frame)
-            except OSError:
-                self._reject_conn(conn)
-                return None
-
-            with self._cond:
-                listener, self._listener = self._listener, None
-                self._handshaking_sock = None
-                closed = self._phase is not Phase.OPEN
-                if not closed:
-                    self._attached, self._sock = True, conn
-                    self._init_config = env.config
-                    reader = threading.Thread(
-                        target=self._reader_loop,
-                        args=(conn, epoch),
-                        name=f"erark-ipc-backend-reader-{self._session_id}",
-                        daemon=True,
-                    )
-                    reader.start()
-                    self._reader_thread = reader
+                except OSError:
+                    with self._cond:
+                        self._clear_unattached_locked(conn)
+                    self._reject_conn(conn)
+                    return None
+                with self._cond:
+                    listener, self._listener = self._listener, None
+                    self._handshaking_sock = None
+                    closed = self._phase is not Phase.OPEN
+                    if closed:
+                        self._clear_unattached_locked(conn)
+                    else:
+                        self._attached, self._init_config = True, env.config
+                        self._reader_thread = _ipc.start_daemon(
+                            self._reader_loop,
+                            (conn, epoch),
+                            f"erark-ipc-backend-reader-{self._session_id}",
+                        )
+                        handed_off = True
+                if handed_off:
+                    self._oob.drain_under_write_lock(conn, non_blocking=True)
+                    with self._cond:
+                        self._oob.wake_locked(conn)
             _ipc.shutdown_and_close(listener)
             if closed:
-                _ipc.shutdown_and_close(conn)
                 with self._cond:
                     self._require_open()
             return env.config
@@ -227,6 +251,10 @@ class IpcBackendPort(PortCore):
             with self._cond:
                 if self._handshaking_sock is conn:
                     self._handshaking_sock = None
+                if not handed_off:
+                    self._clear_unattached_locked(conn)
+            if not handed_off:
+                _ipc.shutdown_and_close(conn)
 
     @contextlib.contextmanager
     def _without_cond(self) -> Generator[None]:
@@ -236,33 +264,31 @@ class IpcBackendPort(PortCore):
         finally:
             self._cond.acquire()
 
-    def _drain_oob_under_write_lock(
-        self, sock: socket.socket, *, non_blocking: bool
-    ) -> None:
-        while True:
-            if non_blocking:
-                try:
-                    _, writable, _ = select.select([], [sock], [], 0.0)
-                except (OSError, ValueError):
-                    return
-                if not writable:
-                    return
+    def _write_event_frame(
+        self, sock: socket.socket, frame: bytes, is_exit: bool
+    ) -> tuple[bool, str | None]:
+        with self._write_lock:
             with self._cond:
-                if self._sock is not sock or not self._oob_pending:
-                    return
-                frame = self._oob_pending.popleft()
+                if self._sock is not sock or (is_exit and self._exit_sent):
+                    return True, None
             try:
+                if not self._oob.drain_under_write_lock(
+                    sock, non_blocking=False
+                ):
+                    raise OSError("oob write failed")
                 sock.sendall(frame)
+                if is_exit:
+                    with self._cond:
+                        self._exit_sent = True
+                        self._pending_close_exit = None
+                        self._cond.notify_all()
+                else:
+                    self._oob.drain_under_write_lock(sock, non_blocking=True)
             except OSError:
-                return
-
-    def _try_drain_oob(self, sock: socket.socket) -> None:
-        if not self._write_lock.acquire(blocking=False):
-            return
-        try:
-            self._drain_oob_under_write_lock(sock, non_blocking=True)
-        finally:
-            self._write_lock.release()
+                with self._cond:
+                    self._peer_lost = True
+                return False, "peer disconnected"
+        return False, None
 
     @override
     def _deliver(self, event: _m.BackendEvent) -> None:
@@ -272,7 +298,7 @@ class IpcBackendPort(PortCore):
         if sock is None:
             return
         is_exit = isinstance(event, _m.Exit)
-        fail_reason: str | None = None
+        skipped, fail_reason = False, None
         with self._without_cond():
             try:
                 frame = _ipc.encode_wire_frame(
@@ -282,31 +308,18 @@ class IpcBackendPort(PortCore):
             except (FrameError, _c.WireCodecError):
                 fail_reason = "protocol error"
             else:
-                with self._write_lock:
-                    try:
-                        self._drain_oob_under_write_lock(
-                            sock, non_blocking=False
-                        )
-                        sock.sendall(frame)
-                        if is_exit:
-                            with self._cond:
-                                self._exit_sent = True
-                                self._pending_close_exit = None
-                        else:
-                            self._drain_oob_under_write_lock(
-                                sock, non_blocking=True
-                            )
-                    except OSError:
-                        fail_reason = "peer disconnected"
-                if fail_reason is None and not is_exit:
-                    self._try_drain_oob(sock)
+                skipped, fail_reason = self._write_event_frame(
+                    sock, frame, is_exit
+                )
         if fail_reason is not None:
             if self._phase is Phase.OPEN:
                 self._peer_lost = True
                 self._close(fail_reason)
             raise _m.SessionCancelled(self._close_reason)
-        if not is_exit and self._phase is Phase.CLOSED:
+        if (skipped or not is_exit) and self._phase is Phase.CLOSED:
             raise _m.SessionCancelled(self._close_reason)
+        if not skipped and not is_exit:
+            self._oob.wake_locked(sock)
 
     @override
     def _deliver_oob(self, notice: DiagnosticNotice) -> None:
@@ -320,9 +333,10 @@ class IpcBackendPort(PortCore):
             )
         except (FrameError, _c.WireCodecError):
             return
-        self._oob_pending.append(frame)
+        self._oob.append_locked(frame)
         with self._without_cond():
-            self._try_drain_oob(sock)
+            self._oob.try_drain(sock)
+        self._oob.wake_locked(sock)
 
     @override
     def _wait_answer(self) -> None:
@@ -332,7 +346,7 @@ class IpcBackendPort(PortCore):
 
     @override
     def _cancelled(self, exit_event: _m.Exit) -> None:
-        self._oob_pending.clear()
+        self._oob.clear_locked()
         if not self._peer_lost and not self._exit_sent:
             self._pending_close_exit = exit_event
 
@@ -343,6 +357,10 @@ class IpcBackendPort(PortCore):
             self._close(reason)
         self._teardown_transport(send_exit=True)
 
+    def _can_send_close_exit(self) -> bool:
+        with self._cond:
+            return not self._peer_lost and not self._exit_sent
+
     def _teardown_transport(self, *, send_exit: bool) -> None:
         with self._teardown_lock:
             with self._cond:
@@ -350,11 +368,15 @@ class IpcBackendPort(PortCore):
                 hs_sock, self._handshaking_sock = self._handshaking_sock, None
                 sock, self._sock = self._sock, None
                 reader, self._reader_thread = self._reader_thread, None
+                oob_thread = self._oob.detach_thread_locked()
+                if sock is hs_sock:
+                    sock = None
                 pending = self._pending_close_exit if send_exit else None
                 if send_exit:
                     self._pending_close_exit = None
                 if self._peer_lost or self._exit_sent:
                     pending = None
+                self._cond.notify_all()
             _ipc.shutdown_and_close(listener)
             _ipc.shutdown_and_close(hs_sock)
             if sock is not None:
@@ -363,12 +385,14 @@ class IpcBackendPort(PortCore):
                     self._write_lock,
                     pending,
                     max_frame_bytes=self._max_frame_bytes,
+                    should_send=self._can_send_close_exit,
                 ):
                     with self._cond:
                         self._exit_sent = True
                 _ipc.shutdown_and_close(sock, how=socket.SHUT_RDWR)
-        if reader is not None and reader is not threading.current_thread():
-            reader.join(timeout=1.0)
+        for thread in (reader, oob_thread):
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(timeout=1.0)
 
     def _reader_loop(self, sock: socket.socket, epoch: int) -> None:
         reason: str | None = None
