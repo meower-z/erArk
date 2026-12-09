@@ -57,6 +57,10 @@ def _read_exact(
     buf = bytearray()
     while len(buf) < size:
         chunk = read_fn(size - len(buf))
+        if not isinstance(chunk, (bytes, bytearray, memoryview)):
+            raise FrameError(
+                f"reader returned non-bytes {type(chunk).__name__}"
+            )
         if not chunk:
             if allow_eof and not buf:
                 return None

@@ -4,12 +4,22 @@
 """
 
 import json
+import types
 from dataclasses import dataclass
-from typing import Any, NoReturn
+from typing import (
+    Any,
+    NoReturn,
+    TypeAliasType,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 from Script.Protocol import bootstrap as _b
 from Script.Protocol import diagnostic_events as _d
 from Script.Protocol import messages as _m
+from Script.Protocol import narrative_events as _n
 
 WIRE_PROTOCOL_VERSION: int = 1
 
@@ -79,51 +89,36 @@ type WirePayload = (
 
 type _Fields = tuple[tuple[str, str, str], ...]
 
+
+def _lit(alias: Any) -> frozenset[str]:
+    tp = alias.__value__ if isinstance(alias, TypeAliasType) else alias
+    return frozenset(get_args(tp))
+
+
+def _flatten(tp: Any, valid: frozenset[type[Any]]) -> frozenset[type[Any]]:
+    if isinstance(tp, TypeAliasType):
+        tp = tp.__value__
+    if get_origin(tp) in (types.UnionType, Union):
+        out: set[type[Any]] = set()
+        for arg in get_args(tp):
+            out.update(_flatten(arg, valid))
+        return frozenset(out)
+    if isinstance(tp, type):
+        return frozenset(c for c in valid if issubclass(c, tp))
+    return frozenset()
+
+
 _LITS: dict[str, frozenset[str]] = {
-    k: frozenset(v.split())
-    for k, v in {
-        "clear": "screen input buttons",
-        "mode": "pre_game pick settle",
-        "exit": "normal error cancelled",
-        "origin": "keyboard button",
-        "seg": "notice story",
-        "diag": " ".join(_d.DIAGNOSTIC_LEVELS),
-        "attn": "flowing hold_page awaiting_backend closed",
-        "rk": "choose text wait",
-    }.items()
+    "clear": _lit(_m.ClearTarget),
+    "mode": _lit(_m.PanelMode),
+    "exit": _lit(_m.ExitReason),
+    "origin": _lit(get_type_hints(_m.SubmitChoice)["origin"]),
+    "seg": _lit(_n.SegmentKind),
+    "diag": _lit(_d.DiagnosticLevel),
+    "attn": _lit(_m.Attention),
+    "rk": _lit(_m.RequestKind),
 }
 _SCALARS: dict[str, type[Any]] = {"str": str, "int": int, "bool": bool}
-_NARR = frozenset(
-    {
-        _m.TextOp,
-        _m.ImageOp,
-        _m.ImageBatchOp,
-        _m.BarOp,
-        _m.StyleDefOp,
-        _m.BgColorOp,
-    }
-)
-_REQ = frozenset({_m.Pause, _m.Choose, _m.InputText})
-_PROJ = frozenset(
-    {
-        _m.RenderChunk,
-        _m.NarrativeChunk,
-        _m.PanelChunk,
-        _m.StoryPacket,
-        _m.SummaryPacket,
-        _m.StoryPreview,
-        _m.Clear,
-        _m.SyncPanel,
-    }
-)
-_GROUPS: dict[str, frozenset[type[Any]]] = {
-    "narr": _NARR,
-    "op": _NARR | frozenset({_m.ButtonOp, _m.ImageButtonOp, _m.ClearButtonsOp}),
-    "req": _REQ,
-    "proj": _PROJ,
-    "evt": _PROJ | _REQ | frozenset({_m.SkipPauses, _m.Exit}),
-    "rsp": frozenset({_m.Continue, _m.SubmitChoice, _m.SubmitText, _m.Cancel}),
-}
 
 
 def _parse(spec: str) -> _Fields:
@@ -214,6 +209,18 @@ _ENVELOPE_BY_TAG: dict[str, tuple[type[Any], _Fields, frozenset[str]]] = {
     t: (c, f, frozenset({"envelope", *(n for n, _, _ in f)}))
     for t, c, f in _ENVELOPE_SPECS
 }
+_PAYLOAD_SET: frozenset[type[Any]] = frozenset(_PAYLOAD_SPECS)
+_PROJ_TYPE: Any = get_args(get_type_hints(_m.AttachmentSnapshot)["projection"])[
+    0
+]
+_GROUPS: dict[str, frozenset[type[Any]]] = {
+    "narr": _flatten(_m.NarrativeOp, _PAYLOAD_SET),
+    "op": _flatten(_m.RenderOp, _PAYLOAD_SET),
+    "req": _flatten(_m.UiRequest, _PAYLOAD_SET),
+    "proj": _flatten(_PROJ_TYPE, _PAYLOAD_SET),
+    "evt": _flatten(_m.BackendEvent, _PAYLOAD_SET),
+    "rsp": _flatten(_m.UiResponse, _PAYLOAD_SET),
+}
 _ALLOWED: dict[str, frozenset[type[Any]]] = {
     **_GROUPS,
     **{c.__name__: frozenset({c}) for c in _PAYLOAD_SPECS},
@@ -238,7 +245,7 @@ def _load(raw: bytes | bytearray | memoryview | str) -> dict[str, Any]:
         parsed = json.loads(text, parse_constant=_reject_constant)
     except WireCodecError:
         raise
-    except (json.JSONDecodeError, ValueError) as exc:
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise WireCodecError(f"malformed JSON: {exc}") from exc
     if type(parsed) is not dict:
         raise WireCodecError("wire JSON root must be an object")

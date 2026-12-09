@@ -258,6 +258,7 @@ class ProtocolCodecTest(FastTestCase):
             b'{"type":1}',
             b'{"type":"BgColorOp"}',
             b'{"type":"BgColorOp","color":"#000","extra":1}',
+            b"[" * 2000 + b"]" * 2000,
         ]
         for bad in bad_raw:
             with self.assertRaises(P.WireCodecError):
@@ -270,6 +271,7 @@ class ProtocolCodecTest(FastTestCase):
             b'{"envelope":1}',
             b'{"envelope":"event"}',
             json.dumps({"envelope": "event", "payload": ex_w, "extra": 1}),
+            b"[" * 2000 + b"]" * 2000,
         ):
             with self.assertRaises(P.WireCodecError):
                 P.decode_envelope(bad_env)
@@ -407,10 +409,18 @@ class ProtocolCodecTest(FastTestCase):
         self.assertEqual(P.read_frame(stream), b"hello-world")
         self.assertIsNone(P.read_frame(stream))
 
+        class _NoneReader:
+            """返回 None 模拟非阻塞原始流的测试替身。"""
+
+            def read(self, size: int) -> None:
+                return None
+
         for fn in (
             lambda: P.write_frame(_PartialStream(2, zero_write=True), b"x"),
             lambda: P.write_frame(object(), b"x"),
             lambda: P.read_frame(object()),
+            lambda: P.read_frame(_NoneReader()),
+            lambda: P.read_frame(io.StringIO("abcd")),
             lambda: P.encode_frame(b""),
             lambda: P.read_frame(io.BytesIO(b"\x00\x00\x00\x00")),
         ):
