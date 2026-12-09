@@ -346,6 +346,7 @@ class PluginManifestTest(FastTestCase):
                 "character_location",
                 "clock_timers",
                 "condition_filter",
+                "dialogue_registry",
                 "expr",
                 "seasonal_calendar",
                 "graph",
@@ -355,27 +356,29 @@ class PluginManifestTest(FastTestCase):
                 "game_state_invariant_check",
                 "working_buffer",
                 "narrative_stream_protocol",
+                "npc_decision_registry",
                 "player_context",
                 "walking_movement",
             },
         )
-        self.assertLess(ids.index("graph"), ids.index("walking_movement"))
-        self.assertLess(
-            ids.index("character_location"), ids.index("walking_movement")
-        )
-        self.assertLess(ids.index("condition_filter"), ids.index("expr"))
-        self.assertLess(
-            ids.index("expr"),
-            ids.index("character_availability_flag_registry"),
-        )
-        self.assertLess(
-            ids.index("character_location"),
-            ids.index("interaction_target"),
-        )
-        self.assertLess(
-            ids.index("working_buffer"),
-            ids.index("game_state_invariant_check"),
-        )
+        for dep, child in (
+            ("graph", "walking_movement"),
+            ("character_location", "walking_movement"),
+            ("condition_filter", "expr"),
+            ("expr", "character_availability_flag_registry"),
+            ("character_location", "interaction_target"),
+            ("working_buffer", "game_state_invariant_check"),
+            ("action_picker", "npc_decision_registry"),
+            ("condition_filter", "npc_decision_registry"),
+            ("sampling", "npc_decision_registry"),
+            ("expr", "npc_decision_registry"),
+            ("player_context", "dialogue_registry"),
+            ("condition_filter", "dialogue_registry"),
+            ("sampling", "dialogue_registry"),
+            ("expr", "dialogue_registry"),
+            ("narrative_stream_protocol", "dialogue_registry"),
+        ):
+            self.assertLess(ids.index(dep), ids.index(child))
         by_id = {m.id: m for m in discovered}
         for plugin_id in (
             "action_history",
@@ -439,41 +442,34 @@ class PluginManifestTest(FastTestCase):
             avail_ext["scopes"],
             {sym: "character" for sym in expected_avail_syms},
         )
-        tiers_manifest = by_id["event_priority_tier_registry"]
-        self.assertEqual(tiers_manifest.dependencies, ())
-        self.assertIsNone(tiers_manifest.rust)
-        self.assertEqual(
-            tiers_manifest.python,
-            PythonComponent(
-                package="plugins.event_priority_tier_registry", optional=None
+        for pid, expected_deps in (
+            ("event_priority_tier_registry", ()),
+            ("action_picker", ()),
+            ("working_buffer", ()),
+            ("narrative_stream_protocol", ()),
+            (
+                "npc_decision_registry",
+                ("action_picker", "condition_filter", "sampling", "expr"),
             ),
-        )
-        self.assertIsNone(tiers_manifest.optional)
-        picker_manifest = by_id["action_picker"]
-        self.assertEqual(picker_manifest.dependencies, ())
-        self.assertIsNone(picker_manifest.rust)
-        self.assertEqual(
-            picker_manifest.python,
-            PythonComponent(package="plugins.action_picker", optional=None),
-        )
-        self.assertIsNone(picker_manifest.optional)
-        working_manifest = by_id["working_buffer"]
-        self.assertIsNone(working_manifest.rust)
-        self.assertEqual(
-            working_manifest.python,
-            PythonComponent(package="plugins.working_buffer", optional=None),
-        )
-        self.assertIsNone(working_manifest.optional)
-        narrative_manifest = by_id["narrative_stream_protocol"]
-        self.assertEqual(narrative_manifest.dependencies, ())
-        self.assertIsNone(narrative_manifest.rust)
-        self.assertEqual(
-            narrative_manifest.python,
-            PythonComponent(
-                package="plugins.narrative_stream_protocol", optional=None
+            (
+                "dialogue_registry",
+                (
+                    "player_context",
+                    "condition_filter",
+                    "sampling",
+                    "expr",
+                    "narrative_stream_protocol",
+                ),
             ),
-        )
-        self.assertIsNone(narrative_manifest.optional)
+        ):
+            m = by_id[pid]
+            self.assertEqual(m.dependencies, expected_deps)
+            self.assertIsNone(m.rust)
+            self.assertEqual(
+                m.python,
+                PythonComponent(package=f"plugins.{pid}", optional=None),
+            )
+            self.assertIsNone(m.optional)
         invariant_manifest = by_id["game_state_invariant_check"]
         self.assertEqual(invariant_manifest.dependencies, ("working_buffer",))
         self.assertIsNone(invariant_manifest.rust)

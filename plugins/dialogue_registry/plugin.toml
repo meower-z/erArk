@@ -1,0 +1,8 @@
+id = "dialogue_registry"
+version = "0.1.0"
+display_name = "对话注册表"
+description = "纯 Python 多标签加权对话门控插件，优先执行 O(1) 同房可见性短路，内建多标签饱和度反重复、安全占位符渲染与叙事流 StoryPayload 输出"
+dependencies = ["player_context", "condition_filter", "sampling", "expr", "narrative_stream_protocol"]
+
+[python]
+package = "plugins.dialogue_registry"
