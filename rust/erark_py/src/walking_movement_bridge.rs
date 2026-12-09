@@ -271,20 +271,22 @@ fn parse_walk_target_py(
     act: &Bound<'_, PyAny>,
 ) -> PyResult<(Option<Arc<str>>, Option<Arc<str>>)> {
     if let Ok(ra) = act.downcast::<PyRustAction>() {
-        return Ok(match &ra.get().inner.action_data {
-            Value::Map(inner) => {
-                let to_loc = match inner.get("to") {
-                    Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
-                    _ => None,
-                };
-                let dest = match inner.get("destination") {
-                    Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
-                    _ => None,
-                };
-                (to_loc, dest)
-            }
-            _ => (None, None),
-        });
+        if ra.get().raw_action_data.is_none() {
+            return Ok(match &ra.get().inner.action_data {
+                Value::Map(inner) => {
+                    let to_loc = match inner.get("to") {
+                        Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+                        _ => None,
+                    };
+                    let dest = match inner.get("destination") {
+                        Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+                        _ => None,
+                    };
+                    (to_loc, dest)
+                }
+                _ => (None, None),
+            });
+        }
     }
     let data = act.getattr(intern!(py, "action_data"))?;
     if let Ok(pm) = data.downcast::<PyPersistentMap>() {
@@ -908,7 +910,9 @@ fn native_body_walk<'py>(
         return Ok(None);
     }
     let act = args.get_item(0)?;
-    let (who_arc, to_loc_opt, action_dest) = if let Ok(ra) = act.downcast::<PyRustAction>() {
+    let (who_arc, to_loc_opt, action_dest) =
+        if let Some(ra) = act.downcast::<PyRustAction>().ok().filter(|r| r.get().raw_action_data.is_none())
+        {
         let a = &ra.get().inner;
         if a.action_id.as_ref() != WALK_ACTION_ID {
             return Err(PyRuntimeError::new_err(format!(

@@ -7,9 +7,10 @@ use erark_core::{
 };
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
-use pyo3::types::{PyBool, PyDict, PyInt, PySet, PyString, PyTuple, PyType};
+use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PySet, PyString, PyTuple, PyType};
 
 use crate::{
     PyPersistentMap, extract_str_key, immutables_map_type, key_err, lookup_str_key,
@@ -895,15 +896,47 @@ impl PyCommitRouter {
     }
 }
 
+#[inline]
+fn is_frozen_atom(obj: &Bound<'_, PyAny>) -> bool {
+    obj.is_none()
+        || obj.is_exact_instance_of::<PyBool>()
+        || obj.is_exact_instance_of::<PyInt>()
+        || obj.is_exact_instance_of::<PyFloat>()
+        || obj.is_exact_instance_of::<PyString>()
+}
+
+#[inline]
+fn is_already_frozen_action_data(obj: &Bound<'_, PyAny>) -> bool {
+    if is_frozen_atom(obj) || obj.is_instance_of::<PyPersistentMap>() {
+        return true;
+    }
+    if let Ok(tup) = obj.downcast::<PyTuple>() {
+        return tup.iter().all(|item| is_frozen_atom(&item));
+    }
+    false
+}
+
 #[pyclass(frozen, module = "Script.Kernel._erark_rust", name = "Action")]
-#[derive(Clone)]
 pub struct PyRustAction {
     pub(crate) inner: Action,
+    pub(crate) raw_action_data: Option<Py<PyAny>>,
 }
 
 impl PyRustAction {
     pub(crate) fn from_inner(inner: Action) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            raw_action_data: None,
+        }
+    }
+
+    pub(crate) fn frozen_core_action(&self, py: Python<'_>) -> PyResult<Action> {
+        let Some(ref raw) = self.raw_action_data else {
+            return Ok(self.inner.clone());
+        };
+        let mut act = self.inner.clone();
+        act.action_data = py_to_value(py, raw.bind(py))?;
+        Ok(act)
     }
 }
 
@@ -948,7 +981,12 @@ impl PyRustAction {
         if kwargs.is_none() && npos == 5 {
             let who = extract_str_key(py, &args.get_item(0)?)?;
             let action_id = extract_str_key(py, &args.get_item(1)?)?;
-            let frozen_data = py_to_value(py, &args.get_item(2)?)?;
+            let data_obj = args.get_item(2)?;
+            let (frozen_data, raw_action_data) = if is_already_frozen_action_data(&data_obj) {
+                (py_to_value(py, &data_obj)?, None)
+            } else {
+                (Value::Null, Some(data_obj.unbind()))
+            };
             let start_val = extract_exact_i64(&args.get_item(3)?, "start")?;
             let duration_val = extract_exact_i64(&args.get_item(4)?, "duration")?;
             let act = Action {
@@ -963,7 +1001,10 @@ impl PyRustAction {
             }
             .validated()
             .map_err(state_err_to_py)?;
-            return Ok(Self { inner: act });
+            return Ok(Self {
+                inner: act,
+                raw_action_data,
+            });
         }
         if npos > 8 {
             return Err(PyTypeError::new_err(format!(
@@ -1000,7 +1041,12 @@ impl PyRustAction {
         }
         let who = extract_str_key(py, slots[0].as_ref().unwrap())?;
         let action_id = extract_str_key(py, slots[1].as_ref().unwrap())?;
-        let frozen_data = py_to_value(py, slots[2].as_ref().unwrap())?;
+        let data_obj = slots[2].as_ref().unwrap();
+        let (frozen_data, raw_action_data) = if is_already_frozen_action_data(data_obj) {
+            (py_to_value(py, data_obj)?, None)
+        } else {
+            (Value::Null, Some(data_obj.clone().unbind()))
+        };
         let start_val = extract_exact_i64(slots[3].as_ref().unwrap(), "start")?;
         let duration_val = extract_exact_i64(slots[4].as_ref().unwrap(), "duration")?;
         let parsed_status = match slots[5].as_ref() {
@@ -1033,10 +1079,35 @@ impl PyRustAction {
         }
         .validated()
         .map_err(state_err_to_py)?;
-        Ok(Self { inner: act })
+        Ok(Self {
+            inner: act,
+            raw_action_data,
+        })
     }
 
     fn __post_init__(&self) {}
+
+    fn frozen_copy(slf: Bound<'_, Self>, py: Python<'_>) -> PyResult<Py<Self>> {
+        if slf.get().raw_action_data.is_none() {
+            return Ok(slf.unbind());
+        }
+        let frozen_act = slf.get().frozen_core_action(py)?;
+        Py::new(py, Self::from_inner(frozen_act))
+    }
+
+    #[getter]
+    fn __dict__(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        let d = PyDict::new(py);
+        d.set_item(intern!(py, "who"), self.inner.who.as_ref())?;
+        d.set_item(intern!(py, "action_id"), self.inner.action_id.as_ref())?;
+        d.set_item(intern!(py, "action_data"), self.action_data(py)?)?;
+        d.set_item(intern!(py, "start"), self.inner.start)?;
+        d.set_item(intern!(py, "duration"), self.inner.duration)?;
+        d.set_item(intern!(py, "status"), action_status_to_py(py, self.inner.status)?)?;
+        d.set_item(intern!(py, "interrupted_at"), self.inner.interrupted_at)?;
+        d.set_item(intern!(py, "end_settled"), self.inner.end_settled)?;
+        Ok(d.unbind())
+    }
 
     #[getter]
     fn who(&self) -> &str {
@@ -1050,6 +1121,9 @@ impl PyRustAction {
 
     #[getter]
     fn action_data(&self, py: Python<'_>) -> PyResult<PyObject> {
+        if let Some(ref raw) = self.raw_action_data {
+            return Ok(raw.clone_ref(py));
+        }
         value_to_py(py, &self.inner.action_data)
     }
 
@@ -1097,7 +1171,19 @@ impl PyRustAction {
         let Ok(other_act) = other.downcast::<PyRustAction>() else {
             return Ok(py.NotImplemented());
         };
-        let eq = self.inner.py_eq(&other_act.get().inner);
+        let o = other_act.get();
+        let eq = if self.raw_action_data.is_none() && o.raw_action_data.is_none() {
+            self.inner.py_eq(&o.inner)
+        } else {
+            self.inner.who == o.inner.who
+                && self.inner.action_id == o.inner.action_id
+                && self.inner.start == o.inner.start
+                && self.inner.duration == o.inner.duration
+                && self.inner.status == o.inner.status
+                && self.inner.interrupted_at == o.inner.interrupted_at
+                && self.inner.end_settled == o.inner.end_settled
+                && self.action_data(py)?.bind(py).eq(o.action_data(py)?.bind(py))?
+        };
         match op {
             CompareOp::Eq => Ok(PyBool::new(py, eq).to_owned().into_any().unbind()),
             CompareOp::Ne => Ok(PyBool::new(py, !eq).to_owned().into_any().unbind()),
@@ -1113,7 +1199,7 @@ impl PyRustAction {
                 PyString::new(py, self.inner.action_id.as_ref())
                     .into_any()
                     .unbind(),
-                value_to_py(py, &self.inner.action_data)?,
+                self.action_data(py)?,
                 self.inner.start.into_pyobject(py)?.into_any().unbind(),
                 self.inner.duration.into_pyobject(py)?.into_any().unbind(),
                 action_status_to_py(py, self.inner.status)?,
@@ -1140,10 +1226,7 @@ impl PyRustAction {
         let aid_r: String = PyString::new(py, self.inner.action_id.as_ref())
             .repr()?
             .extract()?;
-        let data_r: String = value_to_py(py, &self.inner.action_data)?
-            .bind(py)
-            .repr()?
-            .extract()?;
+        let data_r: String = self.action_data(py)?.bind(py).repr()?.extract()?;
         let st_r: String = action_status_to_py(py, self.inner.status)?
             .bind(py)
             .repr()?
@@ -1191,9 +1274,21 @@ impl PyRustCharacter {
         data: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let map = extract_optional_persistent_map(py, data)?;
+        let core_act = action.frozen_core_action(py)?;
         Ok(Self {
-            inner: Arc::new(Character::new(action.inner.clone(), map)),
+            inner: Arc::new(Character::new(core_act, map)),
         })
+    }
+
+    #[getter]
+    fn __dict__(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        let d = PyDict::new(py);
+        d.set_item(
+            intern!(py, "action"),
+            Py::new(py, PyRustAction::from_inner(self.inner.action.clone()))?,
+        )?;
+        d.set_item(intern!(py, "data"), wrap_persistent_map(py, self.inner.data.clone())?)?;
+        Ok(d.unbind())
     }
 
     fn identity_id(&self) -> usize {
@@ -1202,9 +1297,7 @@ impl PyRustCharacter {
 
     #[getter]
     fn action(&self) -> PyRustAction {
-        PyRustAction {
-            inner: self.inner.action.clone(),
-        }
+        PyRustAction::from_inner(self.inner.action.clone())
     }
 
     #[getter]
@@ -1253,15 +1346,35 @@ impl PyRustCharacter {
     }
 }
 
+fn mapping_has_custom_value(mapping: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let items = mapping.call_method0("items")?;
+    for pair in items.try_iter()? {
+        let pair = pair?;
+        let (_, v): (Bound<'_, PyAny>, Bound<'_, PyAny>) = pair.extract()?;
+        let is_std = is_frozen_atom(&v)
+            || v.is_instance_of::<PyPersistentMap>()
+            || v.is_exact_instance_of::<PyDict>()
+            || v.is_exact_instance_of::<PyTuple>()
+            || v.is_exact_instance_of::<PyList>();
+        if !is_std {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[pyclass(frozen, module = "Script.Kernel._erark_rust", name = "GameState")]
-#[derive(Clone)]
 pub struct PyRustGameState {
     pub(crate) inner: GameState,
+    pub(crate) raw_data: Option<Py<PyAny>>,
 }
 
 impl PyRustGameState {
     pub(crate) fn from_inner(inner: GameState) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            raw_data: None,
+        }
     }
 }
 
@@ -1295,11 +1408,54 @@ impl PyRustGameState {
             Some(obj) if obj.is_none() => Characters::empty(),
             Some(obj) => extract_characters_from_py(py, obj)?,
         };
-        let data_map = extract_optional_persistent_map(py, data)?;
+        let (data_map, raw_data) = match data {
+            None => (PersistentMap::empty(), None),
+            Some(obj) if obj.is_none() => (PersistentMap::empty(), None),
+            Some(obj) if obj.is_instance_of::<PyPersistentMap>() => {
+                (obj.downcast::<PyPersistentMap>()?.get().inner.clone(), None)
+            }
+            Some(obj) if obj.is_exact_instance_of::<PyDict>() => {
+                (extract_optional_persistent_map(py, Some(obj))?, None)
+            }
+            Some(obj) => {
+                if mapping_has_custom_value(obj)? {
+                    (PersistentMap::empty(), Some(obj.clone().unbind()))
+                } else {
+                    (extract_optional_persistent_map(py, Some(obj))?, None)
+                }
+            }
+        };
         let index_map = extract_optional_persistent_map(py, index)?;
         Ok(Self {
             inner: GameState::new(clock_val, chars, data_map, index_map),
+            raw_data,
         })
+    }
+
+    fn frozen_copy(slf: Bound<'_, Self>, py: Python<'_>) -> PyResult<Py<Self>> {
+        let Some(ref raw) = slf.get().raw_data else {
+            return Ok(slf.unbind());
+        };
+        let data_map = extract_optional_persistent_map(py, Some(raw.bind(py)))?;
+        let g = &slf.get().inner;
+        let next = GameState::new(g.clock, g.characters.clone(), data_map, g.index.clone());
+        Py::new(py, Self::from_inner(next))
+    }
+
+    #[getter]
+    fn __dict__(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        let d = PyDict::new(py);
+        d.set_item(intern!(py, "clock"), self.inner.clock)?;
+        d.set_item(
+            intern!(py, "characters"),
+            wrap_characters(py, self.inner.characters.clone())?,
+        )?;
+        d.set_item(intern!(py, "data"), self.data(py)?)?;
+        d.set_item(
+            intern!(py, "index"),
+            wrap_persistent_map(py, self.inner.index.clone())?,
+        )?;
+        Ok(d.unbind())
     }
 
     #[getter]
@@ -1314,6 +1470,9 @@ impl PyRustGameState {
 
     #[getter]
     fn data(&self, py: Python<'_>) -> PyResult<PyObject> {
+        if let Some(ref raw) = self.raw_data {
+            return Ok(raw.clone_ref(py));
+        }
         wrap_persistent_map(py, self.inner.data.clone())
     }
 
@@ -1354,6 +1513,14 @@ impl PyRustGameState {
 
     #[pyo3(signature = (who, key))]
     fn value(&self, py: Python<'_>, who: Option<&str>, key: &str) -> PyResult<PyObject> {
+        if who.is_none() {
+            if let Some(ref raw) = self.raw_data {
+                return Ok(raw
+                    .bind(py)
+                    .call_method1(intern!(py, "get"), (key,))?
+                    .unbind());
+            }
+        }
         match self.inner.value(who, key).map_err(state_err_to_py)? {
             Some(v) => value_to_py(py, v),
             None => Ok(py.None()),
@@ -1410,7 +1577,7 @@ impl PyRustGameState {
             .inner
             .with_value(who, fixed_key, val)
             .map_err(state_err_to_py)?;
-        Ok(Self { inner: next })
+        Ok(Self::from_inner(next))
     }
 
     fn with_index(
@@ -1421,17 +1588,16 @@ impl PyRustGameState {
     ) -> PyResult<Self> {
         let fixed_key = extract_str_key(py, key)?;
         let val = py_to_value(py, new)?;
-        Ok(Self {
-            inner: self.inner.with_index(fixed_key, val),
-        })
+        Ok(Self::from_inner(self.inner.with_index(fixed_key, val)))
     }
 
-    fn with_action(&self, who: &str, act: &PyRustAction) -> PyResult<Self> {
+    fn with_action(&self, py: Python<'_>, who: &str, act: &PyRustAction) -> PyResult<Self> {
+        let core_act = act.frozen_core_action(py)?;
         let next = self
             .inner
-            .with_action(who, act.inner.clone())
+            .with_action(who, core_act)
             .map_err(state_err_to_py)?;
-        Ok(Self { inner: next })
+        Ok(Self::from_inner(next))
     }
 
     fn with_data(&self, py: Python<'_>, updates: &Bound<'_, PyAny>) -> PyResult<Self> {
@@ -1442,9 +1608,7 @@ impl PyRustGameState {
             let (k, v): (Bound<'_, PyAny>, Bound<'_, PyAny>) = pair.extract()?;
             pairs.push((extract_str_key(py, &k)?, py_to_value(py, &v)?));
         }
-        Ok(Self {
-            inner: self.inner.with_data(pairs),
-        })
+        Ok(Self::from_inner(self.inner.with_data(pairs)))
     }
 
     #[pyo3(signature = (who, key, updates, delete_sentinel))]
@@ -1462,7 +1626,7 @@ impl PyRustGameState {
             .inner
             .with_map_updates(who, fixed_key, &ops)
             .map_err(state_err_to_py)?;
-        Ok(Self { inner: next })
+        Ok(Self::from_inner(next))
     }
 
     fn with_index_updates(
@@ -1474,16 +1638,12 @@ impl PyRustGameState {
     ) -> PyResult<Self> {
         let fixed_key = extract_str_key(py, key)?;
         let ops = parse_map_updates(py, updates, delete_sentinel)?;
-        Ok(Self {
-            inner: self.inner.with_index_updates(fixed_key, &ops),
-        })
+        Ok(Self::from_inner(self.inner.with_index_updates(fixed_key, &ops)))
     }
 
     fn with_clock(&self, clock: &Bound<'_, PyAny>) -> PyResult<Self> {
         let clock_val = extract_exact_i64(clock, "clock")?;
-        Ok(Self {
-            inner: self.inner.with_clock(clock_val),
-        })
+        Ok(Self::from_inner(self.inner.with_clock(clock_val)))
     }
 
     fn batch(&self) -> PyRustStateBatch {
@@ -1615,7 +1775,7 @@ impl PyRustStateBatch {
             .batch_ref()?
             .action_of(who)
             .map_err(state_err_to_py)?;
-        Ok(PyRustAction { inner: act.clone() })
+        Ok(PyRustAction::from_inner(act.clone()))
     }
 
     #[pyo3(signature = (who, key))]
@@ -1661,9 +1821,10 @@ impl PyRustStateBatch {
             .map_err(state_err_to_py)
     }
 
-    fn set_action(&mut self, who: &str, act: &PyRustAction) -> PyResult<()> {
+    fn set_action(&mut self, py: Python<'_>, who: &str, act: &PyRustAction) -> PyResult<()> {
+        let core_act = act.frozen_core_action(py)?;
         self.batch_mut()?
-            .set_action(who, act.inner.clone())
+            .set_action(who, core_act)
             .map_err(state_err_to_py)
     }
 
@@ -1676,8 +1837,9 @@ impl PyRustStateBatch {
         data: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         let map = extract_optional_persistent_map(py, data)?;
+        let core_act = act.frozen_core_action(py)?;
         self.batch_mut()?
-            .add_character(who, act.inner.clone(), map)
+            .add_character(who, core_act, map)
             .map_err(state_err_to_py)
     }
 
@@ -1696,8 +1858,6 @@ impl PyRustStateBatch {
         self.last_slots = committed.changed_slots;
         self.last_roster = committed.roster_touched;
         self.last_data_only = committed.data_only;
-        Ok(PyRustGameState {
-            inner: committed.state,
-        })
+        Ok(PyRustGameState::from_inner(committed.state))
     }
 }

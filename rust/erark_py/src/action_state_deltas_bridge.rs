@@ -336,7 +336,7 @@ pub(crate) fn action_state_deltas_apply_commit_state(
     let whitelist = build_whitelist(py, char_whitelist, global_whitelist)?;
     let next = apply_commit_to_state(&before.inner, &after.inner, &delta, &whitelist)
         .map_err(delta_err_to_py)?;
-    Ok(PyRustGameState { inner: next })
+    Ok(PyRustGameState::from_inner(next))
 }
 
 #[pyfunction]

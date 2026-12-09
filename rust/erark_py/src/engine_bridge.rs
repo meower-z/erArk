@@ -1217,10 +1217,11 @@ impl KernelBindings {
                 action.downcast::<PyRustAction>(),
                 data.downcast::<PyPersistentMap>(),
             ) {
+                let core_act = act.get().frozen_core_action(py)?;
                 return Ok(Py::new(
                     py,
                     PyRustCharacter::from_arc(Arc::new(CoreCharacter::new(
-                        act.get().inner.clone(),
+                        core_act,
                         data_pm.get().inner.clone(),
                     ))),
                 )?
@@ -2531,21 +2532,21 @@ impl PyKernelEngine {
             before.downcast::<PyRustGameState>(),
             act.downcast::<PyRustAction>(),
         ) {
-            let a = &ra.get().inner;
+            let core_act = ra.get().frozen_core_action(py)?;
+            let meta = ActionMeta::new(
+                core_act.action_id.clone(),
+                core_act.end_time(),
+                core_act.end_settled,
+                core_act.status == CoreActionStatus::InProgress,
+            );
             let next_core = rs
                 .get()
                 .inner
-                .with_action(who_s, a.clone())
+                .with_action(who_s, core_act)
                 .map_err(|_| pyo3::exceptions::PyKeyError::new_err(who_s.to_string()))?;
             let next_py = Py::new(py, PyRustGameState::from_inner(next_core))?
                 .into_bound(py)
                 .into_any();
-            let meta = ActionMeta::new(
-                a.action_id.to_string(),
-                a.end_time(),
-                a.end_settled,
-                a.status == CoreActionStatus::InProgress,
-            );
             (next_py, Some(meta))
         } else {
             let who_py = PyString::new(py, who_s);
@@ -5205,10 +5206,10 @@ fn native_body_start_action<'py>(
         };
         let who_arc = a.who.clone();
         let aid_arc = a.action_id.clone();
-        let final_act = if a.start == clock {
+        let final_act = if a.start == clock && rust_act.get().raw_action_data.is_none() {
             act
         } else {
-            let mut next_inner = a.clone();
+            let mut next_inner = rust_act.get().frozen_core_action(py)?;
             next_inner.start = clock;
             next_inner.status = CoreActionStatus::InProgress;
             next_inner = next_inner.validated().map_err(state_err_to_py)?;

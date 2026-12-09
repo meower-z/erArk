@@ -237,7 +237,8 @@ class RustPersistentMapTest(FastTestCase):
         act0 = mod.RustAction("0", "idle", {"step": 1}, 10, 20)
         self.assertEqual(act0.end_time, 30)
         self.assertEqual(act0.elapsed, 20)
-        self.assertIs(type(act0.action_data), mod.PersistentMap)
+        self.assertIs(type(act0.action_data), dict)
+        self.assertIs(type(act0.frozen_copy().action_data), mod.PersistentMap)
 
         interrupted = mod.RustAction(
             "0",

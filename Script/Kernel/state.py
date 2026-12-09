@@ -441,7 +441,7 @@ class MapBatch:
 def frozen_action(act: Action) -> Action:
     """冻结行动的数据字段并返回行动副本"""
     if _RUST_ACTION is not None and type(act) is _RUST_ACTION:
-        return act
+        return cast(Action, cast(Any, act).frozen_copy())
     item = frozen(act.action_data)
     return act if item is act.action_data else replace(act, action_data=item)
 
@@ -449,7 +449,7 @@ def frozen_action(act: Action) -> Action:
 def frozen_game(game: GameState) -> GameState:
     """将整份 GameState 的角色表、各角色行动与数据、全局数据与派生索引表冻结为持久化表示"""
     if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
-        return game
+        return cast(GameState, cast(Any, game).frozen_copy())
     mut = EMPTY_CHARACTERS.mutate()
     for who, char in game.characters.items():
         act = frozen_action(char.action)

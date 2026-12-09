@@ -55,21 +55,25 @@ fn records_to_py_tuple(py: Python<'_>, records: &[ActionRecord]) -> PyResult<Py<
 
 #[pyfunction]
 pub(crate) fn action_history_on_end_action(
+    py: Python<'_>,
     state: &PyRustGameState,
     action: &PyRustAction,
 ) -> PyResult<PyRustGameState> {
-    let next = on_end_action(&state.inner, &action.inner).map_err(action_history_err_to_py)?;
-    Ok(PyRustGameState { inner: next })
+    let core_act = action.frozen_core_action(py)?;
+    let next = on_end_action(&state.inner, &core_act).map_err(action_history_err_to_py)?;
+    Ok(PyRustGameState::from_inner(next))
 }
 
 #[pyfunction]
 pub(crate) fn action_history_record_state(
+    py: Python<'_>,
     state: &PyRustGameState,
     action: &PyRustAction,
 ) -> PyResult<PyRustGameState> {
+    let core_act = action.frozen_core_action(py)?;
     let next =
-        record_completed_action(&state.inner, &action.inner).map_err(action_history_err_to_py)?;
-    Ok(PyRustGameState { inner: next })
+        record_completed_action(&state.inner, &core_act).map_err(action_history_err_to_py)?;
+    Ok(PyRustGameState::from_inner(next))
 }
 
 #[pyfunction]
