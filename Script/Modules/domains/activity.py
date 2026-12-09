@@ -22,12 +22,14 @@ target_as 在块内临时覆盖角色的交互对象，不论是否给出 game�
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
+import functools
 from functools import cache as memoised
+import os
 from types import MappingProxyType
 from typing import Any, cast
 
 from Script.Config import game_config
-from Script.Core import game_type
+from Script.Core import constant, game_type
 from Script.Kernel import core
 from Script.Modules.domains.activity_record import (
     EVENT_DEFAULT,
@@ -36,7 +38,11 @@ from Script.Modules.domains.activity_record import (
     record,
 )
 from Script.Modules.gameplay_resolution import readonly
-from plugins import working_buffer as working
+from plugins import (
+    character_location,
+    walking_movement,
+    working_buffer as working,
+)
 
 STATE = "activity.state"
 LAST = "activity.last_behaviors"
@@ -70,8 +76,85 @@ working.register(MUST_SETTLE, ())
 working.register(MUST_SHOW, ())
 working.register(EVENT, {})
 working.register(POSITION, ("0", "0"))
+working.register(character_location.LOCATION_KEY, None)
 working.register(TARGET, 0)
 working.register(DEAD, False)
+
+
+_LOC_KEY = character_location.LOCATION_KEY
+_DEST_KEY = walking_movement.DESTINATION_KEY
+_WALK_ACTION_ID = walking_movement.WALK_ACTION_ID
+_EMPTY_BEHAVIOR: Mapping[str, core.JSON] = cast(
+    Mapping[str, core.JSON], working._defaults[BEHAVIOR]
+)
+_DEFAULT_POSITION: tuple[str, ...] = ("0", "0")
+
+
+@functools.lru_cache(maxsize=1024)
+def _split_loc(loc: str) -> tuple[str, ...]:
+    """将单个地点路径字符串按本地路径分隔符拆分为不可变坐标元组并缓存。"""
+    return tuple(loc.split(os.sep))
+
+
+def _project_walk_behavior(
+    stored: Mapping[str, core.JSON],
+    act: core.Action,
+    dest: str | None,
+) -> Behavior:
+    overlaid = dict(stored)
+    overlaid["behavior_id"] = constant.Behavior.MOVE
+    overlaid["start_time"] = act.start
+    overlaid["duration"] = act.duration
+    act_data = act.action_data
+    to_raw = act_data.get("to") if isinstance(act_data, Mapping) else None
+    if isinstance(to_raw, str) and to_raw:
+        overlaid["move_target"] = _split_loc(to_raw)
+    else:
+        overlaid.pop("move_target", None)
+    if dest is not None:
+        overlaid["move_final_target"] = _split_loc(dest)
+    else:
+        overlaid.pop("move_final_target", None)
+    return Behavior(overlaid)
+
+
+def _effective_destination(
+    who: str, resolved: core.GameState, check_buffer: bool
+) -> str | None:
+    """读取角色当前有效步行最终目的地，缓冲区内存在尚未提交的 destination 变更时优先采用。"""
+    if check_buffer:
+        staged = working.peek_emitted_change(
+            who, walking_movement.DESTINATION_KEY
+        )
+        if staged is not None:
+            if (
+                staged.op == "set"
+                and isinstance(staged.operand, str)
+                and staged.operand
+            ):
+                return staged.operand
+            return None
+    return walking_movement.destination_of(resolved, who)
+
+
+def _clear_walk_destination_if_needed(cid: int) -> None:
+    """当 walking_movement 插件已载入且非选择缓冲期、角色存在未清步行目的地时，排入清空 destination 规则变更。"""
+    if working.picking():
+        return
+    if walking_movement.__name__ not in core.loaded_plugins():
+        return
+    who = str(cid)
+    staged = working.peek_emitted_change(who, walking_movement.DESTINATION_KEY)
+    if staged is not None:
+        if staged.op == "clear":
+            return
+        working.emit(walking_movement.clear_destination(who, reason="cleared"))
+        return
+    if (
+        walking_movement.destination_of(working._reading().game(), who)
+        is not None
+    ):
+        working.emit(walking_movement.clear_destination(who, reason="cleared"))
 
 
 def _get(cid: int, key: str, game: core.GameState | None) -> Any:
@@ -87,7 +170,32 @@ def state(cid: int, game: core.GameState | None = None) -> int | str:
     Return arguments:
     int | str -- 状态
     """
-    return cast(int | str, _get(cid, STATE, game))
+    who = str(cid)
+    if game is None:
+        buf = working._stack[-1] if working._stack else working._step
+        pending = buf.pending
+        if pending:
+            hit = pending.get((who, STATE))
+            if hit is not None:
+                val = hit.value
+                return cast(int | str, 0 if val is None else val)
+        resolved = core.read_state() if buf.base is None else buf.base
+    else:
+        resolved = game
+    char = resolved.characters.get(who)
+    if char is not None:
+        act = char.action
+        if act.action_id == _WALK_ACTION_ID:
+            if (
+                act.status is core.ActionStatus.IN_PROGRESS
+                and act.end_time > resolved.clock
+            ):
+                return constant.CharacterStatus.STATUS_MOVE
+            return constant.CharacterStatus.STATUS_ARDER
+        val = char.data.get(STATE)
+        return cast(int | str, 0 if val is None else val)
+    val = working._we.stored_offstage(resolved, working.OFFSTAGE, who, STATE)
+    return cast(int | str, 0 if val is None else val)
 
 
 def set_state(cid: int, value: int | str) -> None:
@@ -114,7 +222,62 @@ def behavior(cid: int, game: core.GameState | None = None) -> Behavior:
     Return arguments:
     Behavior -- 只读的行为，属性同 game_type.Behavior
     """
-    return Behavior(_get(cid, BEHAVIOR, game))
+    who = str(cid)
+    if game is None:
+        buf = working._stack[-1] if working._stack else working._step
+        pending = buf.pending
+        if pending:
+            hit = pending.get((who, BEHAVIOR))
+            if hit is not None:
+                val = hit.value
+                return Behavior(
+                    _EMPTY_BEHAVIOR
+                    if val is None
+                    else cast(Mapping[str, core.JSON], val)
+                )
+        resolved = core.read_state() if buf.base is None else buf.base
+        char = resolved.characters.get(who)
+        if char is None:
+            val = working._we.stored_offstage(
+                resolved, working.OFFSTAGE, who, BEHAVIOR
+            )
+            return Behavior(
+                _EMPTY_BEHAVIOR
+                if val is None
+                else cast(Mapping[str, core.JSON], val)
+            )
+        stored_raw = char.data.get(BEHAVIOR)
+        stored = (
+            _EMPTY_BEHAVIOR
+            if stored_raw is None
+            else cast(Mapping[str, core.JSON], stored_raw)
+        )
+        act = char.action
+        if act.action_id == _WALK_ACTION_ID:
+            return _project_walk_behavior(
+                stored, act, _effective_destination(who, resolved, True)
+            )
+        return Behavior(stored)
+    char = game.characters.get(who)
+    if char is None:
+        val = working._we.stored_offstage(game, working.OFFSTAGE, who, BEHAVIOR)
+        return Behavior(
+            _EMPTY_BEHAVIOR
+            if val is None
+            else cast(Mapping[str, core.JSON], val)
+        )
+    stored_raw = char.data.get(BEHAVIOR)
+    stored = (
+        _EMPTY_BEHAVIOR
+        if stored_raw is None
+        else cast(Mapping[str, core.JSON], stored_raw)
+    )
+    act = char.action
+    if act.action_id == _WALK_ACTION_ID:
+        return _project_walk_behavior(
+            stored, act, walking_movement.destination_of(game, who)
+        )
+    return Behavior(stored)
 
 
 def update_behavior(cid: int, **fields: object) -> None:
@@ -127,6 +290,8 @@ def update_behavior(cid: int, **fields: object) -> None:
     """
     old = _get(cid, BEHAVIOR, None)
     working.put(str(cid), BEHAVIOR, record(old, fields, Behavior))
+    if "move_final_target" in fields and not fields["move_final_target"]:
+        _clear_walk_destination_if_needed(cid)
 
 
 def set_behavior(cid: int, **fields: object) -> None:
@@ -138,6 +303,8 @@ def set_behavior(cid: int, **fields: object) -> None:
     fields -- 字段名到新值，名字与类型同 game_type.Behavior
     """
     working.put(str(cid), BEHAVIOR, record({}, fields, Behavior))
+    if not fields.get("move_final_target"):
+        _clear_walk_destination_if_needed(cid)
 
 
 @memoised
@@ -269,7 +436,51 @@ def position_tuple(
     Return arguments:
     tuple[str, ...] -- 坐标元组
     """
-    return cast(tuple[str, ...], _get(cid, POSITION, game))
+    who = str(cid)
+    if game is None:
+        buf = working._stack[-1] if working._stack else working._step
+        pending = buf.pending
+        if pending:
+            hit_loc = pending.get((who, _LOC_KEY))
+            if hit_loc is not None:
+                raw_loc = hit_loc.value
+                if type(raw_loc) is str and raw_loc:
+                    return _split_loc(raw_loc)
+            hit_pos = pending.get((who, POSITION))
+            if hit_pos is not None:
+                val = hit_pos.value
+                return (
+                    _DEFAULT_POSITION
+                    if val is None
+                    else cast(tuple[str, ...], val)
+                )
+        resolved = core.read_state() if buf.base is None else buf.base
+        char = resolved.characters.get(who)
+        if char is not None:
+            loc = char.data.get(_LOC_KEY)
+            if type(loc) is str and loc:
+                return _split_loc(loc)
+            pos = char.data.get(POSITION)
+            return (
+                _DEFAULT_POSITION if pos is None else cast(tuple[str, ...], pos)
+            )
+        raw_loc = working._we.stored_offstage(
+            resolved, working.OFFSTAGE, who, _LOC_KEY
+        )
+        if type(raw_loc) is str and raw_loc:
+            return _split_loc(raw_loc)
+        pos = working._we.stored_offstage(
+            resolved, working.OFFSTAGE, who, POSITION
+        )
+        return _DEFAULT_POSITION if pos is None else cast(tuple[str, ...], pos)
+    loc = character_location.location_of(game, who)
+    if loc is None and who not in game.characters:
+        raw_loc = working.get(who, _LOC_KEY, game)
+        if type(raw_loc) is str and raw_loc:
+            loc = raw_loc
+    if loc is not None:
+        return _split_loc(loc)
+    return cast(tuple[str, ...], working.get(who, POSITION, game))
 
 
 def position(cid: int, game: core.GameState | None = None) -> list[str]:
@@ -285,8 +496,13 @@ def position(cid: int, game: core.GameState | None = None) -> list[str]:
 
 
 def set_position(cid: int, value: Iterable[str]) -> None:
-    """把角色所在场景的坐标换成 value，写进当前缓冲区"""
-    working.put(str(cid), POSITION, tuple(value))
+    """把角色所在场景的坐标换成 value，同时同步写入 character_location.location 与 activity.position"""
+    pos_tuple = tuple(value)
+    who = str(cid)
+    loc_str = os.sep.join(pos_tuple)
+    if loc_str:
+        working.put(who, character_location.LOCATION_KEY, loc_str)
+    working.put(who, POSITION, pos_tuple)
 
 
 _target_as: dict[int, int] = {}

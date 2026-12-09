@@ -23,7 +23,7 @@ from Script.Modules.domains import (
     status,
     work,
 )
-from plugins import working_buffer as working
+from plugins import character_location, working_buffer as working
 from . import context_helpers
 from .check_registry import CharacterUniverse, CheckFailure
 from .context_helpers import CharViewsMixin
@@ -287,6 +287,22 @@ class CheckContext(CharViewsMixin):
 
     @property
     def scene_by_room(self) -> Mapping[str, Mapping[str, int]]:
+        player = self.game.characters.get("0")
+        raw_loc = (
+            self.game.index.get(character_location.INDEX_KEY)
+            if player is not None
+            and isinstance(
+                player.data.get(character_location.LOCATION_KEY), str
+            )
+            and bool(player.data.get(character_location.LOCATION_KEY))
+            else None
+        )
+        if isinstance(raw_loc, Mapping):
+            return self._cache.get_or_build(
+                "scene_by_room_loc",
+                raw_loc,
+                lambda: context_helpers.build_scene_by_room_from_loc(raw_loc),
+            )
         raw = self.game.index.get(scene_state.BY_ROOM)
         if isinstance(raw, Mapping):
             return cast(Mapping[str, Mapping[str, int]], raw)

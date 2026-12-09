@@ -86,6 +86,66 @@ def init_map_data(edges: bool = True) -> None:
             with open(path, "wb") as built_file:
                 pickle.dump(built_data, built_file)
                 pickle.dump(cache_marker, built_file)
+    if edges:
+        _register_walking_map_graph()
+
+
+def _resolve_scene_path(map_path: list[str], rel_id: str) -> str | None:
+    """将地图相对节点编号解析为 constant.scene_data 中的合法场景路径，不存在时返回 None。"""
+    cand = [*map_path, rel_id]
+    for _ in range(8):
+        path_str = os.sep.join(cand)
+        if path_str in constant.scene_data:
+            return path_str
+        cand.append("0")
+    return None
+
+
+def _register_walking_map_graph() -> None:
+    """将非泰拉的静态地图邻接关系展平为有向带权图，并注册到 plugins.walking_movement。"""
+    from plugins import walking_movement
+
+    if not constant.map_data or not constant.scene_data:
+        walking_movement.clear_map_graph()
+        return
+
+    terra_local = get_text._("泰拉")
+    adjacency: dict[str, dict[str, int]] = {}
+    for map_path_str, mdata in constant.map_data.items():
+        if "泰拉" in map_path_str or (
+            terra_local and terra_local in map_path_str
+        ):
+            continue
+        map_path = map_path_str.split(os.sep) if map_path_str else []
+        path_edge = getattr(mdata, "path_edge", None)
+        if not path_edge:
+            continue
+        for u_rel, edges in path_edge.items():
+            u_abs = _resolve_scene_path(map_path, str(u_rel))
+            if u_abs is None:
+                continue
+            u_edges = adjacency.setdefault(u_abs, {})
+            for v_rel, weight in edges.items():
+                v_abs = _resolve_scene_path(map_path, str(v_rel))
+                if v_abs is None:
+                    continue
+                adjacency.setdefault(v_abs, {})
+                if u_abs == v_abs:
+                    continue
+                w = int(weight)
+                if w <= 0:
+                    continue
+                prev = u_edges.get(v_abs)
+                if prev is not None and prev != w:
+                    raise ValueError(
+                        f"conflicting map edge weight for {u_abs!r} -> {v_abs!r}: {prev} vs {w}"
+                    )
+                u_edges[v_abs] = w
+
+    if adjacency:
+        walking_movement.set_map_graph(adjacency)
+    else:
+        walking_movement.clear_map_graph()
 
 
 def load_dir_now(data_path: str, map_root: str | None = None) -> None:

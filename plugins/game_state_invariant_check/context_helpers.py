@@ -35,6 +35,7 @@ from Script.Modules.domains import (
     work,
 )
 from Script.Modules.domains.activity_record import Behavior
+from plugins import character_location, walking_movement
 from .context_views import (
     decode_behavior,
     decode_cloth_view,
@@ -55,6 +56,27 @@ def dorm_room_no(scene_path: str) -> int:
         return 0
     tail = scene_path.split(os.sep)[-1]
     return int(tail) if tail.isdecimal() else 0
+
+
+def build_scene_by_room_from_loc(
+    by_loc: Mapping[str, Any],
+) -> dict[str, dict[str, int]]:
+    """将 character_location.by_location 的元组桶转换为 {场景路径: {角色键: cid}} 映射。"""
+    out: dict[str, dict[str, int]] = {}
+    for path, bucket in by_loc.items():
+        if not isinstance(bucket, tuple):
+            continue
+        room_map: dict[str, int] = {}
+        for who in bucket:
+            if not isinstance(who, str):
+                continue
+            if who == "0":
+                room_map["0"] = 0
+            elif who and who[0] != "0" and who.isascii() and who.isdigit():
+                room_map[who] = int(who)
+        if room_map:
+            out[path] = room_map
+    return out
 
 
 def build_scene_membership(
@@ -252,6 +274,9 @@ class CharViewsMixin:
         return raw[name] if name in raw else flags.DEFAULTS[name]
 
     def position_tuple(self: Any, cid: int) -> tuple[str, ...]:
+        loc = self.char_stored(cid, character_location.LOCATION_KEY)
+        if isinstance(loc, str) and loc:
+            return activity._split_loc(loc)
         return cast(tuple[str, ...], self.char_raw(cid, activity.POSITION))
 
     def position(self: Any, cid: int) -> list[str]:
@@ -261,10 +286,43 @@ class CharViewsMixin:
         return cast(int, self.char_raw(cid, activity.TARGET))
 
     def behavior_raw(self: Any, cid: int) -> Mapping[str, Any]:
-        return self._char_mapping(cid, activity.BEHAVIOR)
+        stored = self._char_mapping(cid, activity.BEHAVIOR)
+        who = str(cid)
+        ch = self.game.characters.get(who)
+        if (
+            ch is not None
+            and ch.action.action_id == walking_movement.WALK_ACTION_ID
+        ):
+            act = ch.action
+            overlaid = dict(stored)
+            overlaid["behavior_id"] = constant.Behavior.MOVE
+            overlaid["start_time"] = act.start
+            overlaid["duration"] = act.duration
+            act_data = act.action_data
+            to_raw = (
+                act_data.get("to") if isinstance(act_data, Mapping) else None
+            )
+            if isinstance(to_raw, str) and to_raw:
+                overlaid["move_target"] = activity._split_loc(to_raw)
+            else:
+                overlaid.pop("move_target", None)
+            dest = walking_movement.destination_of(self.game, who)
+            if dest is not None:
+                overlaid["move_final_target"] = activity._split_loc(dest)
+            else:
+                overlaid.pop("move_final_target", None)
+            return overlaid
+        return stored
 
     def behavior(self: Any, cid: int) -> Behavior:
-        raw = self.behavior_raw(cid)
+        who = str(cid)
+        ch = self.game.characters.get(who)
+        if (
+            ch is not None
+            and ch.action.action_id == walking_movement.WALK_ACTION_ID
+        ):
+            return decode_behavior(self.behavior_raw(cid))
+        raw = self._char_mapping(cid, activity.BEHAVIOR)
         return self._cache.get_or_build(
             "behavior", raw, lambda: decode_behavior(raw)
         )
@@ -288,6 +346,18 @@ class CharViewsMixin:
         return bool(self.char_raw(cid, activity.DEAD))
 
     def state(self: Any, cid: int) -> int | str:
+        ch = self.game.characters.get(str(cid))
+        if (
+            ch is not None
+            and ch.action.action_id == walking_movement.WALK_ACTION_ID
+        ):
+            act = ch.action
+            if (
+                act.status is core.ActionStatus.IN_PROGRESS
+                and act.end_time > self.clock
+            ):
+                return constant.CharacterStatus.STATUS_MOVE
+            return constant.CharacterStatus.STATUS_ARDER
         return cast(int | str, self.char_raw(cid, activity.STATE))
 
     def action_info_raw(self: Any, cid: int) -> Mapping[str, Any]:

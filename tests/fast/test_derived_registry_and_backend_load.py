@@ -209,12 +209,14 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
     def test_reset_rebuilds_derived_after_reconcile_and_before_settle_target(
         self,
     ) -> None:
-        """rebuild_derived 紧接 reconcile_roster_data 之后、settle_player_target 之前执行"""
+        """sync_character_location 与 rebuild_derived 依次在 reconcile_roster_data 之后、settle_player_target 之前执行"""
         names = [step.name for step in reset.STEPS]
         rec_idx = names.index("reconcile_roster_data")
+        sync_idx = names.index("sync_character_location")
         reb_idx = names.index("rebuild_derived")
         settle_idx = names.index("settle_player_target")
-        self.assertEqual(reb_idx, rec_idx + 1)
+        self.assertEqual(sync_idx, rec_idx + 1)
+        self.assertEqual(reb_idx, sync_idx + 1)
         self.assertEqual(settle_idx, reb_idx + 1)
         self.assertEqual(
             reset.STEPS[reb_idx].causes,

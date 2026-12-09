@@ -39,8 +39,8 @@ CHILD = 102
 START = datetime.datetime(2026, 5, 4, 10, 0)
 """ 开始的游戏时间 """
 
-log: list[tuple[str, str, int]] = []
-""" (事件, 角色键, 时钟) """
+log: list[tuple[str, str, int, bool]] = []
+""" (事件, 角色键, 时钟, 是否有结束函数) """
 script: dict[str, list[intent.Intent]] = {}
 """ 角色键到它接下来的意图 """
 
@@ -58,7 +58,7 @@ def scripted(who: str) -> tuple[str] | core.Intercept[core.Action]:
     Return arguments:
     Intercept -- 脚本里的行动；别的角色原样交给内层
     """
-    log.append(("pick", who, core.state().clock))
+    log.append(("pick", who, core.state().clock, True))
     queue = script.get(who)
     if queue is None:
         return (who,)
@@ -76,7 +76,7 @@ def starting(act: core.Action) -> tuple[core.Action]:
     Return arguments:
     tuple -- 原样交给内层
     """
-    log.append(("start", act.who, core.state().clock))
+    log.append(("start", act.who, core.state().clock, core.has_end(act)))
     return (act,)
 
 
@@ -89,7 +89,7 @@ def ending(act: core.Action) -> tuple[core.Action]:
     Return arguments:
     tuple -- 原样交给内层
     """
-    log.append(("over", act.who, core.state().clock))
+    log.append(("over", act.who, core.state().clock, True))
     return (act,)
 
 
@@ -155,25 +155,53 @@ class ActionLifecycleTest(FastTestCase):
             pass
 
     def test_over_pick_start_in_order(self) -> None:
-        """每个角色：选、开始，此后每一轮收尾、选、开始；收尾与选在同一时钟"""
+        """每个角色：选、开始，此后带结束函数的行动每轮收尾、选、开始，无结束函数的行动（如原生步行）每轮选、开始，同轮同一时钟"""
         self.run_script()
         for who in ("0", str(AMIYA), str(KALTSIT)):
-            mine = [(name, clock) for name, w, clock in log if w == who]
-            if who == "0":
-                self.assertEqual([n for n, _ in mine[:2]], ["pick", "start"])
-                mine = mine[2:]
-            names = [name for name, _ in mine]
-            whole = len(names) // 3 * 3
-            self.assertGreater(whole, 0, who)
-            self.assertEqual(
-                names[:whole], ["over", "pick", "start"] * (whole // 3), who
-            )
-            for i in range(0, whole, 3):
-                self.assertEqual(mine[i][1], mine[i + 1][1], f"{who} 收尾与选")
-                self.assertEqual(
-                    mine[i + 1][1], mine[i + 2][1], f"{who} 选与开始"
-                )
-        player = [clock for name, w, clock in log if (name, w) == ("pick", "0")]
+            mine = [
+                (name, clock, has_end)
+                for name, w, clock, has_end in log
+                if w == who
+            ]
+            self.assertTrue(mine, who)
+            idx = 0
+            expect_over = who != "0"
+            completed = 0
+            while idx < len(mine):
+                if expect_over:
+                    if idx + 3 > len(mine):
+                        break
+                    self.assertEqual(
+                        [e[0] for e in mine[idx : idx + 3]],
+                        ["over", "pick", "start"],
+                        who,
+                    )
+                    self.assertEqual(
+                        mine[idx][1], mine[idx + 1][1], f"{who} 收尾与选"
+                    )
+                    self.assertEqual(
+                        mine[idx + 1][1], mine[idx + 2][1], f"{who} 选与开始"
+                    )
+                    expect_over = mine[idx + 2][2]
+                    idx += 3
+                else:
+                    if idx + 2 > len(mine):
+                        break
+                    self.assertEqual(
+                        [e[0] for e in mine[idx : idx + 2]],
+                        ["pick", "start"],
+                        who,
+                    )
+                    self.assertEqual(
+                        mine[idx][1], mine[idx + 1][1], f"{who} 选与开始"
+                    )
+                    expect_over = mine[idx + 1][2]
+                    idx += 2
+                completed += 1
+            self.assertGreater(completed, 0, who)
+        player = [
+            clock for name, w, clock, _ in log if (name, w) == ("pick", "0")
+        ]
         self.assertEqual(len(player), 4, "玩家选了 4 次，第 4 次脚本走完")
         start = game_time.minutes(START)
         self.assertEqual(
@@ -198,7 +226,7 @@ class ActionLifecycleTest(FastTestCase):
             (constant.Behavior.SHARE_BLANKLY, 1, AMIYA),
             "缓存里的（行为，时长，交互对象）",
         )
-        amiya = [(n, c) for n, w, c in log if w == str(AMIYA)]
+        amiya = [(n, c) for n, w, c, _ in log if w == str(AMIYA)]
         self.assertEqual(amiya[3][1] - amiya[2][1], 1, "发呆 1 分钟后收尾")
 
     def test_no_drift(self) -> None:

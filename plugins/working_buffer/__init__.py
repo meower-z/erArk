@@ -123,6 +123,7 @@ class _Buffer:
     forgotten: list[str] = field(default_factory=list)
     roster_ops: dict[str, bool] = field(default_factory=dict)
     interrupts: dict[str, None] = field(default_factory=dict)
+    extra_effects: list[core.Effect] = field(default_factory=list)
     acting: str | None = None
     revisions: dict[str, int] = field(default_factory=dict)
     _snap: _ws.SnapshotCache = field(default_factory=_ws.SnapshotCache)
@@ -246,7 +247,7 @@ class _Buffer:
         return None if _read_identity is None else _read_identity(self.read)
 
     def effects(self, given: core.Effects = ()) -> core.Effects:
-        return _we.build_effects(
+        out = _we.build_effects(
             self.game(),
             OFFSTAGE,
             given,
@@ -259,6 +260,9 @@ class _Buffer:
             None if _read_identity is None else self._identity_for_buffer,
             None if _eligibility_guard is None else self._check_eligible,
         )
+        if self.extra_effects:
+            return (*out, *self.extra_effects)
+        return out
 
 
 _stack: list[_Buffer] = []
@@ -376,6 +380,50 @@ def pending_values(key: str) -> Mapping[str | None, core.JSON]:
     """只读返回当前读取缓冲区内指定键的待提交写入快照（角色键或 None -> 新值）"""
     buffer = _reading()
     return _we.pending_values_view(buffer.revisions, buffer.pending, key)
+
+
+def has_pending(who: str | None, key: str) -> bool:
+    """O(1) 判断当前读取缓冲区内 (who, key) 是否已有待提交写入"""
+    pending = (_stack[-1] if _stack else _step).pending
+    if not pending:
+        return False
+    hit = pending.get((who, key))
+    return hit is not None and hit.written
+
+
+def emit(effect: core.Effect) -> None:
+    """在当前活跃缓冲区暂存一条由内核直接执行的原始效果（如规则拥有的 Change）"""
+    _active().extra_effects.append(effect)
+
+
+def peek_emitted_change(who: str | None, key: str) -> core.Change | None:
+    """O(1) 快捷查询当前读取缓冲区内针对 (who, key) 最近暂存的 Change 效果，无则返回 None"""
+    extra = (_stack[-1] if _stack else _step).extra_effects
+    if not extra:
+        return None
+    for eff in reversed(extra):
+        if isinstance(eff, core.Change) and eff.who == who and eff.key == key:
+            return eff
+    return None
+
+
+def take_emitted(key: str) -> core.Effects:
+    """取出并移除当前活跃缓冲区内针对指定键暂存的原始效果，同角色仅保留最新一条"""
+    buf = _active()
+    extra = buf.extra_effects
+    if not extra:
+        return ()
+    latest: dict[str | None, core.Effect] = {}
+    kept: list[core.Effect] = []
+    for eff in extra:
+        if isinstance(eff, core.Change | core.StateChange) and eff.key == key:
+            latest[eff.who] = eff
+        else:
+            kept.append(eff)
+    if not latest:
+        return ()
+    buf.extra_effects = kept
+    return tuple(latest.values())
 
 
 def pending_roster() -> Mapping[str, bool]:

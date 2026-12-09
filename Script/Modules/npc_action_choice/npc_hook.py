@@ -7,7 +7,7 @@ StartAction 输入钩子（在开始门之外）在对应私有目标开始时�
 
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import actions
-from plugins import working_buffer as working
+from plugins import walking_movement, working_buffer as working
 from Script.Modules.npc_action_choice import choose, goals
 
 
@@ -34,7 +34,10 @@ def consume_goal(act: core.Action) -> tuple[core.Action]:
     Return arguments:
     tuple[core.Action] -- 原样交给内层的行动
     """
-    if act.who == actions.PLAYER:
+    if (
+        act.who == actions.PLAYER
+        or act.action_id == walking_movement.WALK_ACTION_ID
+    ):
         return (act,)
     who = int(act.who)
     expected = goals.action_for(who)

@@ -155,7 +155,8 @@ def _decode_action(who: str, raw: object, tagged: bool) -> core.Action:
 
 def encode(game: core.GameState) -> dict[str, Any]:
     """
-    把 GameState 编码为存档用的 JSON 对象（不含 head，运行态派生索引 game.index 天然不落盘）
+    把 GameState 编码为存档用的 JSON 对象（不含 head，运行态派生索引 game.index 天然不落盘）；
+    若活跃角色的 character_location.location 与 activity.position 分歧，仅在落盘编码时镜像回 activity.position 保持旧版兼容
     Keyword arguments:
     game -- 状态
     Return arguments:
@@ -165,9 +166,15 @@ def encode(game: core.GameState) -> dict[str, Any]:
     for raw_who in sorted(game.characters):
         who = kernel_values.str_key(raw_who)
         character = game.characters[who]
+        char_data = kernel_values.encode_data(character.data)
+        raw_loc = character.data.get("character_location.location")
+        if isinstance(raw_loc, str) and raw_loc:
+            pos_list = raw_loc.split(os.sep)
+            if char_data.get("activity.position") != pos_list:
+                char_data["activity.position"] = pos_list
         characters[who] = {
             "action": _encode_action(character.action),
-            "data": kernel_values.encode_data(character.data),
+            "data": char_data,
         }
     data = kernel_values.encode_data(game.data)
     return {

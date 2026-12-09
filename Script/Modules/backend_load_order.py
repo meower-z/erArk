@@ -43,9 +43,9 @@ from Script.Modules.gameplay_resolution import (
     starts,
     time_hooks,
 )
-from Script.Modules.npc_action_choice import choose, npc_hook
+from Script.Modules.npc_action_choice import choose, npc_hook, walking_bridge
 from Script.Modules.save_load import autosave, reset, settings
-from plugins import working_buffer
+from plugins import character_location, walking_movement, working_buffer
 
 INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     medical,
@@ -104,6 +104,8 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     chara_profile,
     activity,
     identity,
+    character_location,
+    walking_movement,
     scene_state,
     actions,
     starts,
@@ -115,6 +117,7 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     events,
     choose,
     npc_hook,
+    walking_bridge,
     npc_reactions,
     edits,
 )

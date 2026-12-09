@@ -46,6 +46,73 @@ class RoomOccupants(Collection[int]):
 EMPTY_OCCUPANTS: Collection[int] = RoomOccupants(EMPTY_ROOM_SET)
 """ 空房间的零拷贝只读成员集合视图 """
 
+
+class LocationOccupants(Collection[int]):
+    """基于 character_location.by_location 单房间角色键元组的只读整型成员集合视图"""
+
+    __slots__ = ("_sorted", "_set")
+
+    def __init__(
+        self, ordered: tuple[int, ...], members: frozenset[int]
+    ) -> None:
+        self._sorted = ordered
+        self._set = members
+
+    def __contains__(self, value: object) -> bool:
+        return type(value) is int and value in self._set
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self._sorted)
+
+    def __len__(self) -> int:
+        return len(self._sorted)
+
+    def __bool__(self) -> bool:
+        return bool(self._sorted)
+
+    def __repr__(self) -> str:
+        return f"LocationOccupants({list(self._sorted)!r})"
+
+
+def _parse_cid(who: str) -> int | None:
+    if who == "0":
+        return 0
+    if who and who[0] != "0" and who.isascii() and who.isdigit():
+        return int(who)
+    return None
+
+
+_LOC_BUCKET_CACHE_LIMIT = 512
+_LOC_BUCKET_CACHE: dict[
+    int, tuple[tuple[str, ...], tuple[int, ...], Collection[int]]
+] = {}
+""" character_location.by_location 不可变字符串元组至 (升序整型元组, LocationOccupants视图) 的有界缓存 """
+
+
+def decode_location_bucket(
+    bucket: tuple[str, ...],
+) -> tuple[tuple[int, ...], Collection[int]]:
+    """将 character_location.by_location 的角色键元组解码为缓存的升序整型元组与 O(1) 集合视图"""
+    if not bucket:
+        return ((), EMPTY_OCCUPANTS)
+    ident = id(bucket)
+    hit = _LOC_BUCKET_CACHE.get(ident)
+    if hit is not None and hit[0] is bucket:
+        return (hit[1], hit[2])
+    ordered = tuple(
+        sorted(cid for who in bucket if (cid := _parse_cid(who)) is not None)
+    )
+    view: Collection[int] = (
+        EMPTY_OCCUPANTS
+        if not ordered
+        else LocationOccupants(ordered, frozenset(ordered))
+    )
+    if len(_LOC_BUCKET_CACHE) >= _LOC_BUCKET_CACHE_LIMIT:
+        _LOC_BUCKET_CACHE.pop(next(iter(_LOC_BUCKET_CACHE)))
+    _LOC_BUCKET_CACHE[ident] = (bucket, ordered, view)
+    return (ordered, view)
+
+
 _SORTED_ROOM_CACHE_LIMIT = 256
 _SORTED_ROOM_CACHE: dict[int, tuple[Mapping[Any, Any], tuple[int, ...]]] = {}
 """ 不可变单房间持久化映射至升序角色 id 元组的有界惰性缓存，按底层映射标识索引并保活底表防地址复用 """

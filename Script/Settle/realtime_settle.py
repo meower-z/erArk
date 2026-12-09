@@ -31,6 +31,7 @@ from Script.Modules.domains import h_state, modes, needs, player_ability
 from Script.Modules.domains import playthrough, pregnancy, prison, identity
 from Script.Modules.domains import scene_state, wardrobe
 from Script.Protocol.narrative_payloads import StoryPayload, Text
+from plugins import character_location
 
 if TYPE_CHECKING:
     from Script.Kernel import core
@@ -438,8 +439,14 @@ def may_need_conscious_continuous(
                         return True
     if by_room is None:
         return True
-    pos = ch_data.get(activity.POSITION)
-    room_key = os.sep.join(pos) if pos is not None else os.sep.join(("0", "0"))
+    loc = ch_data.get(character_location.LOCATION_KEY)
+    if isinstance(loc, str) and loc:
+        room_key = loc
+    else:
+        pos = ch_data.get(activity.POSITION)
+        room_key = (
+            os.sep.join(pos) if pos is not None else os.sep.join(("0", "0"))
+        )
     occ = by_room.get(room_key)
     if occ is not None and len(occ) > 2:
         ch_cloth = ch_data.get(wardrobe.KEY)

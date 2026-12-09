@@ -13,6 +13,7 @@ panel 步骤须由界面经 frontend 登记，否则在任何步骤运行前报 
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+import os
 
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import derived_registry
@@ -140,6 +141,47 @@ def _reconcile_roster_data(
     return working.reconcile(new)
 
 
+def _sync_character_location(
+    new: core.GameState, why: Mapping[str, core.JSON]
+) -> core.GameState:
+    """为所有活跃角色补齐缺失的 character_location.location，并规范化 location 与 destination 的跨平台路径分隔符"""
+    from Script.Modules.domains import activity
+    from plugins import character_location, walking_movement
+
+    foreign = "\\" if os.sep == "/" else "/"
+    batch: core.StateBatch | None = None
+    for who, char in new.characters.items():
+        raw_loc = char.data.get(character_location.LOCATION_KEY)
+        if isinstance(raw_loc, str) and raw_loc:
+            if foreign in raw_loc:
+                if batch is None:
+                    batch = core.StateBatch(new)
+                batch.set_value(
+                    who,
+                    character_location.LOCATION_KEY,
+                    raw_loc.replace(foreign, os.sep),
+                )
+        elif who == "0" or (
+            who and who[0] != "0" and who.isascii() and who.isdigit()
+        ):
+            pos = activity.position_tuple(int(who), new)
+            loc_str = os.sep.join(pos)
+            if loc_str:
+                if batch is None:
+                    batch = core.StateBatch(new)
+                batch.set_value(who, character_location.LOCATION_KEY, loc_str)
+        raw_dest = char.data.get(walking_movement.DESTINATION_KEY)
+        if isinstance(raw_dest, str) and raw_dest and foreign in raw_dest:
+            if batch is None:
+                batch = core.StateBatch(new)
+            batch.set_value(
+                who,
+                walking_movement.DESTINATION_KEY,
+                raw_dest.replace(foreign, os.sep),
+            )
+    return new if batch is None else batch.finish()
+
+
 def _rebuild_derived(
     new: core.GameState, why: Mapping[str, core.JSON]
 ) -> core.GameState:
@@ -172,6 +214,11 @@ STEPS: tuple[ResetStep, ...] = (
         "reconcile_roster_data",
         frozenset({"load", "new_round", "new_game"}),
         _reconcile_roster_data,
+    ),
+    ResetStep(
+        "sync_character_location",
+        frozenset({"load", "new_round", "new_game"}),
+        _sync_character_location,
     ),
     ResetStep(
         "rebuild_derived",

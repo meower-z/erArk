@@ -43,6 +43,7 @@ from Script.Modules.domains import (
     warehouse,
 )
 from Script.Modules.domains import chara_key, chara_profile, identity, relations
+from plugins import character_location
 from Script.Design import attr_calculation
 from Script.Modules.gameplay_resolution import actions
 from Script.Modules.save_load import index, kernel_state, upgrade
@@ -234,6 +235,7 @@ class KernelStateTest(FastTestCase):
             inventory.ITEMS,
             body_manage.KEY,
             wardrobe.KEY,
+            character_location.LOCATION_KEY,
         }
         characters = Map(
             {

@@ -17,6 +17,7 @@ from Script.Modules.domains import (
     status,
     wardrobe,
 )
+from plugins import character_location
 
 
 def outside_step_keys() -> frozenset[str]:
@@ -38,5 +39,6 @@ def outside_step_keys() -> frozenset[str]:
             body_manage.KEY,
             *chara_key.BY_KEY,
             *activity.KEYS,
+            character_location.LOCATION_KEY,
         }
     )

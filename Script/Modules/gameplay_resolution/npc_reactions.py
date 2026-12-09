@@ -16,7 +16,7 @@ from Script.Modules.gameplay_resolution import (
     hidden_sex_service,
     intent,
 )
-from plugins import working_buffer as working
+from plugins import walking_movement, working_buffer as working
 
 
 def action_for(
@@ -151,7 +151,10 @@ def consume_constraint(act: core.Action) -> tuple[core.Action]:
     Return arguments:
     tuple[core.Action] -- 原样交给内层的行动
     """
-    if act.who == actions.PLAYER:
+    if (
+        act.who == actions.PLAYER
+        or act.action_id == walking_movement.WALK_ACTION_ID
+    ):
         return (act,)
     who = int(act.who)
     expected = action_for(who)

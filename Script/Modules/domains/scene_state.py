@@ -12,7 +12,7 @@ from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from Script.Core import constant
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, read_track, state as kernel_state
 from Script.Modules.domains import activity, roster
 from Script.Modules.domains.room_set import (
     EMPTY_OCCUPANTS as EMPTY_OCCUPANTS,
@@ -21,10 +21,11 @@ from Script.Modules.domains.room_set import (
     RoomOccupants as RoomOccupants,
     RoomSet as _RoomSet,
     apply_room_delta as _apply_room_delta,
+    decode_location_bucket as _decode_location_bucket,
     sorted_room_set as _sorted_room_set,
 )
 from Script.Modules.gameplay_resolution import derived_registry
-from plugins import working_buffer as working
+from plugins import character_location, working_buffer as working
 
 CLOSED = "scene.closed"
 """ 全局键：已关门场景到门锁状态的映射 """
@@ -122,8 +123,15 @@ def set_close_flag(path: str, value: int) -> None:
 
 def room_of(cid: int, game: core.GameState | None = None) -> str | None:
     """常数复杂度查询活跃角色所在场景路径，不在活跃集合中时返回 None"""
-    pos = _active_position(cid, game)
-    return None if pos is None else os.sep.join(pos)
+    if cid < 0:
+        return None
+    if cid != 0 and not roster.has(cid, game):
+        return None
+    if game is not None:
+        loc = character_location.location_of(game, str(cid))
+        if loc is not None:
+            return loc
+    return os.sep.join(activity.position_tuple(cid, game))
 
 
 def in_room(cid: int, path: str, game: core.GameState | None = None) -> bool:
@@ -144,6 +152,23 @@ def same_room(
     return pos_b is not None and pos_a == pos_b
 
 
+def _location_bucket_in_state(
+    path: str, game: core.GameState
+) -> tuple[str, ...] | None:
+    """优先从原生维护的 character_location.by_location 读取房间角色键元组；未覆盖玩家 0 或未建索引时返回 None"""
+    by_loc = core.index_value(game, character_location.INDEX_KEY)
+    if by_loc is None or not isinstance(by_loc, Mapping):
+        return None
+    if "0" not in game.characters:
+        return None
+    bucket = by_loc.get(path)
+    if type(bucket) is tuple:
+        return cast(tuple[str, ...], bucket)
+    if not isinstance(game, read_track.TrackedGameState) and not by_loc:
+        return None
+    return ()
+
+
 def _room_set_in_state(path: str, game: core.GameState) -> _RoomSet:
     by_room = core.index_value(game, BY_ROOM)
     if by_room is not None:
@@ -155,10 +180,23 @@ def _room_set_in_state(path: str, game: core.GameState) -> _RoomSet:
     return cast(_RoomSet, batch.finish())
 
 
+def _resolve_state_for_room(game: core.GameState | None) -> core.GameState:
+    """无待提交位置或名册变更时直接复用底层快照，避免因 needs/flags 等无关写入反复触发 working.snapshot()"""
+    if game is not None:
+        return game
+    buf = working._stack[-1] if working._stack else working._step
+    if (
+        not buf.roster_ops
+        and not buf.forgotten
+        and activity.POSITION not in buf.revisions
+        and character_location.LOCATION_KEY not in buf.revisions
+    ):
+        return core.read_state() if buf.base is None else buf.base
+    return buf.snapshot()
+
+
 def _room_set(path: str, game: core.GameState | None = None) -> _RoomSet:
-    return _room_set_in_state(
-        path, working.snapshot() if game is None else game
-    )
+    return _room_set_in_state(path, _resolve_state_for_room(game))
 
 
 def occupants_view(
@@ -173,7 +211,11 @@ def occupants_view(
     Return arguments:
     Collection[int] -- 该场景内活跃角色 id 的无序只读集合视图
     """
-    room_set = _room_set(path, game)
+    resolved = _resolve_state_for_room(game)
+    loc_bucket = _location_bucket_in_state(path, resolved)
+    if loc_bucket is not None:
+        return _decode_location_bucket(loc_bucket)[1]
+    room_set = _room_set_in_state(path, resolved)
     return EMPTY_OCCUPANTS if not room_set else RoomOccupants(room_set)
 
 
@@ -187,7 +229,11 @@ def occupants(path: str, game: core.GameState | None = None) -> tuple[int, ...]:
     Return arguments:
     tuple[int, ...] -- 该场景内角色 id 的升序不可变元组
     """
-    return _sorted_room_set(_room_set(path, game))
+    resolved = _resolve_state_for_room(game)
+    loc_bucket = _location_bucket_in_state(path, resolved)
+    if loc_bucket is not None:
+        return _decode_location_bucket(loc_bucket)[0]
+    return _sorted_room_set(_room_set_in_state(path, resolved))
 
 
 def room_occupants(
@@ -224,11 +270,21 @@ def _rooms_in_state(cid: int, game: core.GameState) -> tuple[str, ...]:
     if fwd is not None:
         found.add(fwd)
     cid_key = str(cid)
-    raw = core.index_value(game, BY_ROOM)
-    if isinstance(raw, Mapping):
-        for room, occ in raw.items():
-            if isinstance(occ, Mapping) and cid_key in occ:
+    by_loc = (
+        core.index_value(game, character_location.INDEX_KEY)
+        if "0" in game.characters
+        else None
+    )
+    if isinstance(by_loc, Mapping) and by_loc:
+        for room, occ in by_loc.items():
+            if isinstance(occ, tuple) and cid_key in occ:
                 found.add(room)
+    else:
+        raw = core.index_value(game, BY_ROOM)
+        if isinstance(raw, Mapping):
+            for room, occ in raw.items():
+                if isinstance(occ, Mapping) and cid_key in occ:
+                    found.add(room)
     return tuple(sorted(found))
 
 

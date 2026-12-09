@@ -351,7 +351,8 @@ class PlayerContextPluginTest(KernelTestCase):
         committed = core.state()
 
         self.enterContext(mock.patch.dict(working._keys))
-        working.register(LOC_KEY, None)
+        if LOC_KEY not in working._keys:
+            working.register(LOC_KEY, None)
         with working.based_on(committed):
             working.put("bob", LOC_KEY, "bridge")
             draft = working.snapshot()

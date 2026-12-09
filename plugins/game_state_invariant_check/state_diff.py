@@ -10,8 +10,12 @@ from dataclasses import dataclass
 from typing import cast
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.domains import identity, roster, scene_state
-from plugins import working_buffer as working
+from Script.Modules.domains import activity, identity, roster, scene_state
+from plugins import (
+    character_location,
+    walking_movement,
+    working_buffer as working,
+)
 from .check_registry import CharacterUniverse
 from .context import CheckContext
 
@@ -123,12 +127,18 @@ def compute_diff(
     prev_off = _extract_offstage(prev)
     curr_off = _extract_offstage(curr)
     curr_sc_idx = curr.index.get(scene_state.BY_ROOM)
-    scene_index_changed = (scene_state.BY_ROOM in diff_index) or (
-        curr_sc_idx is None
-        and (
-            not kernel_state.same_map(prev.characters, curr.characters)
-            or roster_index_changed
-            or not kernel_state.same_map(prev_off, curr_off)
+    curr_loc_idx = curr.index.get(character_location.INDEX_KEY)
+    scene_index_changed = (
+        (character_location.INDEX_KEY in diff_index)
+        or (scene_state.BY_ROOM in diff_index)
+        or (
+            curr_sc_idx is None
+            and curr_loc_idx is None
+            and (
+                not kernel_state.same_map(prev.characters, curr.characters)
+                or roster_index_changed
+                or not kernel_state.same_map(prev_off, curr_off)
+            )
         )
     )
     dirty_global = frozenset(_diff_map_keys(prev.data, curr.data))
@@ -170,9 +180,25 @@ def compute_diff(
             old_data = (
                 old_char.data if old_char is not None else prev_off.get(who)
             )
-            if kernel_state.same_map(old_data, char.data):
-                continue
-            changed = _diff_map_keys(old_data, char.data)
+            changed = (
+                set()
+                if kernel_state.same_map(old_data, char.data)
+                else _diff_map_keys(old_data, char.data)
+            )
+            if character_location.LOCATION_KEY in changed:
+                changed.add(activity.POSITION)
+            if walking_movement.DESTINATION_KEY in changed:
+                changed.add(activity.BEHAVIOR)
+            old_act = old_char.action if old_char is not None else None
+            if (old_act is None or old_act != char.action) and (
+                char.action.action_id == walking_movement.WALK_ACTION_ID
+                or (
+                    old_act is not None
+                    and old_act.action_id == walking_movement.WALK_ACTION_ID
+                )
+            ):
+                changed.add(activity.BEHAVIOR)
+                changed.add(activity.STATE)
             if changed:
                 cid = _parse_int_key(who)
                 if cid is not None:

@@ -51,10 +51,47 @@ def auto_commit_outside_step(keys: Collection[str]) -> None:
     Keyword arguments:
     keys -- 允许在一步之外自动套用的键集合
     """
-    from plugins import working_buffer as working
+    from Script.Kernel import core
+    from Script.Modules.domains import activity as activity_domain
+    from plugins import character_location, working_buffer as working
     from tests import kernel_data
+    import os
 
     allowed = frozenset(keys)
+    sync_pos_loc = (
+        activity_domain.POSITION in allowed
+        and character_location.LOCATION_KEY in allowed
+    )
+
+    def wrapped_put(raw: Callable[..., None]) -> Callable[..., None]:
+        def write(who: str | None, key: str, *args: Any) -> None:
+            if _in_step or key not in allowed:
+                raw(who, key, *args)
+                return
+            try:
+                raw(who, key, *args)
+            except RuntimeError:
+                if args and working.same(
+                    working.get(who, key), core.frozen(args[0])
+                ):
+                    return
+                with kernel_data.writing():
+                    raw(who, key, *args)
+                    if (
+                        sync_pos_loc
+                        and key == character_location.LOCATION_KEY
+                        and who is not None
+                        and args
+                        and isinstance(args[0], str)
+                        and args[0]
+                    ):
+                        raw(
+                            who,
+                            activity_domain.POSITION,
+                            tuple(args[0].split(os.sep)),
+                        )
+
+        return write
 
     def wrapped(raw: Callable[..., None]) -> Callable[..., None]:
         def write(who: str | None, key: str, *args: Any) -> None:
@@ -69,7 +106,7 @@ def auto_commit_outside_step(keys: Collection[str]) -> None:
 
         return write
 
-    working.put = wrapped(working.put)
+    working.put = wrapped_put(working.put)
     working.change = wrapped(working.change)
     if working.ROSTER_REVISION in allowed or "roster.forbidden" in allowed:
 

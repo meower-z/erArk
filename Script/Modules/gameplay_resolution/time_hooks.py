@@ -37,7 +37,12 @@ from Script.Modules.domains import (
     playthrough,
     scene_state,
 )
-from plugins import expr, working_buffer as working
+from plugins import (
+    character_location,
+    expr,
+    walking_movement,
+    working_buffer as working,
+)
 
 PERIODIC_STOP_MINUTES = 5
 """ 单步时间流逝的最大分钟数：无论场上是否安静，至少每 5 分钟止钟一次做连续演化与中途提前结束检查 """
@@ -51,11 +56,18 @@ _URINE_PER_MINUTE = Fraction(4, 5)
 _HUNGER_PER_MINUTE = Fraction(3, 4)
 _MILK_PER_MINUTE = Fraction(3, 8)
 
-_BEH_START = expr.FormulaExpr.map_attr(
-    "char.activity.behavior", ("start_time",), 0
+_IS_NATIVE_WALK = expr.BoolExpr.attr_eq(
+    "action_id", walking_movement.WALK_ACTION_ID
 )
-_BEH_DURATION = expr.FormulaExpr.map_attr(
-    "char.activity.behavior", ("duration",), 0
+_BEH_START = expr.FormulaExpr.if_else(
+    _IS_NATIVE_WALK,
+    expr.FormulaExpr.attr("action_start"),
+    expr.FormulaExpr.map_attr("char.activity.behavior", ("start_time",), 0),
+)
+_BEH_DURATION = expr.FormulaExpr.if_else(
+    _IS_NATIVE_WALK,
+    expr.FormulaExpr.attr("action_duration"),
+    expr.FormulaExpr.map_attr("char.activity.behavior", ("duration",), 0),
 )
 _TRUE_ADD_TIME = expr.FormulaExpr.max(
     expr.FormulaExpr.const(0),
@@ -83,15 +95,23 @@ FAST_NEEDS_COND = expr.BoolExpr.and_(
     ),
     expr.BoolExpr.map_has_attr_key("global.identity.characters", "who"),
     expr.BoolExpr.not_(expr.BoolExpr.attr_eq("char.activity.dead", True)),
-    expr.BoolExpr.not_(
-        expr.BoolExpr.map_eq("char.activity.behavior", ("start_time",), None)
+    expr.BoolExpr.or_(
+        _IS_NATIVE_WALK,
+        expr.BoolExpr.not_(
+            expr.BoolExpr.map_eq(
+                "char.activity.behavior", ("start_time",), None
+            )
+        ),
     ),
-    expr.BoolExpr.not_(
-        expr.BoolExpr.map_in(
-            "char.activity.behavior",
-            ("behavior_id",),
-            (constant.Behavior.REST, constant.Behavior.SLEEP),
-        )
+    expr.BoolExpr.or_(
+        _IS_NATIVE_WALK,
+        expr.BoolExpr.not_(
+            expr.BoolExpr.map_in(
+                "char.activity.behavior",
+                ("behavior_id",),
+                (constant.Behavior.REST, constant.Behavior.SLEEP),
+            )
+        ),
     ),
     expr.BoolExpr.cmp(
         "le",
@@ -449,10 +469,16 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     identity_table: Mapping[str, Any] = (
         identity_table_raw if isinstance(identity_table_raw, Mapping) else {}
     )
-    by_room_raw = core.index_value(game, scene_state.BY_ROOM)
-    by_room: Mapping[str, Any] | None = (
-        by_room_raw if isinstance(by_room_raw, Mapping) else None
+    by_loc_raw = (
+        core.index_value(game, character_location.INDEX_KEY)
+        if "0" in game.characters
+        else None
     )
+    if isinstance(by_loc_raw, Mapping) and by_loc_raw:
+        by_room: Mapping[str, Any] | None = by_loc_raw
+    else:
+        by_room_raw = core.index_value(game, scene_state.BY_ROOM)
+        by_room = by_room_raw if isinstance(by_room_raw, Mapping) else None
 
     now_dt = game_time.at(clock)
     since_dt = game_time.at(since)
@@ -492,13 +518,24 @@ def evolve_time(effects: core.Effects) -> core.Effects:
                 else ch_data.get(activity.BEHAVIOR)
             ),
         )
-        beh_start = beh_map.get("start_time") if beh_map is not None else None
-        beh_dur = beh_map.get("duration", 0) if beh_map is not None else 0
-        beh_id = (
-            beh_map.get("behavior_id", "share_blankly")
-            if beh_map is not None
-            else "share_blankly"
-        )
+        act = ch.action
+        if (
+            act.action_id == walking_movement.WALK_ACTION_ID
+            and key not in pending_beh
+        ):
+            beh_start: int | None = act.start
+            beh_dur = act.duration
+            beh_id = constant.Behavior.MOVE
+        else:
+            beh_start = (
+                beh_map.get("start_time") if beh_map is not None else None
+            )
+            beh_dur = beh_map.get("duration", 0) if beh_map is not None else 0
+            beh_id = (
+                beh_map.get("behavior_id", "share_blankly")
+                if beh_map is not None
+                else "share_blankly"
+            )
         ch_flags = cast(
             Mapping[str, Any] | None,
             (
@@ -581,7 +618,6 @@ def evolve_time(effects: core.Effects) -> core.Effects:
             pers_fn(character_id)
 
         if character_id:
-            act = ch.action
             if (
                 act.status is core.ActionStatus.IN_PROGRESS
                 and act.end_time > clock

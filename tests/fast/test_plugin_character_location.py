@@ -264,7 +264,8 @@ class CharacterLocationPluginTest(KernelTestCase):
         _assert_index_matches_truth(self, committed)
 
         self.enterContext(mock.patch.dict(working._keys))
-        working.register(LOC_KEY, None)
+        if LOC_KEY not in working._keys:
+            working.register(LOC_KEY, None)
         with working.based_on(committed):
             working.put("bob", LOC_KEY, "bridge")
             working.remove_character("charlie")

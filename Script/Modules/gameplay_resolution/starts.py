@@ -12,6 +12,7 @@ gameplay_resolution 的行动开始（StartAction）
 """
 
 from collections.abc import Callable, Mapping
+import os
 from typing import cast
 
 from Script.Core import constant
@@ -25,7 +26,7 @@ from Script.Modules.gameplay_resolution import (
     narrative_hooks,
     ui_hooks,
 )
-from plugins import working_buffer as working
+from plugins import walking_movement, working_buffer as working
 
 type Extra = Callable[[int, intent.Intent], None]
 """ 一种行动自己的开始代码：角色id、意图 """
@@ -244,6 +245,31 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
         )
 
 
+def _sync_walk_destination(
+    who: int, act: core.Action, pos_before: tuple[str, ...]
+) -> None:
+    """在干员多跳常规移动开始并实际位移后写入 walking_movement.destination，以便后续跳点走原生步行通道。"""
+    if (
+        who == 0
+        or act.action_id == intent.KIND_PREFIX + "move_leg"
+        or walking_movement.__name__ not in core.loaded_plugins()
+    ):
+        return
+    beh = activity.behavior(who)
+    if (
+        beh.behavior_id == constant.Behavior.MOVE
+        and flags.get(who, "is_follow") != 2
+    ):
+        pos_after = activity.position_tuple(who)
+        final = beh.move_final_target
+        if pos_after != pos_before and final and tuple(final) != pos_after:
+            dest_str = os.sep.join(final)
+            if dest_str:
+                working.emit(
+                    walking_movement.set_destination(str(who), dest_str)
+                )
+
+
 def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
     """
     一个行动的开始：重放选择时的写入并排上打断，begin，本种类的开始代码，结算。
@@ -252,7 +278,7 @@ def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
     act -- 开始的行动，action_data 是 Intent
     extra -- 本种类自己的开始代码，没有时为 None
     Return arguments:
-    Effects -- 空
+    Effects -- 规则拥有的 walking_movement.destination 变更效果（无变更时为空）
     """
     from Script.Design import character_behavior
 
@@ -260,6 +286,7 @@ def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
     who = int(act.who)
     if not isinstance(act.action_data, Mapping):
         raise TypeError(f"{act.action_id} 的行动数据不是 Intent")
+    pos_before = activity.position_tuple(who) if who != 0 else ()
     chosen = cast(intent.Intent, dict(act.action_data))
     working.replay(chosen.get("effects", ()), chosen.get("interrupts", ()))
     begin(who, act, chosen)
@@ -267,7 +294,8 @@ def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
         extra(who, chosen)
     with behavior_effects.carrying(who, chosen):
         character_behavior.settle_start(who, act.duration)
-    return ()
+    _sync_walk_destination(who, act, pos_before)
+    return working.take_emitted(walking_movement.DESTINATION_KEY)
 
 
 for _routine_kind in dict.fromkeys(intent.ROUTINE_BEHAVIOR_KINDS.values()):
