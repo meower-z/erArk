@@ -26,6 +26,7 @@ from Script.Modules.domains import activity, flags, modes, needs
 from Script.Modules.domains import npc_constraints, player_ability
 from Script.Modules.domains import identity, player_pending
 from Script.Protocol.narrative_payloads import StoryPayload, Text
+from plugins import character_predicate_index
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -109,17 +110,27 @@ def tired_case(
     return None
 
 
-def _become_tired_for(game: core.GameState, who: str) -> str | None:
-    """BecomeTired 的单主角触发：干员体力到 1 且未疲劳、未死亡、不在时停且时钟已结算"""
-    if who == actions.PLAYER:
-        return None
-    cid = int(who)
-    if _becomes_tired(cid, game) and _npc_active_settled(cid, game):
-        return who
+def _become_tired_when(game: core.GameState) -> str | None:
+    """BecomeTired 的全局稀疏触发：按整型角色 ID 优先选出体力到 1 且未疲劳、未死亡、不在时停且时钟已结算的干员"""
+    due = character_predicate_index.members(
+        game, time_hooks.PRED_BECOME_TIRED_DUE
+    )
+    if due is not None:
+        if not due:
+            return None
+        if modes.time_stop(game) or not time_hooks.clock_settled(game):
+            return None
+        return due[0]
+    for who in sorted(
+        (w for w in game.characters if w != actions.PLAYER), key=int
+    ):
+        cid = int(who)
+        if _becomes_tired(cid, game) and _npc_active_settled(cid, game):
+            return who
     return None
 
 
-@_npc_event("gameplay_resolution.events.BecomeTired", _become_tired_for)
+@core.event("gameplay_resolution.events.BecomeTired", _become_tired_when)
 def become_tired(who: str) -> core.Effects:
     """
     R1 BecomeTired：干员疲劳

@@ -294,6 +294,8 @@ PRED_MASTURBATING_NPC = "time_hooks.masturbating_npc"
 """ 稀疏谓词：当前正在自慰的非玩家干员 """
 PRED_NONZERO_STATUS = "time_hooks.nonzero_status"
 """ 稀疏谓词：body.status 中存在任意非零状态值的非玩家干员 """
+PRED_BECOME_TIRED_DUE = "time_hooks.become_tired_due"
+""" 稀疏谓词：非死亡、体力不大于 1 且尚未标记疲劳的非玩家干员 """
 
 _TIME_HOOKS_PREDICATES: tuple[str, ...] = (
     PRED_SLOW_NEEDS_BEH,
@@ -309,6 +311,7 @@ _TIME_HOOKS_PREDICATES: tuple[str, ...] = (
     PRED_SLEEPING_NPC,
     PRED_MASTURBATING_NPC,
     PRED_NONZERO_STATUS,
+    PRED_BECOME_TIRED_DUE,
 )
 """ time_hooks 自身注册的全部稀疏谓词名，用于校验当前快照代次是否齐全 """
 
@@ -616,6 +619,22 @@ def _pred_nonzero_status(
     return isinstance(st_raw, Mapping) and any(bool(v) for v in st_raw.values())
 
 
+def _pred_become_tired_due(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    ch_data = ch.data
+    if ch_data.get(activity.DEAD, False):
+        return False
+    raw_needs = ch_data.get(needs.KEY)
+    hit = raw_needs.get("hit", 0) if isinstance(raw_needs, Mapping) else 0
+    if isinstance(hit, (int, Fraction)) and hit > 1:
+        return False
+    raw_flags = ch_data.get(flags.KEY)
+    return not (
+        isinstance(raw_flags, Mapping) and bool(raw_flags.get("tired", False))
+    )
+
+
 character_predicate_index.register_group(
     (
         character_predicate_index.PredicateSpec(
@@ -717,6 +736,13 @@ character_predicate_index.register_group(
             name=PRED_NONZERO_STATUS,
             predicate=_pred_nonzero_status,
             char_keys=(status.KEY,),
+            exclude_ids=("0",),
+            order_key=int,
+        ),
+        character_predicate_index.PredicateSpec(
+            name=PRED_BECOME_TIRED_DUE,
+            predicate=_pred_become_tired_due,
+            char_keys=(needs.KEY, flags.KEY, activity.DEAD),
             exclude_ids=("0",),
             order_key=int,
         ),
