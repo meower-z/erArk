@@ -113,7 +113,7 @@ def character_aotu_change_value(
     true_add_time = get_true_add_time(character_id, now_time, since)
 
     # 性技实操课的三次提醒（Plan 22 四期 §3.28.6）
-    # 一律用跨越判定（上次结算 < 提醒时刻 <= 当前）：时钟按 5 分钟与行动的结束跳跃，
+    # 一律用跨越判定（上次结算 < 提醒时刻 <= 当前）：时钟按行动结束、午夜与委托到期跳跃，
     #    提醒时刻不一定正好被停到，用等于判定的话提醒可能永远不会触发
     if character_id == 0:
         settle_sex_class_notify(

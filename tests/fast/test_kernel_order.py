@@ -67,7 +67,7 @@ class SameMinuteOrderTest(KernelTestCase):
                 ("start", "A", (10, 0)),
                 ("pick", "B", (10, 1)),
                 ("start", "B", (10, 1)),
-                ("elapse", "", (10, 2)),
+                ("elapse", "", (11, 2)),
                 ("pick", "A", (11, 0)),
                 ("start", "A", (11, 0)),
             ],

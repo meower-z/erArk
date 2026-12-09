@@ -217,6 +217,11 @@ class SnapshotTest(KernelTestCase):
             look("pick")
             return core.Intercept(core.new_action(work, who, 2))
 
+        @toy.input_hook(core.clamp_time_elapse)
+        def clamp(start: int, end: int) -> tuple[int, int]:
+            look("clamp")
+            return (start, end)
+
         @toy.input_hook(core.time_elapse)
         def elapse(start: int, end: int) -> tuple[int, int]:
             look("elapse")
@@ -234,11 +239,18 @@ class SnapshotTest(KernelTestCase):
             seen.clear()
             boundary = core.state()
             core.step()
-            self.assertIsNot(core.state(), boundary, "这一步改了 GameState")
+            after = core.state()
+            self.assertIsNot(after, boundary, "这一步改了 GameState")
+            elapse_step = any(where == "elapse" for where, _ in seen)
             for where, state in seen:
-                self.assertIs(state, boundary, where)
+                if elapse_step and where in {"elapse", "apply"}:
+                    self.assertEqual(state.clock, after.clock, where)
+                else:
+                    self.assertIs(state, boundary, where)
                 places.add(where)
-        self.assertEqual(clocks, [(0, 0, 2)], "时间流逝里 state() 还是旧的时钟")
+        self.assertEqual(
+            clocks, [(2, 0, 2)], "时间流逝里 state() 已更新到新时钟"
+        )
         self.assertEqual(
             places,
             {
@@ -249,6 +261,7 @@ class SnapshotTest(KernelTestCase):
                 "apply",
                 "pick",
                 "start",
+                "clamp",
                 "elapse",
             },
         )
@@ -603,6 +616,7 @@ class TwoStepTimeElapseTest(KernelTestCase):
         def evolve(
             start: int, end: int
         ) -> tuple[int, int] | core.Intercept[core.Effects]:
+            self.assertEqual(core.state().clock, end)
             intervals.append((start, end))
             cur = core.value(core.state(), "a", "energy")
             assert isinstance(cur, int)

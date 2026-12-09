@@ -8,9 +8,9 @@ action_id 是行动的种类，action_data 是意图（intent.Intent），开始
 - PickNextAction：只读，交回一个行动（队首、玩家的选择或状态机）。
 - StartAction：开始门（start_gate）、开始前的复查（starts.recheck）、时停（time_stop，最里层），
   再由 starts.behave 照着意图写游戏状态并结算。
-- 行为的结束（wrap_up，每种行为由 starts.starter 登记为结束函数）：行为用完时间（结束或被打断）后，
-  内核在这一分钟的事件之后、任何角色选行动之前运行它一次。把角色结算到此刻（time_hooks.tick_one），
-  收掉行为（character_behavior.end_action），再跑选行动之前的检查。
+- 行为的结束（wrap_up，由 starts.starter 登记）：行为用完时间或被打断后，内核在事件后、选行动前运行一次。
+  正常数值已由 time_elapse 结算到此刻，仅时停中玩家 0 分钟行动经 settle_time_stop_action 补结算，
+  随后收掉行为（end_action）并跑选行动前的检查。
 0 分钟的编辑（edits.EDIT）与 kernel.Idle 没有结束函数，所以不收尾。
 事件 TargetLeft：干员的交互对象离开了它所在的场景，它的行为在此刻结束。
 """
@@ -38,7 +38,7 @@ _ = get_text._
 OPEN = "open"
 """ 存档的内核状态里可能带的角色数据键：为真表示行为开始了、还没收尾；读档时由 project 换掉 """
 TICKED = "ticked"
-""" 全局数据的键：上一次 Tick 结算到的时钟 """
+""" 全局数据的键：上一次连续时间演化结算到的时钟 """
 SETTLED_DAY = "settled_day"
 """ 全局数据的键：已结算新一天的游戏日序号 """
 
@@ -74,7 +74,8 @@ def time_stop(act: core.Action) -> tuple[core.Action]:
 
 def wrap_up(act: core.Action) -> core.Effects:
     """
-    行为的结束函数：结算到此刻，收掉行为；玩家另跑寻路的下一段、交互对象、实时数据、自动存档与成就，
+    行为的结束函数：收掉行为（时停中玩家的 0 分钟行动先按名义时长结算）；
+    玩家另跑寻路的下一段、交互对象、实时数据、自动存档与成就，
     干员另跑选行动前的检查（handle_npc_ai.before_pick）
     Keyword arguments:
     act -- 结束的行动
@@ -84,7 +85,8 @@ def wrap_up(act: core.Action) -> core.Effects:
     from Script.Design import character_behavior, handle_npc_ai
 
     who = int(act.who)
-    time_hooks.tick_one(who)
+    if who == 0 and act.duration == 0 and modes.time_stop():
+        time_hooks.settle_time_stop_action()
     character_behavior.end_action(who)
     if who == 0:
         character_behavior.player_after_end()

@@ -214,9 +214,6 @@ class TargetLeftTriggerTest(FastTestCase):
             "5": _npc_char("5", START_CLOCK, 60, ROOM_A, target=5),
         }
         settled = _build_state(START_CLOCK, chars)
-        unsettled_tick = _build_state(
-            START_CLOCK, chars, ticked=START_CLOCK - time_hooks.TICK_MINUTES
-        )
         unsettled_day = _build_state(
             START_CLOCK,
             chars,
@@ -226,7 +223,6 @@ class TargetLeftTriggerTest(FastTestCase):
         self.assertIsNone(actions._target_left_for(settled, "0"))
         self.assertIsNone(actions._target_left_for(settled, "1"))
         self.assertEqual(actions._target_left_for(settled, "3"), "3")
-        self.assertIsNone(actions._target_left_for(unsettled_tick, "3"))
         self.assertIsNone(actions._target_left_for(unsettled_day, "3"))
 
         for who in ("4", "5"):
@@ -260,7 +256,7 @@ class TargetLeftTriggerTest(FastTestCase):
             return orig(game, who)
 
         end_key = f"{actions.behave.name}.end"
-        active_events = [time_hooks.tick.name, actions.target_left.name]
+        active_events = [time_hooks.new_day.name, actions.target_left.name]
         with (
             mock.patch.dict(
                 core._bodies, {trig_key: counted, end_key: lambda act: ()}

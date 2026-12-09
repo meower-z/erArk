@@ -16,6 +16,7 @@ from Script.Core import (
 from Script.Design import attr_calculation, character_move, game_time
 from Script.Design import handle_premise, map_handle, npc_ai_target_filter
 from Script.Config import game_config
+from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, activity, chara_life
 from Script.Modules.domains import entertainment, facility, flags, hypnosis
 from Script.Modules.domains import needs, npc_constraints, roster, identity
@@ -79,6 +80,48 @@ def early_end(character_id: int) -> bool:
     return judge_student_leave_truncate(character_id) or bool(
         judge_interrupt_character_behavior(character_id)
     )
+
+
+def next_early_end_after(
+    game: core.GameState, start: int, end: int
+) -> int | None:
+    """
+    计算在 (start, end) 之间最早的已知 NPC 提前结束时刻（学生上课退场时刻与助理早安问候起床时刻），
+    供 clamp_time_elapse 精准夹紧，避免长步长跳过学生上课或早安问候节点。
+    Keyword arguments:
+    game -- 当前 GameState（时钟为 start）
+    start -- 流逝前的时钟分钟数
+    end -- 待夹紧的终点分钟数
+    Return arguments:
+    int | None -- 最早命中 (start, end) 的提前结束分钟数，无则返回 None
+    """
+    if end <= start + 1:
+        return None
+    from Script.System.Education_System import class_ai
+
+    earliest: int | None = None
+    with working.based_on(game):
+        for key, char in game.characters.items():
+            character_id = int(key)
+            if not character_id:
+                continue
+            act = char.action
+            if (
+                act.status is not core.ActionStatus.IN_PROGRESS
+                or act.end_time <= start
+            ):
+                continue
+            candidate_dt: datetime.datetime | None = None
+            if chara_life.work_type(character_id) == class_ai.STUDENT_WORK_TYPE:
+                candidate_dt = class_ai.get_student_leave_time(character_id)
+            elif flags.get(character_id, "sleep"):
+                candidate_dt = get_salutation_wake_time(character_id)
+            if candidate_dt is None:
+                continue
+            minute = game_time.minutes(candidate_dt)
+            if start < minute < end and (earliest is None or minute < earliest):
+                earliest = minute
+    return earliest
 
 
 def commit_group_sex_tired_exit(character_id: int) -> None:
@@ -582,7 +625,7 @@ def judge_student_leave_truncate(character_id: int) -> bool:
     Return arguments:
     bool -- 是否结束了当前行为
     功能: 待赴实操课提前退场（口径 62），没课的节次到了下一节开课前收手，人已在上课地点或今天已翘课的到开课那一刻收手。
-          由每 5 分钟的 Tick 判，最多晚 4 分钟
+          由 time_hooks 在时间流逝（time_elapse）时判定
     """
     # 这一分钟刚开始的行为不判，否则"结束→AI重选同一行为→再结束"会使NPC行为循环永不收敛
     if (

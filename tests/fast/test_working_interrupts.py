@@ -244,19 +244,15 @@ class WorkingPickAbortTest(KernelTestCase):
         self.assertEqual(working.pending_interrupts(), ())
 
 
-class TickEarlyEndSingleInterruptTest(FastTestCase):
-    """验证 Tick 提前结束只经 stops 发一次 Interrupt，且 early_end 判定纯无副作用"""
+class TimeElapseEarlyEndSingleInterruptTest(FastTestCase):
+    """验证 time_elapse 提前结束只经 stops 发一次 Interrupt，且 early_end 判定纯无副作用"""
 
     def setUp(self) -> None:
-        """搭建玩家 0 与干员 1 的最小世界，仅扫描 Tick 事件并打桩实时数值结算"""
+        """搭建玩家 0 与干员 1 的最小世界，停用无关事件并打桩实时数值结算"""
         super().setUp()
         self.world.chara(0, "博士")
         self.npc = self.world.chara(1, "干员").cid
-        self.enterContext(
-            mock.patch.object(
-                core, "_events", ["gameplay_resolution.time_hooks.Tick"]
-            )
-        )
+        self.enterContext(mock.patch.object(core, "_events", []))
         self.enterContext(
             mock.patch.object(realtime_settle, "character_aotu_change_value")
         )
@@ -273,33 +269,39 @@ class TickEarlyEndSingleInterruptTest(FastTestCase):
             self.applied.append(effects)
             return (effects,)
 
-    def _reset_due_tick(self, clock: int) -> None:
-        """重置内核为 clock 且 Tick 到期，两名角色均在进行 120 分钟 Idle 行动"""
+    def _reset_before_elapse(self, clock: int) -> None:
+        """重置内核为 clock - 5，玩家在 clock 结束以驱动单步 5 分钟 time_elapse，干员行动持续到 clock + 100"""
         game = core.state()
         kept = {who: chara.data for who, chara in game.characters.items()}
+        start_clock = clock - 5
         characters = Map(
             {
-                who: core.Character(
-                    core.Action(who, core.idle.name, None, clock - 20, 120),
-                    kept.get(who, core.EMPTY_DATA),
-                )
-                for who in ("0", str(self.npc))
+                "0": core.Character(
+                    core.Action("0", core.idle.name, None, start_clock, 5),
+                    kept.get("0", core.EMPTY_DATA),
+                ),
+                str(self.npc): core.Character(
+                    core.Action(
+                        str(self.npc), core.idle.name, None, clock - 20, 120
+                    ),
+                    kept.get(str(self.npc), core.EMPTY_DATA),
+                ),
             }
         )
         data = Map(
             {
                 identity.KEY: core.value(game, None, identity.KEY),
-                time_hooks.TICKED: clock - time_hooks.TICK_MINUTES,
-                time_hooks.SETTLED_DAY: game_time.day(clock),
+                time_hooks.TICKED: start_clock,
+                time_hooks.SETTLED_DAY: game_time.day(start_clock),
             }
         )
         core.load((self.spy.module, working, time_hooks))
-        core.reset_state(core.GameState(clock, characters, data))
+        core.reset_state(core.GameState(start_clock, characters, data))
 
-    def test_tick_emits_single_interrupt_for_rest_and_student_truncate(
+    def test_time_elapse_emits_single_interrupt_for_rest_and_student_truncate(
         self,
     ) -> None:
-        """休息满血满气与学生提前离场在 Tick 中均只发出一次 Interrupt，不经 working.interrupt 重复暂存"""
+        """休息满血满气与学生提前离场在 time_elapse 中均只发出一次 Interrupt，不经 working.interrupt 重复暂存"""
         self.assertFalse(hasattr(handle_npc_ai, "end_now"))
         clock = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
         start_dt = game_time.at(clock - 20)
@@ -309,7 +311,7 @@ class TickEarlyEndSingleInterruptTest(FastTestCase):
         kernel_data.set_needs(
             self.npc, hit=100, hit_max=100, mana=100, mana_max=100, tired=0
         )
-        self._reset_due_tick(clock)
+        self._reset_before_elapse(clock)
         with (
             mock.patch.object(
                 class_ai, "get_student_leave_time", return_value=None
@@ -319,6 +321,7 @@ class TickEarlyEndSingleInterruptTest(FastTestCase):
             ) as stage_spy,
         ):
             core.step()
+        self.assertEqual(core.state().clock, clock)
         self.assertEqual(stage_spy.call_count, 0)
         self.assertEqual(
             [e for e in self.applied[-1] if isinstance(e, core.Interrupt)],
@@ -333,7 +336,7 @@ class TickEarlyEndSingleInterruptTest(FastTestCase):
         behave(
             self.npc, constant.Behavior.WAIT, start_time=start_dt, duration=60
         )
-        self._reset_due_tick(clock)
+        self._reset_before_elapse(clock)
         with (
             mock.patch.object(
                 class_ai,
@@ -345,6 +348,7 @@ class TickEarlyEndSingleInterruptTest(FastTestCase):
             ) as stage_spy,
         ):
             core.step()
+        self.assertEqual(core.state().clock, clock)
         self.assertEqual(stage_spy.call_count, 0)
         self.assertEqual(
             [e for e in self.applied[-1] if isinstance(e, core.Interrupt)],
@@ -361,7 +365,7 @@ class TickEarlyEndSingleInterruptTest(FastTestCase):
         kernel_data.set_needs(
             self.npc, hit=100, hit_max=100, mana=100, mana_max=100, tired=0
         )
-        self._reset_due_tick(clock)
+        self._reset_before_elapse(clock + 5)
         with mock.patch.object(
             class_ai,
             "get_student_leave_time",

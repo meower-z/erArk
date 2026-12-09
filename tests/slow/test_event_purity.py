@@ -20,7 +20,7 @@ from tests.slow.base import SlowTestCase
 
 STATES = 6
 """ 检查的状态数 """
-WAITS = 60
+WAITS = 300
 """ 最多等待的次数 """
 
 
