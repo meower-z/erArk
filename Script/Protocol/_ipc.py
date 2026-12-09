@@ -9,6 +9,7 @@ import math
 import socket
 import threading
 import time
+from collections.abc import Callable
 
 from Script.Protocol import codec as _c
 from Script.Protocol import messages as _m
@@ -255,12 +256,22 @@ def client_handshake(
         raise
 
 
+def start_daemon(
+    target: Callable[..., object], args: tuple[object, ...], name: str
+) -> threading.Thread:
+    """创建并启动守护工作线程，返回已启动的线程对象。"""
+    thread = threading.Thread(target=target, args=args, name=name, daemon=True)
+    thread.start()
+    return thread
+
+
 def send_exit_and_shutdown_wr(
     sock: socket.socket,
     write_lock: threading.Lock,
     pending_exit: _m.Exit | None,
     *,
     max_frame_bytes: int,
+    should_send: Callable[[], bool] | None = None,
 ) -> bool:
     """在写锁保护下可选发送终止 Exit 帧并关闭写半部，返回本次是否成功写出 Exit。"""
     frame: bytes | None = None
@@ -275,7 +286,7 @@ def send_exit_and_shutdown_wr(
         return False
     sent_now = False
     try:
-        if frame is not None:
+        if frame is not None and (should_send is None or should_send()):
             try:
                 sock.settimeout(DEFAULT_CLOSE_WRITE_TIMEOUT)
                 sock.sendall(frame)
