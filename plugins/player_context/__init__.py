@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, state as kernel_state
+from Script.Kernel._native import load_native
 from plugins.player_context._index import (
     FIELD_ALL,
     FIELD_DEFAULT_TARGET,
@@ -47,6 +48,9 @@ BY_LOCATION_INDEX_KEY = "character_location.by_location"
 
 _CHARACTER_LOCATION_MODULE = "plugins.character_location"
 _MISSING = object()
+_rust = load_native()
+_RUST_GAME_STATE = _rust.GameState if _rust is not None else None
+_RUST_PERSISTENT_MAP = _rust.PersistentMap if _rust is not None else None
 
 
 def _norm_non_empty_str(raw: object) -> str | None:
@@ -72,6 +76,10 @@ def _validate_protagonist_arg(who: object) -> str | None:
 
 
 def _location_of(game: core.GameState, who: str) -> str | None:
+    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
+        if not game.contains_character(who):
+            return None
+        return _norm_non_empty_str(game.value(who, LOCATION_KEY))
     char = game.characters.get(who)
     if char is None:
         return None
@@ -80,6 +88,11 @@ def _location_of(game: core.GameState, who: str) -> str | None:
 
 def protagonist(game: core.GameState) -> str | None:
     """在显式快照上以 O(1) 读取当前活跃主角角色键，未设置或不在活跃名册时返回 None。"""
+    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
+        raw = _norm_non_empty_str(game.value(None, PROTAGONIST_KEY))
+        if raw is None or not game.contains_character(raw):
+            return None
+        return raw
     raw = _norm_non_empty_str(game.data.get(PROTAGONIST_KEY))
     if raw is None or raw not in game.characters:
         return None
@@ -91,6 +104,11 @@ def is_protagonist(game: core.GameState, who: str) -> bool:
     if type(who) is str:
         if not who:
             return False
+        if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
+            raw = game.value(None, PROTAGONIST_KEY)
+            if type(raw) is str:
+                return raw == who and game.contains_character(who)
+            return protagonist(game) == who
         raw = game.data.get(PROTAGONIST_KEY)
         if type(raw) is str:
             return raw == who and who in game.characters
@@ -142,13 +160,27 @@ def in_same_room(game: core.GameState, who: str) -> bool:
     """在显式快照上以 O(1) 判断角色是否与主角处于同一房间（无地点定位时同属活跃世界）。"""
     if not isinstance(who, str) or not who:
         return False
-    idx = core.index_value(game, SAME_ROOM_INDEX_KEY)
-    if isinstance(idx, Mapping):
-        members = idx.get(FIELD_MEMBERS)
-        if isinstance(members, Mapping):
-            return who in members
+    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
+        idx = game.index_value(SAME_ROOM_INDEX_KEY)
+        if (
+            _RUST_PERSISTENT_MAP is not None
+            and type(idx) is _RUST_PERSISTENT_MAP
+        ):
+            members = idx.get(FIELD_MEMBERS)
+            if type(members) is _RUST_PERSISTENT_MAP:
+                return who in members
+    else:
+        idx = core.index_value(game, SAME_ROOM_INDEX_KEY)
+        if isinstance(idx, Mapping):
+            members = idx.get(FIELD_MEMBERS)
+            if isinstance(members, Mapping):
+                return who in members
     protag = protagonist(game)
-    if protag is None or who not in game.characters:
+    if protag is None or (
+        not game.contains_character(who)
+        if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE
+        else who not in game.characters
+    ):
         return False
     if who == protag:
         return True

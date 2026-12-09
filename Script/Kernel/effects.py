@@ -28,7 +28,7 @@ from Script.Kernel.state import (
 )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class StateChange:
     """
     直接改一项数据的效果：把 who 的 key 从 old 改为 new，who 为 None 时改全局数据
@@ -41,7 +41,7 @@ class StateChange:
     new: JSON
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Change:
     """
     经 key 的所有者规则（rule）应用的效果，who 为 None 时作用于全局数据
@@ -55,14 +55,14 @@ class Change:
     reason: JSON = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Intercept[R]:
     """输入钩子返回它时，跳过本体与更里层的钩子，value 代替本体的结果交给外层的输出钩子"""
 
     value: R
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AddCharacter:
     """
     加入角色的效果：who 为角色键，data 为初始数据
@@ -73,7 +73,7 @@ class AddCharacter:
     data: Mapping[str, JSON] = EMPTY_DATA
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RemoveCharacter:
     """移除角色 who 的效果"""
 
@@ -87,14 +87,14 @@ class HookOnly[*Ts, R]:
     name: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Interrupt:
     """打断角色 who 当前进行中的行动：标记为 INTERRUPTED 并记录打断分钟，重复或非进行中时幂等无操作"""
 
     who: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Notice[*Ts]:
     """通知的效果：效果应用之后，内核以 args 调用钩子点 port"""
 

@@ -1,11 +1,16 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
 
 use character_location::LOCATION_KEY as LOC_KEY;
-use erark_core::{ChangePayload, Effect, PersistentMap, Slot, Value};
+use erark_core::{
+    Action as CoreAction, ActionStatus as CoreActionStatus, ChangePayload,
+    Character as CoreCharacter, Effect, GameState as CoreGameState, PersistentMap, Slot, Value,
+};
 use pyo3::exceptions::{PyKeyError, PyOverflowError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::sync::GILProtected;
 use pyo3::types::{PyDict, PyInt, PyString, PyTuple};
 use walking_movement::{
     CHECK_PASSABILITY_HOOK, DEFAULT_HOP_DURATION, DESTINATION_KEY, PLUGIN_ID, RoutingError,
@@ -15,6 +20,7 @@ use walking_movement::{
 use crate::character_location_bridge::{extract_norm_location_from_char, location_of_py};
 use crate::commit_batch::PyNativeEffectBatch;
 use crate::engine_bridge::{NativeCallbackRegistry, NativeMaintainerArgs, PyKernelEngine};
+use crate::state_bridge::{PyRustAction, PyRustGameState};
 use crate::{PyPersistentMap, extract_str_key, wrap_persistent_map};
 
 const RELOCATE_HOOK: &str = "character_location.Relocate";
@@ -34,10 +40,12 @@ enum ActiveRoutingState {
     PythonFallback,
 }
 
-static ACTIVE_ROUTING: OnceLock<RwLock<ActiveRoutingState>> = OnceLock::new();
+static ACTIVE_ROUTING: OnceLock<GILProtected<RefCell<ActiveRoutingState>>> = OnceLock::new();
 
-fn active_routing() -> &'static RwLock<ActiveRoutingState> {
-    ACTIVE_ROUTING.get_or_init(|| RwLock::new(ActiveRoutingState::Unset))
+fn active_routing_cell(py: Python<'_>) -> &RefCell<ActiveRoutingState> {
+    ACTIVE_ROUTING
+        .get_or_init(|| GILProtected::new(RefCell::new(ActiveRoutingState::Unset)))
+        .get(py)
 }
 
 struct PendingStart {
@@ -48,22 +56,22 @@ struct PendingStart {
     verified_hop: Option<(Arc<str>, Arc<str>, Option<Arc<str>>)>,
 }
 
-static PENDING_STARTS: OnceLock<Mutex<Vec<PendingStart>>> = OnceLock::new();
+static PENDING_STARTS: OnceLock<GILProtected<RefCell<Vec<PendingStart>>>> = OnceLock::new();
 
-fn pending_starts() -> &'static Mutex<Vec<PendingStart>> {
-    PENDING_STARTS.get_or_init(|| Mutex::new(Vec::new()))
+fn pending_starts_cell(py: Python<'_>) -> &RefCell<Vec<PendingStart>> {
+    PENDING_STARTS
+        .get_or_init(|| GILProtected::new(RefCell::new(Vec::new())))
+        .get(py)
 }
 
 #[pyfunction]
 #[pyo3(signature = (table=None, python_fallback=false))]
 pub(crate) fn walking_movement_set_active_table(
+    py: Python<'_>,
     table: Option<&PyWalkingRoutingTable>,
     python_fallback: bool,
 ) {
-    let mut guard = active_routing()
-        .write()
-        .expect("walking_movement active_routing lock poisoned");
-    *guard = match table {
+    *active_routing_cell(py).borrow_mut() = match table {
         Some(t) => ActiveRoutingState::Native(Arc::clone(&t.inner)),
         None if python_fallback => ActiveRoutingState::PythonFallback,
         None => ActiveRoutingState::Unset,
@@ -71,11 +79,8 @@ pub(crate) fn walking_movement_set_active_table(
 }
 
 #[pyfunction]
-pub(crate) fn walking_movement_clear_pending() {
-    pending_starts()
-        .lock()
-        .expect("walking_movement pending_starts lock poisoned")
-        .clear();
+pub(crate) fn walking_movement_clear_pending(py: Python<'_>) {
+    pending_starts_cell(py).borrow_mut().clear();
 }
 
 fn routing_err_to_py(err: RoutingError) -> PyErr {
@@ -248,6 +253,14 @@ fn destination_from_char(py: Python<'_>, ch: &Bound<'_, PyAny>) -> PyResult<Opti
 }
 
 fn destination_of_py(py: Python<'_>, game: &Bound<'_, PyAny>, who: &str) -> PyResult<Option<Arc<str>>> {
+    if let Ok(rs) = game.downcast::<PyRustGameState>() {
+        return Ok(rs.get().inner.characters.get(who).and_then(|ch| {
+            match ch.data.get(DESTINATION_KEY) {
+                Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+                _ => None,
+            }
+        }));
+    }
     let chars = game.getattr(intern!(py, "characters"))?;
     let ch = chars.call_method1(intern!(py, "get"), (who,))?;
     if ch.is_none() {
@@ -260,6 +273,24 @@ fn parse_walk_target_py(
     py: Python<'_>,
     act: &Bound<'_, PyAny>,
 ) -> PyResult<(Option<Arc<str>>, Option<Arc<str>>)> {
+    if let Ok(ra) = act.downcast::<PyRustAction>() {
+        if ra.get().raw_action_data.is_none() {
+            return Ok(match &ra.get().inner.action_data {
+                Value::Map(inner) => {
+                    let to_loc = match inner.get("to") {
+                        Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+                        _ => None,
+                    };
+                    let dest = match inner.get("destination") {
+                        Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+                        _ => None,
+                    };
+                    (to_loc, dest)
+                }
+                _ => (None, None),
+            });
+        }
+    }
     let data = act.getattr(intern!(py, "action_data"))?;
     if let Ok(pm) = data.downcast::<PyPersistentMap>() {
         let inner = &pm.borrow().inner;
@@ -313,11 +344,8 @@ fn parse_walk_target_py(
     Ok((None, None))
 }
 
-fn snapshot_routing_table() -> Option<Option<Arc<RoutingTable>>> {
-    let guard = active_routing()
-        .read()
-        .expect("walking_movement active_routing lock poisoned");
-    match &*guard {
+fn snapshot_routing_table(py: Python<'_>) -> Option<Option<Arc<RoutingTable>>> {
+    match &*active_routing_cell(py).borrow() {
         ActiveRoutingState::Unset => Some(None),
         ActiveRoutingState::Native(t) => Some(Some(Arc::clone(t))),
         ActiveRoutingState::PythonFallback => None,
@@ -332,7 +360,7 @@ fn check_passability_native<'py>(
     from_loc: &str,
     to_loc: &str,
 ) -> PyResult<(bool, Option<Bound<'py, PyAny>>)> {
-    if !engine.has_active_hooks(CHECK_PASSABILITY_HOOK) {
+    if !engine.has_active_hooks(py, CHECK_PASSABILITY_HOOK) {
         return Ok((true, None));
     }
     let call_args = PyTuple::new(
@@ -480,94 +508,118 @@ fn native_prepare_started_action<'py>(
     if args.len() != 1 {
         return Ok(None);
     }
-    let act = args.get_item(0)?;
-    let aid_obj = act.getattr(intern!(py, "action_id"))?;
-    let aid_s: &str = aid_obj.extract()?;
-    let who_obj = act.getattr(intern!(py, "who"))?;
-    let who_arc = extract_str_key(py, &who_obj)?;
-
-    if aid_s != WALK_ACTION_ID {
-        pending_starts()
-            .lock()
-            .expect("walking_movement pending_starts lock poisoned")
-            .push(PendingStart {
-                who: who_arc,
-                action_id: Arc::from(aid_s),
-                force_clear: false,
-                clear_reason: Some("non_walk_action"),
-                verified_hop: None,
-            });
-        return Ok(Some(args.clone().into_any().unbind()));
-    }
-
-    let Some(table_opt) = snapshot_routing_table() else {
+    let Some(table_opt) = snapshot_routing_table(py) else {
         return Ok(None);
     };
+    let act = args.get_item(0)?;
+    let (aid_arc, who_arc) = if let Ok(ra) = act.downcast::<PyRustAction>() {
+        let a = &ra.get().inner;
+        (a.action_id.clone(), a.who.clone())
+    } else {
+        let aid_obj = act.getattr(intern!(py, "action_id"))?;
+        let aid_s: &str = aid_obj.extract()?;
+        let who_obj = act.getattr(intern!(py, "who"))?;
+        (Arc::from(aid_s), extract_str_key(py, &who_obj)?)
+    };
 
-    let state = engine.read_boundary(py)?;
-    let chars = state.getattr(intern!(py, "characters"))?;
-    let ch = chars.call_method1(intern!(py, "get"), (who_arc.as_ref(),))?;
-    if ch.is_none() {
-        pending_starts()
-            .lock()
-            .expect("walking_movement pending_starts lock poisoned")
-            .push(PendingStart {
-                who: who_arc,
-                action_id: Arc::from(WALK_ACTION_ID),
-                force_clear: false,
-                clear_reason: None,
-                verified_hop: None,
-            });
+    if aid_arc.as_ref() != WALK_ACTION_ID {
+        pending_starts_cell(py).borrow_mut().push(PendingStart {
+            who: who_arc,
+            action_id: aid_arc,
+            force_clear: false,
+            clear_reason: Some("non_walk_action"),
+            verified_hop: None,
+        });
         return Ok(Some(args.clone().into_any().unbind()));
     }
 
-    let from_loc = extract_norm_location_from_char(&ch)?;
+    let state = engine.read_boundary(py)?;
+    let (char_present, from_loc, rust_clock) = if let Ok(rs) = state.downcast::<PyRustGameState>() {
+        let g = &rs.get().inner;
+        match g.characters.get(who_arc.as_ref()) {
+            None => (false, None, Some(g.clock)),
+            Some(ch) => {
+                let loc = match ch.data.get(LOC_KEY) {
+                    Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+                    _ => None,
+                };
+                (true, loc, Some(g.clock))
+            }
+        }
+    } else {
+        let chars = state.getattr(intern!(py, "characters"))?;
+        let ch = chars.call_method1(intern!(py, "get"), (who_arc.as_ref(),))?;
+        if ch.is_none() {
+            (false, None, None)
+        } else {
+            (true, extract_norm_location_from_char(&ch)?, None)
+        }
+    };
+    if !char_present {
+        pending_starts_cell(py).borrow_mut().push(PendingStart {
+            who: who_arc,
+            action_id: Arc::from(WALK_ACTION_ID),
+            force_clear: false,
+            clear_reason: None,
+            verified_hop: None,
+        });
+        return Ok(Some(args.clone().into_any().unbind()));
+    }
+
     let mut current_act = act;
-    let mut seen_targets: HashSet<Arc<str>> = HashSet::new();
+    let mut seen_targets: Option<HashSet<Arc<str>>> = None;
+    let mut first_target: Option<Arc<str>> = None;
     let mut is_detour = false;
 
     for _ in 0..=MAX_PASSABILITY_DETOURS {
         let (to_loc_opt, action_dest) = parse_walk_target_py(py, &current_act)?;
+        let already_seen = match (&to_loc_opt, &first_target, &seen_targets) {
+            (Some(tl), Some(ft), None) => ft.as_ref() == tl.as_ref(),
+            (Some(tl), _, Some(set)) => set.contains(tl),
+            _ => false,
+        };
         let valid_edge = match (&from_loc, &to_loc_opt, &table_opt) {
             (Some(fl), Some(tl), Some(tbl)) => {
-                tbl.has_edge(fl.as_ref(), tl.as_ref()) && !seen_targets.contains(tl)
+                tbl.has_edge(fl.as_ref(), tl.as_ref()) && !already_seen
             }
             _ => false,
         };
         if !valid_edge {
-            let clock: i64 = state.getattr(intern!(py, "clock"))?.extract()?;
+            let clock: i64 = match rust_clock {
+                Some(c) => c,
+                None => state.getattr(intern!(py, "clock"))?.extract()?,
+            };
             let idle_act = new_idle_hop_action(py, engine, who_arc.as_ref(), clock)?;
-            pending_starts()
-                .lock()
-                .expect("walking_movement pending_starts lock poisoned")
-                .push(PendingStart {
-                    who: who_arc,
-                    action_id: Arc::from(engine.bindings().idle_name()),
-                    force_clear: true,
-                    clear_reason: Some(if is_detour { "blocked" } else { "unreachable" }),
-                    verified_hop: None,
-                });
+            pending_starts_cell(py).borrow_mut().push(PendingStart {
+                who: who_arc,
+                action_id: Arc::from(engine.bindings().idle_name()),
+                force_clear: true,
+                clear_reason: Some(if is_detour { "blocked" } else { "unreachable" }),
+                verified_hop: None,
+            });
             let out = PyTuple::new(py, [idle_act.unbind()])?;
             return Ok(Some(out.into_any().unbind()));
         }
 
         let fl = from_loc.as_ref().expect("checked");
         let tl = to_loc_opt.expect("checked");
-        seen_targets.insert(tl.clone());
 
-        let (passable, sub_opt) =
-            check_passability_native(py, engine, &state, who_arc.as_ref(), fl.as_ref(), tl.as_ref())?;
+        let (passable, sub_opt) = check_passability_native(
+            py,
+            engine,
+            &state,
+            who_arc.as_ref(),
+            fl.as_ref(),
+            tl.as_ref(),
+        )?;
         if passable {
-            pending_starts()
-                .lock()
-                .expect("walking_movement pending_starts lock poisoned")
-                .push(PendingStart {
-                    who: who_arc,
-                    action_id: Arc::from(WALK_ACTION_ID),
-                    force_clear: false,
-                    clear_reason: None,
-                    verified_hop: Some((fl.clone(), tl, action_dest)),
-                });
+            pending_starts_cell(py).borrow_mut().push(PendingStart {
+                who: who_arc,
+                action_id: Arc::from(WALK_ACTION_ID),
+                force_clear: false,
+                clear_reason: None,
+                verified_hop: Some((fl.clone(), tl, action_dest)),
+            });
             if !is_detour {
                 return Ok(Some(args.clone().into_any().unbind()));
             }
@@ -575,19 +627,30 @@ fn native_prepare_started_action<'py>(
             return Ok(Some(out.into_any().unbind()));
         }
 
+        if let Some(ref mut set) = seen_targets {
+            set.insert(tl);
+        } else if let Some(ft) = first_target.take() {
+            let mut set = HashSet::with_capacity(4);
+            set.insert(ft);
+            set.insert(tl);
+            seen_targets = Some(set);
+        } else {
+            first_target = Some(tl);
+        }
+
         let Some(sub_action) = sub_opt else {
-            let clock: i64 = state.getattr(intern!(py, "clock"))?.extract()?;
+            let clock: i64 = match rust_clock {
+                Some(c) => c,
+                None => state.getattr(intern!(py, "clock"))?.extract()?,
+            };
             let idle_act = new_idle_hop_action(py, engine, who_arc.as_ref(), clock)?;
-            pending_starts()
-                .lock()
-                .expect("walking_movement pending_starts lock poisoned")
-                .push(PendingStart {
-                    who: who_arc,
-                    action_id: Arc::from(engine.bindings().idle_name()),
-                    force_clear: true,
-                    clear_reason: Some("blocked"),
-                    verified_hop: None,
-                });
+            pending_starts_cell(py).borrow_mut().push(PendingStart {
+                who: who_arc,
+                action_id: Arc::from(engine.bindings().idle_name()),
+                force_clear: true,
+                clear_reason: Some("blocked"),
+                verified_hop: None,
+            });
             let out = PyTuple::new(py, [idle_act.unbind()])?;
             return Ok(Some(out.into_any().unbind()));
         };
@@ -609,16 +672,13 @@ fn native_prepare_started_action<'py>(
         let sub_aid_obj = sub_action.getattr(intern!(py, "action_id"))?;
         let sub_aid: &str = sub_aid_obj.extract()?;
         if sub_aid != WALK_ACTION_ID {
-            pending_starts()
-                .lock()
-                .expect("walking_movement pending_starts lock poisoned")
-                .push(PendingStart {
-                    who: who_arc,
-                    action_id: Arc::from(sub_aid),
-                    force_clear: true,
-                    clear_reason: Some("blocked"),
-                    verified_hop: None,
-                });
+            pending_starts_cell(py).borrow_mut().push(PendingStart {
+                who: who_arc,
+                action_id: Arc::from(sub_aid),
+                force_clear: true,
+                clear_reason: Some("blocked"),
+                verified_hop: None,
+            });
             let out = PyTuple::new(py, [sub_action.unbind()])?;
             return Ok(Some(out.into_any().unbind()));
         }
@@ -626,18 +686,18 @@ fn native_prepare_started_action<'py>(
         is_detour = true;
     }
 
-    let clock: i64 = state.getattr(intern!(py, "clock"))?.extract()?;
+    let clock: i64 = match rust_clock {
+        Some(c) => c,
+        None => state.getattr(intern!(py, "clock"))?.extract()?,
+    };
     let idle_act = new_idle_hop_action(py, engine, who_arc.as_ref(), clock)?;
-    pending_starts()
-        .lock()
-        .expect("walking_movement pending_starts lock poisoned")
-        .push(PendingStart {
-            who: who_arc,
-            action_id: Arc::from(engine.bindings().idle_name()),
-            force_clear: true,
-            clear_reason: Some("blocked"),
-            verified_hop: None,
-        });
+    pending_starts_cell(py).borrow_mut().push(PendingStart {
+        who: who_arc,
+        action_id: Arc::from(engine.bindings().idle_name()),
+        force_clear: true,
+        clear_reason: Some("blocked"),
+        verified_hop: None,
+    });
     let out = PyTuple::new(py, [idle_act.unbind()])?;
     Ok(Some(out.into_any().unbind()))
 }
@@ -647,13 +707,10 @@ fn native_finalize_started_action<'py>(
     engine: &PyKernelEngine,
     effects: &Bound<'py, PyAny>,
 ) -> PyResult<Option<PyObject>> {
-    if snapshot_routing_table().is_none() {
+    if snapshot_routing_table(py).is_none() {
         return Ok(None);
     }
-    let pending_opt = pending_starts()
-        .lock()
-        .expect("walking_movement pending_starts lock poisoned")
-        .pop();
+    let pending_opt = pending_starts_cell(py).borrow_mut().pop();
     let Some(pending) = pending_opt else {
         return Ok(Some(effects.clone().unbind()));
     };
@@ -689,6 +746,63 @@ fn native_clear_destination_on_arrival<'py>(
     if touched.is_empty() {
         return Ok(Some(args.after.clone().unbind()));
     }
+    if let Ok(rs) = args.after.downcast::<PyRustGameState>() {
+        let core_after = &rs.get().inner;
+        let mut arrived: Vec<(Arc<str>, Arc<CoreCharacter>)> = Vec::new();
+        for who in touched {
+            let Some(ch) = core_after.characters.get(who.as_ref()) else {
+                continue;
+            };
+            let dest = match ch.data.get(DESTINATION_KEY) {
+                Some(Value::Str(s)) if !s.is_empty() => s.as_ref(),
+                _ => continue,
+            };
+            let loc = match ch.data.get(LOC_KEY) {
+                Some(Value::Str(s)) if !s.is_empty() => s.as_ref(),
+                _ => continue,
+            };
+            if loc == dest {
+                arrived.push((who.clone(), ch.clone()));
+            }
+        }
+        if arrived.is_empty() {
+            return Ok(Some(args.after.clone().unbind()));
+        }
+        let new_chars = if arrived.len() == 1 {
+            let (who, ch) = arrived.into_iter().next().expect("checked");
+            let next_pm = ch.data.insert(DESTINATION_KEY, Value::Null);
+            let new_ch = Arc::new(CoreCharacter::new(ch.action.clone(), next_pm));
+            if args.track_writes {
+                args.changed_slots
+                    .push(Slot::Char(who.clone(), Arc::from(DESTINATION_KEY)));
+            }
+            core_after.characters.insert(who, new_ch)
+        } else {
+            let mut cm = core_after.characters.mutate();
+            for (who, ch) in arrived {
+                let next_pm = ch.data.insert(DESTINATION_KEY, Value::Null);
+                cm.set(
+                    who.clone(),
+                    Arc::new(CoreCharacter::new(ch.action.clone(), next_pm)),
+                );
+                if args.track_writes {
+                    args.changed_slots
+                        .push(Slot::Char(who, Arc::from(DESTINATION_KEY)));
+                }
+            }
+            cm.finish()
+        };
+        let next_core = CoreGameState::new(
+            core_after.clock,
+            new_chars,
+            core_after.data.clone(),
+            core_after.index.clone(),
+        );
+        return Ok(Some(
+            Py::new(py, PyRustGameState::from_inner(next_core))?.into_any(),
+        ));
+    }
+
     let chars = args.after.getattr(intern!(py, "characters"))?;
     let mut arrived: Vec<(Arc<str>, Bound<'py, PyAny>, PersistentMap)> = Vec::new();
     for who in touched {
@@ -757,20 +871,20 @@ fn native_clear_pending_on_failure<'py>(
     _engine: &PyKernelEngine,
     _args: &Bound<'py, PyTuple>,
 ) -> PyResult<Option<PyObject>> {
-    walking_movement_clear_pending();
-    if snapshot_routing_table().is_none() {
+    walking_movement_clear_pending(py);
+    if snapshot_routing_table(py).is_none() {
         return Ok(None);
     }
     Ok(Some(PyTuple::empty(py).into_any().unbind()))
 }
 
 fn native_clear_pending_on_reset<'py>(
-    _py: Python<'py>,
+    py: Python<'py>,
     _engine: &PyKernelEngine,
     game: &Bound<'py, PyAny>,
 ) -> PyResult<Option<PyObject>> {
-    walking_movement_clear_pending();
-    if snapshot_routing_table().is_none() {
+    walking_movement_clear_pending(py);
+    if snapshot_routing_table(py).is_none() {
         return Ok(None);
     }
     Ok(Some(game.clone().unbind()))
@@ -785,21 +899,47 @@ fn native_body_walk<'py>(
         return Ok(None);
     }
     let act = args.get_item(0)?;
-    let aid_obj = act.getattr(intern!(py, "action_id"))?;
-    let aid_s: &str = aid_obj.extract()?;
-    if aid_s != WALK_ACTION_ID {
-        return Err(PyRuntimeError::new_err(format!(
-            "{WALK_ACTION_ID} got an action of {aid_s}"
-        )));
-    }
-    let who_arc = extract_str_key(py, &act.getattr(intern!(py, "who"))?)?;
+    let (who_arc, to_loc_opt, action_dest) =
+        if let Some(ra) = act.downcast::<PyRustAction>().ok().filter(|r| r.get().raw_action_data.is_none())
+        {
+        let a = &ra.get().inner;
+        if a.action_id.as_ref() != WALK_ACTION_ID {
+            return Err(PyRuntimeError::new_err(format!(
+                "{WALK_ACTION_ID} got an action of {}",
+                a.action_id
+            )));
+        }
+        let (to_loc, dest) = match &a.action_data {
+            Value::Map(inner) => {
+                let to_loc = match inner.get("to") {
+                    Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+                    _ => None,
+                };
+                let dest = match inner.get("destination") {
+                    Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+                    _ => None,
+                };
+                (to_loc, dest)
+            }
+            _ => (None, None),
+        };
+        (a.who.clone(), to_loc, dest)
+    } else {
+        let aid_obj = act.getattr(intern!(py, "action_id"))?;
+        let aid_s: &str = aid_obj.extract()?;
+        if aid_s != WALK_ACTION_ID {
+            return Err(PyRuntimeError::new_err(format!(
+                "{WALK_ACTION_ID} got an action of {aid_s}"
+            )));
+        }
+        let who_arc = extract_str_key(py, &act.getattr(intern!(py, "who"))?)?;
+        let (to_loc_opt, action_dest) = parse_walk_target_py(py, &act)?;
+        (who_arc, to_loc_opt, action_dest)
+    };
     let state = engine.read_boundary(py)?;
-    let (to_loc_opt, action_dest) = parse_walk_target_py(py, &act)?;
 
     let verified_opt = {
-        let guard = pending_starts()
-            .lock()
-            .expect("walking_movement pending_starts lock poisoned");
+        let guard = pending_starts_cell(py).borrow();
         guard
             .last()
             .filter(|p| p.who.as_ref() == who_arc.as_ref())
@@ -813,7 +953,7 @@ fn native_body_walk<'py>(
             (v_from, v_to)
         }
         _ => {
-            let Some(table_opt) = snapshot_routing_table() else {
+            let Some(table_opt) = snapshot_routing_table(py) else {
                 return Ok(None);
             };
             let from_loc_opt = location_of_py(&state, who_arc.as_ref())?;
@@ -915,21 +1055,34 @@ fn native_body_apply_destination<'py>(
         )));
     }
     let who = require_non_empty_str(py, &who_obj, "who")?;
-    let chars = game.getattr(intern!(py, "characters"))?;
-    let ch = chars.call_method1(intern!(py, "get"), (who.as_ref(),))?;
-    if ch.is_none() {
-        return Ok(Some(game.unbind()));
-    }
-    let ch_data = ch.getattr(intern!(py, "data"))?;
-    let Ok(pm) = ch_data.downcast::<PyPersistentMap>() else {
-        return Ok(None);
+    let (cur_raw, cur_loc) = if let Ok(rs) = game.downcast::<PyRustGameState>() {
+        let Some(ch) = rs.get().inner.characters.get(who.as_ref()) else {
+            return Ok(Some(game.unbind()));
+        };
+        let raw = ch.data.get(DESTINATION_KEY).cloned();
+        let loc = match ch.data.get(LOC_KEY) {
+            Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+            _ => None,
+        };
+        (raw, loc)
+    } else {
+        let chars = game.getattr(intern!(py, "characters"))?;
+        let ch = chars.call_method1(intern!(py, "get"), (who.as_ref(),))?;
+        if ch.is_none() {
+            return Ok(Some(game.unbind()));
+        }
+        let ch_data = ch.getattr(intern!(py, "data"))?;
+        let Ok(pm) = ch_data.downcast::<PyPersistentMap>() else {
+            return Ok(None);
+        };
+        let raw = pm.borrow().inner.get(DESTINATION_KEY).cloned();
+        let loc = match pm.borrow().inner.get(LOC_KEY) {
+            Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+            _ => None,
+        };
+        (raw, loc)
     };
-    let cur_raw = pm.borrow().inner.get(DESTINATION_KEY).cloned();
     let cur_dest = match &cur_raw {
-        Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
-        _ => None,
-    };
-    let cur_loc = match pm.borrow().inner.get(LOC_KEY) {
         Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
         _ => None,
     };
@@ -1009,39 +1162,56 @@ pub(crate) fn walking_movement_continuation_action_fast(
     if who_s.is_empty() {
         return Ok(py.None());
     }
-    let index_obj = game.getattr(intern!(py, "index"))?;
-    if !index_obj.is_instance_of::<PyPersistentMap>() {
-        // TrackedGameState or custom state: fall back to Python.
-        return Ok(fallback_sentinel.clone().unbind());
-    }
-    let chars = game.getattr(intern!(py, "characters"))?;
-    let ch = chars.call_method1(intern!(py, "get"), (who_s,))?;
-    if ch.is_none() {
-        return Ok(py.None());
-    }
-    let ch_data = ch.getattr(intern!(py, "data"))?;
-    let Ok(pm) = ch_data.downcast::<PyPersistentMap>() else {
-        return Ok(fallback_sentinel.clone().unbind());
-    };
-    let (dest, current_loc) = {
-        let inner = &pm.borrow().inner;
-        let dest = match inner.get(DESTINATION_KEY) {
+    let (dest, current_loc, clock) = if let Ok(rs) = game.downcast::<PyRustGameState>() {
+        let core_g = &rs.get().inner;
+        let Some(ch) = core_g.characters.get(who_s) else {
+            return Ok(py.None());
+        };
+        let dest = match ch.data.get(DESTINATION_KEY) {
             Some(Value::Str(s)) if !s.is_empty() => s.clone(),
             _ => return Ok(py.None()),
         };
-        let loc = match inner.get(LOC_KEY) {
+        let loc = match ch.data.get(LOC_KEY) {
             Some(Value::Str(s)) if !s.is_empty() => s.clone(),
             _ => return Ok(py.None()),
         };
-        (dest, loc)
+        (dest, loc, core_g.clock)
+    } else {
+        let index_obj = game.getattr(intern!(py, "index"))?;
+        if !index_obj.is_instance_of::<PyPersistentMap>() {
+            return Ok(fallback_sentinel.clone().unbind());
+        }
+        let chars = game.getattr(intern!(py, "characters"))?;
+        let ch = chars.call_method1(intern!(py, "get"), (who_s,))?;
+        if ch.is_none() {
+            return Ok(py.None());
+        }
+        let ch_data = ch.getattr(intern!(py, "data"))?;
+        let Ok(pm) = ch_data.downcast::<PyPersistentMap>() else {
+            return Ok(fallback_sentinel.clone().unbind());
+        };
+        let (dest, current_loc) = {
+            let inner = &pm.borrow().inner;
+            let dest = match inner.get(DESTINATION_KEY) {
+                Some(Value::Str(s)) if !s.is_empty() => s.clone(),
+                _ => return Ok(py.None()),
+            };
+            let loc = match inner.get(LOC_KEY) {
+                Some(Value::Str(s)) if !s.is_empty() => s.clone(),
+                _ => return Ok(py.None()),
+            };
+            (dest, loc)
+        };
+        let clock: i64 = game.getattr(intern!(py, "clock"))?.extract()?;
+        (dest, current_loc, clock)
     };
     if current_loc == dest {
         return Ok(py.None());
     }
-    if engine.has_any_active_hooks(&[SHOULD_HAND_TO_DECIDER_HOOK, CHECK_PASSABILITY_HOOK]) {
+    if engine.has_any_active_hooks(py, &[SHOULD_HAND_TO_DECIDER_HOOK, CHECK_PASSABILITY_HOOK]) {
         return Ok(fallback_sentinel.clone().unbind());
     }
-    let Some(table_opt) = snapshot_routing_table() else {
+    let Some(table_opt) = snapshot_routing_table(py) else {
         return Ok(fallback_sentinel.clone().unbind());
     };
     let Some(table) = table_opt else {
@@ -1053,10 +1223,23 @@ pub(crate) fn walking_movement_continuation_action_fast(
     let duration = table
         .hop_duration(current_loc.as_ref(), nxt)
         .map_err(routing_err_to_py)?;
-    let clock: i64 = game.getattr(intern!(py, "clock"))?.extract()?;
-    let payload = PersistentMap::empty()
-        .insert("to", Value::Str(Arc::from(nxt)))
-        .insert("destination", Value::Str(dest));
+    let payload = PersistentMap::from_entries([
+        ("destination", Value::Str(dest)),
+        ("to", Value::Str(Arc::from(nxt))),
+    ]);
+    if game.is_instance_of::<PyRustGameState>() {
+        let core_act = CoreAction {
+            who: Arc::from(who_s),
+            action_id: Arc::from(WALK_ACTION_ID),
+            action_data: Value::Map(payload),
+            start: clock,
+            duration,
+            status: CoreActionStatus::InProgress,
+            interrupted_at: None,
+            end_settled: false,
+        };
+        return Ok(Py::new(py, PyRustAction::from_inner(core_act))?.into_any());
+    }
     let py_payload = wrap_persistent_map(py, payload)?.into_bound(py);
     let bindings = engine.bindings();
     let act = bindings.new_action(
@@ -1094,7 +1277,7 @@ pub(crate) fn walking_movement_make_walk_action_fast(
     let resolved_duration = match duration {
         Some(dur) if !dur.is_none() => require_positive_int(dur, "duration")?,
         _ => {
-            let Some(table_opt) = snapshot_routing_table() else {
+            let Some(table_opt) = snapshot_routing_table(py) else {
                 return Ok(fallback_sentinel
                     .map(|s| s.clone().unbind())
                     .unwrap_or_else(|| py.None()));
@@ -1116,10 +1299,30 @@ pub(crate) fn walking_movement_make_walk_action_fast(
             }
         }
     };
-    let clock: i64 = game.getattr(intern!(py, "clock"))?.extract()?;
-    let mut payload = PersistentMap::empty().insert("to", Value::Str(to_key));
-    if let Some(dest) = dest_opt {
-        payload = payload.insert("destination", Value::Str(dest));
+    let clock: i64 = if let Ok(rs) = game.downcast::<PyRustGameState>() {
+        rs.get().inner.clock
+    } else {
+        game.getattr(intern!(py, "clock"))?.extract()?
+    };
+    let payload = match dest_opt {
+        Some(dest) => PersistentMap::from_entries([
+            ("destination", Value::Str(dest)),
+            ("to", Value::Str(to_key)),
+        ]),
+        None => PersistentMap::from_entries([("to", Value::Str(to_key))]),
+    };
+    if game.is_instance_of::<PyRustGameState>() {
+        let core_act = CoreAction {
+            who: who_key,
+            action_id: Arc::from(WALK_ACTION_ID),
+            action_data: Value::Map(payload),
+            start: clock,
+            duration: resolved_duration,
+            status: CoreActionStatus::InProgress,
+            interrupted_at: None,
+            end_settled: false,
+        };
+        return Ok(Py::new(py, PyRustAction::from_inner(core_act))?.into_any());
     }
     let py_payload = wrap_persistent_map(py, payload)?.into_bound(py);
     let bindings = engine.bindings();

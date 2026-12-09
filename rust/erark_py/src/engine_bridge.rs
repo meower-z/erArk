@@ -1,27 +1,34 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock, RwLock};
 
 use erark_core::{
-    ActionMeta, CYCLE_LIMIT, ChangePayload, CheckId, CommitCause, CommitRouter, Effect,
-    EngineError, HOOK_APPLY_EFFECTS, HOOK_CLAMP_TIME_ELAPSE, HOOK_END_ACTION,
-    HOOK_PICK_NEXT_ACTION, HOOK_START_ACTION, HOOK_STEP_FAILED, HOOK_TIME_ELAPSE, HookIndex,
-    SealTable, Slot, Value, WatchSpec,
+    Action as CoreAction, ActionMeta, ActionStatus as CoreActionStatus, CYCLE_LIMIT, ChangePayload,
+    Character as CoreCharacter, CheckId, CommitCause, CommitRouter, Effect, EngineError,
+    FxBuildHasher, GameState as CoreGameState, HOOK_APPLY_EFFECTS, HOOK_CLAMP_TIME_ELAPSE,
+    HOOK_END_ACTION, HOOK_PICK_NEXT_ACTION, HOOK_START_ACTION, HOOK_STEP_FAILED, HOOK_TIME_ELAPSE,
+    HookIndex, SealTable, Slot, Value, WatchSpec,
 };
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::sync::GILProtected;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PySet, PyString, PyTuple};
 
-use crate::commit_batch::{EffectClasses, PyNativeEffectBatch, RustCommitBatch, extract_data_pm};
+use crate::commit_batch::{
+    BatchTrackState, EffectClasses, PyNativeEffectBatch, RustCommitBatch, extract_data_pm,
+};
 use crate::runtime_bridge::{
     PyActionSchedulerCore, PyPluginLifecycleCore, PyTriggerTrackerCore, trigger_err_to_py,
 };
-use crate::state_bridge::{slot_to_py, state_err_to_py};
-use crate::{PyPersistentMap, extract_str_key, wrap_persistent_map, value_to_py};
+use crate::state_bridge::{
+    PyCharacters, PyRustAction, PyRustCharacter, PyRustGameState, extract_action_status,
+    extract_exact_i64, slot_to_py, state_err_to_py,
+};
+use crate::{PyPersistentMap, extract_str_key, py_to_value, value_to_py, wrap_persistent_map};
 
-type TrackedNativeBatch = (Arc<AtomicBool>, Arc<Mutex<Option<Py<PyTuple>>>>, String);
+type TrackedNativeBatch = (Arc<BatchTrackState>, &'static str);
 
 thread_local! {
     static RESOLVE_NATIVE_BATCHES: RefCell<Vec<Vec<TrackedNativeBatch>>> =
@@ -93,11 +100,10 @@ pub(crate) fn record_native_batch_for_resolve(batch: &PyNativeEffectBatch) {
     if batch.is_empty() {
         return;
     }
-    let flag = batch.settled_flag();
-    let mat = batch.materialized_cache();
+    let track = batch.track_state();
     RESOLVE_NATIVE_BATCHES.with(|stack| {
         if let Some(frame) = stack.borrow_mut().last_mut() {
-            frame.push((flag, mat, "NativeEffectBatch".to_string()));
+            frame.push((track, "NativeEffectBatch"));
         }
     });
 }
@@ -105,7 +111,7 @@ pub(crate) fn record_native_batch_for_resolve(batch: &PyNativeEffectBatch) {
 pub(crate) struct NativeMaintainerArgs<'a, 'py> {
     pub(crate) before: &'a Bound<'py, PyAny>,
     pub(crate) after: &'a Bound<'py, PyAny>,
-    pub(crate) char_map: &'a HashMap<Arc<str>, BTreeSet<Arc<str>>>,
+    pub(crate) char_map: &'a HashMap<Arc<str>, BTreeSet<Arc<str>>, FxBuildHasher>,
     pub(crate) roster_set: &'a BTreeSet<Arc<str>>,
     pub(crate) changed_slots: &'a mut Vec<Slot>,
     pub(crate) track_writes: bool,
@@ -282,6 +288,7 @@ struct MaintainerRunOptions<'a> {
     track_sched: bool,
     track_writes: bool,
     cause: &'a str,
+    py_router_is_none: Option<bool>,
 }
 
 enum PyInputEntry {
@@ -298,6 +305,27 @@ enum PyOutputEntry {
         func: NativeOutputFn,
         fallback: Py<PyAny>,
     },
+}
+
+enum CachedInputEntry {
+    Host(Py<PyAny>),
+    Native {
+        func: NativeInputFn,
+        fallback: Py<PyAny>,
+    },
+}
+
+enum CachedOutputEntry {
+    Host(Py<PyAny>),
+    Native {
+        func: NativeOutputFn,
+        fallback: Py<PyAny>,
+    },
+}
+
+struct CachedHookChain {
+    inputs: Vec<(usize, CachedInputEntry)>,
+    outputs: Vec<(usize, CachedOutputEntry)>,
 }
 
 enum PyMaintainerEntry {
@@ -326,44 +354,305 @@ struct EngineStats {
 struct RegisteredNativeBody {
     func: NativeBodyFn,
     orig_body: Py<PyAny>,
+    name_py: Py<PyString>,
 }
 
 struct RegisteredNativeTrigger {
     func: NativeTriggerFn,
     orig_trigger: Py<PyAny>,
+    trigger_hook_name: String,
+    trigger_hook_py: Py<PyString>,
 }
 
 struct EngineState {
     hooks: HookIndex,
+    cached_chains: HashMap<String, Arc<CachedHookChain>>,
     commit_router: CommitRouter,
     seals: SealTable,
     input_entries: Vec<PyInputEntry>,
     output_entries: Vec<PyOutputEntry>,
     maintainer_entries: Vec<PyMaintainerEntry>,
     native_bodies: HashMap<String, RegisteredNativeBody>,
+    native_rule_bodies: HashMap<String, RegisteredNativeBody>,
     native_triggers: HashMap<String, RegisteredNativeTrigger>,
     stats: EngineStats,
 }
 
+impl EngineState {
+    fn build_cached_chain(
+        &self,
+        py: Python<'_>,
+        chain: &erark_core::CompiledHookChain,
+    ) -> Arc<CachedHookChain> {
+        let mut inputs = Vec::with_capacity(chain.inputs.len());
+        for &(order, cb_id) in &chain.inputs {
+            let entry = match &self.input_entries[cb_id as usize] {
+                PyInputEntry::Host(f) => CachedInputEntry::Host(f.clone_ref(py)),
+                PyInputEntry::Native { func, fallback } => CachedInputEntry::Native {
+                    func: func.clone(),
+                    fallback: fallback.clone_ref(py),
+                },
+            };
+            inputs.push((order, entry));
+        }
+        let mut outputs = Vec::with_capacity(chain.outputs.len());
+        for &(order, cb_id) in &chain.outputs {
+            let entry = match &self.output_entries[cb_id as usize] {
+                PyOutputEntry::Host(f) => CachedOutputEntry::Host(f.clone_ref(py)),
+                PyOutputEntry::Native { func, fallback } => CachedOutputEntry::Native {
+                    func: func.clone(),
+                    fallback: fallback.clone_ref(py),
+                },
+            };
+            outputs.push((order, entry));
+        }
+        Arc::new(CachedHookChain { inputs, outputs })
+    }
+
+    fn refresh_cached_chain(&mut self, py: Python<'_>, name: &str) {
+        if let Some(chain) = self.hooks.get(name) {
+            let built = self.build_cached_chain(py, chain);
+            self.cached_chains.insert(name.to_string(), built);
+        } else {
+            self.cached_chains.remove(name);
+        }
+    }
+
+    fn rebuild_all_cached_chains(&mut self, py: Python<'_>) {
+        self.cached_chains.clear();
+        let pairs: Vec<(String, Arc<CachedHookChain>)> = self
+            .hooks
+            .compiled_all()
+            .iter()
+            .map(|(k, chain)| (k.to_string(), self.build_cached_chain(py, chain)))
+            .collect();
+        for (k, v) in pairs {
+            self.cached_chains.insert(k, v);
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PhaseTag {
+    Idle,
+    Pick,
+    Settle,
+    Other,
+}
+
+struct RunContextData {
+    state: Py<PyAny>,
+    boundary: Py<PyAny>,
+    read_view: Py<PyAny>,
+    phase: Py<PyAny>,
+    phase_tag: PhaseTag,
+    dead: Py<PyAny>,
+    sub: i64,
+    unsettled: i64,
+    commit_cause: Py<PyAny>,
+    current_action: Py<PyAny>,
+    current_time_window: Py<PyAny>,
+    scheduler: Py<PyAny>,
+    triggers: Py<PyAny>,
+}
+
+#[pyclass(frozen, name = "RunContext")]
+pub struct PyRunContext {
+    inner: GILProtected<RefCell<RunContextData>>,
+}
+
+impl PyRunContext {
+    #[inline]
+    fn data_ref<'a>(&'a self, py: Python<'a>) -> std::cell::Ref<'a, RunContextData> {
+        self.inner.get(py).borrow()
+    }
+
+    #[inline]
+    fn data_mut<'a>(&'a self, py: Python<'a>) -> std::cell::RefMut<'a, RunContextData> {
+        self.inner.get(py).borrow_mut()
+    }
+}
+
+#[pymethods]
+impl PyRunContext {
+    #[new]
+    fn new(
+        py: Python<'_>,
+        state: Py<PyAny>,
+        boundary: Py<PyAny>,
+        scheduler: Py<PyAny>,
+        triggers: Py<PyAny>,
+    ) -> Self {
+        let data = RunContextData {
+            state,
+            boundary,
+            read_view: py.None(),
+            phase: intern!(py, "idle").clone().into_any().unbind(),
+            phase_tag: PhaseTag::Idle,
+            dead: PyList::empty(py).into_any().unbind(),
+            sub: 0,
+            unsettled: 0,
+            commit_cause: intern!(py, "direct").clone().into_any().unbind(),
+            current_action: py.None(),
+            current_time_window: py.None(),
+            scheduler,
+            triggers,
+        };
+        Self {
+            inner: GILProtected::new(RefCell::new(data)),
+        }
+    }
+
+    #[getter]
+    fn state(&self, py: Python<'_>) -> Py<PyAny> {
+        self.data_ref(py).state.clone_ref(py)
+    }
+
+    #[setter]
+    fn set_state(&self, py: Python<'_>, val: Py<PyAny>) {
+        let _old = std::mem::replace(&mut self.data_mut(py).state, val);
+    }
+
+    #[getter]
+    fn boundary(&self, py: Python<'_>) -> Py<PyAny> {
+        self.data_ref(py).boundary.clone_ref(py)
+    }
+
+    #[setter]
+    fn set_boundary(&self, py: Python<'_>, val: Py<PyAny>) {
+        let _old = std::mem::replace(&mut self.data_mut(py).boundary, val);
+    }
+
+    #[getter]
+    fn read_view(&self, py: Python<'_>) -> Py<PyAny> {
+        self.data_ref(py).read_view.clone_ref(py)
+    }
+
+    #[setter]
+    fn set_read_view(&self, py: Python<'_>, val: Py<PyAny>) {
+        let _old = std::mem::replace(&mut self.data_mut(py).read_view, val);
+    }
+
+    #[getter]
+    fn phase(&self, py: Python<'_>) -> Py<PyAny> {
+        self.data_ref(py).phase.clone_ref(py)
+    }
+
+    #[setter]
+    fn set_phase(&self, py: Python<'_>, val: Py<PyAny>) {
+        let tag = match val.bind(py).extract::<&str>() {
+            Ok("idle") => PhaseTag::Idle,
+            Ok("pick") => PhaseTag::Pick,
+            Ok("settle") => PhaseTag::Settle,
+            _ => PhaseTag::Other,
+        };
+        let _old = {
+            let mut d = self.data_mut(py);
+            d.phase_tag = tag;
+            std::mem::replace(&mut d.phase, val)
+        };
+    }
+
+    #[getter]
+    fn dead(&self, py: Python<'_>) -> Py<PyAny> {
+        self.data_ref(py).dead.clone_ref(py)
+    }
+
+    #[setter]
+    fn set_dead(&self, py: Python<'_>, val: Py<PyAny>) {
+        let _old = std::mem::replace(&mut self.data_mut(py).dead, val);
+    }
+
+    #[getter]
+    fn sub(&self, py: Python<'_>) -> i64 {
+        self.data_ref(py).sub
+    }
+
+    #[setter]
+    fn set_sub(&self, py: Python<'_>, val: i64) {
+        self.data_mut(py).sub = val;
+    }
+
+    #[getter]
+    fn unsettled(&self, py: Python<'_>) -> i64 {
+        self.data_ref(py).unsettled
+    }
+
+    #[setter]
+    fn set_unsettled(&self, py: Python<'_>, val: i64) {
+        self.data_mut(py).unsettled = val;
+    }
+
+    #[getter]
+    fn commit_cause(&self, py: Python<'_>) -> Py<PyAny> {
+        self.data_ref(py).commit_cause.clone_ref(py)
+    }
+
+    #[setter]
+    fn set_commit_cause(&self, py: Python<'_>, val: Py<PyAny>) {
+        let _old = std::mem::replace(&mut self.data_mut(py).commit_cause, val);
+    }
+
+    #[getter]
+    fn current_action(&self, py: Python<'_>) -> Py<PyAny> {
+        self.data_ref(py).current_action.clone_ref(py)
+    }
+
+    #[setter]
+    fn set_current_action(&self, py: Python<'_>, val: Py<PyAny>) {
+        let _old = std::mem::replace(&mut self.data_mut(py).current_action, val);
+    }
+
+    #[getter]
+    fn current_time_window(&self, py: Python<'_>) -> Py<PyAny> {
+        self.data_ref(py).current_time_window.clone_ref(py)
+    }
+
+    #[setter]
+    fn set_current_time_window(&self, py: Python<'_>, val: Py<PyAny>) {
+        let _old = std::mem::replace(&mut self.data_mut(py).current_time_window, val);
+    }
+
+    #[getter]
+    fn scheduler(&self, py: Python<'_>) -> Py<PyAny> {
+        self.data_ref(py).scheduler.clone_ref(py)
+    }
+
+    #[setter]
+    fn set_scheduler(&self, py: Python<'_>, val: Py<PyAny>) {
+        let _old = std::mem::replace(&mut self.data_mut(py).scheduler, val);
+    }
+
+    #[getter]
+    fn triggers(&self, py: Python<'_>) -> Py<PyAny> {
+        self.data_ref(py).triggers.clone_ref(py)
+    }
+
+    #[setter]
+    fn set_triggers(&self, py: Python<'_>, val: Py<PyAny>) {
+        let _old = std::mem::replace(&mut self.data_mut(py).triggers, val);
+    }
+}
+
 pub(crate) struct KernelBindings {
     core_module: Py<PyAny>,
+    core_dict: Py<PyDict>,
     commit_hooks: Py<PyAny>,
+    use_rust_state_types: bool,
     object_new: Py<PyAny>,
     game_state_new_args: Py<PyTuple>,
     character_new_args: Py<PyTuple>,
     action_new_args: Py<PyTuple>,
     context: Py<PyAny>,
+    rust_context: Option<Py<PyRunContext>>,
+    cached_sched: Option<(Py<PyAny>, Py<PyActionSchedulerCore>)>,
+    cached_triggers: Option<(Py<PyAny>, Py<PyTriggerTrackerCore>)>,
     bodies: Py<PyAny>,
     actions: Py<PyAny>,
-    #[allow(dead_code)]
     ends: Py<PyAny>,
-    lifecycle: Py<PyAny>,
-    #[allow(dead_code)]
-    events: Py<PyAny>,
-    #[allow(dead_code)]
-    event_specs: Py<PyAny>,
-    #[allow(dead_code)]
     owners: Py<PyAny>,
+    lifecycle: Py<PyAny>,
+    lifecycle_core: Option<Py<PyPluginLifecycleCore>>,
     orig_fire_event: Py<PyAny>,
     game_state_cls: Py<PyAny>,
     action_cls: Py<PyAny>,
@@ -407,16 +696,396 @@ impl KernelBindings {
         self.context.bind(py)
     }
 
+    #[inline]
+    pub(crate) fn rust_ctx(&self) -> Option<&Py<PyRunContext>> {
+        self.rust_context.as_ref()
+    }
+
+    #[inline]
+    pub(crate) fn core_dict<'py>(&self, py: Python<'py>) -> &Bound<'py, PyDict> {
+        self.core_dict.bind(py)
+    }
+
+    #[inline]
+    pub(crate) fn sched_core_for<'py>(
+        &self,
+        py: Python<'py>,
+        sched: &Bound<'py, PyAny>,
+    ) -> Option<&Bound<'py, PyActionSchedulerCore>> {
+        let (obj, core) = self.cached_sched.as_ref()?;
+        if obj.as_ptr() == sched.as_ptr() {
+            Some(core.bind(py))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn trig_core_for<'py>(
+        &self,
+        py: Python<'py>,
+        triggers: &Bound<'py, PyAny>,
+    ) -> Option<&Bound<'py, PyTriggerTrackerCore>> {
+        let (obj, core) = self.cached_triggers.as_ref()?;
+        if obj.as_ptr() == triggers.as_ptr() {
+            Some(core.bind(py))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn ctx_phase_tag(&self, py: Python<'_>) -> PyResult<PhaseTag> {
+        if let Some(rc) = &self.rust_context {
+            return Ok(rc.get().data_ref(py).phase_tag);
+        }
+        let phase_obj = self.context.bind(py).getattr(intern!(py, "phase"))?;
+        Ok(match phase_obj.extract::<&str>() {
+            Ok("idle") => PhaseTag::Idle,
+            Ok("pick") => PhaseTag::Pick,
+            Ok("settle") => PhaseTag::Settle,
+            _ => PhaseTag::Other,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn ctx_set_phase_idle(&self, py: Python<'_>) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            let _old = {
+                let mut d = rc.get().data_mut(py);
+                d.phase_tag = PhaseTag::Idle;
+                std::mem::replace(&mut d.phase, intern!(py, "idle").clone().into_any().unbind())
+            };
+            return Ok(());
+        }
+        self.context
+            .bind(py)
+            .setattr(intern!(py, "phase"), intern!(py, "idle"))
+    }
+
+    #[inline]
+    pub(crate) fn ctx_set_phase_pick(&self, py: Python<'_>) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            let _old = {
+                let mut d = rc.get().data_mut(py);
+                d.phase_tag = PhaseTag::Pick;
+                std::mem::replace(&mut d.phase, intern!(py, "pick").clone().into_any().unbind())
+            };
+            return Ok(());
+        }
+        self.context
+            .bind(py)
+            .setattr(intern!(py, "phase"), intern!(py, "pick"))
+    }
+
+    #[inline]
+    pub(crate) fn ctx_set_phase_settle(&self, py: Python<'_>) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            let _old = {
+                let mut d = rc.get().data_mut(py);
+                d.phase_tag = PhaseTag::Settle;
+                std::mem::replace(
+                    &mut d.phase,
+                    intern!(py, "settle").clone().into_any().unbind(),
+                )
+            };
+            return Ok(());
+        }
+        self.context
+            .bind(py)
+            .setattr(intern!(py, "phase"), intern!(py, "settle"))
+    }
+
+    #[inline]
+    pub(crate) fn ctx_state<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        if let Some(rc) = &self.rust_context {
+            return Ok(rc.get().data_ref(py).state.clone_ref(py).into_bound(py));
+        }
+        self.context.bind(py).getattr(intern!(py, "state"))
+    }
+
+    #[inline]
+    pub(crate) fn ctx_set_state(&self, py: Python<'_>, val: &Bound<'_, PyAny>) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            let _old = std::mem::replace(&mut rc.get().data_mut(py).state, val.clone().unbind());
+            return Ok(());
+        }
+        self.context.bind(py).setattr(intern!(py, "state"), val)
+    }
+
+    #[inline]
+    pub(crate) fn ctx_set_boundary(&self, py: Python<'_>, val: &Bound<'_, PyAny>) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            let _old =
+                std::mem::replace(&mut rc.get().data_mut(py).boundary, val.clone().unbind());
+            return Ok(());
+        }
+        self.context.bind(py).setattr(intern!(py, "boundary"), val)
+    }
+
+    #[inline]
+    pub(crate) fn ctx_scheduler<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        if let Some(rc) = &self.rust_context {
+            return Ok(rc.get().data_ref(py).scheduler.clone_ref(py).into_bound(py));
+        }
+        self.context.bind(py).getattr(intern!(py, "scheduler"))
+    }
+
+    #[inline]
+    pub(crate) fn ctx_triggers<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        if let Some(rc) = &self.rust_context {
+            return Ok(rc.get().data_ref(py).triggers.clone_ref(py).into_bound(py));
+        }
+        self.context.bind(py).getattr(intern!(py, "triggers"))
+    }
+
+    #[inline]
+    pub(crate) fn ctx_current_action<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        if let Some(rc) = &self.rust_context {
+            return Ok(rc
+                .get()
+                .data_ref(py)
+                .current_action
+                .clone_ref(py)
+                .into_bound(py));
+        }
+        self.context.bind(py).getattr(intern!(py, "current_action"))
+    }
+
+    #[inline]
+    pub(crate) fn ctx_set_current_action(
+        &self,
+        py: Python<'_>,
+        val: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            let _old = std::mem::replace(
+                &mut rc.get().data_mut(py).current_action,
+                val.clone().unbind(),
+            );
+            return Ok(());
+        }
+        self.context
+            .bind(py)
+            .setattr(intern!(py, "current_action"), val)
+    }
+
+    #[inline]
+    pub(crate) fn ctx_clear_current_action(&self, py: Python<'_>) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            let _old = std::mem::replace(&mut rc.get().data_mut(py).current_action, py.None());
+            return Ok(());
+        }
+        self.context
+            .bind(py)
+            .setattr(intern!(py, "current_action"), py.None())
+    }
+
+    #[inline]
+    pub(crate) fn ctx_current_time_window<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        if let Some(rc) = &self.rust_context {
+            return Ok(rc
+                .get()
+                .data_ref(py)
+                .current_time_window
+                .clone_ref(py)
+                .into_bound(py));
+        }
+        self.context
+            .bind(py)
+            .getattr(intern!(py, "current_time_window"))
+    }
+
+    #[inline]
+    pub(crate) fn ctx_set_current_time_window(
+        &self,
+        py: Python<'_>,
+        val: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            let _old = std::mem::replace(
+                &mut rc.get().data_mut(py).current_time_window,
+                val.clone().unbind(),
+            );
+            return Ok(());
+        }
+        self.context
+            .bind(py)
+            .setattr(intern!(py, "current_time_window"), val)
+    }
+
+    #[inline]
+    pub(crate) fn ctx_clear_current_time_window(&self, py: Python<'_>) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            let _old = std::mem::replace(&mut rc.get().data_mut(py).current_time_window, py.None());
+            return Ok(());
+        }
+        self.context
+            .bind(py)
+            .setattr(intern!(py, "current_time_window"), py.None())
+    }
+
+    #[inline]
+    pub(crate) fn ctx_commit_cause<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        if let Some(rc) = &self.rust_context {
+            return Ok(rc
+                .get()
+                .data_ref(py)
+                .commit_cause
+                .clone_ref(py)
+                .into_bound(py));
+        }
+        self.context.bind(py).getattr(intern!(py, "commit_cause"))
+    }
+
+    #[inline]
+    pub(crate) fn ctx_set_commit_cause(
+        &self,
+        py: Python<'_>,
+        val: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            let _old = std::mem::replace(
+                &mut rc.get().data_mut(py).commit_cause,
+                val.clone().unbind(),
+            );
+            return Ok(());
+        }
+        self.context
+            .bind(py)
+            .setattr(intern!(py, "commit_cause"), val)
+    }
+
+    #[inline]
+    pub(crate) fn ctx_set_commit_cause_direct(&self, py: Python<'_>) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            let _old = std::mem::replace(
+                &mut rc.get().data_mut(py).commit_cause,
+                intern!(py, "direct").clone().into_any().unbind(),
+            );
+            return Ok(());
+        }
+        self.context
+            .bind(py)
+            .setattr(intern!(py, "commit_cause"), intern!(py, "direct"))
+    }
+
+    #[inline]
+    pub(crate) fn ctx_clear_dead_if_nonempty(&self, py: Python<'_>) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            let need_clear = {
+                let d = rc.get().data_ref(py);
+                match d.dead.bind(py).downcast::<PyList>() {
+                    Ok(dl) => !dl.is_empty(),
+                    Err(_) => true,
+                }
+            };
+            if need_clear {
+                let _old = std::mem::replace(
+                    &mut rc.get().data_mut(py).dead,
+                    PyList::empty(py).into_any().unbind(),
+                );
+            }
+            return Ok(());
+        }
+        let ctx = self.context.bind(py);
+        let dead_obj = ctx.getattr(intern!(py, "dead"))?;
+        if let Ok(dead_list) = dead_obj.downcast::<PyList>() {
+            if !dead_list.is_empty() {
+                ctx.setattr(intern!(py, "dead"), PyList::empty(py))?;
+            }
+        } else {
+            ctx.setattr(intern!(py, "dead"), PyList::empty(py))?;
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn ctx_dead_if_nonempty<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        if let Some(rc) = &self.rust_context {
+            let dead_obj: Py<PyAny> = {
+                let d = rc.get().data_ref(py);
+                if let Ok(dl) = d.dead.bind(py).downcast::<PyList>() {
+                    if dl.is_empty() {
+                        return Ok(None);
+                    }
+                    return Ok(Some(d.dead.clone_ref(py).into_bound(py)));
+                }
+                d.dead.clone_ref(py)
+            };
+            let dead_b = dead_obj.into_bound(py);
+            if !dead_b.is_truthy()? {
+                return Ok(None);
+            }
+            return Ok(Some(dead_b));
+        }
+        let dead_now = self.context.bind(py).getattr(intern!(py, "dead"))?;
+        let has_dead = if let Ok(dl) = dead_now.downcast::<PyList>() {
+            !dl.is_empty()
+        } else {
+            dead_now.is_truthy()?
+        };
+        if has_dead {
+            Ok(Some(dead_now))
+        } else {
+            Ok(None)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn ctx_inc_unsettled(&self, py: Python<'_>) -> PyResult<i64> {
+        if let Some(rc) = &self.rust_context {
+            let mut d = rc.get().data_mut(py);
+            d.unsettled += 1;
+            return Ok(d.unsettled);
+        }
+        let ctx = self.context.bind(py);
+        let next = ctx.getattr(intern!(py, "unsettled"))?.extract::<i64>()? + 1;
+        ctx.setattr(intern!(py, "unsettled"), next)?;
+        Ok(next)
+    }
+
+    #[inline]
+    pub(crate) fn ctx_reset_unsettled(&self, py: Python<'_>) -> PyResult<()> {
+        if let Some(rc) = &self.rust_context {
+            rc.get().data_mut(py).unsettled = 0;
+            return Ok(());
+        }
+        self.context.bind(py).setattr(intern!(py, "unsettled"), 0i64)
+    }
+
+    #[inline]
+    pub(crate) fn lifecycle_in_transition(&self, py: Python<'_>) -> PyResult<bool> {
+        if let Some(lc) = &self.lifecycle_core {
+            return Ok(lc.borrow(py).inner.in_transition());
+        }
+        let lifecycle = self.lifecycle.bind(py);
+        let lc_core = lifecycle.getattr(intern!(py, "_core"))?;
+        if let Ok(cell) = lc_core.downcast::<PyPluginLifecycleCore>() {
+            Ok(cell.borrow().inner.in_transition())
+        } else {
+            lifecycle
+                .getattr(intern!(py, "in_transition"))?
+                .extract::<bool>()
+        }
+    }
+
     pub(crate) fn actions<'py>(&self, py: Python<'py>) -> &Bound<'py, PyAny> {
         self.actions.bind(py)
     }
 
-    pub(crate) fn ends<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        self.core_module.bind(py).getattr(intern!(py, "_ends"))
+    pub(crate) fn ends<'py>(&self, py: Python<'py>) -> &Bound<'py, PyAny> {
+        self.ends.bind(py)
     }
 
-    pub(crate) fn owners<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        self.core_module.bind(py).getattr(intern!(py, "_owners"))
+    pub(crate) fn owners<'py>(&self, py: Python<'py>) -> &Bound<'py, PyAny> {
+        self.owners.bind(py)
     }
 
     pub(crate) fn event_specs<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
@@ -536,6 +1205,30 @@ impl KernelBindings {
         data: Bound<'py, PyAny>,
         index: PyObject,
     ) -> PyResult<Bound<'py, PyAny>> {
+        if self.use_rust_state_types {
+            if let (Ok(chars), Ok(data_pm), Ok(index_pm)) = (
+                characters.downcast::<PyCharacters>(),
+                data.downcast::<PyPersistentMap>(),
+                index.bind(py).downcast::<PyPersistentMap>(),
+            ) {
+                let clock_val = extract_exact_i64(&clock, "clock")?;
+                return Ok(Py::new(
+                    py,
+                    PyRustGameState::from_inner(CoreGameState::new(
+                        clock_val,
+                        chars.get().inner.clone(),
+                        data_pm.get().inner.clone(),
+                        index_pm.get().inner.clone(),
+                    )),
+                )?
+                .into_bound(py)
+                .into_any());
+            }
+            return self
+                .game_state_cls
+                .bind(py)
+                .call1((clock, characters, data, index));
+        }
         let obj = self.fast_alloc(py, &self.game_state_new_args)?;
         Self::fast_set_attr(&obj, intern!(py, "clock"), &clock)?;
         Self::fast_set_attr(&obj, intern!(py, "characters"), &characters)?;
@@ -550,6 +1243,24 @@ impl KernelBindings {
         action: Bound<'py, PyAny>,
         data: Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
+        if self.use_rust_state_types {
+            if let (Ok(act), Ok(data_pm)) = (
+                action.downcast::<PyRustAction>(),
+                data.downcast::<PyPersistentMap>(),
+            ) {
+                let core_act = act.get().frozen_core_action(py)?;
+                return Ok(Py::new(
+                    py,
+                    PyRustCharacter::from_arc(Arc::new(CoreCharacter::new(
+                        core_act,
+                        data_pm.get().inner.clone(),
+                    ))),
+                )?
+                .into_bound(py)
+                .into_any());
+            }
+            return self.character_new_args.bind(py).get_item(0)?.call1((action, data));
+        }
         let obj = self.fast_alloc(py, &self.character_new_args)?;
         Self::fast_set_attr(&obj, intern!(py, "action"), &action)?;
         Self::fast_set_attr(&obj, intern!(py, "data"), &data)?;
@@ -569,6 +1280,42 @@ impl KernelBindings {
         interrupted_at: Bound<'py, PyAny>,
         end_settled: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
+        if self.use_rust_state_types {
+            let parsed_status = if status.is(self.status_in_progress.bind(py)) {
+                CoreActionStatus::InProgress
+            } else if status.is(self.status_finished.bind(py)) {
+                CoreActionStatus::Finished
+            } else if status.is(self.status_interrupted.bind(py)) {
+                CoreActionStatus::Interrupted
+            } else {
+                extract_action_status(py, &status)?
+            };
+            let parsed_interrupted = if interrupted_at.is_none() {
+                None
+            } else {
+                Some(extract_exact_i64(&interrupted_at, "interrupted_at")?)
+            };
+            if parsed_status == CoreActionStatus::Interrupted && parsed_interrupted.is_none() {
+                return Err(PyTypeError::new_err(
+                    "interrupted action requires int interrupted_at",
+                ));
+            }
+            let act = CoreAction {
+                who: extract_str_key(py, &who)?,
+                action_id: extract_str_key(py, &action_id)?,
+                action_data: py_to_value(py, &action_data)?,
+                start,
+                duration,
+                status: parsed_status,
+                interrupted_at: parsed_interrupted,
+                end_settled,
+            }
+            .validated()
+            .map_err(state_err_to_py)?;
+            return Ok(Py::new(py, PyRustAction::from_inner(act))?
+                .into_bound(py)
+                .into_any());
+        }
         let valid_fast = duration >= 0
             && if status.is(self.status_in_progress.bind(py)) {
                 interrupted_at.is_none() && !end_settled
@@ -745,7 +1492,7 @@ fn slot_from_py_tuple(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Option
 #[pyclass(frozen, name = "KernelEngine")]
 pub struct PyKernelEngine {
     bindings: KernelBindings,
-    inner: Mutex<EngineState>,
+    inner: GILProtected<RefCell<EngineState>>,
 }
 
 impl PyKernelEngine {
@@ -753,16 +1500,18 @@ impl PyKernelEngine {
         &self.bindings
     }
 
-    fn lock_state(&self) -> std::sync::MutexGuard<'_, EngineState> {
-        self.inner.lock().expect("KernelEngine lock poisoned")
+    #[inline]
+    fn state_ref<'a>(&'a self, py: Python<'a>) -> std::cell::Ref<'a, EngineState> {
+        self.inner.get(py).borrow()
     }
 
-    pub(crate) fn has_hooks(&self, name: &str) -> bool {
-        let state = self.lock_state();
-        match state.hooks.get(name) {
-            None => false,
-            Some(chain) => !chain.inputs.is_empty() || !chain.outputs.is_empty(),
-        }
+    #[inline]
+    fn state_mut<'a>(&'a self, py: Python<'a>) -> std::cell::RefMut<'a, EngineState> {
+        self.inner.get(py).borrow_mut()
+    }
+
+    pub(crate) fn has_hooks(&self, py: Python<'_>, name: &str) -> bool {
+        self.state_ref(py).cached_chains.contains_key(name)
     }
 
     pub(crate) fn with_value_tracked<'py>(
@@ -774,12 +1523,44 @@ impl PyKernelEngine {
         new_val: Value,
     ) -> PyResult<Bound<'py, PyAny>> {
         let bindings = &self.bindings;
+        let in_native_rule = NATIVE_RULE_SLOTS.with(|s| !s.borrow().is_empty());
+        if let Ok(rs) = game.downcast::<PyRustGameState>() {
+            let core_g = &rs.get().inner;
+            let (next_core, slot) = match who {
+                None => (
+                    core_g
+                        .with_value(None, Arc::from(key), new_val)
+                        .map_err(state_err_to_py)?,
+                    Slot::Global(Arc::from(key)),
+                ),
+                Some(w) => {
+                    let next = core_g
+                        .with_value(Some(w), Arc::from(key), new_val)
+                        .map_err(|_| pyo3::exceptions::PyKeyError::new_err(w.to_string()))?;
+                    if !in_native_rule && bindings.has_data_only_frames(py)? {
+                        let old_c =
+                            crate::wrap_characters(py, core_g.characters.clone())?.into_bound(py);
+                        let new_c =
+                            crate::wrap_characters(py, next.characters.clone())?.into_bound(py);
+                        bindings.record_data_only_chars(py, &old_c, &new_c)?;
+                    }
+                    (next, Slot::Char(Arc::from(w), Arc::from(key)))
+                }
+            };
+            let new_game = Py::new(py, PyRustGameState::from_inner(next_core))?
+                .into_bound(py)
+                .into_any();
+            if !push_native_rule_slot(slot.clone()) && bindings.has_rule_frames(py)? {
+                let py_slots = PyList::new(py, [slot_to_py(py, &slot)?])?;
+                bindings.record_writes(py, game, &new_game, &py_slots)?;
+            }
+            return Ok(new_game);
+        }
         let clock = game.getattr(intern!(py, "clock"))?;
         let chars = game.getattr(intern!(py, "characters"))?;
         let data = game.getattr(intern!(py, "data"))?;
         let index = game.getattr(intern!(py, "index"))?;
 
-        let in_native_rule = NATIVE_RULE_SLOTS.with(|s| !s.borrow().is_empty());
         let (new_chars, new_data, slot) = match who {
             None => {
                 let updated_data = if let Ok(pm) = data.downcast::<PyPersistentMap>() {
@@ -826,12 +1607,27 @@ impl PyKernelEngine {
         Ok(new_game)
     }
 
-    pub(crate) fn has_any_active_hooks(&self, names: &[&str]) -> bool {
-        let state = self.lock_state();
-        names.iter().any(|n| state.hooks.get(n).is_some())
+    pub(crate) fn has_any_active_hooks(&self, py: Python<'_>, names: &[&str]) -> bool {
+        let state = self.state_ref(py);
+        names.iter().any(|n| state.cached_chains.contains_key(*n))
     }
 
     pub(crate) fn read_boundary<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        if let Some(rc) = self.bindings.rust_ctx() {
+            let (read_view, boundary) = {
+                let d = rc.get().data_ref(py);
+                let rv = if d.read_view.is_none(py) {
+                    None
+                } else {
+                    Some(d.read_view.clone_ref(py))
+                };
+                (rv, d.boundary.clone_ref(py))
+            };
+            if let Some(rv) = read_view {
+                rv.bind(py).call_method0(intern!(py, "mark_untracked"))?;
+            }
+            return Ok(boundary.into_bound(py));
+        }
         let ctx = self.bindings.context(py);
         let read_view = ctx.getattr(intern!(py, "read_view"))?;
         if !read_view.is_none() {
@@ -916,8 +1712,9 @@ impl PyKernelEngine {
             for item in b.py_effects() {
                 out.insert(item.as_ptr() as usize);
             }
-            if let Some(ref tup) = *b
-                .materialized_cache()
+            let track = b.track_state();
+            if let Some(ref tup) = *track
+                .materialized
                 .lock()
                 .expect("NativeEffectBatch materialized lock poisoned")
             {
@@ -948,9 +1745,16 @@ impl PyKernelEngine {
         &self,
         py: Python<'py>,
         val: Bound<'py, PyAny>,
+        in_resolve: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
         if let Ok(nb) = val.downcast::<PyNativeEffectBatch>() {
             let b = nb.get();
+            if in_resolve {
+                // Keep `settled = false` so `resolve_internal` verifies that the host hook
+                // did not drop any materialized effect, without allocating a Python `Changelist`.
+                let tup = b.materialize_tuple(py)?;
+                return Ok(tup.into_any());
+            }
             b.mark_settled();
             let tup = b.materialize_tuple(py)?;
             return self.tracked_obj(py, tup.into_any());
@@ -961,42 +1765,70 @@ impl PyKernelEngine {
     fn run_outputs_internal<'py>(
         &self,
         py: Python<'py>,
-        outputs: &[(usize, u64)],
+        outputs: &[(usize, CachedOutputEntry)],
         result: Bound<'py, PyAny>,
         after_order: Option<usize>,
+        in_resolve: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut current = self.tracked_obj(py, result)?;
-        for &(order, cb_id) in outputs {
-            if after_order.is_none_or(|ao| order > ao) {
-                let (native_fn, cb_obj) = {
-                    let state = self.lock_state();
-                    match &state.output_entries[cb_id as usize] {
-                        PyOutputEntry::Host(fn_obj) => (None, fn_obj.clone_ref(py)),
-                        PyOutputEntry::Native { func, fallback } => {
-                            (Some(func.clone()), fallback.clone_ref(py))
-                        }
-                    }
-                };
-                let next_res = match native_fn {
-                    Some(func) => match func(py, self, &current)? {
+        let last_idx = outputs
+            .iter()
+            .rposition(|(ord, _)| after_order.is_none_or(|ao| *ord > ao));
+        let any_host_after = |start_idx: usize| -> bool {
+            outputs[start_idx..]
+                .iter()
+                .any(|(ord, _)| after_order.is_none_or(|ao| *ord > ao))
+        };
+
+        let mut current = if let Ok(nb) = result.downcast::<PyNativeEffectBatch>() {
+            record_native_batch_for_resolve(nb.get());
+            result
+        } else if !in_resolve || (last_idx.is_some() && any_host_after(0)) {
+            self.tracked_obj(py, result)?
+        } else {
+            result
+        };
+
+        let Some(last_i) = last_idx else {
+            return Ok(current);
+        };
+
+        let mut native_hits: u64 = 0;
+        let mut host_hits: u64 = 0;
+        for (idx, (order, entry)) in outputs.iter().enumerate() {
+            if after_order.is_none_or(|ao| *order > ao) {
+                let next_res = match entry {
+                    CachedOutputEntry::Native { func, fallback } => match func(py, self, &current)? {
                         Some(obj) => {
-                            self.lock_state().stats.native_output_hits += 1;
+                            native_hits += 1;
                             obj.into_bound(py)
                         }
                         None => {
-                            let host_in = self.materialize_if_native_batch(py, current)?;
-                            self.lock_state().stats.host_output_hits += 1;
-                            cb_obj.bind(py).call1((host_in,))?
+                            let host_in =
+                                self.materialize_if_native_batch(py, current, in_resolve)?;
+                            host_hits += 1;
+                            fallback.bind(py).call1((host_in,))?
                         }
                     },
-                    None => {
-                        let host_in = self.materialize_if_native_batch(py, current)?;
-                        self.lock_state().stats.host_output_hits += 1;
+                    CachedOutputEntry::Host(cb_obj) => {
+                        let host_in = self.materialize_if_native_batch(py, current, in_resolve)?;
+                        host_hits += 1;
                         cb_obj.bind(py).call1((host_in,))?
                     }
                 };
-                current = self.tracked_obj(py, next_res)?;
+                if let Ok(nb) = next_res.downcast::<PyNativeEffectBatch>() {
+                    record_native_batch_for_resolve(nb.get());
+                    current = next_res;
+                } else if !in_resolve || (idx < last_i && any_host_after(idx + 1)) {
+                    current = self.tracked_obj(py, next_res)?;
+                } else {
+                    current = next_res;
+                }
             }
+        }
+        if native_hits != 0 || host_hits != 0 {
+            let mut st = self.state_mut(py);
+            st.stats.native_output_hits += native_hits;
+            st.stats.host_output_hits += host_hits;
         }
         Ok(current)
     }
@@ -1008,17 +1840,20 @@ impl PyKernelEngine {
         args: &Bound<'py, PyTuple>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let native_body_opt = {
-            let state = self.lock_state();
-            state
-                .native_bodies
-                .get(name)
-                .map(|nb| (nb.func.clone(), nb.orig_body.clone_ref(py)))
+            let state = self.state_ref(py);
+            state.native_bodies.get(name).map(|nb| {
+                (
+                    nb.func.clone(),
+                    nb.orig_body.clone_ref(py),
+                    nb.name_py.clone_ref(py),
+                )
+            })
         };
-        if let Some((func, orig_body)) = native_body_opt {
-            let cur_body = self.bindings.bodies.bind(py).get_item(name)?;
+        if let Some((func, orig_body, name_py)) = native_body_opt {
+            let cur_body = self.bindings.bodies.bind(py).get_item(name_py.bind(py))?;
             if cur_body.is(orig_body.bind(py)) {
                 if let Some(res) = func(py, self, args)? {
-                    self.lock_state().stats.native_body_hits += 1;
+                    self.state_mut(py).stats.native_body_hits += 1;
                     return Ok(res.into_bound(py));
                 }
             }
@@ -1034,51 +1869,73 @@ impl PyKernelEngine {
         name: &str,
         args: &Bound<'py, PyTuple>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        self.lock_state().stats.sends += 1;
-        let chain_opt = { self.lock_state().hooks.get(name).cloned() };
+        self.send_internal_impl(py, name, args, false)
+    }
+
+    fn send_internal_impl<'py>(
+        &self,
+        py: Python<'py>,
+        name: &str,
+        args: &Bound<'py, PyTuple>,
+        in_resolve: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let chain_opt = {
+            let mut st = self.state_mut(py);
+            st.stats.sends += 1;
+            st.cached_chains.get(name).cloned()
+        };
         let Some(chain) = chain_opt else {
             let res = self.call_body_internal(py, name, args)?;
+            if let Ok(nb) = res.downcast::<PyNativeEffectBatch>() {
+                record_native_batch_for_resolve(nb.get());
+                return Ok(res);
+            }
+            if in_resolve {
+                return Ok(res);
+            }
             return self.tracked_obj(py, res);
         };
 
         let mut cur_args: Bound<'py, PyTuple> = args.clone();
-        for &(order, cb_id) in &chain.inputs {
-            let (native_fn, cb_obj) = {
-                let state = self.lock_state();
-                match &state.input_entries[cb_id as usize] {
-                    PyInputEntry::Host(fn_obj) => (None, fn_obj.clone_ref(py)),
-                    PyInputEntry::Native { func, fallback } => {
-                        (Some(func.clone()), fallback.clone_ref(py))
-                    }
-                }
-            };
-
-            let next_val = match native_fn {
-                Some(func) => match func(py, self, &cur_args)? {
+        let mut native_in: u64 = 0;
+        let mut host_in: u64 = 0;
+        for (order, entry) in &chain.inputs {
+            let next_val = match entry {
+                CachedInputEntry::Native { func, fallback } => match func(py, self, &cur_args)? {
                     Some(obj) => {
-                        self.lock_state().stats.native_input_hits += 1;
+                        native_in += 1;
                         obj.into_bound(py)
                     }
                     None => {
-                        self.lock_state().stats.host_input_hits += 1;
-                        cb_obj.bind(py).call1(&cur_args)?
+                        host_in += 1;
+                        fallback.bind(py).call1(&cur_args)?
                     }
                 },
-                None => {
-                    self.lock_state().stats.host_input_hits += 1;
+                CachedInputEntry::Host(cb_obj) => {
+                    host_in += 1;
                     cb_obj.bind(py).call1(&cur_args)?
                 }
             };
 
             if next_val.is_instance(self.bindings.intercept_cls.bind(py))? {
+                if native_in != 0 || host_in != 0 {
+                    let mut st = self.state_mut(py);
+                    st.stats.native_input_hits += native_in;
+                    st.stats.host_input_hits += host_in;
+                }
                 let val = next_val.getattr(intern!(py, "value"))?;
-                return self.run_outputs_internal(py, &chain.outputs, val, Some(order));
+                return self.run_outputs_internal(py, &chain.outputs, val, Some(*order), in_resolve);
             }
             cur_args = ensure_py_tuple(py, &next_val)?;
         }
+        if native_in != 0 || host_in != 0 {
+            let mut st = self.state_mut(py);
+            st.stats.native_input_hits += native_in;
+            st.stats.host_input_hits += host_in;
+        }
 
         let body_res = self.call_body_internal(py, name, &cur_args)?;
-        self.run_outputs_internal(py, &chain.outputs, body_res, None)
+        self.run_outputs_internal(py, &chain.outputs, body_res, None, in_resolve)
     }
 
     pub(crate) fn send_with_non_settle_guard<'py>(
@@ -1098,15 +1955,12 @@ impl PyKernelEngine {
     where
         F: FnOnce() -> PyResult<Bound<'py, PyAny>>,
     {
-        let ctx = self.bindings.context.bind(py);
-        let phase_obj = ctx.getattr(intern!(py, "phase"))?;
-        let phase: &str = phase_obj.extract()?;
-        if phase != "settle" {
-            let prev_action = ctx.getattr(intern!(py, "current_action"))?;
-            let prev_window = ctx.getattr(intern!(py, "current_time_window"))?;
+        if self.bindings.ctx_phase_tag(py)? != PhaseTag::Settle {
+            let prev_action = self.bindings.ctx_current_action(py)?;
+            let prev_window = self.bindings.ctx_current_time_window(py)?;
             let res = f();
-            let restore_action = ctx.setattr(intern!(py, "current_action"), &prev_action);
-            let restore_window = ctx.setattr(intern!(py, "current_time_window"), &prev_window);
+            let restore_action = self.bindings.ctx_set_current_action(py, &prev_action);
+            let restore_window = self.bindings.ctx_set_current_time_window(py, &prev_window);
             restore_action?;
             restore_window?;
             return res;
@@ -1120,39 +1974,67 @@ impl PyKernelEngine {
         name: &str,
         args: &Bound<'py, PyTuple>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let ctx = self.bindings.context.bind(py);
-        let dead_obj = ctx.getattr(intern!(py, "dead"))?;
-        if let Ok(dead_list) = dead_obj.downcast::<PyList>() {
-            if !dead_list.is_empty() {
-                ctx.setattr(intern!(py, "dead"), PyList::empty(py))?;
-            }
-        } else {
-            ctx.setattr(intern!(py, "dead"), PyList::empty(py))?;
-        }
+        self.bindings.ctx_clear_dead_if_nonempty(py)?;
         let batch_guard = ResolveBatchFrameGuard::enter();
-        let result = self.send_internal(py, name, args)?;
+        let result = self.send_internal_impl(py, name, args, true)?;
 
-        let dead_now = ctx.getattr(intern!(py, "dead"))?;
-        let has_dead = if let Ok(dl) = dead_now.downcast::<PyList>() {
-            !dl.is_empty()
-        } else {
-            dead_now.is_truthy()?
-        };
-
-        if !has_dead {
+        let dead_opt = self.bindings.ctx_dead_if_nonempty(py)?;
+        if dead_opt.is_none() {
             self.mark_settled_only(py, &result)?;
             let tracked_batches = batch_guard.take_frame();
             let has_unsettled = tracked_batches
                 .iter()
-                .any(|(flag, _, _)| !flag.load(Ordering::Relaxed));
+                .any(|(tr, _)| !tr.settled.load(Ordering::Relaxed));
             if !has_unsettled {
                 return Ok(result);
             }
+            // Fast path when `result` is a small flat tuple (e.g. host output hook appended to
+            // a materialized NativeEffectBatch): check pointer identity directly with zero HashSet.
+            if let Ok(res_tup) = result.downcast::<PyTuple>() {
+                let res_len = res_tup.len();
+                if res_len <= 16 {
+                    let mut all_present = true;
+                    'outer: for (tr, _) in &tracked_batches {
+                        if !tr.settled.load(Ordering::Relaxed) {
+                            let guard = tr
+                                .materialized
+                                .lock()
+                                .expect("NativeEffectBatch materialized lock poisoned");
+                            let Some(ref tup) = *guard else {
+                                all_present = false;
+                                break;
+                            };
+                            let mat_bound = tup.bind(py);
+                            if res_tup.as_any().is(mat_bound.as_any()) {
+                                continue;
+                            }
+                            for item in mat_bound.iter() {
+                                let ptr = item.as_ptr();
+                                let mut found = false;
+                                for r_item in res_tup.iter() {
+                                    if r_item.as_ptr() == ptr {
+                                        found = true;
+                                        break;
+                                    }
+                                }
+                                if !found {
+                                    all_present = false;
+                                    break 'outer;
+                                }
+                            }
+                        }
+                    }
+                    if all_present {
+                        return Ok(result);
+                    }
+                }
+            }
             let mut final_ids: HashSet<usize> = HashSet::new();
             self.collect_settled_ids(py, &result, &mut final_ids)?;
-            for (flag, mat_cache, label) in tracked_batches {
-                if !flag.load(Ordering::Relaxed) {
-                    let guard = mat_cache
+            for (tr, label) in tracked_batches {
+                if !tr.settled.load(Ordering::Relaxed) {
+                    let guard = tr
+                        .materialized
                         .lock()
                         .expect("NativeEffectBatch materialized lock poisoned");
                     let Some(ref tup) = *guard else {
@@ -1176,9 +2058,10 @@ impl PyKernelEngine {
         self.collect_settled_ids(py, &result, &mut final_ids)?;
 
         let tracked_batches = batch_guard.take_frame();
-        for (flag, mat_cache, label) in tracked_batches {
-            if !flag.load(Ordering::Relaxed) {
-                let guard = mat_cache
+        for (tr, label) in tracked_batches {
+            if !tr.settled.load(Ordering::Relaxed) {
+                let guard = tr
+                    .materialized
                     .lock()
                     .expect("NativeEffectBatch materialized lock poisoned");
                 let Some(ref tup) = *guard else {
@@ -1196,6 +2079,7 @@ impl PyKernelEngine {
             }
         }
 
+        let dead_now = dead_opt.unwrap();
         for items in dead_now.try_iter()? {
             let items = items?;
             for e in items.try_iter()? {
@@ -1210,6 +2094,27 @@ impl PyKernelEngine {
         Ok(result)
     }
 
+    #[inline]
+    fn sched_core_matches(
+        core: &PyActionSchedulerCore,
+        game: &Bound<'_, PyAny>,
+        ends: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        let Some(ref synced) = core.synced_state else {
+            return Ok(false);
+        };
+        if synced.as_ptr() != game.as_ptr() {
+            return Ok(false);
+        }
+        let Some(ref ends_ref) = core.ends_ref else {
+            return Ok(false);
+        };
+        if ends_ref.as_ptr() != ends.as_ptr() {
+            return Ok(false);
+        }
+        Ok(core.ends_len == ends.len()?)
+    }
+
     fn scheduler_is_synced(
         &self,
         py: Python<'_>,
@@ -1217,6 +2122,9 @@ impl PyKernelEngine {
         game: &Bound<'_, PyAny>,
         ends: &Bound<'_, PyAny>,
     ) -> PyResult<bool> {
+        if let Some(core_cell) = self.bindings.sched_core_for(py, sched) {
+            return Self::sched_core_matches(&core_cell.borrow(), game, ends);
+        }
         let synced = sched.getattr(intern!(py, "_synced_state"))?;
         if !synced.is(game) {
             return Ok(false);
@@ -1239,6 +2147,70 @@ impl PyKernelEngine {
         needs_rebuild: bool,
         ends: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
+        if let Some(core_cell) = self.bindings.sched_core_for(py, sched) {
+            let mut core_mut = core_cell.borrow_mut();
+            if needs_rebuild || !Self::sched_core_matches(&core_mut, before, ends)? {
+                core_mut.synced_state = None;
+                return Ok(());
+            }
+            if touched.is_empty() {
+                core_mut.synced_state = Some(after.clone().unbind());
+                return Ok(());
+            }
+            if let Ok(rs) = after.downcast::<PyRustGameState>() {
+                let chars = &rs.get().inner.characters;
+                for who in touched {
+                    match chars.get(who.as_ref()) {
+                        None => core_mut.inner.on_action_change(who.clone(), None),
+                        Some(ch) => {
+                            let act = &ch.action;
+                            core_mut.inner.on_action_change(
+                                who.clone(),
+                                Some(ActionMeta::new(
+                                    act.action_id.clone(),
+                                    act.end_time(),
+                                    act.end_settled,
+                                    act.status == CoreActionStatus::InProgress,
+                                )),
+                            );
+                        }
+                    }
+                }
+            } else {
+                let after_chars = after.getattr(intern!(py, "characters"))?;
+                for who in touched {
+                    let ch = after_chars.call_method1(intern!(py, "get"), (who.as_ref(),))?;
+                    if ch.is_none() {
+                        core_mut.inner.on_action_change(who.clone(), None);
+                    } else {
+                        let act = ch.getattr(intern!(py, "action"))?;
+                        let aid: String = act.getattr(intern!(py, "action_id"))?.extract()?;
+                        let status = act.getattr(intern!(py, "status"))?;
+                        let is_in_progress = status.is(self.bindings.status_in_progress.bind(py));
+                        let end_time: i64 = if status.is(self.bindings.status_interrupted.bind(py))
+                        {
+                            let intr = act.getattr(intern!(py, "interrupted_at"))?;
+                            if intr.is_none() {
+                                act.getattr(intern!(py, "start"))?.extract::<i64>()?
+                                    + act.getattr(intern!(py, "duration"))?.extract::<i64>()?
+                            } else {
+                                intr.extract::<i64>()?
+                            }
+                        } else {
+                            act.getattr(intern!(py, "start"))?.extract::<i64>()?
+                                + act.getattr(intern!(py, "duration"))?.extract::<i64>()?
+                        };
+                        let end_settled: bool = act.getattr(intern!(py, "end_settled"))?.extract()?;
+                        core_mut.inner.on_action_change(
+                            who.clone(),
+                            Some(ActionMeta::new(aid, end_time, end_settled, is_in_progress)),
+                        );
+                    }
+                }
+            }
+            core_mut.synced_state = Some(after.clone().unbind());
+            return Ok(());
+        }
         if needs_rebuild || !self.scheduler_is_synced(py, sched, before, ends)? {
             sched.setattr(intern!(py, "_synced_state"), py.None())?;
             return Ok(());
@@ -1249,37 +2221,59 @@ impl PyKernelEngine {
         }
         let core_obj = sched.getattr(intern!(py, "_core"))?;
         if let Ok(core_cell) = core_obj.downcast::<PyActionSchedulerCore>() {
-            let after_chars = after.getattr(intern!(py, "characters"))?;
             let mut core_mut = core_cell.borrow_mut();
-            for who in touched {
-                let ch = after_chars.call_method1(intern!(py, "get"), (who.as_ref(),))?;
-                if ch.is_none() {
-                    core_mut.inner.on_action_change(who.clone(), None);
-                } else {
-                    let act = ch.getattr(intern!(py, "action"))?;
-                    let aid: String = act.getattr(intern!(py, "action_id"))?.extract()?;
-                    let status = act.getattr(intern!(py, "status"))?;
-                    let is_in_progress = status.is(self.bindings.status_in_progress.bind(py));
-                    let end_time: i64 = if status.is(self.bindings.status_interrupted.bind(py)) {
-                        let intr = act.getattr(intern!(py, "interrupted_at"))?;
-                        if intr.is_none() {
+            if let Ok(rs) = after.downcast::<PyRustGameState>() {
+                let chars = &rs.get().inner.characters;
+                for who in touched {
+                    match chars.get(who.as_ref()) {
+                        None => core_mut.inner.on_action_change(who.clone(), None),
+                        Some(ch) => {
+                            let act = &ch.action;
+                            core_mut.inner.on_action_change(
+                                who.clone(),
+                                Some(ActionMeta::new(
+                                    act.action_id.clone(),
+                                    act.end_time(),
+                                    act.end_settled,
+                                    act.status == CoreActionStatus::InProgress,
+                                )),
+                            );
+                        }
+                    }
+                }
+            } else {
+                let after_chars = after.getattr(intern!(py, "characters"))?;
+                for who in touched {
+                    let ch = after_chars.call_method1(intern!(py, "get"), (who.as_ref(),))?;
+                    if ch.is_none() {
+                        core_mut.inner.on_action_change(who.clone(), None);
+                    } else {
+                        let act = ch.getattr(intern!(py, "action"))?;
+                        let aid: String = act.getattr(intern!(py, "action_id"))?.extract()?;
+                        let status = act.getattr(intern!(py, "status"))?;
+                        let is_in_progress = status.is(self.bindings.status_in_progress.bind(py));
+                        let end_time: i64 = if status.is(self.bindings.status_interrupted.bind(py))
+                        {
+                            let intr = act.getattr(intern!(py, "interrupted_at"))?;
+                            if intr.is_none() {
+                                act.getattr(intern!(py, "start"))?.extract::<i64>()?
+                                    + act.getattr(intern!(py, "duration"))?.extract::<i64>()?
+                            } else {
+                                intr.extract::<i64>()?
+                            }
+                        } else {
                             act.getattr(intern!(py, "start"))?.extract::<i64>()?
                                 + act.getattr(intern!(py, "duration"))?.extract::<i64>()?
-                        } else {
-                            intr.extract::<i64>()?
-                        }
-                    } else {
-                        act.getattr(intern!(py, "start"))?.extract::<i64>()?
-                            + act.getattr(intern!(py, "duration"))?.extract::<i64>()?
-                    };
-                    let end_settled: bool = act.getattr(intern!(py, "end_settled"))?.extract()?;
-                    core_mut.inner.on_action_change(
-                        who.clone(),
-                        Some(ActionMeta::new(aid, end_time, end_settled, is_in_progress)),
-                    );
+                        };
+                        let end_settled: bool = act.getattr(intern!(py, "end_settled"))?.extract()?;
+                        core_mut.inner.on_action_change(
+                            who.clone(),
+                            Some(ActionMeta::new(aid, end_time, end_settled, is_in_progress)),
+                        );
+                    }
                 }
             }
-            sched.setattr(intern!(py, "_synced_state"), after)?;
+            core_mut.synced_state = Some(after.clone().unbind());
             return Ok(());
         }
         let py_touched = PySet::empty(py)?;
@@ -1303,6 +2297,34 @@ impl PyKernelEngine {
         roster_touched: &BTreeSet<Arc<str>>,
         needs_rebuild: bool,
     ) -> PyResult<()> {
+        if let Some(core_cell) = self.bindings.trig_core_for(py, triggers) {
+            if roster_touched.is_empty() {
+                let mut cm = core_cell.borrow_mut();
+                if needs_rebuild
+                    || cm.synced_state.as_ref().map(|s| s.as_ptr()) != Some(before.as_ptr())
+                {
+                    cm.synced_state = None;
+                    return Ok(());
+                }
+                if changed_slots.is_empty() {
+                    cm.synced_state = Some(after.clone().unbind());
+                    return Ok(());
+                }
+                if cm.use_core {
+                    let apply_res = cm.inner.apply_delta_with_roster(changed_slots, &[], false);
+                    if let Err(err) = apply_res {
+                        let py_err = trigger_err_to_py(err);
+                        if py_err.is_instance_of::<PyTypeError>(py) {
+                            cm.synced_state = None;
+                            return Ok(());
+                        }
+                        return Err(py_err);
+                    }
+                    cm.synced_state = Some(after.clone().unbind());
+                    return Ok(());
+                }
+            }
+        }
         if needs_rebuild || !triggers.getattr(intern!(py, "_synced_state"))?.is(before) {
             triggers.setattr(intern!(py, "_synced_state"), py.None())?;
             return Ok(());
@@ -1378,20 +2400,47 @@ impl PyKernelEngine {
         Ok(())
     }
 
+    fn scheduler_synced_core<'py>(
+        &self,
+        py: Python<'py>,
+        sched: &Bound<'py, PyAny>,
+        game: &Bound<'py, PyAny>,
+        ends: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyActionSchedulerCore>>> {
+        if let Some(core_cell) = self.bindings.sched_core_for(py, sched) {
+            if Self::sched_core_matches(&core_cell.borrow(), game, ends)? {
+                return Ok(Some(core_cell.clone()));
+            }
+            return Ok(None);
+        }
+        if !self.scheduler_is_synced(py, sched, game, ends)? {
+            return Ok(None);
+        }
+        let core_obj = sched.getattr(intern!(py, "_core"))?;
+        Ok(core_obj.downcast::<PyActionSchedulerCore>().ok().cloned())
+    }
+
     fn apply_effects_internal(
         &self,
         py: Python<'_>,
         effects: &Bound<'_, PyAny>,
         cause: &str,
     ) -> PyResult<()> {
-        let has_apply_hooks = self.has_hooks(HOOK_APPLY_EFFECTS);
-        let ctx = self.bindings.context.bind(py);
+        let has_apply_hooks = self.has_hooks(py, HOOK_APPLY_EFFECTS);
         if has_apply_hooks {
-            let prev = ctx.getattr(intern!(py, "commit_cause"))?;
-            ctx.setattr(intern!(py, "commit_cause"), cause)?;
-            let args = PyTuple::new(py, [effects.clone().unbind()])?;
+            let prev = self.bindings.ctx_commit_cause(py)?;
+            let cause_py = PyString::new(py, cause).into_any();
+            self.bindings.ctx_set_commit_cause(py, &cause_py)?;
+            let eff_arg = if let Ok(nb) = effects.downcast::<PyNativeEffectBatch>() {
+                let b = nb.get();
+                b.mark_settled();
+                b.materialize_tuple(py)?.into_any()
+            } else {
+                effects.clone()
+            };
+            let args = PyTuple::new(py, [eff_arg.unbind()])?;
             let res = self.send_internal(py, HOOK_APPLY_EFFECTS, &args);
-            ctx.setattr(intern!(py, "commit_cause"), prev)?;
+            self.bindings.ctx_set_commit_cause(py, &prev)?;
             res?;
             return Ok(());
         }
@@ -1404,22 +2453,22 @@ impl PyKernelEngine {
             false
         };
         if is_empty_effects {
-            self.lock_state().stats.apply_rounds += 1;
+            self.state_mut(py).stats.apply_rounds += 1;
             return Ok(());
         }
 
         // Fast path: execute `kernel.ApplyEffects` directly in Rust without Python round-trip.
-        let before = ctx.getattr(intern!(py, "state"))?;
-        let prev_cause = ctx.getattr(intern!(py, "commit_cause"))?;
-        ctx.setattr(intern!(py, "commit_cause"), "direct")?;
-        let owners = self.bindings.owners(py)?;
+        let before = self.bindings.ctx_state(py)?;
+        let prev_cause = self.bindings.ctx_commit_cause(py)?;
+        self.bindings.ctx_set_commit_cause_direct(py)?;
+        let owners = self.bindings.owners(py);
         let run_res: PyResult<()> = (|| {
             let round =
-                self.apply_round_core(py, before.clone(), effects, &owners, true, cause, true)?;
+                self.apply_round_core(py, before.clone(), effects, owners, true, cause, true)?;
             let after = round.after;
-            ctx.setattr(intern!(py, "state"), &after)?;
-            let ends = self.bindings.ends(py)?;
-            let sched = ctx.getattr(intern!(py, "scheduler"))?;
+            self.bindings.ctx_set_state(py, &after)?;
+            let ends = self.bindings.ends(py);
+            let sched = self.bindings.ctx_scheduler(py)?;
             self.scheduler_apply_delta_fast(
                 py,
                 &sched,
@@ -1427,9 +2476,9 @@ impl PyKernelEngine {
                 &after,
                 &round.touched,
                 round.needs_rebuild,
-                &ends,
+                ends,
             )?;
-            let triggers = ctx.getattr(intern!(py, "triggers"))?;
+            let triggers = self.bindings.ctx_triggers(py)?;
             self.triggers_apply_delta_fast(
                 py,
                 &triggers,
@@ -1471,7 +2520,7 @@ impl PyKernelEngine {
             }
             Ok(())
         })();
-        let restore_res = ctx.setattr(intern!(py, "commit_cause"), prev_cause);
+        let restore_res = self.bindings.ctx_set_commit_cause(py, &prev_cause);
         restore_res?;
         run_res
     }
@@ -1482,9 +2531,161 @@ impl PyKernelEngine {
         game: Bound<'py, PyAny>,
         effects: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let owners = self.bindings.owners(py)?;
-        let round = self.apply_round_core(py, game, effects, &owners, false, "direct", true)?;
+        let owners = self.bindings.owners(py);
+        let round = self.apply_round_core(py, game, effects, owners, false, "direct", true)?;
         Ok(round.after)
+    }
+
+    fn set_action_internal_str(
+        &self,
+        py: Python<'_>,
+        who_s: &str,
+        act: &Bound<'_, PyAny>,
+        ends: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let before = self.bindings.ctx_state(py)?;
+        let (after, rust_act_meta) = if let (Ok(rs), Ok(ra)) = (
+            before.downcast::<PyRustGameState>(),
+            act.downcast::<PyRustAction>(),
+        ) {
+            let core_act = ra.get().frozen_core_action(py)?;
+            let meta = ActionMeta::new(
+                core_act.action_id.clone(),
+                core_act.end_time(),
+                core_act.end_settled,
+                core_act.status == CoreActionStatus::InProgress,
+            );
+            let next_core = rs
+                .get()
+                .inner
+                .with_action(who_s, core_act)
+                .map_err(|_| pyo3::exceptions::PyKeyError::new_err(who_s.to_string()))?;
+            let next_py = Py::new(py, PyRustGameState::from_inner(next_core))?
+                .into_bound(py)
+                .into_any();
+            (next_py, Some(meta))
+        } else {
+            let who_py = PyString::new(py, who_s);
+            let chars = before.getattr(intern!(py, "characters"))?;
+            let orig_ch = chars.get_item(&who_py)?;
+            let new_ch = self
+                .bindings
+                .new_character(py, act.clone(), orig_ch.getattr(intern!(py, "data"))?)?;
+            let new_chars = chars.call_method1(intern!(py, "set"), (&who_py, new_ch))?;
+            let next_py = self.bindings.new_game_state(
+                py,
+                before.getattr(intern!(py, "clock"))?,
+                new_chars,
+                before.getattr(intern!(py, "data"))?,
+                before.getattr(intern!(py, "index"))?.unbind(),
+            )?;
+            (next_py, None)
+        };
+        self.bindings.ctx_set_state(py, &after)?;
+
+        let sched = self.bindings.ctx_scheduler(py)?;
+        if let Some(core_cell) = self.bindings.sched_core_for(py, &sched) {
+            let mut core_mut = core_cell.borrow_mut();
+            if Self::sched_core_matches(&core_mut, &before, ends)? {
+                let meta = if let Some(m) = rust_act_meta {
+                    m
+                } else {
+                    let aid: String = act.getattr(intern!(py, "action_id"))?.extract()?;
+                    let status = act.getattr(intern!(py, "status"))?;
+                    let is_in_progress = status.is(self.bindings.status_in_progress.bind(py));
+                    let end_time: i64 = if status.is(self.bindings.status_interrupted.bind(py)) {
+                        let intr = act.getattr(intern!(py, "interrupted_at"))?;
+                        if intr.is_none() {
+                            act.getattr(intern!(py, "start"))?.extract::<i64>()?
+                                + act.getattr(intern!(py, "duration"))?.extract::<i64>()?
+                        } else {
+                            intr.extract::<i64>()?
+                        }
+                    } else {
+                        act.getattr(intern!(py, "start"))?.extract::<i64>()?
+                            + act.getattr(intern!(py, "duration"))?.extract::<i64>()?
+                    };
+                    let end_settled: bool = act.getattr(intern!(py, "end_settled"))?.extract()?;
+                    ActionMeta::new(aid, end_time, end_settled, is_in_progress)
+                };
+                core_mut.inner.on_action_change(who_s, Some(meta));
+                core_mut.synced_state = Some(after.clone().unbind());
+            } else {
+                core_mut.synced_state = None;
+            }
+        } else if self.scheduler_is_synced(py, &sched, &before, ends)? {
+            let core_obj = sched.getattr(intern!(py, "_core"))?;
+            if let Ok(core_cell) = core_obj.downcast::<PyActionSchedulerCore>() {
+                let meta = if let Some(m) = rust_act_meta {
+                    m
+                } else {
+                    let aid: String = act.getattr(intern!(py, "action_id"))?.extract()?;
+                    let status = act.getattr(intern!(py, "status"))?;
+                    let is_in_progress = status.is(self.bindings.status_in_progress.bind(py));
+                    let end_time: i64 = if status.is(self.bindings.status_interrupted.bind(py)) {
+                        let intr = act.getattr(intern!(py, "interrupted_at"))?;
+                        if intr.is_none() {
+                            act.getattr(intern!(py, "start"))?.extract::<i64>()?
+                                + act.getattr(intern!(py, "duration"))?.extract::<i64>()?
+                        } else {
+                            intr.extract::<i64>()?
+                        }
+                    } else {
+                        act.getattr(intern!(py, "start"))?.extract::<i64>()?
+                            + act.getattr(intern!(py, "duration"))?.extract::<i64>()?
+                    };
+                    let end_settled: bool = act.getattr(intern!(py, "end_settled"))?.extract()?;
+                    ActionMeta::new(aid, end_time, end_settled, is_in_progress)
+                };
+                let mut core_mut = core_cell.borrow_mut();
+                core_mut.inner.on_action_change(who_s, Some(meta));
+                core_mut.synced_state = Some(after.clone().unbind());
+            } else {
+                sched.call_method1(
+                    intern!(py, "on_action_change"),
+                    (&before, &after, who_s, act, ends),
+                )?;
+            }
+        } else {
+            sched.setattr(intern!(py, "_synced_state"), py.None())?;
+        }
+
+        let triggers = self.bindings.ctx_triggers(py)?;
+        if let Some(core_cell) = self.bindings.trig_core_for(py, &triggers) {
+            let mut cm = core_cell.borrow_mut();
+            if cm.synced_state.as_ref().map(|s| s.as_ptr()) == Some(before.as_ptr()) {
+                if cm.use_core {
+                    cm.inner
+                        .on_action_change(who_s, true, true)
+                        .map_err(trigger_err_to_py)?;
+                    cm.synced_state = Some(after.clone().unbind());
+                    return Ok(());
+                }
+                drop(cm);
+                triggers.call_method1(intern!(py, "on_action_change"), (&before, &after, who_s))?;
+            } else {
+                cm.synced_state = None;
+            }
+            return Ok(());
+        }
+        if triggers.getattr(intern!(py, "_synced_state"))?.is(&before) {
+            let use_core: bool = triggers.getattr(intern!(py, "_use_core"))?.extract()?;
+            if use_core {
+                let core_obj = triggers.getattr(intern!(py, "_core"))?;
+                if let Ok(core_cell) = core_obj.downcast::<PyTriggerTrackerCore>() {
+                    let mut cm = core_cell.borrow_mut();
+                    cm.inner
+                        .on_action_change(who_s, true, true)
+                        .map_err(trigger_err_to_py)?;
+                    cm.synced_state = Some(after.clone().unbind());
+                    return Ok(());
+                }
+            }
+            triggers.call_method1(intern!(py, "on_action_change"), (&before, &after, who_s))?;
+        } else {
+            triggers.setattr(intern!(py, "_synced_state"), py.None())?;
+        }
+        Ok(())
     }
 
     fn set_action_internal(
@@ -1494,77 +2695,8 @@ impl PyKernelEngine {
         act: &Bound<'_, PyAny>,
         ends: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let ctx = self.bindings.context.bind(py);
-        let before = ctx.getattr(intern!(py, "state"))?;
-        let chars = before.getattr(intern!(py, "characters"))?;
-        let orig_ch = chars.get_item(who)?;
-        let new_ch = self
-            .bindings
-            .new_character(py, act.clone(), orig_ch.getattr(intern!(py, "data"))?)?;
-        let new_chars = chars.call_method1(intern!(py, "set"), (who, new_ch))?;
-        let after = self.bindings.new_game_state(
-            py,
-            before.getattr(intern!(py, "clock"))?,
-            new_chars,
-            before.getattr(intern!(py, "data"))?,
-            before.getattr(intern!(py, "index"))?.unbind(),
-        )?;
-        ctx.setattr(intern!(py, "state"), &after)?;
-
-        let sched = ctx.getattr(intern!(py, "scheduler"))?;
-        if self.scheduler_is_synced(py, &sched, &before, ends)? {
-            let core_obj = sched.getattr(intern!(py, "_core"))?;
-            if let Ok(core_cell) = core_obj.downcast::<PyActionSchedulerCore>() {
-                let who_s: &str = who.extract()?;
-                let aid: String = act.getattr(intern!(py, "action_id"))?.extract()?;
-                let status = act.getattr(intern!(py, "status"))?;
-                let is_in_progress = status.is(self.bindings.status_in_progress.bind(py));
-                let end_time: i64 = if status.is(self.bindings.status_interrupted.bind(py)) {
-                    let intr = act.getattr(intern!(py, "interrupted_at"))?;
-                    if intr.is_none() {
-                        act.getattr(intern!(py, "start"))?.extract::<i64>()?
-                            + act.getattr(intern!(py, "duration"))?.extract::<i64>()?
-                    } else {
-                        intr.extract::<i64>()?
-                    }
-                } else {
-                    act.getattr(intern!(py, "start"))?.extract::<i64>()?
-                        + act.getattr(intern!(py, "duration"))?.extract::<i64>()?
-                };
-                let end_settled: bool = act.getattr(intern!(py, "end_settled"))?.extract()?;
-                core_cell.borrow_mut().inner.on_action_change(
-                    who_s,
-                    Some(ActionMeta::new(aid, end_time, end_settled, is_in_progress)),
-                );
-                sched.setattr(intern!(py, "_synced_state"), &after)?;
-            } else {
-                sched.call_method1(intern!(py, "on_action_change"), (&before, &after, who, act, ends))?;
-            }
-        } else {
-            sched.setattr(intern!(py, "_synced_state"), py.None())?;
-        }
-
-        let triggers = ctx.getattr(intern!(py, "triggers"))?;
-        if triggers.getattr(intern!(py, "_synced_state"))?.is(&before) {
-            let use_core: bool = triggers.getattr(intern!(py, "_use_core"))?.extract()?;
-            if use_core {
-                let core_obj = triggers.getattr(intern!(py, "_core"))?;
-                if let Ok(core_cell) = core_obj.downcast::<PyTriggerTrackerCore>() {
-                    let who_s: &str = who.extract()?;
-                    core_cell
-                        .borrow_mut()
-                        .inner
-                        .on_action_change(who_s, true, true)
-                        .map_err(trigger_err_to_py)?;
-                    triggers.setattr(intern!(py, "_synced_state"), &after)?;
-                    return Ok(());
-                }
-            }
-            triggers.call_method1(intern!(py, "on_action_change"), (&before, &after, who))?;
-        } else {
-            triggers.setattr(intern!(py, "_synced_state"), py.None())?;
-        }
-        Ok(())
+        let who_s: &str = who.extract()?;
+        self.set_action_internal_str(py, who_s, act, ends)
     }
 
     fn run_commit_maintainers_native<'py>(
@@ -1582,11 +2714,15 @@ impl PyKernelEngine {
             track_sched,
             track_writes,
             cause,
+            py_router_is_none,
         } = opts;
         // Respect tests that patch `core._commit_hooks._router = None`.
         let commit_hooks_obj = self.bindings.commit_hooks.bind(py);
-        let py_router = commit_hooks_obj.getattr(intern!(py, "_router"))?;
-        if py_router.is_none() {
+        let router_is_none = match py_router_is_none {
+            Some(v) => v,
+            None => commit_hooks_obj.getattr(intern!(py, "_router"))?.is_none(),
+        };
+        if router_is_none {
             let py_slots = PySet::empty(py)?;
             for s in changed_slots.iter() {
                 py_slots.add(slot_to_py(py, s)?)?;
@@ -1620,7 +2756,7 @@ impl PyKernelEngine {
         }
 
         if !trig_needs_rebuild {
-            let state = self.lock_state();
+            let state = self.state_ref(py);
             if !state.commit_router.has_loaded() {
                 return Ok((after, needs_rebuild, trig_needs_rebuild));
             }
@@ -1636,14 +2772,15 @@ impl PyKernelEngine {
                 return Ok((after, needs_rebuild, trig_needs_rebuild));
             }
         } else {
-            let has_loaded = { self.lock_state().commit_router.has_loaded() };
+            let has_loaded = { self.state_ref(py).commit_router.has_loaded() };
             if !has_loaded {
                 return Ok((after, needs_rebuild, trig_needs_rebuild));
             }
         }
 
         // Build full delta key sets from Rust slots so matched maintainers see every changed key.
-        let mut char_map: HashMap<Arc<str>, BTreeSet<Arc<str>>> = HashMap::new();
+        let mut char_map: HashMap<Arc<str>, BTreeSet<Arc<str>>, FxBuildHasher> =
+            HashMap::with_capacity_and_hasher(4, FxBuildHasher);
         let mut global_set: BTreeSet<Arc<str>> = BTreeSet::new();
         let mut full_roster: BTreeSet<Arc<str>> = roster_set.clone();
 
@@ -1662,7 +2799,7 @@ impl PyKernelEngine {
         if trig_needs_rebuild {
             let before_chars = before.getattr(intern!(py, "characters"))?;
             let after_chars = after.getattr(intern!(py, "characters"))?;
-            if !before_chars.is(&after_chars) {
+            if !same_py_map_or_chars(&before_chars, &after_chars) {
                 for k in before_chars.try_iter()? {
                     let k = k?;
                     if !after_chars.contains(&k)? {
@@ -1679,7 +2816,7 @@ impl PyKernelEngine {
                     }
                     let bd = before_c.getattr(intern!(py, "data"))?;
                     let ad = after_c.getattr(intern!(py, "data"))?;
-                    if bd.is(&ad) {
+                    if same_py_map_or_chars(&bd, &ad) {
                         continue;
                     }
                     let who_arc = extract_str_key(py, &who_obj)?;
@@ -1693,7 +2830,7 @@ impl PyKernelEngine {
             }
             let before_data = before.getattr(intern!(py, "data"))?;
             let after_data = after.getattr(intern!(py, "data"))?;
-            if !before_data.is(&after_data) {
+            if !same_py_map_or_chars(&before_data, &after_data) {
                 let diff_keys = self
                     .bindings
                     .diff_map_keys_fn
@@ -1707,7 +2844,7 @@ impl PyKernelEngine {
         }
 
         let matched_ids: Vec<u64> = {
-            let state = self.lock_state();
+            let state = self.state_ref(py);
             state.commit_router.match_host_ids(
                 char_map.keys().map(|s| s.as_ref()),
                 global_set.iter().map(|s| s.as_ref()),
@@ -1723,7 +2860,7 @@ impl PyKernelEngine {
 
         for cb_id in matched_ids {
             let (native_fn, fn_obj) = {
-                let state = self.lock_state();
+                let state = self.state_ref(py);
                 match &state.maintainer_entries[cb_id as usize] {
                     PyMaintainerEntry::Host(f) => (None, f.clone_ref(py)),
                     PyMaintainerEntry::Native { func, fallback } => {
@@ -1742,7 +2879,7 @@ impl PyKernelEngine {
                     track_writes: track_writes && !trig_needs_rebuild,
                 };
                 if let Some(next_obj) = func(py, self, &mut args)? {
-                    self.lock_state().stats.native_maintainer_hits += 1;
+                    self.state_mut(py).stats.native_maintainer_hits += 1;
                     current = next_obj.into_bound(py);
                     continue;
                 }
@@ -1778,7 +2915,7 @@ impl PyKernelEngine {
                 }
             };
 
-            self.lock_state().stats.host_maintainer_hits += 1;
+            self.state_mut(py).stats.host_maintainer_hits += 1;
             let data_frame = if track_sched && !needs_rebuild {
                 Some(
                     self.bindings
@@ -1827,8 +2964,8 @@ impl PyKernelEngine {
             if let Some(df) = &data_frame {
                 let cur_chars = current.getattr(intern!(py, "characters"))?;
                 let nxt_chars = nxt.getattr(intern!(py, "characters"))?;
-                if !nxt_chars.is(&cur_chars) {
-                    let nxt_id = nxt_chars.as_ptr() as usize;
+                if !same_py_map_or_chars(&nxt_chars, &cur_chars) {
+                    let nxt_id = py_chars_identity(&nxt_chars);
                     if !df.contains(nxt_id)? {
                         needs_rebuild = true;
                     }
@@ -1867,35 +3004,37 @@ impl PyKernelEngine {
         trig_needs_rebuild: &mut bool,
         changed_slots: &mut Vec<Slot>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut rule_name = String::with_capacity(6 + key_str.len());
-        rule_name.push_str("apply ");
-        rule_name.push_str(key_str);
-
         let native_body_opt = {
-            let state = self.lock_state();
-            if state.hooks.get(&rule_name).is_none() {
-                state
-                    .native_bodies
-                    .get(&rule_name)
-                    .map(|nb| (nb.func.clone(), nb.orig_body.clone_ref(py)))
-            } else {
-                None
-            }
+            let state = self.state_ref(py);
+            state.native_rule_bodies.get(key_str).and_then(|nb| {
+                let rule_name_s = nb.name_py.bind(py).to_str().ok()?;
+                if !state.cached_chains.contains_key(rule_name_s) {
+                    Some((
+                        nb.func.clone(),
+                        nb.orig_body.clone_ref(py),
+                        nb.name_py.clone_ref(py),
+                    ))
+                } else {
+                    None
+                }
+            })
         };
 
         let rule_args = PyTuple::new(py, [cur_game.clone().unbind(), change_obj.unbind()])?;
-        if let Some((func, orig_body)) = native_body_opt {
-            let cur_body = self.bindings.bodies.bind(py).get_item(&rule_name)?;
+        if let Some((func, orig_body, name_py)) = native_body_opt {
+            let cur_body = self.bindings.bodies.bind(py).get_item(name_py.bind(py))?;
             if cur_body.is(orig_body.bind(py)) {
                 let slots_guard = NativeRuleSlotsGuard::enter();
                 if let Some(res_obj) = func(py, self, &rule_args)? {
                     {
-                        let mut st = self.lock_state();
+                        let mut st = self.state_mut(py);
                         st.stats.sends += 1;
                         st.stats.native_body_hits += 1;
                     }
                     let new_game = res_obj.into_bound(py);
-                    if !new_game.is_instance(self.bindings.game_state_cls.bind(py))? {
+                    if !new_game.is_instance_of::<PyRustGameState>()
+                        && !new_game.is_instance(self.bindings.game_state_cls.bind(py))?
+                    {
                         return Err(PyRuntimeError::new_err(format!(
                             "{key_str}'s rule returned {}",
                             new_game.repr()?
@@ -1909,6 +3048,9 @@ impl PyKernelEngine {
             }
         }
 
+        let mut rule_name = String::with_capacity(6 + key_str.len());
+        rule_name.push_str("apply ");
+        rule_name.push_str(key_str);
         let res = self.bindings.run_rule_all_fn.bind(py).call1((
             &cur_game,
             self.bindings.send_fn.bind(py),
@@ -1921,7 +3063,9 @@ impl PyKernelEngine {
         let new_game = tup.get_item(0)?;
         let rebuilt = tup.get_item(1)?.extract::<bool>()?;
         let written = tup.get_item(2)?;
-        if !new_game.is_instance(self.bindings.game_state_cls.bind(py))? {
+        if !new_game.is_instance_of::<PyRustGameState>()
+            && !new_game.is_instance(self.bindings.game_state_cls.bind(py))?
+        {
             return Err(PyRuntimeError::new_err(format!(
                 "{key_str}'s rule returned {}",
                 new_game.repr()?
@@ -1942,12 +3086,13 @@ impl PyKernelEngine {
         Ok(new_game)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_py_effect_item<'py>(
         &self,
         py: Python<'py>,
         e: &Bound<'py, PyAny>,
         owners: &Bound<'py, PyAny>,
-        batch: &mut RustCommitBatch<'py>,
+        batch: &mut Option<RustCommitBatch<'py>>,
         cur_game: &mut Bound<'py, PyAny>,
         touched: &mut BTreeSet<Arc<str>>,
         changed_slots: &mut Vec<Slot>,
@@ -1958,16 +3103,22 @@ impl PyKernelEngine {
         collect_delta: bool,
     ) -> PyResult<()> {
         let ec = &self.bindings.effect_classes;
-        if e.is_instance(ec.state_change_cls.bind(py))? {
-            let (who_arc, key_arc) =
-                batch.apply_py_state_change(py, &self.bindings, e, owners)?;
+        let e_type = e.get_type();
+        let sc_cls = ec.state_change_cls.bind(py);
+        let chg_cls = ec.change_cls.bind(py);
+        if e_type.is(sc_cls) || e.is_instance(sc_cls)? {
+            let b = match batch {
+                Some(b) => b,
+                None => batch.insert(RustCommitBatch::new(py, cur_game.clone())?),
+            };
+            let (who_arc, key_arc) = b.apply_py_state_change(py, &self.bindings, e, owners)?;
             if collect_delta {
                 match who_arc {
                     None => changed_slots.push(Slot::Global(key_arc)),
                     Some(w) => changed_slots.push(Slot::Char(w, key_arc)),
                 }
             }
-        } else if e.is_instance(ec.change_cls.bind(py))? {
+        } else if e_type.is(chg_cls) || e.is_instance(chg_cls)? {
             let key_obj = e.getattr(intern!(py, "key"))?;
             if !owners.contains(&key_obj)? {
                 return Err(PyRuntimeError::new_err(format!(
@@ -1975,13 +3126,26 @@ impl PyKernelEngine {
                     key_obj.str()?
                 )));
             }
-            let key_str: String = key_obj.str()?.extract()?;
-            let finished = std::mem::replace(batch, RustCommitBatch::new(py, cur_game.clone())?)
-                .finish(py, &self.bindings, changed_slots, roster_touched)?;
+            let key_str: &str = if key_obj.is_exact_instance_of::<PyString>() {
+                key_obj.extract()?
+            } else {
+                ""
+            };
+            let key_owned: String;
+            let key_ref: &str = if !key_str.is_empty() {
+                key_str
+            } else {
+                key_owned = key_obj.str()?.extract()?;
+                &key_owned
+            };
+            let finished = match batch.take() {
+                Some(b) => b.finish(py, &self.bindings, changed_slots, roster_touched)?,
+                None => cur_game.clone(),
+            };
             let next_game = self.apply_change_rule(
                 py,
                 finished,
-                &key_str,
+                key_ref,
                 e.clone(),
                 track,
                 collect_delta,
@@ -1989,11 +3153,14 @@ impl PyKernelEngine {
                 trig_needs_rebuild,
                 changed_slots,
             )?;
-            *cur_game = next_game.clone();
-            *batch = RustCommitBatch::new(py, next_game)?;
+            *cur_game = next_game;
         } else if e.is_instance(ec.interrupt_cls.bind(py))? {
             let who_arc = extract_str_key(py, &e.getattr(intern!(py, "who"))?)?;
-            if batch.apply_interrupt(py, &self.bindings, &who_arc)? {
+            let b = match batch {
+                Some(b) => b,
+                None => batch.insert(RustCommitBatch::new(py, cur_game.clone())?),
+            };
+            if b.apply_interrupt(py, &self.bindings, &who_arc)? {
                 touched.insert(who_arc.clone());
                 if track {
                     changed_slots.push(Slot::CharAction(who_arc));
@@ -2002,14 +3169,22 @@ impl PyKernelEngine {
         } else if e.is_instance(ec.add_character_cls.bind(py))? {
             let who_arc = extract_str_key(py, &e.getattr(intern!(py, "who"))?)?;
             let data_pm = extract_data_pm(py, &e.getattr(intern!(py, "data"))?)?;
-            batch.apply_add_character(py, &self.bindings, &who_arc, data_pm)?;
+            let b = match batch {
+                Some(b) => b,
+                None => batch.insert(RustCommitBatch::new(py, cur_game.clone())?),
+            };
+            b.apply_add_character(py, &self.bindings, &who_arc, data_pm)?;
             touched.insert(who_arc.clone());
             if collect_delta {
                 roster_touched.insert(who_arc);
             }
         } else if e.is_instance(ec.remove_character_cls.bind(py))? {
             let who_arc = extract_str_key(py, &e.getattr(intern!(py, "who"))?)?;
-            batch.apply_remove_character(&who_arc)?;
+            let b = match batch {
+                Some(b) => b,
+                None => batch.insert(RustCommitBatch::new(py, cur_game.clone())?),
+            };
+            b.apply_remove_character(&who_arc)?;
             touched.insert(who_arc.clone());
             if collect_delta {
                 roster_touched.insert(who_arc);
@@ -2029,7 +3204,7 @@ impl PyKernelEngine {
         skip_unwatched_slots: bool,
     ) -> PyResult<NativeApplyRoundResult<'py>> {
         let _ = CommitCause::parse(cause).map_err(state_err_to_py)?;
-        self.lock_state().stats.apply_rounds += 1;
+        self.state_mut(py).stats.apply_rounds += 1;
 
         let empty_effects = if let Ok(nb) = effects.downcast::<PyNativeEffectBatch>() {
             nb.get().is_empty()
@@ -2057,12 +3232,12 @@ impl PyKernelEngine {
                 .call_method0(intern!(py, "has_loaded"))?
                 .extract::<bool>()?
         } else {
-            self.lock_state().commit_router.has_loaded()
+            self.state_ref(py).commit_router.has_loaded()
         };
         let collect_delta = track || has_maintainers;
 
         let mut cur_game = game;
-        let mut batch = RustCommitBatch::new(py, cur_game.clone())?;
+        let mut batch: Option<RustCommitBatch<'py>> = None;
         let mut touched: BTreeSet<Arc<str>> = BTreeSet::new();
         let mut changed_slots: Vec<Slot> = Vec::new();
         let mut roster_touched: BTreeSet<Arc<str>> = BTreeSet::new();
@@ -2095,31 +3270,65 @@ impl PyKernelEngine {
                 && nb_ref.py_effects().is_empty()
                 && !self.bindings.has_rule_frames(py)?
             {
-                let state = self.lock_state();
+                let state = self.state_ref(py);
                 if !state.commit_router.has_loaded() {
                     true
                 } else {
-                    !nb_ref.effects().iter().any(|eff| match eff {
-                        Effect::StateChange { who: Some(_), key, .. } => {
-                            state.commit_router.is_char_key_watched(key.as_ref())
+                    let mut seen_unwatched_char: Vec<&str> = Vec::new();
+                    let mut hit = false;
+                    for eff in nb_ref.effects() {
+                        match eff {
+                            Effect::StateChange {
+                                who: Some(_), key, ..
+                            } => {
+                                let k_str = key.as_ref();
+                                if !seen_unwatched_char.iter().any(|&k| k == k_str) {
+                                    if state.commit_router.is_char_key_watched(k_str) {
+                                        hit = true;
+                                        break;
+                                    }
+                                    seen_unwatched_char.push(k_str);
+                                }
+                            }
+                            Effect::StateChange { who: None, key, .. } => {
+                                if state.commit_router.is_global_key_watched(key.as_ref()) {
+                                    hit = true;
+                                    break;
+                                }
+                            }
+                            Effect::Change(_) => {
+                                hit = true;
+                                break;
+                            }
+                            Effect::AddCharacter { .. } | Effect::RemoveCharacter { .. } => {
+                                if state.commit_router.is_roster_watched() {
+                                    hit = true;
+                                    break;
+                                }
+                            }
+                            Effect::Interrupt { .. } | Effect::Notice { .. } => {}
                         }
-                        Effect::StateChange { who: None, key, .. } => {
-                            state.commit_router.is_global_key_watched(key.as_ref())
-                        }
-                        Effect::Change(_) => true,
-                        Effect::AddCharacter { .. } | Effect::RemoveCharacter { .. } => {
-                            state.commit_router.is_roster_watched()
-                        }
-                        Effect::Interrupt { .. } | Effect::Notice { .. } => false,
-                    })
+                    }
+                    !hit
                 }
             } else {
                 false
             };
             let trig_core_for_filter: Option<Bound<'py, PyTriggerTrackerCore>> =
                 if batch_has_no_maintainer_hit {
-                    let triggers = self.bindings.context.bind(py).getattr(intern!(py, "triggers"))?;
-                    if triggers.getattr(intern!(py, "_synced_state"))?.is(&round_before) {
+                    let triggers = self.bindings.ctx_triggers(py)?;
+                    if let Some(core_cell) = self.bindings.trig_core_for(py, &triggers) {
+                        let c = core_cell.borrow();
+                        if c.use_core
+                            && c.synced_state.as_ref().map(|s| s.as_ptr())
+                                == Some(round_before.as_ptr())
+                            && !c.inner.has_char_all_subs()
+                        {
+                            Some(core_cell.clone())
+                        } else {
+                            None
+                        }
+                    } else if triggers.getattr(intern!(py, "_synced_state"))?.is(&round_before) {
                         if triggers.getattr(intern!(py, "_use_core"))?.extract::<bool>()? {
                             triggers
                                 .getattr(intern!(py, "_core"))?
@@ -2138,22 +3347,110 @@ impl PyKernelEngine {
                 };
             let can_filter_char_slots =
                 batch_has_no_maintainer_hit && (!track || trig_core_for_filter.is_some());
-            // Map key -> whether `Slot::Char(_, key)` must be recorded in `changed_slots`.
-            let mut char_key_watched_cache: HashMap<&str, bool> = HashMap::new();
-            let mut unowned_keys_cache: HashSet<&str> = HashSet::new();
+            // Ultra-fast path for single-effect StateChange on PyRustGameState: zero RustCommitBatch / HashMap alloc.
+            let mut handled_single_sc = false;
+            if nb_ref.py_effects().is_empty()
+                && nb_ref.effects().len() == 1
+                && !self.bindings.has_data_only_frames(py)?
+                && !self.bindings.has_rule_frames(py)?
+            {
+                if let (
+                    Effect::StateChange { who, key, old, new },
+                    Ok(rs),
+                ) = (&nb_ref.effects()[0], cur_game.downcast::<PyRustGameState>())
+                {
+                    let k_str = key.as_ref();
+                    if owners.is_truthy()? && owners.contains(k_str)? {
+                        return Err(PyRuntimeError::new_err(format!(
+                            "{key} changes only by its owner's rule"
+                        )));
+                    }
+                    let core_g = &rs.get().inner;
+                    let cur_opt: Option<&Value> = match who {
+                        None => core_g.data.get(k_str),
+                        Some(w) => {
+                            let Some(ch) = core_g.characters.get(w.as_ref()) else {
+                                return Err(PyRuntimeError::new_err(format!(
+                                    "{w} is not in the game"
+                                )));
+                            };
+                            ch.data.get(k_str)
+                        }
+                    };
+                    let matches = match cur_opt {
+                        Some(cur) => cur.py_eq(old),
+                        None => matches!(old, Value::Null),
+                    };
+                    if !matches {
+                        let current = cur_opt.cloned().unwrap_or(Value::Null);
+                        let cur_py = value_to_py(py, &current)?;
+                        let old_py = value_to_py(py, old)?;
+                        let new_py = value_to_py(py, new)?;
+                        let sc = self.bindings.new_state_change(
+                            py,
+                            who.as_deref(),
+                            k_str,
+                            old_py,
+                            new_py,
+                        )?;
+                        return Err(PyRuntimeError::new_err(format!(
+                            "{} does not follow {}",
+                            sc.str()?,
+                            cur_py.bind(py).repr()?
+                        )));
+                    }
+                    let next_core = core_g
+                        .with_value(who.as_deref(), key.clone(), new.clone())
+                        .map_err(state_err_to_py)?;
+                    cur_game = Py::new(py, PyRustGameState::from_inner(next_core))?
+                        .into_bound(py)
+                        .into_any();
+                    if collect_delta {
+                        match who {
+                            None => changed_slots.push(Slot::Global(key.clone())),
+                            Some(w) => {
+                                let push_slot = !can_filter_char_slots
+                                    || trig_core_for_filter.as_ref().is_some_and(|c| {
+                                        c.borrow().inner.is_char_key_watched(k_str)
+                                    });
+                                if push_slot {
+                                    changed_slots.push(Slot::Char(w.clone(), key.clone()));
+                                }
+                            }
+                        }
+                    }
+                    handled_single_sc = true;
+                }
+            }
+            if !handled_single_sc {
+            // Small linear caches (typically 1-6 unique keys per batch): zero heap HashMap/HashSet.
+            let mut char_key_watched_cache: Vec<(&str, bool)> = Vec::new();
+            let mut unowned_keys_cache: Vec<&str> = Vec::new();
             let owners_empty = !owners.is_truthy()?;
+            let char_cap = if nb_ref.effects().len() >= 16 { 64 } else { 0 };
             for eff in nb_ref.effects() {
                 match eff {
                     Effect::StateChange { who, key, old, new } => {
-                        if !owners_empty && !unowned_keys_cache.contains(key.as_ref()) {
-                            if owners.contains(key.as_ref())? {
+                        let k_str = key.as_ref();
+                        if !owners_empty && !unowned_keys_cache.iter().any(|&k| k == k_str) {
+                            if owners.contains(k_str)? {
                                 return Err(PyRuntimeError::new_err(format!(
                                     "{key} changes only by its owner's rule"
                                 )));
                             }
-                            unowned_keys_cache.insert(key.as_ref());
+                            unowned_keys_cache.push(k_str);
                         }
-                        batch.apply_native_state_change(
+                        let b = match batch {
+                            Some(ref mut b) => b,
+                            None => {
+                                batch.insert(RustCommitBatch::new_with_cap(
+                                    py,
+                                    cur_game.clone(),
+                                    char_cap,
+                                )?)
+                            }
+                        };
+                        b.apply_native_state_change(
                             py,
                             &self.bindings,
                             who.as_ref(),
@@ -2167,21 +3464,20 @@ impl PyKernelEngine {
                                 Some(w) => {
                                     let push_slot = if !can_filter_char_slots {
                                         true
-                                    } else if let Some(&w_flag) =
-                                        char_key_watched_cache.get(key.as_ref())
+                                    } else if let Some(&(_, w_flag)) =
+                                        char_key_watched_cache.iter().find(|&&(k, _)| k == k_str)
                                     {
                                         w_flag
                                     } else {
-                                        let in_router = self
-                                            .lock_state()
-                                            .commit_router
-                                            .is_char_key_watched(key.as_ref());
-                                        let in_trig = trig_core_for_filter.as_ref().is_some_and(
-                                            |c| c.borrow().inner.is_char_key_watched(key.as_ref()),
-                                        );
-                                        let flag = in_router || in_trig;
-                                        char_key_watched_cache.insert(key.as_ref(), flag);
-                                        flag
+                                        // `batch_has_no_maintainer_hit` already proved commit_router
+                                        // does not watch `k_str`; only check trigger tracker!
+                                        let in_trig = trig_core_for_filter
+                                            .as_ref()
+                                            .is_some_and(|c| {
+                                                c.borrow().inner.is_char_key_watched(k_str)
+                                            });
+                                        char_key_watched_cache.push((k_str, in_trig));
+                                        in_trig
                                     };
                                     if push_slot {
                                         changed_slots.push(Slot::Char(w.clone(), key.clone()));
@@ -2197,11 +3493,12 @@ impl PyKernelEngine {
                             )));
                         }
                         let py_change = nb_ref.classes().effect_to_py(py, eff)?.into_bound(py);
-                        let finished = std::mem::replace(
-                            &mut batch,
-                            RustCommitBatch::new(py, cur_game.clone())?,
-                        )
-                        .finish(py, &self.bindings, &changed_slots, &roster_touched)?;
+                        let finished = match batch.take() {
+                            Some(b) => {
+                                b.finish(py, &self.bindings, &changed_slots, &roster_touched)?
+                            }
+                            None => cur_game.clone(),
+                        };
                         let next_game = self.apply_change_rule(
                             py,
                             finished,
@@ -2213,11 +3510,14 @@ impl PyKernelEngine {
                             &mut trig_needs_rebuild,
                             &mut changed_slots,
                         )?;
-                        cur_game = next_game.clone();
-                        batch = RustCommitBatch::new(py, next_game)?;
+                        cur_game = next_game;
                     }
                     Effect::Interrupt { who } => {
-                        if batch.apply_interrupt(py, &self.bindings, who)? {
+                        let b = match batch {
+                            Some(ref mut b) => b,
+                            None => batch.insert(RustCommitBatch::new(py, cur_game.clone())?),
+                        };
+                        if b.apply_interrupt(py, &self.bindings, who)? {
                             touched.insert(who.clone());
                             if track {
                                 changed_slots.push(Slot::CharAction(who.clone()));
@@ -2225,14 +3525,22 @@ impl PyKernelEngine {
                         }
                     }
                     Effect::AddCharacter { who, data } => {
-                        batch.apply_add_character(py, &self.bindings, who, data.clone())?;
+                        let b = match batch {
+                            Some(ref mut b) => b,
+                            None => batch.insert(RustCommitBatch::new(py, cur_game.clone())?),
+                        };
+                        b.apply_add_character(py, &self.bindings, who, data.clone())?;
                         touched.insert(who.clone());
                         if collect_delta {
                             roster_touched.insert(who.clone());
                         }
                     }
                     Effect::RemoveCharacter { who } => {
-                        batch.apply_remove_character(who)?;
+                        let b = match batch {
+                            Some(ref mut b) => b,
+                            None => batch.insert(RustCommitBatch::new(py, cur_game.clone())?),
+                        };
+                        b.apply_remove_character(who)?;
                         touched.insert(who.clone());
                         if collect_delta {
                             roster_touched.insert(who.clone());
@@ -2240,6 +3548,24 @@ impl PyKernelEngine {
                     }
                     Effect::Notice { .. } => {}
                 }
+            }
+            }
+        } else if let Ok(tup) = effects.downcast::<PyTuple>() {
+            for e in tup.iter() {
+                self.apply_py_effect_item(
+                    py,
+                    &e,
+                    owners,
+                    &mut batch,
+                    &mut cur_game,
+                    &mut touched,
+                    &mut changed_slots,
+                    &mut roster_touched,
+                    &mut needs_rebuild,
+                    &mut trig_needs_rebuild,
+                    track,
+                    collect_delta,
+                )?;
             }
         } else {
             for e in effects.try_iter()? {
@@ -2261,7 +3587,10 @@ impl PyKernelEngine {
             }
         }
 
-        let after = batch.finish(py, &self.bindings, &changed_slots, &roster_touched)?;
+        let after = match batch {
+            Some(b) => b.finish(py, &self.bindings, &changed_slots, &roster_touched)?,
+            None => cur_game,
+        };
         let (final_after, final_needs_rebuild, final_trig_rebuild) =
             self.run_commit_maintainers_native(
                 py,
@@ -2275,6 +3604,7 @@ impl PyKernelEngine {
                     track_sched: track,
                     track_writes: track,
                     cause,
+                    py_router_is_none: Some(py_router_is_none),
                 },
             )?;
         Ok(NativeApplyRoundResult {
@@ -2287,23 +3617,15 @@ impl PyKernelEngine {
         })
     }
 
-    fn triggers_is_synced(
-        &self,
-        py: Python<'_>,
-        triggers: &Bound<'_, PyAny>,
-        game: &Bound<'_, PyAny>,
-        events: &Bound<'_, PyAny>,
+    fn events_match_snapshot(
+        snap_tup: &Bound<'_, PyTuple>,
+        ev_list: &Bound<'_, PyList>,
     ) -> PyResult<bool> {
-        if !triggers.getattr(intern!(py, "_synced_state"))?.is(game) {
+        let n = snap_tup.len();
+        if n != ev_list.len() {
             return Ok(false);
         }
-        let snap = triggers.getattr(intern!(py, "_events_snapshot"))?;
-        let snap_tup = snap.downcast::<PyTuple>()?;
-        let ev_list = events.downcast::<PyList>()?;
-        if snap_tup.len() != ev_list.len() {
-            return Ok(false);
-        }
-        for i in 0..snap_tup.len() {
+        for i in 0..n {
             let a = snap_tup.get_item(i)?;
             let b = ev_list.get_item(i)?;
             if !a.is(&b) && !a.eq(&b)? {
@@ -2311,6 +3633,33 @@ impl PyKernelEngine {
             }
         }
         Ok(true)
+    }
+
+    fn triggers_is_synced(
+        &self,
+        py: Python<'_>,
+        triggers: &Bound<'_, PyAny>,
+        game: &Bound<'_, PyAny>,
+        events: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        if let Some(core_cell) = self.bindings.trig_core_for(py, triggers) {
+            let c = core_cell.borrow();
+            if c.synced_state.as_ref().map(|s| s.as_ptr()) != Some(game.as_ptr()) {
+                return Ok(false);
+            }
+            let ev_list = events.downcast::<PyList>()?;
+            return match &c.events_snapshot {
+                Some(snap) => Self::events_match_snapshot(snap.bind(py), ev_list),
+                None => Ok(ev_list.is_empty()),
+            };
+        }
+        if !triggers.getattr(intern!(py, "_synced_state"))?.is(game) {
+            return Ok(false);
+        }
+        let snap = triggers.getattr(intern!(py, "_events_snapshot"))?;
+        let snap_tup = snap.downcast::<PyTuple>()?;
+        let ev_list = events.downcast::<PyList>()?;
+        Self::events_match_snapshot(snap_tup, ev_list)
     }
 
     fn eval_trigger_native_or_py<'py>(
@@ -2321,22 +3670,26 @@ impl PyKernelEngine {
         who: Option<&str>,
         game: &Bound<'py, PyAny>,
     ) -> PyResult<(Option<PyObject>, Option<Vec<Slot>>, Option<Bound<'py, PyAny>>)> {
-        let trigger_hook = format!("{spec_name}.trigger");
-        if !self.has_hooks(&trigger_hook) {
-            let native_trig = {
-                let state = self.lock_state();
-                state
-                    .native_triggers
-                    .get(spec_name)
-                    .map(|nt| (nt.func.clone(), nt.orig_trigger.clone_ref(py)))
-            };
-            if let Some((func, orig_trig)) = native_trig {
-                let cur_body = self.bindings.bodies.bind(py).get_item(&trigger_hook)?;
-                if cur_body.is(orig_trig.bind(py)) {
-                    if let Some((data_opt, reads)) = func(py, self, game, who)? {
-                        self.lock_state().stats.native_trigger_hits += 1;
-                        return Ok((data_opt, Some(reads), None));
-                    }
+        let native_trig = {
+            let state = self.state_ref(py);
+            state.native_triggers.get(spec_name).and_then(|nt| {
+                if !state.cached_chains.contains_key(&nt.trigger_hook_name) {
+                    Some((
+                        nt.func.clone(),
+                        nt.orig_trigger.clone_ref(py),
+                        nt.trigger_hook_py.clone_ref(py),
+                    ))
+                } else {
+                    None
+                }
+            })
+        };
+        if let Some((func, orig_trig, hook_py)) = native_trig {
+            let cur_body = self.bindings.bodies.bind(py).get_item(hook_py.bind(py))?;
+            if cur_body.is(orig_trig.bind(py)) {
+                if let Some((data_opt, reads)) = func(py, self, game, who)? {
+                    self.state_mut(py).stats.native_trigger_hits += 1;
+                    return Ok((data_opt, Some(reads), None));
                 }
             }
         }
@@ -2360,42 +3713,73 @@ impl PyKernelEngine {
         Ok((data_opt, None, Some(reads_obj)))
     }
 
-    fn fire_event_internal(&self, py: Python<'_>) -> PyResult<bool> {
-        let core_mod = self.bindings.core_module.bind(py);
-        let cur_fire = core_mod.getattr(intern!(py, "_fire_event"))?;
-        if !cur_fire.is(self.bindings.orig_fire_event.bind(py)) {
-            return cur_fire.call0()?.extract::<bool>();
+    fn fire_event_internal(
+        &self,
+        py: Python<'_>,
+        game: &Bound<'_, PyAny>,
+        triggers: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        let core_dict = self.bindings.core_dict(py);
+        if let Some(cur_fire) = core_dict.get_item(intern!(py, "_fire_event"))? {
+            if !cur_fire.is(self.bindings.orig_fire_event.bind(py)) {
+                return cur_fire.call0()?.extract::<bool>();
+            }
         }
-        let events = core_mod.getattr(intern!(py, "_events"))?;
+        let Some(events) = core_dict.get_item(intern!(py, "_events"))? else {
+            return Ok(false);
+        };
         if !events.is_truthy()? {
             return Ok(false);
         }
 
-        let ctx = self.bindings.context.bind(py);
-        let game = ctx.getattr(intern!(py, "state"))?;
-        let event_specs = self.bindings.event_specs(py)?;
-        let triggers = ctx.getattr(intern!(py, "triggers"))?;
-
         // Fast path: drive Rust TriggerTrackerCore directly when synced and using core.
-        let use_core: bool = triggers.getattr(intern!(py, "_use_core"))?.extract()?;
+        let cached_trig_core = self.bindings.trig_core_for(py, triggers);
+        let use_core: bool = if let Some(core_cell) = cached_trig_core {
+            core_cell.borrow().use_core
+        } else {
+            triggers.getattr(intern!(py, "_use_core"))?.extract()?
+        };
         let found_fast = if use_core {
-            let synced = self.triggers_is_synced(py, &triggers, &game, &events)?;
+            let synced = self.triggers_is_synced(py, triggers, game, &events)?;
             let still_core = if !synced {
-                triggers.call_method1(intern!(py, "rebuild"), (&game, &events, &event_specs))?;
-                triggers.getattr(intern!(py, "_use_core"))?.extract::<bool>()?
+                let event_specs = self.bindings.event_specs(py)?;
+                triggers.call_method1(intern!(py, "rebuild"), (game, &events, &event_specs))?;
+                if let Some(core_cell) = cached_trig_core {
+                    core_cell.borrow().use_core
+                } else {
+                    triggers.getattr(intern!(py, "_use_core"))?.extract::<bool>()?
+                }
             } else {
                 true
             };
             if still_core {
-                let core_obj = triggers.getattr(intern!(py, "_core"))?;
-                if let Ok(core_cell) = core_obj.downcast::<PyTriggerTrackerCore>() {
+                let core_cell_opt: Option<Bound<'_, PyTriggerTrackerCore>> =
+                    if let Some(c) = cached_trig_core {
+                        Some(c.clone())
+                    } else {
+                        triggers
+                            .getattr(intern!(py, "_core"))?
+                            .downcast::<PyTriggerTrackerCore>()
+                            .ok()
+                            .cloned()
+                    };
+                if let Some(core_cell) = core_cell_opt {
                     let first_cid = {
                         let mut guard = core_cell.borrow_mut();
                         guard.inner.enqueue_always().map_err(trigger_err_to_py)?;
                         guard.inner.pop_candidate()
                     };
                     if let Some(mut cid) = first_cid {
-                        let specs_tup = triggers.getattr(intern!(py, "_specs"))?;
+                        let specs_tup = {
+                            let c = core_cell.borrow();
+                            match &c.specs {
+                                Some(t) => t.clone_ref(py).into_bound(py).into_any(),
+                                None => {
+                                    drop(c);
+                                    triggers.getattr(intern!(py, "_specs"))?
+                                }
+                            }
+                        };
                         let mut fired: Option<(CheckId, Bound<'_, PyAny>, PyObject)> = None;
                         loop {
                             let spec = specs_tup.get_item(cid.event_idx)?;
@@ -2417,7 +3801,7 @@ impl PyKernelEngine {
                                     .map_err(trigger_err_to_py)?;
                             } else if let Some(py_reads) = py_reads_opt {
                                 let who_opt = cid.who.as_deref().map(str::to_string);
-                                core_obj.call_method1(
+                                core_cell.as_any().call_method1(
                                     intern!(py, "update_deps"),
                                     (cid.event_idx, who_opt, py_reads),
                                 )?;
@@ -2463,6 +3847,7 @@ impl PyKernelEngine {
                 (py_cid, spec, data.into_bound(py))
             }
             None => {
+                let event_specs = self.bindings.event_specs(py)?;
                 let found = triggers.call_method1(
                     intern!(py, "next_firing"),
                     (
@@ -2486,7 +3871,7 @@ impl PyKernelEngine {
         let effs = self.resolve_internal(py, spec_name, &ev_args)?;
         self.apply_effects_internal(py, &effs, "event")?;
 
-        let post_game = ctx.getattr(intern!(py, "state"))?;
+        let post_game = self.bindings.ctx_state(py)?;
         let scope_obj = spec.getattr(intern!(py, "scope"))?;
         let scope: &str = scope_obj.extract()?;
         let who_obj = check_id.get_item(1)?;
@@ -2629,46 +4014,81 @@ impl PyKernelEngine {
             .extract()
     }
 
-    fn end_one_internal(&self, py: Python<'_>, ends: &Bound<'_, PyAny>) -> PyResult<bool> {
-        let ctx = self.bindings.context.bind(py);
-        let game = ctx.getattr(intern!(py, "state"))?;
-        let sched = ctx.getattr(intern!(py, "scheduler"))?;
-        let Some(ready_who_str) = self.scheduler_peek_ready_end(py, &sched, &game, ends)? else {
+    fn end_one_internal(
+        &self,
+        py: Python<'_>,
+        game: &Bound<'_, PyAny>,
+        sched: &Bound<'_, PyAny>,
+        sched_core: Option<&Bound<'_, PyActionSchedulerCore>>,
+        ends: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        let ready_opt = if let Some(core_cell) = sched_core {
+            core_cell
+                .borrow_mut()
+                .inner
+                .peek_ready_end()
+                .map(|s| s.to_string())
+        } else {
+            self.scheduler_peek_ready_end(py, sched, game, ends)?
+        };
+        let Some(ready_who_str) = ready_opt else {
             return Ok(false);
         };
         let ready_who = PyString::new(py, &ready_who_str).into_any();
-        let orig_act = game
-            .getattr(intern!(py, "characters"))?
-            .get_item(&ready_who)?
-            .getattr(intern!(py, "action"))?;
-        let is_interrupted = orig_act
-            .getattr(intern!(py, "status"))?
-            .is(self.bindings.status_interrupted.bind(py));
-        let who_field = orig_act.getattr(intern!(py, "who"))?;
-        let aid_field = orig_act.getattr(intern!(py, "action_id"))?;
-        let data_field = orig_act.getattr(intern!(py, "action_data"))?;
-        let start_val: i64 = orig_act.getattr(intern!(py, "start"))?.extract()?;
-        let dur_val: i64 = orig_act.getattr(intern!(py, "duration"))?.extract()?;
-        let intr_at = orig_act.getattr(intern!(py, "interrupted_at"))?;
-        let act = if is_interrupted {
-            orig_act.clone()
+        let (act, settled) = if let Ok(rs) = game.downcast::<PyRustGameState>() {
+            let orig = rs
+                .get()
+                .inner
+                .characters
+                .get(ready_who_str.as_str())
+                .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err(ready_who_str.clone()))?
+                .action
+                .clone();
+            let is_interrupted = orig.status == CoreActionStatus::Interrupted;
+            let mut end_act = orig.clone();
+            if !is_interrupted {
+                end_act.status = CoreActionStatus::Finished;
+                end_act.interrupted_at = None;
+            }
+            let mut settled_act = end_act.clone();
+            settled_act.end_settled = true;
+            (
+                Py::new(py, PyRustAction::from_inner(end_act))?
+                    .into_bound(py)
+                    .into_any(),
+                Py::new(py, PyRustAction::from_inner(settled_act))?
+                    .into_bound(py)
+                    .into_any(),
+            )
         } else {
-            self.bindings.new_action(
-                py,
-                who_field.clone(),
-                aid_field.clone(),
-                data_field.clone(),
-                start_val,
-                dur_val,
-                self.bindings.status_finished.bind(py).clone(),
-                py.None().into_bound(py),
-                orig_act.getattr(intern!(py, "end_settled"))?.extract::<bool>()?,
-            )?
-        };
-        ctx.setattr(intern!(py, "current_action"), &act)?;
-        let res = (|| -> PyResult<()> {
-            let args = PyTuple::new(py, [act.clone().unbind()])?;
-            let effects = self.resolve_internal(py, HOOK_END_ACTION, &args)?;
+            let orig_act = game
+                .getattr(intern!(py, "characters"))?
+                .get_item(&ready_who)?
+                .getattr(intern!(py, "action"))?;
+            let is_interrupted = orig_act
+                .getattr(intern!(py, "status"))?
+                .is(self.bindings.status_interrupted.bind(py));
+            let who_field = orig_act.getattr(intern!(py, "who"))?;
+            let aid_field = orig_act.getattr(intern!(py, "action_id"))?;
+            let data_field = orig_act.getattr(intern!(py, "action_data"))?;
+            let start_val: i64 = orig_act.getattr(intern!(py, "start"))?.extract()?;
+            let dur_val: i64 = orig_act.getattr(intern!(py, "duration"))?.extract()?;
+            let intr_at = orig_act.getattr(intern!(py, "interrupted_at"))?;
+            let act = if is_interrupted {
+                orig_act.clone()
+            } else {
+                self.bindings.new_action(
+                    py,
+                    who_field.clone(),
+                    aid_field.clone(),
+                    data_field.clone(),
+                    start_val,
+                    dur_val,
+                    self.bindings.status_finished.bind(py).clone(),
+                    py.None().into_bound(py),
+                    orig_act.getattr(intern!(py, "end_settled"))?.extract::<bool>()?,
+                )?
+            };
             let settled_status = if is_interrupted {
                 self.bindings.status_interrupted.bind(py).clone()
             } else {
@@ -2689,10 +4109,16 @@ impl PyKernelEngine {
                 },
                 true,
             )?;
+            (act, settled)
+        };
+        self.bindings.ctx_set_current_action(py, &act)?;
+        let res = (|| -> PyResult<()> {
+            let args = PyTuple::new(py, [act.clone().unbind()])?;
+            let effects = self.resolve_internal(py, HOOK_END_ACTION, &args)?;
             self.set_action_internal(py, &ready_who, &settled, ends)?;
             self.apply_effects_internal(py, &effects, "action_end")
         })();
-        ctx.setattr(intern!(py, "current_action"), py.None())?;
+        self.bindings.ctx_clear_current_action(py)?;
         res?;
         Ok(true)
     }
@@ -2704,6 +4130,30 @@ impl PyKernelEngine {
         who: &Bound<'py, PyAny>,
         ends: &Bound<'py, PyAny>,
     ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        if let Ok(rs) = game.downcast::<PyRustGameState>() {
+            let who_s: &str = who.extract()?;
+            let core_g = &rs.get().inner;
+            let Some(ch) = core_g.characters.get(who_s) else {
+                return Ok(None);
+            };
+            let act = &ch.action;
+            if act.status != CoreActionStatus::InProgress || act.start + act.duration > core_g.clock
+            {
+                return Ok(None);
+            }
+            if ends.contains(act.action_id.as_ref())? {
+                return Ok(None);
+            }
+            let mut done = act.clone();
+            done.status = CoreActionStatus::Finished;
+            done.interrupted_at = None;
+            done.end_settled = true;
+            return Ok(Some(
+                Py::new(py, PyRustAction::from_inner(done))?
+                    .into_bound(py)
+                    .into_any(),
+            ));
+        }
         let chars = game.getattr(intern!(py, "characters"))?;
         let ch = chars.call_method1(intern!(py, "get"), (who,))?;
         if ch.is_none() {
@@ -2749,52 +4199,93 @@ impl PyKernelEngine {
         clamped_end: i64,
         ends: &Bound<'py, PyAny>,
     ) -> PyResult<(Bound<'py, PyAny>, Vec<Arc<str>>)> {
-        if self.scheduler_is_synced(py, sched, before_elapse, ends)? {
-            let prev_clock: i64 = sched.getattr(intern!(py, "_clock"))?.extract()?;
-            if clamped_end >= prev_clock {
-                let core_obj = sched.getattr(intern!(py, "_core"))?;
-                if let Ok(core_cell) = core_obj.downcast::<PyActionSchedulerCore>() {
-                    sched.setattr(intern!(py, "_clock"), clamped_end)?;
-                    let expired = core_cell.borrow_mut().inner.on_clock_change(clamped_end);
-                    let final_state = if expired.is_empty() {
-                        after_clock.clone()
-                    } else {
-                        let chars = after_clock.getattr(intern!(py, "characters"))?;
-                        let mut_chars = chars.call_method0(intern!(py, "mutate"))?;
-                        for who in &expired {
-                            let ch = chars.get_item(who.as_ref())?;
-                            let act = ch.getattr(intern!(py, "action"))?;
-                            let done_act = self.bindings.new_action(
-                                py,
-                                act.getattr(intern!(py, "who"))?,
-                                act.getattr(intern!(py, "action_id"))?,
-                                act.getattr(intern!(py, "action_data"))?,
-                                act.getattr(intern!(py, "start"))?.extract()?,
-                                act.getattr(intern!(py, "duration"))?.extract()?,
-                                self.bindings.status_finished.bind(py).clone(),
-                                py.None().into_bound(py),
-                                true,
-                            )?;
-                            let new_ch = self.bindings.new_character(
-                                py,
-                                done_act,
-                                ch.getattr(intern!(py, "data"))?,
-                            )?;
-                            mut_chars.set_item(who.as_ref(), new_ch)?;
-                        }
-                        let new_chars = mut_chars.call_method0(intern!(py, "finish"))?;
-                        self.bindings.new_game_state(
-                            py,
-                            clamped_end.into_pyobject(py)?.into_any(),
-                            new_chars,
-                            after_clock.getattr(intern!(py, "data"))?,
-                            after_clock.getattr(intern!(py, "index"))?.unbind(),
-                        )?
-                    };
-                    sched.setattr(intern!(py, "_synced_state"), &final_state)?;
-                    return Ok((final_state, expired));
+        let fast_core: Option<Bound<'py, PyActionSchedulerCore>> =
+            if let Some(core_cell) = self.bindings.sched_core_for(py, sched) {
+                let c = core_cell.borrow();
+                if Self::sched_core_matches(&c, before_elapse, ends)?
+                    && clamped_end >= c.inner.clock()
+                {
+                    Some(core_cell.clone())
+                } else {
+                    None
                 }
-            }
+            } else if self.scheduler_is_synced(py, sched, before_elapse, ends)? {
+                let prev_clock: i64 = sched.getattr(intern!(py, "_clock"))?.extract()?;
+                if clamped_end >= prev_clock {
+                    sched
+                        .getattr(intern!(py, "_core"))?
+                        .downcast::<PyActionSchedulerCore>()
+                        .ok()
+                        .cloned()
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+        if let Some(core_cell) = fast_core {
+            let expired = core_cell.borrow_mut().inner.on_clock_change(clamped_end);
+            let final_state = if expired.is_empty() {
+                after_clock.clone()
+            } else if let Ok(rs) = after_clock.downcast::<PyRustGameState>() {
+                let core_g = &rs.get().inner;
+                let mut cm = core_g.characters.mutate();
+                for who in &expired {
+                    if let Some(ch) = core_g.characters.get(who.as_ref()) {
+                        let mut done_act = ch.action.clone();
+                        done_act.status = CoreActionStatus::Finished;
+                        done_act.interrupted_at = None;
+                        done_act.end_settled = true;
+                        cm.set(
+                            who.clone(),
+                            Arc::new(CoreCharacter::new(done_act, ch.data.clone())),
+                        );
+                    }
+                }
+                let next_core = CoreGameState::new(
+                    clamped_end,
+                    cm.finish(),
+                    core_g.data.clone(),
+                    core_g.index.clone(),
+                );
+                Py::new(py, PyRustGameState::from_inner(next_core))?
+                    .into_bound(py)
+                    .into_any()
+            } else {
+                let chars = after_clock.getattr(intern!(py, "characters"))?;
+                let mut_chars = chars.call_method0(intern!(py, "mutate"))?;
+                for who in &expired {
+                    let ch = chars.get_item(who.as_ref())?;
+                    let act = ch.getattr(intern!(py, "action"))?;
+                    let done_act = self.bindings.new_action(
+                        py,
+                        act.getattr(intern!(py, "who"))?,
+                        act.getattr(intern!(py, "action_id"))?,
+                        act.getattr(intern!(py, "action_data"))?,
+                        act.getattr(intern!(py, "start"))?.extract()?,
+                        act.getattr(intern!(py, "duration"))?.extract()?,
+                        self.bindings.status_finished.bind(py).clone(),
+                        py.None().into_bound(py),
+                        true,
+                    )?;
+                    let new_ch = self.bindings.new_character(
+                        py,
+                        done_act,
+                        ch.getattr(intern!(py, "data"))?,
+                    )?;
+                    mut_chars.set_item(who.as_ref(), new_ch)?;
+                }
+                let new_chars = mut_chars.call_method0(intern!(py, "finish"))?;
+                self.bindings.new_game_state(
+                    py,
+                    clamped_end.into_pyobject(py)?.into_any(),
+                    new_chars,
+                    after_clock.getattr(intern!(py, "data"))?,
+                    after_clock.getattr(intern!(py, "index"))?.unbind(),
+                )?
+            };
+            core_cell.borrow_mut().synced_state = Some(final_state.clone().unbind());
+            return Ok((final_state, expired));
         }
         let clock_pair = sched.call_method1(
             intern!(py, "on_clock_change"),
@@ -2810,22 +4301,38 @@ impl PyKernelEngine {
         Ok((new_state, expired))
     }
 
-    fn step_inner_internal(&self, py: Python<'_>) -> PyResult<()> {
-        let ctx = self.bindings.context.bind(py);
-        let ends = self.bindings.ends(py)?;
-        ctx.setattr(intern!(py, "phase"), "settle")?;
+    fn step_inner_internal(
+        &self,
+        py: Python<'_>,
+        before: &Bound<'_, PyAny>,
+        sched: &Bound<'_, PyAny>,
+        triggers: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let ends = self.bindings.ends(py);
+        self.bindings.ctx_set_phase_settle(py)?;
 
-        if self.fire_event_internal(py)? || self.end_one_internal(py, &ends)? {
-            let unsettled: u64 = ctx.getattr(intern!(py, "unsettled"))?.extract::<u64>()? + 1;
-            ctx.setattr(intern!(py, "unsettled"), unsettled)?;
+        let fired = self.fire_event_internal(py, before, triggers)?;
+        let mut sched_core_opt = if fired {
+            None
+        } else {
+            self.scheduler_synced_core(py, sched, before, ends)?
+        };
+        let ended = if fired {
+            false
+        } else {
+            self.end_one_internal(py, before, sched, sched_core_opt.as_ref(), ends)?
+        };
+        if fired || ended {
+            let unsettled = self.bindings.ctx_inc_unsettled(py)?;
             let limit: u64 = self
                 .bindings
-                .core_module
-                .bind(py)
-                .getattr(intern!(py, "CYCLE_LIMIT"))
-                .and_then(|v| v.extract::<u64>())
+                .core_dict(py)
+                .get_item(intern!(py, "CYCLE_LIMIT"))
+                .ok()
+                .flatten()
+                .and_then(|v| v.extract::<u64>().ok())
                 .unwrap_or(self.bindings.cycle_limit);
-            if unsettled > limit {
+            if unsettled > limit as i64 {
                 return Err(engine_err_to_py(
                     py,
                     &self.bindings,
@@ -2835,42 +4342,71 @@ impl PyKernelEngine {
             return Ok(());
         }
 
-        ctx.setattr(intern!(py, "unsettled"), 0u64)?;
-        let game = ctx.getattr(intern!(py, "state"))?;
-        let sched = ctx.getattr(intern!(py, "scheduler"))?;
-        if let Some(ready_who_str) = self.scheduler_peek_ready_pick(py, &sched, &game, &ends)? {
+        self.bindings.ctx_reset_unsettled(py)?;
+        let game = before;
+        if sched_core_opt.is_none() {
+            sched_core_opt = self.scheduler_synced_core(py, sched, game, ends)?;
+        }
+        let ready_pick_opt = if let Some(core_cell) = sched_core_opt.as_ref() {
+            core_cell
+                .borrow_mut()
+                .inner
+                .peek_ready_pick()
+                .map(|s| s.to_string())
+        } else {
+            self.scheduler_peek_ready_pick(py, sched, game, ends)?
+        };
+        if let Some(ready_who_str) = ready_pick_opt {
             let ready_who = PyString::new(py, &ready_who_str).into_any();
-            ctx.setattr(intern!(py, "phase"), "pick")?;
+            self.bindings.ctx_set_phase_pick(py)?;
             let pick_args = PyTuple::new(py, [ready_who.clone().unbind()])?;
             let act = self.resolve_internal(py, HOOK_PICK_NEXT_ACTION, &pick_args)?;
-            ctx.setattr(intern!(py, "phase"), "settle")?;
-            if !act.is_instance(self.bindings.action_cls.bind(py))?
-                || !act.getattr(intern!(py, "who"))?.eq(&ready_who)?
-            {
+            self.bindings.ctx_set_phase_settle(py)?;
+            let pick_ok = if let Ok(ra) = act.downcast::<PyRustAction>() {
+                ra.get().inner.who.as_ref() == ready_who_str.as_str()
+            } else {
+                act.is_instance(self.bindings.action_cls.bind(py))?
+                    && act.getattr(intern!(py, "who"))?.eq(&ready_who)?
+            };
+            if !pick_ok {
                 return Err(PyRuntimeError::new_err(format!(
                     "{}'s pick returned {}",
                     ready_who.str()?,
                     act.repr()?
                 )));
             }
-            ctx.setattr(intern!(py, "current_action"), &act)?;
+            self.bindings.ctx_set_current_action(py, &act)?;
             let res = (|| -> PyResult<()> {
                 let start_args = PyTuple::new(py, [act.clone().unbind()])?;
                 let effs = self.resolve_internal(py, HOOK_START_ACTION, &start_args)?;
                 self.apply_effects_internal(py, &effs, "action_start")?;
-                let cur_state = ctx.getattr(intern!(py, "state"))?;
-                if let Some(done) = self.finished_no_end_fast(py, &cur_state, &ready_who, &ends)? {
-                    self.set_action_internal(py, &ready_who, &done, &ends)?;
+                let cur_state = self.bindings.ctx_state(py)?;
+                if let Some(done) = self.finished_no_end_fast(py, &cur_state, &ready_who, ends)? {
+                    self.set_action_internal_str(py, &ready_who_str, &done, ends)?;
                 }
                 Ok(())
             })();
-            ctx.setattr(intern!(py, "current_action"), py.None())?;
+            self.bindings.ctx_clear_current_action(py)?;
             return res;
         }
 
-        let start_clock_obj = game.getattr(intern!(py, "clock"))?;
-        let start_clock: i64 = start_clock_obj.extract()?;
-        let next_end = self.scheduler_next_end(py, &sched, &game, &ends)?;
+        let (start_clock, start_clock_obj) = if let Ok(rs) = game.downcast::<PyRustGameState>() {
+            let c = rs.get().inner.clock;
+            (c, c.into_pyobject(py)?.into_any())
+        } else {
+            let obj = game.getattr(intern!(py, "clock"))?;
+            let c: i64 = obj.extract()?;
+            (c, obj)
+        };
+        let next_end = if let Some(core_cell) = sched_core_opt.as_ref() {
+            core_cell
+                .borrow_mut()
+                .inner
+                .next_end()
+                .ok_or_else(|| PyValueError::new_err("min() iterable argument is empty"))?
+        } else {
+            self.scheduler_next_end(py, sched, game, ends)?
+        };
         let clamp_args = PyTuple::new(
             py,
             [
@@ -2892,20 +4428,57 @@ impl PyKernelEngine {
         }
         let clamped_end: i64 = clamped_end_obj.extract()?;
 
-        let before_elapse = ctx.getattr(intern!(py, "state"))?;
-        let after_clock = self.bindings.new_game_state(
-            py,
-            clamped_end_obj.clone(),
-            before_elapse.getattr(intern!(py, "characters"))?,
-            before_elapse.getattr(intern!(py, "data"))?,
-            before_elapse.getattr(intern!(py, "index"))?.unbind(),
-        )?;
+        let before_elapse = self.bindings.ctx_state(py)?;
+        let after_clock = if let Ok(rs) = before_elapse.downcast::<PyRustGameState>() {
+            Py::new(
+                py,
+                PyRustGameState::from_inner(rs.get().inner.with_clock(clamped_end)),
+            )?
+            .into_bound(py)
+            .into_any()
+        } else {
+            self.bindings.new_game_state(
+                py,
+                clamped_end_obj.clone(),
+                before_elapse.getattr(intern!(py, "characters"))?,
+                before_elapse.getattr(intern!(py, "data"))?,
+                before_elapse.getattr(intern!(py, "index"))?.unbind(),
+            )?
+        };
         let (new_state, expired) =
-            self.on_clock_change_fast(py, &sched, &before_elapse, &after_clock, clamped_end, &ends)?;
-        ctx.setattr(intern!(py, "state"), &new_state)?;
+            self.on_clock_change_fast(py, sched, &before_elapse, &after_clock, clamped_end, ends)?;
+        self.bindings.ctx_set_state(py, &new_state)?;
 
-        let triggers = ctx.getattr(intern!(py, "triggers"))?;
-        if triggers
+        if let Some(core_cell) = self.bindings.trig_core_for(py, triggers) {
+            let mut cm = core_cell.borrow_mut();
+            if cm.synced_state.as_ref().map(|s| s.as_ptr()) == Some(before_elapse.as_ptr()) {
+                if cm.use_core {
+                    if clamped_end != start_clock {
+                        cm.inner.on_clock_change().map_err(trigger_err_to_py)?;
+                    }
+                    for who in &expired {
+                        cm.inner
+                            .on_action_change(who.clone(), true, true)
+                            .map_err(trigger_err_to_py)?;
+                    }
+                    cm.synced_state = Some(new_state.clone().unbind());
+                } else {
+                    drop(cm);
+                    triggers.call_method1(
+                        intern!(py, "on_clock_change"),
+                        (&before_elapse, &new_state),
+                    )?;
+                    for who in &expired {
+                        triggers.call_method1(
+                            intern!(py, "on_action_change"),
+                            (&new_state, &new_state, who.as_ref()),
+                        )?;
+                    }
+                }
+            } else {
+                cm.synced_state = None;
+            }
+        } else if triggers
             .getattr(intern!(py, "_synced_state"))?
             .is(&before_elapse)
         {
@@ -2924,8 +4497,7 @@ impl PyKernelEngine {
                             .on_action_change(who.clone(), true, true)
                             .map_err(trigger_err_to_py)?;
                     }
-                    drop(cm);
-                    triggers.setattr(intern!(py, "_synced_state"), &new_state)?;
+                    cm.synced_state = Some(new_state.clone().unbind());
                 } else {
                     triggers.call_method1(intern!(py, "on_clock_change"), (&before_elapse, &new_state))?;
                     for who in &expired {
@@ -2947,15 +4519,16 @@ impl PyKernelEngine {
         } else {
             triggers.setattr(intern!(py, "_synced_state"), py.None())?;
         }
-        ctx.setattr(intern!(py, "boundary"), &new_state)?;
+        self.bindings.ctx_set_boundary(py, &new_state)?;
 
         let elapse_args = PyTuple::new(py, [start_clock_obj.unbind(), clamped_end_obj.unbind()])?;
-        ctx.setattr(intern!(py, "current_time_window"), &elapse_args)?;
+        self.bindings
+            .ctx_set_current_time_window(py, elapse_args.as_any())?;
         let res = (|| -> PyResult<()> {
             let elapsed = self.resolve_internal(py, HOOK_TIME_ELAPSE, &elapse_args)?;
             self.apply_effects_internal(py, &elapsed, "time_elapse")
         })();
-        let clear_res = ctx.setattr(intern!(py, "current_time_window"), py.None());
+        let clear_res = self.bindings.ctx_clear_current_time_window(py);
         clear_res?;
         res
     }
@@ -2984,10 +4557,17 @@ impl PyKernelEngine {
 
         let py = bindings_dict.py();
         let core_module = get_req(bindings_dict, "core_module")?;
-        let commit_hooks = core_module
-            .bind(py)
+        let core_mod_bound = core_module.bind(py);
+        let core_dict = core_mod_bound
+            .getattr(intern!(py, "__dict__"))?
+            .downcast::<PyDict>()?
+            .clone()
+            .unbind();
+        let commit_hooks = core_mod_bound
             .getattr(intern!(py, "_commit_hooks"))?
             .unbind();
+        let ends = core_mod_bound.getattr(intern!(py, "_ends"))?.unbind();
+        let owners = core_mod_bound.getattr(intern!(py, "_owners"))?.unbind();
         let object_new = py
             .import(intern!(py, "builtins"))?
             .getattr(intern!(py, "object"))?
@@ -2997,25 +4577,73 @@ impl PyKernelEngine {
         let game_state_cls = get_req(bindings_dict, "GameState")?;
         let character_cls = get_req(bindings_dict, "Character")?;
         let action_cls = get_req(bindings_dict, "Action")?;
+        let use_rust_state_types = py
+            .get_type::<PyRustGameState>()
+            .is(game_state_cls.bind(py));
         let game_state_new_args = PyTuple::new(py, [game_state_cls.clone_ref(py)])?.unbind();
         let character_new_args = PyTuple::new(py, [character_cls.clone_ref(py)])?.unbind();
         let action_new_args = PyTuple::new(py, [action_cls.clone_ref(py)])?.unbind();
 
+        let context_obj = get_req(bindings_dict, "context")?;
+        let rust_context = context_obj
+            .bind(py)
+            .downcast::<PyRunContext>()
+            .ok()
+            .map(|b| b.clone().unbind());
+        let cached_sched = context_obj
+            .bind(py)
+            .getattr(intern!(py, "scheduler"))
+            .ok()
+            .and_then(|s| {
+                let c = s
+                    .getattr(intern!(py, "_core"))
+                    .ok()?
+                    .downcast::<PyActionSchedulerCore>()
+                    .ok()?
+                    .clone()
+                    .unbind();
+                Some((s.unbind(), c))
+            });
+        let cached_triggers = context_obj
+            .bind(py)
+            .getattr(intern!(py, "triggers"))
+            .ok()
+            .and_then(|t| {
+                let c = t
+                    .getattr(intern!(py, "_core"))
+                    .ok()?
+                    .downcast::<PyTriggerTrackerCore>()
+                    .ok()?
+                    .clone()
+                    .unbind();
+                Some((t.unbind(), c))
+            });
+        let lifecycle_obj = get_req(bindings_dict, "lifecycle")?;
+        let lifecycle_core = lifecycle_obj
+            .bind(py)
+            .getattr(intern!(py, "_core"))
+            .ok()
+            .and_then(|c| c.downcast::<PyPluginLifecycleCore>().ok().map(|b| b.clone().unbind()));
+
         let bindings = KernelBindings {
             core_module,
+            core_dict,
             commit_hooks,
+            use_rust_state_types,
             object_new,
             game_state_new_args,
             character_new_args,
             action_new_args,
-            context: get_req(bindings_dict, "context")?,
+            context: context_obj,
+            rust_context,
+            cached_sched,
+            cached_triggers,
             bodies: get_req(bindings_dict, "bodies")?,
             actions: get_req(bindings_dict, "actions")?,
-            ends: get_req(bindings_dict, "ends")?,
-            lifecycle: get_req(bindings_dict, "lifecycle")?,
-            events: get_req(bindings_dict, "events")?,
-            event_specs: get_req(bindings_dict, "event_specs")?,
-            owners: get_req(bindings_dict, "owners")?,
+            ends,
+            owners,
+            lifecycle: lifecycle_obj,
+            lifecycle_core,
             orig_fire_event: get_req(bindings_dict, "orig_fire_event")?,
             game_state_cls,
             action_cls,
@@ -3056,17 +4684,19 @@ impl PyKernelEngine {
 
         let engine = Self {
             bindings,
-            inner: Mutex::new(EngineState {
+            inner: GILProtected::new(RefCell::new(EngineState {
                 hooks: HookIndex::new(),
+                cached_chains: HashMap::new(),
                 commit_router: CommitRouter::new(),
                 seals: SealTable::new(),
                 input_entries: Vec::new(),
                 output_entries: Vec::new(),
                 maintainer_entries: Vec::new(),
                 native_bodies: HashMap::new(),
+                native_rule_bodies: HashMap::new(),
                 native_triggers: HashMap::new(),
                 stats: EngineStats::default(),
-            }),
+            })),
         };
 
         let py = bindings_dict.py();
@@ -3080,6 +4710,7 @@ impl PyKernelEngine {
         ] {
             if let Ok(orig_body) = bodies_map.get_item(builtin_name) {
                 let _ = engine.bind_native_body(
+                    py,
                     builtin_name.to_string(),
                     orig_body.unbind(),
                     Some(builtin_name),
@@ -3093,6 +4724,7 @@ impl PyKernelEngine {
     #[pyo3(signature = (name, body_fn, native_id=None))]
     fn bind_native_body(
         &self,
+        py: Python<'_>,
         name: String,
         body_fn: Py<PyAny>,
         native_id: Option<&str>,
@@ -3104,11 +4736,24 @@ impl PyKernelEngine {
             .get_body(lookup_id);
         match func {
             Some(func) => {
-                self.lock_state().native_bodies.insert(
+                let name_py = PyString::new(py, &name).unbind();
+                let mut state = self.state_mut(py);
+                if let Some(rule_key) = name.strip_prefix("apply ") {
+                    state.native_rule_bodies.insert(
+                        rule_key.to_string(),
+                        RegisteredNativeBody {
+                            func: func.clone(),
+                            orig_body: body_fn.clone_ref(py),
+                            name_py: name_py.clone_ref(py),
+                        },
+                    );
+                }
+                state.native_bodies.insert(
                     name,
                     RegisteredNativeBody {
                         func,
                         orig_body: body_fn,
+                        name_py,
                     },
                 );
                 true
@@ -3120,6 +4765,7 @@ impl PyKernelEngine {
     #[pyo3(signature = (event_name, trigger_fn, native_id=None))]
     fn bind_native_trigger(
         &self,
+        py: Python<'_>,
         event_name: String,
         trigger_fn: Py<PyAny>,
         native_id: Option<&str>,
@@ -3131,11 +4777,15 @@ impl PyKernelEngine {
             .get_trigger(lookup_id);
         match func {
             Some(func) => {
-                self.lock_state().native_triggers.insert(
+                let trigger_hook_name = format!("{event_name}.trigger");
+                let trigger_hook_py = PyString::new(py, &trigger_hook_name).unbind();
+                self.state_mut(py).native_triggers.insert(
                     event_name,
                     RegisteredNativeTrigger {
                         func,
                         orig_trigger: trigger_fn,
+                        trigger_hook_name,
+                        trigger_hook_py,
                     },
                 );
                 true
@@ -3153,7 +4803,7 @@ impl PyKernelEngine {
         callback: Py<PyAny>,
         native_id: Option<&str>,
     ) -> PyResult<bool> {
-        let mut state = self.lock_state();
+        let mut state = self.state_mut(py);
         state
             .seals
             .check_hook_registration(&name, &module, &state.hooks)
@@ -3173,7 +4823,11 @@ impl PyKernelEngine {
             None => PyInputEntry::Host(callback),
         };
         state.input_entries.push(entry);
-        Ok(state.hooks.add_input(module, name, cb_id))
+        let recompiled = state.hooks.add_input(module, name.clone(), cb_id);
+        if recompiled {
+            state.refresh_cached_chain(py, &name);
+        }
+        Ok(recompiled)
     }
 
     #[pyo3(signature = (module, name, callback, native_id=None))]
@@ -3185,7 +4839,7 @@ impl PyKernelEngine {
         callback: Py<PyAny>,
         native_id: Option<&str>,
     ) -> PyResult<bool> {
-        let mut state = self.lock_state();
+        let mut state = self.state_mut(py);
         state
             .seals
             .check_hook_registration(&name, &module, &state.hooks)
@@ -3205,7 +4859,11 @@ impl PyKernelEngine {
             None => PyOutputEntry::Host(callback),
         };
         state.output_entries.push(entry);
-        Ok(state.hooks.add_output(module, name, cb_id))
+        let recompiled = state.hooks.add_output(module, name.clone(), cb_id);
+        if recompiled {
+            state.refresh_cached_chain(py, &name);
+        }
+        Ok(recompiled)
     }
 
     #[pyo3(signature = (module, callback, char_keys=None, global_keys=None, roster=false, native_id=None))]
@@ -3222,7 +4880,7 @@ impl PyKernelEngine {
         let ck = extract_str_list(py, char_keys)?;
         let gk = extract_str_list(py, global_keys)?;
         let spec = WatchSpec::new(ck, gk, roster).map_err(state_err_to_py)?;
-        let mut state = self.lock_state();
+        let mut state = self.state_mut(py);
         let cb_id = state.maintainer_entries.len() as u64;
         let native_fn = native_id.and_then(|id| {
             native_callback_registry()
@@ -3246,7 +4904,7 @@ impl PyKernelEngine {
     }
 
     fn seal(&self, py: Python<'_>, name: String, owner: String) -> PyResult<()> {
-        let mut state = self.lock_state();
+        let mut state = self.state_mut(py);
         let EngineState { hooks, seals, .. } = &mut *state;
         seals
             .seal(name, owner, hooks)
@@ -3254,7 +4912,7 @@ impl PyKernelEngine {
     }
 
     fn unseal(&self, py: Python<'_>, name: &str, owner: &str) -> PyResult<()> {
-        self.lock_state()
+        self.state_mut(py)
             .seals
             .unseal(name, owner)
             .map_err(|e| engine_err_to_py(py, &self.bindings, e))
@@ -3262,7 +4920,7 @@ impl PyKernelEngine {
 
     fn validate_seals(&self, py: Python<'_>, plugins: &Bound<'_, PyAny>) -> PyResult<()> {
         let mods = extract_str_list(py, Some(plugins))?;
-        let state = self.lock_state();
+        let state = self.state_ref(py);
         state
             .seals
             .validate_for_load(&mods, &state.hooks)
@@ -3271,15 +4929,16 @@ impl PyKernelEngine {
 
     fn activate_plugins(&self, py: Python<'_>, plugins: &Bound<'_, PyAny>) -> PyResult<()> {
         let mods = extract_str_list(py, Some(plugins))?;
-        let mut state = self.lock_state();
+        let mut state = self.state_mut(py);
         state.hooks.load(mods.iter().cloned());
+        state.rebuild_all_cached_chains(py);
         state.commit_router.load(mods.iter().cloned());
         state.seals.refresh_active(&mods);
         Ok(())
     }
 
-    pub(crate) fn has_active_hooks(&self, name: &str) -> bool {
-        self.has_hooks(name)
+    pub(crate) fn has_active_hooks(&self, py: Python<'_>, name: &str) -> bool {
+        self.has_hooks(py, name)
     }
 
     fn send<'py>(
@@ -3289,7 +4948,7 @@ impl PyKernelEngine {
         args: &Bound<'py, PyTuple>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let res = self.with_non_settle_action_guard(py, || self.send_internal(py, name, args))?;
-        self.materialize_if_native_batch(py, res)
+        self.materialize_if_native_batch(py, res, false)
     }
 
     fn resolve<'py>(
@@ -3298,7 +4957,14 @@ impl PyKernelEngine {
         name: &str,
         args: &Bound<'py, PyTuple>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        self.with_non_settle_action_guard(py, || self.resolve_internal(py, name, args))
+        let res =
+            self.with_non_settle_action_guard(py, || self.resolve_internal(py, name, args))?;
+        if let Ok(nb) = res.downcast::<PyNativeEffectBatch>() {
+            let b = nb.get();
+            b.mark_settled();
+            return Ok(b.materialize_tuple(py)?.into_any());
+        }
+        Ok(res)
     }
 
     #[pyo3(signature = (game, effects, owners, track=false, cause="direct"))]
@@ -3367,49 +5033,80 @@ impl PyKernelEngine {
                 track_sched: false,
                 track_writes: false,
                 cause,
+                py_router_is_none: None,
             },
         )?;
         Ok(synced)
     }
 
     fn step(&self, py: Python<'_>) -> PyResult<()> {
-        let ctx = self.bindings.context.bind(py);
-        let phase_obj = ctx.getattr(intern!(py, "phase"))?;
-        let phase: &str = phase_obj.extract()?;
-        if phase != "idle" {
+        if self.bindings.ctx_phase_tag(py)? != PhaseTag::Idle {
             return Err(PyRuntimeError::new_err("step() inside a step"));
         }
-        let lifecycle = self.bindings.lifecycle.bind(py);
-        let in_trans = {
-            let lc_core = lifecycle.getattr(intern!(py, "_core"))?;
-            if let Ok(cell) = lc_core.downcast::<PyPluginLifecycleCore>() {
-                cell.borrow().inner.in_transition()
-            } else {
-                lifecycle
-                    .getattr(intern!(py, "in_transition"))?
-                    .extract::<bool>()?
-            }
-        };
-        if in_trans {
+        if self.bindings.lifecycle_in_transition(py)? {
             return Err(PyRuntimeError::new_err(
                 "step() inside a lifecycle callback",
             ));
         }
 
-        self.lock_state().stats.steps += 1;
-        let before = ctx.getattr(intern!(py, "state"))?;
-        ctx.setattr(intern!(py, "boundary"), &before)?;
+        self.state_mut(py).stats.steps += 1;
+        let (before, sched, triggers) = if let Some(rc) = self.bindings.rust_ctx() {
+            let (before, sched, triggers, _old_boundary) = {
+                let mut d = rc.get().data_mut(py);
+                let before = d.state.clone_ref(py);
+                let old_b = std::mem::replace(&mut d.boundary, before.clone_ref(py));
+                let sched = d.scheduler.clone_ref(py);
+                let triggers = d.triggers.clone_ref(py);
+                (before, sched, triggers, old_b)
+            };
+            (
+                before.into_bound(py),
+                sched.into_bound(py),
+                triggers.into_bound(py),
+            )
+        } else {
+            let ctx = self.bindings.context.bind(py);
+            let before = ctx.getattr(intern!(py, "state"))?;
+            ctx.setattr(intern!(py, "boundary"), &before)?;
+            let sched = ctx.getattr(intern!(py, "scheduler"))?;
+            let triggers = ctx.getattr(intern!(py, "triggers"))?;
+            (before, sched, triggers)
+        };
 
         let try_res: PyResult<()> = (|| {
-            self.step_inner_internal(py)?;
+            self.step_inner_internal(py, &before, &sched, &triggers)?;
+            if let Some(rc) = self.bindings.rust_ctx() {
+                let after = rc.get().data_ref(py).state.clone_ref(py).into_bound(py);
+                let moved = if let (Ok(rb), Ok(ra)) = (
+                    before.downcast::<PyRustGameState>(),
+                    after.downcast::<PyRustGameState>(),
+                ) {
+                    ra.get().inner.clock != rb.get().inner.clock
+                } else {
+                    !after
+                        .getattr(intern!(py, "clock"))?
+                        .eq(before.getattr(intern!(py, "clock"))?)?
+                };
+                let mut d = rc.get().data_mut(py);
+                d.sub = if moved { 0 } else { d.sub + 1 };
+                return Ok(());
+            }
+            let ctx = self.bindings.context.bind(py);
             let after = ctx.getattr(intern!(py, "state"))?;
-            let moved = !after
-                .getattr(intern!(py, "clock"))?
-                .eq(before.getattr(intern!(py, "clock"))?)?;
-            let next_sub: u64 = if moved {
+            let moved = if let (Ok(rb), Ok(ra)) = (
+                before.downcast::<PyRustGameState>(),
+                after.downcast::<PyRustGameState>(),
+            ) {
+                ra.get().inner.clock != rb.get().inner.clock
+            } else {
+                !after
+                    .getattr(intern!(py, "clock"))?
+                    .eq(before.getattr(intern!(py, "clock"))?)?
+            };
+            let next_sub: i64 = if moved {
                 0
             } else {
-                ctx.getattr(intern!(py, "sub"))?.extract::<u64>()? + 1
+                ctx.getattr(intern!(py, "sub"))?.extract::<i64>()? + 1
             };
             ctx.setattr(intern!(py, "sub"), next_sub)?;
             Ok(())
@@ -3422,12 +5119,10 @@ impl PyKernelEngine {
                     Ok(())
                 } else {
                     (|| -> PyResult<()> {
-                        ctx.setattr(intern!(py, "state"), &before)?;
-                        ctx.setattr(intern!(py, "boundary"), &before)?;
-                        ctx.getattr(intern!(py, "scheduler"))?
-                            .call_method0(intern!(py, "invalidate"))?;
-                        ctx.getattr(intern!(py, "triggers"))?
-                            .call_method0(intern!(py, "invalidate"))?;
+                        self.bindings.ctx_set_state(py, &before)?;
+                        self.bindings.ctx_set_boundary(py, &before)?;
+                        sched.call_method0(intern!(py, "invalidate"))?;
+                        triggers.call_method0(intern!(py, "invalidate"))?;
                         let empty = PyTuple::empty(py);
                         self.send_internal(py, HOOK_STEP_FAILED, &empty)?;
                         Err(err)
@@ -3436,17 +5131,32 @@ impl PyKernelEngine {
             }
         };
 
-        let phase_res = ctx.setattr(intern!(py, "phase"), "idle");
-        let boundary_res = ctx
-            .getattr(intern!(py, "state"))
-            .and_then(|final_state| ctx.setattr(intern!(py, "boundary"), &final_state));
+        if let Some(rc) = self.bindings.rust_ctx() {
+            let (_old_phase, _old_boundary) = {
+                let mut d = rc.get().data_mut(py);
+                let old_p = std::mem::replace(
+                    &mut d.phase,
+                    intern!(py, "idle").clone().into_any().unbind(),
+                );
+                d.phase_tag = PhaseTag::Idle;
+                let final_s = d.state.clone_ref(py);
+                let old_b = std::mem::replace(&mut d.boundary, final_s);
+                (old_p, old_b)
+            };
+            return result;
+        }
+        let phase_res = self.bindings.ctx_set_phase_idle(py);
+        let boundary_res = self
+            .bindings
+            .ctx_state(py)
+            .and_then(|final_state| self.bindings.ctx_set_boundary(py, &final_state));
         phase_res?;
         boundary_res?;
         result
     }
 
     fn stats(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
-        let s = self.lock_state().stats;
+        let s = self.state_ref(py).stats;
         let out = PyDict::new(py);
         out.set_item("steps", s.steps)?;
         out.set_item("sends", s.sends)?;
@@ -3462,8 +5172,8 @@ impl PyKernelEngine {
         Ok(out.unbind())
     }
 
-    fn reset_stats(&self) {
-        self.lock_state().stats = EngineStats::default();
+    fn reset_stats(&self, py: Python<'_>) {
+        self.state_mut(py).stats = EngineStats::default();
     }
 
     #[staticmethod]
@@ -3503,6 +5213,54 @@ fn native_body_start_action<'py>(
     }
     let act = args.get_item(0)?;
     let bindings = engine.bindings();
+    if let Ok(rust_act) = act.downcast::<PyRustAction>() {
+        let a = &rust_act.get().inner;
+        let aid_s = a.action_id.as_ref();
+        if !bindings.actions(py).contains(aid_s)? {
+            return Err(PyRuntimeError::new_err(format!(
+                "{aid_s} is not a registered action"
+            )));
+        }
+        if a.status != CoreActionStatus::InProgress {
+            return Err(PyRuntimeError::new_err(format!(
+                "{aid_s} cannot start with ActionStatus.{}",
+                match a.status {
+                    CoreActionStatus::Finished => "FINISHED",
+                    CoreActionStatus::Interrupted => "INTERRUPTED",
+                    CoreActionStatus::InProgress => "IN_PROGRESS",
+                }
+            )));
+        }
+        let state_obj = bindings.ctx_state(py)?;
+        let clock: i64 = if let Ok(rs) = state_obj.downcast::<PyRustGameState>() {
+            rs.get().inner.clock
+        } else {
+            state_obj.getattr(intern!(py, "clock"))?.extract()?
+        };
+        let who_arc = a.who.clone();
+        let aid_arc = a.action_id.clone();
+        let final_act = if a.start == clock && rust_act.get().raw_action_data.is_none() {
+            act
+        } else {
+            let mut next_inner = rust_act.get().frozen_core_action(py)?;
+            next_inner.start = clock;
+            next_inner.status = CoreActionStatus::InProgress;
+            next_inner = next_inner.validated().map_err(state_err_to_py)?;
+            Py::new(py, PyRustAction::from_inner(next_inner))?
+                .into_bound(py)
+                .into_any()
+        };
+        bindings.ctx_set_current_action(py, &final_act)?;
+        let ends = bindings.ends(py);
+        engine.set_action_internal_str(py, who_arc.as_ref(), &final_act, ends)?;
+        let call_args = PyTuple::new(py, [final_act.unbind()])?;
+        return Ok(Some(
+            engine
+                .send_internal_impl(py, aid_arc.as_ref(), &call_args, true)?
+                .unbind(),
+        ));
+    }
+
     let aid_obj = act.getattr(intern!(py, "action_id"))?;
     if !bindings.actions(py).contains(&aid_obj)? {
         return Err(PyRuntimeError::new_err(format!(
@@ -3518,9 +5276,8 @@ fn native_body_start_action<'py>(
             status_obj.str()?
         )));
     }
-    let ctx = bindings.context(py);
-    let clock: i64 = ctx
-        .getattr(intern!(py, "state"))?
+    let clock: i64 = bindings
+        .ctx_state(py)?
         .getattr(intern!(py, "clock"))?
         .extract()?;
     let orig_start: i64 = act.getattr(intern!(py, "start"))?.extract()?;
@@ -3545,13 +5302,17 @@ fn native_body_start_action<'py>(
             act.getattr(intern!(py, "end_settled"))?.extract::<bool>()?,
         )?
     };
-    ctx.setattr(intern!(py, "current_action"), &final_act)?;
+    bindings.ctx_set_current_action(py, &final_act)?;
     let who_obj = final_act.getattr(intern!(py, "who"))?;
-    let ends = bindings.ends(py)?;
-    engine.set_action_internal(py, &who_obj, &final_act, &ends)?;
+    let ends = bindings.ends(py);
+    engine.set_action_internal(py, &who_obj, &final_act, ends)?;
     let aid_str: &str = aid_obj.extract()?;
     let call_args = PyTuple::new(py, [final_act.unbind()])?;
-    Ok(Some(engine.send_internal(py, aid_str, &call_args)?.unbind()))
+    Ok(Some(
+        engine
+            .send_internal_impl(py, aid_str, &call_args, true)?
+            .unbind(),
+    ))
 }
 
 fn native_body_end_action<'py>(
@@ -3563,16 +5324,26 @@ fn native_body_end_action<'py>(
         return Ok(None);
     }
     let act = args.get_item(0)?;
-    let ctx = engine.bindings().context(py);
-    ctx.setattr(intern!(py, "current_action"), &act)?;
-    let aid_obj = act.getattr(intern!(py, "action_id"))?;
-    let aid_str: &str = aid_obj.extract()?;
-    let mut end_name = String::with_capacity(aid_str.len() + 4);
-    end_name.push_str(aid_str);
-    end_name.push_str(".end");
+    engine.bindings().ctx_set_current_action(py, &act)?;
+    let end_name = if let Ok(ra) = act.downcast::<PyRustAction>() {
+        let aid_s = ra.get().inner.action_id.as_ref();
+        let mut s = String::with_capacity(aid_s.len() + 4);
+        s.push_str(aid_s);
+        s.push_str(".end");
+        s
+    } else {
+        let aid_obj = act.getattr(intern!(py, "action_id"))?;
+        let aid_str: &str = aid_obj.extract()?;
+        let mut s = String::with_capacity(aid_str.len() + 4);
+        s.push_str(aid_str);
+        s.push_str(".end");
+        s
+    };
     let call_args = PyTuple::new(py, [act.unbind()])?;
     Ok(Some(
-        engine.send_internal(py, &end_name, &call_args)?.unbind(),
+        engine
+            .send_internal_impl(py, &end_name, &call_args, true)?
+            .unbind(),
     ))
 }
 
@@ -3584,8 +5355,9 @@ fn native_body_time_elapse<'py>(
     if args.len() != 2 {
         return Ok(None);
     }
-    let ctx = engine.bindings().context(py);
-    ctx.setattr(intern!(py, "current_time_window"), args)?;
+    engine
+        .bindings()
+        .ctx_set_current_time_window(py, args.as_any())?;
     Ok(Some(PyTuple::empty(py).into_any().unbind()))
 }
 
@@ -3609,6 +5381,16 @@ fn native_body_idle<'py>(
         return Ok(None);
     }
     let act = args.get_item(0)?;
+    if let Ok(ra) = act.downcast::<PyRustAction>() {
+        let aid = ra.get().inner.action_id.as_ref();
+        if aid != erark_core::IDLE_ACTION {
+            return Err(PyRuntimeError::new_err(format!(
+                "{} got an action of {aid}",
+                erark_core::IDLE_ACTION
+            )));
+        }
+        return Ok(Some(PyTuple::empty(py).into_any().unbind()));
+    }
     let aid_obj = act.getattr(intern!(py, "action_id"))?;
     let aid: &str = aid_obj.extract()?;
     if aid != erark_core::IDLE_ACTION {
@@ -3618,6 +5400,34 @@ fn native_body_idle<'py>(
         )));
     }
     Ok(Some(PyTuple::empty(py).into_any().unbind()))
+}
+
+#[inline]
+fn same_py_map_or_chars(left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>) -> bool {
+    if left.is(right) {
+        return true;
+    }
+    if let (Ok(a), Ok(b)) = (
+        left.downcast::<PyPersistentMap>(),
+        right.downcast::<PyPersistentMap>(),
+    ) {
+        return a.get().inner.ptr_eq(&b.get().inner);
+    }
+    if let (Ok(a), Ok(b)) = (
+        left.downcast::<PyCharacters>(),
+        right.downcast::<PyCharacters>(),
+    ) {
+        return a.get().inner.ptr_eq(&b.get().inner);
+    }
+    false
+}
+
+#[inline]
+fn py_chars_identity(chars: &Bound<'_, PyAny>) -> usize {
+    if let Ok(c) = chars.downcast::<PyCharacters>() {
+        return c.get().inner.identity_id();
+    }
+    chars.as_ptr() as usize
 }
 
 pub(crate) fn register_kernel_native_callbacks(registry: &mut NativeCallbackRegistry) {

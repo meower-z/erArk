@@ -26,6 +26,7 @@ from Script.Kernel.state import (
     begin_data_only_scope,
     diff_map_keys,
     end_data_only_scope,
+    map_identity,
     same_map,
 )
 
@@ -292,7 +293,7 @@ def build_delta(
     if scan_fallback:
         before_chars = before.characters
         after_chars = after.characters
-        if before_chars is not after_chars:
+        if not same_map(before_chars, after_chars):
             roster_set.update(set(before_chars) ^ set(after_chars))
             for who, after_c in after_chars.items():
                 before_c = before_chars.get(who)
@@ -362,8 +363,8 @@ def run_maintainers(
             raise RuntimeError(f"on_commit hook {fn!r} changed the clock")
         if (
             data_frame is not None
-            and nxt.characters is not current.characters
-            and id(nxt.characters) not in data_frame
+            and not same_map(nxt.characters, current.characters)
+            and map_identity(nxt.characters) not in data_frame
         ):
             needs_rebuild = True
         if wframe is not None:

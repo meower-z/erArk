@@ -44,6 +44,7 @@ class _PendingStart:
 
 
 _rust = load_native()
+_RUST_GAME_STATE = _rust.GameState if _rust is not None else None
 _FALLBACK_SENTINEL = object()
 _pending_starts: list[_PendingStart] = []
 
@@ -59,6 +60,15 @@ def _norm_optional_loc(raw: object) -> str | None:
 
 def destination_of(game: core.GameState, who: str) -> str | None:
     """在显式快照上以 O(1) 查询角色当前记录的步行最终目的地，无目的地或非活跃角色返回 None。"""
+    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
+        if type(who) is str:
+            raw = game.char_value(who, DESTINATION_KEY)
+            return raw if type(raw) is str and raw else _norm_optional_loc(raw)
+        if not isinstance(who, str):
+            return None
+        return _norm_optional_loc(
+            game.char_value(str.__str__(who), DESTINATION_KEY)
+        )
     if not isinstance(who, str):
         return None
     char = game.characters.get(who)

@@ -33,12 +33,13 @@ pub use schema::{
 };
 pub use slot::Slot;
 pub use state::{
-    Action, ActionStatus, BatchCommit, Character, Characters, GameState, MapUpdateOp, StateBatch,
-    StateError, apply_map_updates, apply_map_updates_with_base,
+    Action, ActionStatus, BatchCommit, Character, Characters, CharactersMutation, GameState,
+    MapUpdateOp, StateBatch, StateError, apply_map_updates, apply_map_updates_with_base,
 };
 pub use triggers::{
     CheckId, EventConfig, OrderMode, SortKey, TriggerError, TriggerEventScope, TriggerTrackerCore,
 };
 pub use value::{
-    CodecError, IntVal, PersistentMap, PersistentMapMutation, Value, decode_json, encode_json,
+    CodecError, FxBuildHasher, FxHasher, IntVal, PersistentMap, PersistentMapMutation, Value,
+    decode_json, encode_json,
 };

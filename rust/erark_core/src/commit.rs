@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::slot::Slot;
 use crate::state::{GameState, StateError};
+use crate::value::FxBuildHasher;
 
 /// Kernel source that triggered a commit-time transition.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -126,8 +127,8 @@ pub struct CommitRouter {
     by_module: BTreeMap<Arc<str>, Vec<Registration>>,
     plugins: Vec<Arc<str>>,
     loaded: Vec<MaintainerEntry>,
-    by_char_key: HashMap<Arc<str>, Vec<usize>>,
-    by_global_key: HashMap<Arc<str>, Vec<usize>>,
+    by_char_key: HashMap<Arc<str>, Vec<usize>, FxBuildHasher>,
+    by_global_key: HashMap<Arc<str>, Vec<usize>, FxBuildHasher>,
     by_roster: Vec<usize>,
 }
 
@@ -223,6 +224,39 @@ impl CommitRouter {
     {
         if self.loaded.is_empty() {
             return Vec::new();
+        }
+        if self.loaded.len() <= 64 {
+            let mut mask: u64 = 0;
+            for key in char_keys {
+                if let Some(hits) = self.by_char_key.get(key) {
+                    for &idx in hits {
+                        mask |= 1u64 << idx;
+                    }
+                }
+            }
+            for key in global_keys {
+                if let Some(hits) = self.by_global_key.get(key) {
+                    for &idx in hits {
+                        mask |= 1u64 << idx;
+                    }
+                }
+            }
+            if has_roster && !self.by_roster.is_empty() {
+                for &idx in &self.by_roster {
+                    mask |= 1u64 << idx;
+                }
+            }
+            if mask == 0 {
+                return Vec::new();
+            }
+            let mut out = Vec::with_capacity(mask.count_ones() as usize);
+            let mut bits = mask;
+            while bits != 0 {
+                let idx = bits.trailing_zeros() as usize;
+                out.push(idx);
+                bits &= bits - 1;
+            }
+            return out;
         }
         let mut matched: BTreeSet<usize> = BTreeSet::new();
         for key in char_keys {

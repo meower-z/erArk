@@ -54,15 +54,25 @@ TARGET_LEFT_EVENT = "interaction_target.TargetLeft"
 """ 非自身交互对象离场或失效时自动清目标并打断的内核事件名 """
 
 _rust = load_native()
+_RUST_GAME_STATE = _rust.GameState if _rust is not None else None
 _pending_ended: list[core.Action] = []
 
 
 def _is_active_character(game: core.GameState, who: str) -> bool:
+    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
+        return game.contains_character(who)
     return who in game.characters
 
 
 def target_of(game: core.GameState, who: str) -> str | None:
     """在显式快照上以 O(1) 查询角色当前的交互对象标识，缺席或无目标时返回 None。"""
+    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
+        if type(who) is str:
+            raw = game.char_value(who, TARGET_KEY)
+            return raw if type(raw) is str and raw else normalize_id(raw)
+        if not isinstance(who, str):
+            return None
+        return normalize_id(game.char_value(str.__str__(who), TARGET_KEY))
     if not isinstance(who, str):
         return None
     char = game.characters.get(who)

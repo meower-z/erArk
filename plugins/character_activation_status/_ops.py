@@ -18,6 +18,7 @@ from Script.Kernel.state import (
     apply_map_updates,
     is_persistent_map,
     map_set,
+    same_character,
     same_map,
 )
 
@@ -317,7 +318,7 @@ def _same_other_characters(
     if len(after) != len(before) + 1:
         return False
     for who, char in before.items():
-        if who != skip and after.get(who) is not char:
+        if who != skip and not same_character(after.get(who), char):
             return False
     return True
 

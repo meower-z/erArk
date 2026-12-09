@@ -183,6 +183,9 @@ fn compiled_chain_to_py(py: Python<'_>, chain: &CompiledHookChain) -> PyResult<P
 #[pyclass(name = "ActionSchedulerCore")]
 pub struct PyActionSchedulerCore {
     pub(crate) inner: ActionSchedulerCore,
+    pub(crate) synced_state: Option<Py<PyAny>>,
+    pub(crate) ends_ref: Option<Py<PyAny>>,
+    pub(crate) ends_len: usize,
 }
 
 #[pymethods]
@@ -191,7 +194,54 @@ impl PyActionSchedulerCore {
     fn new() -> Self {
         Self {
             inner: ActionSchedulerCore::new(),
+            synced_state: None,
+            ends_ref: None,
+            ends_len: 0,
         }
+    }
+
+    #[getter]
+    fn synced_state(&self, py: Python<'_>) -> Py<PyAny> {
+        match &self.synced_state {
+            Some(obj) => obj.clone_ref(py),
+            None => py.None(),
+        }
+    }
+
+    #[setter]
+    fn set_synced_state(&mut self, py: Python<'_>, val: Py<PyAny>) {
+        if val.is_none(py) {
+            self.synced_state = None;
+        } else {
+            self.synced_state = Some(val);
+        }
+    }
+
+    #[getter]
+    fn ends_ref(&self, py: Python<'_>) -> Py<PyAny> {
+        match &self.ends_ref {
+            Some(obj) => obj.clone_ref(py),
+            None => py.None(),
+        }
+    }
+
+    #[setter]
+    fn set_ends_ref(&mut self, py: Python<'_>, val: Py<PyAny>) {
+        if val.is_none(py) {
+            self.ends_ref = None;
+        } else {
+            self.ends_ref = Some(val);
+        }
+    }
+
+    #[getter]
+    fn ends_len(&self) -> usize {
+        self.ends_len
+    }
+
+    #[setter]
+    fn set_ends_len(&mut self, val: usize) {
+        self.ends_len = val;
     }
 
     #[getter]
@@ -241,6 +291,9 @@ impl PyActionSchedulerCore {
 
     fn invalidate(&mut self) {
         self.inner.invalidate();
+        self.synced_state = None;
+        self.ends_ref = None;
+        self.ends_len = 0;
     }
 
     fn rebuild(
@@ -379,6 +432,11 @@ impl PyHookIndex {
 #[pyclass(name = "TriggerTrackerCore")]
 pub struct PyTriggerTrackerCore {
     pub(crate) inner: TriggerTrackerCore,
+    pub(crate) synced_state: Option<Py<PyAny>>,
+    pub(crate) use_core: bool,
+    pub(crate) events_snapshot: Option<Py<PyTuple>>,
+    pub(crate) specs: Option<Py<PyTuple>>,
+    pub(crate) ext_order_events: Option<Py<PyTuple>>,
 }
 
 #[pymethods]
@@ -387,11 +445,87 @@ impl PyTriggerTrackerCore {
     fn new() -> Self {
         Self {
             inner: TriggerTrackerCore::new(),
+            synced_state: None,
+            use_core: true,
+            events_snapshot: None,
+            specs: None,
+            ext_order_events: None,
         }
+    }
+
+    #[getter]
+    fn synced_state(&self, py: Python<'_>) -> Py<PyAny> {
+        match &self.synced_state {
+            Some(obj) => obj.clone_ref(py),
+            None => py.None(),
+        }
+    }
+
+    #[setter]
+    fn set_synced_state(&mut self, py: Python<'_>, val: Py<PyAny>) {
+        if val.is_none(py) {
+            self.synced_state = None;
+        } else {
+            self.synced_state = Some(val);
+        }
+    }
+
+    #[getter]
+    fn use_core(&self) -> bool {
+        self.use_core
+    }
+
+    #[setter]
+    fn set_use_core(&mut self, val: bool) {
+        self.use_core = val;
+    }
+
+    #[getter]
+    fn events_snapshot(&self, py: Python<'_>) -> Py<PyTuple> {
+        match &self.events_snapshot {
+            Some(t) => t.clone_ref(py),
+            None => PyTuple::empty(py).unbind(),
+        }
+    }
+
+    #[setter]
+    fn set_events_snapshot(&mut self, val: Py<PyTuple>) {
+        self.events_snapshot = Some(val);
+    }
+
+    #[getter]
+    fn specs(&self, py: Python<'_>) -> Py<PyTuple> {
+        match &self.specs {
+            Some(t) => t.clone_ref(py),
+            None => PyTuple::empty(py).unbind(),
+        }
+    }
+
+    #[setter]
+    fn set_specs(&mut self, val: Py<PyTuple>) {
+        self.specs = Some(val);
+    }
+
+    #[getter]
+    fn ext_order_events(&self, py: Python<'_>) -> Py<PyTuple> {
+        match &self.ext_order_events {
+            Some(t) => t.clone_ref(py),
+            None => PyTuple::empty(py).unbind(),
+        }
+    }
+
+    #[setter]
+    fn set_ext_order_events(&mut self, val: Py<PyTuple>) {
+        self.ext_order_events = Some(val);
     }
 
     fn invalidate(&mut self) {
         self.inner.invalidate();
+        self.synced_state = None;
+        self.use_core = true;
+        self.events_snapshot = None;
+        self.specs = None;
+        self.ext_order_events = None;
     }
 
     #[pyo3(signature = (configs, whos, external_keys=None))]

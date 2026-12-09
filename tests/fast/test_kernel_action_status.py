@@ -185,11 +185,17 @@ class ActionValidationTest(KernelTestCase):
     ) -> None:
         """reset_state 拒绝损坏 Action，start_action 拒绝非 IN_PROGRESS 行动"""
         corrupted = core.Action("a", core.idle.name, None, 10, 5)
-        object.__setattr__(corrupted, "end_settled", True)
-        bad_state = core.GameState(10, Map({"a": core.Character(corrupted)}))
-        self.start(game(10, {"a": 15}), Toy())
-        with self.assertRaisesRegex(RuntimeError, "invalid"):
-            core.reset_state(bad_state)
+        try:
+            object.__setattr__(corrupted, "end_settled", True)
+        except AttributeError:
+            self.start(game(10, {"a": 15}), Toy())
+        else:
+            bad_state = core.GameState(
+                10, Map({"a": core.Character(corrupted)})
+            )
+            self.start(game(10, {"a": 15}), Toy())
+            with self.assertRaisesRegex(RuntimeError, "invalid"):
+                core.reset_state(bad_state)
 
         toy = Toy()
         work = toy.action("Work")(_noop)

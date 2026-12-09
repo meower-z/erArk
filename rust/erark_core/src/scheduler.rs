@@ -3,6 +3,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::state::{Action, ActionStatus, GameState};
+use crate::value::FxBuildHasher;
 
 /// Minimal scheduling metadata for one character's current action.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,8 +74,8 @@ pub struct ActionSchedulerCore {
     future: BinaryHeap<Reverse<(i64, Arc<str>, u64)>>,
     ready_end: BinaryHeap<Reverse<(Arc<str>, u64)>>,
     ready_pick: BinaryHeap<Reverse<(Arc<str>, u64)>>,
-    entries: HashMap<Arc<str>, CharEntry>,
-    ends: HashSet<Arc<str>>,
+    entries: HashMap<Arc<str>, CharEntry, FxBuildHasher>,
+    ends: HashSet<Arc<str>, FxBuildHasher>,
     seq: u64,
     clock: i64,
 }
