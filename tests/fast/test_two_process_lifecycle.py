@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from Script import Protocol as P
+from Script.Protocol import _os_process as OP
 from Script.Protocol import ipc_process as IP
 from tests.fast.base import FastTestCase
 from tests.world import ROOT
@@ -346,19 +347,19 @@ class TwoProcessLifecycleTest(FastTestCase):
         self.assertEqual(
             IP.windows_creation_flags(platform="linux", has_console=False), 0
         )
-        self.assertEqual(ctypes.sizeof(IP.IO_COUNTERS), 48)
+        self.assertEqual(ctypes.sizeof(OP.IO_COUNTERS), 48)
         is_64 = ctypes.sizeof(ctypes.c_size_t) == 8
         self.assertEqual(
-            ctypes.sizeof(IP.JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ctypes.sizeof(OP.JOBOBJECT_BASIC_LIMIT_INFORMATION),
             64 if is_64 else 48,
         )
         self.assertEqual(
-            ctypes.sizeof(IP.JOBOBJECT_EXTENDED_LIMIT_INFORMATION),
+            ctypes.sizeof(OP.JOBOBJECT_EXTENDED_LIMIT_INFORMATION),
             144 if is_64 else 112,
         )
-        info = IP.JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info = OP.JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
         info.BasicLimitInformation.LimitFlags = (
-            IP.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            OP.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         )
         self.assertEqual(info.BasicLimitInformation.LimitFlags, 0x2000)
         fake_port = mock.Mock(spec=P.IpcFrontendPort)
@@ -369,6 +370,9 @@ class TwoProcessLifecycleTest(FastTestCase):
         self.assertEqual(
             (outcome.kind, outcome.exit_code), ("backend_crashed", 1)
         )
+        fake_port.exit_event = P.Exit("s", 1, "cancelled")
+        closed = IP.classify_session_outcome(fake_port, -15, user_closed=True)
+        self.assertEqual((closed.kind, closed.exit_code), ("window_closed", 0))
 
     def test_startup_envelope_passes_zero_secrets_in_argv_or_env(self) -> None:
         """验证 auth_token 与 ready_nonce 仅经 stdin 传递，绝不出现在子进程 argv 或环境变量中。"""

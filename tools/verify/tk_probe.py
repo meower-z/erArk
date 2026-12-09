@@ -2,17 +2,15 @@
 """
 Tk 取证启动器与只读探针。不要直接运行，由 tk_game.py 调用。
 
-固定随机种子（含 player_pick.ui_random）后运行当前目录 game.py。
+透传 ERARK_SEED 给后端子进程设种（含 player_pick.ui_random）后运行 game.py。
 窗口打开时每 300ms 原子写入 ERARK_PROBE_JSON；
-TkFrontend.run 返回（主循环结束）且前端注意力为 "closed" 时
-不读任何 Tk 控件补写一次终态快照（awaiting 与 input 为 null，
-buttons 为 {}）：
+TkFrontend.run 返回且注意力为 "closed" 时不读 Tk 控件补写终态快照：
   buttons    可见按钮 {返回值: [x, y]}，取首字符中心换算为窗口内坐标
-  awaiting   由 TkFrontend.attention 派生：选项编号列表、"wait"、"text" 或 null
+  awaiting   由 TkFrontend.attention 派生：选项列表、"wait"、"text" 或 null
   attention  注意力投影字典（version、attention、request_kind、seq、actions）
   input      输入框中心的窗口内坐标（关闭后为 null）
   ts         写入时间
-探针仅读控件位置与公开投影，不改游戏状态；同种子有无探针可对照。
+探针仅读控件位置与公开投影，不改游戏状态。
 """
 
 import dataclasses

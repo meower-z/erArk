@@ -4,10 +4,12 @@
 并通过回环 TCP IPC 端口向轻量化 Tk 前端提供会话服务。
 """
 
+import atexit
 import importlib
 import logging
 import os
 import random
+import signal
 import sys
 
 from Script.Protocol import (
@@ -35,6 +37,32 @@ def _seed_base_rng(seed: int) -> None:
 
     random.seed(seed)
     numpy.random.seed(seed)
+
+
+def _enable_backend_perf_monitor() -> None:
+    from Script.Core import perf_hook
+
+    perf_hook.set_output_tag("backend")
+    perf_hook.enabled = True
+    try:
+        from profiling import ui_perf_patch
+
+        ui_perf_patch.apply_flow_draw_patches()
+    except Exception as exc:
+        print(f"警告：性能监控排版补丁加载失败: {exc}")
+    real_mark = perf_hook.mark
+
+    def _mark_and_flush(key: str) -> None:
+        real_mark(key)
+        if key == "flow.enqueue_done":
+            perf_hook.flush_screen_report()
+            perf_hook.clear_mark("flow.screen_first_msg")
+
+    perf_hook.mark = _mark_and_flush
+    atexit.register(perf_hook.flush_screen_report)
+    print(
+        f"后端性能监控已开启，每屏排版耗时将写入 {perf_hook.get_output_path()}"
+    )
 
 
 def _init_backend(seed: int | None) -> None:
@@ -68,6 +96,8 @@ def _init_backend(seed: int | None) -> None:
     from Script.Modules.save_load import kernel_state
 
     kernel_state.reset_clock(kernel_state.first_clock())
+    if getattr(normal_config.config_normal, "perf_monitor", 0):
+        _enable_backend_perf_monitor()
     if seed is not None:
         from Script.Modules.tk_ui import player_pick
 
@@ -79,6 +109,8 @@ def main() -> int:
     envelope = read_startup_envelope()
     if not install_parent_death_signal(envelope.parent_pid):
         return 1
+    if os.name == "posix":
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
     logging.basicConfig(
         format="等级：%(levelname)s，函数名：%(funcName)s，信息为：%(message)s",
         level=logging.WARNING,

@@ -19,10 +19,6 @@ from Script.Protocol import _ipc
 from Script.Protocol import messages as _m
 from Script.Protocol._os_process import (
     CREATE_NO_WINDOW,
-    IO_COUNTERS,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_BASIC_LIMIT_INFORMATION,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     _WindowsJobObject,
     install_parent_death_signal,
     windows_creation_flags,
@@ -151,14 +147,18 @@ class BackendProcess:
         *,
         cwd: str | os.PathLike[str] | None = None,
         env: Mapping[str, str] | None = None,
-        startup_timeout: float = 120.0,
+        startup_timeout: float | None = 120.0,
     ) -> ReadyAnnouncement:
         """拉起后端子进程、通过 stdin 下发启动信封并等待带有效 nonce 的就绪通告。"""
         if self._phase is not ProcessPhase.IDLE:
             raise RuntimeError("BackendProcess can only be started once")
         if not command:
             raise ValueError("command must be a non-empty sequence")
-        timeout = _ipc.validate_timeout(startup_timeout, "startup_timeout")
+        timeout = (
+            None
+            if startup_timeout is None
+            else _ipc.validate_timeout(startup_timeout, "startup_timeout")
+        )
         token, nonce = secrets.token_hex(32), secrets.token_hex(16)
         listener, r_host, r_port = _ipc.bind_loopback_listener(
             _ipc.LOOPBACK_HOST, 0
@@ -219,9 +219,9 @@ class BackendProcess:
         proc: subprocess.Popen[bytes],
         listener: socket.socket,
         nonce_bytes: bytes,
-        timeout: float,
+        timeout: float | None,
     ) -> ReadyAnnouncement:
-        deadline = time.monotonic() + timeout
+        deadline = None if timeout is None else time.monotonic() + timeout
         while True:
             if (rc := proc.poll()) is not None:
                 self._returncode = rc
@@ -229,19 +229,25 @@ class BackendProcess:
                     f"backend process exited during startup with code {rc}",
                     returncode=rc,
                 )
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                self._returncode = proc.poll()
-                raise BackendStartupError(
-                    f"timed out after {timeout:g}s waiting for backend ready",
-                    returncode=self._returncode,
-                )
-            listener.settimeout(min(_POLL_SLICE, rem))
+            if deadline is not None:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    self._returncode = proc.poll()
+                    raise BackendStartupError(
+                        f"timed out after {timeout:g}s waiting for backend ready",
+                        returncode=self._returncode,
+                    )
+                slice_timeout = min(_POLL_SLICE, rem)
+            else:
+                slice_timeout = _POLL_SLICE
+            listener.settimeout(slice_timeout)
             try:
                 conn, _ = listener.accept()
             except TimeoutError:
                 continue
-            conn_dl = min(time.monotonic() + _CONN_TIMEOUT, deadline)
+            conn_dl = time.monotonic() + _CONN_TIMEOUT
+            if deadline is not None:
+                conn_dl = min(conn_dl, deadline)
             ann = read_ready_announcement(conn, nonce_bytes, conn_dl)
             if ann is not None:
                 return ann
@@ -312,15 +318,15 @@ def classify_session_outcome(
         )
         return SessionOutcome("backend_crashed", 1, backend_returncode, msg)
     if kind is _ipc.DisconnectKind.CLEAN_EXIT:
+        ev = port.exit_event
+        if user_closed and ev is not None and ev.reason == "cancelled":
+            return SessionOutcome("window_closed", 0, backend_returncode, "")
         if backend_returncode not in (0, None):
             msg = (
                 "backend exited with non-zero code after Exit frame "
                 f"(returncode={backend_returncode})"
             )
             return SessionOutcome("backend_crashed", 1, backend_returncode, msg)
-        ev = port.exit_event
-        if user_closed and ev is not None and ev.reason == "cancelled":
-            return SessionOutcome("window_closed", 0, backend_returncode, "")
         return SessionOutcome("clean_exit", 0, backend_returncode, "")
     if user_closed or kind is _ipc.DisconnectKind.DETACHED:
         return SessionOutcome("window_closed", 0, backend_returncode, "")
@@ -335,16 +341,11 @@ __all__ = [
     "BackendProcess",
     "BackendStartupError",
     "CREATE_NO_WINDOW",
-    "IO_COUNTERS",
-    "JOBOBJECT_BASIC_LIMIT_INFORMATION",
-    "JOBOBJECT_EXTENDED_LIMIT_INFORMATION",
-    "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE",
     "OutcomeKind",
     "ProcessPhase",
     "ReadyAnnouncement",
     "SessionOutcome",
     "StartupEnvelope",
-    "_WindowsJobObject",
     "announce_ready",
     "classify_session_outcome",
     "install_parent_death_signal",

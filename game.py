@@ -20,7 +20,6 @@ from Script.Frontend.Tk.app import TkFrontend
 from Script.Frontend.Tk.window import create_root
 from Script.Protocol.ipc_process import (
     BackendProcess,
-    BackendStartupError,
     classify_session_outcome,
 )
 
@@ -96,25 +95,27 @@ def main() -> int:
     cwd = os.getcwd()
     command = [sys.executable, "-m", "Script.Core.backend_process"]
     backend = BackendProcess()
-    try:
-        backend.start(command, cwd=cwd, env=_backend_env(cwd))
-    except (BackendStartupError, Exception) as exc:
-        backend.shutdown(grace_seconds=0.0)
-        return _fail_startup("后端子进程启动失败", exc)
-    try:
-        root, init_config = create_root(normal_config.config_normal)
-    except Exception as exc:
-        backend.shutdown(grace_seconds=0.0)
-        return _fail_startup("Tk 窗口初始化失败", exc)
-    try:
-        port, bootstrap = backend.connect_frontend(init_config)
-    except Exception as exc:
-        _safe_destroy(root)
-        backend.shutdown(grace_seconds=0.0)
-        return _fail_startup("前后端 IPC 握手失败", exc)
+    root: Any = None
+    port: Any = None
     frontend: TkFrontend | None = None
     backend_rc: int | None = None
+    grace = 0.0
     try:
+        try:
+            backend.start(
+                command, cwd=cwd, env=_backend_env(cwd), startup_timeout=None
+            )
+        except Exception as exc:
+            return _fail_startup("后端子进程启动失败", exc)
+        try:
+            root, init_config = create_root(normal_config.config_normal)
+        except Exception as exc:
+            return _fail_startup("Tk 窗口初始化失败", exc)
+        try:
+            port, bootstrap = backend.connect_frontend(init_config)
+        except Exception as exc:
+            return _fail_startup("前后端 IPC 握手失败", exc)
+        grace = WORKER_JOIN_SECONDS
         try:
             frontend = TkFrontend(
                 port,
@@ -123,14 +124,18 @@ def main() -> int:
                 root=root,
                 init_config=init_config,
             )
+            root = None
         except Exception as exc:
-            _safe_destroy(root)
             return _fail_startup("Tk 前端装配失败", exc)
         with _posix_signal_guard(frontend):
             frontend.run()
     finally:
-        port.close()
-        backend_rc = backend.shutdown(grace_seconds=WORKER_JOIN_SECONDS)
+        if root is not None:
+            _safe_destroy(root)
+        if port is not None:
+            port.close()
+        backend_rc = backend.shutdown(grace_seconds=grace)
+    assert port is not None and frontend is not None
     outcome = classify_session_outcome(
         port, backend_rc, user_closed=frontend.user_closed
     )
