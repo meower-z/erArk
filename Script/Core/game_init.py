@@ -127,6 +127,24 @@ def init(main_flow: Callable[[], object]) -> None:
                 io_init.end_session("error")
 
 
+def run_blocking(
+    main_func: Callable[[], object], port: UiPort, config: FrontendInitConfig
+) -> None:
+    """
+    配置通信端口与前端初始尺寸并在当前线程阻塞运行游戏主流程
+
+    参数：
+    main_func (Callable[[], object]) -- 游戏主流程入口函数
+    port (UiPort) -- 后端通信端口实例
+    config (FrontendInitConfig) -- 前端按屏幕尺寸算出的初始配置
+
+    返回值类型：None
+    """
+    io_init.configure(port)
+    io_init.apply_frontend_config(config)
+    _serve(main_func)
+
+
 def start(
     main_func: Callable[[], object], port: UiPort, config: FrontendInitConfig
 ) -> threading.Thread:

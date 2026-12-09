@@ -41,6 +41,8 @@ _screen_index = 0
 """ 已 flush 的屏数 """
 _output_path = ""
 """ JSONL 输出文件路径，首次 flush 时创建 """
+_output_tag = ""
+""" 输出文件名后缀标签，多进程模式下用于区分前后端日志文件 """
 _session_start = time.time()
 """ 会话开始的墙钟时间 """
 
@@ -138,6 +140,20 @@ def clear_mark(key: str) -> None:
         _mark_data.pop(key, None)
 
 
+def set_output_tag(tag: str) -> None:
+    """
+    设置 JSONL 输出文件名后缀标签
+    参数:
+        tag (str) -- 进程角色标签，如 "backend"；空串表示默认文件名
+    返回值类型：无
+    功能描述：在多进程模式下区分前后端性能日志文件，避免并发写入同一文件
+    """
+    global _output_tag, _output_path
+    with _lock:
+        _output_tag = tag
+        _output_path = ""
+
+
 def _ensure_output_path() -> str:
     """
     确保 JSONL 输出文件路径已初始化
@@ -150,7 +166,8 @@ def _ensure_output_path() -> str:
         out_dir = "profiling_output"
         os.makedirs(out_dir, exist_ok=True)
         stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(_session_start))
-        _output_path = os.path.join(out_dir, f"ui_perf_{stamp}.jsonl")
+        suffix = f"_{_output_tag}" if _output_tag else ""
+        _output_path = os.path.join(out_dir, f"ui_perf_{stamp}{suffix}.jsonl")
     return _output_path
 
 

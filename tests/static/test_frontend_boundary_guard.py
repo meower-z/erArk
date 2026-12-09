@@ -133,6 +133,15 @@ def frontend_violations() -> list[str]:
     return found
 
 
+def game_entry_violations() -> list[str]:
+    """扫描顶层前端入口 `game.py` 的导入语句，收集前端白名单之外的违规导入记录。"""
+    return [
+        f"game.py: {name}"
+        for name in frontend_import_targets(sources.import_tree("game.py"), "")
+        if not frontend_allowed(name)
+    ]
+
+
 def violations() -> list[str]:
     """
     扫描 `Script/` 下前端包之外的全部 `.py` 文件，收集所有违规导入记录
@@ -202,6 +211,24 @@ class FrontendBoundaryGuardTest(StaticTestCase):
     def test_frontend_imports_only_allowed_modules(self) -> None:
         """断言 `Script/Frontend/Tk/` 下全部源码文件只导入白名单内允许的模块。"""
         self.assertEqual(frontend_violations(), [])
+
+    def test_game_entrypoint_imports_only_allowed_modules(self) -> None:
+        """断言顶层前端入口 `game.py` 只导入白名单内允许的轻量模块，且守卫能拦截重型后端导入。"""
+        self.assertEqual(game_entry_violations(), [])
+        planted = {
+            "game.py": (
+                b"from Script.Config import game_config\n"
+                b"from Script.Kernel import core\n"
+            )
+        }
+        with sources.planted(planted):
+            self.assertEqual(
+                game_entry_violations(),
+                [
+                    "game.py: Script.Config.game_config",
+                    "game.py: Script.Kernel.core",
+                ],
+            )
 
     def test_frontend_guard_flags_banned_backend_imports(self) -> None:
         """用固定源码样本断言前端反向守卫拦截顶层、相对、通配符与函数内后端导入并放行白名单模块。"""

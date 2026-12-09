@@ -12,7 +12,7 @@ erArk is an R18 adult game focused on Arknights characters, developed in Python.
 ```bash
 python game.py
 ```
-On startup, `game.py` imports `auto_build_config.py`, which performs an **incremental** rebuild of game data (it skips talk data when `data/Character_Talk.json` / `data/Talk_Common.json` already exist). So for most CSV edits, simply running the game is enough.
+On startup, `game.py` runs as the lightweight Tk frontend parent process and spawns `Script/Core/backend_process.py` (`python -m Script.Core.backend_process`) over authenticated loopback TCP IPC. The backend child imports `auto_build_config.py`, which performs an **incremental** rebuild of game data (it skips talk data when `data/Character_Talk.json` / `data/Talk_Common.json` already exist). So for most CSV edits, simply running the game is enough.
 
 ### Building Game Data
 ```bash
@@ -43,7 +43,7 @@ New tests go into one of the three layers. `tests/static/test_registration.py` f
 ## High-Level Architecture
 
 ### Core Game Flow
-1. **Entry Point**: `game.py` - Auto-builds config data (`auto_build_config`), initializes configs (`normal_config`, `game_config`), loads the mod system (`init_mod_system()`), character templates, and map data, resets the kernel clock (`kernel_state.reset_clock`), creates `ThreadedUiPort` with a random token and `TkFrontend(port, token)`, starts the game thread with `game_init.start(start_flow.start_frame, port, frontend.init_config)`, and runs the Tk main loop with `frontend.run()`
+1. **Entry Point**: `game.py` + `Script/Core/backend_process.py` - `game.py` initializes lightweight `normal_config`, spawns `Script/Core/backend_process.py` via `BackendProcess`, creates a hidden Tk root via `create_root()`, completes the loopback TCP `hello`/`bootstrap` handshake (`IpcFrontendPort` / `IpcBackendPort`), and runs `TkFrontend.run()`. The backend child runs `auto_build_config`, initializes `game_config`, `init_mod_system()`, character templates, map data, and `kernel_state.reset_clock`, builds `FrontendBootstrap`, and runs `game_init.run_blocking(start_flow.start_frame, port, init_config)`. In-process tests and render benchmarks continue using `ThreadedUiPort` and `game_init.start(...)` directly.
 2. **Game Initialization**: `Script/Core/game_init.py` - Sets up the game environment, styles, and main flow
 3. **Main Frame Loop**: `Script/Modules/tk_ui/start_flow.py` - Loads the kernel module order, shows the title and character-creation panels outside the game, and steps the kernel while in the game
 4. **Main Behavior Loop**: `Script/Design/character_behavior.py` - The actual game simulation loop
@@ -88,7 +88,7 @@ New tests go into one of the three layers. `tests/static/test_registration.py` f
 - **Kernel Save Modules**: `Script/Modules/save_load/` (`index.py`, `kernel_state.py`, `legacy_pickle.py`, `upgrade.py`, `reset.py`, `settings.py`, `autosave.py`) manages single-file `save.json` saves, read-only legacy saves, and `GameState` resets
 
 #### Mod System
-- **Manager**: `Script/Core/mod_manager.py` (`ModInfo` / `ModManager`); `init_mod_system()` is called from `game.py` at startup (failures only warn, never abort)
+- **Manager**: `Script/Core/mod_manager.py` (`ModInfo` / `ModManager`); `init_mod_system()` is called from `Script/Core/backend_process.py` at startup (failures only warn, never abort)
 - **Capabilities**: mod metadata (`mod_info.json`) with dependencies / incompatibilities / load priority, script-level **function replacement** (original functions are saved and swapped), and asset overrides (e.g. replacing a CSV)
 - **Configuration**: `mod/mod_config.json` (`enabled_mods`, `load_order`); sample mod in `mod/semen_boost/`
 

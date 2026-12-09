@@ -98,24 +98,48 @@ def _fixed_label(
     return label
 
 
+def create_root(
+    normal: screen.ScreenConfig,
+) -> tuple[Tk, FrontendInitConfig]:
+    """启用 Windows DPI 感知，创建并隐藏 Tk 根窗口，加载本地字体并计算前端初始配置。"""
+    _enable_dpi_awareness()
+    root = Tk()
+    root.withdraw()
+    fonts.load_local_fonts(root)
+    config = screen.init_config(
+        normal,
+        root.winfo_screenwidth(),
+        root.winfo_screenheight(),
+    )
+    return root, config
+
+
 class Window:
     """封装 Tk 根窗口、文本框、滚动条、指令输入框以及视口跟随与浏览状态的主窗口类。"""
 
     def __init__(
-        self, normal: WindowConfig, bootstrap: FrontendBootstrap | None = None
+        self,
+        normal: WindowConfig,
+        bootstrap: FrontendBootstrap | None = None,
+        *,
+        root: Tk | None = None,
+        config: FrontendInitConfig | None = None,
     ) -> None:
-        """启用 Windows DPI 感知，创建并最大化 Tk 根窗口，加载字体并按引导数据装配控件。"""
+        """创建或复用已隐藏的 Tk 根窗口，设置缩放与最大化并按引导数据装配控件后显示。"""
         self._bootstrap = (
             FrontendBootstrap() if bootstrap is None else bootstrap
         )
-        _enable_dpi_awareness()
-        self.root = Tk()
-        fonts.load_local_fonts(self.root)
-        self.config: FrontendInitConfig = screen.init_config(
-            normal,
-            self.root.winfo_screenwidth(),
-            self.root.winfo_screenheight(),
-        )
+        if root is None:
+            root, computed = create_root(normal)
+            config = computed if config is None else config
+        elif config is None:
+            config = screen.init_config(
+                normal,
+                root.winfo_screenwidth(),
+                root.winfo_screenheight(),
+            )
+        self.root = root
+        self.config: FrontendInitConfig = config
         self.root.tk.call(
             "tk",
             "scaling",
@@ -124,11 +148,11 @@ class Window:
             ),
         )
         self.root.title(f"{normal.game_name} {normal.verson} -α测")
+        self.root.deiconify()
         if self.root.tk.call("tk", "windowingsystem") == "x11":
             self.root.attributes("-zoomed", True)
         else:
             self.root.state("zoomed")
-        self.root.deiconify()
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(0, weight=1)
         frame = ttk.Frame(self.root, borderwidth=2)
