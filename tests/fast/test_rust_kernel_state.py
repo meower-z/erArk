@@ -513,12 +513,38 @@ class TransitionSnapshotTest(KernelTestCase):
             core.frozen_data({"idx": {"sub": ("c0",)}}),
         )
         self.assertIs(type(gs), core.GameState)
+        self.assertIs(gs.data, gs.data)
         self.assertEqual(gs.char_value("c0", "hp"), 42)
         self.assertIsNone(gs.char_value("c0", "missing"))
         self.assertIsNone(gs.char_value("missing_char", "hp"))
         self.assertEqual(gs.index_subvalue("idx", "sub"), ("c0",))
         self.assertIsNone(gs.index_subvalue("idx", "missing"))
         self.assertEqual(gs.index_subvalue("missing_idx", "sub", ()), ())
+
+        cmut = gs.characters.mutate()
+        self.assertIsNone(cmut.pop("missing", None))
+        with self.assertRaises(KeyError):
+            cmut.pop("missing")
+        self.assertEqual(cmut.pop("c0"), ch)
+        cmut.finish()
+        with self.assertRaises(ValueError):
+            cmut.pop("c0", None)
+
+        gs_bad_idx = mod.GameState(
+            10,
+            kernel_state.EMPTY_CHARACTERS.set(
+                "c0",
+                core.Character(
+                    act,
+                    core.frozen_data({character_location.LOCATION_KEY: "hall"}),
+                ),
+            ),
+            core.EMPTY_DATA,
+            core.frozen_data({character_location.INDEX_KEY: "corrupt"}),
+        )
+        self.assertEqual(
+            character_location.occupants(gs_bad_idx, "hall"), ("c0",)
+        )
 
         rc = mod.RunContext(
             gs, gs, core._context.scheduler, core._context.triggers
@@ -548,6 +574,7 @@ class TransitionSnapshotTest(KernelTestCase):
         self.assertIsInstance(resolved[0], core.StateChange)
 
         seen_types: list[type[object]] = []
+        relocate_seen: list[tuple[str, str]] = []
         hook_mod_name = "test_rust_kernel_state_apply_hook_1505"
         hook_mod = ModuleType(hook_mod_name)
         sys.modules[hook_mod_name] = hook_mod
@@ -563,8 +590,28 @@ class TransitionSnapshotTest(KernelTestCase):
                 seen_types.append(type(effects))
                 return (effects,)
 
+            def _watch_relocate(
+                state: core.GameState, who: str, to: str
+            ) -> tuple[core.GameState, str, str]:
+                relocate_seen.append((who, to))
+                return (state, who, to)
+
+            def _pick_walk(
+                who: str,
+            ) -> tuple[str] | core.Intercept[core.Action]:
+                walk_act = walking_movement.continuation_action(
+                    core.state(), who
+                )
+                if walk_act is not None:
+                    return core.Intercept(walk_act)
+                return (who,)
+
             _watch_apply.__module__ = hook_mod_name
+            _watch_relocate.__module__ = hook_mod_name
+            _pick_walk.__module__ = hook_mod_name
             core.input_hook(core.apply_effects)(_watch_apply)
+            core.input_hook(character_location.relocate)(_watch_relocate)
+            core.input_hook(core.pick_next_action)(_pick_walk)
             core.load((character_location, walking_movement, hook_mod))
             walking_movement.set_map_graph(
                 {"room_a": {"room_b": 2}, "room_b": {"room_a": 2}}
@@ -577,6 +624,7 @@ class TransitionSnapshotTest(KernelTestCase):
             )
             core.reset_state(g_dest)
             core.step()
+            self.assertEqual(relocate_seen, [("c0", "room_b")])
             self.assertTrue(seen_types)
             self.assertTrue(
                 all(

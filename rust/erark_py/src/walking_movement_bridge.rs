@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use character_location::LOCATION_KEY as LOC_KEY;
 use erark_core::{
@@ -10,19 +10,16 @@ use erark_core::{
 use pyo3::exceptions::{PyKeyError, PyOverflowError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::sync::GILProtected;
 use pyo3::types::{PyDict, PyInt, PyString, PyTuple};
 use walking_movement::{
     CHECK_PASSABILITY_HOOK, DEFAULT_HOP_DURATION, DESTINATION_KEY, PLUGIN_ID, RoutingError,
     RoutingTable, SHOULD_HAND_TO_DECIDER_HOOK, WALK_ACTION_ID,
 };
 
-use crate::character_location_bridge::{
-    extract_norm_location_from_char, location_of_py, relocate_native_fast,
-};
+use crate::character_location_bridge::{extract_norm_location_from_char, location_of_py};
 use crate::commit_batch::PyNativeEffectBatch;
-use crate::engine_bridge::{
-    NativeCallbackRegistry, NativeMaintainerArgs, PyKernelEngine, record_native_batch_for_resolve,
-};
+use crate::engine_bridge::{NativeCallbackRegistry, NativeMaintainerArgs, PyKernelEngine};
 use crate::state_bridge::{PyRustAction, PyRustGameState};
 use crate::{PyPersistentMap, extract_str_key, wrap_persistent_map};
 
@@ -43,9 +40,12 @@ enum ActiveRoutingState {
     PythonFallback,
 }
 
-thread_local! {
-    static ACTIVE_ROUTING: RefCell<ActiveRoutingState> =
-        const { RefCell::new(ActiveRoutingState::Unset) };
+static ACTIVE_ROUTING: OnceLock<GILProtected<RefCell<ActiveRoutingState>>> = OnceLock::new();
+
+fn active_routing_cell(py: Python<'_>) -> &RefCell<ActiveRoutingState> {
+    ACTIVE_ROUTING
+        .get_or_init(|| GILProtected::new(RefCell::new(ActiveRoutingState::Unset)))
+        .get(py)
 }
 
 struct PendingStart {
@@ -56,28 +56,31 @@ struct PendingStart {
     verified_hop: Option<(Arc<str>, Arc<str>, Option<Arc<str>>)>,
 }
 
-thread_local! {
-    static PENDING_STARTS: RefCell<Vec<PendingStart>> = const { RefCell::new(Vec::new()) };
+static PENDING_STARTS: OnceLock<GILProtected<RefCell<Vec<PendingStart>>>> = OnceLock::new();
+
+fn pending_starts_cell(py: Python<'_>) -> &RefCell<Vec<PendingStart>> {
+    PENDING_STARTS
+        .get_or_init(|| GILProtected::new(RefCell::new(Vec::new())))
+        .get(py)
 }
 
 #[pyfunction]
 #[pyo3(signature = (table=None, python_fallback=false))]
 pub(crate) fn walking_movement_set_active_table(
+    py: Python<'_>,
     table: Option<&PyWalkingRoutingTable>,
     python_fallback: bool,
 ) {
-    ACTIVE_ROUTING.with(|cell| {
-        *cell.borrow_mut() = match table {
-            Some(t) => ActiveRoutingState::Native(Arc::clone(&t.inner)),
-            None if python_fallback => ActiveRoutingState::PythonFallback,
-            None => ActiveRoutingState::Unset,
-        };
-    });
+    *active_routing_cell(py).borrow_mut() = match table {
+        Some(t) => ActiveRoutingState::Native(Arc::clone(&t.inner)),
+        None if python_fallback => ActiveRoutingState::PythonFallback,
+        None => ActiveRoutingState::Unset,
+    };
 }
 
 #[pyfunction]
-pub(crate) fn walking_movement_clear_pending() {
-    PENDING_STARTS.with(|s| s.borrow_mut().clear());
+pub(crate) fn walking_movement_clear_pending(py: Python<'_>) {
+    pending_starts_cell(py).borrow_mut().clear();
 }
 
 fn routing_err_to_py(err: RoutingError) -> PyErr {
@@ -341,12 +344,12 @@ fn parse_walk_target_py(
     Ok((None, None))
 }
 
-fn snapshot_routing_table() -> Option<Option<Arc<RoutingTable>>> {
-    ACTIVE_ROUTING.with(|cell| match &*cell.borrow() {
+fn snapshot_routing_table(py: Python<'_>) -> Option<Option<Arc<RoutingTable>>> {
+    match &*active_routing_cell(py).borrow() {
         ActiveRoutingState::Unset => Some(None),
         ActiveRoutingState::Native(t) => Some(Some(Arc::clone(t))),
         ActiveRoutingState::PythonFallback => None,
-    })
+    }
 }
 
 fn check_passability_native<'py>(
@@ -505,7 +508,7 @@ fn native_prepare_started_action<'py>(
     if args.len() != 1 {
         return Ok(None);
     }
-    let Some(table_opt) = snapshot_routing_table() else {
+    let Some(table_opt) = snapshot_routing_table(py) else {
         return Ok(None);
     };
     let act = args.get_item(0)?;
@@ -520,14 +523,12 @@ fn native_prepare_started_action<'py>(
     };
 
     if aid_arc.as_ref() != WALK_ACTION_ID {
-        PENDING_STARTS.with(|s| {
-            s.borrow_mut().push(PendingStart {
-                who: who_arc,
-                action_id: aid_arc,
-                force_clear: false,
-                clear_reason: Some("non_walk_action"),
-                verified_hop: None,
-            })
+        pending_starts_cell(py).borrow_mut().push(PendingStart {
+            who: who_arc,
+            action_id: aid_arc,
+            force_clear: false,
+            clear_reason: Some("non_walk_action"),
+            verified_hop: None,
         });
         return Ok(Some(args.clone().into_any().unbind()));
     }
@@ -555,14 +556,12 @@ fn native_prepare_started_action<'py>(
         }
     };
     if !char_present {
-        PENDING_STARTS.with(|s| {
-            s.borrow_mut().push(PendingStart {
-                who: who_arc,
-                action_id: Arc::from(WALK_ACTION_ID),
-                force_clear: false,
-                clear_reason: None,
-                verified_hop: None,
-            })
+        pending_starts_cell(py).borrow_mut().push(PendingStart {
+            who: who_arc,
+            action_id: Arc::from(WALK_ACTION_ID),
+            force_clear: false,
+            clear_reason: None,
+            verified_hop: None,
         });
         return Ok(Some(args.clone().into_any().unbind()));
     }
@@ -591,14 +590,12 @@ fn native_prepare_started_action<'py>(
                 None => state.getattr(intern!(py, "clock"))?.extract()?,
             };
             let idle_act = new_idle_hop_action(py, engine, who_arc.as_ref(), clock)?;
-            PENDING_STARTS.with(|s| {
-                s.borrow_mut().push(PendingStart {
-                    who: who_arc,
-                    action_id: Arc::from(engine.bindings().idle_name()),
-                    force_clear: true,
-                    clear_reason: Some(if is_detour { "blocked" } else { "unreachable" }),
-                    verified_hop: None,
-                })
+            pending_starts_cell(py).borrow_mut().push(PendingStart {
+                who: who_arc,
+                action_id: Arc::from(engine.bindings().idle_name()),
+                force_clear: true,
+                clear_reason: Some(if is_detour { "blocked" } else { "unreachable" }),
+                verified_hop: None,
             });
             let out = PyTuple::new(py, [idle_act.unbind()])?;
             return Ok(Some(out.into_any().unbind()));
@@ -616,14 +613,12 @@ fn native_prepare_started_action<'py>(
             tl.as_ref(),
         )?;
         if passable {
-            PENDING_STARTS.with(|s| {
-                s.borrow_mut().push(PendingStart {
-                    who: who_arc,
-                    action_id: Arc::from(WALK_ACTION_ID),
-                    force_clear: false,
-                    clear_reason: None,
-                    verified_hop: Some((fl.clone(), tl, action_dest)),
-                })
+            pending_starts_cell(py).borrow_mut().push(PendingStart {
+                who: who_arc,
+                action_id: Arc::from(WALK_ACTION_ID),
+                force_clear: false,
+                clear_reason: None,
+                verified_hop: Some((fl.clone(), tl, action_dest)),
             });
             if !is_detour {
                 return Ok(Some(args.clone().into_any().unbind()));
@@ -649,14 +644,12 @@ fn native_prepare_started_action<'py>(
                 None => state.getattr(intern!(py, "clock"))?.extract()?,
             };
             let idle_act = new_idle_hop_action(py, engine, who_arc.as_ref(), clock)?;
-            PENDING_STARTS.with(|s| {
-                s.borrow_mut().push(PendingStart {
-                    who: who_arc,
-                    action_id: Arc::from(engine.bindings().idle_name()),
-                    force_clear: true,
-                    clear_reason: Some("blocked"),
-                    verified_hop: None,
-                })
+            pending_starts_cell(py).borrow_mut().push(PendingStart {
+                who: who_arc,
+                action_id: Arc::from(engine.bindings().idle_name()),
+                force_clear: true,
+                clear_reason: Some("blocked"),
+                verified_hop: None,
             });
             let out = PyTuple::new(py, [idle_act.unbind()])?;
             return Ok(Some(out.into_any().unbind()));
@@ -679,14 +672,12 @@ fn native_prepare_started_action<'py>(
         let sub_aid_obj = sub_action.getattr(intern!(py, "action_id"))?;
         let sub_aid: &str = sub_aid_obj.extract()?;
         if sub_aid != WALK_ACTION_ID {
-            PENDING_STARTS.with(|s| {
-                s.borrow_mut().push(PendingStart {
-                    who: who_arc,
-                    action_id: Arc::from(sub_aid),
-                    force_clear: true,
-                    clear_reason: Some("blocked"),
-                    verified_hop: None,
-                })
+            pending_starts_cell(py).borrow_mut().push(PendingStart {
+                who: who_arc,
+                action_id: Arc::from(sub_aid),
+                force_clear: true,
+                clear_reason: Some("blocked"),
+                verified_hop: None,
             });
             let out = PyTuple::new(py, [sub_action.unbind()])?;
             return Ok(Some(out.into_any().unbind()));
@@ -700,14 +691,12 @@ fn native_prepare_started_action<'py>(
         None => state.getattr(intern!(py, "clock"))?.extract()?,
     };
     let idle_act = new_idle_hop_action(py, engine, who_arc.as_ref(), clock)?;
-    PENDING_STARTS.with(|s| {
-        s.borrow_mut().push(PendingStart {
-            who: who_arc,
-            action_id: Arc::from(engine.bindings().idle_name()),
-            force_clear: true,
-            clear_reason: Some("blocked"),
-            verified_hop: None,
-        })
+    pending_starts_cell(py).borrow_mut().push(PendingStart {
+        who: who_arc,
+        action_id: Arc::from(engine.bindings().idle_name()),
+        force_clear: true,
+        clear_reason: Some("blocked"),
+        verified_hop: None,
     });
     let out = PyTuple::new(py, [idle_act.unbind()])?;
     Ok(Some(out.into_any().unbind()))
@@ -718,10 +707,10 @@ fn native_finalize_started_action<'py>(
     engine: &PyKernelEngine,
     effects: &Bound<'py, PyAny>,
 ) -> PyResult<Option<PyObject>> {
-    if snapshot_routing_table().is_none() {
+    if snapshot_routing_table(py).is_none() {
         return Ok(None);
     }
-    let pending_opt = PENDING_STARTS.with(|s| s.borrow_mut().pop());
+    let pending_opt = pending_starts_cell(py).borrow_mut().pop();
     let Some(pending) = pending_opt else {
         return Ok(Some(effects.clone().unbind()));
     };
@@ -882,20 +871,20 @@ fn native_clear_pending_on_failure<'py>(
     _engine: &PyKernelEngine,
     _args: &Bound<'py, PyTuple>,
 ) -> PyResult<Option<PyObject>> {
-    walking_movement_clear_pending();
-    if snapshot_routing_table().is_none() {
+    walking_movement_clear_pending(py);
+    if snapshot_routing_table(py).is_none() {
         return Ok(None);
     }
     Ok(Some(PyTuple::empty(py).into_any().unbind()))
 }
 
 fn native_clear_pending_on_reset<'py>(
-    _py: Python<'py>,
+    py: Python<'py>,
     _engine: &PyKernelEngine,
     game: &Bound<'py, PyAny>,
 ) -> PyResult<Option<PyObject>> {
-    walking_movement_clear_pending();
-    if snapshot_routing_table().is_none() {
+    walking_movement_clear_pending(py);
+    if snapshot_routing_table(py).is_none() {
         return Ok(None);
     }
     Ok(Some(game.clone().unbind()))
@@ -949,13 +938,13 @@ fn native_body_walk<'py>(
     };
     let state = engine.read_boundary(py)?;
 
-    let verified_opt = PENDING_STARTS.with(|s| {
-        let guard = s.borrow();
+    let verified_opt = {
+        let guard = pending_starts_cell(py).borrow();
         guard
             .last()
             .filter(|p| p.who.as_ref() == who_arc.as_ref())
             .and_then(|p| p.verified_hop.clone())
-    });
+    };
 
     let (from_loc, to_loc) = match verified_opt {
         Some((v_from, v_to, v_dest))
@@ -964,7 +953,7 @@ fn native_body_walk<'py>(
             (v_from, v_to)
         }
         _ => {
-            let Some(table_opt) = snapshot_routing_table() else {
+            let Some(table_opt) = snapshot_routing_table(py) else {
                 return Ok(None);
             };
             let from_loc_opt = location_of_py(&state, who_arc.as_ref())?;
@@ -1010,27 +999,15 @@ fn native_body_walk<'py>(
         }
     };
 
-    let relocate_effects =
-        if !engine.has_active_hooks(py, RELOCATE_HOOK)
-            && engine.is_native_body_unmodified(py, RELOCATE_HOOK)?
-        {
-            engine.record_direct_native_body_send(py);
-            let effs = relocate_native_fast(py, engine, &state, &who_arc, &to_loc)?;
-            if let Ok(nb) = effs.downcast::<PyNativeEffectBatch>() {
-                record_native_batch_for_resolve(nb.get());
-            }
-            effs
-        } else {
-            let reloc_args = PyTuple::new(
-                py,
-                [
-                    state.clone().unbind(),
-                    who_arc.as_ref().into_pyobject(py)?.into_any().unbind(),
-                    to_loc.as_ref().into_pyobject(py)?.into_any().unbind(),
-                ],
-            )?;
-            engine.send_internal(py, RELOCATE_HOOK, &reloc_args)?
-        };
+    let reloc_args = PyTuple::new(
+        py,
+        [
+            state.clone().unbind(),
+            who_arc.as_ref().into_pyobject(py)?.into_any().unbind(),
+            to_loc.as_ref().into_pyobject(py)?.into_any().unbind(),
+        ],
+    )?;
+    let relocate_effects = engine.send_internal(py, RELOCATE_HOOK, &reloc_args)?;
     let reloc_empty = effects_is_empty(&relocate_effects)?;
     if reloc_empty {
         let current_dest = destination_of_py(py, &state, who_arc.as_ref())?;
@@ -1234,7 +1211,7 @@ pub(crate) fn walking_movement_continuation_action_fast(
     if engine.has_any_active_hooks(py, &[SHOULD_HAND_TO_DECIDER_HOOK, CHECK_PASSABILITY_HOOK]) {
         return Ok(fallback_sentinel.clone().unbind());
     }
-    let Some(table_opt) = snapshot_routing_table() else {
+    let Some(table_opt) = snapshot_routing_table(py) else {
         return Ok(fallback_sentinel.clone().unbind());
     };
     let Some(table) = table_opt else {
@@ -1300,7 +1277,7 @@ pub(crate) fn walking_movement_make_walk_action_fast(
     let resolved_duration = match duration {
         Some(dur) if !dur.is_none() => require_positive_int(dur, "duration")?,
         _ => {
-            let Some(table_opt) = snapshot_routing_table() else {
+            let Some(table_opt) = snapshot_routing_table(py) else {
                 return Ok(fallback_sentinel
                     .map(|s| s.clone().unbind())
                     .unwrap_or_else(|| py.None()));

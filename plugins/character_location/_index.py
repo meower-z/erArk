@@ -67,7 +67,11 @@ def read_occupants(state: Any, location_id: str) -> tuple[str, ...]:
             bucket = state.index_subvalue(INDEX_KEY, location_id)
             if type(bucket) is tuple:
                 return bucket
-            if state.index_value(INDEX_KEY) is not None:
+            idx = state.index_value(INDEX_KEY)
+            if (
+                _RUST_PERSISTENT_MAP is not None
+                and type(idx) is _RUST_PERSISTENT_MAP
+            ) or isinstance(idx, Mapping):
                 return ()
     if not isinstance(location_id, str) or not location_id:
         return ()

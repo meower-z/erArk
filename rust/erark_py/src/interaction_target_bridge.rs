@@ -15,6 +15,7 @@ use interaction_target::{
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::sync::GILProtected;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 
 use crate::character_location_bridge::extract_norm_location_from_char;
@@ -36,8 +37,12 @@ const HOLD_ACTION_NATIVE_ID: &str = "interaction_target.hold";
 const TARGET_LEFT_TRIGGER_NATIVE_ID: &str = "interaction_target.target_left_trigger";
 const STALE_HOLD_TRIGGER_NATIVE_ID: &str = "interaction_target.stale_hold_trigger";
 
-thread_local! {
-    static PENDING_ENDED: RefCell<Vec<Arc<str>>> = const { RefCell::new(Vec::new()) };
+static PENDING_ENDED: OnceLock<GILProtected<RefCell<Vec<Arc<str>>>>> = OnceLock::new();
+
+fn pending_ended_cell(py: Python<'_>) -> &RefCell<Vec<Arc<str>>> {
+    PENDING_ENDED
+        .get_or_init(|| GILProtected::new(RefCell::new(Vec::new())))
+        .get(py)
 }
 
 fn target_key_arc() -> Arc<str> {
@@ -66,8 +71,8 @@ fn holding_index_key_arc() -> Arc<str> {
 }
 
 #[pyfunction]
-pub(crate) fn interaction_target_clear_pending() {
-    PENDING_ENDED.with(|s| s.borrow_mut().clear());
+pub(crate) fn interaction_target_clear_pending(py: Python<'_>) {
+    pending_ended_cell(py).borrow_mut().clear();
 }
 
 fn extract_optional_str(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Option<Arc<str>>> {
@@ -441,7 +446,7 @@ fn native_capture_ended_action<'py>(
     } else {
         extract_str_key(py, &act.getattr(intern!(py, "who"))?)?
     };
-    PENDING_ENDED.with(|s| s.borrow_mut().push(who));
+    pending_ended_cell(py).borrow_mut().push(who);
     Ok(Some(args.clone().into_any().unbind()))
 }
 
@@ -470,7 +475,7 @@ fn native_release_holds_on_end_action<'py>(
     engine: &PyKernelEngine,
     effects: &Bound<'py, PyAny>,
 ) -> PyResult<Option<PyObject>> {
-    let initiator_opt = PENDING_ENDED.with(|s| s.borrow_mut().pop());
+    let initiator_opt = pending_ended_cell(py).borrow_mut().pop();
     let Some(initiator) = initiator_opt else {
         return Ok(Some(effects.clone().unbind()));
     };
@@ -845,7 +850,7 @@ fn native_rebuild_on_reset<'py>(
     engine: &PyKernelEngine,
     game: &Bound<'py, PyAny>,
 ) -> PyResult<Option<PyObject>> {
-    interaction_target_clear_pending();
+    interaction_target_clear_pending(py);
     let index_obj = game.getattr(intern!(py, "index"))?;
     let Ok(idx_pm) = index_obj.downcast::<PyPersistentMap>() else {
         return Ok(None);
@@ -873,7 +878,7 @@ fn native_clear_pending_on_failure<'py>(
     _engine: &PyKernelEngine,
     _args: &Bound<'py, PyTuple>,
 ) -> PyResult<Option<PyObject>> {
-    interaction_target_clear_pending();
+    interaction_target_clear_pending(py);
     Ok(Some(PyTuple::empty(py).into_any().unbind()))
 }
 

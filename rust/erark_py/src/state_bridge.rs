@@ -708,7 +708,7 @@ impl PyCharacters {
 
 #[pyclass(
     module = "Script.Kernel._erark_rust",
-    name = "_PersistentCharactersMutation"
+    name = "PersistentCharactersMutation"
 )]
 pub struct PyCharactersMutation {
     inner: Option<CharactersMutation>,
@@ -786,21 +786,29 @@ impl PyCharactersMutation {
         Ok(())
     }
 
-    #[pyo3(signature = (key, default=None))]
+    #[pyo3(signature = (key, *args))]
     fn pop(
         &mut self,
         py: Python<'_>,
         key: &Bound<'_, PyAny>,
-        default: Option<PyObject>,
+        args: &Bound<'_, PyTuple>,
     ) -> PyResult<PyObject> {
+        if args.len() > 1 {
+            return Err(PyTypeError::new_err(format!(
+                "pop expected at most 2 arguments, got {}",
+                args.len() + 1
+            )));
+        }
+        let m = self.mut_mut()?;
         if let Some(k) = lookup_str_key(key)? {
-            if let Some(prev) = self.mut_mut()?.remove(k) {
+            if let Some(prev) = m.remove(k) {
                 return Ok(Py::new(py, PyRustCharacter::from_arc(prev))?.into_any());
             }
         }
-        match default {
-            Some(d) => Ok(d),
-            None => Err(key_err(key)),
+        if args.len() == 1 {
+            Ok(args.get_item(0)?.unbind())
+        } else {
+            Err(key_err(key))
         }
     }
 
@@ -1367,6 +1375,7 @@ fn mapping_has_custom_value(mapping: &Bound<'_, PyAny>) -> PyResult<bool> {
 pub struct PyRustGameState {
     pub(crate) inner: GameState,
     pub(crate) raw_data: Option<Py<PyAny>>,
+    data_py: OnceLock<Py<PyAny>>,
 }
 
 impl PyRustGameState {
@@ -1374,6 +1383,7 @@ impl PyRustGameState {
         Self {
             inner,
             raw_data: None,
+            data_py: OnceLock::new(),
         }
     }
 }
@@ -1408,10 +1418,12 @@ impl PyRustGameState {
             Some(obj) if obj.is_none() => Characters::empty(),
             Some(obj) => extract_characters_from_py(py, obj)?,
         };
+        let data_py = OnceLock::new();
         let (data_map, raw_data) = match data {
             None => (PersistentMap::empty(), None),
             Some(obj) if obj.is_none() => (PersistentMap::empty(), None),
             Some(obj) if obj.is_instance_of::<PyPersistentMap>() => {
+                let _ = data_py.set(obj.clone().unbind());
                 (obj.downcast::<PyPersistentMap>()?.get().inner.clone(), None)
             }
             Some(obj) if obj.is_exact_instance_of::<PyDict>() => {
@@ -1429,6 +1441,7 @@ impl PyRustGameState {
         Ok(Self {
             inner: GameState::new(clock_val, chars, data_map, index_map),
             raw_data,
+            data_py,
         })
     }
 
@@ -1446,15 +1459,9 @@ impl PyRustGameState {
     fn __dict__(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
         let d = PyDict::new(py);
         d.set_item(intern!(py, "clock"), self.inner.clock)?;
-        d.set_item(
-            intern!(py, "characters"),
-            wrap_characters(py, self.inner.characters.clone())?,
-        )?;
+        d.set_item(intern!(py, "characters"), self.characters(py)?)?;
         d.set_item(intern!(py, "data"), self.data(py)?)?;
-        d.set_item(
-            intern!(py, "index"),
-            wrap_persistent_map(py, self.inner.index.clone())?,
-        )?;
+        d.set_item(intern!(py, "index"), self.index(py)?)?;
         Ok(d.unbind())
     }
 
@@ -1473,7 +1480,12 @@ impl PyRustGameState {
         if let Some(ref raw) = self.raw_data {
             return Ok(raw.clone_ref(py));
         }
-        wrap_persistent_map(py, self.inner.data.clone())
+        if let Some(cached) = self.data_py.get() {
+            return Ok(cached.clone_ref(py));
+        }
+        let wrapped = wrap_persistent_map(py, self.inner.data.clone())?;
+        let _ = self.data_py.set(wrapped.clone_ref(py));
+        Ok(wrapped)
     }
 
     #[getter]

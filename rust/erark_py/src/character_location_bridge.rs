@@ -87,96 +87,6 @@ pub(crate) fn location_of_py(
     extract_norm_location_from_char(&ch)
 }
 
-pub(crate) fn relocate_native_fast<'py>(
-    py: Python<'py>,
-    engine: &PyKernelEngine,
-    state: &Bound<'py, PyAny>,
-    who_arc: &Arc<str>,
-    target_loc: &Arc<str>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let old_opt: Option<Arc<str>> = if let Ok(rs) = state.downcast::<PyRustGameState>() {
-        let Some(ch) = rs.get().inner.characters.get(who_arc.as_ref()) else {
-            return Err(PyKeyError::new_err(who_arc.to_string()));
-        };
-        match ch.data.get(LOC_KEY) {
-            None | Some(Value::Null) => None,
-            Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
-            Some(other) => {
-                let py_other = value_to_py(py, other)?;
-                return Err(PyValueError::new_err(format!(
-                    "stored location for {:?} is invalid: {}",
-                    who_arc.as_ref(),
-                    py_other.bind(py).repr()?
-                )));
-            }
-        }
-    } else {
-        let chars = state.getattr(intern!(py, "characters"))?;
-        let ch = chars.call_method1(intern!(py, "get"), (who_arc.as_ref(),))?;
-        if ch.is_none() {
-            return Err(PyKeyError::new_err(who_arc.to_string()));
-        }
-        let data = ch.getattr(intern!(py, "data"))?;
-        if let Ok(pm) = data.downcast::<PyPersistentMap>() {
-            match pm.borrow().inner.get(LOC_KEY) {
-                None | Some(Value::Null) => None,
-                Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
-                Some(other) => {
-                    let py_other = value_to_py(py, other)?;
-                    return Err(PyValueError::new_err(format!(
-                        "stored location for {:?} is invalid: {}",
-                        who_arc.as_ref(),
-                        py_other.bind(py).repr()?
-                    )));
-                }
-            }
-        } else {
-            let old_raw = data.call_method1(intern!(py, "get"), (LOC_KEY,))?;
-            if old_raw.is_none() {
-                None
-            } else if old_raw.is_instance_of::<PyString>() {
-                let s = extract_str_key(py, &old_raw)?;
-                if s.is_empty() {
-                    return Err(PyValueError::new_err(format!(
-                        "stored location for {:?} is invalid: {}",
-                        who_arc.as_ref(),
-                        old_raw.repr()?
-                    )));
-                }
-                Some(s)
-            } else {
-                return Err(PyValueError::new_err(format!(
-                    "stored location for {:?} is invalid: {}",
-                    who_arc.as_ref(),
-                    old_raw.repr()?
-                )));
-            }
-        }
-    };
-
-    if old_opt.as_deref() == Some(target_loc.as_ref()) {
-        return Ok(PyTuple::empty(py).into_any());
-    }
-
-    let old_val = match old_opt {
-        Some(s) => Value::Str(s),
-        None => Value::Null,
-    };
-    let eff = Effect::StateChange {
-        who: Some(who_arc.clone()),
-        key: loc_key_arc(),
-        old: old_val,
-        new: Value::Str(target_loc.clone()),
-    };
-    let batch = PyNativeEffectBatch::new(
-        vec![eff],
-        Vec::new(),
-        false,
-        engine.bindings().effect_classes(),
-    );
-    Ok(Py::new(py, batch)?.into_bound(py).into_any())
-}
-
 fn native_body_relocate<'py>(
     py: Python<'py>,
     engine: &PyKernelEngine,
@@ -288,7 +198,7 @@ fn native_body_relocate<'py>(
     };
     let eff = Effect::StateChange {
         who: Some(who_arc),
-        key: Arc::from(LOC_KEY),
+        key: loc_key_arc(),
         old: old_val,
         new: new_val,
     };
@@ -508,7 +418,7 @@ fn run_native_character_location_maintainer<'py>(
                 return Ok(None);
             };
             if args.track_writes {
-                args.changed_slots.push(Slot::Index(Arc::from(LOC_INDEX_KEY)));
+                args.changed_slots.push(Slot::Index(loc_index_key_arc()));
             }
             Ok(Some(rebuilt))
         }

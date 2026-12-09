@@ -223,23 +223,23 @@ pub fn apply_occupancy_delta(
             let mut updates: Vec<(Arc<str>, MapUpdateOp)> = Vec::with_capacity(2);
             if let Some(old) = old_loc {
                 let mut bucket = decode_bucket(base, old.as_ref());
-                let orig_len = bucket.len();
                 remove_sorted(&mut bucket, who.as_ref());
                 if bucket.is_empty() {
                     if base.contains_key(old.as_ref()) {
                         updates.push((old, MapUpdateOp::Delete));
                     }
-                } else if bucket.len() != orig_len {
+                } else {
                     let new_val = Value::Seq(bucket.into_iter().map(Value::Str).collect());
-                    updates.push((old, MapUpdateOp::Set(new_val)));
+                    if base.get(old.as_ref()) != Some(&new_val) {
+                        updates.push((old, MapUpdateOp::Set(new_val)));
+                    }
                 }
             }
             if let Some(new) = new_loc {
                 let mut bucket = decode_bucket(base, new.as_ref());
-                let orig_len = bucket.len();
                 insert_sorted(&mut bucket, who);
-                if bucket.len() != orig_len {
-                    let new_val = Value::Seq(bucket.into_iter().map(Value::Str).collect());
+                let new_val = Value::Seq(bucket.into_iter().map(Value::Str).collect());
+                if base.get(new.as_ref()) != Some(&new_val) {
                     updates.push((new, MapUpdateOp::Set(new_val)));
                 }
             }

@@ -510,7 +510,7 @@ impl PyRunContext {
 
     #[setter]
     fn set_state(&self, py: Python<'_>, val: Py<PyAny>) {
-        self.data_mut(py).state = val;
+        let _old = std::mem::replace(&mut self.data_mut(py).state, val);
     }
 
     #[getter]
@@ -520,7 +520,7 @@ impl PyRunContext {
 
     #[setter]
     fn set_boundary(&self, py: Python<'_>, val: Py<PyAny>) {
-        self.data_mut(py).boundary = val;
+        let _old = std::mem::replace(&mut self.data_mut(py).boundary, val);
     }
 
     #[getter]
@@ -530,7 +530,7 @@ impl PyRunContext {
 
     #[setter]
     fn set_read_view(&self, py: Python<'_>, val: Py<PyAny>) {
-        self.data_mut(py).read_view = val;
+        let _old = std::mem::replace(&mut self.data_mut(py).read_view, val);
     }
 
     #[getter]
@@ -546,9 +546,11 @@ impl PyRunContext {
             Ok("settle") => PhaseTag::Settle,
             _ => PhaseTag::Other,
         };
-        let mut d = self.data_mut(py);
-        d.phase = val;
-        d.phase_tag = tag;
+        let _old = {
+            let mut d = self.data_mut(py);
+            d.phase_tag = tag;
+            std::mem::replace(&mut d.phase, val)
+        };
     }
 
     #[getter]
@@ -558,7 +560,7 @@ impl PyRunContext {
 
     #[setter]
     fn set_dead(&self, py: Python<'_>, val: Py<PyAny>) {
-        self.data_mut(py).dead = val;
+        let _old = std::mem::replace(&mut self.data_mut(py).dead, val);
     }
 
     #[getter]
@@ -588,7 +590,7 @@ impl PyRunContext {
 
     #[setter]
     fn set_commit_cause(&self, py: Python<'_>, val: Py<PyAny>) {
-        self.data_mut(py).commit_cause = val;
+        let _old = std::mem::replace(&mut self.data_mut(py).commit_cause, val);
     }
 
     #[getter]
@@ -598,7 +600,7 @@ impl PyRunContext {
 
     #[setter]
     fn set_current_action(&self, py: Python<'_>, val: Py<PyAny>) {
-        self.data_mut(py).current_action = val;
+        let _old = std::mem::replace(&mut self.data_mut(py).current_action, val);
     }
 
     #[getter]
@@ -608,7 +610,7 @@ impl PyRunContext {
 
     #[setter]
     fn set_current_time_window(&self, py: Python<'_>, val: Py<PyAny>) {
-        self.data_mut(py).current_time_window = val;
+        let _old = std::mem::replace(&mut self.data_mut(py).current_time_window, val);
     }
 
     #[getter]
@@ -618,7 +620,7 @@ impl PyRunContext {
 
     #[setter]
     fn set_scheduler(&self, py: Python<'_>, val: Py<PyAny>) {
-        self.data_mut(py).scheduler = val;
+        let _old = std::mem::replace(&mut self.data_mut(py).scheduler, val);
     }
 
     #[getter]
@@ -628,7 +630,7 @@ impl PyRunContext {
 
     #[setter]
     fn set_triggers(&self, py: Python<'_>, val: Py<PyAny>) {
-        self.data_mut(py).triggers = val;
+        let _old = std::mem::replace(&mut self.data_mut(py).triggers, val);
     }
 }
 
@@ -690,7 +692,6 @@ pub(crate) struct KernelBindings {
 }
 
 impl KernelBindings {
-    #[allow(dead_code)]
     pub(crate) fn context<'py>(&self, py: Python<'py>) -> &Bound<'py, PyAny> {
         self.context.bind(py)
     }
@@ -750,9 +751,11 @@ impl KernelBindings {
     #[inline]
     pub(crate) fn ctx_set_phase_idle(&self, py: Python<'_>) -> PyResult<()> {
         if let Some(rc) = &self.rust_context {
-            let mut d = rc.get().data_mut(py);
-            d.phase = intern!(py, "idle").clone().into_any().unbind();
-            d.phase_tag = PhaseTag::Idle;
+            let _old = {
+                let mut d = rc.get().data_mut(py);
+                d.phase_tag = PhaseTag::Idle;
+                std::mem::replace(&mut d.phase, intern!(py, "idle").clone().into_any().unbind())
+            };
             return Ok(());
         }
         self.context
@@ -763,9 +766,11 @@ impl KernelBindings {
     #[inline]
     pub(crate) fn ctx_set_phase_pick(&self, py: Python<'_>) -> PyResult<()> {
         if let Some(rc) = &self.rust_context {
-            let mut d = rc.get().data_mut(py);
-            d.phase = intern!(py, "pick").clone().into_any().unbind();
-            d.phase_tag = PhaseTag::Pick;
+            let _old = {
+                let mut d = rc.get().data_mut(py);
+                d.phase_tag = PhaseTag::Pick;
+                std::mem::replace(&mut d.phase, intern!(py, "pick").clone().into_any().unbind())
+            };
             return Ok(());
         }
         self.context
@@ -776,9 +781,14 @@ impl KernelBindings {
     #[inline]
     pub(crate) fn ctx_set_phase_settle(&self, py: Python<'_>) -> PyResult<()> {
         if let Some(rc) = &self.rust_context {
-            let mut d = rc.get().data_mut(py);
-            d.phase = intern!(py, "settle").clone().into_any().unbind();
-            d.phase_tag = PhaseTag::Settle;
+            let _old = {
+                let mut d = rc.get().data_mut(py);
+                d.phase_tag = PhaseTag::Settle;
+                std::mem::replace(
+                    &mut d.phase,
+                    intern!(py, "settle").clone().into_any().unbind(),
+                )
+            };
             return Ok(());
         }
         self.context
@@ -797,7 +807,7 @@ impl KernelBindings {
     #[inline]
     pub(crate) fn ctx_set_state(&self, py: Python<'_>, val: &Bound<'_, PyAny>) -> PyResult<()> {
         if let Some(rc) = &self.rust_context {
-            rc.get().data_mut(py).state = val.clone().unbind();
+            let _old = std::mem::replace(&mut rc.get().data_mut(py).state, val.clone().unbind());
             return Ok(());
         }
         self.context.bind(py).setattr(intern!(py, "state"), val)
@@ -806,7 +816,8 @@ impl KernelBindings {
     #[inline]
     pub(crate) fn ctx_set_boundary(&self, py: Python<'_>, val: &Bound<'_, PyAny>) -> PyResult<()> {
         if let Some(rc) = &self.rust_context {
-            rc.get().data_mut(py).boundary = val.clone().unbind();
+            let _old =
+                std::mem::replace(&mut rc.get().data_mut(py).boundary, val.clone().unbind());
             return Ok(());
         }
         self.context.bind(py).setattr(intern!(py, "boundary"), val)
@@ -848,7 +859,10 @@ impl KernelBindings {
         val: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         if let Some(rc) = &self.rust_context {
-            rc.get().data_mut(py).current_action = val.clone().unbind();
+            let _old = std::mem::replace(
+                &mut rc.get().data_mut(py).current_action,
+                val.clone().unbind(),
+            );
             return Ok(());
         }
         self.context
@@ -859,7 +873,7 @@ impl KernelBindings {
     #[inline]
     pub(crate) fn ctx_clear_current_action(&self, py: Python<'_>) -> PyResult<()> {
         if let Some(rc) = &self.rust_context {
-            rc.get().data_mut(py).current_action = py.None();
+            let _old = std::mem::replace(&mut rc.get().data_mut(py).current_action, py.None());
             return Ok(());
         }
         self.context
@@ -892,7 +906,10 @@ impl KernelBindings {
         val: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         if let Some(rc) = &self.rust_context {
-            rc.get().data_mut(py).current_time_window = val.clone().unbind();
+            let _old = std::mem::replace(
+                &mut rc.get().data_mut(py).current_time_window,
+                val.clone().unbind(),
+            );
             return Ok(());
         }
         self.context
@@ -903,7 +920,7 @@ impl KernelBindings {
     #[inline]
     pub(crate) fn ctx_clear_current_time_window(&self, py: Python<'_>) -> PyResult<()> {
         if let Some(rc) = &self.rust_context {
-            rc.get().data_mut(py).current_time_window = py.None();
+            let _old = std::mem::replace(&mut rc.get().data_mut(py).current_time_window, py.None());
             return Ok(());
         }
         self.context
@@ -931,7 +948,10 @@ impl KernelBindings {
         val: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         if let Some(rc) = &self.rust_context {
-            rc.get().data_mut(py).commit_cause = val.clone().unbind();
+            let _old = std::mem::replace(
+                &mut rc.get().data_mut(py).commit_cause,
+                val.clone().unbind(),
+            );
             return Ok(());
         }
         self.context
@@ -942,7 +962,10 @@ impl KernelBindings {
     #[inline]
     pub(crate) fn ctx_set_commit_cause_direct(&self, py: Python<'_>) -> PyResult<()> {
         if let Some(rc) = &self.rust_context {
-            rc.get().data_mut(py).commit_cause = intern!(py, "direct").clone().into_any().unbind();
+            let _old = std::mem::replace(
+                &mut rc.get().data_mut(py).commit_cause,
+                intern!(py, "direct").clone().into_any().unbind(),
+            );
             return Ok(());
         }
         self.context
@@ -961,7 +984,10 @@ impl KernelBindings {
                 }
             };
             if need_clear {
-                rc.get().data_mut(py).dead = PyList::empty(py).into_any().unbind();
+                let _old = std::mem::replace(
+                    &mut rc.get().data_mut(py).dead,
+                    PyList::empty(py).into_any().unbind(),
+                );
             }
             return Ok(());
         }
@@ -983,16 +1009,21 @@ impl KernelBindings {
         py: Python<'py>,
     ) -> PyResult<Option<Bound<'py, PyAny>>> {
         if let Some(rc) = &self.rust_context {
-            let d = rc.get().data_ref(py);
-            let dead_b = d.dead.bind(py);
-            if let Ok(dl) = dead_b.downcast::<PyList>() {
-                if dl.is_empty() {
-                    return Ok(None);
+            let dead_obj: Py<PyAny> = {
+                let d = rc.get().data_ref(py);
+                if let Ok(dl) = d.dead.bind(py).downcast::<PyList>() {
+                    if dl.is_empty() {
+                        return Ok(None);
+                    }
+                    return Ok(Some(d.dead.clone_ref(py).into_bound(py)));
                 }
-            } else if !dead_b.is_truthy()? {
+                d.dead.clone_ref(py)
+            };
+            let dead_b = dead_obj.into_bound(py);
+            if !dead_b.is_truthy()? {
                 return Ok(None);
             }
-            return Ok(Some(d.dead.clone_ref(py).into_bound(py)));
+            return Ok(Some(dead_b));
         }
         let dead_now = self.context.bind(py).getattr(intern!(py, "dead"))?;
         let has_dead = if let Ok(dl) = dead_now.downcast::<PyList>() {
@@ -1483,27 +1514,6 @@ impl PyKernelEngine {
         self.state_ref(py).cached_chains.contains_key(name)
     }
 
-    pub(crate) fn is_native_body_unmodified(&self, py: Python<'_>, name: &str) -> PyResult<bool> {
-        let info = {
-            let state = self.state_ref(py);
-            state
-                .native_bodies
-                .get(name)
-                .map(|nb| (nb.name_py.clone_ref(py), nb.orig_body.clone_ref(py)))
-        };
-        let Some((name_py, orig_body)) = info else {
-            return Ok(false);
-        };
-        let cur_body = self.bindings.bodies.bind(py).get_item(name_py.bind(py))?;
-        Ok(cur_body.is(orig_body.bind(py)))
-    }
-
-    pub(crate) fn record_direct_native_body_send(&self, py: Python<'_>) {
-        let mut st = self.state_mut(py);
-        st.stats.sends += 1;
-        st.stats.native_body_hits += 1;
-    }
-
     pub(crate) fn with_value_tracked<'py>(
         &self,
         py: Python<'py>,
@@ -1764,9 +1774,9 @@ impl PyKernelEngine {
             .iter()
             .rposition(|(ord, _)| after_order.is_none_or(|ao| *ord > ao));
         let any_host_after = |start_idx: usize| -> bool {
-            outputs[start_idx..].iter().any(|(ord, entry)| {
-                after_order.is_none_or(|ao| *ord > ao) && matches!(entry, CachedOutputEntry::Host(_))
-            })
+            outputs[start_idx..]
+                .iter()
+                .any(|(ord, _)| after_order.is_none_or(|ao| *ord > ao))
         };
 
         let mut current = if let Ok(nb) = result.downcast::<PyNativeEffectBatch>() {
@@ -2421,7 +2431,13 @@ impl PyKernelEngine {
             let prev = self.bindings.ctx_commit_cause(py)?;
             let cause_py = PyString::new(py, cause).into_any();
             self.bindings.ctx_set_commit_cause(py, &cause_py)?;
-            let eff_arg = self.materialize_if_native_batch(py, effects.clone(), false)?;
+            let eff_arg = if let Ok(nb) = effects.downcast::<PyNativeEffectBatch>() {
+                let b = nb.get();
+                b.mark_settled();
+                b.materialize_tuple(py)?.into_any()
+            } else {
+                effects.clone()
+            };
             let args = PyTuple::new(py, [eff_arg.unbind()])?;
             let res = self.send_internal(py, HOOK_APPLY_EFFECTS, &args);
             self.bindings.ctx_set_commit_cause(py, &prev)?;
@@ -3354,7 +3370,9 @@ impl PyKernelEngine {
                         None => core_g.data.get(k_str),
                         Some(w) => {
                             let Some(ch) = core_g.characters.get(w.as_ref()) else {
-                                return Err(pyo3::exceptions::PyKeyError::new_err(w.to_string()));
+                                return Err(PyRuntimeError::new_err(format!(
+                                    "{w} is not in the game"
+                                )));
                             };
                             ch.data.get(k_str)
                         }
@@ -4941,7 +4959,12 @@ impl PyKernelEngine {
     ) -> PyResult<Bound<'py, PyAny>> {
         let res =
             self.with_non_settle_action_guard(py, || self.resolve_internal(py, name, args))?;
-        self.materialize_if_native_batch(py, res, false)
+        if let Ok(nb) = res.downcast::<PyNativeEffectBatch>() {
+            let b = nb.get();
+            b.mark_settled();
+            return Ok(b.materialize_tuple(py)?.into_any());
+        }
+        Ok(res)
     }
 
     #[pyo3(signature = (game, effects, owners, track=false, cause="direct"))]
@@ -5028,11 +5051,14 @@ impl PyKernelEngine {
 
         self.state_mut(py).stats.steps += 1;
         let (before, sched, triggers) = if let Some(rc) = self.bindings.rust_ctx() {
-            let mut d = rc.get().data_mut(py);
-            let before = d.state.clone_ref(py);
-            d.boundary = before.clone_ref(py);
-            let sched = d.scheduler.clone_ref(py);
-            let triggers = d.triggers.clone_ref(py);
+            let (before, sched, triggers, _old_boundary) = {
+                let mut d = rc.get().data_mut(py);
+                let before = d.state.clone_ref(py);
+                let old_b = std::mem::replace(&mut d.boundary, before.clone_ref(py));
+                let sched = d.scheduler.clone_ref(py);
+                let triggers = d.triggers.clone_ref(py);
+                (before, sched, triggers, old_b)
+            };
             (
                 before.into_bound(py),
                 sched.into_bound(py),
@@ -5106,10 +5132,17 @@ impl PyKernelEngine {
         };
 
         if let Some(rc) = self.bindings.rust_ctx() {
-            let mut d = rc.get().data_mut(py);
-            d.phase = intern!(py, "idle").clone().into_any().unbind();
-            d.phase_tag = PhaseTag::Idle;
-            d.boundary = d.state.clone_ref(py);
+            let (_old_phase, _old_boundary) = {
+                let mut d = rc.get().data_mut(py);
+                let old_p = std::mem::replace(
+                    &mut d.phase,
+                    intern!(py, "idle").clone().into_any().unbind(),
+                );
+                d.phase_tag = PhaseTag::Idle;
+                let final_s = d.state.clone_ref(py);
+                let old_b = std::mem::replace(&mut d.boundary, final_s);
+                (old_p, old_b)
+            };
             return result;
         }
         let phase_res = self.bindings.ctx_set_phase_idle(py);

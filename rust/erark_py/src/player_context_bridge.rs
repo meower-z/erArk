@@ -454,35 +454,14 @@ fn native_maintain_same_room<'py>(
     args: &mut NativeMaintainerArgs<'_, 'py>,
 ) -> PyResult<Option<PyObject>> {
     if let Ok(rs) = args.after.downcast::<PyRustGameState>() {
-        let core_orig = &rs.get().inner;
-        let raw_protag_val = core_orig.data.get(PROTAGONIST_KEY);
-        let raw_protag = norm_non_empty_val(raw_protag_val);
-        let after_protag = raw_protag
-            .as_ref()
-            .filter(|w| core_orig.characters.contains_key(w.as_ref()))
-            .cloned();
-        let raw_is_some = !matches!(raw_protag_val, None | Some(Value::Null));
-        let mutated_core: Option<erark_core::GameState> = if raw_is_some && after_protag.is_none() {
-            if args.track_writes {
-                args.changed_slots
-                    .push(Slot::Global(Arc::from(PROTAGONIST_KEY)));
-            }
-            Some(erark_core::GameState::new(
-                core_orig.clock,
-                core_orig.characters.clone(),
-                core_orig.data.insert(PROTAGONIST_KEY, Value::Null),
-                core_orig.index.clone(),
-            ))
-        } else {
-            None
-        };
-        let core_cur = mutated_core.as_ref().unwrap_or(core_orig);
-
-        if let Some(Value::Map(raw_idx)) = core_cur.index.get(SAME_ROOM_INDEX_KEY) {
-            if is_valid_same_room_pm(raw_idx) {
-                let idx_protag = norm_non_empty_val(raw_idx.get(FIELD_PROTAGONIST));
-                let idx_loc = norm_non_empty_val(raw_idx.get(FIELD_LOCATION));
-                if let Some(protag_who) = after_protag {
+        let core_cur = &rs.get().inner;
+        let raw_protag = norm_non_empty_val(core_cur.data.get(PROTAGONIST_KEY));
+        if let Some(protag_who) = raw_protag.filter(|w| core_cur.characters.contains_key(w.as_ref()))
+        {
+            if let Some(Value::Map(raw_idx)) = core_cur.index.get(SAME_ROOM_INDEX_KEY) {
+                if is_valid_same_room_pm(raw_idx) {
+                    let idx_protag = norm_non_empty_val(raw_idx.get(FIELD_PROTAGONIST));
+                    let idx_loc = norm_non_empty_val(raw_idx.get(FIELD_LOCATION));
                     let after_loc = core_cur.characters.get(protag_who.as_ref()).and_then(|ch| {
                         match ch.data.get(LOCATION_KEY) {
                             Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
@@ -559,28 +538,16 @@ fn native_maintain_same_room<'py>(
                             }
                         }
                         if transitions.is_empty() {
-                            return Ok(Some(if let Some(mc) = mutated_core {
-                                Py::new(py, PyRustGameState::from_inner(mc))?.into_any()
-                            } else {
-                                args.after.clone().unbind()
-                            }));
+                            return Ok(Some(args.after.clone().unbind()));
                         }
                         let updates = apply_same_room_map_delta(raw_idx, &transitions);
                         if updates.is_empty() {
-                            return Ok(Some(if let Some(mc) = mutated_core {
-                                Py::new(py, PyRustGameState::from_inner(mc))?.into_any()
-                            } else {
-                                args.after.clone().unbind()
-                            }));
+                            return Ok(Some(args.after.clone().unbind()));
                         }
                         let (updated_same_room, subkeys, changed) =
                             apply_map_updates_with_base(raw_idx, true, &updates);
                         if !changed {
-                            return Ok(Some(if let Some(mc) = mutated_core {
-                                Py::new(py, PyRustGameState::from_inner(mc))?.into_any()
-                            } else {
-                                args.after.clone().unbind()
-                            }));
+                            return Ok(Some(args.after.clone().unbind()));
                         }
                         let next_core = core_cur
                             .with_index(Arc::from(SAME_ROOM_INDEX_KEY), Value::Map(updated_same_room));
