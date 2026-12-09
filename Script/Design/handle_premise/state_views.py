@@ -81,6 +81,16 @@ def has_any_h_npc() -> bool:
     return True
 
 
+def has_any_sleep_pills() -> bool:
+    """以 O(1) 判断全局是否存在任意处于安眠药生效状态的非玩家干员。"""
+    if h_state.has_open_edits():
+        return True
+    active = _sparse_global_members(time_hooks.PRED_SLEEP_PILLS, h_state.KEY)
+    if active is not None:
+        return bool(active)
+    return True
+
+
 def room_h_npcs(room: str) -> tuple[int, ...]:
     """返回房间内处于 H 状态的非玩家干员见证者（最多 2 人）。"""
     active = _sparse_global_members(time_hooks.PRED_IS_H_NPC, flags.KEY)

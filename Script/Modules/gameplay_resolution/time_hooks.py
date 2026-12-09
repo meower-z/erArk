@@ -296,6 +296,8 @@ PRED_NONZERO_STATUS = "time_hooks.nonzero_status"
 """ 稀疏谓词：body.status 中存在任意非零状态值的非玩家干员 """
 PRED_BECOME_TIRED_DUE = "time_hooks.become_tired_due"
 """ 稀疏谓词：非死亡、体力不大于 1 且尚未标记疲劳的非玩家干员 """
+PRED_SLEEP_PILLS = "time_hooks.sleep_pills"
+""" 稀疏谓词：当前存在安眠药生效状态的非玩家干员 """
 
 _TIME_HOOKS_PREDICATES: tuple[str, ...] = (
     PRED_SLOW_NEEDS_BEH,
@@ -312,6 +314,7 @@ _TIME_HOOKS_PREDICATES: tuple[str, ...] = (
     PRED_MASTURBATING_NPC,
     PRED_NONZERO_STATUS,
     PRED_BECOME_TIRED_DUE,
+    PRED_SLEEP_PILLS,
 )
 """ time_hooks 自身注册的全部稀疏谓词名，用于校验当前快照代次是否齐全 """
 
@@ -635,6 +638,19 @@ def _pred_become_tired_due(
     )
 
 
+def _pred_sleep_pills(
+    _who: str, ch: core.Character, _game: core.GameState
+) -> bool:
+    ch_h = ch.data.get(h_state.KEY)
+    if not isinstance(ch_h, Mapping):
+        return False
+    bi = ch_h.get("body_item")
+    if not isinstance(bi, Mapping):
+        return False
+    entry = bi.get("9")
+    return isinstance(entry, (tuple, list)) and bool(entry) and bool(entry[0])
+
+
 character_predicate_index.register_group(
     (
         character_predicate_index.PredicateSpec(
@@ -743,6 +759,13 @@ character_predicate_index.register_group(
             name=PRED_BECOME_TIRED_DUE,
             predicate=_pred_become_tired_due,
             char_keys=(needs.KEY, flags.KEY, activity.DEAD),
+            exclude_ids=("0",),
+            order_key=int,
+        ),
+        character_predicate_index.PredicateSpec(
+            name=PRED_SLEEP_PILLS,
+            predicate=_pred_sleep_pills,
+            char_keys=(h_state.KEY,),
             exclude_ids=("0",),
             order_key=int,
         ),

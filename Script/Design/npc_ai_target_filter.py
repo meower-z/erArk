@@ -215,9 +215,9 @@ _TARGET_PREMISE_GATES: dict[str, Condition] = _init_target_premise_gates()
 
 _target_tier_filters: dict[
     int | None,
-    tuple[object, int, object, int, ConditionFilter[tuple[int, str]]],
+    tuple[object, int, object, int, "TargetTierFilter"],
 ] = {}
-""" 按目标大类（None 表示全目标兜底）缓存的 ConditionFilter 索引与来源引用快照 """
+""" 按目标大类（None 表示全目标兜底）缓存的稀疏分桶筛选索引与来源引用快照 """
 
 
 class TargetSnapshot:
@@ -357,6 +357,8 @@ class TargetSnapshot:
     @property
     def has_sleep_pills(self) -> bool:
         """返回角色是否处于安眠药生效状态。"""
+        if self.character_id != 0 and not state_views.has_any_sleep_pills():
+            return False
         return bool(h_state.body_item_on(self.character_id, 9))
 
     @property
@@ -401,8 +403,297 @@ def _build_target_gates(target_id: str) -> list[Condition]:
     return gates
 
 
-def get_target_filter(tier: int | None) -> ConditionFilter[tuple[int, str]]:
-    """获取指定大类（或 None 对应的全目标兜底）的惰性 ConditionFilter，底层表变更时自动重建。"""
+_SPARSE_NEED_PREMISES: dict[str, str] = {
+    "tired_100": "tired_ge_100",
+    "tired_ge_85": "tired_ge_85",
+    "urinate_ge_125": "urinate_ge_125",
+    "urinate_ge_80": "urinate_ge_80",
+    "hunger_ge_80": "hunger_ge_80",
+    "milk_ge_80": "has_milk",
+    "mp_0": "mana_is_0",
+    "desire_point_ge_100": "desire_ge_100",
+    "drunk_level_3": "has_drunk",
+}
+
+_SPARSE_SNAP_ATTR_PREMISES: dict[str, str] = {
+    "ai_have_not_wake_up": "not_woken_today",
+    "is_assistant": "is_assistant",
+    "self_waiting_for_health_check": "waiting_for_health_check",
+}
+
+_GLOBAL_SPARSE_PREMISES: dict[str, Callable[[], bool]] = {
+    "scene_someone_h_but_not_hidden_sex": state_views.has_any_h_npc,
+    "self_sleep_pills": state_views.has_any_sleep_pills,
+}
+
+type _BucketPayload = tuple[
+    tuple[tuple[int, str], ...], ConditionFilter[tuple[int, str]] | None
+]
+
+
+def _pack_bucket(
+    items: list[tuple[list[Condition], tuple[int, str]]],
+) -> _BucketPayload:
+    direct: list[tuple[int, str]] = []
+    guarded: list[tuple[list[Condition], tuple[int, str]]] = []
+    for gates, payload in items:
+        if gates:
+            guarded.append((gates, payload))
+        else:
+            direct.append(payload)
+    cond_filter = ConditionFilter.build(guarded) if guarded else None
+    return (tuple(direct), cond_filter)
+
+
+def _select_sparse_guard(
+    premises: Any,
+) -> tuple[str, Any, Condition | None] | None:
+    if not premises:
+        return None
+    ordered = sorted(premises)
+    for prem in ordered:
+        hit_int = _INT_FLAG_PREMISES.get(prem)
+        if hit_int is not None and hit_int[1] != 0:
+            key, val = hit_int
+            return ("flag_int", (key, val), AttrEq(f"flag_{key}", val))
+    for prem in ordered:
+        hit_bool = _BOOL_FLAG_PREMISES.get(prem)
+        if hit_bool is not None and hit_bool[1]:
+            key, _, eq1 = hit_bool
+            prefix = "eq1_" if eq1 else "bool_"
+            return ("flag_bool", (key, eq1), AttrEq(f"{prefix}{key}", True))
+    for prem in ordered:
+        if prem in _GLOBAL_SPARSE_PREMISES:
+            return ("global", prem, None)
+    for prem in ordered:
+        need_attr = _SPARSE_NEED_PREMISES.get(prem)
+        if need_attr is not None:
+            return ("need", need_attr, AttrEq(need_attr, True))
+    if "move_not_finish" in premises:
+        return ("move", None, AttrEq("move_not_finish", True))
+    for prem in ordered:
+        snap_attr = _SPARSE_SNAP_ATTR_PREMISES.get(prem)
+        if snap_attr is not None:
+            return ("snap_attr", snap_attr, AttrEq(snap_attr, True))
+    return None
+
+
+class TargetTierFilter:
+    """按稀疏必要门控分桶的 NPC 目标规则筛选器：仅对当前角色激活的少量桶求值。"""
+
+    __slots__ = (
+        "_size",
+        "_flag_int_map",
+        "_flag_bool_map",
+        "_global_buckets",
+        "_need_buckets",
+        "_move_bucket",
+        "_snap_attr_buckets",
+        "_fallback",
+    )
+
+    def __init__(
+        self,
+        size: int,
+        flag_int_map: dict[str, dict[int, _BucketPayload]],
+        flag_bool_map: dict[str, tuple[bool, _BucketPayload]],
+        global_buckets: tuple[tuple[Callable[[], bool], _BucketPayload], ...],
+        need_buckets: tuple[
+            tuple[str, Callable[[needs.Needs], bool], _BucketPayload], ...
+        ],
+        move_bucket: _BucketPayload | None,
+        snap_attr_buckets: tuple[tuple[str, _BucketPayload], ...],
+        fallback: _BucketPayload | None,
+    ) -> None:
+        self._size = size
+        self._flag_int_map = flag_int_map
+        self._flag_bool_map = flag_bool_map
+        self._global_buckets = global_buckets
+        self._need_buckets = need_buckets
+        self._move_bucket = move_bucket
+        self._snap_attr_buckets = snap_attr_buckets
+        self._fallback = fallback
+
+    @classmethod
+    def build(cls, target_ids: Any) -> "TargetTierFilter":
+        flag_int_raw: dict[
+            str, dict[int, list[tuple[list[Condition], tuple[int, str]]]]
+        ] = {}
+        flag_bool_raw: dict[
+            str, tuple[bool, list[tuple[list[Condition], tuple[int, str]]]]
+        ] = {}
+        global_raw: dict[str, list[tuple[list[Condition], tuple[int, str]]]] = (
+            {}
+        )
+        need_raw: dict[str, list[tuple[list[Condition], tuple[int, str]]]] = {}
+        move_raw: list[tuple[list[Condition], tuple[int, str]]] = []
+        snap_attr_raw: dict[
+            str, list[tuple[list[Condition], tuple[int, str]]]
+        ] = {}
+        fallback_raw: list[tuple[list[Condition], tuple[int, str]]] = []
+        size = 0
+        premise_table = game_config.config_target_premise_data
+
+        for idx, tid in enumerate(target_ids):
+            size += 1
+            premises = premise_table.get(tid)
+            gates = _build_target_gates(tid)
+            guard = _select_sparse_guard(premises)
+            payload = (idx, tid)
+            if guard is None:
+                fallback_raw.append((gates, payload))
+                continue
+            kind, key, strip_cond = guard
+            if strip_cond is not None:
+                gates = [g for g in gates if g != strip_cond]
+            if kind == "flag_int":
+                fkey, fval = key
+                flag_int_raw.setdefault(fkey, {}).setdefault(fval, []).append(
+                    (gates, payload)
+                )
+            elif kind == "flag_bool":
+                fkey, eq1 = key
+                entry = flag_bool_raw.get(fkey)
+                if entry is None:
+                    flag_bool_raw[fkey] = (eq1, [(gates, payload)])
+                else:
+                    entry[1].append((gates, payload))
+            elif kind == "global":
+                global_raw.setdefault(key, []).append((gates, payload))
+            elif kind == "need":
+                need_raw.setdefault(key, []).append((gates, payload))
+            elif kind == "move":
+                move_raw.append((gates, payload))
+            else:
+                snap_attr_raw.setdefault(key, []).append((gates, payload))
+
+        flag_int_map = {
+            fkey: {fval: _pack_bucket(items) for fval, items in vmap.items()}
+            for fkey, vmap in flag_int_raw.items()
+        }
+        flag_bool_map = {
+            fkey: (eq1, _pack_bucket(items))
+            for fkey, (eq1, items) in flag_bool_raw.items()
+        }
+        global_buckets = tuple(
+            (_GLOBAL_SPARSE_PREMISES[prem], _pack_bucket(items))
+            for prem, items in global_raw.items()
+        )
+        need_buckets = tuple(
+            (attr, _NEED_CHECKS[attr], _pack_bucket(items))
+            for attr, items in need_raw.items()
+        )
+        move_bucket = _pack_bucket(move_raw) if move_raw else None
+        snap_attr_buckets = tuple(
+            (attr, _pack_bucket(items)) for attr, items in snap_attr_raw.items()
+        )
+        fallback = _pack_bucket(fallback_raw) if fallback_raw else None
+        return cls(
+            size,
+            flag_int_map,
+            flag_bool_map,
+            global_buckets,
+            need_buckets,
+            move_bucket,
+            snap_attr_buckets,
+            fallback,
+        )
+
+    def __len__(self) -> int:
+        return self._size
+
+    def match(
+        self,
+        snapshot: TargetSnapshot,
+        predicate_eval: Callable[
+            [TargetSnapshot, str], bool
+        ] = eval_target_pred,
+        *,
+        attr_cache: dict[str, Any] | None = None,
+        pred_cache: dict[str, bool] | None = None,
+    ) -> list[tuple[int, str]]:
+        if self._size == 0:
+            return []
+        a_cache = {} if attr_cache is None else attr_cache
+        p_cache = {} if pred_cache is None else pred_cache
+        matched: list[tuple[int, str]] = []
+
+        def _run_bucket(bucket: _BucketPayload) -> None:
+            direct, cf = bucket
+            if direct:
+                matched.extend(direct)
+            if cf is not None:
+                matched.extend(
+                    cf.match(
+                        snapshot,
+                        predicate_eval,
+                        attr_cache=a_cache,
+                        pred_cache=p_cache,
+                    )
+                )
+
+        if self._flag_int_map or self._flag_bool_map:
+            ch_flags = snapshot._get_flags()
+            if ch_flags:
+                flag_int_map = self._flag_int_map
+                flag_bool_map = self._flag_bool_map
+                for fkey, fval in ch_flags.items():
+                    if not fval:
+                        continue
+                    if (
+                        flag_int_map
+                        and (vmap := flag_int_map.get(fkey)) is not None
+                    ):
+                        if (bucket := vmap.get(int(fval))) is not None:
+                            _run_bucket(bucket)
+                    if (
+                        flag_bool_map
+                        and (bentry := flag_bool_map.get(fkey)) is not None
+                    ):
+                        eq1, bucket = bentry
+                        if fval == 1 if eq1 else bool(fval):
+                            _run_bucket(bucket)
+
+        if self._move_bucket is not None:
+            mv = a_cache.get("move_not_finish")
+            if mv is None:
+                mv = bool(snapshot._get_behavior().move_final_target)
+                a_cache["move_not_finish"] = mv
+            if mv:
+                _run_bucket(self._move_bucket)
+
+        if self._need_buckets:
+            ch_needs = snapshot._get_needs()
+            for attr, check_fn, bucket in self._need_buckets:
+                val = a_cache.get(attr)
+                if val is None:
+                    val = check_fn(ch_needs)
+                    a_cache[attr] = val
+                if val:
+                    _run_bucket(bucket)
+
+        if self._global_buckets:
+            for global_check, bucket in self._global_buckets:
+                if global_check():
+                    _run_bucket(bucket)
+
+        if self._snap_attr_buckets:
+            for attr, bucket in self._snap_attr_buckets:
+                val = a_cache.get(attr)
+                if val is None:
+                    val = getattr(snapshot, attr)
+                    a_cache[attr] = val
+                if val:
+                    _run_bucket(bucket)
+
+        if self._fallback is not None:
+            _run_bucket(self._fallback)
+
+        return matched
+
+
+def get_target_filter(tier: int | None) -> TargetTierFilter:
+    """获取指定大类（或 None 对应的全目标兜底）的惰性稀疏分桶筛选器，底层表变更时自动重建。"""
     if tier is None:
         source: object = game_config.config_target
         source_len = len(game_config.config_target)
@@ -427,18 +718,15 @@ def get_target_filter(tier: int | None) -> ConditionFilter[tuple[int, str]]:
         if tier is None
         else game_config.config_target_type_index[tier]
     )
-    cond_filter = ConditionFilter.build(
-        (_build_target_gates(tid), (idx, tid))
-        for idx, tid in enumerate(target_ids)
-    )
+    tier_filter = TargetTierFilter.build(target_ids)
     _target_tier_filters[tier] = (
         source,
         source_len,
         premise_table,
         premise_len,
-        cond_filter,
+        tier_filter,
     )
-    return cond_filter
+    return tier_filter
 
 
 def match_target_tier(
