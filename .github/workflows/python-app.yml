@@ -78,7 +78,11 @@ jobs:
             throw "Managed portable Python executable not found: $pyExe"
           }
           $pyRoot = Split-Path -Parent $pyExe
-          uv pip install --python $pyExe --system -r requirements.txt
+          $extManaged = Join-Path $pyRoot "Lib\EXTERNALLY-MANAGED"
+          if (Test-Path -LiteralPath $extManaged) {
+            Remove-Item -LiteralPath $extManaged -Force
+          }
+          uv pip install --python $pyExe --system --break-system-packages -r requirements.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PORTABLE_PYTHON=$pyExe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "PORTABLE_PYTHON_ROOT=$pyRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
