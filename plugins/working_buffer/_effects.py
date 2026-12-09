@@ -308,12 +308,17 @@ def build_effects(
     moved: set[str] = set()
     rewritten: core.Effects | list[core.Effect] = given
     offstage_change: core.Effect | None = None
+    is_native_batch = hasattr(given, "has_roster_ops")
     needs_offstage = bool(
         forgotten
         or roster_ops
-        or any(
-            isinstance(e, core.AddCharacter | core.RemoveCharacter)
-            for e in given
+        or (
+            cast(Any, given).has_roster_ops
+            if is_native_batch
+            else any(
+                isinstance(e, core.AddCharacter | core.RemoveCharacter)
+                for e in given
+            )
         )
         or any(
             who is not None
@@ -340,7 +345,7 @@ def build_effects(
             check_eligible,
         )
     elif not pending and not interrupts:
-        return tuple(given)
+        return given if is_native_batch else tuple(given)
     out: list[core.Effect] = []
     given_targets: set[tuple[str | None, str]] | None = None
     for (who, key), hit in pending.items():
@@ -379,7 +384,9 @@ def build_effects(
     if extra_interrupts:
         out.extend(extra_interrupts)
     if not out and rewritten is given:
-        return tuple(given)
+        return given if is_native_batch else tuple(given)
+    if rewritten is given and is_native_batch:
+        return cast(core.Effects, cast(Any, given).append_py(out))
     return (*rewritten, *out)
 
 

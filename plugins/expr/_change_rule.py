@@ -31,9 +31,20 @@ def spec_has_callbacks(spec: tuple[Any, ...]) -> bool:
     tag = spec[0]
     if tag == "callback":
         return True
-    if tag in ("const", "attr", "attr_eq", "attr_in", "attr_contains"):
+    if tag in (
+        "const",
+        "attr",
+        "attr_eq",
+        "attr_in",
+        "attr_contains",
+        "map_attr",
+        "map_eq",
+        "map_in",
+        "map_present",
+        "map_has_attr_key",
+    ):
         return False
-    if tag in ("neg", "abs", "not"):
+    if tag in ("neg", "abs", "floor", "trunc", "jitter", "not"):
         return spec_has_callbacks(spec[1])
     if tag in ("add", "mul", "min", "max", "and", "or"):
         return any(spec_has_callbacks(item) for item in spec[1])
@@ -78,6 +89,7 @@ class ChangeRule:
     skip_zero: bool = False
     op: str | None = None
     reason: Any = None
+    field: str | None = None
 
     def __post_init__(self) -> None:
         """严格校验键名、表达式、作用域、模式、取整策略、上下界与动作过滤集合。"""
@@ -135,6 +147,15 @@ class ChangeRule:
             not isinstance(self.op, str) or not self.op
         ):
             raise ValueError("ChangeRule.op must be a non-empty str or None")
+        if self.field is not None:
+            if not isinstance(self.field, str) or not self.field:
+                raise ValueError(
+                    "ChangeRule.field must be a non-empty str or None"
+                )
+            if self.op is not None and self.op != "patch":
+                raise ValueError(
+                    f"ChangeRule with field requires op='patch' or op=None, got {self.op!r}"
+                )
         if self.reason is not None:
             object.__setattr__(self, "reason", core.frozen(self.reason))
 
@@ -151,10 +172,10 @@ def coerce_rational_py(value: Fraction, mode: RoundMode) -> int | Fraction:
 
 
 def has_dup_targets_py(rules: Sequence[ChangeRule]) -> bool:
-    """检查规则序列中是否存在重复的 (scope, key) 写入目标。"""
-    seen: set[tuple[RuleScope, str]] = set()
+    """检查规则序列中是否存在重复的 (scope, key, field) 写入目标。"""
+    seen: set[tuple[RuleScope, str, str | None]] = set()
     for rule in rules:
-        pair = (rule.scope, rule.key)
+        pair = (rule.scope, rule.key, rule.field)
         if pair in seen:
             return True
         seen.add(pair)
@@ -194,7 +215,7 @@ def validate_rules_seq(rules: Sequence[ChangeRule]) -> tuple[ChangeRule, ...]:
 
 
 def rule_to_wire(rule: ChangeRule) -> tuple[Any, ...]:
-    """将已校验 ChangeRule 序列化为传递至 Rust 桥接层的 13 元组规格。"""
+    """将已校验 ChangeRule 序列化为传递至 Rust 桥接层的 14 元组规格。"""
     formula_wire = (
         rule.formula._native
         if rule.formula._native is not None
@@ -223,4 +244,5 @@ def rule_to_wire(rule: ChangeRule) -> tuple[Any, ...]:
         rule.skip_zero,
         rule.op,
         rule.reason,
+        rule.field,
     )

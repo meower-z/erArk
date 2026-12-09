@@ -116,6 +116,36 @@ class FormulaExpr(_ExprBase):
         return cls.from_spec(("abs", expr._spec))
 
     @classmethod
+    def floor(cls, expr: FormulaExpr) -> FormulaExpr:
+        """构造向下取整公式。"""
+        return cls.from_spec(("floor", expr._spec))
+
+    @classmethod
+    def trunc(cls, expr: FormulaExpr) -> FormulaExpr:
+        """构造向零截断取整公式。"""
+        return cls.from_spec(("trunc", expr._spec))
+
+    @classmethod
+    def jitter(
+        cls, base: FormulaExpr, low: int, high: int, salt: str
+    ) -> FormulaExpr:
+        """构造确定性整百分比均匀抖动公式 base * UniformInt[low, high] / 100。"""
+        return cls.from_spec(("jitter", base._spec, low, high, salt))
+
+    @classmethod
+    def map_attr(
+        cls,
+        root_attr: str,
+        path: Iterable[str],
+        default: RationalInput = 0,
+    ) -> FormulaExpr:
+        """构造从映射属性按路径读取数值的公式，缺失或为 None 时返回 default。"""
+        f = to_fraction(default)
+        return cls.from_spec(
+            ("map_attr", root_attr, tuple(path), f.numerator, f.denominator)
+        )
+
+    @classmethod
     def add(cls, *exprs: FormulaExpr) -> FormulaExpr:
         """构造多项求和公式。"""
         return cls.from_spec(("add", tuple(e._spec for e in exprs)))
@@ -241,6 +271,33 @@ class BoolExpr(_ExprBase):
     def attr_contains(cls, attr: str, value: ScalarValue) -> BoolExpr:
         """构造属性容器包含标量条件。"""
         return cls.from_spec(("attr_contains", attr, value))
+
+    @classmethod
+    def map_eq(
+        cls, root_attr: str, path: Iterable[str], value: ScalarValue
+    ) -> BoolExpr:
+        """构造映射路径末段标量等值条件（缺键按 None 计）。"""
+        return cls.from_spec(("map_eq", root_attr, tuple(path), value))
+
+    @classmethod
+    def map_in(
+        cls,
+        root_attr: str,
+        path: Iterable[str],
+        values: Iterable[ScalarValue],
+    ) -> BoolExpr:
+        """构造映射路径末段标量集合成员条件（缺键按 None 计）。"""
+        return cls.from_spec(("map_in", root_attr, tuple(path), tuple(values)))
+
+    @classmethod
+    def map_present(cls, root_attr: str, path: Iterable[str]) -> BoolExpr:
+        """构造映射路径存在且末段值为真/非空的条件。"""
+        return cls.from_spec(("map_present", root_attr, tuple(path)))
+
+    @classmethod
+    def map_has_attr_key(cls, root_attr: str, key_attr: str) -> BoolExpr:
+        """构造映射根属性包含由 key_attr 指定的字符串键且值非 None 的条件。"""
+        return cls.from_spec(("map_has_attr_key", root_attr, key_attr))
 
     @classmethod
     def callback(cls, name: str) -> BoolExpr:

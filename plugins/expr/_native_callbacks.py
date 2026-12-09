@@ -8,7 +8,7 @@ BoolExpr / FormulaExpr 规格动态注册到内核 NativeCallbackRegistry 以实
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import sys
 from types import TracebackType
 from typing import Any, Self
@@ -53,6 +53,7 @@ class _CompiledHookBase:
 
     __module__: str
     __name__: str
+    _enabled: bool
     _handle: Any
     _name: str | None
     _native_id: str | None
@@ -69,10 +70,23 @@ class _CompiledHookBase:
         """初始化钩子规则集、原生句柄、所属模块名与可追踪名称。"""
         self._rules = rules
         self._handle = handle
+        self._enabled = True
         self._name = name
         self._native_id = None if handle is None else handle.native_id
         self.__module__ = module_name
         self.__name__ = name or default_name
+
+    @property
+    def enabled(self) -> bool:
+        """返回本钩子当前是否启用。"""
+        return self._enabled
+
+    def set_enabled(self, enabled: bool) -> None:
+        """切换本钩子启用状态（同时同步到底层 Rust 原子标志）。"""
+        flag = bool(enabled)
+        self._enabled = flag
+        if self._handle is not None:
+            self._handle.set_enabled(flag)
 
     @property
     def native_id(self) -> str | None:
@@ -153,6 +167,8 @@ class CompiledActionEndHook(_CompiledHookBase):
 
     def __call__(self, effects: core.Effects) -> core.Effects:
         """纯 Python 回退实现：按当前结束行动与状态求值规则并追加效果。"""
+        if not self._enabled:
+            return effects
         act = core.current_action()
         if act is None:
             return effects
@@ -201,6 +217,8 @@ class CompiledTimeElapseHook(_CompiledHookBase):
 
     def __call__(self, effects: core.Effects) -> core.Effects:
         """纯 Python 回退实现：读取内核当前时间窗口与状态并追加演化效果。"""
+        if not self._enabled:
+            return effects
         window = core.current_time_window()
         if window is None:
             return effects
@@ -361,3 +379,69 @@ def compile_character_predicate(
         )
     )
     return CompiledCharacterPredicate(expr, native, name, _caller_module())
+
+
+class CompiledMapPatchRule:
+    """按需编译的通用映射字段补丁/提交批处理规则句柄，配合 @core.rule(key, native_id=...) 使用。"""
+
+    def __init__(self, key: str, handle: Any) -> None:
+        """初始化目标数据键与可选原生规则句柄。"""
+        self._key = key
+        self._handle = handle
+        self._native_id: str | None = (
+            None if handle is None else handle.native_id
+        )
+
+    @property
+    def key(self) -> str:
+        """返回绑定的数据键名。"""
+        return self._key
+
+    @property
+    def native_id(self) -> str | None:
+        """返回当前生效的原生批处理规则标识；未编译或已注销时返回 None。"""
+        return self._native_id
+
+    @property
+    def active(self) -> bool:
+        """当前原生批处理规则是否仍处于激活状态。"""
+        return self._handle is not None and bool(self._handle.active)
+
+    def unregister(self) -> bool:
+        """从原生回调注册表移除此批处理规则并清空 native_id，重复调用幂等安全。"""
+        handle = self._handle
+        self._handle = None
+        self._native_id = None
+        if handle is None:
+            return False
+        return bool(handle.unregister())
+
+    def __enter__(self) -> Self:
+        """进入上下文管理器返回自身。"""
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc_val: BaseException | None,
+        _exc_tb: TracebackType | None,
+    ) -> None:
+        """退出上下文管理器时自动注销原生规则。"""
+        self.unregister()
+
+
+def compile_map_patch_rule(
+    key: str,
+    defaults: Mapping[str, Any],
+) -> CompiledMapPatchRule:
+    """注册面向映射键的通用 Rust 批处理规则（原生加速 patch/commit，不匹配回退 Python）。"""
+    if not isinstance(key, str) or not key:
+        raise ValueError("map patch rule key must be a non-empty str")
+    if not isinstance(defaults, Mapping):
+        raise TypeError("map patch rule defaults must be a Mapping")
+    handle = (
+        None
+        if _rust is None
+        else _rust.expr_register_map_patch_rule(key, defaults)
+    )
+    return CompiledMapPatchRule(key, handle)

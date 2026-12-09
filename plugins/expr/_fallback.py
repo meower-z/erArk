@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from fractions import Fraction
+import math
 import operator
 from typing import Any, Literal
 
@@ -27,6 +28,89 @@ MAX_EXPR_DEPTH = 64
 """ 表达式语法树允许的最大嵌套深度 """
 
 _MISSING = object()
+_MASK64 = (1 << 64) - 1
+_FNV1A_OFFSET = 0xCBF29CE484222325
+_FNV1A_PRIME = 0x100000001B3
+
+
+def _fnv1a_64(text: str) -> int:
+    h = _FNV1A_OFFSET
+    for b in text.encode("utf-8"):
+        h = ((h ^ b) * _FNV1A_PRIME) & _MASK64
+    return h
+
+
+def _splitmix64(x: int) -> int:
+    z = (x + 0x9E3779B97F4A7C15) & _MASK64
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & _MASK64
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & _MASK64
+    return (z ^ (z >> 31)) & _MASK64
+
+
+def deterministic_jitter_factor_py(
+    clock: int,
+    start: int,
+    end: int,
+    who: str,
+    salt: str,
+    low: int,
+    high: int,
+) -> int:
+    """与 Rust expr::deterministic_jitter_factor 逐位等价的确定性均匀整数抽样。"""
+    s = _splitmix64(clock & _MASK64)
+    s = _splitmix64(s ^ (start & _MASK64))
+    s = _splitmix64(s ^ (end & _MASK64))
+    s = _splitmix64(s ^ _fnv1a_64(who))
+    s = _splitmix64(s ^ _fnv1a_64(salt))
+    span = high - low + 1
+    if span == 1:
+        return low
+    if span < (1 << 64):
+        threshold = ((1 << 64) - span) % span
+        while s < threshold:
+            s = _splitmix64(s)
+        return low + (s % span)
+    return s - (1 << 64) if s >= (1 << 63) else s
+
+
+def _validate_map_path(raw: Any, tag: str) -> tuple[str, ...]:
+    if isinstance(raw, str) or not isinstance(raw, (tuple, list)):
+        raise TypeError(f"{tag} path must be a tuple or list of str")
+    if not raw:
+        raise ValueError(f"{tag} path must be non-empty")
+    out: list[str] = []
+    for seg in raw:
+        if not isinstance(seg, str):
+            raise TypeError(f"{tag} path segments must be str")
+        out.append(seg)
+    return tuple(out)
+
+
+def _walk_py_mapping(root: Any, path: tuple[str, ...]) -> Any:
+    cur = root
+    for seg in path:
+        if cur is None:
+            return _MISSING
+        get_fn = getattr(cur, "get", None)
+        if not callable(get_fn):
+            return _MISSING
+        nxt = get_fn(seg, _MISSING)
+        if nxt is _MISSING:
+            return _MISSING
+        cur = nxt
+    return cur
+
+
+def _map_scalar_eq(leaf: Any, expected: ScalarValue) -> bool:
+    if leaf is _MISSING or leaf is None:
+        return expected is None
+    if isinstance(leaf, (bool, int, str)):
+        return bool(leaf == expected)
+    if isinstance(leaf, Fraction) and leaf.denominator == 1:
+        return bool(leaf.numerator == expected)
+    return False
+
+
 _CMP_ALIASES: dict[str, CmpOp] = {
     "eq": "eq",
     "==": "eq",
@@ -110,9 +194,55 @@ def validate_formula_spec(spec: Any, depth: int = 1) -> tuple[Any, ...]:
         if not isinstance(spec[1], str):
             raise TypeError(f"formula {tag!r} name must be str")
         return (tag, spec[1])
-    if tag in ("neg", "abs"):
+    if tag in ("neg", "abs", "floor", "trunc"):
         _expect_arity(spec, 2, tag)
         return (tag, validate_formula_spec(spec[1], depth + 1))
+    if tag == "jitter":
+        _expect_arity(spec, 5, "jitter")
+        base = validate_formula_spec(spec[1], depth + 1)
+        low, high, salt = spec[2], spec[3], spec[4]
+        if (
+            isinstance(low, bool)
+            or isinstance(high, bool)
+            or not isinstance(low, int)
+            or not isinstance(high, int)
+        ):
+            raise TypeError("jitter low and high bounds must be int")
+        if (
+            low < -(1 << 63)
+            or low >= (1 << 63)
+            or high < -(1 << 63)
+            or high >= (1 << 63)
+        ):
+            raise OverflowError("jitter bounds must fit in signed 64-bit int")
+        if low > high:
+            raise ValueError("clamp lower bound exceeds upper bound")
+        if not isinstance(salt, str):
+            raise TypeError("jitter salt must be str")
+        return ("jitter", base, int(low), int(high), str(salt))
+    if tag == "map_attr":
+        if len(spec) == 4:
+            root_attr = spec[1]
+            if not isinstance(root_attr, str):
+                raise TypeError("map_attr root_attr must be str")
+            path = _validate_map_path(spec[2], "map_attr")
+            f = to_fraction(spec[3])
+            return ("map_attr", root_attr, path, f.numerator, f.denominator)
+        _expect_arity(spec, 5, "map_attr")
+        root_attr = spec[1]
+        if not isinstance(root_attr, str):
+            raise TypeError("map_attr root_attr must be str")
+        path = _validate_map_path(spec[2], "map_attr")
+        num, den = spec[3], spec[4]
+        if (
+            isinstance(num, bool)
+            or isinstance(den, bool)
+            or not isinstance(num, int)
+            or not isinstance(den, int)
+        ):
+            raise TypeError("rational numerator and denominator must be int")
+        f = Fraction(num, den)
+        return ("map_attr", root_attr, path, f.numerator, f.denominator)
     if tag in ("sub", "div"):
         _expect_arity(spec, 3, tag)
         return (
@@ -189,6 +319,34 @@ def validate_bool_spec(spec: Any, depth: int = 1) -> tuple[Any, ...]:
         if not isinstance(spec[1], str):
             raise TypeError("bool 'attr_in' attr must be str")
         return ("attr_in", spec[1], tuple(check_scalar(v) for v in spec[2]))
+    if tag == "map_eq":
+        _expect_arity(spec, 4, "map_eq")
+        if not isinstance(spec[1], str):
+            raise TypeError("bool 'map_eq' root_attr must be str")
+        path = _validate_map_path(spec[2], "map_eq")
+        return ("map_eq", spec[1], path, check_scalar(spec[3]))
+    if tag == "map_in":
+        _expect_arity(spec, 4, "map_in")
+        if not isinstance(spec[1], str):
+            raise TypeError("bool 'map_in' root_attr must be str")
+        path = _validate_map_path(spec[2], "map_in")
+        return (
+            "map_in",
+            spec[1],
+            path,
+            tuple(check_scalar(v) for v in spec[3]),
+        )
+    if tag == "map_present":
+        _expect_arity(spec, 3, "map_present")
+        if not isinstance(spec[1], str):
+            raise TypeError("bool 'map_present' root_attr must be str")
+        path = _validate_map_path(spec[2], "map_present")
+        return ("map_present", spec[1], path)
+    if tag == "map_has_attr_key":
+        _expect_arity(spec, 3, "map_has_attr_key")
+        if not isinstance(spec[1], str) or not isinstance(spec[2], str):
+            raise TypeError("bool 'map_has_attr_key' args must be str")
+        return ("map_has_attr_key", spec[1], spec[2])
     if tag == "callback":
         _expect_arity(spec, 2, "callback")
         if not isinstance(spec[1], str):
@@ -200,7 +358,16 @@ def validate_bool_spec(spec: Any, depth: int = 1) -> tuple[Any, ...]:
 class PyEvaluator:
     """纯 Python 回退求值上下文，负责单次查询缓存与短路递归求值。"""
 
-    __slots__ = ("_ac", "_bc", "_be", "_default_none", "_fc", "_fe", "_snap")
+    __slots__ = (
+        "_ac",
+        "_bc",
+        "_be",
+        "_default_none",
+        "_fc",
+        "_fe",
+        "_jitter_ctx",
+        "_snap",
+    )
 
     def __init__(
         self,
@@ -212,6 +379,7 @@ class PyEvaluator:
         fc: dict[str, int | Fraction] | None,
         *,
         default_none: bool = False,
+        jitter_ctx: Callable[[], tuple[int, int, int, str]] | None = None,
     ) -> None:
         """初始化求值快照、回调与可选外部缓存。"""
         self._snap = snap
@@ -221,6 +389,7 @@ class PyEvaluator:
         self._bc: dict[str, bool] = {} if bc is None else bc
         self._fc: dict[str, int | Fraction] = {} if fc is None else fc
         self._default_none = default_none
+        self._jitter_ctx = jitter_ctx
 
     def _attr(self, name: str) -> Any:
         val = self._ac.get(name, _MISSING)
@@ -274,6 +443,30 @@ class PyEvaluator:
             return -self.formula(spec[1])
         if tag == "abs":
             return abs(self.formula(spec[1]))
+        if tag == "floor":
+            return Fraction(math.floor(self.formula(spec[1])), 1)
+        if tag == "trunc":
+            return Fraction(math.trunc(self.formula(spec[1])), 1)
+        if tag == "jitter":
+            base_val = self.formula(spec[1])
+            low, high, salt = spec[2], spec[3], spec[4]
+            if low > high:
+                raise ValueError("clamp lower bound exceeds upper bound")
+            clock, start, end, who = (
+                (0, 0, 0, "")
+                if self._jitter_ctx is None
+                else self._jitter_ctx()
+            )
+            k = deterministic_jitter_factor_py(
+                clock, start, end, who, salt, low, high
+            )
+            return base_val * Fraction(k, 100)
+        if tag == "map_attr":
+            root = self._attr(spec[1])
+            leaf = _walk_py_mapping(root, spec[2])
+            if leaf is _MISSING or leaf is None:
+                return Fraction(spec[3], spec[4])
+            return to_fraction(leaf)
         if tag == "add":
             return sum((self.formula(x) for x in spec[1]), Fraction(0, 1))
         if tag == "sub":
@@ -328,6 +521,27 @@ class PyEvaluator:
             if container is None and self._default_none:
                 return False
             return bool(spec[2] in container)
+        if tag == "map_eq":
+            leaf = _walk_py_mapping(self._attr(spec[1]), spec[2])
+            return _map_scalar_eq(leaf, spec[3])
+        if tag == "map_in":
+            leaf = _walk_py_mapping(self._attr(spec[1]), spec[2])
+            return any(_map_scalar_eq(leaf, v) for v in spec[3])
+        if tag == "map_present":
+            leaf = _walk_py_mapping(self._attr(spec[1]), spec[2])
+            return False if leaf is _MISSING else bool(leaf)
+        if tag == "map_has_attr_key":
+            key_val = self._attr(spec[2])
+            if not isinstance(key_val, str):
+                return False
+            root = self._attr(spec[1])
+            if root is None:
+                return False
+            get_fn = getattr(root, "get", None)
+            if not callable(get_fn):
+                return False
+            leaf = get_fn(key_val, _MISSING)
+            return leaf is not _MISSING and leaf is not None
         return self._bool_cb(spec[1])
 
 

@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
 from typing import Any
 
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from plugins.expr._change_rule import (
     ChangeRule,
     RuleScope,
@@ -114,7 +114,18 @@ class StateExprEvaluator:
             None,
             None,
             default_none=True,
+            jitter_ctx=self._jitter_context,
         )
+
+    def _jitter_context(self) -> tuple[int, int, int, str]:
+        if not self._clock_loaded:
+            self._clock = int(self._game.clock)
+            self._clock_loaded = True
+        if self._time_window is not None:
+            start, end = self._time_window[0], self._time_window[1]
+        else:
+            start, end = 0, 0
+        return (self._clock, start, end, "" if self._who is None else self._who)
 
     def lookup_char_data(self, key: str) -> Any:
         """从目标角色 data 映射读取键，缺失时返回内部哨兵 _MISSING。"""
@@ -264,6 +275,99 @@ def eval_single_rule_py(
     return core.Change(target_who, rule.key, rule.op, coerced, rule.reason)
 
 
+def _eval_field_rule_py(
+    rule: ChangeRule,
+    target_who: str | None,
+    evaluator: StateExprEvaluator,
+    pending_patches: list[
+        tuple[str | None, str, Any, dict[str, int | Fraction], int]
+    ],
+    emitted: list[core.Effect | None],
+) -> None:
+    """求值带 field 的映射字段规则，并将同 (who, key) 更新合并进单条 patch Change。"""
+    assert rule.field is not None
+    if rule.condition is not None and not evaluator.eval_bool(
+        rule.condition.spec
+    ):
+        return
+
+    field_name = rule.field
+    current_num: Fraction | None = None
+    if rule.mode == "add" or rule.skip_unchanged:
+        found_pending = False
+        for p_who, p_key, _reason, p_updates, _idx in pending_patches:
+            if p_who == target_who and p_key == rule.key:
+                if field_name in p_updates:
+                    current_num = to_fraction(p_updates[field_name])
+                    found_pending = True
+                break
+        if not found_pending:
+            hit = (
+                evaluator.lookup_char_data(rule.key)
+                if rule.scope == "character"
+                else evaluator.lookup_global_data(rule.key)
+            )
+            if hit is not _MISSING and hit is not None:
+                get_fn = getattr(hit, "get", None)
+                if callable(get_fn):
+                    leaf = get_fn(field_name, _MISSING)
+                    if leaf is not _MISSING and leaf is not None:
+                        current_num = to_fraction(leaf)
+
+    computed = evaluator.eval_formula(rule.formula.spec)
+    base_num = Fraction(0, 1) if current_num is None else current_num
+    raw = base_num + computed if rule.mode == "add" else computed
+    if rule.min_value is not None:
+        lo = to_fraction(rule.min_value)
+        if raw < lo:
+            raw = lo
+    if rule.max_value is not None:
+        hi = to_fraction(rule.max_value)
+        if raw > hi:
+            raw = hi
+    coerced = coerce_rational_py(raw, rule.round_mode)
+    if rule.mode == "add":
+        if rule.skip_unchanged and to_fraction(coerced) == base_num:
+            return
+    else:
+        if rule.skip_zero and coerced == 0:
+            return
+        if (
+            rule.skip_unchanged
+            and current_num is not None
+            and to_fraction(coerced) == current_num
+        ):
+            return
+
+    for p_who, p_key, _reason, p_updates, _idx in pending_patches:
+        if p_who == target_who and p_key == rule.key:
+            p_updates[field_name] = coerced
+            return
+    emitted_idx = len(emitted)
+    emitted.append(None)
+    pending_patches.append(
+        (target_who, rule.key, rule.reason, {field_name: coerced}, emitted_idx)
+    )
+
+
+def _flush_pending_patches_py(
+    pending_patches: list[
+        tuple[str | None, str, Any, dict[str, int | Fraction], int]
+    ],
+    emitted: list[core.Effect | None],
+) -> None:
+    """将待合并字段更新冻结为单条 op='patch' 的 Change 效果并填回原序槽位。"""
+    for p_who, p_key, reason, updates, idx in pending_patches:
+        emitted[idx] = core.Change(
+            p_who,
+            p_key,
+            "patch",
+            kernel_state.frozen_data(updates),
+            reason,
+        )
+    pending_patches.clear()
+
+
 def eval_action_end_py(
     game: core.GameState,
     act: core.Action,
@@ -284,19 +388,36 @@ def eval_action_end_py(
     overrides: dict[tuple[str | None, str], int | Fraction] | None = (
         {} if has_dup_targets else None
     )
-    emitted: list[core.Effect] = []
+    emitted: list[core.Effect | None] = []
+    pending_patches: list[
+        tuple[str | None, str, Any, dict[str, int | Fraction], int]
+    ] = []
     for rule in rules:
         if rule.action_ids is not None and act.action_id not in rule.action_ids:
             continue
         if rule.scope == "character":
             if ch is None:
                 continue
-            eff = eval_single_rule_py(rule, act.who, char_eval, overrides)
+            if rule.field is not None:
+                _eval_field_rule_py(
+                    rule, act.who, char_eval, pending_patches, emitted
+                )
+            else:
+                eff = eval_single_rule_py(rule, act.who, char_eval, overrides)
+                if eff is not None:
+                    emitted.append(eff)
         else:
-            eff = eval_single_rule_py(rule, None, global_eval, overrides)
-        if eff is not None:
-            emitted.append(eff)
-    return tuple(emitted)
+            if rule.field is not None:
+                _eval_field_rule_py(
+                    rule, None, global_eval, pending_patches, emitted
+                )
+            else:
+                eff = eval_single_rule_py(rule, None, global_eval, overrides)
+                if eff is not None:
+                    emitted.append(eff)
+    if pending_patches:
+        _flush_pending_patches_py(pending_patches, emitted)
+    return tuple(e for e in emitted if e is not None)
 
 
 def eval_time_elapse_py(
@@ -314,7 +435,7 @@ def eval_time_elapse_py(
         return ()
     window = (start, end, delta)
     global_data = game.data
-    emitted: list[core.Effect] = []
+    emitted: list[core.Effect | None] = []
     if char_rules:
         any_filter = any(r.action_ids is not None for r in char_rules)
         for who in sorted(game.characters):
@@ -341,14 +462,22 @@ def eval_time_elapse_py(
             overrides: dict[tuple[str | None, str], int | Fraction] | None = (
                 {} if has_dup_char else None
             )
+            pending_patches: list[
+                tuple[str | None, str, Any, dict[str, int | Fraction], int]
+            ] = []
             for rule in char_rules:
                 if rule.action_ids is not None and (
                     act_id is None or act_id not in rule.action_ids
                 ):
                     continue
-                eff = eval_single_rule_py(rule, who, ev, overrides)
-                if eff is not None:
-                    emitted.append(eff)
+                if rule.field is not None:
+                    _eval_field_rule_py(rule, who, ev, pending_patches, emitted)
+                else:
+                    eff = eval_single_rule_py(rule, who, ev, overrides)
+                    if eff is not None:
+                        emitted.append(eff)
+            if pending_patches:
+                _flush_pending_patches_py(pending_patches, emitted)
     if global_rules:
         ev = StateExprEvaluator(
             game,
@@ -359,8 +488,14 @@ def eval_time_elapse_py(
             time_window=window,
         )
         overrides = {} if has_dup_global else None
+        pending_patches = []
         for rule in global_rules:
-            eff = eval_single_rule_py(rule, None, ev, overrides)
-            if eff is not None:
-                emitted.append(eff)
-    return tuple(emitted)
+            if rule.field is not None:
+                _eval_field_rule_py(rule, None, ev, pending_patches, emitted)
+            else:
+                eff = eval_single_rule_py(rule, None, ev, overrides)
+                if eff is not None:
+                    emitted.append(eff)
+        if pending_patches:
+            _flush_pending_patches_py(pending_patches, emitted)
+    return tuple(e for e in emitted if e is not None)

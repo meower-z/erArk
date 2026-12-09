@@ -232,17 +232,19 @@ def _collect_bool_deps(spec: tuple[Any, ...], out: list[str]) -> None:
     elif tag == "cmp":
         _collect_formula_deps(spec[2], out)
         _collect_formula_deps(spec[3], out)
+    elif tag in ("map_eq", "map_in", "map_present", "map_has_attr_key"):
+        return
     else:
         out.append(parse_symbol_ref(spec[1])[1])
 
 
 def _collect_formula_deps(spec: tuple[Any, ...], out: list[str]) -> None:
     tag = spec[0]
-    if tag == "const":
+    if tag in ("const", "map_attr"):
         return
     if tag in ("attr", "callback"):
         out.append(parse_symbol_ref(spec[1])[1])
-    elif tag in ("neg", "abs"):
+    elif tag in ("neg", "abs", "floor", "trunc", "jitter"):
         _collect_formula_deps(spec[1], out)
     elif tag in ("add", "mul", "min", "max"):
         for item in spec[1]:

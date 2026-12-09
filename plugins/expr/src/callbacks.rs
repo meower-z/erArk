@@ -159,6 +159,7 @@ pub struct CompiledChangeRule<R = ()> {
     pub skip_zero: bool,
     pub op: Option<String>,
     pub reason: R,
+    pub field: Option<String>,
 }
 
 impl<R> CompiledChangeRule<R> {
@@ -190,6 +191,18 @@ impl<R> CompiledChangeRule<R> {
         if let Some(op) = &self.op {
             if op.is_empty() {
                 return Err("ChangeRule op must be a non-empty string or None".to_string());
+            }
+        }
+        if let Some(field) = &self.field {
+            if field.is_empty() {
+                return Err("ChangeRule field must be a non-empty string or None".to_string());
+            }
+            if let Some(op) = &self.op {
+                if op != "patch" {
+                    return Err(format!(
+                        "ChangeRule with field requires op='patch' or op=None, got {op:?}"
+                    ));
+                }
             }
         }
         Ok(())
@@ -256,7 +269,13 @@ impl<R> CompiledChangeRule<R> {
                 if self.skip_zero && coerced.is_zero() {
                     return Ok(None);
                 }
-                if self.op.is_none()
+                if self.field.is_some() {
+                    if self.skip_unchanged
+                        && current_num.is_some_and(|cur| coerced.as_rational() == *cur)
+                    {
+                        return Ok(None);
+                    }
+                } else if self.op.is_none()
                     && self.skip_unchanged
                     && old_coerced.is_some_and(|old| old == &coerced)
                 {
@@ -304,7 +323,13 @@ impl<R> CompiledChangeRule<R> {
                 if self.skip_zero && coerced.is_zero() {
                     return Ok(None);
                 }
-                if self.op.is_none()
+                if self.field.is_some() {
+                    if self.skip_unchanged
+                        && current_num.is_some_and(|cur| coerced.as_rational() == *cur)
+                    {
+                        return Ok(None);
+                    }
+                } else if self.op.is_none()
                     && self.skip_unchanged
                     && old_coerced.is_some_and(|old| old == &coerced)
                 {
@@ -435,6 +460,7 @@ mod tests {
             skip_zero: false,
             op: None,
             reason: (),
+            field: None,
         };
         assert!(rule.validate().is_ok());
         assert!(rule.matches_action_id(Some("act.work")));
@@ -480,6 +506,7 @@ mod tests {
             skip_zero: false,
             op: None,
             reason: (),
+            field: None,
         };
         let old_int = CoercedNumber::Int(BigInt::from(1));
         let old_exact = CoercedNumber::Exact(Rational::from_i64(1));
@@ -542,6 +569,7 @@ mod tests {
             skip_zero: false,
             op: None,
             reason: (),
+            field: None,
         };
         assert!(bad_cb.validate().is_err());
 
@@ -559,6 +587,7 @@ mod tests {
             skip_zero: false,
             op: None,
             reason: (),
+            field: None,
         };
         assert!(bad_bounds.validate().is_err());
     }
