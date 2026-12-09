@@ -22,8 +22,8 @@ PickNextAction 上的输入钩子由外到内是：save_load 的自动存档、p
 StartAction 上 gameplay_resolution 的输入钩子里，开始门（start_gate）在开始前的复查（starts.recheck）之外，
 复查看到的是过了门的行动。最里层的是 actions 的时停（actions.time_stop），门与复查换上的行动都经过它。
 tk_ui 的 orders 排在 player_hook 与 working 之间，在 StartAction 与 kernel.Reset 上挂输入钩子。
-ApplyEffects 上由外到内是 cloth_see、working。cloth_see.look 把看见的内衣写进这一步的缓冲区，
-working.flush 最后把暂存写入、角色进出与打断统一换成效果并丢弃待离开角色与正在开始行动角色的打断。
+ApplyEffects 上由 working.flush 把暂存写入、角色进出与打断统一换成效果并丢弃待离开角色与正在开始行动角色的打断。
+cloth_see 经 @core.on_commit 监听 H 标记、交互对象、服装、透视、素质与玩家指令记录，仅在相关键变更且处于 H 中时同步内衣可见性。
 save_load 的 settings 在 kernel.Reset 上的输出钩子在每次换 GameState 后再装一次全局设置。
 save_load 的 reset 排在最外，其输入钩子最先按原因运行读档、新周目、新游戏步骤。
 """

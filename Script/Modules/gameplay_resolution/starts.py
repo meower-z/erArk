@@ -43,6 +43,43 @@ _checks: dict[str, Check] = {}
 """ action_id 到它开始前的复查 """
 
 
+def _register_action(
+    kind: str,
+    extra: Extra | None = None,
+    *,
+    after_end: EndHook | None = None,
+) -> core.Start:
+    """
+    统一登记一种行动的开始与结束钩子：内核开始 gameplay_resolution.<kind> 时调用 behave，
+    用完时间时调用 actions.wrap_up；若指定 after_end，则在 wrap_up 后追加调用。
+    Keyword arguments:
+    kind -- 行动的种类
+    extra -- 本种类自己的开始代码，为 None 时直接登记 behave
+    after_end -- 通用收尾后运行的附加收尾钩子，为 None 时直接登记 actions.wrap_up
+    Return arguments:
+    Start -- 已登记的行动句柄
+    """
+    if extra is None:
+        handle = core.action(intent.KIND_PREFIX + kind)(behave)
+    else:
+
+        def start(act: core.Action) -> core.Effects:
+            return behave(act, extra)
+
+        handle = core.action(intent.KIND_PREFIX + kind)(start)
+    if after_end is None:
+        core.action_end(handle)(actions.wrap_up)
+    else:
+
+        def end(act: core.Action) -> core.Effects:
+            actions.wrap_up(act)
+            after_end(int(act.who), act)
+            return ()
+
+        core.action_end(handle)(end)
+    return handle
+
+
 def starter(
     kind: str, *, after_end: EndHook | None = None
 ) -> Callable[[Extra], Extra]:
@@ -58,20 +95,7 @@ def starter(
     """
 
     def register(fn: Extra) -> Extra:
-        def start(act: core.Action) -> core.Effects:
-            return behave(act, fn)
-
-        handle = core.action(intent.KIND_PREFIX + kind)(start)
-        if after_end is None:
-            core.action_end(handle)(actions.wrap_up)
-        else:
-
-            def end(act: core.Action) -> core.Effects:
-                actions.wrap_up(act)
-                after_end(int(act.who), act)
-                return ()
-
-            core.action_end(handle)(end)
+        _register_action(kind, fn, after_end=after_end)
         return fn
 
     return register
@@ -189,8 +213,10 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
     activity.set_state(who, chosen.get("state", chosen["behavior_id"]))
     if "target" in chosen:
         activity.set_target(who, chosen["target"])
-    for path, value in chosen.get("fields", {}).items():
-        write_field(who, path, value)
+    fields = chosen.get("fields")
+    if fields:
+        for path, value in fields.items():
+            write_field(who, path, value)
     move = chosen.get("move")
     if move is not None:
         from Script.StateMachine import default as state_machine_default
@@ -204,15 +230,16 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
         action_info.set(who, "last_move_time", start_time)
     say = chosen.get("say")
     if say is not None:
-        args = chosen.get("args", {})
-        style = args.get("say_style")
+        args = chosen.get("args")
+        style = args.get("say_style") if args else None
         narrative_hooks.emit_notice_text(
             say, style=style if isinstance(style, str) else None
         )
     if who == 0:
+        args = chosen.get("args")
         ui_hooks.switch_panel(
             constant.Panel.SEE_MAP
-            if chosen.get("args", {}).get(OPEN_MAP)
+            if args and args.get(OPEN_MAP)
             else constant.Panel.IN_SCENE
         )
 
@@ -220,7 +247,7 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
 def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
     """
     一个行动的开始：重放选择时的写入并排上打断，begin，本种类的开始代码，结算。
-    结算步骤在 behavior_effects.carrying 上下文中运行，使结算可读取行动携带的效果列表。
+    携带 behavior_effects 时在 behavior_effects.carrying 上下文中结算，使结算可读取行动携带的效果列表。
     Keyword arguments:
     act -- 开始的行动，action_data 是 Intent
     extra -- 本种类自己的开始代码，没有时为 None
@@ -243,7 +270,11 @@ def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
     return ()
 
 
-@starter("Behavior")
+for _routine_kind in dict.fromkeys(intent.ROUTINE_BEHAVIOR_KINDS.values()):
+    _register_action(_routine_kind)
+
+
+@starter(intent.GENERIC_KIND)
 def general(who: int, chosen: intent.Intent) -> None:
     """
     通用种类 Behavior：没有自己的开始代码，begin 与结算就是全部

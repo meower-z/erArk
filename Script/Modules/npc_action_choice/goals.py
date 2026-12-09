@@ -164,7 +164,12 @@ def set_move(
             ),
         },
     }
-    _store(cid, "Behavior", goal_intent, interrupt)
+    _store(
+        cid,
+        intent.default_kind(constant.Behavior.MOVE),
+        goal_intent,
+        interrupt,
+    )
 
 
 def set_wait(
@@ -190,7 +195,12 @@ def set_wait(
     }
     if target is not None:
         goal_intent["target"] = int(target)
-    _store(cid, "Behavior", goal_intent, interrupt)
+    _store(
+        cid,
+        intent.default_kind(constant.Behavior.WAIT),
+        goal_intent,
+        interrupt,
+    )
 
 
 def action_for(

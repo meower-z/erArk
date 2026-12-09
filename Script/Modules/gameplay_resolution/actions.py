@@ -153,7 +153,7 @@ def state_from_cache(
     由在编名单与角色的当前行为在 clock 这一分钟投影出新的 GameState（新游戏、新周目、没有内核状态的旧存档）
     名单上每个角色（玩家与 roster.active_sorted(base) 里的干员）的行动取 activity.behavior 的开始时间与分钟数，
     开始时间没设过时从 clock 开始，已有角色数据沿用 base.characters 中的条目。
-    干员的行动是 Behavior，到时由 wrap_up 收尾；玩家的是同样起止的 kernel.Idle，到时不收尾，直接选下一个行动。
+    干员的行动按 intent.action_id_for(behavior_id) 定下种类，到时由 wrap_up 收尾；玩家的是同样起止的 kernel.Idle，到时不收尾，直接选下一个行动。
     全局数据的 ticked 是 clock，settled_day 是 clock 所在的游戏日
     Keyword arguments:
     clock -- 投影的时钟（分钟），None 时为内核此刻的时钟
@@ -176,7 +176,7 @@ def state_from_cache(
             start = minutes(behavior.start_time)
         act = core.Action(
             who,
-            behave.name,
+            intent.action_id_for(behavior.behavior_id),
             cast(core.JSON, dict(_intent_of(behavior))),
             start,
             int(behavior.duration),

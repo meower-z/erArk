@@ -259,6 +259,31 @@ def set(cid: int, field: str, value: Any) -> None:
     working.put(who, KEY, MappingProxyType(updated))
 
 
+def with_field(
+    game: core.GameState, cid: int, field: str, value: Any
+) -> core.GameState:
+    """
+    在给定不可变 GameState 上返回更新服装单个属性后的新状态，字段非法或未变化时原样返回
+    Keyword arguments:
+    game -- 不可变 GameState 快照
+    cid -- 角色id
+    field -- 属性名，仅处理 FIELDS 内的属性
+    value -- 新值
+    Return arguments:
+    GameState -- 更新后的 GameState（未变化时为原对象）
+    """
+    if field not in _FIELD_SET:
+        return game
+    who = str(cid)
+    stored = cast(Mapping[str, core.JSON], working.get(who, KEY, game))
+    encoded = _encoded_frozen(value)
+    if field in stored and _same(stored[field], encoded):
+        return game
+    return core.with_value(
+        game, who, KEY, kernel_state.map_set(stored, field, encoded)
+    )
+
+
 def set_fields(cid: int, **fields: Any) -> None:
     """
     一次更新服装的多个属性并写进当前缓冲区，所有给出的属性均未变化时不写
