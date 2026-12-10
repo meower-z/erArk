@@ -1,0 +1,289 @@
+"""
+内核事务日志、嵌套标记栈与列变更订阅流
+======================================
+提供零领域知识的只追加撤销日志（紧凑 int64 标量/有理数撤销通道 + 对象撤销通道）、
+严格 LIFO 校验的嵌套标记栈与确定性去重变更事件流，支撑步事务与投机执行零拷贝回滚。
+"""
+
+from array import array
+from typing import Protocol
+
+
+class MissingType:
+    """对象撤销日志中区分键缺失与显式 None 的哨兵类型"""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "<MISSING>"
+
+
+MISSING = MissingType()
+""" 对象撤销日志与槽位存储中表示条目缺失的唯一哨兵值 """
+
+SCOPE_GLOBAL = 0
+""" 变更流作用域码：全局表与列 """
+SCOPE_CHARACTER = 1
+""" 变更流作用域码：角色表与列 """
+SCOPE_ROSTER = 2
+""" 变更流作用域码：角色增删名册变化 """
+SCOPE_ACTION = 3
+""" 变更流作用域码：角色当前行动变化 """
+SCOPE_CLOCK = 4
+""" 变更流作用域码：全局时钟或子步变化 """
+
+LANE_CHAR_CELL = 1
+""" 标量撤销通道标签：角色数值列 (num, den) """
+LANE_GLOBAL_CELL = 2
+""" 标量撤销通道标签：全局数值列 (num, den) """
+LANE_CHAR_COL_PRESENT = 3
+""" 标量撤销通道标签：角色列存在标记 """
+LANE_GLOBAL_COL_PRESENT = 4
+""" 标量撤销通道标签：全局列存在标记 """
+LANE_CHAR_STRUCT_PRESENT = 5
+""" 标量撤销通道标签：角色结构体表存在标记 """
+LANE_GLOBAL_STRUCT_PRESENT = 6
+""" 标量撤销通道标签：全局结构体表存在标记 """
+LANE_CLOCK = 7
+""" 标量撤销通道标签：全局时钟 int64 """
+LANE_SUB = 8
+""" 标量撤销通道标签：子步计数 int64 """
+
+OBJ_CHAR_SPILL = 1
+""" 对象撤销标签：角色溢出/向量列值 """
+OBJ_GLOBAL_SPILL = 2
+""" 对象撤销标签：全局溢出/向量列值 """
+OBJ_CHAR_FAMILY = 3
+""" 对象撤销标签：角色族表槽位 """
+OBJ_GLOBAL_FAMILY = 4
+""" 对象撤销标签：全局族表槽位 """
+OBJ_CHAR_BAG = 5
+""" 对象撤销标签：角色兜底表槽位 """
+OBJ_GLOBAL_BAG = 6
+""" 对象撤销标签：全局兜底表槽位 """
+OBJ_CHAR_EXTRA = 7
+""" 对象撤销标签：角色未声明扩展键 """
+OBJ_GLOBAL_EXTRA = 8
+""" 对象撤销标签：全局未声明扩展键 """
+OBJ_CHAR_STRUCT_EXTRA = 9
+""" 对象撤销标签：角色结构体未声明字段 """
+OBJ_GLOBAL_STRUCT_EXTRA = 10
+""" 对象撤销标签：全局结构体未声明字段 """
+OBJ_CHAR_STRUCT_RAW = 11
+""" 对象撤销标签：角色结构体非映射原始值 """
+OBJ_GLOBAL_STRUCT_RAW = 12
+""" 对象撤销标签：全局结构体非映射原始值 """
+OBJ_ACTION = 13
+""" 对象撤销标签：角色行动对象 """
+OBJ_ADD_CHAR = 14
+""" 对象撤销标签：新增角色 """
+OBJ_REMOVE_CHAR = 15
+""" 对象撤销标签：移除角色 """
+OBJ_OUTBOX = 16
+""" 对象撤销标签：通知发件箱 """
+OBJ_CLOCK_BIG = 17
+""" 对象撤销标签：超出 int64 范围的时钟 """
+OBJ_SUB_BIG = 18
+""" 对象撤销标签：超出 int64 范围的子步 """
+
+_SCALAR_RECORD_WIDTH = 4
+_FEED_RECORD_WIDTH = 3
+
+
+class UndoApplier(Protocol):
+    """回滚时接收标量与对象撤销记录的应用器协议"""
+
+    def apply_scalar_undo(
+        self, lane_tag: int, flat_index: int, old_num: int, old_den: int
+    ) -> None:
+        """恢复一条 int64 标量/有理数撤销记录"""
+        ...
+
+    def apply_object_undo(
+        self, op_tag: int, index: int, aux: object, old_value: object
+    ) -> None:
+        """恢复一条对象撤销记录"""
+        ...
+
+
+class Journal:
+    """单追加撤销日志、嵌套标记栈与列变更订阅流"""
+
+    __slots__ = (
+        "_scalar",
+        "_obj",
+        "_obj_scalar_pos",
+        "_feed",
+        "_marks",
+        "_next_mark_id",
+        "_replaying",
+    )
+
+    def __init__(self) -> None:
+        """初始化空日志、空标记栈与空变更流"""
+        self._scalar: array[int] = array("q")
+        self._obj: list[tuple[int, int, object, object]] = []
+        self._obj_scalar_pos: array[int] = array("Q")
+        self._feed: array[int] = array("q")
+        self._marks: list[tuple[int, int, int, int]] = []
+        self._next_mark_id: int = 1
+        self._replaying: bool = False
+
+    @property
+    def is_replaying(self) -> bool:
+        """当前是否正处于回滚重放过程中"""
+        return self._replaying
+
+    @property
+    def mark_depth(self) -> int:
+        """当前尚未提交或回滚的嵌套标记深度"""
+        return len(self._marks)
+
+    @property
+    def has_active_marks(self) -> bool:
+        """是否存在活跃的事务或投机标记"""
+        return bool(self._marks)
+
+    @property
+    def scalar_record_count(self) -> int:
+        """标量撤销通道当前记录条数"""
+        return len(self._scalar) // _SCALAR_RECORD_WIDTH
+
+    @property
+    def object_record_count(self) -> int:
+        """对象撤销通道当前记录条数"""
+        return len(self._obj)
+
+    @property
+    def pending_feed_count(self) -> int:
+        """变更流当前待排空的原始事件条数"""
+        return len(self._feed) // _FEED_RECORD_WIDTH
+
+    def record_scalar(
+        self, lane_tag: int, flat_index: int, old_num: int, old_den: int
+    ) -> None:
+        """向 int64 标量通道追加一条紧凑 4-int64 撤销记录（无 Python 元组分配）"""
+        if self._replaying:
+            return
+        buf = self._scalar
+        buf.append(lane_tag)
+        buf.append(flat_index)
+        buf.append(old_num)
+        buf.append(old_den)
+
+    def record_object(
+        self, op_tag: int, index: int, aux: object, old_value: object
+    ) -> None:
+        """向对象撤销通道追加一条记录，并登记当时的标量通道水位以保证严格逆序回滚"""
+        if self._replaying:
+            return
+        self._obj.append((op_tag, index, aux, old_value))
+        self._obj_scalar_pos.append(len(self._scalar))
+
+    def record_change(self, scope_code: int, row_id: int, slot_id: int) -> None:
+        """向变更流追加一条 (scope_code, row_id, slot_id) 触达事件"""
+        if self._replaying:
+            return
+        feed = self._feed
+        feed.append(scope_code)
+        feed.append(row_id)
+        feed.append(slot_id)
+
+    def mark(self) -> int:
+        """压入一个新的事务/阶段/投机标记并返回单调递增的 mark_id"""
+        mark_id = self._next_mark_id
+        self._next_mark_id = mark_id + 1
+        self._marks.append(
+            (mark_id, len(self._scalar), len(self._obj), len(self._feed))
+        )
+        return mark_id
+
+    def commit_mark(self, mark_id: int) -> None:
+        """按严格 LIFO 校验并提交栈顶标记，保留外层标记仍需使用的日志与变更流"""
+        if not self._marks:
+            raise ValueError(f"cannot commit mark {mark_id}: mark stack empty")
+        top_id = self._marks[-1][0]
+        if top_id != mark_id:
+            raise ValueError(
+                f"LIFO violation: expected mark {top_id}, got {mark_id}"
+            )
+        self._marks.pop()
+
+    def rollback_to(self, mark_id: int, applier: UndoApplier) -> None:
+        """按严格 LIFO 校验并精确逆序回滚至栈顶标记，同时截断日志与变更流"""
+        if not self._marks:
+            raise ValueError(
+                f"cannot rollback mark {mark_id}: mark stack empty"
+            )
+        top_id, target_scalar, target_obj, target_feed = self._marks[-1]
+        if top_id != mark_id:
+            raise ValueError(
+                f"LIFO violation: expected mark {top_id}, got {mark_id}"
+            )
+        self._marks.pop()
+        scalar = self._scalar
+        obj = self._obj
+        obj_pos = self._obj_scalar_pos
+        scalar_cursor = len(scalar)
+        apply_scalar = applier.apply_scalar_undo
+        apply_object = applier.apply_object_undo
+        prev_replaying = self._replaying
+        self._replaying = True
+        try:
+            while len(obj) > target_obj:
+                stop_scalar = obj_pos.pop()
+                if stop_scalar < target_scalar:
+                    stop_scalar = target_scalar
+                while scalar_cursor > stop_scalar:
+                    scalar_cursor -= _SCALAR_RECORD_WIDTH
+                    apply_scalar(
+                        scalar[scalar_cursor],
+                        scalar[scalar_cursor + 1],
+                        scalar[scalar_cursor + 2],
+                        scalar[scalar_cursor + 3],
+                    )
+                op_tag, index, aux, old_value = obj.pop()
+                apply_object(op_tag, index, aux, old_value)
+            while scalar_cursor > target_scalar:
+                scalar_cursor -= _SCALAR_RECORD_WIDTH
+                apply_scalar(
+                    scalar[scalar_cursor],
+                    scalar[scalar_cursor + 1],
+                    scalar[scalar_cursor + 2],
+                    scalar[scalar_cursor + 3],
+                )
+        finally:
+            del scalar[target_scalar:]
+            del obj[target_obj:]
+            del obj_pos[target_obj:]
+            del self._feed[min(target_feed, len(self._feed)) :]
+            self._replaying = prev_replaying
+
+    def peek_feed(self) -> tuple[tuple[int, int, int], ...]:
+        """以首次出现顺序返回当前变更流的去重事件元组（不清空变更流）"""
+        feed = self._feed
+        total = len(feed)
+        if total == 0:
+            return ()
+        seen: set[tuple[int, int, int]] = set()
+        ordered: list[tuple[int, int, int]] = []
+        for idx in range(0, total, _FEED_RECORD_WIDTH):
+            item = (feed[idx], feed[idx + 1], feed[idx + 2])
+            if item not in seen:
+                seen.add(item)
+                ordered.append(item)
+        return tuple(ordered)
+
+    def drain_feed(self) -> tuple[tuple[int, int, int], ...]:
+        """返回自上次排空以来的去重 (scope_code, row_id, slot_id) 事件并清空变更流"""
+        events = self.peek_feed()
+        del self._feed[:]
+        return events
+
+    def clear(self) -> None:
+        """步外清空撤销日志、标记栈与变更流（永不持久化保存）"""
+        del self._scalar[:]
+        self._obj.clear()
+        del self._obj_scalar_pos[:]
+        del self._feed[:]
+        self._marks.clear()
