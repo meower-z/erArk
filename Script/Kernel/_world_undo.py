@@ -35,7 +35,39 @@ from Script.Kernel.state import Action
 from Script.Kernel.world_views import ReadOnlyWorldView
 
 if TYPE_CHECKING:
+    from Script.Kernel._world_base import _WorldBase
     from Script.Kernel.world import World
+
+_DIRTY_HISTORY_LIMIT = 64
+_EMPTY_INT_FSET: frozenset[int] = frozenset()
+_EMPTY_STR_FSET: frozenset[str] = frozenset()
+
+
+def archive_dirty_and_bump_epoch(world: _WorldBase) -> int:
+    """归档本代际脏行、行动与名册变更集并递增世界代际号"""
+    cur = world._epoch
+    if world._global_store.dirty_rows:
+        world._global_dirty_epoch = cur
+        world._global_store.dirty_rows.clear()
+    d_rows = world._char_store.dirty_rows
+    a_rows = world._dirty_action_rows
+    r_keys = world._dirty_roster_keys
+    if d_rows or a_rows or r_keys:
+        if len(world._dirty_history) == _DIRTY_HISTORY_LIMIT:
+            world._dirty_base_epoch = world._dirty_history.popleft()[0] + 1
+        world._dirty_history.append(
+            (
+                cur,
+                frozenset(d_rows) if d_rows else _EMPTY_INT_FSET,
+                frozenset(a_rows) if a_rows else _EMPTY_INT_FSET,
+                frozenset(r_keys) if r_keys else _EMPTY_STR_FSET,
+            )
+        )
+        d_rows.clear()
+        a_rows.clear()
+        r_keys.clear()
+    world._epoch = cur + 1
+    return world._epoch
 
 
 def snapshot_removed_row(
@@ -96,6 +128,7 @@ def clear_removed_row(store: _ScopeStore, row: int) -> None:
     for idx in range(b_start, b_start + store.bag_count):
         store.bags[idx] = MISSING
     store.extras[row] = None
+    store.dirty_rows.add(row)
 
 
 def restore_removed_row(
@@ -123,6 +156,7 @@ def restore_removed_row(
     store.extras[row] = (
         None if record.extras is None else {k: v for k, v in record.extras}
     )
+    store.dirty_rows.add(row)
 
 
 def apply_world_scalar_undo(
@@ -132,17 +166,25 @@ def apply_world_scalar_undo(
     if lane_tag == LANE_CHAR_CELL:
         world._char_store.cells[flat_index] = old_num
         world._char_store.dens[flat_index] = old_den
+        world._char_store.dirty_rows.add(flat_index // world._char_store.stride)
     elif lane_tag == LANE_GLOBAL_CELL:
         world._global_store.cells[flat_index] = old_num
         world._global_store.dens[flat_index] = old_den
+        world._global_store.dirty_rows.add(0)
     elif lane_tag == LANE_CHAR_COL_PRESENT:
         world._char_store.col_present[flat_index] = old_num
+        world._char_store.dirty_rows.add(flat_index // world._char_store.stride)
     elif lane_tag == LANE_GLOBAL_COL_PRESENT:
         world._global_store.col_present[flat_index] = old_num
+        world._global_store.dirty_rows.add(0)
     elif lane_tag == LANE_CHAR_STRUCT_PRESENT:
         world._char_store.struct_present[flat_index] = old_num
+        world._char_store.dirty_rows.add(
+            flat_index // world._char_store.struct_count
+        )
     elif lane_tag == LANE_GLOBAL_STRUCT_PRESENT:
         world._global_store.struct_present[flat_index] = old_num
+        world._global_store.dirty_rows.add(0)
     elif lane_tag == LANE_CLOCK:
         world._clock = old_num
     elif lane_tag == LANE_SUB:
@@ -166,6 +208,7 @@ def apply_world_object_undo(
     if op_tag == OBJ_ACTION:
         assert isinstance(old_value, Action)
         world._actions[index] = old_value
+        world._dirty_action_rows.add(index)
     elif op_tag == OBJ_ADD_CHAR:
         assert isinstance(aux, str)
         assert isinstance(old_value, bool)
@@ -180,6 +223,9 @@ def apply_world_object_undo(
         else:
             world._free_rows.append(index)
         world._recompute_rank()
+        world._dirty_roster_keys.add(aux)
+        world._char_store.dirty_rows.add(index)
+        world._dirty_action_rows.add(index)
     elif op_tag == OBJ_REMOVE_CHAR:
         assert isinstance(aux, str)
         assert isinstance(old_value, _RemovedCharRecord)
@@ -192,6 +238,8 @@ def apply_world_object_undo(
         world._key_to_row[aux] = index
         world._row_to_key[index] = aux
         world._recompute_rank()
+        world._dirty_roster_keys.add(aux)
+        world._dirty_action_rows.add(index)
     elif op_tag == OBJ_OUTBOX:
         assert isinstance(old_value, tuple)
         world._outbox = [item for item in old_value if isinstance(item, Notice)]
@@ -269,7 +317,7 @@ class _SpeculateGuard:
         try:
             self._world._journal.rollback_to(self._mark_id, self._world)
         finally:
-            self._world._epoch += 1
+            self._world.bump_epoch()
 
 
 class _TransactionGuard:
@@ -298,4 +346,4 @@ class _TransactionGuard:
             else:
                 self._world._journal.rollback_to(self._mark_id, self._world)
         finally:
-            self._world._epoch += 1
+            self._world.bump_epoch()

@@ -268,6 +268,8 @@ class KernelWorldGuardrailsTest(FastTestCase):
                 "_world_codec.py",
                 "_world_undo.py",
                 "_world_base.py",
+                "_world_commit.py",
+                "_world_runtime.py",
             }.issubset(names)
         )
         for path in targets:

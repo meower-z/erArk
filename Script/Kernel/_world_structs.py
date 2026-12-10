@@ -62,6 +62,8 @@ def set_struct_field(
         extras = {}
         store.struct_extras[flat_st] = extras
     extras[field] = freeze_cold(value)
+    store.dirty_rows.add(row)
+    store.dirty_unindexed_tables.add(table)
     journal.record_change(tags.scope_code, row, -1)
 
 
@@ -86,6 +88,8 @@ def delete_struct_field(
             store._journal.record_object(
                 store.tags.obj_struct_extra, flat_st, field, old
             )
+        store.dirty_rows.add(row)
+        store.dirty_unindexed_tables.add(table)
         store._journal.record_change(store.tags.scope_code, row, -1)
 
 
@@ -174,6 +178,8 @@ def set_struct_table(
             cur[sk] = frozen_v
             meta_changed = True
         if meta_changed:
+            store.dirty_rows.add(row)
+            store.dirty_unindexed_tables.add(meta.key)
             journal.record_change(tags.scope_code, row, -1)
     else:
         for _, slot_id in meta.field_slots:
@@ -186,6 +192,8 @@ def set_struct_table(
         if journal.mark_depth > 0:
             journal.record_object(tags.obj_struct_raw, flat_st, 0, old_raw)
         store.struct_raw[flat_st] = freeze_cold(value)
+        store.dirty_rows.add(row)
+        store.dirty_unindexed_tables.add(meta.key)
         journal.record_change(tags.scope_code, row, -1)
 
 
@@ -205,6 +213,8 @@ def delete_struct_table(store: _ScopeStore, row: int, sid: int) -> None:
         if journal.mark_depth > 0:
             journal.record_object(tags.obj_struct_raw, flat_st, 0, old_raw)
     store._set_struct_present(row, sid, 0)
+    store.dirty_rows.add(row)
+    store.dirty_unindexed_tables.add(store.structs[sid].key)
     journal.record_change(tags.scope_code, row, -1)
 
 
@@ -218,6 +228,7 @@ def apply_scope_object_undo(
             store.spill.pop(index, None)
         else:
             store.spill[index] = freeze_cold(old_value)
+        store.dirty_rows.add(index // store.stride)
         return True
     if op_tag == tags.obj_family:
         store.families[index] = (
@@ -225,6 +236,7 @@ def apply_scope_object_undo(
             if isinstance(old_value, MissingType)
             else freeze_cold(old_value)
         )
+        store.dirty_rows.add(index // store.fam_count)
         return True
     if op_tag == tags.obj_bag:
         store.bags[index] = (
@@ -232,6 +244,7 @@ def apply_scope_object_undo(
             if isinstance(old_value, MissingType)
             else freeze_cold(old_value)
         )
+        store.dirty_rows.add(index // store.bag_count)
         return True
     if op_tag == tags.obj_extra:
         assert isinstance(aux, str)
@@ -246,6 +259,7 @@ def apply_scope_object_undo(
                 extras = {}
                 store.extras[index] = extras
             extras[aux] = freeze_cold(old_value)
+        store.dirty_rows.add(index)
         return True
     if op_tag == tags.obj_struct_extra:
         assert isinstance(aux, str)
@@ -260,11 +274,13 @@ def apply_scope_object_undo(
                 extras = {}
                 store.struct_extras[index] = extras
             extras[aux] = freeze_cold(old_value)
+        store.dirty_rows.add(index // store.struct_count)
         return True
     if op_tag == tags.obj_struct_raw:
         if isinstance(old_value, MissingType):
             store.struct_raw.pop(index, None)
         else:
             store.struct_raw[index] = freeze_cold(old_value)
+        store.dirty_rows.add(index // store.struct_count)
         return True
     return False
