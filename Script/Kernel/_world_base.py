@@ -10,15 +10,16 @@ from __future__ import annotations
 from array import array
 from collections import deque
 
-from Script.Kernel import _world_codec, _world_undo
+from Script.Kernel import _world_undo
 from Script.Kernel._world_encoding import (
     _CHAR_TAGS,
     _GLOBAL_TAGS,
     I64_MAX,
     I64_MIN,
     AnyNotice,
-    BufferLayout,
     EnumInterner,
+    _compute_layout_hash,
+    _parse_row_int_key,
 )
 from Script.Kernel._world_store import _ScopeStore
 from Script.Kernel.journal import (
@@ -66,6 +67,8 @@ class _WorldBase(WorldReader):
         "_clock",
         "_sub",
         "_epoch",
+        "_roster_epoch",
+        "_layout_hash",
         "_read_only_depth",
         "_buffer_lock_depth",
         "_detached",
@@ -78,6 +81,7 @@ class _WorldBase(WorldReader):
         "_row_to_key",
         "_cached_keys",
         "_rank",
+        "_row_int_keys",
         "_actions",
         "_char_store",
         "_global_store",
@@ -115,6 +119,7 @@ class _WorldBase(WorldReader):
         self._clock: int = clock
         self._sub: int = sub
         self._epoch: int = 0
+        self._roster_epoch: int = 0
         self._read_only_depth: int = 0
         self._buffer_lock_depth: int = 0
         self._detached: bool = False
@@ -135,6 +140,7 @@ class _WorldBase(WorldReader):
         self._row_to_key: list[str | None] = [None] * cap
         self._cached_keys: tuple[str, ...] = ()
         self._rank: array[int] = array("q", [-1] * cap)
+        self._row_int_keys: array[int] = array("q", [I64_MIN] * cap)
         self._actions: list[Action | None] = [None] * cap
         self._char_store = _ScopeStore(
             resolved,
@@ -153,6 +159,9 @@ class _WorldBase(WorldReader):
             1,
             self._interner,
             self._journal,
+        )
+        self._layout_hash: int = _compute_layout_hash(
+            layout, self._char_store.structs, self._global_store.structs
         )
         self._dirty_base_epoch, self._global_dirty_epoch = 0, -1
         self._dirty_action_rows: set[int] = set()
@@ -192,11 +201,6 @@ class _WorldBase(WorldReader):
     def capacity(self) -> int:
         """返回当前角色行缓冲容量"""
         return self._capacity
-
-    @property
-    def rank(self) -> memoryview:
-        """返回各角色行在当前活跃名册中的只读字典序排名视图（非活跃行为 -1）"""
-        return memoryview(self._rank).toreadonly()
 
     @property
     def clock(self) -> int:
@@ -261,35 +265,20 @@ class _WorldBase(WorldReader):
             new_cap *= 2
         delta = new_cap - self._capacity
         rank_len = len(self._rank)
-        self._rank.extend(array("q", [-1] * delta))
+        keys_len = len(self._row_int_keys)
         try:
+            self._rank.extend(array("q", [-1] * delta))
+            self._row_int_keys.extend(array("q", [I64_MIN] * delta))
             self._char_store.grow(delta)
         except BaseException:
             if len(self._rank) > rank_len:
                 del self._rank[rank_len:]
+            if len(self._row_int_keys) > keys_len:
+                del self._row_int_keys[keys_len:]
             raise
         self._row_to_key.extend([None] * delta)
         self._actions.extend([None] * delta)
         self._capacity = new_cap
-
-    def reserve(self, capacity: int) -> None:
-        """提前预留至少 capacity 行的连续列缓冲，避免在 lock_buffers 期间触发扩容"""
-        self._require_writable()
-        if type(capacity) is not int or capacity < 0:
-            raise ValueError("capacity must be a non-negative int")
-        if capacity > self._capacity:
-            self._grow_capacity(capacity)
-
-    def buffer_views(
-        self,
-    ) -> tuple[memoryview, memoryview, memoryview, memoryview, BufferLayout]:
-        """导出四条连续 array('q') 列缓冲的只读零拷贝 memoryview 及布局元数据"""
-        self._require_writable()
-        if self._journal.mark_depth > 0:
-            raise RuntimeError(
-                "cannot export buffer_views while a journal mark is active"
-            )
-        return _world_codec.export_buffer_views(self)
 
     def _clear_dirty(self) -> None:
         _world_undo.clear_dirty(self)
@@ -445,6 +434,8 @@ class _WorldBase(WorldReader):
             from_free = False
         self._key_to_row[key] = row
         self._row_to_key[row] = key
+        self._row_int_keys[row] = _parse_row_int_key(key)
+        self._roster_epoch += 1
         self._actions[row] = act
         self._recompute_rank()
         _world_undo.mark_roster_dirty(self, key, row)
@@ -471,6 +462,8 @@ class _WorldBase(WorldReader):
         _world_undo.clear_removed_row(self._char_store, row)
         del self._key_to_row[canonical_key]
         self._row_to_key[row] = None
+        self._row_int_keys[row] = I64_MIN
+        self._roster_epoch += 1
         self._actions[row] = None
         self._free_rows.append(row)
         self._recompute_rank()

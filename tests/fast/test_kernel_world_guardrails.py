@@ -102,6 +102,7 @@ class KernelWorldGuardrailsTest(FastTestCase):
                 lambda: w.emit_notice(effects.Notice(port, (1,))),
                 lambda: w.reserve(64),
                 lambda: w.buffer_views(),
+                lambda: w.vm_buffer_export(),
                 lambda: w.apply_scalar_undo(journal.LANE_CLOCK, 0, 99, 0),
                 lambda: w.apply_object_undo(journal.OBJ_CLOCK_BIG, 0, 0, 99),
             )
@@ -109,9 +110,11 @@ class KernelWorldGuardrailsTest(FastTestCase):
                 with self.assertRaises(world_views.ReadOnlyViolationError):
                     fn()
             self.assertEqual(w.clock, 5)
-            self.assertTrue(w.rank.readonly)
+            self.assertTrue(w.rank.readonly and w.row_int_keys.readonly)
             with self.assertRaises(TypeError):
                 _try_setitem(w.rank, r0, 99)
+            with self.assertRaises(TypeError):
+                _try_setitem(w.row_int_keys, r0, 99)
             with self.assertRaises(world_views.ReadOnlyViolationError):
                 with w.speculate():
                     pass
@@ -131,15 +134,14 @@ class KernelWorldGuardrailsTest(FastTestCase):
             self.assertGreater(w.journal.scalar_record_count, 0)
         w.journal.rollback_to(mark_ro, w)
         self.assertEqual((w.get_col(r0, c_slot), w.journal.mark_depth), (7, 0))
-        c_cells, c_dens, g_cells, g_dens, _ = w.buffer_views()
+        c_cells, g_cells, _ = w.buffer_views()
         try:
-            for mv in (c_cells, c_dens, g_cells, g_dens):
-                self.assertTrue(mv.readonly)
+            self.assertTrue(c_cells.readonly and g_cells.readonly)
             with self.assertRaises(TypeError):
                 _try_setitem(c_cells, 0, 999)
         finally:
-            for mv in (c_cells, c_dens, g_cells, g_dens):
-                mv.release()
+            c_cells.release()
+            g_cells.release()
 
         with w.speculate():
             with self.assertRaises(RuntimeError):
@@ -309,7 +311,7 @@ class KernelWorldGuardrailsTest(FastTestCase):
         self.assertEqual(w.to_game_state(), snap_before)
 
     def test_int_enum_and_str_enum_encode_inline_and_intern(self) -> None:
-        """验证 IntEnum/StrEnum 在 INT/TIME/NUM/ENUM 列均内联编码（den=1）且与纯标量同码"""
+        """验证 IntEnum/StrEnum 内联编码（COL_INLINE）、EnumInterner.version 与 code_of"""
 
         class _Rank(IntEnum):
             GOLD = 7
@@ -318,17 +320,20 @@ class KernelWorldGuardrailsTest(FastTestCase):
             IDLE = "idle"
             RUN = "run"
 
-        interner = kworld.EnumInterner()
-        c_int = interner.intern(7)
-        c_str = interner.intern("7")
+        i = kworld.EnumInterner()
+        self.assertEqual((i.version, i.code_of(7)), (0, None))
+        c_int, c_str = i.intern(7), i.intern("7")
         self.assertNotEqual(c_int, c_str)
-        self.assertEqual(interner.intern(_Rank.GOLD), c_int)
-        self.assertIs(type(interner.decode(c_int)), int)
-        c_run = interner.intern("run")
-        self.assertEqual(interner.intern(_State.RUN), c_run)
-        self.assertIs(type(interner.decode(c_run)), str)
+        self.assertEqual((i.version, i.intern(_Rank.GOLD)), (2, c_int))
+        self.assertEqual(
+            (i.code_of(_Rank.GOLD), i.code_of(True)), (c_int, None)
+        )
+        self.assertIs(type(i.decode(c_int)), int)
+        c_run = i.intern("run")
+        self.assertEqual((i.version, i.code_of(_State.RUN)), (3, c_run))
+        self.assertIs(type(i.decode(c_run)), str)
         with self.assertRaises(TypeError):
-            interner.intern(True)
+            i.intern(True)
 
         reg = schema.Schema()
         for key, spec in (
@@ -352,31 +357,29 @@ class KernelWorldGuardrailsTest(FastTestCase):
         for key, val in writes:
             w.set_col(r0, idx[(key, None)], val)
 
-        cells, dens, _, _, meta = w.buffer_views()
+        cells, _, meta = w.buffer_views()
         try:
+            cp = w._char_store.col_present
             for key, _ in writes:
                 flat = r0 * meta.char_stride + idx[(key, None)]
-                self.assertEqual(dens[flat], 1)
+                self.assertEqual(cp[flat], kworld.COL_INLINE)
                 self.assertNotIn(flat, w._char_store.spill)
             c_int_v = w.get_col(r0, idx[("c.int", None)])
             c_es_v = w.get_col(r0, idx[("c.enum_s", None)])
             c_ei_v = w.get_col(r0, idx[("c.enum_i", None)])
             self.assertEqual((type(c_int_v), type(c_es_v)), (int, str))
             self.assertEqual((c_es_v, c_ei_v), ("run", 7))
-            snap_cells, snap_dens = tuple(cells), tuple(dens)
+            snap_cells, snap_present = tuple(cells), bytes(cp)
         finally:
             cells.release()
-            dens.release()
 
-        rt_world = kworld.World.from_game_state(w.to_game_state(), reg)
-        rt_cells, rt_dens, _, _, _ = rt_world.buffer_views()
+        rt = kworld.World.from_game_state(w.to_game_state(), reg)
+        rt_cells, _, _ = rt.buffer_views()
         try:
-            self.assertEqual(
-                (tuple(rt_cells), tuple(rt_dens)), (snap_cells, snap_dens)
-            )
+            self.assertEqual(tuple(rt_cells), snap_cells)
+            self.assertEqual(bytes(rt._char_store.col_present), snap_present)
         finally:
             rt_cells.release()
-            rt_dens.release()
 
     def test_delete_absent_struct_table_skips_journal_feed(self) -> None:
         """验证删除本就缺失的结构体表不会向 Journal 变更流派发伪事件"""
@@ -461,19 +464,14 @@ class KernelWorldGuardrailsTest(FastTestCase):
         for path in targets:
             rel = path.relative_to(ROOT).as_posix()
             tree = ast.parse(path.read_text(encoding="utf-8"))
-            literals = {
+            lits = {
                 n.value
                 for n in ast.walk(tree)
                 if isinstance(n, ast.Constant) and isinstance(n.value, str)
             }
-            self.assertEqual(
-                literals & domain_keys, set(), f"{rel} contains domain keys"
-            )
-            for lit in literals:
-                for prefix in forbidden_prefixes:
-                    self.assertFalse(
-                        lit.startswith(prefix),
-                        f"{rel} must not contain domain prefix {lit!r}",
-                    )
+            self.assertEqual(lits & domain_keys, set(), f"{rel}: domain keys")
+            for lit in lits:
+                for p in forbidden_prefixes:
+                    self.assertFalse(lit.startswith(p), f"{rel}: {lit!r}")
             for sym in (actions.TICKED, actions.SETTLED_DAY, actions.OPEN):
-                self.assertNotIn(sym, literals)
+                self.assertNotIn(sym, lits)

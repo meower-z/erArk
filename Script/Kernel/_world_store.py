@@ -13,16 +13,15 @@ from types import MappingProxyType
 
 from Script.Kernel import _world_structs
 from Script.Kernel._world_encoding import (
+    COL_ABSENT,
     EnumInterner,
     _decode_cell,
     _encode_cell,
     _ScopeTags,
     _StructMeta,
-    encode_rat_cell,
 )
 from Script.Kernel.journal import MISSING, Journal, MissingType
 from Script.Kernel.schema import (
-    ColumnKind,
     ColumnSlot,
     Schema,
     ScopeLayout,
@@ -54,7 +53,6 @@ class _ScopeStore:
         "scalar_tables",
         "derived_tables",
         "cells",
-        "dens",
         "col_present",
         "struct_present",
         "spill",
@@ -140,7 +138,6 @@ class _ScopeStore:
             {slot.table: slot.id for slot in self.cols if slot.field is None}
         )
         self.cells: array[int] = array("q", [0] * (capacity * self.stride))
-        self.dens: array[int] = array("q", [0] * (capacity * self.stride))
         self.col_present: bytearray = bytearray(capacity * self.stride)
         self.struct_present: bytearray = bytearray(capacity * self.struct_count)
         self.spill: dict[int, ColdValue] = {}
@@ -165,15 +162,12 @@ class _ScopeStore:
         """按 delta 行扩展连续列缓冲与冷槽列表（遇 BufferError 原子回滚）"""
         buffers = (
             (self.cells, len(self.cells)),
-            (self.dens, len(self.dens)),
             (self.col_present, len(self.col_present)),
             (self.struct_present, len(self.struct_present)),
         )
         try:
             if self.stride:
-                zeros = array("q", [0] * (delta * self.stride))
-                self.cells.extend(zeros)
-                self.dens.extend(zeros)
+                self.cells.extend(array("q", [0] * (delta * self.stride)))
                 self.col_present.extend(bytearray(delta * self.stride))
             if self.struct_count:
                 self.struct_present.extend(bytearray(delta * self.struct_count))
@@ -203,13 +197,13 @@ class _ScopeStore:
         self,
         row: int,
         slot_id: int,
-        num: int,
-        den: int,
+        cell: int,
+        present: int,
         spill_val: ColdValue | MissingType,
         *,
         mark_struct: bool = True,
     ) -> None:
-        """向 (row, slot_id) 写入编码后的 (num, den, spill) 并登记日志与变更流"""
+        """向 (row, slot_id) 写入编码后的 (cell, present, spill) 并登记日志与变更流"""
         tags = self.tags
         journal = self._journal
         if mark_struct:
@@ -224,19 +218,14 @@ class _ScopeStore:
                             tags.obj_struct_raw, flat_st, 0, old_raw
                         )
         flat = row * self.stride + slot_id
-        old_num = self.cells[flat]
-        old_den = self.dens[flat]
+        old_cell = self.cells[flat]
         old_present = self.col_present[flat]
-        if journal.mark_depth > 0:
-            if old_num != num or old_den != den:
-                journal.record_scalar(tags.lane_cell, flat, old_num, old_den)
-            if old_present != 1:
-                journal.record_scalar(
-                    tags.lane_col_present, flat, old_present, 0
-                )
-        self.cells[flat] = num
-        self.dens[flat] = den
-        self.col_present[flat] = 1
+        if journal.mark_depth > 0 and (
+            old_cell != cell or old_present != present
+        ):
+            journal.record_scalar(tags.lane_cell, flat, old_cell, old_present)
+        self.cells[flat] = cell
+        self.col_present[flat] = present
         old_spill = self.spill.get(flat, MISSING)
         if isinstance(spill_val, MissingType):
             if not isinstance(old_spill, MissingType):
@@ -261,12 +250,13 @@ class _ScopeStore:
     def get_col(self, row: int, slot_id: int) -> ColdValue:
         self._check_slot(slot_id)
         flat = row * self.stride + slot_id
-        if not self.col_present[flat]:
+        present = self.col_present[flat]
+        if present == COL_ABSENT:
             return self.col_defaults[slot_id]
         return _decode_cell(
             self.cols[slot_id].spec.kind,
             self.cells[flat],
-            self.dens[flat],
+            present,
             flat,
             self.spill,
             self._interner,
@@ -274,44 +264,34 @@ class _ScopeStore:
 
     def set_col(self, row: int, slot_id: int, value: object) -> None:
         self._check_slot(slot_id)
-        num, den, spill = _encode_cell(
+        cell, present, spill = _encode_cell(
             self.cols[slot_id].spec.kind, value, self._interner
         )
-        self.write_cell_raw(row, slot_id, num, den, spill)
-
-    def set_col_rat(self, row: int, slot_id: int, num: int, den: int) -> None:
-        self._check_slot(slot_id)
-        if self.cols[slot_id].spec.kind is not ColumnKind.NUM:
-            raise TypeError("set_col_rat requires a NUM column")
-        c_num, c_den, spill = encode_rat_cell(num, den)
-        self.write_cell_raw(row, slot_id, c_num, c_den, spill)
+        self.write_cell_raw(row, slot_id, cell, present, spill)
 
     def delete_col(self, row: int, slot_id: int) -> None:
         self._check_slot(slot_id)
         flat = row * self.stride + slot_id
         old_present = self.col_present[flat]
-        old_num = self.cells[flat]
-        old_den = self.dens[flat]
+        old_cell = self.cells[flat]
         old_spill = self.spill.get(flat, MISSING)
         if (
-            not old_present
-            and old_num == 0
-            and old_den == 0
+            old_present == COL_ABSENT
+            and old_cell == 0
             and isinstance(old_spill, MissingType)
         ):
             return
         tags = self.tags
         journal = self._journal
         if journal.mark_depth > 0:
-            if old_num != 0 or old_den != 0:
-                journal.record_scalar(tags.lane_cell, flat, old_num, old_den)
-            if old_present:
+            if old_cell != 0 or old_present != COL_ABSENT:
                 journal.record_scalar(
-                    tags.lane_col_present, flat, old_present, 0
+                    tags.lane_cell, flat, old_cell, old_present
                 )
             if not isinstance(old_spill, MissingType):
                 journal.record_object(tags.obj_spill, flat, 0, old_spill)
-        self.cells[flat] = self.dens[flat] = self.col_present[flat] = 0
+        self.cells[flat] = 0
+        self.col_present[flat] = COL_ABSENT
         self.spill.pop(flat, None)
         journal.record_change(tags.scope_code, row, slot_id)
         self.dirty_rows.add(row)

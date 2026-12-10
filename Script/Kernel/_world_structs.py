@@ -128,11 +128,12 @@ def get_struct_view(store: _ScopeStore, row: int, sid: int) -> ColdValue:
     out: dict[str, ColdValue] = {}
     for fname, slot_id in meta.field_slots:
         flat = base + slot_id
-        if store.col_present[flat]:
+        present = store.col_present[flat]
+        if present:
             out[fname] = _decode_cell(
                 store.cols[slot_id].spec.kind,
                 store.cells[flat],
-                store.dens[flat],
+                present,
                 flat,
                 store.spill,
                 store._interner,
@@ -169,20 +170,19 @@ def set_struct_table(
             new_v = frozen_val.get(fname, MISSING)
             flat = base + slot_id
             if not isinstance(new_v, MissingType):
-                num, den, spill = _encode_cell(
+                cell, present, spill = _encode_cell(
                     store.cols[slot_id].spec.kind,
                     new_v,
                     store._interner,
                 )
                 if (
                     can_skip
-                    and store.col_present[flat]
-                    and store.cells[flat] == num
-                    and store.dens[flat] == den
+                    and store.col_present[flat] == present
+                    and store.cells[flat] == cell
                     and _same_cold(store.spill.get(flat, MISSING), spill)
                 ):
                     continue
-                encoded_cols.append((slot_id, num, den, spill))
+                encoded_cols.append((slot_id, cell, present, spill))
             elif store.col_present[flat]:
                 delete_cols.append(slot_id)
 
@@ -193,9 +193,9 @@ def set_struct_table(
             if journal.mark_depth > 0:
                 journal.record_object(tags.obj_struct_raw, flat_st, 0, old_raw)
             meta_changed = True
-        for slot_id, num, den, spill in encoded_cols:
+        for slot_id, cell, present, spill in encoded_cols:
             store.write_cell_raw(
-                row, slot_id, num, den, spill, mark_struct=False
+                row, slot_id, cell, present, spill, mark_struct=False
             )
         for slot_id in delete_cols:
             store.delete_col(row, slot_id)

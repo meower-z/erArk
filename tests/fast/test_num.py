@@ -29,3 +29,64 @@ class NumTest(FastTestCase):
         with mock.patch.object(random, "randint", return_value=90) as draw:
             self.assertEqual(num.jitter(10, 80, 120), 9)
         draw.assert_called_once_with(80, 120)
+
+    def test_div_round_matches_fraction_round_all_signs_and_ties(self) -> None:
+        """div_round 对正负、半数成双与超 53 位大整数均与 round(Fraction) 完全一致"""
+        self.assertEqual(num.SCALE, 10_000)
+        with self.assertRaises(ZeroDivisionError):
+            num.div_round(1, 0)
+        with self.assertRaises(ZeroDivisionError):
+            num.div_round(0, 0)
+        for a in range(-25, 26):
+            for b in range(-12, 13):
+                if b == 0:
+                    continue
+                self.assertEqual(
+                    num.div_round(a, b),
+                    round(Fraction(a, b)),
+                    f"div_round({a}, {b}) mismatch",
+                )
+        big = 1 << 80
+        for num_val, den_val in (
+            (big + 1, 2),
+            (big + 3, 2),
+            (-(big + 1), 2),
+            (-(big + 3), 2),
+            (big + 1, -2),
+            (-(big + 1), -2),
+        ):
+            self.assertEqual(
+                num.div_round(num_val, den_val),
+                round(Fraction(num_val, den_val)),
+            )
+
+    def test_fixed_point_primitives(self) -> None:
+        """验证 from_int、from_ratio、mul_ratio、mul_fp 与 to_float 语义"""
+        self.assertEqual(num.from_int(0), 0)
+        self.assertEqual(num.from_int(1), 10_000)
+        self.assertEqual(num.from_int(-5), -50_000)
+        self.assertEqual(num.from_int(99_999), 999_990_000)
+
+        self.assertEqual(num.from_ratio(11, 60), 1833)
+        self.assertEqual(num.from_ratio(7, 72), 972)
+        self.assertEqual(num.from_ratio(4, 5), 8000)
+        self.assertEqual(num.from_ratio(3, 4), 7500)
+        self.assertEqual(num.from_ratio(3, 8), 3750)
+        self.assertEqual(num.from_ratio(1, 3), 3333)
+        self.assertEqual(num.from_ratio(1, 12), 833)
+        self.assertEqual(num.from_ratio(-1, 3), -3333)
+        self.assertEqual(num.from_ratio(1, 20_000), 0)
+        self.assertEqual(num.from_ratio(3, 20_000), 2)
+        self.assertEqual(num.from_ratio(-1, 20_000), 0)
+        self.assertEqual(num.from_ratio(-3, 20_000), -2)
+        with self.assertRaises(ZeroDivisionError):
+            num.from_ratio(1, 0)
+
+        self.assertEqual(num.mul_ratio(10_000, 3, 4), 7500)
+        self.assertEqual(num.mul_ratio(10_000, 1, 3), 3333)
+        self.assertEqual(num.mul_ratio(-10_000, 1, 3), -3334)
+        self.assertEqual(num.mul_fp(15_000, 20_000), 30_000)
+        self.assertEqual(num.mul_fp(-15_000, 5_000), -7_500)
+        self.assertEqual(num.mul_fp(-1, 1), -1)
+        self.assertEqual(num.to_float(12_345), 1.2345)
+        self.assertEqual(num.to_float(-5_000), -0.5)

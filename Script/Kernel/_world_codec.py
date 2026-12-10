@@ -9,7 +9,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from Script.Kernel._world_encoding import BufferLayout
+from Script.Kernel._world_encoding import (
+    NUM_SCALE,
+    VM_ABI_VERSION,
+    BufferLayout,
+    VmBufferExport,
+)
 from Script.Kernel._world_store import _ScopeStore
 from Script.Kernel.journal import MissingType
 from Script.Kernel.read_track import Slot
@@ -33,8 +38,8 @@ if TYPE_CHECKING:
 
 def export_buffer_views(
     world: _WorldBase,
-) -> tuple[memoryview, memoryview, memoryview, memoryview, BufferLayout]:
-    """导出四条连续 array('q') 列缓冲的只读零拷贝 memoryview 及布局元数据"""
+) -> tuple[memoryview, memoryview, BufferLayout]:
+    """导出两条连续 array('q') 列缓冲的只读零拷贝 memoryview 及布局元数据"""
     cs = world._char_store
     gs = world._global_store
     meta = BufferLayout(
@@ -49,10 +54,40 @@ def export_buffer_views(
     )
     return (
         memoryview(cs.cells).toreadonly(),
-        memoryview(cs.dens).toreadonly(),
         memoryview(gs.cells).toreadonly(),
-        memoryview(gs.dens).toreadonly(),
         meta,
+    )
+
+
+def export_vm_buffers(world: _WorldBase) -> VmBufferExport:
+    """导出供原生 VM 零拷贝借用的列缓冲、三态位图、行键表与日志变更流描述符"""
+    cs = world._char_store
+    gs = world._global_store
+    return VmBufferExport(
+        abi_version=VM_ABI_VERSION,
+        layout_hash=world._layout_hash,
+        num_scale=NUM_SCALE,
+        char_stride=cs.stride,
+        char_struct_count=cs.struct_count,
+        global_stride=gs.stride,
+        global_struct_count=gs.struct_count,
+        row_count=len(world._key_to_row),
+        row_limit=world._next_row,
+        capacity=world._capacity,
+        clock=world._clock,
+        sub=world._sub,
+        epoch=world._epoch,
+        roster_epoch=world._roster_epoch,
+        feed_generation=world._journal.feed_generation,
+        char_cells=cs.cells,
+        char_col_present=cs.col_present,
+        char_struct_present=cs.struct_present,
+        global_cells=gs.cells,
+        global_col_present=gs.col_present,
+        global_struct_present=gs.struct_present,
+        rank=world._rank,
+        row_int_keys=world._row_int_keys,
+        journal_feed=world._journal.raw_feed,
     )
 
 
