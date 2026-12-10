@@ -151,22 +151,30 @@ def _compute_entry_update(
             return (True, core.DELETE)
         return (True, new_bucket)
 
-    touched: set[str] = set()
-    if delta.roster_touched:
-        touched.update(delta.roster_touched)
-    for key in entry.char_keys:
-        who_list = delta.char_keys.get(key)
-        if who_list:
-            touched.update(who_list)
-    if not touched:
-        return (False, None)
+    touched_seq: Sequence[str] | set[str]
+    if not delta.roster_touched and len(entry.char_keys) == 1:
+        who_list = delta.char_keys.get(entry.char_keys[0])
+        if not who_list:
+            return (False, None)
+        touched_seq = who_list
+    else:
+        touched: set[str] = set()
+        if delta.roster_touched:
+            touched.update(delta.roster_touched)
+        for key in entry.char_keys:
+            who_list = delta.char_keys.get(key)
+            if who_list:
+                touched.update(who_list)
+        if not touched:
+            return (False, None)
+        touched_seq = touched
 
     chars = after.characters
     excluded = entry.exclude_ids
     pred = entry.predicate
     if not existing:
         added: list[str] = []
-        for who in touched:
+        for who in touched_seq:
             if who in excluded:
                 continue
             ch = chars.get(who)
@@ -176,9 +184,33 @@ def _compute_entry_update(
             return (False, None)
         return (True, _sort_members(added, entry.order_key))
 
+    if len(touched_seq) == 1:
+        who = next(iter(touched_seq))
+        if who in excluded:
+            if who not in existing:
+                return (False, None)
+            member_set = set(existing)
+            member_set.remove(who)
+            if not member_set:
+                return (True, core.DELETE)
+            return (True, _sort_members(member_set, entry.order_key))
+        ch = chars.get(who)
+        now_match = ch is not None and bool(pred(who, ch, after))
+        was_match = who in existing
+        if now_match == was_match:
+            return (False, None)
+        member_set = set(existing)
+        if now_match:
+            member_set.add(who)
+        else:
+            member_set.remove(who)
+        if not member_set:
+            return (True, core.DELETE)
+        return (True, _sort_members(member_set, entry.order_key))
+
     member_set = set(existing)
     changed = False
-    for who in touched:
+    for who in touched_seq:
         if who in excluded:
             if who in member_set:
                 member_set.remove(who)
@@ -212,6 +244,7 @@ def _make_group_maintainer(
             by_global.setdefault(key, []).append(entry)
     char_map = {k: tuple(v) for k, v in by_char.items()}
     global_map = {k: tuple(v) for k, v in by_global.items()}
+    single_entry = entries[0] if len(entries) == 1 else None
 
     def _maintain(
         _before: core.GameState,
@@ -228,13 +261,36 @@ def _make_group_maintainer(
             return after
         raw_map = cast(Mapping[str, Any], raw)
         built_map = cast(Mapping[str, Any], built)
-        unbuilt: list[_Entry] = []
-        stale_inactive: list[_Entry] = []
+        if single_entry is not None:
+            if (
+                single_entry.active
+                and built_map.get(single_entry.name) == single_entry.generation
+            ):
+                if (
+                    not delta.roster_touched
+                    and not any(k in char_map for k in delta.char_keys)
+                    and not any(k in global_map for k in delta.global_keys)
+                ):
+                    return after
+                did_change, val = _compute_entry_update(
+                    single_entry, raw_map, after, delta
+                )
+                if not did_change:
+                    return after
+                return core.with_index_updates(
+                    after, INDEX_KEY, {single_entry.name: val}
+                )
+        unbuilt: list[_Entry] | None = None
+        stale_inactive: list[_Entry] | None = None
         for entry in entries:
             if not entry.active:
                 if built_map.get(entry.name) == entry.generation:
+                    if stale_inactive is None:
+                        stale_inactive = []
                     stale_inactive.append(entry)
             elif built_map.get(entry.name) != entry.generation:
+                if unbuilt is None:
+                    unbuilt = []
                 unbuilt.append(entry)
         if delta.roster_touched:
             candidates: Iterable[_Entry] = entries
@@ -251,23 +307,30 @@ def _make_group_maintainer(
                     for e in hit:
                         seen[e.name] = e
             candidates = seen.values()
+        if not candidates and unbuilt is None and stale_inactive is None:
+            return after
         updates: dict[str, Any] = {}
         built_updates: dict[str, Any] = {}
-        for entry in stale_inactive:
-            built_updates[entry.name] = core.DELETE
-            if entry.name in raw_map:
-                updates[entry.name] = core.DELETE
-        unbuilt_names: set[str] = set()
-        for entry in unbuilt:
-            unbuilt_names.add(entry.name)
-            built_updates[entry.name] = entry.generation
-            new_bucket = _evaluate_full(entry, after)
-            if new_bucket:
-                updates[entry.name] = new_bucket
-            elif entry.name in raw_map:
-                updates[entry.name] = core.DELETE
+        if stale_inactive is not None:
+            for entry in stale_inactive:
+                built_updates[entry.name] = core.DELETE
+                if entry.name in raw_map:
+                    updates[entry.name] = core.DELETE
+        unbuilt_names: set[str] | None = None
+        if unbuilt is not None:
+            unbuilt_names = set()
+            for entry in unbuilt:
+                unbuilt_names.add(entry.name)
+                built_updates[entry.name] = entry.generation
+                new_bucket = _evaluate_full(entry, after)
+                if new_bucket:
+                    updates[entry.name] = new_bucket
+                elif entry.name in raw_map:
+                    updates[entry.name] = core.DELETE
         for entry in candidates:
-            if not entry.active or entry.name in unbuilt_names:
+            if not entry.active or (
+                unbuilt_names is not None and entry.name in unbuilt_names
+            ):
                 continue
             did_change, val = _compute_entry_update(
                 entry, raw_map, after, delta

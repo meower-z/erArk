@@ -40,12 +40,20 @@ PERSISTENT_MAP_TYPES: tuple[type[Any], ...] = (
     (Map,) if _RUST_MAP is None else (_RUST_MAP, Map)
 )
 """ 内核识别为不可变持久化映射的类型元组 """
+_FAST_MAP_TYPES: tuple[type[Any], ...] = (
+    (dict, Map) if _RUST_MAP is None else (_RUST_MAP, dict, Map)
+)
 
 
 def is_persistent_map(value: object) -> TypeGuard[Map[str, Any]]:
     """判断给定对象是否为内核持久化映射实例（Rust PersistentMap 或 immutables.Map）"""
     kind = type(value)
     return kind is Map or (_RUST_MAP is not None and kind is _RUST_MAP)
+
+
+def is_mapping(value: object) -> TypeGuard[Mapping[str, Any]]:
+    """O(1) 判断给定对象是否为映射（优先具体类型直判，避免热路径触发 ABC 检查）"""
+    return type(value) in _FAST_MAP_TYPES or isinstance(value, Mapping)
 
 
 def is_characters_map(value: object) -> bool:

@@ -25,7 +25,7 @@ from typing import Any, cast
 
 from Script.Core import constant
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import (
     abilities,
     activity,
@@ -306,7 +306,7 @@ def _pred_slow_needs_beh(
     _who: str, ch: core.Character, _game: core.GameState
 ) -> bool:
     beh = ch.data.get(activity.BEHAVIOR)
-    if not isinstance(beh, Mapping):
+    if not kernel_state.is_mapping(beh):
         return False
     bid = beh.get("behavior_id", "share_blankly")
     return bid == constant.Behavior.REST or bid == constant.Behavior.SLEEP
@@ -316,7 +316,7 @@ def _pred_slow_needs_drunk(
     _who: str, ch: core.Character, _game: core.GameState
 ) -> bool:
     ch_needs_raw = ch.data.get(needs.KEY)
-    if not isinstance(ch_needs_raw, Mapping):
+    if not kernel_state.is_mapping(ch_needs_raw):
         return True
     ch_needs = cast(Mapping[str, Any], ch_needs_raw)
     return (
@@ -330,12 +330,12 @@ def _pred_active_semen(
     _who: str, ch: core.Character, _game: core.GameState
 ) -> bool:
     ch_dirty = ch.data.get(dirty.KEY)
-    if not isinstance(ch_dirty, Mapping):
+    if not kernel_state.is_mapping(ch_dirty):
         return False
     if ch_dirty.get("semen_flow"):
         return True
     bs = ch_dirty.get("body_semen")
-    if not isinstance(bs, Mapping):
+    if not kernel_state.is_mapping(bs):
         return False
     e8 = bs.get("8")
     if (
@@ -360,7 +360,7 @@ def _pred_conscious(
     """UI-free 静态预筛：已载入 realtime_settle 时复用其部位键定义，未载入时使用回退常量。"""
     ch_data = ch.data
     ch_flags = ch_data.get(flags.KEY)
-    if isinstance(ch_flags, Mapping):
+    if kernel_state.is_mapping(ch_flags):
         flags_map = cast(Mapping[str, Any], ch_flags)
         if (
             flags_map.get("exhibitionism_sex_mode", 0) > 0
@@ -370,17 +370,17 @@ def _pred_conscious(
         ):
             return True
     ch_dirty = ch_data.get(dirty.KEY)
-    if isinstance(ch_dirty, Mapping) and ch_dirty.get("a_clean") in (1, 3):
+    if kernel_state.is_mapping(ch_dirty) and ch_dirty.get("a_clean") in (1, 3):
         return True
     ch_h_state = ch_data.get(h_state.KEY)
-    if isinstance(ch_h_state, Mapping):
+    if kernel_state.is_mapping(ch_h_state):
         h_map = cast(Mapping[str, Any], ch_h_state)
         if h_map.get("bondage", 0) > 0 or h_map.get("h_in_bathroom"):
             return True
     ch_first = ch_data.get(first_record.KEY)
-    if isinstance(ch_first, Mapping):
+    if kernel_state.is_mapping(ch_first):
         fpsd = ch_first.get("first_part_sex_dict")
-        if isinstance(fpsd, Mapping):
+        if kernel_state.is_mapping(fpsd):
             rs_mod = sys.modules.get("Script.Settle.realtime_settle")
             part_keys = getattr(
                 rs_mod, "_FIRST_PART_SEX_KEYS", _FIRST_PART_SEX_KEYS_FALLBACK
@@ -389,20 +389,20 @@ def _pred_conscious(
                 if fpsd.get(part_k) is not None:
                     return True
     ch_cloth = ch_data.get(wardrobe.KEY)
-    if not isinstance(ch_cloth, Mapping):
+    if not kernel_state.is_mapping(ch_cloth):
         return True
     cw = ch_cloth.get("cloth_wear")
-    return not isinstance(cw, Mapping) or not cw.get("6") or not cw.get("9")
+    return not kernel_state.is_mapping(cw) or not cw.get("6") or not cw.get("9")
 
 
 def _pred_persistent(
     _who: str, ch: core.Character, _game: core.GameState
 ) -> bool:
     ch_h = ch.data.get(h_state.KEY)
-    if not isinstance(ch_h, Mapping):
+    if not kernel_state.is_mapping(ch_h):
         return False
     body_item = ch_h.get("body_item")
-    if not isinstance(body_item, Mapping):
+    if not kernel_state.is_mapping(body_item):
         return False
     return any(
         isinstance(entry, (tuple, list))
@@ -431,13 +431,13 @@ def _pred_early_end(
     if ch_data.get(chara_life.work_type.key, 0) == student_work_type:
         return True
     beh_map = ch_data.get(activity.BEHAVIOR)
-    if not isinstance(beh_map, Mapping):
+    if not kernel_state.is_mapping(beh_map):
         return False
     beh_id = beh_map.get("behavior_id", "share_blankly")
     if beh_id == constant.Behavior.REST or beh_id == constant.Behavior.SLEEP:
         return True
     ch_flags = ch_data.get(flags.KEY)
-    if isinstance(ch_flags, Mapping) and ch_flags.get("shower"):
+    if kernel_state.is_mapping(ch_flags) and ch_flags.get("shower"):
         return False
     ai_mod = sys.modules.get("Script.Design.handle_npc_ai")
     shower_hours = getattr(ai_mod, "_SHOWER_HOURS", _SHOWER_HOURS_FALLBACK)
@@ -460,7 +460,7 @@ def _pred_early_end(
     cfg_beh = (
         getattr(gc_mod, "config_behavior", None) if gc_mod is not None else None
     )
-    if isinstance(cfg_beh, Mapping) and cfg_beh:
+    if kernel_state.is_mapping(cfg_beh) and cfg_beh:
         cfg_len = len(cfg_beh)
         if _work_or_ent_cache is None or _work_or_ent_cache[0] != cfg_len:
             _work_or_ent_cache = (
@@ -479,7 +479,7 @@ def _pred_orphan_target(
     _who: str, ch: core.Character, game: core.GameState
 ) -> bool:
     id_tbl = game.data.get(identity.KEY)
-    if not isinstance(id_tbl, Mapping):
+    if not kernel_state.is_mapping(id_tbl):
         return False
     target_id = ch.data.get(activity.TARGET, 0)
     return str(target_id) not in id_tbl

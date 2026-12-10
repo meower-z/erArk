@@ -267,14 +267,16 @@ def _pred_is_h_npc(
     _who: str, ch: core.Character, _game: core.GameState
 ) -> bool:
     ch_flags = ch.data.get(KEY)
-    return isinstance(ch_flags, Mapping) and bool(ch_flags.get("is_h"))
+    return kernel_state.is_mapping(ch_flags) and bool(ch_flags.get("is_h"))
 
 
 def _pred_unconscious_npc(
     _who: str, ch: core.Character, _game: core.GameState
 ) -> bool:
     ch_flags = ch.data.get(KEY)
-    return isinstance(ch_flags, Mapping) and bool(ch_flags.get("unconscious_h"))
+    return kernel_state.is_mapping(ch_flags) and bool(
+        ch_flags.get("unconscious_h")
+    )
 
 
 character_predicate_index.register_group(

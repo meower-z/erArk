@@ -161,7 +161,7 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
             core.reset_state(core.preview(core.state(), buf.effects()))
 
         self.assertEqual(
-            cpi.members(core.state(), handle_talent.PRED_SPECIAL_TALENT_DUE),
+            cpi.members(core.state(), abilities.PRED_SPECIAL_TALENT_DUE),
             ("1",),
         )
         with working.based_on(core.state()) as buf:
@@ -170,7 +170,7 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
 
         self.assertEqual(abilities.talent(1, core.state())[31], 1)
         self.assertEqual(
-            cpi.members(core.state(), handle_talent.PRED_SPECIAL_TALENT_DUE), ()
+            cpi.members(core.state(), abilities.PRED_SPECIAL_TALENT_DUE), ()
         )
 
     def test_expr_py_shared_global_clause_short_circuit_div_zero_safe(

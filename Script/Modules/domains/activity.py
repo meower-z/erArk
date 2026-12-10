@@ -28,7 +28,7 @@ from typing import Any, cast
 
 from Script.Config import game_config
 from Script.Core import constant, game_type
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from plugins import character_predicate_index
 from Script.Modules.domains.activity_record import (
     EVENT_DEFAULT,
@@ -352,7 +352,7 @@ def _pred_sleeping_npc(
 ) -> bool:
     beh = ch.data.get(BEHAVIOR)
     return (
-        isinstance(beh, Mapping)
+        kernel_state.is_mapping(beh)
         and beh.get("behavior_id") == constant.Behavior.SLEEP
     )
 
@@ -362,7 +362,7 @@ def _pred_masturbating_npc(
 ) -> bool:
     beh = ch.data.get(BEHAVIOR)
     return (
-        isinstance(beh, Mapping)
+        kernel_state.is_mapping(beh)
         and beh.get("behavior_id") == constant.Behavior.MASTUREBATE
     )
 
