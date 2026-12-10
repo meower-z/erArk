@@ -156,7 +156,11 @@ def handle_settle_behavior(
             event_id, character_id, add_time, change_data, now_time
         )
 
-        son_event_id = cur_ev.son_event_id
+        son_event_id = (
+            activity.event(character_id).son_event_id
+            if event_id != ""
+            else cur_ev.son_event_id
+        )
         if son_event_id != "":
             activity.update_event(character_id, son_event_id="")
             event_config = game_config.config_event[son_event_id]

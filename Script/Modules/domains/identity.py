@@ -85,7 +85,7 @@ _built: dict[int, tuple[Mapping[str, Any], Identity]] = {}
 按角色id缓存最近一次读出的底层身份记录对象与对应的 Identity。
 底层记录为同一对象时直接复用该 Identity，使同一游戏状态里的重复读取不新建对象
 """
-_table_cache_id: int = -1
+_table_cache_map: Any = None
 _table_cache_by_cid: dict[int, Identity] = {}
 _table_cache_missing: set[int] = set()
 
@@ -120,10 +120,11 @@ def _stored(
 def _cached_lookup(
     cid: int, stored: Mapping[str, Mapping[str, Any]]
 ) -> Identity | None:
-    global _table_cache_id
-    mid = kernel_state.map_identity(stored)
-    if mid != _table_cache_id:
-        _table_cache_id = mid
+    global _table_cache_map
+    if _table_cache_map is None or not kernel_state.same_map(
+        stored, _table_cache_map
+    ):
+        _table_cache_map = stored
         _table_cache_by_cid.clear()
         _table_cache_missing.clear()
     hit = _table_cache_by_cid.get(cid)

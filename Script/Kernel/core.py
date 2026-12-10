@@ -437,6 +437,14 @@ def state() -> GameState:
     return _context.boundary
 
 
+_state_epoch: int = 0
+
+
+def state_epoch() -> int:
+    """返回随内核提交、重置与步进单调递增的整数代次，供无强引用缓存防指针复用。"""
+    return _state_epoch
+
+
 def read_state() -> GameState:
     """供工作集读取当前状态；处于事件触发器求值期间返回自动读追踪视图"""
     view: Any = _context.read_view
@@ -731,6 +739,7 @@ def apply_effects(effects: Effects) -> bool:
     Return arguments:
     bool -- 本体返回 True
     """
+    global _state_epoch
     before = _context.state
     cause = _context.commit_cause
     _context.commit_cause = "direct"
@@ -739,6 +748,7 @@ def apply_effects(effects: Effects) -> bool:
             _round_tracked(before, effects, track=True, cause=cause)
         )
         _context.state = after
+        _state_epoch += 1
         _context.scheduler.apply_delta(
             before, after, touched, needs_rebuild, _ends
         )
@@ -773,6 +783,7 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
     new -- 换入的状态
     why -- 换入的原因，交给 Reset 钩子
     """
+    global _state_epoch
     if _lifecycle.in_transition:
         raise RuntimeError("reset_state() inside a lifecycle callback")
     if _context.phase == "settle":
@@ -785,8 +796,8 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
     _context.current_time_window = None
     try:
         incoming = _check_game(new, _actions)
-        # Reset hooks read the incoming state and its clock through state()
         _context.state = _context.boundary = incoming
+        _state_epoch += 1
         game = _check_game(
             _loop_calls(reset, incoming, frozen_data(why)), _actions
         )
@@ -794,6 +805,7 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
             raise RuntimeError("a Reset hook changed the clock")
     except BaseException:
         _context.state, _context.boundary = before
+        _state_epoch += 1
         _context.current_action = before_action
         _context.current_time_window = before_window
         raise
@@ -802,6 +814,7 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
     _context.current_action = None
     _context.current_time_window = None
     _context.state = _context.boundary = game
+    _state_epoch += 1
     _context.scheduler.rebuild(game, _ends)
     _context.triggers.invalidate()
     _context.sub = 0
@@ -1065,8 +1078,12 @@ def step_failed() -> None:
 
 def step() -> None:
     """走一步（见 _step），在一步或生命周期回调内调用时报错。一步抛出异常时恢复这一步之前的状态，调用 kernel.StepFailed，再抛出"""
+    global _state_epoch
     if _engine is not None:
-        _engine.step()
+        try:
+            _engine.step()
+        finally:
+            _state_epoch += 1
         return
     if _context.phase != "idle":
         raise RuntimeError("step() inside a step")
@@ -1081,6 +1098,7 @@ def step() -> None:
         pass
     except BaseException:
         _context.state = _context.boundary = before
+        _state_epoch += 1
         _context.scheduler.invalidate()
         _context.triggers.invalidate()
         _loop_calls(step_failed)
@@ -1088,6 +1106,7 @@ def step() -> None:
     finally:
         _context.phase = "idle"
         _context.boundary = _context.state
+        _state_epoch += 1
 
 
 def _build_rust_engine() -> Any:

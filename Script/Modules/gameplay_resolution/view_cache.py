@@ -12,7 +12,7 @@ from Script.Kernel import core, state as kernel_state
 from plugins import working_buffer as working
 
 _MISSING = object()
-_cached_sig: tuple[int, int, int] | None = None
+_cached_sig: tuple[int, int, int, int] | None = None
 _clean_cache: dict[tuple[object, ...], Any] = {}
 _dirty_buffer: object | None = None
 _dirty_cache: dict[tuple[object, ...], Any] = {}
@@ -43,12 +43,13 @@ def cached_query[T](
     """
     global _cached_sig, _dirty_buffer
     buffer, game, revs = working.revision(*deps)
-    if type(game) is not core.GameState:
+    if type(game) is not core.GameState or game is not core.read_state():
         return compute()
     sig = (
+        core.state_epoch(),
+        game.clock,
         kernel_state.map_identity(game.characters),
         kernel_state.map_identity(game.data),
-        game.clock,
     )
     if sig != _cached_sig:
         _cached_sig = sig
