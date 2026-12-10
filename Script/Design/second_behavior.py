@@ -15,6 +15,7 @@ from Script.Modules.domains import first_record as first_record_domain, flags
 from Script.Modules.domains import growth, h_state, status
 from Script.Modules.gameplay_resolution import narrative_hooks, orgasm_ids
 from Script.Protocol.narrative_payloads import Piece, StoryPayload, Text
+from plugins import working_buffer as working
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -185,14 +186,13 @@ def check_second_effect(
     pl_to_npc -- 玩家对NPC的行为结算
     """
     orgasm_settle = _get_orgasm_settle()
-    orgasm_list: list[str] | None = None
-    mark_list: list[str] | None = None
-
-    def _get_lists() -> tuple[list[str], list[str]]:
-        nonlocal orgasm_list, mark_list
-        if orgasm_list is None or mark_list is None:
-            orgasm_list, mark_list = _collect_orgasm_mark_lists(character_id)
-        return orgasm_list, mark_list
+    orgasm_list: list[str]
+    mark_list: list[str]
+    if activity.has_second_behaviors(character_id):
+        orgasm_list, mark_list = _collect_orgasm_mark_lists(character_id)
+    else:
+        orgasm_list = []
+        mark_list = []
 
     if character_id == 0:
         character_data = identity.of(0)
@@ -205,9 +205,8 @@ def check_second_effect(
             game_type.TargetChange | game_type.CharacterStatusChange
         ) = change_data.target_change[target_id]
         mark_notices = mark_effect(target_id, target_change)
-        _, m_list = _get_lists()
         second_behavior_effect(
-            target_id, target_change, m_list, leading_notices=mark_notices
+            target_id, target_change, mark_list, leading_notices=mark_notices
         )
         _emit_remaining_notices(mark_notices)
 
@@ -224,12 +223,14 @@ def check_second_effect(
             _item_effect_active(character_id)
         if activity.has_second_behaviors(character_id):
             second_behavior_effect(character_id, change_data)
+            h_active = h_state.has_any_active(character_id)
         nonzero_status = status.has_any_nonzero(character_id)
         raw_status = (
             status.raw_map(character_id)
             if (h_active or nonzero_status)
             else None
         )
+        _, _, revs_before = working.revision(h_state.KEY, status.KEY)
         orgasm_settle.orgasm_judge(
             character_id,
             change_data,
@@ -238,9 +239,8 @@ def check_second_effect(
             raw_status=raw_status,
         )
         if activity.has_second_behaviors(character_id):
-            o_list, _ = _get_lists()
             second_behavior_effect(
-                character_id, change_data, o_list, orgasm_settle_flag=True
+                character_id, change_data, orgasm_list, orgasm_settle_flag=True
             )
             lay_soft_egg_id = pregnancy_constant.LAY_SOFT_EGG_SECOND_BEHAVIOR
             if activity.second_behavior(character_id, lay_soft_egg_id):
@@ -249,19 +249,26 @@ def check_second_effect(
                     change_data,
                     [lay_soft_egg_id],
                 )
+        _, _, revs_after = working.revision(h_state.KEY, status.KEY)
+        mark_h_active = h_active if revs_after[0] == revs_before[0] else None
+        mark_nonzero = (
+            nonzero_status if revs_after[1] == revs_before[1] else None
+        )
+        mark_raw_status = (
+            raw_status if revs_after[1] == revs_before[1] else None
+        )
         mark_notices = mark_effect(
             character_id,
             change_data,
-            h_active=h_active,
-            has_nonzero_status=nonzero_status,
-            raw_status=raw_status,
+            h_active=mark_h_active,
+            has_nonzero_status=mark_nonzero,
+            raw_status=mark_raw_status,
         )
         if mark_notices or activity.has_second_behaviors(character_id):
-            _, m_list = _get_lists()
             second_behavior_effect(
                 character_id,
                 change_data,
-                m_list,
+                mark_list,
                 leading_notices=mark_notices,
             )
         if mark_notices:

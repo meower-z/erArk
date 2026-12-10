@@ -114,22 +114,7 @@ class _Record:
         return {name: getattr(self, name) for name in self._fields}
 
     @classmethod
-    def build(cls, fields: Mapping[str, Callable[[core.JSON], object]]) -> None:
-        """
-        给类装上每个字段的只读属性
-        Keyword arguments:
-        fields -- 字段名到把存下的值（没存时为 None）换成读出的值的函数
-        """
-        cls._fields = fields
-        for name, read in fields.items():
-
-            def get(self: Any, _n: str = name, _r: Any = read) -> object:
-                return _r(self._stored.get(_n))
-
-            setattr(cls, name, property(get))
-
-    @classmethod
-    def build_fast(
+    def build(
         cls,
         custom: Mapping[str, Callable[[core.JSON], object]],
         defaults: Mapping[str, core.JSON],
@@ -215,10 +200,8 @@ class Event(_Record):
     skip_instruct_talk: bool
 
 
-Behavior.build_fast(
-    {"start_time": _start, "target_food": _food}, BEHAVIOR_DEFAULT
-)
-Event.build_fast({}, EVENT_DEFAULT)
+Behavior.build({"start_time": _start, "target_food": _food}, BEHAVIOR_DEFAULT)
+Event.build({}, EVENT_DEFAULT)
 
 
 def record(

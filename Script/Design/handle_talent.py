@@ -8,6 +8,7 @@ from Script.Core import get_text, num
 from Script.Config import game_config
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Modules.gameplay_resolution import talent_index
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Design import game_time
 from Script.Modules.domains import (
@@ -126,11 +127,11 @@ def gain_talent(
             achievement_service.settle_and_notify(_("关系"))
 
     if now_gain_type == 0:
-        if abilities.special_talent_due(character_id):
+        if talent_index.special_talent_due(character_id):
             npc_gain_and_lost_cumflation(character_id)
             npc_gain_semen_drinking_climax_talent(character_id)
             chara_settle_drink_talent(character_id)
-        if abilities.lactating_candidate(character_id):
+        if talent_index.lactating_candidate(character_id):
             npc_b_talent_change_for_lactation_flag(character_id)
     if now_gain_type == 3:
         settle_favorite_sex_position(character_id)

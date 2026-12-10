@@ -40,7 +40,6 @@ _DEPS_ROOM_WARDROBE = (*_ROOM_BASE, wardrobe.KEY)
 _DEPS_ROOM_SEX_TOY = (*_ROOM_BASE, h_state.KEY, flags.KEY)
 _DEPS_ROOM_ENTERTAIN = (*_ROOM_BASE, chara_life.entertainment_type.key)
 _DEPS_GLOBAL_FALL = (working.ROSTER_REVISION, abilities.TALENT)
-_DEPS_GLOBAL_WORK_TODAY = (activity.BEHAVIOR,)
 _BATHHOUSE_ENTERTAIN_IDS = frozenset((171, 172, 173, 174))
 
 

@@ -121,6 +121,9 @@ def _cached_lookup(
     cid: int, stored: Mapping[str, Mapping[str, Any]]
 ) -> Identity | None:
     global _table_cache_map
+    if not kernel_state.is_persistent_map(stored):
+        record = stored.get(str(cid))
+        return None if record is None else _identity(cid, record)
     if _table_cache_map is None or not kernel_state.same_map(
         stored, _table_cache_map
     ):

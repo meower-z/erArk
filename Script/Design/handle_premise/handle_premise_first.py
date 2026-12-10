@@ -45,7 +45,8 @@ def _part_sex_in_today(character_id: int, part_id: int) -> int:
     m = first_record.part_sex_minutes(character_id, part_id)
     if m is None:
         return 0
-    return 1 if m // 1440 == core.state().clock // 1440 else 0
+    delta = core.state().clock - m
+    return 1 if 0 <= delta < 1440 else 0
 
 
 @add_premise(constant_promise.Premise.FIRST_SEX_IN_TODAY)

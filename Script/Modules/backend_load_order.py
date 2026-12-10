@@ -41,6 +41,7 @@ from Script.Modules.gameplay_resolution import (
     player_starters,
     start_gate,
     starts,
+    talent_index,
     time_hooks,
 )
 from Script.Modules.npc_action_choice import choose, npc_hook
@@ -112,6 +113,7 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     panel_starters,
     start_gate,
     time_hooks,
+    talent_index,
     events,
     choose,
     npc_hook,

@@ -890,14 +890,8 @@ def extra_exp_settle(
         )
 
     target_id = activity.target(character_id)
-    if (
-        target_id == character_id
-        and h_state.has_any_active(character_id)
-        and h_state.get(character_id, "npc_active_h")
-    ) or (
-        target_id != character_id
-        and h_state.has_any_active(target_id)
-        and h_state.get(target_id, "npc_active_h")
+    if h_state.has_any_active(target_id) and h_state.get(
+        target_id, "npc_active_h"
     ):
         base_chara_experience_common_settle(
             character_id, 37, change_data=change_data

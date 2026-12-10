@@ -41,7 +41,12 @@ from Script.Modules.domains import (
     needs,
     status,
 )
-from Script.Modules.gameplay_resolution import actions, events, view_cache
+from Script.Modules.gameplay_resolution import (
+    actions,
+    events,
+    talent_index,
+    view_cache,
+)
 from plugins import character_predicate_index as cpi, working_buffer as working
 from plugins.expr import (
     BoolExpr,
@@ -172,7 +177,7 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
             core.reset_state(core.preview(core.state(), buf.effects()))
 
         self.assertEqual(
-            cpi.members(core.state(), abilities.PRED_SPECIAL_TALENT_DUE),
+            cpi.members(core.state(), talent_index.PRED_SPECIAL_TALENT_DUE),
             ("1",),
         )
         with working.based_on(core.state()) as buf:
@@ -181,7 +186,7 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
 
         self.assertEqual(abilities.talent(1, core.state())[31], 1)
         self.assertEqual(
-            cpi.members(core.state(), abilities.PRED_SPECIAL_TALENT_DUE), ()
+            cpi.members(core.state(), talent_index.PRED_SPECIAL_TALENT_DUE), ()
         )
 
     def test_expr_py_shared_global_clause_short_circuit_div_zero_safe(
@@ -303,14 +308,14 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
             matched = {tid for _, tid in tf.match(snap)}
             self.assertIn("default200", matched)
 
-    def test_special_talent_predicates_owned_by_abilities_and_off_needs(
+    def test_special_talent_predicates_owned_by_talent_index_and_off_needs(
         self,
     ) -> None:
-        """特殊素质与泌乳谓词归属 abilities 模块且不再订阅 body.needs。"""
-        special_entry = cpi._entries[abilities.PRED_SPECIAL_TALENT_DUE]
-        lact_entry = cpi._entries[abilities.PRED_LACTATING_CANDIDATE]
-        self.assertEqual(special_entry.owner, abilities.__name__)
-        self.assertEqual(lact_entry.owner, abilities.__name__)
+        """特殊素质与泌乳谓词归属独立 gameplay_resolution.talent_index 模块且不再订阅 body.needs。"""
+        special_entry = cpi._entries[talent_index.PRED_SPECIAL_TALENT_DUE]
+        lact_entry = cpi._entries[talent_index.PRED_LACTATING_CANDIDATE]
+        self.assertEqual(special_entry.owner, talent_index.__name__)
+        self.assertEqual(lact_entry.owner, talent_index.__name__)
         self.assertNotIn(needs.KEY, special_entry.char_keys)
         self.assertNotIn(needs.KEY, lact_entry.char_keys)
 
@@ -399,24 +404,43 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
         self.assertIsNot(after, before)
 
     def test_first_sex_in_today_integer_day_boundary(self) -> None:
-        """整数日边界判断与跨午夜行为严格一致。"""
+        """整数分钟差判断与 game_time.count_day_for_datetime == 0 跨午夜及未来时间戳严格一致。"""
         base_clock = core.state().clock
         day_start = (base_clock // 1440) * 1440
+        event_minute = day_start + 1400
+        event_dt = game_time.at(event_minute)
         with working.based_on(core.state()) as buf:
             with first_record.editing(1) as fr:
                 fr.first_part_sex_dict[6] = {
-                    "time": game_time.at(day_start + 10),
+                    "time": event_dt,
                     "target_id": 0,
                     "target_name": "博士",
                     "place": "宿舍",
                     "behavior": "sex",
                 }
             core.reset_state(core.preview(core.state(), buf.effects()))
-        self.assertEqual(first_record.part_sex_minutes(1, 6), day_start + 10)
-        core.reset_state(replace(core.state(), clock=day_start + 1439))
-        self.assertEqual(handle_premise_first.handle_first_sex_in_today(1), 1)
-        core.reset_state(replace(core.state(), clock=day_start + 1440))
-        self.assertEqual(handle_premise_first.handle_first_sex_in_today(1), 0)
+        self.assertEqual(first_record.part_sex_minutes(1, 6), event_minute)
+        for offset, expected in (
+            (-1, 0),
+            (0, 1),
+            (100, 1),
+            (1439, 1),
+            (1440, 0),
+        ):
+            now_min = event_minute + offset
+            core.reset_state(replace(core.state(), clock=now_min))
+            ref = (
+                1
+                if game_time.count_day_for_datetime(
+                    event_dt, game_time.at(now_min)
+                )
+                == 0
+                else 0
+            )
+            self.assertEqual(expected, ref)
+            self.assertEqual(
+                handle_premise_first.handle_first_sex_in_today(1), expected
+            )
 
     def test_clothing_index_matches_full_table_scan_order(self) -> None:
         """内衣与袜子索引与全表遍历结果及顺序逐项一致。"""
