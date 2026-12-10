@@ -18,7 +18,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -181,28 +181,41 @@ def compare_traces(
     return None
 
 
-@contextlib.contextmanager
-def _forced_npc_duration(minutes: int = 1) -> Iterator[None]:
-    """临时将非玩家角色的行动时长钳制为指定分钟数，退出时无条件还原"""
-    from Script.Modules.gameplay_resolution import intent
+class _ForcedNpcDuration:
+    """临时将非玩家角色的行动时长钳制为指定分钟数的上下文管理器，退出时无条件还原"""
 
-    original = intent.behavior_action
+    def __init__(self, minutes: int = 1) -> None:
+        """记录目标钳制分钟数"""
+        self._minutes = minutes
+        self._original: Any = None
 
-    def wrapped(
-        who: int,
-        action_intent: intent.Intent,
-        kind: str | None = None,
-    ) -> core.Action:
-        action = original(who, action_intent, kind)
-        if who != 0:
-            return dataclasses.replace(action, duration=minutes)
-        return action
+    def __enter__(self) -> None:
+        """替换 intent.behavior_action 以钳制非玩家角色行动时长"""
+        from Script.Modules.gameplay_resolution import intent as intent_mod
 
-    intent.behavior_action = wrapped
-    try:
-        yield
-    finally:
-        intent.behavior_action = original
+        original = intent_mod.behavior_action
+        minutes = self._minutes
+
+        def wrapped(
+            who: int,
+            intent: intent_mod.Intent,
+            kind: str | None = None,
+        ) -> core.Action:
+            action = original(who, intent, kind)
+            if who != 0:
+                return dataclasses.replace(action, duration=minutes)
+            return action
+
+        self._original = original
+        intent_mod.behavior_action = wrapped
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        """无条件还原原始 intent.behavior_action"""
+        if self._original is not None:
+            from Script.Modules.gameplay_resolution import intent as intent_mod
+
+            intent_mod.behavior_action = self._original
+            self._original = None
 
 
 def build_oracle_world(world: FullWorld, *, npc_count: int = 12) -> list[int]:
@@ -262,7 +275,7 @@ def run_rest_scenario(
     start_clock = core.state().clock
     active_recorder = recorder if recorder is not None else StepOracleRecorder()
     duration_ctx: contextlib.AbstractContextManager[None] = (
-        _forced_npc_duration(1) if forced_1min else contextlib.nullcontext()
+        _ForcedNpcDuration(1) if forced_1min else contextlib.nullcontext()
     )
     with duration_ctx, active_recorder:
         remaining = minutes
@@ -365,6 +378,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print(f"OK: {len(actual)} steps match")
         return 0
+
+    if args.save_dir is not None:
+        args.save_dir = str(Path(args.save_dir).resolve())
+    if args.command == "record":
+        args.out = str(Path(args.out).resolve())
+    elif args.command == "verify":
+        args.golden = str(Path(args.golden).resolve())
 
     t0 = time.perf_counter()
     records = _run_cli_scenario(args)

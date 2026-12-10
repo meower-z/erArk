@@ -34,9 +34,6 @@ FORCED_1M_GOLDEN = SNAPSHOT_DIR / "step_oracle_forced1m_n12.jsonl.gz"
 class StepOracleGoldenParityTest(SlowTestCase):
     """验证 FullWorld 多角色 REST 场景与黄金轨迹的逐提交严格一致"""
 
-    time_limit = 300
-    first_bonus: tuple[str, ...] = ()
-
     def test_normal_rest_n12_matches_golden(self) -> None:
         """normal_rest_n12 推进 +60 分钟且与黄金轨迹零分歧"""
         golden = read_trace(NORMAL_GOLDEN)

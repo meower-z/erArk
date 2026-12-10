@@ -67,13 +67,29 @@ class CanonicalDigestAndDiffTest(FastTestCase):
             value_digest(frozenset(("b", 2, "a"))),
         )
         self.assertNotEqual(value_digest({1}), value_digest({True}))
+        import struct
+
+        crafted_double = struct.unpack("!d", b"nan;S6:X")[0]
+        self.assertNotEqual(
+            value_digest([float("nan"), "XL1:N;"]),
+            value_digest([crafted_double, [None]]),
+        )
         with self.assertRaises(TypeError):
             value_digest(_CustomUnsupported())
 
     def test_nested_maps_and_index_ignored_in_canonical_digest(self) -> None:
         """嵌套持久化 Map 与普通 dict 摘要一致，且 GameState.index 不影响语义摘要"""
-        plain_nested = {"b": {"x": 1, "y": Fraction(3, 2)}, "a": [True, 0.0]}
+        plain_nested: dict[str, core.JSON] = {
+            "b": {"x": 1, "y": Fraction(3, 2)},
+            "a": (True, 0.0),
+        }
         frozen_nested = core.frozen_data(plain_nested)
+        self.assertEqual(
+            value_digest(
+                {"b": {"x": 1, "y": Fraction(3, 2)}, "a": [True, 0.0]}
+            ),
+            value_digest(plain_nested),
+        )
         self.assertEqual(
             value_digest(plain_nested),
             value_digest(Map(a=(True, 0.0), b=Map(y=Fraction(6, 4), x=1))),
@@ -121,6 +137,18 @@ class CanonicalDigestAndDiffTest(FastTestCase):
         self.assertEqual(by_path["characters.b"][1], MISSING)
         self.assertEqual(by_path["data.global_k"], (MISSING, "v"))
         self.assertEqual(len(diff_states(s1, s2, limit=3)), 3)
+
+    def test_diff_values_distinguishes_equal_hash_key_types(self) -> None:
+        """_diff_values 对仅键类型或负零不同的映射能报出差异而非空列表"""
+        from tests.step_oracle_digest import _diff_values
+
+        diffs_bool_int: list[tuple[str, Any, Any]] = []
+        _diff_values("m", {True: 1}, {1: 1}, diffs_bool_int, 10)
+        self.assertEqual(len(diffs_bool_int), 2)
+
+        diffs_zero: list[tuple[str, Any, Any]] = []
+        _diff_values("m", {0.0: "a"}, {-0.0: "a"}, diffs_zero, 10)
+        self.assertEqual(len(diffs_zero), 2)
 
     def test_gzip_jsonl_round_trip_and_determinism(self) -> None:
         """gzipped JSONL 读写完整还原记录与元数据，且重复写出字节完全一致"""
@@ -282,14 +310,18 @@ class StepOracleRecorderTest(KernelTestCase):
             self.assertIs(core._bodies[name], body)
 
     def test_rust_and_python_fallback_traces_match_exactly(self) -> None:
-        """启用 Rust 引擎（若已编译）与纯 Python 回退录制出的逐步轨迹完全一致"""
+        """启用 Rust 引擎（若已编译）与纯 Python 回退录制出的逐步轨迹完全一致，且未绕过原生本体"""
         run = self._make_toy_runner()
-        primary_records, _ = run()
         if _native.load_native() is not None and core._engine is not None:
+            core._engine.reset_stats()
+            primary_records, _ = run()
+            native_hits = core._engine.stats().get("native_body_hits", 0)
+            self.assertGreater(native_hits, 0)
             with mock.patch.object(core, "_engine", None):
                 fallback_records, _ = run()
             self.assertIsNone(compare_traces(primary_records, fallback_records))
         else:
+            primary_records, _ = run()
             repeat_records, _ = run()
             self.assertIsNone(compare_traces(primary_records, repeat_records))
 

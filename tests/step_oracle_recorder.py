@@ -36,9 +36,12 @@ def _format_event_target(data: object) -> str:
 
 
 def _infer_step_cause(before: core.GameState, after: core.GameState) -> str:
-    """当步骤本体被钩子拦截而未记录显式原因时，由前后状态推断步骤原因"""
+    """由前后语义状态推断步骤原因（不替换内核内置本体，保留 Rust 原生热路径）"""
+    from Script.Kernel import core as core_mod
+
     if after.clock != before.clock:
         return f"time_elapse:{before.clock}->{after.clock}"
+    changed_actions: list[tuple[str, core.Action, core.Action]] = []
     for who in sorted(after.characters):
         act_after = after.characters[who].action
         char_before = before.characters.get(who)
@@ -48,7 +51,16 @@ def _infer_step_cause(before: core.GameState, after: core.GameState) -> str:
         if act_after != act_before:
             if not act_before.end_settled and act_after.end_settled:
                 return f"action_end:{who}:{act_after.action_id}"
+            changed_actions.append((who, act_before, act_after))
+    for who, _act_before, act_after in changed_actions:
+        if (
+            act_after.status is core_mod.ActionStatus.IN_PROGRESS
+            and not act_after.end_settled
+        ):
             return f"action_start:{who}:{act_after.action_id}"
+    if changed_actions:
+        who, _act_before, act_after = changed_actions[0]
+        return f"action_start:{who}:{act_after.action_id}"
     return "step"
 
 
@@ -137,19 +149,6 @@ class StepOracleRecorder:
                 return wrapped
 
             self._wrap_body(core, name, make_wrap)
-
-        wrap_cause(
-            "kernel.StartAction",
-            lambda act: f"action_start:{act.who}:{act.action_id}",
-        )
-        wrap_cause(
-            "kernel.EndAction",
-            lambda act: f"action_end:{act.who}:{act.action_id}",
-        )
-        wrap_cause(
-            "kernel.TimeElapse",
-            lambda start, end: f"time_elapse:{start}->{end}",
-        )
 
         for ev_name in tuple(core._event_specs):
             if ev_name in core._bodies:

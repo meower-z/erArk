@@ -214,7 +214,7 @@ def emit_canonical(
     if kind is float:
         assert isinstance(value, float)
         if math.isnan(value):
-            write(b"Fnan;")
+            write(b"FN;")
         else:
             write(b"F" + struct.pack("!d", value))
         return
@@ -361,19 +361,21 @@ def _diff_values(
     if len(diffs) >= limit or _same_value(expected, actual):
         return
     if isinstance(expected, Mapping) and isinstance(actual, Mapping):
-        all_keys = sorted(set(expected) | set(actual), key=canonical_bytes)
-        for key in all_keys:
+        exp_by_key = {canonical_bytes(k): (k, v) for k, v in expected.items()}
+        act_by_key = {canonical_bytes(k): (k, v) for k, v in actual.items()}
+        for key_bytes in sorted(set(exp_by_key) | set(act_by_key)):
             if len(diffs) >= limit:
                 return
-            child_path = f"{path}.{key}"
-            if key not in expected:
-                diffs.append((child_path, MISSING, actual[key]))
-            elif key not in actual:
-                diffs.append((child_path, expected[key], MISSING))
+            if key_bytes not in exp_by_key:
+                act_k, act_v = act_by_key[key_bytes]
+                diffs.append((f"{path}.{act_k}", MISSING, act_v))
+            elif key_bytes not in act_by_key:
+                exp_k, exp_v = exp_by_key[key_bytes]
+                diffs.append((f"{path}.{exp_k}", exp_v, MISSING))
             else:
-                _diff_values(
-                    child_path, expected[key], actual[key], diffs, limit
-                )
+                exp_k, exp_v = exp_by_key[key_bytes]
+                _act_k, act_v = act_by_key[key_bytes]
+                _diff_values(f"{path}.{exp_k}", exp_v, act_v, diffs, limit)
         return
     if isinstance(expected, (list, tuple)) and isinstance(
         actual, (list, tuple)
