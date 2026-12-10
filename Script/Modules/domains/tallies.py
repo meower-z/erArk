@@ -15,7 +15,7 @@ add 加 0 与 set 同值不记操作，adopt_old_save 会将旧存档存在的�
 from collections.abc import Mapping
 from typing import Any, cast
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from plugins import working_buffer as working
 
 KEY = "base.tallies"
@@ -93,6 +93,14 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
 
 
 working.register(KEY, kernel_state.EMPTY_DATA, fold, direct_commit=True)
+schema.declare_family(
+    KEY,
+    "global",
+    schema.Int(0),
+    default=kernel_state.EMPTY_DATA,
+    sparse=True,
+    fold=True,
+)
 
 
 @core.rule(KEY)

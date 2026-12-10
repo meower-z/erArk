@@ -86,10 +86,8 @@ def blank(character_id: int) -> core.Action:
     Return arguments:
     Action -- 发呆的行动
     """
-    game = core.state()
-    ticked = game.data.get(actions.TICKED)
-    if not isinstance(ticked, int):
-        ticked = game.clock
+    game = core.read_state()
+    ticked = actions.ticked(game)
     return intent.behavior_action(
         character_id,
         {

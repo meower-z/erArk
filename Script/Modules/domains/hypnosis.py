@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, TypedDict, cast
 
 from Script.Core import game_type
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 KEY = "mind.hypnosis"
@@ -49,6 +49,21 @@ DEFAULT: Hypnosis = {
 """ 角色没有 mind.hypnosis 时读到的默认值 """
 
 working.register(KEY, {})
+schema.declare_struct(
+    KEY,
+    "character",
+    {
+        "hypnosis_degree": schema.Num(0),
+        "increase_body_sensitivity": schema.Bool(False),
+        "force_ovulation": schema.Bool(False),
+        "blockhead": schema.Bool(False),
+        "active_h": schema.Bool(False),
+        "roleplay": schema.Vec(schema.ColumnKind.INT, None, ()),
+        "pain_as_pleasure": schema.Bool(False),
+    },
+    default=core.EMPTY_DATA,
+    sparse=True,
+)
 
 
 def _same_val(a: object, b: object) -> bool:

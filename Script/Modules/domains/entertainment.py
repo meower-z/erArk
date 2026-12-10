@@ -10,7 +10,7 @@ base.hotel_room 是玩家预订的旅馆房间档次，0 表示没有预订，1 
 from collections.abc import Mapping
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 PARTY = "base.party_days"
@@ -26,6 +26,14 @@ PICKLED_HOTEL = "love_hotel_room_lv"
 
 working.register(PARTY, cast(core.JSON, NO_PARTY))
 working.register(HOTEL, 0)
+schema.declare_family(
+    PARTY,
+    "global",
+    schema.Int(0),
+    default=cast(core.JSON, NO_PARTY),
+    sparse=False,
+)
+schema.declare_scalar(HOTEL, "global", schema.Int(0))
 
 
 def _days(game: core.GameState | None) -> Mapping[str, int]:

@@ -12,7 +12,7 @@ from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from Script.Core import constant
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import activity, roster
 from Script.Modules.domains.room_set import (
     EMPTY_OCCUPANTS as EMPTY_OCCUPANTS,
@@ -32,6 +32,7 @@ BY_ROOM = "scene.by_room"
 """ 派生索引键：存放在 GameState.index 中的持久化反向房间成员集合索引（运行态派生，不落盘） """
 
 working.register(CLOSED, kernel_state.EMPTY_DATA)
+schema.declare_family(CLOSED, "global", schema.Int(0), sparse=True)
 
 
 def _parse_active_cid(who: str) -> int | None:

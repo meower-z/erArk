@@ -13,7 +13,7 @@ from typing import Any, TypedDict, cast
 
 from Script.Core import num
 from Script.Core.num import Num
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from plugins import working_buffer as working
 
 KEY = "h.meters"
@@ -115,6 +115,21 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
 
 working.register(KEY, _DEFAULT_MAP, fold, direct_commit=True)
 working.register(SHOOT_POSITION, 0)
+schema.declare_struct(
+    KEY,
+    "character",
+    {
+        "eja_max": schema.Int(0),
+        "eja": schema.Num(0),
+        "semen_max": schema.Int(0),
+        "semen": schema.Num(0),
+        "extra_semen": schema.Int(0),
+    },
+    default=_DEFAULT_MAP,
+    sparse=False,
+    fold=True,
+)
+schema.declare_scalar(SHOOT_POSITION, "global", schema.Int(0))
 
 
 @core.rule(KEY)

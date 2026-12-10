@@ -9,7 +9,7 @@ import datetime
 from collections.abc import Callable
 from dataclasses import replace
 from types import FunctionType, MappingProxyType
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from Script.Config import game_config
 from Script.Core import get_text, num
@@ -99,7 +99,7 @@ def set_clock(new_time: datetime.datetime) -> None:
     """
     game = core.state()
     clock = game_time.minutes(new_time)
-    settled_day = cast(int, game.data[actions.SETTLED_DAY])
+    settled_day = actions.settled_day(game)
     updated = core.with_data(
         replace(game, clock=clock),
         {

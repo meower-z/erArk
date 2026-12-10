@@ -13,7 +13,7 @@ import contextlib
 from collections.abc import Callable, Collection, Iterator, Mapping
 from typing import Any, cast
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from plugins import working_buffer as working
 
 _MISSING = object()
@@ -26,6 +26,63 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def _declare_schema(
+    key: str,
+    default: object,
+    encode: Callable[..., core.JSON],
+    encoded_default: core.JSON,
+    column: schema.ColumnSpec | None,
+) -> None:
+    if encode is int_table:
+        val_spec = schema.Int(0) if column is None else column
+        schema.declare_family(
+            key, "character", val_spec, default=encoded_default
+        )
+        return
+    if column is not None:
+        if column.kind is schema.ColumnKind.BAG:
+            schema.declare_bag(key, "character", default=encoded_default)
+        else:
+            schema.declare_scalar(
+                key, "character", column, default=encoded_default
+            )
+        return
+    if encode is int_set:
+        schema.declare_scalar(
+            key,
+            "character",
+            schema.Vec(schema.ColumnKind.INT, None, ()),
+            default=encoded_default,
+        )
+        return
+    if encode is sequence:
+        seq = encoded_default if isinstance(encoded_default, tuple) else ()
+        max_len = len(seq) if seq else None
+        schema.declare_scalar(
+            key,
+            "character",
+            schema.Vec(schema.ColumnKind.INT, max_len, seq),
+            default=encoded_default,
+        )
+        return
+    if type(default) is bool:
+        schema.declare_scalar(
+            key, "character", schema.Bool(default), default=encoded_default
+        )
+        return
+    if type(default) is int:
+        schema.declare_scalar(
+            key, "character", schema.Int(default), default=encoded_default
+        )
+        return
+    if type(default) is str:
+        schema.declare_scalar(
+            key, "character", schema.Enum(default), default=encoded_default
+        )
+        return
+    schema.declare_bag(key, "character", default=encoded_default)
+
+
 class CharaKey[T]:
     """一个角色键：键名、默认值、旧存档里的属性路径与一对换算函数"""
 
@@ -36,6 +93,8 @@ class CharaKey[T]:
         old: str,
         encode: Callable[[T], core.JSON] = _plain,
         decode: Callable[[core.JSON], T] = _plain,
+        *,
+        column: schema.ColumnSpec | None = None,
     ) -> None:
         """
         在 working 与 BY_KEY 里登记这个角色键
@@ -45,6 +104,7 @@ class CharaKey[T]:
         old -- 旧存档里角色对象上的属性路径，如 "relationship.nation"
         encode -- 把值换成存下的 JSON
         decode -- 把存下的 JSON 换成读出的值
+        column -- 可选的显式列规格，未给时按 encode 与 default 推断
         """
         self.key = key
         """ 键名 """
@@ -56,7 +116,9 @@ class CharaKey[T]:
         """ 值换成存下的 JSON """
         self.decode = decode
         """ 存下的 JSON 换成新值 """
-        working.register(key, encode(default))
+        encoded_default = encode(default)
+        working.register(key, encoded_default)
+        _declare_schema(key, default, encode, encoded_default, column)
         BY_KEY[key] = self
 
     def __call__(self, cid: int, game: core.GameState | None = None) -> T:

@@ -11,7 +11,7 @@ from typing import Any, TypeGuard
 from Script.Config import game_config
 from Script.Core import game_type, num
 from Script.Core.num import Num
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 
 MAPS = frozenset((dict, MappingProxyType, *kernel_state.PERSISTENT_MAP_TYPES))
 """ 编解码与比对时跳过 Mapping 抽象基类检查的映射类型 """
@@ -31,6 +31,21 @@ FIELD_ORDER: tuple[str, ...] = (
     "condom_decoration",
 )
 """ 编码输出的规范字段顺序 """
+SCHEMA_FIELDS: Mapping[str, schema.ColumnSpec] = {
+    "body_semen": schema.Bag(core.EMPTY_DATA),
+    "cloth_semen": schema.Bag(core.EMPTY_DATA),
+    "cloth_locker_semen": schema.Bag(core.EMPTY_DATA),
+    "locker_init": schema.Bool(False),
+    "body_semen_in_unconscious": schema.Vec(schema.ColumnKind.INT, None, ()),
+    "cloth_semen_in_unconscious": schema.Vec(schema.ColumnKind.INT, None, ()),
+    "a_clean": schema.Int(0),
+    "enema_capacity": schema.Int(0),
+    "semen_flow": schema.Bag(()),
+    "penis_dirty_dict": schema.Bag(core.EMPTY_DATA),
+    "absorbed_total_semen": schema.Num(0),
+    "condom_decoration": schema.Bag(core.EMPTY_DATA),
+}
+""" body.dirty 的声明式字段规格 """
 
 
 def canonical(data: Mapping[str, core.JSON]) -> dict[str, core.JSON]:

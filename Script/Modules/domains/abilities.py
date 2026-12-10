@@ -17,7 +17,7 @@ from collections.abc import (
 )
 from typing import Any, cast
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from plugins import working_buffer as working
 
 ABILITY = "abilities.ability"
@@ -109,6 +109,14 @@ def _apply(game: core.GameState, change: core.Change) -> core.GameState:
 
 for _key in PICKLED.values():
     working.register(_key, kernel_state.EMPTY_DATA, fold, direct_commit=True)
+    schema.declare_family(
+        _key,
+        "character",
+        schema.Int(0),
+        default=kernel_state.EMPTY_DATA,
+        sparse=True,
+        fold=True,
+    )
     core.rule(_key)(_apply)
 
 

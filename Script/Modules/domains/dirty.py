@@ -17,7 +17,7 @@ from typing import Any, cast
 from Script.Config import game_config
 from Script.Core import game_type
 from Script.Core.num import Num
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import dirty_codec
 from plugins import working_buffer as working
 
@@ -31,6 +31,13 @@ _SCALAR_DEFAULTS: Mapping[str, Any] = {
 }
 
 working.register(KEY, {})
+schema.declare_struct(
+    KEY,
+    "character",
+    dirty_codec.SCHEMA_FIELDS,
+    default=core.EMPTY_DATA,
+    sparse=True,
+)
 
 _open: dict[int, game_type.DIRTY] = {}
 

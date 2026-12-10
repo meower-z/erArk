@@ -178,7 +178,7 @@ def now() -> datetime.datetime:
     Return arguments:
     datetime.datetime -- 当前游戏时间
     """
-    return at(core.state().clock)
+    return at(core.clock())
 
 
 def minutes(dt: datetime.datetime) -> int:

@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import chara_key, identity
 from Script.Modules.domains.chara_key import CharaKey
 from Script.Modules.save_load import reset
@@ -55,6 +55,7 @@ officeroom: CharaKey[list[str]] = CharaKey(
     "officeroom",
     chara_key.sequence,
     chara_key.list_of,
+    column=schema.Vec(schema.ColumnKind.ENUM, None, ()),
 )
 """ 所属办公室坐标 """
 work_type: CharaKey[int] = CharaKey("life.work_type", 0, "work.work_type")
@@ -109,6 +110,7 @@ borrow_book_history: CharaKey[list[dict[str, Any]]] = CharaKey(
     "entertainment.borrow_book_history",
     _history,
     _history_of,
+    column=schema.Bag(()),
 )
 """ 借书历史，每条记录有 book_id、book_name、borrow_time、return_time、total_read_count """
 

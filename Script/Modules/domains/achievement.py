@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from Script.Core import game_type
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 from Script.Modules.save_load import pickled
 
@@ -38,6 +38,24 @@ DEFAULT = cast(Mapping[str, core.JSON], _encode(vars(game_type.ACHIEVEMENT())))
 """ 没有 world.achievement 时读到的值 """
 
 working.register(KEY, DEFAULT)
+schema.declare_struct(
+    KEY,
+    "global",
+    {
+        name: (
+            schema.Bag(value)
+            if isinstance(value, Mapping)
+            else (
+                schema.Vec(schema.ColumnKind.INT, None, ())
+                if isinstance(value, tuple)
+                else schema.Int(cast(int, value))
+            )
+        )
+        for name, value in DEFAULT.items()
+    },
+    default=DEFAULT,
+    sparse=False,
+)
 
 
 def _data(game: core.GameState | None) -> Mapping[str, core.JSON]:

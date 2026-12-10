@@ -16,7 +16,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from Script.Core import game_type
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import counts, kitchen
 from Script.Modules.gameplay_resolution import readonly
 from plugins import working_buffer as working
@@ -39,6 +39,15 @@ working.register(
     ITEMS, kernel_state.EMPTY_DATA, counts.fold, direct_commit=True
 )
 working.register(FOODS, ())
+schema.declare_family(
+    ITEMS,
+    "character",
+    schema.Int(0),
+    default=kernel_state.EMPTY_DATA,
+    sparse=True,
+    fold=True,
+)
+schema.declare_bag(FOODS, "character", default=())
 
 
 @core.rule(ITEMS)

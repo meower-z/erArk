@@ -18,7 +18,7 @@ from typing import cast
 from uuid import UUID
 
 from Script.Core import game_type
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import work
 from plugins import working_buffer as working
 from Script.Config import game_config
@@ -134,6 +134,13 @@ working.register(
 )
 working.register(TRADERS, kernel_state.EMPTY_DATA)
 working.register(AUTO_TRADE, kernel_state.EMPTY_DATA)
+schema.declare_scalar(INCOME, "global", schema.Int(0), fold=True)
+schema.declare_scalar(SHOPS, "global", schema.Vec(schema.ColumnKind.ENUM))
+schema.declare_family(SHELVES, "global", schema.Bag(kernel_state.EMPTY_DATA))
+schema.declare_family(SUPPLY, "global", schema.Num(1))
+schema.declare_family(TRADED, "global", schema.Int(0), fold=True)
+schema.declare_family(TRADERS, "global", schema.Int(0))
+schema.declare_family(AUTO_TRADE, "global", schema.Bag(kernel_state.EMPTY_DATA))
 
 
 @core.rule(INCOME)

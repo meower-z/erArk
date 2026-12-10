@@ -7,7 +7,7 @@
 
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 from Script.Modules.save_load import pickled
 
@@ -22,6 +22,7 @@ START = (
 """ 新游戏的收藏地点 """
 
 working.register(KEY, ())
+schema.declare_bag(KEY, "global", default=())
 
 
 def places(game: core.GameState | None = None) -> list[list[str]]:

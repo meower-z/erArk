@@ -14,7 +14,7 @@ from contextlib import AbstractContextManager, contextmanager
 from typing import Any, Literal, cast, overload
 
 from Script.Core import game_type
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 KEY = "growth.child"
@@ -39,6 +39,7 @@ _open: dict[int, game_type.CHILD_GROWTH] = {}
 """ 可重入 editing(cid) 当前正在编辑的实例 """
 
 working.register(KEY, None)
+schema.declare_bag(KEY, "character", default=None)
 
 
 def _encode_dt(value: Any) -> core.JSON:

@@ -9,7 +9,7 @@ mode.debug 是 debug 模式。
 
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 from Script.Modules.save_load import pickled
 
@@ -30,6 +30,7 @@ PICKLED = {
 
 for _key in (*PICKLED.values(), DEBUG):
     working.register(_key, False)
+    schema.declare_scalar(_key, "global", schema.Bool(False))
 
 
 def _set(key: str, on: bool) -> None:

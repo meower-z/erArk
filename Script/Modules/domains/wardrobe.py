@@ -17,7 +17,7 @@ from typing import Any, cast
 
 from Script.Config import game_config
 from Script.Core import game_type
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import counts, identity
 from Script.Modules.gameplay_resolution import readonly
 from plugins import working_buffer as working
@@ -154,7 +154,25 @@ def encode(cloth: game_type.CLOTH) -> dict[str, core.JSON]:
     return {name: _encoded(attrs[name]) for name in FIELDS}
 
 
-working.register(KEY, encode(game_type.CLOTH()))
+_DEFAULT_CLOTH = encode(game_type.CLOTH())
+working.register(KEY, _DEFAULT_CLOTH)
+schema.declare_struct(
+    KEY,
+    "character",
+    {
+        "clothing_tem": schema.Vec(schema.ColumnKind.INT, None, ()),
+        "cloth_wear": schema.Bag(core.EMPTY_DATA),
+        "cloth_off": schema.Bag(core.EMPTY_DATA),
+        "cloth_locker_in_shower": schema.Bag(core.EMPTY_DATA),
+        "cloth_locker_in_dormitory": schema.Bag(core.EMPTY_DATA),
+        "cloth_see": schema.Bag(core.EMPTY_DATA),
+        "stolen_panties_in_unconscious": schema.Bool(False),
+        "stolen_socks_in_unconscious": schema.Bool(False),
+        "equipment_condition": schema.Int(0),
+    },
+    default=_DEFAULT_CLOTH,
+    sparse=False,
+)
 
 
 @dataclass(frozen=True, slots=True)

@@ -12,7 +12,7 @@ import bisect
 from collections.abc import Collection, Iterable, Mapping
 from typing import Any, NewType, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.gameplay_resolution import derived_registry
 from plugins import working_buffer as working
 
@@ -46,6 +46,12 @@ def _check_eligible(who: str) -> None:
 
 working.register(FORBIDDEN, ())
 working.register(NAMES, ())
+schema.declare_scalar(
+    FORBIDDEN, "global", schema.Vec(schema.ColumnKind.INT, None, ())
+)
+schema.declare_scalar(
+    NAMES, "global", schema.Vec(schema.ColumnKind.ENUM, None, ())
+)
 working.set_eligibility_guard(_check_eligible)
 
 

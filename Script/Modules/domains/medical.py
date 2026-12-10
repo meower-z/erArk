@@ -14,7 +14,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, cast
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import medical_patient
 from plugins import working_buffer as working
 from Script.Modules.save_load import migrate_medical
@@ -79,6 +79,32 @@ DEAD_FIELDS = (
 working.register(KEY, cast(core.JSON, SMALL))
 working.register(CLINIC, {})
 working.register(WARD, {})
+schema.declare_struct(
+    KEY,
+    "global",
+    {
+        "price_ratio_percent": schema.Int(0),
+        "new_price_ratio_percent": schema.Int(0),
+        "bed_modules": schema.Int(0),
+        "opened_milli": schema.Bag(core.EMPTY_DATA),
+        "surgery_records": schema.Bag(()),
+        "income_today": schema.Int(0),
+        "income_total": schema.Int(0),
+        "weekly_weighted_treatment": schema.Int(0),
+        "daily_counters": schema.Bag(None),
+        "recent_reports": schema.Bag(()),
+        "priority_mode": schema.Enum(""),
+        "player_patient_id": schema.Int(0),
+        "examined_patient_ids": schema.Vec(schema.ColumnKind.INT, None, ()),
+        "doctor_specializations": schema.Bag(core.EMPTY_DATA),
+    },
+    default=cast(core.JSON, SMALL),
+    sparse=False,
+)
+schema.declare_family(
+    CLINIC, "global", schema.Bag(core.EMPTY_DATA), sparse=True
+)
+schema.declare_family(WARD, "global", schema.Bag(core.EMPTY_DATA), sparse=True)
 
 
 class Medical:

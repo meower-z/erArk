@@ -11,7 +11,7 @@ log.inputs 是玩家最近的原始输入字符串元组，旧的在前，至多
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from plugins import working_buffer as working
 from Script.Modules.save_load import pickled
 
@@ -32,6 +32,19 @@ working.register(TRIGGERED, kernel_state.EMPTY_DATA)
 working.register(TODAY, kernel_state.EMPTY_DATA)
 working.register(LOG, {"recent": (), "daily": ""})
 working.register(INPUTS, ())
+schema.declare_family(TRIGGERED, "global", schema.Bool(False), sparse=True)
+schema.declare_family(TODAY, "global", schema.Bool(False), sparse=True)
+schema.declare_struct(
+    LOG,
+    "global",
+    {
+        "recent": schema.Vec(schema.ColumnKind.ENUM, RECENT_MAX, ()),
+        "daily": schema.Bag(""),
+    },
+    default={"recent": (), "daily": ""},
+    sparse=False,
+)
+schema.declare_bag(INPUTS, "global", default=())
 
 
 def _ids(key: str) -> Mapping[str, bool]:

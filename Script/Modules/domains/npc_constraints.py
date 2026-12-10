@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from Script.Core import constant
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 KEY = "npc.constraint"
@@ -49,6 +49,7 @@ DISCOVERY_REACTIONS = frozenset(
 """ 目击H反应约束允许的行为id封闭集合 """
 
 working.register(KEY, None)
+schema.declare_bag(KEY, "character", default=None)
 
 
 def _require_npc(who: int) -> int:

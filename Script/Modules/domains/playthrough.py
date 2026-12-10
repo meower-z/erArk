@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from Script.Core import get_text
 from Script.Design import attr_calculation
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 from Script.Modules.save_load import pickled
 
@@ -44,6 +44,14 @@ PICKLED = {
 
 working.register(SETTINGS, {table: {} for table in TABLES})
 working.register(ROUND, 1)
+schema.declare_struct(
+    SETTINGS,
+    "global",
+    {table: schema.Bag(core.EMPTY_DATA) for table in TABLES},
+    default={table: {} for table in TABLES},
+    sparse=False,
+)
+schema.declare_scalar(ROUND, "global", schema.Int(1))
 
 type Notice = Callable[[str], None]
 _notices: list[Notice] = []

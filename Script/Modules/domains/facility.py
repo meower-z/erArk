@@ -14,7 +14,7 @@ from typing import cast
 
 from Script.Config import game_config
 from Script.Core import get_text
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import production, recruit, tallies
 from plugins import working_buffer as working
 from Script.Modules.save_load import reset
@@ -40,6 +40,9 @@ LINE_LEVELS: tuple[tuple[int, str, tuple[int, ...]], ...] = (
 working.register(LEVEL, None)
 working.register(OPEN, None)
 working.register(EFFECTIVENESS, START_EFFECTIVENESS)
+schema.declare_bag(LEVEL, "global", default=None)
+schema.declare_bag(OPEN, "global", default=None)
+schema.declare_scalar(EFFECTIVENESS, "global", schema.Int(START_EFFECTIVENESS))
 
 
 def _map(key: str, game: core.GameState | None) -> Mapping[str, core.JSON]:

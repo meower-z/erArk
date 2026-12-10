@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from typing import Any, cast
 
 from Script.Core import game_type
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 KEY = "body.pregnancy"
@@ -62,6 +62,30 @@ _open: dict[int, game_type.PREGNANCY] = {}
 """ 可重入 editing(cid) 当前正在编辑的实例 """
 
 working.register(KEY, cast(core.JSON, DEFAULT))
+schema.declare_struct(
+    KEY,
+    "character",
+    {
+        "milk_max": schema.Int(200),
+        "fertilization_rate": schema.Num(0),
+        "reproduction_period": schema.Int(0),
+        "ovulation_flag": schema.Bool(False),
+        "fertilization_time": schema.Time(None),
+        "born_time": schema.Time(None),
+        "unconscious_fertilization": schema.Bool(True),
+        "lactation_flag": schema.Bool(False),
+        "eggs": schema.Bag(core.EMPTY_DATA),
+        "next_egg_id": schema.Int(0),
+        "acceleration_days": schema.Num(0.0),
+        "growth_acceleration_days": schema.Num(0.0),
+        "fetus_count": schema.Int(0),
+        "identical_twins": schema.Bool(False),
+        "external_ovulation_chance": schema.Bool(False),
+        "prenatal_point": schema.Num(0.0),
+    },
+    default=cast(core.JSON, DEFAULT),
+    sparse=True,
+)
 
 
 def _is_unset_time(dt: datetime.datetime) -> bool:

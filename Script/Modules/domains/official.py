@@ -13,7 +13,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, cast
 
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 WORK = "base.office_work"
@@ -28,6 +28,11 @@ TIMES = ("add_time", "time")
 working.register(WORK, 200)
 working.register(QUEUE, ())
 working.register(HISTORY, {})
+schema.declare_scalar(WORK, "global", schema.Int(200))
+schema.declare_bag(QUEUE, "global", default=())
+schema.declare_family(
+    HISTORY, "global", schema.Bag(core.EMPTY_DATA), sparse=True
+)
 
 
 def _put(key: str, new: core.JSON) -> None:

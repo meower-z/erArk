@@ -13,7 +13,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from Script.Core import game_type
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from plugins import working_buffer as working
 
 KEY = "base.dining_hall"
@@ -23,6 +23,9 @@ type Shelves = Mapping[str, Mapping[str, Mapping[str, core.JSON]]]
 """ 存下的货架：食谱id的字符串到食物uid的字符串到食物记录 """
 
 working.register(KEY, kernel_state.EMPTY_DATA)
+schema.declare_family(
+    KEY, "global", schema.Bag(kernel_state.EMPTY_DATA), sparse=True
+)
 
 
 def _stored(game: core.GameState | None = None) -> Shelves:

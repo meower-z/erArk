@@ -33,6 +33,7 @@ from Script.Modules.domains.activity_record import (
     EVENT_DEFAULT,
     Behavior,
     Event,
+    declare_schemas,
     record,
 )
 from Script.Modules.gameplay_resolution import readonly
@@ -72,6 +73,7 @@ working.register(EVENT, {})
 working.register(POSITION, ("0", "0"))
 working.register(TARGET, 0)
 working.register(DEAD, False)
+declare_schemas(*KEYS)
 
 
 def _get(cid: int, key: str, game: core.GameState | None) -> Any:

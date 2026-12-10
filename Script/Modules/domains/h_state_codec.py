@@ -12,7 +12,7 @@ from typing import Any, TypeGuard, cast
 from Script.Config import game_config
 from Script.Core import game_type
 from Script.Design import game_time
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 
 MAPS = frozenset((dict, MappingProxyType, *kernel_state.PERSISTENT_MAP_TYPES))
 """ 跳过 Mapping 抽象基类检查的映射类型 """
@@ -60,6 +60,32 @@ INT_ORGASM_DICTS = (
 _PARTS = ("mouth", "L_hand", "R_hand", "penis", "anal")
 _EMPTY_SIDE: core.JSON = (dict.fromkeys(_PARTS, (-1, -1)), ((-1,), -1))
 _DEFAULT_TEMPLATE_FROZEN: core.JSON = {"A": _EMPTY_SIDE, "B": _EMPTY_SIDE}
+
+
+def _scalar_col(name: str, default: core.JSON) -> schema.ColumnSpec:
+    if name == "condom_count":
+        return schema.Vec(schema.ColumnKind.INT, 2, (0, 0))
+    if name == "shoot_semen_amount":
+        return schema.Num(0)
+    if type(default) is bool:
+        return schema.Bool(default)
+    return schema.Int(cast(int, default))
+
+
+SCHEMA_FIELDS: Mapping[str, schema.ColumnSpec] = (
+    {
+        name: _scalar_col(name, default)
+        for name, default in SCALAR_DEFAULTS.items()
+    }
+    | {name: schema.Bag(core.EMPTY_DATA) for name in INT_ORGASM_DICTS}
+    | {
+        "plural_orgasm_set": schema.Vec(schema.ColumnKind.INT, None, ()),
+        "orgasm_count": schema.Bag(core.EMPTY_DATA),
+        "body_item": schema.Bag(core.EMPTY_DATA),
+        "group_sex_body_template_dict": schema.Bag(None),
+    }
+)
+""" h.state 的声明式字段规格 """
 
 
 def _freeze(value: Any) -> core.JSON:

@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal, cast, overload
 
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 KEY = "chara.action_info"
@@ -115,6 +115,46 @@ _DEFAULTS: Mapping[str, core.JSON] = {
 
 FIELDS: frozenset[str] = frozenset(_DEFAULTS)
 working.register(KEY, {})
+schema.declare_struct(
+    KEY,
+    "character",
+    {
+        "talk_count": schema.Int(0),
+        "talk_time": schema.Time(None),
+        "last_move_time": schema.Time(None),
+        "last_training_time": schema.Time(None),
+        "last_shower_time": schema.Time(None),
+        "last_conscious_h_time": schema.Time(None),
+        "last_unconscious_h_time": schema.Time(None),
+        "social_contact_last_time": schema.Bag(core.EMPTY_DATA),
+        "sleep_time": schema.Time(None),
+        "sleep_disturbed_end_time": schema.Time(None),
+        "plan_to_wake_time": schema.Vec(schema.ColumnKind.INT, 2, (6, 0)),
+        "plan_to_sleep_time": schema.Vec(schema.ColumnKind.INT, 2, (18, 0)),
+        "wake_time": schema.Time(None),
+        "social_contact_last_cut_down_time": schema.Bag(core.EMPTY_DATA),
+        "h_interrupt": schema.Int(0),
+        "follow_wait_time": schema.Int(0),
+        "last_eaj_add_time": schema.Time(None),
+        "check_out_time": schema.Time(None),
+        "eat_food_restaurant": schema.Int(-1),
+        "ask_group_sex_refuse_chara_id_list": schema.Vec(
+            schema.ColumnKind.INT, None, ()
+        ),
+        "ask_close_door_flag": schema.Bool(False),
+        "move_talk_time": schema.Time(None),
+        "have_shown_waiting_in_now_instruct": schema.Bool(False),
+        "health_check_today": schema.Int(0),
+        "interacting_character_end_info": schema.Bag((-1, None)),
+        "past_move_position_list": schema.Bag(()),
+        "last_gift_time": schema.Time(None),
+        "day_first_shoot_semen": schema.Bool(True),
+        "find_another_toilet": schema.Vec(schema.ColumnKind.ENUM, None, ()),
+        "carry_chara_id": schema.Int(0),
+    },
+    default=core.EMPTY_DATA,
+    sparse=True,
+)
 
 
 def _encode_dt(value: Any) -> int | None:

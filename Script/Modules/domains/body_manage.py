@@ -9,7 +9,7 @@
 from collections.abc import Collection, Mapping
 from typing import Any, cast
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import counts
 from plugins import working_buffer as working
 
@@ -19,6 +19,13 @@ PICKLED = "body_manage"
 """ 版本 19 之前的存档里，角色对象上身体管理的属性名 """
 
 working.register(KEY, kernel_state.EMPTY_DATA)
+schema.declare_family(
+    KEY,
+    "character",
+    schema.Int(0),
+    default=kernel_state.EMPTY_DATA,
+    sparse=True,
+)
 
 
 def of(cid: int, game: core.GameState | None = None) -> counts.Table[int]:
