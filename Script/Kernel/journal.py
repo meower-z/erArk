@@ -293,6 +293,14 @@ class Journal:
                 ordered.append(item)
         return tuple(ordered)
 
+    def clear_feed(self) -> None:
+        """清空当前变更流并重置活跃标记的变更流偏移"""
+        if not self._feed:
+            return
+        del self._feed[:]
+        for mark in self._marks:
+            mark.target_feed = 0
+
     def drain_feed(self) -> tuple[tuple[int, int, int], ...]:
         """返回自上次排空以来的去重 (scope_code, row_id, slot_id) 事件并清空变更流"""
         events = self.peek_feed()

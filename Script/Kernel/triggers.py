@@ -34,6 +34,9 @@ type SendFn = Callable[[str, tuple[object, ...]], object]
 type EventScope = Literal["global", "per-protagonist"]
 type CheckId = tuple[int, str | None]
 
+ACTIONS_ALL: Slot = ("aa",)
+""" 任意角色行动变动槽，供声明 read_actions=True 的全局 World 原生触发器订阅 """
+
 
 def eval_check(
     spec: "EventSpec",
@@ -87,15 +90,20 @@ def eval_event(
 
 @dataclass(frozen=True, slots=True)
 class EventSpec:
-    """单条内核事件的元数据：事件名、作用域、主角平手排序键与静态整数优先级"""
+    """单条内核事件的元数据：事件名、作用域、排序键、优先级与可选 World 原生触发配置"""
 
     name: str
     scope: EventScope
     order_key: Callable[[str], Any] | None = None
     priority: int = 0
+    world_trigger: Callable[..., Any] | None = None
+    read_tables: tuple[str, ...] = ()
+    read_clock: bool = False
+    read_actions: bool = False
+    read_roster: bool = False
 
     def __post_init__(self) -> None:
-        """校验作用域、平手排序键与精确整数优先级"""
+        """校验作用域、平手排序键、精确整数优先级与可选 World 原生触发声明"""
         if self.scope not in ("global", "per-protagonist"):
             raise ValueError(f"unknown event scope {self.scope!r}")
         if self.order_key is not None and self.scope != "per-protagonist":
@@ -105,6 +113,19 @@ class EventSpec:
         if type(self.priority) is not int:
             raise TypeError(
                 f"event priority must be int, got {type(self.priority).__name__}"
+            )
+        if self.world_trigger is not None and not callable(self.world_trigger):
+            raise TypeError("world_trigger must be callable or None")
+        if not isinstance(self.read_tables, tuple) or any(
+            type(tbl) is not str for tbl in self.read_tables
+        ):
+            raise TypeError("read_tables must be a tuple of str")
+        if not all(
+            isinstance(flag, bool)
+            for flag in (self.read_clock, self.read_actions, self.read_roster)
+        ):
+            raise TypeError(
+                "read_clock, read_actions, and read_roster must be bool"
             )
 
 
@@ -119,6 +140,7 @@ class TriggerTracker:
         "_py_subs",
         "_py_sub_slots",
         "_index_sub_slots",
+        "_ct_keys",
         "_py_candidates",
         "_heap",
         "_always",
@@ -139,6 +161,7 @@ class TriggerTracker:
         self._py_subs: dict[Slot, set[CheckId]] = {}
         self._py_sub_slots: dict[str, set[Slot]] = {}
         self._index_sub_slots: dict[str, set[Slot]] = {}
+        self._ct_keys: set[str] = set()
         self._py_candidates: set[CheckId] = set()
         self._heap: list[tuple[int, int, Any, str, CheckId]] = []
         self._always: set[CheckId] = set()
@@ -251,6 +274,7 @@ class TriggerTracker:
         self._py_subs.clear()
         self._py_sub_slots.clear()
         self._index_sub_slots.clear()
+        self._ct_keys.clear()
         self._py_candidates.clear()
         self._heap.clear()
         self._always.clear()
@@ -341,6 +365,8 @@ class TriggerTracker:
                     group.discard(slot)
                     if not group:
                         del self._index_sub_slots[slot[1]]
+            elif slot[0] == "ct":
+                self._ct_keys.discard(slot[1])
 
     def _drop_check(self, check_id: CheckId) -> None:
         self._py_candidates.discard(check_id)
@@ -389,6 +415,8 @@ class TriggerTracker:
                         self._index_sub_slots[key] = {slot}
                     else:
                         group.add(slot)
+                elif slot[0] == "ct":
+                    self._ct_keys.add(slot[1])
             else:
                 bucket.add(check_id)
         self._py_deps[check_id] = set(new_reads)
@@ -404,6 +432,7 @@ class TriggerTracker:
         self._py_subs.clear()
         self._py_sub_slots.clear()
         self._index_sub_slots.clear()
+        self._ct_keys.clear()
         self._py_candidates.clear()
         self._always.clear()
         snapshot = tuple(events)
@@ -419,7 +448,13 @@ class TriggerTracker:
         self._specs = resolved
         self._per_protagonist = per_p
         chars = game.characters
-        if self._core is not None:
+        needs_py_slots = any(
+            spec.world_trigger is not None
+            and spec.scope == "global"
+            and (spec.read_actions or bool(spec.read_tables))
+            for spec in resolved
+        )
+        if self._core is not None and not needs_py_slots:
             configs: list[tuple[str, str, int]] = []
             ext_events: list[tuple[int, Callable[[str], Any]]] = []
             for idx, spec in enumerate(resolved):
@@ -504,6 +539,7 @@ class TriggerTracker:
             self._core.on_action_change(who, True, True)
         else:
             self._mark_slot(("a", who))
+            self._mark_slot(ACTIONS_ALL)
         self._synced_state = after
 
     def apply_delta(
@@ -579,6 +615,9 @@ class TriggerTracker:
                 self._mark_slot(("i", slot[1]))
             elif tag == "c":
                 char_all_dirty.add(slot[1])
+                self._mark_slot(("ct", slot[2]))
+            elif tag == "a":
+                self._mark_slot(ACTIONS_ALL)
         if global_dirty:
             self._mark_slot(GLOBAL_ALL)
         if index_dirty:
@@ -587,6 +626,9 @@ class TriggerTracker:
             self._mark_slot(("ca", who))
         if roster_touched:
             self._mark_slot(ROSTER)
+            self._mark_slot(ACTIONS_ALL)
+            for k in self._ct_keys:
+                self._mark_slot(("ct", k))
             before_chars = before.characters
             after_chars = after.characters
             for who in roster_touched:

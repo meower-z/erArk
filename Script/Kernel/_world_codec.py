@@ -113,6 +113,7 @@ def world_from_game_state(
     for key, val in game.data.items():
         world.set_table(None, key, val)
     world._journal.clear()
+    world._clear_dirty()
     return world
 
 
@@ -130,3 +131,97 @@ def world_to_game_state(world: World) -> GameState:
         build_row_data(world._global_store, 0),
         EMPTY_DATA,
     )
+
+
+def world_incremental_snapshot(
+    world: World, prev_state: GameState | None, prev_epoch: int
+) -> GameState:
+    """仅重新物化自 prev_epoch 以来发生变更的角色行与全局存储，保留 prev_state.index"""
+    index = EMPTY_DATA if prev_state is None else prev_state.index
+    if (
+        prev_state is None
+        or prev_epoch < world._dirty_base_epoch
+        or prev_epoch > world._epoch
+    ):
+        full = world_to_game_state(world)
+        if index is EMPTY_DATA:
+            return full
+        return GameState(full.clock, full.characters, full.data, index)
+
+    data_rows: set[int] = set(world._char_store.dirty_rows)
+    action_rows: set[int] = set(world._dirty_action_rows)
+    roster_keys: set[str] = set(world._dirty_roster_keys)
+    for ep, h_data, h_action, h_roster in world._dirty_history:
+        if ep >= prev_epoch:
+            data_rows.update(h_data)
+            action_rows.update(h_action)
+            roster_keys.update(h_roster)
+
+    global_dirty = (
+        bool(world._global_store.dirty_rows)
+        or world._global_dirty_epoch >= prev_epoch
+    )
+    clock_changed = world._clock != prev_state.clock
+    if (
+        not data_rows
+        and not action_rows
+        and not roster_keys
+        and not global_dirty
+    ):
+        if not clock_changed:
+            return prev_state
+        return GameState(
+            world._clock, prev_state.characters, prev_state.data, index
+        )
+
+    chars = prev_state.characters
+    if data_rows or action_rows or roster_keys:
+        chars_mut = chars.mutate()
+        rebuilt_keys: set[str] = set()
+        key_to_row = world._key_to_row
+        row_to_key = world._row_to_key
+        actions = world._actions
+        char_store = world._char_store
+        next_row = world._next_row
+        for key in roster_keys:
+            row = key_to_row.get(key)
+            if row is None:
+                if key in chars_mut:
+                    del chars_mut[key]
+            else:
+                act = actions[row]
+                assert act is not None
+                chars_mut[key] = Character(act, build_row_data(char_store, row))
+            rebuilt_keys.add(key)
+        for row in data_rows:
+            if row >= next_row:
+                continue
+            key = row_to_key[row]
+            if key is None or key in rebuilt_keys:
+                continue
+            act = actions[row]
+            assert act is not None
+            chars_mut[key] = Character(act, build_row_data(char_store, row))
+            rebuilt_keys.add(key)
+        for row in action_rows:
+            if row >= next_row:
+                continue
+            key = row_to_key[row]
+            if key is None or key in rebuilt_keys:
+                continue
+            act = actions[row]
+            assert act is not None
+            prev_ch = chars.get(key)
+            if prev_ch is None:
+                chars_mut[key] = Character(act, build_row_data(char_store, row))
+            else:
+                chars_mut[key] = Character(act, prev_ch.data)
+            rebuilt_keys.add(key)
+        chars = chars_mut.finish()
+
+    global_data = (
+        build_row_data(world._global_store, 0)
+        if global_dirty
+        else prev_state.data
+    )
+    return GameState(world._clock, chars, global_data, index)

@@ -9,16 +9,23 @@ step() 每次结算一件事，次序见 _step。一步抛出异常时，step() 
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast, overload
 
-from Script.Kernel._native import load_native
+from Script.Kernel._native import (
+    build_rust_engine as _build_rust_engine,
+    load_native,
+)
+from Script.Kernel._world_runtime import (
+    WorldCommitListener as WorldCommitListener,
+    WorldCommitTable,
+    WorldRuntime,
+)
 from Script.Kernel.commit_hooks import (
     CommitCause as CommitCause,
     CommitDelta as CommitDelta,
     CommitHookTable,
     CommitMaintainer as CommitMaintainer,
-    transition_snapshot as _transition_snapshot,
 )
 from Script.Kernel.effects import (
     AddCharacter as AddCharacter,
@@ -35,7 +42,13 @@ from Script.Kernel.effects import (
     check_game as _check_game,
     is_effect as _is_effect,
 )
-from Script.Kernel.hooks import HookTable, IndexedHooks
+from Script.Kernel.hooks import (
+    HookSealed as HookSealed,
+    HookTable,
+    IndexedHooks,
+    SealTable,
+)
+from Script.Kernel.journal import Journal as Journal
 from Script.Kernel.plugins import (
     EventTable,
     LifecycleCallback as LifecycleCallback,
@@ -45,13 +58,8 @@ from Script.Kernel.read_track import (
     Slot,
     StateBatch as StateBatch,
     TrackedGameState,
-    _collect_writes,
-    _rule_frames,
-    begin_rule_writes,
-    end_rule_writes,
     has_rule_frames,
     record_writes,
-    run_rule_all,
     unwrap_game,
     with_action as with_action,
     with_data as with_data,
@@ -61,6 +69,7 @@ from Script.Kernel.read_track import (
     with_value as with_value,
 )
 from Script.Kernel.scheduler import ActionScheduler, finished_no_end
+from Script.Kernel.schema import default_schema
 from Script.Kernel.state import (
     DELETE as DELETE,
     EMPTY_CHARACTERS as EMPTY_CHARACTERS,
@@ -73,16 +82,10 @@ from Script.Kernel.state import (
     Data as Data,
     GameState as GameState,
     StateData as StateData,
-    _data_only_frames,
-    _record_data_only_chars,
-    begin_data_only_scope,
-    diff_map_keys,
-    end_data_only_scope,
     frozen as frozen,
     frozen_action as _frozen_action,
     frozen_data as frozen_data,
     index_value as index_value,
-    is_persistent_map,
     value as value,
 )
 from Script.Kernel.triggers import (
@@ -91,6 +94,12 @@ from Script.Kernel.triggers import (
     TriggerTracker,
     eval_check as _eval_check,
     eval_event as _eval_event,
+)
+from Script.Kernel.world import World as World
+from Script.Kernel.world_views import (
+    ReadOnlyViolationError as ReadOnlyViolationError,
+    ReadOnlyWorldView as ReadOnlyWorldView,
+    StaleViewError as StaleViewError,
 )
 
 type Phase = Literal["idle", "pick", "settle"]
@@ -124,10 +133,6 @@ class EventCycle(RuntimeError):
     """两次行动开始或时间流逝之间结算的事件与收尾步数超过 CYCLE_LIMIT 时抛出"""
 
 
-class HookSealed(RuntimeError):
-    """试图重复封口或由非所有者模块挂接已封口钩子点时抛出"""
-
-
 CYCLE_LIMIT = 2000
 _rust = load_native()
 _NATIVE_EFFECT_BATCH: type[Any] | None = (
@@ -150,6 +155,9 @@ _commit_hooks = CommitHookTable(
 )
 on_commit = _commit_hooks.on_commit
 sync_snapshot = _commit_hooks.sync_snapshot
+_world_commit_hooks = WorldCommitTable()
+on_world_commit = _world_commit_hooks.on_world_commit
+_world_rt = WorldRuntime(default_schema(), _world_commit_hooks, _commit_hooks)
 _event_table = EventTable(
     on_loaded_change=lambda: _context.triggers.invalidate()
 )
@@ -160,85 +168,28 @@ loaded_plugins = _lifecycle.loaded
 _dispatch = _hooks.dispatch
 _hook_only: set[str] = set()
 _actions: set[str] = set()
-_sealed: dict[str, str] = {}
-_active_seals: dict[str, str] = {}
-
-
-def _check_seal_owner(name: str, owner: str, module: str) -> None:
-    if module != owner:
-        raise HookSealed(
-            f"{name} is sealed by {owner}; {module} cannot hook it"
-        )
-
-
-def _validate_seals(plugins: tuple[str, ...]) -> None:
-    if _engine is not None:
-        _engine.validate_seals(plugins)
-        return
-    if not _sealed:
-        return
-    loaded = set(plugins)
-    for name, owner in _sealed.items():
-        if owner not in loaded:
-            continue
-        offenders = sorted((_hooks.modules_for(name) & loaded) - {owner})
-        if offenders:
-            raise HookSealed(
-                f"{name} is sealed by {owner}; "
-                f"loaded module(s) {offenders} cannot hook it"
-            )
+_seals = SealTable(_hooks)
+_sealed: dict[str, str] = _seals.sealed
+_active_seals: dict[str, str] = _seals.active
 
 
 def seal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
     """
     把钩子点 target 封口给单一所有者模块 owner（同 owner 重复封口幂等，不同 owner 抛 HookSealed）
     owner 处于已载入插件集合时，任何其他已载入模块挂接或拦截 target 都会在载入期与运行期抛出 HookSealed
-    Keyword arguments:
-    target -- 钩子点句柄
-    owner -- 拥有该钩子点的模块名
     """
     if not isinstance(target, HookOnly):
         raise TypeError(f"seal target must be a HookOnly, got {target!r}")
     if not isinstance(owner, str) or not owner:
         raise ValueError("seal owner must be a non-empty module name")
-    if _engine is not None:
-        _engine.seal(target.name, owner)
-        if _hooks.is_loaded(owner):
-            _active_seals[target.name] = owner
-        _sealed[target.name] = owner
-        return
-    existing = _sealed.get(target.name)
-    if existing is not None and existing != owner:
-        raise HookSealed(f"{target.name} is already sealed by {existing}")
-    if _hooks.is_loaded(owner):
-        offenders = sorted(_hooks.loaded_modules_for(target.name) - {owner})
-        if offenders:
-            raise HookSealed(
-                f"{target.name} is sealed by {owner}; "
-                f"loaded module(s) {offenders} cannot hook it"
-            )
-        _active_seals[target.name] = owner
-    _sealed[target.name] = owner
+    _seals.seal(target.name, owner, _engine)
 
 
 def unseal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
-    """
-    解除 owner 对钩子点 target 的封口；未封口时无操作，非当前封口所有者调用时抛 HookSealed
-    Keyword arguments:
-    target -- 钩子点句柄
-    owner -- 登记封口时的所有者模块名
-    """
+    """解除 owner 对钩子点 target 的封口；未封口时无操作，非当前封口所有者调用时抛 HookSealed"""
     if not isinstance(target, HookOnly):
         raise TypeError(f"unseal target must be a HookOnly, got {target!r}")
-    if _engine is not None:
-        _engine.unseal(target.name, owner)
-    existing = _sealed.get(target.name)
-    if existing is None:
-        return
-    if existing != owner:
-        raise HookSealed(f"{target.name} is sealed by {existing}, not {owner}")
-    _sealed.pop(target.name, None)
-    _active_seals.pop(target.name, None)
+    _seals.unseal(target.name, owner, _engine)
 
 
 def _send(name: str, args: tuple[object, ...]) -> Any:
@@ -367,9 +318,7 @@ def _add_hook[F: Callable[..., Any]](
         else:
             _engine.add_output(fn.__module__, name, fn, native_id=native_id)
     else:
-        owner = _active_seals.get(name)
-        if owner is not None and _hooks.is_loaded(fn.__module__):
-            _check_seal_owner(name, owner, fn.__module__)
+        _seals.check_owner(name, fn.__module__)
     add(name, fn)
     if _hooks.is_loaded(fn.__module__):
         _context.triggers.invalidate()
@@ -434,13 +383,28 @@ def state() -> GameState:
     view = _context.read_view
     if view is not None:
         view.mark_untracked()
+    else:
+        _world_rt.flush_if_idle(_context, _ends)
     return _context.boundary
 
 
 def read_state() -> GameState:
     """供工作集读取当前状态；处于事件触发器求值期间返回自动读追踪视图"""
     view: Any = _context.read_view
-    return _context.boundary if view is None else view
+    if view is not None:
+        return view
+    _world_rt.flush_if_idle(_context, _ends)
+    return _context.boundary
+
+
+def world() -> World:
+    """返回与当前内核状态同步的实时列式 World；只读阶段处于 read_only_guard 写保护之下"""
+    return _world_rt.ensure_world(_context.state, sub=_context.sub)
+
+
+def read_only_world() -> ReadOnlyWorldView:
+    """返回绑定当前 epoch 的零写方法只读世界视图，步提交、回滚、重置或时钟推进后立即失效"""
+    return world().read_only_view()
 
 
 def clock() -> int:
@@ -458,6 +422,7 @@ def _swap_read_view(
 
 def instant() -> tuple[int, int]:
     """返回当前时刻 (分钟, 这一分钟里的第几步)"""
+    _world_rt.flush_if_idle(_context, _ends)
     return (_context.boundary.clock, _context.sub)
 
 
@@ -583,6 +548,8 @@ def _set_action(who: str, act: Action) -> None:
     _context.state = with_action(before, who, act)
     _context.scheduler.on_action_change(before, _context.state, who, act, _ends)
     _context.triggers.on_action_change(before, _context.state, who)
+    if _engine is None or _world_rt.has_world():
+        _world_rt.on_action_change(before, _context.state, who, act)
 
 
 @hook_only("kernel.StartAction")
@@ -736,10 +703,11 @@ def apply_effects(effects: Effects) -> bool:
     Return arguments:
     bool -- 本体返回 True
     """
-    before = _context.state
     cause = _context.commit_cause
     _context.commit_cause = "direct"
     try:
+        _world_rt.flush_direct_writes(_context, _ends, cause)
+        before = _context.state
         after, touched, needs_rebuild, changed, roster, trig_rebuild = (
             _round_tracked(before, effects, track=True, cause=cause)
         )
@@ -750,6 +718,15 @@ def apply_effects(effects: Effects) -> bool:
         _context.triggers.apply_delta(
             before, after, changed, roster, trig_rebuild
         )
+        if _world_rt.should_sync(_engine):
+            _world_rt.sync_effects_delta(
+                _context,
+                before,
+                after,
+                (touched, needs_rebuild, changed, roster, trig_rebuild),
+                cause,
+                _ends,
+            )
         if (
             _NATIVE_EFFECT_BATCH is None
             or not isinstance(effects, _NATIVE_EFFECT_BATCH)
@@ -758,6 +735,7 @@ def apply_effects(effects: Effects) -> bool:
             for e in effects:
                 if isinstance(e, Notice):
                     _loop_calls(e.port, *e.args)
+            _world_rt.flush_direct_writes(_context, _ends, "direct")
     finally:
         _context.commit_cause = cause
     return True
@@ -786,12 +764,14 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
     before = _context.state, _context.boundary
     before_action = _context.current_action
     before_window = _context.current_time_window
+    before_world = _world_rt.snapshot_handle()
     _context.current_action = None
     _context.current_time_window = None
     try:
         incoming = _check_game(new, _actions)
         # Reset hooks read the incoming state and its clock through state()
         _context.state = _context.boundary = incoming
+        _world_rt.install_temp_world()
         game = _check_game(
             _loop_calls(reset, incoming, frozen_data(why)), _actions
         )
@@ -801,12 +781,14 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
         _context.state, _context.boundary = before
         _context.current_action = before_action
         _context.current_time_window = before_window
+        _world_rt.restore_handle(before_world)
         raise
     finally:
         _context.phase = "pick" if in_pick else "idle"
     _context.current_action = None
     _context.current_time_window = None
     _context.state = _context.boundary = game
+    _world_rt.commit_reset(game, before_world, lazy=_engine is not None)
     _context.scheduler.rebuild(game, _ends)
     _context.triggers.invalidate()
     _context.sub = 0
@@ -835,6 +817,8 @@ class Event[D](HookOnly[D, Effects]):
 
 type Trigger[D] = Callable[[GameState], D | None]
 type ProtagonistTrigger[D] = Callable[[GameState, str], D | None]
+type WorldTrigger[D] = Callable[[ReadOnlyWorldView], D | None]
+type ProtagonistWorldTrigger[D] = Callable[[ReadOnlyWorldView, str], D | None]
 _events: list[str] = _event_table.active
 _event_specs: dict[str, EventSpec] = _event_table.specs
 
@@ -852,6 +836,11 @@ def event[D](
     priority: int = 0,
     native_id: str | None = None,
     trigger_native_id: str | None = None,
+    world_trigger: WorldTrigger[D] | None = None,
+    read_tables: tuple[str, ...] = (),
+    read_clock: bool = False,
+    read_actions: bool = False,
+    read_roster: bool = False,
 ) -> Callable[[Callable[[D], Effects]], Event[D]]: ...
 
 
@@ -865,6 +854,11 @@ def event[D](
     priority: int = 0,
     native_id: str | None = None,
     trigger_native_id: str | None = None,
+    world_trigger: ProtagonistWorldTrigger[D] | None = None,
+    read_tables: tuple[str, ...] = (),
+    read_clock: bool = False,
+    read_actions: bool = False,
+    read_roster: bool = False,
 ) -> Callable[[Callable[[D], Effects]], Event[D]]: ...
 
 
@@ -877,23 +871,33 @@ def event[D](
     priority: int = 0,
     native_id: str | None = None,
     trigger_native_id: str | None = None,
+    world_trigger: WorldTrigger[D] | ProtagonistWorldTrigger[D] | None = None,
+    read_tables: tuple[str, ...] = (),
+    read_clock: bool = False,
+    read_actions: bool = False,
+    read_roster: bool = False,
 ) -> Callable[[Callable[[D], Effects]], Event[D]]:
     """
     把函数登记为事件 name 的处理函数，trigger 返回数据（成立）或 None。
-    静态 priority 越大越先结算，同优先级先后无保证。事件须遵守纯度契约：
+    静态 priority 越大越先结算，同优先级先后无保证；可选提供 world_trigger 与静态依赖声明。
+    事件须遵守纯度契约：
     (a) 触发只读状态不抽随机数
     (b) 结算后不再交回同数据，否则抛 EventStillTrue
     (c) 处理只改状态，不写文件/存档/交互
     (d) 随机数只定结果大小，不定是否触发
-    Keyword arguments:
-    name -- 事件名
-    trigger -- global 收 (state,)，per-protagonist 收 (state, who)
-    scope -- "global" 或 "per-protagonist"
-    order_key -- per-protagonist 平手排序键
-    priority -- 静态整数优先级（缺省 0）
-    native_id / trigger_native_id -- 可选原生回调标识
+    scope 为 "global" 或 "per-protagonist"，后者可配 order_key。
     """
-    spec = EventSpec(name, scope, order_key, priority)
+    spec = EventSpec(
+        name,
+        scope,
+        order_key,
+        priority,
+        world_trigger=world_trigger,
+        read_tables=read_tables,
+        read_clock=read_clock,
+        read_actions=read_actions,
+        read_roster=read_roster,
+    )
 
     def register(fn: Callable[[D], Effects]) -> Event[D]:
         hook_only(f"{name}.trigger")(cast(Callable[..., Any], trigger))
@@ -918,7 +922,14 @@ def trigger[D](ev: Event[D]) -> HookOnly[*tuple[Any, ...], D | None]:
 def _eval_trigger_check(
     spec: EventSpec, who: str | None, game: GameState
 ) -> tuple[object, set[Slot]]:
-    return _eval_check(spec, who, game, _send, _swap_read_view)
+    if (
+        spec.world_trigger is not None
+        and f"{spec.name}.trigger" not in _dispatch
+    ):
+        return _world_rt.eval_world_trigger(spec, who, game, _context.sub)
+    return _world_rt.call_trigger_read_only(
+        _eval_check, spec, who, game, _send, _swap_read_view
+    )
 
 
 def _trigger(name: str, game: GameState) -> object:
@@ -967,7 +978,9 @@ def _step() -> None:
     ready_who = _context.scheduler.peek_ready_pick(game, _ends)
     if ready_who is not None:
         _context.phase = "pick"
-        act = _resolve(pick_next_action, ready_who)
+        act = _world_rt.call_read_only(
+            game, _context.sub, _resolve, pick_next_action, ready_who
+        )
         _context.phase = "settle"
         if not isinstance(act, Action) or act.who != ready_who:
             raise RuntimeError(f"{ready_who}'s pick returned {act!r}")
@@ -979,7 +992,9 @@ def _step() -> None:
             _context.current_action = None
         return
     next_end = _context.scheduler.next_end(game, _ends)
-    clamped_end = _resolve(clamp_time_elapse, game.clock, next_end)
+    clamped_end = _world_rt.call_read_only(
+        game, _context.sub, _resolve, clamp_time_elapse, game.clock, next_end
+    )
     if type(clamped_end) is not int or not (
         game.clock <= clamped_end <= next_end
     ):
@@ -992,6 +1007,7 @@ def _step() -> None:
     _context.state, expired = _context.scheduler.on_clock_change(
         before_elapse, after_clock, _ends
     )
+    _world_rt.on_clock_advance(before_elapse, _context.state, expired)
     _context.triggers.on_clock_change(before_elapse, _context.state)
     for who in expired:
         _context.triggers.on_action_change(_context.state, _context.state, who)
@@ -1031,14 +1047,11 @@ def _end_one() -> bool:
 def _activate_plugins(plugins: tuple[str, ...]) -> None:
     _hooks.load(plugins)
     _commit_hooks.load(plugins)
+    _world_commit_hooks.load(plugins)
     _event_table.load(plugins)
     if _engine is not None:
         _engine.activate_plugins(plugins)
-    loaded = set(plugins)
-    _active_seals.clear()
-    _active_seals.update(
-        {name: owner for name, owner in _sealed.items() if owner in loaded}
-    )
+    _seals.activate(plugins)
     _context.triggers.invalidate()
     _context.scheduler.invalidate()
 
@@ -1050,7 +1063,7 @@ def load(load_order: Sequence[ModuleType]) -> None:
     if _lifecycle.in_transition:
         raise RuntimeError("load() inside a lifecycle callback")
     plugins = (__name__, *(m.__name__ for m in load_order))
-    _validate_seals(plugins)
+    _seals.validate(plugins, _engine)
     _lifecycle.transition(plugins, _activate_plugins)
 
 
@@ -1070,22 +1083,28 @@ def step_failed() -> None:
 
 def step() -> None:
     """走一步（见 _step），在一步或生命周期回调内调用时报错。一步抛出异常时恢复这一步之前的状态，调用 kernel.StepFailed，再抛出"""
-    if _engine is not None:
-        _engine.step()
-        return
     if _context.phase != "idle":
         raise RuntimeError("step() inside a step")
     if _lifecycle.in_transition:
         raise RuntimeError("step() inside a lifecycle callback")
+    _world_rt.flush_if_idle(_context, _ends)
+    if _world_rt.try_legacy_step(
+        _engine, _context, _ends, _event_table, _events
+    ):
+        return
     before = _context.boundary = _context.state
+    w, mark = _world_rt.begin_step(before, _context.sub)
     try:
         _step()
+        _world_rt.flush_direct_writes(_context, _ends, "direct")
         moved = _context.state.clock != before.clock
         _context.sub = 0 if moved else _context.sub + 1
+        _world_rt.commit_step(w, mark, _context.state, _context.sub)
     except _PickAborted:
         pass
     except BaseException:
         _context.state = _context.boundary = before
+        _world_rt.rollback_step(w, mark, before)
         _context.scheduler.invalidate()
         _context.triggers.invalidate()
         _loop_calls(step_failed)
@@ -1095,63 +1114,25 @@ def step() -> None:
         _context.boundary = _context.state
 
 
-def _build_rust_engine() -> Any:
-    if _rust is None:
-        return None
-    engine = _rust.KernelEngine(
-        {
-            "core_module": sys.modules[__name__],
-            "context": _context,
-            "bodies": _bodies,
-            "actions": _actions,
-            "lifecycle": _lifecycle,
-            "orig_fire_event": _fire_event,
-            "GameState": GameState,
-            "Character": Character,
-            "Action": Action,
-            "IN_PROGRESS": ActionStatus.IN_PROGRESS,
-            "FINISHED": ActionStatus.FINISHED,
-            "INTERRUPTED": ActionStatus.INTERRUPTED,
-            "StateChange": StateChange,
-            "Change": Change,
-            "Interrupt": Interrupt,
-            "AddCharacter": AddCharacter,
-            "RemoveCharacter": RemoveCharacter,
-            "Notice": Notice,
-            "Intercept": Intercept,
-            "CommitDelta": CommitDelta,
-            "Changelist": Changelist,
-            "DroppedChanges": DroppedChanges,
-            "EventCycle": EventCycle,
-            "EventStillTrue": EventStillTrue,
-            "HookSealed": HookSealed,
-            "_PickAborted": _PickAborted,
-            "run_rule_all": run_rule_all,
-            "begin_data_only_scope": begin_data_only_scope,
-            "end_data_only_scope": end_data_only_scope,
-            "data_only_frames": _data_only_frames,
-            "record_data_only_chars": _record_data_only_chars,
-            "begin_rule_writes": begin_rule_writes,
-            "end_rule_writes": end_rule_writes,
-            "rule_frames": _rule_frames,
-            "record_writes": record_writes,
-            "_collect_writes": _collect_writes,
-            "frozen": frozen,
-            "is_persistent_map": is_persistent_map,
-            "diff_map_keys": diff_map_keys,
-            "Mapping": Mapping,
-            "MappingProxyType": MappingProxyType,
-            "_eval_trigger_check": _eval_trigger_check,
-            "transition_snapshot": _transition_snapshot,
-            "_send": _send,
-            "idle_name": idle.name,
-            "cycle_limit": CYCLE_LIMIT,
-        }
-    )
-    return engine
-
-
-_engine = _build_rust_engine()
+_engine = _build_rust_engine(
+    _rust,
+    sys.modules[__name__],
+    _context,
+    _bodies,
+    _actions,
+    _lifecycle,
+    _fire_event,
+    _eval_trigger_check,
+    _send,
+    idle.name,
+    CYCLE_LIMIT,
+    Changelist,
+    DroppedChanges,
+    EventCycle,
+    EventStillTrue,
+    HookSealed,
+    _PickAborted,
+)
 
 
 def run(game: GameState, load_order: Sequence[ModuleType]) -> NoReturn:

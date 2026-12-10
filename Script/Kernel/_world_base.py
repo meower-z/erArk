@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from array import array
+from collections import deque
 
 from Script.Kernel import _world_undo
 from Script.Kernel._world_encoding import (
@@ -68,6 +69,12 @@ class _WorldBase:
         "_actions",
         "_char_store",
         "_global_store",
+        "_dirty_base_epoch",
+        "_global_dirty_epoch",
+        "_dirty_action_rows",
+        "_dirty_roster_keys",
+        "_pending_roster_keys",
+        "_dirty_history",
     )
 
     def __init__(
@@ -131,6 +138,11 @@ class _WorldBase:
             self._interner,
             self._journal,
         )
+        self._dirty_base_epoch, self._global_dirty_epoch = 0, -1
+        self._dirty_action_rows: set[int] = set()
+        self._dirty_roster_keys: set[str] = set()
+        self._pending_roster_keys: set[str] = set()
+        self._dirty_history: deque[_world_undo._DirtyBatch] = deque()
 
     @property
     def schema(self) -> Schema:
@@ -270,10 +282,12 @@ class _WorldBase:
             meta,
         )
 
+    def _clear_dirty(self) -> None:
+        _world_undo.clear_dirty(self)
+
     def bump_epoch(self) -> int:
-        """递增世界代际号，使此前创建的所有 ReadOnlyWorldView 立即过期"""
-        self._epoch += 1
-        return self._epoch
+        """递增世界代际号，归档本代际脏行并使此前创建的所有 ReadOnlyWorldView 立即过期"""
+        return _world_undo.archive_dirty_and_bump_epoch(self)
 
     def set_clock(self, value: int) -> None:
         """更新全局时钟并记录撤销与变更流"""
@@ -389,6 +403,7 @@ class _WorldBase:
         if self._journal.mark_depth > 0:
             self._journal.record_object(OBJ_ACTION, row, 0, old_act)
         self._actions[row] = frozen_act
+        self._dirty_action_rows.add(row)
         self._journal.record_change(SCOPE_ACTION, row, 0)
 
     def add_character(self, key: str, action: Action | None = None) -> int:
@@ -430,6 +445,7 @@ class _WorldBase:
         self._row_to_key[row] = key
         self._actions[row] = act
         self._recompute_rank()
+        _world_undo.mark_roster_dirty(self, key, row)
         if self._journal.mark_depth > 0:
             self._journal.record_object(OBJ_ADD_CHAR, row, key, from_free)
         self._journal.record_change(SCOPE_ROSTER, row, 0)
@@ -456,4 +472,5 @@ class _WorldBase:
         self._actions[row] = None
         self._free_rows.append(row)
         self._recompute_rank()
+        _world_undo.mark_roster_dirty(self, canonical_key, row)
         self._journal.record_change(SCOPE_ROSTER, row, 0)

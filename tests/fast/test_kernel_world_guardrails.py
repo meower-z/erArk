@@ -451,7 +451,8 @@ class KernelWorldGuardrailsTest(FastTestCase):
             (
                 "journal.py world.py world_views.py _world_encoding.py "
                 "_world_structs.py _world_store.py _world_codec.py "
-                "_world_undo.py _world_base.py"
+                "_world_undo.py _world_base.py _world_commit.py "
+                "_world_legacy.py _world_runtime.py"
             ).split()
         )
         self.assertTrue(expected_names.issubset({p.name for p in targets}))

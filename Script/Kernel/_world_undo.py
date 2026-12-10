@@ -32,7 +32,139 @@ from Script.Kernel.journal import (
 from Script.Kernel.state import Action
 
 if TYPE_CHECKING:
+    from Script.Kernel._world_base import _WorldBase
     from Script.Kernel.world import World
+
+_DIRTY_HISTORY_LIMIT = 64
+
+type _DirtyBatch = tuple[int, frozenset[int], frozenset[int], frozenset[str]]
+type _RowUnindexedSnap = tuple[tuple[int, frozenset[str]], ...]
+type _DirtySnapshot = tuple[
+    int,
+    int,
+    int,
+    frozenset[int],
+    _RowUnindexedSnap,
+    frozenset[int],
+    _RowUnindexedSnap,
+    frozenset[int],
+    frozenset[str],
+    frozenset[str],
+]
+
+
+def mark_roster_dirty(world: _WorldBase, key: str, row: int) -> None:
+    """记录角色名册、行与行动的脏标记，供增量快照与回流使用"""
+    world._dirty_roster_keys.add(key)
+    world._pending_roster_keys.add(key)
+    world._char_store.dirty_rows.add(row)
+    world._dirty_action_rows.add(row)
+
+
+def clear_dirty(world: _WorldBase) -> None:
+    """清空全部脏行、脏行动、脏名册、脏历史与待回流非索引表记录"""
+    world._char_store.dirty_rows.clear()
+    world._char_store.dirty_unindexed_by_row.clear()
+    world._global_store.dirty_rows.clear()
+    world._global_store.dirty_unindexed_by_row.clear()
+    world._dirty_action_rows.clear()
+    world._dirty_roster_keys.clear()
+    world._pending_roster_keys.clear()
+    world._dirty_history.clear()
+    world._global_dirty_epoch, world._dirty_base_epoch = -1, world._epoch
+
+
+def clear_pending_flush(world: _WorldBase) -> None:
+    """清空尚未回流的逐行非索引表名与待上报角色名册集合"""
+    world._char_store.dirty_unindexed_by_row.clear()
+    world._global_store.dirty_unindexed_by_row.clear()
+    world._pending_roster_keys.clear()
+
+
+def _freeze_unindexed(
+    by_row: dict[int, set[str]],
+) -> _RowUnindexedSnap:
+    return tuple((row, frozenset(tbls)) for row, tbls in by_row.items())
+
+
+def _restore_unindexed(
+    target: dict[int, set[str]], snap: _RowUnindexedSnap
+) -> None:
+    target.clear()
+    for row, tbls in snap:
+        target[row] = set(tbls)
+
+
+def snapshot_dirty(world: _WorldBase) -> _DirtySnapshot:
+    """截取当前脏行、脏名册、脏历史水位与待回流名册快照，供回滚精确复原"""
+    return (
+        len(world._dirty_history),
+        world._dirty_base_epoch,
+        world._global_dirty_epoch,
+        frozenset(world._char_store.dirty_rows),
+        _freeze_unindexed(world._char_store.dirty_unindexed_by_row),
+        frozenset(world._global_store.dirty_rows),
+        _freeze_unindexed(world._global_store.dirty_unindexed_by_row),
+        frozenset(world._dirty_action_rows),
+        frozenset(world._dirty_roster_keys),
+        frozenset(world._pending_roster_keys),
+    )
+
+
+def restore_dirty(world: _WorldBase, snap: _DirtySnapshot) -> None:
+    """回滚后恢复脏追踪与待回流名册状态，防止已撤销的名册或行变更泄漏进历史或监听"""
+    (
+        hist_len,
+        base_ep,
+        glob_ep,
+        c_rows,
+        c_unidx,
+        g_rows,
+        g_unidx,
+        a_rows,
+        r_keys,
+        p_roster,
+    ) = snap
+    _restore_unindexed(world._char_store.dirty_unindexed_by_row, c_unidx)
+    _restore_unindexed(world._global_store.dirty_unindexed_by_row, g_unidx)
+    world._pending_roster_keys.clear()
+    world._pending_roster_keys.update(p_roster)
+    if world._dirty_base_epoch == base_ep:
+        while len(world._dirty_history) > hist_len:
+            world._dirty_history.pop()
+        world._global_dirty_epoch = glob_ep
+        world._char_store.dirty_rows.clear()
+        world._char_store.dirty_rows.update(c_rows)
+        world._global_store.dirty_rows.clear()
+        world._global_store.dirty_rows.update(g_rows)
+        world._dirty_action_rows.clear()
+        world._dirty_action_rows.update(a_rows)
+        world._dirty_roster_keys.clear()
+        world._dirty_roster_keys.update(r_keys)
+    else:
+        world._dirty_base_epoch = max(world._dirty_base_epoch, world._epoch + 1)
+
+
+def archive_dirty_and_bump_epoch(world: _WorldBase) -> int:
+    """归档本代际脏行、行动与名册变更集并递增世界代际号"""
+    cur = world._epoch
+    if world._global_store.dirty_rows:
+        world._global_dirty_epoch = cur
+        world._global_store.dirty_rows.clear()
+    d_rows = world._char_store.dirty_rows
+    a_rows = world._dirty_action_rows
+    r_keys = world._dirty_roster_keys
+    if d_rows or a_rows or r_keys:
+        if len(world._dirty_history) == _DIRTY_HISTORY_LIMIT:
+            world._dirty_base_epoch = world._dirty_history.popleft()[0] + 1
+        world._dirty_history.append(
+            (cur, frozenset(d_rows), frozenset(a_rows), frozenset(r_keys))
+        )
+        d_rows.clear()
+        a_rows.clear()
+        r_keys.clear()
+    world._epoch = cur + 1
+    return world._epoch
 
 
 def snapshot_removed_row(
@@ -93,6 +225,8 @@ def clear_removed_row(store: _ScopeStore, row: int) -> None:
     for idx in range(b_start, b_start + store.bag_count):
         store.bags[idx] = MISSING
     store.extras[row] = None
+    store.dirty_rows.add(row)
+    store.dirty_unindexed_by_row.pop(row, None)
 
 
 def restore_removed_row(
@@ -120,6 +254,7 @@ def restore_removed_row(
     store.extras[row] = (
         None if record.extras is None else {k: v for k, v in record.extras}
     )
+    store.dirty_rows.add(row)
 
 
 def apply_world_scalar_undo(
@@ -129,17 +264,25 @@ def apply_world_scalar_undo(
     if lane_tag == LANE_CHAR_CELL:
         world._char_store.cells[flat_index] = old_num
         world._char_store.dens[flat_index] = old_den
+        world._char_store.dirty_rows.add(flat_index // world._char_store.stride)
     elif lane_tag == LANE_GLOBAL_CELL:
         world._global_store.cells[flat_index] = old_num
         world._global_store.dens[flat_index] = old_den
+        world._global_store.dirty_rows.add(0)
     elif lane_tag == LANE_CHAR_COL_PRESENT:
         world._char_store.col_present[flat_index] = old_num
+        world._char_store.dirty_rows.add(flat_index // world._char_store.stride)
     elif lane_tag == LANE_GLOBAL_COL_PRESENT:
         world._global_store.col_present[flat_index] = old_num
+        world._global_store.dirty_rows.add(0)
     elif lane_tag == LANE_CHAR_STRUCT_PRESENT:
         world._char_store.struct_present[flat_index] = old_num
+        world._char_store.dirty_rows.add(
+            flat_index // world._char_store.struct_count
+        )
     elif lane_tag == LANE_GLOBAL_STRUCT_PRESENT:
         world._global_store.struct_present[flat_index] = old_num
+        world._global_store.dirty_rows.add(0)
     elif lane_tag == LANE_CLOCK:
         world._clock = old_num
     elif lane_tag == LANE_SUB:
@@ -163,6 +306,7 @@ def apply_world_object_undo(
     if op_tag == OBJ_ACTION:
         assert isinstance(old_value, Action)
         world._actions[index] = old_value
+        world._dirty_action_rows.add(index)
     elif op_tag == OBJ_ADD_CHAR:
         assert isinstance(aux, str)
         assert isinstance(old_value, bool)
@@ -175,6 +319,9 @@ def apply_world_object_undo(
         else:
             world._free_rows.append(index)
         world._recompute_rank()
+        world._dirty_roster_keys.add(aux)
+        world._char_store.dirty_rows.add(index)
+        world._dirty_action_rows.add(index)
     elif op_tag == OBJ_REMOVE_CHAR:
         assert isinstance(aux, str)
         assert isinstance(old_value, _RemovedCharRecord)
@@ -187,6 +334,8 @@ def apply_world_object_undo(
         world._key_to_row[aux] = index
         world._row_to_key[index] = aux
         world._recompute_rank()
+        world._dirty_roster_keys.add(aux)
+        world._dirty_action_rows.add(index)
     elif op_tag == OBJ_OUTBOX:
         assert isinstance(old_value, tuple)
         world._outbox = [item for item in old_value if isinstance(item, Notice)]
