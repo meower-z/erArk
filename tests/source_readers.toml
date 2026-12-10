@@ -850,13 +850,3 @@ reads = "Script/Kernel/schema.py 的源码文本，解析语法树提取全部�
 used_for = "测试：Script/Kernel/schema.py 不含任何领域键名、玩法前缀或内核玩法键字面量"
 when = "test"
 capture = "suite"
-
-[[reader]]
-id = "R107"
-file = "tests/fast/test_kernel_world_guardrails.py"
-symbol = "KernelWorldGuardrailsTest.test_kernel_world_modules_have_zero_domain_knowledge"
-mechanism = "ast"
-reads = "Script/Kernel/journal.py 与全部 Script/Kernel/*world*.py 的源码文本，解析语法树提取全部字符串字面量"
-used_for = "测试：Script/Kernel/journal.py 与全部 Script/Kernel/*world*.py 不含任何领域键名、玩法前缀或内核玩法键字面量"
-when = "test"
-capture = "suite"
