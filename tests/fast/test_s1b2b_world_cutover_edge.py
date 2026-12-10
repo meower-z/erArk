@@ -219,7 +219,7 @@ class KernelWorldPreviewAndUndoEdgeTest(KernelTestCase):
             w0.add_character(key)
             w0.set_table(key, activity.POSITION, ("A", "B"))
         self.assertEqual(
-            set(scene_state._build_room_indices_world(w0)[1].keys()),
+            set(scene_state._build_room_indices(w0)[1].keys()),
             {"0", "1"},
         )
 

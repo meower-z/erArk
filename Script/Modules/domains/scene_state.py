@@ -45,8 +45,33 @@ def _parse_active_cid(who: str) -> int | None:
     return None
 
 
-def _active_ids(game: core.GameState | None = None) -> tuple[int, ...]:
-    return (0, *roster.active_sorted(game))
+def _resolve_state(game: working.StateView | None) -> working.StateView:
+    if game is None and working.is_live_path():
+        core.sync_world_derived()
+        return core.read_only_world()
+    return working.snapshot() if game is None else game
+
+
+def _read_index(state: working.StateView, key: str) -> core.JSON:
+    if isinstance(state, core.WorldReader):
+        return state.get_index(key)
+    return core.index_value(state, key)
+
+
+def _active_ids(state: working.StateView) -> tuple[int, ...]:
+    keys = (
+        state.character_keys()
+        if isinstance(state, core.WorldReader)
+        else state.characters
+    )
+    return (
+        0,
+        *sorted(
+            cid
+            for who in keys
+            if (cid := _parse_active_cid(who)) is not None and cid != 0
+        ),
+    )
 
 
 def _active_position(
@@ -60,60 +85,12 @@ def _active_position(
 
 
 def _build_room_indices(
-    game: core.GameState,
+    state: working.StateView,
 ) -> tuple[core.StateData, core.StateData]:
     grouped: dict[str, kernel_state.MapBatch] = {}
     char_rooms = kernel_state.MapBatch()
-    for cid in _active_ids(game):
-        room = os.sep.join(activity.position_tuple(cid, game))
-        key = str(cid)
-        char_rooms[key] = room
-        batch = grouped.get(room)
-        if batch is None:
-            batch = kernel_state.MapBatch()
-            grouped[room] = batch
-        batch[key] = cid
-    by_room = kernel_state.MapBatch()
-    for room, batch in grouped.items():
-        by_room[room] = cast(core.JSON, batch.finish())
-    return by_room.finish(), char_rooms.finish()
-
-
-def _room_of_world(
-    world: core.World | core.ReadOnlyWorldView, cid: int
-) -> str | None:
-    if cid < 0:
-        return None
-    who = str(cid)
-    if world.has_character(who):
-        raw = world.get_table(who, activity.POSITION)
-    elif cid == 0:
-        offstage = world.get_table(None, working.OFFSTAGE)
-        entry = offstage.get("0") if isinstance(offstage, Mapping) else None
-        raw = (
-            entry.get(activity.POSITION) if isinstance(entry, Mapping) else None
-        )
-    else:
-        return None
-    pos = cast(tuple[str, ...], raw) if isinstance(raw, tuple) else ("0", "0")
-    return os.sep.join(pos)
-
-
-def _build_room_indices_world(
-    world: core.World | core.ReadOnlyWorldView,
-) -> tuple[core.StateData, core.StateData]:
-    grouped: dict[str, kernel_state.MapBatch] = {}
-    char_rooms = kernel_state.MapBatch()
-    cids = (
-        0,
-        *sorted(
-            cid
-            for who in world.character_keys()
-            if (cid := _parse_active_cid(who)) is not None and cid != 0
-        ),
-    )
-    for cid in cids:
-        room = _room_of_world(world, cid)
+    for cid in _active_ids(state):
+        room = room_of(cid, state)
         if room is None:
             continue
         key = str(cid)
@@ -186,36 +163,20 @@ def same_room(
     return pos_b is not None and pos_a == pos_b
 
 
-def _room_set_in_state(path: str, game: core.GameState) -> _RoomSet:
-    by_room = core.index_value(game, BY_ROOM)
+def _room_set(path: str, game: working.StateView | None = None) -> _RoomSet:
+    state = _resolve_state(game)
+    by_room = _read_index(state, BY_ROOM)
     if by_room is not None:
         return cast(_RoomMap, by_room).get(path, _EMPTY_ROOM_SET)
     batch = kernel_state.MapBatch()
-    for cid in _active_ids(game):
-        if os.sep.join(activity.position_tuple(cid, game)) == path:
+    for cid in _active_ids(state):
+        if room_of(cid, state) == path:
             batch[str(cid)] = cid
     return cast(_RoomSet, batch.finish())
 
 
-def _room_set(path: str, game: core.GameState | None = None) -> _RoomSet:
-    if game is None and working.is_live_path():
-        core.sync_world_derived()
-        view = core.read_only_world()
-        by_room = view.get_index(BY_ROOM)
-        if by_room is not None:
-            return cast(_RoomMap, by_room).get(path, _EMPTY_ROOM_SET)
-        batch = kernel_state.MapBatch()
-        for cid in _active_ids(None):
-            if _room_of_world(view, cid) == path:
-                batch[str(cid)] = cid
-        return cast(_RoomSet, batch.finish())
-    return _room_set_in_state(
-        path, working.snapshot() if game is None else game
-    )
-
-
 def occupants_view(
-    path: str, game: core.GameState | None = None
+    path: str, game: working.StateView | None = None
 ) -> Collection[int]:
     """
     返回指定场景的零拷贝无序活跃角色集合视图（含玩家 0 与在编干员）；
@@ -230,7 +191,9 @@ def occupants_view(
     return EMPTY_OCCUPANTS if not room_set else RoomOccupants(room_set)
 
 
-def occupants(path: str, game: core.GameState | None = None) -> tuple[int, ...]:
+def occupants(
+    path: str, game: working.StateView | None = None
+) -> tuple[int, ...]:
     """
     返回指定场景的升序活跃角色 id 不可变元组（含玩家 0 与在编干员），
     对未变动的持久化房间集合惰性缓存排序结果；触发器读取时仅订阅该房间的细粒度索引子键槽
@@ -244,7 +207,7 @@ def occupants(path: str, game: core.GameState | None = None) -> tuple[int, ...]:
 
 
 def room_occupants(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> Collection[int]:
     """
     零拷贝读取角色 cid 当前所在场景的无序活跃角色集合视图（不排序、不复制列表）
@@ -258,7 +221,7 @@ def room_occupants(
 
 
 def room_occupants_sorted(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> tuple[int, ...]:
     """
     读取角色 cid 当前所在场景的升序活跃角色 id 不可变元组（供依赖确定性顺序的调用方使用）
@@ -271,37 +234,22 @@ def room_occupants_sorted(
     return occupants(os.sep.join(activity.position_tuple(cid, game)), game)
 
 
-def _rooms_in_state(cid: int, game: core.GameState) -> tuple[str, ...]:
+def rooms_with(
+    cid: int, game: working.StateView | None = None
+) -> tuple[str, ...]:
+    """汇总正向位置与反向索引 scene.by_room 中包含角色 cid 的全部场景路径，用于核验无残留"""
+    state = _resolve_state(game)
     found: set[str] = set()
-    fwd = room_of(cid, game)
+    fwd = room_of(cid, state)
     if fwd is not None:
         found.add(fwd)
     cid_key = str(cid)
-    raw = core.index_value(game, BY_ROOM)
+    raw = _read_index(state, BY_ROOM)
     if isinstance(raw, Mapping):
         for room, occ in raw.items():
             if isinstance(occ, Mapping) and cid_key in occ:
                 found.add(room)
     return tuple(sorted(found))
-
-
-def rooms_with(cid: int, game: core.GameState | None = None) -> tuple[str, ...]:
-    """汇总正向位置与反向索引 scene.by_room 中包含角色 cid 的全部场景路径，用于核验无残留"""
-    if game is None and working.is_live_path():
-        core.sync_world_derived()
-        view = core.read_only_world()
-        found: set[str] = set()
-        fwd = _room_of_world(view, cid)
-        if fwd is not None:
-            found.add(fwd)
-        cid_key = str(cid)
-        raw = view.get_index(BY_ROOM)
-        if isinstance(raw, Mapping):
-            for room, occ in raw.items():
-                if isinstance(occ, Mapping) and cid_key in occ:
-                    found.add(room)
-        return tuple(sorted(found))
-    return _rooms_in_state(cid, working.snapshot() if game is None else game)
 
 
 def _has_location_data(game: core.GameState) -> bool:
@@ -384,7 +332,7 @@ def _maintain_by_room(
     if not kernel_state.is_persistent_map(
         raw_by_room
     ) or not kernel_state.is_persistent_map(raw_char_room):
-        by_room, char_room = _build_room_indices_world(world)
+        by_room, char_room = _build_room_indices(world)
         world.set_index(BY_ROOM, by_room)
         world.set_index(CHAR_ROOM, char_room)
         return
@@ -393,7 +341,7 @@ def _maintain_by_room(
     deltas: list[tuple[int, str | None, str | None]] = []
     for cid in touched:
         old_room = char_map.get(str(cid))
-        new_room = _room_of_world(world, cid)
+        new_room = room_of(cid, world)
         if old_room != new_room:
             deltas.append((cid, old_room, new_room))
     if not deltas:
