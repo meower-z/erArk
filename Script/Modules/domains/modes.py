@@ -9,7 +9,7 @@ mode.debug 是 debug 模式。
 
 from typing import Any, cast
 
-from Script.Kernel import core, schema
+from Script.Kernel import schema
 from plugins import working_buffer as working
 from Script.Modules.save_load import pickled
 
@@ -38,7 +38,7 @@ def _set(key: str, on: bool) -> None:
         working.put(None, key, on)
 
 
-def time_stop(game: core.GameState | None = None) -> bool:
+def time_stop(game: working.StateView | None = None) -> bool:
     """时间停止模式是否开着"""
     return cast(bool, working.get(None, TIME_STOP, game))
 
@@ -52,7 +52,7 @@ def set_time_stop(on: bool) -> None:
     _set(TIME_STOP, on)
 
 
-def group_sex(game: core.GameState | None = None) -> bool:
+def group_sex(game: working.StateView | None = None) -> bool:
     """群交模式是否开着"""
     return cast(bool, working.get(None, GROUP_SEX, game))
 
@@ -66,7 +66,7 @@ def set_group_sex(on: bool) -> None:
     _set(GROUP_SEX, on)
 
 
-def sex_class(game: core.GameState | None = None) -> bool:
+def sex_class(game: working.StateView | None = None) -> bool:
     """性技实操课模式是否开着"""
     return cast(bool, working.get(None, SEX_CLASS, game))
 
@@ -80,7 +80,7 @@ def set_sex_class(on: bool) -> None:
     _set(SEX_CLASS, on)
 
 
-def debug(game: core.GameState | None = None) -> bool:
+def debug(game: working.StateView | None = None) -> bool:
     """
     debug 模式是否开着
     Keyword arguments:

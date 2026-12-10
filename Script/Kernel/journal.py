@@ -133,6 +133,7 @@ class Journal:
         "_marks",
         "_next_mark_id",
         "_replaying",
+        "_feed_generation",
     )
 
     def __init__(self) -> None:
@@ -144,6 +145,7 @@ class Journal:
         self._marks: list[_Mark] = []
         self._next_mark_id: int = 1
         self._replaying: bool = False
+        self._feed_generation: int = 0
 
     @property
     def is_replaying(self) -> bool:
@@ -174,6 +176,11 @@ class Journal:
     def pending_feed_count(self) -> int:
         """变更流当前待排空的原始事件条数"""
         return len(self._feed) // _FEED_RECORD_WIDTH
+
+    @property
+    def feed_generation(self) -> int:
+        """变更流发生回滚、清空或重置时的单调代际计数"""
+        return self._feed_generation
 
     def record_scalar(
         self, lane_tag: int, flat_index: int, old_num: int, old_den: int
@@ -297,6 +304,7 @@ class Journal:
         del self._feed[min(target_feed, len(self._feed)) :]
         if mark.drained_feed:
             self._feed.extend(mark.drained_feed)
+        self._feed_generation += 1
         self._replaying = prev_replaying
 
     def peek_feed_from(
@@ -336,6 +344,7 @@ class Journal:
                         mark.drained_feed.extend(chunk)
                 mark.target_feed = 0
         del feed[:]
+        self._feed_generation += 1
 
     def drain_feed(self) -> tuple[tuple[int, int, int], ...]:
         """返回自上次排空以来的去重 (scope_code, row_id, slot_id) 事件并清空变更流"""
@@ -349,4 +358,5 @@ class Journal:
         self._obj.clear()
         del self._obj_scalar_pos[:]
         del self._feed[:]
+        self._feed_generation += 1
         self._marks.clear()

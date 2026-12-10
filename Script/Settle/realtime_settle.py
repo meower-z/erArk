@@ -677,7 +677,7 @@ ARTS_BREAK_EXEMPT = frozenset(
 
 
 def _arts_ends_to_plan(
-    game: "core.GameState | None" = None,
+    game: "core.GameState | core.ReadOnlyWorldView | core.World | None" = None,
 ) -> list[str]:
     """
     要给玩家排上的解除行为：催眠或时停还开着、解除行为还没挂起
@@ -694,15 +694,17 @@ def _arts_ends_to_plan(
     return [b for b in ends if not player_pending.has_arts_break(b, game)]
 
 
-def arts_break_due(game: "core.GameState | None" = None) -> bool:
+def arts_break_due(
+    game: "core.GameState | core.ReadOnlyWorldView | core.World | None" = None,
+) -> bool:
     """
     玩家理智耗尽、还有源石技艺开着且没排上解除
     Return arguments:
     bool -- 该中断技艺时为真
     """
     if (
-        needs.of(0, game)["sanity"] > 0
-        or activity.behavior(0, game).behavior_id in ARTS_BREAK_EXEMPT
+        needs.get(0, "sanity", game) > 0
+        or activity.behavior_id(0, game) in ARTS_BREAK_EXEMPT
     ):
         return False
     return bool(

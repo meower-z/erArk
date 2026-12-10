@@ -108,7 +108,7 @@ def _write(
 
 
 def script_records(
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
     *,
     who: int = 0,
 ) -> tuple[Mapping[str, core.JSON], ...]:
@@ -123,7 +123,7 @@ def script_records(
 
 def slot_record(
     key: str,
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
     *,
     who: int = 0,
 ) -> Mapping[str, core.JSON] | None:
@@ -178,7 +178,7 @@ def request_arts_break(
 
 def has_arts_break(
     behavior_id: str,
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
     *,
     who: int = 0,
 ) -> bool:
@@ -208,7 +208,7 @@ def request_h_end(
     )
 
 
-def has_h_end(game: core.GameState | None = None, *, who: int = 0) -> bool:
+def has_h_end(game: working.StateView | None = None, *, who: int = 0) -> bool:
     """查询玩家 0(who: int) 在 game(GameState|None) 中是否已挂起H/群交结束、源石技艺解除或结束H脚本，返回 bool。"""
     if (
         slot_record(H_END, game, who=who) is not None

@@ -28,7 +28,7 @@ from Script.Kernel.schema import (
     ScopeLayout,
     TableSpec,
 )
-from Script.Kernel.state import JSON, _frozen_key
+from Script.Kernel.state import _frozen_key
 from Script.Kernel.world_views import ColdValue, freeze_cold
 
 
@@ -65,7 +65,6 @@ class _ScopeStore:
         "extras",
         "dirty_rows",
         "dirty_unindexed_by_row",
-        "json_cache",
         "_interner",
         "_journal",
     )
@@ -156,18 +155,10 @@ class _ScopeStore:
         self.extras: list[dict[str, ColdValue] | None] = [None] * capacity
         self.dirty_rows: set[int] = set()
         self.dirty_unindexed_by_row: dict[int, set[str]] = {}
-        self.json_cache: dict[int, dict[str, JSON]] = {}
-
-    def invalidate_json(self, row: int, key: str | None = None) -> None:
-        if key is None:
-            self.json_cache.pop(row, None)
-        elif (row_map := self.json_cache.get(row)) is not None:
-            row_map.pop(key, None)
 
     def mark_unindexed_dirty(self, row: int, table: str) -> None:
         """记录指定行触达的非索引表名（扩展表或结构体扩展/原始值/删除）"""
         self.dirty_rows.add(row)
-        self.invalidate_json(row, table)
         self.dirty_unindexed_by_row.setdefault(row, set()).add(table)
 
     def grow(self, delta: int) -> None:
@@ -207,7 +198,6 @@ class _ScopeStore:
                 )
             self.struct_present[flat_st] = flag
             self.dirty_rows.add(row)
-            self.invalidate_json(row, self.structs[sid].key)
 
     def write_cell_raw(
         self,
@@ -259,7 +249,6 @@ class _ScopeStore:
             self.spill[flat] = spill_val
         journal.record_change(tags.scope_code, row, slot_id)
         self.dirty_rows.add(row)
-        self.invalidate_json(row, self.cols[slot_id].table)
 
     def _check_slot(self, slot_id: int) -> None:
         if slot_id < 0 or slot_id >= self.stride:
@@ -326,7 +315,6 @@ class _ScopeStore:
         self.spill.pop(flat, None)
         journal.record_change(tags.scope_code, row, slot_id)
         self.dirty_rows.add(row)
-        self.invalidate_json(row, self.cols[slot_id].table)
 
     def _write_cold_slot(
         self,

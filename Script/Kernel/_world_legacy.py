@@ -22,6 +22,7 @@ from Script.Kernel._world_commit import (
 from Script.Kernel._world_preview import sync_preview_fast
 from Script.Kernel._world_undo import clear_pending_flush
 from Script.Kernel.commit_hooks import CommitCause
+from Script.Kernel.journal import SCOPE_ROSTER
 from Script.Kernel.read_track import Slot, unwrap_game
 from Script.Kernel.state import GameState
 from Script.Kernel.triggers import EventSpec
@@ -51,6 +52,15 @@ def ensure_world(rt: WorldRuntime, state: GameState, *, sub: int = 0) -> World:
         w.to_game_state() if preserve_pending and w is not None else None
     )
     pending_sub = w.sub if preserve_pending and w is not None else sub
+    pending_index = w._index if preserve_pending and w is not None else None
+    pending_index_written = (
+        w._index_written if preserve_pending and w is not None else False
+    )
+    pending_index_slots = (
+        set(w._dirty_index_slots)
+        if preserve_pending and w is not None
+        else set()
+    )
     if w is not None:
         w.bump_epoch()
         w.mark_detached()
@@ -61,6 +71,11 @@ def ensure_world(rt: WorldRuntime, state: GameState, *, sub: int = 0) -> World:
         fresh._clear_dirty()
     if pending_state is not None:
         sync_world_by_diff(fresh, state, pending_state)
+        if pending_index is not None:
+            fresh._index = pending_index
+            fresh._index_written = pending_index_written
+        if pending_index_slots:
+            fresh._dirty_index_slots.update(pending_index_slots)
         if pending_sub != sub:
             fresh.set_sub(pending_sub)
     fresh._read_only_depth = rt._read_only_depth
@@ -68,7 +83,7 @@ def ensure_world(rt: WorldRuntime, state: GameState, *, sub: int = 0) -> World:
     rt._synced_state = state
     rt._synced_epoch = fresh.epoch
     rt._synced_feed_len = 0
-    rt._derived_sync_cursor = 0
+    rt._reset_derived_tracking(fresh)
     rt._schema_table_count = table_count
     return fresh
 
@@ -137,7 +152,7 @@ def absorb_world_writes(
     before = context.state
     evicted = rt._synced_epoch < w._dirty_base_epoch
     feed = w.journal.drain_feed()
-    rt._derived_sync_cursor = 0
+    rt._reset_derived_tracking(w)
     char_unindexed = {
         row: frozenset(tbls)
         for row, tbls in w._char_store.dirty_unindexed_by_row.items()
@@ -148,21 +163,6 @@ def absorb_world_writes(
     roster_keys: set[str] = set(w._pending_roster_keys)
     index_slots: set[Slot] = set(w._dirty_index_slots)
     clear_pending_flush(w)
-    if (
-        not feed
-        and not roster_keys
-        and not char_unindexed
-        and not glob_unindexed
-        and not evicted
-        and index_slots
-    ):
-        after = GameState(
-            before.clock, before.characters, before.data, w._index
-        )
-        context.state = after
-        context.triggers.apply_delta(before, after, index_slots, set(), False)
-        rt._mark_synced(after, w)
-        return (), frozenset(), frozenset()
     changed_slots, action_touched = collect_feed_slots(
         w, feed, char_unindexed, glob_unindexed, roster_keys
     )
@@ -220,12 +220,10 @@ def finish_world_sync(
     """完成单轮效果向实时 World 的同步并派发已载入的 on_world_commit 监听器"""
     if not rt._commit_table.has_loaded():
         w.journal.clear_feed()
-        rt._derived_sync_cursor = 0
         clear_pending_flush(w)
         rt._mark_synced(after, w)
         return
     feed = w.journal.drain_feed()
-    rt._derived_sync_cursor = 0
     unindexed_set: set[str] = set(
         w._global_store.dirty_unindexed_by_row.get(0, ())
     )
@@ -332,25 +330,29 @@ def sync_derived_live(rt: WorldRuntime) -> None:
         or not rt._commit_table.has_loaded()
     ):
         return
+    cur_gen = w.journal.feed_generation
     cur_len = w.journal.pending_feed_count
-    if cur_len <= rt._derived_sync_cursor and not w._pending_roster_keys:
+    if cur_gen != rt._derived_feed_gen or cur_len < rt._derived_sync_cursor:
+        rt._derived_sync_cursor = 0
+        rt._derived_roster_synced.clear()
+    new_roster = w._pending_roster_keys - rt._derived_roster_synced
+    if cur_len <= rt._derived_sync_cursor and not new_roster:
+        rt._derived_feed_gen = cur_gen
         return
     feed = w.journal.peek_feed_from(rt._derived_sync_cursor)
-    rt._derived_sync_cursor = cur_len
-    if not feed and not w._pending_roster_keys:
+    if not feed and not new_roster:
+        rt._derived_sync_cursor = cur_len
+        rt._derived_feed_gen = cur_gen
         return
-    unindexed_set: set[str] = set(
-        w._global_store.dirty_unindexed_by_row.get(0, ())
+    roster_arg = (
+        frozenset(w._pending_roster_keys)
+        if any(sc == SCOPE_ROSTER for sc, _, _ in feed)
+        else frozenset(new_roster)
     )
-    for tbls in w._char_store.dirty_unindexed_by_row.values():
-        unindexed_set.update(tbls)
-    rt._commit_table.dispatch(
-        w,
-        feed,
-        frozenset(w._pending_roster_keys),
-        "direct",
-        frozenset(unindexed_set),
-    )
+    rt._commit_table.dispatch(w, feed, roster_arg, "direct")
+    rt._derived_sync_cursor = w.journal.pending_feed_count
+    rt._derived_feed_gen = w.journal.feed_generation
+    rt._derived_roster_synced.update(roster_arg)
 
 
 def sync_world_preview(
@@ -363,14 +365,13 @@ def sync_world_preview(
     cause: CommitCause,
 ) -> GameState:
     """在离线 preview / sync_snapshot 路径上按改动槽位以 O(dirty) 运行命中的 @on_world_commit 监听器"""
-    if not rt._commit_table.matches_slots(
-        changed_slots, roster_touched, scan_fallback
-    ):
+    if not rt._commit_table.has_loaded():
         return after
     if not scan_fallback:
         return sync_preview_fast(
             rt._schema,
             rt._commit_table,
+            before,
             after,
             changed_slots,
             roster_touched,
@@ -440,10 +441,13 @@ def eval_world_trigger(
     w = rt.ensure_world(game, sub=sub)
     reads: set[Slot] = set()
     token = rt.enter_read_only()
+    prev_view = rt._active_world_view
     try:
         view = w.read_only_view(reads=reads)
+        rt._active_world_view = view
         data = wt(view) if who is None else wt(view, who)
     finally:
+        rt._active_world_view = prev_view
         rt.exit_read_only(token)
     if data is False:
         raise RuntimeError(f"{spec.name}'s trigger returned False, not None")

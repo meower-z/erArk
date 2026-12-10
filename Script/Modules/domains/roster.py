@@ -212,7 +212,7 @@ def active(game: core.GameState | None = None) -> set[int]:
     return set(active_sorted(game))
 
 
-def has(cid: int, game: core.GameState | None = None) -> bool:
+def has(cid: int, game: working.StateView | None = None) -> bool:
     """常数时间判断角色是否在在编名单里（0 号玩家恒为 False）"""
     if type(cid) is not int or cid <= 0:
         return False

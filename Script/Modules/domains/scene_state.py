@@ -50,7 +50,7 @@ def _active_ids(game: core.GameState | None = None) -> tuple[int, ...]:
 
 
 def _active_position(
-    cid: int, game: core.GameState | None
+    cid: int, game: working.StateView | None
 ) -> tuple[str, ...] | None:
     if cid < 0:
         return None
@@ -107,9 +107,9 @@ def _build_room_indices_world(
     cids = (
         0,
         *sorted(
-            int(who)
+            cid
             for who in world.character_keys()
-            if who != "0" and who.isascii() and who.isdigit()
+            if (cid := _parse_active_cid(who)) is not None and cid != 0
         ),
     )
     for cid in cids:
@@ -162,19 +162,19 @@ def set_close_flag(path: str, value: int) -> None:
     working.put(None, CLOSED, updated)
 
 
-def room_of(cid: int, game: core.GameState | None = None) -> str | None:
+def room_of(cid: int, game: working.StateView | None = None) -> str | None:
     """常数复杂度查询活跃角色所在场景路径，不在活跃集合中时返回 None"""
     pos = _active_position(cid, game)
     return None if pos is None else os.sep.join(pos)
 
 
-def in_room(cid: int, path: str, game: core.GameState | None = None) -> bool:
+def in_room(cid: int, path: str, game: working.StateView | None = None) -> bool:
     """判断活跃角色是否位于指定场景"""
     return room_of(cid, game) == path
 
 
 def same_room(
-    cid_a: int, cid_b: int, game: core.GameState | None = None
+    cid_a: int, cid_b: int, game: working.StateView | None = None
 ) -> bool:
     """常数复杂度直接比较两名活跃角色的规范位置，仅订阅角色存在性与 activity.position"""
     pos_a = _active_position(cid_a, game)

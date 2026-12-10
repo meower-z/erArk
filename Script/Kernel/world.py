@@ -302,11 +302,6 @@ class World(_WorldBase):
         store, row = self._scope_target(who)
         return store.get_table(row, key)
 
-    def get_table_json(self, who: str | None, key: str) -> JSON:
-        """统一读取角色或全局任意表的持久化 JSON 视图（未变更期间复用同一对象）"""
-        store, row = self._scope_target(who)
-        return store.get_table(row, key)
-
     def set_table(self, who: str | None, key: str, value: object) -> None:
         """统一写入角色或全局任意表（含标量、结构体、族表、兜底表及未声明扩展键）"""
         self._require_writable()

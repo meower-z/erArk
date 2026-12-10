@@ -133,6 +133,7 @@ schema.declare_scalar(SHOOT_POSITION, "global", schema.Int(0))
 
 
 @core.rule(KEY)
+@working.direct_rule
 def apply(game: core.GameState, change: core.Change) -> core.GameState:
     """
     h.meters 的规则：经 working.apply_folded 直接提交折叠值或重放操作

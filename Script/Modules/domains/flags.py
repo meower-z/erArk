@@ -153,7 +153,7 @@ schema.declare_struct(
 
 
 def of(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> Mapping[str, bool | int]:
     """
     返回角色已写入的非默认特殊标记映射（未出现的键均取 DEFAULTS 中的 False 或 0），不做拷贝，供热路径单次读取多项标记
@@ -163,7 +163,7 @@ def of(
     Return arguments:
     Mapping -- 标记名到非默认值的只读映射
     """
-    if game is not None:
+    if game is not None and not isinstance(game, core.WorldReader):
         character = game.characters.get(str(cid))
         if character is not None:
             stored = character.data.get(KEY)
@@ -174,7 +174,7 @@ def of(
 
 
 def _raw(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> Mapping[str, bool | int]:
     return of(cid, game)
 
@@ -187,19 +187,23 @@ def _coerce(name: str, value: int) -> bool | int:
 
 @overload
 def get(
-    cid: int, name: BoolFlag, game: core.GameState | None = None
+    cid: int, name: BoolFlag, game: working.StateView | None = None
 ) -> bool: ...
 
 
 @overload
-def get(cid: int, name: IntFlag, game: core.GameState | None = None) -> int: ...
+def get(
+    cid: int, name: IntFlag, game: working.StateView | None = None
+) -> int: ...
 
 
 @overload
-def get(cid: int, name: str, game: core.GameState | None = None) -> int: ...
+def get(cid: int, name: str, game: working.StateView | None = None) -> int: ...
 
 
-def get(cid: int, name: str, game: core.GameState | None = None) -> bool | int:
+def get(
+    cid: int, name: str, game: working.StateView | None = None
+) -> bool | int:
     """
     读角色的一项特殊标记
     Keyword arguments:
@@ -210,6 +214,12 @@ def get(cid: int, name: str, game: core.GameState | None = None) -> bool | int:
     bool | int -- 标记值
     """
     default = DEFAULTS[name]
+    if isinstance(game, core.WorldReader) or (
+        game is None and core.world_read_view() is not None
+    ):
+        return cast(
+            bool | int, working.get_field(str(cid), KEY, name, default, game)
+        )
     return _raw(cid, game).get(name, default)
 
 

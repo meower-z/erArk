@@ -162,7 +162,10 @@ def settle_player_target() -> None:
         activity.set_target(0, character_list[0])
 
 
-def target_left(character_id: int, game: core.GameState) -> bool:
+def target_left(
+    character_id: int,
+    game: core.GameState | core.ReadOnlyWorldView | core.World,
+) -> bool:
     """
     角色的交互对象不是自己，且已不在角色所在的场景（玩家正在搬运的对象除外）
     Keyword arguments:

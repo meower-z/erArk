@@ -49,10 +49,14 @@ from Script.Kernel.state import (
     StateData,
     frozen_action,
 )
-from Script.Kernel.world_views import ReadOnlyViolationError, StaleViewError
+from Script.Kernel.world_views import (
+    ReadOnlyViolationError,
+    StaleViewError,
+    WorldReader,
+)
 
 
-class _WorldBase:
+class _WorldBase(WorldReader):
     """World 的核心存储、名册、时钟与缓冲生命周期基类"""
 
     __slots__ = (

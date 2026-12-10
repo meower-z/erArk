@@ -15,8 +15,12 @@ from typing import cast
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Design import attr_calculation
-from Script.Kernel import core
+from Script.Design import (
+    attr_calculation,
+    character_behavior,
+    handle_premise,
+)
+from Script.Kernel import core, schema as kschema
 from Script.Modules import backend_load_order
 from Script.Modules.domains import (
     activity,
@@ -294,6 +298,49 @@ class GameplayWorldCutoverTest(FastTestCase):
         self.assertEqual(dict(wardrobe.of(1).cloth_see), {6: True, 9: False})
         self.assertEqual(core.world().to_game_state(), core.state())
 
+    def test_trigger_read_tables_and_single_source_monkeypatch(self) -> None:
+        """TargetLeft 声明 SETTLED_DAY+OFFSTAGE，单源触发器自然支持 monkeypatch（I13/A.3/A.4）"""
+        t_spec = core._event_specs[actions.target_left.name]
+        self.assertIn(time_hooks.SETTLED_DAY, t_spec.read_tables)
+        self.assertNotIn(actions.TICKED, t_spec.read_tables)
+        for ev in (
+            actions.target_left,
+            time_hooks.arts_break,
+            time_hooks.orphan_class,
+            events.player_spent,
+            events.h_end,
+            events.group_exit,
+            events.h_left_behind,
+        ):
+            self.assertIn(
+                working.OFFSTAGE, core._event_specs[ev.name].read_tables
+            )
+
+        w = core.World(kschema.default_schema())
+        w.add_character("0")
+        w.add_character("1", core.Action("1", actions.behave.name, None, 0, 10))
+        w.add_character("2")
+        w.set_table("1", activity.TARGET, 2)
+        w.set_table(None, time_hooks.SETTLED_DAY, 1)
+        with (
+            mock.patch.object(scene_state, "same_room", return_value=False),
+            mock.patch.object(
+                character_behavior,
+                "target_left",
+                wraps=character_behavior.target_left,
+            ) as spy,
+        ):
+            self.assertEqual(
+                actions._target_left_for(w.read_only_view(), "1"), "1"
+            )
+            self.assertEqual(spy.call_count, 1)
+        with mock.patch.object(
+            handle_premise, "handle_not_in_player_scene", return_value=1
+        ) as prem_spy:
+            w.set_struct_field("1", flags.KEY, "is_h", True)
+            self.assertTrue(events._left_behind(1, w.read_only_view()))
+            self.assertEqual(prem_spy.call_count, 1)
+
 
 class WorldColdSharingAndStructCacheTest(KernelTestCase):
     """验证冷区统一持久化共享、结构体增量更新/回滚与按槽增量快照一致性"""
@@ -330,14 +377,14 @@ class WorldColdSharingAndStructCacheTest(KernelTestCase):
 
         st1 = kstate.frozen_data({"a": 1, "b": 2, "ext": 3})
         w.set_table("0", "c.st", st1)
-        self.assertIs(w.get_table("0", "c.st"), st1)
+        self.assertEqual(w.get_table("0", "c.st"), st1)
         w.journal.clear()
 
         with w.speculate():
             st2 = kstate.map_set(st1, "a", 10)
             w.set_table("0", "c.st", st2)
             self.assertEqual(len(w.journal.drain_feed()), 1)
-            self.assertIs(w.get_table("0", "c.st"), st2)
+            self.assertEqual(w.get_table("0", "c.st"), st2)
             self.assertEqual(w.get_struct_field("0", "c.st", "a"), 10)
             self.assertEqual(w.get_struct_field("0", "c.st", "b"), 2)
 
@@ -346,7 +393,7 @@ class WorldColdSharingAndStructCacheTest(KernelTestCase):
         self.assertEqual(w.to_game_state().characters["0"].data["c.st"], st1)
 
     def test_set_struct_table_atomic_on_later_field_encode_error(self) -> None:
-        """已缓存结构体写入后期字段编码抛错时保持原子性，无任何列或扩展字段部分写入"""
+        """结构体写入后期字段编码抛错时保持原子性，无任何列或扩展字段部分写入"""
         from Script.Kernel import (
             _world_encoding,
             _world_structs,
@@ -365,7 +412,7 @@ class WorldColdSharingAndStructCacheTest(KernelTestCase):
         w.add_character("0")
         st1 = kstate.frozen_data({"a": 1, "b": 2, "ext": 3})
         w.set_table("0", "c.st", st1)
-        self.assertIs(w.get_table("0", "c.st"), st1)
+        self.assertEqual(w.get_table("0", "c.st"), st1)
         w.journal.clear()
 
         real_encode = _world_structs._encode_cell
@@ -395,6 +442,6 @@ class WorldColdSharingAndStructCacheTest(KernelTestCase):
         self.assertEqual(w.get_struct_field("0", "c.st", "a"), 1)
         self.assertEqual(w.get_struct_field("0", "c.st", "b"), 2)
         self.assertEqual(w.get_struct_field("0", "c.st", "ext"), 3)
-        self.assertIs(w.get_table("0", "c.st"), st1)
+        self.assertEqual(w.get_table("0", "c.st"), st1)
         self.assertEqual(w.journal.drain_feed(), ())
         self.assertEqual(w.to_game_state().characters["0"].data["c.st"], st1)

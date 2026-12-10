@@ -100,6 +100,7 @@ from Script.Kernel.world_views import (
     ReadOnlyViolationError as ReadOnlyViolationError,
     ReadOnlyWorldView as ReadOnlyWorldView,
     StaleViewError as StaleViewError,
+    WorldReader as WorldReader,
 )
 
 type Phase = Literal["idle", "pick", "settle"]
@@ -159,6 +160,7 @@ on_world_commit = _world_commit_hooks.on_world_commit
 _world_rt = WorldRuntime(default_schema(), _world_commit_hooks, _commit_hooks)
 sync_snapshot = _world_rt.sync_snapshot
 sync_world_derived = _world_rt.sync_derived_live
+world_read_view = _world_rt.active_world_view
 _event_table = EventTable(
     on_loaded_change=lambda: _context.triggers.invalidate()
 )
@@ -430,16 +432,26 @@ def instant() -> tuple[int, int]:
     return (_context.boundary.clock, _context.sub)
 
 
+def live_state() -> GameState:
+    """同步派生索引并返回反映实时 World 尚未回流写入的当前不可变 GameState"""
+    return _world_rt.live_state(_context)
+
+
 def has_read_view() -> bool:
     """当前是否正处于传统事件触发器的自动读追踪视图内"""
     return _context.read_view is not None
 
 
-def has_external_apply_hooks(exclude_module: str) -> bool:
-    """判断 kernel.ApplyEffects 上是否存在除 exclude_module 之外的已载入钩子模块"""
-    return bool(
-        _hooks.loaded_modules_for(apply_effects.name) - {exclude_module}
-    )
+def has_event_hooks(name: str, exclude_module: str | None = None) -> bool:
+    """判断钩子点 name 上是否存在（排除 exclude_module 后的）已载入输入或输出钩子"""
+    if exclude_module is None:
+        return name in _dispatch
+    return bool(_hooks.loaded_modules_for(name) - {exclude_module})
+
+
+def rule_body(key: str) -> Callable[..., Any] | None:
+    """返回数据项 key 登记的所有者规则本体函数，未登记时返回 None"""
+    return _bodies.get(f"apply {key}")
 
 
 def in_settlement() -> bool:

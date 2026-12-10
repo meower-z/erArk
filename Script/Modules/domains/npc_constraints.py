@@ -81,7 +81,7 @@ def _write(who: int, record: core.JSON, interrupt: bool) -> None:
 
 
 def get(
-    who: int, game: core.GameState | None = None
+    who: int, game: working.StateView | None = None
 ) -> Mapping[str, core.JSON] | None:
     """
     只读查询干员当前的强制玩法约束记录
@@ -97,7 +97,7 @@ def get(
     return cast(Mapping[str, core.JSON], raw)
 
 
-def kind_of(who: int, game: core.GameState | None = None) -> str | None:
+def kind_of(who: int, game: working.StateView | None = None) -> str | None:
     """
     只读返回干员当前约束的类型标签，无约束时返回 None
     Keyword arguments:
@@ -121,7 +121,9 @@ def clear(who: int) -> None:
         working.put(str(cid), KEY, None)
 
 
-def is_exiting_group_sex(who: int, game: core.GameState | None = None) -> bool:
+def is_exiting_group_sex(
+    who: int, game: working.StateView | None = None
+) -> bool:
     """
     干员是否已挂起群交力竭退出约束
     Keyword arguments:

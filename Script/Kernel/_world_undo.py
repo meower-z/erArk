@@ -174,6 +174,7 @@ def restore_dirty(
         ).update(tbls)
     world._pending_roster_keys.update(p_roster)
     world._dirty_index_slots.update(idx_slots)
+    world._index_written = idx_written
     world._char_store.dirty_rows.update(c_rows)
     world._global_store.dirty_rows.update(g_rows)
     world._dirty_action_rows.update(a_rows)
@@ -262,7 +263,6 @@ def clear_removed_row(store: _ScopeStore, row: int) -> None:
     store.extras[row] = None
     store.dirty_rows.add(row)
     store.dirty_unindexed_by_row.pop(row, None)
-    store.invalidate_json(row)
 
 
 def restore_removed_row(
@@ -291,7 +291,6 @@ def restore_removed_row(
         None if record.extras is None else {k: v for k, v in record.extras}
     )
     store.dirty_rows.add(row)
-    store.invalidate_json(row)
 
 
 def apply_world_scalar_undo(
@@ -301,31 +300,17 @@ def apply_world_scalar_undo(
     if lane_tag == LANE_CHAR_CELL:
         world._char_store.cells[flat_index] = old_num
         world._char_store.dens[flat_index] = old_den
-        row, slot_id = divmod(flat_index, world._char_store.stride)
-        world._char_store.dirty_rows.add(row)
-        world._char_store.invalidate_json(
-            row, world._char_store.cols[slot_id].table
-        )
+        world._char_store.dirty_rows.add(flat_index // world._char_store.stride)
     elif lane_tag == LANE_GLOBAL_CELL:
         world._global_store.cells[flat_index] = old_num
         world._global_store.dens[flat_index] = old_den
         world._global_store.dirty_rows.add(0)
-        world._global_store.invalidate_json(
-            0, world._global_store.cols[flat_index].table
-        )
     elif lane_tag == LANE_CHAR_COL_PRESENT:
         world._char_store.col_present[flat_index] = old_num
-        row, slot_id = divmod(flat_index, world._char_store.stride)
-        world._char_store.dirty_rows.add(row)
-        world._char_store.invalidate_json(
-            row, world._char_store.cols[slot_id].table
-        )
+        world._char_store.dirty_rows.add(flat_index // world._char_store.stride)
     elif lane_tag == LANE_GLOBAL_COL_PRESENT:
         world._global_store.col_present[flat_index] = old_num
         world._global_store.dirty_rows.add(0)
-        world._global_store.invalidate_json(
-            0, world._global_store.cols[flat_index].table
-        )
     elif lane_tag == LANE_CHAR_STRUCT_PRESENT:
         world._char_store.struct_present[flat_index] = old_num
         row, sid = divmod(flat_index, world._char_store.struct_count)

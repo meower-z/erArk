@@ -11,7 +11,7 @@
 
 from typing import Protocol, cast
 
-from Script.Kernel.read_track import CLOCK, ROSTER, Slot
+from Script.Kernel.read_track import CLOCK, ROSTER, UNTRACKED, Slot
 from Script.Kernel.schema import SchemaLayout
 from Script.Kernel.state import JSON, Action, GameState, frozen
 
@@ -29,6 +29,12 @@ class StaleViewError(RuntimeError):
 def freeze_cold(value: object) -> ColdValue:
     """递归冻结冷区容器为已校验深不可变 JSON，严格保持标量类型与 IEEE-754 符号位"""
     return frozen(cast(JSON, value))
+
+
+class WorldReader:
+    """支持只读世界接口（World / ReadOnlyWorldView / 预览适配器）的轻量标记基类"""
+
+    __slots__ = ()
 
 
 class _ReadableWorld(Protocol):
@@ -70,8 +76,6 @@ class _ReadableWorld(Protocol):
 
     def get_table(self, who: str | None, key: str) -> ColdValue: ...
 
-    def get_table_json(self, who: str | None, key: str) -> JSON: ...
-
     def get_family(self, who: str | None, key: str) -> ColdValue: ...
 
     def get_bag(self, who: str | None, key: str) -> ColdValue: ...
@@ -79,7 +83,7 @@ class _ReadableWorld(Protocol):
     def snapshot(self) -> GameState: ...
 
 
-class ReadOnlyWorldView:
+class ReadOnlyWorldView(WorldReader):
     """严格只读的代际感知世界视图：零写方法，每次读取校验 epoch 一致性并可选记录状态槽"""
 
     __slots__ = ("_world", "_epoch", "_reads")
@@ -211,13 +215,6 @@ class ReadOnlyWorldView:
             self._reads.add(("g", key) if who is None else ("c", who, key))
         return world.get_table(who, key)
 
-    def get_table_json(self, who: str | None, key: str) -> JSON:
-        """读取角色或全局整张表的持久化 JSON 视图（未变更期间复用同一持久化对象）"""
-        world = self._check_fresh()
-        if self._reads is not None:
-            self._reads.add(("g", key) if who is None else ("c", who, key))
-        return world.get_table_json(who, key)
-
     def get_family(self, who: str | None, key: str) -> ColdValue:
         """读取角色或全局族表的只读不可变映射"""
         world = self._check_fresh()
@@ -232,6 +229,13 @@ class ReadOnlyWorldView:
             self._reads.add(("g", key) if who is None else ("c", who, key))
         return world.get_bag(who, key)
 
+    def mark_untracked(self) -> None:
+        """记录非追踪读取哨兵，避免触发器追踪器遗漏后续依赖"""
+        if self._reads is not None:
+            self._reads.add(UNTRACKED)
+
     def snapshot(self) -> GameState:
         """物化一份不受后续变更影响的不可变 GameState 快照"""
-        return self._check_fresh().snapshot()
+        world = self._check_fresh()
+        self.mark_untracked()
+        return world.snapshot()

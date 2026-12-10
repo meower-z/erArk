@@ -56,11 +56,6 @@ def export_buffer_views(
     )
 
 
-def get_table_json(store: _ScopeStore, row: int, key: str) -> JSON:
-    """读取单行指定表的持久化 JSON 视图，结构体视图在未发生变更期间复用同一持久化对象"""
-    return store.get_table(row, key)
-
-
 def build_row_data(store: _ScopeStore, row: int) -> StateData:
     """将单行全部非派生且显式存在的表与扩展键物化为不可变 StateData"""
     out: dict[str, JSON] = {}
@@ -70,30 +65,30 @@ def build_row_data(store: _ScopeStore, row: int) -> StateData:
             continue
         flat = base + slot_id
         if store.col_present[flat]:
-            out[key] = get_table_json(store, row, key)
+            out[key] = store.get_table(row, key)
     st_base = row * store.struct_count
     for meta in store.structs:
         if meta.derived:
             continue
         if not store.struct_present[st_base + meta.id]:
             continue
-        out[meta.key] = get_table_json(store, row, meta.key)
+        out[meta.key] = store.get_table(row, meta.key)
     fam_base = row * store.fam_count
     for fslot in store.fams:
         if fslot.derived:
             continue
         if not isinstance(store.families[fam_base + fslot.id], MissingType):
-            out[fslot.table] = get_table_json(store, row, fslot.table)
+            out[fslot.table] = store.get_table(row, fslot.table)
     bag_base = row * store.bag_count
     for bslot in store.bags_meta:
         if bslot.derived:
             continue
         if not isinstance(store.bags[bag_base + bslot.id], MissingType):
-            out[bslot.table] = get_table_json(store, row, bslot.table)
+            out[bslot.table] = store.get_table(row, bslot.table)
     extras = store.extras[row]
     if extras is not None:
         for ek in extras:
-            out[ek] = get_table_json(store, row, ek)
+            out[ek] = store.get_table(row, ek)
     return frozen_data(out)
 
 

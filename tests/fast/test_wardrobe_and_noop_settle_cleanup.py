@@ -295,6 +295,7 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
             dict(wardrobe.of(1, w.snapshot()).cloth_see), {6: True, 9: True}
         )
 
+        w.journal.clear_feed()
         with (
             mock.patch.object(cloth_see, "seen", return_value={}),
             mock.patch.object(
@@ -303,9 +304,18 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
                 autospec=True,
                 side_effect=core.World.set_struct_field,
             ) as write_spy,
+            mock.patch.object(
+                core.World,
+                "set_table",
+                autospec=True,
+                side_effect=core.World.set_table,
+            ) as table_spy,
         ):
             cloth_see._maintain_cloth_see(w, (), frozenset(), "action_start")
             self.assertEqual(write_spy.call_count, 0)
+            self.assertEqual(table_spy.call_count, 0)
+            self.assertEqual(w.journal.pending_feed_count, 0)
+            self.assertEqual(core.world().journal.pending_feed_count, 0)
 
     def test_mark_effect_handles_non_monotonic_mark_thresholds(self) -> None:
         """自定义非递增刻印阈值下，高于低阈值高阶刻印的进度不被 1 级预检拦截（#855）。"""

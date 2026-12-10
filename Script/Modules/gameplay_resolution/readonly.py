@@ -34,7 +34,11 @@ def _same_raw(a: object, b: object) -> bool:
     if a is b:
         return True
     if kernel_state.is_persistent_map(a):
-        return kernel_state.same_map(a, b)
+        if kernel_state.same_map(a, b):
+            return True
+        if not kernel_state.is_persistent_map(b) or len(a) != len(b):
+            return False
+        return all(k in b and _same_raw(v, b[k]) for k, v in a.items())
     if type(a) is not type(b):
         return False
     if type(a) is tuple and type(b) is tuple:

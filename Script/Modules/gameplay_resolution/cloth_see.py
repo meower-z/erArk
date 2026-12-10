@@ -60,9 +60,6 @@ def seen(cid: int) -> dict[int, bool]:
     return _seen_for(wardrobe.of(cid))
 
 
-_ORIG_SEEN = seen
-
-
 @core.on_world_commit(
     tables=(
         flags.KEY,
@@ -90,45 +87,20 @@ def _maintain_cloth_see(
     """
     if cause == "direct" or not world.has_character("0"):
         return
-    raw_target = world.get_table("0", activity.TARGET)
-    cid = (
-        raw_target
-        if isinstance(raw_target, int) and not isinstance(raw_target, bool)
-        else 0
-    )
+    cid = activity.target(0, world)
     cid_key = str(cid)
     if not world.has_character(cid_key):
         return
     if not (
-        world.get_struct_field("0", flags.KEY, "is_h")
-        or (cid != 0 and world.get_struct_field(cid_key, flags.KEY, "is_h"))
+        flags.get(0, "is_h", world)
+        or (cid != 0 and flags.get(cid, "is_h", world))
     ):
         return
-    has_cloth = world.has_table(cid_key, wardrobe.KEY)
-    if seen is _ORIG_SEEN:
-        wear = cast(
-            Mapping[str, tuple[int, ...]],
-            world.get_struct_field(cid_key, wardrobe.KEY, "cloth_wear"),
-        )
-        if not wear.get("6") and not wear.get("9"):
-            return
-        talent = cast(
-            Mapping[str, int], world.get_family("0", abilities.TALENT)
-        )
-        xray = bool(
-            world.get_struct_field("0", player_ability.KEY, "visual")
-            and talent.get("307", 0)
-        )
-        updates = {
-            part: xray or not wear.get(str(part - 1))
-            for part in UNDERWEAR
-            if wear.get(str(part))
-        }
-    else:
-        with working.based_on(world.snapshot()):
-            updates = seen(cid)
+    with working.based_on(world):
+        updates = seen(cid)
     if not updates:
         return
+    has_cloth = world.has_table(cid_key, wardrobe.KEY)
     if has_cloth:
         current = cast(
             Mapping[str, bool],
