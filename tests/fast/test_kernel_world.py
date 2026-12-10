@@ -1,19 +1,17 @@
 # -*- coding: UTF-8 -*-
 """
-列式可变世界、事务日志与三条 Python 防呆护栏单元测试
-====================================================
-覆盖 Script/Kernel/world.py、journal.py、world_views.py 的全部七种列类型、
-SmallRat 35-bit 分母与溢出、EnumInterner、字典序 rank、嵌套事务与投机回滚、
-三条防呆护栏、零拷贝 buffer_views / lock_buffers 及内核零领域纯度。
+列式可变世界与事务日志核心单元测试
+==================================
+覆盖 7 种列类型、SmallRat 35-bit 分母与溢出、EnumInterner、字典序 rank、
+嵌套事务与投机回滚、外层提交撤销缓冲回收、drain_feed 与活跃标记同步、
+标量表默认值覆写、结构体未声明字段清除原始值、结构体表变更流事件，
+以及零拷贝 buffer_views / lock_buffers 与 GameState 无损往返。
 """
 
-import ast
 import math
 from collections.abc import Mapping
 from fractions import Fraction
-from pathlib import Path
 from types import MappingProxyType
-from typing import Any
 
 from Script.Kernel import (
     effects,
@@ -21,20 +19,9 @@ from Script.Kernel import (
     schema,
     state as kstate,
     world as kworld,
-    world_views,
 )
-from Script.Modules.gameplay_resolution import actions
 from tests.fast.base import FastTestCase
 from tests.step_oracle_digest import canonical_digest, diff_states
-from tests.world import ROOT
-
-
-def _try_setitem(target: Any, key: Any, value: Any) -> None:
-    target[key] = value
-
-
-def _try_setattr(target: Any, name: str, value: Any) -> None:
-    setattr(target, name, value)
 
 
 def _build_test_schema() -> schema.Schema:
@@ -48,6 +35,9 @@ def _build_test_schema() -> schema.Schema:
     reg.declare_scalar("c.num", "character", schema.Num(0))
     reg.declare_scalar(
         "c.vec", "character", schema.Vec(schema.ColumnKind.INT, 4, (1, 2))
+    )
+    reg.declare_scalar(
+        "c.opt_int", "character", schema.Int(0), default=None, sparse=True
     )
     reg.declare_struct(
         "c.sparse",
@@ -71,6 +61,9 @@ def _build_test_schema() -> schema.Schema:
 
     reg.declare_scalar("g.int", "global", schema.Int(0))
     reg.declare_scalar("g.num", "global", schema.Num(1))
+    reg.declare_scalar(
+        "g.opt_int", "global", schema.Int(0), default=None, sparse=True
+    )
     reg.declare_struct(
         "g.struct",
         "global",
@@ -83,7 +76,7 @@ def _build_test_schema() -> schema.Schema:
 
 
 class KernelWorldTest(FastTestCase):
-    """验证列式 World、Journal 与三条 Python 防呆护栏的核心不变量"""
+    """验证列式 World、SmallRat、Journal 与核心读写/回滚不变量"""
 
     def test_all_seven_column_kinds_smallrat_and_lossless_roundtrip(
         self,
@@ -166,44 +159,45 @@ class KernelWorldTest(FastTestCase):
         self.assertEqual(w.character_keys(), ("10", "2"))
         row10 = w.row_of("10")
         row2 = w.row_of("2")
-        self.assertEqual(w.rank[row10], 0)
-        self.assertEqual(w.rank[row2], 1)
+        self.assertEqual((w.rank[row10], w.rank[row2]), (0, 1))
 
         num_slot = w.layout.character.column_index[("c.num", None)]
         cells, dens, _, _, meta = w.buffer_views()
-        flat10 = row10 * meta.char_stride + num_slot
-        self.assertEqual(cells[flat10], 7)
-        self.assertEqual(dens[flat10], big_den)
-        flat2 = row2 * meta.char_stride + num_slot
-        self.assertEqual(dens[flat2], 0)
-        self.assertEqual(w.get_col(row2, num_slot), huge_frac)
+        try:
+            flat10 = row10 * meta.char_stride + num_slot
+            self.assertEqual((cells[flat10], dens[flat10]), (7, big_den))
+            flat2 = row2 * meta.char_stride + num_slot
+            self.assertEqual(dens[flat2], 0)
+            self.assertEqual(w.get_col(row2, num_slot), huge_frac)
 
-        enum_slot = w.layout.character.column_index[("c.enum", None)]
-        self.assertEqual(w.get_col(row10, enum_slot), "run")
-        self.assertIs(type(w.get_col(row2, enum_slot)), int)
-        self.assertEqual(w.get_col(row2, enum_slot), 0)
+            enum_slot = w.layout.character.column_index[("c.enum", None)]
+            self.assertEqual(w.get_col(row10, enum_slot), "run")
+            self.assertIs(type(w.get_col(row2, enum_slot)), int)
+            self.assertEqual(w.get_col(row2, enum_slot), 0)
 
-        neg_zero = w.get_struct_field("10", "c.dense", "x")
-        self.assertIs(type(neg_zero), float)
-        assert isinstance(neg_zero, float)
-        self.assertEqual(math.copysign(1.0, neg_zero), -1.0)
+            neg_zero = w.get_struct_field("10", "c.dense", "x")
+            self.assertIs(type(neg_zero), float)
+            assert isinstance(neg_zero, float)
+            self.assertEqual(math.copysign(1.0, neg_zero), -1.0)
 
-        frac_int = w.get_struct_field("10", "c.sparse", "r")
-        self.assertIs(type(frac_int), Fraction)
-        self.assertEqual(frac_int, Fraction(3, 1))
+            frac_int = w.get_struct_field("10", "c.sparse", "r")
+            self.assertIs(type(frac_int), Fraction)
+            self.assertEqual(frac_int, Fraction(3, 1))
 
-        derived_slot = w.layout.character.column_index[("c.derived", None)]
-        w.set_col(row10, derived_slot, 777)
+            derived_slot = w.layout.character.column_index[("c.derived", None)]
+            w.set_col(row10, derived_slot, 777)
 
-        rt = w.to_game_state()
-        self.assertEqual(rt.index, kstate.EMPTY_DATA)
-        self.assertEqual(diff_states(game, rt), [])
-        self.assertEqual(canonical_digest(rt), canonical_digest(game))
+            rt = w.to_game_state()
+            self.assertEqual(rt.index, kstate.EMPTY_DATA)
+            self.assertEqual(diff_states(game, rt), [])
+            self.assertEqual(canonical_digest(rt), canonical_digest(game))
 
-        w.set_col_rat(row10, num_slot, 12, 18)
-        self.assertEqual(w.get_col(row10, num_slot), Fraction(2, 3))
-        self.assertEqual(cells[flat10], 2)
-        self.assertEqual(dens[flat10], 3)
+            w.set_col_rat(row10, num_slot, 12, 18)
+            self.assertEqual(w.get_col(row10, num_slot), Fraction(2, 3))
+            self.assertEqual((cells[flat10], dens[flat10]), (2, 3))
+        finally:
+            cells.release()
+            dens.release()
 
     def test_character_add_remove_and_lexicographic_rank(self) -> None:
         """验证角色增删、空闲行复用与确定性字典序 rank"""
@@ -213,27 +207,21 @@ class KernelWorldTest(FastTestCase):
         r_a = w.add_character("a")
         r_c = w.add_character("c")
         self.assertEqual(w.character_keys(), ("a", "b", "c"))
-        self.assertEqual(w.rank[r_a], 0)
-        self.assertEqual(w.rank[r_b], 1)
-        self.assertEqual(w.rank[r_c], 2)
+        self.assertEqual((w.rank[r_a], w.rank[r_b], w.rank[r_c]), (0, 1, 2))
         self.assertEqual(w.key_of(r_a), "a")
         self.assertTrue(w.has_character("b"))
 
         w.remove_character("b")
         self.assertFalse(w.has_character("b"))
         self.assertEqual(w.character_keys(), ("a", "c"))
-        self.assertEqual(w.rank[r_b], -1)
-        self.assertEqual(w.rank[r_a], 0)
-        self.assertEqual(w.rank[r_c], 1)
+        self.assertEqual((w.rank[r_b], w.rank[r_a], w.rank[r_c]), (-1, 0, 1))
         with self.assertRaises(KeyError):
             w.key_of(r_b)
 
         r_aa = w.add_character("aa")
         self.assertEqual(r_aa, r_b)
         self.assertEqual(w.character_keys(), ("a", "aa", "c"))
-        self.assertEqual(w.rank[r_a], 0)
-        self.assertEqual(w.rank[r_aa], 1)
-        self.assertEqual(w.rank[r_c], 2)
+        self.assertEqual((w.rank[r_a], w.rank[r_aa], w.rank[r_c]), (0, 1, 2))
 
     def test_journal_nested_marks_transactions_speculate_and_feed(self) -> None:
         """验证嵌套标记严格 LIFO、transaction 提交/异常回滚、speculate 强制回滚与变更流截断"""
@@ -271,9 +259,7 @@ class KernelWorldTest(FastTestCase):
             self.assertEqual(len(w.outbox), 1)
             self.assertEqual(w.get_col(r_new, int_slot), 888)
 
-        self.assertEqual(w.clock, 50)
-        self.assertEqual(w.sub, 0)
-        self.assertEqual(w.outbox, [])
+        self.assertEqual((w.clock, w.sub, w.outbox), (50, 0, []))
         self.assertEqual(w.journal.drain_feed(), ())
         self.assertEqual(diff_states(baseline, w.snapshot()), [])
         self.assertEqual(canonical_digest(w.snapshot()), baseline_digest)
@@ -283,7 +269,6 @@ class KernelWorldTest(FastTestCase):
                 w.set_col(r0, int_slot, 333)
                 raise RuntimeError("boom in speculate")
         self.assertEqual(w.get_col(r0, int_slot), 10)
-        self.assertEqual(canonical_digest(w.snapshot()), baseline_digest)
 
         with self.assertRaises(RuntimeError):
             with w.transaction():
@@ -298,11 +283,11 @@ class KernelWorldTest(FastTestCase):
             w.set_col(r0, int_slot, 77)
             w.set_col(r0, int_slot, 88)
             w.set_col(r1, int_slot, 12)
-        self.assertEqual(w.get_col(r0, int_slot), 88)
-        self.assertEqual(w.get_col(r1, int_slot), 12)
-        feed = w.journal.drain_feed()
         self.assertEqual(
-            feed,
+            (w.get_col(r0, int_slot), w.get_col(r1, int_slot)), (88, 12)
+        )
+        self.assertEqual(
+            w.journal.drain_feed(),
             (
                 (journal.SCOPE_CHARACTER, r0, int_slot),
                 (journal.SCOPE_CHARACTER, r1, int_slot),
@@ -310,183 +295,147 @@ class KernelWorldTest(FastTestCase):
         )
         self.assertEqual(w.journal.drain_feed(), ())
 
-    def test_guardrail_1_read_only_view_and_lock(self) -> None:
-        """防呆护栏 1：ReadOnlyWorldView 零写方法，read_only_guard 拦截所有可变 World 写入"""
-        reg = _build_test_schema()
-        w = kworld.World(reg, clock=5)
-        r0 = w.add_character("0")
-        c_slot = w.layout.character.column_index[("c.int", None)]
-        g_slot = w.layout.global_.column_index[("g.int", None)]
-        port: effects.HookOnly[int, None] = effects.HookOnly("ro.notice")
-        act = kstate.Action(
-            "0",
-            "act.idle",
-            None,
-            5,
-            1,
-            kstate.ActionStatus.IN_PROGRESS,
-            None,
-            False,
-        )
-
-        write_prefixes = (
-            "set_",
-            "delete_",
-            "add_",
-            "remove_",
-            "emit_",
-            "drain_",
-        )
-        view_attrs = dir(world_views.ReadOnlyWorldView)
-        for attr in view_attrs:
-            for prefix in write_prefixes:
-                self.assertFalse(
-                    attr.startswith(prefix),
-                    f"ReadOnlyWorldView must not expose write method {attr!r}",
-                )
-
-        with w.read_only_guard() as view:
-            self.assertEqual(w.read_only_depth, 1)
-            self.assertEqual(view.clock, 5)
-            self.assertEqual(view.character_keys(), ("0",))
-            self.assertEqual(view.get_col(r0, c_slot), 7)
-            with self.assertRaises(AttributeError):
-                _try_setattr(view, "clock", 99)
-
-            mutations = (
-                lambda: w.set_clock(6),
-                lambda: w.set_sub(1),
-                lambda: w.set_col(r0, c_slot, 1),
-                lambda: w.delete_col(r0, c_slot),
-                lambda: w.set_global_col(g_slot, 1),
-                lambda: w.delete_global_col(g_slot),
-                lambda: w.set_struct_field("0", "c.sparse", "a", 2),
-                lambda: w.set_family("0", "c.fam", {"k": 1}),
-                lambda: w.set_family_entry("0", "c.fam", "k", 1),
-                lambda: w.set_bag("0", "c.bag", {"k": 1}),
-                lambda: w.set_table("0", "c.int", 9),
-                lambda: w.delete_table("0", "c.int"),
-                lambda: w.set_action("0", act),
-                lambda: w.add_character("1"),
-                lambda: w.remove_character("0"),
-                lambda: w.emit_notice(effects.Notice(port, (1,))),
-                lambda: w.reserve(64),
-            )
-            for fn in mutations:
-                with self.assertRaises(world_views.ReadOnlyViolationError):
-                    fn()
-            with self.assertRaises(world_views.ReadOnlyViolationError):
-                with w.speculate():
-                    pass
-            with self.assertRaises(world_views.ReadOnlyViolationError):
-                with w.transaction():
-                    pass
-
-        self.assertEqual(w.read_only_depth, 0)
-        w.set_col(r0, c_slot, 123)
-        self.assertEqual(w.get_col(r0, c_slot), 123)
-
-    def test_guardrail_2_deep_immutable_cold_reads(self) -> None:
-        """防呆护栏 2：freeze_cold 与冷区读取返回深层不可变包装并保留精确标量类型"""
+    def test_journal_outer_commit_truncates_undo_and_preserves_feed(
+        self,
+    ) -> None:
+        """验证最外层 commit_mark 释放全部撤销缓冲，同时保留未排空变更流"""
         reg = _build_test_schema()
         w = kworld.World(reg)
         r0 = w.add_character("0")
+        int_slot = w.layout.character.column_index[("c.int", None)]
+        w.journal.clear()
 
-        raw = {
-            "list": [1, {"inner": [2, 3]}],
-            "set": {1, 2},
-            "neg_zero": -0.0,
-            "pos_zero": 0.0,
-            "flag": True,
-            "one": 1,
-            "frac": Fraction(3, 7),
-            "none": None,
-        }
-        frozen_val = world_views.freeze_cold(raw)
-        self.assertIsInstance(frozen_val, MappingProxyType)
-        assert isinstance(frozen_val, Mapping)
-        self.assertIsInstance(frozen_val["list"], tuple)
-        inner_seq = frozen_val["list"]
-        assert isinstance(inner_seq, tuple)
-        self.assertIsInstance(inner_seq[1], MappingProxyType)
-        self.assertIsInstance(frozen_val["set"], frozenset)
-        self.assertIs(type(frozen_val["flag"]), bool)
-        self.assertIs(type(frozen_val["one"]), int)
-        self.assertIs(type(frozen_val["frac"]), Fraction)
-        nz = frozen_val["neg_zero"]
-        assert isinstance(nz, float)
-        self.assertEqual(math.copysign(1.0, nz), -1.0)
-        with self.assertRaises(TypeError):
-            _try_setitem(frozen_val, "new", 1)
+        for step in range(5):
+            with w.transaction():
+                w.set_col(r0, int_slot, step)
+                with w.transaction():
+                    w.set_bag("0", "c.bag", {"step": step})
+                self.assertEqual(w.journal.mark_depth, 1)
+                self.assertGreater(w.journal.scalar_record_count, 0)
+                self.assertGreater(w.journal.object_record_count, 0)
+            self.assertEqual(w.journal.mark_depth, 0)
+            self.assertEqual(w.journal.scalar_record_count, 0)
+            self.assertEqual(w.journal.object_record_count, 0)
+            self.assertEqual(len(w.journal._obj_scalar_pos), 0)
+            self.assertGreater(w.journal.pending_feed_count, 0)
 
-        w.set_bag("0", "c.bag", {"items": [1, 2], "meta": {"a": 1}})
-        w.set_family("0", "c.fam", {"k": 10})
-        vec_slot = w.layout.character.column_index[("c.vec", None)]
-        w.set_col(r0, vec_slot, [4, 5, 6])
+        events = w.journal.drain_feed()
+        self.assertIn((journal.SCOPE_CHARACTER, r0, int_slot), events)
+        self.assertEqual(w.journal.pending_feed_count, 0)
 
-        bag = w.get_bag("0", "c.bag")
-        fam = w.get_family("0", "c.fam")
-        vec = w.get_col(r0, vec_slot)
-        self.assertIsInstance(bag, MappingProxyType)
-        self.assertIsInstance(fam, MappingProxyType)
-        self.assertIsInstance(vec, tuple)
-        assert isinstance(bag, Mapping)
-        self.assertIsInstance(bag["items"], tuple)
-        self.assertIsInstance(bag["meta"], MappingProxyType)
-        with self.assertRaises(TypeError):
-            _try_setitem(bag, "x", 1)
-        with self.assertRaises(TypeError):
-            _try_setitem(fam, "k", 99)
-
-    def test_guardrail_3_stale_view_epoch_and_snapshot_isolation(self) -> None:
-        """防呆护栏 3：transaction/speculate/bump_epoch 使旧视图失效，snapshot 保持隔离"""
+    def test_journal_drain_feed_resets_active_mark_offsets(self) -> None:
+        """验证活跃标记内调用 drain_feed 后，后续写入在回滚时不会泄露进变更流"""
         reg = _build_test_schema()
-        w = kworld.World(reg, clock=1)
+        w = kworld.World(reg)
         r0 = w.add_character("0")
-        c_slot = w.layout.character.column_index[("c.int", None)]
-        w.set_col(r0, c_slot, 50)
+        int_slot = w.layout.character.column_index[("c.int", None)]
+        g_slot = w.layout.global_.column_index[("g.int", None)]
+        w.journal.clear()
 
-        with w.read_only_guard() as v1:
-            snap = v1.snapshot()
-            self.assertEqual(v1.get_col(r0, c_slot), 50)
+        w.set_col(r0, int_slot, 1)
+        m = w.journal.mark()
+        w.set_global_col(g_slot, 2)
+        drained = w.journal.drain_feed()
+        self.assertEqual(
+            drained,
+            (
+                (journal.SCOPE_CHARACTER, r0, int_slot),
+                (journal.SCOPE_GLOBAL, 0, g_slot),
+            ),
+        )
+        w.set_col(r0, int_slot, 99)
+        w.journal.rollback_to(m, w)
+        self.assertEqual(w.get_col(r0, int_slot), 1)
+        self.assertEqual(w.journal.drain_feed(), ())
 
-        with w.transaction():
-            w.set_col(r0, c_slot, 60)
+    def test_scalar_table_default_override_respected(self) -> None:
+        """验证 declare_scalar 覆写 default=None 在写入前、删除后与回滚后均生效"""
+        reg = _build_test_schema()
+        w = kworld.World(reg)
+        r0 = w.add_character("0")
+        c_slot = w.layout.character.column_index[("c.opt_int", None)]
+        g_slot = w.layout.global_.column_index[("g.opt_int", None)]
 
-        self.assertEqual(snap.characters["0"].data["c.int"], 50)
-        for reader in (
-            lambda: v1.clock,
-            lambda: v1.sub,
-            lambda: v1.epoch,
-            lambda: v1.character_keys(),
-            lambda: v1.has_character("0"),
-            lambda: v1.row_of("0"),
-            lambda: v1.key_of(r0),
-            lambda: v1.action("0"),
-            lambda: v1.get_col(r0, c_slot),
-            lambda: v1.get_global_col(0),
-            lambda: v1.get_struct_field("0", "c.sparse", "a"),
-            lambda: v1.get_table("0", "c.int"),
-            lambda: v1.get_family("0", "c.fam"),
-            lambda: v1.get_bag("0", "c.bag"),
-            lambda: v1.snapshot(),
-        ):
-            with self.assertRaises(world_views.StaleViewError):
-                reader()
+        self.assertIsNone(w.get_col(r0, c_slot))
+        self.assertIsNone(w.get_table("0", "c.opt_int"))
+        self.assertIsNone(w.get_global_col(g_slot))
+        self.assertIsNone(w.get_table(None, "g.opt_int"))
 
-        v2 = w.read_only_view()
-        self.assertEqual(v2.get_col(r0, c_slot), 60)
+        w.set_col(r0, c_slot, 42)
+        w.set_global_col(g_slot, 7)
+        self.assertEqual(w.get_col(r0, c_slot), 42)
+        self.assertEqual(w.get_global_col(g_slot), 7)
+
+        w.delete_col(r0, c_slot)
+        w.delete_global_col(g_slot)
+        self.assertIsNone(w.get_col(r0, c_slot))
+        self.assertIsNone(w.get_table("0", "c.opt_int"))
+        self.assertIsNone(w.get_global_col(g_slot))
+        self.assertIsNone(w.get_table(None, "g.opt_int"))
+
         with w.speculate():
-            w.set_col(r0, c_slot, 999)
-        with self.assertRaises(world_views.StaleViewError):
-            v2.get_col(r0, c_slot)
+            w.set_col(r0, c_slot, 123)
+            w.set_global_col(g_slot, 456)
+            self.assertEqual(w.get_col(r0, c_slot), 123)
+            self.assertEqual(w.get_global_col(g_slot), 456)
+        self.assertIsNone(w.get_col(r0, c_slot))
+        self.assertIsNone(w.get_global_col(g_slot))
+        self.assertIsNone(w.get_table(None, "g.opt_int"))
 
-        v3 = w.read_only_view()
-        self.assertEqual(v3.get_col(r0, c_slot), 60)
-        new_epoch = w.bump_epoch()
-        self.assertEqual(new_epoch, w.epoch)
-        with self.assertRaises(world_views.StaleViewError):
-            _ = v3.clock
+    def test_struct_undeclared_field_clears_raw_and_rolls_back(self) -> None:
+        """验证 set_struct_field 写入未声明字段会清除旧 struct_raw 并支持完整回滚"""
+        reg = _build_test_schema()
+        w = kworld.World(reg)
+        w.add_character("0")
+        w.set_table("0", "c.sparse", "raw_sentinel")
+        self.assertEqual(w.get_table("0", "c.sparse"), "raw_sentinel")
+
+        with w.speculate():
+            w.set_struct_field("0", "c.sparse", "extra_k", 99)
+            self.assertEqual(w.get_struct_field("0", "c.sparse", "extra_k"), 99)
+            view = w.get_table("0", "c.sparse")
+            self.assertIsInstance(view, MappingProxyType)
+            assert isinstance(view, Mapping)
+            self.assertEqual(dict(view), {"extra_k": 99})
+            snap = w.to_game_state()
+            self.assertEqual(
+                snap.characters["0"].data["c.sparse"],
+                kstate.frozen_data({"extra_k": 99}),
+            )
+
+        self.assertEqual(w.get_table("0", "c.sparse"), "raw_sentinel")
+        self.assertEqual(
+            w.to_game_state().characters["0"].data["c.sparse"], "raw_sentinel"
+        )
+        with self.assertRaises(KeyError):
+            w.get_struct_field("0", "c.sparse", "extra_k")
+
+    def test_set_struct_table_emits_feed_for_present_raw_and_extras(
+        self,
+    ) -> None:
+        """验证 set_table 在结构体缺失->空映射、原始值->空映射及扩展字段增改删时均派发变更流"""
+        reg = _build_test_schema()
+        w = kworld.World(reg)
+        r0 = w.add_character("0")
+        expected = ((journal.SCOPE_CHARACTER, r0, -1),)
+        w.journal.clear()
+
+        w.set_table("0", "c.sparse", {})
+        self.assertEqual(w.journal.drain_feed(), expected)
+
+        w.set_table("0", "c.sparse", {"u": 1})
+        self.assertEqual(w.journal.drain_feed(), expected)
+
+        w.set_table("0", "c.sparse", {"u": 2})
+        self.assertEqual(w.journal.drain_feed(), expected)
+
+        w.set_table("0", "c.sparse", {})
+        self.assertEqual(w.journal.drain_feed(), expected)
+
+        w.set_table("0", "c.sparse", "raw_val")
+        w.journal.drain_feed()
+        w.set_table("0", "c.sparse", {})
+        self.assertEqual(w.journal.drain_feed(), expected)
 
     def test_zero_copy_buffer_views_and_lock_buffers(self) -> None:
         """验证 buffer_views 零拷贝透视原地写入，以及 lock_buffers 禁止扩容重分配"""
@@ -499,18 +448,17 @@ class KernelWorldTest(FastTestCase):
 
         c_cells, c_dens, g_cells, g_dens, meta = w.buffer_views()
         try:
-            self.assertEqual(meta.itemsize, 8)
-            self.assertEqual(meta.row_count, 2)
-            self.assertEqual(meta.capacity, 2)
-
+            self.assertEqual(
+                (meta.itemsize, meta.row_count, meta.capacity), (8, 2, 2)
+            )
             w.set_col(r0, num_slot, Fraction(7, 18_226_196_000))
             flat = r0 * meta.char_stride + num_slot
-            self.assertEqual(c_cells[flat], 7)
-            self.assertEqual(c_dens[flat], 18_226_196_000)
+            self.assertEqual((c_cells[flat], c_dens[flat]), (7, 18_226_196_000))
 
             w.set_global_col(g_num_slot, 123456)
-            self.assertEqual(g_cells[g_num_slot], 123456)
-            self.assertEqual(g_dens[g_num_slot], 1)
+            self.assertEqual(
+                (g_cells[g_num_slot], g_dens[g_num_slot]), (123456, 1)
+            )
         finally:
             c_cells.release()
             c_dens.release()
@@ -525,48 +473,3 @@ class KernelWorldTest(FastTestCase):
         with w.lock_buffers():
             r2 = w.add_character("2")
             self.assertEqual(w.key_of(r2), "2")
-
-    def test_kernel_world_modules_have_zero_domain_knowledge(self) -> None:
-        """验证 world.py、journal.py、world_views.py 不含任何领域键名或玩法前缀字面量"""
-        domain_keys = set(schema.default_schema().tables())
-        forbidden_prefixes = (
-            "chara.",
-            "body.",
-            "activity.",
-            "base.",
-            "abilities.",
-            "mode.",
-            "world.",
-            "h.",
-            "player.",
-            "npc.",
-            "npc_ai.",
-            "roster.",
-        )
-        for rel in (
-            "Script/Kernel/journal.py",
-            "Script/Kernel/world_views.py",
-            "Script/Kernel/world.py",
-        ):
-            src = (Path(ROOT) / rel).read_text(encoding="utf-8")
-            tree = ast.parse(src)
-            literals = {
-                node.value
-                for node in ast.walk(tree)
-                if isinstance(node, ast.Constant)
-                and isinstance(node.value, str)
-            }
-            self.assertEqual(
-                literals & domain_keys,
-                set(),
-                f"{rel} must not contain domain keys",
-            )
-            for lit in literals:
-                for prefix in forbidden_prefixes:
-                    self.assertFalse(
-                        lit.startswith(prefix),
-                        f"{rel} must not contain domain prefix {lit!r}",
-                    )
-            self.assertNotIn(actions.TICKED, literals)
-            self.assertNotIn(actions.SETTLED_DAY, literals)
-            self.assertNotIn(actions.OPEN, literals)

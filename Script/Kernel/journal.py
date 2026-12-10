@@ -199,7 +199,7 @@ class Journal:
         return mark_id
 
     def commit_mark(self, mark_id: int) -> None:
-        """按严格 LIFO 校验并提交栈顶标记，保留外层标记仍需使用的日志与变更流"""
+        """按严格 LIFO 校验并提交栈顶标记，最外层提交时回收撤销缓冲并保留变更流"""
         if not self._marks:
             raise ValueError(f"cannot commit mark {mark_id}: mark stack empty")
         top_id = self._marks[-1][0]
@@ -208,6 +208,10 @@ class Journal:
                 f"LIFO violation: expected mark {top_id}, got {mark_id}"
             )
         self._marks.pop()
+        if not self._marks:
+            del self._scalar[:]
+            self._obj.clear()
+            del self._obj_scalar_pos[:]
 
     def rollback_to(self, mark_id: int, applier: UndoApplier) -> None:
         """按严格 LIFO 校验并精确逆序回滚至栈顶标记，同时截断日志与变更流"""
@@ -278,6 +282,11 @@ class Journal:
         """返回自上次排空以来的去重 (scope_code, row_id, slot_id) 事件并清空变更流"""
         events = self.peek_feed()
         del self._feed[:]
+        if self._marks:
+            self._marks = [
+                (mark_id, target_scalar, target_obj, 0)
+                for mark_id, target_scalar, target_obj, _ in self._marks
+            ]
         return events
 
     def clear(self) -> None:
