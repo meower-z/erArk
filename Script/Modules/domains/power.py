@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from typing import TypedDict, cast
 
 from Script.Config import game_config
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 from Script.Modules.domains import (
     chara_life,
@@ -61,6 +61,20 @@ DEFAULT_PLANT: Plant = {
 working.register(KEY, {})
 working.register(PLANT, cast(core.JSON, DEFAULT_PLANT))
 working.register(STORAGE, 0.0)
+schema.declare_family(KEY, "global", schema.Int(0), sparse=True)
+schema.declare_struct(
+    PLANT,
+    "global",
+    {
+        "aux_reactors": schema.Int(3),
+        "clean": schema.Vec(schema.ColumnKind.INT, 3, (0, 0, 0)),
+        "batteries": schema.Vec(schema.ColumnKind.INT, 3, (0, 0, 0)),
+        "main_operators": schema.Vec(schema.ColumnKind.INT, 4, (0, 0, 0, 0)),
+    },
+    default=cast(core.JSON, DEFAULT_PLANT),
+    sparse=False,
+)
+schema.declare_scalar(STORAGE, "global", schema.Num(0.0))
 
 
 def _put(key: str, new: core.JSON) -> None:

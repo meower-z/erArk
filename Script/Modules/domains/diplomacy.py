@@ -8,7 +8,7 @@
 from collections.abc import Mapping
 from typing import Any, TypedDict, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import recruit
 from plugins import working_buffer as working
 
@@ -29,6 +29,7 @@ VACANT: Post = {"diplomat": 0, "policy": 0}
 """ 没有登记的势力 """
 
 working.register(KEY, {})
+schema.declare_family(KEY, "global", schema.Bag(core.EMPTY_DATA), sparse=True)
 
 
 def table(game: core.GameState | None = None) -> dict[int, Post]:

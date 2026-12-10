@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from typing import cast
 
 from Script.Core import constant
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.gameplay_resolution import intent
 from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choice
@@ -18,6 +18,7 @@ KEY = "npc_ai.goal"
 """ 干员私有目标在角色数据里的键名 """
 
 working.register(KEY, None)
+schema.declare_bag(KEY, "character", default=None)
 
 
 def _require_npc(who: int) -> int:

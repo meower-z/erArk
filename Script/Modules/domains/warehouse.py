@@ -14,7 +14,7 @@ from typing import Any, cast
 
 from Script.Config import game_config
 from Script.Core import get_text
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import facility
 from plugins import working_buffer as working
 
@@ -82,6 +82,15 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
 
 working.register(KEY, kernel_state.EMPTY_DATA, fold, direct_commit=True)
 working.register(MODULES, 0)
+schema.declare_family(
+    KEY,
+    "global",
+    schema.Int(0),
+    default=kernel_state.EMPTY_DATA,
+    sparse=True,
+    fold=True,
+)
+schema.declare_scalar(MODULES, "global", schema.Int(0))
 
 
 @core.rule(KEY)

@@ -13,7 +13,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, cast
 
 from Script.Config import game_config
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from plugins import working_buffer as working
 
 HOLDERS = "base.book_holders"
@@ -25,6 +25,10 @@ FREE = -1
 
 working.register(HOLDERS, kernel_state.EMPTY_DATA)
 working.register(RECOMMEND, ())
+schema.declare_family(HOLDERS, "global", schema.Int(FREE), sparse=True)
+schema.declare_scalar(
+    RECOMMEND, "global", schema.Vec(schema.ColumnKind.INT, None, ())
+)
 
 
 def _stored_holders(

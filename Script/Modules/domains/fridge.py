@@ -9,7 +9,7 @@
 from collections.abc import Collection, Mapping
 from typing import Any, cast
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from plugins import working_buffer as working
 
 KEY = "base.fridge"
@@ -110,6 +110,17 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
 
 
 working.register(KEY, _DEFAULT_MAP, fold, direct_commit=True)
+schema.declare_struct(
+    KEY,
+    "global",
+    {
+        MILK: schema.Bag(kernel_state.EMPTY_DATA),
+        URINE: schema.Bag(kernel_state.EMPTY_DATA),
+    },
+    default=_DEFAULT_MAP,
+    sparse=False,
+    fold=True,
+)
 
 
 @core.rule(KEY)

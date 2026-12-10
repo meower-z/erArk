@@ -101,7 +101,7 @@ def end_action(character_id: int) -> None:
     }:
         kept["move_final_target"] = old.move_final_target
     activity.set_behavior(
-        character_id, start_time=game_time.at(core.state().clock), **kept
+        character_id, start_time=game_time.at(core.clock()), **kept
     )
     activity.set_state(character_id, constant.CharacterStatus.STATUS_ARDER)
     activity.update_event(character_id, event_id="", son_event_id="")

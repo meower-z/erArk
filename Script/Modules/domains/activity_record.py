@@ -14,7 +14,7 @@ from typing import Any, ClassVar, cast
 
 from Script.Core import game_type
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import kitchen
 
 NO_START = datetime.datetime(1, 1, 1)
@@ -51,6 +51,84 @@ EVENT_DEFAULT: Mapping[str, core.JSON] = {
     "skip_instruct_talk": False,
 }
 """ Chara_Event() 各字段的值 """
+BEHAVIOR_SCHEMA_FIELDS: Mapping[str, schema.ColumnSpec] = {
+    "start_time": schema.Time(None),
+    "duration": schema.Int(0),
+    "behavior_id": schema.Enum("share_blankly"),
+    "move_target": schema.Vec(schema.ColumnKind.ENUM, None, ()),
+    "move_src": schema.Vec(schema.ColumnKind.ENUM, None, ()),
+    "move_final_target": schema.Vec(schema.ColumnKind.ENUM, None, ()),
+    "target_food": schema.Bag(None),
+    "make_food_time": schema.Int(0),
+    "make_food_count": schema.Int(1),
+    "pan_name": schema.Enum(""),
+    "socks_name": schema.Enum(""),
+    "book_id": schema.Int(0),
+    "book_name": schema.Enum(""),
+    "milk_ml": schema.Int(0),
+    "urine_ml": schema.Int(0),
+    "h_interrupt_chara_name": schema.Enum(""),
+    "board_game_type": schema.Int(0),
+    "board_game_ai_difficulty": schema.Int(0),
+    "gift_id": schema.Int(0),
+    "gift_egg_id": schema.Int(-1),
+    "gift_child_id": schema.Int(-1),
+}
+""" activity.behavior 的声明式字段规格 """
+EVENT_SCHEMA_FIELDS: Mapping[str, schema.ColumnSpec] = {
+    "event_id": schema.Enum(""),
+    "son_event_id": schema.Enum(""),
+    "chara_diy_event_flag": schema.Bool(False),
+    "skip_instruct_talk": schema.Bool(False),
+}
+""" activity.event 的声明式字段规格 """
+
+
+def declare_schemas(
+    state: str,
+    last: str,
+    behavior: str,
+    second: str,
+    must_settle: str,
+    must_show: str,
+    event: str,
+    position: str,
+    target: str,
+    dead: str,
+) -> None:
+    """在全局默认模式中登记 activity 的十张角色表"""
+    schema.declare_scalar(state, "character", schema.Enum(0))
+    schema.declare_scalar(
+        last, "character", schema.Vec(schema.ColumnKind.ENUM, 5, (0,))
+    )
+    schema.declare_struct(
+        behavior,
+        "character",
+        BEHAVIOR_SCHEMA_FIELDS,
+        default=core.EMPTY_DATA,
+        sparse=True,
+    )
+    schema.declare_family(second, "character", schema.Int(0), sparse=True)
+    schema.declare_scalar(
+        must_settle, "character", schema.Vec(schema.ColumnKind.ENUM, None, ())
+    )
+    schema.declare_scalar(
+        must_show, "character", schema.Vec(schema.ColumnKind.ENUM, None, ())
+    )
+    schema.declare_struct(
+        event,
+        "character",
+        EVENT_SCHEMA_FIELDS,
+        default=core.EMPTY_DATA,
+        sparse=True,
+    )
+    schema.declare_scalar(
+        position,
+        "character",
+        schema.Vec(schema.ColumnKind.ENUM, None, ("0", "0")),
+    )
+    schema.declare_scalar(target, "character", schema.Int(0))
+    schema.declare_scalar(dead, "character", schema.Bool(False))
 
 
 def _same(value: object, default: object) -> bool:

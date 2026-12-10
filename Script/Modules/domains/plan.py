@@ -9,6 +9,7 @@ plan.sleep_save 为 True 时玩家睡觉了，行动收尾时要自动存档。
 from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
+from Script.Kernel import schema
 from plugins import working_buffer as working
 from Script.Modules.save_load import pickled
 
@@ -19,6 +20,8 @@ SLEEP_SAVE = "plan.sleep_save"
 
 working.register(ROUTE, None)
 working.register(SLEEP_SAVE, False)
+schema.declare_bag(ROUTE, "global", default=None)
+schema.declare_scalar(SLEEP_SAVE, "global", schema.Bool(False))
 
 
 def _thawed(value: Any) -> Any:

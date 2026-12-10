@@ -23,7 +23,7 @@ from immutables import Map
 
 from Script.Core import constant, get_text
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.gameplay_resolution import time_hooks
 from Script.Modules.gameplay_resolution import intent
 from Script.Modules.domains import modes, roster as roster_domain
@@ -38,9 +38,18 @@ _ = get_text._
 OPEN = "open"
 """ 存档的内核状态里可能带的角色数据键：为真表示行为开始了、还没收尾；读档时由 project 换掉 """
 TICKED = "ticked"
-""" 全局数据的键：上一次连续时间演化结算到的时钟 """
+""" 全局数据的键：上一次连续时间演化结算到的时钟；缺省（None）表示未写入，读取时回退为当前 game.clock """
 SETTLED_DAY = "settled_day"
-""" 全局数据的键：已结算新一天的游戏日序号 """
+""" 全局数据的键：已结算新一天的游戏日序号；缺省（None）表示未写入，读取时回退为 game_time.day(game.clock) """
+
+schema.declare_scalar(TICKED, "global", schema.Time(None), sparse=True)
+schema.declare_scalar(
+    SETTLED_DAY, "global", schema.Int(0), default=None, sparse=True
+)
+schema.declare_scalar(OPEN, "character", schema.Bool(False))
+
+ticked = time_hooks.ticked
+settled_day = time_hooks.settled_day
 
 behave = core.Start(intent.KIND_PREFIX + "Behavior")
 """ 通用种类 Behavior 的行动；开始函数由 starts 登记 """

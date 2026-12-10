@@ -16,7 +16,7 @@ from typing import Any, NamedTuple, cast
 
 from Script.Config import game_config
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 KEY = "base.commission"
@@ -26,6 +26,18 @@ VEHICLES = "base.vehicles"
 
 working.register(KEY, {"ongoing": (), "finished": (), "shut_down": ()})
 working.register(VEHICLES, None)
+schema.declare_struct(
+    KEY,
+    "global",
+    {
+        "ongoing": schema.Bag(()),
+        "finished": schema.Vec(schema.ColumnKind.INT, None, ()),
+        "shut_down": schema.Vec(schema.ColumnKind.INT, None, ()),
+    },
+    default={"ongoing": (), "finished": (), "shut_down": ()},
+    sparse=False,
+)
+schema.declare_bag(VEHICLES, "global", default=None)
 
 
 class Ongoing(NamedTuple):

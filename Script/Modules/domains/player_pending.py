@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from typing import cast
 
 from Script.Core import constant
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 ARTS_HYPNOSIS_CANCEL = "player.arts_hypnosis_cancel"
@@ -83,6 +83,7 @@ ROUTE_LEG_BEHAVIORS = frozenset(
 
 for _key in KEYS:
     working.register(_key, None)
+    schema.declare_bag(_key, "character", default=None)
 
 
 def _require_player(who: int = 0) -> str:

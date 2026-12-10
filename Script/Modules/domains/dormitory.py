@@ -8,7 +8,7 @@
 from collections.abc import Mapping
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import chara_life, identity
 from plugins import working_buffer as working
 from Script.Modules.save_load import reset
@@ -19,6 +19,13 @@ DEFAULT: Mapping[str, int] = {str(layer): 0 for layer in range(1, 10)}
 """ 没有 base.dormitory_managers 时读到的值 """
 
 working.register(KEY, cast(core.JSON, DEFAULT))
+schema.declare_family(
+    KEY,
+    "global",
+    schema.Int(0),
+    default=cast(core.JSON, DEFAULT),
+    sparse=False,
+)
 
 
 def managers(game: core.GameState | None = None) -> dict[int, int]:

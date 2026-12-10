@@ -13,7 +13,7 @@ import os
 from collections.abc import Mapping
 from typing import Any, cast
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from plugins import working_buffer as working
 
 DAMAGE = "base.facility_damage"
@@ -30,6 +30,13 @@ OPERATORS = "base.equipment_operators"
 for _key in (DAMAGE, PLACES, REPAIRS, SETTING):
     working.register(_key, kernel_state.EMPTY_DATA)
 working.register(OPERATORS, ())
+schema.declare_family(DAMAGE, "global", schema.Num(0), sparse=True)
+schema.declare_family(PLACES, "global", schema.Enum(""), sparse=True)
+schema.declare_family(REPAIRS, "global", schema.Int(0), sparse=True)
+schema.declare_family(SETTING, "global", schema.Int(0), sparse=True)
+schema.declare_scalar(
+    OPERATORS, "global", schema.Vec(schema.ColumnKind.INT, None, ())
+)
 
 
 def _stored(key: str, game: core.GameState | None) -> Mapping[str, Any]:

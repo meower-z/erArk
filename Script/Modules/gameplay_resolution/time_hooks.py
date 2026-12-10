@@ -308,26 +308,30 @@ def mark_clock(game: core.GameState) -> core.GameState:
     return core.with_data(game, updates)
 
 
-def _ticked(game: core.GameState) -> int:
+def ticked(game: core.GameState | None = None) -> int:
     """
-    上一次连续时间演化结算到的时钟
+    上一次连续时间演化结算到的时钟；未记录时返回当前时钟
     Keyword arguments:
-    game -- GameState
+    game -- GameState，缺省时读取当前只读状态
     Return arguments:
     int -- 内核时钟上的分钟数
     """
-    return cast(int, game.data[TICKED])
+    current = core.read_state() if game is None else game
+    raw = core.value(current, None, TICKED)
+    return raw if type(raw) is int else current.clock
 
 
-def _settled_day(game: core.GameState) -> int:
+def settled_day(game: core.GameState | None = None) -> int:
     """
-    已跑过新一天结算的游戏日
+    已跑过新一天结算的游戏日；未记录时返回当前时钟所在游戏日
     Keyword arguments:
-    game -- GameState
+    game -- GameState，缺省时读取当前只读状态
     Return arguments:
     int -- 游戏日序号（game_time.day）
     """
-    return cast(int, game.data[SETTLED_DAY])
+    current = core.read_state() if game is None else game
+    raw = core.value(current, None, SETTLED_DAY)
+    return raw if type(raw) is int else game_time.day(current.clock)
 
 
 def _wake_the_woken() -> None:
@@ -384,7 +388,7 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     global _orig_persistent_state, _orig_early_end, _orig_student_leave
 
     game = core.state()
-    since = _ticked(game)
+    since = ticked(game)
     clock = game.clock
     if clock <= since:
         return effects
@@ -445,10 +449,7 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     if _FAST_NEEDS_HOOK.enabled != global_fast_ok:
         _FAST_NEEDS_HOOK.set_enabled(global_fast_ok)
 
-    identity_table_raw = game.data.get(identity.KEY)
-    identity_table: Mapping[str, Any] = (
-        identity_table_raw if isinstance(identity_table_raw, Mapping) else {}
-    )
+    identity_table = identity.records(game)
     by_room_raw = core.index_value(game, scene_state.BY_ROOM)
     by_room: Mapping[str, Any] | None = (
         by_room_raw if isinstance(by_room_raw, Mapping) else None
@@ -641,7 +642,7 @@ def _new_day_due(game: core.GameState) -> int | None:
     int | None -- 该跑新一天的结算时为今天的游戏日，否则为 None
     """
     today = game_time.day(game.clock)
-    if today > _settled_day(game):
+    if today > settled_day(game):
         return today
     return None
 
@@ -657,7 +658,7 @@ def new_day(today: int) -> core.Effects:
     """
     from Script.Settle import past_day_settle
 
-    settled = _settled_day(core.state())
+    settled = settled_day(core.state())
     past_day_settle.update_new_day()
     return (core.StateChange(None, SETTLED_DAY, settled, today),)
 

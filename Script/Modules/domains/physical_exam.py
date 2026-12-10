@@ -13,7 +13,7 @@ base.exam_week_days 是手动选择的体检日（星期几，0 为星期一）�
 from collections.abc import Collection, Mapping
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 SETTING = "base.exam_setting"
@@ -37,6 +37,20 @@ for _key in (SETTING, TODAY, IN_PROGRESS):
     working.register(_key, {})
 for _key in (*ID_LISTS, WEEK_DAYS):
     working.register(_key, ())
+schema.declare_family(SETTING, "global", schema.Int(0), sparse=True)
+schema.declare_family(
+    TODAY, "global", schema.Vec(schema.ColumnKind.ENUM, None, ()), sparse=True
+)
+schema.declare_family(
+    IN_PROGRESS,
+    "global",
+    schema.Vec(schema.ColumnKind.ENUM, None, ()),
+    sparse=True,
+)
+for _key in (*ID_LISTS, WEEK_DAYS):
+    schema.declare_scalar(
+        _key, "global", schema.Vec(schema.ColumnKind.INT, None, ())
+    )
 
 
 def _stored(key: str, game: core.GameState | None) -> Any:

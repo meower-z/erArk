@@ -9,7 +9,7 @@
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal, cast, overload
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import identity, modes
 from plugins import working_buffer as working
 from Script.Modules.save_load import reset as save_reset
@@ -140,6 +140,16 @@ _EMPTY: Mapping[str, bool | int] = cast(
 """ 空标记映射 """
 
 working.register(KEY, kernel_state.EMPTY_DATA)
+schema.declare_struct(
+    KEY,
+    "character",
+    {
+        name: (schema.Bool(False) if name in BOOL_FLAGS else schema.Int(0))
+        for name in DEFAULTS
+    },
+    default=kernel_state.EMPTY_DATA,
+    sparse=True,
+)
 
 
 def of(

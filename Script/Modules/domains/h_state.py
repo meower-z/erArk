@@ -15,7 +15,7 @@ from typing import Any, cast
 
 from Script.Config import game_config
 from Script.Core import game_type
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import h_state_codec, h_state_group
 from plugins import working_buffer as working
 
@@ -24,6 +24,13 @@ KEY = "h.state"
 _EMPTY_INT_MAP: Mapping[int, int] = MappingProxyType({})
 
 working.register(KEY, {})
+schema.declare_struct(
+    KEY,
+    "character",
+    h_state_codec.SCHEMA_FIELDS,
+    default=core.EMPTY_DATA,
+    sparse=True,
+)
 _open: dict[int, game_type.BODY_H_STATE] = {}
 
 

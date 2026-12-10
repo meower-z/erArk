@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 KEY = "base.location"
@@ -21,6 +21,13 @@ START = 17
 """ 新游戏时罗德岛所在的国家id """
 
 working.register(KEY, {"country": START, "move": None})
+schema.declare_struct(
+    KEY,
+    "global",
+    {"country": schema.Int(START), "move": schema.Bag(None)},
+    default={"country": START, "move": None},
+    sparse=False,
+)
 
 
 def _stored(game: core.GameState | None = None) -> Mapping[str, Any]:

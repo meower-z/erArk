@@ -133,6 +133,6 @@ def behavior_action(
         str(who),
         action_id_for(intent["behavior_id"], kind),
         data,
-        core.state().clock,
+        core.clock(),
         minutes,
     )

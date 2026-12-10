@@ -9,7 +9,7 @@ base.recruited 是已招募、等待博士确认的角色id，从小到大排列
 from collections.abc import Iterable, Mapping
 from typing import Any, TypedDict, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 LINES = "base.recruit_lines"
@@ -36,6 +36,16 @@ DEFAULT: Mapping[str, Line] = {"0": IDLE}
 
 working.register(LINES, cast(core.JSON, DEFAULT))
 working.register(PENDING, ())
+schema.declare_family(
+    LINES,
+    "global",
+    schema.Bag(core.EMPTY_DATA),
+    default=cast(core.JSON, DEFAULT),
+    sparse=False,
+)
+schema.declare_scalar(
+    PENDING, "global", schema.Vec(schema.ColumnKind.INT, None, ())
+)
 
 
 def lines(game: core.GameState | None = None) -> dict[int, Line]:

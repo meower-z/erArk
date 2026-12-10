@@ -130,7 +130,7 @@ def build_aromatherapy_snapshot(
     Return arguments:
     AromatherapySnapshot -- 包含面板展示数据、可确认标记与配方选项的只读快照
     """
-    meta = SnapshotMeta(core.state().clock, "aromatherapy")
+    meta = SnapshotMeta(core.clock(), "aromatherapy")
     target = identity.of(activity.target(0))
     remaining_today = tallies.get(tallies.AROMATHERAPY)
     treated = flags.get(target.cid, "aromatherapy")

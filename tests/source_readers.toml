@@ -840,3 +840,13 @@ reads = "顶层前端入口 game.py 的导入语句（经 sources.import_tree）
 used_for = "测试：顶层前端入口 game.py 仅导入前端白名单内允许的轻量模块"
 when = "test"
 capture = "suite"
+
+[[reader]]
+id = "R106"
+file = "tests/fast/test_schema.py"
+symbol = "SchemaUnitTest.test_kernel_schema_module_has_zero_domain_knowledge"
+mechanism = "ast"
+reads = "Script/Kernel/schema.py 的源码文本，解析语法树提取全部字符串字面量"
+used_for = "测试：Script/Kernel/schema.py 不含任何领域键名、玩法前缀或内核玩法键字面量"
+when = "test"
+capture = "suite"

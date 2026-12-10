@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from Script.Config import game_config
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import npc_template
 from plugins import working_buffer as working
 
@@ -58,6 +58,18 @@ _NPC_KEYED_MAPS = (
 )
 
 working.register(KEY, {})
+schema.declare_struct(
+    KEY,
+    "character",
+    {
+        name: (
+            schema.Int(default) if type(default) is int else schema.Bag(default)
+        )
+        for name, default in _DEFAULTS.items()
+    },
+    default=core.EMPTY_DATA,
+    sparse=True,
+)
 
 
 def _encode_dt(value: Any) -> int | None:

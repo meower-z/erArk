@@ -12,6 +12,7 @@ from typing import Any, cast
 
 from Script.Config import game_config
 from Script.Core import game_type
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 from Script.Modules.save_load import pickled
 
@@ -28,6 +29,18 @@ LAST_WEEK = "last_week_all_country_infection_rate"
 
 working.register(
     KEY, {REPUTATION: {}, INFECTION: {}, RATIO: {}, LAST_WEEK: -1.0}
+)
+schema.declare_struct(
+    KEY,
+    "global",
+    {
+        REPUTATION: schema.Bag(core.EMPTY_DATA),
+        INFECTION: schema.Bag(core.EMPTY_DATA),
+        RATIO: schema.Bag(core.EMPTY_DATA),
+        LAST_WEEK: schema.Num(-1.0),
+    },
+    default={REPUTATION: {}, INFECTION: {}, RATIO: {}, LAST_WEEK: -1.0},
+    sparse=False,
 )
 
 

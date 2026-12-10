@@ -18,7 +18,7 @@ from typing import Any, cast
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import facility
 from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
@@ -26,14 +26,24 @@ from Script.Modules.save_load import kernel_state
 KEY = "base.visitor"
 """ 访客在全局数据里的键 """
 
-working.register(
+_DEFAULT_VISITOR: core.JSON = {
+    "visitors": {},
+    "last_arrival": None,
+    "invite": {"target": 0, "progress": 0},
+    "moved": False,
+}
+working.register(KEY, _DEFAULT_VISITOR)
+schema.declare_struct(
     KEY,
+    "global",
     {
-        "visitors": {},
-        "last_arrival": None,
-        "invite": {"target": 0, "progress": 0},
-        "moved": False,
+        "visitors": schema.Bag(core.EMPTY_DATA),
+        "last_arrival": schema.Time(None),
+        "invite": schema.Bag({"target": 0, "progress": 0}),
+        "moved": schema.Bool(False),
     },
+    default=_DEFAULT_VISITOR,
+    sparse=False,
 )
 
 

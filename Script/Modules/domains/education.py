@@ -11,7 +11,7 @@ base.child_schedule_template 是日程模板表：{模板编号字符串: {"name
 from collections.abc import Collection, Mapping
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 SCHEDULE = "base.class_schedule"
@@ -33,6 +33,9 @@ PICKLED_TYPES: Mapping[str, type] = {
 working.register(SCHEDULE, {})
 working.register(TEMP_SEX_CLASS, {})
 working.register(TEMPLATES, {})
+schema.declare_bag(SCHEDULE, "global", default=core.EMPTY_DATA)
+schema.declare_bag(TEMP_SEX_CLASS, "global", default=core.EMPTY_DATA)
+schema.declare_bag(TEMPLATES, "global", default=core.EMPTY_DATA)
 
 
 def _raw_schedule(

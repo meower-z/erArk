@@ -14,7 +14,7 @@ from typing import Any, cast
 
 from Script.Config import game_config
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 PRISONERS = "base.prisoners"
@@ -44,6 +44,10 @@ _SETTINGS_OLD_KEYS = (
 
 working.register(PRISONERS, {})
 working.register(SETTINGS, None)
+schema.declare_family(
+    PRISONERS, "global", schema.Bag(core.EMPTY_DATA), sparse=True
+)
+schema.declare_bag(SETTINGS, "global", default=None)
 
 
 def _raw_prisoners(

@@ -8,7 +8,7 @@
 from collections.abc import Mapping
 from typing import Any, cast
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import chara_key
 from Script.Modules.domains.chara_key import CharaKey
 from plugins import working_buffer as working
@@ -21,7 +21,9 @@ favorability: CharaKey[dict[int, int]] = CharaKey(
     chara_key.int_table_of,
 )
 """ 好感度 角色id:好感度 """
-trust: CharaKey[float] = CharaKey("social.trust", 0, "trust")
+trust: CharaKey[float] = CharaKey(
+    "social.trust", 0, "trust", column=schema.Num(0)
+)
 """ 信赖度 """
 assistant_character_id: CharaKey[int] = CharaKey(
     "social.assistant_character_id", 0, "assistant_character_id"

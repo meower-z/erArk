@@ -443,6 +443,11 @@ def read_state() -> GameState:
     return _context.boundary if view is None else view
 
 
+def clock() -> int:
+    """读取当前时钟（分钟）；处于事件触发器求值期间自动记录时钟读槽"""
+    return read_state().clock
+
+
 def _swap_read_view(
     view: TrackedGameState | None,
 ) -> TrackedGameState | None:

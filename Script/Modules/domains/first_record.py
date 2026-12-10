@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from Script.Core import game_type
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 KEY = "history.first_record"
@@ -52,6 +52,32 @@ _ALL_DICTS = _INT_KEY_DICTS + _STR_KEY_DICTS
 
 working.register(KEY, {})
 working.register(HISTORY, {})
+schema.declare_struct(
+    KEY,
+    "character",
+    {
+        name: (
+            schema.Time(None)
+            if name in _TIME_FIELDS
+            else (
+                schema.Vec(schema.ColumnKind.ENUM, None, ("0",))
+                if name in _PLACE_FIELDS
+                else (
+                    schema.Enum(default)
+                    if type(default) is str
+                    else schema.Int(default)
+                )
+            )
+        )
+        for name, default in _SCALAR_DEFAULTS.items()
+    }
+    | {name: schema.Bag(core.EMPTY_DATA) for name in _ALL_DICTS},
+    default=core.EMPTY_DATA,
+    sparse=True,
+)
+schema.declare_family(
+    HISTORY, "character", schema.Bag(core.EMPTY_DATA), sparse=True
+)
 _open: dict[int, game_type.FIRST_RECORD] = {}
 
 

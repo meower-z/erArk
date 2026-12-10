@@ -11,7 +11,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, TypedDict, cast
 
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 from Script.Modules.domains import work
 
@@ -42,6 +42,16 @@ DEFAULT: Mapping[str, Mapping[str, object]] = {
 """ 没有 base.production 时读到的值 """
 
 working.register(KEY, cast(core.JSON, DEFAULT))
+schema.declare_struct(
+    KEY,
+    "global",
+    {
+        kind: schema.Bag(cast(core.JSON, value))
+        for kind, value in DEFAULT.items()
+    },
+    default=cast(core.JSON, DEFAULT),
+    sparse=False,
+)
 
 
 def _table(game: core.GameState | None = None) -> Mapping[str, Mapping]:

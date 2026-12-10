@@ -14,7 +14,7 @@ from typing import Any, cast
 
 from Script.Config import character_config
 from Script.Core import game_type
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import abilities
 from plugins import working_buffer as working
 
@@ -24,6 +24,7 @@ FIELDS = tuple(vars(game_type.NpcTem()))
 """ NpcTem 声明的属性名，写入全局键时只保留这些属性 """
 
 working.register(KEY, {})
+schema.declare_family(KEY, "global", schema.Bag(core.EMPTY_DATA), sparse=True)
 
 
 def _stored(game: core.GameState | None) -> Mapping[str, Any]:

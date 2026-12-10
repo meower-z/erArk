@@ -14,7 +14,7 @@ import enum
 from collections.abc import Mapping
 from typing import cast
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import chara_life, diplomacy, flags, identity
 from Script.Modules.domains import location
 from Script.Modules.domains import roster as crew
@@ -33,6 +33,7 @@ WARDEN_WORK = 191
 """ 监狱长的岗位id """
 
 working.register(WARDEN, 0)
+schema.declare_scalar(WARDEN, "global", schema.Int(0))
 
 
 class LeadState(enum.Enum):

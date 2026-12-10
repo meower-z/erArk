@@ -12,7 +12,7 @@ from typing import Any, Literal, cast, overload
 
 from Script.Core import num
 from Script.Core.num import Num
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from plugins import working_buffer as working
 
 KEY = "player.ability"
@@ -48,6 +48,24 @@ FIELDS: frozenset[str] = frozenset(_DEFAULTS)
 """ 全部合法字段名 """
 
 working.register(KEY, {})
+schema.declare_struct(
+    KEY,
+    "character",
+    {
+        "follow_count": schema.Int(1),
+        "jj_size": schema.Int(1),
+        "hormone": schema.Bool(False),
+        "visual": schema.Bool(False),
+        "tactile": schema.Bool(False),
+        "today_sanity_point_cost": schema.Num(0),
+        "hypnosis_type": schema.Int(0),
+        "air_hypnosis_position": schema.Bag(""),
+        "carry_chara_id_in_time_stop": schema.Int(0),
+        "free_in_time_stop_chara_id": schema.Int(0),
+    },
+    default=core.EMPTY_DATA,
+    sparse=True,
+)
 
 
 def _same(a: object, b: object) -> bool:

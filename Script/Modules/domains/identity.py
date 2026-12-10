@@ -12,7 +12,7 @@ import datetime
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, cast
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from plugins import working_buffer as working
 
@@ -33,6 +33,7 @@ PICKLED_TYPES: Mapping[str, type] = {
 """ 版本 24 之前的存档里，旧角色对象上身份属性名与期望类型 """
 
 working.register(KEY, {})
+schema.declare_family(KEY, "global", schema.Bag(core.EMPTY_DATA), sparse=True)
 working.set_identity_hooks(
     read_identity=lambda read_key: read_key(None, KEY),
     has_identity=lambda who, game: who in _stored(game),
@@ -176,6 +177,19 @@ def table(game: core.GameState | None = None) -> Table:
     Table -- 角色id到 Identity 的只读映射
     """
     return Table(_stored(game))
+
+
+def records(
+    game: core.GameState | None = None,
+) -> Mapping[str, Mapping[str, Any]]:
+    """
+    返回角色身份表的只读底层字符串键映射（字符串角色id到身份记录）
+    Keyword arguments:
+    game -- 给出时只读该状态，缺省时读当前缓冲区
+    Return arguments:
+    Mapping -- 字符串角色id到身份记录的只读映射
+    """
+    return _stored(game)
 
 
 def of(cid: int, game: core.GameState | None = None) -> Identity:

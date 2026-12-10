@@ -13,7 +13,7 @@ from fractions import Fraction
 from typing import Any, TypedDict, cast
 
 from Script.Core.num import Num
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import identity, modes
 from plugins import expr, working_buffer as working
 from Script.Modules.save_load import pickled, reset
@@ -133,6 +133,32 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
 
 working.register(KEY, _DEFAULT_MAP, fold, direct_commit=True)
 working.register(NOISE, kernel_state.EMPTY_DATA)
+schema.declare_struct(
+    KEY,
+    "character",
+    {
+        "tired": schema.Num(0),
+        "hunger": schema.Num(240),
+        "urine": schema.Num(0),
+        "milk": schema.Num(0),
+        "hit": schema.Num(0),
+        "hit_max": schema.Int(0),
+        "mana": schema.Num(0),
+        "mana_max": schema.Int(0),
+        "sanity": schema.Num(0),
+        "sanity_max": schema.Int(0),
+        "angry": schema.Int(0),
+        "sleep": schema.Num(0),
+        "desire": schema.Int(0),
+        "drunk": schema.Num(0),
+    },
+    default=_DEFAULT_MAP,
+    sparse=False,
+    fold=True,
+)
+schema.declare_family(
+    NOISE, "global", schema.Int(0), default=kernel_state.EMPTY_DATA, sparse=True
+)
 
 _MAP_RULE = expr.compile_map_patch_rule(KEY, DEFAULT)
 """ body.needs 的原生映射补丁/提交批处理规则句柄 """
