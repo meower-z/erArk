@@ -20,8 +20,12 @@ from types import FunctionType
 
 from Script.Core import constant, get_text, num
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import actions, time_hooks
-from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Modules.gameplay_resolution import (
+    _event_world_triggers as _ewt,
+    actions,
+    narrative_hooks,
+    time_hooks,
+)
 from Script.Modules.domains import activity, flags, modes, needs
 from Script.Modules.domains import npc_constraints, player_ability
 from Script.Modules.domains import identity, player_pending
@@ -32,9 +36,22 @@ _: FunctionType = get_text._
 
 
 def _npc_event(
-    name: str, trigger: core.ProtagonistTrigger[str]
+    name: str,
+    trigger: core.ProtagonistTrigger[str],
+    *,
+    world_trigger: core.ProtagonistWorldTrigger[str],
+    read_tables: tuple[str, ...],
+    read_clock: bool = True,
 ) -> Callable[[Callable[[str], core.Effects]], core.Event[str]]:
-    return core.event(name, trigger, scope="per-protagonist", order_key=int)
+    return core.event(
+        name,
+        trigger,
+        scope="per-protagonist",
+        order_key=int,
+        world_trigger=world_trigger,
+        read_tables=read_tables,
+        read_clock=read_clock,
+    )
 
 
 def _npc_active_settled(cid: int, game: core.GameState) -> bool:
@@ -119,7 +136,12 @@ def _become_tired_for(game: core.GameState, who: str) -> str | None:
     return None
 
 
-@_npc_event("gameplay_resolution.events.BecomeTired", _become_tired_for)
+@_npc_event(
+    "gameplay_resolution.events.BecomeTired",
+    _become_tired_for,
+    world_trigger=_ewt.become_tired_world,
+    read_tables=_ewt.BECOME_TIRED_TABLES,
+)
 def become_tired(who: str) -> core.Effects:
     """
     R1 BecomeTired：干员疲劳
@@ -167,7 +189,13 @@ def _player_spent_when(game: core.GameState) -> str | None:
     return None
 
 
-@core.event("gameplay_resolution.events.PlayerSpent", _player_spent_when)
+@core.event(
+    "gameplay_resolution.events.PlayerSpent",
+    _player_spent_when,
+    world_trigger=_ewt.player_spent_world,
+    read_tables=_ewt.PLAYER_SPENT_TABLES,
+    read_clock=True,
+)
 def player_spent(who: str) -> core.Effects:
     """
     R5 PlayerSpent：玩家力竭，群交或 H 结束；玩家的结束行动排进队列
@@ -209,7 +237,12 @@ def _h_end_for(game: core.GameState, who: str) -> str | None:
     return None
 
 
-@_npc_event("gameplay_resolution.events.HEnd", _h_end_for)
+@_npc_event(
+    "gameplay_resolution.events.HEnd",
+    _h_end_for,
+    world_trigger=_ewt.h_end_world,
+    read_tables=_ewt.H_END_TABLES,
+)
 def h_end(who: str) -> core.Effects:
     """
     R4 HEnd：干员太累，H 结束；玩家的 T_H_HP_0 排进队列
@@ -245,7 +278,12 @@ def _group_exit_for(game: core.GameState, who: str) -> str | None:
     return None
 
 
-@_npc_event("gameplay_resolution.events.GroupExit", _group_exit_for)
+@_npc_event(
+    "gameplay_resolution.events.GroupExit",
+    _group_exit_for,
+    world_trigger=_ewt.group_exit_world,
+    read_tables=_ewt.H_END_TABLES,
+)
 def group_exit(who: str) -> core.Effects:
     """
     R3 GroupExit 与 R7 GroupShrinks：干员力竭退出群交，剩下的人数决定群交是转成普通 H 还是结束
@@ -278,7 +316,12 @@ def _stop_following_for(game: core.GameState, who: str) -> str | None:
     return None
 
 
-@_npc_event("gameplay_resolution.events.StopFollowing", _stop_following_for)
+@_npc_event(
+    "gameplay_resolution.events.StopFollowing",
+    _stop_following_for,
+    world_trigger=_ewt.stop_following_world,
+    read_tables=_ewt.STOP_FOLLOWING_TABLES,
+)
 def stop_following(who: str) -> core.Effects:
     """
     R2 StopFollowing：干员太累或太困，不再跟随
@@ -349,7 +392,12 @@ def _left_behind(character_id: int, game: core.GameState) -> bool:
     return bool(handle_premise.handle_not_in_player_scene(character_id))
 
 
-@_npc_event("gameplay_resolution.events.HLeftBehind", _h_left_behind_for)
+@_npc_event(
+    "gameplay_resolution.events.HLeftBehind",
+    _h_left_behind_for,
+    world_trigger=_ewt.h_left_behind_world,
+    read_tables=_ewt.H_LEFT_BEHIND_TABLES,
+)
 def h_left_behind(who: str) -> core.Effects:
     """
     HLeftBehind：玩家离开后，留下的干员的 H 与各种性爱模式结束
@@ -385,7 +433,12 @@ def _group_invite_end_for(game: core.GameState, who: str) -> str | None:
     return None
 
 
-@_npc_event("gameplay_resolution.events.GroupInviteEnd", _group_invite_end_for)
+@_npc_event(
+    "gameplay_resolution.events.GroupInviteEnd",
+    _group_invite_end_for,
+    world_trigger=_ewt.group_invite_end_world,
+    read_tables=_ewt.GROUP_INVITE_END_TABLES,
+)
 def group_invite_end(who: str) -> core.Effects:
     """
     GroupInviteEnd：群交与性技实操课均已结束，清理干员的受邀前往标记

@@ -169,11 +169,11 @@ class KeySpec(Protocol):
 class ReplayTarget(Protocol):
     """接受选择重放写入与打断的缓冲区协议"""
 
-    forgotten: list[str]
-
     def has_character(self, who: str) -> bool: ...
 
     def stage_character(self, who: str, joining: bool) -> None: ...
+
+    def stage_forget(self, who: str) -> None: ...
 
     def read(self, who: str | None, key: str) -> core.JSON: ...
 
@@ -410,7 +410,7 @@ def replay_carried(
             buffer.stage_character(who, False)
             continue
         if "forget" in entry:
-            buffer.forgotten.append(str(entry["forget"]))
+            buffer.stage_forget(str(entry["forget"]))
             continue
         who, key = cast(str | None, entry["who"]), str(entry["key"])
         if "op" in entry:

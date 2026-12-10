@@ -11,7 +11,80 @@ from dataclasses import dataclass, field, replace
 from typing import Protocol, cast
 
 from Script.Kernel import core, read_track, state as kernel_state
-from plugins.working_buffer._effects import PendingEntry
+from plugins.working_buffer._effects import KeySpec, PendingEntry, stored_value
+from plugins.working_buffer._values import same_fast
+
+
+@dataclass(slots=True)
+class Pending:
+    """工作缓冲区单个待提交写入条目"""
+
+    raw: core.JSON
+    value: core.JSON
+    ops: list[tuple[str, core.JSON]] = field(default_factory=list)
+    written: bool = False
+
+
+def stage_put(
+    game: core.GameState,
+    offstage_key: str,
+    pending: dict[tuple[str | None, str], Pending],
+    revisions: dict[str, int],
+    snap: "SnapshotCache",
+    spec: KeySpec,
+    who: str | None,
+    key: str,
+    frozen_new: core.JSON,
+) -> None:
+    """在覆盖层缓冲区内暂存一次整值写入并同步修订与脏键集合"""
+    hit = pending.get((who, key)) if pending else None
+    raw = stored_value(game, offstage_key, who, key) if hit is None else hit.raw
+    base = raw if hit is None else hit.value
+    if same_fast(frozen_new, spec.default if base is None else base):
+        return
+    if hit is None:
+        hit = pending[(who, key)] = Pending(raw, raw)
+    hit.value = frozen_new
+    hit.written = True
+    revisions[key] = revisions.get(key, 0) + 1
+    snap.mark_key((who, key))
+
+
+def stage_change(
+    game: core.GameState,
+    offstage_key: str,
+    pending: dict[tuple[str | None, str], Pending],
+    revisions: dict[str, int],
+    snap: "SnapshotCache",
+    spec: KeySpec,
+    pick: bool,
+    who: str | None,
+    key: str,
+    op: str,
+    operand: core.JSON,
+    freeze_fn: Callable[[core.JSON], core.JSON],
+) -> None:
+    """在覆盖层缓冲区内暂存一次规则折叠操作并同步修订与脏键集合"""
+    fold = cast(Callable[[core.JSON, str, core.JSON], core.JSON], spec.fold)
+    hit = pending.get((who, key)) if pending else None
+    raw = stored_value(game, offstage_key, who, key) if hit is None else hit.raw
+    base = raw if hit is None else hit.value
+    current = spec.default if base is None else base
+    folded = fold(current, op, operand)
+    keeps_ops = pick or not spec.direct_commit
+    unchanged = kernel_state.same_map(folded, current)
+    if unchanged and not keeps_ops:
+        return
+    if hit is None:
+        hit = pending[(who, key)] = Pending(raw, raw)
+    if keeps_ops:
+        hit.ops.append((op, operand))
+    if unchanged:
+        return
+    hit.value = freeze_fn(folded)
+    hit.written = True
+    revisions[key] = revisions.get(key, 0) + 1
+    snap.mark_key((who, key))
 
 
 @dataclass(slots=True)

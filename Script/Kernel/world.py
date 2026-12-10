@@ -20,8 +20,22 @@ from Script.Kernel._world_encoding import (
     BufferLayout,
     EnumInterner,
 )
+from Script.Kernel.journal import OBJ_INDEX, MissingType
+from Script.Kernel.read_track import Slot
 from Script.Kernel.schema import Schema
-from Script.Kernel.state import GameState, _frozen_key
+from Script.Kernel.state import (
+    EMPTY_DATA,
+    JSON,
+    GameState,
+    MapUpdate,
+    StateData,
+    _frozen_key,
+    apply_map_updates,
+    frozen,
+    is_persistent_map,
+    map_set,
+    same_map,
+)
 from Script.Kernel.world_views import (
     ColdValue,
     ReadOnlyViolationError,
@@ -59,9 +73,11 @@ class World(_WorldBase):
         finally:
             self._buffer_lock_depth -= 1
 
-    def read_only_view(self) -> ReadOnlyWorldView:
-        """创建绑定当前 epoch 的只读世界视图"""
-        return ReadOnlyWorldView(self)
+    def read_only_view(
+        self, *, reads: set[Slot] | None = None
+    ) -> ReadOnlyWorldView:
+        """创建绑定当前 epoch 的只读世界视图（可选记录触达的状态槽供触发器追踪）"""
+        return ReadOnlyWorldView(self, reads=reads)
 
     @contextmanager
     def read_only_guard(self) -> Generator[ReadOnlyWorldView]:
@@ -237,10 +253,82 @@ class World(_WorldBase):
         store, row = self._scope_target(who)
         store.set_bag(row, key, value)
 
+    def has_table(self, who: str | None, key: str) -> bool:
+        """判断角色或全局任意表当前是否显式存在（不含仅由默认值兜底的缺失表）"""
+        store, row = self._scope_target(who)
+        slot_id = store.scalar_tables.get(key)
+        if slot_id is not None:
+            return bool(store.col_present[row * store.stride + slot_id])
+        sid = store.struct_index.get(key)
+        if sid is not None:
+            return bool(store.struct_present[row * store.struct_count + sid])
+        fid = store.layout.family_index.get(key)
+        if fid is not None:
+            return not isinstance(
+                store.families[row * store.fam_count + fid], MissingType
+            )
+        bid = store.layout.bag_index.get(key)
+        if bid is not None:
+            return not isinstance(
+                store.bags[row * store.bag_count + bid], MissingType
+            )
+        extras = store.extras[row]
+        return extras is not None and key in extras
+
+    def character_data(self, who: str) -> StateData:
+        """物化单个活跃角色的持久化数据映射（不含派生表）"""
+        return _world_codec.build_row_data(self._char_store, self.row_of(who))
+
+    def get_index(self, key: str) -> JSON:
+        """读取运行态派生索引表中的指定键，缺失时返回 None"""
+        return self._index.get(key)
+
+    def set_index(self, key: str, value: JSON) -> None:
+        """写入运行态派生索引表中的指定键，记录撤销日志并标记索引写槽"""
+        self._require_writable()
+        fixed_key = _frozen_key(key)
+        item = frozen(value)
+        old_idx = self._index
+        new_idx = map_set(old_idx, fixed_key, item)
+        if same_map(old_idx, new_idx):
+            return
+        if self._journal.mark_depth > 0:
+            self._journal.record_object(OBJ_INDEX, 0, 0, old_idx)
+        self._index = new_idx
+        self._index_written = True
+        self._dirty_index_slots.add(("i", fixed_key))
+
+    def update_index_map(self, key: str, updates: MapUpdate) -> None:
+        """以 O(k log M) 增量更新派生索引表中的单个持久化子映射，并标记细粒度索引写槽"""
+        self._require_writable()
+        if not updates:
+            return
+        fixed_key = _frozen_key(key)
+        current = self._index.get(fixed_key)
+        base_map = current if is_persistent_map(current) else EMPTY_DATA
+        updated_map, touched, changed = apply_map_updates(base_map, updates)
+        if not changed and is_persistent_map(current):
+            return
+        old_idx = self._index
+        if self._journal.mark_depth > 0:
+            self._journal.record_object(OBJ_INDEX, 0, 0, old_idx)
+        self._index = map_set(old_idx, fixed_key, updated_map)
+        self._index_written = True
+        if is_persistent_map(current):
+            for sub in touched:
+                self._dirty_index_slots.add(("is", fixed_key, sub))
+        else:
+            self._dirty_index_slots.add(("i", fixed_key))
+
     def get_table(self, who: str | None, key: str) -> ColdValue:
         """统一读取角色或全局任意表（标量、结构体、族表、兜底表或未声明扩展键）"""
         store, row = self._scope_target(who)
         return store.get_table(row, key)
+
+    def get_table_json(self, who: str | None, key: str) -> JSON:
+        """统一读取角色或全局任意表的持久化 JSON 视图（未变更期间复用同一对象）"""
+        store, row = self._scope_target(who)
+        return _world_codec.get_table_json(store, row, key)
 
     def set_table(self, who: str | None, key: str, value: object) -> None:
         """统一写入角色或全局任意表（含标量、结构体、族表、兜底表及未声明扩展键）"""

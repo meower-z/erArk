@@ -26,8 +26,13 @@ from Script.Design import game_time
 from Script.Kernel import core, schema
 from Script.Modules.gameplay_resolution import time_hooks
 from Script.Modules.gameplay_resolution import intent
-from Script.Modules.domains import modes, roster as roster_domain
-from Script.Modules.domains import activity
+from Script.Modules.domains import (
+    activity,
+    flags,
+    modes,
+    roster as roster_domain,
+)
+from plugins import working_buffer as working
 
 PLAYER = "0"
 """ 玩家在 GameState.characters 里的键 """
@@ -127,11 +132,67 @@ def _target_left_for(game: core.GameState, who: str) -> str | None:
     return who
 
 
+def _target_left_world(view: core.ReadOnlyWorldView, who: str) -> str | None:
+    """TargetLeft 的 World 原生触发：干员进行中行动的交互对象离开同场景且时钟已结算"""
+    if who == PLAYER:
+        return None
+    act = view.action(who)
+    if not core.has_end(act) or act.status is not core.ActionStatus.IN_PROGRESS:
+        return None
+    cid = int(who)
+    from Script.Design import character_behavior
+
+    target_left_fn = character_behavior.target_left
+    if (
+        getattr(target_left_fn, "__module__", None)
+        != character_behavior.__name__
+        or getattr(target_left_fn, "__qualname__", None) != "target_left"
+    ):
+        if not target_left_fn(cid, view.snapshot()):
+            return None
+    else:
+        raw_target = view.get_table(who, activity.TARGET)
+        target = (
+            raw_target
+            if isinstance(raw_target, int) and not isinstance(raw_target, bool)
+            else 0
+        )
+        if target == cid or target == view.get_struct_field(
+            who, flags.KEY, "bagging_chara_id"
+        ):
+            return None
+        pos_a = view.get_table(who, activity.POSITION)
+        if target < 0:
+            same = False
+        elif target == 0:
+            pos_b = (
+                view.get_table(PLAYER, activity.POSITION)
+                if view.has_character(PLAYER)
+                else working.get_world(view, PLAYER, activity.POSITION)
+            )
+            same = pos_a == pos_b
+        else:
+            t_key = str(target)
+            same = view.has_character(t_key) and pos_a == view.get_table(
+                t_key, activity.POSITION
+            )
+        if same:
+            return None
+    if act.end_time <= view.clock or not time_hooks.clock_settled_world(view):
+        return None
+    return who
+
+
 @core.event(
     "gameplay_resolution.actions.TargetLeft",
     _target_left_for,
     scope="per-protagonist",
     order_key=int,
+    world_trigger=_target_left_world,
+    read_tables=(activity.TARGET, flags.KEY, activity.POSITION, TICKED),
+    read_clock=True,
+    read_actions=True,
+    read_roster=True,
 )
 def target_left(who: str) -> core.Effects:
     """

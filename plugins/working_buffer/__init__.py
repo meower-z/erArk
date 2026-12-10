@@ -15,6 +15,7 @@ from plugins.working_buffer import (
     _effects as _we,
     _snapshot as _ws,
     _values as _wv,
+    _world_live as _wl,
 )
 
 same = _wv.same
@@ -105,19 +106,33 @@ def apply_folded(game: core.GameState, change: core.Change) -> core.GameState:
     return _wv.apply_folded_change(game, change, fold_all)
 
 
-@dataclass(slots=True)
-class _Pending:
-    raw: core.JSON
-    value: core.JSON
-    ops: list[tuple[str, core.JSON]] = field(default_factory=list)
-    written: bool = False
+_Pending = _ws.Pending
+
+
+def _is_live_read(buf: "_Buffer") -> bool:
+    return (
+        buf is _step
+        and not _stack
+        and not core.has_read_view()
+        and not (buf.pending or buf.roster_ops or buf.forgotten)
+    )
+
+
+def _is_live_write(buf: "_Buffer") -> bool:
+    return (
+        buf is _step
+        and not _stack
+        and not (buf.pending or buf.roster_ops or buf.forgotten)
+        and not core.has_external_apply_hooks(__name__)
+        and core.world().journal.mark_depth > 0
+    )
 
 
 @dataclass(slots=True)
 class _Buffer:
     base: core.GameState | None
     pick: bool = False
-    pending: dict[tuple[str | None, str], _Pending] = field(
+    pending: dict[tuple[str | None, str], _ws.Pending] = field(
         default_factory=dict
     )
     forgotten: list[str] = field(default_factory=list)
@@ -126,24 +141,47 @@ class _Buffer:
     acting: str | None = None
     revisions: dict[str, int] = field(default_factory=dict)
     _snap: _ws.SnapshotCache = field(default_factory=_ws.SnapshotCache)
+    live: _wl.LiveTracker = field(default_factory=_wl.LiveTracker)
 
     def game(self) -> core.GameState:
         return core.read_state() if self.base is None else self.base
 
     def snapshot(self) -> core.GameState:
         """返回叠加本缓冲区暂存写入与名册变更并经内核同步派生索引后的不可变 GameState"""
+        if _is_live_read(self):
+            if not self.live.dirty:
+                return core.read_state()
+            core.sync_world_derived()
+            return core.world().incremental_snapshot(
+                core.state(), core._world_rt._synced_epoch
+            )
         return _ws.snapshot(self, OFFSTAGE, _is_reverted_put)
 
     def has_character(self, who: str) -> bool:
+        if _is_live_read(self):
+            return core.read_only_world().has_character(who)
         staged = self.roster_ops.get(who)
         return (who in self.game().characters) if staged is None else staged
 
     def character_keys(self) -> Iterable[str]:
+        if _is_live_read(self):
+            return core.read_only_world().character_keys()
         return _wv.merged_character_keys(
             self.game().characters, self.roster_ops
         )
 
     def stage_character(self, who: str, joining: bool) -> None:
+        if _is_live_write(self):
+            self.live.stage_character(
+                OFFSTAGE,
+                ROSTER_REVISION,
+                who,
+                joining,
+                self.revisions,
+                _read_identity,
+                _eligibility_guard,
+            )
+            return
         if _wv.stage_roster_op(
             self.roster_ops, self.game().characters, who, joining
         ):
@@ -152,12 +190,19 @@ class _Buffer:
             )
             self._snap.mark_roster(who)
 
+    def stage_forget(self, who: str) -> None:
+        if _is_live_write(self):
+            self.live.stage_forget(OFFSTAGE, who)
+            return
+        self.forgotten.append(who)
+
     def read(self, who: str | None, key: str) -> core.JSON:
-        pending = self.pending
-        if pending:
-            hit = pending.get((who, key))
-            if hit is not None:
-                return hit.value
+        if _is_live_read(self):
+            return _wl.world_stored_value(
+                core.read_only_world(), OFFSTAGE, who, key
+            )
+        if self.pending and (hit := self.pending.get((who, key))) is not None:
+            return hit.value
         base = self.base
         return _we.stored_value(
             core.read_state() if base is None else base, OFFSTAGE, who, key
@@ -168,23 +213,20 @@ class _Buffer:
         if spec.fold is not None:
             raise RuntimeError(f"{key} changes only by its rule")
         frozen_new = _frozen(new)
-        pending = self.pending
-        hit = pending.get((who, key)) if pending else None
-        raw = (
-            _we.stored_value(self.game(), OFFSTAGE, who, key)
-            if hit is None
-            else hit.raw
-        )
-        base = raw if hit is None else hit.value
-        current = spec.default if base is None else base
-        if _wv.same_fast(frozen_new, current):
+        if _is_live_write(self):
+            self.live.put(OFFSTAGE, spec, who, key, frozen_new, self.revisions)
             return
-        if hit is None:
-            hit = pending[(who, key)] = _Pending(raw, raw)
-        hit.value = frozen_new
-        hit.written = True
-        self.revisions[key] = self.revisions.get(key, 0) + 1
-        self._snap.mark_key((who, key))
+        _ws.stage_put(
+            self.game(),
+            OFFSTAGE,
+            self.pending,
+            self.revisions,
+            self._snap,
+            spec,
+            who,
+            key,
+            frozen_new,
+        )
 
     def change(
         self, who: str | None, key: str, op: str, operand: core.JSON
@@ -192,30 +234,25 @@ class _Buffer:
         spec = _keys[key]
         if spec.fold is None:
             raise RuntimeError(f"{key} has no fold")
-        pending = self.pending
-        hit = pending.get((who, key)) if pending else None
-        raw = (
-            _we.stored_value(self.game(), OFFSTAGE, who, key)
-            if hit is None
-            else hit.raw
+        if spec.direct_commit and _is_live_write(self):
+            self.live.change(
+                OFFSTAGE, spec, who, key, op, operand, self.revisions
+            )
+            return
+        _ws.stage_change(
+            self.game(),
+            OFFSTAGE,
+            self.pending,
+            self.revisions,
+            self._snap,
+            spec,
+            self.pick,
+            who,
+            key,
+            op,
+            operand,
+            _frozen,
         )
-        base = raw if hit is None else hit.value
-        current = spec.default if base is None else base
-        folded = spec.fold(current, op, operand)
-        keeps_ops = self.pick or not spec.direct_commit
-        unchanged = kernel_state.same_map(folded, current)
-        if unchanged and not keeps_ops:
-            return
-        if hit is None:
-            hit = pending[(who, key)] = _Pending(raw, raw)
-        if keeps_ops:
-            hit.ops.append((op, operand))
-        if unchanged:
-            return
-        hit.value = _frozen(folded)
-        hit.written = True
-        self.revisions[key] = self.revisions.get(key, 0) + 1
-        self._snap.mark_key((who, key))
 
     def interrupt(self, who: str) -> None:
         self.interrupts[who] = None
@@ -302,28 +339,31 @@ def snapshot() -> core.GameState:
     return _reading().snapshot()
 
 
+def is_live_path() -> bool:
+    """当前是否处于无草稿/离线覆盖层、无旧式暂存且非传统触发器读追踪的实时 World 路径"""
+    return _is_live_read(_step)
+
+
+def get_world(
+    view: core.ReadOnlyWorldView | core.World,
+    who: str | None,
+    key: str,
+) -> core.JSON:
+    """从实时 World 或只读视图读取一项数据（不在花名册读 roster.offstage，缺失返回默认值）"""
+    value = _wl.world_stored_value(view, OFFSTAGE, who, key)
+    return _defaults[key] if value is None else value
+
+
 def get(
     who: str | None, key: str, game: core.GameState | None = None
 ) -> core.JSON:
-    """读一项数据（game 缺省读当前缓冲区，不在花名册读 roster.offstage，缺失返回默认值）"""
+    """读一项数据（game 缺省读当前缓冲区或实时 World，不在花名册读 roster.offstage，缺失返回默认值）"""
     if game is None:
-        buf = _stack[-1] if _stack else _step
-        pending = buf.pending
-        if pending:
-            hit = pending.get((who, key))
-            if hit is not None:
-                val = hit.value
-                return _defaults[key] if val is None else val
-        base = buf.base
-        game = core.read_state() if base is None else base
-    if who is None:
-        value = game.data.get(key)
-    else:
-        char = game.characters.get(who)
-        if char is not None:
-            value = char.data.get(key)
-        else:
-            value = _we.stored_offstage(game, OFFSTAGE, who, key)
+        if _is_live_read(_step):
+            return get_world(core.read_only_world(), who, key)
+        value = _reading().read(who, key)
+        return _defaults[key] if value is None else value
+    value = _we.stored_value(game, OFFSTAGE, who, key)
     return _defaults[key] if value is None else value
 
 
@@ -375,17 +415,18 @@ def pending_interrupts() -> tuple[str, ...]:
 def pending_values(key: str) -> Mapping[str | None, core.JSON]:
     """只读返回当前读取缓冲区内指定键的待提交写入快照（角色键或 None -> 新值）"""
     buffer = _reading()
-    return _we.pending_values_view(buffer.revisions, buffer.pending, key)
+    return buffer.live.pending_values(buffer.revisions, buffer.pending, key)
 
 
 def pending_roster() -> Mapping[str, bool]:
     """只读返回当前读取缓冲区内暂存的角色进出名册快照（True 加入，False 离开）"""
-    return _we.pending_roster_view(_reading().roster_ops)
+    buffer = _reading()
+    return buffer.live.pending_roster(buffer.roster_ops)
 
 
 def forget(cid: int) -> None:
     """记下从身份表移除的角色 id，换成效果时丢掉其停放在 roster.offstage 的数据"""
-    _active().forgotten.append(str(cid))
+    _active().stage_forget(str(cid))
 
 
 @contextmanager
@@ -461,6 +502,19 @@ def flush(effects: core.Effects) -> tuple[core.Effects]:
     """每步唯一一次套用效果之前，把缓冲区里的写入、角色进出与打断换成效果并搬动离场数据"""
     buffer = _step
     _clear()
+    if buffer.live.dirty and not (
+        buffer.pending or buffer.roster_ops or buffer.forgotten
+    ):
+        return (
+            buffer.live.flush(
+                OFFSTAGE,
+                effects,
+                buffer.interrupts,
+                buffer.acting,
+                _read_identity,
+                _eligibility_guard,
+            ),
+        )
     return (buffer.effects(effects),)
 
 

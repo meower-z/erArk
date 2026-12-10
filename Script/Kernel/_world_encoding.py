@@ -7,6 +7,7 @@ BufferLayout、作用域日志标签与冷区值到 GameState JSON 的无损还�
 
 from __future__ import annotations
 
+import math
 from array import array
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -284,3 +285,27 @@ def _decode_cell(
     if kind is ColumnKind.ENUM:
         return interner.decode(num)
     return spill.get(flat_index, None)
+
+
+def encode_rat_cell(
+    num: int, den: int
+) -> tuple[int, int, ColdValue | MissingType]:
+    """将精确有理数 num/den 约分并编码为 (cell_i64, den_i64, spill_or_MISSING)"""
+    if type(num) is not int or type(den) is not int:
+        raise TypeError("num and den must be exact int")
+    if den == 0:
+        raise ZeroDivisionError("denominator cannot be zero")
+    if den < 0:
+        num = -num
+        den = -den
+    g = math.gcd(num, den)
+    if g > 1:
+        num //= g
+        den //= g
+    if den == 1:
+        if I64_MIN <= num <= I64_MAX:
+            return num, 1, MISSING
+        return 0, 0, num
+    if I64_MIN <= num <= I64_MAX and den <= I64_MAX:
+        return num, den, MISSING
+    return 0, 0, Fraction(num, den)

@@ -132,6 +132,28 @@ class WorldCommitTable:
         """当前已载入模块中是否存在至少一个 World 提交监听器"""
         return bool(self._loaded)
 
+    def matches_slots(
+        self,
+        changed_slots: set[Slot],
+        roster_touched: set[str],
+        scan_fallback: bool = False,
+    ) -> bool:
+        """按改动槽位集合在 O(changed_slots) 内预筛是否可能命中已载入 World 监听器"""
+        if not self._loaded:
+            return False
+        if scan_fallback or (roster_touched and self._by_roster):
+            return True
+        by_table = self._by_table
+        for slot in changed_slots:
+            tag = slot[0]
+            if tag == "c":
+                if slot[2] in by_table:
+                    return True
+            elif tag in ("g", "gs"):
+                if slot[1] in by_table:
+                    return True
+        return False
+
     def add(
         self,
         fn: WorldCommitListener,
@@ -183,6 +205,23 @@ class WorldCommitTable:
         self._by_table = {k: tuple(v) for k, v in by_table.items()}
         self._by_roster = tuple(by_roster)
 
+    def match_tables(
+        self, tables: Iterable[str], roster_changed: bool
+    ) -> tuple[WorldCommitListener, ...]:
+        """按表名集合与名册变更标记查找命中的已载入监听器（按载入与登记序去重）"""
+        if not self._loaded:
+            return ()
+        matched: set[int] = set()
+        for tbl in tables:
+            hits = self._by_table.get(tbl)
+            if hits:
+                matched.update(hits)
+        if roster_changed and self._by_roster:
+            matched.update(self._by_roster)
+        if not matched:
+            return ()
+        return tuple(self._loaded[idx] for idx in sorted(matched))
+
     def match(
         self,
         world: World,
@@ -196,16 +235,7 @@ class WorldCommitTable:
         tables, roster_changed = tables_from_feed(
             world, feed, roster_touched, extra_tables
         )
-        matched: set[int] = set()
-        for tbl in tables:
-            hits = self._by_table.get(tbl)
-            if hits:
-                matched.update(hits)
-        if roster_changed and self._by_roster:
-            matched.update(self._by_roster)
-        if not matched:
-            return ()
-        return tuple(self._loaded[idx] for idx in sorted(matched))
+        return self.match_tables(tables, roster_changed)
 
     def dispatch(
         self,

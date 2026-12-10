@@ -7,21 +7,18 @@
 
 from __future__ import annotations
 
-import math
 from array import array
 from collections.abc import Iterable, Mapping
-from fractions import Fraction
 from types import MappingProxyType
 
 from Script.Kernel import _world_structs
 from Script.Kernel._world_encoding import (
-    I64_MAX,
-    I64_MIN,
     EnumInterner,
     _decode_cell,
     _encode_cell,
     _ScopeTags,
     _StructMeta,
+    encode_rat_cell,
 )
 from Script.Kernel.journal import MISSING, Journal, MissingType
 from Script.Kernel.schema import (
@@ -31,7 +28,7 @@ from Script.Kernel.schema import (
     ScopeLayout,
     TableSpec,
 )
-from Script.Kernel.state import _frozen_key
+from Script.Kernel.state import JSON, _frozen_key
 from Script.Kernel.world_views import ColdValue, freeze_cold
 
 
@@ -67,6 +64,7 @@ class _ScopeStore:
         "extras",
         "dirty_rows",
         "dirty_unindexed_by_row",
+        "json_cache",
         "_interner",
         "_journal",
     )
@@ -154,10 +152,18 @@ class _ScopeStore:
         self.extras: list[dict[str, ColdValue] | None] = [None] * capacity
         self.dirty_rows: set[int] = set()
         self.dirty_unindexed_by_row: dict[int, set[str]] = {}
+        self.json_cache: dict[int, dict[str, JSON]] = {}
+
+    def invalidate_json(self, row: int, key: str | None = None) -> None:
+        if key is None:
+            self.json_cache.pop(row, None)
+        elif (row_map := self.json_cache.get(row)) is not None:
+            row_map.pop(key, None)
 
     def mark_unindexed_dirty(self, row: int, table: str) -> None:
         """记录指定行触达的非索引表名（扩展表或结构体扩展/原始值/删除）"""
         self.dirty_rows.add(row)
+        self.invalidate_json(row, table)
         bucket = self.dirty_unindexed_by_row.get(row)
         if bucket is None:
             self.dirty_unindexed_by_row[row] = {table}
@@ -204,6 +210,7 @@ class _ScopeStore:
                 )
             self.struct_present[flat_st] = flag
             self.dirty_rows.add(row)
+            self.invalidate_json(row, self.structs[sid].key)
 
     def write_cell_raw(
         self,
@@ -255,6 +262,7 @@ class _ScopeStore:
             self.spill[flat] = spill_val
         journal.record_change(tags.scope_code, row, slot_id)
         self.dirty_rows.add(row)
+        self.invalidate_json(row, self.cols[slot_id].table)
 
     def has_col(self, row: int, slot_id: int) -> bool:
         if slot_id < 0 or slot_id >= self.stride:
@@ -289,26 +297,8 @@ class _ScopeStore:
             raise IndexError(f"column slot {slot_id} out of range")
         if self.cols[slot_id].spec.kind is not ColumnKind.NUM:
             raise TypeError("set_col_rat requires a NUM column")
-        if type(num) is not int or type(den) is not int:
-            raise TypeError("num and den must be exact int")
-        if den == 0:
-            raise ZeroDivisionError("denominator cannot be zero")
-        if den < 0:
-            num = -num
-            den = -den
-        g = math.gcd(num, den)
-        if g > 1:
-            num //= g
-            den //= g
-        if den == 1:
-            if I64_MIN <= num <= I64_MAX:
-                self.write_cell_raw(row, slot_id, num, 1, MISSING)
-            else:
-                self.write_cell_raw(row, slot_id, 0, 0, num)
-        elif I64_MIN <= num <= I64_MAX and den <= I64_MAX:
-            self.write_cell_raw(row, slot_id, num, den, MISSING)
-        else:
-            self.write_cell_raw(row, slot_id, 0, 0, Fraction(num, den))
+        c_num, c_den, spill = encode_rat_cell(num, den)
+        self.write_cell_raw(row, slot_id, c_num, c_den, spill)
 
     def delete_col(self, row: int, slot_id: int) -> None:
         if slot_id < 0 or slot_id >= self.stride:
@@ -342,6 +332,7 @@ class _ScopeStore:
         self.spill.pop(flat, None)
         journal.record_change(tags.scope_code, row, slot_id)
         self.dirty_rows.add(row)
+        self.invalidate_json(row, self.cols[slot_id].table)
 
     def get_family(self, row: int, key: str) -> ColdValue:
         fid = self.layout.family_index[key]
@@ -357,6 +348,7 @@ class _ScopeStore:
             self._journal.record_object(self.tags.obj_family, flat, 0, old)
         self.families[flat] = frozen_val
         self.dirty_rows.add(row)
+        self.invalidate_json(row, key)
         self._journal.record_change(
             self.tags.scope_code, row, self.stride + fid
         )
@@ -375,6 +367,7 @@ class _ScopeStore:
             self._journal.record_object(self.tags.obj_bag, flat, 0, old)
         self.bags[flat] = frozen_val
         self.dirty_rows.add(row)
+        self.invalidate_json(row, key)
         self._journal.record_change(
             self.tags.scope_code, row, self.stride + self.fam_count + bid
         )
@@ -444,6 +437,7 @@ class _ScopeStore:
                     journal.record_object(tags.obj_family, flat, 0, old)
                 self.families[flat] = MISSING
                 self.dirty_rows.add(row)
+                self.invalidate_json(row, fixed_key)
                 journal.record_change(tags.scope_code, row, self.stride + fid)
             return
         bid = self.layout.bag_index.get(fixed_key)
@@ -455,6 +449,7 @@ class _ScopeStore:
                     journal.record_object(tags.obj_bag, flat, 0, old)
                 self.bags[flat] = MISSING
                 self.dirty_rows.add(row)
+                self.invalidate_json(row, fixed_key)
                 journal.record_change(
                     tags.scope_code, row, self.stride + self.fam_count + bid
                 )

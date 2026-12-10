@@ -10,7 +10,7 @@ from __future__ import annotations
 from array import array
 from collections import deque
 
-from Script.Kernel import _world_undo
+from Script.Kernel import _world_codec, _world_undo
 from Script.Kernel._world_encoding import (
     _CHAR_TAGS,
     _GLOBAL_TAGS,
@@ -35,13 +35,20 @@ from Script.Kernel.journal import (
     SCOPE_ROSTER,
     Journal,
 )
+from Script.Kernel.read_track import Slot
 from Script.Kernel.schema import (
     ColumnKind,
     Schema,
     SchemaLayout,
     default_schema,
 )
-from Script.Kernel.state import Action, ActionStatus, frozen_action
+from Script.Kernel.state import (
+    EMPTY_DATA,
+    Action,
+    ActionStatus,
+    StateData,
+    frozen_action,
+)
 from Script.Kernel.world_views import ReadOnlyViolationError, StaleViewError
 
 
@@ -76,6 +83,9 @@ class _WorldBase:
         "_dirty_roster_keys",
         "_pending_roster_keys",
         "_dirty_history",
+        "_index",
+        "_index_written",
+        "_dirty_index_slots",
     )
 
     def __init__(
@@ -145,6 +155,9 @@ class _WorldBase:
         self._dirty_roster_keys: set[str] = set()
         self._pending_roster_keys: set[str] = set()
         self._dirty_history: deque[_world_undo._DirtyBatch] = deque()
+        self._index: StateData = EMPTY_DATA
+        self._index_written: bool = False
+        self._dirty_index_slots: set[Slot] = set()
 
     @property
     def schema(self) -> Schema:
@@ -272,25 +285,7 @@ class _WorldBase:
             raise RuntimeError(
                 "cannot export buffer_views while a journal mark is active"
             )
-        cs = self._char_store
-        gs = self._global_store
-        meta = BufferLayout(
-            char_stride=cs.stride,
-            global_stride=gs.stride,
-            row_count=len(self._key_to_row),
-            row_limit=self._next_row,
-            capacity=self._capacity,
-            itemsize=cs.cells.itemsize,
-            char_col_offsets=self._layout.character.column_index,
-            global_col_offsets=self._layout.global_.column_index,
-        )
-        return (
-            memoryview(cs.cells).toreadonly(),
-            memoryview(cs.dens).toreadonly(),
-            memoryview(gs.cells).toreadonly(),
-            memoryview(gs.dens).toreadonly(),
-            meta,
-        )
+        return _world_codec.export_buffer_views(self)
 
     def _clear_dirty(self) -> None:
         _world_undo.clear_dirty(self)

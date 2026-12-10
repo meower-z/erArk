@@ -246,7 +246,9 @@ def apply_scope_object_undo(
             store.spill.pop(index, None)
         else:
             store.spill[index] = freeze_cold(old_value)
-        store.dirty_rows.add(index // store.stride)
+        row, slot_id = divmod(index, store.stride)
+        store.dirty_rows.add(row)
+        store.invalidate_json(row, store.cols[slot_id].table)
         return True
     if op_tag == tags.obj_family:
         store.families[index] = (
@@ -254,7 +256,9 @@ def apply_scope_object_undo(
             if isinstance(old_value, MissingType)
             else freeze_cold(old_value)
         )
-        store.dirty_rows.add(index // store.fam_count)
+        row, fid = divmod(index, store.fam_count)
+        store.dirty_rows.add(row)
+        store.invalidate_json(row, store.fams[fid].table)
         return True
     if op_tag == tags.obj_bag:
         store.bags[index] = (
@@ -262,7 +266,9 @@ def apply_scope_object_undo(
             if isinstance(old_value, MissingType)
             else freeze_cold(old_value)
         )
-        store.dirty_rows.add(index // store.bag_count)
+        row, bid = divmod(index, store.bag_count)
+        store.dirty_rows.add(row)
+        store.invalidate_json(row, store.bags_meta[bid].table)
         return True
     if op_tag == tags.obj_extra:
         assert isinstance(aux, str)

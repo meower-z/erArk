@@ -87,7 +87,13 @@ class PluginWorkingBufferTest(KernelTestCase):
         files = sorted(PLUGIN_DIR.rglob("*.py"))
         self.assertEqual(
             [p.name for p in files],
-            ["__init__.py", "_effects.py", "_snapshot.py", "_values.py"],
+            [
+                "__init__.py",
+                "_effects.py",
+                "_snapshot.py",
+                "_values.py",
+                "_world_live.py",
+            ],
         )
         violations = [
             f"{path.relative_to(ROOT).as_posix()}:{lineno}: {name}"

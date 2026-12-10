@@ -34,6 +34,8 @@ from Script.Modules.domains import (
     identity,
     modes,
     needs,
+    player_ability,
+    player_pending,
     playthrough,
     scene_state,
 )
@@ -647,7 +649,28 @@ def _new_day_due(game: core.GameState) -> int | None:
     return None
 
 
-@core.event("gameplay_resolution.time_hooks.NewDay", _new_day_due)
+def _new_day_world(view: core.ReadOnlyWorldView) -> int | None:
+    """NewDay 的 World 原生触发：时钟进了 settled_day 之后的一天"""
+    today = game_time.day(view.clock)
+    raw = view.get_table(None, SETTLED_DAY)
+    settled = (
+        raw if isinstance(raw, int) and not isinstance(raw, bool) else today
+    )
+    return today if today > settled else None
+
+
+def clock_settled_world(view: core.ReadOnlyWorldView) -> bool:
+    """这一分钟的跨日结算（NewDay）在只读 World 视图中是否已跑完"""
+    return _new_day_world(view) is None
+
+
+@core.event(
+    "gameplay_resolution.time_hooks.NewDay",
+    _new_day_due,
+    world_trigger=_new_day_world,
+    read_tables=(SETTLED_DAY,),
+    read_clock=True,
+)
 def new_day(today: int) -> core.Effects:
     """
     新一天的结算（past_day_settle.update_new_day），settled_day 记成今天
@@ -727,7 +750,102 @@ def arts_settled(game: core.GameState) -> bool:
     return _arts_break_due(game) is None
 
 
-@core.event("gameplay_resolution.time_hooks.ArtsBreak", _arts_break_due)
+def _world_struct_field(
+    view: core.ReadOnlyWorldView,
+    who: str,
+    table: str,
+    field: str,
+    default: object,
+) -> object:
+    if view.has_character(who):
+        return view.get_struct_field(who, table, field)
+    stored = working.get_world(view, who, table)
+    if isinstance(stored, Mapping):
+        return stored.get(field, default)
+    return default
+
+
+def _world_char_get(
+    view: core.ReadOnlyWorldView, who: str, key: str, default: object
+) -> object:
+    if view.has_character(who):
+        return view.get_table(who, key) if view.has_table(who, key) else default
+    return working.get_world(view, who, key)
+
+
+def arts_break_due_world(view: core.ReadOnlyWorldView) -> bool:
+    """在只读 World 视图上判定玩家是否理智耗尽、源石技艺开启且未排解除"""
+    from Script.Settle import realtime_settle
+
+    fn = realtime_settle.arts_break_due
+    if not _is_orig_fn(fn, "Script.Settle.realtime_settle", "arts_break_due"):
+        return bool(fn(view.snapshot()))
+    sanity = cast(
+        int | Fraction, _world_struct_field(view, "0", needs.KEY, "sanity", 0)
+    )
+    if sanity > 0:
+        return False
+    beh_id = _world_struct_field(
+        view, "0", activity.BEHAVIOR, "behavior_id", "share_blankly"
+    )
+    if beh_id in realtime_settle.ARTS_BREAK_EXEMPT:
+        return False
+    if _world_struct_field(view, "0", player_ability.KEY, "visual", False):
+        return True
+    raw_target = _world_char_get(view, "0", activity.TARGET, 0)
+    target = (
+        raw_target
+        if isinstance(raw_target, int) and not isinstance(raw_target, bool)
+        else 0
+    )
+    if _world_struct_field(
+        view, str(target), flags.KEY, "unconscious_h", 0
+    ) in (4, 5, 6, 7):
+        if (
+            _world_char_get(
+                view, "0", player_pending.ARTS_HYPNOSIS_CANCEL, None
+            )
+            is None
+        ):
+            return True
+    if view.get_table(None, modes.TIME_STOP):
+        if (
+            _world_char_get(view, "0", player_pending.ARTS_TIME_STOP_OFF, None)
+            is None
+        ):
+            return True
+    return False
+
+
+def _arts_break_world(view: core.ReadOnlyWorldView) -> bool | None:
+    """ArtsBreak 的 World 原生触发：玩家理智耗尽且跨日结算已跑完"""
+    if arts_break_due_world(view) and clock_settled_world(view):
+        return True
+    return None
+
+
+def arts_settled_world(view: core.ReadOnlyWorldView) -> bool:
+    """源石技艺中断在只读 World 视图中是否已结算"""
+    return _arts_break_world(view) is None
+
+
+@core.event(
+    "gameplay_resolution.time_hooks.ArtsBreak",
+    _arts_break_due,
+    world_trigger=_arts_break_world,
+    read_tables=(
+        needs.KEY,
+        activity.BEHAVIOR,
+        player_ability.KEY,
+        activity.TARGET,
+        flags.KEY,
+        modes.TIME_STOP,
+        player_pending.ARTS_HYPNOSIS_CANCEL,
+        player_pending.ARTS_TIME_STOP_OFF,
+        SETTLED_DAY,
+    ),
+    read_clock=True,
+)
 def arts_break(_due: bool) -> core.Effects:
     """
     源石技艺中断：关透视，给玩家排上解除催眠与解除时停，在玩家接下来的选择里开始
@@ -761,7 +879,28 @@ def _orphan_class_due(game: core.GameState) -> bool | None:
     return None
 
 
-@core.event("gameplay_resolution.time_hooks.OrphanClass", _orphan_class_due)
+def _orphan_class_world(view: core.ReadOnlyWorldView) -> bool | None:
+    """OrphanClass 的 World 原生触发：课堂模式开启、玩家已不在 H 且跨日已结算"""
+    if not view.get_table(None, modes.SEX_CLASS):
+        return None
+    ident = view.get_family(None, identity.KEY)
+    if (
+        isinstance(ident, Mapping)
+        and "0" in ident
+        and not _world_struct_field(view, "0", flags.KEY, "is_h", False)
+        and clock_settled_world(view)
+    ):
+        return True
+    return None
+
+
+@core.event(
+    "gameplay_resolution.time_hooks.OrphanClass",
+    _orphan_class_due,
+    world_trigger=_orphan_class_world,
+    read_tables=(modes.SEX_CLASS, identity.KEY, flags.KEY, SETTLED_DAY),
+    read_clock=True,
+)
 def orphan_class(_due: bool) -> core.Effects:
     """
     幽灵课堂下课（sex_class_handle.settle_orphan_class）
