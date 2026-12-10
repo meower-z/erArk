@@ -28,7 +28,7 @@ TIMES = ("add_time", "time")
 working.register(WORK, 200)
 working.register(QUEUE, ())
 working.register(HISTORY, {})
-schema.declare_scalar(WORK, "global", schema.Int(200))
+schema.declare_scalar(WORK, "global", schema.Num(200))
 schema.declare_bag(QUEUE, "global", default=())
 schema.declare_family(
     HISTORY, "global", schema.Bag(core.EMPTY_DATA), sparse=True

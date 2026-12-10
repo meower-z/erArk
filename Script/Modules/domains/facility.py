@@ -42,7 +42,7 @@ working.register(OPEN, None)
 working.register(EFFECTIVENESS, START_EFFECTIVENESS)
 schema.declare_bag(LEVEL, "global", default=None)
 schema.declare_bag(OPEN, "global", default=None)
-schema.declare_scalar(EFFECTIVENESS, "global", schema.Int(START_EFFECTIVENESS))
+schema.declare_scalar(EFFECTIVENESS, "global", schema.Num(START_EFFECTIVENESS))
 
 
 def _map(key: str, game: core.GameState | None) -> Mapping[str, core.JSON]:

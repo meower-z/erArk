@@ -228,6 +228,8 @@ class SchemaLayout:
 
     def for_scope(self, scope: Scope) -> ScopeLayout:
         """按作用域名称返回对应 ScopeLayout"""
+        if scope not in _SCOPES:
+            raise ValueError(f"invalid scope {scope!r}")
         return self.character if scope == "character" else self.global_
 
 

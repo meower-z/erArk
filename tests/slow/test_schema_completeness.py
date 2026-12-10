@@ -68,6 +68,10 @@ class SchemaCompletenessTest(SlowTestCase):
                 f"{key}: fold flag mismatch",
             )
 
+        self.assertIsNone(reg.table(actions.TICKED).default)
+        self.assertIsNone(reg.table(actions.SETTLED_DAY).default)
+        self.assertIs(reg.table(actions.OPEN).default, False)
+
         game = core.state()
         for who, char in game.characters.items():
             for key in char.data:

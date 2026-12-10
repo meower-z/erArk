@@ -9,6 +9,7 @@
 import ast
 from fractions import Fraction
 from pathlib import Path
+from typing import cast
 
 from Script.Design import game_time
 from Script.Kernel import core, read_views, schema, state as kernel_state
@@ -30,7 +31,7 @@ class SchemaUnitTest(FastTestCase):
             schema.ColumnKind.ENUM: schema.Enum("idle", table=("idle", "run")),
             schema.ColumnKind.NUM: schema.Num(Fraction(3, 4)),
             schema.ColumnKind.VEC: schema.Vec(schema.ColumnKind.INT, 2, (1, 2)),
-            schema.ColumnKind.BAG: schema.Bag({"a": [1, 2]}),
+            schema.ColumnKind.BAG: schema.Bag({"a": (1, 2)}),
         }
         self.assertEqual(set(specs), set(schema.ColumnKind))
         self.assertEqual(len(schema.ColumnKind), 7)
@@ -43,6 +44,10 @@ class SchemaUnitTest(FastTestCase):
         self.assertEqual(specs[schema.ColumnKind.VEC].max_len, 2)
         self.assertTrue(
             kernel_state.is_persistent_map(specs[schema.ColumnKind.BAG].default)
+        )
+        self.assertEqual(
+            specs[schema.ColumnKind.BAG].default,
+            kernel_state.frozen_data({"a": (1, 2)}),
         )
         with self.assertRaises(TypeError):
             schema.Int(True)
@@ -148,6 +153,8 @@ class SchemaUnitTest(FastTestCase):
         self.assertEqual(
             layout_a.for_scope("global").column_index[("g.clock", None)], 0
         )
+        with self.assertRaises(ValueError):
+            layout_a.for_scope(cast(schema.Scope, "invalid"))
 
     def test_clock_and_watermark_helpers(self) -> None:
         """验证 core.clock 读追踪与 actions.ticked/settled_day、identity.records"""

@@ -168,7 +168,7 @@ schema.declare_struct(
         "cloth_see": schema.Bag(core.EMPTY_DATA),
         "stolen_panties_in_unconscious": schema.Bool(False),
         "stolen_socks_in_unconscious": schema.Bool(False),
-        "equipment_condition": schema.Int(0),
+        "equipment_condition": schema.Num(0),
     },
     default=_DEFAULT_CLOTH,
     sparse=False,
