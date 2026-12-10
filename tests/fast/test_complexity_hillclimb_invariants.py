@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from unittest import mock
 
 from Script.Config import game_config
 from Script.Core import constant
@@ -38,9 +37,9 @@ from plugins.expr import (
     BoolExpr,
     ChangeRule,
     FormulaExpr,
-    _native_callbacks,
     compile_time_elapse_hook,
 )
+from plugins.expr._native_callbacks_py import eval_time_elapse_py
 from tests import kernel_data
 from tests.chara_activity import aim, place, stand
 from tests.fast.base import FastTestCase
@@ -211,38 +210,84 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
             ),
             mode="add",
         )
-        hook = compile_time_elapse_hook((r1, r2), name="test.cse_div_zero_safe")
-        st = core.with_data(
-            core.state(),
-            {
-                "guard_on": False,
-                "num": 10,
-                "den": 0,
-                "alt": True,
-            },
-        )
-        start = st.clock
-        end = start + 5
-        st_end = replace(st, clock=end)
-        with mock.patch.object(_native_callbacks, "_rust", None):
-            py_effects = hook.evaluate(st_end, start, end)
-        after_py = core.preview(st_end, py_effects)
-        self.assertEqual(after_py.characters["1"].data["score_a"], 6)
-        self.assertEqual(after_py.characters["1"].data["score_b"], 12)
-        self.assertEqual(after_py.characters["2"].data["score_a"], 6)
-        self.assertEqual(after_py.characters["2"].data["score_b"], 12)
+        with compile_time_elapse_hook(
+            (r1, r2), name="test.cse_div_zero_safe"
+        ) as hook:
+            st = core.with_data(
+                core.state(),
+                {
+                    "guard_on": False,
+                    "num": 10,
+                    "den": 0,
+                    "alt": True,
+                },
+            )
+            start = st.clock
+            end = start + 5
+            st_end = replace(st, clock=end)
+            compiled_effects = hook.evaluate(st_end, start, end)
+            interp_effects = eval_time_elapse_py(
+                st_end,
+                start,
+                end,
+                hook._char_rules,
+                hook._global_rules,
+                hook._has_dup_char_targets,
+                hook._has_dup_global_targets,
+                hook._py_global_ids,
+            )
+            self.assertEqual(compiled_effects, interp_effects)
+            after_py = core.preview(st_end, compiled_effects)
+            self.assertEqual(after_py.characters["1"].data["score_a"], 6)
+            self.assertEqual(after_py.characters["1"].data["score_b"], 12)
+            self.assertEqual(after_py.characters["2"].data["score_a"], 6)
+            self.assertEqual(after_py.characters["2"].data["score_b"], 12)
 
-        rust_effects = hook.evaluate(st_end, start, end)
-        after_rust = core.preview(st_end, rust_effects)
-        for cid_key in ("1", "2"):
-            self.assertEqual(
-                after_py.characters[cid_key].data["score_a"],
-                after_rust.characters[cid_key].data["score_a"],
-            )
-            self.assertEqual(
-                after_py.characters[cid_key].data["score_b"],
-                after_rust.characters[cid_key].data["score_b"],
-            )
+            if hook.native_id is not None:
+                reg = core.output_hook(
+                    core.time_elapse, native_id=hook.native_id
+                )(hook)
+                try:
+                    mod_name = hook.__module__
+                    prev_loaded = tuple(core.loaded_modules())
+                    if mod_name not in prev_loaded:
+                        core.load((*prev_loaded, mod_name))
+                    st_run = replace(
+                        st,
+                        characters=core.Map(
+                            {
+                                who: replace(
+                                    ch,
+                                    action=core.Action(
+                                        who, core.idle.name, None, start, 5
+                                    ),
+                                )
+                                for who, ch in st.characters.items()
+                            }
+                        ),
+                    )
+                    core.reset_state(st_run)
+                    eng = getattr(core, "_engine", None)
+                    if eng is not None and hasattr(eng, "reset_stats"):
+                        eng.reset_stats()
+                    while core.state().clock < end:
+                        core.step()
+                    if eng is not None and hasattr(eng, "stats"):
+                        self.assertGreater(
+                            eng.stats().get("native_output_hits", 0), 0
+                        )
+                    after_rust = core.state()
+                    for cid_key in ("1", "2"):
+                        self.assertEqual(
+                            after_py.characters[cid_key].data["score_a"],
+                            after_rust.characters[cid_key].data["score_a"],
+                        )
+                        self.assertEqual(
+                            after_py.characters[cid_key].data["score_b"],
+                            after_rust.characters[cid_key].data["score_b"],
+                        )
+                finally:
+                    core.remove_hook(reg)
 
     def test_target_tier_filter_tracks_all_tier_0_entries(self) -> None:
         """Tier 0 稀疏分桶筛选器包含全部配置条目且长度与 config_target_type_index[0] 一致。"""
