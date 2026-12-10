@@ -141,13 +141,13 @@ def room_conscious_awake_npcs(room: str) -> tuple[int, ...]:
                             break
                 return tuple(found)
             excluded = {int(k) for k in unc} | {int(k) for k in slp}
-            found = []
+            picked: list[int] = []
             for cid in scene_state.occupants_view(room):
                 if cid != 0 and cid not in excluded:
-                    found.append(cid)
-                    if len(found) == 3:
+                    picked.append(cid)
+                    if len(picked) == 3:
                         break
-            return tuple(found)
+            return tuple(picked)
         sleep_id = constant.Behavior.SLEEP
         return _collect_witnesses(
             room,
@@ -445,9 +445,5 @@ def global_lover_and_pet_witnesses() -> tuple[tuple[int, ...], tuple[int, ...]]:
 
 
 def global_work_today_0() -> bool:
-    """缓存玩家（角色 0）今日是否为工作日的全局查询结果。"""
-    return view_cache.cached_query(
-        _DEPS_GLOBAL_WORK_TODAY,
-        ("global_work_today_0",),
-        lambda: bool(game_time.judge_work_today(0)),
-    )
+    """返回玩家（角色 0）今日是否为工作日。"""
+    return bool(game_time.judge_work_today(0))

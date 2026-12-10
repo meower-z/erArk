@@ -4,6 +4,7 @@ from types import FunctionType
 from Script.Core import constant_promise, get_text
 from Script.Design import game_time
 from Script.Design.handle_premise.premise_registry import add_premise
+from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, first_record
 from Script.Modules.domains import identity
 
@@ -40,6 +41,13 @@ def handle_first_kiss_before_today(character_id: int) -> int:
     return 0
 
 
+def _part_sex_in_today(character_id: int, part_id: int) -> int:
+    m = first_record.part_sex_minutes(character_id, part_id)
+    if m is None:
+        return 0
+    return 1 if m // 1440 == core.state().clock // 1440 else 0
+
+
 @add_premise(constant_promise.Premise.FIRST_SEX_IN_TODAY)
 def handle_first_sex_in_today(character_id: int) -> int:
     """
@@ -49,18 +57,15 @@ def handle_first_sex_in_today(character_id: int) -> int:
     返回:
         int: 权重
     """
-    character_data = identity.of(character_id)
-    # 玩家的童贞记录仍为平铺字段，NPC的V破处记录在first_part_sex_dict[6]
     if character_id == 0:
-        first_time = first_record.get(character_data.cid, "first_sex_time")
-    else:
-        record = first_record.part_sex(character_data.cid, 6)
-        if record is None:
-            return 0
-        first_time = record["time"]
-    if game_time.count_day_for_datetime(first_time, game_time.now()) == 0:
-        return 1
-    return 0
+        first_time = first_record.get(0, "first_sex_time")
+        return (
+            1
+            if game_time.count_day_for_datetime(first_time, game_time.now())
+            == 0
+            else 0
+        )
+    return _part_sex_in_today(character_id, 6)
 
 
 @add_premise(constant_promise.Premise.FIRST_SEX_BEFORE_TODAY)
@@ -88,14 +93,7 @@ def handle_first_a_sex_in_today(character_id: int) -> int:
     返回:
         int: 权重
     """
-    character_data = identity.of(character_id)
-    # A破处记录在first_part_sex_dict[8]
-    record = first_record.part_sex(character_data.cid, 8)
-    if record is None:
-        return 0
-    if game_time.count_day_for_datetime(record["time"], game_time.now()) == 0:
-        return 1
-    return 0
+    return _part_sex_in_today(character_id, 8)
 
 
 @add_premise(constant_promise.Premise.FIRST_A_SEX_BEFORE_TODAY)
@@ -123,14 +121,7 @@ def handle_first_u_sex_in_today(character_id: int) -> int:
     返回:
         int: 权重
     """
-    character_data = identity.of(character_id)
-    # U破处记录在first_part_sex_dict[9]
-    record = first_record.part_sex(character_data.cid, 9)
-    if record is None:
-        return 0
-    if game_time.count_day_for_datetime(record["time"], game_time.now()) == 0:
-        return 1
-    return 0
+    return _part_sex_in_today(character_id, 9)
 
 
 @add_premise(constant_promise.Premise.FIRST_U_SEX_BEFORE_TODAY)
@@ -158,14 +149,7 @@ def handle_first_w_sex_in_today(character_id: int) -> int:
     返回:
         int: 权重
     """
-    character_data = identity.of(character_id)
-    # W破处记录在first_part_sex_dict[7]
-    record = first_record.part_sex(character_data.cid, 7)
-    if record is None:
-        return 0
-    if game_time.count_day_for_datetime(record["time"], game_time.now()) == 0:
-        return 1
-    return 0
+    return _part_sex_in_today(character_id, 7)
 
 
 @add_premise(constant_promise.Premise.FIRST_W_SEX_BEFORE_TODAY)
