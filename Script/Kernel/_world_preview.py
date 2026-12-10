@@ -31,6 +31,7 @@ from Script.Kernel.state import (
     same_map,
 )
 from Script.Kernel.world import World
+from Script.Kernel.world_views import freeze_cold
 
 
 def _slot_id_for_table(scope_layout: ScopeLayout, table: str) -> int:
@@ -159,7 +160,7 @@ class _PreviewWorld:
 
     def set_table(self, who: str | None, key: str, value: object) -> None:
         fixed = _frozen_key(key)
-        item = frozen(value)
+        item = freeze_cold(value)
         if who is None:
             self._global_writes[fixed] = item
         else:
@@ -171,7 +172,9 @@ class _PreviewWorld:
         raw = self.get_table(who, table)
         base = raw if isinstance(raw, Mapping) else EMPTY_DATA
         updated = map_set(
-            cast(Mapping[str, JSON], base), _frozen_key(field), frozen(value)
+            cast(Mapping[str, JSON], base),
+            _frozen_key(field),
+            freeze_cold(value),
         )
         self.set_table(who, table, updated)
 

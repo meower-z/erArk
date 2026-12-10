@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from Script.Kernel._world_codec import world_snapshot_from_slots
 from Script.Kernel._world_commit import (
     apply_commit_hooks_to_world,
     apply_slots_to_world,
@@ -162,10 +163,15 @@ def absorb_world_writes(
         context.triggers.apply_delta(before, after, index_slots, set(), False)
         rt._mark_synced(after, w)
         return (), frozenset(), frozenset()
-    after = w.incremental_snapshot(before, rt._synced_epoch)
     changed_slots, action_touched = collect_feed_slots(
         w, feed, char_unindexed, glob_unindexed, roster_keys
     )
+    if not evicted and w._epoch == rt._synced_epoch:
+        after = world_snapshot_from_slots(
+            w, before, changed_slots, roster_keys, action_touched
+        )
+    else:
+        after = w.incremental_snapshot(before, rt._synced_epoch)
     changed_slots.update(index_slots)
     extra_tables: set[str] = set(glob_unindexed)
     for tbls in char_unindexed.values():

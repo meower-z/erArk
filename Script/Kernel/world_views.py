@@ -4,23 +4,19 @@
 提供三条 Python 防呆护栏的核心原语：
 1. ReadOnlyViolationError：只读锁生效期间拦截一切写操作（含泄露的可变引用）；
 2. StaleViewError：epoch 步进后访问过期 ReadOnlyWorldView 立即报错；
-3. freeze_cold：递归冻结所有可变容器（dict/Mapping -> MappingProxyType，
+3. freeze_cold：委托内核持久化冻结（dict/Mapping -> 已校验持久化 Map，
    list/tuple -> tuple），拒绝非 JSON 类型（如 set/frozenset 与非 str 映射键），
    同时严格保留标量类型与 -0.0 符号位。
 """
 
-from collections.abc import Mapping
-from enum import Enum as PyEnum
-from fractions import Fraction
-from types import MappingProxyType
-from typing import Protocol
+from typing import Protocol, cast
 
+from Script.Kernel.journal import MissingType
 from Script.Kernel.read_track import CLOCK, ROSTER, Slot
 from Script.Kernel.schema import SchemaLayout
-from Script.Kernel.state import _ATOMS, JSON, Action, GameState, _frozen_key
+from Script.Kernel.state import JSON, Action, GameState, frozen
 
-type _ColdScalar = None | bool | int | float | Fraction | str
-type ColdValue = _ColdScalar | tuple[ColdValue, ...] | Mapping[str, ColdValue]
+type ColdValue = JSON
 
 
 class ReadOnlyViolationError(RuntimeError):
@@ -32,26 +28,8 @@ class StaleViewError(RuntimeError):
 
 
 def freeze_cold(value: object) -> ColdValue:
-    """递归冻结冷区容器为不可变包装，严格保持标量类型与 IEEE-754 符号位"""
-    if value is None:
-        return None
-    if isinstance(value, PyEnum):
-        if isinstance(value, str):
-            return str.__str__(value)
-        if isinstance(value, int):
-            return int.__int__(value)
-        raise TypeError(f"unsupported cold value type: {type(value).__name__}")
-    if type(value) in _ATOMS and isinstance(
-        value, bool | int | float | Fraction | str
-    ):
-        return value
-    if isinstance(value, Mapping):
-        return MappingProxyType(
-            {_frozen_key(k): freeze_cold(v) for k, v in value.items()}
-        )
-    if isinstance(value, tuple | list):
-        return tuple(freeze_cold(item) for item in value)
-    raise TypeError(f"unsupported cold value type: {type(value).__name__}")
+    """递归冻结冷区容器为已校验深不可变 JSON，严格保持标量类型与 IEEE-754 符号位"""
+    return frozen(cast(JSON, value))
 
 
 class _ReadableWorld(Protocol):
@@ -92,6 +70,12 @@ class _ReadableWorld(Protocol):
     def get_index(self, key: str) -> JSON: ...
 
     def get_table(self, who: str | None, key: str) -> ColdValue: ...
+
+    def get_stored_table(self, who: str | None, key: str) -> JSON: ...
+
+    def find_stored_table(
+        self, who: str | None, key: str
+    ) -> JSON | MissingType: ...
 
     def get_table_json(self, who: str | None, key: str) -> JSON: ...
 
@@ -233,6 +217,29 @@ class ReadOnlyWorldView:
         if self._reads is not None:
             self._reads.add(("g", key) if who is None else ("c", who, key))
         return world.get_table(who, key)
+
+    def get_stored_table(self, who: str | None, key: str) -> JSON:
+        """读取角色或全局显式存储的持久化表值（不回退 Schema 默认值，缺失返回 None）"""
+        world = self._check_fresh()
+        if self._reads is not None:
+            self._reads.add(("g", key) if who is None else ("c", who, key))
+        return world.get_stored_table(who, key)
+
+    def find_stored_table(
+        self, who: str | None, key: str
+    ) -> JSON | MissingType:
+        """读取角色或全局显式存储的表值；角色不在活跃名册时返回 MISSING，并精确记录读槽"""
+        world = self._check_fresh()
+        if who is None:
+            if self._reads is not None:
+                self._reads.add(("g", key))
+            return world.find_stored_table(None, key)
+        val = world.find_stored_table(who, key)
+        if self._reads is not None:
+            self._reads.add(("e", who))
+            if not isinstance(val, MissingType):
+                self._reads.add(("c", who, key))
+        return val
 
     def get_table_json(self, who: str | None, key: str) -> JSON:
         """读取角色或全局整张表的持久化 JSON 视图（未变更期间复用同一持久化对象）"""

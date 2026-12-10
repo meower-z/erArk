@@ -12,7 +12,6 @@ from collections.abc import Mapping
 from enum import IntEnum, StrEnum
 from fractions import Fraction
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any
 
 from Script.Kernel import (
@@ -175,12 +174,14 @@ class KernelWorldGuardrailsTest(FastTestCase):
             _Mode.ON: _Code.ONE,
         }
         frozen_val = world_views.freeze_cold(raw)
-        self.assertIsInstance(frozen_val, MappingProxyType)
+        self.assertIsInstance(frozen_val, Mapping)
+        self.assertTrue(kstate.is_persistent_map(frozen_val))
         assert isinstance(frozen_val, Mapping)
         self.assertIsInstance(frozen_val["list"], tuple)
         inner_seq = frozen_val["list"]
         assert isinstance(inner_seq, tuple)
-        self.assertIsInstance(inner_seq[1], MappingProxyType)
+        self.assertIsInstance(inner_seq[1], Mapping)
+        self.assertTrue(kstate.is_persistent_map(inner_seq[1]))
         self.assertEqual(type(frozen_val["flag"]), bool)
         self.assertEqual(type(frozen_val["one"]), int)
         self.assertEqual(type(frozen_val["frac"]), Fraction)
@@ -207,12 +208,15 @@ class KernelWorldGuardrailsTest(FastTestCase):
         bag = w.get_bag("0", "c.bag")
         fam = w.get_family("0", "c.fam")
         vec = w.get_col(r0, vec_slot)
-        self.assertIsInstance(bag, MappingProxyType)
-        self.assertIsInstance(fam, MappingProxyType)
+        self.assertIsInstance(bag, Mapping)
+        self.assertTrue(kstate.is_persistent_map(bag))
+        self.assertIsInstance(fam, Mapping)
+        self.assertTrue(kstate.is_persistent_map(fam))
         self.assertIsInstance(vec, tuple)
         assert isinstance(bag, Mapping)
         self.assertIsInstance(bag["items"], tuple)
-        self.assertIsInstance(bag["meta"], MappingProxyType)
+        self.assertIsInstance(bag["meta"], Mapping)
+        self.assertTrue(kstate.is_persistent_map(bag["meta"]))
         with self.assertRaises(TypeError):
             _try_setitem(bag, "x", 1)
         with self.assertRaises(TypeError):
@@ -428,7 +432,7 @@ class KernelWorldGuardrailsTest(FastTestCase):
         self.assertTrue(all(type(k) is str for k in s_extras))
         self.assertEqual(w.get_struct_field("0", "c.sparse", "extra_k"), 11)
         self.assertEqual(
-            w.get_table("0", "extra.tbl"), MappingProxyType({"v": 2})
+            w.get_table("0", "extra.tbl"), kstate.frozen_data({"v": 2})
         )
         rt = w.to_game_state().characters["0"].data
         self.assertEqual(rt["c.sparse"], kstate.frozen_data({"extra_k": 11}))

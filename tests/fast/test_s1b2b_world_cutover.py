@@ -293,3 +293,54 @@ class GameplayWorldCutoverTest(FastTestCase):
         self.assertEqual(scene_state.occupants(ROOM_A_PATH), (0, 1, 2))
         self.assertEqual(dict(wardrobe.of(1).cloth_see), {6: True, 9: False})
         self.assertEqual(core.world().to_game_state(), core.state())
+
+
+class WorldColdSharingAndStructCacheTest(KernelTestCase):
+    """验证冷区统一持久化共享、结构体增量更新/回滚与按槽增量快照一致性"""
+
+    def test_verified_map_shared_zero_copy_and_struct_incremental_rollback(
+        self,
+    ) -> None:
+        """已校验持久化 Map 写入冷槽 O(1) 零拷贝共享，结构体增量更新与回滚后视图一致"""
+        from Script.Kernel import schema as kschema, state as kstate
+
+        reg = kschema.Schema()
+        reg.declare_struct(
+            "c.st",
+            "character",
+            {"a": kschema.Int(0), "b": kschema.Int(0)},
+            default={},
+        )
+        reg.declare_bag("g.bag", "global", default={})
+        reg.declare_family("c.fam", "character", kschema.Int(0), default={})
+
+        w = core.World(reg)
+        w.add_character("0")
+        big_bag = kstate.frozen_data({f"k{i}": {"v": i} for i in range(64)})
+        w.set_bag(None, "g.bag", big_bag)
+        self.assertIs(w.get_bag(None, "g.bag"), big_bag)
+        self.assertIs(w.get_stored_table(None, "g.bag"), big_bag)
+
+        w.set_family_entry("0", "c.fam", "x", 1)
+        w.set_family_entry("0", "c.fam", "y", 2)
+        w.delete_family_entry("0", "c.fam", "x")
+        self.assertEqual(
+            w.get_family("0", "c.fam"), kstate.frozen_data({"y": 2})
+        )
+
+        st1 = kstate.frozen_data({"a": 1, "b": 2, "ext": 3})
+        w.set_table("0", "c.st", st1)
+        self.assertIs(w.get_stored_table("0", "c.st"), st1)
+        w.journal.clear()
+
+        with w.speculate():
+            st2 = kstate.map_set(st1, "a", 10)
+            w.set_table("0", "c.st", st2)
+            self.assertEqual(len(w.journal.drain_feed()), 1)
+            self.assertIs(w.get_stored_table("0", "c.st"), st2)
+            self.assertEqual(w.get_struct_field("0", "c.st", "a"), 10)
+            self.assertEqual(w.get_struct_field("0", "c.st", "b"), 2)
+
+        self.assertEqual(w.get_stored_table("0", "c.st"), st1)
+        self.assertEqual(w.get_struct_field("0", "c.st", "a"), 1)
+        self.assertEqual(w.to_game_state().characters["0"].data["c.st"], st1)

@@ -159,13 +159,13 @@ class _Buffer:
 
     def has_character(self, who: str) -> bool:
         if _is_live_read(self):
-            return core.read_only_world().has_character(who)
+            return core.world().has_character(who)
         staged = self.roster_ops.get(who)
         return (who in self.game().characters) if staged is None else staged
 
     def character_keys(self) -> Iterable[str]:
         if _is_live_read(self):
-            return core.read_only_world().character_keys()
+            return core.world().character_keys()
         return _wv.merged_character_keys(
             self.game().characters, self.roster_ops
         )
@@ -198,9 +198,7 @@ class _Buffer:
 
     def read(self, who: str | None, key: str) -> core.JSON:
         if _is_live_read(self):
-            return _wl.world_stored_value(
-                core.read_only_world(), OFFSTAGE, who, key
-            )
+            return _wl.world_stored_value(core.world(), OFFSTAGE, who, key)
         if self.pending and (hit := self.pending.get((who, key))) is not None:
             return hit.value
         base = self.base
@@ -360,7 +358,8 @@ def get(
     """读一项数据（game 缺省读当前缓冲区或实时 World，不在花名册读 roster.offstage，缺失返回默认值）"""
     if game is None:
         if _is_live_read(_step):
-            return get_world(core.read_only_world(), who, key)
+            value = _wl.world_stored_value(core.world(), OFFSTAGE, who, key)
+            return _defaults[key] if value is None else value
         value = _reading().read(who, key)
         return _defaults[key] if value is None else value
     value = _we.stored_value(game, OFFSTAGE, who, key)

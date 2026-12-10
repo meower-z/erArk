@@ -2,7 +2,7 @@
 内核列式世界编码原语、枚举驻留表与布局元数据
 ============================================
 提供零领域知识的列值编码/解码（int64 标量、SmallRat 有理数内联与溢出、枚举驻留）、
-BufferLayout、作用域日志标签与冷区值到 GameState JSON 的无损还原。
+BufferLayout 与作用域日志标签。
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum as PyEnum
 from fractions import Fraction
+from types import MappingProxyType
 from typing import Any
 
 from Script.Kernel.effects import Notice
@@ -40,14 +41,8 @@ from Script.Kernel.journal import (
     SCOPE_GLOBAL,
     MissingType,
 )
-from Script.Kernel.schema import ColumnKind
-from Script.Kernel.state import (
-    _ATOMS,
-    JSON,
-    Action,
-    _frozen_key,
-    frozen_data,
-)
+from Script.Kernel.schema import ColumnKind, ScopeLayout, TableSpec
+from Script.Kernel.state import Action
 from Script.Kernel.world_views import ColdValue, freeze_cold
 
 I64_MIN = -(1 << 63)
@@ -153,6 +148,75 @@ class _StructMeta:
     derived: bool
 
 
+TBL_SCALAR = 0
+TBL_STRUCT = 1
+TBL_FAMILY = 2
+TBL_BAG = 3
+
+
+def build_scope_indices(
+    specs: Iterable[TableSpec], scope_layout: ScopeLayout
+) -> tuple[
+    tuple[_StructMeta, ...],
+    Mapping[str, int],
+    tuple[int, ...],
+    Mapping[str, int],
+    dict[str, tuple[int, int]],
+    frozenset[str],
+]:
+    """构建单作用域结构体元数据、标量表索引、统一表分发映射与派生表集合"""
+    spec_list = sorted(specs, key=lambda item: item.key)
+    metas: list[_StructMeta] = []
+    s_idx: dict[str, int] = {}
+    c2s = [-1] * len(scope_layout.columns)
+    for spec in spec_list:
+        if spec.shape != "struct":
+            continue
+        sid = len(metas)
+        s_idx[spec.key] = sid
+        pairs: list[tuple[str, int]] = []
+        fmap: dict[str, int] = {}
+        for fname in sorted(spec.fields):
+            slot_id = scope_layout.column_index[(spec.key, fname)]
+            pairs.append((fname, slot_id))
+            fmap[fname] = slot_id
+            c2s[slot_id] = sid
+        metas.append(
+            _StructMeta(
+                sid,
+                spec.key,
+                tuple(pairs),
+                MappingProxyType(fmap),
+                freeze_cold(spec.default),
+                spec.derived,
+            )
+        )
+    scalar_tables = MappingProxyType(
+        {
+            slot.table: slot.id
+            for slot in scope_layout.columns
+            if slot.field is None
+        }
+    )
+    tslots: dict[str, tuple[int, int]] = {
+        k: (TBL_SCALAR, v) for k, v in scalar_tables.items()
+    }
+    tslots.update({k: (TBL_STRUCT, v) for k, v in s_idx.items()})
+    tslots.update(
+        {k: (TBL_FAMILY, v) for k, v in scope_layout.family_index.items()}
+    )
+    tslots.update({k: (TBL_BAG, v) for k, v in scope_layout.bag_index.items()})
+    derived = frozenset(spec.key for spec in spec_list if spec.derived)
+    return (
+        tuple(metas),
+        MappingProxyType(s_idx),
+        tuple(c2s),
+        scalar_tables,
+        tslots,
+        derived,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _ScopeTags:
     """单个作用域绑定到 Journal 的标量/对象撤销标签与变更流作用域码"""
@@ -210,23 +274,6 @@ class _RemovedCharRecord:
     families: tuple[ColdValue | MissingType, ...]
     bags: tuple[ColdValue | MissingType, ...]
     extras: tuple[tuple[str, ColdValue], ...] | None
-
-
-def _cold_to_json(val: object) -> JSON:
-    """将深冻结冷区值还原为持久化 GameState 使用的严格 JSON 值"""
-    if val is None:
-        return None
-    if type(val) in _ATOMS and isinstance(
-        val, bool | int | float | Fraction | str
-    ):
-        return val
-    if isinstance(val, tuple):
-        return tuple(_cold_to_json(item) for item in val)
-    if isinstance(val, Mapping):
-        return frozen_data(
-            {_frozen_key(k): _cold_to_json(v) for k, v in val.items()}
-        )
-    raise TypeError(f"cannot convert {type(val).__name__} to GameState JSON")
 
 
 def _encode_cell(

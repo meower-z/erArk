@@ -20,7 +20,7 @@ from Script.Kernel._world_encoding import (
     BufferLayout,
     EnumInterner,
 )
-from Script.Kernel.journal import OBJ_INDEX, MissingType
+from Script.Kernel.journal import MISSING, OBJ_INDEX, MissingType
 from Script.Kernel.read_track import Slot
 from Script.Kernel.schema import Schema
 from Script.Kernel.state import (
@@ -33,6 +33,7 @@ from Script.Kernel.state import (
     apply_map_updates,
     frozen,
     is_persistent_map,
+    map_delete,
     map_set,
     same_map,
 )
@@ -217,30 +218,23 @@ class World(_WorldBase):
     def set_family_entry(
         self, who: str | None, key: str, subkey: str, value: object
     ) -> None:
-        """更新角色或全局族表的单个子键并维持不可变 MappingProxyType 视图"""
+        """以 O(log |Family|) 更新角色或全局族表的单个子键并维持不可变持久化映射视图"""
         self._require_writable()
         store, row = self._scope_target(who)
         current = store.get_family(row, key)
-        updated: dict[str, ColdValue] = {}
-        if isinstance(current, Mapping):
-            for k, v in current.items():
-                updated[k] = v
-        updated[_frozen_key(subkey)] = freeze_cold(value)
-        store.set_family(row, key, updated)
+        base = current if isinstance(current, Mapping) else EMPTY_DATA
+        store.set_family(row, key, map_set(base, subkey, freeze_cold(value)))
 
     def delete_family_entry(
         self, who: str | None, key: str, subkey: str
     ) -> None:
-        """删除角色或全局族表的单个子键"""
+        """以 O(log |Family|) 删除角色或全局族表的单个子键"""
         self._require_writable()
         store, row = self._scope_target(who)
         current = store.get_family(row, key)
         if not isinstance(current, Mapping) or subkey not in current:
             return
-        updated: dict[str, ColdValue] = {
-            k: v for k, v in current.items() if k != subkey
-        }
-        store.set_family(row, key, updated)
+        store.set_family(row, key, map_delete(current, subkey))
 
     def get_bag(self, who: str | None, key: str) -> ColdValue:
         """读取角色或全局兜底表的深冻结值"""
@@ -256,24 +250,7 @@ class World(_WorldBase):
     def has_table(self, who: str | None, key: str) -> bool:
         """判断角色或全局任意表当前是否显式存在（不含仅由默认值兜底的缺失表）"""
         store, row = self._scope_target(who)
-        slot_id = store.scalar_tables.get(key)
-        if slot_id is not None:
-            return bool(store.col_present[row * store.stride + slot_id])
-        sid = store.struct_index.get(key)
-        if sid is not None:
-            return bool(store.struct_present[row * store.struct_count + sid])
-        fid = store.layout.family_index.get(key)
-        if fid is not None:
-            return not isinstance(
-                store.families[row * store.fam_count + fid], MissingType
-            )
-        bid = store.layout.bag_index.get(key)
-        if bid is not None:
-            return not isinstance(
-                store.bags[row * store.bag_count + bid], MissingType
-            )
-        extras = store.extras[row]
-        return extras is not None and key in extras
+        return store.has_table(row, key)
 
     def character_data(self, who: str) -> StateData:
         """物化单个活跃角色的持久化数据映射（不含派生表）"""
@@ -325,10 +302,26 @@ class World(_WorldBase):
         store, row = self._scope_target(who)
         return store.get_table(row, key)
 
+    def get_stored_table(self, who: str | None, key: str) -> JSON:
+        """读取角色或全局显式存储的表值（不回退 Schema 默认值，缺失返回 None）"""
+        store, row = self._scope_target(who)
+        return store.get_stored_table(row, key)
+
+    def find_stored_table(
+        self, who: str | None, key: str
+    ) -> JSON | MissingType:
+        """读取角色或全局显式存储的表值；角色不在活跃名册时返回 MISSING，表缺失返回 None"""
+        if who is None:
+            return self._global_store.get_stored_table(0, key)
+        row = self._key_to_row.get(who)
+        if row is None:
+            return MISSING
+        return self._char_store.get_stored_table(row, key)
+
     def get_table_json(self, who: str | None, key: str) -> JSON:
         """统一读取角色或全局任意表的持久化 JSON 视图（未变更期间复用同一对象）"""
         store, row = self._scope_target(who)
-        return _world_codec.get_table_json(store, row, key)
+        return store.get_table(row, key)
 
     def set_table(self, who: str | None, key: str, value: object) -> None:
         """统一写入角色或全局任意表（含标量、结构体、族表、兜底表及未声明扩展键）"""

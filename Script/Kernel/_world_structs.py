@@ -8,12 +8,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from Script.Kernel._world_encoding import _decode_cell, _encode_cell
 from Script.Kernel.journal import MISSING, MissingType
-from Script.Kernel.state import _frozen_key
+from Script.Kernel.state import JSON, _frozen_key, frozen_data, same_map
 from Script.Kernel.world_views import ColdValue, freeze_cold
 
 if TYPE_CHECKING:
@@ -94,14 +93,27 @@ def delete_struct_field(
         store._journal.record_change(store.tags.scope_code, row, -1)
 
 
+def _cache_struct_json(
+    store: _ScopeStore, row: int, key: str, val: JSON
+) -> None:
+    row_cache = store.json_cache.get(row)
+    if row_cache is None:
+        store.json_cache[row] = {key: val}
+    else:
+        row_cache[key] = val
+
+
 def get_struct_view(store: _ScopeStore, row: int, sid: int) -> ColdValue:
-    """构造结构体表在指定行的不可变冷区视图"""
+    """构造或复用结构体表在指定行的深不可变持久化映射视图"""
     flat_st = row * store.struct_count + sid
     meta = store.structs[sid]
     if not store.struct_present[flat_st]:
         return meta.default_frozen
     if flat_st in store.struct_raw:
         return store.struct_raw[flat_st]
+    row_cache = store.json_cache.get(row)
+    if row_cache is not None and meta.key in row_cache:
+        return row_cache[meta.key]
     base = row * store.stride
     out: dict[str, ColdValue] = {}
     for fname, slot_id in meta.field_slots:
@@ -119,40 +131,97 @@ def get_struct_view(store: _ScopeStore, row: int, sid: int) -> ColdValue:
     if extras is not None:
         for k, v in extras.items():
             out[k] = v
-    return MappingProxyType(out)
+    val = frozen_data(out)
+    _cache_struct_json(store, row, meta.key, val)
+    return val
 
 
 def set_struct_table(
     store: _ScopeStore, row: int, sid: int, value: object
 ) -> None:
-    """整表覆写结构体表，记录完整撤销日志并在存在性/原始值/扩展字段变化时派发变更事件"""
+    """整表覆写结构体表，按变更字段增量同步列缓冲并保留已校验持久化视图"""
     meta = store.structs[sid]
     flat_st = row * store.struct_count + sid
     tags = store.tags
     journal = store._journal
     if isinstance(value, Mapping):
-        normalized_fields: dict[str, object] = {}
+        frozen_val = frozen_data(value)
+        was_present = bool(store.struct_present[flat_st])
+        row_cache = store.json_cache.get(row)
+        prev_cached = (
+            row_cache.get(meta.key)
+            if was_present
+            and flat_st not in store.struct_raw
+            and row_cache is not None
+            else None
+        )
+        if isinstance(prev_cached, Mapping):
+            if same_map(prev_cached, frozen_val):
+                return
+            meta_changed = False
+            for sk, v in frozen_val.items():
+                if prev_cached.get(sk, MISSING) is v:
+                    continue
+                slot_id = meta.field_to_slot.get(sk)
+                if slot_id is not None:
+                    num, den, spill = _encode_cell(
+                        store.cols[slot_id].spec.kind, v, store._interner
+                    )
+                    store.write_cell_raw(
+                        row, slot_id, num, den, spill, mark_struct=False
+                    )
+                else:
+                    cur = store.struct_extras.get(flat_st)
+                    old_v = MISSING if cur is None else cur.get(sk, MISSING)
+                    if journal.mark_depth > 0:
+                        journal.record_object(
+                            tags.obj_struct_extra, flat_st, sk, old_v
+                        )
+                    if cur is None:
+                        cur = {}
+                        store.struct_extras[flat_st] = cur
+                    cur[sk] = v
+                    meta_changed = True
+            for sk in prev_cached:
+                if sk in frozen_val:
+                    continue
+                slot_id = meta.field_to_slot.get(sk)
+                if slot_id is not None:
+                    store.delete_col(row, slot_id)
+                else:
+                    cur = store.struct_extras.get(flat_st)
+                    if cur is not None and sk in cur:
+                        old_v = cur.pop(sk)
+                        if journal.mark_depth > 0:
+                            journal.record_object(
+                                tags.obj_struct_extra, flat_st, sk, old_v
+                            )
+                        if not cur:
+                            store.struct_extras.pop(flat_st, None)
+                        meta_changed = True
+            if meta_changed:
+                store.mark_unindexed_dirty(row, meta.key)
+                journal.record_change(tags.scope_code, row, -1)
+            _cache_struct_json(store, row, meta.key, frozen_val)
+            return
+
         incoming_extras: dict[str, ColdValue] = {}
-        for k, v in value.items():
-            sk = _frozen_key(k)
-            if sk in meta.field_to_slot:
-                normalized_fields[sk] = v
-            else:
-                incoming_extras[sk] = freeze_cold(v)
         encoded_cols: list[tuple[int, int, int, ColdValue | MissingType]] = []
         delete_cols: list[int] = []
+        for sk, v in frozen_val.items():
+            if sk not in meta.field_to_slot:
+                incoming_extras[sk] = v
         for fname, slot_id in meta.field_slots:
-            if fname in normalized_fields:
+            if fname in frozen_val:
                 num, den, spill = _encode_cell(
                     store.cols[slot_id].spec.kind,
-                    normalized_fields[fname],
+                    frozen_val[fname],
                     store._interner,
                 )
                 encoded_cols.append((slot_id, num, den, spill))
             else:
                 delete_cols.append(slot_id)
 
-        was_present = bool(store.struct_present[flat_st])
         store._set_struct_present(row, sid, 1)
         meta_changed = not was_present
         if flat_st in store.struct_raw:
@@ -191,6 +260,7 @@ def set_struct_table(
         if meta_changed:
             store.mark_unindexed_dirty(row, meta.key)
             journal.record_change(tags.scope_code, row, -1)
+        _cache_struct_json(store, row, meta.key, frozen_val)
     else:
         frozen_raw = freeze_cold(value)
         store._set_struct_present(row, sid, 1)
