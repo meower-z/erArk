@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import random
+import struct
 import tempfile
 from collections.abc import Callable
 from fractions import Fraction
@@ -67,12 +68,20 @@ class CanonicalDigestAndDiffTest(FastTestCase):
             value_digest(frozenset(("b", 2, "a"))),
         )
         self.assertNotEqual(value_digest({1}), value_digest({True}))
-        import struct
-
         crafted_double = struct.unpack("!d", b"nan;S6:X")[0]
         self.assertNotEqual(
             value_digest([float("nan"), "XL1:N;"]),
             value_digest([crafted_double, [None]]),
+        )
+        self.assertNotEqual(
+            value_digest([float("nan"), "abcN"]),
+            value_digest([struct.unpack("!d", b"N;S4:abc")[0], None]),
+        )
+        self.assertEqual(
+            value_digest(float("nan")),
+            value_digest(
+                struct.unpack("!d", b"\x7f\xf8\x00\x00\x00\x00\x00\x01")[0]
+            ),
         )
         with self.assertRaises(TypeError):
             value_digest(_CustomUnsupported())

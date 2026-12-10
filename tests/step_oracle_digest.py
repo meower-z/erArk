@@ -214,7 +214,7 @@ def emit_canonical(
     if kind is float:
         assert isinstance(value, float)
         if math.isnan(value):
-            write(b"FN;")
+            write(b"F\x7f\xf8\x00\x00\x00\x00\x00\x00")
         else:
             write(b"F" + struct.pack("!d", value))
         return
