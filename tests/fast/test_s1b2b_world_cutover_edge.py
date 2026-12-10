@@ -1,16 +1,8 @@
 """
 Slice S1b-2b 架构切换边界与审查回归测试
 =======================================
-覆盖预审全部边界场景：
-- ReadOnlyWorldView.snapshot() 登记 UNTRACKED 读槽（I03）。
-- _PreviewWorld 完整契约、单字段不物化默认值、缺角色 KeyError、结构体列槽位与排除 derived 表（I04/I18）。
-- 混用直写与非 direct_commit / 自定义规则 / 钩子规则 / 显式状态效果时的一致性与顺序（I08/I12）。
-- 步内 Notice 处理器调用 working.snapshot() 反映第一轮后状态（I17）。
-- restore_dirty 回退分支恢复 _index_written、ensure_world 保留待回流索引与槽位（I19/I20）。
-- 规则与 @on_commit 更新 GameState.index 同步回 World._index（I21）。
-- forget 先于 remove_character 不停放离场并清理 pending_values（I22）。
-- scene_state 拒绝前导零键（I23）、sync_derived_live 游标回退与名册去重（I25）。
-- 玩法事件静态读表含 SETTLED_DAY / OFFSTAGE，且单源实现自然支持 monkeypatch（I13/I14）。
+覆盖 ReadOnlyWorldView、_PreviewWorld、索引与回滚边界、sync_derived_live、
+working_buffer 直写降级与离场遗忘等审查回归场景。
 """
 
 from collections.abc import Mapping
@@ -304,23 +296,13 @@ class WorkingBufferLiveEdgeTest(KernelTestCase):
         self.toy = Toy()
         self.plain = self.toy.name("plain")
         working.register(self.plain, "init")
-        for name, direct in (
-            ("direct", True),
-            ("staged", False),
-            ("custom", True),
-            ("hooked", True),
-        ):
-            working.register(
-                self.toy.name(name), 0, _add_fold, direct_commit=direct
-            )
-        self.direct, self.staged = (
-            self.toy.name("direct"),
-            self.toy.name("staged"),
-        )
-        self.custom, self.hooked = (
-            self.toy.name("custom"),
-            self.toy.name("hooked"),
-        )
+        for name in ("direct", "staged", "custom", "hooked"):
+            k = self.toy.name(name)
+            working.register(k, 0, _add_fold, direct_commit=name != "staged")
+        self.direct = self.toy.name("direct")
+        self.staged = self.toy.name("staged")
+        self.custom = self.toy.name("custom")
+        self.hooked = self.toy.name("hooked")
         self.toy.rule("direct")(working.apply_folded)
         self.toy.rule("staged")(working.apply_folded)
         self.hooked_handle = self.toy.rule("hooked")(working.apply_folded)
@@ -331,25 +313,33 @@ class WorkingBufferLiveEdgeTest(KernelTestCase):
             return None
 
     def test_mixed_live_and_non_direct_change_keeps_consistency(self) -> None:
-        """同一步先直写再调用 direct_commit=False change，读写与快照始终一致（I08）"""
-        observed: list[tuple[object, object, bool, object]] = []
+        """同一步先直写再降级为暂存后，_world_reader 隔离底层 World 且读写快照一致（I08）"""
+        observed: list[tuple[object, ...]] = []
 
         @self.toy.action("MixStep")
         def mix(act: core.Action) -> core.Effects:
             working.put(act.who, self.plain, "live_a")
             working.add_character("3")
             working.change(act.who, self.staged, "add", 5)
+            with core.world().speculate():
+                w = core.world()
+                w.set_table(None, self.plain, "drift")
+                w.add_character("9")
+                demoted = (
+                    working._step._world_reader(),
+                    working.get(None, self.plain),
+                    working.has_character("9"),
+                )
             snap = working.snapshot()
             observed.append(
                 (
+                    demoted,
                     working.get(act.who, self.plain),
                     working.get(act.who, self.staged),
                     working.has_character("3"),
-                    (
-                        core.value(snap, act.who, self.plain),
-                        core.value(snap, act.who, self.staged),
-                        "3" in snap.characters,
-                    ),
+                    core.value(snap, act.who, self.plain),
+                    core.value(snap, act.who, self.staged),
+                    "3" in snap.characters,
                 )
             )
             return ()
@@ -360,12 +350,16 @@ class WorkingBufferLiveEdgeTest(KernelTestCase):
         core.load((working, self.toy.module))
         core.reset_state(game(0, {"1": 0}, {"1": {self.plain: "old"}}))
         core.step()
-        self.assertEqual(observed, [("live_a", 5, True, ("live_a", 5, True))])
+        want = ((None, "init", False), "live_a", 5, True, "live_a", 5, True)
+        self.assertEqual(observed, [want])
         self.assertEqual(
-            (working.get("1", self.plain), working.get("1", self.staged)),
-            ("live_a", 5),
+            (
+                working.get("1", self.plain),
+                working.get("1", self.staged),
+                working.has_character("3"),
+            ),
+            ("live_a", 5, True),
         )
-        self.assertTrue(working.has_character("3"))
 
     def test_custom_rule_hooked_rule_and_given_effect_order(self) -> None:
         """自定义规则、挂钩规则不被直写绕过，显式 given 效果保持 (*rewritten, *out) 顺序（I12）"""
@@ -416,7 +410,7 @@ class WorkingBufferLiveEdgeTest(KernelTestCase):
         """Notice 处理器内 working.snapshot() 与 get() 一致（I17），先 forget 再 remove 不停放（I22）"""
         port = core.hook_only(self.toy.name("Ping"))(self.toy.own(lambda: None))
         snapshots: list[tuple[object, ...]] = []
-        seen_pending: list[dict[str | None, core.JSON]] = []
+        seen_pending: list[tuple[object, ...]] = []
 
         @self.toy.input_hook(port)
         def _on_ping() -> tuple[()]:
@@ -442,7 +436,16 @@ class WorkingBufferLiveEdgeTest(KernelTestCase):
                 return (core.Notice(port, ()),)
             working.put("4", self.plain, "off_write")
             working.forget(4)
-            seen_pending.append(dict(working.pending_values(self.plain)))
+            working.put("4", self.plain, "after_forget")
+            working.change("4", self.direct, "add", 5)
+            seen_pending.append(
+                (
+                    dict(working.pending_values(self.plain)),
+                    dict(working.pending_values(self.direct)),
+                    working.get("4", self.plain),
+                    working.get("4", self.direct),
+                )
+            )
             working.forget(2)
             working.remove_character("2")
             return ()
@@ -466,10 +469,9 @@ class WorkingBufferLiveEdgeTest(KernelTestCase):
         )
         core.reset_state(start)
         core.step()
-        self.assertEqual(seen_pending, [{}])
+        self.assertEqual(seen_pending, [({}, {}, "init", 0)])
         off = cast(
             Mapping[str, object],
             core.value(core.state(), None, working.OFFSTAGE),
         )
-        self.assertNotIn("2", off)
-        self.assertNotIn("4", off)
+        self.assertFalse({"2", "4"} & set(off))

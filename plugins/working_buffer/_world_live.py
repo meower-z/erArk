@@ -239,6 +239,8 @@ class LiveTracker:
         """向实时 World 直接整值写入并同步修订、基线与待提交值表"""
         w = core.world()
         active_or_global = who is None or w.has_character(who)
+        if not active_or_global and who in self.forgotten:
+            return
         if active_or_global:
             has_existing = w.has_table(who, key)
             raw = w.get_table(who, key) if has_existing else None
@@ -286,6 +288,8 @@ class LiveTracker:
         w = core.world()
         fold = cast(Callable[[core.JSON, str, core.JSON], core.JSON], spec.fold)
         active_or_global = who is None or w.has_character(who)
+        if not active_or_global and who in self.forgotten:
+            return
         if active_or_global:
             raw = w.get_table(who, key) if w.has_table(who, key) else None
         else:

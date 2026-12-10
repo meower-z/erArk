@@ -153,6 +153,8 @@ class _Buffer:
     def _world_reader(self) -> core.WorldReader | None:
         if isinstance(self.base, core.WorldReader):
             return self.base
+        if self.base is not None:
+            return None
         if self is _step and not _stack:
             if (wv := core.world_read_view()) is not None:
                 return wv
