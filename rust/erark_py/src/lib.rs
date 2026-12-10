@@ -92,7 +92,7 @@ use crate::walking_movement_bridge::{
     walking_movement_plugin_info, walking_movement_set_active_table,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 25, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 24, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 struct PyRefs {

@@ -277,20 +277,18 @@ def _build_scope_layout(
 class Schema:
     """状态表模式注册表：拒绝重复键，提供查询、键完备性校验与确定性列布局"""
 
-    __slots__ = ("_tables", "_view", "_layout_cache")
+    __slots__ = ("_tables", "_view")
 
     def __init__(self) -> None:
         """初始化空模式注册表"""
         self._tables: dict[str, TableSpec] = {}
         self._view: Mapping[str, TableSpec] = MappingProxyType(self._tables)
-        self._layout_cache: SchemaLayout | None = None
 
     def register(self, spec: TableSpec) -> TableSpec:
         """登记一张表规格，键已存在时抛出 RuntimeError"""
         if spec.key in self._tables:
             raise RuntimeError(f"schema key {spec.key!r} is declared twice")
         self._tables[spec.key] = spec
-        self._layout_cache = None
         return spec
 
     def declare_scalar(
@@ -434,17 +432,12 @@ class Schema:
 
     def column_layout(self) -> SchemaLayout:
         """为角色与全局两个作用域计算确定性列、族表与兜底表整数编号布局"""
-        cached = self._layout_cache
-        if cached is not None:
-            return cached
         chars = [s for s in self._tables.values() if s.scope == "character"]
         globs = [s for s in self._tables.values() if s.scope == "global"]
-        layout = SchemaLayout(
+        return SchemaLayout(
             character=_build_scope_layout("character", chars),
             global_=_build_scope_layout("global", globs),
         )
-        self._layout_cache = layout
-        return layout
 
     def verify_keys(
         self, expected_keys: Iterable[str]

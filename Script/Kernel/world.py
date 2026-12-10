@@ -248,11 +248,3 @@ class World(_WorldBase):
     def snapshot(self) -> GameState:
         """物化一份不可变 GameState 快照（to_game_state 的语义别名）"""
         return _world_codec.world_to_game_state(self)
-
-    def incremental_snapshot(
-        self, prev_state: GameState | None, prev_epoch: int
-    ) -> GameState:
-        """按脏行增量物化不可变 GameState 快照，仅重建自 prev_epoch 起变动的行与全局表"""
-        return _world_codec.world_incremental_snapshot(
-            self, prev_state, prev_epoch
-        )

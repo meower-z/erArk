@@ -725,7 +725,6 @@ pub(crate) struct KernelBindings {
     eval_trigger_check_fn: Py<PyAny>,
     transition_snapshot_py_fn: Py<PyAny>,
     send_fn: Py<PyAny>,
-    world_rt: Option<Py<PyAny>>,
     idle_name: Arc<str>,
     cycle_limit: u64,
 }
@@ -2459,52 +2458,6 @@ impl PyKernelEngine {
         Ok(core_obj.downcast::<PyActionSchedulerCore>().ok().cloned())
     }
 
-    #[inline]
-    fn world_rt_if_active<'py>(&self, py: Python<'py>) -> PyResult<Option<&Bound<'py, PyAny>>> {
-        let Some(rt) = &self.bindings.world_rt else {
-            return Ok(None);
-        };
-        let bound = rt.bind(py);
-        if bound.getattr(intern!(py, "_world"))?.is_none() {
-            return Ok(None);
-        }
-        Ok(Some(bound))
-    }
-
-    fn world_rt_enter_read_only(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        let Some(rt) = &self.bindings.world_rt else {
-            return Ok(None);
-        };
-        let token = rt.bind(py).call_method0(intern!(py, "enter_read_only"))?;
-        Ok(Some(token.unbind()))
-    }
-
-    fn world_rt_exit_read_only(&self, py: Python<'_>, token: Option<Py<PyAny>>) -> PyResult<()> {
-        let (Some(rt), Some(tok)) = (&self.bindings.world_rt, token) else {
-            return Ok(());
-        };
-        rt.bind(py)
-            .call_method1(intern!(py, "exit_read_only"), (tok,))?;
-        Ok(())
-    }
-
-    fn world_rt_sync_action(
-        &self,
-        py: Python<'_>,
-        before: &Bound<'_, PyAny>,
-        after: &Bound<'_, PyAny>,
-        who_s: &str,
-        act: &Bound<'_, PyAny>,
-    ) -> PyResult<()> {
-        if let Some(rt) = self.world_rt_if_active(py)? {
-            rt.call_method1(
-                intern!(py, "sync_legacy_action_change"),
-                (before, after, who_s, act),
-            )?;
-        }
-        Ok(())
-    }
-
     fn apply_effects_internal(
         &self,
         py: Python<'_>,
@@ -2538,39 +2491,21 @@ impl PyKernelEngine {
             false
         };
         if is_empty_effects {
-            if let Some(rt) = self.world_rt_if_active(py)? {
-                let prev_cause = self.bindings.ctx_commit_cause(py)?;
-                self.bindings.ctx_set_commit_cause_direct(py)?;
-                let ends = self.bindings.ends(py);
-                let sync_res = rt.call_method1(
-                    intern!(py, "sync_legacy_before_effects"),
-                    (self.bindings.context(py), ends, cause),
-                );
-                let restore_res = self.bindings.ctx_set_commit_cause(py, &prev_cause);
-                restore_res?;
-                sync_res?;
-            }
             self.state_mut(py).stats.apply_rounds += 1;
             return Ok(());
         }
 
         // Fast path: execute `kernel.ApplyEffects` directly in Rust without Python round-trip.
+        let before = self.bindings.ctx_state(py)?;
         let prev_cause = self.bindings.ctx_commit_cause(py)?;
         self.bindings.ctx_set_commit_cause_direct(py)?;
         let owners = self.bindings.owners(py);
-        let ends = self.bindings.ends(py);
         let run_res: PyResult<()> = (|| {
-            if let Some(rt) = self.world_rt_if_active(py)? {
-                rt.call_method1(
-                    intern!(py, "sync_legacy_before_effects"),
-                    (self.bindings.context(py), ends, cause),
-                )?;
-            }
-            let before = self.bindings.ctx_state(py)?;
             let round =
                 self.apply_round_core(py, before.clone(), effects, owners, true, cause, true)?;
             let after = round.after;
             self.bindings.ctx_set_state(py, &after)?;
+            let ends = self.bindings.ends(py);
             let sched = self.bindings.ctx_scheduler(py)?;
             self.scheduler_apply_delta_fast(
                 py,
@@ -2591,14 +2526,7 @@ impl PyKernelEngine {
                 &round.roster_touched,
                 round.trig_needs_rebuild,
             )?;
-            if let Some(rt) = self.world_rt_if_active(py)? {
-                rt.call_method1(
-                    intern!(py, "sync_legacy_after_effects"),
-                    (self.bindings.context(py), &before, &after, cause, ends),
-                )?;
-            }
 
-            let mut dispatched_notice = false;
             if let Ok(nb) = effects.downcast::<PyNativeEffectBatch>() {
                 if nb.get().has_notices_flag() {
                     let notice_cls = self.bindings.notice_cls.bind(py);
@@ -2610,7 +2538,6 @@ impl PyKernelEngine {
                                 .getattr(intern!(py, "name"))?;
                             let port_name: &str = port_name_obj.extract()?;
                             let n_args = ensure_py_tuple(py, &bound.getattr(intern!(py, "args"))?)?;
-                            dispatched_notice = true;
                             self.send_internal(py, port_name, &n_args)?;
                         }
                     }
@@ -2625,17 +2552,8 @@ impl PyKernelEngine {
                             .getattr(intern!(py, "name"))?;
                         let port_name: &str = port_name_obj.extract()?;
                         let n_args = ensure_py_tuple(py, &e.getattr(intern!(py, "args"))?)?;
-                        dispatched_notice = true;
                         self.send_internal(py, port_name, &n_args)?;
                     }
-                }
-            }
-            if dispatched_notice {
-                if let Some(rt) = self.world_rt_if_active(py)? {
-                    rt.call_method1(
-                        intern!(py, "sync_legacy_after_notices"),
-                        (self.bindings.context(py), ends),
-                    )?;
                 }
             }
             Ok(())
@@ -2779,19 +2697,17 @@ impl PyKernelEngine {
                         .on_action_change(who_s, true, true)
                         .map_err(trigger_err_to_py)?;
                     cm.synced_state = Some(after.clone().unbind());
-                } else {
-                    drop(cm);
-                    triggers.call_method1(
-                        intern!(py, "on_action_change"),
-                        (&before, &after, who_s),
-                    )?;
+                    return Ok(());
                 }
+                drop(cm);
+                triggers.call_method1(intern!(py, "on_action_change"), (&before, &after, who_s))?;
             } else {
                 cm.synced_state = None;
             }
-        } else if triggers.getattr(intern!(py, "_synced_state"))?.is(&before) {
+            return Ok(());
+        }
+        if triggers.getattr(intern!(py, "_synced_state"))?.is(&before) {
             let use_core: bool = triggers.getattr(intern!(py, "_use_core"))?.extract()?;
-            let mut handled = false;
             if use_core {
                 let core_obj = triggers.getattr(intern!(py, "_core"))?;
                 if let Ok(core_cell) = core_obj.downcast::<PyTriggerTrackerCore>() {
@@ -2800,19 +2716,13 @@ impl PyKernelEngine {
                         .on_action_change(who_s, true, true)
                         .map_err(trigger_err_to_py)?;
                     cm.synced_state = Some(after.clone().unbind());
-                    handled = true;
+                    return Ok(());
                 }
             }
-            if !handled {
-                triggers.call_method1(
-                    intern!(py, "on_action_change"),
-                    (&before, &after, who_s),
-                )?;
-            }
+            triggers.call_method1(intern!(py, "on_action_change"), (&before, &after, who_s))?;
         } else {
             triggers.setattr(intern!(py, "_synced_state"), py.None())?;
         }
-        self.world_rt_sync_action(py, &before, &after, who_s, act)?;
         Ok(())
     }
 
@@ -4632,14 +4542,7 @@ impl PyKernelEngine {
             let ready_who = PyString::new(py, &ready_who_str).into_any();
             self.bindings.ctx_set_phase_pick(py)?;
             let pick_args = PyTuple::new(py, [ready_who.clone().unbind()])?;
-            let ro_token = self.world_rt_enter_read_only(py)?;
-            let pick_res = self.resolve_internal(py, HOOK_PICK_NEXT_ACTION, &pick_args);
-            let exit_res = self.world_rt_exit_read_only(py, ro_token);
-            let act = match (pick_res, exit_res) {
-                (Ok(act), Ok(())) => act,
-                (Err(err), _) => return Err(err),
-                (Ok(_), Err(err)) => return Err(err),
-            };
+            let act = self.resolve_internal(py, HOOK_PICK_NEXT_ACTION, &pick_args)?;
             self.bindings.ctx_set_phase_settle(py)?;
             let pick_ok = if let Ok(ra) = act.downcast::<PyRustAction>() {
                 ra.get().inner.who.as_ref() == ready_who_str.as_str()
@@ -4693,14 +4596,7 @@ impl PyKernelEngine {
                 next_end.into_pyobject(py)?.into_any().unbind(),
             ],
         )?;
-        let ro_token = self.world_rt_enter_read_only(py)?;
-        let clamp_res = self.resolve_internal(py, HOOK_CLAMP_TIME_ELAPSE, &clamp_args);
-        let exit_res = self.world_rt_exit_read_only(py, ro_token);
-        let clamped_end_obj = match (clamp_res, exit_res) {
-            (Ok(v), Ok(())) => v,
-            (Err(err), _) => return Err(err),
-            (Ok(_), Err(err)) => return Err(err),
-        };
+        let clamped_end_obj = self.resolve_internal(py, HOOK_CLAMP_TIME_ELAPSE, &clamp_args)?;
         let clamped_end_ok = clamped_end_obj.is_exact_instance_of::<PyInt>()
             && start_clock_obj.le(&clamped_end_obj)?
             && clamped_end_obj.le(next_end)?;
@@ -4806,13 +4702,6 @@ impl PyKernelEngine {
             triggers.setattr(intern!(py, "_synced_state"), py.None())?;
         }
         self.bindings.ctx_set_boundary(py, &new_state)?;
-        if let Some(rt) = self.world_rt_if_active(py)? {
-            let expired_py = PyList::new(py, expired.iter().map(|s| s.as_ref()))?;
-            rt.call_method1(
-                intern!(py, "sync_legacy_clock_advance"),
-                (&before_elapse, &new_state, expired_py),
-            )?;
-        }
 
         let elapse_args = PyTuple::new(py, [start_clock_obj.unbind(), clamped_end_obj.unbind()])?;
         self.bindings
@@ -4918,10 +4807,6 @@ impl PyKernelEngine {
             .ok()
             .and_then(|c| c.downcast::<PyPluginLifecycleCore>().ok().map(|b| b.clone().unbind()));
 
-        let world_rt = bindings_dict
-            .get_item("world_rt")?
-            .and_then(|v| if v.is_none() { None } else { Some(v.unbind()) });
-
         let bindings = KernelBindings {
             core_module,
             core_dict,
@@ -4975,7 +4860,6 @@ impl PyKernelEngine {
             eval_trigger_check_fn: get_req(bindings_dict, "_eval_trigger_check")?,
             transition_snapshot_py_fn: get_req(bindings_dict, "transition_snapshot")?,
             send_fn: get_req(bindings_dict, "_send")?,
-            world_rt,
             idle_name,
             cycle_limit,
         };
@@ -5438,12 +5322,6 @@ impl PyKernelEngine {
                         self.bindings.ctx_set_boundary(py, &before)?;
                         sched.call_method0(intern!(py, "invalidate"))?;
                         triggers.call_method0(intern!(py, "invalidate"))?;
-                        if let Some(rt) = &self.bindings.world_rt {
-                            rt.bind(py).call_method1(
-                                intern!(py, "sync_legacy_step_rollback"),
-                                (&before,),
-                            )?;
-                        }
                         let empty = PyTuple::empty(py);
                         self.send_internal(py, HOOK_STEP_FAILED, &empty)?;
                         Err(err)
