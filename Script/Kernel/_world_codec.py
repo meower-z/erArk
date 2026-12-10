@@ -242,9 +242,8 @@ def _patch_row_tables(
 ) -> StateData:
     batch = MapBatch(prev)
     for tbl in tables:
-        val = store.get_stored_table(row, tbl)
-        if val is not None or store.has_table(row, tbl):
-            batch[tbl] = val
+        if store.has_table(row, tbl):
+            batch[tbl] = store.get_table(row, tbl)
         else:
             batch.pop(tbl, None)
     return batch.finish()

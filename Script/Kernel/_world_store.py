@@ -8,18 +8,16 @@
 from __future__ import annotations
 
 from array import array
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from types import MappingProxyType
 
 from Script.Kernel import _world_structs
 from Script.Kernel._world_encoding import (
-    TBL_FAMILY,
-    TBL_SCALAR,
-    TBL_STRUCT,
     EnumInterner,
     _decode_cell,
     _encode_cell,
     _ScopeTags,
-    build_scope_indices,
+    _StructMeta,
     encode_rat_cell,
 )
 from Script.Kernel.journal import MISSING, Journal, MissingType
@@ -54,7 +52,6 @@ class _ScopeStore:
         "bag_count",
         "bag_defaults",
         "scalar_tables",
-        "table_slots",
         "derived_tables",
         "cells",
         "dens",
@@ -97,15 +94,38 @@ class _ScopeStore:
             )
             for slot in self.cols
         )
-        (
-            self.structs,
-            self.struct_index,
-            self.col_to_struct,
-            self.scalar_tables,
-            self.table_slots,
-            self.derived_tables,
-        ) = build_scope_indices(specs, scope_layout)
-        self.struct_count: int = len(self.structs)
+        spec_list = sorted(specs, key=lambda item: item.key)
+        metas: list[_StructMeta] = []
+        s_idx: dict[str, int] = {}
+        c2s = [-1] * self.stride
+        for spec in spec_list:
+            if spec.shape != "struct":
+                continue
+            sid = len(metas)
+            s_idx[spec.key] = sid
+            pairs = tuple(
+                (fname, scope_layout.column_index[(spec.key, fname)])
+                for fname in sorted(spec.fields)
+            )
+            for _, slot_id in pairs:
+                c2s[slot_id] = sid
+            metas.append(
+                _StructMeta(
+                    sid,
+                    spec.key,
+                    pairs,
+                    MappingProxyType(dict(pairs)),
+                    freeze_cold(spec.default),
+                    spec.derived,
+                )
+            )
+        self.structs: tuple[_StructMeta, ...] = tuple(metas)
+        self.struct_index: Mapping[str, int] = MappingProxyType(s_idx)
+        self.struct_count: int = len(metas)
+        self.col_to_struct: tuple[int, ...] = tuple(c2s)
+        self.derived_tables: frozenset[str] = frozenset(
+            spec.key for spec in spec_list if spec.derived
+        )
         self.fams = scope_layout.families
         self.fam_count: int = len(self.fams)
         self.fam_defaults: tuple[ColdValue, ...] = tuple(
@@ -116,6 +136,9 @@ class _ScopeStore:
         self.bag_defaults: tuple[ColdValue, ...] = tuple(
             freeze_cold(schema.table(slot.table).default)
             for slot in self.bags_meta
+        )
+        self.scalar_tables: Mapping[str, int] = MappingProxyType(
+            {slot.table: slot.id for slot in self.cols if slot.field is None}
         )
         self.cells: array[int] = array("q", [0] * (capacity * self.stride))
         self.dens: array[int] = array("q", [0] * (capacity * self.stride))
@@ -354,78 +377,46 @@ class _ScopeStore:
         )
 
     def has_table(self, row: int, key: str) -> bool:
-        entry = self.table_slots.get(key)
-        if entry is not None:
-            kind, idx = entry
-            if kind == TBL_SCALAR:
-                return bool(self.col_present[row * self.stride + idx])
-            if kind == TBL_STRUCT:
-                return bool(self.struct_present[row * self.struct_count + idx])
-            slots = self.families if kind == TBL_FAMILY else self.bags
-            stride = self.fam_count if kind == TBL_FAMILY else self.bag_count
-            return not isinstance(slots[row * stride + idx], MissingType)
+        if (slot_id := self.scalar_tables.get(key)) is not None:
+            return bool(self.col_present[row * self.stride + slot_id])
+        if (sid := self.struct_index.get(key)) is not None:
+            return bool(self.struct_present[row * self.struct_count + sid])
+        if (fid := self.layout.family_index.get(key)) is not None:
+            return not isinstance(
+                self.families[row * self.fam_count + fid], MissingType
+            )
+        if (bid := self.layout.bag_index.get(key)) is not None:
+            return not isinstance(
+                self.bags[row * self.bag_count + bid], MissingType
+            )
         extras = self.extras[row]
         return extras is not None and key in extras
 
     def get_table(self, row: int, key: str) -> ColdValue:
-        entry = self.table_slots.get(key)
-        if entry is not None:
-            kind, idx = entry
-            if kind == TBL_SCALAR:
-                return self.get_col(row, idx)
-            if kind == TBL_STRUCT:
-                return _world_structs.get_struct_view(self, row, idx)
-            if kind == TBL_FAMILY:
-                return self.get_family(row, key)
+        if (slot_id := self.scalar_tables.get(key)) is not None:
+            return self.get_col(row, slot_id)
+        if (sid := self.struct_index.get(key)) is not None:
+            return _world_structs.get_struct_view(self, row, sid)
+        if key in self.layout.family_index:
+            return self.get_family(row, key)
+        if key in self.layout.bag_index:
             return self.get_bag(row, key)
-        extras = self.extras[row]
-        return None if extras is None else extras.get(key, None)
-
-    def get_stored_table(self, row: int, key: str) -> JSON:
-        """读取显式存储的表值（不回退 Schema 默认值，缺失返回 None）"""
-        entry = self.table_slots.get(key)
-        if entry is not None:
-            kind, idx = entry
-            if kind == TBL_STRUCT:
-                if not self.struct_present[row * self.struct_count + idx]:
-                    return None
-                row_cache = self.json_cache.get(row)
-                if row_cache is not None and key in row_cache:
-                    return row_cache[key]
-                return _world_structs.get_struct_view(self, row, idx)
-            if kind == TBL_SCALAR:
-                flat = row * self.stride + idx
-                if not self.col_present[flat]:
-                    return None
-                return _decode_cell(
-                    self.cols[idx].spec.kind,
-                    self.cells[flat],
-                    self.dens[flat],
-                    flat,
-                    self.spill,
-                    self._interner,
-                )
-            if kind == TBL_FAMILY:
-                val = self.families[row * self.fam_count + idx]
-            else:
-                val = self.bags[row * self.bag_count + idx]
-            return None if isinstance(val, MissingType) else val
         extras = self.extras[row]
         return None if extras is None else extras.get(key, None)
 
     def set_table(self, row: int, key: str, value: object) -> None:
         fixed_key = _frozen_key(key)
-        entry = self.table_slots.get(fixed_key)
-        if entry is not None:
-            kind, idx = entry
-            if kind == TBL_SCALAR:
-                self.set_col(row, idx, value)
-            elif kind == TBL_STRUCT:
-                _world_structs.set_struct_table(self, row, idx, value)
-            elif kind == TBL_FAMILY:
-                self.set_family(row, fixed_key, value)
-            else:
-                self.set_bag(row, fixed_key, value)
+        if (slot_id := self.scalar_tables.get(fixed_key)) is not None:
+            self.set_col(row, slot_id, value)
+            return
+        if (sid := self.struct_index.get(fixed_key)) is not None:
+            _world_structs.set_struct_table(self, row, sid, value)
+            return
+        if fixed_key in self.layout.family_index:
+            self.set_family(row, fixed_key, value)
+            return
+        if fixed_key in self.layout.bag_index:
+            self.set_bag(row, fixed_key, value)
             return
         frozen_val = freeze_cold(value)
         extras = self.extras[row]
@@ -442,27 +433,35 @@ class _ScopeStore:
 
     def delete_table(self, row: int, key: str) -> None:
         fixed_key = _frozen_key(key)
-        entry = self.table_slots.get(fixed_key)
-        if entry is not None:
-            kind, idx = entry
-            if kind == TBL_SCALAR:
-                self.delete_col(row, idx)
-            elif kind == TBL_STRUCT:
-                _world_structs.delete_struct_table(self, row, idx)
-            else:
-                is_fam = kind == TBL_FAMILY
-                slots = self.families if is_fam else self.bags
-                stride = self.fam_count if is_fam else self.bag_count
-                flat = row * stride + idx
-                if not isinstance(slots[flat], MissingType):
-                    self._write_cold_slot(
-                        slots,
-                        flat,
-                        row,
-                        self.tags.obj_family if is_fam else self.tags.obj_bag,
-                        self.stride + (idx if is_fam else self.fam_count + idx),
-                        MISSING,
-                    )
+        if (slot_id := self.scalar_tables.get(fixed_key)) is not None:
+            self.delete_col(row, slot_id)
+            return
+        if (sid := self.struct_index.get(fixed_key)) is not None:
+            _world_structs.delete_struct_table(self, row, sid)
+            return
+        if (fid := self.layout.family_index.get(fixed_key)) is not None:
+            flat = row * self.fam_count + fid
+            if not isinstance(self.families[flat], MissingType):
+                self._write_cold_slot(
+                    self.families,
+                    flat,
+                    row,
+                    self.tags.obj_family,
+                    self.stride + fid,
+                    MISSING,
+                )
+            return
+        if (bid := self.layout.bag_index.get(fixed_key)) is not None:
+            flat = row * self.bag_count + bid
+            if not isinstance(self.bags[flat], MissingType):
+                self._write_cold_slot(
+                    self.bags,
+                    flat,
+                    row,
+                    self.tags.obj_bag,
+                    self.stride + self.fam_count + bid,
+                    MISSING,
+                )
             return
         extras = self.extras[row]
         if extras is not None and fixed_key in extras:

@@ -20,7 +20,7 @@ from Script.Kernel._world_encoding import (
     BufferLayout,
     EnumInterner,
 )
-from Script.Kernel.journal import MISSING, OBJ_INDEX, MissingType
+from Script.Kernel.journal import OBJ_INDEX
 from Script.Kernel.read_track import Slot
 from Script.Kernel.schema import Schema
 from Script.Kernel.state import (
@@ -301,22 +301,6 @@ class World(_WorldBase):
         """统一读取角色或全局任意表（标量、结构体、族表、兜底表或未声明扩展键）"""
         store, row = self._scope_target(who)
         return store.get_table(row, key)
-
-    def get_stored_table(self, who: str | None, key: str) -> JSON:
-        """读取角色或全局显式存储的表值（不回退 Schema 默认值，缺失返回 None）"""
-        store, row = self._scope_target(who)
-        return store.get_stored_table(row, key)
-
-    def find_stored_table(
-        self, who: str | None, key: str
-    ) -> JSON | MissingType:
-        """读取角色或全局显式存储的表值；角色不在活跃名册时返回 MISSING，表缺失返回 None"""
-        if who is None:
-            return self._global_store.get_stored_table(0, key)
-        row = self._key_to_row.get(who)
-        if row is None:
-            return MISSING
-        return self._char_store.get_stored_table(row, key)
 
     def get_table_json(self, who: str | None, key: str) -> JSON:
         """统一读取角色或全局任意表的持久化 JSON 视图（未变更期间复用同一对象）"""

@@ -162,13 +162,6 @@ class WorldRuntime:
 
     def ensure_world(self, state: GameState, *, sub: int = 0) -> World:
         """确保返回与给定 state 及最新 Schema 同步的实时 World 实例"""
-        w = self._world
-        if (
-            w is not None
-            and self._synced_state is state
-            and self._schema_table_count == len(self._schema._tables)
-        ):
-            return w
         return _world_legacy.ensure_world(self, state, sub=sub)
 
     def enter_read_only(self) -> tuple[int, World | None]:

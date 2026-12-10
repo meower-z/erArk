@@ -11,7 +11,6 @@
 
 from typing import Protocol, cast
 
-from Script.Kernel.journal import MissingType
 from Script.Kernel.read_track import CLOCK, ROSTER, Slot
 from Script.Kernel.schema import SchemaLayout
 from Script.Kernel.state import JSON, Action, GameState, frozen
@@ -70,12 +69,6 @@ class _ReadableWorld(Protocol):
     def get_index(self, key: str) -> JSON: ...
 
     def get_table(self, who: str | None, key: str) -> ColdValue: ...
-
-    def get_stored_table(self, who: str | None, key: str) -> JSON: ...
-
-    def find_stored_table(
-        self, who: str | None, key: str
-    ) -> JSON | MissingType: ...
 
     def get_table_json(self, who: str | None, key: str) -> JSON: ...
 
@@ -217,29 +210,6 @@ class ReadOnlyWorldView:
         if self._reads is not None:
             self._reads.add(("g", key) if who is None else ("c", who, key))
         return world.get_table(who, key)
-
-    def get_stored_table(self, who: str | None, key: str) -> JSON:
-        """读取角色或全局显式存储的持久化表值（不回退 Schema 默认值，缺失返回 None）"""
-        world = self._check_fresh()
-        if self._reads is not None:
-            self._reads.add(("g", key) if who is None else ("c", who, key))
-        return world.get_stored_table(who, key)
-
-    def find_stored_table(
-        self, who: str | None, key: str
-    ) -> JSON | MissingType:
-        """读取角色或全局显式存储的表值；角色不在活跃名册时返回 MISSING，并精确记录读槽"""
-        world = self._check_fresh()
-        if who is None:
-            if self._reads is not None:
-                self._reads.add(("g", key))
-            return world.find_stored_table(None, key)
-        val = world.find_stored_table(who, key)
-        if self._reads is not None:
-            self._reads.add(("e", who))
-            if not isinstance(val, MissingType):
-                self._reads.add(("c", who, key))
-        return val
 
     def get_table_json(self, who: str | None, key: str) -> JSON:
         """读取角色或全局整张表的持久化 JSON 视图（未变更期间复用同一持久化对象）"""

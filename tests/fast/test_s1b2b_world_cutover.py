@@ -319,7 +319,7 @@ class WorldColdSharingAndStructCacheTest(KernelTestCase):
         big_bag = kstate.frozen_data({f"k{i}": {"v": i} for i in range(64)})
         w.set_bag(None, "g.bag", big_bag)
         self.assertIs(w.get_bag(None, "g.bag"), big_bag)
-        self.assertIs(w.get_stored_table(None, "g.bag"), big_bag)
+        self.assertIs(w.get_table(None, "g.bag"), big_bag)
 
         w.set_family_entry("0", "c.fam", "x", 1)
         w.set_family_entry("0", "c.fam", "y", 2)
@@ -330,17 +330,71 @@ class WorldColdSharingAndStructCacheTest(KernelTestCase):
 
         st1 = kstate.frozen_data({"a": 1, "b": 2, "ext": 3})
         w.set_table("0", "c.st", st1)
-        self.assertIs(w.get_stored_table("0", "c.st"), st1)
+        self.assertIs(w.get_table("0", "c.st"), st1)
         w.journal.clear()
 
         with w.speculate():
             st2 = kstate.map_set(st1, "a", 10)
             w.set_table("0", "c.st", st2)
             self.assertEqual(len(w.journal.drain_feed()), 1)
-            self.assertIs(w.get_stored_table("0", "c.st"), st2)
+            self.assertIs(w.get_table("0", "c.st"), st2)
             self.assertEqual(w.get_struct_field("0", "c.st", "a"), 10)
             self.assertEqual(w.get_struct_field("0", "c.st", "b"), 2)
 
-        self.assertEqual(w.get_stored_table("0", "c.st"), st1)
+        self.assertEqual(w.get_table("0", "c.st"), st1)
         self.assertEqual(w.get_struct_field("0", "c.st", "a"), 1)
+        self.assertEqual(w.to_game_state().characters["0"].data["c.st"], st1)
+
+    def test_set_struct_table_atomic_on_later_field_encode_error(self) -> None:
+        """已缓存结构体写入后期字段编码抛错时保持原子性，无任何列或扩展字段部分写入"""
+        from Script.Kernel import (
+            _world_encoding,
+            _world_structs,
+            schema as kschema,
+            state as kstate,
+        )
+
+        reg = kschema.Schema()
+        reg.declare_struct(
+            "c.st",
+            "character",
+            {"a": kschema.Int(0), "b": kschema.Int(0)},
+            default={},
+        )
+        w = core.World(reg)
+        w.add_character("0")
+        st1 = kstate.frozen_data({"a": 1, "b": 2, "ext": 3})
+        w.set_table("0", "c.st", st1)
+        self.assertIs(w.get_table("0", "c.st"), st1)
+        w.journal.clear()
+
+        real_encode = _world_structs._encode_cell
+        calls = 0
+
+        def flaky_encode(
+            kind: kschema.ColumnKind,
+            value: object,
+            interner: _world_encoding.EnumInterner,
+        ) -> object:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("encode boom")
+            return real_encode(kind, value, interner)
+
+        with (
+            mock.patch.object(
+                _world_structs, "_encode_cell", side_effect=flaky_encode
+            ),
+            self.assertRaisesRegex(RuntimeError, "encode boom"),
+        ):
+            w.set_table(
+                "0", "c.st", kstate.frozen_data({"a": 10, "b": 20, "ext": 99})
+            )
+
+        self.assertEqual(w.get_struct_field("0", "c.st", "a"), 1)
+        self.assertEqual(w.get_struct_field("0", "c.st", "b"), 2)
+        self.assertEqual(w.get_struct_field("0", "c.st", "ext"), 3)
+        self.assertIs(w.get_table("0", "c.st"), st1)
+        self.assertEqual(w.journal.drain_feed(), ())
         self.assertEqual(w.to_game_state().characters["0"].data["c.st"], st1)

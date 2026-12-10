@@ -155,54 +155,8 @@ def set_struct_table(
             and row_cache is not None
             else None
         )
-        if isinstance(prev_cached, Mapping):
-            if same_map(prev_cached, frozen_val):
-                return
-            meta_changed = False
-            for sk, v in frozen_val.items():
-                if prev_cached.get(sk, MISSING) is v:
-                    continue
-                slot_id = meta.field_to_slot.get(sk)
-                if slot_id is not None:
-                    num, den, spill = _encode_cell(
-                        store.cols[slot_id].spec.kind, v, store._interner
-                    )
-                    store.write_cell_raw(
-                        row, slot_id, num, den, spill, mark_struct=False
-                    )
-                else:
-                    cur = store.struct_extras.get(flat_st)
-                    old_v = MISSING if cur is None else cur.get(sk, MISSING)
-                    if journal.mark_depth > 0:
-                        journal.record_object(
-                            tags.obj_struct_extra, flat_st, sk, old_v
-                        )
-                    if cur is None:
-                        cur = {}
-                        store.struct_extras[flat_st] = cur
-                    cur[sk] = v
-                    meta_changed = True
-            for sk in prev_cached:
-                if sk in frozen_val:
-                    continue
-                slot_id = meta.field_to_slot.get(sk)
-                if slot_id is not None:
-                    store.delete_col(row, slot_id)
-                else:
-                    cur = store.struct_extras.get(flat_st)
-                    if cur is not None and sk in cur:
-                        old_v = cur.pop(sk)
-                        if journal.mark_depth > 0:
-                            journal.record_object(
-                                tags.obj_struct_extra, flat_st, sk, old_v
-                            )
-                        if not cur:
-                            store.struct_extras.pop(flat_st, None)
-                        meta_changed = True
-            if meta_changed:
-                store.mark_unindexed_dirty(row, meta.key)
-                journal.record_change(tags.scope_code, row, -1)
-            _cache_struct_json(store, row, meta.key, frozen_val)
+        prev_map = prev_cached if isinstance(prev_cached, Mapping) else None
+        if prev_map is not None and same_map(prev_map, frozen_val):
             return
 
         incoming_extras: dict[str, ColdValue] = {}
@@ -212,10 +166,13 @@ def set_struct_table(
             if sk not in meta.field_to_slot:
                 incoming_extras[sk] = v
         for fname, slot_id in meta.field_slots:
-            if fname in frozen_val:
+            new_v = frozen_val.get(fname, MISSING)
+            if prev_map is not None and prev_map.get(fname, MISSING) is new_v:
+                continue
+            if not isinstance(new_v, MissingType):
                 num, den, spill = _encode_cell(
                     store.cols[slot_id].spec.kind,
-                    frozen_val[fname],
+                    new_v,
                     store._interner,
                 )
                 encoded_cols.append((slot_id, num, den, spill))
@@ -247,15 +204,19 @@ def set_struct_table(
                     meta_changed = True
             if not old_extras:
                 store.struct_extras.pop(flat_st, None)
+                old_extras = None
         for sk, frozen_v in incoming_extras.items():
-            cur = store.struct_extras.get(flat_st)
-            old_v = MISSING if cur is None else cur.get(sk, MISSING)
+            old_v = (
+                MISSING if old_extras is None else old_extras.get(sk, MISSING)
+            )
+            if old_v is frozen_v:
+                continue
             if journal.mark_depth > 0:
                 journal.record_object(tags.obj_struct_extra, flat_st, sk, old_v)
-            if cur is None:
-                cur = {}
-                store.struct_extras[flat_st] = cur
-            cur[sk] = frozen_v
+            if old_extras is None:
+                old_extras = {}
+                store.struct_extras[flat_st] = old_extras
+            old_extras[sk] = frozen_v
             meta_changed = True
         if meta_changed:
             store.mark_unindexed_dirty(row, meta.key)

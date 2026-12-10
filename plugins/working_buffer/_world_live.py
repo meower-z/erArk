@@ -11,7 +11,6 @@ from types import MappingProxyType
 from typing import cast
 
 from Script.Kernel import core, state as kernel_state
-from Script.Kernel.journal import MissingType
 from plugins.working_buffer._effects import (
     EMPTY_PENDING_VALUES,
     KeySpec,
@@ -33,13 +32,18 @@ def world_stored_value(
     key: str,
 ) -> core.JSON:
     """直接从实时 World 或只读视图读取全局、在编角色或离场角色的持久化存值"""
-    val = view.find_stored_table(who, key)
-    if not isinstance(val, MissingType):
-        return val
-    offstage = view.get_stored_table(None, offstage_key)
+    if who is None:
+        return view.get_table(None, key) if view.has_table(None, key) else None
+    if view.has_character(who):
+        return view.get_table(who, key) if view.has_table(who, key) else None
+    offstage = (
+        view.get_table(None, offstage_key)
+        if view.has_table(None, offstage_key)
+        else None
+    )
     if not isinstance(offstage, Mapping):
         return None
-    entry = offstage.get(cast(str, who))
+    entry = offstage.get(who)
     return (
         cast(core.JSON, entry.get(key)) if isinstance(entry, Mapping) else None
     )
@@ -48,7 +52,9 @@ def world_stored_value(
 def _offstage_has_key(
     w: core.World, offstage_key: str, who: str, key: str
 ) -> tuple[bool, core.JSON]:
-    offstage = w.get_stored_table(None, offstage_key)
+    if not w.has_table(None, offstage_key):
+        return False, None
+    offstage = w.get_table(None, offstage_key)
     if not isinstance(offstage, Mapping):
         return False, None
     entry = offstage.get(who)
@@ -60,7 +66,11 @@ def _offstage_has_key(
 def _offstage_set_key(
     w: core.World, offstage_key: str, who: str, key: str, value: core.JSON
 ) -> None:
-    raw = w.get_stored_table(None, offstage_key)
+    raw = (
+        w.get_table(None, offstage_key)
+        if w.has_table(None, offstage_key)
+        else None
+    )
     off_map = (
         cast(Mapping[str, core.JSON], raw)
         if isinstance(raw, Mapping)
@@ -84,7 +94,9 @@ def _offstage_set_key(
 def _offstage_delete_key(
     w: core.World, offstage_key: str, who: str, key: str
 ) -> None:
-    raw = w.get_stored_table(None, offstage_key)
+    if not w.has_table(None, offstage_key):
+        return
+    raw = w.get_table(None, offstage_key)
     if not isinstance(raw, Mapping) or who not in raw:
         return
     entry = raw[who]
@@ -105,7 +117,9 @@ def _offstage_delete_key(
 def _offstage_pop_char(
     w: core.World, offstage_key: str, who: str
 ) -> Mapping[str, core.JSON] | None:
-    raw = w.get_stored_table(None, offstage_key)
+    if not w.has_table(None, offstage_key):
+        return None
+    raw = w.get_table(None, offstage_key)
     if not isinstance(raw, Mapping) or who not in raw:
         return None
     parked = raw[who]
@@ -124,7 +138,11 @@ def _offstage_pop_char(
 def _offstage_park_char(
     w: core.World, offstage_key: str, who: str, data: core.StateData
 ) -> None:
-    raw = w.get_stored_table(None, offstage_key)
+    raw = (
+        w.get_table(None, offstage_key)
+        if w.has_table(None, offstage_key)
+        else None
+    )
     off_map = (
         cast(Mapping[str, core.JSON], raw)
         if isinstance(raw, Mapping)
@@ -173,8 +191,8 @@ class LiveTracker:
         w = core.world()
         active_or_global = who is None or w.has_character(who)
         if active_or_global:
-            raw = w.get_stored_table(who, key)
-            has_existing = raw is not None or w.has_table(who, key)
+            has_existing = w.has_table(who, key)
+            raw = w.get_table(who, key) if has_existing else None
         else:
             has_existing, raw = _offstage_has_key(w, offstage_key, who, key)
         current = spec.default if raw is None else raw
@@ -216,7 +234,7 @@ class LiveTracker:
         fold = cast(Callable[[core.JSON, str, core.JSON], core.JSON], spec.fold)
         active_or_global = who is None or w.has_character(who)
         if active_or_global:
-            raw = w.get_stored_table(who, key)
+            raw = w.get_table(who, key) if w.has_table(who, key) else None
         else:
             _, raw = _offstage_has_key(w, offstage_key, who, key)
         current = spec.default if raw is None else raw

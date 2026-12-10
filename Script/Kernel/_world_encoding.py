@@ -13,7 +13,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum as PyEnum
 from fractions import Fraction
-from types import MappingProxyType
 from typing import Any
 
 from Script.Kernel.effects import Notice
@@ -41,7 +40,7 @@ from Script.Kernel.journal import (
     SCOPE_GLOBAL,
     MissingType,
 )
-from Script.Kernel.schema import ColumnKind, ScopeLayout, TableSpec
+from Script.Kernel.schema import ColumnKind
 from Script.Kernel.state import Action
 from Script.Kernel.world_views import ColdValue, freeze_cold
 
@@ -146,75 +145,6 @@ class _StructMeta:
     field_to_slot: Mapping[str, int]
     default_frozen: ColdValue
     derived: bool
-
-
-TBL_SCALAR = 0
-TBL_STRUCT = 1
-TBL_FAMILY = 2
-TBL_BAG = 3
-
-
-def build_scope_indices(
-    specs: Iterable[TableSpec], scope_layout: ScopeLayout
-) -> tuple[
-    tuple[_StructMeta, ...],
-    Mapping[str, int],
-    tuple[int, ...],
-    Mapping[str, int],
-    dict[str, tuple[int, int]],
-    frozenset[str],
-]:
-    """构建单作用域结构体元数据、标量表索引、统一表分发映射与派生表集合"""
-    spec_list = sorted(specs, key=lambda item: item.key)
-    metas: list[_StructMeta] = []
-    s_idx: dict[str, int] = {}
-    c2s = [-1] * len(scope_layout.columns)
-    for spec in spec_list:
-        if spec.shape != "struct":
-            continue
-        sid = len(metas)
-        s_idx[spec.key] = sid
-        pairs: list[tuple[str, int]] = []
-        fmap: dict[str, int] = {}
-        for fname in sorted(spec.fields):
-            slot_id = scope_layout.column_index[(spec.key, fname)]
-            pairs.append((fname, slot_id))
-            fmap[fname] = slot_id
-            c2s[slot_id] = sid
-        metas.append(
-            _StructMeta(
-                sid,
-                spec.key,
-                tuple(pairs),
-                MappingProxyType(fmap),
-                freeze_cold(spec.default),
-                spec.derived,
-            )
-        )
-    scalar_tables = MappingProxyType(
-        {
-            slot.table: slot.id
-            for slot in scope_layout.columns
-            if slot.field is None
-        }
-    )
-    tslots: dict[str, tuple[int, int]] = {
-        k: (TBL_SCALAR, v) for k, v in scalar_tables.items()
-    }
-    tslots.update({k: (TBL_STRUCT, v) for k, v in s_idx.items()})
-    tslots.update(
-        {k: (TBL_FAMILY, v) for k, v in scope_layout.family_index.items()}
-    )
-    tslots.update({k: (TBL_BAG, v) for k, v in scope_layout.bag_index.items()})
-    derived = frozenset(spec.key for spec in spec_list if spec.derived)
-    return (
-        tuple(metas),
-        MappingProxyType(s_idx),
-        tuple(c2s),
-        scalar_tables,
-        tslots,
-        derived,
-    )
 
 
 @dataclass(frozen=True, slots=True)
