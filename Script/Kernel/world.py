@@ -76,32 +76,42 @@ class World(_WorldBase):
     def speculate(self) -> Generator[World]:
         """压入投机标记；无论正常退出或异常退出，一律完整回滚并递增 epoch"""
         self._require_writable()
+        dirty_snap = _world_undo.snapshot_dirty(self)
         mark_id = self._journal.mark()
         try:
             yield self
         finally:
             try:
+                feed_replayed = self._journal.mark_has_drained_feed(mark_id)
                 self._journal.rollback_to(mark_id, self)
+                _world_undo.restore_dirty(
+                    self, dirty_snap, feed_replayed=feed_replayed
+                )
             finally:
-                self._epoch += 1
+                self.bump_epoch()
 
     @contextmanager
     def transaction(self) -> Generator[World]:
         """压入事务标记；正常退出提交并递增 epoch，异常退出完整回滚并递增 epoch"""
         self._require_writable()
+        dirty_snap = _world_undo.snapshot_dirty(self)
         mark_id = self._journal.mark()
         try:
             yield self
         except BaseException:
             try:
+                feed_replayed = self._journal.mark_has_drained_feed(mark_id)
                 self._journal.rollback_to(mark_id, self)
+                _world_undo.restore_dirty(
+                    self, dirty_snap, feed_replayed=feed_replayed
+                )
             finally:
-                self._epoch += 1
+                self.bump_epoch()
             raise
         try:
             self._journal.commit_mark(mark_id)
         finally:
-            self._epoch += 1
+            self.bump_epoch()
 
     def has_col(self, row: int, slot_id: int) -> bool:
         """判断指定角色列槽位当前是否显式存在"""
@@ -274,3 +284,11 @@ class World(_WorldBase):
     def snapshot(self) -> GameState:
         """物化一份不可变 GameState 快照（to_game_state 的语义别名）"""
         return _world_codec.world_to_game_state(self)
+
+    def incremental_snapshot(
+        self, prev_state: GameState | None, prev_epoch: int
+    ) -> GameState:
+        """按脏行增量物化不可变 GameState 快照，仅重建自 prev_epoch 起变动的行与全局表"""
+        return _world_codec.world_incremental_snapshot(
+            self, prev_state, prev_epoch
+        )

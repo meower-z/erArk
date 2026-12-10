@@ -7,7 +7,7 @@ PluginLifecycle 跟踪当前已载入插件集合，在 load()/unload() 切换�
 回调，并在回调期间标记转换态以阻止重入。存在原生扩展时委托给 Rust EventTableCore 与 PluginLifecycleCore。
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from Script.Kernel._native import load_native
@@ -32,6 +32,30 @@ class EventTable:
         self._owners: dict[str, str] = {}
         self._plugins: tuple[str, ...] = ()
         self._on_loaded_change = on_loaded_change
+        self._world_trigger_count: int = 0
+
+    def _refresh_world_trigger_count(self) -> None:
+        self._world_trigger_count = sum(
+            1
+            for name in self.active
+            if (spec := self.specs.get(name)) is not None
+            and spec.world_trigger is not None
+        )
+
+    @property
+    def has_world_triggers(self) -> bool:
+        """当前活跃事件中是否存在声明了 world_trigger 的事件（O(1)）"""
+        return self._world_trigger_count > 0
+
+    def has_world_triggers_for(self, events: Sequence[str]) -> bool:
+        """判断指定事件列表是否含 world_trigger；常规活跃表为 O(1)"""
+        if events is self.active:
+            return self._world_trigger_count > 0
+        return any(
+            (spec := self.specs.get(name)) is not None
+            and spec.world_trigger is not None
+            for name in events
+        )
 
     def add(self, name: str, module: str, spec: EventSpec) -> None:
         """在 module 名下登记或更新事件规格，涉及已载入模块时立刻重编并通知失效"""
@@ -39,6 +63,7 @@ class EventTable:
         if self._core is not None:
             if self._core.add(name, module, spec.priority):
                 self.active[:] = self._core.active()
+                self._refresh_world_trigger_count()
                 if self._on_loaded_change is not None:
                     self._on_loaded_change()
             return
@@ -53,6 +78,7 @@ class EventTable:
             prev_owner is not None and prev_owner in self._plugins
         ):
             self._compile()
+            self._refresh_world_trigger_count()
             if self._on_loaded_change is not None:
                 self._on_loaded_change()
 
@@ -61,8 +87,10 @@ class EventTable:
         self._plugins = plugins
         if self._core is not None:
             self.active[:] = self._core.load(plugins)
+            self._refresh_world_trigger_count()
             return
         self._compile()
+        self._refresh_world_trigger_count()
 
     def is_loaded(self, module: str) -> bool:
         """模块名是否处于当前事件表的载入列表中"""

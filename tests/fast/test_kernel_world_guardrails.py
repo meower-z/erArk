@@ -66,14 +66,7 @@ class KernelWorldGuardrailsTest(FastTestCase):
         g_slot = w.layout.global_.column_index[("g.int", None)]
         port: effects.HookOnly[int, None] = effects.HookOnly("ro.notice")
         act = kstate.Action(
-            "0",
-            "act.idle",
-            None,
-            5,
-            1,
-            kstate.ActionStatus.IN_PROGRESS,
-            None,
-            False,
+            "0", "act.idle", None, 5, 1, kstate.ActionStatus.IN_PROGRESS
         )
         write_prefixes = "set_ delete_ add_ remove_ emit_ drain_".split()
         for attr in dir(world_views.ReadOnlyWorldView):
@@ -133,7 +126,12 @@ class KernelWorldGuardrailsTest(FastTestCase):
         with w.read_only_guard():
             with self.assertRaises(world_views.ReadOnlyViolationError):
                 w.journal.rollback_to(mark_ro, w)
-            self.assertEqual(w.get_col(r0, c_slot), 55)
+            self.assertEqual(
+                (w.get_col(r0, c_slot), w.journal.mark_depth), (55, 1)
+            )
+            self.assertGreater(w.journal.scalar_record_count, 0)
+        w.journal.rollback_to(mark_ro, w)
+        self.assertEqual((w.get_col(r0, c_slot), w.journal.mark_depth), (7, 0))
         c_cells, c_dens, g_cells, g_dens, _ = w.buffer_views()
         try:
             for mv in (c_cells, c_dens, g_cells, g_dens):
@@ -451,7 +449,8 @@ class KernelWorldGuardrailsTest(FastTestCase):
             (
                 "journal.py world.py world_views.py _world_encoding.py "
                 "_world_structs.py _world_store.py _world_codec.py "
-                "_world_undo.py _world_base.py"
+                "_world_undo.py _world_base.py _world_commit.py "
+                "_world_legacy.py _world_runtime.py"
             ).split()
         )
         self.assertTrue(expected_names.issubset({p.name for p in targets}))

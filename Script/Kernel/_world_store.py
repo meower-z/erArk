@@ -65,6 +65,8 @@ class _ScopeStore:
         "families",
         "bags",
         "extras",
+        "dirty_rows",
+        "dirty_unindexed_by_row",
         "_interner",
         "_journal",
     )
@@ -150,6 +152,17 @@ class _ScopeStore:
             capacity * self.bag_count
         )
         self.extras: list[dict[str, ColdValue] | None] = [None] * capacity
+        self.dirty_rows: set[int] = set()
+        self.dirty_unindexed_by_row: dict[int, set[str]] = {}
+
+    def mark_unindexed_dirty(self, row: int, table: str) -> None:
+        """记录指定行触达的非索引表名（扩展表或结构体扩展/原始值/删除）"""
+        self.dirty_rows.add(row)
+        bucket = self.dirty_unindexed_by_row.get(row)
+        if bucket is None:
+            self.dirty_unindexed_by_row[row] = {table}
+        else:
+            bucket.add(table)
 
     def grow(self, delta: int) -> None:
         """按 delta 行扩展连续列缓冲与冷槽列表（遇 BufferError 原子回滚）"""
@@ -190,6 +203,7 @@ class _ScopeStore:
                     self.tags.lane_struct_present, flat_st, old, 0
                 )
             self.struct_present[flat_st] = flag
+            self.dirty_rows.add(row)
 
     def write_cell_raw(
         self,
@@ -240,6 +254,7 @@ class _ScopeStore:
                 journal.record_object(tags.obj_spill, flat, 0, old_spill)
             self.spill[flat] = spill_val
         journal.record_change(tags.scope_code, row, slot_id)
+        self.dirty_rows.add(row)
 
     def has_col(self, row: int, slot_id: int) -> bool:
         if slot_id < 0 or slot_id >= self.stride:
@@ -326,6 +341,7 @@ class _ScopeStore:
         self.col_present[flat] = 0
         self.spill.pop(flat, None)
         journal.record_change(tags.scope_code, row, slot_id)
+        self.dirty_rows.add(row)
 
     def get_family(self, row: int, key: str) -> ColdValue:
         fid = self.layout.family_index[key]
@@ -340,6 +356,7 @@ class _ScopeStore:
         if self._journal.mark_depth > 0:
             self._journal.record_object(self.tags.obj_family, flat, 0, old)
         self.families[flat] = frozen_val
+        self.dirty_rows.add(row)
         self._journal.record_change(
             self.tags.scope_code, row, self.stride + fid
         )
@@ -357,6 +374,7 @@ class _ScopeStore:
         if self._journal.mark_depth > 0:
             self._journal.record_object(self.tags.obj_bag, flat, 0, old)
         self.bags[flat] = frozen_val
+        self.dirty_rows.add(row)
         self._journal.record_change(
             self.tags.scope_code, row, self.stride + self.fam_count + bid
         )
@@ -402,6 +420,7 @@ class _ScopeStore:
             extras = {}
             self.extras[row] = extras
         extras[fixed_key] = frozen_val
+        self.mark_unindexed_dirty(row, fixed_key)
         self._journal.record_change(self.tags.scope_code, row, -1)
 
     def delete_table(self, row: int, key: str) -> None:
@@ -424,6 +443,7 @@ class _ScopeStore:
                 if journal.mark_depth > 0:
                     journal.record_object(tags.obj_family, flat, 0, old)
                 self.families[flat] = MISSING
+                self.dirty_rows.add(row)
                 journal.record_change(tags.scope_code, row, self.stride + fid)
             return
         bid = self.layout.bag_index.get(fixed_key)
@@ -434,6 +454,7 @@ class _ScopeStore:
                 if journal.mark_depth > 0:
                     journal.record_object(tags.obj_bag, flat, 0, old)
                 self.bags[flat] = MISSING
+                self.dirty_rows.add(row)
                 journal.record_change(
                     tags.scope_code, row, self.stride + self.fam_count + bid
                 )
@@ -445,4 +466,5 @@ class _ScopeStore:
                 self.extras[row] = None
             if journal.mark_depth > 0:
                 journal.record_object(tags.obj_extra, row, fixed_key, old)
+            self.mark_unindexed_dirty(row, fixed_key)
             journal.record_change(tags.scope_code, row, -1)
