@@ -52,21 +52,6 @@ class SnapshotBuffer(Protocol):
     def has_character(self, who: str) -> bool: ...
 
 
-def cached_snapshot(buf: SnapshotBuffer) -> core.GameState | None:
-    """若当前缓冲区已物化且仍与底层状态及脏集一致，则 O(1) 返回该暂态快照，否则返回 None。"""
-    cache = buf._snap
-    prev = cache.state
-    if (
-        prev is not None
-        and read_track.unwrap_game(buf.game()) is cache.base
-        and not cache.dirty_keys
-        and not cache.dirty_roster
-        and len(buf.forgotten) == cache.forgotten_len
-    ):
-        return prev
-    return None
-
-
 def snapshot(
     buf: SnapshotBuffer,
     offstage_key: str,
@@ -141,7 +126,7 @@ def advance_snapshot(
     raw_off = prev.data.get(offstage_key)
     off_base: core.StateData = (
         cast(core.StateData, raw_off)
-        if kernel_state.is_mapping(raw_off)
+        if isinstance(raw_off, Mapping)
         else kernel_state.EMPTY_DATA
     )
     off_batch: kernel_state.MapBatch | None = None
@@ -177,7 +162,7 @@ def advance_snapshot(
                 off_dirty = True
             char_data = (
                 kernel_state.frozen_data(cast(Mapping[str, core.JSON], parked))
-                if kernel_state.is_mapping(parked)
+                if isinstance(parked, Mapping)
                 else kernel_state.EMPTY_DATA
             )
             base_char = raw_base.characters.get(who)
@@ -230,7 +215,7 @@ def advance_snapshot(
             existing = ob.get(who)
             base_rec = (
                 cast(Mapping[str, core.JSON], existing)
-                if kernel_state.is_mapping(existing)
+                if isinstance(existing, Mapping)
                 else kernel_state.EMPTY_DATA
             )
             ob[who] = kernel_state.map_set(base_rec, key, hit.value)

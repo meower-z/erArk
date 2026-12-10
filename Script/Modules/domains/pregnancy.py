@@ -64,11 +64,6 @@ _open: dict[int, game_type.PREGNANCY] = {}
 working.register(KEY, cast(core.JSON, DEFAULT))
 
 
-def has_open_edits() -> bool:
-    """返回当前是否存在尚未退出提交的 editing(cid) 会话。"""
-    return bool(_open)
-
-
 def _is_unset_time(dt: datetime.datetime) -> bool:
     return (
         dt.year == 1

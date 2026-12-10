@@ -40,28 +40,12 @@ PERSISTENT_MAP_TYPES: tuple[type[Any], ...] = (
     (Map,) if _RUST_MAP is None else (_RUST_MAP, Map)
 )
 """ 内核识别为不可变持久化映射的类型元组 """
-_FAST_MAP_TYPES: tuple[type[Any], ...] = (
-    (dict, Map) if _RUST_MAP is None else (_RUST_MAP, dict, Map)
-)
-_NON_MAP_TYPES: frozenset[type[Any]] = frozenset(
-    (type(None), bool, int, float, str, tuple, list, Fraction)
-)
 
 
 def is_persistent_map(value: object) -> TypeGuard[Map[str, Any]]:
     """判断给定对象是否为内核持久化映射实例（Rust PersistentMap 或 immutables.Map）"""
     kind = type(value)
     return kind is Map or (_RUST_MAP is not None and kind is _RUST_MAP)
-
-
-def is_mapping(value: object) -> TypeGuard[Mapping[str, Any]]:
-    """O(1) 判断给定对象是否为映射（优先具体类型直判，避免热路径触发 ABC 检查）"""
-    kind = type(value)
-    if kind in _FAST_MAP_TYPES:
-        return True
-    if kind in _NON_MAP_TYPES:
-        return False
-    return isinstance(value, Mapping)
 
 
 def is_characters_map(value: object) -> bool:
@@ -78,8 +62,7 @@ def map_identity(mapping: object) -> int:
     if (_RUST_MAP is not None and kind is _RUST_MAP) or (
         _RUST_CHARACTERS is not None and kind is _RUST_CHARACTERS
     ):
-        raw: Any = mapping
-        return int(raw.identity_id())
+        return int(cast(Any, mapping).identity_id())
     return id(mapping)
 
 
@@ -93,9 +76,9 @@ def same_map(left: object, right: object) -> bool:
     if (_RUST_MAP is not None and lk is _RUST_MAP) or (
         _RUST_CHARACTERS is not None and lk is _RUST_CHARACTERS
     ):
-        lraw: Any = left
-        rraw: Any = right
-        return bool(lraw.identity_id() == rraw.identity_id())
+        return bool(
+            cast(Any, left).identity_id() == cast(Any, right).identity_id()
+        )
     return False
 
 
@@ -360,12 +343,8 @@ def frozen_data(data: Mapping[str, JSON]) -> StateData:
     kind = type(data)
     if _RUST_MAP is not None:
         if kind is _RUST_MAP:
-            res: Any = data
-            return res
-        if not data:
-            return EMPTY_DATA
-        out: Any = _RUST_MAP(data)
-        return out
+            return cast(StateData, data)
+        return EMPTY_DATA if not data else cast(StateData, _RUST_MAP(data))
     if kind is Map:
         raw: Any = data
         ref = _VERIFIED_MAPS.get(id(raw))
@@ -572,7 +551,7 @@ def apply_map_updates(
             _rust.apply_map_updates(current, updates, DELETE),
         )
     was_map = type(current) is Map
-    base = frozen_data(current) if is_mapping(current) else EMPTY_DATA
+    base = frozen_data(current) if isinstance(current, Mapping) else EMPTY_DATA
     if not updates:
         return base, (), False
     mut: MapMutation[str, JSON] | None = None

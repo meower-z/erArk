@@ -199,17 +199,6 @@ def of(cid: int, game: core.GameState | None = None) -> ClothView:
     return readonly.view(str(cid), KEY, _view, game)
 
 
-def wearing_underwear(
-    cid: int, game: core.GameState | None = None
-) -> tuple[bool, bool]:
-    """零拷贝判断角色是否穿着胸衣与内裤，返回 (wear_bra, wear_pan)。"""
-    raw = working.get(str(cid), KEY, game)
-    cw = raw.get("cloth_wear") if isinstance(raw, Mapping) else None
-    if not isinstance(cw, Mapping):
-        return (False, False)
-    return (bool(cw.get("6")), bool(cw.get("9")))
-
-
 def clone_mutable_snapshot(
     cid: int, game: core.GameState | None = None
 ) -> game_type.CLOTH:

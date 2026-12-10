@@ -35,11 +35,6 @@ working.register(KEY, {})
 _open: dict[int, game_type.DIRTY] = {}
 
 
-def has_open_edits() -> bool:
-    """返回当前是否存在尚未退出提交的 editing(cid) 会话。"""
-    return bool(_open)
-
-
 def get(cid: int, field: str, game: core.GameState | None = None) -> Any:
     """零拷贝读取标量字段（a_clean、enema_capacity、absorbed_total_semen）"""
     if game is None and cid in _open:

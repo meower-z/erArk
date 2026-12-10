@@ -14,60 +14,14 @@ from Script.Core import num
 from Script.Core.num import Num
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import counts
-from plugins import character_predicate_index, working_buffer as working
+from plugins import working_buffer as working
 
 KEY = "body.status"
 """ 状态值在角色数据里的键 """
-PRED_NONZERO_STATUS = "status.nonzero_npc"
-""" 稀疏谓词：body.status 中存在任意非零状态值的非玩家干员 """
 PICKLED = "status_data"
 """ 版本 19 之前的存档里，角色对象上状态值的属性名 """
 
 working.register(KEY, kernel_state.EMPTY_DATA, counts.fold, direct_commit=True)
-
-
-def _pred_nonzero_status(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    st_raw = ch.data.get(KEY)
-    return kernel_state.is_mapping(st_raw) and any(
-        bool(v) for v in st_raw.values()
-    )
-
-
-character_predicate_index.register(
-    PRED_NONZERO_STATUS,
-    predicate=_pred_nonzero_status,
-    char_keys=(KEY,),
-    exclude_ids=("0",),
-    order_key=int,
-)
-
-
-def raw_map(cid: int, game: core.GameState | None = None) -> Mapping[str, Num]:
-    """零拷贝返回角色底层 body.status 只读映射（字符串键到数值），供热路径直接查值。"""
-    raw = working.get(str(cid), KEY, game)
-    return cast(Mapping[str, Num], raw) if kernel_state.is_mapping(raw) else {}
-
-
-def has_any_nonzero(cid: int, game: core.GameState | None = None) -> bool:
-    """零拷贝判断角色 body.status 中是否存在任意非零状态值；NPC 在未脏且已建索引时走 O(1) 稀疏桶。"""
-    who = str(cid)
-    if game is None and cid != 0:
-        _, base, revs = working.revision(KEY, working.ROSTER_REVISION)
-        if (
-            type(base) is core.GameState
-            and not revs[0]
-            and not revs[1]
-            and who in base.characters
-        ):
-            active = character_predicate_index.members(
-                base, PRED_NONZERO_STATUS
-            )
-            if active is not None:
-                return bool(active) and who in active
-    raw = working.get(who, KEY, game)
-    return kernel_state.is_mapping(raw) and any(bool(v) for v in raw.values())
 
 
 @core.rule(KEY)

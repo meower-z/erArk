@@ -17,7 +17,7 @@ from Script.Config import game_config
 from Script.Core import game_type
 from Script.Kernel import core
 from Script.Modules.domains import h_state_codec, h_state_group
-from plugins import character_predicate_index, working_buffer as working
+from plugins import working_buffer as working
 
 KEY = "h.state"
 """ H 状态在角色数据里的键 """
@@ -27,71 +27,9 @@ working.register(KEY, {})
 _open: dict[int, game_type.BODY_H_STATE] = {}
 
 
-PRED_SLEEP_PILLS = "h_state.sleep_pills"
-""" 稀疏谓词：当前存在安眠药生效状态的非玩家干员 """
-
-
-def _pred_sleep_pills(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    ch_h = ch.data.get(KEY)
-    if not isinstance(ch_h, Mapping):
-        return False
-    bi = ch_h.get("body_item")
-    if not isinstance(bi, Mapping):
-        return False
-    entry = bi.get("9")
-    return isinstance(entry, (tuple, list)) and bool(entry) and bool(entry[0])
-
-
-character_predicate_index.register(
-    PRED_SLEEP_PILLS,
-    predicate=_pred_sleep_pills,
-    char_keys=(KEY,),
-    exclude_ids=("0",),
-    order_key=int,
-)
-
-
 def has_open_edits() -> bool:
     """返回当前是否存在尚未退出提交的 editing(cid) 会话。"""
     return bool(_open)
-
-
-def has_any_sleep_pills() -> bool:
-    """以 O(1) 判断全局是否存在任意处于安眠药生效状态的非玩家干员。"""
-    if _open:
-        return True
-    _, base, revs = working.revision(KEY, working.ROSTER_REVISION)
-    if type(base) is not core.GameState or revs[0] or revs[1]:
-        return True
-    active = character_predicate_index.members(base, PRED_SLEEP_PILLS)
-    if active is not None:
-        return bool(active)
-    return True
-
-
-def has_any_active(cid: int, game: core.GameState | None = None) -> bool:
-    """零拷贝判断角色是否存在任意非默认 H 状态条目。"""
-    if game is None and cid in _open:
-        return True
-    raw = working.get(str(cid), KEY, game)
-    return isinstance(raw, Mapping) and bool(raw)
-
-
-def bondage_and_bathroom(
-    cid: int, game: core.GameState | None = None
-) -> tuple[int, bool]:
-    """一次读取角色的捆绑编号与浴室 H 标记，兼顾 editing(cid) 块内修改。"""
-    if game is None and cid in _open:
-        hs = _open[cid]
-        return (int(hs.bondage), bool(hs.h_in_bathroom))
-    raw = working.get(str(cid), KEY, game)
-    if not isinstance(raw, Mapping) or not raw:
-        return (0, False)
-    bond_raw = raw.get("bondage", 0)
-    bond_id = bond_raw if isinstance(bond_raw, int) else 0
-    return (bond_id, bool(raw.get("h_in_bathroom")))
 
 
 def get(cid: int, field: str, game: core.GameState | None = None) -> Any:
