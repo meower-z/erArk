@@ -209,29 +209,29 @@ def _raw_has_any(raw: Mapping[str, Any]) -> bool:
     )
 
 
-def get(cid: int, field: str, game: core.GameState | None = None) -> Any:
+def get(cid: int, field: str, game: working.StateView | None = None) -> Any:
     """快速读取单个标量字段"""
     if game is None and cid in _open:
         return getattr(_open[cid], field)
-    stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
+    if field not in _SCALAR_DEFAULTS:
+        raise KeyError(f"{KEY} has no scalar field {field}")
+    raw = working.get_field(str(cid), KEY, field, _SCALAR_DEFAULTS[field], game)
     if field in _TIME_FIELDS:
-        return _decode_time(stored.get(field))
+        return _decode_time(raw)
     if field in _PLACE_FIELDS:
-        return list(stored.get(field, ("0",)))
-    if field in _SCALAR_DEFAULTS:
-        return stored.get(field, _SCALAR_DEFAULTS[field])
-    raise KeyError(f"{KEY} has no scalar field {field}")
+        return list(cast(Any, raw))
+    return raw
 
 
 def part_sex(
-    cid: int, part_id: int, game: core.GameState | None = None
+    cid: int, part_id: int, game: working.StateView | None = None
 ) -> dict[str, Any] | None:
     """读取单个部位的破处/部位交初体验记录，无记录时返回 None"""
     if game is None and cid in _open:
         rec = _open[cid].first_part_sex_dict.get(part_id)
         return dict(rec) if rec is not None else None
-    parts = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
-        "first_part_sex_dict"
+    parts = working.get_field(
+        str(cid), KEY, "first_part_sex_dict", core.EMPTY_DATA, game
     )
     entry = parts.get(str(part_id)) if isinstance(parts, Mapping) else None
     if entry is None:
@@ -239,7 +239,7 @@ def part_sex(
     return cast(dict[str, Any], _decode_entry("first_part_sex_dict", entry))
 
 
-def has_any_record(cid: int, game: core.GameState | None = None) -> bool:
+def has_any_record(cid: int, game: working.StateView | None = None) -> bool:
     """判断当前周目是否存在任何一条性行为履历"""
     if game is None and cid in _open:
         return _open[cid].has_any_record()
@@ -249,43 +249,43 @@ def has_any_record(cid: int, game: core.GameState | None = None) -> bool:
 
 
 def has_part_sex(
-    cid: int, part_id: int, game: core.GameState | None = None
+    cid: int, part_id: int, game: working.StateView | None = None
 ) -> bool:
     """零拷贝判断是否存在指定部位的初次性交记录"""
     if game is None and cid in _open:
         return part_id in _open[cid].first_part_sex_dict
-    parts = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
-        "first_part_sex_dict"
+    parts = working.get_field(
+        str(cid), KEY, "first_part_sex_dict", core.EMPTY_DATA, game
     )
     return isinstance(parts, Mapping) and str(part_id) in parts
 
 
 def has_special(
-    cid: int, special_id: int, game: core.GameState | None = None
+    cid: int, special_id: int, game: working.StateView | None = None
 ) -> bool:
     """零拷贝判断是否存在指定特殊履历"""
     if game is None and cid in _open:
         return special_id in _open[cid].first_special_record_dict
-    spec = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
-        "first_special_record_dict"
+    spec = working.get_field(
+        str(cid), KEY, "first_special_record_dict", core.EMPTY_DATA, game
     )
     return isinstance(spec, Mapping) and str(special_id) in spec
 
 
 def has_shoot_body(
-    cid: int, part_id: int, game: core.GameState | None = None
+    cid: int, part_id: int, game: working.StateView | None = None
 ) -> bool:
     """零拷贝判断是否存在指定身体部位的初次射精记录"""
     if game is None and cid in _open:
         return part_id in _open[cid].first_shoot_body_dict
-    shoot = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
-        "first_shoot_body_dict"
+    shoot = working.get_field(
+        str(cid), KEY, "first_shoot_body_dict", core.EMPTY_DATA, game
     )
     return isinstance(shoot, Mapping) and str(part_id) in shoot
 
 
 def view(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> game_type.FIRST_RECORD:
     """按当前状态构造 FIRST_RECORD；editing 块内返回正在编辑的对象"""
     if game is None and cid in _open:
@@ -296,7 +296,7 @@ def view(
 
 
 def history(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> dict[int, game_type.FIRST_RECORD]:
     """读取全部历史周目履历，返回 {周目号int: FIRST_RECORD}"""
     stored = cast(Mapping[str, Any], working.get(str(cid), HISTORY, game))
@@ -314,23 +314,32 @@ def set(cid: int, **fields: Any) -> None:
         for name, val in fields.items():
             setattr(_open[cid], name, val)
         return
-    stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
-    new = dict(stored)
+    if not fields:
+        return
+    who = str(cid)
+    changed: list[tuple[str, core.JSON, core.JSON]] = []
     for name, val in fields.items():
         if name not in _SCALAR_DEFAULTS:
             raise KeyError(f"{KEY} has no scalar field {name}")
         default = _SCALAR_DEFAULTS[name]
-        enc: Any = (
+        enc: core.JSON = (
             _encode_time(val)
             if name in _TIME_FIELDS
-            else tuple(val) if name in _PLACE_FIELDS else val
+            else tuple(val) if name in _PLACE_FIELDS else cast(core.JSON, val)
         )
+        if not working.same(working.get_field(who, KEY, name, default), enc):
+            changed.append((name, enc, default))
+    if not changed:
+        return
+    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
+    new = dict(stored)
+    for name, enc, default in changed:
         if enc == default and type(enc) is type(default):
             new.pop(name, None)
         else:
-            new[name] = cast(core.JSON, enc)
+            new[name] = enc
     if not working.same(stored, new):
-        working.put(str(cid), KEY, cast(core.JSON, new))
+        working.put(who, KEY, cast(core.JSON, new))
 
 
 @contextmanager

@@ -70,13 +70,28 @@ def on_filled(fn: Notice) -> Notice:
     return fn
 
 
-def _tables(game: core.GameState | None) -> Mapping[str, Mapping[str, Any]]:
+def _tables(
+    game: working.StateView | None,
+) -> Mapping[str, Mapping[str, Any]]:
     return cast(
         Mapping[str, Mapping[str, Any]], working.get(None, SETTINGS, game)
     )
 
 
-def settings(table: str, game: core.GameState | None = None) -> dict[int, Any]:
+def _table_field(
+    table: str, game: working.StateView | None
+) -> Mapping[str, Any]:
+    if table not in TABLES:
+        raise KeyError(table)
+    return cast(
+        Mapping[str, Any],
+        working.get_field(None, SETTINGS, table, core.EMPTY_DATA, game),
+    )
+
+
+def settings(
+    table: str, game: working.StateView | None = None
+) -> dict[int, Any]:
     """
     一张设定表
     Keyword arguments:
@@ -85,7 +100,7 @@ def settings(table: str, game: core.GameState | None = None) -> dict[int, Any]:
     Return arguments:
     dict -- 设定id 到值，键为 int 的新字典
     """
-    return {int(cid): value for cid, value in _tables(game)[table].items()}
+    return {int(cid): value for cid, value in _table_field(table, game).items()}
 
 
 def setting(table: str, cid: int, *default: Any) -> Any:
@@ -98,7 +113,7 @@ def setting(table: str, cid: int, *default: Any) -> Any:
     Return arguments:
     Any -- 值
     """
-    values = _tables(None)[table]
+    values = _table_field(table, None)
     if str(cid) in values:
         return values[str(cid)]
     if default:
@@ -113,10 +128,10 @@ def set_settings(table: str, values: Mapping[int, Any]) -> None:
     table -- TABLES 里的表名
     values -- 设定id 到值
     """
-    old = _tables(None)
+    cur = _table_field(table, None)
     new = {str(cid): value for cid, value in values.items()}
-    if not working.same(old[table], new):
-        working.put(None, SETTINGS, {**old, table: new})
+    if not working.same(cur, new):
+        working.put(None, SETTINGS, {**_tables(None), table: new})
 
 
 def set_setting(table: str, cid: int, value: Any) -> None:

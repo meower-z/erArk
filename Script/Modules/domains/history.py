@@ -120,17 +120,13 @@ def today_count() -> int:
     return len(_ids(TODAY))
 
 
-def _log() -> Mapping[str, Any]:
-    return cast(Mapping[str, Any], working.get(None, LOG))
-
-
 def recent() -> list[str]:
     """
     玩家最近的行为id，旧的在前
     Return arguments:
     list -- 新的列表
     """
-    return list(cast(Sequence[str], _log()["recent"]))
+    return list(cast(Sequence[str], working.get_field(None, LOG, "recent", ())))
 
 
 def daily() -> str:
@@ -139,17 +135,17 @@ def daily() -> str:
     Return arguments:
     str -- 文本
     """
-    return cast(str, _log()["daily"])
+    return cast(str, working.get_field(None, LOG, "daily", ""))
 
 
 def _put_log(recent_ids: Sequence[str], daily_text: str) -> None:
-    old = _log()
-    new: dict[str, core.JSON] = {
-        "recent": tuple(recent_ids),
-        "daily": daily_text,
-    }
-    if tuple(old["recent"]) != new["recent"] or old["daily"] != new["daily"]:
-        working.put(None, LOG, new)
+    new_recent = tuple(recent_ids)
+    old_recent = tuple(
+        cast(Sequence[str], working.get_field(None, LOG, "recent", ()))
+    )
+    old_daily = cast(str, working.get_field(None, LOG, "daily", ""))
+    if old_recent != new_recent or old_daily != daily_text:
+        working.put(None, LOG, {"recent": new_recent, "daily": daily_text})
 
 
 def note_instruction(record: str, behavior_id: str) -> None:

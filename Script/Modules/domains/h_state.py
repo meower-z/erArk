@@ -39,48 +39,40 @@ def has_open_edits() -> bool:
     return bool(_open)
 
 
-def get(cid: int, field: str, game: core.GameState | None = None) -> Any:
+def get(cid: int, field: str, game: working.StateView | None = None) -> Any:
     """零拷贝读取单个标量/成对字段"""
     if game is None and cid in _open:
         return getattr(_open[cid], field)
     if field not in h_state_codec.SCALAR_DEFAULTS:
         raise KeyError(f"{KEY} has no scalar field {field}")
-    stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
-    val = stored.get(field, h_state_codec.SCALAR_DEFAULTS[field])
-    return list(val) if field == "condom_count" else val
+    default = h_state_codec.SCALAR_DEFAULTS[field]
+    val = working.get_field(str(cid), KEY, field, default, game)
+    return list(cast(Any, val)) if field == "condom_count" else val
 
 
 def body_item_on(
-    cid: int, item_id: int, game: core.GameState | None = None
+    cid: int, item_id: int, game: working.StateView | None = None
 ) -> bool:
     """零拷贝判断指定身体道具是否启用"""
     if game is None and cid in _open:
         entry = _open[cid].body_item.get(item_id)
         return bool(entry[1]) if entry is not None else False
-    bi = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
-        "body_item"
-    )
-    if bi is None or (
-        type(bi) not in h_state_codec.MAPS and not isinstance(bi, Mapping)
-    ):
+    bi = working.get_field(str(cid), KEY, "body_item", core.EMPTY_DATA, game)
+    if not bi or not isinstance(bi, Mapping):
         return False
     entry = cast(Mapping[str, Any], bi).get(str(item_id))
     return bool(entry[0]) if entry is not None else False
 
 
 def body_item_end(
-    cid: int, item_id: int, game: core.GameState | None = None
+    cid: int, item_id: int, game: working.StateView | None = None
 ) -> datetime.datetime | None:
     """读取指定身体道具的结束时间，未设置时返回 None"""
     if game is None and cid in _open:
         entry = _open[cid].body_item.get(item_id)
         return entry[2] if entry is not None else None
-    bi = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
-        "body_item"
-    )
-    if bi is None or (
-        type(bi) not in h_state_codec.MAPS and not isinstance(bi, Mapping)
-    ):
+    bi = working.get_field(str(cid), KEY, "body_item", core.EMPTY_DATA, game)
+    if not bi or not isinstance(bi, Mapping):
         return None
     entry = cast(Mapping[str, Any], bi).get(str(item_id))
     return h_state_codec.decode_end(entry[1]) if entry is not None else None
@@ -89,7 +81,7 @@ def body_item_end(
 def active_body_items(
     cid: int,
     ids: Collection[int] | None = None,
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
 ) -> list[tuple[int, datetime.datetime | None]]:
     """返回处于启用状态的身体道具列表 [(item_id, end_time)]，无启用项时零拷贝返回空表"""
     if game is None and cid in _open:
@@ -100,12 +92,8 @@ def active_body_items(
             for i in target_ids
             if i in bi_open and bi_open[i][1]
         ]
-    bi = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
-        "body_item"
-    )
-    if not bi or (
-        type(bi) not in h_state_codec.MAPS and not isinstance(bi, Mapping)
-    ):
+    bi = working.get_field(str(cid), KEY, "body_item", core.EMPTY_DATA, game)
+    if not bi or not isinstance(bi, Mapping):
         return []
     bi_map = cast(Mapping[str, Any], bi)
     if ids is not None:
@@ -123,39 +111,31 @@ def active_body_items(
 
 
 def orgasm_level(
-    cid: int, part_id: int, game: core.GameState | None = None
+    cid: int, part_id: int, game: working.StateView | None = None
 ) -> int:
     """零拷贝读取单个部位的高潮等级（默认 0）"""
     if game is None and cid in _open:
         return int(_open[cid].orgasm_level.get(part_id, 0))
-    ol = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
-        "orgasm_level"
-    )
-    if ol is None or (
-        type(ol) not in h_state_codec.MAPS and not isinstance(ol, Mapping)
-    ):
+    ol = working.get_field(str(cid), KEY, "orgasm_level", core.EMPTY_DATA, game)
+    if not ol or not isinstance(ol, Mapping):
         return 0
     return int(cast(Mapping[str, Any], ol).get(str(part_id), 0))
 
 
 def orgasm_level_map(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> Mapping[int, int]:
     """零拷贝读取角色非零部位的高潮等级映射，无高潮记录时返回空只读映射"""
     if game is None and cid in _open:
         return _open[cid].orgasm_level
-    ol = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
-        "orgasm_level"
-    )
-    if not ol or (
-        type(ol) not in h_state_codec.MAPS and not isinstance(ol, Mapping)
-    ):
+    ol = working.get_field(str(cid), KEY, "orgasm_level", core.EMPTY_DATA, game)
+    if not ol or not isinstance(ol, Mapping):
         return _EMPTY_INT_MAP
     return {int(k): int(v) for k, v in cast(Mapping[str, Any], ol).items()}
 
 
 def orgasm_count_totals(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> tuple[int, int]:
     """零拷贝汇总全部快感部位的单指令高潮总数与单次 H 高潮总数"""
     if game is None and cid in _open:
@@ -167,12 +147,8 @@ def orgasm_count_totals(
             single_total += entry[0]
             all_total += entry[1]
         return single_total, all_total
-    oc = cast(Mapping[str, Any], working.get(str(cid), KEY, game)).get(
-        "orgasm_count"
-    )
-    if not oc or (
-        type(oc) not in h_state_codec.MAPS and not isinstance(oc, Mapping)
-    ):
+    oc = working.get_field(str(cid), KEY, "orgasm_count", core.EMPTY_DATA, game)
+    if not oc or not isinstance(oc, Mapping):
         return 0, 0
     states = game_config.config_character_state
     single_total = 0
@@ -186,7 +162,7 @@ def orgasm_count_totals(
 
 
 def view(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> game_type.BODY_H_STATE:
     """构造 BODY_H_STATE 视图；editing 块内返回正在编辑的对象"""
     if game is None and cid in _open:
@@ -204,19 +180,32 @@ def set(cid: int, **fields: Any) -> None:
                 _open[cid], name, list(val) if name == "condom_count" else val
             )
         return
-    stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
-    new = dict(stored)
+    if not fields:
+        return
+    who = str(cid)
+    changed: list[tuple[str, core.JSON, core.JSON]] = []
     for name, val in fields.items():
         if name not in h_state_codec.SCALAR_DEFAULTS:
             raise KeyError(f"{KEY} has no scalar field {name}")
         default = h_state_codec.SCALAR_DEFAULTS[name]
-        enc: Any = tuple(val) if name == "condom_count" else val
+        enc: core.JSON = (
+            tuple(val) if name == "condom_count" else cast(core.JSON, val)
+        )
+        cur = working.get_field(who, KEY, name, default)
+        if working.same(cur, enc):
+            continue
+        changed.append((name, enc, default))
+    if not changed:
+        return
+    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
+    new = dict(stored)
+    for name, enc, default in changed:
         if enc == default and type(enc) is type(default):
             new.pop(name, None)
         else:
-            new[name] = cast(core.JSON, enc)
+            new[name] = enc
     if not working.same(stored, new):
-        working.put(str(cid), KEY, cast(core.JSON, new))
+        working.put(who, KEY, cast(core.JSON, new))
 
 
 def set_body_item(
@@ -233,20 +222,33 @@ def set_body_item(
             end_time,
         ]
         return
-    stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
-    bi = dict(cast(Mapping[str, core.JSON], stored.get("body_item", {})))
+    who = str(cid)
+    raw_bi = working.get_field(who, KEY, "body_item", core.EMPTY_DATA)
+    cur_bi = (
+        cast(Mapping[str, core.JSON], raw_bi)
+        if isinstance(raw_bi, Mapping)
+        else core.EMPTY_DATA
+    )
     end_enc, key = h_state_codec.encode_end(end_time), str(item_id)
     if not active and end_enc is None:
+        if key not in cur_bi:
+            return
+        bi = dict(cur_bi)
         bi.pop(key, None)
     else:
-        bi[key] = (bool(active), end_enc)
+        entry: core.JSON = (bool(active), end_enc)
+        if key in cur_bi and working.same(cur_bi[key], entry):
+            return
+        bi = dict(cur_bi)
+        bi[key] = entry
+    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
     new = dict(stored)
     if bi:
         new["body_item"] = bi
     else:
         new.pop("body_item", None)
     if not working.same(stored, new):
-        working.put(str(cid), KEY, cast(core.JSON, new))
+        working.put(who, KEY, cast(core.JSON, new))
 
 
 @contextmanager

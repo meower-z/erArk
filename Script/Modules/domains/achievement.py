@@ -58,11 +58,11 @@ schema.declare_struct(
 )
 
 
-def _data(game: core.GameState | None) -> Mapping[str, core.JSON]:
+def _data(game: working.StateView | None) -> Mapping[str, core.JSON]:
     return cast(Mapping[str, core.JSON], working.get(None, KEY, game))
 
 
-def get(name: str, game: core.GameState | None = None) -> Any:
+def get(name: str, game: working.StateView | None = None) -> Any:
     """
     一个属性的值
     Keyword arguments:
@@ -71,7 +71,7 @@ def get(name: str, game: core.GameState | None = None) -> Any:
     Return arguments:
     Any -- 新的值：int、list 或键为 int 的 dict
     """
-    return _decode(_data(game)[name])
+    return _decode(working.get_field(None, KEY, name, DEFAULT[name], game))
 
 
 def done(achievement_id: int) -> bool:
@@ -80,14 +80,16 @@ def done(achievement_id: int) -> bool:
     Keyword arguments:
     achievement_id -- 成就编号
     """
-    return bool(
-        cast(Mapping[str, Any], _data(None)["achievement_dict"]).get(
-            str(achievement_id), False
-        )
+    table = cast(
+        Mapping[str, Any],
+        working.get_field(
+            None, KEY, "achievement_dict", DEFAULT["achievement_dict"]
+        ),
     )
+    return bool(table.get(str(achievement_id), False))
 
 
-def view(game: core.GameState | None = None) -> game_type.ACHIEVEMENT:
+def view(game: working.StateView | None = None) -> game_type.ACHIEVEMENT:
     """
     全部属性，装在一个新的 ACHIEVEMENT 对象里；改它不改 GameState
     Keyword arguments:
@@ -101,7 +103,7 @@ def view(game: core.GameState | None = None) -> game_type.ACHIEVEMENT:
     return shown
 
 
-def stored(game: core.GameState | None = None) -> Mapping[str, core.JSON]:
+def stored(game: working.StateView | None = None) -> Mapping[str, core.JSON]:
     """
     存着的 JSON 值，新周目继承时整个带过去
     Keyword arguments:
@@ -129,10 +131,10 @@ def put(name: str, value: Any) -> None:
     name -- ACHIEVEMENT 的属性名
     value -- 新值
     """
-    old = _data(None)
     new = _encode(value)
-    if _encode(_decode(old[name])) != new:
-        working.put(None, KEY, {**old, name: new})
+    cur = working.get_field(None, KEY, name, DEFAULT[name])
+    if _encode(_decode(cur)) != new:
+        working.put(None, KEY, {**_data(None), name: new})
 
 
 def add(name: str, by: int = 1) -> None:
