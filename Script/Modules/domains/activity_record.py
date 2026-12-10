@@ -14,7 +14,7 @@ from typing import Any, ClassVar, cast
 
 from Script.Core import game_type
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import kitchen
 
 NO_START = datetime.datetime(1, 1, 1)
@@ -187,7 +187,7 @@ def record(
     old: Mapping[str, core.JSON],
     fields: Mapping[str, object],
     kind: type[_Record],
-) -> dict[str, core.JSON]:
+) -> core.StateData:
     """
     把 fields 并进存下的记录 old，与默认相同的字段不存。
     未知的字段名报 AttributeError，不在整游戏分钟上的开始时间报 ValueError
@@ -196,16 +196,39 @@ def record(
     fields -- 字段名到新值
     kind -- Behavior 或 Event
     Return arguments:
-    dict -- 新记录
+    StateData -- 已校验的持久化新记录（无改动时原样返回）
     """
-    new = dict(old)
+    base = kernel_state.frozen_data(old)
+    if not fields:
+        return base
     defaults = BEHAVIOR_DEFAULT if kind is Behavior else EVENT_DEFAULT
-    for name, value in fields.items():
-        if name not in kind._fields:
+    allowed = kind._fields
+    if len(fields) == 1:
+        ((name, value),) = fields.items()
+        if name not in allowed:
             raise AttributeError(f"{kind.__name__} has no field {name}")
         encoded = _encode(name, value)
         if encoded is None or _same(encoded, defaults.get(name)):
-            new.pop(name, None)
+            return kernel_state.map_delete(base, name) if name in base else base
+        cur = base.get(name)
+        if cur is not None and _same(cur, encoded):
+            return base
+        return kernel_state.map_set(base, name, encoded)
+    batch: kernel_state.MapBatch | None = None
+    for name, value in fields.items():
+        if name not in allowed:
+            raise AttributeError(f"{kind.__name__} has no field {name}")
+        encoded = _encode(name, value)
+        if encoded is None or _same(encoded, defaults.get(name)):
+            if name in base:
+                if batch is None:
+                    batch = kernel_state.MapBatch(base)
+                batch.pop(name, None)
         else:
-            new[name] = encoded
-    return new
+            cur = base.get(name)
+            if cur is not None and _same(cur, encoded):
+                continue
+            if batch is None:
+                batch = kernel_state.MapBatch(base)
+            batch[name] = encoded
+    return base if batch is None else batch.finish()

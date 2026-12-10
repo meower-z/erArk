@@ -127,7 +127,9 @@ def update_behavior(cid: int, **fields: object) -> None:
     fields -- 字段名到新值，名字与类型同 game_type.Behavior
     """
     old = _get(cid, BEHAVIOR, None)
-    working.put(str(cid), BEHAVIOR, record(old, fields, Behavior))
+    new = record(old, fields, Behavior)
+    if new is not old:
+        working.put(str(cid), BEHAVIOR, new)
 
 
 def set_behavior(cid: int, **fields: object) -> None:
@@ -138,7 +140,9 @@ def set_behavior(cid: int, **fields: object) -> None:
     cid -- 角色id
     fields -- 字段名到新值，名字与类型同 game_type.Behavior
     """
-    working.put(str(cid), BEHAVIOR, record({}, fields, Behavior))
+    working.put(
+        str(cid), BEHAVIOR, record(kernel_state.EMPTY_DATA, fields, Behavior)
+    )
 
 
 @memoised
@@ -251,12 +255,14 @@ def event(cid: int, game: core.GameState | None = None) -> Event:
 def update_event(cid: int, **fields: object) -> None:
     """改角色当前事件的给出字段，别的字段不变，写进当前缓冲区"""
     old = _get(cid, EVENT, None)
-    working.put(str(cid), EVENT, record(old, fields, Event))
+    new = record(old, fields, Event)
+    if new is not old:
+        working.put(str(cid), EVENT, new)
 
 
 def set_event(cid: int, **fields: object) -> None:
     """把角色当前事件换成默认事件（同 Chara_Event()）再改给出的字段，写进当前缓冲区"""
-    working.put(str(cid), EVENT, record({}, fields, Event))
+    working.put(str(cid), EVENT, record(kernel_state.EMPTY_DATA, fields, Event))
 
 
 def position_tuple(
