@@ -211,8 +211,7 @@ class StateExprEvaluator:
         time_window: tuple[int, int, int] | None = None,
         shared_ids: frozenset[int] | None = None,
         shared_bool_memo: dict[int, bool] | None = None,
-        shared_formula_memo: dict[int, int | Fraction] | None = None,
-        preloaded_clock: int | None = None,
+        shared_formula_memo: dict[int, Fraction] | None = None,
     ) -> None:
         """初始化只读状态上下文，并构造委托 PyEvaluator 的无冲突代理。"""
         self._game = game
@@ -226,8 +225,8 @@ class StateExprEvaluator:
         self._char_data_loaded = False
         self._char_action_obj: Any = None
         self._char_action_loaded = False
-        self._clock: int = 0 if preloaded_clock is None else preloaded_clock
-        self._clock_loaded = preloaded_clock is not None
+        self._clock: int = 0
+        self._clock_loaded = False
         self._time_window = time_window
         self._py_eval = PyEvaluator(
             _StateAttrProxy(self._compute_raw),
@@ -567,14 +566,13 @@ def eval_time_elapse_py(
     emitted: list[core.Effect | None] = []
     if char_rules:
         any_filter = any(r.action_ids is not None for r in char_rules)
-        clock_val = int(game.clock)
         active_shared_ids = (
             global_ids_for_rules(char_rules)
             if shared_ids is None
             else shared_ids
         )
         shared_bool: dict[int, bool] = {}
-        shared_form: dict[int, int | Fraction] = {}
+        shared_form: dict[int, Fraction] = {}
         for who in sorted(game.characters):
             ch = game.characters[who]
             act_id = (
@@ -598,7 +596,6 @@ def eval_time_elapse_py(
                 shared_ids=active_shared_ids if active_shared_ids else None,
                 shared_bool_memo=shared_bool if active_shared_ids else None,
                 shared_formula_memo=shared_form if active_shared_ids else None,
-                preloaded_clock=clock_val,
             )
             overrides: dict[tuple[str | None, str], int | Fraction] | None = (
                 {} if has_dup_char else None

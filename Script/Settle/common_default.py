@@ -26,28 +26,6 @@ from Script.Modules.domains import scene_state
 _: FunctionType = get_text._
 """ 翻译api """
 
-_BAD_STATE_SET = frozenset((18, 19, 20))
-_MENTAL_STATE_SET = frozenset((9, 10, 11, 13, 14, 15, 16, 18, 19, 20))
-_MARK_DEBUFF_STATES = frozenset((13, 15, 17, 18, 20))
-_POSITIVE_STATES = frozenset((8, 9, 10, 11, 12, 13, 14, 15, 16))
-_NEGATIVE_STATES = frozenset((17, 18, 19, 20))
-_AROMA3_STATES = frozenset((17, 18, 19, 20))
-_EXTRA_FEEL_STATES = frozenset((10, 14, 16, 17))
-_feel_state_set_cache: tuple[object, int, frozenset[int]] | None = None
-
-
-def _get_feel_state_set() -> frozenset[int]:
-    """惰性缓存全部快感状态编号集合，配置表变更时自动重建。"""
-    global _feel_state_set_cache
-    cfg = game_config.config_character_state
-    cfg_len = len(cfg)
-    cached = _feel_state_set_cache
-    if cached is not None and cached[0] is cfg and cached[1] == cfg_len:
-        return cached[2]
-    result = frozenset(sid for sid, data in cfg.items() if data.type == 0)
-    _feel_state_set_cache = (cfg, cfg_len, result)
-    return result
-
 
 def base_chara_hp_mp_common_settle(
     character_id: int,
@@ -243,9 +221,12 @@ def base_chara_state_common_settle(
     if activity.dead(character_id):
         return
 
-    feel_state_set = _get_feel_state_set()
-    bad_state_set = _BAD_STATE_SET
-    mentel_state_set = _MENTAL_STATE_SET
+    feel_state_set = []  # 快感状态
+    for tem_state_id in game_config.config_character_state:
+        if game_config.config_character_state[tem_state_id].type == 0:
+            feel_state_set.append(tem_state_id)
+    bad_state_set = {18, 19, 20}  # 负面状态，恐怖抑郁反感
+    mentel_state_set = {9, 10, 11, 13, 14, 15, 16, 18, 19, 20}  # 心智状态
 
     # 基础固定值
     time_base_value = add_time + base_value
@@ -340,7 +321,7 @@ def base_chara_state_common_settle(
     status.add(character_id, state_id, final_value, max=99999, min=0)
 
     # 顺从对恭顺、露出对羞耻、施虐对先导、受虐对苦痛而产生的额外快感
-    if state_id in _EXTRA_FEEL_STATES:
+    if state_id in [10, 14, 16, 17]:
         extra_feel_settle(
             character_id,
             state_id,
@@ -483,93 +464,131 @@ def chara_base_state_adjust(
     """
 
     ability_level = max(0, ability_level)
+
+    # 系数加成
     final_adjust: float = 0
-    if state_id in _MARK_DEBUFF_STATES:
+    # 能力修正
+    if state_id in [13, 15, 17, 18, 20]:  # 与刻印相关的角色状态id
         feel_adjust = attr_calculation.get_mark_debuff_adjust(ability_level)
     else:
         feel_adjust = handle_ability.get_ability_adjust(ability_level)
     final_adjust += feel_adjust
-    tal = abilities.talent_snapshot(character_id)
-    if state_id in (9, 14):
-        if tal.get("271") == 1:
+    # 素质修正
+    if state_id in [9, 14]:  # 习得、先导
+        # 勤劳
+        if abilities.talent(character_id)[271] == 1:
             final_adjust += 0.3
-        elif tal.get("272") == 1:
+        # 懒散
+        elif abilities.talent(character_id)[272] == 1:
             final_adjust -= 0.3
-        if tal.get("358") == 1:
+        # 教官
+        if abilities.talent(character_id)[358] == 1:
             final_adjust += 0.5
-    elif state_id in (10, 15):
-        if tal.get("273") == 1:
+    if state_id in [10, 15]:  # 恭顺、屈服
+        # 脆弱
+        if abilities.talent(character_id)[273] == 1:
             final_adjust += 0.3
-        elif tal.get("274") == 1:
+        # 坚强
+        elif abilities.talent(character_id)[274] == 1:
             final_adjust -= 0.3
-        if tal.get("225") == 1:
+        # 献身
+        if abilities.talent(character_id)[225] == 1:
             final_adjust += 0.4
-    elif state_id in (11, 13):
-        if tal.get("275") == 1:
+    if state_id in [11, 13]:  # 好意、快乐
+        # 热情
+        if abilities.talent(character_id)[275] == 1:
             final_adjust += 0.3
-        elif tal.get("276") == 1:
+        # 孤僻
+        elif abilities.talent(character_id)[276] == 1:
             final_adjust -= 0.3
-    elif state_id in (12, 16):
-        if tal.get("277") == 1:
+    if state_id in [12, 16]:  # 欲情、羞耻
+        # 羞耻
+        if abilities.talent(character_id)[277] == 1:
             final_adjust += 0.3
-        elif tal.get("278") == 1:
+        # 开放
+        elif abilities.talent(character_id)[278] == 1:
             final_adjust -= 0.3
-    if state_id == 14 and tal.get("229") == 1:
+    # 施虐狂
+    if abilities.talent(character_id)[229] == 1 and state_id == 14:
         final_adjust += 0.4
-    elif state_id == 17 and tal.get("230") == 1:
+    # 受虐狂
+    if abilities.talent(character_id)[230] == 1 and state_id == 17:
         final_adjust += 0.4
-    if tal.get("223") == 1:
+    # 感情缺乏
+    if abilities.talent(character_id)[223] == 1:
         final_adjust -= 0.4
+    # 信物修正
     now_token = player_collection.get("eqip_token")[1]
     token_adjust: float = 0
     if len(now_token):
+        # 信物干员的基础调整为0.5
         if character_id in now_token:
             token_adjust += 0.5
+        # 全体干员+数量*0.01
         token_adjust += len(now_token) * 0.01
-    ch_flags = flags.of(character_id)
-    aroma = ch_flags.get("aromatherapy", 0)
-    if aroma:
-        if aroma == 2 and state_id == 9:
+    # 调香
+    if flags.get(character_id, "aromatherapy"):
+        if flags.get(character_id, "aromatherapy") == 2 and state_id == 9:
             final_adjust += 1
-        elif aroma == 3 and state_id in _AROMA3_STATES:
+        elif flags.get(character_id, "aromatherapy") == 3 and state_id in [
+            17,
+            18,
+            19,
+            20,
+        ]:
             final_adjust -= 0.5
-        elif aroma == 4 and state_id == 12:
+        elif flags.get(character_id, "aromatherapy") == 4 and state_id == 12:
             final_adjust += 1
-    if state_id == 12 and hypnosis.get(
-        character_id, "increase_body_sensitivity"
+    # 催眠-敏感
+    if (
+        hypnosis.get(character_id, "increase_body_sensitivity")
+        and state_id == 12
     ):
         final_adjust += 2
-    if ch_flags.get("is_h") and modes.group_sex():
+    # 群交中会因在场的其他干员人数进行调整
+    if flags.get(
+        character_id, "is_h"
+    ) and handle_premise.handle_group_sex_mode_on(character_id):
         scene_path_str = map_handle.get_map_system_path_str_for_list(
             activity.position(character_id)
         )
         other_npc_num = len(scene_state.occupants(scene_path_str)) - 2
+        # 最大只能吃十个人的加成
         other_npc_num = min(10, other_npc_num)
         final_adjust += other_npc_num * 0.05
     now_difficulty = playthrough.setting(playthrough.DIFFICULTY, 3)
     difficulty_adjust = difficulty_service.get_difficulty_coefficient(
         now_difficulty
     )
-    if state_id in _POSITIVE_STATES:
+    # 对正面状态的加成
+    if state_id in [8, 9, 10, 11, 12, 13, 14, 15, 16]:
+        # 攻略进度素质
         character_fall_level = attr_calculation.get_character_fall_level(
             character_id
         )
         final_adjust += character_fall_level * 0.05
+        # 信物
         final_adjust += token_adjust
+        # 难度调整
         if difficulty_adjust > 1:
             final_adjust *= difficulty_adjust
         else:
             final_adjust /= difficulty_adjust
-    elif state_id in _NEGATIVE_STATES:
+    # 对负面状态的
+    elif state_id in [17, 18, 19, 20]:
+        # 攻略进度素质
         character_fall_level = attr_calculation.get_character_fall_level(
             character_id
         )
         final_adjust -= character_fall_level * 0.2
+        # 信物
         final_adjust -= token_adjust
+        # 难度调整
         if difficulty_adjust > 1:
             final_adjust /= difficulty_adjust
         else:
             final_adjust *= difficulty_adjust
+    # 保证最终值不为负数
     final_adjust = max(0, final_adjust)
 
     return final_adjust

@@ -125,7 +125,7 @@ _CMP_ALIASES: dict[str, CmpOp] = {
     "ge": "ge",
     ">=": "ge",
 }
-_CMP_FUNCS: dict[str, Callable[[int | Fraction, int | Fraction], bool]] = {
+_CMP_FUNCS: dict[str, Callable[[Fraction, Fraction], bool]] = {
     "eq": operator.eq,
     "ne": operator.ne,
     "lt": operator.lt,
@@ -148,29 +148,8 @@ def check_scalar(value: Any) -> ScalarValue:
     raise TypeError(f"expected scalar value, got {type(value).__name__}")
 
 
-def _to_exact_num(value: Any) -> int | Fraction:
-    """将精确整数或 Fraction 归一化为 int | Fraction，严格拒绝 bool 与 float。"""
-    t = type(value)
-    if t is int or t is Fraction:
-        return value
-    if isinstance(value, bool):
-        raise TypeError("formula value must be int or Fraction, not bool")
-    if isinstance(value, Fraction):
-        return value
-    if isinstance(value, int):
-        return int(value)
-    raise TypeError(
-        f"formula value must be int or Fraction, got {type(value).__name__}"
-    )
-
-
 def to_fraction(value: Any) -> Fraction:
     """将精确整数或 Fraction 转为 Fraction，严格拒绝 bool 与 float。"""
-    t = type(value)
-    if t is Fraction:
-        return value
-    if t is int:
-        return Fraction(value, 1)
     if isinstance(value, bool):
         raise TypeError("formula value must be int or Fraction, not bool")
     if isinstance(value, Fraction):
@@ -407,10 +386,10 @@ class PyEvaluator:
         default_none: bool = False,
         jitter_ctx: Callable[[], tuple[int, int, int, str]] | None = None,
         bool_memo: dict[int, bool] | None = None,
-        formula_memo: dict[int, int | Fraction] | None = None,
+        formula_memo: dict[int, Fraction] | None = None,
         shared_ids: frozenset[int] | None = None,
         shared_bool_memo: dict[int, bool] | None = None,
-        shared_formula_memo: dict[int, int | Fraction] | None = None,
+        shared_formula_memo: dict[int, Fraction] | None = None,
     ) -> None:
         """初始化求值快照、回调与可选外部缓存。"""
         self._snap = snap
@@ -463,50 +442,46 @@ class PyEvaluator:
         self._fc[name] = res
         return res
 
-    def formula_num(self, spec: tuple[Any, ...]) -> int | Fraction:
-        """递归求值公式规格元组并返回精确 int 或 Fraction，启用 spec 记忆化时消除重复子表达式求值。"""
-        fm = self._fm
-        if fm is not None:
-            sid = id(spec)
-            sids = self._shared_ids
-            if sids is not None and sid in sids:
-                sfm = self._sfm
-                assert sfm is not None
-                hit = sfm.get(sid)
-                if hit is not None:
-                    return hit
-                res = self._eval_formula_num(spec)
-                sfm[sid] = res
-                return res
-            hit = fm.get(sid)
-            if hit is not None:
-                return hit
-            res = self._eval_formula_num(spec)
-            fm[sid] = res
-            return res
-        return self._eval_formula_num(spec)
-
-    def _eval_formula_num(self, spec: tuple[Any, ...]) -> int | Fraction:
+    def formula(self, spec: tuple[Any, ...]) -> Fraction:
+        """递归求值公式规格元组并返回精确 Fraction。"""
         tag = spec[0]
         if tag == "const":
-            return spec[1] if spec[2] == 1 else Fraction(spec[1], spec[2])
+            return Fraction(spec[1], spec[2])
+        if self._fm is not None or self._sfm is not None:
+            sid = id(spec)
+            use_shared = (
+                self._shared_ids is not None
+                and self._sfm is not None
+                and sid in self._shared_ids
+            )
+            memo = self._sfm if use_shared else self._fm
+            if memo is not None:
+                hit = memo.get(sid)
+                if hit is not None:
+                    return hit
+                res = self._eval_formula(spec, tag)
+                memo[sid] = res
+                return res
+        return self._eval_formula(spec, tag)
+
+    def _eval_formula(self, spec: tuple[Any, ...], tag: str) -> Fraction:
         if tag == "attr":
             raw = self._attr(spec[1])
             if raw is None and self._default_none:
-                return 0
-            return _to_exact_num(raw)
+                return Fraction(0, 1)
+            return to_fraction(raw)
         if tag == "callback":
             return self._formula_cb(spec[1])
         if tag == "neg":
-            return -self.formula_num(spec[1])
+            return -self.formula(spec[1])
         if tag == "abs":
-            return abs(self.formula_num(spec[1]))
+            return abs(self.formula(spec[1]))
         if tag == "floor":
-            return math.floor(self.formula_num(spec[1]))
+            return Fraction(math.floor(self.formula(spec[1])), 1)
         if tag == "trunc":
-            return math.trunc(self.formula_num(spec[1]))
+            return Fraction(math.trunc(self.formula(spec[1])), 1)
         if tag == "jitter":
-            base_val = self.formula_num(spec[1])
+            base_val = self.formula(spec[1])
             low, high, salt = spec[2], spec[3], spec[4]
             if low > high:
                 raise ValueError("clamp lower bound exceeds upper bound")
@@ -523,107 +498,75 @@ class PyEvaluator:
             root = self._attr(spec[1])
             leaf = _walk_py_mapping(root, spec[2])
             if leaf is _MISSING or leaf is None:
-                return spec[3] if spec[4] == 1 else Fraction(spec[3], spec[4])
-            return _to_exact_num(leaf)
+                return Fraction(spec[3], spec[4])
+            return to_fraction(leaf)
         if tag == "add":
-            acc: int | Fraction = 0
-            for item in spec[1]:
-                acc += self.formula_num(item)
-            return acc
+            return sum((self.formula(x) for x in spec[1]), Fraction(0, 1))
         if tag == "sub":
-            return self.formula_num(spec[1]) - self.formula_num(spec[2])
+            return self.formula(spec[1]) - self.formula(spec[2])
         if tag == "mul":
-            acc_mul: int | Fraction = 1
+            acc = Fraction(1, 1)
             for item in spec[1]:
-                acc_mul *= self.formula_num(item)
-            return acc_mul
+                acc *= self.formula(item)
+            return acc
         if tag == "div":
-            lhs, rhs = self.formula_num(spec[1]), self.formula_num(spec[2])
+            lhs, rhs = self.formula(spec[1]), self.formula(spec[2])
             if rhs == 0:
                 raise ZeroDivisionError("division by zero in formula")
-            if type(lhs) is int and type(rhs) is int:
-                return Fraction(lhs, rhs)
-            return to_fraction(lhs) / to_fraction(rhs)
+            return lhs / rhs
         if tag == "min":
-            items = spec[1]
-            best = self.formula_num(items[0])
-            for item in items[1:]:
-                cand = self.formula_num(item)
-                if cand < best:
-                    best = cand
-            return best
+            return min(self.formula(x) for x in spec[1])
         if tag == "max":
-            items = spec[1]
-            best = self.formula_num(items[0])
-            for item in items[1:]:
-                cand = self.formula_num(item)
-                if cand > best:
-                    best = cand
-            return best
+            return max(self.formula(x) for x in spec[1])
         if tag == "clamp":
-            val = self.formula_num(spec[1])
-            lo = self.formula_num(spec[2])
-            hi = self.formula_num(spec[3])
+            val, lo, hi = (
+                self.formula(spec[1]),
+                self.formula(spec[2]),
+                self.formula(spec[3]),
+            )
             if lo > hi:
                 raise ValueError("clamp lower bound exceeds upper bound")
             return lo if val < lo else (hi if val > hi else val)
-        return self.formula_num(spec[2] if self.boolean(spec[1]) else spec[3])
-
-    def formula(self, spec: tuple[Any, ...]) -> Fraction:
-        """递归求值公式规格元组并返回精确 Fraction。"""
-        return to_fraction(self.formula_num(spec))
+        return self.formula(spec[2] if self.boolean(spec[1]) else spec[3])
 
     def boolean(self, spec: tuple[Any, ...]) -> bool:
         """递归求值布尔条件规格元组，支持短路与记忆化。"""
-        bm = self._bm
-        if bm is not None:
-            sid = id(spec)
-            sids = self._shared_ids
-            if sids is not None and sid in sids:
-                sbm = self._sbm
-                assert sbm is not None
-                hit = sbm.get(sid)
-                if hit is not None:
-                    return hit
-                res = self._eval_boolean(spec)
-                sbm[sid] = res
-                return res
-            hit = bm.get(sid)
-            if hit is not None:
-                return hit
-            res = self._eval_boolean(spec)
-            bm[sid] = res
-            return res
-        return self._eval_boolean(spec)
-
-    def _eval_boolean(self, spec: tuple[Any, ...]) -> bool:
         tag = spec[0]
         if tag == "const":
             return bool(spec[1])
+        if self._bm is not None or self._sbm is not None:
+            sid = id(spec)
+            use_shared = (
+                self._shared_ids is not None
+                and self._sbm is not None
+                and sid in self._shared_ids
+            )
+            memo = self._sbm if use_shared else self._bm
+            if memo is not None:
+                hit = memo.get(sid)
+                if hit is not None:
+                    return hit
+                res = self._eval_boolean(spec, tag)
+                memo[sid] = res
+                return res
+        return self._eval_boolean(spec, tag)
+
+    def _eval_boolean(self, spec: tuple[Any, ...], tag: str) -> bool:
         if tag == "not":
             return not self.boolean(spec[1])
         if tag == "and":
-            for item in spec[1]:
-                if not self.boolean(item):
-                    return False
-            return True
+            return all(self.boolean(x) for x in spec[1])
         if tag == "or":
-            for item in spec[1]:
-                if self.boolean(item):
-                    return True
-            return False
+            return any(self.boolean(x) for x in spec[1])
         if tag == "cmp":
             return _CMP_FUNCS[spec[1]](
-                self.formula_num(spec[2]), self.formula_num(spec[3])
+                self.formula(spec[2]), self.formula(spec[3])
             )
         if tag == "attr_eq":
             return bool(self._attr(spec[1]) == spec[2])
         if tag == "attr_in":
             actual = self._attr(spec[1])
-            for c in spec[2]:
-                if actual == c:
-                    return True
-            return False
+            return any(bool(actual == c) for c in spec[2])
         if tag == "attr_contains":
             container = self._attr(spec[1])
             if container is None and self._default_none:
@@ -634,10 +577,7 @@ class PyEvaluator:
             return _map_scalar_eq(leaf, spec[3])
         if tag == "map_in":
             leaf = _walk_py_mapping(self._attr(spec[1]), spec[2])
-            for v in spec[3]:
-                if _map_scalar_eq(leaf, v):
-                    return True
-            return False
+            return any(_map_scalar_eq(leaf, v) for v in spec[3])
         if tag == "map_present":
             leaf = _walk_py_mapping(self._attr(spec[1]), spec[2])
             return False if leaf is _MISSING else bool(leaf)

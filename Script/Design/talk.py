@@ -37,18 +37,21 @@ def handle_talk(character_id: int) -> None:
     Keyword arguments:\n
     character_id -- 角色id\n
     """
-    if character_id != 0 and activity.position_tuple(
-        character_id
-    ) != activity.position_tuple(0):
-        return
-    target_id = activity.target(character_id)
+    target_data: identity.Identity = identity.of(activity.target(character_id))
     behavior_id = activity.behavior(character_id).behavior_id
     calculated_premise_dict: dict[str, float] = {}
+    if character_id != 0 and activity.position(
+        character_id
+    ) != activity.position(0):
+        return
+    # 智能跟随模式下，博士离开时，跟随的角色不显示送别文本
     if (
         character_id == 0
-        and flags.get(target_id, "is_follow") == 1
+        and flags.get(target_data.cid, "is_follow") == 1
         and behavior_id == constant.Behavior.MOVE
-        and handle_premise.handle_move_to_same_target_with_pl(target_id)
+        and handle_premise.handle_move_to_same_target_with_pl(
+            activity.target(character_id)
+        )
     ):
         return
     talk_text, now_talk_id, common_behavior_id, calculated_premise_dict = (

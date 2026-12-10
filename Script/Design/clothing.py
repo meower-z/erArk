@@ -1,5 +1,6 @@
 """角色服装：换装、穿脱衣物、衣柜的读写与衣物精液，以及玩家获得角色的内裤与袜子"""
 
+from dataclasses import dataclass
 import random
 from types import FunctionType
 from Script.Core import get_text
@@ -243,37 +244,18 @@ def handle_prisoner_clothing(character_id: int) -> None:
         chara_special_wear_cloth(character_id)
 
 
-_clothing_index_cache: (
-    tuple[
-        object,
-        int,
-        tuple[int, ...],
-        tuple[int, ...],
-        tuple[tuple[int, int, int, int], ...],
-        tuple[tuple[int, int], ...],
-        dict[
-            int,
-            tuple[
-                tuple[int, ...],
-                tuple[int, ...],
-                tuple[int, ...],
-                tuple[int, ...],
-                tuple[int, ...],
-                tuple[int, ...],
-            ],
-        ],
-        dict[int, tuple[int, ...]],
-    ]
-    | None
-) = None
+@dataclass(slots=True)
+class _ClothingIndex:
+    """按类型与专属角色索引后的服装模板缓存。"""
 
-
-def _get_clothing_index() -> tuple[
-    tuple[int, ...],
-    tuple[int, ...],
-    tuple[tuple[int, int, int, int], ...],
-    tuple[tuple[int, int], ...],
-    dict[
+    table: object
+    size: int
+    sentinels: tuple[tuple[int, object], ...]
+    all_bra: tuple[int, ...]
+    all_pan: tuple[int, ...]
+    underwear_entries: tuple[tuple[int, int, int, int], ...]
+    socks_entries: tuple[tuple[int, int], ...]
+    adv_underwear: dict[
         int,
         tuple[
             tuple[int, ...],
@@ -283,27 +265,41 @@ def _get_clothing_index() -> tuple[
             tuple[int, ...],
             tuple[int, ...],
         ],
-    ],
-    dict[int, tuple[int, ...]],
-]:
+    ]
+    adv_socks: dict[int, tuple[int, ...]]
+
+
+_clothing_index_cache: _ClothingIndex | None = None
+
+
+def clear_clothing_index() -> None:
+    """清空服装模板派生索引缓存。"""
+    global _clothing_index_cache
+    _clothing_index_cache = None
+
+
+def _get_clothing_index() -> _ClothingIndex:
     global _clothing_index_cache
     table = game_config.config_clothing_tem
     size = len(table)
     cached = _clothing_index_cache
-    if cached is not None and cached[0] is table and cached[1] == size:
-        return (
-            cached[2],
-            cached[3],
-            cached[4],
-            cached[5],
-            cached[6],
-            cached[7],
-        )
+    if (
+        cached is not None
+        and cached.table is table
+        and cached.size == size
+        and all(table.get(k) is v for k, v in cached.sentinels)
+    ):
+        return cached
     all_bra: list[int] = []
     all_pan: list[int] = []
     underwear_entries: list[tuple[int, int, int, int]] = []
     socks_entries: list[tuple[int, int]] = []
+    first_item: tuple[int, object] | None = None
+    last_item: tuple[int, object] | None = None
     for cloth_id, cloth in table.items():
+        if first_item is None:
+            first_item = (cloth_id, cloth)
+        last_item = (cloth_id, cloth)
         ctype = cloth.clothing_type
         if ctype == 6:
             all_bra.append(cloth_id)
@@ -315,16 +311,26 @@ def _get_clothing_index() -> tuple[
                 underwear_entries.append((cloth_id, cloth.npc, 9, cloth.tag))
         elif ctype == 10:
             socks_entries.append((cloth_id, cloth.npc))
-    res = (
-        tuple(all_bra),
-        tuple(all_pan),
-        tuple(underwear_entries),
-        tuple(socks_entries),
-        {},
-        {},
+    sentinels: tuple[tuple[int, object], ...]
+    if first_item is None:
+        sentinels = ()
+    elif last_item is None or last_item[0] == first_item[0]:
+        sentinels = (first_item,)
+    else:
+        sentinels = (first_item, last_item)
+    index = _ClothingIndex(
+        table=table,
+        size=size,
+        sentinels=sentinels,
+        all_bra=tuple(all_bra),
+        all_pan=tuple(all_pan),
+        underwear_entries=tuple(underwear_entries),
+        socks_entries=tuple(socks_entries),
+        adv_underwear={},
+        adv_socks={},
     )
-    _clothing_index_cache = (table, size, *res)
-    return res
+    _clothing_index_cache = index
+    return index
 
 
 def _underwear_buckets_for_adv(
@@ -337,8 +343,8 @@ def _underwear_buckets_for_adv(
     tuple[int, ...],
     tuple[int, ...],
 ]:
-    _, _, underwear_entries, _, adv_cache, _ = _get_clothing_index()
-    hit = adv_cache.get(adv)
+    index = _get_clothing_index()
+    hit = index.adv_underwear.get(adv)
     if hit is not None:
         return hit
     bra_nor: list[int] = []
@@ -347,7 +353,7 @@ def _underwear_buckets_for_adv(
     pan_nor: list[int] = []
     pan_loli: list[int] = []
     pan_h: list[int] = []
-    for cloth_id, npc, ctype, tag in underwear_entries:
+    for cloth_id, npc, ctype, tag in index.underwear_entries:
         if npc != 0 and npc != adv:
             continue
         if ctype == 6:
@@ -372,19 +378,21 @@ def _underwear_buckets_for_adv(
         tuple(pan_loli),
         tuple(pan_h),
     )
-    adv_cache[adv] = buckets
+    index.adv_underwear[adv] = buckets
     return buckets
 
 
 def _socks_for_adv(adv: int) -> tuple[int, ...]:
-    _, _, _, socks_entries, _, socks_cache = _get_clothing_index()
-    hit = socks_cache.get(adv)
+    index = _get_clothing_index()
+    hit = index.adv_socks.get(adv)
     if hit is not None:
         return hit
     socks = tuple(
-        cloth_id for cloth_id, npc in socks_entries if npc == 0 or npc == adv
+        cloth_id
+        for cloth_id, npc in index.socks_entries
+        if npc == 0 or npc == adv
     )
-    socks_cache[adv] = socks
+    index.adv_socks[adv] = socks
     return socks
 
 
@@ -396,9 +404,9 @@ def get_random_underwear() -> tuple[int, int]:
     Return arguments:
     无
     """
-    bra_list, pan_list, _, _, _, _ = _get_clothing_index()
-    bra_id = random.choice(bra_list)
-    pan_id = random.choice(pan_list)
+    index = _get_clothing_index()
+    bra_id = random.choice(index.all_bra)
+    pan_id = random.choice(index.all_pan)
     return bra_id, pan_id
 
 

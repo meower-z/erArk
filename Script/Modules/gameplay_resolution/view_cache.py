@@ -8,11 +8,11 @@
 from collections.abc import Callable
 from typing import Any, cast
 
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core
 from plugins import working_buffer as working
 
 _MISSING = object()
-_cached_sig: tuple[int, int, int, int] | None = None
+_cached_game: core.GameState | None = None
 _clean_cache: dict[tuple[object, ...], Any] = {}
 _dirty_buffer: object | None = None
 _dirty_cache: dict[tuple[object, ...], Any] = {}
@@ -20,8 +20,8 @@ _dirty_cache: dict[tuple[object, ...], Any] = {}
 
 def clear_cache() -> None:
     """清空只读视角快照缓存（用于测试隔离或显式重置）。"""
-    global _cached_sig, _dirty_buffer
-    _cached_sig = None
+    global _cached_game, _dirty_buffer
+    _cached_game = None
     _dirty_buffer = None
     _clean_cache.clear()
     _dirty_cache.clear()
@@ -33,7 +33,7 @@ def cached_query[T](
     compute: Callable[[], T],
 ) -> T:
     """
-    按不可变 GameState 标识与依赖键修订号缓存纯查询；触发器追踪视图下直接求值。
+    按不可变 GameState 与依赖键修订号缓存纯查询；触发器追踪视图下直接求值。
     Keyword arguments:
     deps -- 依赖的 working 键名元组
     query_key -- 作用域查询键
@@ -41,18 +41,12 @@ def cached_query[T](
     Return arguments:
     T -- 只读查询结果
     """
-    global _cached_sig, _dirty_buffer
+    global _cached_game, _dirty_buffer
     buffer, game, revs = working.revision(*deps)
-    if type(game) is not core.GameState or game is not core.read_state():
+    if type(game) is not core.GameState:
         return compute()
-    sig = (
-        core.state_epoch(),
-        game.clock,
-        kernel_state.map_identity(game.characters),
-        kernel_state.map_identity(game.data),
-    )
-    if sig != _cached_sig:
-        _cached_sig = sig
+    if game is not _cached_game:
+        _cached_game = game
         _clean_cache.clear()
         _dirty_buffer = None
         _dirty_cache.clear()

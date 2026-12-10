@@ -449,9 +449,8 @@ def same(a: object, b: object) -> bool:
         return True
     if type(a) is type(b) and type(a) in _ATOMS:
         return a == b
-    if kernel_state.is_mapping(a) and kernel_state.is_mapping(b):
+    if isinstance(a, Mapping) and isinstance(b, Mapping):
         return len(a) == len(b) and all(k in b and same(a[k], b[k]) for k in a)
-    ta, tb = type(a), type(b)
     if isinstance(a, tuple | list) and isinstance(b, tuple | list):
         return len(a) == len(b) and all(map(same, a, b))
-    return ta is tb and a == b
+    return type(a) is type(b) and a == b

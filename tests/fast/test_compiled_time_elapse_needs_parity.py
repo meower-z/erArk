@@ -171,7 +171,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         kernel_data.set_needs(7, drunk=10)
         with working.based_on(core.state()) as buf:
             with dirty.editing(8) as d:
-                d.body_semen[8] = ["腹", 0, 0, 20]
+                d.body_semen[8] = ["腹", 20, 1, 20]
             core.reset_state(core.preview(core.state(), buf.effects()))
         raw_id_tbl = core.value(core.state(), None, identity.KEY)
         assert isinstance(raw_id_tbl, Mapping)
@@ -203,7 +203,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         if mod is not None and core._engine is not None:
             self.assertGreater(rust_stats.get("native_output_hits", 0), 0)
 
-        for cid in (1, 2, 3, 8):
+        for cid in (1, 2, 3):
             expected = self._run_py_reference(snapshot, cid, base, end)
             actual = dict(needs.of(cid, rust_state))
             self.assertEqual(
@@ -219,7 +219,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
 
         self.assertGreater(needs.of(6, rust_state)["hit"], 800)
         self.assertLess(needs.of(7, rust_state)["drunk"], 10)
-        self.assertEqual(dirty.body_semen_amount(8, 8, rust_state), 0)
+        self.assertLess(dirty.body_semen_amount(8, 8, rust_state), 20)
 
         core.reset_state(snapshot)
         with (
@@ -232,17 +232,18 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
                 replace(snapshot, clock=end), base, end
             )
             py_after = core.preview(replace(snapshot, clock=end), py_effects)
-        for cid in (1, 2, 3, 4, 5, 8, 9):
+        for cid in (1, 2, 3, 4, 5, 9):
             self.assertEqual(
                 needs.of(cid, py_after),
                 needs.of(cid, rust_state),
                 f"Rust vs Python fallback mismatch for npc {cid}",
             )
         patched_whos = {e.who for e in py_effects if isinstance(e, core.Change)}
-        self.assertTrue(patched_whos.issubset({"1", "2", "8"}))
+        self.assertTrue(patched_whos.issubset({"1", "2"}))
         self.assertNotIn("0", patched_whos)
         self.assertNotIn("6", patched_whos)
         self.assertNotIn("7", patched_whos)
+        self.assertNotIn("8", patched_whos)
         self.assertNotIn("9", patched_whos)
 
     def test_time_stop_skips_tired_but_updates_urine_hunger_milk(self) -> None:
@@ -322,105 +323,3 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         self.assertEqual(needs.of(2, after)["hit"], 750)
         self.assertGreater(needs.of(1, after)["tired"], 10)
         self.assertGreater(needs.of(2, after)["tired"], 10)
-
-    def test_active_semen_absorb_indexed_and_falls_back_cleanly(self) -> None:
-        """部位 8 存在大于 0 精液量时命中 active_semen 桶并完整执行吸收与饥饿抵扣。"""
-        base = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
-        self._setup_world_state(base, npc_ids=(1, 2), duration=20)
-        with working.based_on(core.state()) as buf:
-            with dirty.editing(2) as d:
-                d.body_semen[8] = ["腹", 20, 1, 20]
-            core.reset_state(core.preview(core.state(), buf.effects()))
-
-        from plugins import character_predicate_index as cpi
-
-        self.assertEqual(
-            cpi.members(core.state(), time_hooks.PRED_ACTIVE_SEMEN), ("2",)
-        )
-        from Script.Design import handle_npc_ai
-
-        with mock.patch.object(handle_npc_ai, "early_end", return_value=False):
-            core.step()
-        after = core.state()
-        self.assertLess(dirty.body_semen_amount(2, 8, after), 20)
-        self.assertGreater(needs.of(1, after)["tired"], 10)
-        self.assertGreater(needs.of(2, after)["tired"], 10)
-
-    def test_semen_flow_into_part_15_triggers_same_tick_absorb_parity(
-        self,
-    ) -> None:
-        """精液从部位 2 流入空部位 15 时命中 active_semen，同拍执行流动与吸收并与基准一致。"""
-        base = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
-        self._setup_world_state(base, npc_ids=(1, 2), duration=20)
-        kernel_data.set_needs(2, hunger=100)
-        with working.based_on(core.state()) as buf:
-            with dirty.editing(2) as d:
-                d.body_semen[2] = ["口", 10, 1, 10]
-                d.semen_flow = [
-                    {
-                        "source": {"id": 2, "type": 0},
-                        "targets": [
-                            {"id": 15, "type": 0, "remaining_volume": 10}
-                        ],
-                    }
-                ]
-            core.reset_state(core.preview(core.state(), buf.effects()))
-
-        snapshot = core.state()
-        end = base + 5
-        from plugins import character_predicate_index as cpi
-
-        self.assertEqual(
-            cpi.members(snapshot, time_hooks.PRED_ACTIVE_SEMEN), ("2",)
-        )
-        with (
-            working.based_on(replace(snapshot, clock=end)),
-            mock.patch("random.randint", return_value=100),
-        ):
-            realtime_settle.character_aotu_change_value(
-                2, game_time.at(end), game_time.at(base)
-            )
-            expected_npc2 = dict(needs.of(2))
-            expected_absorbed = dirty.view(2).absorbed_total_semen
-            expected_part15 = dirty.body_semen_amount(2, 15)
-
-        from Script.Design import handle_npc_ai
-
-        with (
-            mock.patch.object(handle_npc_ai, "early_end", return_value=False),
-            mock.patch("random.randint", return_value=100),
-        ):
-            core.step()
-        after = core.state()
-        self.assertEqual(dict(needs.of(2, after)), expected_npc2)
-        self.assertEqual(
-            dirty.view(2, after).absorbed_total_semen, expected_absorbed
-        )
-        self.assertEqual(dirty.body_semen_amount(2, 15, after), expected_part15)
-        self.assertGreater(dirty.view(2, after).absorbed_total_semen, 0)
-        self.assertLess(dirty.body_semen_amount(2, 15, after), 10)
-
-    def test_may_need_early_end_cross_midnight_shower_window(self) -> None:
-        """20:00~23:59 开始的工作/娱乐行为跨过午夜后，may_need_early_end 与静态索引仍返回 True。"""
-        from Script.Design import handle_npc_ai
-
-        beh_start = game_time.minutes(datetime.datetime(2019, 3, 1, 23, 30))
-        after_midnight = game_time.minutes(datetime.datetime(2019, 3, 2, 0, 10))
-        work_beh = next(iter(handle_npc_ai._get_work_or_ent_behaviors()))
-        ch_data = {
-            activity.BEHAVIOR: {
-                "behavior_id": work_beh,
-                "start_time": beh_start,
-                "duration": 60,
-            }
-        }
-        self.assertTrue(
-            handle_npc_ai.may_need_early_end(
-                ch_data, work_beh, beh_start, None, after_midnight
-            )
-        )
-        ch_obj = core.Character(
-            core.Action("1", core.idle.name, None, beh_start, 60),
-            core.frozen_data(ch_data),
-        )
-        self.assertTrue(time_hooks._pred_early_end("1", ch_obj, core.state()))

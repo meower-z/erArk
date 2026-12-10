@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from Script.Core import game_type
 from Script.Design import game_time
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core
 from plugins import working_buffer as working
 
 KEY = "history.first_record"
@@ -232,47 +232,6 @@ def has_part_sex(
         "first_part_sex_dict"
     )
     return isinstance(parts, Mapping) and str(part_id) in parts
-
-
-def part_sex_minutes(
-    cid: int, part_id: int, game: core.GameState | None = None
-) -> int | None:
-    """零拷贝读取指定部位初次性交时刻的整型分钟戳；未记录或占位时间返回 None。"""
-    if game is None and cid in _open:
-        rec = _open[cid].first_part_sex_dict.get(part_id)
-        if rec is None:
-            return None
-        t = rec.get("time")
-        if isinstance(t, datetime.datetime) and t.year > 1:
-            return game_time.minutes(t)
-        return None
-    raw = working.get(str(cid), KEY, game)
-    parts = (
-        raw.get("first_part_sex_dict") if kernel_state.is_mapping(raw) else None
-    )
-    if not kernel_state.is_mapping(parts):
-        return None
-    entry = parts.get(str(part_id))
-    if not kernel_state.is_mapping(entry):
-        return None
-    t_raw = entry.get("time")
-    return t_raw if type(t_raw) is int else None
-
-
-def part_sex_present(
-    cid: int, *part_ids: int, game: core.GameState | None = None
-) -> tuple[bool, ...]:
-    """一次读取判断多个部位是否存在初次性交记录，兼顾 editing(cid) 块内修改。"""
-    if game is None and cid in _open:
-        open_parts = _open[cid].first_part_sex_dict
-        return tuple(pid in open_parts for pid in part_ids)
-    raw = working.get(str(cid), KEY, game)
-    parts = (
-        raw.get("first_part_sex_dict") if kernel_state.is_mapping(raw) else None
-    )
-    if not kernel_state.is_mapping(parts) or not parts:
-        return (False,) * len(part_ids)
-    return tuple(parts.get(str(pid)) is not None for pid in part_ids)
 
 
 def has_special(

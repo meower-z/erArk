@@ -33,7 +33,6 @@ from plugins.expr._native_callbacks_py import (
     eval_time_elapse_py,
     global_ids_for_rules,
 )
-from plugins.expr._py_codegen import compile_time_elapse_char_py
 
 _rust = load_native()
 
@@ -203,38 +202,11 @@ class CompiledTimeElapseHook(_CompiledHookBase):
         self._has_dup_char_targets = has_dup_targets_py(self._char_rules)
         self._has_dup_global_targets = has_dup_targets_py(self._global_rules)
         self._py_global_ids = global_ids_for_rules(self._char_rules)
-        self._py_char_fn = compile_time_elapse_char_py(
-            self._char_rules, self._has_dup_char_targets
-        )
 
     def evaluate(
         self, game: core.GameState, start: int, end: int
     ) -> core.Effects:
         """在指定快照与 [start, end] 窗口上直接求值本钩子产出的效果元组。"""
-        if self._py_char_fn is not None:
-            delta = end - start
-            if delta <= 0:
-                return ()
-            emitted: list[core.Effect | None] = []
-            self._py_char_fn(game, start, end, delta, emitted)
-            char_effects = tuple(e for e in emitted if e is not None)
-            if not self._global_rules:
-                return char_effects
-            global_effects = eval_time_elapse_py(
-                game,
-                start,
-                end,
-                (),
-                self._global_rules,
-                False,
-                self._has_dup_global_targets,
-                frozenset(),
-            )
-            return (
-                char_effects
-                if not global_effects
-                else (*char_effects, *global_effects)
-            )
         return eval_time_elapse_py(
             game,
             start,
