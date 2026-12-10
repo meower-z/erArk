@@ -13,12 +13,13 @@ from typing import TYPE_CHECKING, Any
 
 from Script.Kernel._world_commit import (
     apply_commit_hooks_to_world,
+    apply_slots_to_world,
     collect_feed_slots,
-    sync_action_diffs,
     sync_world_by_diff,
 )
 from Script.Kernel._world_undo import clear_pending_flush
 from Script.Kernel.commit_hooks import CommitCause
+from Script.Kernel.read_track import Slot
 from Script.Kernel.state import GameState
 from Script.Kernel.world import World
 
@@ -26,12 +27,13 @@ if TYPE_CHECKING:
     from Script.Kernel._world_runtime import WorldRuntime
     from Script.Kernel.plugins import EventTable
 
+type _EffectDelta = tuple[set[str], bool, set[Slot], set[str], bool]
+
 
 def try_legacy_step(
     rt: WorldRuntime,
     engine: Any,
     context: Any,
-    ends: set[str],
     event_table: EventTable,
     events: Sequence[str],
 ) -> bool:
@@ -46,27 +48,20 @@ def try_legacy_step(
             rt.commit_reset(context.state, None, lazy=True)
         raise
     if rt._world is not None:
-        finish_legacy_step(rt, context, ends, event_table, events)
+        finish_legacy_step(rt, context, event_table, events)
     return True
 
 
 def finish_legacy_step(
     rt: WorldRuntime,
     context: Any,
-    ends: set[str],
     event_table: EventTable,
     events: Sequence[str],
 ) -> None:
-    """若 Rust 快速路径步内访问了 World，补齐回流、令视图过期并按需释放临时 World"""
+    """若 Rust 快速路径步内访问了 World，令视图过期并按需释放临时 World"""
     w = rt._world
     if w is None:
         return
-    if rt._has_pending_flush():
-        synced = rt._synced_state
-        if synced is not None and synced is not context.state:
-            sync_action_diffs(w, synced, context.state)
-        rt.flush_direct_writes(context, ends, "direct")
-        context.boundary = context.state
     if not rt.needs_world_step(event_table, events):
         rt.commit_reset(context.state, None, lazy=True)
         return
@@ -204,4 +199,38 @@ def sync_legacy_after_effects(
         frozenset(diff_tables),
         cause,
         ends,
+    )
+
+
+def sync_effects_delta(
+    rt: WorldRuntime,
+    context: Any,
+    before: GameState,
+    after: GameState,
+    delta: _EffectDelta,
+    cause: CommitCause,
+    ends: set[str],
+) -> None:
+    """按 O(changed_keys) 将单轮效果增量同步进实时 World 并派发 on_world_commit 监听器"""
+    touched, needs_rebuild, changed_slots, roster_touched, trig_rebuild = delta
+    if (
+        before is after
+        and not changed_slots
+        and not roster_touched
+        and not touched
+    ):
+        return
+    w = rt.ensure_world(before, sub=context.sub)
+    w.journal.clear_feed()
+    clear_pending_flush(w)
+    hint_tables: frozenset[str] = frozenset()
+    if needs_rebuild or trig_rebuild:
+        diff_roster, diff_tables = sync_world_by_diff(w, before, after)
+        all_roster = frozenset(roster_touched | diff_roster)
+        hint_tables = frozenset(diff_tables)
+    else:
+        apply_slots_to_world(w, after, touched, changed_slots, roster_touched)
+        all_roster = frozenset(roster_touched)
+    finish_world_sync(
+        rt, context, w, after, all_roster, hint_tables, cause, ends
     )

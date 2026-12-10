@@ -117,7 +117,6 @@ class _Mark:
     target_scalar: int
     target_obj: int
     target_feed: int
-    drained: bool = False
     drained_feed: array[int] | None = None
 
 
@@ -228,8 +227,16 @@ class Journal:
             self._obj.clear()
             del self._obj_scalar_pos[:]
 
+    def mark_has_drained_feed(self, mark_id: int) -> bool:
+        """判断栈顶指定标记期间是否发生过变更流排空或清空"""
+        return bool(
+            self._marks
+            and self._marks[-1].mark_id == mark_id
+            and self._marks[-1].drained_feed
+        )
+
     def rollback_to(self, mark_id: int, applier: UndoApplier) -> None:
-        """按严格 LIFO 校验并精确逆序回滚至栈顶标记；若标记期间曾排空变更流则补发回退事件"""
+        """按严格 LIFO 校验并精确逆序回滚至栈顶标记；应用器抛错时保留未完成撤销记录与标记"""
         if not self._marks:
             raise ValueError(
                 f"cannot rollback mark {mark_id}: mark stack empty"
@@ -239,7 +246,6 @@ class Journal:
             raise ValueError(
                 f"LIFO violation: expected mark {mark.mark_id}, got {mark_id}"
             )
-        self._marks.pop()
         target_scalar = mark.target_scalar
         target_obj = mark.target_obj
         target_feed = mark.target_feed
@@ -247,39 +253,49 @@ class Journal:
         obj = self._obj
         obj_pos = self._obj_scalar_pos
         scalar_cursor = len(scalar)
+        obj_cursor = len(obj)
         prev_replaying = self._replaying
         self._replaying = True
         try:
-            while len(obj) > target_obj:
-                stop_scalar = obj_pos.pop()
+            while obj_cursor > target_obj:
+                stop_scalar = obj_pos[obj_cursor - 1]
                 if stop_scalar < target_scalar:
                     stop_scalar = target_scalar
                 while scalar_cursor > stop_scalar:
-                    scalar_cursor -= _SCALAR_RECORD_WIDTH
+                    next_sc = scalar_cursor - _SCALAR_RECORD_WIDTH
                     applier.apply_scalar_undo(
-                        scalar[scalar_cursor],
-                        scalar[scalar_cursor + 1],
-                        scalar[scalar_cursor + 2],
-                        scalar[scalar_cursor + 3],
+                        scalar[next_sc],
+                        scalar[next_sc + 1],
+                        scalar[next_sc + 2],
+                        scalar[next_sc + 3],
                     )
-                op_tag, index, aux, old_value = obj.pop()
+                    scalar_cursor = next_sc
+                op_tag, index, aux, old_value = obj[obj_cursor - 1]
                 applier.apply_object_undo(op_tag, index, aux, old_value)
+                obj_cursor -= 1
             while scalar_cursor > target_scalar:
-                scalar_cursor -= _SCALAR_RECORD_WIDTH
+                next_sc = scalar_cursor - _SCALAR_RECORD_WIDTH
                 applier.apply_scalar_undo(
-                    scalar[scalar_cursor],
-                    scalar[scalar_cursor + 1],
-                    scalar[scalar_cursor + 2],
-                    scalar[scalar_cursor + 3],
+                    scalar[next_sc],
+                    scalar[next_sc + 1],
+                    scalar[next_sc + 2],
+                    scalar[next_sc + 3],
                 )
-        finally:
-            del scalar[target_scalar:]
-            del obj[target_obj:]
-            del obj_pos[target_obj:]
-            del self._feed[min(target_feed, len(self._feed)) :]
-            if mark.drained and mark.drained_feed:
-                self._feed.extend(mark.drained_feed)
+                scalar_cursor = next_sc
+        except BaseException:
+            del scalar[scalar_cursor:]
+            del obj[obj_cursor:]
+            del obj_pos[obj_cursor:]
             self._replaying = prev_replaying
+            raise
+        self._marks.pop()
+        del scalar[target_scalar:]
+        del obj[target_obj:]
+        del obj_pos[target_obj:]
+        del self._feed[min(target_feed, len(self._feed)) :]
+        if mark.drained_feed:
+            self._feed.extend(mark.drained_feed)
+        self._replaying = prev_replaying
 
     def peek_feed(self) -> tuple[tuple[int, int, int], ...]:
         """以首次出现顺序返回当前变更流的去重事件元组（不清空变更流）"""
@@ -294,28 +310,26 @@ class Journal:
         return tuple(ordered)
 
     def clear_feed(self) -> None:
-        """清空当前变更流并重置活跃标记的变更流偏移"""
-        if not self._feed:
+        """清空当前变更流，并将活跃标记水位之后的事件记入回滚补发缓冲"""
+        feed = self._feed
+        if not feed:
             return
-        del self._feed[:]
-        for mark in self._marks:
-            mark.target_feed = 0
-
-    def drain_feed(self) -> tuple[tuple[int, int, int], ...]:
-        """返回自上次排空以来的去重 (scope_code, row_id, slot_id) 事件并清空变更流"""
-        events = self.peek_feed()
         if self._marks:
-            feed_len = len(self._feed)
+            feed_len = len(feed)
             for mark in self._marks:
                 if mark.target_feed < feed_len:
-                    chunk = self._feed[mark.target_feed :]
+                    chunk = feed[mark.target_feed :]
                     if mark.drained_feed is None:
                         mark.drained_feed = chunk
                     else:
                         mark.drained_feed.extend(chunk)
                 mark.target_feed = 0
-                mark.drained = True
-        del self._feed[:]
+        del feed[:]
+
+    def drain_feed(self) -> tuple[tuple[int, int, int], ...]:
+        """返回自上次排空以来的去重 (scope_code, row_id, slot_id) 事件并清空变更流"""
+        events = self.peek_feed()
+        self.clear_feed()
         return events
 
     def clear(self) -> None:

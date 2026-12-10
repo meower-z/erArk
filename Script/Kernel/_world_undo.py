@@ -43,6 +43,7 @@ type _DirtySnapshot = tuple[
     int,
     int,
     int,
+    int,
     frozenset[int],
     _RowUnindexedSnap,
     frozenset[int],
@@ -96,8 +97,9 @@ def _restore_unindexed(
 
 
 def snapshot_dirty(world: _WorldBase) -> _DirtySnapshot:
-    """截取当前脏行、脏名册、脏历史水位与待回流名册快照，供回滚精确复原"""
+    """截取当前代际与脏追踪水位快照，供未发生代际步进的回滚精确复原"""
     return (
+        world._epoch,
         len(world._dirty_history),
         world._dirty_base_epoch,
         world._global_dirty_epoch,
@@ -111,9 +113,12 @@ def snapshot_dirty(world: _WorldBase) -> _DirtySnapshot:
     )
 
 
-def restore_dirty(world: _WorldBase, snap: _DirtySnapshot) -> None:
-    """回滚后恢复脏追踪与待回流名册状态，防止已撤销的名册或行变更泄漏进历史或监听"""
+def restore_dirty(
+    world: _WorldBase, snap: _DirtySnapshot, *, feed_replayed: bool = False
+) -> None:
+    """回滚后恢复脏追踪状态；若期间发生代际步进或变更流重放，则保留并合并回滚脏标记"""
     (
+        saved_ep,
         hist_len,
         base_ep,
         glob_ep,
@@ -125,11 +130,15 @@ def restore_dirty(world: _WorldBase, snap: _DirtySnapshot) -> None:
         r_keys,
         p_roster,
     ) = snap
-    _restore_unindexed(world._char_store.dirty_unindexed_by_row, c_unidx)
-    _restore_unindexed(world._global_store.dirty_unindexed_by_row, g_unidx)
-    world._pending_roster_keys.clear()
-    world._pending_roster_keys.update(p_roster)
-    if world._dirty_base_epoch == base_ep:
+    if (
+        not feed_replayed
+        and world._epoch == saved_ep
+        and world._dirty_base_epoch == base_ep
+    ):
+        _restore_unindexed(world._char_store.dirty_unindexed_by_row, c_unidx)
+        _restore_unindexed(world._global_store.dirty_unindexed_by_row, g_unidx)
+        world._pending_roster_keys.clear()
+        world._pending_roster_keys.update(p_roster)
         while len(world._dirty_history) > hist_len:
             world._dirty_history.pop()
         world._global_dirty_epoch = glob_ep
@@ -141,8 +150,20 @@ def restore_dirty(world: _WorldBase, snap: _DirtySnapshot) -> None:
         world._dirty_action_rows.update(a_rows)
         world._dirty_roster_keys.clear()
         world._dirty_roster_keys.update(r_keys)
-    else:
-        world._dirty_base_epoch = max(world._dirty_base_epoch, world._epoch + 1)
+        return
+    for row, tbls in c_unidx:
+        world._char_store.dirty_unindexed_by_row.setdefault(row, set()).update(
+            tbls
+        )
+    for row, tbls in g_unidx:
+        world._global_store.dirty_unindexed_by_row.setdefault(
+            row, set()
+        ).update(tbls)
+    world._pending_roster_keys.update(p_roster)
+    world._char_store.dirty_rows.update(c_rows)
+    world._global_store.dirty_rows.update(g_rows)
+    world._dirty_action_rows.update(a_rows)
+    world._dirty_roster_keys.update(r_keys)
 
 
 def archive_dirty_and_bump_epoch(world: _WorldBase) -> int:
@@ -277,12 +298,15 @@ def apply_world_scalar_undo(
         world._global_store.dirty_rows.add(0)
     elif lane_tag == LANE_CHAR_STRUCT_PRESENT:
         world._char_store.struct_present[flat_index] = old_num
-        world._char_store.dirty_rows.add(
-            flat_index // world._char_store.struct_count
+        row, sid = divmod(flat_index, world._char_store.struct_count)
+        world._char_store.mark_unindexed_dirty(
+            row, world._char_store.structs[sid].key
         )
     elif lane_tag == LANE_GLOBAL_STRUCT_PRESENT:
         world._global_store.struct_present[flat_index] = old_num
-        world._global_store.dirty_rows.add(0)
+        world._global_store.mark_unindexed_dirty(
+            0, world._global_store.structs[flat_index].key
+        )
     elif lane_tag == LANE_CLOCK:
         world._clock = old_num
     elif lane_tag == LANE_SUB:
@@ -319,9 +343,7 @@ def apply_world_object_undo(
         else:
             world._free_rows.append(index)
         world._recompute_rank()
-        world._dirty_roster_keys.add(aux)
-        world._char_store.dirty_rows.add(index)
-        world._dirty_action_rows.add(index)
+        mark_roster_dirty(world, aux, index)
     elif op_tag == OBJ_REMOVE_CHAR:
         assert isinstance(aux, str)
         assert isinstance(old_value, _RemovedCharRecord)
@@ -334,8 +356,7 @@ def apply_world_object_undo(
         world._key_to_row[aux] = index
         world._row_to_key[index] = aux
         world._recompute_rank()
-        world._dirty_roster_keys.add(aux)
-        world._dirty_action_rows.add(index)
+        mark_roster_dirty(world, aux, index)
     elif op_tag == OBJ_OUTBOX:
         assert isinstance(old_value, tuple)
         world._outbox = [item for item in old_value if isinstance(item, Notice)]

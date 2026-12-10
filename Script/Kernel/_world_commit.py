@@ -406,21 +406,6 @@ def apply_commit_hooks_to_world(
     return after, sched_rebuild, trig_rebuild, maintainer_feed
 
 
-def sync_action_diffs(
-    world: World, synced: GameState, current: GameState
-) -> None:
-    """将 synced 到 current 间外部变更的角色行动同步进 World（不覆盖直接写入）"""
-    for who, ch in current.characters.items():
-        prev = synced.characters.get(who)
-        if (
-            prev is not None
-            and ch.action != prev.action
-            and world.has_character(who)
-            and world.action(who) == prev.action
-        ):
-            world.set_action(who, ch.action)
-
-
 def static_slots_for_spec(
     spec: EventSpec, who: str | None, world: World
 ) -> set[Slot]:

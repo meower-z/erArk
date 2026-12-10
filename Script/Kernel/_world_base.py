@@ -42,7 +42,7 @@ from Script.Kernel.schema import (
     default_schema,
 )
 from Script.Kernel.state import Action, ActionStatus, frozen_action
-from Script.Kernel.world_views import ReadOnlyViolationError
+from Script.Kernel.world_views import ReadOnlyViolationError, StaleViewError
 
 
 class _WorldBase:
@@ -57,6 +57,7 @@ class _WorldBase:
         "_epoch",
         "_read_only_depth",
         "_buffer_lock_depth",
+        "_detached",
         "_journal",
         "_outbox",
         "_capacity",
@@ -102,6 +103,7 @@ class _WorldBase:
         self._epoch: int = 0
         self._read_only_depth: int = 0
         self._buffer_lock_depth: int = 0
+        self._detached: bool = False
         self._journal: Journal = Journal()
         self._outbox: list[AnyNotice] = []
 
@@ -209,7 +211,15 @@ class _WorldBase:
         """返回当前待派发通知发件箱的浅副本"""
         return list(self._outbox)
 
+    def mark_detached(self) -> None:
+        """将已脱离内核运行时的旧 World 句柄标记为失效，禁止后续写入"""
+        self._detached = True
+
     def _require_writable(self) -> None:
+        if self._detached:
+            raise StaleViewError(
+                "World handle is detached: call core.world() for the active World"
+            )
         if self._read_only_depth > 0:
             raise ReadOnlyViolationError(
                 "World is locked read-only: mutation is forbidden"
@@ -415,14 +425,7 @@ class _WorldBase:
             raise ValueError(f"character {key!r} already exists")
         if action is None:
             act = Action(
-                key,
-                "",
-                None,
-                self._clock,
-                0,
-                ActionStatus.FINISHED,
-                None,
-                True,
+                key, "", None, self._clock, 0, ActionStatus.FINISHED, None, True
             )
         else:
             if not isinstance(action, Action):

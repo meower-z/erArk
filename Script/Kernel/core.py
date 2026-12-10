@@ -12,10 +12,10 @@ from dataclasses import dataclass, field, replace
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast, overload
 
-from Script.Kernel._native import (
+from Script.Kernel._core_engine import (
     build_rust_engine as _build_rust_engine,
-    load_native,
 )
+from Script.Kernel._native import load_native
 from Script.Kernel._world_runtime import (
     WorldCommitListener as WorldCommitListener,
     WorldCommitTable,
@@ -399,6 +399,9 @@ def read_state() -> GameState:
 
 def world() -> World:
     """返回与当前内核状态同步的实时列式 World；只读阶段处于 read_only_guard 写保护之下"""
+    view = _context.read_view
+    if view is not None:
+        view.mark_untracked()
     return _world_rt.ensure_world(_context.state, sub=_context.sub)
 
 
@@ -549,7 +552,9 @@ def _set_action(who: str, act: Action) -> None:
     _context.scheduler.on_action_change(before, _context.state, who, act, _ends)
     _context.triggers.on_action_change(before, _context.state, who)
     if _engine is None or _world_rt.has_world():
-        _world_rt.on_action_change(before, _context.state, who, act)
+        _world_rt.on_action_change(
+            before, _context.state, who, act, sub=_context.sub
+        )
 
 
 @hook_only("kernel.StartAction")
@@ -1007,7 +1012,9 @@ def _step() -> None:
     _context.state, expired = _context.scheduler.on_clock_change(
         before_elapse, after_clock, _ends
     )
-    _world_rt.on_clock_advance(before_elapse, _context.state, expired)
+    _world_rt.on_clock_advance(
+        before_elapse, _context.state, expired, sub=_context.sub
+    )
     _context.triggers.on_clock_change(before_elapse, _context.state)
     for who in expired:
         _context.triggers.on_action_change(_context.state, _context.state, who)
@@ -1088,9 +1095,7 @@ def step() -> None:
     if _lifecycle.in_transition:
         raise RuntimeError("step() inside a lifecycle callback")
     _world_rt.flush_if_idle(_context, _ends)
-    if _world_rt.try_legacy_step(
-        _engine, _context, _ends, _event_table, _events
-    ):
+    if _world_rt.try_legacy_step(_engine, _context, _event_table, _events):
         return
     before = _context.boundary = _context.state
     w, mark = _world_rt.begin_step(before, _context.sub)
@@ -1132,6 +1137,7 @@ _engine = _build_rust_engine(
     EventStillTrue,
     HookSealed,
     _PickAborted,
+    _world_rt,
 )
 
 

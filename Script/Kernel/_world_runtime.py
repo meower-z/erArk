@@ -14,7 +14,6 @@ from Script.Kernel import _world_legacy
 from Script.Kernel._world_commit import (
     WorldCommitListener as WorldCommitListener,
     WorldCommitTable as WorldCommitTable,
-    apply_slots_to_world,
     static_slots_for_spec,
     sync_world_by_diff,
 )
@@ -94,13 +93,12 @@ class WorldRuntime:
         self,
         engine: Any,
         context: Any,
-        ends: set[str],
         event_table: EventTable,
         events: Sequence[str],
     ) -> bool:
         """未启用持久 World 特性时执行 Rust 快速路径步循环，并在步内触达 World 时收尾"""
         return _world_legacy.try_legacy_step(
-            self, engine, context, ends, event_table, events
+            self, engine, context, event_table, events
         )
 
     def sync_legacy_before_effects(
@@ -131,20 +129,29 @@ class WorldRuntime:
         self.flush_direct_writes(context, ends, "direct")
 
     def sync_legacy_clock_advance(
-        self, before: GameState, after: GameState, expired: list[str]
+        self,
+        before: GameState,
+        after: GameState,
+        expired: list[str],
+        sub: int = 0,
     ) -> None:
         """Rust 快速路径推进时钟后，同步已惰性构造 World 的时钟、过期行动并递增 epoch"""
         if self._world is None:
             return
-        self.on_clock_advance(before, after, expired)
+        self.on_clock_advance(before, after, expired, sub=sub)
 
     def sync_legacy_action_change(
-        self, before: GameState, after: GameState, who: str, act: Action
+        self,
+        before: GameState,
+        after: GameState,
+        who: str,
+        act: Action,
+        sub: int = 0,
     ) -> None:
         """Rust 快速路径变更角色行动后，同步已惰性构造 World 的行动字段"""
         if self._world is None:
             return
-        self.on_action_change(before, after, who, act)
+        self.on_action_change(before, after, who, act, sub=sub)
 
     def sync_legacy_step_rollback(self, before: GameState) -> None:
         """Rust 快速路径步异常回滚后、StepFailed 钩子前，令脏 World 过期并回退到步前态"""
@@ -163,13 +170,27 @@ class WorldRuntime:
             and self._schema_table_count == table_count
         ):
             return w
+        preserve_pending = (
+            w is not None
+            and self._synced_state is state
+            and self._has_pending_flush()
+        )
+        pending_state = (
+            w.to_game_state() if preserve_pending and w is not None else None
+        )
+        pending_sub = w.sub if preserve_pending and w is not None else sub
         if w is not None:
             w.bump_epoch()
+            w.mark_detached()
         fresh = World.from_game_state(state, self._schema)
         if sub != 0:
             fresh.set_sub(sub)
             fresh.journal.clear()
             fresh._clear_dirty()
+        if pending_state is not None:
+            sync_world_by_diff(fresh, state, pending_state)
+            if pending_sub != sub:
+                fresh.set_sub(pending_sub)
         fresh._read_only_depth = self._read_only_depth
         self._world = fresh
         self._synced_state = state
@@ -245,6 +266,7 @@ class WorldRuntime:
         """在 reset_state 失败时过期临时 World 并恢复先前句柄"""
         if self._world is not None and self._world is not handle[0]:
             self._world.bump_epoch()
+            self._world.mark_detached()
         (
             self._world,
             self._synced_state,
@@ -265,8 +287,10 @@ class WorldRuntime:
         old_w = None if old_handle is None else old_handle[0]
         if old_w is not None:
             old_w.bump_epoch()
+            old_w.mark_detached()
         if self._world is not None and self._world is not old_w:
             self._world.bump_epoch()
+            self._world.mark_detached()
         self._read_only_depth = 0
         if lazy:
             self._world = None
@@ -332,23 +356,20 @@ class WorldRuntime:
             )
         )
 
-    def finish_legacy_step(
-        self,
-        context: Any,
-        ends: set[str],
-        event_table: EventTable,
-        events: Sequence[str],
-    ) -> None:
-        """若 Rust 快速路径步内访问了 World，补齐回流、令视图过期并按需释放临时 World"""
-        _world_legacy.finish_legacy_step(
-            self, context, ends, event_table, events
-        )
-
     def on_action_change(
-        self, before: GameState, after: GameState, who: str, act: Action
+        self,
+        before: GameState,
+        after: GameState,
+        who: str,
+        act: Action,
+        *,
+        sub: int = 0,
     ) -> None:
         """同步单角色行动变更到实时 World，保留尚未回流的直接写入变更流"""
-        w = self.ensure_world(before)
+        w = self.ensure_world(before, sub=sub)
+        if not w.has_character(who):
+            self._synced_state = after
+            return
         has_direct = w.journal.pending_feed_count != self._synced_feed_len
         w.set_action(who, act)
         if not has_direct:
@@ -357,10 +378,15 @@ class WorldRuntime:
         self._synced_state = after
 
     def on_clock_advance(
-        self, before: GameState, after: GameState, expired: list[str]
+        self,
+        before: GameState,
+        after: GameState,
+        expired: list[str],
+        *,
+        sub: int = 0,
     ) -> None:
         """时间流逝推进时钟与批量过期无结束函数行动，并递增 epoch 令夹紧期视图过期"""
-        w = self.ensure_world(before)
+        w = self.ensure_world(before, sub=sub)
         w.set_clock(after.clock)
         for who in expired:
             w.set_action(who, after.characters[who].action)
@@ -404,31 +430,8 @@ class WorldRuntime:
         ends: set[str],
     ) -> None:
         """按 O(changed_keys) 将单轮效果增量同步进实时 World 并派发 on_world_commit 监听器"""
-        touched, needs_rebuild, changed_slots, roster_touched, trig_rebuild = (
-            delta
-        )
-        if (
-            before is after
-            and not changed_slots
-            and not roster_touched
-            and not touched
-        ):
-            return
-        w = self.ensure_world(before, sub=context.sub)
-        w.journal.clear_feed()
-        clear_pending_flush(w)
-        hint_tables: frozenset[str] = frozenset()
-        if needs_rebuild or trig_rebuild:
-            diff_roster, diff_tables = sync_world_by_diff(w, before, after)
-            all_roster = frozenset(roster_touched | diff_roster)
-            hint_tables = frozenset(diff_tables)
-        else:
-            apply_slots_to_world(
-                w, after, touched, changed_slots, roster_touched
-            )
-            all_roster = frozenset(roster_touched)
-        _world_legacy.finish_world_sync(
-            self, context, w, after, all_roster, hint_tables, cause, ends
+        _world_legacy.sync_effects_delta(
+            self, context, before, after, delta, cause, ends
         )
 
     def eval_world_trigger(

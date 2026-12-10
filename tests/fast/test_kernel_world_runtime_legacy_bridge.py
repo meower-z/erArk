@@ -31,6 +31,17 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         core._world_rt.commit_reset(core.state(), None, lazy=True)
         self.assertFalse(core._world_rt.has_world())
 
+    def _start_lazy(self, state: core.GameState, toy: Toy) -> None:
+        self.start(state, toy)
+        self._force_lazy()
+
+    def _is_stale(self, view: core.ReadOnlyWorldView) -> bool:
+        try:
+            _ = view.clock
+            return False
+        except core.StaleViewError:
+            return True
+
     def test_probe1_lazy_pick_next_action_read_only_violation(self) -> None:
         """探针 1：惰性态进入 pick_next_action 首次写 core.world() 必抛 ReadOnlyViolationError"""
 
@@ -39,9 +50,7 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
             caught: list[str] = []
             propagate = [False]
 
-            @toy.action("PickOk")
-            def pick_ok(_act: core.Action) -> core.Effects:
-                return ()
+            pick_ok = toy.action("PickOk")(lambda _act: ())
 
             @toy.input_hook(core.pick_next_action)
             def _pick(who: str) -> core.Intercept[core.Action]:
@@ -54,23 +63,25 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
                         caught.append("blocked")
                 return core.Intercept(core.new_action(pick_ok, who, 2))
 
-            self.start(game(0, {"a": 0}), toy)
-            self._force_lazy()
+            self._start_lazy(game(0, {"a": 0}), toy)
             core.step()
             self.assertEqual(caught, ["blocked"])
             self.assertNotIn("illegal_pick", core.state().characters["a"].data)
-            self.assertEqual(core._world_rt._read_only_depth, 0)
-            self.assertEqual(core.world().read_only_depth, 0)
+            self.assertEqual(
+                (core._world_rt._read_only_depth, core.world().read_only_depth),
+                (0, 0),
+            )
 
             propagate[0] = True
-            self.start(game(0, {"a": 0}), toy)
-            self._force_lazy()
+            self._start_lazy(game(0, {"a": 0}), toy)
             before = core.state()
             with self.assertRaises(core.ReadOnlyViolationError):
                 core.step()
             self.assertEqual(core.state(), before)
-            self.assertEqual(core._world_rt._read_only_depth, 0)
-            self.assertEqual(core.world().read_only_depth, 0)
+            self.assertEqual(
+                (core._world_rt._read_only_depth, core.world().read_only_depth),
+                (0, 0),
+            )
 
         self._run_both_modes(_scenario)
 
@@ -83,9 +94,9 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
             toy = Toy()
             clamp_views: list[core.ReadOnlyWorldView] = []
             ro_blocked: list[str] = []
-            stale_in_elapse: list[bool] = []
-            elapse_clocks: list[tuple[int, int, int]] = []
-            expired_status: list[core.ActionStatus] = []
+            elapse_seen: list[tuple[bool, int, int, int, core.ActionStatus]] = (
+                []
+            )
 
             @toy.input_hook(core.clamp_time_elapse)
             def _clamp(start: int, end: int) -> tuple[int, int]:
@@ -99,26 +110,24 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
             @toy.input_hook(core.time_elapse)
             def _elapse(start: int, end: int) -> tuple[int, int]:
                 self.assertEqual(len(clamp_views), 1)
-                try:
-                    _ = clamp_views[0].clock
-                    stale_in_elapse.append(False)
-                except core.StaleViewError:
-                    stale_in_elapse.append(True)
-                elapse_clocks.append(
-                    (core.world().clock, core.clock(), core.state().clock)
+                elapse_seen.append(
+                    (
+                        self._is_stale(clamp_views[0]),
+                        core.world().clock,
+                        core.clock(),
+                        core.state().clock,
+                        core.world().action("a").status,
+                    )
                 )
-                expired_status.append(core.world().action("a").status)
                 return (start, end)
 
-            self.start(game(0, {"a": 5}), toy)
-            self._force_lazy()
+            self._start_lazy(game(0, {"a": 5}), toy)
             core.step()
             self.assertEqual(ro_blocked, ["clamp_clock"])
-            self.assertEqual(stale_in_elapse, [True])
-            self.assertEqual(elapse_clocks, [(5, 5, 5)])
-            self.assertEqual(expired_status, [core.ActionStatus.FINISHED])
-            self.assertEqual(core.state().clock, 5)
-            self.assertEqual(core.world().clock, 5)
+            self.assertEqual(
+                elapse_seen, [(True, 5, 5, 5, core.ActionStatus.FINISHED)]
+            )
+            self.assertEqual((core.state().clock, core.world().clock), (5, 5))
             self.assertEqual(core._world_rt._read_only_depth, 0)
 
         self._run_both_modes(_scenario)
@@ -133,22 +142,19 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
             notice_flag = toy.name("notice_flag")
             empty_flag = toy.name("empty_flag")
 
-            @core.hook_only(toy.name("LazyClearNotice"))
-            def clear_port(_k: str) -> None:
-                return None
+            clear_port = core.hook_only(toy.name("LazyClearNotice"))(
+                lambda _k: None
+            )
 
             @toy.input_hook(clear_port)
             def _clear_in_notice(key: str) -> tuple[str]:
                 core.world().set_table(None, key, False)
                 return (key,)
 
-            @core.event(
+            core.event(
                 toy.name("LazyNoticeEv"),
                 lambda g: "hit" if g.data.get(notice_flag) else None,
-            )
-            @toy.own
-            def _on_notice_ev(_d: str) -> core.Effects:
-                return (core.Notice(clear_port, (notice_flag,)),)
+            )(toy.own(lambda _d: (core.Notice(clear_port, (notice_flag,)),)))
 
             @core.event(
                 toy.name("LazyEmptyEv"),
@@ -159,19 +165,13 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
                 core.world().set_table(None, empty_flag, False)
                 return ()
 
-            s0 = core.with_value(game(0, {"a": 5}), None, notice_flag, True)
-            self.start(s0, toy)
-            self._force_lazy()
-            core.step()
-            self.assertFalse(core.state().data[notice_flag])
-            self.assertFalse(core.world().get_table(None, notice_flag))
-
-            s1 = core.with_value(game(0, {"a": 5}), None, empty_flag, True)
-            self.start(s1, toy)
-            self._force_lazy()
-            core.step()
-            self.assertFalse(core.state().data[empty_flag])
-            self.assertFalse(core.world().get_table(None, empty_flag))
+            for key in (notice_flag, empty_flag):
+                self._start_lazy(
+                    core.with_value(game(0, {"a": 5}), None, key, True), toy
+                )
+                core.step()
+                self.assertFalse(core.state().data[key])
+                self.assertFalse(core.world().get_table(None, key))
 
         self._run_both_modes(_scenario)
 
@@ -182,15 +182,15 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
 
         def _scenario() -> None:
             toy = Toy()
-            direct_k = toy.name("direct_k")
-            effect_k = toy.name("effect_k")
-            end_direct_k = toy.name("end_direct_k")
-            end_effect_k = toy.name("end_effect_k")
+            direct_k, effect_k = toy.name("direct_k"), toy.name("effect_k")
+            end_direct_k, end_effect_k = (
+                toy.name("end_direct_k"),
+                toy.name("end_effect_k"),
+            )
             notice_seen: list[tuple[object, object]] = []
-
-            @core.hook_only(toy.name("CheckWorldNotice"))
-            def check_port(_who: str) -> None:
-                return None
+            check_port = core.hook_only(toy.name("CheckWorldNotice"))(
+                lambda _who: None
+            )
 
             @toy.input_hook(check_port)
             def _on_check(who: str) -> tuple[str]:
@@ -219,26 +219,28 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
             toy.input_hook(core.pick_next_action)(
                 lambda who: core.Intercept(core.new_action(mix_act, who, 0))
             )
-            self.start(game(0, {"a": 0}), toy)
-            self._force_lazy()
+            self._start_lazy(game(0, {"a": 0}), toy)
             core.step()
             self.assertEqual(notice_seen, [(111, 222)])
-            self.assertEqual(core.state().characters["a"].data[direct_k], 111)
-            self.assertEqual(core.state().characters["a"].data[effect_k], 222)
-            self.assertEqual(core.world().get_table("a", direct_k), 111)
-            self.assertEqual(core.world().get_table("a", effect_k), 222)
+            ad, w = core.state().characters["a"].data, core.world()
+            self.assertEqual((ad[direct_k], ad[effect_k]), (111, 222))
+            self.assertEqual(
+                (w.get_table("a", direct_k), w.get_table("a", effect_k)),
+                (111, 222),
+            )
 
             self._force_lazy()
             core.step()
+            ad2, w2 = core.state().characters["a"].data, core.world()
+            self.assertEqual((ad2[end_direct_k], ad2[end_effect_k]), (333, 444))
             self.assertEqual(
-                core.state().characters["a"].data[end_direct_k], 333
+                (
+                    w2.get_table("a", end_direct_k),
+                    w2.get_table("a", end_effect_k),
+                ),
+                (333, 444),
             )
-            self.assertEqual(
-                core.state().characters["a"].data[end_effect_k], 444
-            )
-            self.assertEqual(core.world().get_table("a", end_direct_k), 333)
-            self.assertEqual(core.world().get_table("a", end_effect_k), 444)
-            self.assertTrue(core.world().action("a").end_settled)
+            self.assertTrue(w2.action("a").end_settled)
 
         self._run_both_modes(_scenario)
 
@@ -270,16 +272,11 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
             @toy.input_hook(core.step_failed)
             def _on_step_failed() -> tuple[()]:
                 self.assertEqual(len(captured_views), 1)
-                stale = False
-                try:
-                    _ = captured_views[0].clock
-                except core.StaleViewError:
-                    stale = True
                 w = core.world()
                 seen_in_failed.append(
                     (
                         w.get_table("a", val_k),
-                        stale,
+                        self._is_stale(captured_views[0]),
                         w.to_game_state() == core.state(),
                     )
                 )
@@ -288,24 +285,19 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
             s0 = core.with_value(
                 game(0, {"a": 5}, {"a": {val_k: 1}}), None, trig_k, True
             )
-            self.start(s0, toy)
-            self._force_lazy()
-            with self.assertRaisesRegex(RuntimeError, "probe6b_boom"):
-                core.step()
-            self.assertEqual(seen_in_failed, [(1, True, True)])
-            self.assertEqual(core.state().characters["a"].data[val_k], 1)
-            self.assertEqual(core.world().get_table("a", val_k), 1)
-
-            captured_views.clear()
-            seen_in_failed.clear()
-            mode[0] = "still_true"
-            self.start(s0, toy)
-            self._force_lazy()
-            with self.assertRaises(core.EventStillTrue):
-                core.step()
-            self.assertEqual(seen_in_failed, [(1, True, True)])
-            self.assertEqual(core.state().characters["a"].data[val_k], 1)
-            self.assertEqual(core.world().get_table("a", val_k), 1)
+            for run_mode, exc_cls in (
+                ("raise", RuntimeError),
+                ("still_true", core.EventStillTrue),
+            ):
+                captured_views.clear()
+                seen_in_failed.clear()
+                mode[0] = run_mode
+                self._start_lazy(s0, toy)
+                with self.assertRaises(exc_cls):
+                    core.step()
+                self.assertEqual(seen_in_failed, [(1, True, True)])
+                self.assertEqual(core.state().characters["a"].data[val_k], 1)
+                self.assertEqual(core.world().get_table("a", val_k), 1)
 
         self._run_both_modes(_scenario)
 
@@ -313,36 +305,21 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         self,
     ) -> None:
         """验证未触达 core.world() 时快速路径保持惰性且不扰动 engine.stats() 的 host 计数"""
-        toy = Toy()
-        self.start(game(0, {"a": 5}), toy)
-        self._force_lazy()
-        before_stats = (
-            dict(core._engine.stats()) if core._engine is not None else None
-        )
+        self._start_lazy(game(0, {"a": 5}), Toy())
+        eng = core._engine
+        before_stats = dict(eng.stats()) if eng is not None else None
         core.step()
         self.assertEqual(core.state().clock, 5)
-        if core._engine is not None and before_stats is not None:
+        if eng is not None and before_stats is not None:
             self.assertFalse(core._world_rt.has_world())
-            after_stats = core._engine.stats()
-            self.assertEqual(
-                after_stats["steps"] - before_stats["steps"],
-                1,
-            )
-            self.assertEqual(
-                after_stats["host_input_hits"]
-                - before_stats["host_input_hits"],
-                0,
-            )
-            self.assertEqual(
-                after_stats["host_output_hits"]
-                - before_stats["host_output_hits"],
-                0,
-            )
-            self.assertEqual(
-                after_stats["host_maintainer_hits"]
-                - before_stats["host_maintainer_hits"],
-                0,
-            )
+            after = eng.stats()
+            self.assertEqual(after["steps"] - before_stats["steps"], 1)
+            for k in (
+                "host_input_hits",
+                "host_output_hits",
+                "host_maintainer_hits",
+            ):
+                self.assertEqual(after[k] - before_stats[k], 0)
         else:
             self.assertTrue(core._world_rt.has_world())
 
@@ -361,39 +338,29 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
                 read_vals.append(core.world().get_table(act.who, k))
             return ()
 
-        @toy.input_hook(core.pick_next_action)
-        def _pick(who: str) -> core.Intercept[core.Action]:
-            return core.Intercept(core.new_action(inspect_act, who, 2))
-
-        self.start(game(0, {"a": 0}, {"a": {k: 42}}), toy)
-        self._force_lazy()
-        before_stats = (
-            dict(core._engine.stats()) if core._engine is not None else None
+        toy.input_hook(core.pick_next_action)(
+            lambda who: core.Intercept(core.new_action(inspect_act, who, 2))
         )
+        self._start_lazy(game(0, {"a": 0}, {"a": {k: 42}}), toy)
+        eng = core._engine
+        s_before = eng.stats()["steps"] if eng is not None else 0
         core.step()
-        self.assertEqual(read_vals, [42])
-        self.assertEqual(len(views), 1)
+        self.assertEqual((read_vals, len(views)), ([42], 1))
         with self.assertRaises(core.StaleViewError):
             _ = views[0].clock
         self.assertFalse(
             core._world_rt.needs_world_step(core._event_table, core._events)
         )
-        if core._engine is not None and before_stats is not None:
+        if eng is not None:
             self.assertFalse(core._world_rt.has_world())
-            self.assertEqual(
-                core._engine.stats()["steps"] - before_stats["steps"], 1
-            )
+            self.assertEqual(eng.stats()["steps"] - s_before, 1)
 
         do_read[0] = False
-        mid_stats = (
-            dict(core._engine.stats()) if core._engine is not None else None
-        )
+        s_mid = eng.stats()["steps"] if eng is not None else 0
         core.step()
-        if core._engine is not None and mid_stats is not None:
+        if eng is not None:
             self.assertFalse(core._world_rt.has_world())
-            self.assertEqual(
-                core._engine.stats()["steps"] - mid_stats["steps"], 1
-            )
+            self.assertEqual(eng.stats()["steps"] - s_mid, 1)
 
     def test_start_action_uses_native_resolve_and_tracks_batch_drops(
         self,
@@ -402,30 +369,20 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         toy = Toy()
         swallow = [True]
         world_commits: list[int] = []
-
-        @toy.action("MoveNow")
-        def move_now(act: core.Action) -> core.Effects:
-            return character_location.relocate(core.state(), act.who, "room_b")
-
-        @toy.input_hook(core.pick_next_action)
-        def _pick(who: str) -> core.Intercept[core.Action]:
-            return core.Intercept(core.new_action(move_now, who, 3))
-
-        @toy.output_hook(core.start_action)
-        def _on_start_out(effs: core.Effects) -> core.Effects:
-            if swallow[0]:
-                return ()
-            return effs
-
-        @core.on_world_commit(tables=(character_location.LOCATION_KEY,))
-        @toy.own
-        def _watch(
-            _w: core.World,
-            feed: tuple[tuple[int, int, int], ...],
-            _roster: frozenset[str],
-            _cause: core.CommitCause,
-        ) -> None:
-            world_commits.append(len(feed))
+        move_now = toy.action("MoveNow")(
+            lambda act: character_location.relocate(
+                core.state(), act.who, "room_b"
+            )
+        )
+        toy.input_hook(core.pick_next_action)(
+            lambda who: core.Intercept(core.new_action(move_now, who, 3))
+        )
+        toy.output_hook(core.start_action)(
+            lambda effs: () if swallow[0] else effs
+        )
+        core.on_world_commit(tables=(character_location.LOCATION_KEY,))(
+            toy.own(lambda _w, feed, _r, _c: world_commits.append(len(feed)))
+        )
 
         s0 = game(
             0, {"a": 0}, {"a": {character_location.LOCATION_KEY: "room_a"}}
@@ -439,19 +396,81 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         self.assertEqual(core.state(), s0)
 
         swallow[0] = False
-        before_hits = (
-            core._engine.stats()["native_body_hits"]
-            if core._engine is not None
-            else 0
-        )
+        eng = core._engine
+        before_hits = eng.stats()["native_body_hits"] if eng is not None else 0
         core.step()
         self.assertEqual(
-            core.value(core.state(), "a", character_location.LOCATION_KEY),
-            "room_b",
+            (
+                core.value(core.state(), "a", character_location.LOCATION_KEY),
+                core.world().action("a").action_id,
+                bool(world_commits),
+            ),
+            ("room_b", move_now.name, True),
         )
-        self.assertEqual(core.world().action("a").action_id, move_now.name)
-        self.assertTrue(world_commits)
-        if core._engine is not None:
-            self.assertGreater(
-                core._engine.stats()["native_body_hits"], before_hits
+        if eng is not None:
+            self.assertGreater(eng.stats()["native_body_hits"], before_hits)
+
+    def test_trailing_direct_writes_from_apply_effects_output_hook(
+        self,
+    ) -> None:
+        """I07：apply_effects 输出钩子尾随直接写入在步内回流（in_settlement/sub/异常回滚）"""
+
+        def _scenario() -> None:
+            toy = Toy()
+            k = toy.name("trail_k")
+            mode = ["normal"]
+            seen_settle: list[bool] = []
+            failed_hits: list[bool] = []
+            trail_act = toy.action("TrailAct")(lambda _act: ())
+            toy.input_hook(core.pick_next_action)(
+                lambda who: core.Intercept(core.new_action(trail_act, who, 2))
             )
+
+            @toy.output_hook(core.apply_effects)
+            def _after_apply(res: bool) -> bool:
+                w = core.world()
+                w.set_table("a", k, 77)
+                if mode[0] == "clock":
+                    w.set_clock(10)
+                return res
+
+            @core.on_commit(char_keys=(k,))
+            @toy.own
+            def _maintain(
+                _b: core.GameState, after: core.GameState, _d: core.CommitDelta
+            ) -> core.GameState:
+                seen_settle.append(core.in_settlement())
+                if mode[0] == "fail":
+                    raise RuntimeError("trail_maintainer_boom")
+                return after
+
+            @toy.input_hook(core.step_failed)
+            def _on_fail() -> tuple[()]:
+                failed_hits.append(core.world().get_table("a", k) == 1)
+                return ()
+
+            s0 = game(0, {"a": 0}, {"a": {k: 1}})
+            self._start_lazy(s0, toy)
+            core.step()
+            self.assertEqual(seen_settle, [True])
+            self.assertEqual(
+                (core.state().characters["a"].data[k], core.instant()),
+                (77, (0, 1)),
+            )
+
+            mode[0] = "clock"
+            self._start_lazy(s0, toy)
+            core._context.sub = 3
+            core.step()
+            self.assertEqual(core.instant(), (10, 0))
+
+            mode[0] = "fail"
+            self._start_lazy(s0, toy)
+            with self.assertRaisesRegex(RuntimeError, "trail_maintainer_boom"):
+                core.step()
+            self.assertEqual(
+                (failed_hits, core.state(), core.world().get_table("a", k)),
+                ([True], s0, 1),
+            )
+
+        self._run_both_modes(_scenario)

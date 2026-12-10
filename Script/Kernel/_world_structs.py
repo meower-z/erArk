@@ -277,7 +277,7 @@ def apply_scope_object_undo(
                 extras = {}
                 store.extras[index] = extras
             extras[aux] = freeze_cold(old_value)
-        store.dirty_rows.add(index)
+        store.mark_unindexed_dirty(index, aux)
         return True
     if op_tag == tags.obj_struct_extra:
         assert isinstance(aux, str)
@@ -292,13 +292,15 @@ def apply_scope_object_undo(
                 extras = {}
                 store.struct_extras[index] = extras
             extras[aux] = freeze_cold(old_value)
-        store.dirty_rows.add(index // store.struct_count)
+        row, sid = divmod(index, store.struct_count)
+        store.mark_unindexed_dirty(row, store.structs[sid].key)
         return True
     if op_tag == tags.obj_struct_raw:
         if isinstance(old_value, MissingType):
             store.struct_raw.pop(index, None)
         else:
             store.struct_raw[index] = freeze_cold(old_value)
-        store.dirty_rows.add(index // store.struct_count)
+        row, sid = divmod(index, store.struct_count)
+        store.mark_unindexed_dirty(row, store.structs[sid].key)
         return True
     return False

@@ -82,8 +82,11 @@ class World(_WorldBase):
             yield self
         finally:
             try:
+                feed_replayed = self._journal.mark_has_drained_feed(mark_id)
                 self._journal.rollback_to(mark_id, self)
-                _world_undo.restore_dirty(self, dirty_snap)
+                _world_undo.restore_dirty(
+                    self, dirty_snap, feed_replayed=feed_replayed
+                )
             finally:
                 self.bump_epoch()
 
@@ -97,8 +100,11 @@ class World(_WorldBase):
             yield self
         except BaseException:
             try:
+                feed_replayed = self._journal.mark_has_drained_feed(mark_id)
                 self._journal.rollback_to(mark_id, self)
-                _world_undo.restore_dirty(self, dirty_snap)
+                _world_undo.restore_dirty(
+                    self, dirty_snap, feed_replayed=feed_replayed
+                )
             finally:
                 self.bump_epoch()
             raise

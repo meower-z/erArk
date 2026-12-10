@@ -788,6 +788,17 @@ impl KernelBindings {
     }
 
     #[inline]
+    pub(crate) fn ctx_sub(&self, py: Python<'_>) -> PyResult<i64> {
+        if let Some(rc) = &self.rust_context {
+            return Ok(rc.get().data_ref(py).sub);
+        }
+        self.context
+            .bind(py)
+            .getattr(intern!(py, "sub"))?
+            .extract::<i64>()
+    }
+
+    #[inline]
     pub(crate) fn ctx_set_phase_idle(&self, py: Python<'_>) -> PyResult<()> {
         if let Some(rc) = &self.rust_context {
             let _old = {
@@ -2497,9 +2508,10 @@ impl PyKernelEngine {
         act: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         if let Some(rt) = self.world_rt_if_active(py)? {
+            let sub = self.bindings.ctx_sub(py)?;
             rt.call_method1(
                 intern!(py, "sync_legacy_action_change"),
-                (before, after, who_s, act),
+                (before, after, who_s, act, sub),
             )?;
         }
         Ok(())
@@ -4808,9 +4820,10 @@ impl PyKernelEngine {
         self.bindings.ctx_set_boundary(py, &new_state)?;
         if let Some(rt) = self.world_rt_if_active(py)? {
             let expired_py = PyList::new(py, expired.iter().map(|s| s.as_ref()))?;
+            let sub = self.bindings.ctx_sub(py)?;
             rt.call_method1(
                 intern!(py, "sync_legacy_clock_advance"),
-                (&before_elapse, &new_state, expired_py),
+                (&before_elapse, &new_state, expired_py, sub),
             )?;
         }
 
@@ -5390,6 +5403,13 @@ impl PyKernelEngine {
 
         let try_res: PyResult<()> = (|| {
             self.step_inner_internal(py, &before, &sched, &triggers)?;
+            if let Some(rt) = self.world_rt_if_active(py)? {
+                let ends = self.bindings.ends(py);
+                rt.call_method1(
+                    intern!(py, "flush_direct_writes"),
+                    (self.bindings.context(py), ends, intern!(py, "direct")),
+                )?;
+            }
             if let Some(rc) = self.bindings.rust_ctx() {
                 let after = rc.get().data_ref(py).state.clone_ref(py).into_bound(py);
                 let moved = if let (Ok(rb), Ok(ra)) = (
