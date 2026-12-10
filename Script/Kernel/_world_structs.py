@@ -78,15 +78,16 @@ def delete_struct_field(
     sid = store.struct_index.get(table)
     if sid is None:
         raise KeyError((table, field))
+    fixed_field = _frozen_key(field)
     flat_st = row * store.struct_count + sid
     extras = store.struct_extras.get(flat_st)
-    if extras is not None and field in extras:
-        old = extras.pop(field)
+    if extras is not None and fixed_field in extras:
+        old = extras.pop(fixed_field)
         if not extras:
             del store.struct_extras[flat_st]
         if store._journal.mark_depth > 0:
             store._journal.record_object(
-                store.tags.obj_struct_extra, flat_st, field, old
+                store.tags.obj_struct_extra, flat_st, fixed_field, old
             )
         store._journal.record_change(store.tags.scope_code, row, -1)
 

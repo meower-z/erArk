@@ -5,7 +5,10 @@
 严格 LIFO 校验的嵌套标记栈与确定性去重变更事件流，支撑步事务与投机执行零拷贝回滚。
 """
 
+from __future__ import annotations
+
 from array import array
+from dataclasses import dataclass
 from typing import Protocol
 
 
@@ -106,6 +109,18 @@ class UndoApplier(Protocol):
         ...
 
 
+@dataclass(slots=True)
+class _Mark:
+    """活跃事务或投机标记的水位快照与中途排空事件记录"""
+
+    mark_id: int
+    target_scalar: int
+    target_obj: int
+    target_feed: int
+    drained: bool = False
+    drained_feed: array[int] | None = None
+
+
 class Journal:
     """单追加撤销日志、嵌套标记栈与列变更订阅流"""
 
@@ -125,7 +140,7 @@ class Journal:
         self._obj: list[tuple[int, int, object, object]] = []
         self._obj_scalar_pos: array[int] = array("Q")
         self._feed: array[int] = array("q")
-        self._marks: list[tuple[int, int, int, int]] = []
+        self._marks: list[_Mark] = []
         self._next_mark_id: int = 1
         self._replaying: bool = False
 
@@ -194,7 +209,7 @@ class Journal:
         mark_id = self._next_mark_id
         self._next_mark_id = mark_id + 1
         self._marks.append(
-            (mark_id, len(self._scalar), len(self._obj), len(self._feed))
+            _Mark(mark_id, len(self._scalar), len(self._obj), len(self._feed))
         )
         return mark_id
 
@@ -202,7 +217,7 @@ class Journal:
         """按严格 LIFO 校验并提交栈顶标记，最外层提交时回收撤销缓冲并保留变更流"""
         if not self._marks:
             raise ValueError(f"cannot commit mark {mark_id}: mark stack empty")
-        top_id = self._marks[-1][0]
+        top_id = self._marks[-1].mark_id
         if top_id != mark_id:
             raise ValueError(
                 f"LIFO violation: expected mark {top_id}, got {mark_id}"
@@ -214,17 +229,20 @@ class Journal:
             del self._obj_scalar_pos[:]
 
     def rollback_to(self, mark_id: int, applier: UndoApplier) -> None:
-        """按严格 LIFO 校验并精确逆序回滚至栈顶标记，同时截断日志与变更流"""
+        """按严格 LIFO 校验并精确逆序回滚至栈顶标记；若标记期间曾排空变更流则补发回退事件"""
         if not self._marks:
             raise ValueError(
                 f"cannot rollback mark {mark_id}: mark stack empty"
             )
-        top_id, target_scalar, target_obj, target_feed = self._marks[-1]
-        if top_id != mark_id:
+        mark = self._marks[-1]
+        if mark.mark_id != mark_id:
             raise ValueError(
-                f"LIFO violation: expected mark {top_id}, got {mark_id}"
+                f"LIFO violation: expected mark {mark.mark_id}, got {mark_id}"
             )
         self._marks.pop()
+        target_scalar = mark.target_scalar
+        target_obj = mark.target_obj
+        target_feed = mark.target_feed
         scalar = self._scalar
         obj = self._obj
         obj_pos = self._obj_scalar_pos
@@ -259,6 +277,8 @@ class Journal:
             del obj[target_obj:]
             del obj_pos[target_obj:]
             del self._feed[min(target_feed, len(self._feed)) :]
+            if mark.drained and mark.drained_feed:
+                self._feed.extend(mark.drained_feed)
             self._replaying = prev_replaying
 
     def peek_feed(self) -> tuple[tuple[int, int, int], ...]:
@@ -276,12 +296,18 @@ class Journal:
     def drain_feed(self) -> tuple[tuple[int, int, int], ...]:
         """返回自上次排空以来的去重 (scope_code, row_id, slot_id) 事件并清空变更流"""
         events = self.peek_feed()
-        del self._feed[:]
         if self._marks:
-            self._marks = [
-                (mark_id, target_scalar, target_obj, 0)
-                for mark_id, target_scalar, target_obj, _ in self._marks
-            ]
+            feed_len = len(self._feed)
+            for mark in self._marks:
+                if mark.target_feed < feed_len:
+                    chunk = self._feed[mark.target_feed :]
+                    if mark.drained_feed is None:
+                        mark.drained_feed = chunk
+                    else:
+                        mark.drained_feed.extend(chunk)
+                mark.target_feed = 0
+                mark.drained = True
+        del self._feed[:]
         return events
 
     def clear(self) -> None:

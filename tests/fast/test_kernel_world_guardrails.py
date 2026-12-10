@@ -75,15 +75,7 @@ class KernelWorldGuardrailsTest(FastTestCase):
             None,
             False,
         )
-
-        write_prefixes = (
-            "set_",
-            "delete_",
-            "add_",
-            "remove_",
-            "emit_",
-            "drain_",
-        )
+        write_prefixes = "set_ delete_ add_ remove_ emit_ drain_".split()
         for attr in dir(world_views.ReadOnlyWorldView):
             for prefix in write_prefixes:
                 self.assertFalse(
@@ -92,10 +84,10 @@ class KernelWorldGuardrailsTest(FastTestCase):
                 )
 
         with w.read_only_guard() as view:
-            self.assertEqual(w.read_only_depth, 1)
-            self.assertEqual(view.clock, 5)
-            self.assertEqual(view.character_keys(), ("0",))
-            self.assertEqual(view.get_col(r0, c_slot), 7)
+            self.assertEqual((w.read_only_depth, view.clock), (1, 5))
+            self.assertEqual(
+                (view.character_keys(), view.get_col(r0, c_slot)), (("0",), 7)
+            )
             with self.assertRaises(AttributeError):
                 _try_setattr(view, "clock", 99)
 
@@ -118,10 +110,13 @@ class KernelWorldGuardrailsTest(FastTestCase):
                 lambda: w.emit_notice(effects.Notice(port, (1,))),
                 lambda: w.reserve(64),
                 lambda: w.buffer_views(),
+                lambda: w.apply_scalar_undo(journal.LANE_CLOCK, 0, 99, 0),
+                lambda: w.apply_object_undo(journal.OBJ_CLOCK_BIG, 0, 0, 99),
             )
             for fn in mutations:
                 with self.assertRaises(world_views.ReadOnlyViolationError):
                     fn()
+            self.assertEqual(w.clock, 5)
             self.assertTrue(w.rank.readonly)
             with self.assertRaises(TypeError):
                 _try_setitem(w.rank, r0, 99)
@@ -133,6 +128,12 @@ class KernelWorldGuardrailsTest(FastTestCase):
                     pass
 
         self.assertEqual(w.read_only_depth, 0)
+        mark_ro = w.journal.mark()
+        w.set_col(r0, c_slot, 55)
+        with w.read_only_guard():
+            with self.assertRaises(world_views.ReadOnlyViolationError):
+                w.journal.rollback_to(mark_ro, w)
+            self.assertEqual(w.get_col(r0, c_slot), 55)
         c_cells, c_dens, g_cells, g_dens, _ = w.buffer_views()
         try:
             for mv in (c_cells, c_dens, g_cells, g_dens):
@@ -140,10 +141,8 @@ class KernelWorldGuardrailsTest(FastTestCase):
             with self.assertRaises(TypeError):
                 _try_setitem(c_cells, 0, 999)
         finally:
-            c_cells.release()
-            c_dens.release()
-            g_cells.release()
-            g_dens.release()
+            for mv in (c_cells, c_dens, g_cells, g_dens):
+                mv.release()
 
         with w.speculate():
             with self.assertRaises(RuntimeError):
@@ -184,11 +183,10 @@ class KernelWorldGuardrailsTest(FastTestCase):
         inner_seq = frozen_val["list"]
         assert isinstance(inner_seq, tuple)
         self.assertIsInstance(inner_seq[1], MappingProxyType)
-        self.assertIs(type(frozen_val["flag"]), bool)
-        self.assertIs(type(frozen_val["one"]), int)
-        self.assertIs(type(frozen_val["frac"]), Fraction)
-        self.assertIs(type(frozen_val["on"]), int)
-        self.assertEqual(frozen_val["on"], 1)
+        self.assertEqual(type(frozen_val["flag"]), bool)
+        self.assertEqual(type(frozen_val["one"]), int)
+        self.assertEqual(type(frozen_val["frac"]), Fraction)
+        self.assertEqual((type(frozen_val["on"]), frozen_val["on"]), (int, 1))
         nz = frozen_val["neg_zero"]
         assert isinstance(nz, float)
         self.assertEqual(math.copysign(1.0, nz), -1.0)
@@ -233,16 +231,14 @@ class KernelWorldGuardrailsTest(FastTestCase):
         with w.read_only_guard() as v1:
             snap = v1.snapshot()
             self.assertEqual(v1.get_col(r0, c_slot), 50)
-
         with w.transaction():
             w.set_col(r0, c_slot, 60)
-
         self.assertEqual(snap.characters["0"].data["c.int"], 50)
+        for attr in ("clock", "sub", "epoch"):
+            with self.assertRaises(world_views.StaleViewError):
+                getattr(v1, attr)
         for reader in (
-            lambda: v1.clock,
-            lambda: v1.sub,
-            lambda: v1.epoch,
-            lambda: v1.character_keys(),
+            v1.character_keys,
             lambda: v1.has_character("0"),
             lambda: v1.row_of("0"),
             lambda: v1.key_of(r0),
@@ -253,7 +249,7 @@ class KernelWorldGuardrailsTest(FastTestCase):
             lambda: v1.get_table("0", "c.int"),
             lambda: v1.get_family("0", "c.fam"),
             lambda: v1.get_bag("0", "c.bag"),
-            lambda: v1.snapshot(),
+            v1.snapshot,
         ):
             with self.assertRaises(world_views.StaleViewError):
                 reader()
@@ -297,9 +293,13 @@ class KernelWorldGuardrailsTest(FastTestCase):
             ):
                 with self.assertRaises(TypeError):
                     bad_write()
-            self.assertEqual(w.journal.scalar_record_count, 0)
-            self.assertEqual(w.journal.object_record_count, 0)
-            self.assertEqual(w.journal.pending_feed_count, 0)
+            j = w.journal
+            counts = (
+                j.scalar_record_count,
+                j.object_record_count,
+                j.pending_feed_count,
+            )
+            self.assertEqual(counts, (0, 0, 0))
             self.assertIsNone(w._char_store.extras[r0])
             self.assertEqual(w._char_store.struct_extras, {})
             self.assertEqual(w.get_table("0", "c.sparse"), "keep_raw")
@@ -329,35 +329,39 @@ class KernelWorldGuardrailsTest(FastTestCase):
             interner.intern(True)
 
         reg = schema.Schema()
-        reg.declare_scalar("c.int", "character", schema.Int(0))
-        reg.declare_scalar("c.time", "character", schema.Time(None))
-        reg.declare_scalar("c.num", "character", schema.Num(0))
-        reg.declare_scalar(
-            "c.enum_s", "character", schema.Enum("idle", table=("idle", "run"))
-        )
-        reg.declare_scalar("c.enum_i", "character", schema.Enum(0))
+        for key, spec in (
+            ("c.int", schema.Int(0)),
+            ("c.time", schema.Time(None)),
+            ("c.num", schema.Num(0)),
+            ("c.enum_s", schema.Enum("idle", table=("idle", "run"))),
+            ("c.enum_i", schema.Enum(0)),
+        ):
+            reg.declare_scalar(key, "character", spec)
         w = kworld.World(reg)
         r0 = w.add_character("0")
         idx = w.layout.character.column_index
-        w.set_col(r0, idx[("c.int", None)], _Rank.GOLD)
-        w.set_col(r0, idx[("c.time", None)], _Rank.GOLD)
-        w.set_col(r0, idx[("c.num", None)], _Rank.GOLD)
-        w.set_col(r0, idx[("c.enum_s", None)], _State.RUN)
-        w.set_col(r0, idx[("c.enum_i", None)], _Rank.GOLD)
+        writes = (
+            ("c.int", _Rank.GOLD),
+            ("c.time", _Rank.GOLD),
+            ("c.num", _Rank.GOLD),
+            ("c.enum_s", _State.RUN),
+            ("c.enum_i", _Rank.GOLD),
+        )
+        for key, val in writes:
+            w.set_col(r0, idx[(key, None)], val)
 
         cells, dens, _, _, meta = w.buffer_views()
         try:
-            for key in ("c.int", "c.time", "c.num", "c.enum_s", "c.enum_i"):
-                slot = idx[(key, None)]
-                flat = r0 * meta.char_stride + slot
+            for key, _ in writes:
+                flat = r0 * meta.char_stride + idx[(key, None)]
                 self.assertEqual(dens[flat], 1)
                 self.assertNotIn(flat, w._char_store.spill)
-            self.assertIs(type(w.get_col(r0, idx[("c.int", None)])), int)
-            self.assertIs(type(w.get_col(r0, idx[("c.enum_s", None)])), str)
-            self.assertEqual(w.get_col(r0, idx[("c.enum_s", None)]), "run")
-            self.assertEqual(w.get_col(r0, idx[("c.enum_i", None)]), 7)
-            snap_cells = tuple(cells)
-            snap_dens = tuple(dens)
+            c_int_v = w.get_col(r0, idx[("c.int", None)])
+            c_es_v = w.get_col(r0, idx[("c.enum_s", None)])
+            c_ei_v = w.get_col(r0, idx[("c.enum_i", None)])
+            self.assertEqual((type(c_int_v), type(c_es_v)), (int, str))
+            self.assertEqual((c_es_v, c_ei_v), ("run", 7))
+            snap_cells, snap_dens = tuple(cells), tuple(dens)
         finally:
             cells.release()
             dens.release()
@@ -365,8 +369,9 @@ class KernelWorldGuardrailsTest(FastTestCase):
         rt_world = kworld.World.from_game_state(w.to_game_state(), reg)
         rt_cells, rt_dens, _, _, _ = rt_world.buffer_views()
         try:
-            self.assertEqual(tuple(rt_cells), snap_cells)
-            self.assertEqual(tuple(rt_dens), snap_dens)
+            self.assertEqual(
+                (tuple(rt_cells), tuple(rt_dens)), (snap_cells, snap_dens)
+            )
         finally:
             rt_cells.release()
             rt_dens.release()
@@ -390,58 +395,76 @@ class KernelWorldGuardrailsTest(FastTestCase):
         w.delete_table("0", "c.sparse")
         self.assertEqual(w.journal.drain_feed(), ())
 
+    def test_strenum_delete_and_remove_rollback_preserves_exact_str_keys(
+        self,
+    ) -> None:
+        """验证用 StrEnum 删除结构体扩展字段、未声明扩展表或移除角色后回滚仍保持精确 str 键"""
+
+        class _Key(StrEnum):
+            CHAR = "0"
+            EXTRA_FIELD = "extra_k"
+            EXTRA_TABLE = "extra.tbl"
+
+        reg = _build_guardrail_schema()
+        w = kworld.World(reg)
+        r0 = w.add_character("0")
+        w.set_struct_field("0", "c.sparse", "extra_k", 11)
+        w.set_table("0", "extra.tbl", {"v": 2})
+
+        with w.speculate():
+            w.delete_struct_field("0", "c.sparse", _Key.EXTRA_FIELD)
+            w.delete_table("0", _Key.EXTRA_TABLE)
+            w.remove_character(_Key.CHAR)
+            self.assertFalse(w.has_character("0"))
+
+        self.assertTrue(all(type(k) is str for k in w._key_to_row))
+        self.assertIs(type(w._row_to_key[r0]), str)
+        self.assertTrue(all(type(k) is str for k in w.character_keys()))
+        extras = w._char_store.extras[r0]
+        assert extras is not None
+        self.assertTrue(all(type(k) is str for k in extras))
+        sid = w._char_store.struct_index["c.sparse"]
+        s_extras = w._char_store.struct_extras[
+            r0 * w._char_store.struct_count + sid
+        ]
+        self.assertTrue(all(type(k) is str for k in s_extras))
+        self.assertEqual(w.get_struct_field("0", "c.sparse", "extra_k"), 11)
+        self.assertEqual(
+            w.get_table("0", "extra.tbl"), MappingProxyType({"v": 2})
+        )
+        rt = w.to_game_state().characters["0"].data
+        self.assertEqual(rt["c.sparse"], kstate.frozen_data({"extra_k": 11}))
+        self.assertEqual(rt["extra.tbl"], kstate.frozen_data({"v": 2}))
+
     def test_kernel_world_modules_have_zero_domain_knowledge(self) -> None:
         """验证全部 Script/Kernel/*world*.py 与 journal.py 不含任何领域键名或玩法前缀字面量"""
         domain_keys = set(schema.default_schema().tables())
         forbidden_prefixes = (
-            "chara.",
-            "body.",
-            "activity.",
-            "base.",
-            "abilities.",
-            "mode.",
-            "world.",
-            "h.",
-            "player.",
-            "npc.",
-            "npc_ai.",
-            "roster.",
-        )
+            "chara. body. activity. base. abilities. mode. "
+            "world. h. player. npc. npc_ai. roster."
+        ).split()
         kernel_dir = Path(ROOT) / "Script" / "Kernel"
         targets = sorted(
-            {
-                kernel_dir / "journal.py",
-                *kernel_dir.glob("*world*.py"),
-            }
+            {kernel_dir / "journal.py", *kernel_dir.glob("*world*.py")}
         )
-        names = {path.name for path in targets}
-        self.assertTrue(
-            {
-                "journal.py",
-                "world.py",
-                "world_views.py",
-                "_world_encoding.py",
-                "_world_structs.py",
-                "_world_store.py",
-                "_world_codec.py",
-                "_world_undo.py",
-                "_world_base.py",
-            }.issubset(names)
+        expected_names = set(
+            (
+                "journal.py world.py world_views.py _world_encoding.py "
+                "_world_structs.py _world_store.py _world_codec.py "
+                "_world_undo.py _world_base.py"
+            ).split()
         )
+        self.assertTrue(expected_names.issubset({p.name for p in targets}))
         for path in targets:
             rel = path.relative_to(ROOT).as_posix()
-            src = path.read_text(encoding="utf-8")
-            tree = ast.parse(src)
+            tree = ast.parse(path.read_text(encoding="utf-8"))
             literals = {
-                node.value
-                for node in ast.walk(tree)
-                if isinstance(node, ast.Constant)
-                and isinstance(node.value, str)
+                n.value
+                for n in ast.walk(tree)
+                if isinstance(n, ast.Constant) and isinstance(n.value, str)
             }
             self.assertEqual(
-                literals & domain_keys,
-                set(),
-                f"{rel} must not contain domain keys",
+                literals & domain_keys, set(), f"{rel} contains domain keys"
             )
             for lit in literals:
                 for prefix in forbidden_prefixes:
@@ -449,6 +472,5 @@ class KernelWorldGuardrailsTest(FastTestCase):
                         lit.startswith(prefix),
                         f"{rel} must not contain domain prefix {lit!r}",
                     )
-            self.assertNotIn(actions.TICKED, literals)
-            self.assertNotIn(actions.SETTLED_DAY, literals)
-            self.assertNotIn(actions.OPEN, literals)
+            for sym in (actions.TICKED, actions.SETTLED_DAY, actions.OPEN):
+                self.assertNotIn(sym, literals)

@@ -248,6 +248,7 @@ class World(_WorldBase):
         self, lane_tag: int, flat_index: int, old_num: int, old_den: int
     ) -> None:
         """Journal 回滚回调：应用一条 int64 标量撤销记录"""
+        self._require_writable()
         _world_undo.apply_world_scalar_undo(
             self, lane_tag, flat_index, old_num, old_den
         )
@@ -256,6 +257,7 @@ class World(_WorldBase):
         self, op_tag: int, index: int, aux: object, old_value: object
     ) -> None:
         """Journal 回滚回调：应用一条对象撤销记录"""
+        self._require_writable()
         _world_undo.apply_world_object_undo(self, op_tag, index, aux, old_value)
 
     @classmethod

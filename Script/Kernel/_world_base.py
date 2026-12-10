@@ -221,8 +221,14 @@ class _WorldBase:
         while new_cap < min_capacity:
             new_cap *= 2
         delta = new_cap - self._capacity
-        self._char_store.grow(delta)
+        rank_len = len(self._rank)
         self._rank.extend(array("q", [-1] * delta))
+        try:
+            self._char_store.grow(delta)
+        except BaseException:
+            if len(self._rank) > rank_len:
+                del self._rank[rank_len:]
+            raise
         self._row_to_key.extend([None] * delta)
         self._actions.extend([None] * delta)
         self._capacity = new_cap
@@ -433,15 +439,19 @@ class _WorldBase:
         """移除活跃角色并回收行槽，必要时记录完整行快照以供回滚复原"""
         self._require_writable()
         row = self._key_to_row[key]
+        canonical_key = self._row_to_key[row]
+        assert canonical_key is not None
         if self._journal.mark_depth > 0:
             act = self._actions[row]
             assert act is not None
             record = _world_undo.snapshot_removed_row(
                 self._char_store, row, act
             )
-            self._journal.record_object(OBJ_REMOVE_CHAR, row, key, record)
+            self._journal.record_object(
+                OBJ_REMOVE_CHAR, row, canonical_key, record
+            )
         _world_undo.clear_removed_row(self._char_store, row)
-        del self._key_to_row[key]
+        del self._key_to_row[canonical_key]
         self._row_to_key[row] = None
         self._actions[row] = None
         self._free_rows.append(row)

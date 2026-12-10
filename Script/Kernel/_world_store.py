@@ -152,14 +152,29 @@ class _ScopeStore:
         self.extras: list[dict[str, ColdValue] | None] = [None] * capacity
 
     def grow(self, delta: int) -> None:
-        """按 delta 行扩展连续列缓冲与冷槽列表"""
-        if self.stride:
-            zeros = array("q", [0] * (delta * self.stride))
-            self.cells.extend(zeros)
-            self.dens.extend(zeros)
-            self.col_present.extend(bytearray(delta * self.stride))
-        if self.struct_count:
-            self.struct_present.extend(bytearray(delta * self.struct_count))
+        """按 delta 行扩展连续列缓冲与冷槽列表（遇 BufferError 原子回滚）"""
+        cells_len = len(self.cells)
+        dens_len = len(self.dens)
+        col_present_len = len(self.col_present)
+        struct_present_len = len(self.struct_present)
+        try:
+            if self.stride:
+                zeros = array("q", [0] * (delta * self.stride))
+                self.cells.extend(zeros)
+                self.dens.extend(zeros)
+                self.col_present.extend(bytearray(delta * self.stride))
+            if self.struct_count:
+                self.struct_present.extend(bytearray(delta * self.struct_count))
+        except BaseException:
+            if len(self.cells) > cells_len:
+                del self.cells[cells_len:]
+            if len(self.dens) > dens_len:
+                del self.dens[dens_len:]
+            if len(self.col_present) > col_present_len:
+                del self.col_present[col_present_len:]
+            if len(self.struct_present) > struct_present_len:
+                del self.struct_present[struct_present_len:]
+            raise
         if self.fam_count:
             self.families.extend([MISSING] * (delta * self.fam_count))
         if self.bag_count:
@@ -390,17 +405,18 @@ class _ScopeStore:
         self._journal.record_change(self.tags.scope_code, row, -1)
 
     def delete_table(self, row: int, key: str) -> None:
+        fixed_key = _frozen_key(key)
         tags = self.tags
         journal = self._journal
-        slot_id = self.scalar_tables.get(key)
+        slot_id = self.scalar_tables.get(fixed_key)
         if slot_id is not None:
             self.delete_col(row, slot_id)
             return
-        sid = self.struct_index.get(key)
+        sid = self.struct_index.get(fixed_key)
         if sid is not None:
             _world_structs.delete_struct_table(self, row, sid)
             return
-        fid = self.layout.family_index.get(key)
+        fid = self.layout.family_index.get(fixed_key)
         if fid is not None:
             flat = row * self.fam_count + fid
             old = self.families[flat]
@@ -410,7 +426,7 @@ class _ScopeStore:
                 self.families[flat] = MISSING
                 journal.record_change(tags.scope_code, row, self.stride + fid)
             return
-        bid = self.layout.bag_index.get(key)
+        bid = self.layout.bag_index.get(fixed_key)
         if bid is not None:
             flat = row * self.bag_count + bid
             old = self.bags[flat]
@@ -423,10 +439,10 @@ class _ScopeStore:
                 )
             return
         extras = self.extras[row]
-        if extras is not None and key in extras:
-            old = extras.pop(key)
+        if extras is not None and fixed_key in extras:
+            old = extras.pop(fixed_key)
             if not extras:
                 self.extras[row] = None
             if journal.mark_depth > 0:
-                journal.record_object(tags.obj_extra, row, key, old)
+                journal.record_object(tags.obj_extra, row, fixed_key, old)
             journal.record_change(tags.scope_code, row, -1)
