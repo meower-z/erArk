@@ -860,3 +860,23 @@ reads = "Script/Kernel/journal.py 与全部 Script/Kernel/*world*.py 的源码�
 used_for = "测试：Script/Kernel/journal.py 与全部 Script/Kernel/*world*.py 不含任何领域键名、玩法前缀或内核玩法键字面量"
 when = "test"
 capture = "suite"
+
+[[reader]]
+id = "R108"
+file = "plugins/rulec/frontend.py"
+symbol = "parse_function"
+mechanism = "getsource"
+reads = "待编译规则函数的源码，经 inspect.getsource 与 ast.parse 解析为受限 Python 语法树"
+used_for = "构建期/运行期规则编译器 frontend 常量折叠、常量元组循环展开与子集校验"
+when = "build"
+capture = "suite"
+
+[[reader]]
+id = "R109"
+file = "tests/fast/test_plugin_rulec_deps_codec.py"
+symbol = "RulecDepsCodecTest.test_layer_purity_zero_domain_knowledge"
+mechanism = "ast"
+reads = "plugins/rulec 下全部 .py 文件的导入语句与字符串字面量"
+used_for = "测试：plugins/rulec 严格领域无关且不导入业务层模块或引用领域键名"
+when = "test"
+capture = "suite"
