@@ -11,7 +11,7 @@ from typing import Any
 from unittest import mock
 
 from Script.Modules.domains import needs
-from Script.Modules.save_load import upgrade
+from Script.Modules.save_load import migrate_fixed_point, upgrade
 from tests.fast.base import FastTestCase
 
 
@@ -29,7 +29,7 @@ class SaveV36FixedPointMigrationTest(FastTestCase):
         for a in range(-25, 26):
             for b in (-8, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6, 8):
                 self.assertEqual(
-                    upgrade._div_round_half_even(a, b),
+                    migrate_fixed_point._div_round_half_even(a, b),
                     round(Fraction(a, b)),
                     (a, b),
                 )
