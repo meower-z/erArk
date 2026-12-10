@@ -2,7 +2,8 @@
 内核 Rust 原生扩展加载器
 =======================
 统一加载 Script.Kernel._erark_rust 原生扩展，并在设置环境变量
-ERARK_REQUIRE_RUST=1 时强制要求扩展可用。
+ERARK_REQUIRE_RUST=1 时强制要求扩展可用；设置 ERARK_DISABLE_RUST=1
+（且未设置 ERARK_REQUIRE_RUST=1）时显式禁用原生扩展，供纯 Python 验证与基准测试使用。
 """
 
 import importlib
@@ -36,17 +37,25 @@ def _require_rust_enabled() -> bool:
 
 
 def _disable_rust_enabled() -> bool:
+    """
+    判断环境变量 ERARK_DISABLE_RUST 是否处于显式禁用原生扩展状态。
+    Keyword arguments:
+    无
+    Return arguments:
+    bool -- 显式禁用原生扩展时返回 True
+    """
     raw = os.environ.get(DISABLE_RUST_ENV, "").strip().lower()
     return raw in _TRUTHY_VALUES
 
 
 def load_native() -> ModuleType | None:
     """
-    尝试加载 Rust 原生扩展模块；缺失时按 ERARK_REQUIRE_RUST 决定抛错或返回 None。
+    尝试加载 Rust 原生扩展模块；当 ERARK_DISABLE_RUST=1 且未设置 ERARK_REQUIRE_RUST=1
+    时直接返回 None，缺失或 ABI 不匹配时按 ERARK_REQUIRE_RUST 决定抛错或返回 None。
     Keyword arguments:
     无
     Return arguments:
-    ModuleType | None -- 加载成功返回模块对象，未强制且缺失时返回 None
+    ModuleType | None -- 加载成功返回模块对象，禁用或未强制且缺失时返回 None
     """
     if _disable_rust_enabled() and not _require_rust_enabled():
         return None

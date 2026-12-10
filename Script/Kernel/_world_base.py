@@ -75,6 +75,7 @@ class _WorldBase:
         "_global_dirty_epoch",
         "_dirty_action_rows",
         "_dirty_roster_keys",
+        "_pending_roster_keys",
         "_dirty_history",
     )
 
@@ -142,6 +143,7 @@ class _WorldBase:
         self._dirty_base_epoch, self._global_dirty_epoch = 0, -1
         self._dirty_action_rows: set[int] = set()
         self._dirty_roster_keys: set[str] = set()
+        self._pending_roster_keys: set[str] = set()
         self._dirty_history: deque[_DirtyBatch] = deque()
 
     @property
@@ -278,6 +280,7 @@ class _WorldBase:
         self._global_store.dirty_unindexed_tables.clear()
         self._dirty_action_rows.clear()
         self._dirty_roster_keys.clear()
+        self._pending_roster_keys.clear()
         self._dirty_history.clear()
         self._global_dirty_epoch, self._dirty_base_epoch = -1, self._epoch
 
@@ -449,6 +452,7 @@ class _WorldBase:
         self._actions[row] = act
         self._recompute_rank()
         self._dirty_roster_keys.add(key)
+        self._pending_roster_keys.add(key)
         self._char_store.dirty_rows.add(row)
         self._dirty_action_rows.add(row)
         if self._journal.mark_depth > 0:
@@ -474,6 +478,7 @@ class _WorldBase:
         self._free_rows.append(row)
         self._recompute_rank()
         self._dirty_roster_keys.add(key)
+        self._pending_roster_keys.add(key)
         self._char_store.dirty_rows.add(row)
         self._dirty_action_rows.add(row)
         self._journal.record_change(SCOPE_ROSTER, row, 0)

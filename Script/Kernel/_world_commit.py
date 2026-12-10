@@ -12,8 +12,18 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from Script.Kernel._world_store import _ScopeStore
-from Script.Kernel.commit_hooks import CommitCause
-from Script.Kernel.journal import SCOPE_CHARACTER, SCOPE_GLOBAL, SCOPE_ROSTER
+from Script.Kernel._world_undo import clear_pending_flush
+from Script.Kernel.commit_hooks import (
+    CommitCause,
+    CommitHookTable,
+    transition_snapshot,
+)
+from Script.Kernel.journal import (
+    SCOPE_ACTION,
+    SCOPE_CHARACTER,
+    SCOPE_GLOBAL,
+    SCOPE_ROSTER,
+)
 from Script.Kernel.read_track import CLOCK, ROSTER, UNTRACKED, Slot
 from Script.Kernel.state import (
     GameState,
@@ -117,10 +127,6 @@ class WorldCommitTable:
     def has_loaded(self) -> bool:
         """当前已载入模块中是否存在至少一个 World 提交监听器"""
         return bool(self._loaded)
-
-    def is_loaded(self, module: str) -> bool:
-        """模块名是否处于当前载入列表中"""
-        return module in self._plugins
 
     def add(
         self,
@@ -256,6 +262,158 @@ def sync_world_by_diff(
                         else:
                             world.delete_table(who, k)
     return diff_roster, diff_tables
+
+
+def apply_slots_to_world(
+    world: World,
+    after: GameState,
+    touched: set[str],
+    changed_slots: set[Slot],
+    roster_touched: set[str],
+) -> None:
+    """按单轮追踪写入槽与名册变动将 after 的增量就地同步至实时 World"""
+    for who in sorted(roster_touched):
+        ch = after.characters.get(who)
+        if ch is None:
+            if world.has_character(who):
+                world.remove_character(who)
+        else:
+            if world.has_character(who):
+                world.remove_character(who)
+            world.add_character(who, ch.action)
+            for k, v in ch.data.items():
+                world.set_table(who, k, v)
+    action_whos: set[str] = set(touched)
+    seen_global: set[str] = set()
+    for slot in changed_slots:
+        tag = slot[0]
+        if tag == "c":
+            who, key = slot[1], slot[2]
+            if who in roster_touched:
+                continue
+            ch = after.characters.get(who)
+            if ch is None:
+                continue
+            if key in ch.data:
+                world.set_table(who, key, ch.data[key])
+            else:
+                world.delete_table(who, key)
+        elif tag == "g" or tag == "gs":
+            key = slot[1]
+            if key in seen_global:
+                continue
+            seen_global.add(key)
+            if key in after.data:
+                world.set_table(None, key, after.data[key])
+            else:
+                world.delete_table(None, key)
+        elif tag == "a":
+            action_whos.add(slot[1])
+    for who in action_whos:
+        if who in roster_touched:
+            continue
+        ch = after.characters.get(who)
+        if ch is None:
+            if world.has_character(who):
+                world.remove_character(who)
+        elif not world.has_character(who):
+            world.add_character(who, ch.action)
+            for k, v in ch.data.items():
+                world.set_table(who, k, v)
+        elif world.action(who) != ch.action:
+            world.set_action(who, ch.action)
+
+
+def collect_feed_slots(
+    world: World,
+    feed: tuple[tuple[int, int, int], ...],
+    char_unindexed: frozenset[str],
+    glob_unindexed: frozenset[str],
+    roster_keys: set[str],
+) -> tuple[set[Slot], set[str]]:
+    """将 Journal 变更流解码为触发器改动槽集合与调度器触碰角色集合"""
+    changed_slots: set[Slot] = set()
+    action_touched: set[str] = set(roster_keys)
+    for scope_code, row_id, slot_id in feed:
+        if scope_code == SCOPE_CHARACTER:
+            if 0 <= row_id < world._next_row:
+                who = world._row_to_key[row_id]
+                if who is not None:
+                    tbl = slot_table_name(world._char_store, slot_id)
+                    if tbl is not None:
+                        changed_slots.add(("c", who, tbl))
+                    else:
+                        for ukey in char_unindexed:
+                            changed_slots.add(("c", who, ukey))
+        elif scope_code == SCOPE_GLOBAL:
+            tbl = slot_table_name(world._global_store, slot_id)
+            if tbl is not None:
+                changed_slots.add(("g", tbl))
+            else:
+                for ukey in glob_unindexed:
+                    changed_slots.add(("g", ukey))
+        elif scope_code == SCOPE_ACTION:
+            if 0 <= row_id < world._next_row:
+                who = world._row_to_key[row_id]
+                if who is not None:
+                    action_touched.add(who)
+                    changed_slots.add(("a", who))
+    return changed_slots, action_touched
+
+
+def apply_commit_hooks_to_world(
+    commit_hooks: CommitHookTable | None,
+    world: World,
+    before: GameState,
+    after: GameState,
+    changed_slots: set[Slot],
+    roster_keys: set[str],
+    action_touched: set[str],
+    extra_tables: set[str],
+    evicted: bool,
+    cause: CommitCause,
+) -> tuple[GameState, bool, bool]:
+    """运行已载入的 @on_commit 维护钩子，并将数据/角色改动回写至 World，同时保留 after.index"""
+    if commit_hooks is None or not commit_hooks.has_loaded():
+        return after, evicted, evicted
+    pre_commit = after
+    after, sched_rebuild, trig_rebuild = transition_snapshot(
+        commit_hooks,
+        before,
+        pre_commit,
+        changed_slots,
+        roster_keys,
+        needs_rebuild=evicted,
+        trig_needs_rebuild=evicted,
+        track_sched=True,
+        track_writes=True,
+        cause=cause,
+    )
+    if not same_map(pre_commit.characters, after.characters) or not same_map(
+        pre_commit.data, after.data
+    ):
+        diff_roster, diff_tables = sync_world_by_diff(world, pre_commit, after)
+        roster_keys.update(diff_roster)
+        action_touched.update(diff_roster)
+        extra_tables.update(diff_tables)
+        world.journal.clear_feed()
+        clear_pending_flush(world)
+    return after, sched_rebuild, trig_rebuild
+
+
+def sync_action_diffs(
+    world: World, synced: GameState, current: GameState
+) -> None:
+    """将 synced 到 current 间外部变更的角色行动同步进 World（不覆盖直接写入）"""
+    for who, ch in current.characters.items():
+        prev = synced.characters.get(who)
+        if (
+            prev is not None
+            and ch.action != prev.action
+            and world.has_character(who)
+            and world.action(who) == prev.action
+        ):
+            world.set_action(who, ch.action)
 
 
 def static_slots_for_spec(

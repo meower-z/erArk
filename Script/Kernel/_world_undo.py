@@ -42,6 +42,81 @@ _DIRTY_HISTORY_LIMIT = 64
 _EMPTY_INT_FSET: frozenset[int] = frozenset()
 _EMPTY_STR_FSET: frozenset[str] = frozenset()
 
+type _DirtySnapshot = tuple[
+    int,
+    int,
+    int,
+    frozenset[int],
+    frozenset[str],
+    frozenset[int],
+    frozenset[str],
+    frozenset[int],
+    frozenset[str],
+    frozenset[str],
+]
+
+
+def clear_pending_flush(world: _WorldBase) -> None:
+    """清空尚未回流的非索引表名与待上报角色名册集合"""
+    if world._char_store.dirty_unindexed_tables:
+        world._char_store.dirty_unindexed_tables.clear()
+    if world._global_store.dirty_unindexed_tables:
+        world._global_store.dirty_unindexed_tables.clear()
+    if world._pending_roster_keys:
+        world._pending_roster_keys.clear()
+
+
+def snapshot_dirty(world: _WorldBase) -> _DirtySnapshot:
+    """截取当前脏行、脏名册、脏历史水位与待回流名册快照，供回滚精确复原"""
+    return (
+        len(world._dirty_history),
+        world._dirty_base_epoch,
+        world._global_dirty_epoch,
+        frozenset(world._char_store.dirty_rows),
+        frozenset(world._char_store.dirty_unindexed_tables),
+        frozenset(world._global_store.dirty_rows),
+        frozenset(world._global_store.dirty_unindexed_tables),
+        frozenset(world._dirty_action_rows),
+        frozenset(world._dirty_roster_keys),
+        frozenset(world._pending_roster_keys),
+    )
+
+
+def restore_dirty(world: _WorldBase, snap: _DirtySnapshot) -> None:
+    """回滚后恢复脏追踪与待回流名册状态，防止已撤销的名册或行变更泄漏进历史或监听"""
+    (
+        hist_len,
+        base_ep,
+        glob_ep,
+        c_rows,
+        c_unidx,
+        g_rows,
+        g_unidx,
+        a_rows,
+        r_keys,
+        p_roster,
+    ) = snap
+    world._char_store.dirty_unindexed_tables.clear()
+    world._char_store.dirty_unindexed_tables.update(c_unidx)
+    world._global_store.dirty_unindexed_tables.clear()
+    world._global_store.dirty_unindexed_tables.update(g_unidx)
+    world._pending_roster_keys.clear()
+    world._pending_roster_keys.update(p_roster)
+    if world._dirty_base_epoch == base_ep:
+        while len(world._dirty_history) > hist_len:
+            world._dirty_history.pop()
+        world._global_dirty_epoch = glob_ep
+        world._char_store.dirty_rows.clear()
+        world._char_store.dirty_rows.update(c_rows)
+        world._global_store.dirty_rows.clear()
+        world._global_store.dirty_rows.update(g_rows)
+        world._dirty_action_rows.clear()
+        world._dirty_action_rows.update(a_rows)
+        world._dirty_roster_keys.clear()
+        world._dirty_roster_keys.update(r_keys)
+    else:
+        world._dirty_base_epoch = max(world._dirty_base_epoch, world._epoch + 1)
+
 
 def archive_dirty_and_bump_epoch(world: _WorldBase) -> int:
     """归档本代际脏行、行动与名册变更集并递增世界代际号"""
@@ -297,14 +372,16 @@ class _ReadOnlyGuard:
 class _SpeculateGuard:
     """World.speculate 的零生成器开销上下文管理器"""
 
-    __slots__ = ("_world", "_mark_id")
+    __slots__ = ("_world", "_mark_id", "_dirty_snap")
 
     def __init__(self, world: World) -> None:
         self._world = world
         self._mark_id = 0
+        self._dirty_snap: _DirtySnapshot | None = None
 
     def __enter__(self) -> World:
         self._world._require_writable()
+        self._dirty_snap = snapshot_dirty(self._world)
         self._mark_id = self._world._journal.mark()
         return self._world
 
@@ -316,6 +393,8 @@ class _SpeculateGuard:
     ) -> None:
         try:
             self._world._journal.rollback_to(self._mark_id, self._world)
+            if self._dirty_snap is not None:
+                restore_dirty(self._world, self._dirty_snap)
         finally:
             self._world.bump_epoch()
 
@@ -323,14 +402,16 @@ class _SpeculateGuard:
 class _TransactionGuard:
     """World.transaction 的零生成器开销上下文管理器"""
 
-    __slots__ = ("_world", "_mark_id")
+    __slots__ = ("_world", "_mark_id", "_dirty_snap")
 
     def __init__(self, world: World) -> None:
         self._world = world
         self._mark_id = 0
+        self._dirty_snap: _DirtySnapshot | None = None
 
     def __enter__(self) -> World:
         self._world._require_writable()
+        self._dirty_snap = snapshot_dirty(self._world)
         self._mark_id = self._world._journal.mark()
         return self._world
 
@@ -345,5 +426,7 @@ class _TransactionGuard:
                 self._world._journal.commit_mark(self._mark_id)
             else:
                 self._world._journal.rollback_to(self._mark_id, self._world)
+                if self._dirty_snap is not None:
+                    restore_dirty(self._world, self._dirty_snap)
         finally:
             self._world.bump_epoch()

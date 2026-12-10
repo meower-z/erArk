@@ -157,7 +157,7 @@ on_commit = _commit_hooks.on_commit
 sync_snapshot = _commit_hooks.sync_snapshot
 _world_commit_hooks = WorldCommitTable()
 on_world_commit = _world_commit_hooks.on_world_commit
-_world_rt = WorldRuntime(default_schema(), _world_commit_hooks)
+_world_rt = WorldRuntime(default_schema(), _world_commit_hooks, _commit_hooks)
 _event_table = EventTable(
     on_loaded_change=lambda: _context.triggers.invalidate()
 )
@@ -194,7 +194,8 @@ def unseal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
 
 def _send(name: str, args: tuple[object, ...]) -> Any:
     if _engine is not None:
-        return _engine.send(name, args)
+        if not (_world_rt._world is not None and name == "kernel.StartAction"):
+            return _engine.send(name, args)
     chain = _dispatch.get(name)
     if chain is None:
         return _tracked(_bodies[name](*args))
@@ -383,7 +384,7 @@ def state() -> GameState:
     view = _context.read_view
     if view is not None:
         view.mark_untracked()
-    elif _engine is None:
+    else:
         _world_rt.flush_if_idle(_context, _ends)
     return _context.boundary
 
@@ -393,8 +394,7 @@ def read_state() -> GameState:
     view: Any = _context.read_view
     if view is not None:
         return view
-    if _engine is None:
-        _world_rt.flush_if_idle(_context, _ends)
+    _world_rt.flush_if_idle(_context, _ends)
     return _context.boundary
 
 
@@ -413,8 +413,8 @@ def clock() -> int:
     view = _context.read_view
     if view is not None:
         return view.clock
-    w = _world_rt.synced_world(_context.boundary)
-    return _context.boundary.clock if w is None else w.clock
+    _world_rt.flush_if_idle(_context, _ends)
+    return _context.boundary.clock
 
 
 def _swap_read_view(
@@ -427,6 +427,7 @@ def _swap_read_view(
 
 def instant() -> tuple[int, int]:
     """返回当前时刻 (分钟, 这一分钟里的第几步)"""
+    _world_rt.flush_if_idle(_context, _ends)
     return (_context.boundary.clock, _context.sub)
 
 
@@ -552,7 +553,7 @@ def _set_action(who: str, act: Action) -> None:
     _context.state = with_action(before, who, act)
     _context.scheduler.on_action_change(before, _context.state, who, act, _ends)
     _context.triggers.on_action_change(before, _context.state, who)
-    if _engine is None:
+    if _engine is None or _world_rt.has_world():
         _world_rt.on_action_change(before, _context.state, who, act)
 
 
@@ -710,8 +711,7 @@ def apply_effects(effects: Effects) -> bool:
     cause = _context.commit_cause
     _context.commit_cause = "direct"
     try:
-        if _engine is None:
-            _world_rt.flush_direct_writes(_context, _ends, cause)
+        _world_rt.flush_direct_writes(_context, _ends, cause)
         before = _context.state
         after, touched, needs_rebuild, changed, roster, trig_rebuild = (
             _round_tracked(before, effects, track=True, cause=cause)
@@ -723,7 +723,7 @@ def apply_effects(effects: Effects) -> bool:
         _context.triggers.apply_delta(
             before, after, changed, roster, trig_rebuild
         )
-        if _engine is None or _world_commit_hooks.has_loaded():
+        if _world_rt.should_sync(_engine):
             _world_rt.sync_effects_delta(
                 _context,
                 before,
@@ -740,6 +740,7 @@ def apply_effects(effects: Effects) -> bool:
             for e in effects:
                 if isinstance(e, Notice):
                     _loop_calls(e.port, *e.args)
+            _world_rt.flush_direct_writes(_context, _ends, "direct")
     finally:
         _context.commit_cause = cause
     return True
@@ -804,7 +805,8 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
 
 def _resolve[*Ts, R](fn: HookOnly[*Ts, R], *args: *Ts) -> R:
     if _engine is not None:
-        return cast(R, _engine.resolve(fn.name, tuple(args)))
+        if not (_world_rt._world is not None and fn is start_action):
+            return cast(R, _engine.resolve(fn.name, tuple(args)))
     _context.dead = []
     result = _loop_calls(fn, *args)
     final = {id(e) for e in _items(result)}
@@ -931,14 +933,9 @@ def _eval_trigger_check(
         and f"{spec.name}.trigger" not in _dispatch
     ):
         return _world_rt.eval_world_trigger(spec, who, game, _context.sub)
-    w = _world_rt.synced_world(game)
-    if w is not None:
-        w._read_only_depth += 1
-        try:
-            return _eval_check(spec, who, game, _send, _swap_read_view)
-        finally:
-            w._read_only_depth -= 1
-    return _eval_check(spec, who, game, _send, _swap_read_view)
+    return _world_rt.call_trigger_read_only(
+        _eval_check, spec, who, game, _send, _swap_read_view
+    )
 
 
 def _trigger(name: str, game: GameState) -> object:
@@ -1092,14 +1089,15 @@ def step_failed() -> None:
 
 def step() -> None:
     """走一步（见 _step），在一步或生命周期回调内调用时报错。一步抛出异常时恢复这一步之前的状态，调用 kernel.StepFailed，再抛出"""
-    if _engine is not None:
-        _engine.step()
-        return
     if _context.phase != "idle":
         raise RuntimeError("step() inside a step")
     if _lifecycle.in_transition:
         raise RuntimeError("step() inside a lifecycle callback")
     _world_rt.flush_if_idle(_context, _ends)
+    if _world_rt.try_legacy_step(
+        _engine, _context, _ends, _event_specs, _events
+    ):
+        return
     before = _context.boundary = _context.state
     w, mark = _world_rt.begin_step(before, _context.sub)
     try:
