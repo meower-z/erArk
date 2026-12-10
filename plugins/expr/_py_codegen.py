@@ -1286,6 +1286,7 @@ class _Compiler:
             body=fn_body,
             decorator_list=[],
             returns=None,
+            type_params=[],
         )
         mod = ast.Module(body=[fn_def], type_ignores=[])
         ast.fix_missing_locations(mod)

@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 import sys
 from types import MappingProxyType, TracebackType
@@ -152,7 +152,7 @@ def _compute_entry_update(
             return (True, core.DELETE)
         return (True, new_bucket)
 
-    touched_seq: Sequence[str] | set[str]
+    touched_seq: Collection[str]
     if not delta.roster_touched and len(entry.char_keys) == 1:
         who_list = delta.char_keys.get(entry.char_keys[0])
         if not who_list:
@@ -316,7 +316,7 @@ def _make_group_maintainer(
                 if hit is None or not who_list:
                     return after
                 if len(who_list) == 1:
-                    who = who_list[0]
+                    (who,) = who_list
                     ch = after.characters.get(who)
                     fast_updates: dict[str, Any] | None = None
                     for entry in hit:

@@ -9,7 +9,7 @@ Behavior 与 Event 把存下的记录读成只读对象，属性名与类型同 
 
 import datetime
 import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar, cast
 
 from Script.Core import game_type
@@ -150,8 +150,10 @@ class _Record:
             if isinstance(default, tuple):
 
                 def get_list(
-                    self: Any, _n: str = name, _d: tuple[str, ...] = default
-                ) -> list[str]:
+                    self: Any,
+                    _n: str = name,
+                    _d: tuple[core.JSON, ...] = default,
+                ) -> list[Any]:
                     v = self._stored.get(_n)
                     return list(_d if v is None else v)
 

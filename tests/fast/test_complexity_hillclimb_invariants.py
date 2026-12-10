@@ -11,27 +11,37 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from fractions import Fraction
 
 from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import (
     character_behavior,
+    clothing,
     game_time,
     handle_talent,
     npc_ai_target_filter,
 )
-from Script.Design.handle_premise import state_views
-from Script.Kernel import core
+from Script.Design.handle_premise import (
+    handle_premise_first,
+    state_views,
+)
+from Script.Kernel import core, state as kernel_state
+from Script.Modules import load_order
 from Script.Modules.domains import (
     abilities,
+    action_info,
     activity,
+    activity_record,
+    first_record,
     flags,
     h_state,
+    identity,
     modes,
     needs,
     status,
 )
-from Script.Modules.gameplay_resolution import actions, events
+from Script.Modules.gameplay_resolution import actions, events, view_cache
 from plugins import character_predicate_index as cpi, working_buffer as working
 from plugins.expr import (
     BoolExpr,
@@ -43,6 +53,7 @@ from plugins.expr._native_callbacks_py import eval_time_elapse_py
 from tests import kernel_data
 from tests.chara_activity import aim, place, stand
 from tests.fast.base import FastTestCase
+from tests.fast.kernel_toys import Toy
 from tests.world import DEFAULT_SCENE
 
 OTHER_SCENE = ["0", "1"]
@@ -244,28 +255,21 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
             self.assertEqual(after_py.characters["2"].data["score_b"], 12)
 
             if hook.native_id is not None:
-                reg = core.output_hook(
-                    core.time_elapse, native_id=hook.native_id
-                )(hook)
+                toy = Toy()
+                core.output_hook(core.time_elapse, native_id=hook.native_id)(
+                    toy.own(hook)
+                )
                 try:
-                    mod_name = hook.__module__
-                    prev_loaded = tuple(core.loaded_modules())
-                    if mod_name not in prev_loaded:
-                        core.load((*prev_loaded, mod_name))
-                    st_run = replace(
-                        st,
-                        characters=core.Map(
-                            {
-                                who: replace(
-                                    ch,
-                                    action=core.Action(
-                                        who, core.idle.name, None, start, 5
-                                    ),
-                                )
-                                for who, ch in st.characters.items()
-                            }
-                        ),
-                    )
+                    core.load((toy.module,))
+                    chars_mut = st.characters.mutate()
+                    for who, ch in st.characters.items():
+                        chars_mut[who] = replace(
+                            ch,
+                            action=core.Action(
+                                who, core.idle.name, None, start, 5
+                            ),
+                        )
+                    st_run = replace(st, characters=chars_mut.finish())
                     core.reset_state(st_run)
                     eng = getattr(core, "_engine", None)
                     if eng is not None and hasattr(eng, "reset_stats"):
@@ -287,7 +291,7 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
                             after_rust.characters[cid_key].data["score_b"],
                         )
                 finally:
-                    core.remove_hook(reg)
+                    core.load(load_order.LOAD_ORDER)
 
     def test_target_tier_filter_tracks_all_tier_0_entries(self) -> None:
         """Tier 0 稀疏分桶筛选器包含全部配置条目且长度与 config_target_type_index[0] 一致。"""
@@ -298,3 +302,184 @@ class ComplexityHillclimbInvariantsTest(FastTestCase):
             snap = npc_ai_target_filter.TargetSnapshot(1, {})
             matched = {tid for _, tid in tf.match(snap)}
             self.assertIn("default200", matched)
+
+    def test_special_talent_predicates_owned_by_abilities_and_off_needs(
+        self,
+    ) -> None:
+        """特殊素质与泌乳谓词归属 abilities 模块且不再订阅 body.needs。"""
+        special_entry = cpi._entries[abilities.PRED_SPECIAL_TALENT_DUE]
+        lact_entry = cpi._entries[abilities.PRED_LACTATING_CANDIDATE]
+        self.assertEqual(special_entry.owner, abilities.__name__)
+        self.assertEqual(lact_entry.owner, abilities.__name__)
+        self.assertNotIn(needs.KEY, special_entry.char_keys)
+        self.assertNotIn(needs.KEY, lact_entry.char_keys)
+
+    def test_expr_py_codegen_edge_cases_match_interpreter(self) -> None:
+        """字节码编译器在 patch、exact 舍入、clamp、if_else 与 jitter 下与解释器完全等价。"""
+        rules = (
+            ChangeRule(
+                key="bag",
+                field="ratio",
+                formula=FormulaExpr.clamp(
+                    FormulaExpr.if_else(
+                        BoolExpr.cmp(
+                            "gt",
+                            FormulaExpr.attr("bag.ratio"),
+                            FormulaExpr.const(0),
+                        ),
+                        FormulaExpr.add(
+                            FormulaExpr.attr("bag.ratio"),
+                            FormulaExpr.div(
+                                FormulaExpr.attr("delta"),
+                                FormulaExpr.const(4),
+                            ),
+                        ),
+                        FormulaExpr.const(1),
+                    ),
+                    FormulaExpr.const(0),
+                    FormulaExpr.const(5),
+                ),
+                condition=BoolExpr.not_(BoolExpr.attr_eq("who", "0")),
+                mode="value",
+                round_mode="exact",
+            ),
+            ChangeRule(
+                key="bag",
+                field="bonus",
+                formula=FormulaExpr.jitter(
+                    FormulaExpr.mul(
+                        FormulaExpr.attr("delta"), FormulaExpr.const(2)
+                    ),
+                    80,
+                    120,
+                    "test_salt",
+                ),
+                condition=BoolExpr.not_(BoolExpr.attr_eq("who", "0")),
+                mode="add",
+                round_mode="trunc",
+            ),
+        )
+        with compile_time_elapse_hook(
+            rules, name="test.codegen_edge_cases"
+        ) as hook:
+            st = core.with_value(
+                core.state(),
+                "1",
+                "bag",
+                {"ratio": Fraction(1, 2), "bonus": 3},
+            )
+            st = core.with_value(st, "2", "bag", {"ratio": 0, "bonus": 0})
+            start = st.clock
+            end = start + 3
+            st_end = replace(st, clock=end)
+            compiled = hook.evaluate(st_end, start, end)
+            interp = eval_time_elapse_py(
+                st_end,
+                start,
+                end,
+                hook._char_rules,
+                hook._global_rules,
+                hook._has_dup_char_targets,
+                hook._has_dup_global_targets,
+                hook._py_global_ids,
+            )
+            self.assertEqual(compiled, interp)
+            self.assertTrue(any(isinstance(e, core.Change) for e in compiled))
+
+    def test_identity_cache_invalidates_on_mutation(self) -> None:
+        """identity 表级缓存读取一致且在修改角色身份后立即反映新值。"""
+        before = identity.of(1)
+        self.assertEqual(before.name, "干员甲")
+        self.assertIs(identity.of(1), before)
+        with working.based_on(core.state()) as buf:
+            identity.update(1, name="干员甲改")
+            core.reset_state(core.preview(core.state(), buf.effects()))
+        after = identity.of(1)
+        self.assertEqual(after.name, "干员甲改")
+        self.assertIsNot(after, before)
+
+    def test_first_sex_in_today_integer_day_boundary(self) -> None:
+        """整数日边界判断与跨午夜行为严格一致。"""
+        base_clock = core.state().clock
+        day_start = (base_clock // 1440) * 1440
+        with working.based_on(core.state()) as buf:
+            with first_record.editing(1) as fr:
+                fr.first_part_sex_dict[6] = {
+                    "time": game_time.at(day_start + 10),
+                    "target_id": 0,
+                    "target_name": "博士",
+                    "place": "宿舍",
+                    "behavior": "sex",
+                }
+            core.reset_state(core.preview(core.state(), buf.effects()))
+        self.assertEqual(first_record.part_sex_minutes(1, 6), day_start + 10)
+        core.reset_state(replace(core.state(), clock=day_start + 1439))
+        self.assertEqual(handle_premise_first.handle_first_sex_in_today(1), 1)
+        core.reset_state(replace(core.state(), clock=day_start + 1440))
+        self.assertEqual(handle_premise_first.handle_first_sex_in_today(1), 0)
+
+    def test_clothing_index_matches_full_table_scan_order(self) -> None:
+        """内衣与袜子索引与全表遍历结果及顺序逐项一致。"""
+        adv = identity.of(1).adv
+        expected_bra_nor = []
+        expected_bra_loli = []
+        expected_bra_h = []
+        expected_pan_nor = []
+        expected_pan_loli = []
+        expected_pan_h = []
+        expected_socks = []
+        for cid, cloth in game_config.config_clothing_tem.items():
+            if cloth.npc != 0 and cloth.npc != adv:
+                continue
+            if cloth.clothing_type == 6:
+                if cloth.tag == 0:
+                    expected_bra_nor.append(cid)
+                elif cloth.tag == 1:
+                    expected_bra_loli.append(cid)
+                elif cloth.tag == 2:
+                    expected_bra_h.append(cid)
+            elif cloth.clothing_type == 9:
+                if cloth.tag == 0:
+                    expected_pan_nor.append(cid)
+                elif cloth.tag == 1:
+                    expected_pan_loli.append(cid)
+                elif cloth.tag == 2:
+                    expected_pan_h.append(cid)
+            elif cloth.clothing_type == 10:
+                expected_socks.append(cid)
+        buckets = clothing._underwear_buckets_for_adv(adv)
+        self.assertEqual(list(buckets[0]), expected_bra_nor)
+        self.assertEqual(list(buckets[1]), expected_bra_loli)
+        self.assertEqual(list(buckets[2]), expected_bra_h)
+        self.assertEqual(list(buckets[3]), expected_pan_nor)
+        self.assertEqual(list(buckets[4]), expected_pan_loli)
+        self.assertEqual(list(buckets[5]), expected_pan_h)
+        self.assertEqual(list(clothing._socks_for_adv(adv)), expected_socks)
+
+    def test_action_info_and_activity_record_structural_sharing(self) -> None:
+        """activity_record 空基座快路径与无变更短路保持对象恒等。"""
+        rec = activity_record.record(
+            kernel_state.EMPTY_DATA,
+            {"behavior_id": "move", "duration": 5},
+            activity_record.Behavior,
+        )
+        same = activity_record.record(
+            rec, {"duration": 5}, activity_record.Behavior
+        )
+        self.assertIs(same, rec)
+        with working.based_on(core.state()) as buf:
+            action_info.record_move(1, ["0", "0"])
+            action_info.record_move(1, ["0", "1"])
+            core.reset_state(core.preview(core.state(), buf.effects()))
+        self.assertEqual(
+            action_info.get(1, "past_move_position_list"),
+            [["0", "0"], ["0", "1"]],
+        )
+
+    def test_view_cache_does_not_hold_strong_gamestate_reference(self) -> None:
+        """view_cache 缓存键仅记录整数映射标识，不强引用旧 GameState。"""
+        view_cache.clear_cache()
+        with working.based_on(core.state()):
+            state_views.room_conscious_awake_npcs("0/0")
+        self.assertIsInstance(view_cache._cached_sig, tuple)
+        self.assertTrue(all(type(x) is int for x in view_cache._cached_sig))

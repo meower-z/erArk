@@ -318,7 +318,7 @@ def _pred_slow_needs_drunk(
     ch_needs_raw = ch.data.get(needs.KEY)
     if not kernel_state.is_mapping(ch_needs_raw):
         return True
-    ch_needs = cast(Mapping[str, Any], ch_needs_raw)
+    ch_needs = ch_needs_raw
     return (
         ch_needs.get("drunk", 0) > 0
         or ch_needs.get("hit_max", 0) <= 0
@@ -361,7 +361,7 @@ def _pred_conscious(
     ch_data = ch.data
     ch_flags = ch_data.get(flags.KEY)
     if kernel_state.is_mapping(ch_flags):
-        flags_map = cast(Mapping[str, Any], ch_flags)
+        flags_map = ch_flags
         if (
             flags_map.get("exhibitionism_sex_mode", 0) > 0
             or flags_map.get("imprisonment")
@@ -374,7 +374,7 @@ def _pred_conscious(
         return True
     ch_h_state = ch_data.get(h_state.KEY)
     if kernel_state.is_mapping(ch_h_state):
-        h_map = cast(Mapping[str, Any], ch_h_state)
+        h_map = ch_h_state
         if h_map.get("bondage", 0) > 0 or h_map.get("h_in_bathroom"):
             return True
     ch_first = ch_data.get(first_record.KEY)
