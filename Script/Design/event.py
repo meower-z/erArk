@@ -36,9 +36,6 @@ _TRIG_TODAY_IN = 4
 _TRIG_TODAY_NOT_IN = 8
 
 _EVENT_PREMISE_GATES: dict[str, Condition] = {
-    "sys_0": AttrEq("is_player", True),
-    "sys_1": AttrEq("is_player", False),
-    "option_son": AttrEq("allow_option_son", True),
     "place_0": AttrEq("in_player_scene", True),
     "place_1": AttrEq("in_player_scene", False),
     "place_10": AttrEq("room_occupant_count", 2),
@@ -113,16 +110,6 @@ class _EventSnapshot:
         raise AttributeError(name)
 
     @property
-    def is_player(self) -> bool:
-        """返回角色是否为玩家（cid == 0）。"""
-        return self.character_id == 0
-
-    @property
-    def allow_option_son(self) -> bool:
-        """常规状态触发入口恒不放行 option_son 子事件（handle_option_son 恒返回 0）。"""
-        return False
-
-    @property
     def self_adv(self) -> int:
         """返回角色自身的 adv 编号（单次查询内缓存）。"""
         if self._self_adv is None:
@@ -137,12 +124,6 @@ class _EventSnapshot:
                 activity.target(self.character_id)
             ).adv
         return self._target_adv
-
-    @property
-    def participant_advs(self) -> tuple[int, ...]:
-        """返回自身与交互对象的 adv 编号元组，供 any 桶包含门控匹配。"""
-        s, t = self.self_adv, self.target_adv
-        return (s,) if s == t else (s, t)
 
     @property
     def in_player_scene(self) -> bool:

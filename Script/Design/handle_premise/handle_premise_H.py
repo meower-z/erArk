@@ -1695,8 +1695,10 @@ def handle_self_orgasm_edge_relase(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_data = identity.of(character_id)
-    return h_state.get(character_data.cid, "orgasm_edge") == 2
+    return (
+        h_state.has_any_active(character_id)
+        and h_state.get(character_id, "orgasm_edge") == 2
+    )
 
 
 @add_premise(constant_promise.Premise.TARGET_ORGASM_EDGE)
@@ -1744,8 +1746,9 @@ def handle_self_time_stop_orgasm_relase(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_data = identity.of(character_id)
-    return h_state.get(character_data.cid, "time_stop_release")
+    if not h_state.has_any_active(character_id):
+        return 0
+    return h_state.get(character_id, "time_stop_release")
 
 
 @add_premise(constant_promise.Premise.TARGET_TIME_STOP_ORGASM_RELAESE)
@@ -1964,8 +1967,9 @@ def handle_npc_active_h(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_data = identity.of(character_id)
-    if h_state.get(character_data.cid, "npc_active_h"):
+    if h_state.has_any_active(character_id) and h_state.get(
+        character_id, "npc_active_h"
+    ):
         return 1
     return 0
 
@@ -1979,8 +1983,9 @@ def handle_npc_not_active_h(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    character_data = identity.of(character_id)
-    if h_state.get(character_data.cid, "npc_active_h"):
+    if h_state.has_any_active(character_id) and h_state.get(
+        character_id, "npc_active_h"
+    ):
         return 0
     return 1
 
@@ -1994,8 +1999,10 @@ def handle_t_npc_active_h(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    target_data = identity.of(activity.target(character_id))
-    if h_state.get(target_data.cid, "npc_active_h"):
+    target_id = activity.target(character_id)
+    if h_state.has_any_active(target_id) and h_state.get(
+        target_id, "npc_active_h"
+    ):
         return 1
     return 0
 
