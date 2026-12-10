@@ -11,7 +11,6 @@
 import math
 from collections.abc import Mapping
 from fractions import Fraction
-from types import MappingProxyType
 
 from Script.Kernel import (
     effects,
@@ -382,7 +381,8 @@ class KernelWorldTest(FastTestCase):
             w.set_struct_field("0", "c.sparse", "extra_k", 99)
             self.assertEqual(w.get_struct_field("0", "c.sparse", "extra_k"), 99)
             view = w.get_table("0", "c.sparse")
-            self.assertIsInstance(view, MappingProxyType)
+            self.assertIsInstance(view, Mapping)
+            self.assertTrue(kstate.is_persistent_map(view))
             assert isinstance(view, Mapping)
             self.assertEqual(dict(view), {"extra_k": 99})
             self.assertEqual(

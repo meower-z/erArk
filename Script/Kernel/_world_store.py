@@ -7,21 +7,18 @@
 
 from __future__ import annotations
 
-import math
 from array import array
 from collections.abc import Iterable, Mapping
-from fractions import Fraction
 from types import MappingProxyType
 
 from Script.Kernel import _world_structs
 from Script.Kernel._world_encoding import (
-    I64_MAX,
-    I64_MIN,
     EnumInterner,
     _decode_cell,
     _encode_cell,
     _ScopeTags,
     _StructMeta,
+    encode_rat_cell,
 )
 from Script.Kernel.journal import MISSING, Journal, MissingType
 from Script.Kernel.schema import (
@@ -55,6 +52,7 @@ class _ScopeStore:
         "bag_count",
         "bag_defaults",
         "scalar_tables",
+        "derived_tables",
         "cells",
         "dens",
         "col_present",
@@ -95,27 +93,27 @@ class _ScopeStore:
             )
             for slot in self.cols
         )
+        spec_list = sorted(specs, key=lambda item: item.key)
         metas: list[_StructMeta] = []
         s_idx: dict[str, int] = {}
         c2s = [-1] * self.stride
-        for spec in sorted(specs, key=lambda item: item.key):
+        for spec in spec_list:
             if spec.shape != "struct":
                 continue
             sid = len(metas)
             s_idx[spec.key] = sid
-            pairs: list[tuple[str, int]] = []
-            fmap: dict[str, int] = {}
-            for fname in sorted(spec.fields):
-                slot_id = scope_layout.column_index[(spec.key, fname)]
-                pairs.append((fname, slot_id))
-                fmap[fname] = slot_id
+            pairs = tuple(
+                (fname, scope_layout.column_index[(spec.key, fname)])
+                for fname in sorted(spec.fields)
+            )
+            for _, slot_id in pairs:
                 c2s[slot_id] = sid
             metas.append(
                 _StructMeta(
                     sid,
                     spec.key,
-                    tuple(pairs),
-                    MappingProxyType(fmap),
+                    pairs,
+                    MappingProxyType(dict(pairs)),
                     freeze_cold(spec.default),
                     spec.derived,
                 )
@@ -124,6 +122,9 @@ class _ScopeStore:
         self.struct_index: Mapping[str, int] = MappingProxyType(s_idx)
         self.struct_count: int = len(metas)
         self.col_to_struct: tuple[int, ...] = tuple(c2s)
+        self.derived_tables: frozenset[str] = frozenset(
+            spec.key for spec in spec_list if spec.derived
+        )
         self.fams = scope_layout.families
         self.fam_count: int = len(self.fams)
         self.fam_defaults: tuple[ColdValue, ...] = tuple(
@@ -158,18 +159,16 @@ class _ScopeStore:
     def mark_unindexed_dirty(self, row: int, table: str) -> None:
         """记录指定行触达的非索引表名（扩展表或结构体扩展/原始值/删除）"""
         self.dirty_rows.add(row)
-        bucket = self.dirty_unindexed_by_row.get(row)
-        if bucket is None:
-            self.dirty_unindexed_by_row[row] = {table}
-        else:
-            bucket.add(table)
+        self.dirty_unindexed_by_row.setdefault(row, set()).add(table)
 
     def grow(self, delta: int) -> None:
         """按 delta 行扩展连续列缓冲与冷槽列表（遇 BufferError 原子回滚）"""
-        cells_len = len(self.cells)
-        dens_len = len(self.dens)
-        col_present_len = len(self.col_present)
-        struct_present_len = len(self.struct_present)
+        buffers = (
+            (self.cells, len(self.cells)),
+            (self.dens, len(self.dens)),
+            (self.col_present, len(self.col_present)),
+            (self.struct_present, len(self.struct_present)),
+        )
         try:
             if self.stride:
                 zeros = array("q", [0] * (delta * self.stride))
@@ -179,14 +178,9 @@ class _ScopeStore:
             if self.struct_count:
                 self.struct_present.extend(bytearray(delta * self.struct_count))
         except BaseException:
-            if len(self.cells) > cells_len:
-                del self.cells[cells_len:]
-            if len(self.dens) > dens_len:
-                del self.dens[dens_len:]
-            if len(self.col_present) > col_present_len:
-                del self.col_present[col_present_len:]
-            if len(self.struct_present) > struct_present_len:
-                del self.struct_present[struct_present_len:]
+            for buf, prev_len in buffers:
+                if len(buf) > prev_len:
+                    del buf[prev_len:]
             raise
         if self.fam_count:
             self.families.extend([MISSING] * (delta * self.fam_count))
@@ -256,14 +250,16 @@ class _ScopeStore:
         journal.record_change(tags.scope_code, row, slot_id)
         self.dirty_rows.add(row)
 
-    def has_col(self, row: int, slot_id: int) -> bool:
+    def _check_slot(self, slot_id: int) -> None:
         if slot_id < 0 or slot_id >= self.stride:
             raise IndexError(f"column slot {slot_id} out of range")
+
+    def has_col(self, row: int, slot_id: int) -> bool:
+        self._check_slot(slot_id)
         return bool(self.col_present[row * self.stride + slot_id])
 
     def get_col(self, row: int, slot_id: int) -> ColdValue:
-        if slot_id < 0 or slot_id >= self.stride:
-            raise IndexError(f"column slot {slot_id} out of range")
+        self._check_slot(slot_id)
         flat = row * self.stride + slot_id
         if not self.col_present[flat]:
             return self.col_defaults[slot_id]
@@ -277,42 +273,21 @@ class _ScopeStore:
         )
 
     def set_col(self, row: int, slot_id: int, value: object) -> None:
-        if slot_id < 0 or slot_id >= self.stride:
-            raise IndexError(f"column slot {slot_id} out of range")
+        self._check_slot(slot_id)
         num, den, spill = _encode_cell(
             self.cols[slot_id].spec.kind, value, self._interner
         )
         self.write_cell_raw(row, slot_id, num, den, spill)
 
     def set_col_rat(self, row: int, slot_id: int, num: int, den: int) -> None:
-        if slot_id < 0 or slot_id >= self.stride:
-            raise IndexError(f"column slot {slot_id} out of range")
+        self._check_slot(slot_id)
         if self.cols[slot_id].spec.kind is not ColumnKind.NUM:
             raise TypeError("set_col_rat requires a NUM column")
-        if type(num) is not int or type(den) is not int:
-            raise TypeError("num and den must be exact int")
-        if den == 0:
-            raise ZeroDivisionError("denominator cannot be zero")
-        if den < 0:
-            num = -num
-            den = -den
-        g = math.gcd(num, den)
-        if g > 1:
-            num //= g
-            den //= g
-        if den == 1:
-            if I64_MIN <= num <= I64_MAX:
-                self.write_cell_raw(row, slot_id, num, 1, MISSING)
-            else:
-                self.write_cell_raw(row, slot_id, 0, 0, num)
-        elif I64_MIN <= num <= I64_MAX and den <= I64_MAX:
-            self.write_cell_raw(row, slot_id, num, den, MISSING)
-        else:
-            self.write_cell_raw(row, slot_id, 0, 0, Fraction(num, den))
+        c_num, c_den, spill = encode_rat_cell(num, den)
+        self.write_cell_raw(row, slot_id, c_num, c_den, spill)
 
     def delete_col(self, row: int, slot_id: int) -> None:
-        if slot_id < 0 or slot_id >= self.stride:
-            raise IndexError(f"column slot {slot_id} out of range")
+        self._check_slot(slot_id)
         flat = row * self.stride + slot_id
         old_present = self.col_present[flat]
         old_num = self.cells[flat]
@@ -336,12 +311,26 @@ class _ScopeStore:
                 )
             if not isinstance(old_spill, MissingType):
                 journal.record_object(tags.obj_spill, flat, 0, old_spill)
-        self.cells[flat] = 0
-        self.dens[flat] = 0
-        self.col_present[flat] = 0
+        self.cells[flat] = self.dens[flat] = self.col_present[flat] = 0
         self.spill.pop(flat, None)
         journal.record_change(tags.scope_code, row, slot_id)
         self.dirty_rows.add(row)
+
+    def _write_cold_slot(
+        self,
+        slots: list[ColdValue | MissingType],
+        flat: int,
+        row: int,
+        obj_tag: int,
+        change_slot: int,
+        value: ColdValue | MissingType,
+    ) -> None:
+        old = slots[flat]
+        if self._journal.mark_depth > 0:
+            self._journal.record_object(obj_tag, flat, 0, old)
+        slots[flat] = value
+        self.dirty_rows.add(row)
+        self._journal.record_change(self.tags.scope_code, row, change_slot)
 
     def get_family(self, row: int, key: str) -> ColdValue:
         fid = self.layout.family_index[key]
@@ -350,15 +339,13 @@ class _ScopeStore:
 
     def set_family(self, row: int, key: str, value: object) -> None:
         fid = self.layout.family_index[key]
-        frozen_val = freeze_cold(value)
-        flat = row * self.fam_count + fid
-        old = self.families[flat]
-        if self._journal.mark_depth > 0:
-            self._journal.record_object(self.tags.obj_family, flat, 0, old)
-        self.families[flat] = frozen_val
-        self.dirty_rows.add(row)
-        self._journal.record_change(
-            self.tags.scope_code, row, self.stride + fid
+        self._write_cold_slot(
+            self.families,
+            row * self.fam_count + fid,
+            row,
+            self.tags.obj_family,
+            self.stride + fid,
+            freeze_cold(value),
         )
 
     def get_bag(self, row: int, key: str) -> ColdValue:
@@ -368,23 +355,35 @@ class _ScopeStore:
 
     def set_bag(self, row: int, key: str, value: object) -> None:
         bid = self.layout.bag_index[key]
-        frozen_val = freeze_cold(value)
-        flat = row * self.bag_count + bid
-        old = self.bags[flat]
-        if self._journal.mark_depth > 0:
-            self._journal.record_object(self.tags.obj_bag, flat, 0, old)
-        self.bags[flat] = frozen_val
-        self.dirty_rows.add(row)
-        self._journal.record_change(
-            self.tags.scope_code, row, self.stride + self.fam_count + bid
+        self._write_cold_slot(
+            self.bags,
+            row * self.bag_count + bid,
+            row,
+            self.tags.obj_bag,
+            self.stride + self.fam_count + bid,
+            freeze_cold(value),
         )
 
+    def has_table(self, row: int, key: str) -> bool:
+        if (slot_id := self.scalar_tables.get(key)) is not None:
+            return bool(self.col_present[row * self.stride + slot_id])
+        if (sid := self.struct_index.get(key)) is not None:
+            return bool(self.struct_present[row * self.struct_count + sid])
+        if (fid := self.layout.family_index.get(key)) is not None:
+            return not isinstance(
+                self.families[row * self.fam_count + fid], MissingType
+            )
+        if (bid := self.layout.bag_index.get(key)) is not None:
+            return not isinstance(
+                self.bags[row * self.bag_count + bid], MissingType
+            )
+        extras = self.extras[row]
+        return extras is not None and key in extras
+
     def get_table(self, row: int, key: str) -> ColdValue:
-        slot_id = self.scalar_tables.get(key)
-        if slot_id is not None:
+        if (slot_id := self.scalar_tables.get(key)) is not None:
             return self.get_col(row, slot_id)
-        sid = self.struct_index.get(key)
-        if sid is not None:
+        if (sid := self.struct_index.get(key)) is not None:
             return _world_structs.get_struct_view(self, row, sid)
         if key in self.layout.family_index:
             return self.get_family(row, key)
@@ -395,12 +394,10 @@ class _ScopeStore:
 
     def set_table(self, row: int, key: str, value: object) -> None:
         fixed_key = _frozen_key(key)
-        slot_id = self.scalar_tables.get(fixed_key)
-        if slot_id is not None:
+        if (slot_id := self.scalar_tables.get(fixed_key)) is not None:
             self.set_col(row, slot_id, value)
             return
-        sid = self.struct_index.get(fixed_key)
-        if sid is not None:
+        if (sid := self.struct_index.get(fixed_key)) is not None:
             _world_structs.set_struct_table(self, row, sid, value)
             return
         if fixed_key in self.layout.family_index:
@@ -417,46 +414,41 @@ class _ScopeStore:
                 self.tags.obj_extra, row, fixed_key, old
             )
         if extras is None:
-            extras = {}
-            self.extras[row] = extras
+            extras = self.extras[row] = {}
         extras[fixed_key] = frozen_val
         self.mark_unindexed_dirty(row, fixed_key)
         self._journal.record_change(self.tags.scope_code, row, -1)
 
     def delete_table(self, row: int, key: str) -> None:
         fixed_key = _frozen_key(key)
-        tags = self.tags
-        journal = self._journal
-        slot_id = self.scalar_tables.get(fixed_key)
-        if slot_id is not None:
+        if (slot_id := self.scalar_tables.get(fixed_key)) is not None:
             self.delete_col(row, slot_id)
             return
-        sid = self.struct_index.get(fixed_key)
-        if sid is not None:
+        if (sid := self.struct_index.get(fixed_key)) is not None:
             _world_structs.delete_struct_table(self, row, sid)
             return
-        fid = self.layout.family_index.get(fixed_key)
-        if fid is not None:
+        if (fid := self.layout.family_index.get(fixed_key)) is not None:
             flat = row * self.fam_count + fid
-            old = self.families[flat]
-            if not isinstance(old, MissingType):
-                if journal.mark_depth > 0:
-                    journal.record_object(tags.obj_family, flat, 0, old)
-                self.families[flat] = MISSING
-                self.dirty_rows.add(row)
-                journal.record_change(tags.scope_code, row, self.stride + fid)
+            if not isinstance(self.families[flat], MissingType):
+                self._write_cold_slot(
+                    self.families,
+                    flat,
+                    row,
+                    self.tags.obj_family,
+                    self.stride + fid,
+                    MISSING,
+                )
             return
-        bid = self.layout.bag_index.get(fixed_key)
-        if bid is not None:
+        if (bid := self.layout.bag_index.get(fixed_key)) is not None:
             flat = row * self.bag_count + bid
-            old = self.bags[flat]
-            if not isinstance(old, MissingType):
-                if journal.mark_depth > 0:
-                    journal.record_object(tags.obj_bag, flat, 0, old)
-                self.bags[flat] = MISSING
-                self.dirty_rows.add(row)
-                journal.record_change(
-                    tags.scope_code, row, self.stride + self.fam_count + bid
+            if not isinstance(self.bags[flat], MissingType):
+                self._write_cold_slot(
+                    self.bags,
+                    flat,
+                    row,
+                    self.tags.obj_bag,
+                    self.stride + self.fam_count + bid,
+                    MISSING,
                 )
             return
         extras = self.extras[row]
@@ -464,7 +456,9 @@ class _ScopeStore:
             old = extras.pop(fixed_key)
             if not extras:
                 self.extras[row] = None
-            if journal.mark_depth > 0:
-                journal.record_object(tags.obj_extra, row, fixed_key, old)
+            if self._journal.mark_depth > 0:
+                self._journal.record_object(
+                    self.tags.obj_extra, row, fixed_key, old
+                )
             self.mark_unindexed_dirty(row, fixed_key)
-            journal.record_change(tags.scope_code, row, -1)
+            self._journal.record_change(self.tags.scope_code, row, -1)

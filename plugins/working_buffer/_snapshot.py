@@ -8,10 +8,229 @@
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 from Script.Kernel import core, read_track, state as kernel_state
-from plugins.working_buffer._effects import PendingEntry
+from plugins.working_buffer._effects import KeySpec, PendingEntry, stored_value
+from plugins.working_buffer._values import same_fast, stage_roster_op
+from plugins.working_buffer._world_live import (
+    has_state_effects,
+    world_struct_field,
+)
+
+
+@dataclass(slots=True)
+class Pending:
+    """工作缓冲区单个待提交写入条目"""
+
+    raw: core.JSON
+    value: core.JSON
+    ops: list[tuple[str, core.JSON]] = field(default_factory=list)
+    written: bool = False
+
+
+def stage_put(
+    buf: Any,
+    game: core.GameState,
+    offstage_key: str,
+    spec: KeySpec,
+    who: str | None,
+    key: str,
+    frozen_new: core.JSON,
+    *,
+    revisions: dict[str, int] | None = None,
+) -> None:
+    """在覆盖层缓冲区内暂存一次整值写入并同步修订与脏键集合"""
+    pending = buf.pending
+    revs = buf.revisions if revisions is None else revisions
+    hit = pending.get((who, key)) if pending else None
+    raw = stored_value(game, offstage_key, who, key) if hit is None else hit.raw
+    base = raw if hit is None else hit.value
+    if same_fast(frozen_new, spec.default if base is None else base):
+        return
+    if hit is None:
+        hit = pending[(who, key)] = Pending(raw, raw)
+    hit.value = frozen_new
+    hit.written = True
+    revs[key] = revs.get(key, 0) + 1
+    buf._snap.mark_key((who, key))
+
+
+def stage_change(
+    buf: Any,
+    game: core.GameState,
+    offstage_key: str,
+    spec: KeySpec,
+    who: str | None,
+    key: str,
+    op: str,
+    operand: core.JSON,
+    freeze_fn: Callable[[core.JSON], core.JSON],
+    *,
+    revisions: dict[str, int] | None = None,
+) -> None:
+    """在覆盖层缓冲区内暂存一次规则折叠操作并同步修订与脏键集合"""
+    pending = buf.pending
+    revs = buf.revisions if revisions is None else revisions
+    fold = cast(Callable[[core.JSON, str, core.JSON], core.JSON], spec.fold)
+    hit = pending.get((who, key)) if pending else None
+    raw = stored_value(game, offstage_key, who, key) if hit is None else hit.raw
+    base = raw if hit is None else hit.value
+    current = spec.default if base is None else base
+    folded = fold(current, op, operand)
+    keeps_ops = buf.pick or not spec.direct_commit
+    unchanged = kernel_state.same_map(folded, current)
+    if unchanged and not keeps_ops:
+        return
+    if hit is None:
+        hit = pending[(who, key)] = Pending(raw, raw)
+    if keeps_ops:
+        hit.ops.append((op, operand))
+    if unchanged:
+        return
+    hit.value = freeze_fn(folded)
+    hit.written = True
+    revs[key] = revs.get(key, 0) + 1
+    buf._snap.mark_key((who, key))
+
+
+def stage_put_on(
+    buf: Any,
+    offstage_key: str,
+    keys: Mapping[str, KeySpec],
+    spec: KeySpec,
+    who: str | None,
+    key: str,
+    frozen_new: core.JSON,
+    freeze_fn: Callable[[core.JSON], core.JSON],
+) -> None:
+    """将活跃直写降级后，在缓冲区内暂存一次整值写入并同步修订与脏键集合"""
+    demote_live_buffer(buf, offstage_key, keys, freeze_fn)
+    stage_put(buf, buf.game(), offstage_key, spec, who, key, frozen_new)
+
+
+def stage_change_on(
+    buf: Any,
+    offstage_key: str,
+    keys: Mapping[str, KeySpec],
+    spec: KeySpec,
+    who: str | None,
+    key: str,
+    op: str,
+    operand: core.JSON,
+    freeze_fn: Callable[[core.JSON], core.JSON],
+) -> None:
+    """将活跃直写降级后，在缓冲区内暂存一次规则折叠操作并同步修订与脏键集合"""
+    demote_live_buffer(buf, offstage_key, keys, freeze_fn)
+    stage_change(
+        buf, buf.game(), offstage_key, spec, who, key, op, operand, freeze_fn
+    )
+
+
+def replay_live_ops(
+    base: core.GameState,
+    offstage_key: str,
+    ops: Sequence[tuple[object, ...]],
+    buf: Any,
+    keys: Mapping[str, KeySpec],
+    freeze_fn: Callable[[core.JSON], core.JSON],
+) -> None:
+    """将已回滚的直写 World 操作序列按原序重放为标准暂存条目"""
+    rev: dict[str, int] = {}
+    for item in ops:
+        tag = item[0]
+        if tag == "put":
+            w, k, v = (
+                cast(str | None, item[1]),
+                cast(str, item[2]),
+                cast(core.JSON, item[3]),
+            )
+            stage_put(buf, base, offstage_key, keys[k], w, k, v, revisions=rev)
+        elif tag == "change":
+            w, k = cast(str | None, item[1]), cast(str, item[2])
+            op, arg = cast(str, item[3]), cast(core.JSON, item[4])
+            stage_change(
+                buf,
+                base,
+                offstage_key,
+                keys[k],
+                w,
+                k,
+                op,
+                arg,
+                freeze_fn,
+                revisions=rev,
+            )
+        elif tag == "char":
+            who = cast(str, item[1])
+            if stage_roster_op(
+                buf.roster_ops, base.characters, who, cast(bool, item[2])
+            ):
+                buf._snap.mark_roster(who)
+        elif tag == "forget":
+            buf.forgotten.append(cast(str, item[1]))
+
+
+def demote_live_buffer(
+    buf: Any,
+    offstage_key: str,
+    keys: Mapping[str, KeySpec],
+    freeze_fn: Callable[[core.JSON], core.JSON],
+) -> None:
+    """将活跃缓冲区中已直写实时 World 的记录回滚并重放为标准暂存条目"""
+    if not buf.live.dirty:
+        return
+    base, ops = buf.live.rollback_to_base(offstage_key)
+    buf.base = base
+    replay_live_ops(base, offstage_key, ops, buf, keys, freeze_fn)
+
+
+def read_struct_field(
+    buf: Any,
+    offstage_key: str,
+    who: str | None,
+    key: str,
+    field_name: str,
+    default: core.JSON,
+    game: Any,
+    fallback_get: Callable[[str | None, str, Any], core.JSON],
+) -> core.JSON:
+    """读取结构体表的单个字段，在实时 World 或只读视图上按列直读"""
+    if isinstance(game, core.WorldReader):
+        return world_struct_field(
+            game, offstage_key, who, key, field_name, default
+        )
+    if (
+        game is None
+        and (not buf.pending or (who, key) not in buf.pending)
+        and (reader := buf._world_reader()) is not None
+    ):
+        return world_struct_field(
+            reader, offstage_key, who, key, field_name, default
+        )
+    stored = fallback_get(who, key, game)
+    return (
+        cast(core.JSON, stored.get(field_name, default))
+        if isinstance(stored, Mapping)
+        else default
+    )
+
+
+def flush_step_buffer(
+    buf: Any,
+    offstage_key: str,
+    effects: core.Effects,
+    keys: Mapping[str, KeySpec],
+    freeze_fn: Callable[[core.JSON], core.JSON],
+) -> core.Effects:
+    """收口单步缓冲区：纯直写无状态冲突时走零效果快路径，否则回滚直写并按标准序组装效果"""
+    if buf.live.dirty:
+        if not (
+            buf.pending or buf.roster_ops or buf.forgotten
+        ) and not has_state_effects(effects):
+            return buf.live.flush(effects, buf.interrupts, buf.acting)
+        demote_live_buffer(buf, offstage_key, keys, freeze_fn)
+    return buf.effects(effects)
 
 
 @dataclass(slots=True)

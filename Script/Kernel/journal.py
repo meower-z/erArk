@@ -88,6 +88,8 @@ OBJ_CLOCK_BIG = 17
 """ 对象撤销标签：超出 int64 范围的时钟 """
 OBJ_SUB_BIG = 18
 """ 对象撤销标签：超出 int64 范围的子步 """
+OBJ_INDEX = 19
+""" 对象撤销标签：派生索引映射 """
 
 _SCALAR_RECORD_WIDTH = 4
 _FEED_RECORD_WIDTH = 3
@@ -131,6 +133,7 @@ class Journal:
         "_marks",
         "_next_mark_id",
         "_replaying",
+        "_feed_generation",
     )
 
     def __init__(self) -> None:
@@ -142,6 +145,7 @@ class Journal:
         self._marks: list[_Mark] = []
         self._next_mark_id: int = 1
         self._replaying: bool = False
+        self._feed_generation: int = 0
 
     @property
     def is_replaying(self) -> bool:
@@ -172,6 +176,11 @@ class Journal:
     def pending_feed_count(self) -> int:
         """变更流当前待排空的原始事件条数"""
         return len(self._feed) // _FEED_RECORD_WIDTH
+
+    @property
+    def feed_generation(self) -> int:
+        """变更流发生回滚、清空或重置时的单调代际计数"""
+        return self._feed_generation
 
     def record_scalar(
         self, lane_tag: int, flat_index: int, old_num: int, old_den: int
@@ -295,19 +304,29 @@ class Journal:
         del self._feed[min(target_feed, len(self._feed)) :]
         if mark.drained_feed:
             self._feed.extend(mark.drained_feed)
+        self._feed_generation += 1
         self._replaying = prev_replaying
 
-    def peek_feed(self) -> tuple[tuple[int, int, int], ...]:
-        """以首次出现顺序返回当前变更流的去重事件元组（不清空变更流）"""
+    def peek_feed_from(
+        self, start_event: int = 0
+    ) -> tuple[tuple[int, int, int], ...]:
+        """以首次出现顺序返回自指定事件序号起的去重变更流元组（不清空变更流）"""
         feed = self._feed
+        start_idx = max(0, start_event) * _FEED_RECORD_WIDTH
+        if start_idx >= len(feed):
+            return ()
         seen: set[tuple[int, int, int]] = set()
         ordered: list[tuple[int, int, int]] = []
-        for idx in range(0, len(feed), _FEED_RECORD_WIDTH):
+        for idx in range(start_idx, len(feed), _FEED_RECORD_WIDTH):
             item = (feed[idx], feed[idx + 1], feed[idx + 2])
             if item not in seen:
                 seen.add(item)
                 ordered.append(item)
         return tuple(ordered)
+
+    def peek_feed(self) -> tuple[tuple[int, int, int], ...]:
+        """以首次出现顺序返回当前变更流的去重事件元组（不清空变更流）"""
+        return self.peek_feed_from(0)
 
     def clear_feed(self) -> None:
         """清空当前变更流，并将活跃标记水位之后的事件记入回滚补发缓冲"""
@@ -325,6 +344,7 @@ class Journal:
                         mark.drained_feed.extend(chunk)
                 mark.target_feed = 0
         del feed[:]
+        self._feed_generation += 1
 
     def drain_feed(self) -> tuple[tuple[int, int, int], ...]:
         """返回自上次排空以来的去重 (scope_code, row_id, slot_id) 事件并清空变更流"""
@@ -338,4 +358,5 @@ class Journal:
         self._obj.clear()
         del self._obj_scalar_pos[:]
         del self._feed[:]
+        self._feed_generation += 1
         self._marks.clear()

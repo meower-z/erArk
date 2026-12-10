@@ -144,12 +144,14 @@ schema.declare_family(AUTO_TRADE, "global", schema.Bag(kernel_state.EMPTY_DATA))
 
 
 @core.rule(INCOME)
+@working.direct_rule
 def apply_income(game: core.GameState, change: core.Change) -> core.GameState:
     """base.income_today 的规则：经 working.apply_folded 直接提交折叠值或重放操作"""
     return working.apply_folded(game, change)
 
 
 @core.rule(TRADED)
+@working.direct_rule
 def apply_traded(game: core.GameState, change: core.Change) -> core.GameState:
     """base.traded_today 的规则：经 working.apply_folded 直接提交折叠值或重放操作"""
     return working.apply_folded(game, change)

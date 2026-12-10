@@ -34,6 +34,8 @@ from Script.Modules.domains import (
     identity,
     modes,
     needs,
+    player_ability,
+    player_pending,
     playthrough,
     scene_state,
 )
@@ -308,29 +310,37 @@ def mark_clock(game: core.GameState) -> core.GameState:
     return core.with_data(game, updates)
 
 
-def ticked(game: core.GameState | None = None) -> int:
+def ticked(game: working.StateView | None = None) -> int:
     """
     上一次连续时间演化结算到的时钟；未记录时返回当前时钟
     Keyword arguments:
-    game -- GameState，缺省时读取当前只读状态
+    game -- GameState 或只读世界视图，缺省时读取当前只读状态
     Return arguments:
     int -- 内核时钟上的分钟数
     """
     current = core.read_state() if game is None else game
-    raw = core.value(current, None, TICKED)
+    raw = (
+        cast(core.ReadOnlyWorldView, current).get_table(None, TICKED)
+        if isinstance(current, core.WorldReader)
+        else core.value(current, None, TICKED)
+    )
     return raw if type(raw) is int else current.clock
 
 
-def settled_day(game: core.GameState | None = None) -> int:
+def settled_day(game: working.StateView | None = None) -> int:
     """
     已跑过新一天结算的游戏日；未记录时返回当前时钟所在游戏日
     Keyword arguments:
-    game -- GameState，缺省时读取当前只读状态
+    game -- GameState 或只读世界视图，缺省时读取当前只读状态
     Return arguments:
     int -- 游戏日序号（game_time.day）
     """
     current = core.read_state() if game is None else game
-    raw = core.value(current, None, SETTLED_DAY)
+    raw = (
+        cast(core.ReadOnlyWorldView, current).get_table(None, SETTLED_DAY)
+        if isinstance(current, core.WorldReader)
+        else core.value(current, None, SETTLED_DAY)
+    )
     return raw if type(raw) is int else game_time.day(current.clock)
 
 
@@ -633,11 +643,11 @@ def evolve_time(effects: core.Effects) -> core.Effects:
 _FAST_NEEDS_HOOK.register_output(core.time_elapse)
 
 
-def _new_day_due(game: core.GameState) -> int | None:
+def _new_day_due(game: working.StateView) -> int | None:
     """
     NewDay 的触发：时钟进了 settled_day 之后的一天
     Keyword arguments:
-    game -- GameState
+    game -- GameState 或只读世界视图
     Return arguments:
     int | None -- 该跑新一天的结算时为今天的游戏日，否则为 None
     """
@@ -647,7 +657,13 @@ def _new_day_due(game: core.GameState) -> int | None:
     return None
 
 
-@core.event("gameplay_resolution.time_hooks.NewDay", _new_day_due)
+@core.event(
+    "gameplay_resolution.time_hooks.NewDay",
+    _new_day_due,
+    world_trigger=_new_day_due,
+    read_tables=(SETTLED_DAY,),
+    read_clock=True,
+)
 def new_day(today: int) -> core.Effects:
     """
     新一天的结算（past_day_settle.update_new_day），settled_day 记成今天
@@ -663,11 +679,11 @@ def new_day(today: int) -> core.Effects:
     return (core.StateChange(None, SETTLED_DAY, settled, today),)
 
 
-def clock_settled(game: core.GameState) -> bool:
+def clock_settled(game: working.StateView) -> bool:
     """
     这一分钟的跨日结算（NewDay）是否已跑完；别的事件以此为前提
     Keyword arguments:
-    game -- GameState
+    game -- GameState 或只读世界视图
     Return arguments:
     bool -- NewDay 不成立时为真
     """
@@ -701,11 +717,11 @@ def stop_at_boundary(start: int, end: int) -> tuple[int, int]:
     return (start, bound)
 
 
-def _arts_break_due(game: core.GameState) -> bool | None:
+def _arts_break_due(game: working.StateView) -> bool | None:
     """
     ArtsBreak 的触发：这一分钟跨日结算跑完了，玩家理智耗尽，还有源石技艺开着、解除还没排上
     Keyword arguments:
-    game -- 当前的 GameState
+    game -- 当前的 GameState 或只读世界视图
     Return arguments:
     bool | None -- 该中断技艺时为 True，否则为 None
     """
@@ -716,18 +732,36 @@ def _arts_break_due(game: core.GameState) -> bool | None:
     return None
 
 
-def arts_settled(game: core.GameState) -> bool:
+def arts_settled(game: working.StateView) -> bool:
     """
     源石技艺中断是否已结算；给玩家排结束的事件以此为前提，玩家的解除技艺排在这些结束之前
     Keyword arguments:
-    game -- 当前的 GameState
+    game -- 当前的 GameState 或只读世界视图
     Return arguments:
     bool -- ArtsBreak 不成立时为真
     """
     return _arts_break_due(game) is None
 
 
-@core.event("gameplay_resolution.time_hooks.ArtsBreak", _arts_break_due)
+@core.event(
+    "gameplay_resolution.time_hooks.ArtsBreak",
+    _arts_break_due,
+    world_trigger=_arts_break_due,
+    read_tables=(
+        needs.KEY,
+        activity.BEHAVIOR,
+        player_ability.KEY,
+        activity.TARGET,
+        flags.KEY,
+        identity.KEY,
+        modes.TIME_STOP,
+        player_pending.ARTS_HYPNOSIS_CANCEL,
+        player_pending.ARTS_TIME_STOP_OFF,
+        SETTLED_DAY,
+        working.OFFSTAGE,
+    ),
+    read_clock=True,
+)
 def arts_break(_due: bool) -> core.Effects:
     """
     源石技艺中断：关透视，给玩家排上解除催眠与解除时停，在玩家接下来的选择里开始
@@ -741,11 +775,11 @@ def arts_break(_due: bool) -> core.Effects:
     return realtime_settle.break_arts()
 
 
-def _orphan_class_due(game: core.GameState) -> bool | None:
+def _orphan_class_due(game: working.StateView) -> bool | None:
     """
     OrphanClass 的触发：这一分钟跨日结算跑完了，课堂模式开着，玩家却已不在 H（课堂 H 以别的方式结束了）
     Keyword arguments:
-    game -- 当前的 GameState
+    game -- 当前的 GameState 或只读世界视图
     Return arguments:
     bool | None -- 该下课时为 True，否则为 None
     """
@@ -761,7 +795,19 @@ def _orphan_class_due(game: core.GameState) -> bool | None:
     return None
 
 
-@core.event("gameplay_resolution.time_hooks.OrphanClass", _orphan_class_due)
+@core.event(
+    "gameplay_resolution.time_hooks.OrphanClass",
+    _orphan_class_due,
+    world_trigger=_orphan_class_due,
+    read_tables=(
+        modes.SEX_CLASS,
+        identity.KEY,
+        flags.KEY,
+        SETTLED_DAY,
+        working.OFFSTAGE,
+    ),
+    read_clock=True,
+)
 def orphan_class(_due: bool) -> core.Effects:
     """
     幽灵课堂下课（sex_class_handle.settle_orphan_class）

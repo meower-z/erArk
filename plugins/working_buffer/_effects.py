@@ -20,6 +20,21 @@ from plugins.working_buffer._values import (
 
 EMPTY_PENDING_VALUES: Mapping[str | None, core.JSON] = MappingProxyType({})
 EMPTY_PENDING_ROSTER: Mapping[str, bool] = MappingProxyType({})
+_direct_rules: set[object] = set()
+
+
+def direct_rule[F](fn: F) -> F:
+    """标记规则函数等价于标准 apply_folded 直写语义，允许无钩子时直写实时 World"""
+    _direct_rules.add(fn)
+    return fn
+
+
+def can_direct_commit(key: str) -> bool:
+    """判断规则键是否无挂接钩子且规则本体已标记为标准直写语义"""
+    return (
+        not core.has_event_hooks(f"apply {key}")
+        and core.rule_body(key) in _direct_rules
+    )
 
 
 def stored_offstage(
@@ -169,11 +184,11 @@ class KeySpec(Protocol):
 class ReplayTarget(Protocol):
     """接受选择重放写入与打断的缓冲区协议"""
 
-    forgotten: list[str]
-
     def has_character(self, who: str) -> bool: ...
 
     def stage_character(self, who: str, joining: bool) -> None: ...
+
+    def stage_forget(self, who: str) -> None: ...
 
     def read(self, who: str | None, key: str) -> core.JSON: ...
 
@@ -410,7 +425,7 @@ def replay_carried(
             buffer.stage_character(who, False)
             continue
         if "forget" in entry:
-            buffer.forgotten.append(str(entry["forget"]))
+            buffer.stage_forget(str(entry["forget"]))
             continue
         who, key = cast(str | None, entry["who"]), str(entry["key"])
         if "op" in entry:

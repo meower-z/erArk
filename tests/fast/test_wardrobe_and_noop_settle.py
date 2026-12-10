@@ -63,58 +63,78 @@ class WardrobeAndNoopSettleTest(FastTestCase):
         self,
     ) -> None:
         """H 模式下内衣可见性不变时零写入；外层脱下或开启透视后仅更新一次，重复触发零写入。"""
-        delta = core.CommitDelta(
-            char_keys={},
-            global_keys=frozenset(),
-            roster_touched=frozenset(),
-            cause="action_start",
-        )
         with working.based_on(core.state()):
             working.add_character("0")
             activity.set_target(0, 1)
             flags.set(0, is_h=1)
             flags.set(1, is_h=1)
             state = working.snapshot()
-        with mock.patch.object(
-            wardrobe, "with_field", wraps=wardrobe.with_field
-        ) as write_spy:
-            unchanged = cloth_see._maintain_cloth_see(state, state, delta)
-            self.assertIs(unchanged, state)
+        w = core.World.from_game_state(state)
+        with (
+            mock.patch.object(
+                core.World,
+                "set_struct_field",
+                autospec=True,
+                side_effect=core.World.set_struct_field,
+            ) as write_spy,
+            mock.patch.object(
+                core.World,
+                "set_table",
+                autospec=True,
+                side_effect=core.World.set_table,
+            ) as table_spy,
+        ):
+            cloth_see._maintain_cloth_see(w, (), frozenset(), "action_start")
             self.assertEqual(write_spy.call_count, 0)
+            self.assertEqual(table_spy.call_count, 0)
+            self.assertEqual(w.journal.pending_feed_count, 0)
 
             with working.based_on(state):
                 wardrobe.set_part(1, "cloth_wear", 5, [])
                 stripped = working.snapshot()
+            w_strip = core.World.from_game_state(stripped)
             write_spy.reset_mock()
-            after_strip = cloth_see._maintain_cloth_see(state, stripped, delta)
+            table_spy.reset_mock()
+            cloth_see._maintain_cloth_see(
+                w_strip, (), frozenset(), "action_start"
+            )
             self.assertEqual(write_spy.call_count, 1)
+            self.assertEqual(table_spy.call_count, 0)
             self.assertEqual(
-                dict(wardrobe.of(1, after_strip).cloth_see),
+                dict(wardrobe.of(1, w_strip.snapshot()).cloth_see),
                 {6: True, 9: False},
             )
-            self.assertIs(
-                cloth_see._maintain_cloth_see(after_strip, after_strip, delta),
-                after_strip,
+            w_strip.journal.clear_feed()
+            cloth_see._maintain_cloth_see(
+                w_strip, (), frozenset(), "action_start"
             )
             self.assertEqual(write_spy.call_count, 1)
+            self.assertEqual(table_spy.call_count, 0)
+            self.assertEqual(w_strip.journal.pending_feed_count, 0)
 
-            with working.based_on(after_strip):
+            with working.based_on(w_strip.snapshot()):
                 player_ability.set(0, visual=1)
                 abilities.talent(0)[307] = 1
                 xray_state = working.snapshot()
+            w_xray = core.World.from_game_state(xray_state)
             write_spy.reset_mock()
-            after_xray = cloth_see._maintain_cloth_see(
-                after_strip, xray_state, delta
+            table_spy.reset_mock()
+            cloth_see._maintain_cloth_see(
+                w_xray, (), frozenset(), "action_start"
             )
             self.assertEqual(write_spy.call_count, 1)
+            self.assertEqual(table_spy.call_count, 0)
             self.assertEqual(
-                dict(wardrobe.of(1, after_xray).cloth_see), {6: True, 9: True}
+                dict(wardrobe.of(1, w_xray.snapshot()).cloth_see),
+                {6: True, 9: True},
             )
-            self.assertIs(
-                cloth_see._maintain_cloth_see(after_xray, after_xray, delta),
-                after_xray,
+            w_xray.journal.clear_feed()
+            cloth_see._maintain_cloth_see(
+                w_xray, (), frozenset(), "action_start"
             )
             self.assertEqual(write_spy.call_count, 1)
+            self.assertEqual(table_spy.call_count, 0)
+            self.assertEqual(w_xray.journal.pending_feed_count, 0)
 
     def test_wardrobe_single_field_updates_share_untouched_fields_and_skip_noop(
         self,
@@ -345,19 +365,16 @@ class WardrobeAndNoopSettleTest(FastTestCase):
     ) -> None:
         """批量重复调用 cloth_see、单字段服装写入、非 H 高潮与刻印检测时零多余写入与全表克隆。"""
         change = game_type.CharacterStatusChange()
-        delta = core.CommitDelta(
-            char_keys={},
-            global_keys=frozenset(),
-            roster_touched=frozenset(),
-            cause="action_start",
-        )
         with working.based_on(core.state()):
             working.add_character("0")
             activity.set_target(0, 1)
             flags.set(0, is_h=1)
             flags.set(1, is_h=1)
-            h_snap = working.snapshot()
-            h_snap = cloth_see._maintain_cloth_see(h_snap, h_snap, delta)
+            h_world = core.World.from_game_state(working.snapshot())
+            cloth_see._maintain_cloth_see(
+                h_world, (), frozenset(), "action_start"
+            )
+            h_world.journal.clear_feed()
             with (
                 mock.patch.object(
                     wardrobe,
@@ -372,15 +389,26 @@ class WardrobeAndNoopSettleTest(FastTestCase):
                 ) as view_spy,
                 mock.patch.object(working, "put", wraps=working.put) as put_spy,
                 mock.patch.object(
-                    wardrobe, "with_field", wraps=wardrobe.with_field
+                    core.World,
+                    "set_struct_field",
+                    autospec=True,
+                    side_effect=core.World.set_struct_field,
                 ) as write_spy,
+                mock.patch.object(
+                    core.World,
+                    "set_table",
+                    autospec=True,
+                    side_effect=core.World.set_table,
+                ) as table_spy,
             ):
                 for _ in range(200):
-                    self.assertIs(
-                        cloth_see._maintain_cloth_see(h_snap, h_snap, delta),
-                        h_snap,
+                    cloth_see._maintain_cloth_see(
+                        h_world, (), frozenset(), "action_start"
                     )
                 self.assertEqual(write_spy.call_count, 0)
+                self.assertEqual(table_spy.call_count, 0)
+                self.assertEqual(h_world.journal.pending_feed_count, 0)
+                self.assertEqual(core.world().journal.pending_feed_count, 0)
                 self.assertEqual(put_spy.call_count, 0)
 
                 for step in range(200):

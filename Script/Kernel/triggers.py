@@ -97,6 +97,7 @@ class EventSpec:
     order_key: Callable[[str], Any] | None = None
     priority: int = 0
     world_trigger: Callable[..., Any] | None = None
+    legacy_trigger: Callable[..., Any] | None = None
     read_tables: tuple[str, ...] = ()
     read_clock: bool = False
     read_actions: bool = False

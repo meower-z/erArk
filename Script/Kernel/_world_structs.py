@@ -7,13 +7,19 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
-from types import MappingProxyType
+from fractions import Fraction
 from typing import TYPE_CHECKING
 
 from Script.Kernel._world_encoding import _decode_cell, _encode_cell
 from Script.Kernel.journal import MISSING, MissingType
-from Script.Kernel.state import _frozen_key
+from Script.Kernel.state import (
+    _frozen_key,
+    frozen_data,
+    is_persistent_map,
+    same_map,
+)
 from Script.Kernel.world_views import ColdValue, freeze_cold
 
 if TYPE_CHECKING:
@@ -94,8 +100,24 @@ def delete_struct_field(
         store._journal.record_change(store.tags.scope_code, row, -1)
 
 
+def _same_cold(a: object, b: object) -> bool:
+    if a is b:
+        return True
+    if isinstance(a, MissingType) or isinstance(b, MissingType):
+        return False
+    if is_persistent_map(a) and is_persistent_map(b):
+        return same_map(a, b)
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, float) and isinstance(b, float):
+        return a == b and math.copysign(1.0, a) == math.copysign(1.0, b)
+    if isinstance(a, (int, str, bool, Fraction)):
+        return bool(a == b)
+    return False
+
+
 def get_struct_view(store: _ScopeStore, row: int, sid: int) -> ColdValue:
-    """构造结构体表在指定行的不可变冷区视图"""
+    """构造结构体表在指定行的深不可变持久化映射视图"""
     flat_st = row * store.struct_count + sid
     meta = store.structs[sid]
     if not store.struct_present[flat_st]:
@@ -119,43 +141,54 @@ def get_struct_view(store: _ScopeStore, row: int, sid: int) -> ColdValue:
     if extras is not None:
         for k, v in extras.items():
             out[k] = v
-    return MappingProxyType(out)
+    return frozen_data(out)
 
 
 def set_struct_table(
     store: _ScopeStore, row: int, sid: int, value: object
 ) -> None:
-    """整表覆写结构体表，记录完整撤销日志并在存在性/原始值/扩展字段变化时派发变更事件"""
+    """整表覆写结构体表，先原子预编码再按变更字段增量同步列缓冲"""
     meta = store.structs[sid]
     flat_st = row * store.struct_count + sid
     tags = store.tags
     journal = store._journal
     if isinstance(value, Mapping):
-        normalized_fields: dict[str, object] = {}
+        frozen_val = frozen_data(value)
+        was_present = bool(store.struct_present[flat_st])
+        had_raw = flat_st in store.struct_raw
+        can_skip = was_present and not had_raw
+        base = row * store.stride
+
         incoming_extras: dict[str, ColdValue] = {}
-        for k, v in value.items():
-            sk = _frozen_key(k)
-            if sk in meta.field_to_slot:
-                normalized_fields[sk] = v
-            else:
-                incoming_extras[sk] = freeze_cold(v)
         encoded_cols: list[tuple[int, int, int, ColdValue | MissingType]] = []
         delete_cols: list[int] = []
+        for sk, v in frozen_val.items():
+            if sk not in meta.field_to_slot:
+                incoming_extras[sk] = v
         for fname, slot_id in meta.field_slots:
-            if fname in normalized_fields:
+            new_v = frozen_val.get(fname, MISSING)
+            flat = base + slot_id
+            if not isinstance(new_v, MissingType):
                 num, den, spill = _encode_cell(
                     store.cols[slot_id].spec.kind,
-                    normalized_fields[fname],
+                    new_v,
                     store._interner,
                 )
+                if (
+                    can_skip
+                    and store.col_present[flat]
+                    and store.cells[flat] == num
+                    and store.dens[flat] == den
+                    and _same_cold(store.spill.get(flat, MISSING), spill)
+                ):
+                    continue
                 encoded_cols.append((slot_id, num, den, spill))
-            else:
+            elif store.col_present[flat]:
                 delete_cols.append(slot_id)
 
-        was_present = bool(store.struct_present[flat_st])
         store._set_struct_present(row, sid, 1)
         meta_changed = not was_present
-        if flat_st in store.struct_raw:
+        if had_raw:
             old_raw = store.struct_raw.pop(flat_st)
             if journal.mark_depth > 0:
                 journal.record_object(tags.obj_struct_raw, flat_st, 0, old_raw)
@@ -178,15 +211,19 @@ def set_struct_table(
                     meta_changed = True
             if not old_extras:
                 store.struct_extras.pop(flat_st, None)
+                old_extras = None
         for sk, frozen_v in incoming_extras.items():
-            cur = store.struct_extras.get(flat_st)
-            old_v = MISSING if cur is None else cur.get(sk, MISSING)
+            old_v = (
+                MISSING if old_extras is None else old_extras.get(sk, MISSING)
+            )
+            if _same_cold(old_v, frozen_v):
+                continue
             if journal.mark_depth > 0:
                 journal.record_object(tags.obj_struct_extra, flat_st, sk, old_v)
-            if cur is None:
-                cur = {}
-                store.struct_extras[flat_st] = cur
-            cur[sk] = frozen_v
+            if old_extras is None:
+                old_extras = {}
+                store.struct_extras[flat_st] = old_extras
+            old_extras[sk] = frozen_v
             meta_changed = True
         if meta_changed:
             store.mark_unindexed_dirty(row, meta.key)
@@ -246,7 +283,8 @@ def apply_scope_object_undo(
             store.spill.pop(index, None)
         else:
             store.spill[index] = freeze_cold(old_value)
-        store.dirty_rows.add(index // store.stride)
+        row = index // store.stride
+        store.dirty_rows.add(row)
         return True
     if op_tag == tags.obj_family:
         store.families[index] = (
@@ -254,7 +292,8 @@ def apply_scope_object_undo(
             if isinstance(old_value, MissingType)
             else freeze_cold(old_value)
         )
-        store.dirty_rows.add(index // store.fam_count)
+        row = index // store.fam_count
+        store.dirty_rows.add(row)
         return True
     if op_tag == tags.obj_bag:
         store.bags[index] = (
@@ -262,7 +301,8 @@ def apply_scope_object_undo(
             if isinstance(old_value, MissingType)
             else freeze_cold(old_value)
         )
-        store.dirty_rows.add(index // store.bag_count)
+        row = index // store.bag_count
+        store.dirty_rows.add(row)
         return True
     if op_tag == tags.obj_extra:
         assert isinstance(aux, str)

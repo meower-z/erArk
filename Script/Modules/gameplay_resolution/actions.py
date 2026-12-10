@@ -26,8 +26,13 @@ from Script.Design import game_time
 from Script.Kernel import core, schema
 from Script.Modules.gameplay_resolution import time_hooks
 from Script.Modules.gameplay_resolution import intent
-from Script.Modules.domains import modes, roster as roster_domain
-from Script.Modules.domains import activity
+from Script.Modules.domains import (
+    activity,
+    flags,
+    modes,
+    roster as roster_domain,
+)
+from plugins import working_buffer as working
 
 PLAYER = "0"
 """ 玩家在 GameState.characters 里的键 """
@@ -104,18 +109,22 @@ def wrap_up(act: core.Action) -> core.Effects:
     return ()
 
 
-def _target_left_for(game: core.GameState, who: str) -> str | None:
+def _target_left_for(game: working.StateView, who: str) -> str | None:
     """
     TargetLeft 的单主角触发：该干员的行为还在进行，交互对象已不在同场景，且这一分钟时钟已结算
     Keyword arguments:
-    game -- 当前的 GameState，交给 character_behavior.target_left
+    game -- 当前状态或只读世界视图，交给 character_behavior.target_left
     who -- 干员角色键
     Return arguments:
     str | None -- 该提前结束时返回 who，否则为 None
     """
     if who == PLAYER:
         return None
-    act = game.characters[who].action
+    act = (
+        cast(core.ReadOnlyWorldView, game).action(who)
+        if isinstance(game, core.WorldReader)
+        else game.characters[who].action
+    )
     if not core.has_end(act) or act.status is not core.ActionStatus.IN_PROGRESS:
         return None
     from Script.Design import character_behavior
@@ -132,6 +141,17 @@ def _target_left_for(game: core.GameState, who: str) -> str | None:
     _target_left_for,
     scope="per-protagonist",
     order_key=int,
+    world_trigger=_target_left_for,
+    read_tables=(
+        activity.TARGET,
+        flags.KEY,
+        activity.POSITION,
+        time_hooks.SETTLED_DAY,
+        working.OFFSTAGE,
+    ),
+    read_clock=True,
+    read_actions=True,
+    read_roster=True,
 )
 def target_left(who: str) -> core.Effects:
     """

@@ -165,6 +165,7 @@ _MAP_RULE = expr.compile_map_patch_rule(KEY, DEFAULT)
 
 
 @core.rule(KEY, native_id=_MAP_RULE.native_id)
+@working.direct_rule
 def apply(game: core.GameState, change: core.Change) -> core.GameState:
     """
     body.needs 的规则：支持 patch 局部字段合并，其余经 working.apply_folded 提交折叠值或重放操作
@@ -184,7 +185,7 @@ def apply(game: core.GameState, change: core.Change) -> core.GameState:
     return working.apply_folded(game, change)
 
 
-def of(cid: int, game: core.GameState | None = None) -> Needs:
+def of(cid: int, game: working.StateView | None = None) -> Needs:
     """
     角色的生理需求
     Keyword arguments:
@@ -194,6 +195,12 @@ def of(cid: int, game: core.GameState | None = None) -> Needs:
     Needs -- 生理需求，没有这一项时为 DEFAULT
     """
     return cast(Needs, working.get(str(cid), KEY, game))
+
+
+def get(cid: int, stat: str, game: working.StateView | None = None) -> Num:
+    """读取角色的单项生理需求（实时 World / 只读视图按列直读）"""
+    default = cast(Mapping[str, core.JSON], DEFAULT)[stat]
+    return cast(Num, working.get_field(str(cid), KEY, stat, default, game))
 
 
 def add(

@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from Script.Kernel._world_encoding import _cold_to_json, _decode_cell
+from Script.Kernel._world_encoding import BufferLayout
 from Script.Kernel._world_store import _ScopeStore
 from Script.Kernel.journal import MissingType
+from Script.Kernel.read_track import Slot
 from Script.Kernel.schema import Schema, default_schema
 from Script.Kernel.state import (
     EMPTY_CHARACTERS,
@@ -19,12 +20,40 @@ from Script.Kernel.state import (
     JSON,
     Character,
     GameState,
+    MapBatch,
     StateData,
     frozen_data,
+    same_map,
 )
 
 if TYPE_CHECKING:
+    from Script.Kernel._world_base import _WorldBase
     from Script.Kernel.world import World
+
+
+def export_buffer_views(
+    world: _WorldBase,
+) -> tuple[memoryview, memoryview, memoryview, memoryview, BufferLayout]:
+    """导出四条连续 array('q') 列缓冲的只读零拷贝 memoryview 及布局元数据"""
+    cs = world._char_store
+    gs = world._global_store
+    meta = BufferLayout(
+        char_stride=cs.stride,
+        global_stride=gs.stride,
+        row_count=len(world._key_to_row),
+        row_limit=world._next_row,
+        capacity=world._capacity,
+        itemsize=cs.cells.itemsize,
+        char_col_offsets=world._layout.character.column_index,
+        global_col_offsets=world._layout.global_.column_index,
+    )
+    return (
+        memoryview(cs.cells).toreadonly(),
+        memoryview(cs.dens).toreadonly(),
+        memoryview(gs.cells).toreadonly(),
+        memoryview(gs.dens).toreadonly(),
+        meta,
+    )
 
 
 def build_row_data(store: _ScopeStore, row: int) -> StateData:
@@ -36,61 +65,30 @@ def build_row_data(store: _ScopeStore, row: int) -> StateData:
             continue
         flat = base + slot_id
         if store.col_present[flat]:
-            val = _decode_cell(
-                store.cols[slot_id].spec.kind,
-                store.cells[flat],
-                store.dens[flat],
-                flat,
-                store.spill,
-                store._interner,
-            )
-            out[key] = _cold_to_json(val)
+            out[key] = store.get_table(row, key)
     st_base = row * store.struct_count
     for meta in store.structs:
         if meta.derived:
             continue
-        flat_st = st_base + meta.id
-        if not store.struct_present[flat_st]:
+        if not store.struct_present[st_base + meta.id]:
             continue
-        if flat_st in store.struct_raw:
-            out[meta.key] = _cold_to_json(store.struct_raw[flat_st])
-            continue
-        fields_out: dict[str, JSON] = {}
-        for fname, slot_id in meta.field_slots:
-            flat = base + slot_id
-            if store.col_present[flat]:
-                val = _decode_cell(
-                    store.cols[slot_id].spec.kind,
-                    store.cells[flat],
-                    store.dens[flat],
-                    flat,
-                    store.spill,
-                    store._interner,
-                )
-                fields_out[fname] = _cold_to_json(val)
-        st_extras = store.struct_extras.get(flat_st)
-        if st_extras is not None:
-            for ek, ev in st_extras.items():
-                fields_out[ek] = _cold_to_json(ev)
-        out[meta.key] = frozen_data(fields_out)
+        out[meta.key] = store.get_table(row, meta.key)
     fam_base = row * store.fam_count
     for fslot in store.fams:
         if fslot.derived:
             continue
-        fval = store.families[fam_base + fslot.id]
-        if not isinstance(fval, MissingType):
-            out[fslot.table] = _cold_to_json(fval)
+        if not isinstance(store.families[fam_base + fslot.id], MissingType):
+            out[fslot.table] = store.get_table(row, fslot.table)
     bag_base = row * store.bag_count
     for bslot in store.bags_meta:
         if bslot.derived:
             continue
-        bval = store.bags[bag_base + bslot.id]
-        if not isinstance(bval, MissingType):
-            out[bslot.table] = _cold_to_json(bval)
+        if not isinstance(store.bags[bag_base + bslot.id], MissingType):
+            out[bslot.table] = store.get_table(row, bslot.table)
     extras = store.extras[row]
     if extras is not None:
-        for ek, ev in extras.items():
-            out[ek] = _cold_to_json(ev)
+        for ek in extras:
+            out[ek] = store.get_table(row, ek)
     return frozen_data(out)
 
 
@@ -112,6 +110,8 @@ def world_from_game_state(
             world.set_table(who, key, val)
     for key, val in game.data.items():
         world.set_table(None, key, val)
+    world._index = game.index
+    world._index_written = bool(game.index)
     world._journal.clear()
     world._clear_dirty()
     return world
@@ -136,8 +136,12 @@ def world_to_game_state(world: World) -> GameState:
 def world_incremental_snapshot(
     world: World, prev_state: GameState | None, prev_epoch: int
 ) -> GameState:
-    """仅重新物化自 prev_epoch 以来发生变更的角色行与全局存储，保留 prev_state.index"""
-    index = EMPTY_DATA if prev_state is None else prev_state.index
+    """仅重新物化自 prev_epoch 以来发生变更的角色行与全局存储，携带 World 或 prev_state 的派生索引"""
+    index = (
+        world._index
+        if world._index_written
+        else (EMPTY_DATA if prev_state is None else prev_state.index)
+    )
     if (
         prev_state is None
         or prev_epoch < world._dirty_base_epoch
@@ -162,13 +166,14 @@ def world_incremental_snapshot(
         or world._global_dirty_epoch >= prev_epoch
     )
     clock_changed = world._clock != prev_state.clock
+    index_changed = not same_map(prev_state.index, index)
     if (
         not data_rows
         and not action_rows
         and not roster_keys
         and not global_dirty
     ):
-        if not clock_changed:
+        if not clock_changed and not index_changed:
             return prev_state
         return GameState(
             world._clock, prev_state.characters, prev_state.data, index
@@ -222,6 +227,113 @@ def world_incremental_snapshot(
     global_data = (
         build_row_data(world._global_store, 0)
         if global_dirty
+        else prev_state.data
+    )
+    return GameState(world._clock, chars, global_data, index)
+
+
+def _patch_row_tables(
+    store: _ScopeStore, row: int, prev: StateData, tables: list[str]
+) -> StateData:
+    batch = MapBatch(prev)
+    for tbl in tables:
+        if store.has_table(row, tbl):
+            batch[tbl] = store.get_table(row, tbl)
+        else:
+            batch.pop(tbl, None)
+    return batch.finish()
+
+
+def world_snapshot_from_slots(
+    world: World,
+    prev_state: GameState,
+    changed_slots: set[Slot],
+    roster_keys: set[str],
+    action_touched: set[str],
+) -> GameState:
+    """按本轮变更槽集合以 O(changed_tables log |T|) 增量物化 GameState 快照"""
+    index = world._index if world._index_written else prev_state.index
+    char_store = world._char_store
+    glob_store = world._global_store
+    char_derived = char_store.derived_tables
+    glob_derived = glob_store.derived_tables
+    char_tables: dict[str, list[str]] = {}
+    glob_tables: list[str] = []
+    for slot in changed_slots:
+        tag = slot[0]
+        if tag == "c":
+            who, tbl = slot[1], slot[2]
+            if who in roster_keys or tbl in char_derived:
+                continue
+            bucket = char_tables.get(who)
+            if bucket is None:
+                char_tables[who] = [tbl]
+            else:
+                bucket.append(tbl)
+        elif tag == "g":
+            tbl = slot[1]
+            if tbl not in glob_derived:
+                glob_tables.append(tbl)
+
+    clock_changed = world._clock != prev_state.clock
+    index_changed = not same_map(prev_state.index, index)
+    if (
+        not char_tables
+        and not glob_tables
+        and not roster_keys
+        and not action_touched
+    ):
+        if not clock_changed and not index_changed:
+            return prev_state
+        return GameState(
+            world._clock, prev_state.characters, prev_state.data, index
+        )
+
+    chars = prev_state.characters
+    if char_tables or roster_keys or action_touched:
+        chars_mut = chars.mutate()
+        key_to_row = world._key_to_row
+        actions = world._actions
+        for who in roster_keys:
+            row = key_to_row.get(who)
+            if row is None:
+                if who in chars_mut:
+                    del chars_mut[who]
+            else:
+                act = actions[row]
+                assert act is not None
+                chars_mut[who] = Character(act, build_row_data(char_store, row))
+        for who, tbls in char_tables.items():
+            row = key_to_row.get(who)
+            if row is None:
+                continue
+            act = actions[row]
+            assert act is not None
+            prev_ch = chars.get(who)
+            data = (
+                build_row_data(char_store, row)
+                if prev_ch is None
+                else _patch_row_tables(char_store, row, prev_ch.data, tbls)
+            )
+            chars_mut[who] = Character(act, data)
+        for who in action_touched:
+            if who in roster_keys or who in char_tables:
+                continue
+            row = key_to_row.get(who)
+            if row is None:
+                continue
+            act = actions[row]
+            assert act is not None
+            prev_ch = chars.get(who)
+            if prev_ch is None:
+                chars_mut[who] = Character(act, build_row_data(char_store, row))
+            else:
+                chars_mut[who] = Character(act, prev_ch.data)
+        chars = chars_mut.finish()
+
+    global_data = (
+        _patch_row_tables(glob_store, 0, prev_state.data, glob_tables)
+        if glob_tables
         else prev_state.data
     )
     return GameState(world._clock, chars, global_data, index)

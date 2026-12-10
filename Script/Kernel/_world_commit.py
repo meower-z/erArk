@@ -19,6 +19,7 @@ from Script.Kernel.commit_hooks import (
     transition_snapshot,
 )
 from Script.Kernel.journal import (
+    OBJ_INDEX,
     SCOPE_ACTION,
     SCOPE_CHARACTER,
     SCOPE_GLOBAL,
@@ -27,6 +28,7 @@ from Script.Kernel.journal import (
 from Script.Kernel.read_track import CLOCK, ROSTER, UNTRACKED, Slot
 from Script.Kernel.state import (
     GameState,
+    StateData,
     _frozen_key,
     diff_map_keys,
     same_map,
@@ -183,6 +185,23 @@ class WorldCommitTable:
         self._by_table = {k: tuple(v) for k, v in by_table.items()}
         self._by_roster = tuple(by_roster)
 
+    def match_tables(
+        self, tables: Iterable[str], roster_changed: bool
+    ) -> tuple[WorldCommitListener, ...]:
+        """按表名集合与名册变更标记查找命中的已载入监听器（按载入与登记序去重）"""
+        if not self._loaded:
+            return ()
+        matched: set[int] = set()
+        for tbl in tables:
+            hits = self._by_table.get(tbl)
+            if hits:
+                matched.update(hits)
+        if roster_changed and self._by_roster:
+            matched.update(self._by_roster)
+        if not matched:
+            return ()
+        return tuple(self._loaded[idx] for idx in sorted(matched))
+
     def match(
         self,
         world: World,
@@ -196,16 +215,7 @@ class WorldCommitTable:
         tables, roster_changed = tables_from_feed(
             world, feed, roster_touched, extra_tables
         )
-        matched: set[int] = set()
-        for tbl in tables:
-            hits = self._by_table.get(tbl)
-            if hits:
-                matched.update(hits)
-        if roster_changed and self._by_roster:
-            matched.update(self._by_roster)
-        if not matched:
-            return ()
-        return tuple(self._loaded[idx] for idx in sorted(matched))
+        return self.match_tables(tables, roster_changed)
 
     def dispatch(
         self,
@@ -222,6 +232,15 @@ class WorldCommitTable:
         for fn in listeners:
             fn(world, feed, roster_touched, cause)
         return True
+
+
+def _sync_world_index(world: World, index: StateData) -> None:
+    if same_map(world._index, index):
+        return
+    if world._journal.mark_depth > 0:
+        world._journal.record_object(OBJ_INDEX, 0, 0, world._index)
+    world._index = index
+    world._index_written = True
 
 
 def sync_world_by_diff(
@@ -263,6 +282,7 @@ def sync_world_by_diff(
                             world.set_table(who, k, new_c.data[k])
                         else:
                             world.delete_table(who, k)
+    _sync_world_index(world, after.index)
     return diff_roster, diff_tables
 
 
@@ -324,6 +344,7 @@ def apply_slots_to_world(
                 world.set_table(who, k, v)
         elif world.action(who) != ch.action:
             world.set_action(who, ch.action)
+    _sync_world_index(world, after.index)
 
 
 def collect_feed_slots(
@@ -403,6 +424,8 @@ def apply_commit_hooks_to_world(
         extra_tables.update(diff_tables)
         maintainer_feed = world.journal.drain_feed()
         clear_pending_flush(world)
+    elif not same_map(pre_commit.index, after.index):
+        _sync_world_index(world, after.index)
     return after, sched_rebuild, trig_rebuild, maintainer_feed
 
 

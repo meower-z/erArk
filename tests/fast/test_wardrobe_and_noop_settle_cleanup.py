@@ -274,43 +274,48 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
 
     def test_cloth_see_maintain_honors_seen_override(self) -> None:
         """cloth_see.seen 被 patch.object 或 setattr 替换时，提交期维护器使用替换结果更新 cloth_see（#853）。"""
-        delta = core.CommitDelta(
-            char_keys={},
-            global_keys=frozenset(),
-            roster_touched=frozenset(),
-            cause="action_start",
-        )
         with working.based_on(core.state()):
             working.add_character("0")
             activity.set_target(0, 1)
             flags.set(0, is_h=1)
             flags.set(1, is_h=1)
-            state = working.snapshot()
+            w = core.World.from_game_state(working.snapshot())
         with mock.patch.object(
             cloth_see, "seen", return_value={6: True, 9: False}
         ) as seen_mock:
-            state = cloth_see._maintain_cloth_see(state, state, delta)
+            cloth_see._maintain_cloth_see(w, (), frozenset(), "action_start")
             seen_mock.assert_called_once_with(1)
         self.assertEqual(
-            dict(wardrobe.of(1, state).cloth_see), {6: True, 9: False}
+            dict(wardrobe.of(1, w.snapshot()).cloth_see), {6: True, 9: False}
         )
 
         with _mod_replace(cloth_see, "seen", lambda cid: {6: True, 9: True}):
-            state = cloth_see._maintain_cloth_see(state, state, delta)
+            cloth_see._maintain_cloth_see(w, (), frozenset(), "action_start")
         self.assertEqual(
-            dict(wardrobe.of(1, state).cloth_see), {6: True, 9: True}
+            dict(wardrobe.of(1, w.snapshot()).cloth_see), {6: True, 9: True}
         )
 
+        w.journal.clear_feed()
         with (
             mock.patch.object(cloth_see, "seen", return_value={}),
             mock.patch.object(
-                wardrobe, "with_field", wraps=wardrobe.with_field
+                core.World,
+                "set_struct_field",
+                autospec=True,
+                side_effect=core.World.set_struct_field,
             ) as write_spy,
+            mock.patch.object(
+                core.World,
+                "set_table",
+                autospec=True,
+                side_effect=core.World.set_table,
+            ) as table_spy,
         ):
-            self.assertIs(
-                cloth_see._maintain_cloth_see(state, state, delta), state
-            )
+            cloth_see._maintain_cloth_see(w, (), frozenset(), "action_start")
             self.assertEqual(write_spy.call_count, 0)
+            self.assertEqual(table_spy.call_count, 0)
+            self.assertEqual(w.journal.pending_feed_count, 0)
+            self.assertEqual(core.world().journal.pending_feed_count, 0)
 
     def test_mark_effect_handles_non_monotonic_mark_thresholds(self) -> None:
         """自定义非递增刻印阈值下，高于低阈值高阶刻印的进度不被 1 级预检拦截（#855）。"""

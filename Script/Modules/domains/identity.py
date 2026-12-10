@@ -110,7 +110,7 @@ def _identity(cid: int, record: Mapping[str, Any]) -> Identity:
 
 
 def _stored(
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
 ) -> Mapping[str, Mapping[str, Any]]:
     return cast(Mapping[str, Mapping[str, Any]], working.get(None, KEY, game))
 
@@ -192,7 +192,7 @@ def records(
     return _stored(game)
 
 
-def of(cid: int, game: core.GameState | None = None) -> Identity:
+def of(cid: int, game: working.StateView | None = None) -> Identity:
     """
     按角色id读取身份，角色不在表里时报 KeyError
     Keyword arguments:
@@ -207,7 +207,7 @@ def of(cid: int, game: core.GameState | None = None) -> Identity:
     return _identity(cid, record)
 
 
-def get(cid: int, game: core.GameState | None = None) -> Identity | None:
+def get(cid: int, game: working.StateView | None = None) -> Identity | None:
     """
     按角色id读取身份，角色不在表里时返回 None
     Keyword arguments:

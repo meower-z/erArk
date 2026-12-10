@@ -100,6 +100,7 @@ from Script.Kernel.world_views import (
     ReadOnlyViolationError as ReadOnlyViolationError,
     ReadOnlyWorldView as ReadOnlyWorldView,
     StaleViewError as StaleViewError,
+    WorldReader as WorldReader,
 )
 
 type Phase = Literal["idle", "pick", "settle"]
@@ -154,10 +155,12 @@ _commit_hooks = CommitHookTable(
     get_engine=lambda: _engine,
 )
 on_commit = _commit_hooks.on_commit
-sync_snapshot = _commit_hooks.sync_snapshot
 _world_commit_hooks = WorldCommitTable()
 on_world_commit = _world_commit_hooks.on_world_commit
 _world_rt = WorldRuntime(default_schema(), _world_commit_hooks, _commit_hooks)
+sync_snapshot = _world_rt.sync_snapshot
+sync_world_derived = _world_rt.sync_derived_live
+world_read_view = _world_rt.active_world_view
 _event_table = EventTable(
     on_loaded_change=lambda: _context.triggers.invalidate()
 )
@@ -429,6 +432,28 @@ def instant() -> tuple[int, int]:
     return (_context.boundary.clock, _context.sub)
 
 
+def live_state() -> GameState:
+    """同步派生索引并返回反映实时 World 尚未回流写入的当前不可变 GameState"""
+    return _world_rt.live_state(_context)
+
+
+def has_read_view() -> bool:
+    """当前是否正处于传统事件触发器的自动读追踪视图内"""
+    return _context.read_view is not None
+
+
+def has_event_hooks(name: str, exclude_module: str | None = None) -> bool:
+    """判断钩子点 name 上是否存在（排除 exclude_module 后的）已载入输入或输出钩子"""
+    if exclude_module is None:
+        return name in _dispatch
+    return bool(_hooks.loaded_modules_for(name) - {exclude_module})
+
+
+def rule_body(key: str) -> Callable[..., Any] | None:
+    """返回数据项 key 登记的所有者规则本体函数，未登记时返回 None"""
+    return _bodies.get(f"apply {key}")
+
+
 def in_settlement() -> bool:
     """是否在结算阶段：一步的结算部分或 reset_state 运行中"""
     return _context.phase == "settle"
@@ -646,15 +671,18 @@ def rule(
     return register
 
 
+type _RoundResult = tuple[GameState, set[str], bool, set[Slot], set[str], bool]
+
+
 def _round_tracked(
     game: GameState,
     effects: Effects,
     track: bool = False,
     cause: CommitCause = "direct",
-) -> tuple[GameState, set[str], bool, set[Slot], set[str], bool]:
+) -> _RoundResult:
     if _engine is not None:
         return cast(
-            tuple[GameState, set[str], bool, set[Slot], set[str], bool],
+            _RoundResult,
             _engine.apply_round(
                 game, effects, _owners, track=track, cause=cause
             ),
@@ -682,11 +710,15 @@ def preview(game: GameState, effects: Effects) -> GameState:
     """
     raw = unwrap_game(game)
     track = has_rule_frames()
-    after, _, _, changed_slots, roster_touched, trig_rebuilt = _round_tracked(
-        raw, effects, track=track, cause="direct"
+    need_track = track or _world_commit_hooks.has_loaded()
+    after, _, _, changed, roster, trig_rebuilt = _round_tracked(
+        raw, effects, track=need_track, cause="direct"
     )
-    if track and not trig_rebuilt and not roster_touched:
-        record_writes(raw, after, changed_slots)
+    after = _world_rt.sync_world_preview(
+        raw, after, changed, roster, trig_rebuilt, "direct"
+    )
+    if track and not trig_rebuilt and not roster:
+        record_writes(raw, after, changed)
     return after
 
 
@@ -713,25 +745,8 @@ def apply_effects(effects: Effects) -> bool:
     try:
         _world_rt.flush_direct_writes(_context, _ends, cause)
         before = _context.state
-        after, touched, needs_rebuild, changed, roster, trig_rebuild = (
-            _round_tracked(before, effects, track=True, cause=cause)
-        )
-        _context.state = after
-        _context.scheduler.apply_delta(
-            before, after, touched, needs_rebuild, _ends
-        )
-        _context.triggers.apply_delta(
-            before, after, changed, roster, trig_rebuild
-        )
-        if _world_rt.should_sync(_engine):
-            _world_rt.sync_effects_delta(
-                _context,
-                before,
-                after,
-                (touched, needs_rebuild, changed, roster, trig_rebuild),
-                cause,
-                _ends,
-            )
+        result = _round_tracked(before, effects, track=True, cause=cause)
+        _world_rt.commit_round(_context, before, result, cause, _ends, _engine)
         if (
             _NATIVE_EFFECT_BATCH is None
             or not isinstance(effects, _NATIVE_EFFECT_BATCH)
@@ -898,6 +913,7 @@ def event[D](
         order_key,
         priority,
         world_trigger=world_trigger,
+        legacy_trigger=cast(Callable[..., Any], trigger),
         read_tables=read_tables,
         read_clock=read_clock,
         read_actions=read_actions,
@@ -905,13 +921,12 @@ def event[D](
     )
 
     def register(fn: Callable[[D], Effects]) -> Event[D]:
-        hook_only(f"{name}.trigger")(cast(Callable[..., Any], trigger))
+        raw_trig = cast(Callable[..., Any], trigger)
+        hook_only(f"{name}.trigger")(raw_trig)
         hook_only(name, native_id=native_id)(fn)
         if _engine is not None and trigger_native_id is not None:
             _engine.bind_native_trigger(
-                name,
-                cast(Callable[..., Any], trigger),
-                native_id=trigger_native_id,
+                name, raw_trig, native_id=trigger_native_id
             )
         _event_table.add(name, fn.__module__, spec)
         return Event(name)
@@ -930,6 +945,7 @@ def _eval_trigger_check(
     if (
         spec.world_trigger is not None
         and f"{spec.name}.trigger" not in _dispatch
+        and _bodies.get(f"{spec.name}.trigger") is spec.legacy_trigger
     ):
         return _world_rt.eval_world_trigger(spec, who, game, _context.sub)
     return _world_rt.call_trigger_read_only(

@@ -25,11 +25,13 @@ from Script.Kernel.journal import (
     OBJ_ACTION,
     OBJ_ADD_CHAR,
     OBJ_CLOCK_BIG,
+    OBJ_INDEX,
     OBJ_OUTBOX,
     OBJ_REMOVE_CHAR,
     OBJ_SUB_BIG,
 )
-from Script.Kernel.state import Action
+from Script.Kernel.read_track import Slot
+from Script.Kernel.state import Action, is_persistent_map
 
 if TYPE_CHECKING:
     from Script.Kernel._world_base import _WorldBase
@@ -51,6 +53,8 @@ type _DirtySnapshot = tuple[
     frozenset[int],
     frozenset[str],
     frozenset[str],
+    frozenset[Slot],
+    bool,
 ]
 
 
@@ -71,6 +75,7 @@ def clear_dirty(world: _WorldBase) -> None:
     world._dirty_action_rows.clear()
     world._dirty_roster_keys.clear()
     world._pending_roster_keys.clear()
+    world._dirty_index_slots.clear()
     world._dirty_history.clear()
     world._global_dirty_epoch, world._dirty_base_epoch = -1, world._epoch
 
@@ -80,6 +85,7 @@ def clear_pending_flush(world: _WorldBase) -> None:
     world._char_store.dirty_unindexed_by_row.clear()
     world._global_store.dirty_unindexed_by_row.clear()
     world._pending_roster_keys.clear()
+    world._dirty_index_slots.clear()
 
 
 def _freeze_unindexed(
@@ -110,6 +116,8 @@ def snapshot_dirty(world: _WorldBase) -> _DirtySnapshot:
         frozenset(world._dirty_action_rows),
         frozenset(world._dirty_roster_keys),
         frozenset(world._pending_roster_keys),
+        frozenset(world._dirty_index_slots),
+        world._index_written,
     )
 
 
@@ -129,6 +137,8 @@ def restore_dirty(
         a_rows,
         r_keys,
         p_roster,
+        idx_slots,
+        idx_written,
     ) = snap
     if (
         not feed_replayed
@@ -139,6 +149,9 @@ def restore_dirty(
         _restore_unindexed(world._global_store.dirty_unindexed_by_row, g_unidx)
         world._pending_roster_keys.clear()
         world._pending_roster_keys.update(p_roster)
+        world._dirty_index_slots.clear()
+        world._dirty_index_slots.update(idx_slots)
+        world._index_written = idx_written
         while len(world._dirty_history) > hist_len:
             world._dirty_history.pop()
         world._global_dirty_epoch = glob_ep
@@ -160,6 +173,8 @@ def restore_dirty(
             row, set()
         ).update(tbls)
     world._pending_roster_keys.update(p_roster)
+    world._dirty_index_slots.update(idx_slots)
+    world._index_written = idx_written
     world._char_store.dirty_rows.update(c_rows)
     world._global_store.dirty_rows.update(g_rows)
     world._dirty_action_rows.update(a_rows)
@@ -366,5 +381,9 @@ def apply_world_object_undo(
     elif op_tag == OBJ_SUB_BIG:
         assert isinstance(old_value, int)
         world._sub = old_value
+    elif op_tag == OBJ_INDEX:
+        assert is_persistent_map(old_value)
+        world._index = old_value
+        world._dirty_index_slots.clear()
     else:
         raise RuntimeError(f"unknown object undo op_tag {op_tag}")

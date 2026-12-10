@@ -103,6 +103,7 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"abilities has no op {op}")
 
 
+@working.direct_rule
 def _apply(game: core.GameState, change: core.Change) -> core.GameState:
     return working.apply_folded(game, change)
 

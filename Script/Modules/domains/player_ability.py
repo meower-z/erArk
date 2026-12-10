@@ -95,20 +95,20 @@ def _decode(name: str, raw: core.JSON) -> Any:
 
 
 def _raw(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> Mapping[str, core.JSON]:
     return cast(Mapping[str, core.JSON], working.get(str(cid), KEY, game))
 
 
 @overload
 def get(
-    cid: int, name: IntField, game: core.GameState | None = None
+    cid: int, name: IntField, game: working.StateView | None = None
 ) -> int: ...
 
 
 @overload
 def get(
-    cid: int, name: BoolField, game: core.GameState | None = None
+    cid: int, name: BoolField, game: working.StateView | None = None
 ) -> bool: ...
 
 
@@ -116,7 +116,7 @@ def get(
 def get(
     cid: int,
     name: Literal["today_sanity_point_cost"],
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
 ) -> Num: ...
 
 
@@ -124,15 +124,15 @@ def get(
 def get(
     cid: int,
     name: Literal["air_hypnosis_position"],
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
 ) -> list[str] | str: ...
 
 
 @overload
-def get(cid: int, name: str, game: core.GameState | None = None) -> Any: ...
+def get(cid: int, name: str, game: working.StateView | None = None) -> Any: ...
 
 
-def get(cid: int, name: str, game: core.GameState | None = None) -> Any:
+def get(cid: int, name: str, game: working.StateView | None = None) -> Any:
     """
     读玩家特殊能力的一项
     Keyword arguments:
@@ -143,7 +143,7 @@ def get(cid: int, name: str, game: core.GameState | None = None) -> Any:
     Any -- 解码后的值
     """
     default = _DEFAULTS[name]
-    return _decode(name, _raw(cid, game).get(name, default))
+    return _decode(name, working.get_field(str(cid), KEY, name, default, game))
 
 
 def set(cid: int, **values: Any) -> None:

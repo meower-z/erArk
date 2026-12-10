@@ -14,8 +14,6 @@ from Script.Kernel import _world_legacy
 from Script.Kernel._world_commit import (
     WorldCommitListener as WorldCommitListener,
     WorldCommitTable as WorldCommitTable,
-    static_slots_for_spec,
-    sync_world_by_diff,
 )
 from Script.Kernel._world_undo import clear_pending_flush
 from Script.Kernel.commit_hooks import CommitCause, CommitHookTable
@@ -24,6 +22,7 @@ from Script.Kernel.schema import Schema
 from Script.Kernel.state import Action, GameState
 from Script.Kernel.triggers import EventSpec
 from Script.Kernel.world import World
+from Script.Kernel.world_views import ReadOnlyWorldView
 
 if TYPE_CHECKING:
     from Script.Kernel.plugins import EventTable
@@ -43,6 +42,10 @@ class WorldRuntime:
         "_synced_state",
         "_synced_epoch",
         "_synced_feed_len",
+        "_derived_sync_cursor",
+        "_derived_feed_gen",
+        "_derived_roster_synced",
+        "_active_world_view",
         "_schema_table_count",
         "_read_only_depth",
         "_legacy_rolled_back",
@@ -62,9 +65,32 @@ class WorldRuntime:
         self._synced_state: GameState | None = None
         self._synced_epoch: int = 0
         self._synced_feed_len: int = 0
+        self._derived_sync_cursor: int = 0
+        self._derived_feed_gen: int = 0
+        self._derived_roster_synced: set[str] = set()
+        self._active_world_view: ReadOnlyWorldView | None = None
         self._schema_table_count: int = -1
         self._read_only_depth: int = 0
         self._legacy_rolled_back: bool = False
+
+    def active_world_view(self) -> ReadOnlyWorldView | None:
+        return self._active_world_view
+
+    def live_state(self, context: Any) -> GameState:
+        """同步派生索引并返回反映实时 World 尚未回流写入的当前不可变 GameState"""
+        if context.read_view is not None:
+            context.read_view.mark_untracked()
+            return context.boundary
+        w = self._world
+        if w is None or not self._has_pending_flush():
+            return context.state
+        self.sync_derived_live()
+        return w.incremental_snapshot(context.state, self._synced_epoch)
+
+    def _reset_derived_tracking(self, w: World | None = None) -> None:
+        self._derived_sync_cursor = 0
+        self._derived_feed_gen = 0 if w is None else w.journal.feed_generation
+        self._derived_roster_synced.clear()
 
     def has_world(self) -> bool:
         """判断当前是否存在已构造的实时 World 实例"""
@@ -104,10 +130,8 @@ class WorldRuntime:
     def sync_legacy_before_effects(
         self, context: Any, ends: set[str], cause: CommitCause
     ) -> None:
-        """Rust 快速路径应用效果前，将已惰性构造 World 中的直接写入增量回流到内核态"""
-        if self._world is None:
-            return
-        self.flush_direct_writes(context, ends, cause)
+        if self._world is not None:
+            self.flush_direct_writes(context, ends, cause)
 
     def sync_legacy_after_effects(
         self,
@@ -117,16 +141,13 @@ class WorldRuntime:
         cause: CommitCause,
         ends: set[str],
     ) -> None:
-        """Rust 快速路径应用效果后、派发 Notice 前，将结果状态差分同步进惰性 World"""
         _world_legacy.sync_legacy_after_effects(
             self, context, before, after, cause, ends
         )
 
     def sync_legacy_after_notices(self, context: Any, ends: set[str]) -> None:
-        """Rust 快速路径派发 Notice 后，将处理器内对 core.world() 的直接写入立即回流"""
-        if self._world is None:
-            return
-        self.flush_direct_writes(context, ends, "direct")
+        if self._world is not None:
+            self.flush_direct_writes(context, ends, "direct")
 
     def sync_legacy_clock_advance(
         self,
@@ -135,10 +156,8 @@ class WorldRuntime:
         expired: list[str],
         sub: int = 0,
     ) -> None:
-        """Rust 快速路径推进时钟后，同步已惰性构造 World 的时钟、过期行动并递增 epoch"""
-        if self._world is None:
-            return
-        self.on_clock_advance(before, after, expired, sub=sub)
+        if self._world is not None:
+            self.on_clock_advance(before, after, expired, sub=sub)
 
     def sync_legacy_action_change(
         self,
@@ -148,56 +167,17 @@ class WorldRuntime:
         act: Action,
         sub: int = 0,
     ) -> None:
-        """Rust 快速路径变更角色行动后，同步已惰性构造 World 的行动字段"""
-        if self._world is None:
-            return
-        self.on_action_change(before, after, who, act, sub=sub)
+        if self._world is not None:
+            self.on_action_change(before, after, who, act, sub=sub)
 
     def sync_legacy_step_rollback(self, before: GameState) -> None:
-        """Rust 快速路径步异常回滚后、StepFailed 钩子前，令脏 World 过期并回退到步前态"""
         self._legacy_rolled_back = True
-        if self._world is None:
-            return
-        self.commit_reset(before, None, lazy=True)
+        if self._world is not None:
+            self.commit_reset(before, None, lazy=True)
 
     def ensure_world(self, state: GameState, *, sub: int = 0) -> World:
         """确保返回与给定 state 及最新 Schema 同步的实时 World 实例"""
-        table_count = len(self._schema.tables())
-        w = self._world
-        if (
-            w is not None
-            and self._synced_state is state
-            and self._schema_table_count == table_count
-        ):
-            return w
-        preserve_pending = (
-            w is not None
-            and self._synced_state is state
-            and self._has_pending_flush()
-        )
-        pending_state = (
-            w.to_game_state() if preserve_pending and w is not None else None
-        )
-        pending_sub = w.sub if preserve_pending and w is not None else sub
-        if w is not None:
-            w.bump_epoch()
-            w.mark_detached()
-        fresh = World.from_game_state(state, self._schema)
-        if sub != 0:
-            fresh.set_sub(sub)
-            fresh.journal.clear()
-            fresh._clear_dirty()
-        if pending_state is not None:
-            sync_world_by_diff(fresh, state, pending_state)
-            if pending_sub != sub:
-                fresh.set_sub(pending_sub)
-        fresh._read_only_depth = self._read_only_depth
-        self._world = fresh
-        self._synced_state = state
-        self._synced_epoch = fresh.epoch
-        self._synced_feed_len = 0
-        self._schema_table_count = table_count
-        return fresh
+        return _world_legacy.ensure_world(self, state, sub=sub)
 
     def enter_read_only(self) -> tuple[int, World | None]:
         """进入不预先构造 World 的只读保护锁，返回退出时使用的令牌"""
@@ -254,12 +234,16 @@ class WorldRuntime:
             self._read_only_depth,
         )
 
-    def install_temp_world(self) -> None:
-        """在 Reset 钩子执行期间暂存空句柄，确保按需按换入态构造无只读锁的新 World"""
+    def _clear_empty_state(self) -> None:
         self._world = None
         self._synced_state = None
         self._synced_epoch = 0
         self._synced_feed_len = 0
+        self._reset_derived_tracking()
+
+    def install_temp_world(self) -> None:
+        """在 Reset 钩子执行期间暂存空句柄，确保按需按换入态构造无只读锁的新 World"""
+        self._clear_empty_state()
         self._read_only_depth = 0
 
     def restore_handle(self, handle: _WorldHandle) -> None:
@@ -293,17 +277,12 @@ class WorldRuntime:
             self._world.mark_detached()
         self._read_only_depth = 0
         if lazy:
-            self._world = None
-            self._synced_state = None
-            self._synced_epoch = 0
-            self._synced_feed_len = 0
+            self._clear_empty_state()
             self._schema_table_count = -1
             return None
         fresh = World.from_game_state(game, self._schema)
         self._world = fresh
-        self._synced_state = game
-        self._synced_epoch = fresh.epoch
-        self._synced_feed_len = 0
+        self._mark_synced(game, fresh)
         self._schema_table_count = len(self._schema.tables())
         return fresh
 
@@ -313,6 +292,7 @@ class WorldRuntime:
         w.journal.clear_feed()
         clear_pending_flush(w)
         self._synced_feed_len = 0
+        self._reset_derived_tracking(w)
         self._synced_epoch = w.epoch
         return w, w.journal.mark()
 
@@ -320,6 +300,7 @@ class WorldRuntime:
         self._synced_state = state
         self._synced_epoch = w.epoch
         self._synced_feed_len = 0
+        self._reset_derived_tracking(w)
 
     def commit_step(
         self, w: World, mark: int, after: GameState, new_sub: int
@@ -353,6 +334,7 @@ class WorldRuntime:
             and (
                 w.journal.pending_feed_count != self._synced_feed_len
                 or self._synced_epoch < w._dirty_base_epoch
+                or bool(w._dirty_index_slots)
             )
         )
 
@@ -434,21 +416,60 @@ class WorldRuntime:
             self, context, before, after, delta, cause, ends
         )
 
+    def sync_derived_live(self) -> None:
+        """在不排空步变更流的前提下，将未同步的直接写入增量同步至实时 World 派生索引"""
+        _world_legacy.sync_derived_live(self)
+
+    def sync_snapshot(
+        self,
+        before: GameState,
+        after: GameState,
+        changed_slots: set[Slot],
+        roster_touched: set[str],
+        *,
+        cause: CommitCause = "direct",
+    ) -> GameState:
+        """统一快照提交入口：执行已载入的 @on_commit 与 @on_world_commit 派生维护器"""
+        return _world_legacy.sync_snapshot(
+            self, before, after, changed_slots, roster_touched, cause=cause
+        )
+
+    def sync_world_preview(
+        self,
+        before: GameState,
+        after: GameState,
+        changed_slots: set[Slot],
+        roster_touched: set[str],
+        scan_fallback: bool,
+        cause: CommitCause,
+    ) -> GameState:
+        """在离线 preview 路径上按改动槽位运行命中的 @on_world_commit 监听器"""
+        return _world_legacy.sync_world_preview(
+            self,
+            before,
+            after,
+            changed_slots,
+            roster_touched,
+            scan_fallback,
+            cause,
+        )
+
+    def commit_round(
+        self,
+        context: Any,
+        before: GameState,
+        result: tuple[GameState, set[str], bool, set[Slot], set[str], bool],
+        cause: CommitCause,
+        ends: Any,
+        engine: Any,
+    ) -> None:
+        """提交一轮效果结果至上下文、调度器、触发器索引与 World"""
+        _world_legacy.commit_round(
+            self, context, before, result, cause, ends, engine
+        )
+
     def eval_world_trigger(
         self, spec: EventSpec, who: str | None, game: GameState, sub: int = 0
     ) -> tuple[object, set[Slot]]:
-        """在只读保护锁下求值 World 原生触发器，并返回 (触发数据, 静态依赖槽集合)"""
-        wt = spec.world_trigger
-        assert wt is not None
-        w = self.ensure_world(game, sub=sub)
-        token = self.enter_read_only()
-        try:
-            view = w.read_only_view()
-            data = wt(view) if who is None else wt(view, who)
-        finally:
-            self.exit_read_only(token)
-        if data is False:
-            raise RuntimeError(
-                f"{spec.name}'s trigger returned False, not None"
-            )
-        return data, static_slots_for_spec(spec, who, w)
+        """在只读保护锁下求值 World 原生触发器，并返回 (触发数据, 精确触达槽集合)"""
+        return _world_legacy.eval_world_trigger(self, spec, who, game, sub)

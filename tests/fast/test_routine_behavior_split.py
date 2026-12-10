@@ -7,8 +7,6 @@
 2. cloth_see 不挂接 core.apply_effects，改为经 @core.on_commit 监听相关键，无关提交不触发。
 """
 
-from types import MappingProxyType
-
 from Script.Core import constant
 from Script.Kernel import core
 from Script.Modules.domains import activity
@@ -152,19 +150,20 @@ class RoutineBehaviorSplitRatchetTest(FastTestCase):
     def test_cloth_see_does_not_hook_apply_effects_and_skips_unrelated_commits(
         self,
     ) -> None:
-        """cloth_see 不挂接 core.apply_effects，且无关提交不命中 cloth_see 的 on_commit 维护器。"""
+        """cloth_see 不挂接 core.apply_effects，且无关提交不命中 cloth_see 的 on_world_commit 维护器。"""
         self.assertNotIn(
             cloth_see.__name__,
             core._hooks.modules_for(core.apply_effects.name),
         )
-        self.assertIn(cloth_see.__name__, core._commit_hooks._by_module)
-        unrelated = core.CommitDelta(
-            char_keys=MappingProxyType(
-                {activity.BEHAVIOR: frozenset({str(NPC)})}
-            ),
-            global_keys=frozenset(),
-            roster_touched=frozenset(),
-            cause="action_start",
+        self.assertIn(cloth_see.__name__, core._world_commit_hooks._by_module)
+        world = core.world()
+        row = world.row_of(str(NPC))
+        beh_slot = world.layout.character.column_index[
+            (activity.BEHAVIOR, "duration")
+        ]
+        matched = core._world_commit_hooks.match(
+            world,
+            ((1, row, beh_slot),),
+            frozenset(),
         )
-        matched = core._commit_hooks.match(unrelated)
         self.assertNotIn(cloth_see._maintain_cloth_see, matched)

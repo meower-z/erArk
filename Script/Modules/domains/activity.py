@@ -76,7 +76,7 @@ working.register(DEAD, False)
 declare_schemas(*KEYS)
 
 
-def _get(cid: int, key: str, game: core.GameState | None) -> Any:
+def _get(cid: int, key: str, game: working.StateView | None) -> Any:
     return working.get(str(cid), key, game)
 
 
@@ -107,7 +107,7 @@ def set_last_behaviors(cid: int, values: Iterable[Any]) -> None:
     working.put(str(cid), LAST, tuple(values))
 
 
-def behavior(cid: int, game: core.GameState | None = None) -> Behavior:
+def behavior(cid: int, game: working.StateView | None = None) -> Behavior:
     """
     角色当前行为
     Keyword arguments:
@@ -117,6 +117,16 @@ def behavior(cid: int, game: core.GameState | None = None) -> Behavior:
     Behavior -- 只读的行为，属性同 game_type.Behavior
     """
     return Behavior(_get(cid, BEHAVIOR, game))
+
+
+def behavior_id(cid: int, game: working.StateView | None = None) -> str:
+    """读取角色当前行为 id（实时 World / 只读视图按列直读）"""
+    return cast(
+        str,
+        working.get_field(
+            str(cid), BEHAVIOR, "behavior_id", "share_blankly", game
+        ),
+    )
 
 
 def update_behavior(cid: int, **fields: object) -> None:
@@ -261,7 +271,7 @@ def set_event(cid: int, **fields: object) -> None:
 
 
 def position_tuple(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> tuple[str, ...]:
     """
     角色所在场景坐标的不可变只读元组
@@ -274,7 +284,7 @@ def position_tuple(
     return cast(tuple[str, ...], _get(cid, POSITION, game))
 
 
-def position(cid: int, game: core.GameState | None = None) -> list[str]:
+def position(cid: int, game: working.StateView | None = None) -> list[str]:
     """
     角色所在场景的坐标
     Keyword arguments:
@@ -294,7 +304,7 @@ def set_position(cid: int, value: Iterable[str]) -> None:
 _target_as: dict[int, int] = {}
 
 
-def target(cid: int, game: core.GameState | None = None) -> int:
+def target(cid: int, game: working.StateView | None = None) -> int:
     """
     返回角色当前交互对象的id。在该角色的 target_as 块内时，不论是否给出 game，返回块内覆盖值
     Keyword arguments:
@@ -342,7 +352,7 @@ def target_as(cid: int, value: int) -> Iterator[None]:
             _target_as[cid] = outer
 
 
-def dead(cid: int, game: core.GameState | None = None) -> bool:
+def dead(cid: int, game: working.StateView | None = None) -> bool:
     """角色是否已死亡"""
     return cast(bool, _get(cid, DEAD, game))
 

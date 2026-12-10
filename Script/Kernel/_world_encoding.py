@@ -2,11 +2,12 @@
 内核列式世界编码原语、枚举驻留表与布局元数据
 ============================================
 提供零领域知识的列值编码/解码（int64 标量、SmallRat 有理数内联与溢出、枚举驻留）、
-BufferLayout、作用域日志标签与冷区值到 GameState JSON 的无损还原。
+BufferLayout 与作用域日志标签。
 """
 
 from __future__ import annotations
 
+import math
 from array import array
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -40,13 +41,7 @@ from Script.Kernel.journal import (
     MissingType,
 )
 from Script.Kernel.schema import ColumnKind
-from Script.Kernel.state import (
-    _ATOMS,
-    JSON,
-    Action,
-    _frozen_key,
-    frozen_data,
-)
+from Script.Kernel.state import Action
 from Script.Kernel.world_views import ColdValue, freeze_cold
 
 I64_MIN = -(1 << 63)
@@ -211,23 +206,6 @@ class _RemovedCharRecord:
     extras: tuple[tuple[str, ColdValue], ...] | None
 
 
-def _cold_to_json(val: object) -> JSON:
-    """将深冻结冷区值还原为持久化 GameState 使用的严格 JSON 值"""
-    if val is None:
-        return None
-    if type(val) in _ATOMS and isinstance(
-        val, bool | int | float | Fraction | str
-    ):
-        return val
-    if isinstance(val, tuple):
-        return tuple(_cold_to_json(item) for item in val)
-    if isinstance(val, Mapping):
-        return frozen_data(
-            {_frozen_key(k): _cold_to_json(v) for k, v in val.items()}
-        )
-    raise TypeError(f"cannot convert {type(val).__name__} to GameState JSON")
-
-
 def _encode_cell(
     kind: ColumnKind, value: object, interner: EnumInterner
 ) -> tuple[int, int, ColdValue | MissingType]:
@@ -284,3 +262,27 @@ def _decode_cell(
     if kind is ColumnKind.ENUM:
         return interner.decode(num)
     return spill.get(flat_index, None)
+
+
+def encode_rat_cell(
+    num: int, den: int
+) -> tuple[int, int, ColdValue | MissingType]:
+    """将精确有理数 num/den 约分并编码为 (cell_i64, den_i64, spill_or_MISSING)"""
+    if type(num) is not int or type(den) is not int:
+        raise TypeError("num and den must be exact int")
+    if den == 0:
+        raise ZeroDivisionError("denominator cannot be zero")
+    if den < 0:
+        num = -num
+        den = -den
+    g = math.gcd(num, den)
+    if g > 1:
+        num //= g
+        den //= g
+    if den == 1:
+        if I64_MIN <= num <= I64_MAX:
+            return num, 1, MISSING
+        return 0, 0, num
+    if I64_MIN <= num <= I64_MAX and den <= I64_MAX:
+        return num, den, MISSING
+    return 0, 0, Fraction(num, den)

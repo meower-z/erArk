@@ -56,13 +56,7 @@ working.set_eligibility_guard(_check_eligible)
 
 
 def _is_npc_key(who: str) -> bool:
-    """
-    判断角色键是否为有效的在编干员正整数键（排除 0 号玩家与非数字测试键）
-    Keyword arguments:
-    who -- GameState.characters 中的角色键
-    Return arguments:
-    bool -- 为正整数干员键时返回 True
-    """
+    """判断角色键是否为有效的在编干员正整数键（排除 0 号玩家与非数字测试键）"""
     return bool(who) and who[0] != "0" and who.isascii() and who.isdigit()
 
 
@@ -123,31 +117,38 @@ def rebuild_state(game: core.GameState) -> core.GameState:
 derived_registry.register_derived(ACTIVE_INDEX, rebuild_state)
 
 
-@core.on_commit(roster=True)
+@core.on_world_commit(roster=True)
 def _maintain_active_roster(
-    _before: core.GameState,
-    after: core.GameState,
-    delta: core.CommitDelta,
-) -> core.GameState:
-    """提交期增量维护 GameState.index 中的升序在编干员名单"""
+    world: core.World,
+    _feed: tuple[tuple[int, int, int], ...],
+    roster_touched: frozenset[str],
+    _cause: core.CommitCause,
+) -> None:
+    """提交期增量维护 World 派生索引中的升序在编干员名单"""
     touched = [
-        cid
-        for who in delta.roster_touched
-        if (cid := _parse_npc_id(who)) is not None
+        cid for who in roster_touched if (cid := _parse_npc_id(who)) is not None
     ]
     if not touched:
-        return after
-    raw = after.index.get(ACTIVE_INDEX)
-    if type(raw) is not tuple:
-        return rebuild_state(after)
+        return
+    raw = world.get_index(ACTIVE_INDEX)
+    if not isinstance(raw, tuple):
+        world.set_index(
+            ACTIVE_INDEX,
+            tuple(
+                sorted(
+                    int(who)
+                    for who in world.character_keys()
+                    if _is_npc_key(who)
+                )
+            ),
+        )
+        return
     current = cast(tuple[int, ...], raw)
-    after_chars = after.characters
     updated = _apply_roster_delta(
-        current, ((cid, str(cid) in after_chars) for cid in touched)
+        current, ((cid, world.has_character(str(cid))) for cid in touched)
     )
-    if updated == current:
-        return after
-    return core.with_index(after, ACTIVE_INDEX, updated)
+    if updated != current:
+        world.set_index(ACTIVE_INDEX, updated)
 
 
 def _active_sorted_in_state(game: core.GameState) -> tuple[int, ...]:
@@ -191,49 +192,35 @@ def require_eligible(
 
 
 def active_sorted(game: core.GameState | None = None) -> tuple[int, ...]:
-    """
-    按角色 id 升序排列的在编名单只读元组，优先直接读取 GameState.index 派生索引避免重扫排序
-    Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
-    Return arguments:
-    tuple[int, ...] -- 升序唯一的角色 id 元组
-    """
+    """按角色 id 升序排列的在编名单只读元组，优先直接读取 World/GameState 派生索引避免重扫排序"""
+    if game is None and working.is_live_path():
+        core.sync_world_derived()
+        view = core.read_only_world()
+        raw = view.get_index(ACTIVE_INDEX)
+        if isinstance(raw, tuple):
+            return cast(tuple[int, ...], raw)
+        return tuple(
+            sorted(
+                int(who) for who in view.character_keys() if _is_npc_key(who)
+            )
+        )
     return _active_sorted_in_state(working.snapshot() if game is None else game)
 
 
 def active(game: core.GameState | None = None) -> set[int]:
-    """
-    在编名单的集合副本，按角色 id 升序插入以保证跨进程迭代顺序确定（不含 0 号玩家）
-    Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
-    Return arguments:
-    set[int] -- 在编角色 id 集合
-    """
+    """在编名单的集合副本，按角色 id 升序插入以保证跨进程迭代顺序确定（不含 0 号玩家）"""
     return set(active_sorted(game))
 
 
-def has(cid: int, game: core.GameState | None = None) -> bool:
-    """
-    常数时间判断角色是否在在编名单里（0 号玩家恒为 False）
-    Keyword arguments:
-    cid -- 角色 id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
-    Return arguments:
-    bool -- 在编为 True
-    """
+def has(cid: int, game: working.StateView | None = None) -> bool:
+    """常数时间判断角色是否在在编名单里（0 号玩家恒为 False）"""
     if type(cid) is not int or cid <= 0:
         return False
     return working.has_character(str(cid), game)
 
 
 def count(game: core.GameState | None = None) -> int:
-    """
-    在编名单人数（不含 0 号玩家），优先直接读取 GameState.index 派生索引长度
-    Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
-    Return arguments:
-    int -- 人数
-    """
+    """在编名单人数（不含 0 号玩家），优先直接读取派生索引长度"""
     return len(active_sorted(game))
 
 
