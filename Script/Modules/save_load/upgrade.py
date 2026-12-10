@@ -10,13 +10,14 @@ STEPS[34]（migrate_v34_medical_pricing_and_dispenser）；其余步骤为 _iden
 旧存档文件 "1" 的处理在 adopt_legacy，本模块经 __all__ 导出其公开名，不在 LOAD_ORDER 里。
 """
 
-from collections.abc import Callable, Mapping
-from typing import Any, cast
+import math
+from collections.abc import Callable
+from fractions import Fraction
+from typing import Any
 
-from Script.Core.num import Num
 from Script.Modules.domains import needs, production
 from plugins import working_buffer as working
-from Script.Modules.save_load import index
+from Script.Modules.save_load import index, kernel_values
 from Script.Modules.save_load.adopt_legacy import (
     ISLAND_UI_FIELDS,
     PICKLED_EXACT,
@@ -82,6 +83,7 @@ __all__ = [
     "migrate_v31_action_status",
     "migrate_v33_explicit_lists",
     "migrate_v34_medical_pricing_and_dispenser",
+    "migrate_v35_fixed_point",
 ]
 
 CURRENT = 35
@@ -103,15 +105,14 @@ def _identity(data: dict[str, Any]) -> dict[str, Any]:
 def fill_v2_needs(data: dict[str, Any]) -> dict[str, Any]:
     """
     版本 2 升 3：旧存档文件 "2" 里每一份 body.needs（各角色数据里的与 roster.offstage 里的）补上 PICKLED_NEEDS
-    的十项，取默认值，已有的项不变。十项的值在旧存档文件 "1" 的角色对象上，
+    的十项，取未缩放默认值 0，已有的项不变。十项的值在旧存档文件 "1" 的角色对象上，
     读档时由 adopt_pickled 写进 body.needs
     Keyword arguments:
     data -- 版本 2 的 JSON 对象，原地修改
     Return arguments:
     dict -- 版本 3 的 JSON 对象
     """
-    default = cast(Mapping[str, Num], needs.DEFAULT)
-    added = {stat: default[stat] for stat in PICKLED_NEEDS.values()}
+    added = {stat: 0 for stat in PICKLED_NEEDS.values()}
     tables = [c["data"] for c in data["characters"].values()]
     tables.extend(data["data"].get(working.OFFSTAGE, {}).values())
     for table in tables:
@@ -349,6 +350,137 @@ def migrate_v33_explicit_lists(data: dict[str, Any]) -> dict[str, Any]:
                 cdata["inventory.food_bag"] = [
                     [k, v] for k, v in cdata["inventory.food_bag"].items()
                 ]
+    return data
+
+
+_FP_SCALE = 10_000
+_FP_NEEDS_KEYS = (
+    "tired",
+    "hunger",
+    "urine",
+    "milk",
+    "hit",
+    "mana",
+    "sanity",
+    "sleep",
+    "drunk",
+)
+_FP_H_METERS_KEYS = ("eja", "semen")
+
+
+def _div_round_half_even(a: int, b: int) -> int:
+    if b < 0:
+        a = -a
+        b = -b
+    q, r = divmod(a, b)
+    twice = r * 2
+    if twice > b or (twice == b and q & 1):
+        return q + 1
+    return q
+
+
+def _to_fp_json(raw: Any) -> Any:
+    raw_type = type(raw)
+    if raw_type is bool:
+        return raw
+    if raw_type is int:
+        return raw * _FP_SCALE
+    if raw_type is float:
+        if not math.isfinite(raw):
+            return raw
+        n, d = raw.as_integer_ratio()
+        return _div_round_half_even(n * _FP_SCALE, d)
+    if isinstance(raw, dict) and kernel_values.is_frac_object(raw):
+        try:
+            frac = Fraction(raw[kernel_values.FRAC])
+        except (ValueError, ZeroDivisionError):
+            return raw
+        return _div_round_half_even(
+            frac.numerator * _FP_SCALE, frac.denominator
+        )
+    return raw
+
+
+def _migrate_character_fixed_point(cdata: dict[str, Any]) -> None:
+    raw_needs = cdata.get(needs.KEY)
+    if isinstance(raw_needs, dict):
+        for key in _FP_NEEDS_KEYS:
+            if key in raw_needs:
+                raw_needs[key] = _to_fp_json(raw_needs[key])
+
+    raw_meters = cdata.get("h.meters")
+    if isinstance(raw_meters, dict):
+        for key in _FP_H_METERS_KEYS:
+            if key in raw_meters:
+                raw_meters[key] = _to_fp_json(raw_meters[key])
+
+    raw_status = cdata.get("body.status")
+    if isinstance(raw_status, dict):
+        for key, val in raw_status.items():
+            raw_status[key] = _to_fp_json(val)
+
+    raw_ability = cdata.get("player.ability")
+    if (
+        isinstance(raw_ability, dict)
+        and "today_sanity_point_cost" in raw_ability
+    ):
+        raw_ability["today_sanity_point_cost"] = _to_fp_json(
+            raw_ability["today_sanity_point_cost"]
+        )
+
+    raw_dirty = cdata.get("body.dirty")
+    if isinstance(raw_dirty, dict):
+        if "absorbed_total_semen" in raw_dirty:
+            raw_dirty["absorbed_total_semen"] = _to_fp_json(
+                raw_dirty["absorbed_total_semen"]
+            )
+        body_semen = raw_dirty.get("body_semen")
+        if isinstance(body_semen, dict):
+            for entry in body_semen.values():
+                if isinstance(entry, list) and len(entry) >= 3:
+                    entry[0] = _to_fp_json(entry[0])
+        semen_flow = raw_dirty.get("semen_flow")
+        if isinstance(semen_flow, list):
+            for flow in semen_flow:
+                if not isinstance(flow, dict):
+                    continue
+                targets = flow.get("targets")
+                if not isinstance(targets, list):
+                    continue
+                for target in targets:
+                    if (
+                        isinstance(target, dict)
+                        and "remaining_volume" in target
+                    ):
+                        target["remaining_volume"] = _to_fp_json(
+                            target["remaining_volume"]
+                        )
+
+
+def migrate_v35_fixed_point(data: dict[str, Any]) -> dict[str, Any]:
+    """
+    版本 35 升 36：将角色数据与 roster.offstage 中五个连续数值域的 JSON 原始值
+    按 10_000 倍四舍六入五留双转为整型定点数，保持上限、整数字段与其他域不变。
+    Keyword arguments:
+    data -- 版本 35 的 JSON 对象，原地修改
+    Return arguments:
+    dict -- 版本 36 的 JSON 对象
+    """
+    chars = data.get("characters")
+    if isinstance(chars, dict):
+        for entry in chars.values():
+            if not isinstance(entry, dict):
+                continue
+            cdata = entry.get("data")
+            if isinstance(cdata, dict):
+                _migrate_character_fixed_point(cdata)
+    state = data.get("data")
+    if isinstance(state, dict):
+        offstage = state.get(working.OFFSTAGE)
+        if isinstance(offstage, dict):
+            for entry in offstage.values():
+                if isinstance(entry, dict):
+                    _migrate_character_fixed_point(entry)
     return data
 
 
