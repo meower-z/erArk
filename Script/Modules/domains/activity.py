@@ -88,7 +88,8 @@ def state(cid: int, game: core.GameState | None = None) -> int | str:
     Return arguments:
     int | str -- 状态
     """
-    return cast(int | str, _get(cid, STATE, game))
+    val: Any = _get(cid, STATE, game)
+    return val
 
 
 def set_state(cid: int, value: int | str) -> None:
@@ -173,6 +174,11 @@ def _second_view(raw: core.JSON) -> Mapping[str, int]:
             for k in sorted(stored, key=lambda i: (order.get(i, len(order)), i))
         }
     )
+
+
+def has_second_behaviors(cid: int, game: core.GameState | None = None) -> bool:
+    """O(1) 判断角色当前是否存在任意非零二段行为，避免空表时构建只读排序视图。"""
+    return bool(_get(cid, SECOND, game))
 
 
 def second_behaviors(
@@ -276,7 +282,8 @@ def position_tuple(
     Return arguments:
     tuple[str, ...] -- 坐标元组
     """
-    return cast(tuple[str, ...], _get(cid, POSITION, game))
+    pos: Any = _get(cid, POSITION, game)
+    return pos
 
 
 def position(cid: int, game: core.GameState | None = None) -> list[str]:
@@ -310,7 +317,8 @@ def target(cid: int, game: core.GameState | None = None) -> int:
     """
     if cid in _target_as:
         return _target_as[cid]
-    return cast(int, _get(cid, TARGET, game))
+    val: Any = _get(cid, TARGET, game)
+    return val
 
 
 def set_target(cid: int, value: int) -> None:

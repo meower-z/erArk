@@ -156,11 +156,12 @@ def of(
     if game is not None:
         character = game.characters.get(str(cid))
         if character is not None:
-            stored = character.data.get(KEY)
+            stored: Any = character.data.get(KEY)
             if stored is None:
                 return _EMPTY
-            return cast(Mapping[str, bool | int], stored)
-    return cast(Mapping[str, bool | int], working.get(str(cid), KEY, game))
+            return stored
+    raw: Any = working.get(str(cid), KEY, game)
+    return raw
 
 
 def _raw(

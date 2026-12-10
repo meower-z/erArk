@@ -159,6 +159,19 @@ def settle_player_ejaculation(
         _emit_remaining_notices(orgasm_notices)
 
 
+def _collect_orgasm_mark_lists(
+    character_id: int,
+) -> tuple[list[str], list[str]]:
+    orgasm_list: list[str] = []
+    mark_list: list[str] = []
+    for second_behavior_id in activity.second_ids(character_id):
+        if "orgasm" in second_behavior_id:
+            orgasm_list.append(second_behavior_id)
+        if "mark" in second_behavior_id:
+            mark_list.append(second_behavior_id)
+    return orgasm_list, mark_list
+
+
 def check_second_effect(
     character_id: int,
     change_data: game_type.CharacterStatusChange | game_type.TargetChange,
@@ -172,15 +185,14 @@ def check_second_effect(
     pl_to_npc -- 玩家对NPC的行为结算
     """
     orgasm_settle = _get_orgasm_settle()
+    orgasm_list: list[str] | None = None
+    mark_list: list[str] | None = None
 
-    orgasm_list = []
-    mark_list = []
-    if activity.second_behaviors(character_id):
-        for second_behavior_id in activity.second_ids(character_id):
-            if "orgasm" in second_behavior_id:
-                orgasm_list.append(second_behavior_id)
-            if "mark" in second_behavior_id:
-                mark_list.append(second_behavior_id)
+    def _get_lists() -> tuple[list[str], list[str]]:
+        nonlocal orgasm_list, mark_list
+        if orgasm_list is None or mark_list is None:
+            orgasm_list, mark_list = _collect_orgasm_mark_lists(character_id)
+        return orgasm_list, mark_list
 
     if character_id == 0:
         character_data = identity.of(0)
@@ -193,8 +205,9 @@ def check_second_effect(
             game_type.TargetChange | game_type.CharacterStatusChange
         ) = change_data.target_change[target_id]
         mark_notices = mark_effect(target_id, target_change)
+        _, m_list = _get_lists()
         second_behavior_effect(
-            target_id, target_change, mark_list, leading_notices=mark_notices
+            target_id, target_change, m_list, leading_notices=mark_notices
         )
         _emit_remaining_notices(mark_notices)
 
@@ -209,12 +222,25 @@ def check_second_effect(
         if h_active:
             _insert_position_effect_active(character_id, change_data)
             _item_effect_active(character_id)
-        if activity.second_behaviors(character_id):
+        if activity.has_second_behaviors(character_id):
             second_behavior_effect(character_id, change_data)
-        orgasm_settle.orgasm_judge(character_id, change_data, h_active=h_active)
-        if activity.second_behaviors(character_id):
+        nonzero_status = status.has_any_nonzero(character_id)
+        raw_status = (
+            status.raw_map(character_id)
+            if (h_active or nonzero_status)
+            else None
+        )
+        orgasm_settle.orgasm_judge(
+            character_id,
+            change_data,
+            h_active=h_active,
+            has_nonzero_status=nonzero_status,
+            raw_status=raw_status,
+        )
+        if activity.has_second_behaviors(character_id):
+            o_list, _ = _get_lists()
             second_behavior_effect(
-                character_id, change_data, orgasm_list, orgasm_settle_flag=True
+                character_id, change_data, o_list, orgasm_settle_flag=True
             )
             lay_soft_egg_id = pregnancy_constant.LAY_SOFT_EGG_SECOND_BEHAVIOR
             if activity.second_behavior(character_id, lay_soft_egg_id):
@@ -223,12 +249,19 @@ def check_second_effect(
                     change_data,
                     [lay_soft_egg_id],
                 )
-        mark_notices = mark_effect(character_id, change_data, h_active=h_active)
-        if mark_notices or activity.second_behaviors(character_id):
+        mark_notices = mark_effect(
+            character_id,
+            change_data,
+            h_active=h_active,
+            has_nonzero_status=nonzero_status,
+            raw_status=raw_status,
+        )
+        if mark_notices or activity.has_second_behaviors(character_id):
+            _, m_list = _get_lists()
             second_behavior_effect(
                 character_id,
                 change_data,
-                mark_list,
+                m_list,
                 leading_notices=mark_notices,
             )
         if mark_notices:
@@ -707,11 +740,30 @@ def _min_mark_threshold(
     )
 
 
+_mark_thresholds_cache: tuple[object, int, int, int, int, int] | None = None
+
+
+def _mark_thresholds(mark_cfg: Mapping[int, Any]) -> tuple[int, int, int, int]:
+    global _mark_thresholds_cache
+    size = len(mark_cfg)
+    cached = _mark_thresholds_cache
+    if cached is not None and cached[0] is mark_cfg and cached[1] == size:
+        return cached[2], cached[3], cached[4], cached[5]
+    t_yield = _min_mark_threshold(mark_cfg, 10, 11, 12)
+    t_pain = _min_mark_threshold(mark_cfg, 21, 22, 23)
+    t_terror = _min_mark_threshold(mark_cfg, 41, 42, 43)
+    t_hate = _min_mark_threshold(mark_cfg, 51, 52, 53)
+    _mark_thresholds_cache = (mark_cfg, size, t_yield, t_pain, t_terror, t_hate)
+    return t_yield, t_pain, t_terror, t_hate
+
+
 def mark_effect(
     character_id: int,
     change_data: game_type.CharacterStatusChange | game_type.TargetChange,
     *,
     h_active: bool | None = None,
+    has_nonzero_status: bool | None = None,
+    raw_status: Mapping[str, num.Num] | None = None,
 ) -> dict[str, tuple[Piece, ...]]:
     """
     处理第二结算中的刻印结算，返回本次获得刻印二段行为编号到能力提升提示片段的映射。
@@ -727,20 +779,22 @@ def mark_effect(
     mark_up_fn = get_now_state_all_value_and_text_from_mark_up_data
     delta_status = change_data.status_data
     mark_cfg = game_config.config_mark_up_data
-    t_yield = _min_mark_threshold(mark_cfg, 10, 11, 12)
-    t_pain = _min_mark_threshold(mark_cfg, 21, 22, 23)
-    t_terror = _min_mark_threshold(mark_cfg, 41, 42, 43)
-    t_hate = _min_mark_threshold(mark_cfg, 51, 52, 53)
+    t_yield, t_pain, t_terror, t_hate = _mark_thresholds(mark_cfg)
     has_h = (
         h_state.has_any_active(character_id) if h_active is None else h_active
     )
     unconscious = handle_premise.handle_unconscious_flag_ge_1(character_id)
+    nonzero_st = (
+        status.has_any_nonzero(character_id)
+        if has_nonzero_status is None
+        else has_nonzero_status
+    )
     if (
         mark_up_fn is _ORIG_MARK_UP_STATE
         and not delta_status
         and not has_h
         and not unconscious
-        and not status.has_any_nonzero(character_id)
+        and not nonzero_st
         and t_yield > 0
         and t_pain > 0
         and t_terror > 0
@@ -753,11 +807,13 @@ def mark_effect(
     )
 
     if mark_up_fn is _ORIG_MARK_UP_STATE:
-        raw_status = status.raw_map(character_id)
-        yield_count = _mark_up_state_value_raw(10, raw_status)
-        pain_count = _mark_up_state_value_raw(21, raw_status)
-        terror_count = _mark_up_state_value_raw(41, raw_status)
-        hate_count = _mark_up_state_value_raw(51, raw_status)
+        st_map = (
+            status.raw_map(character_id) if raw_status is None else raw_status
+        )
+        yield_count = _mark_up_state_value_raw(10, st_map)
+        pain_count = _mark_up_state_value_raw(21, st_map)
+        terror_count = _mark_up_state_value_raw(41, st_map)
+        hate_count = _mark_up_state_value_raw(51, st_map)
     else:
         yield_count = mark_up_fn(10, character_id)[0]
         pain_count = mark_up_fn(21, character_id)[0]

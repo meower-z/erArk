@@ -56,6 +56,8 @@ class _Entry:
     order_key: OrderKeyFn | None
     generation: int
     active: bool = True
+    verified_built: Any = None
+    verified_epoch: int = -1
 
 
 _entries: dict[str, _Entry] = {}
@@ -63,6 +65,9 @@ _entries: dict[str, _Entry] = {}
 
 _next_generation: int = 0
 """ 递增注册代次计数器，用于区分同名注销后的重新注册 """
+
+_registry_epoch: int = 0
+""" 谓词登记表变更代次，每次注册或注销递增 """
 
 
 def _alloc_generation() -> int:
@@ -72,9 +77,7 @@ def _alloc_generation() -> int:
 
 
 def _is_map(raw: Any) -> bool:
-    return raw is not None and (
-        kernel_state.is_persistent_map(raw) or isinstance(raw, Mapping)
-    )
+    return kernel_state.is_mapping(raw)
 
 
 def _caller_module(depth: int = 2) -> str:
@@ -137,9 +140,7 @@ def _compute_entry_update(
         return (False, None)
     existing_raw = raw.get(entry.name)
     existing: tuple[str, ...] = (
-        cast(tuple[str, ...], existing_raw)
-        if type(existing_raw) is tuple
-        else ()
+        existing_raw if type(existing_raw) is tuple else ()
     )
     if entry.global_keys and any(
         k in delta.global_keys for k in entry.global_keys
@@ -245,27 +246,105 @@ def _make_group_maintainer(
     char_map = {k: tuple(v) for k, v in by_char.items()}
     global_map = {k: tuple(v) for k, v in by_global.items()}
     single_entry = entries[0] if len(entries) == 1 else None
+    verified_built: Any = None
+    verified_epoch = -1
+
+    def _update_single_who(
+        entry: _Entry,
+        raw_map: Any,
+        after: core.GameState,
+        who: str,
+        ch: core.Character | None,
+    ) -> tuple[bool, Any]:
+        existing_raw = raw_map.get(entry.name)
+        existing: tuple[str, ...] = (
+            existing_raw if type(existing_raw) is tuple else ()
+        )
+        if who in entry.exclude_ids:
+            if not existing or who not in existing:
+                return (False, None)
+            member_set = set(existing)
+            member_set.remove(who)
+            if not member_set:
+                return (True, core.DELETE)
+            return (True, _sort_members(member_set, entry.order_key))
+        now_match = ch is not None and bool(entry.predicate(who, ch, after))
+        if not existing:
+            if not now_match:
+                return (False, None)
+            return (True, (who,))
+        was_match = who in existing
+        if now_match == was_match:
+            return (False, None)
+        member_set = set(existing)
+        if now_match:
+            member_set.add(who)
+        else:
+            member_set.remove(who)
+        if not member_set:
+            return (True, core.DELETE)
+        return (True, _sort_members(member_set, entry.order_key))
 
     def _maintain(
         _before: core.GameState,
         after: core.GameState,
         delta: core.CommitDelta,
     ) -> core.GameState:
-        raw = after.index.get(INDEX_KEY)
-        built = after.index.get(BUILT_KEY)
+        nonlocal verified_built, verified_epoch
+        idx = after.index
+        raw: Any = idx.get(INDEX_KEY)
+        built: Any = idx.get(BUILT_KEY)
         if not kernel_state.is_persistent_map(
             raw
         ) or not kernel_state.is_persistent_map(built):
             if any(e.active for e in entries):
                 return rebuild_all(after, loaded_only=True)
             return after
-        raw_map = cast(Mapping[str, Any], raw)
-        built_map = cast(Mapping[str, Any], built)
-        if single_entry is not None:
+        all_ready = (
+            verified_epoch == _registry_epoch
+            and verified_built is not None
+            and kernel_state.same_map(built, verified_built)
+        )
+        if all_ready:
             if (
-                single_entry.active
-                and built_map.get(single_entry.name) == single_entry.generation
+                not delta.roster_touched
+                and not delta.global_keys
+                and len(delta.char_keys) == 1
             ):
+                only_key, who_list = next(iter(delta.char_keys.items()))
+                hit = char_map.get(only_key)
+                if hit is None or not who_list:
+                    return after
+                if len(who_list) == 1:
+                    who = who_list[0]
+                    ch = after.characters.get(who)
+                    fast_updates: dict[str, Any] | None = None
+                    for entry in hit:
+                        did_change, val = _update_single_who(
+                            entry, raw, after, who, ch
+                        )
+                        if did_change:
+                            if fast_updates is None:
+                                fast_updates = {}
+                            fast_updates[entry.name] = val
+                    if fast_updates is None:
+                        return after
+                    return core.with_index_updates(
+                        after, INDEX_KEY, fast_updates
+                    )
+                fast_updates = None
+                for entry in hit:
+                    did_change, val = _compute_entry_update(
+                        entry, raw, after, delta
+                    )
+                    if did_change:
+                        if fast_updates is None:
+                            fast_updates = {}
+                        fast_updates[entry.name] = val
+                if fast_updates is None:
+                    return after
+                return core.with_index_updates(after, INDEX_KEY, fast_updates)
+            if single_entry is not None:
                 if (
                     not delta.roster_touched
                     and not any(k in char_map for k in delta.char_keys)
@@ -273,25 +352,33 @@ def _make_group_maintainer(
                 ):
                     return after
                 did_change, val = _compute_entry_update(
-                    single_entry, raw_map, after, delta
+                    single_entry, raw, after, delta
                 )
                 if not did_change:
                     return after
                 return core.with_index_updates(
                     after, INDEX_KEY, {single_entry.name: val}
                 )
+        raw_map: Any = raw
+        built_map: Any = built
         unbuilt: list[_Entry] | None = None
         stale_inactive: list[_Entry] | None = None
-        for entry in entries:
-            if not entry.active:
-                if built_map.get(entry.name) == entry.generation:
-                    if stale_inactive is None:
-                        stale_inactive = []
-                    stale_inactive.append(entry)
-            elif built_map.get(entry.name) != entry.generation:
-                if unbuilt is None:
-                    unbuilt = []
-                unbuilt.append(entry)
+        all_active = True
+        if not all_ready:
+            for entry in entries:
+                if not entry.active:
+                    all_active = False
+                    if built_map.get(entry.name) == entry.generation:
+                        if stale_inactive is None:
+                            stale_inactive = []
+                        stale_inactive.append(entry)
+                elif built_map.get(entry.name) != entry.generation:
+                    if unbuilt is None:
+                        unbuilt = []
+                    unbuilt.append(entry)
+            if all_active and unbuilt is None and stale_inactive is None:
+                verified_built = built
+                verified_epoch = _registry_epoch
         if delta.roster_touched:
             candidates: Iterable[_Entry] = entries
         else:
@@ -377,11 +464,13 @@ class PredicateHandle:
 
     def unregister(self) -> bool:
         """注销本谓词（幂等安全），停用其提交维护回调并从登记表移除。"""
+        global _registry_epoch
         if not self._entry.active:
             return False
         self._entry.active = False
         if _entries.get(self._entry.name) is self._entry:
             del _entries[self._entry.name]
+        _registry_epoch += 1
         return True
 
     def __enter__(self) -> Self:
@@ -441,7 +530,9 @@ def register(
         order_key=order_key,
         generation=_alloc_generation(),
     )
+    global _registry_epoch
     _entries[name] = entry
+    _registry_epoch += 1
     maintainer = _make_maintainer(entry)
     core.on_commit(char_keys=ck, global_keys=gk, roster=True)(maintainer)
     return PredicateHandle(entry)
@@ -493,8 +584,10 @@ def register_group(
                 generation=_alloc_generation(),
             )
         )
+    global _registry_epoch
     for entry in entries:
         _entries[entry.name] = entry
+    _registry_epoch += 1
     merged_ck = _normalize_keys(all_ck, "char_keys")
     merged_gk = _normalize_keys(all_gk, "global_keys")
     label = entries[0].name.replace(".", "_")
@@ -559,15 +652,24 @@ def members(game: core.GameState, name: str) -> tuple[str, ...] | None:
     entry = _entries.get(name)
     if entry is None or not entry.active:
         return ()
-    raw = core.index_value(game, INDEX_KEY)
-    built = core.index_value(game, BUILT_KEY)
-    if not _is_map(raw) or not _is_map(built):
+    idx = game.index
+    raw: Any = idx.get(INDEX_KEY)
+    built: Any = idx.get(BUILT_KEY)
+    if not kernel_state.is_mapping(raw) or not kernel_state.is_mapping(built):
         return None
-    if cast(Mapping[str, Any], built).get(name) != entry.generation:
-        return None
-    bucket = cast(Mapping[str, Any], raw).get(name)
+    if not (
+        entry.verified_epoch == _registry_epoch
+        and entry.verified_built is not None
+        and kernel_state.same_map(built, entry.verified_built)
+    ):
+        if built.get(name) != entry.generation:
+            return None
+        if kernel_state.is_persistent_map(built):
+            entry.verified_built = built
+            entry.verified_epoch = _registry_epoch
+    bucket = raw.get(name)
     if type(bucket) is tuple:
-        return cast(tuple[str, ...], bucket)
+        return bucket
     return ()
 
 

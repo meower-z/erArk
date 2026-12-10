@@ -70,19 +70,21 @@ def _food(stored: core.JSON) -> game_type.Food:
 
 def _encode(name: str, value: object) -> core.JSON:
     if name == "start_time":
-        start = cast(datetime.datetime, value)
-        if _same(start, NO_START):
+        start: Any = value
+        if type(start) is datetime.datetime and start == NO_START:
             return None
         minutes = game_time.minutes(start)
         if game_time.at(minutes) != start:
             raise ValueError(f"start_time {start!r} is not a game minute")
         return minutes
     if name == "target_food":
-        food = cast(game_type.Food, value)
+        food: Any = value
         return {**_EMPTY_FOOD, **kitchen.record(food), "uid": str(food.uid)}
     if name in _LISTS:
-        return tuple(cast(Iterable[str], value))
-    return cast(core.JSON, value)
+        seq: Any = value
+        return tuple(seq)
+    out: Any = value
+    return out
 
 
 class _Record:
@@ -121,10 +123,48 @@ class _Record:
         cls._fields = fields
         for name, read in fields.items():
 
-            def get(self: _Record, _n: str = name, _r: Any = read) -> object:
-                return _r(cast(Any, self)._stored.get(_n))
+            def get(self: Any, _n: str = name, _r: Any = read) -> object:
+                return _r(self._stored.get(_n))
 
             setattr(cls, name, property(get))
+
+    @classmethod
+    def build_fast(
+        cls,
+        custom: Mapping[str, Callable[[core.JSON], object]],
+        defaults: Mapping[str, core.JSON],
+    ) -> None:
+        """按字段默认值装上免 lambda 的直读只读属性，并同步登记 _fields 表。"""
+        fields: dict[str, Callable[[core.JSON], object]] = {
+            **custom,
+            **{n: _default(n, defaults) for n in defaults},
+        }
+        cls._fields = fields
+        for name, read in custom.items():
+
+            def get_custom(self: Any, _n: str = name, _r: Any = read) -> object:
+                return _r(self._stored.get(_n))
+
+            setattr(cls, name, property(get_custom))
+        for name, default in defaults.items():
+            if isinstance(default, tuple):
+
+                def get_list(
+                    self: Any, _n: str = name, _d: tuple[str, ...] = default
+                ) -> list[str]:
+                    v = self._stored.get(_n)
+                    return list(_d if v is None else v)
+
+                setattr(cls, name, property(get_list))
+            else:
+
+                def get_scalar(
+                    self: Any, _n: str = name, _d: object = default
+                ) -> object:
+                    v = self._stored.get(_n)
+                    return _d if v is None else v
+
+                setattr(cls, name, property(get_scalar))
 
 
 def _default(
@@ -173,14 +213,10 @@ class Event(_Record):
     skip_instruct_talk: bool
 
 
-Behavior.build(
-    {
-        "start_time": _start,
-        "target_food": _food,
-        **{n: _default(n, BEHAVIOR_DEFAULT) for n in BEHAVIOR_DEFAULT},
-    }
+Behavior.build_fast(
+    {"start_time": _start, "target_food": _food}, BEHAVIOR_DEFAULT
 )
-Event.build({n: _default(n, EVENT_DEFAULT) for n in EVENT_DEFAULT})
+Event.build_fast({}, EVENT_DEFAULT)
 
 
 def record(
@@ -203,6 +239,21 @@ def record(
         return base
     defaults = BEHAVIOR_DEFAULT if kind is Behavior else EVENT_DEFAULT
     allowed = kind._fields
+    if not base:
+        out: dict[str, core.JSON] = {}
+        for name, value in fields.items():
+            if name not in allowed:
+                raise AttributeError(f"{kind.__name__} has no field {name}")
+            encoded = _encode(name, value)
+            if encoded is not None:
+                default = defaults.get(name)
+                if type(encoded) is not type(default) or encoded != default:
+                    out[name] = encoded
+        return (
+            kernel_state.EMPTY_DATA
+            if not out
+            else kernel_state.frozen_data(out)
+        )
     if len(fields) == 1:
         ((name, value),) = fields.items()
         if name not in allowed:

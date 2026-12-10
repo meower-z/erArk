@@ -357,8 +357,9 @@ def talent_snapshot(
 ) -> Mapping[str, int]:
     """零拷贝读取角色素质的底层只读映射（字符串键到整数值），供高频只读批量查询复用。"""
     raw = working.get(str(cid), TALENT, game)
-    if isinstance(raw, Mapping):
-        return cast(Mapping[str, int], raw)
+    if kernel_state.is_mapping(raw):
+        out: Any = raw
+        return out
     return {}
 
 

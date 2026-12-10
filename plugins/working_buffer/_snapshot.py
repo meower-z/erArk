@@ -141,7 +141,7 @@ def advance_snapshot(
     raw_off = prev.data.get(offstage_key)
     off_base: core.StateData = (
         cast(core.StateData, raw_off)
-        if isinstance(raw_off, Mapping)
+        if kernel_state.is_mapping(raw_off)
         else kernel_state.EMPTY_DATA
     )
     off_batch: kernel_state.MapBatch | None = None
@@ -177,7 +177,7 @@ def advance_snapshot(
                 off_dirty = True
             char_data = (
                 kernel_state.frozen_data(cast(Mapping[str, core.JSON], parked))
-                if isinstance(parked, Mapping)
+                if kernel_state.is_mapping(parked)
                 else kernel_state.EMPTY_DATA
             )
             base_char = raw_base.characters.get(who)
@@ -230,7 +230,7 @@ def advance_snapshot(
             existing = ob.get(who)
             base_rec = (
                 cast(Mapping[str, core.JSON], existing)
-                if isinstance(existing, Mapping)
+                if kernel_state.is_mapping(existing)
                 else kernel_state.EMPTY_DATA
             )
             ob[who] = kernel_state.map_set(base_rec, key, hit.value)

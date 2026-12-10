@@ -1,9 +1,10 @@
 """二段结算中的高潮结算：判断高潮次数与高潮程度，处理寸止判定与寸止解放"""
 
+from collections.abc import Mapping
 from contextlib import nullcontext
 import random
 from types import FunctionType
-from Script.Core import game_type, get_text
+from Script.Core import game_type, get_text, num
 from Script.Design import attr_calculation, handle_premise, second_behavior
 from Script.Config import game_config
 from Script.Modules.gameplay_resolution import achievement_service
@@ -45,6 +46,8 @@ def orgasm_judge(
     skip_undure: bool = False,
     *,
     h_active: bool | None = None,
+    has_nonzero_status: bool | None = None,
+    raw_status: Mapping[str, num.Num] | None = None,
 ) -> dict[str, tuple[Piece, ...]]:
     """
     判断第二结算中的高潮，都发生哪些高潮，各多少次
@@ -85,9 +88,16 @@ def orgasm_judge(
             if h_active is None
             else h_active
         )
-        if not has_h and not status.has_any_nonzero(character_id):
+        nonzero_st = (
+            status.has_any_nonzero(character_id)
+            if has_nonzero_status is None
+            else has_nonzero_status
+        )
+        if not has_h and not nonzero_st:
             return {}
-        raw_status = status.raw_map(character_id)
+        st_map = (
+            status.raw_map(character_id) if raw_status is None else raw_status
+        )
         if has_h:
             pre_levels = h_state.orgasm_level_map(character_id)
             shoot_pos = h_state.get(character_id, "shoot_position_body")
@@ -115,7 +125,7 @@ def orgasm_judge(
             h_state.editing(character_id) if need_extra else nullcontext()
         ) as hs:
             for orgasm, orgasm_key in orgasm_pairs:
-                val = raw_status.get(orgasm_key, 0)
+                val = st_map.get(orgasm_key, 0)
                 now_data = (
                     attr_calculation.get_status_level(val) if val > 0 else 0
                 )
