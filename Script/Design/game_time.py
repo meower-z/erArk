@@ -181,6 +181,7 @@ def now() -> datetime.datetime:
     return at(core.state().clock)
 
 
+@functools.lru_cache(maxsize=512)
 def minutes(dt: datetime.datetime) -> int:
     """
     游戏时间换成内核时钟的分钟数
@@ -192,6 +193,7 @@ def minutes(dt: datetime.datetime) -> int:
     return _CALENDAR.to_minutes(_to_sd(dt))
 
 
+@functools.lru_cache(maxsize=512)
 def at(m: int) -> datetime.datetime:
     """
     内核时钟的分钟数换成游戏时间

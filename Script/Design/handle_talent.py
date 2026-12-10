@@ -1,16 +1,14 @@
 """素质的获得、查询与结算"""
 
-from collections.abc import Mapping
-from fractions import Fraction
 from types import FunctionType
 from typing import Any
 from Script.Design import attr_calculation, handle_premise
 from Script.System.First_Record_System import first_record_handle
 from Script.Core import get_text, num
 from Script.Config import game_config
-from Script.Kernel import core
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Modules.gameplay_resolution import talent_index
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Design import game_time
 from Script.Modules.domains import (
@@ -19,11 +17,9 @@ from Script.Modules.domains import (
     dirty,
     first_record,
     hypnosis,
-    needs,
 )
 from Script.Modules.domains import pregnancy
 from Script.Modules.domains import identity
-from plugins import character_predicate_index, working_buffer as working
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -46,94 +42,6 @@ def record_fall_talent_time(character_id: int, talent_id: int) -> None:
             ]
 
 
-PRED_SPECIAL_TALENT_DUE = "handle_talent.special_talent_due"
-""" 稀疏谓词：可能触发精液膨腹、饮精绝顶、涨奶罩杯或酒量素质变化的在编角色 """
-
-_CUMFLATION_PARTS = ("6", "7", "8", "15")
-_SPECIAL_TALENT_KEYS = (
-    abilities.TALENT,
-    abilities.EXPERIENCE,
-    dirty.KEY,
-    needs.KEY,
-    pregnancy.KEY,
-)
-
-
-def _pred_special_talent_due(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    """稀疏预筛：仅当精液膨腹、饮精绝顶、涨奶罩杯或酒量素质可能触发变化时返回 True。"""
-    ch_data = ch.data
-    talent_raw = ch_data.get(abilities.TALENT)
-    talent: Mapping[str, Any] = (
-        talent_raw if isinstance(talent_raw, Mapping) else {}
-    )
-    exp_raw = ch_data.get(abilities.EXPERIENCE)
-    exp: Mapping[str, Any] = exp_raw if isinstance(exp_raw, Mapping) else {}
-
-    if not talent.get("31") and exp.get("111", 0) >= 50:
-        return True
-
-    drink_exp = exp.get("94", 0)
-    if drink_exp >= 30:
-        if talent.get("360"):
-            return True
-        if drink_exp >= 100 and talent.get("353"):
-            return True
-        if drink_exp >= 300 and not talent.get("354"):
-            return True
-
-    has_cumflation = bool(talent.get("32"))
-    abdomen_semen: int | Fraction = 0
-    ch_dirty = ch_data.get(dirty.KEY)
-    if isinstance(ch_dirty, Mapping):
-        bs = ch_dirty.get("body_semen")
-        if isinstance(bs, Mapping):
-            for part_key in _CUMFLATION_PARTS:
-                entry = bs.get(part_key)
-                if (
-                    isinstance(entry, (tuple, list))
-                    and entry
-                    and isinstance(entry[0], (int, Fraction))
-                ):
-                    abdomen_semen += entry[0]
-    if (abdomen_semen >= 6000) != has_cumflation:
-        return True
-
-    lactating = bool(talent.get("27"))
-    preg_raw = ch_data.get(pregnancy.KEY)
-    preg: Mapping[str, Any] = preg_raw if isinstance(preg_raw, Mapping) else {}
-    lact_flag = bool(preg.get("lactation_flag", False))
-    if lactating or lact_flag:
-        milk_max = preg.get("milk_max", 200)
-        if not isinstance(milk_max, (int, Fraction)) or milk_max <= 0:
-            milk_max = 200
-        needs_raw = ch_data.get(needs.KEY)
-        milk_raw = (
-            needs_raw.get("milk", 0) if isinstance(needs_raw, Mapping) else 0
-        )
-        milk: int | Fraction = (
-            milk_raw if isinstance(milk_raw, (int, Fraction)) else 0
-        )
-        if (
-            lactating
-            and not lact_flag
-            and milk > 0
-            and milk * 100 >= milk_max * 79
-        ):
-            return True
-        if lact_flag and (not lactating or milk * 100 <= milk_max * 80):
-            return True
-    return False
-
-
-character_predicate_index.register(
-    PRED_SPECIAL_TALENT_DUE,
-    predicate=_pred_special_talent_due,
-    char_keys=_SPECIAL_TALENT_KEYS,
-    order_key=int,
-    owner=character_predicate_index.__name__,
-)
 _talent_gain_index: (
     tuple[object, int, dict[int, tuple[tuple[Any, tuple[str, ...]], ...]]]
     | None
@@ -163,26 +71,6 @@ def _talent_gain_rows(
         )
         _talent_gain_index = cached
     return cached[2].get(now_gain_type, ())
-
-
-def _special_talent_may_be_due(character_id: int) -> bool:
-    """结合稀疏谓词索引与当前缓冲区脏键，以 O(1) 判断是否可能触发随时自动特殊素质变更。"""
-    if dirty.has_open_edits() or pregnancy.has_open_edits():
-        return True
-    _, base, revs = working.revision(*_SPECIAL_TALENT_KEYS)
-    if type(base) is not core.GameState:
-        return True
-    who = str(character_id)
-    if who not in base.characters:
-        return True
-    if any(revs):
-        for idx, key in enumerate(_SPECIAL_TALENT_KEYS):
-            if revs[idx] and who in working.pending_values(key):
-                return True
-    due = character_predicate_index.members(base, PRED_SPECIAL_TALENT_DUE)
-    if due is None:
-        return True
-    return who in due
 
 
 def gain_talent(
@@ -238,11 +126,13 @@ def gain_talent(
         if gain_talent_flag:
             achievement_service.settle_and_notify(_("关系"))
 
-    if now_gain_type == 0 and _special_talent_may_be_due(character_id):
-        npc_gain_and_lost_cumflation(character_id)
-        npc_gain_semen_drinking_climax_talent(character_id)
-        npc_b_talent_change_for_lactation_flag(character_id)
-        chara_settle_drink_talent(character_id)
+    if now_gain_type == 0:
+        if talent_index.special_talent_due(character_id):
+            npc_gain_and_lost_cumflation(character_id)
+            npc_gain_semen_drinking_climax_talent(character_id)
+            chara_settle_drink_talent(character_id)
+        if talent_index.lactating_candidate(character_id):
+            npc_b_talent_change_for_lactation_flag(character_id)
     if now_gain_type == 3:
         settle_favorite_sex_position(character_id)
 

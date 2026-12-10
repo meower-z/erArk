@@ -156,11 +156,12 @@ def of(
     if game is not None:
         character = game.characters.get(str(cid))
         if character is not None:
-            stored = character.data.get(KEY)
+            stored: Any = character.data.get(KEY)
             if stored is None:
                 return _EMPTY
-            return cast(Mapping[str, bool | int], stored)
-    return cast(Mapping[str, bool | int], working.get(str(cid), KEY, game))
+            return stored
+    raw: Any = working.get(str(cid), KEY, game)
+    return raw
 
 
 def _raw(
@@ -267,14 +268,16 @@ def _pred_is_h_npc(
     _who: str, ch: core.Character, _game: core.GameState
 ) -> bool:
     ch_flags = ch.data.get(KEY)
-    return isinstance(ch_flags, Mapping) and bool(ch_flags.get("is_h"))
+    return kernel_state.is_mapping(ch_flags) and bool(ch_flags.get("is_h"))
 
 
 def _pred_unconscious_npc(
     _who: str, ch: core.Character, _game: core.GameState
 ) -> bool:
     ch_flags = ch.data.get(KEY)
-    return isinstance(ch_flags, Mapping) and bool(ch_flags.get("unconscious_h"))
+    return kernel_state.is_mapping(ch_flags) and bool(
+        ch_flags.get("unconscious_h")
+    )
 
 
 character_predicate_index.register_group(

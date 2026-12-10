@@ -28,7 +28,7 @@ from typing import Any, cast
 
 from Script.Config import game_config
 from Script.Core import constant, game_type
-from Script.Kernel import core
+from Script.Kernel import core, state as kernel_state
 from plugins import character_predicate_index
 from Script.Modules.domains.activity_record import (
     EVENT_DEFAULT,
@@ -88,7 +88,8 @@ def state(cid: int, game: core.GameState | None = None) -> int | str:
     Return arguments:
     int | str -- 状态
     """
-    return cast(int | str, _get(cid, STATE, game))
+    val: Any = _get(cid, STATE, game)
+    return val
 
 
 def set_state(cid: int, value: int | str) -> None:
@@ -127,7 +128,9 @@ def update_behavior(cid: int, **fields: object) -> None:
     fields -- 字段名到新值，名字与类型同 game_type.Behavior
     """
     old = _get(cid, BEHAVIOR, None)
-    working.put(str(cid), BEHAVIOR, record(old, fields, Behavior))
+    new = record(old, fields, Behavior)
+    if new is not old:
+        working.put(str(cid), BEHAVIOR, new)
 
 
 def set_behavior(cid: int, **fields: object) -> None:
@@ -138,7 +141,9 @@ def set_behavior(cid: int, **fields: object) -> None:
     cid -- 角色id
     fields -- 字段名到新值，名字与类型同 game_type.Behavior
     """
-    working.put(str(cid), BEHAVIOR, record({}, fields, Behavior))
+    working.put(
+        str(cid), BEHAVIOR, record(kernel_state.EMPTY_DATA, fields, Behavior)
+    )
 
 
 @memoised
@@ -169,6 +174,11 @@ def _second_view(raw: core.JSON) -> Mapping[str, int]:
             for k in sorted(stored, key=lambda i: (order.get(i, len(order)), i))
         }
     )
+
+
+def has_second_behaviors(cid: int, game: core.GameState | None = None) -> bool:
+    """O(1) 判断角色当前是否存在任意非零二段行为，避免空表时构建只读排序视图。"""
+    return bool(_get(cid, SECOND, game))
 
 
 def second_behaviors(
@@ -251,12 +261,14 @@ def event(cid: int, game: core.GameState | None = None) -> Event:
 def update_event(cid: int, **fields: object) -> None:
     """改角色当前事件的给出字段，别的字段不变，写进当前缓冲区"""
     old = _get(cid, EVENT, None)
-    working.put(str(cid), EVENT, record(old, fields, Event))
+    new = record(old, fields, Event)
+    if new is not old:
+        working.put(str(cid), EVENT, new)
 
 
 def set_event(cid: int, **fields: object) -> None:
     """把角色当前事件换成默认事件（同 Chara_Event()）再改给出的字段，写进当前缓冲区"""
-    working.put(str(cid), EVENT, record({}, fields, Event))
+    working.put(str(cid), EVENT, record(kernel_state.EMPTY_DATA, fields, Event))
 
 
 def position_tuple(
@@ -270,7 +282,8 @@ def position_tuple(
     Return arguments:
     tuple[str, ...] -- 坐标元组
     """
-    return cast(tuple[str, ...], _get(cid, POSITION, game))
+    pos: Any = _get(cid, POSITION, game)
+    return pos
 
 
 def position(cid: int, game: core.GameState | None = None) -> list[str]:
@@ -304,7 +317,8 @@ def target(cid: int, game: core.GameState | None = None) -> int:
     """
     if cid in _target_as:
         return _target_as[cid]
-    return cast(int, _get(cid, TARGET, game))
+    val: Any = _get(cid, TARGET, game)
+    return val
 
 
 def set_target(cid: int, value: int) -> None:
@@ -352,7 +366,7 @@ def _pred_sleeping_npc(
 ) -> bool:
     beh = ch.data.get(BEHAVIOR)
     return (
-        isinstance(beh, Mapping)
+        kernel_state.is_mapping(beh)
         and beh.get("behavior_id") == constant.Behavior.SLEEP
     )
 
@@ -362,7 +376,7 @@ def _pred_masturbating_npc(
 ) -> bool:
     beh = ch.data.get(BEHAVIOR)
     return (
-        isinstance(beh, Mapping)
+        kernel_state.is_mapping(beh)
         and beh.get("behavior_id") == constant.Behavior.MASTUREBATE
     )
 

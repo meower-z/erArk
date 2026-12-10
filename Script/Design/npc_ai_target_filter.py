@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from fractions import Fraction
 from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import game_time, handle_premise
@@ -90,17 +91,27 @@ _EQ1_FLAG_KEYS = frozenset(
     k for k, _, eq1 in _BOOL_FLAG_PREMISES.values() if eq1
 )
 
+_TIRED_85_FRAC = Fraction(0.84) * 160
+_TIRED_10_FRAC = Fraction(0.1) * 160
+
+
+def _tired_ge_85(n: needs.Needs) -> bool:
+    v = n["tired"]
+    return v > _TIRED_85_FRAC if type(v) is Fraction else v > 134.4
+
+
+def _tired_ge_10(n: needs.Needs) -> bool:
+    v = n["tired"]
+    return v >= _TIRED_10_FRAC if type(v) is Fraction else v >= 16
+
+
 _NEED_CHECKS: dict[str, Callable[[needs.Needs], bool]] = {
-    "tired_ge_100": lambda n: n["tired"] / 160 >= 1,
-    "tired_ge_85": lambda n: n["tired"] / 160 > 0.84,
-    "tired_ge_10": lambda n: n["tired"] / 160 >= 0.1,
-    "urinate_ge_125": lambda n: n["urine"] / 240 >= 1.5,
-    "urinate_ge_80": lambda n: (
-        n["urine"] / 240 > 0.79 and int(n["urine"] - 240 * 0.8) > 0
-    ),
-    "hunger_ge_80": lambda n: (
-        n["hunger"] / 240 > 0.79 and (n["hunger"] - 240 * 0.8) > 0
-    ),
+    "tired_ge_100": lambda n: n["tired"] >= 160,
+    "tired_ge_85": _tired_ge_85,
+    "tired_ge_10": _tired_ge_10,
+    "urinate_ge_125": lambda n: n["urine"] >= 360,
+    "urinate_ge_80": lambda n: n["urine"] >= 193,
+    "hunger_ge_80": lambda n: n["hunger"] > 192,
     "has_milk": lambda n: n["milk"] > 0,
     "mana_is_0": lambda n: n["mana"] == 0,
     "desire_ge_100": lambda n: n["desire"] >= 100,
@@ -494,7 +505,9 @@ class TargetTierFilter:
         size: int,
         flag_int_map: dict[str, dict[int, _BucketPayload]],
         flag_bool_map: dict[str, tuple[bool, _BucketPayload]],
-        global_buckets: tuple[tuple[Callable[[], bool], _BucketPayload], ...],
+        global_buckets: tuple[
+            tuple[str, Callable[[], bool], _BucketPayload], ...
+        ],
         need_buckets: tuple[
             tuple[str, Callable[[needs.Needs], bool], _BucketPayload], ...
         ],
@@ -573,7 +586,7 @@ class TargetTierFilter:
             for fkey, (eq1, items) in flag_bool_raw.items()
         }
         global_buckets = tuple(
-            (_GLOBAL_SPARSE_PREMISES[prem], _pack_bucket(items))
+            (prem, _GLOBAL_SPARSE_PREMISES[prem], _pack_bucket(items))
             for prem, items in global_raw.items()
         )
         need_buckets = tuple(
@@ -670,8 +683,12 @@ class TargetTierFilter:
                     _run_bucket(bucket)
 
         if self._global_buckets:
-            for global_check, bucket in self._global_buckets:
-                if global_check():
+            for prem, global_check, bucket in self._global_buckets:
+                val = p_cache.get(prem)
+                if val is None:
+                    val = global_check()
+                    p_cache[prem] = val
+                if val:
                     _run_bucket(bucket)
 
         if self._snap_attr_buckets:

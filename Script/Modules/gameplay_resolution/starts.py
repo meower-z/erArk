@@ -12,7 +12,7 @@ gameplay_resolution 的行动开始（StartAction）
 """
 
 from collections.abc import Callable, Mapping
-from typing import cast
+from typing import Any, cast
 
 from Script.Core import constant
 from Script.Design import game_time
@@ -183,6 +183,18 @@ def write_field(who: int, path: str, value: core.JSON) -> None:
     raise AttributeError(f"{path} 不是角色身上已有的字段")
 
 
+_state_machine_default: Any = None
+
+
+def _get_state_machine_default() -> Any:
+    global _state_machine_default
+    if _state_machine_default is None:
+        from Script.StateMachine import default as state_machine_default
+
+        _state_machine_default = state_machine_default
+    return _state_machine_default
+
+
 def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
     """
     行动开始时按意图写入游戏状态。
@@ -202,31 +214,43 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
     """
     old = activity.behavior(who)
     start_time = game_time.at(act.start)
-    activity.set_behavior(
-        who,
-        behavior_id=chosen["behavior_id"],
-        duration=act.duration or chosen["minutes"],
-        start_time=start_time,
-        move_src=old.move_src,
-        move_final_target=old.move_final_target,
-    )
+    beh_fields: dict[str, object] = {
+        "behavior_id": chosen["behavior_id"],
+        "duration": act.duration or chosen["minutes"],
+        "start_time": start_time,
+        "move_src": old.move_src,
+        "move_final_target": old.move_final_target,
+    }
+    fields = chosen.get("fields")
+    remaining_fields: list[tuple[str, core.JSON]] | None = None
+    if fields:
+        valid_beh = activity.Behavior._fields
+        for path, value in fields.items():
+            if path.startswith("behavior."):
+                name = path[9:]
+                if "." not in name and name in valid_beh:
+                    beh_fields[name] = plain(value)
+                    continue
+            if remaining_fields is None:
+                remaining_fields = []
+            remaining_fields.append((path, value))
+    activity.set_behavior(who, **beh_fields)
     activity.set_state(who, chosen.get("state", chosen["behavior_id"]))
     if "target" in chosen:
         activity.set_target(who, chosen["target"])
-    fields = chosen.get("fields")
-    if fields:
-        for path, value in fields.items():
+    if remaining_fields is not None:
+        for path, value in remaining_fields:
             write_field(who, path, value)
     move = chosen.get("move")
     if move is not None:
-        from Script.StateMachine import default as state_machine_default
-
-        state_machine_default.general_movement_module(
+        _get_state_machine_default().general_movement_module(
             who, list(move["to"]), show_info_flag=move["show"]
         )
-        activity.update_behavior(
-            who, start_time=start_time, duration=act.duration
-        )
+        cur_beh = activity.behavior(who)
+        if cur_beh.duration != act.duration or cur_beh.start_time != start_time:
+            activity.update_behavior(
+                who, start_time=start_time, duration=act.duration
+            )
         action_info.set(who, "last_move_time", start_time)
     say = chosen.get("say")
     if say is not None:

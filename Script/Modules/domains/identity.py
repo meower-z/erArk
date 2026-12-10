@@ -85,6 +85,9 @@ _built: dict[int, tuple[Mapping[str, Any], Identity]] = {}
 按角色id缓存最近一次读出的底层身份记录对象与对应的 Identity。
 底层记录为同一对象时直接复用该 Identity，使同一游戏状态里的重复读取不新建对象
 """
+_table_cache_map: Any = None
+_table_cache_by_cid: dict[int, Identity] = {}
+_table_cache_missing: set[int] = set()
 
 
 def _identity(cid: int, record: Mapping[str, Any]) -> Identity:
@@ -112,6 +115,33 @@ def _stored(
     game: core.GameState | None = None,
 ) -> Mapping[str, Mapping[str, Any]]:
     return cast(Mapping[str, Mapping[str, Any]], working.get(None, KEY, game))
+
+
+def _cached_lookup(
+    cid: int, stored: Mapping[str, Mapping[str, Any]]
+) -> Identity | None:
+    global _table_cache_map
+    if not kernel_state.is_persistent_map(stored):
+        record = stored.get(str(cid))
+        return None if record is None else _identity(cid, record)
+    if _table_cache_map is None or not kernel_state.same_map(
+        stored, _table_cache_map
+    ):
+        _table_cache_map = stored
+        _table_cache_by_cid.clear()
+        _table_cache_missing.clear()
+    hit = _table_cache_by_cid.get(cid)
+    if hit is not None:
+        return hit
+    if cid in _table_cache_missing:
+        return None
+    record = stored.get(str(cid))
+    if record is None:
+        _table_cache_missing.add(cid)
+        return None
+    one = _identity(cid, record)
+    _table_cache_by_cid[cid] = one
+    return one
 
 
 class Table(Mapping[int, Identity]):
@@ -187,10 +217,10 @@ def of(cid: int, game: core.GameState | None = None) -> Identity:
     Return arguments:
     Identity -- 对应角色的身份
     """
-    record = _stored(game).get(str(cid))
-    if record is None:
+    one = _cached_lookup(cid, _stored(game))
+    if one is None:
         raise KeyError(cid)
-    return _identity(cid, record)
+    return one
 
 
 def get(cid: int, game: core.GameState | None = None) -> Identity | None:
@@ -202,8 +232,7 @@ def get(cid: int, game: core.GameState | None = None) -> Identity | None:
     Return arguments:
     Identity | None -- 对应角色的身份，不存在时为 None
     """
-    record = _stored(game).get(str(cid))
-    return None if record is None else _identity(cid, record)
+    return _cached_lookup(cid, _stored(game))
 
 
 def exists(cid: int, game: core.GameState | None = None) -> bool:

@@ -17,7 +17,13 @@ from Script.Modules.gameplay_resolution import hypnosis_service
 from Script.Modules.gameplay_resolution import instruct_plan_service
 from Script.Modules.gameplay_resolution import behavior_effects, settle_hooks
 from Script.Modules.domains import abilities, action_info, activity
-from Script.Modules.domains import chara_profile, flags, h_meters, hypnosis
+from Script.Modules.domains import (
+    chara_profile,
+    flags,
+    h_meters,
+    h_state,
+    hypnosis,
+)
 from Script.Modules.domains import modes, needs, relations, roster, status, work
 from Script.Modules.domains import identity
 
@@ -60,28 +66,22 @@ def handle_settle_behavior(
     """
     from Script.Modules.gameplay_resolution import group_sex_service
 
-    now_character_data: identity.Identity = identity.of(character_id)
-    player_character_data: identity.Identity = identity.of(0)
-    # NPC对玩家交互时，下面会与玩家一侧的记录对象互换，故两种记录类型都可能
     change_data: game_type.CharacterStatusChange | game_type.TargetChange
     target_change: game_type.CharacterStatusChange | game_type.TargetChange
     change_data = target_change = game_type.CharacterStatusChange()
-    start_time = activity.behavior(now_character_data.cid).start_time
+    cur_beh = activity.behavior(character_id)
+    start_time = cur_beh.start_time
     add_time = int((now_time - start_time).seconds / 60)
-    if add_time == 0 and ends_h(activity.behavior(character_id).behavior_id):
-        # 结束H是一次性的结算，与分钟数无关：0 分钟的结束H（例如排在反应之后的结束无意识H）也整套结算一次
+    behavior_id = cur_beh.behavior_id
+    if add_time == 0 and ends_h(behavior_id):
         add_time = 1
 
-    # ——履历记录：H模式初体验中心判定（自己与交互对象各判一次，行为结算必经处，dict去重使重复判定零成本）——
     first_record_handle.check_first_h_mode(character_id)
-    if activity.target(now_character_data.cid) != character_id:
-        first_record_handle.check_first_h_mode(
-            activity.target(now_character_data.cid)
-        )
+    target_id_now = activity.target(character_id)
+    if target_id_now != character_id:
+        first_record_handle.check_first_h_mode(target_id_now)
 
-    behavior_id = activity.behavior(now_character_data.cid).behavior_id
     if event_flag > 0:
-        # 玩家在群P模式的结算
         if (
             character_id == 0
             and handle_premise.handle_group_sex_mode_on(character_id)
@@ -92,14 +92,10 @@ def handle_settle_behavior(
             }
             and behavior_id not in constant.special_end_H_list
         ):
-            # 记录初始的交互对象id
-            first_target_character_id = activity.target(now_character_data.cid)
-            # 统计要执行的指令列表
+            first_target_character_id = activity.target(character_id)
             group_sex_instruct_list, full_list_of_target_id_and_state_id = (
                 group_sex_service.count_group_sex_instruct_list()
             )
-            # 判定是否要进行当前行为的结算
-            # 当前行为不在群P行为列表中，且不是等待行为时结算
             if (
                 behavior_id not in group_sex_instruct_list
                 and behavior_id != constant.Behavior.WAIT
@@ -107,25 +103,19 @@ def handle_settle_behavior(
                 change_data = handle_instruct_data(
                     character_id, behavior_id, now_time, add_time, change_data
                 )
-            # 不满足上述条件且也没有群P行为时也结算
             elif len(group_sex_instruct_list) == 0:
                 change_data = handle_instruct_data(
                     character_id, behavior_id, now_time, add_time, change_data
                 )
-            # 进行群P行为的计算
             if len(group_sex_instruct_list):
                 for now_behavior_list in full_list_of_target_id_and_state_id:
-                    # 获取当前行为的交互目标id和状态id
                     target_chara_id_list = now_behavior_list[0]
                     state_id = now_behavior_list[1]
                     for target_chara_id in target_chara_id_list:
-                        # 将玩家的交互对象设为当前目标
                         activity.set_target(character_id, target_chara_id)
-                        # 更改玩家的当前行为id
                         activity.update_behavior(
                             character_id, behavior_id=state_id
                         )
-                        # 进行指令相关数据的结算
                         change_data = handle_instruct_data(
                             character_id,
                             state_id,
@@ -133,86 +123,73 @@ def handle_settle_behavior(
                             add_time,
                             change_data,
                         )
-            # 回到初始的交互对象id
             activity.set_target(character_id, first_target_character_id)
-            # 监狱长的性爱助手开启中，且当前交互目标不是监狱长
             if handle_premise.handle_sex_assistant_on(
                 character_id
             ) and handle_premise.handle_t_work_is_not_warden(character_id):
                 from Script.Modules.gameplay_resolution import prison_service
 
-                # 进行性爱助手结算
                 state_id = prison_service.get_behavior_id_of_sex_assistant()
                 if state_id != "0":
                     from Script.Modules.domains import npc_constraints
 
-                    # 监狱长接着做助手行为：挂起性爱助手镜像约束并打断她当前的行动
                     npc_constraints.request_warden_assist(
                         work.warden(),
                         state_id,
-                        activity.behavior(now_character_data.cid).duration,
-                        activity.target(now_character_data.cid),
+                        activity.behavior(character_id).duration,
+                        activity.target(character_id),
                     )
-        # 正常情况下则直接执行结算
         else:
-            # 进行指令相关数据的结算
             change_data = handle_instruct_data(
                 character_id, behavior_id, now_time, add_time, change_data
             )
 
-        # 性技实操课：给没占到模板部位的旁观学生结算观摩收益（Plan 22 四期 §3.28.8）
-        # 判的是 sex_class_mode 而不是 group_sex_mode——课堂模式会同时置那个标志，
-        #    若判错，任何一场普通群交都会给全场围观干员发经验与状态
         if character_id == 0 and modes.sex_class():
             from Script.System.Education_System import sex_class_handle
 
             sex_class_handle.settle_watcher(add_time, change_data)
 
     if event_flag != 1:
-        # 主事件
-        event_id = activity.event(now_character_data.cid).event_id
+        cur_ev = activity.event(character_id)
+        event_id = cur_ev.event_id
         change_data = handle_event_data(
             event_id, character_id, add_time, change_data, now_time
         )
 
-        # 子事件
-        son_event_id = activity.event(now_character_data.cid).son_event_id
-        # 如果触发了子事件的话
+        son_event_id = (
+            activity.event(character_id).son_event_id
+            if event_id != ""
+            else cur_ev.son_event_id
+        )
         if son_event_id != "":
-            # 将子事件id归零
-            activity.update_event(now_character_data.cid, son_event_id="")
-            # 绘制子事件文本
+            activity.update_event(character_id, son_event_id="")
             event_config = game_config.config_event[son_event_id]
             event.show_event_text(
                 event.build_event_text(
                     son_event_id, character_id, event_config.type
                 )
             )
-            # 进行子事件结算
             change_data = handle_event_data(
                 son_event_id, character_id, add_time, change_data, now_time
             )
 
     now_judge = False
-    exchange_flag = False  # 玩家和NPC输出互换的flag
-    PC_information_flag = 0  # 0初始，1PC输出，2不输出
-    # NPC触发且不和玩家在同一地图时则跳过
-    if character_id != 0 and activity.position(
-        now_character_data.cid
-    ) != activity.position(0):
+    exchange_flag = False
+    PC_information_flag = 0
+    if character_id != 0 and activity.position_tuple(
+        character_id
+    ) != activity.position_tuple(0):
         return None
-    # 交互对象一方的角色数据：互换输出时是发起交互的NPC，不互换时在下面逐个交互对象取
+    now_character_data: identity.Identity = identity.of(character_id)
     target_data = now_character_data
-    # 当NPC对玩家交互时，互相替换双方的输出内容
-    if character_id != 0 and activity.target(now_character_data.cid) == 0:
+    if character_id != 0 and activity.target(character_id) == 0:
         exchange_flag = True
         change_data.target_change.setdefault(0, game_type.TargetChange())
         target_change = change_data.target_change[0]
         change_data.target_change[0].target_change[character_id] = change_data
 
-        # 开始互换
         change_data, target_change = target_change, change_data
-        now_character_data = player_character_data
+        now_character_data = identity.of(0)
         character_id = 0
     if change_data.mana_point:
         now_judge = True
@@ -890,52 +867,46 @@ def extra_exp_settle(
     character_id -- 角色id
     change_data -- 状态变更信息记录对象
     """
-    # 导入常用结算函数，避免循环导入
     from Script.Settle.common_default import base_chara_experience_common_settle
 
-    # 自己在H中且群交已开启，则群交经验+1
-    if handle_premise.handle_self_is_h(
+    ch_flags = flags.of(character_id)
+    if ch_flags.get("is_h") and handle_premise.handle_group_sex_mode_on(
         character_id
-    ) and handle_premise.handle_group_sex_mode_on(character_id):
+    ):
         base_chara_experience_common_settle(
             character_id, 56, change_data=change_data
         )
 
-    # 自己正在露出中，则露出经验+1
-    if handle_premise.handle_exhibitionism_sex_mode_ge_1(character_id):
+    if ch_flags.get("exhibitionism_sex_mode", 0) >= 1:
         base_chara_experience_common_settle(
             character_id, 34, change_data=change_data
         )
 
-    # 自己正在逆推中，则逆推经验+1
-    if handle_premise.handle_npc_active_h(character_id):
+    if h_state.has_any_active(character_id) and h_state.get(
+        character_id, "npc_active_h"
+    ):
         base_chara_experience_common_settle(
             character_id, 36, change_data=change_data
         )
 
-    # 交互对象正在逆推自己，则自己的被逆推经验+1
-    if handle_premise.handle_t_npc_active_h(character_id):
+    target_id = activity.target(character_id)
+    if h_state.has_any_active(target_id) and h_state.get(
+        target_id, "npc_active_h"
+    ):
         base_chara_experience_common_settle(
             character_id, 37, change_data=change_data
         )
 
-    # 玩家隐奸中，猥亵或性爱指令，且非等待，则隐奸经验+1
-    if character_id == 0 and handle_premise.handle_hidden_sex_mode_ge_1(
-        character_id
-    ):
-        # 获取当前行为
+    if character_id == 0 and ch_flags.get("hidden_sex_mode", 0) >= 1:
         now_behavior_id = activity.behavior(character_id).behavior_id
         behavior_data = game_config.config_behavior[now_behavior_id]
-        # 猥亵或性爱指令
         add_flag = False
         for tag in {"猥亵", "性爱"}:
             if tag in behavior_data.tag:
                 add_flag = True
                 break
-        # 非等待
         if now_behavior_id == constant.Behavior.WAIT:
             add_flag = False
-        # 增加隐奸经验
         if add_flag:
             base_chara_experience_common_settle(
                 character_id, 35, change_data=change_data

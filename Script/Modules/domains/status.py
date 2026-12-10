@@ -30,7 +30,9 @@ def _pred_nonzero_status(
     _who: str, ch: core.Character, _game: core.GameState
 ) -> bool:
     st_raw = ch.data.get(KEY)
-    return isinstance(st_raw, Mapping) and any(bool(v) for v in st_raw.values())
+    return kernel_state.is_mapping(st_raw) and any(
+        bool(v) for v in st_raw.values()
+    )
 
 
 character_predicate_index.register(
@@ -40,6 +42,12 @@ character_predicate_index.register(
     exclude_ids=("0",),
     order_key=int,
 )
+
+
+def raw_map(cid: int, game: core.GameState | None = None) -> Mapping[str, Num]:
+    """零拷贝返回角色底层 body.status 只读映射（字符串键到数值），供热路径直接查值。"""
+    raw = working.get(str(cid), KEY, game)
+    return cast(Mapping[str, Num], raw) if kernel_state.is_mapping(raw) else {}
 
 
 def has_any_nonzero(cid: int, game: core.GameState | None = None) -> bool:
@@ -59,7 +67,7 @@ def has_any_nonzero(cid: int, game: core.GameState | None = None) -> bool:
             if active is not None:
                 return bool(active) and who in active
     raw = working.get(who, KEY, game)
-    return isinstance(raw, Mapping) and any(bool(v) for v in raw.values())
+    return kernel_state.is_mapping(raw) and any(bool(v) for v in raw.values())
 
 
 @core.rule(KEY)
