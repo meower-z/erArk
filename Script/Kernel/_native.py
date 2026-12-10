@@ -16,7 +16,7 @@ REQUIRE_RUST_ENV = "ERARK_REQUIRE_RUST"
 """ 强制要求加载 Rust 原生扩展的环境变量名 """
 DISABLE_RUST_ENV = "ERARK_DISABLE_RUST"
 """ 显式禁用 Rust 原生扩展、强制走纯 Python 内核路径的环境变量名 """
-EXPECTED_ABI_VERSION: tuple[int, int, int] = (0, 24, 0)
+EXPECTED_ABI_VERSION: tuple[int, int, int] = (0, 25, 0)
 """ 当前 Python 内核期望的 Rust 原生扩展 ABI 版本号 """
 _EXTENSION_MODULE = "Script.Kernel._erark_rust"
 """ 原生扩展模块的完整导入路径 """
@@ -126,10 +126,16 @@ def build_rust_engine(
     event_still_true_cls: Any,
     hook_sealed_cls: Any,
     pick_aborted_cls: Any,
+    world_rt: Any = None,
 ) -> Any:
     """构造 Rust KernelEngine 实例并注入内核运行时绑定表"""
     if rust_mod is None:
         return None
+    resolved_world_rt = (
+        world_rt
+        if world_rt is not None
+        else getattr(core_module, "_world_rt", None)
+    )
     from Script.Kernel.commit_hooks import (
         CommitDelta,
         transition_snapshot,
@@ -213,5 +219,6 @@ def build_rust_engine(
             "_send": send_fn,
             "idle_name": idle_name,
             "cycle_limit": cycle_limit,
+            "world_rt": resolved_world_rt,
         }
     )
