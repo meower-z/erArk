@@ -40,6 +40,7 @@ _DEPS_ROOM_WARDROBE = (*_ROOM_BASE, wardrobe.KEY)
 _DEPS_ROOM_SEX_TOY = (*_ROOM_BASE, h_state.KEY, flags.KEY)
 _DEPS_ROOM_ENTERTAIN = (*_ROOM_BASE, chara_life.entertainment_type.key)
 _DEPS_GLOBAL_FALL = (working.ROSTER_REVISION, abilities.TALENT)
+_DEPS_GLOBAL_WORK_TODAY = (activity.BEHAVIOR,)
 _BATHHOUSE_ENTERTAIN_IDS = frozenset((171, 172, 173, 174))
 
 
@@ -61,30 +62,8 @@ def _collect_witnesses(
     return tuple(found)
 
 
-def has_any_h_npc() -> bool:
-    """以 O(1) 判断全局是否存在任意处于 H 状态的非玩家干员。"""
-    return flags.has_any_h_npc()
-
-
-def has_any_sleep_pills() -> bool:
-    """以 O(1) 判断全局是否存在任意处于安眠药生效状态的非玩家干员。"""
-    return h_state.has_any_sleep_pills()
-
-
 def room_h_npcs(room: str) -> tuple[int, ...]:
     """返回房间内处于 H 状态的非玩家干员见证者（最多 2 人）。"""
-    active = flags.is_h_npcs()
-    if active is not None:
-        if not active:
-            return ()
-        found: list[int] = []
-        for who in active:
-            cid = int(who)
-            if scene_state.room_of(cid) == room:
-                found.append(cid)
-                if len(found) == 2:
-                    break
-        return tuple(found)
     return _cached_query(
         _DEPS_ROOM_FLAGS,
         ("room_h", room),
@@ -96,21 +75,6 @@ def room_h_npcs(room: str) -> tuple[int, ...]:
 
 def room_non_hidden_h_npcs(room: str) -> tuple[int, ...]:
     """返回房间内处于非隐奸 H 状态的非玩家干员见证者（最多 2 人）。"""
-    active = flags.is_h_npcs()
-    if active is not None:
-        if not active:
-            return ()
-        found: list[int] = []
-        for who in active:
-            cid = int(who)
-            if (
-                scene_state.room_of(cid) == room
-                and flags.get(cid, "hidden_sex_mode") == 0
-            ):
-                found.append(cid)
-                if len(found) == 2:
-                    break
-        return tuple(found)
     return _cached_query(
         _DEPS_ROOM_FLAGS,
         ("room_non_hidden_h", room),
@@ -126,38 +90,17 @@ def room_non_hidden_h_npcs(room: str) -> tuple[int, ...]:
 
 def room_conscious_awake_npcs(room: str) -> tuple[int, ...]:
     """返回房间内有意识且未睡眠的非玩家干员见证者（最多 3 人）。"""
-
-    def compute() -> tuple[int, ...]:
-        unc = flags.unconscious_npcs()
-        slp = activity.sleeping_npcs()
-        if unc is not None and slp is not None:
-            if not unc and not slp:
-                found: list[int] = []
-                for cid in scene_state.occupants_view(room):
-                    if cid != 0:
-                        found.append(cid)
-                        if len(found) == 3:
-                            break
-                return tuple(found)
-            excluded = {int(k) for k in unc} | {int(k) for k in slp}
-            picked: list[int] = []
-            for cid in scene_state.occupants_view(room):
-                if cid != 0 and cid not in excluded:
-                    picked.append(cid)
-                    if len(picked) == 3:
-                        break
-            return tuple(picked)
-        sleep_id = constant.Behavior.SLEEP
-        return _collect_witnesses(
+    sleep_id = constant.Behavior.SLEEP
+    return _cached_query(
+        _DEPS_ROOM_CONSCIOUS,
+        ("room_conscious_awake", room),
+        lambda: _collect_witnesses(
             room,
             3,
             lambda cid: cid != 0
             and not flags.get(cid, "unconscious_h")
             and activity.behavior(cid).behavior_id != sleep_id,
-        )
-
-    return _cached_query(
-        _DEPS_ROOM_CONSCIOUS, ("room_conscious_awake", room), compute
+        ),
     )
 
 
@@ -165,17 +108,6 @@ def room_unconscious_flags(room: str) -> tuple[bool, bool, bool]:
     """汇总房间内非玩家干员状态：(有人无意识, 有人清醒, 有人非隐奸且清醒)。"""
 
     def compute() -> tuple[bool, bool, bool]:
-        unc = flags.unconscious_npcs()
-        if unc is not None and not unc:
-            has_conscious = has_visible = False
-            for cid in scene_state.occupants_view(room):
-                if cid == 0:
-                    continue
-                has_conscious = True
-                if flags.get(cid, "hidden_sex_mode") == 0:
-                    has_visible = True
-                    break
-            return (False, has_conscious, has_visible)
         has_unconscious = has_conscious = has_visible = False
         for cid in scene_state.occupants_view(room):
             if cid == 0:
@@ -197,14 +129,6 @@ def room_unconscious_flags(room: str) -> tuple[bool, bool, bool]:
 
 def room_has_sleeping_npc(room: str) -> bool:
     """判断房间内是否存在正在睡眠的非玩家干员。"""
-    slp = activity.sleeping_npcs()
-    if slp is not None:
-        if not slp:
-            return False
-        if len(slp) <= 8:
-            return any(scene_state.room_of(int(who)) == room for who in slp)
-        slp_ids = {int(who) for who in slp}
-        return any(cid in slp_ids for cid in scene_state.occupants_view(room))
     sleep_id = constant.Behavior.SLEEP
     return _cached_query(
         _DEPS_ROOM_BEHAVIOR,
@@ -218,18 +142,6 @@ def room_has_sleeping_npc(room: str) -> bool:
 
 def room_masturbating_npcs(room: str) -> tuple[int, ...]:
     """返回房间内正在自慰的非玩家干员见证者（最多 2 人）。"""
-    mast = activity.masturbating_npcs()
-    if mast is not None:
-        if not mast:
-            return ()
-        found: list[int] = []
-        for who in mast:
-            cid = int(who)
-            if scene_state.room_of(cid) == room:
-                found.append(cid)
-                if len(found) == 2:
-                    break
-        return tuple(found)
     mast_id = constant.Behavior.MASTUREBATE
     return _cached_query(
         _DEPS_ROOM_BEHAVIOR,
@@ -444,5 +356,9 @@ def global_lover_and_pet_witnesses() -> tuple[tuple[int, ...], tuple[int, ...]]:
 
 
 def global_work_today_0() -> bool:
-    """返回玩家（角色 0）今日是否为工作日。"""
-    return bool(game_time.judge_work_today(0))
+    """缓存玩家（角色 0）今日是否为工作日的全局查询结果。"""
+    return view_cache.cached_query(
+        _DEPS_GLOBAL_WORK_TODAY,
+        ("global_work_today_0",),
+        lambda: bool(game_time.judge_work_today(0)),
+    )

@@ -1,8 +1,7 @@
 """前提系统入口：汇总各前提模块，按前提id调用处理函数、计算前提权重，并含综合数值前提等前提处理函数"""
 
 from types import FunctionType
-from collections.abc import Callable, Collection, Iterable, Mapping
-from typing import Any
+from collections.abc import Callable, Collection, Iterable
 from Script.Core import constant, get_text, num
 from Script.Core import constant_promise
 from Script.Design import attr_calculation, character, instuct_judege
@@ -36,7 +35,6 @@ from Script.Modules.domains import (
     dirty,
     flags,
     growth,
-    modes,
 )
 from Script.Modules.domains import h_state, history, hypnosis, needs
 from Script.Modules.domains import physical_exam, roster, status, chara_profile
@@ -70,102 +68,6 @@ def _get_normal_handlers() -> dict[int, Callable[[int], int]]:
     return _NORMAL_HANDLERS
 
 
-def _normal_1_fast(ch_flags: Mapping[str, Any]) -> int:
-    if (
-        ch_flags.get("rest") == 1
-        or ch_flags.get("sleep") == 1
-        or ch_flags.get("pee") == 1
-        or ch_flags.get("eat_food", 0) >= 1
-        or ch_flags.get("help_buy_food", 0) >= 1
-        or ch_flags.get("help_make_food", 0) >= 1
-        or ch_flags.get("shower") in (1, 2, 3)
-        or ch_flags.get("milk") == 1
-        or ch_flags.get("masturebate", 0) > 0
-        or bool(ch_flags.get("npc_masturebate_for_player"))
-    ):
-        return 0
-    return 1
-
-
-def _normal_2_fast(
-    ch_flags: Mapping[str, Any], talent_snap: Mapping[str, Any]
-) -> int:
-    if (
-        ch_flags.get("imprisonment") == 1
-        or talent_snap.get("22") == 1
-        or talent_snap.get("23") == 1
-    ):
-        return 0
-    return 1
-
-
-def _sleep_counts_fast(character_id: int, uh: Any) -> bool:
-    if uh == 1:
-        return True
-    slp = activity.sleeping_npcs()
-    if slp is not None:
-        return bool(slp) and str(character_id) in slp
-    return (
-        activity.behavior(character_id).behavior_id == constant.Behavior.SLEEP
-    )
-
-
-def _normal_5_fast(
-    character_id: int,
-    ch_flags: Mapping[str, Any],
-    drunk_val: Any = None,
-) -> int:
-    uh = ch_flags.get("unconscious_h", 0)
-    if uh == 4:
-        return 0
-    if _sleep_counts_fast(character_id, uh) and handle_sleep_level_0(
-        character_id
-    ):
-        return 0
-    drunk = needs.of(character_id)["drunk"] if drunk_val is None else drunk_val
-    if drunk > 0 and handle_drunk_level_2(character_id):
-        return 0
-    return 1
-
-
-def _normal_6_fast(
-    character_id: int,
-    ch_flags: Mapping[str, Any],
-    drunk_val: Any = None,
-) -> int:
-    uh = ch_flags.get("unconscious_h", 0)
-    if uh == 3 or uh == 5 or modes.time_stop():
-        return 0
-    if _sleep_counts_fast(character_id, uh) and handle_sleep_level_ge_1(
-        character_id
-    ):
-        return 0
-    drunk = needs.of(character_id)["drunk"] if drunk_val is None else drunk_val
-    if drunk > 0 and handle_drunk_level_3(character_id):
-        return 0
-    return 1
-
-
-def _normal_7_fast(
-    character_id: int,
-    ch_flags: Mapping[str, Any],
-    talent_snap: Mapping[str, Any],
-) -> int:
-    if (
-        ch_flags.get("be_bagged") == 1
-        or ch_flags.get("field_commission", 0) != 0
-        or talent_snap.get("101") == 1
-        or talent_snap.get("102") == 1
-        or ch_flags.get("escaping")
-    ):
-        return 0
-    if ch_flags.get("in_diplomatic_visit", 0) != 0 and (
-        handle_in_diplomatic_visit_1_and_other_country(character_id)
-    ):
-        return 0
-    return 1
-
-
 def _check_normal_combo(character_id: int, indexes: Iterable[int]) -> int:
     """
     判定指定多异常组合是否均为正常状态，按顺序现算，遇到第一个异常即停
@@ -175,55 +77,13 @@ def _check_normal_combo(character_id: int, indexes: Iterable[int]) -> int:
     Return arguments:
     int -- 均正常为1，否则为0
     """
+    # 玩家直接反馈正常
     if character_id == 0:
         return 1
-    ch_flags: Mapping[str, Any] | None = None
-    talent_snap: Mapping[str, Any] | None = None
-    drunk_val: Any = None
+    handlers = _get_normal_handlers()
     for index in indexes:
-        if index == 1:
-            if ch_flags is None:
-                ch_flags = flags.of(character_id)
-            if not _normal_1_fast(ch_flags):
-                return 0
-        elif index == 2:
-            if ch_flags is None:
-                ch_flags = flags.of(character_id)
-            if talent_snap is None:
-                talent_snap = abilities.talent_snapshot(character_id)
-            if not _normal_2_fast(ch_flags, talent_snap):
-                return 0
-        elif index == 3:
-            if not handle_normal_3(character_id):
-                return 0
-        elif index == 4:
-            if not handle_normal_4(character_id):
-                return 0
-        elif index == 5:
-            if ch_flags is None:
-                ch_flags = flags.of(character_id)
-            if drunk_val is None:
-                drunk_val = needs.of(character_id)["drunk"]
-            if not _normal_5_fast(character_id, ch_flags, drunk_val):
-                return 0
-        elif index == 6:
-            if ch_flags is None:
-                ch_flags = flags.of(character_id)
-            if drunk_val is None:
-                drunk_val = needs.of(character_id)["drunk"]
-            if not _normal_6_fast(character_id, ch_flags, drunk_val):
-                return 0
-        elif index == 7:
-            if ch_flags is None:
-                ch_flags = flags.of(character_id)
-            if talent_snap is None:
-                talent_snap = abilities.talent_snapshot(character_id)
-            if not _normal_7_fast(character_id, ch_flags, talent_snap):
-                return 0
-        else:
-            handlers = _get_normal_handlers()
-            if not handlers[index](character_id):
-                return 0
+        if not handlers[index](character_id):
+            return 0
     return 1
 
 
@@ -1283,9 +1143,20 @@ def handle_normal_1(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
+    # 玩家直接反馈正常
     if character_id == 0:
         return 1
-    return _normal_1_fast(flags.of(character_id))
+    if (
+        handle_rest_flag_1(character_id)
+        or handle_sleep_flag_1(character_id)
+        or handle_pee_flag_1(character_id)
+        or handle_eat_food_flag_ge_1(character_id)
+        or handle_shower_flag_123(character_id)
+        or handle_milk_flag_1(character_id)
+        or handle_masturebate_flag_g_0(character_id)
+    ):
+        return 0
+    return 1
 
 
 @add_premise(constant_promise.Premise.NORMAL_2)
@@ -1298,11 +1169,16 @@ def handle_normal_2(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
+    # 玩家直接反馈正常
     if character_id == 0:
         return 1
-    return _normal_2_fast(
-        flags.of(character_id), abilities.talent_snapshot(character_id)
-    )
+    if (
+        handle_parturient_1(character_id)
+        or handle_postpartum_1(character_id)
+        or handle_imprisonment_1(character_id)
+    ):
+        return 0
+    return 1
 
 
 @add_premise(constant_promise.Premise.NORMAL_3)
@@ -1371,9 +1247,21 @@ def handle_normal_5(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
+    # 玩家直接反馈正常
     if character_id == 0:
         return 1
-    return _normal_5_fast(character_id, flags.of(character_id))
+    # 平然
+    if handle_unconscious_flag_4(character_id):
+        return 0
+    # 睡眠（半梦半醒），只在睡觉或睡眠无意识时才算睡眠等级
+    if _sleep_counts(character_id) and handle_sleep_level_0(character_id):
+        return 0
+    # 醉酒，醉酒值为0时必为清醒
+    if needs.of(character_id)["drunk"] > 0 and handle_drunk_level_2(
+        character_id
+    ):
+        return 0
+    return 1
 
 
 @add_premise(constant_promise.Premise.NORMAL_6)
@@ -1386,9 +1274,25 @@ def handle_normal_6(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
+    # 玩家直接反馈正常
     if character_id == 0:
         return 1
-    return _normal_6_fast(character_id, flags.of(character_id))
+    # 时停、空气
+    if (
+        handle_time_stop_on(character_id)
+        or handle_unconscious_flag_3(character_id)
+        or handle_unconscious_flag_5(character_id)
+    ):
+        return 0
+    # 睡眠（浅睡或熟睡或完全深眠），只在睡觉或睡眠无意识时才算睡眠等级
+    if _sleep_counts(character_id) and handle_sleep_level_ge_1(character_id):
+        return 0
+    # 烂醉，醉酒值为0时必为清醒
+    if needs.of(character_id)["drunk"] > 0 and handle_drunk_level_3(
+        character_id
+    ):
+        return 0
+    return 1
 
 
 @add_premise(constant_promise.Premise.NORMAL_7)
@@ -1401,13 +1305,19 @@ def handle_normal_7(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
+    # 玩家直接反馈正常
     if character_id == 0:
         return 1
-    return _normal_7_fast(
-        character_id,
-        flags.of(character_id),
-        abilities.talent_snapshot(character_id),
-    )
+    if (
+        handle_be_bagged_1(character_id)
+        or handle_field_commission_1(character_id)
+        or handle_self_is_baby(character_id)
+        or handle_self_is_child(character_id)
+        or handle_in_diplomatic_visit_1_and_other_country(character_id)
+        or handle_escaping_1(character_id)
+    ):
+        return 0
+    return 1
 
 
 @add_premise(constant_promise.Premise.T_NORMAL_7)

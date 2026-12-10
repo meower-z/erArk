@@ -73,8 +73,7 @@ def may_need_early_end(
     return (
         beh_id in _get_work_or_ent_behaviors()
         and not (ch_flags and ch_flags.get("shower"))
-        and beh_start is not None
-        and ((beh_start // 60) % 24) in _SHOWER_HOURS
+        and ((clock // 60) % 24) in _SHOWER_HOURS
     )
 
 

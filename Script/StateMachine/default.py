@@ -105,12 +105,11 @@ def _draw_move_intent(character_id: int, target_scene_str: str) -> None:
     Return arguments:
     None -- 无返回值
     """
-    if normal_config.system_setting.draw_setting[
-        8
-    ] == 1 and activity.position_tuple(character_id) == activity.position_tuple(
-        0
+    character_data: identity.Identity = identity.of(character_id)
+    if (
+        activity.position(character_id) == activity.position(0)
+        and normal_config.system_setting.draw_setting[8] == 1
     ):
-        character_data: identity.Identity = identity.of(character_id)
         now_scene_data = constant.scene_data[target_scene_str]
         narrative_hooks.emit_notice_text(
             _("{0}打算前往{1}\n").format(

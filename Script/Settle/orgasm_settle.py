@@ -1,10 +1,9 @@
 """二段结算中的高潮结算：判断高潮次数与高潮程度，处理寸止判定与寸止解放"""
 
-from collections.abc import Mapping
 from contextlib import nullcontext
 import random
 from types import FunctionType
-from Script.Core import game_type, get_text, num
+from Script.Core import game_type, get_text
 from Script.Design import attr_calculation, handle_premise, second_behavior
 from Script.Config import game_config
 from Script.Modules.gameplay_resolution import achievement_service
@@ -18,36 +17,11 @@ from Script.Protocol.narrative_payloads import Piece
 _: FunctionType = get_text._
 """ 翻译api """
 
-_orgasm_state_ids_cache: (
-    tuple[object, int, tuple[tuple[int, str], ...]] | None
-) = None
-
-
-def _orgasm_state_pairs() -> tuple[tuple[int, str], ...]:
-    """惰性缓存 CharacterState.csv 中 type==0 且非 3 号的高潮部位 (int, str) 编号对元组。"""
-    global _orgasm_state_ids_cache
-    states = game_config.config_character_state
-    size = len(states)
-    cached = _orgasm_state_ids_cache
-    if cached is None or cached[0] is not states or cached[1] != size:
-        ids = tuple(
-            (sid, str(sid))
-            for sid, cfg in states.items()
-            if cfg.type == 0 and sid != 3
-        )
-        cached = (states, size, ids)
-        _orgasm_state_ids_cache = cached
-    return cached[2]
-
 
 def orgasm_judge(
     character_id: int,
     change_data: game_type.CharacterStatusChange,
     skip_undure: bool = False,
-    *,
-    h_active: bool | None = None,
-    has_nonzero_status: bool | None = None,
-    raw_status: Mapping[str, num.Num] | None = None,
 ) -> dict[str, tuple[Piece, ...]]:
     """
     判断第二结算中的高潮，都发生哪些高潮，各多少次
@@ -83,31 +57,12 @@ def orgasm_judge(
             behavior_id: ejaculation_service.resolve_ejaculation(emit=False)
         }
     else:
-        has_h = (
-            h_state.has_any_active(character_id)
-            if h_active is None
-            else h_active
+        char_status = status.of(character_id)
+        pre_levels = h_state.orgasm_level_map(character_id)
+        shoot_pos = h_state.get(character_id, "shoot_position_body")
+        can_drink_semen = shoot_pos in (2, 15) and bool(
+            abilities.talent(character_id)[31]
         )
-        nonzero_st = (
-            status.has_any_nonzero(character_id)
-            if has_nonzero_status is None
-            else has_nonzero_status
-        )
-        if not has_h and not nonzero_st:
-            return {}
-        st_map = (
-            status.raw_map(character_id) if raw_status is None else raw_status
-        )
-        if has_h:
-            pre_levels = h_state.orgasm_level_map(character_id)
-            shoot_pos = h_state.get(character_id, "shoot_position_body")
-            can_drink_semen = shoot_pos in (2, 15) and bool(
-                abilities.talent(character_id)[31]
-            )
-        else:
-            pre_levels = {}
-            can_drink_semen = False
-        orgasm_pairs = _orgasm_state_pairs()
         states = game_config.config_character_state
         need_extra = bool(pre_levels) and any(
             lv >= 10
@@ -124,8 +79,10 @@ def orgasm_judge(
         with (
             h_state.editing(character_id) if need_extra else nullcontext()
         ) as hs:
-            for orgasm, orgasm_key in orgasm_pairs:
-                val = st_map.get(orgasm_key, 0)
+            for orgasm, state_cfg in states.items():
+                if state_cfg.type != 0 or orgasm == 3:
+                    continue
+                val = char_status[orgasm]
                 now_data = (
                     attr_calculation.get_status_level(val) if val > 0 else 0
                 )

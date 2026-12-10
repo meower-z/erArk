@@ -957,18 +957,19 @@ def handle_move_to_target_scene(
     """
     if not add_time:
         return
+    character_data: identity.Identity = identity.of(character_id)
     if activity.dead(character_id):
         return
-    move_target = activity.behavior(character_id).move_target
-    if move_target:
-        cur_pos_tuple = activity.position_tuple(character_id)
+    if len(activity.behavior(character_id).move_target):
+        # 如果NPC移动提示未屏蔽，且该NPC和玩家位于同一地点，则输出提示信息
         if (
-            character_id > 0
-            and normal_config.system_setting.draw_setting[8] == 1
-            and cur_pos_tuple == activity.position_tuple(0)
+            normal_config.system_setting.draw_setting[8] == 1
+            and character_id > 0
+            and activity.position(character_id) == activity.position(0)
         ):
-            character_data: identity.Identity = identity.of(character_id)
-            target_position_name = move_target[-1]
+            target_position_name = activity.behavior(character_id).move_target[
+                -1
+            ]
             if target_position_name == "0":
                 target_position_name = _("入口")
             draw_text = _("{0}向{1}移动了\n").format(
@@ -976,8 +977,8 @@ def handle_move_to_target_scene(
             )
             narrative_hooks.emit_notice_text(draw_text, use_text_width=True)
         map_handle.character_move_scene(
-            list(cur_pos_tuple),
-            move_target,
+            activity.position(character_id),
+            activity.behavior(character_id).move_target,
             character_id,
         )
 

@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal, cast, overload
 
 from Script.Design import game_time
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core
 from plugins import working_buffer as working
 
 KEY = "chara.action_info"
@@ -115,18 +115,6 @@ _DEFAULTS: Mapping[str, core.JSON] = {
 
 FIELDS: frozenset[str] = frozenset(_DEFAULTS)
 working.register(KEY, {})
-
-
-def wake_time_minutes(
-    cid: int, game: core.GameState | None = None
-) -> int | None:
-    """零拷贝读取角色最近起床时刻的整型分钟戳，未设置时返回 None。"""
-    raw = working.get(str(cid), KEY, game)
-    if kernel_state.is_mapping(raw):
-        wake_raw = raw.get("wake_time")
-        if type(wake_raw) is int:
-            return wake_raw
-    return None
 
 
 def _encode_dt(value: Any) -> int | None:
@@ -272,13 +260,11 @@ def get(cid: int, name: str, game: core.GameState | None = None) -> Any:
 
 
 def _same(a: core.JSON, b: core.JSON) -> bool:
-    if a is b or kernel_state.same_map(a, b):
-        return True
-    if kernel_state.is_mapping(a) and kernel_state.is_mapping(b):
+    if isinstance(a, Mapping) and isinstance(b, Mapping):
         return len(a) == len(b) and all(
             k in b and _same(v, b[k]) for k, v in a.items()
         )
-    if type(a) is tuple and type(b) is tuple:
+    if isinstance(a, tuple) and isinstance(b, tuple):
         return len(a) == len(b) and all(
             _same(x, y) for x, y in zip(a, b, strict=True)
         )
@@ -290,35 +276,21 @@ def update(cid: int, **values: Any) -> None:
     if not values:
         return
     old = _raw(cid)
-    if len(values) == 1:
-        ((name, val),) = values.items()
-        encoded = _encode_field(name, val)
-        default = _DEFAULTS[name]
-        cur = old.get(name, default)
-        if _same(cur, encoded):
-            return
-        updated = (
-            kernel_state.map_delete(old, name)
-            if _same(encoded, default)
-            else kernel_state.map_set(old, name, encoded)
-        )
-        working.put(str(cid), KEY, updated)
-        return
-    batch: kernel_state.MapBatch | None = None
+    new = dict(old)
+    changed = False
     for name, val in values.items():
         encoded = _encode_field(name, val)
         default = _DEFAULTS[name]
         cur = old.get(name, default)
         if _same(cur, encoded):
             continue
-        if batch is None:
-            batch = kernel_state.MapBatch(old)
+        changed = True
         if _same(encoded, default):
-            batch.pop(name, None)
+            new.pop(name, None)
         else:
-            batch[name] = encoded
-    if batch is not None:
-        working.put(str(cid), KEY, batch.finish())
+            new[name] = encoded
+    if changed:
+        working.put(str(cid), KEY, cast(core.JSON, new))
 
 
 def set(cid: int, name: str, value: Any) -> None:
@@ -340,25 +312,14 @@ def set_plan_time(cid: int, name: str, index: int, value: int) -> None:
 
 def record_move(cid: int, scene: Sequence[str], limit: int = 10) -> None:
     """把离开的场景记到移动历史末尾；与末条相同时不记，超过 limit 条时删去最早一条"""
-    old = _raw(cid)
-    raw_hist = cast(
-        tuple[tuple[str, ...], ...], old.get("past_move_position_list", ())
-    )
-    entry = tuple(str(x) for x in scene)
-    if raw_hist and raw_hist[-1] == entry:
+    history = get(cid, "past_move_position_list")
+    entry = list(scene)
+    if history and history[-1] == entry:
         return
-    if limit <= 0:
-        new_hist: tuple[tuple[str, ...], ...] = ()
-    elif len(raw_hist) >= limit:
-        new_hist = (*raw_hist[-(limit - 1) :], entry) if limit > 1 else (entry,)
-    else:
-        new_hist = (*raw_hist, entry)
-    updated = (
-        kernel_state.map_delete(old, "past_move_position_list")
-        if not new_hist
-        else kernel_state.map_set(old, "past_move_position_list", new_hist)
-    )
-    working.put(str(cid), KEY, updated)
+    history.append(entry)
+    if len(history) > limit:
+        history.pop(0)
+    set(cid, "past_move_position_list", history)
 
 
 def pop_past_move(cid: int, index: int = -1) -> list[str]:

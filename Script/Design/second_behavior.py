@@ -7,7 +7,6 @@ from types import FunctionType
 from Script.Core import constant, game_type, get_text, num
 from Script.Design import game_time, handle_premise, settle_behavior, talk
 from Script.System.First_Record_System import first_record_handle
-from Script.System.Pregnancy_System import pregnancy_constant
 from Script.Config import game_config
 from typing import Any, TYPE_CHECKING
 from Script.Modules.domains import abilities, activity, identity
@@ -15,7 +14,6 @@ from Script.Modules.domains import first_record as first_record_domain, flags
 from Script.Modules.domains import growth, h_state, status
 from Script.Modules.gameplay_resolution import narrative_hooks, orgasm_ids
 from Script.Protocol.narrative_payloads import Piece, StoryPayload, Text
-from plugins import working_buffer as working
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -160,19 +158,6 @@ def settle_player_ejaculation(
         _emit_remaining_notices(orgasm_notices)
 
 
-def _collect_orgasm_mark_lists(
-    character_id: int,
-) -> tuple[list[str], list[str]]:
-    orgasm_list: list[str] = []
-    mark_list: list[str] = []
-    for second_behavior_id in activity.second_ids(character_id):
-        if "orgasm" in second_behavior_id:
-            orgasm_list.append(second_behavior_id)
-        if "mark" in second_behavior_id:
-            mark_list.append(second_behavior_id)
-    return orgasm_list, mark_list
-
-
 def check_second_effect(
     character_id: int,
     change_data: game_type.CharacterStatusChange | game_type.TargetChange,
@@ -186,13 +171,15 @@ def check_second_effect(
     pl_to_npc -- 玩家对NPC的行为结算
     """
     orgasm_settle = _get_orgasm_settle()
-    orgasm_list: list[str]
-    mark_list: list[str]
-    if activity.has_second_behaviors(character_id):
-        orgasm_list, mark_list = _collect_orgasm_mark_lists(character_id)
-    else:
-        orgasm_list = []
-        mark_list = []
+
+    orgasm_list = []
+    mark_list = []
+    if activity.second_behaviors(character_id):
+        for second_behavior_id in activity.second_ids(character_id):
+            if "orgasm" in second_behavior_id:
+                orgasm_list.append(second_behavior_id)
+            if "mark" in second_behavior_id:
+                mark_list.append(second_behavior_id)
 
     if character_id == 0:
         character_data = identity.of(0)
@@ -210,69 +197,42 @@ def check_second_effect(
         )
         _emit_remaining_notices(mark_notices)
 
+    # NPC自己检测自己
     if character_id != 0:
-        same_room = activity.position_tuple(
-            character_id
-        ) == activity.position_tuple(0)
-        if same_room:
-            _judge_character_first_meet_in_room(character_id)
-            _judge_child_growth_in_room(character_id)
-        h_active = h_state.has_any_active(character_id)
-        if h_active:
-            _insert_position_effect_active(character_id, change_data)
-            _item_effect_active(character_id)
-        if activity.has_second_behaviors(character_id):
-            second_behavior_effect(character_id, change_data)
-            h_active = h_state.has_any_active(character_id)
-        nonzero_status = status.has_any_nonzero(character_id)
-        raw_status = (
-            status.raw_map(character_id)
-            if (h_active or nonzero_status)
-            else None
+        # 初见和每日招呼结算
+        judge_character_first_meet(character_id)
+        # 孩子见到玩家时的养成二段行为（Plan 22）
+        judge_child_growth_second_behavior(character_id)
+        # 阴茎位置结算
+        insert_position_effect(character_id, change_data)
+        # 道具结算
+        item_effect(character_id)
+        # 进行结算
+        second_behavior_effect(character_id, change_data)
+        # 高潮结算
+        orgasm_settle.orgasm_judge(character_id, change_data)
+        # 单独遍历结算高潮，按部位仅取最高绝顶程度触发口上
+        second_behavior_effect(
+            character_id, change_data, orgasm_list, orgasm_settle_flag=True
         )
-        _, _, revs_before = working.revision(h_state.KEY, status.KEY)
-        orgasm_settle.orgasm_judge(
-            character_id,
-            change_data,
-            h_active=h_active,
-            has_nonzero_status=nonzero_status,
-            raw_status=raw_status,
-        )
-        if activity.has_second_behaviors(character_id):
-            second_behavior_effect(
-                character_id, change_data, orgasm_list, orgasm_settle_flag=True
-            )
-            lay_soft_egg_id = pregnancy_constant.LAY_SOFT_EGG_SECOND_BEHAVIOR
-            if activity.second_behavior(character_id, lay_soft_egg_id):
-                second_behavior_effect(
-                    character_id,
-                    change_data,
-                    [lay_soft_egg_id],
-                )
-        _, _, revs_after = working.revision(h_state.KEY, status.KEY)
-        mark_h_active = h_active if revs_after[0] == revs_before[0] else None
-        mark_nonzero = (
-            nonzero_status if revs_after[1] == revs_before[1] else None
-        )
-        mark_raw_status = (
-            raw_status if revs_after[1] == revs_before[1] else None
-        )
-        mark_notices = mark_effect(
-            character_id,
-            change_data,
-            h_active=mark_h_active,
-            has_nonzero_status=mark_nonzero,
-            raw_status=mark_raw_status,
-        )
-        if mark_notices or activity.has_second_behaviors(character_id):
+        from Script.System.Pregnancy_System import pregnancy_constant
+
+        if activity.second_behavior(
+            character_id, pregnancy_constant.LAY_SOFT_EGG_SECOND_BEHAVIOR
+        ):
             second_behavior_effect(
                 character_id,
                 change_data,
-                mark_list,
-                leading_notices=mark_notices,
+                [pregnancy_constant.LAY_SOFT_EGG_SECOND_BEHAVIOR],
             )
-        if mark_notices:
-            _emit_remaining_notices(mark_notices)
+
+        # 刻印结算
+        mark_notices = mark_effect(character_id, change_data)
+        # 单独遍历结算刻印
+        second_behavior_effect(
+            character_id, change_data, mark_list, leading_notices=mark_notices
+        )
+        _emit_remaining_notices(mark_notices)
 
 
 def second_behavior_effect(
@@ -445,24 +405,25 @@ def judge_character_first_meet(character_id: int) -> None:
     bool -- 本次update时间切片内活动是否已完成
     """
 
-    if activity.position_tuple(character_id) != activity.position_tuple(0):
-        return
-    _judge_character_first_meet_in_room(character_id)
-
-
-def _judge_character_first_meet_in_room(character_id: int) -> None:
+    # 需要NPC状态6正常，且不是睡觉状态，玩家不在男隐或双隐的隐奸中，且没在睡觉
     if (
         handle_premise.handle_normal_6(character_id)
         and handle_premise.handle_action_not_sleep(character_id)
         and not handle_premise.handle_hidden_sex_mode_3_or_4(0)
         and handle_premise.handle_action_not_sleep(0)
     ):
-        if first_record_domain.get(character_id, "first_meet"):
+        # 优先输出初见，次要输出每日招呼
+        if first_record_domain.get(
+            character_id, "first_meet"
+        ) and activity.position(character_id) == activity.position(0):
             character_get_second_behavior(character_id, "first_meet")
             first_record_domain.set(
                 character_id, first_meet=0, day_first_meet=0
             )
-        elif first_record_domain.get(character_id, "day_first_meet"):
+        elif first_record_domain.get(
+            character_id, "day_first_meet"
+        ) and activity.position(character_id) == activity.position(0):
+            # 如果是要早安问候的助理，则不每日招呼
             if handle_premise.handle_assistant_morning_salutation_on(
                 character_id
             ):
@@ -470,6 +431,7 @@ def _judge_character_first_meet_in_room(character_id: int) -> None:
             else:
                 character_get_second_behavior(character_id, "day_hello")
             first_record_domain.set(character_id, day_first_meet=0)
+            # 判断上交内裤与袜子
             if handle_premise.handle_wear_pan(
                 character_id
             ) and handle_premise.handle_ask_give_pan_everyday(character_id):
@@ -484,9 +446,22 @@ def _judge_character_first_meet_in_room(character_id: int) -> None:
                 )
 
 
-def _judge_child_growth_in_room(character_id: int) -> None:
+def judge_child_growth_second_behavior(character_id: int) -> None:
+    """
+    判断孩子与玩家同场景时的养成二段行为（Plan 22）
+    两件事都是"攒着等见面再兑现"：
+        炫耀     —— 能力升级发生在玩家睡觉时的睡眠结算里，当场没有观众（方案 §3.15）
+        翘课被抓 —— 翘课的孩子撞见了玩家（方案 §3.19）；她在 H 中、在实操课上或正要去上实操课时不算（Plan 32 §3.10 L2）
+    Keyword arguments:
+    character_id -- 角色id
+    Return arguments:
+    无
+    """
     growth_data = growth.of(character_id)
     if growth_data is None:
+        return
+    # 需要与玩家同场景，且双方都不在睡觉、玩家不在男隐或双隐的隐奸中，口径与初见判定一致
+    if activity.position(character_id) != activity.position(0):
         return
     if not handle_premise.handle_action_not_sleep(
         character_id
@@ -514,75 +489,11 @@ def _judge_child_growth_in_room(character_id: int) -> None:
         if not on_sex_class:
             character_get_second_behavior(character_id, "caught_skip_class")
         return
+    # 炫耀只派给幼女 / 学员期：炫耀口上全部限定这两个阶段；学员期留下的待炫耀在长成少女的结算里清空
     if growth_data.show_off_ability and growth_handle.get_character_stage(
         character_id
     ) in (102, 103):
         character_get_second_behavior(character_id, "show_off_study")
-
-
-def judge_child_growth_second_behavior(character_id: int) -> None:
-    """
-    判断孩子与玩家同场景时的养成二段行为（Plan 22）
-    两件事都是"攒着等见面再兑现"：
-        炫耀     —— 能力升级发生在玩家睡觉时的睡眠结算里，当场没有观众（方案 §3.15）
-        翘课被抓 —— 翘课的孩子撞见了玩家（方案 §3.19）；她在 H 中、在实操课上或正要去上实操课时不算（Plan 32 §3.10 L2）
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    无
-    """
-    if activity.position_tuple(character_id) != activity.position_tuple(0):
-        return
-    _judge_child_growth_in_room(character_id)
-
-
-def _insert_position_effect_active(
-    character_id: int,
-    change_data: game_type.CharacterStatusChange | game_type.TargetChange,
-) -> None:
-    insert_pos = h_state.get(character_id, "insert_position")
-    if insert_pos == -1:
-        return
-    from Script.Settle.common_default import base_chara_experience_common_settle
-
-    if not handle_premise.handle_self_is_h(character_id):
-        h_state.set(
-            character_id,
-            insert_position=-1,
-            insert_position_change_save=-1,
-        )
-        insert_pos = -1
-    if insert_pos != -1 and activity.position_tuple(
-        character_id
-    ) == activity.position_tuple(0):
-        if handle_premise.handle_group_sex_mode_off(character_id):
-            if (
-                h_state.get(character_id, "insert_position_change_save")
-                != insert_pos
-            ):
-                h_state.set(
-                    character_id, insert_position_change_save=insert_pos
-                )
-            else:
-                if insert_pos < 20:
-                    second_behavior_id = f"penis_in_body_{insert_pos}"
-                else:
-                    second_behavior_id = f"penis_in_cloth_{insert_pos - 20}"
-                    if insert_pos == 28:
-                        if handle_premise.handle_wear_skirt(character_id):
-                            second_behavior_id += "_skirt"
-                        else:
-                            second_behavior_id += "_trousers"
-                character_get_second_behavior(character_id, second_behavior_id)
-        pl_sex_pos = h_state.get(0, "current_sex_position")
-        if pl_sex_pos != -1:
-            exp_id = 140 + pl_sex_pos
-            base_chara_experience_common_settle(
-                character_id, exp_id, change_data=change_data
-            )
-            base_chara_experience_common_settle(
-                0, exp_id, change_data_to_target_change=change_data
-            )
 
 
 def insert_position_effect(
@@ -595,9 +506,58 @@ def insert_position_effect(
     character_id -- 角色id
     change_data: game_type.CharacterStatusChange,
     """
-    if not h_state.has_any_active(character_id):
-        return
-    _insert_position_effect_active(character_id, change_data)
+    # 导入常用结算函数，避免循环导入
+    from Script.Settle.common_default import base_chara_experience_common_settle
+
+    # 当前不在H中，当前有阴茎插入，则重置插入
+    insert_pos = h_state.get(character_id, "insert_position")
+    if not handle_premise.handle_self_is_h(character_id) and insert_pos != -1:
+        # 重置插入位置
+        h_state.set(
+            character_id,
+            insert_position=-1,
+            insert_position_change_save=-1,
+        )
+        insert_pos = -1
+    # 当前有阴茎插入、当前位置为玩家位置
+    if insert_pos != -1 and activity.position(
+        character_id
+    ) == activity.position(0):
+        # 非群交模式
+        if handle_premise.handle_group_sex_mode_off(character_id):
+            # 如果不等于，则说明是本次指令改变了插入位置，因此不触发二段结算
+            if (
+                h_state.get(character_id, "insert_position_change_save")
+                != insert_pos
+            ):
+                h_state.set(
+                    character_id, insert_position_change_save=insert_pos
+                )
+            else:
+                # 区分是身体还是服装
+                if insert_pos < 20:
+                    second_behavior_id = f"penis_in_body_{insert_pos}"
+                else:
+                    second_behavior_id = f"penis_in_cloth_{insert_pos - 20}"
+                    # 如果是下衣，则进一步区分是裙子还是裤子
+                    if insert_pos == 28:
+                        if handle_premise.handle_wear_skirt(character_id):
+                            second_behavior_id += "_skirt"
+                        else:
+                            second_behavior_id += "_trousers"
+                character_get_second_behavior(character_id, second_behavior_id)
+        # 如果玩家当前有性交姿势数据
+        pl_sex_pos = h_state.get(0, "current_sex_position")
+        if pl_sex_pos != -1:
+            # 自己增加对应姿势的经验
+            exp_id = 140 + pl_sex_pos
+            base_chara_experience_common_settle(
+                character_id, exp_id, change_data=change_data
+            )
+            # 玩家增加对应姿势的经验
+            base_chara_experience_common_settle(
+                0, exp_id, change_data_to_target_change=change_data
+            )
 
 
 def get_now_state_all_value_and_text_from_mark_up_data(
@@ -688,49 +648,21 @@ def get_now_juel_all_value_and_text_from_mark_down_data(
     return mark_down_data_all_value, mark_down_data_text
 
 
-_mark_need_cache: (
-    tuple[
-        object,
-        int,
-        dict[int, tuple[tuple[str, float | int | None], ...]],
-    ]
-    | None
-) = None
-
-
-def _mark_need_specs(
-    mark_up_id: int,
-) -> tuple[tuple[str, float | int | None], ...]:
-    global _mark_need_cache
-    tbl = game_config.config_mark_up_data_need_state_list
-    size = len(tbl)
-    cached = _mark_need_cache
-    if cached is None or cached[0] is not tbl or cached[1] != size:
-        compiled: dict[int, tuple[tuple[str, float | int | None], ...]] = {}
-        for mid, rows in tbl.items():
-            items: list[tuple[str, float | int | None]] = []
-            for need_state in rows:
-                if need_state == ["0"] or need_state == [0]:
-                    continue
-                sid_str = str(need_state[0])
-                weight = need_state[1] if len(need_state) == 2 else None
-                items.append((sid_str, weight))
-            compiled[mid] = tuple(items)
-        cached = (tbl, size, compiled)
-        _mark_need_cache = cached
-    return cached[2][mark_up_id]
-
-
-def _mark_up_state_value_raw(
-    mark_up_id: int, raw_status: Mapping[str, num.Num]
+def _mark_up_state_value(
+    mark_up_id: int, char_status: Mapping[int, num.Num]
 ) -> int:
+    """只计算刻印升级所需的当前状态总值，不拼接提示文本"""
     total = 0
-    for sid_str, weight in _mark_need_specs(mark_up_id):
-        val = raw_status.get(sid_str, 0)
+    for need_state in game_config.config_mark_up_data_need_state_list[
+        mark_up_id
+    ]:
+        if need_state == ["0"] or need_state == [0]:
+            continue
+        val = char_status[need_state[0]]
         if not val:
             continue
-        if weight is not None:
-            total += int(val * weight)
+        if len(need_state) == 2:
+            total += int(val * need_state[1])
         else:
             total += num.shown(val)
     return total
@@ -747,30 +679,9 @@ def _min_mark_threshold(
     )
 
 
-_mark_thresholds_cache: tuple[object, int, int, int, int, int] | None = None
-
-
-def _mark_thresholds(mark_cfg: Mapping[int, Any]) -> tuple[int, int, int, int]:
-    global _mark_thresholds_cache
-    size = len(mark_cfg)
-    cached = _mark_thresholds_cache
-    if cached is not None and cached[0] is mark_cfg and cached[1] == size:
-        return cached[2], cached[3], cached[4], cached[5]
-    t_yield = _min_mark_threshold(mark_cfg, 10, 11, 12)
-    t_pain = _min_mark_threshold(mark_cfg, 21, 22, 23)
-    t_terror = _min_mark_threshold(mark_cfg, 41, 42, 43)
-    t_hate = _min_mark_threshold(mark_cfg, 51, 52, 53)
-    _mark_thresholds_cache = (mark_cfg, size, t_yield, t_pain, t_terror, t_hate)
-    return t_yield, t_pain, t_terror, t_hate
-
-
 def mark_effect(
     character_id: int,
     change_data: game_type.CharacterStatusChange | game_type.TargetChange,
-    *,
-    h_active: bool | None = None,
-    has_nonzero_status: bool | None = None,
-    raw_status: Mapping[str, num.Num] | None = None,
 ) -> dict[str, tuple[Piece, ...]]:
     """
     处理第二结算中的刻印结算，返回本次获得刻印二段行为编号到能力提升提示片段的映射。
@@ -783,63 +694,38 @@ def mark_effect(
     if character_id == 0:
         return {}
 
-    mark_up_fn = get_now_state_all_value_and_text_from_mark_up_data
-    delta_status = change_data.status_data
-    mark_cfg = game_config.config_mark_up_data
-    t_yield, t_pain, t_terror, t_hate = _mark_thresholds(mark_cfg)
-    has_h = (
-        h_state.has_any_active(character_id) if h_active is None else h_active
+    single_happy_count, all_happy_count = h_state.orgasm_count_totals(
+        character_id
     )
     unconscious = handle_premise.handle_unconscious_flag_ge_1(character_id)
-    nonzero_st = (
-        status.has_any_nonzero(character_id)
-        if has_nonzero_status is None
-        else has_nonzero_status
-    )
-    if (
-        mark_up_fn is _ORIG_MARK_UP_STATE
-        and not delta_status
-        and not has_h
-        and not unconscious
-        and not nonzero_st
-        and t_yield > 0
-        and t_pain > 0
-        and t_terror > 0
-        and t_hate > 0
-    ):
-        return {}
+    delta_status = change_data.status_data
+    mark_cfg = game_config.config_mark_up_data
 
-    single_happy_count, all_happy_count = (
-        h_state.orgasm_count_totals(character_id) if has_h else (0, 0)
-    )
-
+    mark_up_fn = get_now_state_all_value_and_text_from_mark_up_data
     if mark_up_fn is _ORIG_MARK_UP_STATE:
-        st_map = (
-            status.raw_map(character_id) if raw_status is None else raw_status
-        )
-        yield_count = _mark_up_state_value_raw(10, st_map)
-        pain_count = _mark_up_state_value_raw(21, st_map)
-        terror_count = _mark_up_state_value_raw(41, st_map)
-        hate_count = _mark_up_state_value_raw(51, st_map)
+        char_status = status.of(character_id)
+        yield_count = _mark_up_state_value(10, char_status)
+        pain_count = _mark_up_state_value(21, char_status)
+        terror_count = _mark_up_state_value(41, char_status)
+        hate_count = _mark_up_state_value(51, char_status)
     else:
         yield_count = mark_up_fn(10, character_id)[0]
         pain_count = mark_up_fn(21, character_id)[0]
         terror_count = mark_up_fn(41, character_id)[0]
         hate_count = mark_up_fn(51, character_id)[0]
-    if delta_status:
-        d17 = delta_status.get(17, 0)
-        d18 = delta_status.get(18, 0)
-        pain_count += d17 * 5
-        terror_count += d18 * 5 + d17
-        hate_count += (
-            delta_status.get(20, 0) * 5 + d18 + delta_status.get(19, 0) + d17
-        )
+    d17 = delta_status.get(17, 0)
+    d18 = delta_status.get(18, 0)
+    pain_count += d17 * 5
+    terror_count += d18 * 5 + d17
+    hate_count += (
+        delta_status.get(20, 0) * 5 + d18 + delta_status.get(19, 0) + d17
+    )
 
     happy_ready = single_happy_count >= 2 or all_happy_count >= 5
-    yield_ready = yield_count >= t_yield
-    pain_ready = pain_count >= t_pain
-    terror_ready = terror_count >= t_terror
-    hate_ready = hate_count >= t_hate
+    yield_ready = yield_count >= _min_mark_threshold(mark_cfg, 10, 11, 12)
+    pain_ready = pain_count >= _min_mark_threshold(mark_cfg, 21, 22, 23)
+    terror_ready = terror_count >= _min_mark_threshold(mark_cfg, 41, 42, 43)
+    hate_ready = hate_count >= _min_mark_threshold(mark_cfg, 51, 52, 53)
     if not (
         happy_ready
         or yield_ready
@@ -961,31 +847,46 @@ def mark_effect(
     return notices
 
 
-def _item_effect_active(character_id: int) -> None:
-    for i, _end in h_state.active_body_items(character_id):
-        if i == 11 and activity.second_behavior(character_id, "day_hello") != 0:
-            continue
-        body_item_data = game_config.config_body_item[i]
-        if body_item_data.type == 2 and not handle_premise.handle_self_is_h(
-            character_id
-        ):
-            if handle_premise.handle_self_now_sex_toy_off(character_id):
-                continue
-            if not handle_premise.handle_in_player_scene(character_id):
-                flags.set(character_id, sex_toy_level=0)
-                continue
-        second_behavior_id = body_item_data.behavior_id
-        character_get_second_behavior(character_id, second_behavior_id)
-
-    if handle_premise.handle_self_now_bondage(character_id):
-        character_get_second_behavior(character_id, "condage")
-
-
 def item_effect(character_id: int) -> None:
     """
     处理第二结算中的道具结算
     Keyword arguments:
     character_id -- 角色id
     """
-    if character_id != 0 and h_state.has_any_active(character_id):
-        _item_effect_active(character_id)
+
+    # NPC对自己进行道具结算
+    if character_id != 0:
+
+        # 疑似没有用了，所以注释掉
+        # # 玩家在H中正在对该NPC进行交互时，仅计算一遍，避免二次结算
+        # if pl_to_npc:
+        #     pass
+        # elif pl_character_data.target_character_id == character_id and character_data.sp_flag.is_h:
+        #     return
+
+        for i, _end in h_state.active_body_items(character_id):
+            # 事前避孕药的结算仅在每日问候的时候出现一起，其他时候不出现
+            if (
+                i == 11
+                and activity.second_behavior(character_id, "day_hello") != 0
+            ):
+                continue
+            body_item_data = game_config.config_body_item[i]
+            # 如果是猥亵型装备且当前不在H中，则判断该道具是否在开启中
+            if (
+                body_item_data.type == 2
+                and not handle_premise.handle_self_is_h(character_id)
+            ):
+                # 如果没有开启，则跳过
+                if handle_premise.handle_self_now_sex_toy_off(character_id):
+                    continue
+                # 如果与玩家不在同一场景，则将该道具置为关闭状态然后跳过
+                if not handle_premise.handle_in_player_scene(character_id):
+                    flags.set(character_id, sex_toy_level=0)
+                    continue
+            second_behavior_id = body_item_data.behavior_id
+            character_get_second_behavior(character_id, second_behavior_id)
+
+        # 绳子捆绑
+        if handle_premise.handle_self_now_bondage(character_id):
+            character_get_second_behavior(character_id, "condage")

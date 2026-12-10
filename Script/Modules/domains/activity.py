@@ -27,9 +27,8 @@ from types import MappingProxyType
 from typing import Any, cast
 
 from Script.Config import game_config
-from Script.Core import constant, game_type
-from Script.Kernel import core, state as kernel_state
-from plugins import character_predicate_index
+from Script.Core import game_type
+from Script.Kernel import core
 from Script.Modules.domains.activity_record import (
     EVENT_DEFAULT,
     Behavior,
@@ -88,8 +87,7 @@ def state(cid: int, game: core.GameState | None = None) -> int | str:
     Return arguments:
     int | str -- 状态
     """
-    val: Any = _get(cid, STATE, game)
-    return val
+    return cast(int | str, _get(cid, STATE, game))
 
 
 def set_state(cid: int, value: int | str) -> None:
@@ -128,9 +126,7 @@ def update_behavior(cid: int, **fields: object) -> None:
     fields -- 字段名到新值，名字与类型同 game_type.Behavior
     """
     old = _get(cid, BEHAVIOR, None)
-    new = record(old, fields, Behavior)
-    if new is not old:
-        working.put(str(cid), BEHAVIOR, new)
+    working.put(str(cid), BEHAVIOR, record(old, fields, Behavior))
 
 
 def set_behavior(cid: int, **fields: object) -> None:
@@ -141,9 +137,7 @@ def set_behavior(cid: int, **fields: object) -> None:
     cid -- 角色id
     fields -- 字段名到新值，名字与类型同 game_type.Behavior
     """
-    working.put(
-        str(cid), BEHAVIOR, record(kernel_state.EMPTY_DATA, fields, Behavior)
-    )
+    working.put(str(cid), BEHAVIOR, record({}, fields, Behavior))
 
 
 @memoised
@@ -174,11 +168,6 @@ def _second_view(raw: core.JSON) -> Mapping[str, int]:
             for k in sorted(stored, key=lambda i: (order.get(i, len(order)), i))
         }
     )
-
-
-def has_second_behaviors(cid: int, game: core.GameState | None = None) -> bool:
-    """O(1) 判断角色当前是否存在任意非零二段行为，避免空表时构建只读排序视图。"""
-    return bool(_get(cid, SECOND, game))
 
 
 def second_behaviors(
@@ -261,14 +250,12 @@ def event(cid: int, game: core.GameState | None = None) -> Event:
 def update_event(cid: int, **fields: object) -> None:
     """改角色当前事件的给出字段，别的字段不变，写进当前缓冲区"""
     old = _get(cid, EVENT, None)
-    new = record(old, fields, Event)
-    if new is not old:
-        working.put(str(cid), EVENT, new)
+    working.put(str(cid), EVENT, record(old, fields, Event))
 
 
 def set_event(cid: int, **fields: object) -> None:
     """把角色当前事件换成默认事件（同 Chara_Event()）再改给出的字段，写进当前缓冲区"""
-    working.put(str(cid), EVENT, record(kernel_state.EMPTY_DATA, fields, Event))
+    working.put(str(cid), EVENT, record({}, fields, Event))
 
 
 def position_tuple(
@@ -282,8 +269,7 @@ def position_tuple(
     Return arguments:
     tuple[str, ...] -- 坐标元组
     """
-    pos: Any = _get(cid, POSITION, game)
-    return pos
+    return cast(tuple[str, ...], _get(cid, POSITION, game))
 
 
 def position(cid: int, game: core.GameState | None = None) -> list[str]:
@@ -317,8 +303,7 @@ def target(cid: int, game: core.GameState | None = None) -> int:
     """
     if cid in _target_as:
         return _target_as[cid]
-    val: Any = _get(cid, TARGET, game)
-    return val
+    return cast(int, _get(cid, TARGET, game))
 
 
 def set_target(cid: int, value: int) -> None:
@@ -353,69 +338,6 @@ def target_as(cid: int, value: int) -> Iterator[None]:
             del _target_as[cid]
         else:
             _target_as[cid] = outer
-
-
-PRED_SLEEPING_NPC = "activity.sleeping_npc"
-""" 稀疏谓词：当前正在睡眠的非玩家干员 """
-PRED_MASTURBATING_NPC = "activity.masturbating_npc"
-""" 稀疏谓词：当前正在自慰的非玩家干员 """
-
-
-def _pred_sleeping_npc(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    beh = ch.data.get(BEHAVIOR)
-    return (
-        kernel_state.is_mapping(beh)
-        and beh.get("behavior_id") == constant.Behavior.SLEEP
-    )
-
-
-def _pred_masturbating_npc(
-    _who: str, ch: core.Character, _game: core.GameState
-) -> bool:
-    beh = ch.data.get(BEHAVIOR)
-    return (
-        kernel_state.is_mapping(beh)
-        and beh.get("behavior_id") == constant.Behavior.MASTUREBATE
-    )
-
-
-character_predicate_index.register_group(
-    (
-        character_predicate_index.PredicateSpec(
-            name=PRED_SLEEPING_NPC,
-            predicate=_pred_sleeping_npc,
-            char_keys=(BEHAVIOR,),
-            exclude_ids=("0",),
-            order_key=int,
-        ),
-        character_predicate_index.PredicateSpec(
-            name=PRED_MASTURBATING_NPC,
-            predicate=_pred_masturbating_npc,
-            char_keys=(BEHAVIOR,),
-            exclude_ids=("0",),
-            order_key=int,
-        ),
-    )
-)
-
-
-def _sparse_behavior_members(pred_name: str) -> tuple[str, ...] | None:
-    _, base, revs = working.revision(BEHAVIOR, working.ROSTER_REVISION)
-    if type(base) is not core.GameState or revs[0] or revs[1]:
-        return None
-    return character_predicate_index.members(base, pred_name)
-
-
-def sleeping_npcs() -> tuple[str, ...] | None:
-    """当行为与名册均未脏且索引已建时，以 O(1) 返回当前正在睡眠的非玩家干员键元组。"""
-    return _sparse_behavior_members(PRED_SLEEPING_NPC)
-
-
-def masturbating_npcs() -> tuple[str, ...] | None:
-    """当行为与名册均未脏且索引已建时，以 O(1) 返回当前正在自慰的非玩家干员键元组。"""
-    return _sparse_behavior_members(PRED_MASTURBATING_NPC)
 
 
 def dead(cid: int, game: core.GameState | None = None) -> bool:

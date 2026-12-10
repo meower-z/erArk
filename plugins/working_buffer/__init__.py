@@ -302,16 +302,6 @@ def snapshot() -> core.GameState:
     return _reading().snapshot()
 
 
-def cached_snapshot() -> core.GameState | None:
-    """若当前读取缓冲区已存在且仍有效的物化暂态快照则 O(1) 返回，否则不触发物化直接返回 None"""
-    return _ws.cached_snapshot(_reading())
-
-
-def has_forgotten() -> bool:
-    """判断当前读取缓冲区是否暂存了角色遗忘操作（working.forget）"""
-    return bool(_reading().forgotten)
-
-
 def get(
     who: str | None, key: str, game: core.GameState | None = None
 ) -> core.JSON:

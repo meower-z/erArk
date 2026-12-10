@@ -41,12 +41,11 @@ from Script.Modules.gameplay_resolution import (
     player_starters,
     start_gate,
     starts,
-    talent_index,
     time_hooks,
 )
 from Script.Modules.npc_action_choice import choose, npc_hook
 from Script.Modules.save_load import autosave, reset, settings
-from plugins import character_predicate_index, working_buffer
+from plugins import working_buffer
 
 INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     medical,
@@ -113,7 +112,6 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     panel_starters,
     start_gate,
     time_hooks,
-    talent_index,
     events,
     choose,
     npc_hook,
@@ -124,7 +122,6 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
 
 OUTER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     working_buffer,
-    character_predicate_index,
     cloth_see,
     player_reactions,
     settings,

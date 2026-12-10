@@ -105,16 +105,18 @@ def character_move_scene(
         scene_state.set_close_flag(old_scene_path_str, 0)
     if activity.position(character_id) != new_scene_path:
         activity.set_position(character_id, new_scene_path)
-    beh_updates: dict[str, object] = {
-        "move_src": old_scene_path,
-        "move_target": new_scene_path,
-    }
-    if new_scene_path == activity.behavior(character_id).move_final_target:
-        beh_updates["move_final_target"] = []
-    activity.update_behavior(character_id, **beh_updates)
+    # 刷新移动起止位置
+    activity.update_behavior(
+        character_id, move_src=old_scene_path, move_target=new_scene_path
+    )
+    # 记录移动历史
     from Script.Modules.domains import action_info
 
     action_info.record_move(character_id, old_scene_path)
+    # 清零最终目的地
+    if new_scene_path == activity.behavior(character_id).move_final_target:
+        activity.update_behavior(character_id, move_final_target=[])
+        # print(f"debug {character_data.name} 清零最终目的地")
 
 
 def get_map_system_path_str_for_list(now_list: list) -> str:

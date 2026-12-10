@@ -106,12 +106,12 @@ def _target_left_for(game: core.GameState, who: str) -> str | None:
     """
     if who == PLAYER:
         return None
+    act = game.characters[who].action
+    if not core.has_end(act) or act.status is not core.ActionStatus.IN_PROGRESS:
+        return None
     from Script.Design import character_behavior
 
     if not character_behavior.target_left(int(who), game):
-        return None
-    act = game.characters[who].action
-    if not core.has_end(act) or act.status is not core.ActionStatus.IN_PROGRESS:
         return None
     if act.end_time <= game.clock or not time_hooks.clock_settled(game):
         return None

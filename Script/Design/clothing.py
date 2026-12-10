@@ -243,151 +243,6 @@ def handle_prisoner_clothing(character_id: int) -> None:
         chara_special_wear_cloth(character_id)
 
 
-_clothing_index_cache: (
-    tuple[
-        object,
-        int,
-        tuple[int, ...],
-        tuple[int, ...],
-        tuple[tuple[int, int, int, int], ...],
-        tuple[tuple[int, int], ...],
-        dict[
-            int,
-            tuple[
-                tuple[int, ...],
-                tuple[int, ...],
-                tuple[int, ...],
-                tuple[int, ...],
-                tuple[int, ...],
-                tuple[int, ...],
-            ],
-        ],
-        dict[int, tuple[int, ...]],
-    ]
-    | None
-) = None
-
-
-def _get_clothing_index() -> tuple[
-    tuple[int, ...],
-    tuple[int, ...],
-    tuple[tuple[int, int, int, int], ...],
-    tuple[tuple[int, int], ...],
-    dict[
-        int,
-        tuple[
-            tuple[int, ...],
-            tuple[int, ...],
-            tuple[int, ...],
-            tuple[int, ...],
-            tuple[int, ...],
-            tuple[int, ...],
-        ],
-    ],
-    dict[int, tuple[int, ...]],
-]:
-    global _clothing_index_cache
-    table = game_config.config_clothing_tem
-    size = len(table)
-    cached = _clothing_index_cache
-    if cached is not None and cached[0] is table and cached[1] == size:
-        return (
-            cached[2],
-            cached[3],
-            cached[4],
-            cached[5],
-            cached[6],
-            cached[7],
-        )
-    all_bra: list[int] = []
-    all_pan: list[int] = []
-    underwear_entries: list[tuple[int, int, int, int]] = []
-    socks_entries: list[tuple[int, int]] = []
-    for cloth_id, cloth in table.items():
-        ctype = cloth.clothing_type
-        if ctype == 6:
-            all_bra.append(cloth_id)
-            if cloth.tag in (0, 1, 2):
-                underwear_entries.append((cloth_id, cloth.npc, 6, cloth.tag))
-        elif ctype == 9:
-            all_pan.append(cloth_id)
-            if cloth.tag in (0, 1, 2):
-                underwear_entries.append((cloth_id, cloth.npc, 9, cloth.tag))
-        elif ctype == 10:
-            socks_entries.append((cloth_id, cloth.npc))
-    res = (
-        tuple(all_bra),
-        tuple(all_pan),
-        tuple(underwear_entries),
-        tuple(socks_entries),
-        {},
-        {},
-    )
-    _clothing_index_cache = (table, size, *res)
-    return res
-
-
-def _underwear_buckets_for_adv(
-    adv: int,
-) -> tuple[
-    tuple[int, ...],
-    tuple[int, ...],
-    tuple[int, ...],
-    tuple[int, ...],
-    tuple[int, ...],
-    tuple[int, ...],
-]:
-    _, _, underwear_entries, _, adv_cache, _ = _get_clothing_index()
-    hit = adv_cache.get(adv)
-    if hit is not None:
-        return hit
-    bra_nor: list[int] = []
-    bra_loli: list[int] = []
-    bra_h: list[int] = []
-    pan_nor: list[int] = []
-    pan_loli: list[int] = []
-    pan_h: list[int] = []
-    for cloth_id, npc, ctype, tag in underwear_entries:
-        if npc != 0 and npc != adv:
-            continue
-        if ctype == 6:
-            if tag == 0:
-                bra_nor.append(cloth_id)
-            elif tag == 1:
-                bra_loli.append(cloth_id)
-            else:
-                bra_h.append(cloth_id)
-        else:
-            if tag == 0:
-                pan_nor.append(cloth_id)
-            elif tag == 1:
-                pan_loli.append(cloth_id)
-            else:
-                pan_h.append(cloth_id)
-    buckets = (
-        tuple(bra_nor),
-        tuple(bra_loli),
-        tuple(bra_h),
-        tuple(pan_nor),
-        tuple(pan_loli),
-        tuple(pan_h),
-    )
-    adv_cache[adv] = buckets
-    return buckets
-
-
-def _socks_for_adv(adv: int) -> tuple[int, ...]:
-    _, _, _, socks_entries, _, socks_cache = _get_clothing_index()
-    hit = socks_cache.get(adv)
-    if hit is not None:
-        return hit
-    socks = tuple(
-        cloth_id for cloth_id, npc in socks_entries if npc == 0 or npc == adv
-    )
-    socks_cache[adv] = socks
-    return socks
-
-
 def get_random_underwear() -> tuple[int, int]:
     """
     随机返回一件内衣和一件内裤
@@ -396,7 +251,14 @@ def get_random_underwear() -> tuple[int, int]:
     Return arguments:
     无
     """
-    bra_list, pan_list, _, _, _, _ = _get_clothing_index()
+    bra_list = []
+    pan_list = []
+    for cloth_id in game_config.config_clothing_tem:
+        cloth = game_config.config_clothing_tem[cloth_id]
+        if cloth.clothing_type == 6:
+            bra_list.append(cloth_id)
+        elif cloth.clothing_type == 9:
+            pan_list.append(cloth_id)
     bra_id = random.choice(bra_list)
     pan_id = random.choice(pan_list)
     return bra_id, pan_id
@@ -415,15 +277,36 @@ def get_underwear(
     """
     talent = abilities.talent(character_id)
     character_data = identity.of(character_id)
-    (
-        bra_nor_list,
-        bra_loli_list,
-        bra_H_list,
-        pan_nor_list,
-        pan_loli_list,
-        pan_H_list,
-    ) = _underwear_buckets_for_adv(character_data.adv)
+    # 60,幼女,61,萝莉,62,少女,63,成年,64,长生者
 
+    # 遍历全衣服，以下分别是正常/童装/情趣的胸衣和内裤
+    bra_nor_list = []
+    bra_loli_list = []
+    bra_H_list = []
+    pan_nor_list = []
+    pan_loli_list = []
+    pan_H_list = []
+    for cloth_id in game_config.config_clothing_tem:
+        cloth = game_config.config_clothing_tem[cloth_id]
+        # 跳过非自己的衣服
+        if cloth.npc != 0 and cloth.npc != character_data.adv:
+            continue
+        if cloth.clothing_type == 6:
+            if cloth.tag == 0:
+                bra_nor_list.append(cloth_id)
+            elif cloth.tag == 1:
+                bra_loli_list.append(cloth_id)
+            elif cloth.tag == 2:
+                bra_H_list.append(cloth_id)
+        elif cloth.clothing_type == 9:
+            if cloth.tag == 0:
+                pan_nor_list.append(cloth_id)
+            elif cloth.tag == 1:
+                pan_loli_list.append(cloth_id)
+            elif cloth.tag == 2:
+                pan_H_list.append(cloth_id)
+
+    # 解锁了情趣内衣的情况下，对2级攻略以上的角色增加情趣内衣
     character_fall_level = attr_calculation.get_character_fall_level(
         character_id
     )
@@ -431,27 +314,37 @@ def get_underwear(
         from Script.Modules.domains import player_collection
 
         if player_collection.bonus(102):
-            bra_nor_list = bra_nor_list + bra_H_list
-            pan_nor_list = pan_nor_list + pan_H_list
+            bra_nor_list += bra_H_list
+            pan_nor_list += pan_H_list
 
-    wear = wardrobe.of(character_id).cloth_wear
+    # 判断是否需要穿，包括是否已穿和part_flag限制
     if (
-        not len(wear[6])
-        and part_flag != 2
-        and len(bra_nor_list)
-        and not handle_premise.handle_ask_not_wear_corset(character_id)
+        not len(wardrobe.of(character_id).cloth_wear[6])  # 当前没有穿胸衣
+        and part_flag != 2  # 本次穿胸衣
+        and len(bra_nor_list)  # 有可穿的胸衣
+        and not handle_premise.handle_ask_not_wear_corset(
+            character_id
+        )  # 没有禁止穿胸衣
     ):
+        # 随机选择胸衣和内裤
+        # 指定类别
         if type_cid == 2 and len(bra_H_list):
             bra_id = random.choice(bra_H_list)
             wardrobe.append(character_id, "cloth_wear", 6, bra_id)
+        # 童装：幼女
         elif talent[102]:
             bra_id = random.choice(bra_loli_list)
             wardrobe.append(character_id, "cloth_wear", 6, bra_id)
+        # 正常
         else:
             bra_id = random.choice(bra_nor_list)
             wardrobe.append(character_id, "cloth_wear", 6, bra_id)
 
-    if not len(wear[9]) and part_flag != 1 and len(pan_nor_list):
+    if (
+        not len(wardrobe.of(character_id).cloth_wear[9])  # 当前没有穿内裤
+        and part_flag != 1  # 本次穿内裤
+        and len(pan_nor_list)  # 有可穿的内裤
+    ):
         if type_cid == 2 and len(pan_H_list):
             pan_id = random.choice(pan_H_list)
             wardrobe.append(character_id, "cloth_wear", 9, pan_id)
@@ -471,8 +364,21 @@ def get_socks(character_id: int) -> None:
     Return arguments:
     无
     """
-    socks_list = _socks_for_adv(identity.of(character_id).adv)
+    character_data = identity.of(character_id)
+
+    # 遍历全衣服
+    socks_list = []
+    for cloth_id in game_config.config_clothing_tem:
+        cloth = game_config.config_clothing_tem[cloth_id]
+        # 跳过非自己的衣服
+        if cloth.npc != 0 and cloth.npc != character_data.adv:
+            continue
+        if cloth.clothing_type == 10:
+            socks_list.append(cloth_id)
+
+    # 清空旧袜子
     wardrobe.set_part(character_id, "cloth_wear", 10, [])
+    # 随机穿袜子
     socks_id = random.choice(socks_list)
     wardrobe.append(character_id, "cloth_wear", 10, socks_id)
 
