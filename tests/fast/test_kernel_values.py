@@ -35,15 +35,15 @@ class FailedStepTest(KernelTestCase):
 
         @toy.input_hook(core.step_failed)
         def failed() -> tuple[()]:
-            seen.append(core.state())
+            seen.append(core.world().snapshot_with_index())
             return ()
 
         self.start(game(0, {"a": 0}), toy)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaises(ValueError):
             core.step()
         self.assertEqual(seen, [before])
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
 
 
 class ValueTest(KernelTestCase):

@@ -174,7 +174,7 @@ class SchedulerLazyDeletionTest(KernelTestCase):
             ended, [("target", 5, 20, 5, core.ActionStatus.INTERRUPTED)]
         )
         self.assertEqual(picked[:2], [("driver", 5), ("target", 5)])
-        self.assertGreater(core.state().clock, 20)
+        self.assertGreater(core.world().clock, 20)
 
     def test_remove_and_readd_same_key_has_no_aba_collision(self) -> None:
         """移除角色后重新加入同名角色，原未来堆里的旧版本项不会在原结束时刻误触发"""
@@ -262,7 +262,7 @@ class SchedulerLazyDeletionTest(KernelTestCase):
 
         self.start(game(0, {"a": 10}, {"a": {"gone": True}}), toy)
         core.step()
-        self.assertEqual(len(core.state().characters), 0)
+        self.assertEqual(len(core.world().character_keys()), 0)
         with self.assertRaises(ValueError):
             core.step()
 
@@ -276,8 +276,8 @@ class SchedulerIsolationAndRecoveryTest(KernelTestCase):
         self.assertEqual(names, ("clock", "characters", "data", "index"))
         state = game(10, {"a": 15, "b": 20})
         self.start(state, Toy())
-        self.assertEqual(core.state(), state)
-        self.assertEqual(hash(core.state()), hash(state))
+        self.assertEqual(core.world().snapshot_with_index(), state)
+        self.assertEqual(hash(core.world().snapshot_with_index()), hash(state))
 
     def test_reset_and_step_exception_rollback_rebuild_cleanly(self) -> None:
         """reset_state 换入更早时钟世界、以及行动开始抛错回滚后，调度均完全一致"""
@@ -298,13 +298,13 @@ class SchedulerIsolationAndRecoveryTest(KernelTestCase):
             return core.Intercept(core.new_action(fragile, who, 7))
 
         self.start(game(50, {"z": 50, "m": 60}), toy)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaisesRegex(RuntimeError, "boom"):
             core.step()
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
         core.step()
         self.assertEqual(picked, [("z", 50), ("z", 50)])
-        self.assertEqual(core.state().characters["z"].action.duration, 7)
+        self.assertEqual(core.world().action("z").duration, 7)
 
         core.reset_state(game(5, {"b": 8, "a": 5}))
         picked.clear()
@@ -341,7 +341,7 @@ class SchedulerIsolationAndRecoveryTest(KernelTestCase):
         for _ in range(3):
             core.step()
         self.assertEqual(picked, ["a"])
-        self.assertNotIn("ghost", core.state().characters)
+        self.assertNotIn("ghost", core.world().character_keys())
 
     def test_backward_clock_elapse_and_late_action_end_rebuild(self) -> None:
         """clamp_time_elapse 拒绝时钟倒拨，调度器对时钟倒拨与延迟登记 action_end 自动重建"""
@@ -363,7 +363,7 @@ class SchedulerIsolationAndRecoveryTest(KernelTestCase):
         self.start(init, toy)
         with self.assertRaisesRegex(RuntimeError, "clamp_time_elapse"):
             core.step()
-        self.assertEqual(core.state().clock, 10)
+        self.assertEqual(core.world().clock, 10)
 
         rewound, expired = core._context.scheduler.on_clock_change(
             init, dataclasses.replace(init, clock=5), core._ends
@@ -374,7 +374,7 @@ class SchedulerIsolationAndRecoveryTest(KernelTestCase):
             toy.own(lambda act: (ended.append(act.who), ())[1])
         )
         core.step()
-        self.assertEqual(core.state().clock, 15)
+        self.assertEqual(core.world().clock, 15)
         core.step()
         self.assertEqual(ended, ["a"])
 

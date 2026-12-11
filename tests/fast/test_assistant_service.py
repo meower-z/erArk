@@ -325,6 +325,8 @@ class RepairFollowFlagTest(FastTestCase):
             mock.patch.object(actions, "project", side_effect=lambda new: new)
         )
         core.load(load_order.LOAD_ORDER)
-        core.reset_state(core.state(), {"cause": "load", "save": "1"})
+        core.reset_state(
+            core.world().snapshot_with_index(), {"cause": "load", "save": "1"}
+        )
         self.assertEqual(flags.get(1, "is_follow"), 0)
         self.assertEqual(flags.get(2, "is_follow"), 4)

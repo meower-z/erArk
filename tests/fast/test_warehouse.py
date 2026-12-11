@@ -95,7 +95,8 @@ class WarehouseTest(FastTestCase):
         kept -- 资源id的字符串到库存
         """
         game = replace(
-            core.state(), data=core.state().data.delete(warehouse.KEY)
+            core.world().snapshot_with_index(),
+            data=core.world().global_data().delete(warehouse.KEY),
         )
         if kept is not None:
             game = core.with_value(game, None, warehouse.KEY, kept)

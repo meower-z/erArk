@@ -272,7 +272,7 @@ def run_rest_scenario(
     if minutes <= 0 or minutes % 5 != 0:
         raise ValueError(f"minutes 必须为正的 5 的倍数，实际为 {minutes}")
     seed_everything(seed)
-    start_clock = core.state().clock
+    start_clock = core.world().clock
     active_recorder = recorder if recorder is not None else StepOracleRecorder()
     duration_ctx: contextlib.AbstractContextManager[None] = (
         _ForcedNpcDuration(1) if forced_1min else contextlib.nullcontext()
@@ -293,7 +293,7 @@ def run_rest_scenario(
                 )
             )
             remaining -= 5
-    elapsed = core.state().clock - start_clock
+    elapsed = core.world().clock - start_clock
     if elapsed != minutes:
         raise AssertionError(
             f"时钟推进不符合预期：期望 +{minutes} 分钟，实际 +{elapsed} 分钟"

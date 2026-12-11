@@ -147,7 +147,9 @@ class LoadTest(FastTestCase):
 
     def load(self) -> None:
         """以读档为原因执行一次内核状态重置"""
-        core.reset_state(core.state(), {"cause": "load", "save": "1"})
+        core.reset_state(
+            core.world().snapshot_with_index(), {"cause": "load", "save": "1"}
+        )
 
     def test_load_opens_lines_keeps_sessions(self) -> None:
         """四座设施 5 级且未开线、次数为 1 时读档，断言各线开齐且次数保持 1"""
@@ -211,11 +213,11 @@ class LoadTest(FastTestCase):
             maintenance.set_place(
                 2, map_handle.get_map_system_path_str_for_list(office)
             )
-        before = core.state()
+        before = core.world().snapshot_with_index()
         self.assertEqual(tallies_table()[tallies.AROMATHERAPY], 0)
         self.assertNotIn(0, roster.active())
         self.load()
-        self.assertEqual(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
 
 
 def tallies_table() -> dict[str, int]:
@@ -224,7 +226,7 @@ def tallies_table() -> dict[str, int]:
     Return arguments:
     dict -- 计数名到数值的映射
     """
-    stored = _store.get(None, tallies.KEY, core.state())
+    stored = _store.get(None, tallies.KEY, core.world())
     return dict(cast(Mapping[str, int], stored))
 
 
@@ -232,4 +234,8 @@ def drop_sessions() -> None:
     """从当前游戏状态的基地计数表里移除香薰疗愈次数键，保留其余计数"""
     kept = tallies_table()
     kept.pop(tallies.AROMATHERAPY, None)
-    core.reset_state(core.with_value(core.state(), None, tallies.KEY, kept))
+    core.reset_state(
+        core.with_value(
+            core.world().snapshot_with_index(), None, tallies.KEY, kept
+        )
+    )

@@ -115,8 +115,8 @@ class DrivenPlayerPick(FastTestCase):
                 core.step()
         self.assertEqual(_started, [("a", 0, 10), ("b", 10, 5), ("c", 15, 1)])
         self.assertEqual(calls[0], 5, "4 轮脚本，加 1 轮抛 LeftGame")
-        self.assertEqual(core.state().clock, 16, "LeftGame 的那一步不改状态")
-        player = core.state().characters[actions.PLAYER].action
+        self.assertEqual(core.world().clock, 16, "LeftGame 的那一步不改状态")
+        player = core.world().action(actions.PLAYER)
         self.assertEqual((player.start, player.duration), (15, 1))
 
     def test_start_frame_runs_panels_and_steps(self) -> None:
@@ -136,7 +136,7 @@ class DrivenPlayerPick(FastTestCase):
 
         def title() -> None:
             shown.append("title")
-            titles.append(core.state().clock)
+            titles.append(core.world().clock)
             if len(titles) > 1:
                 raise FlowDone
             core.reset_state(_player_only(60))

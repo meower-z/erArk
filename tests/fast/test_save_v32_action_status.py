@@ -104,7 +104,7 @@ class SaveV32ActionStatusTest(FastTestCase):
             }
         )
         core.reset_state(core.GameState(110, chars, core.EMPTY_DATA))
-        saved = core.state()
+        saved = core.world().snapshot_with_index()
         when = "2026-06-01T08:00:00"
         kernel_state.write(SLOT, {"game_time": when, "save_time": when})
 

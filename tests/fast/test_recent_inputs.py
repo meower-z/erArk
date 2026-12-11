@@ -96,7 +96,7 @@ class OrdersKernelTest(KernelTestCase):
         self.run_world(game(0, {"1": 0}))
         core.step()
         self.assertEqual(self.started, [["12", "34"]])
-        self.assertEqual(history.inputs(core.state()), ["12", "34"])
+        self.assertEqual(history.inputs(core.world()), ["12", "34"])
 
     def test_only_the_newest_inputs_stay(self) -> None:
         """选行动时连续输入 25 条，GameState 中只保留最新的 INPUTS_MAX 条"""
@@ -105,7 +105,7 @@ class OrdersKernelTest(KernelTestCase):
         self.run_world(game(0, {"1": 0}))
         core.step()
         self.assertEqual(
-            history.inputs(core.state()), typed[-history.INPUTS_MAX :]
+            history.inputs(core.world()), typed[-history.INPUTS_MAX :]
         )
 
     def test_settlement_input_is_read_at_once(self) -> None:
@@ -121,7 +121,7 @@ class OrdersKernelTest(KernelTestCase):
         self.run_world(game(0, {"1": 9}, {"1": {"ask": True}}))
         core.step()
         self.assertEqual(reads, [["7"]])
-        self.assertEqual(history.inputs(core.state()), ["7"])
+        self.assertEqual(history.inputs(core.world()), ["7"])
 
     def test_load_drops_waiting_inputs(self) -> None:
         """读档换入 GameState 时清空暂存输入，新游戏换入时保留暂存输入到下次行动开始"""
@@ -144,7 +144,7 @@ class OrdersKernelTest(KernelTestCase):
         with open(path, encoding="utf-8") as f:
             saved = kernel_state.decode(json.load(f), tagged=True)
         self.assertEqual(history.inputs(saved), ["1", "save"])
-        self.assertEqual(history.inputs(core.state()), ["1"])
+        self.assertEqual(history.inputs(core.world()), ["1"])
 
 
 class RecentInputsTest(FastTestCase):
@@ -164,7 +164,10 @@ class RecentInputsTest(FastTestCase):
         self.enterContext(mock.patch.object(input_cache, "input_cache", []))
         io_init.configure(ScriptedUiPort(script("05")))
         self.assertEqual(flow_handle.order_deal("str", print_order=False), "5")
-        self.assertEqual(history.inputs(orders.settled(core.state())), ["05"])
+        self.assertEqual(
+            history.inputs(orders.settled(core.world().snapshot_with_index())),
+            ["05"],
+        )
 
     def test_premise_reads_game_state(self) -> None:
         """前一指令的前提读取 GameState 中的 log.inputs，不受 input_cache.input_cache 影响"""
@@ -186,7 +189,7 @@ class RecentInputsTest(FastTestCase):
         """log.inputs 随 kernel_state 编解码完整往返"""
         kernel_data.put(history.add_inputs, ["3", "确定"])
         decoded = kernel_state.decode(
-            kernel_state.encode(core.state()), tagged=True
+            kernel_state.encode(core.world()), tagged=True
         )
         self.assertEqual(history.inputs(decoded), ["3", "确定"])
 
@@ -206,6 +209,7 @@ class RecentInputsTest(FastTestCase):
         ):
             save_handle.input_load_save(SLOT)
         self.assertEqual(
-            history.inputs(orders.settled(core.state())), ["1", "save"]
+            history.inputs(orders.settled(core.world().snapshot_with_index())),
+            ["1", "save"],
         )
         self.assertEqual(input_cache.input_cache, ["ui"])

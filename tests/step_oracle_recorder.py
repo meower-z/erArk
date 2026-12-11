@@ -36,19 +36,22 @@ def _format_event_target(data: object) -> str:
     return value_digest(data)[:12]
 
 
-def _infer_step_cause(before: core.GameState, after: core.GameState) -> str:
+def _infer_step_cause(
+    before_clock: int,
+    before_actions: Mapping[str, core.Action],
+    after: core.World,
+) -> str:
     """由前后语义状态推断步骤原因（不替换内核内置本体，保留 Rust 原生热路径）"""
     from Script.Kernel import core as core_mod
 
-    if after.clock != before.clock:
-        return f"time_elapse:{before.clock}->{after.clock}"
+    if after.clock != before_clock:
+        return f"time_elapse:{before_clock}->{after.clock}"
     changed_actions: list[tuple[str, core.Action, core.Action]] = []
-    for who in sorted(after.characters):
-        act_after = after.characters[who].action
-        char_before = before.characters.get(who)
-        if char_before is None:
+    for who in after.character_keys():
+        act_after = after.action(who)
+        act_before = before_actions.get(who)
+        if act_before is None:
             continue
-        act_before = char_before.action
         if act_after != act_before:
             if not act_before.end_settled and act_after.end_settled:
                 return f"action_end:{who}:{act_after.action_id}"
@@ -125,6 +128,7 @@ class StepOracleRecorder:
 
         orig_step = core.step
         orig_reset = core.reset_state
+        orig_reset_world = core.reset_world
 
         def wrapped_reset(
             new: core.GameState,
@@ -139,6 +143,20 @@ class StepOracleRecorder:
 
         core.reset_state = wrapped_reset
         self._restores.append(restore_reset)
+
+        def wrapped_reset_world(
+            incoming: core.World,
+            why: Mapping[str, core.JSON] = core.EMPTY_DATA,
+        ) -> None:
+            if self._in_step:
+                self._step_reset = True
+            orig_reset_world(incoming, why)
+
+        def restore_reset_world() -> None:
+            core.reset_world = orig_reset_world
+
+        core.reset_world = wrapped_reset_world
+        self._restores.append(restore_reset_world)
 
         def wrap_cause(name: str, fmt: Callable[..., str]) -> None:
             def make_wrap(orig: Callable[..., Any]) -> Callable[..., Any]:
@@ -182,8 +200,17 @@ class StepOracleRecorder:
 
         self._install_narrative_hooks()
 
+        prev_world: core.World | None = None
+        prev_snap: core.GameState | None = None
+        prev_epoch = -1
+
         def wrapped_step() -> None:
-            before = core.state()
+            nonlocal prev_world, prev_snap, prev_epoch
+            before_w = core.world()
+            before_clock = before_w.clock
+            before_actions = {
+                who: before_w.action(who) for who in before_w.character_keys()
+            }
             self._in_step = True
             self._step_cause = None
             self._step_reset = False
@@ -192,14 +219,23 @@ class StepOracleRecorder:
                 orig_step()
             finally:
                 self._in_step = False
-            after = core.state()
+            after_w = core.world()
+            if prev_world is after_w and prev_snap is not None:
+                after = after_w.incremental_snapshot(prev_snap, prev_epoch)
+            else:
+                after = after_w.snapshot_with_index()
+            prev_world = after_w
+            prev_snap = after
+            prev_epoch = after_w.epoch
             clock, sub = core.instant()
             cause = self._step_cause
             if cause is None:
                 cause = (
                     "reset"
                     if self._step_reset
-                    else _infer_step_cause(before, after)
+                    else _infer_step_cause(
+                        before_clock, before_actions, after_w
+                    )
                 )
             record = StepRecord(
                 step=len(self.records),

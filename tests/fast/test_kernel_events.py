@@ -39,7 +39,7 @@ class EventTest(KernelTestCase):
         for _ in range(4):
             core.step()
         self.assertEqual(got, [25])
-        self.assertIsNone(core.value(core.state(), None, "due"))
+        self.assertIsNone(core.world().global_data().get("due"))
 
     def test_none_never_fires(self) -> None:
         """触发函数一直交回 None：处理函数从不运行，时间照常流逝"""
@@ -55,7 +55,7 @@ class EventTest(KernelTestCase):
         for _ in range(6):
             core.step()
         self.assertEqual(fired, [])
-        self.assertGreater(core.state().clock, 0)
+        self.assertGreater(core.world().clock, 0)
 
     def test_false_raises(self) -> None:
         """触发函数交回 False（不是 None）：RuntimeError，GameState 不变"""
@@ -66,10 +66,10 @@ class EventTest(KernelTestCase):
             return ()
 
         self.start(game(0, {"a": 9}), toy)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaisesRegex(RuntimeError, "returned False"):
             core.step()
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
 
     def test_event_still_true_raises(self) -> None:
         """结算后触发函数仍交回同样的角色键：EventStillTrue，GameState 不变"""
@@ -80,10 +80,10 @@ class EventTest(KernelTestCase):
             return ()
 
         self.start(game(0, {"a": 9}, {"a": {"stuck": True}}), toy)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaises(core.EventStillTrue):
             core.step()
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
 
     def test_simultaneous_events_both_settle(self) -> None:
         """First 与 Second 对 a 同时成立：两步里各结算一次，第三步时间流逝"""
@@ -101,7 +101,7 @@ class EventTest(KernelTestCase):
         core.step()
         core.step()
         self.assertEqual(sorted(fired), ["First", "Second"])
-        self.assertEqual(core.state().clock, 0)
+        self.assertEqual(core.world().clock, 0)
         core.step()
         self.assertEqual(len(fired), 2)
-        self.assertEqual(core.state().clock, 9)
+        self.assertEqual(core.world().clock, 9)

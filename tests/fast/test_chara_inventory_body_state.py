@@ -223,7 +223,7 @@ class CharaInventoryBodyStateTest(FastTestCase):
             inventory.put_food(1, food)
             wardrobe.set_part(1, "cloth_off", 7, [751])
             body_manage.set(1, 24, 1)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         text = json.dumps(kernel_state.encode(before))
         after = kernel_state.decode(json.loads(text), tagged=True)
         self.assertEqual(status.of(1, after)[0], THIRD)

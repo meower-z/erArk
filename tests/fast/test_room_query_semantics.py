@@ -245,7 +245,11 @@ class RoomQuerySemanticsTest(FastTestCase):
             )
 
         result, reads = triggers.eval_check(
-            spec, None, core.state(), send, core._swap_read_view
+            spec,
+            None,
+            core.world().snapshot_with_index(),
+            send,
+            core._swap_read_view,
         )
         self.assertEqual(result, 1)
         self.assertIn(("is", scene_state.BY_ROOM, ROOM_PATH), reads)

@@ -80,7 +80,7 @@ class CommissionStateTest(FastTestCase):
         旧罗德岛对象缺了不可进行的集合时交回 1。返回时刻不是时间的委托不留，其余值写进 GameState，属性从对象上删掉。
         换id后队伍里是新id
         """
-        end = game_time.at(core.state().clock + 600)
+        end = game_time.at(core.world().clock + 600)
         island = SimpleNamespace(
             ongoing_field_commissions={9: [[3, 4], end, [5, 5]], 10: [[], 0]},
             vehicles={5: [2, 2]},

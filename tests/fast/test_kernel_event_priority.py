@@ -75,9 +75,9 @@ class KernelEventPriorityTest(KernelTestCase):
         for _ in range(5):
             core.step()
         self.assertEqual(fired, ["huge", "high", "default", "low", "neg_huge"])
-        self.assertEqual(core.state().clock, 0)
+        self.assertEqual(core.world().clock, 0)
         core.step()
-        self.assertEqual(core.state().clock, 10)
+        self.assertEqual(core.world().clock, 10)
 
     def test_equal_priority_tie_breaks_by_load_reg_and_protagonist_order(
         self,
@@ -161,7 +161,7 @@ class KernelEventPriorityTest(KernelTestCase):
         @toy.event("A", make_check("A", "a"), priority=100)
         def on_a(_d: str) -> core.Effects:
             fired.append("A")
-            if core.value(core.state(), None, "spawn_b"):
+            if core.world().global_data().get("spawn_b"):
                 return (
                     core.StateChange(None, "a", True, False),
                     core.StateChange(None, "spawn_b", True, False),
@@ -281,10 +281,10 @@ class KernelEventPriorityTest(KernelTestCase):
 
         stuck_state = core.with_data(game(0, {"a": 10}), {"stuck": True})
         self.start(stuck_state, stuck_toy)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaises(core.EventStillTrue):
             core.step()
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
 
         dyn = Toy()
         ev_lo = dyn.event("DynLo", lambda _g: None, priority=1)(lambda _d: ())

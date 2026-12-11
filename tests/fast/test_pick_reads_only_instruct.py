@@ -100,10 +100,12 @@ class InstructSubMenuTest(FastTestCase):
         fn -- 一轮选择
         answers -- 依次的回答，最后一个是取消
         """
-        before = (core.state(), start_gate.calls)
+        before = (core.world().snapshot_with_index(), start_gate.calls)
         got = self.play(fn, *answers)
         self.assertEqual((got.chosen, got.changed), (False, False))
-        self.assertEqual((core.state(), start_gate.calls), before)
+        self.assertEqual(
+            (core.world().snapshot_with_index(), start_gate.calls), before
+        )
 
     def assert_commits(self, fn: Callable[[], None], *answers: Answer) -> None:
         """

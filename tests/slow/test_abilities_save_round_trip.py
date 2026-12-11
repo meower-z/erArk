@@ -61,7 +61,7 @@ class AbilitiesSaveRoundTripTest(SlowTestCase):
             }
 
         saved = tables()
-        saved_clock = core.state().clock
+        saved_clock = core.world().clock
         save_handle.establish_save(SAVE_ID)
         path = save_handle.get_save_dir_path(SAVE_ID)
         try:
@@ -84,7 +84,7 @@ class AbilitiesSaveRoundTripTest(SlowTestCase):
         }
         self.assertTrue(set(abilities.PICKLED.values()) <= stored, stored)
         self.assertTrue(tables() == saved, "四张表读档后回到存档时的值")
-        self.assertEqual(core.state().clock, saved_clock)
+        self.assertEqual(core.world().clock, saved_clock)
         for _ in range(3):
             instruct(self.world, constant.Instruct.WAIT)
-        self.assertEqual(core.state().clock, saved_clock + 15)
+        self.assertEqual(core.world().clock, saved_clock + 15)

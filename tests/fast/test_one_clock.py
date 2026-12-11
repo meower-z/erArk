@@ -69,7 +69,7 @@ class OneClockTest(FastTestCase):
             )
 
         def new_day() -> None:
-            self.trace.append(("NewDay", core.state().clock, None))
+            self.trace.append(("NewDay", core.world().clock, None))
 
         self.enterContext(
             mock.patch.object(
@@ -111,9 +111,9 @@ class OneClockTest(FastTestCase):
                 characters,
                 Map(
                     {
-                        identity.KEY: core.value(
-                            core.state(), None, identity.KEY
-                        ),
+                        identity.KEY: core.world()
+                        .global_data()
+                        .get(identity.KEY),
                         time_hooks.TICKED: clock,
                         time_hooks.SETTLED_DAY: game_time.day(clock),
                     }
@@ -129,7 +129,7 @@ class OneClockTest(FastTestCase):
         """
         for __ in range(n):
             core.step()
-            game = core.state()
+            game = core.world().snapshot_with_index()
             self.trace.append(
                 ("step", game.clock, game.data[time_hooks.TICKED])
             )
@@ -165,7 +165,9 @@ class OneClockTest(FastTestCase):
         self.assertEqual(
             self.trace[new_day_at - 1], ("step", midnight, midnight)
         )
-        self.assertEqual(core.state().data[time_hooks.SETTLED_DAY], day + 1)
+        self.assertEqual(
+            core.world().global_data()[time_hooks.SETTLED_DAY], day + 1
+        )
 
     def test_day_change_settles_the_piece_before_midnight(self) -> None:
         """23:57 起：时钟停在 0 点，先把 23:57 到 0 点结算掉，再跑新一天，随后跨季进入 9 月 1 日"""
@@ -186,10 +188,15 @@ class OneClockTest(FastTestCase):
         """换进来的 GameState 没有 ticked / settled_day 时，从它的时钟记起，推进时从该时钟连续演化"""
         clock = game_time.minutes(datetime.datetime(2019, 12, 30, 23, 58))
         self.start(clock)
-        table = core.value(core.state(), None, identity.KEY)
-        core.reset_state(replace(core.state(), data=Map({identity.KEY: table})))
+        table = core.world().global_data().get(identity.KEY)
+        core.reset_state(
+            replace(
+                core.world().snapshot_with_index(),
+                data=Map({identity.KEY: table}),
+            )
+        )
         self.assertEqual(
-            dict(core.state().data),
+            dict(core.world().global_data()),
             {
                 identity.KEY: table,
                 time_hooks.TICKED: clock,
@@ -236,8 +243,8 @@ class ContinuousEvolutionContractTest(FastTestCase):
                 who: core.Character(
                     core.Action(who, core.idle.name, None, base, total),
                     (
-                        core.state().characters[who].data
-                        if who in core.state().characters
+                        core.world().character_data(who)
+                        if core.world().has_character(who)
                         else core.EMPTY_DATA
                     ),
                 )
@@ -246,7 +253,7 @@ class ContinuousEvolutionContractTest(FastTestCase):
         )
         core.reset_state(
             core.with_data(
-                core.GameState(base, characters, core.state().data),
+                core.GameState(base, characters, core.world().global_data()),
                 {
                     time_hooks.TICKED: base,
                     time_hooks.SETTLED_DAY: game_time.day(base),
@@ -313,8 +320,10 @@ class ContinuousEvolutionContractTest(FastTestCase):
             steps = total // chunk_minutes
             for _ in range(steps):
                 core.step()
-        self.assertEqual(core.state().clock, base + total)
-        self.assertEqual(core.state().data[time_hooks.TICKED], base + total)
+        self.assertEqual(core.world().clock, base + total)
+        self.assertEqual(
+            core.world().global_data()[time_hooks.TICKED], base + total
+        )
         p_needs = needs.of(0)
         n_needs = needs.of(npc_id)
         p_semen: num.Num = h_meters.of(0)["semen"]
@@ -364,8 +373,8 @@ class ContinuousEvolutionContractTest(FastTestCase):
                 "0": core.Character(
                     core.Action("0", core.idle.name, None, base, 10),
                     (
-                        core.state().characters["0"].data
-                        if "0" in core.state().characters
+                        core.world().character_data("0")
+                        if core.world().has_character("0")
                         else core.EMPTY_DATA
                     ),
                 )
@@ -373,7 +382,7 @@ class ContinuousEvolutionContractTest(FastTestCase):
         )
         core.reset_state(
             core.with_data(
-                core.GameState(base, characters, core.state().data),
+                core.GameState(base, characters, core.world().global_data()),
                 {
                     time_hooks.TICKED: base,
                     time_hooks.SETTLED_DAY: game_time.day(base),
@@ -399,17 +408,17 @@ class ContinuousEvolutionContractTest(FastTestCase):
         from Script.System.Education_System import sex_class_handle
 
         def fake_orphan() -> None:
-            orphan_called.append(core.state().clock)
+            orphan_called.append(core.world().clock)
             modes.set_sex_class(False)
 
         with mock.patch.object(
             sex_class_handle, "settle_orphan_class", fake_orphan
         ):
             core.step()
-            self.assertEqual(core.state().clock, base + 5)
+            self.assertEqual(core.world().clock, base + 5)
             self.assertGreater(needs.of(0)["sanity"], 0)
             core.step()
-            self.assertEqual(core.state().clock, base + 10)
+            self.assertEqual(core.world().clock, base + 10)
             self.assertEqual(needs.of(0)["sanity"], 0)
             core.step()
             self.assertFalse(player_ability.get(0, "visual"))
@@ -443,16 +452,16 @@ class ContinuousEvolutionContractTest(FastTestCase):
                 "0": core.Character(
                     p_act,
                     (
-                        core.state().characters["0"].data
-                        if "0" in core.state().characters
+                        core.world().character_data("0")
+                        if core.world().has_character("0")
                         else core.EMPTY_DATA
                     ),
                 ),
                 str(npc_id): core.Character(
                     n_act,
                     (
-                        core.state().characters[str(npc_id)].data
-                        if str(npc_id) in core.state().characters
+                        core.world().character_data(str(npc_id))
+                        if core.world().has_character(str(npc_id))
                         else core.EMPTY_DATA
                     ),
                 ),
@@ -460,7 +469,7 @@ class ContinuousEvolutionContractTest(FastTestCase):
         )
         core.reset_state(
             core.with_data(
-                core.GameState(base, characters, core.state().data),
+                core.GameState(base, characters, core.world().global_data()),
                 {
                     time_hooks.TICKED: base,
                     time_hooks.SETTLED_DAY: game_time.day(base),
@@ -518,7 +527,7 @@ class ContinuousEvolutionContractTest(FastTestCase):
             core.step()
             self.assertEqual(calls, [])
 
-            now = core.state().clock
+            now = core.world().clock
             kernel_data.set_world(modes.set_time_stop, True)
             behave(
                 0,
@@ -536,13 +545,15 @@ class ContinuousEvolutionContractTest(FastTestCase):
             core.reset_state(
                 core.GameState(
                     now,
-                    core.state().characters.set(
+                    core.world()
+                    .snapshot()
+                    .characters.set(
                         "0",
                         core.Character(
-                            ts_act, core.state().characters["0"].data
+                            ts_act, core.world().character_data("0")
                         ),
                     ),
-                    core.state().data,
+                    core.world().global_data(),
                 )
             )
             core.step()

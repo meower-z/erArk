@@ -170,4 +170,4 @@ class ChildStageHGateTest(SlowTestCase):
             "102等待30分钟经开始门之后的（行为，时长）",
         )
         self.instruct(constant.Instruct.WAIT)
-        self.assertNotIn(str(child_id), core.state().characters)
+        self.assertNotIn(str(child_id), core.world().character_keys())

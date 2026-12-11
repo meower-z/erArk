@@ -57,17 +57,17 @@ class ZeroMinuteEditTest(SlowTestCase):
 
         def pick() -> None:
             before = pick_guard.fingerprint()
-            data = core.state().data
+            data = core.world().global_data()
             try:
                 fn()
             finally:
                 changed.append(pick_guard.fingerprint() != before)
-                self.data_moved.append(core.state().data is not data)
+                self.data_moved.append(core.world().global_data() != data)
 
-        clock = core.state().clock
+        clock = core.world().clock
         self.started.clear()
         world.act(pick)
-        return clock, core.state().clock, changed[0]
+        return clock, core.world().clock, changed[0]
 
     def player_starts(self) -> list[tuple[str, int]]:
         """这次选择以来玩家开始的行动：(action_id, 分钟数)"""
@@ -119,7 +119,7 @@ class ZeroMinuteEditTest(SlowTestCase):
         moved = {cid for cid in before if before[cid] != after[cid]}
         self.assertEqual(len(moved), 1, f"{before} -> {after}")
         (zone,) = moved
-        stored = core.state().data[power.KEY]
+        stored = core.world().global_data()[power.KEY]
         self.assertEqual(stored, Map({str(zone): after[zone]}))
 
     def test_battery_change_commits_one_edit(self) -> None:
@@ -137,7 +137,7 @@ class ZeroMinuteEditTest(SlowTestCase):
         self.assertEqual(self.player_starts(), [(edits.EDIT, 0)])
         self.assertFalse(changed, "面板运行期间缓存被写了")
         self.assertEqual(self.data_moved, [False], "面板运行期间全局数据变了")
-        stored = power.plant(core.state())
+        stored = power.plant(core.world())
         self.assertEqual(stored["batteries"], (1, 0, 0))
 
     def test_facility_upgrade_commits_one_edit(self) -> None:
@@ -157,7 +157,7 @@ class ZeroMinuteEditTest(SlowTestCase):
         self.assertEqual(self.player_starts(), [(edits.EDIT, 0)])
         self.assertFalse(changed, "面板运行期间缓存被写了")
         self.assertEqual(self.data_moved, [False], "面板运行期间全局数据变了")
-        self.assertEqual(facility.level(VISITOR_ZONE, game=core.state()), 2)
+        self.assertEqual(facility.level(VISITOR_ZONE, game=core.world()), 2)
 
     def test_open_and_leave_commits_nothing(self) -> None:
         """打开面板直接退出：没有行动，缓存不变"""

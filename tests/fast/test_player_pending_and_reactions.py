@@ -162,9 +162,9 @@ class PlayerReactionsFlowsTest(FastTestCase):
         with mock.patch.object(
             handle_premise, "handle_target_in_hypnosis", return_value=True
         ):
-            self.assertTrue(realtime_settle.arts_break_due(core.state()))
+            self.assertTrue(realtime_settle.arts_break_due(core.world()))
             kernel_data.written(realtime_settle.break_arts)
-            self.assertFalse(realtime_settle.arts_break_due(core.state()))
+            self.assertFalse(realtime_settle.arts_break_due(core.world()))
         self.assertEqual(
             player_reactions.planned_behaviors(),
             [
@@ -172,7 +172,7 @@ class PlayerReactionsFlowsTest(FastTestCase):
                 constant.Behavior.TIME_STOP_OFF,
             ],
         )
-        self.assertFalse(events._player_spent(core.state()))
+        self.assertFalse(events._player_spent(core.world()))
         kernel_data.written(
             handle_instruct.plan_h_end, constant.Behavior.H_HP_0
         )
@@ -400,7 +400,7 @@ class LegacyPlanQueueSaveCompatTest(FastTestCase):
             player_pending.request_unconscious_h_exit(
                 AMIYA, constant.Behavior.DO_H_FAIL, interrupt=False
             )
-        encoded = kernel_state.encode(core.state())
+        encoded = kernel_state.encode(core.world())
         self.assertEqual(encoded["version"], upgrade.CURRENT)
         self.assertNotIn("plan.queue", encoded["data"])
         decoded = kernel_state.decode(encoded, tagged=True)

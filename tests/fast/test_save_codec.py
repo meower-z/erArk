@@ -88,7 +88,7 @@ def state(data: dict[str, core.JSON]) -> core.GameState:
     core.reset_state(
         core.GameState(100, Map({"0": player}), core.frozen_data(data))
     )
-    return core.state()
+    return core.world().snapshot_with_index()
 
 
 class SaveCodecTest(FastTestCase):

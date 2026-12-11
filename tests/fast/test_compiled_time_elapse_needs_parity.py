@@ -59,8 +59,8 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
                 who: core.Character(
                     core.Action(who, core.idle.name, None, clock, duration),
                     (
-                        core.state().characters[who].data
-                        if who in core.state().characters
+                        core.world().character_data(who)
+                        if core.world().has_character(who)
                         else core.EMPTY_DATA
                     ),
                 )
@@ -69,7 +69,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         )
         core.reset_state(
             core.with_data(
-                core.GameState(clock, characters, core.state().data),
+                core.GameState(clock, characters, core.world().global_data()),
                 {
                     time_hooks.TICKED: clock,
                     time_hooks.SETTLED_DAY: game_time.day(clock),
@@ -161,15 +161,17 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         with kernel_data.writing():
             with dirty.editing(8) as d:
                 d.body_semen[8] = ["腹", num.from_int(20), 1, 20]
-        raw_id_tbl = core.value(core.state(), None, identity.KEY)
+        raw_id_tbl = core.world().global_data().get(identity.KEY)
         assert isinstance(raw_id_tbl, Mapping)
         id_tbl = dict(raw_id_tbl)
         id_tbl.pop("9", None)
         core.reset_state(
-            core.with_value(core.state(), None, identity.KEY, id_tbl)
+            core.with_value(
+                core.world().snapshot_with_index(), None, identity.KEY, id_tbl
+            )
         )
 
-        snapshot = core.state()
+        snapshot = core.world().snapshot_with_index()
         end = base + 5
 
         from Script.Design import handle_npc_ai
@@ -179,7 +181,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             mock.patch("random.randint", return_value=100),
         ):
             core.step()
-            after = core.state()
+            after = core.world().snapshot_with_index()
 
         self.assertEqual(after.clock, end)
         self.assertEqual(after.data[time_hooks.TICKED], end)
@@ -206,7 +208,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         self._setup_world_state(base, npc_ids=(1,), duration=20)
         ca.talent(1)[27] = 1
         kernel_data.set_world(modes.set_time_stop, True)
-        snapshot = core.state()
+        snapshot = core.world().snapshot_with_index()
         end = base + 5
 
         from Script.Design import handle_npc_ai
@@ -216,7 +218,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             mock.patch("random.randint", return_value=100),
         ):
             core.step()
-        after = core.state()
+        after = core.world().snapshot_with_index()
         expected = self._run_py_reference(snapshot, 1, base, end)
         self.assertEqual(dict(needs.of(1, after)), expected)
         self.assertEqual(
@@ -250,7 +252,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             ),
         ):
             core.step()
-        after = core.state()
+        after = core.world().snapshot_with_index()
         self.assertEqual(needs.of(2, after)["hit"], num.from_int(750))
         self.assertGreater(needs.of(1, after)["tired"], num.from_int(10))
         self.assertGreater(needs.of(2, after)["tired"], num.from_int(10))

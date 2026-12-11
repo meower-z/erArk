@@ -31,7 +31,7 @@ class WorldRoundtripTest(SlowTestCase):
         reg = schema.default_schema()
 
         build_oracle_world(self.world, npc_count=12)
-        initial_game = core.state()
+        initial_game = core.world().snapshot_with_index()
         w_initial = kworld.World.from_game_state(initial_game, reg)
         rt_initial = w_initial.to_game_state()
         self.assertEqual(rt_initial.index, kstate.EMPTY_DATA)
@@ -44,7 +44,7 @@ class WorldRoundtripTest(SlowTestCase):
             self.world, minutes=60, forced_1min=False, seed=SEED
         )
         self.assertGreater(len(trace), 0)
-        after_game = core.state()
+        after_game = core.world().snapshot_with_index()
         w_after = kworld.World.from_game_state(after_game, reg)
         rt_after = w_after.to_game_state()
         self.assertEqual(rt_after.index, kstate.EMPTY_DATA)

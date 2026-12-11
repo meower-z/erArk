@@ -59,7 +59,7 @@ for cid in (0, 1):
     chara_data.seed(cid, STANDARD_OUTFIT)
     place(cid, DEFAULT_SCENE)
 aim(0, 1)
-core.reset_state(kernel_data.reprojected(core.state()))
+core.reset_state(kernel_data.reprojected(core.world()))
 row = list(game_config.config_behavior_effect_data["ai_chat_instruct"])
 
 

@@ -69,7 +69,7 @@ class WorldTest(FastTestCase):
     def test_failed_check_leaves_no_chara(self) -> None:
         """状态核对失败的角色不改动内核状态，也不留在身份表里。同一个 id 随后可以再造"""
         self.world.chara(0, "博士")
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with (
             mock.patch.object(world, "STANDARD_OUTFIT", {}),
             mock.patch.object(
@@ -79,7 +79,7 @@ class WorldTest(FastTestCase):
         ):
             self.world.chara(1, "干员")
         self.assertEqual(reset_state.call_count, 0)
-        self.assertEqual(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
         self.assertNotIn(1, identity.table())
         self.world.chara(1, "干员")
         self.assertEqual(handle_premise.handle_normal_all(1), 1)
@@ -96,7 +96,7 @@ class WorldTest(FastTestCase):
             self.world.chara(1, "干员", position=ROOM)
             self.world.move(1, world.DEFAULT_SCENE)
         self.assertEqual(txn.call_count, 3)
-        standalone = core.state()
+        standalone = core.world().snapshot_with_index()
 
         self.world.reset()
         with mock.patch.object(
@@ -111,12 +111,41 @@ class WorldTest(FastTestCase):
                 self.world.move(1, world.DEFAULT_SCENE)
                 self.assertEqual(txn.call_count, 1)
             self.assertEqual(txn.call_count, 1)
-        self.assertEqual(core.state(), standalone)
+        self.assertEqual(core.world().snapshot_with_index(), standalone)
 
     def test_unknown_scene_refused(self) -> None:
         """不存在的场景路径抛 FixtureError"""
         with self.assertRaises(FixtureError):
             self.world.scene(["没有", "这里"])
+
+    def test_world_changed_detects_flushed_direct_and_index_writes(
+        self,
+    ) -> None:
+        """world_changed 能检出无事务直写并回流后的变化以及仅写派生索引的变化"""
+        self.world.chara(0, "博士")
+        stamp = world.record_world_stamp()
+        self.assertFalse(world.world_changed(stamp))
+
+        w = core.world()
+        epoch_before = w.epoch
+        w.set_table(None, "direct.unwrapped", 1)
+        core.instant()
+        self.assertEqual(w.epoch, epoch_before)
+        self.assertEqual(w.journal.pending_feed_count, 0)
+        self.assertTrue(world.world_changed(stamp))
+
+        stamp_after_direct = world.record_world_stamp()
+        self.assertFalse(world.world_changed(stamp_after_direct))
+
+        w.set_index("derived.probe", {"k": 1})
+        self.assertEqual(w.epoch, epoch_before)
+        self.assertEqual(w.journal.pending_feed_count, 0)
+        self.assertTrue(world.world_changed(stamp_after_direct))
+
+        stamp_after_idx = world.record_world_stamp()
+        self.assertFalse(world.world_changed(stamp_after_idx))
+        w.delete_index("derived.probe")
+        self.assertTrue(world.world_changed(stamp_after_idx))
 
     def test_reset_restores_state(self) -> None:
         """reset 单次重置内核，并恢复角色、仓库、场景、时钟、模板及通用配置（含删掉新增键）"""

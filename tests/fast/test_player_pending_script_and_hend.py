@@ -60,7 +60,7 @@ def _consume_one() -> core.Action:
 
 def _settled_state() -> core.GameState:
     """构造时钟与新一天已结算的当前 GameState 视图，供事件触发函数读取。"""
-    game = core.state()
+    game = core.world().snapshot_with_index()
     return core.with_data(
         game,
         {
@@ -98,7 +98,7 @@ class PlayerPendingScriptAndHEndTest(FastTestCase):
         self.assertEqual(player_reactions.planned_behaviors(), expected)
 
         decoded = kernel_state.decode(
-            kernel_state.encode(core.state()), tagged=True
+            kernel_state.encode(core.world()), tagged=True
         )
         self.assertEqual(player_reactions.planned_behaviors(decoded), expected)
 
@@ -121,7 +121,7 @@ class PlayerPendingScriptAndHEndTest(FastTestCase):
         self,
     ) -> None:
         """验证旧版 v33 单字典 player.script 存档可正常读取、追加第二条脚本并按 FIFO 消费。"""
-        doc = json.loads(json.dumps(kernel_state.encode(core.state())))
+        doc = json.loads(json.dumps(kernel_state.encode(core.world())))
         idle_status = core.Action(
             "0", "kernel.Idle", None, doc["clock"], 0
         ).status.value

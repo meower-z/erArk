@@ -99,7 +99,7 @@ class MapOperandReplayTest(FastTestCase):
                         base, "0", edits.edit_action(name, interrupts, carried)
                     )
                 )
-                saved_state = core.state()
+                saved_state = core.world().snapshot_with_index()
                 act = saved_state.characters["0"].action
                 _write_slot()
                 loaded, version = kernel_state.read(SAVE_ID)

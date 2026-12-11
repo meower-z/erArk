@@ -68,7 +68,7 @@ class BookmarksDebugStateTest(FastTestCase):
             bookmarks.add(["书", "藏品馆"])
             modes.set_debug(True)
         decoded = kernel_state.decode(
-            kernel_state.encode(core.state()), tagged=True
+            kernel_state.encode(core.world()), tagged=True
         )
         self.assertEqual(
             bookmarks.places(decoded), [["中枢", "博士房间"], ["书", "藏品馆"]]

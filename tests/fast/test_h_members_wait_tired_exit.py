@@ -57,7 +57,7 @@ class HMembersWaitTiredExitTest(FastTestCase):
         kernel_data.set_needs(0, hit=num.from_int(100))
         kernel_data.set_needs(AMIYA, hit=num.from_int(1))
         kernel_data.put(flags.set, AMIYA, is_h=True, tired=True)
-        base = kernel_data.reprojected(core.state())
+        base = kernel_data.reprojected(core.world())
         clock = base.clock
         act_player = core.Action("0", core.idle.name, None, clock, 30)
         act_amiya = core.Action(
@@ -89,12 +89,12 @@ class HMembersWaitTiredExitTest(FastTestCase):
             )
         )
         self.assertEqual(
-            events._group_exit_for(core.state(), str(AMIYA)), str(AMIYA)
+            events._group_exit_for(core.world(), str(AMIYA)), str(AMIYA)
         )
 
         core.step()
 
-        after = core.state()
+        after = core.world().snapshot_with_index()
         self.assertEqual(
             npc_constraints.kind_of(AMIYA, after),
             npc_constraints.GROUP_SEX_TIRED_EXIT,
@@ -128,7 +128,7 @@ class HMembersWaitTiredExitTest(FastTestCase):
             5,
             interrupt=False,
         )
-        before = core.state()
+        before = core.world().snapshot_with_index()
         self.assertEqual(events.tired_case(AMIYA, before), "group")
         self.assertIsNone(events.tired_case(KALTSIT, before))
 

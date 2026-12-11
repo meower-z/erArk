@@ -66,9 +66,9 @@ class LoadRebuildsDerivedTest(SlowTestCase):
         def wait() -> None:
             handle_instruct.handle_instruct(constant.Instruct.WAIT)
 
-        start = kernel.state().clock
+        start = kernel.world().clock
         with mock.patch.object(player_pick, "chooser", wait):
-            while kernel.state().clock < start + minutes:
+            while kernel.world().clock < start + minutes:
                 kernel.step()
 
     def values(self) -> dict[str, object]:

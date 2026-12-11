@@ -62,7 +62,7 @@ class ResetStepsTest(FastTestCase):
         """
         self.calls.clear()
         view.now_panel_id = constant.Panel.SEE_MAP
-        clock = core.state().clock
+        clock = core.world().clock
         empty = core.GameState(clock)
         core.reset_state(empty, why)
         return self.calls

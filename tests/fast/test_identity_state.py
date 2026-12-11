@@ -242,7 +242,7 @@ class ReconcileTest(FastTestCase):
             kernel_data.put(identity.put, record(cid, name))
             kernel_data.put(needs.set, cid, hunger=num.from_int(5))
         kernel_data.put(identity.discard, 51)
-        reconciled = kernel_data.reconcile(core.state())
+        reconciled = kernel_data.reconcile(core.world())
         offstage = core.value(reconciled, None, _store.OFFSTAGE)
         assert isinstance(offstage, Mapping)
         self.assertNotIn("51", offstage)

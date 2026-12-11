@@ -51,7 +51,7 @@ for cid in (0, 1):
     place(cid, DEFAULT_SCENE)
 aim(0, 1)
 aim(1, 1)
-core.reset_state(kernel_data.reprojected(core.state()))
+core.reset_state(kernel_data.reprojected(core.world()))
 random.seed(0)
 notices = []
 

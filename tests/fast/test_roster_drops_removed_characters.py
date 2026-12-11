@@ -26,11 +26,11 @@ class RosterDropsRemovedTest(FastTestCase):
         for cid, name in ((0, "博士"), (1, "阿米娅"), (2, "凯尔希")):
             self.world.chara(cid, name)
         kernel_data.put(roster.set_active, {1, 2})
-        game = actions.state_from_cache(base=core.state())
+        game = actions.state_from_cache(base=core.world().snapshot_with_index())
         self.assertEqual(sorted(game.characters), ["0", "1", "2"])
         core.reset_state(game)
         with kernel_data.writing():
             roster.set_active({1})
-        after = core.state()
+        after = core.world().snapshot_with_index()
         self.assertEqual(sorted(after.characters), ["0", "1"])
         self.assertEqual(roster.active_sorted(after), (1,))

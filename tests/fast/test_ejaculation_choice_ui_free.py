@@ -24,7 +24,7 @@ for cid in (0, 1):
     chara_data.seed(cid, {})
     place(cid, DEFAULT_SCENE)
 aim(0, 1)
-core.reset_state(kernel_data.reprojected(core.state()))
+core.reset_state(kernel_data.reprojected(core.world()))
 shots = []
 service.ejaculation_flow = lambda *args, **kwargs: (shots.append([*args]), ())[1]
 service.instuct_judege.calculation_instuct_judege = lambda *args, **kwargs: [1]

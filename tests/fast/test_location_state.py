@@ -53,7 +53,7 @@ class LocationStateTest(FastTestCase):
 
     def test_old_island_moves_into_state(self) -> None:
         """旧罗德岛对象的位置与移动写进 GameState，属性从对象上删掉。两个属性都在时交回 0"""
-        at = game_time.at(core.state().clock + 600)
+        at = game_time.at(core.world().clock + 600)
         island = SimpleNamespace(
             current_location=[AEGIR, 1701],
             move_target_and_time=[5, 0, at],

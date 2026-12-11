@@ -238,7 +238,7 @@ class DT2AStructFieldReadsTest(FastTestCase):
     def test_staged_draft_offstage_and_game_state_parity(self) -> None:
         """草稿暂存、离场角色与显式 GameState 读取保持完全一致"""
         self._seed_live_world()
-        snap = core.state()
+        snap = core.world().snapshot_with_index()
         self.assertTrue(flags.get(1, "is_h", snap))
         self.assertEqual(action_info.get(1, "talk_count", snap), 5)
         self.assertEqual(h_state.get(1, "bondage", snap), 3)
@@ -279,7 +279,7 @@ class DT2AStructFieldReadsTest(FastTestCase):
         self.assertEqual(first_record.get(1, "first_meet"), 0)
         self.assertTrue(first_record.has_part_sex(1, 6))
         self.assertTrue(player_collection.bonus(2, 1))
-        off_snap = core.state()
+        off_snap = core.world().snapshot_with_index()
         self.assertEqual(flags.get(1, "is_h", off_snap), flags.get(1, "is_h"))
         self.assertEqual(
             action_info.get(1, "talk_count", off_snap),

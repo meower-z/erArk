@@ -284,7 +284,7 @@ class DT2BNumStructDomainsTest(FastTestCase):
     ) -> None:
         """草稿暂存、离场角色、点时刻快照隔离与显式 GameState 读取保持完全一致"""
         self._seed_live_world()
-        snap = core.state()
+        snap = core.world().snapshot_with_index()
         needs_snap = needs.of(1)
         meters_snap = h_meters.of(1)
         hyp_snap = hypnosis.of(1)
@@ -343,7 +343,7 @@ class DT2BNumStructDomainsTest(FastTestCase):
         self.assertEqual(player_ability.get(1, "follow_count"), 3)
         self.assertEqual(pregnancy.milk_max(1), 350)
         self.assertEqual(pregnancy.get(1, "fetus_count"), 2)
-        off_snap = core.state()
+        off_snap = core.world().snapshot_with_index()
         self.assertEqual(needs.get(1, "tired", off_snap), needs.get(1, "tired"))
         self.assertEqual(
             h_meters.get(1, "eja", off_snap), h_meters.get(1, "eja")

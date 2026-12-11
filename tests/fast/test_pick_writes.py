@@ -41,7 +41,7 @@ class PickCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅")
         self.enterContext(player_pick.picking())
-        self.before = core.state()
+        self.before = core.world().snapshot_with_index()
 
     def write(self) -> None:
         """执行一次 GameState 写入并计划一次打断"""
@@ -50,7 +50,7 @@ class PickCase(FastTestCase):
 
     def assert_untouched(self) -> None:
         """断言内核状态与选择草稿状态都与进入选择块前相同"""
-        self.assertIs(core.state(), self.before)
+        self.assertEqual(core.world().snapshot_with_index(), self.before)
         self.assertFalse(core.in_pick_draft())
 
 
@@ -227,7 +227,7 @@ class ResetInPickTest(PickCase):
             mock.patch.object(new_round_inherit_service, "build", build)
         )
         core.load(load_order.LOAD_ORDER)
-        self.before = core.state()
+        self.before = core.world().snapshot_with_index()
 
     def test_failed_reset_keeps_state(self) -> None:
         """选择块内启动新周目失败时，异常传播且内核状态与写入、打断不变"""
@@ -247,7 +247,7 @@ class ResetInPickTest(PickCase):
                 kernel_state.new_round({})
                 self.assertFalse(core.in_pick_draft())
         self.assertEqual(self.setups, 1)
-        self.assertIsNot(core.state(), self.before)
+        self.assertNotEqual(core.world().snapshot_with_index(), self.before)
         self.assertFalse(core.in_pick_draft())
         self.assertIsNone(inventory.items(1).get(ITEM))
 

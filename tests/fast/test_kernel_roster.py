@@ -31,19 +31,21 @@ class RosterTest(KernelTestCase):
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> tuple[str]:
-            picked.append((who, core.state().clock))
+            picked.append((who, core.world().clock))
             return (who,)
 
         self.start(game(30, {"a": 50}, {"a": {"bring": True}}), toy)
         core.step()
-        added = core.state().characters["c"]
+        added = core.world().snapshot().characters["c"]
         self.assertEqual(dict(added.data), {"from": "a"})
         self.assertTrue(kernel_state.is_persistent_map(added.data))
         core.step()
         self.assertEqual(picked, [("c", 30)])
-        self.assertEqual(core.state().characters["c"].action.start, 30)
+        self.assertEqual(core.world().action("c").start, 30)
         with self.assertRaisesRegex(RuntimeError, "already in the game"):
-            core.preview(core.state(), (core.AddCharacter("c"),))
+            core.preview(
+                core.world().snapshot_with_index(), (core.AddCharacter("c"),)
+            )
 
     def test_removal_in_an_event_scan(self) -> None:
         """a 的事件移除 a 自己，b 的事件移除条件同样成立的 c：都不抛 KeyError，被移除的角色不再结算"""
@@ -73,7 +75,7 @@ class RosterTest(KernelTestCase):
             toy,
         )
         core.step()
-        self.assertEqual(sorted(core.state().characters), ["b", "c"])
+        self.assertEqual(list(core.world().character_keys()), ["b", "c"])
         core.reset_state(
             game(
                 0,
@@ -82,7 +84,7 @@ class RosterTest(KernelTestCase):
             )
         )
         core.step()
-        self.assertEqual(sorted(core.state().characters), ["b"])
+        self.assertEqual(list(core.world().character_keys()), ["b"])
         self.assertEqual(fired, [("Leave", "a"), ("Leave", "b")])
 
     def test_unknown_character(self) -> None:
@@ -127,14 +129,14 @@ class PickTest(KernelTestCase):
         )
         for answer in answers:
             self.start(game(0, {"a": 0, "b": 9}), self.picking(answer))
-            before = core.state()
+            before = core.world().snapshot_with_index()
             with self.assertRaisesRegex(RuntimeError, "pick returned"):
                 core.step()
-            self.assertIs(core.state(), before)
+            self.assertEqual(core.world().snapshot_with_index(), before)
         good = self.picking(lambda work, who: core.new_action(work, who, 4))
         self.start(game(0, {"a": 0}), good)
         core.step()
-        self.assertEqual(core.state().characters["a"].action.duration, 4)
+        self.assertEqual(core.world().action("a").duration, 4)
 
     def test_effects_dropped_in_a_pick_raise(self) -> None:
         """选行动里调用交回效果的导出调用、又丢掉效果：DroppedChanges，GameState 不变"""
@@ -152,10 +154,10 @@ class PickTest(KernelTestCase):
             return (who,)
 
         self.start(game(0, {"a": 0}), toy)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaises(core.DroppedChanges):
             core.step()
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
 
     def test_action_data_must_be_json(self) -> None:
         """行动数据里有函数或非字符串的键：行动开始抛 TypeError，GameState 不变"""
@@ -167,7 +169,7 @@ class PickTest(KernelTestCase):
                     )
                 )
                 self.start(game(0, {"a": 0}), toy)
-                before = core.state()
+                before = core.world().snapshot_with_index()
                 with self.assertRaisesRegex(TypeError, "JSON"):
                     core.step()
-                self.assertIs(core.state(), before)
+                self.assertEqual(core.world().snapshot_with_index(), before)

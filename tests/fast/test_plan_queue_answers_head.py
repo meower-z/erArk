@@ -51,7 +51,7 @@ class PlanQueueAnswersHeadTest(FastTestCase):
             """博士行动开始时结算的替身：记下博士开始的行为，等待开始时给干员施加等待约束"""
             behavior = activity.behavior(0)
             player_starts.append(
-                (behavior.behavior_id, core.state().clock, behavior.duration)
+                (behavior.behavior_id, core.world().clock, behavior.duration)
             )
             if behavior.behavior_id == constant.Behavior.WAIT:
                 npc_constraints.hold_wait(NPC, 5)
@@ -67,7 +67,7 @@ class PlanQueueAnswersHeadTest(FastTestCase):
             npc_starts.append(
                 (
                     behavior.behavior_id,
-                    core.state().clock,
+                    core.world().clock,
                     actions.minutes(behavior.start_time),
                 )
             )

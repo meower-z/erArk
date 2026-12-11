@@ -81,7 +81,7 @@ class LoadIsResetTest(SlowTestCase):
             """Reset 的输出钩子：记下此刻的时钟与开始门的计数"""
             self.resets.append(
                 (
-                    kernel.state().clock,
+                    kernel.world().clock,
                     game_time.minutes(game_time.now()),
                     start_gate.calls,
                 )
@@ -122,7 +122,7 @@ class LoadIsResetTest(SlowTestCase):
         index = game("Script.Modules.save_load.index")
         legacy_save = game("tests.legacy_save")
         self.instruct("WAIT")
-        saved = core.state()
+        saved = core.world().snapshot_with_index()
         save_handle.establish_save(SAVE_ID)
         if old:
             roster = game("Script.Modules.domains.roster")
@@ -138,7 +138,7 @@ class LoadIsResetTest(SlowTestCase):
             legacy_save.write_head(SAVE_ID, head)
             legacy_save.write_cache(SAVE_ID, legacy_cache)
         self.instruct("WAIT")
-        self.assertNotEqual(core.state().clock, saved.clock)
+        self.assertNotEqual(core.world().clock, saved.clock)
         self.resets.clear()
         return saved
 
@@ -152,14 +152,14 @@ class LoadIsResetTest(SlowTestCase):
 
         core = game("Script.Kernel.core")
         self.save()
-        before_state = core.state()
+        before_state = core.world().snapshot_with_index()
         before = (pick_guard.fingerprint(), listing(self.folder))
         self.instruct("SAVE", f"No.{SAVE_ID} ", "返回", "[返回]")
         self.assertEqual(
             (pick_guard.fingerprint(), listing(self.folder)), before
         )
         self.assertEqual(self.resets, [])
-        self.assertIs(core.state(), before_state)
+        self.assertEqual(core.world().snapshot_with_index(), before_state)
 
     def test_load_swaps_whole_state(self) -> None:
         """确认读取：内核状态是存档时的，Reset 看到的时钟是存档的，选择里没有行动开始，回到主界面"""
@@ -171,7 +171,7 @@ class LoadIsResetTest(SlowTestCase):
         saved = self.save()
         calls = start_gate.calls
         self.load()
-        self.assertEqual(core.state(), saved)
+        self.assertEqual(core.world().snapshot_with_index(), saved)
         self.assertEqual(self.resets, [(saved.clock, saved.clock, calls)])
         self.assertEqual(start_gate.calls, calls)
         self.assertEqual(view.now_panel_id, constant.Panel.IN_SCENE)
@@ -183,7 +183,7 @@ class LoadIsResetTest(SlowTestCase):
         roster = game("Script.Modules.domains.roster")
         saved = self.save(old=True)
         self.load()
-        loaded = core.state()
+        loaded = core.world().snapshot_with_index()
         self.assertEqual(loaded.clock, saved.clock)
         self.assertEqual(
             set(loaded.characters),

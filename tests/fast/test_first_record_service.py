@@ -44,7 +44,7 @@ with kernel_data.writing():
         fr.first_part_sex_dict[2] = {"id": -1, "time": when, "place": where,
                                      "posture": "p", "item": 1}
     playthrough.set_game_round(1)
-carried = first_record.carry_for_new_round({1: None}, core.state())
+carried = first_record.carry_for_new_round({1: None}, core.world())
 with kernel_data.writing():
     first_record.clear(1)
     first_record.restore_for_new_round(1, 1, carried)

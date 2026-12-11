@@ -401,7 +401,7 @@ class TestOldSaveAgeAndBodyType(SlowTestCase):
                 path: sorted(scene_state.occupants(scene.scene_path))
                 for path, scene in constant.scene_data.items()
             },
-            "data": dict(core.state().data),
+            "data": dict(core.world().global_data()),
         }
         for cid, chara in identity.table().items():
             growth = growth_mod.of(cid)

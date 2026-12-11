@@ -121,7 +121,7 @@ class ActionEndTest(KernelTestCase):
         core.step()
         core.step()
         core.step()
-        act = core.state().characters["A"].action
+        act = core.world().action("A")
         self.assertEqual(
             (
                 act.action_id,
@@ -180,7 +180,7 @@ class ActionEndTest(KernelTestCase):
         )
         self.assertEqual(instants, [(10, 0), (10, 1), (10, 2)])
         self.assertEqual(ended, [])
-        self.assertEqual(core.state().clock, 10)
+        self.assertEqual(core.world().clock, 10)
 
     def test_k4_zero_minute_kind_with_end_wraps_up(self) -> None:
         """有结束函数的 0 分钟 Work 在第 10 分钟收尾"""
@@ -193,7 +193,7 @@ class ActionEndTest(KernelTestCase):
         """Work 进行中时 reset_state 换入第 20 分钟（Work 已过结束的分钟）：换入时不运行结束函数"""
         _, log, ended = self.toy_world(3)
         core.step()
-        old = core.state()
+        old = core.world().snapshot_with_index()
         core.reset_state(core.GameState(20, old.characters, old.data))
         self.assertEqual(ended, [])
 
@@ -203,8 +203,8 @@ class ActionEndTest(KernelTestCase):
         for _ in range(4):
             core.step()
         self.assertIn(("leave", "A", 10), log)
-        self.assertNotIn("A", core.state().characters)
-        self.assertGreater(core.state().clock, 13)
+        self.assertNotIn("A", core.world().character_keys())
+        self.assertGreater(core.world().clock, 13)
         self.assertEqual(ended, [])
 
 
@@ -245,8 +245,8 @@ class EndRegistrationTest(KernelTestCase):
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
             if (
-                core.state().characters[who].action.action_id == core.idle.name
-                and core.state().clock == 10
+                core.world().action(who).action_id == core.idle.name
+                and core.world().clock == 10
             ):
                 return core.Intercept(core.new_action(work, who, 2))
             return core.Intercept(core.new_action(rest, who, 60))

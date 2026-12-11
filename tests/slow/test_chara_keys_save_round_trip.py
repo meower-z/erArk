@@ -99,9 +99,9 @@ class CharaKeysSaveRoundTripTest(SlowTestCase):
         )
         self.assertEqual(relations.trust(cid), 12.5)
         self.assertEqual(chara_life.borrow_book_id_set(cid), {2, 5})
-        clock = core.state().clock
+        clock = core.world().clock
         instruct(self.world, constant.Instruct.WAIT)
-        self.assertGreater(core.state().clock, clock)
+        self.assertGreater(core.world().clock, clock)
         self.assertEqual(chara_profile.nick_name(cid), "甲")
 
     def test_fallen_operator_inherits_choice_social(self) -> None:

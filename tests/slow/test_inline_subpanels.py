@@ -67,10 +67,10 @@ class InlineSubpanelTest(SlowTestCase):
             finally:
                 changed.append(self.pick_guard.fingerprint() != before)
 
-        clock = self.core.state().clock
+        clock = self.core.world().clock
         self.started.clear()
         self.tests_world.act(pick)
-        return clock, self.core.state().clock, changed[0]
+        return clock, self.core.world().clock, changed[0]
 
     def player_starts(self) -> list[tuple[str, int]]:
         """这次选择以来玩家开始的行动：(action_id, 分钟数)"""
@@ -162,14 +162,14 @@ class InlineSubpanelTest(SlowTestCase):
         current = self.npcs[0]
         self.assertEqual(activity.target(0), current)
         with player_pick.picking():
-            before = self.core.state()
+            before = self.core.world().snapshot_with_index()
             image.CharacterImageButton(current, 120).change_target()
             image.CharacterImageButton(0, 120).change_target()
             name_button = info.SeeCharacterInfoByNameDrawInScene(
                 str(current), 120, True, False, 0
             )
             name_button.see_character()
-            self.assertIs(self.core.state(), before)
+            self.assertEqual(self.core.world().snapshot_with_index(), before)
         self.assertEqual(activity.target(0), current)
 
     def test_in_scene_status_panel_only_builds_target(self) -> None:

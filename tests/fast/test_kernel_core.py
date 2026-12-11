@@ -87,7 +87,7 @@ class StepTest(KernelTestCase):
                 [("elapse", "3")],
             ],
         )
-        self.assertEqual(core.state().clock, 3)
+        self.assertEqual(core.world().clock, 3)
 
     def test_run_is_steps_forever(self) -> None:
         """core.run 的结算顺序与逐次调用 step() 的相同"""
@@ -116,7 +116,7 @@ class StepTest(KernelTestCase):
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
-            if core.value(core.state(), who, "pick") is True:
+            if core.world().character_data(who).get("pick") is True:
                 core.step()
             return core.Intercept(core.new_action(nest, who, 1))
 
@@ -131,10 +131,10 @@ class StepTest(KernelTestCase):
             game(0, {"a": 5}, {"a": {"nest": True}}),
         ):
             self.start(state, toy)
-            before = core.state()
+            before = core.world().snapshot_with_index()
             with self.assertRaisesRegex(RuntimeError, "inside a step"):
                 core.step()
-            self.assertIs(core.state(), before)
+            self.assertEqual(core.world().snapshot_with_index(), before)
 
     def test_raising_start_leaves_the_state(self) -> None:
         """行动开始时抛错：这一步之前的 GameState 原样留着，下一步照常"""
@@ -152,13 +152,13 @@ class StepTest(KernelTestCase):
             return core.Intercept(core.new_action(fragile, who, 2))
 
         self.start(game(0, {"a": 0}), toy)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaises(ValueError):
             core.step()
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
         fail[0] = False
         core.step()
-        after = core.state().characters["a"]
+        after = core.world().snapshot().characters["a"]
         self.assertEqual(after.action.action_id, fragile.name)
         self.assertIs(after.data["done"], True)
 
@@ -285,7 +285,7 @@ class ResetTest(KernelTestCase):
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> tuple[str]:
-            picked.append((who, core.state().clock))
+            picked.append((who, core.world().clock))
             return (who,)
 
         self.start(game(0, {"a": 0}), toy)
@@ -294,7 +294,7 @@ class ResetTest(KernelTestCase):
         new = game(40, {"b": 40})
         core.reset_state(new)
         self.assertEqual(resets, [new])
-        self.assertEqual(core.state(), new)
+        self.assertEqual(core.world().snapshot_with_index(), new)
         core.step()
         self.assertEqual(picked, [("a", 0), ("b", 40)])
 
@@ -312,7 +312,7 @@ class ResetTest(KernelTestCase):
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
-            picked.append((who, core.state().clock))
+            picked.append((who, core.world().clock))
             if who == "a":
                 try:
                     core.reset_state(new)
@@ -323,11 +323,11 @@ class ResetTest(KernelTestCase):
         self.start(game(0, {"a": 0}), toy)
         core.step()
         self.assertEqual(started, [])
-        self.assertEqual(core.state(), new)
+        self.assertEqual(core.world().snapshot_with_index(), new)
         core.step()
         self.assertEqual(picked, [("a", 0), ("b", 90)])
         self.assertEqual(started, ["b"])
-        self.assertEqual(core.state().characters["b"].action.start, 90)
+        self.assertEqual(core.world().action("b").start, 90)
 
     def test_reset_mid_settlement_raises(self) -> None:
         """事件、行动开始、时间流逝、规则里 reset_state 都抛 RuntimeError，GameState 不变"""
@@ -341,12 +341,12 @@ class ResetTest(KernelTestCase):
             with self.subTest(where):
                 toy = Toy()
                 self.start(build(toy), toy)
-                before = core.state()
+                before = core.world().snapshot_with_index()
                 with self.assertRaisesRegex(
                     RuntimeError, "forbidden during settlement"
                 ):
                     core.step()
-                self.assertIs(core.state(), before)
+                self.assertEqual(core.world().snapshot_with_index(), before)
 
     def test_reset_inside_a_reset_hook_raises(self) -> None:
         """Reset 钩子里再 reset_state 抛 RuntimeError，GameState 不变"""
@@ -361,12 +361,12 @@ class ResetTest(KernelTestCase):
             return (new, why)
 
         self.start(game(0, {"a": 0}), toy)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaisesRegex(
             RuntimeError, "forbidden during settlement"
         ):
             core.reset_state(game(1, {"a": 1}))
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
         core.step()
 
     def call_reset(self) -> None:
@@ -466,7 +466,7 @@ class ResetHookTest(KernelTestCase):
             new: core.GameState, why: core.Data
         ) -> tuple[core.GameState, core.Data]:
             seen.append(
-                (core.state().clock, game_time.minutes(game_time.now()))
+                (core.world().clock, game_time.minutes(game_time.now()))
             )
             return (new, why)
 
@@ -517,11 +517,11 @@ class ResetHookTest(KernelTestCase):
             ("unregistered", self.with_action(replace(idle, action_id="x"))),
         ]
         self.start(game(0, {"a": 0}), Toy())
-        before = core.state()
+        before = core.world().snapshot_with_index()
         for name, state in bad:
             with self.subTest(name), self.assertRaises(RuntimeError):
                 core.reset_state(state)
-            self.assertIs(core.state(), before)
+            self.assertEqual(core.world().snapshot_with_index(), before)
         for name, state in bad:
             with self.subTest("hook " + name):
                 toy = Toy()
@@ -535,10 +535,10 @@ class ResetHookTest(KernelTestCase):
                     return (out, why)
 
                 core.load((toy.module,))
-                kept = core.state()
+                kept = core.world().snapshot_with_index()
                 with self.assertRaises(RuntimeError):
                     core.reset_state(game(0, {"a": 0}))
-                self.assertIs(core.state(), kept)
+                self.assertEqual(core.world().snapshot_with_index(), kept)
 
     def test_clock_change_raises(self) -> None:
         """钩子改了时钟抛 RuntimeError，state() 不变"""
@@ -551,11 +551,11 @@ class ResetHookTest(KernelTestCase):
             return (replace(new, clock=new.clock + 1), why)
 
         self.start(game(0, {"a": 0}), Toy())
-        before = core.state()
+        before = core.world().snapshot_with_index()
         core.load((toy.module,))
         with self.assertRaisesRegex(RuntimeError, "changed the clock"):
             core.reset_state(game(10, {"a": 10}))
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
 
     def test_raising_hook_keeps_state(self) -> None:
         """钩子抛错时 state() 与它的时钟都回到调用前"""
@@ -568,11 +568,11 @@ class ResetHookTest(KernelTestCase):
             raise ValueError("boom")
 
         self.start(game(0, {"a": 0}), Toy())
-        before = core.state()
+        before = core.world().snapshot_with_index()
         core.load((toy.module,))
         with self.assertRaisesRegex(ValueError, "boom"):
             core.reset_state(game(10, {"a": 10}))
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
         self.assertEqual(core.instant()[0], 0)
 
     def test_state_change_accepts_plain_dict_old_matching_map(self) -> None:
@@ -618,9 +618,9 @@ class TwoStepTimeElapseTest(KernelTestCase):
         def evolve(
             start: int, end: int
         ) -> tuple[int, int] | core.Intercept[core.Effects]:
-            self.assertEqual(core.state().clock, end)
+            self.assertEqual(core.world().clock, end)
             intervals.append((start, end))
-            cur = core.value(core.state(), "a", "energy")
+            cur = core.world().character_data("a").get("energy")
             assert isinstance(cur, int)
             return core.Intercept(
                 (core.StateChange("a", "energy", cur, cur + (end - start)),)
@@ -635,14 +635,14 @@ class TwoStepTimeElapseTest(KernelTestCase):
 
         self.start(game(10, {"a": 20}, {"a": {"energy": 0}}), toy)
         core.step()
-        self.assertEqual(core.state().clock, 14)
-        self.assertEqual(core.value(core.state(), "a", "energy"), 4)
+        self.assertEqual(core.world().clock, 14)
+        self.assertEqual(core.world().character_data("a").get("energy"), 4)
         self.assertEqual(intervals, [(10, 14)])
         self.assertEqual(causes, ["time_elapse"])
 
         core.step()
-        self.assertEqual(core.state().clock, 18)
-        self.assertEqual(core.value(core.state(), "a", "energy"), 8)
+        self.assertEqual(core.world().clock, 18)
+        self.assertEqual(core.world().character_data("a").get("energy"), 8)
         self.assertEqual(intervals, [(10, 14), (14, 18)])
 
     def test_clamp_zero_delta_is_allowed_and_invalid_bounds_raise(
@@ -664,15 +664,15 @@ class TwoStepTimeElapseTest(KernelTestCase):
 
         self.start(game(10, {"a": 20}), toy)
         core.step()
-        self.assertEqual(core.state().clock, 10)
+        self.assertEqual(core.world().clock, 10)
         self.assertEqual(seen, [(10, 10)])
 
         for invalid in (9, 21, True, False, "15", None):
             bad_val[0] = invalid
-            before = core.state()
+            before = core.world().snapshot_with_index()
             with self.assertRaisesRegex(RuntimeError, "clamp_time_elapse"):
                 core.step()
-            self.assertIs(core.state(), before)
+            self.assertEqual(core.world().snapshot_with_index(), before)
 
     def test_current_time_window_lifetime_across_settlement_and_failures(
         self,

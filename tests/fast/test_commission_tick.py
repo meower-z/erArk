@@ -48,7 +48,7 @@ class CommissionTickTest(FastTestCase):
         )
         player = self.world.chara(0, "博士")
         behave(player.cid, constant.Behavior.SLEEP, duration=600)
-        self.base = core.state().clock
+        self.base = core.world().clock
         action = core.Action("0", core.idle.name, None, self.base, 600)
         core.load((time_hooks,))
         core.reset_state(
@@ -56,7 +56,7 @@ class CommissionTickTest(FastTestCase):
                 core.GameState(
                     self.base,
                     Map({"0": core.Character(action)}),
-                    core.state().data,
+                    core.world().global_data(),
                 ),
                 {
                     time_hooks.TICKED: self.base,
@@ -71,18 +71,18 @@ class CommissionTickTest(FastTestCase):
         end = game_time.at(self.base) + datetime.timedelta(minutes=8)
         kernel_data.written(commission.start, COMMISSION, [], end, [])
         core.step()
-        self.assertEqual(core.state().clock, self.base + 5)
+        self.assertEqual(core.world().clock, self.base + 5)
         self.assertIn(COMMISSION, commission.ongoing())
         self.assertNotIn(COMMISSION, commission.finished())
         core.step()
-        self.assertEqual(core.state().clock, self.base + 8)
+        self.assertEqual(core.world().clock, self.base + 8)
         self.assertNotIn(COMMISSION, commission.ongoing())
         self.assertIn(COMMISSION, commission.finished())
-        self.assertEqual(core.state().characters["0"].action, self.action)
+        self.assertEqual(core.world().action("0"), self.action)
         core.step()
         expected_next = min(
             self.base + 8 + time_hooks.PERIODIC_STOP_MINUTES,
             self.base + 600,
             game_time.next_midnight(self.base + 8),
         )
-        self.assertEqual(core.state().clock, expected_next)
+        self.assertEqual(core.world().clock, expected_next)

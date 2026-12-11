@@ -58,13 +58,13 @@ def state(clock: int, ticked: int, settled_day: int) -> core.GameState:
                 core.frozen_data(
                     {
                         **{
-                            key: _store.get(who, key, core.state())
+                            key: _store.get(who, key, core.world())
                             for key in activity.KEYS
                         },
                         needs.KEY: cast(
-                            core.JSON, needs.of(int(who), core.state())
+                            core.JSON, needs.of(int(who), core.world())
                         ),
-                        flags.KEY: _store.get(who, flags.KEY, core.state()),
+                        flags.KEY: _store.get(who, flags.KEY, core.world()),
                     }
                 ),
             )
@@ -72,7 +72,7 @@ def state(clock: int, ticked: int, settled_day: int) -> core.GameState:
         }
     )
     return core.with_data(
-        core.GameState(clock, characters, core.state().data),
+        core.GameState(clock, characters, core.world().global_data()),
         {
             time_hooks.TICKED: ticked,
             time_hooks.SETTLED_DAY: settled_day,
@@ -345,13 +345,13 @@ class PrecedenceTest(FastTestCase):
                     core.frozen_data(
                         {
                             **{
-                                key: _store.get(who, key, core.state())
+                                key: _store.get(who, key, core.world())
                                 for key in activity.KEYS
                             },
                             needs.KEY: cast(
-                                core.JSON, needs.of(int(who), core.state())
+                                core.JSON, needs.of(int(who), core.world())
                             ),
-                            flags.KEY: _store.get(who, flags.KEY, core.state()),
+                            flags.KEY: _store.get(who, flags.KEY, core.world()),
                         }
                     ),
                 )
@@ -359,7 +359,7 @@ class PrecedenceTest(FastTestCase):
             }
         )
         game = core.with_data(
-            core.GameState(NOON, characters, core.state().data),
+            core.GameState(NOON, characters, core.world().global_data()),
             {
                 time_hooks.TICKED: NOON,
                 time_hooks.SETTLED_DAY: game_time.day(NOON),

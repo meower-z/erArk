@@ -76,7 +76,7 @@ class BridgeInterruptsTest(FastTestCase):
         ticked -- 上一次连续演化结算到的时钟，默认等于 clock
         durations -- 可选，覆盖指定角色的行动时长
         """
-        game = core.state()
+        game = core.world().snapshot_with_index()
         kept = {who: chara.data for who, chara in game.characters.items()}
         dur_map = durations or {}
         characters = Map(
@@ -95,7 +95,7 @@ class BridgeInterruptsTest(FastTestCase):
             }
         )
         data = core.with_data(
-            core.GameState(clock, characters, core.state().data),
+            core.GameState(clock, characters, core.world().global_data()),
             {
                 time_hooks.TICKED: clock if ticked is None else ticked,
                 time_hooks.SETTLED_DAY: game_time.day(clock),
@@ -144,8 +144,8 @@ class BridgeInterruptsTest(FastTestCase):
         Return arguments:
         bool -- 结束时为真
         """
-        act = core.state().characters[who].action
-        return act.end_time <= core.state().clock
+        act = core.world().action(who)
+        return act.end_time <= core.world().clock
 
     def test_woken_npc_is_interrupted_in_the_same_step(self) -> None:
         """
@@ -159,9 +159,9 @@ class BridgeInterruptsTest(FastTestCase):
         with self._noise(0, 2):
             core.step()
         self.assertEqual(
-            core.state().data[time_hooks.TICKED], CLOCK, "time_elapse"
+            core.world().global_data()[time_hooks.TICKED], CLOCK, "time_elapse"
         )
-        self.assertEqual(core.state().clock, CLOCK, "推进 5 分钟到达 CLOCK")
+        self.assertEqual(core.world().clock, CLOCK, "推进 5 分钟到达 CLOCK")
         self.assertEqual(needs.noise_woken(), {}, "名单清空")
         woke = npc_reactions.action_for(2)
         assert woke is not None
@@ -242,7 +242,7 @@ class BridgeInterruptsTest(FastTestCase):
             before_writes = w.journal.pending_feed_count
             core.interrupt("3")
             self.assertEqual(w.journal.pending_feed_count, before_writes)
-        self.assertEqual(set(core.state().characters), {"0", "1", "2"})
+        self.assertEqual(set(core.world().character_keys()), {"0", "1", "2"})
 
 
 class TimeElapseEarlyEndSingleInterruptTest(FastTestCase):
@@ -272,7 +272,7 @@ class TimeElapseEarlyEndSingleInterruptTest(FastTestCase):
 
     def _reset_before_elapse(self, clock: int) -> None:
         """重置内核为 clock - 5，玩家在 clock 结束以驱动单步 5 分钟 time_elapse，干员行动持续到 clock + 100"""
-        game = core.state()
+        game = core.world().snapshot_with_index()
         kept = {who: chara.data for who, chara in game.characters.items()}
         start_clock = clock - 5
         characters = Map(
@@ -327,14 +327,14 @@ class TimeElapseEarlyEndSingleInterruptTest(FastTestCase):
             ) as stage_spy,
         ):
             core.step()
-        self.assertEqual(core.state().clock, clock)
+        self.assertEqual(core.world().clock, clock)
         self.assertEqual(stage_spy.call_count, 0)
         self.assertEqual(
             [e for e in self.applied[-1] if isinstance(e, core.Interrupt)],
             [core.Interrupt(str(self.npc))],
         )
         self.assertIs(
-            core.state().characters[str(self.npc)].action.status,
+            core.world().action(str(self.npc)).status,
             core.ActionStatus.INTERRUPTED,
         )
 
@@ -354,7 +354,7 @@ class TimeElapseEarlyEndSingleInterruptTest(FastTestCase):
             ) as stage_spy,
         ):
             core.step()
-        self.assertEqual(core.state().clock, clock)
+        self.assertEqual(core.world().clock, clock)
         self.assertEqual(stage_spy.call_count, 0)
         self.assertEqual(
             [e for e in self.applied[-1] if isinstance(e, core.Interrupt)],

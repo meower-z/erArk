@@ -348,7 +348,7 @@ class NoNestedResolutionTest(SlowTestCase):
             Return arguments:
             None -- 无返回值
             """
-            game = core.state()
+            game = core.world().snapshot_with_index()
             act = game.characters["0"].action
             opened.append((game.clock, act.start + act.duration))
             real_resolve(discoverer_id, from_hidden_sex_flag)

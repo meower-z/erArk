@@ -90,11 +90,11 @@ class AddPanelDraftingTest(FastTestCase):
         self.world.chara(1, "阿米娅")
         self.enterContext(mock.patch.dict(constant.panel_data))
         self.enterContext(player_pick.picking())
-        self.before = core.state()
+        self.before = core.world().snapshot_with_index()
 
     def assert_untouched(self) -> None:
         """断言内核状态对象未变且选择草稿未打开。"""
-        self.assertIs(core.state(), self.before)
+        self.assertEqual(core.world().snapshot_with_index(), self.before)
         self.assertFalse(core.in_pick_draft())
 
     def test_drafted_panel_commits_edit(self) -> None:

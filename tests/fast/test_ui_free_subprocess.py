@@ -19,7 +19,7 @@ from Script.Kernel import core
 payload["talents"] = len(game_config.config_talent) > 0
 payload["behaviors"] = len(game_config.config_behavior_must_settle_cid_list)
 payload["talk"] = len(game_config.config_talk)
-payload["characters"] = len(core.state().characters)
+payload["characters"] = len(core.world().character_keys())
 """
 """只载入天赋表启动后，检查天赋表非空、必结行为表与口上表为空且内核角色数为 0 的子进程代码片段。"""
 CHINESE_RUN = """

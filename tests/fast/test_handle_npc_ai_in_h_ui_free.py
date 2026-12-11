@@ -38,7 +38,7 @@ for cid in (0, 1):
 aim(0, 1)
 kernel_data.put(flags.set, 0, is_h=True)
 kernel_data.put(flags.set, 1, is_h=True)
-core.reset_state(kernel_data.reprojected(core.state()))
+core.reset_state(kernel_data.reprojected(core.world()))
 
 
 class Picked(Exception):

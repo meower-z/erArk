@@ -86,19 +86,19 @@ class SaveLoadKernelStateTest(SlowTestCase):
         core = game("Script.Kernel.core")
         save_handle = game("Script.Core.save_handle")
         self.wait(3)
-        saved = core.state()
+        saved = core.world().snapshot_with_index()
         saved_time = game_time.now()
         self.assertGreater(len(saved.characters), 1, "开局后已有干员")
         save_handle.establish_save(SAVE_ID)
         try:
             self.wait()
-            self.assertNotEqual(core.state().clock, saved.clock)
+            self.assertNotEqual(core.world().clock, saved.clock)
             save_handle.input_load_save(SAVE_ID)
         finally:
             shutil.rmtree(
                 save_handle.get_save_dir_path(SAVE_ID), ignore_errors=True
             )
-        resumed = core.state()
+        resumed = core.world().snapshot_with_index()
         self.assertEqual(resumed.clock, saved.clock)
         self.assertEqual(game_time.now(), saved_time)
         self.assertEqual(npc_view(resumed), npc_view(saved))
@@ -115,7 +115,7 @@ class SaveLoadKernelStateTest(SlowTestCase):
         save_handle = game("Script.Core.save_handle")
         index = game("Script.Modules.save_load.index")
         self.wait(3)
-        clock = kernel.state().clock
+        clock = kernel.world().clock
         save_handle.establish_save(SAVE_ID)
         try:
             path = os.path.join(index.path(SAVE_ID), index.SAVE_FILE)
@@ -143,7 +143,7 @@ class SaveLoadKernelStateTest(SlowTestCase):
             shutil.rmtree(
                 save_handle.get_save_dir_path(SAVE_ID), ignore_errors=True
             )
-        loaded = kernel.state()
+        loaded = kernel.world().snapshot_with_index()
         self.assertTrue(running, "存档时有行为还在进行的干员")
         self.assertEqual(
             {who: set(c.data) for who, c in loaded.characters.items()},
@@ -177,7 +177,7 @@ class SaveLoadKernelStateTest(SlowTestCase):
         }
         with mock.patch.dict(kernel._bodies, spies):
             self.wait()
-        now = kernel.state().clock
+        now = kernel.world().clock
         self.assertEqual(len(ends), len(set(ends)), "每个行动至多收尾一次")
         held = {
             who: (c.action.start, c.action.duration)
@@ -260,7 +260,7 @@ class SaveLoadKernelStateTest(SlowTestCase):
 
         def record(save_id: str) -> None:
             """记下存档id，与那一刻玩家的内核行动的行动id、时长、状态、收尾标记和时钟"""
-            game_state = core.state()
+            game_state = core.world().snapshot_with_index()
             act = game_state.characters[PLAYER].action
             saves.append(
                 (
@@ -273,7 +273,7 @@ class SaveLoadKernelStateTest(SlowTestCase):
                 )
             )
 
-        slept_at = core.state().clock
+        slept_at = core.world().clock
         with mock.patch.object(save_handle, "establish_save", record):
             self.world.player.press("1小时", "确定")
             world.act(
@@ -296,7 +296,7 @@ class SaveLoadKernelStateTest(SlowTestCase):
                 ),
                 "睡觉收尾之后、玩家选行动时存档：玩家保留已收尾的睡觉行动记录",
             )
-            self.assertEqual(slept_at + 60, core.state().clock, "存档时已睡醒")
+            self.assertEqual(slept_at + 60, core.world().clock, "存档时已睡醒")
             self.wait()
             self.assertEqual(len(saves), 1, saves)
 
@@ -309,7 +309,7 @@ class SaveLoadKernelStateTest(SlowTestCase):
         constant = game("Script.Core.constant")
         new_round = game("Script.UI.Panel.new_round")
         self.wait(12)
-        before = core.state().clock
+        before = core.world().clock
         npc = self.queue_and_route()
         self.world.player.press("醒来")
         new_round.New_Round_Handle().start_new_round()
@@ -319,7 +319,7 @@ class SaveLoadKernelStateTest(SlowTestCase):
         round_start = game_time.minutes(game_time.now())
         self.assertLess(round_start, before, "新周目的游戏时间回到开局")
         self.wait()
-        resumed = core.state()
+        resumed = core.world().snapshot_with_index()
         for who, character in resumed.characters.items():
             start = character.action.start
             self.assertTrue(

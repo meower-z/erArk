@@ -205,10 +205,10 @@ class SaveJsonTest(FastTestCase):
         """读取版本高于当前版本的 save.json 抛 SaveRefused 且内核状态保持不变"""
         save_handle.establish_save(SLOT)
         self.rewrite(lambda d: d.update(version=upgrade.CURRENT + 1))
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaisesRegex(index.SaveRefused, SLOT):
             save_handle.input_load_save(SLOT)
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
 
     def test_json_load_matches_old_load(self) -> None:
         """
@@ -220,13 +220,16 @@ class SaveJsonTest(FastTestCase):
         kernel_data.set_world(playthrough.set_setting, difficulty, 1, 1)
         random.seed(SEED)
         save_handle.input_load_save(SLOT)
-        from_json = core.state()
+        from_json = core.world().snapshot_with_index()
         self.assertEqual(playthrough.setting(difficulty, 1), 3)
         legacy_save.to_legacy(SLOT, legacy_save.old("Cache"))
         kernel_data.set_world(playthrough.set_setting, difficulty, 1, 1)
         random.seed(SEED)
         save_handle.input_load_save(SLOT)
-        self.assertTrue(core.state() == from_json, "两种存档读回的状态相同")
+        self.assertTrue(
+            core.world().snapshot_with_index() == from_json,
+            "两种存档读回的状态相同",
+        )
 
     def test_old_slots_load_read_only(self) -> None:
         """

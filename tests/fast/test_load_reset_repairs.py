@@ -72,8 +72,10 @@ class LoadResetRepairsTest(FastTestCase):
 
     def run_load_reset(self) -> core.GameState:
         """执行一次真实读档复位（cause='load'）并返回复位后的 GameState"""
-        core.reset_state(core.state(), {"cause": "load", "save": "1"})
-        return core.state()
+        core.reset_state(
+            core.world().snapshot_with_index(), {"cause": "load", "save": "1"}
+        )
+        return core.world().snapshot_with_index()
 
     def failures(self, check_id: str) -> list[Any]:
         """在当前 GameState 上运行指定静态检查项并返回全部失败记录"""

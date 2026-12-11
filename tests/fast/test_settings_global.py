@@ -476,7 +476,7 @@ class DebugClockEdit(SettingsTestCase):
         ) as reset_state:
             debug_world_service.set_clock(new_time)
         reset_state.assert_called_once()
-        return core.state()
+        return core.world().snapshot_with_index()
 
     def test_forward_past_midnight(self) -> None:
         """往后跳两天：时钟与 ticked 是新时刻，settled_day 不变，新的一天还要结算"""

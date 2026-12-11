@@ -46,7 +46,7 @@ class HiddenSexCarryInsertsAfterAskTest(FastTestCase):
         self.player = self.world.chara(0, "博士")
         self.world.chara(NPC, "干员")
         aim(self.player.cid, NPC)
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
 
     def test_carry_insert_queued_when_ask_starts(self) -> None:
         """验证选指令路径调用携带模式启动后，行动开始时排入对面抱位阴道插入。"""

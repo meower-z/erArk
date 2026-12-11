@@ -197,11 +197,13 @@ class CharaFlagsPlayerTest(FastTestCase):
             player_ability.get(0, "air_hypnosis_position"), ["中枢", "0"]
         )
 
-        encoded = kernel_state.encode(core.state())
+        encoded = kernel_state.encode(core.world())
         raw_text = json.dumps(encoded, ensure_ascii=False)
         self.assertNotIn('"$frac"', raw_text)
         decoded = kernel_state.decode(json.loads(raw_text), True)
-        self.assertEqual(kernel_data.reconcile(decoded), core.state())
+        self.assertEqual(
+            kernel_data.reconcile(decoded), core.world().snapshot_with_index()
+        )
         back_val = player_ability.get(0, "today_sanity_point_cost", decoded)
         self.assertIs(type(back_val), int)
         self.assertEqual(back_val, 3333)
@@ -249,7 +251,7 @@ class CharaFlagsPlayerTest(FastTestCase):
         )
         self.assertTrue(player_collection.has_soft_eggs())
 
-        carried = player_collection.carry_for_new_round(core.state())
+        carried = player_collection.carry_for_new_round(core.world())
         self.assertEqual(carried["npc_panties"], Map({"1": ("棉质",)}))
         self.assertEqual(carried["npc_socks"], Map({"1": ("长袜",)}))
 
@@ -295,11 +297,11 @@ class CharaFlagsPlayerTest(FastTestCase):
 
     def test_events_trigger_reads_passed_game_state(self) -> None:
         """events._becomes_tired 按传入的 GameState 读 tired 标记，flags.of 交回只读稀疏映射"""
-        self.assertEqual(dict(flags.of(1, core.state())), {})
+        self.assertEqual(dict(flags.of(1, core.world())), {})
         kernel_data.set_needs(1, hit=num.from_int(1))
-        without_tired = core.state()
+        without_tired = core.world().snapshot_with_index()
         kernel_data.put(flags.set, 1, tired=True)
-        with_tired = core.state()
+        with_tired = core.world().snapshot_with_index()
         self.assertEqual(dict(flags.of(1, with_tired)), {"tired": True})
         self.assertTrue(events._becomes_tired(1, without_tired))
         self.assertFalse(events._becomes_tired(1, with_tired))

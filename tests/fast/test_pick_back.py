@@ -51,7 +51,13 @@ class PickBackTest(FastTestCase):
         seen: list[tuple[int, int, core.GameState]] = []
 
         def look() -> None:
-            seen.append((core.state().clock, core.instant()[1], core.state()))
+            seen.append(
+                (
+                    core.world().clock,
+                    core.instant()[1],
+                    core.world().snapshot_with_index(),
+                )
+            )
 
         def sub_menu() -> None:
             look()
@@ -83,10 +89,10 @@ class PickBackTest(FastTestCase):
         characters = Map({who: core.Character(idle)})
         core.load(load_order.LOAD_ORDER)
         core.reset_state(core.GameState(0, characters))
-        before = core.state()
+        before = core.world().snapshot_with_index()
         core.step()
         self.assertEqual(_started, [("a", 0)])
         self.assertEqual(len(seen), 2)
         self.assertEqual(seen[0], seen[1])
-        self.assertIs(seen[1][2], before)
+        self.assertEqual(seen[1][2], before)
         self.assertEqual(panels, [constant.Panel.IN_SCENE])

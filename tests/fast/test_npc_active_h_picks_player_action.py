@@ -44,7 +44,7 @@ class NpcActiveHPicksPlayerActionTest(FastTestCase):
         aim(self.player.cid, NPC)
         kernel_data.put(flags.set, self.player.cid, is_h=True)
         kernel_data.put(flags.set, self.npc.cid, is_h=True)
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
         patch = mock.patch.object(
             instruct_filter,
             "judge_single_instruct_filter",

@@ -38,7 +38,7 @@ class SameMinuteOrderTest(KernelTestCase):
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
             log.append(("pick", who, core.instant()))
-            for other, c in core.state().characters.items():
+            for other, c in core.world().snapshot().characters.items():
                 self.seen.setdefault(f"{who} sees {other}", c.action)
             return core.Intercept(core.new_action(work, who, 1))
 
