@@ -17,11 +17,12 @@ NewDay、ArtsBreak、OrphanClass 为全局事件；先后由条件写明：别�
 给玩家排结束的事件等 ArtsBreak（arts_settled）。
 """
 
-from typing import cast
+from typing import Any, cast
 
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import (
+    _store,
     activity,
     commission,
     flags,
@@ -31,7 +32,6 @@ from Script.Modules.domains import (
     player_ability,
     player_pending,
 )
-from plugins import working_buffer as working
 
 PERIODIC_STOP_MINUTES = 5
 """ 单步时间流逝的最大分钟数：无论场上是否安静，至少每 5 分钟止钟一次做连续演化与中途提前结束检查 """
@@ -61,7 +61,15 @@ def mark_clock(game: core.GameState) -> core.GameState:
     return core.with_data(game, updates)
 
 
-def ticked(game: working.StateView | None = None) -> int:
+def _current_view(game: _store.StateView | None) -> _store.StateView:
+    if game is not None:
+        return game
+    if core.has_read_view():
+        return core.read_state()
+    return _store.reader(None)
+
+
+def ticked(game: _store.StateView | None = None) -> int:
     """
     上一次连续时间演化结算到的时钟；未记录时返回当前时钟
     Keyword arguments:
@@ -69,16 +77,16 @@ def ticked(game: working.StateView | None = None) -> int:
     Return arguments:
     int -- 内核时钟上的分钟数
     """
-    current = core.read_state() if game is None else game
+    current = _current_view(game)
     raw = (
-        cast(core.ReadOnlyWorldView, current).get_table(None, TICKED)
+        cast(Any, current).get_table(None, TICKED)
         if isinstance(current, core.WorldReader)
         else core.value(current, None, TICKED)
     )
     return raw if type(raw) is int else current.clock
 
 
-def settled_day(game: working.StateView | None = None) -> int:
+def settled_day(game: _store.StateView | None = None) -> int:
     """
     已跑过新一天结算的游戏日；未记录时返回当前时钟所在游戏日
     Keyword arguments:
@@ -86,9 +94,9 @@ def settled_day(game: working.StateView | None = None) -> int:
     Return arguments:
     int -- 游戏日序号（game_time.day）
     """
-    current = core.read_state() if game is None else game
+    current = _current_view(game)
     raw = (
-        cast(core.ReadOnlyWorldView, current).get_table(None, SETTLED_DAY)
+        cast(Any, current).get_table(None, SETTLED_DAY)
         if isinstance(current, core.WorldReader)
         else core.value(current, None, SETTLED_DAY)
     )
@@ -112,7 +120,7 @@ def settle_time_stop_action() -> None:
     时钟未推进（未经过 time_elapse），按 activity.behavior 的名义分钟数结算玩家随时间变化的数值与持续状态，
     被吵醒的角色随即醒来
     """
-    game = core.state()
+    game = core.world()
     if not modes.time_stop(game):
         return
     character_data = identity.get(0, game)
@@ -144,9 +152,9 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     Return arguments:
     Effects -- 合并后的效果（原有效果、提前结束打断与 ticked 水位更新）
     """
-    game = core.state()
-    since = ticked(game)
-    clock = game.clock
+    world = core.world()
+    since = ticked(world)
+    clock = world.clock
     if clock <= since:
         return effects
     from Script.Design import handle_npc_ai
@@ -156,7 +164,7 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     now_dt = game_time.at(clock)
     since_dt = game_time.at(since)
     stops: list[core.Effect] = []
-    for key in sorted(game.characters, key=int):
+    for key in sorted(world.character_keys(), key=int):
         character_id = int(key)
         character_data = identity.get(character_id)
         if character_data is None or activity.dead(character_data.cid):
@@ -166,7 +174,7 @@ def evolve_time(effects: core.Effects) -> core.Effects:
         )
         realtime_settle.change_character_persistent_state(character_id)
         if character_id:
-            act = game.characters[key].action
+            act = world.action(key)
             if (
                 act.status is core.ActionStatus.IN_PROGRESS
                 and act.end_time > clock
@@ -178,7 +186,7 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     return (*effects, *stops, core.StateChange(None, TICKED, since, clock))
 
 
-def _new_day_due(game: working.StateView) -> int | None:
+def _new_day_due(game: _store.StateView) -> int | None:
     """
     NewDay 的触发：时钟进了 settled_day 之后的一天
     Keyword arguments:
@@ -209,12 +217,12 @@ def new_day(today: int) -> core.Effects:
     """
     from Script.Settle import past_day_settle
 
-    settled = settled_day(core.state())
+    settled = settled_day(core.world())
     past_day_settle.update_new_day()
     return (core.StateChange(None, SETTLED_DAY, settled, today),)
 
 
-def clock_settled(game: working.StateView) -> bool:
+def clock_settled(game: _store.StateView) -> bool:
     """
     这一分钟的跨日结算（NewDay）是否已跑完；别的事件以此为前提
     Keyword arguments:
@@ -246,13 +254,13 @@ def stop_at_boundary(start: int, end: int) -> tuple[int, int]:
     if bound > start + 1:
         from Script.Design import handle_npc_ai
 
-        early = handle_npc_ai.next_early_end_after(core.state(), start, bound)
+        early = handle_npc_ai.next_early_end_after(core.world(), start, bound)
         if early is not None and early < bound:
             bound = early
     return (start, bound)
 
 
-def _arts_break_due(game: working.StateView) -> bool | None:
+def _arts_break_due(game: _store.StateView) -> bool | None:
     """
     ArtsBreak 的触发：这一分钟跨日结算跑完了，玩家理智耗尽，还有源石技艺开着、解除还没排上
     Keyword arguments:
@@ -267,7 +275,7 @@ def _arts_break_due(game: working.StateView) -> bool | None:
     return None
 
 
-def arts_settled(game: working.StateView) -> bool:
+def arts_settled(game: _store.StateView) -> bool:
     """
     源石技艺中断是否已结算；给玩家排结束的事件以此为前提，玩家的解除技艺排在这些结束之前
     Keyword arguments:
@@ -293,7 +301,7 @@ def arts_settled(game: working.StateView) -> bool:
         player_pending.ARTS_HYPNOSIS_CANCEL,
         player_pending.ARTS_TIME_STOP_OFF,
         SETTLED_DAY,
-        working.OFFSTAGE,
+        _store.OFFSTAGE,
     ),
     read_clock=True,
 )
@@ -310,7 +318,7 @@ def arts_break(_due: bool) -> core.Effects:
     return realtime_settle.break_arts()
 
 
-def _orphan_class_due(game: working.StateView) -> bool | None:
+def _orphan_class_due(game: _store.StateView) -> bool | None:
     """
     OrphanClass 的触发：这一分钟跨日结算跑完了，课堂模式开着，玩家却已不在 H（课堂 H 以别的方式结束了）
     Keyword arguments:
@@ -339,7 +347,7 @@ def _orphan_class_due(game: working.StateView) -> bool | None:
         identity.KEY,
         flags.KEY,
         SETTLED_DAY,
-        working.OFFSTAGE,
+        _store.OFFSTAGE,
     ),
     read_clock=True,
 )

@@ -10,14 +10,13 @@ from typing import cast
 
 from Script.Core import constant
 from Script.Kernel import core, schema
+from Script.Modules.domains import _store as domain_store
 from Script.Modules.gameplay_resolution import intent
-from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choice
 
 KEY = "npc_ai.goal"
 """ 干员私有目标在角色数据里的键名 """
 
-working.register(KEY, None)
 schema.declare_bag(KEY, "character", default=None)
 
 
@@ -84,27 +83,27 @@ def _store(
     interrupt -- 是否打断该干员当前行动
     """
     cid = _require_npc(who)
-    working.put(
+    domain_store.put(
         str(cid),
         KEY,
         {"kind": str(kind), "intent": _json(goal_intent)},
     )
     if interrupt:
-        working.interrupt(cid)
+        core.interrupt(str(cid))
 
 
 def get(
-    who: int, game: core.GameState | None = None
+    who: int, game: domain_store.StateView | None = None
 ) -> tuple[str, intent.Intent] | None:
     """
     只读查询干员当前的私有目标
     Keyword arguments:
     who -- 干员角色id
-    game -- 指定状态时从该状态读取，缺省读当前缓冲区
+    game -- 指定状态时从该状态读取，缺省读当前实时 World
     Return arguments:
     tuple[str, intent.Intent] | None -- (行动种类, 意图副本)，无目标时为 None
     """
-    raw = working.get(str(_require_npc(who)), KEY, game)
+    raw = domain_store.get(str(_require_npc(who)), KEY, game)
     if raw is None:
         return None
     record = cast(Mapping[str, core.JSON], raw)
@@ -121,8 +120,8 @@ def drop(who: int) -> None:
     who -- 干员角色id
     """
     cid = _require_npc(who)
-    if working.get(str(cid), KEY) is not None:
-        working.put(str(cid), KEY, None)
+    if domain_store.get(str(cid), KEY) is not None:
+        domain_store.put(str(cid), KEY, None)
 
 
 def set_plan(plan: choice.Plan, *, interrupt: bool = True) -> None:
@@ -205,7 +204,7 @@ def set_wait(
 
 
 def action_for(
-    who: int, game: core.GameState | None = None
+    who: int, game: domain_store.StateView | None = None
 ) -> core.Action | None:
     """
     把干员当前的私有目标转为内核行动，无目标时返回 None

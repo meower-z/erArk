@@ -15,7 +15,6 @@ from Script.Core import constant
 from Script.Kernel import core
 from Script.Modules.domains import player_pending
 from Script.Modules.gameplay_resolution import actions, intent, starts
-from plugins import working_buffer as working
 
 TARGET_WAIT = "target_wait"
 """ 玩家指令后续开始时要求交互对象一起等待的 args 键名 """
@@ -295,7 +294,7 @@ def consume_pending(act: core.Action) -> tuple[core.Action]:
     if (
         act.action_id == expected.action_id
         and act.duration == expected.duration
-        and working.same(
+        and core.same_json(
             core.frozen(act.action_data), core.frozen(expected.action_data)
         )
     ):

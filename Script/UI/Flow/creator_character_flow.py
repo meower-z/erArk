@@ -7,12 +7,11 @@ import random
 from types import FunctionType
 from Script.Core import get_text, constant, flow_handle, py_cmd, io_style
 from Script.Design import handle_panel, character, character_handle
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import abilities, modes
 from Script.Modules.domains import player_ability, playthrough, roster
 from Script.Modules.domains import npc_template, warehouse, work
 from Script.Modules.gameplay_resolution import new_game_service
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from Script.UI.Moudle import panel, draw, view
 from Script.UI.Panel import input_name_panel as name_input, plugin_panel
@@ -34,13 +33,13 @@ line = draw.LineDraw("=", width)
 
 @handle_panel.add_panel(constant.Panel.CREATOR_CHARACTER)
 def creator_character_panel() -> None:
-    """创建角色面板。建角色写的 GameState 数据记在以当前状态为底的缓冲区里，换成效果后交给 kernel_state.new_game"""
+    """创建角色面板。建角色写的初始数据在投机 World 中构建，确认后交给 kernel_state.new_game"""
     from Script.System.Medical_System import medical_service
 
     # 时钟回到开局：建角色时读到的游戏时间都是开局时刻
     clock = kernel_state.first_clock()
     kernel_state.reset_clock(clock)
-    with working.based_on(core.state()) as buffer:
+    with core.world().speculate():
         identity.replace_all(())
         roster.clear_active()
         identity.put(identity.Identity(0))
@@ -60,11 +59,13 @@ def creator_character_panel() -> None:
             identity.put(identity.Identity(0))
             abilities.clear(0)
             chara_key.reset(0)
-        effects = buffer.effects()
+        created = core.World.from_game_state(
+            core.world().to_game_state(), schema.default_schema()
+        )
     if not plugin_panel.enter_session_or_abort(width):
         return
     view.now_panel_id = constant.Panel.IN_SCENE
-    kernel_state.new_game(clock, effects)
+    kernel_state.new_game(clock, created)
 
 
 def confirm_game_info_panel() -> None:

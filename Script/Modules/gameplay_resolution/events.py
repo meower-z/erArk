@@ -4,8 +4,8 @@ gameplay_resolution 的事件
 疲劳、跟随、H 结束与邀请清理（GroupInviteEnd）是内核事件（core.event）：触发函数读 GameState，
 按名单顺序检查干员，交回第一个成立的角色键；结算当场写游戏状态、画字，接着要做的行动分别记入
 干员约束（npc_constraints）或玩家待续状态（player_pending），在下一次选行动时开始，要结束谁的
-行动就经工作集打断他（working.interrupt），不在结算里嵌套另一次结算。
-排下的打断在 ApplyEffects 里随 working.flush 生效，事件交回空效果即可。
+行动就经内核直接打断他（core.interrupt），不在结算里嵌套另一次结算。
+打断直接记入实时 World，事件交回空效果即可。
 每个条件都带"还没挂起"的检查，挂起之后不再成立。
 
 内核不保证同时成立的事件的先后，要先等另一个事件的，前提写在触发函数里：
@@ -25,11 +25,10 @@ from Script.Modules.gameplay_resolution import (
     narrative_hooks,
     time_hooks,
 )
-from Script.Modules.domains import activity, flags, modes, needs
+from Script.Modules.domains import _store, activity, flags, modes, needs
 from Script.Modules.domains import npc_constraints, player_ability
 from Script.Modules.domains import identity, player_pending
 from Script.Protocol.narrative_payloads import StoryPayload, Text
-from plugins import working_buffer as working
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -55,7 +54,7 @@ _PLAYER_SPENT_TABLES: tuple[str, ...] = (
     identity.KEY,
     modes.TIME_STOP,
     time_hooks.SETTLED_DAY,
-    working.OFFSTAGE,
+    _store.OFFSTAGE,
 )
 _H_END_TABLES: tuple[str, ...] = (
     *_PLAYER_SPENT_TABLES,
@@ -88,7 +87,7 @@ _GROUP_INVITE_END_TABLES: tuple[str, ...] = (
 
 def _npc_event(
     name: str,
-    trigger: Callable[[working.StateView, str], str | None],
+    trigger: Callable[[_store.StateView, str], str | None],
     *,
     read_tables: tuple[str, ...],
     read_clock: bool = True,
@@ -104,7 +103,7 @@ def _npc_event(
     )
 
 
-def _npc_active_settled(cid: int, game: working.StateView) -> bool:
+def _npc_active_settled(cid: int, game: _store.StateView) -> bool:
     """该干员未死亡、不在时停中，且这一分钟时钟的结算已跑完"""
     return (
         not activity.dead(cid, game)
@@ -113,7 +112,7 @@ def _npc_active_settled(cid: int, game: working.StateView) -> bool:
     )
 
 
-def _becomes_tired(character_id: int, game: working.StateView) -> bool:
+def _becomes_tired(character_id: int, game: _store.StateView) -> bool:
     """
     BecomeTired 对这个干员成立：game 里这个干员的体力到 1，而还没疲劳
     Keyword arguments:
@@ -128,7 +127,7 @@ def _becomes_tired(character_id: int, game: working.StateView) -> bool:
 
 def tired_case(
     character_id: int,
-    game: working.StateView,
+    game: _store.StateView,
     stored: Mapping[str, bool | int] | None = None,
 ) -> str | None:
     """
@@ -187,7 +186,7 @@ def tired_case(
     return None
 
 
-def _become_tired_for(game: working.StateView, who: str) -> str | None:
+def _become_tired_for(game: _store.StateView, who: str) -> str | None:
     """BecomeTired 的单主角触发：干员体力到 1 且未疲劳、未死亡、不在时停且时钟已结算"""
     if who == actions.PLAYER:
         return None
@@ -215,7 +214,7 @@ def become_tired(who: str) -> core.Effects:
     return ()
 
 
-def _player_spent(game: working.StateView) -> bool:
+def _player_spent(game: _store.StateView) -> bool:
     """
     玩家力竭：game 里玩家的体力到 1，而还在 H 或群交中，玩家尚未挂起任何 H 或群交的结束
     （已挂起别的结束时 plan_h_end 与 plan_group_sex_end 什么也不写，所以已挂起就算已收场）
@@ -232,7 +231,7 @@ def _player_spent(game: working.StateView) -> bool:
     return not player_pending.has_h_end(game)
 
 
-def _player_spent_when(game: working.StateView) -> str | None:
+def _player_spent_when(game: _store.StateView) -> str | None:
     """
     R5 的触发：玩家力竭，在这一分钟时钟的结算与源石技艺中断之后
     Keyword arguments:
@@ -278,7 +277,7 @@ def player_spent(who: str) -> core.Effects:
     return handle_instruct.plan_h_end(constant.Behavior.H_HP_0)
 
 
-def _h_end_for(game: working.StateView, who: str) -> str | None:
+def _h_end_for(game: _store.StateView, who: str) -> str | None:
     """R4 单主角触发：H 中干员疲劳且玩家未排 T_H_HP_0，在源石技艺中断与玩家力竭之后"""
     if who == actions.PLAYER:
         return None
@@ -318,7 +317,7 @@ def h_end(who: str) -> core.Effects:
     return handle_instruct.plan_h_end(constant.Behavior.T_H_HP_0)
 
 
-def _group_exit_for(game: working.StateView, who: str) -> str | None:
+def _group_exit_for(game: _store.StateView, who: str) -> str | None:
     """R3 单主角触发：群交中干员疲劳且未排退出，在源石技艺中断与玩家力竭之后"""
     if who == actions.PLAYER or not modes.group_sex(game):
         return None
@@ -355,7 +354,7 @@ def group_exit(who: str) -> core.Effects:
     return ()
 
 
-def _stop_following_for(game: working.StateView, who: str) -> str | None:
+def _stop_following_for(game: _store.StateView, who: str) -> str | None:
     """R2 单主角触发：跟随中干员疲劳或困倦，且 BecomeTired 已结算"""
     if who == actions.PLAYER:
         return None
@@ -396,7 +395,7 @@ def stop_following(who: str) -> core.Effects:
     return ()
 
 
-def _h_left_behind_for(game: working.StateView, who: str) -> str | None:
+def _h_left_behind_for(game: _store.StateView, who: str) -> str | None:
     """HLeftBehind 单主角触发：玩家离开后干员仍在 H 或性爱模式中，在玩家力竭与疲劳收场之后"""
     if who == actions.PLAYER:
         return None
@@ -410,7 +409,7 @@ def _h_left_behind_for(game: working.StateView, who: str) -> str | None:
     return None
 
 
-def _left_behind(character_id: int, game: working.StateView) -> bool:
+def _left_behind(character_id: int, game: _store.StateView) -> bool:
     """
     这个干员被留在 H 里：玩家离开了场景，干员还在 H 或某种性爱模式中，且没有要先收场的疲劳
     Keyword arguments:
@@ -462,7 +461,7 @@ def h_left_behind(who: str) -> core.Effects:
     return ()
 
 
-def _group_invite_end_for(game: working.StateView, who: str) -> str | None:
+def _group_invite_end_for(game: _store.StateView, who: str) -> str | None:
     """
     GroupInviteEnd 单主角触发：群交与性技实操课均已关闭，干员仍带受邀前往标记且时钟已结算
     Keyword arguments:

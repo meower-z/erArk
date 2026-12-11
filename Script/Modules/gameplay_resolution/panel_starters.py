@@ -42,7 +42,6 @@ from Script.Modules.gameplay_resolution import (
     starts,
     training_prep,
 )
-from plugins import working_buffer as working
 from Script.System.Cooking_System import cooking
 from Script.System.Sex_System import drunk_sex_common
 from Script.Modules.domains import kitchen, needs, warehouse
@@ -290,7 +289,7 @@ def _assistant_goes_to_sleep(assistant_id: int) -> None:
         flags.set(assistant_id, sleep=True)
     else:
         return
-    working.interrupt(assistant_id)
+    core.interrupt(str(assistant_id))
 
 
 @starts.starter("undress")

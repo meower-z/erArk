@@ -4,7 +4,7 @@ save_load 的 Reset 步骤
 换掉整个 World（读档、新周目、新游戏）时要做的修补、初始化与投影，
 按 STEPS 的顺序在 kernel.Reset 的输入钩子里直接就地修改 core.world()。
 这时 core.world() 与 game_time.now() 已是换入的 World 与它的时钟。
-每一步只在 why["cause"] 属于它的 causes 时运行，并隔离过渡期 working 缓冲区写入再同步回 World。
+每一步只在 why["cause"] 属于它的 causes 时运行，直接就地修改换入的 World。
 读档时另跑一次各模块用 repair 登记的旧存档修补（面板打开时只读，旧存档的修补放在这里）。
 panel 步骤须由界面经 frontend 登记，否则在任何步骤运行前报 RuntimeError。
 本模块排在 LOAD_ORDER 的最后，它的输入钩子最先运行。本模块不登记行动、事件或规则。
@@ -13,10 +13,9 @@ panel 步骤须由界面经 frontend 登记，否则在任何步骤运行前报 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import _store
 from Script.Modules.gameplay_resolution import derived_registry
-from plugins import working_buffer as working
 
 type ResetTarget = core.World | core.GameState
 type Step = Callable[[ResetTarget, Mapping[str, core.JSON]], ResetTarget]
@@ -120,15 +119,18 @@ def _reconcile_roster_data(
     world: ResetTarget, why: Mapping[str, core.JSON]
 ) -> ResetTarget:
     """在 World 上就地对齐 roster.offstage：在编角色搬回数据，无身份离场项丢弃"""
-    if not isinstance(world, core.World):
-        return working.reconcile(world)
-    checker = working.identity_checker()
-    if checker is None:
-        _store.reconcile_world(world, None)
-    else:
-        snap = world.snapshot_with_index()
-        _store.reconcile_world(world, lambda who, _w: checker(who, snap))
-    return world
+    from Script.Modules.domains import identity
+
+    def _has_identity(who: str, target: core.World) -> bool:
+        stored = _store.stored_value(None, identity.KEY, target)
+        return isinstance(stored, Mapping) and who in stored
+
+    if isinstance(world, core.World):
+        _store.reconcile_world(world, _has_identity)
+        return world
+    temp = core.World.from_game_state(world, schema.default_schema())
+    _store.reconcile_world(temp, _has_identity)
+    return temp.snapshot_with_index()
 
 
 def _rebuild_derived(
@@ -205,12 +207,5 @@ def run_steps(
         return (new, why)
     world = core.world()
     for step in steps:
-        snap = world.snapshot_with_index()
-        with working.based_on(snap) as buffer:
-            step.run(world, why)
-            effects = buffer.effects()
-        if effects:
-            base = world.snapshot_with_index()
-            updated = core.preview(base, effects)
-            core.sync_world_by_diff(world, base, updated)
+        step.run(world, why)
     return (world.snapshot_with_index(), why)

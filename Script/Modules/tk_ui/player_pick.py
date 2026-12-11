@@ -20,7 +20,6 @@ from Script.Core import constant, io_init, py_cmd
 from Script.Design import handle_panel
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import edits, intent, pick_hooks
-from plugins import working_buffer as working
 from Script.UI.Moudle import view
 
 PRE_GAME_PANELS = (constant.Panel.TITLE, constant.Panel.CREATOR_CHARACTER)
@@ -147,28 +146,27 @@ def _carrying(
 @contextmanager
 def drafting(origin: str) -> Iterator[None]:
     """
-    玩家选择中的草稿上下文：打开选择缓冲区（working.open_pick）隔离选择期间的写入与打断，
+    玩家选择中的草稿上下文：经 core.begin_pick_draft 打开 World 投机选择草稿隔离期间的写入与打断，
     正常退出且有写入或打断时定下 0 分钟 Edit（抛 Chosen）；
     块内定下行动时把写入与打断附到该行动上；遇到 Back 或异常时丢弃两者。
-    不在玩家选择中时直接运行块，外层已有选择缓冲区时并入外层
+    不在玩家选择中时直接运行块，外层已有选择草稿时并入外层
     Keyword arguments:
     origin -- 写入来源标识（面板或指令），记入生成的 Edit
     """
-    if not _in_pick or working.picking():
+    if not _in_pick or core.in_pick_draft():
         yield
         return
-    buffer = working.open_pick()
+    draft = core.begin_pick_draft()
     try:
         yield
     except Chosen as chosen:
-        effects, interrupts = working.finish_pick(buffer)
+        effects, interrupts = core.end_pick_draft(draft)
         raise Chosen(_carrying(chosen.action, interrupts, effects)) from None
     except BaseException:
-        working.finish_pick(buffer)
+        core.end_pick_draft(draft)
         raise
-    effective = working.has_effective_write(buffer)
-    effects, interrupts = working.finish_pick(buffer)
-    if interrupts or (effects and effective):
+    effects, interrupts = core.end_pick_draft(draft)
+    if interrupts or effects:
         raise Chosen(edits.edit_action(origin, interrupts, effects))
 
 

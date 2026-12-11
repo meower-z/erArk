@@ -572,9 +572,9 @@ def settle_sleep(character_id: int, true_add_time: int) -> None:
                 handle_npc_ai_in_h.recover_from_unconscious_h(0, info_text)
             # 否则打断睡眠，她在自己的行动结束处交由AI选择新行动
             else:
-                from plugins import working_buffer as working
+                from Script.Kernel import core
 
-                working.interrupt(character_id)
+                core.interrupt(str(character_id))
             # 已醒来，跳过后续的睡眠回复结算
             return
     # 其他情况下正常增加熟睡值

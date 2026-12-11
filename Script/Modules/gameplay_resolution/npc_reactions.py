@@ -16,7 +16,6 @@ from Script.Modules.gameplay_resolution import (
     hidden_sex_service,
     intent,
 )
-from plugins import working_buffer as working
 
 
 def action_for(
@@ -159,7 +158,7 @@ def consume_constraint(act: core.Action) -> tuple[core.Action]:
         expected is not None
         and act.action_id == expected.action_id
         and act.duration == expected.duration
-        and working.same(
+        and core.same_json(
             core.frozen(act.action_data), core.frozen(expected.action_data)
         )
     ):

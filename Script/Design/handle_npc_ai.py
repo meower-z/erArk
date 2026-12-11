@@ -5,7 +5,7 @@ import os
 import random
 from collections.abc import Iterator
 from types import FunctionType
-from typing import Any
+from typing import Any, cast
 from Script.Core import (
     game_path_config,
     game_type,
@@ -17,12 +17,12 @@ from Script.Design import attr_calculation, character_move, game_time
 from Script.Design import handle_premise, map_handle, npc_ai_target_filter
 from Script.Config import game_config
 from Script.Kernel import core
-from Script.Modules.domains import abilities, action_info, activity, chara_life
+from Script.Modules.domains import _store, abilities, action_info, activity
+from Script.Modules.domains import chara_life
 from Script.Modules.domains import entertainment, facility, flags, hypnosis
 from Script.Modules.domains import needs, npc_constraints, roster, identity
 from Script.Modules.domains import scene_state
 from Script.Modules.gameplay_resolution import view_cache
-from plugins import working_buffer as working
 
 game_path = game_path_config.game_path
 _: FunctionType = get_text._
@@ -83,13 +83,13 @@ def early_end(character_id: int) -> bool:
 
 
 def next_early_end_after(
-    game: core.GameState, start: int, end: int
+    game: _store.StateView, start: int, end: int
 ) -> int | None:
     """
     计算在 (start, end) 之间最早的已知 NPC 提前结束时刻（学生上课退场时刻与助理早安问候起床时刻），
     供 clamp_time_elapse 精准夹紧，避免长步长跳过学生上课或早安问候节点。
     Keyword arguments:
-    game -- 当前 GameState（时钟为 start）
+    game -- 当前 GameState 或实时 World（时钟为 start）
     start -- 流逝前的时钟分钟数
     end -- 待夹紧的终点分钟数
     Return arguments:
@@ -100,27 +100,32 @@ def next_early_end_after(
     from Script.System.Education_System import class_ai
 
     earliest: int | None = None
-    with working.based_on(game):
-        for key, char in game.characters.items():
-            character_id = int(key)
-            if not character_id:
-                continue
-            act = char.action
-            if (
-                act.status is not core.ActionStatus.IN_PROGRESS
-                or act.end_time <= start
-            ):
-                continue
-            candidate_dt: datetime.datetime | None = None
-            if chara_life.work_type(character_id) == class_ai.STUDENT_WORK_TYPE:
-                candidate_dt = class_ai.get_student_leave_time(character_id)
-            elif flags.get(character_id, "sleep"):
-                candidate_dt = get_salutation_wake_time(character_id)
-            if candidate_dt is None:
-                continue
-            minute = game_time.minutes(candidate_dt)
-            if start < minute < end and (earliest is None or minute < earliest):
-                earliest = minute
+    if isinstance(game, core.WorldReader):
+        world_view = cast(Any, game)
+        items = (
+            (key, world_view.action(key)) for key in world_view.character_keys()
+        )
+    else:
+        items = ((key, ch.action) for key, ch in game.characters.items())
+    for key, act in items:
+        character_id = int(key)
+        if not character_id:
+            continue
+        if (
+            act.status is not core.ActionStatus.IN_PROGRESS
+            or act.end_time <= start
+        ):
+            continue
+        candidate_dt: datetime.datetime | None = None
+        if chara_life.work_type(character_id) == class_ai.STUDENT_WORK_TYPE:
+            candidate_dt = class_ai.get_student_leave_time(character_id)
+        elif flags.get(character_id, "sleep", game):
+            candidate_dt = get_salutation_wake_time(character_id)
+        if candidate_dt is None:
+            continue
+        minute = game_time.minutes(candidate_dt)
+        if start < minute < end and (earliest is None or minute < earliest):
+            earliest = minute
     return earliest
 
 
