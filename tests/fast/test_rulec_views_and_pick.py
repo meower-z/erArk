@@ -1,9 +1,11 @@
 """视图别名控制流隔离、单次求值、表族符号编码、前提直降 F64 与 pick 编译测试。"""
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
+from typing import Any
 
 from Script.Kernel import schema
 from Script.Kernel.world import World
@@ -61,8 +63,8 @@ def _build_env() -> CompileEnv:
         },
         char_families={},
         global_families={},
-        char_bags={},
-        global_bags={},
+        char_bags=frozenset(),
+        global_bags=frozenset(),
     )
     return CompileEnv(
         schema=snap,
@@ -176,7 +178,7 @@ act = SimpleNamespace(target=lambda cid: cid)
 @dataclass(frozen=True)
 class _MiniManifest:
     env: CompileEnv
-    rules: dict[str, object]
+    rules: Mapping[str, Callable[..., object]]
     premise_order: tuple[str, ...]
     target_premise_names: tuple[str, ...]
     gate_premise_names: tuple[str, ...]
@@ -193,6 +195,7 @@ class RulecViewsAndPickTest(FastTestCase):
         env = _build_env()
 
         def branch_leak(cid: int) -> int:
+            v: Any = 0
             if cid > 0:
                 v = view_a.of(cid)
             return v["hp"]
