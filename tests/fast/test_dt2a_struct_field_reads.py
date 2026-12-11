@@ -1,5 +1,5 @@
 """
-验证 DT-2a 的 13 个非 Num 结构体域在实时 World 上走列式单字段直读（零 get_struct_view），
+验证 DT-2a 的 12 个非 Num 结构体域在实时 World 上走列式单字段直读（零 get_struct_view），
 并保持草稿暂存、离场角色、ReadOnlyWorldView 读槽追踪与 GameState 读取完全一致。
 """
 
@@ -17,7 +17,6 @@ from Script.Modules.domains import (
     h_state,
     history,
     location,
-    medical,
     player_collection,
     playthrough,
     production,
@@ -29,7 +28,7 @@ from tests.fast.base import FastTestCase
 
 
 class DT2AStructFieldReadsTest(FastTestCase):
-    """验证 13 个非 Num 结构体域的单字段列读、空写短路与全路径语义一致"""
+    """验证 12 个非 Num 结构体域的单字段列读、空写短路与全路径语义一致"""
 
     def setUp(self) -> None:
         """载入内核模块并准备博士与一名干员"""
@@ -39,7 +38,7 @@ class DT2AStructFieldReadsTest(FastTestCase):
         self.world.chara(1, "阿米娅")
 
     def _seed_live_world(self) -> None:
-        """在核心状态里为 13 个结构体域写入非默认值并同步至实时 World"""
+        """在核心状态里为 12 个结构体域写入非默认值并同步至实时 World"""
         now = game_time.now()
         later = game_time.at(game_time.minutes(now) + 60)
         with working.based_on(core.state()) as buf:
@@ -68,8 +67,6 @@ class DT2AStructFieldReadsTest(FastTestCase):
                 fr.first_shoot_body_dict[2] = [now]
             history.note_instruction("log-line", "b1")
             location.set_move(18, later)
-            with medical.editing() as med:
-                med.income_today = 42
             player_collection.set_bonus(1, True, 0)
             player_collection.set_bonus(2, True, 1)
             player_collection.set_token(1, True, 1)
@@ -86,7 +83,7 @@ class DT2AStructFieldReadsTest(FastTestCase):
     def test_live_world_reads_and_noop_writes_skip_get_struct_view(
         self,
     ) -> None:
-        """实时 World 上 13 域单字段读取与无变更写入全部走 get_struct_field 且零 get_struct_view"""
+        """实时 World 上 12 域单字段读取与无变更写入全部走 get_struct_field 且零 get_struct_view"""
         self._seed_live_world()
         now = game_time.now()
         later = game_time.at(game_time.minutes(now) + 60)
@@ -135,7 +132,6 @@ class DT2AStructFieldReadsTest(FastTestCase):
             self.assertEqual(history.daily(), "log-line")
             self.assertEqual(location.country(), location.START)
             self.assertEqual(location.move(), (18, later))
-            self.assertEqual(medical.state().income_today, 42)
             self.assertTrue(player_collection.bonus(2, 1))
             self.assertTrue(player_collection.has_soft_eggs(1))
             self.assertFalse(player_collection.ensure_npc(1, 1))
@@ -189,7 +185,6 @@ class DT2AStructFieldReadsTest(FastTestCase):
             self.assertEqual(commission.finished(view), frozenset({11}))
             self.assertEqual(first_record.get(1, "first_meet", view), 0)
             self.assertEqual(location.country(view), location.START)
-            self.assertEqual(medical.of(view).income_today, 42)
             self.assertEqual(
                 player_collection.get("next_soft_egg_id", 1, view), 1
             )
@@ -211,7 +206,6 @@ class DT2AStructFieldReadsTest(FastTestCase):
             ("g", achievement.KEY),
             ("g", commission.KEY),
             ("g", location.KEY),
-            ("g", medical.KEY),
             ("g", playthrough.SETTINGS),
             ("g", production.KEY),
             ("g", visitor.KEY),
@@ -234,14 +228,12 @@ class DT2AStructFieldReadsTest(FastTestCase):
             self.assertEqual(action_info.get(1, "talk_count"), 5)
             self.assertEqual(h_state.get(1, "bondage"), 3)
             self.assertEqual(history.recent(), ["b1"])
-            self.assertEqual(medical.state().income_today, 42)
             self.assertEqual(implicit_spy.call_count, 0)
         for slot in (
             ("c", "1", flags.KEY),
             ("c", "1", action_info.KEY),
             ("c", "1", h_state.KEY),
             ("g", history.LOG),
-            ("g", medical.KEY),
         ):
             self.assertIn(slot, implicit_reads)
 
@@ -253,7 +245,6 @@ class DT2AStructFieldReadsTest(FastTestCase):
         self.assertEqual(action_info.get(1, "talk_count", snap), 5)
         self.assertEqual(h_state.get(1, "bondage", snap), 3)
         self.assertEqual(achievement.get("gift_count", snap), 7)
-        self.assertEqual(medical.of(snap).income_today, 42)
         self.assertEqual(location.country(snap), location.START)
 
         pick_buf = working.open_pick()

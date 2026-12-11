@@ -144,12 +144,7 @@ class Medical:
     """医生分科配置，岗位:系统:医生id列表"""
 
     def __init__(
-        self,
-        game: working.StateView | None = None,
-        editable: bool = False,
-        *,
-        _sources: tuple[core.JSON, core.JSON] | None = None,
-        _key_token: object = None,
+        self, game: core.GameState | None = None, editable: bool = False
     ) -> None:
         """
         读出医疗部数据
@@ -157,18 +152,8 @@ class Medical:
         game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
         editable -- editing() 块的 Medical 为 True。为 False 时给属性赋值报 RuntimeError
         """
-        raw: dict[str, core.JSON] = (
-            {CLINIC: _sources[0], WARD: _sources[1]}
-            if _sources is not None
-            else {}
-        )
-        vars(self).update(
-            _raw=raw,
-            _game=game,
-            _key_token=_key_token,
-            _tables={},
-            _editable=editable,
-        )
+        raw = {key: working.get(None, key, game) for key in (KEY, CLINIC, WARD)}
+        vars(self).update(_raw=raw, _tables={}, _editable=editable)
 
     def __getattr__(self, name: str) -> Any:
         """
@@ -182,22 +167,16 @@ class Medical:
         tables = vars(self).get("_tables")
         if tables is None or (key is None and name not in SMALL):
             raise AttributeError(name)
-        held = vars(self)
         if key is None:
-            raw_val = working.get_field(
-                None, KEY, name, SMALL[name], held["_game"]
-            )
+            small = cast(Mapping[str, core.JSON], vars(self)["_raw"][KEY])
             decode = medical_patient.SMALL_DECODE.get(
                 name, medical_patient.thaw
             )
-            value = decode(raw_val)
-            held[name] = value
+            value = decode(small.get(name, SMALL[name]))
+            vars(self)[name] = value
             return value
         if name not in tables:
-            raw_map = held["_raw"]
-            if key not in raw_map:
-                raw_map[key] = working.get(None, key, held["_game"])
-            tables[name] = medical_patient.patients(raw_map[key])
+            tables[name] = medical_patient.patients(vars(self)["_raw"][key])
         return tables[name]
 
     def __setattr__(self, name: str, value: object) -> None:
@@ -219,10 +198,10 @@ class Medical:
     def sources(self) -> tuple[core.JSON, ...]:
         """
         Return arguments:
-        tuple -- 读出它时两张病人表键的值（CLINIC、WARD）
+        tuple -- 读出它时三个键的值（KEY、CLINIC、WARD）
         """
         raw = vars(self)["_raw"]
-        return (raw[CLINIC], raw[WARD])
+        return (raw[KEY], raw[CLINIC], raw[WARD])
 
     def encoded(self) -> dict[str, core.JSON]:
         """
@@ -232,9 +211,7 @@ class Medical:
         out: dict[str, core.JSON] = {}
         held = vars(self)
         if any(name in held for name in SMALL):
-            small = cast(
-                Mapping[str, core.JSON], working.get(None, KEY, held["_game"])
-            )
+            small = cast(Mapping[str, core.JSON], held["_raw"][KEY])
             out[KEY] = {
                 name: (
                     medical_patient.plain(held[name])
@@ -261,48 +238,23 @@ _open: list[Medical] = []
 _view: list[Medical] = []
 
 
-def _same_token(a: object, b: object) -> bool:
-    if a is b:
-        return True
-    if isinstance(a, tuple) and isinstance(b, tuple) and len(a) == 3 == len(b):
-        return (
-            a[0] is b[0] and a[1] == b[1] and kernel_state.same_map(a[2], b[2])
-        )
-    return kernel_state.same_map(a, b)
-
-
 def state() -> Medical:
     """
     医疗部的数据。在 editing() 块里时为块的 Medical，可以改；块外为按当前缓冲区读出的只读视图，属性赋值报错。
-    三个键的值没变时块外各次调用复用同一视图，实时 World 上避免整表物化 base.medical
+    三个键的值没变时块外各次调用给同一个视图
     Return arguments:
     Medical -- 医疗部的数据
     """
     if _open:
         return _open[-1]
-    if core.world_read_view() is not None:
-        return Medical()
-    sources = (working.get(None, CLINIC), working.get(None, WARD))
-    if working.is_live_path():
-        world = core.world()
-        key_token: object = (
-            world,
-            world.epoch,
-            working.pending_values(KEY).get(None),
-        )
-    else:
-        key_token = working.get(None, KEY)
-    if (
-        _view
-        and _same_token(vars(_view[0])["_key_token"], key_token)
-        and all(map(kernel_state.same_map, _view[0].sources(), sources))
-    ):
+    sources = tuple(working.get(None, key) for key in (KEY, CLINIC, WARD))
+    if _view and all(map(kernel_state.same_map, _view[0].sources(), sources)):
         return _view[0]
-    _view[:] = [Medical(_sources=sources, _key_token=key_token)]
+    _view[:] = [Medical()]
     return _view[0]
 
 
-def of(game: working.StateView) -> Medical:
+def of(game: core.GameState) -> Medical:
     """
     只读 game 里的医疗部数据
     Keyword arguments:
@@ -340,13 +292,9 @@ def editing() -> Iterator[Medical]:
 
 
 def _write(medical: Medical) -> None:
-    wrote = False
     for key, new in medical.encoded().items():
         if not medical_patient.same(working.get(None, key), new):
             working.put(None, key, new)
-            wrote = True
-    if wrote:
-        _view.clear()
 
 
 def remap_doctors(old_to_new: Mapping[int, int]) -> None:
