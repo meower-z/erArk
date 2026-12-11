@@ -15,9 +15,11 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast, overload
 from Script.Kernel import _world_draft as _wd, _world_reset as _wr
 from Script.Kernel._core_engine import build_rust_engine as _build_rust_engine
 from Script.Kernel._native import load_native
+from Script.Kernel._world_commit import sync_world_by_diff as sync_world_by_diff
 from Script.Kernel._world_draft import (
     PickDraft as PickDraft,
     in_pick_draft as in_pick_draft,
+    same_json as same_json,
 )
 from Script.Kernel._world_runtime import (
     WorldCommitListener as WorldCommitListener,
@@ -1121,7 +1123,7 @@ def step() -> None:
     except _PickAborted:
         pass
     except BaseException:
-        _wd.discard_active_draft()
+        _wd.discard_active_draft(_world_rt)
         _context.state = _context.boundary = before
         _world_rt.rollback_step(w, mark, before)
         _context.scheduler.invalidate()

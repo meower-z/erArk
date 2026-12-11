@@ -264,3 +264,81 @@ class Dt3KernelPrimitivesTest(KernelTestCase):
             for lit in literals:
                 for prefix in forbidden_prefixes:
                     self.assertFalse(lit.startswith(prefix), (rel, lit))
+
+    def test_step_exception_with_active_pick_draft_unwinds_cleanly(
+        self,
+    ) -> None:
+        """选行动期抛异常未调用 end_pick_draft 时回滚草稿标记并恢复步前世界"""
+        toy = Toy()
+        reg = schema.Schema()
+        k_val = toy.name("val")
+        reg.declare_scalar(k_val, "global", schema.Int(0))
+        self.enterContext(mock.patch.object(core._world_rt, "_schema", reg))
+        failed = 0
+
+        def _keep_world_step(
+            w: core.World, feed: object, roster: object, cause: object
+        ) -> None:
+            return None
+
+        core.on_world_commit(tables=(k_val,))(toy.own(_keep_world_step))
+
+        @toy.input_hook(core.pick_next_action)
+        def _boom_in_draft(who: str) -> tuple[str]:
+            core.begin_pick_draft()
+            core.world().set_table(None, k_val, 77)
+            raise ValueError("pick boom")
+
+        @toy.input_hook(core.step_failed)
+        def _note_failed() -> tuple[()]:
+            nonlocal failed
+            failed += 1
+            return ()
+
+        base = core.with_value(game(10, {"1": 10}), None, k_val, 5)
+        self.start(base, toy)
+        with self.assertRaisesRegex(ValueError, "pick boom"):
+            core.step()
+        self.assertEqual(failed, 1)
+        self.assertFalse(core.in_pick_draft())
+        self.assertEqual(core.world().get_table(None, k_val), 5)
+        self.assertEqual(core.world().journal.mark_depth, 0)
+
+    def test_failed_reset_keeps_incoming_writable_and_intercept_rolls_back(
+        self,
+    ) -> None:
+        """失败的 reset_world 不脱离 incoming 且 input_hook 返回 Intercept 会回滚直接写"""
+        toy = Toy()
+        reg = schema.Schema()
+        k_flag = toy.name("flag")
+        reg.declare_scalar(k_flag, "global", schema.Int(0))
+        self.enterContext(mock.patch.object(core._world_rt, "_schema", reg))
+        mode = {"op": "pass"}
+        alt = core.with_value(game(20, {"1": 25}), None, k_flag, 9)
+
+        @toy.input_hook(core.reset)
+        def _hook(
+            new: core.GameState, why: object
+        ) -> tuple[core.GameState, object] | core.Intercept[core.GameState]:
+            if mode["op"] == "pass":
+                return (new, why)
+            core.world().set_table(None, k_flag, 33)
+            if mode["op"] == "fail":
+                raise RuntimeError("reset fail")
+            return core.Intercept(alt)
+
+        self.start(core.with_value(game(10, {"1": 15}), None, k_flag, 1), toy)
+        incoming = core.World.from_game_state(
+            core.with_value(game(20, {"1": 25}), None, k_flag, 2), reg
+        )
+        mode["op"] = "fail"
+        with self.assertRaisesRegex(RuntimeError, "reset fail"):
+            core.reset_world(incoming)
+        self.assertEqual(incoming.get_table(None, k_flag), 2)
+        incoming.set_table(None, k_flag, 4)
+        self.assertEqual(incoming.get_table(None, k_flag), 4)
+
+        mode["op"] = "intercept"
+        core.reset_world(incoming)
+        self.assertEqual(core.world().get_table(None, k_flag), 9)
+        self.assertEqual(core.state().data[k_flag], 9)

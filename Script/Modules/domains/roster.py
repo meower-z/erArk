@@ -55,9 +55,12 @@ schema.declare_scalar(
 working.set_eligibility_guard(_check_eligible)
 
 
-def _is_npc_key(who: str) -> bool:
+def is_npc_key(who: str) -> bool:
     """判断角色键是否为有效的在编干员正整数键（排除 0 号玩家与非数字测试键）"""
     return bool(who) and who[0] != "0" and who.isascii() and who.isdigit()
+
+
+_is_npc_key = is_npc_key
 
 
 def _parse_npc_id(who: str) -> int | None:
@@ -127,7 +130,7 @@ def rebuild_state(game: core.GameState) -> core.GameState:
     return core.with_index(game, ACTIVE_INDEX, _build_active_sorted(game))
 
 
-derived_registry.register_derived(ACTIVE_INDEX, rebuild_world)
+derived_registry.register_derived(ACTIVE_INDEX, rebuild_world, world=True)
 
 
 @core.on_world_commit(roster=True)

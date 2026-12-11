@@ -22,8 +22,10 @@ from Script.Modules.save_load import (
     index,
     kernel_state,
     migrate_fixed_point,
+    reset,
     upgrade,
 )
+from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 
 SAVE_ID = "dt3_world_codec_test"
@@ -315,3 +317,54 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
         self.assertEqual(w.action("1").action_id, actions.behave.name)
         self.assertFalse(w.has_table("0", actions.OPEN))
         self.assertFalse(w.has_table("1", actions.OPEN))
+
+    def test_legacy_unannotated_derived_rebuilder_and_index_deletion(
+        self,
+    ) -> None:
+        """未标注 lambda 遗留派生重建回调与删除索引键在 World 上正确生效"""
+        w = core.World(schema.default_schema(), clock=10)
+        w.set_index("p.drop_me", 1)
+        with mock.patch.dict(derived_registry._derived, {}, clear=True):
+            derived_registry.register_derived(
+                "p.keep",
+                lambda g: core.GameState(
+                    g.clock,
+                    g.characters,
+                    g.data,
+                    core.frozen_data({"p.keep": 42}),
+                ),
+            )
+            derived_registry.rebuild_world(w)
+        self.assertIsNone(w.get_index("p.drop_me"))
+        self.assertEqual(w.get_index("p.keep"), 42)
+
+    def test_reset_steps_isolate_working_pick_buffer(self) -> None:
+        """在打开的 working 选择草稿内触发 Reset 时，步骤写入不落入外层草稿也不丢失"""
+        wrote: list[bool] = []
+
+        def _write_step(
+            w: reset.ResetTarget, _why: object
+        ) -> reset.ResetTarget:
+            working.put(None, roster.NAMES, ("ResetName",))
+            wrote.append(True)
+            return w
+
+        step = reset.ResetStep("iso", frozenset({"dt3_iso"}), _write_step)
+        with mock.patch.object(reset, "STEPS", (step,)):
+            buf = working.open_pick()
+            try:
+                working.put(None, roster.NAMES, ("DraftOnly",))
+                w = core.World(schema.default_schema(), clock=100)
+                core.reset_world(w, {"cause": "dt3_iso"})
+            finally:
+                working.finish_pick(buf)
+        self.assertEqual(wrote, [True])
+        self.assertEqual(
+            core.world().get_table(None, roster.NAMES),
+            ("ResetName",),
+        )
+
+    def test_new_game_honors_rule_ownership_via_preview(self) -> None:
+        """new_game 经 core.preview 应用初始效果，保留缺失角色移除的报错语义"""
+        with self.assertRaises(RuntimeError):
+            kernel_state.new_game(100, (core.RemoveCharacter("999"),))

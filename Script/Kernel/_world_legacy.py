@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from Script.Kernel import _world_draft as _wd
 from Script.Kernel._world_codec import world_snapshot_from_slots
 from Script.Kernel._world_commit import (
     apply_commit_hooks_to_world,
@@ -102,6 +103,7 @@ def try_legacy_step(
     try:
         engine.step()
     except BaseException:
+        _wd.discard_active_draft(rt)
         if not rt._legacy_rolled_back and rt._world is not None:
             rt.commit_reset(context.state, None, lazy=True)
         raise

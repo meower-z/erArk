@@ -4,7 +4,7 @@ save_load 的 Reset 步骤
 换掉整个 World（读档、新周目、新游戏）时要做的修补、初始化与投影，
 按 STEPS 的顺序在 kernel.Reset 的输入钩子里直接就地修改 core.world()。
 这时 core.world() 与 game_time.now() 已是换入的 World 与它的时钟。
-每一步只在 why["cause"] 属于它的 causes 时运行，不经过 working.based_on 或 core.preview。
+每一步只在 why["cause"] 属于它的 causes 时运行，并隔离过渡期 working 缓冲区写入再同步回 World。
 读档时另跑一次各模块用 repair 登记的旧存档修补（面板打开时只读，旧存档的修补放在这里）。
 panel 步骤须由界面经 frontend 登记，否则在任何步骤运行前报 RuntimeError。
 本模块排在 LOAD_ORDER 的最后，它的输入钩子最先运行。本模块不登记行动、事件或规则。
@@ -12,13 +12,14 @@ panel 步骤须由界面经 frontend 登记，否则在任何步骤运行前报 
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
 
 from Script.Kernel import core
 from Script.Modules.domains import _store
 from Script.Modules.gameplay_resolution import derived_registry
+from plugins import working_buffer as working
 
-type Step = Callable[[Any, Mapping[str, core.JSON]], Any]
+type ResetTarget = core.World | core.GameState
+type Step = Callable[[ResetTarget, Mapping[str, core.JSON]], ResetTarget]
 type Repair = Callable[[], None]
 
 _repairs: list[Repair] = []
@@ -47,7 +48,9 @@ def frontend(name: str) -> Callable[[Step], Step]:
 class _FrontendStep:
     name: str
 
-    def __call__(self, new: Any, why: Mapping[str, core.JSON]) -> Any:
+    def __call__(
+        self, new: ResetTarget, why: Mapping[str, core.JSON]
+    ) -> ResetTarget:
         return _frontend[self.name](new, why)
 
 
@@ -64,8 +67,8 @@ class ResetStep:
 
 
 def _install_save(
-    world: core.World, why: Mapping[str, core.JSON]
-) -> core.World:
+    world: ResetTarget, why: Mapping[str, core.JSON]
+) -> ResetTarget:
     """调用 save_handle.install_save 导入存档数据并执行读档迁移"""
     from Script.Core import save_handle
 
@@ -76,7 +79,9 @@ def _install_save(
     return world
 
 
-def _exact_stats(world: core.World, why: Mapping[str, core.JSON]) -> core.World:
+def _exact_stats(
+    world: ResetTarget, why: Mapping[str, core.JSON]
+) -> ResetTarget:
     """装好的缓存里 float 数值换成精确值"""
     from Script.Core import save_handle
 
@@ -84,7 +89,7 @@ def _exact_stats(world: core.World, why: Mapping[str, core.JSON]) -> core.World:
     return world
 
 
-def _new_round(world: core.World, why: Mapping[str, core.JSON]) -> core.World:
+def _new_round(world: ResetTarget, why: Mapping[str, core.JSON]) -> ResetTarget:
     """校验 inherit 映射并调用 new_round_inherit_service.build 重建新周目"""
     from Script.Modules.gameplay_resolution import new_round_inherit_service
 
@@ -95,45 +100,47 @@ def _new_round(world: core.World, why: Mapping[str, core.JSON]) -> core.World:
     return world
 
 
-def _project(world: core.World, why: Mapping[str, core.JSON]) -> core.World:
+def _project(world: ResetTarget, why: Mapping[str, core.JSON]) -> ResetTarget:
     """没有角色时由领域数据投影出角色，已有角色时校验资格并清理历史 open 键"""
     from Script.Modules.gameplay_resolution import actions
 
     return actions.project(world)
 
 
-def _repairs_registered(world: Any, why: Mapping[str, core.JSON]) -> Any:
+def _repairs_registered(
+    world: ResetTarget, why: Mapping[str, core.JSON]
+) -> ResetTarget:
     """依次运行 repair 登记的旧存档修补"""
     for fn in _repairs:
         fn()
     return world
 
 
-def _has_identity(who: str, world: core.World) -> bool:
-    from Script.Modules.domains import identity
-
-    stored = _store.stored_value(None, identity.KEY, world)
-    return isinstance(stored, Mapping) and who in stored
-
-
 def _reconcile_roster_data(
-    world: core.World, why: Mapping[str, core.JSON]
-) -> core.World:
+    world: ResetTarget, why: Mapping[str, core.JSON]
+) -> ResetTarget:
     """在 World 上就地对齐 roster.offstage：在编角色搬回数据，无身份离场项丢弃"""
-    _store.reconcile_world(world, _has_identity)
+    if not isinstance(world, core.World):
+        return working.reconcile(world)
+    checker = working.identity_checker()
+    if checker is None:
+        _store.reconcile_world(world, None)
+    else:
+        snap = world.snapshot_with_index()
+        _store.reconcile_world(world, lambda who, _w: checker(who, snap))
     return world
 
 
 def _rebuild_derived(
-    world: core.World, why: Mapping[str, core.JSON]
-) -> core.World:
+    world: ResetTarget, why: Mapping[str, core.JSON]
+) -> ResetTarget:
     """按登记顺序直接在 World 上就地重建全部运行态派生索引"""
     return derived_registry.rebuild_derived(world)
 
 
 def _settle_player_target(
-    world: core.World, why: Mapping[str, core.JSON]
-) -> core.World:
+    world: ResetTarget, why: Mapping[str, core.JSON]
+) -> ResetTarget:
     """读档时按当前场景在场角色重定玩家的交互对象（character_behavior.settle_player_target）"""
     from Script.Design import character_behavior
 
@@ -183,7 +190,7 @@ def run_steps(
     new -- 换入的初始状态快照
     why -- 换入的原因，{"cause": ...} 加上这个原因的键
     Return arguments:
-    tuple -- 原样交回 (new, why)，由 kernel.Reset 本体同步 World 改动
+    tuple -- 同步全部步骤改动后的 World 快照与 why
     """
     steps = [step for step in STEPS if why.get("cause") in step.causes]
     for step in steps:
@@ -198,5 +205,12 @@ def run_steps(
         return (new, why)
     world = core.world()
     for step in steps:
-        step.run(world, why)
-    return (new, why)
+        snap = world.snapshot_with_index()
+        with working.based_on(snap) as buffer:
+            step.run(world, why)
+            effects = buffer.effects()
+        if effects:
+            base = world.snapshot_with_index()
+            updated = core.preview(base, effects)
+            core.sync_world_by_diff(world, base, updated)
+    return (world.snapshot_with_index(), why)

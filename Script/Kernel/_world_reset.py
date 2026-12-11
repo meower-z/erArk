@@ -39,15 +39,12 @@ class ResetHost:
     pick_aborted_cls: type[BaseException]
 
 
-_reset_state_token: list[tuple[GameState, bool]] = []
+_reset_state_token: list[tuple[GameState, GameState, bool]] = []
 
 
 def world_snapshot_with_index(world: World) -> GameState:
     """将 World 物化为不可变 GameState 并携带其运行态派生索引"""
-    snap = world.to_game_state()
-    if world._index_written or world._index:
-        return GameState(snap.clock, snap.characters, snap.data, world._index)
-    return snap
+    return world.snapshot_with_index()
 
 
 def check_world_actions(world: World, actions: Collection[str]) -> None:
@@ -104,16 +101,12 @@ def reset_hook_body(new: GameState, rt: WorldRuntime) -> GameState:
     """kernel.Reset 本体：未被输入钩子替换对象且 World 已原地修改时物化最新快照给输出钩子"""
     w = rt._world
     if _reset_state_token:
-        incoming_snap, _ = _reset_state_token[-1]
+        incoming_snap, _, _ = _reset_state_token[-1]
         if new is incoming_snap and w is not None:
-            out = (
-                world_snapshot_with_index(w)
-                if _has_reset_mutations(rt)
-                else new
-            )
-            _reset_state_token[-1] = (out, False)
+            out = w.snapshot_with_index() if _has_reset_mutations(rt) else new
+            _reset_state_token[-1] = (incoming_snap, out, True)
             return out
-        _reset_state_token[-1] = (new, True)
+        _reset_state_token[-1] = (incoming_snap, new, True)
     return new
 
 
@@ -151,16 +144,16 @@ def run_reset_world(
         context.state = context.boundary = incoming_snap
         _install_reset_world(rt, incoming, incoming_snap)
         mark_id = incoming.journal.mark()
-        _reset_state_token.append((incoming_snap, False))
+        _reset_state_token.append((incoming_snap, incoming_snap, False))
         pushed_token = True
         returned = host.loop_calls(host.reset_hook, incoming_snap, frozen_why)
-        body_snap, input_replaced = _reset_state_token.pop()
+        _, body_snap, body_ran = _reset_state_token.pop()
         pushed_token = False
         game = check_game(returned, host.actions)
         check_world_actions(incoming, host.actions)
         if incoming.clock != start_clock or game.clock != start_clock:
             raise RuntimeError("a Reset hook changed the clock")
-        if input_replaced:
+        if not body_ran:
             if (
                 incoming.journal.mark_depth > 0
                 and incoming.journal._marks[-1].mark_id == mark_id
@@ -170,14 +163,14 @@ def run_reset_world(
             sync_world_by_diff(incoming, incoming_snap, game)
             incoming.journal.commit_mark(mark_id)
             final_game = game
-        elif returned is not body_snap:
-            sync_world_by_diff(incoming, body_snap, game)
+        elif body_snap is not incoming_snap or returned is not body_snap:
+            sync_world_by_diff(incoming, incoming.snapshot_with_index(), game)
             if (
                 incoming.journal.mark_depth > 0
                 and incoming.journal._marks[-1].mark_id == mark_id
             ):
                 incoming.journal.commit_mark(mark_id)
-            final_game = world_snapshot_with_index(incoming)
+            final_game = incoming.snapshot_with_index()
         else:
             if (
                 incoming.journal.mark_depth > 0
@@ -185,12 +178,12 @@ def run_reset_world(
             ):
                 incoming.journal.commit_mark(mark_id)
             final_game = (
-                world_snapshot_with_index(incoming)
+                incoming.snapshot_with_index()
                 if _has_reset_mutations(rt)
                 else game
             )
         incoming.journal.clear()
-        incoming._clear_dirty()
+        incoming.clear_dirty()
         final_world = incoming
     except BaseException:
         if pushed_token:
@@ -205,7 +198,7 @@ def run_reset_world(
         context.state, context.boundary = before
         context.current_action = before_action
         context.current_time_window = before_window
-        rt.restore_handle(before_world)
+        rt.restore_handle(before_world, detach_current=False)
         restore_active_draft(before_draft)
         raise
     finally:

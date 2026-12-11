@@ -240,7 +240,7 @@ def _active_npc_keys(world: core.World) -> list[str]:
     ids = sorted(
         int(who)
         for who in world.character_keys()
-        if who and who[0] != "0" and who.isascii() and who.isdigit()
+        if roster_domain.is_npc_key(who)
     )
     return [str(int(roster_domain.require_eligible(cid))) for cid in ids]
 

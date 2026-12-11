@@ -7,6 +7,7 @@
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, cast, overload
 
 from Script.Kernel import core, schema
@@ -16,33 +17,38 @@ type WorldDerivedRebuilder = Callable[[core.World], None]
 type LegacyDerivedRebuilder = Callable[[core.GameState], core.GameState]
 """ 兼容旧测试的不可变 GameState 派生重建回调类型 """
 type DerivedRebuilder = WorldDerivedRebuilder | LegacyDerivedRebuilder
-""" 派生索引重建回调类型（优先 World -> None，兼容旧测试 GameState -> GameState） """
+""" 派生索引重建回调类型（显式区分 World -> None 与兼容旧测试 GameState -> GameState） """
 
-_derived: dict[str, DerivedRebuilder | None] = {}
+
+@dataclass(frozen=True, slots=True)
+class _WorldEntry:
+    fn: WorldDerivedRebuilder
+
+
+_derived: dict[str, _WorldEntry | LegacyDerivedRebuilder | None] = {}
 """ 仅在运行态保留的派生索引键到重建回调的有序映射 """
 
 
-def _is_legacy_rebuilder(fn: DerivedRebuilder) -> bool:
-    anns = getattr(fn, "__annotations__", None)
-    if not isinstance(anns, dict):
-        return False
-    for val in anns.values():
-        if val is core.GameState or (
-            isinstance(val, str) and "GameState" in val
-        ):
-            return True
-    return False
-
-
-def register_derived(key: str, rebuild: DerivedRebuilder | None = None) -> None:
+def register_derived(
+    key: str,
+    rebuild: DerivedRebuilder | None = None,
+    *,
+    world: bool = False,
+) -> None:
     """
     登记运行态派生索引键：存档编码时因位于运行态派生索引天然不落盘，
     读档解码时剥离旧档 data 残留值并在提供 rebuild 时按登记顺序重建。同名键重复登记会覆盖先前的回调
     Keyword arguments:
     key -- 不落盘的派生索引键名
     rebuild -- 重建回调，为 None 时仅在读档时剥离旧 data 残留
+    world -- 为 True 时将 rebuild 作为就地修改 World 的回调登记，否则按 GameState -> GameState 登记
     """
-    _derived[key] = rebuild
+    if rebuild is None:
+        _derived[key] = None
+    elif world:
+        _derived[key] = _WorldEntry(cast(WorldDerivedRebuilder, rebuild))
+    else:
+        _derived[key] = cast(LegacyDerivedRebuilder, rebuild)
 
 
 def derived_keys() -> frozenset[str]:
@@ -52,24 +58,16 @@ def derived_keys() -> frozenset[str]:
 
 def rebuild_world(world: core.World) -> None:
     """按登记顺序直接在 World 上就地执行全部非空派生重建回调"""
-    for rebuild in _derived.values():
-        if rebuild is None:
+    for entry in _derived.values():
+        if entry is None:
             continue
-        if not _is_legacy_rebuilder(rebuild):
-            cast(WorldDerivedRebuilder, rebuild)(world)
+        if isinstance(entry, _WorldEntry):
+            entry.fn(world)
             continue
-        base_snap = world.to_game_state()
-        snap = (
-            core.GameState(
-                base_snap.clock,
-                base_snap.characters,
-                base_snap.data,
-                world._index,
-            )
-            if world._index_written or world._index
-            else base_snap
-        )
-        updated = cast(LegacyDerivedRebuilder, rebuild)(snap)
+        updated = entry(world.snapshot_with_index())
+        for key in world.index_keys():
+            if key not in updated.index:
+                world.delete_index(key)
         for key, val in updated.index.items():
             world.set_index(key, val)
 
@@ -91,24 +89,20 @@ def rebuild_derived(
         return target
     game = target
     world_buf: core.World | None = None
-    for rebuild in _derived.values():
-        if rebuild is None:
+    for entry in _derived.values():
+        if entry is None:
             continue
-        if _is_legacy_rebuilder(rebuild):
-            if world_buf is not None:
-                game = core.GameState(
-                    game.clock, game.characters, game.data, world_buf._index
-                )
-                world_buf = None
-            game = cast(LegacyDerivedRebuilder, rebuild)(game)
-        else:
+        if isinstance(entry, _WorldEntry):
             if world_buf is None:
                 world_buf = core.World.from_game_state(
                     game, schema.default_schema()
                 )
-            cast(WorldDerivedRebuilder, rebuild)(world_buf)
+            entry.fn(world_buf)
+        else:
+            if world_buf is not None:
+                game = world_buf.snapshot_with_index()
+                world_buf = None
+            game = entry(game)
     if world_buf is not None:
-        return core.GameState(
-            game.clock, game.characters, game.data, world_buf._index
-        )
+        return world_buf.snapshot_with_index()
     return cast(Any, game)

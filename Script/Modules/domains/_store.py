@@ -3,13 +3,12 @@
 ==================================================
 为 Script/Modules/domains 与后续 DT-4a/4b/4c 迁移模块提供直接操作 core.world() /
 ReadOnlyWorldView 的表级、结构体字段级、族表子键级读写与 roster.offstage 离场停放、
-对账原语，同时提供 JSON 语义结构相等比较（same）与快速短路径（same_fast）。
+对账原语，并复用内核 JSON 语义结构相等比较（same）。
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from fractions import Fraction
 from typing import Any, cast
 
 from Script.Kernel import core, schema, state as kernel_state
@@ -22,46 +21,8 @@ type StateView = core.GameState | core.ReadOnlyWorldView | core.World
 type IdentityChecker = Callable[[str, core.World], bool]
 """ Reset 对账时判断离场角色是否仍具身份的回调 """
 
-_ATOMS = frozenset((int, bool, float, str, Fraction, type(None)))
 _UNSET = object()
-
-
-def same_fast(a: object, b: object) -> bool:
-    """O(1) 判断两值是否同一对象、同映射、同类型相等标量或长度不超过 4 的标量短元组"""
-    if a is b or kernel_state.same_map(a, b):
-        return True
-    ta = type(a)
-    if ta is not type(b):
-        return False
-    if ta in _ATOMS:
-        return bool(a == b)
-    if ta is tuple and isinstance(a, tuple) and isinstance(b, tuple):
-        if len(a) != len(b) or len(a) > 4:
-            return False
-        for x, y in zip(a, b, strict=True):
-            if x is y:
-                continue
-            tx = type(x)
-            if tx is not type(y) or tx not in _ATOMS or x != y:
-                return False
-        return True
-    return False
-
-
-def same(a: object, b: object) -> bool:
-    """按 JSON 语义比较两值：Mapping 无序比对，tuple 与 list 不区分，标量区分精确类型"""
-    if a is b or kernel_state.same_map(a, b):
-        return True
-    ta = type(a)
-    if ta is type(b) and ta in _ATOMS:
-        return bool(a == b)
-    if isinstance(a, Mapping) and isinstance(b, Mapping):
-        return len(a) == len(b) and all(
-            k in b and same(v, b[k]) for k, v in a.items()
-        )
-    if isinstance(a, tuple | list) and isinstance(b, tuple | list):
-        return len(a) == len(b) and all(map(same, a, b))
-    return ta is type(b) and bool(a == b)
+same = core.same_json
 
 
 def reader(game: StateView | None = None) -> StateView:
@@ -213,12 +174,12 @@ def put(
     )
     if who is None or w.has_character(who):
         raw = w.get_table(who, key) if w.has_table(who, key) else None
-        if same_fast(frozen_new, fallback if raw is None else raw):
+        if same(frozen_new, fallback if raw is None else raw):
             return
         w.set_table(who, key, frozen_new)
         return
     raw = _offstage_get(w, who, key)
-    if same_fast(frozen_new, fallback if raw is None else raw):
+    if same(frozen_new, fallback if raw is None else raw):
         return
     _offstage_set_key(w, who, key, frozen_new)
 
@@ -269,7 +230,7 @@ def set_field(who: str | None, key: str, field: str, value: core.JSON) -> None:
     if who is None or w.has_character(who):
         if w.has_table(who, key):
             try:
-                if same_fast(w.get_struct_field(who, key, field), frozen_val):
+                if same(w.get_struct_field(who, key, field), frozen_val):
                     return
             except KeyError:
                 pass
@@ -288,7 +249,7 @@ def set_field(who: str | None, key: str, field: str, value: core.JSON) -> None:
             ),
         )
     )
-    if field in base and same_fast(base[field], frozen_val):
+    if field in base and same(base[field], frozen_val):
         return
     _offstage_set_key(
         w, who, key, kernel_state.map_set(base, field, frozen_val)

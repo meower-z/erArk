@@ -252,20 +252,6 @@ def rooms_with(
     return tuple(sorted(found))
 
 
-def _has_location_data(game: core.GameState) -> bool:
-    if game.data.get(CLOSED):
-        return True
-    if any(activity.POSITION in c.data for c in game.characters.values()):
-        return True
-    offstage = game.data.get(working.OFFSTAGE)
-    if isinstance(offstage, Mapping):
-        return any(
-            isinstance(entry, Mapping) and activity.POSITION in entry
-            for entry in offstage.values()
-        )
-    return False
-
-
 def _has_location_data_world(world: core.World) -> bool:
     if world.has_table(None, CLOSED) and world.get_table(None, CLOSED):
         return True
@@ -303,14 +289,7 @@ def rebuild_state(game: core.GameState) -> core.GameState:
     return core.with_index(with_rooms, CHAR_ROOM, char_room)
 
 
-def rebuild_for_decode(game: core.GameState) -> core.GameState:
-    """读档解码与 Reset 对齐后的派生索引重建回调，不含地图数据的最小状态原样返回"""
-    if not _has_location_data(game) and BY_ROOM not in game.index:
-        return game
-    return rebuild_state(game)
-
-
-derived_registry.register_derived(BY_ROOM, rebuild_world)
+derived_registry.register_derived(BY_ROOM, rebuild_world, world=True)
 
 
 @core.on_world_commit(

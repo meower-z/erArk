@@ -112,12 +112,32 @@ def discard_draft(draft: PickDraft | None) -> None:
         draft.active = False
 
 
-def discard_active_draft() -> None:
-    """在步异常等场景立即丢弃当前活跃选择草稿"""
+def discard_active_draft(rt: WorldRuntime | None = None) -> None:
+    """在步异常等场景立即丢弃当前活跃选择草稿，回滚其 Journal 标记并恢复只读锁"""
     global _active_draft
-    if _active_draft is not None:
-        _active_draft.active = False
-        _active_draft = None
+    draft = _active_draft
+    if draft is None:
+        return
+    _active_draft = None
+    if not draft.active:
+        return
+    draft.active = False
+    w = draft.world
+    try:
+        marks = w._journal._marks
+        if any(m.mark_id == draft.mark_id for m in marks):
+            while marks and marks[-1].mark_id != draft.mark_id:
+                w._journal.rollback_to(marks[-1].mark_id, w)
+            feed_replayed = w._journal.mark_has_drained_feed(draft.mark_id)
+            w._journal.rollback_to(draft.mark_id, w)
+            _world_undo.restore_dirty(
+                w, draft.dirty_snap, feed_replayed=feed_replayed
+            )
+    finally:
+        w._read_only_depth = draft.saved_world_ro
+        if rt is not None:
+            rt._read_only_depth = draft.saved_rt_ro
+        w.bump_epoch()
 
 
 def begin_pick_draft(world: World, rt: WorldRuntime | None = None) -> PickDraft:

@@ -19,7 +19,6 @@ import datetime
 import json
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import replace
 from typing import Any
 
 from Script.Config import normal_config
@@ -58,7 +57,10 @@ _derived = derived_registry._derived
 
 
 def register_derived(
-    key: str, rebuild: derived_registry.DerivedRebuilder | None = None
+    key: str,
+    rebuild: derived_registry.DerivedRebuilder | None = None,
+    *,
+    world: bool = False,
 ) -> None:
     """
     登记运行态派生索引键：委托至共享派生登记表，解码与 Reset 后按序重建派生索引，
@@ -66,8 +68,9 @@ def register_derived(
     Keyword arguments:
     key -- 存放在运行态派生索引中的键名
     rebuild -- 解码后的重建回调，为 None 时仅在读档时剥离旧 data 残留
+    world -- 为 True 时将 rebuild 作为就地修改 World 的回调登记
     """
-    derived_registry.register_derived(key, rebuild)
+    derived_registry.register_derived(key, rebuild, world=world)
 
 
 def on_settled(fn: Settled) -> Settled:
@@ -139,15 +142,6 @@ def _decode_action(who: str, raw: object, tagged: bool) -> core.Action:
     )
 
 
-def _world_to_game_state_with_index(world: core.World) -> core.GameState:
-    snap = world.to_game_state()
-    if world._index_written or world._index:
-        return core.GameState(
-            snap.clock, snap.characters, snap.data, world._index
-        )
-    return snap
-
-
 def encode_world(world: core.World) -> dict[str, Any]:
     """直接从列式 World 编码存档 JSON 对象（不含 head，运行态派生索引不落盘）"""
     characters: dict[str, Any] = {}
@@ -209,13 +203,13 @@ def decode_world(data: dict[str, Any], tagged: bool) -> core.World:
     kernel_values.decode_into_world(world, None, raw_data, tagged, derived)
     derived_registry.rebuild_world(world)
     world.journal.clear()
-    world._clear_dirty()
+    world.clear_dirty()
     return world
 
 
 def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
     """把存档 JSON 对象经 decode_world 解码并物化为整棵树统一持久化的 GameState"""
-    return _world_to_game_state_with_index(decode_world(data, tagged))
+    return decode_world(data, tagged).snapshot_with_index()
 
 
 def _encode_current_world() -> dict[str, Any]:
@@ -328,7 +322,7 @@ def read(save_id: str) -> tuple[core.GameState | None, int]:
     world, version = read_world(save_id)
     if world is None:
         return None, version
-    return _world_to_game_state_with_index(world), version
+    return world.snapshot_with_index(), version
 
 
 def first_clock() -> int:
@@ -380,72 +374,20 @@ def load(save_id: str) -> None:
     _reset(world, why)
 
 
-def _apply_initial_effects(world: core.World, effects: core.Effects) -> None:
-    for effect in effects:
-        if isinstance(effect, core.AddCharacter):
-            act = core.Action(
-                effect.who,
-                core.idle.name,
-                None,
-                world.clock,
-                0,
-                core.ActionStatus.FINISHED,
-                None,
-                True,
-            )
-            world.add_character(effect.who, act)
-            for key, val in effect.data.items():
-                world.set_table(effect.who, key, val)
-        elif isinstance(effect, core.RemoveCharacter):
-            if world.has_character(effect.who):
-                world.remove_character(effect.who)
-        elif isinstance(effect, core.StateChange):
-            world.set_table(effect.who, effect.key, effect.new)
-        elif isinstance(effect, core.Change):
-            if (
-                effect.op == "commit"
-                and isinstance(effect.operand, tuple)
-                and len(effect.operand) == 2
-            ):
-                world.set_table(effect.who, effect.key, effect.operand[1])
-            else:
-                rule_fn = core.rule_body(effect.key)
-                if rule_fn is None:
-                    raise RuntimeError(f"{effect.key} has no owner's rule")
-                updated = rule_fn(world.to_game_state(), effect)
-                world.set_table(
-                    effect.who,
-                    effect.key,
-                    core.value(updated, effect.who, effect.key),
-                )
-        elif isinstance(effect, core.Interrupt) and world.has_character(
-            effect.who
-        ):
-            act = world.action(effect.who)
-            if (
-                act.status is core.ActionStatus.IN_PROGRESS
-                and act.start <= world.clock < act.end_time
-            ):
-                world.set_action(
-                    effect.who,
-                    replace(
-                        act,
-                        status=core.ActionStatus.INTERRUPTED,
-                        interrupted_at=world.clock,
-                    ),
-                )
-
-
 def new_game(clock: int, effects: core.World | core.Effects = ()) -> None:
-    """新游戏的最后一步：换入开局 World（或将建角效果直接落入空 World）并由 Reset 投影角色"""
+    """新游戏的最后一步：换入开局 World（或将建角效果经 core.preview 落入空 World）并由 Reset 投影角色"""
     if isinstance(effects, core.World):
         world = effects
+    elif effects:
+        applied = core.preview(
+            core.GameState(clock, core.EMPTY_CHARACTERS, core.EMPTY_DATA),
+            effects,
+        )
+        world = core.World.from_game_state(applied, schema.default_schema())
+        world.journal.clear()
+        world.clear_dirty()
     else:
         world = _empty_world(clock)
-        if effects:
-            _apply_initial_effects(world, effects)
-            world.journal.clear()
-            world._clear_dirty()
     core.reset_world(world, {"cause": "new_game"})
 
 
