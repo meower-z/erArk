@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+import os
 from pathlib import Path
 import sys
 
@@ -32,7 +33,12 @@ def _ensure_game_config_loaded() -> None:
         for loader in game_config.LOADERS
         if loader.__name__ not in _SKIP_LOADERS
     )
-    game_config.init(loaders)
+    prev_cwd = Path.cwd()
+    os.chdir(ROOT)
+    try:
+        game_config.init(loaders)
+    finally:
+        os.chdir(prev_cwd)
 
 
 def build_rules(

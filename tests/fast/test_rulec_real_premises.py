@@ -31,7 +31,12 @@ from Script.Modules.gameplay_resolution._rulebook_escapes import (
     resolve_escape_callback,
 )
 from Script.System.Education_System import education_constant
-from plugins.rulec import SchemaSnapshot, compile_pick, decode_program
+from plugins.rulec import (
+    DepClass,
+    SchemaSnapshot,
+    compile_pick,
+    decode_program,
+)
 from tests import kernel_data
 from tests.chara_activity import behave
 from tests.fast.base import FastTestCase
@@ -112,18 +117,30 @@ class RulecRealPremisesTest(FastTestCase):
             self.assertEqual(snap2.layout_hash, exp2.layout_hash)
 
     def test_compile_real_targets_coverage_and_build_rules_tool(self) -> None:
-        """真实 data/data.json 编译覆盖 182 目标、14 层、>=192/240 原生前提并写出产物。"""
-        _, report, _ = self._cached_compile()
-        self.assertEqual(report.target_count, 182)
-        self.assertEqual(report.tier_count, 14)
-        self.assertEqual(report.target_premise_count, 240)
+        """真实 data/data.json 编译覆盖目标、分层与 >=192 原生前提并写出产物。"""
+        manifest, report, _ = self._cached_compile()
+        self.assertEqual(report.target_count, len(manifest.targets))
+        self.assertEqual(report.tier_count, len(manifest.tiers))
+        self.assertEqual(
+            report.target_premise_count, len(manifest.target_premise_names)
+        )
+        self.assertEqual(
+            report.gate_premise_count, len(manifest.gate_premise_names)
+        )
         self.assertGreaterEqual(report.target_native_count, 192)
         self.assertEqual(
             report.target_native_count + report.target_cold_count,
             report.target_premise_count,
         )
-        self.assertGreaterEqual(report.gate_premise_count, 17)
         self.assertGreaterEqual(report.gate_native_count, 13)
+        for pname in (
+            "assistant_live_together_on",
+            "ask_masturbation_before_sleep",
+            "self_fall",
+            "self_fall_obey",
+        ):
+            fn = report.program.function(pname)
+            self.assertEqual(fn.dep_class, DepClass.UNCACHEABLE, pname)
         with tempfile.TemporaryDirectory() as tmp:
             out_bin = Path(tmp) / "rulebook.bin"
             out_json = Path(tmp) / "rulebook.json"

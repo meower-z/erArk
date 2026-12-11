@@ -41,11 +41,6 @@ _SELF_FAMILY_ESCAPES: tuple[tuple[str, str, str], ...] = (
     ),
     ("body_manage.of", body_manage.KEY, "read_body_manage"),
     ("abilities.talent", abilities.TALENT, "read_talent"),
-    (
-        "chara_life.entertainment_type",
-        chara_life.entertainment_type.key,
-        "read_entertainment_type",
-    ),
 )
 
 _MOD_QUAL = "Script.Modules.gameplay_resolution._rulebook_escapes"
@@ -77,11 +72,6 @@ def read_talent(cid: int, key: int) -> int:
     return int(abilities.talent(cid)[key])
 
 
-def read_entertainment_type(cid: int, idx: int) -> int:
-    """只读查询角色指定娱乐时段的娱乐活动类型编号。"""
-    return int(chara_life.entertainment_type(cid)[idx])
-
-
 def read_position_id(cid: int) -> int:
     """将角色当前场景坐标元组驻留为进程内确定性整数标识。"""
     pos = activity.position_tuple(cid)
@@ -99,14 +89,18 @@ def read_body_item_on(cid: int, item_id: int) -> int:
     return 1 if h_state.body_item_on(cid, item_id) else 0
 
 
-def _make_scene_tag_cb(symbols: tuple[str, ...]) -> Callable[[int, int], int]:
+def _make_scene_tag_cb(
+    symbols: tuple[str, ...],
+) -> Callable[..., int]:
     """构造按常量符号表解码场景标签的只读地点标签判定回调。"""
 
-    def _cb(cid: int, sym_idx: int) -> int:
+    def _cb(cid: int, sym_idx: int, judge_in_flag: int = 1) -> int:
         tag = symbols[sym_idx]
         return (
             1
-            if handle_premise_place.common_place_judge_by_SceneTag(cid, tag)
+            if handle_premise_place.common_place_judge_by_SceneTag(
+                cid, tag, bool(judge_in_flag)
+            )
             else 0
         )
 
@@ -158,11 +152,18 @@ def bind_gameplay_escapes(
         read_only=True,
         read_set=empty_rs,
     )
+    env.bind_accessor(
+        ap(
+            "chara_life.entertainment_type",
+            ak.CHAR_COL,
+            table=chara_life.entertainment_type.key,
+        )
+    )
     for path, table, fn_name in _SELF_FAMILY_ESCAPES:
         py_id = env.register_py_escape(
             f"{_MOD_QUAL}.{fn_name}",
             read_only=True,
-            read_set=empty_rs,
+            read_set=None,
         )
         env.bind_accessor(
             ap(
@@ -220,7 +221,6 @@ _DIRECT_ESCAPES: dict[str, Callable[..., Any]] = {
     f"{_MOD_QUAL}.read_assistant_service": read_assistant_service,
     f"{_MOD_QUAL}.read_body_manage": read_body_manage,
     f"{_MOD_QUAL}.read_talent": read_talent,
-    f"{_MOD_QUAL}.read_entertainment_type": read_entertainment_type,
     f"{_MOD_QUAL}.read_position_id": read_position_id,
     f"{_MOD_QUAL}.read_body_item_on": read_body_item_on,
 }
