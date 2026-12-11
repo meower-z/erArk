@@ -197,14 +197,14 @@ def sanity_point_grow() -> str:
     # 消耗超过90时进行成长
     if (
         today_cost >= num.from_int(50)
-        and needs.of(character_data.cid)["sanity_max"] < 9999
+        and needs.get(character_data.cid, "sanity_max") < 9999
     ):
         # 成长值为消耗值的1/50，四舍五入取整
         grow_value = num.div_round(today_cost, 50 * num.SCALE)
         needs.add(character_data.cid, "sanity_max", grow_value)
         needs.set(
             character_data.cid,
-            sanity_max=min(needs.of(character_data.cid)["sanity_max"], 9999),
+            sanity_max=min(needs.get(character_data.cid, "sanity_max"), 9999),
         )
         return _("\n在刻苦的锻炼下，博士理智最大值成长了{0}点\n").format(
             grow_value

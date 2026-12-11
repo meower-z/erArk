@@ -669,7 +669,9 @@ def handle_hypnosis_all() -> None:
     # 计算当前理智值是否足够进行催眠
     now_npc_num = len(scene_state.occupants(now_scene_str)) - 1
     sanity_point_cost = 10 + 10 * now_npc_num
-    if needs.of(character_data.cid)["sanity"] < num.from_int(sanity_point_cost):
+    if needs.get(character_data.cid, "sanity") < num.from_int(
+        sanity_point_cost
+    ):
         draw_text = _(
             "\n当前理智值不足，至少需要{0}点理智值，无法进行集体催眠\n"
         ).format(sanity_point_cost)
@@ -926,7 +928,7 @@ def handle_apologize() -> None:
     target_data: identity.Identity = identity.of(activity.target(0))
     value = _calm_value()
     # 判定减掉愤怒值后是否不生气了
-    if needs.of(target_data.cid)["angry"] - value <= 30:
+    if needs.get(target_data.cid, "angry") - value <= 30:
         behavior_id = constant.Behavior.APOLOGIZE
     else:
         behavior_id = constant.Behavior.APOLOGIZE_FAILED

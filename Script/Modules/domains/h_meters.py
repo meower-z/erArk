@@ -163,7 +163,7 @@ def apply(game: core.GameState, change: core.Change) -> core.GameState:
     return working.apply_folded(game, change)
 
 
-def of(cid: int, game: core.GameState | None = None) -> HMeters:
+def of(cid: int, game: working.StateView | None = None) -> HMeters:
     """
     读取角色的射精与精液数值
     Keyword arguments:
@@ -173,6 +173,28 @@ def of(cid: int, game: core.GameState | None = None) -> HMeters:
     HMeters -- 数值表，没有这一项时为 DEFAULT
     """
     return cast(HMeters, working.get(str(cid), KEY, game))
+
+
+@overload
+def get(
+    cid: int, stat: NumField, game: working.StateView | None = None
+) -> Num: ...
+
+
+@overload
+def get(
+    cid: int, stat: IntField, game: working.StateView | None = None
+) -> int: ...
+
+
+@overload
+def get(cid: int, stat: str, game: working.StateView | None = None) -> int: ...
+
+
+def get(cid: int, stat: str, game: working.StateView | None = None) -> int:
+    """读取角色的单项射精或精液数值（实时 World / 只读视图按列直读）"""
+    default = cast(Mapping[str, core.JSON], DEFAULT)[stat]
+    return cast(int, working.get_field(str(cid), KEY, stat, default, game))
 
 
 @overload
@@ -232,7 +254,7 @@ def set(cid: int, **values: Unpack[HMetersUpdate]) -> None:
     working.change(str(cid), KEY, "set", cast(core.JSON, values))
 
 
-def shoot_position(game: core.GameState | None = None) -> int:
+def shoot_position(game: working.StateView | None = None) -> int:
     """
     读取全局射精位置
     Keyword arguments:

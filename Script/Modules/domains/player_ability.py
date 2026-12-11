@@ -155,22 +155,24 @@ def set(cid: int, **values: Any) -> None:
     """
     if not values:
         return
-    old = _raw(cid)
-    new = dict(old)
-    changed = False
+    who = str(cid)
+    changed: list[tuple[str, core.JSON, core.JSON]] = []
     for name, val in values.items():
         encoded = _encode(name, val)
         default = _DEFAULTS[name]
-        cur = old.get(name, default)
+        cur = working.get_field(who, KEY, name, default)
         if _same(cur, encoded):
             continue
-        changed = True
+        changed.append((name, encoded, default))
+    if not changed:
+        return
+    new = dict(_raw(cid))
+    for name, encoded, default in changed:
         if _same(encoded, default):
             new.pop(name, None)
         else:
             new[name] = encoded
-    if changed:
-        working.put(str(cid), KEY, cast(core.JSON, new))
+    working.put(who, KEY, cast(core.JSON, new))
 
 
 def add_sanity_cost(cid: int, by: Num) -> None:
@@ -194,7 +196,7 @@ def reset(cid: int) -> None:
         working.put(str(cid), KEY, {})
 
 
-def snapshot(cid: int, game: core.GameState | None = None) -> dict[str, Any]:
+def snapshot(cid: int, game: working.StateView | None = None) -> dict[str, Any]:
     """
     全部 10 项能力的完整字典，供快照投影使用
     Keyword arguments:
@@ -230,9 +232,6 @@ def remap(cids: Iterable[int], mapping: Mapping[int, int]) -> None:
     mapping -- 原角色id到新角色id
     """
     for cid in cids:
-        stored = _raw(cid)
-        if not stored:
-            continue
         updates: dict[str, int] = {}
         for field in (
             "carry_chara_id_in_time_stop",

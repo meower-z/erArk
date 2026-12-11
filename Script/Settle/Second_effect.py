@@ -2988,7 +2988,7 @@ def handle_add_urinate(
         return
 
     if h_state.body_item_on(character_id, 8):
-        if needs.of(character_id)["urine"] >= num.from_int(30):
+        if needs.get(character_id, "urine") >= num.from_int(30):
             needs.set(character_id, urine=num.from_int(240))
 
 
@@ -3012,7 +3012,7 @@ def handle_add_sleep_point(
         needs.set(character_id, sleep=num.from_int(100))
         needs.set(
             character_id,
-            tired=max(num.from_int(10), needs.of(character_id)["tired"]),
+            tired=max(num.from_int(10), needs.get(character_id, "tired")),
         )
 
 
@@ -3036,7 +3036,7 @@ def handle_milking_machine(
     if h_state.body_item_on(character_id, 4):
         now_milk = num.whole(
             min(
-                needs.of(character_id)["milk"],
+                needs.get(character_id, "milk"),
                 num.from_int(5 * activity.behavior(character_id).duration),
             )
         )
@@ -3089,7 +3089,7 @@ def handle_urine_collector(
 
         now_urine = num.whole(
             min(
-                needs.of(character_id)["urine"],
+                needs.get(character_id, "urine"),
                 num.from_int(5 * activity.behavior(character_id).duration),
             )
         )
@@ -3128,7 +3128,7 @@ def handle_b_orgasm_to_milk(
     needs.add(character_id, "milk", num.from_int(add_milk))
     # 喷乳至回到最大值的40%，其余的喷出
     eject_milk = int(
-        num.to_float(needs.of(character_id)["milk"])
+        num.to_float(needs.get(character_id, "milk"))
         - pregnancy.milk_max(character_id) * 0.4
     )
     if eject_milk > 0:
@@ -3176,7 +3176,9 @@ def handle_u_orgasm_to_pee(
     add_urine = int(240 * 0.2)
     needs.add(character_id, "urine", num.from_int(add_urine))
     # 喷至回到最大值的40%，其余的喷出
-    eject_urine = int(num.to_float(needs.of(character_id)["urine"]) - 240 * 0.4)
+    eject_urine = int(
+        num.to_float(needs.get(character_id, "urine")) - 240 * 0.4
+    )
     if eject_urine > 0:
         needs.set(character_id, urine=num.from_int(int(240 * 0.4)))
 

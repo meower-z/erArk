@@ -421,9 +421,9 @@ def get_course_stage(character_id: int) -> int:
         return get_attend_or_join_stage(character_id, now_course)
     # 第一道闸：体力
     if (
-        needs.of(character_id)["hit_max"]
-        and num.to_float(needs.of(character_id)["hit"])
-        / needs.of(character_id)["hit_max"]
+        needs.get(character_id, "hit_max")
+        and num.to_float(needs.get(character_id, "hit"))
+        / needs.get(character_id, "hit_max")
         < education_constant.ABSENT_HP_RATE
     ):
         return education_constant.COURSE_STAGE_ABSENT_HP
@@ -709,9 +709,9 @@ def judge_student_join_class(
     if judge_must_attend_sex_class(student_id, now_time):
         return True
     if (
-        needs.of(student_id)["hit_max"]
-        and num.to_float(needs.of(student_id)["hit"])
-        / needs.of(student_id)["hit_max"]
+        needs.get(student_id, "hit_max")
+        and num.to_float(needs.get(student_id, "hit"))
+        / needs.get(student_id, "hit_max")
         < education_constant.ABSENT_HP_RATE
     ):
         return False

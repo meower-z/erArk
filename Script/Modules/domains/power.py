@@ -83,7 +83,12 @@ def _put(key: str, new: core.JSON) -> None:
         working.put(None, key, new)
 
 
-def strategies(game: core.GameState | None = None) -> dict[int, int]:
+def _plant_field(name: str, game: working.StateView | None = None) -> core.JSON:
+    defaults = cast(Mapping[str, core.JSON], DEFAULT_PLANT)
+    return working.get_field(None, PLANT, name, defaults[name], game)
+
+
+def strategies(game: working.StateView | None = None) -> dict[int, int]:
     """
     表里记下的供电策略
     Keyword arguments:
@@ -95,7 +100,7 @@ def strategies(game: core.GameState | None = None) -> dict[int, int]:
     return {int(zone): strategy for zone, strategy in stored.items()}
 
 
-def strategy_of(zone_cid: int, game: core.GameState | None = None) -> int:
+def strategy_of(zone_cid: int, game: working.StateView | None = None) -> int:
     """
     区块当前的供电策略，表里没有时为默认值：UNBUILT_ZONES 里的区块断电（2），其余标准（0）
     Keyword arguments:
@@ -120,7 +125,7 @@ def set_strategy(zone_cid: int, value: int) -> None:
     working.put(None, KEY, {**current, str(zone_cid): value})
 
 
-def plant(game: core.GameState | None = None) -> Plant:
+def plant(game: working.StateView | None = None) -> Plant:
     """
     发电与蓄电设施
     Keyword arguments:
@@ -137,10 +142,24 @@ def set_plant(**fields: int | tuple[int, ...]) -> None:
     Keyword arguments:
     fields -- Plant 的项名与新值
     """
-    _put(PLANT, cast(core.JSON, {**plant(), **fields}))
+    if not fields:
+        return
+    defaults = cast(Mapping[str, core.JSON], DEFAULT_PLANT)
+    changed = False
+    for name, val in fields.items():
+        if name not in defaults:
+            changed = True
+            continue
+        cur = working.get_field(None, PLANT, name, defaults[name])
+        if not working.same(cur, cast(core.JSON, val)):
+            changed = True
+    if not changed:
+        return
+    old = cast(Mapping[str, core.JSON], working.get(None, PLANT))
+    _put(PLANT, cast(core.JSON, {**old, **fields}))
 
 
-def storage(game: core.GameState | None = None) -> float | int:
+def storage(game: working.StateView | None = None) -> float | int:
     """
     当前储能
     Keyword arguments:
@@ -195,10 +214,8 @@ def storage_max() -> int:
     int -- 最大储能
     """
     caps = storage_levels("电池容量", int, 0)
-    return sum(
-        cap * count
-        for cap, count in zip(caps, plant()["batteries"], strict=False)
-    )
+    batteries = cast(tuple[int, ...], _plant_field("batteries"))
+    return sum(cap * count for cap, count in zip(caps, batteries, strict=False))
 
 
 @reset.repair
@@ -280,7 +297,7 @@ def remap_operators(old_to_new: Mapping[int, int]) -> None:
     Keyword arguments:
     old_to_new -- 旧id到新id，表里没有的id不变
     """
-    mains = plant()["main_operators"]
+    mains = cast(tuple[int, ...], _plant_field("main_operators"))
     set_plant(main_operators=tuple(old_to_new.get(cid, cid) for cid in mains))
 
 
@@ -292,7 +309,7 @@ def appoint_main_operator(kind: int, chara_id: int) -> None:
     kind -- 0 火力，1 水力，2 风力，3 光伏
     chara_id -- 角色id
     """
-    mains = list(plant()["main_operators"])
+    mains = list(cast(tuple[int, ...], _plant_field("main_operators")))
     if chara_id not in operator_ids() or not 0 <= kind < len(mains):
         return
     mains = [
@@ -309,7 +326,7 @@ def change_aux_reactors(delta: int) -> None:
     Keyword arguments:
     delta -- 大于 0 为增加，否则为减少
     """
-    aux = plant()["aux_reactors"]
+    aux = cast(int, _plant_field("aux_reactors"))
     if delta > 0:
         aux = min(aux + 1, main_reactor_level() * 2 + 3 + warehouse.amount(51))
     elif aux > 0:
@@ -326,7 +343,7 @@ def change_clean(kind: int, delta: int) -> int | None:
     Return arguments:
     int | None -- 增加被上限挡下时为上限（动力区等级 × 2 + 3 加资源53的库存），否则为 None
     """
-    clean = list(plant()["clean"])
+    clean = list(cast(tuple[int, ...], _plant_field("clean")))
     if delta > 0:
         limit = main_reactor_level() * 2 + 3 + warehouse.amount(53)
         if sum(clean) >= limit:
@@ -345,7 +362,7 @@ def change_battery(level: int, delta: int) -> int | None:
     Return arguments:
     int | None -- 增加被上限挡下时为上限（动力区等级 × 2 + 8 加资源52的库存），否则为 None
     """
-    batteries = list(plant()["batteries"])
+    batteries = list(cast(tuple[int, ...], _plant_field("batteries")))
     if delta > 0:
         limit = main_reactor_level() * 2 + 8 + warehouse.amount(52)
         if sum(batteries) >= limit:

@@ -89,7 +89,7 @@ def _sparse(values: Mapping[str, Any]) -> dict[str, core.JSON]:
     return out
 
 
-def of(cid: int, game: core.GameState | None = None) -> Hypnosis:
+def of(cid: int, game: working.StateView | None = None) -> Hypnosis:
     """
     读取角色的催眠状态；为空时直接返回 DEFAULT
     Keyword arguments:
@@ -106,22 +106,21 @@ def of(cid: int, game: core.GameState | None = None) -> Hypnosis:
     return cast(Hypnosis, merged)
 
 
-def get(cid: int, field: str, game: core.GameState | None = None) -> Any:
+def get(cid: int, field: str, game: working.StateView | None = None) -> Any:
     """零拷贝读取单个催眠字段"""
-    if field not in DEFAULT:
+    defaults = cast(Mapping[str, core.JSON], DEFAULT)
+    if field not in defaults:
         raise KeyError(f"{KEY} has no field {field}")
-    stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
-    defaults = cast(Mapping[str, Any], DEFAULT)
-    val = stored.get(field, defaults[field])
-    return list(val) if field == "roleplay" else val
+    val = working.get_field(str(cid), KEY, field, defaults[field], game)
+    return list(cast(Sequence[Any], val)) if field == "roleplay" else val
 
 
-def degree(cid: int, game: core.GameState | None = None) -> int | float:
+def degree(cid: int, game: working.StateView | None = None) -> int | float:
     """零拷贝读取角色的催眠深度"""
     return cast(int | float, get(cid, "hypnosis_degree", game))
 
 
-def roleplay(cid: int, game: core.GameState | None = None) -> list[int]:
+def roleplay(cid: int, game: working.StateView | None = None) -> list[int]:
     """读取角色的角色扮演列表副本"""
     return cast(list[int], get(cid, "roleplay", game))
 
@@ -131,7 +130,7 @@ def set_roleplay(cid: int, value: list[int] | tuple[int, ...]) -> None:
     set(cid, roleplay=value)
 
 
-def view(cid: int, game: core.GameState | None = None) -> game_type.HYPNOSIS:
+def view(cid: int, game: working.StateView | None = None) -> game_type.HYPNOSIS:
     """
     按当前状态构造一个 HYPNOSIS 对象（只读视图，改它不写回）
     Keyword arguments:
@@ -159,16 +158,29 @@ def set(cid: int, **values: Any) -> None:
     cid -- 角色id
     values -- 要修改的字段名与值
     """
-    stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
+    if not values:
+        return
+    who = str(cid)
+    defaults = cast(Mapping[str, core.JSON], DEFAULT)
+    changed: list[tuple[str, core.JSON]] = []
+    for name, val in values.items():
+        if name not in defaults:
+            raise KeyError(f"{KEY} has no field {name}")
+        norm = _normalize(name, val)
+        cur = working.get_field(who, KEY, name, defaults[name])
+        if _same_val(cur, norm):
+            continue
+        changed.append((name, norm))
+    if not changed:
+        return
+    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
     merged: dict[str, Any] = dict(DEFAULT)
     merged.update(stored)
-    for name, val in values.items():
-        if name not in DEFAULT:
-            raise KeyError(f"{KEY} has no field {name}")
-        merged[name] = val
+    for name, norm in changed:
+        merged[name] = norm
     new = _sparse(merged)
     if not working.same(stored, new):
-        working.put(str(cid), KEY, cast(core.JSON, new))
+        working.put(who, KEY, cast(core.JSON, new))
 
 
 def reset(cid: int) -> bool:

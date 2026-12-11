@@ -44,34 +44,53 @@ schema.declare_struct(
 )
 
 
-def _data() -> Mapping[str, Any]:
-    return cast(Mapping[str, Any], working.get(None, KEY))
+_TABLES = frozenset((REPUTATION, INFECTION, RATIO))
+
+
+def _data(game: working.StateView | None = None) -> Mapping[str, Any]:
+    return cast(Mapping[str, Any], working.get(None, KEY, game))
+
+
+def _table_raw(
+    name: str, game: working.StateView | None = None
+) -> Mapping[str, Any]:
+    if name in _TABLES:
+        return cast(
+            Mapping[str, Any],
+            working.get_field(None, KEY, name, core.EMPTY_DATA, game),
+        )
+    return cast(Mapping[str, Any], _data(game)[name])
 
 
 def _get(table: str, cid: int, default: tuple[Any, ...]) -> Any:
-    values = _data()[table]
-    if str(cid) in values:
-        return values[str(cid)]
+    values = _table_raw(table)
+    key = str(cid)
+    if key in values:
+        return values[key]
     if default:
         return default[0]
     raise KeyError(cid)
 
 
 def _set(table: str, cid: int, value: float) -> None:
+    cur = _table_raw(table)
+    key = str(cid)
+    if key in cur and cur[key] == value:
+        return
     old = _data()
-    if old[table].get(str(cid)) != value or str(cid) not in old[table]:
-        working.put(None, KEY, {**old, table: {**old[table], str(cid): value}})
+    working.put(None, KEY, {**old, table: {**old[table], key: value}})
 
 
-def table(name: str) -> dict[int, Any]:
+def table(name: str, game: working.StateView | None = None) -> dict[int, Any]:
     """
     一张表
     Keyword arguments:
     name -- REPUTATION、INFECTION 或 RATIO
+    game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
     dict -- id 到数值，键为 int 的新字典
     """
-    return {int(cid): value for cid, value in _data()[name].items()}
+    return {int(cid): value for cid, value in _table_raw(name, game).items()}
 
 
 def reputation(nation_id: int, *default: Any) -> Any:
@@ -160,13 +179,15 @@ def set_patient_ratio(country_id: int, value: float) -> None:
     _set(RATIO, country_id, value)
 
 
-def last_week_rate() -> float:
+def last_week_rate(game: working.StateView | None = None) -> float:
     """
     上周所有国家感染率的总和，还没算过时为 -1.0
+    Keyword arguments:
+    game -- 给出时只读这个状态，没有时读当前缓冲区
     Return arguments:
     float -- 总和
     """
-    return cast(float, _data()[LAST_WEEK])
+    return cast(float, working.get_field(None, KEY, LAST_WEEK, -1.0, game))
 
 
 def set_last_week_rate(value: float) -> None:
@@ -175,23 +196,29 @@ def set_last_week_rate(value: float) -> None:
     Keyword arguments:
     value -- 总和
     """
+    cur = working.get_field(None, KEY, LAST_WEEK, -1.0)
+    if cur == value and type(cur) is type(value):
+        return
     old = _data()
-    if old[LAST_WEEK] != value or type(old[LAST_WEEK]) is not type(value):
-        working.put(None, KEY, {**old, LAST_WEEK: value})
+    working.put(None, KEY, {**old, LAST_WEEK: value})
 
 
 def fill() -> None:
     """
     补上表里没有的势力与国家：势力声望为 0，感染率取出身地配置的值，影响系数为感染率的三十分之一，夹在 0.1 到 3.0 之间
     """
+    rep = _table_raw(REPUTATION)
     for nation_id in game_config.config_nation:
-        if str(nation_id) not in _data()[REPUTATION]:
+        if str(nation_id) not in rep:
             set_reputation(nation_id, 0)
+            rep = _table_raw(REPUTATION)
+    inf = _table_raw(INFECTION)
     for country_id, birthplace in game_config.config_birthplace.items():
-        if str(country_id) not in _data()[INFECTION]:
+        if str(country_id) not in inf:
             set_infection_rate(country_id, birthplace.infect_rate)
             ratio = infection_rate(country_id) / 30
             set_patient_ratio(country_id, min(max(ratio, 0.1), 3.0))
+            inf = _table_raw(INFECTION)
 
 
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:

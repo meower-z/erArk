@@ -1219,7 +1219,7 @@ def handle_normal_5(character_id: int) -> int:
     if _sleep_counts(character_id) and handle_sleep_level_0(character_id):
         return 0
     # 醉酒，醉酒值为0时必为清醒
-    if needs.of(character_id)["drunk"] > 0 and handle_drunk_level_2(
+    if needs.get(character_id, "drunk") > 0 and handle_drunk_level_2(
         character_id
     ):
         return 0
@@ -1250,7 +1250,7 @@ def handle_normal_6(character_id: int) -> int:
     if _sleep_counts(character_id) and handle_sleep_level_ge_1(character_id):
         return 0
     # 烂醉，醉酒值为0时必为清醒
-    if needs.of(character_id)["drunk"] > 0 and handle_drunk_level_3(
+    if needs.get(character_id, "drunk") > 0 and handle_drunk_level_3(
         character_id
     ):
         return 0

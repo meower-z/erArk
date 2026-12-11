@@ -415,7 +415,7 @@ def judge_weak_up_in_sleep_h(
         return
 
     # 浅睡和半梦半醒时递增苏醒概率
-    sleep = needs.of(target_character_id)["sleep"]
+    sleep = needs.get(target_character_id, "sleep")
     lv1 = num.from_int(game_config.config_sleep_level[1].sleep_point)
     lv0 = num.from_int(game_config.config_sleep_level[0].sleep_point)
     weak_rate = lv1 - sleep + (lv0 - sleep if sleep <= lv0 else 0)
