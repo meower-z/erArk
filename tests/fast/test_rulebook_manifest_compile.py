@@ -1,12 +1,15 @@
 """声明式目标前提清单完整性、访问器解析与 ERAR 编译往返测试。"""
 
 from Script.Config import game_config
+from Script.Core import num
 from Script.Design import game_time, handle_premise
 from Script.Design.handle_premise import state_views
 from Script.Kernel import core
 from Script.Modules.domains import (
+    abilities,
     action_info,
     activity,
+    body_manage,
     chara_life,
     dirty,
     entertainment,
@@ -14,11 +17,14 @@ from Script.Modules.domains import (
     h_meters,
     h_state,
     hypnosis,
+    identity,
     location,
     modes,
     needs,
     official,
+    physical_exam,
     playthrough,
+    pregnancy,
     relations,
     work,
 )
@@ -74,8 +80,10 @@ class RulebookManifestCompileTest(FastTestCase):
         )
 
         mod_ns: dict[str, object] = {
+            "abilities": abilities,
             "action_info": action_info,
             "activity": activity,
+            "body_manage": body_manage,
             "chara_life": chara_life,
             "core": core,
             "dirty": dirty,
@@ -86,11 +94,15 @@ class RulebookManifestCompileTest(FastTestCase):
             "h_state": h_state,
             "handle_premise": handle_premise,
             "hypnosis": hypnosis,
+            "identity": identity,
             "location": location,
             "modes": modes,
             "needs": needs,
+            "num": num,
             "official": official,
+            "physical_exam": physical_exam,
             "playthrough": playthrough,
+            "pregnancy": pregnancy,
             "relations": relations,
             "state_views": state_views,
             "work": work,

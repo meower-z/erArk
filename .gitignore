@@ -12,6 +12,7 @@ example/口上测试.csv
 
 # 数据库
 data/*.json
+data/rulebook.bin
 
 # 临时文件
 tem

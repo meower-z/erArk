@@ -900,3 +900,9 @@ reads = "Script/Kernel/ 与 plugins/rulec/ 下全部 .py 文件的源码文本�
 used_for = "测试：Script/Kernel/ 与 plugins/rulec/ 零领域键、零玩法前缀、零业务导入与零 5 分钟常量"
 when = "test"
 capture = "suite"
+
+[[allow]]
+file = "tools/build_rules.py"
+symbol = "<module>"
+pattern = "__file__"
+why = "用 __file__ 定位仓库根目录与默认输出路径 data/rulebook.bin，不读源码内容"
