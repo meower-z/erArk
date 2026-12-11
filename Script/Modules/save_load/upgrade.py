@@ -10,10 +10,9 @@ STEPS[34]（migrate_v34_medical_pricing_and_dispenser）；其余步骤为 _iden
 旧存档文件 "1" 的处理在 adopt_legacy，本模块经 __all__ 导出其公开名，不在 LOAD_ORDER 里。
 """
 
-from collections.abc import Callable, Mapping
-from typing import Any, cast
+from collections.abc import Callable
+from typing import Any
 
-from Script.Core.num import Num
 from Script.Modules.domains import needs, production
 from plugins import working_buffer as working
 from Script.Modules.save_load import index
@@ -42,6 +41,9 @@ from Script.Modules.save_load.adopt_legacy import (
     copy_v0_needs,
     drop_ui_fields,
     fill_v0_defaults,
+)
+from Script.Modules.save_load.migrate_fixed_point import (
+    migrate_v35_fixed_point as migrate_v35_fixed_point,
 )
 from Script.Modules.save_load.migrate_medical import (
     migrate_v34_medical_pricing_and_dispenser,
@@ -82,6 +84,7 @@ __all__ = [
     "migrate_v31_action_status",
     "migrate_v33_explicit_lists",
     "migrate_v34_medical_pricing_and_dispenser",
+    "migrate_v35_fixed_point",
 ]
 
 CURRENT = 35
@@ -103,15 +106,14 @@ def _identity(data: dict[str, Any]) -> dict[str, Any]:
 def fill_v2_needs(data: dict[str, Any]) -> dict[str, Any]:
     """
     版本 2 升 3：旧存档文件 "2" 里每一份 body.needs（各角色数据里的与 roster.offstage 里的）补上 PICKLED_NEEDS
-    的十项，取默认值，已有的项不变。十项的值在旧存档文件 "1" 的角色对象上，
+    的十项，取未缩放默认值 0，已有的项不变。十项的值在旧存档文件 "1" 的角色对象上，
     读档时由 adopt_pickled 写进 body.needs
     Keyword arguments:
     data -- 版本 2 的 JSON 对象，原地修改
     Return arguments:
     dict -- 版本 3 的 JSON 对象
     """
-    default = cast(Mapping[str, Num], needs.DEFAULT)
-    added = {stat: default[stat] for stat in PICKLED_NEEDS.values()}
+    added = {stat: 0 for stat in PICKLED_NEEDS.values()}
     tables = [c["data"] for c in data["characters"].values()]
     tables.extend(data["data"].get(working.OFFSTAGE, {}).values())
     for table in tables:
