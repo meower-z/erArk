@@ -53,11 +53,16 @@ def writing() -> Generator[None]:
     try:
         yield
     except BaseException as exc:
-        try:
+        if core.world() is w:
             cm.__exit__(type(exc), exc, exc.__traceback__)
-        except world_views.StaleViewError:
-            pass
+        else:
+            try:
+                cm.__exit__(type(exc), exc, exc.__traceback__)
+            except world_views.StaleViewError:
+                pass
         raise
+    if core.world() is w:
+        cm.__exit__(None, None, None)
     else:
         try:
             cm.__exit__(None, None, None)
@@ -77,31 +82,25 @@ def scratch(base: core.GameState | None = None) -> Generator[core.World]:
     """
     from Script.Kernel import core, world_views
 
-    if base is None:
-        w = core.world()
-        cm = w.speculate()
-        cm.__enter__()
-        try:
-            yield w
-        finally:
-            try:
-                cm.__exit__(None, None, None)
-            except world_views.StaleViewError:
-                pass
-        return
     prev = core.world().snapshot_with_index()
-    core.reset_state(base)
+    if base is not None:
+        core.reset_state(base)
     w = core.world()
     cm = w.speculate()
     cm.__enter__()
     try:
         yield w
     finally:
-        try:
+        if core.world() is w:
             cm.__exit__(None, None, None)
-        except world_views.StaleViewError:
-            pass
-        core.reset_state(prev)
+            if base is not None:
+                core.reset_state(prev)
+        else:
+            try:
+                cm.__exit__(None, None, None)
+            except world_views.StaleViewError:
+                pass
+            core.reset_state(prev)
 
 
 @contextlib.contextmanager

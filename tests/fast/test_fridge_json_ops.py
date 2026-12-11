@@ -170,13 +170,21 @@ class FridgeJsonOpsTest(KernelTestCase):
                     core.value(saved, None, fridge.KEY),
                 )
 
-    def test_take_removes_target_and_round_trips(self) -> None:
-        """大表上执行 fridge.take 时移除目标键、保留其余库存且存档往返一致"""
+    def test_take_payload_does_not_embed_remaining_fridge_entries(self) -> None:
+        """大表上执行 fridge.take 时，Edit 携带载荷仅含目标键而不嵌入其余库存"""
         stock = {cid: cid * 10 for cid in range(1, 21)}
         base = _seed_fridge(game(10, {"0": 10}), milk=stock)
         saved, _act = self._run_fridge_edit(
             base, lambda: fridge.take(fridge.MILK, 1)
         )
+        serialized = json.dumps(
+            kernel_state.encode(saved)["characters"]["0"]["action"][
+                "action_data"
+            ],
+            ensure_ascii=False,
+        )
+        self.assertNotIn('"20"', serialized)
+        self.assertNotIn('"15"', serialized)
         self.assertNotIn(1, fridge.table(fridge.MILK, saved))
         self.assertEqual(len(fridge.table(fridge.MILK, saved)), 19)
         self.assertEqual(_round_trip(saved), saved)
@@ -198,16 +206,15 @@ class FridgeJsonOpsTest(KernelTestCase):
             self.assertEqual(w.table_rev(fridge.KEY), rev)
             self.assertEqual(w.journal.pending_feed_count, before_writes)
             self.assertEqual(fridge.drop([1, 1]), 2)
+            rev_after_drop = w.table_rev(fridge.KEY)
+            writes_after_drop = w.journal.pending_feed_count
+            fridge.add(fridge.MILK, 2, 0)
+            fridge._set(fridge.MILK, {2: 45})
+            self.assertEqual(w.table_rev(fridge.KEY), rev_after_drop)
+            self.assertEqual(w.journal.pending_feed_count, writes_after_drop)
             after = w.snapshot_with_index()
         self.assertEqual(fridge.table(fridge.MILK, after), {2: 45})
         self.assertEqual(fridge.table(fridge.URINE, after), {})
-        stored = core.value(after, None, fridge.KEY)
-        self.assertIs(
-            fridge.fold(stored, "set", {fridge.MILK: {"2": 45}}),
-            stored,
-        )
-        with self.assertRaises(ValueError):
-            fridge.fold(stored, "unknown", {})
 
     def test_fridge_uniform_persistent_freeze_and_decode(self) -> None:
         """整棵树持久化冻结使完整/稀疏/空冰箱 O(1) 复用，嵌套旧映射与存档解码均统一为已校验 Map"""

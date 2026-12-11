@@ -490,3 +490,34 @@ class Dt3KernelPrimitivesTest(KernelTestCase):
         core.replay_pick_draft(carried)
         self.assertEqual(core.world().get_table(None, k_val), 42)
         self.assertEqual(core.state().data[k_val], 42)
+
+    def test_scratch_restores_on_world_replace_and_keeps_stale_error(
+        self,
+    ) -> None:
+        """scratch(base=None) 块内替换 World 后正常或异常退出均恢复原状态，且不吞 StaleViewError"""
+        from tests import kernel_data
+
+        toy = Toy()
+        reg = schema.Schema()
+        k_val = toy.name("v")
+        reg.declare_scalar(k_val, "global", schema.Int(0))
+        self.enterContext(mock.patch.object(core._world_rt, "_schema", reg))
+        base = core.with_value(game(10, {"1": 15}), None, k_val, 1)
+        alt = core.with_value(game(20, {"1": 25}), None, k_val, 2)
+        self.start(base, toy)
+
+        with kernel_data.scratch():
+            core.reset_state(alt)
+            self.assertEqual(core.world().get_table(None, k_val), 2)
+        self.assertEqual(core.world().get_table(None, k_val), 1)
+
+        with self.assertRaises(ValueError), kernel_data.scratch():
+            core.reset_state(alt)
+            raise ValueError("boom")
+        self.assertEqual(core.world().get_table(None, k_val), 1)
+
+        with self.assertRaises(core.StaleViewError), kernel_data.scratch() as w:
+            view = w.read_only_view()
+            w.bump_epoch()
+            view.get_table(None, k_val)
+        self.assertEqual(core.world().get_table(None, k_val), 1)

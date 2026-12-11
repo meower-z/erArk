@@ -257,24 +257,23 @@ class CodecPickAndChecksTest(FastTestCase):
 
 
 class WriteOutsideBufferTest(FastTestCase):
-    """只读守卫内写入新领域键会报 ReadOnlyViolationError"""
+    """步外空闲态写入新领域键会报 RuntimeError"""
 
-    def test_writes_inside_readonly_guard_raise(self) -> None:
-        """在 World 只读守卫内写名册、妊娠与养成均报 ReadOnlyViolationError"""
+    def test_writes_outside_buffer_raise(self) -> None:
+        """在步骤、选择草稿与事务外写名册、妊娠与养成均报 RuntimeError"""
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
-        with core.world().read_only_guard():
-            with self.assertRaises(core.ReadOnlyViolationError):
-                roster.add(99)
-            with self.assertRaises(core.ReadOnlyViolationError):
-                roster.discard(1)
-            with self.assertRaises(core.ReadOnlyViolationError):
-                roster.forbid(1)
-            with self.assertRaises(core.ReadOnlyViolationError):
-                roster.add_name("干员甲")
-            with self.assertRaises(core.ReadOnlyViolationError):
-                pregnancy.update(1, reproduction_period=2)
-            with self.assertRaises(core.ReadOnlyViolationError):
-                with growth.editing(1) as g:
-                    assert g is not None
-                    g.attend_class_count = 1
+        with self.assertRaises(RuntimeError):
+            roster.add(99)
+        with self.assertRaises(RuntimeError):
+            roster.discard(1)
+        with self.assertRaises(RuntimeError):
+            roster.forbid(1)
+        with self.assertRaises(RuntimeError):
+            roster.add_name("干员甲")
+        with self.assertRaises(RuntimeError):
+            pregnancy.update(1, reproduction_period=2)
+        with self.assertRaises(RuntimeError):
+            with growth.editing(1) as g:
+                assert g is not None
+                g.attend_class_count = 1

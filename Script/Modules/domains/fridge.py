@@ -31,83 +31,6 @@ _DEFAULT_MAP = kernel_state.frozen_data(
 )
 """ 冰箱全局键的持久化默认值 """
 
-
-def _same_table(a: Table, b: Table) -> bool:
-    if a is b:
-        return True
-    return len(a) == len(b) and all(
-        k in b and type(a[k]) is type(b[k]) and a[k] == b[k] for k in a
-    )
-
-
-def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
-    """
-    base.fridge 的一次持久化局部更新；无实际变化时原样返回 old。
-    add 给一名角色加 by，remove 删一名角色，set 换掉给出各种类的表
-    Keyword arguments:
-    old -- 当前的 {种类: 表}
-    op -- "add"、"remove" 或 "set"，别的名字报 ValueError
-    operand -- 纯 JSON：add 为 {"kind", "id", "by"}，remove 为 {"kind", "id"}，set 为 {种类: 新表}
-    Return arguments:
-    JSON -- 新的冰箱或原表 old
-    """
-    kinds = cast(Mapping[str, Table], old)
-    if op == "add":
-        args = cast(Mapping[str, Any], operand)
-        kind = str(args["kind"])
-        cid_str = str(args["id"])
-        by = cast(int, args["by"])
-        inner = kinds.get(kind, cast(Table, kernel_state.EMPTY_DATA))
-        if (
-            by == 0
-            and cid_str in inner
-            and type(inner[cid_str]) is int
-            and kind in kinds
-        ):
-            return old
-        new_inner = kernel_state.map_set(
-            cast(Mapping[str, core.JSON], inner),
-            cid_str,
-            inner.get(cid_str, 0) + by,
-        )
-        return kernel_state.map_set(
-            cast(Mapping[str, core.JSON], kinds), kind, new_inner
-        )
-    if op == "remove":
-        args = cast(Mapping[str, Any], operand)
-        kind = str(args["kind"])
-        cid_str = str(args["id"])
-        inner = kinds.get(kind, cast(Table, kernel_state.EMPTY_DATA))
-        if cid_str not in inner:
-            return old
-        new_inner = kernel_state.map_delete(
-            cast(Mapping[str, core.JSON], inner), cid_str
-        )
-        return kernel_state.map_set(
-            cast(Mapping[str, core.JSON], kinds), kind, new_inner
-        )
-    if op == "set":
-        updates = cast(Mapping[str, Table], operand)
-        batch: kernel_state.MapBatch | None = None
-        for kind, new_tbl in updates.items():
-            cur = kinds.get(kind, cast(Table, kernel_state.EMPTY_DATA))
-            if kind in kinds and _same_table(cur, new_tbl):
-                continue
-            if batch is None:
-                batch = kernel_state.MapBatch(
-                    cast(Mapping[str, core.JSON], kinds)
-                )
-            batch[kind] = (
-                kernel_state.EMPTY_DATA
-                if not new_tbl
-                else kernel_state.frozen_data(
-                    cast(Mapping[str, core.JSON], new_tbl)
-                )
-            )
-        return old if batch is None else batch.finish()
-    raise ValueError(f"{KEY} has no op {op}")
-
-
 schema.declare_struct(
     KEY,
     "global",
@@ -119,20 +42,6 @@ schema.declare_struct(
     sparse=False,
     fold=True,
 )
-
-
-def _write_kind(kind: str, new_inner: core.JSON) -> None:
-    w = _store.writable_world()
-    if w.has_table(None, KEY):
-        _store.set_field(None, KEY, kind, new_inner)
-        return
-    _store.put(
-        None,
-        KEY,
-        kernel_state.map_set(
-            cast(Mapping[str, core.JSON], _DEFAULT_MAP), kind, new_inner
-        ),
-    )
 
 
 def _table(kind: str, game: _store.StateView | None) -> Table:
@@ -171,18 +80,15 @@ def add(kind: str, character_id: int, by: int) -> None:
     """
     inner = _table(kind, None)
     cid_str = str(character_id)
-    if by == 0 and cid_str in inner and type(inner[cid_str]) is int:
-        return
     new_inner = kernel_state.map_set(
         cast(Mapping[str, core.JSON], inner),
         cid_str,
         inner.get(cid_str, 0) + by,
     )
-    _write_kind(kind, new_inner)
+    _store.set_field(None, KEY, kind, new_inner)
 
 
 def _set(kind: str, new: Mapping[int, int]) -> None:
-    _store.writable_world()
     stored: core.JSON = (
         kernel_state.EMPTY_DATA
         if not new
@@ -190,9 +96,7 @@ def _set(kind: str, new: Mapping[int, int]) -> None:
             {str(cid): amount for cid, amount in new.items()}
         )
     )
-    if _same_table(_table(kind, None), cast(Table, stored)):
-        return
-    _write_kind(kind, stored)
+    _store.set_field(None, KEY, kind, stored)
 
 
 def take(kind: str, character_id: int) -> int:
@@ -210,7 +114,9 @@ def take(kind: str, character_id: int) -> int:
     if key not in old:
         raise KeyError(character_id)
     amount = old[key]
-    _write_kind(
+    _store.set_field(
+        None,
+        KEY,
         kind,
         kernel_state.map_delete(cast(Mapping[str, core.JSON], old), key),
     )
@@ -223,8 +129,7 @@ def clear(kind: str) -> None:
     Keyword arguments:
     kind -- 种类
     """
-    if _table(kind, None):
-        _write_kind(kind, kernel_state.EMPTY_DATA)
+    _store.set_field(None, KEY, kind, kernel_state.EMPTY_DATA)
 
 
 def remap(old_to_new: Mapping[int, int]) -> None:
@@ -262,7 +167,7 @@ def drop(ids: Collection[int]) -> int:
                 batch.pop(key, None)
                 count += 1
         if batch is not None:
-            _write_kind(kind, batch.finish())
+            _store.set_field(None, KEY, kind, batch.finish())
     return count
 
 

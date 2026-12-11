@@ -259,7 +259,7 @@ def get_field(
 
 
 def set_field(who: str | None, key: str, field: str, value: core.JSON) -> None:
-    """按列直写结构体单字段（离场角色以 O(log N) 更新 roster.offstage 内结构体映射）"""
+    """按列直写结构体单字段（非稀疏缺失表自动以默认值初始化，离场角色 O(log N) 更新）"""
     w = writable_world()
     frozen_val = core.frozen(value)
     if who is None or w.has_character(who):
@@ -269,6 +269,27 @@ def set_field(who: str | None, key: str, field: str, value: core.JSON) -> None:
                     return
             except KeyError:
                 pass
+            w.set_struct_field(who, key, field, frozen_val)
+            return
+        reg = schema.default_schema()
+        spec = reg.table(key) if reg.has(key) else None
+        if (
+            spec is not None
+            and not spec.sparse
+            and isinstance(spec.default, Mapping)
+        ):
+            if field in spec.default and same(spec.default[field], frozen_val):
+                return
+            w.set_table(
+                who,
+                key,
+                kernel_state.map_set(
+                    cast(Mapping[str, core.JSON], spec.default),
+                    field,
+                    frozen_val,
+                ),
+            )
+            return
         w.set_struct_field(who, key, field, frozen_val)
         return
     raw = _offstage_get(w, who, key)

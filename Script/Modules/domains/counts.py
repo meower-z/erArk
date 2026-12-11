@@ -42,88 +42,6 @@ class Table[V: int](Mapping[int, V]):
         return str(key) in self._raw
 
 
-def _same_num(a: object, b: object) -> bool:
-    return type(a) is type(b) and a == b
-
-
-def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
-    """
-    数值表的一次持久化局部更新，交回新表，old 不变；无实际变化时原样返回 old。
-    add 给一项加 by 并按 max、min 夹住，缺项报 KeyError；
-    set 更新给出各项；drop 删掉给出各项（缺项跳过）；replace 整表替换。
-    Keyword arguments:
-    old -- 当前的表
-    op -- "add"、"set"、"drop" 或 "replace"，别的名字报 ValueError
-    operand -- 各操作对应的参数
-    Return arguments:
-    JSON -- 新的持久化表或原表 old
-    """
-    table = cast(Mapping[str, int], old)
-    if op == "replace":
-        if kernel_state.same_map(operand, old):
-            return old
-        target = cast(Mapping[str, int], operand)
-        if len(table) == len(target) and all(
-            key in table and _same_num(table[key], val)
-            for key, val in target.items()
-        ):
-            return old
-        return kernel_state.frozen_data(cast(Mapping[str, core.JSON], target))
-    if op == "set":
-        updates = cast(Mapping[str, int], operand)
-        if len(updates) == 1:
-            ((key, val),) = updates.items()
-            if key in table and _same_num(table[key], val):
-                return old
-            return kernel_state.map_set(
-                cast(Mapping[str, core.JSON], table), key, val
-            )
-        batch: kernel_state.MapBatch | None = None
-        for key, val in updates.items():
-            if key in table and _same_num(table[key], val):
-                continue
-            if batch is None:
-                batch = kernel_state.MapBatch(
-                    cast(Mapping[str, core.JSON], table)
-                )
-            batch[key] = val
-        return old if batch is None else batch.finish()
-    if op == "add":
-        args = cast(Mapping[str, Any], operand)
-        key = str(args["id"])
-        prev = table[key]
-        value = prev + args["by"]
-        if "max" in args:
-            value = min(args["max"], value)
-        if "min" in args:
-            value = max(args["min"], value)
-        if _same_num(prev, value):
-            return old
-        return kernel_state.map_set(
-            cast(Mapping[str, core.JSON], table), key, value
-        )
-    if op == "drop":
-        keys = cast(tuple[str, ...], operand)
-        if len(keys) == 1:
-            key = keys[0]
-            if key not in table:
-                return old
-            return kernel_state.map_delete(
-                cast(Mapping[str, core.JSON], table), key
-            )
-        batch = None
-        for key in keys:
-            if key not in table:
-                continue
-            if batch is None:
-                batch = kernel_state.MapBatch(
-                    cast(Mapping[str, core.JSON], table)
-                )
-            batch.pop(key, None)
-        return old if batch is None else batch.finish()
-    raise ValueError(f"no table op {op}")
-
-
 def add_operand[V: int](
     key: int, by: V, max: V | None, min: V | None
 ) -> dict[str, core.JSON]:
@@ -171,16 +89,15 @@ def record(who: str, key: str, op: str, operand: core.JSON) -> None:
     Keyword arguments:
     who -- 角色键
     key -- 表的键名
-    op -- 操作名，见 fold
-    operand -- 操作数，见 fold
+    op -- 操作名："add"、"set"、"drop" 或 "replace"，别的名字报 ValueError
+    operand -- 各操作对应的参数
     """
-    cur = _store.get(who, key)
-    table = cast(Mapping[str, int], cur)
+    _store.writable_world()
     if op == "add":
         args = cast(Mapping[str, Any], operand)
         subkey = str(args["id"])
-        prev = table[subkey]
-        value = prev + args["by"]
+        table = cast(Mapping[str, int], _store.get(who, key))
+        value = table[subkey] + args["by"]
         if "max" in args:
             value = min(args["max"], value)
         if "min" in args:
@@ -188,25 +105,15 @@ def record(who: str, key: str, op: str, operand: core.JSON) -> None:
         _store.set_family_entry(who, key, subkey, value)
         return
     if op == "set":
-        updates = cast(Mapping[str, int], operand)
-        if len(updates) == 1:
-            ((subkey, val),) = updates.items()
+        for subkey, val in cast(Mapping[str, int], operand).items():
             _store.set_family_entry(who, key, subkey, val)
-            return
-        updated = fold(cur, "set", operand)
-        _store.put(who, key, updated)
         return
     if op == "drop":
-        keys = cast(tuple[str, ...], operand)
-        if len(keys) == 1:
-            _store.delete_family_entry(who, key, keys[0])
-            return
-        updated = fold(cur, "drop", operand)
-        _store.put(who, key, updated)
+        for subkey in cast(tuple[str, ...], operand):
+            _store.delete_family_entry(who, key, subkey)
         return
     if op == "replace":
-        updated = fold(cur, "replace", operand)
-        _store.put(who, key, updated)
+        _store.put(who, key, operand)
         return
     raise ValueError(f"no table op {op}")
 

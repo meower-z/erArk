@@ -480,10 +480,7 @@ class SceneStateTest(FastTestCase):
         with kernel_project.stepping():
             with self.assertRaises(RuntimeError):
                 roster.add(11)
-            with (
-                core.world().read_only_guard(),
-                self.assertRaises(core.ReadOnlyViolationError),
-            ):
+            with self.assertRaises(RuntimeError):
                 activity.set_position(1, CLINIC)
 
         no_index_state = core.GameState(

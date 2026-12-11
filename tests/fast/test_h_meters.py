@@ -60,8 +60,8 @@ class HMetersTest(FastTestCase):
         self.assertEqual(got["extra_semen"], 30)
         self.assertEqual(h_meters.shoot_position(next_state), 2)
 
-    def test_clamp_bounds_and_unknown_op(self) -> None:
-        """add 的 min 与 max 夹住结果；未知操作名报 ValueError"""
+    def test_clamp_bounds(self) -> None:
+        """add 的 min 与 max 夹住结果并保持定点整数类型"""
         with kernel_data.scratch() as w:
             h_meters.set(
                 0, eja=num.from_int(10), semen=num.from_int(95), semen_max=100
@@ -73,8 +73,6 @@ class HMetersTest(FastTestCase):
         self.assertEqual(got["eja"], 0)
         self.assertIs(type(got["eja"]), int)
         self.assertEqual(got["semen"], 1_000_000)
-        with self.assertRaises(ValueError):
-            h_meters.fold({"eja_max": 0}, "mul", {})
 
     def test_adopt_old_save_and_world(self) -> None:
         """旧存档角色对象上的五个属性与属性表里的 shoot_position 迁入内核后删除原属性"""

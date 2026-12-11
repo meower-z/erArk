@@ -12,9 +12,10 @@
 from collections.abc import Mapping
 from unittest import mock
 
+from Script.Core import num
 from Script.Kernel import core
 from Script.Modules import load_order
-from Script.Modules.domains import inventory
+from Script.Modules.domains import _store, activity, inventory, needs, roster
 from Script.Modules.gameplay_resolution import (
     actions,
     edits,
@@ -24,6 +25,7 @@ from Script.Modules.gameplay_resolution import (
 from Script.Modules.save_load import kernel_state
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import view
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 ITEM = 99
@@ -140,6 +142,71 @@ class DraftingTest(PickCase):
         player_pick._in_pick = False
         with player_pick.drafting("test"):
             self.assertFalse(core.in_pick_draft())
+
+    def test_drafting_normal_exit_filters_noop_ops_and_cancelling_roster(
+        self,
+    ) -> None:
+        """正常退出草稿时无变化操作、同值或回基线写入与抵消名册不发 Edit，真实写入仍发 Edit"""
+        plain_key = "test.overlap.draft_plain"
+        with kernel_data.writing():
+            needs.set(0, sanity=num.from_int(10))
+            activity.set_target(0, 1)
+
+        with player_pick.drafting("panel 1"):
+            needs.add(
+                0,
+                "sanity",
+                num.from_int(5),
+                max=num.from_int(10),
+            )
+
+        with player_pick.drafting("panel 2"):
+            needs.add(
+                0,
+                "sanity",
+                num.from_int(5),
+                max=num.from_int(10),
+            )
+            roster.add_character("99")
+            roster.remove_character("99")
+
+        with player_pick.drafting("panel 3 noop put"):
+            _store.put("0", plain_key, None)
+            activity.set_target(0, 1)
+
+        with player_pick.drafting("panel 3 revert put"):
+            _store.put("0", plain_key, "tmp")
+            _store.put("0", plain_key, None)
+            activity.set_target(0, 2)
+            activity.set_target(0, 1)
+
+        with self.assertRaises(player_pick.Chosen) as put_raised:
+            with player_pick.drafting("panel 3 changed"):
+                _store.put("0", plain_key, "changed")
+        self.assertEqual(put_raised.exception.action.action_id, edits.EDIT)
+
+        with self.assertRaises(player_pick.Chosen) as write_raised:
+            with player_pick.drafting("panel 4"):
+                needs.add(0, "sanity", num.from_int(-1))
+        self.assertEqual(write_raised.exception.action.action_id, edits.EDIT)
+
+    def test_activity_set_target_same_value_in_drafting_emits_no_edit(
+        self,
+    ) -> None:
+        """草稿内对当前目标重复调用 activity.set_target（含缺键默认 0）不提交 0 分钟 Edit，切换新目标照常提交"""
+        with player_pick.drafting("default target"):
+            activity.set_target(0, 0)
+
+        with kernel_data.writing():
+            activity.set_target(0, 1)
+
+        with player_pick.drafting("panel all_npc_position"):
+            activity.set_target(0, 1)
+
+        with self.assertRaises(player_pick.Chosen) as switched:
+            with player_pick.drafting("panel all_npc_position"):
+                activity.set_target(0, 2)
+        self.assertEqual(switched.exception.action.action_id, edits.EDIT)
 
 
 class ResetInPickTest(PickCase):

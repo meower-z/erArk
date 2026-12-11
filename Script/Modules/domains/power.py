@@ -118,11 +118,7 @@ def set_strategy(zone_cid: int, value: int) -> None:
     zone_cid -- 区块id
     value -- 供电策略id
     """
-    current = cast(Mapping[str, int], _store.get(None, KEY))
-    key = str(zone_cid)
-    if key in current and _store.same(current[key], value):
-        return
-    _store.set_family_entry(None, KEY, key, value)
+    _store.set_family_entry(None, KEY, str(zone_cid), value)
 
 
 def plant(game: _store.StateView | None = None) -> Plant:

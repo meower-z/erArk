@@ -13,7 +13,6 @@ from types import SimpleNamespace
 
 from Script.Config import game_config
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import _store, flags, prison, roster
 from Script.Modules.save_load import kernel_state, upgrade
 from plugins.game_state_invariant_check.check_registry import get_all_checks
@@ -195,12 +194,11 @@ class PrisonStateTest(FastTestCase):
 
 
 class PrisonWriteBlockTest(FastTestCase):
-    """只读守卫内写入关押区键会报错"""
+    """步外空闲态写入关押区键会报错"""
 
-    def test_write_inside_readonly_guard_raises(self) -> None:
-        """在 World 只读守卫内写两个键均报 ReadOnlyViolationError"""
-        with core.world().read_only_guard():
-            with self.assertRaises(core.ReadOnlyViolationError):
-                prison.imprison(10, game_time.now(), 0)
-            with self.assertRaises(core.ReadOnlyViolationError):
-                prison.set_setting(4, 1)
+    def test_write_outside_buffer_raises(self) -> None:
+        """在步骤、选择草稿与事务外写两个键均报 RuntimeError"""
+        with self.assertRaises(RuntimeError):
+            prison.imprison(10, game_time.now(), 0)
+        with self.assertRaises(RuntimeError):
+            prison.set_setting(4, 1)

@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from immutables import Map
 
 from Script.Config import game_config
-from Script.Kernel import core
 from Script.Modules.domains import _store, education, growth
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.System.Education_System import schedule_template_handle
@@ -228,16 +227,13 @@ class EducationStateTest(FastTestCase):
 
 
 class EducationWriteBlockTest(FastTestCase):
-    """只读锁内写入教育区键会报错"""
+    """步外空闲态写入教育区键会报错"""
 
     def test_write_outside_buffer_raises(self) -> None:
-        """在 World 只读锁内写三个键均报 ReadOnlyViolationError"""
-        with core.world().read_only_guard():
-            with self.assertRaises(core.ReadOnlyViolationError):
-                education.set_class_cell("理论教室一", 0, 0, 45, 1)
-            with self.assertRaises(core.ReadOnlyViolationError):
-                education.put_temp_class(
-                    "739510-0", {"classroom": "实践教室一"}
-                )
-            with self.assertRaises(core.ReadOnlyViolationError):
-                education.put_template(1, {"name": "方案一", "slot": {}})
+        """在步骤、选择草稿与事务外写三个键均报 RuntimeError"""
+        with self.assertRaises(RuntimeError):
+            education.set_class_cell("理论教室一", 0, 0, 45, 1)
+        with self.assertRaises(RuntimeError):
+            education.put_temp_class("739510-0", {"classroom": "实践教室一"})
+        with self.assertRaises(RuntimeError):
+            education.put_template(1, {"name": "方案一", "slot": {}})

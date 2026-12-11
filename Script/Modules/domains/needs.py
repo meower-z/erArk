@@ -113,58 +113,6 @@ DEFAULT: Needs = {
 _DEFAULT_MAP = kernel_state.frozen_data(cast(Mapping[str, core.JSON], DEFAULT))
 """ 角色没有 body.needs 时读到的持久化映射默认值 """
 
-
-def _same_num(a: object, b: object) -> bool:
-    return type(a) is type(b) and a == b
-
-
-def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
-    """
-    一次持久化局部更新；无实际变化时原样返回 old。
-    add 给 stat 加 by 并按 max、min 夹住；set 把给出各项换成新值。
-    Keyword arguments:
-    old -- 当前的需求
-    op -- "add" 或 "set"，别的名字报 ValueError
-    operand -- add 时为 {"stat", "by", 可选 "max" 与 "min"}，set 时为 {需求项: 新值}
-    Return arguments:
-    JSON -- 新的需求或原表 old
-    """
-    table = cast(Mapping[str, int], old)
-    args = cast(Mapping[str, Any], operand)
-    if op == "set":
-        if len(args) == 1:
-            ((stat, val),) = args.items()
-            if stat in table and _same_num(table[stat], val):
-                return old
-            return kernel_state.map_set(
-                cast(Mapping[str, core.JSON], table), stat, val
-            )
-        batch: kernel_state.MapBatch | None = None
-        for stat, val in args.items():
-            if stat in table and _same_num(table[stat], val):
-                continue
-            if batch is None:
-                batch = kernel_state.MapBatch(
-                    cast(Mapping[str, core.JSON], table)
-                )
-            batch[stat] = val
-        return old if batch is None else batch.finish()
-    if op == "add":
-        stat = str(args["stat"])
-        prev = table[stat]
-        value = prev + args["by"]
-        if "max" in args:
-            value = min(value, args["max"])
-        if "min" in args:
-            value = max(value, args["min"])
-        if _same_num(prev, value):
-            return old
-        return kernel_state.map_set(
-            cast(Mapping[str, core.JSON], table), stat, value
-        )
-    raise ValueError(f"{KEY} has no op {op}")
-
-
 schema.declare_struct(
     KEY,
     "character",
@@ -266,7 +214,6 @@ def add(
     max -- 上限，None 时不夹
     min -- 下限，None 时不夹
     """
-    w = _store.writable_world()
     who = str(cid)
     default = cast(Mapping[str, core.JSON], DEFAULT)[stat]
     prev = cast(int, _store.get_field(who, KEY, stat, default))
@@ -275,17 +222,6 @@ def add(
         value = max
     if min is not None and value < min:
         value = min
-    if _same_num(prev, value):
-        return
-    if w.has_character(who) and not w.has_table(who, KEY):
-        _store.put(
-            who,
-            KEY,
-            kernel_state.map_set(
-                cast(Mapping[str, core.JSON], _DEFAULT_MAP), stat, value
-            ),
-        )
-        return
     _store.set_field(who, KEY, stat, value)
 
 
@@ -296,28 +232,10 @@ def set(cid: int, **values: Unpack[NeedsUpdate]) -> None:
     cid -- 角色id
     values -- 需求项到新值
     """
-    w = _store.writable_world()
-    if not values:
-        return
+    _store.writable_world()
     who = str(cid)
-    items = cast(Mapping[str, int], values)
-    if w.has_character(who):
-        if not w.has_table(who, KEY):
-            updated = fold(_DEFAULT_MAP, "set", cast(core.JSON, items))
-            if updated is not _DEFAULT_MAP:
-                _store.put(who, KEY, updated)
-            return
-        defaults = cast(Mapping[str, core.JSON], DEFAULT)
-        for stat, val in items.items():
-            cur = _store.get_field(who, KEY, stat, defaults.get(stat, 0))
-            if _same_num(cur, val):
-                continue
-            _store.set_field(who, KEY, stat, val)
-        return
-    cur_map = _store.get(who, KEY)
-    updated = fold(cur_map, "set", cast(core.JSON, items))
-    if updated is not cur_map:
-        _store.put(who, KEY, updated)
+    for stat, val in cast(Mapping[str, int], values).items():
+        _store.set_field(who, KEY, stat, val)
 
 
 def noise_woken() -> dict[int, int]:

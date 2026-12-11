@@ -128,7 +128,7 @@ def _is_state_expr(node: ast.AST, aliases: set[str]) -> bool:
             return True
         if (
             isinstance(fn, ast.Attribute)
-            and fn.attr == "get"
+            and fn.attr in ("get", "stored_value")
             and isinstance(fn.value, ast.Name)
             and fn.value.id == "_store"
         ):

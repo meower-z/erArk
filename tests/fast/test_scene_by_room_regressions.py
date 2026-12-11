@@ -321,16 +321,25 @@ class SceneByRoomWorldRegressionTest(FastTestCase):
     def test_intra_buffer_read_your_writes_and_single_reset_outside_step(
         self,
     ) -> None:
-        """缓冲区内写后即读复用缓存且零 scene.by_room 效果；单步外每次写入仅触发一次 Reset"""
+        """缓冲区内写后即读复用缓存且零 scene.by_room 效果；单步外每次写入仅触发一次提交"""
         self.assertNotIn(scene_state.BY_ROOM, outside_step_keys())
-        with kernel_data.scratch() as w:
+        with (
+            mock.patch.object(
+                scene_state,
+                "_apply_room_delta",
+                wraps=scene_state._apply_room_delta,
+            ) as delta_spy,
+            kernel_data.scratch() as w,
+        ):
             activity.set_position(2, ROOM_B)
             self.assertEqual(scene_state.occupants(ROOM_B_PATH), (1, 2, 3))
             self.assertEqual(scene_state.occupants(ROOM_B_PATH), (1, 2, 3))
             self.assertEqual(scene_state.occupants(ROOM_A_PATH), (0,))
+            self.assertEqual(delta_spy.call_count, 1)
             roster.remove(3)
             self.assertEqual(scene_state.occupants(ROOM_B_PATH), (1, 2))
             self.assertFalse(scene_state.same_room(1, 3))
+            self.assertEqual(delta_spy.call_count, 2)
             self.assertNotIn(scene_state.BY_ROOM, w.snapshot_with_index().data)
 
         for attr in (
@@ -349,14 +358,23 @@ class SceneByRoomWorldRegressionTest(FastTestCase):
                 mock.patch.object(roster, attr, getattr(roster, attr))
             )
         kernel_project.auto_commit_outside_step(outside_step_keys())
-        activity.set_position(1, ROOM_C)
-        self.assertEqual(scene_state.occupants(ROOM_C_PATH), (1,))
-        self.assertEqual(scene_state.occupants(ROOM_B_PATH), (3,))
-        roster.remove(1)
-        self.assertEqual(scene_state.occupants(ROOM_C_PATH), ())
-        self.assertIsNone(scene_state.room_of(1))
-        roster.add(1)
-        self.assertEqual(scene_state.occupants(ROOM_C_PATH), (1,))
+        with mock.patch.object(
+            core.World,
+            "transaction",
+            autospec=True,
+            side_effect=core.World.transaction,
+        ) as txn_spy:
+            activity.set_position(1, ROOM_C)
+            self.assertEqual(txn_spy.call_count, 1)
+            self.assertEqual(scene_state.occupants(ROOM_C_PATH), (1,))
+            self.assertEqual(scene_state.occupants(ROOM_B_PATH), (3,))
+            roster.remove(1)
+            self.assertEqual(txn_spy.call_count, 2)
+            self.assertEqual(scene_state.occupants(ROOM_C_PATH), ())
+            self.assertIsNone(scene_state.room_of(1))
+            roster.add(1)
+            self.assertEqual(txn_spy.call_count, 3)
+            self.assertEqual(scene_state.occupants(ROOM_C_PATH), (1,))
 
     def test_place_27_detects_reverse_index_residue(self) -> None:
         """PLACE-27 在正向位置已离线但 scene.by_room 残留角色时检出不一致（含未知场景键）"""
