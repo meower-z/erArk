@@ -250,6 +250,7 @@ class Dt3KernelPrimitivesTest(KernelTestCase):
         )
         for rel in (
             "Script/Kernel/_world_draft.py",
+            "Script/Kernel/_world_draft_replay.py",
             "Script/Kernel/_world_reset.py",
         ):
             src = (Path(ROOT) / rel).read_text(encoding="utf-8")
@@ -303,6 +304,8 @@ class Dt3KernelPrimitivesTest(KernelTestCase):
         self.assertFalse(core.in_pick_draft())
         self.assertEqual(core.world().get_table(None, k_val), 5)
         self.assertEqual(core.world().journal.mark_depth, 0)
+        self.assertEqual(core.world().read_only_depth, 0)
+        self.assertEqual(core._world_rt._read_only_depth, 0)
 
     def test_failed_reset_keeps_incoming_writable_and_intercept_rolls_back(
         self,
