@@ -3,7 +3,7 @@
 import ast
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Protocol
 
 from plugins.rulec._frontend_validate import CompileBlockerError
 from plugins.rulec._lower_ops import (
@@ -16,7 +16,7 @@ from plugins.rulec._lower_ops import (
     unify_origin,
     unify_vtype,
 )
-from plugins.rulec._lower_views import merge_view_aliases
+from plugins.rulec._lower_views import ViewAlias, merge_view_aliases
 from plugins.rulec.ir import Instr, Opcode, ValType
 
 
@@ -25,13 +25,13 @@ class LoopFrame:
     """单个活跃 range 循环的跳转补丁列表与头端期望局部变量状态。"""
 
     header_locals: dict[str, RegState]
-    header_views: dict[str, Any] = field(default_factory=dict)
+    header_views: dict[str, ViewAlias] = field(default_factory=dict)
     breaks: list[int] = field(default_factory=list)
     conts: list[int] = field(default_factory=list)
     break_states: list[dict[str, RegState]] = field(default_factory=list)
     cont_states: list[dict[str, RegState]] = field(default_factory=list)
-    break_views: list[dict[str, Any]] = field(default_factory=list)
-    cont_views: list[dict[str, Any]] = field(default_factory=list)
+    break_views: list[dict[str, ViewAlias]] = field(default_factory=list)
+    cont_views: list[dict[str, ViewAlias]] = field(default_factory=list)
 
 
 class CfgCtx(Protocol):
@@ -42,7 +42,7 @@ class CfgCtx(Protocol):
     pool: ConstPoolBuilder
     alloc: RegAlloc
     loops: list[LoopFrame]
-    view_aliases: dict[str, Any]
+    view_aliases: dict[str, ViewAlias]
 
     def fail(
         self, node: ast.AST, code: str, msg: str

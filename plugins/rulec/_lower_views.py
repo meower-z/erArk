@@ -1,25 +1,36 @@
 """结构体与表族视图别名、属性字段读取与定点原语降级助手。"""
 
 import ast
-from dataclasses import dataclass
-from typing import Any
+from typing import Protocol
 
-from plugins.rulec._frontend_validate import dotted_path
+from plugins.rulec._frontend_validate import CompileBlockerError, dotted_path
 from plugins.rulec._lower_calls import (
     LowerCtx,
     col_val_type,
     emit_callpy_arg,
     emit_callpy_regs,
+    record_escape_row_read,
 )
 from plugins.rulec._lower_ops import emit_const, row_to_cid, unify_origin
-from plugins.rulec._lower_state import RegState
+from plugins.rulec._lower_state import RegAlloc, RegState, ViewAlias
 from plugins.rulec.env import (
     AccessorKind,
     AccessorPattern,
     ColumnMeta,
     CompileEnv,
 )
-from plugins.rulec.ir import Instr, Opcode, RowOrigin, ValType
+from plugins.rulec.ir import Instr, Opcode, ValType
+
+__all__ = [
+    "ViewAlias",
+    "ViewBindCtx",
+    "bind_view_alias",
+    "lower_attribute",
+    "lower_fixed_op",
+    "lower_view_subscript",
+    "merge_view_aliases",
+    "resolve_view",
+]
 
 _VIEW_KINDS: frozenset[AccessorKind] = frozenset(
     (
@@ -40,13 +51,18 @@ _ROW_VIEW_KINDS: frozenset[AccessorKind] = frozenset(
 )
 
 
-@dataclass(frozen=True, slots=True)
-class ViewAlias:
-    """局部变量或内联调用绑定的只读视图描述符，持有绑定时已求值的行寄存器。"""
+class ViewBindCtx(Protocol):
+    """视图别名绑定与行求值助手依赖的最小上下文协议。"""
 
-    pat: AccessorPattern
-    row: RegState | None = None
-    vec_meta: ColumnMeta | None = None
+    env: CompileEnv
+    code: list[Instr]
+    alloc: RegAlloc
+
+    def fail(
+        self, node: ast.AST, code: str, msg: str
+    ) -> CompileBlockerError: ...
+
+    def to_row(self, arg: ast.expr) -> RegState: ...
 
 
 def merge_view_aliases(
@@ -103,6 +119,8 @@ def _match_view_call(
     if pat is None:
         return None
     if pat.kind in _VIEW_KINDS:
+        if pat.kind is AccessorKind.CHAR_FAMILY and len(node.args) != 1:
+            return None
         return pat, node, None
     if pat.kind is AccessorKind.CHAR_COL and env.vec_read_py_fn_id is not None:
         meta = _col_meta_for_call(env, pat, node)
@@ -116,7 +134,7 @@ def _match_view_call(
 
 
 def _eval_view_row(
-    ctx: LowerCtx, pat: AccessorPattern, call: ast.Call, node: ast.AST
+    ctx: ViewBindCtx, pat: AccessorPattern, call: ast.Call, node: ast.AST
 ) -> RegState | None:
     """按访问器定义一次性求值视图关联的角色行参数并返回临时行寄存器。"""
     if pat.kind not in _ROW_VIEW_KINDS:
@@ -127,7 +145,7 @@ def _eval_view_row(
 
 
 def bind_view_alias(
-    ctx: Any, target_name: str, node: ast.expr
+    ctx: ViewBindCtx, target_name: str, node: ast.expr
 ) -> ViewAlias | None:
     """在赋值点一次性求值并固定视图别名行寄存器，供后续多次属性与下标复用。"""
     matched = _match_view_call(ctx.env, node)
@@ -242,18 +260,7 @@ def lower_view_subscript(ctx: LowerCtx, node: ast.Subscript) -> RegState:
             _release_view(ctx, va, owned_row)
             raise ctx.fail(node, "UNSUPPORTED_FAMILY", pat.table)
         assert va.row is not None
-        meta = ctx.env.schema.char_columns.get((pat.table, pat.field))
-        if meta is not None:
-            ctx.record_char_read(va.row.origin, meta.slot_id)
-        elif va.row.origin is not RowOrigin.SELF:
-            rs = pat.declared_read_set
-            if rs is not None and rs.self_cols:
-                for slot_id in rs.self_cols:
-                    ctx.record_char_read(va.row.origin, slot_id)
-                if rs.ref_cols:
-                    ctx.scans_roster = True
-            else:
-                ctx.has_untracked_escape = True
+        record_escape_row_read(ctx, pat, va.row.origin)
         cid_reg = _row_to_cid_preserving(ctx, va.row, owned_row=owned_row)
         key_reg = emit_callpy_arg(ctx, node.slice)
         return emit_callpy_regs(

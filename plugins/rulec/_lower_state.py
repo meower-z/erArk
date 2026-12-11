@@ -9,6 +9,7 @@ from plugins.rulec._frontend_validate import (
     BlockerDiagnostic,
     CompileBlockerError,
 )
+from plugins.rulec.env import AccessorPattern, ColumnMeta
 from plugins.rulec.ir import ConstPool, MAX_REGS, RowOrigin, ValType
 
 
@@ -19,6 +20,15 @@ class RegState:
     reg: int
     vtype: ValType
     origin: RowOrigin = RowOrigin.NONE
+
+
+@dataclass(frozen=True, slots=True)
+class ViewAlias:
+    """局部变量或内联调用绑定的只读视图描述符，持有绑定时已求值的行寄存器。"""
+
+    pat: AccessorPattern
+    row: RegState | None = None
+    vec_meta: ColumnMeta | None = None
 
 
 class ConstPoolBuilder:

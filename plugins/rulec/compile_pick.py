@@ -13,7 +13,7 @@ from typing import Protocol
 from plugins.rulec._bundle import CompiledProgram, compile_bundle
 from plugins.rulec.codec import decode_program, encode_program_json
 from plugins.rulec.env import CompileEnv
-from plugins.rulec.ir import TargetSpec, TierSpec
+from plugins.rulec.ir import TargetSpec, TierSpec, ValType
 
 __all__ = (
     "PickCompileReport",
@@ -113,7 +113,7 @@ def compile_pick_manifest(
     )
     dep_counts = Counter(prog.function(p).dep_class.name for p in t_native)
     blk_counts: Counter[str] = Counter()
-    for p in (*t_cold, *g_cold):
+    for p in dict.fromkeys((*t_cold, *g_cold)):
         for diag in prog.blockers.get(p, ()):
             blk_counts[diag.code] += 1
     return PickCompileReport(
@@ -181,6 +181,18 @@ def _import_qualname(qualname: str) -> Callable[..., object]:
     return obj
 
 
+def _coerce_rule_return(val: object, ret_type: ValType) -> object:
+    """按 FuncIR.return_type 规范化规则宿主回调返回值，避免 F64 寄存器读入整数位。"""
+    if ret_type is ValType.F64:
+        if val is None:
+            return 0.0
+        if isinstance(val, (bool, int, float)):
+            return float(val)
+    elif ret_type is ValType.BOOL and isinstance(val, (bool, int, float)):
+        return 1 if val else 0
+    return val
+
+
 def build_host_callbacks(
     program: CompiledProgram,
     rules: Mapping[str, Callable[..., object]],
@@ -209,7 +221,9 @@ def build_host_callbacks(
         fn = rules.get(rname)
         if fn is None:
             continue
-        if not arg0_is_row:
+        ret_vt = program.function(rname).return_type
+        needs_coerce = ret_vt in (ValType.F64, ValType.BOOL)
+        if not arg0_is_row and not needs_coerce:
             callbacks[py_id] = fn
             continue
 
@@ -217,10 +231,19 @@ def build_host_callbacks(
             *args: int,
             _fn: Callable[..., object] = fn,
             _r2c: Callable[[int], int] = row_to_cid,
+            _arg0_is_row: bool = arg0_is_row,
+            _ret_vt: ValType = ret_vt,
         ) -> object:
-            if not args:
-                return _fn()
-            return _fn(_r2c(args[0]), *args[1:])
+            res = (
+                _fn()
+                if not args
+                else (
+                    _fn(_r2c(args[0]), *args[1:])
+                    if _arg0_is_row
+                    else _fn(*args)
+                )
+            )
+            return _coerce_rule_return(res, _ret_vt)
 
         callbacks[py_id] = _wrap
     return callbacks

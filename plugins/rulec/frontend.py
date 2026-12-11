@@ -8,8 +8,8 @@ import inspect
 import textwrap
 
 from plugins.rulec._frontend_inline import (
+    apply_local_import,
     desugar_tuple_assign,
-    resolve_local_import,
     try_inline_return,
 )
 from plugins.rulec._frontend_validate import (
@@ -189,7 +189,11 @@ class _Specializer:
         return copy_loc(ast.Call(fn_expr, args, kws), node)
 
     def _materialize(
-        self, names: set[str], cur_lc: dict[str, object], src: ast.AST
+        self,
+        names: set[str],
+        cur_lc: dict[str, object],
+        src: ast.AST,
+        live: set[str],
     ) -> list[ast.stmt]:
         """在分支或循环改写常量循环变量前，将其物化为运行期赋值并移出 lc。"""
         emitted: list[ast.stmt] = []
@@ -197,19 +201,16 @@ class _Specializer:
             val = cur_lc.pop(name)
             cnode = make_const_node(val, src)
             if cnode is not None:
+                live.add(name)
                 target = copy_loc(ast.Name(name, ast.Store()), src)
                 emitted.append(copy_loc(ast.Assign([target], cnode), src))
         return emitted
 
     def stmts(
-        self, items: list[ast.stmt], lc: Mapping[str, object]
-    ) -> list[ast.stmt]:
-        """对语句列表执行死分支裁剪、常量循环展开及循环变量重赋值失效处理。"""
-        cur_lc = dict(lc)
-        return self._stmts_mut(items, cur_lc)
-
-    def _stmts_mut(
-        self, items: list[ast.stmt], cur_lc: dict[str, object]
+        self,
+        items: list[ast.stmt],
+        cur_lc: dict[str, object],
+        live: set[str],
     ) -> list[ast.stmt]:
         """在可变局部常量表上顺序特化语句，追踪对展开变量的覆写。"""
         out: list[ast.stmt] = []
@@ -218,24 +219,19 @@ class _Specializer:
                 test = self.expr(s.test, cur_lc)
                 if isinstance(test, ast.Constant):
                     branch = s.body if bool(test.value) else s.orelse
-                    out.extend(self._stmts_mut(branch, cur_lc))
+                    out.extend(self.stmts(branch, cur_lc, live))
                 else:
                     mut = set(cur_lc) & (
                         assigned_names(s.body) | assigned_names(s.orelse)
                     )
-                    out.extend(self._materialize(mut, cur_lc, s))
-                    out.append(
-                        copy_loc(
-                            ast.If(
-                                test,
-                                self.stmts(s.body, cur_lc),
-                                self.stmts(s.orelse, cur_lc),
-                            ),
-                            s,
-                        )
-                    )
+                    out.extend(self._materialize(mut, cur_lc, s, live))
+                    t_live, e_live = set(live), set(live)
+                    tb = self.stmts(s.body, dict(cur_lc), t_live)
+                    eb = self.stmts(s.orelse, dict(cur_lc), e_live)
+                    out.append(copy_loc(ast.If(test, tb, eb), s))
+                    live |= t_live | e_live
             elif isinstance(s, ast.For):
-                out.extend(self._for(s, cur_lc))
+                out.extend(self._for(s, cur_lc, live))
             elif isinstance(s, ast.Return):
                 inlined = try_inline_return(self, s, cur_lc, parse_function)
                 if inlined is not None:
@@ -244,16 +240,18 @@ class _Specializer:
                 val = None if s.value is None else self.expr(s.value, cur_lc)
                 out.append(copy_loc(ast.Return(val), s))
             elif isinstance(s, (ast.Import, ast.ImportFrom)):
-                if not resolve_local_import(
-                    s, self.module_name, cur_lc, self._wrap_callable
-                ):
-                    out.append(s)
+                out.extend(
+                    apply_local_import(
+                        s, self.module_name, cur_lc, live, self._wrap_callable
+                    )
+                )
             elif isinstance(s, ast.Assign):
                 val = self.expr(s.value, cur_lc)
                 for tgt in s.targets:
                     for n in ast.walk(tgt):
                         if isinstance(n, ast.Name):
                             cur_lc.pop(n.id, None)
+                            live.add(n.id)
                 unpacked = desugar_tuple_assign(s, val, self.next_inline_prefix)
                 if unpacked is not None:
                     out.extend(unpacked)
@@ -263,6 +261,8 @@ class _Specializer:
                 val = None if s.value is None else self.expr(s.value, cur_lc)
                 if isinstance(s.target, ast.Name):
                     cur_lc.pop(s.target.id, None)
+                    if val is not None:
+                        live.add(s.target.id)
                 out.append(
                     copy_loc(
                         ast.AnnAssign(s.target, s.annotation, val, s.simple), s
@@ -270,15 +270,21 @@ class _Specializer:
                 )
             elif isinstance(s, ast.AugAssign):
                 rhs = self.expr(s.value, cur_lc)
-                if isinstance(s.target, ast.Name) and s.target.id in cur_lc:
-                    cnode = make_const_node(cur_lc.pop(s.target.id), s.target)
-                    if cnode is not None:
-                        expr = self.expr(
-                            copy_loc(ast.BinOp(cnode, s.op, rhs), s), cur_lc
+                if isinstance(s.target, ast.Name):
+                    live.add(s.target.id)
+                    if s.target.id in cur_lc:
+                        cnode = make_const_node(
+                            cur_lc.pop(s.target.id), s.target
                         )
-                        tgt = copy_loc(ast.Name(s.target.id, ast.Store()), s)
-                        out.append(copy_loc(ast.Assign([tgt], expr), s))
-                        continue
+                        if cnode is not None:
+                            expr = self.expr(
+                                copy_loc(ast.BinOp(cnode, s.op, rhs), s), cur_lc
+                            )
+                            tgt = copy_loc(
+                                ast.Name(s.target.id, ast.Store()), s
+                            )
+                            out.append(copy_loc(ast.Assign([tgt], expr), s))
+                            continue
                 out.append(copy_loc(ast.AugAssign(s.target, s.op, rhs), s))
             elif isinstance(s, ast.Expr):
                 out.append(copy_loc(ast.Expr(self.expr(s.value, cur_lc)), s))
@@ -286,7 +292,9 @@ class _Specializer:
                 out.append(s)
         return out
 
-    def _for(self, s: ast.For, cur_lc: dict[str, object]) -> list[ast.stmt]:
+    def _for(
+        self, s: ast.For, cur_lc: dict[str, object], live: set[str]
+    ) -> list[ast.stmt]:
         """特化 range 循环或按确定顺序展开常量元组、列表与冻结集合循环。"""
         if s.orelse:
             self._err(s, "UNSUPPORTED_FOR_ELSE", "for-else unsupported")
@@ -301,11 +309,13 @@ class _Specializer:
         ):
             iter_expr = self.expr(s.iter, cur_lc)
             mut = (set(cur_lc) - {s.target.id}) & assigned_names(s.body)
-            prefix = self._materialize(mut, cur_lc, s)
+            prefix = self._materialize(mut, cur_lc, s, live)
             cur_lc.pop(s.target.id, None)
-            loop = copy_loc(
-                ast.For(s.target, iter_expr, self.stmts(s.body, cur_lc), []), s
-            )
+            live.add(s.target.id)
+            body_live = set(live)
+            b_stmts = self.stmts(s.body, dict(cur_lc), body_live)
+            loop = copy_loc(ast.For(s.target, iter_expr, b_stmts, []), s)
+            live |= body_live
             return [*prefix, loop]
         ok, seq = self.resolve(s.iter, cur_lc)
         if not ok or not isinstance(seq, (tuple, frozenset, list)):
@@ -325,11 +335,11 @@ class _Specializer:
             else seq
         )
         mut = (set(cur_lc) - {s.target.id}) & assigned_names(s.body)
-        unrolled: list[ast.stmt] = self._materialize(mut, cur_lc, s)
+        unrolled: list[ast.stmt] = self._materialize(mut, cur_lc, s, live)
         for elem in ordered:
             sub = dict(cur_lc)
             sub[s.target.id] = elem
-            unrolled.extend(self.stmts(deepcopy(s.body), sub))
+            unrolled.extend(self.stmts(deepcopy(s.body), sub, live))
         cur_lc.pop(s.target.id, None)
         return unrolled
 
@@ -371,7 +381,7 @@ def parse_function(
         _inline_depth,
         getattr(func, "__module__", None),
     )
-    body = spec.stmts(body_raw, init_lc)
+    body = spec.stmts(body_raw, dict(init_lc), set(arg_names) - set(init_lc))
     errs = list(spec.diagnostics)
     validate_stmts(body, errs)
     if errs:
