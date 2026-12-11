@@ -1,10 +1,15 @@
+use std::ffi::{c_char, c_void, CStr};
+use std::marker::PhantomData;
+use std::pin::Pin;
+
 use erark_vm::{
     FeedEvent, HostCallResult, Mt19937, ScalarUndo, VmEngine, VmHost, VmProgram, WorldSlicesMut,
     WorldView, YieldReason, LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT, LANE_GLOBAL_CELL,
     LANE_GLOBAL_STRUCT_PRESENT, SCOPE_CHARACTER, SCOPE_GLOBAL,
 };
-use pyo3::buffer::{Element, PyBuffer};
+use pyo3::buffer::ElementType;
 use pyo3::exceptions::{PyBufferError, PyTypeError, PyValueError};
+use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PySlice, PyTuple};
 
@@ -58,61 +63,223 @@ struct BufferSnapshot {
     lens: [usize; 9],
 }
 
-fn acquire_1d_buffer<T: Element>(
-    obj: &Bound<'_, PyAny>,
-    require_writable: bool,
-    label: &str,
-) -> PyResult<PyBuffer<T>> {
-    let buf = PyBuffer::<T>::get(obj)?;
-    if !buf.is_c_contiguous() {
-        return Err(PyBufferError::new_err(format!(
-            "{label} buffer must be C-contiguous"
-        )));
-    }
-    if buf.dimensions() != 1 {
-        return Err(PyBufferError::new_err(format!(
-            "{label} buffer must be 1-dimensional"
-        )));
-    }
-    if buf.item_size() != std::mem::size_of::<T>() {
-        return Err(PyBufferError::new_err(format!(
-            "{label} buffer itemsize mismatch"
-        )));
-    }
-    if require_writable && buf.readonly() {
-        return Err(PyBufferError::new_err(format!(
-            "{label} buffer must be writable"
-        )));
-    }
-    if buf.item_count() > 0 {
-        let ptr = buf.buf_ptr();
-        if ptr.is_null() {
-            return Err(PyBufferError::new_err(format!(
-                "{label} non-empty buffer has null data pointer"
-            )));
-        }
-        let align = std::mem::align_of::<T>();
-        if !(ptr as usize).is_multiple_of(align) {
-            return Err(PyBufferError::new_err(format!(
-                "{label} buffer pointer is not aligned to {align} bytes"
-            )));
-        }
-    }
-    Ok(buf)
+trait VmBufferElement: Copy {
+    fn expected_element_type() -> ElementType;
 }
 
-fn buffer_byte_range<T: Element>(buf: &PyBuffer<T>, label: &str) -> PyResult<Option<(usize, usize)>> {
-    let byte_len = buf.len_bytes();
-    if byte_len == 0 {
-        return Ok(None);
+impl VmBufferElement for i64 {
+    fn expected_element_type() -> ElementType {
+        ElementType::SignedInteger {
+            bytes: std::mem::size_of::<Self>(),
+        }
     }
-    let start = buf.buf_ptr() as usize;
-    let end = start.checked_add(byte_len).ok_or_else(|| {
-        PyBufferError::new_err(format!(
-            "{label} buffer byte range overflows address space"
-        ))
-    })?;
-    Ok(Some((start, end)))
+}
+
+impl VmBufferElement for u8 {
+    fn expected_element_type() -> ElementType {
+        ElementType::UnsignedInteger {
+            bytes: std::mem::size_of::<Self>(),
+        }
+    }
+}
+
+fn is_native_endian_prefix(prefix: u8) -> bool {
+    #[cfg(target_endian = "little")]
+    {
+        matches!(prefix, b'@' | b'=' | b'<')
+    }
+    #[cfg(target_endian = "big")]
+    {
+        matches!(prefix, b'@' | b'=' | b'>' | b'!')
+    }
+}
+
+fn is_compatible_buffer_format<T: VmBufferElement>(format: &CStr) -> bool {
+    let bytes = format.to_bytes();
+    if std::mem::size_of::<T>() > 1 && bytes.len() > 1 && !is_native_endian_prefix(bytes[0]) {
+        return false;
+    }
+    ElementType::from_format(format) == T::expected_element_type()
+}
+
+struct VmBuffer<T: VmBufferElement> {
+    raw: Pin<Box<ffi::Py_buffer>>,
+    _marker: PhantomData<T>,
+}
+
+impl<T: VmBufferElement> Drop for VmBuffer<T> {
+    fn drop(&mut self) {
+        Python::with_gil(|_| unsafe {
+            ffi::PyBuffer_Release(&mut *self.raw);
+        });
+    }
+}
+
+impl<T: VmBufferElement> VmBuffer<T> {
+    fn acquire(obj: &Bound<'_, PyAny>, require_writable: bool, label: &str) -> PyResult<Self> {
+        let flags = if require_writable {
+            ffi::PyBUF_FULL
+        } else {
+            ffi::PyBUF_FULL_RO
+        };
+        let mut raw = Box::<ffi::Py_buffer>::new_uninit();
+        let rc = unsafe { ffi::PyObject_GetBuffer(obj.as_ptr(), raw.as_mut_ptr(), flags) };
+        if rc != 0 {
+            return Err(PyErr::fetch(obj.py()));
+        }
+        let buf = Self {
+            raw: Pin::from(unsafe { raw.assume_init() }),
+            _marker: PhantomData,
+        };
+
+        if buf.raw.ndim != 1 {
+            return Err(PyBufferError::new_err(format!(
+                "{label} buffer must be 1-dimensional"
+            )));
+        }
+        if buf.raw.shape.is_null() {
+            return Err(PyBufferError::new_err(format!(
+                "{label} buffer shape is null"
+            )));
+        }
+        if buf.raw.strides.is_null() {
+            return Err(PyBufferError::new_err(format!(
+                "{label} buffer strides is null"
+            )));
+        }
+        if !buf.raw.suboffsets.is_null() || !buf.is_c_contiguous() {
+            return Err(PyBufferError::new_err(format!(
+                "{label} buffer must be C-contiguous"
+            )));
+        }
+        let expected_item_size = std::mem::size_of::<T>();
+        if buf.raw.itemsize <= 0 || buf.raw.itemsize as usize != expected_item_size {
+            return Err(PyBufferError::new_err(format!(
+                "{label} buffer itemsize mismatch"
+            )));
+        }
+        if !is_compatible_buffer_format::<T>(buf.format()) {
+            return Err(PyBufferError::new_err(format!(
+                "{label} buffer contents are not compatible with {}",
+                std::any::type_name::<T>()
+            )));
+        }
+        if buf.raw.len < 0 {
+            return Err(PyBufferError::new_err(format!(
+                "{label} buffer has negative length"
+            )));
+        }
+        let len_bytes = buf.raw.len as usize;
+        if !len_bytes.is_multiple_of(expected_item_size) {
+            return Err(PyBufferError::new_err(format!(
+                "{label} buffer byte length is not a multiple of itemsize"
+            )));
+        }
+        let shape0 = unsafe { *buf.raw.shape };
+        if shape0 < 0 || (shape0 as usize).checked_mul(expected_item_size) != Some(len_bytes) {
+            return Err(PyBufferError::new_err(format!(
+                "{label} buffer shape does not match byte length"
+            )));
+        }
+        if require_writable && buf.readonly() {
+            return Err(PyBufferError::new_err(format!(
+                "{label} buffer must be writable"
+            )));
+        }
+        if buf.item_count() > 0 {
+            let ptr = buf.buf_ptr();
+            if ptr.is_null() {
+                return Err(PyBufferError::new_err(format!(
+                    "{label} non-empty buffer has null data pointer"
+                )));
+            }
+            let align = std::mem::align_of::<T>();
+            if !(ptr as usize).is_multiple_of(align) {
+                return Err(PyBufferError::new_err(format!(
+                    "{label} buffer pointer is not aligned to {align} bytes"
+                )));
+            }
+        }
+        Ok(buf)
+    }
+
+    #[inline]
+    fn buf_ptr(&self) -> *mut c_void {
+        self.raw.buf
+    }
+
+    #[inline]
+    fn readonly(&self) -> bool {
+        self.raw.readonly != 0
+    }
+
+    #[inline]
+    fn len_bytes(&self) -> usize {
+        self.raw.len as usize
+    }
+
+    #[inline]
+    fn item_count(&self) -> usize {
+        self.len_bytes() / std::mem::size_of::<T>()
+    }
+
+    #[inline]
+    fn format(&self) -> &CStr {
+        if self.raw.format.is_null() {
+            c"B"
+        } else {
+            unsafe { CStr::from_ptr(self.raw.format) }
+        }
+    }
+
+    #[inline]
+    fn is_c_contiguous(&self) -> bool {
+        unsafe { ffi::PyBuffer_IsContiguous(&*self.raw, b'C' as c_char) != 0 }
+    }
+
+    fn byte_range(&self, label: &str) -> PyResult<Option<(usize, usize)>> {
+        let byte_len = self.len_bytes();
+        if byte_len == 0 {
+            return Ok(None);
+        }
+        let start = self.buf_ptr() as usize;
+        let end = start.checked_add(byte_len).ok_or_else(|| {
+            PyBufferError::new_err(format!(
+                "{label} buffer byte range overflows address space"
+            ))
+        })?;
+        Ok(Some((start, end)))
+    }
+
+    fn as_slice(&self) -> &[T] {
+        let len = self.item_count();
+        if len == 0 {
+            return &[];
+        }
+        let ptr = self.buf_ptr() as *const T;
+        assert!(
+            !ptr.is_null() && (ptr as usize).is_multiple_of(std::mem::align_of::<T>()),
+            "validated VmBuffer pointer invariant violated"
+        );
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [T] {
+        assert!(
+            !self.readonly(),
+            "attempted mutable slice over read-only VmBuffer"
+        );
+        let len = self.item_count();
+        if len == 0 {
+            return &mut [];
+        }
+        let ptr = self.buf_ptr() as *mut T;
+        assert!(
+            !ptr.is_null() && (ptr as usize).is_multiple_of(std::mem::align_of::<T>()),
+            "validated mutable VmBuffer pointer invariant violated"
+        );
+        unsafe { std::slice::from_raw_parts_mut(ptr, len) }
+    }
 }
 
 fn extract_col_to_struct(
@@ -134,36 +301,6 @@ fn extract_col_to_struct(
         return mapping.extract::<Vec<i32>>();
     }
     Ok(Vec::new())
-}
-
-fn buffer_as_slice<T: Element>(buf: &PyBuffer<T>) -> &[T] {
-    let len = buf.item_count();
-    if len == 0 {
-        return &[];
-    }
-    let ptr = buf.buf_ptr() as *const T;
-    assert!(
-        !ptr.is_null() && (ptr as usize).is_multiple_of(std::mem::align_of::<T>()),
-        "validated PyBuffer pointer invariant violated"
-    );
-    unsafe { std::slice::from_raw_parts(ptr, len) }
-}
-
-fn buffer_as_mut_slice<T: Element>(buf: &mut PyBuffer<T>) -> &mut [T] {
-    assert!(
-        !buf.readonly(),
-        "attempted mutable slice over read-only PyBuffer"
-    );
-    let len = buf.item_count();
-    if len == 0 {
-        return &mut [];
-    }
-    let ptr = buf.buf_ptr() as *mut T;
-    assert!(
-        !ptr.is_null() && (ptr as usize).is_multiple_of(std::mem::align_of::<T>()),
-        "validated mutable PyBuffer pointer invariant violated"
-    );
-    unsafe { std::slice::from_raw_parts_mut(ptr, len) }
 }
 
 fn invalid_world_view() -> WorldView<'static> {
@@ -203,15 +340,15 @@ struct BorrowedWorld<'py> {
     meta: BufferMeta,
     char_col_to_struct: Vec<i32>,
     global_col_to_struct: Vec<i32>,
-    char_cells: Option<PyBuffer<i64>>,
-    char_col_present: Option<PyBuffer<u8>>,
-    char_struct_present: Option<PyBuffer<u8>>,
-    global_cells: Option<PyBuffer<i64>>,
-    global_col_present: Option<PyBuffer<u8>>,
-    global_struct_present: Option<PyBuffer<u8>>,
-    rank: Option<PyBuffer<i64>>,
-    row_int_keys: Option<PyBuffer<i64>>,
-    journal_feed: Option<PyBuffer<i64>>,
+    char_cells: Option<VmBuffer<i64>>,
+    char_col_present: Option<VmBuffer<u8>>,
+    char_struct_present: Option<VmBuffer<u8>>,
+    global_cells: Option<VmBuffer<i64>>,
+    global_col_present: Option<VmBuffer<u8>>,
+    global_struct_present: Option<VmBuffer<u8>>,
+    rank: Option<VmBuffer<i64>>,
+    row_int_keys: Option<VmBuffer<i64>>,
+    journal_feed: Option<VmBuffer<i64>>,
 }
 
 impl Drop for BorrowedWorld<'_> {
@@ -300,47 +437,47 @@ impl<'py> BorrowedWorld<'py> {
             borrowed.meta.global_struct_count,
         )?;
 
-        borrowed.char_cells = Some(acquire_1d_buffer::<i64>(
+        borrowed.char_cells = Some(VmBuffer::<i64>::acquire(
             &borrowed.export.getattr("char_cells")?,
             writable,
             "char_cells",
         )?);
-        borrowed.char_col_present = Some(acquire_1d_buffer::<u8>(
+        borrowed.char_col_present = Some(VmBuffer::<u8>::acquire(
             &borrowed.export.getattr("char_col_present")?,
             writable,
             "char_col_present",
         )?);
-        borrowed.char_struct_present = Some(acquire_1d_buffer::<u8>(
+        borrowed.char_struct_present = Some(VmBuffer::<u8>::acquire(
             &borrowed.export.getattr("char_struct_present")?,
             writable,
             "char_struct_present",
         )?);
-        borrowed.global_cells = Some(acquire_1d_buffer::<i64>(
+        borrowed.global_cells = Some(VmBuffer::<i64>::acquire(
             &borrowed.export.getattr("global_cells")?,
             writable,
             "global_cells",
         )?);
-        borrowed.global_col_present = Some(acquire_1d_buffer::<u8>(
+        borrowed.global_col_present = Some(VmBuffer::<u8>::acquire(
             &borrowed.export.getattr("global_col_present")?,
             writable,
             "global_col_present",
         )?);
-        borrowed.global_struct_present = Some(acquire_1d_buffer::<u8>(
+        borrowed.global_struct_present = Some(VmBuffer::<u8>::acquire(
             &borrowed.export.getattr("global_struct_present")?,
             writable,
             "global_struct_present",
         )?);
-        borrowed.rank = Some(acquire_1d_buffer::<i64>(
+        borrowed.rank = Some(VmBuffer::<i64>::acquire(
             &borrowed.export.getattr("rank")?,
             false,
             "rank",
         )?);
-        borrowed.row_int_keys = Some(acquire_1d_buffer::<i64>(
+        borrowed.row_int_keys = Some(VmBuffer::<i64>::acquire(
             &borrowed.export.getattr("row_int_keys")?,
             false,
             "row_int_keys",
         )?);
-        borrowed.journal_feed = Some(acquire_1d_buffer::<i64>(
+        borrowed.journal_feed = Some(VmBuffer::<i64>::acquire(
             &borrowed.export.getattr("journal_feed")?,
             false,
             "journal_feed",
@@ -350,84 +487,75 @@ impl<'py> BorrowedWorld<'py> {
             let ranges: [(&str, Option<(usize, usize)>); 9] = [
                 (
                     "char_cells",
-                    buffer_byte_range(
-                        borrowed.char_cells.as_ref().expect("char_cells present"),
-                        "char_cells",
-                    )?,
+                    borrowed
+                        .char_cells
+                        .as_ref()
+                        .expect("char_cells present")
+                        .byte_range("char_cells")?,
                 ),
                 (
                     "char_col_present",
-                    buffer_byte_range(
-                        borrowed
-                            .char_col_present
-                            .as_ref()
-                            .expect("char_col_present present"),
-                        "char_col_present",
-                    )?,
+                    borrowed
+                        .char_col_present
+                        .as_ref()
+                        .expect("char_col_present present")
+                        .byte_range("char_col_present")?,
                 ),
                 (
                     "char_struct_present",
-                    buffer_byte_range(
-                        borrowed
-                            .char_struct_present
-                            .as_ref()
-                            .expect("char_struct_present present"),
-                        "char_struct_present",
-                    )?,
+                    borrowed
+                        .char_struct_present
+                        .as_ref()
+                        .expect("char_struct_present present")
+                        .byte_range("char_struct_present")?,
                 ),
                 (
                     "global_cells",
-                    buffer_byte_range(
-                        borrowed
-                            .global_cells
-                            .as_ref()
-                            .expect("global_cells present"),
-                        "global_cells",
-                    )?,
+                    borrowed
+                        .global_cells
+                        .as_ref()
+                        .expect("global_cells present")
+                        .byte_range("global_cells")?,
                 ),
                 (
                     "global_col_present",
-                    buffer_byte_range(
-                        borrowed
-                            .global_col_present
-                            .as_ref()
-                            .expect("global_col_present present"),
-                        "global_col_present",
-                    )?,
+                    borrowed
+                        .global_col_present
+                        .as_ref()
+                        .expect("global_col_present present")
+                        .byte_range("global_col_present")?,
                 ),
                 (
                     "global_struct_present",
-                    buffer_byte_range(
-                        borrowed
-                            .global_struct_present
-                            .as_ref()
-                            .expect("global_struct_present present"),
-                        "global_struct_present",
-                    )?,
+                    borrowed
+                        .global_struct_present
+                        .as_ref()
+                        .expect("global_struct_present present")
+                        .byte_range("global_struct_present")?,
                 ),
                 (
                     "rank",
-                    buffer_byte_range(borrowed.rank.as_ref().expect("rank present"), "rank")?,
+                    borrowed
+                        .rank
+                        .as_ref()
+                        .expect("rank present")
+                        .byte_range("rank")?,
                 ),
                 (
                     "row_int_keys",
-                    buffer_byte_range(
-                        borrowed
-                            .row_int_keys
-                            .as_ref()
-                            .expect("row_int_keys present"),
-                        "row_int_keys",
-                    )?,
+                    borrowed
+                        .row_int_keys
+                        .as_ref()
+                        .expect("row_int_keys present")
+                        .byte_range("row_int_keys")?,
                 ),
                 (
                     "journal_feed",
-                    buffer_byte_range(
-                        borrowed
-                            .journal_feed
-                            .as_ref()
-                            .expect("journal_feed present"),
-                        "journal_feed",
-                    )?,
+                    borrowed
+                        .journal_feed
+                        .as_ref()
+                        .expect("journal_feed present")
+                        .byte_range("journal_feed")?,
                 ),
             ];
             for i in 0..6 {
@@ -551,17 +679,17 @@ impl<'py> BorrowedWorld<'py> {
             roster_epoch: self.meta.roster_epoch,
             feed_generation: self.meta.feed_generation,
             read_only,
-            char_cells: buffer_as_slice(cc),
-            char_col_present: buffer_as_slice(ccp),
-            char_struct_present: buffer_as_slice(csp),
+            char_cells: cc.as_slice(),
+            char_col_present: ccp.as_slice(),
+            char_struct_present: csp.as_slice(),
             char_col_to_struct: &self.char_col_to_struct,
-            global_cells: buffer_as_slice(gc),
-            global_col_present: buffer_as_slice(gcp),
-            global_struct_present: buffer_as_slice(gsp),
+            global_cells: gc.as_slice(),
+            global_col_present: gcp.as_slice(),
+            global_struct_present: gsp.as_slice(),
             global_col_to_struct: &self.global_col_to_struct,
-            rank: buffer_as_slice(rk),
-            row_int_keys: buffer_as_slice(ik),
-            journal_feed: buffer_as_slice(jf),
+            rank: rk.as_slice(),
+            row_int_keys: ik.as_slice(),
+            journal_feed: jf.as_slice(),
         }
     }
 
@@ -586,12 +714,12 @@ impl<'py> BorrowedWorld<'py> {
             .expect("global_struct_present present");
 
         WorldSlicesMut {
-            char_cells: buffer_as_mut_slice(cc),
-            char_col_present: buffer_as_mut_slice(ccp),
-            char_struct_present: buffer_as_mut_slice(csp),
-            global_cells: buffer_as_mut_slice(gc),
-            global_col_present: buffer_as_mut_slice(gcp),
-            global_struct_present: buffer_as_mut_slice(gsp),
+            char_cells: cc.as_mut_slice(),
+            char_col_present: ccp.as_mut_slice(),
+            char_struct_present: csp.as_mut_slice(),
+            global_cells: gc.as_mut_slice(),
+            global_col_present: gcp.as_mut_slice(),
+            global_struct_present: gsp.as_mut_slice(),
         }
     }
 }

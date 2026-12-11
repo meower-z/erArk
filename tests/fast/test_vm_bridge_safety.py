@@ -2,15 +2,19 @@
 PyO3 World VM 桥接安全性与原子回滚回归测试
 ==========================================
 覆盖 #1638（共享 NativeMt19937Random.gauss_next 在 VM 回滚下同步恢复）、
-#1640（可写 PyBuffer 成对内存区间重叠拒绝）与 #1642（flush_journal_logs 遇
-BufferError 时原子回滚写入并保持增量快照一致）。
+#1640（可写 PyBuffer 成对内存区间重叠拒绝）、#1642（flush_journal_logs 遇
+BufferError 时原子回滚写入）与零长未对齐 i64/u8 缓冲安全借用校验。
 """
 
 from __future__ import annotations
 
+import ctypes
 import random
 import struct
+import sys
+from array import array
 from collections.abc import Mapping, Sequence
+from contextlib import ExitStack
 from types import ModuleType
 from typing import Any
 
@@ -19,7 +23,7 @@ from Script.Kernel import rng as krng
 from Script.Kernel.world import World
 from tests.fast.base import FastTestCase
 
-_LDI, _RET = 0x01, 0x4D
+_LDI, _I2F, _RET = 0x01, 0x42, 0x4D
 _ST_C, _ST_G, _RNG_F = 0x68, 0x69, 0x78
 _CALLPY, _EMIT = 0x80, 0x81
 
@@ -40,7 +44,11 @@ def _vec(out: bytearray, fmt: str, vals: Sequence[Any]) -> None:
     out.extend(struct.pack(f"<I{len(vals)}{fmt}", len(vals), *vals))
 
 
-def _build_prog(w: World, fn_bodies: Sequence[_FnBody]) -> bytes:
+def _build_prog(
+    w: World,
+    fn_bodies: Sequence[_FnBody],
+    prems: Sequence[tuple[int, int, int, int]] = (),
+) -> bytes:
     cd = (0,) * len(w.layout.character.columns)
     gd = (0,) * len(w.layout.global_.columns)
     code: list[int] = []
@@ -60,7 +68,9 @@ def _build_prog(w: World, fn_bodies: Sequence[_FnBody]) -> bytes:
     for fid, raw, argc, regc, dep, off, clen in fns:
         out.extend(struct.pack("<II", fid, len(raw)) + raw)
         out.extend(struct.pack("<BBBBIII", argc, regc, dep, 0, off, clen, 0))
-    out.extend(struct.pack("<IIII", 0, 0, 0, 0))
+    out.extend(struct.pack("<I", len(prems)))
+    out.extend(b"".join(struct.pack("<IIIB", *p) for p in prems))
+    out.extend(struct.pack("<III", 0, 0, 0))
     out.extend(struct.pack("<III4QI", 0, 0, 0, *_Z, 0))
     out.extend(b"".join(struct.pack("<4Q", *_Z) for _ in range(5)))
     out.extend(
@@ -361,3 +371,125 @@ class VmBridgeSafetyTest(FastTestCase):
         self.assertEqual(snap1.data["g.flag"], 777)
         self.assertEqual(c_st["x"], 777)
         self.assertEqual(snap1, w.snapshot())
+
+    def test_zero_length_unaligned_buffers_and_strict_validation(self) -> None:
+        """零长未对齐 i64/u8 缓冲可安全借用并维持 PEP 3118 锁，非空未对齐与非法格式/维数/只读仍拒绝"""
+        mod, s = self._native_mod(), _safety_schema(with_structs=False)
+        w = World(s)
+        r0 = w.add_character("1")
+        w.journal.clear()
+        p_ins = _seq((_LDI, 1, 0, 0, 5), (_I2F, 2, 1), (_RET, 0, 2))
+        fns = (
+            ("p", 1, 3, 4, p_ins),
+            ("noop", 1, 2, 0, _seq((_LDI, 1, 0, 0, 1), (_RET, 0, 1))),
+        )
+        eng = mod.VmEngine(
+            mod.VmProgram.from_bytes(_build_prog(w, fns, prems=((0, 0, 0, 4),)))
+        )
+
+        w_fresh = World(s)
+        w_fresh.journal.clear()
+        eq = self.assertEqual
+        eq(eng.exec_func(w_fresh, 1, [0])[:2], ("Completed", 1))
+        eq(eng.exec_func(w_fresh, 1, [0], writable=True)[:2], ("Completed", 1))
+        w_hyd = World.from_game_state(w.snapshot(), s)
+        eq(eng.eval_premise(w_hyd, 0, r0), ("Completed", 5.0))
+        eq(eng.exec_func(w_hyd, 1, [r0], writable=True)[:2], ("Completed", 1))
+
+        with ExitStack() as st:
+            reg = st.enter_context
+            empty_q = array("q")
+            empty_q_ro = reg(memoryview(empty_q).toreadonly())
+            base17 = reg(memoryview(bytearray(17)))
+            u_empty = reg(base17[1:1].cast("q"))
+            u_nonempty = reg(base17[1:17].cast("q"))
+            empty_u8 = reg(base17[1:1])
+            z0 = reg(memoryview(bytearray(0)))
+            nc_base = reg(memoryview(bytearray(32)).cast("q"))
+            sw = "__ctype_be__" if sys.byteorder == "little" else "__ctype_le__"
+            bad_endian = (getattr(ctypes.c_int64, sw) * 0)()
+
+            for ov in (
+                {"journal_feed": empty_q},
+                {"journal_feed": empty_q_ro},
+                {"journal_feed": u_empty, "char_struct_present": empty_u8},
+            ):
+                eq(
+                    eng.eval_premise(_proxy_world(w, **ov), 0, r0),
+                    ("Completed", 5.0),
+                )
+
+            wr_ov = {
+                "capacity": 0,
+                "char_cells": u_empty,
+                "char_col_present": empty_u8,
+                "char_struct_present": empty_u8,
+                "global_struct_present": empty_u8,
+                "rank": u_empty,
+                "row_int_keys": empty_q,
+                "journal_feed": empty_q,
+            }
+            with w_fresh.lock_buffers():
+                res = eng.exec_func(
+                    _proxy_world(w_fresh, **wr_ov), 1, [0], writable=True
+                )
+            eq(res[:2], ("Completed", 1))
+
+            locked_arr = array("q")
+            lock_err: list[bool] = []
+
+            def _locked_exp(*, writable: bool = False) -> Any:
+                e = w_fresh.vm_buffer_export(writable=writable)
+
+                class _LE:
+                    def __getattr__(self, name: str) -> Any:
+                        if name == "capacity":
+                            return 0
+                        if name == "char_cells":
+                            return locked_arr
+                        if name in ("rank", "row_int_keys"):
+                            return empty_q
+                        if name == "char_col_present":
+                            try:
+                                locked_arr.append(1)
+                                lock_err.append(False)
+                            except BufferError:
+                                lock_err.append(True)
+                            return empty_u8
+                        return getattr(e, name)
+
+                    def release(self) -> None:
+                        e.release()
+
+                return _LE()
+
+            lw = type(
+                "LP", (), {"vm_buffer_export": staticmethod(_locked_exp)}
+            )()
+            eq(eng.exec_func(lw, 1, [0])[:2], ("Completed", 1))
+            eq(lock_err, [True])
+            locked_arr.append(7)
+            eq(list(locked_arr), [7])
+
+            bad_ro: tuple[dict[str, Any], ...] = (
+                {"journal_feed": u_nonempty},
+                {"journal_feed": reg(z0.cast("Q"))},
+                {"journal_feed": reg(z0.cast("d"))},
+                {"journal_feed": reg(z0.cast("i"))},
+                {"journal_feed": bad_endian},
+                {"journal_feed": reg(base17[:16].cast("q", shape=(2, 1)))},
+                {"journal_feed": reg(nc_base[::2])},
+                {"char_struct_present": reg(z0.cast("b"))},
+                {"char_struct_present": reg(z0.cast("H"))},
+            )
+            for ov in bad_ro:
+                with self.assertRaises(BufferError):
+                    eng.eval_premise(_proxy_world(w, **ov), 0, r0)
+            for ov in (
+                {"char_cells": empty_q_ro},
+                {"char_struct_present": b""},
+            ):
+                with w_fresh.lock_buffers(), self.assertRaises(BufferError):
+                    eng.exec_func(
+                        _proxy_world(w_fresh, **ov), 1, [0], writable=True
+                    )
