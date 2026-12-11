@@ -345,3 +345,148 @@ class Dt3KernelPrimitivesTest(KernelTestCase):
         core.reset_world(incoming)
         self.assertEqual(core.world().get_table(None, k_flag), 9)
         self.assertEqual(core.state().data[k_flag], 9)
+
+    def test_patch_map_minimal_payload_and_stale_rejection(self) -> None:
+        """映射表草稿仅携带改动子键 patch_map，基线漂移与非法补丁时原子拒绝并回滚"""
+        toy = Toy()
+        reg = schema.Schema()
+        k_bag = toy.name("bag")
+        k_char_bag = toy.name("cbag")
+        reg.declare_bag(k_bag, "global")
+        reg.declare_bag(k_char_bag, "character")
+        self.enterContext(mock.patch.object(core._world_rt, "_schema", reg))
+        init = core.frozen_data(
+            {"nested": {"keep": 1, "drop": 2, "edit": 3}, "untouched": 99}
+        )
+        base = core.with_value(game(10, {"1": 15}), None, k_bag, init)
+        base = core.with_value(
+            base, "1", k_char_bag, core.frozen_data({"a": 1, "b": 2})
+        )
+        self.start(base, toy)
+
+        draft = core.begin_pick_draft()
+        core.world().set_table(
+            None,
+            k_bag,
+            {
+                "nested": {"keep": 1, "edit": 30, "add": 4},
+                "untouched": 99,
+            },
+        )
+        core.world().set_table("1", k_char_bag, {"a": 1, "b": 20})
+        carried, interrupts = core.end_pick_draft(draft)
+        self.assertEqual(interrupts, ())
+        self.assertEqual(len(carried), 2)
+
+        by_key = {
+            entry["key"]: entry for entry in carried if isinstance(entry, dict)
+        }
+        entry = by_key[k_bag]
+        self.assertEqual(entry["op"], "patch_map")
+        entries = entry["entries"]
+        assert isinstance(entries, dict)
+        self.assertNotIn("untouched", entries)
+        nested_patch = entries["nested"]
+        assert isinstance(nested_patch, dict)
+        nested_entries = nested_patch["entries"]
+        assert isinstance(nested_entries, dict)
+        self.assertNotIn("keep", nested_entries)
+        self.assertEqual(set(nested_entries), {"edit", "add", "drop"})
+
+        char_entry = by_key[k_char_bag]
+        self.assertEqual(char_entry["op"], "patch_map")
+        char_entries = char_entry["entries"]
+        assert isinstance(char_entries, dict)
+        self.assertEqual(set(char_entries), {"b"})
+
+        core.replay_pick_draft(carried)
+        expected_bag = core.frozen_data(
+            {
+                "nested": {"keep": 1, "edit": 30, "add": 4},
+                "untouched": 99,
+            }
+        )
+        self.assertEqual(core.world().get_table(None, k_bag), expected_bag)
+        self.assertEqual(
+            core.world().get_table("1", k_char_bag),
+            core.frozen_data({"a": 1, "b": 20}),
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "does not follow the pick"):
+            core.replay_pick_draft(carried)
+        self.assertEqual(core.world().get_table(None, k_bag), expected_bag)
+
+        partial_stale: tuple[core.JSON, ...] = (
+            {
+                "op": "patch_map",
+                "who": "1",
+                "key": k_char_bag,
+                "entries": {"a": {"op": "set", "old": 1, "new": 999}},
+            },
+            {
+                "op": "patch_map",
+                "who": None,
+                "key": k_bag,
+                "entries": {
+                    "nested": {
+                        "op": "patch",
+                        "entries": {"edit": {"op": "set", "old": 3, "new": 40}},
+                    }
+                },
+            },
+        )
+        with self.assertRaisesRegex(RuntimeError, "does not follow the pick"):
+            core.replay_pick_draft(partial_stale)
+        self.assertEqual(
+            core.world().get_table("1", k_char_bag),
+            core.frozen_data({"a": 1, "b": 20}),
+        )
+
+        bad_op: tuple[core.JSON, ...] = (
+            {
+                "op": "patch_map",
+                "who": None,
+                "key": k_bag,
+                "entries": {"untouched": {"op": "bogus"}},
+            },
+        )
+        with self.assertRaisesRegex(RuntimeError, "invalid map patch op"):
+            core.replay_pick_draft(bad_op)
+        self.assertEqual(core.world().get_table(None, k_bag), expected_bag)
+
+    def test_flush_if_idle_skips_uncommitted_writes_during_active_pick_draft(
+        self,
+    ) -> None:
+        """idle 阶段活跃选择草稿内读取 core.state/read_state/instant 不把未提交写入回流到 boundary/state"""
+        toy = Toy()
+        reg = schema.Schema()
+        k_val = toy.name("v")
+        reg.declare_scalar(k_val, "global", schema.Int(0))
+        self.enterContext(mock.patch.object(core._world_rt, "_schema", reg))
+        base = core.with_value(game(10, {"1": 15}), None, k_val, 1)
+        self.start(base, toy)
+
+        draft_revert = core.begin_pick_draft()
+        core.world().set_table(None, k_val, 99)
+        self.assertEqual(core.world().get_table(None, k_val), 99)
+        self.assertEqual(core.state().data[k_val], 1)
+        self.assertEqual(core.read_state().data[k_val], 1)
+        self.assertEqual(core.instant(), (10, 0))
+        core.world().set_table(None, k_val, 1)
+        carried_empty, interrupts_empty = core.end_pick_draft(draft_revert)
+        self.assertEqual((carried_empty, interrupts_empty), ((), ()))
+        self.assertEqual(core.world().get_table(None, k_val), 1)
+        self.assertEqual(core.state().data[k_val], 1)
+
+        draft_edit = core.begin_pick_draft()
+        core.world().set_table(None, k_val, 42)
+        self.assertEqual(core.state().data[k_val], 1)
+        carried, interrupts = core.end_pick_draft(draft_edit)
+        self.assertEqual(interrupts, ())
+        self.assertEqual(len(carried), 1)
+        self.assertEqual(core.world().get_table(None, k_val), 1)
+        self.assertEqual(core.state().data[k_val], 1)
+
+        core.replay_pick_draft(carried)
+        self.assertEqual(core.world().get_table(None, k_val), 42)
+        self.assertEqual(core.state().data[k_val], 42)
