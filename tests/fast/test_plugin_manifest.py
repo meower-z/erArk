@@ -338,63 +338,28 @@ class PluginManifestTest(FastTestCase):
         self.assertEqual(
             set(ids),
             {
-                "action_history",
-                "action_picker",
-                "action_state_deltas",
-                "character_activation_status",
-                "character_availability_flag_registry",
-                "character_location",
-                "clock_timers",
                 "condition_filter",
-                "dialogue_registry",
                 "expr",
                 "seasonal_calendar",
                 "graph",
                 "sampling",
-                "interaction_target",
-                "event_priority_tier_registry",
                 "game_state_invariant_check",
                 "working_buffer",
-                "narrative_stream_protocol",
-                "npc_decision_registry",
-                "player_context",
                 "rulec",
-                "walking_movement",
             },
         )
         for dep, child in (
-            ("graph", "walking_movement"),
-            ("character_location", "walking_movement"),
             ("condition_filter", "expr"),
-            ("expr", "character_availability_flag_registry"),
-            ("character_location", "interaction_target"),
             ("working_buffer", "game_state_invariant_check"),
-            ("action_picker", "npc_decision_registry"),
-            ("condition_filter", "npc_decision_registry"),
-            ("sampling", "npc_decision_registry"),
-            ("expr", "npc_decision_registry"),
-            ("player_context", "dialogue_registry"),
-            ("condition_filter", "dialogue_registry"),
-            ("sampling", "dialogue_registry"),
-            ("expr", "dialogue_registry"),
-            ("narrative_stream_protocol", "dialogue_registry"),
         ):
             self.assertLess(ids.index(dep), ids.index(child))
         by_id = {m.id: m for m in discovered}
         for plugin_id in (
-            "action_history",
-            "action_state_deltas",
-            "character_activation_status",
-            "character_location",
-            "clock_timers",
             "condition_filter",
             "expr",
             "seasonal_calendar",
             "graph",
             "sampling",
-            "player_context",
-            "interaction_target",
-            "walking_movement",
         ):
             manifest = by_id[plugin_id]
             self.assertEqual(manifest.rust, RustComponent(crate=plugin_id))
@@ -402,67 +367,10 @@ class PluginManifestTest(FastTestCase):
                 manifest.python,
                 PythonComponent(package=f"plugins.{plugin_id}", optional=None),
             )
-        self.assertEqual(by_id["character_location"].dependencies, ())
         self.assertEqual(by_id["sampling"].dependencies, ())
-        self.assertEqual(by_id["player_context"].dependencies, ())
-        self.assertEqual(
-            by_id["interaction_target"].dependencies, ("character_location",)
-        )
-        self.assertEqual(
-            by_id["walking_movement"].dependencies,
-            ("graph", "character_location"),
-        )
-        avail_manifest = by_id["character_availability_flag_registry"]
-        self.assertEqual(avail_manifest.dependencies, ("expr",))
-        self.assertIsNone(avail_manifest.rust)
-        self.assertEqual(
-            avail_manifest.python,
-            PythonComponent(
-                package="plugins.character_availability_flag_registry",
-                optional=None,
-            ),
-        )
-        self.assertIsNone(avail_manifest.optional)
-        avail_ext = avail_manifest.extension("expr")
-        self.assertIsNotNone(avail_ext)
-        assert avail_ext is not None
-        expected_avail_syms = (
-            "availability.physiological_needs",
-            "availability.immobilized",
-            "availability.high_priority_errand",
-            "availability.abnormal_attire",
-            "availability.impaired_consciousness",
-            "availability.unconscious",
-            "availability.off_island",
-        )
-        self.assertEqual(
-            avail_ext["absent_values"],
-            {sym: False for sym in expected_avail_syms},
-        )
-        self.assertEqual(
-            avail_ext["scopes"],
-            {sym: "character" for sym in expected_avail_syms},
-        )
         for pid, expected_deps in (
-            ("event_priority_tier_registry", ()),
-            ("action_picker", ()),
             ("rulec", ()),
             ("working_buffer", ()),
-            ("narrative_stream_protocol", ()),
-            (
-                "npc_decision_registry",
-                ("action_picker", "condition_filter", "sampling", "expr"),
-            ),
-            (
-                "dialogue_registry",
-                (
-                    "player_context",
-                    "condition_filter",
-                    "sampling",
-                    "expr",
-                    "narrative_stream_protocol",
-                ),
-            ),
         ):
             m = by_id[pid]
             self.assertEqual(m.dependencies, expected_deps)

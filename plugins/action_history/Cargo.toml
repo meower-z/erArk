@@ -1,9 +1,0 @@
-[package]
-name = "action_history"
-version.workspace = true
-edition.workspace = true
-publish = false
-
-[dependencies]
-erark_core = { path = "../../rust/erark_core" }
-erark_macros = { path = "../../rust/erark_macros" }

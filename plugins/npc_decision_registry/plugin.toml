@@ -1,8 +1,0 @@
-id = "npc_decision_registry"
-version = "0.1.0"
-display_name = "NPC 决策注册表"
-description = "纯 Python 无状态、感知插件加载顺序的 NPC 决策门控注册表，结合 condition_filter、expr 与 sampling 执行确定性加权行动选择，并自动接入 action_picker 的 npc_choice 阶段"
-dependencies = ["action_picker", "condition_filter", "sampling", "expr"]
-
-[python]
-package = "plugins.npc_decision_registry"

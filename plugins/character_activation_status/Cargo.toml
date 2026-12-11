@@ -1,8 +1,0 @@
-[package]
-name = "character_activation_status"
-version.workspace = true
-edition.workspace = true
-publish = false
-
-[dependencies]
-erark_core = { path = "../../rust/erark_core" }

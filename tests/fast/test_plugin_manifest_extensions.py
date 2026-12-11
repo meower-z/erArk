@@ -381,78 +381,14 @@ class PluginManifestExtensionsTest(FastTestCase):
         ids = [m.id for m in MANIFESTS.manifests()]
         expected_ids = [m.id for m in discover_plugins()]
         self.assertEqual(ids, expected_ids)
-        self.assertIn("character_location", ids)
         self.assertIn("expr", ids)
-        self.assertIn("character_availability_flag_registry", ids)
         self.assertLess(ids.index("condition_filter"), ids.index("expr"))
-        self.assertLess(
-            ids.index("expr"),
-            ids.index("character_availability_flag_registry"),
-        )
         self.assertLess(
             ids.index("working_buffer"),
             ids.index("game_state_invariant_check"),
         )
-        expected_avail_syms = (
-            "availability.physiological_needs",
-            "availability.immobilized",
-            "availability.high_priority_errand",
-            "availability.abnormal_attire",
-            "availability.impaired_consciousness",
-            "availability.unconscious",
-            "availability.off_island",
-        )
-        expected_avail_ext = FrozenMapping(
-            {
-                "absent_values": FrozenMapping(
-                    {sym: False for sym in expected_avail_syms}
-                ),
-                "scopes": FrozenMapping(
-                    {sym: "character" for sym in expected_avail_syms}
-                ),
-            }
-        )
-        expected_loc_ext = FrozenMapping(
-            {
-                "absent_values": FrozenMapping(
-                    {
-                        "character_location.location": FrozenMapping(
-                            {"null": True}
-                        ),
-                        "character_location.region": FrozenMapping(
-                            {"null": True}
-                        ),
-                        "character_location.tags": (),
-                        "character_location.capacity": FrozenMapping(
-                            {"null": True}
-                        ),
-                        "character_location.headcount": 0,
-                        "character_location.remaining_capacity": FrozenMapping(
-                            {"null": True}
-                        ),
-                        "character_location.is_full": False,
-                    }
-                ),
-                "scopes": FrozenMapping(
-                    {
-                        "character_location.location": "character",
-                        "character_location.region": "character",
-                        "character_location.tags": "character",
-                        "character_location.capacity": "character",
-                        "character_location.headcount": "character",
-                        "character_location.remaining_capacity": "character",
-                        "character_location.is_full": "character",
-                    }
-                ),
-            }
-        )
         for manifest in MANIFESTS.manifests():
-            if manifest.id == "character_availability_flag_registry":
-                self.assertEqual(manifest.extension("expr"), expected_avail_ext)
-            elif manifest.id == "character_location":
-                self.assertEqual(manifest.extension("expr"), expected_loc_ext)
-            else:
-                self.assertEqual(manifest.extensions, EMPTY_EXTENSIONS)
+            self.assertEqual(manifest.extensions, EMPTY_EXTENSIONS)
             self.assertIn(manifest, {manifest})
         self.assertTrue(MANIFESTS.is_enabled("working_buffer"))
         self.assertFalse(MANIFESTS.is_enabled("game_state_invariant_check"))
@@ -465,18 +401,4 @@ class PluginManifestExtensionsTest(FastTestCase):
         with mock.patch.object(
             os, "walk", side_effect=AssertionError("禁止触碰磁盘")
         ):
-            self.assertEqual(
-                query_manifest_extensions("expr"),
-                (
-                    ManifestExtensionEntry(
-                        plugin_id="character_location",
-                        enabled=True,
-                        section=expected_loc_ext,
-                    ),
-                    ManifestExtensionEntry(
-                        plugin_id="character_availability_flag_registry",
-                        enabled=True,
-                        section=expected_avail_ext,
-                    ),
-                ),
-            )
+            self.assertEqual(query_manifest_extensions("expr"), ())

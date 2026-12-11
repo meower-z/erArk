@@ -104,35 +104,11 @@ class RustBridgeTest(FastTestCase):
     def test_backend_info_and_abi_version(self) -> None:
         """校验 ABI_VERSION 与 backend_info 元数据字段"""
         mod = self._native_mod()
-        self.assertEqual(mod.ABI_VERSION, (0, 25, 0))
+        self.assertEqual(mod.ABI_VERSION, (0, 26, 0))
         info = mod.backend_info()
         self.assertEqual(info["backend"], "rust")
-        self.assertEqual(info["abi_version"], "0.25.0")
+        self.assertEqual(info["abi_version"], "0.26.0")
         self.assertEqual(info["abi3"], "py312")
-
-    def test_walking_routing_table_bridge(self) -> None:
-        """校验 WalkingRoutingTable 与 walking_movement_plugin_info 原生桥接接口"""
-        mod = self._native_mod()
-        tbl = mod.WalkingRoutingTable(
-            {"A": {"C": 1, "B": 2}, "B": {"D": 2}, "C": {"D": 3}, "D": {}},
-            version=3,
-        )
-        self.assertEqual(tbl.version, 3)
-        self.assertEqual(tbl.node_count, 4)
-        self.assertEqual(tbl.edge_count, 4)
-        self.assertEqual(tbl.locations(), ("A", "B", "C", "D"))
-        self.assertEqual(tbl.next_hop("A", "D"), "B")
-        self.assertEqual(tbl.hop_duration("A", "B"), 2)
-        self.assertEqual(tbl.total_distance("A", "D"), 4)
-        self.assertEqual(tbl.route("A", "D"), ("B", "D"))
-        self.assertEqual(tbl.total_distance("A", "A"), 0)
-        self.assertEqual(tbl.route("A", "A"), ())
-        self.assertIsNone(tbl.total_distance("D", "A"))
-        with self.assertRaises(KeyError):
-            tbl.hop_duration("A", "D")
-        wm_info = mod.walking_movement_plugin_info()
-        self.assertEqual(wm_info["plugin_id"], "walking_movement")
-        self.assertEqual(wm_info["backend"], "rust")
 
     def test_persistent_map_structural_sharing_and_identity(self) -> None:
         """验证 PersistentMap 的空表共享、O(1) 结构共享与不可变更新语义"""
@@ -293,86 +269,6 @@ class RustBridgeTest(FastTestCase):
         with self.assertRaises(RecursionError):
             reg.register_key("loop", "global", cyclic_spec, [])
 
-    def test_action_state_deltas_bridge(self) -> None:
-        """验证 action_state_deltas PyO3 桥接键校验、差量合并、过滤与状态更新"""
-        mod = self._native_mod()
-        self.assertEqual(mod.action_state_deltas_validate_key("hp"), "hp")
-        with self.assertRaises(ValueError):
-            mod.action_state_deltas_validate_key("   ")
-        with self.assertRaises(ValueError):
-            mod.action_state_deltas_validate_key("action_state_deltas.window")
-        with self.assertRaises(ValueError):
-            mod.action_state_deltas_validate_key("action_state_deltas.extra")
-
-        self.assertEqual(mod.action_state_deltas_numeric_delta(10, 15), 5)
-        self.assertEqual(
-            mod.action_state_deltas_numeric_delta(1, Fraction(3, 2)),
-            Fraction(1, 2),
-        )
-        self.assertIsNone(mod.action_state_deltas_numeric_delta(True, False))
-        self.assertIsNone(
-            mod.action_state_deltas_numeric_delta(float("nan"), 1.0)
-        )
-
-        a0 = mod.PersistentMap({"hp": 100})
-        a1 = a0.set("hp", 80)
-        a2 = a1.set("hp", 100)
-        g0 = mod.PersistentMap({"day": 1})
-        g1 = g0.set("day", 2)
-
-        changed0, win0 = mod.action_state_deltas_merge_commit_maps(
-            None, [("hp", [("alice", a0, a0)])], g0, g0, ["day"]
-        )
-        self.assertFalse(changed0)
-        self.assertIsNone(win0)
-
-        changed1, win1 = mod.action_state_deltas_merge_commit_maps(
-            None, [("hp", [("alice", a0, a1)])], g0, g1, ["day"]
-        )
-        self.assertTrue(changed1)
-        self.assertEqual(win1["chars"]["alice"]["hp"], (100, 80))
-        self.assertEqual(win1["globals"]["day"], (1, 2))
-
-        filtered = mod.action_state_deltas_filter_window(
-            win1, ["bob"], include_globals=False
-        )
-        self.assertIsNone(filtered)
-        filtered_g = mod.action_state_deltas_filter_window(
-            win1, ["bob"], include_globals=True
-        )
-        self.assertEqual(filtered_g["globals"]["day"], (1, 2))
-
-        changed2, win2 = mod.action_state_deltas_merge_commit_maps(
-            win1, [("hp", [("alice", a1, a2)])], g1, g0, ["day"]
-        )
-        self.assertTrue(changed2)
-        self.assertIsNone(win2)
-
-        diffed = mod.action_state_deltas_diff_maps(
-            [("alice", a0, a1)], ["hp"], g0, g1, ["day"]
-        )
-        self.assertEqual(diffed["chars"]["alice"]["hp"], (100, 80))
-        self.assertEqual(diffed["globals"]["day"], (1, 2))
-
-        act = mod.RustAction("alice", "kernel.Idle", None, 0, 1)
-        s0 = mod.RustGameState(
-            0, {"alice": mod.RustCharacter(act, a0)}, g0, None
-        )
-        s1 = s0.with_value("alice", "hp", 80)
-        win_state = mod.action_state_deltas_diff_commit_state(
-            s0, s1, {"hp": ["alice"]}, [], ["hp"], ["day"]
-        )
-        self.assertEqual(win_state["chars"]["alice"]["hp"], (100, 80))
-        s1_applied = mod.action_state_deltas_apply_commit_state(
-            s0, s1, {"hp": ["alice"]}, [], ["hp"], ["day"]
-        )
-        self.assertIn("action_state_deltas.window", s1_applied.data)
-
-        pinfo = mod.action_state_deltas_plugin_info()
-        self.assertEqual(pinfo["name"], "action_state_deltas")
-        self.assertEqual(pinfo["window_key"], "action_state_deltas.window")
-        self.assertEqual(pinfo["fallback_cleanup_priority"], 100)
-
     def test_sampling_bridge(self) -> None:
         """验证 RustSamplingRng 与 RustWeightedDistribution PyO3 桥接行为"""
         mod = self._native_mod()
@@ -403,75 +299,3 @@ class RustBridgeTest(FastTestCase):
             mod.RustWeightedDistribution([1.0, float("nan")])
         with self.assertRaises(ValueError):
             dist.select_unit(1.0)
-
-    def test_player_context_bridge(self) -> None:
-        """验证 player_context PyO3 桥接索引构建、差量更新与映射往返。"""
-        mod = self._native_mod()
-        empty = mod.RustPlayerContextIndex.empty()
-        self.assertIsNone(empty.protagonist)
-        self.assertIsNone(empty.location)
-        self.assertEqual(empty.same_room_characters(), ())
-        self.assertEqual(empty.same_room_characters(True), ())
-        self.assertFalse(empty.in_same_room("alice"))
-        self.assertIsNone(empty.default_room_target())
-        self.assertFalse(empty.can_see("alice"))
-
-        idx = mod.RustPlayerContextIndex.build(
-            "alice",
-            "bridge",
-            [("charlie", "bridge"), ("bob", "dorm"), ("alice", "bridge")],
-        )
-        self.assertEqual(idx.protagonist, "alice")
-        self.assertEqual(idx.location, "bridge")
-        self.assertEqual(idx.same_room_characters(), ("charlie",))
-        self.assertEqual(idx.same_room_characters(True), ("alice", "charlie"))
-        self.assertTrue(idx.in_same_room("alice"))
-        self.assertTrue(idx.in_same_room("charlie"))
-        self.assertFalse(idx.in_same_room("bob"))
-        self.assertEqual(idx.default_room_target(), "charlie")
-        self.assertTrue(idx.can_see("charlie"))
-        self.assertFalse(idx.can_see("bob"))
-
-        pm = idx.to_persistent_map()
-        decoded = mod.RustPlayerContextIndex.from_persistent_map(pm)
-        self.assertIsNotNone(decoded)
-        assert decoded is not None
-        self.assertEqual(
-            decoded.same_room_characters(True), ("alice", "charlie")
-        )
-
-        updated = idx.apply_delta([("bob", True), ("charlie", False)])
-        self.assertEqual(updated.same_room_characters(), ("bob",))
-        self.assertEqual(updated.default_room_target(), "bob")
-
-        from_bucket = mod.RustPlayerContextIndex.from_room_bucket(
-            "alice", "bridge", ["bob", "alice"]
-        )
-        self.assertEqual(
-            from_bucket.same_room_characters(True), ("alice", "bob")
-        )
-
-        built_map = mod.player_context_build_index(
-            "alice", "bridge", [("charlie", "bridge"), ("bob", "dorm")]
-        )
-        self.assertEqual(built_map["others"], ("charlie",))
-        bucket_map = mod.player_context_build_from_bucket(
-            "alice", "bridge", ["charlie", "alice"]
-        )
-        self.assertEqual(bucket_map, built_map)
-
-        sentinel = object()
-        self.assertEqual(
-            mod.player_context_apply_delta(
-                built_map, [("bob", False)], sentinel
-            ),
-            {},
-        )
-        delta = mod.player_context_apply_delta(
-            built_map, [("bob", True), ("charlie", False)], sentinel
-        )
-        self.assertEqual(delta["others"], ("bob",))
-        self.assertEqual(delta["all"], ("alice", "bob"))
-        self.assertEqual(delta["default_target"], "bob")
-        self.assertTrue(delta["members"]["bob"])
-        self.assertNotIn("charlie", delta["members"])

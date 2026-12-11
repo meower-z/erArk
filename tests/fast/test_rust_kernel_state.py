@@ -484,13 +484,9 @@ class TransitionSnapshotTest(KernelTestCase):
     def test_rust_snapshot_carriers_run_context_and_engine_regressions(
         self,
     ) -> None:
-        """验证 Rust 原生快照载体、RunContext 与 #1504/#1505/#1507 回归语义。"""
+        """验证 Rust 原生快照载体与 RunContext 回归语义。"""
         from dataclasses import is_dataclass, replace
-        import sys
-        from types import ModuleType
         from Script.Kernel._native import load_native
-        import plugins.character_location as character_location
-        import plugins.walking_movement as walking_movement
 
         mod = load_native()
         if mod is None:
@@ -530,22 +526,6 @@ class TransitionSnapshotTest(KernelTestCase):
         with self.assertRaises(ValueError):
             cmut.pop("c0", None)
 
-        gs_bad_idx = mod.GameState(
-            10,
-            kernel_state.EMPTY_CHARACTERS.set(
-                "c0",
-                core.Character(
-                    act,
-                    core.frozen_data({character_location.LOCATION_KEY: "hall"}),
-                ),
-            ),
-            core.EMPTY_DATA,
-            core.frozen_data({character_location.INDEX_KEY: "corrupt"}),
-        )
-        self.assertEqual(
-            character_location.occupants(gs_bad_idx, "hall"), ("c0",)
-        )
-
         rc = mod.RunContext(
             gs, gs, core._context.scheduler, core._context.triggers
         )
@@ -559,103 +539,3 @@ class TransitionSnapshotTest(KernelTestCase):
         rc.unsettled = 3
         self.assertEqual(rc.sub, 7)
         self.assertEqual(rc.unsettled, 3)
-
-        g0 = core.with_value(
-            game(0, {"c0": 0}),
-            "c0",
-            character_location.LOCATION_KEY,
-            "room_a",
-        )
-        resolved = core._resolve(
-            character_location.relocate, g0, "c0", "room_b"
-        )
-        self.assertIsInstance(resolved, tuple)
-        self.assertEqual(len(resolved), 1)
-        self.assertIsInstance(resolved[0], core.StateChange)
-
-        seen_types: list[type[object]] = []
-        relocate_seen: list[tuple[str, str | None]] = []
-        hook_mod_name = "test_rust_kernel_state_apply_hook_1505"
-        hook_mod = ModuleType(hook_mod_name)
-        sys.modules[hook_mod_name] = hook_mod
-        prev_loaded = tuple(
-            sys.modules[n]
-            for n in core.loaded_plugins()
-            if n != core.__name__ and n in sys.modules
-        )
-        prev_state = core.state()
-        try:
-
-            def _watch_apply(effects: core.Effects) -> tuple[core.Effects]:
-                seen_types.append(type(effects))
-                return (effects,)
-
-            def _watch_relocate(
-                state: core.GameState, who: str, to: str | None
-            ) -> tuple[core.GameState, str, str | None]:
-                relocate_seen.append((who, to))
-                return (state, who, to)
-
-            def _pick_walk(
-                who: str,
-            ) -> tuple[str] | core.Intercept[core.Action]:
-                walk_act = walking_movement.continuation_action(
-                    core.state(), who
-                )
-                if walk_act is not None:
-                    return core.Intercept(walk_act)
-                return (who,)
-
-            _watch_apply.__module__ = hook_mod_name
-            _watch_relocate.__module__ = hook_mod_name
-            _pick_walk.__module__ = hook_mod_name
-            core.input_hook(core.apply_effects)(_watch_apply)
-            core.input_hook(character_location.relocate)(_watch_relocate)
-            core.input_hook(core.pick_next_action)(_pick_walk)
-            core.load((character_location, walking_movement, hook_mod))
-            walking_movement.set_map_graph(
-                {"room_a": {"room_b": 2}, "room_b": {"room_a": 2}}
-            )
-            g_dest = core.with_value(
-                g0,
-                "c0",
-                walking_movement.DESTINATION_KEY,
-                "room_b",
-            )
-            core.reset_state(g_dest)
-            core.step()
-            self.assertEqual(relocate_seen, [("c0", "room_b")])
-            self.assertTrue(seen_types)
-            self.assertTrue(
-                all(
-                    issubclass(t, tuple) and t is not mod.NativeEffectBatch
-                    for t in seen_types
-                )
-            )
-        finally:
-            walking_movement.clear_map_graph()
-            core.load(prev_loaded)
-            core.reset_state(prev_state)
-            sys.modules.pop(hook_mod_name, None)
-
-        try:
-            core.load((character_location, walking_movement))
-            walking_movement.set_map_graph(
-                {"room_a": {"room_b": 2}, "room_b": {"room_a": 2}}
-            )
-            mod.walking_movement_set_active_table(None, True)
-            g_dest = core.with_value(
-                g0,
-                "c0",
-                walking_movement.DESTINATION_KEY,
-                "room_b",
-            )
-            core.reset_state(g_dest)
-            core.step()
-            self.assertIsNone(
-                walking_movement.destination_of(core.state(), "c0")
-            )
-        finally:
-            walking_movement.clear_map_graph()
-            core.load(prev_loaded)
-            core.reset_state(prev_state)

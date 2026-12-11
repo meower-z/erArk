@@ -26,7 +26,7 @@ use crate::state_bridge::{
     PyCharacters, PyRustAction, PyRustCharacter, PyRustGameState, extract_action_status,
     extract_exact_i64, slot_to_py, state_err_to_py,
 };
-use crate::{PyPersistentMap, extract_str_key, py_to_value, value_to_py, wrap_persistent_map};
+use crate::{PyPersistentMap, extract_str_key, py_to_value, value_to_py};
 
 type TrackedNativeBatch = (Arc<BatchTrackState>, &'static str);
 
@@ -58,18 +58,6 @@ impl Drop for NativeRuleSlotsGuard {
             let _ = s.borrow_mut().pop();
         });
     }
-}
-
-fn push_native_rule_slot(slot: Slot) -> bool {
-    NATIVE_RULE_SLOTS.with(|s| {
-        let mut st = s.borrow_mut();
-        if let Some(frame) = st.last_mut() {
-            frame.push(slot);
-            true
-        } else {
-            false
-        }
-    })
 }
 
 struct ResolveBatchFrameGuard;
@@ -108,15 +96,6 @@ pub(crate) fn record_native_batch_for_resolve(batch: &PyNativeEffectBatch) {
     });
 }
 
-pub(crate) struct NativeMaintainerArgs<'a, 'py> {
-    pub(crate) before: &'a Bound<'py, PyAny>,
-    pub(crate) after: &'a Bound<'py, PyAny>,
-    pub(crate) char_map: &'a HashMap<Arc<str>, BTreeSet<Arc<str>>, FxBuildHasher>,
-    pub(crate) roster_set: &'a BTreeSet<Arc<str>>,
-    pub(crate) changed_slots: &'a mut Vec<Slot>,
-    pub(crate) track_writes: bool,
-}
-
 pub(crate) type NativeInputFn = Arc<
     dyn for<'py> Fn(Python<'py>, &PyKernelEngine, &Bound<'py, PyTuple>) -> PyResult<Option<PyObject>>
         + Send
@@ -125,16 +104,6 @@ pub(crate) type NativeInputFn = Arc<
 
 pub(crate) type NativeOutputFn = Arc<
     dyn for<'py> Fn(Python<'py>, &PyKernelEngine, &Bound<'py, PyAny>) -> PyResult<Option<PyObject>>
-        + Send
-        + Sync,
->;
-
-pub(crate) type NativeMaintainerFn = Arc<
-    dyn for<'py> Fn(
-            Python<'py>,
-            &PyKernelEngine,
-            &mut NativeMaintainerArgs<'_, 'py>,
-        ) -> PyResult<Option<PyObject>>
         + Send
         + Sync,
 >;
@@ -170,21 +139,12 @@ pub(crate) type NativeBatchRuleFn = Arc<
 pub(crate) struct NativeCallbackRegistry {
     input_hooks: BTreeMap<String, NativeInputFn>,
     output_hooks: BTreeMap<String, NativeOutputFn>,
-    commit_maintainers: BTreeMap<String, NativeMaintainerFn>,
     bodies: BTreeMap<String, NativeBodyFn>,
     triggers: BTreeMap<String, NativeTriggerFn>,
     batch_rules: BTreeMap<String, NativeBatchRuleFn>,
 }
 
 impl NativeCallbackRegistry {
-    pub(crate) fn register_input_hook(
-        &mut self,
-        native_id: impl Into<String>,
-        callback: NativeInputFn,
-    ) {
-        self.input_hooks.insert(native_id.into(), callback);
-    }
-
     pub(crate) fn register_output_hook(
         &mut self,
         native_id: impl Into<String>,
@@ -193,24 +153,8 @@ impl NativeCallbackRegistry {
         self.output_hooks.insert(native_id.into(), callback);
     }
 
-    pub(crate) fn register_commit_maintainer(
-        &mut self,
-        native_id: impl Into<String>,
-        callback: NativeMaintainerFn,
-    ) {
-        self.commit_maintainers.insert(native_id.into(), callback);
-    }
-
     pub(crate) fn register_body(&mut self, hook_name: impl Into<String>, callback: NativeBodyFn) {
         self.bodies.insert(hook_name.into(), callback);
-    }
-
-    pub(crate) fn register_trigger(
-        &mut self,
-        event_name: impl Into<String>,
-        callback: NativeTriggerFn,
-    ) {
-        self.triggers.insert(event_name.into(), callback);
     }
 
     pub(crate) fn register_batch_rule(
@@ -226,18 +170,8 @@ impl NativeCallbackRegistry {
     }
 
     #[allow(dead_code)]
-    pub(crate) fn unregister_input_hook(&mut self, native_id: &str) -> bool {
-        self.input_hooks.remove(native_id).is_some()
-    }
-
-    #[allow(dead_code)]
     pub(crate) fn unregister_output_hook(&mut self, native_id: &str) -> bool {
         self.output_hooks.remove(native_id).is_some()
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn unregister_commit_maintainer(&mut self, native_id: &str) -> bool {
-        self.commit_maintainers.remove(native_id).is_some()
     }
 
     fn get_input_hook(&self, native_id: &str) -> Option<NativeInputFn> {
@@ -246,10 +180,6 @@ impl NativeCallbackRegistry {
 
     fn get_output_hook(&self, native_id: &str) -> Option<NativeOutputFn> {
         self.output_hooks.get(native_id).cloned()
-    }
-
-    fn get_commit_maintainer(&self, native_id: &str) -> Option<NativeMaintainerFn> {
-        self.commit_maintainers.get(native_id).cloned()
     }
 
     fn get_body(&self, hook_name: &str) -> Option<NativeBodyFn> {
@@ -270,10 +200,6 @@ impl NativeCallbackRegistry {
 
     fn output_hook_ids(&self) -> Vec<&str> {
         self.output_hooks.keys().map(String::as_str).collect()
-    }
-
-    fn commit_maintainer_ids(&self) -> Vec<&str> {
-        self.commit_maintainers.keys().map(String::as_str).collect()
     }
 
     fn body_ids(&self) -> Vec<&str> {
@@ -359,14 +285,6 @@ struct CachedHookChain {
     outputs: Vec<(usize, CachedOutputEntry)>,
 }
 
-enum PyMaintainerEntry {
-    Host(Py<PyAny>),
-    Native {
-        func: NativeMaintainerFn,
-        fallback: Py<PyAny>,
-    },
-}
-
 #[derive(Clone, Copy, Debug, Default)]
 struct EngineStats {
     steps: u64,
@@ -408,7 +326,7 @@ struct EngineState {
     seals: SealTable,
     input_entries: Vec<PyInputEntry>,
     output_entries: Vec<PyOutputEntry>,
-    maintainer_entries: Vec<PyMaintainerEntry>,
+    maintainer_entries: Vec<Py<PyAny>>,
     native_bodies: HashMap<String, RegisteredNativeBody>,
     native_rule_bodies: HashMap<String, RegisteredNativeBody>,
     native_batch_rules: HashMap<String, RegisteredNativeBatchRule>,
@@ -1142,10 +1060,6 @@ impl KernelBindings {
         self.core_module.bind(py).getattr(intern!(py, "_event_specs"))
     }
 
-    pub(crate) fn core_module<'py>(&self, py: Python<'py>) -> &Bound<'py, PyAny> {
-        self.core_module.bind(py)
-    }
-
     pub(crate) fn effect_classes(&self) -> Arc<EffectClasses> {
         Arc::clone(&self.effect_classes)
     }
@@ -1154,16 +1068,8 @@ impl KernelBindings {
         self.notice_cls.bind(py)
     }
 
-    pub(crate) fn intercept_cls<'py>(&self, py: Python<'py>) -> &Bound<'py, PyAny> {
-        self.intercept_cls.bind(py)
-    }
-
     pub(crate) fn mapping_abc<'py>(&self, py: Python<'py>) -> &Bound<'py, PyAny> {
         self.mapping_abc.bind(py)
-    }
-
-    pub(crate) fn action_cls<'py>(&self, py: Python<'py>) -> &Bound<'py, PyAny> {
-        self.action_cls.bind(py)
     }
 
     pub(crate) fn status_in_progress<'py>(&self, py: Python<'py>) -> &Bound<'py, PyAny> {
@@ -1564,104 +1470,6 @@ impl PyKernelEngine {
         self.state_ref(py).cached_chains.contains_key(name)
     }
 
-    pub(crate) fn with_value_tracked<'py>(
-        &self,
-        py: Python<'py>,
-        game: &Bound<'py, PyAny>,
-        who: Option<&str>,
-        key: &str,
-        new_val: Value,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let bindings = &self.bindings;
-        let in_native_rule = NATIVE_RULE_SLOTS.with(|s| !s.borrow().is_empty());
-        if let Ok(rs) = game.downcast::<PyRustGameState>() {
-            let core_g = &rs.get().inner;
-            let (next_core, slot) = match who {
-                None => (
-                    core_g
-                        .with_value(None, Arc::from(key), new_val)
-                        .map_err(state_err_to_py)?,
-                    Slot::Global(Arc::from(key)),
-                ),
-                Some(w) => {
-                    let next = core_g
-                        .with_value(Some(w), Arc::from(key), new_val)
-                        .map_err(|_| pyo3::exceptions::PyKeyError::new_err(w.to_string()))?;
-                    if !in_native_rule && bindings.has_data_only_frames(py)? {
-                        let old_c =
-                            crate::wrap_characters(py, core_g.characters.clone())?.into_bound(py);
-                        let new_c =
-                            crate::wrap_characters(py, next.characters.clone())?.into_bound(py);
-                        bindings.record_data_only_chars(py, &old_c, &new_c)?;
-                    }
-                    (next, Slot::Char(Arc::from(w), Arc::from(key)))
-                }
-            };
-            let new_game = Py::new(py, PyRustGameState::from_inner(next_core))?
-                .into_bound(py)
-                .into_any();
-            if !push_native_rule_slot(slot.clone()) && bindings.has_rule_frames(py)? {
-                let py_slots = PyList::new(py, [slot_to_py(py, &slot)?])?;
-                bindings.record_writes(py, game, &new_game, &py_slots)?;
-            }
-            return Ok(new_game);
-        }
-        let clock = game.getattr(intern!(py, "clock"))?;
-        let chars = game.getattr(intern!(py, "characters"))?;
-        let data = game.getattr(intern!(py, "data"))?;
-        let index = game.getattr(intern!(py, "index"))?;
-
-        let (new_chars, new_data, slot) = match who {
-            None => {
-                let updated_data = if let Ok(pm) = data.downcast::<PyPersistentMap>() {
-                    let next_pm = pm.borrow().inner.insert(key, new_val);
-                    wrap_persistent_map(py, next_pm)?.into_bound(py)
-                } else {
-                    let py_val = value_to_py(py, &new_val)?;
-                    data.call_method1(intern!(py, "set"), (key, py_val))?
-                };
-                (chars, updated_data, Slot::Global(Arc::from(key)))
-            }
-            Some(w) => {
-                let ch = chars.get_item(w)?;
-                let ch_data = ch.getattr(intern!(py, "data"))?;
-                let updated_ch_data = if let Ok(pm) = ch_data.downcast::<PyPersistentMap>() {
-                    let next_pm = pm.borrow().inner.insert(key, new_val);
-                    wrap_persistent_map(py, next_pm)?.into_bound(py)
-                } else {
-                    let py_val = value_to_py(py, &new_val)?;
-                    ch_data.call_method1(intern!(py, "set"), (key, py_val))?
-                };
-                let new_ch = bindings.new_character(
-                    py,
-                    ch.getattr(intern!(py, "action"))?,
-                    updated_ch_data,
-                )?;
-                let updated_chars = chars.call_method1(intern!(py, "set"), (w, new_ch))?;
-                if !in_native_rule && bindings.has_data_only_frames(py)? {
-                    bindings.record_data_only_chars(py, &chars, &updated_chars)?;
-                }
-                (
-                    updated_chars,
-                    data,
-                    Slot::Char(Arc::from(w), Arc::from(key)),
-                )
-            }
-        };
-
-        let new_game = bindings.new_game_state(py, clock, new_chars, new_data, index.unbind())?;
-        if !push_native_rule_slot(slot.clone()) && bindings.has_rule_frames(py)? {
-            let py_slots = PyList::new(py, [slot_to_py(py, &slot)?])?;
-            bindings.record_writes(py, game, &new_game, &py_slots)?;
-        }
-        Ok(new_game)
-    }
-
-    pub(crate) fn has_any_active_hooks(&self, py: Python<'_>, names: &[&str]) -> bool {
-        let state = self.state_ref(py);
-        names.iter().any(|n| state.cached_chains.contains_key(*n))
-    }
-
     pub(crate) fn read_boundary<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         if let Some(rc) = self.bindings.rust_ctx() {
             let (read_view, boundary) = {
@@ -1986,15 +1794,6 @@ impl PyKernelEngine {
 
         let body_res = self.call_body_internal(py, name, &cur_args)?;
         self.run_outputs_internal(py, &chain.outputs, body_res, None, in_resolve)
-    }
-
-    pub(crate) fn send_with_non_settle_guard<'py>(
-        &self,
-        py: Python<'py>,
-        name: &str,
-        args: &Bound<'py, PyTuple>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        self.with_non_settle_action_guard(py, || self.send_internal(py, name, args))
     }
 
     fn with_non_settle_action_guard<'py, F>(
@@ -2657,17 +2456,6 @@ impl PyKernelEngine {
         run_res
     }
 
-    pub(crate) fn preview_effects<'py>(
-        &self,
-        py: Python<'py>,
-        game: Bound<'py, PyAny>,
-        effects: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let owners = self.bindings.owners(py);
-        let round = self.apply_round_core(py, game, effects, owners, false, "direct", true)?;
-        Ok(round.after)
-    }
-
     fn set_action_internal_str(
         &self,
         py: Python<'_>,
@@ -2999,31 +2787,7 @@ impl PyKernelEngine {
         let mut current = after;
 
         for cb_id in matched_ids {
-            let (native_fn, fn_obj) = {
-                let state = self.state_ref(py);
-                match &state.maintainer_entries[cb_id as usize] {
-                    PyMaintainerEntry::Host(f) => (None, f.clone_ref(py)),
-                    PyMaintainerEntry::Native { func, fallback } => {
-                        (Some(func.clone()), fallback.clone_ref(py))
-                    }
-                }
-            };
-
-            if let Some(func) = native_fn {
-                let mut args = NativeMaintainerArgs {
-                    before,
-                    after: &current,
-                    char_map: &char_map,
-                    roster_set: &full_roster,
-                    changed_slots,
-                    track_writes: track_writes && !trig_needs_rebuild,
-                };
-                if let Some(next_obj) = func(py, self, &mut args)? {
-                    self.state_mut(py).stats.native_maintainer_hits += 1;
-                    current = next_obj.into_bound(py);
-                    continue;
-                }
-            }
+            let fn_obj = self.state_ref(py).maintainer_entries[cb_id as usize].clone_ref(py);
 
             let delta_ref = match &py_delta {
                 Some(d) => d.clone(),
@@ -5208,22 +4972,10 @@ impl PyKernelEngine {
         let ck = extract_str_list(py, char_keys)?;
         let gk = extract_str_list(py, global_keys)?;
         let spec = WatchSpec::new(ck, gk, roster).map_err(state_err_to_py)?;
+        let _ = native_id;
         let mut state = self.state_mut(py);
         let cb_id = state.maintainer_entries.len() as u64;
-        let native_fn = native_id.and_then(|id| {
-            native_callback_registry()
-                .read()
-                .expect("native callback registry lock poisoned")
-                .get_commit_maintainer(id)
-        });
-        let entry = match native_fn {
-            Some(func) => PyMaintainerEntry::Native {
-                func,
-                fallback: callback,
-            },
-            None => PyMaintainerEntry::Host(callback),
-        };
-        state.maintainer_entries.push(entry);
+        state.maintainer_entries.push(callback);
         state
             .commit_router
             .add_host(module.clone(), spec, cb_id)
@@ -5525,10 +5277,7 @@ impl PyKernelEngine {
         let out = PyDict::new(py);
         out.set_item("input_hooks", PyTuple::new(py, reg.input_hook_ids())?)?;
         out.set_item("output_hooks", PyTuple::new(py, reg.output_hook_ids())?)?;
-        out.set_item(
-            "commit_maintainers",
-            PyTuple::new(py, reg.commit_maintainer_ids())?,
-        )?;
+        out.set_item("commit_maintainers", PyTuple::empty(py))?;
         out.set_item("bodies", PyTuple::new(py, reg.body_ids())?)?;
         out.set_item("triggers", PyTuple::new(py, reg.trigger_ids())?)?;
         out.set_item("batch_rules", PyTuple::new(py, reg.batch_rule_ids())?)?;
