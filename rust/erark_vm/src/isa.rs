@@ -59,7 +59,7 @@ impl CmpOp {
     }
 }
 
-/// Complete domain-free VM opcode table matching `s2_rulec_vm_plan.md` §2.3.
+/// Complete domain-free VM opcode table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Opcode {

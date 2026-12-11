@@ -160,7 +160,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     let mut memo = PremiseMemo::new(MAX_MEMO_PREMISES);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.row_of_int_key(0), Some(0));
     assert_eq!(memo.row_of_int_key(5000), Some(4));
@@ -179,7 +179,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.set_char(1, 0, 99);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(1, 0), None);
     assert_eq!(memo.probe(1, 255), None);
@@ -192,7 +192,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.set_global(0, 1);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     for r in 0..5 {
         assert_eq!(memo.probe(r, 64), None);
@@ -204,7 +204,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.set_clock(1);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 65), None);
     assert_eq!(memo.probe(0, 66), Some(1.5));
@@ -214,7 +214,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.set_clock(60);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 65), None);
     assert_eq!(memo.probe(0, 66), None);
@@ -224,7 +224,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.set_clock(1440);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 65), None);
     assert_eq!(memo.probe(0, 66), None);
@@ -235,13 +235,13 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.set_char(1, 4, 7);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(2, 128), Some(1.5));
     w.set_char(0, 4, 8);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     for r in 0..5 {
         assert_eq!(memo.probe(r, 128), None);
@@ -252,7 +252,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.set_char(3, 0, 55);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(1, 129), None);
     assert_eq!(memo.probe(2, 129), None);
@@ -264,7 +264,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.set_char(1, 1, 5000);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(1, 129), None);
     assert_eq!(memo.probe(2, 129), Some(1.5));
@@ -273,7 +273,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.set_char(3, 0, 56);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(1, 129), Some(1.5)); // no longer targeting row 3
     assert_eq!(memo.probe(2, 129), None);
@@ -282,7 +282,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.set_char(4, 0, 57);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(1, 129), None); // now targeting row 4
     assert_eq!(memo.probe(2, 129), Some(1.5));
@@ -292,7 +292,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.set_char(1, 2, 20);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 192), None);
     assert_eq!(memo.probe(1, 192), None);
@@ -305,7 +305,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.set_char(1, 3, 1);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 192), Some(1.5));
     assert_eq!(memo.probe(1, 192), None);
@@ -336,7 +336,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.journal_feed.clear();
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 0), None);
 
@@ -344,7 +344,75 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.journal_feed.extend_from_slice(&[SCOPE_ROSTER, -1, -1]);
     {
         let s = w.slices();
-        memo.sync_with_world(&s, &tables);
+        memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 0), None);
+}
+
+#[test]
+fn pair_and_room_invalidation_uses_char_col_defaults_when_col_absent() {
+    // Columns: 0=ref_col, 1=target_col (default -> key 2), 2=room_col (default -> room 42), 3=room_watched
+    let mut tables = MemoInvalidationTables {
+        premise_count: 8,
+        char_ref_mask: vec![EMPTY_MASK; 4],
+        room_watched_cols: vec![3],
+        target_col_slot: Some(1),
+        target_col_is_row_index: false,
+        room_col_slot: Some(2),
+        mins_per_hour: 60,
+        mins_per_day: 1440,
+        ..MemoInvalidationTables::default()
+    };
+    mask_set(&mut tables.char_ref_mask[0], 1);
+    mask_set(&mut tables.all_ref_mask, 1);
+    mask_set(&mut tables.room_dep_mask, 2);
+
+    // Default target key = 2 (row 2), default room = 42.
+    let defaults = [0i64, 2, 42, 0];
+
+    // All cells start COL_ABSENT, so row 0 and row 1 inherit default target=row 2 and room=42.
+    // Override row 3 to a different room (99) and different target (key 0) so we can verify
+    // selective invalidation.
+    let mut w = TestWorld::new(4, 4, 0);
+    w.set_char(3, 1, 0);
+    w.set_char(3, 2, 99);
+    w.journal_feed.clear();
+
+    let mut memo = PremiseMemo::new(8);
+    {
+        let s = w.slices();
+        memo.sync_with_world(&s, &tables, &defaults);
+    }
+
+    for r in 0..4 {
+        memo.store(r, 1, 2.0, true);
+        memo.store(r, 2, 3.0, true);
+    }
+
+    // Mutate row 2's ref_col (slot 0): rows 0, 1, 2 (whose COL_ABSENT target defaults to key 2)
+    // must have PAIR premise 1 invalidated, while row 3 (targeting key 0) stays cached.
+    w.set_char(2, 0, 77);
+    {
+        let s = w.slices();
+        memo.sync_with_world(&s, &tables, &defaults);
+    }
+    assert_eq!(memo.probe(0, 1), None);
+    assert_eq!(memo.probe(1, 1), None);
+    assert_eq!(memo.probe(2, 1), None);
+    assert_eq!(memo.probe(3, 1), Some(2.0));
+
+    // Re-populate and mutate room_watched col (slot 3) on row 1 (COL_ABSENT room defaults to 42):
+    // rows 0, 1, 2 (all in default room 42) must have ROOM premise 2 invalidated; row 3 (room 99) stays cached.
+    for r in 0..4 {
+        memo.store(r, 2, 3.0, true);
+    }
+    w.set_char(1, 3, 5);
+    {
+        let s = w.slices();
+        memo.sync_with_world(&s, &tables, &defaults);
+    }
+    assert_eq!(memo.probe(0, 2), None);
+    assert_eq!(memo.probe(1, 2), None);
+    assert_eq!(memo.probe(2, 2), None);
+    assert_eq!(memo.probe(3, 2), Some(3.0));
 }

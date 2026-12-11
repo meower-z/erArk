@@ -318,12 +318,12 @@ impl VmProgram {
         let ints = r.read_i64_vec(MAX_SECTION_ITEMS)?;
         let floats = r.read_f64_vec(MAX_SECTION_ITEMS)?;
         let set_count = r.read_count(MAX_SECTION_ITEMS, "const sets")?;
-        let mut sets = Vec::with_capacity(set_count);
+        let mut sets = Vec::with_capacity(set_count.min(r.remaining() / 4));
         for _ in 0..set_count {
             sets.push(r.read_i64_vec(MAX_SECTION_ITEMS)?);
         }
         let table_count = r.read_count(MAX_SECTION_ITEMS, "const tables")?;
-        let mut tables = Vec::with_capacity(table_count);
+        let mut tables = Vec::with_capacity(table_count.min(r.remaining() / 4));
         for _ in 0..table_count {
             tables.push(r.read_i64_vec(MAX_SECTION_ITEMS)?);
         }
@@ -336,14 +336,14 @@ impl VmProgram {
 
         // Instructions
         let code_count = r.read_count(MAX_CODE_LEN, "code")?;
-        let mut code = Vec::with_capacity(code_count);
+        let mut code = Vec::with_capacity(code_count.min(r.remaining() / 8));
         for _ in 0..code_count {
             code.push(Instr(r.read_u64()?));
         }
 
-        // Functions
+        // Functions (min record: u32 id + u32 name_len + 4*u8 + 3*u32 = 24 bytes)
         let fn_count = r.read_count(MAX_SECTION_ITEMS, "functions")?;
-        let mut functions = Vec::with_capacity(fn_count);
+        let mut functions = Vec::with_capacity(fn_count.min(r.remaining() / 24));
         for _ in 0..fn_count {
             let id = r.read_u32()?;
             let name = r.read_string()?;
@@ -369,9 +369,9 @@ impl VmProgram {
             });
         }
 
-        // Premises
+        // Premises (min record: 3*u32 + u8 = 13 bytes)
         let prem_count = r.read_count(MAX_SECTION_ITEMS, "premises")?;
-        let mut premises = Vec::with_capacity(prem_count);
+        let mut premises = Vec::with_capacity(prem_count.min(r.remaining() / 13));
         for _ in 0..prem_count {
             let prem_id = r.read_u32()?;
             let fn_id = r.read_u32()?;
@@ -387,9 +387,9 @@ impl VmProgram {
             });
         }
 
-        // Targets
+        // Targets (min record: u32 + i64 + u32 + 4*u64 + u32 len + 2*f64 = 68 bytes)
         let target_count = r.read_count(MAX_SECTION_ITEMS, "targets")?;
-        let mut targets = Vec::with_capacity(target_count);
+        let mut targets = Vec::with_capacity(target_count.min(r.remaining() / 68));
         for _ in 0..target_count {
             let target_id = r.read_u32()?;
             let outcome_id = r.read_i64()?;
@@ -409,9 +409,9 @@ impl VmProgram {
             });
         }
 
-        // Tiers
+        // Tiers (min record: u32 + u32 len + f64 = 16 bytes)
         let tier_count = r.read_count(MAX_SECTION_ITEMS, "tiers")?;
-        let mut tiers = Vec::with_capacity(tier_count);
+        let mut tiers = Vec::with_capacity(tier_count.min(r.remaining() / 16));
         for _ in 0..tier_count {
             let tier_id = r.read_u32()?;
             let target_indices = r.read_u32_vec(MAX_SECTION_ITEMS)?;

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use crate::abi::{
-    FeedEvent, WorldSlices, COL_INLINE, I64_MISSING_KEY, SCOPE_ACTION, SCOPE_CHARACTER,
+    FeedEvent, WorldSlices, COL_ABSENT, COL_INLINE, I64_MISSING_KEY, SCOPE_ACTION, SCOPE_CHARACTER,
     SCOPE_CLOCK, SCOPE_GLOBAL, SCOPE_ROSTER,
 };
 
@@ -348,14 +348,19 @@ impl PremiseMemo {
     }
 
     /// Synchronize key lookup indices, pair/room graphs, and memo validity with `world`.
-    pub fn sync_with_world(&mut self, world: &WorldSlices<'_>, tables: &MemoInvalidationTables) {
+    pub fn sync_with_world(
+        &mut self,
+        world: &WorldSlices<'_>,
+        tables: &MemoInvalidationTables,
+        char_col_defaults: &[i64],
+    ) {
         if tables.premise_count != self.premise_count {
             self.reset_for_program(tables.premise_count);
         }
         self.ensure_capacity(world.capacity);
 
         if !self.initialized || world.roster_epoch != self.last_roster_epoch {
-            self.rebuild_all_indices(world, tables);
+            self.rebuild_all_indices(world, tables, char_col_defaults);
             self.invalidate_all();
             self.last_roster_epoch = world.roster_epoch;
             self.last_feed_gen = world.feed_generation;
@@ -365,7 +370,7 @@ impl PremiseMemo {
             return;
         }
 
-        self.invalidate_from_feed(world, tables);
+        self.invalidate_from_feed(world, tables, char_col_defaults);
     }
 
     /// Incrementally invalidate cached premise bits from `world.journal_feed`.
@@ -373,13 +378,14 @@ impl PremiseMemo {
         &mut self,
         world: &WorldSlices<'_>,
         tables: &MemoInvalidationTables,
+        char_col_defaults: &[i64],
     ) {
         self.ensure_capacity(world.capacity);
 
         if world.feed_generation != self.last_feed_gen || world.journal_feed.len() < self.last_feed_len
         {
             self.invalidate_all();
-            self.rebuild_dynamic_edges(world, tables);
+            self.rebuild_dynamic_edges(world, tables, char_col_defaults);
             self.last_feed_gen = world.feed_generation;
             self.last_feed_len = world.journal_feed.len();
             self.last_clock = world.clock;
@@ -394,7 +400,7 @@ impl PremiseMemo {
             let slot_id = chunk[2];
 
             if scope == SCOPE_ROSTER {
-                self.rebuild_all_indices(world, tables);
+                self.rebuild_all_indices(world, tables, char_col_defaults);
                 self.invalidate_all();
                 self.last_roster_epoch = world.roster_epoch;
                 self.last_feed_gen = world.feed_generation;
@@ -414,6 +420,7 @@ impl PremiseMemo {
                 },
                 world,
                 tables,
+                char_col_defaults,
             );
         }
 
@@ -429,18 +436,19 @@ impl PremiseMemo {
         event: FeedEvent,
         world: &WorldSlices<'_>,
         tables: &MemoInvalidationTables,
+        char_col_defaults: &[i64],
     ) {
         if !self.initialized {
             return;
         }
         if event.scope_code == SCOPE_ROSTER {
-            self.rebuild_all_indices(world, tables);
+            self.rebuild_all_indices(world, tables, char_col_defaults);
             self.invalidate_all();
         } else if event.scope_code == SCOPE_CLOCK {
             self.apply_clock_invalidation(world, tables, true);
             self.last_clock = world.clock;
         } else {
-            self.apply_single_event(event, world, tables);
+            self.apply_single_event(event, world, tables, char_col_defaults);
         }
     }
 
@@ -478,6 +486,7 @@ impl PremiseMemo {
         event: FeedEvent,
         world: &WorldSlices<'_>,
         tables: &MemoInvalidationTables,
+        char_col_defaults: &[i64],
     ) {
         match event.scope_code {
             SCOPE_GLOBAL => {
@@ -499,7 +508,7 @@ impl PremiseMemo {
             SCOPE_CHARACTER => {
                 if event.row_id < 0 {
                     self.invalidate_all();
-                    self.rebuild_dynamic_edges(world, tables);
+                    self.rebuild_dynamic_edges(world, tables, char_col_defaults);
                     return;
                 }
                 let row = event.row_id as usize;
@@ -518,8 +527,8 @@ impl PremiseMemo {
                         self.invalidate_all_active(world.row_limit, world.rank, &pmask);
                     }
                     self.invalidate_referrers(row, &tables.all_ref_mask);
-                    self.update_target_edge(row, world, tables);
-                    self.update_room_edge_and_invalidate(row, world, tables);
+                    self.update_target_edge(row, world, tables, char_col_defaults);
+                    self.update_room_edge_and_invalidate(row, world, tables, char_col_defaults);
                     return;
                 }
 
@@ -547,12 +556,12 @@ impl PremiseMemo {
                 // 4. PAIR (target pointer column changed on `row`)
                 if tables.target_col_slot == Some(slot as u32) {
                     self.invalidate_row(row, &tables.all_ref_mask);
-                    self.update_target_edge(row, world, tables);
+                    self.update_target_edge(row, world, tables, char_col_defaults);
                 }
 
                 // 5. ROOM (room pointer column changed on `row`)
                 if tables.room_col_slot == Some(slot as u32) {
-                    self.update_room_edge_and_invalidate(row, world, tables);
+                    self.update_room_edge_and_invalidate(row, world, tables, char_col_defaults);
                 } else if tables.room_watched_cols.binary_search(&(slot as u32)).is_ok() {
                     // 6. ROOM (watched column changed on `row` -> invalidate `room_of(row)`)
                     self.invalidate_room_of_row(row, &tables.room_dep_mask);
@@ -609,7 +618,12 @@ impl PremiseMemo {
         }
     }
 
-    fn rebuild_all_indices(&mut self, world: &WorldSlices<'_>, tables: &MemoInvalidationTables) {
+    fn rebuild_all_indices(
+        &mut self,
+        world: &WorldSlices<'_>,
+        tables: &MemoInvalidationTables,
+        char_col_defaults: &[i64],
+    ) {
         self.small_key_to_row.fill(u32::MAX);
         self.large_key_to_row.clear();
 
@@ -632,10 +646,17 @@ impl PremiseMemo {
             .primary_int_key
             .and_then(|k| self.row_of_int_key(k));
 
-        self.rebuild_dynamic_edges(world, tables);
+        self.rebuild_dynamic_edges(world, tables, char_col_defaults);
     }
 
-    fn rebuild_dynamic_edges(&mut self, world: &WorldSlices<'_>, tables: &MemoInvalidationTables) {
+    /// Rebuild `row_target`/`targeted_by` and `row_room`/`room_members` graphs from `world`.
+    pub fn rebuild_dynamic_edges(
+        &mut self,
+        world: &WorldSlices<'_>,
+        tables: &MemoInvalidationTables,
+        char_col_defaults: &[i64],
+    ) {
+        self.ensure_capacity(world.capacity);
         for slot in &mut self.row_target {
             *slot = None;
         }
@@ -652,13 +673,13 @@ impl PremiseMemo {
             if world.rank[row] < 0 {
                 continue;
             }
-            if let Some(target_row) = self.read_target_row(row, world, tables) {
+            if let Some(target_row) = self.read_target_row(row, world, tables, char_col_defaults) {
                 self.row_target[row] = Some(target_row);
                 if target_row < self.targeted_by.len() {
                     self.targeted_by[target_row].push(row);
                 }
             }
-            if let Some(room_id) = self.read_room_id(row, world, tables) {
+            if let Some(room_id) = self.read_room_id(row, world, tables, char_col_defaults) {
                 self.row_room[row] = Some(room_id);
                 self.room_members.entry(room_id).or_default().push(row);
             }
@@ -670,18 +691,20 @@ impl PremiseMemo {
         row: usize,
         world: &WorldSlices<'_>,
         tables: &MemoInvalidationTables,
+        char_col_defaults: &[i64],
     ) -> Option<usize> {
         let slot = tables.target_col_slot? as usize;
-        if slot >= world.char_stride || row >= world.row_limit {
+        if slot >= world.char_stride || !world.is_row_active(row) {
             return None;
         }
         let flat = row * world.char_stride + slot;
-        if world.char_col_present.get(flat).copied() != Some(COL_INLINE) {
-            return None;
-        }
-        let raw = world.char_cells[flat];
+        let raw = match world.char_col_present.get(flat).copied()? {
+            COL_INLINE => world.char_cells[flat],
+            COL_ABSENT => *char_col_defaults.get(slot)?,
+            _ => return None,
+        };
         if tables.target_col_is_row_index {
-            if raw >= 0 && (raw as usize) < world.row_limit && world.rank[raw as usize] >= 0 {
+            if raw >= 0 && world.is_row_active(raw as usize) {
                 Some(raw as usize)
             } else {
                 None
@@ -696,16 +719,18 @@ impl PremiseMemo {
         row: usize,
         world: &WorldSlices<'_>,
         tables: &MemoInvalidationTables,
+        char_col_defaults: &[i64],
     ) -> Option<i64> {
         let slot = tables.room_col_slot? as usize;
-        if slot >= world.char_stride || row >= world.row_limit {
+        if slot >= world.char_stride || !world.is_row_active(row) {
             return None;
         }
         let flat = row * world.char_stride + slot;
-        if world.char_col_present.get(flat).copied() != Some(COL_INLINE) {
-            return None;
+        match world.char_col_present.get(flat).copied()? {
+            COL_INLINE => Some(world.char_cells[flat]),
+            COL_ABSENT => char_col_defaults.get(slot).copied(),
+            _ => None,
         }
-        Some(world.char_cells[flat])
     }
 
     fn update_target_edge(
@@ -713,12 +738,13 @@ impl PremiseMemo {
         row: usize,
         world: &WorldSlices<'_>,
         tables: &MemoInvalidationTables,
+        char_col_defaults: &[i64],
     ) {
         if row >= self.capacity {
             return;
         }
         let old_target = self.row_target[row];
-        let new_target = self.read_target_row(row, world, tables);
+        let new_target = self.read_target_row(row, world, tables, char_col_defaults);
         if old_target == new_target {
             return;
         }
@@ -744,12 +770,13 @@ impl PremiseMemo {
         row: usize,
         world: &WorldSlices<'_>,
         tables: &MemoInvalidationTables,
+        char_col_defaults: &[i64],
     ) {
         if row >= self.capacity {
             return;
         }
         let old_room = self.row_room[row];
-        let new_room = self.read_room_id(row, world, tables);
+        let new_room = self.read_room_id(row, world, tables, char_col_defaults);
 
         if let Some(old_r) = old_room {
             self.invalidate_room_id(old_r, &tables.room_dep_mask);

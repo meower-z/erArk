@@ -83,6 +83,15 @@ impl YieldReason {
         }
     }
 
+    /// Convert a raw `u32` immediate into a `YieldReason` without truncating upper bits.
+    pub const fn from_u32(raw: u32) -> Option<Self> {
+        if raw > u8::MAX as u32 {
+            None
+        } else {
+            Self::from_u8(raw as u8)
+        }
+    }
+
     /// Raw discriminant byte.
     pub const fn as_u8(self) -> u8 {
         self as u8
@@ -122,7 +131,9 @@ impl fmt::Display for YieldReason {
     }
 }
 
-/// Compact 4-word scalar undo record matching `Journal._scalar` layout.
+/// Compact 4-word scalar undo record matching the single-lane fixed-point `Journal._scalar`
+/// layout: `(lane_tag, flat_index, old_cell, old_present)` for atomic value + tri-state
+/// presence restoration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScalarUndo {
     pub lane_tag: i64,
@@ -176,7 +187,17 @@ pub enum HostCallResult {
     Yield(YieldReason),
 }
 
-/// Borrowed zero-copy view over columnar world buffers for one VM invocation.
+/// Borrowed zero-copy view over single-lane fixed-point columnar world buffers for one VM
+/// invocation.
+///
+/// Follows the single-lane fixed-point world ABI:
+/// - Inline numeric (`NUM`) columns are stored as `i64` fixed-point values scaled by
+///   `num_scale == NUM_SCALE` (`10_000`) directly in `char_cells` / `global_cells` (no separate
+///   denominator slice).
+/// - `char_col_present` / `global_col_present` use tri-state tags (`COL_ABSENT`, `COL_INLINE`,
+///   `COL_SPILLED`).
+/// - `char_struct_present` / `global_struct_present` use tri-state tags (`STRUCT_ABSENT`,
+///   `STRUCT_PRESENT`, `STRUCT_RAW_OR_EXTRA`).
 pub struct WorldSlices<'a> {
     pub abi_version: u32,
     pub layout_hash: u64,
@@ -243,13 +264,13 @@ impl<'a> WorldSlices<'a> {
     /// Return true iff `row` is within `row_limit` and currently active (`rank >= 0`).
     #[inline]
     pub fn is_row_active(&self, row: usize) -> bool {
-        row < self.row_limit && self.rank[row] >= 0
+        row < self.row_limit && self.rank.get(row).copied().unwrap_or(-1) >= 0
     }
 
-    /// Compute bounds-checked flat index `row * char_stride + slot`.
+    /// Compute bounds-checked flat index `row * char_stride + slot` for an active row.
     #[inline]
     pub fn char_flat(&self, row: usize, slot: usize) -> Result<usize, YieldReason> {
-        if row >= self.row_limit || slot >= self.char_stride {
+        if !self.is_row_active(row) || slot >= self.char_stride {
             return Err(YieldReason::DeoptTrap);
         }
         row.checked_mul(self.char_stride)
