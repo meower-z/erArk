@@ -14,6 +14,8 @@ from plugins.rulec._frontend_validate import (
     assigned_names,
     copy_loc,
     dotted_path,
+    is_scalar_const,
+    make_const_node,
 )
 from plugins.rulec.env import CompileEnv
 
@@ -114,27 +116,15 @@ def _returns_to_assign(
     if isinstance(first, ast.If):
         b_ret = _always_returns(first.body)
         e_ret = bool(first.orelse) and _always_returns(first.orelse)
-        if b_ret and e_ret:
-            tb = _returns_to_assign(first.body, ret_var, src)
-            eb = _returns_to_assign(first.orelse, ret_var, src)
-            if tb is None or eb is None:
-                return None
-            return [copy_loc(ast.If(first.test, tb, eb), first)]
-        if b_ret and not first.orelse:
-            tb = _returns_to_assign(first.body, ret_var, src)
-            eb = _returns_to_assign(rest, ret_var, src)
-            if tb is None or eb is None:
-                return None
-            return [copy_loc(ast.If(first.test, tb, eb), first)]
-        if b_ret:
-            tb = _returns_to_assign(first.body, ret_var, src)
-            eb = _returns_to_assign([*first.orelse, *rest], ret_var, src)
-            if tb is None or eb is None:
-                return None
-            return [copy_loc(ast.If(first.test, tb, eb), first)]
-        if e_ret:
-            tb = _returns_to_assign([*first.body, *rest], ret_var, src)
-            eb = _returns_to_assign(first.orelse, ret_var, src)
+        if b_ret or e_ret:
+            b_src = first.body if b_ret else [*first.body, *rest]
+            e_src = (
+                first.orelse
+                if e_ret
+                else (rest if not first.orelse else [*first.orelse, *rest])
+            )
+            tb = _returns_to_assign(b_src, ret_var, src)
+            eb = _returns_to_assign(e_src, ret_var, src)
             if tb is None or eb is None:
                 return None
             return [copy_loc(ast.If(first.test, tb, eb), first)]
@@ -331,6 +321,30 @@ def resolve_local_import(
                 return False
         cur_lc[bind_name] = wrap_callable(obj)
     return True
+
+
+def apply_local_import(
+    stmt: ast.Import | ast.ImportFrom,
+    module_name: str | None,
+    cur_lc: dict[str, object],
+    live: set[str],
+    wrap_callable: Callable[[object], object],
+) -> list[ast.stmt]:
+    """解析局部导入并同步更新常量表与已存活运行期局部变量，不安全时原样保留。"""
+    bound: dict[str, object] = {}
+    if not resolve_local_import(stmt, module_name, bound, wrap_callable) or any(
+        k in live and not is_scalar_const(v) for k, v in bound.items()
+    ):
+        return [stmt]
+    cur_lc.update(bound)
+    emitted: list[ast.stmt] = []
+    for k, v in bound.items():
+        if k in live:
+            cnode = make_const_node(v, stmt)
+            assert cnode is not None
+            tgt = copy_loc(ast.Name(k, ast.Store()), stmt)
+            emitted.append(copy_loc(ast.Assign([tgt], cnode), stmt))
+    return emitted
 
 
 def desugar_tuple_assign(

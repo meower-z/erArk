@@ -214,14 +214,19 @@ def _topo_order(
     return order, cyclic_errs
 
 
-def _cold_func(fn_id: int, name: str, exc: CompileBlockerError) -> FuncIR:
+def _cold_func(
+    fn_id: int,
+    name: str,
+    exc: CompileBlockerError,
+    return_type: ValType = ValType.INT,
+) -> FuncIR:
     """为无法编译的规则构造回退冷路径 FuncIR 描述符。"""
     return FuncIR(
         fn_id=fn_id,
         name=name,
         arg_count=0,
         reg_count=0,
-        return_type=ValType.INT,
+        return_type=return_type,
         instructions=(),
         dep_class=DepClass.UNCACHEABLE,
         is_cold=True,
@@ -273,14 +278,18 @@ def compile_bundle(
             if strict:
                 raise
             blockers[name] = exc.diagnostics
-            raw_funcs[fn_id] = _cold_func(fn_id, name, exc)
+            ret_vt = ValType.F64 if name in premise_ids else ValType.INT
+            raw_funcs[fn_id] = _cold_func(fn_id, name, exc, ret_vt)
+            bundle_env.rule_return_types[fn_id] = ret_vt
     topo_ids, cyclic_errs = _topo_order(parsed_map, names_by_id, bundle_env)
     for fn_id, exc in cyclic_errs.items():
         if strict:
             raise exc
         name = names_by_id[fn_id]
         blockers[name] = exc.diagnostics
-        raw_funcs[fn_id] = _cold_func(fn_id, name, exc)
+        ret_vt = ValType.F64 if name in premise_ids else ValType.INT
+        raw_funcs[fn_id] = _cold_func(fn_id, name, exc, ret_vt)
+        bundle_env.rule_return_types[fn_id] = ret_vt
     for fn_id in topo_ids:
         name = names_by_id[fn_id]
         req_ret = ValType.F64 if name in premise_ids else None
@@ -296,7 +305,7 @@ def compile_bundle(
             if strict:
                 raise
             blockers[name] = exc.diagnostics
-            fir = _cold_func(fn_id, name, exc)
+            fir = _cold_func(fn_id, name, exc, req_ret or ValType.INT)
         raw_funcs[fn_id] = fir
         bundle_env.rule_return_types[fn_id] = fir.return_type
     base_py_id = max(bundle_env.py_escapes, default=-1) + 1

@@ -39,13 +39,21 @@ def copy_loc[T: ast.AST](new: T, src: ast.AST) -> T:
 
 
 def assigned_names(stmts: list[ast.stmt]) -> set[str]:
-    """收集语句列表中所有写入目标的变量名集合。"""
-    return {
-        node.id
-        for stmt in stmts
-        for node in ast.walk(stmt)
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
-    }
+    """收集语句列表中所有写入或导入绑定的局部变量名集合。"""
+    names: set[str] = set()
+    for stmt in stmts:
+        for node in ast.walk(stmt):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                names.add(node.id)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                is_imp = isinstance(node, ast.Import)
+                for a in node.names:
+                    if a.name != "*":
+                        names.add(
+                            a.asname
+                            or (a.name.split(".", 1)[0] if is_imp else a.name)
+                        )
+    return names
 
 
 def has_loop_jump(stmts: list[ast.stmt]) -> bool:
@@ -152,6 +160,12 @@ def resolve_const_expr(
     wrap_callable: Callable[[object], object],
 ) -> tuple[bool, object]:
     """在语义安全前提下将表达式解析为编译期常量对象或规则引用。"""
+
+    def _res(n: ast.expr) -> tuple[bool, object]:
+        return resolve_const_expr(
+            n, lc, globals_map, runtime_names, env, wrap_callable
+        )
+
     if isinstance(node, ast.Constant):
         return (True, node.value)
     if isinstance(node, ast.Name):
@@ -164,9 +178,7 @@ def resolve_const_expr(
         path = dotted_path(node)
         if path is not None and path in env.constants:
             return (True, env.constants[path])
-        ok, base = resolve_const_expr(
-            node.value, lc, globals_map, runtime_names, env, wrap_callable
-        )
+        ok, base = _res(node.value)
         if ok and hasattr(base, node.attr):
             val = getattr(base, node.attr)
             if is_scalar_const(val) or isinstance(
@@ -179,9 +191,7 @@ def resolve_const_expr(
     if isinstance(node, ast.Tuple):
         items: list[object] = []
         for elt in node.elts:
-            ok, v = resolve_const_expr(
-                elt, lc, globals_map, runtime_names, env, wrap_callable
-            )
+            ok, v = _res(elt)
             if not ok:
                 return (False, None)
             items.append(v)
@@ -189,17 +199,13 @@ def resolve_const_expr(
     if isinstance(node, ast.Set):
         set_items: list[object] = []
         for elt in node.elts:
-            ok, v = resolve_const_expr(
-                elt, lc, globals_map, runtime_names, env, wrap_callable
-            )
+            ok, v = _res(elt)
             if not ok or not is_scalar_const(v):
                 return (False, None)
             set_items.append(v)
         return (True, frozenset(set_items))
     if isinstance(node, ast.UnaryOp):
-        ok, v = resolve_const_expr(
-            node.operand, lc, globals_map, runtime_names, env, wrap_callable
-        )
+        ok, v = _res(node.operand)
         if not ok or not isinstance(v, (int, float, bool)):
             return (False, None)
         if isinstance(node.op, ast.USub):
@@ -210,12 +216,8 @@ def resolve_const_expr(
             return (True, not v)
         return (False, None)
     if isinstance(node, ast.BinOp):
-        ok_l, lv = resolve_const_expr(
-            node.left, lc, globals_map, runtime_names, env, wrap_callable
-        )
-        ok_r, rv = resolve_const_expr(
-            node.right, lc, globals_map, runtime_names, env, wrap_callable
-        )
+        ok_l, lv = _res(node.left)
+        ok_r, rv = _res(node.right)
         if (
             ok_l
             and ok_r
@@ -225,12 +227,8 @@ def resolve_const_expr(
             return fold_binop(node.op, lv, rv)
         return (False, None)
     if isinstance(node, ast.Subscript):
-        ok_c, box = resolve_const_expr(
-            node.value, lc, globals_map, runtime_names, env, wrap_callable
-        )
-        ok_k, key = resolve_const_expr(
-            node.slice, lc, globals_map, runtime_names, env, wrap_callable
-        )
+        ok_c, box = _res(node.value)
+        ok_k, key = _res(node.slice)
         if not (ok_c and ok_k):
             return (False, None)
         if isinstance(box, Mapping) and key in box:

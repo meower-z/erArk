@@ -1,7 +1,7 @@
 """语句级降级与统一返回类型发射助手。"""
 
 import ast
-from typing import Any, Protocol
+from typing import Protocol
 
 from plugins.rulec._frontend_validate import CompileBlockerError
 from plugins.rulec._lower_cfg import (
@@ -21,7 +21,7 @@ from plugins.rulec._lower_ops import (
     row_to_cid,
     unify_vtype,
 )
-from plugins.rulec._lower_views import bind_view_alias
+from plugins.rulec._lower_views import ViewAlias, bind_view_alias
 from plugins.rulec.env import CompileEnv
 from plugins.rulec.ir import Instr, Opcode, ValType
 
@@ -35,7 +35,7 @@ class StmtCtx(Protocol):
     pool: ConstPoolBuilder
     alloc: RegAlloc
     loops: list[LoopFrame]
-    view_aliases: dict[str, Any]
+    view_aliases: dict[str, ViewAlias]
     forced_ret_type: ValType | None
     ret_type: ValType | None
     seen_ret_types: list[ValType]
@@ -45,6 +45,8 @@ class StmtCtx(Protocol):
     ) -> CompileBlockerError: ...
 
     def patch(self, idx: int, target_pc: int) -> None: ...
+
+    def to_row(self, arg: ast.expr) -> RegState: ...
 
     def eval_expr(self, node: ast.expr) -> RegState: ...
 
@@ -137,8 +139,8 @@ def lower_stmt_dispatch(ctx: StmtCtx, stmt: ast.stmt) -> None:
             ctx.alloc.locals.pop(target.id, None)
             ctx.view_aliases[target.id] = va
             return
-        ctx.view_aliases.pop(target.id, None)
         val = ctx.eval_expr(stmt.value)
+        ctx.view_aliases.pop(target.id, None)
         dst = ctx.alloc.set_local(target.id, val.vtype, val.origin)
         if dst.reg != val.reg:
             ctx.code.append(Instr(Opcode.MOV, dst.reg, val.reg))
