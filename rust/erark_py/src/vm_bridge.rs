@@ -815,23 +815,44 @@ impl VmHost for PyHost<'_> {
     }
 }
 
+fn bump_store_slot_rev(store: &Bound<'_, PyAny>, slot_id: i64) {
+    if slot_id < 0 {
+        return;
+    }
+    let Ok(cols) = store.getattr("cols") else {
+        return;
+    };
+    let Ok(slot_meta) = cols.get_item(slot_id as usize) else {
+        return;
+    };
+    if let Ok(table) = slot_meta.getattr("table") {
+        let _ = store.call_method1("bump_table_rev", (table,));
+    }
+}
+
 fn mark_dirty_rows_from_feed(world: &Bound<'_, PyAny>, feed_log: &[FeedEvent]) {
-    let char_dirty = world
-        .getattr("_char_store")
-        .ok()
+    let char_store = world.getattr("_char_store").ok();
+    let global_store = world.getattr("_global_store").ok();
+    let char_dirty = char_store
+        .as_ref()
         .and_then(|s| s.getattr("dirty_rows").ok());
-    let global_dirty = world
-        .getattr("_global_store")
-        .ok()
+    let global_dirty = global_store
+        .as_ref()
         .and_then(|s| s.getattr("dirty_rows").ok());
     for ev in feed_log {
         if ev.scope_code == SCOPE_CHARACTER && ev.row_id >= 0 {
             if let Some(ref dirty) = char_dirty {
                 let _ = dirty.call_method1("add", (ev.row_id,));
             }
+            if let Some(ref store) = char_store {
+                bump_store_slot_rev(store, ev.slot_id);
+            }
         } else if ev.scope_code == SCOPE_GLOBAL {
             if let Some(ref dirty) = global_dirty {
                 let _ = dirty.call_method1("add", (0i64,));
+            }
+            if let Some(ref store) = global_store {
+                bump_store_slot_rev(store, ev.slot_id);
             }
         }
     }
@@ -954,25 +975,6 @@ fn flush_journal_logs(
                 )?;
             }
         }
-        let char_dirty = world
-            .getattr("_char_store")
-            .ok()
-            .and_then(|s| s.getattr("dirty_rows").ok());
-        let global_dirty = world
-            .getattr("_global_store")
-            .ok()
-            .and_then(|s| s.getattr("dirty_rows").ok());
-        for ev in &feed_log {
-            if ev.scope_code == SCOPE_CHARACTER && ev.row_id >= 0 {
-                if let Some(ref dirty) = char_dirty {
-                    dirty.call_method1("add", (ev.row_id,))?;
-                }
-            } else if ev.scope_code == SCOPE_GLOBAL {
-                if let Some(ref dirty) = global_dirty {
-                    dirty.call_method1("add", (0i64,))?;
-                }
-            }
-        }
         Ok(())
     })();
 
@@ -986,6 +988,7 @@ fn flush_journal_logs(
         rollback_unflushed_writes(py, world, &undo_log, &feed_log);
         return Err(err);
     }
+    mark_dirty_rows_from_feed(world, &feed_log);
     Ok(())
 }
 

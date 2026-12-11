@@ -345,10 +345,15 @@ class VmBridgeSafetyTest(FastTestCase):
             for mv in stashed:
                 mv.release()
 
+        rev_before = w.table_revisions(("c.int", "c.st", "g.flag"))
         self.assertEqual(
             eng.exec_func(w, 0, [r0, 777], writable=True)[:2],
             ("Completed", 777),
         )
+        rev_after = w.table_revisions(("c.int", "c.st", "g.flag"))
+        self.assertGreater(rev_after[0], rev_before[0])
+        self.assertGreater(rev_after[1], rev_before[1])
+        self.assertGreater(rev_after[2], rev_before[2])
         snap1 = w.incremental_snapshot(snap0, ep0)
         c_st = snap1.characters["10"].data["c.st"]
         assert isinstance(c_st, Mapping)
