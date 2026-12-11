@@ -89,7 +89,6 @@ OBJ_INDEX = 19
 
 _SCALAR_RECORD_WIDTH = 4
 _FEED_RECORD_WIDTH = 3
-_EMPTY_I64_BACKING: array[int] = array("q", (0,))
 
 
 class UndoApplier(Protocol):
@@ -182,8 +181,6 @@ class Journal:
     @property
     def raw_feed(self) -> memoryview:
         """返回底层连续 array('q') 变更流缓冲的只读 memoryview 供原生只读借用"""
-        if not self._feed:
-            return memoryview(_EMPTY_I64_BACKING)[:0].toreadonly()
         return memoryview(self._feed).toreadonly()
 
     def record_scalar(

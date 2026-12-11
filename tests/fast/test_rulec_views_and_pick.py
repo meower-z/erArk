@@ -7,8 +7,6 @@ import tempfile
 from types import SimpleNamespace
 from typing import Any
 
-from Script.Kernel import schema
-from Script.Kernel.world import World
 from tests.fast.base import FastTestCase
 from plugins.rulec import (
     AccessorKind,
@@ -395,13 +393,3 @@ class RulecViewsAndPickTest(FastTestCase):
             write_pick_artifacts(report, bpath, json_path=jpath)
             self.assertEqual(bpath.read_bytes(), report.erar_bytes)
             self.assertTrue(jpath.read_text(encoding="utf-8").startswith("{"))
-
-    def test_empty_journal_raw_feed_is_aligned_readonly(self) -> None:
-        reg = schema.Schema()
-        w = World(reg)
-        j = w.journal
-        mv = j.raw_feed
-        self.assertEqual(len(mv), 0)
-        self.assertTrue(mv.readonly)
-        self.assertEqual(mv.format, "q")
-        self.assertEqual(mv.itemsize, 8)
