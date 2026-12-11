@@ -198,6 +198,30 @@ class ViewCacheTest(FastTestCase):
         )
         self.assertEqual(calls, 3)
 
+    def test_live_world_hit_skips_working_get_and_tracks_write_and_rollback(
+        self,
+    ) -> None:
+        """实时 World 路径按表写计数 O(1) 命中并跳过 working.get，写入与回滚均立即失效"""
+        readonly._views.clear()
+        world = core.world()
+        world.set_table(None, TABLE, {"a": 1})
+        self.assertEqual(self.view(), (1,))
+        self.assertEqual(self.decode.calls, 1)
+        with mock.patch.object(
+            working,
+            "get",
+            side_effect=AssertionError("live hit must not call working.get"),
+        ):
+            self.assertEqual(self.view(), (1,))
+        self.assertEqual(self.decode.calls, 1)
+
+        with world.speculate():
+            world.set_table(None, TABLE, {"a": 9})
+            self.assertEqual(self.view(), (9,))
+            self.assertEqual(self.decode.calls, 2)
+        self.assertEqual(self.view(), (1,))
+        self.assertEqual(self.decode.calls, 3)
+
 
 class DomainViewTest(FastTestCase):
     """验证服装、食物背包、二段行为的只读视图与热路径读写次数"""

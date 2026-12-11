@@ -63,6 +63,7 @@ class _ScopeStore:
         "extras",
         "dirty_rows",
         "dirty_unindexed_by_row",
+        "table_revs",
         "_interner",
         "_journal",
     )
@@ -152,11 +153,31 @@ class _ScopeStore:
         self.extras: list[dict[str, ColdValue] | None] = [None] * capacity
         self.dirty_rows: set[int] = set()
         self.dirty_unindexed_by_row: dict[int, set[str]] = {}
+        self.table_revs: dict[str, int] = {}
+
+    def bump_table_rev(self, table: str) -> None:
+        """递增指定表名的单调写计数"""
+        self.table_revs[table] = self.table_revs.get(table, 0) + 1
+
+    def bump_object_undo_rev(self, op_tag: int, index: int) -> bool:
+        """对象撤销若命中本作用域的溢出/族/兜底槽，则递增对应表写计数并返回 True"""
+        tags = self.tags
+        if op_tag == tags.obj_spill:
+            self.bump_table_rev(self.cols[index % self.stride].table)
+            return True
+        if op_tag == tags.obj_family:
+            self.bump_table_rev(self.fams[index % self.fam_count].table)
+            return True
+        if op_tag == tags.obj_bag:
+            self.bump_table_rev(self.bags_meta[index % self.bag_count].table)
+            return True
+        return False
 
     def mark_unindexed_dirty(self, row: int, table: str) -> None:
         """记录指定行触达的非索引表名（扩展表或结构体扩展/原始值/删除）"""
         self.dirty_rows.add(row)
         self.dirty_unindexed_by_row.setdefault(row, set()).add(table)
+        self.bump_table_rev(table)
 
     def grow(self, delta: int) -> None:
         """按 delta 行扩展连续列缓冲与冷槽列表（遇 BufferError 原子回滚）"""
@@ -192,6 +213,7 @@ class _ScopeStore:
                 )
             self.struct_present[flat_st] = flag
             self.dirty_rows.add(row)
+            self.bump_table_rev(self.structs[sid].key)
 
     def write_cell_raw(
         self,
@@ -238,6 +260,7 @@ class _ScopeStore:
             self.spill[flat] = spill_val
         journal.record_change(tags.scope_code, row, slot_id)
         self.dirty_rows.add(row)
+        self.bump_table_rev(self.cols[slot_id].table)
 
     def _check_slot(self, slot_id: int) -> None:
         if slot_id < 0 or slot_id >= self.stride:
@@ -295,6 +318,7 @@ class _ScopeStore:
         self.spill.pop(flat, None)
         journal.record_change(tags.scope_code, row, slot_id)
         self.dirty_rows.add(row)
+        self.bump_table_rev(self.cols[slot_id].table)
 
     def _write_cold_slot(
         self,
@@ -304,12 +328,14 @@ class _ScopeStore:
         obj_tag: int,
         change_slot: int,
         value: ColdValue | MissingType,
+        table: str,
     ) -> None:
         old = slots[flat]
         if self._journal.mark_depth > 0:
             self._journal.record_object(obj_tag, flat, 0, old)
         slots[flat] = value
         self.dirty_rows.add(row)
+        self.bump_table_rev(table)
         self._journal.record_change(self.tags.scope_code, row, change_slot)
 
     def get_family(self, row: int, key: str) -> ColdValue:
@@ -326,6 +352,7 @@ class _ScopeStore:
             self.tags.obj_family,
             self.stride + fid,
             freeze_cold(value),
+            key,
         )
 
     def get_bag(self, row: int, key: str) -> ColdValue:
@@ -342,6 +369,7 @@ class _ScopeStore:
             self.tags.obj_bag,
             self.stride + self.fam_count + bid,
             freeze_cold(value),
+            key,
         )
 
     def has_table(self, row: int, key: str) -> bool:
@@ -417,6 +445,7 @@ class _ScopeStore:
                     self.tags.obj_family,
                     self.stride + fid,
                     MISSING,
+                    fixed_key,
                 )
             return
         if (bid := self.layout.bag_index.get(fixed_key)) is not None:
@@ -429,6 +458,7 @@ class _ScopeStore:
                     self.tags.obj_bag,
                     self.stride + self.fam_count + bid,
                     MISSING,
+                    fixed_key,
                 )
             return
         extras = self.extras[row]

@@ -482,3 +482,67 @@ class KernelWorldTest(FastTestCase):
             key_mv.release()
         eq((w.key_of(w.add_character("4")), w.capacity), ("4", 8))
         eq(len(w._row_int_keys), 8)
+
+    def test_table_revisions_track_writes_deletes_and_rollbacks(self) -> None:
+        """验证 _ScopeStore 表级单调写计数覆盖标量、结构体、族、兜底、扩展键与日志回滚"""
+        w = kworld.World(_build_test_schema())
+        r0 = w.add_character("0")
+        eq = self.assertEqual
+        gt = self.assertGreater
+        tables = ("c.int", "c.sparse", "c.fam", "c.bag", "c.extra", "g.int")
+        eq(w.table_revisions(tables), (0, 0, 0, 0, 0, 0))
+
+        c_int = w.layout.character.column_index[("c.int", None)]
+        g_int = w.layout.global_.column_index[("g.int", None)]
+        w.set_col(r0, c_int, 42)
+        r_ci = w.table_rev("c.int")
+        gt(r_ci, 0)
+        w.delete_col(r0, c_int)
+        gt(w.table_rev("c.int"), r_ci)
+
+        w.set_struct_field("0", "c.sparse", "a", 7)
+        r_st = w.table_rev("c.sparse")
+        gt(r_st, 0)
+        w.set_struct_field("0", "c.sparse", "extra_k", "v")
+        r_st2 = w.table_rev("c.sparse")
+        gt(r_st2, r_st)
+        w.delete_struct_field("0", "c.sparse", "extra_k")
+        gt(w.table_rev("c.sparse"), r_st2)
+
+        w.set_family("0", "c.fam", {"k": 1})
+        r_fam = w.table_rev("c.fam")
+        gt(r_fam, 0)
+        w.delete_table("0", "c.fam")
+        gt(w.table_rev("c.fam"), r_fam)
+
+        w.set_bag("0", "c.bag", {"k": [1, 2]})
+        r_bag = w.table_rev("c.bag")
+        gt(r_bag, 0)
+        w.delete_table("0", "c.bag")
+        gt(w.table_rev("c.bag"), r_bag)
+
+        w.set_table("0", "c.extra", {"a": 1})
+        r_ext = w.table_rev("c.extra")
+        gt(r_ext, 0)
+        w.delete_table("0", "c.extra")
+        gt(w.table_rev("c.extra"), r_ext)
+
+        w.set_global_col(g_int, 9)
+        r_gi = w.table_rev("g.int")
+        gt(r_gi, 0)
+
+        before_rollback = w.table_revisions(tables)
+        mark = w.journal.mark()
+        w.set_col(r0, c_int, 1 << 70)
+        w.set_struct_field("0", "c.sparse", "a", 99)
+        w.set_family("0", "c.fam", {"z": 2})
+        w.set_bag("0", "c.bag", {"b": 3})
+        w.set_table("0", "c.extra", 123)
+        w.set_global_col(g_int, 10)
+        mid = w.table_revisions(tables)
+        for after_v, before_v in zip(mid, before_rollback, strict=True):
+            gt(after_v, before_v)
+        w.journal.rollback_to(mark, w)
+        after_rb = w.table_revisions(tables)
+        for rb_v, mid_v in zip(after_rb, mid, strict=True):
+            gt(rb_v, mid_v)

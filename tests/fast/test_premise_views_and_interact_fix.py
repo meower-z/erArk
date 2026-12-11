@@ -285,6 +285,57 @@ class StateViewsCacheTest(FastTestCase):
         self.assertNotIn(read_views.UNTRACKED, reads)
         self.assertNotIn(read_views.INDEX_ALL, reads)
 
+    def test_live_world_in_epoch_dep_write_and_world_trigger_bypass(
+        self,
+    ) -> None:
+        """实时 World 同代际写无关键命中缓存、写依赖键立即刷新，且 world_trigger 视图绕过缓存"""
+        state_views.clear_cache()
+        aim(1, 0)
+        kernel_data.put(flags.set, 3, unconscious_h=1)
+        kernel_data.put(flags.set, 4, unconscious_h=1)
+        self.assertEqual(
+            set(state_views.room_conscious_awake_npcs(ROOM_PATH)), {1, 2}
+        )
+
+        world = core.world()
+        real_occ = scene_state.occupants_view
+        scans = 0
+
+        def count_occ(path: str):
+            nonlocal scans
+            scans += 1
+            return real_occ(path)
+
+        with mock.patch.object(
+            scene_state, "occupants_view", side_effect=count_occ
+        ):
+            world.set_struct_field("2", needs.KEY, "tired", num.from_int(50))
+            self.assertEqual(
+                set(state_views.room_conscious_awake_npcs(ROOM_PATH)), {1, 2}
+            )
+            self.assertEqual(scans, 0)
+
+            world.set_struct_field("2", flags.KEY, "unconscious_h", 1)
+            self.assertEqual(
+                state_views.room_conscious_awake_npcs(ROOM_PATH), (1,)
+            )
+            self.assertEqual(scans, 1)
+
+            reads: set[tuple[str, ...]] = set()
+            prev = core._world_rt._active_world_view
+            core._world_rt._active_world_view = world.read_only_view(
+                reads=reads
+            )
+            try:
+                self.assertEqual(
+                    state_views.room_conscious_awake_npcs(ROOM_PATH), (1,)
+                )
+            finally:
+                core._world_rt._active_world_view = prev
+            self.assertEqual(scans, 2)
+            self.assertIn(("c", "1", flags.KEY), reads)
+            self.assertIn(("c", "1", activity.BEHAVIOR), reads)
+
     def test_intern_mentor_and_course_place_use_room_work_view(self) -> None:
         """实习带教与实习课程地点查询按工作类型视角返回最低 ID 导师并定位在岗房间。"""
         self.world.move(self.npc2.cid, OTHER_ROOM)

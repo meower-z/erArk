@@ -3,7 +3,7 @@
 import datetime
 import os
 import random
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from types import FunctionType
 from typing import Any
 from Script.Core import (
@@ -30,51 +30,6 @@ _: FunctionType = get_text._
 
 _handle_npc_ai_in_h = None
 """ handle_npc_ai_in_h 模块的延迟导入缓存（规避循环导入，同时消除每角色每轮重复导入的开销） """
-
-_SHOWER_HOURS = frozenset((20, 21, 22, 23))
-_work_or_ent_behaviors: frozenset[str] | None = None
-_student_work_type: int | None = None
-
-
-def _get_work_or_ent_behaviors() -> frozenset[str]:
-    global _work_or_ent_behaviors
-    if _work_or_ent_behaviors is None:
-        _work_or_ent_behaviors = frozenset(
-            bid
-            for bid, bdata in game_config.config_behavior.items()
-            if "工作" in bdata.tag or "娱乐" in bdata.tag
-        )
-    return _work_or_ent_behaviors
-
-
-def _get_student_work_type() -> int:
-    global _student_work_type
-    if _student_work_type is None:
-        from Script.System.Education_System import class_ai
-
-        _student_work_type = int(class_ai.STUDENT_WORK_TYPE)
-    return _student_work_type
-
-
-def may_need_early_end(
-    ch_data: Mapping[str, Any],
-    beh_id: str,
-    beh_start: int | None,
-    ch_flags: Mapping[str, Any] | None,
-    clock: int,
-) -> bool:
-    """O(1) 必要条件预筛：仅当 early_end 任一触发分支可能为真时返回 True。"""
-    if ch_data.get(chara_life.work_type.key, 0) == _get_student_work_type():
-        return True
-    if beh_start is not None and clock <= beh_start:
-        return False
-    if beh_id == constant.Behavior.REST or beh_id == constant.Behavior.SLEEP:
-        return True
-    return (
-        beh_id in _get_work_or_ent_behaviors()
-        and not (ch_flags and ch_flags.get("shower"))
-        and ((clock // 60) % 24) in _SHOWER_HOURS
-    )
 
 
 def run_npc_pre_behavior_checks(
@@ -943,7 +898,6 @@ def get_chara_entertainment(character_id: int) -> None:
 
 _DEPS_ROOM_FREE = (
     activity.POSITION,
-    working.ROSTER_REVISION,
     flags.KEY,
     activity.BEHAVIOR,
     action_info.KEY,
