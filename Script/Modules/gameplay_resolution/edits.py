@@ -11,7 +11,6 @@ from typing import cast
 
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import intent
-from plugins import working_buffer as working
 
 EDIT = intent.KIND_PREFIX + "Edit"
 """ Edit 的 action_id """
@@ -53,7 +52,7 @@ def edit_action(
     Keyword arguments:
     origin -- 编辑来自哪里（面板或指令），只供查看
     interrupts -- 选择时排下打断的角色键
-    effects -- 选择时写 GameState 数据的写入（working.close_pick 交回的）
+    effects -- 选择时写 GameState 数据的写入（core.end_pick_draft 交回的）
     name -- 具名编辑的名字，没有时为 None
     args -- 具名编辑的参数
     Return arguments:
@@ -67,21 +66,21 @@ def edit_action(
     if name is not None:
         data["edit"] = name
         data["args"] = dict(args or {})
-    return core.Action("0", EDIT, data, core.clock(), 0)
+    return core.Action("0", EDIT, data, core.world().clock, 0)
 
 
 @core.action(EDIT)
 def start_edit(act: core.Action) -> core.Effects:
     """
-    Edit 的开始：先用 working.replay 把选择时的写入放进这一步的缓冲区，
-    重新排上选择时计划的打断，最后运行具名编辑
+    Edit 的开始：先用 core.replay_pick_draft 把选择时的写入与打断重放进实时 World，
+    最后运行具名编辑
     Keyword arguments:
     act -- Edit 行动
     Return arguments:
-    Effects -- 空，打断由工作集在这一步交给内核
+    Effects -- 空
     """
     data = cast(Mapping[str, core.JSON], act.action_data)
-    working.replay(
+    core.replay_pick_draft(
         cast(Sequence[core.JSON], data.get("effects", ())),
         cast(Sequence[str], data["interrupts"]),
     )

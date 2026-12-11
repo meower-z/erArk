@@ -79,32 +79,38 @@ class WorldTest(FastTestCase):
         ):
             self.world.chara(1, "干员")
         self.assertEqual(reset_state.call_count, 0)
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.state(), before)
         self.assertNotIn(1, identity.table())
         self.world.chara(1, "干员")
         self.assertEqual(handle_premise.handle_normal_all(1), 1)
 
     def test_chara_and_move_batch_and_match_outer_writing(self) -> None:
-        """独立调用 chara 与 move 各只重置内核一次，且与在外层 writing 缓冲区内构建得到相同状态"""
+        """独立调用 chara 与 move 各提交事务一次，且与在外层 writing 事务块内构建得到相同状态"""
         with mock.patch.object(
-            core, "reset_state", wraps=core.reset_state
-        ) as reset_state:
+            core.World,
+            "transaction",
+            autospec=True,
+            side_effect=core.World.transaction,
+        ) as txn:
             self.world.chara(0, "博士")
             self.world.chara(1, "干员", position=ROOM)
             self.world.move(1, world.DEFAULT_SCENE)
-        self.assertEqual(reset_state.call_count, 3)
+        self.assertEqual(txn.call_count, 3)
         standalone = core.state()
 
         self.world.reset()
         with mock.patch.object(
-            core, "reset_state", wraps=core.reset_state
-        ) as reset_state:
+            core.World,
+            "transaction",
+            autospec=True,
+            side_effect=core.World.transaction,
+        ) as txn:
             with kernel_data.writing():
                 self.world.chara(0, "博士")
                 self.world.chara(1, "干员", position=ROOM)
                 self.world.move(1, world.DEFAULT_SCENE)
-                self.assertEqual(reset_state.call_count, 0)
-            self.assertEqual(reset_state.call_count, 1)
+                self.assertEqual(txn.call_count, 1)
+            self.assertEqual(txn.call_count, 1)
         self.assertEqual(core.state(), standalone)
 
     def test_unknown_scene_refused(self) -> None:

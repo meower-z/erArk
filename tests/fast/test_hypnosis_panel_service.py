@@ -8,11 +8,10 @@
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Kernel import core
 from Script.Modules.domains import abilities, flags, hypnosis, player_ability
 from Script.Modules.domains import pregnancy
 from Script.Modules.gameplay_resolution import hypnosis_panel_service as svc
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.System.Instruct_System import handle_instruct
 from Script.UI.Panel import hypnosis_panel
 from tests.chara_activity import aim
@@ -25,8 +24,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, flags, hypnosis
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import hypnosis_panel_service as svc
-from plugins import working_buffer as working
-with working.based_on(core.state()):
+with core.world().speculate():
     identity.put(identity.Identity(1, name="A"))
     activity.set_target(0, 1)
     for talent_id in (331, 332, 333, 334):
@@ -60,7 +58,7 @@ class HypnosisPanelCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         aim(0, 1)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         for talent_id in (331, 332, 333, 334):
             abilities.talent(0)[talent_id] = 0
         self.catalog = svc.roleplay_catalog()

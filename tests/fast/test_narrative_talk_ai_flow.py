@@ -16,10 +16,9 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import constant, io_init
 from Script.Design import handle_chat_ai, talk
-from Script.Kernel import core
 from Script.Modules.domains import activity, identity
 from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.tk_ui import callbacks, narrative_callbacks
 from Script.Protocol import (
     BackendEvent,
@@ -62,7 +61,7 @@ class TalkTextAiLiveOutputTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "阿米娅", adv=1)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         identity.update(TARGET, text_color="#66ccff")
         activity.set_target(0, TARGET)
         activity.set_target(TARGET, 0)

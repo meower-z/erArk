@@ -13,6 +13,7 @@ from typing import cast
 
 from Script.Kernel import core
 from Script.Modules.domains import (
+    _store,
     abilities,
     activity,
     flags,
@@ -20,20 +21,19 @@ from Script.Modules.domains import (
     player_ability,
     wardrobe,
 )
-from plugins import working_buffer as working
 
 UNDERWEAR = (6, 9)
 """ 胸衣（部位 6）与内裤（部位 9）的部位编号，外层分别是外衣（5）与下衣（8） """
 
 
 def _seen_for(
-    cloth: wardrobe.ClothView, game: core.GameState | None = None
+    cloth: wardrobe.ClothView, game: _store.StateView | None = None
 ) -> dict[int, bool]:
     """
     按只读服装视图判定玩家此刻能否看见角色穿着的胸衣与内裤
     Keyword arguments:
     cloth -- 角色服装的只读视图
-    game -- 给出时只读该 GameState，为 None 时读当前缓冲区
+    game -- 给出时只读该状态视图，为 None 时读当前实时 World
     Return arguments:
     dict -- 已穿着的胸衣或内裤部位编号到是否可见的映射，未穿着的部位不包含在内
     """
@@ -58,6 +58,9 @@ def seen(cid: int) -> dict[int, bool]:
     dict -- 已穿着的胸衣或内裤部位编号到是否可见的映射，未穿着的部位不包含在内
     """
     return _seen_for(wardrobe.of(cid))
+
+
+_DEFAULT_SEEN = seen
 
 
 @core.on_world_commit(
@@ -96,8 +99,11 @@ def _maintain_cloth_see(
         or (cid != 0 and flags.get(cid, "is_h", world))
     ):
         return
-    with working.based_on(world):
-        updates = seen(cid)
+    updates = (
+        _seen_for(wardrobe.of(cid, world), world)
+        if seen is _DEFAULT_SEEN
+        else seen(cid)
+    )
     if not updates:
         return
     has_cloth = world.has_table(cid_key, wardrobe.KEY)

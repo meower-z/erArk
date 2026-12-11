@@ -12,7 +12,7 @@ from typing import cast
 
 from Script.Core import constant
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 ARTS_HYPNOSIS_CANCEL = "player.arts_hypnosis_cancel"
 """ 玩家理智耗尽待执行的解除催眠槽位键名 """
@@ -82,7 +82,6 @@ ROUTE_LEG_BEHAVIORS = frozenset(
 """ 寻路移动槽位允许的行为id封闭集合 """
 
 for _key in KEYS:
-    working.register(_key, None)
     schema.declare_bag(_key, "character", default=None)
 
 
@@ -102,18 +101,18 @@ def _write(
 ) -> None:
     """写入玩家 0 槽位 key(str) 为 record(JSON)，interrupt(bool) 为真时暂存打断。"""
     player = _require_player(who)
-    working.put(player, key, record)
+    _store.put(player, key, record)
     if interrupt:
-        working.interrupt(0)
+        core.interrupt("0")
 
 
 def script_records(
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
     *,
     who: int = 0,
 ) -> tuple[Mapping[str, core.JSON], ...]:
-    """只读查询玩家 0(who: int) 在 game(GameState|None) 中按 FIFO 挂起的全部脚本记录元组。"""
-    raw = working.get(_require_player(who), SCRIPT, game)
+    """只读查询玩家 0(who: int) 在 game(StateView|None) 中按 FIFO 挂起的全部脚本记录元组。"""
+    raw = _store.get(_require_player(who), SCRIPT, game)
     if raw is None:
         return ()
     if isinstance(raw, Mapping):
@@ -123,17 +122,17 @@ def script_records(
 
 def slot_record(
     key: str,
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
     *,
     who: int = 0,
 ) -> Mapping[str, core.JSON] | None:
-    """只读查询玩家 0(who: int) 在 game(GameState|None) 中槽位 key(str) 的队首或单条记录，返回 Mapping|None。"""
+    """只读查询玩家 0(who: int) 在 game(StateView|None) 中槽位 key(str) 的队首或单条记录，返回 Mapping|None。"""
     if key not in KEYS:
         raise ValueError(f"未知玩家待续槽位: {key!r}")
     if key == SCRIPT:
         items = script_records(game, who=who)
         return items[0] if items else None
-    raw = working.get(_require_player(who), key, game)
+    raw = _store.get(_require_player(who), key, game)
     if raw is None:
         return None
     return cast(Mapping[str, core.JSON], raw)
@@ -144,16 +143,16 @@ def clear_slot(key: str, *, who: int = 0) -> None:
     if key not in KEYS:
         raise ValueError(f"未知玩家待续槽位: {key!r}")
     player = _require_player(who)
-    if working.get(player, key) is not None:
-        working.put(player, key, None)
+    if _store.get(player, key) is not None:
+        _store.put(player, key, None)
 
 
 def clear_all(*, who: int = 0) -> None:
     """清空玩家 0(who: int) 全部待续槽位，返回 None。"""
     player = _require_player(who)
     for key in KEYS:
-        if working.get(player, key) is not None:
-            working.put(player, key, None)
+        if _store.get(player, key) is not None:
+            _store.put(player, key, None)
 
 
 def request_arts_break(
@@ -178,7 +177,7 @@ def request_arts_break(
 
 def has_arts_break(
     behavior_id: str,
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
     *,
     who: int = 0,
 ) -> bool:
@@ -208,7 +207,7 @@ def request_h_end(
     )
 
 
-def has_h_end(game: working.StateView | None = None, *, who: int = 0) -> bool:
+def has_h_end(game: _store.StateView | None = None, *, who: int = 0) -> bool:
     """查询玩家 0(who: int) 在 game(GameState|None) 中是否已挂起H/群交结束、源石技艺解除或结束H脚本，返回 bool。"""
     if (
         slot_record(H_END, game, who=who) is not None
@@ -326,7 +325,9 @@ def request_route_leg(
     )
 
 
-def has_route_leg(game: core.GameState | None = None, *, who: int = 0) -> bool:
+def has_route_leg(
+    game: _store.StateView | None = None, *, who: int = 0
+) -> bool:
     """查询玩家 0(who: int) 在 game(GameState|None) 中是否已挂起未开始的移动路段，返回 bool。"""
     return slot_record(ROUTE_LEG, game, who=who) is not None
 

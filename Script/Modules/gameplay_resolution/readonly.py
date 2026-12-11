@@ -14,7 +14,7 @@ from typing import cast
 import weakref
 
 from Script.Kernel import core, state as kernel_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 LIMIT = 4096
 """ 视图缓存最多保留的槽位条目数 """
@@ -37,11 +37,15 @@ _views: dict[
 
 
 def _world_key(
-    who: str | None, key: str, game: working.StateView | None
+    who: str | None, key: str, game: _store.StateView | None
 ) -> tuple[core.World, tuple[int, ...]] | None:
     if isinstance(game, core.World):
         world = game
-    elif game is None and working.is_live_path():
+    elif (
+        game is None
+        and not core.has_read_view()
+        and core.world_read_view() is None
+    ):
         world = core.world()
     else:
         return None
@@ -49,7 +53,7 @@ def _world_key(
         return (world, (world.table_rev(key),))
     if world.has_character(who):
         return (world, (world.roster_epoch, world.table_rev(key)))
-    return (world, (world.roster_epoch, world.table_rev(working.OFFSTAGE)))
+    return (world, (world.roster_epoch, world.table_rev(_store.OFFSTAGE)))
 
 
 def _same_raw(a: object, b: object) -> bool:
@@ -77,7 +81,7 @@ def view[V](
     who: str | None,
     key: str,
     decode: Callable[[core.JSON], V],
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
 ) -> V:
     """
     读取并解码一项工作集数据，表修订或原始值未变时复用缓存中的只读视图
@@ -101,7 +105,7 @@ def view[V](
         ):
             _views[slot] = hit
             return cast(V, hit_view)
-    raw = working.get(who, key, game)
+    raw = _store.get(who, key, game)
     world_ref = weakref.ref(world_key[0]) if world_key is not None else None
     revs = world_key[1] if world_key is not None else ()
     if hit is not None and _same_raw(hit[2], raw):

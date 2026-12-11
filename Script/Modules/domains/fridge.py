@@ -2,15 +2,14 @@
 冰箱的全局键 base.fridge
 ========================
 值是 {种类: {角色id的字符串: 存量（ml）}}，种类见 KINDS。没有这个键或某个种类时，那个种类读空表。
-这个键归本模块的规则 apply 所有。代码用 add、remove 或 set 记一次操作，规则按顺序把操作套到当前值上。
-操作数均为纯 JSON；给表里已有的角色加 0、删不存在的角色或换成内容相同的表时，不记操作。
+本模块经 domains._store 直接读写列式 World 结构体字段；给表里已有的角色加 0、删不存在的角色或换成内容相同的表时短路跳过。
 """
 
 from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, schema, state as kernel_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 KEY = "base.fridge"
 """ 冰箱在全局数据里的键 """
@@ -32,84 +31,6 @@ _DEFAULT_MAP = kernel_state.frozen_data(
 )
 """ 冰箱全局键的持久化默认值 """
 
-
-def _same_table(a: Table, b: Table) -> bool:
-    if a is b:
-        return True
-    return len(a) == len(b) and all(
-        k in b and type(a[k]) is type(b[k]) and a[k] == b[k] for k in a
-    )
-
-
-def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
-    """
-    base.fridge 的一次持久化局部更新；无实际变化时原样返回 old。
-    add 给一名角色加 by，remove 删一名角色，set 换掉给出各种类的表
-    Keyword arguments:
-    old -- 当前的 {种类: 表}
-    op -- "add"、"remove" 或 "set"，别的名字报 ValueError
-    operand -- 纯 JSON：add 为 {"kind", "id", "by"}，remove 为 {"kind", "id"}，set 为 {种类: 新表}
-    Return arguments:
-    JSON -- 新的冰箱或原表 old
-    """
-    kinds = cast(Mapping[str, Table], old)
-    if op == "add":
-        args = cast(Mapping[str, Any], operand)
-        kind = str(args["kind"])
-        cid_str = str(args["id"])
-        by = cast(int, args["by"])
-        inner = kinds.get(kind, cast(Table, kernel_state.EMPTY_DATA))
-        if (
-            by == 0
-            and cid_str in inner
-            and type(inner[cid_str]) is int
-            and kind in kinds
-        ):
-            return old
-        new_inner = kernel_state.map_set(
-            cast(Mapping[str, core.JSON], inner),
-            cid_str,
-            inner.get(cid_str, 0) + by,
-        )
-        return kernel_state.map_set(
-            cast(Mapping[str, core.JSON], kinds), kind, new_inner
-        )
-    if op == "remove":
-        args = cast(Mapping[str, Any], operand)
-        kind = str(args["kind"])
-        cid_str = str(args["id"])
-        inner = kinds.get(kind, cast(Table, kernel_state.EMPTY_DATA))
-        if cid_str not in inner:
-            return old
-        new_inner = kernel_state.map_delete(
-            cast(Mapping[str, core.JSON], inner), cid_str
-        )
-        return kernel_state.map_set(
-            cast(Mapping[str, core.JSON], kinds), kind, new_inner
-        )
-    if op == "set":
-        updates = cast(Mapping[str, Table], operand)
-        batch: kernel_state.MapBatch | None = None
-        for kind, new_tbl in updates.items():
-            cur = kinds.get(kind, cast(Table, kernel_state.EMPTY_DATA))
-            if kind in kinds and _same_table(cur, new_tbl):
-                continue
-            if batch is None:
-                batch = kernel_state.MapBatch(
-                    cast(Mapping[str, core.JSON], kinds)
-                )
-            batch[kind] = (
-                kernel_state.EMPTY_DATA
-                if not new_tbl
-                else kernel_state.frozen_data(
-                    cast(Mapping[str, core.JSON], new_tbl)
-                )
-            )
-        return old if batch is None else batch.finish()
-    raise ValueError(f"{KEY} has no op {op}")
-
-
-working.register(KEY, _DEFAULT_MAP, fold, direct_commit=True)
 schema.declare_struct(
     KEY,
     "global",
@@ -123,36 +44,24 @@ schema.declare_struct(
 )
 
 
-@core.rule(KEY)
-@working.direct_rule
-def apply(game: core.GameState, change: core.Change) -> core.GameState:
-    """
-    base.fridge 的规则：经 working.apply_folded 直接提交折叠值或重放操作
-    Keyword arguments:
-    game -- 状态
-    change -- working.flush 给的 Change
-    Return arguments:
-    GameState -- 新状态
-    """
-    return working.apply_folded(game, change)
-
-
-def _table(kind: str, game: working.StateView | None) -> Table:
+def _table(kind: str, game: _store.StateView | None) -> Table:
     if kind in KINDS:
-        return cast(
-            Table,
-            working.get_field(None, KEY, kind, kernel_state.EMPTY_DATA, game),
+        raw = _store.get_field(None, KEY, kind, kernel_state.EMPTY_DATA, game)
+        return (
+            cast(Table, raw)
+            if isinstance(raw, Mapping)
+            else cast(Table, kernel_state.EMPTY_DATA)
         )
-    kinds = cast(Mapping[str, Table], working.get(None, KEY, game))
+    kinds = cast(Mapping[str, Table], _store.get(None, KEY, game))
     return kinds.get(kind, cast(Table, kernel_state.EMPTY_DATA))
 
 
-def table(kind: str, game: working.StateView | None = None) -> dict[int, int]:
+def table(kind: str, game: _store.StateView | None = None) -> dict[int, int]:
     """
     一个种类的表，按角色id升序排列
     Keyword arguments:
     kind -- 种类
-    game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
+    game -- 给出时只读这个状态视图，没有时读实时 World
     Return arguments:
     dict -- 角色id到存量，按角色id升序排列。改它不改冰箱
     """
@@ -163,25 +72,36 @@ def table(kind: str, game: working.StateView | None = None) -> dict[int, int]:
 
 def add(kind: str, character_id: int, by: int) -> None:
     """
-    给一个种类里一名角色的存量加 by，作为一次操作记进当前缓冲区。表里已有这名角色且 by 为 0 时不记
+    给一个种类里一名角色的存量加 by 并直接写入实时 World。表里已有这名角色且 by 为 0 时跳过
     Keyword arguments:
     kind -- 种类
     character_id -- 角色id
     by -- 加的量
     """
-    if by != 0 or str(character_id) not in _table(kind, None):
-        operand = {"kind": kind, "id": str(character_id), "by": by}
-        working.change(None, KEY, "add", cast(core.JSON, operand))
+    inner = _table(kind, None)
+    cid_str = str(character_id)
+    new_inner = kernel_state.map_set(
+        cast(Mapping[str, core.JSON], inner),
+        cid_str,
+        inner.get(cid_str, 0) + by,
+    )
+    _store.set_field(None, KEY, kind, new_inner)
 
 
 def _set(kind: str, new: Mapping[int, int]) -> None:
-    stored = {str(cid): amount for cid, amount in new.items()}
-    working.change(None, KEY, "set", cast(core.JSON, {kind: stored}))
+    stored: core.JSON = (
+        kernel_state.EMPTY_DATA
+        if not new
+        else kernel_state.frozen_data(
+            {str(cid): amount for cid, amount in new.items()}
+        )
+    )
+    _store.set_field(None, KEY, kind, stored)
 
 
 def take(kind: str, character_id: int) -> int:
     """
-    从一个种类的表里拿走一名角色的全部存量，这名角色离开表，作为一次操作记进当前缓冲区。
+    从一个种类的表里拿走一名角色的全部存量，这名角色离开表并直接更新实时 World。
     表里没有这名角色时报 KeyError
     Keyword arguments:
     kind -- 种类
@@ -194,20 +114,22 @@ def take(kind: str, character_id: int) -> int:
     if key not in old:
         raise KeyError(character_id)
     amount = old[key]
-    working.change(
-        None, KEY, "remove", cast(core.JSON, {"kind": kind, "id": key})
+    _store.set_field(
+        None,
+        KEY,
+        kind,
+        kernel_state.map_delete(cast(Mapping[str, core.JSON], old), key),
     )
     return amount
 
 
 def clear(kind: str) -> None:
     """
-    清空一个种类的表。表已经是空的时不记操作
+    清空一个种类的表。表已经是空的时跳过
     Keyword arguments:
     kind -- 种类
     """
-    if _table(kind, None):
-        working.change(None, KEY, "set", cast(core.JSON, {kind: {}}))
+    _store.set_field(None, KEY, kind, kernel_state.EMPTY_DATA)
 
 
 def remap(old_to_new: Mapping[int, int]) -> None:
@@ -235,15 +157,17 @@ def drop(ids: Collection[int]) -> int:
     keys = tuple(str(cid) for cid in sorted(set(ids)))
     for kind in KINDS:
         old = _table(kind, None)
+        batch: kernel_state.MapBatch | None = None
         for key in keys:
             if key in old:
-                working.change(
-                    None,
-                    KEY,
-                    "remove",
-                    cast(core.JSON, {"kind": kind, "id": key}),
-                )
+                if batch is None:
+                    batch = kernel_state.MapBatch(
+                        cast(Mapping[str, core.JSON], old)
+                    )
+                batch.pop(key, None)
                 count += 1
+        if batch is not None:
+            _store.set_field(None, KEY, kind, batch.finish())
     return count
 
 

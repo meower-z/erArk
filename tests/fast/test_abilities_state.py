@@ -14,7 +14,7 @@ from unittest import mock
 
 from Script.Kernel import core
 from Script.Modules.domains import abilities, roster
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 
@@ -88,7 +88,7 @@ class TableTest(FastTestCase):
         角色上了花名册后，表存在角色数据里，键为编号的字符串，读到的表不变
         """
         kernel_data.put(roster.discard, NPC)
-        offstage = core.value(core.state(), None, working.OFFSTAGE)
+        offstage = core.value(core.state(), None, _store.OFFSTAGE)
         assert isinstance(offstage, Mapping)
         tables = offstage[str(NPC)]
         assert isinstance(tables, Mapping)
@@ -105,7 +105,7 @@ class TableTest(FastTestCase):
     def test_lazy_views_skip_copy_and_read_once(self) -> None:
         """
         遍历 Table 与 keys/items/values 及成员检查均不调用 copy，
-        对多条目表的单次迭代只读一次 working.get，且视图支持集合运算与相等比较
+        对多条目表的单次迭代只读一次 _store.get，且视图支持集合运算与相等比较
         """
         expected = {i: i * 10 for i in range(1, 21)}
         with kernel_data.writing():
@@ -149,7 +149,7 @@ class TableTest(FastTestCase):
             lambda: list(iter(table.items())),
             lambda: list(iter(table.values())),
         ):
-            with mock.patch.object(working, "get", wraps=working.get) as reads:
+            with mock.patch.object(_store, "get", wraps=_store.get) as reads:
                 read()
                 self.assertEqual(reads.call_count, 1)
 

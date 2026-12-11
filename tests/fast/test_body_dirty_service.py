@@ -14,7 +14,6 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import num
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import (
     abilities,
     activity,
@@ -30,7 +29,7 @@ from Script.Modules.domains import (
     wardrobe,
 )
 from Script.Modules.gameplay_resolution import body_dirty_service as svc
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.UI.Moudle import draw
 from Script.UI.Panel import dirty_panel
 from tests.fast.base import FastTestCase
@@ -65,7 +64,7 @@ class BodyDirtyServiceCase(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self._orig_full_dirty = normal_config.system_setting.draw_setting[10]
         self.addCleanup(self._restore_draw_setting)
         normal_config.system_setting.draw_setting[10] = 0

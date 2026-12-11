@@ -17,24 +17,23 @@ from types import TracebackType
 from typing import Any, Self
 
 from Script.Kernel import core
-from plugins import working_buffer as working
 from Script.Modules.save_load import autosave
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import view
 
-type Fingerprint = tuple[core.GameState, object, int, bool]
+type Fingerprint = tuple[core.GameState, object, bool, bool]
 
 
 def fingerprint() -> Fingerprint:
     """
-    采集内核状态、随机数状态、待交给内核的打断数与自动存档的请求
+    采集内核实时状态快照、随机数状态、选择草稿活跃态与自动存档请求
     Return arguments:
-    Fingerprint -- (core.state(), random.getstate(), 打断数, 自动存档请求)
+    Fingerprint -- (World 快照, random.getstate(), 选择草稿是否活跃, 自动存档请求)
     """
     return (
-        core.state(),
+        core.world().snapshot_with_index(),
         random.getstate(),
-        len(working.pending_interrupts()),
+        core.in_pick_draft(),
         autosave._requested,
     )
 

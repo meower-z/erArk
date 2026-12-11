@@ -2,7 +2,7 @@
 """
 静态检查系统 - 纯只读检查上下文（CheckContext）
 直接面向不可变 GameState 提供实例私有缓存与零拷贝只读视图，
-完全脱离 core.state()、working._reading()、game_time.now() 与领域模块级全局缓存。
+完全脱离 core.state()、game_time.now() 与领域模块级全局缓存。
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -13,6 +13,7 @@ from Script.Core import constant
 from Script.Design import game_time
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import (
+    _store,
     history,
     identity,
     location,
@@ -23,7 +24,6 @@ from Script.Modules.domains import (
     status,
     work,
 )
-from plugins import working_buffer as working
 from . import context_helpers
 from .check_registry import CharacterUniverse, CheckFailure
 from .context_helpers import CharViewsMixin
@@ -76,7 +76,7 @@ class CheckContext(CharViewsMixin):
         self.live_mode = live_mode
         self._cache = cache if cache is not None else DecodeCache()
         self._now: datetime.datetime | None = None
-        raw_off = game.data.get(working.OFFSTAGE)
+        raw_off = game.data.get(_store.OFFSTAGE)
         self._offstage: Mapping[str, Mapping[str, core.JSON]] = (
             cast(Mapping[str, Mapping[str, core.JSON]], raw_off)
             if isinstance(raw_off, Mapping)
@@ -120,9 +120,9 @@ class CheckContext(CharViewsMixin):
         return self.game.data.get(key)
 
     def global_raw(self, key: str) -> core.JSON:
-        """读取 game.data 键，缺失时返回 working 登记的冻结默认值。"""
+        """读取 game.data 键，缺失时返回 Schema 登记的冻结默认值。"""
         val = self.game.data.get(key)
-        return working.get(None, key, self.game) if val is None else val
+        return _store.get(None, key, self.game) if val is None else val
 
     def index_raw(self, key: str) -> core.JSON:
         """读取 GameState.index 派生索引原始值。"""
@@ -143,9 +143,9 @@ class CheckContext(CharViewsMixin):
         return None if cmap is None else cmap.get(key)
 
     def char_raw(self, cid: int, key: str) -> core.JSON:
-        """读取角色键，缺失时返回 working 登记的冻结默认值。"""
+        """读取角色键，缺失时返回 Schema 登记的冻结默认值。"""
         val = self.char_stored(cid, key)
-        return working.get(str(cid), key, self.game) if val is None else val
+        return _store.get(str(cid), key, self.game) if val is None else val
 
     def _char_mapping(self, cid: int, key: str) -> Mapping[str, Any]:
         val = self.char_stored(cid, key)

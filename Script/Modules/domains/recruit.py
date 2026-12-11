@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, TypedDict, cast
 
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 LINES = "base.recruit_lines"
 """ 招募线在全局数据里的键 """
@@ -34,8 +34,6 @@ IDLE: Line = {"progress": 0, "strategy": 0, "main": 0}
 DEFAULT: Mapping[str, Line] = {"0": IDLE}
 """ 没有 base.recruit_lines 时读到的值 """
 
-working.register(LINES, cast(core.JSON, DEFAULT))
-working.register(PENDING, ())
 schema.declare_family(
     LINES,
     "global",
@@ -48,15 +46,15 @@ schema.declare_scalar(
 )
 
 
-def lines(game: core.GameState | None = None) -> dict[int, Line]:
+def lines(game: _store.StateView | None = None) -> dict[int, Line]:
     """
     全部招募线。返回新建的 dict，改它不改存的值
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 线id 到招募线，按线id升序排列，每条线按 progress、strategy、main 规范字段序排列
     """
-    stored = cast(Mapping[str, Line], working.get(None, LINES, game))
+    stored = cast(Mapping[str, Line], _store.get(None, LINES, game))
     return {
         int(i): {
             "progress": stored[i]["progress"],
@@ -68,8 +66,8 @@ def lines(game: core.GameState | None = None) -> dict[int, Line]:
 
 
 def _put(key: str, new: object) -> None:
-    if not working.same(new, working.get(None, key)):
-        working.put(None, key, cast(core.JSON, new))
+    if not _store.same(new, _store.get(None, key)):
+        _store.put(None, key, cast(core.JSON, new))
 
 
 def put_lines(new: Mapping[int, Line]) -> None:
@@ -124,15 +122,15 @@ def appoint(line_id: int, chara_id: int) -> None:
     put_lines(current)
 
 
-def pending(game: core.GameState | None = None) -> set[int]:
+def pending(game: _store.StateView | None = None) -> set[int]:
     """
     已招募、等待确认的角色。返回新建的 set
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     set -- 角色id
     """
-    return set(cast(Iterable[int], working.get(None, PENDING, game)))
+    return set(cast(Iterable[int], _store.get(None, PENDING, game)))
 
 
 def set_pending(cids: Iterable[int]) -> None:

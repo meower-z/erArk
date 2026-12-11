@@ -13,8 +13,8 @@ from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, schema, state as kernel_state
+from Script.Modules.domains import _store
 from Script.Modules.save_load.legacy_pickle import LegacyObject
-from plugins import working_buffer as working
 
 KEY = "identity.characters"
 """ 角色身份表在全局数据里的键 """
@@ -32,12 +32,7 @@ PICKLED_TYPES: Mapping[str, type] = {
 }
 """ 版本 24 之前的存档里，旧角色对象上身份属性名与期望类型 """
 
-working.register(KEY, {})
 schema.declare_family(KEY, "global", schema.Bag(core.EMPTY_DATA), sparse=True)
-working.set_identity_hooks(
-    read_identity=lambda read_key: read_key(None, KEY),
-    has_identity=lambda who, game: who in _stored(game),
-)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -110,9 +105,9 @@ def _identity(cid: int, record: Mapping[str, Any]) -> Identity:
 
 
 def _stored(
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
 ) -> Mapping[str, Mapping[str, Any]]:
-    return cast(Mapping[str, Mapping[str, Any]], working.get(None, KEY, game))
+    return cast(Mapping[str, Mapping[str, Any]], _store.get(None, KEY, game))
 
 
 class Table(Mapping[int, Identity]):
@@ -168,11 +163,11 @@ class Table(Mapping[int, Identity]):
         return len(self._records)
 
 
-def table(game: core.GameState | None = None) -> Table:
+def table(game: _store.StateView | None = None) -> Table:
     """
     返回角色身份表的只读视图
     Keyword arguments:
-    game -- 给出时只读该状态，缺省时读当前缓冲区
+    game -- 给出时只读该状态，缺省时读当前 World
     Return arguments:
     Table -- 角色id到 Identity 的只读映射
     """
@@ -180,24 +175,24 @@ def table(game: core.GameState | None = None) -> Table:
 
 
 def records(
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> Mapping[str, Mapping[str, Any]]:
     """
     返回角色身份表的只读底层字符串键映射（字符串角色id到身份记录）
     Keyword arguments:
-    game -- 给出时只读该状态，缺省时读当前缓冲区
+    game -- 给出时只读该状态，缺省时读当前 World
     Return arguments:
     Mapping -- 字符串角色id到身份记录的只读映射
     """
     return _stored(game)
 
 
-def of(cid: int, game: working.StateView | None = None) -> Identity:
+def of(cid: int, game: _store.StateView | None = None) -> Identity:
     """
     按角色id读取身份，角色不在表里时报 KeyError
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读该状态，缺省时读当前缓冲区
+    game -- 给出时只读该状态，缺省时读当前 World
     Return arguments:
     Identity -- 对应角色的身份
     """
@@ -207,12 +202,12 @@ def of(cid: int, game: working.StateView | None = None) -> Identity:
     return _identity(cid, record)
 
 
-def get(cid: int, game: working.StateView | None = None) -> Identity | None:
+def get(cid: int, game: _store.StateView | None = None) -> Identity | None:
     """
     按角色id读取身份，角色不在表里时返回 None
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读该状态，缺省时读当前缓冲区
+    game -- 给出时只读该状态，缺省时读当前 World
     Return arguments:
     Identity | None -- 对应角色的身份，不存在时为 None
     """
@@ -220,23 +215,23 @@ def get(cid: int, game: working.StateView | None = None) -> Identity | None:
     return None if record is None else _identity(cid, record)
 
 
-def exists(cid: int, game: core.GameState | None = None) -> bool:
+def exists(cid: int, game: _store.StateView | None = None) -> bool:
     """
     判断角色是否在身份表里
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读该状态，缺省时读当前缓冲区
+    game -- 给出时只读该状态，缺省时读当前 World
     Return arguments:
     bool -- 在表里时为 True
     """
     return str(cid) in _stored(game)
 
 
-def ids(game: core.GameState | None = None) -> tuple[int, ...]:
+def ids(game: _store.StateView | None = None) -> tuple[int, ...]:
     """
     按角色id升序返回全部角色id
     Keyword arguments:
-    game -- 给出时只读该状态，缺省时读当前缓冲区
+    game -- 给出时只读该状态，缺省时读当前 World
     Return arguments:
     tuple[int, ...] -- 按角色id升序排列的角色id元组
     """
@@ -244,8 +239,8 @@ def ids(game: core.GameState | None = None) -> tuple[int, ...]:
 
 
 def _write(records: Mapping[str, core.JSON]) -> None:
-    if not working.same(records, _stored()):
-        working.put(None, KEY, cast(core.JSON, records))
+    if not _store.same(records, _stored()):
+        _store.put(None, KEY, cast(core.JSON, records))
 
 
 def put(one: Identity) -> None:

@@ -28,7 +28,6 @@ from Script.Modules.gameplay_resolution import (
     player_reactions,
     time_hooks,
 )
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from Script.Settle import realtime_settle
 from Script.System.Instruct_System import handle_instruct
@@ -149,7 +148,7 @@ class PlayerPendingScriptAndHEndTest(FastTestCase):
             player_reactions.planned_behaviors(decoded),
             [constant.Behavior.H],
         )
-        with working.based_on(decoded):
+        with kernel_data.scratch(decoded):
             player_pending.request_script(
                 constant.Behavior.FINGER_INSERTION, 5, AMIYA
             )

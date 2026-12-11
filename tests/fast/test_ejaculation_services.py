@@ -18,7 +18,6 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import get_text, num
 from Script.Design import attr_calculation, handle_premise
-from Script.Kernel import core
 from Script.Modules.domains import action_info, activity, dirty, first_record
 from Script.Modules.domains import h_meters, h_state, identity, tallies
 from Script.Modules.domains import wardrobe
@@ -26,7 +25,7 @@ from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import ejaculation_service
 from Script.Modules.gameplay_resolution import locker_service
 from Script.Modules.gameplay_resolution import semen_dirty_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Settle import default as settle_default
 from Script.Settle import realtime_settle
 from Script.System.Cooking_System import cooking
@@ -93,7 +92,7 @@ class SemenDirtyServiceTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "测试干员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_body_shot_adds_semen_and_records_position(self) -> None:
         """验证向目标部位 2 写入 500ml 精液会更新污浊量、等级、累计总量、射精部位、插入状态与初体验记录。"""
@@ -235,7 +234,7 @@ class CommonEjaculationTest(FastTestCase):
         """创建玩家角色、关闭射精加倍前提并固定随机系数为 1.0。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         activity.set_target(0, 0)
         action_info.set(0, "day_first_shoot_semen", False)
         for name in (
@@ -310,7 +309,7 @@ class EjaculationFlowTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "测试干员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.shot = self.enterContext(
             mock.patch.object(
                 ejaculation_service, "common_ejaculation", return_value=SHOT

@@ -25,7 +25,6 @@ from Script.Kernel import (
     triggers,
 )
 from Script.Modules.domains import activity, roster, scene_state
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -210,12 +209,11 @@ class RoomPersistentSetAndRosterIndexTest(FastTestCase):
         self,
     ) -> None:
         """100 人顺序进出同一房间全程使用持久化 Map 增量维护，写入与无序查询均不触发排序"""
-        base = core.state()
-        with working.based_on(base) as buf:
+        with kernel_data.writing():
             for cid in range(10, 110):
                 activity.set_position(cid, ROOM_A)
             roster.set_active((1, 2, 3, *range(10, 110)), characters={})
-            state = core.preview(base, buf.effects())
+        state = core.state()
 
         with mock.patch.object(
             scene_state,
@@ -223,9 +221,9 @@ class RoomPersistentSetAndRosterIndexTest(FastTestCase):
             side_effect=AssertionError("unordered write/read must not sort"),
         ):
             for cid in range(10, 110):
-                with working.based_on(state) as buf:
+                with kernel_data.writing():
                     activity.set_position(cid, ROOM_C)
-                    state = core.preview(state, buf.effects())
+            state = core.state()
             by_room = cast(
                 Mapping[str, core.JSON], state.index[scene_state.BY_ROOM]
             )

@@ -82,11 +82,9 @@ class InstructColumnsHideTest(SlowTestCase):
         """疲劳值高于两条界线时，面板不列出 tired_type 不为0的指令"""
         constant = importlib.import_module("Script.Core.constant")
 
-        core = importlib.import_module("Script.Kernel.core")
         num = importlib.import_module("Script.Core.num")
         needs = importlib.import_module("Script.Modules.domains.needs")
-        working = importlib.import_module("plugins.working_buffer")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         needs.set(0, tired=num.from_int(TIRED_POINT))
         listed = self.listed_columns()
         self.assertIn(constant.Instruct.WAIT, listed)

@@ -11,12 +11,11 @@ import datetime
 
 from Script.Config import game_config
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import chara_life, history, library, location
 from Script.Modules.domains import modes, warehouse
 from Script.Modules.gameplay_resolution import library_service
 from Script.Modules.gameplay_resolution import navigation_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -31,10 +30,9 @@ from Script.Modules.domains import chara_life, history, identity, library
 from Script.Modules.domains import location, warehouse
 from Script.Modules.gameplay_resolution import library_service as lib
 from Script.Modules.gameplay_resolution import navigation_service as nav
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 core.reset_state(core.GameState(kernel_state.first_clock(), {}, {}))
-with working.based_on(core.state()):
+with core.world().speculate():
     identity.put(identity.Identity(0, name="n0", sex=1))
     book = next(iter(game_config.config_book))
     payload["borrow"] = [lib.toggle_borrow(0, book).name for _ in range(2)]
@@ -60,7 +58,7 @@ class BorrowTest(FastTestCase):
         """准备角色 0、工作缓冲区以及配置中的前四本书籍编号。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.books = list(game_config.config_book)[:4]
 
     def test_borrows_up_to_three_books(self) -> None:
@@ -137,7 +135,7 @@ class TravelTest(FastTestCase):
         """准备角色 0、工作缓冲区以及编号为 AEGIR 的目标国家名称。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.aegir = game_config.config_birthplace[AEGIR].name
 
     def test_trip_cost_and_fuel_check(self) -> None:
@@ -199,7 +197,7 @@ class DiaryTest(FastTestCase):
         """准备角色 0、工作缓冲区，并向每日指令记录写入一条初始文本。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         history.add_daily("指令一\n")
 
     def test_clears_after_write(self) -> None:

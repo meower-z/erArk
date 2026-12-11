@@ -12,19 +12,20 @@
 from collections.abc import Mapping
 from unittest import mock
 
+from Script.Core import num
 from Script.Kernel import core
 from Script.Modules import load_order
-from Script.Modules.domains import inventory
+from Script.Modules.domains import _store, activity, inventory, needs, roster
 from Script.Modules.gameplay_resolution import (
     actions,
     edits,
     intent,
     new_round_inherit_service,
 )
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import view
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 ITEM = 99
@@ -41,18 +42,16 @@ class PickCase(FastTestCase):
         self.world.chara(1, "阿米娅")
         self.enterContext(player_pick.picking())
         self.before = core.state()
-        self.pending = working.pending_interrupts()
 
     def write(self) -> None:
         """执行一次 GameState 写入并计划一次打断"""
         inventory.set_item(1, ITEM, 3)
-        working.interrupt(1)
+        core.interrupt("1")
 
     def assert_untouched(self) -> None:
-        """断言内核状态、待提交打断与选择缓冲区都与进入选择块前相同"""
+        """断言内核状态与选择草稿状态都与进入选择块前相同"""
         self.assertIs(core.state(), self.before)
-        self.assertEqual(working.pending_interrupts(), self.pending)
-        self.assertFalse(working.picking())
+        self.assertFalse(core.in_pick_draft())
 
 
 class DraftingTest(PickCase):
@@ -123,7 +122,7 @@ class DraftingTest(PickCase):
             with player_pick.drafting("outer"):
                 with player_pick.drafting("inner"):
                     self.write()
-                self.assertTrue(working.picking())
+                self.assertTrue(core.in_pick_draft())
         data = raised.exception.action.action_data
         assert isinstance(data, Mapping)
         self.assertEqual(data["origin"], "outer")
@@ -142,7 +141,72 @@ class DraftingTest(PickCase):
         """不在玩家选择上下文中时，drafting 直接运行块且不打开选择缓冲区"""
         player_pick._in_pick = False
         with player_pick.drafting("test"):
-            self.assertFalse(working.picking())
+            self.assertFalse(core.in_pick_draft())
+
+    def test_drafting_normal_exit_filters_noop_ops_and_cancelling_roster(
+        self,
+    ) -> None:
+        """正常退出草稿时无变化操作、同值或回基线写入与抵消名册不发 Edit，真实写入仍发 Edit"""
+        plain_key = "test.overlap.draft_plain"
+        with kernel_data.writing():
+            needs.set(0, sanity=num.from_int(10))
+            activity.set_target(0, 1)
+
+        with player_pick.drafting("panel 1"):
+            needs.add(
+                0,
+                "sanity",
+                num.from_int(5),
+                max=num.from_int(10),
+            )
+
+        with player_pick.drafting("panel 2"):
+            needs.add(
+                0,
+                "sanity",
+                num.from_int(5),
+                max=num.from_int(10),
+            )
+            roster.add_character("99")
+            roster.remove_character("99")
+
+        with player_pick.drafting("panel 3 noop put"):
+            _store.put("0", plain_key, None)
+            activity.set_target(0, 1)
+
+        with player_pick.drafting("panel 3 revert put"):
+            _store.put("0", plain_key, "tmp")
+            _store.put("0", plain_key, None)
+            activity.set_target(0, 2)
+            activity.set_target(0, 1)
+
+        with self.assertRaises(player_pick.Chosen) as put_raised:
+            with player_pick.drafting("panel 3 changed"):
+                _store.put("0", plain_key, "changed")
+        self.assertEqual(put_raised.exception.action.action_id, edits.EDIT)
+
+        with self.assertRaises(player_pick.Chosen) as write_raised:
+            with player_pick.drafting("panel 4"):
+                needs.add(0, "sanity", num.from_int(-1))
+        self.assertEqual(write_raised.exception.action.action_id, edits.EDIT)
+
+    def test_activity_set_target_same_value_in_drafting_emits_no_edit(
+        self,
+    ) -> None:
+        """草稿内对当前目标重复调用 activity.set_target（含缺键默认 0）不提交 0 分钟 Edit，切换新目标照常提交"""
+        with player_pick.drafting("default target"):
+            activity.set_target(0, 0)
+
+        with kernel_data.writing():
+            activity.set_target(0, 1)
+
+        with player_pick.drafting("panel all_npc_position"):
+            activity.set_target(0, 1)
+
+        with self.assertRaises(player_pick.Chosen) as switched:
+            with player_pick.drafting("panel all_npc_position"):
+                activity.set_target(0, 2)
+        self.assertEqual(switched.exception.action.action_id, edits.EDIT)
 
 
 class ResetInPickTest(PickCase):
@@ -177,14 +241,14 @@ class ResetInPickTest(PickCase):
 
     def test_reset_drops_pick_writes(self) -> None:
         """选择块内成功启动新周目后，此前的写入与打断被丢弃且不生成 Edit"""
-        with mock.patch.object(actions, "project", lambda new: new):
+        with mock.patch.object(actions, "project_world", lambda new: new):
             with player_pick.drafting("test"):
                 self.write()
                 kernel_state.new_round({})
-                self.assertFalse(working.picking())
+                self.assertFalse(core.in_pick_draft())
         self.assertEqual(self.setups, 1)
         self.assertIsNot(core.state(), self.before)
-        self.assertEqual(working.pending_interrupts(), ())
+        self.assertFalse(core.in_pick_draft())
         self.assertIsNone(inventory.items(1).get(ITEM))
 
 

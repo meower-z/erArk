@@ -4,13 +4,12 @@
 """
 
 from Script.Config import game_config
-from Script.Kernel import core
 from Script.Modules.domains import chara_life, economy, location, roster
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import resource_exchange_service as svc
 from Script.Modules.gameplay_resolution import trade_service
-from plugins import working_buffer as working
-from tests import chara_abilities as ca
+from Script.Modules.domains import _store
+from tests import chara_abilities as ca, kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -30,7 +29,6 @@ from Script.Kernel import core
 from Script.Modules.domains import chara_life, economy, identity, roster
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import resource_exchange_service as svc
-from plugins import working_buffer as working
 from tests import chara_abilities, kernel_data
 from tests.world import start_time
 kernel_data.reset_clock(start_time(), {})
@@ -39,7 +37,7 @@ for cid in (0, 1, 2):
     chara_abilities.zero_tables(cid)
 def scenario():
     out = {}
-    with working.based_on(core.state()):
+    with core.world().speculate():
         warehouse.start({})
         warehouse.set_extra_modules(5)
         for cid in (1, 2, 9):
@@ -107,7 +105,7 @@ class ExchangeCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "主交易员")
         self.world.chara(2, "副交易员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         warehouse.set_extra_modules(5)
 
     def hire(self) -> None:
@@ -119,7 +117,7 @@ class ExchangeCase(FastTestCase):
 
     def home(self, country: int) -> None:
         """将罗德岛当前所在国家写入临时写缓冲。"""
-        working.put(None, location.KEY, {"country": country, "move": None})
+        _store.put(None, location.KEY, {"country": country, "move": None})
 
 
 class QuoteTest(ExchangeCase):

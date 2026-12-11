@@ -14,12 +14,11 @@ from types import SimpleNamespace
 from immutables import Map
 
 from Script.Config import game_config
-from Script.Kernel import core
-from Script.Modules.domains import education, growth
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, education, growth
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.System.Education_System import schedule_template_handle
 from plugins.game_state_invariant_check.check_registry import get_all_checks
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 
@@ -31,7 +30,7 @@ class EducationStateTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "干员1")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def flagged(self, check_id: str) -> bool:
         """
@@ -90,10 +89,10 @@ class EducationStateTest(FastTestCase):
 
     def test_templates_read_does_not_write_and_cleanup(self) -> None:
         """模板为空时读取预设不写内核状态，写入后可读且清理失效活动编号"""
-        self.assertEqual(working.get(None, education.TEMPLATES), Map())
+        self.assertEqual(_store.get(None, education.TEMPLATES), Map())
         ids = schedule_template_handle.get_all_template_id()
         self.assertEqual(ids, [1, 2, 3, 4])
-        self.assertEqual(working.get(None, education.TEMPLATES), Map())
+        self.assertEqual(_store.get(None, education.TEMPLATES), Map())
 
         invalid_ent = max(game_config.config_entertainment) + 100
         valid_ent = next(iter(game_config.config_entertainment))
@@ -142,13 +141,13 @@ class EducationStateTest(FastTestCase):
             {"name": "模板甲", "slot": {0: 0, 1: 0, 2: 0}},
         )
 
-        before = tuple(working.get(None, k) for k in education.KEYS)
+        before = tuple(_store.get(None, k) for k in education.KEYS)
         current_missing = education.adopt_old_save(
             {"rhodes_island": SimpleNamespace()}, upgrade.CURRENT
         )
         self.assertEqual(current_missing, 0)
         self.assertEqual(
-            tuple(working.get(None, k) for k in education.KEYS), before
+            tuple(_store.get(None, k) for k in education.KEYS), before
         )
 
     def test_adopt_wrong_type_counts_missing(self) -> None:
@@ -161,7 +160,7 @@ class EducationStateTest(FastTestCase):
 
     def test_codec_round_trip(self) -> None:
         """三个键经存档编解码往返后一致"""
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             education.set_class_cell("理论教室一", 2, 3, 45, -1)
             education.put_temp_class(
                 "739510-4",
@@ -177,8 +176,7 @@ class EducationStateTest(FastTestCase):
             education.put_template(
                 5, {"name": "方案五", "slot": {0: 0, 1: 0, 2: 0}}
             )
-            effects = buf.effects()
-        state = core.preview(core.state(), effects)
+            state = w.snapshot_with_index()
         encoded = kernel_state.encode(state)
         self.assertEqual(encoded["version"], upgrade.CURRENT)
         decoded = kernel_state.decode(encoded, tagged=True)
@@ -229,10 +227,10 @@ class EducationStateTest(FastTestCase):
 
 
 class EducationWriteBlockTest(FastTestCase):
-    """缓冲区之外写入教育区键会报错"""
+    """步外空闲态写入教育区键会报错"""
 
     def test_write_outside_buffer_raises(self) -> None:
-        """未打开 working 缓冲区时写三个键均报 RuntimeError"""
+        """在步骤、选择草稿与事务外写三个键均报 RuntimeError"""
         with self.assertRaises(RuntimeError):
             education.set_class_cell("理论教室一", 0, 0, 45, 1)
         with self.assertRaises(RuntimeError):

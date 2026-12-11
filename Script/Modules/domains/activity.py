@@ -1,7 +1,7 @@
 """
 角色的活动：状态、行为、二段行为、事件、位置、交互对象与死亡
 ============================================================
-角色的十个键都整值写入（working.put）。角色没有某个键时读到下面的默认值：
+角色的十个键都整值写入（_store.put）。角色没有某个键时读到下面的默认值：
 - activity.state：当前状态，int 或 str，默认 0。
 - activity.last_behaviors：之前的行为列表，默认 [0]。
 - activity.behavior：当前行为，只存与 game_type.Behavior() 不同的字段。start_time 存内核时钟的分钟数，
@@ -29,6 +29,7 @@ from typing import Any, cast
 from Script.Config import game_config
 from Script.Core import game_type
 from Script.Kernel import core
+from Script.Modules.domains import _store
 from Script.Modules.domains.activity_record import (
     EVENT_DEFAULT,
     Behavior,
@@ -37,7 +38,6 @@ from Script.Modules.domains.activity_record import (
     record,
 )
 from Script.Modules.gameplay_resolution import readonly
-from plugins import working_buffer as working
 
 STATE = "activity.state"
 LAST = "activity.last_behaviors"
@@ -63,85 +63,75 @@ KEYS = (
 )
 """ 十个角色键 """
 
-working.register(STATE, 0)
-working.register(LAST, (0,))
-working.register(BEHAVIOR, {})
-working.register(SECOND, {})
-working.register(MUST_SETTLE, ())
-working.register(MUST_SHOW, ())
-working.register(EVENT, {})
-working.register(POSITION, ("0", "0"))
-working.register(TARGET, 0)
-working.register(DEAD, False)
 declare_schemas(*KEYS)
 
 
-def _get(cid: int, key: str, game: working.StateView | None) -> Any:
-    return working.get(str(cid), key, game)
+def _get(cid: int, key: str, game: _store.StateView | None) -> Any:
+    return _store.get(str(cid), key, game)
 
 
-def state(cid: int, game: core.GameState | None = None) -> int | str:
-    """角色当前状态；game 给出时只读该 GameState，否则读当前缓冲区。"""
+def state(cid: int, game: _store.StateView | None = None) -> int | str:
+    """角色当前状态；game 给出时只读该状态视图，否则读当前 World。"""
     return cast(int | str, _get(cid, STATE, game))
 
 
 def set_state(cid: int, value: int | str) -> None:
-    """把角色当前状态换成 value，写进当前缓冲区"""
-    working.put(str(cid), STATE, value)
+    """把角色当前状态换成 value，写进当前 World"""
+    _store.put(str(cid), STATE, value)
 
 
-def last_behaviors(cid: int, game: core.GameState | None = None) -> list[Any]:
+def last_behaviors(cid: int, game: _store.StateView | None = None) -> list[Any]:
     """角色之前的行为列表，新列表"""
     return list(_get(cid, LAST, game))
 
 
 def set_last_behaviors(cid: int, values: Iterable[Any]) -> None:
-    """把角色之前的行为列表换成 values，写进当前缓冲区"""
-    working.put(str(cid), LAST, tuple(values))
+    """把角色之前的行为列表换成 values，写进当前 World"""
+    _store.put(str(cid), LAST, tuple(values))
 
 
-def behavior(cid: int, game: working.StateView | None = None) -> Behavior:
-    """角色当前只读行为；game 给出时只读该视图，否则读当前缓冲区。"""
+def behavior(cid: int, game: _store.StateView | None = None) -> Behavior:
+    """角色当前只读行为；game 给出时只读该视图，否则读当前 World。"""
     return Behavior(_get(cid, BEHAVIOR, game))
 
 
-def behavior_id(cid: int, game: working.StateView | None = None) -> str:
+def behavior_id(cid: int, game: _store.StateView | None = None) -> str:
     """读取角色当前行为 id（实时 World / 只读视图按列直读）"""
     return cast(
         str,
-        working.get_field(
+        _store.get_field(
             str(cid), BEHAVIOR, "behavior_id", "share_blankly", game
         ),
     )
 
 
-def behavior_start_time(cid: int, game: working.StateView | None = None) -> int:
+def behavior_start_time(cid: int, game: _store.StateView | None = None) -> int:
     """读取角色当前行为开始时刻的内核时钟分钟数；未设置时返回 0"""
-    raw = working.get_field(str(cid), BEHAVIOR, "start_time", 0, game)
+    raw = _store.get_field(str(cid), BEHAVIOR, "start_time", 0, game)
     return raw if type(raw) is int else 0
 
 
 def update_behavior(cid: int, **fields: object) -> None:
     """
-    改角色当前行为的给出字段，别的字段不变，写进当前缓冲区。
+    改角色当前行为的给出字段，别的字段不变，写进当前 World。
     未知的字段名报 AttributeError，不在整游戏分钟上的开始时间报 ValueError
     Keyword arguments:
     cid -- 角色id
     fields -- 字段名到新值，名字与类型同 game_type.Behavior
     """
     old = _get(cid, BEHAVIOR, None)
-    working.put(str(cid), BEHAVIOR, record(old, fields, Behavior))
+    _store.put(str(cid), BEHAVIOR, record(old, fields, Behavior))
 
 
 def set_behavior(cid: int, **fields: object) -> None:
     """
-    把角色当前行为换成默认行为再改给出的字段，写进当前缓冲区。
+    把角色当前行为换成默认行为再改给出的字段，写进当前 World。
     默认行为的字段同 Behavior()，目标食物是 uid 为 0 的空食物
     Keyword arguments:
     cid -- 角色id
     fields -- 字段名到新值，名字与类型同 game_type.Behavior
     """
-    working.put(str(cid), BEHAVIOR, record({}, fields, Behavior))
+    _store.put(str(cid), BEHAVIOR, record({}, fields, Behavior))
 
 
 @memoised
@@ -175,25 +165,25 @@ def _second_view(raw: core.JSON) -> Mapping[str, int]:
 
 
 def second_behaviors(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> Mapping[str, int]:
     """
     角色不为 0 的二段行为，返回按 second_order 配置顺序缓存的只读映射，配置里没有的id按名称升序排在后面
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读该 GameState，为 None 时读当前缓冲区
+    game -- 给出时只读该状态视图，为 None 时读当前 World
     Return arguments:
     Mapping[str, int] -- 只读映射，重复读取未变更状态时复用同一对象
     """
     return readonly.view(str(cid), SECOND, _second_view, game)
 
 
-def second_ids(cid: int, game: core.GameState | None = None) -> list[str]:
+def second_ids(cid: int, game: _store.StateView | None = None) -> list[str]:
     """
     second_order 里的全部二段行为id（值为 0 的也在内），再接角色存着、配置里没有的id（按名称升序）
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个 GameState，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     list -- 二段行为id
     """
@@ -205,7 +195,7 @@ def second_ids(cid: int, game: core.GameState | None = None) -> list[str]:
 
 
 def second_behavior(
-    cid: int, behavior_id: str, game: core.GameState | None = None
+    cid: int, behavior_id: str, game: _store.StateView | None = None
 ) -> int:
     """角色一个二段行为的值，没有时为 0"""
     return cast(int, _get(cid, SECOND, game).get(behavior_id, 0))
@@ -213,75 +203,75 @@ def second_behavior(
 
 def set_second_behaviors(cid: int, values: Mapping[str, int]) -> None:
     """
-    把角色的二段行为换成 values，值为 0 的项不存，写进当前缓冲区
+    把角色的二段行为换成 values，值为 0 的项不存，写进当前 World
     Keyword arguments:
     cid -- 角色id
     values -- 二段行为id 到值
     """
-    working.put(str(cid), SECOND, {i: v for i, v in values.items() if v})
+    _store.put(str(cid), SECOND, {i: v for i, v in values.items() if v})
 
 
 def set_second_behavior(cid: int, behavior_id: str, value: int) -> None:
-    """把角色一个二段行为的值换成 value，写进当前缓冲区"""
+    """把角色一个二段行为的值换成 value，写进当前 World"""
     set_second_behaviors(cid, {**second_behaviors(cid), behavior_id: value})
 
 
-def must_settle(cid: int, game: core.GameState | None = None) -> list[str]:
+def must_settle(cid: int, game: _store.StateView | None = None) -> list[str]:
     """角色必须结算的二段行为id列表，新列表"""
     return list(_get(cid, MUST_SETTLE, game))
 
 
 def set_must_settle(cid: int, values: Iterable[str]) -> None:
-    """把角色必须结算的二段行为id列表换成 values，写进当前缓冲区"""
-    working.put(str(cid), MUST_SETTLE, tuple(values))
+    """把角色必须结算的二段行为id列表换成 values，写进当前 World"""
+    _store.put(str(cid), MUST_SETTLE, tuple(values))
 
 
-def must_show(cid: int, game: core.GameState | None = None) -> list[str]:
+def must_show(cid: int, game: _store.StateView | None = None) -> list[str]:
     """角色必须显示的二段行为id列表，新列表"""
     return list(_get(cid, MUST_SHOW, game))
 
 
 def set_must_show(cid: int, values: Iterable[str]) -> None:
-    """把角色必须显示的二段行为id列表换成 values，写进当前缓冲区"""
-    working.put(str(cid), MUST_SHOW, tuple(values))
+    """把角色必须显示的二段行为id列表换成 values，写进当前 World"""
+    _store.put(str(cid), MUST_SHOW, tuple(values))
 
 
-def event(cid: int, game: core.GameState | None = None) -> Event:
+def event(cid: int, game: _store.StateView | None = None) -> Event:
     """角色当前事件，只读，属性同 game_type.Chara_Event"""
     return Event(_get(cid, EVENT, game))
 
 
 def update_event(cid: int, **fields: object) -> None:
-    """改角色当前事件的给出字段，别的字段不变，写进当前缓冲区"""
+    """改角色当前事件的给出字段，别的字段不变，写进当前 World"""
     old = _get(cid, EVENT, None)
-    working.put(str(cid), EVENT, record(old, fields, Event))
+    _store.put(str(cid), EVENT, record(old, fields, Event))
 
 
 def set_event(cid: int, **fields: object) -> None:
-    """把角色当前事件换成默认事件（同 Chara_Event()）再改给出的字段，写进当前缓冲区"""
-    working.put(str(cid), EVENT, record({}, fields, Event))
+    """把角色当前事件换成默认事件（同 Chara_Event()）再改给出的字段，写进当前 World"""
+    _store.put(str(cid), EVENT, record({}, fields, Event))
 
 
 def position_tuple(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> tuple[str, ...]:
     """
     角色所在场景坐标的不可变只读元组
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个 GameState，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     tuple[str, ...] -- 坐标元组
     """
     return cast(tuple[str, ...], _get(cid, POSITION, game))
 
 
-def position(cid: int, game: working.StateView | None = None) -> list[str]:
+def position(cid: int, game: _store.StateView | None = None) -> list[str]:
     """
     角色所在场景的坐标
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个 GameState，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     list -- 坐标，新列表
     """
@@ -289,19 +279,19 @@ def position(cid: int, game: working.StateView | None = None) -> list[str]:
 
 
 def set_position(cid: int, value: Iterable[str]) -> None:
-    """把角色所在场景的坐标换成 value，写进当前缓冲区"""
-    working.put(str(cid), POSITION, tuple(value))
+    """把角色所在场景的坐标换成 value，写进当前 World"""
+    _store.put(str(cid), POSITION, tuple(value))
 
 
 _target_as: dict[int, int] = {}
 
 
-def target(cid: int, game: working.StateView | None = None) -> int:
+def target(cid: int, game: _store.StateView | None = None) -> int:
     """
     返回角色当前交互对象的id。在该角色的 target_as 块内时，不论是否给出 game，返回块内覆盖值
     Keyword arguments:
     cid -- 角色id
-    game -- 不在 target_as 块内时，给出则读取该 GameState，为 None 则读取当前缓冲区
+    game -- 不在 target_as 块内时，给出则读取该状态视图，为 None 则读取当前 World
     Return arguments:
     int -- 交互对象id
     """
@@ -312,8 +302,8 @@ def target(cid: int, game: working.StateView | None = None) -> int:
 
 def set_target(cid: int, value: int) -> None:
     """
-    把角色当前交互对象换成 value，写进当前缓冲区。
-    在该角色的 target_as 块内时只改块内值，不写缓冲区
+    把角色当前交互对象换成 value，写进当前 World。
+    在该角色的 target_as 块内时只改块内值，不写状态
     Keyword arguments:
     cid -- 角色id
     value -- 交互对象id
@@ -321,7 +311,7 @@ def set_target(cid: int, value: int) -> None:
     if cid in _target_as:
         _target_as[cid] = value
     else:
-        working.put(str(cid), TARGET, value)
+        _store.put(str(cid), TARGET, value)
 
 
 @contextmanager
@@ -344,14 +334,14 @@ def target_as(cid: int, value: int) -> Iterator[None]:
             _target_as[cid] = outer
 
 
-def dead(cid: int, game: working.StateView | None = None) -> bool:
+def dead(cid: int, game: _store.StateView | None = None) -> bool:
     """角色是否已死亡"""
     return cast(bool, _get(cid, DEAD, game))
 
 
 def set_dead(cid: int, value: bool) -> None:
-    """把角色是否已死亡换成 value，写进当前缓冲区"""
-    working.put(str(cid), DEAD, value)
+    """把角色是否已死亡换成 value，写进当前 World"""
+    _store.put(str(cid), DEAD, value)
 
 
 def _given(old: object, fields: Iterable[str]) -> dict[str, Any]:
@@ -449,11 +439,11 @@ def copy_on_replace(
         set_last_behaviors(new_id, last_behaviors(old_id) or [0])
         set_target(new_id, ids.get(target(old_id), target(old_id)))
         set_position(new_id, position(old_id))
-        working.put(str(new_id), BEHAVIOR, _get(old_id, BEHAVIOR, None))
+        _store.put(str(new_id), BEHAVIOR, _get(old_id, BEHAVIOR, None))
         set_second_behaviors(new_id, second_behaviors(old_id))
         set_must_settle(new_id, must_settle(old_id))
         set_must_show(new_id, must_show(old_id))
-        working.put(str(new_id), EVENT, _get(old_id, EVENT, None))
+        _store.put(str(new_id), EVENT, _get(old_id, EVENT, None))
         return
     attrs = vars(new)
     attrs["state"] = pickled["state"]

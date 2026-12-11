@@ -7,8 +7,8 @@
 
 from typing import Any, cast
 
-from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Kernel import schema
+from Script.Modules.domains import _store
 from Script.Modules.save_load import pickled
 
 KEY = "map.bookmarks"
@@ -21,26 +21,25 @@ START = (
 )
 """ 新游戏的收藏地点 """
 
-working.register(KEY, ())
 schema.declare_bag(KEY, "global", default=())
 
 
-def places(game: core.GameState | None = None) -> list[list[str]]:
+def places(game: _store.StateView | None = None) -> list[list[str]]:
     """
     收藏地点
     Keyword arguments:
-    game -- 给出时只读这个 GameState，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     list -- 场景坐标的列表，新列表
     """
-    stored = cast(tuple[tuple[str, ...], ...], working.get(None, KEY, game))
+    stored = cast(tuple[tuple[str, ...], ...], _store.get(None, KEY, game))
     return [list(place) for place in stored]
 
 
 def _put(value: list[list[str]]) -> None:
     new = tuple(tuple(place) for place in value)
-    if working.get(None, KEY) != new:
-        working.put(None, KEY, new)
+    if _store.get(None, KEY) != new:
+        _store.put(None, KEY, new)
 
 
 def add(position: list[str]) -> None:

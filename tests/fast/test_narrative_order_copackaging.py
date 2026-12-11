@@ -12,7 +12,6 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import constant, game_type, io_init, num
 from Script.Design import basement, game_time, second_behavior, talk
-from Script.Kernel import core
 from Script.Modules.domains import (
     abilities,
     activity,
@@ -33,7 +32,7 @@ from Script.Modules.gameplay_resolution import (
     narrative_hooks,
     pregnancy_hooks,
 )
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.tk_ui import narrative_callbacks
 from Script.Protocol import (
     NarrativeOp,
@@ -73,7 +72,7 @@ class BridgeCase(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(NPC, "阿米娅", adv=1)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.port = ScriptedUiPort(default_first_option(), session_id="s")
         self.enterContext(mock.patch.object(io_init, "_port", self.port))
         self.enterContext(

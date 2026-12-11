@@ -11,11 +11,10 @@ from unittest import mock
 
 from Script.Config import game_config
 from Script.Core import num, save_handle
-from Script.Kernel import core
 from Script.Modules.domains import activity, h_meters, needs, player_ability
 from Script.Modules.domains import power_supply
 from Script.Modules.gameplay_resolution import achievement_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import SummaryPayload, Text
 from Script.Settle import power_settle, sleep_settle
 from tests.fast.base import FastTestCase
@@ -129,7 +128,7 @@ class PowerSleepSummaryTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(OPERATOR, "测试干员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         for name in ("get_achievement_judge_by_value", "settle_and_notify"):
             self.enterContext(mock.patch.object(achievement_service, name))
         self.save = self.enterContext(

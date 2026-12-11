@@ -7,7 +7,6 @@ StartAction 输入钩子（在开始门之外）在对应私有目标开始时�
 
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import actions
-from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choose, goals
 
 
@@ -42,7 +41,7 @@ def consume_goal(act: core.Action) -> tuple[core.Action]:
         expected is not None
         and act.action_id == expected.action_id
         and act.duration == expected.duration
-        and working.same(
+        and core.same_json(
             core.frozen(act.action_data), core.frozen(expected.action_data)
         )
     ):

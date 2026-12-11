@@ -27,7 +27,7 @@ from Script.Modules.domains import (
     roster,
     scene_state,
 )
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from plugins.game_state_invariant_check import (
     CheckReport,
     IncrementalContractEngine,
@@ -94,7 +94,7 @@ class IncrementalEquivalenceTest(FastTestCase):
         verify(g5, "offstage_dirty_mutation")
 
         off6 = cast(
-            Mapping[str, Mapping[str, core.JSON]], g5.data[working.OFFSTAGE]
+            Mapping[str, Mapping[str, core.JSON]], g5.data[_store.OFFSTAGE]
         )["6"]
         tal6 = cast(Mapping[str, core.JSON], off6[abilities.TALENT])
         g6 = set_char_key(
@@ -122,7 +122,7 @@ class IncrementalEquivalenceTest(FastTestCase):
         g11 = core.with_value(g11, None, power.STORAGE, 999999)
         verify(g11, "global_facility_power")
 
-        off5 = cast(Mapping[str, core.StateData], g11.data[working.OFFSTAGE])[
+        off5 = cast(Mapping[str, core.StateData], g11.data[_store.OFFSTAGE])[
             "5"
         ]
         new_chars = g11.characters.set(
@@ -162,14 +162,14 @@ class IncrementalEquivalenceTest(FastTestCase):
         g15 = set_char_key(g15, 1, activity.TARGET, 6)
         verify(g15, "h_target_offstage_same_pos")
 
-        off_map = cast(Mapping[str, core.JSON], g15.data[working.OFFSTAGE])
+        off_map = cast(Mapping[str, core.JSON], g15.data[_store.OFFSTAGE])
         off6 = cast(Mapping[str, core.JSON], off_map["6"])
         off_moved = kernel_state.map_set(
             off_map,
             "6",
             kernel_state.map_set(off6, activity.POSITION, ("中枢", "控制中枢")),
         )
-        g16 = core.with_value(g15, None, working.OFFSTAGE, off_moved)
+        g16 = core.with_value(g15, None, _store.OFFSTAGE, off_moved)
         verify(g16, "h_target_offstage_moved_pos")
 
         engine.reset()

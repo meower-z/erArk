@@ -11,10 +11,9 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import get_text
 from Script.Design import character_behavior, event, game_time, settle_behavior
-from Script.Kernel import core
 from Script.Modules.domains import commission
 from Script.Modules.gameplay_resolution import achievement_service, settle_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Field_Commission_System import field_commission_function
 from Script.UI.Moudle import draw
@@ -43,7 +42,7 @@ class NoticeCase(FastTestCase):
         """创建玩家角色、打开工作集，并拦截 NormalDraw 与 WaitDraw 的 draw 方法。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.drawn: list[tuple[str, float, str, str]] = []
         for cls in (draw.NormalDraw, draw.WaitDraw):
             self.enterContext(

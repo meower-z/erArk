@@ -12,14 +12,13 @@ from unittest import mock
 from Script.Config import normal_config
 from Script.Core import io_init
 from Script.Design import handle_chat_ai, talk
-from Script.Kernel import core
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import (
     modal_hooks,
     narrative_hooks,
     ui_hooks,
 )
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.tk_ui import callbacks, narrative_callbacks
 from Script.Protocol import (
     BackendEvent,
@@ -300,7 +299,7 @@ class LiveAiGroupFlowTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅", adv=1)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         activity.set_target(0, 1)
         activity.set_target(1, 0)
         self.port = ScriptedUiPort(default_first_option(), session_id="s")

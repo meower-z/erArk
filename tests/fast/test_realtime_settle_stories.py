@@ -11,9 +11,8 @@ from unittest import mock
 
 from Script.Core import get_text
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import action_info, entertainment, identity
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import realtime_settle
 from Script.System.Education_System import sex_class_handle
@@ -28,7 +27,7 @@ class RealtimeStoryTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "测试干员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def expect(self, run: Callable[[], object], notices: list[Text]) -> None:
         """

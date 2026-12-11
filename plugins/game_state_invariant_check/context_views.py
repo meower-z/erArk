@@ -18,7 +18,6 @@ from Script.Modules.domains import (
     wardrobe,
 )
 from Script.Modules.domains.activity_record import Behavior
-from plugins import working_buffer as working
 
 _MAX_CACHE_ENTRIES = 8192
 
@@ -108,7 +107,7 @@ def decode_second_behaviors(raw: core.JSON) -> Mapping[str, int]:
 
 def materialize_live_game() -> core.GameState:
     """
-    仅供旧版无参同步入口使用：将当前 working 缓冲区（若有未提交写入）物化为纯 GameState 快照。
-    缓冲区无未提交写入时 O(1) 直接返回底层不可变 GameState。
+    仅供旧版无参同步入口使用：同步当前实时 World 派生索引并物化为不可变 GameState 快照。
     """
-    return working.snapshot()
+    core.sync_world_derived()
+    return core.world().snapshot_with_index()

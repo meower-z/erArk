@@ -10,12 +10,11 @@ from unittest import mock
 
 from Script.Config import game_config
 from Script.Core import num
-from Script.Kernel import core
 from Script.Modules.domains import abilities, dirty, hypnosis, modes
 from Script.Modules.domains import player_ability, player_collection
 from Script.Modules.domains import relations, status, warehouse
 from Script.Modules.gameplay_resolution import originium_arts_service as svc
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.UI.Moudle import draw
 from Script.UI.Panel import originium_arts
 from tests.fast.base import FastTestCase
@@ -27,8 +26,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, modes
 from Script.Modules.gameplay_resolution import originium_arts_panel_service
 from Script.Modules.gameplay_resolution import originium_arts_service
-from plugins import working_buffer as working
-with working.based_on(core.state()):
+with core.world().speculate():
     for talent_id in (304, 305, 306, 307, 308, 309, 310, 311, 312,
             316, 317, 318, 331, 332, 333, 334):
         abilities.talent(0)[talent_id] = 0
@@ -88,7 +86,7 @@ class OriginiumArtsCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
 
 class HypnosisTypeTest(OriginiumArtsCase):

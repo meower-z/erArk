@@ -13,9 +13,8 @@
 
 from Script.Config import game_config
 from Script.Design import basement
-from Script.Kernel import core
 from Script.Modules.domains import facility, official
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.save_load import upgrade
 from Script.System.Official_Event_System import ri_value
 from plugins.game_state_invariant_check.check_registry import get_all_checks
@@ -35,7 +34,7 @@ class FacilityStateTest(FastTestCase):
         """博士一人。测试在以当前状态为底的缓冲区里读写 GameState，测试结束时丢掉这个缓冲区"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def flagged(self, check_id: str) -> bool:
         """

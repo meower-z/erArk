@@ -15,10 +15,9 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import constant, constant_promise
 from Script.Design import handle_premise
-from Script.Kernel import core
-from Script.Modules.domains import activity
+from Script.Modules.domains import activity, roster
 from Script.Modules.gameplay_resolution import talk_pools, talk_special_bonus
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.gameplay_resolution.dialogue_pool import PriorityLayer
 from Script.Modules.gameplay_resolution.talk_pool_decompose import (
     SPECIAL_TALK_TAGS,
@@ -35,7 +34,8 @@ class TalkPoolsBalancedTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅", adv=8001)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
+        roster.add_character("0")
         activity.set_target(0, 1)
         self.enterContext(
             mock.patch.dict(
@@ -250,16 +250,13 @@ class TalkPoolsBalancedTest(FastTestCase):
                     ("", "", None),
                 )
 
-    def test_special_tag_active_boosts_and_inactive_does_not_split(
-        self,
-    ) -> None:
-        """激活态特殊标签按倍率建桶，未激活态（如非女儿）返回 None 不拆桶。"""
+    def test_special_tag_active_boosts(self) -> None:
+        """激活态特殊标签按倍率建桶并提升抽中概率。"""
         self.assertEqual(
             len(SPECIAL_TALK_TAGS), len(talk_special_bonus.SPECIAL_TALK_GROUPS)
         )
         bid = constant.Behavior.CHAT
         p_bath = constant_promise.Premise.H_IN_BATHROOM
-        p_not_d = constant_promise.Premise.SELF_NOT_PLAYER_DAUGHTER
 
         bath_rows = tuple(
             talk_rows.row(
@@ -289,6 +286,14 @@ class TalkPoolsBalancedTest(FastTestCase):
             )
             self.assertAlmostEqual(bath_hits / 4000, 5.0 / 6.0, delta=0.03)
 
+    def test_special_tag_inactive_does_not_split(self) -> None:
+        """未激活态特殊标签（如非女儿）返回 None 不拆桶，与普通条目等权共享池。"""
+        bid = constant.Behavior.CHAT
+        p_not_d = constant_promise.Premise.SELF_NOT_PLAYER_DAUGHTER
+        plain_rows = tuple(
+            talk_rows.row(bid, f"普通{i}", premise="high_1&sys_0", cid=f"p{i}")
+            for i in range(4)
+        )
         not_d_row = talk_rows.row(
             bid, "非女儿", premise=f"high_1&{p_not_d}", cid="nd0"
         )

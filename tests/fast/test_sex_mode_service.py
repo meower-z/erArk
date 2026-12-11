@@ -47,7 +47,6 @@ from Script.Kernel import core
 from Script.Modules.domains import flags, identity, modes
 from Script.Modules.gameplay_resolution import modal_hooks, pick_hooks
 from Script.Modules.gameplay_resolution import narrative_hooks, player_reactions
-from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import sex_mode_service as service
 from Script.Protocol.modal_prompts import ChoiceResult
 from tests import chara_abilities, chara_data, kernel_data
@@ -88,7 +87,7 @@ payload["prompts"] = [
     [p.prompt_id, p.title, [[o.option_id, o.availability] for o in p.options]]
     for p in (service.hidden_prompt(), service.exhibitionism_prompt())
 ]
-with working.based_on(core.state()):
+with core.world().speculate():
     modes.set_debug(True)
     answers[:] = ["2"]
     try:

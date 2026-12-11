@@ -11,10 +11,8 @@ from unittest import mock
 
 from Script.Core import num
 from Script.Design import handle_npc_ai_in_h
-from Script.Kernel import core
 from Script.Modules.domains import needs
 from Script.Modules.gameplay_resolution import time_hooks
-from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 from tests import kernel_data
 
@@ -36,7 +34,7 @@ class NoiseWakesEachSleeperTest(FastTestCase):
             kernel_data.set_needs(
                 self.world.chara(cid, f"干员{cid}").cid, sleep=num.Num(0)
             )
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_each_light_sleeper_rolls(self) -> None:
         """骰子必中时，两个浅睡的人都被吵醒"""

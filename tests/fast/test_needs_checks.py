@@ -14,9 +14,7 @@ from fractions import Fraction
 from typing import cast
 
 from Script.Core import num
-from Script.Kernel import core
 from Script.Modules.domains import needs, pregnancy
-from plugins import working_buffer as working
 from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase
 from tests import kernel_data
@@ -52,12 +50,12 @@ class NeedsChecksTest(FastTestCase):
     """四项检查各用一个合法值与一个越界值"""
 
     def setUp(self) -> None:
-        """博士与一名干员，干员的乳汁上限 200。GameState 数据的读写记在 working.based_on(core.state()) 开的缓冲区里"""
+        """博士与一名干员，干员的乳汁上限 200。GameState 数据的读写记在 core.world().speculate() 开的缓冲区里"""
         super().setUp()
         self.world.chara(0, "博士")
         self.chara = self.world.chara(1, "干员")
         kernel_data.set_milk_max(self.chara.cid, 200)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def flagged(self, check_id: str) -> bool:
         """

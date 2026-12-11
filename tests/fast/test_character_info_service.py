@@ -12,13 +12,12 @@ import os
 from Script.Config import game_config
 from Script.Core import num
 from Script.Design import attr_calculation, game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, chara_life, h_state
 from Script.Modules.domains import identity, modes, player_collection, status
 from Script.Modules.domains import visitor
 from Script.Modules.gameplay_resolution import character_info_service as svc
 from Script.Modules.gameplay_resolution import player_ability_service as pas
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
 
@@ -39,10 +38,9 @@ from Script.Modules.domains import identity, player_collection, relations
 from Script.Modules.domains import roster, status, visitor, wardrobe
 from Script.Modules.gameplay_resolution import character_info_service as svc
 from Script.Modules.gameplay_resolution import player_ability_service as pas
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 core.reset_state(core.GameState(kernel_state.first_clock(), {}, {}))
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid, name, sex in ((0, "doctor", 0), (1, "guest", 1), (2, "aide", 0)):
         identity.put(identity.Identity(cid, name=name, sex=sex, adv=cid))
         abilities.talent(cid).replace(attr_calculation.get_talent_zero({}))
@@ -97,7 +95,7 @@ class InfoCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(NPC, "干员甲", adv=7)
         self.world.chara(OTHER, "干员乙", adv=12)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     @staticmethod
     def set_sex(cid: int, sex: int) -> None:

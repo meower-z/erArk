@@ -15,7 +15,6 @@ from unittest import mock
 from immutables import Map
 
 from Script.Kernel import core, read_track, state as kernel_state, triggers
-from plugins import working_buffer as working
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
@@ -25,25 +24,23 @@ class TriggerTrackerFollowupsTest(KernelTestCase):
     def test_read_state_follows_direct_boundary_updates_outside_trigger_eval(
         self,
     ) -> None:
-        """非触发求值期直接更新 boundary 时 read_state 与 working 均同步读到最新状态"""
-        self.enterContext(mock.patch.dict(working._keys))
+        """非触发求值期直接更新 boundary 时 read_state 同步读到最新状态"""
         toy = Toy()
         key = toy.name("val")
-        working.register(key, 0)
-        core.load((working, toy.module))
 
         @toy.event(
             "Replay",
-            lambda state: True if working.get("a", key) == 1 else None,
+            lambda state: (
+                True if core.value(core.read_state(), "a", key) == 1 else None
+            ),
         )
         def on_replay(_d: bool) -> core.Effects:
-            cur = working.get("a", key)
+            cur = core.value(core.read_state(), "a", key)
             assert isinstance(cur, int)
-            working.put("a", key, cur + 1)
-            return ()
+            return (core.StateChange("a", key, cur, cur + 1),)
 
         g0 = game(0, {"a": 10}, {"a": {key: 1}})
-        core.reset_state(g0)
+        self.start(g0, toy)
         self.assertIsNone(core._context.read_view)
         self.assertIs(core.read_state(), core.state())
 
@@ -55,7 +52,7 @@ class TriggerTrackerFollowupsTest(KernelTestCase):
             self.assertEqual(core.value(core._context.state, "a", key), 2)
             core._context.boundary = core._context.state
             self.assertIs(core.read_state(), core._context.state)
-            self.assertEqual(working.get("a", key), 2)
+            self.assertEqual(core.value(core.read_state(), "a", key), 2)
             core._loop_calls(core.apply_effects, core._resolve(on_replay, True))
             return fired
 

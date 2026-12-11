@@ -9,8 +9,7 @@ from collections.abc import Mapping
 from typing import Any, TypedDict, cast
 
 from Script.Kernel import core, schema
-from Script.Modules.domains import recruit
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, recruit
 
 KEY = "base.diplomats"
 """ 各势力的外交官与外交方针在全局数据里的键 """
@@ -28,19 +27,18 @@ class Post(TypedDict):
 VACANT: Post = {"diplomat": 0, "policy": 0}
 """ 没有登记的势力 """
 
-working.register(KEY, {})
 schema.declare_family(KEY, "global", schema.Bag(core.EMPTY_DATA), sparse=True)
 
 
-def table(game: core.GameState | None = None) -> dict[int, Post]:
+def table(game: _store.StateView | None = None) -> dict[int, Post]:
     """
     登记过的势力的外交。返回新建的 dict
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 势力id 到外交，按势力id升序排列
     """
-    stored = cast(Mapping[str, Post], working.get(None, KEY, game))
+    stored = cast(Mapping[str, Post], _store.get(None, KEY, game))
     return {
         int(c): cast(Post, dict(stored[c])) for c in sorted(stored, key=int)
     }
@@ -59,8 +57,8 @@ def of(country_id: int) -> Post:
 
 def _put_table(new: Mapping[int, Post]) -> None:
     stored = {str(c): dict(post) for c, post in new.items()}
-    if not working.same(stored, working.get(None, KEY)):
-        working.put(None, KEY, cast(core.JSON, stored))
+    if not _store.same(stored, _store.get(None, KEY)):
+        _store.put(None, KEY, cast(core.JSON, stored))
 
 
 def set_post(country_id: int, **fields: int) -> None:

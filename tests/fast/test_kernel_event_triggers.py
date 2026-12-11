@@ -2,18 +2,16 @@
 """
 内核事件触发器三表惰性自动读追踪与规模缩放测试
 ==============================================
-验证全局（global）与按主角（per-protagonist）事件作用域、自动读追踪（含 working.get 隐式读）、
+验证全局（global）与按主角（per-protagonist）事件作用域、自动读追踪（含 core.read_state 隐式读）、
 动态分支依赖刷新、跨角色读取、优先级与平手序、懒求值早停以及 N=20 vs N=200 亚线性规模缩放。
 """
 
 import time
 from typing import Any
-from unittest import mock
 
 from immutables import Map
 
 from Script.Kernel import core
-from plugins import working_buffer as working
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
@@ -207,20 +205,18 @@ class TriggerReadTrackingTest(KernelTestCase):
             core.step()
         self.assertEqual(order, ["num:2", "num:10", "lex:10", "lex:2"])
 
-    def test_implicit_working_read_is_tracked_and_state_identity_preserved(
+    def test_implicit_read_state_is_tracked_and_state_identity_preserved(
         self,
     ) -> None:
-        """触发函数内未传 game 的 working.get 仍自动追踪，且 core.state() 维持原快照对象"""
-        self.enterContext(mock.patch.dict(working._keys))
+        """触发函数内通过 core.read_state 隐式读取仍自动追踪，且 core.state() 维持原快照对象"""
         toy = Toy()
         key = toy.name("flag")
-        working.register(key, False)
         seen_state: list[core.GameState] = []
         fired: list[str] = []
 
         def check_implicit(state: core.GameState, who: str) -> str | None:
             seen_state.append(core.state())
-            return who if working.get(who, key) else None
+            return who if core.value(core.read_state(), who, key) else None
 
         @core.event(
             toy.name("Implicit"), check_implicit, scope="per-protagonist"
@@ -228,21 +224,17 @@ class TriggerReadTrackingTest(KernelTestCase):
         @toy.own
         def on_implicit(who: str) -> core.Effects:
             fired.append(who)
-            working.put(who, key, False)
-            return ()
+            return (core.StateChange(who, key, True, False),)
 
         @toy.action("Flip")
         def flip(act: core.Action) -> core.Effects:
-            working.put(act.who, key, True)
-            return ()
+            return (core.StateChange(act.who, key, None, True),)
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
             return core.Intercept(core.new_action(flip, who, 20))
 
-        core.load((working, toy.module))
-        init = game(0, {"a": 1})
-        core.reset_state(init)
+        self.start(game(0, {"a": 1}), toy)
         boundary = core.state()
         core.step()
         self.assertTrue(all(s is boundary for s in seen_state))

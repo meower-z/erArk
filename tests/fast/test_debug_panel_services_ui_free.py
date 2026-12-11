@@ -25,7 +25,6 @@ from Script.Modules.gameplay_resolution import debug_chara_view as view_svc
 from Script.Modules.gameplay_resolution import debug_world_service as world
 from Script.Modules.gameplay_resolution import talk_test_service as talk_test
 from Script.Modules.gameplay_resolution import actions
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, settings
 with contextlib.redirect_stdout(io.StringIO()):
     map_config.init_map_data(edges=False)
@@ -43,7 +42,7 @@ state = core.GameState(first, MappingProxyType({}), MappingProxyType(marks))
 core.reset_state(state)
 world.edit_global(0, [0, 1], 3, added.append)
 payload["month"] = game_time.now().month
-with working.based_on(core.state()):
+with core.world().speculate():
     warehouse.start({})
     for cid in (0, 1):
         identity.put(identity.Identity(cid, name=f"c{cid}", adv=cid, sex=cid))

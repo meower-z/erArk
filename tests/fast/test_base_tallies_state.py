@@ -18,7 +18,6 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import get_text, save_handle
 from Script.Design import basement, character_handle
-from Script.Kernel import core
 from Script.Modules.domains import (
     country,
     entertainment,
@@ -26,7 +25,7 @@ from Script.Modules.domains import (
     fridge,
 )
 from Script.Modules.domains import chara_life, roster, tallies, warehouse
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.System.Medical_System import medical_constant, medical_core
 from Script.System.Medical_System import medical_service
 from Script.UI.Moudle import draw
@@ -83,7 +82,7 @@ class BaseTalliesStateTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_reading_party_day_moves(self) -> None:
         """周二已是读书会，周五排了别的活动。选周四：周二取消，周四成为读书会。再选周五，排期不变"""

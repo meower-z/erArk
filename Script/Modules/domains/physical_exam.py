@@ -14,7 +14,7 @@ from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 SETTING = "base.exam_setting"
 """ 体检设置的全局键 """
@@ -33,10 +33,6 @@ WEEK_DAYS = "base.exam_week_days"
 ID_LISTS = (EXAMINED, WAITING, CHOSEN)
 """ 存角色id升序列表的三个键 """
 
-for _key in (SETTING, TODAY, IN_PROGRESS):
-    working.register(_key, {})
-for _key in (*ID_LISTS, WEEK_DAYS):
-    working.register(_key, ())
 schema.declare_family(SETTING, "global", schema.Int(0), sparse=True)
 schema.declare_family(
     TODAY, "global", schema.Vec(schema.ColumnKind.ENUM, None, ()), sparse=True
@@ -53,25 +49,25 @@ for _key in (*ID_LISTS, WEEK_DAYS):
     )
 
 
-def _stored(key: str, game: core.GameState | None) -> Any:
-    return working.get(None, key, game)
+def _stored(key: str, game: _store.StateView | None) -> Any:
+    return _store.get(None, key, game)
 
 
 def _put(key: str, new: core.JSON) -> None:
     old = _stored(key, None)
     if isinstance(new, Mapping):
-        same = working.same(new, old)
+        same = _store.same(new, old)
     else:
         same = tuple(cast(Collection[Any], new)) == tuple(old)
     if not same:
-        working.put(None, key, new)
+        _store.put(None, key, new)
 
 
-def settings(game: core.GameState | None = None) -> dict[int, int]:
+def settings(game: _store.StateView | None = None) -> dict[int, int]:
     """
     全部体检设置
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     dict -- 设置id到设置值，按设置id升序排列
     """
@@ -79,12 +75,12 @@ def settings(game: core.GameState | None = None) -> dict[int, int]:
     return {int(sid): stored[sid] for sid in sorted(stored, key=int)}
 
 
-def setting(sid: int, game: core.GameState | None = None) -> int:
+def setting(sid: int, game: _store.StateView | None = None) -> int:
     """
     一项体检设置
     Keyword arguments:
     sid -- 设置id
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     int -- 设置值。没有这项设置时报 KeyError
     """
@@ -110,7 +106,9 @@ def set_setting(sid: int, value: int) -> None:
     set_settings({**settings(), sid: value})
 
 
-def checks(key: str, game: core.GameState | None = None) -> dict[int, set[str]]:
+def checks(
+    key: str, game: _store.StateView | None = None
+) -> dict[int, set[str]]:
     """
     今日已体检的记录，或玩家正在进行的体检的记录
     Keyword arguments:
@@ -167,19 +165,19 @@ def clear(key: str) -> None:
         _put(key, ())
 
 
-def ids(key: str, game: core.GameState | None = None) -> set[int]:
+def ids(key: str, game: _store.StateView | None = None) -> set[int]:
     """
     一份名单里的角色
     Keyword arguments:
     key -- ID_LISTS 里的键
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     set -- 角色id
     """
     return set(_stored(key, game))
 
 
-def has(key: str, cid: int, game: core.GameState | None = None) -> bool:
+def has(key: str, cid: int, game: _store.StateView | None = None) -> bool:
     """
     角色是否在一份名单里，或在 TODAY、IN_PROGRESS 的记录里
     Keyword arguments:
@@ -217,7 +215,7 @@ def discard(key: str, cid: int) -> None:
     _put_ids(key, ids(key) - {cid})
 
 
-def week_days(game: core.GameState | None = None) -> list[int]:
+def week_days(game: _store.StateView | None = None) -> list[int]:
     """
     手动选择的体检日
     Keyword arguments:

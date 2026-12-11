@@ -17,11 +17,19 @@ from Script.Config import game_config
 from Script.Core import game_type, num
 from Script.Design import attr_calculation, clothing, second_behavior
 from Script.Kernel import core
-from Script.Kernel.state import same_map
-from Script.Modules.domains import abilities, activity, dirty, dirty_codec
-from Script.Modules.domains import flags, h_state, status, wardrobe
+from Script.Modules.domains import (
+    _store,
+    abilities,
+    activity,
+    dirty,
+    dirty_codec,
+    flags,
+    h_state,
+    roster,
+    status,
+    wardrobe,
+)
 from Script.Modules.gameplay_resolution import cloth_see
-from plugins import working_buffer as working
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.Settle import orgasm_settle
 from tests import kernel_data
@@ -62,28 +70,30 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
 
     def test_wardrobe_unknown_field_raises_attribute_error(self) -> None:
         """set_part / append / remove 对未知字段抛出 AttributeError 且不写入缓冲区（#848）。"""
-        with working.based_on(core.state()):
-            before = working.get("1", wardrobe.KEY)
+        with kernel_data.scratch() as w:
+            before = _store.get("1", wardrobe.KEY)
+            rev_before = w.table_rev(wardrobe.KEY)
             with self.assertRaises(AttributeError):
                 wardrobe.set_part(1, "cloth_wear_typo", 5, [])
             with self.assertRaises(AttributeError):
                 wardrobe.append(1, "cloth_wear_typo", 5, 501)
             with self.assertRaises(AttributeError):
                 wardrobe.remove(1, "cloth_wear_typo", 5, 501)
-            self.assertTrue(same_map(working.get("1", wardrobe.KEY), before))
+            self.assertEqual(w.table_rev(wardrobe.KEY), rev_before)
+            self.assertEqual(_store.get("1", wardrobe.KEY), before)
 
     def test_dirty_fast_writers_preserve_canonical_payload(self) -> None:
         """dirty 快路径写入与旧档迁移均保持与 dirty_codec.encode 等价的稀疏持久化载荷（#854）。"""
 
         def assert_canonical(cid: int) -> None:
             stored = cast(
-                Mapping[str, core.JSON], working.get(str(cid), dirty.KEY)
+                Mapping[str, core.JSON], _store.get(str(cid), dirty.KEY)
             )
             encoded = dirty_codec.encode(dirty.view(cid))
             self.assertEqual(set(stored.keys()), set(encoded.keys()))
-            self.assertTrue(working.same(stored, encoded))
+            self.assertTrue(_store.same(stored, encoded))
 
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             with dirty.editing(1) as d:
                 d.cloth_semen[5][1] = 10
                 d.cloth_semen[5][2] = 1
@@ -94,7 +104,7 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
             dirty.swap_cloth_and_locker_semen(1)
             assert_canonical(1)
             stored_after_swap = cast(
-                Mapping[str, core.JSON], working.get("1", dirty.KEY)
+                Mapping[str, core.JSON], _store.get("1", dirty.KEY)
             )
             self.assertEqual(
                 set(stored_after_swap.keys()),
@@ -125,15 +135,11 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
             assert_canonical(2)
             assert_canonical(3)
             self.assertEqual(
-                set(
-                    cast(Mapping[str, Any], working.get("2", dirty.KEY)).keys()
-                ),
+                set(cast(Mapping[str, Any], _store.get("2", dirty.KEY)).keys()),
                 {"locker_init", "penis_dirty_dict"},
             )
             self.assertEqual(
-                set(
-                    cast(Mapping[str, Any], working.get("3", dirty.KEY)).keys()
-                ),
+                set(cast(Mapping[str, Any], _store.get("3", dirty.KEY)).keys()),
                 {"locker_init", "penis_dirty_dict"},
             )
 
@@ -142,12 +148,12 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
     ) -> None:
         """零快感+负 orgasm_level、饮精负差值、10 级额外绝顶累计与无操作零编辑均保真（#850）。"""
         change = game_type.CharacterStatusChange()
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             with (
                 mock.patch.object(
                     h_state, "editing", wraps=h_state.editing
                 ) as edit_spy,
-                mock.patch.object(working, "put", wraps=working.put) as put_spy,
+                mock.patch.object(_store, "put", wraps=_store.put) as put_spy,
             ):
                 orgasm_settle.orgasm_judge(1, change)
                 self.assertEqual(edit_spy.call_count, 0)
@@ -198,7 +204,7 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
     def test_mark_effect_honors_module_override_for_mark_up_state(self) -> None:
         """mark_effect 响应 patch.object 与 mod 风格 setattr 对刻印状态计算函数的替换（#851）。"""
         change = game_type.CharacterStatusChange()
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             with mock.patch.object(
                 second_behavior,
                 "get_now_state_all_value_and_text_from_mark_up_data",
@@ -233,7 +239,7 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
         """chara_special_wear_cloth 被替换时兼顾脱衣前保护与脱衣后补穿，未替换保持单次写入（#852）。"""
         protected_top = wardrobe.of(1).cloth_wear[5][0]
         post_equip_id = 1302
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             calls: list[int] = []
 
             def mod_special_wear(cid: int) -> list[int]:
@@ -263,9 +269,7 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
             self.assertIn(protected_top, wardrobe.of(1).cloth_wear[5])
             self.assertIn(post_equip_id, wardrobe.of(1).cloth_wear[13])
 
-            with mock.patch.object(
-                working, "put", wraps=working.put
-            ) as put_spy:
+            with mock.patch.object(_store, "put", wraps=_store.put) as put_spy:
                 clothing.get_shower_cloth(1)
             cloth_puts = [
                 c for c in put_spy.call_args_list if c.args[1] == wardrobe.KEY
@@ -274,12 +278,12 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
 
     def test_cloth_see_maintain_honors_seen_override(self) -> None:
         """cloth_see.seen 被 patch.object 或 setattr 替换时，提交期维护器使用替换结果更新 cloth_see（#853）。"""
-        with working.based_on(core.state()):
-            working.add_character("0")
+        with kernel_data.scratch() as sw:
+            roster.add_character("0")
             activity.set_target(0, 1)
             flags.set(0, is_h=1)
             flags.set(1, is_h=1)
-            w = core.World.from_game_state(working.snapshot())
+            w = core.World.from_game_state(sw.snapshot_with_index())
         with mock.patch.object(
             cloth_see, "seen", return_value={6: True, 9: False}
         ) as seen_mock:
@@ -337,7 +341,7 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
             custom_cfg[mid] = SimpleNamespace(need_state_all_value=val)
 
         with (
-            working.based_on(core.state()),
+            kernel_data.scratch(),
             mock.patch.object(game_config, "config_mark_up_data", custom_cfg),
         ):
             self.world.chara(2, "屈服零级")

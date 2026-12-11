@@ -11,10 +11,9 @@ from unittest import mock
 
 from Script.Config import game_config
 from Script.Core import flow_handle
-from Script.Kernel import core
 from Script.Modules.domains import action_info, chara_profile, flags, roster
 from Script.Modules.gameplay_resolution import assistant_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.gameplay_resolution import follow_service
 from Script.UI.Panel import assistant_panel
 from tests import chara_abilities as ca
@@ -38,10 +37,9 @@ from Script.Modules.domains import action_info, chara_profile, flags, identity
 from Script.Modules.domains import relations, roster
 from Script.Design import attr_calculation
 from Script.Modules.gameplay_resolution import assistant_service, follow_service
-from plugins import working_buffer as working
 from tests import chara_abilities, chara_data
 from tests.chara_activity import aim
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid in (0, 1, 2):
         identity.put(identity.Identity(cid, name=str(cid), sex=1))
         relations.assistant_services.set(cid, attr_calculation.get_assistant_services_zero())
@@ -99,7 +97,7 @@ class RulesCase(FastTestCase):
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
         self.world.chara(3, "干员丙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def follow(self) -> list[int]:
         """返回角色 0 至 3 当前的 is_follow 标记值列表。"""

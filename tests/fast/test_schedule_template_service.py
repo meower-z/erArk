@@ -12,10 +12,9 @@ from unittest import mock
 
 from Script.Config import game_config
 from Script.Core import game_type
-from Script.Kernel import core
 from Script.Modules.domains import growth
 from Script.Modules.gameplay_resolution import schedule_template_service as svc
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.System.Education_System import education_constant as E
 from Script.System.Education_System import schedule_template_handle as handle
 from tests.fast.base import FastTestCase
@@ -30,12 +29,11 @@ from unittest import mock
 from Script.Kernel import core
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import schedule_template_service as svc
-from plugins import working_buffer as working
 from Script.System.Education_System import schedule_template_handle as handle
 from Script.Modules.save_load import kernel_state
 from Script.Config import game_config
 core.reset_state(core.GameState(kernel_state.first_clock(), {}, {}))
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid, name in ((0, "p"), (1, "a"), (2, "b")):
         identity.put(identity.Identity(cid, name=name))
     texts = [svc.head_text(), svc.batch_apply(1, {2, 1, 9}), svc.batch_apply(2, set())]
@@ -87,7 +85,7 @@ class TemplateCase(FastTestCase):
         self.world.chara(0, "博士")
         for cid in range(1, 8):
             self.world.chara(cid, f"孩子{cid}")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
 
 class TemplateTableTest(TemplateCase):

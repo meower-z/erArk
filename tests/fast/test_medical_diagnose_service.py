@@ -9,7 +9,6 @@ from typing import cast
 from unittest import mock
 
 from Script.Config import game_config, normal_config
-from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, identity, medical
 from Script.Modules.domains import medical_patient, warehouse
 from Script.Modules.gameplay_resolution import medical_diagnose_service as rules
@@ -17,7 +16,7 @@ from Script.Modules.gameplay_resolution import (
     medical_diagnose_treatment as cure,
 )
 from Script.Modules.gameplay_resolution import medical_diagnose_view as view
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.System.Medical_System import medical_constant as mc
 from Script.System.Medical_System import medical_player_diagnose_function
 from Script.System.Medical_System import medical_service
@@ -67,7 +66,7 @@ class DiagnoseCase(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "助手")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.enterContext(medical.editing())
         medical_service.init_medical_department_data()
         setting = normal_config.system_setting

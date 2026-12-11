@@ -13,7 +13,6 @@ from Script.Config import game_config
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import facility, visitor
-from plugins import working_buffer as working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 
@@ -25,7 +24,7 @@ class VisitorStateTest(FastTestCase):
         """放进玩家（角色id 0），再以 core.state() 为底开一个缓冲区，测试里对 GameState 的读写都记在里面"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_capacity_counts_open_guest_rooms(self) -> None:
         """开放一间关着的客房后，访客上限加 1"""

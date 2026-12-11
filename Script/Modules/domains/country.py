@@ -13,7 +13,7 @@ from typing import Any, cast
 from Script.Config import game_config
 from Script.Core import game_type
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from Script.Modules.save_load import pickled
 
 KEY = "world.country"
@@ -27,9 +27,8 @@ RATIO = "country_infection_patient_ratio"
 LAST_WEEK = "last_week_all_country_infection_rate"
 """ 上周所有国家感染率的总和 """
 
-working.register(
-    KEY, {REPUTATION: {}, INFECTION: {}, RATIO: {}, LAST_WEEK: -1.0}
-)
+_TABLES = frozenset((REPUTATION, INFECTION, RATIO))
+
 schema.declare_struct(
     KEY,
     "global",
@@ -44,20 +43,17 @@ schema.declare_struct(
 )
 
 
-_TABLES = frozenset((REPUTATION, INFECTION, RATIO))
-
-
-def _data(game: working.StateView | None = None) -> Mapping[str, Any]:
-    return cast(Mapping[str, Any], working.get(None, KEY, game))
+def _data(game: _store.StateView | None = None) -> Mapping[str, Any]:
+    return cast(Mapping[str, Any], _store.get(None, KEY, game))
 
 
 def _table_raw(
-    name: str, game: working.StateView | None = None
+    name: str, game: _store.StateView | None = None
 ) -> Mapping[str, Any]:
     if name in _TABLES:
         return cast(
             Mapping[str, Any],
-            working.get_field(None, KEY, name, core.EMPTY_DATA, game),
+            _store.get_field(None, KEY, name, core.EMPTY_DATA, game),
         )
     return cast(Mapping[str, Any], _data(game)[name])
 
@@ -78,15 +74,15 @@ def _set(table: str, cid: int, value: float) -> None:
     if key in cur and cur[key] == value:
         return
     old = _data()
-    working.put(None, KEY, {**old, table: {**old[table], key: value}})
+    _store.put(None, KEY, {**old, table: {**old[table], key: value}})
 
 
-def table(name: str, game: working.StateView | None = None) -> dict[int, Any]:
+def table(name: str, game: _store.StateView | None = None) -> dict[int, Any]:
     """
     一张表
     Keyword arguments:
     name -- REPUTATION、INFECTION 或 RATIO
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- id 到数值，键为 int 的新字典
     """
@@ -179,28 +175,28 @@ def set_patient_ratio(country_id: int, value: float) -> None:
     _set(RATIO, country_id, value)
 
 
-def last_week_rate(game: working.StateView | None = None) -> float:
+def last_week_rate(game: _store.StateView | None = None) -> float:
     """
     上周所有国家感染率的总和，还没算过时为 -1.0
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     float -- 总和
     """
-    return cast(float, working.get_field(None, KEY, LAST_WEEK, -1.0, game))
+    return cast(float, _store.get_field(None, KEY, LAST_WEEK, -1.0, game))
 
 
 def set_last_week_rate(value: float) -> None:
     """
-    把上周所有国家感染率的总和设为 value，写进当前缓冲区
+    把上周所有国家感染率的总和设为 value，写进当前 World
     Keyword arguments:
     value -- 总和
     """
-    cur = working.get_field(None, KEY, LAST_WEEK, -1.0)
+    cur = _store.get_field(None, KEY, LAST_WEEK, -1.0)
     if cur == value and type(cur) is type(value):
         return
     old = _data()
-    working.put(None, KEY, {**old, LAST_WEEK: value})
+    _store.put(None, KEY, {**old, LAST_WEEK: value})
 
 
 def fill() -> None:
@@ -223,7 +219,7 @@ def fill() -> None:
 
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     """
-    读档时调用。存档缓存带着 country 属性时删掉它，把它的三张表与 LAST_WEEK 写进当前缓冲区。每次读档都 fill
+    读档时调用。存档缓存带着 country 属性时删掉它，把它的三张表与 LAST_WEEK 写进当前 World。每次读档都 fill
     Keyword arguments:
     loaded_dict -- 存档缓存的属性表
     version -- 存档的版本，旧存档为 0
@@ -240,6 +236,6 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
             name: {str(cid): value for cid, value in values.items()}
             for name, values in tables.items()
         }
-        working.put(None, KEY, {**data, LAST_WEEK: old[LAST_WEEK]})
+        _store.put(None, KEY, {**data, LAST_WEEK: old[LAST_WEEK]})
     fill()
     return count

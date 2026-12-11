@@ -11,9 +11,7 @@ from typing import Any
 from unittest import mock
 
 from Script.Config import normal_config
-from Script.Kernel import core
 from Script.Modules.gameplay_resolution import achievement_service
-from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import SummaryPayload, Text
 from Script.System.Medical_System import log_system, medical_service
 from Script.UI.Moudle import draw
@@ -56,7 +54,7 @@ class MedicalReportSummaryTest(FastTestCase):
     def setUp(self) -> None:
         """打开内核工作集，初始化绘制记录列表并拦截 NormalDraw 与 WaitDraw 的 draw 方法。"""
         super().setUp()
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.summaries = self.world.summaries
         self.drawn: list[tuple[str, float, str, str]] = []
         for cls in (draw.NormalDraw, draw.WaitDraw):

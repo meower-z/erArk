@@ -13,7 +13,6 @@ from Script.Kernel import core
 from Script.Modules.domains import economy, facility, recruit, tallies
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import building_service as building
-from plugins import working_buffer as working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
@@ -67,20 +66,21 @@ def effect_cid(cid: int) -> int:
     return game_config.config_facility_effect_data[name][facility.level(cid)]
 
 
-def run[T](command: Callable[[int], T], arg: int) -> tuple[T, core.Effects]:
+def run[T](command: Callable[[int], T], arg: int) -> tuple[T, tuple[int, ...]]:
     """
-    在基于当前内核状态的工作集中执行单参命令，应用效果并返回结果与效果元组。
+    在当前列式 World 事务中执行单参命令，同步至内核状态并返回结果与写记录标记元组。
     Keyword arguments:
     command -- Callable[[int], T]，待执行的服务命令函数
     arg -- int，传给命令函数的编号参数
     Return arguments:
-    tuple[T, core.Effects] -- 命令返回值与本次产生并应用到状态的效果元组
+    tuple[T, tuple[int, ...]] -- 命令返回值与写计数元组（零写入时为空元组）
     """
-    with working.based_on(core.state()) as buffer:
+    w = core.world()
+    before = w.journal.pending_feed_count
+    with kernel_data.writing():
         done = command(arg)
-        effects = buffer.effects()
-    core.reset_state(core.preview(core.state(), effects))
-    return done, effects
+        wrote = w.journal.pending_feed_count - before
+    return done, tuple(range(max(0, wrote)))
 
 
 def shop_name(open_cid: int) -> str:
@@ -103,7 +103,9 @@ class LevelUpTest(FastTestCase):
         self.world.chara(0, "博士")
         kernel_data.put(tallies.set, tallies.AROMATHERAPY, 2)
 
-    def run_level_up(self, cid: int) -> tuple[building.LevelUp, core.Effects]:
+    def run_level_up(
+        self, cid: int
+    ) -> tuple[building.LevelUp, tuple[int, ...]]:
         """按设施当前效果编号在工作集中执行一次 level_up 并返回结果与效果元组。"""
         return run(building.level_up, effect_cid(cid))
 
@@ -187,7 +189,7 @@ class TradeBuildTest(FastTestCase):
 
     def run_build(
         self, open_cid: int
-    ) -> tuple[building.ShopBuild, core.Effects]:
+    ) -> tuple[building.ShopBuild, tuple[int, ...]]:
         """在工作集中执行一次 build_trade 并返回结果与效果元组。"""
         return run(building.build_trade, open_cid)
 

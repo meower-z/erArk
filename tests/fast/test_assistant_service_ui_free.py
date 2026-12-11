@@ -36,7 +36,6 @@ from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, flags, identity, modes
 from Script.Modules.domains import relations, roster
 from Script.Modules.gameplay_resolution import assistant_service as svc
-from plugins import working_buffer as working
 from Script.Modules.save_load import reset
 from tests import chara_abilities
 from tests.chara_activity import aim
@@ -44,7 +43,7 @@ payload["setting"] = [get_text.now_language, normal_config.ai_setting.ai_chat_tr
 payload["repair"] = svc.repair_follow_flag in reset._repairs
 home = map_handle.get_map_system_path_str_for_list(["宿舍", "1区", "103"])
 room = map_handle.get_map_system_path_str_for_list(svc.COHABIT_ROOM)
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid in (0, 1, 2, 3, 4):
         identity.put(identity.Identity(cid, name=str(cid), sex=1))
         relations.assistant_services.set(cid, attr_calculation.get_assistant_services_zero())

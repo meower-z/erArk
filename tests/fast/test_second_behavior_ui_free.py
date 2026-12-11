@@ -37,7 +37,6 @@ from Script.Core import game_type
 from Script.Design import second_behavior as sb, talk
 from Script.Kernel import core
 from Script.Modules.domains import activity, first_record
-from plugins import working_buffer as working
 settle_id = game_config.config_behavior_must_settle_cid_list[0]
 show_id = game_config.config_behavior_must_show_cid_list[0]
 def records():
@@ -48,7 +47,7 @@ def records():
         sorted(fr.first_mark_dict),
         {k: v[2] for k, v in sorted(fr.first_special_record_dict.items())},
     ]
-with working.based_on(core.state()):
+with core.world().speculate():
     sb.character_get_second_behavior(1, "chosen_as_assistant")
     payload["ordinary"] = [
         activity.second_behavior(1, "chosen_as_assistant"),
@@ -75,7 +74,7 @@ with working.based_on(core.state()):
         payload["steps"][bid] = records()
     fr = first_record.view(1)
     payload["place"] = [fr.first_super_orgasm_dict[5][1], activity.position(1)]
-with working.based_on(core.state()):
+with core.world().speculate():
     for bid in ("v_orgasm_normal", "v_orgasm_strong", "b_orgasm_small"):
         activity.set_second_behavior(1, bid, 1)
     talked = []
@@ -90,7 +89,7 @@ sentinels = [
 ]
 data = constant.settle_second_behavior_effect_data
 payload["sentinels"] = [data[i].__wrapped__.__module__ if i in data else None for i in sentinels]
-with working.based_on(core.state()):
+with core.world().speculate():
     bid = "appoinnted_as_diplomat_local"
     sb.character_get_second_behavior(1, bid)
     queued = activity.must_show(1)

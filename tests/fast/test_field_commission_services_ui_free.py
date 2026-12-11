@@ -23,7 +23,6 @@ from Script.Modules.domains import wardrobe, warehouse
 from Script.Modules.gameplay_resolution import commission_roster_service as view
 from Script.Modules.gameplay_resolution import field_commission_service as fc
 from Script.Modules.gameplay_resolution import narrative_hooks
-from plugins import working_buffer as working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
@@ -43,7 +42,7 @@ make(game_config.config_talk, config_def.Talk, "t1", behavior_id=LEADER,
 game_config.config_talk_data_by_chara_adv[LEADER] = {0: {1: ["t1"]}}
 game_config.config_talk_premise_data["t1"] = {"high_1"}
 rows = []
-with working.based_on(core.state()):
+with core.world().speculate():
     warehouse.start({})
     warehouse.set(RES, 9)
     location.set_move(9001, game_time.now())

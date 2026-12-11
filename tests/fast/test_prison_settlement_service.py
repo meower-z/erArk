@@ -13,10 +13,9 @@ from unittest import mock
 
 from Script.Core import get_text, io_init
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import activity, flags, prison, roster, work
 from Script.Modules.gameplay_resolution import prison_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
 from Script.Protocol.narrative_payloads import StoryPayload, Text
@@ -112,7 +111,7 @@ class PrisonCase(FastTestCase):
         self.world.chara(PRISONER, "囚犯甲")
         self.world.chara(OTHER, "囚犯乙")
         self.world.chara(WARDEN, "监狱长")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         prison.reset_settings()
         self.commission = self.enterContext(
             mock.patch.object(

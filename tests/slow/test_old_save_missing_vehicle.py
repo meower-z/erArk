@@ -40,8 +40,7 @@ class TestOldSaveMissingVehicle(SlowTestCase):
         from Script.UI.Moudle import view
         from Script.Config import game_config
         from Script.Core import constant, save_handle
-        from Script.Modules.domains import commission
-        from plugins import working_buffer as working
+        from Script.Modules.domains import _store, commission
         from tests import kernel_data
 
         vehicle_ids = sorted(game_config.config_vehicle)
@@ -56,7 +55,7 @@ class TestOldSaveMissingVehicle(SlowTestCase):
         table = {str(vid): (0, 0) for vid in vehicle_ids if vid != missing}
         table[str(kept)] = OWNED
         with kernel_data.writing():
-            working.put(None, commission.VEHICLES, table)
+            _store.put(None, commission.VEHICLES, table)
         save_handle.establish_save(SAVE_ID)
         save_handle.input_load_save(SAVE_ID)
         view.now_panel_id = constant.Panel.IN_SCENE

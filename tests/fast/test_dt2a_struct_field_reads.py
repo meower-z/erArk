@@ -23,7 +23,7 @@ from Script.Modules.domains import (
     roster,
     visitor,
 )
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 
@@ -41,7 +41,7 @@ class DT2AStructFieldReadsTest(FastTestCase):
         """在核心状态里为 12 个结构体域写入非默认值并同步至实时 World"""
         now = game_time.now()
         later = game_time.at(game_time.minutes(now) + 60)
-        with working.based_on(core.state()) as buf:
+        with kernel_data.writing():
             flags.set(1, is_h=True, masturebate=2)
             action_info.update(1, talk_count=5, talk_time=now)
             h_state.set(1, bondage=3, condom_count=(2, 10))
@@ -77,8 +77,6 @@ class DT2AStructFieldReadsTest(FastTestCase):
             visitor.set_last_arrival(now)
             visitor.set_invite(1, 50)
             visitor.set_moved(True)
-            effects = buf.effects()
-        core.reset_state(core.preview(core.state(), effects))
 
     def test_live_world_reads_and_noop_writes_skip_get_struct_view(
         self,
@@ -247,7 +245,7 @@ class DT2AStructFieldReadsTest(FastTestCase):
         self.assertEqual(achievement.get("gift_count", snap), 7)
         self.assertEqual(location.country(snap), location.START)
 
-        pick_buf = working.open_pick()
+        draft = core.begin_pick_draft()
         try:
             flags.set(1, is_h=False, sleep=True)
             action_info.set(1, "talk_count", 99)
@@ -265,15 +263,13 @@ class DT2AStructFieldReadsTest(FastTestCase):
             self.assertTrue(flags.get(1, "is_h", snap))
             self.assertEqual(action_info.get(1, "talk_count", snap), 5)
         finally:
-            working.finish_pick(pick_buf)
+            core.end_pick_draft(draft)
 
         self.assertTrue(flags.get(1, "is_h"))
         self.assertEqual(action_info.get(1, "talk_count"), 5)
 
-        with working.based_on(core.state()) as buf:
+        with kernel_data.writing():
             roster.remove(1)
-            effects = buf.effects()
-        core.reset_state(core.preview(core.state(), effects))
         self.assertFalse(core.world().has_character("1"))
         self.assertTrue(flags.get(1, "is_h"))
         self.assertFalse(flags.get(1, "sleep"))

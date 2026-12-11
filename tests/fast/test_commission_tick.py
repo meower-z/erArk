@@ -17,7 +17,6 @@ from Script.Kernel import core
 from Script.Modules.domains import commission
 from Script.Modules.gameplay_resolution import time_hooks
 from Script.Settle import realtime_settle
-from plugins import working_buffer as working
 from tests import kernel_data
 from tests.chara_activity import behave
 from tests.fast.base import FastTestCase
@@ -51,7 +50,7 @@ class CommissionTickTest(FastTestCase):
         behave(player.cid, constant.Behavior.SLEEP, duration=600)
         self.base = core.state().clock
         action = core.Action("0", core.idle.name, None, self.base, 600)
-        core.load((time_hooks, working))
+        core.load((time_hooks,))
         core.reset_state(
             core.with_data(
                 core.GameState(

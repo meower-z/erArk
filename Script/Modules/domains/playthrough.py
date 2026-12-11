@@ -14,7 +14,7 @@ from typing import Any, cast
 from Script.Core import get_text
 from Script.Design import attr_calculation
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from Script.Modules.save_load import pickled
 
 _: FunctionType = get_text._
@@ -42,8 +42,6 @@ PICKLED = {
 }
 """ 存档缓存（版本 12 之前）里的属性名到设定表 """
 
-working.register(SETTINGS, {table: {} for table in TABLES})
-working.register(ROUND, 1)
 schema.declare_struct(
     SETTINGS,
     "global",
@@ -71,32 +69,32 @@ def on_filled(fn: Notice) -> Notice:
 
 
 def _tables(
-    game: working.StateView | None,
+    game: _store.StateView | None,
 ) -> Mapping[str, Mapping[str, Any]]:
     return cast(
-        Mapping[str, Mapping[str, Any]], working.get(None, SETTINGS, game)
+        Mapping[str, Mapping[str, Any]], _store.get(None, SETTINGS, game)
     )
 
 
 def _table_field(
-    table: str, game: working.StateView | None
+    table: str, game: _store.StateView | None
 ) -> Mapping[str, Any]:
     if table not in TABLES:
         raise KeyError(table)
     return cast(
         Mapping[str, Any],
-        working.get_field(None, SETTINGS, table, core.EMPTY_DATA, game),
+        _store.get_field(None, SETTINGS, table, core.EMPTY_DATA, game),
     )
 
 
 def settings(
-    table: str, game: working.StateView | None = None
+    table: str, game: _store.StateView | None = None
 ) -> dict[int, Any]:
     """
     一张设定表
     Keyword arguments:
     table -- TABLES 里的表名
-    game -- 给出时读这个状态，没有时读当前缓冲区
+    game -- 给出时读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 设定id 到值，键为 int 的新字典
     """
@@ -123,20 +121,20 @@ def setting(table: str, cid: int, *default: Any) -> Any:
 
 def set_settings(table: str, values: Mapping[int, Any]) -> None:
     """
-    换掉一张设定表，写进当前缓冲区
+    换掉一张设定表，写进当前 World
     Keyword arguments:
     table -- TABLES 里的表名
     values -- 设定id 到值
     """
     cur = _table_field(table, None)
     new = {str(cid): value for cid, value in values.items()}
-    if not working.same(cur, new):
-        working.put(None, SETTINGS, {**_tables(None), table: new})
+    if not _store.same(cur, new):
+        _store.put(None, SETTINGS, {**_tables(None), table: new})
 
 
 def set_setting(table: str, cid: int, value: Any) -> None:
     """
-    把一项设定设为 value，写进当前缓冲区
+    把一项设定设为 value，写进当前 World
     Keyword arguments:
     table -- TABLES 里的表名
     cid -- 设定id
@@ -146,30 +144,30 @@ def set_setting(table: str, cid: int, value: Any) -> None:
 
 
 def reset_difficulty_and_birth() -> None:
-    """难度表与生殖方式表换成配置里的默认值，写进当前缓冲区"""
+    """难度表与生殖方式表换成配置里的默认值，写进当前 World"""
     set_settings(DIFFICULTY, attr_calculation.get_difficulty_setting_zero())
     set_settings(BIRTH_TYPE, attr_calculation.get_birth_type_setting_zero())
 
 
-def game_round(game: core.GameState | None = None) -> int:
+def game_round(game: _store.StateView | None = None) -> int:
     """
     当前周目数
     Keyword arguments:
-    game -- 给出时读这个状态，没有时读当前缓冲区
+    game -- 给出时读这个状态视图，没有时读当前 World
     Return arguments:
     int -- 周目数
     """
-    return cast(int, working.get(None, ROUND, game))
+    return cast(int, _store.get(None, ROUND, game))
 
 
 def set_game_round(value: int) -> None:
     """
-    把周目数设为 value，写进当前缓冲区
+    把周目数设为 value，写进当前 World
     Keyword arguments:
     value -- 周目数
     """
     if game_round() != value:
-        working.put(None, ROUND, value)
+        _store.put(None, ROUND, value)
 
 
 def _fill(values: dict[int, int], default: dict[int, int], text: str) -> int:
@@ -216,15 +214,15 @@ CARRIED_KEYS = (
 """ 新周目沿用的全局键，由 carry_for_new_round 读出、restore_carried 写回 """
 
 
-def carry_for_new_round(game: core.GameState) -> dict[str, core.JSON]:
+def carry_for_new_round(game: _store.StateView) -> dict[str, core.JSON]:
     """读出 CARRIED_KEYS 里的全局键，供新周目继承"""
-    return {key: working.get(None, key, game) for key in CARRIED_KEYS}
+    return {key: _store.get(None, key, game) for key in CARRIED_KEYS}
 
 
 def restore_carried(carried: Mapping[str, core.JSON]) -> None:
-    """把新周目带过来的全局键写进当前缓冲区"""
+    """把新周目带过来的全局键写进当前 World"""
     for key, value in carried.items():
-        working.put(None, key, value)
+        _store.put(None, key, value)
 
 
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:

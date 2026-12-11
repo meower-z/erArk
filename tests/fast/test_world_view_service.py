@@ -307,7 +307,6 @@ from Script.Design import map_handle
 from Script.Kernel import core
 from Script.Modules.domains import activity, bookmarks, chara_life, identity
 from Script.Modules.domains import roster, scene_state
-from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import world_view_service as svc
 dorm = ["宿舍", "1区"]
 start = dorm + ["101"]
@@ -317,7 +316,7 @@ facility = next(s for s in sorted(constant.scene_data, key=str)
 facility_path = map_handle.get_map_system_path_for_str(facility)
 facility_map = map_handle.get_map_for_path(facility_path)
 core.reset_state(core.GameState(0, MappingProxyType({}), MappingProxyType({})))
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid, name in ((0, "doctor"), (1, "npc")):
         identity.put(identity.Identity(cid, name=name))
         chara_life.dormitory.set(cid, key(start))

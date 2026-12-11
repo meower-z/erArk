@@ -18,7 +18,6 @@ from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import flags, h_state
 from Script.Modules.gameplay_resolution import group_sex_service
-from plugins import working_buffer as working
 from Script.Settle import default as settle_default
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -49,7 +48,7 @@ class HStateTest(FastTestCase):
     def test_set_body_item_and_editing(self) -> None:
         """set、set_body_item 与 editing 块写入并在退出时编码回稀疏结构"""
         end = game_time.at(game_time.minutes(game_time.now()) + 30)
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             h_state.set(1, bondage=2, just_shoot=1, condom_count=(3, 45))
             h_state.set_body_item(1, 8, True, end)
             with h_state.editing(1) as hs:
@@ -57,8 +56,7 @@ class HStateTest(FastTestCase):
                 hs.orgasm_count[4] = [1, 2]
                 hs.plural_orgasm_set.add(4)
                 hs.plural_orgasm_set.add(1)
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         self.assertEqual(h_state.get(1, "bondage", next_state), 2)
         self.assertTrue(h_state.body_item_on(1, 8, next_state))
         self.assertEqual(h_state.body_item_end(1, 8, next_state), end)
@@ -86,7 +84,7 @@ class HStateTest(FastTestCase):
             if v.type not in {0, 2}
         )
         end = game_time.at(game_time.minutes(game_time.now()) + 60)
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             h_state.set(
                 1,
                 bondage=1,
@@ -103,7 +101,7 @@ class HStateTest(FastTestCase):
             after_reset = h_state.view(1)
             changed = h_state.clear(1)
             after_clear = h_state.view(1)
-            _ = buf.effects()
+            _ = w.snapshot_with_index()
         self.assertTrue(changed)
         self.assertEqual(after_reset.bondage, 0)
         self.assertEqual(after_reset.endure_not_shot_count, 3)
@@ -119,7 +117,7 @@ class HStateTest(FastTestCase):
 
     def test_group_sex_template_remap_and_remove(self) -> None:
         """群交模板里的角色id 可重映射也可按集合移除"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             with h_state.editing(0) as hs:
                 hs.group_sex_body_template_dict["A"][0]["mouth"] = [10, 5]
                 hs.group_sex_body_template_dict["A"][1] = [[10, 20], 9]
@@ -141,10 +139,9 @@ class HStateTest(FastTestCase):
         vars(old)["body_item"] = []
         vars(old)["orgasm_count"] = {4: 0}
         vars(chara)["h_state"] = old
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             count = h_state.adopt_old_save({"character_data": {1: chara}})
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         self.assertFalse(hasattr(chara, "h_state"))
         self.assertEqual(count, 1 + len(game_config.config_body_item))
         self.assertEqual(h_state.get(1, "bondage", next_state), 3)
@@ -157,7 +154,7 @@ class HStateTest(FastTestCase):
         for cid in (1, 2, 3):
             kernel_data.put(flags.set, cid, is_h=True)
         with (
-            working.based_on(core.state()) as buf,
+            kernel_data.scratch() as w,
             mock.patch.object(
                 handle_premise, "handle_group_sex_mode_off", return_value=False
             ),
@@ -190,8 +187,7 @@ class HStateTest(FastTestCase):
             participants = set(
                 group_sex_service.count_group_sex_character_list()
             )
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         tpl = h_state.view(0, next_state).group_sex_body_template_dict["A"]
         self.assertEqual(tpl[0]["mouth"], [1, "ST_MOUTH"])
         self.assertEqual(tpl[1], [[2, 3], "ST_SERVE"])
@@ -200,15 +196,14 @@ class HStateTest(FastTestCase):
     def test_dr_position_effects_write_player_not_npc(self) -> None:
         """DR_POSITION_* 结算由 NPC 触发时仍写入博士（cid=0）的体位字段"""
         now = game_time.now()
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             settle_default.handle_dr_position_normal(
                 1, 5, game_type.CharacterStatusChange(), now
             )
             settle_default.handle_dr_position_womb_insert(
                 1, 5, game_type.CharacterStatusChange(), now
             )
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         self.assertEqual(h_state.get(0, "current_sex_position", next_state), 1)
         self.assertEqual(
             h_state.get(0, "current_womb_sex_position", next_state), 1
@@ -220,7 +215,7 @@ class HStateTest(FastTestCase):
 
     def test_reset_and_clear_inside_editing_persist(self) -> None:
         """editing 块内调用 reset/clear 就地更新并持久化，reset 保留块内已改的持久字段"""
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             with h_state.editing(1) as hs:
                 hs.bondage = 2
                 hs.endure_not_shot_count = 4
@@ -228,19 +223,17 @@ class HStateTest(FastTestCase):
                 self.assertEqual(hs.bondage, 0)
                 self.assertEqual(hs.endure_not_shot_count, 4)
                 hs.just_shoot = 1
-            effects = buf.effects()
-        st1 = core.preview(core.state(), effects)
+            st1 = w.snapshot_with_index()
         self.assertEqual(h_state.get(1, "bondage", st1), 0)
         self.assertEqual(h_state.get(1, "endure_not_shot_count", st1), 4)
         self.assertEqual(h_state.get(1, "just_shoot", st1), 1)
 
-        with working.based_on(st1) as buf2:
+        with kernel_data.scratch(st1) as w:
             with h_state.editing(1) as hs2:
                 self.assertTrue(h_state.clear(1))
                 self.assertEqual(hs2.endure_not_shot_count, 0)
                 hs2.bondage = 3
-            effects2 = buf2.effects()
-        st2 = core.preview(st1, effects2)
+            st2 = w.snapshot_with_index()
         self.assertEqual(h_state.get(1, "endure_not_shot_count", st2), 0)
         self.assertEqual(h_state.get(1, "bondage", st2), 3)
 
@@ -283,7 +276,7 @@ class HStateTest(FastTestCase):
             "used_semen_energy_agent",
         }
         self.assertEqual(set(vars(game_type.BODY_H_STATE())), expected_fields)
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             with h_state.editing(1) as hs:
                 hs.all_group_sex_temple_run = True
                 hs.body_item[0][1] = True
@@ -319,8 +312,7 @@ class HStateTest(FastTestCase):
                 hs.time_stop_orgasm_count[4] = 2
                 hs.time_stop_release = True
                 hs.used_semen_energy_agent = True
-            effects = buf.effects()
-        v = h_state.view(1, core.preview(core.state(), effects))
+            v = h_state.view(1, w.snapshot_with_index())
         self.assertTrue(v.all_group_sex_temple_run)
         self.assertTrue(v.body_item[0][1])
         self.assertEqual(v.bondage, 2)

@@ -19,7 +19,7 @@ from Script.Modules.domains import identity, player_ability, scene_state
 from Script.Modules.gameplay_resolution import first_record_text
 from Script.Modules.gameplay_resolution import hypnosis_service
 from Script.Modules.gameplay_resolution import status_tag_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
 from Script.Protocol.narrative_payloads import StoryPayload, Text
@@ -69,7 +69,7 @@ class HypnosisServiceTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "测试干员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_panel_and_callers_use_service(self) -> None:
         """验证 hypnosis_panel 不含催眠服务属性，且五个调用方模块均导入 hypnosis_service 而不导入 hypnosis_panel"""
@@ -166,7 +166,7 @@ class EvaluateHypnosisCompletionTest(FastTestCase):
         """
         self.world.chara(0, "博士", position)
         self.world.chara(TARGET, "测试干员", position)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         player_ability.set(0, hypnosis_type=AIR)
         hypnosis.set(TARGET, hypnosis_degree=degree)
 
@@ -234,7 +234,7 @@ class TkNoticeTest(FastTestCase):
         need = game_config.config_hypnosis_type[AIR].hypnosis_degree
         self.world.chara(0, "博士", UNLOCKABLE[0])
         self.world.chara(TARGET, "测试干员", UNLOCKABLE[0])
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         player_ability.set(0, hypnosis_type=AIR)
         evaluate = hypnosis_service.evaluate_hypnosis_completion
         hypnosis.set(TARGET, hypnosis_degree=need - 1)

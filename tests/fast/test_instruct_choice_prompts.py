@@ -27,11 +27,10 @@ from Script.Kernel import core
 from Script.Modules.domains import action_info, activity, identity
 from Script.Modules.gameplay_resolution import instruct_hooks, modal_hooks
 from Script.Modules.gameplay_resolution import pick_hooks
-from plugins import working_buffer as working
 from Script.Protocol.modal_prompts import ChoiceResult
 map_config.init_map_data(edges=False)
 state = ExitStack()
-state.enter_context(working.based_on(core.state()))
+state.enter_context(core.world().speculate())
 identity.put(identity.Identity(0, name="player"))
 def door(close_type):
     scene = next(

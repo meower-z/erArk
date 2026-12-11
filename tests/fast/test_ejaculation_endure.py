@@ -10,10 +10,9 @@ from unittest import mock
 
 from Script.Config import normal_config
 from Script.Core import flow_handle, get_text, num
-from Script.Kernel import core
 from Script.Modules.domains import abilities, h_meters, h_state
 from Script.Modules.gameplay_resolution import ejaculation_service, modal_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.tk_ui import choice_prompts
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult
@@ -43,7 +42,7 @@ class EndureCase(FastTestCase):
         """创建玩家角色并打开工作集，替身化 modal_hooks._ask，并将系统设置 11 设为 2。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.prompts: list[ChoicePrompt] = []
         self.answer = "endure"
         self.enterContext(mock.patch.object(modal_hooks, "_ask", self.ask))

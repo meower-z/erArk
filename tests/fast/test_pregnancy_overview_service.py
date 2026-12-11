@@ -21,7 +21,6 @@ from Script.Design import attr_calculation, game_time, map_handle
 from Script.Kernel import core
 from Script.Modules.domains import abilities, identity, player_collection
 from Script.Modules.domains import pregnancy, relations, roster, status
-from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import pregnancy_overview_service as svc
 from Script.Modules.save_load import kernel_state
 from Script.System.Pregnancy_System import egg_handle
@@ -33,7 +32,7 @@ TALENTS = {
     101: (20,), 102: (21,), 106: (22,), 107: (23,), 108: (24,), 109: (24,),
     111: (20, 21), 112: (24,), 201: (101,), 301: (104,),
 }
-with working.based_on(core.state()):
+with core.world().speculate():
     now = game_time.now()
     ago = lambda day: game_time.get_sub_date(day=-day, old_date=now)
     fmt = P.format_season_date

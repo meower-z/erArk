@@ -3,7 +3,7 @@ gameplay_resolution 的行动开始（StartAction）
 =============================================
 每种行动 gameplay_resolution.<kind> 由 starter(kind, after_end=...) 登记开始与结束函数（默认 actions.wrap_up，
 传入 after_end 时在 wrap_up 后调用 after_end(who, act)），内核按 action_id 分派。开始函数经 behave 跑：
-0. 选择时的写入（Intent.effects）经 working.replay 放进本步缓冲区，排下的打断（Intent.interrupts）重新排上。
+0. 选择时的写入（Intent.effects）经 core.replay_pick_draft 重放进实时 World，排下的打断（Intent.interrupts）重新打断。
 1. begin：写 Behavior（此刻开始、时长）、状态、交互对象与 fields；移动；绘制 say。
 2. 本种类自己的开始代码 extra(who, intent)，没有时跳过。
 3. character_behavior.settle_start：结算状态与事件（judge_character_status），玩家另有记录、前置结算与睡觉刷新。
@@ -25,7 +25,6 @@ from Script.Modules.gameplay_resolution import (
     narrative_hooks,
     ui_hooks,
 )
-from plugins import working_buffer as working
 
 type Extra = Callable[[int, intent.Intent], None]
 """ 一种行动自己的开始代码：角色id、意图 """
@@ -256,12 +255,13 @@ def behave(act: core.Action, extra: Extra | None = None) -> core.Effects:
     """
     from Script.Design import character_behavior
 
-    working.note_actor(act)
     who = int(act.who)
     if not isinstance(act.action_data, Mapping):
         raise TypeError(f"{act.action_id} 的行动数据不是 Intent")
     chosen = cast(intent.Intent, dict(act.action_data))
-    working.replay(chosen.get("effects", ()), chosen.get("interrupts", ()))
+    core.replay_pick_draft(
+        chosen.get("effects", ()), chosen.get("interrupts", ())
+    )
     begin(who, act, chosen)
     if extra is not None:
         extra(who, chosen)

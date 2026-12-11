@@ -18,13 +18,11 @@ from unittest import mock
 from Script.Config import normal_config
 from Script.Core import constant, flow_handle, get_text
 from Script.Design import game_time, handle_premise, map_handle
-from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, growth, identity
 from Script.Modules.domains import pregnancy, relations, roster
 from Script.Modules.gameplay_resolution import achievement_service, born_service
 from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
 from Script.Modules.gameplay_resolution import pregnancy_hooks
-from plugins import working_buffer as working
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult
 from Script.Protocol.narrative_payloads import Divider, Piece, StoryPayload
@@ -95,7 +93,7 @@ class BornFlowCase(FastTestCase):
         ):
             self.enterContext(mock.patch.object(owner, name, value))
         self.settle.side_effect = lambda *args: self.events.append(args)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def answer(self, prompt: ChoicePrompt) -> ChoiceResult:
         """记录等待提示对象与事件，并返回首项对应的 ChoiceResult。"""
@@ -313,11 +311,12 @@ class HandlerCheckTest(BornFlowCase):
             with (
                 self.subTest(name),
                 mock.patch.object(owner, name, None),
-                working.based_on(core.state()) as buffer,
+                kernel_data.scratch() as w,
             ):
+                before_writes = w.journal.pending_feed_count
                 with self.assertRaises(RuntimeError):
                     born_service.resolve_born(MOTHER)
-                self.assertEqual(buffer.effects(), ())
+                self.assertEqual(w.journal.pending_feed_count, before_writes)
             self.assertEqual(self.events, [])
 
 
@@ -474,7 +473,7 @@ class TkRowsTest(FastTestCase):
 
     def test_input_panel_asks_until_valid(self) -> None:
         """验证 Tk 取名回调经 input_name_func 空串无提示重问、重名绘提示重问，直至返回合法名。"""
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         roster.add_name("旧名")
         drawn: list[str] = []
         self.enterContext(

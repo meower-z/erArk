@@ -14,7 +14,7 @@ from typing import Any, cast
 
 from Script.Config import game_config
 from Script.Kernel import core, schema, state as kernel_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 HOLDERS = "base.book_holders"
 """ 借阅表在全局数据里的键 """
@@ -23,8 +23,6 @@ RECOMMEND = "base.book_recommend"
 FREE = -1
 """ 借阅表里没有借出的书的借书人 """
 
-working.register(HOLDERS, kernel_state.EMPTY_DATA)
-working.register(RECOMMEND, ())
 schema.declare_family(HOLDERS, "global", schema.Int(FREE), sparse=True)
 schema.declare_scalar(
     RECOMMEND, "global", schema.Vec(schema.ColumnKind.INT, None, ())
@@ -32,28 +30,28 @@ schema.declare_scalar(
 
 
 def _stored_holders(
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> Mapping[str, int]:
-    return cast(Mapping[str, int], working.get(None, HOLDERS, game))
+    return cast(Mapping[str, int], _store.get(None, HOLDERS, game))
 
 
-def holder(book_id: int, game: core.GameState | None = None) -> int:
+def holder(book_id: int, game: _store.StateView | None = None) -> int:
     """
     查询单本书的借书人，O(1) 读取稀疏表
     Keyword arguments:
     book_id -- 书id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     int -- 借书人，未借出时为 FREE
     """
     return _stored_holders(game).get(str(book_id), FREE)
 
 
-def holders(game: core.GameState | None = None) -> dict[int, int]:
+def holders(game: _store.StateView | None = None) -> dict[int, int]:
     """
     借阅表。返回新建的 dict
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 书id 到借书人，按书籍配置表顺序在前、配置外存着的书按编号升序在后，未借出记作 FREE
     """
@@ -79,8 +77,8 @@ def put_holders(new: Mapping[int, int]) -> None:
         if borrower != FREE:
             batch[str(book)] = borrower
     sparse = batch.finish()
-    if not working.same(sparse, _stored_holders()):
-        working.put(None, HOLDERS, sparse)
+    if not _store.same(sparse, _stored_holders()):
+        _store.put(None, HOLDERS, sparse)
 
 
 def set_holder(book_id: int, holder: int) -> None:
@@ -94,22 +92,22 @@ def set_holder(book_id: int, holder: int) -> None:
     key = str(book_id)
     if holder == FREE:
         if key in stored:
-            working.put(None, HOLDERS, kernel_state.map_delete(stored, key))
+            _store.delete_family_entry(None, HOLDERS, key)
         return
-    if key in stored and working.same(stored[key], holder):
+    if key in stored and _store.same(stored[key], holder):
         return
-    working.put(None, HOLDERS, kernel_state.map_set(stored, key, holder))
+    _store.set_family_entry(None, HOLDERS, key, holder)
 
 
-def recommended(game: core.GameState | None = None) -> set[int]:
+def recommended(game: _store.StateView | None = None) -> set[int]:
     """
     推荐阅读的书籍类型。返回新建的 set
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     set -- 书籍类型id
     """
-    return set(cast(Iterable[int], working.get(None, RECOMMEND, game)))
+    return set(cast(Iterable[int], _store.get(None, RECOMMEND, game)))
 
 
 def set_recommended(type_ids: Iterable[int]) -> None:
@@ -119,8 +117,8 @@ def set_recommended(type_ids: Iterable[int]) -> None:
     type_ids -- 书籍类型id
     """
     new = tuple(sorted(set(type_ids)))
-    if new != working.get(None, RECOMMEND):
-        working.put(None, RECOMMEND, new)
+    if new != _store.get(None, RECOMMEND):
+        _store.put(None, RECOMMEND, new)
 
 
 def remap(old_to_new: Mapping[int, int]) -> None:

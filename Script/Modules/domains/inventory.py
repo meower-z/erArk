@@ -3,8 +3,7 @@
 =================================================================
 inventory.items 存 {道具id字符串: 数量}，缺失时读空表。
 新角色由 character.init_attr 补上 Item.csv 缺的道具，数量为 0。
-该键归本模块规则 apply 所有。代码用 add_item、set_item、drop_item、replace_items 记操作，操作见 counts.fold。
-套用后值不变的操作不记。
+本模块经 domains._store 直接读写实时 World，套用后值不变的操作短路跳过。
 inventory.food_bag 以显式有序元组 ((食物uid字符串, 食物记录), ...) 存按放入顺序排列的食物，记录见 kitchen.record；
 兼容旧存档存下的 {食物uid字符串: 食物记录} 映射。
 缺失时读空背包。写入整值替换该键。replace_foods 在记录、顺序与值类型都没变时不写。
@@ -17,9 +16,8 @@ from uuid import UUID
 
 from Script.Core import game_type
 from Script.Kernel import core, schema, state as kernel_state
-from Script.Modules.domains import counts, kitchen
+from Script.Modules.domains import _store, counts, kitchen
 from Script.Modules.gameplay_resolution import readonly
-from plugins import working_buffer as working
 
 ITEMS = "inventory.items"
 """ 道具在角色数据里的键 """
@@ -35,10 +33,6 @@ type BagEntry = tuple[str, Mapping[str, core.JSON]]
 type Bag = tuple[BagEntry, ...] | Mapping[str, Mapping[str, core.JSON]]
 """ 存下的食物背包：有序条目元组（兼容旧档映射） """
 
-working.register(
-    ITEMS, kernel_state.EMPTY_DATA, counts.fold, direct_commit=True
-)
-working.register(FOODS, ())
 schema.declare_family(
     ITEMS,
     "character",
@@ -50,30 +44,16 @@ schema.declare_family(
 schema.declare_bag(FOODS, "character", default=())
 
 
-@core.rule(ITEMS)
-@working.direct_rule
-def apply(game: core.GameState, change: core.Change) -> core.GameState:
-    """
-    inventory.items 的规则：经 working.apply_folded 直接提交折叠值或重放操作
-    Keyword arguments:
-    game -- 状态
-    change -- working.flush 给的 Change
-    Return arguments:
-    GameState -- 新状态
-    """
-    return working.apply_folded(game, change)
-
-
-def items(cid: int, game: core.GameState | None = None) -> counts.Table[int]:
+def items(cid: int, game: _store.StateView | None = None) -> counts.Table[int]:
     """
     角色的道具
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
+    game -- 给出时只读这个状态视图，没有时读实时 World
     Return arguments:
     counts.Table -- 道具id到数量的只读表
     """
-    raw = working.get(str(cid), ITEMS, game)
+    raw = _store.get(str(cid), ITEMS, game)
     return counts.Table(cast(Mapping[str, int], raw))
 
 
@@ -124,8 +104,8 @@ def replace_items(cid: int, table: Mapping[int, int]) -> None:
     counts.record(str(cid), ITEMS, "replace", stored)
 
 
-def _bag(cid: int, game: core.GameState | None = None) -> Bag:
-    return cast(Bag, working.get(str(cid), FOODS, game))
+def _bag(cid: int, game: _store.StateView | None = None) -> Bag:
+    return cast(Bag, _store.get(str(cid), FOODS, game))
 
 
 def _bag_entries(stored: core.JSON) -> tuple[BagEntry, ...]:
@@ -148,13 +128,13 @@ def _view(stored: core.JSON) -> Mapping[UUID, kitchen.FoodView]:
 
 
 def foods(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> Mapping[UUID, kitchen.FoodView]:
     """
     读取角色背包食物的只读视图映射，原始值未变时复用缓存
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读该 GameState，为 None 时读当前缓冲区（含未套用的写入）
+    game -- 给出时只读该状态视图，为 None 时读实时 World
     Return arguments:
     Mapping[UUID, kitchen.FoodView] -- 食物uid到只读 FoodView 的只读映射，按放入顺序排列
     """
@@ -162,13 +142,13 @@ def foods(
 
 
 def clone_mutable_snapshot_foods(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> dict[UUID, game_type.Food]:
     """
     按当前背包记录新建可修改的 Food 字典副本，修改副本不影响背包
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读该 GameState，为 None 时读当前缓冲区（含未套用的写入）
+    game -- 给出时只读该状态视图，为 None 时读实时 World
     Return arguments:
     dict[UUID, game_type.Food] -- 食物uid到新建 Food 对象的字典，按放入顺序排列
     """
@@ -182,7 +162,7 @@ def replace_foods(
     cid: int, new: Mapping[UUID, game_type.Food | kitchen.FoodView]
 ) -> None:
     """
-    把角色的背包整个换成 new，写进当前缓冲区。记录、顺序与值的类型都没变时不写（working.same）
+    把角色的背包整个换成 new 并直接写入实时 World。记录、顺序与值的类型都没变时不写（_store.same）
     Keyword arguments:
     cid -- 角色id
     new -- 食物uid到食物，按放进的顺序
@@ -191,8 +171,8 @@ def replace_foods(
         (str(uid), kitchen.record(food)) for uid, food in new.items()
     )
     old = _bag_entries(_bag(cid))
-    if not working.same(old, stored):
-        working.put(str(cid), FOODS, cast(core.JSON, stored))
+    if not _store.same(old, stored):
+        _store.put(str(cid), FOODS, cast(core.JSON, stored))
 
 
 def put_food(cid: int, food: game_type.Food) -> None:
@@ -245,4 +225,4 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
     for cid, bag in counts.taken(loaded_dict, PICKLED_FOODS):
         if bag:
             stored = tuple((str(u), kitchen.record(f)) for u, f in bag.items())
-            working.put(str(cid), FOODS, cast(core.JSON, stored))
+            _store.put(str(cid), FOODS, cast(core.JSON, stored))

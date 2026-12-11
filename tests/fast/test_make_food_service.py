@@ -29,7 +29,6 @@ from Script.Design import map_handle
 from Script.Kernel import core
 from Script.Modules.domains import identity, inventory, modes
 from Script.Modules.gameplay_resolution import make_food_service as service
-from plugins import working_buffer as working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
@@ -44,7 +43,7 @@ query = service.ListFilter((0, 6), 1, 2, 2, 1)
 rows = [service.status_text(query), service.status_text(service.ListFilter((), -1, -1, 0, 0))]
 data = {str(c): c for c in game_config.config_recipes}
 rows.append(len(service.button_rows(data, "主食", query, 0, 1, 0)))
-with working.based_on(core.state()):
+with core.world().speculate():
     inventory.set_item(0, drug, 0)
     rows.append(service.seasoning_listed(drug))
     modes.set_debug(True)

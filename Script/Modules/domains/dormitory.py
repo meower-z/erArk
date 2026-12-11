@@ -9,8 +9,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, schema
-from Script.Modules.domains import chara_life, identity
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, chara_life, identity
 from Script.Modules.save_load import reset
 
 KEY = "base.dormitory_managers"
@@ -18,7 +17,6 @@ KEY = "base.dormitory_managers"
 DEFAULT: Mapping[str, int] = {str(layer): 0 for layer in range(1, 10)}
 """ 没有 base.dormitory_managers 时读到的值 """
 
-working.register(KEY, cast(core.JSON, DEFAULT))
 schema.declare_family(
     KEY,
     "global",
@@ -28,15 +26,15 @@ schema.declare_family(
 )
 
 
-def managers(game: core.GameState | None = None) -> dict[int, int]:
+def managers(game: _store.StateView | None = None) -> dict[int, int]:
     """
     各层的管理员。返回新建的 dict
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 层号到角色id（0 为未任命），按层号升序排列
     """
-    stored = cast(Mapping[str, int], working.get(None, KEY, game))
+    stored = cast(Mapping[str, int], _store.get(None, KEY, game))
     return {int(layer): stored[layer] for layer in sorted(stored, key=int)}
 
 
@@ -50,8 +48,8 @@ def set_manager(layer: int, chara_id: int) -> None:
     current = managers()
     current[layer] = chara_id
     stored = {str(k): v for k, v in current.items()}
-    if not working.same(stored, working.get(None, KEY)):
-        working.put(None, KEY, stored)
+    if not _store.same(stored, _store.get(None, KEY)):
+        _store.put(None, KEY, stored)
 
 
 PICKLED = "dormitory_managers"
@@ -71,8 +69,8 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     if type(raw) is not dict:
         return 1 if version < 11 else 0
     stored = {str(layer): cid for layer, cid in raw.items()}
-    if not working.same(stored, working.get(None, KEY)):
-        working.put(None, KEY, stored)
+    if not _store.same(stored, _store.get(None, KEY)):
+        _store.put(None, KEY, stored)
     return 0
 
 

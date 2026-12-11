@@ -17,7 +17,7 @@ from Script.Design.handle_premise import handle_premise_place
 from Script.Kernel import core
 from Script.Modules.domains import location, visitor
 from Script.Modules.gameplay_resolution import navigation_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 AEGIR = 1
@@ -31,7 +31,7 @@ class LocationStateTest(FastTestCase):
         """放进玩家（角色id 0），再以 core.state() 为底开一个缓冲区，测试里对 GameState 的读写都记在里面"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_move_arrives_when_due(self) -> None:
         """

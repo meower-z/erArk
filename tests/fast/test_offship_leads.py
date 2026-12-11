@@ -17,7 +17,6 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import basement, game_time
-from Script.Kernel import core
 from Script.Modules.domains import chara_life, economy, flags, identity
 from Script.Modules.domains import location, production, recruit, roster
 from Script.Modules.domains import facility, visitor
@@ -26,7 +25,7 @@ from Script.Modules.gameplay_resolution import assembly_service, recruit_service
 from Script.Modules.gameplay_resolution import roster_lifecycle_service
 from Script.Modules.gameplay_resolution import system_setting_service
 from Script.Modules.gameplay_resolution import trade_service, visitor_service
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from plugins.game_state_invariant_check.check_registry import get_all_checks
 from Script.UI.Panel import recruit_panel
 from tests import chara_abilities as ca
@@ -62,7 +61,7 @@ class OffshipLeadTest(FastTestCase):
         """放入博士并开启缓冲区，建出五名带岗位与能力的测试干员，刷新岗位后任命四类主负责人。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         for cid, (job, skill) in STAFF.items():
             self.world.chara(cid, f"干员{cid}")
             kernel_data.put(chara_life.work_type.set, cid, job)
@@ -249,7 +248,7 @@ class OffshipLeadTest(FastTestCase):
     def test_text_lead_id_is_gone(self) -> None:
         """外勤主交易员槽位写入字符串编号后，ISLAND-15 报出异常，刷新岗位后清零并消除告警"""
         self.leave(TRADE_LEAD, field_commission=1)
-        working.put(None, economy.TRADERS, {self.trade_type: str(TRADE_LEAD)})
+        _store.put(None, economy.TRADERS, {self.trade_type: str(TRADE_LEAD)})
         self.assertEqual(self.flagged(), ["ISLAND-15"])
         basement.update_work_people()
         self.assertEqual(economy.main_trader(self.trade_type), 0)

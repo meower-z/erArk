@@ -10,8 +10,7 @@ CURRENT 是 save.json 的写出版本，STEPS[n] 将版本 n 的 JSON 升到 n +
 from collections.abc import Callable
 from typing import Any
 
-from Script.Modules.domains import needs, production
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, needs, production
 from Script.Modules.save_load import index
 from Script.Modules.save_load.adopt_legacy import (
     ISLAND_UI_FIELDS,
@@ -112,7 +111,7 @@ def fill_v2_needs(data: dict[str, Any]) -> dict[str, Any]:
     """
     added = {stat: 0 for stat in PICKLED_NEEDS.values()}
     tables = [c["data"] for c in data["characters"].values()]
-    tables.extend(data["data"].get(working.OFFSTAGE, {}).values())
+    tables.extend(data["data"].get(_store.OFFSTAGE, {}).values())
     for table in tables:
         if needs.KEY in table:
             table[needs.KEY] = {**added, **table[needs.KEY]}
@@ -202,7 +201,7 @@ def migrate_v30_roster_active(data: dict[str, Any]) -> dict[str, Any]:
     )
     active_keys = {str(cid) for cid in active_ids}
     clock = data.get("clock", 0)
-    offstage = state.get(working.OFFSTAGE)
+    offstage = state.get(_store.OFFSTAGE)
     for cid in active_ids:
         who = str(cid)
         if who in chars:
@@ -233,10 +232,10 @@ def migrate_v30_roster_active(data: dict[str, Any]) -> dict[str, Any]:
             if kept:
                 if offstage is None:
                     offstage = {}
-                    state[working.OFFSTAGE] = offstage
+                    state[_store.OFFSTAGE] = offstage
                 elif not isinstance(offstage, dict):
                     raise index.SaveRefused(
-                        f"存档的 {working.OFFSTAGE} 数据损坏"
+                        f"存档的 {_store.OFFSTAGE} 数据损坏"
                     )
                 existing = offstage.get(who)
                 if existing is None:
@@ -247,12 +246,12 @@ def migrate_v30_roster_active(data: dict[str, Any]) -> dict[str, Any]:
                         joined = ", ".join(sorted(conflicts))
                         raise index.SaveRefused(
                             f"角色 {who} 的数据在 characters 与"
-                            f" {working.OFFSTAGE} 中存在重复键：{joined}"
+                            f" {_store.OFFSTAGE} 中存在重复键：{joined}"
                         )
                     offstage[who] = {**existing, **kept}
                 else:
                     raise index.SaveRefused(
-                        f"角色 {who} 的 {working.OFFSTAGE} 数据损坏"
+                        f"角色 {who} 的 {_store.OFFSTAGE} 数据损坏"
                     )
     return data
 
@@ -327,7 +326,7 @@ def migrate_v33_explicit_lists(data: dict[str, Any]) -> dict[str, Any]:
         comm = state.get("base.commission")
         if isinstance(comm, dict) and isinstance(comm.get("ongoing"), dict):
             comm["ongoing"] = [[k, v] for k, v in comm["ongoing"].items()]
-        offstage = state.get(working.OFFSTAGE)
+        offstage = state.get(_store.OFFSTAGE)
         if isinstance(offstage, dict):
             for entry in offstage.values():
                 if isinstance(entry, dict) and isinstance(

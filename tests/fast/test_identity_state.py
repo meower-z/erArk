@@ -20,8 +20,7 @@ from unittest import mock
 
 from Script.Core import game_type, num, save_handle
 from Script.Kernel import core
-from Script.Modules.domains import identity, needs, roster
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, identity, needs, roster
 from Script.Modules.save_load import index
 from plugins.game_state_invariant_check import snapshot
 from tests import kernel_data, npc_templates
@@ -81,10 +80,11 @@ class IdentityTableTest(FastTestCase):
 
     def test_unchanged_write_records_nothing(self) -> None:
         """写入与当前值相同的身份时，缓冲区不产生任何写入效果"""
-        with working.based_on(core.state()) as buffer:
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
             identity.put(identity.of(7))
             identity.update(7, name="乙")
-            self.assertEqual(buffer.effects(), ())
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
 
 
 class IdentitySaveTest(FastTestCase):
@@ -137,7 +137,7 @@ class AdoptOldSaveTest(FastTestCase):
     def setUp(self) -> None:
         """打开以当前内核状态为基础的写入缓冲区"""
         super().setUp()
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_pickled_attributes_move_into_table(self) -> None:
         """
@@ -220,7 +220,7 @@ class FirstRecordAfterAdoptTest(FastTestCase):
             )
             characters[cid] = chara
         loaded: dict[str, Any] = {"character_data": characters}
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             identity.adopt_old_save(loaded)
             save_handle._normalize_loaded_save_paths(loaded)
         npc, player = records[6], records[0]
@@ -242,8 +242,8 @@ class ReconcileTest(FastTestCase):
             kernel_data.put(identity.put, record(cid, name))
             kernel_data.put(needs.set, cid, hunger=num.from_int(5))
         kernel_data.put(identity.discard, 51)
-        reconciled = working.reconcile(core.state())
-        offstage = core.value(reconciled, None, working.OFFSTAGE)
+        reconciled = kernel_data.reconcile(core.state())
+        offstage = core.value(reconciled, None, _store.OFFSTAGE)
         assert isinstance(offstage, Mapping)
         self.assertNotIn("51", offstage)
         self.assertIn("52", offstage)

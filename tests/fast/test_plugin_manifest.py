@@ -343,12 +343,9 @@ class PluginManifestTest(FastTestCase):
                 "graph",
                 "sampling",
                 "game_state_invariant_check",
-                "working_buffer",
                 "rulec",
             },
         )
-        for dep, child in (("working_buffer", "game_state_invariant_check"),):
-            self.assertLess(ids.index(dep), ids.index(child))
         by_id = {m.id: m for m in discovered}
         for plugin_id in (
             "condition_filter",
@@ -363,10 +360,7 @@ class PluginManifestTest(FastTestCase):
                 PythonComponent(package=f"plugins.{plugin_id}", optional=None),
             )
         self.assertEqual(by_id["sampling"].dependencies, ())
-        for pid, expected_deps in (
-            ("rulec", ()),
-            ("working_buffer", ()),
-        ):
+        for pid, expected_deps in (("rulec", ()),):
             m = by_id[pid]
             self.assertEqual(m.dependencies, expected_deps)
             self.assertIsNone(m.rust)
@@ -376,7 +370,7 @@ class PluginManifestTest(FastTestCase):
             )
             self.assertIsNone(m.optional)
         invariant_manifest = by_id["game_state_invariant_check"]
-        self.assertEqual(invariant_manifest.dependencies, ("working_buffer",))
+        self.assertEqual(invariant_manifest.dependencies, ())
         self.assertIsNone(invariant_manifest.rust)
         expected_optional = OptionalPluginConfig(
             modules=("plugins.game_state_invariant_check.plugin",),

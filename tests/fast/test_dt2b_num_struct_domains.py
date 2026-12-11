@@ -1,5 +1,5 @@
 """
-验证 DT-2b 的 9 个结构体域在实时 World 上走列式单字段直读与标准 working.put 无变更空写短路（零 get_struct_view），
+验证 DT-2b 的 9 个结构体域在实时 World 上走列式单字段直读与 _store 无变更空写短路（零 get_struct_view），
 并保持草稿暂存、离场角色、ReadOnlyWorldView 读槽追踪、快照隔离与 GameState 读取完全一致。
 """
 
@@ -24,7 +24,7 @@ from Script.Modules.domains import (
     roster,
     wardrobe,
 )
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 
@@ -41,7 +41,7 @@ class DT2BNumStructDomainsTest(FastTestCase):
     def _seed_live_world(self) -> None:
         """在核心状态里为 10 个含 Num 结构体域写入非默认值并同步至实时 World"""
         now = game_time.now()
-        with working.based_on(core.state()) as buf:
+        with kernel_data.writing():
             needs.set(
                 1,
                 tired=num.from_int(40),
@@ -120,8 +120,6 @@ class DT2BNumStructDomainsTest(FastTestCase):
             wardrobe.set_part(1, "cloth_wear", 1, [101])
             fridge.add(fridge.MILK, 1, 120)
             fridge.add(fridge.URINE, 1, 45)
-            effects = buf.effects()
-        core.reset_state(core.preview(core.state(), effects))
 
     def test_live_world_reads_and_noop_writes_skip_get_struct_view(
         self,
@@ -293,7 +291,7 @@ class DT2BNumStructDomainsTest(FastTestCase):
         preg_snap = pregnancy.of(1)
         plant_snap = power.plant()
 
-        pick_buf = working.open_pick()
+        draft = core.begin_pick_draft()
         try:
             needs.add(1, "tired", num.from_int(10))
             h_meters.add(1, "eja", num.from_int(25))
@@ -329,15 +327,13 @@ class DT2BNumStructDomainsTest(FastTestCase):
             self.assertEqual(pregnancy.milk_max(1, snap), 350)
             self.assertEqual(fridge.table(fridge.MILK, snap), {1: 120})
         finally:
-            working.finish_pick(pick_buf)
+            core.end_pick_draft(draft)
 
         self.assertEqual(needs.get(1, "tired"), num.from_int(40))
         self.assertEqual(h_meters.get(1, "eja"), num.from_int(250))
 
-        with working.based_on(core.state()) as buf:
+        with kernel_data.writing():
             roster.remove(1)
-            effects = buf.effects()
-        core.reset_state(core.preview(core.state(), effects))
         self.assertFalse(core.world().has_character("1"))
         self.assertEqual(needs.get(1, "tired"), num.from_int(40))
         self.assertEqual(h_meters.get(1, "eja"), num.from_int(250))

@@ -15,13 +15,12 @@ from Script.Kernel import core
 from Script.Modules.domains import chara_life, facility, identity, medical, medical_patient, roster
 from Script.Modules.gameplay_resolution import medical_department_service as dept
 from Script.Modules.gameplay_resolution import medical_management_service as mgmt
-from plugins import working_buffer as working
 from Script.System.Medical_System import medical_constant as mc
 from Script.System.Medical_System import medical_service
 from Script.Modules.save_load import kernel_state
 S = mc.MedicalPatientState
 core.reset_state(core.GameState(kernel_state.first_clock(), {}, {}))
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid, name in ((0, "doctor"), (1, "a"), (2, "b")):
         identity.put(identity.Identity(cid, name=name))
     medical_service.init_medical_department_data()

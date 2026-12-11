@@ -25,7 +25,6 @@ from Script.Modules.domains import (
     work,
 )
 from Script.Modules.gameplay_resolution import actions
-from plugins import working_buffer as working
 from Script.Modules.save_load import reset
 from Script.System.Dormitory_System import common as dormitory_common
 from plugins.game_state_invariant_check.check_registry import get_all_checks
@@ -79,7 +78,7 @@ class LoadResetRepairsTest(FastTestCase):
     def failures(self, check_id: str) -> list[Any]:
         """在当前 GameState 上运行指定静态检查项并返回全部失败记录"""
         _name, run = get_all_checks()[check_id]
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             return run()
 
     def test_needs_bounds_and_angry_repair_via_load_reset(self) -> None:

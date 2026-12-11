@@ -19,7 +19,6 @@ from Script.Core import constant, flow_handle
 from Script.Kernel import core
 from Script.Modules.domains import flags, identity, tallies, warehouse
 from Script.Modules.gameplay_resolution import aromatherapy_query
-from plugins import working_buffer as working
 from Script.Modules.tk_ui import player_pick
 from Script.Protocol import boundary_snapshot as bs
 from Script.UI.Moudle import draw
@@ -192,12 +191,12 @@ class _AromatherapyWorld(FastTestCase):
 
     def snapshot(self, selected: int = 0) -> bs.AromatherapySnapshot:
         """在当前内核状态工作集中调用 build_aromatherapy_snapshot 生成快照。"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             return aromatherapy_query.build_aromatherapy_snapshot(selected)
 
     def plan(self, recipe_id: int) -> bs.AromatherapyActionPlan:
         """在当前内核状态工作集中调用 plan_aromatherapy_action 生成行动计划。"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             return aromatherapy_query.plan_aromatherapy_action(recipe_id)
 
     def options(self) -> dict[int, bs.AromatherapyRecipeOption]:
@@ -336,7 +335,7 @@ class AromatherapyPanelTest(_AromatherapyWorld):
             flow_handle, "askfor_all", self.screen.askfor_all
         )
         self.enterContext(ask)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.panel = aromatherapy_panel.Aromatherapy_Panel(100)
 
     def patch_query(self, name: str, value: object) -> mock.MagicMock:

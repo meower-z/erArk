@@ -2,7 +2,7 @@
 角色的数值表：{id的字符串: 数值} 形状的角色键共用的只读视图与操作
 ============================================================
 body.status（status）、inventory.items（inventory）与 body.manage（body_manage）的值都是这个形状。
-前两个键归各自模块的规则所有。规则经 working.fold_all 用 fold 套用操作。body.manage 的写入整值替换这个键。
+body.status 与 inventory.items 经 record 直接读写实时 World，body.manage 的写入整值替换这个键。
 读出的 Table 是只读的 Mapping，键为 int。
 """
 
@@ -10,7 +10,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, state as kernel_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 
 class Table[V: int](Mapping[int, V]):
@@ -40,88 +40,6 @@ class Table[V: int](Mapping[int, V]):
     def __contains__(self, key: object) -> bool:
         """表里有 id 为 key 的项时为 True"""
         return str(key) in self._raw
-
-
-def _same_num(a: object, b: object) -> bool:
-    return type(a) is type(b) and a == b
-
-
-def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
-    """
-    数值表的一次持久化局部更新，交回新表，old 不变；无实际变化时原样返回 old。
-    add 给一项加 by 并按 max、min 夹住，缺项报 KeyError；
-    set 更新给出各项；drop 删掉给出各项（缺项跳过）；replace 整表替换。
-    Keyword arguments:
-    old -- 当前的表
-    op -- "add"、"set"、"drop" 或 "replace"，别的名字报 ValueError
-    operand -- 各操作对应的参数
-    Return arguments:
-    JSON -- 新的持久化表或原表 old
-    """
-    table = cast(Mapping[str, int], old)
-    if op == "replace":
-        if kernel_state.same_map(operand, old):
-            return old
-        target = cast(Mapping[str, int], operand)
-        if len(table) == len(target) and all(
-            key in table and _same_num(table[key], val)
-            for key, val in target.items()
-        ):
-            return old
-        return kernel_state.frozen_data(cast(Mapping[str, core.JSON], target))
-    if op == "set":
-        updates = cast(Mapping[str, int], operand)
-        if len(updates) == 1:
-            ((key, val),) = updates.items()
-            if key in table and _same_num(table[key], val):
-                return old
-            return kernel_state.map_set(
-                cast(Mapping[str, core.JSON], table), key, val
-            )
-        batch: kernel_state.MapBatch | None = None
-        for key, val in updates.items():
-            if key in table and _same_num(table[key], val):
-                continue
-            if batch is None:
-                batch = kernel_state.MapBatch(
-                    cast(Mapping[str, core.JSON], table)
-                )
-            batch[key] = val
-        return old if batch is None else batch.finish()
-    if op == "add":
-        args = cast(Mapping[str, Any], operand)
-        key = str(args["id"])
-        prev = table[key]
-        value = prev + args["by"]
-        if "max" in args:
-            value = min(args["max"], value)
-        if "min" in args:
-            value = max(args["min"], value)
-        if _same_num(prev, value):
-            return old
-        return kernel_state.map_set(
-            cast(Mapping[str, core.JSON], table), key, value
-        )
-    if op == "drop":
-        keys = cast(tuple[str, ...], operand)
-        if len(keys) == 1:
-            key = keys[0]
-            if key not in table:
-                return old
-            return kernel_state.map_delete(
-                cast(Mapping[str, core.JSON], table), key
-            )
-        batch = None
-        for key in keys:
-            if key not in table:
-                continue
-            if batch is None:
-                batch = kernel_state.MapBatch(
-                    cast(Mapping[str, core.JSON], table)
-                )
-            batch.pop(key, None)
-        return old if batch is None else batch.finish()
-    raise ValueError(f"no table op {op}")
 
 
 def add_operand[V: int](
@@ -167,14 +85,36 @@ def stored(table: Mapping[int, int]) -> core.StateData:
 
 def record(who: str, key: str, op: str, operand: core.JSON) -> None:
     """
-    给数值表记一次操作，写进当前缓冲区；fold 返回原表时由 working.change 短路跳过
+    直接对实时 World 的数值表执行一次局部更新；无实际变化时短路跳过
     Keyword arguments:
     who -- 角色键
     key -- 表的键名
-    op -- 操作名，见 fold
-    operand -- 操作数，见 fold
+    op -- 操作名："add"、"set"、"drop" 或 "replace"，别的名字报 ValueError
+    operand -- 各操作对应的参数
     """
-    working.change(who, key, op, operand)
+    if op == "add":
+        args = cast(Mapping[str, Any], operand)
+        subkey = str(args["id"])
+        table = cast(Mapping[str, int], _store.get(who, key))
+        value = table[subkey] + args["by"]
+        if "max" in args:
+            value = min(args["max"], value)
+        if "min" in args:
+            value = max(args["min"], value)
+        _store.set_family_entry(who, key, subkey, value)
+        return
+    if op == "set":
+        for subkey, val in cast(Mapping[str, int], operand).items():
+            _store.set_family_entry(who, key, subkey, val)
+        return
+    if op == "drop":
+        for subkey in cast(tuple[str, ...], operand):
+            _store.delete_family_entry(who, key, subkey)
+        return
+    if op == "replace":
+        _store.put(who, key, operand)
+        return
+    raise ValueError(f"no table op {op}")
 
 
 def taken(loaded_dict: dict[str, Any], name: str) -> Iterator[tuple[int, Any]]:

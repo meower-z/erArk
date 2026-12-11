@@ -10,10 +10,9 @@ import sys
 from unittest import mock
 
 from Script.Config import config_def, game_config
-from Script.Kernel import core
 from Script.Modules.domains import abilities, relations
 from Script.Modules.gameplay_resolution import talent_up_service as svc
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.UI.Moudle import draw
 from Script.UI.Panel import talent_up_panel
 from tests.fast.base import FastTestCase
@@ -47,7 +46,7 @@ class TalentUpServiceCase(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         relations.favorability.set(1, {0: 0})
         relations.trust.set(1, 0)
 

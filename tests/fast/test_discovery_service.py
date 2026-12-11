@@ -13,7 +13,6 @@ from Script.Kernel import core
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import hidden_sex_service, intent
 from Script.Modules.gameplay_resolution import npc_reactions, npc_starters
-from plugins import working_buffer as working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
@@ -81,10 +80,9 @@ class PlanDiscoveryTest(FastTestCase):
         Return arguments:
         None -- 无返回值
         """
-        with kernel_data.writing():
+        with kernel_data.writing(), kernel_data.capture_interrupts() as interrupted:
             plan()
-            interrupted = working.pending_interrupts()
-        self.assertEqual(interrupted, (str(FINDER),))
+        self.assertEqual(tuple(interrupted), (str(FINDER),))
         head = npc_reactions.pick_constraint(str(FINDER))
         assert isinstance(head, core.Intercept)
         act = head.value

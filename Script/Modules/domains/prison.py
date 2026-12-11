@@ -15,7 +15,7 @@ from typing import Any, cast
 from Script.Config import game_config
 from Script.Design import game_time
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 PRISONERS = "base.prisoners"
 """ 囚犯名册在全局数据里的键 """
@@ -42,8 +42,6 @@ _SETTINGS_OLD_KEYS = (
     "sex_assistant_ai_ban_behavior_id_list",
 )
 
-working.register(PRISONERS, {})
-working.register(SETTINGS, None)
 schema.declare_family(
     PRISONERS, "global", schema.Bag(core.EMPTY_DATA), sparse=True
 )
@@ -51,20 +49,20 @@ schema.declare_bag(SETTINGS, "global", default=None)
 
 
 def _raw_prisoners(
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> Mapping[str, Mapping[str, core.JSON]]:
     return cast(
         Mapping[str, Mapping[str, core.JSON]],
-        working.get(None, PRISONERS, game),
+        _store.get(None, PRISONERS, game),
     )
 
 
 def _put_prisoners(new: Mapping[str, Mapping[str, core.JSON]]) -> None:
-    if not working.same(new, _raw_prisoners()):
-        working.put(None, PRISONERS, cast(core.JSON, new))
+    if not _store.same(new, _raw_prisoners()):
+        _store.put(None, PRISONERS, cast(core.JSON, new))
 
 
-def prisoners(game: core.GameState | None = None) -> dict[int, list[Any]]:
+def prisoners(game: _store.StateView | None = None) -> dict[int, list[Any]]:
     """全部在册囚犯的记录：角色id 到 [入狱时间(GameTime), 逃脱概率]，按角色id升序排列"""
     stored = _raw_prisoners(game)
     if not stored:
@@ -78,7 +76,7 @@ def prisoners(game: core.GameState | None = None) -> dict[int, list[Any]]:
     }
 
 
-def prisoner_ids(game: core.GameState | None = None) -> tuple[int, ...]:
+def prisoner_ids(game: _store.StateView | None = None) -> tuple[int, ...]:
     """全部在册囚犯的角色id，按角色id升序排列"""
     stored = _raw_prisoners(game)
     if not stored:
@@ -86,13 +84,13 @@ def prisoner_ids(game: core.GameState | None = None) -> tuple[int, ...]:
     return tuple(sorted(int(cid) for cid in stored))
 
 
-def is_prisoner(cid: int, game: core.GameState | None = None) -> bool:
+def is_prisoner(cid: int, game: _store.StateView | None = None) -> bool:
     """角色是否在囚犯名册里"""
     return str(cid) in _raw_prisoners(game)
 
 
 def escape_probability(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> int | float:
     """一名在册囚犯的逃脱概率，不在名册时报 KeyError"""
     return cast(int | float, _raw_prisoners(game)[str(cid)]["escape"])
@@ -156,9 +154,9 @@ def remap(old_to_new: Mapping[int, int]) -> None:
 
 
 def _settings_blob(
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> Mapping[str, core.JSON] | None:
-    stored = working.get(None, SETTINGS, game)
+    stored = _store.get(None, SETTINGS, game)
     if stored is None:
         return None
     return cast(Mapping[str, core.JSON], stored)
@@ -185,15 +183,15 @@ def _put_settings(**part: core.JSON) -> None:
         }
     )
     new = {**base, **part}
-    if stored is None or not working.same(new, stored):
-        working.put(None, SETTINGS, cast(core.JSON, new))
+    if stored is None or not _store.same(new, stored):
+        _store.put(None, SETTINGS, cast(core.JSON, new))
 
 
-def settings(game: core.GameState | None = None) -> dict[int, int]:
+def settings(game: _store.StateView | None = None) -> dict[int, int]:
     """
     监禁调教设置表。未写入过键时按配置表各项返回 0
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 设置id到设置值
     """
@@ -207,7 +205,7 @@ def settings(game: core.GameState | None = None) -> dict[int, int]:
 
 
 def setting(
-    cid: int, default: int = 0, game: core.GameState | None = None
+    cid: int, default: int = 0, game: _store.StateView | None = None
 ) -> int:
     """
     读取一项监禁调教设置
@@ -273,7 +271,7 @@ def fill_missing_settings() -> int:
     return added
 
 
-def cleaning(game: core.GameState | None = None) -> bool:
+def cleaning(game: _store.StateView | None = None) -> bool:
     """
     调教前清洗准备开关
     Keyword arguments:
@@ -295,7 +293,7 @@ def set_cleaning(value: bool) -> None:
         _put_settings(cleaning=bool(value))
 
 
-def lubrication(game: core.GameState | None = None) -> bool:
+def lubrication(game: _store.StateView | None = None) -> bool:
     """
     调教前润滑准备开关
     Keyword arguments:
@@ -319,7 +317,7 @@ def set_lubrication(value: bool) -> None:
         _put_settings(lubrication=bool(value))
 
 
-def tools(game: core.GameState | None = None) -> dict[int, int]:
+def tools(game: _store.StateView | None = None) -> dict[int, int]:
     """
     调教前道具启用表
     Keyword arguments:
@@ -334,7 +332,7 @@ def tools(game: core.GameState | None = None) -> dict[int, int]:
     return {int(k): v for k, v in raw.items()}
 
 
-def tool(tool_id: int, game: core.GameState | None = None) -> int:
+def tool(tool_id: int, game: _store.StateView | None = None) -> int:
     """
     读取一个调教前道具的启用标志，缺项为 0
     Keyword arguments:
@@ -370,7 +368,7 @@ def set_tool(tool_id: int, value: int) -> None:
     _put_settings(tools=cast(core.JSON, raw))
 
 
-def assistant_behaviors(game: core.GameState | None = None) -> list[str]:
+def assistant_behaviors(game: _store.StateView | None = None) -> list[str]:
     """
     调教助手的指定行为列表
     Keyword arguments:
@@ -398,7 +396,9 @@ def toggle_assistant_behavior(behavior_id: str) -> None:
     _put_settings(assistant_behaviors=tuple(items))
 
 
-def assistant_ban_behaviors(game: core.GameState | None = None) -> list[str]:
+def assistant_ban_behaviors(
+    game: _store.StateView | None = None,
+) -> list[str]:
     """
     调教助手的禁止行为列表
     Keyword arguments:
@@ -458,7 +458,7 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
                 )
                 converted[str(cid)] = {"since": since, "escape": rec[1]}
         if converted:
-            working.put(None, PRISONERS, cast(core.JSON, converted))
+            _store.put(None, PRISONERS, cast(core.JSON, converted))
     if any(name in found for name in _SETTINGS_OLD_KEYS):
         raw_settings = kept.get("confinement_training_setting", {})
         raw_tools = kept.get("pre_training_tool_dict", {})
@@ -474,5 +474,5 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
                 kept.get("sex_assistant_ai_ban_behavior_id_list", ())
             ),
         }
-        working.put(None, SETTINGS, cast(core.JSON, blob))
+        _store.put(None, SETTINGS, cast(core.JSON, blob))
     return len(PICKLED_TYPES) - len(kept) if version < 14 else 0

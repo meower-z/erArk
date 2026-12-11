@@ -1,8 +1,7 @@
 """
 列式世界只读视角缓存原语
 ========================
-按当前 World（含 epoch、名册代际、时钟与表级单调写计数）缓存纯只读查询结果；
-离线覆盖缓冲（working.based_on / open_pick）下按缓冲区与依赖键修订号缓存。
+按当前 World（含 epoch、名册代际、时钟与表级单调写计数）缓存纯只读查询结果。
 在事件触发器读追踪视图（TrackedGameState / ReadOnlyWorldView）下自动旁路缓存，保证读槽记录完整。
 """
 
@@ -11,24 +10,17 @@ from typing import Any, cast
 import weakref
 
 from Script.Kernel import core
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
-_cached_kind: int = 0
 _cached_world: weakref.ReferenceType[core.World] | None = None
-_cached_buffer: object = None
-_cached_game: object = None
 _cached_meta: tuple[int, ...] = ()
 _cache: dict[tuple[object, ...], tuple[tuple[int, ...], Any]] = {}
 
 
 def clear_cache() -> None:
     """清空只读视角快照缓存（用于测试隔离或显式重置）。"""
-    global _cached_kind, _cached_world, _cached_buffer
-    global _cached_game, _cached_meta
-    _cached_kind = 0
+    global _cached_world, _cached_meta
     _cached_world = None
-    _cached_buffer = None
-    _cached_game = None
     _cached_meta = ()
     _cache.clear()
 
@@ -47,70 +39,24 @@ def cached_query[T](
     Return arguments:
     T -- 只读查询结果
     """
-    global _cached_kind, _cached_world, _cached_buffer
-    global _cached_game, _cached_meta
-    if working.is_live_path():
-        world = core.world()
-        meta = (world.epoch, world.roster_epoch, world.clock)
-        revs = (
-            *world.table_revisions(deps),
-            world.table_rev(working.OFFSTAGE),
-        )
-        same_scope = (
-            _cached_kind == 1
-            and _cached_world is not None
-            and _cached_world() is world
-            and _cached_meta == meta
-        )
-        if not same_scope:
-            _cached_kind = 1
-            _cached_world = weakref.ref(world)
-            _cached_buffer = None
-            _cached_game = None
-            _cached_meta = meta
-            _cache.clear()
-    else:
-        if core.has_read_view() or core.world_read_view() is not None:
-            return compute()
-        buffer, game, revs = working.revision(
-            *deps, working.ROSTER_REVISION, working.OFFSTAGE
-        )
-        if isinstance(game, core.World):
-            meta = (game.epoch, game.roster_epoch, game.clock)
-            revs = (
-                *revs,
-                *game.table_revisions(deps),
-                game.table_rev(working.OFFSTAGE),
-            )
-            same_scope = (
-                _cached_kind == 2
-                and _cached_buffer is buffer
-                and _cached_world is not None
-                and _cached_world() is game
-                and _cached_meta == meta
-            )
-            if not same_scope:
-                _cached_kind = 2
-                _cached_world = weakref.ref(game)
-                _cached_buffer = buffer
-                _cached_game = None
-                _cached_meta = meta
-                _cache.clear()
-        elif type(game) is core.GameState:
-            same_scope = (
-                _cached_kind == 3
-                and _cached_buffer is buffer
-                and _cached_game is game
-            )
-            if not same_scope:
-                _cached_kind = 3
-                _cached_world = None
-                _cached_buffer = buffer
-                _cached_game = game
-                _cached_meta = ()
-                _cache.clear()
-        else:
-            return compute()
+    global _cached_world, _cached_meta
+    if core.has_read_view() or core.world_read_view() is not None:
+        return compute()
+    world = core.world()
+    meta = (world.epoch, world.roster_epoch, world.clock)
+    revs = (
+        *world.table_revisions(deps),
+        world.table_rev(_store.OFFSTAGE),
+    )
+    same_scope = (
+        _cached_world is not None
+        and _cached_world() is world
+        and _cached_meta == meta
+    )
+    if not same_scope:
+        _cached_world = weakref.ref(world)
+        _cached_meta = meta
+        _cache.clear()
     hit = _cache.get(query_key)
     if hit is not None and hit[0] == revs:
         return cast(T, hit[1])

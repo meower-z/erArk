@@ -14,7 +14,7 @@ from typing import Any, cast
 from Script.Core import game_type
 from Script.Design import game_time
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 KEY = "history.first_record"
 """ 当前周目初次记录在角色数据里的键 """
@@ -50,8 +50,6 @@ _INT_KEY_DICTS = (
 _STR_KEY_DICTS = ("first_mark_dict", "first_h_mode_dict")
 _ALL_DICTS = _INT_KEY_DICTS + _STR_KEY_DICTS
 
-working.register(KEY, {})
-working.register(HISTORY, {})
 schema.declare_struct(
     KEY,
     "character",
@@ -209,13 +207,13 @@ def _raw_has_any(raw: Mapping[str, Any]) -> bool:
     )
 
 
-def get(cid: int, field: str, game: working.StateView | None = None) -> Any:
+def get(cid: int, field: str, game: _store.StateView | None = None) -> Any:
     """快速读取单个标量字段"""
     if game is None and cid in _open:
         return getattr(_open[cid], field)
     if field not in _SCALAR_DEFAULTS:
         raise KeyError(f"{KEY} has no scalar field {field}")
-    raw = working.get_field(str(cid), KEY, field, _SCALAR_DEFAULTS[field], game)
+    raw = _store.get_field(str(cid), KEY, field, _SCALAR_DEFAULTS[field], game)
     if field in _TIME_FIELDS:
         return _decode_time(raw)
     if field in _PLACE_FIELDS:
@@ -224,13 +222,13 @@ def get(cid: int, field: str, game: working.StateView | None = None) -> Any:
 
 
 def part_sex(
-    cid: int, part_id: int, game: working.StateView | None = None
+    cid: int, part_id: int, game: _store.StateView | None = None
 ) -> dict[str, Any] | None:
     """读取单个部位的破处/部位交初体验记录，无记录时返回 None"""
     if game is None and cid in _open:
         rec = _open[cid].first_part_sex_dict.get(part_id)
         return dict(rec) if rec is not None else None
-    parts = working.get_field(
+    parts = _store.get_field(
         str(cid), KEY, "first_part_sex_dict", core.EMPTY_DATA, game
     )
     entry = parts.get(str(part_id)) if isinstance(parts, Mapping) else None
@@ -239,67 +237,67 @@ def part_sex(
     return cast(dict[str, Any], _decode_entry("first_part_sex_dict", entry))
 
 
-def has_any_record(cid: int, game: working.StateView | None = None) -> bool:
+def has_any_record(cid: int, game: _store.StateView | None = None) -> bool:
     """判断当前周目是否存在任何一条性行为履历"""
     if game is None and cid in _open:
         return _open[cid].has_any_record()
     return _raw_has_any(
-        cast(Mapping[str, Any], working.get(str(cid), KEY, game))
+        cast(Mapping[str, Any], _store.get(str(cid), KEY, game))
     )
 
 
 def has_part_sex(
-    cid: int, part_id: int, game: working.StateView | None = None
+    cid: int, part_id: int, game: _store.StateView | None = None
 ) -> bool:
     """零拷贝判断是否存在指定部位的初次性交记录"""
     if game is None and cid in _open:
         return part_id in _open[cid].first_part_sex_dict
-    parts = working.get_field(
+    parts = _store.get_field(
         str(cid), KEY, "first_part_sex_dict", core.EMPTY_DATA, game
     )
     return isinstance(parts, Mapping) and str(part_id) in parts
 
 
 def has_special(
-    cid: int, special_id: int, game: working.StateView | None = None
+    cid: int, special_id: int, game: _store.StateView | None = None
 ) -> bool:
     """零拷贝判断是否存在指定特殊履历"""
     if game is None and cid in _open:
         return special_id in _open[cid].first_special_record_dict
-    spec = working.get_field(
+    spec = _store.get_field(
         str(cid), KEY, "first_special_record_dict", core.EMPTY_DATA, game
     )
     return isinstance(spec, Mapping) and str(special_id) in spec
 
 
 def has_shoot_body(
-    cid: int, part_id: int, game: working.StateView | None = None
+    cid: int, part_id: int, game: _store.StateView | None = None
 ) -> bool:
     """零拷贝判断是否存在指定身体部位的初次射精记录"""
     if game is None and cid in _open:
         return part_id in _open[cid].first_shoot_body_dict
-    shoot = working.get_field(
+    shoot = _store.get_field(
         str(cid), KEY, "first_shoot_body_dict", core.EMPTY_DATA, game
     )
     return isinstance(shoot, Mapping) and str(part_id) in shoot
 
 
 def view(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> game_type.FIRST_RECORD:
     """按当前状态构造 FIRST_RECORD；editing 块内返回正在编辑的对象"""
     if game is None and cid in _open:
         return _open[cid]
     return _decode_record(
-        cast(Mapping[str, Any], working.get(str(cid), KEY, game))
+        cast(Mapping[str, Any], _store.get(str(cid), KEY, game))
     )
 
 
 def history(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> dict[int, game_type.FIRST_RECORD]:
     """读取全部历史周目履历，返回 {周目号int: FIRST_RECORD}"""
-    stored = cast(Mapping[str, Any], working.get(str(cid), HISTORY, game))
+    stored = cast(Mapping[str, Any], _store.get(str(cid), HISTORY, game))
     if not stored:
         return {}
     return {
@@ -327,19 +325,13 @@ def set(cid: int, **fields: Any) -> None:
             if name in _TIME_FIELDS
             else tuple(val) if name in _PLACE_FIELDS else cast(core.JSON, val)
         )
-        if not working.same(working.get_field(who, KEY, name, default), enc):
+        if not _store.same(_store.get_field(who, KEY, name, default), enc):
             changed.append((name, enc, default))
-    if not changed:
-        return
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
-    new = dict(stored)
     for name, enc, default in changed:
         if enc == default and type(enc) is type(default):
-            new.pop(name, None)
+            _store.delete_field(who, KEY, name)
         else:
-            new[name] = enc
-    if not working.same(stored, new):
-        working.put(who, KEY, cast(core.JSON, new))
+            _store.set_field(who, KEY, name, enc)
 
 
 @contextmanager
@@ -365,9 +357,9 @@ def editing(cid: int) -> Iterator[game_type.FIRST_RECORD]:
 
 def _commit(cid: int, record: game_type.FIRST_RECORD) -> None:
     new = _encode_record(record)
-    old = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
-    if not working.same(old, new):
-        working.put(str(cid), KEY, cast(core.JSON, new))
+    old = cast(Mapping[str, core.JSON], _store.get(str(cid), KEY))
+    if not _store.same(old, new):
+        _store.put(str(cid), KEY, cast(core.JSON, new))
 
 
 def clear(cid: int) -> None:
@@ -375,19 +367,19 @@ def clear(cid: int) -> None:
     if cid in _open:
         vars(_open[cid]).update(vars(game_type.FIRST_RECORD()))
         return
-    if working.get(str(cid), KEY):
-        working.put(str(cid), KEY, {})
+    if _store.get(str(cid), KEY):
+        _store.put(str(cid), KEY, {})
 
 
 def carry_for_new_round(
-    character_data: Mapping[int, Any], game: core.GameState | None = None
+    character_data: Mapping[int, Any], game: _store.StateView | None = None
 ) -> dict[str, core.JSON]:
     """新周目重置前导出所有角色的当前履历与历史周目履历（只导非空项）"""
     out: dict[str, core.JSON] = {}
     for cid in character_data:
-        cur = cast(Mapping[str, core.JSON], working.get(str(cid), KEY, game))
+        cur = cast(Mapping[str, core.JSON], _store.get(str(cid), KEY, game))
         hist = cast(
-            Mapping[str, core.JSON], working.get(str(cid), HISTORY, game)
+            Mapping[str, core.JSON], _store.get(str(cid), HISTORY, game)
         )
         if _raw_has_any(cur) or hist:
             out[str(cid)] = {
@@ -409,7 +401,7 @@ def restore_for_new_round(
     if cur and _raw_has_any(cur):
         hist[str(old_round)] = dict(cur)
     if hist:
-        working.put(str(cid), HISTORY, cast(core.JSON, hist))
+        _store.put(str(cid), HISTORY, cast(core.JSON, hist))
 
 
 def _remap_raw(
@@ -440,19 +432,19 @@ def _remap_raw(
 
 def remap_ids(cid: int, id_map: Mapping[int, int]) -> None:
     """重映射角色当前记录与全部历史周目记录里引用的角色id"""
-    cur = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
+    cur = cast(Mapping[str, core.JSON], _store.get(str(cid), KEY))
     if cur:
         new_cur = _remap_raw(cur, id_map)
-        if not working.same(cur, new_cur):
-            working.put(str(cid), KEY, cast(core.JSON, new_cur))
-    hist = cast(Mapping[str, core.JSON], working.get(str(cid), HISTORY))
+        if not _store.same(cur, new_cur):
+            _store.put(str(cid), KEY, cast(core.JSON, new_cur))
+    hist = cast(Mapping[str, core.JSON], _store.get(str(cid), HISTORY))
     if hist:
         new_hist = {
             str(r): _remap_raw(cast(Mapping[str, Any], rec), id_map)
             for r, rec in hist.items()
         }
-        if not working.same(hist, new_hist):
-            working.put(str(cid), HISTORY, cast(core.JSON, new_hist))
+        if not _store.same(hist, new_hist):
+            _store.put(str(cid), HISTORY, cast(core.JSON, new_hist))
 
 
 def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
@@ -464,7 +456,7 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
             if old_fr is not None:
                 enc = _encode_record(old_fr)
                 if enc:
-                    working.put(str(cid), KEY, cast(core.JSON, enc))
+                    _store.put(str(cid), KEY, cast(core.JSON, enc))
         if "first_record_history" in attrs:
             old_hist = attrs.pop("first_record_history")
             if isinstance(old_hist, Mapping) and old_hist:
@@ -474,5 +466,5 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
                     if rec is not None
                 }
                 if enc_hist:
-                    working.put(str(cid), HISTORY, cast(core.JSON, enc_hist))
+                    _store.put(str(cid), HISTORY, cast(core.JSON, enc_hist))
     return 0

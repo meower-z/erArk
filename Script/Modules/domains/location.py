@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from Script.Design import game_time
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 KEY = "base.location"
 """ 罗德岛所在位置在全局数据里的键 """
@@ -22,7 +22,6 @@ START = 17
 
 _DEFAULTS: Mapping[str, core.JSON] = {"country": START, "move": None}
 
-working.register(KEY, cast(core.JSON, _DEFAULTS))
 schema.declare_struct(
     KEY,
     "global",
@@ -32,46 +31,46 @@ schema.declare_struct(
 )
 
 
-def _stored(game: working.StateView | None = None) -> Mapping[str, Any]:
-    return cast(Mapping[str, Any], working.get(None, KEY, game))
+def _stored(game: _store.StateView | None = None) -> Mapping[str, Any]:
+    return cast(Mapping[str, Any], _store.get(None, KEY, game))
 
 
 def _put(**parts: core.JSON) -> None:
     if all(
-        working.same(val, working.get_field(None, KEY, name, _DEFAULTS[name]))
+        _store.same(val, _store.get_field(None, KEY, name, _DEFAULTS[name]))
         for name, val in parts.items()
     ):
         return
     old = _stored()
     new = {**old, **parts}
-    if not working.same(new, old):
-        working.put(None, KEY, new)
+    if not _store.same(new, old):
+        _store.put(None, KEY, new)
 
 
-def country(game: working.StateView | None = None) -> int:
+def country(game: _store.StateView | None = None) -> int:
     """
     罗德岛所在的国家
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     int -- 国家id
     """
-    return cast(int, working.get_field(None, KEY, "country", START, game))
+    return cast(int, _store.get_field(None, KEY, "country", START, game))
 
 
 def move(
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
 ) -> tuple[int, datetime.datetime] | None:
     """
     罗德岛正在进行的移动
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     tuple | None -- (目标国家id, 抵达时刻)，停着时为 None
     """
     going = cast(
         Mapping[str, Any] | None,
-        working.get_field(None, KEY, "move", None, game),
+        _store.get_field(None, KEY, "move", None, game),
     )
     if going is None:
         return None
@@ -80,7 +79,7 @@ def move(
 
 def set_move(to: int, at: datetime.datetime) -> None:
     """
-    让罗德岛开始移动，写进当前缓冲区。已在移动时换掉目标与抵达时刻
+    让罗德岛开始移动，写进当前 World。已在移动时换掉目标与抵达时刻
     Keyword arguments:
     to -- 目标国家id
     at -- 抵达时刻
@@ -89,8 +88,8 @@ def set_move(to: int, at: datetime.datetime) -> None:
 
 
 def arrive() -> None:
-    """罗德岛抵达移动的目标，写进当前缓冲区。所在国家换成目标，移动清掉。停着时报 TypeError"""
-    going = cast(Any, working.get_field(None, KEY, "move", None))
+    """罗德岛抵达移动的目标，写进当前 World。所在国家换成目标，移动清掉。停着时报 TypeError"""
+    going = cast(Any, _store.get_field(None, KEY, "move", None))
     _put(country=going["to"], move=None)
 
 

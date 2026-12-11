@@ -25,7 +25,6 @@ from Script.Modules.save_load import (
     reset,
     upgrade,
 )
-from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 
 SAVE_ID = "dt3_world_codec_test"
@@ -53,60 +52,75 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
         core.reset_world(w)
         self.assertIs(core.world(), w)
 
-        _store.set_field("1", flags.KEY, "be_bound", True)
-        self.assertIs(_store.get_field("1", flags.KEY, "be_bound", False), True)
-        self.assertIs(
-            _store.get_field(
-                "1", flags.KEY, "be_bound", False, w.read_only_view()
-            ),
-            True,
-        )
-        self.assertEqual(
-            _store.get_field("1", flags.KEY, "undeclared_flag", "fallback"),
-            "fallback",
-        )
-        _store.set_family_entry("1", "body.status", "10", 50_000)
-        self.assertEqual(
-            cast(dict[str, Any], _store.get("1", "body.status")).get("10"),
-            50_000,
-        )
-        _store.delete_family_entry("1", "body.status", "10")
-        self.assertNotIn("10", cast(Any, _store.get("1", "body.status")))
+        with w.transaction():
+            _store.set_field("1", flags.KEY, "be_bound", True)
+            self.assertIs(
+                _store.get_field("1", flags.KEY, "be_bound", False), True
+            )
+            self.assertIs(
+                _store.get_field(
+                    "1", flags.KEY, "be_bound", False, w.read_only_view()
+                ),
+                True,
+            )
+            self.assertEqual(
+                _store.get_field("1", flags.KEY, "undeclared_flag", "fallback"),
+                "fallback",
+            )
+            _store.set_family_entry("1", "body.status", "10", 50_000)
+            self.assertEqual(
+                cast(dict[str, Any], _store.get("1", "body.status")).get("10"),
+                50_000,
+            )
+            _store.delete_family_entry("1", "body.status", "10")
+            self.assertNotIn("10", cast(Any, _store.get("1", "body.status")))
 
-        _store.park_character(w, "1")
-        self.assertFalse(_store.has_character("1", w))
-        self.assertIs(_store.get_field("1", flags.KEY, "be_bound", False), True)
+            _store.park_character(w, "1")
+            self.assertFalse(_store.has_character("1", w))
+            self.assertIs(
+                _store.get_field("1", flags.KEY, "be_bound", False), True
+            )
 
-        _store.set_field("1", flags.KEY, "be_bound", False)
-        self.assertIs(_store.get_field("1", flags.KEY, "be_bound", True), False)
-        _store.set_field("2", needs.KEY, "hit_max", 1200)
-        self.assertEqual(_store.get_field("2", needs.KEY, "hit_max", 0), 1200)
+            _store.set_field("1", flags.KEY, "be_bound", False)
+            self.assertIs(
+                _store.get_field("1", flags.KEY, "be_bound", True), False
+            )
+            _store.set_field("2", needs.KEY, "hit_max", 1200)
+            self.assertEqual(
+                _store.get_field("2", needs.KEY, "hit_max", 0), 1200
+            )
 
-        _store.unpark_character(w, "1")
-        self.assertTrue(_store.has_character("1", w))
-        self.assertIs(_store.get_field("1", flags.KEY, "be_bound", True), False)
+            _store.unpark_character(w, "1")
+            self.assertTrue(_store.has_character("1", w))
+            self.assertIs(
+                _store.get_field("1", flags.KEY, "be_bound", True), False
+            )
 
-        _store.put(
-            None, identity.KEY, {"0": {"name": "博士"}, "1": {"name": "A"}}
-        )
-        _store.reconcile_world(
-            w,
-            lambda who, world: who
-            in cast(Any, _store.stored_value(None, identity.KEY, world) or {}),
-        )
-        off = _store.stored_value(None, _store.OFFSTAGE, w)
-        self.assertIsInstance(off, kernel_state_mod.PersistentMap)
-        self.assertNotIn("2", cast(Any, off))
+            _store.put(
+                None, identity.KEY, {"0": {"name": "博士"}, "1": {"name": "A"}}
+            )
+            _store.reconcile_world(
+                w,
+                lambda who, world: who
+                in cast(
+                    Any, _store.stored_value(None, identity.KEY, world) or {}
+                ),
+            )
+            off = _store.stored_value(None, _store.OFFSTAGE, w)
+            self.assertIsInstance(off, kernel_state_mod.PersistentMap)
+            self.assertNotIn("2", cast(Any, off))
 
-        _store.set_field("3", needs.KEY, "hit_max", 500)
-        _store.forget_offstage(w, "3")
-        self.assertEqual(_store.get_field("3", needs.KEY, "hit_max", 0), 0)
+            _store.set_field("3", needs.KEY, "hit_max", 500)
+            _store.forget_offstage(w, "3")
+            self.assertEqual(_store.get_field("3", needs.KEY, "hit_max", 0), 0)
 
-        w.set_table(
-            None, _store.OFFSTAGE, core.frozen_data({"1": {flags.KEY: {}}})
-        )
-        with self.assertRaisesRegex(RuntimeError, "in two places"):
-            _store.reconcile_world(w)
+            w.set_table(
+                None,
+                _store.OFFSTAGE,
+                core.frozen_data({"1": {flags.KEY: {}}}),
+            )
+            with self.assertRaisesRegex(RuntimeError, "in two places"):
+                _store.reconcile_world(w)
 
     def test_direct_world_save_load_bijection_and_world_settled_slot(
         self,
@@ -318,51 +332,101 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
         self.assertFalse(w.has_table("0", actions.OPEN))
         self.assertFalse(w.has_table("1", actions.OPEN))
 
-    def test_legacy_unannotated_derived_rebuilder_and_index_deletion(
+    def test_world_derived_rebuilder_updates_and_deletes_index(
         self,
     ) -> None:
-        """未标注 lambda 遗留派生重建回调与删除索引键在 World 上正确生效"""
+        """World 派生重建回调可直接就地更新并删除索引键"""
         w = core.World(schema.default_schema(), clock=10)
         w.set_index("p.drop_me", 1)
+
+        def _rebuild(world: core.World) -> None:
+            world.delete_index("p.drop_me")
+            world.set_index("p.keep", 42)
+
         with mock.patch.dict(derived_registry._derived, {}, clear=True):
-            derived_registry.register_derived(
-                "p.keep",
-                lambda g: core.GameState(
-                    g.clock,
-                    g.characters,
-                    g.data,
-                    core.frozen_data({"p.keep": 42}),
-                ),
-            )
+            derived_registry.register_derived("p.keep", _rebuild)
             derived_registry.rebuild_world(w)
         self.assertIsNone(w.get_index("p.drop_me"))
         self.assertEqual(w.get_index("p.keep"), 42)
 
-    def test_reset_steps_isolate_working_pick_buffer(self) -> None:
-        """在打开的 working 选择草稿内触发 Reset 时，步骤写入不落入外层草稿也不丢失"""
+    def test_reset_steps_isolate_world_pick_draft(self) -> None:
+        """在打开的 World 选择草稿内触发 Reset 时，步骤写入不落入外层草稿也不丢失"""
         wrote: list[bool] = []
 
-        def _write_step(
-            w: reset.ResetTarget, _why: object
-        ) -> reset.ResetTarget:
-            working.put(None, roster.NAMES, ("ResetName",))
+        def _write_step(w: core.World, _why: object) -> None:
+            _store.put(None, roster.NAMES, ("ResetName",))
             wrote.append(True)
-            return w
 
         step = reset.ResetStep("iso", frozenset({"dt3_iso"}), _write_step)
         with mock.patch.object(reset, "STEPS", (step,)):
-            buf = working.open_pick()
+            draft = core.begin_pick_draft()
             try:
-                working.put(None, roster.NAMES, ("DraftOnly",))
+                _store.put(None, roster.NAMES, ("DraftOnly",))
                 w = core.World(schema.default_schema(), clock=100)
                 core.reset_world(w, {"cause": "dt3_iso"})
             finally:
-                working.finish_pick(buf)
+                core.end_pick_draft(draft)
         self.assertEqual(wrote, [True])
         self.assertEqual(
             core.world().get_table(None, roster.NAMES),
             ("ResetName",),
         )
+
+    def test_write_during_pick_draft_and_settlement_encodes_committed_boundary(
+        self,
+    ) -> None:
+        """kernel_state.write 在活跃选择草稿与结算期仅写出已提交边界状态，不落盘未提交写入"""
+        w = core.World(schema.default_schema(), clock=100)
+        w.add_character(
+            "0",
+            core.Action(
+                "0",
+                core.idle.name,
+                None,
+                100,
+                0,
+                core.ActionStatus.FINISHED,
+                None,
+                True,
+            ),
+        )
+        w.set_table(None, roster.NAMES, ("Committed",))
+        core.reset_world(w, {"cause": "boot"})
+
+        pick_saved: list[object] = []
+        settle_saved: list[object] = []
+        from tests.fast.kernel_toys import Toy
+
+        toy = Toy()
+
+        @toy.input_hook(core.pick_next_action)
+        def _pick_hook(who: str) -> core.Intercept[core.Action]:
+            draft = core.begin_pick_draft()
+            try:
+                _store.put(None, roster.NAMES, ("DraftLeak",))
+                kernel_state.write("draft_slot", {})
+                loaded, _ = kernel_state.read_world("draft_slot")
+                assert loaded is not None
+                pick_saved.append(loaded.get_table(None, roster.NAMES))
+            finally:
+                core.end_pick_draft(draft)
+            return core.Intercept(
+                core.Action(who, core.idle.name, None, 100, 1)
+            )
+
+        @toy.input_hook(core.idle)
+        def _start_hook(act: core.Action) -> tuple[core.Action,]:
+            _store.put(None, roster.NAMES, ("MidStepLeak",))
+            kernel_state.write("settle_slot", {})
+            loaded, _ = kernel_state.read_world("settle_slot")
+            assert loaded is not None
+            settle_saved.append(loaded.get_table(None, roster.NAMES))
+            return (act,)
+
+        core.load((toy.module,))
+        core.step()
+        self.assertEqual(pick_saved, [("Committed",)])
+        self.assertEqual(settle_saved, [("Committed",)])
 
     def test_new_game_honors_rule_ownership_via_preview(self) -> None:
         """new_game 经 core.preview 应用初始效果，保留缺失角色移除的报错语义"""

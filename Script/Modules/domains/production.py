@@ -12,8 +12,7 @@ from typing import Any, TypedDict, cast
 
 from Script.Design import game_time
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
-from Script.Modules.domains import work
+from Script.Modules.domains import _store, work
 
 KEY = "base.production"
 """ 生产线在全局数据里的键 """
@@ -41,7 +40,6 @@ DEFAULT: Mapping[str, Mapping[str, object]] = {
 }
 """ 没有 base.production 时读到的值 """
 
-working.register(KEY, cast(core.JSON, DEFAULT))
 schema.declare_struct(
     KEY,
     "global",
@@ -54,36 +52,34 @@ schema.declare_struct(
 )
 
 
-def _table(game: working.StateView | None = None) -> Mapping[str, Mapping]:
-    return cast(Mapping[str, Mapping], working.get(None, KEY, game))
+def _table(game: _store.StateView | None = None) -> Mapping[str, Mapping]:
+    return cast(Mapping[str, Mapping], _store.get(None, KEY, game))
 
 
 def _kind_field(
-    kind: str, game: working.StateView | None = None
+    kind: str, game: _store.StateView | None = None
 ) -> Mapping[str, Any]:
     return cast(
         Mapping[str, Any],
-        working.get_field(
-            None, KEY, kind, cast(core.JSON, DEFAULT[kind]), game
-        ),
+        _store.get_field(None, KEY, kind, cast(core.JSON, DEFAULT[kind]), game),
     )
 
 
 def _put_kind(kind: str, **part: object) -> None:
     old_kind = _kind_field(kind)
     new_kind = {**old_kind, **part}
-    if working.same(new_kind, old_kind):
+    if _store.same(new_kind, old_kind):
         return
     table = _table()
-    working.put(None, KEY, cast(core.JSON, {**table, kind: new_kind}))
+    _store.put(None, KEY, cast(core.JSON, {**table, kind: new_kind}))
 
 
-def lines(kind: str, game: working.StateView | None = None) -> dict[int, Line]:
+def lines(kind: str, game: _store.StateView | None = None) -> dict[int, Line]:
     """
     一类生产线
     Keyword arguments:
     kind -- KINDS 里的种类
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 线id（int）到生产线，按线id升序排列
     """
@@ -94,7 +90,7 @@ def lines(kind: str, game: working.StateView | None = None) -> dict[int, Line]:
     }
 
 
-def workers(kind: str, game: core.GameState | None = None) -> list[int]:
+def workers(kind: str, game: _store.StateView | None = None) -> list[int]:
     """
     返回一类生产线的工人名单，按对应岗位由 work.roster 实时算出
     Keyword arguments:
@@ -278,5 +274,5 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
             raw = kept[name].items()
             table[kind]["lines"] = {str(i): _pickled_line(v) for i, v in raw}
     if found:
-        working.put(None, KEY, cast(core.JSON, table))
+        _store.put(None, KEY, cast(core.JSON, table))
     return len(PICKLED_TYPES) - len(kept) if version < 8 else 0

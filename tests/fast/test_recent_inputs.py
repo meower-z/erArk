@@ -23,7 +23,6 @@ from Script.Core import input_cache, save_handle
 from Script.Design import handle_premise
 from Script.Kernel import core
 from Script.Modules.domains import country, history
-from plugins import working_buffer as working
 from Script.Modules.save_load import index, kernel_state
 from Script.Modules.tk_ui import orders
 from Script.Protocol import ScriptedUiPort, script
@@ -70,11 +69,11 @@ class OrdersKernelTest(KernelTestCase):
 
     def run_world(self, state: core.GameState) -> None:
         """
-        向内核载入玩具插件、orders 与 working，并以 state 初始化内核状态
+        向内核载入玩具插件与 orders，并以 state 初始化内核状态
         Keyword arguments:
         state -- 起始 GameState
         """
-        core.load((self.toy.module, orders, working))
+        core.load((self.toy.module, orders))
         core.reset_state(state)
 
     def pick_typing(self, *typed: str) -> None:

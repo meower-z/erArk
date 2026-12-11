@@ -14,8 +14,7 @@ from typing import Any, cast
 from Script.Config import game_config
 from Script.Design import game_time
 from Script.Kernel import core, schema
-from Script.Modules.domains import npc_template
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, npc_template
 
 KEY = "player.collection"
 """ 玩家收藏品在角色数据里的键 """
@@ -57,7 +56,6 @@ _NPC_KEYED_MAPS = (
     "urine_total",
 )
 
-working.register(KEY, {})
 schema.declare_struct(
     KEY,
     "character",
@@ -165,15 +163,15 @@ def _decode(name: str, raw: core.JSON) -> Any:
 
 
 def _raw(
-    cid: int = 0, game: working.StateView | None = None
+    cid: int = 0, game: _store.StateView | None = None
 ) -> Mapping[str, core.JSON]:
-    return cast(Mapping[str, core.JSON], working.get(str(cid), KEY, game))
+    return cast(Mapping[str, core.JSON], _store.get(str(cid), KEY, game))
 
 
-def get(name: str, cid: int = 0, game: working.StateView | None = None) -> Any:
+def get(name: str, cid: int = 0, game: _store.StateView | None = None) -> Any:
     """读收藏品的一项，容器返回新副本"""
     return _decode(
-        name, working.get_field(str(cid), KEY, name, _DEFAULTS[name], game)
+        name, _store.get_field(str(cid), KEY, name, _DEFAULTS[name], game)
     )
 
 
@@ -190,7 +188,7 @@ def _same(a: core.JSON, b: core.JSON) -> bool:
 
 
 def update(cid: int = 0, **values: Any) -> None:
-    """更新收藏品的一项或多项，写进当前缓冲区。值未变时不写"""
+    """更新收藏品的一项或多项，按列直写当前 World。值未变时不写"""
     if not values:
         return
     who = str(cid)
@@ -198,27 +196,23 @@ def update(cid: int = 0, **values: Any) -> None:
     for name, val in values.items():
         encoded = _encode(name, val)
         default = _DEFAULTS[name]
-        if not _same(working.get_field(who, KEY, name, default), encoded):
+        if not _same(_store.get_field(who, KEY, name, default), encoded):
             changed.append((name, encoded, default))
-    if not changed:
-        return
-    new = dict(_raw(cid))
     for name, encoded, default in changed:
         if _same(encoded, default):
-            new.pop(name, None)
+            _store.delete_field(who, KEY, name)
         else:
-            new[name] = encoded
-    working.put(who, KEY, cast(core.JSON, new))
+            _store.set_field(who, KEY, name, encoded)
 
 
 def put(name: str, value: Any, cid: int = 0) -> None:
-    """替换收藏品的一项，写进当前缓冲区"""
+    """替换收藏品的一项，写进当前 World"""
     update(cid, **{name: value})
 
 
 def bonus(bonus_id: int, cid: int = 0) -> bool:
     """一项收集解锁奖励是否已获得"""
-    raw = working.get_field(str(cid), KEY, "collection_bonus", core.EMPTY_DATA)
+    raw = _store.get_field(str(cid), KEY, "collection_bonus", core.EMPTY_DATA)
     return bool(cast(Mapping[str, bool], raw).get(str(bonus_id), False))
 
 
@@ -231,7 +225,7 @@ def set_bonus(bonus_id: int, value: bool = True, cid: int = 0) -> None:
 
 def has_soft_eggs(cid: int = 0) -> bool:
     """当前是否存在体外无壳卵"""
-    return bool(working.get_field(str(cid), KEY, "soft_eggs", core.EMPTY_DATA))
+    return bool(_store.get_field(str(cid), KEY, "soft_eggs", core.EMPTY_DATA))
 
 
 def init_zero(cid: int = 0) -> None:
@@ -251,13 +245,13 @@ def init_zero(cid: int = 0) -> None:
         encoded = _encode(name, val)
         if encoded != _DEFAULTS[name]:
             sparse[name] = encoded
-    if not working.same(_raw(cid), sparse):
-        working.put(str(cid), KEY, cast(core.JSON, sparse))
+    if not _store.same(_raw(cid), sparse):
+        _store.put(str(cid), KEY, cast(core.JSON, sparse))
 
 
 def ensure_npc(npc_id: int, cid: int = 0) -> bool:
     """确认 npc_id 已在四张干员藏品表里；缺失时补空条目并返回 True"""
-    raw_tokens = working.get_field(str(cid), KEY, "token_list", core.EMPTY_DATA)
+    raw_tokens = _store.get_field(str(cid), KEY, "token_list", core.EMPTY_DATA)
     if isinstance(raw_tokens, Mapping) and str(npc_id) in raw_tokens:
         return False
     set_npc_entries(npc_id, cid)
@@ -395,15 +389,15 @@ def remove_soft_egg(egg_id: int, cid: int = 0) -> None:
         put("soft_eggs", eggs, cid)
 
 
-def carry_for_new_round(game: working.StateView) -> dict[str, core.JSON]:
+def carry_for_new_round(game: _store.StateView) -> dict[str, core.JSON]:
     """读出新周目继承所需的玩家内裤与袜子收藏（已编码为 JSON）"""
     return {
-        "npc_panties": working.get_field("0", KEY, "npc_panties", {}, game),
-        "npc_socks": working.get_field("0", KEY, "npc_socks", {}, game),
+        "npc_panties": _store.get_field("0", KEY, "npc_panties", {}, game),
+        "npc_socks": _store.get_field("0", KEY, "npc_socks", {}, game),
     }
 
 
-def snapshot(cid: int, game: working.StateView | None = None) -> dict[str, Any]:
+def snapshot(cid: int, game: _store.StateView | None = None) -> dict[str, Any]:
     """全部 15 项收藏品的完整字典，供快照投影使用"""
     stored = _raw(cid, game)
     return {
@@ -415,8 +409,8 @@ def snapshot(cid: int, game: working.StateView | None = None) -> dict[str, Any]:
 def copy_to(old_id: int, new_id: int) -> None:
     """角色替换时把 old_id 的收藏品整份写到 new_id"""
     stored = _raw(old_id)
-    if not working.same(stored, _raw(new_id)):
-        working.put(str(new_id), KEY, cast(core.JSON, stored))
+    if not _store.same(stored, _raw(new_id)):
+        _store.put(str(new_id), KEY, cast(core.JSON, stored))
 
 
 def remap(cids: Iterable[int], mapping: Mapping[int, int]) -> None:
@@ -472,5 +466,5 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
                     ):
                         sparse[name] = encoded
             if sparse or _raw(cid):
-                working.put(str(cid), KEY, cast(core.JSON, sparse))
+                _store.put(str(cid), KEY, cast(core.JSON, sparse))
         vars(character).pop("pl_collection", None)

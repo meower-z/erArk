@@ -5,8 +5,8 @@
 CharaKey 记下键名、角色没有这一项时读到的默认值、旧存档里这项数据在角色对象上的属性路径，以及一对换算函数。
 encode 把值换成存下的 JSON。decode 把存下的 JSON 换成读出的值。
 各角色键读出的 dict、list 与 set 都是 decode 新建的。改读出的值因此不改存下的值。
-写入经 working.put 整值替换这个键。换算后的新值与存下的值相同、各层类型也相同时不写。
-角色不在花名册里时，working 把这个角色的键存在全局键 roster.offstage 里。
+写入经 _store.put 整值替换这个键。换算后的新值与存下的值相同、各层类型也相同时不写。
+角色不在花名册里时，_store 把这个角色的键存在全局键 roster.offstage 里。
 """
 
 import contextlib
@@ -14,7 +14,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, schema, state as kernel_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 _MISSING = object()
 """ 旧属性路径上缺了的属性 """
@@ -117,38 +117,37 @@ class CharaKey[T]:
         self.decode = decode
         """ 存下的 JSON 换成新值 """
         encoded_default = encode(default)
-        working.register(key, encoded_default)
         _declare_schema(key, default, encode, encoded_default, column)
         BY_KEY[key] = self
 
-    def __call__(self, cid: int, game: core.GameState | None = None) -> T:
+    def __call__(self, cid: int, game: _store.StateView | None = None) -> T:
         """
         读角色的这项数据
         Keyword arguments:
         cid -- 角色id
-        game -- 给出时只读这个 GameState。不给时读当前缓冲区
+        game -- 给出时只读这个状态视图，不给时读当前 World
         Return arguments:
         T -- decode 换出的值
         """
-        return self.decode(working.get(str(cid), self.key, game))
+        return self.decode(_store.get(str(cid), self.key, game))
 
     def set(self, cid: int, value: T) -> None:
         """
-        把 value 换算后整值写进当前缓冲区
+        把 value 换算后整值写进当前 World
         换算后的值与当前值相同、各层类型也相同时不写
         Keyword arguments:
         cid -- 角色id
         value -- 新值
         """
         new = self.encode(value)
-        if not working.same(new, working.get(str(cid), self.key)):
-            working.put(str(cid), self.key, new)
+        if not _store.same(new, _store.get(str(cid), self.key)):
+            _store.put(str(cid), self.key, new)
 
     @contextlib.contextmanager
     def editing(self, cid: int) -> Iterator[T]:
         """
         在 with 块里改角色的这项数据（表、列表或集合）
-        块正常结束时经 set 写回当前缓冲区。块里抛错时不写
+        块正常结束时经 set 写回当前 World。块里抛错时不写
         Keyword arguments:
         cid -- 角色id
         Return arguments:
@@ -161,7 +160,7 @@ class CharaKey[T]:
     def set_item(self, cid: int, item: Any, value: Any) -> None:
         """
         把角色这项数据（表或列表）里的一项换成 value。
-        对 int_table 映射走持久化局部更新，其余类型整值经 set 写回当前缓冲区
+        对 int_table 映射走族表单键局部更新，其余类型整值经 set 写回当前 World
         Keyword arguments:
         cid -- 角色id
         item -- 表的键或列表的下标
@@ -173,15 +172,13 @@ class CharaKey[T]:
                     f"{self.key} requires int key, got {type(item).__name__}"
                 )
             stored = cast(
-                Mapping[str, core.JSON], working.get(str(cid), self.key)
+                Mapping[str, core.JSON], _store.get(str(cid), self.key)
             )
             key = str(item)
-            if key in stored and working.same(stored[key], value):
+            if key in stored and _store.same(stored[key], value):
                 return
-            working.put(
-                str(cid),
-                self.key,
-                kernel_state.map_set(stored, key, cast(core.JSON, value)),
+            _store.set_family_entry(
+                str(cid), self.key, key, cast(core.JSON, value)
             )
             return
         table: Any = self(cid)

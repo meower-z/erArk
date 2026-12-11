@@ -21,7 +21,6 @@ import datetime
 
 from Script.Core import game_type, save_handle
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import (
     dirty,
     h_meters,
@@ -31,7 +30,6 @@ from Script.Modules.domains import (
     pregnancy,
     status,
 )
-from plugins import working_buffer as working
 from Script.Modules.save_load import upgrade
 from Script.Settle import realtime_settle
 from tests import kernel_data
@@ -89,7 +87,7 @@ class OldSaveIntsTest(FastTestCase):
         loaded = {"character_data": {0: npc}}
         kernel_data.written(status.adopt_old_save, loaded)
         kernel_data.written(save_handle.exact_stats)
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             h_meters.adopt_old_save(loaded)
             dirty.adopt_old_save(loaded)
             player_ability.adopt_old_save(loaded)
@@ -136,7 +134,7 @@ class OldSaveIntsTest(FastTestCase):
             start_time=now - datetime.timedelta(minutes=10),
             duration=10,
         )
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             upgrade.adopt_pickled({"character_data": {0: npc}})
             realtime_settle.character_aotu_change_value(
                 0, now, now - datetime.timedelta(minutes=10)
@@ -172,7 +170,7 @@ class OldSaveIntsTest(FastTestCase):
         old_preg = game_type.PREGNANCY()
         vars(old_preg)["milk_max"] = 230
         vars(npc)["pregnancy"] = old_preg
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             upgrade.adopt_pickled({"character_data": {1: npc}})
             got = needs.of(1)
             milk_max = pregnancy.milk_max(1)
@@ -212,7 +210,7 @@ class OldSaveIntsTest(FastTestCase):
         island = LegacyObject()
         vars(island)["power_supply_strategy"] = {4: 1}
         loaded = {"character_data": {1: npc}, "rhodes_island": island}
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             upgrade.adopt_v0(loaded)
             got = needs.of(1)
             strategy = power.strategy_of(4)
@@ -242,7 +240,7 @@ class OldSaveIntsTest(FastTestCase):
         loaded = {"character_data": {1: npc}, "rhodes_island": island}
         upgrade.fill_v0_defaults(loaded)
         vars(npc)["pregnancy"] = rebuilt
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             upgrade.adopt_v0(loaded)
             got = needs.of(1)
             strategies = power.strategies()

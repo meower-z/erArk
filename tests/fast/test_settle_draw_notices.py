@@ -11,10 +11,9 @@ from typing import NamedTuple
 from Script.Config import game_config
 from Script.Core import game_type, get_text, num
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import activity, dirty
 from Script.Modules.domains import flags, identity, wardrobe
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default_cloth, item_effect
 from tests.fast.base import FastTestCase
@@ -53,7 +52,7 @@ class SettleNoticeTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "测试干员", naked=True)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         activity.set_target(0, TARGET)
         self.templates = {
             kind: min(

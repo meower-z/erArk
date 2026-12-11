@@ -17,7 +17,7 @@ from Script.Modules.domains import player_collection
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import canteen_service
 from Script.Modules.gameplay_resolution import collection_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
 from Script.Protocol.narrative_payloads import StoryPayload, Text
@@ -86,7 +86,7 @@ class NoticeCase(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(OPERATOR, "干员1")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.stories = self.world.stories
 
 
@@ -203,7 +203,7 @@ class CollapseCollectionTkTest(FastTestCase):
         core.load(load_order.LOAD_ORDER)
         self.world.chara(0, "博士")
         self.world.chara(OPERATOR, "干员1")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.port = ScriptedUiPort(default_first_option(), session_id="s")
         io_init.configure(self.port)
         self.drawn = [
@@ -249,7 +249,7 @@ class RefreshAllBonusTest(FastTestCase):
         """创建玩家角色、打开工作集上下文并缓存收集奖励配置表"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.bonus = game_config.config_collection_bonus_data
 
     def test_unlocked_bonus_raises_token_limit(self) -> None:

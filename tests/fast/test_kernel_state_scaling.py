@@ -16,13 +16,12 @@ import tracemalloc
 from dataclasses import replace
 from types import MappingProxyType
 from typing import Any
-from unittest import mock
 
 from immutables import Map
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.domains import abilities, identity, status
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, abilities, identity, status
+from tests import kernel_data
 from tests.fast.kernel_toys import KernelTestCase, Toy
 
 
@@ -83,34 +82,36 @@ def _seed_offstage_world(
 ) -> tuple[core.GameState, str]:
     keys = [f"test.scaling.off.k{i}" for i in range(keys_per_char)]
     base = _build_world(10, n_keys=8, n_global=8)
-    with working.based_on(base) as seed_buf:
+    with kernel_data.scratch(base) as w:
         for cid in range(1000, 1000 + n_offstage):
             who = str(cid)
             for idx, key in enumerate(keys):
-                working.put(who, key, cid + idx)
-        seeded = core.preview(base, seed_buf.effects())
+                _store.put(who, key, cid + idx)
+        seeded = w.snapshot_with_index()
     return seeded, keys[0]
 
 
 def _measure_offstage_commit(
     seeded: core.GameState, key: str, alloc_rounds: int, cpu_rounds: int
 ) -> tuple[int, float]:
-    with working.based_on(seeded) as warm:
-        working.put("1000", key, 0)
-        _ = core.preview(seeded, warm.effects())
+    core.reset_state(seeded)
+    w = core.world()
+    with w.transaction():
+        _store.put("1000", key, 0)
+    _ = core.state()
     kept: list[core.GameState] = []
     tracemalloc.start()
     try:
         before, _ = tracemalloc.get_traced_memory()
         acc = 0
         for i in range(alloc_rounds):
-            with working.based_on(seeded) as buf:
-                working.put("1000", key, i + 1)
-                after = core.preview(seeded, buf.effects())
-                kept.append(after)
-                val = working.get("1000", key, after)
-                assert isinstance(val, int)
-                acc += val
+            with w.transaction():
+                _store.put("1000", key, i + 1)
+            after = core.state()
+            kept.append(after)
+            val = _store.get("1000", key, after)
+            assert isinstance(val, int)
+            acc += val
         after_current, _ = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
@@ -120,12 +121,12 @@ def _measure_offstage_commit(
     t0 = time.process_time()
     acc = 0
     for i in range(cpu_rounds):
-        with working.based_on(seeded) as buf:
-            working.put("1000", key, i + 1)
-            after = core.preview(seeded, buf.effects())
-            val = working.get("1000", key, after)
-            assert isinstance(val, int)
-            acc += val
+        with w.transaction():
+            _store.put("1000", key, i + 1)
+        after = core.state()
+        val = _store.get("1000", key, after)
+        assert isinstance(val, int)
+        acc += val
     elapsed = time.process_time() - t0
     assert acc == cpu_rounds * (cpu_rounds + 1) // 2
     return after_current - before, elapsed
@@ -221,7 +222,7 @@ class PersistentStateSemanticsTest(KernelTestCase):
         self.assertEqual(picked, ["0", "10", "2", "9"])
 
     def test_reconcile_normalizes_mapping_proxy_offstage_to_map(self) -> None:
-        """working.reconcile 搬移在编子表、保留有身份离场子表、丢弃无身份项并拒绝双处重复键"""
+        """_store.reconcile_world 搬移在编子表、保留有身份离场子表、丢弃无身份项并拒绝双处重复键"""
         base = _build_world(1, n_keys=1, n_global=1)
         record: core.JSON = {
             "name": "干员",
@@ -240,7 +241,7 @@ class PersistentStateSemanticsTest(KernelTestCase):
         non_empty = replace(
             with_id,
             data=with_id.data.set(
-                working.OFFSTAGE,
+                _store.OFFSTAGE,
                 MappingProxyType(
                     {
                         "0": MappingProxyType(
@@ -260,13 +261,13 @@ class PersistentStateSemanticsTest(KernelTestCase):
                 ),
             ),
         )
-        reconciled = working.reconcile(non_empty)
+        reconciled = kernel_data.reconcile(non_empty)
         active_talent = core.value(reconciled, "0", abilities.TALENT)
         self.assertIs(type(active_talent), kernel_state.PersistentMap)
         assert kernel_state.is_persistent_map(active_talent)
         self.assertEqual(dict(active_talent), {"5": 2})
         self.assertEqual(core.value(reconciled, "0", "note"), "moved")
-        offstage = core.value(reconciled, None, working.OFFSTAGE)
+        offstage = core.value(reconciled, None, _store.OFFSTAGE)
         self.assertIs(type(offstage), kernel_state.PersistentMap)
         assert kernel_state.is_persistent_map(offstage)
         self.assertEqual(set(offstage), {"7"})
@@ -281,20 +282,20 @@ class PersistentStateSemanticsTest(KernelTestCase):
         duplicate = replace(
             with_id,
             data=with_id.data.set(
-                working.OFFSTAGE,
+                _store.OFFSTAGE,
                 MappingProxyType({"0": MappingProxyType({"k0": 99})}),
             ),
         )
         with self.assertRaisesRegex(RuntimeError, "in two places"):
-            working.reconcile(duplicate)
+            kernel_data.reconcile(duplicate)
 
         empty_proxy = replace(
             with_id,
-            data=with_id.data.set(working.OFFSTAGE, MappingProxyType({})),
+            data=with_id.data.set(_store.OFFSTAGE, MappingProxyType({})),
         )
-        reconciled_empty = working.reconcile(empty_proxy)
+        reconciled_empty = kernel_data.reconcile(empty_proxy)
         self.assertIs(
-            type(core.value(reconciled_empty, None, working.OFFSTAGE)),
+            type(core.value(reconciled_empty, None, _store.OFFSTAGE)),
             kernel_state.PersistentMap,
         )
 
@@ -333,9 +334,6 @@ class StepCommitScalingTest(KernelTestCase):
 
     def test_offstage_single_character_commit_scales_sublinearly(self) -> None:
         """20 名与 359 名离场角色（每人 16 键）下单人写入提交，分配与 CPU 耗时均保持 O(1)"""
-        self.enterContext(mock.patch.dict(working._keys))
-        for i in range(16):
-            working.register(f"test.scaling.off.k{i}", 0)
         seeded_small, key = _seed_offstage_world(20, keys_per_char=16)
         seeded_large, _ = _seed_offstage_world(359, keys_per_char=16)
         alloc_small, _ = _measure_offstage_commit(seeded_small, key, 40, 1)

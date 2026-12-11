@@ -8,9 +8,8 @@
 
 from Script.Core import constant
 from Script.Design import character_behavior, character_move
-from Script.Kernel import core
 from Script.Modules.domains import activity, plan, player_pending
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests.chara_activity import behave
 from tests.fast.base import FastTestCase
 
@@ -27,7 +26,7 @@ class RouteKeptAfterActionEndTest(FastTestCase):
         """博士在宿舍；写入记在以当前状态为底的缓冲区里"""
         super().setUp()
         self.player = self.world.chara(0, "博士", position=START)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_carry_move_keeps_final_target(self) -> None:
         """带人移动结束：新的空行为的最终目标仍是 TARGET"""

@@ -16,7 +16,6 @@
 
 from Script.Kernel import core
 from Script.Modules.domains import power, power_supply, warehouse
-from plugins import working_buffer as working
 from Script.Modules.save_load import reset, upgrade
 from Script.System.Official_Event_System import ri_value
 from plugins.game_state_invariant_check.check_registry import get_all_checks
@@ -30,10 +29,10 @@ class PowerStateTest(FastTestCase):
     """基地动力的状态、面板的增减、每天的结算、读档、自检与公务事件"""
 
     def setUp(self) -> None:
-        """博士一人。GameState 的读写记在 working.based_on(core.state()) 开的缓冲区里。记下各级蓄电池的单体容量"""
+        """博士一人。GameState 的读写记在 core.world().speculate() 开的缓冲区里。记下各级蓄电池的单体容量"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.caps = power.storage_levels("电池容量", int, 0)
 
     def flagged(self, check_id: str) -> bool:
@@ -77,7 +76,7 @@ class PowerStateTest(FastTestCase):
                 kernel_data.set_facility_level(1, level)
                 power.set_plant(aux_reactors=5, batteries=(1, 0, 0))
                 power.set_storage(self.caps[0] + 7)
-                repairs.run(core.state(), {"cause": "load"})
+                repairs.run(core.world(), {"cause": "load"})
                 self.assertEqual(power.storage(), self.caps[0])
                 self.assertEqual(power.plant()["aux_reactors"], aux)
 

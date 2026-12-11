@@ -31,7 +31,6 @@ from Script.Modules.gameplay_resolution import resource_exchange_service
 from Script.Modules.gameplay_resolution import roster_lifecycle_service
 from Script.Modules.gameplay_resolution import trade_service, visitor_service
 from Script.Modules.gameplay_resolution import work_assignment_service
-from plugins import working_buffer as working
 from Script.Modules.save_load import index
 from Script.UI.Panel import agriculture_production_panel as agriculture
 from Script.UI.Panel import manage_assembly_line_panel as assembly
@@ -85,7 +84,7 @@ class DerivedRosterTest(RosterCase):
 
     def test_rosters_follow_crew_and_jobs(self) -> None:
         """验证换岗、外勤离舰与归队、访客离开、角色删除及增删在编名册后，名册、工人名单与在岗人数即时更新。"""
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.assertEqual(work.roster(71), (3, 1025))
         self.assertEqual(production.workers("assembly"), [70])
         self.assertEqual(work.people_now(), 5)
@@ -167,9 +166,10 @@ class DerivedRosterTest(RosterCase):
             ).select_agri_position,
         }
         for name, open_screen in screens.items():
-            with self.subTest(name), working.based_on(core.state()) as buf:
+            with self.subTest(name), kernel_data.scratch() as w:
+                before_writes = w.journal.pending_feed_count
                 open_screen()
-                self.assertEqual(buf.effects(), ())
+                self.assertEqual(w.journal.pending_feed_count, before_writes)
 
 
 class EffectiveLeadTest(RosterCase):
@@ -211,7 +211,7 @@ class EffectiveLeadTest(RosterCase):
 
     def test_lead_on_duty_trades(self) -> None:
         """验证主交易员在岗时报价显示其姓名，且每日自动交易卖出全部普通资源库存。"""
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         quote = resource_exchange_service.quote(PLAIN, 0)
         self.assertEqual((quote.main_id, quote.main_name), (1025, "干员1025"))
         self.assertTrue(trade_service.auto_trade_resources())
@@ -219,14 +219,14 @@ class EffectiveLeadTest(RosterCase):
 
     def test_deleted_lead_is_vacant(self) -> None:
         """验证主交易员退出名册并从身份表删除后各贸易界面显示空缺，且自动交易停止。"""
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         roster.discard(1025)
         identity.discard(1025)
         self.check_vacant()
 
     def test_reassigned_lead_is_vacant(self) -> None:
         """验证主交易员改任其他岗位后各贸易界面显示空缺，且自动交易停止。"""
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         chara_life.work_type.set(1025, 131)
         self.check_vacant()
 

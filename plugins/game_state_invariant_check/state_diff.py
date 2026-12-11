@@ -10,8 +10,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from Script.Kernel import core, state as kernel_state
-from Script.Modules.domains import identity, roster, scene_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, identity, roster, scene_state
 from .check_registry import CharacterUniverse
 from .context import CheckContext
 
@@ -32,7 +31,7 @@ def _diff_map_keys(
 def _extract_offstage(
     game: core.GameState,
 ) -> Mapping[str, Mapping[str, core.JSON]]:
-    raw = game.data.get(working.OFFSTAGE)
+    raw = game.data.get(_store.OFFSTAGE)
     if isinstance(raw, Mapping):
         return cast(Mapping[str, Mapping[str, core.JSON]], raw)
     return cast(Mapping[str, Mapping[str, core.JSON]], _EMPTY_MAP)

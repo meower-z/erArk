@@ -12,8 +12,8 @@ from Script.Core import game_type
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import growth, pregnancy, roster
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, upgrade
+from tests import kernel_data
 from Script.System.Education_System import growth_handle
 from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase
@@ -29,7 +29,7 @@ class GrowthStateTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_lazy_creation_and_legacy_apis_removed(self) -> None:
         """growth_handle 没有 get_child_growth，只读接口不惰性创建养成数据"""
@@ -175,7 +175,7 @@ class CodecPickAndChecksTest(FastTestCase):
         self.assertGreaterEqual(upgrade.CURRENT, 18)
         self.assertIn(17, upgrade.STEPS)
         now = game_time.now()
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             roster.set_active([1])
             roster.set_forbidden([99])
             roster.set_names(["干员甲"])
@@ -187,8 +187,7 @@ class CodecPickAndChecksTest(FastTestCase):
                 assert g is not None
                 g.attend_class_count = 5
                 g.selected_course = {0: {0: [0, "理论教室一"]}}
-            effects = buf.effects()
-        state = core.preview(core.state(), effects)
+            state = w.snapshot_with_index()
         encoded = kernel_state.encode(state)
         self.assertEqual(encoded["version"], upgrade.CURRENT)
         decoded = kernel_state.decode(encoded, tagged=True)
@@ -205,18 +204,17 @@ class CodecPickAndChecksTest(FastTestCase):
 
     def test_pick_buffer_carries_and_replays(self) -> None:
         """玩家选择缓冲区里的名册、妊娠与养成写入可随行动带出并回放"""
-        buf = working.open_pick()
+        draft = core.begin_pick_draft()
         roster.forbid(77)
         pregnancy.update(1, reproduction_period=3)
         with growth.editing(1) as g:
             assert g is not None
             g.care_point = 4.5
-        carried = working.close_pick(buf)
+        carried, interrupts = core.end_pick_draft(draft)
         self.assertEqual(len(carried), 3)
-        with working.based_on(core.state()) as replay_buf:
-            working.replay(carried)
-            effects = replay_buf.effects()
-        after = core.preview(core.state(), effects)
+        with kernel_data.scratch() as w:
+            core.replay_pick_draft(carried, interrupts)
+            after = w.snapshot_with_index()
         self.assertTrue(roster.is_forbidden(77, after))
         self.assertEqual(pregnancy.of(1, after).reproduction_period, 3)
         got_g = growth.of(1, after)
@@ -225,7 +223,7 @@ class CodecPickAndChecksTest(FastTestCase):
 
     def test_static_checks_read_new_domains(self) -> None:
         """CORE-01、ROSTER-01、BODY-21/26/27 与 EDU-01/03/04/11 读新领域键"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             roster.set_active([1])
             self.assertFalse(self.flagged("CORE-01"))
             self.assertFalse(self.flagged("ROSTER-01"))
@@ -259,10 +257,10 @@ class CodecPickAndChecksTest(FastTestCase):
 
 
 class WriteOutsideBufferTest(FastTestCase):
-    """缓冲区之外写入新领域键会报 RuntimeError"""
+    """步外空闲态写入新领域键会报 RuntimeError"""
 
     def test_writes_outside_buffer_raise(self) -> None:
-        """未打开 working 缓冲区时写名册、妊娠与养成均报 RuntimeError"""
+        """在步骤、选择草稿与事务外写名册、妊娠与养成均报 RuntimeError"""
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         with self.assertRaises(RuntimeError):

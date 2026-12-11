@@ -15,12 +15,11 @@ from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, growth, identity, official, pregnancy, relations, roster
 from Script.Modules.gameplay_resolution import growth_overview_service as svc
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from Script.System.Education_System import education_constant as ec
 core.reset_state(core.GameState(kernel_state.first_clock(), {}, {}))
 texts, uids, subject = [], sorted(game_config.config_official_event), ec.SUBJECT_ABILITY_LIST[0]
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid in (0, 1, 10, 11, 12, 13):
         identity.put(identity.Identity(cid, name=f"c{cid}", sex=1))
         abilities.ability(cid).replace(attr_calculation.get_ability_zero({}))

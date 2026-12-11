@@ -11,9 +11,8 @@ from unittest import mock
 
 from Script.Core import get_text
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import player_collection, pregnancy
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Pregnancy_System import egg_handle, pregnancy_constant
 from Script.System.Pregnancy_System import soft_egg_handle
@@ -38,7 +37,7 @@ class EggCase(FastTestCase):
         self.world.chara(0, "博士")
         self.mother = self.world.chara(MOTHER, "产卵干员")
         self.nurse = self.world.chara(NURSE, "保育员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def lay(self, fertilized: bool, days_ago: int = 1) -> int:
         """

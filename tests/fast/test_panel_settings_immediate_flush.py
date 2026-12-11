@@ -17,13 +17,12 @@ from unittest import mock
 from Script.Config import character_config, game_config, normal_config
 from Script.Core import constant, flow_handle, game_type
 from Script.Design import handle_premise
-from Script.Kernel import core
 from Script.Modules.domains import abilities, identity
 from Script.Modules.gameplay_resolution import (
     medical_diagnose_service,
     prts_service,
 )
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.save_load import settings
 from Script.Modules.tk_ui import player_pick
 from Script.System.Medical_System import medical_constant
@@ -255,7 +254,7 @@ class PanelSettingsImmediateFlushTest(FastTestCase):
 
     def test_medical_next_hint_flushes_only_on_actual_switch(self) -> None:
         """诊疗提示在只读查询或等级不足时不写盘，成功切换后立即写盘并跨重启保留。"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             player = identity.get(0)
             abilities.ability(0)[medical_constant.MEDICAL_ABILITY_ID] = 0
             normal_config.system_setting.base_setting[

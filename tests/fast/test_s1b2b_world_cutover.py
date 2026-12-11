@@ -2,8 +2,8 @@
 Slice S1b-2b 架构切换回归测试
 =============================
 验证三项核心架构切换的正确性与回滚安全：
-1. working_buffer 实时路径直接读写 core.world() / core.read_only_world()，
-   步中途抛错时由 Journal 原子回滚全部直写、名册进出与离场变更，草稿覆盖层完全隔离。
+1. _store 实时路径直接读写 core.world() / ReadOnlyWorldView，
+   步中途抛错时由 Journal 原子回滚全部直写、名册进出与离场变更，草稿帧完全隔离。
 2. 活跃玩法维护器（roster / scene_state / cloth_see）全部切换为 @core.on_world_commit，
    步内写后即读派生索引不提前耗尽变更流，步尾 cloth_see 仍按完整变更流正常触发。
 3. 全部 11 个活跃玩法事件均走 world_trigger + ReadOnlyWorldView，不回退传统 TrackedGameState。
@@ -23,6 +23,7 @@ from Script.Design import (
 from Script.Kernel import core, schema as kschema
 from Script.Modules import backend_load_order
 from Script.Modules.domains import (
+    _store,
     activity,
     flags,
     roster,
@@ -35,7 +36,6 @@ from Script.Modules.gameplay_resolution import (
     events,
     time_hooks,
 )
-from plugins import working_buffer as working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
@@ -60,11 +60,6 @@ GAMEPLAY_EVENT_NAMES: tuple[str, ...] = (
 )
 
 
-def _add_fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
-    assert op == "add" and isinstance(old, int) and isinstance(operand, int)
-    return old + operand
-
-
 def _pick_cloth(part: int) -> int:
     for cid, row in game_config.config_clothing_tem.items():
         if row.clothing_type == part and row.tag != 6:
@@ -72,60 +67,43 @@ def _pick_cloth(part: int) -> int:
     raise AssertionError(f"missing cloth for part {part}")
 
 
-class WorkingBufferLiveWorldRollbackTest(KernelTestCase):
-    """验证 working_buffer 实时直写 core.world() 与步异常 Journal 原子回滚"""
+class StoreLiveWorldRollbackTest(KernelTestCase):
+    """验证 _store 实时直写 core.world() 与步异常 Journal 原子回滚"""
 
     def setUp(self) -> None:
         super().setUp()
-        self.enterContext(mock.patch.dict(working._keys))
-        saved_guard = working._eligibility_guard
-        saved_read = working._read_identity
-        saved_has = working._has_identity
-
-        def _restore() -> None:
-            working.set_eligibility_guard(saved_guard)
-            working.set_identity_hooks(
-                read_identity=saved_read, has_identity=saved_has
-            )
-
-        self.addCleanup(_restore)
-        working.set_eligibility_guard(None)
-        working.set_identity_hooks(read_identity=None, has_identity=None)
-
         self.toy = Toy()
         self.plain = self.toy.name("plain")
         self.counter = self.toy.name("counter")
-        working.register(self.plain, "init")
-        working.register(self.counter, 0, _add_fold, direct_commit=True)
-        self.toy.rule("counter")(working.apply_folded)
 
     def test_live_direct_writes_and_journal_rollback_on_step_failure(
         self,
     ) -> None:
-        """步中途抛错后，working.put/change/add/remove/forget 的直写均经 Journal 完整回滚"""
+        """步中途抛错后，_store 直写与入离场均经 Journal 完整回滚，选择草稿完全隔离"""
         should_fail = [True]
-        mid_observations: list[tuple[object, object, bool, bool, object]] = []
+        mid_observations: list[tuple[object, object, bool, bool]] = []
 
         @self.toy.action("MutateLive")
         def mutate(act: core.Action) -> core.Effects:
-            working.put(act.who, self.plain, "live_val")
-            working.change(act.who, self.counter, "add", 7)
-            working.put(None, self.plain, "global_live")
-            working.add_character("3")
-            working.remove_character("2")
-            working.forget(4)
             w = core.world()
+            _store.put(act.who, self.plain, "live_val")
+            cur = _store.get(act.who, self.counter, default=0)
+            assert isinstance(cur, int)
+            _store.put(act.who, self.counter, cur + 7)
+            _store.put(None, self.plain, "global_live")
+            _store.unpark_character(w, "3")
+            _store.park_character(w, "2", keep_data=True)
+            _store.forget_offstage(w, "4")
             mid_observations.append(
                 (
                     w.get_table(act.who, self.plain),
                     w.get_table(act.who, self.counter),
                     w.has_character("3"),
                     w.has_character("2"),
-                    dict(working.pending_values(self.plain)),
                 )
             )
             if should_fail[0]:
-                raise RuntimeError("boom after live working writes")
+                raise RuntimeError("boom after live store writes")
             return ()
 
         self.toy.input_hook(core.pick_next_action)(
@@ -152,56 +130,44 @@ class WorkingBufferLiveWorldRollbackTest(KernelTestCase):
                 },
             ),
             None,
-            working.OFFSTAGE,
+            _store.OFFSTAGE,
             {"3": {self.plain: "parked_3"}, "4": {self.plain: "parked_4"}},
         )
-        core.load((working, self.toy.module))
+        core.load((self.toy.module,))
         core.reset_state(start)
         before = core.state()
 
         with self.assertRaisesRegex(RuntimeError, "boom after live"):
             core.step()
 
-        self.assertEqual(
-            mid_observations,
-            [
-                (
-                    "live_val",
-                    10,
-                    True,
-                    False,
-                    {"1": "live_val", None: "global_live"},
-                )
-            ],
-        )
+        self.assertEqual(mid_observations, [("live_val", 10, True, False)])
         self.assertEqual(core.state(), before)
         self.assertEqual(core.world().to_game_state(), before)
-        self.assertEqual(working.get("1", self.plain), "before")
-        self.assertEqual(working.get("1", self.counter), 3)
-        self.assertTrue(working.has_character("2"))
-        self.assertFalse(working.has_character("3"))
-        self.assertEqual(working.get("3", self.plain), "parked_3")
-        self.assertEqual(working.get("4", self.plain), "parked_4")
+        self.assertEqual(_store.get("1", self.plain), "before")
+        self.assertEqual(_store.get("1", self.counter), 3)
+        self.assertTrue(_store.has_character("2"))
+        self.assertFalse(_store.has_character("3"))
+        self.assertEqual(_store.get("3", self.plain), "parked_3")
+        self.assertEqual(_store.get("4", self.plain), "parked_4")
 
-        draft = working.open_pick()
-        working.put("1", self.plain, "draft_only")
-        self.assertEqual(working.get("1", self.plain), "draft_only")
-        self.assertEqual(core.world().get_table("1", self.plain), "before")
-        working.close_pick(draft)
-        self.assertEqual(working.get("1", self.plain), "before")
+        draft = core.begin_pick_draft()
+        _store.put("1", self.plain, "draft_only")
+        self.assertEqual(_store.get("1", self.plain), "draft_only")
+        core.end_pick_draft(draft)
+        self.assertEqual(_store.get("1", self.plain), "before")
 
         should_fail[0] = False
         core.step()
-        self.assertEqual(working.get("1", self.plain), "live_val")
-        self.assertEqual(working.get("1", self.counter), 10)
-        self.assertEqual(working.get(None, self.plain), "global_live")
-        self.assertTrue(working.has_character("3"))
-        self.assertEqual(working.get("3", self.plain), "parked_3")
-        self.assertFalse(working.has_character("2"))
-        self.assertEqual(working.get("2", self.plain), "two")
+        self.assertEqual(_store.get("1", self.plain), "live_val")
+        self.assertEqual(_store.get("1", self.counter), 10)
+        self.assertEqual(_store.get(None, self.plain), "global_live")
+        self.assertTrue(_store.has_character("3"))
+        self.assertEqual(_store.get("3", self.plain), "parked_3")
+        self.assertFalse(_store.has_character("2"))
+        self.assertEqual(_store.get("2", self.plain), "two")
         offstage = cast(
             Mapping[str, object],
-            core.value(core.state(), None, working.OFFSTAGE),
+            core.value(core.state(), None, _store.OFFSTAGE),
         )
         self.assertNotIn("4", offstage)
         self.assertEqual(core.world().to_game_state(), core.state())
@@ -272,9 +238,9 @@ class GameplayWorldCutoverTest(FastTestCase):
         toy.input_hook(core.pick_next_action)(
             lambda who: core.Intercept(core.new_action(move_and_strip, who, 1))
         )
-        with working.based_on(core.state()) as seed:
-            working.add_character("0")
-            base = core.preview(core.state(), seed.effects())
+        with kernel_data.scratch() as w:
+            roster.add_character("0")
+            base = w.snapshot_with_index()
         ready = core.with_action(
             base,
             "0",
@@ -313,7 +279,7 @@ class GameplayWorldCutoverTest(FastTestCase):
             events.h_left_behind,
         ):
             self.assertIn(
-                working.OFFSTAGE, core._event_specs[ev.name].read_tables
+                _store.OFFSTAGE, core._event_specs[ev.name].read_tables
             )
 
         w = core.World(kschema.default_schema())

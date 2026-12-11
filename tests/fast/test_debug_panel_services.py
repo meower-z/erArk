@@ -13,7 +13,6 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import num
 from Script.Design import attr_calculation, game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, chara_life, dirty
 from Script.Modules.domains import entertainment, flags, h_meters, h_state
 from Script.Modules.domains import hypnosis, needs, pregnancy, recruit
@@ -22,7 +21,7 @@ from Script.Modules.gameplay_resolution import debug_chara_edit as edit_svc
 from Script.Modules.gameplay_resolution import debug_chara_view as view_svc
 from Script.Modules.gameplay_resolution import debug_world_service as world
 from Script.Modules.gameplay_resolution import talk_test_service as talk_test
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests import npc_templates
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
@@ -50,7 +49,7 @@ class DebugCase(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(NPC, "干员", adv=NPC)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
 
 class TalkTestServiceTest(DebugCase):

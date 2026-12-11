@@ -12,11 +12,9 @@
 from unittest import mock
 
 from Script.Core import flow_handle
-from Script.Kernel import core
 from Script.Design import attr_calculation
 from Script.Modules.domains import achievement, body_manage, h_state
 from Script.Modules.domains import inventory, power
-from plugins import working_buffer as working
 from Script.UI.Panel import group_sex_panel, manage_power_system_panel
 from Script.UI.Panel import physical_check_and_manage
 from tests import kernel_data
@@ -64,17 +62,21 @@ class PanelViewsWriteNothing(FastTestCase):
         panel = manage_power_system_panel.Manage_Power_System_Panel(WIDTH)
         for view in (panel.draw, panel._panel_facilities, panel._panel_battery):
             with self.subTest(view.__name__):
-                with working.based_on(core.state()) as buffer:
+                with kernel_data.scratch() as w:
+                    before_writes = w.journal.pending_feed_count
                     view()
-                    self.assertEqual(buffer.effects(), ())
+                    self.assertEqual(
+                        w.journal.pending_feed_count, before_writes
+                    )
 
     def test_physical_report(self) -> None:
         """draw_report 绘制体检报告不产生缓冲区写入。check_physcial_report 将交互对象记入体检报告干员名单"""
         panel = physical_check_and_manage.Physical_Check_And_Manage_Panel(WIDTH)
-        with working.based_on(core.state()) as buffer:
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
             panel.draw_report(NPC)
-            self.assertEqual(buffer.effects(), ())
-        with working.based_on(core.state()):
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
+        with kernel_data.scratch():
             panel.check_physcial_report()
             self.assertIn(NPC, achievement.get("body_report_chara_count_list"))
 
@@ -88,25 +90,27 @@ class PanelViewsWriteNothing(FastTestCase):
             )
         kernel_data.put(body_manage.set, NPC, CORSET, 1)
         panel = physical_check_and_manage.Physical_Check_And_Manage_Panel(WIDTH)
-        with working.based_on(core.state()) as buffer:
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
             panel.manage_target_physical(NPC)
-            self.assertEqual(buffer.effects(), ())
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
         self.assertEqual(body_manage.of(NPC)[CORSET], 1)
 
     def test_group_sex_editor(self) -> None:
         """验证群交编辑页首次等待输入前无写入，按下「返回」后清理半选槽位。"""
         with kernel_data.writing(), h_state.editing(0) as hs:
             hs.group_sex_body_template_dict["A"][0]["mouth"] = [NPC, -1]
-        seen = []
+        seen: list[int] = []
 
         def look_then_back(return_list: list[str], *args: object) -> str:
-            """记录当前缓冲区的写入效果，再模拟玩家按下「返回」。"""
-            seen.append(buffer.effects())
+            """记录当前投机块内新增写入次数，再模拟玩家按下「返回」。"""
+            seen.append(w.journal.pending_feed_count - before_writes)
             return _back(return_list)
 
-        with working.based_on(core.state()) as buffer:
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
             with mock.patch.object(flow_handle, "askfor_all", look_then_back):
                 group_sex_panel.Edit_Group_Sex_Temple_Panel(WIDTH).draw()
             template = h_state.view(0).group_sex_body_template_dict["A"]
-        self.assertEqual(seen, [()])
+        self.assertEqual(seen, [0])
         self.assertEqual(template[0]["mouth"], [-1, -1])

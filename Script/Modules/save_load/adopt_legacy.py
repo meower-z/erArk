@@ -10,6 +10,7 @@ from typing import Any, cast
 
 from Script.Core import game_type, num
 from Script.Modules.domains import (
+    _store,
     economy,
     facility,
     needs,
@@ -17,7 +18,6 @@ from Script.Modules.domains import (
     pregnancy,
     work,
 )
-from plugins import working_buffer as working
 from Script.Modules.save_load import settings
 
 V0_NEEDS = {
@@ -166,7 +166,7 @@ def adopt_v0(loaded_dict: dict[str, Any]) -> None:
     island = loaded_dict["rhodes_island"]
     strategy = getattr(island, V0_STRATEGY)
     table = {str(zone): value for zone, value in strategy.items()}
-    working.put(None, power.KEY, table)
+    _store.put(None, power.KEY, table)
     delattr(island, V0_STRATEGY)
 
 
@@ -237,9 +237,9 @@ def adopt_facility(loaded_dict: dict[str, Any], version: int) -> int:
     for name, key in keys.items():
         if name in found:
             table = {str(cid): value for cid, value in found[name].items()}
-            working.put(None, key, table)
+            _store.put(None, key, table)
     if "effectiveness" in found:
-        working.put(None, facility.EFFECTIVENESS, found["effectiveness"])
+        _store.put(None, facility.EFFECTIVENESS, found["effectiveness"])
     return len(PICKLED_FACILITY) - len(found) if version < 4 else 0
 
 

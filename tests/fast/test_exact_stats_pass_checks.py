@@ -11,7 +11,6 @@ from typing import cast
 from Script.Core import num
 from Script.Kernel import core
 from Script.Modules.domains import h_meters, needs, status
-from plugins import working_buffer as working
 from Script.Modules.save_load import reset
 from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase
@@ -38,7 +37,7 @@ class ExactStatsPassChecksTest(FastTestCase):
 
     def setUp(self) -> None:
         """
-        玩家与一名干员，数值上限足够大。GameState 数据的读写记在 working.based_on(core.state()) 开的缓冲区里
+        玩家与一名干员，数值上限足够大。GameState 数据的读写记在 core.world().speculate() 开的缓冲区里
         Keyword arguments:
         无
         Return arguments:
@@ -49,7 +48,7 @@ class ExactStatsPassChecksTest(FastTestCase):
             self.world.chara(0, "博士"),
             self.world.chara(1, "干员"),
         ]
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         for chara in self.charas:
             kernel_data.set_needs(
                 chara.cid, hit_max=1000, mana_max=1000, sanity_max=100
@@ -106,7 +105,7 @@ class ExactStatsPassChecksTest(FastTestCase):
         """读档修补步骤不改带零头的数值并照常运行"""
         self.set_stats(THIRD)
         repairs = next(step for step in reset.STEPS if step.name == "repairs")
-        repairs.run(core.state(), {"cause": "load"})
+        repairs.run(core.world(), {"cause": "load"})
         for chara in self.charas:
             with self.subTest(chara=chara.cid):
                 meters = h_meters.of(chara.cid).items()

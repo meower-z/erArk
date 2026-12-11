@@ -26,7 +26,6 @@ from Script.Design import settle_behavior
 from Script.Kernel import core
 from Script.Modules.domains import activity, identity, status
 from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
-from plugins import working_buffer as working
 from Script.Protocol.modal_prompts import ChoiceResult
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place, stand
@@ -70,7 +69,7 @@ def no_change(event_id, character_id, add_time, change_data, now_time):
 
 
 with (
-    working.based_on(core.state()),
+    core.world().speculate(),
     mock.patch.dict(
         game_config.config_event, {{{SON!r}: son, {NESTED!r}: nested}}
     ),

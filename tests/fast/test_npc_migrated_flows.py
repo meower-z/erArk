@@ -41,7 +41,6 @@ from Script.Modules.gameplay_resolution import (
     player_reactions,
     prison_service,
 )
-from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choose, goals
 from Script.Modules.save_load import kernel_state
 from Script.StateMachine import default as state_machines
@@ -76,7 +75,8 @@ class MigratedNpcFlowsTest(FastTestCase):
         """智能跟随在可移动与门外等待分支均写入 npc_ai.goal 并打断，不写 plan_queue。"""
         kernel_data.put(flags.set, AMIYA, is_follow=1)
         with (
-            working.based_on(core.state()),
+            kernel_data.scratch(),
+            kernel_data.capture_interrupts() as interrupted,
             mock.patch.object(
                 handle_premise, "handle_normal_267", return_value=True
             ),
@@ -93,7 +93,7 @@ class MigratedNpcFlowsTest(FastTestCase):
         ):
             activity.update_behavior(0, move_final_target=OFFICE)
             handle_npc_ai.judge_same_position_npc_follow()
-            self.assertEqual(working.pending_interrupts(), (str(AMIYA),))
+            self.assertEqual(tuple(dict.fromkeys(interrupted)), (str(AMIYA),))
             act = goals.action_for(AMIYA)
             assert act is not None and isinstance(act.action_data, Mapping)
             self.assertEqual(
@@ -102,7 +102,8 @@ class MigratedNpcFlowsTest(FastTestCase):
             )
 
         with (
-            working.based_on(core.state()),
+            kernel_data.scratch(),
+            kernel_data.capture_interrupts() as interrupted,
             mock.patch.object(
                 handle_premise, "handle_normal_267", return_value=True
             ),
@@ -130,7 +131,8 @@ class MigratedNpcFlowsTest(FastTestCase):
     ) -> None:
         """玩家入睡时助理直接置晚安问候或睡觉标记并打断，不写 plan_queue。"""
         with (
-            working.based_on(core.state()),
+            kernel_data.scratch(),
+            kernel_data.capture_interrupts() as interrupted,
             mock.patch.object(
                 handle_premise, "handle_action_sleep", return_value=False
             ),
@@ -151,10 +153,11 @@ class MigratedNpcFlowsTest(FastTestCase):
             panel_starters._assistant_goes_to_sleep(AMIYA)
             self.assertEqual(flags.get(AMIYA, "night_salutation"), 1)
             self.assertEqual(flags.get(AMIYA, "morning_salutation"), 0)
-            self.assertEqual(working.pending_interrupts(), (str(AMIYA),))
+            self.assertEqual(tuple(dict.fromkeys(interrupted)), (str(AMIYA),))
 
         with (
-            working.based_on(core.state()),
+            kernel_data.scratch(),
+            kernel_data.capture_interrupts() as interrupted,
             mock.patch.object(
                 handle_premise, "handle_action_sleep", return_value=False
             ),
@@ -179,13 +182,13 @@ class MigratedNpcFlowsTest(FastTestCase):
         ):
             panel_starters._assistant_goes_to_sleep(KALTSIT)
             self.assertTrue(flags.get(KALTSIT, "sleep"))
-            self.assertEqual(working.pending_interrupts(), (str(KALTSIT),))
+            self.assertEqual(tuple(dict.fromkeys(interrupted)), (str(KALTSIT),))
 
     def test_state_machine_movement_and_registry_use_private_goals(
         self,
     ) -> None:
         """plan_movement 与 handle_state_machine_data 均写入 npc_ai.goal 并打断。"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             state_machines.plan_movement(AMIYA, OFFICE)
             act = goals.action_for(AMIYA)
             assert act is not None and isinstance(act.action_data, Mapping)
@@ -193,7 +196,7 @@ class MigratedNpcFlowsTest(FastTestCase):
                 act.action_data["behavior_id"], constant.Behavior.MOVE
             )
 
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             constant.handle_state_machine_data[
                 constant.StateMachine.WAIT_10_MIN
             ](KALTSIT)
@@ -210,7 +213,7 @@ class MigratedNpcFlowsTest(FastTestCase):
         """调香、群交邀请/失败、结束H与拉听课均经 npc_constraints 生效且不写 plan_queue。"""
         aim(0, AMIYA)
         with (
-            working.based_on(core.state()),
+            kernel_data.scratch(),
             mock.patch.object(warehouse, "add"),
             mock.patch.object(tallies, "add"),
             mock.patch.object(
@@ -236,7 +239,7 @@ class MigratedNpcFlowsTest(FastTestCase):
                 (constant.Behavior.WAIT, 15, AMIYA),
             )
 
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             handle_instruct._start_ask_group_sex(
                 0,
                 {"behavior_id": constant.Behavior.ASK_GROUP_SEX, "minutes": 5},
@@ -249,7 +252,7 @@ class MigratedNpcFlowsTest(FastTestCase):
             )
 
         with (
-            working.based_on(core.state()),
+            kernel_data.scratch(),
             mock.patch.object(
                 class_ai, "judge_student_join_class", return_value=True
             ),
@@ -272,9 +275,9 @@ class MigratedNpcFlowsTest(FastTestCase):
         kernel_data.set_needs(AMIYA, hit=num.from_int(1))
         before = core.state()
         self.assertEqual(events.tired_case(AMIYA, before), "group")
-        with working.based_on(before) as buf:
+        with kernel_data.scratch(before) as w:
             handle_npc_ai.commit_group_sex_tired_exit(AMIYA)
-            after = core.preview(before, buf.effects())
+            after = w.snapshot_with_index()
         self.assertIsNone(events.tired_case(AMIYA, after))
         self.assertTrue(npc_constraints.is_exiting_group_sex(AMIYA, after))
 
@@ -282,7 +285,7 @@ class MigratedNpcFlowsTest(FastTestCase):
         self,
     ) -> None:
         """被吵醒对干员写 npc_constraints.WAKE_BY_NOISE，对玩家 0 写 player_pending.WAKE_BY_NOISE。"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             handle_npc_ai_in_h.wake_by_noise(0, AMIYA)
             act = npc_reactions.action_for(AMIYA)
             assert act is not None and isinstance(act.action_data, Mapping)
@@ -291,7 +294,7 @@ class MigratedNpcFlowsTest(FastTestCase):
                 (constant.Behavior.WAKE_UP_BY_NOISE, 0),
             )
 
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             handle_npc_ai_in_h.wake_by_noise(AMIYA, 0)
             self.assertEqual(
                 player_reactions.planned_behaviors(),
@@ -336,7 +339,10 @@ class MigratedNpcFlowsTest(FastTestCase):
         self,
     ) -> None:
         """结算中玩家 0 调用 plan_movement 不得抛 player_pick.Chosen，写入 player_pending。"""
-        with working.based_on(core.state()):
+        with (
+            kernel_data.scratch(),
+            kernel_data.capture_interrupts() as interrupted,
+        ):
             with mock.patch.object(
                 state_machines, "_movement_leg", return_value=([], 0)
             ):
@@ -344,14 +350,15 @@ class MigratedNpcFlowsTest(FastTestCase):
             self.assertEqual(
                 player_reactions.planned_behaviors(), [constant.Behavior.WAIT]
             )
-            self.assertEqual(working.pending_interrupts(), ("0",))
+            self.assertEqual(tuple(dict.fromkeys(interrupted)), ("0",))
 
     def test_aromatherapy_self_target_skips_npc_wait_constraint(self) -> None:
         """玩家对自己调香（target_id == 0）时正常生效且不写入干员等待约束或打断玩家。"""
         aim(0, 0)
         kernel_data.put(tallies.set, tallies.AROMATHERAPY, 2)
         with (
-            working.based_on(core.state()),
+            kernel_data.scratch(),
+            kernel_data.capture_interrupts() as interrupted,
             mock.patch.object(warehouse, "add"),
             mock.patch.object(
                 panel_starters.achievement_service, "settle_and_notify"
@@ -368,7 +375,7 @@ class MigratedNpcFlowsTest(FastTestCase):
             self.assertEqual(flags.get(0, "aromatherapy"), 7)
             self.assertEqual(tallies.get(tallies.AROMATHERAPY), 1)
             self.assertEqual(achievement.get("aromatherapy_count"), 1)
-            self.assertEqual(working.pending_interrupts(), ())
+            self.assertEqual(tuple(dict.fromkeys(interrupted)), ())
             self.assertIsNone(npc_constraints.get(AMIYA))
 
     def test_sex_assistant_requires_warden_in_group_sex_settlement(
@@ -392,7 +399,8 @@ class MigratedNpcFlowsTest(FastTestCase):
             return game_type.CharacterStatusChange()
 
         with (
-            working.based_on(core.state()),
+            kernel_data.scratch(),
+            kernel_data.capture_interrupts() as interrupted,
             mock.patch.object(
                 settle_behavior, "handle_instruct_data", side_effect=keep_change
             ),
@@ -405,7 +413,7 @@ class MigratedNpcFlowsTest(FastTestCase):
             self.assertEqual(
                 prison_service.get_behavior_id_of_sex_assistant(), "0"
             )
-            self.assertEqual(working.pending_interrupts(), ())
+            self.assertEqual(tuple(dict.fromkeys(interrupted)), ())
             self.assertIsNone(npc_constraints.get(KALTSIT))
 
         with kernel_data.writing():
@@ -413,7 +421,8 @@ class MigratedNpcFlowsTest(FastTestCase):
             work.set_warden(KALTSIT)
 
         with (
-            working.based_on(core.state()),
+            kernel_data.scratch(),
+            kernel_data.capture_interrupts() as interrupted,
             mock.patch.object(
                 settle_behavior, "handle_instruct_data", side_effect=keep_change
             ),
@@ -437,4 +446,4 @@ class MigratedNpcFlowsTest(FastTestCase):
                 ),
                 (constant.Behavior.KISS_H, 5, AMIYA),
             )
-            self.assertEqual(working.pending_interrupts(), (str(KALTSIT),))
+            self.assertEqual(tuple(dict.fromkeys(interrupted)), (str(KALTSIT),))

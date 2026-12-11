@@ -17,11 +17,10 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import constant, game_type
 from Script.Design import handle_premise
-from Script.Kernel import core
 from Script.Modules.domains import activity, flags
 from Script.Modules.gameplay_resolution import difficulty_service
 from Script.Modules.gameplay_resolution import diy_instruct_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Settle import common_default
 from Script.UI.Panel import event_option_panel, see_instruct_panel
 from Script.UI.Panel import system_setting
@@ -133,7 +132,7 @@ class DiyInstructServiceTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "测试干员", adv=ADV)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.checked: list[str] = []
         handlers = {PASS: self.passing, FAIL: self.failing}
         self.enterContext(

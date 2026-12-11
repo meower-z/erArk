@@ -12,11 +12,9 @@ from unittest import mock
 
 from Script.Config import game_config, normal_config
 from Script.Core import text_handle
-from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, dirty, flags, modes
 from Script.Modules.domains import player_ability, wardrobe
 from Script.Modules.gameplay_resolution import cloth_panel_service as svc
-from plugins import working_buffer as working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import cloth_panel
 from tests import kernel_data
@@ -71,7 +69,7 @@ class ClothPanelServiceCase(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self._orig_full_dirty = normal_config.system_setting.draw_setting[10]
         self.addCleanup(self._restore_draw_setting)
         normal_config.system_setting.draw_setting[10] = 0

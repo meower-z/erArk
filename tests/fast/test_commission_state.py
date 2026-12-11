@@ -15,9 +15,9 @@ from types import SimpleNamespace
 from Script.Config import game_config
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.domains import commission
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, commission
 from Script.Modules.save_load import upgrade
+from tests import kernel_data
 from Script.System.Field_Commission_System import field_commission_function
 from tests.fast.base import FastTestCase
 
@@ -35,7 +35,7 @@ class CommissionStateTest(FastTestCase):
         """
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.vehicle = min(game_config.config_vehicle)
 
     def test_due_commission_settles(self) -> None:
@@ -65,11 +65,11 @@ class CommissionStateTest(FastTestCase):
         """
         ids = list(game_config.config_vehicle)
         self.assertEqual(commission.vehicles(), dict.fromkeys(ids, (0, 0)))
-        pick = working.open_pick()
+        draft = core.begin_pick_draft()
         commission.fill_vehicles()
-        self.assertEqual(working.close_pick(pick), ())
+        self.assertEqual(core.end_pick_draft(draft), ((), ()))
         stored = {str(vid): (1, 0) for vid in ids[1:]}
-        working.put(None, commission.VEHICLES, stored)
+        _store.put(None, commission.VEHICLES, stored)
         commission.fill_vehicles()
         self.assertEqual(list(commission.vehicles()), ids)
         self.assertEqual(commission.vehicles()[ids[0]], (0, 0))
@@ -100,9 +100,9 @@ class CommissionStateTest(FastTestCase):
 
     def test_current_island_leaves_state(self) -> None:
         """当前版本的存档的罗德岛对象没有这些属性。adopt_old_save 之后 GameState 不变，交回 0"""
-        before = working.get(None, commission.KEY)
+        before = _store.get(None, commission.KEY)
         missing = commission.adopt_old_save(
             {"rhodes_island": SimpleNamespace()}, upgrade.CURRENT
         )
         self.assertEqual(missing, 0)
-        self.assertEqual(working.get(None, commission.KEY), before)
+        self.assertEqual(_store.get(None, commission.KEY), before)

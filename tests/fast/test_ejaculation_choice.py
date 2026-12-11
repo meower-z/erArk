@@ -10,12 +10,10 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import constant, flow_handle, io_init, save_handle
 from Script.Design import handle_premise, instuct_judege
-from Script.Kernel import core
 from Script.Modules.domains import activity, h_state, modes
 from Script.Modules.gameplay_resolution import ejaculation_service
 from Script.Modules.gameplay_resolution import modal_hooks, narrative_hooks
 from Script.Modules.gameplay_resolution import ui_hooks
-from plugins import working_buffer as working
 from Script.Modules.tk_ui import ejaculation_callbacks
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult
@@ -45,7 +43,7 @@ class EjaculationFlowTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "对方", naked=True)
         self.world.chara(OTHER, "旁人", adv=7)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.events: list[object] = []
         self.prompts: list[ChoicePrompt] = []
         self.answers: list[str] = []

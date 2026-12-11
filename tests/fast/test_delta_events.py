@@ -19,11 +19,10 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import get_text, io_init
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, country, diplomacy, location
 from Script.Modules.domains import medical
 from Script.Modules.gameplay_resolution import diplomacy_service, ui_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.tk_ui import narrative_callbacks
 from Script.Protocol import (
     BackendEvent,
@@ -211,7 +210,7 @@ class SettlementParityTest(PacketCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(DIPLOMAT, "外交官")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         country.fill()
         self.enterContext(
             mock.patch.object(

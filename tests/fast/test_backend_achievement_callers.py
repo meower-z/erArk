@@ -11,11 +11,9 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import handle_talent
-from Script.Kernel import core
 from Script.Modules.domains import achievement, hypnosis, power_supply
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import achievement_service
-from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import power_settle
 from Script.System.Medical_System import medical_service
@@ -146,7 +144,7 @@ class CallerNotifiesTest(FastTestCase):
     def test_human_power_forces_its_achievement_at_threshold(self) -> None:
         """验证人力发电在阈值减 1 时不调用 settle_and_notify，达到阈值时强制结算成就 827 并发出成就提示"""
         data = game_config.config_achievement[HUMAN_POWER_ID]
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         with mock.patch.object(
             power_supply, "human_power", return_value=data.value - 1
         ):

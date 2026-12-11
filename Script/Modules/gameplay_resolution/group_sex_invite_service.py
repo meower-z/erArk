@@ -10,8 +10,8 @@ from types import FunctionType
 
 from Script.Core import get_text
 from Script.Design import handle_premise
+from Script.Kernel import core
 from Script.Modules.domains import activity, flags, identity, modes, roster
-from plugins import working_buffer as working
 
 _: FunctionType = get_text._
 """ 翻译函数。 """
@@ -83,7 +83,7 @@ def invite(character_id: int) -> str:
             **{"go_to_join_group_sex": False, "wait_flag": False},
         )
         activity.update_behavior(character_id, move_final_target=[])
-        working.interrupt(character_id)
+        core.interrupt(str(character_id))
         return _("\n已取消对{0}的群交邀请，{0}不会来这里参加群交了\n").format(
             name
         )
@@ -100,5 +100,5 @@ def invite(character_id: int) -> str:
     second_behavior.character_get_second_behavior(
         character_id, "be_invited_join_group_sex"
     )
-    working.interrupt(character_id)
+    core.interrupt(str(character_id))
     return _("\n已邀请{0}来这里参加群交\n").format(name)

@@ -17,10 +17,9 @@ from types import SimpleNamespace
 
 from Script.Config import game_config
 from Script.Design import basement, game_time
-from Script.Kernel import core
 from Script.Modules.domains import facility, production, roster, warehouse
 from Script.Modules.gameplay_resolution import assembly_service
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from Script.Modules.save_load import upgrade
 from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests import kernel_data
@@ -40,7 +39,7 @@ class ProductionStateTest(FastTestCase):
         """放进博士，再以 core.state() 为底开一个缓冲区，测试里对 GameState 的读写都记在里面"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def workers(self, kind: str, *cids: int) -> None:
         """
@@ -169,12 +168,12 @@ class ProductionStateTest(FastTestCase):
 
     def test_current_island_leaves_state(self) -> None:
         """当前版本的存档，罗德岛对象上没有这些属性。GameState 不变，交回 0"""
-        before = working.get(None, production.KEY)
+        before = _store.get(None, production.KEY)
         missing = production.adopt_old_save(
             {"rhodes_island": SimpleNamespace()}, upgrade.CURRENT
         )
         self.assertEqual(missing, 0)
-        self.assertEqual(working.get(None, production.KEY), before)
+        self.assertEqual(_store.get(None, production.KEY), before)
 
     def test_wrong_type_reads_default(self) -> None:
         """旧存档仅带集合类型的工人名单属性时返回 6，该属性从对象上删去，且读出的流水线工人名单为空"""

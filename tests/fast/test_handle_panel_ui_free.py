@@ -14,7 +14,6 @@ from Script.Design import handle_panel
 from Script.Kernel import core
 from Script.Modules.domains import inventory
 from Script.Modules.gameplay_resolution import edits
-from plugins import working_buffer as working
 from Script.Modules.tk_ui import player_pick
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
@@ -92,13 +91,11 @@ class AddPanelDraftingTest(FastTestCase):
         self.enterContext(mock.patch.dict(constant.panel_data))
         self.enterContext(player_pick.picking())
         self.before = core.state()
-        self.pending = working.pending_interrupts()
 
     def assert_untouched(self) -> None:
-        """断言内核状态对象未变、工作集待提交打断未变且选择缓冲区未打开。"""
+        """断言内核状态对象未变且选择草稿未打开。"""
         self.assertIs(core.state(), self.before)
-        self.assertEqual(working.pending_interrupts(), self.pending)
-        self.assertFalse(working.picking())
+        self.assertFalse(core.in_pick_draft())
 
     def test_drafted_panel_commits_edit(self) -> None:
         """验证带写入和打断的普通面板退出时抛出含来源与打断的 0 分钟 Edit，并保持原状态不变。"""
@@ -106,9 +103,9 @@ class AddPanelDraftingTest(FastTestCase):
 
         @handle_panel.add_panel(PANEL)
         def panel(count: int, *, note: str) -> None:
-            seen.append((count, note, working.picking()))
+            seen.append((count, note, core.in_pick_draft()))
             inventory.set_item(1, ITEM, count)
-            working.interrupt(1)
+            core.interrupt("1")
 
         self.assertIs(constant.panel_data[PANEL], panel)
         with self.assertRaises(player_pick.Chosen) as raised:
@@ -127,7 +124,7 @@ class AddPanelDraftingTest(FastTestCase):
 
         @handle_panel.add_panel(PANEL)
         def panel() -> tuple[bool, int | None]:
-            return working.picking(), inventory.items(1).get(ITEM)
+            return core.in_pick_draft(), inventory.items(1).get(ITEM)
 
         self.assertEqual(panel(), (True, None))
         self.assert_untouched()
@@ -138,7 +135,7 @@ class AddPanelDraftingTest(FastTestCase):
         @handle_panel.add_panel(PANEL)
         def panel() -> None:
             inventory.set_item(1, ITEM, 3)
-            working.interrupt(1)
+            core.interrupt("1")
             raise ZeroDivisionError
 
         with self.assertRaises(ZeroDivisionError):
@@ -168,7 +165,7 @@ class AddPanelDraftingTest(FastTestCase):
         @handle_panel.add_panel(PANEL)
         def outer() -> None:
             inner()
-            self.assertTrue(working.picking())
+            self.assertTrue(core.in_pick_draft())
 
         with self.assertRaises(player_pick.Chosen) as raised:
             outer()
@@ -183,7 +180,7 @@ class AddPanelDraftingTest(FastTestCase):
 
         @handle_panel.add_panel(constant.Panel.IN_SCENE)
         def panel(value: int) -> int:
-            seen.append(working.picking())
+            seen.append(core.in_pick_draft())
             return value * 2
 
         self.assertEqual(panel(4), 8)

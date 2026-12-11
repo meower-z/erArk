@@ -14,14 +14,13 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import game_type, get_text
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, achievement, activity, chara_life
 from Script.Modules.domains import maintenance, wardrobe
 from Script.Modules.gameplay_resolution import equipment_service
-from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default as settle_default
 from Script.UI.Moudle import draw
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -69,7 +68,7 @@ class EquipmentCase(FastTestCase):
         self.world.chara(0, "博士")
         for cid, name in NAMES.items():
             self.world.chara(cid, name)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         chara_life.work_type.set(SMITH, BLACKSMITH)
         abilities.ability(SMITH).merge({48: SKILL})
         self.enterContext(
@@ -323,7 +322,6 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, identity, maintenance
 from Script.Modules.domains import roster, wardrobe, warehouse
 from Script.Modules.gameplay_resolution import narrative_hooks
-from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import equipment_service
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place
@@ -342,7 +340,7 @@ notices = []
 narrative_hooks._stories[:] = [
     lambda story: notices.extend(piece.style for piece in story.notice)
 ]
-with working.based_on(core.state()):
+with core.world().speculate():
     chara_life.work_type.set(1, 22)
     abilities.ability(1).merge({48: 4})
     wardrobe.set(2, "equipment_condition", -0.5)

@@ -18,7 +18,7 @@ from Script.Modules.domains import activity, chara_life, dirty
 from Script.Modules.domains import player_collection, wardrobe
 from Script.Modules.gameplay_resolution import edits, ejaculation_service
 from Script.Modules.gameplay_resolution import locker_service as svc
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Panel import check_locker_panel
 from tests.fast.base import FastTestCase
@@ -51,10 +51,9 @@ from Script.Modules.domains import dirty, h_meters, identity, player_collection
 from Script.Modules.domains import roster, wardrobe, warehouse
 from Script.Modules.gameplay_resolution import edits, narrative_hooks
 from Script.Modules.gameplay_resolution import locker_service as svc
-from plugins import working_buffer as working
 room = ["宿舍", "1区", "101"]
 core.reset_state(core.GameState(0, MappingProxyType({}), MappingProxyType({})))
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid, name in ((0, "博士"), (1, "干员甲")):
         identity.put(identity.Identity(cid, name=name))
         cloth = attr_calculation.get_cloth_zero()
@@ -142,7 +141,7 @@ class LockerServiceCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         player_collection.init_zero(0)
         self.pans = _clothes(svc.PANTIES, 2)
         self.socks = _clothes(svc.SOCKS, 2)

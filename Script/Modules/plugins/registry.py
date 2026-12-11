@@ -34,7 +34,7 @@ SLOT_RANK: Mapping[PluginSlot, int] = MappingProxyType(
 """ 插槽由内到外的排序权重 """
 
 _RESET_MODULE = "Script.Modules.save_load.reset"
-_WORKING_MODULE = "plugins.working_buffer"
+_OUTER_ANCHOR = "Script.Modules.gameplay_resolution.cloth_see"
 _TK_UI_PREFIX = "Script.Modules.tk_ui."
 
 
@@ -156,7 +156,7 @@ def _base_anchors(base: tuple[str, ...]) -> dict[PluginSlot, int]:
     base_index = {name: idx for idx, name in enumerate(base)}
     outermost = len(base)
     before_reset = base_index.get(_RESET_MODULE, outermost)
-    before_outer = base_index.get(_WORKING_MODULE, before_reset)
+    before_outer = base_index.get(_OUTER_ANCHOR, before_reset)
     after_inner = next(
         (
             idx

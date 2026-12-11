@@ -227,7 +227,7 @@ def new_game_minimal_init() -> None:
     """
     照 creator_character_flow.creator_character_panel 与 game_start 的关键步骤，
     去掉交互与绘制，建出 AI 行为循环要用的最小新游戏（角色、基地、设定、初始行为等）。
-    建角色写的 GameState 数据记进调用方用 working.based_on 开的缓冲区。
+    建角色写的初始数据直接落入调用方开启的 World 投机上下文。
     """
     log("执行新建游戏最小初始化...")
     from Script.Core import constant as cst, game_type, io_style
@@ -373,9 +373,8 @@ def init_game_environment(
     import Script.UI.Flow
 
     # 内核加载各模块：新游戏与读档的 Reset 步骤是 save_load.reset 的钩子，须在第一次换 GameState 之前加载
-    from Script.Kernel import core
+    from Script.Kernel import core, schema
     from Script.Modules import load_order
-    from plugins import working_buffer as working
     from Script.Modules.save_load import kernel_state
 
     core.load(load_order.LOAD_ORDER)
@@ -392,11 +391,12 @@ def init_game_environment(
         loaded = try_load_save("auto")
 
     if not loaded:
-        # 建角色会写 GameState 数据，同新游戏一样先记进缓冲区，再把效果交给 new_game
-        with working.based_on(core.state()) as buffer:
+        with core.world().speculate():
             new_game_minimal_init()
-            effects = buffer.effects()
-        kernel_state.new_game(core.state().clock, effects)
+            created = core.World.from_game_state(
+                core.world().to_game_state(), schema.default_schema()
+            )
+        kernel_state.new_game(core.clock(), created)
     else:
         log("已加载存档，跳过新建流程。")
 
@@ -472,8 +472,8 @@ def run_ticks(ticks: int, minutes_per_tick: int) -> None:
             or tick_index % progress_interval == 0
         ):
             log(f"Tick {tick_index}/{ticks} (+{minutes_per_tick}min)")
-        end = core.state().clock + minutes_per_tick
-        while core.state().clock < end:
+        end = core.clock() + minutes_per_tick
+        while core.clock() < end:
             core.step()
 
 

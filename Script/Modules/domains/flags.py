@@ -10,8 +10,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Literal, cast, overload
 
 from Script.Kernel import core, schema, state as kernel_state
-from Script.Modules.domains import identity, modes
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, identity, modes
 from Script.Modules.save_load import reset as save_reset
 
 KEY = "chara.flags"
@@ -134,12 +133,6 @@ DEFAULTS: Mapping[str, bool | int] = {
 }
 """ 全部 40 项特殊标记与默认值 """
 
-_EMPTY: Mapping[str, bool | int] = cast(
-    Mapping[str, bool | int], kernel_state.EMPTY_DATA
-)
-""" 空标记映射 """
-
-working.register(KEY, kernel_state.EMPTY_DATA)
 schema.declare_struct(
     KEY,
     "character",
@@ -153,28 +146,21 @@ schema.declare_struct(
 
 
 def of(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> Mapping[str, bool | int]:
     """
     返回角色已写入的非默认特殊标记映射（未出现的键均取 DEFAULTS 中的 False 或 0），不做拷贝，供热路径单次读取多项标记
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     Mapping -- 标记名到非默认值的只读映射
     """
-    if game is not None and not isinstance(game, core.WorldReader):
-        character = game.characters.get(str(cid))
-        if character is not None:
-            stored = character.data.get(KEY)
-            if stored is None:
-                return _EMPTY
-            return cast(Mapping[str, bool | int], stored)
-    return cast(Mapping[str, bool | int], working.get(str(cid), KEY, game))
+    return cast(Mapping[str, bool | int], _store.get(str(cid), KEY, game))
 
 
 def _raw(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> Mapping[str, bool | int]:
     return of(cid, game)
 
@@ -187,41 +173,41 @@ def _coerce(name: str, value: int) -> bool | int:
 
 @overload
 def get(
-    cid: int, name: BoolFlag, game: working.StateView | None = None
+    cid: int, name: BoolFlag, game: _store.StateView | None = None
 ) -> bool: ...
 
 
 @overload
 def get(
-    cid: int, name: IntFlag, game: working.StateView | None = None
+    cid: int, name: IntFlag, game: _store.StateView | None = None
 ) -> int: ...
 
 
 @overload
-def get(cid: int, name: str, game: working.StateView | None = None) -> int: ...
+def get(cid: int, name: str, game: _store.StateView | None = None) -> int: ...
 
 
 def get(
-    cid: int, name: str, game: working.StateView | None = None
+    cid: int, name: str, game: _store.StateView | None = None
 ) -> bool | int:
     """
     读角色的一项特殊标记
     Keyword arguments:
     cid -- 角色id
     name -- 标记名，不在 DEFAULTS 里报 KeyError
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     bool | int -- 标记值
     """
     default = DEFAULTS[name]
     return cast(
-        bool | int, working.get_field(str(cid), KEY, name, default, game)
+        bool | int, _store.get_field(str(cid), KEY, name, default, game)
     )
 
 
 def set(cid: int, **values: int) -> None:
     """
-    更新角色的一项或多项特殊标记，写进当前缓冲区。值未变时不写
+    更新角色的一项或多项特殊标记，按列直写当前 World。值未变时不写
     Keyword arguments:
     cid -- 角色id
     values -- 标记名到新值
@@ -233,39 +219,35 @@ def set(cid: int, **values: int) -> None:
     for name, raw_val in values.items():
         val = _coerce(name, raw_val)
         default = DEFAULTS[name]
-        cur = working.get_field(who, KEY, name, default)
+        cur = _store.get_field(who, KEY, name, default)
         if type(cur) is type(val) and cur == val:
             continue
         changed.append((name, val, default))
-    if not changed:
-        return
-    batch = kernel_state.MapBatch(cast(Mapping[str, core.JSON], _raw(cid)))
     for name, val, default in changed:
         if val == default:
-            batch.pop(name, None)
+            _store.delete_field(who, KEY, name)
         else:
-            batch[name] = val
-    working.put(who, KEY, batch.finish())
+            _store.set_field(who, KEY, name, val)
 
 
 def reset(cid: int) -> None:
     """
-    把角色的全部特殊标记恢复为默认值，写进当前缓冲区
+    把角色的全部特殊标记恢复为默认值，写进当前 World
     Keyword arguments:
     cid -- 角色id
     """
     if _raw(cid):
-        working.put(str(cid), KEY, kernel_state.EMPTY_DATA)
+        _store.put(str(cid), KEY, kernel_state.EMPTY_DATA)
 
 
 def snapshot(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> dict[str, bool | int]:
     """
     角色全部 40 项特殊标记的完整字典，供快照投影使用
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 标记名到值
     """
@@ -284,8 +266,8 @@ def copy_to(old_id: int, new_id: int) -> None:
     """
     src = kernel_state.frozen_data(cast(Mapping[str, core.JSON], _raw(old_id)))
     dst = _raw(new_id)
-    if src is not dst and not working.same(src, dst):
-        working.put(str(new_id), KEY, src)
+    if src is not dst and not _store.same(src, dst):
+        _store.put(str(new_id), KEY, src)
 
 
 def remap(cids: Iterable[int], mapping: Mapping[int, int]) -> None:
@@ -321,7 +303,7 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
                         batch[name] = val
                         has_any = True
             if has_any or _raw(cid):
-                working.put(
+                _store.put(
                     str(cid),
                     KEY,
                     batch.finish() if has_any else kernel_state.EMPTY_DATA,

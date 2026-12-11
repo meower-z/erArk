@@ -24,7 +24,8 @@ from Script.Design import game_time
 
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import medical, medical_patient
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
+from tests import kernel_data
 from Script.System.Medical_System import medical_constant as mc
 from tests.fast.base import FastTestCase
 from Script.Modules.save_load import legacy_pickle
@@ -102,7 +103,7 @@ def stored(key: str) -> Mapping[str, core.JSON]:
     Return arguments:
     Mapping -- 存的映射
     """
-    return cast(Mapping[str, core.JSON], working.get(None, key))
+    return cast(Mapping[str, core.JSON], _store.get(None, key))
 
 
 class Interrupt(BaseException):
@@ -113,9 +114,9 @@ class MedicalStateTest(FastTestCase):
     """医疗部数据的存取、块的写入、内核的冻结、读档与换 id"""
 
     def setUp(self) -> None:
-        """GameState 的读写记在 working.based_on(core.state()) 开的缓冲区里"""
+        """GameState 的读写记在 kernel_data.scratch() 开的缓冲区里"""
         super().setUp()
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_patient_table_round_trip(self) -> None:
         """病人表写进 GameState 再读出，各字段的值与类型不变，按病人id升序排列"""
@@ -188,6 +189,7 @@ class MedicalStateTest(FastTestCase):
 
     def test_block_exits(self) -> None:
         """出错离开的块不写；BaseException 离开的块照常写；块外给 state() 的属性赋值报错"""
+        before_state = core.state()
         with self.assertRaises(ValueError), medical.editing() as m:
             m.income_today = 5
             raise ValueError
@@ -200,7 +202,7 @@ class MedicalStateTest(FastTestCase):
             medical.state().income_today = 7
         with medical.editing() as m:
             self.assertEqual(m.income_today, 6)
-        self.assertEqual(medical.of(core.state()).income_today, 0)
+        self.assertEqual(medical.of(before_state).income_today, 0)
 
     def test_nested_verified_map_kept(self) -> None:
         """写进 GameState 的值里已校验持久化 Map 原样沿用，不再重复冻结"""
@@ -257,9 +259,11 @@ class MedicalStateTest(FastTestCase):
         """当前存档的罗德岛对象没有医疗部属性。GameState 里的医疗部数据不变"""
         with medical.editing() as m:
             m.income_total = 8
-        before = working.get(None, medical.KEY)
+        before = _store.get(None, medical.KEY)
+        rev_before = core.world().table_rev(medical.KEY)
         medical.adopt_island({"rhodes_island": LegacyObject()})
-        self.assertIs(working.get(None, medical.KEY), before)
+        self.assertEqual(core.world().table_rev(medical.KEY), rev_before)
+        self.assertEqual(_store.get(None, medical.KEY), before)
 
     def test_old_patient_class_unpickles_to_bag(self) -> None:
         """旧存档的 medical_constant.MedicalPatient 对象加载为 LegacyObject 并保留全部属性"""

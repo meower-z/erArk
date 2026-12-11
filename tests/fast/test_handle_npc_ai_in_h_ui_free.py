@@ -24,7 +24,6 @@ from Script.Design import attr_calculation, handle_npc_ai_in_h, virgin_break_gat
 from Script.Kernel import core
 from Script.Modules.domains import activity, dirty, flags, h_state, identity
 from Script.Modules.domains import inventory, npc_constraints
-from plugins import working_buffer as working
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place
 from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
@@ -68,7 +67,7 @@ payload["picks"] = picks
 with mock.patch.object(virgin_break_gate, "takes_kept_virginity", return_value=True):
     payload["nothing_left"] = pick()
 payload["parts"] = [handle_npc_ai_in_h.evaluate_npc_body_part_prefs(1) for _ in range(SEEDS)]
-with working.based_on(core.state()):
+with core.world().speculate():
     handle_npc_ai_in_h.npc_ai_in_group_sex(1)
     payload["group_sex_off"] = flags.get(1, "masturebate")
     with dirty.editing(1) as d:

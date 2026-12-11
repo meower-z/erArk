@@ -20,7 +20,8 @@ from Script.Modules.gameplay_resolution import equipment_service
 from Script.Modules.gameplay_resolution import instruct_filter
 from Script.Modules.gameplay_resolution import prison_service
 from Script.Modules.gameplay_resolution import vehicle_service
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
+from tests import kernel_data
 from Script.Modules.save_load import reset
 from tests import chara_abilities as ca
 from tests.fast.base import FastTestCase
@@ -40,15 +41,15 @@ class VehicleServiceTest(FastTestCase):
         """创建玩家角色并打开基于当前状态的工作集上下文"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_load_repair_fills_missing_vehicles(self) -> None:
         """读档执行 repairs 修补步骤时，将载具表缺失的首项载具以 (0, 0) 追加到末尾且不改动其余项"""
         first, *rest = game_config.config_vehicle
         stored = {str(vid): (2, 1) for vid in rest}
-        working.put(None, commission.VEHICLES, stored)
+        _store.put(None, commission.VEHICLES, stored)
         repairs = next(step for step in reset.STEPS if step.name == "repairs")
-        repairs.run(core.state(), {"cause": "load"})
+        repairs.run(core.world(), {"cause": "load"})
         self.assertEqual(list(commission.vehicles()), [first, *rest])
         self.assertEqual(commission.vehicles()[first], (0, 0))
         for vid in rest:
@@ -85,7 +86,7 @@ class EquipmentServiceTest(FastTestCase):
         self.world.chara(1, "甲")
         self.world.chara(2, "乙")
         self.world.chara(3, "丙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_condition_name_thresholds(self) -> None:
         """验证装备状态数值在阈值点、区间内以及低于最低值或高于最高值时均返回对应配置名称"""
@@ -133,7 +134,7 @@ class DirtyQueriesTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "对方")
         self.world.chara(2, "旁人")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_semen_count_sums_parts_six_and_seven(self) -> None:
         """精液量查询仅合计身体部位 6 与 7 并保留精确分数，无记录角色返回 0"""
@@ -165,7 +166,7 @@ class PrisonServiceTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(PRISONER, "囚犯")
         self.world.chara(WARDEN, "监狱长")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         prison.reset_settings()
 
     def test_escape_probability_grows_with_floor_and_cap(self) -> None:

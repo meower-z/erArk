@@ -3109,10 +3109,10 @@ def handle_interrupt_target_activity(
                 old_date=activity.behavior(target_data.cid).start_time,
             )
             if target_end_time >= activity.behavior(character_id).start_time:
-                from plugins import working_buffer as working
+                from Script.Kernel import core
 
                 # 对方的行为在她自己的结束函数（actions.wrap_up）里收尾
-                working.interrupt(target_data.cid)
+                core.interrupt(str(target_data.cid))
 
 
 @settle_behavior.add_settle_behavior_effect(

@@ -15,7 +15,6 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import basement
-from Script.Kernel import core
 from Script.Modules.domains import action_info, economy, facility
 from Script.Modules.domains import physical_exam, tallies, warehouse
 from Script.Modules.domains import chara_life
@@ -24,7 +23,7 @@ from Script.Modules.gameplay_resolution import assembly_service
 from Script.Modules.gameplay_resolution import daily_base_service
 from Script.Modules.gameplay_resolution import prison_service
 from Script.Modules.gameplay_resolution import trade_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.gameplay_resolution import visitor_service
 from Script.Protocol.narrative_payloads import Text
 from Script.UI.Moudle import draw
@@ -63,7 +62,7 @@ class TradeServiceTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "主交易员")
         self.world.chara(2, "副交易员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.rid = _plain_resource()
         self.data = game_config.config_resouce[self.rid]
         warehouse.set_extra_modules(5000)
@@ -244,7 +243,7 @@ class DailyBaseServiceTest(FastTestCase):
         self.world.chara(0, "博士")
         for cid in (1, 2, 3):
             self.world.chara(cid, f"干员{cid}")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_aromatherapy_sessions_follow_courtyard_level(self) -> None:
         """验证疗养庭院 0、3、4、5 级下 facility.refill_aromatherapy 分别将香薰疗愈次数设为 1、1、2、3"""
@@ -313,7 +312,7 @@ class NewDayTradeNoticeTest(FastTestCase):
         """创建博士角色、打开工作集上下文并关闭定期体检开关"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         physical_exam.set_settings({2: 0})
 
     def notices(self, lines: list[str]) -> list[str]:

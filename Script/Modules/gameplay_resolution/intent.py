@@ -81,7 +81,7 @@ class Intent(TypedDict):
     interrupts: NotRequired[list[str]]
     """ 选择时排下打断的角色键，开始时在 begin 之前重新排上；判定没过时不排 """
     effects: NotRequired[list[core.JSON]]
-    """ 选择时对 GameState 的写入（working.close_pick 交回），开始时在 begin 前放进本步；判定未过时不放 """
+    """ 选择时对 GameState 的写入（core.end_pick_draft 交回），开始时在 begin 前重放进本步；判定未过时不放 """
 
 
 def default_kind(behavior_id: str) -> str:
@@ -133,6 +133,6 @@ def behavior_action(
         str(who),
         action_id_for(intent["behavior_id"], kind),
         data,
-        core.clock(),
+        core.world().clock,
         minutes,
     )

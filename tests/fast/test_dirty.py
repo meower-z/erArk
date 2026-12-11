@@ -19,8 +19,8 @@ from Script.Design import game_time, handle_premise
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import dirty
-from plugins import working_buffer as working
 from Script.Settle import default as settle_default
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 
@@ -46,7 +46,7 @@ class DirtyTest(FastTestCase):
         self.assertFalse(dirty.has_semen_flow(1))
         self.assertEqual(dirty.body_semen_amount(1, 8), 0)
 
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             with dirty.editing(1) as d:
                 d.body_semen[8][1] = num.exact(Fraction(5, 2))
                 d.body_semen[8][2] = 1
@@ -67,8 +67,7 @@ class DirtyTest(FastTestCase):
                 d.condom_decoration[(0, 0)] = [12, 8]
                 d.a_clean = 3
                 d.enema_capacity = 2
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         self.assertTrue(dirty.has_semen_flow(1, next_state))
         self.assertEqual(dirty.body_semen_amount(1, 8, next_state), 25_000)
         self.assertIs(type(dirty.body_semen_amount(1, 8, next_state)), int)
@@ -83,7 +82,7 @@ class DirtyTest(FastTestCase):
 
     def test_reset_vs_clear(self) -> None:
         """reset 保留累计与吸收/流通并清当前量与装饰；clear 全部清空"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             with dirty.editing(1) as d:
                 d.body_semen[2][1] = num.from_int(15)
                 d.body_semen[2][2] = 2
@@ -145,10 +144,9 @@ class DirtyTest(FastTestCase):
         d2.cloth_locker_semen = dict(d2.cloth_semen)
         vars(c2)["dirty"] = d2
 
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             dirty.adopt_old_save({"character_data": {1: c1, 2: c2}})
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         self.assertFalse(hasattr(c1, "dirty"))
         self.assertFalse(hasattr(c2, "dirty"))
         v1 = dirty.view(1, next_state)
@@ -180,10 +178,9 @@ class DirtyTest(FastTestCase):
         }
         d0.cloth_locker_semen = {slot: [slot_name, 8, 1, 8]}
         vars(c0)["dirty"] = d0
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             dirty.adopt_old_save({"character_data": {0: c0}})
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         v0 = dirty.view(0, next_state)
         self.assertEqual(len(v0.cloth_semen), len(all_types))
         self.assertEqual(v0.cloth_semen[slot][1], 12)
@@ -198,10 +195,9 @@ class DirtyTest(FastTestCase):
         d0_empty.cloth_semen = {slot: [slot_name, 4, 1, 4]}
         d0_empty.cloth_locker_semen = {}
         vars(c0_empty)["dirty"] = d0_empty
-        with working.based_on(core.state()) as buf2:
+        with kernel_data.scratch() as w:
             dirty.adopt_old_save({"character_data": {0: c0_empty}})
-            effects2 = buf2.effects()
-        next_state2 = core.preview(core.state(), effects2)
+            next_state2 = w.snapshot_with_index()
         v0_empty = dirty.view(0, next_state2)
         self.assertEqual(v0_empty.cloth_semen[slot][1], 4)
         self.assertEqual(v0_empty.cloth_locker_semen, {})
@@ -210,7 +206,7 @@ class DirtyTest(FastTestCase):
         """洗澡按比例保留精液时使用精确 Fraction，不产生 float"""
         now = game_time.now()
         with (
-            working.based_on(core.state()) as buf,
+            kernel_data.scratch() as w,
             mock.patch.object(
                 handle_premise,
                 "handle_ask_not_wash_semen",
@@ -234,8 +230,7 @@ class DirtyTest(FastTestCase):
             settle_default.handle_dirty_reset_in_shower(
                 1, 5, game_type.CharacterStatusChange(), now
             )
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         v = dirty.view(1, next_state)
         self.assertEqual(v.body_semen[6][1], 66_000)
         self.assertEqual(v.body_semen[7][1], 147_000)
@@ -246,15 +241,14 @@ class DirtyTest(FastTestCase):
 
     def test_clear_inside_editing_persists(self) -> None:
         """editing 块内调用 clear 后继续修改，清空与后续修改一起持久化"""
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             dirty.set(1, a_clean=3, enema_capacity=4)
             with dirty.editing(1) as d:
                 self.assertTrue(dirty.clear(1))
                 self.assertEqual(d.a_clean, 0)
                 self.assertEqual(d.enema_capacity, 0)
                 d.a_clean = 2
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         self.assertEqual(dirty.get(1, "a_clean", next_state), 2)
         self.assertEqual(dirty.get(1, "enema_capacity", next_state), 0)
 
@@ -275,7 +269,7 @@ class DirtyTest(FastTestCase):
         }
         self.assertEqual(set(vars(game_type.DIRTY())), expected_fields)
         all_types = sorted(game_config.config_clothing_type)
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             with dirty.editing(1) as d:
                 d.a_clean = 2
                 d.enema_capacity = 3
@@ -306,8 +300,7 @@ class DirtyTest(FastTestCase):
                         ],
                     }
                 ]
-            effects = buf.effects()
-        v = dirty.view(1, core.preview(core.state(), effects))
+            v = dirty.view(1, w.snapshot_with_index())
         self.assertEqual(v.a_clean, 2)
         self.assertEqual(v.enema_capacity, 3)
         self.assertEqual(v.absorbed_total_semen, 25_000)

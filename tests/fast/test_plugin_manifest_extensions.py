@@ -381,14 +381,10 @@ class PluginManifestExtensionsTest(FastTestCase):
         ids = [m.id for m in MANIFESTS.manifests()]
         expected_ids = [m.id for m in discover_plugins()]
         self.assertEqual(ids, expected_ids)
-        self.assertLess(
-            ids.index("working_buffer"),
-            ids.index("game_state_invariant_check"),
-        )
         for manifest in MANIFESTS.manifests():
             self.assertEqual(manifest.extensions, EMPTY_EXTENSIONS)
             self.assertIn(manifest, {manifest})
-        self.assertTrue(MANIFESTS.is_enabled("working_buffer"))
+        self.assertTrue(MANIFESTS.is_enabled("rulec"))
         self.assertFalse(MANIFESTS.is_enabled("game_state_invariant_check"))
         self.assertTrue(
             MANIFESTS.is_enabled(

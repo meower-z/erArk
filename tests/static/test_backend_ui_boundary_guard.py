@@ -52,10 +52,6 @@ BACKEND_UI_FREE_FILES = (
     "Script/Modules/__init__.py",
 )
 """ 禁止导入界面与输入输出模块的单个后端文件 """
-KERNEL_STATE_PATH = "Script/Modules/save_load/kernel_state.py"
-""" 禁止导入 working 的存档内核编解码模块路径 """
-WORKING_MODULE = "plugins.working_buffer"
-""" 禁止 save_load.kernel_state 导入的工作缓冲区插件模块全名 """
 SAVE_LOAD_DIR = "Script/Modules/save_load"
 """ 禁止导入 plugins.game_state_invariant_check 的存档复位与读档目录 """
 SAVE_HANDLE_PATH = "Script/Core/save_handle.py"
@@ -91,28 +87,6 @@ def violations() -> list[str]:
             sources.import_tree(relative), relative
         )
     ]
-
-
-def kernel_state_working_imports() -> list[tuple[int, str]]:
-    """
-    检查 Script/Modules/save_load/kernel_state.py 是否导入了 working 模块或其成员
-    Return arguments:
-    list -- 命中的 (行号, 解析后模块或成员全名) 列表
-    """
-    package = ".".join(PurePosixPath(KERNEL_STATE_PATH).parent.parts)
-    found: list[tuple[int, str]] = []
-    for node in sources.import_tree(KERNEL_STATE_PATH).body:
-        if isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            base = resolve_name("." * node.level + (node.module or ""), package)
-            names = [base, *(f"{base}.{alias.name}" for alias in node.names)]
-        else:
-            continue
-        for name in names:
-            if name == WORKING_MODULE or name.startswith(WORKING_MODULE + "."):
-                found.append((node.lineno, name))
-    return sorted(found)
 
 
 def save_load_static_check_imports() -> list[str]:
@@ -235,26 +209,6 @@ class BackendUiBoundaryGuardTest(StaticTestCase):
             banned_imports(source, "Script/Kernel/__init__.py"),
             [(1, "Script.UI.Moudle.draw")],
         )
-
-    def test_save_load_kernel_state_does_not_import_working(self) -> None:
-        """断言 save_load.kernel_state 不导入 plugins.working_buffer，同时放行 derived_registry"""
-        self.assertEqual(kernel_state_working_imports(), [])
-        planted = (
-            b"from Script.Modules.gameplay_resolution import derived_registry\n"
-            b"from plugins import working_buffer\n"
-            b"from plugins.working_buffer import snapshot\n"
-            b"import plugins.working_buffer\n"
-        )
-        with sources.planted({KERNEL_STATE_PATH: planted}):
-            self.assertEqual(
-                kernel_state_working_imports(),
-                [
-                    (2, WORKING_MODULE),
-                    (3, WORKING_MODULE),
-                    (3, f"{WORKING_MODULE}.snapshot"),
-                    (4, WORKING_MODULE),
-                ],
-            )
 
     def test_save_load_does_not_import_static_check(self) -> None:
         """断言 save_load 与 save_handle 不导入 plugins.game_state_invariant_check，且函数内延迟导入也能检出"""

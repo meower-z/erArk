@@ -18,7 +18,6 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import constant, game_type, get_text
 from Script.Design import instuct_judege
-from Script.Kernel import core
 from Script.Modules.domains import action_info, activity, npc_constraints
 from Script.Modules.domains import player_pending
 from Script.Modules.gameplay_resolution import group_sex_service
@@ -29,8 +28,8 @@ from Script.Modules.gameplay_resolution import (
     player_reactions,
     start_gate,
 )
-from plugins import working_buffer as working
 from Script.System.Instruct_System import handle_instruct
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT
 
@@ -120,7 +119,8 @@ class InstructPlanCase(FastTestCase):
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
         self.world.chara(3, "干员丙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
+        self.interrupted = self.enterContext(kernel_data.capture_interrupts())
 
     def _player_data(self) -> Mapping[str, Any]:
         """读取玩家 0 最高优先级待续行动的意图映射并断言非空。"""
@@ -150,7 +150,7 @@ class InstructDurationAndWaitTest(InstructPlanCase):
         svc.plan_target_wait(0, 7)
         svc.plan_target_wait(1, 9)
         svc.plan_target_wait(99, 11)
-        self.assertEqual(working.pending_interrupts(), ("0", "1"))
+        self.assertEqual(tuple(dict.fromkeys(self.interrupted)), ("0", "1"))
         item = self._player_data()
         self.assertEqual(
             (item["behavior_id"], item["minutes"], item["state"]),
@@ -293,7 +293,7 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
                 constant.Behavior.WAIT, duration=6
             )
         self.assertEqual(ret, ())
-        self.assertEqual(working.pending_interrupts(), ())
+        self.assertEqual(tuple(self.interrupted), ())
         gs.assert_called_once_with(0, 1, constant.Behavior.WAIT)
         item = self._player_data()
         self.assertEqual(
@@ -312,7 +312,7 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
                 force_taget_wait=True,
             )
         self.assertEqual(ret, ())
-        self.assertEqual(working.pending_interrupts(), ("2", "1"))
+        self.assertEqual(tuple(dict.fromkeys(self.interrupted)), ("2", "1"))
         gs.assert_called_once_with(
             1, 2, constant.Behavior.GROUP_SEX_NPC_HP_0_END
         )
@@ -325,7 +325,7 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
             self.assertEqual(
                 (act.action_data["behavior_id"], act.duration), (beh, 8)
             )
-        before = len(working.pending_interrupts())
+        before = len(self.interrupted)
         svc.plan_instruct_common_settle(
             constant.Behavior.GROUP_SEX_NPC_HP_0_END,
             character_id=3,
@@ -333,7 +333,9 @@ class PlanInstructCommonSettleTest(InstructPlanCase):
             duration=4,
             force_taget_wait=True,
         )
-        self.assertEqual(working.pending_interrupts()[before:], ("3",))
+        self.assertEqual(
+            tuple(dict.fromkeys(self.interrupted[before:])), ("3",)
+        )
         self.assertTrue(npc_constraints.is_exiting_group_sex(3))
         with self.assertRaises(ValueError):
             svc.plan_instruct_common_settle(constant.Behavior.REST, 1, 1, 4)

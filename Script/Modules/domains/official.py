@@ -14,7 +14,7 @@ from typing import Any, cast
 
 from Script.Design import game_time
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 WORK = "base.office_work"
 """ 待处理的公务量在全局数据里的键 """
@@ -25,9 +25,6 @@ HISTORY = "base.official_history"
 TIMES = ("add_time", "time")
 """ 队列项与履历里存成分钟数的项 """
 
-working.register(WORK, 200)
-working.register(QUEUE, ())
-working.register(HISTORY, {})
 schema.declare_scalar(WORK, "global", schema.Num(200))
 schema.declare_bag(QUEUE, "global", default=())
 schema.declare_family(
@@ -36,8 +33,8 @@ schema.declare_family(
 
 
 def _put(key: str, new: core.JSON) -> None:
-    if not working.same(new, working.get(None, key)):
-        working.put(None, key, new)
+    if not _store.same(new, _store.get(None, key)):
+        _store.put(None, key, new)
 
 
 def _encoded(entry: Mapping[str, Any]) -> dict[str, core.JSON]:
@@ -58,15 +55,15 @@ def _decoded(entry: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def office_work(game: core.GameState | None = None) -> float:
+def office_work(game: _store.StateView | None = None) -> float:
     """
     待处理的公务量
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     float -- 公务量（int 或 float，按存下的）
     """
-    return cast(float, working.get(None, WORK, game))
+    return cast(float, _store.get(None, WORK, game))
 
 
 def set_office_work(value: float) -> None:
@@ -78,15 +75,15 @@ def set_office_work(value: float) -> None:
     _put(WORK, value)
 
 
-def queue(game: core.GameState | None = None) -> list[dict[str, Any]]:
+def queue(game: _store.StateView | None = None) -> list[dict[str, Any]]:
     """
     公务事件队列。返回新建的 list 与 dict，改它们不改存的值
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     list -- 队列项，队首在前，add_time 为游戏时间
     """
-    stored = cast(Iterable[Mapping[str, Any]], working.get(None, QUEUE, game))
+    stored = cast(Iterable[Mapping[str, Any]], _store.get(None, QUEUE, game))
     return [_decoded(entry) for entry in stored]
 
 
@@ -99,28 +96,30 @@ def set_queue(entries: Iterable[Mapping[str, Any]]) -> None:
     _put(QUEUE, tuple(_encoded(entry) for entry in entries))
 
 
-def history(game: core.GameState | None = None) -> dict[str, dict[str, Any]]:
+def history(
+    game: _store.StateView | None = None,
+) -> dict[str, dict[str, Any]]:
     """
     公务事件履历。返回新建的 dict
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 履历键到 {"time": 游戏时间, "choice": 选项序号}，按键名升序排列
     """
-    stored = cast(Mapping[str, Mapping], working.get(None, HISTORY, game))
+    stored = cast(Mapping[str, Mapping], _store.get(None, HISTORY, game))
     return {key: _decoded(stored[key]) for key in sorted(stored)}
 
 
-def done(key: str, game: core.GameState | None = None) -> bool:
+def done(key: str, game: _store.StateView | None = None) -> bool:
     """
     履历里有没有这个键
     Keyword arguments:
     key -- 履历键
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     bool -- 有时为 True
     """
-    return key in cast(Mapping[str, Any], working.get(None, HISTORY, game))
+    return key in cast(Mapping[str, Any], _store.get(None, HISTORY, game))
 
 
 def record(key: str, entry: Mapping[str, Any]) -> None:
@@ -130,7 +129,7 @@ def record(key: str, entry: Mapping[str, Any]) -> None:
     key -- 履历键
     entry -- {"time": 游戏时间, "choice": 选项序号}
     """
-    stored = cast(Mapping[str, core.JSON], working.get(None, HISTORY))
+    stored = cast(Mapping[str, core.JSON], _store.get(None, HISTORY))
     _put(HISTORY, {**stored, key: _encoded(entry)})
 
 

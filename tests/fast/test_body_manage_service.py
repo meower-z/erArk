@@ -8,12 +8,11 @@
 from Script.Config import game_config
 from Script.Core import old_chara_to_new
 from Script.Design import attr_calculation
-from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, body_manage, chara_life
 from Script.Modules.domains import hypnosis, identity, inventory, modes
 from Script.Modules.domains import player_collection, work
 from Script.Modules.gameplay_resolution import body_manage_service as svc
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
@@ -31,8 +30,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, body_manage, chara_life
 from Script.Modules.domains import hypnosis, identity, inventory, modes, roster
 from Script.Modules.gameplay_resolution import body_manage_service as svc
-from plugins import working_buffer as working
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid, name in ((0, "doctor"), (1, "patient")):
         identity.put(identity.Identity(cid, name=name))
         abilities.talent(cid).replace(attr_calculation.get_talent_zero({}))
@@ -76,7 +74,7 @@ class ManageCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(NPC, "干员")
         aim(0, NPC)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         for cid in (0, NPC):
             inventory.replace_items(cid, attr_calculation.get_item_zero({}))
 

@@ -17,9 +17,9 @@ from typing import Any
 from unittest import mock
 
 from Script.Core import game_type, num
+from Script.Modules.domains import _store
 from Script.Modules.save_load import index, kernel_state, kernel_values
 from Script.Modules.save_load import migrate_fixed_point
-from plugins import working_buffer as working
 
 NAMES = ("Cache", "Character", "Rhodes_Island")
 """ 旧存档替身类的类名列表 """
@@ -180,7 +180,7 @@ def unscale_fixed_point_document(doc: dict[str, Any]) -> None:
                 _unscale_character_fixed_point(ch["data"])
     gdata = doc.get("data")
     if isinstance(gdata, dict):
-        offstage = gdata.get(working.OFFSTAGE)
+        offstage = gdata.get(_store.OFFSTAGE)
         if isinstance(offstage, dict):
             for cdata in offstage.values():
                 if isinstance(cdata, dict):

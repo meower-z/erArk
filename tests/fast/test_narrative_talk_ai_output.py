@@ -15,10 +15,9 @@ from Script.Config import game_config
 from Script.Core import constant, game_type, io_init
 from Script.Design import handle_chat_ai, talk
 from Script.Frontend.Tk.paging import block
-from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, modes
 from Script.Modules.gameplay_resolution import instruct_hooks, narrative_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.tk_ui import narrative_callbacks
 from Script.Protocol import (
     NarrativeOp,
@@ -255,7 +254,7 @@ class EmptyTalkStoryTest(FastTestCase):
         """验证口上展开为空时带提示的两条剧情包均退化为纯提示并在 Pager 中合并，无提示时不发空包。"""
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "阿米娅")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         activity.set_target(0, TARGET)
         activity.set_target(TARGET, 0)
         port = ScriptedUiPort(default_first_option(), session_id="s")
@@ -304,7 +303,7 @@ class ReadingAndOfficialClassificationTest(FastTestCase):
     ) -> None:
         """验证常规读书与已读完重读发摘要包，正常读完与 debug 读完发纯提示剧情包。"""
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         book_id = min(game_config.config_book)
         activity.set_behavior(0, behavior_id="read_book", book_id=book_id)
         now = datetime.datetime(2025, 1, 1)

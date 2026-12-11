@@ -3,7 +3,7 @@
 =======================================
 值是稀疏映射：至少含 {"milk_max": 乳汁上限}，其余 15 项妊娠字段仅在偏离默认值时写入。
 缺省时乳汁上限为 200，其余字段取 game_type.PREGNANCY() 的默认值，兼容版本 1 至 17 的存档。
-这个键没有规则，写入整值替换它（working.put），值未变时不写。
+这个键没有规则，写入直连当前 World（_store），值未变时不写。
 """
 
 import copy
@@ -15,7 +15,7 @@ from typing import Any, cast
 
 from Script.Core import game_type
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 KEY = "body.pregnancy"
 """ 妊娠数据在角色数据里的键 """
@@ -61,7 +61,6 @@ _BOOL_FIELDS = (
 _open: dict[int, game_type.PREGNANCY] = {}
 """ 可重入 editing(cid) 当前正在编辑的实例 """
 
-working.register(KEY, cast(core.JSON, DEFAULT))
 schema.declare_struct(
     KEY,
     "character",
@@ -262,46 +261,45 @@ def _raw_default(name: str) -> core.JSON:
 
 
 def _raw(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> Mapping[str, core.JSON]:
-    return cast(Mapping[str, core.JSON], working.get(str(cid), KEY, game))
+    return cast(Mapping[str, core.JSON], _store.get(str(cid), KEY, game))
 
 
-def milk_max(cid: int, game: working.StateView | None = None) -> int:
+def milk_max(cid: int, game: _store.StateView | None = None) -> int:
     """
     角色的乳汁上限
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     int -- 乳汁上限
     """
-    return cast(int, working.get_field(str(cid), KEY, "milk_max", 200, game))
+    return cast(int, _store.get_field(str(cid), KEY, "milk_max", 200, game))
 
 
 def set_milk_max(cid: int, value: int) -> None:
     """
-    把角色的乳汁上限换成 value：整值替换 body.pregnancy，写进当前缓冲区
+    把角色的乳汁上限换成 value，按列直写当前 World
     Keyword arguments:
     cid -- 角色id
     value -- 乳汁上限
     """
     if type(value) is not int:
         raise ValueError(f"milk_max 须为整数：{value!r}")
-    if working.get_field(str(cid), KEY, "milk_max", 200) == value:
+    if milk_max(cid) == value:
         return
-    current = _raw(cid)
-    working.put(str(cid), KEY, cast(core.JSON, {**current, "milk_max": value}))
+    _store.set_field(str(cid), KEY, "milk_max", value)
 
 
-def get(cid: int, field: str, game: working.StateView | None = None) -> Any:
+def get(cid: int, field: str, game: _store.StateView | None = None) -> Any:
     """按列直读单个妊娠字段（editing 块内读正在编辑的实例）"""
     if field not in _DEFAULTS:
         raise KeyError(f"{KEY} has no field {field}")
     if game is None and cid in _open:
         val = getattr(_open[cid], field)
         return _decode_eggs(_encode_eggs(val)) if field == "eggs" else val
-    raw = working.get_field(str(cid), KEY, field, _raw_default(field), game)
+    raw = _store.get_field(str(cid), KEY, field, _raw_default(field), game)
     if field in _BOOL_FIELDS:
         return bool(raw)
     if field in _DT_FIELDS:
@@ -312,12 +310,12 @@ def get(cid: int, field: str, game: working.StateView | None = None) -> Any:
     return float(cast(float, raw)) if field in _NON_NEGATIVE_FLOATS else raw
 
 
-def of(cid: int, game: working.StateView | None = None) -> game_type.PREGNANCY:
+def of(cid: int, game: _store.StateView | None = None) -> game_type.PREGNANCY:
     """
     读取角色的妊娠数据副本（含 15 项字段，改动返回值不影响内核状态）
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     game_type.PREGNANCY -- 妊娠数据副本
     """
@@ -338,8 +336,8 @@ def put(cid: int, value: game_type.PREGNANCY) -> None:
     encoded = _encode_fields(value, cur_milk_max)
     if cid in _open and value is not _open[cid]:
         vars(_open[cid]).update(copy.deepcopy(vars(value)))
-    if not working.same(current, encoded):
-        working.put(str(cid), KEY, cast(core.JSON, encoded))
+    if not _store.same(current, encoded):
+        _store.put(str(cid), KEY, cast(core.JSON, encoded))
 
 
 def update(cid: int, **fields: Any) -> None:
@@ -415,8 +413,8 @@ def copy_character(old_id: int, new_id: int) -> None:
     new_id -- 新角色 id
     """
     source = _raw(old_id)
-    if not working.same(source, _raw(new_id)):
-        working.put(str(new_id), KEY, cast(core.JSON, source))
+    if not _store.same(source, _raw(new_id)):
+        _store.put(str(new_id), KEY, cast(core.JSON, source))
 
 
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> None:

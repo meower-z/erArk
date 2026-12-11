@@ -3,8 +3,7 @@
 ================================
 值是 {状态id的字符串: 状态值}，状态值是四位定点整数 Num（×10_000，上限 99_999 × 10_000）。角色没有这一项时读空表。
 新角色由 character.init_attr 补上 CharacterState.csv 里缺的状态，值为 0。
-这个键归本模块的规则 apply 所有。代码用 add、set、setdefault、replace 记一次操作，规则按顺序把操作套到当前值上。
-操作见 counts.fold。套用后值不变的操作不记。
+本模块经 domains._store 与 counts.record 直接读写实时 World，套用后值不变的操作短路跳过。
 """
 
 from collections.abc import Mapping
@@ -13,15 +12,13 @@ from typing import Any, cast
 from Script.Core import num
 from Script.Core.num import Num
 from Script.Kernel import core, schema, state as kernel_state
-from Script.Modules.domains import counts
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, counts
 
 KEY = "body.status"
 """ 状态值在角色数据里的键 """
 PICKLED = "status_data"
 """ 版本 19 之前的存档里，角色对象上状态值的属性名 """
 
-working.register(KEY, kernel_state.EMPTY_DATA, counts.fold, direct_commit=True)
 schema.declare_family(
     KEY,
     "character",
@@ -32,31 +29,17 @@ schema.declare_family(
 )
 
 
-@core.rule(KEY)
-@working.direct_rule
-def apply(game: core.GameState, change: core.Change) -> core.GameState:
-    """
-    body.status 的规则：经 working.apply_folded 直接提交折叠值或重放操作
-    Keyword arguments:
-    game -- 状态
-    change -- working.flush 给的 Change
-    Return arguments:
-    GameState -- 新状态
-    """
-    return working.apply_folded(game, change)
-
-
-def of(cid: int, game: core.GameState | None = None) -> counts.Table[Num]:
+def of(cid: int, game: _store.StateView | None = None) -> counts.Table[Num]:
     """
     角色的状态值
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
+    game -- 给出时只读这个状态视图，没有时读实时 World
     Return arguments:
     counts.Table -- 状态id到状态值的只读表
     """
     return counts.Table(
-        cast(Mapping[str, Num], working.get(str(cid), KEY, game))
+        cast(Mapping[str, Num], _store.get(str(cid), KEY, game))
     )
 
 

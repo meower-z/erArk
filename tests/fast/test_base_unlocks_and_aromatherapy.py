@@ -14,11 +14,10 @@ from Script.Core import flow_handle, save_handle
 from Script.Design import basement, character_behavior, map_handle
 from Script.Kernel import core
 from Script.Modules import load_order
-from Script.Modules.domains import chara_life, country, facility
+from Script.Modules.domains import _store, chara_life, country, facility
 from Script.Modules.domains import maintenance, production, recruit, roster
 from Script.Modules.domains import tallies, warehouse
 from Script.Modules.gameplay_resolution import actions, debug_world_service
-from plugins import working_buffer as working
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.UI.Panel import agriculture_production_panel, building_panel
 from Script.UI.Panel import class_schedule_panel, recruit_panel
@@ -99,15 +98,18 @@ class UnlockTest(FastTestCase):
         self.enterContext(mock.patch.object(flow_handle, "askfor_all", _back))
         for panel in PANELS:
             with self.subTest(panel.__name__):
-                with working.based_on(core.state()) as buffer:
+                with kernel_data.scratch() as w:
+                    before_writes = w.journal.pending_feed_count
                     panel(WIDTH).draw()
-                    self.assertEqual(buffer.effects(), ())
+                    self.assertEqual(
+                        w.journal.pending_feed_count, before_writes
+                    )
                 self.assertEqual(tallies.get(tallies.AROMATHERAPY), 2)
                 self.assertEqual(opened(), before)
 
     def test_debug_max_level_adds_difference(self) -> None:
         """疗养庭院已为 5 级时执行调试升满设施，断言全部 5 级线开齐且香薰疗愈次数保持 2"""
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         debug_world_service._open_facilities()
         self.assertEqual(opened(), OPENED)
         self.assertEqual(tallies.get(tallies.AROMATHERAPY), 2)
@@ -119,9 +121,10 @@ class UnlockTest(FastTestCase):
         self.assertEqual(opened(), OPENED)
         self.assertEqual(recruit.lines()[3], recruit.IDLE)
         self.assertEqual(production.lines("assembly")[4], production.IDLE)
-        with working.based_on(core.state()) as buffer:
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
             facility.open_by_level()
-            self.assertEqual(buffer.effects(), ())
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
 
 
 class LoadTest(FastTestCase):
@@ -138,7 +141,7 @@ class LoadTest(FastTestCase):
         ):
             self.enterContext(mock.patch.object(module, name))
         self.enterContext(
-            mock.patch.object(actions, "project", lambda game: game)
+            mock.patch.object(actions, "project_world", lambda world: world)
         )
         core.load(load_order.LOAD_ORDER)
 
@@ -179,7 +182,7 @@ class LoadTest(FastTestCase):
         drop_sessions()
         for attrs, sessions in (({old: 0}, 0), ({}, 2)):
             with self.subTest(attrs=attrs):
-                with working.based_on(core.state()):
+                with kernel_data.scratch():
                     facility.set_level(COURTYARD, 4)
                     island = LegacyObject()
                     vars(island).update(attrs)
@@ -221,7 +224,7 @@ def tallies_table() -> dict[str, int]:
     Return arguments:
     dict -- 计数名到数值的映射
     """
-    stored = working.get(None, tallies.KEY, core.state())
+    stored = _store.get(None, tallies.KEY, core.state())
     return dict(cast(Mapping[str, int], stored))
 
 

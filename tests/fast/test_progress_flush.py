@@ -23,9 +23,8 @@ from Script.Protocol import (
     TextOp,
     default_first_option,
 )
-from Script.Kernel import core
 from Script.Modules.gameplay_resolution import chat_ai_service, narrative_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.save_load import index
 from Script.Modules.tk_ui import orders
 from Script.Settle import past_day_settle, sleep_settle
@@ -205,13 +204,13 @@ class ProgressShownBeforeWork(FastTestCase):
         验证读档三项子用例在进入目标调用前均已刷出对应进度提示。无迁移子用例在 update_tem_character 前检查跨版本检测
         提示。角色ID迁移与角色替换迁移子用例分别在 migrate_old_save_data 与 migrate_character_replacement 前检查检测
         提示与各自迁移提示。用例将 draw.LeftDraw.draw 替换为 emit_text，在临时目录经 legacy_save.write_cache 写出槽
-        位缓存文件，用 working.based_on 隔离写入，并在每项子用例前清空 self.port.events。
+        位缓存文件，用 core.world().speculate 隔离写入，并在每项子用例前清空 self.port.events。
         """
         self.enterContext(npc_templates.only(npc_templates.template()))
         self.enterContext(mock.patch.object(draw.LeftDraw, "draw", emit_text))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         detecting = "开始检测存档的数据结构是否需要跨版本更新"
         cases = (
             ({}, "update_tem_character", (detecting,)),

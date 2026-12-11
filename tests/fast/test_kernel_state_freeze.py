@@ -14,13 +14,12 @@ from collections import namedtuple
 from enum import Enum, IntEnum, StrEnum
 from fractions import Fraction
 from typing import Any
-from unittest import mock
 
 from immutables import Map
 
 from Script.Kernel import core, state as kernel_state
-from plugins import working_buffer as working
-from plugins.working_buffer import _values as working_values
+from Script.Modules.domains import _store
+from tests import kernel_data
 from tests.fast.kernel_toys import KernelTestCase, game
 
 
@@ -226,18 +225,16 @@ class KernelStateFreezeTest(KernelTestCase):
             core.with_value(state, "0", "bad_dict_key", {mut_str: 1})
         with self.assertRaises(TypeError):
             core.with_value(state, "0", "bad_map_key", Map({mut_str: 1}))
-        with mock.patch.dict(working._keys):
-            working.register("test.freeze.scalar", 0)
-            with working.based_on(state):
-                with self.assertRaises(TypeError):
-                    working.put("0", "test.freeze.scalar", mut_int)
-                working.put("0", "test.freeze.scalar", _DemoIntEnum.LEVEL)
-                stored_val = working.get("0", "test.freeze.scalar")
-                self.assertEqual(stored_val, 3)
-                self.assertIs(type(stored_val), int)
+        with kernel_data.scratch(state):
+            with self.assertRaises(TypeError):
+                _store.put("0", "test.freeze.scalar", mut_int)
+            _store.put("0", "test.freeze.scalar", _DemoIntEnum.LEVEL)
+            stored_val = _store.get("0", "test.freeze.scalar")
+            self.assertEqual(stored_val, 3)
+            self.assertIs(type(stored_val), int)
 
-    def test_working_put_validates_and_normalizes_mapping_keys(self) -> None:
-        """经 working.put 写入原子值或嵌套值映射时，均须按内核规则拒绝非法键并归一化 StrEnum 键"""
+    def test_store_put_validates_and_normalizes_mapping_keys(self) -> None:
+        """经 _store.put 写入原子值或嵌套值映射时，均须按内核规则拒绝非法键并归一化 StrEnum 键"""
         state = game(0, {"0": 0})
         mut_str = _MutableStr("k")
         mut_str.bag = [1]
@@ -249,68 +246,62 @@ class KernelStateFreezeTest(KernelTestCase):
             {"outer": {mut_str: 1}},
             {"outer": {1: 2}},
         )
-        with mock.patch.dict(working._keys):
-            working.register("test.freeze.mapping", {})
-            with working.based_on(state):
-                for bad_mapping in invalid_payloads:
-                    with self.assertRaises(TypeError):
-                        working.put("0", "test.freeze.mapping", bad_mapping)
+        with kernel_data.scratch(state):
+            for bad_mapping in invalid_payloads:
+                with self.assertRaises(TypeError):
+                    _store.put("0", "test.freeze.mapping", bad_mapping)
 
-            atom_enum_in: Any = {_DemoStrEnum.TAG: 1, "plain": "v"}
-            with working.based_on(state) as buf_atom:
-                working.put("0", "test.freeze.mapping", atom_enum_in)
-                buffered_atom = working.get("0", "test.freeze.mapping")
-                after_atom = core.preview(state, buf_atom.effects())
-            committed_atom = core.value(after_atom, "0", "test.freeze.mapping")
-            for view in (buffered_atom, committed_atom):
-                assert kernel_state.is_persistent_map(view)
-                self.assertEqual(view["tag"], 1)
-                self.assertEqual(view["plain"], "v")
-                self.assertTrue(all(type(k) is str for k in view))
+        atom_enum_in: Any = {_DemoStrEnum.TAG: 1, "plain": "v"}
+        with kernel_data.scratch(state):
+            _store.put("0", "test.freeze.mapping", atom_enum_in)
+            buffered_atom = _store.get("0", "test.freeze.mapping")
+            after_atom = core.world().snapshot_with_index()
+        committed_atom = core.value(after_atom, "0", "test.freeze.mapping")
+        for view in (buffered_atom, committed_atom):
+            assert kernel_state.is_persistent_map(view)
+            self.assertEqual(view["tag"], 1)
+            self.assertEqual(view["plain"], "v")
+            self.assertTrue(all(type(k) is str for k in view))
 
-            nested_list: list[Any] = [1, _DemoIntEnum.LEVEL]
-            nested_enum_in: Any = {
-                _DemoStrEnum.TAG: nested_list,
-                "inner": {_DemoStrEnum.TAG: _DemoIntEnum.LEVEL},
-            }
-            with working.based_on(state) as buf_nested:
-                working.put("0", "test.freeze.mapping", nested_enum_in)
-                buffered_nested = working.get("0", "test.freeze.mapping")
-                after_nested = core.preview(state, buf_nested.effects())
-            nested_list.append(99)
-            committed_nested = core.value(
-                after_nested, "0", "test.freeze.mapping"
-            )
-            for view in (buffered_nested, committed_nested):
-                assert kernel_state.is_persistent_map(view)
-                self.assertTrue(all(type(k) is str for k in view))
-                items = view["tag"]
-                assert isinstance(items, tuple)
-                self.assertEqual(items, (1, 3))
-                self.assertIs(type(items[1]), int)
-                inner = view["inner"]
-                assert kernel_state.is_persistent_map(inner)
-                self.assertTrue(all(type(k) is str for k in inner))
-                self.assertEqual(inner["tag"], 3)
-                self.assertIs(type(inner["tag"]), int)
+        nested_list: list[Any] = [1, _DemoIntEnum.LEVEL]
+        nested_enum_in: Any = {
+            _DemoStrEnum.TAG: nested_list,
+            "inner": {_DemoStrEnum.TAG: _DemoIntEnum.LEVEL},
+        }
+        with kernel_data.scratch(state):
+            _store.put("0", "test.freeze.mapping", nested_enum_in)
+            buffered_nested = _store.get("0", "test.freeze.mapping")
+            after_nested = core.world().snapshot_with_index()
+        nested_list.append(99)
+        committed_nested = core.value(after_nested, "0", "test.freeze.mapping")
+        for view in (buffered_nested, committed_nested):
+            assert kernel_state.is_persistent_map(view)
+            self.assertTrue(all(type(k) is str for k in view))
+            items = view["tag"]
+            assert isinstance(items, tuple)
+            self.assertEqual(items, (1, 3))
+            self.assertIs(type(items[1]), int)
+            inner = view["inner"]
+            assert kernel_state.is_persistent_map(inner)
+            self.assertTrue(all(type(k) is str for k in inner))
+            self.assertEqual(inner["tag"], 3)
+            self.assertIs(type(inner["tag"]), int)
 
-            plain_dict: dict[str, Any] = {"a": 1, "b": "x"}
-            with working.based_on(state) as buf_plain:
-                working.put("0", "test.freeze.mapping", plain_dict)
-                after_plain = core.preview(state, buf_plain.effects())
-            plain_dict["a"] = 999
-            committed_plain = core.value(
-                after_plain, "0", "test.freeze.mapping"
-            )
-            assert kernel_state.is_persistent_map(committed_plain)
-            self.assertEqual(committed_plain["a"], 1)
-            self.assertEqual(committed_plain["b"], "x")
-            self.assertTrue(all(type(k) is str for k in committed_plain))
+        plain_dict: dict[str, Any] = {"a": 1, "b": "x"}
+        with kernel_data.scratch(state):
+            _store.put("0", "test.freeze.mapping", plain_dict)
+            after_plain = core.world().snapshot_with_index()
+        plain_dict["a"] = 999
+        committed_plain = core.value(after_plain, "0", "test.freeze.mapping")
+        assert kernel_state.is_persistent_map(committed_plain)
+        self.assertEqual(committed_plain["a"], 1)
+        self.assertEqual(committed_plain["b"], "x")
+        self.assertTrue(all(type(k) is str for k in committed_plain))
 
     def test_frozen_fast_paths_preserve_identity_and_normalize_subclasses(
         self,
     ) -> None:
-        """已校验 Map、纯标量/已冻结元组原样保同一，嵌套可变容器与元组子类归一化，same_fast 短元组区分类型"""
+        """已校验 Map、纯标量/已冻结元组原样保同一，嵌套可变容器与元组子类归一化，same_json 区分标量类型"""
         verified = kernel_state.frozen_data({"a": 1, "b": "ok"})
         self.assertIs(kernel_state.frozen(verified), verified)
         self.assertIs(kernel_state.frozen_data(verified), verified)
@@ -336,18 +327,11 @@ class KernelStateFreezeTest(KernelTestCase):
         self.assertIs(type(cleaned_pair), tuple)
         self.assertEqual(cleaned_pair, (1, 2))
 
+        self.assertTrue(core.same_json(tuple([1, "a", 2]), tuple([1, "a", 2])))
+        self.assertFalse(core.same_json(tuple([1, "a"]), tuple([True, "a"])))
         self.assertTrue(
-            working_values.same_fast(tuple([1, "a", 2]), tuple([1, "a", 2]))
+            core.same_json(tuple([1, 2, 3, 4, 5]), tuple([1, 2, 3, 4, 5]))
         )
-        self.assertFalse(
-            working_values.same_fast(tuple([1, "a"]), tuple([True, "a"]))
-        )
-        self.assertFalse(
-            working_values.same_fast(
-                tuple([1, 2, 3, 4, 5]), tuple([1, 2, 3, 4, 5])
-            )
-        )
-        self.assertFalse(working_values.same_fast(pair_cls(1, 2), (1, 2)))
-        self.assertTrue(working_values.same_fast((verified,), (verified,)))
+        self.assertTrue(core.same_json((verified,), (verified,)))
         other_map = kernel_state.frozen_data({"a": 1, "b": "ok"})
-        self.assertFalse(working_values.same_fast((verified,), (other_map,)))
+        self.assertTrue(core.same_json((verified,), (other_map,)))

@@ -16,7 +16,7 @@ from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import achievement
 from Script.Modules.gameplay_resolution import achievement_service, ui_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
 from Script.Protocol.narrative_payloads import StoryPayload, Text
@@ -87,7 +87,7 @@ class AchievementServiceTest(FastTestCase):
         """创建玩家角色、打开工作集上下文，self.notices 指向小世界记下的故事载荷"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.notices = self.world.stories
 
     def test_unlocked_text_shows_name_and_description(self) -> None:
@@ -156,7 +156,7 @@ class TkUiCallbacksTest(FastTestCase):
         super().setUp()
         core.load(load_order.LOAD_ORDER)
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.normal = self.enterContext(
             mock.patch.object(draw.NormalDraw, "draw", autospec=True)
         )

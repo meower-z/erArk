@@ -13,7 +13,6 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import constant, game_type
 from Script.Design import event, handle_premise
-from Script.Kernel import core
 from Script.Modules.domains import (
     activity,
     flags,
@@ -22,7 +21,6 @@ from Script.Modules.domains import (
     identity,
     relations,
 )
-from plugins import working_buffer as working
 from tests import kernel_data
 from tests.chara_activity import aim, place, stand
 from tests.fast.base import FastTestCase
@@ -151,7 +149,7 @@ class EventGateFilterTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.enterContext(mock.patch.object(event, "_event_index", {}))
         for cid in (0, 1, 2):
             place(cid, DEFAULT_SCENE)

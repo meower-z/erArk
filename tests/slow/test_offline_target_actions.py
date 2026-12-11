@@ -79,13 +79,13 @@ class OfflineTargetActionsTest(SlowTestCase):
         from Script.UI.Moudle import view
         from Script.Core import constant
         from Script.Kernel import core
-        from plugins import working_buffer as working
+        from Script.Modules.domains import _store
         from tests import world
 
         baby_id = self.offline_chara()
         baby = identity.of(baby_id)
         ca.talent(baby_id)[BABY] = 1
-        offstage = cast(Mapping, core.state().data.get(working.OFFSTAGE) or {})
+        offstage = cast(Mapping, core.state().data.get(_store.OFFSTAGE) or {})
         before = (pickle.dumps(baby), offstage.get(str(baby_id)))
         clock = core.state().clock
         label = f"[{str(baby.adv).rjust(4, '0')}]:{baby.name}"
@@ -101,7 +101,7 @@ class OfflineTargetActionsTest(SlowTestCase):
             self.starts_of(0)[:1], [(constant.Behavior.HOLD_CHILD, 30, None)]
         )
         self.assertGreaterEqual(core.state().clock - clock, 30)
-        offstage = cast(Mapping, core.state().data.get(working.OFFSTAGE) or {})
+        offstage = cast(Mapping, core.state().data.get(_store.OFFSTAGE) or {})
         after = (pickle.dumps(baby), offstage.get(str(baby_id)))
         self.assertNotEqual(after, before, "婴儿的数据没被照顾结算改过")
 

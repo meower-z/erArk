@@ -15,10 +15,9 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import constant, game_type, get_text, io_init
 from Script.Design import map_handle, talk, talk_notice
-from Script.Kernel import core
 from Script.Modules.domains import activity, facility, identity, scene_state
 from Script.Modules.gameplay_resolution import narrative_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.tk_ui import narrative_callbacks
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
@@ -95,7 +94,7 @@ class DrawCase(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "测试干员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.drawn: list[Drawn] = []
         for cls in vars(draw).values():
             if isinstance(cls, type) and hasattr(cls, "draw"):
