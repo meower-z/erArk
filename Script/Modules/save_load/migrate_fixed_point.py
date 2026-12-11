@@ -9,9 +9,8 @@ import math
 from fractions import Fraction
 from typing import Any
 
-from Script.Modules.domains import needs
+from Script.Modules.domains import _store, needs
 from Script.Modules.save_load import kernel_values
-from plugins import working_buffer as working
 
 _FP_SCALE = 10_000
 _FP_NEEDS_KEYS = (
@@ -25,6 +24,7 @@ _FP_NEEDS_KEYS = (
     "sleep",
     "drunk",
 )
+_INT_NEEDS_MAX_KEYS = ("hit_max", "mana_max")
 _FP_H_METERS_KEYS = ("eja", "semen")
 
 
@@ -39,26 +39,32 @@ def _div_round_half_even(a: int, b: int) -> int:
     return q
 
 
-def _to_fp_json(raw: Any) -> Any:
+def _to_scaled_int_json(raw: Any, scale: int) -> Any:
     raw_type = type(raw)
     if raw_type is bool:
         return raw
     if raw_type is int:
-        return raw * _FP_SCALE
+        return raw if scale == 1 else raw * scale
     if raw_type is float:
         if not math.isfinite(raw):
             return raw
         n, d = raw.as_integer_ratio()
-        return _div_round_half_even(n * _FP_SCALE, d)
+        return _div_round_half_even(n * scale, d)
     if isinstance(raw, dict) and kernel_values.is_frac_object(raw):
         try:
             frac = Fraction(raw[kernel_values.FRAC])
         except (ValueError, ZeroDivisionError):
             return raw
-        return _div_round_half_even(
-            frac.numerator * _FP_SCALE, frac.denominator
-        )
+        return _div_round_half_even(frac.numerator * scale, frac.denominator)
     return raw
+
+
+def _to_fp_json(raw: Any) -> Any:
+    return _to_scaled_int_json(raw, _FP_SCALE)
+
+
+def _to_int_json(raw: Any) -> Any:
+    return _to_scaled_int_json(raw, 1)
 
 
 def _migrate_character_fixed_point(cdata: dict[str, Any]) -> None:
@@ -67,6 +73,9 @@ def _migrate_character_fixed_point(cdata: dict[str, Any]) -> None:
         for key in _FP_NEEDS_KEYS:
             if key in raw_needs:
                 raw_needs[key] = _to_fp_json(raw_needs[key])
+        for key in _INT_NEEDS_MAX_KEYS:
+            if key in raw_needs:
+                raw_needs[key] = _to_int_json(raw_needs[key])
 
     raw_meters = cdata.get("h.meters")
     if isinstance(raw_meters, dict):
@@ -136,7 +145,7 @@ def migrate_v35_fixed_point(data: dict[str, Any]) -> dict[str, Any]:
                 _migrate_character_fixed_point(cdata)
     state = data.get("data")
     if isinstance(state, dict):
-        offstage = state.get(working.OFFSTAGE)
+        offstage = state.get(_store.OFFSTAGE)
         if isinstance(offstage, dict):
             for entry in offstage.values():
                 if isinstance(entry, dict):

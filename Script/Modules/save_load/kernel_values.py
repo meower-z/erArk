@@ -79,6 +79,29 @@ def encode_data(
     }
 
 
+def encode_world_data(world: core.World, who: str | None) -> dict[str, object]:
+    """直接从列式 World 编码全局或单个角色的持久化数据表为 JSON 字典"""
+    table = world.global_data() if who is None else world.character_data(who)
+    return encode_data(table)
+
+
+def decode_into_world(
+    world: core.World,
+    who: str | None,
+    value: object,
+    tagged: bool,
+    skip_keys: frozenset[str] = frozenset(),
+) -> None:
+    """将 JSON 数据对象逐表解码并直接写入列式 World（跳过 skip_keys 中的运行态派生键）"""
+    if not isinstance(value, dict):
+        raise TypeError(f"{value!r} is not a JSON object")
+    for raw_key, item in value.items():
+        key = str_key(raw_key)
+        if skip_keys and key in skip_keys:
+            continue
+        world.set_table(who, key, decode_value(item, tagged))
+
+
 def decode_data(value: object, tagged: bool) -> core.StateData:
     """
     将 json 读回的数据表递归冻结为已校验持久化 Map

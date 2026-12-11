@@ -17,7 +17,7 @@ action_id 是行动的种类，action_data 是意图（intent.Intent），开始
 
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import cast
+from typing import cast, overload
 
 from immutables import Map
 
@@ -27,12 +27,12 @@ from Script.Kernel import core, schema
 from Script.Modules.gameplay_resolution import time_hooks
 from Script.Modules.gameplay_resolution import intent
 from Script.Modules.domains import (
+    _store,
     activity,
     flags,
     modes,
     roster as roster_domain,
 )
-from plugins import working_buffer as working
 
 PLAYER = "0"
 """ 玩家在 GameState.characters 里的键 """
@@ -109,7 +109,7 @@ def wrap_up(act: core.Action) -> core.Effects:
     return ()
 
 
-def _target_left_for(game: working.StateView, who: str) -> str | None:
+def _target_left_for(game: _store.StateView, who: str) -> str | None:
     """
     TargetLeft 的单主角触发：该干员的行为还在进行，交互对象已不在同场景，且这一分钟时钟已结算
     Keyword arguments:
@@ -147,7 +147,7 @@ def _target_left_for(game: working.StateView, who: str) -> str | None:
         flags.KEY,
         activity.POSITION,
         time_hooks.SETTLED_DAY,
-        working.OFFSTAGE,
+        _store.OFFSTAGE,
     ),
     read_clock=True,
     read_actions=True,
@@ -236,21 +236,63 @@ def _idle(act: core.Action) -> core.Action:
     return core.Action(act.who, core.idle.name, None, act.start, act.duration)
 
 
+def _active_npc_keys(world: core.World) -> list[str]:
+    ids = sorted(
+        int(who)
+        for who in world.character_keys()
+        if who and who[0] != "0" and who.isascii() and who.isdigit()
+    )
+    return [str(int(roster_domain.require_eligible(cid))) for cid in ids]
+
+
+def world_from_cache(world: core.World, clock: int | None = None) -> core.World:
+    """在 World 上直接由在编名单与角色当前行为投影玩家与干员行动，并补齐缺失的全局时钟水位"""
+    target_clock = minutes(game_time.now()) if clock is None else clock
+    npcs = _active_npc_keys(world)
+    keep = {PLAYER, *npcs}
+    for who in list(world.character_keys()):
+        if who not in keep:
+            world.remove_character(who)
+    for who in (PLAYER, *npcs):
+        behavior = activity.behavior(int(who))
+        start = target_clock
+        if behavior.start_time.year > 1:
+            start = minutes(behavior.start_time)
+        act = core.Action(
+            who,
+            intent.action_id_for(behavior.behavior_id),
+            cast(core.JSON, dict(_intent_of(behavior))),
+            start,
+            int(behavior.duration),
+        )
+        if who == PLAYER:
+            act = _idle(act)
+        if world.has_character(who):
+            world.set_action(who, act)
+        else:
+            world.add_character(who, act)
+    if not world.has_table(None, TICKED):
+        world.set_table(None, TICKED, target_clock)
+    if not world.has_table(None, SETTLED_DAY):
+        world.set_table(None, SETTLED_DAY, game_time.day(target_clock))
+    return world
+
+
 def drifted() -> list[int]:
     """
     行为还在进行（有结束函数且为进行中、未到结束时刻）的角色里，activity.behavior 的开始或分钟数与
-    GameState 里的行动不一致的角色。已结束、被打断或已收尾的行动不比
+    World 里的行动不一致的角色。已结束、被打断或已收尾的行动不比
     Return arguments:
     list -- 角色id
     """
-    game = core.state()
+    world = core.read_only_world()
     found = []
-    for who, c in game.characters.items():
-        act = c.action
+    for who in world.character_keys():
+        act = world.action(who)
         if (
             not core.has_end(act)
             or act.status is not core.ActionStatus.IN_PROGRESS
-            or act.end_time <= game.clock
+            or act.end_time <= world.clock
         ):
             continue
         behavior = activity.behavior(int(who))
@@ -263,17 +305,48 @@ def drifted() -> list[int]:
     return found
 
 
-def project(new: core.GameState) -> core.GameState:
+def project_world(world: core.World) -> core.World:
     """
-    Reset 步骤：new 不含玩家 0 时由领域数据与已有在编角色在 new 的时钟投影出角色（state_from_cache），
-    全局数据以 new 的为准，new 没有的 ticked 与 settled_day 取投影的。
-    new 已有玩家 0（存档里的 GameState）时照原样，校验在编干员资格并换掉角色数据里的 open：
-    open 不为真的角色（行为已收尾或没开始过）换成同样起止的 kernel.Idle，open 为真的保留行为，到时收尾；open 一律去掉
+    Reset 步骤（World 直操作）：不含玩家 0 时由领域数据与已有在编角色在 world.clock 就地投影；
+    已有玩家 0 时校验在编干员资格并清理历史 open 键（open 非真者换为同起止 kernel.Idle）
+    """
+    keys = world.character_keys()
+    if world.has_character(PLAYER):
+        for who in keys:
+            if who != PLAYER and who.isdigit():
+                roster_domain.require_eligible(int(who))
+        if not any(world.has_table(who, OPEN) for who in keys):
+            return world
+        for who in keys:
+            has_open = world.has_table(who, OPEN)
+            opened = world.get_table(who, OPEN) if has_open else None
+            if opened is not True:
+                world.set_action(who, _idle(world.action(who)))
+            if has_open:
+                world.delete_table(who, OPEN)
+        return world
+    return world_from_cache(world, world.clock)
+
+
+@overload
+def project(new: core.World) -> core.World: ...
+
+
+@overload
+def project(new: core.GameState) -> core.GameState: ...
+
+
+def project(new: core.World | core.GameState) -> core.World | core.GameState:
+    """
+    Reset 步骤：支持 World 就地投影与冷快照 GameState 投影；
+    不含玩家 0 时投影角色并补齐缺失水位，已有玩家 0 时校验资格并清理历史 open 键
     Keyword arguments:
-    new -- 换入的 GameState
+    new -- 换入的 World 或 GameState
     Return arguments:
-    GameState -- 带角色的 GameState
+    World | GameState -- 带角色的 World 或 GameState
     """
+    if isinstance(new, core.World):
+        return project_world(new)
     if PLAYER in new.characters:
         for who in new.characters:
             if who != PLAYER and who.isdigit():

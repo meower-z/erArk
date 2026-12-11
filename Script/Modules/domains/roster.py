@@ -109,12 +109,25 @@ def _apply_roster_delta(
     return base if updated == base else updated
 
 
+def _build_active_sorted_world(
+    view: core.ReadOnlyWorldView | core.World,
+) -> tuple[int, ...]:
+    return tuple(
+        sorted(int(who) for who in view.character_keys() if _is_npc_key(who))
+    )
+
+
+def rebuild_world(world: core.World) -> None:
+    """在 World 上就地重建 ACTIVE_INDEX 升序在编干员派生索引"""
+    world.set_index(ACTIVE_INDEX, _build_active_sorted_world(world))
+
+
 def rebuild_state(game: core.GameState) -> core.GameState:
     """返回基于给定 GameState.characters 重建 GameState.index[ACTIVE_INDEX] 后的新状态"""
     return core.with_index(game, ACTIVE_INDEX, _build_active_sorted(game))
 
 
-derived_registry.register_derived(ACTIVE_INDEX, rebuild_state)
+derived_registry.register_derived(ACTIVE_INDEX, rebuild_world)
 
 
 @core.on_world_commit(roster=True)
@@ -191,7 +204,7 @@ def require_eligible(
     return ActiveNpcId(cid)
 
 
-def active_sorted(game: core.GameState | None = None) -> tuple[int, ...]:
+def active_sorted(game: working.StateView | None = None) -> tuple[int, ...]:
     """按角色 id 升序排列的在编名单只读元组，优先直接读取 World/GameState 派生索引避免重扫排序"""
     if game is None and working.is_live_path():
         core.sync_world_derived()
@@ -199,11 +212,12 @@ def active_sorted(game: core.GameState | None = None) -> tuple[int, ...]:
         raw = view.get_index(ACTIVE_INDEX)
         if isinstance(raw, tuple):
             return cast(tuple[int, ...], raw)
-        return tuple(
-            sorted(
-                int(who) for who in view.character_keys() if _is_npc_key(who)
-            )
-        )
+        return _build_active_sorted_world(view)
+    if isinstance(game, core.WorldReader):
+        raw = game.get_index(ACTIVE_INDEX)
+        if isinstance(raw, tuple):
+            return cast(tuple[int, ...], raw)
+        return _build_active_sorted_world(game)
     return _active_sorted_in_state(working.snapshot() if game is None else game)
 
 

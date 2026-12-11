@@ -266,6 +266,36 @@ def _has_location_data(game: core.GameState) -> bool:
     return False
 
 
+def _has_location_data_world(world: core.World) -> bool:
+    if world.has_table(None, CLOSED) and world.get_table(None, CLOSED):
+        return True
+    if any(
+        world.has_table(who, activity.POSITION)
+        for who in world.character_keys()
+    ):
+        return True
+    offstage = (
+        world.get_table(None, working.OFFSTAGE)
+        if world.has_table(None, working.OFFSTAGE)
+        else None
+    )
+    if isinstance(offstage, Mapping):
+        return any(
+            isinstance(entry, Mapping) and activity.POSITION in entry
+            for entry in offstage.values()
+        )
+    return False
+
+
+def rebuild_world(world: core.World) -> None:
+    """在 World 上就地重建 BY_ROOM 与 CHAR_ROOM 派生房间索引，无地图数据的最小世界原样返回"""
+    if not _has_location_data_world(world) and world.get_index(BY_ROOM) is None:
+        return
+    by_room, char_room = _build_room_indices(world)
+    world.set_index(BY_ROOM, by_room)
+    world.set_index(CHAR_ROOM, char_room)
+
+
 def rebuild_state(game: core.GameState) -> core.GameState:
     """返回基于给定 GameState 正向位置与在编名册重建 GameState.index 房间索引后的新状态"""
     by_room, char_room = _build_room_indices(game)
@@ -280,7 +310,7 @@ def rebuild_for_decode(game: core.GameState) -> core.GameState:
     return rebuild_state(game)
 
 
-derived_registry.register_derived(BY_ROOM, rebuild_for_decode)
+derived_registry.register_derived(BY_ROOM, rebuild_world)
 
 
 @core.on_world_commit(

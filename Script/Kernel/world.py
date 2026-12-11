@@ -314,6 +314,10 @@ class World(_WorldBase):
         """物化单个活跃角色的持久化数据映射（不含派生表）"""
         return _world_codec.build_row_data(self._char_store, self.row_of(who))
 
+    def global_data(self) -> StateData:
+        """物化全局持久化数据映射（不含派生表）"""
+        return _world_codec.build_row_data(self._global_store, 0)
+
     def get_index(self, key: str) -> JSON:
         """读取运行态派生索引表中的指定键，缺失时返回 None"""
         return self._index.get(key)
