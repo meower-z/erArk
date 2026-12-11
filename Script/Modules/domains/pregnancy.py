@@ -342,24 +342,6 @@ def put(cid: int, value: game_type.PREGNANCY) -> None:
         working.put(str(cid), KEY, cast(core.JSON, encoded))
 
 
-def _same_update_field(name: str, cur: Any, val: Any) -> bool:
-    if name in _BOOL_FIELDS:
-        return bool(val) == cur
-    if name in _NON_NEGATIVE_INTS or name == "reproduction_period":
-        return type(val) is int and cur == val
-    if name in _NON_NEGATIVE_FLOATS:
-        return type(val) in (int, float) and float(val) == cur
-    if name == "fertilization_rate":
-        return (
-            type(val) in (int, float)
-            and val == cur
-            and (val == 0 or type(val) is type(cur))
-        )
-    if name in _DT_FIELDS:
-        return isinstance(val, datetime.datetime) and cur == val
-    return False
-
-
 def update(cid: int, **fields: Any) -> None:
     """
     按字段名更新角色的妊娠数据，遇到未知字段或非法值时报错
@@ -370,13 +352,6 @@ def update(cid: int, **fields: Any) -> None:
     unknown = set(fields) - set(_DEFAULTS)
     if unknown:
         raise ValueError(f"未知的妊娠字段：{sorted(unknown)}")
-    if not fields:
-        return
-    if cid not in _open and all(
-        _same_update_field(name, get(cid, name), val)
-        for name, val in fields.items()
-    ):
-        return
     with editing(cid) as p:
         for name, val in fields.items():
             setattr(p, name, val)

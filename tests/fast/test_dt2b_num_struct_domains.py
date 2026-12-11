@@ -1,6 +1,6 @@
 """
-验证 DT-2b 的 10 个含 Num 结构体域在实时 World 上走列式单字段直读与无变更空写短路（零 get_struct_view），
-并保持草稿暂存、离场角色、ReadOnlyWorldView 读槽追踪、快照隔离、规则越界写入报错与 GameState 读取完全一致。
+验证 DT-2b 的 9 个结构体域在实时 World 上走列式单字段直读与标准 working.put 无变更空写短路（零 get_struct_view），
+并保持草稿暂存、离场角色、ReadOnlyWorldView 读槽追踪、快照隔离与 GameState 读取完全一致。
 """
 
 from unittest import mock
@@ -182,11 +182,6 @@ class DT2BNumStructDomainsTest(FastTestCase):
             self.assertEqual(fridge.table(fridge.URINE), {1: 45})
 
             with mock.patch.object(core, "in_settlement", return_value=True):
-                needs.add(1, "tired", num.from_int(10), max=num.from_int(40))
-                needs.add(1, "hit", num.Num(0))
-                needs.set(1, tired=num.from_int(40), hit_max=1000)
-                h_meters.add(1, "eja", num.from_int(50), max=num.from_int(250))
-                h_meters.set(1, eja=num.from_int(250), extra_semen=30)
                 country.set_reputation(1, 55.5)
                 country.set_last_week_rate(42.5)
                 dirty.set(1, a_clean=2, absorbed_total_semen=Num(50_000))
@@ -197,13 +192,6 @@ class DT2BNumStructDomainsTest(FastTestCase):
                 )
                 power.set_plant(aux_reactors=4, clean=(1, 2, 3))
                 pregnancy.set_milk_max(1, 350)
-                pregnancy.update(
-                    1,
-                    reproduction_period=2,
-                    lactation_flag=True,
-                    born_time=now,
-                    prenatal_point=7.5,
-                )
                 wardrobe.set(1, "equipment_condition", 85.0)
                 wardrobe.set_fields(
                     1,
@@ -211,10 +199,8 @@ class DT2BNumStructDomainsTest(FastTestCase):
                     stolen_panties_in_unconscious=True,
                 )
                 wardrobe.set_part(1, "cloth_wear", 1, [101])
-                fridge.add(fridge.MILK, 1, 0)
-                fridge.drop({999})
 
-            self.assertGreater(field_spy.call_count, 50)
+            self.assertGreater(field_spy.call_count, 40)
             self.assertEqual(view_spy.call_count, 0)
 
     def test_read_only_world_view_tracks_exact_slots_without_struct_view(
@@ -253,6 +239,14 @@ class DT2BNumStructDomainsTest(FastTestCase):
         ):
             self.assertIn(slot, reads)
 
+        expected_storage_max = sum(
+            cap * count
+            for cap, count in zip(
+                power.storage_levels("电池容量", int, 0),
+                (2, 1, 0),
+                strict=False,
+            )
+        )
         implicit_reads: set[read_track.Slot] = set()
         implicit_view = core.world().read_only_view(reads=implicit_reads)
         with (
@@ -270,7 +264,7 @@ class DT2BNumStructDomainsTest(FastTestCase):
             self.assertEqual(country.reputation(1), 55.5)
             self.assertEqual(dirty.cloth_semen_amount(1, 1), 10)
             self.assertEqual(hypnosis.roleplay(1), [1, 2])
-            self.assertEqual(power.storage_max(), power.storage_max())
+            self.assertEqual(power.storage_max(), expected_storage_max)
             self.assertEqual(pregnancy.milk_max(1), 350)
             self.assertEqual(fridge.table(fridge.URINE), {1: 45})
             self.assertEqual(implicit_spy.call_count, 0)

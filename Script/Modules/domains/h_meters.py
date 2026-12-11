@@ -236,23 +236,12 @@ def add(
     max -- 上限，None 时不夹
     min -- 下限，None 时不夹
     """
-    who = str(cid)
-    defaults = cast(Mapping[str, core.JSON], DEFAULT)
-    if working.active() and not working.picking() and stat in defaults:
-        prev = cast(int, working.get_field(who, KEY, stat, defaults[stat]))
-        value = prev + by
-        if max is not None and value > max:
-            value = max
-        if min is not None and value < min:
-            value = min
-        if _same_num(prev, value):
-            return
     operand: dict[str, core.JSON] = {"stat": stat, "by": by}
     if max is not None:
         operand["max"] = max
     if min is not None:
         operand["min"] = min
-    working.change(who, KEY, "add", operand)
+    working.change(str(cid), KEY, "add", operand)
 
 
 def set(cid: int, **values: Unpack[HMetersUpdate]) -> None:
@@ -262,22 +251,7 @@ def set(cid: int, **values: Unpack[HMetersUpdate]) -> None:
     cid -- 角色id
     values -- 项名到新值
     """
-    who = str(cid)
-    defaults = cast(Mapping[str, core.JSON], DEFAULT)
-    if working.active() and not working.picking():
-        changed: dict[str, core.JSON] = {}
-        for stat, val in values.items():
-            if stat not in defaults:
-                changed[stat] = cast(core.JSON, val)
-                continue
-            cur = working.get_field(who, KEY, stat, defaults[stat])
-            if not _same_num(cur, val):
-                changed[stat] = cast(core.JSON, val)
-        if not changed:
-            return
-        working.change(who, KEY, "set", cast(core.JSON, changed))
-        return
-    working.change(who, KEY, "set", cast(core.JSON, values))
+    working.change(str(cid), KEY, "set", cast(core.JSON, values))
 
 
 def shoot_position(game: working.StateView | None = None) -> int:

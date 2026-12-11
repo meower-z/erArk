@@ -156,9 +156,7 @@ def set_plant(**fields: int | tuple[int, ...]) -> None:
     if not changed:
         return
     old = cast(Mapping[str, core.JSON], working.get(None, PLANT))
-    new = cast(core.JSON, {**old, **fields})
-    if not working.same(old, new):
-        working.put(None, PLANT, new)
+    _put(PLANT, cast(core.JSON, {**old, **fields}))
 
 
 def storage(game: working.StateView | None = None) -> float | int:

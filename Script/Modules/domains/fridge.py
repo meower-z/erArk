@@ -176,13 +176,6 @@ def add(kind: str, character_id: int, by: int) -> None:
 
 def _set(kind: str, new: Mapping[int, int]) -> None:
     stored = {str(cid): amount for cid, amount in new.items()}
-    if (
-        working.active()
-        and not working.picking()
-        and kind in KINDS
-        and _same_table(_table(kind, None), stored)
-    ):
-        return
     working.change(None, KEY, "set", cast(core.JSON, {kind: stored}))
 
 
