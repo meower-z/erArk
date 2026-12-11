@@ -12,9 +12,12 @@
 
 import dataclasses
 from collections.abc import Mapping
+from fractions import Fraction
+import gc
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest import mock
+import weakref
 
 from Script.Config import game_config
 from Script.Core import game_type
@@ -197,6 +200,44 @@ class ViewCacheTest(FastTestCase):
             readonly.view(None, TABLE, decode_types, g_float), (("a", float),)
         )
         self.assertEqual(calls, 3)
+
+    def test_live_world_hit_skips_working_get_and_tracks_write_and_rollback(
+        self,
+    ) -> None:
+        """实时 World 路径按表写计数 O(1) 命中并跳过 working.get，写入与回滚均立即失效"""
+        readonly._views.clear()
+        world = core.world()
+        world.set_table(None, TABLE, {"a": 1})
+        self.assertEqual(self.view(), (1,))
+        self.assertEqual(self.decode.calls, 1)
+        with mock.patch.object(
+            working,
+            "get",
+            side_effect=AssertionError("live hit must not call working.get"),
+        ):
+            self.assertEqual(self.view(), (1,))
+        self.assertEqual(self.decode.calls, 1)
+
+        with world.speculate():
+            world.set_table(None, TABLE, {"a": 9})
+            self.assertEqual(self.view(), (9,))
+            self.assertEqual(self.decode.calls, 2)
+        self.assertEqual(self.view(), (1,))
+        self.assertEqual(self.decode.calls, 3)
+
+    def test_fraction_scalar_and_detached_world_gc(self) -> None:
+        """非实时路径 Fraction 标量相等仍复用缓存；离网 World 不被 _views 强引用滞留。"""
+        readonly._views.clear()
+        self.assertTrue(readonly._same_raw(Fraction(1, 2), Fraction(2, 4)))
+        detached = core.World(core.default_schema())
+        detached.set_table(None, TABLE, {"a": 4})
+        ref = weakref.ref(detached)
+        self.assertEqual(
+            readonly.view(None, TABLE, self.decode, detached), (4,)
+        )
+        del detached
+        gc.collect()
+        self.assertIsNone(ref())
 
 
 class DomainViewTest(FastTestCase):

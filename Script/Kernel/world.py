@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 
 from Script.Kernel import _world_codec, _world_structs, _world_undo
@@ -26,7 +26,11 @@ from Script.Kernel._world_encoding import (
     EnumInterner,
     VmBufferExport,
 )
-from Script.Kernel.journal import OBJ_INDEX
+from Script.Kernel.journal import (
+    LANE_CHAR_CELL,
+    LANE_GLOBAL_CELL,
+    OBJ_INDEX,
+)
 from Script.Kernel.read_track import Slot
 from Script.Kernel.schema import Schema
 from Script.Kernel.state import (
@@ -75,7 +79,7 @@ __all__ = (
 class World(_WorldBase):
     """由 Schema 驱动的零领域知识列式可变世界，支持事务回滚、投机执行与零拷贝缓冲"""
 
-    __slots__ = ()
+    __slots__ = ("__weakref__",)
 
     @property
     def rank(self) -> memoryview:
@@ -91,6 +95,21 @@ class World(_WorldBase):
     def roster_epoch(self) -> int:
         """返回角色增删或名册回滚时单调递增的名册代际号"""
         return self._roster_epoch
+
+    def table_rev(self, table: str) -> int:
+        """返回指定表名在角色与全局作用域累计写入次数的单调和"""
+        return self._char_store.table_revs.get(
+            table, 0
+        ) + self._global_store.table_revs.get(table, 0)
+
+    def table_revisions(self, tables: Iterable[str]) -> tuple[int, ...]:
+        """按顺序返回多个表名的当前单调写计数元组"""
+        char_revs = self._char_store.table_revs
+        glob_revs = self._global_store.table_revs
+        return tuple(
+            char_revs.get(table, 0) + glob_revs.get(table, 0)
+            for table in tables
+        )
 
     def reserve(self, capacity: int) -> None:
         """提前预留至少 capacity 行的连续列缓冲，避免在 lock_buffers 期间触发扩容"""
@@ -361,6 +380,12 @@ class World(_WorldBase):
         _world_undo.apply_world_scalar_undo(
             self, lane_tag, flat_index, old_cell, old_present
         )
+        if lane_tag == LANE_CHAR_CELL:
+            cs = self._char_store
+            cs.bump_table_rev(cs.cols[flat_index % cs.stride].table)
+        elif lane_tag == LANE_GLOBAL_CELL:
+            gs = self._global_store
+            gs.bump_table_rev(gs.cols[flat_index % gs.stride].table)
 
     def apply_object_undo(
         self, op_tag: int, index: int, aux: object, old_value: object
@@ -368,6 +393,8 @@ class World(_WorldBase):
         """Journal 回滚回调：应用一条对象撤销记录"""
         self._require_writable()
         _world_undo.apply_world_object_undo(self, op_tag, index, aux, old_value)
+        if not self._char_store.bump_object_undo_rev(op_tag, index):
+            self._global_store.bump_object_undo_rev(op_tag, index)
 
     @classmethod
     def from_game_state(

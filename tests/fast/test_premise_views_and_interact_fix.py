@@ -16,7 +16,7 @@ from Script.Design.handle_premise import (
     handle_premise_place,
     state_views,
 )
-from Script.Kernel import core, read_views, triggers
+from Script.Kernel import core, read_views, state as kernel_state, triggers
 from Script.Modules.domains import (
     action_info,
     activity,
@@ -27,6 +27,7 @@ from Script.Modules.domains import (
     roster,
     scene_state,
 )
+from Script.Modules.gameplay_resolution import view_cache
 from plugins import working_buffer as working
 from Script.System.Education_System import education_constant, schedule_handle
 from tests import chara_abilities as ca
@@ -285,6 +286,57 @@ class StateViewsCacheTest(FastTestCase):
         self.assertNotIn(read_views.UNTRACKED, reads)
         self.assertNotIn(read_views.INDEX_ALL, reads)
 
+    def test_live_world_in_epoch_dep_write_and_world_trigger_bypass(
+        self,
+    ) -> None:
+        """实时 World 同代际写无关键命中缓存、写依赖键立即刷新，且 world_trigger 视图绕过缓存"""
+        state_views.clear_cache()
+        aim(1, 0)
+        kernel_data.put(flags.set, 3, unconscious_h=1)
+        kernel_data.put(flags.set, 4, unconscious_h=1)
+        self.assertEqual(
+            set(state_views.room_conscious_awake_npcs(ROOM_PATH)), {1, 2}
+        )
+
+        world = core.world()
+        real_occ = scene_state.occupants_view
+        scans = 0
+
+        def count_occ(path: str):
+            nonlocal scans
+            scans += 1
+            return real_occ(path)
+
+        with mock.patch.object(
+            scene_state, "occupants_view", side_effect=count_occ
+        ):
+            world.set_struct_field("2", needs.KEY, "tired", num.from_int(50))
+            self.assertEqual(
+                set(state_views.room_conscious_awake_npcs(ROOM_PATH)), {1, 2}
+            )
+            self.assertEqual(scans, 0)
+
+            world.set_struct_field("2", flags.KEY, "unconscious_h", 1)
+            self.assertEqual(
+                state_views.room_conscious_awake_npcs(ROOM_PATH), (1,)
+            )
+            self.assertEqual(scans, 1)
+
+            reads: set[tuple[str, ...]] = set()
+            prev = core._world_rt._active_world_view
+            core._world_rt._active_world_view = world.read_only_view(
+                reads=reads
+            )
+            try:
+                self.assertEqual(
+                    state_views.room_conscious_awake_npcs(ROOM_PATH), (1,)
+                )
+            finally:
+                core._world_rt._active_world_view = prev
+            self.assertEqual(scans, 2)
+            self.assertIn(("c", "1", flags.KEY), reads)
+            self.assertIn(("c", "1", activity.BEHAVIOR), reads)
+
     def test_intern_mentor_and_course_place_use_room_work_view(self) -> None:
         """实习带教与实习课程地点查询按工作类型视角返回最低 ID 导师并定位在岗房间。"""
         self.world.move(self.npc2.cid, OTHER_ROOM)
@@ -489,6 +541,51 @@ class ConfigPremisePresortTest(FastTestCase):
             )
         self.assertEqual(w_presorted, w_default)
         self.assertGreater(w_presorted, 0)
+
+    def test_view_cache_invalidates_offstage_writes_and_distinct_snapshots(
+        self,
+    ) -> None:
+        """离场角色写入会令 view_cache 失效，且不同 GameState 快照按对象身份隔离不复用。"""
+        view_cache.clear_cache()
+        calls = 0
+
+        def read_offstage() -> object:
+            nonlocal calls
+            calls += 1
+            return working.get("0", activity.POSITION)
+
+        self.assertIsNotNone(
+            view_cache.cached_query(
+                (activity.POSITION,), ("offstage_pos",), read_offstage
+            )
+        )
+        self.assertEqual(calls, 1)
+        core.world().set_table(
+            None,
+            working.OFFSTAGE,
+            {"0": {activity.POSITION: ("中枢", "走廊")}},
+        )
+        got = view_cache.cached_query(
+            (activity.POSITION,), ("offstage_pos",), read_offstage
+        )
+        self.assertEqual(got, ("中枢", "走廊"))
+        self.assertEqual(calls, 2)
+
+        snap_a = core.GameState(
+            0, index=kernel_state.EMPTY_DATA.set("scene.by_room", "a")
+        )
+        snap_b = core.GameState(
+            0, index=kernel_state.EMPTY_DATA.set("scene.by_room", "b")
+        )
+        with working.based_on(snap_a):
+            res_a = view_cache.cached_query(
+                (activity.POSITION,), ("idx_key",), lambda: dict(snap_a.index)
+            )
+        with working.based_on(snap_b):
+            res_b = view_cache.cached_query(
+                (activity.POSITION,), ("idx_key",), lambda: dict(snap_b.index)
+            )
+        self.assertNotEqual(res_a, res_b)
 
 
 if __name__ == "__main__":

@@ -1,11 +1,10 @@
 """
-编译原生 time_elapse 生理需求演化与 realtime_settle.py 差分等价测试（#1484）
-==========================================================================
-验证 Script/Modules/gameplay_resolution/time_hooks.py 编译快路径在 Rust 原生
-与纯 Python 回退双后端下与 realtime_settle.character_aotu_change_value 精确等价，
-覆盖清醒干员、香薰疲劳减缓、泌乳上限夹紧、时停、死亡、0 时长重叠、缺失身份表、
-各需求上限封顶、慢路径豁免（玩家 0 / 休息 / 睡觉 / 醉酒 / 体内精液 / 精液流动 /
-ticked != start）、5 分钟周期止钟与 native_output_hits > 0。
+time_hooks.evolve_time 生理需求演化与 realtime_settle.py 等价测试
+==================================================================
+验证 Script/Modules/gameplay_resolution/time_hooks.py 在移除 plugins.expr
+编译快路径后，直接经由单一真源 realtime_settle.character_aotu_change_value
+结算清醒干员、香薰疲劳减缓、泌乳上限夹紧、时停、死亡、0 时长重叠、缺失身份表、
+各需求上限封顶、休息/醉酒/体内精液与跨角色写入场景。
 """
 
 from __future__ import annotations
@@ -21,12 +20,11 @@ from immutables import Map
 
 from Script.Core import constant, num
 from Script.Design import game_time
-from Script.Kernel import _native, core
+from Script.Kernel import core
 from Script.Modules import backend_load_order
 from Script.Modules.domains import (
     activity,
     dirty,
-    first_record,
     flags,
     identity,
     modes,
@@ -37,15 +35,13 @@ from Script.Modules.domains import (
 from Script.Modules.gameplay_resolution import time_hooks
 from Script.Settle import realtime_settle
 from plugins import working_buffer as working
-from plugins.expr import _expr, _native_callbacks
-from plugins.expr._fallback import deterministic_jitter_factor_py
 from tests import chara_abilities as ca, kernel_data
 from tests.chara_activity import behave
 from tests.fast.base import FastTestCase
 
 
 class CompiledTimeElapseNeedsParityTest(FastTestCase):
-    """验证编译原生 time_elapse 规则与 realtime_settle 的行为等价与互斥分区。"""
+    """验证 evolve_time 单一真源结算与 realtime_settle 的行为等价与边界处理。"""
 
     def _setup_world_state(
         self,
@@ -117,41 +113,26 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         cid: int,
         start: int,
         end: int,
+        *,
+        jitter_factor: int = 100,
     ) -> dict[str, Any]:
-        """在指定基准状态上用与编译规则相同的确定性抖动因子运行 realtime_settle 参照实现。"""
-        factors = [
-            deterministic_jitter_factor_py(
-                end, start, end, str(cid), "urine", 80, 120
-            ),
-            deterministic_jitter_factor_py(
-                end, start, end, str(cid), "hunger", 80, 120
-            ),
-            deterministic_jitter_factor_py(
-                end, start, end, str(cid), "milk", 80, 120
-            ),
-        ]
-        idx = 0
-
-        def det_randint(_lo: int, _hi: int) -> int:
-            nonlocal idx
-            val = factors[idx]
-            idx += 1
-            return val
-
+        """在指定基准状态上用固定抖动因子运行 realtime_settle 参照实现。"""
         st_at_end = replace(base_state, clock=end)
         with (
             working.based_on(st_at_end),
-            mock.patch("random.randint", side_effect=det_randint),
+            mock.patch("random.randint", return_value=jitter_factor),
         ):
             realtime_settle.character_aotu_change_value(
                 cid, game_time.at(end), game_time.at(start)
             )
             return dict(needs.of(cid))
 
-    def test_compiled_fast_needs_matches_realtime_settle_across_scenarios(
+    def test_evolve_time_matches_realtime_settle_across_scenarios(
         self,
     ) -> None:
-        """覆盖清醒、香薰 8、泌乳自定义上限、时停、死亡、0 时长、封顶与慢路径豁免。"""
+        """覆盖清醒、香薰 8、泌乳自定义上限、死亡、0 时长、封顶、休息、醉酒与体内精液。"""
+        self.assertFalse(hasattr(time_hooks, "_FAST_NEEDS_HOOK"))
+        self.assertFalse(hasattr(needs, "_MAP_RULE"))
         base = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
         start_dt = game_time.at(base)
         self._setup_world_state(
@@ -195,67 +176,31 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
 
         from Script.Design import handle_npc_ai
 
-        with mock.patch.object(handle_npc_ai, "early_end", return_value=False):
-            mod = _native.load_native()
-            if mod is not None and core._engine is not None:
-                core._engine.reset_stats()
+        with (
+            mock.patch.object(handle_npc_ai, "early_end", return_value=False),
+            mock.patch("random.randint", return_value=100),
+        ):
             core.step()
-            rust_state = core.state()
-            rust_stats = (
-                dict(core._engine.stats())
-                if (mod is not None and core._engine is not None)
-                else {}
-            )
+            after = core.state()
 
-        self.assertEqual(rust_state.clock, end)
-        self.assertEqual(rust_state.data[time_hooks.TICKED], end)
-        if mod is not None and core._engine is not None:
-            self.assertGreater(rust_stats.get("native_output_hits", 0), 0)
+        self.assertEqual(after.clock, end)
+        self.assertEqual(after.data[time_hooks.TICKED], end)
 
         for cid in (1, 2, 3):
             expected = self._run_py_reference(snapshot, cid, base, end)
-            actual = dict(needs.of(cid, rust_state))
-            self.assertEqual(
-                actual, expected, f"mismatch for fast-path npc {cid}"
-            )
+            actual = dict(needs.of(cid, after))
+            self.assertEqual(actual, expected, f"mismatch for npc {cid}")
 
         for cid in (4, 5, 9):
             self.assertEqual(
-                needs.of(cid, rust_state),
+                needs.of(cid, after),
                 needs.of(cid, snapshot),
                 f"expected untouched needs for npc {cid}",
             )
 
-        self.assertGreater(needs.of(6, rust_state)["hit"], num.from_int(800))
-        self.assertLess(needs.of(7, rust_state)["drunk"], num.from_int(10))
-        self.assertLess(
-            dirty.body_semen_amount(8, 8, rust_state), num.from_int(20)
-        )
-
-        core.reset_state(snapshot)
-        with (
-            mock.patch.object(core, "_engine", None),
-            mock.patch.object(_native_callbacks, "_rust", None),
-            mock.patch.object(_expr, "_rust", None),
-            mock.patch.object(handle_npc_ai, "early_end", return_value=False),
-        ):
-            py_effects = time_hooks._FAST_NEEDS_HOOK.evaluate(
-                replace(snapshot, clock=end), base, end
-            )
-            py_after = core.preview(replace(snapshot, clock=end), py_effects)
-        for cid in (1, 2, 3, 4, 5, 9):
-            self.assertEqual(
-                needs.of(cid, py_after),
-                needs.of(cid, rust_state),
-                f"Rust vs Python fallback mismatch for npc {cid}",
-            )
-        patched_whos = {e.who for e in py_effects if isinstance(e, core.Change)}
-        self.assertTrue(patched_whos.issubset({"1", "2"}))
-        self.assertNotIn("0", patched_whos)
-        self.assertNotIn("6", patched_whos)
-        self.assertNotIn("7", patched_whos)
-        self.assertNotIn("8", patched_whos)
-        self.assertNotIn("9", patched_whos)
+        self.assertGreater(needs.of(6, after)["hit"], num.from_int(800))
+        self.assertLess(needs.of(7, after)["drunk"], num.from_int(10))
+        self.assertLess(dirty.body_semen_amount(8, 8, after), num.from_int(20))
 
     def test_time_stop_skips_tired_but_updates_urine_hunger_milk(self) -> None:
         """时停开启时：疲劳不增加，尿意/饥饿/乳汁仍按精确公式演化。"""
@@ -268,7 +213,10 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
 
         from Script.Design import handle_npc_ai
 
-        with mock.patch.object(handle_npc_ai, "early_end", return_value=False):
+        with (
+            mock.patch.object(handle_npc_ai, "early_end", return_value=False),
+            mock.patch("random.randint", return_value=100),
+        ):
             core.step()
         after = core.state()
         expected = self._run_py_reference(snapshot, 1, base, end)
@@ -283,36 +231,10 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             needs.of(1, after)["milk"], needs.of(1, snapshot)["milk"]
         )
 
-    def test_may_need_conscious_continuous_cross_midnight_24h_window(
-        self,
-    ) -> None:
-        """跨午夜但未满 24 小时的破处记录必须命中 may_need_conscious_continuous。"""
-        first_time = game_time.minutes(datetime.datetime(2019, 3, 1, 23, 0))
-        next_day_within_24h = game_time.minutes(
-            datetime.datetime(2019, 3, 2, 1, 0)
-        )
-        next_day_after_24h = first_time + 1440
-        ch_data = {
-            first_record.KEY: {
-                "first_part_sex_dict": {"6": {"time": first_time}}
-            },
-            activity.POSITION: ("0", "0"),
-        }
-        self.assertTrue(
-            realtime_settle.may_need_conscious_continuous(
-                ch_data, None, None, None, next_day_within_24h, {}
-            )
-        )
-        self.assertFalse(
-            realtime_settle.may_need_conscious_continuous(
-                ch_data, None, None, None, next_day_after_24h, {}
-            )
-        )
-
     def test_cross_character_needs_write_in_evolve_time_does_not_conflict(
         self,
     ) -> None:
-        """evolve_time 内跨角色通过 working_buffer 修改清醒干员 body.needs 时不触发 patch/commit 冲突。"""
+        """evolve_time 内跨角色通过 working_buffer 修改清醒干员 body.needs 时不触发冲突。"""
         base = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
         self._setup_world_state(base, npc_ids=(1, 2), duration=20)
 

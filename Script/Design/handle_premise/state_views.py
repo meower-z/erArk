@@ -23,13 +23,12 @@ from Script.Modules.domains import (
     wardrobe,
 )
 from Script.Modules.gameplay_resolution import view_cache
-from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution.view_cache import (
     cached_query as _cached_query,
     clear_cache as clear_cache,
 )
 
-_ROOM_BASE = (activity.POSITION, working.ROSTER_REVISION)
+_ROOM_BASE = (activity.POSITION,)
 _DEPS_ROOM_FLAGS = (*_ROOM_BASE, flags.KEY)
 _DEPS_ROOM_BEHAVIOR = (*_ROOM_BASE, activity.BEHAVIOR)
 _DEPS_ROOM_CONSCIOUS = (*_ROOM_BASE, flags.KEY, activity.BEHAVIOR)
@@ -39,7 +38,7 @@ _DEPS_ROOM_WORK = (*_ROOM_BASE, chara_life.work_type.key)
 _DEPS_ROOM_WARDROBE = (*_ROOM_BASE, wardrobe.KEY)
 _DEPS_ROOM_SEX_TOY = (*_ROOM_BASE, h_state.KEY, flags.KEY)
 _DEPS_ROOM_ENTERTAIN = (*_ROOM_BASE, chara_life.entertainment_type.key)
-_DEPS_GLOBAL_FALL = (working.ROSTER_REVISION, abilities.TALENT)
+_DEPS_GLOBAL_FALL = (abilities.TALENT,)
 _DEPS_GLOBAL_WORK_TODAY = (activity.BEHAVIOR,)
 _BATHHOUSE_ENTERTAIN_IDS = frozenset((171, 172, 173, 174))
 
