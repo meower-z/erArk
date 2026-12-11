@@ -3,7 +3,7 @@
 ================================================================
 h.meters 存每个角色的射精槽上限、当前射精槽、精液槽上限、当前精液槽与临时额外精液量。
 角色没有这一项时读默认值 DEFAULT（各项为 0）。
-这个键归本模块的规则 apply 所有：通过 add 或 set 记一次操作，规则按顺序把操作套到当前值上，
+本模块经 domains._store 直接读写列式 World 的对应结构体列与标量列，
 eja 与 semen 为四位定点整数 Num（×10_000），上限与 extra_semen 为未缩放 int。
 全局键 h.shoot_position 记当前射精位置（int），默认 0，整值替换，值未变时不写。
 """
@@ -14,7 +14,7 @@ from typing import Any, Literal, TypedDict, Unpack, cast, overload
 from Script.Core import num
 from Script.Core.num import Num
 from Script.Kernel import core, schema, state as kernel_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 KEY = "h.meters"
 """ 射精与精液数值在角色数据里的键 """
@@ -130,8 +130,19 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"{KEY} has no op {op}")
 
 
-working.register(KEY, _DEFAULT_MAP, fold, direct_commit=True)
-working.register(SHOOT_POSITION, 0)
+def _require_writable() -> core.World:
+    w = core.world()
+    if w.read_only_depth > 0:
+        raise core.ReadOnlyViolationError(
+            "World is read-only inside read_only_guard"
+        )
+    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
+        return w
+    raise RuntimeError(
+        "GameState data is written outside a step, a pick or a Reset"
+    )
+
+
 schema.declare_struct(
     KEY,
     "character",
@@ -149,52 +160,38 @@ schema.declare_struct(
 schema.declare_scalar(SHOOT_POSITION, "global", schema.Int(0))
 
 
-@core.rule(KEY)
-@working.direct_rule
-def apply(game: core.GameState, change: core.Change) -> core.GameState:
-    """
-    h.meters 的规则：经 working.apply_folded 直接提交折叠值或重放操作
-    Keyword arguments:
-    game -- 状态
-    change -- working.flush 给的 Change
-    Return arguments:
-    GameState -- 新状态
-    """
-    return working.apply_folded(game, change)
-
-
-def of(cid: int, game: working.StateView | None = None) -> HMeters:
+def of(cid: int, game: _store.StateView | None = None) -> HMeters:
     """
     读取角色的射精与精液数值
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读实时 World
     Return arguments:
     HMeters -- 数值表，没有这一项时为 DEFAULT
     """
-    return cast(HMeters, working.get(str(cid), KEY, game))
+    return cast(HMeters, _store.get(str(cid), KEY, game))
 
 
 @overload
 def get(
-    cid: int, stat: NumField, game: working.StateView | None = None
+    cid: int, stat: NumField, game: _store.StateView | None = None
 ) -> Num: ...
 
 
 @overload
 def get(
-    cid: int, stat: IntField, game: working.StateView | None = None
+    cid: int, stat: IntField, game: _store.StateView | None = None
 ) -> int: ...
 
 
 @overload
-def get(cid: int, stat: str, game: working.StateView | None = None) -> int: ...
+def get(cid: int, stat: str, game: _store.StateView | None = None) -> int: ...
 
 
-def get(cid: int, stat: str, game: working.StateView | None = None) -> int:
+def get(cid: int, stat: str, game: _store.StateView | None = None) -> int:
     """读取角色的单项射精或精液数值（实时 World / 只读视图按列直读）"""
     default = cast(Mapping[str, core.JSON], DEFAULT)[stat]
-    return cast(int, working.get_field(str(cid), KEY, stat, default, game))
+    return cast(int, _store.get_field(str(cid), KEY, stat, default, game))
 
 
 @overload
@@ -228,7 +225,7 @@ def add(
     min: int | None = None,
 ) -> None:
     """
-    给一项数值加 by，再按给出的 max、min 夹住，记进当前缓冲区
+    给一项数值加 by，再按给出的 max、min 夹住并直接写入实时 World
     Keyword arguments:
     cid -- 角色id
     stat -- 项名
@@ -236,33 +233,69 @@ def add(
     max -- 上限，None 时不夹
     min -- 下限，None 时不夹
     """
-    operand: dict[str, core.JSON] = {"stat": stat, "by": by}
-    if max is not None:
-        operand["max"] = max
-    if min is not None:
-        operand["min"] = min
-    working.change(str(cid), KEY, "add", operand)
+    w = _require_writable()
+    who = str(cid)
+    default = cast(Mapping[str, core.JSON], DEFAULT)[stat]
+    prev = cast(int, _store.get_field(who, KEY, stat, default))
+    value = prev + by
+    if max is not None and value > max:
+        value = max
+    if min is not None and value < min:
+        value = min
+    if _same_num(prev, value):
+        return
+    if w.has_character(who) and not w.has_table(who, KEY):
+        _store.put(
+            who,
+            KEY,
+            kernel_state.map_set(
+                cast(Mapping[str, core.JSON], _DEFAULT_MAP), stat, value
+            ),
+        )
+        return
+    _store.set_field(who, KEY, stat, value)
 
 
 def set(cid: int, **values: Unpack[HMetersUpdate]) -> None:
     """
-    把给出的项换成新值，记进当前缓冲区
+    把给出的项换成新值并直接写入实时 World
     Keyword arguments:
     cid -- 角色id
     values -- 项名到新值
     """
-    working.change(str(cid), KEY, "set", cast(core.JSON, values))
+    w = _require_writable()
+    if not values:
+        return
+    who = str(cid)
+    items = cast(Mapping[str, int], values)
+    if w.has_character(who):
+        if not w.has_table(who, KEY):
+            updated = fold(_DEFAULT_MAP, "set", cast(core.JSON, items))
+            if updated is not _DEFAULT_MAP:
+                _store.put(who, KEY, updated)
+            return
+        defaults = cast(Mapping[str, core.JSON], DEFAULT)
+        for stat, val in items.items():
+            cur = _store.get_field(who, KEY, stat, defaults.get(stat, 0))
+            if _same_num(cur, val):
+                continue
+            _store.set_field(who, KEY, stat, val)
+        return
+    cur_map = _store.get(who, KEY)
+    updated = fold(cur_map, "set", cast(core.JSON, items))
+    if updated is not cur_map:
+        _store.put(who, KEY, updated)
 
 
-def shoot_position(game: working.StateView | None = None) -> int:
+def shoot_position(game: _store.StateView | None = None) -> int:
     """
     读取全局射精位置
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读实时 World
     Return arguments:
     int -- 射精位置
     """
-    return cast(int, working.get(None, SHOOT_POSITION, game))
+    return cast(int, _store.get(None, SHOOT_POSITION, game))
 
 
 def set_shoot_position(value: int) -> None:
@@ -272,7 +305,8 @@ def set_shoot_position(value: int) -> None:
     value -- 射精位置
     """
     if shoot_position() != value:
-        working.put(None, SHOOT_POSITION, value)
+        _require_writable()
+        _store.put(None, SHOOT_POSITION, value)
 
 
 def copy_replaced(old: object, new: object, old_id: int, new_id: int) -> None:

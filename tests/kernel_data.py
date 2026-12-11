@@ -48,7 +48,7 @@ def writing() -> Iterator[None]:
     from Script.Kernel import core
     from plugins import working_buffer as working
 
-    with working.based_on(core.state()) as buffer:
+    with core.world().transaction(), working.based_on(core.state()) as buffer:
         yield
         effects = buffer.effects()
     core.reset_state(core.preview(core.state(), effects))

@@ -2,8 +2,7 @@
 基地经济与贸易的七个全局键
 ==========================
 base.income_today 是今日各部门的龙门币总收入。base.traded_today 是 {资源id: 今日买入与卖出的总量}。
-这两个键归本模块登记的规则所有，代码只能用 add 或 set 给它们记操作。一步里的几次操作合成一个 Change 交给规则。
-其余五个键写入时整值替换。
+这两个键与其余五个键均经 domains._store 直接读写列式 World。
 base.shops_open 是已开放的贸易区商店名，按开放的先后排列。
 base.food_shelves 是 {商店: {食谱id: {食物uid: 品质}}}。餐馆的商店名是餐馆id的字符串，地摊小贩的是 STALL。
 base.supply_demand 是 {资源id: 供需系数}。表里没有的资源，调用方按系数 1 算。
@@ -19,8 +18,7 @@ from uuid import UUID
 
 from Script.Core import game_type
 from Script.Kernel import core, schema, state as kernel_state
-from Script.Modules.domains import work
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, work
 from Script.Config import game_config
 
 INCOME = "base.income_today"
@@ -125,15 +123,19 @@ def fold_traded(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"{TRADED} has no op {op}")
 
 
-working.register(INCOME, 0, fold_income, direct_commit=True)
-working.register(SHOPS, ())
-working.register(SHELVES, kernel_state.EMPTY_DATA)
-working.register(SUPPLY, kernel_state.EMPTY_DATA)
-working.register(
-    TRADED, kernel_state.EMPTY_DATA, fold_traded, direct_commit=True
-)
-working.register(TRADERS, kernel_state.EMPTY_DATA)
-working.register(AUTO_TRADE, kernel_state.EMPTY_DATA)
+def _require_writable() -> core.World:
+    w = core.world()
+    if w.read_only_depth > 0:
+        raise core.ReadOnlyViolationError(
+            "World is read-only inside read_only_guard"
+        )
+    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
+        return w
+    raise RuntimeError(
+        "GameState data is written outside a step, a pick or a Reset"
+    )
+
+
 schema.declare_scalar(INCOME, "global", schema.Int(0), fold=True)
 schema.declare_scalar(SHOPS, "global", schema.Vec(schema.ColumnKind.ENUM))
 schema.declare_family(SHELVES, "global", schema.Bag(kernel_state.EMPTY_DATA))
@@ -143,86 +145,81 @@ schema.declare_family(TRADERS, "global", schema.Int(0))
 schema.declare_family(AUTO_TRADE, "global", schema.Bag(kernel_state.EMPTY_DATA))
 
 
-@core.rule(INCOME)
-@working.direct_rule
-def apply_income(game: core.GameState, change: core.Change) -> core.GameState:
-    """base.income_today 的规则：经 working.apply_folded 直接提交折叠值或重放操作"""
-    return working.apply_folded(game, change)
-
-
-@core.rule(TRADED)
-@working.direct_rule
-def apply_traded(game: core.GameState, change: core.Change) -> core.GameState:
-    """base.traded_today 的规则：经 working.apply_folded 直接提交折叠值或重放操作"""
-    return working.apply_folded(game, change)
-
-
-def income(game: core.GameState | None = None) -> int:
+def income(game: _store.StateView | None = None) -> int:
     """
     今日各部门的龙门币总收入
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读实时 World
     Return arguments:
     int -- 收入
     """
-    return cast(int, working.get(None, INCOME, game))
+    return cast(int, _store.get(None, INCOME, game))
 
 
 def add_income(amount: int) -> None:
     """
-    今日总收入加上 amount，作为一次 add 操作记进当前缓冲区
+    今日总收入加上 amount 并直接写入实时 World
     Keyword arguments:
     amount -- 金额
     """
-    working.change(None, INCOME, "add", amount)
+    _require_writable()
+    old = _store.get(None, INCOME)
+    updated = fold_income(old, "add", amount)
+    if updated is not old:
+        _store.put(None, INCOME, updated)
 
 
 def set_income(amount: int) -> None:
     """
-    今日总收入换成 amount，作为一次 set 操作记进当前缓冲区
+    今日总收入换成 amount 并直接写入实时 World
     Keyword arguments:
     amount -- 金额
     """
-    working.change(None, INCOME, "set", amount)
+    _require_writable()
+    old = _store.get(None, INCOME)
+    updated = fold_income(old, "set", amount)
+    if updated is not old:
+        _store.put(None, INCOME, updated)
 
 
-def shops_open(game: core.GameState | None = None) -> tuple[str, ...]:
+def shops_open(game: _store.StateView | None = None) -> tuple[str, ...]:
     """
     已开放的贸易区商店名，按开放的先后排列
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读实时 World
     Return arguments:
     tuple -- 商店名
     """
-    return cast(tuple[str, ...], working.get(None, SHOPS, game))
+    return cast(tuple[str, ...], _store.get(None, SHOPS, game))
 
 
 def open_shop(name: str) -> None:
     """
-    在已开放的商店名末尾加上 name，写进当前缓冲区
+    在已开放的商店名末尾加上 name 并直接写入实时 World
     Keyword arguments:
     name -- 商店名
     """
-    working.put(None, SHOPS, (*shops_open(), name))
+    _require_writable()
+    _store.put(None, SHOPS, (*shops_open(), name))
 
 
-def shelf_table(game: core.GameState | None = None) -> Mapping[str, Shelf]:
+def shelf_table(game: _store.StateView | None = None) -> Mapping[str, Shelf]:
     """
     全部商店的货架
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读实时 World
     Return arguments:
     Mapping -- 商店名（餐馆id的字符串或 STALL）到这家商店的货架
     """
-    return cast(Mapping[str, Shelf], working.get(None, SHELVES, game))
+    return cast(Mapping[str, Shelf], _store.get(None, SHELVES, game))
 
 
-def shelf(shop: int | str, game: core.GameState | None = None) -> Shelf:
+def shelf(shop: int | str, game: _store.StateView | None = None) -> Shelf:
     """
     一家商店的货架
     Keyword arguments:
     shop -- 餐馆id或 STALL
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读实时 World
     Return arguments:
     Shelf -- 食谱id的字符串 -> 食物uid的字符串 -> 品质，商店不在表里时为空表
     """
@@ -244,17 +241,18 @@ def has_shelf(shop: int | str) -> bool:
 
 def stock(shop: int | str, foods: Shelf) -> None:
     """
-    把一家商店的货架整个换成 foods，写进当前缓冲区
+    把一家商店的货架整个换成 foods 并直接写入实时 World
     Keyword arguments:
     shop -- 餐馆id或 STALL
     foods -- 食谱id的字符串 -> 食物uid的字符串 -> 品质
     """
-    shelves = cast(Mapping[str, core.JSON], shelf_table())
-    working.put(
-        None,
-        SHELVES,
-        kernel_state.map_set(shelves, str(shop), cast(core.JSON, foods)),
-    )
+    _require_writable()
+    shelves = shelf_table()
+    key = str(shop)
+    frozen_foods = core.frozen(cast(core.JSON, foods))
+    if key in shelves and _store.same(shelves[key], frozen_foods):
+        return
+    _store.set_family_entry(None, SHELVES, key, frozen_foods)
 
 
 def food(recipe: str, uid: str, quality: int) -> game_type.Food:
@@ -299,72 +297,83 @@ def take(shop: int | str, recipe: str, uid: str) -> game_type.Food | None:
     return food(recipe, uid, quality)
 
 
-def supply_demand(game: core.GameState | None = None) -> dict[int, float]:
+def supply_demand(game: _store.StateView | None = None) -> dict[int, float]:
     """
     表里记下的供需系数
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读实时 World
     Return arguments:
     dict -- 资源id到供需系数，只含表里有的资源。调用方把表里没有的资源按 1 算
     """
-    stored = cast(Mapping[str, float], working.get(None, SUPPLY, game))
+    stored = cast(Mapping[str, float], _store.get(None, SUPPLY, game))
     return {int(rid): value for rid, value in stored.items()}
 
 
 def set_supply_demand(table: Mapping[int, float]) -> None:
     """
-    把供需系数表整个换成 table，写进当前缓冲区
+    把供需系数表整个换成 table 并直接写入实时 World
     Keyword arguments:
     table -- 资源id到供需系数
     """
+    _require_writable()
     batch = kernel_state.MapBatch()
     for rid, value in table.items():
         batch[str(rid)] = value
-    working.put(None, SUPPLY, batch.finish())
+    _store.put(None, SUPPLY, batch.finish())
 
 
-def traded_today(game: core.GameState | None = None) -> dict[int, int]:
+def traded_today(game: _store.StateView | None = None) -> dict[int, int]:
     """
     今日各资源的买入卖出总量
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读实时 World
     Return arguments:
     dict -- 资源id到总量，只含表里有的资源。表里没有的资源总量为 0
     """
-    stored = cast(Mapping[str, int], working.get(None, TRADED, game))
+    stored = cast(Mapping[str, int], _store.get(None, TRADED, game))
     return {int(rid): count for rid, count in stored.items()}
 
 
 def add_traded(rid: int, quantity: int) -> None:
     """
-    资源 rid 的今日买卖总量加上 quantity，作为一次 add 操作记进当前缓冲区
+    资源 rid 的今日买卖总量加上 quantity 并直接写入实时 World
     Keyword arguments:
     rid -- 资源id
     quantity -- 数量
     """
-    operand = {"resource": str(rid), "by": quantity}
-    working.change(None, TRADED, "add", cast(core.JSON, operand))
+    _require_writable()
+    table = cast(Mapping[str, int], _store.get(None, TRADED))
+    resource = str(rid)
+    if quantity == 0 and resource in table and type(table[resource]) is int:
+        return
+    _store.set_family_entry(
+        None, TRADED, resource, table.get(resource, 0) + quantity
+    )
 
 
 def set_traded(counts: Mapping[int, int]) -> None:
     """
-    把 counts 里各资源的今日买卖总量换成新值，作为一次 set 操作记进当前缓冲区。别的资源不变
+    把 counts 里各资源的今日买卖总量换成新值并直接写入实时 World。别的资源不变
     Keyword arguments:
     counts -- 资源id到新值
     """
+    _require_writable()
+    old = _store.get(None, TRADED)
     operand = {str(rid): count for rid, count in counts.items()}
-    working.change(None, TRADED, "set", cast(core.JSON, operand))
+    updated = fold_traded(old, "set", cast(core.JSON, operand))
+    if updated is not old:
+        _store.put(None, TRADED, updated)
 
 
-def main_traders(game: core.GameState | None = None) -> dict[str, int]:
+def main_traders(game: _store.StateView | None = None) -> dict[str, int]:
     """
     表里记下的主交易员
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读实时 World
     Return arguments:
     dict -- 新的字典：资源类型到角色id，0 为空缺，只含表里有的类型
     """
-    return dict(cast(Mapping[str, int], working.get(None, TRADERS, game)))
+    return dict(cast(Mapping[str, int], _store.get(None, TRADERS, game)))
 
 
 def main_trader(res_type: str) -> int:
@@ -375,7 +384,7 @@ def main_trader(res_type: str) -> int:
     Return arguments:
     int -- 角色id，空缺或表里没有这种类型时为 0
     """
-    stored = cast(Mapping[str, int], working.get(None, TRADERS))
+    stored = cast(Mapping[str, int], _store.get(None, TRADERS))
     return stored.get(res_type, 0)
 
 
@@ -392,28 +401,29 @@ def lead_trader(res_type: str) -> int:
 
 def set_main_trader(res_type: str, chara_id: int) -> None:
     """
-    任命或清空一种资源类型的主交易员，写进当前缓冲区
+    任命或清空一种资源类型的主交易员并直接写入实时 World
     Keyword arguments:
     res_type -- 资源类型
     chara_id -- 角色id，0 为清空
     """
-    stored = cast(Mapping[str, int], working.get(None, TRADERS))
-    working.put(
-        None,
-        TRADERS,
-        kernel_state.map_set(
-            cast(Mapping[str, core.JSON], stored), res_type, chara_id
-        ),
-    )
+    _require_writable()
+    stored = cast(Mapping[str, int], _store.get(None, TRADERS))
+    if (
+        res_type in stored
+        and type(stored[res_type]) is type(chara_id)
+        and stored[res_type] == chara_id
+    ):
+        return
+    _store.set_family_entry(None, TRADERS, res_type, chara_id)
 
 
 def drop_invalid_traders() -> None:
     """
-    把无效的主交易员设为 0（空缺），表有变化时写入当前缓冲区。
+    把无效的主交易员设为 0（空缺），表有变化时直接写入实时 World。
     主交易员在 TRADER_WORK 岗位上的 work.lead_state 为 GONE 时设为 0（含类型非 int 的槽位值）。
     处于 ON_DUTY 或 AWAY 的主交易员留任。
     """
-    stored = working.get(None, TRADERS)
+    stored = _store.get(None, TRADERS)
     table = cast(Mapping[str, int], stored)
     updates = {
         res_type: 0
@@ -422,23 +432,25 @@ def drop_invalid_traders() -> None:
     }
     updated = _update_int_map(stored, updates)
     if updated is not stored:
-        working.put(None, TRADERS, updated)
+        _require_writable()
+        _store.put(None, TRADERS, updated)
 
 
 def remap_traders(old_to_new: Mapping[int, int]) -> None:
     """
-    角色换id时，把主交易员表里的旧id换成新id。表有变化时才写进当前缓冲区
+    角色换id时，把主交易员表里的旧id换成新id。表有变化时才写入实时 World
     Keyword arguments:
     old_to_new -- 旧id到新id，这里没有的id不变
     """
-    stored = working.get(None, TRADERS)
+    stored = _store.get(None, TRADERS)
     table = cast(Mapping[str, int], stored)
     updates = {
         t: old_to_new[cid] for t, cid in table.items() if cid in old_to_new
     }
     updated = _update_int_map(stored, updates)
     if updated is not stored:
-        working.put(None, TRADERS, updated)
+        _require_writable()
+        _store.put(None, TRADERS, updated)
 
 
 def trade_operator_ids() -> list[int]:
@@ -459,7 +471,7 @@ def auto_trade(rid: int) -> dict[str, bool | int]:
     dict -- 新的字典，含 AUTO_TRADE_KEYS 的六个键，存的设置里多出的键也在。改它不改状态，要用 set_auto_trade 写回
     """
     table = cast(
-        Mapping[str, Mapping[str, bool | int]], working.get(None, AUTO_TRADE)
+        Mapping[str, Mapping[str, bool | int]], _store.get(None, AUTO_TRADE)
     )
     stored = table.get(str(rid))
     if stored is None:
@@ -470,32 +482,33 @@ def auto_trade(rid: int) -> dict[str, bool | int]:
 
 
 def auto_trade_table(
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> dict[int, dict[str, bool | int]]:
     """
     表里记下的自动交易设置，原样读出，不补缺的键
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读实时 World
     Return arguments:
     dict -- 资源id到设置
     """
     table = cast(
         Mapping[str, Mapping[str, bool | int]],
-        working.get(None, AUTO_TRADE, game),
+        _store.get(None, AUTO_TRADE, game),
     )
     return {int(rid): dict(setting) for rid, setting in table.items()}
 
 
 def set_auto_trade(rid: int, setting: Mapping[str, bool | int]) -> None:
     """
-    把一种资源的自动交易设置整个换成 setting，写进当前缓冲区
+    把一种资源的自动交易设置整个换成 setting 并直接写入实时 World
     Keyword arguments:
     rid -- 资源id
     setting -- 设置
     """
-    table = cast(Mapping[str, core.JSON], working.get(None, AUTO_TRADE))
-    working.put(
-        None,
-        AUTO_TRADE,
-        kernel_state.map_set(table, str(rid), cast(core.JSON, setting)),
-    )
+    _require_writable()
+    table = cast(Mapping[str, core.JSON], _store.get(None, AUTO_TRADE))
+    key = str(rid)
+    frozen_setting = core.frozen(cast(core.JSON, setting))
+    if key in table and _store.same(table[key], frozen_setting):
+        return
+    _store.set_family_entry(None, AUTO_TRADE, key, frozen_setting)

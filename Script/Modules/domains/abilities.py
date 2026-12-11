@@ -2,7 +2,7 @@
 角色的能力、经验、宝珠与素质：角色的键 abilities.ability、abilities.experience、abilities.juel、abilities.talent
 ==============================================================================================================
 每个键的值是一张表 {编号的字符串: 数值}，编号见 Ability.csv、Experience.csv、Juel.csv 与 Talent.csv。
-角色没有某个键时读到空表。本模块给四个键各登记一条规则，规则用 fold 把一串操作依次套到当前的表上。
+角色没有某个键时读到空表。本模块经 domains._store 直接读写列式 World 的对应族表。
 代码经 ability、experience、juel、talent 取到角色的一张 Table，像 dict[int, int] 一样读写。
 读版本 16 之前的存档时，adopt_old_save 把角色对象上的四张表搬进这四个键。
 """
@@ -18,7 +18,7 @@ from collections.abc import (
 from typing import Any, cast
 
 from Script.Kernel import core, schema, state as kernel_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 ABILITY = "abilities.ability"
 """ 能力表的键名 """
@@ -103,13 +103,20 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"abilities has no op {op}")
 
 
-@working.direct_rule
-def _apply(game: core.GameState, change: core.Change) -> core.GameState:
-    return working.apply_folded(game, change)
+def _require_writable() -> core.World:
+    w = core.world()
+    if w.read_only_depth > 0:
+        raise core.ReadOnlyViolationError(
+            "World is read-only inside read_only_guard"
+        )
+    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
+        return w
+    raise RuntimeError(
+        "GameState data is written outside a step, a pick or a Reset"
+    )
 
 
 for _key in PICKLED.values():
-    working.register(_key, kernel_state.EMPTY_DATA, fold, direct_commit=True)
     schema.declare_family(
         _key,
         "character",
@@ -118,27 +125,26 @@ for _key in PICKLED.values():
         sparse=True,
         fold=True,
     )
-    core.rule(_key)(_apply)
 
 
 class Table(MutableMapping[int, int]):
     """
     一个角色的一张表，像 dict[int, int] 一样读写，编号为 int。
-    读经 working.get，读得到当前缓冲区里还没套用的写入。写一项、删一项、merge 与 replace 各在当前缓冲区记一次操作。
-    不在一步、玩家选择或 based_on 的缓冲区里写时，working 报 RuntimeError
+    读经 domains._store 直读实时 World 或给定状态视图。写一项、删一项、merge 与 replace 直接更新 World。
+    不在结算、选择草稿、Reset 或可写事务内写时报 RuntimeError
     """
 
     __slots__ = ("_who", "_key", "_game")
 
     def __init__(
-        self, cid: int, key: str, game: core.GameState | None = None
+        self, cid: int, key: str, game: _store.StateView | None = None
     ) -> None:
         """
         指向角色 cid 在键 key 下的表，建时不读数据
         Keyword arguments:
         cid -- 角色id
         key -- 键名，PICKLED 里的一个值
-        game -- 给出时只读这个状态，没有时读当前缓冲区
+        game -- 给出时只读这个状态视图，没有时读实时 World
         """
         self._who = str(cid)
         self._key = key
@@ -146,7 +152,7 @@ class Table(MutableMapping[int, int]):
 
     def _raw(self) -> Mapping[str, int]:
         return cast(
-            Mapping[str, int], working.get(self._who, self._key, self._game)
+            Mapping[str, int], _store.get(self._who, self._key, self._game)
         )
 
     def __getitem__(self, tid: int) -> int:
@@ -155,13 +161,20 @@ class Table(MutableMapping[int, int]):
 
     def __setitem__(self, tid: int, value: int) -> None:
         """把编号 tid 的数值写成 value，表里没有这一项时加上"""
-        working.change(self._who, self._key, "set", {str(tid): value})
+        _require_writable()
+        subkey = str(tid)
+        cur = cast(Mapping[str, int], _store.get(self._who, self._key))
+        if subkey in cur and _same_int(cur[subkey], value):
+            return
+        _store.set_family_entry(self._who, self._key, subkey, value)
 
     def __delitem__(self, tid: int) -> None:
         """去掉编号 tid，表里没有时报 KeyError"""
-        if str(tid) not in self._raw():
+        subkey = str(tid)
+        if subkey not in self._raw():
             raise KeyError(tid)
-        working.change(self._who, self._key, "drop", (str(tid),))
+        _require_writable()
+        _store.delete_family_entry(self._who, self._key, subkey)
 
     def __iter__(self) -> Iterator[int]:
         """惰性依次给出此刻表里的编号，不复制整张表"""
@@ -204,36 +217,38 @@ class Table(MutableMapping[int, int]):
 
     def merge(self, values: Mapping[int, int]) -> None:
         """
-        把 values 的各项写进这张表，在当前缓冲区记作一次 set 操作
+        把 values 的各项写进这张表并直接更新实时 World
         Keyword arguments:
         values -- 编号到数值
         """
+        _require_writable()
+        cur = _store.get(self._who, self._key)
         table = {str(tid): value for tid, value in values.items()}
-        working.change(self._who, self._key, "set", table)
+        updated = fold(cur, "set", cast(core.JSON, table))
+        if updated is not cur:
+            _store.put(self._who, self._key, updated)
 
     def replace(self, values: Mapping[int, int]) -> None:
         """
-        把整张表换成 values，在当前缓冲区记作一次 replace 操作
+        把整张表换成 values 并直接更新实时 World
         Keyword arguments:
         values -- 编号到数值
         """
+        _require_writable()
+        target: core.JSON
         if isinstance(values, Table):
-            working.change(
-                self._who,
-                self._key,
-                "replace",
-                cast(core.JSON, values._raw()),
-            )
-            return
-        if not values:
-            working.change(
-                self._who, self._key, "replace", kernel_state.EMPTY_DATA
-            )
-            return
-        batch = kernel_state.MapBatch()
-        for tid, value in values.items():
-            batch[str(tid)] = value
-        working.change(self._who, self._key, "replace", batch.finish())
+            target = cast(core.JSON, values._raw())
+        elif not values:
+            target = kernel_state.EMPTY_DATA
+        else:
+            batch = kernel_state.MapBatch()
+            for tid, value in values.items():
+                batch[str(tid)] = value
+            target = batch.finish()
+        cur = _store.get(self._who, self._key)
+        updated = fold(cur, "replace", target)
+        if updated is not cur:
+            _store.put(self._who, self._key, updated)
 
 
 class _KeysView(KeysView[int]):
@@ -311,48 +326,48 @@ class _ValuesView(ValuesView[int]):
         return iter(self._table._raw().values())
 
 
-def ability(cid: int, game: core.GameState | None = None) -> Table:
+def ability(cid: int, game: _store.StateView | None = None) -> Table:
     """
     角色的能力表
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
+    game -- 给出时只读这个状态视图，没有时读实时 World
     Return arguments:
     Table -- 能力编号到等级
     """
     return Table(cid, ABILITY, game)
 
 
-def experience(cid: int, game: core.GameState | None = None) -> Table:
+def experience(cid: int, game: _store.StateView | None = None) -> Table:
     """
     角色的经验表
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
+    game -- 给出时只读这个状态视图，没有时读实时 World
     Return arguments:
     Table -- 经验编号到经验值
     """
     return Table(cid, EXPERIENCE, game)
 
 
-def juel(cid: int, game: core.GameState | None = None) -> Table:
+def juel(cid: int, game: _store.StateView | None = None) -> Table:
     """
     角色的宝珠表
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
+    game -- 给出时只读这个状态视图，没有时读实时 World
     Return arguments:
     Table -- 宝珠编号到数量
     """
     return Table(cid, JUEL, game)
 
 
-def talent(cid: int, game: core.GameState | None = None) -> Table:
+def talent(cid: int, game: _store.StateView | None = None) -> Table:
     """
     角色的素质表
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
+    game -- 给出时只读这个状态视图，没有时读实时 World
     Return arguments:
     Table -- 素质编号到数值
     """
@@ -361,39 +376,46 @@ def talent(cid: int, game: core.GameState | None = None) -> Table:
 
 def clear(cid: int) -> None:
     """
-    把角色的四张表都换成空表，在当前缓冲区记操作。建角色时用它让四张表从空开始
+    把角色的四张表都换成空表并直接写入实时 World。建角色时用它让四张表从空开始
     Keyword arguments:
     cid -- 角色id
     """
+    _require_writable()
     who = str(cid)
     for key in PICKLED.values():
-        working.change(who, key, "replace", kernel_state.EMPTY_DATA)
+        if _store.get(who, key):
+            _store.put(who, key, kernel_state.EMPTY_DATA)
 
 
 def copy_tables(old_cid: int, new_cid: int) -> None:
     """
-    把 old_cid 的四张持久化表引用直接抄给 new_cid，在当前缓冲区记操作
+    把 old_cid 的四张持久化表引用直接抄给 new_cid 并写入实时 World
     Keyword arguments:
     old_cid -- 抄出的角色id
     new_cid -- 抄入的角色id
     """
+    _require_writable()
     src, dst = str(old_cid), str(new_cid)
     for key in PICKLED.values():
-        working.change(dst, key, "replace", working.get(src, key))
+        src_val = _store.get(src, key)
+        cur_dst = _store.get(dst, key)
+        updated = fold(cur_dst, "replace", src_val)
+        if updated is not cur_dst:
+            _store.put(dst, key, updated)
 
 
-def carry(cids: list[int], game: core.GameState) -> dict[str, core.JSON]:
+def carry(cids: list[int], game: _store.StateView) -> dict[str, core.JSON]:
     """
-    读出给出的角色在 game 里的四张表。新周目从空的 GameState 开始，要继承的表经它带过去
+    读出给出的角色在 game 里的四张表。新周目从空状态开始，要继承的表经它带过去
     Keyword arguments:
     cids -- 角色id的列表
-    game -- 结束的周目的状态
+    game -- 结束的周目的状态视图
     Return arguments:
     dict -- {角色id的字符串: {属性名: {编号的字符串: 数值}}}，属性名为 PICKLED 的键
     """
     return {
         str(cid): {
-            name: working.get(str(cid), key, game)
+            name: _store.get(str(cid), key, game)
             for name, key in PICKLED.items()
         }
         for cid in cids

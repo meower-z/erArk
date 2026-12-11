@@ -3,9 +3,8 @@
 ===============================================
 值的各项见 Needs：疲劳、饥饿、尿意、乳汁，体力、气力、理智与它们的上限，愤怒、熟睡、欲望、醉酒。
 角色没有这一项时读默认值 DEFAULT（饥饿 240 × 10_000 = 2_400_000，其余 0）。
-这个键归本模块的规则 apply 所有。代码不整值替换它，而是用 add 或 set 记一次操作，规则按顺序把操作套到当前值上。
+本模块经 domains._store 直接按列读写实时 World 的结构体字段。
 全局键 needs.sleep_noise 记睡中被吵醒、还没结算的角色：{被吵醒的角色id的字符串: 产生动静的角色id}，没有这一项时为空。
-它整值替换，值没变时不写。
 """
 
 from collections.abc import Mapping
@@ -14,8 +13,7 @@ from typing import Any, Literal, TypedDict, Unpack, cast, overload
 from Script.Core import num
 from Script.Core.num import Num
 from Script.Kernel import core, schema, state as kernel_state
-from Script.Modules.domains import identity, modes
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, identity, modes
 from Script.Modules.save_load import pickled, reset
 
 KEY = "body.needs"
@@ -167,8 +165,19 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"{KEY} has no op {op}")
 
 
-working.register(KEY, _DEFAULT_MAP, fold, direct_commit=True)
-working.register(NOISE, kernel_state.EMPTY_DATA)
+def _require_writable() -> core.World:
+    w = core.world()
+    if w.read_only_depth > 0:
+        raise core.ReadOnlyViolationError(
+            "World is read-only inside read_only_guard"
+        )
+    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
+        return w
+    raise RuntimeError(
+        "GameState data is written outside a step, a pick or a Reset"
+    )
+
+
 schema.declare_struct(
     KEY,
     "character",
@@ -197,52 +206,38 @@ schema.declare_family(
 )
 
 
-@core.rule(KEY)
-@working.direct_rule
-def apply(game: core.GameState, change: core.Change) -> core.GameState:
-    """
-    body.needs 的规则：经 working.apply_folded 直接提交折叠值或重放操作
-    Keyword arguments:
-    game -- 状态
-    change -- working.flush 给的 Change
-    Return arguments:
-    GameState -- 新状态
-    """
-    return working.apply_folded(game, change)
-
-
-def of(cid: int, game: working.StateView | None = None) -> Needs:
+def of(cid: int, game: _store.StateView | None = None) -> Needs:
     """
     角色的生理需求
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
+    game -- 给出时只读这个状态视图，没有时读实时 World
     Return arguments:
     Needs -- 生理需求，没有这一项时为 DEFAULT
     """
-    return cast(Needs, working.get(str(cid), KEY, game))
+    return cast(Needs, _store.get(str(cid), KEY, game))
 
 
 @overload
 def get(
-    cid: int, stat: NumField, game: working.StateView | None = None
+    cid: int, stat: NumField, game: _store.StateView | None = None
 ) -> Num: ...
 
 
 @overload
 def get(
-    cid: int, stat: IntField, game: working.StateView | None = None
+    cid: int, stat: IntField, game: _store.StateView | None = None
 ) -> int: ...
 
 
 @overload
-def get(cid: int, stat: str, game: working.StateView | None = None) -> int: ...
+def get(cid: int, stat: str, game: _store.StateView | None = None) -> int: ...
 
 
-def get(cid: int, stat: str, game: working.StateView | None = None) -> int:
+def get(cid: int, stat: str, game: _store.StateView | None = None) -> int:
     """读取角色的单项生理需求（实时 World / 只读视图按列直读）"""
     default = cast(Mapping[str, core.JSON], DEFAULT)[stat]
-    return cast(int, working.get_field(str(cid), KEY, stat, default, game))
+    return cast(int, _store.get_field(str(cid), KEY, stat, default, game))
 
 
 @overload
@@ -276,7 +271,7 @@ def add(
     min: int | None = None,
 ) -> None:
     """
-    给一项需求加 by，再按给出的 max、min 夹住，作为一次操作记进当前缓冲区
+    给一项需求加 by，再按给出的 max、min 夹住并直接写入实时 World
     Keyword arguments:
     cid -- 角色id
     stat -- 需求项
@@ -284,22 +279,58 @@ def add(
     max -- 上限，None 时不夹
     min -- 下限，None 时不夹
     """
-    operand: dict[str, core.JSON] = {"stat": stat, "by": by}
-    if max is not None:
-        operand["max"] = max
-    if min is not None:
-        operand["min"] = min
-    working.change(str(cid), KEY, "add", operand)
+    w = _require_writable()
+    who = str(cid)
+    default = cast(Mapping[str, core.JSON], DEFAULT)[stat]
+    prev = cast(int, _store.get_field(who, KEY, stat, default))
+    value = prev + by
+    if max is not None and value > max:
+        value = max
+    if min is not None and value < min:
+        value = min
+    if _same_num(prev, value):
+        return
+    if w.has_character(who) and not w.has_table(who, KEY):
+        _store.put(
+            who,
+            KEY,
+            kernel_state.map_set(
+                cast(Mapping[str, core.JSON], _DEFAULT_MAP), stat, value
+            ),
+        )
+        return
+    _store.set_field(who, KEY, stat, value)
 
 
 def set(cid: int, **values: Unpack[NeedsUpdate]) -> None:
     """
-    把给出的需求项换成新值，作为一次操作记进当前缓冲区，别的项不变
+    把给出的需求项换成新值并直接写入实时 World，别的项不变
     Keyword arguments:
     cid -- 角色id
     values -- 需求项到新值
     """
-    working.change(str(cid), KEY, "set", cast(core.JSON, values))
+    w = _require_writable()
+    if not values:
+        return
+    who = str(cid)
+    items = cast(Mapping[str, int], values)
+    if w.has_character(who):
+        if not w.has_table(who, KEY):
+            updated = fold(_DEFAULT_MAP, "set", cast(core.JSON, items))
+            if updated is not _DEFAULT_MAP:
+                _store.put(who, KEY, updated)
+            return
+        defaults = cast(Mapping[str, core.JSON], DEFAULT)
+        for stat, val in items.items():
+            cur = _store.get_field(who, KEY, stat, defaults.get(stat, 0))
+            if _same_num(cur, val):
+                continue
+            _store.set_field(who, KEY, stat, val)
+        return
+    cur_map = _store.get(who, KEY)
+    updated = fold(cur_map, "set", cast(core.JSON, items))
+    if updated is not cur_map:
+        _store.put(who, KEY, updated)
 
 
 def noise_woken() -> dict[int, int]:
@@ -308,57 +339,52 @@ def noise_woken() -> dict[int, int]:
     Return arguments:
     dict -- 被吵醒的角色id 到产生动静的角色id，键为 int 的新字典
     """
-    woken = cast(Mapping[str, int], working.get(None, NOISE))
+    woken = cast(Mapping[str, int], _store.get(None, NOISE))
     return {int(cid): by for cid, by in woken.items()}
 
 
 def note_woken(cid: int, by: int) -> None:
     """
-    记下 cid 被 by 的动静吵醒，写进当前缓冲区
+    记下 cid 被 by 的动静吵醒并直接写入实时 World
     Keyword arguments:
     cid -- 被吵醒的角色id
     by -- 产生动静的角色id
     """
-    stored = cast(Mapping[str, int], working.get(None, NOISE))
+    stored = cast(Mapping[str, int], _store.get(None, NOISE))
     key = str(cid)
     if key in stored and type(stored[key]) is type(by) and stored[key] == by:
         return
-    working.put(
-        None,
-        NOISE,
-        kernel_state.map_set(cast(Mapping[str, core.JSON], stored), key, by),
-    )
+    _require_writable()
+    _store.set_family_entry(None, NOISE, key, by)
 
 
 def take_woken(cid: int) -> int:
     """
-    取出 cid 的记录，同 dict.pop(cid)，写进当前缓冲区
+    取出 cid 的记录，同 dict.pop(cid)，直接更新实时 World
     Keyword arguments:
     cid -- 被吵醒的角色id，没有记录时报 KeyError
     Return arguments:
     int -- 产生动静的角色id
     """
-    stored = cast(Mapping[str, int], working.get(None, NOISE))
+    stored = cast(Mapping[str, int], _store.get(None, NOISE))
     key = str(cid)
     if key not in stored:
         raise KeyError(cid)
+    _require_writable()
     by = stored[key]
-    working.put(
-        None,
-        NOISE,
-        kernel_state.map_delete(cast(Mapping[str, core.JSON], stored), key),
-    )
+    _store.delete_family_entry(None, NOISE, key)
     return by
 
 
 def _put_woken(woken: Mapping[int, int]) -> None:
+    _require_writable()
     if not woken:
-        working.put(None, NOISE, kernel_state.EMPTY_DATA)
+        _store.put(None, NOISE, kernel_state.EMPTY_DATA)
         return
     batch = kernel_state.MapBatch()
     for cid, by in woken.items():
         batch[str(cid)] = by
-    working.put(None, NOISE, batch.finish())
+    _store.put(None, NOISE, batch.finish())
 
 
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:

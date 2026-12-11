@@ -2,7 +2,7 @@
 角色的数值表：{id的字符串: 数值} 形状的角色键共用的只读视图与操作
 ============================================================
 body.status（status）、inventory.items（inventory）与 body.manage（body_manage）的值都是这个形状。
-前两个键归各自模块的规则所有。规则经 working.fold_all 用 fold 套用操作。body.manage 的写入整值替换这个键。
+body.status 与 inventory.items 经 record 直接读写实时 World，body.manage 的写入整值替换这个键。
 读出的 Table 是只读的 Mapping，键为 int。
 """
 
@@ -10,7 +10,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, state as kernel_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 
 class Table[V: int](Mapping[int, V]):
@@ -165,16 +165,75 @@ def stored(table: Mapping[int, int]) -> core.StateData:
     return batch.finish()
 
 
+def require_writable() -> core.World:
+    """校验当前处于可写结算、选择草稿或活跃事务上下文并返回实时 World"""
+    w = core.world()
+    if w.read_only_depth > 0:
+        raise core.ReadOnlyViolationError(
+            "World is read-only inside read_only_guard"
+        )
+    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
+        return w
+    raise RuntimeError(
+        "GameState data is written outside a step, a pick or a Reset"
+    )
+
+
 def record(who: str, key: str, op: str, operand: core.JSON) -> None:
     """
-    给数值表记一次操作，写进当前缓冲区；fold 返回原表时由 working.change 短路跳过
+    直接对实时 World 的数值表执行一次局部更新；无实际变化时短路跳过
     Keyword arguments:
     who -- 角色键
     key -- 表的键名
     op -- 操作名，见 fold
     operand -- 操作数，见 fold
     """
-    working.change(who, key, op, operand)
+    require_writable()
+    cur = _store.get(who, key)
+    table = cast(Mapping[str, int], cur)
+    if op == "add":
+        args = cast(Mapping[str, Any], operand)
+        subkey = str(args["id"])
+        prev = table[subkey]
+        value = prev + args["by"]
+        if "max" in args:
+            value = min(args["max"], value)
+        if "min" in args:
+            value = max(args["min"], value)
+        if _same_num(prev, value):
+            return
+        _store.set_family_entry(who, key, subkey, value)
+        return
+    if op == "set":
+        updates = cast(Mapping[str, int], operand)
+        if len(updates) == 1:
+            ((subkey, val),) = updates.items()
+            if subkey in table and _same_num(table[subkey], val):
+                return
+            _store.set_family_entry(who, key, subkey, val)
+            return
+        updated = fold(cur, "set", operand)
+        if updated is not cur:
+            _store.put(who, key, updated)
+        return
+    if op == "drop":
+        keys = cast(tuple[str, ...], operand)
+        if len(keys) == 1:
+            subkey = keys[0]
+            if subkey not in table:
+                return
+            _store.delete_family_entry(who, key, subkey)
+            return
+        updated = fold(cur, "drop", operand)
+        if updated is not cur:
+            _store.put(who, key, updated)
+        return
+    if op == "replace":
+        updated = fold(cur, "replace", operand)
+        if updated is not cur:
+            _store.put(who, key, updated)
+        return
+    raise ValueError(f"no table op {op}")
 
 
 def taken(loaded_dict: dict[str, Any], name: str) -> Iterator[tuple[int, Any]]:
