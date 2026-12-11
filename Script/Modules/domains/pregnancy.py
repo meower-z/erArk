@@ -350,7 +350,11 @@ def _same_update_field(name: str, cur: Any, val: Any) -> bool:
     if name in _NON_NEGATIVE_FLOATS:
         return type(val) in (int, float) and float(val) == cur
     if name == "fertilization_rate":
-        return type(val) in (int, float) and val == cur
+        return (
+            type(val) in (int, float)
+            and val == cur
+            and (val == 0 or type(val) is type(cur))
+        )
     if name in _DT_FIELDS:
         return isinstance(val, datetime.datetime) and cur == val
     return False

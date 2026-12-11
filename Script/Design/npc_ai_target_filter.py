@@ -228,7 +228,6 @@ class TargetSnapshot:
         "character_id",
         "premise_data",
         "_flags",
-        "_needs",
         "_behavior",
     )
 

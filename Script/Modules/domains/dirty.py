@@ -257,11 +257,6 @@ def clean_locker_semen(cid: int) -> None:
     if not cls and bool(locker_init) == need_init:
         return
     stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
-    if (
-        "cloth_locker_semen" not in stored
-        and bool(stored.get("locker_init")) == need_init
-    ):
-        return
     new = dict(stored)
     new.pop("cloth_locker_semen", None)
     if need_init:
@@ -294,11 +289,6 @@ def swap_cloth_and_locker_semen(cid: int) -> None:
     stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
     cs = stored.get("cloth_semen")
     cls = stored.get("cloth_locker_semen")
-    if (
-        dirty_codec.same_json(cs, cls)
-        and bool(stored.get("locker_init")) == need_init
-    ):
-        return
     new = dict(stored)
     if cls is not None:
         new["cloth_semen"] = cls
