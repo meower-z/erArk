@@ -16,6 +16,7 @@ from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.domains import activity
 from plugins import seasonal_calendar as _sc
+from plugins import working_buffer as working
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -173,56 +174,63 @@ MINUTES_PER_DAY = 24 * 60
 
 
 def now() -> datetime.datetime:
-    """
-    游戏时钟的当前时间：内核这一步开始时的时钟
-    Return arguments:
-    datetime.datetime -- 当前游戏时间
-    """
+    """游戏时钟的当前时间：内核这一步开始时的时钟。"""
     return at(core.clock())
 
 
 def minutes(dt: datetime.datetime) -> int:
-    """
-    游戏时间换成内核时钟的分钟数
-    Keyword arguments:
-    dt -- 游戏时间
-    Return arguments:
-    int -- 游戏日历上的分钟数
-    """
+    """游戏时间换成内核时钟的分钟数。"""
     return _CALENDAR.to_minutes(_to_sd(dt))
 
 
 def at(m: int) -> datetime.datetime:
-    """
-    内核时钟的分钟数换成游戏时间
-    Keyword arguments:
-    m -- 游戏日历上的分钟数
-    Return arguments:
-    datetime.datetime -- 那一分钟的游戏时间（GameTime）
-    """
+    """内核时钟的分钟数换成游戏时间（GameTime）。"""
     return GameTime(*_CALENDAR.from_minutes(m).as_tuple())
 
 
 def next_midnight(m: int) -> int:
-    """
-    下一个 0 点的分钟数
-    Keyword arguments:
-    m -- 游戏日历上的分钟数
-    Return arguments:
-    int -- m 之后（不含 m）最近的 0 点
-    """
+    """m 之后（不含 m）最近的 0 点分钟数。"""
     return (m // MINUTES_PER_DAY + 1) * MINUTES_PER_DAY
 
 
 def day(m: int) -> int:
-    """
-    分钟数所在的游戏日序号
-    Keyword arguments:
-    m -- 游戏日历上的分钟数
-    Return arguments:
-    int -- 游戏日序号
-    """
+    """分钟数所在的游戏日序号。"""
     return m // MINUTES_PER_DAY
+
+
+CLOCK_DOW_OFFSET = (
+    CALENDAR_ANCHOR.weekday() - day(minutes(CALENDAR_ANCHOR))
+) % 7
+"""内核时钟日序号换算星期（0周一~6周日）的对齐偏移量。"""
+
+
+def clock_hour(m: int | None = None) -> int:
+    """内核时钟分钟数所在小时（0~23）；省略时取当前游戏时钟。"""
+    if m is None:
+        m = core.clock()
+    return (m // 60) % 24
+
+
+def clock_minute(m: int | None = None) -> int:
+    """内核时钟分钟数所在分钟（0~59）；省略时取当前游戏时钟。"""
+    if m is None:
+        m = core.clock()
+    return m % 60
+
+
+def clock_day_of_week(m: int | None = None) -> int:
+    """内核时钟分钟数对应的星期（0周一~6周日）；省略时取当前游戏时钟。"""
+    if m is None:
+        m = core.clock()
+    return (m // MINUTES_PER_DAY + CLOCK_DOW_OFFSET) % 7
+
+
+def behavior_start_minutes(character_id: int) -> int:
+    """角色当前行为开始时刻的内核时钟分钟数；未设置开始时间时返回 0。"""
+    raw = working.get_field(
+        str(character_id), activity.BEHAVIOR, "start_time", 0
+    )
+    return raw if isinstance(raw, int) else 0
 
 
 def get_season_month(month: int) -> int:
@@ -330,12 +338,8 @@ def get_day_and_time_text(
 
 
 def get_week_day_text() -> str:
-    """
-    获取星期描述文本
-    """
-    week_day = now().weekday()
-    week_date_data = game_config.config_week_day[week_day]
-    return week_date_data.name
+    """获取星期描述文本。"""
+    return game_config.config_week_day[clock_day_of_week()].name
 
 
 def get_sub_date(
@@ -681,31 +685,15 @@ def _moon_phase_of_day(year: int, month: int, day: int) -> int:
 
 
 def judge_work_today(character_id: int) -> int:
-    """
-    校验角色今日是否需要工作
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    int -- 周一到周五为1，周末为0
-    """
-    now_time = activity.behavior(character_id).start_time or now()
-    now_week = now_time.weekday()
-    if now_week < 6:
+    """校验角色今日是否需要工作（周一到周六为1，周日为0）。"""
+    if clock_day_of_week(behavior_start_minutes(character_id)) < 6:
         return 1
-    else:
-        return 0
+    return 0
 
 
 def judge_entertainment_time(character_id: int) -> int:
-    """
-    校验当前娱乐时间段
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    int -- 0为不在娱乐时间段，1为早上，2为下午，3为晚上
-    """
-    now_time = activity.behavior(character_id).start_time or now()
-    now_hour = now_time.hour
+    """校验当前娱乐时间段（0不在，1早，2午，3晚）。"""
+    now_hour = clock_hour(behavior_start_minutes(character_id))
     if 9 <= now_hour < 12:
         return 1
     elif 14 <= now_hour < 18:
