@@ -1,6 +1,6 @@
 """Domain-free restricted-Python rule compiler and bytecode codec."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from plugins.rulec._frontend_validate import (
@@ -17,6 +17,7 @@ from plugins.rulec.codec import (
 )
 from plugins.rulec.deps import (
     analyze_dependencies,
+    build_memo_tables,
     build_req_mask,
     classify_read_set,
     estimate_op_cost,
@@ -40,16 +41,22 @@ from plugins.rulec.ir import (
     COL_ABSENT,
     COL_INLINE,
     COL_SPILLED,
+    CalendarConfig,
     CmpOp,
     ConstPool,
     DepClass,
+    EMPTY_MASK,
     FuncFingerprint,
     FuncIR,
     Instr,
     MAGIC,
     MAX_REGS,
+    MemoInvalidationTables,
+    NO_COMPILED_FN,
     NUM_SCALE,
     Opcode,
+    PROGRAM_FORMAT_VERSION,
+    PremiseDesc,
     ProgramArtifact,
     PyEscapeSpec,
     ReadSet,
@@ -69,6 +76,7 @@ __all__ = [
     "COL_ABSENT",
     "COL_INLINE",
     "COL_SPILLED",
+    "CalendarConfig",
     "CmpOp",
     "CodecError",
     "ColumnMeta",
@@ -77,14 +85,19 @@ __all__ = [
     "CompiledProgram",
     "ConstPool",
     "DepClass",
+    "EMPTY_MASK",
     "FuncFingerprint",
     "FuncIR",
     "Instr",
     "MAGIC",
     "MAX_REGS",
+    "MemoInvalidationTables",
+    "NO_COMPILED_FN",
     "NUM_SCALE",
     "Opcode",
+    "PROGRAM_FORMAT_VERSION",
     "ParsedFunc",
+    "PremiseDesc",
     "ProgramArtifact",
     "PyEscapeSpec",
     "ReadSet",
@@ -95,6 +108,7 @@ __all__ = [
     "ValType",
     "YieldReason",
     "analyze_dependencies",
+    "build_memo_tables",
     "build_req_mask",
     "check_function_live",
     "check_program_guards",
@@ -124,7 +138,7 @@ class CompiledProgram:
         return self.artifact.functions[self.fn_index[name]]
 
     def to_bytes(self) -> bytes:
-        """Encode the underlying ProgramArtifact as binary rulebook.bin."""
+        """Encode the underlying ProgramArtifact as canonical ERAR binary."""
         return encode_program(self.artifact)
 
     def to_json(self) -> str:
@@ -132,10 +146,43 @@ class CompiledProgram:
         return encode_program_json(self.artifact)
 
 
+def _encode_col_default(meta: ColumnMeta, pool: ConstPoolBuilder) -> int:
+    val = meta.default
+    if val is None:
+        return 0
+    kind = meta.kind.lower()
+    if kind == "bool":
+        return 1 if val else 0
+    if (
+        kind == "num"
+        and isinstance(val, (int, float))
+        and not isinstance(val, bool)
+    ):
+        return val * NUM_SCALE if type(val) is int else round(val * NUM_SCALE)
+    if kind == "enum" and isinstance(val, str):
+        return pool.add_symbol(val) + 1
+    if isinstance(val, (int, bool)):
+        return int(val)
+    return 0
+
+
+def _build_col_defaults(
+    cols: Iterable[ColumnMeta], pool: ConstPoolBuilder
+) -> tuple[int, ...]:
+    items = list(cols)
+    if not items:
+        return ()
+    out = [0] * (max(m.slot_id for m in items) + 1)
+    for meta in items:
+        out[meta.slot_id] = _encode_col_default(meta, pool)
+    return tuple(out)
+
+
 def compile_bundle(
     rules: Mapping[str, Callable[..., object]],
     env: CompileEnv,
     *,
+    targets: Sequence[TargetSpec] = (),
     tiers: Sequence[TierSpec] = (),
     premise_order: Sequence[str] = (),
     strict: bool = False,
@@ -185,19 +232,49 @@ def compile_bundle(
             )
         raw_funcs.append(fir)
     analyzed = analyze_dependencies(raw_funcs, env.py_escapes)
-    premise_fn_ids = tuple(fn_index[rname] for rname in premise_order)
+    char_defs = _build_col_defaults(env.schema.char_columns.values(), pool)
+    global_defs = _build_col_defaults(env.schema.global_columns.values(), pool)
+    premises: list[PremiseDesc] = []
+    for prem_id, rname in enumerate(premise_order):
+        fir = analyzed[fn_index[rname]]
+        wire_fn = NO_COMPILED_FN if fir.is_cold else fir.fn_id
+        premises.append(
+            PremiseDesc(
+                prem_id=prem_id,
+                fn_id=wire_fn,
+                py_fn_id=fir.py_fn_id,
+                dep_class=fir.dep_class,
+            )
+        )
+    memo_tables = build_memo_tables(
+        premises,
+        analyzed,
+        char_col_count=len(char_defs),
+        global_col_count=len(global_defs),
+        calendar=env.calendar,
+        target_col_slot=env.target_col_slot,
+        target_col_is_row_index=env.target_col_is_row_index,
+        room_col_slot=env.room_col_slot,
+        primary_int_key=env.primary_int_key,
+    )
     artifact = ProgramArtifact(
+        format_version=PROGRAM_FORMAT_VERSION,
         abi_version=ABI_VERSION,
         layout_hash=env.schema.layout_hash,
         config_hash=env.config_hash,
         num_scale=NUM_SCALE,
+        calendar=env.calendar,
+        char_col_defaults=char_defs,
+        global_col_defaults=global_defs,
         const_pool=pool.build(),
         functions=analyzed,
+        premises=tuple(premises),
+        targets=tuple(targets),
         tiers=tuple(tiers),
+        memo_tables=memo_tables,
         py_escapes=tuple(env.py_escapes[k] for k in sorted(env.py_escapes)),
         sinks=tuple(env.sinks[k] for k in sorted(env.sinks)),
         fingerprints=tuple(fingerprints),
-        premise_fn_ids=premise_fn_ids,
     )
     return CompiledProgram(
         artifact=artifact, fn_index=fn_index, blockers=blockers

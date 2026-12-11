@@ -7,7 +7,13 @@ import hashlib
 import struct
 from typing import Protocol
 
-from plugins.rulec.ir import PyEscapeSpec, ReadSet, SinkSpec, ValType
+from plugins.rulec.ir import (
+    CalendarConfig,
+    PyEscapeSpec,
+    ReadSet,
+    SinkSpec,
+    ValType,
+)
 
 
 class _ColumnSlotProto(Protocol):
@@ -259,6 +265,11 @@ class CompileEnv:
     pinned_player_cid: int = 0
     arg0_is_row: bool = True
     config_hash: int = 0
+    calendar: CalendarConfig = field(default_factory=CalendarConfig)
+    target_col_slot: int | None = None
+    target_col_is_row_index: bool = False
+    room_col_slot: int | None = None
+    primary_int_key: int | None = None
 
     def bind_accessor(self, pattern: AccessorPattern) -> None:
         """Register an AccessorPattern by its dotted expression path."""

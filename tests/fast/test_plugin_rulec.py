@@ -9,6 +9,7 @@ from typing import Any, cast
 from plugins.rulec import (
     AccessorKind,
     AccessorPattern,
+    CmpOp,
     ColumnMeta,
     CompileBlockerError,
     CompileEnv,
@@ -18,7 +19,6 @@ from plugins.rulec import (
     SchemaSnapshot,
     compile_bundle,
 )
-from plugins.rulec.ir import CmpOp
 from tests.fast.base import FastTestCase
 
 metrics = tags = state = switches = clk = tbl = py = out = cast(Any, None)
@@ -58,13 +58,21 @@ _IUN: dict[Opcode, Callable[[int], int]] = {
     Opcode.FX_FROM_INT: lambda x: x * NUM_SCALE,
     Opcode.FX_FLOOR: lambda x: x // NUM_SCALE,
     Opcode.FX_TO_F64: lambda x: _f2i(x / NUM_SCALE),
+    Opcode.I2F: lambda x: _f2i(float(x)),
+    Opcode.F2I_TRUNC: lambda x: int(_i2f(x)),
     Opcode.LD_HOUR: lambda x: (x // 60) % 24,
 }
 _FBIN: dict[Opcode, Callable[[float, float], int]] = {
     Opcode.FADD: lambda x, y: _f2i(x + y),
+    Opcode.FSUB: lambda x, y: _f2i(x - y),
+    Opcode.FMUL: lambda x, y: _f2i(x * y),
     Opcode.FDIV: lambda x, y: _f2i(x / y),
+    Opcode.FMAX: lambda x, y: _f2i(y if y > x else x),
     Opcode.FLT: lambda x, y: int(x < y),
-    Opcode.FNE: lambda x, y: int(x != y),
+    Opcode.FLE: lambda x, y: int(x <= y),
+    Opcode.FGT: lambda x, y: int(x > y),
+    Opcode.FGE: lambda x, y: int(x >= y),
+    Opcode.FEQ: lambda x, y: int(x == y),
 }
 
 
@@ -83,12 +91,9 @@ def _exec_vm(
     fn = art.functions[fn_id]
     regs = [0] * max(fn.reg_count, len(args), 1)
     regs[: len(args)] = args
-    cc = char_cells or {}
-    gc = global_cells or {}
-    py_map = py_handlers or {}
+    cc, gc, py_map = char_cells or {}, global_cells or {}, py_handlers or {}
     box = outbox if outbox is not None else []
-    cp = art.const_pool
-    pc, code = 0, fn.instructions
+    cp, pc, code = art.const_pool, 0, fn.instructions
     while pc < len(code):
         ins = code[pc]
         op, d, a, b, imm = ins.op, ins.dst, ins.a, ins.b, ins.imm
@@ -147,17 +152,16 @@ def _exec_vm(
 
 
 def _make_env() -> CompileEnv:
+    cm = ColumnMeta
     snap = SchemaSnapshot.from_columns(
         char_cols=(
-            ColumnMeta(0, "character", "metrics", "hp", "num", 100),
-            ColumnMeta(1, "character", "metrics", "hp_max", "num", 100),
-            ColumnMeta(2, "character", "tags", "busy", "bool", False),
-            ColumnMeta(3, "character", "tags", "level", "int", 1),
-            ColumnMeta(4, "character", "state", "kind", "enum", "idle"),
+            cm(0, "character", "metrics", "hp", "num", 100),
+            cm(1, "character", "metrics", "hp_max", "num", 100),
+            cm(2, "character", "tags", "busy", "bool", False),
+            cm(3, "character", "tags", "level", "int", 1),
+            cm(4, "character", "state", "kind", "enum", "idle"),
         ),
-        global_cols=(
-            ColumnMeta(0, "global", "switches", "paused", "bool", False),
-        ),
+        global_cols=(cm(0, "global", "switches", "paused", "bool", False),),
     )
     env = CompileEnv(schema=snap)
     ap, ak = AccessorPattern, AccessorKind
@@ -185,8 +189,7 @@ class RulecCompilerTest(FastTestCase):
 
     def test_i64_floor_div_mod_loops_and_sets(self) -> None:
         """Verify Python floor-div/mod, range loop, and const set lowering."""
-        env = _make_env()
-        allowed = frozenset((2, 4, 6))
+        env, allowed = _make_env(), frozenset((2, 4, 6))
 
         def calc(row: int, x: int) -> int:
             q = x // 3
@@ -202,16 +205,13 @@ class RulecCompilerTest(FastTestCase):
             return q * 10 + r + total + hit
 
         prog = compile_bundle({"calc": calc}, env, strict=True)
-        fn = prog.function("calc")
-        ops = {ins.op for ins in fn.instructions}
+        ops = {ins.op for ins in prog.function("calc").instructions}
         self.assertTrue(
             {Opcode.IFLOORDIV, Opcode.IMOD, Opcode.IN_CONST_SET}.issubset(ops)
         )
-        for val in (-7, 7):
-            self.assertEqual(
-                _exec_vm(prog.artifact, fn.fn_id, [0, val]),
-                (val // 3) * 10 + (val % 3) + 7,
-            )
+        for v in (-7, 7):
+            got = _exec_vm(prog.artifact, 0, [0, v])
+            self.assertEqual(got, (v // 3) * 10 + (v % 3) + 7)
 
     def test_fixed_point_num_mixed_with_int_and_float(self) -> None:
         """Verify NUM SCALE=10_000 arithmetic mixed with int and float."""
@@ -226,32 +226,53 @@ class RulecCompilerTest(FastTestCase):
             return 0
 
         prog = compile_bundle({"low_hp": low_hp}, env, strict=True)
-        fn = prog.function("low_hp")
-        ops = {ins.op for ins in fn.instructions}
-        self.assertTrue(
-            {
-                Opcode.LD_CHAR,
-                Opcode.FX_FROM_INT,
-                Opcode.FX_ADD,
-                Opcode.FX_DIV,
-                Opcode.FX_TO_F64,
-                Opcode.FX_CMP_INT,
-                Opcode.FX_FLOOR,
-            }.issubset(ops)
-        )
+        ops = {ins.op for ins in prog.function("low_hp").instructions}
+        need = {
+            Opcode.LD_CHAR,
+            Opcode.FX_FROM_INT,
+            Opcode.FX_ADD,
+            Opcode.FX_DIV,
+            Opcode.FX_TO_F64,
+            Opcode.FX_CMP_INT,
+            Opcode.FX_FLOOR,
+        }
+        self.assertTrue(need.issubset(ops))
         low = {(1, 0): 48 * NUM_SCALE, (1, 1): 100 * NUM_SCALE}
         high = {(1, 0): 70 * NUM_SCALE, (1, 1): 100 * NUM_SCALE}
-        self.assertEqual(
-            _exec_vm(prog.artifact, fn.fn_id, [1], char_cells=low), 101
-        )
-        self.assertEqual(
-            _exec_vm(prog.artifact, fn.fn_id, [1], char_cells=high), 0
-        )
+        self.assertEqual(_exec_vm(prog.artifact, 0, [1], char_cells=low), 101)
+        self.assertEqual(_exec_vm(prog.artifact, 0, [1], char_cells=high), 0)
+
+    def test_float_desugaring_neg_abs_min_ne(self) -> None:
+        """Verify float neg, abs, min, !=, and truthy lower to erark_vm ops."""
+        env = _make_env()
+
+        def fops(row: int, a: int, b: int) -> int:
+            fa = float(a) / 2.0
+            fb = float(b) / 2.0
+            neg = -fa
+            mag = abs(neg)
+            lo = min(fa, fb)
+            hi = max(fa, fb)
+            diff = 1 if fa != fb else 0
+            nz = 10 if neg else 0
+            return int((mag + lo + hi) * 10.0) + diff + nz
+
+        prog = compile_bundle({"fops": fops}, env, strict=True)
+        ops = {ins.op for ins in prog.function("fops").instructions}
+        need = {Opcode.FSUB, Opcode.FMAX, Opcode.FLT, Opcode.FEQ, Opcode.INOT}
+        self.assertTrue(need.issubset(ops))
+        for a, b in ((-6, 4), (4, -6), (0, 0), (5, 5)):
+            fa, fb = a / 2.0, b / 2.0
+            exp = (
+                int((abs(-fa) + min(fa, fb) + max(fa, fb)) * 10.0)
+                + int(fa != fb)
+                + (10 if (-fa) else 0)
+            )
+            self.assertEqual(_exec_vm(prog.artifact, 0, [0, a, b]), exp)
 
     def test_short_circuit_and_or_and_chained_compares(self) -> None:
         """Verify short-circuit bool ops and single-eval chained compares."""
-        env = _make_env()
-        calls: list[int] = []
+        env, calls = _make_env(), []
         probe_id = env.bind_py_escape("py.probe", "tests.probe")
 
         def check_sc(row: int, x: int) -> int:
@@ -261,20 +282,16 @@ class RulecCompilerTest(FastTestCase):
             return a + b + c
 
         prog = compile_bundle({"check_sc": check_sc}, env, strict=True)
-        fn = prog.function("check_sc")
 
         def probe_impl(v: int) -> int:
             calls.append(v)
             return v
 
-        r1 = _exec_vm(
-            prog.artifact, fn.fn_id, [0, -2], py_handlers={probe_id: probe_impl}
-        )
+        handlers = {probe_id: probe_impl}
+        r1 = _exec_vm(prog.artifact, 0, [0, -2], py_handlers=handlers)
         self.assertEqual((calls, r1), ([0], 1))
         calls.clear()
-        r2 = _exec_vm(
-            prog.artifact, fn.fn_id, [0, 3], py_handlers={probe_id: probe_impl}
-        )
+        r2 = _exec_vm(prog.artifact, 0, [0, 3], py_handlers=handlers)
         self.assertEqual((calls, r2), ([3, 4, 5], 8))
 
     def test_const_tuple_unrolling_and_const_dict_dispatch(self) -> None:
@@ -298,37 +315,18 @@ class RulecCompilerTest(FastTestCase):
                     return 0
             return 1
 
-        prog = compile_bundle(
-            {"g1": g1, "g2": g2, "g3": g3, "combo": combo}, env, strict=True
-        )
+        rules = {"g1": g1, "g2": g2, "g3": g3, "combo": combo}
+        prog = compile_bundle(rules, env, strict=True)
         cfn = prog.function("combo")
-        call_ops = [
-            ins for ins in cfn.instructions if ins.op is Opcode.CALL_RULE
-        ]
-        self.assertEqual(
-            [ins.imm for ins in call_ops],
-            [prog.fn_index["g1"], prog.fn_index["g2"], prog.fn_index["g3"]],
-        )
+        imms = [i.imm for i in cfn.instructions if i.op is Opcode.CALL_RULE]
+        self.assertEqual(imms, [0, 1, 2])
         ok = {(1, 2): 0, (1, 3): 5}
+        art = prog.artifact
         self.assertEqual(
-            _exec_vm(
-                prog.artifact,
-                cfn.fn_id,
-                [1],
-                char_cells=ok,
-                global_cells={0: 0},
-            ),
-            1,
+            _exec_vm(art, 3, [1], char_cells=ok, global_cells={0: 0}), 1
         )
         self.assertEqual(
-            _exec_vm(
-                prog.artifact,
-                cfn.fn_id,
-                [1],
-                char_cells=ok,
-                global_cells={0: 1},
-            ),
-            0,
+            _exec_vm(art, 3, [1], char_cells=ok, global_cells={0: 1}), 0
         )
 
     def test_accessors_emit_callpy_and_enum(self) -> None:
@@ -345,12 +343,11 @@ class RulecCompilerTest(FastTestCase):
             return 0
 
         prog = compile_bundle({"rule_io": rule_io}, env, strict=True)
-        fn = prog.function("rule_io")
         sym_code = prog.artifact.const_pool.symbols.index("ready") + 1
         outbox: list[tuple[int, tuple[int, ...]]] = []
         res = _exec_vm(
             prog.artifact,
-            fn.fn_id,
+            0,
             [1],
             char_cells={(1, 4): sym_code},
             clock=9 * 60 + 30,
@@ -382,16 +379,16 @@ class RulecCompilerTest(FastTestCase):
         def bad_escape(row: int) -> int:
             return py.mut(row)
 
-        for name, fn, code in (
+        cases = (
             ("bad_try", bad_try, "UNSUPPORTED_STMT"),
             ("bad_while", bad_while, "UNSUPPORTED_STMT"),
             ("bad_lambda", bad_lambda, "UNSUPPORTED_EXPR"),
             ("bad_escape", bad_escape, "UNSAFE_PY_ESCAPE"),
-        ):
+        )
+        for name, fn, code in cases:
             with self.assertRaises(CompileBlockerError) as ctx:
                 compile_bundle({name: fn}, env, strict=True)
             self.assertIn(code, {d.code for d in ctx.exception.diagnostics})
-
         prog = compile_bundle(
             {"bad_try": bad_try, "bad_while": bad_while}, env, strict=False
         )

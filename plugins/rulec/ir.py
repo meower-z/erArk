@@ -5,13 +5,18 @@ from enum import IntEnum
 import struct
 
 MAGIC: bytes = b"ERAR"
+PROGRAM_FORMAT_VERSION: int = 1
 ABI_VERSION: int = 1
 NUM_SCALE: int = 10_000
 MAX_REGS: int = 64
+NO_COMPILED_FN: int = 0xFFFFFFFF
 
 COL_ABSENT: int = 0
 COL_INLINE: int = 1
 COL_SPILLED: int = 2
+
+PremiseMask = tuple[int, int, int, int]
+EMPTY_MASK: PremiseMask = (0, 0, 0, 0)
 
 _INSTR_STRUCT = struct.Struct("<BBBBi")
 _I32_MIN = -(1 << 31)
@@ -38,17 +43,17 @@ class CmpOp(IntEnum):
     LE = 3
     GT = 4
     GE = 5
+    ORD = 6
 
 
 class Opcode(IntEnum):
-    """Fixed-width 64-bit register VM opcode set."""
+    """Fixed-width 64-bit register VM opcode set matching erark_vm."""
 
     NOP = 0x00
     LDI = 0x01
     LDC = 0x02
     MOV = 0x03
     LDF64 = 0x04
-
     IADD = 0x10
     ISUB = 0x11
     IMUL = 0x12
@@ -66,68 +71,55 @@ class Opcode(IntEnum):
     IGE = 0x1E
     INOT = 0x1F
     IBOOL = 0x20
-
-    FX_FROM_INT = 0x30
-    FX_FLOOR = 0x31
-    FX_ADD = 0x32
-    FX_SUB = 0x33
-    FX_MUL = 0x34
-    FX_DIV = 0x35
-    FX_TO_F64 = 0x36
-    FX_CMP_INT = 0x37
-    FX_CMP_FX = 0x38
-
-    FADD = 0x40
-    FSUB = 0x41
-    FMUL = 0x42
-    FDIV = 0x43
-    FMAX = 0x44
-    FLT = 0x45
-    FLE = 0x46
-    FGT = 0x47
-    FGE = 0x48
-    FEQ = 0x49
-    I2F = 0x4A
-    F2I_TRUNC = 0x4B
-    FNEG = 0x4C
-    FABS = 0x4D
-    FMIN = 0x4E
-    FNE = 0x4F
-
-    JMP = 0x50
-    JZ = 0x51
-    JNZ = 0x52
-    IN_CONST_SET = 0x53
-    CALL_RULE = 0x54
-    RET = 0x55
-
-    LD_CHAR = 0x60
-    LD_GLOBAL = 0x61
-    LD_ROW_OF_CID = 0x62
-    LD_CID_OF_ROW = 0x63
-    LD_CLOCK = 0x64
-    LD_HOUR = 0x65
-    LD_MIN = 0x66
-    LD_DOW = 0x67
-    LD_CONST_TBL = 0x68
-    READ_FAM_INT = 0x69
-
-    ST_CHAR = 0x70
-    ST_GLOBAL = 0x71
-    DEL_CHAR = 0x72
-
-    MEMO_PROBE = 0x80
-    TARGET_KNOWN_FALSE = 0x81
-    SCAN_TIER = 0x82
-
-    RNG_RANDOM = 0x90
-    RNG_RANDBELOW = 0x91
-    RNG_RANDINT = 0x92
-    RNG_CHOICES_IDX = 0x93
-
-    CALLPY = 0xA0
-    EMIT = 0xA1
-    DEOPT = 0xA2
+    FX_FROM_INT = 0x28
+    FX_FLOOR = 0x29
+    FX_ADD = 0x2A
+    FX_SUB = 0x2B
+    FX_MUL = 0x2C
+    FX_DIV = 0x2D
+    FX_TO_F64 = 0x2E
+    FX_CMP_INT = 0x2F
+    FX_CMP_FX = 0x30
+    FADD = 0x38
+    FSUB = 0x39
+    FMUL = 0x3A
+    FDIV = 0x3B
+    FMAX = 0x3C
+    FLT = 0x3D
+    FLE = 0x3E
+    FGT = 0x3F
+    FGE = 0x40
+    FEQ = 0x41
+    I2F = 0x42
+    F2I_TRUNC = 0x43
+    JMP = 0x48
+    JZ = 0x49
+    JNZ = 0x4A
+    IN_CONST_SET = 0x4B
+    CALL_RULE = 0x4C
+    RET = 0x4D
+    LD_CHAR = 0x58
+    LD_GLOBAL = 0x59
+    LD_ROW_OF_CID = 0x5A
+    LD_CID_OF_ROW = 0x5B
+    LD_CLOCK = 0x5C
+    LD_HOUR = 0x5D
+    LD_MIN = 0x5E
+    LD_DOW = 0x5F
+    LD_CONST_TBL = 0x60
+    ST_CHAR = 0x68
+    ST_GLOBAL = 0x69
+    DEL_CHAR = 0x6A
+    MEMO_PROBE = 0x70
+    TARGET_KNOWN_FALSE = 0x71
+    SCAN_TIER = 0x72
+    RNG_RANDOM = 0x78
+    RNG_RANDBELOW = 0x79
+    RNG_RANDINT = 0x7A
+    RNG_CHOICES_IDX = 0x7B
+    CALLPY = 0x80
+    EMIT = 0x81
+    DEOPT = 0x82
 
 
 class YieldReason(IntEnum):
@@ -176,6 +168,10 @@ class Instr:
         if type(self.imm) is not int or not (_I32_MIN <= self.imm <= _I32_MAX):
             raise ValueError(f"imm must be i32, got {self.imm!r}")
 
+    def imm_u32(self) -> int:
+        """Return the immediate payload interpreted as unsigned 32-bit."""
+        return self.imm & 0xFFFFFFFF
+
     def to_bytes(self) -> bytes:
         """Encode this instruction as 8 little-endian bytes."""
         return _INSTR_STRUCT.pack(
@@ -198,6 +194,16 @@ class Instr:
     def unpack(cls, word: int) -> "Instr":
         """Unpack an instruction from an unsigned 64-bit integer word."""
         return cls.from_bytes(word.to_bytes(8, "little"))
+
+
+@dataclass(frozen=True, slots=True)
+class CalendarConfig:
+    """Calendar divisors for LD_HOUR, LD_MIN, and LD_DOW."""
+
+    mins_per_hour: int = 60
+    hours_per_day: int = 24
+    days_per_week: int = 7
+    day_offset: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,26 +274,64 @@ class FuncIR:
     py_escapes: tuple[int, ...] = ()
     is_cold: bool = False
     blocker: str = ""
+    py_fn_id: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class PremiseDesc:
+    """Premise descriptor probed by MEMO_PROBE and SCAN_TIER."""
+
+    prem_id: int
+    fn_id: int
+    py_fn_id: int = 0
+    dep_class: DepClass = DepClass.SELF
 
 
 @dataclass(frozen=True, slots=True)
 class TargetSpec:
-    """Compiled candidate entry within a priority tier."""
+    """Compiled candidate entry scanned by SCAN_TIER."""
 
     target_id: int
-    state_machine_id: int
-    premise_ids: tuple[int, ...]
-    req_mask: tuple[int, int, int, int] = (0, 0, 0, 0)
+    outcome_id: int
+    sort_rank: int = 0
+    req_mask: PremiseMask = EMPTY_MASK
+    premise_ids: tuple[int, ...] = ()
+    base_weight: float = 1.0
+    priority_threshold: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
 class TierSpec:
     """Priority tier specification for native target cascade scanning."""
 
-    tier_index: int
-    first_only: bool
-    threshold: int
-    targets: tuple[TargetSpec, ...]
+    tier_id: int
+    target_indices: tuple[int, ...] = ()
+    priority_threshold: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class MemoInvalidationTables:
+    """Immutable invalidation masks and slot indices consumed by PremiseMemo."""
+
+    premise_count: int = 0
+    char_self_mask: tuple[PremiseMask, ...] = ()
+    char_player_mask: tuple[PremiseMask, ...] = ()
+    char_ref_mask: tuple[PremiseMask, ...] = ()
+    all_ref_mask: PremiseMask = EMPTY_MASK
+    global_col_mask: tuple[PremiseMask, ...] = ()
+    global_all_mask: PremiseMask = EMPTY_MASK
+    clock_min_mask: PremiseMask = EMPTY_MASK
+    clock_hour_mask: PremiseMask = EMPTY_MASK
+    clock_day_mask: PremiseMask = EMPTY_MASK
+    room_dep_mask: PremiseMask = EMPTY_MASK
+    room_watched_cols: tuple[int, ...] = ()
+    action_mask: PremiseMask = EMPTY_MASK
+    target_col_slot: int | None = None
+    target_col_is_row_index: bool = False
+    room_col_slot: int | None = None
+    primary_int_key: int | None = None
+    mins_per_hour: int = 60
+    mins_per_day: int = 1440
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,16 +370,22 @@ class FuncFingerprint:
 
 @dataclass(frozen=True, slots=True)
 class ProgramArtifact:
-    """Self-contained compiled rulebook artifact for binary/JSON transport."""
+    """Self-contained compiled rulebook aligned with the ERAR VM format."""
 
-    abi_version: int
-    layout_hash: int
-    config_hash: int
-    num_scale: int
-    const_pool: ConstPool
-    functions: tuple[FuncIR, ...]
+    abi_version: int = ABI_VERSION
+    layout_hash: int = 0
+    config_hash: int = 0
+    num_scale: int = NUM_SCALE
+    const_pool: ConstPool = ConstPool()
+    functions: tuple[FuncIR, ...] = ()
+    format_version: int = PROGRAM_FORMAT_VERSION
+    calendar: CalendarConfig = CalendarConfig()
+    char_col_defaults: tuple[int, ...] = ()
+    global_col_defaults: tuple[int, ...] = ()
+    premises: tuple[PremiseDesc, ...] = ()
+    targets: tuple[TargetSpec, ...] = ()
     tiers: tuple[TierSpec, ...] = ()
+    memo_tables: MemoInvalidationTables = MemoInvalidationTables()
     py_escapes: tuple[PyEscapeSpec, ...] = ()
     sinks: tuple[SinkSpec, ...] = ()
     fingerprints: tuple[FuncFingerprint, ...] = ()
-    premise_fn_ids: tuple[int, ...] = ()

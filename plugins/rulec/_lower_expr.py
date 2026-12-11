@@ -40,8 +40,12 @@ def lower_unary(ctx: ExprCtx, node: ast.UnaryOp) -> RegState:
         return val
     if isinstance(node.op, ast.USub):
         dst = ctx.alloc.alloc_temp(val.vtype)
-        op = Opcode.FNEG if val.vtype is ValType.F64 else Opcode.INEG
-        ctx.code.append(Instr(op, dst.reg, val.reg))
+        if val.vtype is ValType.F64:
+            zero = emit_const(ctx.code, ctx.pool, ctx.alloc, 0.0)
+            ctx.code.append(Instr(Opcode.FSUB, dst.reg, zero.reg, val.reg))
+            ctx.alloc.free_temp(zero.reg)
+        else:
+            ctx.code.append(Instr(Opcode.INEG, dst.reg, val.reg))
         ctx.alloc.free_temp(val.reg)
         return dst
     if isinstance(node.op, ast.Not):

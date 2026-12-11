@@ -71,7 +71,6 @@ INT_CMP_OPS: dict[CmpOp, Opcode] = {
 
 FLT_CMP_OPS: dict[CmpOp, Opcode] = {
     CmpOp.EQ: Opcode.FEQ,
-    CmpOp.NE: Opcode.FNE,
     CmpOp.LT: Opcode.FLT,
     CmpOp.LE: Opcode.FLE,
     CmpOp.GT: Opcode.FGT,
@@ -297,14 +296,10 @@ def emit_binop(
         }
         fop = fmap.get(type(op))
         if fop is None:
-            raise CompileBlockerError(
-                fn_name,
-                (
-                    BlockerDiagnostic(
-                        "UNSUPPORTED_FLOAT_OP", type(op).__name__, lineno
-                    ),
-                ),
+            diag = BlockerDiagnostic(
+                "UNSUPPORTED_FLOAT_OP", type(op).__name__, lineno
             )
+            raise CompileBlockerError(fn_name, (diag,))
         dst = alloc.alloc_temp(ValType.F64)
         code.append(Instr(fop, dst.reg, lf.reg, rf.reg))
         alloc.free_temp(lf.reg)
@@ -373,7 +368,11 @@ def emit_cmp(
     if lhs.vtype is ValType.F64 or rhs.vtype is ValType.F64:
         lf = coerce(code, alloc, lhs, ValType.F64)
         rf = coerce(code, alloc, rhs, ValType.F64)
-        code.append(Instr(FLT_CMP_OPS[cmp_code], dst.reg, lf.reg, rf.reg))
+        if cmp_code is CmpOp.NE:
+            code.append(Instr(Opcode.FEQ, dst.reg, lf.reg, rf.reg))
+            code.append(Instr(Opcode.INOT, dst.reg, dst.reg))
+        else:
+            code.append(Instr(FLT_CMP_OPS[cmp_code], dst.reg, lf.reg, rf.reg))
         alloc.free_temp(lf.reg)
         alloc.free_temp(rf.reg)
         return dst

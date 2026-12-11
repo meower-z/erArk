@@ -1,24 +1,31 @@
-"""Versioned little-endian binary (rulebook.bin) codec with JSON re-exports."""
-
-import hashlib
-import struct
+"""Versioned little-endian ERAR binary codec matching erark_vm::VmProgram."""
 
 from plugins.rulec._codec_json import (
     decode_program_json,
     encode_program_json,
 )
+from plugins.rulec._codec_wire import (
+    CodecError,
+    MAX_CODE_LEN,
+    MAX_SECTION_ITEMS,
+    WireReader,
+    WireWriter,
+    validate_instr,
+    validate_program,
+)
 from plugins.rulec.ir import (
     ABI_VERSION,
+    CalendarConfig,
     ConstPool,
     DepClass,
-    FuncFingerprint,
     FuncIR,
     Instr,
     MAGIC,
+    MemoInvalidationTables,
+    NUM_SCALE,
+    PROGRAM_FORMAT_VERSION,
+    PremiseDesc,
     ProgramArtifact,
-    PyEscapeSpec,
-    ReadSet,
-    SinkSpec,
     TargetSpec,
     TierSpec,
     ValType,
@@ -32,307 +39,219 @@ __all__ = [
     "encode_program_json",
 ]
 
-_HDR = struct.Struct("<4sIIIQQ11I")
-_U8 = struct.Struct("<B")
-_U32 = struct.Struct("<I")
-_I64 = struct.Struct("<q")
-_U64 = struct.Struct("<Q")
-_F64 = struct.Struct("<d")
 
-
-class CodecError(ValueError):
-    """Raised when binary or JSON program decoding encounters invalid data."""
-
-
-class _Writer:
-    def __init__(self) -> None:
-        self.buf = bytearray()
-
-    def u8(self, v: int) -> None:
-        self.buf.extend(_U8.pack(v))
-
-    def u32(self, v: int) -> None:
-        self.buf.extend(_U32.pack(v))
-
-    def i64(self, v: int) -> None:
-        self.buf.extend(_I64.pack(v))
-
-    def u64(self, v: int) -> None:
-        self.buf.extend(_U64.pack(v))
-
-    def f64(self, v: float) -> None:
-        self.buf.extend(_F64.pack(v))
-
-    def text(self, s: str) -> None:
-        raw = s.encode("utf-8")
-        self.u32(len(raw))
-        self.buf.extend(raw)
-
-    def u32_seq(self, items: tuple[int, ...] | frozenset[int]) -> None:
-        ordered = sorted(items) if isinstance(items, frozenset) else list(items)
-        self.u32(len(ordered))
-        for item in ordered:
-            self.u32(item)
-
-    def read_set(self, rs: ReadSet) -> None:
-        flags = (
-            (1 if rs.clock_min else 0)
-            | (2 if rs.clock_hour else 0)
-            | (4 if rs.clock_day else 0)
-            | (8 if rs.reads_room else 0)
-            | (16 if rs.uses_rng else 0)
-            | (32 if rs.has_untracked_escape else 0)
-            | (64 if rs.scans_roster else 0)
-        )
-        self.u8(flags)
-        self.u32_seq(rs.self_cols)
-        self.u32_seq(rs.global_cols)
-        self.u32_seq(rs.player_cols)
-        self.u32_seq(rs.ref_cols)
-        self.u32_seq(rs.room_cols)
-
-
-class _Reader:
-    def __init__(self, data: bytes) -> None:
-        self.data = data
-        self.pos = 0
-
-    def take(self, n: int) -> bytes:
-        if self.pos + n > len(self.data):
-            raise CodecError("unexpected EOF while decoding rulebook")
-        chunk = self.data[self.pos : self.pos + n]
-        self.pos += n
-        return chunk
-
-    def u8(self) -> int:
-        return int(_U8.unpack(self.take(1))[0])
-
-    def u32(self) -> int:
-        return int(_U32.unpack(self.take(4))[0])
-
-    def i64(self) -> int:
-        return int(_I64.unpack(self.take(8))[0])
-
-    def u64(self) -> int:
-        return int(_U64.unpack(self.take(8))[0])
-
-    def f64(self) -> float:
-        return float(_F64.unpack(self.take(8))[0])
-
-    def text(self) -> str:
-        return self.take(self.u32()).decode("utf-8")
-
-    def u32_tuple(self) -> tuple[int, ...]:
-        return tuple(self.u32() for _ in range(self.u32()))
-
-    def read_set(self) -> ReadSet:
-        flags = self.u8()
-        return ReadSet(
-            self_cols=frozenset(self.u32_tuple()),
-            global_cols=frozenset(self.u32_tuple()),
-            player_cols=frozenset(self.u32_tuple()),
-            ref_cols=frozenset(self.u32_tuple()),
-            room_cols=frozenset(self.u32_tuple()),
-            clock_min=bool(flags & 1),
-            clock_hour=bool(flags & 2),
-            clock_day=bool(flags & 4),
-            reads_room=bool(flags & 8),
-            uses_rng=bool(flags & 16),
-            has_untracked_escape=bool(flags & 32),
-            scans_roster=bool(flags & 64),
-        )
+def _decode_dep_class(raw: int) -> DepClass:
+    try:
+        return DepClass(raw)
+    except ValueError as exc:
+        raise CodecError(f"invalid DepClass byte {raw}") from exc
 
 
 def encode_program(program: ProgramArtifact) -> bytes:
-    """Serialize a ProgramArtifact to versioned little-endian binary."""
-    w = _Writer()
+    """Serialize a ProgramArtifact into the canonical little-endian ERAR wire format."""
+    validate_program(program)
+    w = WireWriter()
+    w.buf.extend(MAGIC)
+    w.u32(program.format_version)
+    w.u32(program.abi_version)
+    w.u64(program.layout_hash)
+    cal = program.calendar
+    w.i64(cal.mins_per_hour)
+    w.i64(cal.hours_per_day)
+    w.i64(cal.days_per_week)
+    w.i64(cal.day_offset)
+    w.i64_slice(program.char_col_defaults)
+    w.i64_slice(program.global_col_defaults)
     cp = program.const_pool
-    mask64 = 0xFFFFFFFFFFFFFFFF
-    w.buf.extend(
-        _HDR.pack(
-            MAGIC,
-            program.abi_version,
-            program.num_scale,
-            0,
-            program.layout_hash & mask64,
-            program.config_hash & mask64,
-            len(cp.ints),
-            len(cp.floats),
-            len(cp.symbols),
-            len(cp.int_sets),
-            len(cp.const_tables),
-            len(program.functions),
-            len(program.tiers),
-            len(program.py_escapes),
-            len(program.sinks),
-            len(program.fingerprints),
-            len(program.premise_fn_ids),
-        )
-    )
-    for iv in cp.ints:
-        w.i64(iv)
-    for fv in cp.floats:
-        w.f64(fv)
-    for sym in cp.symbols:
-        w.text(sym)
-    for seq in (*cp.int_sets, *cp.const_tables):
-        w.u32(len(seq))
-        for item in seq:
-            w.i64(item)
+    w.i64_slice(cp.ints)
+    w.f64_slice(cp.floats)
+    w.u32(len(cp.int_sets))
+    for s in cp.int_sets:
+        w.i64_slice(s)
+    w.u32(len(cp.const_tables))
+    for tbl in cp.const_tables:
+        w.i64_slice(tbl)
+    flat_code: list[Instr] = []
+    spans: list[tuple[int, int]] = []
     for fn in program.functions:
+        spans.append((len(flat_code), len(fn.instructions)))
+        flat_code.extend(fn.instructions)
+    w.u32(len(flat_code))
+    for ins in flat_code:
+        w.buf.extend(ins.to_bytes())
+    w.u32(len(program.functions))
+    for fn, (offset, length) in zip(program.functions, spans, strict=True):
         w.u32(fn.fn_id)
         w.text(fn.name)
         w.u8(fn.arg_count)
         w.u8(fn.reg_count)
-        w.u8(int(fn.return_type))
         w.u8(int(fn.dep_class))
         w.u8(1 if fn.is_cold else 0)
-        w.text(fn.blocker)
-        w.u32(fn.static_op_cost)
-        w.read_set(fn.read_set)
-        w.u32_seq(fn.callees)
-        w.u32_seq(fn.py_escapes)
-        w.u32(len(fn.instructions))
-        for ins in fn.instructions:
-            w.buf.extend(ins.to_bytes())
+        w.u32(offset)
+        w.u32(length)
+        w.u32(fn.py_fn_id)
+    w.u32(len(program.premises))
+    for p in program.premises:
+        w.u32(p.prem_id)
+        w.u32(p.fn_id)
+        w.u32(p.py_fn_id)
+        w.u8(int(p.dep_class))
+    w.u32(len(program.targets))
+    for t in program.targets:
+        w.u32(t.target_id)
+        w.i64(t.outcome_id)
+        w.u32(t.sort_rank)
+        w.mask(t.req_mask)
+        w.u32_slice(t.premise_ids)
+        w.f64(t.base_weight)
+        w.f64(t.priority_threshold)
+    w.u32(len(program.tiers))
     for tier in program.tiers:
-        w.u32(tier.tier_index)
-        w.u8(1 if tier.first_only else 0)
-        w.i64(tier.threshold)
-        w.u32(len(tier.targets))
-        for tgt in tier.targets:
-            w.u32(tgt.target_id)
-            w.u32(tgt.state_machine_id)
-            for word in tgt.req_mask:
-                w.u64(word)
-            w.u32_seq(tgt.premise_ids)
-    for esc in program.py_escapes:
-        w.u32(esc.py_fn_id)
-        w.text(esc.qualname)
-        w.u8(1 if esc.read_only else 0)
-        w.u8(0 if esc.read_set is None else 1)
-        if esc.read_set is not None:
-            w.read_set(esc.read_set)
-    for sink in program.sinks:
-        w.u32(sink.sink_id)
-        w.text(sink.name)
-        w.u8(sink.arg_count)
-    for fp in program.fingerprints:
-        if len(fp.code_sha256) != 32:
-            raise CodecError("code_sha256 must be 32 bytes")
-        w.u32(fp.fn_id)
-        w.text(fp.module_name)
-        w.text(fp.attr_name)
-        w.text(fp.registry_key)
-        w.buf.extend(fp.code_sha256)
-    for pid in program.premise_fn_ids:
-        w.u32(pid)
-    w.buf.extend(hashlib.sha256(w.buf).digest())
+        w.u32(tier.tier_id)
+        w.u32_slice(tier.target_indices)
+        w.f64(tier.priority_threshold)
+    m = program.memo_tables
+    w.u32(m.premise_count)
+    w.mask_slice(m.char_self_mask)
+    w.mask_slice(m.char_player_mask)
+    w.mask_slice(m.char_ref_mask)
+    w.mask(m.all_ref_mask)
+    w.mask_slice(m.global_col_mask)
+    w.mask(m.global_all_mask)
+    w.mask(m.clock_min_mask)
+    w.mask(m.clock_hour_mask)
+    w.mask(m.clock_day_mask)
+    w.mask(m.room_dep_mask)
+    w.u32_slice(m.room_watched_cols)
+    w.mask(m.action_mask)
+    w.opt_u32(m.target_col_slot)
+    w.u8(1 if m.target_col_is_row_index else 0)
+    w.opt_u32(m.room_col_slot)
+    w.opt_i64(m.primary_int_key)
+    w.i64(m.mins_per_hour)
+    w.i64(m.mins_per_day)
     return bytes(w.buf)
 
 
 def decode_program(data: bytes) -> ProgramArtifact:
-    """Deserialize and verify a versioned binary rulebook artifact."""
-    if len(data) < _HDR.size + 32:
-        raise CodecError("rulebook binary too short")
-    body = data[:-32]
-    if hashlib.sha256(body).digest() != data[-32:]:
-        raise CodecError("rulebook checksum mismatch")
-    r = _Reader(body)
-    hdr = _HDR.unpack(r.take(_HDR.size))
-    magic, abi_ver, num_scale, _flags, layout_hash, config_hash = hdr[:6]
+    """Deserialize and validate a canonical little-endian ERAR binary program."""
+    r = WireReader(data)
+    magic = r.take(4)
     if magic != MAGIC:
         raise CodecError(f"invalid magic {magic!r}")
+    format_ver = r.u32()
+    if format_ver != PROGRAM_FORMAT_VERSION:
+        raise CodecError(f"unsupported format_version {format_ver}")
+    abi_ver = r.u32()
     if abi_ver != ABI_VERSION:
         raise CodecError(f"unsupported abi_version {abi_ver}")
-    (
-        n_ints,
-        n_floats,
-        n_syms,
-        n_sets,
-        n_tbls,
-        n_funcs,
-        n_tiers,
-        n_esc,
-        n_sinks,
-        n_fps,
-        n_prems,
-    ) = hdr[6:]
-    cp = ConstPool(
-        ints=tuple(r.i64() for _ in range(n_ints)),
-        floats=tuple(r.f64() for _ in range(n_floats)),
-        symbols=tuple(r.text() for _ in range(n_syms)),
-        int_sets=tuple(
-            tuple(r.i64() for _ in range(r.u32())) for _ in range(n_sets)
-        ),
-        const_tables=tuple(
-            tuple(r.i64() for _ in range(r.u32())) for _ in range(n_tbls)
-        ),
+    layout_hash = r.u64()
+    cal = CalendarConfig(r.i64(), r.i64(), r.i64(), r.i64())
+    char_defs = r.i64_vec()
+    global_defs = r.i64_vec()
+    ints = r.i64_vec()
+    floats = r.f64_vec()
+    sets = tuple(r.i64_vec() for _ in range(r.count(MAX_SECTION_ITEMS, "sets")))
+    tables = tuple(
+        r.i64_vec() for _ in range(r.count(MAX_SECTION_ITEMS, "tables"))
     )
-    funcs = tuple(
-        FuncIR(
-            fn_id=r.u32(),
-            name=r.text(),
-            arg_count=r.u8(),
-            reg_count=r.u8(),
-            return_type=ValType(r.u8()),
-            dep_class=DepClass(r.u8()),
-            is_cold=bool(r.u8()),
-            blocker=r.text(),
-            static_op_cost=r.u32(),
-            read_set=r.read_set(),
-            callees=r.u32_tuple(),
-            py_escapes=r.u32_tuple(),
-            instructions=tuple(
-                Instr.from_bytes(r.take(8)) for _ in range(r.u32())
-            ),
+    cp = ConstPool(ints=ints, floats=floats, int_sets=sets, const_tables=tables)
+    code_count = r.count(MAX_CODE_LEN, "code")
+    code: list[Instr] = []
+    for idx in range(code_count):
+        try:
+            ins = Instr.from_bytes(r.take(8))
+        except ValueError as exc:
+            raise CodecError(f"invalid instruction at {idx}") from exc
+        validate_instr(idx, ins)
+        code.append(ins)
+    funcs: list[FuncIR] = []
+    for _ in range(r.count(MAX_SECTION_ITEMS, "functions")):
+        fid = r.u32()
+        name = r.text()
+        argc = r.u8()
+        regc = r.u8()
+        dep = _decode_dep_class(r.u8())
+        is_fb = r.u8() != 0
+        offset = r.u32()
+        length = r.u32()
+        py_fn_id = r.u32()
+        if offset + length > len(code):
+            raise CodecError(f"function {name} code span out of bounds")
+        funcs.append(
+            FuncIR(
+                fn_id=fid,
+                name=name,
+                arg_count=argc,
+                reg_count=regc,
+                return_type=ValType.INT,
+                instructions=tuple(code[offset : offset + length]),
+                dep_class=dep,
+                is_cold=is_fb,
+                py_fn_id=py_fn_id,
+            )
         )
-        for _ in range(n_funcs)
+    prems = tuple(
+        PremiseDesc(r.u32(), r.u32(), r.u32(), _decode_dep_class(r.u8()))
+        for _ in range(r.count(MAX_SECTION_ITEMS, "premises"))
+    )
+    tgts = tuple(
+        TargetSpec(
+            target_id=r.u32(),
+            outcome_id=r.i64(),
+            sort_rank=r.u32(),
+            req_mask=r.mask(),
+            premise_ids=r.u32_vec(),
+            base_weight=r.f64(),
+            priority_threshold=r.f64(),
+        )
+        for _ in range(r.count(MAX_SECTION_ITEMS, "targets"))
     )
     tiers = tuple(
         TierSpec(
-            tier_index=r.u32(),
-            first_only=bool(r.u8()),
-            threshold=r.i64(),
-            targets=tuple(
-                TargetSpec(
-                    target_id=r.u32(),
-                    state_machine_id=r.u32(),
-                    req_mask=(r.u64(), r.u64(), r.u64(), r.u64()),
-                    premise_ids=r.u32_tuple(),
-                )
-                for _ in range(r.u32())
-            ),
+            tier_id=r.u32(),
+            target_indices=r.u32_vec(),
+            priority_threshold=r.f64(),
         )
-        for _ in range(n_tiers)
+        for _ in range(r.count(MAX_SECTION_ITEMS, "tiers"))
     )
-    py_escs = tuple(
-        PyEscapeSpec(
-            py_fn_id=r.u32(),
-            qualname=r.text(),
-            read_only=bool(r.u8()),
-            read_set=r.read_set() if bool(r.u8()) else None,
-        )
-        for _ in range(n_esc)
+    memo = MemoInvalidationTables(
+        premise_count=r.u32(),
+        char_self_mask=r.mask_vec(),
+        char_player_mask=r.mask_vec(),
+        char_ref_mask=r.mask_vec(),
+        all_ref_mask=r.mask(),
+        global_col_mask=r.mask_vec(),
+        global_all_mask=r.mask(),
+        clock_min_mask=r.mask(),
+        clock_hour_mask=r.mask(),
+        clock_day_mask=r.mask(),
+        room_dep_mask=r.mask(),
+        room_watched_cols=r.u32_vec(),
+        action_mask=r.mask(),
+        target_col_slot=r.opt_u32(),
+        target_col_is_row_index=r.u8() != 0,
+        room_col_slot=r.opt_u32(),
+        primary_int_key=r.opt_i64(),
+        mins_per_hour=r.i64(),
+        mins_per_day=r.i64(),
     )
-    sinks = tuple(SinkSpec(r.u32(), r.text(), r.u8()) for _ in range(n_sinks))
-    fps = tuple(
-        FuncFingerprint(r.u32(), r.text(), r.text(), r.text(), r.take(32))
-        for _ in range(n_fps)
-    )
-    premise_fn_ids = tuple(r.u32() for _ in range(n_prems))
-    if r.pos != len(body):
-        raise CodecError("trailing bytes in rulebook binary")
-    return ProgramArtifact(
+    if r.remaining() != 0:
+        raise CodecError(f"{r.remaining()} trailing bytes in ERAR program")
+    art = ProgramArtifact(
+        format_version=format_ver,
         abi_version=abi_ver,
         layout_hash=layout_hash,
-        config_hash=config_hash,
-        num_scale=num_scale,
+        num_scale=NUM_SCALE,
+        calendar=cal,
+        char_col_defaults=char_defs,
+        global_col_defaults=global_defs,
         const_pool=cp,
-        functions=funcs,
+        functions=tuple(funcs),
+        premises=prems,
+        targets=tgts,
         tiers=tiers,
-        py_escapes=py_escs,
-        sinks=sinks,
-        fingerprints=fps,
-        premise_fn_ids=premise_fn_ids,
+        memo_tables=memo,
     )
+    validate_program(art)
+    return art

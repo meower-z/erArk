@@ -129,7 +129,8 @@ class _Lowerer:
         if rs.vtype is ValType.F64:
             zero = emit_const(self.code, self.pool, self.alloc, 0.0)
             tmp = self.alloc.alloc_temp(ValType.BOOL)
-            self.code.append(Instr(Opcode.FNE, tmp.reg, rs.reg, zero.reg))
+            self.code.append(Instr(Opcode.FEQ, tmp.reg, rs.reg, zero.reg))
+            self.code.append(Instr(Opcode.INOT, tmp.reg, tmp.reg))
             self.alloc.free_temp(zero.reg)
             return (tmp.reg, True)
         return (rs.reg, False)

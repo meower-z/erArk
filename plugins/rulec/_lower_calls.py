@@ -143,18 +143,9 @@ def lower_accessor(
         ctx.code.append(Instr(Opcode.LD_GLOBAL, dst.reg, imm=meta.slot_id))
         return dst
     if kind is AccessorKind.CHAR_FAMILY:
-        assert pat.row_arg_index is not None and pat.key_arg_index is not None
-        row = ctx.to_row(node.args[pat.row_arg_index])
-        key = ctx.eval_expr(node.args[pat.key_arg_index])
-        fam_id = ctx.env.schema.char_families[pat.table]
-        ctx.record_char_read(row.origin, fam_id)
-        dst = ctx.alloc.alloc_temp(pat.return_type)
-        ctx.code.append(
-            Instr(Opcode.READ_FAM_INT, dst.reg, row.reg, key.reg, fam_id)
-        )
-        ctx.alloc.free_temp(row.reg)
-        ctx.alloc.free_temp(key.reg)
-        return dst
+        if pat.read_only and pat.py_fn_id is not None:
+            return emit_callpy(ctx, pat.py_fn_id, node.args, pat.return_type)
+        raise ctx.fail(node, "UNSUPPORTED_FAMILY", pat.table)
     if kind is AccessorKind.CLOCK:
         op, flag = _CLOCK_OPS[pat.clock_op]
         setattr(ctx, flag, True)
@@ -282,8 +273,16 @@ def lower_builtin_or_rng(ctx: LowerCtx, path: str, node: ast.Call) -> RegState:
         if a.vtype is ValType.F64 or b.vtype is ValType.F64:
             a = coerce(ctx.code, ctx.alloc, a, ValType.F64)
             b = coerce(ctx.code, ctx.alloc, b, ValType.F64)
-            op = Opcode.FMIN if path == "min" else Opcode.FMAX
             dst = ctx.alloc.alloc_temp(ValType.F64)
+            if path == "max":
+                ctx.code.append(Instr(Opcode.FMAX, dst.reg, a.reg, b.reg))
+            else:
+                ctx.code.append(Instr(Opcode.MOV, dst.reg, a.reg))
+                lt = ctx.alloc.alloc_temp(ValType.BOOL)
+                ctx.code.append(Instr(Opcode.FLT, lt.reg, b.reg, a.reg))
+                ctx.code.append(Instr(Opcode.JZ, a=lt.reg, imm=1))
+                ctx.code.append(Instr(Opcode.MOV, dst.reg, b.reg))
+                ctx.alloc.free_temp(lt.reg)
         else:
             if a.vtype is ValType.NUM or b.vtype is ValType.NUM:
                 a = coerce(ctx.code, ctx.alloc, a, ValType.NUM)
@@ -292,15 +291,22 @@ def lower_builtin_or_rng(ctx: LowerCtx, path: str, node: ast.Call) -> RegState:
             else:
                 dst = ctx.alloc.alloc_temp(ValType.INT)
             op = Opcode.IMIN if path == "min" else Opcode.IMAX
-        ctx.code.append(Instr(op, dst.reg, a.reg, b.reg))
+            ctx.code.append(Instr(op, dst.reg, a.reg, b.reg))
         ctx.alloc.free_temp(a.reg)
         ctx.alloc.free_temp(b.reg)
         return dst
     if path == "abs" and len(node.args) == 1:
         a = ctx.eval_expr(node.args[0])
         dst = ctx.alloc.alloc_temp(a.vtype)
-        op = Opcode.FABS if a.vtype is ValType.F64 else Opcode.IABS
-        ctx.code.append(Instr(op, dst.reg, a.reg))
+        if a.vtype is ValType.F64:
+            zero = emit_const(ctx.code, ctx.pool, ctx.alloc, 0.0)
+            neg = ctx.alloc.alloc_temp(ValType.F64)
+            ctx.code.append(Instr(Opcode.FSUB, neg.reg, zero.reg, a.reg))
+            ctx.code.append(Instr(Opcode.FMAX, dst.reg, neg.reg, a.reg))
+            ctx.alloc.free_temp(neg.reg)
+            ctx.alloc.free_temp(zero.reg)
+        else:
+            ctx.code.append(Instr(Opcode.IABS, dst.reg, a.reg))
         ctx.alloc.free_temp(a.reg)
         return dst
     if path in ("int", "math.floor", "num.whole") and len(node.args) == 1:

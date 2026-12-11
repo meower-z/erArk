@@ -4,10 +4,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from plugins.rulec.ir import (
+    CalendarConfig,
     DepClass,
+    EMPTY_MASK,
     FuncIR,
     Instr,
+    MemoInvalidationTables,
+    NO_COMPILED_FN,
     Opcode,
+    PremiseDesc,
+    PremiseMask,
     PyEscapeSpec,
     ReadSet,
 )
@@ -54,7 +60,7 @@ def estimate_op_cost(instructions: Sequence[Instr]) -> int:
     return sum(_OP_COSTS.get(ins.op, 1) for ins in instructions)
 
 
-def build_req_mask(premise_ids: Sequence[int]) -> tuple[int, int, int, int]:
+def build_req_mask(premise_ids: Sequence[int]) -> PremiseMask:
     """Pack premise indices (0..255) into a 4x64-bit known_false mask."""
     words = [0, 0, 0, 0]
     for pid in premise_ids:
@@ -62,6 +68,99 @@ def build_req_mask(premise_ids: Sequence[int]) -> tuple[int, int, int, int]:
             raise ValueError(f"premise_id out of 0..255 range: {pid}")
         words[pid >> 6] |= 1 << (pid & 63)
     return (words[0], words[1], words[2], words[3])
+
+
+def _set_mask_bit(words: list[int], bit: int) -> None:
+    if 0 <= bit < 256:
+        words[bit >> 6] |= 1 << (bit & 63)
+
+
+def _freeze_mask(words: list[int]) -> PremiseMask:
+    return (words[0], words[1], words[2], words[3])
+
+
+def _ensure_slot_masks(masks: list[list[int]], slot: int) -> list[int]:
+    while len(masks) <= slot:
+        masks.append([0, 0, 0, 0])
+    return masks[slot]
+
+
+_DEFAULT_CALENDAR = CalendarConfig()
+
+
+def build_memo_tables(
+    premises: Sequence[PremiseDesc],
+    functions: Sequence[FuncIR],
+    *,
+    char_col_count: int = 0,
+    global_col_count: int = 0,
+    calendar: CalendarConfig = _DEFAULT_CALENDAR,
+    target_col_slot: int | None = None,
+    target_col_is_row_index: bool = False,
+    room_col_slot: int | None = None,
+    primary_int_key: int | None = None,
+    action_mask: PremiseMask = EMPTY_MASK,
+) -> MemoInvalidationTables:
+    """Build 4-class PremiseMemo invalidation tables from analyzed premises."""
+    premise_count = min(len(premises), 256)
+    char_self = [[0, 0, 0, 0] for _ in range(char_col_count)]
+    char_player = [[0, 0, 0, 0] for _ in range(char_col_count)]
+    char_ref = [[0, 0, 0, 0] for _ in range(char_col_count)]
+    global_col = [[0, 0, 0, 0] for _ in range(global_col_count)]
+    all_ref = [0, 0, 0, 0]
+    global_all = [0, 0, 0, 0]
+    clock_min = [0, 0, 0, 0]
+    clock_hour = [0, 0, 0, 0]
+    clock_day = [0, 0, 0, 0]
+    room_dep = [0, 0, 0, 0]
+    room_watched: set[int] = set()
+    for prem in premises:
+        if prem.dep_class is DepClass.UNCACHEABLE or prem.prem_id >= 256:
+            continue
+        if prem.fn_id == NO_COMPILED_FN or prem.fn_id >= len(functions):
+            continue
+        rs = functions[prem.fn_id].read_set
+        pid = prem.prem_id
+        for col in rs.self_cols:
+            _set_mask_bit(_ensure_slot_masks(char_self, col), pid)
+        for col in rs.player_cols:
+            _set_mask_bit(_ensure_slot_masks(char_player, col), pid)
+        for col in rs.ref_cols:
+            _set_mask_bit(_ensure_slot_masks(char_ref, col), pid)
+            _set_mask_bit(all_ref, pid)
+        for col in rs.global_cols:
+            _set_mask_bit(_ensure_slot_masks(global_col, col), pid)
+            _set_mask_bit(global_all, pid)
+        if rs.clock_min:
+            _set_mask_bit(clock_min, pid)
+        if rs.clock_hour:
+            _set_mask_bit(clock_hour, pid)
+        if rs.clock_day:
+            _set_mask_bit(clock_day, pid)
+        if rs.reads_room or rs.room_cols:
+            _set_mask_bit(room_dep, pid)
+            room_watched.update(rs.room_cols)
+    return MemoInvalidationTables(
+        premise_count=premise_count,
+        char_self_mask=tuple(_freeze_mask(m) for m in char_self),
+        char_player_mask=tuple(_freeze_mask(m) for m in char_player),
+        char_ref_mask=tuple(_freeze_mask(m) for m in char_ref),
+        all_ref_mask=_freeze_mask(all_ref),
+        global_col_mask=tuple(_freeze_mask(m) for m in global_col),
+        global_all_mask=_freeze_mask(global_all),
+        clock_min_mask=_freeze_mask(clock_min),
+        clock_hour_mask=_freeze_mask(clock_hour),
+        clock_day_mask=_freeze_mask(clock_day),
+        room_dep_mask=_freeze_mask(room_dep),
+        room_watched_cols=tuple(sorted(room_watched)),
+        action_mask=action_mask,
+        target_col_slot=target_col_slot,
+        target_col_is_row_index=target_col_is_row_index,
+        room_col_slot=room_col_slot,
+        primary_int_key=primary_int_key,
+        mins_per_hour=calendar.mins_per_hour,
+        mins_per_day=calendar.mins_per_hour * calendar.hours_per_day,
+    )
 
 
 def _seed_read_set(
