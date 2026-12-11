@@ -1424,14 +1424,11 @@ def handle_in_toilet(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Toilet_Male" in now_scene_data.scene_tag:
-        return 1
-    if "Toilet_Female" in now_scene_data.scene_tag:
-        return 1
-    if "Dormitory" in now_scene_data.scene_tag:
+    if (
+        common_place_judge_by_SceneTag(character_id, "Toilet_Male")
+        or common_place_judge_by_SceneTag(character_id, "Toilet_Female")
+        or common_place_judge_by_SceneTag(character_id, "Dormitory")
+    ):
         return 1
     return 0
 
@@ -1573,12 +1570,9 @@ def handle_in_music_room(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Modern_Musicroom" in now_scene_data.scene_tag:
-        return 1
-    if "Classic_Musicroom" in now_scene_data.scene_tag:
+    if common_place_judge_by_SceneTag(
+        character_id, "Modern_Musicroom"
+    ) or common_place_judge_by_SceneTag(character_id, "Classic_Musicroom"):
         return 1
     return 0
 
@@ -2249,12 +2243,7 @@ def handle_in_library(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Library" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return 1 if common_place_judge_by_SceneTag(character_id, "Library") else 0
 
 
 @add_premise(constant_promise.Premise.IN_LIBRARY_ZONE)
@@ -2472,12 +2461,13 @@ def handle_in_maintenance_department(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Maintenance_Department" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return (
+        1
+        if common_place_judge_by_SceneTag(
+            character_id, "Maintenance_Department"
+        )
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.NOT_IN_MAINTENANCE_DEPARTMENT)
@@ -2489,12 +2479,13 @@ def handle_not_in_maintenance_department(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Maintenance_Department" in now_scene_data.scene_tag:
-        return 0
-    return 1
+    return (
+        0
+        if common_place_judge_by_SceneTag(
+            character_id, "Maintenance_Department"
+        )
+        else 1
+    )
 
 
 @add_premise(constant_promise.Premise.IN_MAINTENANCE_PLACE)
@@ -2619,12 +2610,11 @@ def handle_in_physical_examination(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Physical_Examination" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return (
+        1
+        if common_place_judge_by_SceneTag(character_id, "Physical_Examination")
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.NOT_IN_PHYSICAL_EXAMINATION)
@@ -2648,12 +2638,9 @@ def handle_in_surgery_room(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Surgery_Room" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return (
+        1 if common_place_judge_by_SceneTag(character_id, "Surgery_Room") else 0
+    )
 
 
 @add_premise(constant_promise.Premise.NOT_IN_SURGERY_ROOM)
@@ -2677,12 +2664,11 @@ def handle_in_inpatient_department(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Inpatient_Department" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return (
+        1
+        if common_place_judge_by_SceneTag(character_id, "Inpatient_Department")
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.NOT_IN_INPATIENT_DEPARTMENT)
@@ -2781,12 +2767,7 @@ def handle_in_bathroom(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Bathroom" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return 1 if common_place_judge_by_SceneTag(character_id, "Bathroom") else 0
 
 
 @add_premise(constant_promise.Premise.NOT_IN_BATHROOM)
@@ -2832,12 +2813,7 @@ def handle_in_foot_bath(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Foot_Bath" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return 1 if common_place_judge_by_SceneTag(character_id, "Foot_Bath") else 0
 
 
 @add_premise(constant_promise.Premise.NOT_IN_FOOT_BATH)
@@ -2863,12 +2839,7 @@ def handle_in_sauna(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Sauna" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return 1 if common_place_judge_by_SceneTag(character_id, "Sauna") else 0
 
 
 @add_premise(constant_promise.Premise.NOT_IN_SAUNA)
@@ -2894,12 +2865,7 @@ def handle_in_spa_room(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Spa_Room" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return 1 if common_place_judge_by_SceneTag(character_id, "Spa_Room") else 0
 
 
 @add_premise(constant_promise.Premise.NOT_IN_SPA_ROOM)
@@ -2925,12 +2891,7 @@ def handle_in_onsen(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Onsen" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return 1 if common_place_judge_by_SceneTag(character_id, "Onsen") else 0
 
 
 @add_premise(constant_promise.Premise.NOT_IN_ONSEN)
@@ -2956,12 +2917,11 @@ def handle_in_library_office(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Library_Office" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return (
+        1
+        if common_place_judge_by_SceneTag(character_id, "Library_Office")
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.NOT_IN_LIBRARY_OFFICE)
@@ -3005,13 +2965,9 @@ def handle_not_in_library_or_library_office(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if (
-        "Library_Office" in now_scene_data.scene_tag
-        or "Library" in now_scene_data.scene_tag
-    ):
+    if common_place_judge_by_SceneTag(
+        character_id, "Library_Office"
+    ) or common_place_judge_by_SceneTag(character_id, "Library"):
         return 0
     return 1
 
@@ -3668,12 +3624,11 @@ def handle_in_teacher_office(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Teacher_Office" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return (
+        1
+        if common_place_judge_by_SceneTag(character_id, "Teacher_Office")
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.NOT_IN_TEACHER_OFFICE)
@@ -3756,12 +3711,11 @@ def handle_in_humiliation_room(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_position = activity.position(character_id)
-    now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
-    now_scene_data = constant.scene_data[now_scene_str]
-    if "Humiliation_Room" in now_scene_data.scene_tag:
-        return 1
-    return 0
+    return (
+        1
+        if common_place_judge_by_SceneTag(character_id, "Humiliation_Room")
+        else 0
+    )
 
 
 @add_premise(constant_promise.Premise.NOT_IN_HUMILIATION_ROOM)

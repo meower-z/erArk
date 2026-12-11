@@ -12,7 +12,6 @@ from Script.Core import constant
 from Script.Design import game_time, handle_npc_ai, handle_premise
 from Script.Kernel import schema
 from Script.Modules.domains import (
-    action_info,
     activity,
     chara_life as _cl,
     dirty,
@@ -28,6 +27,9 @@ from Script.Modules.domains import (
     playthrough,
     relations as _rel,
     work,
+)
+from Script.Modules.gameplay_resolution._rulebook_escapes import (
+    bind_gameplay_escapes,
 )
 from plugins import rulec
 
@@ -55,7 +57,6 @@ _CHAR_STRUCT_TABLES: tuple[tuple[str, str], ...] = (
 _CHAR_FIELD_GETTERS: tuple[tuple[str, str], ...] = (
     ("flags.get", flags.KEY),
     ("needs.get", needs.KEY),
-    ("action_info.get", action_info.KEY),
     ("h_state.get", h_state.KEY),
     ("hypnosis.get", hypnosis.KEY),
     ("dirty.get", dirty.KEY),
@@ -67,7 +68,6 @@ _CHAR_COL_ACCESSORS: tuple[tuple[str, str, str | None], ...] = (
 )
 
 _CHAR_SCALAR_ACCESSORS: tuple[tuple[str, str], ...] = (
-    ("activity.state", activity.STATE),
     ("activity.dead", activity.DEAD),
     ("chara_life.work_type", _cl.work_type.key),
     ("chara_life.dormitory", _cl.dormitory.key),
@@ -254,6 +254,7 @@ def _bind_accessors(env: rulec.CompileEnv, snap: rulec.SchemaSnapshot) -> None:
         ),
         return_type=rulec.ValType.BOOL,
     )
+    bind_gameplay_escapes(env, snap)
 
 
 def build_compile_env(
@@ -312,6 +313,8 @@ def _collect_rule_closure(
             continue
         for gname in code.co_names:
             val = globs.get(gname)
+            if val is None:
+                val = getattr(handle_premise, gname, None)
             cands = val.values() if isinstance(val, Mapping) else (val,)
             for cand in cands:
                 if not callable(cand) or cand in visited:
