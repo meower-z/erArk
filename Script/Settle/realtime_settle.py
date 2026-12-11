@@ -148,11 +148,10 @@ def character_aotu_change_value(
 
     # 获取当前体力气力与最大值的比例，当前比例越低，调整系数越高，最高为无体力时的2倍，最低为满比例时的1倍
     # 比例读体力气力的整数部分：它们反馈进饥饿的比率，读精确值会让分母逐段变大
-    now_needs = needs.of(character_id)
-    hit_max = now_needs["hit_max"]
-    mana_max = now_needs["mana_max"]
-    hit_num = 2 * hit_max - num.whole(now_needs["hit"])
-    mana_num = 2 * mana_max - num.whole(now_needs["mana"])
+    hit_max = needs.get(character_id, "hit_max")
+    mana_max = needs.get(character_id, "mana_max")
+    hit_num = 2 * hit_max - num.whole(needs.get(character_id, "hit"))
+    mana_num = 2 * mana_max - num.whole(needs.get(character_id, "mana"))
 
     # 结算饥饿值
     add_hunger: num.Num = num.mul_ratio(
@@ -498,19 +497,18 @@ def settle_rest(character_id: int, true_add_time: int) -> None:
             adj_num *= 3
             adj_den *= 2
     # 回复体力和气力
-    maxima = needs.of(character_id)
-    hp_base = maxima["hit_max"] * 30 + 100_000
-    mp_base = maxima["mana_max"] * 60 + 200_000
+    hit_max = needs.get(character_id, "hit_max")
+    mana_max = needs.get(character_id, "mana_max")
+    hp_base = hit_max * 30 + 100_000
+    mp_base = mana_max * 60 + 200_000
     add_hp: num.Num = num.mul_ratio(
         num.Num(hp_base * true_add_time), adj_num, adj_den
     )
     add_mp: num.Num = num.mul_ratio(
         num.Num(mp_base * true_add_time), adj_num, adj_den
     )
-    needs.add(character_id, "hit", add_hp, max=num.from_int(maxima["hit_max"]))
-    needs.add(
-        character_id, "mana", add_mp, max=num.from_int(maxima["mana_max"])
-    )
+    needs.add(character_id, "hit", add_hp, max=num.from_int(hit_max))
+    needs.add(character_id, "mana", add_mp, max=num.from_int(mana_max))
 
 
 def settle_sleep(character_id: int, true_add_time: int) -> None:
@@ -527,13 +525,13 @@ def settle_sleep(character_id: int, true_add_time: int) -> None:
     talent = abilities.talent(character_id)
     now_char = identity.of(character_id)
     # 疲劳值越高，熟睡值增加越快，最高为疲劳值满时的2倍；读疲劳的整数部分，免得熟睡值的分母逐段变大
-    tired_num = 160 + num.whole(needs.of(character_id)["tired"])
+    tired_num = 160 + num.whole(needs.get(character_id, "tired"))
     # 减少疲劳
     tired_change: num.Num = num.Num(true_add_time * 3333)
     needs.add(character_id, "tired", num.Num(-tired_change), min=num.Num(0))
     # 增加熟睡值
     level, __ = attr_calculation.get_sleep_level(
-        needs.of(character_id)["sleep"]
+        needs.get(character_id, "sleep")
     )
     add_sleep: num.Num
     if level <= 1:
@@ -554,14 +552,14 @@ def settle_sleep(character_id: int, true_add_time: int) -> None:
         and handle_premise.handle_drunk_level_0(character_id)
     ):
         sleep_point: num.Num = num.Num(
-            needs.of(character_id)["sleep"] - add_sleep
+            needs.get(character_id, "sleep") - add_sleep
         )
         needs.set(
             character_id,
             sleep=min(max(sleep_point, num.Num(0)), num.from_int(100)),
         )
         # 熟睡值已减少到0时NPC直接醒来
-        if needs.of(character_id)["sleep"] <= 0 and character_id:
+        if needs.get(character_id, "sleep") <= 0 and character_id:
             # 玩家与该角色在同一地点，且玩家正在对该角色睡奸中，则结算从无意识H中恢复意识
             if (
                 activity.position(0) == activity.position(character_id)
@@ -581,7 +579,7 @@ def settle_sleep(character_id: int, true_add_time: int) -> None:
             return
     # 其他情况下正常增加熟睡值
     else:
-        raised: num.Num = num.Num(needs.of(character_id)["sleep"] + add_sleep)
+        raised: num.Num = num.Num(needs.get(character_id, "sleep") + add_sleep)
         needs.set(
             character_id,
             sleep=min(max(raised, num.Num(0)), num.from_int(100)),
@@ -614,19 +612,18 @@ def settle_sleep(character_id: int, true_add_time: int) -> None:
         )
         adj_num *= 20 + knowledge_level
         adj_den *= 20
-    maxima = needs.of(character_id)
-    hp_base = maxima["hit_max"] * 25 + 30_000
-    mp_base = maxima["mana_max"] * 50 + 60_000
+    hit_max = needs.get(character_id, "hit_max")
+    mana_max = needs.get(character_id, "mana_max")
+    hp_base = hit_max * 25 + 30_000
+    mp_base = mana_max * 50 + 60_000
     add_hp: num.Num = num.mul_ratio(
         num.Num(hp_base * true_add_time), adj_num, adj_den
     )
     add_mp: num.Num = num.mul_ratio(
         num.Num(mp_base * true_add_time), adj_num, adj_den
     )
-    needs.add(character_id, "hit", add_hp, max=num.from_int(maxima["hit_max"]))
-    needs.add(
-        character_id, "mana", add_mp, max=num.from_int(maxima["mana_max"])
-    )
+    needs.add(character_id, "hit", add_hp, max=num.from_int(hit_max))
+    needs.add(character_id, "mana", add_mp, max=num.from_int(mana_max))
 
 
 def settle_player_ability(character_id: int, true_add_time: int) -> None:
@@ -644,14 +641,14 @@ def settle_player_ability(character_id: int, true_add_time: int) -> None:
         multiple = talent[307] + talent[308] + talent[309]
         down_sp = min(
             num.Num(true_add_time * 833 * max(multiple, 1)),
-            needs.of(character_id)["sanity"],
+            needs.get(character_id, "sanity"),
         )
         needs.add(character_id, "sanity", num.Num(-down_sp))
         player_ability.add_sanity_cost(character_id, down_sp)
     # 时停系技艺消耗
     if handle_premise.handle_time_stop_on(character_id):
         down_sp = min(
-            num.from_int(true_add_time * 2), needs.of(character_id)["sanity"]
+            num.from_int(true_add_time * 2), needs.get(character_id, "sanity")
         )
         needs.add(character_id, "sanity", num.Num(-down_sp))
         player_ability.add_sanity_cost(character_id, down_sp)
@@ -812,13 +809,13 @@ def settle_sleep_h(character_id: int, true_add_time: int) -> None:
             sleeper_id,
             sleep=max(
                 num.Num(0),
-                num.Num(needs.of(sleeper_id)["sleep"] - down_sleep),
+                num.Num(needs.get(sleeper_id, "sleep") - down_sleep),
             ),
         )
 
         # 重新计算当前熟睡等级
         sleep_level, __ = attr_calculation.get_sleep_level(
-            needs.of(sleeper_id)["sleep"]
+            needs.get(sleeper_id, "sleep")
         )
         # 只有睡眠等级小于等于1时才判定是否被吵醒
         if sleep_level <= 1:

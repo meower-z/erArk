@@ -19,7 +19,7 @@ def get_drunk_level(character_id: int) -> tuple[int, str]:
     int -- 醉酒等级cid,0-3\n
     str -- 醉酒等级名,清醒-烂醉
     """
-    value: num.Num = needs.of(character_id)["drunk"]
+    value: num.Num = needs.get(character_id, "drunk")
     # 如果角色千杯不醉，则醉酒值*0.1
     if handle_premise.handle_self_have_never_drunk(character_id):
         value = num.mul_ratio(value, 1, 10)
@@ -87,7 +87,7 @@ def add_drunk_point(
         character_id,
         drunk=min(
             num.from_int(100),
-            num.Num(needs.of(character_id)["drunk"] + num.from_int(add_value)),
+            num.Num(needs.get(character_id, "drunk") + num.from_int(add_value)),
         ),
     )
 
@@ -102,7 +102,7 @@ def reduce_drunk_point(character_id: int, time: int) -> None:
     None
     """
     # 醉酒值小于等于0时不再减少
-    if needs.of(character_id)["drunk"] <= 0:
+    if needs.get(character_id, "drunk") <= 0:
         return
     # 每分钟减少 1/10
     reduce_value: num.Num = num.Num(time * num.Num(1000))
@@ -125,7 +125,7 @@ def reduce_drunk_point(character_id: int, time: int) -> None:
         character_id,
         drunk=max(
             num.Num(0),
-            num.Num(needs.of(character_id)["drunk"] - reduce_value),
+            num.Num(needs.get(character_id, "drunk") - reduce_value),
         ),
     )
     # 减少的醉酒值按 3/2 转化为尿意值
@@ -134,7 +134,7 @@ def reduce_drunk_point(character_id: int, time: int) -> None:
         character_id,
         urine=min(
             num.from_int(300),
-            num.Num(needs.of(character_id)["urine"] + add_urinate),
+            num.Num(needs.get(character_id, "urine") + add_urinate),
         ),
     )
 
@@ -190,7 +190,7 @@ def taste_wine(character_id: int) -> None:
     from Script.System.Cooking_System import cooking
 
     # 获取角色当前醉酒值和醉酒等级
-    drunk_value = needs.of(character_id)["drunk"]
+    drunk_value = needs.get(character_id, "drunk")
     get_drunk_level(character_id)
     # 角色的酒量基础为3，从一杯就倒到千杯不醉，分别对应为1到5
     alcohol_tolerance = 3

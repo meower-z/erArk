@@ -43,13 +43,13 @@ def handle_self_exhausted(character_id: int) -> int:
     from Script.Design import attr_calculation
 
     # 体力耗尽（力竭）
-    if needs.of(character_id)["hit"] <= num.SCALE:
+    if needs.get(character_id, "hit") <= num.SCALE:
         return 1
     # 疲劳状态
     if flags.get(character_id, "tired"):
         return 1
     # 重度困倦（困倦等级≥2）
-    if attr_calculation.get_tired_level(needs.of(character_id)["tired"]) >= 2:
+    if attr_calculation.get_tired_level(needs.get(character_id, "tired")) >= 2:
         return 1
     return 0
 

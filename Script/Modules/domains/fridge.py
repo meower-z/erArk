@@ -137,12 +137,17 @@ def apply(game: core.GameState, change: core.Change) -> core.GameState:
     return working.apply_folded(game, change)
 
 
-def _table(kind: str, game: core.GameState | None) -> Table:
+def _table(kind: str, game: working.StateView | None) -> Table:
+    if kind in KINDS:
+        return cast(
+            Table,
+            working.get_field(None, KEY, kind, kernel_state.EMPTY_DATA, game),
+        )
     kinds = cast(Mapping[str, Table], working.get(None, KEY, game))
     return kinds.get(kind, cast(Table, kernel_state.EMPTY_DATA))
 
 
-def table(kind: str, game: core.GameState | None = None) -> dict[int, int]:
+def table(kind: str, game: working.StateView | None = None) -> dict[int, int]:
     """
     一个种类的表，按角色id升序排列
     Keyword arguments:
@@ -171,6 +176,13 @@ def add(kind: str, character_id: int, by: int) -> None:
 
 def _set(kind: str, new: Mapping[int, int]) -> None:
     stored = {str(cid): amount for cid, amount in new.items()}
+    if (
+        working.active()
+        and not working.picking()
+        and kind in KINDS
+        and _same_table(_table(kind, None), stored)
+    ):
+        return
     working.change(None, KEY, "set", cast(core.JSON, {kind: stored}))
 
 

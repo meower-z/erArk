@@ -163,7 +163,7 @@ def apply(game: core.GameState, change: core.Change) -> core.GameState:
     return working.apply_folded(game, change)
 
 
-def of(cid: int, game: core.GameState | None = None) -> HMeters:
+def of(cid: int, game: working.StateView | None = None) -> HMeters:
     """
     读取角色的射精与精液数值
     Keyword arguments:
@@ -173,6 +173,28 @@ def of(cid: int, game: core.GameState | None = None) -> HMeters:
     HMeters -- 数值表，没有这一项时为 DEFAULT
     """
     return cast(HMeters, working.get(str(cid), KEY, game))
+
+
+@overload
+def get(
+    cid: int, stat: NumField, game: working.StateView | None = None
+) -> Num: ...
+
+
+@overload
+def get(
+    cid: int, stat: IntField, game: working.StateView | None = None
+) -> int: ...
+
+
+@overload
+def get(cid: int, stat: str, game: working.StateView | None = None) -> int: ...
+
+
+def get(cid: int, stat: str, game: working.StateView | None = None) -> int:
+    """读取角色的单项射精或精液数值（实时 World / 只读视图按列直读）"""
+    default = cast(Mapping[str, core.JSON], DEFAULT)[stat]
+    return cast(int, working.get_field(str(cid), KEY, stat, default, game))
 
 
 @overload
@@ -214,12 +236,23 @@ def add(
     max -- 上限，None 时不夹
     min -- 下限，None 时不夹
     """
+    who = str(cid)
+    defaults = cast(Mapping[str, core.JSON], DEFAULT)
+    if working.active() and not working.picking() and stat in defaults:
+        prev = cast(int, working.get_field(who, KEY, stat, defaults[stat]))
+        value = prev + by
+        if max is not None and value > max:
+            value = max
+        if min is not None and value < min:
+            value = min
+        if _same_num(prev, value):
+            return
     operand: dict[str, core.JSON] = {"stat": stat, "by": by}
     if max is not None:
         operand["max"] = max
     if min is not None:
         operand["min"] = min
-    working.change(str(cid), KEY, "add", operand)
+    working.change(who, KEY, "add", operand)
 
 
 def set(cid: int, **values: Unpack[HMetersUpdate]) -> None:
@@ -229,10 +262,25 @@ def set(cid: int, **values: Unpack[HMetersUpdate]) -> None:
     cid -- 角色id
     values -- 项名到新值
     """
-    working.change(str(cid), KEY, "set", cast(core.JSON, values))
+    who = str(cid)
+    defaults = cast(Mapping[str, core.JSON], DEFAULT)
+    if working.active() and not working.picking():
+        changed: dict[str, core.JSON] = {}
+        for stat, val in values.items():
+            if stat not in defaults:
+                changed[stat] = cast(core.JSON, val)
+                continue
+            cur = working.get_field(who, KEY, stat, defaults[stat])
+            if not _same_num(cur, val):
+                changed[stat] = cast(core.JSON, val)
+        if not changed:
+            return
+        working.change(who, KEY, "set", cast(core.JSON, changed))
+        return
+    working.change(who, KEY, "set", cast(core.JSON, values))
 
 
-def shoot_position(game: core.GameState | None = None) -> int:
+def shoot_position(game: working.StateView | None = None) -> int:
     """
     读取全局射精位置
     Keyword arguments:

@@ -205,7 +205,7 @@ def _view(stored: core.JSON) -> ClothView:
     return ClothView(**{name: _viewed(v) for name, v in table.items()})
 
 
-def of(cid: int, game: core.GameState | None = None) -> ClothView:
+def of(cid: int, game: working.StateView | None = None) -> ClothView:
     """
     读取角色服装的只读视图，原始值未变时复用缓存
     Keyword arguments:
@@ -218,7 +218,7 @@ def of(cid: int, game: core.GameState | None = None) -> ClothView:
 
 
 def clone_mutable_snapshot(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> game_type.CLOTH:
     """
     按当前存下的服装数据新建可修改的 CLOTH 副本，修改副本不影响存下的服装
@@ -257,6 +257,12 @@ def put(cid: int, cloth: game_type.CLOTH) -> None:
         working.put(who, KEY, MappingProxyType(new_dict))
 
 
+def _put_field(who: str, field: str, encoded: core.JSON) -> None:
+    updated = dict(cast(Mapping[str, core.JSON], working.get(who, KEY)))
+    updated[field] = encoded
+    working.put(who, KEY, MappingProxyType(updated))
+
+
 def set(cid: int, field: str, value: Any) -> None:
     """
     把服装的一个属性换成 value，同 cloth.<field> = value，写进当前缓冲区；未变化时不写
@@ -268,13 +274,11 @@ def set(cid: int, field: str, value: Any) -> None:
     if field not in _FIELD_SET:
         return
     who = str(cid)
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
     encoded = _encoded_frozen(value)
-    if field in stored and _same(stored[field], encoded):
+    cur = working.get_field(who, KEY, field, _DEFAULT_CLOTH[field])
+    if _same(cur, encoded):
         return
-    updated = dict(stored)
-    updated[field] = encoded
-    working.put(who, KEY, MappingProxyType(updated))
+    _put_field(who, field, encoded)
 
 
 def with_field(
@@ -310,24 +314,41 @@ def set_fields(cid: int, **fields: Any) -> None:
     fields -- 属性名到新值的关键字参数，仅处理 FIELDS 内的属性
     """
     who = str(cid)
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
-    updated: dict[str, core.JSON] | None = None
+    changed: list[tuple[str, core.JSON]] = []
     for field, value in fields.items():
         if field not in _FIELD_SET:
             continue
         encoded = _encoded_frozen(value)
-        if field in stored and _same(stored[field], encoded):
-            continue
-        if updated is None:
-            updated = dict(stored)
+        cur = working.get_field(who, KEY, field, _DEFAULT_CLOTH[field])
+        if not _same(cur, encoded):
+            changed.append((field, encoded))
+    if not changed:
+        return
+    updated = dict(cast(Mapping[str, core.JSON], working.get(who, KEY)))
+    for field, encoded in changed:
         updated[field] = encoded
-    if updated is not None:
-        working.put(who, KEY, MappingProxyType(updated))
+    working.put(who, KEY, MappingProxyType(updated))
 
 
-def _require_field(field: str) -> None:
+def _part_map(cid: int, field: str) -> tuple[str, Mapping[str, core.JSON]]:
     if field not in _FIELD_SET:
         raise AttributeError(f"'CLOTH' object has no attribute {field!r}")
+    who = str(cid)
+    return who, cast(
+        Mapping[str, core.JSON],
+        working.get_field(who, KEY, field, _DEFAULT_CLOTH[field]),
+    )
+
+
+def _part_seq(
+    cid: int, field: str, part: int
+) -> tuple[str, Mapping[str, core.JSON], str, tuple[core.JSON, ...]]:
+    who, old_map = _part_map(cid, field)
+    part_key = str(part)
+    if part_key not in old_map:
+        raise KeyError(part)
+    seq = cast(tuple[core.JSON, ...], old_map[part_key])
+    return who, old_map, part_key, seq
 
 
 def set_part(cid: int, field: str, part: int, value: Any) -> None:
@@ -339,19 +360,14 @@ def set_part(cid: int, field: str, part: int, value: Any) -> None:
     part -- 部位编号
     value -- 新值
     """
-    _require_field(field)
-    who = str(cid)
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
-    old_map = cast(Mapping[str, core.JSON], stored[field])
+    who, old_map = _part_map(cid, field)
     part_key = str(part)
     encoded = _encoded_frozen(value)
     if part_key in old_map and _same(old_map[part_key], encoded):
         return
     new_map = dict(old_map)
     new_map[part_key] = encoded
-    updated = dict(stored)
-    updated[field] = MappingProxyType(new_map)
-    working.put(who, KEY, MappingProxyType(updated))
+    _put_field(who, field, MappingProxyType(new_map))
 
 
 def append(cid: int, field: str, part: int, cloth_id: int) -> None:
@@ -363,19 +379,10 @@ def append(cid: int, field: str, part: int, cloth_id: int) -> None:
     part -- 部位编号
     cloth_id -- 服装id
     """
-    _require_field(field)
-    who = str(cid)
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
-    old_map = cast(Mapping[str, core.JSON], stored[field])
-    part_key = str(part)
-    if part_key not in old_map:
-        raise KeyError(part)
-    old_seq = cast(tuple[core.JSON, ...], old_map[part_key])
+    who, old_map, part_key, old_seq = _part_seq(cid, field, part)
     new_map = dict(old_map)
     new_map[part_key] = (*old_seq, _encoded_frozen(cloth_id))
-    updated = dict(stored)
-    updated[field] = MappingProxyType(new_map)
-    working.put(who, KEY, MappingProxyType(updated))
+    _put_field(who, field, MappingProxyType(new_map))
 
 
 def remove(cid: int, field: str, part: int, cloth_id: int) -> None:
@@ -387,20 +394,11 @@ def remove(cid: int, field: str, part: int, cloth_id: int) -> None:
     part -- 部位编号
     cloth_id -- 服装id，列表里没有时报 ValueError
     """
-    _require_field(field)
-    who = str(cid)
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
-    old_map = cast(Mapping[str, core.JSON], stored[field])
-    part_key = str(part)
-    if part_key not in old_map:
-        raise KeyError(part)
-    old_seq = cast(tuple[core.JSON, ...], old_map[part_key])
+    who, old_map, part_key, old_seq = _part_seq(cid, field, part)
     idx = old_seq.index(cloth_id)
     new_map = dict(old_map)
     new_map[part_key] = old_seq[:idx] + old_seq[idx + 1 :]
-    updated = dict(stored)
-    updated[field] = MappingProxyType(new_map)
-    working.put(who, KEY, MappingProxyType(updated))
+    _put_field(who, field, MappingProxyType(new_map))
 
 
 def adopt_old_save(loaded_dict: dict[str, Any]) -> None:

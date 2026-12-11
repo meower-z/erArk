@@ -256,7 +256,7 @@ def handle_settle_behavior(
 
         # 体力/气力/射精/理智的结算输出
         seen = shown_change(
-            needs.of(now_character_data.cid)["hit"], change_data.hit_point
+            needs.get(now_character_data.cid, "hit"), change_data.hit_point
         )
         if seen:
             now_text += (
@@ -267,7 +267,7 @@ def handle_settle_behavior(
                 + "</hp_point>"
             )
         seen = shown_change(
-            needs.of(now_character_data.cid)["mana"], change_data.mana_point
+            needs.get(now_character_data.cid, "mana"), change_data.mana_point
         )
         if seen:
             now_text += (
@@ -288,7 +288,8 @@ def handle_settle_behavior(
                 + "</semen>"
             )
         seen = shown_change(
-            needs.of(now_character_data.cid)["sanity"], change_data.sanity_point
+            needs.get(now_character_data.cid, "sanity"),
+            change_data.sanity_point,
         )
         if seen:
             now_text += (
@@ -409,7 +410,7 @@ def handle_settle_behavior(
 
                 # 体力/气力/好感/信赖/催眠度的结算输出
                 seen = shown_change(
-                    needs.of(target_data.cid)["hit"], target_change.hit_point
+                    needs.get(target_data.cid, "hit"), target_change.hit_point
                 )
                 if seen:
                     now_text += (
@@ -421,7 +422,7 @@ def handle_settle_behavior(
                     )
                     judge = 1
                 seen = shown_change(
-                    needs.of(target_data.cid)["mana"], target_change.mana_point
+                    needs.get(target_data.cid, "mana"), target_change.mana_point
                 )
                 if seen:
                     now_text += (

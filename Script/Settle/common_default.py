@@ -111,15 +111,15 @@ def base_chara_hp_mp_common_settle(
                 target_change.mana_point + mp_delta
             )
         # 最小为0，最大为上限
-        now = needs.of(character_id)
         needs.set(
             character_id,
             mana=min(
-                num.from_int(now["mana_max"]), max(num.Num(0), now["mana"])
+                num.from_int(needs.get(character_id, "mana_max")),
+                max(num.Num(0), needs.get(character_id, "mana")),
             ),
         )
         # 如果气力为0则体力进行等值消耗
-        if needs.of(character_id)["mana"] == 0 and mp_value < 0:
+        if needs.get(character_id, "mana") == 0 and mp_value < 0:
             needs.add(character_id, "hit", mp_delta)
             if change_data is not None:
                 change_data.hit_point = num.Num(
@@ -137,7 +137,7 @@ def base_chara_hp_mp_common_settle(
                 )
             needs.set(
                 character_id,
-                hit=max(num.Num(num.SCALE), needs.of(character_id)["hit"]),
+                hit=max(num.Num(num.SCALE), needs.get(character_id, "hit")),
             )
         # 交互对象也同样
         if (
@@ -155,9 +155,9 @@ def base_chara_hp_mp_common_settle(
             target_change.mana_point = num.Num(
                 target_change.mana_point + mp_delta
             )
-            now = needs.of(target_character_id)
             mana = min(
-                num.from_int(now["mana_max"]), max(num.Num(0), now["mana"])
+                num.from_int(needs.get(target_character_id, "mana_max")),
+                max(num.Num(0), needs.get(target_character_id, "mana")),
             )
             needs.set(target_character_id, mana=mana)
     # 体力结算
@@ -165,7 +165,7 @@ def base_chara_hp_mp_common_settle(
         hp_value = int(add_time * hp_adjust * hp_value)
     if hp_value != 0:
         # 气力为0时体力消耗3倍
-        if needs.of(character_id)["mana"] == 0 and hp_value < 0:
+        if needs.get(character_id, "mana") == 0 and hp_value < 0:
             hp_value_last = hp_value * 3
         else:
             hp_value_last = hp_value
@@ -186,12 +186,11 @@ def base_chara_hp_mp_common_settle(
                 target_change.hit_point + hp_delta
             )
         # 最小为1，最大为上限
-        now = needs.of(character_id)
         needs.set(
             character_id,
             hit=min(
-                num.from_int(now["hit_max"]),
-                max(num.Num(num.SCALE), now["hit"]),
+                num.from_int(needs.get(character_id, "hit_max")),
+                max(num.Num(num.SCALE), needs.get(character_id, "hit")),
             ),
         )
         # 交互对象也同样
@@ -200,7 +199,7 @@ def base_chara_hp_mp_common_settle(
             and change_data is not None
             and target_character_id != character_id
         ):
-            if needs.of(target_character_id)["mana"] == 0 and hp_value < 0:
+            if needs.get(target_character_id, "mana") == 0 and hp_value < 0:
                 hp_value_last = hp_value * 3
             else:
                 hp_value_last = hp_value
@@ -215,10 +214,9 @@ def base_chara_hp_mp_common_settle(
             target_change.hit_point = num.Num(
                 target_change.hit_point + target_hp_delta
             )
-            now = needs.of(target_character_id)
             hit = min(
-                num.from_int(now["hit_max"]),
-                max(num.Num(num.SCALE), now["hit"]),
+                num.from_int(needs.get(target_character_id, "hit_max")),
+                max(num.Num(num.SCALE), needs.get(target_character_id, "hit")),
             )
             needs.set(target_character_id, hit=hit)
 

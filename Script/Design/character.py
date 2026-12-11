@@ -102,9 +102,11 @@ def init_attr(character_id: int) -> None:
     instuct_judege.init_character_behavior_start_time(
         character_id, game_time.now()
     )
-    needs.set(character_id, hit=num.from_int(needs.of(character_id)["hit_max"]))
     needs.set(
-        character_id, mana=num.from_int(needs.of(character_id)["mana_max"])
+        character_id, hit=num.from_int(needs.get(character_id, "hit_max"))
+    )
+    needs.set(
+        character_id, mana=num.from_int(needs.get(character_id, "mana_max"))
     )
     needs.set(character_id, angry=random.randrange(1, 35))
     if character_id:

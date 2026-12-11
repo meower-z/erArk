@@ -583,7 +583,7 @@ def handle_good_mood(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    value = needs.of(character_id)["angry"]
+    value = needs.get(character_id, "angry")
     if value <= 5:
         return 1
     else:
@@ -599,7 +599,7 @@ def handle_normal_mood(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    value = needs.of(character_id)["angry"]
+    value = needs.get(character_id, "angry")
     if 5 < value and value <= 30:
         return 1
     else:
@@ -615,7 +615,7 @@ def handle_bad_mood(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    value = needs.of(character_id)["angry"]
+    value = needs.get(character_id, "angry")
     if 30 < value and value <= 50:
         return 1
     else:
@@ -631,7 +631,7 @@ def handle_angry_mood(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    value = needs.of(character_id)["angry"]
+    value = needs.get(character_id, "angry")
     if value > 50:
         return 1
     else:
@@ -732,7 +732,7 @@ def handle_t_bad_or_angry_mood(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    value = needs.of(target_data.cid)["angry"]
+    value = needs.get(target_data.cid, "angry")
     if value > 30:
         return 1
     else:

@@ -1152,11 +1152,11 @@ def judge_hp_low_only_watch(character_id: int) -> bool:
     """
     if not identity.exists(character_id):
         return False
-    if not needs.of(character_id)["hit_max"]:
+    if not needs.get(character_id, "hit_max"):
         return False
     return (
-        num.to_float(needs.of(character_id)["hit"])
-        / needs.of(character_id)["hit_max"]
+        num.to_float(needs.get(character_id, "hit"))
+        / needs.get(character_id, "hit_max")
         < education_constant.ABSENT_HP_RATE
     )
 

@@ -327,7 +327,7 @@ def build_user_prompt(
 
     # 心情、年龄、种族、出身地、势力
     angry_text = attr_calculation.get_angry_text(
-        needs.of(npc_character_data.cid)["angry"]
+        needs.get(npc_character_data.cid, "angry")
     )
     age_text = attr_text.get_age_talent_text(npc_character_id)
     race_name = game_config.config_race[npc_character_data.race].name
@@ -376,12 +376,12 @@ def build_user_prompt(
     # 睡眠
     if tem_send_data_flags[35]:
         __, sleep_text = attr_calculation.get_sleep_level(
-            needs.of(npc_character_data.cid)["sleep"]
+            needs.get(npc_character_data.cid, "sleep")
         )
     # 疲劳
     if tem_send_data_flags[33]:
         tired_lv = attr_calculation.get_tired_level(
-            needs.of(npc_character_data.cid)["tired"]
+            needs.get(npc_character_data.cid, "tired")
         )
         if tired_lv > 0:
             tired_text = constant.tired_text_list[tired_lv]

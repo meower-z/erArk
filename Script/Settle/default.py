@@ -95,17 +95,17 @@ def handle_add_small_hit_point(
         return
     if activity.dead(character_id):
         return
-    add_hit_point = add_time * (10 + needs.of(character_id)["hit_max"] * 0.005)
+    add_hit_point = add_time * (10 + needs.get(character_id, "hit_max") * 0.005)
     now_add_hit_point = add_hit_point
     # 如果气力=0则恢复减半
-    if needs.of(character_id)["mana"] == 0:
+    if needs.get(character_id, "mana") == 0:
         now_add_hit_point /= 2
     add_hp = num.from_int(int(now_add_hit_point))
     needs.add(character_id, "hit", add_hp)
     change_data.hit_point = num.Num(change_data.hit_point + add_hp)
     # 如果超过最大值则=最大值
-    hit_max = num.from_int(needs.of(character_id)["hit_max"])
-    if needs.of(character_id)["hit"] >= hit_max:
+    hit_max = num.from_int(needs.get(character_id, "hit_max"))
+    if needs.get(character_id, "hit") >= hit_max:
         needs.set(character_id, hit=hit_max)
 
 
@@ -130,12 +130,12 @@ def handle_add_small_mana_point(
         return
     if activity.dead(character_id):
         return
-    add_mana_point = add_time * (20 + needs.of(character_id)["hit_max"] * 0.01)
+    add_mana_point = add_time * (20 + needs.get(character_id, "hit_max") * 0.01)
     add_mp = num.from_int(int(add_mana_point))
     needs.add(character_id, "mana", add_mp)
     change_data.mana_point = num.Num(change_data.mana_point + add_mp)
-    mana_max = num.from_int(needs.of(character_id)["mana_max"])
-    if needs.of(character_id)["mana"] > mana_max:
+    mana_max = num.from_int(needs.get(character_id, "mana_max"))
+    if needs.get(character_id, "mana") > mana_max:
         needs.set(character_id, mana=mana_max)
 
 
@@ -846,17 +846,17 @@ def handle_add_both_small_hit_point(
         return
     if activity.dead(character_id):
         return
-    add_hit_point = add_time * (10 + needs.of(character_id)["hit_max"] * 0.005)
+    add_hit_point = add_time * (10 + needs.get(character_id, "hit_max") * 0.005)
     now_add_hit_point = add_hit_point
     # 如果气力=0则恢复减半
-    if needs.of(character_id)["mana"] == 0:
+    if needs.get(character_id, "mana") == 0:
         now_add_hit_point /= 2
     add_hp = num.from_int(int(now_add_hit_point))
     needs.add(character_id, "hit", add_hp)
     change_data.hit_point = num.Num(change_data.hit_point + add_hp)
     # 如果超过最大值则=最大值
-    hit_max = num.from_int(needs.of(character_id)["hit_max"])
-    if needs.of(character_id)["hit"] >= hit_max:
+    hit_max = num.from_int(needs.get(character_id, "hit_max"))
+    if needs.get(character_id, "hit") >= hit_max:
         needs.set(character_id, hit=hit_max)
     # 交互对象也同样#
     if activity.target(character_id) != character_id:
@@ -870,11 +870,11 @@ def handle_add_both_small_hit_point(
             target_data.cid
         ]
         add_hit_point = add_time * (
-            10 + needs.of(target_data.cid)["hit_max"] * 0.005
+            10 + needs.get(target_data.cid, "hit_max") * 0.005
         )
         now_add_hit_point = add_hit_point
         # 如果气力=0则恢复减半
-        if needs.of(target_data.cid)["mana"] == 0:
+        if needs.get(target_data.cid, "mana") == 0:
             now_add_hit_point /= 2
         target_add_hp = num.from_int(int(now_add_hit_point))
         needs.add(target_data.cid, "hit", target_add_hp)
@@ -882,8 +882,8 @@ def handle_add_both_small_hit_point(
             target_change.hit_point + target_add_hp
         )
         # 如果超过最大值则=最大值
-        target_hit_max = num.from_int(needs.of(target_data.cid)["hit_max"])
-        if needs.of(target_data.cid)["hit"] >= target_hit_max:
+        target_hit_max = num.from_int(needs.get(target_data.cid, "hit_max"))
+        if needs.get(target_data.cid, "hit") >= target_hit_max:
             needs.set(target_data.cid, hit=target_hit_max)
 
 
@@ -908,12 +908,12 @@ def handle_add_both_small_mana_point(
         return
     if activity.dead(character_id):
         return
-    add_mana_point = add_time * (20 + needs.of(character_id)["hit_max"] * 0.01)
+    add_mana_point = add_time * (20 + needs.get(character_id, "hit_max") * 0.01)
     add_mp = num.from_int(int(add_mana_point))
     needs.add(character_id, "mana", add_mp)
     change_data.mana_point = num.Num(change_data.mana_point + add_mp)
-    mana_max = num.from_int(needs.of(character_id)["mana_max"])
-    if needs.of(character_id)["mana"] > mana_max:
+    mana_max = num.from_int(needs.get(character_id, "mana_max"))
+    if needs.get(character_id, "mana") > mana_max:
         needs.set(character_id, mana=mana_max)
     # 交互对象也同样#
     if activity.target(character_id) != character_id:
@@ -927,7 +927,7 @@ def handle_add_both_small_mana_point(
             target_data.cid
         ]
         add_mana_point = add_time * (
-            20 + needs.of(target_data.cid)["hit_max"] * 0.01
+            20 + needs.get(target_data.cid, "hit_max") * 0.01
         )
         target_add_mp = num.from_int(int(add_mana_point))
         needs.add(target_data.cid, "mana", target_add_mp)
@@ -935,8 +935,8 @@ def handle_add_both_small_mana_point(
             target_change.mana_point + target_add_mp
         )
         # 如果超过最大值则=最大值
-        target_mana_max = num.from_int(needs.of(target_data.cid)["mana_max"])
-        if needs.of(target_data.cid)["mana"] >= target_mana_max:
+        target_mana_max = num.from_int(needs.get(target_data.cid, "mana_max"))
+        if needs.get(target_data.cid, "mana") >= target_mana_max:
             needs.set(target_data.cid, mana=target_mana_max)
 
 
@@ -1537,7 +1537,7 @@ def handle_hypnosis_one(
     target_change.hypnosis_degree += hypnosis_degree_grow
     hypnosis_service.evaluate_hypnosis_completion(activity.target(character_id))
     # 判断是否理智已耗尽导致催眠结束
-    if needs.of(character_id)["sanity"] == 0 and flags.get(
+    if needs.get(character_id, "sanity") == 0 and flags.get(
         target_character_data.cid, "unconscious_h"
     ):
         # 空气催眠则重置催眠地点和解开门锁
@@ -1593,9 +1593,9 @@ def handle_hypnosis_all(
         sanity_point_cost = num.Num(sanity_point_cost + santi_down)
         hypnosis_character_list.append(target_id)
         # 如果超出了现有理智，则取现有理智
-        if sanity_point_cost >= needs.of(character_data.cid)["sanity"]:
+        if sanity_point_cost >= needs.get(character_data.cid, "sanity"):
             sanity_point_cost = min(
-                sanity_point_cost, needs.of(character_data.cid)["sanity"]
+                sanity_point_cost, needs.get(character_data.cid, "sanity")
             )
             break
     # 结算理智消耗
@@ -1639,7 +1639,7 @@ def handle_hypnosis_all(
         target_change.hypnosis_degree += hypnosis_degree_grow
         hypnosis_service.evaluate_hypnosis_completion(target_id)
     # 判断是否理智已耗尽导致催眠结束
-    if needs.of(character_data.cid)["sanity"] == 0:
+    if needs.get(character_data.cid, "sanity") == 0:
         for target_id in scene_character_list:
             target_character_data = identity.of(target_id)
             # 空气催眠则重置催眠地点和解开门锁
@@ -3028,13 +3028,13 @@ def handle_add_medium_hit_point(
     if activity.dead(character_id):
         return
     add_hit_point: num.Num = num.from_int(
-        int(add_time * (20 + needs.of(character_id)["hit_max"] * 0.01))
+        int(add_time * (20 + needs.get(character_id, "hit_max") * 0.01))
     )
     needs.add(character_id, "hit", add_hit_point)
-    hit_max = num.from_int(needs.of(character_id)["hit_max"])
-    if needs.of(character_id)["hit"] > hit_max:
+    hit_max = num.from_int(needs.get(character_id, "hit_max"))
+    if needs.get(character_id, "hit") > hit_max:
         add_hit_point = num.Num(
-            add_hit_point - (needs.of(character_id)["hit"] - hit_max)
+            add_hit_point - (needs.get(character_id, "hit") - hit_max)
         )
         needs.set(character_id, hit=hit_max)
     change_data.hit_point = num.Num(change_data.hit_point + add_hit_point)
@@ -3062,13 +3062,13 @@ def handle_add_medium_mana_point(
     if activity.dead(character_id):
         return
     add_mana_point: num.Num = num.from_int(
-        int(add_time * (30 + needs.of(character_id)["hit_max"] * 0.02))
+        int(add_time * (30 + needs.get(character_id, "hit_max") * 0.02))
     )
     needs.add(character_id, "mana", add_mana_point)
-    mana_max = num.from_int(needs.of(character_id)["mana_max"])
-    if needs.of(character_id)["mana"] > mana_max:
+    mana_max = num.from_int(needs.get(character_id, "mana_max"))
+    if needs.get(character_id, "mana") > mana_max:
         add_mana_point = num.Num(
-            add_mana_point - (needs.of(character_id)["mana"] - mana_max)
+            add_mana_point - (needs.get(character_id, "mana") - mana_max)
         )
         needs.set(character_id, mana=mana_max)
     change_data.mana_point = num.Num(change_data.mana_point + add_mana_point)
@@ -3445,8 +3445,8 @@ def handle_target_to_most_desire(
             if chara_id == 0:
                 continue
             # 检测欲望值
-            if needs.of(chara_id)["desire"] > max_desire_value:
-                max_desire_value = needs.of(chara_id)["desire"]
+            if needs.get(chara_id, "desire") > max_desire_value:
+                max_desire_value = needs.get(chara_id, "desire")
                 target_chara_id = chara_id
         # 设置交互对象
         if target_chara_id:
@@ -7228,7 +7228,7 @@ def handle_milk_add_adjust(
     if not add_time:
         return
 
-    now_milk = num.whole(needs.of(activity.target(character_id))["milk"])
+    now_milk = num.whole(needs.get(activity.target(character_id), "milk"))
     activity.update_behavior(
         character_id,
         milk_ml=activity.behavior(character_id).milk_ml + (now_milk),
@@ -7291,11 +7291,11 @@ def handle_aromatherapy_add_adjust(
     if flags.get(target_character_data.cid, "aromatherapy") == 1:
         needs.set(
             target_character_data.cid,
-            hit=num.from_int(needs.of(target_character_data.cid)["hit_max"]),
+            hit=num.from_int(needs.get(target_character_data.cid, "hit_max")),
         )
         needs.set(
             target_character_data.cid,
-            mana=num.from_int(needs.of(target_character_data.cid)["mana_max"]),
+            mana=num.from_int(needs.get(target_character_data.cid, "mana_max")),
         )
 
 
@@ -7680,7 +7680,7 @@ def handle_end_h_add_hpmp_max(
             needs.set(
                 chara_id,
                 desire=max(
-                    int(needs.of(chara_id)["desire"] - orgasm_count * 20), 0
+                    int(needs.get(chara_id, "desire") - orgasm_count * 20), 0
                 ),
             )
             # 玩家则额外增加精液量上限
@@ -9388,11 +9388,11 @@ def handle_add_hpmp_max(
 
     # 指数曲线，x = [1000, 2000, 4000, 5000, 10000]， y = [50, 25, 15, 10, 5]
     add_hp = 128.961 * math.exp(
-        -0.0016 * needs.of(character_id)["hit_max"]
-    ) + 28.578 * math.exp(-1.8453e-04 * needs.of(character_id)["hit_max"])
+        -0.0016 * needs.get(character_id, "hit_max")
+    ) + 28.578 * math.exp(-1.8453e-04 * needs.get(character_id, "hit_max"))
     add_mp = 128.961 * math.exp(
-        -0.0016 * needs.of(character_id)["mana_max"]
-    ) + 28.578 * math.exp(-1.8453e-04 * needs.of(character_id)["mana_max"])
+        -0.0016 * needs.get(character_id, "mana_max")
+    ) + 28.578 * math.exp(-1.8453e-04 * needs.get(character_id, "mana_max"))
 
     # 最终增加值
     add_hp = int(add_hp * facility_adjust * random.uniform(0.8, 1.2))
@@ -9413,14 +9413,14 @@ def handle_add_hpmp_max(
             activity.target(character_id)
         )
         add_hp = 128.961 * math.exp(
-            -0.0016 * needs.of(target_data.cid)["hit_max"]
+            -0.0016 * needs.get(target_data.cid, "hit_max")
         ) + 28.578 * math.exp(
-            -1.8453e-04 * needs.of(target_data.cid)["hit_max"] * 2
+            -1.8453e-04 * needs.get(target_data.cid, "hit_max") * 2
         )
         add_mp = 128.961 * math.exp(
-            -0.0016 * needs.of(target_data.cid)["mana_max"]
+            -0.0016 * needs.get(target_data.cid, "mana_max")
         ) + 28.578 * math.exp(
-            -1.8453e-04 * needs.of(target_data.cid)["mana_max"] * 2
+            -1.8453e-04 * needs.get(target_data.cid, "mana_max") * 2
         )
         add_hp = int(add_hp * facility_adjust * random.uniform(0.8, 1.2))
         add_mp = int(add_mp * facility_adjust * random.uniform(0.8, 1.5))
@@ -11547,7 +11547,7 @@ def handle_add_small_urinate_point(
     needs.set(
         character_id,
         urine=min(
-            num.Num(needs.of(character_id)["urine"] + num.from_int(60)),
+            num.Num(needs.get(character_id, "urine") + num.from_int(60)),
             num.from_int(300),
         ),
     )
@@ -11576,7 +11576,7 @@ def handle_target_add_small_urinate_point(
     needs.set(
         target_id,
         urine=min(
-            num.Num(needs.of(target_id)["urine"] + num.from_int(60)),
+            num.Num(needs.get(target_id, "urine") + num.from_int(60)),
             num.from_int(300),
         ),
     )
@@ -11692,12 +11692,12 @@ def handle_add_small_sanity_point(
     if not add_time:
         return
     add_sanity_point = num.from_int(
-        int(add_time / 60 * 0.15 * needs.of(character_id)["sanity_max"])
+        int(add_time / 60 * 0.15 * needs.get(character_id, "sanity_max"))
     )
     needs.add(character_id, "sanity", add_sanity_point)
     # 如果超过最大值则=最大值
-    sanity_max = num.from_int(needs.of(character_id)["sanity_max"])
-    if needs.of(character_id)["sanity"] >= sanity_max:
+    sanity_max = num.from_int(needs.get(character_id, "sanity_max"))
+    if needs.get(character_id, "sanity") >= sanity_max:
         needs.set(character_id, sanity=sanity_max)
 
 

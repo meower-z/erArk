@@ -148,7 +148,7 @@ def calculation_instuct_judege(
         calculation_text += _("+全刻印总修正(") + str(judge_mark) + ")"
 
     # 心情修正，好心情+10，坏心情-10，愤怒-30
-    angry = needs.of(target_character_id)["angry"]
+    angry = needs.get(target_character_id, "angry")
     judge_angry = attr_calculation.get_angry_level(angry) * 20
     judge += judge_angry
     if judge_angry:
@@ -488,7 +488,7 @@ def calculation_instuct_judege(
                 # settle_hypnosis 为假时只判不扣（Plan 31 §3.3）：前提、面板、名单每刷新一次就求值一次，
                 #    在这里扣理智或解除催眠，同一个判定会越判越变，打开一次面板就改掉了存档数据
                 scaled_cost = num.from_int(sanity_point_cost)
-                if scaled_cost <= needs.of(character_id)["sanity"]:
+                if scaled_cost <= needs.get(character_id, "sanity"):
                     judge += judge_hypnosis
                     if settle_hypnosis:
                         calculation_text += _("+催眠(+{0},消耗{1}理智)").format(

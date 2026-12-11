@@ -253,13 +253,21 @@ def _decode_fields(stored: Mapping[str, core.JSON]) -> game_type.PREGNANCY:
     return p
 
 
+def _raw_default(name: str) -> core.JSON:
+    if name in _DT_FIELDS:
+        return None
+    if name == "eggs":
+        return core.EMPTY_DATA
+    return cast(core.JSON, _DEFAULTS[name])
+
+
 def _raw(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> Mapping[str, core.JSON]:
     return cast(Mapping[str, core.JSON], working.get(str(cid), KEY, game))
 
 
-def milk_max(cid: int, game: core.GameState | None = None) -> int:
+def milk_max(cid: int, game: working.StateView | None = None) -> int:
     """
     角色的乳汁上限
     Keyword arguments:
@@ -268,7 +276,7 @@ def milk_max(cid: int, game: core.GameState | None = None) -> int:
     Return arguments:
     int -- 乳汁上限
     """
-    return cast(int, _raw(cid, game).get("milk_max", 200))
+    return cast(int, working.get_field(str(cid), KEY, "milk_max", 200, game))
 
 
 def set_milk_max(cid: int, value: int) -> None:
@@ -280,13 +288,31 @@ def set_milk_max(cid: int, value: int) -> None:
     """
     if type(value) is not int:
         raise ValueError(f"milk_max 须为整数：{value!r}")
-    current = _raw(cid)
-    if current.get("milk_max", 200) == value:
+    if working.get_field(str(cid), KEY, "milk_max", 200) == value:
         return
+    current = _raw(cid)
     working.put(str(cid), KEY, cast(core.JSON, {**current, "milk_max": value}))
 
 
-def of(cid: int, game: core.GameState | None = None) -> game_type.PREGNANCY:
+def get(cid: int, field: str, game: working.StateView | None = None) -> Any:
+    """按列直读单个妊娠字段（editing 块内读正在编辑的实例）"""
+    if field not in _DEFAULTS:
+        raise KeyError(f"{KEY} has no field {field}")
+    if game is None and cid in _open:
+        val = getattr(_open[cid], field)
+        return _decode_eggs(_encode_eggs(val)) if field == "eggs" else val
+    raw = working.get_field(str(cid), KEY, field, _raw_default(field), game)
+    if field in _BOOL_FIELDS:
+        return bool(raw)
+    if field in _DT_FIELDS:
+        dt = _decode_dt(raw, default=UNSET_TIME)
+        return UNSET_TIME if dt is None else dt
+    if field == "eggs":
+        return _decode_eggs(raw)
+    return float(cast(float, raw)) if field in _NON_NEGATIVE_FLOATS else raw
+
+
+def of(cid: int, game: working.StateView | None = None) -> game_type.PREGNANCY:
     """
     读取角色的妊娠数据副本（含 15 项字段，改动返回值不影响内核状态）
     Keyword arguments:
@@ -316,6 +342,20 @@ def put(cid: int, value: game_type.PREGNANCY) -> None:
         working.put(str(cid), KEY, cast(core.JSON, encoded))
 
 
+def _same_update_field(name: str, cur: Any, val: Any) -> bool:
+    if name in _BOOL_FIELDS:
+        return bool(val) == cur
+    if name in _NON_NEGATIVE_INTS or name == "reproduction_period":
+        return type(val) is int and cur == val
+    if name in _NON_NEGATIVE_FLOATS:
+        return type(val) in (int, float) and float(val) == cur
+    if name == "fertilization_rate":
+        return type(val) in (int, float) and val == cur
+    if name in _DT_FIELDS:
+        return isinstance(val, datetime.datetime) and cur == val
+    return False
+
+
 def update(cid: int, **fields: Any) -> None:
     """
     按字段名更新角色的妊娠数据，遇到未知字段或非法值时报错
@@ -326,6 +366,13 @@ def update(cid: int, **fields: Any) -> None:
     unknown = set(fields) - set(_DEFAULTS)
     if unknown:
         raise ValueError(f"未知的妊娠字段：{sorted(unknown)}")
+    if not fields:
+        return
+    if cid not in _open and all(
+        _same_update_field(name, get(cid, name), val)
+        for name, val in fields.items()
+    ):
+        return
     with editing(cid) as p:
         for name, val in fields.items():
             setattr(p, name, val)

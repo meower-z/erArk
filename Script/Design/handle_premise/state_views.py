@@ -161,11 +161,11 @@ def room_has_exhausted_npc(room: str) -> bool:
         for cid in scene_state.occupants_view(room):
             if cid == 0:
                 continue
-            chara_needs = needs.of(cid)
             if (
-                chara_needs["hit"] <= num.SCALE
+                needs.get(cid, "hit") <= num.SCALE
                 or flags.get(cid, "tired")
-                or attr_calculation.get_tired_level(chara_needs["tired"]) >= 2
+                or attr_calculation.get_tired_level(needs.get(cid, "tired"))
+                >= 2
             ):
                 return True
         return False

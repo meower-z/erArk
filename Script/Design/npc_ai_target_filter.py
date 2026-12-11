@@ -89,21 +89,23 @@ _EQ1_FLAG_KEYS = frozenset(
     k for k, _, eq1 in _BOOL_FLAG_PREMISES.values() if eq1
 )
 
-_NEED_CHECKS: dict[str, Callable[[needs.Needs], bool]] = {
-    "tired_ge_100": lambda n: n["tired"] >= 160 * num.SCALE,
-    "tired_ge_85": lambda n: n["tired"] > 160 * 8400,
-    "tired_ge_10": lambda n: n["tired"] >= 160 * 1000,
-    "urinate_ge_125": lambda n: n["urine"] >= 240 * 15000,
-    "urinate_ge_80": lambda n: (
-        n["urine"] > 240 * 7900 and n["urine"] - 240 * 8000 >= num.SCALE
+_NEED_CHECKS: dict[str, Callable[[int], bool]] = {
+    "tired_ge_100": lambda cid: needs.get(cid, "tired") >= 160 * num.SCALE,
+    "tired_ge_85": lambda cid: needs.get(cid, "tired") > 160 * 8400,
+    "tired_ge_10": lambda cid: needs.get(cid, "tired") >= 160 * 1000,
+    "urinate_ge_125": lambda cid: needs.get(cid, "urine") >= 240 * 15000,
+    "urinate_ge_80": lambda cid: (
+        needs.get(cid, "urine") > 240 * 7900
+        and needs.get(cid, "urine") - 240 * 8000 >= num.SCALE
     ),
-    "hunger_ge_80": lambda n: (
-        n["hunger"] > 240 * 7900 and n["hunger"] > 240 * 8000
+    "hunger_ge_80": lambda cid: (
+        needs.get(cid, "hunger") > 240 * 7900
+        and needs.get(cid, "hunger") > 240 * 8000
     ),
-    "has_milk": lambda n: n["milk"] > 0,
-    "mana_is_0": lambda n: n["mana"] == 0,
-    "desire_ge_100": lambda n: n["desire"] >= 100,
-    "has_drunk": lambda n: n["drunk"] > 0,
+    "has_milk": lambda cid: needs.get(cid, "milk") > 0,
+    "mana_is_0": lambda cid: needs.get(cid, "mana") == 0,
+    "desire_ge_100": lambda cid: needs.get(cid, "desire") >= 100,
+    "has_drunk": lambda cid: needs.get(cid, "drunk") > 0,
 }
 
 _BEHAVIOR_CHECKS: dict[str, Callable[[activity.Behavior], bool]] = {
@@ -237,7 +239,6 @@ class TargetSnapshot:
         self.character_id = character_id
         self.premise_data = premise_data
         self._flags: Mapping[str, bool | int] | None = None
-        self._needs: needs.Needs | None = None
         self._behavior: activity.Behavior | None = None
 
     def _get_flags(self) -> Mapping[str, bool | int]:
@@ -245,12 +246,6 @@ class TargetSnapshot:
         if self._flags is None:
             self._flags = flags.of(self.character_id)
         return self._flags
-
-    def _get_needs(self) -> needs.Needs:
-        """惰性读取并缓存角色生理需求映射（本轮最多读一次 working）。"""
-        if self._needs is None:
-            self._needs = needs.of(self.character_id)
-        return self._needs
 
     def _get_behavior(self) -> activity.Behavior:
         """惰性读取并缓存角色行为状态（本轮最多读一次 working）。"""
@@ -267,7 +262,7 @@ class TargetSnapshot:
         if name.startswith("eq1_") and (key := name[4:]) in _EQ1_FLAG_KEYS:
             return self._get_flags().get(key, 0) == 1
         if (need_fn := _NEED_CHECKS.get(name)) is not None:
-            return need_fn(self._get_needs())
+            return need_fn(self.character_id)
         if (beh_fn := _BEHAVIOR_CHECKS.get(name)) is not None:
             return beh_fn(self._get_behavior())
         raise AttributeError(name)
