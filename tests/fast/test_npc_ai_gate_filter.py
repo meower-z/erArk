@@ -192,7 +192,7 @@ class NpcAiGateFilterTest(FastTestCase):
                 hunger=num.from_int(50),
                 urine=num.from_int(20),
                 milk=num.from_int(0),
-                desire=num.from_int(10),
+                desire=10,
                 drunk=num.from_int(0),
             )
         aim(1, 0)
@@ -302,10 +302,10 @@ class NpcAiGateFilterTest(FastTestCase):
             1,
             hunger=num.from_int(50),
             mana=num.from_int(0),
-            desire=num.from_int(120),
+            desire=120,
         )
         self._assert_all_tiers_and_winner_match(1, "mana_0_desire_120")
-        needs.set(1, mana=num.from_int(100), desire=num.from_int(10))
+        needs.set(1, mana=num.from_int(100), desire=10)
 
         flags.set(1, is_h=1)
         self._assert_all_tiers_and_winner_match(1, "is_h_normal")
