@@ -47,7 +47,7 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         saved = kernel._bodies["kernel.StartAction"]
 
         def spy(act: Any) -> Any:
-            self.started.append((kernel.state().clock, act.who, act.action_id))
+            self.started.append((kernel.world().clock, act.who, act.action_id))
             return saved(act)
 
         kernel._bodies["kernel.StartAction"] = spy
@@ -62,9 +62,9 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         def wait() -> None:
             handle_instruct.handle_instruct(constant.Instruct.WAIT)
 
-        start = kernel.state().clock
+        start = kernel.world().clock
         with mock.patch.object(player_pick, "chooser", wait):
-            while kernel.state().clock < start + minutes:
+            while kernel.world().clock < start + minutes:
                 kernel.step()
 
     def _load(self, save_id: str) -> None:
@@ -84,7 +84,10 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         kernel_state = _mod("Script.Modules.save_load.kernel_state")
         orders = _mod("Script.Modules.tk_ui.orders")
         return json.dumps(
-            kernel_state.encode(orders.settled(kernel.state())), sort_keys=True
+            kernel_state.encode(
+                orders.settled(kernel.world().snapshot_with_index())
+            ),
+            sort_keys=True,
         )
 
     def _digest(self) -> tuple[object, ...]:
@@ -92,7 +95,7 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         rng = hashlib.sha256(repr(random.getstate()).encode()).hexdigest()
         return (
             self._state_json(),
-            tuple(kernel.state().characters),
+            kernel.world().character_keys(),
             tuple(self.started),
             rng,
         )

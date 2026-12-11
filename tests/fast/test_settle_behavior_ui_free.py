@@ -40,7 +40,7 @@ for cid in (0, 1):
     place(cid, DEFAULT_SCENE)
 aim(0, 1)
 stand(0, "share_blankly", start_time=start_time(), duration=5)
-core.reset_state(kernel_data.reprojected(core.state()))
+core.reset_state(kernel_data.reprojected(core.world()))
 now_time = start_time() + datetime.timedelta(minutes=5)
 son = game_type.Event()
 son.uid, son.type, son.text = {SON!r}, 1, "子事件正文"

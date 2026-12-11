@@ -88,7 +88,7 @@ class TableTest(FastTestCase):
         角色上了花名册后，表存在角色数据里，键为编号的字符串，读到的表不变
         """
         kernel_data.put(roster.discard, NPC)
-        offstage = core.value(core.state(), None, _store.OFFSTAGE)
+        offstage = core.world().global_data().get(_store.OFFSTAGE)
         assert isinstance(offstage, Mapping)
         tables = offstage[str(NPC)]
         assert isinstance(tables, Mapping)
@@ -96,7 +96,7 @@ class TableTest(FastTestCase):
         assert isinstance(ability_off, Mapping)
         self.assertEqual(dict(ability_off), {"1": 0, "2": 3})
         kernel_data.put(roster.add, NPC)
-        held = core.state().characters[str(NPC)].data
+        held = core.world().character_data(str(NPC))
         ability_on = held[abilities.ABILITY]
         assert isinstance(ability_on, Mapping)
         self.assertEqual(dict(ability_on), {"1": 0, "2": 3})
@@ -264,7 +264,7 @@ class OldSaveTest(FastTestCase):
             abilities.copy_tables(NPC, NPC + 1)
         self.assertEqual(abilities.talent(NPC + 1).copy(), {1: 1})
         self.assertEqual(abilities.experience(NPC + 1).copy(), {2: 30})
-        carried = abilities.carry([NPC, 0], core.state())
+        carried = abilities.carry([NPC, 0], core.world())
         self.assertEqual(abilities.carried(carried, NPC, "experience"), {2: 30})
         self.assertEqual(abilities.carried(carried, 99, "ability"), {})
         with kernel_data.writing():

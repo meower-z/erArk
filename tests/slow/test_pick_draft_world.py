@@ -70,10 +70,10 @@ class PickDraftWorldTest(SlowTestCase):
             finally:
                 changed.append(pick_guard.fingerprint() != before)
 
-        clock = core.state().clock
+        clock = core.world().clock
         self.started.clear()
         world.act(pick)
-        return clock, core.state().clock, changed[0]
+        return clock, core.world().clock, changed[0]
 
     def player_starts(self) -> list[tuple[str, int]]:
         """这次选择以来玩家开始的行动：(action_id, 分钟数)"""

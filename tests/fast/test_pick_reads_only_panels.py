@@ -135,11 +135,11 @@ class PanelSubMenusReadOnly(FastTestCase):
         Return arguments:
         Behavior -- 玩家的行动开始时（开始代码跑完）的行为数据
         """
-        clock = core.state().clock
+        clock = core.world().clock
         self.started.clear()
         got = self.play(answers, round_fn)
         self.assertEqual((got.chosen, got.changed), (True, False))
-        self.assertGreater(core.state().clock, clock)
+        self.assertGreater(core.world().clock, clock)
         return self.started[0]
 
     def chosen(self, answers: list[str], pick: Callable[[], object]) -> dict:

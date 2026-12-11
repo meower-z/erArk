@@ -86,7 +86,7 @@ class FridgeJsonOpsTest(KernelTestCase):
         core.load((edits, fridge, picker.module))
         core.reset_state(seed)
         core.step()
-        after = core.state()
+        after = core.world().snapshot_with_index()
         return after, after.characters["0"].action
 
     def test_edit_carrying_fridge_ops_round_trips_identically(self) -> None:

@@ -500,9 +500,7 @@ class KernelHookSealTest(KernelTestCase):
         core.load((intruder.module,))
         core.reset_state(game(0, {"a": 0}))
         core.step()
-        self.assertEqual(
-            core.state().characters["a"].action.action_id, core.idle.name
-        )
+        self.assertEqual(core.world().action("a").action_id, core.idle.name)
 
         with self.assertRaises(core.HookSealed):
             core.load((owner.module, intruder.module))

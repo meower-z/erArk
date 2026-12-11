@@ -234,9 +234,7 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
         core.reset_state(incoming, {"cause": "load", "save": "1"})
         self.assertEqual(trace, ["rebuild_derived", "settle_player_target"])
         self.assertEqual(seen_at_settle, ["reconciled"])
-        self.assertEqual(
-            core.index_value(core.state(), "demo.derived"), "reconciled"
-        )
+        self.assertEqual(core.world().get_index("demo.derived"), "reconciled")
 
         for cause, why, expect_run in (
             ("new_game", {"cause": "new_game"}, True),

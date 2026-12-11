@@ -169,7 +169,7 @@ class TargetLeftTriggerTest(FastTestCase):
             spec = core._event_specs[actions.target_left.name]
             self.assertIsNone(
                 core._context.triggers.next_firing(
-                    core.state(),
+                    core._context.state,
                     [actions.target_left.name],
                     {actions.target_left.name: spec},
                     core._eval_trigger_check,
@@ -186,16 +186,16 @@ class TargetLeftTriggerTest(FastTestCase):
                 core.step()
 
             self.assertNotIn("3", evals)
-            act1 = core.state().characters["1"].action
+            act1 = core.world().action("1")
             self.assertIs(act1.status, core.ActionStatus.INTERRUPTED)
             self.assertEqual(act1.interrupted_at, START_CLOCK)
             self.assertFalse(act1.end_settled)
             self.assertIs(
-                core.state().characters["3"].action.status,
+                core.world().action("3").status,
                 core.ActionStatus.IN_PROGRESS,
             )
             post_val, post_reads = core._eval_trigger_check(
-                spec, "1", core.state()
+                spec, "1", core.world().snapshot_with_index()
             )
             self.assertIsNone(post_val)
             self.assertNotIn(read_track.CLOCK, post_reads)
@@ -264,7 +264,7 @@ class TargetLeftTriggerTest(FastTestCase):
             mock.patch.object(core, "_events", active_events),
         ):
             core.step()
-            self.assertEqual(core.state().clock, START_CLOCK + 3)
+            self.assertEqual(core.world().clock, START_CLOCK + 3)
             self.assertEqual(
                 core._context.triggers._subs.get(read_track.CLOCK, set()),
                 {(0, None)},
@@ -278,14 +278,14 @@ class TargetLeftTriggerTest(FastTestCase):
             )
             core.step()
             self.assertEqual(evals, ["1"])
-            act1 = core.state().characters["1"].action
+            act1 = core.world().action("1")
             self.assertIs(act1.status, core.ActionStatus.FINISHED)
             self.assertTrue(act1.end_settled)
 
             evals.clear()
             self.assertIsNone(
                 core._context.triggers.next_firing(
-                    core.state(),
+                    core._context.state,
                     active_events,
                     core._event_specs,
                     core._eval_trigger_check,

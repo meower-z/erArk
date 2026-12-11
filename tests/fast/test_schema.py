@@ -173,9 +173,11 @@ class SchemaUnitTest(FastTestCase):
         """验证 core.clock 读追踪与 actions.ticked/settled_day、identity.records"""
         self.world.chara(0, "博士")
         clock = core.clock()
-        self.assertEqual(clock, core.state().clock)
+        self.assertEqual(clock, core.world().clock)
         reads: set[read_views.Slot] = set()
-        tracked = read_views.TrackedGameState(core.state(), reads)
+        tracked = read_views.TrackedGameState(
+            core.world().snapshot_with_index(), reads
+        )
         prev = core._swap_read_view(tracked)
         try:
             self.assertEqual(core.clock(), clock)
@@ -194,7 +196,7 @@ class SchemaUnitTest(FastTestCase):
         )
         self.assertEqual(actions.ticked(marked), clock + 5)
         self.assertEqual(actions.settled_day(marked), 42)
-        self.assertIn("0", identity.records(core.state()))
+        self.assertIn("0", identity.records(core.world()))
 
     def test_kernel_schema_module_has_zero_domain_knowledge(self) -> None:
         """验证 Script/Kernel/schema.py 不含任何领域键名或玩法前缀字面量"""

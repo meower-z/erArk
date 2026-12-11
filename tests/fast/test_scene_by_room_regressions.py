@@ -183,7 +183,9 @@ class SceneByRoomKernelRegressionTest(KernelTestCase):
             target_left_evals.clear()
             core.step()
             self.assertEqual(scene_state.occupants(ROOM_C_PATH), (0, 1, 3, 4))
-            self.assertNotIn(ROOM_B_PATH, _by_room(core.state()))
+            self.assertNotIn(
+                ROOM_B_PATH, _by_room(core.world().snapshot_with_index())
+            )
             core.step()
             self.assertEqual(fired, ["left_2", "room_c"])
             self.assertEqual(room_c_evals, [(0, 1, 3, 4), (0, 1, 3, 4)])
@@ -236,11 +238,15 @@ class SceneByRoomKernelRegressionTest(KernelTestCase):
         self.assertEqual(scene_state.occupants(ROOM_B_PATH), (5,))
         core.step()
         core.step()
-        self.assertNotIn(ROOM_B_PATH, _by_room(core.state()))
+        self.assertNotIn(
+            ROOM_B_PATH, _by_room(core.world().snapshot_with_index())
+        )
         self.assertEqual(scene_state.occupants(ROOM_C_PATH), (5,))
         core.step()
         core.step()
-        self.assertNotIn(ROOM_C_PATH, _by_room(core.state()))
+        self.assertNotIn(
+            ROOM_C_PATH, _by_room(core.world().snapshot_with_index())
+        )
         self.assertIsNone(scene_state.room_of(5))
 
 
@@ -292,7 +298,7 @@ class SceneByRoomWorldRegressionTest(FastTestCase):
             self.enterContext(mock.patch.object(mod, attr, fn))
         core.load(load_order.LOAD_ORDER)
 
-        id_table = core.value(core.state(), None, identity.KEY)
+        id_table = core.world().global_data().get(identity.KEY)
         assert isinstance(id_table, Mapping)
         act0 = core.Action("0", core.idle.name, None, 100, 1)
         act1 = core.Action("1", core.idle.name, None, 100, 1)
@@ -386,7 +392,7 @@ class SceneByRoomWorldRegressionTest(FastTestCase):
         self.assertEqual(check_place.check_bagging_consistency(), [])
 
         corrupted = core.with_index_updates(
-            core.state(),
+            core.world().snapshot_with_index(),
             scene_state.BY_ROOM,
             {ROOM_B_PATH: {"1": 1, "3": 3}},
         )
@@ -399,7 +405,7 @@ class SceneByRoomWorldRegressionTest(FastTestCase):
 
         ghost = "残余区" + os.sep + "残余房"
         corrupted_ghost = core.with_index_updates(
-            core.state(),
+            core.world().snapshot_with_index(),
             scene_state.BY_ROOM,
             {ROOM_B_PATH: {"3": 3}, ghost: {"1": 1}},
         )

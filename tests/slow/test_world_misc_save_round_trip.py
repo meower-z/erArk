@@ -71,7 +71,7 @@ class WorldMiscSaveRoundTripTest(SlowTestCase):
             plan.SLEEP_SAVE,
         )
         saved = {key: _store.get(None, key) for key in keys}
-        saved_clock = core.state().clock
+        saved_clock = core.world().clock
         save_handle.establish_save(SAVE_ID)
         try:
             with kernel_data.writing():
@@ -89,7 +89,7 @@ class WorldMiscSaveRoundTripTest(SlowTestCase):
             )
         for key in keys:
             self.assertEqual(_store.get(None, key), saved[key], key)
-        self.assertEqual(core.state().clock, saved_clock)
+        self.assertEqual(core.world().clock, saved_clock)
         for _ in range(3):
             instruct(self.world, constant.Instruct.WAIT)
-        self.assertEqual(core.state().clock, saved_clock + 15)
+        self.assertEqual(core.world().clock, saved_clock + 15)

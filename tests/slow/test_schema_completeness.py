@@ -32,7 +32,7 @@ class SchemaCompletenessTest(SlowTestCase):
         self.assertIsNone(reg.table(actions.SETTLED_DAY).default)
         self.assertIs(reg.table(actions.OPEN).default, False)
 
-        game = core.state()
+        game = core.world().snapshot_with_index()
         for who, char in game.characters.items():
             for key in char.data:
                 self.assertEqual(

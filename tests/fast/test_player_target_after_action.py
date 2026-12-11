@@ -34,7 +34,7 @@ class PlayerTargetAfterActionTest(FastTestCase):
         super().setUp()
         self.player = self.world.chara(0, "博士")
         self.world.chara(GONE, "离开的干员", position=ELSEWHERE)
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
 
     def test_target_who_left_is_replaced(self) -> None:
         """交互对象（干员1）已离开：换成场景里的干员2"""

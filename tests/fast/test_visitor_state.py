@@ -42,8 +42,8 @@ class VisitorStateTest(FastTestCase):
         旧罗德岛对象缺了移动标记时交回 1，移动标记读到 False。访客、上次来访时刻与邀请的目标和进度写进 GameState。
         属性从对象上删掉。换id后访客与邀请目标是新id，访客的顺序不变
         """
-        leave = game_time.at(core.state().clock + 1440)
-        last = game_time.at(core.state().clock - 1440)
+        leave = game_time.at(core.world().clock + 1440)
+        last = game_time.at(core.world().clock - 1440)
         island = SimpleNamespace(
             visitor_info={7: leave, 8: leave},
             last_visitor_time=last,

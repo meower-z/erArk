@@ -356,8 +356,31 @@ def period_time(
     return datetime.datetime(day.year, day.month, day.day, hour, minute)
 
 
-_kernel_left: object = None
-""" 上一次 play / start 停下时的 GameState：内核还是它时接着跑，不重新投影 """
+_kernel_left: tuple[object, int, int, object] | None = None
+""" 上一次 play / start 停下时的 (World, epoch, pending_feed_count, snapshot)：未变时接着跑，不重新投影 """
+
+
+def _kernel_changed() -> bool:
+    """判断当前活跃 World 相对上一次 play / sync 停下时是否发生实质状态变化"""
+    from Script.Kernel import core
+
+    if _kernel_left is None:
+        return True
+    w = core.world()
+    prev_w, prev_epoch, prev_feed, prev_snap = _kernel_left
+    if w is not prev_w:
+        return True
+    if w.epoch == prev_epoch and w.journal.pending_feed_count == prev_feed:
+        return False
+    return w.snapshot_with_index() != prev_snap
+
+
+def _record_kernel_left() -> tuple[object, int, int, object]:
+    """记录当前活跃 World 句柄、epoch、待回流计数与快照"""
+    from Script.Kernel import core
+
+    w = core.world()
+    return (w, w.epoch, w.journal.pending_feed_count, w.snapshot_with_index())
 
 
 def sync(keep_queue: bool = False) -> None:
@@ -369,7 +392,7 @@ def sync(keep_queue: bool = False) -> None:
 
     global _kernel_left
     core.load(load_order.LOAD_ORDER)
-    if core.state() is not _kernel_left:
+    if _kernel_changed():
         behave(0, start_time=game_time.now(), duration=0)
         if not keep_queue:
             with kernel_data.writing():
@@ -378,8 +401,8 @@ def sync(keep_queue: bool = False) -> None:
                     if cid:
                         goals.drop(cid)
                         npc_constraints.clear(cid)
-        core.reset_state(kernel_data.reprojected(core.state()))
-        _kernel_left = core.state()
+        core.reset_state(kernel_data.reprojected(core.world()))
+        _kernel_left = _record_kernel_left()
 
 
 def play(
@@ -420,13 +443,14 @@ def play(
             with kernel_project.stepping():
                 core.step()
             steps += 1
-            game = core.state()
+            w = core.world()
             if (
                 stop_at_same_minute
                 and ran
                 and all(
-                    not c.action.end_settled and c.action.end_time > game.clock
-                    for c in game.characters.values()
+                    not (act := w.action(who)).end_settled
+                    and act.end_time > w.clock
+                    for who in w.character_keys()
                 )
             ):
                 break
@@ -434,7 +458,7 @@ def play(
         pass
     finally:
         player_pick.chooser = saved
-        _kernel_left = core.state()
+        _kernel_left = _record_kernel_left()
     return steps
 
 
@@ -456,7 +480,7 @@ def npc_turn(character_id: int, keep_queue: bool = False) -> None:
 
     global _kernel_left
     sync(keep_queue)
-    game = core.state()
+    game = core.world().snapshot_with_index()
     who = str(character_id)
     characters = {
         key: replace(

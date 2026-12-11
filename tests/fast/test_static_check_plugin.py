@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     core.reset_state(core.GameState(clock, Map({"0": player}), core.EMPTY_DATA))
     core.step()
-    assert core.state().characters["0"].action.status is core.ActionStatus.IN_PROGRESS
+    assert core.world().action("0").status is core.ActionStatus.IN_PROGRESS
     assert sc.flush_worker(5.0)
     sess.leave_session(backend_load_order.BACKEND_LOAD_ORDER)
     assert sc.active_worker() is None
@@ -252,9 +252,7 @@ class StaticCheckPluginLifecycleTest(FastTestCase):
         ):
             core.step()
             self.assertEqual(submitted, [])
-            self.assertEqual(
-                core.state().characters[actions.PLAYER].action.duration, 5
-            )
+            self.assertEqual(core.world().action(actions.PLAYER).duration, 5)
         core.reset_state(ready)
         with (
             mock.patch.object(sc_plugin, "_worker", spy_worker),

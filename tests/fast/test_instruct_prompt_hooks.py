@@ -248,7 +248,7 @@ class HandleInstructPromptsTest(FastTestCase):
         self.player = self.world.chara(0, "博士")
         self.world.chara(NPC, "干员")
         aim(self.player.cid, NPC)
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
 
     def answer(self, slot: str, *replies: object) -> list[tuple[object, ...]]:
         """

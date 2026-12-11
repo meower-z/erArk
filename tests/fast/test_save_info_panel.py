@@ -342,7 +342,7 @@ class SaveInfoPanelTest(FastTestCase):
         with open(index.file("0", index.CACHE_FILE), "wb") as f:
             f.write(b"cos\nsystem\n(Vecho bad\ntR.")
 
-        before = core.state()
+        before = core.world().snapshot_with_index()
         self.run_panel(False, "0", "0", "0", "返回")
 
         first_page = "\n".join(self.driver.pages[0])
@@ -353,7 +353,7 @@ class SaveInfoPanelTest(FastTestCase):
         self.assertIn("读档被拒绝", self.driver.waits[0])
         self.assertIn("0", self.driver.waits[0])
         self.assertIn(index.CACHE_FILE, self.driver.waits[0])
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
 
     def test_programming_errors_propagate_at_panel_boundary(self) -> None:
         """面板边界注入的 TypeError 与 KeyError 不会被拒绝捕获逻辑吞掉。"""

@@ -318,7 +318,7 @@ class LegacyMedicalSaveTest(StaffCase):
     def test_malformed_v28_save_is_refused(self) -> None:
         """版本 28 存档中 data 字段类型损坏时读档抛 SaveRefused 且内核状态保持不变"""
         self.write_v28(lambda d: d.update(data=[]))
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaisesRegex(index.SaveRefused, SLOT):
             save_handle.input_load_save(SLOT)
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)

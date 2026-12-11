@@ -65,7 +65,12 @@ class PickReadsOnlyTest(FastTestCase):
 
         def write() -> None:
             core.reset_state(
-                core.with_value(core.state(), "1", "test.pick_write", 1)
+                core.with_value(
+                    core.world().snapshot_with_index(),
+                    "1",
+                    "test.pick_write",
+                    1,
+                )
             )
             player_pick.back()
 

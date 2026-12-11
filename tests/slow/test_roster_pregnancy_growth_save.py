@@ -105,7 +105,7 @@ class RosterPregnancyGrowthSaveTest(SlowTestCase):
 
         # 读档后正常推进一步
         self.instruct(constant.Instruct.WAIT)
-        self.assertGreater(core.state().clock, 0)
+        self.assertGreater(core.world().clock, 0)
         self.assertEqual(roster.forbidden(), expected_forbidden)
         self.assertEqual(pregnancy.milk_max(adult_id), 245)
         self.assertIsNotNone(

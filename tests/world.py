@@ -112,7 +112,8 @@ def set_clock(dt: datetime.datetime) -> None:
     from Script.Design import game_time
     from Script.Kernel import core
 
-    core.reset_state(replace(core.state(), clock=game_time.minutes(dt)))
+    snap = core.world().snapshot_with_index()
+    core.reset_state(replace(snap, clock=game_time.minutes(dt)))
 
 
 def start_time() -> datetime.datetime:
@@ -128,8 +129,31 @@ def start_time() -> datetime.datetime:
     return game_time.to_game_time(datetime.datetime(*START_TIME))
 
 
-_left: object = None
-""" 上一次 act 停下时的 GameState """
+_left: tuple[object, int, int, object] | None = None
+""" 上一次 act 停下时的 (World, epoch, pending_feed_count, snapshot) """
+
+
+def _world_changed() -> bool:
+    """判断当前活跃 World 相对上一次 act 停下时是否发生实质状态变化"""
+    from Script.Kernel import core
+
+    if _left is None:
+        return True
+    w = core.world()
+    prev_w, prev_epoch, prev_feed, prev_snap = _left
+    if w is not prev_w:
+        return True
+    if w.epoch == prev_epoch and w.journal.pending_feed_count == prev_feed:
+        return False
+    return w.snapshot_with_index() != prev_snap
+
+
+def _record_left() -> tuple[object, int, int, object]:
+    """记录当前活跃 World 句柄、epoch、待回流计数与快照"""
+    from Script.Kernel import core
+
+    w = core.world()
+    return (w, w.epoch, w.journal.pending_feed_count, w.snapshot_with_index())
 
 
 def act(fn: Callable[[], object]) -> None:
@@ -159,15 +183,14 @@ def act(fn: Callable[[], object]) -> None:
 
     global _left
     core.load(load_order.LOAD_ORDER)
-    game = core.state()
-    if game is not _left:
-        core.reset_state(kernel_data.reprojected(game))
+    if _world_changed():
+        core.reset_state(kernel_data.reprojected(core.world()))
     saved, player_pick.chooser = player_pick.chooser, chooser
     try:
         while True:
             core.step()
     except player_pick.LeftGame:
-        _left = core.state()
+        _left = _record_left()
     finally:
         player_pick.chooser = saved
 
@@ -273,7 +296,7 @@ class MinimalWorld:
         from Script.Core import constant
         from Script.Kernel import core
 
-        self._data = core.state().data
+        self._data = core.world().global_data()
         self._config_baseline = copy.deepcopy(vars(normal_config.config_normal))
         self._scene_data = constant.scene_data
         self._scenes = dict(self._scene_data)

@@ -67,7 +67,7 @@ class PeriodicClockStopTest(FastTestCase):
         base = game_time.minutes(start_dt)
         p_dur = duration if player_duration is None else player_duration
         core.load(backend_load_order.BACKEND_LOAD_ORDER)
-        state = core.state()
+        state = core.world().snapshot_with_index()
         characters = Map(
             {
                 "0": core.Character(
@@ -92,7 +92,7 @@ class PeriodicClockStopTest(FastTestCase):
         )
         core.reset_state(
             core.with_data(
-                core.GameState(base, characters, core.state().data),
+                core.GameState(base, characters, core.world().global_data()),
                 {
                     time_hooks.TICKED: base,
                     time_hooks.SETTLED_DAY: game_time.day(base),
@@ -142,9 +142,9 @@ class PeriodicClockStopTest(FastTestCase):
             ),
         ):
             core.step()
-        self.assertEqual(core.state().clock, base + 5)
+        self.assertEqual(core.world().clock, base + 5)
         self.assertIs(
-            core.state().characters[str(self.npc)].action.status,
+            core.world().action(str(self.npc)).status,
             core.ActionStatus.INTERRUPTED,
         )
 
@@ -172,15 +172,15 @@ class PeriodicClockStopTest(FastTestCase):
             ),
         ):
             core.step()
-            self.assertEqual(core.state().clock, base + 5)
+            self.assertEqual(core.world().clock, base + 5)
             self.assertIs(
-                core.state().characters[str(self.npc)].action.status,
+                core.world().action(str(self.npc)).status,
                 core.ActionStatus.IN_PROGRESS,
             )
             core.step()
-        self.assertEqual(core.state().clock, base + 10)
+        self.assertEqual(core.world().clock, base + 10)
         self.assertIs(
-            core.state().characters[str(self.npc)].action.status,
+            core.world().action(str(self.npc)).status,
             core.ActionStatus.INTERRUPTED,
         )
 
@@ -224,9 +224,9 @@ class PeriodicClockStopTest(FastTestCase):
             ),
         ):
             core.step()
-        self.assertEqual(core.state().clock, base + 5)
+        self.assertEqual(core.world().clock, base + 5)
         self.assertIs(
-            core.state().characters[str(self.npc)].action.status,
+            core.world().action(str(self.npc)).status,
             core.ActionStatus.INTERRUPTED,
         )
 
@@ -239,7 +239,7 @@ class PeriodicClockStopTest(FastTestCase):
         visited: list[int] = []
 
         def dynamic_early_end(cid: int) -> bool:
-            return cid == self.npc and core.state().clock >= base + 12
+            return cid == self.npc and core.world().clock >= base + 12
 
         with (
             mock.patch.object(realtime_settle, "character_aotu_change_value"),
@@ -252,10 +252,10 @@ class PeriodicClockStopTest(FastTestCase):
         ):
             for _ in range(3):
                 core.step()
-                visited.append(core.state().clock)
+                visited.append(core.world().clock)
         self.assertEqual(visited, [base + 5, base + 10, base + 15])
         self.assertIs(
-            core.state().characters[str(self.npc)].action.status,
+            core.world().action(str(self.npc)).status,
             core.ActionStatus.INTERRUPTED,
         )
 
@@ -273,7 +273,7 @@ class PeriodicClockStopTest(FastTestCase):
             mock.patch.object(handle_npc_ai, "early_end", return_value=False),
         ):
             core.step()
-        self.assertEqual(core.state().clock, base + 3)
+        self.assertEqual(core.world().clock, base + 3)
 
         base = self._setup_quiet_stretch(start_dt, 60, constant.Behavior.WAIT)
         due_dt = start_dt + datetime.timedelta(minutes=8)
@@ -293,13 +293,13 @@ class PeriodicClockStopTest(FastTestCase):
             ),
         ):
             core.step()
-            self.assertEqual(core.state().clock, base + 5)
+            self.assertEqual(core.world().clock, base + 5)
             core.step()
-            self.assertEqual(core.state().clock, base + 7)
+            self.assertEqual(core.world().clock, base + 7)
             core.step()
-            self.assertEqual(core.state().clock, base + 8)
+            self.assertEqual(core.world().clock, base + 8)
             self.assertIn(2, commission.finished())
-            self.assertIn(identity.KEY, core.state().data)
+            self.assertIn(identity.KEY, core.world().global_data())
 
         midnight_start = datetime.datetime(2019, 3, 1, 23, 57)
         base = self._setup_quiet_stretch(
@@ -313,4 +313,4 @@ class PeriodicClockStopTest(FastTestCase):
             mock.patch.object(handle_npc_ai, "early_end", return_value=False),
         ):
             core.step()
-        self.assertEqual(core.state().clock, base + 3)
+        self.assertEqual(core.world().clock, base + 3)

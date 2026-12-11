@@ -276,7 +276,7 @@ class IdempotentInterruptAndEndLifecycleTest(KernelTestCase):
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
-            seen_pick.append(core.state().characters[who].action)
+            seen_pick.append(core.world().action(who))
             return core.Intercept(core.new_action(rest, who, 50))
 
         chars = Map(
@@ -327,12 +327,12 @@ class IdempotentInterruptAndEndLifecycleTest(KernelTestCase):
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
-            picked.append((who, core.state().characters[who].action))
+            picked.append((who, core.world().action(who)))
             return core.Intercept(core.new_action(hold, who, 40))
 
         self.start(game(10, {"a": 25}, {"a": {"spawn": True}}), toy)
         core.step()
-        added = core.state().characters["new"].action
+        added = core.world().action("new")
         self.assertEqual(
             (_summary(added), added.start),
             (("new", core.idle.name, 0, ST.FINISHED, None, True), 10),
@@ -367,14 +367,14 @@ class IdempotentInterruptAndEndLifecycleTest(KernelTestCase):
 
         @toy.event("Ping", flag("ping"))
         def ping(who: str) -> core.Effects:
-            seen_event.append(core.state().characters[who].action)
+            seen_event.append(core.world().action(who))
             return (core.StateChange(who, "ping", True, None),)
 
         picks_a = iter((quick, rest))
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
-            seen_pick.append(core.state().characters[who].action)
+            seen_pick.append(core.world().action(who))
             kind = next(picks_a, rest) if who == "a" else rest
             dur = 0 if kind is quick else 50
             return core.Intercept(core.new_action(kind, who, dur))
@@ -412,7 +412,7 @@ class IdempotentInterruptAndEndLifecycleTest(KernelTestCase):
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
-            seen_pick.append(core.state().characters[who].action)
+            seen_pick.append(core.world().action(who))
             if not sent[0]:
                 sent[0] = True
                 return core.Intercept(edits.edit_action("panel_probe"))
@@ -422,7 +422,7 @@ class IdempotentInterruptAndEndLifecycleTest(KernelTestCase):
         core.reset_state(game(10, {"0": 10}))
         core.step()
         core.step()
-        self.assertEqual(core.state().clock, 10)
+        self.assertEqual(core.world().clock, 10)
         self.assertEqual(
             _summary(seen_pick[1]),
             ("0", edits.EDIT, 0, ST.FINISHED, None, True),
@@ -441,7 +441,7 @@ class GameplayResolutionCallerTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅")
         core.load(load_order.LOAD_ORDER)
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
         clock = game_time.minutes(start)
         act_npc = core.Action(
             "1",
@@ -451,7 +451,7 @@ class GameplayResolutionCallerTest(FastTestCase):
             30,
         )
         act_player = core.Action("0", core.idle.name, None, clock, 30)
-        base = core.state()
+        base = core.world().snapshot_with_index()
         chars = Map(
             {
                 "0": core.Character(act_player, base.characters["0"].data),
@@ -481,12 +481,12 @@ class GameplayResolutionCallerTest(FastTestCase):
             character_behavior, "target_left", lambda cid, g: cid == 1
         ):
             core.step()
-            interrupted = core.state().characters["1"].action
+            interrupted = core.world().action("1")
             self.assertEqual(
                 _summary(interrupted),
                 ("1", actions.behave.name, 30, ST.INTERRUPTED, clock, False),
             )
-            self.assertIsNone(actions._target_left_for(core.state(), "1"))
+            self.assertIsNone(actions._target_left_for(core.world(), "1"))
             kernel_data.put(
                 activity.set_behavior,
                 1,

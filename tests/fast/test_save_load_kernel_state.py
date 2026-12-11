@@ -102,7 +102,7 @@ def game(clock: int, ends: dict[str, int]) -> core.GameState:
         "settled_day": clock // 1440,
         "nested": ((1,), ()),
         **{
-            key: core.value(core.state(), None, key)
+            key: core.world().global_data().get(key)
             for key in (
                 warehouse.KEY,
                 playthrough.SETTINGS,
@@ -112,7 +112,7 @@ def game(clock: int, ends: dict[str, int]) -> core.GameState:
         },
     }
     core.reset_state(core.GameState(clock, characters, core.frozen_data(data)))
-    return core.state()
+    return core.world().snapshot_with_index()
 
 
 def write() -> None:
@@ -165,13 +165,13 @@ class KernelStateTest(FastTestCase):
         @core.action(f"{toy.__name__}.Work")
         @own
         def work(_act: core.Action) -> core.Effects:
-            trace.append(("start", core.state().clock))
+            trace.append(("start", core.world().clock))
             return ()
 
         @core.input_hook(core.pick_next_action)
         @own
         def pick(who: str) -> core.Intercept[core.Action]:
-            trace.append(("pick", core.state().clock))
+            trace.append(("pick", core.world().clock))
             if len(trace) == 1:
                 try:
                     kernel_state.load(SAVE_ID)
@@ -182,7 +182,7 @@ class KernelStateTest(FastTestCase):
         core.load((toy,))
         core.step()
         self.assertEqual(trace, [("pick", 10)])
-        self.assertEqual(core.state(), saved)
+        self.assertEqual(core.world().snapshot_with_index(), saved)
         core.step()
         self.assertEqual(trace, [("pick", 10), ("pick", 500), ("start", 500)])
 
@@ -202,7 +202,7 @@ class KernelStateTest(FastTestCase):
             playthrough.set_setting, playthrough.DIFFICULTY, 1, 3
         )
         normal_config.system_setting.base_setting[1] = 0
-        start = core.state().clock
+        start = core.world().clock
         saved = game(start + 800, {"0": start + 800})
         save_handle.establish_save(SAVE_ID)
         kernel_data.set_world(
@@ -215,7 +215,7 @@ class KernelStateTest(FastTestCase):
         self.assertEqual(playthrough.setting(playthrough.DIFFICULTY, 1), 3)
         self.assertIs(normal_config.system_setting, settings)
         self.assertEqual(settings.base_setting[1], 1)
-        loaded = core.state()
+        loaded = core.world().snapshot_with_index()
         data = dict(loaded.data)
         data.pop("roster.offstage")
         for key in (
@@ -272,7 +272,7 @@ class KernelStateTest(FastTestCase):
         for cid in range(3):
             self.world.chara(cid, f"角色{cid}")
         kernel_data.written(country.fill)
-        clock = core.state().clock + 800
+        clock = core.world().clock + 800
         data: core.JSON = {"behavior_id": "share_blankly", "minutes": 10}
         ended_at = {"0": (None, clock - 10), "1": (True, clock - 10)}
         characters = Map(
@@ -295,9 +295,9 @@ class KernelStateTest(FastTestCase):
                     {
                         "ticked": clock,
                         "settled_day": clock // 1440,
-                        identity.KEY: core.value(
-                            core.state(), None, identity.KEY
-                        ),
+                        identity.KEY: core.world()
+                        .global_data()
+                        .get(identity.KEY),
                     }
                 ),
             )
@@ -305,7 +305,7 @@ class KernelStateTest(FastTestCase):
         save_handle.establish_save(SAVE_ID)
         game(10, {"0": 10})
         save_handle.input_load_save(SAVE_ID)
-        loaded = core.state().characters
+        loaded = core.world().snapshot().characters
         self.assertEqual(
             {
                 who: (c.action.action_id, c.action.start, c.action.duration)
@@ -343,7 +343,7 @@ class KernelStateTest(FastTestCase):
             core.step()
             picked = {
                 who
-                for who, c in core.state().characters.items()
+                for who, c in core.world().snapshot().characters.items()
                 if c.action.duration == 60
             }
         self.assertEqual(ended, ["1", "2"], "还没收尾的两名干员各收尾一次")
@@ -467,11 +467,13 @@ class KernelStateTest(FastTestCase):
                     legacy_save.write_head(SAVE_ID, head)
                 with open(cache_path, "wb") as f:
                     f.write(raw_cache)
-                before_state = core.state()
+                before_state = core.world().snapshot_with_index()
                 before_bytes = slot_bytes()
                 with self.assertRaises(index.SaveRefused) as raised:
                     save_handle.input_load_save(SAVE_ID)
                 self.assertIn(SAVE_ID, str(raised.exception))
                 self.assertIn(index.CACHE_FILE, str(raised.exception))
-                self.assertIs(core.state(), before_state)
+                self.assertEqual(
+                    core.world().snapshot_with_index(), before_state
+                )
                 self.assertEqual(slot_bytes(), before_bytes)

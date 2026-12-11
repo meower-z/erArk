@@ -272,10 +272,10 @@ class LegacySaveTest(RosterCase):
 
         self.write_v29(change)
         save_handle.input_load_save(SLOT)
-        self.assertNotIn("base.work", core.state().data)
+        self.assertNotIn("base.work", core.world().global_data())
         stored = cast(
             Mapping[str, Mapping[str, object]],
-            core.state().data[production.KEY],
+            core.world().global_data()[production.KEY],
         )
         self.assertEqual(
             {k: sorted(v) for k, v in stored.items()},
@@ -295,10 +295,10 @@ class LegacySaveTest(RosterCase):
         for name, change in cases.items():
             with self.subTest(name):
                 self.write_v29(change)
-                before = core.state()
+                before = core.world().snapshot_with_index()
                 with self.assertRaisesRegex(index.SaveRefused, SLOT):
                     save_handle.input_load_save(SLOT)
-                self.assertIs(core.state(), before)
+                self.assertEqual(core.world().snapshot_with_index(), before)
 
     def test_load_repairs_legacy_diplomats(self) -> None:
         """验证读档修复缺失驻外标记的 131 岗位角色：在外交名册者补回标记，其余转为 132，再读档无变化。"""
@@ -313,7 +313,7 @@ class LegacySaveTest(RosterCase):
         self.assertEqual(flags.get(posted, "in_diplomatic_visit"), abroad)
         self.assertEqual(chara_life.work_type(posted), 131)
         self.assertEqual(chara_life.work_type(stale), 132)
-        repaired = core.state()
+        repaired = core.world().snapshot_with_index()
         save_handle.establish_save(SLOT)
         save_handle.input_load_save(SLOT)
-        self.assertEqual(core.state().data, repaired.data)
+        self.assertEqual(core.world().global_data(), repaired.data)

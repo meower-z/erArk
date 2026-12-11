@@ -44,7 +44,7 @@ class InstructHandlersChooseTest(SmallWorldTestCase):
         player = self.small_world.chara(0, "博士")
         self.small_world.chara(NPC, "干员")
         aim(player.cid, NPC)
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
 
     def pick(self, instruct_id: str) -> "core.Action | None":
         """

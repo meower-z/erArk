@@ -14,7 +14,11 @@ from tests.fast.base import FastTestCase
 
 def _strategies(table: dict[str, int]) -> None:
     """内核换成全局键 base.power_strategy 为 table 的状态"""
-    core.reset_state(core.with_value(core.state(), None, power.KEY, table))
+    core.reset_state(
+        core.with_value(
+            core.world().snapshot_with_index(), None, power.KEY, table
+        )
+    )
 
 
 class FacilityPowerDefaultTest(FastTestCase):

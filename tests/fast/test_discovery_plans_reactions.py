@@ -54,7 +54,7 @@ class DiscoveryPlansReactionsTest(FastTestCase):
             无
             """
             player_starts.append(
-                (activity.behavior(player.cid).behavior_id, core.state().clock)
+                (activity.behavior(player.cid).behavior_id, core.world().clock)
             )
             if len(player_starts) == 1:
                 hidden_sex_service.plan_discovery(FINDER)
@@ -74,7 +74,7 @@ class DiscoveryPlansReactionsTest(FastTestCase):
             if behavior.behavior_id == constant.Behavior.SHARE_BLANKLY:
                 return 1
             settled.append(
-                (character_id, behavior.behavior_id, core.state().clock)
+                (character_id, behavior.behavior_id, core.world().clock)
             )
             return 1
 
@@ -100,7 +100,7 @@ class DiscoveryPlansReactionsTest(FastTestCase):
             Return arguments:
             ChoiceResult -- 选中 "5" 的选择结果
             """
-            opened.append(core.state().clock)
+            opened.append(core.world().clock)
             return ChoiceResult(prompt.prompt_id, "5")
 
         with (

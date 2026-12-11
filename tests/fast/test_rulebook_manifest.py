@@ -65,7 +65,7 @@ class RulebookManifestTest(FastTestCase):
         with kernel_data.writing():
             activity.set_behavior(1)
         self.assertEqual(activity.behavior_start_time(1), 0)
-        self.assertEqual(activity.behavior_start_time(1, core.state()), 0)
+        self.assertEqual(activity.behavior_start_time(1, core.world()), 0)
         self.assertEqual(game_time.judge_work_today(1), 1)
         self.assertEqual(game_time.judge_entertainment_time(1), 0)
 
@@ -77,7 +77,7 @@ class RulebookManifestTest(FastTestCase):
             expected_min = game_time.minutes(dt)
             self.assertEqual(activity.behavior_start_time(1), expected_min)
             self.assertEqual(
-                activity.behavior_start_time(1, core.state()), expected_min
+                activity.behavior_start_time(1, core.world()), expected_min
             )
             expected_work = 1 if dt.weekday() < 6 else 0
             self.assertEqual(game_time.judge_work_today(1), expected_work)

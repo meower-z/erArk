@@ -47,42 +47,42 @@ class SingleSourceRosterTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
 
     def test_single_source_crud_never_writes_key_or_touches_player(
         self,
     ) -> None:
         """全部名册写操作直接更新 GameState.characters，不写 roster.active，且绝不移出玩家 0"""
-        self.assertNotIn(roster.ACTIVE, core.state().data)
-        self.assertEqual(sorted(core.state().characters), ["0", "1", "2"])
+        self.assertNotIn(roster.ACTIVE, core.world().global_data())
+        self.assertEqual(list(core.world().character_keys()), ["0", "1", "2"])
         self.assertFalse(roster.has(0))
         self.assertTrue(roster.has(1))
         self.assertEqual(roster.count(), 2)
         self.assertEqual(roster.active_sorted(), (1, 2))
 
         kernel_data.put(roster.discard, 0)
-        self.assertIn("0", core.state().characters)
+        self.assertIn("0", core.world().character_keys())
         with self.assertRaises(KeyError):
             kernel_data.put(roster.remove, 0)
 
         kernel_data.put(roster.clear_active)
-        self.assertEqual(list(core.state().characters), ["0"])
+        self.assertEqual(list(core.world().character_keys()), ["0"])
         self.assertEqual(roster.active_sorted(), ())
-        self.assertNotIn(roster.ACTIVE, core.state().data)
+        self.assertNotIn(roster.ACTIVE, core.world().global_data())
 
         kernel_data.put(roster.set_active, [2, 1])
-        self.assertEqual(sorted(core.state().characters), ["0", "1", "2"])
+        self.assertEqual(list(core.world().character_keys()), ["0", "1", "2"])
         kernel_data.put(roster.drop_active, {0, 1})
-        self.assertEqual(sorted(core.state().characters), ["0", "2"])
+        self.assertEqual(list(core.world().character_keys()), ["0", "2"])
 
-        before_snap = core.state()
+        before_snap = core.world().snapshot_with_index()
         with kernel_data.scratch():
             roster.remove(2)
             roster.add(2)
             roster.add(1)
             roster.remove(1)
             self.assertEqual(sorted(core.world().character_keys()), ["0", "2"])
-        self.assertEqual(core.state(), before_snap)
+        self.assertEqual(core.world().snapshot_with_index(), before_snap)
 
     def test_offstage_round_trip_and_same_step_growth_eligibility(
         self,
@@ -90,20 +90,20 @@ class SingleSourceRosterTest(FastTestCase):
         """离场停放与回岛恢复完整保留角色数据，同一步 102->103 成长通过资格校验，101/102 仍被拒"""
         kernel_data.set_needs(2, hunger=num.from_int(77))
         kernel_data.put(roster.remove, 2)
-        self.assertNotIn("2", core.state().characters)
+        self.assertNotIn("2", core.world().character_keys())
         offstage = cast(
             Mapping[str, Mapping[str, core.JSON]],
-            core.value(core.state(), None, _store.OFFSTAGE),
+            core.world().global_data().get(_store.OFFSTAGE),
         )
         self.assertIn("2", offstage)
         self.assertEqual(needs.of(2)["hunger"], num.from_int(77))
 
         kernel_data.put(roster.add, 2)
-        self.assertIn("2", core.state().characters)
+        self.assertIn("2", core.world().character_keys())
         self.assertEqual(needs.of(2)["hunger"], num.from_int(77))
         offstage_after = cast(
             Mapping[str, Mapping[str, core.JSON]],
-            core.value(core.state(), None, _store.OFFSTAGE) or {},
+            core.world().global_data().get(_store.OFFSTAGE) or {},
         )
         self.assertNotIn("2", offstage_after)
 
@@ -111,14 +111,14 @@ class SingleSourceRosterTest(FastTestCase):
         with kernel_data.writing():
             abilities.talent(9301)[102] = 1
             roster.discard(9301)
-        self.assertNotIn("9301", core.state().characters)
+        self.assertNotIn("9301", core.world().character_keys())
         with self.assertRaises(ValueError):
             kernel_data.put(roster.add, 9301)
         with kernel_data.writing():
             abilities.talent(9301)[102] = 0
             abilities.talent(9301)[103] = 1
             roster.add(9301)
-        self.assertIn("9301", core.state().characters)
+        self.assertIn("9301", core.world().character_keys())
 
     def test_pick_draft_carries_and_replays_roster_mutations(self) -> None:
         """玩家选择草稿里的名册增删编码进 Edit 行动并在重放时生效，状态漂移时重放报 RuntimeError"""
@@ -133,7 +133,7 @@ class SingleSourceRosterTest(FastTestCase):
         carried = cast(Mapping[str, Any], act.action_data)["effects"]
         self.assertIn({"op": "remove_character", "who": "2"}, carried)
 
-        with kernel_data.scratch(core.state()):
+        with kernel_data.scratch():
             core.replay_pick_draft(carried, ())
             after = core.world().snapshot_with_index()
         self.assertNotIn("2", after.characters)
@@ -161,7 +161,7 @@ class SingleSourceRosterTest(FastTestCase):
                 for eff in rejoin_carried
             )
         )
-        with kernel_data.scratch(core.state()):
+        with kernel_data.scratch():
             core.replay_pick_draft(rejoin_carried, ())
             joined = core.world().snapshot_with_index()
         self.assertIn("2", joined.characters)
@@ -209,7 +209,7 @@ class RosterSaveMigrationTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
         kernel_data.written(country.fill)
         kernel_data.written(playthrough.reset_difficulty_and_birth)
 
@@ -237,7 +237,7 @@ class RosterSaveMigrationTest(FastTestCase):
 
         self._rewrite(make_drifted_v30)
         save_handle.input_load_save(self.SLOT)
-        state = core.state()
+        state = core.world().snapshot_with_index()
         self.assertNotIn("roster.active", state.data)
         self.assertEqual(sorted(state.characters), ["0", "2"])
         self.assertEqual(roster.active_sorted(state), (2,))
@@ -258,10 +258,10 @@ class RosterSaveMigrationTest(FastTestCase):
             payload["data"] = []
 
         self._rewrite(corrupt)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaisesRegex(index.SaveRefused, self.SLOT):
             save_handle.input_load_save(self.SLOT)
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
 
     def test_v0_pickle_save_loads_without_roster_active_key(self) -> None:
         """版本 0 旧 pickle 存档的 npc_id_got（含残留 0）载入后直接投影到 characters 且不残留 roster.active"""
@@ -278,7 +278,7 @@ class RosterSaveMigrationTest(FastTestCase):
         )
         legacy_save.write_cache(self.SLOT, legacy)
         save_handle.input_load_save(self.SLOT)
-        state = core.state()
+        state = core.world().snapshot_with_index()
         self.assertNotIn("roster.active", state.data)
         self.assertEqual(sorted(state.characters), ["0", "1"])
         self.assertEqual(roster.active_sorted(state), (1,))
@@ -317,10 +317,10 @@ class RosterStepScalingTest(KernelTestCase):
             for i in range(rounds):
                 with w.transaction():
                     w.set_table("0", key, i + 1)
-                core.state()
+                core.instant()
             elapsed = time.process_time() - t0
             calls = check_mock.call_count
-        self.assertEqual(core.value(core.state(), "0", key), rounds)
+        self.assertEqual(core.world().character_data("0").get(key), rounds)
         return elapsed, calls
 
     def test_commit_scales_o1_from_20_to_200_characters(self) -> None:

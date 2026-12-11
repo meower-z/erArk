@@ -46,7 +46,7 @@ class FailedJudgeMinutesTest(FastTestCase):
         self.player = self.world.chara(0, "博士")
         self.world.chara(NPC, "干员")
         aim(self.player.cid, NPC)
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
 
     def test_failed_judge_takes_failure_minutes(self) -> None:
         """邀请H没过：开始的是邀请H失败，内核时长与名义分钟数都是它的时长"""

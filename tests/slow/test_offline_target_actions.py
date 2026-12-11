@@ -85,9 +85,11 @@ class OfflineTargetActionsTest(SlowTestCase):
         baby_id = self.offline_chara()
         baby = identity.of(baby_id)
         ca.talent(baby_id)[BABY] = 1
-        offstage = cast(Mapping, core.state().data.get(_store.OFFSTAGE) or {})
+        offstage = cast(
+            Mapping, core.world().global_data().get(_store.OFFSTAGE) or {}
+        )
         before = (pickle.dumps(baby), offstage.get(str(baby_id)))
-        clock = core.state().clock
+        clock = core.world().clock
         label = f"[{str(baby.adv).rjust(4, '0')}]:{baby.name}"
         self.world.player.press(label, "抱一抱她")
 
@@ -100,8 +102,10 @@ class OfflineTargetActionsTest(SlowTestCase):
         self.assertEqual(
             self.starts_of(0)[:1], [(constant.Behavior.HOLD_CHILD, 30, None)]
         )
-        self.assertGreaterEqual(core.state().clock - clock, 30)
-        offstage = cast(Mapping, core.state().data.get(_store.OFFSTAGE) or {})
+        self.assertGreaterEqual(core.world().clock - clock, 30)
+        offstage = cast(
+            Mapping, core.world().global_data().get(_store.OFFSTAGE) or {}
+        )
         after = (pickle.dumps(baby), offstage.get(str(baby_id)))
         self.assertNotEqual(after, before, "婴儿的数据没被照顾结算改过")
 

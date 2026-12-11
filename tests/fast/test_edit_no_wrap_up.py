@@ -34,18 +34,18 @@ class EditNoWrapUpTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         core.load(load_order.LOAD_ORDER)
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
         self.log: list[tuple[str, int]] = []
         choices = [self.edit, self.wait]
 
         def chooser() -> None:
-            self.log.append(("pick", core.state().clock))
+            self.log.append(("pick", core.world().clock))
             if not choices:
                 raise ScriptDone
             choices.pop(0)()
 
         def end_action(who: int) -> None:
-            self.log.append((f"end {who}", core.state().clock))
+            self.log.append((f"end {who}", core.world().clock))
 
         for target, name, fn in (
             (player_pick, "chooser", chooser),

@@ -58,7 +58,7 @@ def scripted(who: str) -> tuple[str] | core.Intercept[core.Action]:
     Return arguments:
     Intercept -- 脚本里的行动；别的角色原样交给内层
     """
-    log.append(("pick", who, core.state().clock))
+    log.append(("pick", who, core.world().clock))
     queue = script.get(who)
     if queue is None:
         return (who,)
@@ -76,7 +76,7 @@ def starting(act: core.Action) -> tuple[core.Action]:
     Return arguments:
     tuple -- 原样交给内层
     """
-    log.append(("start", act.who, core.state().clock))
+    log.append(("start", act.who, core.world().clock))
     return (act,)
 
 
@@ -89,7 +89,7 @@ def ending(act: core.Action) -> tuple[core.Action]:
     Return arguments:
     tuple -- 原样交给内层
     """
-    log.append(("over", act.who, core.state().clock))
+    log.append(("over", act.who, core.world().clock))
     return (act,)
 
 
@@ -131,7 +131,7 @@ class ActionLifecycleTest(FastTestCase):
         )
         script[str(AMIYA)] = [kiss, wait(7)] + [wait(30)] * 3
         core.load((*load_order.LOAD_ORDER, sys.modules[__name__]))
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
         self.drift: list[list[int]] = []
         self.gated: core.Action | None = None
         self.gated_cache: tuple = ()
@@ -145,7 +145,7 @@ class ActionLifecycleTest(FastTestCase):
                 if self.gated is None and ("start", "1") in [
                     entry[:2] for entry in log
                 ]:
-                    self.gated = core.state().characters["1"].action
+                    self.gated = core.world().action("1")
                     self.gated_cache = (
                         activity.behavior(AMIYA).behavior_id,
                         activity.behavior(AMIYA).duration,

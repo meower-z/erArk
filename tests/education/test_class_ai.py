@@ -2681,7 +2681,7 @@ def run_loop_round(minute: int, npc_order: list) -> tuple:
     world.set_clock(game_time.now())
     try:
         steps = wait(minute)
-        game = core.state()
+        game = core.world().snapshot()
     finally:
         roster.set_active(saved_roster)
         world.set_clock(game_time.now())

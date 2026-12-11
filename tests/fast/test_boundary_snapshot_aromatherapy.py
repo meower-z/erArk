@@ -211,7 +211,7 @@ class AromatherapySnapshotTest(_AromatherapyWorld):
         """验证快照元数据、剩余次数、目标角色信息及今日已调香配方名的读取结果。"""
         self.given(sessions=2)
         snapshot = self.snapshot()
-        meta = bs.SnapshotMeta(core.state().clock, "aromatherapy")
+        meta = bs.SnapshotMeta(core.world().clock, "aromatherapy")
         self.assertEqual(snapshot.meta, meta)
         self.assertEqual(snapshot.remaining_today, 2)
         target = (snapshot.target_cid, snapshot.target_name)

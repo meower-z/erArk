@@ -273,7 +273,7 @@ class MigratedNpcFlowsTest(FastTestCase):
         kernel_data.put(flags.set, AMIYA, is_h=True, tired=True)
         kernel_data.put(flags.set, KALTSIT, is_h=True)
         kernel_data.set_needs(AMIYA, hit=num.from_int(1))
-        before = core.state()
+        before = core.world().snapshot_with_index()
         self.assertEqual(events.tired_case(AMIYA, before), "group")
         with kernel_data.scratch(before) as w:
             handle_npc_ai.commit_group_sex_tired_exit(AMIYA)
@@ -308,7 +308,7 @@ class MigratedNpcFlowsTest(FastTestCase):
             npc_constraints.request_warden_assist(
                 KALTSIT, constant.Behavior.KISS_H, 5, AMIYA, interrupt=False
             )
-        encoded = kernel_state.encode(core.state())
+        encoded = kernel_state.encode(core.world())
         decoded = kernel_state.decode(encoded, True)
         goal_act = goals.action_for(AMIYA, decoded)
         assert goal_act is not None and isinstance(

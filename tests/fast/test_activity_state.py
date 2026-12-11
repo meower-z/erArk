@@ -149,7 +149,7 @@ class ActivityStateTest(FastTestCase):
 
     def test_given_state_is_read(self) -> None:
         """给出 GameState 时读那个 GameState，不读缓冲区"""
-        before = core.state()
+        before = core.world().snapshot_with_index()
         old = activity.position(NPC)
         activity.set_position(NPC, [*old, "宿舍"])
         self.assertEqual(activity.position(NPC), [*old, "宿舍"])
@@ -223,11 +223,11 @@ class ActivityStateTest(FastTestCase):
 
     def test_target_as_with_game(self) -> None:
         """传入 GameState 读取交互对象时，在 target_as 块内返回块内值，退出块后返回存下的值"""
-        stored = activity.target(NPC, core.state())
+        stored = activity.target(NPC, core.world())
         self.assertNotEqual(stored, NOBODY)
         with activity.target_as(NPC, NOBODY):
-            self.assertEqual(activity.target(NPC, core.state()), NOBODY)
-        self.assertEqual(activity.target(NPC, core.state()), stored)
+            self.assertEqual(activity.target(NPC, core.world()), NOBODY)
+        self.assertEqual(activity.target(NPC, core.world()), stored)
 
     def test_codec_round_trip(self) -> None:
         """十个键经存档编解码往返后不变，写出的版本等于 upgrade.CURRENT 且不低于 22"""

@@ -104,7 +104,7 @@ class NewRoundFromDraftedRoundTest(SlowTestCase):
         self.wait()
         before_round = playthrough.game_round()
         first = kernel_state.first_clock()
-        self.assertGreater(kernel.state().clock, first, "开局后时钟已走过")
+        self.assertGreater(kernel.world().clock, first, "开局后时钟已走过")
         handle_init = new_round.New_Round_Handle.__init__
 
         def inherit_arts(handle: Any) -> None:
@@ -128,12 +128,12 @@ class NewRoundFromDraftedRoundTest(SlowTestCase):
         self.assertEqual(
             playthrough.game_round(), before_round + 1, "周目数加一"
         )
-        self.assertEqual(kernel.state().clock, first, "新周目从开局时刻开始")
+        self.assertEqual(kernel.world().clock, first, "新周目从开局时刻开始")
         self.assertEqual(talent[KEPT_TALENT], 1, "继承了上一周目定下的素质")
         self.assertEqual(talent[DRAFTED_TALENT], 0, "草稿里的素质进了新周目")
 
         self.wait()
-        self.assertEqual(kernel.state().clock, first + 5, "新周目里照常等待")
+        self.assertEqual(kernel.world().clock, first + 5, "新周目里照常等待")
         self.assertNotIn(
             edits.EDIT,
             [action_id for action_id, _ in self.player_starts()],

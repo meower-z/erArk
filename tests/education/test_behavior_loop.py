@@ -196,13 +196,13 @@ def run_one_round(minute: int) -> tuple:
     tuple -- (玩家阶段停下时的时钟, 内核步数, 行动早已结束、还没选下一个行动的干员列表)
     """
     steps = wait(minute)
-    game = core.state()
+    w = core.world()
     stuck = [
         int(who)
-        for who, c in game.characters.items()
-        if who != "0" and c.action.end_time < game.clock
+        for who in w.character_keys()
+        if who != "0" and w.action(who).end_time < w.clock
     ]
-    return game.clock, steps, stuck
+    return w.clock, steps, stuck
 
 
 error_list = []
@@ -470,9 +470,9 @@ def run_l4_step(minute: int, class_period: int) -> tuple:
         steps = wait(minute)
     finally:
         realtime_settle.get_true_add_time = _orig_true_add
-    game = core.state()
-    act = game.characters[str(l4_id)].action
-    return steps, act.end_time >= game.clock, list(L4_RT_LOG)
+    w = core.world()
+    act = w.action(str(l4_id))
+    return steps, act.end_time >= w.clock, list(L4_RT_LOG)
 
 
 def l4_log_text(log: list) -> list:

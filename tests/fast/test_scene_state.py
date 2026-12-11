@@ -57,7 +57,7 @@ def _synthetic_indexed_state(
             for cid in range(1, n_npcs + 1):
                 activity.set_position(cid, rooms[cid % len(rooms)])
             roster.set_active(range(1, n_npcs + 1), characters={})
-        state = core.state()
+        state = core.world().snapshot_with_index()
     finally:
         core.reset_state(prev)
     return state, [os.sep.join(room) for room in rooms]
@@ -87,7 +87,7 @@ class SceneStateTest(FastTestCase):
         """scene.closed 默认与写入均保持持久化 Map，读取直接返回不复制，无变化写入与清理不触发重放"""
         self.assertIs(scene_state.closed(), core.EMPTY_DATA)
         kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 1)
-        first = core.state()
+        first = core.world().snapshot_with_index()
         raw_first = first.data[scene_state.CLOSED]
         self.assertTrue(kernel_state_mod.is_persistent_map(raw_first))
         self.assertTrue(same_map(scene_state.closed(first), raw_first))
@@ -106,7 +106,7 @@ class SceneStateTest(FastTestCase):
             scene_state.adopt_old_save({})
 
         kernel_data.put(scene_state.set_close_flag, CORRIDOR_PATH, 2)
-        second = core.state()
+        second = core.world().snapshot_with_index()
         raw_second = second.data[scene_state.CLOSED]
         self.assertTrue(kernel_state_mod.is_persistent_map(raw_second))
         self.assertEqual(
@@ -115,7 +115,7 @@ class SceneStateTest(FastTestCase):
         self.assertEqual(scene_state.closed(first), Map({ROOM_PATH: 1}))
 
         kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 0)
-        third = core.state()
+        third = core.world().snapshot_with_index()
         self.assertTrue(
             kernel_state_mod.is_persistent_map(third.data[scene_state.CLOSED])
         )
@@ -127,9 +127,9 @@ class SceneStateTest(FastTestCase):
     def test_close_flag_and_reverse_index_codec_contract(self) -> None:
         """存档只保存门锁与正向位置，不写出 scene.by_room；读档忽略磁盘脏索引并确定性重建 GameState.index"""
         kernel_data.put(scene_state.set_close_flag, ROOM_PATH, 2)
-        self.assertNotIn(scene_state.BY_ROOM, core.state().data)
-        self.assertIn(scene_state.BY_ROOM, core.state().index)
-        encoded = kernel_state.encode(core.state())
+        self.assertNotIn(scene_state.BY_ROOM, core.world().global_data())
+        self.assertIn(scene_state.BY_ROOM, core.world().index_keys())
+        encoded = kernel_state.encode(core.world())
         self.assertEqual(encoded["version"], upgrade.CURRENT)
         self.assertNotIn(scene_state.BY_ROOM, encoded["data"])
 
@@ -153,7 +153,7 @@ class SceneStateTest(FastTestCase):
         self.assertIn(scene_state.BY_ROOM, decoded.index)
         self.assertEqual(
             decoded.index[scene_state.BY_ROOM],
-            core.state().index[scene_state.BY_ROOM],
+            core.world().get_index(scene_state.BY_ROOM),
         )
         self.assertEqual(scene_state.occupants(ROOM_PATH, decoded), (1, 3))
         self.assertEqual(scene_state.occupants(CORRIDOR_PATH, decoded), (0, 2))
@@ -175,7 +175,7 @@ class SceneStateTest(FastTestCase):
 
     def test_atomic_bidirectional_updates_and_snapshot_isolation(self) -> None:
         """同一缓冲区内移动、入离岛与离场改位置原子同步双向索引，旧快照保持不变"""
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with kernel_data.writing():
             self.assertEqual(scene_state.occupants(ROOM_PATH), (1, 3))
             activity.set_position(2, ROOM)
@@ -226,7 +226,7 @@ class SceneStateTest(FastTestCase):
         """same_room 与 target_left 走正向位置常数比对，不调用 occupants"""
         kernel_data.put(activity.set_target, 1, 3)
         kernel_data.put(activity.set_target, 2, 3)
-        state = core.state()
+        state = core.world().snapshot_with_index()
         with mock.patch.object(
             scene_state,
             "occupants",
@@ -238,7 +238,7 @@ class SceneStateTest(FastTestCase):
             self.assertTrue(character_behavior.target_left(2, state))
 
         kernel_data.put(roster.remove, 3)
-        after_leave = core.state()
+        after_leave = core.world().snapshot_with_index()
         self.assertFalse(scene_state.same_room(1, 3, after_leave))
         self.assertTrue(character_behavior.target_left(1, after_leave))
 
@@ -284,7 +284,7 @@ class SceneStateTest(FastTestCase):
             core.reset_state(state)
             with kernel_data.writing():
                 activity.set_position(1, rooms[2])
-            moved = core.state()
+            moved = core.world().snapshot_with_index()
             after_idx = cast(
                 Mapping[str, core.JSON], moved.index[scene_state.BY_ROOM]
             )
@@ -312,8 +312,9 @@ class SceneStateTest(FastTestCase):
                 dest_path = paths[2] if (i & 1) == 0 else paths[3]
                 with kernel_data.writing():
                     activity.set_position(1, dest)
-                after = core.state()
-                self.assertEqual(scene_state.room_of(1, after), dest_path)
+                self.assertEqual(
+                    scene_state.room_of(1, core.world()), dest_path
+                )
             return time.process_time() - t0
 
         _measure_moves(small, paths_s, 4)
@@ -377,7 +378,7 @@ class SceneStateTest(FastTestCase):
             scene_state.adopt_old_save({})
         self.assertTrue(
             kernel_state_mod.is_persistent_map(
-                core.state().data[scene_state.CLOSED]
+                core.world().global_data()[scene_state.CLOSED]
             )
         )
         self.assertEqual(scene_state.closed(), Map({ROOM_PATH: 1}))
@@ -405,7 +406,7 @@ class SceneStateTest(FastTestCase):
                 stored = scene_state.closed()
                 self.assertTrue(kernel_state_mod.is_persistent_map(stored))
                 self.assertEqual(stored, Map(entries))
-                encoded = kernel_state.encode(core.state())
+                encoded = kernel_state.encode(core.world())
                 self.assertNotIn("map_paths", encoded)
 
     def test_snapshot_lists_occupied_and_locked_scenes(self) -> None:
@@ -484,17 +485,17 @@ class SceneStateTest(FastTestCase):
                 activity.set_position(1, CLINIC)
 
         no_index_state = core.GameState(
-            core.state().clock,
-            core.state().characters,
-            core.state().data,
+            core.world().clock,
+            core.world().snapshot().characters,
+            core.world().global_data(),
             core.EMPTY_DATA,
         )
         core.reset_state(no_index_state)
-        self.assertNotIn(scene_state.BY_ROOM, core.state().index)
+        self.assertNotIn(scene_state.BY_ROOM, core.world().index_keys())
         kernel_data.put(activity.set_position, 12, CLINIC)
         roster.add(12)
-        self.assertIn(scene_state.BY_ROOM, core.state().index)
-        self.assertIn(roster.ACTIVE_INDEX, core.state().index)
+        self.assertIn(scene_state.BY_ROOM, core.world().index_keys())
+        self.assertIn(roster.ACTIVE_INDEX, core.world().index_keys())
         self.assertEqual(scene_state.occupants(CLINIC_PATH), (12,))
         self.assertEqual(scene_state.occupants(ROOM_PATH), (1,))
         self.assertEqual(scene_state.occupants(CORRIDOR_PATH), (0, 10))

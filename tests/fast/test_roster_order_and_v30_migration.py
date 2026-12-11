@@ -93,7 +93,7 @@ class V30OffstageMigrationMergeTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
         kernel_data.written(country.fill)
         kernel_data.written(playthrough.reset_difficulty_and_birth)
 
@@ -123,7 +123,7 @@ class V30OffstageMigrationMergeTest(FastTestCase):
 
         self._rewrite(make_disjoint)
         save_handle.input_load_save(self.SLOT)
-        state = core.state()
+        state = core.world().snapshot_with_index()
         self.assertNotIn("1", state.characters)
         offstage = cast(
             Mapping[str, Mapping[str, Any]],
@@ -142,10 +142,10 @@ class V30OffstageMigrationMergeTest(FastTestCase):
             offstage_map["1"] = {needs.KEY: {"hunger": 55}}
 
         self._rewrite(make_conflict)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaises(index.SaveRefused):
             save_handle.input_load_save(self.SLOT)
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
 
     def test_v30_migration_refuses_malformed_offstage_shapes(self) -> None:
         """版本 30 迁移遇到非字典的 roster.offstage 或损坏的角色停放条目时抛 SaveRefused"""

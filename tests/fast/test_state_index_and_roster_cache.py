@@ -213,7 +213,7 @@ class RoomPersistentSetAndRosterIndexTest(FastTestCase):
             for cid in range(10, 110):
                 activity.set_position(cid, ROOM_A)
             roster.set_active((1, 2, 3, *range(10, 110)), characters={})
-        state = core.state()
+        state = core.world().snapshot_with_index()
 
         with mock.patch.object(
             scene_state,
@@ -223,7 +223,7 @@ class RoomPersistentSetAndRosterIndexTest(FastTestCase):
             for cid in range(10, 110):
                 with kernel_data.writing():
                     activity.set_position(cid, ROOM_C)
-            state = core.state()
+            state = core.world().snapshot_with_index()
             by_room = cast(
                 Mapping[str, core.JSON], state.index[scene_state.BY_ROOM]
             )
@@ -248,7 +248,7 @@ class RoomPersistentSetAndRosterIndexTest(FastTestCase):
 
     def test_roster_active_index_o1_hit_and_buffer_overlay(self) -> None:
         """roster.active_sorted 与 count 常态 O(1) 命中索引不重排，缓冲区暂存进出写后即读"""
-        state = core.state()
+        state = core.world().snapshot_with_index()
         self.assertEqual(state.index[roster.ACTIVE_INDEX], (1, 2, 3))
         with mock.patch.object(
             roster,
@@ -268,13 +268,13 @@ class RoomPersistentSetAndRosterIndexTest(FastTestCase):
                 self.assertEqual(roster.active_sorted(), (1, 2, 3))
                 self.assertEqual(roster.count(), 3)
 
-        self.assertEqual(core.state().index[roster.ACTIVE_INDEX], (1, 2, 3))
+        self.assertEqual(core.world().get_index(roster.ACTIVE_INDEX), (1, 2, 3))
         reads: set[read_views.Slot] = set()
         spec = triggers.EventSpec("test.roster_index", "global")
         result, reads = triggers.eval_check(
             spec,
             None,
-            core.state(),
+            core.world().snapshot_with_index(),
             lambda _n, _a: roster.active_sorted(),
             core._swap_read_view,
         )

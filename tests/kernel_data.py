@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 @contextlib.contextmanager
 def writing() -> Generator[None]:
     """
-    with 块里直接写入当前列式 World，块结束时同步回 core.state() 并触发派生索引维护
+    with 块里直接写入当前列式 World，块结束时提交并触发派生索引维护
     Return arguments:
     Iterator -- with 块
     """
@@ -68,15 +68,17 @@ def writing() -> Generator[None]:
             cm.__exit__(None, None, None)
         except world_views.StaleViewError:
             pass
-    core.state()
+    core.instant()
 
 
 @contextlib.contextmanager
-def scratch(base: core.GameState | None = None) -> Generator[core.World]:
+def scratch(
+    base: core.World | core.GameState | None = None,
+) -> Generator[core.World]:
     """
     在当前或指定基线状态上开启投机写入块；块内可写全部领域，退出时自动回滚并还原
     Keyword arguments:
-    base -- 可选基线 GameState；省略时直接在当前 core.world() 上投机
+    base -- 可选基线 World 或 GameState；省略时直接在当前 core.world() 上投机
     Return arguments:
     Iterator -- 活跃列式 World
     """
@@ -84,7 +86,10 @@ def scratch(base: core.GameState | None = None) -> Generator[core.World]:
 
     prev = core.world().snapshot_with_index()
     if base is not None:
-        core.reset_state(base)
+        snap = (
+            base.snapshot_with_index() if isinstance(base, core.World) else base
+        )
+        core.reset_state(snap)
     w = core.world()
     cm = w.speculate()
     cm.__enter__()
@@ -121,7 +126,7 @@ def capture_interrupts() -> Generator[list[str]]:
         yield recorded
 
 
-def reconcile(game: core.GameState) -> core.GameState:
+def reconcile(game: core.World | core.GameState) -> core.GameState:
     """在临时 World 上按当前 identity 表执行 roster.offstage 对账并返回对齐后的 GameState"""
     from Script.Kernel import core, schema
     from Script.Modules.domains import _store, identity
@@ -130,7 +135,8 @@ def reconcile(game: core.GameState) -> core.GameState:
         stored = _store.stored_value(None, identity.KEY, target)
         return isinstance(stored, Mapping) and who in stored
 
-    w = core.World.from_game_state(game, schema.default_schema())
+    snap = game.snapshot_with_index() if isinstance(game, core.World) else game
+    w = core.World.from_game_state(snap, schema.default_schema())
     _store.reconcile_world(w, _has_identity)
     return w.snapshot_with_index()
 
@@ -366,7 +372,7 @@ def set_ward(*patient_ids: int) -> None:
         }
 
 
-def reprojected(game: core.GameState) -> core.GameState:
+def reprojected(game: core.World | core.GameState) -> core.GameState:
     """
     由 actions.state_from_cache 按当前在编名册与角色行为投影出各角色的行动，时钟取自 game。
     全局数据取自 game，只有 ticked 与 settled_day 取投影的值（时钟改过之后，第一次 Tick 从投影的时钟结算）。
@@ -374,7 +380,7 @@ def reprojected(game: core.GameState) -> core.GameState:
     离开投影的角色去掉 open 后还有数据时，数据放进 roster.offstage。
     最后由 _store.reconcile_world 让每个角色的数据只在一处，新进投影的角色从 roster.offstage 取回数据
     Keyword arguments:
-    game -- 当前的 GameState
+    game -- 当前的 World 或 GameState
     Return arguments:
     GameState -- 投影后的状态
     """
@@ -386,30 +392,31 @@ def reprojected(game: core.GameState) -> core.GameState:
     from Script.Modules.domains import _store
     from Script.Modules.gameplay_resolution import actions
 
-    fresh = actions.state_from_cache(game.clock)
+    snap = game.snapshot_with_index() if isinstance(game, core.World) else game
+    fresh = actions.state_from_cache(snap.clock)
     kept = Map(
         {
             who: (
-                replace(c, data=core.frozen_data(_without_open(game, who)))
-                if who in game.characters
+                replace(c, data=core.frozen_data(_without_open(snap, who)))
+                if who in snap.characters
                 else c
             )
             for who, c in fresh.characters.items()
         }
     )
-    fresh = replace(fresh, characters=kept)
-    fresh = core.with_data(replace(fresh, data=game.data), fresh.data)
+    data_mut = snap.data.mutate()
+    for k, v in fresh.data.items():
+        data_mut[k] = v
     left = {
         who: core.frozen_data(data)
-        for who in game.characters
-        if who not in fresh.characters and (data := _without_open(game, who))
+        for who in snap.characters
+        if who not in fresh.characters and (data := _without_open(snap, who))
     }
     if left:
-        parked = core.value(fresh, None, _store.OFFSTAGE) or core.EMPTY_DATA
+        parked = data_mut.get(_store.OFFSTAGE) or core.EMPTY_DATA
         assert isinstance(parked, Mapping)
-        fresh = core.with_value(
-            fresh, None, _store.OFFSTAGE, Map({**parked, **left})
-        )
+        data_mut[_store.OFFSTAGE] = Map({**parked, **left})
+    fresh = replace(fresh, characters=kept, data=data_mut.finish())
     w = core.World.from_game_state(fresh, schema.default_schema())
     _store.reconcile_world(w)
     return w.snapshot_with_index()

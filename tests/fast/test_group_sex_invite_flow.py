@@ -89,7 +89,7 @@ class GroupSexInviteFlowTest(FastTestCase):
         Return arguments:
         core.GameState -- 可直接运行 core.step 检验事件触发的内核状态
         """
-        game = kernel_data.reprojected(core.state())
+        game = kernel_data.reprojected(core.world())
         clock = game.clock
         chars = dict(game.characters)
         for cid in (0, *npc_ids):
@@ -271,9 +271,9 @@ class GroupSexInviteFlowTest(FastTestCase):
         kernel_data.set_world(modes.set_group_sex, False)
         kernel_data.set_world(modes.set_sex_class, True)
         core.reset_state(self._busy_state((AMIYA, KALTSIT, TEXAS)))
-        before_clock = core.state().clock
+        before_clock = core.world().clock
         core.step()
-        self.assertGreater(core.state().clock, before_clock)
+        self.assertGreater(core.world().clock, before_clock)
         for cid in (AMIYA, KALTSIT, TEXAS):
             self.assertTrue(flags.get(cid, "go_to_join_group_sex"))
 
@@ -285,9 +285,9 @@ class GroupSexInviteFlowTest(FastTestCase):
             self.assertFalse(flags.get(cid, "go_to_join_group_sex"))
         self.assertTrue(flags.get(TEXAS, "wait_flag"))
 
-        settled_clock = core.state().clock
+        settled_clock = core.world().clock
         core.step()
-        self.assertGreater(core.state().clock, settled_clock)
+        self.assertGreater(core.world().clock, settled_clock)
 
     def test_unreachable_room_waits_5m_until_session_ends(self) -> None:
         """目标不可达时受邀干员等待 5 分钟并保留标记，双模式结束后由事件清标记停止等待。"""

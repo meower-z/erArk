@@ -69,7 +69,7 @@ class WorldTest(FastTestCase):
     def test_failed_check_leaves_no_chara(self) -> None:
         """状态核对失败的角色不改动内核状态，也不留在身份表里。同一个 id 随后可以再造"""
         self.world.chara(0, "博士")
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with (
             mock.patch.object(world, "STANDARD_OUTFIT", {}),
             mock.patch.object(
@@ -79,7 +79,7 @@ class WorldTest(FastTestCase):
         ):
             self.world.chara(1, "干员")
         self.assertEqual(reset_state.call_count, 0)
-        self.assertEqual(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
         self.assertNotIn(1, identity.table())
         self.world.chara(1, "干员")
         self.assertEqual(handle_premise.handle_normal_all(1), 1)
@@ -96,7 +96,7 @@ class WorldTest(FastTestCase):
             self.world.chara(1, "干员", position=ROOM)
             self.world.move(1, world.DEFAULT_SCENE)
         self.assertEqual(txn.call_count, 3)
-        standalone = core.state()
+        standalone = core.world().snapshot_with_index()
 
         self.world.reset()
         with mock.patch.object(
@@ -111,7 +111,7 @@ class WorldTest(FastTestCase):
                 self.world.move(1, world.DEFAULT_SCENE)
                 self.assertEqual(txn.call_count, 1)
             self.assertEqual(txn.call_count, 1)
-        self.assertEqual(core.state(), standalone)
+        self.assertEqual(core.world().snapshot_with_index(), standalone)
 
     def test_unknown_scene_refused(self) -> None:
         """不存在的场景路径抛 FixtureError"""

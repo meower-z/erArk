@@ -62,7 +62,7 @@ class SaveV1Test(SlowTestCase):
         saved = kernel._bodies["kernel.StartAction"]
 
         def spy(act: "core.Action") -> "core.Effects":
-            self.started.append((kernel.state().clock, act.who, act.action_id))
+            self.started.append((kernel.world().clock, act.who, act.action_id))
             return saved(act)
 
         kernel._bodies["kernel.StartAction"] = spy
@@ -98,9 +98,9 @@ class SaveV1Test(SlowTestCase):
         def wait() -> None:
             handle_instruct.handle_instruct(constant.Instruct.WAIT)
 
-        start = kernel.state().clock
+        start = kernel.world().clock
         with mock.patch.object(player_pick, "chooser", wait):
-            while kernel.state().clock < start + minutes:
+            while kernel.world().clock < start + minutes:
                 kernel.step()
 
     def state_json(self) -> str:
@@ -111,7 +111,7 @@ class SaveV1Test(SlowTestCase):
         """
         kernel = game("Script.Kernel.core")
         kernel_state = game("Script.Modules.save_load.kernel_state")
-        return json.dumps(kernel_state.encode(kernel.state()), sort_keys=True)
+        return json.dumps(kernel_state.encode(kernel.world()), sort_keys=True)
 
     def digest(self) -> tuple[object, ...]:
         """
@@ -130,7 +130,7 @@ class SaveV1Test(SlowTestCase):
         rng = hashlib.sha256(repr(random.getstate()).encode()).hexdigest()
         return (
             self.state_json(),
-            tuple(kernel.state().characters),
+            kernel.world().character_keys(),
             stats,
             tuple(self.started),
             rng,

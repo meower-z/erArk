@@ -161,12 +161,12 @@ class CharaKeysStateTest(FastTestCase):
             chara_life.borrow_book_id_set.set(1, {5})
         offstage = cast(
             Mapping[str, Mapping[str, core.JSON]],
-            core.value(core.state(), None, _store.OFFSTAGE),
+            core.world().global_data().get(_store.OFFSTAGE),
         )
-        self.assertNotIn("1", core.state().characters)
+        self.assertNotIn("1", core.world().character_keys())
         self.assertEqual(offstage["1"]["social.trust"], 8)
         self.assertEqual(offstage["1"]["life.borrow_book_id_set"], (5,))
-        self.assertEqual(relations.trust(1, core.state()), 8)
+        self.assertEqual(relations.trust(1, core.world()), 8)
 
     def test_off_roster_type_only_change_is_kept(self) -> None:
         """不在花名册里的角色，只改值类型的写入（3 换成 3.0）也提交进 GameState"""
@@ -174,8 +174,8 @@ class CharaKeysStateTest(FastTestCase):
             relations.trust.set(1, 3)
         with kernel_data.writing():
             relations.trust.set(1, 3.0)
-        self.assertNotIn("1", core.state().characters)
-        self.assertIs(type(relations.trust(1, core.state())), float)
+        self.assertNotIn("1", core.world().character_keys())
+        self.assertIs(type(relations.trust(1, core.world())), float)
 
     def test_config_fill_writes_under_given_id(self) -> None:
         """补全设置与助理服务时写在给出的角色id下，不用对象上的 cid"""
@@ -358,7 +358,7 @@ class LoadStepsTest(FastTestCase):
             )
         )
         core.load(load_order.LOAD_ORDER)
-        empty = core.GameState(core.state().clock)
+        empty = core.GameState(core.world().clock)
         core.reset_state(empty, {"cause": "load", "save": "1"})
         self.assertEqual(seen, [8])
-        self.assertEqual(relations.trust(1, core.state()), 8)
+        self.assertEqual(relations.trust(1, core.world()), 8)

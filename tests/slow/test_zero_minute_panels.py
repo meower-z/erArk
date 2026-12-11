@@ -197,7 +197,7 @@ class ZeroMinutePanelsTest(SlowTestCase):
         fn -- 在 drafting 上下文中执行的函数
         edit -- 是否预期定下一个 0 分钟 Edit（默认为 True）
         """
-        clock = self.core.state().clock
+        clock = self.core.world().clock
 
         def pick() -> None:
             with self.player_pick.drafting(origin):
@@ -207,7 +207,7 @@ class ZeroMinutePanelsTest(SlowTestCase):
         self.tests_world.act(pick)
         expected = [(self.edits.EDIT, 0)] if edit else []
         self.assertEqual(self.player_starts(), expected)
-        self.assertEqual(self.core.state().clock, clock)
+        self.assertEqual(self.core.world().clock, clock)
 
     def test_setting_edits_commit_one_edit(self) -> None:
         """

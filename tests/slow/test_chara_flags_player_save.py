@@ -67,9 +67,9 @@ class SaveCharaFlagsPlayerTest(SlowTestCase):
         def wait() -> None:
             handle_instruct.handle_instruct(constant.Instruct.WAIT)
 
-        start = kernel.state().clock
+        start = kernel.world().clock
         with mock.patch.object(player_pick, "chooser", wait):
-            while kernel.state().clock < start + minutes:
+            while kernel.world().clock < start + minutes:
                 kernel.step()
 
     def state_json(self) -> str:
@@ -78,7 +78,10 @@ class SaveCharaFlagsPlayerTest(SlowTestCase):
         kernel_state = game("Script.Modules.save_load.kernel_state")
         orders = game("Script.Modules.tk_ui.orders")
         return json.dumps(
-            kernel_state.encode(orders.settled(kernel.state())), sort_keys=True
+            kernel_state.encode(
+                orders.settled(kernel.world().snapshot_with_index())
+            ),
+            sort_keys=True,
         )
 
     def test_round_trip_and_continue(self) -> None:
@@ -129,7 +132,7 @@ class SaveCharaFlagsPlayerTest(SlowTestCase):
         self.wait(60)
         played = (
             self.state_json(),
-            tuple(kernel.state().characters),
+            kernel.world().character_keys(),
             hashlib.sha256(repr(random.getstate()).encode()).hexdigest(),
         )
 
@@ -154,7 +157,7 @@ class SaveCharaFlagsPlayerTest(SlowTestCase):
         self.wait(60)
         replayed = (
             self.state_json(),
-            tuple(kernel.state().characters),
+            kernel.world().character_keys(),
             hashlib.sha256(repr(random.getstate()).encode()).hexdigest(),
         )
         self.assertEqual(played, replayed)

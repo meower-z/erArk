@@ -89,7 +89,7 @@ class SettlementPauseContractTest(FastTestCase):
         """
         for instruct_id in TURNS:
             act(partial(handle_instruct.handle_instruct, instruct_id))
-        today = game_time.day(core.state().clock)
+        today = game_time.day(core.world().clock)
         set_clock(game_time.at((today + 1) * game_time.MINUTES_PER_DAY - 30))
         act(
             partial(
@@ -118,7 +118,9 @@ class SettlementPauseContractTest(FastTestCase):
     def test_settlement_asks_for_no_pause(self) -> None:
         """断言五回合含跨日结算的短局结束后，已结算日加一、面板仍在场景页、输出非空且无 Pause 请求。"""
         today = self.play()
-        self.assertEqual(core.state().data[time_hooks.SETTLED_DAY], today + 1)
+        self.assertEqual(
+            core.world().global_data()[time_hooks.SETTLED_DAY], today + 1
+        )
         self.assertEqual(view.now_panel_id, constant.Panel.IN_SCENE)
         self.assertTrue(self.texts())
         self.assertEqual(self.pauses(), [])

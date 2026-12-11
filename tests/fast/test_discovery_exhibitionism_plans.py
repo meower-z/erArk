@@ -57,7 +57,7 @@ class DiscoveryExhibitionismPlansTest(FastTestCase):
         def loop() -> None:
             """博士行动开始时结算的替身：记下博士开始的行为；第一次时给发现者排上发现"""
             player_starts.append(
-                (activity.behavior(player.cid).behavior_id, core.state().clock)
+                (activity.behavior(player.cid).behavior_id, core.world().clock)
             )
             if len(player_starts) == 1:
                 hidden_sex_service.plan_discovery(FINDER)
@@ -75,7 +75,7 @@ class DiscoveryExhibitionismPlansTest(FastTestCase):
                 return 1
             behavior = activity.behavior(character_id)
             settled.append(
-                (character_id, behavior.behavior_id, core.state().clock)
+                (character_id, behavior.behavior_id, core.world().clock)
             )
             return 1
 

@@ -70,7 +70,7 @@ class InstructJudgeAtStartTest(FastTestCase):
             self.player.cid, sanity=SANITY, sanity_max=num.whole(SANITY)
         )
         kernel_data.put(flags.set, self.npc.cid, unconscious_h=IN_HYPNOSIS)
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
 
     def pick(self, instruct_id: str) -> core.Action:
         """
@@ -216,7 +216,7 @@ class InstructJudgeAtStartTest(FastTestCase):
         other = self.world.chara(OTHER_NPC, "干员2")
         kernel_data.put(flags.set, other.cid, unconscious_h=IN_HYPNOSIS)
         ca.talent(other)[BEEN_DEEP_HYPNOSIS] = 1
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
         with kernel_data.writing():
             instuct_judege.calculation_instuct_judege(
                 0, NPC, _("群交"), not_draw_flag=True

@@ -237,7 +237,7 @@ class SettleEffectTest(FastTestCase):
         ):
             call()
         self.interrupted = interrupted
-        return core.state()
+        return core.world().snapshot_with_index()
 
     def settle(self, effect: int, add_time: int) -> core.GameState:
         """加载默认结算模块并经 outcome 调用已登记的行为结算效果处理函数。"""

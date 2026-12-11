@@ -37,10 +37,10 @@ class FailedResetTest(FastTestCase):
 
     def check_failed(self) -> None:
         """新周目在 build 运行后抛错，验证异常传播且内核状态与玩家姓名保持换态前的状态"""
-        before = core.state()
+        before = core.world().snapshot_with_index()
         with self.assertRaises(RuntimeError):
             kernel_state.new_round({})
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
         self.assertEqual(self.setups, 1)
         self.assertEqual(identity.of(0).name, "博士")
 

@@ -230,10 +230,10 @@ class NumNoFloatTest(SlowTestCase):
         )
 
         found: dict[tuple[int, str], str] = {}
-        start = core.state().clock
+        start = core.world().clock
         steps = 0
         with mock.patch.object(player_pick, "chooser", wait):
-            while core.state().clock < start + MINUTES:
+            while core.world().clock < start + MINUTES:
                 core.step()
                 steps += 1
                 for cid, character in identity.table().items():
@@ -241,7 +241,7 @@ class NumNoFloatTest(SlowTestCase):
                         if wrong(value) and (cid, path) not in found:
                             found[cid, path] = (
                                 f"{type(value).__name__} {value!r:.40} "
-                                f"at minute {core.state().clock - start}"
+                                f"at minute {core.world().clock - start}"
                             )
         self.assertGreater(steps, MINUTES // 5)
         self.assertEqual(

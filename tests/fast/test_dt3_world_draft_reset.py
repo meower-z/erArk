@@ -183,7 +183,7 @@ class Dt3KernelPrimitivesTest(KernelTestCase):
         self.assertIs(core.world(), incoming)
         self.assertEqual(core.world().clock, 50)
         self.assertEqual(core.world().get_table(None, "hook.wrote"), 7)
-        self.assertEqual(core.state().data.get("hook.wrote"), 7)
+        self.assertEqual(core.world().global_data().get("hook.wrote"), 7)
         with self.assertRaises(core.StaleViewError):
             w0.set_table(None, "stale", 1)
 
@@ -344,7 +344,7 @@ class Dt3KernelPrimitivesTest(KernelTestCase):
         mode["op"] = "intercept"
         core.reset_world(incoming)
         self.assertEqual(core.world().get_table(None, k_flag), 9)
-        self.assertEqual(core.state().data[k_flag], 9)
+        self.assertEqual(core.world().global_data()[k_flag], 9)
 
     def test_patch_map_minimal_payload_and_stale_rejection(self) -> None:
         """映射表草稿仅携带改动子键 patch_map，基线漂移与非法补丁时原子拒绝并回滚"""

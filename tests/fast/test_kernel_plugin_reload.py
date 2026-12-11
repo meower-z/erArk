@@ -240,7 +240,7 @@ class KernelPluginReloadTest(KernelTestCase):
             (inner.module.__name__, outer.module.__name__),
         )
         self.assertEqual(log, ["in_l1", "in_l2", "out_l"])
-        self.assertEqual(core.state(), init)
+        self.assertEqual(core.world().snapshot_with_index(), init)
         self.assertEqual(point(2), 30)
 
         log.clear()
@@ -251,7 +251,7 @@ class KernelPluginReloadTest(KernelTestCase):
         self.assertEqual(core.loaded_plugins(), ())
         self.assertEqual(log, ["out_u", "in_u2", "in_u1"])
         self.assertEqual(point(2), 3)
-        self.assertEqual(core.state(), init)
+        self.assertEqual(core.world().snapshot_with_index(), init)
 
         log.clear()
         core.unload()

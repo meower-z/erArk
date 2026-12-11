@@ -201,7 +201,7 @@ class RulecRealPremisesSlowTest(SmallWorldTestCase):
             behave(7, constant.Behavior.WAIT, start_time=workday_morning)
             chara_life.work_type.set(1, 11)
             chara_life.work_type.set(7, education_constant.STUDENT_WORK_TYPE)
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
         w1 = core.world()
         m1, eng1, cbs1 = self._build_live_engine(mod, w1, enum_syms)
         self._assert_all_premises_match(
@@ -269,7 +269,7 @@ class RulecRealPremisesSlowTest(SmallWorldTestCase):
             self.small_world.move(1, ["生娱", "食堂"])
             self.small_world.move(7, ["大浴场", "温泉"])
             activity.set_target(7, 1)
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
         w2 = core.world()
         m2, eng2, cbs2 = self._build_live_engine(mod, w2, enum_syms)
         self._assert_all_premises_match(
@@ -289,7 +289,7 @@ class RulecRealPremisesSlowTest(SmallWorldTestCase):
             physical_exam.discard(physical_exam.WAITING, 1)
             self.small_world.move(1, ["中枢", "博士房间"])
             self.small_world.move(0, ["中枢", "博士房间"])
-        core.reset_state(kernel_data.reprojected(core.state()))
+        core.reset_state(kernel_data.reprojected(core.world()))
         w3 = core.world()
         m3, eng3, cbs3 = self._build_live_engine(mod, w3, enum_syms)
         self._assert_all_premises_match(

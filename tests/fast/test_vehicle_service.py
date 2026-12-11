@@ -212,7 +212,7 @@ class ReadOnlyTest(FastTestCase):
         kernel_data.written(facility.set_level, svc.HANGAR, 2)
         kernel_data.written(warehouse.add, svc.MONEY, 30000)
         kernel_data.written(commission.add_vehicle, 4, owned=1)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         status = svc.hangar_status()
         rows = svc.listed_vehicles(_("常规载具"), _("持有量"), False)
         trade = svc.trade_status(4, status.owned)
@@ -221,7 +221,7 @@ class ReadOnlyTest(FastTestCase):
         self.assertEqual([status.owned, status.money], [1, 30000])
         self.assertEqual(rows[0], svc.VehicleRow(4, 1, 0))
         self.assertEqual([trade.can_buy, trade.can_sell], [False, True])
-        self.assertIs(core.state(), before)
+        self.assertEqual(core.world().snapshot_with_index(), before)
 
 
 class IsolatedImportTest(VehicleServiceCase):

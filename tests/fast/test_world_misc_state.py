@@ -22,7 +22,6 @@ from Script.Core import constant, game_type, num
 from Script.Design import attr_calculation
 from Script.Kernel import core
 from Script.Modules.domains import (
-    _store,
     achievement,
     country,
     history,
@@ -56,7 +55,7 @@ class WorldMiscStateTest(FastTestCase):
             playthrough.set_setting(playthrough.FIRST_BONUS, 5, True)
             playthrough.set_setting(playthrough.WORLD, 7, 2)
             playthrough.set_game_round(4)
-        encoded = kernel_state.encode(core.state())
+        encoded = kernel_state.encode(core.world())
         self.assertEqual(encoded["version"], upgrade.CURRENT)
         decoded = kernel_state.decode(encoded, tagged=True)
         self.assertEqual(
@@ -76,21 +75,21 @@ class WorldMiscStateTest(FastTestCase):
         from tests.world import act
 
         kernel_data.set_needs(0, sanity_max=100, sanity=num.from_int(100))
-        seen_in_pick: list[tuple[bool, bool]] = []
+        seen_in_pick: list[bool] = []
+        seen_after_draft: list[bool] = []
 
         def choose() -> None:
-            with player_pick.drafting("pick_mode"):
-                modes.set_time_stop(True)
-                seen_in_pick.append(
-                    (
-                        modes.time_stop(),
-                        bool(_store.get(None, modes.TIME_STOP, core.state())),
-                    )
-                )
-                player_pick.choose(constant.Behavior.WAIT, 5)
+            try:
+                with player_pick.drafting("pick_mode"):
+                    modes.set_time_stop(True)
+                    seen_in_pick.append(modes.time_stop())
+                    player_pick.choose(constant.Behavior.WAIT, 5)
+            finally:
+                seen_after_draft.append(modes.time_stop())
 
         act(choose)
-        self.assertEqual(seen_in_pick, [(True, False)])
+        self.assertEqual(seen_in_pick, [True])
+        self.assertEqual(seen_after_draft, [False])
         self.assertTrue(modes.time_stop())
 
     def test_new_round_carries_round_and_achievement(self) -> None:
@@ -102,7 +101,7 @@ class WorldMiscStateTest(FastTestCase):
             achievement.add("field_commission_count", 7)
             modes.set_time_stop(True)
             plan.set_route([["中枢", "走廊"], ["中枢", "会议室"]])
-        prev = core.state()
+        prev = core.world().snapshot_with_index()
         carried_round = playthrough.game_round(prev)
         carried_ach = achievement.stored(prev)
         carried_diff = playthrough.settings(playthrough.DIFFICULTY, prev)
@@ -299,7 +298,7 @@ class WorldMiscStateTest(FastTestCase):
 
         kernel_data.set_needs(0, hit_max=100, hit=num.from_int(1))
         kernel_data.set_world(modes.set_group_sex, True)
-        before = core.state()
+        before = core.world().snapshot_with_index()
         self.assertTrue(events._player_spent(before))
         with kernel_data.scratch(before) as w:
             player_pending.request_h_end(

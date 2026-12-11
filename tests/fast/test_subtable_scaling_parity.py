@@ -94,7 +94,7 @@ def _run_rounds(
     for idx in range(1, rounds + 1):
         with w.transaction():
             write_fn(idx)
-        after = core.state()
+        after = core.world().snapshot_with_index()
         if kept is not None:
             kept.append(after)
         acc += cast(Mapping[str, int], core.value(after, "1", key))["0"]
@@ -188,7 +188,7 @@ class SubtableScalingAndParityTest(KernelTestCase):
                 core.reset_state(large)
                 with kernel_data.writing():
                     write_fn(999)
-                after = core.state()
+                after = core.world().snapshot_with_index()
                 stored = core.value(after, "1", key)
                 self.assertIs(type(stored), kernel_state_mod.PersistentMap)
                 assert kernel_state_mod.is_persistent_map(stored)
@@ -216,7 +216,7 @@ class SubtableScalingAndParityTest(KernelTestCase):
                 fridge.add(fridge.MILK, 1, step)
                 for key in abilities.PICKLED.values():
                     abilities.Table(1, key)[10] = step
-        after = core.state()
+        after = core.world().snapshot_with_index()
 
         got = (
             status.of(1, after)[0],

@@ -189,7 +189,7 @@ class MedicalStateTest(FastTestCase):
 
     def test_block_exits(self) -> None:
         """出错离开的块不写；BaseException 离开的块照常写；块外给 state() 的属性赋值报错"""
-        before_state = core.state()
+        before_state = core.world().snapshot_with_index()
         with self.assertRaises(ValueError), medical.editing() as m:
             m.income_today = 5
             raise ValueError
@@ -207,7 +207,9 @@ class MedicalStateTest(FastTestCase):
     def test_nested_verified_map_kept(self) -> None:
         """写进 GameState 的值里已校验持久化 Map 原样沿用，不再重复冻结"""
         inner = kernel_state.frozen_data({"a": 1})
-        game = core.with_value(core.state(), None, medical.WARD, {"1": inner})
+        game = core.with_value(
+            core.world().snapshot_with_index(), None, medical.WARD, {"1": inner}
+        )
         stored = game.data[medical.WARD]
         assert kernel_state.is_persistent_map(stored)
         self.assertTrue(kernel_state.same_map(stored["1"], inner))

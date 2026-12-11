@@ -41,10 +41,10 @@ with tempfile.TemporaryDirectory() as folder:
     kernel_state.on_settled(lambda game: history.with_inputs(game, ["typed"]))
     kernel_state.write("settled", {})
     settled, _ = kernel_state.read("settled")
-payload["plain_is_state"] = plain == core.state()
+payload["plain_is_state"] = plain == core.world().snapshot_with_index()
 payload["version"] = version
 payload["settled_inputs"] = history.inputs(settled)
-payload["state_inputs"] = history.inputs(core.state())
+payload["state_inputs"] = history.inputs(core.world())
 payload["settled_note"] = core.value(settled, None, "note")
 payload["orders_loaded"] = "Script.Modules.tk_ui.orders" in sys.modules
 payload["scene_state_loaded"] = "Script.Modules.domains.scene_state" in sys.modules
@@ -110,13 +110,13 @@ class OrdersSettledSaveTest(KernelTestCase):
         kernel_data.put(history.add_inputs, ["1"])
         orders.accept("waiting")
         self.assertEqual(self.saved_inputs(), ["1", "waiting"])
-        self.assertEqual(history.inputs(core.state()), ["1"])
+        self.assertEqual(history.inputs(core.world()), ["1"])
         self.assertEqual(orders._unsettled, ["waiting"])
         saved, _ = kernel_state.read(SLOT)
         assert saved is not None
         core.reset_state(saved, {"cause": "load"})
         self.assertEqual(orders._unsettled, [])
-        self.assertEqual(history.inputs(core.state()), ["1", "waiting"])
+        self.assertEqual(history.inputs(core.world()), ["1", "waiting"])
         self.assertEqual(self.saved_inputs(), ["1", "waiting"])
 
     def test_new_game_keeps_waiting_input_for_save(self) -> None:
@@ -124,5 +124,5 @@ class OrdersSettledSaveTest(KernelTestCase):
         orders.accept("title")
         core.reset_state(game(0, {"1": 0}), {"cause": "new_game"})
         self.assertEqual(orders._unsettled, ["title"])
-        self.assertEqual(history.inputs(core.state()), [])
+        self.assertEqual(history.inputs(core.world()), [])
         self.assertEqual(self.saved_inputs(), ["title"])
