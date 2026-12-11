@@ -22,8 +22,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 from unittest import mock
 
-from immutables import Map
-
 from Script.Config import game_config
 from Script.Core import game_type, old_chara_to_new, save_handle
 from Script.Design import game_time
@@ -343,10 +341,10 @@ class LoadStepsTest(FastTestCase):
         def install(*args: object) -> None:
             relations.trust.set(1, 8)
 
-        def project(new: core.GameState) -> core.GameState:
+        def project(new: core.World) -> core.World:
             act = core.Action("1", core.idle.name, None, new.clock, 1)
-            characters = Map({"1": core.Character(act)})
-            return core.GameState(new.clock, characters, new.data)
+            new.add_character("1", act)
+            return new
 
         for module, name, fn in (
             (save_handle, "install_save", install),

@@ -252,18 +252,34 @@ def rooms_with(
     return tuple(sorted(found))
 
 
-def _has_location_data(game: core.GameState) -> bool:
-    if game.data.get(CLOSED):
+def _has_location_data_world(world: core.World) -> bool:
+    if world.has_table(None, CLOSED) and world.get_table(None, CLOSED):
         return True
-    if any(activity.POSITION in c.data for c in game.characters.values()):
+    if any(
+        world.has_table(who, activity.POSITION)
+        for who in world.character_keys()
+    ):
         return True
-    offstage = game.data.get(working.OFFSTAGE)
+    offstage = (
+        world.get_table(None, working.OFFSTAGE)
+        if world.has_table(None, working.OFFSTAGE)
+        else None
+    )
     if isinstance(offstage, Mapping):
         return any(
             isinstance(entry, Mapping) and activity.POSITION in entry
             for entry in offstage.values()
         )
     return False
+
+
+def rebuild_world(world: core.World) -> None:
+    """在 World 上就地重建 BY_ROOM 与 CHAR_ROOM 派生房间索引，无地图数据的最小世界原样返回"""
+    if not _has_location_data_world(world) and world.get_index(BY_ROOM) is None:
+        return
+    by_room, char_room = _build_room_indices(world)
+    world.set_index(BY_ROOM, by_room)
+    world.set_index(CHAR_ROOM, char_room)
 
 
 def rebuild_state(game: core.GameState) -> core.GameState:
@@ -273,14 +289,7 @@ def rebuild_state(game: core.GameState) -> core.GameState:
     return core.with_index(with_rooms, CHAR_ROOM, char_room)
 
 
-def rebuild_for_decode(game: core.GameState) -> core.GameState:
-    """读档解码与 Reset 对齐后的派生索引重建回调，不含地图数据的最小状态原样返回"""
-    if not _has_location_data(game) and BY_ROOM not in game.index:
-        return game
-    return rebuild_state(game)
-
-
-derived_registry.register_derived(BY_ROOM, rebuild_for_decode)
+derived_registry.register_derived(BY_ROOM, rebuild_world, world=True)
 
 
 @core.on_world_commit(

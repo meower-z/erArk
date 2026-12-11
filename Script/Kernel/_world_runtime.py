@@ -49,6 +49,7 @@ class WorldRuntime:
         "_schema_table_count",
         "_read_only_depth",
         "_legacy_rolled_back",
+        "_legacy_reset_world",
     )
 
     def __init__(
@@ -72,6 +73,7 @@ class WorldRuntime:
         self._schema_table_count: int = -1
         self._read_only_depth: int = 0
         self._legacy_rolled_back: bool = False
+        self._legacy_reset_world: bool = False
 
     def active_world_view(self) -> ReadOnlyWorldView | None:
         return self._active_world_view
@@ -241,16 +243,14 @@ class WorldRuntime:
         self._synced_feed_len = 0
         self._reset_derived_tracking()
 
-    def install_temp_world(self) -> None:
-        """在 Reset 钩子执行期间暂存空句柄，确保按需按换入态构造无只读锁的新 World"""
-        self._clear_empty_state()
-        self._read_only_depth = 0
-
-    def restore_handle(self, handle: _WorldHandle) -> None:
-        """在 reset_state 失败时过期临时 World 并恢复先前句柄"""
+    def restore_handle(
+        self, handle: _WorldHandle, *, detach_current: bool = True
+    ) -> None:
+        """在 reset 失败时恢复先前句柄，按需将临时 World 标记为已脱离"""
         if self._world is not None and self._world is not handle[0]:
             self._world.bump_epoch()
-            self._world.mark_detached()
+            if detach_current:
+                self._world.mark_detached()
         (
             self._world,
             self._synced_state,

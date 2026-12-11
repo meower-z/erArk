@@ -37,8 +37,8 @@ from Script.UI.Moudle import draw, view
 
 @reset.frontend("panel")
 def back_to_scene(
-    new: core.GameState, why: Mapping[str, core.JSON]
-) -> core.GameState:
+    new: core.World | core.GameState, why: Mapping[str, core.JSON]
+) -> core.World | core.GameState:
     """回到场景面板，关掉隐奸中显示非H指令的开关"""
     view.now_panel_id = constant.Panel.IN_SCENE
     view.show_non_h_in_hidden_sex = False

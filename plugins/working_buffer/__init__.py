@@ -61,6 +61,11 @@ def set_identity_hooks(
     _has_identity = has_identity
 
 
+def identity_checker() -> IdentityChecker | None:
+    """返回当前登记的离场身份判定钩子，未登记时返回 None"""
+    return _has_identity
+
+
 @dataclass(frozen=True, slots=True)
 class _Key:
     default: core.JSON

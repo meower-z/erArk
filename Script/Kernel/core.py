@@ -12,10 +12,15 @@ from dataclasses import dataclass, field, replace
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast, overload
 
-from Script.Kernel._core_engine import (
-    build_rust_engine as _build_rust_engine,
-)
+from Script.Kernel import _world_draft as _wd, _world_reset as _wr
+from Script.Kernel._core_engine import build_rust_engine as _build_rust_engine
 from Script.Kernel._native import load_native
+from Script.Kernel._world_commit import sync_world_by_diff as sync_world_by_diff
+from Script.Kernel._world_draft import (
+    PickDraft as PickDraft,
+    in_pick_draft as in_pick_draft,
+    same_json as same_json,
+)
 from Script.Kernel._world_runtime import (
     WorldCommitListener as WorldCommitListener,
     WorldCommitTable,
@@ -39,7 +44,6 @@ from Script.Kernel.effects import (
     RemoveCharacter as RemoveCharacter,
     StateChange as StateChange,
     apply_round as _apply_round,
-    check_game as _check_game,
     is_effect as _is_effect,
 )
 from Script.Kernel.hooks import (
@@ -761,61 +765,56 @@ def apply_effects(effects: Effects) -> bool:
     return True
 
 
+def begin_pick_draft() -> PickDraft:
+    """在当前 World 上开启 Journal 投机选择草稿帧，返回草稿令牌供 end_pick_draft 回滚提取"""
+    return _wd.begin_pick_draft(world(), _world_rt)
+
+
+def end_pick_draft(
+    draft: PickDraft,
+) -> tuple[tuple[JSON, ...], tuple[str, ...]]:
+    """提取选择草稿的最小携带增量与打断元组，并无条件回滚 World 至草稿前状态"""
+    return _wd.end_pick_draft(draft, _world_rt)
+
+
+def replay_pick_draft(
+    carried: Sequence[JSON], interrupts: Sequence[str] = ()
+) -> None:
+    """将选择草稿增量与打断原子重放至当前可写 World，基线不符时回滚并抛 RuntimeError"""
+    _wd.replay_pick_draft(world(), carried, interrupts, idle.name, interrupt)
+
+
+def interrupt(who: str) -> None:
+    """直接将角色当前进行中的行动标记为 INTERRUPTED；选择草稿期记入草稿，正在开始的本人忽略"""
+    _wd.interrupt_world(world(), who, _context.current_action)
+
+
 @hook_only("kernel.Reset")
 def reset(new: GameState, why: Data) -> GameState:
-    """钩子点 kernel.Reset：换入整个游戏状态时修整换入的状态，本体原样返回"""
-    return new
+    """钩子点 kernel.Reset：换入整个游戏状态时修整换入的状态，本体原样返回或同步 World 改动"""
+    return _wr.reset_hook_body(new, _world_rt)
+
+
+_reset_host = _wr.ResetHost(
+    _context,
+    _world_rt,
+    _lifecycle,
+    _actions,
+    _ends,
+    _loop_calls,
+    reset,
+    _PickAborted,
+)
+
+
+def reset_world(incoming: World, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
+    """原子换入整个列式 World 并执行 Reset 钩子；出错或钩子改时钟时恢复原 World，选行动期抛 _PickAborted"""
+    _wr.run_reset_world(_reset_host, incoming, why)
 
 
 def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
-    """
-    换掉整个游戏状态（读档、新周目、新游戏），结算中调用时报错
-    Reset 钩子运行时，state() 与它的时钟就是换入的状态。结果经检查并冻结后成为当前状态，这一分钟的步数归 0
-    出错时（包括钩子改了时钟）恢复原来的状态并抛出。在选行动时调用时，这一步就此结束
-    Keyword arguments:
-    new -- 换入的状态
-    why -- 换入的原因，交给 Reset 钩子
-    """
-    if _lifecycle.in_transition:
-        raise RuntimeError("reset_state() inside a lifecycle callback")
-    if _context.phase == "settle":
-        raise RuntimeError("reset_state is forbidden during settlement")
-    in_pick, _context.phase = _context.phase == "pick", "settle"
-    before = _context.state, _context.boundary
-    before_action = _context.current_action
-    before_window = _context.current_time_window
-    before_world = _world_rt.snapshot_handle()
-    _context.current_action = None
-    _context.current_time_window = None
-    try:
-        incoming = _check_game(new, _actions)
-        # Reset hooks read the incoming state and its clock through state()
-        _context.state = _context.boundary = incoming
-        _world_rt.install_temp_world()
-        game = _check_game(
-            _loop_calls(reset, incoming, frozen_data(why)), _actions
-        )
-        if game.clock != incoming.clock:
-            raise RuntimeError("a Reset hook changed the clock")
-    except BaseException:
-        _context.state, _context.boundary = before
-        _context.current_action = before_action
-        _context.current_time_window = before_window
-        _world_rt.restore_handle(before_world)
-        raise
-    finally:
-        _context.phase = "pick" if in_pick else "idle"
-    _context.current_action = None
-    _context.current_time_window = None
-    _context.state = _context.boundary = game
-    _world_rt.commit_reset(game, before_world, lazy=_engine is not None)
-    _context.scheduler.rebuild(game, _ends)
-    _context.triggers.invalidate()
-    _context.sub = 0
-    _context.unsettled = 0
-    if in_pick:
-        # A BaseException passes the plugins' `except Exception` up to step()
-        raise _PickAborted
+    """换掉整个游戏状态（读档、新周目、新游戏），经统一 World 路径原子执行 Reset 钩子"""
+    _wr.run_reset_state(_reset_host, new, why)
 
 
 def _resolve[*Ts, R](fn: HookOnly[*Ts, R], *args: *Ts) -> R:
@@ -1124,6 +1123,7 @@ def step() -> None:
     except _PickAborted:
         pass
     except BaseException:
+        _wd.discard_active_draft(_world_rt)
         _context.state = _context.boundary = before
         _world_rt.rollback_step(w, mark, before)
         _context.scheduler.invalidate()

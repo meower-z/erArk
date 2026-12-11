@@ -314,9 +314,34 @@ class World(_WorldBase):
         """物化单个活跃角色的持久化数据映射（不含派生表）"""
         return _world_codec.build_row_data(self._char_store, self.row_of(who))
 
+    def global_data(self) -> StateData:
+        """物化全局持久化数据映射（不含派生表）"""
+        return _world_codec.build_row_data(self._global_store, 0)
+
     def get_index(self, key: str) -> JSON:
         """读取运行态派生索引表中的指定键，缺失时返回 None"""
         return self._index.get(key)
+
+    def index_keys(self) -> tuple[str, ...]:
+        """返回运行态派生索引表当前包含的全部键名"""
+        return tuple(self._index)
+
+    def delete_index(self, key: str) -> None:
+        """删除运行态派生索引表中的指定键，记录撤销日志并标记索引写槽"""
+        self._require_writable()
+        fixed_key = _frozen_key(key)
+        if fixed_key not in self._index:
+            return
+        old_idx = self._index
+        if self._journal.mark_depth > 0:
+            self._journal.record_object(OBJ_INDEX, 0, 0, old_idx)
+        self._index = map_delete(old_idx, fixed_key)
+        self._index_written = True
+        self._dirty_index_slots.add(("i", fixed_key))
+
+    def clear_dirty(self) -> None:
+        """清空当前世界的待回流脏行与索引写槽标记"""
+        self._clear_dirty()
 
     def set_index(self, key: str, value: JSON) -> None:
         """写入运行态派生索引表中的指定键，记录撤销日志并标记索引写槽"""
@@ -410,6 +435,15 @@ class World(_WorldBase):
     def snapshot(self) -> GameState:
         """物化一份不可变 GameState 快照（to_game_state 的语义别名）"""
         return _world_codec.world_to_game_state(self)
+
+    def snapshot_with_index(self) -> GameState:
+        """物化不可变 GameState 快照并携带当前运行态派生索引"""
+        snap = _world_codec.world_to_game_state(self)
+        if self._index_written or self._index:
+            return GameState(
+                snap.clock, snap.characters, snap.data, self._index
+            )
+        return snap
 
     def incremental_snapshot(
         self, prev_state: GameState | None, prev_epoch: int

@@ -1,21 +1,21 @@
 """
-save_load 的内核状态：存档写入 save.json，读档、新游戏与新周目换掉内核的 GameState
-==================================================================================
-当前存档 save.json 存 _settled(core.state()) 的 JSON（版本、时钟、各角色行动与数据、全局数据）
+save_load 的内核状态：存档写入 save.json，读档、新游戏与新周目换掉内核的 World
+==============================================================================
+当前存档 save.json 存 World 整理后的 JSON（版本、时钟、各角色行动与数据、全局数据）
 以及存档头 head。版本 36 起连续数值以四位定点整数落盘，旧存档中的 {"$frac": str(分数)} 在升级时转换。
 旧存档（版本 0 至 27）只读：版本 0 没有存档标记；版本 1 至 27 在文件 "0" 与文件 "2" 记着同一个标记，
 文件 "2" 缺失、损坏、标记不同或版本过高都抛 SaveRefused。
 save.json 损坏、版本低于 28 或高于当前版本同样抛 SaveRefused。
-每次 core.reset_state 都带 why（{"cause": ...}），save_load.reset 按它选要跑的步骤。
-读档 load 换入存档里的 GameState，版本 0 的旧存档没有文件 "2" 时换入存档头游戏时间的空 GameState。
-读档步骤完成导入与修补，无角色时由领域数据投影。new_game 换入开局时刻空 GameState 并投影。
+每次 core.reset_world 都带 why（{"cause": ...}），save_load.reset 按它选要跑的步骤。
+读档 load 换入存档里的 World，版本 0 的旧存档没有文件 "2" 时换入存档头游戏时间的空 World。
+读档步骤完成导入与修补，无角色时由领域数据投影。new_game 换入开局时刻空 World 并投影。
 new_round 以继承选择换入开局时刻，步骤建新周目。步骤运行时 game_time.now() 已是换入的时钟。
-core.reset_state 在玩家选行动时调用会中止这次选择，所以 load 与 new_game 总是调用方最后做的事。
-换入失败时内核状态保持换入前的对象，待生效的 AI 设置随之丢弃。
+core.reset_world 在玩家选行动时调用会中止这次选择，所以 load 与 new_game 总是调用方最后做的事。
+换入失败时内核世界保持换入前的对象，待生效的 AI 设置随之丢弃。
 """
 
-import datetime
 import contextlib
+import datetime
 import json
 import os
 from collections.abc import Callable, Mapping
@@ -23,7 +23,7 @@ from typing import Any
 
 from Script.Config import normal_config
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.gameplay_resolution import derived_registry
 from Script.Modules.save_load import index, kernel_values, upgrade
 
@@ -37,62 +37,60 @@ JSON_SINCE = 28
 """ 以 save.json 写出的最低存档版本 """
 type Settled = Callable[[core.GameState], core.GameState]
 """ 存档前整理 GameState 的函数类型别名 """
+type WorldSettled = Callable[[core.World], None]
+""" 存档前在投机/副本 World 上就地整理的函数类型别名 """
 DerivedRebuilder = derived_registry.DerivedRebuilder
 """ 读档解码后重建派生全局键的函数类型别名 """
 
 
 def _as_is(game: core.GameState) -> core.GameState:
-    """
-    默认的存档前整理函数，原样返回传入的 GameState
-    Keyword arguments:
-    game -- 待存档的 GameState
-    Return arguments:
-    GameState -- 原样返回的 game
-    """
+    """默认的存档前整理函数，原样返回传入的 GameState"""
     return game
 
 
 _settled: Settled = _as_is
 """ 当前生效的存档前状态整理槽，默认为 _as_is """
+_world_settled: WorldSettled | None = None
+""" 可选的 World 原生存档前整理槽 """
 _derived = derived_registry._derived
 """ 仅在运行态保留的派生全局键到读档重建回调的映射（委托至共享派生登记表） """
 
 
 def register_derived(
-    key: str, rebuild: derived_registry.DerivedRebuilder | None = None
+    key: str,
+    rebuild: derived_registry.DerivedRebuilder | None = None,
+    *,
+    world: bool = False,
 ) -> None:
     """
-    登记运行态派生索引键：委托至共享派生登记表，解码与 Reset 后按序重建 GameState.index，
+    登记运行态派生索引键：委托至共享派生登记表，解码与 Reset 后按序重建派生索引，
     读档时同步剥离旧存档 data 中可能残留的同名键
     Keyword arguments:
-    key -- 存放在 GameState.index 中的运行态派生索引键名
-    rebuild -- 解码后的状态重建回调，为 None 时仅在读档时剥离旧 data 残留
+    key -- 存放在运行态派生索引中的键名
+    rebuild -- 解码后的重建回调，为 None 时仅在读档时剥离旧 data 残留
+    world -- 为 True 时将 rebuild 作为就地修改 World 的回调登记
     """
-    derived_registry.register_derived(key, rebuild)
+    derived_registry.register_derived(key, rebuild, world=world)
 
 
 def on_settled(fn: Settled) -> Settled:
-    """
-    登记存档前整理 GameState 的函数，将 _settled 设为 fn。
-    可作为装饰器使用，后续登记会替换先前的函数
-    Keyword arguments:
-    fn -- 要登记的存档前整理函数
-    Return arguments:
-    Settled -- 原样返回传入的 fn
-    """
-    global _settled
+    """登记存档前整理 GameState 的函数，将 _settled 设为 fn 并清除 World 整理槽"""
+    global _settled, _world_settled
     _settled = fn
+    _world_settled = None
+    return fn
+
+
+def on_settled_world(fn: WorldSettled) -> WorldSettled:
+    """登记存档前在投机/临时 World 上就地整理的函数"""
+    global _settled, _world_settled
+    _settled = _as_is
+    _world_settled = fn
     return fn
 
 
 def _encode_action(act: core.Action) -> dict[str, Any]:
-    """
-    把单个内核 Action 编码为存档 JSON 对象
-    Keyword arguments:
-    act -- 内核行动对象
-    Return arguments:
-    dict -- 含 action_id、action_data、start、duration、status、interrupted_at、end_settled 的字典
-    """
+    """把单个内核 Action 编码为存档 JSON 对象"""
     return {
         "action_id": act.action_id,
         "action_data": kernel_values.encode_value(act.action_data),
@@ -105,15 +103,7 @@ def _encode_action(act: core.Action) -> dict[str, Any]:
 
 
 def _decode_action(who: str, raw: object, tagged: bool) -> core.Action:
-    """
-    把存档里的行动 JSON 对象解码为经校验的内核 Action
-    Keyword arguments:
-    who -- 角色键
-    raw -- JSON 对象
-    tagged -- 文件版本 1 起为真；为假且缺少 status 时按旧格式补齐默认状态
-    Return arguments:
-    Action -- 解码并校验后的内核行动
-    """
+    """把存档里的行动 JSON 对象解码为经校验的内核 Action"""
     if not isinstance(raw, dict):
         raise TypeError(f"{raw!r} is not a JSON object")
     action_id = raw["action_id"]
@@ -152,14 +142,27 @@ def _decode_action(who: str, raw: object, tagged: bool) -> core.Action:
     )
 
 
-def encode(game: core.GameState) -> dict[str, Any]:
-    """
-    把 GameState 编码为存档用的 JSON 对象（不含 head，运行态派生索引 game.index 天然不落盘）
-    Keyword arguments:
-    game -- 状态
-    Return arguments:
-    dict -- 带版本 upgrade.CURRENT 的 JSON 对象
-    """
+def encode_world(world: core.World) -> dict[str, Any]:
+    """直接从列式 World 编码存档 JSON 对象（不含 head，运行态派生索引不落盘）"""
+    characters: dict[str, Any] = {}
+    for raw_who in world.character_keys():
+        who = kernel_values.str_key(raw_who)
+        characters[who] = {
+            "action": _encode_action(world.action(who)),
+            "data": kernel_values.encode_world_data(world, who),
+        }
+    return {
+        "version": upgrade.CURRENT,
+        "clock": world.clock,
+        "characters": characters,
+        "data": kernel_values.encode_world_data(world, None),
+    }
+
+
+def encode(game: core.World | core.GameState) -> dict[str, Any]:
+    """把 World 或 GameState 编码为存档用的 JSON 对象（不含 head，派生索引不落盘）"""
+    if isinstance(game, core.World):
+        return encode_world(game)
     characters: dict[str, Any] = {}
     for raw_who in sorted(game.characters):
         who = kernel_values.str_key(raw_who)
@@ -168,63 +171,72 @@ def encode(game: core.GameState) -> dict[str, Any]:
             "action": _encode_action(character.action),
             "data": kernel_values.encode_data(character.data),
         }
-    data = kernel_values.encode_data(game.data)
     return {
         "version": upgrade.CURRENT,
         "clock": game.clock,
         "characters": characters,
-        "data": data,
+        "data": kernel_values.encode_data(game.data),
     }
 
 
-def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
-    """
-    把存档的 JSON 对象换回整棵树统一持久化的 GameState（忽略旧存档可能残留的 map_paths）
-    Keyword arguments:
-    data -- JSON 对象
-    tagged -- 文件版本 1 起为真，这时 Fraction 的标签换回 Fraction
-    Return arguments:
-    GameState -- 状态
-    """
+def decode_world(data: dict[str, Any], tagged: bool) -> core.World:
+    """将存档 JSON 对象直接解码为列式 World，剥离旧档派生残留并就地重建派生索引"""
     derived = derived_registry.derived_keys()
     raw_characters = data["characters"]
     if not isinstance(raw_characters, dict):
         raise TypeError(f"{raw_characters!r} is not a JSON object")
-    characters_mut = core.EMPTY_CHARACTERS.mutate()
+    raw_data = data["data"]
+    if not isinstance(raw_data, dict):
+        raise TypeError(f"{raw_data!r} is not a JSON object")
+    world = core.World(
+        schema.default_schema(),
+        clock=data["clock"],
+        sub=0,
+        initial_capacity=max(len(raw_characters), 16),
+    )
     for raw_who, c in raw_characters.items():
         who = kernel_values.str_key(raw_who)
         if not isinstance(c, dict):
             raise TypeError(f"{c!r} is not a JSON object")
-        characters_mut[who] = core.Character(
-            _decode_action(who, c["action"], tagged),
-            kernel_values.decode_data(c["data"], tagged),
-        )
-    raw_data = data["data"]
-    if not isinstance(raw_data, dict):
-        raise TypeError(f"{raw_data!r} is not a JSON object")
-    persisted_data = (
-        {k: v for k, v in raw_data.items() if k not in derived}
-        if derived
-        else raw_data
-    )
-    game = core.GameState(
-        data["clock"],
-        characters_mut.finish(),
-        kernel_values.decode_data(persisted_data, tagged),
-    )
-    return derived_registry.rebuild_derived(game)
+        world.add_character(who, _decode_action(who, c["action"], tagged))
+        kernel_values.decode_into_world(world, who, c["data"], tagged)
+    kernel_values.decode_into_world(world, None, raw_data, tagged, derived)
+    derived_registry.rebuild_world(world)
+    world.journal.clear()
+    world.clear_dirty()
+    return world
+
+
+def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
+    """把存档 JSON 对象经 decode_world 解码并物化为整棵树统一持久化的 GameState"""
+    return decode_world(data, tagged).snapshot_with_index()
+
+
+def _encode_current_world() -> dict[str, Any]:
+    w = core.world()
+    if _world_settled is not None:
+        if w.read_only_depth == 0:
+            with w.speculate():
+                _world_settled(w)
+                return encode_world(w)
+        scratch = core.World.from_game_state(w.to_game_state(), w.schema)
+        _world_settled(scratch)
+        return encode_world(scratch)
+    if _settled is _as_is:
+        return encode_world(w)
+    return encode(_settled(w.to_game_state()))
 
 
 def write(save_id: str, head: Mapping[str, core.JSON]) -> None:
     """
-    把 _settled(core.state()) 与 head 原子写入 save.json：先写临时文件并 flush、os.fsync，
+    把整理后的当前 World 与 head 原子写入 save.json：先写临时文件并 flush、os.fsync，
     再经 os.replace 替换 save.json（出错时删掉临时文件，原 save.json 不变）；
     替换后删除该槽位残留的旧文件 "0"、"1" 与 "2"
     Keyword arguments:
     save_id -- 存档id
     head -- 存档头字段，值为 JSON 类型
     """
-    data = {**encode(_settled(core.state())), "head": dict(head)}
+    data = {**_encode_current_world(), "head": dict(head)}
     os.makedirs(index.path(save_id), exist_ok=True)
     file_path = index.file(save_id, index.SAVE_FILE)
     temporary = file_path + ".tmp"
@@ -244,13 +256,7 @@ def write(save_id: str, head: Mapping[str, core.JSON]) -> None:
 
 
 def _legacy_json(save_id: str) -> object:
-    """
-    读取旧存档的文件 "2"；文件缺失、非 UTF-8 或不是合法 JSON 时返回 None
-    Keyword arguments:
-    save_id -- 存档id
-    Return arguments:
-    object -- json 读回的值或 None
-    """
+    """读取旧存档的文件 "2"；文件缺失、非 UTF-8 或不是合法 JSON 时返回 None"""
     try:
         with open(index.file(save_id, LEGACY_FILE), encoding="utf-8") as f:
             return json.load(f)
@@ -258,19 +264,10 @@ def _legacy_json(save_id: str) -> object:
         return None
 
 
-def _upgraded(
+def _upgraded_world(
     save_id: str, data: dict[str, Any], lowest: int
-) -> tuple[core.GameState, int]:
-    """
-    校验 lowest <= version <= upgrade.CURRENT（越界时抛 SaveRefused），
-    沿 upgrade.STEPS 升到当前版本并解码为 GameState；解码失败时抛 SaveRefused
-    Keyword arguments:
-    save_id -- 存档id
-    data -- 带整型 version 的 JSON 对象
-    lowest -- 该存档格式允许的最低版本
-    Return arguments:
-    tuple -- (GameState, 版本)
-    """
+) -> tuple[core.World, int]:
+    """校验版本范围并沿 upgrade.STEPS 升至当前版本后直接解码为 World，失败抛 SaveRefused"""
     version = data["version"]
     if version > upgrade.CURRENT:
         raise index.SaveRefused(
@@ -282,32 +279,24 @@ def _upgraded(
         data = upgrade.STEPS[version](data)
         version += 1
     try:
-        return decode(data, tagged=True), version
+        return decode_world(data, tagged=True), version
     except index.SaveRefused as exc:
         raise index.SaveRefused(f"存档 {save_id} 的状态损坏：{exc}") from None
     except (KeyError, TypeError, AttributeError, ValueError):
         raise index.SaveRefused(f"存档 {save_id} 的状态损坏") from None
 
 
-def read(save_id: str) -> tuple[core.GameState | None, int]:
-    """
-    读回存档里的 GameState 与版本。
-    save.json 槽位只读 save.json；旧槽位存档头带标记时，文件 "2" 须为合法 JSON、含整型 version 且标记相符。
-    版本高于 upgrade.CURRENT 或低于格式下限时抛 SaveRefused，较低版本沿 upgrade.STEPS 升级
-    Keyword arguments:
-    save_id -- 存档id
-    Return arguments:
-    tuple -- (GameState, 版本)。版本 0 的旧存档返回版本 0，没有可读的文件 "2" 时 GameState 为 None
-    """
+def read_world(save_id: str) -> tuple[core.World | None, int]:
+    """直接读回存档里的列式 World 与版本；版本 0 且无文件 "2" 时返回 (None, 0)"""
     if index.is_json(save_id):
-        return _upgraded(save_id, index.document(save_id), JSON_SINCE)
+        return _upgraded_world(save_id, index.document(save_id), JSON_SINCE)
     token = index.head(save_id).get(TOKEN)
     data = _legacy_json(save_id)
     if token is None:
         if not isinstance(data, dict):
             return None, 0
         return (
-            decode(
+            decode_world(
                 upgrade.migrate_v35_fixed_point(
                     upgrade.migrate_v33_explicit_lists(
                         upgrade.drop_v32_plan_queue(data)
@@ -325,15 +314,19 @@ def read(save_id: str) -> tuple[core.GameState | None, int]:
         raise index.SaveRefused(
             f"存档 {save_id} 的文件 {LEGACY_FILE} 缺失、损坏或与存档头不符"
         )
-    return _upgraded(save_id, data, 1)
+    return _upgraded_world(save_id, data, 1)
+
+
+def read(save_id: str) -> tuple[core.GameState | None, int]:
+    """读回存档里的 GameState 与版本（委托至 read_world）"""
+    world, version = read_world(save_id)
+    if world is None:
+        return None, version
+    return world.snapshot_with_index(), version
 
 
 def first_clock() -> int:
-    """
-    开局时刻：config.ini 里的开局日期规整到游戏日历上
-    Return arguments:
-    int -- 内核时钟的分钟数
-    """
+    """开局时刻：config.ini 里的开局日期规整到游戏日历上"""
     config = normal_config.config_normal
     start = datetime.datetime(
         config.year, config.month, config.day, config.hour, config.minute
@@ -341,86 +334,64 @@ def first_clock() -> int:
     return game_time.minutes(game_time.to_game_time(start))
 
 
+def _empty_world(clock: int) -> core.World:
+    return core.World(schema.default_schema(), clock=clock)
+
+
 def reset_clock(clock: int) -> None:
-    """
-    内核换成只有时钟、没有角色的 GameState（启动时、新游戏建角色前），读游戏时间的代码读到 clock
-    Keyword arguments:
-    clock -- 时钟
-    """
-    core.reset_state(_empty(clock), {"cause": "boot"})
+    """内核换成只有时钟、没有角色的空 World（启动时、新游戏建角色前）"""
+    core.reset_world(_empty_world(clock), {"cause": "boot"})
 
 
-def _empty(clock: int) -> core.GameState:
-    """
-    没有角色的 GameState
-    Keyword arguments:
-    clock -- 时钟
-    Return arguments:
-    GameState -- 只有时钟的 GameState
-    """
-    return core.GameState(clock, core.EMPTY_CHARACTERS, core.EMPTY_DATA)
-
-
-def _reset(game: core.GameState, why: core.Data) -> None:
-    """
-    以 why 换入 game。
-    finally 中按内核状态是否变化处理读档准备的 AI 设置：未换入时丢弃，
-    换入后提交并写盘（包括选择中换态后中止选择的情况）
-    Keyword arguments:
-    game -- 换入的状态
-    why -- 换入的原因
-    """
+def _reset(target: core.World | core.GameState, why: core.Data) -> None:
     from Script.Modules.save_load import settings
 
-    before = core.state()
+    before = core.world()
+    before_epoch = before.epoch
     try:
-        core.reset_state(game, why)
+        if isinstance(target, core.World):
+            core.reset_world(target, why)
+        else:
+            core.reset_state(target, why)
     finally:
-        if core.state() is before:
+        if core.world() is before and core.world().epoch == before_epoch:
             settings.drop_pending_ai()
         else:
             settings.commit_pending_ai()
 
 
 def load(save_id: str) -> None:
-    """
-    读档：内核换成存档里的 GameState，版本 0 旧存档无文件 "2" 时换成存档头游戏时间的空 GameState，
-    Reset 的步骤完成导入与修补；玩家选行动时调用则中止这次选择，下一步在读回的 GameState 上从头开始
-    Keyword arguments:
-    save_id -- 存档id
-    """
-    game, version = read(save_id)
-    if game is None:
+    """读档：直接换入存档解码得到的 World，版本 0 无文件 "2" 时换入存档头时刻的空 World"""
+    world, version = read_world(save_id)
+    if world is None:
         saved_at = game_time.to_game_time(index.head(save_id)["game_time"])
-        game = _empty(game_time.minutes(saved_at))
+        world = _empty_world(game_time.minutes(saved_at))
     why: dict[str, core.JSON] = {
         "cause": "load",
         "save": save_id,
         "version": version,
     }
-    _reset(game, why)
+    _reset(world, why)
 
 
-def new_game(clock: int, effects: core.Effects = ()) -> None:
-    """
-    新游戏的最后一步：内核换成 clock 时刻的空 GameState 套上 effects，Reset 的步骤再由领域数据投影出角色。
-    空状态里没有角色，effects 写的角色数据先在 roster.offstage 里，
-    Reset 的步骤把投影出的角色的数据移进各自的角色数据
-    Keyword arguments:
-    clock -- 开局的时钟
-    effects -- 建角色时写进缓冲区的 GameState 数据换成的效果，默认没有
-    """
-    core.reset_state(
-        core.preview(_empty(clock), effects), {"cause": "new_game"}
-    )
+def new_game(clock: int, effects: core.World | core.Effects = ()) -> None:
+    """新游戏的最后一步：换入开局 World（或将建角效果经 core.preview 落入空 World）并由 Reset 投影角色"""
+    if isinstance(effects, core.World):
+        world = effects
+    elif effects:
+        applied = core.preview(
+            core.GameState(clock, core.EMPTY_CHARACTERS, core.EMPTY_DATA),
+            effects,
+        )
+        world = core.World.from_game_state(applied, schema.default_schema())
+        world.journal.clear()
+        world.clear_dirty()
+    else:
+        world = _empty_world(clock)
+    core.reset_world(world, {"cause": "new_game"})
 
 
 def new_round(choices: Mapping[str, core.JSON]) -> None:
-    """
-    开始新周目：内核换成开局时刻、没有角色的 GameState，Reset 的步骤按继承选择建新周目并投影角色；
-    玩家选行动时调用则中止这次选择
-    Keyword arguments:
-    choices -- 继承选择
-    """
+    """开始新周目：内核换成开局时刻空 World，Reset 步骤按继承选择建新周目并投影角色"""
     why: Mapping[str, core.JSON] = {"cause": "new_round", "inherit": choices}
-    _reset(_empty(first_clock()), why)
+    _reset(_empty_world(first_clock()), why)
