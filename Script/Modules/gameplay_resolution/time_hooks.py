@@ -218,6 +218,8 @@ def new_day(today: int) -> core.Effects:
     from Script.Settle import past_day_settle
 
     settled = settled_day(core.world())
+    if today <= settled:
+        return ()
     past_day_settle.update_new_day()
     return (core.StateChange(None, SETTLED_DAY, settled, today),)
 

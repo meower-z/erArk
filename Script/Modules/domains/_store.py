@@ -175,6 +175,19 @@ def writable_world() -> core.World:
     )
 
 
+def _reverts_absent_default(
+    who: str | None,
+    key: str,
+    frozen_new: core.JSON,
+    fallback: core.JSON,
+) -> bool:
+    if not same(frozen_new, fallback):
+        return False
+    if core.in_settlement() or core.in_pick_draft():
+        return stored_value(who, key, core.state()) is None
+    return frozen_new is None
+
+
 def put(
     who: str | None,
     key: str,
@@ -192,10 +205,16 @@ def put(
         raw = w.get_table(who, key) if w.has_table(who, key) else None
         if same(frozen_new, fallback if raw is None else raw):
             return
+        if _reverts_absent_default(who, key, frozen_new, fallback):
+            w.delete_table(who, key)
+            return
         w.set_table(who, key, frozen_new)
         return
     raw = _offstage_get(w, who, key)
     if same(frozen_new, fallback if raw is None else raw):
+        return
+    if _reverts_absent_default(who, key, frozen_new, fallback):
+        _offstage_delete_key(w, who, key)
         return
     _offstage_set_key(w, who, key, frozen_new)
 
