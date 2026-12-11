@@ -6,7 +6,6 @@ members = [
     "rust/erark_vm",
     "rust/erark_py",
     "plugins/condition_filter",
-    "plugins/expr",
     "plugins/seasonal_calendar",
     "plugins/graph",
     "plugins/sampling",

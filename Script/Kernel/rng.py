@@ -58,8 +58,6 @@ class NativeMt19937Random(random.Random):
             self._native = native
             if x is not None:
                 self.seed(x)
-            else:
-                self.gauss_next = native.gauss_next
             return
         mod = _native.require_native()
         self._native = mod.Mt19937Rng()
@@ -69,6 +67,15 @@ class NativeMt19937Random(random.Random):
     def native(self) -> Mt19937Rng:
         """返回底层 Rust Mt19937Rng 实例，便于与 VmEngine 共享同一随机流"""
         return self._native
+
+    @property
+    def gauss_next(self) -> float | None:
+        """直接读写底层原生随机源的高斯缓存，保证与 VmEngine 检查点恢复严格一致"""
+        return self._native.gauss_next
+
+    @gauss_next.setter
+    def gauss_next(self, value: float | None) -> None:
+        self._native.gauss_next = value
 
     def random(self) -> float:
         """生成与 CPython 3.12 逐位一致的 53 位精度均匀浮点数"""
@@ -85,18 +92,14 @@ class NativeMt19937Random(random.Random):
     ) -> None:
         """按 CPython 3.12 语义以任意种子重设内部状态并清空高斯缓存"""
         self._native.seed(a, version)
-        self.gauss_next = None
 
     def getstate(self) -> tuple[int, tuple[int, ...], float | None]:
         """返回与标准库 random.getstate() 完全兼容的 3 元组状态快照"""
-        version, internal, _ = self._native.getstate()
-        self._native.gauss_next = self.gauss_next
-        return (version, internal, self.gauss_next)
+        return self._native.getstate()
 
     def setstate(self, state: tuple[Any, ...]) -> None:
         """校验并恢复标准库 3 元组状态快照至原生 MT19937 与高斯缓存"""
         self._native.setstate(state)
-        self.gauss_next = state[2]
 
 
 def _bound_module_names(inst: random.Random) -> dict[str, Any]:

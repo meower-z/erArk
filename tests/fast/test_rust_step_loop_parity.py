@@ -14,7 +14,6 @@ from typing import Any
 from unittest import mock
 
 from Script.Kernel import _native, core
-from plugins.expr import ChangeRule, FormulaExpr, compile_time_elapse_hook
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
@@ -695,90 +694,6 @@ class RustStepLoopParityTest(KernelTestCase):
                 ("notice:tick", (10, 14)),
             ],
         )
-
-    def test_native_effect_batch_materialization_notice_and_dropped_changes_parity(
-        self,
-    ) -> None:
-        """NativeEffectBatch 被宿主输出钩子观察物化、追加 Notice 与丢弃触发 DroppedChanges 均双后端等价。"""
-        self._require_rust_engine()
-        toy = Toy()
-        energy_key = toy.name("energy")
-        seen_types: list[tuple[bool, int]] = []
-        notices: list[int] = []
-        swallow = [False]
-
-        @toy.own
-        def on_notice(clock: int) -> None:
-            notices.append(clock)
-
-        notice_port = core.hook_only(toy.name("BatchNotice"))(on_notice)
-
-        compiled = compile_time_elapse_hook(
-            (
-                ChangeRule(
-                    key=energy_key,
-                    formula=FormulaExpr.attr("delta"),
-                    mode="add",
-                ),
-            ),
-            name=toy.name("energy_tick"),
-        )
-        self.addCleanup(compiled.unregister)
-        core.output_hook(core.time_elapse, native_id=compiled.native_id)(
-            toy.own(compiled)
-        )
-
-        @toy.output_hook(core.time_elapse)
-        def inspect_and_wrap(effects: core.Effects) -> core.Effects:
-            seen_types.append((isinstance(effects, tuple), len(effects)))
-            if swallow[0]:
-                return ()
-            return (
-                *effects,
-                core.Notice(notice_port, (core.state().clock,)),
-            )
-
-        @toy.action("Wait")
-        def wait(_act: core.Action) -> core.Effects:
-            return ()
-
-        @toy.input_hook(core.pick_next_action)
-        def pick(who: str) -> core.Intercept[core.Action]:
-            return core.Intercept(core.new_action(wait, who, 3))
-
-        def run_scenario(_use_rust: bool) -> dict[str, Any]:
-            seen_types.clear()
-            notices.clear()
-            swallow[0] = False
-            core.load((toy.module,))
-            core.reset_state(game(0, {"a": 0}, {"a": {energy_key: 5}}))
-
-            core.step()
-            core.step()
-            after_ok = _snapshot_signature(core.state())
-
-            swallow[0] = True
-            dropped = False
-            try:
-                core.step()
-                core.step()
-            except core.DroppedChanges:
-                dropped = True
-
-            return {
-                "seen_types": list(seen_types),
-                "notices": list(notices),
-                "after_ok": after_ok,
-                "dropped": dropped,
-                "final_energy": core.value(core.state(), "a", energy_key),
-            }
-
-        rust_out, py_out = self._run_dual(run_scenario)
-        self.assertEqual(rust_out, py_out)
-        self.assertTrue(rust_out["dropped"])
-        self.assertEqual(rust_out["notices"], [3])
-        self.assertEqual(rust_out["final_energy"], 8)
-        self.assertTrue(all(is_tup for is_tup, _ in rust_out["seen_types"]))
 
     def test_review_regressions_commit_delta_remove_add_remove_and_events_patch(
         self,

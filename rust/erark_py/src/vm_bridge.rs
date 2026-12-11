@@ -1,11 +1,12 @@
 use erark_vm::{
-    HostCallResult, Mt19937, VmEngine, VmHost, VmProgram, WorldSlicesMut, WorldView, YieldReason,
-    SCOPE_CHARACTER, SCOPE_GLOBAL,
+    FeedEvent, HostCallResult, Mt19937, ScalarUndo, VmEngine, VmHost, VmProgram, WorldSlicesMut,
+    WorldView, YieldReason, LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT, LANE_GLOBAL_CELL,
+    LANE_GLOBAL_STRUCT_PRESENT, SCOPE_CHARACTER, SCOPE_GLOBAL,
 };
 use pyo3::buffer::{Element, PyBuffer};
 use pyo3::exceptions::{PyBufferError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyTuple};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PySlice, PyTuple};
 
 use crate::rng_bridge::PyMt19937Rng;
 
@@ -98,6 +99,20 @@ fn acquire_1d_buffer<T: Element>(
         }
     }
     Ok(buf)
+}
+
+fn buffer_byte_range<T: Element>(buf: &PyBuffer<T>, label: &str) -> PyResult<Option<(usize, usize)>> {
+    let byte_len = buf.len_bytes();
+    if byte_len == 0 {
+        return Ok(None);
+    }
+    let start = buf.buf_ptr() as usize;
+    let end = start.checked_add(byte_len).ok_or_else(|| {
+        PyBufferError::new_err(format!(
+            "{label} buffer byte range overflows address space"
+        ))
+    })?;
+    Ok(Some((start, end)))
 }
 
 fn extract_col_to_struct(
@@ -330,6 +345,108 @@ impl<'py> BorrowedWorld<'py> {
             false,
             "journal_feed",
         )?);
+
+        if writable {
+            let ranges: [(&str, Option<(usize, usize)>); 9] = [
+                (
+                    "char_cells",
+                    buffer_byte_range(
+                        borrowed.char_cells.as_ref().expect("char_cells present"),
+                        "char_cells",
+                    )?,
+                ),
+                (
+                    "char_col_present",
+                    buffer_byte_range(
+                        borrowed
+                            .char_col_present
+                            .as_ref()
+                            .expect("char_col_present present"),
+                        "char_col_present",
+                    )?,
+                ),
+                (
+                    "char_struct_present",
+                    buffer_byte_range(
+                        borrowed
+                            .char_struct_present
+                            .as_ref()
+                            .expect("char_struct_present present"),
+                        "char_struct_present",
+                    )?,
+                ),
+                (
+                    "global_cells",
+                    buffer_byte_range(
+                        borrowed
+                            .global_cells
+                            .as_ref()
+                            .expect("global_cells present"),
+                        "global_cells",
+                    )?,
+                ),
+                (
+                    "global_col_present",
+                    buffer_byte_range(
+                        borrowed
+                            .global_col_present
+                            .as_ref()
+                            .expect("global_col_present present"),
+                        "global_col_present",
+                    )?,
+                ),
+                (
+                    "global_struct_present",
+                    buffer_byte_range(
+                        borrowed
+                            .global_struct_present
+                            .as_ref()
+                            .expect("global_struct_present present"),
+                        "global_struct_present",
+                    )?,
+                ),
+                (
+                    "rank",
+                    buffer_byte_range(borrowed.rank.as_ref().expect("rank present"), "rank")?,
+                ),
+                (
+                    "row_int_keys",
+                    buffer_byte_range(
+                        borrowed
+                            .row_int_keys
+                            .as_ref()
+                            .expect("row_int_keys present"),
+                        "row_int_keys",
+                    )?,
+                ),
+                (
+                    "journal_feed",
+                    buffer_byte_range(
+                        borrowed
+                            .journal_feed
+                            .as_ref()
+                            .expect("journal_feed present"),
+                        "journal_feed",
+                    )?,
+                ),
+            ];
+            for i in 0..6 {
+                let Some((s_i, e_i)) = ranges[i].1 else {
+                    continue;
+                };
+                for (name_j, range_j) in ranges.iter().skip(i + 1) {
+                    let Some((s_j, e_j)) = *range_j else {
+                        continue;
+                    };
+                    if s_i < e_j && s_j < e_i {
+                        return Err(PyBufferError::new_err(format!(
+                            "writable buffer {} overlaps {}",
+                            ranges[i].0, name_j
+                        )));
+                    }
+                }
+            }
+        }
 
         Ok(borrowed)
     }
@@ -698,46 +815,180 @@ impl VmHost for PyHost<'_> {
     }
 }
 
-fn flush_journal_logs(world: &Bound<'_, PyAny>, engine: &mut VmEngine) -> PyResult<()> {
+fn bump_store_slot_rev(store: &Bound<'_, PyAny>, slot_id: i64) {
+    if slot_id < 0 {
+        return;
+    }
+    let Ok(cols) = store.getattr("cols") else {
+        return;
+    };
+    let Ok(slot_meta) = cols.get_item(slot_id as usize) else {
+        return;
+    };
+    if let Ok(table) = slot_meta.getattr("table") {
+        let _ = store.call_method1("bump_table_rev", (table,));
+    }
+}
+
+fn mark_dirty_rows_from_feed(world: &Bound<'_, PyAny>, feed_log: &[FeedEvent]) {
+    let char_store = world.getattr("_char_store").ok();
+    let global_store = world.getattr("_global_store").ok();
+    let char_dirty = char_store
+        .as_ref()
+        .and_then(|s| s.getattr("dirty_rows").ok());
+    let global_dirty = global_store
+        .as_ref()
+        .and_then(|s| s.getattr("dirty_rows").ok());
+    for ev in feed_log {
+        if ev.scope_code == SCOPE_CHARACTER && ev.row_id >= 0 {
+            if let Some(ref dirty) = char_dirty {
+                let _ = dirty.call_method1("add", (ev.row_id,));
+            }
+            if let Some(ref store) = char_store {
+                bump_store_slot_rev(store, ev.slot_id);
+            }
+        } else if ev.scope_code == SCOPE_GLOBAL {
+            if let Some(ref dirty) = global_dirty {
+                let _ = dirty.call_method1("add", (0i64,));
+            }
+            if let Some(ref store) = global_store {
+                bump_store_slot_rev(store, ev.slot_id);
+            }
+        }
+    }
+}
+
+fn truncate_journal_array(
+    py: Python<'_>,
+    journal: &Bound<'_, PyAny>,
+    attr: &str,
+    prev_len: usize,
+) {
+    if let Ok(arr) = journal.getattr(attr) {
+        if let Ok(cur_len) = arr.len() {
+            if cur_len > prev_len {
+                let slice = PySlice::new(py, prev_len as isize, cur_len as isize, 1);
+                let _ = arr.del_item(slice);
+            }
+        }
+    }
+}
+
+fn apply_scalar_undo_to_slices(slices: &mut WorldSlicesMut<'_>, undo_log: &[ScalarUndo]) {
+    for rec in undo_log.iter().rev() {
+        let flat = rec.flat_index as usize;
+        match rec.lane_tag {
+            LANE_CHAR_CELL => {
+                if flat < slices.char_cells.len() && flat < slices.char_col_present.len() {
+                    slices.char_cells[flat] = rec.old_cell;
+                    slices.char_col_present[flat] = rec.old_present as u8;
+                }
+            }
+            LANE_GLOBAL_CELL => {
+                if flat < slices.global_cells.len() && flat < slices.global_col_present.len() {
+                    slices.global_cells[flat] = rec.old_cell;
+                    slices.global_col_present[flat] = rec.old_present as u8;
+                }
+            }
+            LANE_CHAR_STRUCT_PRESENT => {
+                if flat < slices.char_struct_present.len() {
+                    slices.char_struct_present[flat] = rec.old_cell as u8;
+                }
+            }
+            LANE_GLOBAL_STRUCT_PRESENT => {
+                if flat < slices.global_struct_present.len() {
+                    slices.global_struct_present[flat] = rec.old_cell as u8;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn rollback_unflushed_writes(
+    py: Python<'_>,
+    world: &Bound<'_, PyAny>,
+    undo_log: &[ScalarUndo],
+    feed_log: &[FeedEvent],
+) {
+    if undo_log.is_empty() {
+        return;
+    }
+    if world.hasattr("apply_scalar_undo").unwrap_or(false) {
+        let mut all_ok = true;
+        for rec in undo_log.iter().rev() {
+            if world
+                .call_method1(
+                    "apply_scalar_undo",
+                    (rec.lane_tag, rec.flat_index, rec.old_cell, rec.old_present),
+                )
+                .is_err()
+            {
+                all_ok = false;
+                break;
+            }
+        }
+        if all_ok {
+            return;
+        }
+    }
+    if let Ok(_lock) = DepthAttrGuard::enter_if_present(world, "_buffer_lock_depth") {
+        if let Ok(mut borrowed) = BorrowedWorld::acquire(py, world, true) {
+            let mut slices = borrowed.world_slices_mut();
+            apply_scalar_undo_to_slices(&mut slices, undo_log);
+            mark_dirty_rows_from_feed(world, feed_log);
+            return;
+        }
+    }
+    mark_dirty_rows_from_feed(world, feed_log);
+}
+
+fn flush_journal_logs(
+    py: Python<'_>,
+    world: &Bound<'_, PyAny>,
+    engine: &mut VmEngine,
+) -> PyResult<()> {
     if engine.undo_log.is_empty() && engine.feed_log.is_empty() {
         return Ok(());
     }
     let undo_log = std::mem::take(&mut engine.undo_log);
     let feed_log = std::mem::take(&mut engine.feed_log);
-    if let Ok(journal) = world.getattr("journal") {
+    let Ok(journal) = world.getattr("journal") else {
+        mark_dirty_rows_from_feed(world, &feed_log);
+        return Ok(());
+    };
+    let prev_feed_len = journal.getattr("_feed").and_then(|f| f.len()).ok();
+    let prev_scalar_len = journal.getattr("_scalar").and_then(|s| s.len()).ok();
+    let flush_step = (|| -> PyResult<()> {
+        for ev in &feed_log {
+            journal.call_method1("record_change", (ev.scope_code, ev.row_id, ev.slot_id))?;
+        }
         let mark_depth: usize = journal
             .getattr("mark_depth")
             .and_then(|v| v.extract())
             .unwrap_or(0);
         if mark_depth > 0 {
-            for rec in undo_log {
+            for rec in &undo_log {
                 journal.call_method1(
                     "record_scalar",
                     (rec.lane_tag, rec.flat_index, rec.old_cell, rec.old_present),
                 )?;
             }
         }
-        let char_dirty = world
-            .getattr("_char_store")
-            .ok()
-            .and_then(|s| s.getattr("dirty_rows").ok());
-        let global_dirty = world
-            .getattr("_global_store")
-            .ok()
-            .and_then(|s| s.getattr("dirty_rows").ok());
-        for ev in feed_log {
-            journal.call_method1("record_change", (ev.scope_code, ev.row_id, ev.slot_id))?;
-            if ev.scope_code == SCOPE_CHARACTER && ev.row_id >= 0 {
-                if let Some(ref dirty) = char_dirty {
-                    dirty.call_method1("add", (ev.row_id,))?;
-                }
-            } else if ev.scope_code == SCOPE_GLOBAL {
-                if let Some(ref dirty) = global_dirty {
-                    dirty.call_method1("add", (0i64,))?;
-                }
-            }
+        Ok(())
+    })();
+
+    if let Err(err) = flush_step {
+        if let Some(prev) = prev_feed_len {
+            truncate_journal_array(py, &journal, "_feed", prev);
         }
+        if let Some(prev) = prev_scalar_len {
+            truncate_journal_array(py, &journal, "_scalar", prev);
+        }
+        rollback_unflushed_writes(py, world, &undo_log, &feed_log);
+        return Err(err);
     }
+    mark_dirty_rows_from_feed(world, &feed_log);
     Ok(())
 }
 
@@ -866,6 +1117,7 @@ impl PyVmEngine {
         let expected_snap = borrowed.snapshot();
 
         self.sync_rng_in(py);
+        let pre_rng_state = self.inner.rng.getstate();
         let prev_op_limit = self.inner.op_limit;
         if let Some(limit) = op_budget {
             self.inner.op_limit = limit;
@@ -891,9 +1143,18 @@ impl PyVmEngine {
         drop(_buf_lock_guard);
 
         self.inner.op_limit = prev_op_limit;
-        self.sync_rng_out(py);
 
-        let flush_res = flush_journal_logs(world, &mut self.inner);
+        let flush_res = flush_journal_logs(py, world, &mut self.inner);
+
+        if flush_res.is_err() {
+            self.inner.outbox.truncate(outbox_mark);
+            let _ = self.inner.rng.setstate(pre_rng_state);
+            self.inner
+                .memo
+                .reset_for_program(self.inner.memo.premise_count());
+            self.inner.stats.rollbacks += 1;
+        }
+        self.sync_rng_out(py);
 
         if let Some(err) = host.pending_err.take() {
             self.inner.outbox.truncate(outbox_mark);

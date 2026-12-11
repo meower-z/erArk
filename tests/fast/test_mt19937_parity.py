@@ -248,6 +248,40 @@ class Mt19937ParityTest(FastTestCase):
             krng.uninstall_native_rng(sync_state=False)
             random.setstate(saved_global)
 
+    def test_gauss_next_delegates_directly_to_native(self) -> None:
+        """回归 #1638：gauss_next 属性直连底层原生实例，gauss/seed/setstate 零分叉。"""
+        mod = self._native_mod()
+        nat = krng.NativeMt19937Random(1234)
+        ref = random.Random(1234)
+        self.assertIsNone(nat.gauss_next)
+        self.assertIsNone(nat.native.gauss_next)
+
+        self.assertEqual(nat.gauss(0.0, 1.0), ref.gauss(0.0, 1.0))
+        self.assertIsNotNone(nat.native.gauss_next)
+        self.assertEqual(nat.gauss_next, nat.native.gauss_next)
+        self.assertEqual(nat.gauss_next, ref.getstate()[2])
+        self.assertEqual(nat.native.getstate(), ref.getstate())
+
+        nat.native.seed(5678)
+        ref.seed(5678)
+        self.assertIsNone(nat.gauss_next)
+        self.assertIsNone(nat.native.gauss_next)
+
+        ref.gauss(0.0, 1.0)
+        cached_state = ref.getstate()
+        self.assertIsNotNone(cached_state[2])
+        nat.native.setstate(cached_state)
+        self.assertEqual(nat.gauss_next, cached_state[2])
+        for _ in range(16):
+            self.assertEqual(nat.gauss(0.0, 1.0), ref.gauss(0.0, 1.0))
+
+        raw = mod.Mt19937Rng(77)
+        raw.gauss_next = 0.75
+        wrapped = krng.NativeMt19937Random(native=raw)
+        self.assertEqual(wrapped.gauss_next, 0.75)
+        wrapped.gauss_next = -0.25
+        self.assertEqual(raw.gauss_next, -0.25)
+
     def test_disabled_native_mode_fails_cleanly(self) -> None:
         """禁用原生扩展时，_native.Mt19937Rng 返回 None 且构造 NativeMt19937Random 抛 ImportError"""
         with mock.patch.dict(

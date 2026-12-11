@@ -99,24 +99,6 @@ pub(crate) struct PyNativeEffectBatch {
 }
 
 impl PyNativeEffectBatch {
-    pub(crate) fn new(
-        effects: Vec<Effect>,
-        py_effects: Vec<Py<PyAny>>,
-        has_notices: bool,
-        classes: Arc<EffectClasses>,
-    ) -> Self {
-        Self {
-            effects,
-            py_effects,
-            has_notices,
-            track: Arc::new(BatchTrackState {
-                settled: AtomicBool::new(false),
-                materialized: Mutex::new(None),
-            }),
-            classes,
-        }
-    }
-
     pub(crate) fn is_empty(&self) -> bool {
         self.py_effects.is_empty() && self.effects.is_empty()
     }
@@ -172,59 +154,6 @@ impl PyNativeEffectBatch {
             .expect("NativeEffectBatch materialized lock poisoned");
         *guard = Some(tup.clone().unbind());
         Ok(tup)
-    }
-
-    pub(crate) fn append_native(
-        py: Python<'_>,
-        existing: &Bound<'_, PyAny>,
-        emitted: Vec<Effect>,
-        classes: Arc<EffectClasses>,
-        notice_cls: &Bound<'_, PyAny>,
-    ) -> PyResult<PyObject> {
-        if emitted.is_empty() {
-            return Ok(existing.clone().unbind());
-        }
-        if let Ok(batch) = existing.downcast::<PyNativeEffectBatch>() {
-            let b = batch.get();
-            b.mark_settled();
-            let mut combined_py = Vec::with_capacity(b.py_effects.len());
-            for obj in &b.py_effects {
-                combined_py.push(obj.clone_ref(py));
-            }
-            let mut combined_native = Vec::with_capacity(b.effects.len() + emitted.len());
-            combined_native.extend(b.effects.iter().cloned());
-            combined_native.extend(emitted);
-            let next = PyNativeEffectBatch::new(
-                combined_native,
-                combined_py,
-                b.has_notices,
-                classes,
-            );
-            return Ok(Py::new(py, next)?.into_any());
-        }
-        let mut py_effects: Vec<Py<PyAny>> = Vec::new();
-        let mut has_notices = false;
-        if let Ok(tup) = existing.downcast::<PyTuple>() {
-            if !tup.is_empty() {
-                py_effects.reserve(tup.len());
-                for item in tup.iter() {
-                    if item.is_instance(notice_cls)? {
-                        has_notices = true;
-                    }
-                    py_effects.push(item.unbind());
-                }
-            }
-        } else {
-            for item in existing.try_iter()? {
-                let item = item?;
-                if item.is_instance(notice_cls)? {
-                    has_notices = true;
-                }
-                py_effects.push(item.unbind());
-            }
-        }
-        let next = PyNativeEffectBatch::new(emitted, py_effects, has_notices, classes);
-        Ok(Py::new(py, next)?.into_any())
     }
 }
 
@@ -480,75 +409,6 @@ impl<'py> RustCommitBatch<'py> {
         let pm = extract_pm_from_py(py, &data_obj)?;
         self.last_char = Some((who.clone(), Some(ch), pm.mutate()));
         Ok(&mut self.last_char.as_mut().expect("last_char").2)
-    }
-
-    pub(crate) fn get_value(
-        &mut self,
-        py: Python<'py>,
-        who: Option<&Arc<str>>,
-        key: &str,
-    ) -> PyResult<Option<Value>> {
-        match who {
-            None => {
-                if let Some(ref dm) = self.data_mut {
-                    return Ok(dm.get(key).cloned());
-                }
-                if let Some(ref rs) = self.base_rust {
-                    return Ok(rs.data.get(key).cloned());
-                }
-                if let Some(ref pm) = self.base_data_pm {
-                    return Ok(pm.get(key).cloned());
-                }
-                let dm = self.ensure_global_mut(py)?;
-                Ok(dm.get(key).cloned())
-            }
-            Some(w) => {
-                if self.base_rust.is_some() {
-                    if let Some((lw, _, pm_mut)) = &self.last_char_native {
-                        if lw.as_ref() == w.as_ref() {
-                            return Ok(pm_mut.get(key).cloned());
-                        }
-                    }
-                    if !self.removed_chars.is_empty()
-                        && self.removed_chars.contains(w.as_ref())
-                        && !self.added_chars.contains(w.as_ref())
-                    {
-                        return Err(PyRuntimeError::new_err(format!("{w} is not in the game")));
-                    }
-                    if let Some((_, pm_mut)) = self.char_data_muts_native.get(w) {
-                        return Ok(pm_mut.get(key).cloned());
-                    }
-                    let ch = self
-                        .base_rust
-                        .as_ref()
-                        .expect("base_rust")
-                        .characters
-                        .get(w.as_ref())
-                        .ok_or_else(|| {
-                            PyRuntimeError::new_err(format!("{w} is not in the game"))
-                        })?;
-                    return Ok(ch.data.get(key).cloned());
-                }
-                let map_mut = self.ensure_char_mut(py, w)?;
-                Ok(map_mut.get(key).cloned())
-            }
-        }
-    }
-
-    pub(crate) fn set_value(
-        &mut self,
-        py: Python<'py>,
-        who: Option<&Arc<str>>,
-        key: &Arc<str>,
-        value: Value,
-    ) -> PyResult<()> {
-        let map_mut = match who {
-            None => self.ensure_global_mut(py)?,
-            Some(w) => self.ensure_char_mut(py, w)?,
-        };
-        map_mut.set(key.clone(), value);
-        self.dirty = true;
-        Ok(())
     }
 
     pub(crate) fn apply_native_state_change(
