@@ -1149,7 +1149,9 @@ impl PyVmEngine {
         if flush_res.is_err() {
             self.inner.outbox.truncate(outbox_mark);
             let _ = self.inner.rng.setstate(pre_rng_state);
-            self.inner.memo.invalidate_all();
+            self.inner
+                .memo
+                .reset_for_program(self.inner.memo.premise_count());
             self.inner.stats.rollbacks += 1;
         }
         self.sync_rng_out(py);
