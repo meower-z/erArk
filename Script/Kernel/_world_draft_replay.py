@@ -38,6 +38,8 @@ from Script.Kernel.state import (
     JSON,
     Action,
     ActionStatus,
+    MapBatch,
+    StateData,
     frozen_action,
     same_map,
 )
@@ -199,6 +201,71 @@ def collect_touched(
     )
 
 
+def _diff_map(
+    pre: Mapping[str, JSON], post: Mapping[str, JSON]
+) -> dict[str, JSON]:
+    entries: dict[str, JSON] = {}
+    for k, new_v in post.items():
+        if k not in pre:
+            entries[k] = {"op": "add", "new": new_v}
+            continue
+        old_v = pre[k]
+        if same_json(old_v, new_v):
+            continue
+        if isinstance(old_v, Mapping) and isinstance(new_v, Mapping):
+            sub = _diff_map(
+                cast(Mapping[str, JSON], old_v),
+                cast(Mapping[str, JSON], new_v),
+            )
+            if sub:
+                entries[k] = {"op": "patch", "entries": sub}
+        else:
+            entries[k] = {"op": "set", "old": old_v, "new": new_v}
+    for k, old_v in pre.items():
+        if k not in post:
+            entries[k] = {"op": "del", "old": old_v}
+    return entries
+
+
+def _apply_map_patch(
+    cur: Mapping[str, JSON], entries: Mapping[str, JSON], label: str
+) -> StateData:
+    batch = MapBatch(cur)
+    for k, raw_spec in entries.items():
+        if not isinstance(raw_spec, Mapping):
+            raise RuntimeError(f"invalid map patch for {label}: {raw_spec!r}")
+        spec = cast(Mapping[str, JSON], raw_spec)
+        sub_op = spec.get("op")
+        if sub_op == "add":
+            if k in cur:
+                raise RuntimeError(f"{label} does not follow the pick")
+            batch[k] = spec["new"]
+        elif sub_op == "del":
+            if k not in cur or not same_json(cur[k], spec.get("old")):
+                raise RuntimeError(f"{label} does not follow the pick")
+            batch.pop(k)
+        elif sub_op == "set":
+            if k not in cur or not same_json(cur[k], spec.get("old")):
+                raise RuntimeError(f"{label} does not follow the pick")
+            batch[k] = spec["new"]
+        elif sub_op == "patch":
+            sub_entries = spec.get("entries")
+            if (
+                k not in cur
+                or not isinstance(cur[k], Mapping)
+                or not isinstance(sub_entries, Mapping)
+            ):
+                raise RuntimeError(f"{label} does not follow the pick")
+            batch[k] = _apply_map_patch(
+                cast(Mapping[str, JSON], cur[k]),
+                cast(Mapping[str, JSON], sub_entries),
+                label,
+            )
+        else:
+            raise RuntimeError(f"invalid map patch op {sub_op!r} for {label}")
+    return batch.finish()
+
+
 def emit_table_diff(
     out: list[JSON],
     who: str | None,
@@ -208,8 +275,28 @@ def emit_table_diff(
     post_has: bool,
     post_val: JSON,
 ) -> None:
-    """当表槽前后存在净差异时追加 set 或 delete 携带条目"""
+    """当表槽前后存在净差异时追加 patch_map、set 或 delete 携带条目"""
     if pre_has == post_has and (not pre_has or same_json(pre_val, post_val)):
+        return
+    if (
+        pre_has
+        and post_has
+        and isinstance(pre_val, Mapping)
+        and isinstance(post_val, Mapping)
+    ):
+        entries = _diff_map(
+            cast(Mapping[str, JSON], pre_val),
+            cast(Mapping[str, JSON], post_val),
+        )
+        if entries:
+            out.append(
+                {
+                    "op": "patch_map",
+                    "who": who,
+                    "key": key,
+                    "entries": entries,
+                }
+            )
         return
     if post_has:
         out.append(
@@ -298,6 +385,24 @@ def replay_pick_draft(
                         f"action of {who} does not follow the pick"
                     )
                 world.set_action(who, new_act)
+            elif op == "patch_map":
+                who_opt, key = cast(str | None, entry["who"]), str(entry["key"])
+                cur_has, cur_val = table_slot(world, who_opt, key)
+                raw_entries = entry.get("entries")
+                if (
+                    not cur_has
+                    or not isinstance(cur_val, Mapping)
+                    or not isinstance(raw_entries, Mapping)
+                ):
+                    raise RuntimeError(
+                        f"{key} of {who_opt} does not follow the pick"
+                    )
+                patched = _apply_map_patch(
+                    cast(Mapping[str, JSON], cur_val),
+                    cast(Mapping[str, JSON], raw_entries),
+                    f"{key} of {who_opt}",
+                )
+                world.set_table(who_opt, key, patched)
             elif op == "set":
                 who_opt, key = cast(str | None, entry["who"]), str(entry["key"])
                 old_present = bool(

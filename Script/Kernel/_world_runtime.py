@@ -399,8 +399,12 @@ class WorldRuntime:
                 _world_legacy.absorb_world_writes(self, context, w, ends, cause)
 
     def flush_if_idle(self, context: Any, ends: set[str]) -> None:
-        """在 idle 阶段若外部直接修改了 core.world()，增量回流到 boundary/state"""
-        if context.phase != "idle" or not self._has_pending_flush():
+        """在 idle 阶段且不处于活跃选择草稿时，若外部直接修改了 core.world()，增量回流到 boundary/state"""
+        if (
+            context.phase != "idle"
+            or _wd.in_pick_draft()
+            or not self._has_pending_flush()
+        ):
             return
         self.flush_direct_writes(context, ends, "direct")
         context.boundary = context.state
