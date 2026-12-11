@@ -83,10 +83,11 @@ class InstructColumnsHideTest(SlowTestCase):
         constant = importlib.import_module("Script.Core.constant")
 
         core = importlib.import_module("Script.Kernel.core")
+        num = importlib.import_module("Script.Core.num")
         needs = importlib.import_module("Script.Modules.domains.needs")
         working = importlib.import_module("plugins.working_buffer")
         self.enterContext(working.based_on(core.state()))
-        needs.set(0, tired=TIRED_POINT)
+        needs.set(0, tired=num.from_int(TIRED_POINT))
         listed = self.listed_columns()
         self.assertIn(constant.Instruct.WAIT, listed)
         self.assertEqual(

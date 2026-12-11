@@ -30,6 +30,7 @@ class NewRoundVitalsTest(SlowTestCase):
         from tests import world
 
         new_round = game("Script.UI.Panel.new_round")
+        num = game("Script.Core.num")
         npc_template = game("Script.Modules.domains.npc_template")
         kernel_data.set_needs(0, hit_max=3000, mana_max=2600, sanity_max=300)
         handle = new_round.New_Round_Handle()
@@ -52,6 +53,12 @@ class NewRoundVitalsTest(SlowTestCase):
                 stats[k] for k in ("hit_max", "mana_max", "hit", "mana")
             )
             angry = stats["angry"]
-            if got != (tem.Hp, tem.Mp, tem.Hp, tem.Mp) or not 1 <= angry <= 34:
+            expected = (
+                tem.Hp,
+                tem.Mp,
+                num.from_int(tem.Hp),
+                num.from_int(tem.Mp),
+            )
+            if got != expected or not 1 <= angry <= 34:
                 wrong[cid] = (got, angry)
         self.assertEqual(wrong, {}, "上限、体力、气力或愤怒不对的干员")
