@@ -273,6 +273,8 @@ def _compute_widened_header(
         for name, hst in list(next_header.items()):
             est = state.get(name)
             if est is None:
+                del next_header[name]
+                changed = True
                 continue
             vt = unify_vtype(hst.vtype, est.vtype)
             if vt is None:

@@ -21,7 +21,7 @@ from plugins.rulec import Opcode, compile_bundle
 from tests import kernel_data
 from tests.chara_activity import behave
 from tests.fast.base import FastTestCase
-from tests.fast.test_rulec_regressions import run_vm
+from tests.fast.test_rulec_regressions import i2f, run_vm
 
 
 class RulebookManifestTest(FastTestCase):
@@ -305,37 +305,43 @@ class RulebookManifestTest(FastTestCase):
             0,
         )
         self.assertEqual(
-            run_vm(
-                art,
-                prog.fn_index["tired_ge_10"],
-                [0],
-                char_cells={(0, tired_slot): 160 * 1000},
-                row_to_cid=r2c,
-                cid_to_row=c2r,
+            i2f(
+                run_vm(
+                    art,
+                    prog.fn_index["tired_ge_10"],
+                    [0],
+                    char_cells={(0, tired_slot): 160 * 1000},
+                    row_to_cid=r2c,
+                    cid_to_row=c2r,
+                )
             ),
-            1,
+            1.0,
         )
         self.assertEqual(
-            run_vm(
-                art,
-                prog.fn_index["tired_ge_10"],
-                [0],
-                char_cells={(0, tired_slot): 160 * 1000 - 1},
-                row_to_cid=r2c,
-                cid_to_row=c2r,
+            i2f(
+                run_vm(
+                    art,
+                    prog.fn_index["tired_ge_10"],
+                    [0],
+                    char_cells={(0, tired_slot): 160 * 1000 - 1},
+                    row_to_cid=r2c,
+                    cid_to_row=c2r,
+                )
             ),
-            0,
+            0.0,
         )
         self.assertEqual(
-            run_vm(
-                art,
-                prog.fn_index["tired_l_100"],
-                [0],
-                char_cells={(0, tired_slot): 160 * num.SCALE},
-                row_to_cid=r2c,
-                cid_to_row=c2r,
+            i2f(
+                run_vm(
+                    art,
+                    prog.fn_index["tired_l_100"],
+                    [0],
+                    char_cells={(0, tired_slot): 160 * num.SCALE},
+                    row_to_cid=r2c,
+                    cid_to_row=c2r,
+                )
             ),
-            0,
+            0.0,
         )
 
         asst_fn = prog.function("is_assistant")
@@ -345,26 +351,30 @@ class RulebookManifestTest(FastTestCase):
         )
         asst_slot = snap.char_slot(relations.assistant_character_id.key).slot_id
         self.assertEqual(
-            run_vm(
-                art,
-                prog.fn_index["is_assistant"],
-                [0],
-                char_cells={(5, asst_slot): 7, (0, asst_slot): 99},
-                row_to_cid=r2c,
-                cid_to_row=c2r,
+            i2f(
+                run_vm(
+                    art,
+                    prog.fn_index["is_assistant"],
+                    [0],
+                    char_cells={(5, asst_slot): 7, (0, asst_slot): 99},
+                    row_to_cid=r2c,
+                    cid_to_row=c2r,
+                )
             ),
-            1,
+            1.0,
         )
         self.assertEqual(
-            run_vm(
-                art,
-                prog.fn_index["is_assistant"],
-                [5],
-                char_cells={(5, asst_slot): 0},
-                row_to_cid=r2c,
-                cid_to_row=c2r,
+            i2f(
+                run_vm(
+                    art,
+                    prog.fn_index["is_assistant"],
+                    [5],
+                    char_cells={(5, asst_slot): 0},
+                    row_to_cid=r2c,
+                    cid_to_row=c2r,
+                )
             ),
-            0,
+            0.0,
         )
 
         work_fn = prog.function("work_time")
@@ -376,24 +386,34 @@ class RulebookManifestTest(FastTestCase):
         workday_10 = game_time.minutes(game_time.GameTime(2019, 3, 1, 10, 0))
         sunday_10 = game_time.minutes(game_time.GameTime(2019, 3, 3, 10, 0))
         self.assertEqual(
-            run_vm(
-                art,
-                prog.fn_index["work_time"],
-                [0],
-                char_cells={(0, st_slot): workday_10, (5, st_slot): sunday_10},
-                row_to_cid=r2c,
-                cid_to_row=c2r,
+            i2f(
+                run_vm(
+                    art,
+                    prog.fn_index["work_time"],
+                    [0],
+                    char_cells={
+                        (0, st_slot): workday_10,
+                        (5, st_slot): sunday_10,
+                    },
+                    row_to_cid=r2c,
+                    cid_to_row=c2r,
+                )
             ),
-            0,
+            0.0,
         )
         self.assertEqual(
-            run_vm(
-                art,
-                prog.fn_index["work_time"],
-                [0],
-                char_cells={(0, st_slot): workday_10, (5, st_slot): workday_10},
-                row_to_cid=r2c,
-                cid_to_row=c2r,
+            i2f(
+                run_vm(
+                    art,
+                    prog.fn_index["work_time"],
+                    [0],
+                    char_cells={
+                        (0, st_slot): workday_10,
+                        (5, st_slot): workday_10,
+                    },
+                    row_to_cid=r2c,
+                    cid_to_row=c2r,
+                )
             ),
-            50,
+            50.0,
         )
