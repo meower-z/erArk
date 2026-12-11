@@ -9,12 +9,11 @@ body.status（status）、inventory.items（inventory）与 body.manage（body_m
 from collections.abc import Iterator, Mapping
 from typing import Any, cast
 
-from Script.Core.num import Num
 from Script.Kernel import core, state as kernel_state
 from plugins import working_buffer as working
 
 
-class Table[V: Num](Mapping[int, V]):
+class Table[V: int](Mapping[int, V]):
     """存下的 {id的字符串: 数值} 的只读视图，键为 int"""
 
     __slots__ = ("_raw",)
@@ -59,11 +58,11 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     Return arguments:
     JSON -- 新的持久化表或原表 old
     """
-    table = cast(Mapping[str, Num], old)
+    table = cast(Mapping[str, int], old)
     if op == "replace":
         if kernel_state.same_map(operand, old):
             return old
-        target = cast(Mapping[str, Num], operand)
+        target = cast(Mapping[str, int], operand)
         if len(table) == len(target) and all(
             key in table and _same_num(table[key], val)
             for key, val in target.items()
@@ -71,7 +70,7 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
             return old
         return kernel_state.frozen_data(cast(Mapping[str, core.JSON], target))
     if op == "set":
-        updates = cast(Mapping[str, Num], operand)
+        updates = cast(Mapping[str, int], operand)
         if len(updates) == 1:
             ((key, val),) = updates.items()
             if key in table and _same_num(table[key], val):
@@ -90,7 +89,7 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
             batch[key] = val
         return old if batch is None else batch.finish()
     if op == "add":
-        args = cast(Mapping[str, Num], operand)
+        args = cast(Mapping[str, Any], operand)
         key = str(args["id"])
         prev = table[key]
         value = prev + args["by"]
@@ -125,8 +124,8 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"no table op {op}")
 
 
-def add_operand(
-    key: int, by: Num, max: Num | None, min: Num | None
+def add_operand[V: int](
+    key: int, by: V, max: V | None, min: V | None
 ) -> dict[str, core.JSON]:
     """
     add 操作的操作数
@@ -146,7 +145,7 @@ def add_operand(
     return operand
 
 
-def stored(table: Mapping[int, Num]) -> core.StateData:
+def stored(table: Mapping[int, int]) -> core.StateData:
     """
     把键为 int 的表换成持久化映射形状；若传入 Table 底层已是 Map 则 O(1) 复用
     Keyword arguments:

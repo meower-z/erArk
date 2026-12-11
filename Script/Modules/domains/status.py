@@ -1,7 +1,7 @@
 """
 角色的状态值：角色键 body.status
 ================================
-值是 {状态id的字符串: 状态值}，状态值是 int 或 Fraction。角色没有这一项时读空表。
+值是 {状态id的字符串: 状态值}，状态值是四位定点整数 Num（×10_000，上限 99_999 × 10_000）。角色没有这一项时读空表。
 新角色由 character.init_attr 补上 CharacterState.csv 里缺的状态，值为 0。
 这个键归本模块的规则 apply 所有。代码用 add、set、setdefault、replace 记一次操作，规则按顺序把操作套到当前值上。
 操作见 counts.fold。套用后值不变的操作不记。
@@ -118,7 +118,7 @@ def replace(cid: int, table: Mapping[int, Num]) -> None:
 def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
     """
     读档时调用。存档里的角色对象带着 PICKLED 属性时（版本 19 之前的存档），从对象上删掉它。
-    不空的表写进当前缓冲区，其中 float 的状态值换成 num.exact 的精确值
+    不空的表写进当前缓冲区，其中状态值经 num.exact 转为四位定点整数
     Keyword arguments:
     loaded_dict -- 存档缓存的属性表
     """

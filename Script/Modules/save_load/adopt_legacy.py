@@ -4,7 +4,9 @@ save_load 的旧存档导入
 读旧存档时，这里的函数整理文件 "1" 解开后的对象：补上缺的属性，把旧版本留下的属性抄走、写进当前缓冲区或删掉。
 """
 
-from typing import Any
+from fractions import Fraction
+import math
+from typing import Any, cast
 
 from Script.Core import game_type, num
 from Script.Modules.domains import (
@@ -85,14 +87,12 @@ PICKLED_NEEDS = {
 """ 版本 3 之前的存档里，角色对象上的属性名到 body.needs 的项 """
 PICKLED_EXACT = {
     "hit_point",
-    "hit_point_max",
     "mana_point",
-    "mana_point_max",
     "sanity_point",
     "sleep_point",
     "drunk_point",
 }
-""" PICKLED_NEEDS 里读档时换成精确值（num.exact）的属性 """
+""" PICKLED_NEEDS 里读档时经 num.exact 转为四位定点整数的连续属性 """
 REPLACED_COPIES = {
     "hit_point",
     "mana_point",
@@ -154,11 +154,11 @@ def adopt_v0(loaded_dict: dict[str, Any]) -> None:
         if not hasattr(character, "tired_point"):
             continue
         preg = getattr(character, "pregnancy", None)
-        values = {
+        values: dict[str, num.Num] = {
             stat: num.exact(getattr(character, name))
             for name, stat in V0_NEEDS.items()
         } | {"milk": num.exact(getattr(preg, V0_MILK, 0))}
-        needs.set(cid, **values)
+        needs.set(cid, **cast(needs.NeedsUpdate, values))
         for name in V0_NEEDS:
             delattr(character, name)
         if hasattr(preg, V0_MILK):
@@ -312,24 +312,44 @@ def copy_pickled(old: object, new: object, hit_max: int, mana_max: int) -> bool:
     return True
 
 
+def _to_unscaled_int(value: Any) -> int:
+    """将旧存档中未缩放整数字段（含历史 float/Fraction 上限）四舍六入五成双转为普通 int"""
+    if type(value) is int:
+        return value
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, float):
+        if math.isfinite(value):
+            numerator, denominator = value.as_integer_ratio()
+            return num.div_round(numerator, denominator)
+        return 0
+    if isinstance(value, Fraction):
+        return num.div_round(value.numerator, value.denominator)
+    return int(value)
+
+
 def adopt_pickled(loaded_dict: dict[str, Any]) -> None:
     """
     重建角色之后，角色对象还带着版本 3 之前的数值属性时（版本 0 到 2 的存档），把 PICKLED_NEEDS 的十项写进当前缓冲区的
-    body.needs。PICKLED_EXACT 里的属性换成精确值，对象上缺的属性读 0。乳汁上限不是 200 时写进 body.pregnancy。
-    这些属性、妊娠数据上的乳汁上限与 last_hunger_time 从对象上删掉
+    body.needs。PICKLED_EXACT 里的连续属性经 num.exact 转为四位定点整数，其余上限与整数字段保持未缩放 int，对象上缺的属性读 0。
+    乳汁上限不是 200 时写进 body.pregnancy。这些属性、妊娠数据上的乳汁上限与 last_hunger_time 从对象上删掉
     Keyword arguments:
     loaded_dict -- 存档缓存的属性表
     """
     for cid, character in loaded_dict["character_data"].items():
         if not hasattr(character, "hit_point"):
             continue
-        values = {}
+        values: dict[str, int] = {}
         for name, stat in PICKLED_NEEDS.items():
             value = getattr(character, name, 0)
-            values[stat] = num.exact(value) if name in PICKLED_EXACT else value
+            values[stat] = (
+                num.exact(value)
+                if name in PICKLED_EXACT
+                else _to_unscaled_int(value)
+            )
             if hasattr(character, name):
                 delattr(character, name)
-        needs.set(cid, **values)
+        needs.set(cid, **cast(needs.NeedsUpdate, values))
         preg = getattr(character, "pregnancy", None)
         if (milk_max := getattr(preg, PICKLED_MILK_MAX, 200)) != 200:
             pregnancy.set_milk_max(cid, milk_max)

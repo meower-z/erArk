@@ -2,11 +2,8 @@
 save_load 的存档升级
 ====================
 CURRENT 是 save.json 的写出版本，STEPS[n] 将版本 n 的 JSON 升到 n + 1（版本 0 无标记，不跑 STEPS）。
-非恒等步骤：STEPS[2]（fill_v2_needs）、STEPS[28]（drop_v28_medical_staffing）、
-STEPS[29]（drop_v29_rosters）、STEPS[30]（migrate_v30_roster_active）、
-STEPS[31]（migrate_v31_action_status）、STEPS[32]（drop_v32_plan_queue）、
-STEPS[33]（migrate_v33_explicit_lists）、
-STEPS[34]（migrate_v34_medical_pricing_and_dispenser）；其余步骤为 _identity（只升版本号）。
+非恒等步骤：STEPS[2]（fill_v2_needs）、STEPS[28..35]（医疗、名册、行动状态、计划队列、显式列表、医疗定价与定点数迁移）；
+其余步骤为 _identity（只升版本号）。
 旧存档文件 "1" 的处理在 adopt_legacy，本模块经 __all__ 导出其公开名，不在 LOAD_ORDER 里。
 """
 
@@ -87,7 +84,7 @@ __all__ = [
     "migrate_v35_fixed_point",
 ]
 
-CURRENT = 35
+CURRENT = 36
 """ 本游戏写出的 save.json 的版本号 """
 
 
@@ -389,5 +386,6 @@ STEPS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     32: drop_v32_plan_queue,
     33: migrate_v33_explicit_lists,
     34: migrate_v34_medical_pricing_and_dispenser,
+    35: migrate_v35_fixed_point,
 }
 """ 版本 n 到 n + 1 的升级步骤。版本 0 升 1 不是 JSON 步骤，见模块说明 """

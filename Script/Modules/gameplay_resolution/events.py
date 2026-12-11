@@ -123,7 +123,7 @@ def _becomes_tired(character_id: int, game: working.StateView) -> bool:
     bool -- 成立时为真
     """
     hit = needs.get(character_id, "hit", game)
-    return hit <= 1 and not flags.get(character_id, "tired", game)
+    return hit <= num.SCALE and not flags.get(character_id, "tired", game)
 
 
 def tired_case(
@@ -163,7 +163,7 @@ def tired_case(
     if not (
         tired_flag
         or attr_calculation.get_tired_level(
-            num.whole(needs.get(character_id, "tired", game))
+            num.from_int(num.whole(needs.get(character_id, "tired", game)))
         )
         >= 2
     ):
@@ -180,7 +180,9 @@ def tired_case(
         if stored is None
         else stored.get("unconscious_h", 0)
     )
-    if is_h and (not unconscious or needs.get(character_id, "hit", game) <= 1):
+    if is_h and (
+        not unconscious or needs.get(character_id, "hit", game) <= num.SCALE
+    ):
         return "h"
     return None
 
@@ -222,7 +224,7 @@ def _player_spent(game: working.StateView) -> bool:
     Return arguments:
     bool -- 成立时为真
     """
-    if needs.get(0, "hit", game) > 1:
+    if needs.get(0, "hit", game) > num.SCALE:
         return False
     target_id = activity.target(0, game)
     if not (modes.group_sex(game) or flags.get(target_id, "is_h", game)):

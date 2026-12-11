@@ -289,7 +289,7 @@ class DIRTY:
         """
         self.penis_dirty_dict: dict = {}
         """ 阴茎的污浊属性 [semen精液, blood处子血] """
-        self.absorbed_total_semen: Num = 0
+        self.absorbed_total_semen: Num = Num(0)
         """ 累计吸收的精液总量，int类 """
         self.condom_decoration: dict[tuple, list[int]] = {}
         """ 挂在本角色身上作装饰的用过的避孕套
@@ -1242,7 +1242,7 @@ class PLAYER_ABILITY:
         """ 视觉系能力开关 """
         self.tactile: bool = False
         """ 触觉系能力开关 """
-        self.today_sanity_point_cost: Num = 0
+        self.today_sanity_point_cost: Num = Num(0)
         """ 今日已消耗的理智值 """
         self.hypnosis_type: int = 0
         """ 催眠类型 """
@@ -1484,11 +1484,11 @@ class TargetChange:
 
     def __init__(self) -> None:
         """初始化交互对象角色变化对象"""
-        self.hit_point: Num = 0
+        self.hit_point: Num = Num(0)
         """ hp变化 """
-        self.mana_point: Num = 0
+        self.mana_point: Num = Num(0)
         """ mp变化 """
-        self.eja_point: Num = 0
+        self.eja_point: Num = Num(0)
         """ 射精变化 """
         self.status_data: dict[int, Num] = {}
         """ 状态变化 """
@@ -1502,7 +1502,7 @@ class TargetChange:
         """ 能力变化 """
         self.experience: dict[int, int] = {}
         """ 经验变化 """
-        self.sanity_point: Num = 0
+        self.sanity_point: Num = Num(0)
         """ 理智变化 """
         self.hypnosis_degree: float = 0
         """ 催眠程度变化 """
@@ -1513,11 +1513,11 @@ class CharacterStatusChange:
 
     def __init__(self) -> None:
         """初始化角色属性状态变更对象"""
-        self.hit_point: Num = 0
+        self.hit_point: Num = Num(0)
         """ hp变化 """
-        self.mana_point: Num = 0
+        self.mana_point: Num = Num(0)
         """ mp变化 """
-        self.eja_point: Num = 0
+        self.eja_point: Num = Num(0)
         """ 射精变化 """
         self.status_data: dict[int, Num] = {}
         """ 状态变化 """
@@ -1537,7 +1537,7 @@ class CharacterStatusChange:
         """ 能力变化 """
         self.experience: dict[int, int] = {}
         """ 经验变化 """
-        self.sanity_point: Num = 0
+        self.sanity_point: Num = Num(0)
         """ 理智变化 """
         self.hypnosis_degree: float = 0
         """ 催眠程度变化 """

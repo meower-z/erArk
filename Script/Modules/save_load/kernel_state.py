@@ -2,8 +2,7 @@
 save_load 的内核状态：存档写入 save.json，读档、新游戏与新周目换掉内核的 GameState
 ==================================================================================
 当前存档 save.json 存 _settled(core.state()) 的 JSON（版本、时钟、各角色行动与数据、全局数据）
-以及存档头 head。Fraction 写成 {"$frac": str(分数)}，例如 Fraction(7, 72) 写成 "7/72"，
-Fraction(3, 1) 写成 "3"。
+以及存档头 head。版本 36 起连续数值以四位定点整数落盘，旧存档中的 {"$frac": str(分数)} 在升级时转换。
 旧存档（版本 0 至 27）只读：版本 0 没有存档标记；版本 1 至 27 在文件 "0" 与文件 "2" 记着同一个标记，
 文件 "2" 缺失、损坏、标记不同或版本过高都抛 SaveRefused。
 save.json 损坏、版本低于 28 或高于当前版本同样抛 SaveRefused。
@@ -309,8 +308,10 @@ def read(save_id: str) -> tuple[core.GameState | None, int]:
             return None, 0
         return (
             decode(
-                upgrade.migrate_v33_explicit_lists(
-                    upgrade.drop_v32_plan_queue(data)
+                upgrade.migrate_v35_fixed_point(
+                    upgrade.migrate_v33_explicit_lists(
+                        upgrade.drop_v32_plan_queue(data)
+                    )
                 ),
                 tagged=False,
             ),

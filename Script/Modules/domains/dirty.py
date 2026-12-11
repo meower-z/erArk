@@ -1,13 +1,11 @@
 """
 角色的污浊数据（body.dirty）
 ==========================
-角色的键 body.dirty 稀疏存储与新角色默认值不同的污浊字段。
-三张精液表（body_semen、cloth_semen、cloth_locker_semen）按 {str(id): (当前量Num, 等级int, 总量Num)}
-稀疏存储非零项，静态部位名在视图里从 game_config 还原；三表相互独立，不共享可变列表。
-新角色的 cloth_locker_semen 为空字典，仅在衣柜精液初始化或非空时记 locker_init=True。
-condom_decoration 的元组键 (part_type, part_cid) 编成 "part_type:part_cid"。
-提供零拷贝热读（has_semen_flow、body_semen_amount、enema_capacity、get）、
-set、editing(cid)、reset(cid) 与 clear(cid)。
+角色键 body.dirty 稀疏存储非默认污浊字段。三张精液表按 {str(id): (当前量, 等级int, 总量int)}
+存储非零项，仅 body_semen 当前量、absorbed_total_semen 与 semen_flow 剩余量为四位定点整数 Num，
+其余为未缩放 int；静态部位名从 game_config 还原，三表独立不共享可变列表。
+衣柜初始化或非空时记 locker_init=True，condom_decoration 键编为 "part_type:part_cid"。
+提供零拷贝热读、set、editing、reset 与 clear。
 """
 
 from collections.abc import Iterator, Mapping
@@ -27,7 +25,7 @@ KEY = "body.dirty"
 _SCALAR_DEFAULTS: Mapping[str, Any] = {
     "a_clean": 0,
     "enema_capacity": 0,
-    "absorbed_total_semen": 0,
+    "absorbed_total_semen": Num(0),
 }
 
 working.register(KEY, {})
@@ -94,24 +92,24 @@ def body_semen_level(
 
 def body_semen_total(
     cid: int, part_id: int, game: core.GameState | None = None
-) -> Num:
-    """零拷贝读取指定身体部位的累计精液量（默认 0）"""
-    return cast(Num, _body_semen_field(cid, part_id, 3, 2, game))
+) -> int:
+    """零拷贝读取指定身体部位的累计精液量（未缩放 int，默认 0）"""
+    return int(_body_semen_field(cid, part_id, 3, 2, game))
 
 
 def cloth_semen_amount(
     cid: int, cloth_type: int, game: core.GameState | None = None
-) -> Num:
-    """零拷贝读取指定穿着服装部位的当前精液量（默认 0）"""
+) -> int:
+    """零拷贝读取指定穿着服装部位的当前精液量（未缩放 int，默认 0）"""
     if game is None and cid in _open:
         entry = _open[cid].cloth_semen.get(cloth_type)
-        return entry[1] if entry is not None else 0
+        return int(entry[1]) if entry is not None else 0
     stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
     cs = stored.get("cloth_semen")
     if type(cs) not in dirty_codec.MAPS and not isinstance(cs, Mapping):
         return 0
     entry = cast(Mapping[str, Any], cs).get(str(cloth_type))
-    return entry[0] if entry is not None else 0
+    return int(entry[0]) if entry is not None else 0
 
 
 def enema_capacity(cid: int, game: core.GameState | None = None) -> int:
@@ -286,7 +284,7 @@ def reset(cid: int) -> None:
     """
     with editing(cid) as d:
         for entry in d.body_semen.values():
-            entry[1] = 0
+            entry[1] = Num(0)
             entry[2] = 0
         for entry in d.cloth_semen.values():
             entry[1] = 0

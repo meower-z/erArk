@@ -2,16 +2,16 @@
 角色的生理需求与体力等数值：角色的键 body.needs
 ===============================================
 值的各项见 Needs：疲劳、饥饿、尿意、乳汁，体力、气力、理智与它们的上限，愤怒、熟睡、欲望、醉酒。
-角色没有这一项时读默认值 DEFAULT（饥饿 240，其余 0）。
+角色没有这一项时读默认值 DEFAULT（饥饿 240 × 10_000 = 2_400_000，其余 0）。
 这个键归本模块的规则 apply 所有。代码不整值替换它，而是用 add 或 set 记一次操作，规则按顺序把操作套到当前值上。
 全局键 needs.sleep_noise 记睡中被吵醒、还没结算的角色：{被吵醒的角色id的字符串: 产生动静的角色id}，没有这一项时为空。
 它整值替换，值没变时不写。
 """
 
 from collections.abc import Mapping
-from fractions import Fraction
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, TypedDict, Unpack, cast, overload
 
+from Script.Core import num
 from Script.Core.num import Num
 from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import identity, modes
@@ -25,7 +25,7 @@ NOISE = "needs.sleep_noise"
 
 
 class Needs(TypedDict):
-    """一个角色的生理需求，每项是 int 或 Fraction"""
+    """一个角色的生理需求，连续项为四位定点整数 Num（×10_000），上限、愤怒与欲望为未缩放 int"""
 
     tired: Num
     """ 疲劳 """
@@ -57,21 +57,57 @@ class Needs(TypedDict):
     """ 醉酒值，0 到 100 """
 
 
+NumField = Literal[
+    "tired",
+    "hunger",
+    "urine",
+    "milk",
+    "hit",
+    "mana",
+    "sanity",
+    "sleep",
+    "drunk",
+]
+""" 连续四位定点字段名 """
+
+IntField = Literal["hit_max", "mana_max", "sanity_max", "angry", "desire"]
+""" 未缩放整数字段名 """
+
+
+class NeedsUpdate(TypedDict, total=False):
+    """needs.set 可选更新字段集"""
+
+    tired: Num
+    hunger: Num
+    urine: Num
+    milk: Num
+    hit: Num
+    hit_max: int
+    mana: Num
+    mana_max: int
+    sanity: Num
+    sanity_max: int
+    angry: int
+    sleep: Num
+    desire: int
+    drunk: Num
+
+
 DEFAULT: Needs = {
-    "tired": 0,
-    "hunger": 240,
-    "urine": 0,
-    "milk": 0,
-    "hit": 0,
+    "tired": Num(0),
+    "hunger": num.from_int(240),
+    "urine": Num(0),
+    "milk": Num(0),
+    "hit": Num(0),
     "hit_max": 0,
-    "mana": 0,
+    "mana": Num(0),
     "mana_max": 0,
-    "sanity": 0,
+    "sanity": Num(0),
     "sanity_max": 0,
     "angry": 0,
-    "sleep": 0,
+    "sleep": Num(0),
     "desire": 0,
-    "drunk": 0,
+    "drunk": Num(0),
 }
 """ 角色没有 body.needs 时读到的值 """
 
@@ -95,8 +131,8 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     Return arguments:
     JSON -- 新的需求或原表 old
     """
-    table = cast(Mapping[str, Num], old)
-    args = cast(Mapping[str, Num], operand)
+    table = cast(Mapping[str, int], old)
+    args = cast(Mapping[str, Any], operand)
     if op == "set":
         if len(args) == 1:
             ((stat, val),) = args.items()
@@ -138,7 +174,7 @@ schema.declare_struct(
     "character",
     {
         "tired": schema.Num(0),
-        "hunger": schema.Num(240),
+        "hunger": schema.Num(2_400_000),
         "urine": schema.Num(0),
         "milk": schema.Num(0),
         "hit": schema.Num(0),
@@ -197,19 +233,57 @@ def of(cid: int, game: working.StateView | None = None) -> Needs:
     return cast(Needs, working.get(str(cid), KEY, game))
 
 
-def get(cid: int, stat: str, game: working.StateView | None = None) -> Num:
+@overload
+def get(
+    cid: int, stat: NumField, game: working.StateView | None = None
+) -> Num: ...
+
+
+@overload
+def get(
+    cid: int, stat: IntField, game: working.StateView | None = None
+) -> int: ...
+
+
+@overload
+def get(cid: int, stat: str, game: working.StateView | None = None) -> int: ...
+
+
+def get(cid: int, stat: str, game: working.StateView | None = None) -> int:
     """读取角色的单项生理需求（实时 World / 只读视图按列直读）"""
     default = cast(Mapping[str, core.JSON], DEFAULT)[stat]
-    return cast(Num, working.get_field(str(cid), KEY, stat, default, game))
+    return cast(int, working.get_field(str(cid), KEY, stat, default, game))
+
+
+@overload
+def add(
+    cid: int,
+    stat: NumField,
+    by: Num,
+    *,
+    max: Num | None = None,
+    min: Num | None = None,
+) -> None: ...
+
+
+@overload
+def add(
+    cid: int,
+    stat: IntField,
+    by: int,
+    *,
+    max: int | None = None,
+    min: int | None = None,
+) -> None: ...
 
 
 def add(
     cid: int,
     stat: str,
-    by: Num,
+    by: int,
     *,
-    max: Num | None = None,
-    min: Num | None = None,
+    max: int | None = None,
+    min: int | None = None,
 ) -> None:
     """
     给一项需求加 by，再按给出的 max、min 夹住，作为一次操作记进当前缓冲区
@@ -228,7 +302,7 @@ def add(
     working.change(str(cid), KEY, "add", operand)
 
 
-def set(cid: int, **values: Num) -> None:
+def set(cid: int, **values: Unpack[NeedsUpdate]) -> None:
     """
     把给出的需求项换成新值，作为一次操作记进当前缓冲区，别的项不变
     Keyword arguments:
@@ -312,18 +386,18 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     return count
 
 
-_NEED_UPPER_BOUNDS: tuple[tuple[str, int], ...] = (
-    ("tired", 160),
-    ("hunger", 240),
-    ("sleep", 100),
-    ("drunk", 100),
+_NEED_UPPER_BOUNDS: tuple[tuple[str, Num], ...] = (
+    ("tired", num.from_int(160)),
+    ("hunger", num.from_int(240)),
+    ("sleep", num.from_int(100)),
+    ("drunk", num.from_int(100)),
 )
-""" 读档修补检查的生理需求项及其上界 """
+""" 读档修补检查的生理需求项及其定点上界 """
 
 
 @reset.repair
 def repair_need_bounds() -> None:
-    """读档时把疲劳、饥饿、熟睡、醉酒拉回各自合法区间，非数值与布尔值归零；debug 模式跳过"""
+    """读档时把疲劳、饥饿、熟睡、醉酒拉回各自定点合法区间，非整数与布尔值归零；debug 模式跳过"""
     if modes.debug():
         return
     for cid in identity.ids():
@@ -335,16 +409,14 @@ def repair_need_bounds() -> None:
             if field not in stats:
                 continue
             value = stats[field]
-            if isinstance(value, int | Fraction) and not isinstance(
-                value, bool
-            ):
+            if type(value) is int:
                 if 0 <= value <= upper:
                     continue
-                updates[field] = min(max(value, 0), upper)
+                updates[field] = min(max(Num(value), Num(0)), upper)
             else:
-                updates[field] = 0
+                updates[field] = Num(0)
         if updates:
-            set(cid, **updates)
+            set(cid, **cast(NeedsUpdate, updates))
 
 
 @reset.repair
