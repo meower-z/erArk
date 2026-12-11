@@ -15,8 +15,7 @@ from typing import cast
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Kernel import core, schema
-from Script.Modules.domains import production, recruit, tallies
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, production, recruit, tallies
 from Script.Modules.save_load import reset
 
 LEVEL = "base.facility_level"
@@ -37,16 +36,13 @@ LINE_LEVELS: tuple[tuple[int, str, tuple[int, ...]], ...] = (
 )
 """ 开线规则表：(设施id, 线种类, 第 i 条线开放所需等级)，recruit 为招募线，其余为 production 种类 """
 
-working.register(LEVEL, None)
-working.register(OPEN, None)
-working.register(EFFECTIVENESS, START_EFFECTIVENESS)
 schema.declare_bag(LEVEL, "global", default=None)
 schema.declare_bag(OPEN, "global", default=None)
 schema.declare_scalar(EFFECTIVENESS, "global", schema.Num(START_EFFECTIVENESS))
 
 
-def _map(key: str, game: core.GameState | None) -> Mapping[str, core.JSON]:
-    stored = working.get(None, key, game)
+def _map(key: str, game: _store.StateView | None) -> Mapping[str, core.JSON]:
+    stored = _store.get(None, key, game)
     if stored is not None:
         return cast(Mapping[str, core.JSON], stored)
     if key == LEVEL:
@@ -57,11 +53,14 @@ def _map(key: str, game: core.GameState | None) -> Mapping[str, core.JSON]:
 def _set(key: str, cid: int, value: int | bool) -> None:
     old = _map(key, None)
     if old.get(str(cid)) != value or str(cid) not in old:
-        working.put(None, key, {**old, str(cid): value})
+        _store.put(None, key, {**old, str(cid): value})
 
 
 def _get(
-    key: str, cid: int, default: int | bool | None, game: core.GameState | None
+    key: str,
+    cid: int,
+    default: int | bool | None,
+    game: _store.StateView | None,
 ) -> core.JSON:
     found = _map(key, game).get(str(cid), default)
     if found is None:
@@ -69,11 +68,11 @@ def _get(
     return found
 
 
-def levels(game: core.GameState | None = None) -> dict[int, int]:
+def levels(game: _store.StateView | None = None) -> dict[int, int]:
     """
     全部设施的等级
     Keyword arguments:
-    game -- 给出时读这个状态，没有时读当前缓冲区
+    game -- 给出时读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 设施id 到等级，按键升序的新字典
     """
@@ -82,14 +81,14 @@ def levels(game: core.GameState | None = None) -> dict[int, int]:
 
 
 def level(
-    cid: int, default: int | None = None, game: core.GameState | None = None
+    cid: int, default: int | None = None, game: _store.StateView | None = None
 ) -> int:
     """
     一个设施的等级
     Keyword arguments:
     cid -- 设施id
     default -- 表里没有这个设施时交回的值，为 None 时报 KeyError
-    game -- 给出时读这个状态，没有时读当前缓冲区
+    game -- 给出时读这个状态视图，没有时读当前 World
     Return arguments:
     int -- 等级
     """
@@ -98,7 +97,7 @@ def level(
 
 def set_level(cid: int, value: int) -> None:
     """
-    把一个设施的等级设为 value，写进当前缓冲区。表里这个设施的等级已等于 value 时不写
+    把一个设施的等级设为 value，写进当前 World。表里这个设施的等级已等于 value 时不写
     Keyword arguments:
     cid -- 设施id
     value -- 等级
@@ -106,11 +105,11 @@ def set_level(cid: int, value: int) -> None:
     _set(LEVEL, cid, value)
 
 
-def opens(game: core.GameState | None = None) -> dict[int, bool]:
+def opens(game: _store.StateView | None = None) -> dict[int, bool]:
     """
     全部待开放设施的开放情况
     Keyword arguments:
-    game -- 给出时读这个状态，没有时读当前缓冲区
+    game -- 给出时读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 待开放设施id 到是否已开放，按键升序的新字典
     """
@@ -121,7 +120,7 @@ def opens(game: core.GameState | None = None) -> dict[int, bool]:
 
 
 def is_open(
-    cid: int, default: bool | None = None, game: core.GameState | None = None
+    cid: int, default: bool | None = None, game: _store.StateView | None = None
 ) -> bool:
     """
     一个待开放设施是否已开放
@@ -169,7 +168,7 @@ def open_by_level() -> None:
             production.open_lines(kind, line_ids)
 
 
-def aromatherapy_sessions(game: core.GameState | None = None) -> int:
+def aromatherapy_sessions(game: _store.StateView | None = None) -> int:
     """
     疗养庭院当前等级对应的每日香薰疗愈定额：5 级及以上 3 次，4 级 2 次，其余 1 次
     Keyword arguments:
@@ -211,34 +210,34 @@ def raise_level(cid: int, value: int) -> None:
     tallies.add(tallies.AROMATHERAPY, aromatherapy_sessions() - before)
 
 
-def effectiveness(game: core.GameState | None = None) -> int | float:
+def effectiveness(game: _store.StateView | None = None) -> int | float:
     """
     基地效率，单位为百分数
     Keyword arguments:
-    game -- 给出时读这个状态，没有时读当前缓冲区
+    game -- 给出时读这个状态视图，没有时读当前 World
     Return arguments:
     int | float -- 效率
     """
-    return cast(int | float, working.get(None, EFFECTIVENESS, game))
+    return cast(int | float, _store.get(None, EFFECTIVENESS, game))
 
 
 def set_effectiveness(value: int | float) -> None:
     """
-    把基地效率设为 value，写进当前缓冲区。当前效率与 value 值相等、类型相同时不写
+    把基地效率设为 value，写进当前 World。当前效率与 value 值相等、类型相同时不写
     Keyword arguments:
     value -- 效率，单位为百分数
     """
     old = effectiveness()
     if old != value or type(old) is not type(value):
-        working.put(None, EFFECTIVENESS, value)
+        _store.put(None, EFFECTIVENESS, value)
 
 
-def effect(name: str, game: core.GameState | None = None) -> int:
+def effect(name: str, game: _store.StateView | None = None) -> int:
     """
     设施在当前等级的效果值
     Keyword arguments:
     name -- 设施名，即 Facility.csv 里按当前语言的名字
-    game -- 给出时读这个状态，没有时读当前缓冲区
+    game -- 给出时读这个状态视图，没有时读当前 World
     Return arguments:
     int -- 效果值，没有叫这个名字的设施时为 0
     """
@@ -250,7 +249,7 @@ def effect(name: str, game: core.GameState | None = None) -> int:
     return 0
 
 
-def people_max(game: core.GameState | None = None) -> int:
+def people_max(game: _store.StateView | None = None) -> int:
     """
     干员人数上限：宿舍区当前等级的效果值
     Keyword arguments:

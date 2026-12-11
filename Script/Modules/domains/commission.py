@@ -17,15 +17,13 @@ from typing import Any, NamedTuple, cast
 from Script.Config import game_config
 from Script.Design import game_time
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 KEY = "base.commission"
 """ 外勤委托在全局数据里的键 """
 VEHICLES = "base.vehicles"
 """ 载具表在全局数据里的键 """
 
-working.register(KEY, {"ongoing": (), "finished": (), "shut_down": ()})
-working.register(VEHICLES, None)
 schema.declare_struct(
     KEY,
     "global",
@@ -51,8 +49,8 @@ class Ongoing(NamedTuple):
     """ 派出的载具id，派出几辆就有几项 """
 
 
-def _stored(game: working.StateView | None = None) -> Mapping[str, Any]:
-    return cast(Mapping[str, Any], working.get(None, KEY, game))
+def _stored(game: _store.StateView | None = None) -> Mapping[str, Any]:
+    return cast(Mapping[str, Any], _store.get(None, KEY, game))
 
 
 def _ongoing_entries(
@@ -69,27 +67,25 @@ def _ongoing_entries(
 
 def _put(**parts: core.JSON) -> None:
     if all(
-        working.same(val, working.get_field(None, KEY, name, ()))
+        _store.same(val, _store.get_field(None, KEY, name, ()))
         for name, val in parts.items()
     ):
         return
     old = _stored()
     new = {**old, **parts}
-    if not working.same(new, old):
-        working.put(None, KEY, new)
+    if not _store.same(new, old):
+        _store.put(None, KEY, new)
 
 
-def ongoing(game: working.StateView | None = None) -> dict[int, Ongoing]:
+def ongoing(game: _store.StateView | None = None) -> dict[int, Ongoing]:
     """
     进行中的委托
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 委托id到 Ongoing，按显式记录的派出先后顺序排列
     """
-    entries = _ongoing_entries(
-        working.get_field(None, KEY, "ongoing", (), game)
-    )
+    entries = _ongoing_entries(_store.get_field(None, KEY, "ongoing", (), game))
     return {
         int(cid): Ongoing(
             tuple(one["team"]),
@@ -101,17 +97,17 @@ def ongoing(game: working.StateView | None = None) -> dict[int, Ongoing]:
 
 
 def next_end_after(
-    start: int, game: working.StateView | None = None
+    start: int, game: _store.StateView | None = None
 ) -> int | None:
     """
     进行中的委托里严格晚于 start 的最早返回分钟；没有符合条件的委托时返回 None
     Keyword arguments:
     start -- 起始时钟（分钟）
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     int | None -- 最早返回分钟，或 None
     """
-    raw = working.get_field(None, KEY, "ongoing", (), game)
+    raw = _store.get_field(None, KEY, "ongoing", (), game)
     if not raw:
         return None
     earliest: int | None = None
@@ -133,7 +129,7 @@ def start(
     vehicles: Iterable[int],
 ) -> None:
     """
-    派出一项委托，写进当前缓冲区。委托id是新的时，这项委托排在最后。
+    派出一项委托，写进当前 World。委托id是新的时，这项委托排在最后。
     委托id已在进行中时，这一项整项换掉，位置不变
     Keyword arguments:
     cid -- 委托id
@@ -143,9 +139,7 @@ def start(
     """
     key = str(cid)
     entry = _entry(team, game_time.minutes(end), vehicles)
-    entries = list(
-        _ongoing_entries(working.get_field(None, KEY, "ongoing", ()))
-    )
+    entries = list(_ongoing_entries(_store.get_field(None, KEY, "ongoing", ())))
     for idx, (existing, _) in enumerate(entries):
         if existing == key:
             entries[idx] = (key, cast(Mapping[str, Any], entry))
@@ -157,15 +151,13 @@ def start(
 
 def set_team(cid: int, team: Iterable[int]) -> None:
     """
-    换掉一项进行中的委托的队伍，写进当前缓冲区。返回时刻、载具与委托的位置不变。没有这项委托时报 KeyError
+    换掉一项进行中的委托的队伍，写进当前 World。返回时刻、载具与委托的位置不变。没有这项委托时报 KeyError
     Keyword arguments:
     cid -- 委托id
     team -- 新队伍的角色id，第一人是队长
     """
     key = str(cid)
-    entries = list(
-        _ongoing_entries(working.get_field(None, KEY, "ongoing", ()))
-    )
+    entries = list(_ongoing_entries(_store.get_field(None, KEY, "ongoing", ())))
     for idx, (existing, one) in enumerate(entries):
         if existing == key:
             entries[idx] = (
@@ -182,41 +174,41 @@ def set_team(cid: int, team: Iterable[int]) -> None:
 
 def finish(cid: int) -> None:
     """
-    把一项委托从进行中的委托里删掉，写进当前缓冲区。它不记已完成，也不收回载具。没有这项委托时报 KeyError
+    把一项委托从进行中的委托里删掉，写进当前 World。它不记已完成，也不收回载具。没有这项委托时报 KeyError
     Keyword arguments:
     cid -- 委托id
     """
     key = str(cid)
-    entries = _ongoing_entries(working.get_field(None, KEY, "ongoing", ()))
+    entries = _ongoing_entries(_store.get_field(None, KEY, "ongoing", ()))
     kept = tuple((k, v) for k, v in entries if k != key)
     if len(kept) == len(entries):
         raise KeyError(cid)
     _put(ongoing=cast(core.JSON, kept))
 
 
-def finished(game: working.StateView | None = None) -> frozenset[int]:
+def finished(game: _store.StateView | None = None) -> frozenset[int]:
     """
     已完成的委托
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     frozenset -- 委托id
     """
     return frozenset(
-        cast(Iterable[int], working.get_field(None, KEY, "finished", (), game))
+        cast(Iterable[int], _store.get_field(None, KEY, "finished", (), game))
     )
 
 
-def shut_down(game: working.StateView | None = None) -> frozenset[int]:
+def shut_down(game: _store.StateView | None = None) -> frozenset[int]:
     """
     不可进行的委托
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     frozenset -- 委托id
     """
     return frozenset(
-        cast(Iterable[int], working.get_field(None, KEY, "shut_down", (), game))
+        cast(Iterable[int], _store.get_field(None, KEY, "shut_down", (), game))
     )
 
 
@@ -241,17 +233,19 @@ def mark(cid: int, state: float) -> None:
     _put(finished=tuple(sorted(done)), shut_down=tuple(sorted(shut)))
 
 
-def vehicles(game: core.GameState | None = None) -> dict[int, tuple[int, int]]:
+def vehicles(
+    game: _store.StateView | None = None,
+) -> dict[int, tuple[int, int]]:
     """
     载具表
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 载具id到 (拥有数, 外勤中数)，按配置表顺序排列（配置外id按编号升序排在后面）。没有 base.vehicles 时为配置里每种载具一行 (0, 0)
     """
     stored = cast(
         Mapping[str, tuple[int, int]] | None,
-        working.get(None, VEHICLES, game),
+        _store.get(None, VEHICLES, game),
     )
     if stored is None:
         return {vid: (0, 0) for vid in game_config.config_vehicle}
@@ -270,8 +264,8 @@ def vehicles(game: core.GameState | None = None) -> dict[int, tuple[int, int]]:
 
 def _put_vehicles(table: Mapping[int, tuple[int, int]]) -> None:
     new = {str(vid): tuple(row) for vid, row in table.items()}
-    if not working.same(working.get(None, VEHICLES), new):
-        working.put(None, VEHICLES, cast(core.JSON, new))
+    if not _store.same(_store.get(None, VEHICLES), new):
+        _store.put(None, VEHICLES, cast(core.JSON, new))
 
 
 def add_vehicle(vid: int, owned: int = 0, out: int = 0) -> None:

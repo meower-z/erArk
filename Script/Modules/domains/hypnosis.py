@@ -12,7 +12,7 @@ from typing import Any, TypedDict, cast
 
 from Script.Core import game_type
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 KEY = "mind.hypnosis"
 """ 催眠状态在角色数据里的键 """
@@ -48,7 +48,6 @@ DEFAULT: Hypnosis = {
 }
 """ 角色没有 mind.hypnosis 时读到的默认值 """
 
-working.register(KEY, {})
 schema.declare_struct(
     KEY,
     "character",
@@ -89,16 +88,16 @@ def _sparse(values: Mapping[str, Any]) -> dict[str, core.JSON]:
     return out
 
 
-def of(cid: int, game: working.StateView | None = None) -> Hypnosis:
+def of(cid: int, game: _store.StateView | None = None) -> Hypnosis:
     """
     读取角色的催眠状态；为空时直接返回 DEFAULT
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     Hypnosis -- 催眠状态映射
     """
-    stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
+    stored = cast(Mapping[str, Any], _store.get(str(cid), KEY, game))
     if not stored:
         return DEFAULT
     merged = dict(DEFAULT)
@@ -106,21 +105,21 @@ def of(cid: int, game: working.StateView | None = None) -> Hypnosis:
     return cast(Hypnosis, merged)
 
 
-def get(cid: int, field: str, game: working.StateView | None = None) -> Any:
+def get(cid: int, field: str, game: _store.StateView | None = None) -> Any:
     """零拷贝读取单个催眠字段"""
     defaults = cast(Mapping[str, core.JSON], DEFAULT)
     if field not in defaults:
         raise KeyError(f"{KEY} has no field {field}")
-    val = working.get_field(str(cid), KEY, field, defaults[field], game)
+    val = _store.get_field(str(cid), KEY, field, defaults[field], game)
     return list(cast(Sequence[Any], val)) if field == "roleplay" else val
 
 
-def degree(cid: int, game: working.StateView | None = None) -> int | float:
+def degree(cid: int, game: _store.StateView | None = None) -> int | float:
     """零拷贝读取角色的催眠深度"""
     return cast(int | float, get(cid, "hypnosis_degree", game))
 
 
-def roleplay(cid: int, game: working.StateView | None = None) -> list[int]:
+def roleplay(cid: int, game: _store.StateView | None = None) -> list[int]:
     """读取角色的角色扮演列表副本"""
     return cast(list[int], get(cid, "roleplay", game))
 
@@ -130,12 +129,12 @@ def set_roleplay(cid: int, value: list[int] | tuple[int, ...]) -> None:
     set(cid, roleplay=value)
 
 
-def view(cid: int, game: working.StateView | None = None) -> game_type.HYPNOSIS:
+def view(cid: int, game: _store.StateView | None = None) -> game_type.HYPNOSIS:
     """
     按当前状态构造一个 HYPNOSIS 对象（只读视图，改它不写回）
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     HYPNOSIS -- 催眠数据结构体
     """
@@ -162,25 +161,21 @@ def set(cid: int, **values: Any) -> None:
         return
     who = str(cid)
     defaults = cast(Mapping[str, core.JSON], DEFAULT)
-    changed: list[tuple[str, core.JSON]] = []
+    changed: list[tuple[str, core.JSON, core.JSON]] = []
     for name, val in values.items():
-        if name not in defaults:
+        if name not in DEFAULT:
             raise KeyError(f"{KEY} has no field {name}")
-        norm = _normalize(name, val)
-        cur = working.get_field(who, KEY, name, defaults[name])
-        if _same_val(cur, norm):
+        enc = _normalize(name, val)
+        default = defaults[name]
+        cur = _store.get_field(who, KEY, name, default)
+        if _same_val(cur, enc):
             continue
-        changed.append((name, norm))
-    if not changed:
-        return
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
-    merged: dict[str, Any] = dict(DEFAULT)
-    merged.update(stored)
-    for name, norm in changed:
-        merged[name] = norm
-    new = _sparse(merged)
-    if not working.same(stored, new):
-        working.put(who, KEY, cast(core.JSON, new))
+        changed.append((name, enc, default))
+    for name, enc, default in changed:
+        if _same_val(enc, default):
+            _store.delete_field(who, KEY, name)
+        else:
+            _store.set_field(who, KEY, name, enc)
 
 
 def reset(cid: int) -> bool:
@@ -191,10 +186,10 @@ def reset(cid: int) -> bool:
     Return arguments:
     bool -- 清空前非空时为 True
     """
-    stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
+    stored = cast(Mapping[str, core.JSON], _store.get(str(cid), KEY))
     if not stored:
         return False
-    working.put(str(cid), KEY, {})
+    _store.put(str(cid), KEY, {})
     return True
 
 
@@ -211,9 +206,9 @@ def copy_replaced(old: object, new: object, old_id: int, new_id: int) -> None:
     if "hypnosis" in old_attrs:
         vars(new)["hypnosis"] = old_attrs["hypnosis"]
         return
-    stored = cast(Mapping[str, core.JSON], working.get(str(old_id), KEY))
+    stored = cast(Mapping[str, core.JSON], _store.get(str(old_id), KEY))
     if stored:
-        working.put(str(new_id), KEY, dict(stored))
+        _store.put(str(new_id), KEY, dict(stored))
 
 
 def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
@@ -245,5 +240,5 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
         }
         new = _sparse(values)
         if new:
-            working.put(str(cid), KEY, cast(core.JSON, new))
+            _store.put(str(cid), KEY, cast(core.JSON, new))
     return count

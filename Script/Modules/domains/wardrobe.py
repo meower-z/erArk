@@ -18,9 +18,8 @@ from typing import Any, cast
 from Script.Config import game_config
 from Script.Core import game_type
 from Script.Kernel import core, schema, state as kernel_state
-from Script.Modules.domains import counts, identity
+from Script.Modules.domains import _store, counts, identity
 from Script.Modules.gameplay_resolution import readonly
-from plugins import working_buffer as working
 from Script.Modules.save_load import reset
 
 KEY = "body.cloth"
@@ -109,7 +108,7 @@ def _same(a: object, b: object) -> bool:
             _same(x, y) for x, y in zip(sa, sb, strict=True)
         )
     if kernel_state.is_persistent_map(a) or kernel_state.is_persistent_map(b):
-        return working.same(a, b)
+        return _store.same(a, b)
     if (ka in _MAPS or isinstance(a, Mapping)) and (
         kb in _MAPS or isinstance(b, Mapping)
     ):
@@ -155,7 +154,6 @@ def encode(cloth: game_type.CLOTH) -> dict[str, core.JSON]:
 
 
 _DEFAULT_CLOTH = encode(game_type.CLOTH())
-working.register(KEY, _DEFAULT_CLOTH)
 schema.declare_struct(
     KEY,
     "character",
@@ -205,12 +203,12 @@ def _view(stored: core.JSON) -> ClothView:
     return ClothView(**{name: _viewed(v) for name, v in table.items()})
 
 
-def of(cid: int, game: working.StateView | None = None) -> ClothView:
+def of(cid: int, game: _store.StateView | None = None) -> ClothView:
     """
     读取角色服装的只读视图，原始值未变时复用缓存
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读该 GameState，为 None 时读当前缓冲区（含未套用的写入）
+    game -- 给出时只读该状态视图，为 None 时读当前 World
     Return arguments:
     ClothView -- 角色服装的只读视图，不可原地修改
     """
@@ -218,17 +216,17 @@ def of(cid: int, game: working.StateView | None = None) -> ClothView:
 
 
 def clone_mutable_snapshot(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> game_type.CLOTH:
     """
     按当前存下的服装数据新建可修改的 CLOTH 副本，修改副本不影响存下的服装
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读该 GameState，为 None 时读当前缓冲区（含未套用的写入）
+    game -- 给出时只读该状态视图，为 None 时读当前 World
     Return arguments:
     game_type.CLOTH -- 新建的可修改服装对象，字典键还原为 int，元组还原为 list
     """
-    stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY, game))
+    stored = cast(Mapping[str, core.JSON], _store.get(str(cid), KEY, game))
     made = object.__new__(game_type.CLOTH)
     vars(made).update({name: _decoded(v) for name, v in stored.items()})
     return made
@@ -236,13 +234,13 @@ def clone_mutable_snapshot(
 
 def put(cid: int, cloth: game_type.CLOTH) -> None:
     """
-    把角色的服装整个换成 cloth，写进当前缓冲区。换成存下的值后，与当前值相同时不写
+    把角色的服装整个换成 cloth，写进当前 World。换成存下的值后，与当前值相同时不写
     Keyword arguments:
     cid -- 角色id
     cloth -- 服装
     """
     who = str(cid)
-    old = cast(Mapping[str, core.JSON], working.get(who, KEY))
+    old = cast(Mapping[str, core.JSON], _store.get(who, KEY))
     attrs = vars(cloth)
     new_dict: dict[str, core.JSON] = {}
     changed = len(old) != len(FIELDS)
@@ -254,18 +252,19 @@ def put(cid: int, cloth: game_type.CLOTH) -> None:
             changed = True
             new_dict[name] = encoded
     if changed:
-        working.put(who, KEY, MappingProxyType(new_dict))
+        _store.put(who, KEY, MappingProxyType(new_dict))
 
 
 def _put_field(who: str, field: str, encoded: core.JSON) -> None:
-    updated = dict(cast(Mapping[str, core.JSON], working.get(who, KEY)))
+    stored = cast(Mapping[str, core.JSON], _store.get(who, KEY))
+    updated = dict(stored)
     updated[field] = encoded
-    working.put(who, KEY, MappingProxyType(updated))
+    _store.put(who, KEY, MappingProxyType(updated))
 
 
 def set(cid: int, field: str, value: Any) -> None:
     """
-    把服装的一个属性换成 value，同 cloth.<field> = value，写进当前缓冲区；未变化时不写
+    把服装的一个属性换成 value，同 cloth.<field> = value，写进当前 World；未变化时不写
     Keyword arguments:
     cid -- 角色id
     field -- 属性名
@@ -275,8 +274,7 @@ def set(cid: int, field: str, value: Any) -> None:
         return
     who = str(cid)
     encoded = _encoded_frozen(value)
-    cur = working.get_field(who, KEY, field, _DEFAULT_CLOTH[field])
-    if _same(cur, encoded):
+    if _same(_store.get_field(who, KEY, field, _DEFAULT_CLOTH[field]), encoded):
         return
     _put_field(who, field, encoded)
 
@@ -297,7 +295,7 @@ def with_field(
     if field not in _FIELD_SET:
         return game
     who = str(cid)
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY, game))
+    stored = cast(Mapping[str, core.JSON], _store.get(who, KEY, game))
     encoded = _encoded_frozen(value)
     if field in stored and _same(stored[field], encoded):
         return game
@@ -308,7 +306,7 @@ def with_field(
 
 def set_fields(cid: int, **fields: Any) -> None:
     """
-    一次更新服装的多个属性并写进当前缓冲区，所有给出的属性均未变化时不写
+    一次更新服装的多个属性并写进当前 World，所有给出的属性均未变化时不写
     Keyword arguments:
     cid -- 角色id
     fields -- 属性名到新值的关键字参数，仅处理 FIELDS 内的属性
@@ -319,15 +317,15 @@ def set_fields(cid: int, **fields: Any) -> None:
         if field not in _FIELD_SET:
             continue
         encoded = _encoded_frozen(value)
-        cur = working.get_field(who, KEY, field, _DEFAULT_CLOTH[field])
+        cur = _store.get_field(who, KEY, field, _DEFAULT_CLOTH[field])
         if not _same(cur, encoded):
             changed.append((field, encoded))
     if not changed:
         return
-    updated = dict(cast(Mapping[str, core.JSON], working.get(who, KEY)))
+    updated = dict(cast(Mapping[str, core.JSON], _store.get(who, KEY)))
     for field, encoded in changed:
         updated[field] = encoded
-    working.put(who, KEY, MappingProxyType(updated))
+    _store.put(who, KEY, MappingProxyType(updated))
 
 
 def _part_map(cid: int, field: str) -> tuple[str, Mapping[str, core.JSON]]:
@@ -336,7 +334,7 @@ def _part_map(cid: int, field: str) -> tuple[str, Mapping[str, core.JSON]]:
     who = str(cid)
     return who, cast(
         Mapping[str, core.JSON],
-        working.get_field(who, KEY, field, _DEFAULT_CLOTH[field]),
+        _store.get_field(who, KEY, field, _DEFAULT_CLOTH[field]),
     )
 
 
@@ -353,7 +351,7 @@ def _part_seq(
 
 def set_part(cid: int, field: str, part: int, value: Any) -> None:
     """
-    把服装一个字典属性里一个部位的值换成 value，同 cloth.<field>[part] = value，写进当前缓冲区；未变化时不写
+    把服装一个字典属性里一个部位的值换成 value，同 cloth.<field>[part] = value，写进当前 World；未变化时不写
     Keyword arguments:
     cid -- 角色id
     field -- 属性名，不在 FIELDS 内时报 AttributeError
@@ -372,7 +370,7 @@ def set_part(cid: int, field: str, part: int, value: Any) -> None:
 
 def append(cid: int, field: str, part: int, cloth_id: int) -> None:
     """
-    在服装一个字典属性里一个部位的列表最后加上 cloth_id，同 cloth.<field>[part].append(cloth_id)，写进当前缓冲区
+    在服装一个字典属性里一个部位的列表最后加上 cloth_id，同 cloth.<field>[part].append(cloth_id)，写进当前 World
     Keyword arguments:
     cid -- 角色id
     field -- 属性名，不在 FIELDS 内时报 AttributeError
@@ -387,7 +385,7 @@ def append(cid: int, field: str, part: int, cloth_id: int) -> None:
 
 def remove(cid: int, field: str, part: int, cloth_id: int) -> None:
     """
-    从服装一个字典属性里一个部位的列表里删掉第一个 cloth_id，同 cloth.<field>[part].remove(cloth_id)，写进当前缓冲区
+    从服装一个字典属性里一个部位的列表里删掉第一个 cloth_id，同 cloth.<field>[part].remove(cloth_id)，写进当前 World
     Keyword arguments:
     cid -- 角色id
     field -- 属性名，不在 FIELDS 内时报 AttributeError

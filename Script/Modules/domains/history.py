@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
 
 from Script.Kernel import core, schema, state as kernel_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from Script.Modules.save_load import pickled
 
 TRIGGERED = "events.triggered"
@@ -28,10 +28,6 @@ INPUTS = "log.inputs"
 INPUTS_MAX = 21
 """ 最近的输入至多记几条 """
 
-working.register(TRIGGERED, kernel_state.EMPTY_DATA)
-working.register(TODAY, kernel_state.EMPTY_DATA)
-working.register(LOG, {"recent": (), "daily": ""})
-working.register(INPUTS, ())
 schema.declare_family(TRIGGERED, "global", schema.Bool(False), sparse=True)
 schema.declare_family(TODAY, "global", schema.Bool(False), sparse=True)
 schema.declare_struct(
@@ -48,7 +44,7 @@ schema.declare_bag(INPUTS, "global", default=())
 
 
 def _ids(key: str) -> Mapping[str, bool]:
-    return cast(Mapping[str, bool], working.get(None, key))
+    return cast(Mapping[str, bool], _store.get(None, key))
 
 
 def triggered(event_id: str) -> bool:
@@ -70,20 +66,13 @@ def triggered_today(event_id: str) -> bool:
 
 
 def _add(key: str, event_id: str) -> None:
-    ids = _ids(key)
-    if event_id not in ids:
-        working.put(
-            None,
-            key,
-            kernel_state.map_set(
-                cast(Mapping[str, core.JSON], ids), event_id, True
-            ),
-        )
+    if event_id not in _ids(key):
+        _store.set_family_entry(None, key, event_id, True)
 
 
 def trigger(event_id: str) -> None:
     """
-    记下事件触发过，写进当前缓冲区
+    记下事件触发过，写进当前 World
     Keyword arguments:
     event_id -- 事件id
     """
@@ -92,7 +81,7 @@ def trigger(event_id: str) -> None:
 
 def trigger_today(event_id: str) -> None:
     """
-    记下事件今天触发过，写进当前缓冲区
+    记下事件今天触发过，写进当前 World
     Keyword arguments:
     event_id -- 事件id
     """
@@ -100,9 +89,9 @@ def trigger_today(event_id: str) -> None:
 
 
 def clear_today() -> None:
-    """清空今日触发过的事件，写进当前缓冲区"""
+    """清空今日触发过的事件，写进当前 World"""
     if _ids(TODAY):
-        working.put(None, TODAY, kernel_state.EMPTY_DATA)
+        _store.put(None, TODAY, kernel_state.EMPTY_DATA)
 
 
 def triggered_ids() -> set[str]:
@@ -126,7 +115,7 @@ def recent() -> list[str]:
     Return arguments:
     list -- 新的列表
     """
-    return list(cast(Sequence[str], working.get_field(None, LOG, "recent", ())))
+    return list(cast(Sequence[str], _store.get_field(None, LOG, "recent", ())))
 
 
 def daily() -> str:
@@ -135,17 +124,17 @@ def daily() -> str:
     Return arguments:
     str -- 文本
     """
-    return cast(str, working.get_field(None, LOG, "daily", ""))
+    return cast(str, _store.get_field(None, LOG, "daily", ""))
 
 
 def _put_log(recent_ids: Sequence[str], daily_text: str) -> None:
     new_recent = tuple(recent_ids)
     old_recent = tuple(
-        cast(Sequence[str], working.get_field(None, LOG, "recent", ()))
+        cast(Sequence[str], _store.get_field(None, LOG, "recent", ()))
     )
-    old_daily = cast(str, working.get_field(None, LOG, "daily", ""))
+    old_daily = cast(str, _store.get_field(None, LOG, "daily", ""))
     if old_recent != new_recent or old_daily != daily_text:
-        working.put(None, LOG, {"recent": new_recent, "daily": daily_text})
+        _store.put(None, LOG, {"recent": new_recent, "daily": daily_text})
 
 
 def note_instruction(record: str, behavior_id: str) -> None:
@@ -197,15 +186,15 @@ def take_daily(write: Callable[[str], object]) -> None:
     clear_daily()
 
 
-def inputs(game: core.GameState | None = None) -> list[str]:
+def inputs(game: _store.StateView | None = None) -> list[str]:
     """
     玩家最近的输入，旧的在前
     Keyword arguments:
-    game -- 给出时只读这个 GameState，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     list -- 新的列表
     """
-    return list(cast(Sequence[str], working.get(None, INPUTS, game)))
+    return list(cast(Sequence[str], _store.get(None, INPUTS, game)))
 
 
 def _appended(old: Sequence[str], orders: Sequence[str]) -> tuple[str, ...]:
@@ -214,13 +203,13 @@ def _appended(old: Sequence[str], orders: Sequence[str]) -> tuple[str, ...]:
 
 def add_inputs(orders: Sequence[str]) -> None:
     """
-    将 orders 依次接到最近的输入后面，只保留最新的 INPUTS_MAX 条，值有变化时写进当前缓冲区
+    将 orders 依次接到最近的输入后面，只保留最新的 INPUTS_MAX 条，值有变化时写进当前 World
     Keyword arguments:
     orders -- 要追加的输入序列，旧的在前
     """
     new = _appended(inputs(), orders)
     if new != tuple(inputs()):
-        working.put(None, INPUTS, new)
+        _store.put(None, INPUTS, new)
 
 
 def with_inputs(game: core.GameState, orders: Sequence[str]) -> core.GameState:
@@ -258,7 +247,7 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     if typed:
         new = tuple(typed["input_cache"])
         if new != tuple(inputs()):
-            working.put(None, INPUTS, new)
+            _store.put(None, INPUTS, new)
     found, count = pickled.take(loaded_dict, default, version)
     if not found:
         return typed_count
@@ -270,8 +259,8 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
         for eid in sorted(found[name]):
             batch[eid] = True
         new_ids = batch.finish()
-        if not working.same(_ids(key), new_ids):
-            working.put(None, key, new_ids)
+        if not _store.same(_ids(key), new_ids):
+            _store.put(None, key, new_ids)
     daily_raw = found["daily_intsruce"]
     daily_text = daily_raw if isinstance(daily_raw, str) else "".join(daily_raw)
     _put_log(found["pl_pre_behavior_instruce"], daily_text)

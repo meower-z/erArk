@@ -16,8 +16,7 @@ from Script.Config import game_config
 from Script.Core import game_type
 from Script.Core.num import Num
 from Script.Kernel import core, schema
-from Script.Modules.domains import dirty_codec
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, dirty_codec
 
 KEY = "body.dirty"
 """ 污浊数据在角色数据里的键 """
@@ -28,7 +27,6 @@ _SCALAR_DEFAULTS: Mapping[str, Any] = {
     "absorbed_total_semen": Num(0),
 }
 
-working.register(KEY, {})
 schema.declare_struct(
     KEY,
     "character",
@@ -40,22 +38,20 @@ schema.declare_struct(
 _open: dict[int, game_type.DIRTY] = {}
 
 
-def get(cid: int, field: str, game: working.StateView | None = None) -> Any:
+def get(cid: int, field: str, game: _store.StateView | None = None) -> Any:
     """零拷贝读取标量字段（a_clean、enema_capacity、absorbed_total_semen）"""
     if game is None and cid in _open:
         return getattr(_open[cid], field)
     if field not in _SCALAR_DEFAULTS:
         raise KeyError(f"{KEY} has no scalar field {field}")
-    return working.get_field(
-        str(cid), KEY, field, _SCALAR_DEFAULTS[field], game
-    )
+    return _store.get_field(str(cid), KEY, field, _SCALAR_DEFAULTS[field], game)
 
 
-def has_semen_flow(cid: int, game: working.StateView | None = None) -> bool:
+def has_semen_flow(cid: int, game: _store.StateView | None = None) -> bool:
     """零拷贝判断角色是否有正在流动的精液"""
     if game is None and cid in _open:
         return bool(_open[cid].semen_flow)
-    return bool(working.get_field(str(cid), KEY, "semen_flow", (), game))
+    return bool(_store.get_field(str(cid), KEY, "semen_flow", (), game))
 
 
 def _body_semen_field(
@@ -63,12 +59,12 @@ def _body_semen_field(
     part_id: int,
     open_idx: int,
     stored_idx: int,
-    game: working.StateView | None,
+    game: _store.StateView | None,
 ) -> Any:
     if game is None and cid in _open:
         entry = _open[cid].body_semen.get(part_id)
         return entry[open_idx] if entry is not None else 0
-    bs = working.get_field(str(cid), KEY, "body_semen", core.EMPTY_DATA, game)
+    bs = _store.get_field(str(cid), KEY, "body_semen", core.EMPTY_DATA, game)
     if type(bs) not in dirty_codec.MAPS and not isinstance(bs, Mapping):
         return 0
     entry = cast(Mapping[str, Any], bs).get(str(part_id))
@@ -76,65 +72,65 @@ def _body_semen_field(
 
 
 def body_semen_amount(
-    cid: int, part_id: int, game: working.StateView | None = None
+    cid: int, part_id: int, game: _store.StateView | None = None
 ) -> Num:
     """零拷贝读取指定身体部位的当前精液量（默认 0）"""
     return cast(Num, _body_semen_field(cid, part_id, 1, 0, game))
 
 
 def body_semen_level(
-    cid: int, part_id: int, game: working.StateView | None = None
+    cid: int, part_id: int, game: _store.StateView | None = None
 ) -> int:
     """零拷贝读取指定身体部位的当前精液等级（默认 0）"""
     return int(_body_semen_field(cid, part_id, 2, 1, game))
 
 
 def body_semen_total(
-    cid: int, part_id: int, game: working.StateView | None = None
+    cid: int, part_id: int, game: _store.StateView | None = None
 ) -> int:
     """零拷贝读取指定身体部位的累计精液量（未缩放 int，默认 0）"""
     return int(_body_semen_field(cid, part_id, 3, 2, game))
 
 
 def cloth_semen_amount(
-    cid: int, cloth_type: int, game: working.StateView | None = None
+    cid: int, cloth_type: int, game: _store.StateView | None = None
 ) -> int:
     """零拷贝读取指定穿着服装部位的当前精液量（未缩放 int，默认 0）"""
     if game is None and cid in _open:
         entry = _open[cid].cloth_semen.get(cloth_type)
         return int(entry[1]) if entry is not None else 0
-    cs = working.get_field(str(cid), KEY, "cloth_semen", core.EMPTY_DATA, game)
+    cs = _store.get_field(str(cid), KEY, "cloth_semen", core.EMPTY_DATA, game)
     if type(cs) not in dirty_codec.MAPS and not isinstance(cs, Mapping):
         return 0
     entry = cast(Mapping[str, Any], cs).get(str(cloth_type))
     return int(entry[0]) if entry is not None else 0
 
 
-def enema_capacity(cid: int, game: working.StateView | None = None) -> int:
+def enema_capacity(cid: int, game: _store.StateView | None = None) -> int:
     """零拷贝读取灌肠容量（默认 0）"""
     return int(get(cid, "enema_capacity", game))
 
 
 def has_condom_decoration(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> bool:
     """零拷贝判断角色是否存在任意避孕套装饰记录"""
     if game is None and cid in _open:
         return bool(_open[cid].condom_decoration)
     return bool(
-        working.get_field(
+        _store.get_field(
             str(cid), KEY, "condom_decoration", core.EMPTY_DATA, game
         )
     )
 
 
-def has_locker_semen(cid: int, game: working.StateView | None = None) -> bool:
+def has_locker_semen(cid: int, game: _store.StateView | None = None) -> bool:
     """零拷贝判断角色衣柜衣物上是否存在当前精液量大于 0 的记录"""
     if game is None and cid in _open:
         return any(
             entry[1] > 0 for entry in _open[cid].cloth_locker_semen.values()
         )
-    cls = working.get_field(
+    cls = _store.get_field(
         str(cid), KEY, "cloth_locker_semen", core.EMPTY_DATA, game
     )
     if not cls or (
@@ -144,21 +140,21 @@ def has_locker_semen(cid: int, game: working.StateView | None = None) -> bool:
     return any(entry[0] > 0 for entry in cast(Mapping[str, Any], cls).values())
 
 
-def needs_reset(cid: int, game: working.StateView | None = None) -> bool:
+def needs_reset(cid: int, game: _store.StateView | None = None) -> bool:
     """零拷贝判断角色在洗浴重置前是否存在可被清零的污浊状态"""
     if game is None and cid in _open:
         return True
     who = str(cid)
     if (
-        working.get_field(who, KEY, "a_clean", 0, game)
-        or working.get_field(who, KEY, "enema_capacity", 0, game)
-        or working.get_field(
+        _store.get_field(who, KEY, "a_clean", 0, game)
+        or _store.get_field(who, KEY, "enema_capacity", 0, game)
+        or _store.get_field(
             who, KEY, "condom_decoration", core.EMPTY_DATA, game
         )
     ):
         return True
     for table_key in ("body_semen", "cloth_semen"):
-        table = working.get_field(who, KEY, table_key, core.EMPTY_DATA, game)
+        table = _store.get_field(who, KEY, table_key, core.EMPTY_DATA, game)
         if (
             table
             and isinstance(table, Mapping)
@@ -168,7 +164,7 @@ def needs_reset(cid: int, game: working.StateView | None = None) -> bool:
             )
         ):
             return True
-    pd = working.get_field(who, KEY, "penis_dirty_dict", core.EMPTY_DATA, game)
+    pd = _store.get_field(who, KEY, "penis_dirty_dict", core.EMPTY_DATA, game)
     return bool(
         pd
         and isinstance(pd, Mapping)
@@ -176,11 +172,11 @@ def needs_reset(cid: int, game: working.StateView | None = None) -> bool:
     )
 
 
-def view(cid: int, game: working.StateView | None = None) -> game_type.DIRTY:
+def view(cid: int, game: _store.StateView | None = None) -> game_type.DIRTY:
     """构造 DIRTY 视图；editing 块内返回正在编辑的对象"""
     if game is None and cid in _open:
         return _open[cid]
-    stored = cast(Mapping[str, Any], working.get(str(cid), KEY, game))
+    stored = cast(Mapping[str, Any], _store.get(str(cid), KEY, game))
     return dirty_codec.decode(stored)
 
 
@@ -193,25 +189,19 @@ def set(cid: int, **fields: Any) -> None:
     if not fields:
         return
     who = str(cid)
-    changed: list[tuple[str, core.JSON]] = []
+    changed: list[tuple[str, Any]] = []
     for name, val in fields.items():
         if name not in _SCALAR_DEFAULTS:
             raise KeyError(f"{KEY} has no scalar field {name}")
-        cur = working.get_field(who, KEY, name, _SCALAR_DEFAULTS[name])
-        if dirty_codec.same_json(cur, val):
+        cur = _store.get_field(who, KEY, name, _SCALAR_DEFAULTS[name])
+        if _store.same(cur, val):
             continue
-        changed.append((name, cast(core.JSON, val)))
-    if not changed:
-        return
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
-    new = dict(stored)
+        changed.append((name, val))
     for name, val in changed:
         if val == 0 and type(val) is int:
-            new.pop(name, None)
+            _store.delete_field(who, KEY, name)
         else:
-            new[name] = val
-    if not dirty_codec.same_json(stored, new):
-        working.put(who, KEY, cast(core.JSON, dirty_codec.canonical(new)))
+            _store.set_field(who, KEY, name, cast(core.JSON, val))
 
 
 @contextmanager
@@ -237,9 +227,9 @@ def editing(cid: int) -> Iterator[game_type.DIRTY]:
 
 def _commit(cid: int, d: game_type.DIRTY) -> None:
     new = dirty_codec.encode(d)
-    old = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
+    old = cast(Mapping[str, core.JSON], _store.get(str(cid), KEY))
     if not dirty_codec.same_json(old, new):
-        working.put(str(cid), KEY, cast(core.JSON, new))
+        _store.put(str(cid), KEY, cast(core.JSON, new))
 
 
 def clean_locker_semen(cid: int) -> None:
@@ -252,16 +242,16 @@ def clean_locker_semen(cid: int) -> None:
         return
     who = str(cid)
     need_init = bool(game_config.config_clothing_type)
-    cls = working.get_field(who, KEY, "cloth_locker_semen", core.EMPTY_DATA)
-    locker_init = working.get_field(who, KEY, "locker_init", False)
+    cls = _store.get_field(who, KEY, "cloth_locker_semen", core.EMPTY_DATA)
+    locker_init = _store.get_field(who, KEY, "locker_init", False)
     if not cls and bool(locker_init) == need_init:
         return
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
+    stored = cast(Mapping[str, core.JSON], _store.get(who, KEY))
     new = dict(stored)
     new.pop("cloth_locker_semen", None)
     if need_init:
         new["locker_init"] = True
-    working.put(who, KEY, cast(core.JSON, dirty_codec.canonical(new)))
+    _store.put(who, KEY, cast(core.JSON, dirty_codec.canonical(new)))
 
 
 def swap_cloth_and_locker_semen(cid: int) -> None:
@@ -278,15 +268,15 @@ def swap_cloth_and_locker_semen(cid: int) -> None:
         return
     who = str(cid)
     need_init = bool(game_config.config_clothing_type)
-    cs_cur = working.get_field(who, KEY, "cloth_semen", core.EMPTY_DATA)
-    cls_cur = working.get_field(who, KEY, "cloth_locker_semen", core.EMPTY_DATA)
-    locker_init = working.get_field(who, KEY, "locker_init", False)
+    cs_cur = _store.get_field(who, KEY, "cloth_semen", core.EMPTY_DATA)
+    cls_cur = _store.get_field(who, KEY, "cloth_locker_semen", core.EMPTY_DATA)
+    locker_init = _store.get_field(who, KEY, "locker_init", False)
     if (
         dirty_codec.same_json(cs_cur, cls_cur)
         and bool(locker_init) == need_init
     ):
         return
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
+    stored = cast(Mapping[str, core.JSON], _store.get(who, KEY))
     cs = stored.get("cloth_semen")
     cls = stored.get("cloth_locker_semen")
     new = dict(stored)
@@ -300,7 +290,7 @@ def swap_cloth_and_locker_semen(cid: int) -> None:
         new.pop("cloth_locker_semen", None)
     if need_init:
         new["locker_init"] = True
-    working.put(who, KEY, cast(core.JSON, dirty_codec.canonical(new)))
+    _store.put(who, KEY, cast(core.JSON, dirty_codec.canonical(new)))
 
 
 def reset(cid: int) -> None:
@@ -338,11 +328,11 @@ def clear(cid: int) -> bool:
         )
         vars(_open[cid]).update(vars(dirty_codec.decode(target)))
         return not dirty_codec.same_json(prev, target)
-    stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
+    stored = cast(Mapping[str, core.JSON], _store.get(str(cid), KEY))
     target = {"locker_init": True} if stored.get("locker_init") else {}
     if dirty_codec.same_json(stored, target):
         return False
-    working.put(str(cid), KEY, cast(core.JSON, target))
+    _store.put(str(cid), KEY, cast(core.JSON, target))
     return True
 
 
@@ -352,9 +342,9 @@ def copy_replaced(old: object, new: object, old_id: int, new_id: int) -> None:
     if "dirty" in old_attrs:
         vars(new)["dirty"] = old_attrs["dirty"]
         return
-    stored = cast(Mapping[str, core.JSON], working.get(str(old_id), KEY))
+    stored = cast(Mapping[str, core.JSON], _store.get(str(old_id), KEY))
     if stored:
-        working.put(str(new_id), KEY, dict(stored))
+        _store.put(str(new_id), KEY, dict(stored))
 
 
 def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
@@ -378,12 +368,12 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
         if "dirty" not in attrs:
             if cid != 0:
                 stored = cast(
-                    Mapping[str, core.JSON], working.get(str(cid), KEY)
+                    Mapping[str, core.JSON], _store.get(str(cid), KEY)
                 )
                 if not stored.get("locker_init"):
                     updated = dict(stored)
                     updated["locker_init"] = True
-                    working.put(
+                    _store.put(
                         str(cid),
                         KEY,
                         cast(core.JSON, dirty_codec.canonical(updated)),
@@ -414,5 +404,5 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
         if cid != 0 and not enc.get("locker_init"):
             enc["locker_init"] = True
             enc = dirty_codec.canonical(enc)
-        working.put(str(cid), KEY, cast(core.JSON, enc))
+        _store.put(str(cid), KEY, cast(core.JSON, enc))
     return 0

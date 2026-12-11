@@ -13,7 +13,7 @@ from typing import Any, Literal, cast, overload
 from Script.Core import num
 from Script.Core.num import Num
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 KEY = "player.ability"
 """ 玩家特殊能力在角色数据里的键 """
@@ -47,7 +47,6 @@ _DEFAULTS: Mapping[str, core.JSON] = {
 FIELDS: frozenset[str] = frozenset(_DEFAULTS)
 """ 全部合法字段名 """
 
-working.register(KEY, {})
 schema.declare_struct(
     KEY,
     "character",
@@ -95,20 +94,20 @@ def _decode(name: str, raw: core.JSON) -> Any:
 
 
 def _raw(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> Mapping[str, core.JSON]:
-    return cast(Mapping[str, core.JSON], working.get(str(cid), KEY, game))
+    return cast(Mapping[str, core.JSON], _store.get(str(cid), KEY, game))
 
 
 @overload
 def get(
-    cid: int, name: IntField, game: working.StateView | None = None
+    cid: int, name: IntField, game: _store.StateView | None = None
 ) -> int: ...
 
 
 @overload
 def get(
-    cid: int, name: BoolField, game: working.StateView | None = None
+    cid: int, name: BoolField, game: _store.StateView | None = None
 ) -> bool: ...
 
 
@@ -116,7 +115,7 @@ def get(
 def get(
     cid: int,
     name: Literal["today_sanity_point_cost"],
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
 ) -> Num: ...
 
 
@@ -124,31 +123,31 @@ def get(
 def get(
     cid: int,
     name: Literal["air_hypnosis_position"],
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
 ) -> list[str] | str: ...
 
 
 @overload
-def get(cid: int, name: str, game: working.StateView | None = None) -> Any: ...
+def get(cid: int, name: str, game: _store.StateView | None = None) -> Any: ...
 
 
-def get(cid: int, name: str, game: working.StateView | None = None) -> Any:
+def get(cid: int, name: str, game: _store.StateView | None = None) -> Any:
     """
     读玩家特殊能力的一项
     Keyword arguments:
     cid -- 角色id
     name -- 字段名，不在 FIELDS 里报 KeyError
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     Any -- 解码后的值
     """
     default = _DEFAULTS[name]
-    return _decode(name, working.get_field(str(cid), KEY, name, default, game))
+    return _decode(name, _store.get_field(str(cid), KEY, name, default, game))
 
 
 def set(cid: int, **values: Any) -> None:
     """
-    更新玩家特殊能力的一项或多项，写进当前缓冲区。值与类型都未变时不写
+    更新玩家特殊能力的一项或多项，按列直写当前 World。值与类型都未变时不写
     Keyword arguments:
     cid -- 角色id
     values -- 字段名到新值
@@ -160,24 +159,20 @@ def set(cid: int, **values: Any) -> None:
     for name, val in values.items():
         encoded = _encode(name, val)
         default = _DEFAULTS[name]
-        cur = working.get_field(who, KEY, name, default)
+        cur = _store.get_field(who, KEY, name, default)
         if _same(cur, encoded):
             continue
         changed.append((name, encoded, default))
-    if not changed:
-        return
-    new = dict(_raw(cid))
     for name, encoded, default in changed:
         if _same(encoded, default):
-            new.pop(name, None)
+            _store.delete_field(who, KEY, name)
         else:
-            new[name] = encoded
-    working.put(who, KEY, cast(core.JSON, new))
+            _store.set_field(who, KEY, name, encoded)
 
 
 def add_sanity_cost(cid: int, by: Num) -> None:
     """
-    累加今日理智消耗（四位定点整数 Num），写进当前缓冲区
+    累加今日理智消耗（四位定点整数 Num），写进当前 World
     Keyword arguments:
     cid -- 角色id
     by -- 增加的理智消耗
@@ -188,20 +183,20 @@ def add_sanity_cost(cid: int, by: Num) -> None:
 
 def reset(cid: int) -> None:
     """
-    将玩家特殊能力全部恢复为默认值，写进当前缓冲区
+    将玩家特殊能力全部恢复为默认值，写进当前 World
     Keyword arguments:
     cid -- 角色id
     """
     if _raw(cid):
-        working.put(str(cid), KEY, {})
+        _store.put(str(cid), KEY, {})
 
 
-def snapshot(cid: int, game: working.StateView | None = None) -> dict[str, Any]:
+def snapshot(cid: int, game: _store.StateView | None = None) -> dict[str, Any]:
     """
     全部 10 项能力的完整字典，供快照投影使用
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 字段名到值
     """
@@ -220,8 +215,8 @@ def copy_to(old_id: int, new_id: int) -> None:
     new_id -- 新角色id
     """
     stored = _raw(old_id)
-    if not working.same(stored, _raw(new_id)):
-        working.put(str(new_id), KEY, cast(core.JSON, stored))
+    if not _store.same(stored, _raw(new_id)):
+        _store.put(str(new_id), KEY, cast(core.JSON, stored))
 
 
 def remap(cids: Iterable[int], mapping: Mapping[int, int]) -> None:
@@ -266,5 +261,5 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
                     if not _same(encoded, default):
                         sparse[name] = encoded
             if sparse or _raw(cid):
-                working.put(str(cid), KEY, cast(core.JSON, sparse))
+                _store.put(str(cid), KEY, cast(core.JSON, sparse))
         vars(character).pop("pl_ability", None)

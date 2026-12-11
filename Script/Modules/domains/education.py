@@ -12,7 +12,7 @@ from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 SCHEDULE = "base.class_schedule"
 """ 全局课表在全局数据里的键 """
@@ -30,25 +30,22 @@ PICKLED_TYPES: Mapping[str, type] = {
 }
 """ 版本 14 之前的存档里，罗德岛对象上三项教育区属性名与应有类型 """
 
-working.register(SCHEDULE, {})
-working.register(TEMP_SEX_CLASS, {})
-working.register(TEMPLATES, {})
 schema.declare_bag(SCHEDULE, "global", default=core.EMPTY_DATA)
 schema.declare_bag(TEMP_SEX_CLASS, "global", default=core.EMPTY_DATA)
 schema.declare_bag(TEMPLATES, "global", default=core.EMPTY_DATA)
 
 
 def _raw_schedule(
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> Mapping[str, Mapping[str, Mapping[str, tuple[int, int]]]]:
     return cast(
         Mapping[str, Mapping[str, Mapping[str, tuple[int, int]]]],
-        working.get(None, SCHEDULE, game),
+        _store.get(None, SCHEDULE, game),
     )
 
 
 def class_schedule(
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> dict[str, dict[int, dict[int, list[int]]]]:
     """
     整张全局课表的可变副本
@@ -75,7 +72,7 @@ def class_cell(
     classroom: str,
     week_day: int,
     period: int,
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> list[int] | None:
     """
     读取全局课表的一个格子
@@ -101,7 +98,7 @@ def teacher_slot(
     week_day: int,
     period: int,
     skip_classroom: str | None = None,
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> tuple[str, int] | None:
     """在已存课表里按星期与节次反查教师的 (教室名, 能力id)，未查到为 None，不复制整表；可跳过指定教室"""
     stored = _raw_schedule(game)
@@ -118,7 +115,7 @@ def teacher_slot(
 
 
 def teacher_week_schedule(
-    teacher_id: int, game: core.GameState | None = None
+    teacher_id: int, game: _store.StateView | None = None
 ) -> dict[int, dict[int, tuple[str, int]]]:
     """在已存课表里反查一名教师的整周课表 {星期int: {节次int: (教室名, 能力id)}}，不复制无关格子"""
     stored = _raw_schedule(game)
@@ -160,9 +157,7 @@ def set_class_cell(
     day_map = dict(room_map.get(day_key, {}))
     day_map[period_key] = value
     room_map[day_key] = day_map
-    working.put(
-        None, SCHEDULE, cast(core.JSON, {**stored, classroom: room_map})
-    )
+    _store.put(None, SCHEDULE, cast(core.JSON, {**stored, classroom: room_map}))
 
 
 def clear_class_cell(classroom: str, week_day: int, period: int) -> None:
@@ -189,21 +184,21 @@ def clear_class_cell(classroom: str, week_day: int, period: int) -> None:
         new_schedule[classroom] = room_map
     else:
         del new_schedule[classroom]
-    working.put(None, SCHEDULE, cast(core.JSON, new_schedule))
+    _store.put(None, SCHEDULE, cast(core.JSON, new_schedule))
 
 
 def clear_class_schedule() -> None:
     """清空全部全局课表"""
     if _raw_schedule():
-        working.put(None, SCHEDULE, {})
+        _store.put(None, SCHEDULE, {})
 
 
 def _raw_temp(
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> Mapping[str, Mapping[str, core.JSON]]:
     return cast(
         Mapping[str, Mapping[str, core.JSON]],
-        working.get(None, TEMP_SEX_CLASS, game),
+        _store.get(None, TEMP_SEX_CLASS, game),
     )
 
 
@@ -225,7 +220,7 @@ def _freeze_temp(entry: Mapping[str, Any]) -> dict[str, core.JSON]:
 
 
 def temp_classes(
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> dict[str, dict[str, Any]]:
     """全部临时实操课的可变副本：课程键到课程数据字典"""
     stored = _raw_temp(game)
@@ -235,7 +230,7 @@ def temp_classes(
 
 
 def temp_class(
-    class_key: str, game: core.GameState | None = None
+    class_key: str, game: _store.StateView | None = None
 ) -> dict[str, Any] | None:
     """读取一条临时实操课的可变副本，没有则为 None"""
     found = _raw_temp(game).get(class_key)
@@ -246,8 +241,8 @@ def put_temp_class(class_key: str, data: Mapping[str, Any]) -> dict[str, Any]:
     """写入或覆盖一条临时实操课，返回写入后的可变副本"""
     stored = _raw_temp()
     frozen = _freeze_temp(data)
-    if not working.same(stored.get(class_key), frozen):
-        working.put(
+    if not _store.same(stored.get(class_key), frozen):
+        _store.put(
             None, TEMP_SEX_CLASS, cast(core.JSON, {**stored, class_key: frozen})
         )
     return _thaw_temp(frozen)
@@ -259,7 +254,7 @@ def delete_temp_class(class_key: str) -> bool:
     if class_key not in stored:
         return False
     updated = {k: v for k, v in stored.items() if k != class_key}
-    working.put(None, TEMP_SEX_CLASS, cast(core.JSON, updated))
+    _store.put(None, TEMP_SEX_CLASS, cast(core.JSON, updated))
     return True
 
 
@@ -272,14 +267,14 @@ def delete_temp_classes(keys: Collection[str]) -> int:
     updated = {k: v for k, v in stored.items() if k not in drop}
     removed = len(stored) - len(updated)
     if removed:
-        working.put(None, TEMP_SEX_CLASS, cast(core.JSON, updated))
+        _store.put(None, TEMP_SEX_CLASS, cast(core.JSON, updated))
     return removed
 
 
 def clear_temp_classes() -> None:
     """清空全部临时实操课"""
     if _raw_temp():
-        working.put(None, TEMP_SEX_CLASS, {})
+        _store.put(None, TEMP_SEX_CLASS, {})
 
 
 def drop_must_attend(cids: Collection[int]) -> int:
@@ -307,16 +302,16 @@ def drop_must_attend(cids: Collection[int]) -> int:
                 continue
         updated[key] = entry
     if removed:
-        working.put(None, TEMP_SEX_CLASS, cast(core.JSON, updated))
+        _store.put(None, TEMP_SEX_CLASS, cast(core.JSON, updated))
     return removed
 
 
 def _raw_templates(
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> Mapping[str, Mapping[str, core.JSON]]:
     return cast(
         Mapping[str, Mapping[str, core.JSON]],
-        working.get(None, TEMPLATES, game),
+        _store.get(None, TEMPLATES, game),
     )
 
 
@@ -340,7 +335,9 @@ def _freeze_template(entry: Mapping[str, Any]) -> dict[str, core.JSON]:
     return out
 
 
-def templates(game: core.GameState | None = None) -> dict[int, dict[str, Any]]:
+def templates(
+    game: _store.StateView | None = None,
+) -> dict[int, dict[str, Any]]:
     """全部已存的日程模板：模板编号到 {"name": 名称, "slot": {时段int: 娱乐id}}"""
     stored = _raw_templates(game)
     if not stored:
@@ -349,7 +346,7 @@ def templates(game: core.GameState | None = None) -> dict[int, dict[str, Any]]:
 
 
 def template(
-    template_id: int, game: core.GameState | None = None
+    template_id: int, game: _store.StateView | None = None
 ) -> dict[str, Any] | None:
     """读取一套已存的日程模板，不存在为 None"""
     found = _raw_templates(game).get(str(template_id))
@@ -359,8 +356,8 @@ def template(
 def set_templates(new: Mapping[int, Mapping[str, Any]]) -> None:
     """整表替换日程模板"""
     frozen = {str(tid): _freeze_template(val) for tid, val in new.items()}
-    if not working.same(frozen, _raw_templates()):
-        working.put(None, TEMPLATES, cast(core.JSON, frozen))
+    if not _store.same(frozen, _raw_templates()):
+        _store.put(None, TEMPLATES, cast(core.JSON, frozen))
 
 
 def put_template(template_id: int, data: Mapping[str, Any]) -> None:
@@ -368,8 +365,8 @@ def put_template(template_id: int, data: Mapping[str, Any]) -> None:
     stored = _raw_templates()
     key = str(template_id)
     frozen = _freeze_template(data)
-    if not working.same(stored.get(key), frozen):
-        working.put(None, TEMPLATES, cast(core.JSON, {**stored, key: frozen}))
+    if not _store.same(stored.get(key), frozen):
+        _store.put(None, TEMPLATES, cast(core.JSON, {**stored, key: frozen}))
 
 
 def delete_template(template_id: int) -> bool:
@@ -379,14 +376,14 @@ def delete_template(template_id: int) -> bool:
     if key not in stored:
         return False
     updated = {k: v for k, v in stored.items() if k != key}
-    working.put(None, TEMPLATES, cast(core.JSON, updated))
+    _store.put(None, TEMPLATES, cast(core.JSON, updated))
     return True
 
 
 def clear_templates() -> None:
     """清空全部日程模板"""
     if _raw_templates():
-        working.put(None, TEMPLATES, {})
+        _store.put(None, TEMPLATES, {})
 
 
 def clear_all() -> None:
@@ -452,7 +449,7 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
             for room, week in raw_schedule.items()
             if isinstance(week, Mapping)
         }
-        working.put(None, SCHEDULE, cast(core.JSON, sched))
+        _store.put(None, SCHEDULE, cast(core.JSON, sched))
     raw_temp = kept.get("temp_sex_class")
     if raw_temp:
         temps = {
@@ -460,7 +457,7 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
             for key, val in raw_temp.items()
             if isinstance(val, Mapping)
         }
-        working.put(None, TEMP_SEX_CLASS, cast(core.JSON, temps))
+        _store.put(None, TEMP_SEX_CLASS, cast(core.JSON, temps))
     raw_tpl = kept.get("child_schedule_template")
     if raw_tpl:
         tpls = {
@@ -468,5 +465,5 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
             for tid, val in raw_tpl.items()
             if isinstance(val, Mapping)
         }
-        working.put(None, TEMPLATES, cast(core.JSON, tpls))
+        _store.put(None, TEMPLATES, cast(core.JSON, tpls))
     return len(PICKLED_TYPES) - len(kept) if version < 14 else 0

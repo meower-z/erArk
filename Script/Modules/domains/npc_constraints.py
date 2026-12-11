@@ -11,7 +11,7 @@ from typing import cast
 
 from Script.Core import constant
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 KEY = "npc.constraint"
 """ 干员强制玩法约束在角色数据里的键名 """
@@ -48,7 +48,6 @@ DISCOVERY_REACTIONS = frozenset(
 )
 """ 目击H反应约束允许的行为id封闭集合 """
 
-working.register(KEY, None)
 schema.declare_bag(KEY, "character", default=None)
 
 
@@ -75,34 +74,34 @@ def _write(who: int, record: core.JSON, interrupt: bool) -> None:
     interrupt -- 是否打断该干员当前行动
     """
     cid = _require_npc(who)
-    working.put(str(cid), KEY, record)
+    _store.put(str(cid), KEY, record)
     if interrupt:
-        working.interrupt(cid)
+        core.interrupt(str(cid))
 
 
 def get(
-    who: int, game: working.StateView | None = None
+    who: int, game: _store.StateView | None = None
 ) -> Mapping[str, core.JSON] | None:
     """
     只读查询干员当前的强制玩法约束记录
     Keyword arguments:
     who -- 干员角色id
-    game -- 指定状态时从该状态读取，缺省读当前缓冲区
+    game -- 指定状态时从该状态读取，缺省读当前 World
     Return arguments:
     Mapping[str, core.JSON] | None -- 只读约束映射，无约束时为 None
     """
-    raw = working.get(str(_require_npc(who)), KEY, game)
+    raw = _store.get(str(_require_npc(who)), KEY, game)
     if raw is None:
         return None
     return cast(Mapping[str, core.JSON], raw)
 
 
-def kind_of(who: int, game: working.StateView | None = None) -> str | None:
+def kind_of(who: int, game: _store.StateView | None = None) -> str | None:
     """
     只读返回干员当前约束的类型标签，无约束时返回 None
     Keyword arguments:
     who -- 干员角色id
-    game -- 指定状态时从该状态读取，缺省读当前缓冲区
+    game -- 指定状态时从该状态读取，缺省读当前 World
     Return arguments:
     str | None -- 约束类型标签或 None
     """
@@ -117,37 +116,39 @@ def clear(who: int) -> None:
     who -- 干员角色id
     """
     cid = _require_npc(who)
-    if working.get(str(cid), KEY) is not None:
-        working.put(str(cid), KEY, None)
+    if _store.get(str(cid), KEY) is not None:
+        _store.put(str(cid), KEY, None)
 
 
 def is_exiting_group_sex(
-    who: int, game: working.StateView | None = None
+    who: int, game: _store.StateView | None = None
 ) -> bool:
     """
     干员是否已挂起群交力竭退出约束
     Keyword arguments:
     who -- 干员角色id
-    game -- 指定状态时从该状态读取，缺省读当前缓冲区
+    game -- 指定状态时从该状态读取，缺省读当前 World
     Return arguments:
     bool -- 已挂起群交力竭退出时为 True
     """
     return kind_of(who, game) == GROUP_SEX_TIRED_EXIT
 
 
-def is_h_exit_pending(who: int, game: core.GameState | None = None) -> bool:
+def is_h_exit_pending(who: int, game: _store.StateView | None = None) -> bool:
     """
     干员是否已挂起离场强制结束H约束
     Keyword arguments:
     who -- 干员角色id
-    game -- 指定状态时从该状态读取，缺省读当前缓冲区
+    game -- 指定状态时从该状态读取，缺省读当前 World
     Return arguments:
     bool -- 已挂起强制结束H时为 True
     """
     return kind_of(who, game) == H_EXIT
 
 
-def is_class_pull_pending(who: int, game: core.GameState | None = None) -> bool:
+def is_class_pull_pending(
+    who: int, game: _store.StateView | None = None
+) -> bool:
     """
     干员是否已挂起课堂拉入听课约束
     Keyword arguments:

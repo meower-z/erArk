@@ -11,7 +11,7 @@ from typing import Any, cast
 
 from Script.Core import game_type
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from Script.Modules.save_load import pickled
 
 KEY = "world.achievement"
@@ -37,7 +37,6 @@ def _decode(value: Any) -> Any:
 DEFAULT = cast(Mapping[str, core.JSON], _encode(vars(game_type.ACHIEVEMENT())))
 """ 没有 world.achievement 时读到的值 """
 
-working.register(KEY, DEFAULT)
 schema.declare_struct(
     KEY,
     "global",
@@ -58,42 +57,43 @@ schema.declare_struct(
 )
 
 
-def _data(game: working.StateView | None) -> Mapping[str, core.JSON]:
-    return cast(Mapping[str, core.JSON], working.get(None, KEY, game))
+def _data(game: _store.StateView | None) -> Mapping[str, core.JSON]:
+    return cast(Mapping[str, core.JSON], _store.get(None, KEY, game))
 
 
-def get(name: str, game: working.StateView | None = None) -> Any:
+def get(name: str, game: _store.StateView | None = None) -> Any:
     """
     一个属性的值
     Keyword arguments:
     name -- ACHIEVEMENT 的属性名
-    game -- 给出时读这个状态，没有时读当前缓冲区
+    game -- 给出时读这个状态视图，没有时读当前 World
     Return arguments:
     Any -- 新的值：int、list 或键为 int 的 dict
     """
-    return _decode(working.get_field(None, KEY, name, DEFAULT[name], game))
+    return _decode(_store.get_field(None, KEY, name, DEFAULT[name], game))
 
 
-def done(achievement_id: int) -> bool:
+def done(achievement_id: int, game: _store.StateView | None = None) -> bool:
     """
     成就是否已达成，同 achievement_dict.get(achievement_id, False)
     Keyword arguments:
     achievement_id -- 成就编号
+    game -- 给出时读这个状态视图，没有时读当前 World
     """
     table = cast(
         Mapping[str, Any],
-        working.get_field(
-            None, KEY, "achievement_dict", DEFAULT["achievement_dict"]
+        _store.get_field(
+            None, KEY, "achievement_dict", DEFAULT["achievement_dict"], game
         ),
     )
     return bool(table.get(str(achievement_id), False))
 
 
-def view(game: working.StateView | None = None) -> game_type.ACHIEVEMENT:
+def view(game: _store.StateView | None = None) -> game_type.ACHIEVEMENT:
     """
     全部属性，装在一个新的 ACHIEVEMENT 对象里；改它不改 GameState
     Keyword arguments:
-    game -- 给出时读这个状态，没有时读当前缓冲区
+    game -- 给出时读这个状态视图，没有时读当前 World
     Return arguments:
     ACHIEVEMENT -- 成就对象
     """
@@ -103,11 +103,11 @@ def view(game: working.StateView | None = None) -> game_type.ACHIEVEMENT:
     return shown
 
 
-def stored(game: working.StateView | None = None) -> Mapping[str, core.JSON]:
+def stored(game: _store.StateView | None = None) -> Mapping[str, core.JSON]:
     """
     存着的 JSON 值，新周目继承时整个带过去
     Keyword arguments:
-    game -- 给出时读这个状态，没有时读当前缓冲区
+    game -- 给出时读这个状态视图，没有时读当前 World
     Return arguments:
     Mapping -- world.achievement 的值
     """
@@ -116,25 +116,25 @@ def stored(game: working.StateView | None = None) -> Mapping[str, core.JSON]:
 
 def restore(value: Mapping[str, core.JSON]) -> None:
     """
-    整个换成 stored 交回的值，写进当前缓冲区
+    整个换成 stored 交回的值，写进当前 World
     Keyword arguments:
     value -- world.achievement 的值
     """
-    if not working.same(_data(None), value):
-        working.put(None, KEY, value)
+    if not _store.same(_data(None), value):
+        _store.put(None, KEY, value)
 
 
 def put(name: str, value: Any) -> None:
     """
-    把一个属性整个换成 value，写进当前缓冲区
+    把一个属性整个换成 value，写进当前 World
     Keyword arguments:
     name -- ACHIEVEMENT 的属性名
     value -- 新值
     """
     new = _encode(value)
-    cur = working.get_field(None, KEY, name, DEFAULT[name])
+    cur = _store.get_field(None, KEY, name, DEFAULT[name])
     if _encode(_decode(cur)) != new:
-        working.put(None, KEY, {**_data(None), name: new})
+        _store.put(None, KEY, {**_data(None), name: new})
 
 
 def add(name: str, by: int = 1) -> None:

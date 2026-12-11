@@ -10,7 +10,7 @@ mode.debug 是 debug 模式。
 from typing import Any, cast
 
 from Script.Kernel import schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from Script.Modules.save_load import pickled
 
 TIME_STOP = "mode.time_stop"
@@ -29,66 +29,65 @@ PICKLED = {
 """ 存档缓存（版本 12 之前）里的属性名到全局键 """
 
 for _key in (*PICKLED.values(), DEBUG):
-    working.register(_key, False)
     schema.declare_scalar(_key, "global", schema.Bool(False))
 
 
 def _set(key: str, on: bool) -> None:
-    if working.get(None, key) != on:
-        working.put(None, key, on)
+    if _store.get(None, key) != on:
+        _store.put(None, key, on)
 
 
-def time_stop(game: working.StateView | None = None) -> bool:
+def time_stop(game: _store.StateView | None = None) -> bool:
     """时间停止模式是否开着"""
-    return cast(bool, working.get(None, TIME_STOP, game))
+    return cast(bool, _store.get(None, TIME_STOP, game))
 
 
 def set_time_stop(on: bool) -> None:
     """
-    开关时间停止模式，写进当前缓冲区
+    开关时间停止模式，写进当前 World
     Keyword arguments:
     on -- 开为 True
     """
     _set(TIME_STOP, on)
 
 
-def group_sex(game: working.StateView | None = None) -> bool:
+def group_sex(game: _store.StateView | None = None) -> bool:
     """群交模式是否开着"""
-    return cast(bool, working.get(None, GROUP_SEX, game))
+    return cast(bool, _store.get(None, GROUP_SEX, game))
 
 
 def set_group_sex(on: bool) -> None:
     """
-    开关群交模式，写进当前缓冲区
+    开关群交模式，写进当前 World
     Keyword arguments:
     on -- 开为 True
     """
     _set(GROUP_SEX, on)
 
 
-def sex_class(game: working.StateView | None = None) -> bool:
+def sex_class(game: _store.StateView | None = None) -> bool:
     """性技实操课模式是否开着"""
-    return cast(bool, working.get(None, SEX_CLASS, game))
+    return cast(bool, _store.get(None, SEX_CLASS, game))
 
 
 def set_sex_class(on: bool) -> None:
     """
-    开关性技实操课模式，写进当前缓冲区
+    开关性技实操课模式，写进当前 World
     Keyword arguments:
     on -- 开为 True
     """
     _set(SEX_CLASS, on)
 
 
-def debug(game: working.StateView | None = None) -> bool:
+def debug(game: _store.StateView | None = None) -> bool:
     """
     debug 模式是否开着
     Keyword arguments:
-    game -- 给出时只读这个 GameState，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     bool -- 开着时为 True
     """
-    return cast(bool, working.get(None, DEBUG, game))
+    return cast(bool, _store.get(None, DEBUG, game))
 
 
 def set_debug(on: bool) -> None:

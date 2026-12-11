@@ -14,7 +14,7 @@ from uuid import UUID
 
 from Script.Core import game_type
 from Script.Kernel import core, schema, state as kernel_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 KEY = "base.dining_hall"
 """ 食堂货架在全局数据里的键 """
@@ -22,14 +22,13 @@ KEY = "base.dining_hall"
 type Shelves = Mapping[str, Mapping[str, Mapping[str, core.JSON]]]
 """ 存下的货架：食谱id的字符串到食物uid的字符串到食物记录 """
 
-working.register(KEY, kernel_state.EMPTY_DATA)
 schema.declare_family(
     KEY, "global", schema.Bag(kernel_state.EMPTY_DATA), sparse=True
 )
 
 
-def _stored(game: core.GameState | None = None) -> Shelves:
-    return cast(Shelves, working.get(None, KEY, game))
+def _stored(game: _store.StateView | None = None) -> Shelves:
+    return cast(Shelves, _store.get(None, KEY, game))
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,12 +115,12 @@ def _food_order(
 
 
 def shelves(
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> dict[str, dict[UUID, game_type.Food]]:
     """
     食堂的全部货架
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 食谱id的字符串到 {食物uid: Food}，按食谱编号升序、架内按品质降序（带制作者优先、uid升序兜底）排列，Food 都是新建的对象
     """
@@ -138,13 +137,13 @@ def shelves(
 
 
 def shelf(
-    recipe: str, game: core.GameState | None = None
+    recipe: str, game: _store.StateView | None = None
 ) -> dict[UUID, game_type.Food]:
     """
     一种食谱的货架
     Keyword arguments:
     recipe -- 食谱id的字符串
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 食物uid到按记录新建的 Food，按品质降序（带制作者优先、uid升序兜底）排列，没有这个货架时为空表
     """
@@ -156,14 +155,14 @@ def shelf(
 
 
 def find(
-    recipe: str, uid: str, game: core.GameState | None = None
+    recipe: str, uid: str, game: _store.StateView | None = None
 ) -> game_type.Food | None:
     """
     一种食谱的货架上的一份食物
     Keyword arguments:
     recipe -- 食谱id的字符串
     uid -- 食物uid的字符串
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     game_type.Food | None -- 按记录新建的食物，货架上没有这份食物时为 None
     """
@@ -186,13 +185,7 @@ def stock(recipe: str, new_food: game_type.Food) -> None:
     updated_shelf = kernel_state.map_set(
         inner, str(new_food.uid), cast(core.JSON, record(new_food))
     )
-    working.put(
-        None,
-        KEY,
-        kernel_state.map_set(
-            cast(Mapping[str, core.JSON], current), recipe, updated_shelf
-        ),
-    )
+    _store.set_family_entry(None, KEY, recipe, updated_shelf)
 
 
 def take(recipe: str, uid: str) -> game_type.Food:
@@ -210,20 +203,14 @@ def take(recipe: str, uid: str) -> game_type.Food:
     updated_shelf = kernel_state.map_delete(
         cast(Mapping[str, core.JSON], inner), uid
     )
-    working.put(
-        None,
-        KEY,
-        kernel_state.map_set(
-            cast(Mapping[str, core.JSON], current), recipe, updated_shelf
-        ),
-    )
+    _store.set_family_entry(None, KEY, recipe, updated_shelf)
     return food(uid, kept)
 
 
 def clear() -> None:
     """撤掉全部货架，空货架也撤掉"""
     if _stored():
-        working.put(None, KEY, kernel_state.EMPTY_DATA)
+        _store.put(None, KEY, kernel_state.EMPTY_DATA)
 
 
 PICKLED = "dining_hall_data"
@@ -248,5 +235,5 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
             str(recipe): {str(uid): record(f) for uid, f in foods.items()}
             for recipe, foods in shelves.items()
         }
-        working.put(None, KEY, cast(core.JSON, hall))
+        _store.put(None, KEY, cast(core.JSON, hall))
     return 0

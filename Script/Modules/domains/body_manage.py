@@ -10,15 +10,13 @@ from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, schema, state as kernel_state
-from Script.Modules.domains import counts
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, counts
 
 KEY = "body.manage"
 """ 身体管理在角色数据里的键 """
 PICKLED = "body_manage"
 """ 版本 19 之前的存档里，角色对象上身体管理的属性名 """
 
-working.register(KEY, kernel_state.EMPTY_DATA)
 schema.declare_family(
     KEY,
     "character",
@@ -28,60 +26,56 @@ schema.declare_family(
 )
 
 
-def of(cid: int, game: core.GameState | None = None) -> counts.Table[int]:
+def of(cid: int, game: _store.StateView | None = None) -> counts.Table[int]:
     """
     角色的身体管理
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     counts.Table -- 要求id到值的只读表
     """
     return counts.Table(
-        cast(Mapping[str, int], working.get(str(cid), KEY, game))
+        cast(Mapping[str, int], _store.get(str(cid), KEY, game))
     )
 
 
 def replace(cid: int, table: Mapping[int, int]) -> None:
     """
-    把角色的身体管理整个换成 table，写进当前缓冲区。键、值与值的类型都没变时不写
+    把角色的身体管理整个换成 table，写进当前 World。键、值与值的类型都没变时不写
     Keyword arguments:
     cid -- 角色id
     table -- 要求id到值
     """
     new = counts.stored(table)
-    old = cast(Mapping[str, int], working.get(str(cid), KEY))
-    if old is not new and not working.same(old, new):
-        working.put(str(cid), KEY, new)
+    old = cast(Mapping[str, int], _store.get(str(cid), KEY))
+    if old is not new and not _store.same(old, new):
+        _store.put(str(cid), KEY, new)
 
 
 def set(cid: int, manage_id: int, value: int) -> None:
     """
-    把一项身体管理换成 value，写进当前缓冲区
+    把一项身体管理换成 value，写进当前 World
     Keyword arguments:
     cid -- 角色id
     manage_id -- 要求id
     value -- 新值
     """
-    old = cast(Mapping[str, int], working.get(str(cid), KEY))
+    old = cast(Mapping[str, int], _store.get(str(cid), KEY))
     key = str(manage_id)
     if key in old and type(old[key]) is type(value) and old[key] == value:
         return
-    working.put(
-        str(cid),
-        KEY,
-        kernel_state.map_set(cast(Mapping[str, core.JSON], old), key, value),
-    )
+    _store.set_family_entry(str(cid), KEY, key, value)
 
 
 def clear(cid: int, ids: Collection[int]) -> None:
     """
-    把 ids 里值不为 0 的各项换成 0，写进当前缓冲区。别的项不变，表里没有的 id 不加
+    把 ids 里值不为 0 的各项换成 0，写进当前 World。别的项不变，表里没有的 id 不加
     Keyword arguments:
     cid -- 角色id
     ids -- 要求id
     """
-    old = cast(Mapping[str, int], working.get(str(cid), KEY))
+    old = cast(Mapping[str, int], _store.get(str(cid), KEY))
     batch: kernel_state.MapBatch | None = None
     for mid in ids:
         key = str(mid)
@@ -92,7 +86,7 @@ def clear(cid: int, ids: Collection[int]) -> None:
                 )
             batch[key] = 0
     if batch is not None:
-        working.put(str(cid), KEY, batch.finish())
+        _store.put(str(cid), KEY, batch.finish())
 
 
 def adopt_old_save(loaded_dict: dict[str, Any]) -> None:

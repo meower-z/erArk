@@ -13,14 +13,16 @@ from collections.abc import Collection, Iterable, Mapping
 from typing import Any, NewType, cast
 
 from Script.Kernel import core, schema
+from Script.Modules.domains import _store, identity
 from Script.Modules.gameplay_resolution import derived_registry
-from plugins import working_buffer as working
 
 ActiveNpcId = NewType("ActiveNpcId", int)
 """ 通过成长阶段边界校验、允许进入在编名册的角色 id """
 
-ACTIVE = working.ROSTER_REVISION
-""" 历史存档键名、运行态派生索引键名与缓冲区在编变更修订标识 """
+ACTIVE = "roster.active"
+""" 历史存档键名与运行态派生索引键名 """
+OFFSTAGE = _store.OFFSTAGE
+""" 不在活跃角色表里的角色持久化数据停放表键名 """
 ACTIVE_INDEX = ACTIVE
 """ 存放在 GameState.index 中的升序在编干员 id 元组索引键 """
 FORBIDDEN = "roster.forbidden"
@@ -44,15 +46,52 @@ def _check_eligible(who: str) -> None:
         require_eligible(int(who))
 
 
-working.register(FORBIDDEN, ())
-working.register(NAMES, ())
 schema.declare_scalar(
     FORBIDDEN, "global", schema.Vec(schema.ColumnKind.INT, None, ())
 )
 schema.declare_scalar(
     NAMES, "global", schema.Vec(schema.ColumnKind.ENUM, None, ())
 )
-working.set_eligibility_guard(_check_eligible)
+
+
+def _writable_world() -> core.World:
+    w = core.world()
+    if w.read_only_depth > 0:
+        raise core.ReadOnlyViolationError(
+            "World is locked read-only: mutation is forbidden"
+        )
+    if not (
+        core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0
+    ):
+        raise RuntimeError(
+            "World data is written outside a step, a pick or a Reset"
+        )
+    return w
+
+
+def add_character(who: str) -> None:
+    """校验资格并将角色加入当前活跃 World，同时从 roster.offstage 取回其停放数据"""
+    w = _writable_world()
+    _check_eligible(who)
+    _store.unpark_character(w, who)
+
+
+def remove_character(who: str) -> None:
+    """将角色移出当前活跃 World；仍具身份时将其持久化数据停放到 roster.offstage"""
+    w = _writable_world()
+    _store.park_character(w, who, keep_data=who in identity.records(w))
+
+
+def forget(cid: int) -> None:
+    """从当前活跃 World 的 roster.offstage 中彻底清除指定离场角色的停放记录"""
+    w = _writable_world()
+    _store.forget_offstage(w, str(cid))
+
+
+def reconcile(world: core.World) -> core.World:
+    """在给定 World 上就地对齐 roster.offstage：在编角色搬回数据，无身份离场项丢弃"""
+    _store.reconcile_world(world, lambda who, w: who in identity.records(w))
+    return world
 
 
 def is_npc_key(who: str) -> bool:
@@ -207,11 +246,13 @@ def require_eligible(
     return ActiveNpcId(cid)
 
 
-def active_sorted(game: working.StateView | None = None) -> tuple[int, ...]:
+def active_sorted(game: _store.StateView | None = None) -> tuple[int, ...]:
     """按角色 id 升序排列的在编名单只读元组，优先直接读取 World/GameState 派生索引避免重扫排序"""
-    if game is None and working.is_live_path():
-        core.sync_world_derived()
-        view = core.read_only_world()
+    if game is None:
+        if (view := core.world_read_view()) is None:
+            if core.world().read_only_depth == 0:
+                core.sync_world_derived()
+            view = core.read_only_world()
         raw = view.get_index(ACTIVE_INDEX)
         if isinstance(raw, tuple):
             return cast(tuple[int, ...], raw)
@@ -221,22 +262,22 @@ def active_sorted(game: working.StateView | None = None) -> tuple[int, ...]:
         if isinstance(raw, tuple):
             return cast(tuple[int, ...], raw)
         return _build_active_sorted_world(game)
-    return _active_sorted_in_state(working.snapshot() if game is None else game)
+    return _active_sorted_in_state(game)
 
 
-def active(game: core.GameState | None = None) -> set[int]:
+def active(game: _store.StateView | None = None) -> set[int]:
     """在编名单的集合副本，按角色 id 升序插入以保证跨进程迭代顺序确定（不含 0 号玩家）"""
     return set(active_sorted(game))
 
 
-def has(cid: int, game: working.StateView | None = None) -> bool:
+def has(cid: int, game: _store.StateView | None = None) -> bool:
     """常数时间判断角色是否在在编名单里（0 号玩家恒为 False）"""
     if type(cid) is not int or cid <= 0:
         return False
-    return working.has_character(str(cid), game)
+    return _store.has_character(str(cid), game)
 
 
-def count(game: core.GameState | None = None) -> int:
+def count(game: _store.StateView | None = None) -> int:
     """在编名单人数（不含 0 号玩家），优先直接读取派生索引长度"""
     return len(active_sorted(game))
 
@@ -244,12 +285,7 @@ def count(game: core.GameState | None = None) -> int:
 def set_active(
     cids: Iterable[int], *, characters: Mapping[int, Any] | None = None
 ) -> None:
-    """
-    整表替换在编名单，先逐项校验 101/102 禁入边界，再把差量直接同步到当前缓冲区的角色进出操作
-    Keyword arguments:
-    cids -- 新的角色 id 序列
-    characters -- 给出时按这份角色表检查 101/102 阶段
-    """
+    """整表替换在编名单，先逐项校验 101/102 禁入边界，再把差量同步到当前 World 的角色进出"""
     target = {int(require_eligible(cid, characters)) for cid in cids}
     current = active()
     removed = sorted(current - target)
@@ -257,60 +293,42 @@ def set_active(
     if not removed and not added:
         return
     for cid in removed:
-        working.remove_character(str(cid))
+        remove_character(str(cid))
     for cid in added:
-        working.add_character(str(cid))
+        add_character(str(cid))
 
 
 def add(cid: int) -> None:
-    """
-    把一名通过边界校验的角色加入在编名单（直接暂存为角色加入效果）
-    Keyword arguments:
-    cid -- 角色 id
-    """
+    """把一名通过边界校验的角色加入在编名单"""
     checked = int(require_eligible(cid))
     if has(checked):
         return
-    working.add_character(str(checked))
+    add_character(str(checked))
 
 
 def remove(cid: int) -> None:
-    """
-    从在编名单移除角色，不在名单里时报 KeyError
-    Keyword arguments:
-    cid -- 角色 id
-    """
+    """从在编名单移除角色，不在名单里时报 KeyError"""
     if not has(cid):
         raise KeyError(cid)
-    working.remove_character(str(cid))
+    remove_character(str(cid))
 
 
 def discard(cid: int) -> None:
-    """
-    若角色在在编名单里则移除，不在时什么也不做（0 号玩家恒为无操作）
-    Keyword arguments:
-    cid -- 角色 id
-    """
+    """若角色在在编名单里则移除，不在时什么也不做（0 号玩家恒为无操作）"""
     if not has(cid):
         return
-    working.remove_character(str(cid))
+    remove_character(str(cid))
 
 
 def drop_active(cids: Collection[int]) -> int:
-    """
-    从在编名单批量移除 cids 中的角色，返回实际移除人数
-    Keyword arguments:
-    cids -- 要移除的角色 id 集合
-    Return arguments:
-    int -- 实际移除人数
-    """
+    """从在编名单批量移除 cids 中的角色，返回实际移除人数"""
     if not cids:
         return 0
     leaving = sorted(cid for cid in set(cids) if has(cid))
     if not leaving:
         return 0
     for cid in leaving:
-        working.remove_character(str(cid))
+        remove_character(str(cid))
     return len(leaving)
 
 
@@ -320,102 +338,66 @@ def clear_active() -> None:
     if not current:
         return
     for cid in current:
-        working.remove_character(str(cid))
+        remove_character(str(cid))
 
 
-def forbidden(game: core.GameState | None = None) -> set[int]:
-    """
-    禁用角色 id 集合副本
-    Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
-    Return arguments:
-    set[int] -- 禁用角色 id 集合
-    """
-    return set(cast(tuple[int, ...], working.get(None, FORBIDDEN, game)))
+def forbidden(game: _store.StateView | None = None) -> set[int]:
+    """禁用角色 id 集合副本"""
+    return set(cast(tuple[int, ...], _store.get(None, FORBIDDEN, game)))
 
 
-def is_forbidden(cid: int, game: core.GameState | None = None) -> bool:
-    """
-    角色是否在禁用名单里
-    Keyword arguments:
-    cid -- 角色 id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
-    Return arguments:
-    bool -- 禁用为 True
-    """
-    return cid in cast(tuple[int, ...], working.get(None, FORBIDDEN, game))
+def is_forbidden(cid: int, game: _store.StateView | None = None) -> bool:
+    """角色是否在禁用名单里"""
+    return cid in cast(tuple[int, ...], _store.get(None, FORBIDDEN, game))
 
 
 def set_forbidden(cids: Iterable[int]) -> None:
-    """
-    整表替换禁用名单
-    Keyword arguments:
-    cids -- 新的禁用角色 id 序列
-    """
+    """整表替换禁用名单"""
     normalized = tuple(sorted({int(cid) for cid in cids}))
-    if normalized != cast(tuple[int, ...], working.get(None, FORBIDDEN)):
-        working.put(None, FORBIDDEN, cast(core.JSON, normalized))
+    if normalized != cast(tuple[int, ...], _store.get(None, FORBIDDEN)):
+        _store.put(None, FORBIDDEN, cast(core.JSON, normalized))
 
 
 def forbid(cid: int) -> None:
     """把角色加入禁用名单"""
-    current = cast(tuple[int, ...], working.get(None, FORBIDDEN))
+    current = cast(tuple[int, ...], _store.get(None, FORBIDDEN))
     if cid in current:
         return
-    working.put(
-        None, FORBIDDEN, cast(core.JSON, tuple(sorted((*current, cid))))
-    )
+    _store.put(None, FORBIDDEN, cast(core.JSON, tuple(sorted((*current, cid)))))
 
 
 def unforbid(cid: int) -> None:
     """从禁用名单移除角色"""
-    current = cast(tuple[int, ...], working.get(None, FORBIDDEN))
+    current = cast(tuple[int, ...], _store.get(None, FORBIDDEN))
     if cid not in current:
         return
     updated = tuple(item for item in current if item != cid)
-    working.put(None, FORBIDDEN, cast(core.JSON, updated))
+    _store.put(None, FORBIDDEN, cast(core.JSON, updated))
 
 
-def names(game: core.GameState | None = None) -> set[str]:
-    """
-    已用干员姓名集合副本
-    Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
-    Return arguments:
-    set[str] -- 已用姓名集合
-    """
-    return set(cast(tuple[str, ...], working.get(None, NAMES, game)))
+def names(game: _store.StateView | None = None) -> set[str]:
+    """已用干员姓名集合副本"""
+    return set(cast(tuple[str, ...], _store.get(None, NAMES, game)))
 
 
-def has_name(name: str, game: core.GameState | None = None) -> bool:
-    """
-    姓名是否已被使用
-    Keyword arguments:
-    name -- 角色名
-    game -- 给出时只读这个状态，没有时读当前缓冲区
-    Return arguments:
-    bool -- 已用为 True
-    """
-    return name in cast(tuple[str, ...], working.get(None, NAMES, game))
+def has_name(name: str, game: _store.StateView | None = None) -> bool:
+    """姓名是否已被使用"""
+    return name in cast(tuple[str, ...], _store.get(None, NAMES, game))
 
 
 def set_names(values: Iterable[str]) -> None:
-    """
-    整表替换已用干员姓名
-    Keyword arguments:
-    values -- 姓名序列
-    """
+    """整表替换已用干员姓名"""
     normalized = tuple(sorted({str(name) for name in values}))
-    if normalized != cast(tuple[str, ...], working.get(None, NAMES)):
-        working.put(None, NAMES, cast(core.JSON, normalized))
+    if normalized != cast(tuple[str, ...], _store.get(None, NAMES)):
+        _store.put(None, NAMES, cast(core.JSON, normalized))
 
 
 def add_name(name: str) -> None:
     """登记一个已用干员姓名"""
-    current = cast(tuple[str, ...], working.get(None, NAMES))
+    current = cast(tuple[str, ...], _store.get(None, NAMES))
     if name in current:
         return
-    working.put(None, NAMES, cast(core.JSON, tuple(sorted((*current, name)))))
+    _store.put(None, NAMES, cast(core.JSON, tuple(sorted((*current, name)))))
 
 
 def remap(
@@ -423,12 +405,7 @@ def remap(
     *,
     characters: Mapping[int, Any] | None = None,
 ) -> None:
-    """
-    角色换号时重映射在编名单与禁用名单里的角色 id
-    Keyword arguments:
-    old_to_new -- 旧 id 到新 id 的映射
-    characters -- 给出时按这份角色表检查 101/102 阶段
-    """
+    """角色换号时重映射在编名单与禁用名单里的角色 id"""
     if not old_to_new:
         return
     cur_active = active()
@@ -437,7 +414,7 @@ def remap(
             (old_to_new.get(cid, cid) for cid in cur_active),
             characters=characters,
         )
-    cur_forbidden = cast(tuple[int, ...], working.get(None, FORBIDDEN))
+    cur_forbidden = cast(tuple[int, ...], _store.get(None, FORBIDDEN))
     if any(cid in old_to_new for cid in cur_forbidden):
         set_forbidden(old_to_new.get(cid, cid) for cid in cur_forbidden)
 

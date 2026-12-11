@@ -14,11 +14,16 @@ import enum
 from collections.abc import Mapping
 from typing import cast
 
-from Script.Kernel import core, schema
-from Script.Modules.domains import chara_life, diplomacy, flags, identity
-from Script.Modules.domains import location
-from Script.Modules.domains import roster as crew
-from plugins import working_buffer as working
+from Script.Kernel import schema
+from Script.Modules.domains import (
+    _store,
+    chara_life,
+    diplomacy,
+    flags,
+    identity,
+    location,
+    roster as crew,
+)
 from Script.Modules.save_load import reset
 
 WARDEN = "base.warden"
@@ -32,7 +37,6 @@ ENVOY_WORK = 132
 WARDEN_WORK = 191
 """ 监狱长的岗位id """
 
-working.register(WARDEN, 0)
 schema.declare_scalar(WARDEN, "global", schema.Int(0))
 
 
@@ -78,11 +82,13 @@ def lead_state(cid: int, work_id: int) -> LeadState:
     return LeadState.GONE
 
 
-def rosters(game: core.GameState | None = None) -> dict[int, tuple[int, ...]]:
+def rosters(
+    game: _store.StateView | None = None,
+) -> dict[int, tuple[int, ...]]:
     """
     按在编干员与各自岗位实时算出全部有人的岗位名册，跳过 0 号玩家
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 岗位id（升序）到角色id元组（升序）的映射
     """
@@ -93,12 +99,14 @@ def rosters(game: core.GameState | None = None) -> dict[int, tuple[int, ...]]:
     return {work_id: tuple(table[work_id]) for work_id in sorted(table)}
 
 
-def roster(work_id: int, game: core.GameState | None = None) -> tuple[int, ...]:
+def roster(
+    work_id: int, game: _store.StateView | None = None
+) -> tuple[int, ...]:
     """
     扫描在编干员实时算出单个岗位的名册，跳过 0 号玩家
     Keyword arguments:
     work_id -- 岗位id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     tuple -- 按角色id升序排列的角色id元组，无人时为空元组
     """
@@ -109,11 +117,11 @@ def roster(work_id: int, game: core.GameState | None = None) -> tuple[int, ...]:
     )
 
 
-def people_now(game: core.GameState | None = None) -> int:
+def people_now(game: _store.StateView | None = None) -> int:
     """
     统计在岗人数，即岗位 0（无岗位）以外各派生名册的人数之和
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     int -- 在岗人数
     """
@@ -132,25 +140,25 @@ def effective_lead(cid: int, work_id: int) -> int:
     return 0 if lead_state(cid, work_id) is LeadState.GONE else cid
 
 
-def warden(game: core.GameState | None = None) -> int:
+def warden(game: _store.StateView | None = None) -> int:
     """
     监狱长
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     int -- 角色id，0 为没有
     """
-    return cast(int, working.get(None, WARDEN, game))
+    return cast(int, _store.get(None, WARDEN, game))
 
 
 def set_warden(cid: int) -> None:
     """
-    把监狱长设为 cid，写进当前缓冲区。与现在的相同时不写
+    把监狱长设为 cid，写进当前 World。与现在的相同时不写
     Keyword arguments:
     cid -- 角色id，0 为没有
     """
     if warden() != cid:
-        working.put(None, WARDEN, cid)
+        _store.put(None, WARDEN, cid)
 
 
 def remap(old_to_new: Mapping[int, int]) -> None:

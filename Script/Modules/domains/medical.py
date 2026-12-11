@@ -5,7 +5,7 @@ base.medical_clinic 是今日门诊病人表，base.medical_ward 是住院病人
 病人的存法见 domains.medical_patient。
 base.medical 存其余的医疗部数据（收费系数、收入、计数、日志、医生分科选择、玩家诊疗记录等），键名见 SMALL。
 日志与手术记录里的时间（time）存成内核时钟的分钟数。没有这些键时读 SMALL 的默认值与空表。
-三个键都整值替换（working.put）。
+三个键都整值替换（_store.put）。
 写医疗部数据的代码在 editing() 里运行：块里 state() 都给同一个 Medical，离开最外层的块时把变了的键写进当前缓冲区。
 块外 state() 给按当前缓冲区读出的视图（三个键没变时是同一个），对它的修改不写回。
 """
@@ -15,8 +15,7 @@ from contextlib import contextmanager
 from typing import Any, cast
 
 from Script.Kernel import core, schema, state as kernel_state
-from Script.Modules.domains import medical_patient
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, medical_patient
 from Script.Modules.save_load import migrate_medical
 from Script.System.Medical_System import medical_constant as mc
 
@@ -76,9 +75,6 @@ DEAD_FIELDS = (
     "medical_inventory_accumulator",
 )
 """ 旧存档罗德岛对象上不导入的旧病人计数与医疗配员、床位属性，读档时删掉 """
-working.register(KEY, cast(core.JSON, SMALL))
-working.register(CLINIC, {})
-working.register(WARD, {})
 schema.declare_struct(
     KEY,
     "global",
@@ -144,15 +140,15 @@ class Medical:
     """医生分科配置，岗位:系统:医生id列表"""
 
     def __init__(
-        self, game: core.GameState | None = None, editable: bool = False
+        self, game: _store.StateView | None = None, editable: bool = False
     ) -> None:
         """
         读出医疗部数据
         Keyword arguments:
-        game -- 给出时只读这个状态，没有时读当前缓冲区，含还没套用的写入
+        game -- 给出时只读这个状态视图，没有时读当前 World
         editable -- editing() 块的 Medical 为 True。为 False 时给属性赋值报 RuntimeError
         """
-        raw = {key: working.get(None, key, game) for key in (KEY, CLINIC, WARD)}
+        raw = {key: _store.get(None, key, game) for key in (KEY, CLINIC, WARD)}
         vars(self).update(_raw=raw, _tables={}, _editable=editable)
 
     def __getattr__(self, name: str) -> Any:
@@ -247,18 +243,18 @@ def state() -> Medical:
     """
     if _open:
         return _open[-1]
-    sources = tuple(working.get(None, key) for key in (KEY, CLINIC, WARD))
+    sources = tuple(_store.get(None, key) for key in (KEY, CLINIC, WARD))
     if _view and all(map(kernel_state.same_map, _view[0].sources(), sources)):
         return _view[0]
     _view[:] = [Medical()]
     return _view[0]
 
 
-def of(game: core.GameState) -> Medical:
+def of(game: _store.StateView) -> Medical:
     """
     只读 game 里的医疗部数据
     Keyword arguments:
-    game -- 游戏状态
+    game -- 游戏状态视图
     Return arguments:
     Medical -- 医疗部的数据
     """
@@ -268,7 +264,7 @@ def of(game: core.GameState) -> Medical:
 @contextmanager
 def editing() -> Iterator[Medical]:
     """
-    改医疗部数据的块。嵌套的块共用最外层的 Medical。最外层的块结束时，把三个键里值变了的写进当前缓冲区（working.put）。
+    改医疗部数据的块。嵌套的块共用最外层的 Medical。最外层的块结束时，把三个键里值变了的写进当前 World（_store.put）。
     块里抛出 Exception（出错）时什么也不写；抛出别的 BaseException（如玩家定下行动的 Chosen）时照常写
     Return arguments:
     Iterator -- 医疗部的数据
@@ -293,8 +289,8 @@ def editing() -> Iterator[Medical]:
 
 def _write(medical: Medical) -> None:
     for key, new in medical.encoded().items():
-        if not medical_patient.same(working.get(None, key), new):
-            working.put(None, key, new)
+        if not medical_patient.same(_store.get(None, key), new):
+            _store.put(None, key, new)
 
 
 def remap_doctors(old_to_new: Mapping[int, int]) -> None:

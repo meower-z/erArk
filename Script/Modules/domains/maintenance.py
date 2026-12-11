@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, schema, state as kernel_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 DAMAGE = "base.facility_damage"
 """ 设施损坏的全局键 """
@@ -27,9 +27,6 @@ SETTING = "base.equipment_setting"
 OPERATORS = "base.equipment_operators"
 """ 手动选择的装备维护对象的全局键 """
 
-for _key in (DAMAGE, PLACES, REPAIRS, SETTING):
-    working.register(_key, kernel_state.EMPTY_DATA)
-working.register(OPERATORS, ())
 schema.declare_family(DAMAGE, "global", schema.Num(0), sparse=True)
 schema.declare_family(PLACES, "global", schema.Enum(""), sparse=True)
 schema.declare_family(REPAIRS, "global", schema.Int(0), sparse=True)
@@ -39,11 +36,11 @@ schema.declare_scalar(
 )
 
 
-def _stored(key: str, game: core.GameState | None) -> Mapping[str, Any]:
-    return cast(Mapping[str, Any], working.get(None, key, game))
+def _stored(key: str, game: _store.StateView | None) -> Mapping[str, Any]:
+    return cast(Mapping[str, Any], _store.get(None, key, game))
 
 
-def _by_id(key: str, game: core.GameState | None) -> dict[int, Any]:
+def _by_id(key: str, game: _store.StateView | None) -> dict[int, Any]:
     stored = _stored(key, game)
     return {int(cid): stored[cid] for cid in sorted(stored, key=int)}
 
@@ -53,28 +50,28 @@ def _put(key: str, new: Mapping[Any, Any]) -> None:
     for k, v in new.items():
         batch[str(k)] = cast(core.JSON, v)
     table = batch.finish()
-    if not working.same(table, _stored(key, None)):
-        working.put(None, key, table)
+    if not _store.same(table, _stored(key, None)):
+        _store.put(None, key, table)
 
 
 def _set_entry(key: str, item_key: str, value: core.JSON) -> None:
     stored = cast(Mapping[str, core.JSON], _stored(key, None))
-    if item_key in stored and working.same(stored[item_key], value):
+    if item_key in stored and _store.same(stored[item_key], value):
         return
-    working.put(None, key, kernel_state.map_set(stored, item_key, value))
+    _store.set_family_entry(None, key, item_key, value)
 
 
 def _delete_entry(key: str, item_key: str) -> None:
     stored = cast(Mapping[str, core.JSON], _stored(key, None))
     if item_key in stored:
-        working.put(None, key, kernel_state.map_delete(stored, item_key))
+        _store.delete_family_entry(None, key, item_key)
 
 
-def damage(game: core.GameState | None = None) -> dict[str, int]:
+def damage(game: _store.StateView | None = None) -> dict[str, int]:
     """
     全部损坏的设施
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     dict -- 场景路径到损坏值，按场景路径升序排列
     """
@@ -82,12 +79,12 @@ def damage(game: core.GameState | None = None) -> dict[str, int]:
     return {scene: stored[scene] for scene in sorted(stored)}
 
 
-def damage_of(scene: str, game: core.GameState | None = None) -> int:
+def damage_of(scene: str, game: _store.StateView | None = None) -> int:
     """
     查询单个场景的设施损坏值，未损坏时为 0
     Keyword arguments:
     scene -- 场景路径
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     int -- 损坏值
     """
@@ -107,23 +104,23 @@ def set_damage(scene: str, count: int) -> None:
         _delete_entry(DAMAGE, scene)
 
 
-def places(game: core.GameState | None = None) -> dict[int, str]:
+def places(game: _store.StateView | None = None) -> dict[int, str]:
     """
     全部检修地点
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     dict -- 检修工程师id到场景路径
     """
     return _by_id(PLACES, game)
 
 
-def place_of(cid: int, game: core.GameState | None = None) -> str | None:
+def place_of(cid: int, game: _store.StateView | None = None) -> str | None:
     """
     一名检修工程师的检修地点
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     str | None -- 场景路径，这名角色没有检修地点时为 None
     """
@@ -149,23 +146,23 @@ def drop_place(cid: int) -> None:
     _delete_entry(PLACES, str(cid))
 
 
-def repairs(game: core.GameState | None = None) -> dict[int, int]:
+def repairs(game: _store.StateView | None = None) -> dict[int, int]:
     """
     全部铁匠的维修或保养记录
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     dict -- 铁匠id到装备所属角色id
     """
     return _by_id(REPAIRS, game)
 
 
-def repair_of(smith: int, game: core.GameState | None = None) -> int | None:
+def repair_of(smith: int, game: _store.StateView | None = None) -> int | None:
     """
     查询一名铁匠当前的维修或保养目标角色id，没有记录时为 None
     Keyword arguments:
     smith -- 铁匠的角色id
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     int | None -- 装备所属角色id，没有记录时为 None
     """
@@ -191,11 +188,11 @@ def drop_repair(smith: int) -> None:
     _delete_entry(REPAIRS, str(smith))
 
 
-def settings(game: core.GameState | None = None) -> dict[int, int]:
+def settings(game: _store.StateView | None = None) -> dict[int, int]:
     """
     装备维护设置
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     dict -- 设置id到设置值
     """
@@ -203,26 +200,26 @@ def settings(game: core.GameState | None = None) -> dict[int, int]:
 
 
 def setting(
-    sid: int, default: int = 0, game: core.GameState | None = None
+    sid: int, default: int = 0, game: _store.StateView | None = None
 ) -> int:
     """
     查询单项装备维护设置的值，缺失时返回 default
     Keyword arguments:
     sid -- 设置id
     default -- 缺失时的默认值，默认为 0
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     int -- 设置值
     """
     return cast(int, _stored(SETTING, game).get(str(sid), default))
 
 
-def has_setting(sid: int, game: core.GameState | None = None) -> bool:
+def has_setting(sid: int, game: _store.StateView | None = None) -> bool:
     """
     判断某项装备维护设置是否已存在
     Keyword arguments:
     sid -- 设置id
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     bool -- 已存在时为 True
     """
@@ -239,15 +236,15 @@ def set_setting(sid: int, value: int) -> None:
     _set_entry(SETTING, str(sid), value)
 
 
-def operators(game: core.GameState | None = None) -> list[int]:
+def operators(game: _store.StateView | None = None) -> list[int]:
     """
     手动选择的装备维护对象
     Keyword arguments:
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     list -- 角色id，按选择的先后排列
     """
-    return list(cast(tuple[int, ...], working.get(None, OPERATORS, game)))
+    return list(cast(tuple[int, ...], _store.get(None, OPERATORS, game)))
 
 
 def toggle_operator(cid: int) -> None:
@@ -262,7 +259,7 @@ def toggle_operator(cid: int) -> None:
         current.remove(cid)
     else:
         current.append(cid)
-    working.put(None, OPERATORS, tuple(current))
+    _store.put(None, OPERATORS, tuple(current))
 
 
 def remap(old_to_new: Mapping[int, int]) -> None:
@@ -282,7 +279,7 @@ def remap(old_to_new: Mapping[int, int]) -> None:
     current = operators()
     new = [old_to_new.get(cid, cid) for cid in current]
     if new != current:
-        working.put(None, OPERATORS, tuple(new))
+        _store.put(None, OPERATORS, tuple(new))
 
 
 PICKLED = {
@@ -329,7 +326,7 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
         if key != OPERATORS:
             _put(key, value)
         elif value:
-            working.put(None, key, tuple(value))
+            _store.put(None, key, tuple(value))
     stored = damage()
     _put(DAMAGE, {_local(scene): n for scene, n in stored.items()})
     _put(PLACES, {cid: _local(p) for cid, p in places().items()})

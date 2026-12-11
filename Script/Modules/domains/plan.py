@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from Script.Kernel import schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from Script.Modules.save_load import pickled
 
 ROUTE = "plan.route"
@@ -18,8 +18,6 @@ ROUTE = "plan.route"
 SLEEP_SAVE = "plan.sleep_save"
 """ 睡觉存档标记的全局键 """
 
-working.register(ROUTE, None)
-working.register(SLEEP_SAVE, False)
 schema.declare_bag(ROUTE, "global", default=None)
 schema.declare_scalar(SLEEP_SAVE, "global", schema.Bool(False))
 
@@ -32,39 +30,39 @@ def _thawed(value: Any) -> Any:
     return value
 
 
-def route() -> list[Any] | None:
+def route(game: _store.StateView | None = None) -> list[Any] | None:
     """
     玩家寻路途中的路线，不在寻路时为 None
     Return arguments:
     list | None -- [目标场景, 这一段的出发场景, 跟着走的干员id, 是否仍打开地图面板] 的新列表
     """
-    return cast(list[Any] | None, _thawed(working.get(None, ROUTE)))
+    return cast(list[Any] | None, _thawed(_store.get(None, ROUTE, game)))
 
 
 def set_route(value: Sequence[Any] | None) -> None:
     """
-    换掉玩家的路线，写进当前缓冲区
+    换掉玩家的路线，写进当前 World
     Keyword arguments:
     value -- 路线，None 为不在寻路
     """
     new = _thawed(value)
     if route() != new:
-        working.put(None, ROUTE, new)
+        _store.put(None, ROUTE, new)
 
 
-def sleep_save() -> bool:
+def sleep_save(game: _store.StateView | None = None) -> bool:
     """玩家睡觉了、行动收尾时要自动存档时为 True"""
-    return cast(bool, working.get(None, SLEEP_SAVE))
+    return cast(bool, _store.get(None, SLEEP_SAVE, game))
 
 
 def set_sleep_save(on: bool) -> None:
     """
-    设下或清掉睡觉存档标记，写进当前缓冲区
+    设下或清掉睡觉存档标记，写进当前 World
     Keyword arguments:
     on -- 设下为 True
     """
     if sleep_save() != on:
-        working.put(None, SLEEP_SAVE, on)
+        _store.put(None, SLEEP_SAVE, on)
 
 
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:

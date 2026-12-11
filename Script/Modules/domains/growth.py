@@ -2,7 +2,7 @@
 角色的生长养成数据：角色的键 growth.child
 ========================================
 保持惰性创建：角色未曾写入时键值为 None，读操作（has、of、editing(create=False)）不写入键。
-写入时将 game_type.CHILD_GROWTH 的全部 25 项字段编码为不可变 JSON 映射，整值替换（working.put），
+写入时将 game_type.CHILD_GROWTH 的全部 25 项字段编码为不可变 JSON 映射，整值替换（_store.put），
 值未变时不写。
 """
 
@@ -15,7 +15,7 @@ from typing import Any, Literal, cast, overload
 
 from Script.Core import game_type
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 KEY = "growth.child"
 """ 角色生长养成数据在角色数据里的键 """
@@ -38,7 +38,6 @@ _LIST_FIELDS = ("last_absent_period", "last_attend_period", "semester_id")
 _open: dict[int, game_type.CHILD_GROWTH] = {}
 """ 可重入 editing(cid) 当前正在编辑的实例 """
 
-working.register(KEY, None)
 schema.declare_bag(KEY, "character", default=None)
 
 
@@ -272,34 +271,34 @@ def _decode(stored: Mapping[str, core.JSON]) -> game_type.CHILD_GROWTH:
     return g
 
 
-def has(cid: int, game: core.GameState | None = None) -> bool:
+def has(cid: int, game: _store.StateView | None = None) -> bool:
     """
     角色是否已创建生长养成数据（只读不写）
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     bool -- 已创建为 True
     """
     if game is None and cid in _open:
         return True
-    return working.get(str(cid), KEY, game) is not None
+    return _store.get(str(cid), KEY, game) is not None
 
 
 def of(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> game_type.CHILD_GROWTH | None:
     """
     读取角色的生长养成数据副本；未创建时返回 None 且不写入键
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     game_type.CHILD_GROWTH | None -- 养成数据副本或 None
     """
     if game is None and cid in _open:
         return copy.deepcopy(_open[cid])
-    stored = working.get(str(cid), KEY, game)
+    stored = _store.get(str(cid), KEY, game)
     if stored is None:
         return None
     return _decode(cast(Mapping[str, core.JSON], stored))
@@ -312,16 +311,16 @@ def put(cid: int, value: game_type.CHILD_GROWTH | None) -> None:
     cid -- 角色id
     value -- 养成数据结构体，None 表示清空
     """
-    current = working.get(str(cid), KEY)
+    current = _store.get(str(cid), KEY)
     if value is None:
         if current is not None:
-            working.put(str(cid), KEY, None)
+            _store.put(str(cid), KEY, None)
         return
     encoded = _encode(value)
     if cid in _open and value is not _open[cid]:
         vars(_open[cid]).update(copy.deepcopy(vars(value)))
-    if current is None or not working.same(current, encoded):
-        working.put(str(cid), KEY, cast(core.JSON, encoded))
+    if current is None or not _store.same(current, encoded):
+        _store.put(str(cid), KEY, cast(core.JSON, encoded))
 
 
 @contextmanager
@@ -387,11 +386,11 @@ def copy_character(old_id: int, new_id: int) -> None:
     old_id -- 旧角色 id
     new_id -- 新角色 id
     """
-    source = working.get(str(old_id), KEY)
-    if source is not None and not working.same(
-        source, working.get(str(new_id), KEY)
+    source = _store.get(str(old_id), KEY)
+    if source is not None and not _store.same(
+        source, _store.get(str(new_id), KEY)
     ):
-        working.put(str(new_id), KEY, source)
+        _store.put(str(new_id), KEY, source)
 
 
 def normalize_legacy(

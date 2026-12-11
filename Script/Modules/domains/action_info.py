@@ -13,7 +13,7 @@ from typing import Any, Literal, cast, overload
 
 from Script.Design import game_time
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 KEY = "chara.action_info"
 """ 角色行动记录在角色数据里的键 """
@@ -114,7 +114,6 @@ _DEFAULTS: Mapping[str, core.JSON] = {
 """ 全部 30 项字段的编码默认值 """
 
 FIELDS: frozenset[str] = frozenset(_DEFAULTS)
-working.register(KEY, {})
 schema.declare_struct(
     KEY,
     "character",
@@ -220,26 +219,26 @@ def _decode_field(name: str, raw: core.JSON) -> Any:
 
 
 def _raw(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> Mapping[str, core.JSON]:
-    return cast(Mapping[str, core.JSON], working.get(str(cid), KEY, game))
+    return cast(Mapping[str, core.JSON], _store.get(str(cid), KEY, game))
 
 
 @overload
 def get(
-    cid: int, name: TimeField, game: working.StateView | None = None
+    cid: int, name: TimeField, game: _store.StateView | None = None
 ) -> datetime.datetime: ...
 
 
 @overload
 def get(
-    cid: int, name: IntField, game: working.StateView | None = None
+    cid: int, name: IntField, game: _store.StateView | None = None
 ) -> int: ...
 
 
 @overload
 def get(
-    cid: int, name: BoolField, game: working.StateView | None = None
+    cid: int, name: BoolField, game: _store.StateView | None = None
 ) -> bool: ...
 
 
@@ -251,7 +250,7 @@ def get(
         "plan_to_sleep_time",
         "ask_group_sex_refuse_chara_id_list",
     ],
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
 ) -> list[int]: ...
 
 
@@ -259,7 +258,7 @@ def get(
 def get(
     cid: int,
     name: Literal["find_another_toilet"],
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
 ) -> list[str]: ...
 
 
@@ -267,7 +266,7 @@ def get(
 def get(
     cid: int,
     name: Literal["past_move_position_list"],
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
 ) -> list[list[str]]: ...
 
 
@@ -275,7 +274,7 @@ def get(
 def get(
     cid: int,
     name: Literal["interacting_character_end_info"],
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
 ) -> list[Any]: ...
 
 
@@ -285,19 +284,19 @@ def get(
     name: Literal[
         "social_contact_last_time", "social_contact_last_cut_down_time"
     ],
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
 ) -> dict[int, datetime.datetime]: ...
 
 
 @overload
-def get(cid: int, name: str, game: working.StateView | None = None) -> Any: ...
+def get(cid: int, name: str, game: _store.StateView | None = None) -> Any: ...
 
 
-def get(cid: int, name: str, game: working.StateView | None = None) -> Any:
+def get(cid: int, name: str, game: _store.StateView | None = None) -> Any:
     """读角色行动记录的一项，容器交回新副本"""
     default = _DEFAULTS[name]
     return _decode_field(
-        name, working.get_field(str(cid), KEY, name, default, game)
+        name, _store.get_field(str(cid), KEY, name, default, game)
     )
 
 
@@ -314,7 +313,7 @@ def _same(a: core.JSON, b: core.JSON) -> bool:
 
 
 def update(cid: int, **values: Any) -> None:
-    """更新角色行动记录的一项或多项，写进当前缓冲区。值未变时不写"""
+    """更新角色行动记录的一项或多项，按列直写当前 World。值未变时不写"""
     if not values:
         return
     who = str(cid)
@@ -322,19 +321,15 @@ def update(cid: int, **values: Any) -> None:
     for name, val in values.items():
         encoded = _encode_field(name, val)
         default = _DEFAULTS[name]
-        cur = working.get_field(who, KEY, name, default)
+        cur = _store.get_field(who, KEY, name, default)
         if _same(cur, encoded):
             continue
         changed.append((name, encoded, default))
-    if not changed:
-        return
-    new = dict(_raw(cid))
     for name, encoded, default in changed:
         if _same(encoded, default):
-            new.pop(name, None)
+            _store.delete_field(who, KEY, name)
         else:
-            new[name] = encoded
-    working.put(who, KEY, cast(core.JSON, new))
+            _store.set_field(who, KEY, name, encoded)
 
 
 def set(cid: int, name: str, value: Any) -> None:
@@ -390,10 +385,10 @@ def init_zero(cid: int) -> None:
         k: v for k, v in raw_map.items() if v is not None
     }
     if dict(_raw(cid)) != sparse:
-        working.put(str(cid), KEY, cast(core.JSON, sparse))
+        _store.put(str(cid), KEY, cast(core.JSON, sparse))
 
 
-def snapshot(cid: int, game: core.GameState | None = None) -> dict[str, Any]:
+def snapshot(cid: int, game: _store.StateView | None = None) -> dict[str, Any]:
     """角色全部 30 项行动记录的完整字典，供快照投影使用"""
     stored = _raw(cid, game)
     return {
@@ -405,8 +400,8 @@ def snapshot(cid: int, game: core.GameState | None = None) -> dict[str, Any]:
 def copy_to(old_id: int, new_id: int) -> None:
     """角色替换时把 old_id 的行动记录整份写到 new_id"""
     stored = _raw(old_id)
-    if not working.same(stored, _raw(new_id)):
-        working.put(str(new_id), KEY, cast(core.JSON, stored))
+    if not _store.same(stored, _raw(new_id)):
+        _store.put(str(new_id), KEY, cast(core.JSON, stored))
 
 
 def remap(cids: Iterable[int], mapping: Mapping[int, int]) -> None:
@@ -457,5 +452,5 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
                     ):
                         sparse[name] = encoded
             if sparse or _raw(cid):
-                working.put(str(cid), KEY, cast(core.JSON, sparse))
+                _store.put(str(cid), KEY, cast(core.JSON, sparse))
         vars(character).pop("action_info", None)

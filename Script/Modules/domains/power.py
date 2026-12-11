@@ -15,8 +15,8 @@ from typing import TypedDict, cast
 
 from Script.Config import game_config
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
 from Script.Modules.domains import (
+    _store,
     chara_life,
     facility,
     identity,
@@ -58,9 +58,6 @@ DEFAULT_PLANT: Plant = {
 }
 """ 没有 base.power 时读到的值 """
 
-working.register(KEY, {})
-working.register(PLANT, cast(core.JSON, DEFAULT_PLANT))
-working.register(STORAGE, 0.0)
 schema.declare_family(KEY, "global", schema.Int(0), sparse=True)
 schema.declare_struct(
     PLANT,
@@ -78,67 +75,70 @@ schema.declare_scalar(STORAGE, "global", schema.Num(0.0))
 
 
 def _put(key: str, new: core.JSON) -> None:
-    old = working.get(None, key)
-    if not working.same(old, new):
-        working.put(None, key, new)
+    old = _store.get(None, key)
+    if not _store.same(old, new):
+        _store.put(None, key, new)
 
 
-def _plant_field(name: str, game: working.StateView | None = None) -> core.JSON:
+def _plant_field(name: str, game: _store.StateView | None = None) -> core.JSON:
     defaults = cast(Mapping[str, core.JSON], DEFAULT_PLANT)
-    return working.get_field(None, PLANT, name, defaults[name], game)
+    return _store.get_field(None, PLANT, name, defaults[name], game)
 
 
-def strategies(game: working.StateView | None = None) -> dict[int, int]:
+def strategies(game: _store.StateView | None = None) -> dict[int, int]:
     """
     表里记下的供电策略
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 区块id（int）到供电策略id，只含表里有的区块
     """
-    stored = cast(Mapping[str, int], working.get(None, KEY, game))
+    stored = cast(Mapping[str, int], _store.get(None, KEY, game))
     return {int(zone): strategy for zone, strategy in stored.items()}
 
 
-def strategy_of(zone_cid: int, game: working.StateView | None = None) -> int:
+def strategy_of(zone_cid: int, game: _store.StateView | None = None) -> int:
     """
     区块当前的供电策略，表里没有时为默认值：UNBUILT_ZONES 里的区块断电（2），其余标准（0）
     Keyword arguments:
     zone_cid -- 区块id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     int -- 供电策略id
     """
     default = 2 if zone_cid in UNBUILT_ZONES else 0
-    stored = cast(Mapping[str, int], working.get(None, KEY, game))
+    stored = cast(Mapping[str, int], _store.get(None, KEY, game))
     return stored.get(str(zone_cid), default)
 
 
 def set_strategy(zone_cid: int, value: int) -> None:
     """
-    改一个区块的供电策略：整值替换 base.power_strategy，写进当前缓冲区
+    改一个区块的供电策略，写进当前 World
     Keyword arguments:
     zone_cid -- 区块id
     value -- 供电策略id
     """
-    current = cast(Mapping[str, int], working.get(None, KEY))
-    working.put(None, KEY, {**current, str(zone_cid): value})
+    current = cast(Mapping[str, int], _store.get(None, KEY))
+    key = str(zone_cid)
+    if key in current and _store.same(current[key], value):
+        return
+    _store.set_family_entry(None, KEY, key, value)
 
 
-def plant(game: working.StateView | None = None) -> Plant:
+def plant(game: _store.StateView | None = None) -> Plant:
     """
     发电与蓄电设施
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     Plant -- 设施，没有 base.power 时为 DEFAULT_PLANT
     """
-    return cast(Plant, working.get(None, PLANT, game))
+    return cast(Plant, _store.get(None, PLANT, game))
 
 
 def set_plant(**fields: int | tuple[int, ...]) -> None:
     """
-    改设施的几项，整值替换 base.power，写进当前缓冲区。新值与旧值相同时不写
+    改设施的几项，整值替换 base.power，写进当前 World。新值与旧值相同时不写
     Keyword arguments:
     fields -- Plant 的项名与新值
     """
@@ -150,24 +150,24 @@ def set_plant(**fields: int | tuple[int, ...]) -> None:
         if name not in defaults:
             changed = True
             continue
-        cur = working.get_field(None, PLANT, name, defaults[name])
-        if not working.same(cur, cast(core.JSON, val)):
+        cur = _store.get_field(None, PLANT, name, defaults[name])
+        if not _store.same(cur, cast(core.JSON, val)):
             changed = True
     if not changed:
         return
-    old = cast(Mapping[str, core.JSON], working.get(None, PLANT))
+    old = cast(Mapping[str, core.JSON], _store.get(None, PLANT))
     _put(PLANT, cast(core.JSON, {**old, **fields}))
 
 
-def storage(game: working.StateView | None = None) -> float | int:
+def storage(game: _store.StateView | None = None) -> float | int:
     """
     当前储能
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     float | int -- 储能，没有 base.power_storage 时为 0.0
     """
-    return cast(float | int, working.get(None, STORAGE, game))
+    return cast(float | int, _store.get(None, STORAGE, game))
 
 
 def set_storage(value: float | int) -> None:

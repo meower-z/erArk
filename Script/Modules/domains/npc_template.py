@@ -15,20 +15,18 @@ from typing import Any, cast
 from Script.Config import character_config
 from Script.Core import game_type
 from Script.Kernel import core, schema
-from Script.Modules.domains import abilities
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, abilities
 
 KEY = "roster.npc_templates"
 """ 局内生成的角色模板在全局数据里的键 """
 FIELDS = tuple(vars(game_type.NpcTem()))
 """ NpcTem 声明的属性名，写入全局键时只保留这些属性 """
 
-working.register(KEY, {})
 schema.declare_family(KEY, "global", schema.Bag(core.EMPTY_DATA), sparse=True)
 
 
-def _stored(game: core.GameState | None) -> Mapping[str, Any]:
-    return cast(Mapping[str, Any], working.get(None, KEY, game))
+def _stored(game: _store.StateView | None) -> Mapping[str, Any]:
+    return cast(Mapping[str, Any], _store.get(None, KEY, game))
 
 
 def _encode(template: game_type.NpcTem) -> dict[str, Any]:
@@ -59,13 +57,15 @@ def _decode(raw: Mapping[str, Any]) -> game_type.NpcTem:
     return template
 
 
-def table(game: core.GameState | None = None) -> dict[int, game_type.NpcTem]:
+def table(
+    game: _store.StateView | None = None,
+) -> dict[int, game_type.NpcTem]:
     """
     合并静态模板与局内生成的模板，返回新字典。
     静态条目是 character_config.character_tem_list 里的原对象，排在前面。
     局内生成的条目每次调用都新构造 NpcTem 对象，按模板编号升序排在后面，同编号时替换原位置。
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict[int, game_type.NpcTem] -- 编号到角色模板的映射
     """
@@ -76,11 +76,11 @@ def table(game: core.GameState | None = None) -> dict[int, game_type.NpcTem]:
     return out
 
 
-def ids(game: core.GameState | None = None) -> list[int]:
+def ids(game: _store.StateView | None = None) -> list[int]:
     """
     按 table() 的顺序返回全部角色模板的编号列表，不构造模板对象
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     list[int] -- 去重后的角色模板编号列表
     """
@@ -90,14 +90,14 @@ def ids(game: core.GameState | None = None) -> list[int]:
 
 
 def get(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> game_type.NpcTem | None:
     """
     按编号取一个角色模板。
     存在局内生成的模板时新构造并返回它，否则返回静态模板对象，都没有时返回 None。
     Keyword arguments:
     cid -- 角色模板编号
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     game_type.NpcTem | None -- 找到的角色模板，没有时为 None
     """
@@ -108,8 +108,8 @@ def get(
 
 
 def _write(new: Mapping[str, Any]) -> None:
-    if not working.same(_stored(None), new):
-        working.put(None, KEY, dict(new))
+    if not _store.same(_stored(None), new):
+        _store.put(None, KEY, dict(new))
 
 
 def add(template: game_type.NpcTem) -> None:

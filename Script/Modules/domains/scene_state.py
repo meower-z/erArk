@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from Script.Core import constant
 from Script.Kernel import core, journal, schema, state as kernel_state
-from Script.Modules.domains import activity, roster
+from Script.Modules.domains import _store, activity, roster
 from Script.Modules.domains.room_set import (
     EMPTY_OCCUPANTS as EMPTY_OCCUPANTS,
     EMPTY_ROOM_SET as _EMPTY_ROOM_SET,
@@ -24,7 +24,6 @@ from Script.Modules.domains.room_set import (
     sorted_room_set as _sorted_room_set,
 )
 from Script.Modules.gameplay_resolution import derived_registry
-from plugins import working_buffer as working
 
 CLOSED = "scene.closed"
 """ 全局键：已关门场景到门锁状态的映射 """
@@ -33,7 +32,6 @@ BY_ROOM = "scene.by_room"
 CHAR_ROOM = "scene.char_room"
 """ 派生索引键：角色 id 到已入库房间路径的映射，供 on_world_commit 在 O(dirty) 内定位旧房间 """
 
-working.register(CLOSED, kernel_state.EMPTY_DATA)
 schema.declare_family(CLOSED, "global", schema.Int(0), sparse=True)
 
 
@@ -45,20 +43,23 @@ def _parse_active_cid(who: str) -> int | None:
     return None
 
 
-def _resolve_state(game: working.StateView | None) -> working.StateView:
-    if game is None and working.is_live_path():
+def _resolve_state(game: _store.StateView | None) -> _store.StateView:
+    if game is not None:
+        return game
+    if (view := core.world_read_view()) is not None:
+        return view
+    if core.world().read_only_depth == 0:
         core.sync_world_derived()
-        return core.read_only_world()
-    return working.snapshot() if game is None else game
+    return core.read_only_world()
 
 
-def _read_index(state: working.StateView, key: str) -> core.JSON:
+def _read_index(state: _store.StateView, key: str) -> core.JSON:
     if isinstance(state, core.WorldReader):
         return state.get_index(key)
     return core.index_value(state, key)
 
 
-def _active_ids(state: working.StateView) -> tuple[int, ...]:
+def _active_ids(state: _store.StateView) -> tuple[int, ...]:
     keys = (
         state.character_keys()
         if isinstance(state, core.WorldReader)
@@ -75,7 +76,7 @@ def _active_ids(state: working.StateView) -> tuple[int, ...]:
 
 
 def _active_position(
-    cid: int, game: working.StateView | None
+    cid: int, game: _store.StateView | None
 ) -> tuple[str, ...] | None:
     if cid < 0:
         return None
@@ -85,7 +86,7 @@ def _active_position(
 
 
 def _build_room_indices(
-    state: working.StateView,
+    state: _store.StateView,
 ) -> tuple[core.StateData, core.StateData]:
     grouped: dict[str, kernel_state.MapBatch] = {}
     char_rooms = kernel_state.MapBatch()
@@ -106,23 +107,23 @@ def _build_room_indices(
     return by_room.finish(), char_rooms.finish()
 
 
-def _closed(game: core.GameState | None) -> Mapping[str, int]:
-    return cast(Mapping[str, int], working.get(None, CLOSED, game))
+def _closed(game: _store.StateView | None) -> Mapping[str, int]:
+    return cast(Mapping[str, int], _store.get(None, CLOSED, game))
 
 
-def closed(game: core.GameState | None = None) -> Mapping[str, int]:
+def closed(game: _store.StateView | None = None) -> Mapping[str, int]:
     """返回已关门场景到门锁状态的只读持久化映射（game 缺省读当前缓冲区）"""
     return _closed(game)
 
 
-def close_flag(path: str, game: core.GameState | None = None) -> int:
+def close_flag(path: str, game: _store.StateView | None = None) -> int:
     """读取指定场景的门锁状态，未在表内时返回 0（game 缺省读当前缓冲区）"""
     return _closed(game).get(path, 0)
 
 
 def set_close_flag(path: str, value: int) -> None:
     """
-    将指定场景的门锁状态写入当前缓冲区；value 为 0 时移除条目，与当前值相同时不写入
+    将指定场景的门锁状态写入当前 World；value 为 0 时移除条目，与当前值相同时不写入
     Keyword arguments:
     path -- 场景路径字符串
     value -- 新的门锁状态（0 表示未关门，1 表示正常关门，2 表示小隔间关门）
@@ -130,28 +131,25 @@ def set_close_flag(path: str, value: int) -> None:
     stored = _closed(None)
     if stored.get(path, 0) == value:
         return
-    base = cast(Mapping[str, core.JSON], stored)
-    updated = (
-        kernel_state.map_set(base, path, value)
-        if value
-        else kernel_state.map_delete(base, path)
-    )
-    working.put(None, CLOSED, updated)
+    if value:
+        _store.set_family_entry(None, CLOSED, path, value)
+    else:
+        _store.delete_family_entry(None, CLOSED, path)
 
 
-def room_of(cid: int, game: working.StateView | None = None) -> str | None:
+def room_of(cid: int, game: _store.StateView | None = None) -> str | None:
     """常数复杂度查询活跃角色所在场景路径，不在活跃集合中时返回 None"""
     pos = _active_position(cid, game)
     return None if pos is None else os.sep.join(pos)
 
 
-def in_room(cid: int, path: str, game: working.StateView | None = None) -> bool:
+def in_room(cid: int, path: str, game: _store.StateView | None = None) -> bool:
     """判断活跃角色是否位于指定场景"""
     return room_of(cid, game) == path
 
 
 def same_room(
-    cid_a: int, cid_b: int, game: working.StateView | None = None
+    cid_a: int, cid_b: int, game: _store.StateView | None = None
 ) -> bool:
     """常数复杂度直接比较两名活跃角色的规范位置，仅订阅角色存在性与 activity.position"""
     pos_a = _active_position(cid_a, game)
@@ -163,7 +161,7 @@ def same_room(
     return pos_b is not None and pos_a == pos_b
 
 
-def _room_set(path: str, game: working.StateView | None = None) -> _RoomSet:
+def _room_set(path: str, game: _store.StateView | None = None) -> _RoomSet:
     state = _resolve_state(game)
     by_room = _read_index(state, BY_ROOM)
     if by_room is not None:
@@ -176,14 +174,14 @@ def _room_set(path: str, game: working.StateView | None = None) -> _RoomSet:
 
 
 def occupants_view(
-    path: str, game: working.StateView | None = None
+    path: str, game: _store.StateView | None = None
 ) -> Collection[int]:
     """
     返回指定场景的零拷贝无序活跃角色集合视图（含玩家 0 与在编干员）；
     不排序、不分配列表，触发器读取时仅订阅该房间的细粒度索引子键槽
     Keyword arguments:
     path -- 场景路径字符串
-    game -- 给出时只读这个 GameState，省略时读当前缓冲区（含尚未套用的写入）
+    game -- 给出时只读这个状态视图，省略时读当前 World
     Return arguments:
     Collection[int] -- 该场景内活跃角色 id 的无序只读集合视图
     """
@@ -192,14 +190,14 @@ def occupants_view(
 
 
 def occupants(
-    path: str, game: working.StateView | None = None
+    path: str, game: _store.StateView | None = None
 ) -> tuple[int, ...]:
     """
     返回指定场景的升序活跃角色 id 不可变元组（含玩家 0 与在编干员），
     对未变动的持久化房间集合惰性缓存排序结果；触发器读取时仅订阅该房间的细粒度索引子键槽
     Keyword arguments:
     path -- 场景路径字符串
-    game -- 给出时只读这个 GameState，省略时读当前缓冲区（含尚未套用的写入）
+    game -- 给出时只读这个状态视图，省略时读当前 World
     Return arguments:
     tuple[int, ...] -- 该场景内角色 id 的升序不可变元组
     """
@@ -207,13 +205,13 @@ def occupants(
 
 
 def room_occupants(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> Collection[int]:
     """
     零拷贝读取角色 cid 当前所在场景的无序活跃角色集合视图（不排序、不复制列表）
     Keyword arguments:
     cid -- 角色 id
-    game -- 给出时只读这个 GameState，省略时读当前缓冲区
+    game -- 给出时只读这个状态视图，省略时读当前 World
     Return arguments:
     Collection[int] -- 同场景内活跃角色 id 的无序只读集合视图
     """
@@ -221,13 +219,13 @@ def room_occupants(
 
 
 def room_occupants_sorted(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> tuple[int, ...]:
     """
     读取角色 cid 当前所在场景的升序活跃角色 id 不可变元组（供依赖确定性顺序的调用方使用）
     Keyword arguments:
     cid -- 角色 id
-    game -- 给出时只读这个 GameState，省略时读当前缓冲区
+    game -- 给出时只读这个状态视图，省略时读当前 World
     Return arguments:
     tuple[int, ...] -- 同场景内活跃角色 id 的升序不可变元组
     """
@@ -235,7 +233,7 @@ def room_occupants_sorted(
 
 
 def rooms_with(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> tuple[str, ...]:
     """汇总正向位置与反向索引 scene.by_room 中包含角色 cid 的全部场景路径，用于核验无残留"""
     state = _resolve_state(game)
@@ -261,8 +259,8 @@ def _has_location_data_world(world: core.World) -> bool:
     ):
         return True
     offstage = (
-        world.get_table(None, working.OFFSTAGE)
-        if world.has_table(None, working.OFFSTAGE)
+        world.get_table(None, _store.OFFSTAGE)
+        if world.has_table(None, _store.OFFSTAGE)
         else None
     )
     if isinstance(offstage, Mapping):
@@ -293,7 +291,7 @@ derived_registry.register_derived(BY_ROOM, rebuild_world, world=True)
 
 
 @core.on_world_commit(
-    tables=(activity.POSITION, working.OFFSTAGE),
+    tables=(activity.POSITION, _store.OFFSTAGE),
     roster=True,
 )
 def _maintain_by_room(
@@ -306,7 +304,7 @@ def _maintain_by_room(
     pos_slot = world.layout.character.column_index.get(
         (activity.POSITION, None), -1
     )
-    offstage_bag = world.layout.global_.bag_index.get(working.OFFSTAGE)
+    offstage_bag = world.layout.global_.bag_index.get(_store.OFFSTAGE)
     offstage_slot = (
         len(world.layout.global_.columns)
         + len(world.layout.global_.families)
@@ -406,4 +404,4 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
             if local not in stored:
                 batch[local] = flag
     if batch is not None:
-        working.put(None, CLOSED, batch.finish())
+        _store.put(None, CLOSED, batch.finish())

@@ -16,14 +16,12 @@ from typing import Any, cast
 from Script.Config import game_config
 from Script.Core import game_type
 from Script.Kernel import core, schema
-from Script.Modules.domains import h_state_codec, h_state_group
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, h_state_codec, h_state_group
 
 KEY = "h.state"
 """ H 状态在角色数据里的键 """
 _EMPTY_INT_MAP: Mapping[int, int] = MappingProxyType({})
 
-working.register(KEY, {})
 schema.declare_struct(
     KEY,
     "character",
@@ -39,25 +37,25 @@ def has_open_edits() -> bool:
     return bool(_open)
 
 
-def get(cid: int, field: str, game: working.StateView | None = None) -> Any:
+def get(cid: int, field: str, game: _store.StateView | None = None) -> Any:
     """零拷贝读取单个标量/成对字段"""
     if game is None and cid in _open:
         return getattr(_open[cid], field)
     if field not in h_state_codec.SCALAR_DEFAULTS:
         raise KeyError(f"{KEY} has no scalar field {field}")
     default = h_state_codec.SCALAR_DEFAULTS[field]
-    val = working.get_field(str(cid), KEY, field, default, game)
+    val = _store.get_field(str(cid), KEY, field, default, game)
     return list(cast(Any, val)) if field == "condom_count" else val
 
 
 def body_item_on(
-    cid: int, item_id: int, game: working.StateView | None = None
+    cid: int, item_id: int, game: _store.StateView | None = None
 ) -> bool:
     """零拷贝判断指定身体道具是否启用"""
     if game is None and cid in _open:
         entry = _open[cid].body_item.get(item_id)
         return bool(entry[1]) if entry is not None else False
-    bi = working.get_field(str(cid), KEY, "body_item", core.EMPTY_DATA, game)
+    bi = _store.get_field(str(cid), KEY, "body_item", core.EMPTY_DATA, game)
     if not bi or not isinstance(bi, Mapping):
         return False
     entry = cast(Mapping[str, Any], bi).get(str(item_id))
@@ -65,13 +63,13 @@ def body_item_on(
 
 
 def body_item_end(
-    cid: int, item_id: int, game: working.StateView | None = None
+    cid: int, item_id: int, game: _store.StateView | None = None
 ) -> datetime.datetime | None:
     """读取指定身体道具的结束时间，未设置时返回 None"""
     if game is None and cid in _open:
         entry = _open[cid].body_item.get(item_id)
         return entry[2] if entry is not None else None
-    bi = working.get_field(str(cid), KEY, "body_item", core.EMPTY_DATA, game)
+    bi = _store.get_field(str(cid), KEY, "body_item", core.EMPTY_DATA, game)
     if not bi or not isinstance(bi, Mapping):
         return None
     entry = cast(Mapping[str, Any], bi).get(str(item_id))
@@ -81,7 +79,7 @@ def body_item_end(
 def active_body_items(
     cid: int,
     ids: Collection[int] | None = None,
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
 ) -> list[tuple[int, datetime.datetime | None]]:
     """返回处于启用状态的身体道具列表 [(item_id, end_time)]，无启用项时零拷贝返回空表"""
     if game is None and cid in _open:
@@ -92,7 +90,7 @@ def active_body_items(
             for i in target_ids
             if i in bi_open and bi_open[i][1]
         ]
-    bi = working.get_field(str(cid), KEY, "body_item", core.EMPTY_DATA, game)
+    bi = _store.get_field(str(cid), KEY, "body_item", core.EMPTY_DATA, game)
     if not bi or not isinstance(bi, Mapping):
         return []
     bi_map = cast(Mapping[str, Any], bi)
@@ -111,31 +109,31 @@ def active_body_items(
 
 
 def orgasm_level(
-    cid: int, part_id: int, game: working.StateView | None = None
+    cid: int, part_id: int, game: _store.StateView | None = None
 ) -> int:
     """零拷贝读取单个部位的高潮等级（默认 0）"""
     if game is None and cid in _open:
         return int(_open[cid].orgasm_level.get(part_id, 0))
-    ol = working.get_field(str(cid), KEY, "orgasm_level", core.EMPTY_DATA, game)
+    ol = _store.get_field(str(cid), KEY, "orgasm_level", core.EMPTY_DATA, game)
     if not ol or not isinstance(ol, Mapping):
         return 0
     return int(cast(Mapping[str, Any], ol).get(str(part_id), 0))
 
 
 def orgasm_level_map(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> Mapping[int, int]:
     """零拷贝读取角色非零部位的高潮等级映射，无高潮记录时返回空只读映射"""
     if game is None and cid in _open:
         return _open[cid].orgasm_level
-    ol = working.get_field(str(cid), KEY, "orgasm_level", core.EMPTY_DATA, game)
+    ol = _store.get_field(str(cid), KEY, "orgasm_level", core.EMPTY_DATA, game)
     if not ol or not isinstance(ol, Mapping):
         return _EMPTY_INT_MAP
     return {int(k): int(v) for k, v in cast(Mapping[str, Any], ol).items()}
 
 
 def orgasm_count_totals(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> tuple[int, int]:
     """零拷贝汇总全部快感部位的单指令高潮总数与单次 H 高潮总数"""
     if game is None and cid in _open:
@@ -147,7 +145,7 @@ def orgasm_count_totals(
             single_total += entry[0]
             all_total += entry[1]
         return single_total, all_total
-    oc = working.get_field(str(cid), KEY, "orgasm_count", core.EMPTY_DATA, game)
+    oc = _store.get_field(str(cid), KEY, "orgasm_count", core.EMPTY_DATA, game)
     if not oc or not isinstance(oc, Mapping):
         return 0, 0
     states = game_config.config_character_state
@@ -162,13 +160,13 @@ def orgasm_count_totals(
 
 
 def view(
-    cid: int, game: working.StateView | None = None
+    cid: int, game: _store.StateView | None = None
 ) -> game_type.BODY_H_STATE:
     """构造 BODY_H_STATE 视图；editing 块内返回正在编辑的对象"""
     if game is None and cid in _open:
         return _open[cid]
     return h_state_codec.decode(
-        cast(Mapping[str, Any], working.get(str(cid), KEY, game))
+        cast(Mapping[str, Any], _store.get(str(cid), KEY, game))
     )
 
 
@@ -191,21 +189,15 @@ def set(cid: int, **fields: Any) -> None:
         enc: core.JSON = (
             tuple(val) if name == "condom_count" else cast(core.JSON, val)
         )
-        cur = working.get_field(who, KEY, name, default)
-        if working.same(cur, enc):
+        cur = _store.get_field(who, KEY, name, default)
+        if _store.same(cur, enc):
             continue
         changed.append((name, enc, default))
-    if not changed:
-        return
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
-    new = dict(stored)
     for name, enc, default in changed:
         if enc == default and type(enc) is type(default):
-            new.pop(name, None)
+            _store.delete_field(who, KEY, name)
         else:
-            new[name] = enc
-    if not working.same(stored, new):
-        working.put(who, KEY, cast(core.JSON, new))
+            _store.set_field(who, KEY, name, enc)
 
 
 def set_body_item(
@@ -223,7 +215,7 @@ def set_body_item(
         ]
         return
     who = str(cid)
-    raw_bi = working.get_field(who, KEY, "body_item", core.EMPTY_DATA)
+    raw_bi = _store.get_field(who, KEY, "body_item", core.EMPTY_DATA)
     cur_bi = (
         cast(Mapping[str, core.JSON], raw_bi)
         if isinstance(raw_bi, Mapping)
@@ -237,18 +229,14 @@ def set_body_item(
         bi.pop(key, None)
     else:
         entry: core.JSON = (bool(active), end_enc)
-        if key in cur_bi and working.same(cur_bi[key], entry):
+        if key in cur_bi and _store.same(cur_bi[key], entry):
             return
         bi = dict(cur_bi)
         bi[key] = entry
-    stored = cast(Mapping[str, core.JSON], working.get(who, KEY))
-    new = dict(stored)
     if bi:
-        new["body_item"] = bi
+        _store.set_field(who, KEY, "body_item", cast(core.JSON, bi))
     else:
-        new.pop("body_item", None)
-    if not working.same(stored, new):
-        working.put(who, KEY, cast(core.JSON, new))
+        _store.delete_field(who, KEY, "body_item")
 
 
 @contextmanager
@@ -274,9 +262,9 @@ def editing(cid: int) -> Iterator[game_type.BODY_H_STATE]:
 
 def _commit(cid: int, hs: game_type.BODY_H_STATE) -> None:
     new = h_state_codec.encode(hs)
-    old = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
-    if not working.same(old, new):
-        working.put(str(cid), KEY, cast(core.JSON, new))
+    old = cast(Mapping[str, core.JSON], _store.get(str(cid), KEY))
+    if not _store.same(old, new):
+        _store.put(str(cid), KEY, cast(core.JSON, new))
 
 
 def reset(cid: int) -> None:
@@ -284,7 +272,7 @@ def reset(cid: int) -> None:
     if cid in _open:
         stored: Mapping[str, core.JSON] = h_state_codec.encode(_open[cid])
     else:
-        stored = cast(Mapping[str, core.JSON], working.get(str(cid), KEY))
+        stored = cast(Mapping[str, core.JSON], _store.get(str(cid), KEY))
         if not stored:
             return
     new: dict[str, core.JSON] = {
@@ -311,8 +299,8 @@ def reset(cid: int) -> None:
     if cid in _open:
         vars(_open[cid]).update(vars(h_state_codec.decode(new)))
         return
-    if not working.same(stored, new):
-        working.put(str(cid), KEY, cast(core.JSON, new))
+    if not _store.same(stored, new):
+        _store.put(str(cid), KEY, cast(core.JSON, new))
 
 
 def clear(cid: int) -> bool:
@@ -321,9 +309,9 @@ def clear(cid: int) -> bool:
         prev = h_state_codec.encode(_open[cid])
         vars(_open[cid]).update(vars(h_state_codec.decode({})))
         return bool(prev)
-    if not working.get(str(cid), KEY):
+    if not _store.get(str(cid), KEY):
         return False
-    working.put(str(cid), KEY, {})
+    _store.put(str(cid), KEY, {})
     return True
 
 
@@ -340,7 +328,7 @@ def remove_from_group_sex_template(cid: int, drop_ids: Collection[int]) -> int:
 
 
 def group_sex_template_has(
-    cid: int, id_set: Collection[int], game: core.GameState | None = None
+    cid: int, id_set: Collection[int], game: _store.StateView | None = None
 ) -> bool:
     """检查角色群交部位模板里是否包含 id_set 中任一角色id"""
     return h_state_group.group_sex_template_has(KEY, cid, id_set, game)
@@ -352,9 +340,9 @@ def copy_replaced(old: object, new: object, old_id: int, new_id: int) -> None:
     if "h_state" in old_attrs:
         vars(new)["h_state"] = old_attrs["h_state"]
         return
-    stored = cast(Mapping[str, core.JSON], working.get(str(old_id), KEY))
+    stored = cast(Mapping[str, core.JSON], _store.get(str(old_id), KEY))
     if stored:
-        working.put(str(new_id), KEY, dict(stored))
+        _store.put(str(new_id), KEY, dict(stored))
 
 
 def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
@@ -382,5 +370,5 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
             count += sum(1 for k in game_config.config_body_item if k not in bi)
         enc = h_state_codec.encode(old)
         if enc:
-            working.put(str(cid), KEY, cast(core.JSON, enc))
+            _store.put(str(cid), KEY, cast(core.JSON, enc))
     return count

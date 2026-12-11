@@ -19,8 +19,7 @@ from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import game_time
 from Script.Kernel import core, schema
-from Script.Modules.domains import facility
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, facility
 from Script.Modules.save_load import kernel_state
 
 KEY = "base.visitor"
@@ -39,7 +38,6 @@ _DEFAULT_VISITOR: core.JSON = {
     "invite": _DEFAULT_INVITE,
     "moved": False,
 }
-working.register(KEY, _DEFAULT_VISITOR)
 schema.declare_struct(
     KEY,
     "global",
@@ -54,69 +52,69 @@ schema.declare_struct(
 )
 
 
-def _stored(game: working.StateView | None = None) -> Mapping[str, Any]:
-    return cast(Mapping[str, Any], working.get(None, KEY, game))
+def _stored(game: _store.StateView | None = None) -> Mapping[str, Any]:
+    return cast(Mapping[str, Any], _store.get(None, KEY, game))
 
 
 def _put(**parts: core.JSON) -> None:
     if all(
-        working.same(
-            val, working.get_field(None, KEY, name, _DEFAULT_FIELDS[name])
+        _store.same(
+            val, _store.get_field(None, KEY, name, _DEFAULT_FIELDS[name])
         )
         for name, val in parts.items()
     ):
         return
     old = _stored()
     new = {**old, **parts}
-    if not working.same(new, old):
-        working.put(None, KEY, new)
+    if not _store.same(new, old):
+        _store.put(None, KEY, new)
 
 
 def visitors(
-    game: working.StateView | None = None,
+    game: _store.StateView | None = None,
 ) -> dict[int, datetime.datetime]:
     """
     在罗德岛的访客
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 角色id到离开时刻，按角色id升序排列
     """
     stored = cast(
         Mapping[str, int],
-        working.get_field(None, KEY, "visitors", core.EMPTY_DATA, game),
+        _store.get_field(None, KEY, "visitors", core.EMPTY_DATA, game),
     )
     return {
         int(cid): game_time.at(stored[cid]) for cid in sorted(stored, key=int)
     }
 
 
-def is_visitor(cid: int, game: working.StateView | None = None) -> bool:
+def is_visitor(cid: int, game: _store.StateView | None = None) -> bool:
     """
     角色是不是在罗德岛的访客
     Keyword arguments:
     cid -- 角色id
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     bool -- 是访客时为 True
     """
     stored = cast(
         Mapping[str, int],
-        working.get_field(None, KEY, "visitors", core.EMPTY_DATA, game),
+        _store.get_field(None, KEY, "visitors", core.EMPTY_DATA, game),
     )
     return str(cid) in stored
 
 
 def arrive(cid: int, leave: datetime.datetime) -> None:
     """
-    记下一名访客，写进当前缓冲区。角色已是访客时只换离开时刻，位置不变
+    记下一名访客，写进当前 World。角色已是访客时只换离开时刻，位置不变
     Keyword arguments:
     cid -- 角色id
     leave -- 离开时刻
     """
     cur = cast(
         Mapping[str, int],
-        working.get_field(None, KEY, "visitors", core.EMPTY_DATA),
+        _store.get_field(None, KEY, "visitors", core.EMPTY_DATA),
     )
     table = {**cur, str(cid): game_time.minutes(leave)}
     _put(visitors=table)
@@ -124,29 +122,29 @@ def arrive(cid: int, leave: datetime.datetime) -> None:
 
 def leave(cid: int) -> None:
     """
-    删掉一名访客，写进当前缓冲区。角色不是访客时报 KeyError
+    删掉一名访客，写进当前 World。角色不是访客时报 KeyError
     Keyword arguments:
     cid -- 角色id
     """
     cur = cast(
         Mapping[str, int],
-        working.get_field(None, KEY, "visitors", core.EMPTY_DATA),
+        _store.get_field(None, KEY, "visitors", core.EMPTY_DATA),
     )
     table = dict(cur)
     del table[str(cid)]
     _put(visitors=table)
 
 
-def last_arrival(game: working.StateView | None = None) -> datetime.datetime:
+def last_arrival(game: _store.StateView | None = None) -> datetime.datetime:
     """
     上次随机来访的时刻
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     datetime.datetime -- 时刻。没有记下时为开局时刻（kernel_state.first_clock）
     """
     stored = cast(
-        int | None, working.get_field(None, KEY, "last_arrival", None, game)
+        int | None, _store.get_field(None, KEY, "last_arrival", None, game)
     )
     if stored is None:
         return game_time.at(kernel_state.first_clock())
@@ -155,31 +153,31 @@ def last_arrival(game: working.StateView | None = None) -> datetime.datetime:
 
 def set_last_arrival(at: datetime.datetime) -> None:
     """
-    记下随机来访的时刻，写进当前缓冲区
+    记下随机来访的时刻，写进当前 World
     Keyword arguments:
     at -- 时刻
     """
     _put(last_arrival=game_time.minutes(at))
 
 
-def invite(game: working.StateView | None = None) -> tuple[int, float]:
+def invite(game: _store.StateView | None = None) -> tuple[int, float]:
     """
     邀请的目标与进度
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     tuple -- (目标角色id, 进度)。目标为 0 时没有邀请
     """
     stored = cast(
         Mapping[str, Any],
-        working.get_field(None, KEY, "invite", _DEFAULT_INVITE, game),
+        _store.get_field(None, KEY, "invite", _DEFAULT_INVITE, game),
     )
     return stored["target"], stored["progress"]
 
 
 def set_invite(target: int, progress: float = 0) -> None:
     """
-    换掉邀请的目标与进度，写进当前缓冲区
+    换掉邀请的目标与进度，写进当前 World
     Keyword arguments:
     target -- 目标角色id，0 为没有邀请
     progress -- 进度
@@ -187,31 +185,31 @@ def set_invite(target: int, progress: float = 0) -> None:
     _put(invite={"target": target, "progress": progress})
 
 
-def moved(game: working.StateView | None = None) -> bool:
+def moved(game: _store.StateView | None = None) -> bool:
     """
     罗德岛在上次结算访客之后是否抵达过别处
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     bool -- 抵达过时为 True
     """
-    return cast(bool, working.get_field(None, KEY, "moved", False, game))
+    return cast(bool, _store.get_field(None, KEY, "moved", False, game))
 
 
 def set_moved(flag: bool) -> None:
     """
-    记下罗德岛是否抵达过别处，写进当前缓冲区
+    记下罗德岛是否抵达过别处，写进当前 World
     Keyword arguments:
     flag -- 抵达过时为 True
     """
     _put(moved=flag)
 
 
-def capacity(game: core.GameState | None = None) -> int:
+def capacity(game: _store.StateView | None = None) -> int:
     """
     访客上限：名字含「客房」（按当前语言翻译）的待开放设施里已开放的个数
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     int -- 人数
     """
@@ -225,7 +223,7 @@ def capacity(game: core.GameState | None = None) -> int:
 
 def remap(old_to_new: Mapping[int, int]) -> None:
     """
-    角色换id时，把访客与邀请目标里的旧id换成新id，写进当前缓冲区。访客的顺序不变。
+    角色换id时，把访客与邀请目标里的旧id换成新id，写进当前 World。访客的顺序不变。
     两个旧id换成同一个新id时，留后一个的离开时刻
     Keyword arguments:
     old_to_new -- 旧id到新id，表里没有的id不变
@@ -233,7 +231,7 @@ def remap(old_to_new: Mapping[int, int]) -> None:
     table: dict[str, core.JSON] = {}
     stored_visitors = cast(
         Mapping[str, int],
-        working.get_field(None, KEY, "visitors", core.EMPTY_DATA),
+        _store.get_field(None, KEY, "visitors", core.EMPTY_DATA),
     )
     for oid in sorted(stored_visitors, key=int):
         table[str(old_to_new.get(int(oid), int(oid)))] = stored_visitors[oid]

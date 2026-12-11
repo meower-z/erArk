@@ -9,9 +9,8 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, schema
-from Script.Modules.domains import chara_key
+from Script.Modules.domains import _store, chara_key
 from Script.Modules.domains.chara_key import CharaKey
-from plugins import working_buffer as working
 
 favorability: CharaKey[dict[int, int]] = CharaKey(
     "social.favorability",
@@ -83,18 +82,20 @@ KEYS: tuple[CharaKey[Any], ...] = (
 """ 本模块的角色键 """
 
 
-def favor(cid: int, target: int = 0, game: core.GameState | None = None) -> int:
+def favor(
+    cid: int, target: int = 0, game: _store.StateView | None = None
+) -> int:
     """
     读取角色 cid 对目标角色 target 的单条好感度，缺失时返回 0
     Keyword arguments:
     cid -- 角色id
     target -- 目标角色id，默认为 0（玩家）
-    game -- 给出时只读这个状态，不给时读当前缓冲区
+    game -- 给出时只读这个状态视图，不给时读当前 World
     Return arguments:
     int -- 好感度值
     """
     stored = cast(
-        Mapping[str, int], working.get(str(cid), favorability.key, game)
+        Mapping[str, int], _store.get(str(cid), favorability.key, game)
     )
     return stored.get(str(target), 0)
 
@@ -108,7 +109,7 @@ def ensure_favor(cid: int, target: int, default: int = 0) -> None:
     default -- 缺失时写入的初始好感度，默认为 0
     """
     stored = cast(
-        Mapping[str, core.JSON], working.get(str(cid), favorability.key)
+        Mapping[str, core.JSON], _store.get(str(cid), favorability.key)
     )
     if str(target) not in stored:
         favorability.set_item(cid, target, default)

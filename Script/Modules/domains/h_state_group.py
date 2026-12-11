@@ -9,8 +9,7 @@ from contextlib import AbstractContextManager
 from typing import Any, cast
 
 from Script.Core import game_type
-from Script.Kernel import core
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 
 def _valid_tpl(tpl: Any) -> bool:
@@ -36,8 +35,8 @@ def remap_group_sex_ids(
     id_map: Mapping[int, int],
 ) -> None:
     """重映射角色群交部位模板里引用的角色id"""
-    if "group_sex_body_template_dict" not in cast(
-        Mapping[str, Any], working.get(str(cid), key)
+    if not _store.get_field(
+        str(cid), key, "group_sex_body_template_dict", None
     ):
         return
     with editing_fn(cid) as hs:
@@ -60,8 +59,8 @@ def remove_from_group_sex_template(
     drop_ids: Collection[int],
 ) -> int:
     """从角色群交部位模板中移除指定角色id集合，返回改动的项数"""
-    if not drop_ids or "group_sex_body_template_dict" not in cast(
-        Mapping[str, Any], working.get(str(cid), key)
+    if not drop_ids or not _store.get_field(
+        str(cid), key, "group_sex_body_template_dict", None
     ):
         return 0
     drop_set, count = set(drop_ids), 0
@@ -85,16 +84,16 @@ def group_sex_template_has(
     key: str,
     cid: int,
     id_set: Collection[int],
-    game: core.GameState | None = None,
+    game: _store.StateView | None = None,
 ) -> bool:
     """检查角色群交部位模板里是否包含 id_set 中任一角色id"""
-    tpl_dict = cast(Mapping[str, Any], working.get(str(cid), key, game)).get(
-        "group_sex_body_template_dict"
+    tpl_dict: Any = _store.get_field(
+        str(cid), key, "group_sex_body_template_dict", None, game
     )
     if not isinstance(tpl_dict, Mapping) or not id_set:
         return False
     ids = set(id_set)
-    for tpl in tpl_dict.values():
+    for tpl in cast(Mapping[str, Any], tpl_dict).values():
         if not _valid_tpl(tpl):
             continue
         if any(

@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from Script.Kernel import core, schema
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 
 PARTY = "base.party_days"
 """ 一周派对排期在全局数据里的键 """
@@ -24,8 +24,6 @@ PICKLED_PARTY = "party_day_of_week"
 PICKLED_HOTEL = "love_hotel_room_lv"
 """ 版本 13 之前的存档里，旅馆房间档次在罗德岛对象上的属性名 """
 
-working.register(PARTY, cast(core.JSON, NO_PARTY))
-working.register(HOTEL, 0)
 schema.declare_family(
     PARTY,
     "global",
@@ -36,15 +34,15 @@ schema.declare_family(
 schema.declare_scalar(HOTEL, "global", schema.Int(0))
 
 
-def _days(game: core.GameState | None) -> Mapping[str, int]:
-    return cast(Mapping[str, int], working.get(None, PARTY, game))
+def _days(game: _store.StateView | None) -> Mapping[str, int]:
+    return cast(Mapping[str, int], _store.get(None, PARTY, game))
 
 
-def party_days(game: core.GameState | None = None) -> dict[int, int]:
+def party_days(game: _store.StateView | None = None) -> dict[int, int]:
     """
     一周的派对排期
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     dict -- 星期到娱乐id，按星期编号升序排列。改它不改排期
     """
@@ -52,12 +50,12 @@ def party_days(game: core.GameState | None = None) -> dict[int, int]:
     return {int(day): days[day] for day in sorted(days, key=int)}
 
 
-def party_day(week_day: int, game: core.GameState | None = None) -> int:
+def party_day(week_day: int, game: _store.StateView | None = None) -> int:
     """
     一天的派对娱乐
     Keyword arguments:
     week_day -- 星期，周一为 0
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     int -- 娱乐id，0 表示没有派对。排期里没有这一天时报 KeyError
     """
@@ -66,7 +64,7 @@ def party_day(week_day: int, game: core.GameState | None = None) -> int:
 
 def set_party_day(week_day: int, entertainment_id: int) -> None:
     """
-    把一天的派对娱乐换成 entertainment_id，写进当前缓冲区。值不变时不写
+    把一天的派对娱乐换成 entertainment_id，写进当前 World。值不变时不写
     Keyword arguments:
     week_day -- 星期，周一为 0
     entertainment_id -- 娱乐id，0 表示这天没有派对
@@ -74,28 +72,28 @@ def set_party_day(week_day: int, entertainment_id: int) -> None:
     days = _days(None)
     if days.get(str(week_day)) != entertainment_id:
         new = {**days, str(week_day): entertainment_id}
-        working.put(None, PARTY, cast(core.JSON, new))
+        _store.put(None, PARTY, cast(core.JSON, new))
 
 
-def hotel_room(game: core.GameState | None = None) -> int:
+def hotel_room(game: _store.StateView | None = None) -> int:
     """
     预订的旅馆房间档次
     Keyword arguments:
-    game -- 给出时只读这个状态，没有时读当前缓冲区
+    game -- 给出时只读这个状态视图，没有时读当前 World
     Return arguments:
     int -- 0 表示没有预订，1 到 3 是三种房间
     """
-    return cast(int, working.get(None, HOTEL, game))
+    return cast(int, _store.get(None, HOTEL, game))
 
 
 def set_hotel_room(level: int) -> None:
     """
-    把预订的旅馆房间档次换成 level，写进当前缓冲区。值不变时不写
+    把预订的旅馆房间档次换成 level，写进当前 World。值不变时不写
     Keyword arguments:
     level -- 0 表示没有预订，1 到 3 是三种房间
     """
     if hotel_room() != level:
-        working.put(None, HOTEL, level)
+        _store.put(None, HOTEL, level)
 
 
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
@@ -115,8 +113,8 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     if type(days) is not dict:
         count += 1
     elif (stored := {str(d): eid for d, eid in days.items()}) != NO_PARTY:
-        working.put(None, PARTY, cast(core.JSON, stored))
+        _store.put(None, PARTY, cast(core.JSON, stored))
     room = attrs.pop(PICKLED_HOTEL, 0)
     if room != 0:
-        working.put(None, HOTEL, room)
+        _store.put(None, HOTEL, room)
     return count
